@@ -10,7 +10,9 @@ namespace Saobracaj.Agent.CimProvera.Baza
     internal sealed class StanicaZapis
     {
         public int Id; public string Opis = ""; public bool Granicna; public string Kod = ""; public string Drzava = "";
-        internal string Norm; internal string KodCifre;
+        /// <summary>v3.1: UIC šifra iz planiranje.OP_Stanice („7223499“ = 72 + 5 cifara, bez kontrolne).</summary>
+        public string Uic = "";
+        internal string Norm; internal string KodCifre; internal string UicCifre;
     }
 
     internal sealed class PartnerZapis
@@ -34,7 +36,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
     internal sealed class SinonimZapis { public string Tip = ""; public string Tekst = ""; public int CiljniId; }
 
     /// <summary>
-    /// v2.9.0: šifarnici za prevod teksta iz dokumenata u šifre – dbo.stanice, dbo.Partnerji, dbo.NHM, planiranje.tmpSinonimi i
+    /// v2.9.0: šifarnici za prevod teksta iz dokumenata u šifre – planiranje.OP_Stanice (od v3.1; ranije dbo.stanice), dbo.Partnerji, dbo.NHM, planiranje.tmpSinonimi i
     /// učestalost stanica u postojećim planiranje.OP_Jobs i dbo.TeretnicaStavke (samo čitanje; za izbor između duplikata u šifarniku).
     /// Učitavaju se jednom po prolazu agenta.
     /// </summary>
@@ -44,7 +46,9 @@ namespace Saobracaj.Agent.CimProvera.Baza
         public List<PartnerZapis> Partneri = new List<PartnerZapis>();
         public List<NhmZapis> Nhm = new List<NhmZapis>();
         public List<SinonimZapis> Sinonimi = new List<SinonimZapis>();
-        /// <summary>Koliko puta se ID stanice koristi u postojećim OP_Jobs i TeretnicaStavke.</summary>
+        /// <summary>v3.1: OP_Stanice nije pročitana (nema prava) – stanice ostaju NULL.</summary>
+        public bool StaniceNisuUcitane;
+        /// <summary>Koliko puta se ID stanice (OP_Stanice) koristi u postojećim OP_Jobs i TeretnicaStavke.</summary>
         public Dictionary<int, int> UpotrebaStanica = new Dictionary<int, int>();
 
         /// <summary>Priprema normalizovanih naziva (posle punjenja listi, i u testovima).</summary>
@@ -54,7 +58,11 @@ namespace Saobracaj.Agent.CimProvera.Baza
             // (samo cela tarifa – bar 200 grupa; mali šifarnici iz testova ne menjaju proveru)
             var grupe = new HashSet<string>(Nhm.Select(x => x.Kod4).Where(x => x.Length == 4));
             if (grupe.Count >= 200) Pravila.Provere.NhmGrupe = grupe;
-            foreach (var s in Stanice) { s.Norm = Slicnost.Stanica(s.Opis); s.KodCifre = Regex.Replace(s.Kod ?? "", @"\D", ""); s.Drzava = (s.Drzava ?? "").Trim().ToUpperInvariant(); }
+            foreach (var s in Stanice)
+            {
+                s.Norm = Slicnost.Stanica(s.Opis); s.KodCifre = Regex.Replace(s.Kod ?? "", @"\D", ""); s.UicCifre = Regex.Replace(s.Uic ?? "", @"\D", "");
+                s.Drzava = DrzavaStanice(s.Drzava);
+            }
             foreach (var p in Partneri)
             {
                 p.Norm1 = Slicnost.Partner(p.PaNaziv, p.PaKraj); p.Norm2 = Slicnost.Partner(p.PaDoNaziv, p.PaKraj);
@@ -74,12 +82,60 @@ namespace Saobracaj.Agent.CimProvera.Baza
         internal static string Tmp(string sql, string prefiks) =>
             string.IsNullOrEmpty(prefiks) || prefiks == UpisUBazu.PodrazumevaniPrefiks ? sql : sql.Replace(UpisUBazu.PodrazumevaniPrefiks, prefiks);
 
+        /// <summary>
+        /// v3.1 (DOPUNA_v3.1_OP_Stanice): oznaka države iz OP_Stanice svedena na oznake koje agent koristi („BiH“/„FBi“ → BA, „SLO“/„SL“ → SI,
+        /// „*“ → prazno). „AU“ ostaje (UIC 81 → AT ili AU).
+        /// </summary>
+        internal static string DrzavaStanice(string d)
+        {
+            var x = (d ?? "").Trim().ToUpperInvariant();
+            switch (x)
+            {
+                case "BIH": case "FBI": return "BA";
+                case "SLO": case "SL": return "SI";
+                case "*": return "";
+                default: return x;
+            }
+        }
+
+        /// <summary>v3.1: stari ID iz dbo.stanice → ID u planiranje.OP_Stanice (IzvorniID, uz COALESCE(DuplikatOd, ID)). Za učestalost iz OP_Jobs/TeretnicaStavke.</summary>
+        public Dictionary<int, int> StaroUNovo = new Dictionary<int, int>();
+
+        /// <summary>
+        /// v3.1: stanice iz planiranje.OP_Stanice (samo čitanje). Duplikati (DuplikatOd) se ne nude kao poseban pogodak – njihov naziv vodi na glavnu
+        /// stanicu. Granična stanica = GranicniPrelaz ili „X gr.“ (u OP_Stanice „Granicna“ znači stanicu na granici, npr. „Subotica“, ne prelaz).
+        /// </summary>
+        internal const string StaniceSql = @"SELECT ID, Naziv, ISNULL(CAST(GranicniPrelaz AS int), 0), ISNULL(Kod, ''), ISNULL(UIC, ''), ISNULL(Drzava, ''), DuplikatOd, IzvorniID, CAST(Aktivna AS int)
+FROM planiranje.OP_Stanice";
+
         public static Sifarnici Ucitaj(SqlConnection c, Log log, SqlTransaction tx = null, string prefiks = null)
         {
             var s = new Sifarnici();
-            using (var cmd = new SqlCommand("SELECT ID, Opis, ISNULL(Granicna, 0), ISNULL(Kod, ''), ISNULL(Drzava, '') FROM dbo.stanice", c, tx))
-            using (var r = cmd.ExecuteReader())
-                while (r.Read()) s.Stanice.Add(new StanicaZapis { Id = r.GetInt32(0), Opis = r.GetString(1).Trim(), Granicna = Convert.ToInt32(r.GetValue(2)) == 1, Kod = r.GetString(3).Trim(), Drzava = r.GetString(4).Trim() });
+            var duplikati = new List<(string naziv, int cilj)>();
+            try
+            {
+                using (var cmd = new SqlCommand(StaniceSql, c, tx))
+                using (var r = cmd.ExecuteReader())
+                    while (r.Read())
+                    {
+                        var id = r.GetInt32(0); var naziv = r.GetString(1).Trim();
+                        int? dup = r.IsDBNull(6) ? (int?)null : r.GetInt32(6);
+                        int? izv = r.IsDBNull(7) ? (int?)null : r.GetInt32(7);
+                        if (izv.HasValue) s.StaroUNovo[izv.Value] = dup ?? id;
+                        if (dup.HasValue) { duplikati.Add((naziv, dup.Value)); continue; }
+                        if (r.GetInt32(8) == 0 && Regex.IsMatch(naziv, @"^(Nema|POČETAK PRUGE|KRAJ PRUGE|Km\s)", RegexOptions.IgnoreCase)) continue;   // nisu stanice
+                        s.Stanice.Add(new StanicaZapis
+                        {
+                            Id = id, Opis = naziv, Granicna = r.GetInt32(2) == 1 || Regex.IsMatch(naziv, @"\sgr\.?$", RegexOptions.IgnoreCase),
+                            Kod = r.GetString(3).Trim(), Uic = r.GetString(4).Trim(), Drzava = r.GetString(5).Trim(),
+                        });
+                    }
+            }
+            catch (SqlException ex)
+            {
+                log?.Greska("  upis u bazu: planiranje.OP_Stanice nije pročitana (" + ex.Message + ") – stanice se ne upisuju (NULL); prava: OP_920_tmp_v31.sql (GRANT SELECT ON planiranje.OP_Stanice).");
+                s.StaniceNisuUcitane = true;
+            }
             using (var cmd = new SqlCommand("SELECT PaSifra, ISNULL(PaNaziv, ''), ISNULL(PaDoNaziv, ''), ISNULL(PaKraj, ''), ISNULL(PaSifDrzave, ''), ISNULL(UIC, ''), ISNULL(Prevoznik, 0), ISNULL(Posiljalac, 0), ISNULL(Primalac, 0) FROM dbo.Partnerji", c, tx))
             using (var r = cmd.ExecuteReader())
                 while (r.Read())
@@ -100,6 +156,10 @@ namespace Saobracaj.Agent.CimProvera.Baza
             using (var cmd = new SqlCommand(Tmp("SELECT Tip, TekstNormalizovan, CiljniID FROM planiranje.tmpSinonimi", prefiks), c, tx))
             using (var r = cmd.ExecuteReader())
                 while (r.Read()) s.Sinonimi.Add(new SinonimZapis { Tip = r.GetString(0), Tekst = r.GetString(1), CiljniId = r.GetInt32(2) });
+            // v3.1: naziv duplikata iz OP_Stanice („Banatsko Veliko selo gr.“ → 163) je sinonim glavne stanice – posle sinonima iz tmpSinonimi (oni imaju prednost)
+            foreach (var (naziv, cilj) in duplikati)
+                if (!s.Sinonimi.Any(x => x.Tip == "STANICA" && x.Tekst == Slicnost.Stanica(naziv)))
+                    s.Sinonimi.Add(new SinonimZapis { Tip = "STANICA", Tekst = Slicnost.Stanica(naziv), CiljniId = cilj });
             // učestalost: samo čitanje postojećih tabela; bez prava (OP_913) se preskače – duplikati se tada biraju po šifri i ID-u
             try
             {
@@ -111,7 +171,12 @@ namespace Saobracaj.Agent.CimProvera.Baza
 WHERE ID IS NOT NULL GROUP BY ID";
                 using (var cmd = new SqlCommand(sql, c, tx) { CommandTimeout = 120 })
                 using (var r = cmd.ExecuteReader())
-                    while (r.Read()) s.UpotrebaStanica[r.GetInt32(0)] = r.GetInt32(1);
+                    while (r.Read())
+                    {
+                        // v3.1: OP_Jobs i dbo.TeretnicaStavke još čuvaju ID iz dbo.stanice – prevod na OP_Stanice (IzvorniID); bez para se ne broji
+                        if (!s.StaroUNovo.TryGetValue(r.GetInt32(0), out var novi)) continue;
+                        s.UpotrebaStanica[novi] = (s.UpotrebaStanica.TryGetValue(novi, out var b) ? b : 0) + r.GetInt32(1);
+                    }
             }
             catch (SqlException ex) { log?.Upozorenje("  upis u bazu: učestalost stanica nije pročitana (" + ex.Message + ") – duplikati se biraju po šifri i ID-u."); }
             return s.Pripremi();
@@ -166,6 +231,9 @@ WHERE ID IS NOT NULL GROUP BY ID";
             };
             foreach (var w in z.Split(' ').AsEnumerable().Reverse())
                 if (mapa.TryGetValue(w, out var x)) return x == "AT" ? new[] { "AT", "AU" } : new[] { x };
+            // v3.1 (1040 „BAR MONTENEGRO“): ostali nazivi iz rečnika zemalja (Model.Zemlje) – ISO → oznaka u OP_Stanice (RS → SRB, ME → MNE)
+            var iso = Model.Zemlje.Iso(Model.Zemlje.Nadji(zemlja ?? ""));
+            if (iso != null) return iso == "RS" ? new[] { "SRB" } : iso == "ME" ? new[] { "MNE" } : iso == "AT" ? new[] { "AT", "AU" } : new[] { iso };
             return new string[0];
         }
 
@@ -208,7 +276,10 @@ WHERE ID IS NOT NULL GROUP BY ID";
         private string ImeStanice(int id) => s.Stanice.FirstOrDefault(x => x.Id == id)?.Opis ?? id.ToString();
 
         /// <summary>v2.9.1: stanice iz šifarnika sa istom šifrom (npr. 1380 Wlasna i 1385 Kwidzyn – obe 51023119).</summary>
-        public List<int> StaniceSaKodom(string sifra) => s.Stanice.Where(x => KodPoklapa(sifra, x.KodCifre)).Select(x => x.Id).ToList();
+        public List<int> StaniceSaKodom(string sifra) => s.Stanice.Where(x => Sifra(sifra, x)).Select(x => x.Id).ToList();
+
+        /// <summary>v3.1: šifra iz dokumenta se poklapa sa Kod ili UIC stanice iz OP_Stanice.</summary>
+        internal static bool Sifra(string sifraDokumenta, StanicaZapis z) => KodPoklapa(sifraDokumenta, z.KodCifre) || KodPoklapa(sifraDokumenta, z.UicCifre);
 
         /// <summary>Država stanice iz šifarnika („SRB“, „IT“…), prazno ako nije upisana.</summary>
         public string DrzavaStanice(int id) => s.Stanice.FirstOrDefault(x => x.Id == id)?.Drzava ?? "";
@@ -231,6 +302,11 @@ WHERE ID IS NOT NULL GROUP BY ID";
             var ocene = new Dictionary<int, double>();
             var normalizovani = Varijante(tekst).Select(Slicnost.Stanica).Where(n => n.Length >= 2).Distinct().ToList();
             OceniVarijante(normalizovani, ocene, Dozvoljena);
+            // v3.1 (1040): kratak naziv stanice (3 slova, „BAR“) kao posebna reč – samo uz državu iz dokumenta (inače „BAR“ u nazivu firme)
+            if ((ocene.Count == 0 || ocene.Values.Max() < PragStanice) && drzave.Count > 0)
+                foreach (var w in normalizovani.SelectMany(n => n.Split(' ')).Where(w => w.Length == 3).Distinct())
+                    foreach (var st in s.Stanice.Where(x => x.Norm == w && drzave.Contains(x.Drzava) && Dozvoljena(x)))
+                        ocene[st.Id] = Math.Max(ocene.TryGetValue(st.Id, out var b0) ? b0 : 0, 0.92);
             // OCR šum oko naziva („P PRE PANCEVO GLAVNA“, „} PORTOGRUARO CAORLE ITALY“): nizovi od 1–4 uzastopne reči
             if (ocene.Count == 0 || ocene.Values.Max() < PragStanice)
             {
@@ -279,7 +355,7 @@ WHERE ID IS NOT NULL GROUP BY ID";
                 // „21001-3“ (5 cifara, crtica, kontrolna cifra) je oblik šifre stanice ŽS/KP i bez oznake zemlje
                 var izSrbije = drzave.Contains("SRB") || (p.Id.HasValue && DrzavaStanice(p.Id.Value) == "SRB") || Regex.IsMatch(sifra ?? "", @"^\s*(?:72\s*)?\d{5}\s*-\s*\d\s*$");
                 var srb = d.Length >= 7 && d.StartsWith("72") ? d.Substring(2) : (d.Length == 6 || d.Length == 5) && izSrbije ? d : "";
-                if (srb.Length >= 5 && !s.Stanice.Any(x => x.Drzava == "SRB" && KodPoklapa("72" + srb, x.KodCifre)) && !KodoviBezSifre.ContainsKey(srb))
+                if (srb.Length >= 5 && !s.Stanice.Any(x => x.Drzava == "SRB" && Sifra("72" + srb, x)) && !KodoviBezSifre.ContainsKey(srb))
                     KodoviBezSifre[srb] = Regex.Replace(tekst ?? "", @"\s+", " ").Trim() + ";" + (p.Id.HasValue && DrzavaStanice(p.Id.Value) == "SRB" ? p.Id + " " + ImeStanice(p.Id.Value) : "");
             }
         }
@@ -288,7 +364,7 @@ WHERE ID IS NOT NULL GROUP BY ID";
         {
             // šifra iz dokumenta bez naziva (ili OCR naziv): stanica sa istom šifrom je kandidat
             if (!string.IsNullOrWhiteSpace(sifra))
-                foreach (var st in s.Stanice.Where(x => dozvoljena(x) && KodPoklapa(sifra, x.KodCifre)))
+                foreach (var st in s.Stanice.Where(x => dozvoljena(x) && Sifra(sifra, x)))
                     if (!ocene.ContainsKey(st.Id) || ocene[st.Id] < 0.9) ocene[st.Id] = Math.Max(ocene.TryGetValue(st.Id, out var b) ? b : 0, 0.9);
             if (ocene.Count == 0) { p.Napomena = "stanica nije pronađena"; return; }
             var lista = ocene.Select(kv => (st: s.Stanice.First(x => x.Id == kv.Key), o: kv.Value)).OrderByDescending(x => x.o).ToList();
@@ -299,14 +375,14 @@ WHERE ID IS NOT NULL GROUP BY ID";
                 .OrderByDescending(x => drzave.Count > 0 && drzave.Contains(x.st.Drzava))
                 .ThenByDescending(x => x.o >= najbolja - 0.0001)
                 .ThenByDescending(x => Upotreba(x.st))
-                .ThenByDescending(x => sifra != null && KodPoklapa(sifra, x.st.KodCifre))
+                .ThenByDescending(x => sifra != null && Sifra(sifra, x.st))
                 .ThenBy(x => x.st.Id).First();
             p.Kandidati = string.Join("; ", lista.Take(3).Select(x => x.st.Id + " " + x.st.Opis + (x.st.Drzava.Length > 0 ? " (" + x.st.Drzava + ")" : "") + " " + x.o.ToString("0.00", CultureInfo.InvariantCulture)));
             // v2.9.1 (ispravka 16.11.): ista šifra kod više stanica različitih naziva (1380 Wlasna i 1385 Kwidzyn – 51023119), a naziv ih ne
             // razlikuje: pravilo 6 – stanica koja se najviše koristi u OP_Jobs/TeretnicaStavke; nijedna korišćena (ili ista upotreba) → NULL i kandidati
-            if (!string.IsNullOrWhiteSpace(sifra) && KodPoklapa(sifra, izbor.st.KodCifre))
+            if (!string.IsNullOrWhiteSpace(sifra) && Sifra(sifra, izbor.st))
             {
-                var ista = lista.Where(x => Math.Abs(x.o - izbor.o) < 0.0001 && x.st.Norm != izbor.st.Norm && KodPoklapa(sifra, x.st.KodCifre)).ToList();
+                var ista = lista.Where(x => Math.Abs(x.o - izbor.o) < 0.0001 && x.st.Norm != izbor.st.Norm && Sifra(sifra, x.st)).ToList();
                 if (ista.Count > 0)
                 {
                     var svi = new[] { izbor }.Concat(ista).ToList();
@@ -541,7 +617,7 @@ WHERE ID IS NOT NULL GROUP BY ID";
                 if (t.Contains(" " + x.Tekst + " ")) { p.Id = x.CiljniId; p.Pouzdanost = 90; p.Napomena = "granični prelaz „" + x.Tekst + "“"; return p; }
             foreach (var z in Drzave(zemlja))
             {
-                if (VisePrelaza.TryGetValue(z, out var vise))
+                if (VisePrelaza.TryGetValue(z, out var vise) && vise.Length > 0)
                 {
                     p.Kandidati = string.Join("; ", vise.Select(id => id + " " + ImeStanice(id)));
                     p.Napomena = "zemlja " + z + " ima više graničnih prelaza – samo po zemlji se ne određuje (NULL i kandidati)";
@@ -554,8 +630,14 @@ WHERE ID IS NOT NULL GROUP BY ID";
             return p;
         }
 
-        /// <summary>v2.9.1 (odluka 16.11.): zemlje sa više prelaza prema Srbiji – samo po zemlji se prelaz ne pogađa.</summary>
-        private static readonly Dictionary<string, int[]> VisePrelaza = new Dictionary<string, int[]> { ["HR"] = new[] { 381, 51 } };
+        /// <summary>
+        /// v2.9.1 (odluka 16.11.): zemlje sa više prelaza prema Srbiji – samo po zemlji se prelaz ne pogađa. v3.1: prelazi po nazivu iz OP_Stanice
+        /// (ID se razlikuje od dbo.stanice: Šid gr. 381 → 382, Bogojevo gr. 51 → 52).
+        /// </summary>
+        private static readonly Dictionary<string, string[]> VisePrelazaNazivi = new Dictionary<string, string[]> { ["HR"] = new[] { "SID GR", "BOGOJEVO GR" } };
+
+        private Dictionary<string, int[]> VisePrelaza => VisePrelazaNazivi.ToDictionary(kv => kv.Key,
+            kv => kv.Value.Select(n => s.Stanice.FirstOrDefault(z => z.Norm == n)?.Id ?? 0).Where(id => id > 0).ToArray());
 
         // ------------------------------------------------------------------------------------------- NHM
 

@@ -1,5 +1,19 @@
 # CimProvera – izmene programa
 
+## 2026-11-23 – v3.1: ispravke posle prvog kruga testiranja, OP_Stanice, provera bez GUI-ja, ukidanje CimRadionice (obrada pošte ostaje ISKLJUČENA)
+
+Odluke su u `docs/ODLUKE.md`, odeljak 16. Pravila 3.1 (novo pravilo R62-OBLIK).
+
+- **Ispravke (3.0.6 tačke 1–5):** R62-OBLIK (upisano, a ne po obliku → upozorenje sa predlogom); CIM unutar PDF-a sa više dokumenata; spisak kola bez sidara obrasca; kopije istog lista (jedan list, jedan posao, jedan izveštaj); „nije KP pošiljka“; mail od KP-a i izveštaj bez grešaka → samo interno; r9 „Wagon list“ sa OCR greškom; r29 kao donji red r62; r10 nečitka; „Platitelj“; „KP_9343“; UN broj; upis poslova (kopije, .xlsm, nepotpun spisak, prazna kola, tri mase, referenca, CIT 7); događaji (rečenice, opseg dana, nazivi mesta). Čitač L28.
+- **Svaka poruka dobija ishod;** uzrok dva preskočena maila (adresa „(disp@…“ u .msg) ispravljen.
+- **Stanice iz `planiranje.OP_Stanice`** (umesto `dbo.stanice`); `OP_920_tmp_v31.sql` (Izvor 'Provera', prevod tmp redova i sinonima), `OP_921_tmp_Prava_v31.sql` (GRANT SELECT na OP_Stanice, pokreće korisnik).
+- **`--proveri-folder`** (provera na laptopu bez GUI-ja, Izvor 'Provera', ništa se ne šalje) i **`paket-claude` / `Napravi-Paket.ps1`**.
+- **Analiza agenta za pregled** u `Analiza\<datum>\<NNN>_<vreme>_<naslov>\` + dnevni INDEKS, SAŽETAK, rezultati.jsonl.
+- **Čitanje preko API-ja** napravljeno i isključeno (`CitanjeApi`); `Instaliraj.ps1 -PostaviApiKljuc | -UkljuciApi | -IskljuciApi`. HTTP klijent čeka odobrenje biblioteke.
+- **Nulta tačka** = poslednji UID pre ponovnog uključivanja prosleđivanja: `Ukljuci-TestRezim.ps1 -PrvaPorukaOd "…"` / `-DoUid N`, komanda `nulta-tacka-arhiva --prva-poruka-od | --do-uid`.
+- **CimRadionica ukinuta** (projekat, GUI testovi, `InternalsVisibleTo`); lokalni tag `pre-uklanjanja-radionice`. Kalibracija i Primeri su regresioni testovi iz `Desktop\Testiranje\_Sacuvano_iz_radionice`.
+- **Forma tmpJobs** (aplikacija Saobracaj) prati formu JOBS; podaci agenta na delu „Agent“.
+
 ## 2026-11-20 – v3.0.5: priprema Test režima na serveru (obrada pošte ostaje ISKLJUČENA)
 
 Odluke su u `docs/ODLUKE.md`, odeljak 15.

@@ -106,12 +106,12 @@ namespace Saobracaj.Agent.CimProvera.Radionica
         private static MimeMessage IzMsg(MsgReader.Outlook.Storage.Message msg)
         {
             var m = new MimeMessage();
-            var od = msg.Sender?.Email;
-            if (!string.IsNullOrWhiteSpace(od) && od.Contains("@")) m.From.Add(new MailboxAddress(msg.Sender?.DisplayName ?? "", od));
+            var od = Adresa(msg.Sender?.DisplayName, msg.Sender?.Email);
+            if (od != null) m.From.Add(od);
             foreach (var r in msg.Recipients ?? new List<MsgReader.Outlook.Storage.Recipient>())
             {
-                if (string.IsNullOrWhiteSpace(r.Email) || !r.Email.Contains("@")) continue;
-                var a = new MailboxAddress(r.DisplayName ?? "", r.Email);
+                var a = Adresa(r.DisplayName, r.Email);
+                if (a == null) continue;
                 if (r.Type == MsgReader.Outlook.RecipientType.Cc) m.Cc.Add(a);
                 else if (r.Type == MsgReader.Outlook.RecipientType.Bcc) m.Bcc.Add(a);
                 else m.To.Add(a);
@@ -139,6 +139,20 @@ namespace Saobracaj.Agent.CimProvera.Radionica
             }
             m.Body = b.ToMessageBody();
             return m;
+        }
+
+        /// <summary>
+        /// v3.1 (3.0.6 tačka 6.1): adresa iz .msg bez izuzetka. Outlook ume da sačuva adresu sa zagradom ili navodnicima („(disp@kprevoz.co.rs“),
+        /// pa je MimeKit odbijao ceo mail („Invalid addr-spec token at offset 0“) – „FW:“ (TCL) i „Herne nach NoviSad, (HER-SAD83)“ su zato
+        /// preskočeni bez traga. Sada se uzima prva ispravna adresa iz teksta; bez nje adresa se izostavlja, a mail se i dalje uvozi.
+        /// </summary>
+        internal static MailboxAddress Adresa(string ime, string email)
+        {
+            var e = Regex.Match(email ?? "", @"[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)+").Value;
+            if (e.Length == 0) return null;
+            var n = Regex.Replace(ime ?? "", @"\p{Cc}", "").Trim();
+            try { return new MailboxAddress(n, e); }
+            catch (Exception) { try { return new MailboxAddress("", e); } catch (Exception) { return null; } }
         }
 
         /// <summary>Folder kao jedan mail: svi fajlovi su prilozi; mail.txt/mail.docx je telo (redovi „From:/Subject:/Date:“ na početku su zaglavlje).</summary>

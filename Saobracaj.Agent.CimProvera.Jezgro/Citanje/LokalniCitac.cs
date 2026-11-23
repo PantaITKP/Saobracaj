@@ -37,7 +37,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
     internal sealed class LokalniCitac : ICitacDokumenata, IDisposable
     {
         /// <summary>Menja se kada se promeni logika čitanja – stari keš se tada ne koristi.</summary>
-        public const string VerzijaCitaca = "L27";   // v3.0.4: pečat prevoznika u r58a (tri stanja i znak). L26 v3.0.3: kućica CIM/CUV – širi prozor kvadrata, „nesigurno“ bez okvira uz mastilo u okolini i uz ivicu strane. L25 v3.0.2: kućice sa X (nacrtan kvadrat uz šablon, X u kvadratu), mase po kolima (zaglavlje i ponovljena kolona spiska). L24 v3.0.1: mera čitljivosti polja (pokrivenost rečima), mastilo r58a, zemlje u svim oblicima. L23 v3.0 (e): opšti OCR kućice bez potvrde isečka ne dobija 0,85; pouzdanost delova r62. L22 v3.0 (0a.5): keš čuva reči i natpise po rubrikama; L21 v2.9.2: prelivanje r57, ponovni OCR r57/r58a, klasifikacija (Wagenliste, mreža obrasca); L20 v2.8.4: ciljani OCR – kućica van strane se preskače (ranije „Out of memory.“), L19: nastavak spiska kola CIT 23, orijentacija skena
+        public const string VerzijaCitaca = "L28";   // v3.1: obrazac CIM ima prednost nad pomenom spiska/fakture (40+ natpisa), strana sa više brojeva kola je spisak (ne CUV po imenu fajla), donji red r62 iz r29, Excel samo vidljivi listovi i redovi. L27 v3.0.4: pečat prevoznika u r58a (tri stanja i znak). L26 v3.0.3: kućica CIM/CUV – širi prozor kvadrata, „nesigurno“ bez okvira uz mastilo u okolini i uz ivicu strane. L25 v3.0.2: kućice sa X (nacrtan kvadrat uz šablon, X u kvadratu), mase po kolima (zaglavlje i ponovljena kolona spiska). L24 v3.0.1: mera čitljivosti polja (pokrivenost rečima), mastilo r58a, zemlje u svim oblicima. L23 v3.0 (e): opšti OCR kućice bez potvrde isečka ne dobija 0,85; pouzdanost delova r62. L22 v3.0 (0a.5): keš čuva reči i natpise po rubrikama; L21 v2.9.2: prelivanje r57, ponovni OCR r57/r58a, klasifikacija (Wagenliste, mreža obrasca); L20 v2.8.4: ciljani OCR – kućica van strane se preskače (ranije „Out of memory.“), L19: nastavak spiska kola CIT 23, orijentacija skena
         /// <summary>Menja se kada se promeni čitanje teksta strana (PDF tekst, OCR, slika strane) – tada se OCR ponavlja.</summary>
         public const string VerzijaTeksta = "L18";   // v2.8.4: orijentacija skena ispod 0,75 (OSD + proba 90°/270°), crno-beli sken, FreeText anotacije
 
@@ -311,11 +311,17 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             // v2.9.2 (3.1b): bez naslova obrasca CIM se prepoznaje po mreži rubrika (šablon poravnat: natpisi, brojevi i linije na
             // očekivanim mestima), ne po rečima u tekstu – opšti uslovi prodaje (Imerys, str. 6 u 11162026Scan150312.pdf) imaju reči
             // „consignor / consignee / carrier“, ali ne i mrežu obrasca
-            if (sidara >= 20 && !naslovSpiska)
+            // v3.1 (3.0.6 tačka 2.1, UID 007 str. 2 – 40 natpisa, UID 023 str. 6 – 74 natpisa): „spisak kola / CIT 23 / Faktura“ iz r9 i r18
+            // nije naslov – obrazac (40+ natpisa rubrika ili mreža rubrika) ima prednost nad ključnim rečima; strana sa obrascem se nikad ne
+            // svrstava u fakturu ni spisak (pravi spisak sa naslovom ima manje od 20 natpisa – vidi gore)
+            if (sidara >= 20)
             {
-                if (sidara >= 40 || MrezaObrasca(s)) { nadjeno.Add(sidara + " naziva rubrika"); return Vrati(TipDokumenta.Cim); }
-                nadjeno.Add(sidara + " reči kao nazivi rubrika, bez mreže obrasca – nije tovarni list");
-                return Vrati(TipDokumenta.Ostalo);
+                if (sidara >= 40 || MrezaObrasca(s)) { nadjeno.Add(sidara + " naziva rubrika" + (naslovSpiska ? " (pomen spiska u rubrikama nije naslov)" : "")); return Vrati(TipDokumenta.Cim); }
+                if (!naslovSpiska)
+                {
+                    nadjeno.Add(sidara + " reči kao nazivi rubrika, bez mreže obrasca – nije tovarni list");
+                    return Vrati(TipDokumenta.Ostalo);
+                }
             }
             // Spisak kola (CIT 23) po naslovu – pre carinskih (spisak navodi i MRN / carinski dokument)
             if (naslovSpiska && Ima("cit-23", "cit 23", "cit23", "spisak kola", "списак кола", "wagenliste") && sidara < 20) return Vrati(TipDokumenta.SpisakKola);
@@ -374,6 +380,12 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                 return Vrati(TipDokumenta.TranzitnaDeklaracija);
             if (Ima("entry summary declaration", "jedinstvena carinska isprava")) return Vrati(TipDokumenta.DrugaCarinska);
             if (spisakTekst && Ima("wagenliste", "spisak kola", "wagon list", "списак кола", "liste des wagons", "cit 23", "cit23") && sidara < 20) return Vrati(TipDokumenta.SpisakKola);
+
+            // v3.1 (3.0.6 tačka 2.4, UID 027 „CUV … ex256.pdf“ str. 3–7): strana bez natpisa obrasca sa više brojeva kola i kolonama spiska
+            // („PROG. MARCATURA TIPO ASSI … TARA“, „TOTALE DISTINTA“) je spisak kola, ne nov tovarni list – i kada ime fajla kaže CUV/CIM
+            var kolaNaStrani = BrojKolaNaStrani(s.Tekst);
+            if (sidara < 8 && ((kolaNaStrani >= 3 && (spisakTekst || Ima("marcatura", "distinta"))) || (kolaNaStrani >= 6 && Ima("tara", "wagon", "wagen", "kola", "vagon", "peso", "netto", "masa"))))
+            { nadjeno.Add(kolaNaStrani + " brojeva kola na strani – spisak kola"); return Vrati(TipDokumenta.SpisakKola); }
 
             // ---- ime fajla: samo kada sadržaj strane nije dao rezultat
             var poImenu = ExcelCitac.TipPoImenu(fajl);

@@ -227,7 +227,9 @@ namespace Saobracaj.Agent.CimProvera.Tests
             ["R49"] = s => s.C.R49 = new TekstRubrika(),
             ["R50"] = s => s.C.R50 = new TekstRubrika(),
             ["R58A"] = s => { s.C.R58a = F(new UgovorniPrevoznik(), "- / -"); s.C.R62.Preduzece = "2154"; },   // r62 = 3212 → KP2
-            ["R62"] = s => { s.C.R62.Zemlja = ""; s.C.R62.Stanica = ""; s.C.R62.Preduzece = ""; },
+            // v3.1 (odluka 1.1): R62 (greška) samo za PRAZNU rubriku na overenom listu; nepotpuna rubrika je R62-OBLIK (upozorenje)
+            ["R62"] = s => { s.C.R62 = new Identifikacija(); s.C.ElektronskiIspis = true; s.C.NapomenaIspisa = true; },
+            ["R62-OBLIK"] = s => { s.C.R62.Zemlja = ""; s.C.R62.Stanica = ""; s.C.R62.Preduzece = ""; },
             ["R21-DESC"] = s => { s.C.R21.ZaostaliTekstSablona = true; s.C.R21.ZaostaliTekst = "XXXX naziv robe"; },
             ["R21-UTI"] = s => s.C.R21.Uti.Add(new Uti { Tip = "22G1" }),
             ["R21-IMDG"] = s => { s.C.R23 = F(new TekstRubrika(), "X"); s.C.R21.UnBrojevi.Add("1203"); s.C.PomorskaDeonica = true; },

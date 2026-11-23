@@ -117,6 +117,8 @@ namespace Saobracaj.Agent.CimProvera
         {
             rez = new RezultatObrade();
             var sw = Stopwatch.StartNew();
+            // v3.1 (3.0.6 tačka 6.3): red na početku svakog maila – vidi se i dok traje obrada velikog maila
+            try { log.Info("obrađujem: UID " + u.Uid + " „" + (u.Poruka?.Subject ?? "") + "“ (" + (u.Poruka?.From.Mailboxes.FirstOrDefault()?.Address ?? "") + ")"); } catch { }
             try { rez.Korak = ObradiPoruku(u, ps); }
             finally
             {
@@ -334,6 +336,14 @@ namespace Saobracaj.Agent.CimProvera
                     Zapamti("nema CIM/CUV – bez odgovora", r, false);
                     return Korak.Gotova;
                 }
+                // v3.1 (3.0.6 tačka 2.3, UID 021): nijedan list nije KP pošiljka (prevozni put bez Srbije) – bez odgovora, bez posla i bez događaja
+                if (r.SamoNijeKp)
+                {
+                    log.Info("  UID " + uid.Id + ": " + Izvestaj.OpisListova(r, false) + " – nije KP pošiljka (prevozni put bez 72 / SRB / KP) – bez odgovora, bez posla.");
+                    ps.Status = "NijeKp";
+                    Zapamti("nije KP pošiljka – bez odgovora", r, false);
+                    return Korak.Gotova;
+                }
                 // v2.8.4 (6.2): isti tovarni list (ista r62, ili pošiljalac + r8 + relacija) sa nepromenjenim rubrikama je već prijavljen
                 var istiList = ponavljanja.IstiListovi(r);
                 if (istiList != null)
@@ -470,7 +480,7 @@ namespace Saobracaj.Agent.CimProvera
             Zabelezi("interni", poruka, primer);
             if (dryRun) { log.Info("    [dry-run] interni izveštaj za " + string.Join(", ", primaoci) + ": " + naslov); Console.WriteLine(telo); return; }
             Posalji(null, poruka);
-            log.Info("    interni izveštaj (" + (razlog == Izvestaj.RazlogKp ? "KP tovarni list, r62 = 3212" : "ručna provera") + ") poslat na " + string.Join(", ", primaoci) + ": " + naslov);
+            log.Info("    interni izveštaj (" + (razlog == Izvestaj.RazlogKp ? "KP tovarni list, r62 = 3212" : razlog == Izvestaj.RazlogNas ? "mail od KP" : razlog == Izvestaj.RazlogBezGresaka ? "bez grešaka – samo napomene" : "ručna provera") + ") poslat na " + string.Join(", ", primaoci) + ": " + naslov);
         }
 
         /// <summary>v2.8.1: interni izveštaj o CIT 7 (Test – IzvestajAdresa; Live – KopijaNa i UpozorenjaNa). Uvek na srpskom, nikad pošiljaocu.</summary>

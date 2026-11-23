@@ -133,6 +133,9 @@ namespace Saobracaj.Agent.CimProvera
                 var c = new Cit7Rezultat { Fajl = d.Fajl, Z = z };
                 var (veza, osnov, _) = Najbolji(z, uMailu);
                 if (veza == null) (veza, osnov, _) = Najbolji(z, raniji);
+                // v3.1 (3.0.6 tačka 4.14, UID 031): u mailu je tačno jedan tovarni list (isti mail kao CIT 7), a identifikatori nisu pouzdano pročitani –
+                // veza je taj list, kao i u upisu posla (interni izveštaj i upis se slažu)
+                if (veza == null && uMailu.Count == 1) { veza = uMailu[0]; osnov = new List<string> { "jedini tovarni list u istom mailu" }; }
                 c.Veza = veza; c.Osnov = osnov ?? new List<string>();
                 if (veza != null) c.Razlike = Razlike(z, veza);
                 else if (uMailu.Count > 0)

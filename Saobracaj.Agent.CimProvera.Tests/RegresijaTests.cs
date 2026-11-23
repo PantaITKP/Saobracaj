@@ -418,7 +418,9 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Ocekuje(i, Tezina.Upozorenje, "4", "R4-ISO", "Romania");
             Ocekuje(i, Tezina.Upozorenje, "21", "X30", "31 wgs");
             Ocekuje(i, Tezina.Upozorenje, "14", "R14");
-            Assert.AreEqual(5, i.Provera.BrojUpozorenja, Opis(i));   // + R16 (v3.0.1)
+            // v3.1 (odluka 16.1): r62 „83 007047 3832 951478“ na tekstualnom PDF-u – broj otpravljanja bez crtice → R62-OBLIK (upozorenje, sa predlogom)
+            Ocekuje(i, Tezina.Upozorenje, "62", "R62-OBLIK", "12345-6", primer: "95147-8");
+            Assert.AreEqual(6, i.Provera.BrojUpozorenja, Opis(i));   // + R16 (v3.0.1), + R62-OBLIK (v3.1)
             // ne sme
             NeSme(i, "KP7-NIJE-PLATILAC"); NeSme(i, "KP7-INFO"); NeSme(i, "KP57"); NeSme(i, "KP3"); NeSme(i, "R30"); NeSme(i, "R57"); NeSme(i, "R57-DEONICA"); NeSme(i, "R12"); NeSme(i, "R20"); NeSme(i, "R29"); NeSme(i, "R62");
             NeSme(i, "R58A"); NeSme(i, "R49"); NeSme(i, "OBRAZAC");

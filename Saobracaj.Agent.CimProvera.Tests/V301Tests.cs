@@ -270,20 +270,22 @@ namespace Saobracaj.Agent.CimProvera.Tests
         }
 
         [TestMethod]
-        public void Instalacija_alata_pravi_Syncfusion_dpapi_bez_kljuca_u_skripti()
+        public void Instalacija_agenta_tajne_samo_DPAPI_bez_kljuca_u_skripti()
         {
+            // v3.1: CimRadionica (i Instaliraj-CimRadionica.ps1) je uklonjena – isto pravilo važi za Instaliraj.ps1 agenta (Syncfusion i Claude API ključ)
             var koren = AppDomain.CurrentDomain.BaseDirectory;
             string skripta = null;
             for (var d = new DirectoryInfo(koren); d != null && skripta == null; d = d.Parent)
             {
-                var f = Path.Combine(d.FullName, "Saobracaj.Agent.CimRadionica", "Instaliraj-CimRadionica.ps1");
+                var f = Path.Combine(d.FullName, "Saobracaj.Agent.CimProvera", "Instaliraj.ps1");
                 if (File.Exists(f)) skripta = File.ReadAllText(f);
             }
             if (skripta == null) Assert.Inconclusive("skripta nije pronađena");
-            StringAssert.Contains(skripta, "--podesi-syncfusion");
             StringAssert.Contains(skripta, "-AsSecureString");
-            StringAssert.Contains(skripta, "Remove-Item Env:\\CIMPROVERA_SYNCFUSION");
+            StringAssert.Contains(skripta, "PostaviApiKljuc");
+            StringAssert.Contains(skripta, "api_kljuc.zahtev");
             Assert.IsFalse(System.Text.RegularExpressions.Regex.IsMatch(skripta, @"[A-Za-z0-9+/]{60,}={0,2}"), "ključ nije u skripti");
+            Assert.IsFalse(skripta.Contains("sk-ant-"), "API ključ nije u skripti");
             StringAssert.EndsWith(WordUPdf.PutanjeKljuca().Last(), Path.Combine("Saobracaj", "CimProvera", "Syncfusion.dpapi"));
         }
 

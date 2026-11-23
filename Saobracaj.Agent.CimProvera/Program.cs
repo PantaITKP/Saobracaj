@@ -45,7 +45,15 @@ namespace Saobracaj.Agent.CimProvera
   nulta-tacka-arhiva [--suvo] [--max-min 60]
                                    v3.0.5: nulta tačka = poslednji UID pokriven arhivom (arhiva\izvestaj.txt i indeks.csv, bez IMAP-a);
                                    samo dok je zadatak obrade isključen; rezervna kopija stanja, red u nulta_tacka.txt
-  --test-veze                      proverava pravila, šablon, OCR (tessdata), IMAP i SMTP, bez obrade
+      --do-uid N | --prva-poruka-od ""yyyy-MM-dd HH:mm""
+                                   v3.1: nulta tačka = poslednji UID PRE ponovnog uključivanja prosleđivanja
+  --proveri-folder <folder|.msg|.eml>… --izlaz <folder> [--zadrzi] [--offline] [--deo 20] [--radnika 2]
+                                   v3.1: provera na laptopu bez GUI-ja – poruke se obrađuju kao da stižu (po datumu slanja),
+                                   ništa se ne šalje; upis u planiranje.tmp* sa Izvor = 'Provera', posle izveštaja se briše
+                                   (osim uz --zadrzi); analiza po mailu, INDEKS, SAŽETAK, Zbirni Excel i paket za Claude
+  paket-claude --od yyyy-MM-dd [--do yyyy-MM-dd] [--izlaz folder]
+                                   v3.1: paket analiza agenta (Analiza\<datum>\…) za pregled; isto radi Napravi-Paket.ps1
+  --test-veze                     proverava pravila, šablon, OCR (tessdata), IMAP i SMTP, bez obrade
   --zastiti <vrednost>             DPAPI šifrovanje za config (pokrenuti pod servisnim nalogom)
   Word prilozi (.docx/.doc/.rtf) se pretvaraju u PDF preko Syncfusion DocIO; ključ je u Syncfusion.dpapi (Instaliraj.ps1)";
 
@@ -78,6 +86,11 @@ namespace Saobracaj.Agent.CimProvera
                     return 0;
                 }
                 if (a.Count > 0 && a[0] == "validate") return Validate(cfg, log, a.Skip(1).ToList());
+                // v3.1 (tačka 3): provera ispravki na folderu .msg/.eml (bez GUI-ja, bez slanja; upis Izvor = 'Provera', posle izveštaja se briše)
+                if (a.Count > 0 && a[0] == "--proveri-folder") return ProveraFoldera.Pokreni(cfg, log, a);
+                if (a.Count >= 2 && a[0] == "--proveri-folder-radnik") return ProveraFoldera.Radnik(a[1]);
+                // v3.1 (tačka 4): paket za Claude iz analiza agenta – paket-claude --od yyyy-MM-dd [--do yyyy-MM-dd] [--izlaz folder]
+                if (a.Count > 0 && a[0] == "paket-claude") return PaketAgenta(cfg, a);
                 if (a.Count > 2 && a[0] == "iz-kesa")
                 {
                     // iz-kesa <..._strane_....json> <ime fajla> [<json> <ime>…] [--interni] [--datum yyyy-MM-dd] [--izvestaj]:
@@ -297,10 +310,42 @@ namespace Saobracaj.Agent.CimProvera
             }
         }
 
+        /// <summary>
+        /// v3.1 (tačka 4): paket za Claude iz analiza agenta (Analiza\YYYY-MM-DD\NNN_…) za period [od, do]: analize, PRIMER-i, odgovori i originalni
+        /// prilozi iz arhive (bez slika iz potpisa), do 300 MB; preko toga bez originala, uz spisak. Podrazumevani izlaz: _Paket pored exe-a.
+        /// </summary>
+        private static int PaketAgenta(AgentConfig cfg, List<string> a)
+        {
+            string Op(string k) { var i = a.IndexOf(k); return i >= 0 && i + 1 < a.Count ? a[i + 1] : null; }
+            if (!DateTime.TryParseExact(Op("--od") ?? "", "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var od))
+            { Console.Error.WriteLine("Upotreba: paket-claude --od yyyy-MM-dd [--do yyyy-MM-dd] [--izlaz folder]"); return 1; }
+            var @do = DateTime.TryParseExact(Op("--do") ?? "", "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d0) ? d0 : DateTime.Today;
+            var izlaz = Op("--izlaz") ?? Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "_Paket");
+            if (string.IsNullOrEmpty(cfg.AnalizaFolder)) { Console.Error.WriteLine("AnalizaFolder je isključen (-)."); return 1; }
+            var folderi = Radionica.PaketClaude.FolderiAgenta(cfg.AnalizaFolder, od, @do);
+            var dani = Directory.Exists(cfg.AnalizaFolder) ? Directory.GetDirectories(cfg.AnalizaFolder).Where(d => DateTime.TryParseExact(Path.GetFileName(d), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var x) && x >= od && x <= @do).ToList() : new List<string>();
+            var zajednicki = dani.SelectMany(d => new[] { "INDEKS.md", "SAZETAK.md", "rezultati.jsonl" }.Select(f => Path.Combine(d, f))).Where(File.Exists).ToList();
+            var zip = Path.Combine(izlaz, "Claude_Agent_" + od.ToString("yyyy-MM-dd") + "_" + @do.ToString("yyyy-MM-dd") + ".zip");
+            // zajednički fajlovi dana dobijaju prefiks dana u zip-u
+            var privremeni = Path.Combine(Path.GetTempPath(), "cimprovera-paket-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(privremeni);
+            try
+            {
+                var kopije = zajednicki.Select(f => { var k = Path.Combine(privremeni, Path.GetFileName(Path.GetDirectoryName(f)) + "_" + Path.GetFileName(f)); File.Copy(f, k); return k; }).ToList();
+                var nap = Radionica.PaketClaude.Napravi(zip, "CimProvera – analize agenta " + od.ToString("dd.MM.yyyy.") + " – " + @do.ToString("dd.MM.yyyy.") + " (" + Environment.MachineName + ")", folderi, kopije, Radionica.PaketClaude.EmlIzAnalize);
+                Console.WriteLine("Paket: " + zip + " (" + folderi.Count + " mailova, " + (new FileInfo(zip).Length / 1048576.0).ToString("0.0", CultureInfo.InvariantCulture) + " MB)");
+                foreach (var x in nap) Console.WriteLine("  " + x);
+            }
+            finally { try { Directory.Delete(privremeni, true); } catch { } }
+            return 0;
+        }
+
         // ------------------------------------------------------------------------------------------- arhiva (v3.0, tačka 5)
 
         /// <summary>v3.0.3 (3.2): komande bez slanja pošte – SMTP transport se ne postavlja (arhiviranje: samo IMAP čitanje i upis u arhivu).</summary>
-        internal static bool BezSlanja(IList<string> a) => a != null && a.Count > 0 && (a[0] == "arhiviraj" || a[0] == "nulta-tacka-arhiva");
+        internal static bool BezSlanja(IList<string> a) => a != null && a.Count > 0 && (a[0] == "arhiviraj" || a[0] == "nulta-tacka-arhiva"
+            // v3.1: provera foldera i paket za Claude nikad ne šalju mail
+            || a[0] == "--proveri-folder" || a[0] == "--proveri-folder-radnik" || a[0] == "paket-claude");
 
         /// <summary>
         /// v3.0.3 (3.4): popis foldera na serveru (samo čitanje: UID, veličina, BODYSTRUCTURE) – broj i veličina svih poruka, prilozi PRIMER,
@@ -334,6 +379,9 @@ namespace Saobracaj.Agent.CimProvera
         /// </summary>
         internal static int ArhivirajSaZahtevom(AgentConfig cfg, Log log, List<string> a)
         {
+            // v3.1 (tačka 5): API ključ iz jednokratnog zahteva (Instaliraj.ps1 -PostaviApiKljuc) – zadatak arhiviranja radi pod servisnim nalogom
+            try { var opis = AgentConfig.PreuzmiZahtevApiKljuca(cfg.StanjeFolder); if (opis != null) log.Info(opis); }
+            catch (Exception ex) { log.Greska("API ključ nije šifrovan: " + ex.GetType().Name); }
             var zahtev = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "arhiviranje.zahtev");
             if (!File.Exists(zahtev)) return Arhiviraj(cfg, log, a);
             var uToku = Path.ChangeExtension(zahtev, ".u_toku");
@@ -881,7 +929,7 @@ UPDATE planiranje.tmpDokument SET JobID = NULL, TeretnicaID = NULL; DELETE FROM 
                     if (string.IsNullOrEmpty(cfg.Konekcija)) throw new InvalidOperationException("konekcija nije podešena" + (AgentConfig.OtvorenaKonekcija ? " (ključ Konekcija u otvorenom tekstu se ne koristi – samo Konekcija.dpapi)" : ""));
                     using (var c = Baza.UpisUBazu.Otvori(cfg.Konekcija))
                     using (var cmd = new System.Data.SqlClient.SqlCommand(@"SELECT SUSER_SNAME(), DB_NAME(),
-  HAS_PERMS_BY_NAME('planiranje.tmpJobs','OBJECT','INSERT') + HAS_PERMS_BY_NAME('planiranje.tmpTeretnicaStavke','OBJECT','DELETE') + HAS_PERMS_BY_NAME('dbo.stanice','OBJECT','SELECT') + HAS_PERMS_BY_NAME('dbo.Partnerji','OBJECT','SELECT') + HAS_PERMS_BY_NAME('dbo.NHM','OBJECT','SELECT')", c))
+  HAS_PERMS_BY_NAME('planiranje.tmpJobs','OBJECT','INSERT') + HAS_PERMS_BY_NAME('planiranje.tmpTeretnicaStavke','OBJECT','DELETE') + HAS_PERMS_BY_NAME('planiranje.OP_Stanice','OBJECT','SELECT') + HAS_PERMS_BY_NAME('dbo.Partnerji','OBJECT','SELECT') + HAS_PERMS_BY_NAME('dbo.NHM','OBJECT','SELECT')", c))
                     using (var r = cmd.ExecuteReader())
                     {
                         r.Read();

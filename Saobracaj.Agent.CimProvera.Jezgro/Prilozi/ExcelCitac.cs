@@ -41,15 +41,37 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
             if (tip != null)
                 return new List<Dokument> { new Dokument { Tip = tip, Strane = { 1 }, Opis = tip == TipDokumenta.Interni ? "interni obrazac KP (po imenu fajla)" : "najava (po imenu fajla)", Fajl = p.Naziv, Izvor = "excel" } };
 
-            DataSet ds;
-            using (var reader = ExcelReaderFactory.CreateReader(new MemoryStream(p.Sadrzaj)))
-                ds = reader.AsDataSet();
-
-            var redovi = new List<string[]>();
-            foreach (DataTable t in ds.Tables)
-                foreach (DataRow row in t.Rows)
-                    redovi.Add(SpojeniBrojKola(row.ItemArray.Select(c => Convert.ToString(c, System.Globalization.CultureInfo.InvariantCulture)?.Trim() ?? "").ToArray()));
+            var redovi = VidljiviRedovi(p.Sadrzaj).Select(SpojeniBrojKola).ToList();
             return AnalizaRedova(redovi, kp, p.Naziv, "excel", "Excel");
+        }
+
+        /// <summary>
+        /// v3.1 (3.0.6 tačka 4.2, UID 040 „CIT23 NHM 1001 Carpinis (public) - Busca.xlsm“: skriveni listovi „DB“ (1 962 kola) i „Foglio1“ (1 647 kola)
+        /// dali su „1823 prazna kola“; UID 013 – 31 umesto 27 kola): čitaju se samo VIDLJIVI listovi i vidljivi redovi. Ako bi svi redovi lista bili
+        /// „skriveni“ (format bez visine reda), filter po redu se ne primenjuje.
+        /// </summary>
+        internal static List<string[]> VidljiviRedovi(byte[] sadrzaj)
+        {
+            var rez = new List<string[]>();
+            using (var reader = ExcelReaderFactory.CreateReader(new MemoryStream(sadrzaj)))
+                do
+                {
+                    var stanje = (reader.VisibleState ?? "visible").ToLowerInvariant();
+                    var list = new List<(string[] red, bool skriven)>();
+                    while (reader.Read())
+                    {
+                        if (stanje != "visible") continue;
+                        var red = new string[reader.FieldCount];
+                        for (int i = 0; i < reader.FieldCount; i++)
+                            red[i] = Convert.ToString(reader.GetValue(i), System.Globalization.CultureInfo.InvariantCulture)?.Trim() ?? "";
+                        bool skriven;
+                        try { skriven = reader.RowHeight <= 0; } catch { skriven = false; }
+                        list.Add((red, skriven));
+                    }
+                    var filtriraj = list.Any(x => !x.skriven);
+                    rez.AddRange(list.Where(x => !filtriraj || !x.skriven).Select(x => x.red));
+                } while (reader.NextResult());
+            return rez;
         }
 
         /// <summary>

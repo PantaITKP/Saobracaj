@@ -154,9 +154,17 @@ namespace Saobracaj.Agent.CimProvera
                 foreach (var x in greske) sb.AppendLine("  – " + (string)x["vreme"] + " UID " + (long)x["uid"] + " „" + (string)x["naslov"] + "“: " + (string)x["greska"]);
             }
             sb.AppendLine();
+            // v3.1 (tačka 5): strane poslate na API i procena troška
+            var (apiStrana, apiUlaz, apiIzlaz) = Citanje.CitanjeApi.Brojac(stanje, dan);
+            sb.AppendLine("ČITANJE PREKO API-JA: strana " + apiStrana + ", tokena ulaz " + apiUlaz + " / izlaz " + apiIzlaz
+                + ", procena troška " + (apiUlaz / 1e6 * CenaApiUlaz + apiIzlaz / 1e6 * CenaApiIzlaz).ToString("0.00", CultureInfo.InvariantCulture) + " USD.");
+            sb.AppendLine();
             sb.AppendLine("Server " + server + ", program " + verzija + ". Detalji: log agenta i stanje\\dnevnik\\" + Path.GetFileName(Fajl(stanje, dan)) + ".");
             return sb.ToString();
         }
+
+        /// <summary>v3.1: cene API-ja po milionu tokena (postavlja agent iz config-a) – za procenu troška.</summary>
+        internal static double CenaApiUlaz = 2.0, CenaApiIzlaz = 10.0;
 
         private static string OznakaFajl(string stanje) => Path.Combine(Dir(stanje), Oznaka);
 

@@ -39,13 +39,15 @@ namespace Saobracaj.Agent.CimProvera
             public Dictionary<string, long> Uid = new Dictionary<string, long>();
             public List<string> Greske = new List<string>();
             public bool Ispravan => Greske.Count == 0;
+            /// <summary>v3.1: zadata granica (poslednji UID pre prosleđivanja); null = poslednji UID u arhivi.</summary>
+            public long? DoUid;
         }
 
         private static readonly Regex Zaglavlje = new Regex(@"^Arhiva .*? – (?<t>\d{4}-\d{2}-\d{2} \d{2}:\d{2} [+-]\d{2}:\d{2})\s*$");
         private static readonly Regex RedFoldera = new Regex(@"^\s+(?<f>\S.*?) \(UIDVALIDITY (?<v>\d+)\): na serveru (?<n>\d+) poruka, [^;]*?(, UID (?<a>\d+)–(?<b>\d+))?;.*; rupe \(nema u arhivi\): (?<r>.+?)\s*$");
 
         /// <summary>Nulta tačka iz izveštaja arhiviranja i indeksa arhive (bez IMAP-a).</summary>
-        internal static Rezultat Izracunaj(string izvestaj, IEnumerable<ZapisArhive> indeks, DateTimeOffset sada, TimeSpan maxStarost, string dolazni = "INBOX")
+        internal static Rezultat Izracunaj(string izvestaj, IEnumerable<ZapisArhive> indeks, DateTimeOffset sada, TimeSpan maxStarost, string dolazni = "INBOX", long? doUid = null)
         {
             var r = new Rezultat();
             var redovi = (izvestaj ?? "").Replace("\r", "").Split('\n');
@@ -80,7 +82,10 @@ namespace Saobracaj.Agent.CimProvera
                         r.Greske.Add(f.Folder + ": poslednji UID na serveru " + f.MaxNaServeru + ", a u arhivi " + maxArh + " (UIDVALIDITY " + f.UidValidity + ")");
                         continue;
                     }
-                    r.Uid[f.Folder] = maxArh;
+                    // v3.1 (PROMPT_v3.1 tačka 6.2): nulta tačka = poslednji UID PRE ponovnog uključivanja prosleđivanja priprema@ → agenti@ –
+                    // poruke koje su stigle posle toga (i dok agent još nije uključen) obrađuju se redom
+                    r.Uid[f.Folder] = doUid.HasValue ? Math.Min(maxArh, doUid.Value) : maxArh;
+                    r.DoUid = doUid;
                 }
                 // folder poslatih: sve na serveru u trenutku arhiviranja je ili u arhivi ili pre početne tačke (rupa nema)
                 else r.Uid[f.Folder] = f.MaxNaServeru;
@@ -109,7 +114,24 @@ namespace Saobracaj.Agent.CimProvera
             return opis;
         }
 
-        /// <summary>Komanda: nulta-tacka-arhiva [--suvo] [--max-min 60] [--bez-zadatka] [--zadatak "Saobracaj\Agent CimProvera"].</summary>
+        /// <summary>
+        /// v3.1: poslednji UID dolaznog foldera upisan u arhivu pre <paramref name="od"/> (vreme upisa .eml; bez fajla – datum iz indeksa). Poruke posle
+        /// toga su stigle kada je prosleđivanje ponovo uključeno.
+        /// </summary>
+        internal static long PoslednjiPre(Arhiva arhiva, List<ZapisArhive> zapisi, string dolazni, DateTime od)
+        {
+            var uv = zapisi.Where(x => string.Equals(x.Folder, dolazni, StringComparison.OrdinalIgnoreCase)).Select(x => x.UidValidity).DefaultIfEmpty(0).Max();
+            long max = 0;
+            foreach (var z in zapisi.Where(x => string.Equals(x.Folder, dolazni, StringComparison.OrdinalIgnoreCase) && x.UidValidity == uv))
+            {
+                var f = arhiva.Putanja(z.Folder, z.UidValidity, z.Uid);
+                var t = File.Exists(f) ? File.GetCreationTime(f) : DateTime.TryParse(z.Datum, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out var d) ? d : DateTime.MaxValue;
+                if (t < od && z.Uid > max) max = z.Uid;
+            }
+            return max;
+        }
+
+        /// <summary>Komanda: nulta-tacka-arhiva [--suvo] [--max-min 60] [--bez-zadatka] [--zadatak "…"] [--prva-poruka-od "yyyy-MM-dd HH:mm"] [--do-uid N].</summary>
         internal static int Pokreni(AgentConfig cfg, Log log, List<string> a)
         {
             string Op(string ime) { var i = a.IndexOf(ime); return i > 0 && i + 1 < a.Count ? a[i + 1] : null; }
@@ -124,7 +146,20 @@ namespace Saobracaj.Agent.CimProvera
             var koren = Program.ArhivaKoren(cfg);
             var izvF = Path.Combine(koren, "izvestaj.txt");
             if (!File.Exists(izvF)) { Console.Error.WriteLine("Nema " + izvF + " – prvo pokrenuti arhiviranje."); return 1; }
-            var r = Izracunaj(File.ReadAllText(izvF, Encoding.UTF8), new Arhiva(koren).Procitaj(), DateTimeOffset.Now, TimeSpan.FromMinutes(maxMin), cfg.DolazniFolder);
+            var arhiva = new Arhiva(koren);
+            var zapisi = arhiva.Procitaj().ToList();
+            // v3.1 (tačka 6.2): granica nulte tačke – --do-uid N, ili --prva-poruka-od "yyyy-MM-dd HH:mm" (poslednji UID upisan u arhivu PRE tog trenutka:
+            // vreme upisa .eml u arhivu, jer prosleđen mail zadržava datum originala), ili podrazumevano prva prosleđena poruka posle 20.11.2026.
+            long? doUid = long.TryParse(Op("--do-uid"), out var du) ? du : (long?)null;
+            var odT = Op("--prva-poruka-od");
+            if (doUid == null)
+            {
+                var od = DateTime.TryParse(odT ?? "", CultureInfo.GetCultureInfo("sr-Latn-RS"), DateTimeStyles.AssumeLocal, out var o1) || DateTime.TryParse(odT ?? "", CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out o1)
+                    ? o1 : new DateTime(2026, 11, 21);
+                doUid = PoslednjiPre(arhiva, zapisi, cfg.DolazniFolder, od);
+                Console.WriteLine("Prva prosleđena poruka od: " + od.ToString("dd.MM.yyyy HH:mm") + (odT == null ? " (podrazumevano – posle poslednjeg arhiviranja 20.11.)" : "") + " → nulta tačka INBOX UID " + doUid);
+            }
+            var r = Izracunaj(File.ReadAllText(izvF, Encoding.UTF8), zapisi, DateTimeOffset.Now, TimeSpan.FromMinutes(maxMin), cfg.DolazniFolder, doUid);
             if (!r.Ispravan)
             {
                 Console.Error.WriteLine("Nulta tačka NIJE postavljena:");

@@ -1,6 +1,6 @@
 # CimProvera – odluke i izuzeci od GLV-CIM
 
-Glavni izvor poslovnih odluka za agenta CimProvera i alat CimRadionica. Ažurira se u svakom zadatku.
+Glavni izvor poslovnih odluka za agenta CimProvera (alat CimRadionica je ukinut u 3.1 – odeljak 16.8). Ažurira se u svakom zadatku.
 Za svaku stavku su navedeni datum (ako je poznat) i izvor u zagradi. Važi poslednja odluka; zamenjene stavke su označene „~~zamenjeno~~“ ili „(zamenjuje …)“.
 
 **Izvori:**
@@ -32,6 +32,7 @@ Za svaku stavku su navedeni datum (ako je poznat) i izvor u zagradi. Važi posle
 | ANALIZA | `ANALIZA_automatski_upis_poslova.md` | 13.11.; predlog, zamenjen UPIS-om gde se razlikuje |
 | IZV13-14 / IZV15-16 / IZV16-17 | izveštaji iz foldera prompt | 13.–17.11. |
 | v2.9.1 / v2.9.2 / v2.9.3 / v3.0 | odgovarajući `PROMPT_v…` | 16.–17.11. |
+| v3.0.6 / v3.1 | `PROMPT_v3.0.6.md` (tačke 1–5), `PROMPT_v3.1.md`, `DOPUNA_v3.1_OP_Stanice.md`, `DOPUNA_v3.1_2_forma_tmpJobs.md` | 21.–23.11. |
 | JSON x.y | `meta.changelog` u `cim_validation_rules.json` | — |
 
 ---
@@ -1003,14 +1004,14 @@ Korisnik je 20.11. pregledao paket 3.0.4c i potvrdio merilo pečata. `Jezgro.dll
   - zadatak obrade je uključen;
   - agent upravo radi (muteks).
 - **Nulta tačka po folderu:**
-  - INBOX = poslednji arhivirani UID (= poslednji na serveru);
+  - INBOX = ~~poslednji arhivirani UID (= poslednji na serveru)~~ (zamenjuje 16.6: poslednji UID PRE ponovnog uključivanja prosleđivanja);
   - INBOX.Sent = poslednji UID na serveru u trenutku arhiviranja. Sve do njega je ili u arhivi ili pre početne tačke; rupa nema.
 - **Upis u `stanje.json`:**
   - pozicija čitanja (`poslednji_uid`) i `nulta_tacka_uid`;
   - vreme nulte tačke = vreme arhiviranja.
 
   Pozicija se nikad ne vraća unazad. Pre izmene se pravi kopija `stanje\arhiva\pre-nulte-tacke-<vreme>\stanje.json`, a red ide u `nulta_tacka.txt` pored exe-a.
-- **Poruke do nulte tačke** agent ne obrađuje. Ostaju u arhivi i po potrebi se obrađuju u CimRadionici.
+- **Poruke do nulte tačke** agent ne obrađuje. Ostaju u arhivi ~~i po potrebi se obrađuju u CimRadionici~~ (zamenjuje 16.7–16.8: CimRadionica je ukinuta; provera na laptopu je `--proveri-folder`).
 - **Stanje 20.11. (pre uključivanja):** agent je stao na INBOX UID 846 (18.11.), arhiva pokriva UID 191–899 (19.11. 15:10). Bez nove nulte tačke agent bi krenuo od 847.
 - **Posle hitnog isključivanja** ponovno uključivanje daje novu nultu tačku: mailovi stigli dok je agent bio isključen su u arhivi, ali ih agent ne obrađuje.
 - **Nulta tačka Test režima:** — *upisuje se pri uključivanju (red iz `nulta_tacka.txt`).*
@@ -1030,7 +1031,7 @@ Korisnik je 20.11. pregledao paket 3.0.4c i potvrdio merilo pečata. `Jezgro.dll
   - **upis poslova** (novi, izmenjeni, isti, teretnice, stavke) i greške upisa;
   - **greške obrade.**
 
-### 15.5 Testiranje (CimRadionica)
+### 15.5 Testiranje (CimRadionica) – ~~zamenjeno~~ (16.7, 16.8)
 
 - Kartica **Testiranje** i komanda `CimRadionica.exe --testiranje [--neuspele]` rade isto (`TestiranjeObrada`):
   1. nove .msg/.eml iz foldera Testiranje → radni prostor „Testiranje“;
@@ -1075,3 +1076,102 @@ Korisnik je 20.11. pregledao paket 3.0.4c i potvrdio merilo pečata. `Jezgro.dll
   - UIDVALIDITY ostaje, a nove poruke dobijaju UID od 900.
   - Nulta tačka pri uključivanju je 899 za INBOX (prazan folder na serveru) i 6 za Sent (pozicija se ne vraća unazad).
   - Folderi se ne brišu ni ne prave ponovo: ako to ipak promeni UIDVALIDITY, arhiva otvara novi podfolder `<folder>@<uidvalidity>`.
+
+## 16. v3.1 – ispravke posle prvog kruga testiranja, OP_Stanice, provera bez GUI-ja, ukidanje CimRadionice (21.–23.11.)
+
+Izvori: v3.0.6 (tačke 1–5), v3.1, dopune OP_Stanice i forma tmpJobs. Tačke 6–8 iz 3.0.6 zamenjene su tačkama 2–6 iz 3.1 (korisnik, 23.11.).
+**Model posla (grupa 1 = dolazak, grupa 2 = odlazak, Stanica1/2/3) nije deo 3.1** – dolazi kao 3.2; u 3.1 grupe ostaju kako jesu (korisnik, 23.11.).
+
+### 16.1 Odluke korisnika 1.1–1.6 (21.11.)
+
+1. **Upisano, ali ne po formatu → upozorenje sa predlogom**, nikad „nedostaje“ ni greška.
+   - Za r62 je dodato novo pravilo **R62-OBLIK** (upozorenje): nedostaje deo (zemlja / stanica / preduzeće / broj) ili broj otpravljanja nije u obliku `12345-6`. Predlog se sastavlja iz pročitanog („3212 161400“ → „72 240036 3212 16140-0“; deo koji nije pročitan je `X`).
+   - Šest cifara bez crtice prijavljuje se samo kada je r62 pročitana iz teksta (tekstualni PDF, Excel, Word), ne sa OCR-a (crtica se na skenu često gubi).
+   - **R62** (greška) ostaje samo za **praznu** rubriku na overenom listu (3.0.2); prazna r62 bez overe ostaje upozorenje „Posle overe …“.
+   - Pravila 3.1 (`cim_validation_rules.json`), regresija: „LDV Busca – Carpinis“ (r62 „83 007047 3832 951478“ sa tekstualnog PDF-a) dobija R62-OBLIK (snimak ažuriran).
+2. **Zemlja punim nazivom** („Republic of Belarus“) → R1-ISO / R4-ISO upozorenje. Spisak naziva zemalja je dopunjen (BY, RU, LT, LV, EE, ES, PT, GB, DK, SE, NO, FI, LU, KZ, GE, CN i troslovne oznake).
+3. **R24/R25 prazni kod intermodalnog voza** → greška, bez izmene.
+4. **Radionička potvrda i CIM 6 sporazum** → ručna provera, bez izmene.
+5. **KP-ov tovarni list poslat od KP-a** → interni izveštaj, bez izmene.
+6. **Podrazumevane odluke:**
+   - CUV praznih kola bez NHM u r24 → ništa;
+   - izveštaj bez grešaka (samo napomene) → **ne ide pošiljaocu**, samo interna kopija „[INTERNO] Bez grešaka – …“;
+   - povratak praznih → grupa 2 utovarenog voza: **odloženo za 3.2** (model posla), u 3.1 ostaje postojeće vezivanje povratka;
+   - nova verzija lista sa drugom oznakom (Coal 17 → Coal 20) → Referenca = r8 poslednje verzije; ranija vrednost ostaje u `tmpJobsIstorija` i u oznakama za vezivanje (naslovi niti). Nova kolona „dodatne oznake“ nije uvedena (izmena šeme).
+
+### 16.2 Prepoznavanje dokumenata (3.0.6 tačka 2)
+
+- **Obrazac ima prednost nad rečima:** strana sa 40+ natpisa obrasca ili sa mrežom rubrika je CIM/CUV i kada r9 pominje fakturu ili spisak (UID 007 str. 2, 023 str. 6). Verzija čitača **L28** (keš OCR-a se obnavlja).
+- **Spisak kola bez sidara obrasca:** < 8 natpisa i (≥ 3 broja kola uz „spisak / marcatura / distinta …“ ili ≥ 6 brojeva kola uz „tara / wagon / kola / peso …“) → spisak kola, ne „tovarni list nepoznatog obrasca“ (UID 027, str. 3–7).
+- **Kopije istog lista:** r62 nepouzdana, iste tri mase iz r25 (±0,1 %) i isti obrazac → jedan list, jedan posao, jedan izveštaj; INTERNO „Isti list u N kopije – nalazi su prijavljeni jednom“ (UID 009, 044, Scan130104).
+- **Pošiljka van Srbije** (UID 021): bez 72 / SRB / RS / KP / 3212 / srpske stanice ili prelaza na prevoznom putu → status **NijeKp**: bez KP pravila, bez izveštaja, bez posla i bez događaja.
+- **Mail od KP-a** (interni pošiljalac) → samo interni izveštaj „[INTERNO] Mail od KP – …“.
+- **Svaka poruka dobija ishod.** Uzrok dva preskočena maila iz kruga 1: adresa pošiljaoca u .msg u obliku „(disp@kprevoz.co.rs“ obarala je uvoz (MimeKit „Invalid addr-spec“), a greška je išla samo u spisak grešaka. Adresa se sada izdvaja iz teksta; neuspeh uvoza ili obrade → `NijeObradjen` + INTERNO.
+
+### 16.3 Lažni nalazi (3.0.6 tačka 3)
+
+- **r9 „Wagon list“ sa OCR greškom** („list“, „gon list“, „1. list“, „výkaz“, „CIT 23“): blaže prepoznavanje važi **samo** za proveru „spisak naveden u r9 / r18“ (G3, X9, X20). Opšte prepoznavanje priloga iz r9 ostaje strogo (inače lažni X26 / R18-SPISAK).
+- **r29 = donji red r62** („3414, 092542“, UID 026) → premešta se u r62 (preduzeće / broj), r29 je nečitka (bez greške „mesto/datum“).
+- **r10** pročitana samo delimično (samo zemlja ili samo stanica, pokrivenost < 0,6) → INTERNO „r10 nečitka“, ne greška pošiljaocu.
+- **r7 „Platitelj / Platac / Plátce / Płatnik“** = platilac; „Platitelj u RS za KP 3212: X“ → platilac za SRB je X.
+- **Ponuda „KP_9343“** se prepoznaje; „KP 2026“ (godina) i „3212“ (UIC) nisu broj ponude.
+- **UN broj** posle cifre („50UN 1942“) se prepoznaje; „UN“ unutar reči nije oznaka. r21 sa X na skenu bez RID oznaka → INTERNO, ne greška.
+
+### 16.4 Upis poslova (3.0.6 tačka 4)
+
+- Kopije istog lista se ne sabiraju (2609,8 → 1304,9 t; UID 044). Kopija = iste tri mase i ista (ili nepoznata) otpravna/uputna.
+- Excel: skriveni listovi (.xlsm „DB“, „Foglio1“) se ne čitaju – samo vidljiv list (28 kola, ne 1 823).
+- **Spisak nepotpun** (kola bez tare ili neta, ili zbir ≠ „Ukupno“) → mase iz r25 (sve tri), broj kola sa spiska, napomena u poreklu (1037, 1022). Kada r25 nije pouzdano pročitana (sken, Coal 20), upisuje se samo ono što je na spisku, uz INTERNO „tara i bruto proveriti ručno“ (provera 23.11.).
+- Spisak bez bruta, r25 dosledna, neto se razlikuje > 5 % → sve tri mase iz r25 (1011).
+- **Prazna kola:** jedna masa = tara; bruto = tara, neto 0.
+- BrojPonude: godine 1990–2039 i 3212 nisu ponuda. Referenca: oznaka voza ostaje cela („SAD-HER 81“), „O04…“ → „004…“, tekst izjave iz r7 nije referenca; zamena: r62 broj sa slovima, pa naslov maila.
+- Otpravna / uputna čiji tekst nije u šifarniku → NULL + INTERNO (bez pogađanja).
+- CIT 7: primalac = samo naziv i adresa (bez natpisa rubrike i ostataka okvira).
+- Događaji iz maila se vezuju preko dokumenata maila i broja voza (10 dana) i kada spisak stigne pre CIM-a.
+
+### 16.5 Događaji (3.0.6 tačka 5)
+
+- Rečenice se ne seku posle datuma i skraćenica; red koji ima samo datum/vreme spaja se sa prethodnim.
+- Opseg dana „19/20.11.“ → prvi dan. „late reply / response“ nije kašnjenje.
+- Nazivi mesta na drugim jezicima (Szabadka → Subotica, Hidasnémeti, Rajka …).
+
+### 16.6 Nulta tačka (zamenjuje 15.3, korisnik 23.11.)
+
+- **Nulta tačka = poslednji UID pre ponovnog uključivanja prosleđivanja.** `Ukljuci-TestRezim.ps1 -PrvaPorukaOd "yyyy-MM-dd HH:mm"` (ili `-DoUid N`); bez parametra skripta sama traži prvu poruku stiglu posle 21.11. (vreme `.eml` u arhivi).
+- Stanje 23.11.: arhiva INBOX 1–899, Sent 1–6, od 19.11. ništa nije stiglo → nulta tačka 899 / 6. Poruke 847–899 se ne obrađuju i ostaju samo u arhivi.
+
+### 16.7 Provera bez GUI-ja (`--proveri-folder`) i izlaz agenta za pregled
+
+- `CimProvera.exe --proveri-folder <folder|.msg|.eml>… --izlaz <folder> [--zadrzi] [--offline]`: poruke se obrađuju kao da stižu (po datumu slanja), ništa se ne šalje (prazan SMTP transport), upis u `planiranje.tmp*` sa **`Izvor = 'Provera'`** (CONTEXT_INFO „Prov“, OP_920); posle izveštaja se redovi `Provera` brišu (osim `--zadrzi`). Prethodni redovi `Provera` se brišu na početku.
+- Svaki ulazni fajl dobija ishod (uvezen / nije uvezen i zašto / obrađen / nije obrađen). Isti Message-ID iz dva fajla se obrađuje jednom.
+- **Isto ime ne gazi drugi mail:** folder analize je `<NNN>_<vreme>_<naslov>`; poruka u arhivi je po UID-u; uvezena poruka nosi deo hash-a.
+- **Analiza agenta na serveru:** `Analiza\<yyyy-MM-dd>\<NNN>_<HHmm>_<naslov>\` (ANALIZA.md, rezultat.json, PRIMER, slike strana, odgovor.html) i dnevni `INDEKS.md`, `SAŽETAK.md`, `rezultati.jsonl`. Ključ `AnalizaFolder` (podrazumevano `Analiza` pored exe-a).
+- **Paket:** `Napravi-Paket.ps1 -Od <datum> [-Do <datum>]` → `_Paket\Claude_Agent_<od>_<do>.zip`: analize, PRIMER-i, tekst odgovora i originalni prilozi (bez slika potpisa) do 300 MB; preko toga bez originala uz spisak `ORIGINALI_NISU_U_PAKETU.md`. Bez lozinki, DPAPI fajlova i connection string-a (filter `Zbirno.Tajna`).
+
+### 16.8 Ukidanje CimRadionice (23.11.)
+
+- Projekat `Saobracaj.Agent.CimRadionica` uklonjen iz rešenja i repoa; lokalni tag `pre-uklanjanja-radionice` (e605d85). GUI testovi alata uklonjeni; nevizuelni delovi (analiza, rezultat.json, PRIMER, slike strana, INDEKS, SAŽETAK, rezultati.jsonl, paket) ostaju u Jezgru (`Radionica\*`) i koristi ih agent.
+- Radni prostori su pre brisanja kopirani u `Desktop\Testiranje\_Sacuvano_iz_radionice\<prostor>\` (Osnovni, Testiranje, Kalibracija, Primeri, `_sifarnici_kopija`).
+- **Kalibracija i Primeri su regresioni skup** (`SacuvaniProstoriTests`): mailovi nisu u repou (lični i poslovni podaci); test ih čita iz sačuvanog foldera (bez foldera: Inconclusive), a snimak ishoda je u `<prostor>\_regresija\` (van repoa).
+- Podaci alata u bazi: brišu se samo redovi `Izvor = 'Alat'` u `planiranje.tmp*`; `tmpSinonimi` i `tmpNHM` ostaju.
+
+### 16.9 Stanice iz `planiranje.OP_Stanice` (dopuna OP_Stanice)
+
+- Sve stanice (otpravna/uputna, Stanica1/2/3, granični prelazi, mesta događaja, sinonimi STANICA/GRANICA) se traže u `planiranje.OP_Stanice` (samo čitanje; pravo `OP_921_tmp_Prava_v31.sql`). `dbo.stanice` se više ne koristi.
+- Duplikati (`DuplikatOd`) su sinonimi glavne stanice (ID = `COALESCE(DuplikatOd, ID)`). Neaktivni redovi koji nisu stanice (Nema, POČETAK/KRAJ PRUGE, km) se preskaču.
+- Granični prelaz = `GranicniPrelaz = 1` („Šid gr.“); `Granicna = 1` je granična stanica („Subotica“).
+- OP_Jobs i dalje nosi stare ID-jeve `dbo.stanice`: brojevi upotrebe se prevode preko `IzvorniID`.
+- Prevod postojećih tmp redova (`Izvor = 'Agent'`) i sinonima: `OP_920_tmp_v31.sql` (tabela `tmpPrevodStanica`); stanica bez para → NULL + napomena, bez pogađanja.
+- Nedoslednosti u OP_Stanice za proveru korisnika: `NazivStari` ne odgovara (324 Stara Pazova ← „Stari Popovac“, 307 Mršinci ← „Slatina“), Lovosice `Drzava = 'CH'`, „Prijepolje gr.“ spojeno sa „Prijepolje teretna“.
+
+### 16.10 Čitanje preko API-ja (napravljeno, ISKLJUČENO)
+
+- Prekidač `CitanjeApi` (podrazumevano isključeno). Šalje se samo strana sa OCR < 0,80 za CIM/CUV/spisak, nesigurnom vrstom strane ili nečitkim poljem. Keš po hash-u strane; dnevni limit `ApiDnevniLimitStrana` (300) → lokalni OCR + INTERNO; greška API-ja → lokalni OCR.
+- Odgovor: vrsta strane + rubrike 1, 4, 7, 8, 9, 10, 13, 16, 18, 21, 23, 24, 25, 29, 57, 58a, 62 sa citatom i pouzdanošću. **Bez citata nije dokaz.** Provera: kontrolne cifre stanice i kola, zbir masa, poređenje sa lokalnim OCR-om → neslaganje ide u INTERNO.
+- Model `claude-sonnet-5-5` (opciono `ApiModelVrsta` za vrstu strane), prompt caching. Ključ samo DPAPI za svc_cimprovera (`Instaliraj.ps1 -PostaviApiKljuc`, `Read-Host -AsSecureString`); u logu samo „ključ učitan: da/ne“ i broj poslatih strana. Dnevni sažetak: strane i procena troška.
+- HTTP klijent (zvanični C# SDK, NuGet „Anthropic“) **nije dodat** – nova biblioteka čeka potvrdu korisnika (odeljak 1). Do tada `IApiKlijent` nema implementaciju i čitanje preko API-ja ne može da se uključi.
+
+### 16.11 Forma tmpJobs (dopuna 2)
+
+- `frmTmpJobs` prati formu JOBS (`Planiranje\Forme\frmOPJobs.cs`): ista polja, nazivi i redosled kartica (Opšte, Relacija, Roba 1, Roba 2), izbori sa nazivima, stanice iz OP_Stanice. Sve je samo za čitanje (bez snimanja, brisanja i prenosa).
+- Podaci agenta su na posebnom delu „Agent“ (Agent, Dokumenti, Poreklo polja, Istorija, Napomena); prazno polje sa tekstom iz dokumenta koji nije nađen u šifarniku prikazuje se bojom. Filteri: period upisa, tekst, izvor (Agent / Provera / Alat), samo prazni; „Osveži“ i „Otvori teretnicu“.

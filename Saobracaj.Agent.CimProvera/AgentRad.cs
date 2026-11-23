@@ -57,6 +57,9 @@ namespace Saobracaj.Agent.CimProvera
             try
             {
                 log.Info("Program " + VerzijaPrograma + ", pravila " + pravila.Verzija + ".");
+                // v3.1 (tačka 5): čitanje preko API-ja – u logu samo da li je uključeno i da li je ključ učitan (nikad ključ ni sadržaj)
+                log.Info("Čitanje preko API-ja: " + (cfg.CitanjeApi ? "uključeno (" + cfg.ApiModel + ", limit " + cfg.ApiDnevniLimitStrana + " strana/dan), ključ učitan: " + (string.IsNullOrEmpty(cfg.ApiKljuc) ? "ne" : "da") + ", klijent: nije ugrađen (čeka odobrenje biblioteke)" : "isključeno") + ".");
+                DnevniSazetak.CenaApiUlaz = cfg.ApiCenaUlaz; DnevniSazetak.CenaApiIzlaz = cfg.ApiCenaIzlaz;
                 if (stanje.NultaTackaNalog != null)
                     log.Info("Nulta tačka: vreme reseta " + (stanje.NultaTacka.HasValue ? stanje.NultaTacka.Value.ToString("dd.MM.yyyy HH:mm:ss zzz") : "–") + ", UID " + (stanje.NultaTackaUid > 0 ? stanje.NultaTackaUid + " (" + stanje.NultaTackaNalog + ", UIDVALIDITY " + stanje.NultaTackaUidValidity + ")" : "još nije zapisan (zapisuje se u ovom krugu)") + " – obrađuju se samo poruke primljene posle reseta.");
                 log.Info("Sanduče: " + cfg.Nalog + " (From " + cfg.PosiljalacIzvestaja + ", Reply-To " + cfg.ReplyTo + (cfg.Rezim == Rezim.Test ? ", test primalac " + cfg.IzvestajAdresa : "") + ", režim " + cfg.Rezim + ")");
@@ -280,6 +283,15 @@ namespace Saobracaj.Agent.CimProvera
                 throw;
             }
             if (!dryRun) try { DnevniSazetak.ZapisiPoruku(cfg.StanjeFolder, DateTime.Now, ulaz, rez); } catch (Exception ex) { log.Upozorenje("  UID " + uid.Id + ": dnevnik nije upisan: " + ex.Message); }
+            // v3.1 (tačka 4): analiza za pregled (zamena za CimRadionicu) – ANALIZA.md, rezultat.json, PRIMER, slike strana, odgovor; dnevni INDEKS/SAŽETAK
+            if (!dryRun && !string.IsNullOrEmpty(cfg.AnalizaFolder) && rez.Korak != Korak.PrivremenaGreska)
+                try
+                {
+                    var eml = string.IsNullOrEmpty(cfg.ArhivaFolder) ? null : new Arhiva(cfg.ArhivaFolder).Putanja(f.FullName, f.UidValidity, uid.Id);
+                    var folder = Radionica.AgentAnaliza.Zapisi(cfg.AnalizaFolder, ulaz, rez, pravila, cfg.UpisUBazu, eml);
+                    log.Info("  UID " + uid.Id + ": analiza → " + folder);
+                }
+                catch (Exception ex) { log.Upozorenje("  UID " + uid.Id + ": analiza za pregled nije upisana: " + ex.Message); }
             return rez.Korak;
         }
 

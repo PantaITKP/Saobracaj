@@ -86,6 +86,10 @@ namespace Saobracaj.Agent.CimProvera.Pravila
         public bool KpRezim;
         public List<Nalaz> Nalazi = new List<Nalaz>();
         public bool ZaRucnuProveru;
+        /// <summary>v3.1 (3.0.6 tačka 3.8): broj primeraka istog lista u mailu (1 = samo ovaj); nalazi se prijavljuju jednom.</summary>
+        public int IstiListKopija = 1;
+        /// <summary>v3.1 (3.0.6 tačka 2.3): prevozni put nema Srbiju (72 / SRB / KP / srpska stanica) – nije KP pošiljka: bez pravila, posla i događaja.</summary>
+        public bool NijeKp;
         /// <summary>v3.0.1 (3.5): dosije je prepoznao isti tovarni list iz ranijeg maila („UID 46“) – mail se vezuje za taj posao i kada je r62 nesiguran.</summary>
         public string DosijeVeza;
         /// <summary>v3.0.1 (3.5): skenirana i overena verzija već proverenog digitalnog lista (isti list – ne dodaje nova kola ni mase).</summary>
@@ -108,6 +112,8 @@ namespace Saobracaj.Agent.CimProvera.Pravila
         /// <summary>Svi prilozi maila i kako je svaki klasifikovan („Trainlist.xlsx – spisak tovarnih jedinica“) – za izveštaj.</summary>
         public List<string> OpisPriloga = new List<string>();
         public bool ImaTovarniList => Listovi.Count > 0;
+        /// <summary>v3.1 (3.0.6 tačka 2.3): svi listovi su pošiljke van Srbije – bez odgovora, posla i događaja.</summary>
+        public bool SamoNijeKp => Listovi.Count > 0 && Listovi.All(l => l.NijeKp);
         public int BrojGresaka => Listovi.Sum(l => l.Nalazi.Count(n => n.Tezina == Tezina.Greska));
         public int BrojUpozorenja => Listovi.Sum(l => l.Nalazi.Count(n => n.Tezina == Tezina.Upozorenje));
         public bool Ispravan => ImaTovarniList && BrojGresaka == 0;
@@ -119,11 +125,13 @@ namespace Saobracaj.Agent.CimProvera.Pravila
         public string UvodDosijea;
         /// <summary>v3.0.1 (2.3): samoprovera pre slanja – nalazi za pošiljaoca bez pouzdanog dokaza („list: pravilo rN“); prazno = sve u redu.</summary>
         public List<string> BezDokaza = new List<string>();
+        /// <summary>v3.1 (3.0.6 tačka 2.5): mail je poslao neko iz KP-a (priprema@, disp@, @kprevoz.co.rs) – izveštaj je samo interni.</summary>
+        public bool InterniPosiljalac;
 
         /// <summary>Isti rezultat bez nalaza "samo interno" (izveštaj za spoljnog pošiljaoca).</summary>
         public RezultatProvere BezInternih() => new RezultatProvere
         {
-            Dokumenti = Dokumenti, NijeImplementirano = NijeImplementirano, GreskePravila = GreskePravila, OpisPriloga = OpisPriloga, UvodDosijea = UvodDosijea,
+            Dokumenti = Dokumenti, NijeImplementirano = NijeImplementirano, GreskePravila = GreskePravila, OpisPriloga = OpisPriloga, UvodDosijea = UvodDosijea, InterniPosiljalac = InterniPosiljalac,
             Listovi = Listovi.Select(l => new RezultatLista { Dokument = l.Dokument, Cim = l.Cim, Oznaka = l.Oznaka, KpRezim = l.KpRezim, ZaRucnuProveru = l.ZaRucnuProveru, Nalazi = l.Nalazi.Where(n => !n.SamoInterno).ToList() }).ToList(),
         };
     }
@@ -172,7 +180,7 @@ namespace Saobracaj.Agent.CimProvera.Pravila
 
         public RezultatProvere Proveri(UlazProvere u)
         {
-            var rez = new RezultatProvere { Dokumenti = u.Dokumenti };
+            var rez = new RezultatProvere { Dokumenti = u.Dokumenti, InterniPosiljalac = u.InterniPosiljalac };
             rez.NijeImplementirano = NijeImplementirano(p);
 
             var listovi = u.Dokumenti.Where(d => TipDokumenta.JeTovarniList(d.Tip)).SelectMany(d => d.Cim.Select(c => (d, c))).ToList();
@@ -183,6 +191,30 @@ namespace Saobracaj.Agent.CimProvera.Pravila
             {
                 var glavni = g.OrderByDescending(x => x.c.PouzdanostStrane <= 0 ? 1.0 : x.c.PouzdanostStrane).ThenBy(x => listovi.IndexOf(x)).First();
                 foreach (var x in g) if (!ReferenceEquals(x.c, glavni.c)) kopijaOd[x.c] = glavni.c;
+            }
+            // v3.1 (3.0.6 tačke 2.2 i 3.8, UID 044 – 004NISBAR26 u tri primerka, UID 009 – CIM u dva primerka): r62 nije pouzdano pročitana, ali sve
+            // tri mase iz r25 su iste (± 0,1 %) i ista je vrsta (CIM/CUV) – kopija istog lista: nalazi jednom, uz „isti list u N kopija“
+            var bezKljuca = listovi.Where(x => string.IsNullOrEmpty(x.c.NeprepoznatObrazac) && !kopijaOd.ContainsKey(x.c) && !kopijaOd.Values.Contains(x.c)).ToList();
+            for (int i = 0; i < bezKljuca.Count; i++)
+            {
+                if (kopijaOd.ContainsKey(bezKljuca[i].c)) continue;
+                var mi = Baza.PosaoIzDokumenata.Mase(bezKljuca[i].c);
+                if (!(mi.neto > 0 && mi.tara > 0 && mi.bruto > 0)) continue;
+                for (int j = i + 1; j < bezKljuca.Count; j++)
+                {
+                    if (kopijaOd.ContainsKey(bezKljuca[j].c)) continue;
+                    if (!R62Nepouzdana(bezKljuca[i].c) && !R62Nepouzdana(bezKljuca[j].c)) continue;   // dve pouzdane r62 – samo grupa iznad
+                    if (!string.Equals(bezKljuca[i].c.Obrazac, bezKljuca[j].c.Obrazac, StringComparison.OrdinalIgnoreCase)) continue;
+                    var mj = Baza.PosaoIzDokumenata.Mase(bezKljuca[j].c);
+                    bool Ista(double? x, double? y) => x > 0 && y > 0 && Math.Abs(x.Value - y.Value) <= 0.001 * Math.Max(x.Value, y.Value);
+                    if (!(Ista(mi.neto, mj.neto) && Ista(mi.tara, mj.tara) && Ista(mi.bruto, mj.bruto))) continue;
+                    // glavni: bolje pročitana (pouzdana r62, pa veća pouzdanost strane)
+                    var (gl, ko) = R62Nepouzdana(bezKljuca[i].c) && !R62Nepouzdana(bezKljuca[j].c) || bezKljuca[j].c.PouzdanostStrane > bezKljuca[i].c.PouzdanostStrane + 0.02
+                        ? (bezKljuca[j].c, bezKljuca[i].c) : (bezKljuca[i].c, bezKljuca[j].c);
+                    foreach (var kv in kopijaOd.Where(kv => ReferenceEquals(kv.Value, ko)).ToList()) kopijaOd[kv.Key] = gl;
+                    kopijaOd[ko] = gl;
+                    if (ReferenceEquals(ko, bezKljuca[i].c)) break;
+                }
             }
             int rb = 0;
             foreach (var (dok, cim) in listovi)
@@ -205,6 +237,7 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                 };
                 var brKopija = kopijaOd.Count(x => ReferenceEquals(x.Value, cim));
                 if (brKopija > 0) rl.Oznaka += " (+" + brKopija + " " + (brKopija == 1 ? "kopija" : "kopije") + ")";
+                if (brKopija > 0) rl.IstiListKopija = brKopija + 1;
 
                 // Obrazac nije prepoznat (ili poravnanje nije pouzdano): rubrike se ne proveravaju nasumično – ručna provera.
                 if (!string.IsNullOrEmpty(cim.NeprepoznatObrazac))
@@ -219,6 +252,16 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                     continue;
                 }
 
+                // v3.1 (3.0.6 tačka 2.3): pošiljka bez Srbije u prevoznom putu – nije KP pošiljka: pravila se ne primenjuju, samo INTERNO napomena
+                if (!Provere.KpPosiljka(cim, u.Dokumenti))
+                {
+                    var tn = u.Engleski ? "Not a KP consignment: the route (boxes 13, 57, 62, stations, wagon list) does not include Serbia (72 / SRB / KP) – no check, no job."
+                                        : "Nije KP pošiljka: prevozni put (r13, r57, r62, stanice, spisak) nema Srbiju (72 / SRB / KP) – bez provere, bez posla.";
+                    rl.Nalazi.Add(new Nalaz { Pravilo = "NIJE-KP", Rubrika = "–", Tezina = Tezina.Info, TezinaPravila = Tezina.Info, Tekst = tn, Uputstvo = tn, SamoInterno = true, Kljuc = "nije-kp" });
+                    rl.NijeKp = true;
+                    rez.Listovi.Add(rl);
+                    continue;
+                }
                 // v3.0.2 (2.2): vrsta dokumenta (CIM / CUV) – X u kućici, naziv obrasca, NHM 9922 / prazna kola, naziv fajla; kada se znaci
                 // razilaze – INTERNO „vrsta dokumenta nesigurna“ i bez pravila koja zavise od vrste (R30, KP7-PLATILAC, KP3, KP57)
                 var vrsta = Provere.VrstaDokumenta(k);
@@ -345,6 +388,13 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                     }
                 }
                 rl.Nalazi = SpojiPoRubrici(rl.Nalazi);
+                // v3.1 (3.0.6 tačka 3.8): isti list u više kopija – nalazi su prijavljeni jednom
+                if (rl.IstiListKopija > 1)
+                {
+                    var tk = u.Engleski ? "The same consignment note in " + rl.IstiListKopija + " copies – findings are reported once."
+                                        : "Isti list u " + rl.IstiListKopija + " kopij" + (rl.IstiListKopija <= 4 ? "e" : "a") + " – nalazi su prijavljeni jednom.";
+                    rl.Nalazi.Add(new Nalaz { Pravilo = "KOPIJE", Rubrika = "–", Tezina = Tezina.Info, TezinaPravila = Tezina.Info, Tekst = tk, Uputstvo = tk, SamoInterno = true, Kljuc = "kopije" });
+                }
                 // v2.9.2 (1): ponuda nije proverena (baza nedostupna) – pošiljaocu ništa dok se platilac ne proveri
                 if (rl.Nalazi.Any(x => x.Kljuc == "ponuda-baza")) rl.ZaRucnuProveru = true;
                 // v2.9.2 (3.5): kontrola pre slanja – svaka reč koju PDF primer dopisuje mora biti iz dokumenta, X šablon ili iz rečnika

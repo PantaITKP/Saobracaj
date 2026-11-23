@@ -134,8 +134,14 @@ namespace Saobracaj.Agent.CimProvera.Radionica
                 case "NemaCim": case "SamoSpisak": return "nema CIM/CUV – bez odgovora";
                 case "NeprocitanoBezCim": return "prilozi nisu pročitani, mail ne pominje CIM – bez poruke";
                 case "NeprocitanoRucnaProvera": return "prilozi nisu pročitani – interna ručna provera";
+                case "NijeKp": return "nije KP pošiljka (prevozni put bez Srbije) – bez odgovora, bez posla";
             }
-            if (vrste.Contains("interni")) return "interni izveštaj (" + (r.Provera != null && r.Provera.Listovi.Any(l => l.KpRezim) ? "KP tovarni list" : "ručna provera") + ")";
+            if (vrste.Contains("interni"))
+            {
+                var raz = r.Provera == null ? null : Izvestaj.RazlogInternog(r.Provera, null);
+                return "interni izveštaj (" + (raz == Izvestaj.RazlogNas ? "mail od KP" : raz == Izvestaj.RazlogBezGresaka ? "bez grešaka – samo napomene"
+                    : r.Provera != null && r.Provera.Listovi.Any(l => l.KpRezim) ? "KP tovarni list" : "ručna provera") + ")";
+            }
             if (vrste.Contains("izvestaj")) return "izveštaj pošiljaocu" + (vrste.Contains("kopija") ? " + interna kopija" : "");
             if (vrste.Contains("kopija")) return "izveštaj samo interno (više od 25 primalaca)";
             if (r.Provera != null && r.Provera.ImaTovarniList && r.Provera.BrojGresaka + r.Provera.BrojUpozorenja == 0) return "ispravan tovarni list – bez odgovora";

@@ -12,7 +12,7 @@
     <Nullable>disable</Nullable>
     <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
     <!-- verzija programa; v2.9.0: upis u planiranje.tmp* (pravila ostaju 2.8.4, meta.version u cim_validation_rules.json) -->
-    <Version>3.0.5</Version>
+    <Version>3.1.0</Version>
   </PropertyGroup>
 
   <ItemGroup>
@@ -21,6 +21,7 @@
     <None Include="Reset-CimProvera.ps1" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Ukljuci-TestRezim.ps1" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Iskljuci-Hitno.ps1" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Napravi-Paket.ps1" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

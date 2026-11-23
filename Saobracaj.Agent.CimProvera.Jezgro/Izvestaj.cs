@@ -164,10 +164,15 @@ namespace Saobracaj.Agent.CimProvera
             n = Regex.Replace(n, @"\s{2,}", " ").Trim();
             // v2.8.3: ime fajla koje počinje sa „CIM“/„CUV“ („CIM draft GK30…“) – oznaka obrasca se ne ponavlja („Tovarni list CIM draft GK30…“)
             n = Regex.Replace(n, @"\b(?:CIM|CUV)\s+(?=(?:CIM|CUV)\b)", "", RegexOptions.IgnoreCase);
-            return interno == RazlogKp ? "[INTERNO] KP tovarni list – " + n : interno == RazlogRucna ? "[INTERNO] Ručna provera – " + n : n;
+            return interno == RazlogKp ? "[INTERNO] KP tovarni list – " + n : interno == RazlogRucna ? "[INTERNO] Ručna provera – " + n
+                 : interno == RazlogNas ? "[INTERNO] Mail od KP – " + n : interno == RazlogBezGresaka ? "[INTERNO] Bez grešaka – " + n : n;
         }
 
         public const string RazlogKp = "kp", RazlogRucna = "rucna";
+        /// <summary>v3.1 (3.0.6 tačka 2.5, UID 040): mail je poslao neko iz KP-a – odgovor je samo interni, bez obzira kome je mail upućen.</summary>
+        public const string RazlogNas = "nas";
+        /// <summary>v3.1 (odluka 1.6, UID 049): izveštaj bez grešaka (samo napomene) se ne šalje pošiljaocu – ide samo interna kopija.</summary>
+        public const string RazlogBezGresaka = "bez-gresaka";
 
         /// <summary>
         /// v2.8: izveštaj je samo interni (nikad pošiljaocu maila) kada je list izdao KP (r62, preduzeće 3212 – te greške su naše)
@@ -176,10 +181,12 @@ namespace Saobracaj.Agent.CimProvera
         public static string RazlogInternog(RezultatProvere r, PravilaSkup p)
         {
             // v2.8.4: nepouzdano pročitana r62 (rukom upisana na skenu) ne određuje KP tovarni list
-            if (r.Listovi.Any(l => l.Cim != null && !l.Cim.R62.NepouzdanaZaOdluke && p.Kp.JeKpSifra(l.Cim.R62.Preduzece))) return RazlogKp;
+            if (r.Listovi.Any(l => l.Cim != null && !l.Cim.R62.NepouzdanaZaOdluke && (p == null ? l.KpRezim : p.Kp.JeKpSifra(l.Cim.R62.Preduzece)))) return RazlogKp;
             if (r.Listovi.Any(l => l.ZaRucnuProveru || !string.IsNullOrEmpty(l.Cim?.NeprepoznatObrazac))) return RazlogRucna;
             // v3.0.2 (4): CIT 18 (prateći dokument prevoznika) nikad ne ide pošiljaocu – samo INTERNO
             if (r.Listovi.Count > 0 && r.Listovi.All(l => l.Cit18)) return RazlogRucna;
+            if (r.InterniPosiljalac) return RazlogNas;
+            if (r.Listovi.Count > 0 && r.BrojGresaka == 0) return RazlogBezGresaka;
             return null;
         }
 
@@ -190,7 +197,7 @@ namespace Saobracaj.Agent.CimProvera
         public static string UvodInternogKratak(string razlog, RezultatProvere r, string posiljalac, string naslovMaila, DateTime? datum)
         {
             var sb = new StringBuilder();
-            sb.Append("INTERNO – " + (razlog == RazlogKp ? "KP tovarni list" : "ručna provera") + ".");
+            sb.Append("INTERNO – " + (razlog == RazlogKp ? "KP tovarni list" : razlog == RazlogNas ? "mail od KP" : razlog == RazlogBezGresaka ? "bez grešaka (samo napomene)" : "ručna provera") + ".");
             var o = new List<string>();
             if (!string.IsNullOrWhiteSpace(posiljalac)) o.Add(posiljalac.Trim());
             if (datum.HasValue) o.Add(datum.Value.ToString("dd.MM. HH:mm"));
@@ -201,6 +208,16 @@ namespace Saobracaj.Agent.CimProvera
             if (razlog == RazlogKp)
             {
                 sb.Append(" Tovarni list je izdao KP (r62, preduzeće 3212) – nalazi su naši i ne šalju se pošiljaocu.");
+                return sb.ToString();
+            }
+            if (razlog == RazlogNas)
+            {
+                sb.Append(" Mail je poslao neko iz KP-a – izveštaj je samo interni i ne ide ni pošiljaocu ni primaocima maila.");
+                return sb.ToString();
+            }
+            if (razlog == RazlogBezGresaka)
+            {
+                sb.Append(" Tovarni list nema grešaka, samo napomene – izveštaj se ne šalje pošiljaocu (odluka 21.11.).");
                 return sb.ToString();
             }
             var listovi = r?.Listovi ?? new List<RezultatLista>();
@@ -255,6 +272,8 @@ namespace Saobracaj.Agent.CimProvera
         /// <summary>Uvodna rečenica internog izveštaja (šta je razlog i da ništa nije poslato pošiljaocu).</summary>
         public static string UvodInternog(string razlog, string posiljalac) =>
             (razlog == RazlogKp ? "Interni izveštaj: tovarni list je izdao KP (r62, preduzeće 3212) – greške su naše i ne šalju se pošiljaocu"
+             : razlog == RazlogNas ? "Interni izveštaj: mail je poslao neko iz KP-a – izveštaj se ne šalje spoljnim adresama"
+             : razlog == RazlogBezGresaka ? "Interni izveštaj: tovarni list nema grešaka, samo napomene – pošiljaocu se ne šalje"
                                 : "Interni izveštaj: tovarni list je na ručnoj proveri (nečitljive rubrike ili neprepoznat obrazac) – pošiljaocu se ništa ne šalje dok se list ne pregleda")
             + (string.IsNullOrEmpty(posiljalac) ? "." : " (" + posiljalac + ").");
 

@@ -174,6 +174,7 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                     return (string.Join(", ", delovi), null, false);
                 }
                 case "R62":
+                case "R62-OBLIK":
                 {
                     var r = k.C.R62;
                     var delovi = new List<string>();

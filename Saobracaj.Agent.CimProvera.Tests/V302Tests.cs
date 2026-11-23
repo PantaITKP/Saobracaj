@@ -133,7 +133,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
         {
             var s = new MotorTests.ScenarioJavni();
             s.C.R29 = new MestoDatum { Status = StatusRubrike.Prazno };
-            s.C.R62.Broj = ""; s.C.R62.Preduzece = "";
+            s.C.R62 = new Identifikacija();   // v3.1 (1.1): „posle overe … greškom“ važi za PRAZNU r62; nepotpuna je R62-OBLIK (upozorenje, test V31)
             var svi = s.Proveri().Listovi.SelectMany(l => l.Nalazi).ToList();
             foreach (var pr in new[] { "R29", "R62" })
             {

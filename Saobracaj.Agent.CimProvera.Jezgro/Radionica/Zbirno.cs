@@ -211,7 +211,7 @@ namespace Saobracaj.Agent.CimProvera.Radionica
 
         // ------------------------------------------------------------------------------------------- paket (2.9)
 
-        private static readonly Regex Tajna = new Regex(@"(?i)(password\s*=|pwd\s*=|user id\s*=|integrated security\s*=|data source\s*=|initial catalog\s*=|\.dpapi\b|lozinka\s*[:=])", RegexOptions.Compiled);
+        internal static readonly Regex Tajna = new Regex(@"(?i)(password\s*=|pwd\s*=|user id\s*=|integrated security\s*=|data source\s*=|initial catalog\s*=|\.dpapi\b|lozinka\s*[:=])", RegexOptions.Compiled);
 
         /// <summary>
         /// Paket za analizu (zip): Zbirni Excel, poređenje (ako postoji), za svaki izabran mail .eml + folder rezultata + _Analiza (ako postoji),

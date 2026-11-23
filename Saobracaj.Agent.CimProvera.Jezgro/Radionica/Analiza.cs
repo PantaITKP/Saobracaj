@@ -29,10 +29,12 @@ namespace Saobracaj.Agent.CimProvera.Radionica
                 rb.ToString("000") + "_" + s.Datum.ToString("yyyyMMdd-HHmm", CultureInfo.InvariantCulture) + "_" + RadniProstor.BezbednoIme(s.Naslov, 60));
 
         /// <summary>Analiza jedne poruke (iz rezultata obrade). Vraća folder.</summary>
-        public static string Napisi(string koren, string verzija, int rb, RezultatAlata ra, string prethodna = null, string sledeca = null)
+        public static string Napisi(string koren, string verzija, int rb, RezultatAlata ra, string prethodna = null, string sledeca = null) =>
+            NapisiU(Folder(koren, verzija, rb, ra.Stavka), rb, ra, prethodna, sledeca);
+
+        /// <summary>v3.1 (tačka 4): analiza jedne poruke u zadati folder (agent: Analiza\&lt;datum&gt;\&lt;NNN&gt;_&lt;vreme&gt;_&lt;naslov&gt;).</summary>
+        public static string NapisiU(string f, int rb, RezultatAlata ra, string prethodna = null, string sledeca = null)
         {
-            var s = ra.Stavka;
-            var f = Folder(koren, verzija, rb, s);
             Directory.CreateDirectory(f);
             foreach (var x in Directory.GetFiles(f)) File.Delete(x);
             var strane = Path.Combine(f, "strane");
@@ -333,9 +335,12 @@ namespace Saobracaj.Agent.CimProvera.Radionica
             Zbirno(koren, verzija, stavke.Select(x => (x.rb, x.ra.Json, x.folder)).ToList());
 
         /// <summary>INDEKS.md, SAZETAK.md i rezultati.jsonl iz svih foldera _Analiza\&lt;verzija&gt;\NNN_… (rezultat.json).</summary>
-        public static void ZbirnoIzFoldera(string koren, string verzija)
+        public static void ZbirnoIzFoldera(string koren, string verzija) =>
+            ZbirnoUFolderu(Path.Combine(koren, "_Analiza", RadniProstor.BezbednoIme(verzija, 30)), verzija);
+
+        /// <summary>v3.1 (tačka 4): INDEKS.md, SAZETAK.md i rezultati.jsonl iz svih NNN_… foldera zadatog foldera (agent: jedan dan).</summary>
+        public static void ZbirnoUFolderu(string baza, string naslov)
         {
-            var baza = Path.Combine(koren, "_Analiza", RadniProstor.BezbednoIme(verzija, 30));
             if (!Directory.Exists(baza)) return;
             var l = new List<(int, JObject, string)>();
             foreach (var d in Directory.GetDirectories(baza))
@@ -344,12 +349,14 @@ namespace Saobracaj.Agent.CimProvera.Radionica
                 var f = Path.Combine(d, "rezultat.json");
                 if (m.Success && File.Exists(f)) l.Add((int.Parse(m.Groups[1].Value), JObject.Parse(File.ReadAllText(f, Encoding.UTF8)), d));
             }
-            Zbirno(koren, verzija, l);
+            ZbirnoU(baza, naslov, l);
         }
 
-        public static void Zbirno(string koren, string verzija, List<(int rb, JObject json, string folder)> stavke)
+        public static void Zbirno(string koren, string verzija, List<(int rb, JObject json, string folder)> stavke) =>
+            ZbirnoU(Path.Combine(koren, "_Analiza", RadniProstor.BezbednoIme(verzija, 30)), verzija, stavke);
+
+        public static void ZbirnoU(string baza, string verzija, List<(int rb, JObject json, string folder)> stavke)
         {
-            var baza = Path.Combine(koren, "_Analiza", RadniProstor.BezbednoIme(verzija, 30));
             Directory.CreateDirectory(baza);
             var ind = new StringBuilder();
             ind.AppendLine("# Indeks – " + verzija).AppendLine();

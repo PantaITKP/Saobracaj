@@ -78,6 +78,15 @@ namespace Saobracaj.Agent.CimProvera.Baza
         /// </summary>
         public string Izvor = IzvorAgent;
         public const string IzvorAgent = "Agent", IzvorAlat = "Alat";
+        /// <summary>v3.1 (tačka 3): provera ispravki na laptopu (--proveri-folder) – redovi se posle izveštaja brišu (OP_920 dodaje vrednost u CHECK).</summary>
+        public const string IzvorProvera = "Provera";
+
+        /// <summary>v3.1: izvor iz podešavanja („Alat“, „Provera“, inače „Agent“).</summary>
+        public static string NormIzvor(string izvor) =>
+            string.Equals(izvor, IzvorAlat, StringComparison.OrdinalIgnoreCase) ? IzvorAlat : string.Equals(izvor, IzvorProvera, StringComparison.OrdinalIgnoreCase) ? IzvorProvera : IzvorAgent;
+
+        /// <summary>CONTEXT_INFO za podrazumevanu vrednost kolone Izvor (OP_919/OP_920): „Alat“ 0x416C6174, „Prov“ 0x50726F76, inače prazno (Agent).</summary>
+        internal static string KontekstIzvora(string izvor) => NormIzvor(izvor) == IzvorAlat ? "0x416C6174" : NormIzvor(izvor) == IzvorProvera ? "0x50726F76" : "0x00";
         private bool? imaIzvor;
 
         /// <summary>v3.0.3: šifarnici pre prve provere (grupe NHM za vrstu dokumenta – Provere.NhmGrupe); greška se samo beleži.</summary>
@@ -91,7 +100,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
         private string Iz(string alias = null)
         {
             if (imaIzvor == null) imaIzvor = Skalar("SELECT COL_LENGTH('planiranje.tmpJobs', 'Izvor')") is object o && !(o is DBNull);
-            return imaIzvor.Value ? " AND " + (alias != null ? alias + "." : "") + "Izvor = '" + (Izvor == IzvorAlat ? IzvorAlat : IzvorAgent) + "'" : "";
+            return imaIzvor.Value ? " AND " + (alias != null ? alias + "." : "") + "Izvor = '" + NormIzvor(Izvor) + "'" : "";
         }
 
         /// <summary>Šifarnici (za testove se mogu zadati unapred).</summary>
@@ -137,13 +146,14 @@ namespace Saobracaj.Agent.CimProvera.Baza
             var ishod = new IshodUpisa();
             promeneMaila = ishod.Promene;
             istiListIzUid.Clear();
+            dokumentiMaila.Clear();
             var svoja = spoljna == null;
             c = svoja ? Otvori(konekcija) : spoljna.Connection;
             try
             {
                 if (sif == null) Sifarnici = Sifarnici.Ucitaj(c, log, spoljna, Prefiks);
                 tx = svoja ? c.BeginTransaction(IsolationLevel.ReadCommitted) : spoljna;
-                Izvrsi("SET CONTEXT_INFO " + (Izvor == IzvorAlat ? "0x416C6174" : "0x00"));   // v3.0.3 (OP_919): podrazumevana vrednost kolone Izvor
+                Izvrsi("SET CONTEXT_INFO " + KontekstIzvora(Izvor));   // v3.0.3 (OP_919): podrazumevana vrednost kolone Izvor
                 Iz(); ImaZamenjena();   // provera kolona pre prvog otvorenog čitača (konekcija bez MARS)
                 try
                 {
@@ -208,7 +218,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
             // 2. tovarni listovi → kopije istog lista se spajaju (4.1) → listovi istog voza su jedan posao (4.2, 4.3)
             var posloviMaila = new List<(int id, PodaciPosla p)>();
             var listovi = new List<ListPosla>();
-            foreach (var l in r.Listovi.Concat(r.KopijeListova).Where(x => x.Cim != null && string.IsNullOrEmpty(x.Cim.NeprepoznatObrazac)))
+            // v3.1 (3.0.6 tačka 2.3): list koji nije KP pošiljka (prevozni put bez Srbije) ne otvara posao
+            foreach (var l in r.Listovi.Concat(r.KopijeListova).Where(x => x.Cim != null && string.IsNullOrEmpty(x.Cim.NeprepoznatObrazac) && !x.NijeKp))
             {
                 var p = PosaoIzDokumenata.Napravi(l.Cim, l.Dokument, l, pk, kp, m.Naslov, m.Posiljalac);
                 if (p.KljucPosiljke == null) { ishod.Napomene.Add(l.Oznaka + ": tovarni list bez ključa pošiljke – posao nije upisan"); continue; }
@@ -223,6 +234,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 foreach (var l in voz.Listovi)
                 {
                     posloviMaila.Add((id, l.P));
+                    foreach (var x in l.P.Interno) if (!ishod.Interno.Contains(x)) ishod.Interno.Add(x);   // v3.1: npr. „uputna stanica … nije u šifarniku“
                     foreach (var did in l.SviDokumenti.Distinct())
                         // v2.9.2 (3a.7): isti fajl primljen ponovo ne „odvaja“ raniji posao od dokumenta – JobID se ne prepisuje
                         Izvrsi("UPDATE planiranje.tmpDokument SET JobID = ISNULL(JobID, @j), KljucPosiljke = ISNULL(KljucPosiljke, @k) WHERE ID = @d", "@j", id, "@k", PodaciPosla.Skrati(l.P.KljucPosiljke, 200), "@d", did);
@@ -258,6 +270,14 @@ namespace Saobracaj.Agent.CimProvera.Baza
 
             // 3a. spisak koji je stigao pre tovarnog lista: nepovezane teretnice za nove/izmenjene poslove
             foreach (var (id, p) in posloviMaila) ishod.Povezano += PoveziNepovezane(id, p, m, ishod);
+            // v3.1 (3.0.6 tačka 5.6): nevezani događaji BROJ_VOZA ranijih mailova (10 dana) sa brojem voza novog/izmenjenog posla – naknadno vezivanje
+            if (Skalar("SELECT OBJECT_ID(N'planiranje.tmpJobsDogadjaj', N'U')") != null)
+                foreach (var (id, p) in posloviMaila.Where(x => x.p.BrojVoza.Length >= 2).GroupBy(x => x.id).Select(g => g.First()))
+                {
+                    var vezano = IzvrsiBroj(@"UPDATE planiranje.tmpJobsDogadjaj SET JobID = @j WHERE JobID IS NULL AND Tip = 'BROJ_VOZA' AND Vrednost = @v
+AND Kreirano >= DATEADD(day, -@dana, SYSDATETIME())" + Iz(), "@j", id, "@v", p.BrojVoza, "@dana", DanaZaVezu);
+                    if (vezano > 0) ishod.Napomene.Add("naknadno vezano " + vezano + " događaja BROJ_VOZA " + p.BrojVoza + " za posao " + id);
+                }
 
             // 4. CIT 7 povezan sa poslom
             foreach (var c7 in r.Cit7) PrimeniCit7(c7, DokId(c7.Fajl), m, ishod);
@@ -273,6 +293,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
         private void UpisiDogadjaje(MailZaUpis m, IshodUpisa ishod)
         {
             if (m.Dogadjaji == null || m.Dogadjaji.Count == 0) return;
+            // v3.1 (3.0.6 tačka 2.3, UID 021): mail sa pošiljkom van Srbije (nije KP pošiljka) – događaji se ne upisuju
+            if (m.Provera != null && m.Provera.SamoNijeKp) { ishod.Napomene.Add("događaji iz teksta (" + m.Dogadjaji.Count + ") nisu upisani – nije KP pošiljka"); return; }
             if (Skalar("SELECT OBJECT_ID(N'planiranje.tmpJobsDogadjaj', N'U')") == null)
             {
                 ishod.Napomene.Add("događaji iz teksta (" + m.Dogadjaji.Count + ") nisu upisani – tabela planiranje.tmpJobsDogadjaj ne postoji (OP_918)");
@@ -282,6 +304,11 @@ namespace Saobracaj.Agent.CimProvera.Baza
             var dokId = dokument == null ? (int?)null : Convert.ToInt32(dokument);
             var poslovi = Kolona("SELECT DISTINCT JobID FROM planiranje.tmpDokument WHERE UID = @u AND Sanduce = @s AND JobID IS NOT NULL" + Iz(), "@u", m.Uid, "@s", N(m.Sanduce, 200))
                 .Select(x => (int?)Convert.ToInt32(x)).ToList();
+            // v3.1 (3.0.6 tačka 5.5, UID 018/029/045 – ID najave uz isti list kao ranije): posao maila i preko dokumenata ovog maila koji su već primljeni
+            // (isti heš – red tmpDokument nosi UID ranijeg maila)
+            if (poslovi.Count == 0 && dokumentiMaila.Count > 0)
+                poslovi = Kolona("SELECT DISTINCT JobID FROM planiranje.tmpDokument WHERE ID IN (" + string.Join(",", dokumentiMaila.Distinct()) + ") AND JobID IS NOT NULL" + Iz())
+                    .Select(x => (int?)Convert.ToInt32(x)).ToList();
             // v3.0.1 (5): mail bez svog posla (bez dokumenata) – veza redom: nit, ID najave, broj voza / referenca, relacija + datum;
             // bez sigurne veze događaj ostaje bez posla, sa kandidatima (rezultat.json / ANALIZA.md)
             var veza = poslovi.Count > 0 ? "posao maila" : "";
@@ -400,7 +427,17 @@ VALUES (@j, @d, @t, @mid, @m, @vr, @vt, @z, @v, @r, @jez, @p)", "@j", (object)jo
             return "OSTALO";
         }
 
+        /// <summary>v3.1 (3.0.6 tačka 5.5): dokumenti ovog maila (i već primljeni ranije – isti heš) – za vezu događaja sa poslom maila.</summary>
+        private readonly List<int> dokumentiMaila = new List<int>();
+
         private int UpisiDokument(MailZaUpis m, Prilog f, List<Dokument> docs)
+        {
+            var id = UpisiDokument0(m, f, docs);
+            dokumentiMaila.Add(id);
+            return id;
+        }
+
+        private int UpisiDokument0(MailZaUpis m, Prilog f, List<Dokument> docs)
         {
             var hes = f.Hes;
             var postoji = Skalar("SELECT ID FROM planiranje.tmpDokument WHERE HashFajla = @h" + Iz(), "@h", hes);
@@ -980,6 +1017,13 @@ FROM planiranje.tmpTeretnicaStavke s JOIN planiranje.tmpTeretnica t ON t.ID = s.
                 Izvrsi("UPDATE planiranje.tmpTeretnica SET JobID = @j, Izmenjeno = SYSDATETIME() WHERE ID = @t AND JobID IS NULL", "@j", jobId, "@t", t.id);
                 Izvrsi("UPDATE planiranje.tmpDokument SET JobID = @j WHERE TeretnicaID = @t AND JobID IS NULL", "@j", jobId, "@t", t.id);
                 Istorija(jobId, t.id, "JobID", null, jobId.ToString(), null, "SPISAK_KOLA", "naknadno povezan spisak (" + razlog + ")");
+                // v3.1 (3.0.6 tačka 5.6, UID 008 → 009): događaji iz maila tog spiska (BROJ_VOZA 264…) se vezuju za isti posao
+                if (Skalar("SELECT OBJECT_ID(N'planiranje.tmpJobsDogadjaj', N'U')") != null)
+                {
+                    var vezano = IzvrsiBroj(@"UPDATE e SET JobID = @j FROM planiranje.tmpJobsDogadjaj e
+WHERE e.JobID IS NULL AND e.DokumentID IN (SELECT d2.ID FROM planiranje.tmpDokument d1 JOIN planiranje.tmpDokument d2 ON d2.UID = d1.UID AND d2.Sanduce = d1.Sanduce WHERE d1.TeretnicaID = @t)" + Iz("e"), "@j", jobId, "@t", t.id);
+                    if (vezano > 0) ishod.Napomene.Add("naknadno vezano " + vezano + " događaja iz maila spiska (" + razlog + ") za posao " + jobId);
+                }
                 StaniceTeretnice(jobId, t.id);
                 PosaoIzTeretnice(jobId, t.id, Skalar("SELECT DokumentID FROM planiranje.tmpTeretnica WHERE ID = @t", "@t", t.id) is int d ? d : (int?)null, "SPISAK_KOLA", ishod);
                 n++;
@@ -1015,6 +1059,7 @@ FROM planiranje.tmpTeretnicaStavke s JOIN planiranje.tmpTeretnica t ON t.ID = s.
         }
 
         private void Izvrsi(string sql, params object[] arg) { using (var cmd = Komanda(sql, arg)) cmd.ExecuteNonQuery(); }
+        private int IzvrsiBroj(string sql, params object[] arg) { using (var cmd = Komanda(sql, arg)) return cmd.ExecuteNonQuery(); }
 
         private object Skalar(string sql, params object[] arg)
         {

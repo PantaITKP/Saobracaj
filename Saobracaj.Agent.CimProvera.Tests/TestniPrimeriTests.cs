@@ -67,6 +67,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
         /// <summary>v3.0.1 (odluka 18.11., R16): list bez pouzdanog pečata prevoznika – datum/vreme preuzimanja je upozorenje sa napomenom.</summary>
         /// <summary>v3.0.2: R29 i R62 kao R16 – bez pouzdanog pečata prevoznika upozorenje „Posle overe …“.</summary>
         private static void ImaBezOvere(Ishod i, string pravilo, string rubrika) => Assert.IsTrue(Nalazi(i).Any(n => n.Pravilo == pravilo && n.Rubrika == rubrika && n.Tezina == Tezina.Upozorenje && ((n.Tekst ?? "").Contains("Posle overe") || (n.Tekst ?? "").Contains("After validation"))), "očekivano " + pravilo + " upozorenje (bez overe)\n" + Opis(i));
+        private static void ImaR62Oblik(Ishod i) => Assert.IsTrue(Nalazi(i).Any(n => n.Pravilo == "R62-OBLIK" && n.Rubrika == "62" && n.Tezina == Tezina.Upozorenje), "očekivano R62-OBLIK upozorenje (odluka 1.1)\n" + Opis(i));
         private static void ImaR16BezOvere(Ishod i) => Assert.IsTrue(Nalazi(i).Any(n => n.Pravilo == "R16" && n.Tezina == Tezina.Upozorenje && ((n.Tekst ?? "").Contains("Posle overe") || (n.Tekst ?? "").Contains("After validation"))), "očekivano R16 upozorenje (bez overe)\n" + Opis(i));
         private static void ImaGresku(Ishod i, string rubrika, string pravilo = null) => Assert.IsTrue(Greska(i, rubrika, pravilo), "očekivana greška " + pravilo + " u r" + rubrika + "\n" + Opis(i));
 
@@ -148,7 +149,8 @@ namespace Saobracaj.Agent.CimProvera.Tests
             var i = Mail("cuv za 1 vagon", "strahinja.tadic@pansped.rs");
             var c = i.Provera.Listovi.Single().Cim;
             Assert.AreEqual("72", c.R62.Zemlja); Assert.AreEqual("163501", c.R62.Stanica); Assert.AreEqual("3212", c.R62.Preduzece); Assert.AreEqual("", c.R62.Broj);
-            ImaGresku(i, "58a", "KP2"); ImaBezOvere(i, "R62", "62"); ImaBezOvere(i, "R29", "29"); ImaR16BezOvere(i);
+            // v3.1 (odluka 1.1): nepotpuna r62 – R62-OBLIK upozorenje (bez napomene „posle overe“ – ne postaje greška)
+            ImaGresku(i, "58a", "KP2"); ImaR62Oblik(i); ImaBezOvere(i, "R29", "29"); ImaR16BezOvere(i);
             NemaGreske(i, "10"); NemaGreske(i, "20"); NemaGreske(i, "7");
             StringAssert.Contains(c.R10.Tekst, "Kelebia"); StringAssert.Contains(c.R20.Tekst, "Kelebia");
         }
@@ -173,7 +175,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
         public void GK30_greske_bez_r7_i_r57()
         {
             var i = Mail("GK30", "ste.obr06@gmail.com");
-            ImaGresku(i, "4", "R4"); ImaR16BezOvere(i); ImaGresku(i, "25", "R25-MASA"); ImaBezOvere(i, "R29", "29"); ImaBezOvere(i, "R62", "62");
+            ImaGresku(i, "4", "R4"); ImaR16BezOvere(i); ImaGresku(i, "25", "R25-MASA"); ImaBezOvere(i, "R29", "29"); ImaR62Oblik(i);
             NemaGreske(i, "7"); Assert.IsFalse(Nalazi(i).Any(n => n.Rubrika == "57"), Opis(i));
             Assert.IsFalse(Nalazi(i).Any(n => n.Pravilo == "CITLJIVOST"), "PDF sa poljima nije sken");
             var r4 = Nalazi(i).First(n => n.Pravilo == "R4");
@@ -215,12 +217,18 @@ namespace Saobracaj.Agent.CimProvera.Tests
         public void Scan130104_dva_lista_r20_i_r50_nisu_greske_pošiljaocu()
         {
             var i = Mail("11132026Scan130104", "priprema@kprevoz.co.rs");
-            Assert.AreEqual(2, i.Provera.Listovi.Count);
-            Assert.AreEqual(2, i.Provera.Listovi.Select(l => l.Oznaka).Distinct().Count(), "svaki list ima svoju oznaku");
+            // v3.1 (3.0.6 tačke 2.2 i 3.8): dva primerka ISTOG lista (iste mase, r62 nesigurna na jednom) – nalazi jednom, uz „isti list u 2 kopije“
+            // (ranije: dva lista sa po istim nalazima; upis ih je već spajao kao kopiju skena – ODLUKE 8)
+            Assert.AreEqual(1, i.Provera.Listovi.Count, Opis(i));
+            Assert.AreEqual(1, i.Provera.KopijeListova.Count);
+            Assert.AreEqual(2, i.Provera.Listovi[0].IstiListKopija);
+            Assert.IsTrue(Nalazi(i).Any(n => n.Pravilo == "KOPIJE" && n.SamoInterno));
             NemaGreske(i, "20"); NemaGreske(i, "50");
             Assert.IsTrue(Nalazi(i).Where(n => n.Pravilo == "R50").All(n => n.SamoInterno));
             var telo = Izvestaj.Telo(i.Provera, pravila, false);
-            StringAssert.Contains(telo, "Tovarni list 1: 72 16350-1 3212 15890-0");
+            // jedan list – telo bez zaglavlja „Tovarni list 1/2“, nalazi nisu ponovljeni
+            Assert.IsFalse(telo.Contains("Tovarni list 2") || telo.Contains("TOVARNI LIST 2"), telo);
+            Assert.AreEqual(1, System.Text.RegularExpressions.Regex.Matches(telo, "Rubrika 16 – Preuzimanje").Count, telo);
         }
 
         // ------------------------------------------------------------------------------------------- 4. jezik
@@ -628,10 +636,11 @@ namespace Saobracaj.Agent.CimProvera.Tests
             }
             var gk = Mail("GK30", "ste.obr06@gmail.com");
             // v2.8.4: r62 preduzeće 3212 upisano anotacijom – nedostaje samo broj otpravljanja
-            Assert.AreEqual("XXXXX-X", Nalazi(gk).Single(n => n.Pravilo == "R62").Dopuna, "r62 preduzeće 3212 upisano anotacijom, broj kao šablon");
+            // v3.1 (odluka 1.1): nepotpuna r62 je R62-OBLIK (upozorenje), dopuna ostaje šablon broja
+            Assert.AreEqual("XXXXX-X", Nalazi(gk).Single(n => n.Pravilo == "R62-OBLIK").Dopuna, "r62 preduzeće 3212 upisano anotacijom, broj kao šablon");
             Assert.AreEqual("MM-DD-XX", Nalazi(gk).Single(n => n.Pravilo == "R16").Dopuna, "datum nije u dokumentima (ne iz maila), sat XX");
             Assert.AreEqual("XXXX-XX-XX", Nalazi(gk).Single(n => n.Pravilo == "R29").Dopuna);
-            var r62 = Nalazi(gk).Single(n => n.Pravilo == "R62").DopunaPoPoljima;
+            var r62 = Nalazi(gk).Single(n => n.Pravilo == "R62-OBLIK").DopunaPoPoljima;
             Assert.AreEqual("XXXXX-X", r62["62.4"]); Assert.AreEqual(1, r62.Count, "zemlja, stanica i preduzeće su upisani (r62 preduzeće 3212 upisano anotacijom)");
             // 55 16261: datum iz r29 lista („Kiskoros, 13.11.2026“)
             Assert.AreEqual("11-13-XX", Nalazi(Mail("55_16261", "filep.veronika@rthkft.hu")).Single(n => n.Pravilo == "R16").Dopuna);

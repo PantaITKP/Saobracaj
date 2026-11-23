@@ -128,7 +128,9 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.AreEqual("Alat", AgentConfig.Ucitaj(new NameValueCollection { ["IzvorUpisa"] = "alat" }).IzvorUpisa);
             Assert.AreEqual("Agent", AgentConfig.Ucitaj(new NameValueCollection { ["IzvorUpisa"] = "nešto" }).IzvorUpisa);
             var rp = RadniProstor.Otvori(Path.Combine(Path.GetTempPath(), "CimProveraTest", "rp303"));
-            Assert.AreEqual("Alat", rp.Konfiguracija(new PodesavanjaAlata { Online = false }).IzvorUpisa, "alat piše Izvor = 'Alat'");
+            // v3.1 (ODLUKE 16.7–16.8): CimRadionica je ukinuta – obrada radnog prostora je samo --proveri-folder i piše Izvor = 'Provera'
+            Assert.AreEqual("Provera", rp.Konfiguracija(new PodesavanjaAlata { Online = false }).IzvorUpisa, "provera piše Izvor = 'Provera'");
+            Assert.AreEqual("Alat", rp.Konfiguracija(new PodesavanjaAlata { Online = false, Izvor = "Alat" }).IzvorUpisa);
             // brisanje (--ispocetka / dugme u alatu / ponovna obrada agenta): svaka naredba samo nad svojim izvorom, tmpSinonimi i tmpNHM se ne diraju
             var naredbe = RadniProstor.ObrisiSql.Split(';').Select(x => x.Trim()).Where(x => x.Length > 0).ToList();
             Assert.AreEqual(8, naredbe.Count);

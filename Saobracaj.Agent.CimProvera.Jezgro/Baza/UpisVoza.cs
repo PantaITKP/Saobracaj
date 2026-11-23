@@ -131,6 +131,10 @@ namespace Saobracaj.Agent.CimProvera.Baza
             if (a.P.Kola.Count > 0 || b.P.Kola.Count > 0) return false;
             // bez kola: iste mase (bar dve od tri, nijedna različita), ista otpravna i uputna – kopija skena sa nečitljivom r62 (Šabac: 11132026Scan130104.pdf)
             if (iste >= 2 && a.Otpravna.HasValue && a.Otpravna == b.Otpravna && a.Uputna.HasValue && a.Uputna == b.Uputna) return true;
+            // v3.1 (3.0.6 tačka 4.1, UID 044 – 004NISBAR26 u tri primerka, uputna Bar nije u šifarniku): sve tri mase iste (± 0,1 %), a otpravna i
+            // uputna iste ili nepročitane – kopija istog lista (mase se ne sabiraju: 2609,8 → 1304,9)
+            bool IstoIliNema(int? x, int? y) => !x.HasValue || !y.HasValue || x == y;
+            if (iste == 3 && IstoIliNema(a.Otpravna, b.Otpravna) && IstoIliNema(a.Uputna, b.Uputna)) return true;
             // isti sadržaj (ključ „sadrzaj:“/„list:“) samo uz bar jednu istu masu ili kada nijedan nema masu
             if (ka == kb && ka.Length > 0 && !ka.StartsWith("ref:", StringComparison.Ordinal) && (iste >= 1 || NemaMasa(a.P, b.P))) return true;
             return iste >= 1 && a.P.Posiljalac.Length >= 3 && Slicnost.Ocena(a.P.Posiljalac, b.P.Posiljalac) >= 0.9 && a.P.Primalac.Length >= 3 && Slicnost.Ocena(a.P.Primalac, b.P.Primalac) >= 0.9
@@ -362,10 +366,22 @@ namespace Saobracaj.Agent.CimProvera.Baza
             decimal Tn(double? kg) => PosaoIzDokumenata.Tone(kg ?? 0);
             // v3.0.1 (3.8, Lukavac02: neto 4,945 t uz broj kola preuzet iz ranijeg zapisa): provera smisla i na nivou grupe posla
             // prazna kola (CUV, 9921/9922): neto je uvek 0 (Lukavac02: CUV sa OCR „neto 4,945 t“)
-            if (g.All(z => z.Prazna) && ne > 0)
+            // v3.1 (3.0.6 tačka 4.4; 1042 CUV r25 „388,700“ bez oznake → neto → 0, tara 0; 1033 „Btto 666.620“ + tara → bruto dvostruko): kod praznih
+            // kola jedina masa je TARA kola – vrednost iz r25 (kako god da je označena) je tara, bruto = tara, neto = 0; nikad 0 ni dvostruko
+            if (g.All(z => z.Prazna))
             {
-                p.Postavi("Neto" + s, 0m, opis + " – prazna kola: neto 0", "r25/r21", 90, "prazna kola – neto sa lista (" + Tn(ne).ToString(CultureInfo.InvariantCulture) + " t) nije upisan");
-                p.Napomene.Add("Prazna kola (grupa " + s + "): neto sa lista " + Tn(ne).ToString(CultureInfo.InvariantCulture) + " t nije upisan – neto 0");
+                var masa = ta > 0 ? ta : br > 0 ? br : ne;
+                if (masa > 0 && (!(ta > 0) || !(br > 0) || Math.Abs(ta.Value - br.Value) > 0.005 * Math.Max(ta.Value, br.Value)))
+                {
+                    p.Napomene.Add("Prazna kola (grupa " + s + "): masa sa lista " + Tn(masa).ToString(CultureInfo.InvariantCulture) + " t je tara; bruto = tara, neto 0");
+                    ta = masa; br = masa;
+                }
+                if (ne > 0)
+                {
+                    p.Postavi("Neto" + s, 0m, opis + " – prazna kola: neto 0", "r25/r21", 90, "prazna kola – neto sa lista (" + Tn(ne).ToString(CultureInfo.InvariantCulture) + " t) nije upisan");
+                    if (ne != masa) p.Napomene.Add("Prazna kola (grupa " + s + "): neto sa lista " + Tn(ne).ToString(CultureInfo.InvariantCulture) + " t nije upisan – neto 0");
+                }
+                else p.Postavi("Neto" + s, 0m, opis + " – prazna kola: neto 0", "r25/r21", 90);
             }
             else if (PosaoIzDokumenata.NesmislenNeto(ne, bk, g.All(z => z.Prazna), null) is string bez)
             {
@@ -1023,6 +1039,8 @@ FROM planiranje.tmpJobs j WHERE j.Kreirano >= DATEADD(day, -@dana, SYSDATETIME()
                 redovi.Add("Box 10/12: " + Regex.Replace(tekst, @"\s+", " "));
             }
             var prim = z.Izmene.Where(x => x.Rubrika == "4").Select(x => x.Vrednost).FirstOrDefault(x => !string.IsNullOrWhiteSpace(x));
+            // v3.1 (3.0.6 tačka 4.14, UID 031): samo naziv i adresa primaoca – bez natpisa obrasca CIT 7 i OCR šuma
+            prim = NazivIAdresa(prim);
             if (prim != null)
             {
                 if (kraj) p.Postavi("PredajePartneruID", pk.Partner(prim.Split('\n', ',')[0], null, null, "primalac"), "CIT 7 r4 (primalac)", c7.Fajl);
@@ -1275,6 +1293,41 @@ FROM planiranje.tmpJobs j WHERE j.Kreirano >= DATEADD(day, -@dana, SYSDATETIME()
                 var po = p.Poreklo.FirstOrDefault(x => x.Kolona == "BrojKola" + g0);
                 if (po != null) po.Kandidati = nap;
             }
+            // v3.1 (3.0.6 tačke 4.3 i 4.5; 1037 gips – 2 kola bez tare: 1465,8 / 564,63 / 2030,43 umesto r25 1577,56 / 608,08 / 2185,64; 1022 GK30 – 30 od 32
+            // reda pročitano, „Ukupno“ = r25): spisak nije potpun, a r25 je usklađen sam sa sobom (bruto = neto + tara ± 0,5 %) – važe SVE TRI mase iz r25 i
+            // broj kola iz tovarnog lista; spisak ostaje kao teretnica
+            var nepotpunIzR25 = false;
+            if (p.SpisakNepotpun && gr.Count >= grupa)
+            {
+                var gT = gr[grupa - 1];
+                double? Z(Func<ZapisTl, double?> f) => gT.All(z => f(z) > 0) ? gT.Sum(z => f(z).Value) : (double?)null;
+                var (n25, t25, b25) = (Z(z => z.Neto), Z(z => z.Tara), Z(z => z.Bruto));
+                if (n25 > 0 && t25 > 0 && b25 > 0 && Math.Abs(b25.Value - (n25.Value + t25.Value)) <= 0.005 * b25.Value)
+                {
+                    var sr0 = CultureInfo.GetCultureInfo("sr-Latn-RS");
+                    var t = "Spisak kola nije potpun (" + p.OpisNepotpunog + ") – upisane mase iz r25 (neto " + (n25.Value / 1000).ToString("N3", sr0) + " + tara "
+                            + (t25.Value / 1000).ToString("N3", sr0) + " = bruto " + (b25.Value / 1000).ToString("N3", sr0) + " t)" + (kolaCim > kolaSpisak ? " i broj kola iz tovarnog lista (" + kolaCim + ")" : "");
+                    foreach (var (kol, kg) in new[] { ("Neto", n25.Value), ("Tara", t25.Value), ("Bruto", b25.Value) })
+                    {
+                        p.V[kol + g0] = PosaoIzDokumenata.Tone(kg);
+                        p.Poreklo.RemoveAll(x => x.Kolona == kol + g0);
+                        p.Postavi(kol + g0, p.V[kol + g0], t, "r25/r21", 95, "", "");
+                    }
+                    if (kolaCim > kolaSpisak) { p.V["BrojKola" + g0] = kolaCim; p.Poreklo.RemoveAll(x => x.Kolona == "BrojKola" + g0); p.Postavi("BrojKola" + g0, kolaCim, t, "r18/r21", 95, "", ""); }
+                    p.Napomene.Add(t); ishod.Interno.Add(t);
+                    Istorija(jobId, tid, null, null, null, dokId, razlog, PodaciPosla.Skrati(t, 400));
+                    p.SpisakNeuskladjen = false;
+                    gr = new List<List<ZapisTl>>();   // dalje provere spiska prema r25 nisu potrebne – upisan je r25
+                    nepotpunIzR25 = true;
+                }
+            }
+            // v3.1 (provera 23.11., Coal 20): spisak nepotpun, a r25 nije pročitana ili nije usklađena – upisuje se samo ono što je na spisku, uz INTERNO
+            if (p.SpisakNepotpun && !nepotpunIzR25)
+            {
+                var t = "Spisak kola nije potpun (" + p.OpisNepotpunog + "), a mase iz r25 nisu pouzdano pročitane – upisano samo ono što je na spisku; tara i bruto proveriti ručno";
+                p.Napomene.Add(t); ishod.Interno.Add(t);
+                Istorija(jobId, tid, null, null, null, dokId, razlog, PodaciPosla.Skrati(t, 400));
+            }
             // v2.9.2 (3a.2): masa sa spiska jednaka DRUGOJ masi iz tovarnog lista (Coal 16: „neto“ spiska 2 425,806 = bruto r25; Prahovo 05:
             // „tara“ spiska 924,4 = neto r25) – kolona spiska je pogrešno pročitana: ta vrednost se ne upisuje + „proveriti kolone spiska“
             if (gr.Count >= grupa)
@@ -1314,8 +1367,11 @@ FROM planiranje.tmpJobs j WHERE j.Kreirano >= DATEADD(day, -@dana, SYSDATETIME()
             if (p.SpisakNeuskladjen) foreach (var x in p.Napomene.Where(x => x.StartsWith("Spisak kola – proveriti kolone", StringComparison.Ordinal))) ishod.Interno.Add(x);
             // v3.0.1 (3.2, amonijak UID 259: spisak „neto 1 630,5“ bez tare i bruta, r25 1 071,7 / 838,25 / 1 909,95): spisak samo sa netom ne
             // može da se proveri sam sa sobom – kada r25 ima sve tri mase usklađene (bruto = neto + tara ± 0,5 %) i razlikuje se > 5 %, važi r25
+            // v3.1 (3.0.6 tačka 4.6, 1011 Coal 20 = Coal 17: spisak neto 1166,525 / tara 700,62, bez bruta; r25 1706,479 / 719,06 / 2425,539): i spisak sa
+            // netom i tarom, ali BEZ pročitanog bruta, ne može da se proveri sam sa sobom – važi isto (r25 usklađen, neto se razlikuje > 5 % → r25, sve tri mase)
+            var brutoSaSpiska = p.Poreklo.Any(x => x.Kolona == "Bruto" + g0 && !(x.Tekst ?? "").Contains("bruto izračunat"));
             if (gr.Count >= grupa && p.V.TryGetValue("Neto" + g0, out var nspS) && nspS is decimal nsS && nsS > 0
-                && !(p.V.TryGetValue("Tara" + g0, out var tsp) && tsp is decimal tsd && tsd > 0) && !(p.V.TryGetValue("Bruto" + g0, out var bsp) && bsp is decimal bsd && bsd > 0))
+                && !(brutoSaSpiska && p.V.TryGetValue("Bruto" + g0, out var bsp) && bsp is decimal bsd && bsd > 0))
             {
                 var g1 = gr[grupa - 1];
                 double? Z(Func<ZapisTl, double?> f) => g1.All(z => f(z) > 0) ? g1.Sum(z => f(z).Value) : (double?)null;
@@ -1323,9 +1379,16 @@ FROM planiranje.tmpJobs j WHERE j.Kreirano >= DATEADD(day, -@dana, SYSDATETIME()
                 if (n25 > 0 && t25 > 0 && b25 > 0 && Math.Abs(b25.Value - (n25.Value + t25.Value)) <= 0.005 * b25.Value && Math.Abs((double)nsS * 1000 - n25.Value) > 0.05 * n25.Value)
                 {
                     p.V["Neto" + g0] = PosaoIzDokumenata.Tone(n25.Value);
+                    p.V["Tara" + g0] = PosaoIzDokumenata.Tone(t25.Value);
+                    p.V["Bruto" + g0] = PosaoIzDokumenata.Tone(b25.Value);
                     var po = p.Poreklo.FirstOrDefault(x => x.Kolona == "Neto" + g0);
                     var sr0 = CultureInfo.GetCultureInfo("sr-Latn-RS");
-                    var t = "Spisak kola – proveriti kolone spiska: spisak ima samo neto " + nsS.ToString("N3", sr0) + " t (bez tare i bruta), a r25 je usklađen (neto "
+                    foreach (var kol in new[] { "Tara", "Bruto" })
+                    {
+                        p.Poreklo.RemoveAll(x => x.Kolona == kol + g0);
+                        p.Postavi(kol + g0, p.V[kol + g0], "r25 usklađen (spisak bez bruta ne može da se proveri)", "r25/r21", 90, "", "");
+                    }
+                    var t = "Spisak kola – proveriti kolone spiska: spisak ima neto " + nsS.ToString("N3", sr0) + " t bez pročitanog bruta, a r25 je usklađen (neto "
                             + (n25.Value / 1000).ToString("N3", sr0) + " + tara " + (t25.Value / 1000).ToString("N3", sr0) + " = bruto " + (b25.Value / 1000).ToString("N3", sr0) + " t) – upisan r25";
                     if (po != null) { po.Vrednost = p.V["Neto" + g0]; po.Rubrika = "r25/r21"; po.Tekst = t; }
                     ishod.Napomene.Add(t); ishod.Interno.Add(t);
@@ -1365,6 +1428,24 @@ FROM planiranje.tmpJobs j WHERE j.Kreirano >= DATEADD(day, -@dana, SYSDATETIME()
             foreach (var (kol, tekst) in new[] { ("BrojKola" + g0, nap), ("Neto" + g0, napMase) })
                 if (tekst != null && promene.Contains(kol))
                     Izvrsi("UPDATE planiranje.tmpJobsIstorija SET Napomena = @n WHERE ID = (SELECT MAX(ID) FROM planiranje.tmpJobsIstorija WHERE JobID = @j AND Kolona = @k)", "@n", PodaciPosla.Skrati(tekst, 400), "@j", jobId, "@k", kol);
+        }
+
+        /// <summary>
+        /// v3.1 (3.0.6 tačka 4.14): naziv i adresa iz teksta polja CIT 7 – prvi redovi koji nisu natpis obrasca („Primalac / Empfänger / Consignee“,
+        /// „(ime, adresa)“, ćirilični natpisi) ni OCR šum; najviše 3 reda i 150 znakova. null ako ništa ne ostane.
+        /// </summary>
+        internal static string NazivIAdresa(string tekst)
+        {
+            if (string.IsNullOrWhiteSpace(tekst)) return null;
+            var redovi = Regex.Split(tekst, @"\r?\n|,\s*(?=\p{Lu})").Select(x => Regex.Replace(x, @"\s+", " ").Trim(' ', ',', ';', '|', '/'))
+                .Where(x => x.Length >= 3)
+                .Where(x => !Regex.IsMatch(x, @"(?i)\b(primalac|прималац|empf[äa]nger|consignee|destinataire|destinatario|name|anschrift|adresa|address|adresse|naziv|ime)\b") || Regex.Matches(x, @"\p{L}{3,}").Count >= 4)
+                .Where(x => !Regex.IsMatch(x, @"[Ѐ-ӿ]{3,}") || !Regex.IsMatch(x, @"[A-Za-z]{3,}"))
+                .Where(x => Regex.Matches(x, @"[\p{L}\d]").Count >= 0.6 * x.Replace(" ", "").Length)
+                .Take(3).ToList();
+            if (redovi.Count == 0) return null;
+            var t = string.Join(", ", redovi);
+            return t.Length <= 150 ? t : t.Substring(0, 149) + "…";
         }
 
         /// <summary>

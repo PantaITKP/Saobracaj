@@ -5,7 +5,7 @@ using Saobracaj.Agenti_jobs;
 namespace Saobracaj.Planiranje.Podaci
 {
     // Privremene tabele agenta CimProvera (planiranje.tmp*, OP_910_tmp_Kreiranje.sql): samo čitanje.
-    // Nazivi dolaze iz šifarnika (dbo.Partnerji po PaSifra, dbo.stanice po ID, v2.9.1: NHM iz planiranje.tmpNHM); kada agent nije pronašao
+    // Nazivi dolaze iz šifarnika (dbo.Partnerji po PaSifra, od v3.1 planiranje.OP_Stanice po ID (ranije dbo.stanice), v2.9.1: NHM iz planiranje.tmpNHM); kada agent nije pronašao
     // šifru (ID je NULL), umesto naziva se vraća tekst iz dokumenta iz porekla polja (tmpJobsPolje).
     internal static class TmpCimRepo
     {
@@ -41,11 +41,11 @@ namespace Saobracaj.Planiranje.Podaci
                 Naziv("pr.PaNaziv", "fpr") + " AS [Preuzima od], j.PreuzimaOdID AS [PreuzimaOdID], " +
                 Naziv("pd.PaNaziv", "fpd") + " AS [Predaje operateru], j.PredajeOperateruID AS [PredajeOperateruID], " +
                 Naziv("pp.PaNaziv", "fpp") + " AS [Predaje partneru], j.PredajePartneruID AS [PredajePartneruID], " +
-                Naziv("so.Opis", "fso") + " AS [Otpravna], j.OtpravnaID AS [OtpravnaID], " +
-                Naziv("su.Opis", "fsu") + " AS [Uputna], j.UputnaID AS [UputnaID], " +
-                Naziv("s1.Opis", "fs1") + " AS [Stanica 1], j.Stanica1ID AS [Stanica1ID], " +
-                "RTRIM(s2.Opis) AS [Stanica 2 (u.m.)], j.Stanica2ID AS [Stanica2ID], " +
-                Naziv("s3.Opis", "fs3") + " AS [Stanica 3], j.Stanica3ID AS [Stanica3ID], " +
+                Naziv("so.Naziv", "fso") + " AS [Otpravna], j.OtpravnaID AS [OtpravnaID], " +
+                Naziv("su.Naziv", "fsu") + " AS [Uputna], j.UputnaID AS [UputnaID], " +
+                Naziv("s1.Naziv", "fs1") + " AS [Stanica 1], j.Stanica1ID AS [Stanica1ID], " +
+                "RTRIM(s2.Naziv) AS [Stanica 2 (u.m.)], j.Stanica2ID AS [Stanica2ID], " +
+                Naziv("s3.Naziv", "fs3") + " AS [Stanica 3], j.Stanica3ID AS [Stanica3ID], " +
                 Nhm("n1", "fn1") + " AS [NHM 1], j.NHM1 AS [NHM1], " +
                 "j.Bruto1 AS [Bruto 1 (t)], j.Neto1 AS [Neto 1 (t)], j.Tara1 AS [Tara 1 (t)], j.BrojKola1 AS [Broj kola 1], j.Duzina1 AS [Dužina 1 (m)], j.SerijaKola1 AS [Serija 1], " +
                 "j.RIDBroj1 AS [RID broj 1], j.OMBroj1 AS [OM broj 1], " +
@@ -59,11 +59,11 @@ namespace Saobracaj.Planiranje.Podaci
                 "LEFT JOIN dbo.Partnerji pr ON pr.PaSifra = j.PreuzimaOdID " +
                 "LEFT JOIN dbo.Partnerji pd ON pd.PaSifra = j.PredajeOperateruID " +
                 "LEFT JOIN dbo.Partnerji pp ON pp.PaSifra = j.PredajePartneruID " +
-                "LEFT JOIN dbo.stanice so ON so.ID = j.OtpravnaID " +
-                "LEFT JOIN dbo.stanice su ON su.ID = j.UputnaID " +
-                "LEFT JOIN dbo.stanice s1 ON s1.ID = j.Stanica1ID " +
-                "LEFT JOIN dbo.stanice s2 ON s2.ID = j.Stanica2ID " +
-                "LEFT JOIN dbo.stanice s3 ON s3.ID = j.Stanica3ID " +
+                "LEFT JOIN planiranje.OP_Stanice so ON so.ID = j.OtpravnaID " +
+                "LEFT JOIN planiranje.OP_Stanice su ON su.ID = j.UputnaID " +
+                "LEFT JOIN planiranje.OP_Stanice s1 ON s1.ID = j.Stanica1ID " +
+                "LEFT JOIN planiranje.OP_Stanice s2 ON s2.ID = j.Stanica2ID " +
+                "LEFT JOIN planiranje.OP_Stanice s3 ON s3.ID = j.Stanica3ID " +
                 "LEFT JOIN planiranje.tmpNHM n1 ON n1.ID = j.NHM1 " +
                 "LEFT JOIN planiranje.tmpNHM n2 ON n2.ID = j.NHM2 " +
                 Poreklo("fpl", "PlatilacID") + Poreklo("fpr", "PreuzimaOdID") + Poreklo("fpd", "PredajeOperateruID") + Poreklo("fpp", "PredajePartneruID") +
@@ -71,13 +71,98 @@ namespace Saobracaj.Planiranje.Podaci
                 Poreklo("fn1", "NHM1") + Poreklo("fn2", "NHM2") +
                 "WHERE j.Kreirano >= @od AND j.Kreirano < @do " +
                 "AND (@t IS NULL OR j.Referenca LIKE @t OR pl.PaNaziv LIKE @t OR fpl.TekstIzDokumenta LIKE @t " +
-                "  OR so.Opis LIKE @t OR su.Opis LIKE @t OR s1.Opis LIKE @t OR s3.Opis LIKE @t) " +
+                "  OR so.Naziv LIKE @t OR su.Naziv LIKE @t OR s1.Naziv LIKE @t OR s3.Naziv LIKE @t) " +
                 "AND (@prazni = 0 OR j.PlatilacID IS NULL OR j.PreuzimaOdID IS NULL OR j.PredajeOperateruID IS NULL " +
                 "  OR j.OtpravnaID IS NULL OR j.UputnaID IS NULL OR j.Stanica1ID IS NULL OR j.Stanica3ID IS NULL) " +
                 "ORDER BY j.Kreirano DESC, j.ID DESC";
             string t = string.IsNullOrWhiteSpace(tekst) ? null : "%" + tekst.Trim() + "%";
             using (var c = Db.Open())
                 return Db.Table(c, null, sql, "@od", od.Date, "@do", doDana.Date.AddDays(1), "@t", t, "@prazni", samoPrazni ? 1 : 0);
+        }
+
+        // ---------------------------------------------------------------- v3.1 (DOPUNA_v3.1_2): forma tmpJobs kao forma JOBS (frmOPJobs)
+
+        // Šifarnici kao na formi JOBS (JobsRepo.Sifarnici), osim: stanice iz planiranje.OP_Stanice (agent od 3.1 upisuje te ID-jeve),
+        // NHM iz planiranje.tmpNHM (tarifa – agent upisuje tmpNHM.ID), partneri svi (agent ne proverava oznaku Primalac).
+        internal static SifarniciJobs Sifarnici()
+        {
+            using (var c = Db.Open())
+                return new SifarniciJobs
+                {
+                    Partneri = Db.Table(c, null, "SELECT PaSifra AS ID, RTRIM(PaNaziv) AS Naziv FROM dbo.Partnerji ORDER BY PaNaziv"),
+                    Prevoznici = Db.Table(c, null, "SELECT PaSifra AS ID, RTRIM(PaNaziv) AS Naziv FROM dbo.Partnerji ORDER BY PaNaziv"),
+                    Stanice = Db.Table(c, null, "SELECT ID, RTRIM(Naziv) + ISNULL(N' (' + NULLIF(RTRIM(Drzava), N'SRB') + N')', N'') AS Naziv FROM planiranje.OP_Stanice WHERE DuplikatOd IS NULL ORDER BY Naziv"),
+                    TipoviPrevoza = Db.Table(c, null, "SELECT DISTINCT ID, RTRIM(Naziv) AS Naziv FROM dbo.TipSaobPrevoza ORDER BY 2"),
+                    Statusi = Db.Table(c, null, "SELECT DISTINCT ID, RTRIM(Opis) AS Naziv FROM dbo.StatusVoza ORDER BY ID"),
+                    NHM = Db.Table(c, null, "SELECT ID, Kod4 + N' ' + SUBSTRING(Kod8, 5, 2) + N' ' + SUBSTRING(Kod8, 7, 2) + N' – ' + ISNULL(NazivLat, N'') AS Naziv FROM planiranje.tmpNHM ORDER BY Kod8, Nivo"),
+                    SerijeKola = Db.Table(c, null, "IF OBJECT_ID(N'dbo.VagoniSerije', N'U') IS NOT NULL SELECT DISTINCT RTRIM(Serija) AS ID, RTRIM(Serija) AS Naziv FROM dbo.VagoniSerije WHERE Serija IS NOT NULL ORDER BY 1 " +
+                        "ELSE SELECT CAST(NULL AS nvarchar(20)) AS ID, CAST(NULL AS nvarchar(20)) AS Naziv WHERE 1 = 0"),
+                };
+        }
+
+        // Lista sa istim kolonama kao lista JOBS (Šifra, Platilac, Stanica 1–3, ETD, Status) + podaci agenta (referenca, izvor, kreirano).
+        // Naziv koji agent nije pronašao (ID NULL) je tekst iz dokumenta sa „? “ ispred (forma ga boji).
+        internal static DataTable ListaJobs(DateTime od, DateTime doDana, string tekst, bool samoPrazni, string izvor)
+        {
+            bool imaIzvor;
+            using (var c0 = Db.Open()) imaIzvor = Db.Table(c0, null, "SELECT COL_LENGTH('planiranje.tmpJobs', 'Izvor') AS d").Rows[0]["d"] != DBNull.Value;
+            string sql =
+                "SELECT j.ID AS Sifra, " +
+                "ISNULL(RTRIM(pl.PaNaziv), N'? ' + fpl.TekstIzDokumenta) AS Platilac, ISNULL(RTRIM(s1.Naziv), N'? ' + fs1.TekstIzDokumenta) AS [Stanica 1], " +
+                "RTRIM(s2.Naziv) AS [Stanica 2], ISNULL(RTRIM(s3.Naziv), N'? ' + fs3.TekstIzDokumenta) AS [Stanica 3], j.ETD, RTRIM(st.Opis) AS Status, " +
+                "j.Referenca AS [Referenca], j.Verzija, " + (imaIzvor ? "j.Izvor" : "N'Agent'") + " AS Izvor, j.Kreirano " +
+                "FROM planiranje.tmpJobs j " +
+                "LEFT JOIN dbo.Partnerji pl ON pl.PaSifra = j.PlatilacID " +
+                "LEFT JOIN planiranje.OP_Stanice s1 ON s1.ID = j.Stanica1ID LEFT JOIN planiranje.OP_Stanice s2 ON s2.ID = j.Stanica2ID LEFT JOIN planiranje.OP_Stanice s3 ON s3.ID = j.Stanica3ID " +
+                "LEFT JOIN planiranje.OP_Stanice so ON so.ID = j.OtpravnaID LEFT JOIN planiranje.OP_Stanice su ON su.ID = j.UputnaID " +
+                "LEFT JOIN dbo.StatusVoza st ON st.ID = j.Status " +
+                Poreklo("fpl", "PlatilacID") + Poreklo("fs1", "Stanica1ID") + Poreklo("fs3", "Stanica3ID") +
+                "WHERE j.Kreirano >= @od AND j.Kreirano < @do " +
+                (imaIzvor ? "AND (@iz IS NULL OR j.Izvor = @iz) " : "") +
+                "AND (@t IS NULL OR j.Referenca LIKE @t OR pl.PaNaziv LIKE @t OR fpl.TekstIzDokumenta LIKE @t OR so.Naziv LIKE @t OR su.Naziv LIKE @t OR s1.Naziv LIKE @t OR s3.Naziv LIKE @t OR CAST(j.ID AS nvarchar(12)) = @t0) " +
+                "AND (@prazni = 0 OR j.PlatilacID IS NULL OR j.PreuzimaOdID IS NULL OR j.PredajeOperateruID IS NULL OR j.OtpravnaID IS NULL OR j.UputnaID IS NULL OR j.Stanica1ID IS NULL OR j.Stanica3ID IS NULL) " +
+                "ORDER BY j.ID DESC";
+            string t = string.IsNullOrWhiteSpace(tekst) ? null : "%" + tekst.Trim() + "%";
+            using (var c = Db.Open())
+                return Db.Table(c, null, sql, "@od", od.Date, "@do", doDana.Date.AddDays(1), "@t", t, "@t0", (object)(tekst ?? "").Trim(), "@prazni", samoPrazni ? 1 : 0,
+                    "@iz", string.IsNullOrEmpty(izvor) ? (object)null : izvor);
+        }
+
+        internal static DataRow Jedan(int id)
+        {
+            using (var c = Db.Open())
+            {
+                DataTable t = Db.Table(c, null, "SELECT * FROM planiranje.tmpJobs WHERE ID = @id", "@id", id);
+                return t.Rows.Count == 0 ? null : t.Rows[0];
+            }
+        }
+
+        // Tekst iz dokumenta za polja koja agent nije pronašao (ID NULL) – kolona → tekst (forma ga prikazuje u boji uz prazno polje).
+        internal static DataTable TekstNepronadjenih(int jobId)
+        {
+            using (var c = Db.Open())
+                return Db.Table(c, null, "SELECT p.Kolona, p.TekstIzDokumenta, p.Kandidati FROM planiranje.tmpJobsPolje p JOIN planiranje.tmpJobs j ON j.ID = p.JobID " +
+                    "WHERE p.JobID = @id AND p.TeretnicaID IS NULL AND p.Vrednost IS NULL AND ISNULL(p.TekstIzDokumenta, N'') <> N''", "@id", jobId);
+        }
+
+        // Podaci agenta (kartica „Agent“): referenca, broj ponude, verzija, greške, KP tovarni list, izvor, ključ pošiljke, vreme upisa.
+        internal static DataTable PodaciAgenta(int jobId)
+        {
+            bool imaIzvor;
+            using (var c0 = Db.Open()) imaIzvor = Db.Table(c0, null, "SELECT COL_LENGTH('planiranje.tmpJobs', 'Izvor') AS d").Rows[0]["d"] != DBNull.Value;
+            using (var c = Db.Open())
+                return Db.Table(c, null,
+                    "SELECT N'Referenca (r8)' AS Podatak, ISNULL(j.Referenca, N'') AS Vrednost FROM planiranje.tmpJobs j WHERE j.ID = @id UNION ALL " +
+                    "SELECT N'Broj ponude', ISNULL(j.BrojPonude, N'') FROM planiranje.tmpJobs j WHERE j.ID = @id UNION ALL " +
+                    "SELECT N'Verzija', CAST(j.Verzija AS nvarchar(10)) FROM planiranje.tmpJobs j WHERE j.ID = @id UNION ALL " +
+                    "SELECT N'Ima greške (CIM)', CASE WHEN j.ImaGreske = 1 THEN N'da' ELSE N'ne' END FROM planiranje.tmpJobs j WHERE j.ID = @id UNION ALL " +
+                    "SELECT N'KP tovarni list', CASE WHEN j.KPTovarniList = 1 THEN N'da' ELSE N'ne' END FROM planiranje.tmpJobs j WHERE j.ID = @id UNION ALL " +
+                    "SELECT N'Tara 1 / Tara 2 (t)', CAST(j.Tara1 AS nvarchar(20)) + N' / ' + CAST(j.Tara2 AS nvarchar(20)) FROM planiranje.tmpJobs j WHERE j.ID = @id UNION ALL " +
+                    "SELECT N'Predaje partneru', ISNULL(RTRIM(p.PaNaziv), N'') FROM planiranje.tmpJobs j LEFT JOIN dbo.Partnerji p ON p.PaSifra = j.PredajePartneruID WHERE j.ID = @id UNION ALL " +
+                    "SELECT N'Izvor', " + (imaIzvor ? "j.Izvor" : "N'Agent'") + " FROM planiranje.tmpJobs j WHERE j.ID = @id UNION ALL " +
+                    "SELECT N'Ključ pošiljke', ISNULL(j.KljucPosiljke, N'') FROM planiranje.tmpJobs j WHERE j.ID = @id UNION ALL " +
+                    "SELECT N'Kreirano / izmenjeno', CONVERT(nvarchar(16), j.Kreirano, 120) + ISNULL(N' / ' + CONVERT(nvarchar(16), j.Izmenjeno, 120), N'') FROM planiranje.tmpJobs j WHERE j.ID = @id",
+                    "@id", jobId);
         }
 
         internal static string Napomena(int jobId)
@@ -147,15 +232,15 @@ namespace Saobracaj.Planiranje.Podaci
             using (var c = Db.Open())
                 return Db.Table(c, null,
                     "SELECT t.ID, t.JobID, t.BrojTeretnice, " +
-                    "ISNULL(CAST(t.StanicaOd AS nvarchar(10)) + N' – ' + RTRIM(so.Opis), CAST(t.StanicaOd AS nvarchar(10))) AS StanicaOd, " +
-                    "ISNULL(CAST(t.StanicaDo AS nvarchar(10)) + N' – ' + RTRIM(sd.Opis), CAST(t.StanicaDo AS nvarchar(10))) AS StanicaDo, " +
+                    "ISNULL(CAST(t.StanicaOd AS nvarchar(10)) + N' – ' + RTRIM(so.Naziv), CAST(t.StanicaOd AS nvarchar(10))) AS StanicaOd, " +
+                    "ISNULL(CAST(t.StanicaDo AS nvarchar(10)) + N' – ' + RTRIM(sd.Naziv), CAST(t.StanicaDo AS nvarchar(10))) AS StanicaDo, " +
                     "CASE t.Prijemna WHEN 1 THEN N'da' WHEN 0 THEN N'ne' ELSE N'' END AS Prijemna, t.Korisnik, t.Napomena, " +
                     "ISNULL(d.ImeFajla, N'') + ISNULL(N' (' + d.TipDokumenta + N')', N'') AS Dokument, t.Verzija, " +
                     "CASE WHEN t.JobID IS NULL THEN N'nije povezana sa poslom' ELSE CAST(t.JobID AS nvarchar(10)) + ISNULL(N' – ' + j.Referenca, N'') END AS Posao, " +
                     "t.Referenca, t.Grupa, t.Kreirano, t.Izmenjeno " +
                     "FROM planiranje.tmpTeretnica t " +
-                    "LEFT JOIN dbo.stanice so ON so.ID = t.StanicaOd " +
-                    "LEFT JOIN dbo.stanice sd ON sd.ID = t.StanicaDo " +
+                    "LEFT JOIN planiranje.OP_Stanice so ON so.ID = t.StanicaOd " +
+                    "LEFT JOIN planiranje.OP_Stanice sd ON sd.ID = t.StanicaDo " +
                     "LEFT JOIN planiranje.tmpDokument d ON d.ID = t.DokumentID " +
                     "LEFT JOIN planiranje.tmpJobs j ON j.ID = t.JobID " +
                     "WHERE t.ID = @id", "@id", id);
@@ -167,14 +252,14 @@ namespace Saobracaj.Planiranje.Podaci
                 return Db.Table(c, null,
                     "SELECT s.RB, s.BrojKola AS [Broj kola], s.Serija, s.BrojOsovina AS [Broj osovina], s.Duzina AS [Dužina (m)], " +
                     "s.Tara AS [Tara (t)], s.Neto AS [Neto (t)], s.VRNP AS [NHM (VRNP)], " +
-                    "RTRIM(so.Opis) AS [Otpravna], s.Otpravna AS [OtpravnaID], RTRIM(su.Opis) AS [Uputna], s.Uputna AS [UputnaID], " +
-                    "RTRIM(si.Opis) AS [Izvozna], s.Izvozna AS [IzvoznaID], RTRIM(sv.Opis) AS [Uvozna], s.Uvozna AS [UvoznaID], " +
+                    "RTRIM(so.Naziv) AS [Otpravna], s.Otpravna AS [OtpravnaID], RTRIM(su.Naziv) AS [Uputna], s.Uputna AS [UputnaID], " +
+                    "RTRIM(si.Naziv) AS [Izvozna], s.Izvozna AS [IzvoznaID], RTRIM(sv.Naziv) AS [Uvozna], s.Uvozna AS [UvoznaID], " +
                     "s.RID, s.Dokument AS [Dokument (br. otpravljanja)], s.Primedba, CASE WHEN s.Otkacena = 1 THEN N'da' ELSE N'' END AS [Otkačena], s.ID " +
                     "FROM planiranje.tmpTeretnicaStavke s " +
-                    "LEFT JOIN dbo.stanice so ON so.ID = s.Otpravna " +
-                    "LEFT JOIN dbo.stanice su ON su.ID = s.Uputna " +
-                    "LEFT JOIN dbo.stanice si ON si.ID = s.Izvozna " +
-                    "LEFT JOIN dbo.stanice sv ON sv.ID = s.Uvozna " +
+                    "LEFT JOIN planiranje.OP_Stanice so ON so.ID = s.Otpravna " +
+                    "LEFT JOIN planiranje.OP_Stanice su ON su.ID = s.Uputna " +
+                    "LEFT JOIN planiranje.OP_Stanice si ON si.ID = s.Izvozna " +
+                    "LEFT JOIN planiranje.OP_Stanice sv ON sv.ID = s.Uvozna " +
                     "WHERE s.BrojTeretnice = @id ORDER BY s.RB, s.ID", "@id", teretnicaId);
         }
     }
