@@ -449,6 +449,25 @@ WHERE ID IS NOT NULL GROUP BY ID";
         /// (5) sličnost naziva ≥ 0,85. Dva bliska kandidata (razlika &lt; 0,05) → NULL, osim kada samo jedan odgovara zemlji iz dokumenta
         /// ili ulozi (Prevoznik / Posiljalac / Primalac) – filter bira između kandidata, ne isključuje ostale.
         /// </summary>
+        /// <summary>Opšte reči u nazivima firmi – nisu znak identiteta partnera.</summary>
+        private static readonly HashSet<string> OpsteReci = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "SERVICES", "SERVICE", "SERVIS", "LOGISTICS", "LOGISTIC", "LOGISTIKA", "LOGISTIK", "CARGO", "TRANSPORT", "TRANSPORTS", "RAIL", "RAILWAY",
+            "BEOGRAD", "BELGRADE", "NOVI", "TRADE", "TRADING", "INTERNATIONAL", "GROUP", "SPEDICIJA", "SPEDITION", "HOLDING", "COMPANY", "EXPORT",
+            "IMPORT", "INDUSTRY", "INDUSTRIJA", "SRBIJA", "SERBIA", "HUNGARIA", "AUSTRIA", "GMBH", "LIMITED", "FREIGHT", "TERMINAL", "TERMINALS",
+        };
+
+        /// <summary>v3.2: reč naziva (5+ slova, nije opšta) koja je cela reč u nazivu tačno jednog partnera; null ako nema takve.</summary>
+        private (PartnerZapis, string)? JedinstvenaRec(string normalizovanNaziv)
+        {
+            foreach (var w in (normalizovanNaziv ?? "").Split(' ').Where(x => x.Length >= 5 && Regex.IsMatch(x, @"^\p{L}+$") && !OpsteReci.Contains(x)).Distinct())
+            {
+                var sa = s.Partneri.Where(z => (" " + z.Norm1 + " ").Contains(" " + w + " ") || (" " + z.Norm2 + " ").Contains(" " + w + " ")).Take(2).ToList();
+                if (sa.Count == 1) return (sa[0], w);
+            }
+            return null;
+        }
+
         public Pogodak Partner(string naziv, string uic = null, string[] drzave = null, string uloga = null)
         {
             var p = new Pogodak { Tekst = (naziv ?? "").Trim() };
@@ -540,6 +559,14 @@ WHERE ID IS NOT NULL GROUP BY ID";
             }
             var izbor = lista[0];
             p.Kandidati = string.Join("; ", lista.Take(3).Select(x => Opis(x.z, x.o)));
+            // v3.2 (tačka 1, Coal 16 „Kopax Services doo“ → 1765 KOPAX RAIL SERVICES DOO BEOGRAD): ispod praga, ali reč iz naziva (5+ slova, nije
+            // opšta reč) postoji kao reč u nazivu TAČNO JEDNOG partnera – taj partner (pouzdanost 86, poreklo „jedinstvena reč“)
+            // (samo naziv firme: „INRAIL 3128“ sa UIC šifrom je prevoznik u lancu, ne potvrda platioca)
+            if (izbor.o < PragPartnera && !(uloga == "platilac" && Regex.IsMatch(naziv ?? "", @"(?<!\d)\d{4}(?!\d)")) && JedinstvenaRec(n) is (PartnerZapis jz, string rec))
+            {
+                p.Id = jz.PaSifra; p.Pouzdanost = 86; p.Napomena += "jedinstvena reč „" + rec + "“ u nazivu partnera (ocena naziva " + izbor.o.ToString("0.00", CultureInfo.InvariantCulture) + ")";
+                return p;
+            }
             if (izbor.o < PragPartnera) { p.Napomena += "najbliži naziv ispod praga " + PragPartnera.ToString("0.00", CultureInfo.InvariantCulture); p.Pouzdanost = (int)Math.Round(izbor.o * 100); return p; }
             // dva bliska kandidata (razlika < 0,05): NULL i kandidati – pogrešan partner je gori od praznog (odluka 14.11.; izuzetak su
             // nazivi iz tmpSinonimi); v2.9.1: ako samo jedan od bliskih odgovara zemlji iz dokumenta (ili ulozi), bira se on

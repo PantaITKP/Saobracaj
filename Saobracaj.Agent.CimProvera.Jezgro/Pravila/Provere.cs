@@ -1962,7 +1962,9 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                 for (int ri = 1; ri < redovi.Count && !PravniOblik.IsMatch(prviRed) && !prviRed.Contains(".")
                                  && Regex.IsMatch(redovi[ri], @"^\p{L}[\p{L}&]*(\s|$)") && !Regex.IsMatch(redovi[ri], @"\d") && !redovi[ri].Contains(":") && PravniOblik.IsMatch(redovi[ri]); ri++)
                     prviRed += " " + redovi[ri];
-                var naziv = Regex.Split(prviRed, @"(?<=\p{L}{2}|\d|\))\.\s+(?=\p{Lu})|,\s*(?:[A-Z]{2,4})\s+(?:ist|is)\s|\s/\s")[0].Trim(' ', ',', ';', '.', ':', '-', '–');
+                // v3.2 (provera 24.11., 9.5 – „EurologSystem doo Beograd.CIM6: MIR/26 … KP/26“): kraj rečenice i bez razmaka ispred oznake „CIM6:“ /
+                // „§6:“ – inače „KP/26“ iz nastavka čini da naziv platioca izgleda kao KP
+                var naziv = Regex.Split(prviRed, @"(?<=\p{L}{2}|\d|\))\.\s+(?=\p{Lu})|(?<=\p{L}{2})\.(?=\p{Lu}{2,}\s?\d*\s?(?:§\s?\d+\s?)?:)|,\s*(?:[A-Z]{2,4})\s+(?:ist|is)\s|\s/\s")[0].Trim(' ', ',', ';', '.', ':', '-', '–');
                 // v2.9.1: „for KP Panšped doo“, „KP-CINKOTURK LOJISTIK“, „KP: firma“, „za KP firma“, „für KP firma“ – firma plaća deonicu KP
                 var bezPrefiksa = SkiniPrefiksKp(naziv, kp);
                 if (bezPrefiksa != naziv) { opseg = (opseg + " KP").Trim(); naziv = bezPrefiksa; }

@@ -36,9 +36,13 @@ namespace Saobracaj.Agent.CimProvera
             public string Kes = "";
             public string Analiza = "";
             public bool SamoCitanje;
+            /// <summary>v3.2 (0a): čitanje preko Claude API-ja (ključ radnik čita sam iz DPAPI-ja korisnika – nikad u fajlu posla).</summary>
+            public bool Api;
+            public string ApiFolder = "";
+            public int ApiLimit;
         }
 
-        private const string Upotreba = "Upotreba: --proveri-folder <folder ili .msg/.eml>… --izlaz <folder> [--zadrzi] [--offline] [--deo 20] [--radnika 2]";
+        private const string Upotreba = "Upotreba: --proveri-folder <folder ili .msg/.eml>… --izlaz <folder> [--zadrzi] [--offline] [--deo 20] [--radnika 2] [--api [--api-limit 30]]";
 
         /// <summary>Konekcija za proveru na laptopu: CIMPROVERA_KONEKCIJA, config agenta, ili %LOCALAPPDATA%\Saobracaj\CimProvera\Konekcija.dpapi (DPAPI, trenutni korisnik).</summary>
         internal static string Konekcija(AgentConfig cfg)
@@ -80,11 +84,17 @@ namespace Saobracaj.Agent.CimProvera
             var radnika = int.TryParse(Op("--radnika"), out var rn) && rn > 0 ? Math.Min(rn, 4) : 2;
             var zadrzi = a.Remove("--zadrzi");
             var online = !a.Remove("--offline");
+            // v3.2 (0a): --api = čitanje slabo čitljivih strana preko Claude API-ja (ključ iz %LOCALAPPDATA%\Saobracaj\CimProvera\ApiKljuc.dpapi)
+            var apiLimit = int.TryParse(Op("--api-limit"), out var al) && al > 0 ? al : 600;
+            var api = a.Remove("--api");
             var ulazi = a.Skip(1).Where(x => !x.StartsWith("--", StringComparison.Ordinal)).ToList();
             if (izlaz == null || ulazi.Count == 0) { Console.Error.WriteLine(Upotreba); return 1; }
             izlaz = Path.GetFullPath(izlaz);
             Directory.CreateDirectory(izlaz);
             var verzija = RezultatJson.VerzijaPrograma;
+            if (api && string.IsNullOrEmpty(AgentConfig.ApiKljucIzFajla())) { Console.Error.WriteLine("--api: ključ nije učitan (" + AgentConfig.ApiKljucKorisnika + ") – prvo --postavi-api-kljuc."); return 1; }
+            var apiFolder = api ? Path.Combine(izlaz, "_API") : "";
+            if (api && Directory.Exists(Path.Combine(apiFolder, "api"))) Directory.Delete(Path.Combine(apiFolder, "api"), true);   // brojač i dnevnik ove provere; keš odgovora ostaje
             var konekcija = online ? Konekcija(cfg) : null;
             if (online && string.IsNullOrEmpty(konekcija)) { Console.Error.WriteLine("Konekcija nije podešena (CIMPROVERA_KONEKCIJA ili " + KonekcijaKorisnika + "). Za proveru bez upisa: --offline."); return 1; }
             try { Prilozi.WordUPdf.UcitajKljuc(); } catch { }
@@ -110,14 +120,14 @@ namespace Saobracaj.Agent.CimProvera
             }
             rp = RadniProstor.Otvori(koren);
             var stavke = rp.Hronoloski();
-            Console.WriteLine("Uvezeno " + stavke.Count + " poruka iz " + fajlovi.Count + " fajlova; nije uvezeno: " + neuvezeni.Count + ". Verzija " + verzija + (online ? ", upis Izvor = 'Provera'" : ", offline (bez upisa)") + ".");
+            Console.WriteLine("Uvezeno " + stavke.Count + " poruka iz " + fajlovi.Count + " fajlova; nije uvezeno: " + neuvezeni.Count + ". Verzija " + verzija + (online ? ", upis Izvor = 'Provera'" : ", offline (bez upisa)") + (api ? ", API uključen (" + cfg.ApiModel + ", najviše " + apiLimit + " strana)" : "") + ".");
             foreach (var (f, r) in neuvezeni) Console.WriteLine("  NIJE UVEZEN: " + Path.GetFileName(f) + " – " + r);
 
             // 2. pred-čitanje (OCR u keš) sa više radnika, pa hronološka obrada jednim radnikom po delu
             if (radnika > 1 && stavke.Count > 1)
             {
                 var grupe = stavke.Select((s, i) => (s, i)).GroupBy(x => x.i % radnika).Select(g => g.Select(x => x.s.Kljuc).ToList()).ToList();
-                var procesi = grupe.Select(g => PokreniRadnika(new PosaoRadnika { Koren = koren, Kljucevi = g, Online = online, Verzija = verzija, Kes = KesKorisnika, SamoCitanje = true }, konekcija, l => { }, false)).ToList();
+                var procesi = grupe.Select(g => PokreniRadnika(new PosaoRadnika { Koren = koren, Kljucevi = g, Online = online, Verzija = verzija, Kes = KesKorisnika, SamoCitanje = true, Api = api, ApiFolder = apiFolder, ApiLimit = apiLimit }, konekcija, l => { }, false)).ToList();
                 foreach (var p in procesi) p.WaitForExit();
                 Console.WriteLine("Pred-čitanje: " + stavke.Count + " poruka, " + radnika + " radnika (" + sw.Elapsed.ToString(@"hh\:mm\:ss") + ")");
             }
@@ -125,7 +135,7 @@ namespace Saobracaj.Agent.CimProvera
             for (int i = 0; i < stavke.Count; i += velicina)
             {
                 var deo = stavke.Skip(i).Take(velicina).ToList();
-                var posao = new PosaoRadnika { Koren = koren, Kljucevi = deo.Select(x => x.Kljuc).ToList(), Online = online, Verzija = verzija, Kes = KesKorisnika, Analiza = izlaz };
+                var posao = new PosaoRadnika { Koren = koren, Kljucevi = deo.Select(x => x.Kljuc).ToList(), Online = online, Verzija = verzija, Kes = KesKorisnika, Analiza = izlaz, Api = api, ApiFolder = apiFolder, ApiLimit = apiLimit };
                 var javljeni = new HashSet<string>();
                 var p = PokreniRadnika(posao, konekcija, l =>
                 {
@@ -156,7 +166,14 @@ namespace Saobracaj.Agent.CimProvera
             // 5. paket za Claude (tačka 4: analize, PRIMER-i, odgovor, originali do 300 MB)
             var folderi = Directory.Exists(baza) ? Directory.GetDirectories(baza).Where(d => Regex.IsMatch(Path.GetFileName(d), @"^\d{3,}_")).OrderBy(d => d, StringComparer.Ordinal).ToList() : new List<string>();
             var zip = Path.Combine(izlaz, "Claude_Provera_" + DateTime.Now.ToString("yyyy-MM-dd_HHmm", CultureInfo.InvariantCulture) + ".zip");
-            var zajednicki = new[] { Path.Combine(baza, "INDEKS.md"), Path.Combine(baza, "SAZETAK.md"), Path.Combine(baza, "rezultati.jsonl"), excel, snimak }.Where(x => x != null).ToList();
+            var dnevnikApi = api ? Path.Combine(apiFolder, "api", "dnevnik.jsonl") : null;
+            var zajednicki = new[] { Path.Combine(baza, "INDEKS.md"), Path.Combine(baza, "SAZETAK.md"), Path.Combine(baza, "rezultati.jsonl"), excel, snimak, dnevnikApi }.Where(x => x != null && File.Exists(x)).ToList();
+            if (api)
+            {
+                var (st, ul, iz) = Citanje.CitanjeApi.Brojac(apiFolder, DateTime.Today);
+                var (ku, kc) = Citanje.CitanjeApi.BrojacKesa(apiFolder, DateTime.Today);
+                Console.WriteLine("API: poslato strana " + st + ", tokena ulaz " + ul + " / izlaz " + iz + " / upis u keš " + ku + " / čitanje iz keša " + kc + "; dnevnik: " + dnevnikApi);
+            }
             var napomene = PaketClaude.Napravi(zip, "CimProvera " + verzija + " – provera foldera (" + string.Join(", ", ulazi) + ")", folderi, zajednicki, PaketClaude.EmlIzAnalize);
             Console.WriteLine("Paket: " + zip + " (" + (new FileInfo(zip).Length / 1048576.0).ToString("0.0", CultureInfo.InvariantCulture) + " MB)" + (napomene.Count > 0 ? "; " + string.Join("; ", napomene) : ""));
 
@@ -184,6 +201,7 @@ namespace Saobracaj.Agent.CimProvera
             {
                 Online = posao.Online, Konekcija = posao.Online ? Environment.GetEnvironmentVariable("CIMPROVERA_KONEKCIJA") : null,
                 Verzija = posao.Verzija, KesFolder = posao.Kes, Izvor = UpisUBazu.IzvorProvera,
+                Api = posao.Api, ApiFolder = posao.ApiFolder, ApiLimit = posao.ApiLimit, ApiKesFolder = posao.Api ? Path.Combine(Path.GetDirectoryName(posao.Kes) ?? posao.Kes, "api_kes") : "",
             };
             using (var rad = new RadnikObrade(rp, pa))
                 foreach (var s in rp.Hronoloski().Where(x => posao.Kljucevi.Contains(x.Kljuc)))
@@ -281,12 +299,12 @@ namespace Saobracaj.Agent.CimProvera
                         }
                     return arr;
                 }
-                j["poslovi"] = Upit(@"SELECT j.*, so.Naziv AS OtpravnaNaziv, su.Naziv AS UputnaNaziv, s1.Naziv AS Stanica1Naziv, s3.Naziv AS Stanica3Naziv,
+                j["poslovi"] = Upit(@"SELECT j.*, so.Naziv AS OtpravnaNaziv, su.Naziv AS UputnaNaziv, s1.Naziv AS Stanica1Naziv, s2.Naziv AS Stanica2Naziv, s3.Naziv AS Stanica3Naziv,
     pl.PaNaziv AS PlatilacNaziv, (SELECT COUNT(*) FROM planiranje.tmpTeretnica t WHERE t.JobID = j.ID) AS Teretnica,
     (SELECT COUNT(*) FROM planiranje.tmpTeretnicaStavke s JOIN planiranje.tmpTeretnica t ON t.ID = s.BrojTeretnice WHERE t.JobID = j.ID) AS Stavki
 FROM planiranje.tmpJobs j
 LEFT JOIN planiranje.OP_Stanice so ON so.ID = j.OtpravnaID LEFT JOIN planiranje.OP_Stanice su ON su.ID = j.UputnaID
-LEFT JOIN planiranje.OP_Stanice s1 ON s1.ID = j.Stanica1ID LEFT JOIN planiranje.OP_Stanice s3 ON s3.ID = j.Stanica3ID
+LEFT JOIN planiranje.OP_Stanice s1 ON s1.ID = j.Stanica1ID LEFT JOIN planiranje.OP_Stanice s2 ON s2.ID = j.Stanica2ID LEFT JOIN planiranje.OP_Stanice s3 ON s3.ID = j.Stanica3ID
 LEFT JOIN dbo.Partnerji pl ON pl.PaSifra = j.PlatilacID
 WHERE j.Izvor = 'Provera' ORDER BY j.ID");
                 j["teretnice_bez_posla"] = Upit("SELECT ID, Referenca, KljucPosiljke, KljucSpiska, (SELECT COUNT(*) FROM planiranje.tmpTeretnicaStavke s WHERE s.BrojTeretnice = t.ID) AS Stavki FROM planiranje.tmpTeretnica t WHERE t.Izvor = 'Provera' AND t.JobID IS NULL");

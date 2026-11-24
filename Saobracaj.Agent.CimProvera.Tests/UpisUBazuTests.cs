@@ -160,15 +160,18 @@ namespace Saobracaj.Agent.CimProvera.Tests
         public void Stanica2_utovarno_mesto()
         {
             var c = List("ŠID (U M KUKUJEVCI) j", "", "San Giovanni", "", "13.3 3212 KP, 7053 GPR", new[] { "3212 KP ŠID-ŠID", "7853 GPR ŠID-DOBOVA" });
+            // v3.2 (odluka 24.11., tačka 6): šifra iz r62 ima prednost nad r16 – r62 ovde mora biti Šid (pomoćni List() daje Sremsku Mitrovicu)
+            c.R62.Stanica = "16516-7";
             var p = PosaoIzDokumenata.Napravi(c, null, null, Pk(), pravila.Kp);
-            Assert.AreEqual(380, p.V["OtpravnaID"]); Assert.AreEqual(380, p.V["Stanica1ID"]);
+            Assert.AreEqual(380, p.V["OtpravnaID"]); Assert.IsNull(p.V["Stanica1ID"], "v3.2 (17.2) odlazak: Stanica1 = –");
             Assert.AreEqual(383, p.V["Stanica2ID"], "u.m. Kukujevci");
             StringAssert.Contains(p.Poreklo.First(x => x.Kolona == "Stanica2ID").Tekst, "KUKUJEVCI");
             // iz naslova maila
             var c2 = List("Šid", "", "San Giovanni", "", "13.3 3212 KP", new[] { "3212 KP ŠID-ŠID" });
             Assert.AreEqual(383, PosaoIzDokumenata.Napravi(c2, null, null, Pk(), pravila.Kp, "CIT23 za voz 258 Šid (u.m. Kukujevci) - San Giovanni In Persiceto").V["Stanica2ID"]);
-            // bez utovarnog mesta: NULL
-            Assert.IsNull(PosaoIzDokumenata.Napravi(c2, null, null, Pk(), pravila.Kp, "CIM").V["Stanica2ID"]);
+            // v3.2 (17.2) odlazak bez utovarnog mesta: Stanica2 = otpravna (ranije NULL)
+            var p2 = PosaoIzDokumenata.Napravi(c2, null, null, Pk(), pravila.Kp, "CIM");
+            Assert.IsNotNull(p2.V["OtpravnaID"]); Assert.AreEqual(p2.V["OtpravnaID"], p2.V["Stanica2ID"]);
             // Pančevo → 246 (sinonim, i kao utovarno mesto jednako otpravnoj nije Stanica2)
             Assert.AreEqual(246, Pk().Stanica("PANČEVO").Id);
             Assert.AreEqual(404, PosaoIzDokumenata.Stanica2(Pk(), 246, ("spisak", "PANČEVO GLAVNA (U.M. PANČEVO VAROŠ) 72 21001-3")).Id);
@@ -329,7 +332,8 @@ namespace Saobracaj.Agent.CimProvera.Tests
             var p = PosaoIzDokumenata.Napravi(c, null, null, Pk(), pravila.Kp);
             Assert.IsNull(p.V["PreuzimaOdID"], "KP je prvi u lancu prevoznika → NULL (odluka 14.11.)");
             StringAssert.Contains(p.Poreklo.First(x => x.Kolona == "PreuzimaOdID").Tekst, "KP je prvi u lancu");
-            Assert.AreEqual(317, p.V["Stanica1ID"], "otpravna");
+            Assert.IsNull(p.V["Stanica1ID"], "v3.2 (17.2) odlazak: Stanica1 = –");
+            Assert.AreEqual(317, p.V["Stanica2ID"], "v3.2 odlazak: Stanica2 = otpravna");
             Assert.AreEqual(317, p.V["OtpravnaID"]);
             Assert.AreEqual(381, p.V["Stanica3ID"], "Šid gr.");
             Assert.AreEqual(1647, p.V["PredajeOperateruID"]);
@@ -343,7 +347,8 @@ namespace Saobracaj.Agent.CimProvera.Tests
             var p = PosaoIzDokumenata.Napravi(c, null, null, Pk(), pravila.Kp);
             Assert.AreEqual(1597, p.V["PreuzimaOdID"]);
             Assert.AreEqual(328, p.V["Stanica1ID"], "Subotica gr.");
-            Assert.AreEqual(404, p.V["Stanica3ID"], "uputna");
+            Assert.AreEqual(404, p.V["Stanica2ID"], "v3.2 (17.2) dolazak: Stanica2 = uputna");
+            Assert.IsNull(p.V["Stanica3ID"], "v3.2 dolazak: Stanica3 = –");
             Assert.IsNull(p.V["PredajeOperateruID"], "KP je poslednji u lancu prevoznika → NULL (odluka 14.11.)");
         }
 
@@ -373,9 +378,9 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.AreEqual(246, p.V["OtpravnaID"], "Pančevo Glavna");
             Assert.AreEqual(1009, p.V["UputnaID"], "Portogruaro Caorle (najčešće korišćen duplikat)");
             Assert.IsNull(p.V["PreuzimaOdID"], "voz 256: KP je prvi u lancu (3212 KP, 7853 GPRAIL…) → NULL");
-            Assert.IsNull(p.V["Stanica2ID"], "r16 „(U M. PANČEVO“ je odsečeno – Pančevo = otpravna (sinonim), nije utovarno mesto");
+            Assert.AreEqual(246, p.V["Stanica2ID"], "v3.2 (17.2) odlazak: bez utovarnog mesta Stanica2 = otpravna (r16 „(U M. PANČEVO“ je odsečeno)");
             Assert.AreEqual(3440, p.V["PredajeOperateruID"], "7853 GP Rail");
-            Assert.AreEqual(246, p.V["Stanica1ID"]);
+            Assert.IsNull(p.V["Stanica1ID"], "v3.2 (17.2) odlazak: Stanica1 = –");
             Assert.AreEqual(381, p.V["Stanica3ID"], "Šid gr.");
             Assert.AreEqual(2234.533m, p.V["Bruto1"]);
             Assert.AreEqual(1671.863m, p.V["Neto1"]);
@@ -727,13 +732,13 @@ namespace Saobracaj.Agent.CimProvera.Tests
             var c = List("Ont P", "", "- Kea)", "", "", new[] { "2151 PKP 54 0825 0890", "3085 CER 55 0887 0711", "3212 KP 72 0711 210013" });
             c.R62 = new Identifikacija { Zemlja = "51", Stanica = "023119", Preduzece = "2151", Broj = "532986", Status = StatusRubrike.Popunjeno };
             var p = PosaoIzDokumenata.Napravi(c, null, null, pk, pravila.Kp);
-            Assert.AreEqual(328, p.V["Stanica1ID"]); Assert.AreEqual(404, p.V["Stanica3ID"]); Assert.AreEqual(404, p.V["UputnaID"]);
+            Assert.AreEqual(328, p.V["Stanica1ID"]); Assert.AreEqual(404, p.V["Stanica2ID"], "v3.2 (17.2) dolazak: Stanica2 = uputna"); Assert.IsNull(p.V["Stanica3ID"]); Assert.AreEqual(404, p.V["UputnaID"]);
             Assert.AreEqual(1641, p.V["PreuzimaOdID"], "CER 3085");
             Assert.IsNull(p.V["OtpravnaID"], "Wlasna/Kwidzyn ista šifra, nijedna korišćena");
             // ista granična stanica na oba kraja (bez šifara deonice) → Stanica3 NULL i kandidati
             c = List("Budapest Ferencváros", "55 12345-6", "Zagreb", "78 72480-0", "", new[] { "2155 RCH BUDAPEST-KELEBIA", "3212 KP KELEBIA-SUBOTICA", "2178 HZC SUBOTICA-ZAGREB" });
             p = PosaoIzDokumenata.Napravi(c, null, null, pk, pravila.Kp);
-            Assert.AreEqual(328, p.V["Stanica1ID"]); Assert.IsNull(p.V["Stanica3ID"], "ne prepisuje se granična stanica na drugi kraj");
+            Assert.AreEqual(328, p.V["Stanica1ID"]); Assert.IsNull(p.V["Stanica3ID"], "ne prepisuje se granična stanica na drugi kraj | " + string.Join(" | ", p.Poreklo.Where(x => x.Kolona == "Stanica3ID").Select(x => x.Vrednost + " " + x.Tekst + " / " + x.Kandidati)));
         }
 
         [TestMethod]
@@ -786,12 +791,19 @@ namespace Saobracaj.Agent.CimProvera.Tests
                 ZapisTl.Iz(Lp("r62:b", new[] { "338549920001" }, prazna: true, tara: 21600, nhm4: "9922")),
             };
             tl[0].BrojKola = 27;
+            // v3.2 (17.2): grupe su po smeru – prazna kola u istom vozu (isti smer) ostaju u istoj grupi („27 tov. + 1 praz.“);
+            // prazna kola u odlasku (povratak praznih) su grupa 2
             var g = UpisUBazu.Grupe(tl);
             Assert.AreEqual(2, g.Count);
-            Assert.IsFalse(g[0][0].Prazna, "grupa 1 = natovarena kola");
-            Assert.IsTrue(g[1][0].Prazna);
-            Assert.AreEqual(21600, g[1][0].Bruto, "prazna kola: bruto = tara");
-            Assert.AreEqual(0, g[1][0].Neto);
+            Assert.AreEqual(2, g[0].Count, "isti voz, isti smer – jedna grupa");
+            Assert.AreEqual(0, g[1].Count);
+            var prazna = g[0].Single(z => z.Prazna);
+            Assert.AreEqual(21600, prazna.Bruto, "prazna kola: bruto = tara");
+            Assert.AreEqual(0, prazna.Neto);
+            tl[1].Smer = 2;
+            g = UpisUBazu.Grupe(tl);
+            Assert.IsFalse(g[0].Single().Prazna, "grupa 1 = dolazak");
+            Assert.IsTrue(g[1].Single().Prazna, "grupa 2 = odlazak praznih");
         }
 
         [TestMethod]

@@ -352,10 +352,10 @@ namespace Saobracaj.Agent.CimProvera.Tests
         private sealed class LazniKlijent : IApiKlijent
         {
             public int Poziva;
-            public (string json, int ulaznihTokena, int izlaznihTokena) Procitaj(byte[] png, string sistem, string uputstvo, string model)
+            public ApiOdgovor Procitaj(byte[] png, string sistem, string uputstvo, string model)
             {
                 Poziva++;
-                return ("{\"vrsta\":\"cim\",\"pouzdanost_vrste\":0.95,\"rubrike\":{\"r62\":{\"vrednost\":\"72 24003-5 3212 16140-0\",\"citat\":\"72 240035 3212 16140-0\",\"pouzdanost\":0.9},\"r21\":{\"vrednost\":\"33 84 0764 340-5\",\"citat\":\"\",\"pouzdanost\":0.4}}}", 1500, 300);
+                return new ApiOdgovor { Tekst = "{\"vrsta\":\"cim\",\"pouzdanost_vrste\":0.95,\"rubrike\":{\"r62\":{\"vrednost\":\"72 24003-5 3212 16140-0\",\"citat\":\"72 240035 3212 16140-0\",\"pouzdanost\":0.9},\"r21\":{\"vrednost\":\"33 84 0764 340-5\",\"citat\":\"\",\"pouzdanost\":0.4}}}", Ulaz = 1500, Izlaz = 300 };
             }
         }
 

@@ -110,6 +110,17 @@ namespace Saobracaj.Agent.CimProvera
         public ObradaPoruke(AgentConfig cfg, Log log, Obrada obrada, PravilaSkup pravila, Stanje stanje, bool dryRun)
         {
             this.cfg = cfg; this.log = log; this.obrada = obrada; this.pravila = pravila; this.stanje = stanje; this.dryRun = dryRun;
+            // v3.2 (provera 24.11., tačka 14): mesto događaja („Subotica“, „Futog“) → ID iz planiranje.OP_Stanice i u radu sa bazom (agent,
+            // provera online) – ranije samo offline, pa je MestoID bio NULL i kada stanica postoji. Šifarnik se učitava jednom, kad zatreba.
+            if (!string.IsNullOrEmpty(cfg?.Konekcija))
+            {
+                var pk = new Lazy<Baza.Poklapanje>(() => { using (var c = Baza.UpisUBazu.Otvori(cfg.Konekcija)) return new Baza.Poklapanje(Baza.Sifarnici.Ucitaj(c, log)); });
+                StanicaPoNazivu = naziv =>
+                {
+                    try { var p = pk.Value.Stanica(naziv); return p.Pouzdanost >= 85 ? p.Id : null; }
+                    catch (Exception ex) { log?.Upozorenje("  šifarnik stanica za događaje nije učitan (" + ex.GetType().Name + ")"); return null; }
+                };
+            }
         }
 
         /// <summary>Obrada jedne poruke; status i broj pokušaja se vode u <paramref name="ps"/> (stanje poruke).</summary>

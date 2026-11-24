@@ -58,7 +58,7 @@ namespace Saobracaj.Agent.CimProvera
             {
                 log.Info("Program " + VerzijaPrograma + ", pravila " + pravila.Verzija + ".");
                 // v3.1 (tačka 5): čitanje preko API-ja – u logu samo da li je uključeno i da li je ključ učitan (nikad ključ ni sadržaj)
-                log.Info("Čitanje preko API-ja: " + (cfg.CitanjeApi ? "uključeno (" + cfg.ApiModel + ", limit " + cfg.ApiDnevniLimitStrana + " strana/dan), ključ učitan: " + (string.IsNullOrEmpty(cfg.ApiKljuc) ? "ne" : "da") + ", klijent: nije ugrađen (čeka odobrenje biblioteke)" : "isključeno") + ".");
+                log.Info("Čitanje preko API-ja: " + (cfg.CitanjeApi ? "uključeno (" + cfg.ApiModel + ", limit " + cfg.ApiDnevniLimitStrana + " strana/dan), ključ učitan: " + (string.IsNullOrEmpty(cfg.ApiKljuc) ? "ne" : "da") + ", klijent: HttpClient" : "isključeno") + ".");
                 DnevniSazetak.CenaApiUlaz = cfg.ApiCenaUlaz; DnevniSazetak.CenaApiIzlaz = cfg.ApiCenaIzlaz;
                 if (stanje.NultaTackaNalog != null)
                     log.Info("Nulta tačka: vreme reseta " + (stanje.NultaTacka.HasValue ? stanje.NultaTacka.Value.ToString("dd.MM.yyyy HH:mm:ss zzz") : "–") + ", UID " + (stanje.NultaTackaUid > 0 ? stanje.NultaTackaUid + " (" + stanje.NultaTackaNalog + ", UIDVALIDITY " + stanje.NultaTackaUidValidity + ")" : "još nije zapisan (zapisuje se u ovom krugu)") + " – obrađuju se samo poruke primljene posle reseta.");
@@ -164,17 +164,20 @@ namespace Saobracaj.Agent.CimProvera
             f.Open(FolderAccess.ReadOnly);
             // stanje po sanduču (v2.7.1): „agenti@…|INBOX“ – zapisi drugog sanduča (npr. ranije stefan.obradovic@) se ne koriste
             var fs = stanje.FolderSanduceta(cfg.Nalog, f.FullName, DateTimeOffset.Now);
-            if (fs.UidValidity != f.UidValidity)
+            // v3.2 (PROMPT_v3.2 tačka 7): promena UIDVALIDITY (folder obrisan i napravljen ponovo) – folder se NE čita ispočetka (ranije: od nulte
+            // tačke / ImportOd) i poruke se NE preskaču tiho: prolaz za ovaj folder staje, INTERNO upozorenje (jednom u 24 h) i red u logu da treba
+            // ponovo pokrenuti Ukljuci-TestRezim.ps1. Stanje foldera se ne menja – novu nultu tačku postavlja nulta-tacka-arhiva.
+            switch (PromenaUidValidity.Odluci(fs.UidValidity, f.UidValidity))
             {
-                if (fs.UidValidity != 0)
-                {
-                    log.Upozorenje("UIDVALIDITY foldera " + f.FullName + " se promenio – čita se od ImportOd, duplikati se prepoznaju po Message-ID.");
-                    // v3.0 (2.9.3 tačka 4.3): INTERNO – folder je obrisan i napravljen ponovo (ili ispražnjen na serveru)
-                    Upozori(stanje, "uidvalidity-" + f.FullName, "UIDVALIDITY foldera " + f.FullName + " se promenio (" + fs.UidValidity + " → " + f.UidValidity + "). Agent ne obrađuje ponovo već obrađene poruke "
-                        + "(prepoznaju se po Message-ID i hešu priloga) i ne preskače nove; čita od nulte tačke / ImportOd. Arhiva i dosije ostaju ispravni.", 24);
-                }
-                fs.UidValidity = f.UidValidity;
-                fs.PoslednjiUid = 0;
+                case PromenaUidValidity.Odluka.Promenjen:
+                    var tekst = PromenaUidValidity.Poruka(cfg.Nalog, f.FullName, fs.UidValidity, f.UidValidity, fs.PoslednjiUid);
+                    log.Greska("INTERNO: " + tekst);
+                    Upozori(stanje, "uidvalidity-" + f.FullName, tekst, 24);
+                    return 0;
+                case PromenaUidValidity.Odluka.Prvi:
+                    fs.UidValidity = f.UidValidity;
+                    fs.PoslednjiUid = 0;
+                    break;
             }
             // v2.8.2 (posle reset-potpun): nulta tačka po UID-u – ako je reset nije mogao da zapiše (lozinka samo za nalog zadatka),
             // zapisuje se sada: najveći UID poruka koje su stigle PRE vremena reseta; poruke sa tim i manjim UID-om se ne obrađuju

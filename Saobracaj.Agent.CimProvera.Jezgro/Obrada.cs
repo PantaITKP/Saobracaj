@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text.RegularExpressions;
 using Saobracaj.Agent.CimProvera.Citanje;
@@ -140,6 +141,10 @@ namespace Saobracaj.Agent.CimProvera
                 }
                 catch (Exception ex) { log?.Upozorenje("  dosije pošiljke nije pročitan: " + ex.Message); }
 
+            // v3.2 (odluka 24.11., tačka 3): r25 iz API-ja (pouzdanost 0,50–0,80, bruto = neto + tara) – prihvata se uz slaganje sa spiskom kola
+            try { PotvrdiApiKandidate(dokumenti); }
+            catch (Exception ex) { log?.Upozorenje("  potvrda API kandidata nije urađena: " + ex.Message); }
+
             var u = new UlazProvere
             {
                 Dokumenti = dokumenti, Posiljalac = posiljalac, InterniPosiljalac = interni,
@@ -163,7 +168,48 @@ namespace Saobracaj.Agent.CimProvera
             // v2.9.0 (7a.3): broj kola u tovarnom listu i na spisku kola (i iz dosijea) – interna napomena u izveštaju
             try { NapomenaBrojaKola(ishod.Provera); }
             catch (Exception ex) { log?.Upozorenje("  napomena o broju kola nije dodata: " + ex.Message); }
+            // v3.2 (0a/3): čitanje preko Claude API-ja – koje rubrike su pročitane preko API-ja, neslaganja i odbijena čitanja (interno)
+            try { NapomeneApi(ishod.Provera); }
+            catch (Exception ex) { log?.Upozorenje("  napomene API-ja nisu dodate: " + ex.Message); }
             return ishod;
+        }
+
+        /// <summary>
+        /// v3.2 (odluka 24.11., tačka 3): r25 iz API-ja sa pouzdanošću 0,50–0,80 i bruto = neto + tara prihvata se kada se neto i još jedna masa
+        /// slažu sa zbirom spiska kola istog maila (do 0,5 %). Inače ostaje OCR (kandidat se samo beleži).
+        /// </summary>
+        internal static void PotvrdiApiKandidate(List<Dokument> dokumenti)
+        {
+            var spiskovi = dokumenti.Where(d => d.Tip == TipDokumenta.SpisakKola).SelectMany(d => d.Spisak)
+                .Select(s => (t: s.UkupnoTaraKg ?? s.TaraKg, n: s.UkupnoNetoKg ?? s.NetoKg, b: s.UkupnoBrutoKg ?? s.BrutoKg)).Where(x => x.n > 0).ToList();
+            bool Blizu(double? a, double? b) => a > 0 && b > 0 && Math.Abs(a.Value - b.Value) <= 0.005 * Math.Max(a.Value, b.Value);
+            foreach (var c in dokumenti.Where(d => TipDokumenta.JeTovarniList(d.Tip)).SelectMany(d => d.Cim))
+            {
+                var k = c.ApiKandidati?.FirstOrDefault(x => x.Rubrika == "25");
+                if (k == null || c.ApiRubrike.Contains("25")) continue;
+                var (t, n, b, _) = Citanje.CitanjeApi.MaseApi(k.Vrednost);
+                var sp = spiskovi.FirstOrDefault(x => Blizu(x.n, n) && (Blizu(x.t, t) || Blizu(x.b, b)));
+                if (sp.n == null)
+                {
+                    c.ApiNapomene.Add("API r25 „" + k.Vrednost.Replace("\n", " / ") + "“ (pouzdanost " + k.Pouzdanost.ToString("0.00", CultureInfo.InvariantCulture) + ") nije prihvaćen: nema potvrde spiskom kola – zadržan OCR.");
+                    continue;
+                }
+                c.R25 = Citanje.CimParser.MasaIzTeksta(k.Vrednost, k.Pouzdanost);
+                c.ApiRubrike.Add("25");
+                c.ApiNapomene.Add("API potvrđen (r25, str. " + k.Strana + ", pouzdanost " + k.Pouzdanost.ToString("0.00", CultureInfo.InvariantCulture) + "): bruto = neto + tara i spisak kola (neto " + (sp.n / 1000.0)?.ToString("0.000", CultureInfo.InvariantCulture) + " t).");
+            }
+        }
+
+        /// <summary>v3.2: interne napomene čitanja preko API-ja po listu (INFO-API) – nikad pošiljaocu.</summary>
+        internal static void NapomeneApi(RezultatProvere r)
+        {
+            foreach (var l in r.Listovi.Where(x => x.Cim != null && x.Cim.ApiNapomene != null && x.Cim.ApiNapomene.Count > 0))
+                for (int i = 0; i < l.Cim.ApiNapomene.Count; i++)
+                {
+                    var t = l.Cim.ApiNapomene[i];
+                    if (l.Nalazi.Any(x => x.Pravilo == "INFO-API" && x.Tekst == t)) continue;
+                    l.Nalazi.Add(new Nalaz { Pravilo = "INFO-API", Rubrika = "–", Tezina = Tezina.Info, TezinaPravila = Tezina.Info, Tekst = t, Detalj = t, Kljuc = "INFO-API|" + l.Oznaka + "|" + i, SamoInterno = true, Primer = "" });
+                }
         }
 
         /// <summary>

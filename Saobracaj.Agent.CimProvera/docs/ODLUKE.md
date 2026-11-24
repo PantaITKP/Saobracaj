@@ -1175,3 +1175,179 @@ Izvori: v3.0.6 (tačke 1–5), v3.1, dopune OP_Stanice i forma tmpJobs. Tačke 6
 
 - `frmTmpJobs` prati formu JOBS (`Planiranje\Forme\frmOPJobs.cs`): ista polja, nazivi i redosled kartica (Opšte, Relacija, Roba 1, Roba 2), izbori sa nazivima, stanice iz OP_Stanice. Sve je samo za čitanje (bez snimanja, brisanja i prenosa).
 - Podaci agenta su na posebnom delu „Agent“ (Agent, Dokumenti, Poreklo polja, Istorija, Napomena); prazno polje sa tekstom iz dokumenta koji nije nađen u šifarniku prikazuje se bojom. Filteri: period upisa, tekst, izvor (Agent / Provera / Alat), samo prazni; „Osveži“ i „Otvori teretnicu“.
+
+## 17. v3.2 – čitanje preko Claude API-ja, model posla po grupama, ispravke upisa iz provere 3.1 (24.11.)
+
+Izvor: `PROMPT_v3.2.md` (ažuriran 24.11.). `PROMPT_v3.1.1_ukljucivanje.md` se ne radi; ono što iz njega treba je u 3.2. Agent se ponovo uključuje i prosleđivanje se pušta tek kad 3.2 sa čitanjem preko API-ja prođe proveru (odluka korisnika 24.11.). Na server se ništa ne postavlja dok korisnik ne odobri.
+
+### 17.0 API klijent i unos ključa (tačka 0)
+
+- Klijent `ApiKlijentHttp` (`IApiKlijent`) radi preko `HttpClient`, **bez** NuGet paketa „Anthropic“ (vuče System.Text.Json 10 i Microsoft.Extensions.AI – previše za .NET 4.6.2 x86); zamenjuje 16.10 („klijent čeka odobrenje biblioteke“).
+- POST `https://api.anthropic.com/v1/messages`, zaglavlja `x-api-key`, `anthropic-version: 2023-06-01`, `content-type: application/json`. Slika strane kao base64 `image` blok; system prompt sa `cache_control` (ephemeral).
+- TLS 1.2 eksplicitno; timeout `ApiTimeoutSekundi` (120). Najviše 2 ponavljanja na 429/5xx, mrežnu grešku i isteklo vreme (poštuje `retry-after`, najviše 30 s), pa lokalni OCR. 400/401/403 se ne ponavljaju.
+- Ključ se nikad ne loguje ni ne pojavljuje u izuzetku: greška nosi samo HTTP kod i poruku API-ja, a ključ (i sve oblika `sk-ant-…`) se maskira i kad ga server vrati.
+- Model `claude-sonnet-5-5` u config-u (`ApiModel`); `CitanjeApi` je u config-u i dalje `Iskljuceno`.
+- Ključ na laptopu: `Saobracaj.Agent.CimProvera.exe --postavi-api-kljuc`. Skriveni unos (ništa se ne prikazuje), DPAPI za trenutnog korisnika u `%LOCALAPPDATA%\Saobracaj\CimProvera\ApiKljuc.dpapi` (pored `Konekcija.dpapi`), pa jedan probni poziv sa malim tekstualnim upitom, bez dokumenta. Ispis je samo „ključ sačuvan: da/ne“ i „probni poziv: uspešan / greška <HTTP kod i poruka>“. Preusmeren ulaz se odbija.
+- `--proba-api`: samo probni poziv sa već sačuvanim ključem.
+- Ključ se traži pored exe-a (server, `Instaliraj.ps1 -PostaviApiKljuc`), pa u profilu korisnika (laptop).
+- Brojač po danu pamti i tokene keša (`kes_upis`, `kes_citanje`) za procenu troška.
+
+### 17.0a Čitanje preko API-ja u čitaču (proba na tri maila)
+
+- Strana tovarnog lista (CIM/CUV, poravnata po šablonu) ide na API kada je OCR < 0,80 ili ima nečitljivu rubriku. Šalje se slika strane (JPEG, 200 dpi).
+- Rubrika iz API-ja zamenjuje OCR samo kada su ispunjeni svi uslovi:
+  - ima citat;
+  - API pouzdanost je ≥ 0,80;
+  - prolazi proveru (kontrolna cifra stanice u r62, kontrolne cifre kola u r18/r21, bruto = neto + tara u r25);
+  - lokalno čitanje nije pouzdano (nečitljivo, OCR < 0,85, r62 sa nesigurnim ciframa).
+- Pouzdan OCR se ne menja; kada se razlikuje od API-ja → INTERNO „API i lokalni OCR se razlikuju“.
+- Prazna rubrika bez mastila se ne popunjava iz API-ja.
+- Rubrike iz API-ja se raščlanjuju istim parserom kao OCR. Svaka je jedan red vrednosti, upisan preko širine rubrike.
+- U izveštaju INFO-API (interno): koje su rubrike pročitane preko API-ja, neslaganja i odbijena čitanja.
+- `PouzdanostStrane` ostaje OCR-ova: strana ispod 0,75 i dalje ide na ručnu proveru. Da li čitanje preko API-ja to menja, odlučuje se posle probe.
+- Spisak kola i strana nesigurne vrste se u probi 0a ne šalju (samo se beleže u dnevnik); to dolazi u tački 3.
+- Keš odgovora je po hešu slike + uputstva + modela (laptop: `%LOCALAPPDATA%\Saobracaj\CimProvera\api_kes`). Brojač i dnevnik strana (`api\dnevnik.jsonl`) su u `<izlaz>\_API`. Limit strana važi za celu proveru (`--api --api-limit N`).
+
+### 17.0b Odluke posle probe 0a (Claude-ova analiza, 24.11.)
+
+1. **Okretanje strane.** Kada OCR nije pouzdan (< 0,75), uvek se proba i 180°, ne samo kada je Tesseract OSD siguran. Okretanje se prihvata samo uz jasno bolje čitanje. API dobija sliku okrenutu kao OCR. Ugao okrenutih strana čuva se i u kešu rezultata (`RezultatPriloga.Uglovi`), pa su i slike u analizi i PRIMER-u uspravne (ranije je proces obrade iz keša crtao stranu naopako). `VerzijaTeksta` L19, `VerzijaCitaca` L29.
+   - Ručno pročitano na 009: r25 tara 564,215 / neto 1 637,963 / bruto 2 202,178; r62 72 25550-5 3212 16480-0.
+2. **Listovi CIM kompleta.** Broj lista (1–6) + ista potpuna r62 = drugi primerak istog tovarnog lista: jedan list, jedan posao.
+   - Broj lista se čita po natpisu lista u dnu obrasca (1 Original, 2 Frachtkarte / Товарна карта / Feuille de route, 3 Empfangsschein / Bulletin d'arrivée, 4 Duplikat, 5 Versandschein), a ako ga nema, po velikoj cifri u dnu strane.
+   - Velika cifra pri vrhu se ne koristi, jer je to često broj rubrike u krugu.
+3. **API sa pouzdanošću 0,50–0,80** prihvata se samo uz nezavisnu potvrdu:
+   - r25: bruto = neto + tara i (iste mase u OCR-u ili isti zbir na spisku kola istog maila). Spisak se poredi kada su pročitani svi prilozi (`Obrada.PotvrdiApiKandidate`).
+   - r62: (ispravna kontrolna cifra ili iste cifre u OCR-u) i stanica postoji u OP_Stanice.
+   - Ispod 0,50 nikad. U INTERNO: „API potvrđen (rXX, pouzdanost …): <čime>“.
+4. **Nepotpun OCR.** API ≥ 0,85, citat sadrži OCR tekst (≥ 80 % reči), a OCR pokriva manje od 70 % citata → uzima se API, uz INTERNO „OCR nepotpun u rXX“. Kada se razlikuju po sadržaju (različite cifre ili manje od 50 % zajedničkih reči) → INTERNO, bez zamene. Cifre po kućicama („2 7 0 2“) se pre poređenja spajaju.
+5. **Kontrolna cifra stanice u r62** (Luhn na 5 cifara) proverava se samo za zemlje iz `LuhnZemlje` (config; podrazumevano „72“). Za ostale (npr. 53 Rumunija, „24512-9“ tako piše na dokumentu) API r62 se prihvata samo kada se cifre poklapaju sa OCR-om. Za koje zemlje Luhn važi utvrđuje se na skupu Osnovni u proveri iz tačke 6.
+6. **Otpravna iz r62.** Šifra stanice iz potvrđene r62 ima prednost nad tekstom r16, kada r16 nema svoju šifru, a šifra vodi na tačno jednu stanicu u OP_Stanice. PANC009 → Pančevo varoš, ne Pančevo glavna.
+7. **Nepouzdana r25** (iz OCR-a, pouzdanost < 0,80 ili nečitljiva, a nisu upisane sve tri mase koje se slažu) nikad ne ide u posao: NULL + INTERNO „Mase iz r25 nisu upisane …“. Primer je posao 1068, tara 164,21. r25 iz API-ja (posle provere) je pouzdana.
+8. **Citat** se vraća samo kada se razlikuje od vrednosti; inače `"citat":"="`.
+9. **Coal 20:** neto 1 706,479 t iz r25 je tačan (slaže se sa 3.0.6). Vrednost 1 166,525 sa spiska je bila pogrešna.
+
+### 17.0c Odluke posle ponovljene probe 0a (Claude, 24.11.)
+
+1. **Spajanje lista kompleta po r62 ispod 0,50** – samo za spajanje, nikad za upis vrednosti, kada važi sve:
+   - (a) strana je prepoznata kao list CIM kompleta (broj lista);
+   - (b) u istom je fajlu;
+   - (c) sve cifre r62 (18) su identične potvrđenoj r62 drugog lista;
+   - (d) nijedna pouzdano pročitana ključna rubrika (r1, r4, r25) ne protivreči.
+   - U INTERNO ide „list N spojen po identičnoj r62 (pouzdanost X)“.
+2. **Referenca iz r7:** kada je r8 prazna, broj voza iz r7 („Train no:“, „Voz br.“, „Zug Nr.“, „Train No.“) ide u Referencu (009: 264F). Deo je tačke 1.
+3. **Neslaganje OCR i API kod tekstualnih rubrika** (r1, r4, r13, r57) prijavljuje se samo kada se razlikuju cifre ili kada je sličnost normalizovanog teksta (bez razmaka, interpunkcije i dijakritika; normalizovano edit-rastojanje) ispod 0,70. Udeo zajedničkih reči se više ne koristi.
+
+### 17.2 Model posla po grupama (tačka 2, odluke korisnika 23.11.)
+
+- **Posao je jedan obrt kola oko stanice istovara/utovara u Srbiji (Stanica2).** Najviše dve grupe – kolone grupe 1 i 2 u OP_Jobs. Termin „noga“ se ne koristi.
+  - **Grupa 1 = dolazak** (Stanica1 → Stanica2) – kasnije task 1;
+  - **grupa 2 = odlazak** (Stanica2 → Stanica3) – kasnije task 2.
+- **Grupa i stanice po smeru lista** (`PosaoIzDokumenata.PrimeniSmer`):
+
+  | Smer | Grupa | Stanica1 | Stanica2 | Stanica3 |
+  |---|---|---|---|---|
+  | dolazak (otpravna van Srbije, uputna u Srbiji) | 1 | ulazna granica | uputna | NULL |
+  | odlazak (otpravna u Srbiji, uputna van Srbije) | 2 | NULL | utovarno mesto, inače otpravna | izlazna granica |
+  | tranzit (obe van Srbije) | 1 | ulazna | NULL | izlazna |
+  | domaći (obe u Srbiji) | 1 | otpravna | NULL | uputna |
+
+  - Prazna strana nije greška: popunjava je druga grupa.
+  - Utovarno mesto iz dokumenta ima prednost za Stanicu2 (odluka 14.11.).
+- **Grupe posla se računaju po smeru (zapis TL `sm`), ne po NHM-u.**
+  - Mešovita roba u istoj grupi: najčešći NHM (po broju kola) ide u kolonu grupe, ostali u Napomenu.
+  - Prazna kola u punom vozu ulaze u isti broj kola, uz napomenu „27 tov. + 1 praz.“.
+  - Spisak kola je uvek jedna grupa. Grupa spiska se određuje ovim redom: po kolima iz zapisa TL, pa po grupi voza istog maila, pa kao jedina grupa posla.
+- **Zaglavlje:**
+  - Otpravna, Stanica1 i PreuzimaOd dolaze iz grupe 1; Uputna, Stanica3 i PredajeOperateru iz grupe 2.
+  - Posao sa jednom grupom: sve iz nje.
+  - Kada druga grupa već postoji, nova grupa upisuje samo svoje kolone; zajedničke (Stanica2, platilac, ponuda, referenca, ključ) samo kada su prazne.
+  - **Jedan platilac i jedna ponuda za ceo posao:** druga grupa sa drugačijim platiocem ili ponudom → INTERNO, upisano se ne menja.
+- **Nove kolone (OP_922, samo tmp):**
+  - `tmpJobs.VrstaPosla` (CIM-CUV, CUV-CIM, CIM-CIM, CUV-CUV, TRANZIT, DOMACI, NEPOTPUN);
+  - `StanjeGrupe1/2` (CEKA, STIGLA, NIJE_POTREBNA);
+  - `Grupa` u `tmpDokument` i `tmpJobsDogadjaj` (`tmpTeretnica.Grupa` je postojala);
+  - razlog istorije `PAR_GRUPA`.
+  - Baza bez OP_922: kolone se ne upisuju, a par grupa se ne traži (agent ne pada).
+- **Vezivanje:**
+  - **Korak 1** – isti dokument ili ista grupa: postojeća pravila (ključ, dosije, isti voz, znaci).
+  - **Korak 2** – par grupa (`ParGrupa`):
+    - kandidati su samo poslovi kojima ova grupa nedostaje (`StanjeGrupe = CEKA`), bez vremenskog ograničenja;
+    - **obavezna je ista Stanica2** (duplikati su već svedeni na glavnu stanicu);
+    - uz to treba bar jedan znak: ≥ 80 % istih kola; uparena oznaka voza ili referenca (slovni delovi bez redosleda + broj: HER-SAD 82 ↔ SAD-HER 82; „ex…“ sama nije znak); ista ponuda ili „ID nnnn“; ista prepiska (dosije ili isti mail);
+    - grupa 2 kreće posle grupe 1 (datum r29/r16, pa vreme maila; ±1 dan).
+  - **Ishodi koraka 2:**
+    - tačno jedan kandidat → grupa se dopisuje (istorija `PAR_GRUPA`: „grupa 2 vezana uz posao N: 26/27 kola, Stanica2 …“);
+    - nijedan → nov posao, a druga grupa CEKA;
+    - više kandidata ili znaci u sukobu (različit broj voza u istoj oznaci, delimično ista kola) → ne spaja, INTERNO;
+    - ista kola, a druga Stanica2 → INTERNO „moguće premeštanje kola – potreban poseban posao“;
+    - delimično ista kola bez drugih znakova → INTERNO „deljenje ili spajanje kola“.
+  - Listovi različitog smera u istom mailu su različiti vozovi u mailu, a posao spajaju kroz korak 2 (znak: ista prepiska).
+- **Ranije odluke koje se menjaju:**
+  - „povratak praznih = grupa 2“ ostaje, jer je to sada odlazak; posebna pretraga povratka praznih (3.0) se ne koristi, zamenjuje je korak 2.
+  - Zmajevo (ista oznaka voza + suprotan smer) je znak 2, ali samo uz istu Stanicu2.
+  - Nije ugrađeno: ponovno traženje para kada spisak kola stigne kasnije – par se traži pri dolasku tovarnog lista grupe.
+
+### 17.3 Čitanje preko API-ja u proveri (tačka 3)
+
+- Na API idu:
+  - strana CIM/CUV sa OCR < 0,80 ili sa nečitljivom rubrikom (17.0a–17.0c);
+  - **strana spiska kola sa OCR < 0,80** (posebno uputstvo `SistemSpisak`: broj kola, mase po kolima, red „Ukupno“);
+  - **strana nesigurne vrste** (liči na obrazac, OCR < 0,75).
+- **Spisak:**
+  - broj kola se prihvata samo sa ispravnom kontrolnom cifrom UIC i pouzdanošću ≥ 0,50;
+  - mase se prihvataju uz pouzdanost ≥ 0,80;
+  - kola koja OCR nije pročitao se dodaju, mase koje OCR nema se dopunjuju;
+  - OCR broj sa neispravnom kontrolnom cifrom (≤ 2 razlike) zamenjuje se brojem iz API-ja.
+- **Nesigurna vrsta:** ako API kaže CIM/CUV sa ≥ 0,90, dodaje se napomena „API prepoznaje tovarni list – ručna provera“. Strana se ne čita kao list, jer nije poravnata po šablonu.
+- Keš je po hešu strane, uputstva i modela. Limit strana za celu proveru je `--api-limit` (600). Greška API-ja → lokalni OCR.
+### 17.7 Priprema za server (tačka 7)
+
+Pripremljeno, ništa nije pokrenuto: agent na serveru ostaje isključen, sanduče prazni korisnik. Uputstvo: `docs/UPUTSTVO_Ukljucivanje_3.2.md`.
+
+- **Gde agent pamti UIDVALIDITY:**
+  - `stanje.json` → `Folderi["agenti@kprevoz.co.rs|<folder>"].UidValidity` (uz `PoslednjiUid`) i `NultaTackaUidValidity` za INBOX – po tome agent odlučuje;
+  - arhiva: kolona `uidvalidity` u `arhiva\indeks.csv` i `arhiva\<folder>\uidvalidity.txt` (prvi UIDVALIDITY; drugi ide u `<folder>@<uidvalidity>`);
+  - samo kao zapis: `arhiva\izvestaj.txt` i `nulta_tacka.txt`.
+  - Na serveru: INBOX 1794489150, INBOX.Sent 1794489155 (12.6, 15.7).
+- **Promena UIDVALIDITY:** ranije je agent upisao novi UIDVALIDITY, vratio poziciju na 0 i čitao od nulte tačke / ImportOd (duplikate po Message-ID). Sada (`PromenaUidValidity.Odluci`, `AgentRad.ObradiFolder`):
+  - zapisan 0 → zapisuje se (novo sanduče, posle reseta), kao do sada;
+  - isti → obrada dalje;
+  - drugi (i kada server ne da UIDVALIDITY) → folder se u tom prolazu **ne obrađuje**, stanje foldera se ne menja, `log.Greska("INTERNO: …")` i upozorenje `uidvalidity-<folder>` preko postojećeg `Upozori` (Slanje.Posalji, prekidač; najviše jednom u 24 h). Tekst traži Iskljuci-Hitno.ps1 pa ponovo Ukljuci-TestRezim.ps1; nova nulta tačka (`nulta-tacka-arhiva`) upisuje novi UIDVALIDITY i obrada se nastavlja. Drugi folder se obrađuje normalno.
+- **`--proveri-sanduce`** (`ProveraSanduceta`, u `BezSlanja`): IMAP kao `arhiviraj` (`Sanduce.Povezi`), folderi `FolderAccess.ReadOnly`, samo SEARCH ALL (i STATUS UIDNEXT ako ga EXAMINE ne da). Spremno = INBOX i folder poslatih (ako `CitajOdlazne`) otvoreni; UIDVALIDITY jednak zapisanom u stanju i u arhivi (bar jedno postoji); INBOX: UIDNEXT ≥ prag = max(poslednji arhiviran UID istog UIDVALIDITY-ja, poslednji obrađen, nulta tačka) + 1 (na serveru 900). Broj poruka ≤ / ≥ praga je samo informacija; UID-ovi od praga do UIDNEXT−1 kojih nema ni na serveru ni u arhivi daju „PAŽNJA“ (stigli i obrisani pre arhiviranja). Izlaz i u `provera_sanduceta.txt`; kod 0 = provera urađena, 1 = sanduče nije pročitano.
+- **Pod servisnim nalogom bez lozinke** (`KomandaKaoServis`, `komanda.zahtev`): lozinku `svc_cimprovera` niko ne zna, a DPAPI ne radi u S4U zadatku. Zato komandu izvršava postojeći zadatak arhiviranja: `ArhivirajSaZahtevom` vidi `komanda.zahtev` i umesto arhiviranja izvršava jednu komandu sa spiska `Program.KomandeKaoServis` (`--proveri-sanduce`, `--test-veze`). Izlaz ide u `komanda.izlaz.txt`, a zahtev se preimenuje u `komanda.gotovo`. Sve ostalo se odbija, pa obrada pošte ovim putem nikad ne može da se pokrene. `--proba-api` se dodaje na spisak tek kada je komanda ugrađena; do tada je `Pokreni-KaoServis.ps1 -Komanda proba-api` odbijen. Ostaje ograničenje: ako zahtev ostane neobrađen, sledeće arhiviranje ga izvrši umesto arhiviranja, pa `Ukljuci-TestRezim.ps1` staje na „izvestaj.txt nije osvežen“. Skripta zato briše zahtev posle 10 min.
+- **Arhiviranje praznog sandučeta** (provera koda i testovi `V32ServerTests`):
+  - nema UID-ova → ništa se ne preuzima ni dopisuje; postojeći `.eml` i redovi `indeks.csv` ostaju bajt-za-bajt isti, a poruka koja je već u arhivi se ne prepisuje;
+  - red izveštaja „na serveru 0 poruka, 0.0 MB; … rupe: nema“ → `nulta-tacka-arhiva` daje INBOX 899 i INBOX.Sent 6 (pozicija se ne vraća unazad);
+  - ispravka: `arhiva\` se pravi pre upisa `izvestaj.txt` (bez arhive i bez poruka bio bi DirectoryNotFoundException);
+  - izdvojeno radi testa: `Program.ArhivirajPoruke`, `Program.OpisFoldera` (isti oblik reda).
+- **`Proveri-MrezuApi.ps1`:** POST bez ključa, samo TLS 1.2, očekuje se 401. Ispisuje nalog, HTTP kod, `netsh winhttp show proxy` i .NET `DefaultWebProxy` za URL, i jedan red ZAKLJUCAK. Pod `svc_cimprovera` ide jednokratni S4U zadatak (lozinka i DPAPI nisu potrebni), koji se odmah briše. Ako Windows ne dozvoli S4U, provera radi pod administratorom, uz oznaku da je rezultat okviran.
+
+### 17.8 Ispravke posle provere 3.2 (odluke korisnika 24.11., posle pregleda IZVESTAJ_v3.2)
+
+- **0 – OP_Stanice dopuna** (izuzetak od „matični podaci samo za čitanje“, samo za ovo): stanice koje agent nije našao, a postoje u `dbo.stanice`, prepisuju se u `planiranje.OP_Stanice` – samo INSERT, posle provere duplikata po IzvorniID, Kod/UIC i nazivu; kolone koje `dbo.stanice` nema ostaju NULL. `OP_923_OP_Stanice_dopuna.sql` (transakcija) – upisan **1 red: Hulín (CZ, 54 33985-3), ID 1712**. Koordinate iz `dbo.stanice` nisu prenete (iste kao ZABRZE BISKUPICE – netačne). `dbo` 1505 Užice (duplikat 779) i 1072 (bez naziva) se ne upisuju.
+- **9.1 GK30:** par 1146 (exGK33 dolazak praznih + GK30 odlazak) je ispravan. Nova verzija lista (nacrt → konačni CIM) traži se po zapisu GRUPE (referenca r8, roba, broj kola, Stanica2), ne po zaglavlju posla: `PosaoPoVerzijiLista`, `IstaVerzijaLista`. Raniji zapis se zamenjuje.
+- **9.2** „TEST“, „FW“, „RE“, „STATUS“, „INFO“… nikad nisu oznaka voza (`NeOznaka`).
+- **9.3 HER-SAD 80:** upis jedne grupe nikad ne menja drugu – teretnica zadržava grupu koju je dobila, osim kada postoji odlučujući razlog (ista kola, stanje prazna/natovarena, grupa voza ovog maila). Mail sa listovima obe grupe nema „grupu maila“ (0). Spisak bez odlučujućeg razloga u poslu sa obe grupe → grupa 1 + INTERNO.
+- **9.4 270F:** u mailu 170 sam CIM 270 (prva verzija nacrta) navodi Poggio Rusco / Borsari; u mailu 291 ispravljena verzija – Venezia Marghera / Grandi Molini. Podatak nije iz reda drugog voza. Ista referenca + ista Stanica2 (otpravna) + 0 kola → isti posao (9.1); promena otpravne/uputne u novoj verziji → upisuje se nova + INTERNO.
+- **9.5** „Frachtzahler auf …, und KP ist <firma>“ – firma plaća deonicu KP; naziv se završava i na „.CIM6:“ bez razmaka (inače „KP/26“ iz nastavka izgleda kao KP).
+- **9.6** Znak para: broj voza iz naslova i teksta maila („voz br 4“ → VOZ#4, „PRAHOVO 05/06“); za prazna kola u odlasku i „ex <voz>“ („povratak praznih vagona ex Prahovo 4“). Tačno jedan kandidat sa istom oznakom voza (ili istim kolima) ima prednost nad kandidatima samo sa ponudom/prepiskom.
+- **9.7** „najava za 19. voz“ = Budamar Coal 19 = PSP Coal 16 – nije greška, bez izmene.
+- **9.8 Zmajevo:** spisak praznih kola uz natovaren voz u grupi 1 je grupa 2 (i kada su ista kola); spisak natovarenih uz prazna kola u grupi 1 (CUV-CIM) je grupa 2. Isti skup kola u istoj grupi → zamena (kao do sada).
+- **10 Srem:** dva CUV-a sa različitim tovarnim listom (r62/ključ) nikad nisu ista grupa – dva posla. Spisak u mailu sa više poslova: ista kola, pa ista masa (tara/neto ± 0,5 %), pa jedini posao istog stanja bez spiska u tom mailu.
+- **11 UMIAS:** „Placanje u RS za Prevoznik na HR,SI,IT: INRAIL“ – InRail plaća HR/SI/IT, ne KP; prazan platilac je ispravan.
+- **12 KP tovarni list** i po r58a (ugovorni prevoznik 3212 / KP), pročitan pouzdano (≥ 0,85), kada r62 nije pouzdana; pouzdana r62 odlučuje sama. Poreklo „r58a“ + napomena.
+- **13 Napomena** posla = samo kratke napomene agenta, jedan red po stavci (do 140 znakova, bez ponavljanja, najnovije gore). Tekst maila → istorija (Kolona „Mail“, jednom po mailu i poslu); događaji → `tmpJobsDogadjaj` + istorija DOGADJAJ.
+- **14 Događaji:** BROJ_KOLA je samo ceo broj; razlomak, raspon i deo broja kola („4992 120-7 kocsi“) se ne upisuju. Mesto događaja dobija ID iz OP_Stanice i u radu sa bazom (ranije samo offline – MestoID je bio NULL i za Suboticu).
+- **Dopune posle ponovljene provere (24.11., isti dan):**
+  - tranzit i domaći posao imaju samo grupu 1 – spisak kola je uvek grupa 1 (ID 1650, Lukavac);
+  - grupa koja je stigla samo sa spiskom kola (Zmajevo: spisak praznih = grupa 2) je STIGLA, a vrsta posla se računa po obe grupe (CIM-CUV);
+  - „ista prepiska“ nije znak para kada poslovi te prepiske imaju dve ili više različitih referenci (Eurolog „RE: Status najave“ – 263E, 268F, 270F, 272F, ex256);
+  - znak para iz naslova i mailova u istoriji posla (ponovljen mail sa istim prilogom nema svoj dokument – „Status najave_Prahovo 4“);
+  - list bez ijedne mase (nepouzdana r25 → NULL) ne učestvuje u proveri „r25 usklađen“ ostalih listova grupe (Coal 20 ostaje 1 706,479 / 719,06 / 2 425,539);
+  - „spisak nepotpun → mase iz r25“ samo kada bruto po kolima ima smisla (≤ 92 t, 4 osovine × 22,5 t); inače spisak + INTERNO (voz 258: r25 2 447,15 t za 25 kola).
+  - UMIAS: r58a je prazna (OCR i API), r62 iz API-ja 0,40 i ne prolazi Luhn – pravilo 12 ne može da odluči, KP ostaje „ne“ (ručno).
+  - dve različite pouzdane r62 nikad nisu isti list ni verzija istog lista; u istom mailu dva lista sa različitim masama (> 0,1 %) nisu isti list ni kada jednom r62 nije pročitana – pravilo „radna i konačna verzija“ (± 5 %) važi samo između mailova (amonijak UID 259: 001784 / 001792, 2 × 12 kola).
+  - KP tovarni list važi za posao kada je bar jedan list posla KP-ov: grupa sa KP listom menja „ne“ u „da“, nikad obrnuto (GK30: CUV exGK33 nije KP, CIM GK30 jeste; SAD-HER 81).
+  - NHM spiska u mešovitoj grupi (ugalj + IBC u istom vozu, ID 1654) – iz listova čija su to kola, ne iz cele grupe;
+  - tranzit: ista granična stanica na oba kraja deonice KP se ne prepisuje i posle provere granica (Stanica3 NULL + kandidati).
+- **Testovi usklađeni sa 17.2** (stari testovi su očekivali raspored pre 3.2): odlazak – Stanica1 NULL, Stanica2 = otpravna / utovarno mesto; dolazak – Stanica2 = uputna, Stanica3 NULL; grupe po smeru (prazna kola istog voza u istoj grupi). `UpisUBazuTests` (Stanica2_utovarno_mesto, Relacija_*, Voz256, V291_Ispravke, V291_Grupe), `V292Tests.Grupa_bez_kola…`.

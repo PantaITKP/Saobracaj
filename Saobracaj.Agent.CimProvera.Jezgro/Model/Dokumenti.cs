@@ -224,6 +224,12 @@ namespace Saobracaj.Agent.CimProvera.Model
         [Interni] public string Zaglavlje { get; set; } = "";
         /// <summary>Prosečna pouzdanost OCR-a strane lista (0 = tekst iz PDF-a). Ispod 0,75: nalazi o sadržaju su interne napomene (v2.8).</summary>
         [Interni] public double PouzdanostStrane { get; set; }
+        /// <summary>v3.2: rubrike čiju je vrednost dao Claude API (sa citatom, posle provere) umesto lokalnog OCR-a.</summary>
+        [Interni] public List<string> ApiRubrike { get; set; } = new List<string>();
+        /// <summary>v3.2: interne napomene čitanja preko API-ja (neslaganje sa OCR-om, odbijeno čitanje) – INFO-API u izveštaju.</summary>
+        [Interni] public List<string> ApiNapomene { get; set; } = new List<string>();
+        /// <summary>v3.2 (odluka 24.11., tačka 3): r25 iz API-ja sa pouzdanošću 0,50–0,80 i bruto = neto + tara – prihvata se tek uz slaganje sa spiskom kola.</summary>
+        [Interni] public List<ApiKandidat> ApiKandidati { get; set; } = new List<ApiKandidat>();
         /// <summary>v2.8.1: upisane reči po rubrikama (koordinate na strani, 0–1) – PDF primer precrtava pogrešan deo upisa. v3.0 (0a.5): čuva se u kešu rezultata.</summary>
         public Dictionary<string, List<Citanje.Rec>> ReciRubrika = new Dictionary<string, List<Citanje.Rec>>();
         /// <summary>v2.8.2: štampani natpisi obrasca po rubrikama (npr. „T= / N= / G=“ u r25). v3.0 (0a.5): čuva se u kešu rezultata.</summary>
@@ -299,6 +305,16 @@ namespace Saobracaj.Agent.CimProvera.Model
         [Interni] public string Napomena { get; set; } = "";
         /// <summary>Kemler/UN za ta kola („80/1824“), prazno ako nije upisano.</summary>
         [Interni] public string KemlerUn { get; set; } = "";
+    }
+
+    /// <summary>v3.2: rubrika iz API-ja koja čeka nezavisnu potvrdu (npr. r25 i spisak kola iz drugog priloga).</summary>
+    internal sealed class ApiKandidat
+    {
+        public string Rubrika { get; set; } = "";
+        public string Vrednost { get; set; } = "";
+        public string Citat { get; set; } = "";
+        public double Pouzdanost { get; set; }
+        public int Strana { get; set; }
     }
 
     /// <summary>Spisak kola (CIT 23 / Prilog 5).</summary>
@@ -490,6 +506,8 @@ namespace Saobracaj.Agent.CimProvera.Model
 
         /// <summary>Strane koje nisu mogle da se pročitaju (sken bez OCR-a, ili liče na CIM obrazac, a nisu pouzdano pročitane).</summary>
         [Interni] public int NeprocitaneStrane { get; set; }
+        /// <summary>v3.2: ugao okrenutih strana (broj strane → stepeni u smeru kazaljke) – iscrtavanje iz keša rezultata (analiza, PRIMER) je uspravno.</summary>
+        [Interni] public Dictionary<int, int> Uglovi { get; set; } = new Dictionary<int, int>();
         /// <summary>Za log: vrsta svake strane, natpisi po kojima je prepoznata i pouzdanost, npr. "str.6 spisak_kola (spisak kola, CIT-23; 0,90)".</summary>
         [Interni] public List<string> StraneOpis { get; set; } = new List<string>();
         /// <summary>Strane skena sa niskom pouzdanošću OCR-a (ispod 0,75) koje nisu tovarni list: ako u mailu nema tovarnog lista,

@@ -98,7 +98,8 @@ namespace Saobracaj.Agent.CimProvera.Radionica
 
         private static readonly Regex Mrn = new Regex(@"(?<![A-Z0-9])(\d{2}[A-Z]{2}[A-Z0-9]{12}[0-9A-Z]{2})(?![A-Z0-9])", RegexOptions.Compiled);
         // v3.0 (odluka 18.11.): „4,5 vagona“ / „3-4 wagons“ je raspon ili razlomak – broj kola nije siguran (vrednost kao tekst, niska pouzdanost)
-        private static readonly Regex BrojKola = new Regex(@"(?i)(?<![\d,.])(\d{1,3}(?:\s*[,.]\s*\d{1,2}|\s*[-–]\s*\d{1,3})?)\s*(?:x\s*)?(?:wagons?|kola\b|vagon[aie]?\b|vagoane|vagonlar?|Wagen\b|kocsi\b|kocsik|вагона?|wgs?\.?)(?!\w)", RegexOptions.Compiled);
+        // v3.2 (tačka 14): broj ispred kog je broj i razmak („4992 120-7 kocsi“) je deo broja kola, ne broj kola
+        private static readonly Regex BrojKola = new Regex(@"(?i)(?<![\d,.\-–])(?<!\d\s)(\d{1,3}(?:\s*[,.]\s*\d{1,2}|\s*[-–]\s*\d{1,3})?)\s*(?:x\s*)?(?:wagons?|kola\b|vagon[aie]?\b|vagoane|vagonlar?|Wagen\b|kocsi\b|kocsik|вагона?|wgs?\.?)(?!\w)", RegexOptions.Compiled);
         // v3.0 (odluka 18.11.): oznaka voza („HER-SAD 81“, „SAD-HER 79“, „LDC8“) – njen broj nikad nije kašnjenje
         private static readonly Regex OznakaVozaSaBrojem = new Regex(@"\b[A-Z]{2,6}[-_ ][A-Z]{2,6}\s*\d{1,4}\b|\b[A-Z]{2,6}\d{1,4}\b", RegexOptions.Compiled);
         // v3.0 (odluka 18.11.): ugrađene slike („[cid:image001.png@01DC…]“, „image002.jpg“, „[image: logo.png]“) se izbacuju pre analize
@@ -150,8 +151,9 @@ namespace Saobracaj.Agent.CimProvera.Radionica
                 foreach (Match m in BrojKola.Matches(rec))
                 {
                     var izrazKola = Regex.Replace(m.Value, @"[\d,.\-–]+\s*", "").Trim();
-                    if (Regex.IsMatch(m.Groups[1].Value, @"[,.\-–]"))
-                    { rez.Add(new Dogadjaj { Tip = "BROJ_KOLA", Vrednost = Regex.Replace(m.Groups[1].Value, @"\s+", ""), Jezik = jezik, Izraz = izrazKola, Recenica = Skrati(rec, 500), MestoTekst = mesto, MestoID = mestoId, Pouzdanost = 40, Raspon = true }); break; }
+                    // v3.2 (provera 24.11., tačka 14): broj kola je uvek ceo broj – „4,5 vagona“ (izmena utovara), „3-4 wagons“ i delovi broja kola
+                    // („93 85 4992 120-7 kocsi“) se ne upisuju kao BROJ_KOLA (rečenica ostaje u istoriji maila)
+                    if (Regex.IsMatch(m.Groups[1].Value, @"[,.\-–]")) continue;
                     if (int.TryParse(m.Groups[1].Value, out var n) && n > 0 && n <= 120)
                     { rez.Add(new Dogadjaj { Tip = "BROJ_KOLA", Vrednost = n.ToString(), Jezik = jezik, Izraz = izrazKola, Recenica = Skrati(rec, 500), MestoTekst = mesto, MestoID = mestoId, Pouzdanost = 80 }); break; }
                 }

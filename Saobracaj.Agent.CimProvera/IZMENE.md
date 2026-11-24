@@ -1,5 +1,48 @@
 # CimProvera – izmene programa
 
+## 2026-11-24 – 3.2: čitanje preko Claude API-ja, model posla po grupama, ispravke upisa iz provere 3.1 (obrada pošte ostaje ISKLJUČENA, `CitanjeApi` u config-u Iskljuceno)
+
+Odluke su u `docs/ODLUKE.md`, odeljak 17. SQL: `OP_922_tmp_Grupe_v32.sql` (samo tmp kolone i razlog istorije). Čitač L29, tekst L19.
+
+- **API klijent bez NuGet paketa** (`ApiKlijentHttp`, HttpClient, TLS 1.2, 2 ponavljanja na 429/5xx, ključ se maskira u svakoj grešci); `--postavi-api-kljuc` (skriveni unos → DPAPI korisnika) i `--proba-api`.
+- **Čitanje preko API-ja u čitaču:**
+  - šalju se CIM/CUV strane sa OCR < 0,80, nečitljivim rubrikama ili nesigurnom r62, spisak kola sa OCR < 0,80 i strana nesigurne vrste;
+  - prihvata se samo čitanje sa citatom koje prođe proveru: 0,50–0,80 samo uz nezavisnu potvrdu, Luhn r62 po zemlji (`LuhnZemlje`), nepotpun OCR, citat „=“;
+  - INFO-API u izveštaju; dnevnik strana i slike u `_API`; `--proveri-folder --api [--api-limit N]`.
+- **Orijentacija:** proba 180° za svaku nepouzdanu stranu; ugao se čuva i u kešu rezultata (slike u analizi i PRIMER-u su uspravne).
+- **Listovi CIM kompleta** (broj lista po natpisu ili velikoj cifri + ista r62; r62 ispod 0,50 samo za spajanje) → jedan list, jedan posao.
+- **Model posla po grupama:**
+  - grupa 1 = dolazak, grupa 2 = odlazak oko Stanice2; stanice po smeru;
+  - VrstaPosla, StanjeGrupe1/2, Grupa u dokumentu, teretnici i događaju;
+  - par grupa (ista Stanica2 + znak), INTERNO za sukobe, premeštanje i deljenje kola;
+  - mešovita roba u istoj grupi; spisak je jedna grupa.
+- **Ispravke upisa** (provera 3.1):
+  - referenca iz r7 („Train no: 264F“);
+  - broj i serija kola iz opisa („32 Uagps“, „20 empty“);
+  - otpravna iz potvrđene r62;
+  - nepouzdana r25 se ne upisuje;
+  - granica mora biti stanica u Srbiji (inače granica iz prevoznog puta ili INTERNO);
+  - NHM sa spiska van tarife ne briše NHM lista;
+  - partner po jedinstvenoj reči naziva (Kopax).
+- **Forme (aplikacija Saobracaj):** `frmTmpTeretnica` usklađena sa formom teretnice (samo čitanje, podaci agenta na kartici „Agent“); `frmTmpJobs` prikazuje vrstu posla i stanje grupa.
+- **Posle provere 24.11. (ODLUKE 17.8):**
+  - `OP_923_OP_Stanice_dopuna.sql`: Hulín upisan u OP_Stanice (1 red);
+  - nova verzija lista nalazi posao po zapisu grupe (GK30 u 1146, 270F jedan posao);
+  - „TEST/FW/RE“ nisu oznaka voza; broj voza iz teksta i „ex <voz>“ za prazna kola kao znak para (Prahovo 4);
+  - teretnica zadržava grupu, spisak praznih uz natovaren voz je grupa 2 (Zmajevo), dva CUV-a = dva posla (Srem);
+  - „KP ist <firma>“ = firma plaća deonicu KP; KP tovarni list i po r58a;
+  - Napomena samo kratki redovi agenta (mail → istorija, događaji → Događaji); BROJ_KOLA samo ceo broj; mesto događaja → ID stanice.
+
+## 2026-11-24 – 3.2 (priprema za server, PROMPT_v3.2 tačka 7; ništa nije postavljeno ni pokrenuto, obrada pošte ostaje ISKLJUČENA)
+
+Odluke su u `docs/ODLUKE.md`, 17.7. Uputstvo za korisnika: `docs/UPUTSTVO_Ukljucivanje_3.2.md` (koraci 1–11 i ponovna obrada).
+
+- **`--proveri-sanduce`** (samo čitanje, bez SMTP-a): po folderu broj poruka, UIDVALIDITY (isti kao u stanju agenta i u arhivi?), UIDNEXT; za INBOX da li prvi novi mail dobija UID posle nulte tačke (899 → ≥ 900). Prvi red „SPREMNO ZA UKLJUČIVANJE: DA|NE“ + razlozi. Skripta `Proveri-Sanduce.ps1`.
+- **`komanda.zahtev` / `Pokreni-KaoServis.ps1 -Komanda test-veze|proveri-sanduce|proba-api`:** jednokratna provera pod `svc_cimprovera` preko zadatka arhiviranja (umesto arhiviranja u tom pokretanju); samo komande sa spiska, izlaz u `komanda.izlaz.txt`.
+- **Promena UIDVALIDITY:** folder se više ne čita ispočetka – prolaz za taj folder staje, INTERNO upozorenje (jednom u 24 h) i red u logu da treba ponovo pokrenuti `Ukljuci-TestRezim.ps1`.
+- **Arhiviranje praznog sandučeta:** postojeća arhiva (.eml, `indeks.csv`) ostaje netaknuta (test); folder arhive se pravi i kada nijedna poruka nije upisana.
+- **`Proveri-MrezuApi.ps1`:** HTTPS POST bez ključa na api.anthropic.com (TLS 1.2, očekuje se 401), WinHTTP i .NET proxy, zaključak; pod `svc_cimprovera` preko jednokratnog S4U zadatka.
+
 ## 2026-11-23 – v3.1: ispravke posle prvog kruga testiranja, OP_Stanice, provera bez GUI-ja, ukidanje CimRadionice (obrada pošte ostaje ISKLJUČENA)
 
 Odluke su u `docs/ODLUKE.md`, odeljak 16. Pravila 3.1 (novo pravilo R62-OBLIK).

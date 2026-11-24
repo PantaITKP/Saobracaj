@@ -11,13 +11,14 @@ using Saobracaj.Agent.CimProvera.Model;
 namespace Saobracaj.Agent.CimProvera.Citanje
 {
     /// <summary>
-    /// v3.1 (PROMPT_v3.1 tačka 5): klijent za čitanje strane preko Claude API-ja. Implementacija preko zvaničnog C# SDK-a (NuGet „Anthropic“) se
-    /// dodaje tek posle odobrenja nove biblioteke (pravilo rada: „ništa se ne instalira bez potvrde“). Dok klijent nije postavljen, API se ne koristi.
-    /// Ulaz: PNG strane, sistemsko uputstvo (kešira se – prompt caching), model. Izlaz: JSON odgovor modela i broj tokena (ulaz, izlaz).
+    /// v3.1 (PROMPT_v3.1 tačka 5): klijent za čitanje strane preko Claude API-ja. v3.2 (tačka 0.1): implementacija <see cref="ApiKlijentHttp"/>
+    /// (HttpClient, bez NuGet paketa „Anthropic“).
+    /// Ulaz: PNG strane, sistemsko uputstvo (kešira se – prompt caching), model. Izlaz: tekst odgovora (JSON) i tokeni (ulaz, izlaz, keš).
+    /// Greška → izuzetak (<see cref="ApiGreska"/>), bez ključa u poruci.
     /// </summary>
     internal interface IApiKlijent
     {
-        (string json, int ulaznihTokena, int izlaznihTokena) Procitaj(byte[] png, string sistem, string uputstvo, string model);
+        ApiOdgovor Procitaj(byte[] png, string sistem, string uputstvo, string model);
     }
 
     /// <summary>Rubrika koju je vratio API: vrednost, citat iz dokumenta (dokaz) i pouzdanost 0–1.</summary>
@@ -35,6 +36,8 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         public double PouzdanostVrste;
         public Dictionary<string, ApiRubrika> Rubrike = new Dictionary<string, ApiRubrika>(StringComparer.OrdinalIgnoreCase);
         public bool IzKesa;
+        /// <summary>v3.2: tokeni ovog poziva (0 kada je iz keša).</summary>
+        public int Ulaz, Izlaz, KesUpis, KesCitanje;
     }
 
     /// <summary>
@@ -64,40 +67,268 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         public static bool TrebaPoslati(string tip, double ocrPouzdanost, bool nesigurnaVrsta, bool imaNecitljivih) =>
             nesigurnaVrsta || ((TipDokumenta.JeTovarniList(tip) || tip == TipDokumenta.SpisakKola) && ((ocrPouzdanost > 0 && ocrPouzdanost < PragOcr) || imaNecitljivih));
 
-        internal const string Sistem = "You read scanned railway consignment notes (CIM/CUV, CIT 23 wagon lists) for Kombinovani prevoz. "
-            + "Return ONLY JSON: {\"vrsta\":\"cim|cuv|spisak_kola|ostalo\",\"pouzdanost_vrste\":0-1,\"rubrike\":{\"r1\":{\"vrednost\":\"\",\"citat\":\"\",\"pouzdanost\":0-1},…}}. "
-            + "Boxes: 1, 4, 7, 8, 9, 10, 13, 16, 18, 21, 23, 24, 25, 29, 57, 58a, 62. \"citat\" is the exact text as printed or written in the box; "
-            + "if a box is empty or unreadable, use empty strings and pouzdanost 0. Never guess, never fill from other boxes.";
+        /// <summary>v3.2: najmanja pouzdanost koju API navodi da bi se rubrika koristila umesto OCR-a.</summary>
+        public const double PragApi = 0.80;
 
-        /// <summary>Čita stranu (keš, pa API). null = nije pročitano (isključeno, limit, greška) – nastavlja se sa lokalnim OCR-om.</summary>
-        public ApiStrana Procitaj(byte[] png, string opis)
+        internal const string Sistem = "You read ONE scanned page of a railway consignment note (CIM consignment note or CUV wagon note, standard UIC form; "
+            + "CIT 23 wagon lists are separate pages) for the Serbian rail operator Kombinovani prevoz (UIC company code 3212).\n"
+            + "Return ONLY a JSON object, no other text:\n"
+            + "{\"vrsta\":\"cim|cuv|spisak_kola|ostalo\",\"pouzdanost_vrste\":0-1,\"rubrike\":{\"r1\":{\"vrednost\":\"\",\"citat\":\"\",\"pouzdanost\":0-1}, ...}}\n"
+            + "Boxes (use these keys): r1, r4, r7, r8, r9, r10, r13, r16, r18, r21, r23, r24, r25, r29, r57, r58a, r62. Box numbers are printed in the corners of the form.\n"
+            + "For each box:\n"
+            + "- \"citat\": the characters actually visible in that box, copied as written (typed, handwritten or stamped), lines separated by \\n. Do not correct or complete them. "
+            + "If citat would be exactly the same as vrednost, write \"citat\":\"=\" instead of repeating it.\n"
+            + "- \"vrednost\": the same content, cleaned only of obvious form noise (printed box captions, dotted lines), lines separated by \\n.\n"
+            + "- \"pouzdanost\": your confidence 0-1 that vrednost is exactly what is written. Use below 0.8 if any character is uncertain.\n"
+            + "- Box empty: vrednost \"\", citat \"\", pouzdanost 1. Box not readable: vrednost \"\", citat \"\", pouzdanost 0.\n"
+            + "Box rules:\n"
+            + "- r62 (identification of the consignment): country code (2 digits), station code with check digit, company code (4 digits), consignment number with check digit, e.g. \"72 16513-4 3212 12345-6\". Write only the digits you see; keep the hyphen before a check digit.\n"
+            + "- r25 (mass): every mass on its own line with its printed or written label, e.g. \"Netto 1 166 525\\nTara 700 620\\nBrutto 1 867 145\"; keep units (kg, t) if written.\n"
+            + "- r18 and r21: wagon numbers exactly as written (12 digits, check digit after the hyphen); goods description as written.\n"
+            + "- r24: NHM code digits as written.\n"
+            + "If the page is upside down or rotated, read it in its correct orientation.\n"
+            + "Never guess a character. Never copy content from one box into another. Never fill a box from general knowledge or from another page.";
+
+        /// <summary>v3.2 (tačka 3): uputstvo za stranu spiska kola (CIT 23 / Wagenliste) – brojevi kola i mase po kolima.</summary>
+        internal const string SistemSpisak = "You read ONE scanned page of a railway wagon list (CIT 23 / Wagenliste / spisak kola) for the Serbian rail operator Kombinovani prevoz.\n"
+            + "Return ONLY a JSON object, no other text:\n"
+            + "{\"vrsta\":\"spisak_kola|cim|cuv|ostalo\",\"pouzdanost_vrste\":0-1,\"kola\":[{\"broj\":\"\",\"citat\":\"\",\"tara\":\"\",\"neto\":\"\",\"bruto\":\"\",\"nhm\":\"\",\"pouzdanost\":0-1}],\"ukupno\":{\"tara\":\"\",\"neto\":\"\",\"bruto\":\"\"}}\n"
+            + "- One entry per wagon row, in the order of the list. \"broj\": the 12-digit wagon number as written (keep the hyphen before the check digit). "
+            + "\"citat\": the row as written; write \"=\" if it is the same as broj.\n"
+            + "- tara, neto, bruto: the masses of that wagon exactly as written (with the decimal separator as written), empty if not on the list. nhm: NHM code if written in the row.\n"
+            + "- ukupno: the total row (Ukupno / Insgesamt / Total) if present.\n"
+            + "- pouzdanost: your confidence 0-1 that the row is read exactly. Below 0.8 if any digit is uncertain.\n"
+            + "If the page is upside down or rotated, read it in its correct orientation. Never guess a digit. Never add wagons that are not on this page.";
+
+        /// <summary>v3.2 (tačka 3): red spiska kola koji je vratio API.</summary>
+        internal sealed class ApiKola { public string Broj = "", Citat = "", Tara = "", Neto = "", Bruto = "", Nhm = ""; public double Pouzdanost; }
+
+        /// <summary>v3.2 (tačka 3): kola i red „Ukupno“ iz odgovora API-ja za stranu spiska.</summary>
+        internal static (List<ApiKola> kola, string tara, string neto, string bruto) ParsirajSpisak(string json)
         {
-            if (!Spreman || png == null || png.Length == 0) return null;
-            var hes = Prilozi.Prilog.Sha256(png);
-            var kes = Path.Combine(cfg.StanjeFolder, "api_kes", hes + ".json");
-            if (File.Exists(kes)) try { var s0 = Parsiraj(File.ReadAllText(kes, Encoding.UTF8)); s0.IzKesa = true; return s0; } catch { }
-            var brojac = Brojac(cfg.StanjeFolder, DateTime.Today);
-            if (brojac.strana >= cfg.ApiDnevniLimitStrana)
+            var t = (json ?? "").Trim();
+            var i = t.IndexOf('{'); var j = t.LastIndexOf('}');
+            if (i < 0 || j <= i) throw new FormatException("API odgovor nije JSON");
+            var o = JObject.Parse(t.Substring(i, j - i + 1));
+            var l = new List<ApiKola>();
+            foreach (var r in (o["kola"] as JArray) ?? new JArray())
+                if (r is JObject x)
+                {
+                    var broj = (string)x["broj"] ?? "";
+                    l.Add(new ApiKola { Broj = broj, Citat = (string)x["citat"] == "=" ? broj : (string)x["citat"] ?? "", Tara = (string)x["tara"] ?? "", Neto = (string)x["neto"] ?? "", Bruto = (string)x["bruto"] ?? "", Nhm = (string)x["nhm"] ?? "", Pouzdanost = (double?)x["pouzdanost"] ?? 0 });
+                }
+            var u = o["ukupno"] as JObject;
+            return (l, (string)u?["tara"] ?? "", (string)u?["neto"] ?? "", (string)u?["bruto"] ?? "");
+        }
+
+        /// <summary>v3.2: poslednji sirovi odgovor (tekst JSON) – za stranu spiska, koja se raščlanjuje drugačije od tovarnog lista.</summary>
+        public string PoslednjiOdgovor = "";
+
+        /// <summary>v3.2: poslednja greška čitanja (HTTP kod i poruka bez ključa, limit) – za dnevnik strana.</summary>
+        public string PoslednjaGreska = "";
+
+        private string ApiFolder => string.IsNullOrEmpty(cfg.ApiFolder) ? cfg.StanjeFolder : cfg.ApiFolder;
+        private string KesFolder => string.IsNullOrEmpty(cfg.ApiKesFolder) ? Path.Combine(cfg.StanjeFolder, "api_kes") : cfg.ApiKesFolder;
+
+        /// <summary>
+        /// Čita stranu (keš, pa API). null = nije pročitano (isključeno, limit, greška) – nastavlja se sa lokalnim OCR-om.
+        /// Ključ keša: SHA-256 slike strane + uputstva i modela (promena uputstva = novo čitanje). Više procesa (pred-čitanje) ne šalje istu stranu dvaput.
+        /// </summary>
+        public ApiStrana Procitaj(byte[] png, string opis, string sistem = null)
+        {
+            PoslednjaGreska = "";
+            if (!Spreman || png == null || png.Length == 0) { PoslednjaGreska = "API nije uključen"; return null; }
+            var hes = Prilozi.Prilog.Sha256(png) + "_" + Prilozi.Prilog.Sha256(Encoding.UTF8.GetBytes((sistem ?? Sistem) + "|" + cfg.ApiModel)).Substring(0, 8);
+            var kes = Path.Combine(KesFolder, hes + ".json");
+            using (var m = new System.Threading.Mutex(false, "Local\\CimProveraApi_" + hes.Substring(0, 24)))
             {
-                Interno.Add("API: dnevni limit strana (" + cfg.ApiDnevniLimitStrana + ") je dostignut – " + opis + " je pročitana lokalnim OCR-om.");
-                return null;
+                try { m.WaitOne(TimeSpan.FromMinutes(5)); } catch (System.Threading.AbandonedMutexException) { }
+                try
+                {
+                    if (File.Exists(kes)) try { PoslednjiOdgovor = File.ReadAllText(kes, Encoding.UTF8); var s0 = Parsiraj(PoslednjiOdgovor); s0.IzKesa = true; return s0; } catch { }
+                    using (var mb = new System.Threading.Mutex(false, "Local\\CimProveraApiBrojac"))
+                    {
+                        try { mb.WaitOne(TimeSpan.FromMinutes(1)); } catch (System.Threading.AbandonedMutexException) { }
+                        try
+                        {
+                            var brojac = Brojac(ApiFolder, DateTime.Today);
+                            if (brojac.strana >= cfg.ApiDnevniLimitStrana)
+                            {
+                                PoslednjaGreska = "limit strana (" + cfg.ApiDnevniLimitStrana + ") je dostignut";
+                                Interno.Add("API: limit strana (" + cfg.ApiDnevniLimitStrana + ") je dostignut – " + opis + " je pročitana lokalnim OCR-om.");
+                                return null;
+                            }
+                            // strana se računa pre slanja (rezervacija) – drugi proces ne može da pređe limit
+                            Zapisi(ApiFolder, DateTime.Today, 1, 0, 0);
+                        }
+                        finally { mb.ReleaseMutex(); }
+                    }
+                    try
+                    {
+                        var uputstvo = "Strana: " + opis + ". Pročitaj rubrike i vrati samo JSON.";
+                        var o = Klijent.Procitaj(png, sistem ?? Sistem, uputstvo, cfg.ApiModel);
+                        PoslednjiOdgovor = o.Tekst ?? "";
+                        ZapisiTokene(o);
+                        var s = Parsiraj(o.Tekst);
+                        Directory.CreateDirectory(KesFolder);
+                        File.WriteAllText(kes, o.Tekst ?? "", new UTF8Encoding(false));
+                        s.Ulaz = o.Ulaz; s.Izlaz = o.Izlaz; s.KesUpis = o.KesUpis; s.KesCitanje = o.KesCitanje;
+                        log?.Info("  API čitanje: 1 strana poslata (ukupno danas " + Brojac(ApiFolder, DateTime.Today).strana + ").");
+                        return s;
+                    }
+                    catch (Exception ex)
+                    {
+                        // ApiGreska nosi samo HTTP kod i poruku bez ključa; za ostale izuzetke samo tip
+                        PoslednjaGreska = ex is ApiGreska g ? g.Message : ex is FormatException || ex is Newtonsoft.Json.JsonException ? "odgovor nije ispravan JSON" : ex.GetType().Name;
+                        log?.Upozorenje("  API čitanje nije uspelo (" + PoslednjaGreska + ") – nastavlja se sa lokalnim OCR-om.");
+                        Interno.Add("API čitanje nije uspelo za " + opis + " (" + PoslednjaGreska + ") – korišćen lokalni OCR.");
+                        return null;
+                    }
+                }
+                finally { m.ReleaseMutex(); }
             }
+        }
+
+        private void ZapisiTokene(ApiOdgovor o)
+        {
+            using (var mb = new System.Threading.Mutex(false, "Local\\CimProveraApiBrojac"))
+            {
+                try { mb.WaitOne(TimeSpan.FromMinutes(1)); } catch (System.Threading.AbandonedMutexException) { }
+                try { Zapisi(ApiFolder, DateTime.Today, 0, o.Ulaz, o.Izlaz, o.KesUpis, o.KesCitanje); }
+                finally { mb.ReleaseMutex(); }
+            }
+        }
+
+        /// <summary>
+        /// v3.2 (0a): dnevnik strana – za svaku stranu tovarnog lista: OCR pouzdanost, da li je poslata i zašto, šta je API pročitao i šta je
+        /// provera prihvatila ili odbila. JSON red po strani u &lt;ApiFolder&gt;\api\dnevnik.jsonl (citati iz dokumenta, nikad ključ).
+        /// </summary>
+        public void Zabelezi(JObject zapis)
+        {
+            if (zapis == null) return;
             try
             {
-                var uputstvo = "Strana: " + opis + ". Pročitaj rubrike i vrati samo JSON.";
-                var (json, ulaz, izlaz) = Klijent.Procitaj(png, Sistem, uputstvo, cfg.ApiModel);
-                Zapisi(cfg.StanjeFolder, DateTime.Today, 1, ulaz, izlaz);
-                Directory.CreateDirectory(Path.GetDirectoryName(kes));
-                File.WriteAllText(kes, json ?? "", new UTF8Encoding(false));
-                log?.Info("  API čitanje: 1 strana poslata (ukupno danas " + (brojac.strana + 1) + ").");
-                return Parsiraj(json);
+                zapis["vreme"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+                zapis["model"] = cfg.ApiModel;
+                var f = Path.Combine(ApiFolder, "api", "dnevnik.jsonl");
+                Directory.CreateDirectory(Path.GetDirectoryName(f));
+                using (var mb = new System.Threading.Mutex(false, "Local\\CimProveraApiDnevnik"))
+                {
+                    try { mb.WaitOne(TimeSpan.FromMinutes(1)); } catch (System.Threading.AbandonedMutexException) { }
+                    try { File.AppendAllText(f, zapis.ToString(Newtonsoft.Json.Formatting.None) + "\n", new UTF8Encoding(false)); }
+                    finally { mb.ReleaseMutex(); }
+                }
             }
-            catch (Exception ex)
+            catch (Exception ex) { log?.Upozorenje("  API dnevnik nije upisan: " + ex.GetType().Name); }
+        }
+
+        /// <summary>
+        /// v3.2: provera jedne rubrike koju je pročitao API pre nego što zameni OCR: kontrolna cifra stanice (r62), kontrolne cifre brojeva kola
+        /// (r18, r21), bruto = neto + tara (r25). null = u redu, inače razlog odbijanja.
+        /// </summary>
+        internal static string ProveraRubrike(string id, ApiRubrika r) => Proveri(id, r, null, new[] { "72" }, null).greska;
+
+        /// <summary>v3.2 (odluka 24.11., tačka 3): ispod ove pouzdanosti API se nikad ne koristi; 0,50–0,80 samo uz nezavisnu potvrdu.</summary>
+        public const double PragApiNajmanje = 0.50;
+        public const string PotvrdaOcr = "iste cifre u OCR-u";
+        public const string PotvrdaStanica = "stanica postoji u OP_Stanice";
+        public const string PotvrdaZbir = "bruto = neto + tara";
+
+        /// <summary>
+        /// v3.2 (odluka 24.11., tačke 3 i 5): provera rubrike iz API-ja i nezavisne potvrde.
+        /// - r62: kontrolna cifra stanice (Luhn na 5 cifara) samo za zemlje iz <paramref name="luhnZemlje"/>; iste cifre u OCR-u (svi delovi OCR r62
+        ///   sadržani u ciframa API-ja, bar dva dela); stanica postoji u OP_Stanice;
+        /// - r25: bruto = neto + tara (greška kad se ne slaže); iste mase u OCR-u (bar dve od tri);
+        /// - r18 / r21: kontrolne cifre brojeva kola.
+        /// Vraća razlog odbijanja (null = u redu) i spisak potvrda.
+        /// </summary>
+        internal static (string greska, List<string> potvrde) Proveri(string id, ApiRubrika r, Rubrika lok, ICollection<string> luhnZemlje, Func<string, bool> stanicaPostoji)
+        {
+            var potvrde = new List<string>();
+            if (r == null || !r.ImaDokaz) return ("bez citata – nije dokaz", potvrde);
+            string Cif(string x) => Regex.Replace(x ?? "", @"\D", "");
+            if (id == "62")
             {
-                log?.Upozorenje("  API čitanje nije uspelo (" + ex.GetType().Name + ") – nastavlja se sa lokalnim OCR-om.");
-                Interno.Add("API čitanje nije uspelo za " + opis + " – korišćen lokalni OCR.");
-                return null;
+                var a = R62IzTeksta(r.Vrednost);
+                var z = Cif(a.Zemlja); var st = Cif(a.Stanica);
+                if (z.Length == 2 && st.Length == 6 && (luhnZemlje?.Contains(z) ?? false))
+                {
+                    if (!Baza.PosaoIzDokumenata.KontrolnaStanice(st.Substring(0, 5), st[5]))
+                        return ("kontrolna cifra stanice u r62 nije ispravna („" + z + " " + st.Substring(0, 5) + "-" + st[5] + "“, Luhn važi za zemlju " + z + ")", potvrde);
+                    potvrde.Add("kontrolna cifra stanice (Luhn, zemlja " + z + ")");
+                }
+                if (lok is Identifikacija o)
+                {
+                    var api = Cif(r.Vrednost);
+                    var delovi = new[] { o.Zemlja, o.Stanica, o.Preduzece, o.Broj }.Select(Cif).Where(x => x.Length >= 2).ToList();
+                    if (delovi.Count >= 2 && delovi.All(d => api.Contains(d))) potvrde.Add(PotvrdaOcr);
+                }
+                if (z.Length == 2 && st.Length >= 5 && stanicaPostoji != null && stanicaPostoji(z + st)) potvrde.Add(PotvrdaStanica);
             }
+            if (id == "18" || id == "21")
+                foreach (Match k in Regex.Matches(r.Vrednost, @"(?<!\d)\d{2}\s?\d{2}\s?\d{4}\s?\d{3}\s?-?\s?\d(?!\d)"))
+                    if (!Baza.BrojKolaUic.KontrolnaIspravna(k.Value)) return ("broj kola „" + k.Value + "“ ima neispravnu kontrolnu cifru", potvrde);
+            if (id == "25")
+            {
+                var (t, n, b, _) = MaseApi(r.Vrednost);
+                if (t > 0 && n > 0 && b > 0)
+                {
+                    if (Math.Abs(b.Value - (t.Value + n.Value)) > 0.005 * b.Value) return ("bruto ≠ neto + tara", potvrde);
+                    potvrde.Add(PotvrdaZbir);
+                }
+                // iste mase u OCR-u: bar dve od tri (cifre bez separatora, npr. „564215“ u „Tara 564.215“)
+                var ocr = Cif(lok?.Tekst);
+                var mase = new[] { t, n, b }.Where(x => x > 0).Select(x => ((long)Math.Round(x.Value)).ToString(CultureInfo.InvariantCulture)).ToList();
+                if (ocr.Length > 0 && mase.Count(m => m.Length >= 4 && ocr.Contains(m)) >= 2) potvrde.Add(PotvrdaOcr);
+            }
+            return (null, potvrde);
+        }
+
+        /// <summary>Mase (kg) iz teksta r25 koji je vratio API – isto pravilo kao za OCR (oznake Netto/Tara/Brutto, N:/T:/B:).</summary>
+        internal static (double? t, double? n, double? b, string opis) MaseApi(string tekst) =>
+            Baza.PosaoIzDokumenata.Mase(new CimList { R25 = new Masa { Tekst = tekst, Status = StatusRubrike.Popunjeno } });
+
+        /// <summary>r62 iz teksta API-ja: delovi po obliku (zemlja, stanica, preduzeće, broj) – isto pravilo kao za OCR.</summary>
+        internal static Identifikacija R62IzTeksta(string tekst)
+        {
+            var r = new Identifikacija();
+            var linije = new List<Linija>();
+            foreach (var red in (tekst ?? "").Replace("\r", "").Split('\n').Where(x => x.Trim().Length > 0))
+            {
+                var l = new Linija();
+                foreach (var w in Regex.Split(red.Trim(), @"\s+")) l.Reci.Add(new Rec { T = w });
+                linije.Add(l);
+            }
+            CimParser.PopuniR62(r, linije);
+            return r;
+        }
+
+        /// <summary>
+        /// v3.2 (17.0c/3): sličnost dva teksta 0–1 = 1 − edit-rastojanje / duža dužina, posle normalizacije (bez razmaka, interpunkcije i
+        /// dijakritika, mala slova). Prazan tekst sa obe strane = 1.
+        /// </summary>
+        internal static double SlicnostTeksta(string a, string b)
+        {
+            string N(string x) => Regex.Replace(Saobracaj.Common.Text.TekstUtil.Kljuc(x ?? ""), @"[^\p{L}\d]", "");
+            var x1 = N(a); var x2 = N(b);
+            var max = Math.Max(x1.Length, x2.Length);
+            return max == 0 ? 1 : 1 - Saobracaj.Common.Text.TekstUtil.Rastojanje(x1, x2) / (double)max;
+        }
+
+        /// <summary>
+        /// v3.2 (odluka 24.11., tačka 4): poređenje OCR teksta sa citatom API-ja (reči od 3+ znaka, bez dijakritika i interpunkcije):
+        /// sadrži = bar 80 % reči OCR-a je u citatu; pokrivenost = dužina OCR teksta / dužina citata; sličnost = udeo zajedničkih reči OCR-a.
+        /// </summary>
+        internal static (bool sadrzi, double pokrivenost, double slicnost) PoredjenjeTeksta(string ocr, string citat)
+        {
+            List<string> Reci(string x) => Regex.Split(Saobracaj.Common.Text.TekstUtil.Kljuc(CimParser.SpojiKucice(x ?? "")), @"[^\p{L}\d]+").Where(w => w.Length >= 3).ToList();
+            var o = Reci(ocr); var c = new HashSet<string>(Reci(citat));
+            // bez reči za poređenje (samo kratke reči / pojedinačne cifre) – nema osnova za neslaganje
+            if (o.Count == 0 || c.Count == 0) return (false, 1, 1);
+            var udeo = o.Count(c.Contains) / (double)o.Count;
+            int Duz(string x) => Regex.Replace(Saobracaj.Common.Text.TekstUtil.Kljuc(x ?? ""), @"[^\p{L}\d]", "").Length;
+            var pok = Duz(citat) == 0 ? 1 : Duz(ocr) / (double)Duz(citat);
+            return (udeo >= 0.8, pok, udeo);
         }
 
         internal static ApiStrana Parsiraj(string json)
@@ -109,7 +340,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             var s = new ApiStrana { Vrsta = (string)o["vrsta"] ?? "", PouzdanostVrste = (double?)o["pouzdanost_vrste"] ?? 0 };
             foreach (var p in (o["rubrike"] as JObject)?.Properties() ?? Enumerable.Empty<JProperty>())
                 if (p.Value is JObject r)
-                    s.Rubrike[p.Name.TrimStart('r', 'R')] = new ApiRubrika { Vrednost = (string)r["vrednost"] ?? "", Citat = (string)r["citat"] ?? "", Pouzdanost = (double?)r["pouzdanost"] ?? 0 };
+                    s.Rubrike[p.Name.TrimStart('r', 'R')] = new ApiRubrika { Vrednost = (string)r["vrednost"] ?? "", Citat = (string)r["citat"] == "=" ? (string)r["vrednost"] ?? "" : (string)r["citat"] ?? "", Pouzdanost = (double?)r["pouzdanost"] ?? 0 };
             return s;
         }
 
@@ -158,12 +389,22 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             catch { return (0, 0, 0); }
         }
 
-        internal static void Zapisi(string stanje, DateTime dan, int strana, long ulaz, long izlaz)
+        internal static void Zapisi(string stanje, DateTime dan, int strana, long ulaz, long izlaz, long kesUpis = 0, long kesCitanje = 0)
         {
             var (s0, u0, i0) = Brojac(stanje, dan);
+            var (ku0, kc0) = BrojacKesa(stanje, dan);
             var f = Path.Combine(stanje, "api", dan.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ".json");
             Directory.CreateDirectory(Path.GetDirectoryName(f));
-            File.WriteAllText(f, new JObject { ["strana"] = s0 + strana, ["ulaz"] = u0 + ulaz, ["izlaz"] = i0 + izlaz }.ToString(), new UTF8Encoding(false));
+            File.WriteAllText(f, new JObject { ["strana"] = s0 + strana, ["ulaz"] = u0 + ulaz, ["izlaz"] = i0 + izlaz, ["kes_upis"] = ku0 + kesUpis, ["kes_citanje"] = kc0 + kesCitanje }.ToString(), new UTF8Encoding(false));
+        }
+
+        /// <summary>v3.2: tokeni upisa u keš i čitanja iz keša (prompt caching) za dan – za procenu troška u izveštaju.</summary>
+        internal static (long upis, long citanje) BrojacKesa(string stanje, DateTime dan)
+        {
+            var f = Path.Combine(stanje, "api", dan.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ".json");
+            if (!File.Exists(f)) return (0, 0);
+            try { var o = JObject.Parse(File.ReadAllText(f, Encoding.UTF8)); return ((long?)o["kes_upis"] ?? 0, (long?)o["kes_citanje"] ?? 0); }
+            catch { return (0, 0); }
         }
 
         /// <summary>Red za dnevni sažetak: broj strana poslatih na API i procena troška (cene po milionu tokena iz podešavanja).</summary>

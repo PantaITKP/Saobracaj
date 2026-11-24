@@ -78,6 +78,16 @@ namespace Saobracaj.Agent.CimProvera
         /// <summary>Opciono: jeftiniji model samo za određivanje vrste strane (prazno = isti kao ApiModel).</summary>
         public string ApiModelVrsta = "";
         public int ApiDnevniLimitStrana = 300;
+        /// <summary>v3.2: timeout jednog zahteva (s), najveći broj izlaznih tokena po strani, adresa API-ja (testovi: lažni server).</summary>
+        public int ApiTimeoutSekundi = 120, ApiMaxTokena = 4096;
+        public string ApiUrl = "";
+        /// <summary>v3.2: folder brojača i dnevnika API-ja (prazno = StanjeFolder) i keša odgovora (prazno = StanjeFolder\api_kes). Provera foldera: izlaz\_API i keš korisnika.</summary>
+        public string ApiFolder = "", ApiKesFolder = "";
+        /// <summary>
+        /// v3.2 (odluka 24.11., tačka 5): UIC zemlje za koje je kontrolna cifra stanice u r62 (Luhn na 5 cifara) potvrđena na podacima
+        /// (ključ LuhnZemlje; podrazumevano 72 Srbija). Za ostale se API r62 prihvata samo kad se cifre poklapaju sa OCR-om.
+        /// </summary>
+        public List<string> LuhnZemlje = new List<string> { "72" };
         /// <summary>Cene po milionu tokena (USD) za procenu troška u dnevnom sažetku.</summary>
         public double ApiCenaUlaz = 2.0, ApiCenaIzlaz = 10.0;
         public string LogFolder;
@@ -216,6 +226,10 @@ namespace Saobracaj.Agent.CimProvera
             cfg.ApiModel = S("ApiModel", cfg.ApiModel);
             cfg.ApiModelVrsta = S("ApiModelVrsta", "");
             cfg.ApiDnevniLimitStrana = int.TryParse(S("ApiDnevniLimitStrana", "300"), out var lim) && lim >= 0 ? lim : 300;
+            cfg.ApiTimeoutSekundi = Math.Max(10, I("ApiTimeoutSekundi", 120));
+            cfg.ApiMaxTokena = Math.Max(256, I("ApiMaxTokena", 4096));
+            cfg.ApiUrl = S("ApiUrl", "");
+            cfg.LuhnZemlje = L("LuhnZemlje", "72");
             cfg.ApiCenaUlaz = double.TryParse(S("ApiCenaUlaz", "2"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var cu) ? cu : 2;
             cfg.ApiCenaIzlaz = double.TryParse(S("ApiCenaIzlaz", "10"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var ci) ? ci : 10;
             cfg.LogFolder = Apsolutna(cfg.LogFolder);
@@ -280,9 +294,25 @@ namespace Saobracaj.Agent.CimProvera
         /// <summary>v3.1 (tačka 5): ApiKljuc.dpapi pored exe-a (DPAPI pod nalogom agenta; pravi ga agent iz api_kljuc.zahtev – Instaliraj.ps1 -PostaviApiKljuc).</summary>
         public static string ApiKljucFajl => Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ApiKljuc.dpapi");
 
+        /// <summary>
+        /// v3.2 (tačka 0.2): ključ korisnika na laptopu – %LOCALAPPDATA%\Saobracaj\CimProvera\ApiKljuc.dpapi (pored Konekcija.dpapi),
+        /// DPAPI za trenutnog korisnika; pravi ga komanda --postavi-api-kljuc.
+        /// </summary>
+        public static string ApiKljucKorisnika => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Saobracaj", "CimProvera", "ApiKljuc.dpapi");
+
+        /// <summary>Ključ iz ApiKljuc.dpapi pored exe-a (server), pa iz profila korisnika (laptop). null = nema ili ne može da se dešifruje pod ovim nalogom.</summary>
         internal static string ApiKljucIzFajla()
         {
-            try { return File.Exists(ApiKljucFajl) ? Desifruj(File.ReadAllText(ApiKljucFajl).Trim()) : null; } catch { return null; }
+            foreach (var f in new[] { ApiKljucFajl, ApiKljucKorisnika })
+                try { if (File.Exists(f)) { var k = Desifruj(File.ReadAllText(f).Trim()); if (!string.IsNullOrEmpty(k)) return k; } } catch { }
+            return null;
+        }
+
+        /// <summary>v3.2 (tačka 0.2): ključ → DPAPI (trenutni korisnik) u zadati fajl. Ključ se ne vraća i ne ispisuje.</summary>
+        internal static void SacuvajApiKljuc(string kljuc, string fajl)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(fajl));
+            File.WriteAllText(fajl, Zastiti(kljuc.Trim()), new UTF8Encoding(false));
         }
 
         /// <summary>

@@ -57,6 +57,10 @@ namespace Saobracaj.Agent.CimProvera.Radionica
         public List<string> KopijaNa = new List<string> { "priprema@kprevoz.co.rs" };
         /// <summary>v3.1: izvor upisa u planiranje.tmp* – „Provera“ (--proveri-folder agenta; redovi se posle izveštaja brišu) ili „Alat“.</summary>
         public string Izvor = UpisUBazu.IzvorProvera;
+        /// <summary>v3.2 (0a): čitanje preko Claude API-ja – ključ iz DPAPI-ja korisnika (ApiKljuc.dpapi), brojač i dnevnik u ApiFolder, keš u ApiKesFolder, limit strana za celu proveru.</summary>
+        public bool Api;
+        public string ApiFolder = "", ApiKesFolder = "";
+        public int ApiLimit = 600;
     }
 
     /// <summary>
@@ -249,6 +253,14 @@ namespace Saobracaj.Agent.CimProvera.Radionica
             cfg.Lozinka = null;
             cfg.Konekcija = pa.Online ? pa.Konekcija : null;
             cfg.KesFolder = pa.KesFolder;
+            if (pa.Api)
+            {
+                cfg.CitanjeApi = true;
+                cfg.ApiKljuc = AgentConfig.ApiKljucIzFajla();
+                cfg.ApiFolder = pa.ApiFolder ?? "";
+                cfg.ApiKesFolder = pa.ApiKesFolder ?? "";
+                cfg.ApiDnevniLimitStrana = pa.ApiLimit > 0 ? pa.ApiLimit : 600;   // folder brojača je nov za svaku proveru – limit važi za celu proveru
+            }
             return cfg;
         }
 
@@ -337,6 +349,8 @@ DELETE FROM planiranje.tmpTeretnica WHERE Izvor = @izvor; DELETE FROM planiranje
                 Ponude.Zamena = sifarniciOffline == null ? (Func<int, Ponude.Rezultat>)null : SifarniciKopija.Ponuda(SifarniciKopija.Folder(rp));
             }
             citac = new LokalniCitac(cfg, log, pravila.Kp);
+            // v3.2: potvrda r62 iz API-ja – stanica u OP_Stanice (offline: lokalna kopija šifarnika; online: citač učitava iz baze)
+            if (sifarniciOffline != null) { var pkS = new Poklapanje(sifarniciOffline); citac.StanicaPostoji = k => pkS.StaniceSaKodom(k).Count > 0; }
             var o = new Obrada(pravila, citac, log, cfg.PragPouzdanosti) { RanijiListovi = () => IstorijaListova.Ucitaj(cfg.StanjeFolder) };
             citanje = new Obrada(pravila, citac, log, cfg.PragPouzdanosti);
             stanje = Stanje.Ucitaj(cfg.StanjeFolder);

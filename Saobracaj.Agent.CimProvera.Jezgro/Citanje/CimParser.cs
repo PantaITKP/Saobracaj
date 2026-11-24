@@ -520,6 +520,14 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             return r;
         }
 
+        /// <summary>v3.2: r25 iz teksta (API): svaki red je jedna reč preko širine rubrike, raščlanjeno istim pravilom kao OCR.</summary>
+        internal static Masa MasaIzTeksta(string tekst, double pouzdanost)
+        {
+            var redovi = (tekst ?? "").Replace("\r", "").Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0).ToList();
+            var reci = redovi.Select((r, i) => new Rec { T = r, X0 = 0.1, X1 = 0.9, Y0 = 0.1 + i * 0.02, Y1 = 0.11 + i * 0.02, Pouzdanost = Math.Round(pouzdanost, 2), Font = "API" }).ToList();
+            return Mase(reci);
+        }
+
         private static Masa Mase(List<Rec> reci)
         {
             var r = Pop(new Masa(), reci);

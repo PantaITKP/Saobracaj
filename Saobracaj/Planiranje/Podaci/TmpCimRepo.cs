@@ -148,10 +148,20 @@ namespace Saobracaj.Planiranje.Podaci
         // Podaci agenta (kartica „Agent“): referenca, broj ponude, verzija, greške, KP tovarni list, izvor, ključ pošiljke, vreme upisa.
         internal static DataTable PodaciAgenta(int jobId)
         {
-            bool imaIzvor;
-            using (var c0 = Db.Open()) imaIzvor = Db.Table(c0, null, "SELECT COL_LENGTH('planiranje.tmpJobs', 'Izvor') AS d").Rows[0]["d"] != DBNull.Value;
+            bool imaIzvor, imaGrupe;
+            using (var c0 = Db.Open())
+            {
+                imaIzvor = Db.Table(c0, null, "SELECT COL_LENGTH('planiranje.tmpJobs', 'Izvor') AS d").Rows[0]["d"] != DBNull.Value;
+                // v3.2 (OP_922): vrsta posla i stanje grupa (grupa 1 = dolazak, grupa 2 = odlazak)
+                imaGrupe = Db.Table(c0, null, "SELECT COL_LENGTH('planiranje.tmpJobs', 'VrstaPosla') AS d").Rows[0]["d"] != DBNull.Value;
+            }
             using (var c = Db.Open())
                 return Db.Table(c, null,
+                    (imaGrupe
+                        ? "SELECT N'Vrsta posla' AS Podatak, ISNULL(j.VrstaPosla, N'') AS Vrednost FROM planiranje.tmpJobs j WHERE j.ID = @id UNION ALL " +
+                          "SELECT N'Grupa 1 (dolazak)', ISNULL(j.StanjeGrupe1, N'') FROM planiranje.tmpJobs j WHERE j.ID = @id UNION ALL " +
+                          "SELECT N'Grupa 2 (odlazak)', ISNULL(j.StanjeGrupe2, N'') FROM planiranje.tmpJobs j WHERE j.ID = @id UNION ALL "
+                        : "") +
                     "SELECT N'Referenca (r8)' AS Podatak, ISNULL(j.Referenca, N'') AS Vrednost FROM planiranje.tmpJobs j WHERE j.ID = @id UNION ALL " +
                     "SELECT N'Broj ponude', ISNULL(j.BrojPonude, N'') FROM planiranje.tmpJobs j WHERE j.ID = @id UNION ALL " +
                     "SELECT N'Verzija', CAST(j.Verzija AS nvarchar(10)) FROM planiranje.tmpJobs j WHERE j.ID = @id UNION ALL " +
