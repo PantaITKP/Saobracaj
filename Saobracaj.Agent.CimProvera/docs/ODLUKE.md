@@ -1351,3 +1351,31 @@ Pripremljeno, ništa nije pokrenuto: agent na serveru ostaje isključen, sanduč
   - NHM spiska u mešovitoj grupi (ugalj + IBC u istom vozu, ID 1654) – iz listova čija su to kola, ne iz cele grupe;
   - tranzit: ista granična stanica na oba kraja deonice KP se ne prepisuje i posle provere granica (Stanica3 NULL + kandidati).
 - **Testovi usklađeni sa 17.2** (stari testovi su očekivali raspored pre 3.2): odlazak – Stanica1 NULL, Stanica2 = otpravna / utovarno mesto; dolazak – Stanica2 = uputna, Stanica3 NULL; grupe po smeru (prazna kola istog voza u istoj grupi). `UpisUBazuTests` (Stanica2_utovarno_mesto, Relacija_*, Voz256, V291_Ispravke, V291_Grupe), `V292Tests.Grupa_bez_kola…`.
+
+### 17.9 v3.2.1 – dorade posle pregleda izveštaja (odluke korisnika 24.11.)
+
+- **1 TIK:** vrsta posla po većini listova grupe; list čija vrsta odstupa od izrazite većine (≥ 3 lista, većina ≥ 2/3) ide u INTERNO, ne utiče na zaglavlje (otpravna, uputna, Stanica2) ni na vrstu. Broj kola: kola sa listova + listovi bez brojeva kola; kod listova po vagonu (većina za 1 kola) list bez pročitanog broja kola je 1 kola (TIK 17, ne 15).
+- **2 Prazna kola:** neto 0; tara iz CUV-a ili spiska kola, bruto = tara; nema tare → NULL + INTERNO, nikad 0. `OP_924_tmp_Tara_NULL.sql` (Tara1/Tara2 u tmpJobs dozvoljavaju NULL); bez OP_924 ostaje 0 (stara šema).
+- **3 Nepotpune grupe:** broj kola i mase koje nisu poznate su NULL (+ INTERNO na kraju maila „nije poznato – …“). Broj kola i iz „Počet vagónů / Rechnung des Waggons / Number of wagons: N“. Spisak koji nije usklađen sam sa sobom (red „Ukupno“) zadržava taru po kolima kada je ima za sva kola i u opsegu (SAD-HER 81: tara 595,6 t); neto i bruto važe iz r25.
+- **4 Bor → Zabrze:** znak „ista ponuda + NHM + broj kola“ poredi broj kola grupe koja postoji (ranije samo BrojKola1) – 1479 i 1485 su isti posao.
+- **5 Zmajevo:** povratak praznih kola samo sa spiskom – Stanica3 sa spiska (prelazni put, uputna), inače isti granični prelaz kao dolazak (Stanica1 grupe 1) uz INTERNO.
+- **6 Platilac po UIC:** UIC iz naziva/zapisa platioca u r7 („INRAIL 3128“, „UIC 3154“, nikad 3212) – partner sa tom šifrom pre poređenja naziva. „Plaćanje u RS za prevoznike na HR, SI, IT: X“ – X plaća HR/SI/IT (tačka 11: UMIAS ostaje bez platioca).
+- **7 API keš (odluka 24.11., druga poruka):** u keš ide SAMO odgovor ispravnog oblika (JSON sa „rubrike“/„vrsta“, za spisak „kola“). Odsečen odgovor (max_tokens 4 096) se odmah ponavlja jednom sa 8 192. Neuspeh se pamti posebno po hešu strane (`<heš>.neuspeh.json`), najviše 2 pokušaja ukupno (i kroz pokretanja) – posle toga lokalni OCR + INTERNO, strana se više ne šalje. Neispravni zapisi iz keša se brišu (`CitanjeApi.OcistiKes` na početku provere i prolaza agenta). Uzrok ponavljanja u krugovima 3.2: odgovori koji nisu bili ispravan JSON (odsečeni na 4 096 – gust CIM daje ~3 900 izlaznih tokena) nisu upisivani u keš, pa je ista strana slata u svakom krugu. Ključ keša (heš slike + uputstva + modela) je stabilan.
+- **Prikaz NULL tare:** kartica „Agent“ (frmTmpJobs) prikazuje „–“; tabela poslova prazno; zbir stavki u frmTmpTeretnica ne sabira stavke bez podatka kao poznate („bez podatka za N kola“, bruto „delimičan“); rezultat.json i Zbirno izostavljaju NULL.
+
+### 17.10 Opšte pravilo kasnijeg dokumenta (odluka korisnika 25.11.)
+
+Uzrok: tri greške kruga 3.2.1 su iste vrste – kasniji dokument je brisao ili menjao raniji dobar podatak (Bor KP „da“ → „ne“, SAD-HER 81 tara, Zmajevo Stanica3). Pravilo važi za svaki upis u `tmpJobs` i sprovodi se na jednom mestu (`UpisUBazu.PrimeniPromene` → `PraviloKasnijegDokumenta`), kroz koji prolaze svi upisi podataka: nova verzija posla iz tovarnih listova (UpisVoza), spisak kola (mase grupe, Stanica2, Stanica1/3 sa prelaznog puta, Stanica3 povratka praznih, PreuzimaOd), CIT 7. Nov posao (INSERT) nema ranijih vrednosti.
+
+- **Popunjavanje:** kasniji dokument sme da popuni prazno polje – osim polja druge grupe.
+- **Izmena:** popunjenu vrednost menja samo **nova verzija istog dokumenta iste grupe** (isti ključ lista, kopija/verzija lista – `IstiZapis`/`IstaVerzijaLista` –, overena verzija iz dosijea; CIT 7 kao naknadna izmena istog tovarnog lista). Drugi dokument koji se razlikuje: postojeća vrednost ostaje, INTERNO „Posao X – razlika: <polje> staro → novo (dokument) – zadržana postojeća vrednost.“ i red u istoriji.
+- **Druga grupa:** upis jedne grupe nikad ne dira polja druge grupe – kola, mase, NHM, dužina, OM/RID, serija (kolone sa sufiksom 1/2) i, kada posao ima obe grupe, kolone zaglavlja grupe (1: Otpravna, Stanica1, PreuzimaOd; 2: Uputna, Stanica3, PredajeOperateru) – i kada druga grupa postoji samo kao spisak kola.
+- **Brisanje:** popunjena vrednost se nikad ne briše (ne postaje NULL); neto 0 praznih kola je popunjena vrednost.
+- **KP:** „da“ ostaje „da“; dokument koji kaže „ne“ ide u INTERNO. „Ne“ → „da“ sme (KP važi kada je bar jedan list KP-ov, 17.8).
+- **Šta nije „zamena kasnijim dokumentom“ (ostaje kao do sada):**
+  - zbir grupe (broj kola, mase, NHM) se ponovo računa iz svih zapisa grupe kada u grupu stigne nov list ili nova verzija – ali ni tada ne briše popunjeno;
+  - spisak kola ima prednost nad zbirom tovarnih listova **svoje** grupe (dosadašnje pravilo „spisak kola ima prednost“ – mase po kolima);
+  - grupa koja stiže prvi put dok druga postoji preuzima svoje kolone zaglavlja (grupa 2: Uputna = uputna odlaska umesto uputne dolaska);
+  - pretpostavljena vrednost (pouzdanost ≤ 60, npr. „povratak istim prelazom“) nije pročitan podatak – pročitana je zamenjuje;
+  - izvedene kolone (VrstaPosla, StanjeGrupe1/2, ImaGreske, ključ) računaju se iz svih dokumenata; kolone koje dokumenti ne čitaju (Status, Organizator, TipPrevoza, ETD) se ne diraju kada su popunjene.
+- Testovi: `V321PraviloKasnijegDokumentaTests` (svako pravilo za grupu 1 i grupu 2).

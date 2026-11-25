@@ -83,6 +83,92 @@ namespace Saobracaj.Agent.CimProvera.Tests
         }
 
         [TestMethod]
+        public void V321_broj_kola_iz_r21_pocet_vagonu()
+        {
+            Assert.AreEqual(20, PosaoIzDokumenata.BrojKolaIzOpisa("viz výkaz vozů / siehe Wagenliste\nHnědé uhlí NHM 27021000\nPočet vagónů/Rechnumg des waggons:   20"));
+            Assert.AreEqual(17, PosaoIzDokumenata.BrojKolaIzOpisa("Number of wagons: 17"));
+            Assert.AreEqual(0, PosaoIzDokumenata.BrojKolaIzOpisa("Specification of wagons + loading list"));
+        }
+
+        [TestMethod]
+        public void V321_vrsta_posla_po_vecini_listova()
+        {
+            var g1 = Enumerable.Range(0, 16).Select(i => new ZapisTl { Kljuc = "d" + i, Obrazac = "CIM", VrstaLista = "DOLAZAK", Smer = 1 }).ToList();
+            g1.Add(new ZapisTl { Kljuc = "t", Obrazac = "CIM", VrstaLista = "TRANZIT", Smer = 1 });
+            var (vrsta, s1, s2) = UpisUBazu.VrstaPosla(new List<List<ZapisTl>> { g1, new List<ZapisTl>() });
+            Assert.AreEqual("NEPOTPUN", vrsta, "16 dolazaka + 1 tranzit = dolazak (čeka grupu 2), ne tranzit");
+            Assert.AreEqual("CEKA", s2);
+            var tr = new List<ZapisTl> { new ZapisTl { VrstaLista = "TRANZIT", Smer = 1 } };
+            Assert.AreEqual("TRANZIT", UpisUBazu.VrstaPosla(new List<List<ZapisTl>> { tr, new List<ZapisTl>() }).vrsta);
+        }
+
+        [TestMethod]
+        public void V321_uic_platioca_i_placanje_za_druge_deonice()
+        {
+            Assert.AreEqual("3128", PosaoIzDokumenata.UicPlatioca("INRAIL 3128", "", "3212"));
+            Assert.AreEqual("3154", PosaoIzDokumenata.UicPlatioca("Neka firma d.o.o.", "Frachtzahler RS: Neka firma d.o.o. UIC 3154", "3212"));
+            Assert.AreEqual("", PosaoIzDokumenata.UicPlatioca("Kombinovani prevoz 3212", "", "3212"), "nikad UIC KP-a");
+            Assert.AreEqual("", PosaoIzDokumenata.UicPlatioca("Firma 2026", "", "3212"), "godina nije UIC");
+            // UMIAS (tačka 11): InRail plaća deonice HR/SI/IT, ne KP
+            var a = Pravila.Provere.AnalizirajR7("Placanje u RS za Flaénik na HR,SI,IT: INRAIL 3128", Kp);
+            Assert.IsFalse(a.ZaSrbiju.Any(), string.Join(" | ", a.Platioci.Select(x => x.Opseg + " => " + x.Naziv)));
+        }
+
+        private sealed class RedOdgovora : Citanje.IApiKlijent
+        {
+            public readonly Queue<Citanje.ApiOdgovor> Red = new Queue<Citanje.ApiOdgovor>();
+            public int Poziva;
+            public Citanje.ApiOdgovor Procitaj(byte[] png, string sistem, string uputstvo, string model) { Poziva++; return Red.Count > 0 ? Red.Dequeue() : new Citanje.ApiOdgovor { Tekst = "nije json" }; }
+        }
+
+        private const string IspravanCim = "{\"vrsta\":\"cim\",\"pouzdanost_vrste\":0.9,\"rubrike\":{\"r62\":{\"vrednost\":\"72 24003-6\",\"citat\":\"72 240036\",\"pouzdanost\":0.9}}}";
+
+        [TestMethod]
+        public void T7_odsecen_odgovor_ponovo_jednom_u_kes_samo_ispravan()
+        {
+            var st = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "cimprovera-321a-" + System.Guid.NewGuid().ToString("N"));
+            try
+            {
+                var k = new RedOdgovora();
+                k.Red.Enqueue(new Citanje.ApiOdgovor { Tekst = "{\"vrsta\":\"cim\",\"rubrike\":{\"r1\":{\"vre", StopReason = "max_tokens" });
+                k.Red.Enqueue(new Citanje.ApiOdgovor { Tekst = IspravanCim, StopReason = "end_turn" });
+                var api = new Citanje.CitanjeApi(new AgentConfig { StanjeFolder = st, CitanjeApi = true, ApiKljuc = "x", ApiDnevniLimitStrana = 10 }, null, k);
+                var png = new byte[] { 0x89, 0x50, 1, 2, 3 };
+                var a = api.Procitaj(png, "str. 1");
+                Assert.IsNotNull(a); Assert.AreEqual(2, k.Poziva, "odsečen → odmah još jednom");
+                Assert.IsTrue(api.Procitaj(png, "str. 1").IzKesa); Assert.AreEqual(2, k.Poziva, "ispravan odgovor je u kešu");
+                Assert.IsTrue(api.Interno.Any(x => x.Contains("odsečen")));
+            }
+            finally { if (System.IO.Directory.Exists(st)) System.IO.Directory.Delete(st, true); }
+        }
+
+        [TestMethod]
+        public void T7_neispravan_odgovor_najvise_dva_pokusaja_pa_lokalni_ocr()
+        {
+            var st = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "cimprovera-321b-" + System.Guid.NewGuid().ToString("N"));
+            try
+            {
+                var k = new RedOdgovora();   // uvek „nije json“
+                var cfg = new AgentConfig { StanjeFolder = st, CitanjeApi = true, ApiKljuc = "x", ApiDnevniLimitStrana = 10 };
+                var png = new byte[] { 0x89, 0x50, 7, 7, 7 };
+                Assert.IsNull(new Citanje.CitanjeApi(cfg, null, k).Procitaj(png, "str. 1"));
+                Assert.IsNull(new Citanje.CitanjeApi(cfg, null, k).Procitaj(png, "str. 1"));
+                var api3 = new Citanje.CitanjeApi(cfg, null, k);
+                Assert.IsNull(api3.Procitaj(png, "str. 1"));
+                Assert.AreEqual(2, k.Poziva, "najviše 2 pokušaja ukupno, i kroz nova pokretanja");
+                Assert.IsTrue(api3.Interno.Any(x => x.Contains("ne šalje se ponovo")));
+                var kes = System.IO.Path.Combine(st, "api_kes");
+                Assert.IsFalse(System.IO.Directory.GetFiles(kes, "*.json").Any(f => !f.EndsWith(".neuspeh.json")), "neispravan odgovor nije u kešu");
+                // neispravan zapis koji je ranije upisan u keš se briše
+                System.IO.File.WriteAllText(System.IO.Path.Combine(kes, "abc_12345678.json"), "{\"vrsta\":\"cim\",\"rubr");
+                System.IO.File.WriteAllText(System.IO.Path.Combine(kes, "def_12345678.json"), IspravanCim);
+                Assert.AreEqual(1, Citanje.CitanjeApi.OcistiKes(kes));
+                Assert.IsTrue(System.IO.File.Exists(System.IO.Path.Combine(kes, "def_12345678.json")));
+            }
+            finally { if (System.IO.Directory.Exists(st)) System.IO.Directory.Delete(st, true); }
+        }
+
+        [TestMethod]
         public void Coal20_list_bez_masa_ne_obara_proveru_r25()
         {
             var sa = new ZapisTl { Neto = 1706479, Tara = 719060, Bruto = 2425539 };

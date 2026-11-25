@@ -60,6 +60,13 @@ namespace Saobracaj.Agent.CimProvera
                 // v3.1 (tačka 5): čitanje preko API-ja – u logu samo da li je uključeno i da li je ključ učitan (nikad ključ ni sadržaj)
                 log.Info("Čitanje preko API-ja: " + (cfg.CitanjeApi ? "uključeno (" + cfg.ApiModel + ", limit " + cfg.ApiDnevniLimitStrana + " strana/dan), ključ učitan: " + (string.IsNullOrEmpty(cfg.ApiKljuc) ? "ne" : "da") + ", klijent: HttpClient" : "isključeno") + ".");
                 DnevniSazetak.CenaApiUlaz = cfg.ApiCenaUlaz; DnevniSazetak.CenaApiIzlaz = cfg.ApiCenaIzlaz;
+                // v3.2.1 (tačka 7): u kešu API-ja samo odgovori ispravnog oblika – neispravni zapisi se brišu na početku prolaza
+                if (cfg.CitanjeApi)
+                {
+                    var kesApi = string.IsNullOrEmpty(cfg.ApiKesFolder) ? System.IO.Path.Combine(cfg.StanjeFolder, "api_kes") : cfg.ApiKesFolder;
+                    var obrisano = Saobracaj.Agent.CimProvera.Citanje.CitanjeApi.OcistiKes(kesApi);
+                    if (obrisano > 0) log.Info("API keš: obrisano neispravnih zapisa " + obrisano + ".");
+                }
                 if (stanje.NultaTackaNalog != null)
                     log.Info("Nulta tačka: vreme reseta " + (stanje.NultaTacka.HasValue ? stanje.NultaTacka.Value.ToString("dd.MM.yyyy HH:mm:ss zzz") : "–") + ", UID " + (stanje.NultaTackaUid > 0 ? stanje.NultaTackaUid + " (" + stanje.NultaTackaNalog + ", UIDVALIDITY " + stanje.NultaTackaUidValidity + ")" : "još nije zapisan (zapisuje se u ovom krugu)") + " – obrađuju se samo poruke primljene posle reseta.");
                 log.Info("Sanduče: " + cfg.Nalog + " (From " + cfg.PosiljalacIzvestaja + ", Reply-To " + cfg.ReplyTo + (cfg.Rezim == Rezim.Test ? ", test primalac " + cfg.IzvestajAdresa : "") + ", režim " + cfg.Rezim + ")");

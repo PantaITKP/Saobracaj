@@ -489,11 +489,12 @@ WHERE ID IS NOT NULL GROUP BY ID";
             double Ocena(PartnerZapis z) => Math.Max(Slicnost.Ocena(n, z.Norm1), Slicnost.Ocena(n, z.Norm2));
             string Opis(PartnerZapis z, double o) => z.PaSifra + " " + z.PaNaziv + (z.Drzava.Length > 0 ? " (" + z.Drzava + ")" : "") + (z.Uic.Length > 0 ? " UIC " + z.Uic : "") + " " + o.ToString("0.00", CultureInfo.InvariantCulture);
             string Oznaka(PartnerZapis z) => z.PaSifra + " " + z.PaNaziv;
-            if (uloga == "prevoznik" && u.Length == 4)
+            // v3.2.1 (tačka 6): i platilac se traži po UIC šifri iz teksta r7 („INRAIL 3128“, „UIC 3154“) pre poređenja naziva – svaki partner sa tom šifrom
+            if ((uloga == "prevoznik" || uloga == "platilac") && u.Length == 4)
             {
-                var poUic = s.Partneri.Where(z => z.Prevoznik && z.Uic.TrimStart('0') == u.TrimStart('0')).ToList();
+                var poUic = s.Partneri.Where(z => (uloga != "prevoznik" || z.Prevoznik) && z.Uic.TrimStart('0') == u.TrimStart('0')).ToList();
                 var bezOznake = false;
-                if (poUic.Count == 0) { poUic = s.Partneri.Where(z => z.Uic.Length > 0 && z.Uic.TrimStart('0') == u.TrimStart('0')).ToList(); bezOznake = poUic.Count > 0; }
+                if (poUic.Count == 0 && uloga == "prevoznik") { poUic = s.Partneri.Where(z => z.Uic.Length > 0 && z.Uic.TrimStart('0') == u.TrimStart('0')).ToList(); bezOznake = poUic.Count > 0; }
                 if (poUic.Count > 0)
                 {
                     var ocene = poUic.Select(z => (z, o: n.Length > 0 ? Ocena(z) : 0)).OrderByDescending(x => x.o).ThenByDescending(x => dr.Contains(x.z.Drzava)).ThenBy(x => x.z.PaSifra).ToList();

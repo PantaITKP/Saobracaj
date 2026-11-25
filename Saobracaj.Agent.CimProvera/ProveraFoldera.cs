@@ -95,6 +95,8 @@ namespace Saobracaj.Agent.CimProvera
             if (api && string.IsNullOrEmpty(AgentConfig.ApiKljucIzFajla())) { Console.Error.WriteLine("--api: ključ nije učitan (" + AgentConfig.ApiKljucKorisnika + ") – prvo --postavi-api-kljuc."); return 1; }
             var apiFolder = api ? Path.Combine(izlaz, "_API") : "";
             if (api && Directory.Exists(Path.Combine(apiFolder, "api"))) Directory.Delete(Path.Combine(apiFolder, "api"), true);   // brojač i dnevnik ove provere; keš odgovora ostaje
+            // v3.2.1 (tačka 7): neispravni zapisi u kešu odgovora se brišu (u kešu je samo odgovor ispravnog oblika)
+            if (api) { var obrisano = Saobracaj.Agent.CimProvera.Citanje.CitanjeApi.OcistiKes(Path.Combine(Path.GetDirectoryName(KesKorisnika) ?? KesKorisnika, "api_kes")); Console.WriteLine("API keš: obrisano neispravnih zapisa " + obrisano + "."); }
             var konekcija = online ? Konekcija(cfg) : null;
             if (online && string.IsNullOrEmpty(konekcija)) { Console.Error.WriteLine("Konekcija nije podešena (CIMPROVERA_KONEKCIJA ili " + KonekcijaKorisnika + "). Za proveru bez upisa: --offline."); return 1; }
             try { Prilozi.WordUPdf.UcitajKljuc(); } catch { }

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -145,48 +145,153 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                 try { m.WaitOne(TimeSpan.FromMinutes(5)); } catch (System.Threading.AbandonedMutexException) { }
                 try
                 {
-                    if (File.Exists(kes)) try { PoslednjiOdgovor = File.ReadAllText(kes, Encoding.UTF8); var s0 = Parsiraj(PoslednjiOdgovor); s0.IzKesa = true; return s0; } catch { }
-                    using (var mb = new System.Threading.Mutex(false, "Local\\CimProveraApiBrojac"))
+                    // v3.2.1 (tačka 7, odluka 24.11.): u kešu je samo odgovor ispravnog oblika; neispravan zapis iz ranijeg rada se briše
+                    if (File.Exists(kes))
                     {
-                        try { mb.WaitOne(TimeSpan.FromMinutes(1)); } catch (System.Threading.AbandonedMutexException) { }
-                        try
-                        {
-                            var brojac = Brojac(ApiFolder, DateTime.Today);
-                            if (brojac.strana >= cfg.ApiDnevniLimitStrana)
-                            {
-                                PoslednjaGreska = "limit strana (" + cfg.ApiDnevniLimitStrana + ") je dostignut";
-                                Interno.Add("API: limit strana (" + cfg.ApiDnevniLimitStrana + ") je dostignut – " + opis + " je pročitana lokalnim OCR-om.");
-                                return null;
-                            }
-                            // strana se računa pre slanja (rezervacija) – drugi proces ne može da pređe limit
-                            Zapisi(ApiFolder, DateTime.Today, 1, 0, 0);
-                        }
-                        finally { mb.ReleaseMutex(); }
+                        var tekst0 = File.ReadAllText(kes, Encoding.UTF8);
+                        if (IspravanOdgovor(tekst0, sistem)) { PoslednjiOdgovor = tekst0; var s0 = Parsiraj(tekst0); s0.IzKesa = true; return s0; }
+                        try { File.Delete(kes); } catch { }
+                        Interno.Add("API: neispravan zapis u kešu za " + opis + " je obrisan.");
                     }
+                    // neuspesi se pamte posebno, po hešu strane – najviše 2 pokušaja ukupno (i kroz više pokretanja); posle toga lokalni OCR, bez slanja
+                    var neuspehFajl = Path.Combine(KesFolder, hes + ".neuspeh.json");
+                    var pokusaja = BrojPokusaja(neuspehFajl);
+                    if (pokusaja >= MaxPokusaja)
+                    {
+                        PoslednjaGreska = "strana nije pročitana ni posle " + pokusaja + " pokušaja – ne šalje se ponovo";
+                        Interno.Add("API: " + opis + " – " + PoslednjaGreska + "; korišćen lokalni OCR.");
+                        return null;
+                    }
+                    var uputstvo = "Strana: " + opis + ". Pročitaj rubrike i vrati samo JSON.";
+                    string razlog = null;
                     try
                     {
-                        var uputstvo = "Strana: " + opis + ". Pročitaj rubrike i vrati samo JSON.";
-                        var o = Klijent.Procitaj(png, sistem ?? Sistem, uputstvo, cfg.ApiModel);
+                        if (!Rezervisi(opis)) return null;
+                        pokusaja++;
+                        var o = Posalji(png, sistem ?? Sistem, uputstvo, cfg.ApiMaxTokena);
+                        // odsečen odgovor (max_tokens) – odmah još jednom sa granicom 8 192 (ako ima pokušaja)
+                        if (o.StopReason == "max_tokens" && pokusaja < MaxPokusaja && Rezervisi(opis))
+                        {
+                            Interno.Add("API: odgovor za " + opis + " je odsečen (max_tokens " + cfg.ApiMaxTokena + ") – ponovljeno sa " + MaxTokenaPonovo + ".");
+                            pokusaja++;
+                            o = Posalji(png, sistem ?? Sistem, uputstvo, MaxTokenaPonovo);
+                        }
                         PoslednjiOdgovor = o.Tekst ?? "";
-                        ZapisiTokene(o);
-                        var s = Parsiraj(o.Tekst);
-                        Directory.CreateDirectory(KesFolder);
-                        File.WriteAllText(kes, o.Tekst ?? "", new UTF8Encoding(false));
-                        s.Ulaz = o.Ulaz; s.Izlaz = o.Izlaz; s.KesUpis = o.KesUpis; s.KesCitanje = o.KesCitanje;
-                        log?.Info("  API čitanje: 1 strana poslata (ukupno danas " + Brojac(ApiFolder, DateTime.Today).strana + ").");
-                        return s;
+                        if (o.StopReason != "max_tokens" && IspravanOdgovor(o.Tekst, sistem))
+                        {
+                            Directory.CreateDirectory(KesFolder);
+                            File.WriteAllText(kes, o.Tekst ?? "", new UTF8Encoding(false));
+                            try { if (File.Exists(neuspehFajl)) File.Delete(neuspehFajl); } catch { }
+                            var s = Parsiraj(o.Tekst);
+                            s.Ulaz = o.Ulaz; s.Izlaz = o.Izlaz; s.KesUpis = o.KesUpis; s.KesCitanje = o.KesCitanje;
+                            log?.Info("  API čitanje: 1 strana poslata (ukupno danas " + Brojac(ApiFolder, DateTime.Today).strana + ").");
+                            return s;
+                        }
+                        razlog = o.StopReason == "max_tokens" ? "odgovor odsečen (max_tokens)" : "odgovor nije ispravan JSON sa očekivanim poljima";
                     }
                     catch (Exception ex)
                     {
                         // ApiGreska nosi samo HTTP kod i poruku bez ključa; za ostale izuzetke samo tip
-                        PoslednjaGreska = ex is ApiGreska g ? g.Message : ex is FormatException || ex is Newtonsoft.Json.JsonException ? "odgovor nije ispravan JSON" : ex.GetType().Name;
-                        log?.Upozorenje("  API čitanje nije uspelo (" + PoslednjaGreska + ") – nastavlja se sa lokalnim OCR-om.");
-                        Interno.Add("API čitanje nije uspelo za " + opis + " (" + PoslednjaGreska + ") – korišćen lokalni OCR.");
-                        return null;
+                        razlog = ex is ApiGreska g ? g.Message : ex is FormatException || ex is Newtonsoft.Json.JsonException ? "odgovor nije ispravan JSON" : ex.GetType().Name;
                     }
+                    ZapisiNeuspeh(neuspehFajl, pokusaja, razlog);
+                    PoslednjaGreska = razlog;
+                    log?.Upozorenje("  API čitanje nije uspelo (" + razlog + ", pokušaj " + pokusaja + " od " + MaxPokusaja + ") – nastavlja se sa lokalnim OCR-om.");
+                    Interno.Add("API čitanje nije uspelo za " + opis + " (" + razlog + ", pokušaj " + pokusaja + " od " + MaxPokusaja + ") – korišćen lokalni OCR"
+                                + (pokusaja >= MaxPokusaja ? "; strana se više ne šalje." : "."));
+                    return null;
                 }
                 finally { m.ReleaseMutex(); }
             }
+        }
+
+        /// <summary>v3.2.1 (tačka 7): najviše pokušaja slanja iste strane (ukupno, kroz sva pokretanja).</summary>
+        internal const int MaxPokusaja = 2;
+        /// <summary>v3.2.1 (tačka 7): granica izlaza za ponovni pokušaj odsečenog odgovora.</summary>
+        internal const int MaxTokenaPonovo = 8192;
+
+        /// <summary>Rezervacija jedne strane u dnevnom limitu (pre slanja); false = limit dostignut (INTERNO).</summary>
+        private bool Rezervisi(string opis)
+        {
+            using (var mb = new System.Threading.Mutex(false, "Local\\CimProveraApiBrojac"))
+            {
+                try { mb.WaitOne(TimeSpan.FromMinutes(1)); } catch (System.Threading.AbandonedMutexException) { }
+                try
+                {
+                    if (Brojac(ApiFolder, DateTime.Today).strana >= cfg.ApiDnevniLimitStrana)
+                    {
+                        PoslednjaGreska = "limit strana (" + cfg.ApiDnevniLimitStrana + ") je dostignut";
+                        Interno.Add("API: limit strana (" + cfg.ApiDnevniLimitStrana + ") je dostignut – " + opis + " je pročitana lokalnim OCR-om.");
+                        return false;
+                    }
+                    Zapisi(ApiFolder, DateTime.Today, 1, 0, 0);   // strana se računa pre slanja – drugi proces ne može da pređe limit
+                    return true;
+                }
+                finally { mb.ReleaseMutex(); }
+            }
+        }
+
+        /// <summary>Jedno slanje sa zadatom granicom izlaza (HTTP klijent); tokeni u dnevnik troška.</summary>
+        private ApiOdgovor Posalji(byte[] png, string sistem, string uputstvo, int maxTokena)
+        {
+            ApiOdgovor o;
+            if (Klijent is ApiKlijentHttp h)
+            {
+                var staro = h.MaxTokena; h.MaxTokena = maxTokena;
+                try { o = h.Procitaj(png, sistem, uputstvo, cfg.ApiModel); } finally { h.MaxTokena = staro; }
+            }
+            else o = Klijent.Procitaj(png, sistem, uputstvo, cfg.ApiModel);
+            ZapisiTokene(o);
+            return o;
+        }
+
+        /// <summary>
+        /// v3.2.1 (tačka 7): provera oblika odgovora – ispravan JSON sa očekivanim poljima: tovarni list „rubrike“ (objekat) ili „vrsta“; spisak kola „kola“ (niz).
+        /// </summary>
+        internal static bool IspravanOdgovor(string tekst, string sistem)
+        {
+            try
+            {
+                var t = (tekst ?? "").Trim();
+                var i = t.IndexOf('{'); var j = t.LastIndexOf('}');
+                if (i < 0 || j <= i) return false;
+                var o = JObject.Parse(t.Substring(i, j - i + 1));
+                if (sistem != null && sistem == SistemSpisak) return o["kola"] is JArray;
+                return o["rubrike"] is JObject || (o["vrsta"] != null && o["vrsta"].Type == JTokenType.String);
+            }
+            catch { return false; }
+        }
+
+        private static int BrojPokusaja(string fajl)
+        {
+            try { return File.Exists(fajl) ? (int?)JObject.Parse(File.ReadAllText(fajl, Encoding.UTF8))["pokusaja"] ?? 0 : 0; } catch { return 0; }
+        }
+
+        private void ZapisiNeuspeh(string fajl, int pokusaja, string razlog)
+        {
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(fajl));
+                File.WriteAllText(fajl, new JObject { ["pokusaja"] = pokusaja, ["razlog"] = razlog ?? "", ["vreme"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture), ["model"] = cfg.ApiModel }.ToString(), new UTF8Encoding(false));
+            }
+            catch { }
+        }
+
+        /// <summary>
+        /// v3.2.1 (tačka 7): briše iz keša odgovore koji nisu ispravnog oblika (zapisani pre provere oblika). Vraća broj obrisanih.
+        /// Uputstvo zapisa se ne zna iz imena – zapis je ispravan ako prolazi proveru za tovarni list ili za spisak kola.
+        /// </summary>
+        public static int OcistiKes(string kesFolder)
+        {
+            if (string.IsNullOrEmpty(kesFolder) || !Directory.Exists(kesFolder)) return 0;
+            int n = 0;
+            foreach (var f in Directory.GetFiles(kesFolder, "*.json").Where(x => !x.EndsWith(".neuspeh.json", StringComparison.OrdinalIgnoreCase)))
+            {
+                string t; try { t = File.ReadAllText(f, Encoding.UTF8); } catch { continue; }
+                if (IspravanOdgovor(t, null) || IspravanOdgovor(t, SistemSpisak)) continue;
+                try { File.Delete(f); n++; } catch { }
+            }
+            return n;
         }
 
         private void ZapisiTokene(ApiOdgovor o)

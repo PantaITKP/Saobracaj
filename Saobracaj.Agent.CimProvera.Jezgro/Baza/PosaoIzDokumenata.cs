@@ -119,6 +119,22 @@ namespace Saobracaj.Agent.CimProvera.Baza
         /// v3.2 (provera 24.11., tačka 12): r58a (ugovorni prevoznik) je KP – šifra 3212 (u polju šifre ili u tekstu) ili naziv KP – i pročitana
         /// je pouzdano (popunjena, pouzdanost ≥ 0,85; API vrednost prihvaćena po pravilima 17.0a ima istu pouzdanost).
         /// </summary>
+        /// <summary>
+        /// v3.2.1 (tačka 6): UIC šifra platioca iz r7 – „UIC 3154“ / „UIC3154“ u nazivu ili zapisu, pa samostalan četvorocifren broj u nazivu („INRAIL 3128“).
+        /// Nikad UIC KP-a (3212). Prazno ako nema.
+        /// </summary>
+        internal static string UicPlatioca(string naziv, string zapis, string kpUic)
+        {
+            foreach (var t in new[] { naziv, zapis })
+            {
+                foreach (Match m in Regex.Matches(t ?? "", @"(?i)\bUIC\s*[:#.]?\s*(\d{4})(?!\d)"))
+                    if (m.Groups[1].Value != kpUic) return m.Groups[1].Value;
+            }
+            foreach (Match m in Regex.Matches(naziv ?? "", @"(?<![\d/.\-])(\d{4})(?![\d/.\-])"))
+                if (m.Groups[1].Value != kpUic && !Regex.IsMatch(m.Groups[1].Value, @"^(19|20)\d{2}$")) return m.Groups[1].Value;
+            return "";
+        }
+
         internal static bool KpPoR58a(UgovorniPrevoznik r58, PraviloKp kp, string kpUic)
         {
             if (r58 == null || r58.Status != StatusRubrike.Popunjeno || r58.Pouzdanost < 0.85) return false;
@@ -192,6 +208,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
         {
             var m = Regex.Match(t ?? "", @"(?<![\d.,/])(\d{1,3})\s*(?:x\s*)?(?:(?<serija>[EFGHIKLORSTUZ][a-z]{1,6})\b(?<!\b(?:Ton|Tons|Total|Type|Tara|Tare)\b)|empty\b|leer\w*|prazn\w*|praz\.)", RegexOptions.None);
             if (!m.Success && Regex.Match(t ?? "", @"(?i)(?<![\d.,/])(\d{1,3})\s+(?:empty|leer\w*|prazn\w*)\b") is var m2 && m2.Success) m = m2;
+            // v3.2.1 (tačka 3, voz 4 Světec → Prahovo): „Počet vagónů / Rechnung des Waggons: 20“, „Anzahl der Wagen: 20“, „Number of wagons: 20“, „Broj kola: 20“
+            if (!m.Success && Regex.Match(t ?? "", @"(?i)(?:po[čc]et\s+vag[óo]n\w*|anzahl\s+(?:der\s+)?wagen|rech\w*\s+des\s+wag+ons?|number\s+of\s+wagons|broj\s+(?:kola|vagona)|liczba\s+wagon\w*)[^\d\n]{0,30}?(\d{1,3})(?![\d.,])") is var m3 && m3.Success) m = m3;
             return m.Success && int.TryParse(m.Groups[1].Value, out var n) && n > 0 && n < 200 ? n : 0;
         }
 
@@ -421,7 +439,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
             // deonicu KP); nikad iz najave ili ugovora (odluka 14.11.). Firma koja nije u Partnerji → NULL i kandidati.
             var a = kp == null ? null : Provere.AnalizirajR7(r7, kp);
             var pl = a?.ZaSrbiju.FirstOrDefault(x => !x.Kp);
-            if (pl != null) { var pp = pk.Partner(pl.Naziv, null, null, "platilac"); pp.Tekst = PodaciPosla.Skrati(pl.Zapis, 400) + " → „" + pl.Naziv + "“"; p.Postavi("PlatilacID", pp, "r7", fajl); }
+            if (pl != null) { var pp = pk.Partner(pl.Naziv, UicPlatioca(pl.Naziv, pl.Zapis, kp?.Uic ?? "3212"), null, "platilac"); pp.Tekst = PodaciPosla.Skrati(pl.Zapis, 400) + " → „" + pl.Naziv + "“"; p.Postavi("PlatilacID", pp, "r7", fajl); }
             else p.Postavi("PlatilacID", null, PodaciPosla.Skrati(r7, 400), "r7", 0, a?.ZaSrbiju.Any(x => x.Kp) == true ? "KP je naveden kao platilac – nije upisano" : "platilac za deonicu KP nije pronađen u r7", fajl);
             // v2.9.2 (1): broj ponude (r7, pa r13, pa r14) određuje platioca deonice KP – ponuda ima prednost nad firmom iz r7
             var pon = Provere.PonudaLista0(c);
@@ -1205,9 +1223,12 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 var neuskladjen = Neuskladjenost(g.Kola, prazna, neto, tara, brutoProcitan ? bruto : null);
                 if (neuskladjen.Count > 0)
                 {
-                    var t = "Spisak kola – proveriti kolone spiska: " + string.Join("; ", neuskladjen) + " (mase sa spiska nisu upisane; važe mase iz tovarnog lista, r25)";
+                    // v3.2.1 (tačka 3, SAD-HER 81: red „Ukupno“ bruto ≠ neto + tara): tara po kolima ostaje kada je ima za SVA kola, u opsegu tare kola
+                    // (7–45 t) i neslaganje nije u tari – tara kola je najpouzdanija masa spiska; neto i bruto se ne upisuju (važi r25)
+                    var taraStavki = g.Kola.Count > 0 && g.Kola.All(k => k.TaraKg >= 7000 && k.TaraKg <= 45000) && !neuskladjen.Any(x => x.StartsWith("tara", StringComparison.Ordinal) || x.Contains("van opsega") || x.Contains("manji od neta/tare")) ? g.Kola.Sum(k => k.TaraKg.Value) : (double?)null;
+                    var t = "Spisak kola – proveriti kolone spiska: " + string.Join("; ", neuskladjen) + (taraStavki.HasValue ? " (upisana samo tara po kolima " + (taraStavki.Value / 1000).ToString("N3", sr) + " t; neto i bruto sa spiska nisu upisani – važi r25)" : " (mase sa spiska nisu upisane; važe mase iz tovarnog lista, r25)");
                     opis.Add(t); p.Napomene.Add(t); p.SpisakNeuskladjen = true;
-                    neto = null; tara = null; bruto = null;
+                    neto = null; tara = taraStavki; bruto = null;
                 }
                 if (bruto == null && tara.HasValue && neto.HasValue) { bruto = tara + neto; opis.Add("bruto izračunat (neto + tara)"); }
                 // v3.0.2 (3.7): bruto se ne računa delimično bez oznake – kola bez tare i bez bruta su izvan zbira bruta

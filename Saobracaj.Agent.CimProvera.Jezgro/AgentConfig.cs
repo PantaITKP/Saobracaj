@@ -79,7 +79,7 @@ namespace Saobracaj.Agent.CimProvera
         public string ApiModelVrsta = "";
         public int ApiDnevniLimitStrana = 300;
         /// <summary>v3.2: timeout jednog zahteva (s), najveći broj izlaznih tokena po strani, adresa API-ja (testovi: lažni server).</summary>
-        public int ApiTimeoutSekundi = 120, ApiMaxTokena = 4096;
+        public int ApiTimeoutSekundi = 120, ApiMaxTokena = 4096;   // v3.2.1 (tačka 7): odsečen odgovor se odmah ponavlja jednom sa 8 192 (CitanjeApi.MaxTokenaPonovo)
         public string ApiUrl = "";
         /// <summary>v3.2: folder brojača i dnevnika API-ja (prazno = StanjeFolder) i keša odgovora (prazno = StanjeFolder\api_kes). Provera foldera: izlaz\_API i keš korisnika.</summary>
         public string ApiFolder = "", ApiKesFolder = "";

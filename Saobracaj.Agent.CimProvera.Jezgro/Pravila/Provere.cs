@@ -1886,6 +1886,10 @@ namespace Saobracaj.Agent.CimProvera.Pravila
             t = Regex.Replace(t, @"(?<!\p{L})platilac\s+(?:u|in|für|fur|for|za)\s+(RS|SRB|Srbiji|Srbija|Serbia|Serbien)\s+(?:za|for|für|fur)\s+KP\s*-?\s*" + Regex.Escape(kp.Uic) + @"\s*[:\-–]\s*",
                 m => "platilac za SRB: ", RegexOptions.IgnoreCase);
             t = IspraviRecPlatioca(t);
+            // v3.2.1 (odluka 24.11., tačka 11 – UMIAS „Placanje u RS za Prevoznik na HR,SI,IT: INRAIL 3128“): plaćanje za prevoznike na navedenim
+            // deonicama (HR, SI, IT) – ta firma plaća te deonice, ne deonicu KP
+            t = Regex.Replace(t, @"(?i)(?<!\p{L})(?:platilac|pla[ćc]anje|placanje|payer|payment)\s+(?:u|in)\s+(?:RS|SRB)\s+(?:za|for)\s+\p{L}{3,15}\s+(?:na|on|in)\s+(?<z>(?:[A-Z]{2}\s*,\s*)*[A-Z]{2})\s*:",
+                m => "Payer for " + Regex.Replace(m.Groups["z"].Value, @"\s+", "") + ":");
             // v2.8.4 (3): šifra 16 u r7 su po GLV-CIM „Ostale izjave“, ne platilac. Kao izjava o platiocu prihvata se samo oblik
             // 16 + niz prevoznika/deonica koji sadrži KP + „ist / is / = / je“ + naziv firme („7 16 KP, GPR, SŽ-TP is EurologSystem doo
             // Beograd“ – OCR izgubio „Frachtzahler auf“). „16. Ovlašćeno lice: …“ i samo „16“ nisu platilac.

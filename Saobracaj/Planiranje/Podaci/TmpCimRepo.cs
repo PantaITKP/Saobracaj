@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Data;
 using Saobracaj.Agenti_jobs;
 
@@ -167,7 +167,7 @@ namespace Saobracaj.Planiranje.Podaci
                     "SELECT N'Verzija', CAST(j.Verzija AS nvarchar(10)) FROM planiranje.tmpJobs j WHERE j.ID = @id UNION ALL " +
                     "SELECT N'Ima greške (CIM)', CASE WHEN j.ImaGreske = 1 THEN N'da' ELSE N'ne' END FROM planiranje.tmpJobs j WHERE j.ID = @id UNION ALL " +
                     "SELECT N'KP tovarni list', CASE WHEN j.KPTovarniList = 1 THEN N'da' ELSE N'ne' END FROM planiranje.tmpJobs j WHERE j.ID = @id UNION ALL " +
-                    "SELECT N'Tara 1 / Tara 2 (t)', CAST(j.Tara1 AS nvarchar(20)) + N' / ' + CAST(j.Tara2 AS nvarchar(20)) FROM planiranje.tmpJobs j WHERE j.ID = @id UNION ALL " +
+                    "SELECT N'Tara 1 / Tara 2 (t)', ISNULL(CAST(j.Tara1 AS nvarchar(20)), N'–') + N' / ' + ISNULL(CAST(j.Tara2 AS nvarchar(20)), N'–') FROM planiranje.tmpJobs j WHERE j.ID = @id UNION ALL " +
                     "SELECT N'Predaje partneru', ISNULL(RTRIM(p.PaNaziv), N'') FROM planiranje.tmpJobs j LEFT JOIN dbo.Partnerji p ON p.PaSifra = j.PredajePartneruID WHERE j.ID = @id UNION ALL " +
                     "SELECT N'Izvor', " + (imaIzvor ? "j.Izvor" : "N'Agent'") + " FROM planiranje.tmpJobs j WHERE j.ID = @id UNION ALL " +
                     "SELECT N'Ključ pošiljke', ISNULL(j.KljucPosiljke, N'') FROM planiranje.tmpJobs j WHERE j.ID = @id UNION ALL " +

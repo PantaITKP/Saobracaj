@@ -120,13 +120,17 @@ namespace Saobracaj.Planiranje.Forme
         internal static string Zbir(DataTable t)
         {
             Func<string, decimal> suma = k => t.Rows.Cast<DataRow>().Where(r => !r.IsNull(k)).Sum(r => Convert.ToDecimal(r[k]));
+            // v3.2.1: vrednost bez podatka (NULL; u stavkama i 0 = „bez podatka“) se ne sabira kao poznata – zbir dobija napomenu „bez podatka za N kola“
+            Func<string, int> bez = k => t.Rows.Cast<DataRow>().Count(r => r.IsNull(k) || Convert.ToDecimal(r[k]) == 0m);
             decimal duzina = suma("Dužina"), tara = suma("Tara"), neto = suma("Neto");
+            int bezDuzine = bez("Dužina"), bezTare = bez("Tara");
             var c = CultureInfo.GetCultureInfo("sr-Latn-RS");
+            string Nap(int n) => n == 0 ? "" : n == t.Rows.Count ? " (bez podatka)" : " (bez podatka za " + n + " kola)";
             return "Ukupno: kola " + t.Rows.Count
-                + " · dužina " + duzina.ToString("N2", c) + " m"
-                + " · tara " + tara.ToString("N3", c) + " t"
+                + " · dužina " + (bezDuzine == t.Rows.Count && t.Rows.Count > 0 ? "–" : duzina.ToString("N2", c) + " m") + Nap(bezDuzine)
+                + " · tara " + (bezTare == t.Rows.Count && t.Rows.Count > 0 ? "–" : tara.ToString("N3", c) + " t") + Nap(bezTare)
                 + " · neto " + neto.ToString("N3", c) + " t"
-                + " · bruto " + (tara + neto).ToString("N3", c) + " t";
+                + " · bruto " + (bezTare == t.Rows.Count && t.Rows.Count > 0 ? "–" : (tara + neto).ToString("N3", c) + " t" + (bezTare > 0 ? " (delimičan – bez tare za " + bezTare + " kola)" : ""));
         }
 
         // Kartica „Agent“: kolone tmpTeretnica kojih nema na pravoj formi (podaci agenta), kao par Podatak – Vrednost.

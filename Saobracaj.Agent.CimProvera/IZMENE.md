@@ -1,5 +1,16 @@
 # CimProvera – izmene programa
 
+## 2026-11-24 – 3.2.1: dorade posle pregleda izveštaja 3.2 (ODLUKE 17.9; obrada pošte ostaje ISKLJUČENA)
+
+- TIK: vrsta posla po većini listova, list koji odstupa → INTERNO; broj kola za listove po vagonu.
+- Nepoznate mase i broj kola su NULL (nikad 0) + INTERNO; prazna kola: neto 0, tara iz CUV-a/spiska. SQL: `OP_924_tmp_Tara_NULL.sql`.
+- Broj kola iz „Počet vagónů / Number of wagons: N“; tara iz neusklađenog spiska kada je potpuna (SAD-HER 81).
+- Bor → Zabrze jedan posao (broj kola grupe 2); Zmajevo Stanica3 za povratak praznih.
+- Platilac po UIC šifri iz r7; „plaćanje u RS za prevoznike na HR, SI, IT“ nije platilac KP.
+- API keš: samo odgovor ispravnog oblika; odsečen odgovor se odmah ponavlja jednom sa 8 192; neuspeh po hešu strane, najviše 2 pokušaja ukupno, pa lokalni OCR; neispravni zapisi se brišu.
+- Forme: NULL tara se prikazuje prazno / „–“; zbir stavki teretnice označava stavke bez podatka.
+- **Opšte pravilo kasnijeg dokumenta (ODLUKE 17.10):** kasniji dokument popunjava prazno, a popunjeno menja samo kao nova verzija istog dokumenta iste grupe; upis jedne grupe ne dira polja druge (i kada druga postoji samo kao spisak); popunjeno se nikad ne briše; KP „da“ ostaje. Zadržane razlike → INTERNO „razlika: polje staro → novo (dokument)“. Jedno mesto: `PrimeniPromene` → `PraviloKasnijegDokumenta`; testovi `V321PraviloKasnijegDokumentaTests`.
+
 ## 2026-11-24 – 3.2: čitanje preko Claude API-ja, model posla po grupama, ispravke upisa iz provere 3.1 (obrada pošte ostaje ISKLJUČENA, `CitanjeApi` u config-u Iskljuceno)
 
 Odluke su u `docs/ODLUKE.md`, odeljak 17. SQL: `OP_922_tmp_Grupe_v32.sql` (samo tmp kolone i razlog istorije). Čitač L29, tekst L19.
