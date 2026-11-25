@@ -133,6 +133,60 @@ namespace Saobracaj.Agent.CimProvera.Tests
         }
 
         [TestMethod]
+        public void V322_model_grupa_prazna_polja_po_vrsti()
+        {
+            CollectionAssert.AreEqual(new[] { "Stanica3ID" }, UpisUBazu.PraznaPoModelu("DOLAZAK"));
+            CollectionAssert.AreEqual(new[] { "Stanica1ID" }, UpisUBazu.PraznaPoModelu("ODLAZAK"));
+            var g2 = UpisUBazu.PraznaPoModelu("TRANZIT");
+            Assert.IsTrue(g2.All(k => k.EndsWith("2")) && g2.Contains("Neto2") && g2.Contains("BrojKola2") && g2.Contains("Tara2"));
+            CollectionAssert.AreEquivalent(g2, UpisUBazu.PraznaPoModelu("DOMACI"));
+            Assert.AreEqual(0, UpisUBazu.PraznaPoModelu("").Length);
+        }
+
+        [DataTestMethod]
+        [DataRow(1)]
+        [DataRow(2)]
+        public void V322_nova_verzija_istog_dokumenta_prazni_polje_po_modelu_nove_vrste(int grupa)
+        {
+            // 1585 Bratislava → Prahovo: domaći (Stanica3 Prahovo) → dolazak; Isprazni sadrži samo polja koja je upisala ranija verzija istog lista
+            var ispraznjeno = new List<(string kolona, object staro)>();
+            var razlike = new List<(string, object, object)>();
+            var novi = new Dictionary<string, object> { ["Stanica3ID"] = null, ["Tara" + grupa] = null };
+            var izvor = new UpisUBazu.IzvorUpisa { Grupe = { grupa }, NovaVerzija = { grupa } };
+            izvor.Isprazni["Stanica3ID"] = "vrsta promenjena (domaci → dolazak)";
+            var upisi = UpisUBazu.PraviloKasnijegDokumenta(Posao(), novi, novi.Keys, izvor, null, razlike, ispraznjeno);
+            CollectionAssert.AreEqual(new[] { "Stanica3ID" }, upisi);
+            Assert.AreEqual(33, ispraznjeno.Single().staro);
+            Assert.AreEqual("Tara" + grupa, razlike.Single().Item1, "polje koje nije u Isprazni se ne briše");
+        }
+
+        [TestMethod]
+        public void V322_tranzit_prazni_polja_grupe_2_samo_kada_ih_je_upisala_ranija_verzija()
+        {
+            var novi = new Dictionary<string, object> { ["BrojKola2"] = null, ["Neto2"] = null, ["Tara2"] = null };
+            var izvor = new UpisUBazu.IzvorUpisa { Grupe = { 1 }, NovaVerzija = { 1 }, ObeGrupe = true };
+            izvor.Isprazni["BrojKola2"] = izvor.Isprazni["Neto2"] = "vrsta promenjena (odlazak → tranzit)";   // Tara2 je upisao spisak druge grupe
+            var ispraznjeno = new List<(string kolona, object staro)>();
+            var razlike = new List<(string, object, object)>();
+            var upisi = UpisUBazu.PraviloKasnijegDokumenta(Posao(), novi, novi.Keys, izvor, null, razlike, ispraznjeno);
+            CollectionAssert.AreEquivalent(new[] { "BrojKola2", "Neto2" }, upisi);
+            Assert.IsFalse(upisi.Contains("Tara2"), "upisano drugom grupom / spiskom ostaje");
+        }
+
+        [DataTestMethod]
+        [DataRow(1)]
+        [DataRow(2)]
+        public void V322_cit7_menja_samo_izricito_navedeno_i_ne_brise(int grupa)
+        {
+            var novi = new Dictionary<string, object> { ["UputnaID"] = 201, ["Neto" + grupa] = 800m, ["Stanica3ID"] = null, ["PlatilacID"] = 6 };
+            var izvor = new UpisUBazu.IzvorUpisa { Dokument = "CIT 7", SamoKolone = new HashSet<string> { "UputnaID", "Neto" + grupa } };
+            var razlike = new List<(string, object, object)>();
+            var upisi = UpisUBazu.PraviloKasnijegDokumenta(Posao(), novi, UpisUBazu.Uporedi(Posao(), novi, novi.Keys), izvor, null, razlike);
+            CollectionAssert.AreEquivalent(new[] { "UputnaID", "Neto" + grupa }, upisi);
+            CollectionAssert.AreEquivalent(new[] { "Stanica3ID", "PlatilacID" }, razlike.Select(x => x.Item1).ToList(), "nenavedeno se ne menja i ne briše");
+        }
+
+        [TestMethod]
         public void Izvedene_kolone_i_neto_nula_praznih_kola()
         {
             var stari = Posao(); stari["VrstaPosla"] = "NEPOTPUN"; stari["Neto2"] = 0m;

@@ -715,6 +715,16 @@ OUTPUT INSERTED.ID VALUES (@mid, @uid, @san, @pos, @nas, @pri, @ime, @h, @tip, @
             public HashSet<int> Preuzima = new HashSet<int>();
             /// <summary>Posao ima obe grupe – kolone zaglavlja pripadaju grupi (1: Otpravna, Stanica1, PreuzimaOd; 2: Uputna, Stanica3, PredajeOperateru).</summary>
             public bool ObeGrupe;
+            /// <summary>
+            /// v3.2.2 (odluka 1): kolone koje nova verzija ISTOG dokumenta sme da isprazni – model nove vrste ih propisuje kao prazne (dolazak: Stanica3,
+            /// odlazak: Stanica1, tranzit/domaći: polja grupe 2), a upisala ih je ranija verzija tog dokumenta (po poreklu polja). Vrednost: opis promene vrste.
+            /// </summary>
+            public Dictionary<string, string> Isprazni = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            /// <summary>
+            /// v3.2.2 (odluka 3, CIT 7 = izmena ugovora o prevozu): samo ove kolone smeju da se menjaju (ono što dokument izričito navodi); null = bez ograničenja.
+            /// Svaka upisana izmena ide u INTERNO.
+            /// </summary>
+            public HashSet<string> SamoKolone;
         }
 
         /// <summary>Trenutni izvor upisa (null = samo popunjavanje praznih polja) i INTERNO tekućeg maila.</summary>
@@ -768,7 +778,8 @@ OUTPUT INSERTED.ID VALUES (@mid, @uid, @san, @pos, @nas, @pri, @ime, @h, @tip, @
         /// Vraća kolone koje se upisuju; zadržane razlike („polje, staro, novo“) idu u INTERNO.
         /// </summary>
         internal static List<string> PraviloKasnijegDokumenta(IDictionary<string, object> stari, IDictionary<string, object> novi, IEnumerable<string> promene,
-            IzvorUpisa izvor, Func<string, int?> pouzdanostStare, List<(string kolona, object staro, object novo)> razlike)
+            IzvorUpisa izvor, Func<string, int?> pouzdanostStare, List<(string kolona, object staro, object novo)> razlike,
+            List<(string kolona, object staro)> ispraznjeno = null)
         {
             izvor = izvor ?? new IzvorUpisa();
             var upisi = new List<string>();
@@ -780,6 +791,15 @@ OUTPUT INSERTED.ID VALUES (@mid, @uid, @san, @pos, @nas, @pri, @ime, @h, @tip, @
                 var staroPrazno = PraznaVrednost(k, staro);
                 var novoPrazno = PraznaVrednost(k, novo);
                 if (staroPrazno && novoPrazno) { upisi.Add(k); continue; }
+                // v3.2.2 (odluka 1): nova verzija istog dokumenta, promenjena vrsta – prazni polje koje je upisala ranija verzija tog dokumenta
+                if (!staroPrazno && novoPrazno && izvor.Isprazni.ContainsKey(k)) { upisi.Add(k); ispraznjeno?.Add((k, staro)); continue; }
+                // v3.2.2 (odluka 3): CIT 7 menja samo ono što izričito navodi
+                if (izvor.SamoKolone != null)
+                {
+                    if (izvor.SamoKolone.Contains(k) && !novoPrazno) upisi.Add(k);
+                    else if (!novoPrazno || !staroPrazno) razlike.Add((k, staro, novo));
+                    continue;
+                }
                 var vlasnik = GrupaKolone(k, izvor.ObeGrupe);
                 // polje druge grupe: ni popunjavanje ni izmena
                 if (vlasnik > 0 && !izvor.Grupe.Contains(vlasnik) && !izvor.NovaVerzija.Contains(vlasnik) && !izvor.Preuzima.Contains(vlasnik))
@@ -823,10 +843,20 @@ OUTPUT INSERTED.ID VALUES (@mid, @uid, @san, @pos, @nas, @pri, @ime, @h, @tip, @
         {
             // v3.2.1 (17.10): opšte pravilo kasnijeg dokumenta – zadržane razlike u INTERNO i istoriju
             var razlike = new List<(string kolona, object staro, object novo)>();
+            var ispraznjeno = new List<(string kolona, object staro)>();
             var dozvoljene = PraviloKasnijegDokumenta(stari, p.V, promene, izvorUpisa,
                 k => Skalar("SELECT Pouzdanost FROM planiranje.tmpJobsPolje WHERE JobID = @j AND TeretnicaID IS NULL AND Kolona = @k", "@j", jid, "@k", k) is object pz && !(pz is DBNull) ? Convert.ToInt32(pz) : (int?)null,
-                razlike);
+                razlike, ispraznjeno);
             var dok = (izvorUpisa?.Dokument ?? "").Length > 0 ? izvorUpisa.Dokument : razlog;
+            // v3.2.2 (odluka 1): „Posao X – vrsta promenjena (staro → novo) novom verzijom dokumenta; ispražnjeno: <polje> (bilo <vrednost>)“
+            foreach (var g in ispraznjeno.GroupBy(x => izvorUpisa.Isprazni[x.kolona]))
+                ishodUpisa?.Interno.Add("Posao " + jid + " – " + g.Key + " novom verzijom dokumenta (" + dok + "); ispražnjeno: "
+                                        + string.Join(", ", g.Select(x => x.kolona + " (bilo " + VrednostZaRazliku(x.kolona, x.staro) + ")")) + ".");
+            // v3.2.2 (odluka 3): izmena ugovora o prevozu (CIT 7) – svaka upisana izmena u INTERNO
+            if (izvorUpisa?.SamoKolone != null)
+                foreach (var k in dozvoljene.Where(k => !IzvedeneKolone.Contains(k) && !rucno.Contains(k, StringComparer.OrdinalIgnoreCase)))
+                    ishodUpisa?.Interno.Add("Posao " + jid + " – " + dok + " (izmena ugovora o prevozu): " + k + " " + VrednostZaRazliku(k, stari.TryGetValue(k, out var sk) ? sk : null)
+                                            + " → " + VrednostZaRazliku(k, p.V[k]) + " – upisano; proveriti.");
             foreach (var (k, s, n) in razlike)
             {
                 var t = "razlika: " + k + " " + VrednostZaRazliku(k, s) + " → " + VrednostZaRazliku(k, n) + " (" + dok + ")";

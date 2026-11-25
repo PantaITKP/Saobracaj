@@ -1,5 +1,10 @@
 # CimProvera – izmene programa
 
+## 2026-11-25 – 3.2.2: dopune pravila kasnijeg dokumenta (ODLUKE 17.11; obrada pošte ostaje ISKLJUČENA)
+
+- Nova verzija istog lista koja menja vrstu prazni polja koja model nove vrste propisuje kao prazna (dolazak: Stanica3, odlazak: Stanica1, tranzit/domaći: grupa 2) – samo kada ih je upisala ranija verzija tog lista; INTERNO „vrsta promenjena … ispražnjeno: …“.
+- CIT 7 = izmena ugovora o prevozu: menja samo izričito navedeno (otkačena kola, uputna, primalac, Box 25), svaka izmena u INTERNO; neto samo iz pouzdano pročitanog CIT 7 za poznatu grupu sa jednim listom, inače INTERNO. Stanica3 se više ne izvodi iz uputne CIT 7.
+
 ## 2026-11-24 – 3.2.1: dorade posle pregleda izveštaja 3.2 (ODLUKE 17.9; obrada pošte ostaje ISKLJUČENA)
 
 - TIK: vrsta posla po većini listova, list koji odstupa → INTERNO; broj kola za listove po vagonu.
