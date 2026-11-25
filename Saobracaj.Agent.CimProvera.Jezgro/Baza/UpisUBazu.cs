@@ -43,6 +43,9 @@ namespace Saobracaj.Agent.CimProvera.Baza
         public List<string> Interno = new List<string>();
         /// <summary>v3.0: poslovi maila posle upisa (ID i ključna polja – rezultat.json, Zbirni Excel CimRadionica).</summary>
         public List<Dictionary<string, object>> Poslovi = new List<Dictionary<string, object>>();
+        /// <summary>v3.2.3 (B): prilozi snimljeni u folder posla u ovom mailu; greška foldera (nedostupan) – za dnevni sažetak.</summary>
+        public int PrilogaSnimljeno;
+        public string PriloziGreska;
         public override string ToString() =>
             "dokumenata " + Dokumenata + ", poslova novih " + NovihPoslova + " / izmenjenih " + IzmenjenihPoslova + " / istih " + IstihPoslova
             + ", teretnica " + Teretnica + " (stavki " + Stavki + ")" + (Povezano > 0 ? ", naknadno povezano " + Povezano : "")
@@ -148,6 +151,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
             ishodUpisa = ishod; izvorUpisa = null;
             istiListIzUid.Clear();
             dokumentiMaila.Clear();
+            priloziMaila.Clear();
             grupaDokumenata.Clear();   // v3.2: poslovi ovog maila (znak „ista prepiska“ i Grupa događaja) – samo za tekući mail
             spiskoviMaila.Clear();
             var svoja = spoljna == null;
@@ -161,6 +165,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 try
                 {
                     UpisiMail(m, ishod);
+                    SinhronizujPriloge(m, ishod);
                     PosloviMaila(m, ishod);
                     if (svoja) tx.Commit();
                 }
@@ -207,6 +212,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
             // 1. prijem: svaki prilog (isti heš = isti red)
             var fajlovi = new List<Prilog>();
             foreach (var (ime, b) in m.Prilozi) fajlovi.AddRange(Raspakivanje.Raspakuj(ime, b, new List<string>()));
+            foreach (var f in fajlovi) if (f.Sadrzaj != null && !priloziMaila.ContainsKey(f.Hes)) priloziMaila[f.Hes] = f;   // v3.2.3 (B)
             var dokId = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             foreach (var f in fajlovi.GroupBy(x => x.Hes).Select(g => g.First()))
             {
@@ -274,6 +280,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
 
             // 3a. spisak koji je stigao pre tovarnog lista: nepovezane teretnice za nove/izmenjene poslove
             foreach (var (id, p) in posloviMaila) ishod.Povezano += PoveziNepovezane(id, p, m, ishod);
+            // v3.2.3 (A6): treća masa grupe iz dve poznate (bruto = neto + tara …), uz poreklo „izračunato“
+            foreach (var id in posloviMaila.Select(x => x.id).Concat(spiskoviMaila).Distinct().ToList()) TrecaMasa(id, ishod);
             // v3.2.1 (tačke 2 i 3): grupa sa nepoznatim brojem kola ili masama (NULL) posle tovarnih listova i spiskova – INTERNO
             foreach (var id in posloviMaila.Select(x => x.id).Distinct()) NepoznateMase(id, ishod);
             // v3.1 (3.0.6 tačka 5.6): nevezani događaji BROJ_VOZA ranijih mailova (10 dana) sa brojem voza novog/izmenjenog posla – naknadno vezivanje
@@ -480,6 +488,87 @@ VALUES (@j, @d, @t, @mid, @m, @vr, @vt, @z, @v, @r, @jez, @p" + (saGrupom ? ", @
 
         /// <summary>v3.1 (3.0.6 tačka 5.5): dokumenti ovog maila (i već primljeni ranije – isti heš) – za vezu događaja sa poslom maila.</summary>
         private readonly List<int> dokumentiMaila = new List<int>();
+
+        // ------------------------------------------------------------------------------------------- v3.2.3 (B): prilozi po poslu
+
+        /// <summary>v3.2.3 (B): koren foldera priloga po poslu (server: \\192.168.1.6\ai\Agent CIM; provera: &lt;izlaz&gt;\_Prilozi); prazno = isključeno.</summary>
+        public string PriloziFolder;
+        private PriloziPosla prilozi;
+        /// <summary>Prilozi tekućeg maila po hešu (sadržaj za folder posla).</summary>
+        private readonly Dictionary<string, Prilog> priloziMaila = new Dictionary<string, Prilog>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// v3.2.3 (B): prilozi maila u folder posla – dokument sa poslom u folder svog posla, dokument bez posla u folder svakog posla ovog maila
+        /// (prilozi „mailova vezanih za posao“), inače u _bez_posla; dokumenti ranijih mailova čiji se posao promenio (spajanje, naknadno vezivanje
+        /// spiska) se prebacuju. Folder nedostupan: obrada se ne prekida – INTERNO i greška za dnevni sažetak (prilog ostaje u arhivi pošte).
+        /// </summary>
+        private void SinhronizujPriloge(MailZaUpis m, IshodUpisa ishod)
+        {
+            if (string.IsNullOrWhiteSpace(PriloziFolder)) return;
+            prilozi = prilozi != null && prilozi.Koren == PriloziFolder ? prilozi : new PriloziPosla(PriloziFolder);
+            var kol = ImaKolonu("tmpDokument", "PutanjaFajla");
+            var redovi = new List<(int id, int? job, string hes, string ime, DateTime prim, string put)>();
+            void Citaj(string sql, params object[] arg)
+            {
+                using (var cmd = Komanda(sql, arg))
+                using (var r = cmd.ExecuteReader())
+                    while (r.Read())
+                        redovi.Add((r.GetInt32(0), r.IsDBNull(1) ? (int?)null : r.GetInt32(1), r.IsDBNull(2) ? "" : r.GetString(2), r.IsDBNull(3) ? "" : r.GetString(3),
+                                    r.IsDBNull(4) ? m.Primljeno : r.GetDateTime(4), kol && !r.IsDBNull(5) ? r.GetString(5) : null));
+            }
+            var kolPut = kol ? "PutanjaFajla" : "CAST(NULL AS nvarchar(1))";
+            if (dokumentiMaila.Count > 0)
+                Citaj("SELECT ID, JobID, HashFajla, ImeFajla, Primljeno, " + kolPut + " FROM planiranje.tmpDokument WHERE ID IN (" + string.Join(",", dokumentiMaila.Distinct()) + ")");
+            // dokumenti ranijih mailova čiji folder više nije folder njihovog posla (spajanje poslova, spisak vezan naknadno)
+            if (kol)
+                Citaj("SELECT ID, JobID, HashFajla, ImeFajla, Primljeno, PutanjaFajla FROM planiranje.tmpDokument WHERE JobID IS NOT NULL AND PutanjaFajla IS NOT NULL"
+                      + " AND PutanjaFajla NOT LIKE @k + CAST(JobID AS varchar(12)) + '\\%'" + Iz(), "@k", prilozi.Koren.TrimEnd('\\') + "\\");
+            if (redovi.Count == 0) return;
+            var posloviMaila = redovi.Where(x => dokumentiMaila.Contains(x.id) && x.job.HasValue).Select(x => x.job.Value).Distinct().ToList();
+            var uradjeno = new HashSet<int>();
+            try
+            {
+                foreach (var d in redovi)
+                {
+                    if (!uradjeno.Add(d.id) || !PriloziPosla.JeDokument(d.ime)) continue;
+                    var ciljevi = d.job.HasValue ? new List<int?> { d.job } : posloviMaila.Count > 0 ? posloviMaila.Select(x => (int?)x).ToList() : new List<int?> { null };
+                    string prva = null;
+                    foreach (var j in ciljevi)
+                    {
+                        if (prilozi.UFolderuPosla(d.put, j) && System.IO.File.Exists(d.put)) { prva = prva ?? d.put; continue; }
+                        string put;
+                        if (priloziMaila.TryGetValue(d.hes, out var f) && f.Sadrzaj != null)
+                        {
+                            var (p, nov) = prilozi.Smesti(prilozi.FolderPosla(j), d.ime, f.Sadrzaj, m.Primljeno);
+                            put = p; if (nov) ishod.PrilogaSnimljeno++;
+                            // isti dokument je ranije bio u drugom folderu (_bez_posla ili ranijeg posla) – ostaje samo u folderu posla
+                            if (j.HasValue && !string.IsNullOrEmpty(d.put) && System.IO.File.Exists(d.put) && !prilozi.UFolderuPosla(d.put, j) && ciljevi.Count == 1)
+                                prilozi.Prebaci(d.put, j.Value, d.prim, d.ime);
+                        }
+                        else if (j.HasValue && !string.IsNullOrEmpty(d.put) && System.IO.File.Exists(d.put))
+                        {
+                            put = prilozi.Prebaci(d.put, j.Value, d.prim, d.ime);
+                            ishod.Napomene.Add("prilog „" + PriloziPosla.ImeFajla(d.ime) + "“ prebačen u folder posla " + j);
+                        }
+                        else
+                        {
+                            if (!string.IsNullOrEmpty(d.put) || d.job.HasValue)
+                                ishod.Interno.Add("Prilog „" + PriloziPosla.ImeFajla(d.ime) + "“ (dokument " + d.id + ") nije u folderu posla " + j + " – sadržaj nije dostupan u ovom mailu (ostaje u arhivi pošte).");
+                            continue;
+                        }
+                        prva = prva ?? put;
+                    }
+                    if (kol && prva != null && !string.Equals(prva, d.put, StringComparison.OrdinalIgnoreCase))
+                        Izvrsi("UPDATE planiranje.tmpDokument SET PutanjaFajla = @p WHERE ID = @id", "@p", N(prva, 500), "@id", d.id);
+                }
+            }
+            catch (Exception ex) when (ex is System.IO.IOException || ex is UnauthorizedAccessException || ex is System.Security.SecurityException || ex is NotSupportedException || ex is ArgumentException)
+            {
+                ishod.PriloziGreska = ex.GetType().Name + ": " + ex.Message;
+                ishod.Interno.Add("Prilozi posla: folder „" + prilozi.Koren + "“ nije dostupan (" + ex.Message + ") – prilozi ostaju u arhivi pošte; obrada se nastavlja.");
+                log?.Upozorenje("  prilozi posla: " + ex.Message);
+            }
+        }
 
         private int UpisiDokument(MailZaUpis m, Prilog f, List<Dokument> docs)
         {
@@ -727,6 +816,17 @@ OUTPUT INSERTED.ID VALUES (@mid, @uid, @san, @pos, @nas, @pri, @ime, @h, @tip, @
             public HashSet<string> SamoKolone;
         }
 
+        private readonly Dictionary<string, bool> razloziIstorije = new Dictionary<string, bool>(StringComparer.Ordinal);
+
+        /// <summary>v3.2.3: razlog istorije koji baza dozvoljava (CK_tmpJobsIstorija_Razlog; novi razlozi dolaze sa OP_925) – inače zamena.</summary>
+        internal string RazlogIstorije(string zeljeni, string zamena)
+        {
+            if (!razloziIstorije.TryGetValue(zeljeni, out var ima))
+                razloziIstorije[zeljeni] = ima = Skalar("SELECT TOP 1 1 FROM sys.check_constraints WHERE name = N'CK_tmpJobsIstorija_Razlog' AND definition LIKE @d", "@d", "%'" + zeljeni + "'%") != null
+                                                  || Skalar("SELECT TOP 1 1 FROM sys.check_constraints WHERE name = N'CK_tmpJobsIstorija_Razlog'") == null;
+            return ima ? zeljeni : zamena;
+        }
+
         /// <summary>Trenutni izvor upisa (null = samo popunjavanje praznih polja) i INTERNO tekućeg maila.</summary>
         private IzvorUpisa izvorUpisa;
         private IshodUpisa ishodUpisa;
@@ -825,6 +925,14 @@ OUTPUT INSERTED.ID VALUES (@mid, @uid, @san, @pos, @nas, @pri, @ime, @h, @tip, @
             return upisi;
         }
 
+        /// <summary>v3.2.3 (C2): kolone koje je korisnik ručno uneo (tmpJobsPolje.RucnoIzmenjeno = 1) agent nikad ne menja – izdvajaju se pre upisa.</summary>
+        internal static (List<string> rucne, List<string> ostale) RazdvojiRucne(IEnumerable<string> promene, IEnumerable<string> rucno)
+        {
+            var r = new HashSet<string>(rucno ?? Enumerable.Empty<string>(), StringComparer.OrdinalIgnoreCase);
+            var l = (promene ?? Enumerable.Empty<string>()).ToList();
+            return (l.Where(r.Contains).ToList(), l.Where(k => !r.Contains(k)).ToList());
+        }
+
         /// <summary>Vrednost za tekst INTERNO: stanica imenom, KP da/ne, prazno „(prazno)“.</summary>
         private string VrednostZaRazliku(string k, object v)
         {
@@ -841,13 +949,22 @@ OUTPUT INSERTED.ID VALUES (@mid, @uid, @san, @pos, @nas, @pri, @ime, @h, @tip, @
 
         private void PrimeniPromene(int jid, IDictionary<string, object> stari, PodaciPosla p, List<string> promene, List<string> rucno, int? dokId, string razlog, string napomena)
         {
+            var dok = (izvorUpisa?.Dokument ?? "").Length > 0 ? izvorUpisa.Dokument : razlog;
+            // v3.2.3 (C2): agent nikad ne prepisuje ručno unetu vrednost; dokument koji kaže drugačije → INTERNO „razlika sa ručnim unosom“
+            var (rucne, ostale) = RazdvojiRucne(promene, rucno);
+            foreach (var k in rucne)
+            {
+                Istorija(jid, null, k, Tekst(stari[k]), Tekst(p.V[k]), dokId, razlog, "ručno izmenjeno – nije menjano");
+                if (!PraznaVrednost(k, p.V[k]))
+                    ishodUpisa?.Interno.Add("Posao " + jid + " – razlika sa ručnim unosom: " + k + " ručno " + VrednostZaRazliku(k, stari[k]) + ", dokument " + VrednostZaRazliku(k, p.V[k]) + " (" + dok + ") – ručna vrednost ostaje.");
+            }
+            promene = ostale;
             // v3.2.1 (17.10): opšte pravilo kasnijeg dokumenta – zadržane razlike u INTERNO i istoriju
             var razlike = new List<(string kolona, object staro, object novo)>();
             var ispraznjeno = new List<(string kolona, object staro)>();
             var dozvoljene = PraviloKasnijegDokumenta(stari, p.V, promene, izvorUpisa,
                 k => Skalar("SELECT Pouzdanost FROM planiranje.tmpJobsPolje WHERE JobID = @j AND TeretnicaID IS NULL AND Kolona = @k", "@j", jid, "@k", k) is object pz && !(pz is DBNull) ? Convert.ToInt32(pz) : (int?)null,
                 razlike, ispraznjeno);
-            var dok = (izvorUpisa?.Dokument ?? "").Length > 0 ? izvorUpisa.Dokument : razlog;
             // v3.2.2 (odluka 1): „Posao X – vrsta promenjena (staro → novo) novom verzijom dokumenta; ispražnjeno: <polje> (bilo <vrednost>)“
             foreach (var g in ispraznjeno.GroupBy(x => izvorUpisa.Isprazni[x.kolona]))
                 ishodUpisa?.Interno.Add("Posao " + jid + " – " + g.Key + " novom verzijom dokumenta (" + dok + "); ispražnjeno: "
@@ -863,10 +980,7 @@ OUTPUT INSERTED.ID VALUES (@mid, @uid, @san, @pos, @nas, @pri, @ime, @h, @tip, @
                 Istorija(jid, null, k, Tekst(s), Tekst(n), dokId, razlog, PodaciPosla.Skrati("kasniji dokument – zadržana postojeća vrednost; " + t, 400));
                 ishodUpisa?.Interno.Add("Posao " + jid + " – " + t + " – zadržana postojeća vrednost.");
             }
-            promene = promene.Where(dozvoljene.Contains).ToList();
-            var menja = promene.Where(k => !rucno.Contains(k, StringComparer.OrdinalIgnoreCase)).ToList();
-            foreach (var k in promene.Where(k => rucno.Contains(k, StringComparer.OrdinalIgnoreCase)))
-                Istorija(jid, null, k, Tekst(stari[k]), Tekst(p.V[k]), dokId, razlog, "ručno izmenjeno – nije menjano");
+            var menja = promene.Where(dozvoljene.Contains).ToList();
             if (menja.Count == 0)
             {
                 if (napomena != null) Izvrsi("UPDATE planiranje.tmpJobs SET Napomena = @nap, PoslednjiDokumentID = ISNULL(@dok, PoslednjiDokumentID) WHERE ID = @id", "@nap", napomena, "@dok", (object)dokId ?? DBNull.Value, "@id", jid);
@@ -874,7 +988,7 @@ OUTPUT INSERTED.ID VALUES (@mid, @uid, @san, @pos, @nas, @pri, @ime, @h, @tip, @
             }
             var sql = "UPDATE planiranje.tmpJobs SET " + string.Join(", ", menja.Select(k => k + " = @" + k))
                       // Verzija raste sa novom verzijom tovarnog lista (i CIT 7); podaci sa spiska kola je ne menjaju
-                      + (razlog == "SPISAK_KOLA" ? "" : ", Verzija = Verzija + 1")
+                      + (razlog == "SPISAK_KOLA" || razlog == "IZRACUNATO" ? "" : ", Verzija = Verzija + 1")
                       + ", Izmenio = @izm, Izmenjeno = SYSDATETIME(), PoslednjiDokumentID = ISNULL(@dok, PoslednjiDokumentID)"
                       + (napomena != null ? ", Napomena = @nap" : "") + " WHERE ID = @id";
             var arg = new List<object>();

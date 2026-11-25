@@ -96,6 +96,7 @@ namespace Saobracaj.Planiranje.Forme
             {
                 if (IzabranaTeretnica != ter) return;   // korisnik je u međuvremenu izabrao drugu teretnicu
                 DataRow zag = d.Zaglavlje.Rows.Count > 0 ? d.Zaglavlje.Rows[0] : null;
+                prikazanoZaglavlje = zag;
                 zaglavlje.Popuni(zag);
                 foreach (UredjivacReda u in PoljaStavke) u.Popuni(null);
                 tabela.DataSource = d.Stavke;
@@ -107,6 +108,19 @@ namespace Saobracaj.Planiranje.Forme
                 tabIstorija.DataSource = d.Istorija;
                 IzabranaStavka();
             });
+        }
+
+        private DataRow prikazanoZaglavlje;
+
+        // v3.2.3 (C3): izabran dokument na kartici „Dokumenti“, inače dokument iz kog je teretnica nastala – iz foldera posla, podrazumevanim programom
+        private void OtvoriDokument()
+        {
+            DataRow r = tabDokumenti.DataSource == null ? null : EkranOP.Izabran(tabDokumenti);
+            string put = r != null && r.Table.Columns.Contains("PutanjaFajla") && !r.IsNull("PutanjaFajla") ? Convert.ToString(r["PutanjaFajla"]) : null;
+            if (put == null && r == null && prikazanoZaglavlje != null && prikazanoZaglavlje.Table.Columns.Contains("_DokumentPutanja") && !prikazanoZaglavlje.IsNull("_DokumentPutanja"))
+                put = Convert.ToString(prikazanoZaglavlje["_DokumentPutanja"]);
+            if (r == null && prikazanoZaglavlje == null) { EkranOP.Poruka(this, "Izaberite teretnicu."); return; }
+            frmTmpJobs.OtvoriFajl(this, put);
         }
 
         // Kao na pravoj formi: izbor reda u tabeli stavki puni polja stavke iznad tabele.
@@ -189,14 +203,16 @@ namespace Saobracaj.Planiranje.Forme
             {
                 using (var c = Db.Open())
                 {
-                    DataRow ima = Db.Table(c, null, "SELECT COL_LENGTH('planiranje.tmpTeretnicaStavke', 'Izvor') AS IzvorS").Rows[0];
+                    DataRow ima = Db.Table(c, null, "SELECT COL_LENGTH('planiranje.tmpTeretnicaStavke', 'Izvor') AS IzvorS, COL_LENGTH('planiranje.tmpDokument', 'PutanjaFajla') AS Put").Rows[0];
+                    // v3.2.3 (C3): putanja fajla u folderu posla (OP_925)
+                    string put = ima["Put"] != DBNull.Value ? "d.PutanjaFajla" : "CAST(NULL AS nvarchar(500))";
                     bool izvorStavke = ima["IzvorS"] != DBNull.Value;
                     return new PodaciTeretnice
                     {
                         // zaglavlje: sve kolone tmpTeretnica (i opcione Izvor, Grupa, Zamenjena) + nazivi stanica i izvorni dokument
                         Zaglavlje = Db.Table(c, null,
                             "SELECT t.*, " + Stanica("so", "t.StanicaOd") + " AS [_StanicaOd], " + Stanica("sd", "t.StanicaDo") + " AS [_StanicaDo], " +
-                            Stanica("sp", "t.StanicaPopisa") + " AS [_StanicaPopisa], d.ImeFajla AS [_DokumentFajl], d.TipDokumenta AS [_DokumentTip], j.Referenca AS [_PosaoReferenca] " +
+                            Stanica("sp", "t.StanicaPopisa") + " AS [_StanicaPopisa], d.ImeFajla AS [_DokumentFajl], d.TipDokumenta AS [_DokumentTip], " + put + " AS [_DokumentPutanja], j.Referenca AS [_PosaoReferenca] " +
                             "FROM planiranje.tmpTeretnica t " + SpojStanice("so", "t.StanicaOd") + SpojStanice("sd", "t.StanicaDo") + SpojStanice("sp", "t.StanicaPopisa") +
                             "LEFT JOIN planiranje.tmpDokument d ON d.ID = t.DokumentID LEFT JOIN planiranje.tmpJobs j ON j.ID = t.JobID WHERE t.ID = @id", "@id", id),
                         // stavke: iste kolone i nazivi kao tabela „Stavke teretnice“ na pravoj formi (bez IDNajave – tmp tabela ga nema)
@@ -218,7 +234,7 @@ namespace Saobracaj.Planiranje.Forme
                             "WHERE s.BrojTeretnice = @id ORDER BY s.RB, s.ID", "@id", id),
                         Dokumenti = Db.Table(c, null,
                             "SELECT d.ID, d.ImeFajla AS [Fajl], d.TipDokumenta AS [Tip], d.Strane, d.Naslov AS [Naslov maila], d.Posiljalac AS [Pošiljalac], " +
-                            "d.Primljeno, d.Sanduce AS [Sanduče], d.UID, d.BrojPrijema AS [Broj prijema], d.Obradjeno AS [Obrađeno] " +
+                            "d.Primljeno, d.Sanduce AS [Sanduče], d.UID, d.BrojPrijema AS [Broj prijema], d.Obradjeno AS [Obrađeno], " + put + " AS PutanjaFajla " +
                             "FROM planiranje.tmpDokument d WHERE d.TeretnicaID = @id " +
                             "OR d.ID IN (SELECT t.DokumentID FROM planiranje.tmpTeretnica t WHERE t.ID = @id) " +
                             "OR d.ID IN (SELECT s.DokumentID FROM planiranje.tmpTeretnicaStavke s WHERE s.BrojTeretnice = @id) " +

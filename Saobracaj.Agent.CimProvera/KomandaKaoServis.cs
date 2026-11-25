@@ -11,7 +11,8 @@ namespace Saobracaj.Agent.CimProvera
     /// svc_cimprovera, a njegovu lozinku niko ne zna (Instaliraj.ps1 je pravi nasumično) – zato provera ide preko zadatka arhiviranja
     /// („Saobracaj\Arhiva CimProvera“, radi pod svc_cimprovera): Pokreni-KaoServis.ps1 / Proveri-Sanduce.ps1 upisuje fajl „komanda.zahtev“ (jedna
     /// komanda sa spiska) i pokreće zadatak; komanda „arhiviraj“ tada izvršava SAMO tu proveru (bez arhiviranja), izlaz upisuje u „komanda.izlaz.txt“,
-    /// a zahtev preimenuje u „komanda.gotovo“. Dozvoljene su samo komande koje ništa ne šalju i ništa ne menjaju (<see cref="Program.KomandeKaoServis"/>);
+    /// a zahtev preimenuje u „komanda.gotovo“. Dozvoljene su samo komande koje ništa ne šalju i ništa ne menjaju (<see cref="Program.KomandeKaoServis"/>) –
+    /// v3.2.3: izuzetak je „--popuni-priloge“, koja piše samo fajlove u folder priloga posla i tmpDokument.PutanjaFajla (arhiva pošte se samo čita);
     /// sve drugo se odbija – nikad se ne pokreće obrada pošte.
     /// </summary>
     internal static class KomandaKaoServis

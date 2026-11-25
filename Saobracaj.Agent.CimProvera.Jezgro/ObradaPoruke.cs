@@ -279,7 +279,7 @@ namespace Saobracaj.Agent.CimProvera
                 var pocetakProvere = DateTime.Now;
                 // v3.0.3: grupe NHM iz tarife (tmpNHM) pre prve provere – vrsta dokumenta ne računa nepostojeću šifru (OCR šum) kao znak
                 if (Pravila.Provere.NhmGrupe == null && cfg.UpisUBazu && !dryRun && !string.IsNullOrEmpty(cfg.Konekcija))
-                    try { Upis = Upis ?? new Baza.UpisUBazu(cfg.Konekcija, log, pravila.Kp) { Izvor = cfg.IzvorUpisa }; Upis.UcitajSifarnike(); }
+                    try { Upis = Upis ?? new Baza.UpisUBazu(cfg.Konekcija, log, pravila.Kp) { Izvor = cfg.IzvorUpisa, PriloziFolder = cfg.PriloziFolder }; Upis.UcitajSifarnike(); }
                     catch (Exception ex) { log.Upozorenje("Šifarnici nisu učitani pre provere (NHM tarifa): " + ex.Message); }
                 try { ishod = obrada.Proveri(prilozi, od, cfg.JeInterni(od), datum, en); }
                 catch (Exception ex)
@@ -409,7 +409,7 @@ namespace Saobracaj.Agent.CimProvera
             }
             try
             {
-                Upis = Upis ?? new Baza.UpisUBazu(cfg.Konekcija, log, pravila.Kp) { Izvor = cfg.IzvorUpisa };
+                Upis = Upis ?? new Baza.UpisUBazu(cfg.Konekcija, log, pravila.Kp) { Izvor = cfg.IzvorUpisa, PriloziFolder = cfg.PriloziFolder };
                 var ishod = Upis.Upisi(new Baza.MailZaUpis
                 {
                     MessageId = m.MessageId ?? "", Uid = uid, Sanduce = cfg.Nalog + "|" + folder, Posiljalac = m.From.Mailboxes.FirstOrDefault()?.Address ?? "",

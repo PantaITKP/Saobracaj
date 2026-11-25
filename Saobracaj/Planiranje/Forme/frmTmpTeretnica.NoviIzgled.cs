@@ -41,7 +41,9 @@ namespace Saobracaj.Planiranje.Forme
             // izbor teretnice (tmp forma nema navigaciju zapisa kao prava forma, pa se teretnica bira iz liste)
             var izbor = new KarticaPolja(jobId.HasValue ? "Teretnice posla" : "Teretnice poslednjih 30 dana");
             izbor.Polje(new Label { Text = "Teretnica" }, cboTeretnica, siroko: true);
-            izbor.Dugmad(EkranOP.Dugme("Osveži", (s, e) => { var _ = Osvezi(); }));
+            // v3.2.3 (C3): dokument iz kog je teretnica nastala (ili izabran na kartici „Dokumenti“) – iz foldera posla
+            izbor.Dugmad(EkranOP.Dugme("Osveži", (s, e) => { var _ = Osvezi(); }), EkranOP.Dugme("Otvori dokument", (s, e) => OtvoriDokument()));
+            tabDokumenti.CellDoubleClick += (s, e) => { if (e.RowIndex >= 0) OtvoriDokument(); };
             cboTeretnica.SelectedIndexChanged += (s, e) =>
             {
                 if (puni) return;

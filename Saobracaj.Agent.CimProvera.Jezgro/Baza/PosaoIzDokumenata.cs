@@ -192,6 +192,57 @@ namespace Saobracaj.Agent.CimProvera.Baza
             }
         }
 
+        /// <summary>
+        /// v3.2.3 (A3): da li je oznaka broj ponude iz tabele ponuda KP (dbo.Ponudba.PonStPon – ceo broj). Oznaka koja nije ceo broj (broj ugovora
+        /// „42-0003-26“) nikad nije ponuda KP. Vraća stanje i razlog za INTERNO.
+        /// </summary>
+        internal static (Ponude.Stanje stanje, string zasto) PonudaUTabeli(string oznaka)
+        {
+            var t = (oznaka ?? "").Trim();
+            if (!Regex.IsMatch(t, @"^\d{1,6}$") || !int.TryParse(t, out var n) || n <= 0)
+                return (Ponude.Stanje.NijeNadjena, "nije broj ponude KP (nije ceo broj – verovatno broj ugovora ili druga oznaka)");
+            var r = Ponude.Nadji(n);
+            switch (r.Stanje)
+            {
+                case Ponude.Stanje.Nadjena: return (r.Stanje, "");
+                case Ponude.Stanje.NijeNadjena: return (r.Stanje, "nije u tabeli ponuda KP");
+                default: return (r.Stanje, "nije proveren – tabela ponuda nedostupna");
+            }
+        }
+
+        /// <summary>v3.2.3 (A1): stanica je pročitana (pouzdanost ≥ 85) i u Srbiji.</summary>
+        internal static bool PouzdanoUSrbiji(Poklapanje pk, Pogodak st) =>
+            st != null && st.Id.HasValue && st.Pouzdanost >= 85 && pk.DrzavaStanice(st.Id.Value) == "SRB";
+
+        /// <summary>
+        /// v3.2.3 (A1): smer po prevoznom putu (r57/r13) – put počinje van Srbije (deonica KP počinje graničnim prelazom, postoji prevoznik pre KP-a,
+        /// ili prvi prevoznik nije srpski) / završava se van Srbije (deonica KP se završava graničnim prelazom, postoji prevoznik posle KP-a, ili
+        /// poslednji prevoznik nije srpski).
+        /// </summary>
+        private static (bool dolazak, bool odlazak) SmerPoPutu(Poklapanje pk, List<PrevoznikNaPutu> put, int iKp, Pogodak kodOd, Pogodak kodDo)
+        {
+            bool Strani(PrevoznikNaPutu x) { var z = DrzaveDeonice(pk, x); return z != null && z.Length > 0 && !z.Contains("SRB"); }
+            var pocinjeVan = (kodOd?.Id != null && pk.JeGranicna(kodOd.Id.Value)) || iKp > 0 || (put.Count > 0 && Strani(put[0]));
+            var zavrsavaVan = (kodDo?.Id != null && pk.JeGranicna(kodDo.Id.Value)) || (iKp >= 0 && iKp + 1 < put.Count) || (put.Count > 0 && Strani(put[put.Count - 1]));
+            return (pocinjeVan, zavrsavaVan);
+        }
+
+        /// <summary>
+        /// v3.2.3 (A1): vrsta lista kada otpravna i uputna izgledaju kao srpske. DOMACI samo kada su obe pouzdano u Srbiji; inače odlučuje prevozni put
+        /// (počinje van Srbije → dolazak, završava se van → odlazak, oba → tranzit). Nepouzdana stanica bez dokaza sa puta: domaći + INTERNO.
+        /// Vraća vrstu i INTERNO napomenu (null kada nema šta da se proveri).
+        /// </summary>
+        internal static (string vrsta, string napomena) DomaciIliSmer(bool otpravnaPouzdana, bool uputnaPouzdana, bool putPocinjeVan, bool putZavrsavaVan)
+        {
+            if (otpravnaPouzdana && uputnaPouzdana) return ("DOMACI", null);
+            var dolazak = !otpravnaPouzdana && putPocinjeVan;
+            var odlazak = !uputnaPouzdana && putZavrsavaVan;
+            if (dolazak && odlazak) return ("TRANZIT", "Otpravna i uputna nisu pouzdano pročitane, a prevozni put počinje i završava se van Srbije – posao je tranzit, ne domaći; proveriti");
+            if (dolazak) return ("DOLAZAK", "Otpravna nije pouzdano pročitana, a prevozni put počinje van Srbije – posao je dolazak, ne domaći; proveriti");
+            if (odlazak) return ("ODLAZAK", "Uputna nije pouzdano pročitana, a prevozni put se završava van Srbije – posao je odlazak, ne domaći; proveriti");
+            return ("DOMACI", (otpravnaPouzdana ? "Uputna" : uputnaPouzdana ? "Otpravna" : "Otpravna i uputna") + " nije pouzdano pročitana (domaći posao po šifri/zemlji, bez dokaza sa prevoznog puta) – proveriti vrstu posla");
+        }
+
         /// <summary>v3.2 (2.3): datum dokumenta – r29 (mesto i datum ispostavljanja), pa r16 (preuzimanje). null = nije pročitan.</summary>
         internal static DateTime? DatumDokumenta(CimList c)
         {
@@ -382,6 +433,18 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 zavrsava = true; p.Zavrsava = true;
                 if (!up.Id.HasValue) { up = kodDo; p.Postavi("UputnaID", kodDo, "r57 (kraj deonice KP, r10/r12 nečitljivi)", fajl); }
             }
+            // v3.2.3 (A1, 1628 „Salz Sare Serbia 3“: otpravna nepročitana, Stanica1 Vršac gr. → bio DOMACI): domaći samo kada su otpravna i uputna
+            // POUZDANO u Srbiji; inače prevozni put odlučuje – deonica KP počinje graničnim prelazom / prevoznik pre KP-a / prvi prevoznik van Srbije → dolazak,
+            // a završava se graničnim prelazom / prevoznik posle KP-a / poslednji prevoznik van Srbije → odlazak
+            if (polazi && zavrsava)
+            {
+                var (dolazakPoPutu, odlazakPoPutu) = SmerPoPutu(pk, put, iKp, kodOd, kodDo);
+                var (vrsta, napomena) = DomaciIliSmer(PouzdanoUSrbiji(pk, otp), PouzdanoUSrbiji(pk, up), dolazakPoPutu, odlazakPoPutu);
+                if (vrsta == "DOLAZAK" || vrsta == "TRANZIT") polazi = false;
+                if (vrsta == "ODLAZAK" || vrsta == "TRANZIT") zavrsava = false;
+                p.Polazi = polazi; p.Zavrsava = zavrsava;
+                if (napomena != null) p.Interno.Add(napomena + " (prevozni put: " + (opisPuta.Length > 0 ? opisPuta : "–") + ").");
+            }
             // Stanica1 (ulaz) / Stanica3 (izlaz): šifre deonice KP u r57, tekst r57/r13 i granični kodovi (tmpSinonimi GRANICA), pa zemlja
             // susednog prevoznika (pouzdanost 60); kada se ne može odrediti – NULL i kandidati
             if (polazi) p.Postavi("Stanica1ID", otp, "r16 (voz polazi iz Srbije)", fajl);
@@ -454,6 +517,19 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 p.Postavi("PlatilacID", null, PodaciPosla.Skrati(r7, 400), pon.Rubrika, 0, "ponuda " + pon.Broj + " nije pronađena u sistemu KP", fajl);
             else if (pon.Stanje == Ponude.Stanje.Nedostupna && pl == null)
                 p.Postavi("PlatilacID", null, PodaciPosla.Skrati(r7, 400), pon.Rubrika, 0, "ponuda " + pon.Broj + " nije proverena – baza nedostupna", fajl);
+            // v3.2.3 (A3, 1648/1649 „42-0003-26“ = broj ugovora PKP-a iz r13): BrojPonude se upisuje samo kada ponuda postoji u tabeli ponuda KP
+            // (dbo.Ponudba, samo čitanje); inače NULL + INTERNO. Nedostupna baza: vrednost ostaje uz napomenu (nije „nema u tabeli“).
+            if (pon.Stanje != Ponude.Stanje.Nadjena && p.V.TryGetValue("BrojPonude", out var bpv) && bpv is string bps && bps.Trim().Length > 0)
+            {
+                var po0 = p.Poreklo.FirstOrDefault(x => x.Kolona == "BrojPonude");
+                var (stanje, zastoPon) = PonudaUTabeli(bps);
+                if (stanje != Ponude.Stanje.Nadjena && stanje != Ponude.Stanje.Nedostupna)
+                {
+                    p.Postavi("BrojPonude", null, po0?.Tekst ?? bps, po0?.Rubrika ?? "r14", 0, "„" + bps + "“ " + zastoPon + " – nije upisano", fajl);
+                    p.Interno.Add("Broj „" + bps + "“ (" + (po0?.Rubrika ?? "r14") + ") " + zastoPon + " – BrojPonude nije upisan; proveriti.");
+                }
+                else if (stanje == Ponude.Stanje.Nedostupna && po0 != null) po0.Kandidati = (po0.Kandidati + "; ponuda nije proverena – tabela ponuda nedostupna").Trim(' ', ';');
+            }
 
             // roba (v2.9.1, tačka 3.1): šifra iz r24, pa r21; bez šifre – naziv robe; više NHM u istom listu → najčešća grupa (Kod4)
             var nhm = NhmSifre(c);

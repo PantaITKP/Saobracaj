@@ -102,6 +102,8 @@ namespace Saobracaj.Agent.CimProvera
                 if (a.Count >= 2 && a[0] == "--proveri-folder-radnik") return ProveraFoldera.Radnik(a[1]);
                 // v3.1 (tačka 4): paket za Claude iz analiza agenta – paket-claude --od yyyy-MM-dd [--do yyyy-MM-dd] [--izlaz folder]
                 if (a.Count > 0 && a[0] == "paket-claude") return PaketAgenta(cfg, a);
+                // v3.2.3 (B7): prilozi poslova iz arhive pošte u folder posla – --popuni-priloge [--suvo] (na serveru preko Pokreni-KaoServis.ps1)
+                if (a.Count > 0 && a[0] == "--popuni-priloge") return PopuniPriloge(cfg, log, a.Contains("--suvo"));
                 if (a.Count > 2 && a[0] == "iz-kesa")
                 {
                     // iz-kesa <..._strane_....json> <ime fajla> [<json> <ime>…] [--interni] [--datum yyyy-MM-dd] [--izvestaj]:
@@ -362,7 +364,9 @@ namespace Saobracaj.Agent.CimProvera
             // v3.2: unos API ključa i probni poziv nikad ne šalju mail
             || a[0] == "--postavi-api-kljuc" || a[0] == "--proba-api"
             // v3.2: provera sandučeta (samo čitanje)
-            || a[0] == ProveraSanduceta.Komanda);
+            || a[0] == ProveraSanduceta.Komanda
+            // v3.2.3 (B7): prilozi iz arhive u folder posla – nikad ne šalje mail
+            || a[0] == "--popuni-priloge");
 
         /// <summary>
         /// v3.2 (tačka 7): komande koje zadatak arhiviranja (pod servisnim nalogom) sme da izvrši iz fajla komanda.zahtev – samo one koje ništa ne
@@ -375,7 +379,34 @@ namespace Saobracaj.Agent.CimProvera
             ["--test-veze"] = TestVeze,
             // v3.2: probni poziv Claude API-ja sa ključem servisnog naloga (ApiKljuc.dpapi) – ne zavisi od prekidača CitanjeApi
             ["--proba-api"] = (c, l) => ApiKljucKomanda.SamoProba(c),
+            // v3.2.3 (B7): prilozi poslova iz arhive pošte u folder posla – ne šalje ništa; piše samo u folder priloga i tmpDokument.PutanjaFajla
+            ["--popuni-priloge"] = (c, l) => PopuniPriloge(c, l, false),
+            ["--popuni-priloge-suvo"] = (c, l) => PopuniPriloge(c, l, true),
         };
+
+        /// <summary>
+        /// v3.2.3 (B7): prilozi za poslove koje je agent već otvorio (Izvor = 'Agent') – iz arhive pošte (samo čitanje) u
+        /// &lt;PriloziFolder&gt;\&lt;ID posla&gt;\ po pravilima foldera posla. Suvo: samo spisak, ništa se ne upisuje.
+        /// </summary>
+        internal static int PopuniPriloge(AgentConfig cfg, Log log, bool suvo)
+        {
+            if (string.IsNullOrEmpty(cfg.Konekcija)) { Console.WriteLine("GREŠKA nema konekcije (Konekcija.dpapi) – ništa nije urađeno."); return 2; }
+            if (string.IsNullOrEmpty(cfg.ArhivaFolder) || !Directory.Exists(cfg.ArhivaFolder)) { Console.WriteLine("GREŠKA arhiva pošte nije nađena (" + cfg.ArhivaFolder + ") – ništa nije urađeno."); return 2; }
+            if (string.IsNullOrEmpty(cfg.PriloziFolder)) { Console.WriteLine("GREŠKA PriloziFolder je isključen – ništa nije urađeno."); return 2; }
+            Console.WriteLine("Popunjavanje priloga" + (suvo ? " (SUVO)" : "") + ": arhiva " + cfg.ArhivaFolder + " (samo čitanje) → " + cfg.PriloziFolder + ", poslovi Izvor = '" + cfg.IzvorUpisa + "'");
+            try
+            {
+                var ish = Baza.PopunjavanjePriloga.Pokreni(cfg.Konekcija, cfg.ArhivaFolder, cfg.PriloziFolder, suvo, Console.Out, cfg.IzvorUpisa);
+                log?.Info("Popunjavanje priloga" + (suvo ? " (suvo)" : "") + ": snimljeno " + ish.Snimljeno + ", već u folderu " + ish.VecPostoji + ", grešaka " + ish.Greske.Count + ".");
+                return ish.Greske.Count > 0 ? 1 : 0;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("GREŠKA " + ex.GetType().Name + ": " + ex.Message);
+                log?.Greska("Popunjavanje priloga nije uspelo", ex);
+                return 1;
+            }
+        }
 
         /// <summary>
         /// v3.0.3 (3.4): popis foldera na serveru (samo čitanje: UID, veličina, BODYSTRUCTURE) – broj i veličina svih poruka, prilozi PRIMER,
@@ -733,7 +764,7 @@ UPDATE planiranje.tmpDokument SET JobID = NULL, TeretnicaID = NULL; DELETE FROM 
                     if (!upisArg || (rr == null && !ponovljeni)) return;
                     try
                     {
-                        upis = upis ?? new Baza.UpisUBazu(cfg.Konekcija, log, pravila.Kp) { Prefiks = prefiks };
+                        upis = upis ?? new Baza.UpisUBazu(cfg.Konekcija, log, pravila.Kp) { Prefiks = prefiks, PriloziFolder = cfg.PriloziFolder };
                         var teloU = ulazniMail != null ? ObradaPoruke.TeloMaila(ulazniMail) : teloMaila ?? (string)mt?["telo"] ?? "";
                         var domen = (posiljalac ?? "").Contains("@") ? posiljalac.Substring(posiljalac.LastIndexOf('@') + 1) : "";
                         var iu = upis.Upisi(new Baza.MailZaUpis

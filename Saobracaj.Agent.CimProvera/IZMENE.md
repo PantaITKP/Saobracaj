@@ -1,5 +1,25 @@
 # CimProvera – izmene programa
 
+## 2026-11-25 – 3.2.3: ispravke iz pregleda 51 posla, prilozi po poslu, forma tmpJobs (ODLUKE 17.12; NIJE postavljeno na server)
+
+- **A1:** domaći posao samo uz pouzdano srpsku otpravnu i uputnu; inače prevozni put → dolazak / odlazak / tranzit + INTERNO.
+- **A2:** par grupa odbijen samo zbog Stanice2 → INTERNO sa obe stanice i ID-jevima (pravilo se ne menja).
+- **A3:** BrojPonude samo ako postoji u dbo.Ponudba; broj ugovora („42-0003-26“) i nepostojeća ponuda → NULL + INTERNO.
+- **A4:** neverovatna masa po kolima se ne upisuje (tara praznih 10–35 t, bruto punih ≤ 92 t) + INTERNO.
+- **A6:** treća masa iz dve poznate, poreklo „izračunato“.
+- **B:** prilozi po poslu u `\\192.168.1.6\ai\Agent CIM\<ID>` (config `PriloziFolder`):
+  - isti heš jednom, isto ime → vreme prijema u imenu;
+  - pri spajanju se prebacuju, uz `PREBACENO_U_<ID>.txt`;
+  - nedostupan folder → INTERNO i dnevni sažetak;
+  - `--popuni-priloge [--suvo]` (i `Pokreni-KaoServis.ps1 -Komanda popuni-priloge[-suvo]`);
+  - provera koristi `<izlaz>\_Prilozi`.
+- **C (Saobracaj):**
+  - frmTmpJobs: prazno ostaje prazno (KP/greške, ETD, šifra van liste);
+  - ručni unos samo u tmp (poreklo „Ručno“, ko i kada; agent ga ne prepisuje – INTERNO „razlika sa ručnim unosom“);
+  - „Otvori dokument“ i dvoklik (i na frmTmpTeretnica).
+- **SQL:** `OP_925_tmp_Prilozi_Rucno.sql` – PutanjaFajla, Izmenio, razlozi RUCNO / IZRACUNATO (samo tmp, NULL kolone, ograničenje prošireno).
+- **Ukljuci-TestRezim.ps1:** limit API-ja se prikazuje i kada ključ nije upisan („300 – podrazumevano“).
+
 ## 2026-11-25 – 3.2.2: dopune pravila kasnijeg dokumenta (ODLUKE 17.11; obrada pošte ostaje ISKLJUČENA)
 
 - Nova verzija istog lista koja menja vrstu prazni polja koja model nove vrste propisuje kao prazna (dolazak: Stanica3, odlazak: Stanica1, tranzit/domaći: grupa 2) – samo kada ih je upisala ranija verzija tog lista; INTERNO „vrsta promenjena … ispražnjeno: …“.

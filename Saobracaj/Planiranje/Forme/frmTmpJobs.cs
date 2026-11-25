@@ -11,7 +11,8 @@ namespace Saobracaj.Planiranje.Forme
 {
     // v3.1 (DOPUNA_v3.1_2): pregled poslova koje je agent CimProvera upisao (planiranje.tmpJobs) – ISTI izgled i raspored kao forma JOBS (frmOPJobs):
     // iste kartice (Opšti podaci, Relacija, Podaci o robi · pravac 1 i 2), ista polja istim redom i sa istim nazivima, iste padajuće liste sa nazivima.
-    // Samo prikaz: sva polja su zaključana; nema čuvanja, brisanja ni prenosa u OP_Jobs. Prava forma JOBS se ne menja.
+    // Polja su zaključana; v3.2.3 (C2): „Izmeni ručno“ otključava polja posla i grupa, a „Sačuvaj“ upisuje SAMO u planiranje.tmp* (poreklo „Ručno“,
+    // ko i kada; agent ručnu vrednost nikad ne prepisuje). Nema brisanja ni prenosa u OP_Jobs. Prava forma JOBS se ne menja.
     // Podaci agenta (dokumenti, poreklo polja, istorija, referenca, ponuda, verzija, greške, izvor) su na posebnoj kartici „Agent“.
     // Polje koje agent nije pronašao (NULL) ostaje prazno kao na pravoj formi; ispod kartica se u boji prikazuje tekst iz dokumenta.
     public partial class frmTmpJobs : Saobracaj.Tema.BaseForm
@@ -40,6 +41,17 @@ namespace Saobracaj.Planiranje.Forme
         private readonly Label lblStanje = new Label();
         private bool punjenje;
         private int? prikazanPosao;
+
+        // v3.2.3 (C2): ručni unos – samo u planiranje.tmp* (poreklo „Ručno“, ko i kada); agent ručnu vrednost nikad ne prepisuje
+        private readonly Button btnIzmeni = new Button { Text = "Izmeni ručno" };
+        private readonly Button btnSacuvaj = new Button { Text = "Sačuvaj ručne izmene" };
+        private readonly Button btnOdustani = new Button { Text = "Odustani" };
+        private readonly Label lblRucno = new Label { AutoSize = false };
+        private static readonly Color BojaRucnog = Color.FromArgb(0xD6, 0xE8, 0xFF);
+        private readonly ToolTip savet = new ToolTip();
+        private bool uredjuje;
+        private DataRow prikazanRed;
+        private readonly Dictionary<Control, Color> bojeOkvira = new Dictionary<Control, Color>();
 
         public frmTmpJobs()
         {
@@ -108,7 +120,10 @@ namespace Saobracaj.Planiranje.Forme
             prikazanPosao = id;
             if (!id.HasValue)
             {
+                prikazanRed = null;
                 foreach (UredjivacReda p in SvaPolja) p.Isprazni();
+                FormatETD();
+                OznaciRucna(new DataTable { Columns = { "Kolona", "Izmenio", "Izmenjeno" } });
                 txtNapomena.Text = ""; lblNepronadjeno.Text = "";
                 tabDokumenti.DataSource = null; tabPoreklo.DataSource = null; tabIstorija.DataSource = null; tabAgent.DataSource = null;
                 return;
@@ -122,14 +137,22 @@ namespace Saobracaj.Planiranje.Forme
                 Por = TmpCimRepo.PorekloPolja(posao),
                 Ist = TmpCimRepo.Istorija(posao),
                 Agt = TmpCimRepo.PodaciAgenta(posao),
+                Ruc = TmpCimRepo.RucnaPolja(posao),
             }, d =>
             {
                 if (prikazanPosao != posao) return;   // korisnik je u međuvremenu izabrao drugi posao
                 if (d.Red == null) { EkranOP.Poruka(this, "Posao " + posao + " više ne postoji."); return; }
+                prikazanRed = d.Red;
                 ObezbediSeriju(poljaRoba1, "SerijaKola1", d.Red);
                 ObezbediSeriju(poljaRoba2, "SerijaKola2", d.Red);
+                // v3.2.3 (C1): upisana šifra koje nema u listi (npr. stanica označena kao duplikat) se prikazuje, ne izgleda kao prazno polje
+                foreach (UredjivacReda u in SvaPolja)
+                    foreach (string k in TmpCimRepo.RucneKolone)
+                        ObezbediIzbor(u, k, d.Red);
                 foreach (UredjivacReda p in SvaPolja) p.Popuni(d.Red);
+                FormatETD();
                 OznaciNepronadjeno(d.Nep);
+                OznaciRucna(d.Ruc);
                 txtNapomena.Text = (d.Red.IsNull("Napomena") ? "" : Convert.ToString(d.Red["Napomena"])).Replace("\r\n", "\n").Replace("\n", Environment.NewLine);
                 tabDokumenti.DataSource = d.Dok;
                 tabPoreklo.DataSource = d.Por;
@@ -178,6 +201,152 @@ namespace Saobracaj.Planiranje.Forme
             var t = ((ComboBox)u.Polje(kolona)).DataSource as DataTable;
             if (s.Length == 0 || t == null || t.Rows.Cast<DataRow>().Any(r => string.Equals(Convert.ToString(r["ID"]).Trim(), s, StringComparison.OrdinalIgnoreCase))) return;
             t.Rows.Add(s, s);
+        }
+
+        // v3.2.3 (C1): šifra iz posla koje nema u padajućoj listi se dodaje („ID n – nije u listi“) – polje sa vrednošću nikad ne izgleda prazno
+        // i ručni unos je ne briše
+        private static void ObezbediIzbor(UredjivacReda u, string kolona, DataRow red)
+        {
+            Control c;
+            try { c = u.Polje(kolona); } catch (KeyNotFoundException) { return; }
+            var k = c as ComboBox;
+            if (k == null || !red.Table.Columns.Contains(kolona) || red.IsNull(kolona)) return;
+            var t = k.DataSource as DataTable;
+            if (t == null || !t.Columns.Contains("ID")) return;
+            string v = Convert.ToString(red[kolona]).Trim();
+            if (t.Rows.Cast<DataRow>().Any(r => !r.IsNull("ID") && string.Equals(Convert.ToString(r["ID"]).Trim(), v, StringComparison.OrdinalIgnoreCase))) return;
+            DataRow n = t.NewRow();
+            n["ID"] = t.Columns["ID"].DataType == typeof(string) ? (object)v : Convert.ChangeType(red[kolona], t.Columns["ID"].DataType);
+            n[k.DisplayMember] = "ID " + v + " – nije u listi";
+            t.Rows.Add(n);
+        }
+
+        // v3.2.3 (C1): ETD koji agent nije pročitao je prazan (ne današnji datum)
+        private void FormatETD()
+        {
+            var d = poljaRelacija.Polje("ETD") as DateTimePicker;
+            if (d != null) d.CustomFormat = d.Checked ? "dd.MM.yyyy HH:mm" : " ";
+        }
+
+        // v3.2.3 (C2): ručno uneta polja – okvir u boji, savet „ručno: ko, kada“ i red ispod kartica; podatak je isti kao na pravoj formi
+        private void OznaciRucna(DataTable rucna)
+        {
+            foreach (var kv in bojeOkvira) kv.Key.BackColor = kv.Value;
+            bojeOkvira.Clear();
+            var delovi = new List<string>();
+            foreach (DataRow r in rucna.Rows)
+            {
+                string k = Convert.ToString(r["Kolona"]);
+                string ko = r.IsNull("Izmenio") ? "" : Convert.ToString(r["Izmenio"]);
+                string kada = r.IsNull("Izmenjeno") ? "" : Convert.ToDateTime(r["Izmenjeno"]).ToString("dd.MM.yyyy HH:mm");
+                foreach (UredjivacReda u in SvaPolja)
+                {
+                    Control c;
+                    try { c = u.Polje(k); } catch (KeyNotFoundException) { continue; }
+                    Control okvir = c.Parent ?? c;
+                    if (!bojeOkvira.ContainsKey(okvir)) bojeOkvira[okvir] = okvir.BackColor;
+                    okvir.BackColor = BojaRucnog;
+                    if (c is TextBox) { if (!bojeOkvira.ContainsKey(c)) bojeOkvira[c] = c.BackColor; c.BackColor = BojaRucnog; }
+                    savet.SetToolTip(c, "Ručno uneto" + (ko.Length > 0 ? ": " + ko : "") + (kada.Length > 0 ? ", " + kada : ""));
+                }
+                delovi.Add((Natpisi.ContainsKey(k) ? Natpisi[k] : k) + (ko.Length > 0 ? " (" + ko + (kada.Length > 0 ? ", " + kada : "") + ")" : ""));
+            }
+            lblRucno.Text = delovi.Count == 0 ? "" : "Ručno uneto (agent ne menja): " + string.Join(" · ", delovi);
+        }
+
+        private void UrediMod(bool da)
+        {
+            uredjuje = da;
+            Otkljucaj(poljaOpste, da, KoloneOpste);
+            Otkljucaj(poljaRelacija, da, KoloneRelacija);
+            Otkljucaj(poljaRoba1, da, KoloneRobe(1));
+            Otkljucaj(poljaRoba2, da, KoloneRobe(2));
+            btnIzmeni.Visible = !da;
+            btnSacuvaj.Visible = btnOdustani.Visible = da;
+            tabJobs.Enabled = !da;
+        }
+
+        private void PocniIzmenu()
+        {
+            if (!prikazanPosao.HasValue || prikazanRed == null) { EkranOP.Poruka(this, "Izaberite posao."); return; }
+            bool moze = false;
+            if (!EkranOP.Izvrsi(this, () => moze = TmpCimRepo.RucniUnosMoguc())) return;
+            if (!moze) { EkranOP.Poruka(this, "Ručni unos traži skriptu OP_925_tmp_Prilozi_Rucno.sql (kolona Izmenio i razlog istorije RUCNO) – javite administratoru baze."); return; }
+            UrediMod(true);
+        }
+
+        // Vrednost polja za upis: prazno = NULL; broj iz teksta; šifra iz padajuće liste; ETD samo kada je čekiran.
+        private bool ProcitajPolje(string kolona, out object vrednost, out string greska)
+        {
+            vrednost = null; greska = null;
+            Control c = null;
+            foreach (UredjivacReda u in SvaPolja) { try { c = u.Polje(kolona); break; } catch (KeyNotFoundException) { } }
+            if (c == null) return false;
+            var k = c as ComboBox;
+            if (k != null) { object v = k.SelectedValue; vrednost = v == null || v is DBNull || (v is string s0 && s0.Trim().Length == 0) ? null : v; return true; }
+            var d = c as DateTimePicker;
+            if (d != null) { vrednost = d.Checked ? (object)d.Value : null; return true; }
+            var t = c as TextBox;
+            if (t == null) return false;
+            if (Convert.ToString(t.Tag) == "broj")
+            {
+                if (!Saobracaj.Common.TmpJobsForma.ProbajBroj(t.Text, System.Globalization.CultureInfo.CurrentCulture, out decimal? b)) { greska = (Natpisi.ContainsKey(kolona) ? Natpisi[kolona] : kolona) + ": „" + t.Text + "“ nije broj"; return false; }
+                if (b.HasValue && kolona.StartsWith("BrojKola", StringComparison.Ordinal))
+                {
+                    if (b.Value != Math.Floor(b.Value) || b.Value < 0) { greska = kolona + ": broj kola mora biti ceo broj"; return false; }
+                    vrednost = (int)b.Value;
+                }
+                else vrednost = b;
+                return true;
+            }
+            vrednost = t.Text.Trim().Length == 0 ? null : t.Text.Trim();
+            return true;
+        }
+
+        private void SacuvajIzmene()
+        {
+            if (!prikazanPosao.HasValue || prikazanRed == null) return;
+            var izmene = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
+            var stare = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
+            var greske = new List<string>();
+            foreach (string k in TmpCimRepo.RucneKolone)
+            {
+                if (!prikazanRed.Table.Columns.Contains(k)) continue;
+                if (!ProcitajPolje(k, out object nova, out string g)) { if (g != null) greske.Add(g); continue; }
+                object stara = prikazanRed.IsNull(k) ? null : prikazanRed[k];
+                if (!Saobracaj.Common.TmpJobsForma.Promenjeno(stara, nova)) continue;
+                izmene[k] = nova; stare[k] = stara;
+            }
+            if (greske.Count > 0) { EkranOP.Poruka(this, "Nije sačuvano:\n" + string.Join("\n", greske)); return; }
+            if (izmene.Count == 0) { EkranOP.Poruka(this, "Nema izmena."); UrediMod(false); return; }
+            string spisak = string.Join("\n", izmene.Keys.Select(k => (Natpisi.ContainsKey(k) ? Natpisi[k] : k) + ": " + Saobracaj.Common.TmpJobsForma.Prikaz(stare[k]) + " → " + Saobracaj.Common.TmpJobsForma.Prikaz(izmene[k])));
+            if (!EkranOP.Potvrdi(this, "Sačuvati ručne izmene posla " + prikazanPosao.Value + " (samo privremeni posao agenta, prava forma JOBS se ne menja)?\n\n" + spisak)) return;
+            int id = prikazanPosao.Value;
+            byte[] rv = prikazanRed.Table.Columns.Contains("RowVer") && !prikazanRed.IsNull("RowVer") ? (byte[])prikazanRed["RowVer"] : null;
+            if (rv == null) { EkranOP.Poruka(this, "Posao nema RowVer – osvežite prikaz."); return; }
+            if (!EkranOP.Izvrsi(this, () => TmpCimRepo.SacuvajRucno(id, rv, izmene, stare))) return;
+            UrediMod(false);
+            Prikazi(id);
+        }
+
+        // v3.2.3 (C3): dokument iz foldera posla – programom koji je u Windows-u podrazumevan za taj tip fajla; nedostupan fajl → jasna poruka
+        private void OtvoriDokument()
+        {
+            DataRow r = EkranOP.Izabran(tabDokumenti);
+            if (r == null) { EkranOP.Poruka(this, "Izaberite dokument na kartici „Dokumenti“."); return; }
+            string put = r.Table.Columns.Contains("PutanjaFajla") && !r.IsNull("PutanjaFajla") ? Convert.ToString(r["PutanjaFajla"]) : null;
+            OtvoriFajl(this, put);
+        }
+
+        internal static void OtvoriFajl(Form forma, string put)
+        {
+            var _ = EkranOP.Ucitaj(forma, () => Saobracaj.Common.TmpJobsForma.ProveriDokument(put), greska =>
+            {
+                if (greska != null) { EkranOP.Poruka(forma, greska); return; }
+                try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(put) { UseShellExecute = true }); }
+                catch (System.ComponentModel.Win32Exception ex) { EkranOP.Poruka(forma, "Fajl „" + put + "“ nije otvoren: " + ex.Message + " (Windows nema podrazumevan program za ovaj tip fajla ili nema prava)."); }
+                catch (Exception ex) { EkranOP.Poruka(forma, "Fajl „" + put + "“ nije otvoren: " + ex.Message); }
+            });
         }
 
         private void OtvoriTeretnicu()

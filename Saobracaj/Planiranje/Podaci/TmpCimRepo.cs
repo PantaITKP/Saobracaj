@@ -1,10 +1,12 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Data;
+using System.Linq;
 using Saobracaj.Agenti_jobs;
 
 namespace Saobracaj.Planiranje.Podaci
 {
-    // Privremene tabele agenta CimProvera (planiranje.tmp*, OP_910_tmp_Kreiranje.sql): samo čitanje.
+    // Privremene tabele agenta CimProvera (planiranje.tmp*, OP_910_tmp_Kreiranje.sql): čitanje; v3.2.3 (C2) i ručni unos posla – SAMO u planiranje.tmp*.
     // Nazivi dolaze iz šifarnika (dbo.Partnerji po PaSifra, od v3.1 planiranje.OP_Stanice po ID (ranije dbo.stanice), v2.9.1: NHM iz planiranje.tmpNHM); kada agent nije pronašao
     // šifru (ID je NULL), umesto naziva se vraća tekst iz dokumenta iz porekla polja (tmpJobsPolje).
     internal static class TmpCimRepo
@@ -165,8 +167,9 @@ namespace Saobracaj.Planiranje.Podaci
                     "SELECT N'Referenca (r8)' AS Podatak, ISNULL(j.Referenca, N'') AS Vrednost FROM planiranje.tmpJobs j WHERE j.ID = @id UNION ALL " +
                     "SELECT N'Broj ponude', ISNULL(j.BrojPonude, N'') FROM planiranje.tmpJobs j WHERE j.ID = @id UNION ALL " +
                     "SELECT N'Verzija', CAST(j.Verzija AS nvarchar(10)) FROM planiranje.tmpJobs j WHERE j.ID = @id UNION ALL " +
-                    "SELECT N'Ima greške (CIM)', CASE WHEN j.ImaGreske = 1 THEN N'da' ELSE N'ne' END FROM planiranje.tmpJobs j WHERE j.ID = @id UNION ALL " +
-                    "SELECT N'KP tovarni list', CASE WHEN j.KPTovarniList = 1 THEN N'da' ELSE N'ne' END FROM planiranje.tmpJobs j WHERE j.ID = @id UNION ALL " +
+                    // v3.2.3 (C1): NULL (nije pročitano) je prazno, ne „ne“
+                    "SELECT N'Ima greške (CIM)', CASE j.ImaGreske WHEN 1 THEN N'da' WHEN 0 THEN N'ne' ELSE N'' END FROM planiranje.tmpJobs j WHERE j.ID = @id UNION ALL " +
+                    "SELECT N'KP tovarni list', CASE j.KPTovarniList WHEN 1 THEN N'da' WHEN 0 THEN N'ne' ELSE N'' END FROM planiranje.tmpJobs j WHERE j.ID = @id UNION ALL " +
                     "SELECT N'Tara 1 / Tara 2 (t)', ISNULL(CAST(j.Tara1 AS nvarchar(20)), N'–') + N' / ' + ISNULL(CAST(j.Tara2 AS nvarchar(20)), N'–') FROM planiranje.tmpJobs j WHERE j.ID = @id UNION ALL " +
                     "SELECT N'Predaje partneru', ISNULL(RTRIM(p.PaNaziv), N'') FROM planiranje.tmpJobs j LEFT JOIN dbo.Partnerji p ON p.PaSifra = j.PredajePartneruID WHERE j.ID = @id UNION ALL " +
                     "SELECT N'Izvor', " + (imaIzvor ? "j.Izvor" : "N'Agent'") + " FROM planiranje.tmpJobs j WHERE j.ID = @id UNION ALL " +
@@ -184,12 +187,20 @@ namespace Saobracaj.Planiranje.Podaci
             }
         }
 
+        // v3.2.3 (B5/C3): kolona postoji tek posle OP_925 (forma radi i bez nje)
+        private static bool ImaKolonu(string tabela, string kolona)
+        {
+            using (var c = Db.Open())
+                return Db.Table(c, null, "SELECT COL_LENGTH(@t, @k) AS d", "@t", "planiranje." + tabela, "@k", kolona).Rows[0]["d"] != DBNull.Value;
+        }
+
         internal static DataTable Dokumenti(int jobId)
         {
+            string putanja = ImaKolonu("tmpDokument", "PutanjaFajla") ? "d.PutanjaFajla" : "CAST(NULL AS nvarchar(500))";
             using (var c = Db.Open())
                 return Db.Table(c, null,
                     "SELECT d.ID, d.ImeFajla AS [Fajl], d.TipDokumenta AS [Tip], d.Strane, d.Naslov AS [Naslov maila], d.Posiljalac AS [Pošiljalac], " +
-                    "d.Primljeno, d.Sanduce AS [Sanduče], d.UID, d.BrojPrijema AS [Broj prijema], d.Obradjeno AS [Obrađeno] " +
+                    "d.Primljeno, d.Sanduce AS [Sanduče], d.UID, d.BrojPrijema AS [Broj prijema], d.Obradjeno AS [Obrađeno], " + putanja + " AS PutanjaFajla " +
                     "FROM planiranje.tmpDokument d WHERE d.JobID = @id " +
                     "OR d.TeretnicaID IN (SELECT t.ID FROM planiranje.tmpTeretnica t WHERE t.JobID = @id) " +
                     "ORDER BY d.Primljeno DESC, d.ID DESC", "@id", jobId);
@@ -239,9 +250,10 @@ namespace Saobracaj.Planiranje.Podaci
 
         internal static DataTable ZaglavljeTeretnice(int id)
         {
+            string putanja = ImaKolonu("tmpDokument", "PutanjaFajla") ? "d.PutanjaFajla" : "CAST(NULL AS nvarchar(500))";
             using (var c = Db.Open())
                 return Db.Table(c, null,
-                    "SELECT t.ID, t.JobID, t.BrojTeretnice, " +
+                    "SELECT t.ID, t.JobID, t.BrojTeretnice, " + putanja + " AS PutanjaDokumenta, " +
                     "ISNULL(CAST(t.StanicaOd AS nvarchar(10)) + N' – ' + RTRIM(so.Naziv), CAST(t.StanicaOd AS nvarchar(10))) AS StanicaOd, " +
                     "ISNULL(CAST(t.StanicaDo AS nvarchar(10)) + N' – ' + RTRIM(sd.Naziv), CAST(t.StanicaDo AS nvarchar(10))) AS StanicaDo, " +
                     "CASE t.Prijemna WHEN 1 THEN N'da' WHEN 0 THEN N'ne' ELSE N'' END AS Prijemna, t.Korisnik, t.Napomena, " +
@@ -254,6 +266,73 @@ namespace Saobracaj.Planiranje.Podaci
                     "LEFT JOIN planiranje.tmpDokument d ON d.ID = t.DokumentID " +
                     "LEFT JOIN planiranje.tmpJobs j ON j.ID = t.JobID " +
                     "WHERE t.ID = @id", "@id", id);
+        }
+
+        // ------------------------------------------------------------------------------------------- v3.2.3 (C2): ručni unos
+
+        // Kolone koje korisnik sme ručno da unese na formi tmpJobs (ista polja kao forma JOBS; ID i podaci agenta ne).
+        internal static readonly string[] RucneKolone =
+        {
+            "PlatilacID", "OrganizatorID", "TipPrevozaID", "OtpravnaID", "UputnaID", "Status", "Napomena",
+            "PreuzimaOdID", "PredajeOperateruID", "Stanica1ID", "Stanica2ID", "Stanica3ID", "ETD",
+            "NHM1", "Bruto1", "BrojKola1", "SerijaKola1", "Duzina1", "Neto1", "RIDBroj1", "OMBroj1",
+            "NHM2", "Bruto2", "BrojKola2", "SerijaKola2", "Duzina2", "Neto2", "RIDBroj2", "OMBroj2",
+        };
+
+        // Ručno uneta polja posla (oznaka na formi): kolona, ko i kada. Bez OP_925 – bez „ko“.
+        internal static DataTable RucnaPolja(int jobId)
+        {
+            string ko = ImaKolonu("tmpJobsPolje", "Izmenio") ? "p.Izmenio" : "CAST(NULL AS nvarchar(128))";
+            using (var c = Db.Open())
+                return Db.Table(c, null, "SELECT p.Kolona, " + ko + " AS Izmenio, p.Izmenjeno FROM planiranje.tmpJobsPolje p WHERE p.JobID = @id AND p.TeretnicaID IS NULL AND p.RucnoIzmenjeno = 1", "@id", jobId);
+        }
+
+        // Ručni unos je moguć tek posle OP_925 (kolona Izmenio i razlog istorije RUCNO).
+        internal static bool RucniUnosMoguc()
+        {
+            if (!ImaKolonu("tmpJobsPolje", "Izmenio")) return false;
+            using (var c = Db.Open())
+                return Db.Table(c, null, "SELECT COUNT(*) AS n FROM sys.check_constraints WHERE name = N'CK_tmpJobsIstorija_Razlog' AND definition LIKE N'%RUCNO%'").Rows[0]["n"] is int n && n > 0;
+        }
+
+        // Upis ručnih izmena SAMO u planiranje.tmp*: tmpJobs (kolona), tmpJobsPolje (poreklo „Ručno“, RucnoIzmenjeno = 1, ko i kada) i
+        // tmpJobsIstorija (razlog RUCNO). Agent ručno unetu vrednost nikad ne prepisuje. Prava forma Jobs i OP_Jobs se ne menjaju.
+        // RowVer: zapis koji je u međuvremenu promenio agent ili drugi korisnik se ne prepisuje (poruka, osvežiti prikaz).
+        internal static void SacuvajRucno(int jobId, byte[] rowVer, IDictionary<string, object> izmene, IDictionary<string, object> stare)
+        {
+            if (izmene.Count == 0) return;
+            foreach (string k in izmene.Keys)
+                if (Array.IndexOf(RucneKolone, k) < 0) throw new ArgumentException("Kolona " + k + " se ne unosi ručno.");
+            string korisnik = PlaniranjeDb.Korisnik;
+            using (var c = Db.Open())
+            using (var tx = c.BeginTransaction())
+            {
+                var kolone = izmene.Keys.ToList();
+                var arg = new List<object> { "@id", jobId, "@rv", rowVer, "@izm", korisnik };
+                for (int i = 0; i < kolone.Count; i++) { arg.Add("@v" + i); arg.Add(izmene[kolone[i]] ?? DBNull.Value); }
+                PlaniranjeDb.IzvrsiSaRowVer(c, tx, "UPDATE planiranje.tmpJobs SET " + string.Join(", ", kolone.Select((k, i) => k + " = @v" + i))
+                    + ", Izmenio = @izm, Izmenjeno = SYSDATETIME() WHERE ID = @id AND RowVer = @rv", arg.ToArray());
+                for (int i = 0; i < kolone.Count; i++)
+                {
+                    string k = kolone[i];
+                    object nova = izmene[k] ?? DBNull.Value;
+                    string tekst = Saobracaj.Common.TmpJobsForma.Normalizuj(nova);
+                    string staraT = Saobracaj.Common.TmpJobsForma.Normalizuj(stare.ContainsKey(k) ? stare[k] : null);
+                    using (var cmd = Db.Command(c, tx,
+                        "IF EXISTS (SELECT 1 FROM planiranje.tmpJobsPolje WHERE JobID = @id AND TeretnicaID IS NULL AND Kolona = @k) " +
+                        "UPDATE planiranje.tmpJobsPolje SET Vrednost = @v, Rubrika = N'Ručno', TekstIzDokumenta = @t, DokumentID = NULL, Pouzdanost = 100, Kandidati = NULL, RucnoIzmenjeno = 1, Izmenio = @izm, Izmenjeno = SYSDATETIME() " +
+                        "WHERE JobID = @id AND TeretnicaID IS NULL AND Kolona = @k " +
+                        "ELSE INSERT planiranje.tmpJobsPolje (JobID, TeretnicaID, Kolona, Vrednost, TekstIzDokumenta, Rubrika, Pouzdanost, RucnoIzmenjeno, Izmenio, Izvor) " +
+                        "SELECT @id, NULL, @k, @v, @t, N'Ručno', 100, 1, @izm, j.Izvor FROM planiranje.tmpJobs j WHERE j.ID = @id",
+                        "@id", jobId, "@k", k, "@v", (object)tekst, "@t", "ručni unos: " + korisnik + (staraT != null ? " (bilo: " + staraT + ")" : ""), "@izm", korisnik))
+                        cmd.ExecuteNonQuery();
+                    using (var cmd = Db.Command(c, tx,
+                        "INSERT planiranje.tmpJobsIstorija (JobID, Kolona, StaraVrednost, NovaVrednost, Razlog, Napomena, Izvor) SELECT @id, @k, @s, @n, 'RUCNO', @nap, j.Izvor FROM planiranje.tmpJobs j WHERE j.ID = @id",
+                        "@id", jobId, "@k", k, "@s", (object)staraT, "@n", (object)tekst, "@nap", "ručni unos na formi tmpJobs – " + korisnik))
+                        cmd.ExecuteNonQuery();
+                }
+                tx.Commit();
+            }
         }
 
         internal static DataTable Stavke(int teretnicaId)

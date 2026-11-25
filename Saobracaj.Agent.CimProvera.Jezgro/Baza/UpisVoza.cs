@@ -463,6 +463,91 @@ namespace Saobracaj.Agent.CimProvera.Baza
             p.V["Duzina" + s] = null;
         }
 
+        /// <summary>
+        /// v3.2.3 (A4): provera smisla mase po kolima – tara (i bruto) praznih kola 10–35 t po kolima, bruto natovarenih kola najviše 92 t po kolima.
+        /// Vraća razlog (za INTERNO) ili null kada je vrednost verovatna ili broj kola nije poznat.
+        /// </summary>
+        internal static string NeverovatnaMasa(string kolona, decimal tone, int kola, bool prazna)
+        {
+            if (kola <= 0 || tone <= 0) return null;
+            var poKolima = tone / kola;
+            var sr = CultureInfo.GetCultureInfo("sr-Latn-RS");
+            var opis = kolona.ToLowerInvariant() + " " + tone.ToString("N3", sr) + " t za " + kola + " kola (" + poKolima.ToString("N2", sr) + " t po kolima)";
+            if (prazna && (kolona == "Tara" || kolona == "Bruto") && (poKolima < 10 || poKolima > 35)) return opis + " – tara praznih kola je 10–35 t po kolima";
+            if (!prazna && kolona == "Bruto" && poKolima > 92) return opis + " – bruto natovarenih kola je najviše 92 t po kolima";
+            return null;
+        }
+
+        /// <summary>
+        /// v3.2.3 (A4, 1629 Lukavac: tara 61,94 t za 26 praznih kola ≈ 2,4 t – verovatno 619,4): neverovatna masa grupe se ne upisuje (ostaje NULL, odnosno
+        /// ranija vrednost) + INTERNO. Broj kola iz novog zapisa, inače iz posla.
+        /// </summary>
+        private void MasePoKolima(PodaciPosla p, IDictionary<string, object> stari, int grupa, bool prazna, int? jobId, IshodUpisa ishod, string izvor)
+        {
+            var s = grupa.ToString();
+            var kola = p.V.TryGetValue("BrojKola" + s, out var bkv) && bkv is int bkn && bkn > 0 ? bkn
+                       : stari != null && stari.TryGetValue("BrojKola" + s, out var bks) && bks is int bko && bko > 0 ? bko : 0;
+            foreach (var kol in new[] { "Tara", "Bruto" })
+            {
+                if (!(p.V.TryGetValue(kol + s, out var v) && v is decimal t)) continue;
+                var zasto = NeverovatnaMasa(kol, t, kola, prazna);
+                if (zasto == null) continue;
+                p.V.Remove(kol + s);
+                p.Poreklo.RemoveAll(x => x.Kolona == kol + s);
+                ishod.Interno.Add((jobId.HasValue ? "Posao " + jobId + ", grupa " : "Grupa ") + s + (prazna ? " (prazna kola)" : "") + ": " + zasto + " – neverovatna vrednost nije upisana (" + izvor + "); proveriti dokument.");
+            }
+        }
+
+        /// <summary>
+        /// v3.2.3 (A6, 1644 grupa 2: neto 502,189 + tara 595,6, bruto NULL): kada su poznate dve od tri mase grupe iz dokumenata te grupe, treća se računa
+        /// (bruto = neto + tara, neto = bruto − tara, tara = bruto − neto), uz poreklo „izračunato“. Ne računa se iz ručno unetih ni ranije izračunatih
+        /// vrednosti, kada rezultat nije pozitivan (mase se ne slažu → INTERNO) ili kada nije verovatan (A4).
+        /// </summary>
+        private void TrecaMasa(int jobId, IshodUpisa ishod)
+        {
+            var r = Red("SELECT * FROM planiranje.tmpJobs WHERE ID = @id", "@id", jobId);
+            if (r == null) return;
+            var sr = CultureInfo.GetCultureInfo("sr-Latn-RS");
+            for (int i = 1; i <= 2; i++)
+            {
+                var s = i.ToString();
+                decimal? M(string k) => r.TryGetValue(k + s, out var v) && v is decimal d && (d > 0 || k == "Neto") ? d : (decimal?)null;
+                var (ne, ta, br) = (M("Neto"), M("Tara"), M("Bruto"));
+                if (new[] { ne, ta, br }.Count(x => x.HasValue) != 2) continue;
+                var kola = r["BrojKola" + s] is int bk && bk > 0 ? bk : 0;
+                if (kola == 0) continue;
+                var poreklo = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                using (var cmd = Komanda("SELECT Kolona, ISNULL(Rubrika, ''), RucnoIzmenjeno FROM planiranje.tmpJobsPolje WHERE JobID = @j AND TeretnicaID IS NULL AND Kolona IN (@n, @t, @b)", "@j", jobId, "@n", "Neto" + s, "@t", "Tara" + s, "@b", "Bruto" + s))
+                using (var rd = cmd.ExecuteReader())
+                    while (rd.Read()) poreklo[rd.GetString(0)] = Convert.ToBoolean(rd.GetValue(2)) ? "Ručno" : rd.GetString(1);
+                string Izvor(string k) => poreklo.TryGetValue(k + s, out var x) ? x : "";
+                var poznate = new[] { ("Neto", ne), ("Tara", ta), ("Bruto", br) }.Where(x => x.Item2.HasValue).Select(x => x.Item1).ToList();
+                if (poznate.Any(k => Izvor(k) == "Ručno" || Izvor(k) == "izračunato")) continue;
+                string kol; decimal vr; string formula;
+                if (!br.HasValue) { kol = "Bruto"; vr = ne.Value + ta.Value; formula = "bruto = neto + tara"; }
+                else if (!ne.HasValue) { kol = "Neto"; vr = br.Value - ta.Value; formula = "neto = bruto − tara"; }
+                else { kol = "Tara"; vr = br.Value - ne.Value; formula = "tara = bruto − neto"; }
+                var opisIzvora = string.Join(", ", poznate.Select(k => k.ToLowerInvariant() + ": " + (Izvor(k).Length > 0 ? Izvor(k) : "dokument")));
+                var prazna = r["NHM" + s] is int nid && (sif.Nhm.FirstOrDefault(z => z.Id == nid)?.Kod8 ?? "").StartsWith("992", StringComparison.Ordinal);
+                if (vr < 0 || (vr == 0 && !(kol == "Neto" && prazna)))
+                {
+                    ishod.Interno.Add("Posao " + jobId + ", grupa " + s + ": " + kol.ToLowerInvariant() + " nije izračunat – " + formula + " daje " + vr.ToString("N3", sr) + " t (" + opisIzvora + "); mase se ne slažu, proveriti.");
+                    continue;
+                }
+                if (NeverovatnaMasa(kol, vr, kola, prazna) is string zasto)
+                {
+                    ishod.Interno.Add("Posao " + jobId + ", grupa " + s + ": izračunat " + kol.ToLowerInvariant() + " nije upisan – " + zasto + " (" + formula + "; " + opisIzvora + ").");
+                    continue;
+                }
+                var p = new PodaciPosla();
+                p.Postavi(kol + s, kol == "Tara" ? TaraZaUpis(vr) : vr, "izračunato: " + formula + " (" + opisIzvora + ")", "izračunato", 80, "", "");
+                izvorUpisa = new IzvorUpisa { Dokument = "izračunato iz masa grupe " + s, Grupe = new HashSet<int> { i } };
+                try { PrimeniPromene(jobId, r, p, new List<string> { kol + s }, Kolona("SELECT Kolona FROM planiranje.tmpJobsPolje WHERE JobID = @id AND TeretnicaID IS NULL AND RucnoIzmenjeno = 1", "@id", jobId), null, RazlogIstorije("IZRACUNATO", "SPISAK_KOLA"), null); }
+                finally { izvorUpisa = null; }
+                ishod.Napomene.Add("Posao " + jobId + ", grupa " + s + ": " + kol.ToLowerInvariant() + " " + vr.ToString("N3", sr) + " t izračunat (" + formula + "; " + opisIzvora + ")");
+            }
+        }
+
         /// <summary>Posao sa praznim kolima u suprotnom smeru (30 dana, ≥ 80 % istih kola) – povratak praznih kola (tačka 4.3).</summary>
         private int? PovratakPraznih(VozListova voz)
         {
@@ -1027,6 +1112,9 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
                     zbir.V["Tara" + (i + 1)] = TaraZaUpis(null);   // v3.2.1: NULL (OP_924); stara baza bez OP_924 – Tara1/Tara2 NOT NULL → 0
                 }
             }
+            // v3.2.3 (A4): neverovatna masa po kolima se ne upisuje
+            for (int i = 0; i < 2; i++)
+                if (grupe[i].Count > 0) MasePoKolima(zbir, staroZaglavlje, i + 1, grupe[i].All(z => z.Prazna), id, ishod, "tovarni list " + glavni.Oznaka);
             // v3.2 (2.2): vrsta posla i stanje grupa
             var (vrsta, st1, st2s) = VrstaPosla(grupe);
             // v3.2 (9.8): grupa bez tovarnog lista, a sa spiskom kola (Zmajevo: spisak praznih = grupa 2) je stigla
@@ -1141,11 +1229,15 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
                 var udeo = kola0.Count > 0 && kolaK.Count > 0 ? UdeoIstihKola(kola0, kolaK) : 0;
                 var istihKola = kola0.Count > 0 && kolaK.Count > 0 ? (int)Math.Round(udeo * Math.Min(kola0.Count, kolaK.Count)) : 0;
                 var opisKola = istihKola + "/" + Math.Min(kola0.Count, kolaK.Count) + " kola";
-                if (!st2.HasValue || k.st2 != st2)
+                // v3.2.3 (A2, Bor 1657 ↔ 1636: ista ponuda 8957, Stanica2 „Bor teretna“ / „Bor“): pravilo Stanice2 se ne menja, ali se par koji bi
+                // bio spojen da nije različite Stanice2 beleži u INTERNO sa obe stanice (korisnik odlučuje da li su iste – OP_Stanice.DuplikatOd)
+                var drugaSt2 = !st2.HasValue || k.st2 != st2;
+                if (drugaSt2 && udeo >= 0.8)
                 {
-                    if (udeo >= 0.8) premestanje.Add("posao " + k.id + " (" + opisKola + ", Stanica2 " + Ime(k.st2) + " ≠ " + Ime(st2) + ")");
+                    premestanje.Add("posao " + k.id + " (" + opisKola + ", Stanica2 " + Ime(k.st2) + " ≠ " + Ime(st2) + ")");
                     continue;
                 }
+                if (drugaSt2 && !(st2.HasValue && k.st2.HasValue)) continue;
                 // vreme: grupa 2 kreće posle grupe 1 (datum dokumenta, pa vreme maila; dan tolerancije)
                 var datumiK = zapisi.Where(z => z.GrupaPosla != smer).Select(z => DateTime.TryParseExact(z.Datum ?? "", "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : (DateTime?)null).Where(d => d.HasValue).Select(d => d.Value).ToList();
                 var datumK = datumiK.Count > 0 ? (smer == 2 ? datumiK.Max() : datumiK.Min())
@@ -1169,7 +1261,14 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
                 var brojevi0 = new HashSet<string>(parovi0.Select(x => x.Split('#').Last())); var brojeviK = new HashSet<string>(parK.Select(x => x.Split('#').Last()));
                 var istaSlova = parovi0.Select(x => x.Split('#')[0]).Intersect(parK.Select(x => x.Split('#')[0])).Any();
                 if (istaSlova && zajednicki.Count == 0 && brojevi0.Count > 0 && brojeviK.Count > 0 && !brojevi0.Overlaps(brojeviK))
-                { if (znaci.Count > 0) sukobi.Add("posao " + k.id + ": " + string.Join(", ", znaci) + ", ali različita oznaka voza"); continue; }
+                { if (znaci.Count > 0 && !drugaSt2) sukobi.Add("posao " + k.id + ": " + string.Join(", ", znaci) + ", ali različita oznaka voza"); continue; }
+                if (drugaSt2)
+                {
+                    if (znaci.Count > 0)
+                        ishod.Interno.Add("Grupa " + smer + ": par sa poslom " + k.id + " odbijen samo zbog Stanice2 – " + Ime(st2) + " ≠ " + Ime(k.st2) + " (posao " + k.id + "); znaci: "
+                                          + string.Join(", ", znaci) + " – ako su to iste stanice, označiti duplikat u OP_Stanice (DuplikatOd); nije spojeno.");
+                    continue;
+                }
                 if (znaci.Count == 0)
                 {
                     if (udeo >= 0.2) deljenje.Add("posao " + k.id + " (" + opisKola + ", Stanica2 " + Ime(st2) + ")");
@@ -1512,6 +1611,7 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
         {
             var fajlovi = new List<Prilog>();
             foreach (var (ime, b) in m.Prilozi) fajlovi.AddRange(Raspakivanje.Raspakuj(ime, b, new List<string>()));
+            foreach (var f in fajlovi) if (f.Sadrzaj != null && !priloziMaila.ContainsKey(f.Hes)) priloziMaila[f.Hes] = f;   // v3.2.3 (B)
             var ids = new List<int>();
             foreach (var f in fajlovi.GroupBy(x => x.Hes).Select(g => g.First()))
             {
@@ -1932,6 +2032,8 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
                 if (po != null) po.Kandidati = napMase;
             }
             foreach (var x in p.Napomene) ishod.Napomene.Add(x);
+            // v3.2.3 (A4): neverovatna masa po kolima sa spiska se ne upisuje
+            MasePoKolima(p, stari, grupa, prazanSpisak, jobId, ishod, "spisak kola (teretnica " + tid + ")");
             var promene = Uporedi(stari, p.V, PosaoIzDokumenata.KoloneSpiska);
             if (nap != null && !promene.Contains("BrojKola" + g0)) Istorija(jobId, tid, "BrojKola" + g0, kolaCim.ToString(), kolaSpisak.ToString(), dokId, razlog, nap);
             if (napMase != null && !promene.Contains("Neto" + g0)) Istorija(jobId, tid, "Neto" + g0, null, null, dokId, razlog, napMase);

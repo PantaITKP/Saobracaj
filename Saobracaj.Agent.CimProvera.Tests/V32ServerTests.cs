@@ -113,8 +113,10 @@ namespace Saobracaj.Agent.CimProvera.Tests
         public void Proveri_sanduce_bez_SMTP_i_samo_dozvoljene_komande_pod_servisnim_nalogom()
         {
             Assert.IsTrue(Program.BezSlanja(new[] { "--proveri-sanduce" }));
-            CollectionAssert.AreEquivalent(new[] { "--proveri-sanduce", "--test-veze", "--proba-api" }, Program.KomandeKaoServis.Keys.ToList());
+            // v3.2.3 (B7): i popunjavanje priloga iz arhive pošte (piše samo u folder priloga i tmpDokument.PutanjaFajla, ne šalje)
+            CollectionAssert.AreEquivalent(new[] { "--proveri-sanduce", "--test-veze", "--proba-api", "--popuni-priloge", "--popuni-priloge-suvo" }, Program.KomandeKaoServis.Keys.ToList());
             Assert.IsTrue(Program.BezSlanja(new[] { "--proba-api" }), "probni poziv API-ja ne šalje mail");
+            Assert.IsTrue(Program.BezSlanja(new[] { "--popuni-priloge" }), "popunjavanje priloga ne šalje mail");
             foreach (var k in new[] { "", "--once", "arhiviraj", "ponovna-obrada", "--petlja", "reset-potpun" }) Assert.IsFalse(Program.KomandeKaoServis.ContainsKey(k), k);
             Assert.AreEqual("--test-veze", KomandaKaoServis.Procitaj("# zahtev 24.11.\r\n\r\n  --test-veze  \r\n"));
             Assert.IsNull(KomandaKaoServis.Procitaj("# samo komentar\n"));

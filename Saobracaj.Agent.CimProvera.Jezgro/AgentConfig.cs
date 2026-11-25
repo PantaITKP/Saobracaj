@@ -83,6 +83,9 @@ namespace Saobracaj.Agent.CimProvera
         public string ApiUrl = "";
         /// <summary>v3.2: folder brojača i dnevnika API-ja (prazno = StanjeFolder) i keša odgovora (prazno = StanjeFolder\api_kes). Provera foldera: izlaz\_API i keš korisnika.</summary>
         public string ApiFolder = "", ApiKesFolder = "";
+        /// <summary>v3.2.3 (B): koren foldera priloga po poslu (ključ PriloziFolder; „-“ = isključeno).</summary>
+        public string PriloziFolder = "";
+        public const string PodrazumevaniPriloziFolder = @"\\192.168.1.6\ai\Agent CIM";
         /// <summary>
         /// v3.2 (odluka 24.11., tačka 5): UIC zemlje za koje je kontrolna cifra stanice u r62 (Luhn na 5 cifara) potvrđena na podacima
         /// (ključ LuhnZemlje; podrazumevano 72 Srbija). Za ostale se API r62 prihvata samo kad se cifre poklapaju sa OCR-om.
@@ -237,6 +240,9 @@ namespace Saobracaj.Agent.CimProvera
             cfg.Lozinka = Tajna("Lozinka", "CIMPROVERA_LOZINKA");
             cfg.UpisUBazu = B("UpisUBazu", false);
             cfg.IzvorUpisa = Baza.UpisUBazu.NormIzvor(S("IzvorUpisa", "Agent"));
+            // v3.2.3 (B): prilozi po poslu – podrazumevano share na serveru; „-“ = isključeno. Provera i alat uvek zadaju svoj folder (RadniProstor.Konfiguracija).
+            var pf = S("PriloziFolder", PodrazumevaniPriloziFolder);
+            cfg.PriloziFolder = pf == "-" ? "" : pf;
             cfg.Konekcija = KonekcijaIz(Tajna("Konekcija", "CIMPROVERA_KONEKCIJA"), S("Konekcija", ""));
             return cfg;
         }

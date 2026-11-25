@@ -1384,4 +1384,62 @@ Uzrok: tri greške kruga 3.2.1 su iste vrste – kasniji dokument je brisao ili 
 
 - **Promena vrste novom verzijom istog dokumenta (1585 Bratislava → Prahovo):** nova verzija ISTOG lista sme da isprazni polje koje model grupa za novu vrstu propisuje kao prazno – dolazak: Stanica3; odlazak: Stanica1; tranzit/domaći: polja grupe 2 (kola, mase, NHM, dužina, OM/RID, serija) – **samo ako je to polje upisala ranija verzija tog lista** (dokument porekla polja u `tmpJobsPolje` = dokument zapisa ranije verzije). Polje koje je upisala druga grupa ili spisak kola ostaje. INTERNO: „Posao X – vrsta promenjena (staro → novo) novom verzijom dokumenta (…); ispražnjeno: <polje> (bilo <vrednost>).“
 - **Potvrđena tumačenja 17.10:** zbir grupe se ponovo računa kada stigne nov list (kopije i verzije istog lista **zamenjuju** zapis, ne sabiraju se); spisak kola ima prednost nad zbirom listova svoje grupe, uz izuzetak kada r25 / red „Ukupno“ pobedi nepotpun spisak (3.0.6 tačka 4.5); grupa koja stiže prvi put preuzima svoje kolone zaglavlja; pročitana vrednost menja pretpostavljenu (pouzdanost ≤ 60); KP „ne“ → „da“ sme.
-- **CIT 7 je izmena ugovora o prevozu, ne nova verzija tovarnog lista:** menja samo polja koja izričito navodi – otkačena kola (stavke), nova uputna (Box 10/12; bez izvedene Stanica3; kada posao ima obe grupe, uputna posla pripada grupi 2 – CIT 7 lista grupe 1 je ne menja), primalac (Box 4), Box 25 – svaka izmena uz INTERNO; ništa drugo ne menja ni ne briše. Masu (Box 25 → neto grupe) menja samo kada je CIT 7 pouzdano pročitan (nije OCR sa skena), grupa je poznata (zapis lista na koji se CIT 7 odnosi, inače jedina grupa posla), grupa ima jedan tovarni list i neto nije sa spiska kola; u suprotnom INTERNO, neto se ne menja (HER-SAD 80: neto ostaje sa spiska).
+- **CIT 7 je izmena ugovora o prevozu, ne nova verzija tovarnog lista (v. i 17.12):** menja samo polja koja izričito navodi – otkačena kola (stavke), nova uputna (Box 10/12; bez izvedene Stanica3; kada posao ima obe grupe, uputna posla pripada grupi 2 – CIT 7 lista grupe 1 je ne menja), primalac (Box 4), Box 25 – svaka izmena uz INTERNO; ništa drugo ne menja ni ne briše. Masu (Box 25 → neto grupe) menja samo kada je CIT 7 pouzdano pročitan (nije OCR sa skena), grupa je poznata (zapis lista na koji se CIT 7 odnosi, inače jedina grupa posla), grupa ima jedan tovarni list i neto nije sa spiska kola; u suprotnom INTERNO, neto se ne menja (HER-SAD 80: neto ostaje sa spiska).
+
+### 17.12 v3.2.3 – ispravke iz pregleda 51 posla, prilozi po poslu, forma tmpJobs (PROMPT_v3.2.3, 25.11.)
+
+**A. Ispravke**
+- **A1 domaći posao:** DOMACI samo kada su otpravna i uputna POUZDANO (pouzdanost ≥ 85) u Srbiji. Inače odlučuje prevozni put (r57/r13):
+  - deonica KP počinje graničnim prelazom, postoji prevoznik pre KP-a ili prvi prevoznik nije srpski → dolazak;
+  - deonica KP se završava graničnim prelazom, postoji prevoznik posle KP-a ili poslednji prevoznik nije srpski → odlazak;
+  - oba → tranzit.
+
+  Promena vrste ide u INTERNO. Nepouzdana stanica bez dokaza sa puta: domaći + INTERNO „proveriti vrstu posla“ (`DomaciIliSmer`).
+- **A2 par grupa i Stanica2:** pravilo Stanice2 se ne menja. Par koji bi bio spojen da Stanica2 nije različita (oba posla imaju Stanicu2, postoji znak para) → INTERNO „par … odbijen samo zbog Stanice2 – A (ID) ≠ B (ID) … označiti duplikat u OP_Stanice (DuplikatOd)“. Korisnik odlučuje.
+- **A3 broj ponude:**
+  - BrojPonude se upisuje samo kada ponuda postoji u tabeli ponuda KP (`dbo.Ponudba`, samo čitanje);
+  - oznaka koja nije ceo broj (broj ugovora PKP-a „42-0003-26“ iz r13) nikad nije ponuda;
+  - nema je u tabeli → NULL + INTERNO;
+  - tabela nedostupna → vrednost ostaje, uz napomenu u poreklu.
+- **A4 masa po kolima:** tara (i bruto) praznih kola 10–35 t po kolima; bruto natovarenih najviše 92 t po kolima. Neverovatna vrednost se ne upisuje (ostaje NULL, odnosno ranija vrednost) + INTERNO – posle zbira tovarnih listova i pre upisa spiska kola.
+- **A5 teretnica i broj kola:** tabela poslova u izveštaju 3.2.3 (aktivne stavke ≠ BrojKola).
+- **A6 treća masa:**
+  - kada su poznate dve od tri mase grupe iz dokumenata te grupe, treća se računa (bruto = neto + tara, neto = bruto − tara, tara = bruto − neto);
+  - poreklo je „izračunato“, a razlog istorije IZRACUNATO (OP_925), bez nove verzije posla;
+  - ne računa se iz ručnih ni iz ranije izračunatih vrednosti;
+  - rezultat ≤ 0 → INTERNO „mase se ne slažu“; neverovatan rezultat (A4) → INTERNO.
+  - Primer 1644 grupa 2: neto 502,189 iz CIM-a + tara 595,6 sa spiska iste grupe (17 kola).
+
+**B. Prilozi po poslu**
+- **Folder:** `<PriloziFolder>\<ID posla>\` (config `PriloziFolder`, podrazumevano `\\192.168.1.6\ai\Agent CIM`; „-“ = isključeno).
+- **Šta ide u folder:**
+  - samo dokumenti: PDF, Word, Excel, slike skenova (ukrasi iz potpisa se ne upisuju ni u tmpDokument);
+  - dokument sa poslom ide u svoj folder;
+  - dokument bez posla ide u folder svakog posla istog maila, a ako mail nema posao – u `_bez_posla` dok se ne veže.
+- **Imena:**
+  - isti heš se u folderu ne snima dvaput, ni pod drugim imenom;
+  - isto ime sa drugim sadržajem dobija `_GGGG-MM-DD_SSmm` vremena PRIJEMA maila pre ekstenzije;
+  - postojeći fajl se nikad ne menja;
+  - nedozvoljeni znakovi → „_“.
+- **Spajanje poslova i naknadno vezivanje:** prilog se prebacuje u folder posla koji ostaje (izvor se briše tek posle provere heša kopije), a u stari folder se dopisuje `PREBACENO_U_<ID>.txt`.
+- **tmpDokument.PutanjaFajla** (OP_925; bez kolone se fajlovi snimaju, a putanje ne).
+- **Provera** (`--proveri-folder`) koristi `<izlaz>\_Prilozi` i briše ga na početku. Provera i alat nikad ne pišu na share (`RadniProstor.Konfiguracija` uvek zadaje svoj folder).
+- **Folder nedostupan:** obrada se ne prekida; INTERNO i red u dnevnom sažetku („PRILOZI PO POSLU: … folder nedostupan u N mailova“). Prilog ostaje u arhivi pošte.
+- **`--popuni-priloge [--suvo]`** (i preko `Pokreni-KaoServis.ps1 -Komanda popuni-priloge[-suvo]`): za poslove Izvor = 'Agent' prilozi se uzimaju iz arhive pošte (samo čitanje) po istim pravilima.
+
+**C. Forma tmpJobs**
+- **C1:** ništa nepročitano se ne prikazuje kao podatak:
+  - kartica „Agent“: KP i greške NULL → prazno (ne „ne“);
+  - ETD bez vrednosti je prazan;
+  - šifra koje nema u padajućoj listi (npr. stanica-duplikat) se prikazuje kao „ID n – nije u listi“, ne kao prazno polje.
+- **C2 ručni unos:**
+  - „Izmeni ručno“ → „Sačuvaj ručne izmene“ (samo promenjena polja, uz potvrdu; RowVer);
+  - upis samo u planiranje.tmp*: tmpJobs, tmpJobsPolje (Rubrika „Ručno“, RucnoIzmenjeno = 1, Izmenio, Izmenjeno) i tmpJobsIstorija (razlog RUCNO);
+  - traži OP_925;
+  - agent ručnu vrednost nikad ne prepisuje; dokument koji kaže drugačije → INTERNO „razlika sa ručnim unosom“;
+  - ručno uneta polja imaju okvir u boji i savet „Ručno uneto: ko, kada“, uz red ispod kartica.
+- **C3 otvaranje dokumenta:** „Otvori dokument“ i dvoklik na kartici „Dokumenti“ (i na frmTmpTeretnica – izvorni dokument teretnice) otvaraju fajl iz foldera posla podrazumevanim programom Windows-a. Nedostupan fajl → jasna poruka, bez pada.
+
+**Ostalo**
+- **OP_925_tmp_Prilozi_Rucno.sql** (izvršen 25.11. uz odobrenje): samo tmp tabele; nove kolone dozvoljavaju NULL; ograničenje razloga istorije samo prošireno (RUCNO, IZRACUNATO). Posle izvršenja potvrđeno da program 3.2.2 (tačni fajlovi sa servera) i dalje upisuje (provera na 2 maila, redovi obrisani).
+- **Ukljuci-TestRezim.ps1:** prikaz limita API-ja – prazan ključ = „300 strana dnevno – podrazumevano“ (agent i ranije koristi 300).

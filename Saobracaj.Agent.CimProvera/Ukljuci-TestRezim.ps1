@@ -81,7 +81,9 @@ if (Test-Path $stop) { Paznja "postoji fajl hitnog iskljucivanja SLANJE_ZAUSTAVL
 # v3.1: granica nulte tacke (poslednji UID pre prosledjivanja)
 $granica = @()
 if ($DoUid -gt 0) { $granica = @('--do-uid', "$DoUid") } elseif ($PrvaPorukaOd) { $granica = @('--prva-poruka-od', $PrvaPorukaOd) }
-$api = K 'CitanjeApi'; if ($api -eq 'Ukljuceno') { Paznja "CitanjeApi = Ukljuceno - strane se salju na Claude API (limit $(K 'ApiDnevniLimitStrana'))." } else { Ok 'CitanjeApi iskljuceno (podrazumevano)' }
+# v3.2.3: kljuc ApiDnevniLimitStrana nije upisan (ili je prazan) = agent koristi podrazumevanih 300 strana dnevno
+$lim = K 'ApiDnevniLimitStrana'; $limTekst = if ([string]::IsNullOrWhiteSpace($lim)) { '300 strana dnevno - podrazumevano' } else { "$($lim.Trim()) strana dnevno" }
+$api = K 'CitanjeApi'; if ($api -eq 'Ukljuceno') { Paznja "CitanjeApi = Ukljuceno - strane se salju na Claude API (limit $limTekst)." } else { Ok 'CitanjeApi iskljuceno (podrazumevano)' }
 Korak '2a. Baza: pravo citanja planiranje.OP_Stanice za svc_cimprovera (OP_921_tmp_Prava_v31.sql) - proverava se u logu prvog prolaza (bez prava stanice ostaju NULL)'
 
 if ($Suvo) {

@@ -11,14 +11,18 @@ namespace Saobracaj.Planiranje.Forme
         private static readonly string[] KoloneRelacija = { "PreuzimaOdID", "PredajeOperateruID", "Stanica1ID", "Stanica2ID", "Stanica3ID", "ETD" };
         private static string[] KoloneRobe(int i) => new[] { "NHM" + i, "Bruto" + i, "BrojKola" + i, "SerijaKola" + i, "Duzina" + i, "Neto" + i, "RIDBroj" + i, "OMBroj" + i };
 
-        private static void Zakljucaj(UredjivacReda u, params string[] kolone)
+        private static void Zakljucaj(UredjivacReda u, params string[] kolone) => Otkljucaj(u, false, kolone);
+
+        // v3.2.3 (C2): ručni unos – polja se otključavaju dugmetom „Izmeni“ (ID ostaje zaključan)
+        private static void Otkljucaj(UredjivacReda u, bool moze, params string[] kolone)
         {
             foreach (string k in kolone)
             {
+                if (k == "ID") continue;
                 Control c = u.Polje(k);
                 var t = c as TextBox;
-                if (t != null) { t.ReadOnly = true; t.BackColor = System.Drawing.SystemColors.Window; continue; }
-                c.Enabled = false;
+                if (t != null) { t.ReadOnly = !moze; continue; }
+                c.Enabled = moze;
             }
         }
 
@@ -70,7 +74,7 @@ namespace Saobracaj.Planiranje.Forme
 
         private void PrimeniNoviIzgled()
         {
-            var izgled = new IzgledForme(this, "Priprema / Porudžbine", "JOBS – agent CimProvera (test, samo prikaz)", null,
+            var izgled = new IzgledForme(this, "Priprema / Porudžbine", "JOBS – agent CimProvera (test; ručni unos samo u privremene tabele)", null,
                 () => prikazanPosao.HasValue ? "#" + prikazanPosao.Value : "");
             izgled.Mreza.MaxKolona = 4;
 
@@ -94,6 +98,7 @@ namespace Saobracaj.Planiranje.Forme
             poljaRoba2.Izbor("NHM2", "NHM 2").BrojPrazno("Bruto2", "Bruto 2 (t)").BrojPrazno("BrojKola2", "Broj kola 2").Izbor("SerijaKola2", "Serija kola 2")
                 .BrojPrazno("Duzina2", "Dužina 2 (m)").BrojPrazno("Neto2", "Neto težina 2 (t)").Tekst("RIDBroj2", "RID broj 2").Tekst("OMBroj2", "OM broj 2");
             Zakljucaj(poljaOpste, KoloneOpste);
+            ((TextBox)poljaOpste.Polje("ID")).ReadOnly = true;
             Zakljucaj(poljaRelacija, KoloneRelacija);
             Zakljucaj(poljaRoba1, KoloneRobe(1));
             Zakljucaj(poljaRoba2, KoloneRobe(2));
@@ -111,11 +116,24 @@ namespace Saobracaj.Planiranje.Forme
                 new Label { Text = "Traži" }, txtTrazi, new Label { Text = "Izvor" }, cboIzvor, chkPrazni,
                 EkranOP.Dugme("Osveži", (s, e) => { var _ = Osvezi(); }),
                 EkranOP.Dugme("Otvori teretnicu", (s, e) => OtvoriTeretnicu()),
+                btnIzmeni, btnSacuvaj, btnOdustani,
+                EkranOP.Dugme("Otvori dokument", (s, e) => OtvoriDokument()),
                 lblStanje);
+            btnIzmeni.Click += (s, e) => PocniIzmenu();
+            btnSacuvaj.Click += (s, e) => SacuvajIzmene();
+            btnOdustani.Click += (s, e) => { UrediMod(false); Prikazi(prikazanPosao); };
+            btnSacuvaj.Visible = btnOdustani.Visible = false;
             txtTrazi.KeyDown += (s, e) => { if (e.KeyCode != Keys.Enter) return; e.SuppressKeyPress = true; var _ = Osvezi(); };
             chkPrazni.CheckedChanged += (s, e) => { var _ = Osvezi(); };
             cboIzvor.SelectedIndexChanged += (s, e) => { if (Visible) { var _ = Osvezi(); } };
 
+            // v3.2.3 (C2): red sa ručno unetim poljima; ETD bez vrednosti je prazan i posle čekiranja dobija format
+            lblRucno.Dock = DockStyle.Top;
+            lblRucno.Height = Theme.Dp(20);
+            lblRucno.ForeColor = System.Drawing.Color.FromArgb(0x1F, 0x4E, 0x99);
+            lblRucno.Font = Theme.Tekstualni(9f, true);
+            lblRucno.Padding = new Padding(Theme.Dp(8), 0, 0, 0);
+            ((DateTimePicker)poljaRelacija.Polje("ETD")).ValueChanged += (s, e) => FormatETD();
             lblNepronadjeno.Dock = DockStyle.Top;
             lblNepronadjeno.Height = Theme.Dp(20);
             lblNepronadjeno.ForeColor = BojaNepronadjenog;
@@ -142,6 +160,9 @@ namespace Saobracaj.Planiranje.Forme
                         if (k.ValueType == typeof(DateTime)) k.DefaultCellStyle.Format = "dd.MM.yyyy HH:mm";
                 };
             }
+            // v3.2.3 (C3): dvoklik na dokument otvara fajl iz foldera posla
+            tabDokumenti.CellDoubleClick += (s, e) => { if (e.RowIndex >= 0) OtvoriDokument(); };
+            tabDokumenti.DataBindingComplete += (s, e) => { if (tabDokumenti.Columns.Contains("PutanjaFajla")) tabDokumenti.Columns["PutanjaFajla"].HeaderText = "Fajl u folderu posla"; };
             tabPoreklo.DefaultCellStyle.WrapMode = DataGridViewTriState.True;
             tabIstorija.DefaultCellStyle.WrapMode = DataGridViewTriState.True;
 
@@ -170,6 +191,7 @@ namespace Saobracaj.Planiranje.Forme
 
             var okvir = new Panel();
             okvir.Controls.Add(podela);
+            okvir.Controls.Add(lblRucno);
             okvir.Controls.Add(lblNepronadjeno);
             okvir.Controls.Add(traka);
 

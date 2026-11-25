@@ -61,6 +61,8 @@ namespace Saobracaj.Agent.CimProvera.Radionica
         public bool Api;
         public string ApiFolder = "", ApiKesFolder = "";
         public int ApiLimit = 600;
+        /// <summary>v3.2.3 (B6): folder priloga po poslu za proveru (&lt;izlaz&gt;\_Prilozi); prazno = bez priloga. Nikad produkcioni share.</summary>
+        public string PriloziFolder = "";
     }
 
     /// <summary>
@@ -253,6 +255,8 @@ namespace Saobracaj.Agent.CimProvera.Radionica
             cfg.Lozinka = null;
             cfg.Konekcija = pa.Online ? pa.Konekcija : null;
             cfg.KesFolder = pa.KesFolder;
+            // v3.2.3 (B6): provera i alat nikad ne pišu na produkcioni share – samo svoj folder (provera: <izlaz>\_Prilozi) ili ništa
+            cfg.PriloziFolder = pa.PriloziFolder ?? "";
             if (pa.Api)
             {
                 cfg.CitanjeApi = true;

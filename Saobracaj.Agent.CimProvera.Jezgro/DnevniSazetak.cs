@@ -63,8 +63,10 @@ namespace Saobracaj.Agent.CimProvera
                 o["upis"] = new JObject
                 {
                     ["dokumenata"] = r.Upis.Dokumenata, ["novih"] = r.Upis.NovihPoslova, ["izmenjenih"] = r.Upis.IzmenjenihPoslova, ["istih"] = r.Upis.IstihPoslova,
-                    ["teretnica"] = r.Upis.Teretnica, ["stavki"] = r.Upis.Stavki,
+                    ["teretnica"] = r.Upis.Teretnica, ["stavki"] = r.Upis.Stavki, ["prilozi"] = r.Upis.PrilogaSnimljeno,
                 };
+            // v3.2.3 (B9): folder priloga po poslu nije dostupan – prilog ostaje u arhivi pošte
+            if (!string.IsNullOrEmpty(r?.Upis?.PriloziGreska)) o["prilozi_greska"] = r.Upis.PriloziGreska;
             if (!string.IsNullOrEmpty(r?.GreskaUpisa)) o["greska_upisa"] = r.GreskaUpisa;
             if (!string.IsNullOrEmpty(izuzetak ?? r?.Greska)) o["greska"] = izuzetak ?? r.Greska;
             Dodaj(stanje, vreme, o);
@@ -146,6 +148,10 @@ namespace Saobracaj.Agent.CimProvera
             sb.AppendLine("UPIS POSLOVA (planiranje.tmp*, Izvor = Agent): mailova sa upisom " + upisi.Count + "; poslova novih " + S("novih") + ", izmenjenih " + S("izmenjenih")
                 + ", istih " + S("istih") + "; teretnica " + S("teretnica") + ", stavki " + S("stavki") + "; grešaka upisa " + greskeUpisa.Count);
             foreach (var x in greskeUpisa) sb.AppendLine("  – UID " + (long)x["uid"] + " „" + (string)x["naslov"] + "“: " + (string)x["greska_upisa"]);
+            // v3.2.3 (B9): prilozi po poslu (\\192.168.1.6\ai\Agent CIM\<ID posla>)
+            var bezFoldera = mailovi.Where(x => x["prilozi_greska"] != null).ToList();
+            sb.AppendLine("PRILOZI PO POSLU: snimljeno " + S("prilozi") + "; folder nedostupan u " + bezFoldera.Count + " mailova" + (bezFoldera.Count > 0 ? " (prilozi su u arhivi pošte; posle popravke: --popuni-priloge)" : ""));
+            foreach (var x in bezFoldera.Take(10)) sb.AppendLine("  – UID " + (long)x["uid"] + " „" + (string)x["naslov"] + "“: " + (string)x["prilozi_greska"]);
             var greske = poruke.Where(x => x["greska"] != null).ToList();
             if (greske.Count > 0)
             {

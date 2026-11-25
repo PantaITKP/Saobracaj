@@ -30,6 +30,7 @@ namespace Saobracaj.Agent.CimProvera
         internal sealed class PosaoRadnika
         {
             public string Koren = "";
+            public string PriloziFolder = "";
             public List<string> Kljucevi = new List<string>();
             public bool Online;
             public string Verzija = "";
@@ -105,6 +106,9 @@ namespace Saobracaj.Agent.CimProvera
 
             // 0. prethodni podaci provere (Izvor = 'Provera') se brišu – svaka provera počinje od praznog stanja
             if (online) RadniProstor.ObrisiTmpPodatke(konekcija, null, UpisUBazu.IzvorProvera);
+            // v3.2.3 (B6): prilozi po poslu ove provere su u <izlaz>\_Prilozi (nikad produkcioni share); ranija provera se briše jer su ID-jevi novi
+            var priloziProvere = Path.Combine(izlaz, "_Prilozi");
+            if (online && Directory.Exists(priloziProvere)) Directory.Delete(priloziProvere, true);
 
             // 1. uvoz – svaki fajl dobija ishod
             var koren = Path.Combine(izlaz, "radni");
@@ -137,7 +141,7 @@ namespace Saobracaj.Agent.CimProvera
             for (int i = 0; i < stavke.Count; i += velicina)
             {
                 var deo = stavke.Skip(i).Take(velicina).ToList();
-                var posao = new PosaoRadnika { Koren = koren, Kljucevi = deo.Select(x => x.Kljuc).ToList(), Online = online, Verzija = verzija, Kes = KesKorisnika, Analiza = izlaz, Api = api, ApiFolder = apiFolder, ApiLimit = apiLimit };
+                var posao = new PosaoRadnika { Koren = koren, Kljucevi = deo.Select(x => x.Kljuc).ToList(), Online = online, Verzija = verzija, Kes = KesKorisnika, Analiza = izlaz, PriloziFolder = Path.Combine(izlaz, "_Prilozi"), Api = api, ApiFolder = apiFolder, ApiLimit = apiLimit };
                 var javljeni = new HashSet<string>();
                 var p = PokreniRadnika(posao, konekcija, l =>
                 {
@@ -203,7 +207,7 @@ namespace Saobracaj.Agent.CimProvera
             {
                 Online = posao.Online, Konekcija = posao.Online ? Environment.GetEnvironmentVariable("CIMPROVERA_KONEKCIJA") : null,
                 Verzija = posao.Verzija, KesFolder = posao.Kes, Izvor = UpisUBazu.IzvorProvera,
-                Api = posao.Api, ApiFolder = posao.ApiFolder, ApiLimit = posao.ApiLimit, ApiKesFolder = posao.Api ? Path.Combine(Path.GetDirectoryName(posao.Kes) ?? posao.Kes, "api_kes") : "",
+                Api = posao.Api, ApiFolder = posao.ApiFolder, ApiLimit = posao.ApiLimit, PriloziFolder = posao.Online ? posao.PriloziFolder ?? "" : "", ApiKesFolder = posao.Api ? Path.Combine(Path.GetDirectoryName(posao.Kes) ?? posao.Kes, "api_kes") : "",
             };
             using (var rad = new RadnikObrade(rp, pa))
                 foreach (var s in rp.Hronoloski().Where(x => posao.Kljucevi.Contains(x.Kljuc)))
