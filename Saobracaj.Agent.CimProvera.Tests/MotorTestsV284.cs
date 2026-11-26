@@ -172,6 +172,8 @@ namespace Saobracaj.Agent.CimProvera.Tests
         public void T9_KP57_kod_spoljnog_posiljaoca_je_greska_posiljaoca()
         {
             var s = new Scenario { Rezim = "spoljni" };
+            MotorTests.Inostrani(s); s.C.R62.Preduzece = "3127";   // v3.0.2 (2.4): polazak Herne, izdavalac HSL – KP nije prvi prevoznik
+            BezKpUR7iR13(s.C);   // v3.0.2 (3): KP ni u r7 ni u r13 – inače samoprovera ublažava na upozorenje
             s.C.R57.Prevoznici.Clear();
             s.C.R57.Prevoznici.Add(new Prevoznik { Sifra = "3127", Naziv = "HSL Logistik GmbH", Deonica = "Herne - Kelebia", StatusPrevoznika = "1" });
             s.C.R58a = F(new UgovorniPrevoznik { Sifra = "3127", Naziv = "HSL" }, "3127 HSL");
@@ -194,7 +196,9 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.IsFalse(r.Listovi.Single().KpRezim);
             var n = Svi(r).FirstOrDefault(x => x.Pravilo == "R58A");
             Assert.IsNotNull(n, string.Join(" | ", Svi(r).Select(x => x.Pravilo)));
-            Assert.AreEqual(Tezina.Greska, n.Tezina);
+            // v3.0 (PROMPT_v2.9.3 tačka 3): list drugog prevoznika (r62 2154) – prazna r58a je upozorenje sa predlogom iz r62, nikad 3212
+            Assert.AreEqual(Tezina.Upozorenje, n.Tezina);
+            StringAssert.StartsWith(n.Primer, "2154");
             Assert.IsFalse(n.SamoInterno);
             Assert.IsTrue(Svi(r.BezInternih()).Any(x => x.Pravilo == "R58A"));
         }
@@ -215,6 +219,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
             // KP tovarni list (r62 = 3212): interni nalaz kao do sada – greška
             var kp = new Scenario();
             kp.C.R62.Broj = "";
+            kp.C.ElektronskiIspis = true; kp.C.NapomenaIspisa = true;   // v3.0.2: overen list – greška (radna verzija: upozorenje, test R29_i_R62_…)
             var rk = Proveri(kp);
             Assert.IsTrue(rk.Listovi.Single().KpRezim);
             Assert.AreEqual(Tezina.Greska, Prvi(rk, "R62").Tezina);

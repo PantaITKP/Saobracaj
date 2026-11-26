@@ -75,7 +75,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
             return c;
         }
 
-        private static RezultatProvere Proveri(Scenario s)
+        internal static RezultatProvere Proveri(Scenario s)
         {
             var u = new UlazProvere
             {
@@ -85,7 +85,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
             return new Motor(pravila).Proveri(u);
         }
 
-        private static IEnumerable<Nalaz> Svi(RezultatProvere r) => r.Listovi.SelectMany(l => l.Nalazi.Concat(l.Nalazi.SelectMany(n => n.Takodje)));
+        internal static IEnumerable<Nalaz> Svi(RezultatProvere r) => r.Listovi.SelectMany(l => l.Nalazi.Concat(l.Nalazi.SelectMany(n => n.Takodje)));
         private static bool Ima(RezultatProvere r, string id) => Svi(r).Any(n => n.Pravilo == id);
         private static Nalaz Prvi(RezultatProvere r, string id) => Svi(r).First(n => n.Pravilo == id);
 
@@ -204,7 +204,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
             ["R10"] = s => s.C.R10.Stanica = "",
             ["R12"] = s => { s.C.R12 = new TekstRubrika(); s.C.R10.SifraStanice = ""; },
             ["R14"] = s => s.C.R14 = new TekstRubrika(),
-            ["R16"] = s => s.C.R16.Datum = "",
+            ["R16"] = s => { s.C.R16.Datum = ""; s.C.ElektronskiIspis = true; s.C.NapomenaIspisa = true; },   // v3.0.1: overen list (ispis e-CIM) – greška
             ["R20"] = s => s.C.R20 = new TekstRubrika(),
             ["R20-INCO"] = s => s.C.R20.Tekst = "DAP",
             ["R20-RUTA"] = s => s.C.R20.Tekst = "DAP Curtici Gr",
@@ -219,10 +219,10 @@ namespace Saobracaj.Agent.CimProvera.Tests
             ["R24-NHM6"] = s => s.C.R24.Stavke = new List<SifraTekst> { new SifraTekst { Sifra = "2520" } },
             ["R18-SPISAK"] = s => s.C.R18 = F(new ListaRubrika { Stavke = { new SifraTekst { Tekst = "po spisku kola" } } }, "po spisku kola"),
             ["R25-MASA"] = s => s.C.R25 = new Masa(),
-            ["R26"] = s => s.C.R26 = F(new Iznos { Vrednost = "100", Valuta = "XXX" }),
-            ["R27"] = s => s.C.R27 = F(new Iznos { Vrednost = "100", Valuta = "" }),
-            ["R28"] = s => s.C.R28 = F(new Iznos { Vrednost = "", Valuta = "EUR" }),
-            ["R29"] = s => s.C.R29.Mesto = "",
+            ["R26"] = s => s.C.R26 = F(new Iznos { Vrednost = "100", Valuta = "XXX" }, "100 XXX"),
+            ["R27"] = s => s.C.R27 = F(new Iznos { Vrednost = "100", Valuta = "" }, "100"),
+            ["R28"] = s => s.C.R28 = F(new Iznos { Vrednost = "250", Valuta = "" }, "250"),
+            ["R29"] = s => { s.C.R29.Mesto = ""; s.C.ElektronskiIspis = true; s.C.NapomenaIspisa = true; },   // v3.0.2: overen list – greška (radna verzija: upozorenje)
             ["R30"] = s => s.C.R30.Cim = false,
             ["R49"] = s => s.C.R49 = new TekstRubrika(),
             ["R50"] = s => s.C.R50 = new TekstRubrika(),
@@ -244,14 +244,15 @@ namespace Saobracaj.Agent.CimProvera.Tests
             ["X8"] = s => s.C.R7.Stavke.Add(new SifraTekst { Sifra = "42", Tekst = "" }),
             ["X9"] = DvaKola,
             ["X11"] = s => s.Ostali.Add(Spisak(Kola("317866560015"), Kola("317866560023", "992100", true))),
-            ["X12"] = s => s.C.R26 = F(new Iznos { Vrednost = "100", Valuta = "XXX" }),
+            ["X12"] = s => s.C.R26 = F(new Iznos { Vrednost = "100", Valuta = "XXX" }, "100 XXX"),
             ["X13"] = s => { s.C.R25.Pojedinacne = new List<string> { "30000", "20000" }; s.C.R25.Ukupno = "60000"; },
             ["X14"] = s => s.C.R29.Datum = "2026-11-06",
             ["X16"] = s => { s.C.R1.SifraZemlje = "HU"; s.C.R4.SifraZemlje = "AT"; },
-            ["X17"] = s => s.C.R26 = F(new Iznos { Vrednost = "100", Valuta = "HRK" }),
+            ["X17"] = s => s.C.R26 = F(new Iznos { Vrednost = "100", Valuta = "HRK" }, "100 HRK"),
             ["X19"] = s => { var d = Spisak(Kola("317866560015")); d.Spisak[0].R62.Preduzece = "3121"; s.Ostali.Add(d); },
             ["X20"] = s => { DvaKola(s); s.C.R9 = F(new ListaRubrika { Stavke = { new SifraTekst { Sifra = "380", Tekst = "Faktura" } } }, "380 Faktura"); s.Ostali.Add(Spisak(Kola("317866560015"), Kola("317866560023"))); },
-            ["X21"] = s => { var d = Spisak(Kola("317866560015")); d.Spisak[0].RidOznaka = true; s.Ostali.Add(d); },
+            // v3.0 (2.9.3): X21 = različita opasna roba po kolima, a spisak bez RID podataka po kolima
+            ["X21"] = s => { s.C.R23 = F(new TekstRubrika(), "X"); s.C.R21.UnBrojevi.AddRange(new[] { "1005", "1203" }); s.Ostali.Add(Spisak(Kola("317866560015", "281410"), Kola("317866560023", "271012"))); },
             ["X22"] = s => { s.C.R9 = F(new ListaRubrika { Stavke = { new SifraTekst { Sifra = "380", Tekst = "Faktura" } } }, "380 Faktura"); s.Ostali.Add(new Dokument { Tip = TipDokumenta.TranzitnaDeklaracija, Fajl = "T1.pdf" }); },
             ["X26"] = s => { s.C.R9 = F(new ListaRubrika { Stavke = { new SifraTekst { Sifra = "271", Tekst = "Wagon list" } } }, "271 Wagon list"); },
             ["X27"] = s => { s.C.R9 = F(new ListaRubrika { Stavke = { new SifraTekst { Sifra = "380", Tekst = "Faktura/Invoice" } } }, "380 Faktura/Invoice"); },
@@ -263,9 +264,9 @@ namespace Saobracaj.Agent.CimProvera.Tests
             ["X23"] = s => s.Ostali.Add(new Dokument { Tip = TipDokumenta.Eur1, Fajl = "EUR1.pdf" }),
             ["X24"] = s => s.Ostali.Add(new Dokument { Tip = TipDokumenta.TabelaMrn, Fajl = "TABELICA.xlsx", Carinski = { new CarinskiPodaci { Mrn = { "26RS000000000009A9" }, MrnPoUti = { new Mrn { Broj = "26RS000000000009A9", Uz = "MSCU1234567" } } } } }),
             ["X25"] = s => { s.C.R29.Datum = "2026-11-16"; s.C.R16.Datum = "2026-11-16"; },
-            ["KP57"] = s => { s.C.R62.Preduzece = "2154"; s.C.R58a.Sifra = "2154"; s.C.R58a.Naziv = "SŽ Cargo"; s.C.R58a.Tekst = "2154 SŽ Cargo"; s.C.R57.Prevoznici.Clear(); s.C.R57.Tekst = "2154 SŽ Cargo"; },
+            ["KP57"] = s => { Inostrani(s); BezKpUR7iR13(s.C); s.C.R62.Preduzece = "2154"; s.C.R58a.Sifra = "2154"; s.C.R58a.Naziv = "SŽ Cargo"; s.C.R58a.Tekst = "2154 SŽ Cargo"; s.C.R57.Prevoznici.Clear(); s.C.R57.Tekst = "2154 SŽ Cargo"; },
             ["KP2"] = s => s.C.R58a = F(new UgovorniPrevoznik { Sifra = "2154", Naziv = "VTG Railtrain" }, "2154 VTG Railtrain"),
-            ["KP3"] = s => s.C.R13.Stavke[0].Tekst = "SŽ Cargo, Niš - Dimitrovgrad",
+            ["KP3"] = s => { s.C.R13.Stavke[0].Tekst = "SŽ Cargo, Niš - Dimitrovgrad"; BezKpVanR13(s); },   // v3.0.2: KP nigde – greška (KP u r57/r58a/r7 – upozorenje)
             ["KP7-PLATILAC"] = s => s.C.R7 = F(new ListaRubrika { Stavke = { new SifraTekst { Sifra = "16", Tekst = "Frachtzahler HU: Kombinovani prevoz" } } }, "16 Frachtzahler HU: Kombinovani prevoz"),
             ["KP7-NIJE-PLATILAC"] = s => s.C.R7 = F(new ListaRubrika { Stavke = { new SifraTekst { Sifra = "16", Tekst = "Frachtzahler SRB: Kombinovani prevoz" } } }, "16 Frachtzahler SRB: Kombinovani prevoz"),
             ["KP7-NEJASNO"] = s => s.C.R7 = F(new ListaRubrika { Stavke = { new SifraTekst { Sifra = "16", Tekst = "IŽS: KP 3212" } } }, "16. IŽS: KP 3212"),
@@ -288,6 +289,29 @@ namespace Saobracaj.Agent.CimProvera.Tests
         }
 
         public static IEnumerable<object[]> SvaPravila => Kvarovi.Keys.Select(k => new object[] { k });
+
+        /// <summary>v3.0.2: polazak iz inostranstva (Herne, DE) – KP nije prvi prevoznik, pa se KP57 primenjuje.</summary>
+        internal static void Inostrani(Scenario s)
+        {
+            s.C.R16 = F(new Preuzimanje { Mesto = "Herne", SifraStanice = "801234", Zemlja = "80", Datum = "2026-11-05", Cas = "14" });
+            s.C.R62.Zemlja = "80"; s.C.R62.Stanica = "801234";
+        }
+
+        /// <summary>v3.0.2: KP nije naveden ni u r57, r58a, r7 ni kao izdavalac (r62) – KP3 je greška.</summary>
+        internal static void BezKpVanR13(Scenario s)
+        {
+            s.C.R57 = F(new PrevozniciRubrika { Prevoznici = { new Prevoznik { Sifra = "2154", Naziv = "SŽ Cargo", Deonica = "Niš - Dimitrovgrad", StatusPrevoznika = "1" } } }, "2154 SŽ Cargo Niš - Dimitrovgrad 1");
+            s.C.R58a = F(new UgovorniPrevoznik { Sifra = "2154", Naziv = "SŽ Cargo", Adresa = "Beograd", Potpis = true }, "2154 SŽ Cargo, Beograd");
+            s.C.R62.Preduzece = "2154";
+            s.C.R7 = F(new ListaRubrika { Stavke = { new SifraTekst { Sifra = "16", Tekst = "Platilac za deonicu SRB: Lokomotiva d.o.o." } } }, "16 Platilac za deonicu SRB: Lokomotiva d.o.o.");
+        }
+
+        /// <summary>v3.0.2 (3): KP nije ni u r7 ni u r13 – samoprovera nema gde da ga nađe, KP57 ostaje greška.</summary>
+        internal static void BezKpUR7iR13(CimList c)
+        {
+            c.R7 = F(new ListaRubrika { Stavke = { new SifraTekst { Sifra = "16", Tekst = "Platilac za deonicu SRB: Lokomotiva d.o.o." } } }, "16 Platilac za deonicu SRB: Lokomotiva d.o.o.");
+            c.R13 = F(new ListaRubrika { Stavke = { new SifraTekst { Sifra = "3", Tekst = "SŽ Cargo 2154, Niš - Dimitrovgrad gr." } } }, "3. SŽ Cargo 2154, Niš - Dimitrovgrad gr.");
+        }
 
         [DataTestMethod]
         [DynamicData(nameof(SvaPravila))]
@@ -328,7 +352,10 @@ namespace Saobracaj.Agent.CimProvera.Tests
             var r = Proveri(s);
             Assert.IsFalse(Ima(r, "R30")); Assert.IsFalse(Ima(r, "R16"));
             var c = string.Join(" | ", Svi(r));
-            StringAssert.Contains(c, "Rubrika 16 nije"); StringAssert.Contains(c, "Rubrika 30 nije");
+            StringAssert.Contains(c, "Rubrika 16 nije");
+            // v3.0.3 (1.1): nesigurna kućica r30 – samo INTERNO, ne „pošaljite čitljiviji dokument“
+            Assert.IsTrue(Svi(r).Any(n => n.Pravilo == "CITLJIVOST" && n.Rubrika == "30" && n.SamoInterno), c);
+            Assert.IsFalse(c.Contains("Rubrika 30 nije"), c);
             // prazne kućice i prazno polje (bez mastila) → greške, i na skenu
             var t = new Scenario { IzvorCim = "ocr" }; t.C.R30.Cim = false; t.C.R16.Datum = ""; t.C.R16.Cas = ""; t.C.R16.KuciceStanje = StatusRubrike.Prazno;
             var rt = Proveri(t);
@@ -438,6 +465,11 @@ namespace Saobracaj.Agent.CimProvera.Tests
                 Assert.IsFalse(Ima(r, "KP3"), t); Assert.IsFalse(Ima(r, "G5"), t);
             }
             var bez = new Scenario(); bez.C.R13 = F(new ListaRubrika(), "1. via Šid gr.; 3. HŽC 2178");
+            // v3.0.2 (odluka 19.11.): KP je u r57/r58a – upozorenje „navesti KP i u rubrici 13“; KP nigde – greška
+            var u = Prvi(Proveri(bez), "KP3");
+            Assert.AreEqual(Tezina.Upozorenje, u.Tezina);
+            StringAssert.Contains(u.Tekst, "navesti KP i u rubrici 13");
+            BezKpVanR13(bez);
             Assert.AreEqual(Tezina.Greska, Prvi(Proveri(bez), "KP3").Tezina);
         }
 
@@ -535,7 +567,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
         [TestMethod]
         public void Nazivi_r26_r28_upozorenja_r27_greska()
         {
-            var s = new Scenario(); s.C.R26 = F(new Iznos { Vrednost = "100", Valuta = "XXX" }); s.C.R27 = F(new Iznos { Vrednost = "100", Valuta = "" }); s.C.R28 = F(new Iznos { Vrednost = "", Valuta = "EUR" });
+            var s = new Scenario(); s.C.R26 = F(new Iznos { Vrednost = "100", Valuta = "XXX" }, "100 XXX"); s.C.R27 = F(new Iznos { Vrednost = "100", Valuta = "" }, "100"); s.C.R28 = F(new Iznos { Vrednost = "250,50", Valuta = "" }, "250,50");
             var r = Proveri(s);
             Assert.AreEqual(Tezina.Upozorenje, r.Listovi[0].Nalazi.First(n => n.Rubrika == "26").Tezina);
             Assert.AreEqual(Tezina.Upozorenje, r.Listovi[0].Nalazi.First(n => n.Rubrika == "28").Tezina);
@@ -545,10 +577,13 @@ namespace Saobracaj.Agent.CimProvera.Tests
         [TestMethod]
         public void KP57_samo_sifra_3212_je_dovoljna_a_3212_u_duzem_broju_nije()
         {
-            var s = new Scenario(); s.C.R57 = F(new PrevozniciRubrika { Prevoznici = { new Prevoznik { Sifra = "3212", Deonica = "Šid - Dobova", StatusPrevoznika = "1" } } }, "3212   Šid - Dobova   1");
+            // v3.0.2 (2.4): KP57 važi samo kada KP nije prvi prevoznik ni izdavalac – polazak iz inostranstva
+            var s = new Scenario(); Inostrani(s); s.C.R57 = F(new PrevozniciRubrika { Prevoznici = { new Prevoznik { Sifra = "3212", Deonica = "Šid - Dobova", StatusPrevoznika = "1" } } }, "3212   Šid - Dobova   1");
             s.C.R58a = new UgovorniPrevoznik(); s.C.R62.Preduzece = "2154";
-            Assert.IsFalse(Ima(Proveri(s), "KP57"));
-            var t = new Scenario(); t.C.R57 = F(new PrevozniciRubrika { Prevoznici = { new Prevoznik { Sifra = "2179", Naziv = "SŽ", Deonica = "tel. 0113212555" } } }, "2179 SŽ tel. 0113212555");
+            // v2.9.2 (odluka 17.11.): samo UIC 3212 bez naziva – upozorenje „dopisati naziv“, nikad greška
+            Assert.IsFalse(Svi(Proveri(s)).Any(n => n.Pravilo == "KP57" && n.Tezina == Tezina.Greska));
+            StringAssert.Contains(Prvi(Proveri(s), "KP57").Tekst, "dopisati naziv");
+            var t = new Scenario(); Inostrani(t); t.C.R57 = F(new PrevozniciRubrika { Prevoznici = { new Prevoznik { Sifra = "2179", Naziv = "SŽ", Deonica = "tel. 0113212555" } } }, "2179 SŽ tel. 0113212555");
             t.C.R58a = new UgovorniPrevoznik(); t.C.R62.Preduzece = "2154";
             Assert.IsTrue(Ima(Proveri(t), "KP57"));
         }
@@ -556,7 +591,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
         [TestMethod]
         public void Tezina_iz_json_a()
         {
-            var s = new Scenario(); s.C.R16.Datum = ""; s.C.R20 = new TekstRubrika();
+            var s = new Scenario(); s.C.R16.Datum = ""; s.C.R20 = new TekstRubrika(); s.C.ElektronskiIspis = true; s.C.NapomenaIspisa = true;   // v3.0.1: overen list (ispis e-CIM) – R16 greška
             var r = Proveri(s);
             Assert.AreEqual(Tezina.Greska, Prvi(r, "R16").Tezina);
             Assert.AreEqual(Tezina.Upozorenje, Prvi(r, "R20").Tezina);
@@ -684,7 +719,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
         [TestMethod]
         public void Naslov_po_sablonu()
         {
-            var s = new Scenario(); s.C.R16.Datum = ""; s.C.R20 = new TekstRubrika();
+            var s = new Scenario(); s.C.R16.Datum = ""; s.C.R20 = new TekstRubrika(); s.C.ElektronskiIspis = true; s.C.NapomenaIspisa = true;   // v3.0.1: overen list (ispis e-CIM) – R16 greška
             var r = Proveri(s);
             // v2.8: list koji je izdao KP (r62, preduzeće 3212) – interni izveštaj
             Assert.AreEqual("[INTERNO] KP tovarni list – Tovarni list CIM 72 72345-6 3212 12345-6 (004NISBAR26) – potrebne ispravke", Izvestaj.Naslov(r, pravila, false), string.Join(" | ", Svi(r)));
@@ -692,7 +727,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
             var samoUpoz = new Scenario(); samoUpoz.C.R20 = new TekstRubrika();
             Assert.AreEqual("[INTERNO] KP tovarni list – Tovarni list CIM 72 72345-6 3212 12345-6 (004NISBAR26) – napomene", Izvestaj.Naslov(Proveri(samoUpoz), pravila, false));
             Assert.AreEqual("[INTERNO] KP tovarni list – Tovarni list CIM 72 72345-6 3212 12345-6 (004NISBAR26) – ispravan", Izvestaj.Naslov(Proveri(new Scenario()), pravila, false));
-            var bezRef = new Scenario(); bezRef.C.R8 = new TekstRubrika(); bezRef.C.R16.Datum = "";
+            var bezRef = new Scenario(); bezRef.C.R8 = new TekstRubrika(); bezRef.C.R16.Datum = ""; bezRef.C.ElektronskiIspis = true; bezRef.C.NapomenaIspisa = true;
             Assert.AreEqual("[INTERNO] KP tovarni list – Tovarni list CIM 72 72345-6 3212 12345-6 – potrebne ispravke", Izvestaj.Naslov(Proveri(bezRef), pravila, false), "bez reference nema zagrade");
             Assert.AreEqual("[INTERNO] KP tovarni list – Consignment note CIM 72 72345-6 3212 12345-6 (004NISBAR26) – corrections required", Izvestaj.Naslov(r, pravila, true));
         }
@@ -700,7 +735,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
         [TestMethod]
         public void Mail_sa_tabelama_zahvalnicom_informacijom_i_potpisom()
         {
-            var s = new Scenario(); s.C.R16.Datum = ""; s.C.R14 = new TekstRubrika(); s.C.R24.Stavke = new List<SifraTekst> { new SifraTekst { Sifra = "2620" } };
+            var s = new Scenario(); s.C.R16.Datum = ""; s.C.R14 = new TekstRubrika(); s.C.ElektronskiIspis = true; s.C.NapomenaIspisa = true; s.C.R24.Stavke = new List<SifraTekst> { new SifraTekst { Sifra = "2620" } };
             var r = Proveri(s);
             var telo = Izvestaj.Telo(r, pravila, false);
             StringAssert.StartsWith(telo, "Poštovani,");

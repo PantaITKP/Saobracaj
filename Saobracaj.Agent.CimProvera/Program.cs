@@ -40,6 +40,11 @@ namespace Saobracaj.Agent.CimProvera
                                    zaustavlja zadatak, pravi rezervnu kopiju stanja (stanje\arhiva\datum_vreme),
                                    briše spisak obrađenih mailova i keš (OCR, rezultati), postavlja nultu tačku i
                                    ponovo uključuje zadatak; pravila, šabloni, config, logovi i testovi ostaju
+  arhiviraj [--od-uid N] [--sve]   arhiva sandučeta (IMAP samo čitanje, bez SMTP-a); --sve = INBOX od UID 1 i ceo folder poslatih;
+                                   jednokratni parametri za zadatak arhiviranja: fajl arhiviranje.zahtev (npr. „--sve“)
+  nulta-tacka-arhiva [--suvo] [--max-min 60]
+                                   v3.0.5: nulta tačka = poslednji UID pokriven arhivom (arhiva\izvestaj.txt i indeks.csv, bez IMAP-a);
+                                   samo dok je zadatak obrade isključen; rezervna kopija stanja, red u nulta_tacka.txt
   --test-veze                      proverava pravila, šablon, OCR (tessdata), IMAP i SMTP, bez obrade
   --zastiti <vrednost>             DPAPI šifrovanje za config (pokrenuti pod servisnim nalogom)
   Word prilozi (.docx/.doc/.rtf) se pretvaraju u PDF preko Syncfusion DocIO; ključ je u Syncfusion.dpapi (Instaliraj.ps1)";
@@ -54,7 +59,11 @@ namespace Saobracaj.Agent.CimProvera
             catch (Exception ex) { Console.Error.WriteLine("Greška u config-u: " + ex); return 1; }
             var log = new Log(cfg.LogFolder, cfg.LogDana);
             Slanje.Dnevnik = log;   // v2.8.4: zaštita režima Test upisuje uklonjene primaoce u log
+            // v3.0: SMTP postavlja samo agent (jezgro samo sastavlja; CimRadionica ne šalje). v3.0.3 (3.2): komanda „arhiviraj“ samo čita
+            // sanduče – SMTP se ne inicijalizuje (transport ostaje „slanje nije podešeno“), pa ni greška ne može da pošalje mail
+            if (!BezSlanja(args)) Slanje.Transport = SmtpSlanje.Posalji;
             Izvestaj.Potpis = PotpisIzvestaja.Iz(cfg);
+            Baza.Ponude.Konekcija = cfg.Konekcija;   // v2.9.2: platilac preko broja ponude (samo čitanje dbo.Ponudba)
             // Syncfusion ključ (Word → PDF) iz Syncfusion.dpapi; greška se upisuje tek kada Word prilog treba pretvoriti
             try { Prilozi.WordUPdf.UcitajKljuc(); } catch { }
 
@@ -137,6 +146,8 @@ namespace Saobracaj.Agent.CimProvera
                     return 0;
                 }
                 if (a.Count > 0 && a[0] == "ponovna-obrada") return PonovnaObrada(cfg, log, a);
+                if (a.Count > 0 && a[0] == "arhiviraj") return ArhivirajSaZahtevom(cfg, log, a);
+                if (a.Count > 0 && a[0] == "nulta-tacka-arhiva") return NultaTackaArhive.Pokreni(cfg, log, a);
                 if (a.Count > 1 && a[0] == "preuzmi")
                 {
                     // preuzmi <uid> [--odlazni] [--izlaz folder]: čuva priloge jedne poruke (folder se otvara samo za čitanje; ništa se ne menja)
@@ -231,6 +242,24 @@ namespace Saobracaj.Agent.CimProvera
                     {
                         // v2.9.1: jednokratni zahtev za ponovnu obradu (samo upis) – fajl „ponovna_obrada.zahtev“ („--od-uid 191“) u folderu
                         // agenta; izvršava se pod nalogom zadatka (DPAPI konekcija i lozinka sandučeta), pa se preimenuje u „.gotovo“
+                        // v3.0 (tačka 5): jednokratno arhiviranje sandučeta – fajl „arhiviranje.zahtev“ („--od-uid 191“); izvršava se pod nalogom
+                        // zadatka (DPAPI lozinka sandučeta), posle toga agent izlazi BEZ obrade pošte (agent je zaustavljen dok korisnik ne odluči)
+                        var zahtevArhive = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "arhiviranje.zahtev");
+                        if (!dry && File.Exists(zahtevArhive))
+                        {
+                            var uToku = Path.ChangeExtension(zahtevArhive, ".u_toku");
+                            File.Move(zahtevArhive, uToku);
+                            var arg = new List<string> { "arhiviraj" };
+                            arg.AddRange(File.ReadAllText(uToku).Split(new[] { ' ', '\r', '\n', '\t' }, StringSplitOptions.RemoveEmptyEntries));
+                            int rez;
+                            try { rez = Arhiviraj(cfg, log, arg); }
+                            catch (Exception ex) { log.Greska("Arhiviranje nije uspelo", ex); rez = 1; }
+                            File.AppendAllText(uToku, Environment.NewLine + "# " + DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss zzz") + " – završeno, kod " + rez + " (izveštaj: arhiva\\izvestaj.txt, detalji u logu)" + Environment.NewLine);
+                            var gotovo = Path.ChangeExtension(zahtevArhive, ".gotovo");
+                            if (File.Exists(gotovo)) File.Delete(gotovo);
+                            File.Move(uToku, gotovo);
+                            return rez;
+                        }
                         var zahtev = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ponovna_obrada.zahtev");
                         if (!dry && File.Exists(zahtev))
                         {
@@ -268,6 +297,121 @@ namespace Saobracaj.Agent.CimProvera
             }
         }
 
+        // ------------------------------------------------------------------------------------------- arhiva (v3.0, tačka 5)
+
+        /// <summary>v3.0.3 (3.2): komande bez slanja pošte – SMTP transport se ne postavlja (arhiviranje: samo IMAP čitanje i upis u arhivu).</summary>
+        internal static bool BezSlanja(IList<string> a) => a != null && a.Count > 0 && (a[0] == "arhiviraj" || a[0] == "nulta-tacka-arhiva");
+
+        /// <summary>
+        /// v3.0.3 (3.4): popis foldera na serveru (samo čitanje: UID, veličina, BODYSTRUCTURE) – broj i veličina svih poruka, prilozi PRIMER,
+        /// poslednji UID i rupe (UID-ovi na serveru od početne tačke kojih nema u arhivi).
+        /// </summary>
+        private static string PopisFoldera(MailKit.IMailFolder f, Arhiva ar, Func<MailKit.IMessageSummary, bool> zaArhivu)
+        {
+            var sve = f.Count == 0 ? new List<MailKit.IMessageSummary>() : f.Fetch(0, -1, new MailKit.FetchRequest(MailKit.MessageSummaryItems.UniqueId | MailKit.MessageSummaryItems.Size
+                | MailKit.MessageSummaryItems.BodyStructure | MailKit.MessageSummaryItems.InternalDate)).ToList();
+            string Mb(double b) => (b / 1048576.0).ToString("0.0", CultureInfo.InvariantCulture) + " MB";
+            long primer = 0; int saPrimerom = 0;
+            foreach (var s in sve)
+            {
+                var pr = (s.BodyParts ?? Enumerable.Empty<MailKit.BodyPartBasic>()).Where(b => (b.FileName ?? "").StartsWith("PRIMER", StringComparison.OrdinalIgnoreCase)).Sum(b => (long)b.Octets);
+                if (pr > 0) { primer += pr; saPrimerom++; }
+            }
+            var arh = sve.Where(zaArhivu).ToList();
+            var rupe = arh.Where(s => !File.Exists(ar.Putanja(f.FullName, f.UidValidity, s.UniqueId.Id))).Select(s => s.UniqueId.Id).ToList();
+            return f.FullName + " (UIDVALIDITY " + f.UidValidity + "): na serveru " + sve.Count + " poruka, " + Mb(sve.Sum(s => (double)(s.Size ?? 0)))
+                + (sve.Count > 0 ? ", UID " + sve.Min(s => s.UniqueId.Id) + "–" + sve.Max(s => s.UniqueId.Id) : "")
+                + "; prilozi PRIMER: " + Mb(primer) + " u " + saPrimerom + " poruka"
+                + "; za arhivu (od početne tačke): " + arh.Count + ", poslednji UID " + (arh.Count > 0 ? arh.Max(s => s.UniqueId.Id).ToString(CultureInfo.InvariantCulture) : "–")
+                + "; rupe (nema u arhivi): " + (rupe.Count == 0 ? "nema" : rupe.Count + " – UID " + string.Join(", ", rupe.Take(30)) + (rupe.Count > 30 ? " …" : ""));
+        }
+
+        internal static string ArhivaKoren(AgentConfig cfg) => string.IsNullOrEmpty(cfg.ArhivaFolder) ? Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "arhiva") : cfg.ArhivaFolder;
+
+        /// <summary>
+        /// v3.0.5: zadatak arhiviranja uvek pokreće „arhiviraj“ bez parametara. Jednokratni parametri idu u fajl „arhiviranje.zahtev“ u folderu
+        /// agenta (npr. „--sve“); arhiviranje ih dodaje, a fajl preimenuje u „.u_toku“ pa „.gotovo“ (sa ishodom). Zadatak se ne menja.
+        /// </summary>
+        internal static int ArhivirajSaZahtevom(AgentConfig cfg, Log log, List<string> a)
+        {
+            var zahtev = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "arhiviranje.zahtev");
+            if (!File.Exists(zahtev)) return Arhiviraj(cfg, log, a);
+            var uToku = Path.ChangeExtension(zahtev, ".u_toku");
+            if (File.Exists(uToku)) File.Delete(uToku);
+            File.Move(zahtev, uToku);
+            var arg = new List<string>(a);
+            arg.AddRange(File.ReadAllLines(uToku).Where(x => !x.TrimStart().StartsWith("#")).SelectMany(x => x.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries)));
+            log.Info("Arhiviranje po zahtevu (arhiviranje.zahtev): " + string.Join(" ", arg.Skip(1)));
+            int rez;
+            try { rez = Arhiviraj(cfg, log, arg); }
+            catch (Exception ex) { log.Greska("Arhiviranje po zahtevu nije uspelo", ex); rez = 1; }
+            File.AppendAllText(uToku, Environment.NewLine + "# " + DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss zzz") + " – završeno, kod " + rez + " (izveštaj: arhiva\\izvestaj.txt)" + Environment.NewLine);
+            var gotovo = Path.ChangeExtension(zahtev, ".gotovo");
+            if (File.Exists(gotovo)) File.Delete(gotovo);
+            File.Move(uToku, gotovo);
+            return rez;
+        }
+
+        /// <summary>
+        /// arhiviraj [--od-uid N] [--sve]: sve poruke INBOX-a od UID-a N (podrazumevano nulta tačka) i foldera poslatih od istog vremena → arhiva\&lt;folder&gt;\&lt;UID&gt;.eml
+        /// + indeks.csv. IMAP samo za čitanje; ništa se ne briše. Postojeće poruke u arhivi se preskaču. Izveštaj: arhiva\izvestaj.txt.
+        /// </summary>
+        private static int Arhiviraj(AgentConfig cfg, Log log, List<string> a)
+        {
+            string Op(string ime) { var i = a.IndexOf(ime); return i > 0 && i + 1 < a.Count ? a[i + 1] : null; }
+            var stanje = Stanje.Ucitaj(cfg.StanjeFolder);
+            // v3.0.5: --sve = INBOX od UID 1 i ceo folder poslatih (pre pražnjenja sandučeta)
+            var sve = a.Contains("--sve");
+            var od = sve ? 1 : long.TryParse(Op("--od-uid") ?? "", out var o) ? o : Math.Max(1, stanje.NultaTackaUid);
+            var ar = new Arhiva(ArhivaKoren(cfg));
+            int novih = 0, postoji = 0;
+            var popis = new List<string>();
+            DateTimeOffset? odVreme = stanje.NultaTacka;
+            using (var s = new Sanduce(cfg))
+            {
+                s.Povezi();
+                var f = s.Dolazni();
+                f.Open(MailKit.FolderAccess.ReadOnly);
+                var uids = f.Search(MailKit.Search.SearchQuery.All).Where(u => u.Id >= od).OrderBy(u => u.Id).ToList();
+                if (uids.Count > 0)
+                {
+                    var prvi = f.Fetch(new[] { uids[0] }, new MailKit.FetchRequest(MailKit.MessageSummaryItems.InternalDate)).FirstOrDefault()?.InternalDate;
+                    if (prvi.HasValue && (!odVreme.HasValue || prvi.Value < odVreme.Value)) odVreme = prvi;
+                }
+                log.Info("Arhiviranje: " + f.FullName + " UID " + od + "+ (" + uids.Count + " poruka, UIDVALIDITY " + f.UidValidity + ") → " + ar.Koren);
+                foreach (var u in uids)
+                {
+                    if (File.Exists(ar.Putanja(f.FullName, f.UidValidity, u.Id))) { postoji++; continue; }
+                    if (ar.Sacuvaj(f.FullName, f.UidValidity, u.Id, f.GetMessage(u), t => log.Upozorenje(t))) novih++;
+                }
+                popis.Add(PopisFoldera(f, ar, s => s.UniqueId.Id >= od));
+                if (cfg.CitajOdlazne)
+                    try
+                    {
+                        var p = s.Odlazni();
+                        p.Open(MailKit.FolderAccess.ReadOnly);
+                        var svi = p.Search(MailKit.Search.SearchQuery.All).OrderBy(u => u.Id).ToList();
+                        var datumi = svi.Count == 0 ? new Dictionary<MailKit.UniqueId, DateTimeOffset?>() : p.Fetch(svi, new MailKit.FetchRequest(MailKit.MessageSummaryItems.InternalDate)).ToDictionary(x => x.UniqueId, x => x.InternalDate);
+                        var poslate = svi.Where(u => sve || !odVreme.HasValue || (datumi.TryGetValue(u, out var d) && d.HasValue && d.Value >= odVreme.Value)).ToList();
+                        log.Info("Arhiviranje: " + p.FullName + " (" + poslate.Count + " poruka od " + (sve ? "početka (--sve)" : odVreme?.ToString("dd.MM.yyyy HH:mm") ?? "početka") + ")");
+                        foreach (var u in poslate)
+                        {
+                            if (File.Exists(ar.Putanja(p.FullName, p.UidValidity, u.Id))) { postoji++; continue; }
+                            if (ar.Sacuvaj(p.FullName, p.UidValidity, u.Id, p.GetMessage(u), t => log.Upozorenje(t))) novih++;
+                        }
+                        var skup = new HashSet<uint>(poslate.Select(x => x.Id));
+                        popis.Add(PopisFoldera(p, ar, s => skup.Contains(s.UniqueId.Id)));
+                    }
+                    catch (Exception ex) { log.Upozorenje("Arhiviranje: folder poslatih nije dostupan: " + ex.Message); }
+            }
+            var izv = "Arhiva " + ar.Koren + " – " + DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm zzz") + Environment.NewLine + "Novih: " + novih + ", već u arhivi: " + postoji + Environment.NewLine + ar.Izvestaj()
+                      + "Sanduče (samo čitanje, bez slanja):" + Environment.NewLine + string.Join(Environment.NewLine, popis.Select(x => "  " + x)) + Environment.NewLine;
+            File.WriteAllText(Path.Combine(ar.Koren, "izvestaj.txt"), izv, new UTF8Encoding(false));
+            log.Info(izv.Replace(Environment.NewLine, " | "));
+            Console.WriteLine(izv);
+            return 0;
+        }
+
         // ------------------------------------------------------------------------------------------- ponovna obrada (v2.9.1)
 
         /// <summary>
@@ -288,11 +432,29 @@ namespace Saobracaj.Agent.CimProvera
             {
                 try { using (var cmd = new System.Data.SqlClient.SqlCommand("SELECT TOP 1 ID FROM planiranje.tmpNHM", k)) cmd.ExecuteScalar(); }
                 catch (System.Data.SqlClient.SqlException ex) { log.Upozorenje("Ponovna obrada čeka: nema pristupa planiranje.tmpNHM (pokrenuti OP_913_tmp_Prava.sql) – " + ex.Message); return 2; }
+                // v2.9.2: bez prava na dbo.Ponudba (OP_913) platilac preko broja ponude bi ostao NULL – obrada čeka
+                try { using (var cmd = new System.Data.SqlClient.SqlCommand("SELECT TOP 0 PonStPon, PonPart FROM dbo.Ponudba", k)) cmd.ExecuteScalar(); }
+                catch (System.Data.SqlClient.SqlException ex) { log.Upozorenje("Ponovna obrada čeka: nema pristupa dbo.Ponudba (pokrenuti OP_913_tmp_Prava.sql) – " + ex.Message); return 2; }
                 // --obrisi-podatke: samo PODACI iz tmp tabela (kao OP_915_tmp_BrisanjePodataka.sql); tmpSinonimi i tmpNHM ostaju
-                if (a.Contains("--obrisi-podatke"))
+                // v3.0.3 (3.5): posle OP_919 samo redovi agenta (Izvor = 'Agent') – podaci alata CimRadionica ostaju
+                bool saIzvorom;
+                using (var chk = new System.Data.SqlClient.SqlCommand("SELECT COL_LENGTH('planiranje.tmpJobs', 'Izvor')", k)) { var d0 = chk.ExecuteScalar(); saIzvorom = d0 != null && !(d0 is DBNull); }
+                if (a.Contains("--obrisi-podatke") && saIzvorom)
                 {
                     using (var tx = k.BeginTransaction())
-                    using (var cmd = new System.Data.SqlClient.SqlCommand(@"DELETE FROM planiranje.tmpJobsIstorija; DELETE FROM planiranje.tmpJobsPolje; DELETE FROM planiranje.tmpTeretnicaStavke;
+                    using (var cmd = new System.Data.SqlClient.SqlCommand(Saobracaj.Agent.CimProvera.Radionica.RadniProstor.ObrisiSql, k, tx) { CommandTimeout = 300 })
+                    {
+                        cmd.Parameters.AddWithValue("@izvor", "Agent");
+                        cmd.ExecuteNonQuery();
+                        tx.Commit();
+                    }
+                    log.Info("Ponovna obrada: podaci agenta iz tmp tabela obrisani (DELETE, Izvor = 'Agent'; podaci alata, tmpSinonimi i tmpNHM ostaju).");
+                }
+                else if (a.Contains("--obrisi-podatke"))
+                {
+                    using (var tx = k.BeginTransaction())
+                    using (var cmd = new System.Data.SqlClient.SqlCommand(@"IF OBJECT_ID(N'planiranje.tmpJobsDogadjaj', N'U') IS NOT NULL DELETE FROM planiranje.tmpJobsDogadjaj;
+DELETE FROM planiranje.tmpJobsIstorija; DELETE FROM planiranje.tmpJobsPolje; DELETE FROM planiranje.tmpTeretnicaStavke;
 UPDATE planiranje.tmpDokument SET JobID = NULL, TeretnicaID = NULL; DELETE FROM planiranje.tmpTeretnica; DELETE FROM planiranje.tmpJobs; DELETE FROM planiranje.tmpDokument;", k, tx) { CommandTimeout = 300 })
                     {
                         cmd.ExecuteNonQuery();
@@ -308,6 +470,29 @@ UPDATE planiranje.tmpDokument SET JobID = NULL, TeretnicaID = NULL; DELETE FROM 
             var poruke = new List<(DateTimeOffset vreme, string fajl)>();
             // nulta tačka (vreme reseta) iz stanja agenta – samo čitanje; za folder poslatih (odlazni) poruke posle tog vremena
             var nulta = Stanje.Ucitaj(cfg.StanjeFolder).NultaTacka;
+            // v3.0 (tačka 5): poruka iz sandučeta ili iz arhive – isti filter i isti zapis
+            void Dodaj(string folder, bool odlazni, long uid, MimeKit.MimeMessage m)
+            {
+                var razlog = Slanje.RazlogPreskakanja(m, cfg, !odlazni);
+                if (razlog != null) { log.Info("  " + folder + " UID " + uid + ": preskočeno – " + razlog); return; }
+                if (!Prilozi.Raspakivanje.PriloziMaila(m).Any()) { log.Info("  " + folder + " UID " + uid + ": bez priloga – preskočeno"); return; }
+                var put = Path.Combine(eml, string.Concat(folder.Replace('/', '_').Split(Path.GetInvalidFileNameChars())) + "__" + uid + ".eml");
+                m.WriteTo(put);
+                poruke.Add((m.Date, put));
+            }
+            if (string.Equals(Op("--izvor"), "arhiva", StringComparison.OrdinalIgnoreCase))
+            {
+                var ar = new Arhiva(ArhivaKoren(cfg));
+                var zapisi = ar.Procitaj();
+                if (zapisi.Count == 0) { Console.Error.WriteLine("ponovna-obrada --izvor arhiva: arhiva je prazna (" + ar.Koren + ")."); return 1; }
+                log.Info("Ponovna obrada iz arhive " + ar.Koren + " (" + zapisi.Count + " poruka u indeksu).");
+                foreach (var z in ar.Poruke(cfg.DolazniFolder, od, doUid)) Dodaj(z.Folder, false, z.Uid, MimeKit.MimeMessage.Load(z.Fajl));
+                if (cfg.CitajOdlazne && nulta.HasValue)
+                    foreach (var fold in zapisi.Select(z => z.Folder).Distinct(StringComparer.OrdinalIgnoreCase).Where(x => !string.Equals(x, cfg.DolazniFolder, StringComparison.OrdinalIgnoreCase)))
+                        foreach (var z in ar.Poruke(fold, 0).Where(z => DateTimeOffset.TryParse(z.Datum, CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) && d >= nulta.Value))
+                            Dodaj(z.Folder, true, z.Uid, MimeKit.MimeMessage.Load(z.Fajl));
+            }
+            else
             using (var s = new Sanduce(cfg))
             {
                 s.Povezi();
@@ -322,16 +507,7 @@ UPDATE planiranje.tmpDokument SET JobID = NULL, TeretnicaID = NULL; DELETE FROM 
                         var datumi = f.Fetch(uids, new MailKit.FetchRequest(MailKit.MessageSummaryItems.InternalDate)).ToDictionary(x => x.UniqueId, x => x.InternalDate);
                         uids = uids.Where(u => datumi.TryGetValue(u, out var d) && d.HasValue && d.Value >= nulta.Value).ToList();
                     }
-                    foreach (var u in uids)
-                    {
-                        var m = f.GetMessage(u);
-                        var razlog = Slanje.RazlogPreskakanja(m, cfg, !odlazni);
-                        if (razlog != null) { log.Info("  " + f.FullName + " UID " + u.Id + ": preskočeno – " + razlog); continue; }
-                        if (!Prilozi.Raspakivanje.PriloziMaila(m).Any()) { log.Info("  " + f.FullName + " UID " + u.Id + ": bez priloga – preskočeno"); continue; }
-                        var put = Path.Combine(eml, string.Concat(f.FullName.Replace('/', '_').Split(Path.GetInvalidFileNameChars())) + "__" + u.Id + ".eml");
-                        m.WriteTo(put);
-                        poruke.Add((m.Date, put));
-                    }
+                    foreach (var u in uids) Dodaj(f.FullName, odlazni, u.Id, f.GetMessage(u));
                 }
             }
             log.Info("Ponovna obrada: " + poruke.Count + " mailova sa prilozima.");
@@ -460,11 +636,15 @@ UPDATE planiranje.tmpDokument SET JobID = NULL, TeretnicaID = NULL; DELETE FROM 
                     try
                     {
                         upis = upis ?? new Baza.UpisUBazu(cfg.Konekcija, log, pravila.Kp) { Prefiks = prefiks };
+                        var teloU = ulazniMail != null ? ObradaPoruke.TeloMaila(ulazniMail) : teloMaila ?? (string)mt?["telo"] ?? "";
+                        var domen = (posiljalac ?? "").Contains("@") ? posiljalac.Substring(posiljalac.LastIndexOf('@') + 1) : "";
                         var iu = upis.Upisi(new Baza.MailZaUpis
                         {
                             MessageId = ulazniMail?.MessageId ?? (string)mt?["messageId"] ?? "validate:" + ime, Uid = uidMaila, Sanduce = sanduceMaila, Posiljalac = posiljalac ?? "",
-                            Naslov = naslovMaila ?? ime, Primljeno = datum, Telo = ulazniMail != null ? AgentRad.TeloMaila(ulazniMail) : teloMaila ?? (string)mt?["telo"] ?? "",
+                            Naslov = naslovMaila ?? ime, Primljeno = datum, Telo = teloU,
                             Prilozi = prilozi, Provera = rr, Dosije = obrada.PoslednjaPosiljka,
+                            // v3.0 (2.10): događaji iz teksta maila – isto kao u agentu
+                            Dogadjaji = Radionica.IzvlacenjeDogadjaja.Izvuci(naslovMaila ?? ime, teloU, new DateTimeOffset(datum), domen),
                         });
                         log.Info("  " + ime + ": upis u bazu – " + iu);
                         Console.WriteLine("Upis u bazu: " + iu);
@@ -534,7 +714,10 @@ UPDATE planiranje.tmpDokument SET JobID = NULL, TeretnicaID = NULL; DELETE FROM 
                 foreach (var x in ishod.Preskoceno) sb.AppendLine("  (preskočeno) " + x);
                 foreach (var x in ishod.NisuProcitani) sb.AppendLine("  (NIJE PROČITANO) " + x);
                 sb.AppendLine();
-                if (!r.ImaTovarniList && ishod.NisuProcitani.Count + ishod.Neprepoznati.Count + ishod.NisaPouzdanost.Count > 0)
+                var teloV = ulazniMail != null ? ObradaPoruke.TeloMaila(ulazniMail) : teloMaila ?? (string)mt?["telo"] ?? "";
+                if (!r.ImaTovarniList && ishod.NisuProcitani.Count + ishod.Neprepoznati.Count + ishod.NisaPouzdanost.Count > 0 && !Obrada.MozdaCim(ishod, naslovMaila, teloV))
+                    sb.AppendLine("BEZ ODGOVORA (v2.9.2, 3.2) – prilozi nisu pročitani (" + string.Join("; ", ishod.NisuProcitani.Concat(ishod.NisaPouzdanost)) + "), a ni strana ne liči na CIM/CUV ni mail ne pominje CIM/CUV/tovarni list – samo log i tmpDokument.");
+                else if (!r.ImaTovarniList && ishod.NisuProcitani.Count + ishod.Neprepoznati.Count + ishod.NisaPouzdanost.Count > 0)
                     sb.AppendLine("Tovarni list nije pronađen među pročitanim prilozima, ali prilozi nisu pouzdano pročitani (" + string.Join("; ", ishod.NisuProcitani.Concat(ishod.NisaPouzdanost)) + ") – rezultat nije konačan (interna ručna provera, ništa pošiljaocu).");
                 // v2.8.4 (1): mail bez tovarnog lista – nikakav odgovor (ni interni), samo red u logu
                 else if (!r.ImaTovarniList) sb.AppendLine("BEZ ODGOVORA – " + Izvestaj.LogBezTovarnogLista(r.Dokumenti));

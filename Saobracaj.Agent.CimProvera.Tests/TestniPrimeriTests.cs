@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
@@ -64,6 +64,10 @@ namespace Saobracaj.Agent.CimProvera.Tests
         private static string Opis(Ishod i) => string.Join("\n", i.Provera.Listovi.SelectMany(l => l.Nalazi.Select(n => l.Oznaka + " | " + n.Tezina + " " + n.Pravilo + " r" + n.Rubrika + ": " + n.Detalj)));
         private static bool Greska(Ishod i, string rubrika, string pravilo = null) => Nalazi(i).Any(n => n.Tezina == Tezina.Greska && n.Rubrika == rubrika && (pravilo == null || n.Pravilo == pravilo));
         private static void NemaGreske(Ishod i, string rubrika) => Assert.IsFalse(Greska(i, rubrika), "ne sme greška u r" + rubrika + "\n" + Opis(i));
+        /// <summary>v3.0.1 (odluka 18.11., R16): list bez pouzdanog pečata prevoznika – datum/vreme preuzimanja je upozorenje sa napomenom.</summary>
+        /// <summary>v3.0.2: R29 i R62 kao R16 – bez pouzdanog pečata prevoznika upozorenje „Posle overe …“.</summary>
+        private static void ImaBezOvere(Ishod i, string pravilo, string rubrika) => Assert.IsTrue(Nalazi(i).Any(n => n.Pravilo == pravilo && n.Rubrika == rubrika && n.Tezina == Tezina.Upozorenje && ((n.Tekst ?? "").Contains("Posle overe") || (n.Tekst ?? "").Contains("After validation"))), "očekivano " + pravilo + " upozorenje (bez overe)\n" + Opis(i));
+        private static void ImaR16BezOvere(Ishod i) => Assert.IsTrue(Nalazi(i).Any(n => n.Pravilo == "R16" && n.Tezina == Tezina.Upozorenje && ((n.Tekst ?? "").Contains("Posle overe") || (n.Tekst ?? "").Contains("After validation"))), "očekivano R16 upozorenje (bez overe)\n" + Opis(i));
         private static void ImaGresku(Ishod i, string rubrika, string pravilo = null) => Assert.IsTrue(Greska(i, rubrika, pravilo), "očekivana greška " + pravilo + " u r" + rubrika + "\n" + Opis(i));
 
         // ------------------------------------------------------------------------------------------- 1. r7 platilac
@@ -144,7 +148,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
             var i = Mail("cuv za 1 vagon", "strahinja.tadic@pansped.rs");
             var c = i.Provera.Listovi.Single().Cim;
             Assert.AreEqual("72", c.R62.Zemlja); Assert.AreEqual("163501", c.R62.Stanica); Assert.AreEqual("3212", c.R62.Preduzece); Assert.AreEqual("", c.R62.Broj);
-            ImaGresku(i, "58a", "KP2"); ImaGresku(i, "62", "R62"); ImaGresku(i, "29", "R29"); ImaGresku(i, "16");
+            ImaGresku(i, "58a", "KP2"); ImaBezOvere(i, "R62", "62"); ImaBezOvere(i, "R29", "29"); ImaR16BezOvere(i);
             NemaGreske(i, "10"); NemaGreske(i, "20"); NemaGreske(i, "7");
             StringAssert.Contains(c.R10.Tekst, "Kelebia"); StringAssert.Contains(c.R20.Tekst, "Kelebia");
         }
@@ -169,7 +173,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
         public void GK30_greske_bez_r7_i_r57()
         {
             var i = Mail("GK30", "ste.obr06@gmail.com");
-            ImaGresku(i, "4", "R4"); ImaGresku(i, "16"); ImaGresku(i, "25", "R25-MASA"); ImaGresku(i, "29"); ImaGresku(i, "62", "R62");
+            ImaGresku(i, "4", "R4"); ImaR16BezOvere(i); ImaGresku(i, "25", "R25-MASA"); ImaBezOvere(i, "R29", "29"); ImaBezOvere(i, "R62", "62");
             NemaGreske(i, "7"); Assert.IsFalse(Nalazi(i).Any(n => n.Rubrika == "57"), Opis(i));
             Assert.IsFalse(Nalazi(i).Any(n => n.Pravilo == "CITLJIVOST"), "PDF sa poljima nije sken");
             var r4 = Nalazi(i).First(n => n.Pravilo == "R4");
@@ -185,7 +189,12 @@ namespace Saobracaj.Agent.CimProvera.Tests
         {
             var i = Mail("CIM COAL 16", "tibor.tasnadi@pspcargo.ro");
             NemaGreske(i, "4"); NemaGreske(i, "7");
-            ImaGresku(i, "58a", "R58A"); ImaGresku(i, "13", "KP3"); ImaGresku(i, "16"); ImaGresku(i, "29");
+            // v3.0.2 (odluka 19.11.): KP je u r57, a nije u r13 – upozorenje „navesti KP i u rubrici 13“
+            Assert.IsTrue(Nalazi(i).Any(n => n.Pravilo == "KP3" && n.Tezina == Tezina.Upozorenje), "očekivano KP3 upozorenje\n" + Opis(i));
+            ImaR16BezOvere(i); ImaBezOvere(i, "R29", "29");
+            // v3.0 (2.9.3 tačka 3): tuđi tovarni list – prazna r58a je upozorenje, nikad predlog 3212
+            var r58 = Nalazi(i).Single(n => n.Rubrika == "58a");
+            Assert.AreEqual(Tezina.Upozorenje, r58.Tezina); Assert.IsFalse((r58.Primer ?? "").Contains("3212"), r58.Primer);
         }
 
         [TestMethod, TestCategory("Regresija")]
@@ -197,7 +206,8 @@ namespace Saobracaj.Agent.CimProvera.Tests
                 // v2.8.4 (odluka KP 2026-11-14): spoljni pošiljalac – prazna r62 je napomena, prazna r58a je greška pošiljaoca
                 Assert.IsTrue(l.Nalazi.Any(n => n.Pravilo == "R62" && n.Tezina == Tezina.Upozorenje && !n.SamoInterno), l.Oznaka);
                 Assert.IsFalse(l.Nalazi.Any(n => n.Pravilo == "R62" && n.Tezina == Tezina.Greska), l.Oznaka);
-                Assert.IsTrue(l.Nalazi.Any(n => n.Pravilo == "R58A" && n.Tezina == Tezina.Greska && !n.SamoInterno), l.Oznaka + ": r58a popunjava pošiljalac");
+                // v3.0 (2.9.3 tačka 3): r62 prazna – r58a prazna je upozorenje „proveriti“ (izdavalac nepoznat), pošiljaocu
+                Assert.IsTrue(l.Nalazi.Any(n => n.Pravilo == "R58A" && n.Tezina == Tezina.Upozorenje && !n.SamoInterno && n.Tekst.Contains("proveriti")), l.Oznaka + ": r58a prazna – proveriti");
             }
         }
 
@@ -402,7 +412,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
         {
             var m = new MimeKit.MimeMessage();
             m.Body = new MimeKit.TextPart("html") { Text = "<p>Please see attached.</p><blockquote>Poštovani, tovarni list</blockquote>" };
-            var t = AgentRad.TeloMaila(m);
+            var t = ObradaPoruke.TeloMaila(m);
             StringAssert.Contains(t, "Please see attached");
             Assert.IsFalse(t.Contains("Poštovani"));
         }
@@ -627,9 +637,9 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.AreEqual("11-13-XX", Nalazi(Mail("55_16261", "filep.veronika@rthkft.hu")).Single(n => n.Pravilo == "R16").Dopuna);
             Assert.AreEqual("XXXXX-X", Pravila.Sablon.BrojOtpravljanja); Assert.AreEqual("XX XXXXX-X", Pravila.Sablon.Stanica);
             Assert.AreEqual("XX XX XXXX XXX-X", Pravila.Sablon.BrojKola); Assert.AreEqual("26RSXXXXXXXXXXXXX", Pravila.Sablon.Mrn);
-            // GIPS r1: „RS, Marko Marković“ (zemlja iz „21000 Novi Sad“, kontakt kao primer); r24: „2520“ precrtano, „252010“ pored
+            // GIPS r1: „RS, XXXX“ (zemlja iz „21000 Novi Sad“; v2.9.2 (3.5): kontakt nikad izmišljeno ime); r24: „2520“ precrtano, „252010“ pored
             var g = Mail("GIPS", "bosstradezonasabac@gmail.com", original: true, naslov: "IZVOZ");
-            Assert.AreEqual("RS, Marko Marković", Nalazi(g).Single(n => n.Pravilo == "R1").Dopuna);
+            Assert.AreEqual("RS, XXXX", Nalazi(g).Single(n => n.Pravilo == "R1").Dopuna);
             var nhm = Nalazi(g).Single(n => n.Pravilo == "R24-NHM6");
             Assert.AreEqual("252010", nhm.Dopuna); Assert.AreEqual("2520", nhm.Pogresno); Assert.IsTrue(nhm.DopunaSigurna);
             // opis formata se nikad ne upisuje

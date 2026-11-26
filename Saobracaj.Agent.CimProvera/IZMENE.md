@@ -1,5 +1,55 @@
 # CimProvera – izmene programa
 
+## 2026-11-20 – v3.0.5: priprema Test režima na serveru (obrada pošte ostaje ISKLJUČENA)
+
+Odluke su u `docs/ODLUKE.md`, odeljak 15.
+
+- **Server:** 20.11. u 00:28 postavljen je `Jezgro.dll` 3.0.4 (merilo pečata, ODLUKE 14). Rezervna kopija je `backup-pre-3.0.4-20261120-0028`.
+- **Prekidač** (`Mail\Prekidac.cs`) radi pri svakom slanju i na početku svakog prolaza:
+  - Test → isključivo agenti@;
+  - Live → samo uz `OdobreniPosiljaoci`;
+  - sve ostalo → ništa se ne šalje (INTERNO: log, `stanje\neposlato`, dnevnik).
+
+  `Rezim` se čita iz config-a pri svakom slanju. Fajl `SLANJE_ZAUSTAVLJENO` služi za hitno isključivanje.
+- **Nulta tačka iz arhive:** komanda `nulta-tacka-arhiva [--suvo]` postavlja poslednji UID pokriven arhivom, bez IMAP-a i bez SMTP-a.
+- **Dnevni sažetak** ide na agenti@ jednom dnevno (`DnevniSazetakSat`, podrazumevano 7), iz `stanje\dnevnik\*.jsonl`.
+- **Skripte:**
+  - `Ukljuci-TestRezim.ps1 [-Suvo]`: provera → arhiviranje → nulta tačka → uključivanje zadatka;
+  - `Iskljuci-Hitno.ps1`;
+  - `Instaliraj.ps1 -ObradaIskljucena -SaSyncfusion`: Syncfusion ključ bez uključivanja obrade.
+- **CimRadionica:** `--testiranje [--neuspele]`, a kartica Testiranje posle svake obrade pravi `_Paket\Claude\Claude_Testiranje_<datum>.zip`.
+- **Novi ključevi config-a** (svi neobavezni): `OdobreniPosiljaoci`, `DnevniSazetakSat`. Config servera se ne menja.
+
+## 2026-11-19 – v3.0.3 (postavljeno na server; obrada pošte ostaje ISKLJUČENA)
+
+Server prelazi sa 2.9.2 na 3.0.3. Sve odluke su u `docs/ODLUKE.md` (odeljci 10–13), a ovde je kratak pregled.
+
+- **3.0** – CimRadionica (alat za ponovnu obradu), arhiva sandučeta, događaji iz teksta maila (OP_918).
+- **3.0.1** – R16, R1/R4 i ISO zemlje; „nema dokaza – nema tvrdnje“ (mera čitljivosti polja); samoprovera pre slanja; upis poslova (kopije, spiskovi, provera smisla mase).
+- **3.0.2** – kućice sa X sa slike, vrsta dokumenta CIM/CUV; KP3, KP57 i KP uz OCR toleranciju; R29/R62 kod radnih verzija; CIT 18; mase.
+- **3.0.3** – kućica CIM (R30 samo INTERNO, kada su obe kućice pouzdano prazne); CUV uz prethodni tovar; CIT 18 (mase i original po ponudi); zamenjena teretnica; kolona `Izvor` u tmp tabelama (OP_919, već pokrenut); `arhiviraj` bez SMTP-a i sa izveštajem o sandučetu; `Instaliraj.ps1 -ObradaIskljucena` pravi zadatak arhiviranja (07:10, 15:10) pod svc_cimprovera.
+- **Rezervna kopija** 2.9.2 je u `backup-pre-3.0.3-20261119-1357`.
+- **Pravila** su sada iz 3.0.3 (do sada su bila 2.8.4).
+- **Config servera nije menjan.** Novi ključevi imaju podrazumevane vrednosti.
+
+
+## 2026-11-17 – v2.9.2: platilac preko broja ponude, KP u r57, ispravke posle testova 16.–17.11. i ponovne obrade od UID 191 (pravila ostaju 2.8.4)
+
+- **Platilac preko broja ponude** (`Baza\Ponude.cs`, `Provere.PonudaZaList`): broj ponude iz r7, pa r13, pa r14 („Ponuda 8957“, „Ponuda8957“, „Ponuda br.“, „ponuda:“, „KP Ponuda“, „po ponudi 8926“, „prema ponudi“, „Offer“, „offer nr 5856“, „according offer nr“, „acc. to offer no.“, „Angebot (Nr.)“, „Ajánlat“; najbliži oznaci SRB / KP / 3212). Samo ceo broj (1–6 cifara) se traži parametrizovanim upitom nad `dbo.Ponudba` (samo `PonStPon`, `PonPart`) i `dbo.Partnerji`; važenje se ne proverava. Nađena ponuda: nema KP7-NIJE-PLATILAC / KP7-PLATILAC / KP7-NEJASNO, r7 se ne označava u PRIMER-u, `PlatilacID = PonPart`, `BrojPonude`, poreklo „ponuda 8957 → PonPart naziv“ (100). Nije nađena: greška kao do sada + „Ponuda 8957 nije pronađena u sistemu KP“. Firma X u r7 i ponuda drugog partnera Y: samo INTERNO „r7 navodi X, ponuda 8957 glasi na Y“, upisuje se Y. Baza nedostupna: pošiljaocu ništa, interno „ponuda nije proverena – baza nedostupna“, mail se ponavlja u sledećem prolazu (posle poslednjeg pokušaja – samo interno). `OP_913`: `GRANT SELECT ON dbo.Ponudba` (pokreće korisnik); ponovna obrada čeka to pravo.
+- **KP u r57** (`Provere.KP57`, `CimSablon.PrelivanjeR57`): KP u bilo kom obliku („3212“, „3212 KP“, „KP 3212“, „RS: 3212 KP“, „SRB: KP UIC 3212“, „3212 Kombinovani Prevoz“, „Kombinovani prevoz d.o.o.“). Naziv i UIC – ispravno; samo naziv – upozorenje „dopisati UIC 3212“; samo UIC – upozorenje „dopisati naziv“; ni jedno – greška. Dopuna „3212 KP“ u PRIMER-u samo u novom redu, uz srpsku deonicu, nikad pored strane deonice. Redovi r57 koji na skenu prelaze donju liniju rubrike („CIM - overen.pdf“: „5059 Fortrack Rail Kft“, „3212 Kombinovani Prevoz – Subotica br. – Bor Teretna“) pripadaju r57. Sken bez KP u r57/r58a: isečak rubrike se ponovo čita (400 dpi; r57 i kolona prevozilaca velikim slovima i ciframa) i prihvata samo kada nađe KP; srpska deonica u r57 sa ostatkom šifre („32 … Ostružnica – Subotica br.“) ili KP 3212 u r13 → samo interna napomena „KP nije pouzdano pročitan – proveriti ručno“, ne greška; pečat preko r58 bez čitljive šifre i naziva prevoznika → upozorenje. Preporuka za r14 („upišite broj ponude“) se ne daje kada je broj ponude u r7/r13.
+- **Klasifikacija** (`LokalniCitac.TipStraneJezgro`, `Raspakivanje.SopstveniPrimer`): „Wagen Liste / Wagenliste / Lista de vagoane / CIT 23“ u naslovu je spisak kola i kada naslov pominje Frachtbrief (CIT 23 Zmajevo-CR.pdf); bez naslova obrasca CIM se prepoznaje po mreži rubrika (poravnat šablon), ne po rečima (opšti uslovi Imerys); sopstveni PDF primer (Title „Primer ispravnog tovarnog lista“ / Producer CimProvera, i pod drugim imenom) se preskače – ne proverava se i ne upisuje. „Liči na obrazac“ (interna ručna provera) samo uz natpis obrasca, mrežu rubrika ili 40+ natpisa. Ime fajla „CIM …“ i sadržaj tovarnog lista (platilac, „CIM 6“, 13.3, CIT 23, tara) → tovarni list, ne faktura („CIM za voz br. 262 ….pdf“). Verzija čitača L21 (keš OCR-a se obnavlja).
+- **Interna poruka „nije pročitano“** (`Obrada.MozdaCim`): samo kada strana liči na CIM/CUV ili naslov/tekst maila pominje CIM, CUV, tovarni list, teretnicu ili Frachtbrief; inače samo log i tmpDokument.
+- **Isti CIM sa novim prilogom**: pošiljaocu ništa; nova verzija spiska ažurira posao (istorija); u režimu Test kratka interna poruka „[INTERNO] Ažuriran posao“ sa izmenama. Spisak kome fali tara za neka kola → napomena „nedostaje tara: kola …“.
+- **Zemlja u r1/r4** iz adrese: poljski poštanski broj „41-800“, PDV broj sa oznakom zemlje („PL6292256576“), gradovi (Zabrze, Gliwice, Žilina…); ne iz r62 ni prevoznika.
+- **Bez izmišljenih imena u PRIMER-u**: kontakt „XXXX“ umesto „Marko Marković“ / „John Smith“; kontrola pre slanja (`Dopune.NepoznateReci`) – svaka reč dopune mora biti iz dokumenta, X šablon ili iz rečnika primera; inače se dopuna ne upisuje, a izveštaj ide samo INTERNO (PRIMER-KONTROLA).
+- **Duplikati istog voza** (`PosaoIzDokumenata.R62Ispravna`, `UpisUBazu.PosaoPoZnacima`): r62 je ključ samo kada je ispravna (važeći UIC kod zemlje, kontrolna cifra stanice – Luhn); inače posao po zbiru znakova: ID iz naslova ili r8 + relacija, ili kola ≥ 50 % (ispravna kontrolna cifra) + relacija, ili r62 ista osim oznake zemlje; ista prepiska + relacija + NHM + mase ± 1 % (sken bez kola i r8); datum ± 5 dana; različite r8 (Coal 16 / Coal 17) i dve ispravne različite r62 bez ID-a/r8 nisu isti voz. Relacija toleriše nepouzdano pročitanu otpravnu (OCR šum u r16).
+- **Mase**: masa sa spiska jednaka drugoj masi iz tovarnog lista (Coal 16, Prahovo 05) ili dve kolone spiska sa istim zbirom (natovarena kola) se ne upisuju – „proveriti kolone spiska“; natovaren spisak se ne pripaja teretnici/poslu praznih istih kola (exLDC7 prazan → LDC8 natovaren); grupa bez kola sa masama grupe 1 se ne pravi (005NISBAR26).
+- **Platilac – bliski kandidati**: pravna forma kao znak zemlje (s.r.o./a.s. → SK/CZ; d.o.o. → SRB/HR/SI/BA; Kft./Zrt. → HU; GmbH → DE/AT; Sp. z o.o./S.A. → PL; S.R.L. → RO/IT; A.Ş. → TR), pa zemlja iz dokumenta; sinonim partnera je ceo sadržan u nazivu (pravna forma ostaje), najduži ima prednost. `OP_914`: Budamar South s.r.o. → 3355, Budamar South → 3143, Budamar Logistics → 1580, Budamar → 3143.
+- **Šifra stanice sa kosom crtom** („72/12601“) se normalizuje pre traženja po `Kod`.
+- **tmpDokument**: ponovo primljen fajl ne prepisuje `JobID` (raniji posao ostaje vezan za dokument).
+- **x64 build** (`bin\Release-x64`, na serveru `rezerva-x64-2.9.2`): radi i obrađuje 230 mailova u jednom procesu bez nedostatka memorije, ali 64-bitni Tesseract na nekim skenovima čita drugačije (Drenik UID 533: 15 umesto 201 natpisa, gube se otpravna i uputna) – glavni ostaje 32-bitni build sa obradom u delovima od po 20 mailova.
+- **Posle probe**: kopije skena sa jednom masom (Prahovo 05) su isti list (mase se ne sabiraju); ključ spiska „kola:“ razlikuje prazna i natovarena ista kola; isti posao i po istoj ponudi + NHM + broju kola (Bor ID 1657); CUV bez kola sa masama CIM-a istog maila je isti voz (005NISBAR26); list bez obe tačke deonice ide u voz istog maila sa istom stanicom ili robom („12 е въглища.pdf“); ponovo pročitana r7 se ne gubi pri ponovnom čitanju r57/r58a. Masa „1.848,150“ (hiljade + tri decimale) su tone; natovaren spisak ne ide uz posao praznih kola ni iz dosijea; teretnica istog spiska prelazi na posao čiji je tovarni list u istom mailu (LDC8).
+
 ## 2026-11-16 – v2.9.1: ispravke upisa poslova (tmp tabele) posle testova 15. i 16.11. (pravila ostaju 2.8.4)
 
 - **Šema** (`OP_916_tmp_Izmene.sql`; u zadatku „OP_914_tmp_Izmene“ – broj 914 je zauzet sinonimima): `tmpJobs.PredajePartneruID`, `Tara1`/`Tara2` (t, NOT NULL 0), `tmpTeretnica.Grupa` (1 = natovarena kola, 2 = prazna / druga roba), nova `planiranje.tmpNHM`, tip `GRANICA` u `tmpSinonimi`, razlozi istorije `POVRATAK_PRAZNIH` i `PONOVLJEN_MAIL`. `OP_911` briše i `tmpNHM`, `OP_913` daje SELECT na `tmpNHM` (pokreće korisnik).
