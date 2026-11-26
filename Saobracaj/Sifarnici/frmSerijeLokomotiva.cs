@@ -18,7 +18,7 @@ using MetroFramework.Forms;
 
 namespace Saobracaj.Sifarnici
 {
-    class frmSerijeLokomotiva: Syncfusion.Windows.Forms.Office2010Form
+    partial class frmSerijeLokomotiva : Saobracaj.Tema.BaseForm
     {
         public static string code = "frmSerijaLokomotiva";
         public bool Pravo;
@@ -56,6 +56,7 @@ namespace Saobracaj.Sifarnici
         {
             Syncfusion.Licensing.SyncfusionLicenseProvider.RegisterLicense("MzcwMDg5QDMxMzgyZTM0MmUzMFhQSmlDM0M2bGpxcXVtT1VScTg1a0dtVTFLcUZiK0tLRnpvRTYyRFpMc3M9");
             InitializeComponent();
+            PrimeniNoviIzgled();
             IdGrupe();
             IdForme();
             PravoPristupa();
@@ -235,7 +236,7 @@ namespace Saobracaj.Sifarnici
             this.label3.Name = "label3";
             this.label3.Size = new System.Drawing.Size(28, 13);
             this.label3.TabIndex = 29;
-            this.label3.Text = "Opis";
+            this.label3.Text = "Vlasništvo";
             // 
             // txtTezina
             // 
@@ -433,7 +434,7 @@ namespace Saobracaj.Sifarnici
 
 
             DataGridViewColumn column3 = dataGridView1.Columns[2];
-            dataGridView1.Columns[2].HeaderText = "Opis";
+            dataGridView1.Columns[2].HeaderText = "Vlasništvo";
             dataGridView1.Columns[2].Width = 350;
         }
 

@@ -1,0 +1,219 @@
+﻿Pruga;Strana;Duzina;Km;Vrsta;Granica;NazivOCR;Naziv;Kod;Napomena
+Beograd ranžirna – Niš;19;246;0;KRAJ;;Београд ранжирна (zaglavlje);Beograd ranžirna A;16201;početak pruge iz zaglavlja; Beograd ranžirna = A (odluka korisnika)
+Beograd ranžirna – Niš;19;246;19;OK;;Рипа. с;Ripanj;15402;
+Beograd ranžirna – Niš;19;246;39;OK;;Сопот космаски;Sopot Kosmajski;15406;
+Beograd ranžirna – Niš;19;246;46;OK;;Влашко Поле;Vlaško Polje;15407;
+Beograd ranžirna – Niš;19;246;51;OK;;МЛАДЕНОВАЦ;Mladenovac;15460;
+Beograd ranžirna – Niš;19;246;66;OK;;Кусадак. ее;Kusadak;13703;
+Beograd ranžirna – Niš;19;246;172;OK;;‘ВиВевац;Ćićevac;13313;
+Beograd ranžirna – Niš;19;246;207;OK;;Корман;Korman;12507;
+Beograd ranžirna – Niš;19;246;212;OK;;Адровац;Adrovac;12509;
+Beograd ranžirna – Niš;19;246;216;OK;;Алексинац;Aleksinac;12510;
+Beograd ranžirna – Niš;19;246;227;OK;;Греач...:...:...-;Grejač;12513;
+Beograd ranžirna – Niš;19;246;246;KRAJ;;Ниш (zaglavlje);Niš;12551;kraj pruge iz zaglavlja
+Markovac – Resavica;19;57;0;KRAJ;;Марковац (podnaslov);Markovac;13404;početak ogranka iz podnaslova
+Markovac – Resavica;19;57;11;OK;;Свиланац;Svilajnac;13901;
+Markovac – Resavica;19;57;57;KRAJ;;Ресавица (podnaslov);Resavica;13909;kraj ogranka iz podnaslova
+Niš – Preševo gr.;21;161;0;KRAJ;;Ниш (zaglavlje);Niš;12551;
+Niš – Preševo gr.;21;161;24;OK;;Брестовац;Brestovac;11004;
+Niš – Preševo gr.;21;161;33;OK;;Печеъевие;Pečenjevce;11006;
+Niš – Preševo gr.;21;161;46;SIDRO;;Лесковац;Leskovac;11050;zbir ne odgovara (km od kraja pročitan 1); ulazi samo kao DIUM tačka, proverava se sa DIUM
+Niš – Preševo gr.;21;161;59;OK;;Грделица;Grdelica;11011;
+Niš – Preševo gr.;21;161;71;OK;;Предеане;Predejane;11013;
+Niš – Preševo gr.;21;161;88;OK;;Владичин Хан;Vladičin Han;11016;
+Niš – Preševo gr.;21;161;93;OK;;Сува Морава;Suva Morava;11017;
+Niš – Preševo gr.;21;161;107;OK;;Враъска Бава;Vranjska Banja;11020;
+Niš – Preševo gr.;21;161;114;OK;;Враье;Vranje;11021;
+Niš – Preševo gr.;21;161;125;OK;;Ристовац;Ristovac;11023;
+Niš – Preševo gr.;21;161;134;OK;;Буановац;Bujanovac;11024;
+Niš – Preševo gr.;21;161;154;OK;;ПРЕШЕВО;Preševo;11027;
+Niš – Preševo gr.;21;161;161;KRAJ;676;Прешево гр. (zaglavlje);Preševo gr.;11028;granična tačka 676
+Velika Plana – Smederevo;22;46;0;KRAJ;;Велика Плана (zaglavlje);Velika Plana;13401;
+Velika Plana – Smederevo;22;46;9;OK;;Велико Ораше.....-;Veliko Orašje;13507;
+Velika Plana – Smederevo;22;46;19;OK;;Лозовик-Сараорци;Lozovik-Saraorci;13504;
+Velika Plana – Smederevo;22;46;27;OK;;Осипаоница;Osipaonica stajalište;13501;dva stajališta istog naziva; ovo je ono između Skobalja i Male Krsne
+Velika Plana – Smederevo;22;46;46;KRAJ;;Смедерево (zaglavlje);Smederevo;13670;
+Beograd ranžirna – Vražogrnac;23;300;0;KRAJ;;Београд ранжирна (zaglavlje);Beograd ranžirna A;16201;Beograd ranžirna = A (odluka korisnika)
+Beograd ranžirna – Vražogrnac;23;300;18;OK;;Бели Поток;Beli Potok;15603;
+Beograd ranžirna – Vražogrnac;23;300;28;OK;;Врчин. еее;Vrčin;15605;
+Beograd ranžirna – Vražogrnac;23;300;51;OK;;Умчари;Umčari;15611;
+Beograd ranžirna – Vražogrnac;23;300;64;OK;;Колари;Kolari;15614;
+Beograd ranžirna – Vražogrnac;23;300;105;OK;;Стиг;Stig;14505;
+Beograd ranžirna – Vražogrnac;23;300;126;OK;;Чешлева Бара;Češljeva Bara;14509;
+Beograd ranžirna – Vražogrnac;23;300;130;OK;;Раброво Клеье.....-;Rabrovo-Klenje;14510;
+Beograd ranžirna – Vražogrnac;23;300;149;SIDRO;;Каона;Kaona;14514;zbir ne odgovara; samo DIUM tačka
+Beograd ranžirna – Vražogrnac;23;300;154;OK;;Кучево;Kučevo;14515;
+Beograd ranžirna – Vražogrnac;23;300;170;OK;;Бродица;Brodica;14519;
+Beograd ranžirna – Vražogrnac;23;300;186;SIDRO;;Маданпек;Majdanpek;14401;zbir ne odgovara; samo DIUM tačka
+Beograd ranžirna – Vražogrnac;23;300;202;OK;;Лесково;Leskovo;14402;
+Beograd ranžirna – Vražogrnac;23;300;220;OK;;Влаоле;Vlaole;14404;
+Beograd ranžirna – Vražogrnac;23;300;254;OK;;Мали Кривеь;Mali Krivelj;14407;
+Beograd ranžirna – Vražogrnac;23;300;265;OK;;Бор;Bor;14350;
+Beograd ranžirna – Vražogrnac;23;300;285;OK;;Заграфе (...-;Zagrađe;14303;
+Beograd ranžirna – Vražogrnac;23;300;292;OK;;Рготина. .....-;Rgotina;14302;
+Beograd ranžirna – Vražogrnac;23;300;300;KRAJ;;ВРАЖОГРНАЦ;Vražogrnac;14301;
+Niš – Dimitrovgrad gr.;24;110;0;KRAJ;;Ниш (zaglavlje);Niš;12551;
+Niš – Dimitrovgrad gr.;24;110;6;OK;;Пеле Кула;Ćele kula;12402;
+Niš – Dimitrovgrad gr.;24;110;12;OK;;Нишка Бава;Niška Banja;12404;
+Niš – Dimitrovgrad gr.;24;110;18;OK;;Сибево;Sićevo;12406;
+Niš – Dimitrovgrad gr.;24;110;24;OK;;Островица;Ostrovica;12407;
+Niš – Dimitrovgrad gr.;24;110;39;OK;;Црвена Река;Crvena Reka;12411;
+Niš – Dimitrovgrad gr.;24;110;48;OK;;Бела Паланка;Bela Palanka;12413;
+Niš – Dimitrovgrad gr.;24;110;77;OK;;Пирот. с: -;Pirot;12420;
+Niš – Dimitrovgrad gr.;24;110;92;OK;;Суково. (;Sukovo;12423;
+Niš – Dimitrovgrad gr.;24;110;104;OK;;Димитровград;Dimitrovgrad;12499;
+Niš – Dimitrovgrad gr.;24;110;110;KRAJ;620;ДИМИТРОВГРАД ГР;Dimitrovgrad gr.;12498;granična tačka 620
+Stalać – Požega;25;156;0;KRAJ;;Сталаь (zaglavlje);Stalać;13352;
+Stalać – Požega;25;156;13;OK;;Дедина;Dedina;12203;
+Stalać – Požega;25;156;16;OK;;Крушевац;Kruševac;12204;
+Stalać – Požega;25;156;23;OK;;Кошеви;Koševi;12205;
+Stalać – Požega;25;156;32;OK;;Стопаьа;Stopanja;12207;
+Stalać – Požega;25;156;53;OK;;Врьачка Бава;Vrnjačka Banja;12211;
+Stalać – Požega;25;156;61;OK;;Подунавци;Podunavci;12213;
+Stalać – Požega;25;156;70;OK;;Ратина. (с;Ratina;12215;
+Stalać – Požega;25;156;76;OK;;КРАЛЕВОР;Kraljevo;13251;
+Stalać – Požega;25;156;84;OK;;Адрани;Adrani;13001;
+Stalać – Požega;25;156;90;OK;;Самаила..........-;Samaila;13003;
+Stalać – Požega;25;156;123;OK;;Приевор;Prijevor;13007;
+Stalać – Požega;25;156;143;OK;;Драгачево. ...:....-;Dragačevo;13009;
+Stalać – Požega;25;156;156;KRAJ;;ПОЖЕГА;Požega;15150;
+Lapovo – Đeneral Janković gr.;26;372;0;KRAJ;;Лапово (zaglavlje);Lapovo;13450;
+Lapovo – Đeneral Janković gr.;26;372;3;OK;;Баточина;Batočina;13201;
+Lapovo – Đeneral Janković gr.;26;372;13;OK;;Бадъевац;Badnjevac;13203;
+Lapovo – Đeneral Janković gr.;26;372;30;OK;;Крагуевац;Kragujevac;13250;
+Lapovo – Đeneral Janković gr.;26;372;49;OK;;Книв;Knić;13213;
+Lapovo – Đeneral Janković gr.;26;372;63;OK;;Губеревац;Guberevac;13215;
+Lapovo – Đeneral Janković gr.;26;372;68;OK;;Витковац;Vitkovac;13216;dve stanice istog naziva; ova je na pruzi Kragujevac – Kraljevo
+Lapovo – Đeneral Janković gr.;26;372;76;OK;;Витановац;Vitanovac;13218;
+Lapovo – Đeneral Janković gr.;26;372;87;OK;;КРАЛЕВОЗ;Kraljevo;13251;
+Lapovo – Đeneral Janković gr.;26;372;96;OK;;Матарушка Баъа;Mataruška Banja;12101;
+Lapovo – Đeneral Janković gr.;26;372;104;OK;;Богутовачка Бава;Bogutovačka Banja;12103;
+Lapovo – Đeneral Janković gr.;26;372;131;OK;;Ушве;Ušće;12106;
+Lapovo – Đeneral Janković gr.;26;372;140;OK;;]ошаничка Баъа;Jošanička Banja;12107;
+Lapovo – Đeneral Janković gr.;26;372;143;OK;;Пискаьа;Piskanja;12108;
+Lapovo – Đeneral Janković gr.;26;372;148;OK;;Брвеник;Brvenik;12109;
+Lapovo – Đeneral Janković gr.;26;372;157;SIDRO;;Рашка;Raška;12111;zbir ne odgovara; samo DIUM tačka
+Lapovo – Đeneral Janković gr.;26;372;166;OK;;Рудница;Rudnica;12113;
+Lapovo – Đeneral Janković gr.;26;372;178;OK;;Лешак;Lešak;;
+Lapovo – Đeneral Janković gr.;26;372;192;OK;;`Лепосавий;Leposavić;;
+Lapovo – Đeneral Janković gr.;26;372;206;OK;;Ибарска Слатина;Ibarska Slatina;;
+Lapovo – Đeneral Janković gr.;26;372;218;OK;;Баъска;Banjska;;
+Lapovo – Đeneral Janković gr.;26;372;228;OK;;Валач;Valač;;
+Lapovo – Đeneral Janković gr.;26;372;231;SIDRO;;Звечан;Zvečan;;zbir ne odgovara; samo DIUM tačka
+Lapovo – Đeneral Janković gr.;26;372;236;OK;;Косовска Митровица;Kosovska Mitrovica;;
+Lapovo – Đeneral Janković gr.;26;372;249;OK;;Вучитрн;Vučitrn;;
+Lapovo – Đeneral Janković gr.;26;372;267;SIDRO;;Прилуже;Prilužje;;zbir ne odgovara; samo DIUM tačka
+Lapovo – Đeneral Janković gr.;26;372;276;OK;;Обилив;Obilić;;
+Lapovo – Đeneral Janković gr.;26;372;340;OK;;Грлица;Grlica;;
+Lapovo – Đeneral Janković gr.;26;372;354;OK;;Качаник: че тень;Kačanik;;
+Lapovo – Đeneral Janković gr.;26;372;370;OK;;Тенерал Ганковий;Đeneral Janković;;
+Lapovo – Đeneral Janković gr.;26;372;372;KRAJ;678;|Ъенерал Уанковий гр. |;Đeneral Janković gr.;;granična tačka 678
+Niš – Peć;27;284;0;KRAJ;;Ниш (zaglavlje);Niš;12551;
+Niš – Peć;27;284;41;OK;;Прокупье;Prokuplje;11106;
+Niš – Peć;27;284;52;OK;;Топличка Мала Плана;Toplička Mala Plana;11107;
+Niš – Peć;27;284;58;OK;;Белоъин;Beloljin;11109;
+Niš – Peć;27;284;64;OK;;Плочник;Pločnik;11110;
+Niš – Peć;27;284;68;OK;;Барлово;Barlovo;11111;
+Niš – Peć;27;284;77;OK;;Куршумлиа;Kuršumlija;11113;
+Niš – Peć;27;284;118;OK;;Подуево;Podujevo;;
+Niš – Peć;27;284;141;OK;;уг Богдан;Jug Bogdan;;
+Niš – Peć;27;284;151;OK;;Девет Луговива;Devet Jugovića;;
+Niš – Peć;27;284;161;OK;;Приштина;Priština;;
+Niš – Peć;27;284;179;OK;;Белавевац;Belaćevac;;
+Niš – Peć;27;284;202;OK;;Дреница;Drenica;;
+Niš – Peć;27;284;231;OK;;Добра Вода;Dobra Voda;;
+Niš – Peć;27;284;284;KRAJ;;Пек (zaglavlje);Peć;;
+Metohija – Prizren;27;80;0;KRAJ;;Метохиja (podnaslov);Metohija;;
+Metohija – Prizren;27;80;11;OK;;Волуак;Volujak;;
+Metohija – Prizren;27;80;61;OK;;Мала Круша;Mala Kruša;;
+Metohija – Prizren;27;80;80;KRAJ;;Призрен (podnaslov);Prizren;;
+Niš – Prahovo pristanište;28;196;0;KRAJ;;Ниш (zaglavlje);Niš;12551;
+Niš – Prahovo pristanište;28;196;14;OK;;Матеевац;Matejevac;14001;
+Niš – Prahovo pristanište;28;196;33;OK;;Грамада;Gramada;14005;
+Niš – Prahovo pristanište;28;196;42;OK;;Свръиг;Svrljig;14007;
+Niš – Prahovo pristanište;28;196;73;OK;;Кнажевац;Knjaževac;14013;
+Niš – Prahovo pristanište;28;196;103;OK;;Вратарница;Vratarnica;14019;
+Niš – Prahovo pristanište;28;196;110;OK;;Гран;Grljan;14021;OCR „Гран“: pretpostavka Grljan (proverava se po mreži)
+Niš – Prahovo pristanište;28;196;140;OK;;Соколовица;Sokolovica;14103;
+Niš – Prahovo pristanište;28;196;145;OK;;Табаковац;Tabakovac;14104;
+Niš – Prahovo pristanište;28;196;155;OK;;Брусник;Brusnik;14106;
+Niš – Prahovo pristanište;28;196;163;OK;;"РАЦ: гал нныз";Rajac;14109;OCR „РАЦ“: pretpostavka Rajac (proverava se po mreži)
+Niš – Prahovo pristanište;28;196;166;OK;;Роглево;Rogljevo;14110;
+Niš – Prahovo pristanište;28;196;178;OK;;Кобишница;Kobišnica;14113;
+Niš – Prahovo pristanište;28;196;186;OK;;Неготин: еее;Negotin;14114;
+Niš – Prahovo pristanište;28;196;194;OK;;Прахово;Prahovo;14115;
+Niš – Prahovo pristanište;28;196;196;KRAJ;;ПРАХОВОПРИСТАНИШТЕ;Prahovo pristanište;14170;
+Beograd ranžirna – Subotica gr.;30;200;0;KRAJ;;Београд ранжирна (zaglavlje);Beograd ranžirna A;16201;Beograd ranžirna = A (odluka korisnika); strane 30 i 32 su ista pruga
+Beograd ranžirna – Subotica gr.;30;200;34;OK;;Нова Пазова;Nova Pazova;16501;
+Beograd ranžirna – Subotica gr.;32;200;60;OK;;Бешка;Beška;16802;
+Beograd ranžirna – Subotica gr.;30;200;65;OK;;Чортановци. .-..°°;Čortanovci;16803;
+Beograd ranžirna – Subotica gr.;30;200;90;SIDRO;;НОВИ САД РАНЖИРНА;Novi Sad ranžirna;16871;zbir ne odgovara; samo DIUM tačka
+Beograd ranžirna – Subotica gr.;30;200;105;OK;;Кисач;Kisač;23302;
+Beograd ranžirna – Subotica gr.;30;200;143;OK;;Ловйенац. .......';Lovćenac;23401;
+Beograd ranžirna – Subotica gr.;30;200;159;OK;;Бачка Топола. .....°’;Bačka Topola;23404;
+Beograd ranžirna – Subotica gr.;30;200;174;OK;;Жедник;Žednik;23407;
+Beograd ranžirna – Subotica gr.;32;200;183;OK;;Наумовийево;Naumovićevo;23409;
+Beograd ranžirna – Subotica gr.;30;200;200;KRAJ;711;СУБОТИЦА ГР;Subotica gr.;23499;granična tačka 711
+Ogranak do Beočina;32;20;5;OK;;Сремска Каменица. ...-;Sremska Kamenica;;
+Ogranak do Beočina;32;20;20;KRAJ;;БЕОЧИН;Beočin;;
+Novi Sad ranžirna – Bečej;31;72;0;KRAJ;;Нови Сад ранжирна (zaglavlje);Novi Sad ranžirna;16871;strane 31 i 33 su ista pruga
+Novi Sad ranžirna – Bečej;31;72;20;OK;;Бачки фарак;Bački Jarak;23002;
+Novi Sad ranžirna – Bečej;31;72;23;OK;;Темерин..:......-;Temerin;23003;
+Novi Sad ranžirna – Bečej;31;72;39;OK;;Жаба. гена;Žabalj;23005;
+Novi Sad ranžirna – Bečej;31;72;59;OK;;Бачко Градиште;Bačko Gradište;23007;
+Novi Sad ranžirna – Bečej;31;72;72;KRAJ;;Бечеј (zaglavlje);Bečej;23008;
+Novi Sad ranžirna – Tomaševac;31;83;0;KRAJ;;Нови Сад ранжирна (zaglavlje);Novi Sad ranžirna;16871;
+Novi Sad ranžirna – Tomaševac;31;83;83;KRAJ;;ТОМАШЕВАЦ;Tomaševac;22202;
+(pruga od 100 km, strana 34);34;100;28;OK;;Србобран;Srbobran;;
+(pruga od 100 km, strana 34);34;100;61;OK;;ЦРВЕНКА .......-;Crvenka;24203;
+(pruga od 100 km, strana 34);34;100;84;OK;;Клаивево. .......°;Kljajićevo;24206;
+(pruga od 100 km, strana 34);34;100;88;OK;;Чонопьа ...::::.-;Čonoplja;24207;
+(pruga od 100 km, strana 34);34;100;100;IZVEDENO;;(nije u OCR-u);Sombor;25550;kraj pruge nije u OCR-u; Sombor jer se slaže sa DIUM (Crvenka – Sombor 39 km do Bogojeva gr.)
+Sombor – Apatin fabrika;34;23;0;KRAJ;;Сомбор (podnaslov);Sombor;25550;
+Sombor – Apatin fabrika;34;23;11;OK;;Купусина;Kupusina;;
+Sombor – Apatin fabrika;34;23;19;OK;;Апатин;Apatin;;
+Sombor – Apatin fabrika;34;23;23;KRAJ;;АПАТИН ФАБРИКА;Apatin fabrika;;
+Novi Sad ranžirna – Bogojevo;35;83;0;KRAJ;;Нови Сад ранжирна (zaglavlje);Novi Sad ranžirna;16871;
+Novi Sad ranžirna – Bogojevo;35;83;83;KRAJ;;Богоjево (zaglavlje);Bogojevo;25470;
+Karavukovo – Bač;35;13;0;KRAJ;;Каравуково (podnaslov);Karavukovo;25402;
+Karavukovo – Bač;35;13;5;OK;;Дерове;Deronje;25305;
+Karavukovo – Bač;35;13;13;KRAJ;;Бач (podnaslov);Bač;25304;
+Horgoš gr. – Bogojevo gr.;36;132;0;KRAJ;712;Хоргош гр. (zaglavlje);Horgoš gr.;23199;granična tačka 712
+Horgoš gr. – Bogojevo gr.;36;132;19;OK;;Хадуково. .::...°;Hajdukovo;23703;
+Horgoš gr. – Bogojevo gr.;36;132;40;OK;;Шебеший . .:.::..`;Šebešić;24408;
+Horgoš gr. – Bogojevo gr.;36;132;60;OK;;Бамок. т °;Bajmok;24404;
+Horgoš gr. – Bogojevo gr.;36;132;69;OK;;Алекса Шантив;Aleksa Šantić;24403;
+Horgoš gr. – Bogojevo gr.;36;132;84;OK;;Светозар Милетий;Svetozar Miletić;24401;
+Horgoš gr. – Bogojevo gr.;36;132;102;OK;;Буковачки Салаши;Bukovački salaši;25503;
+Horgoš gr. – Bogojevo gr.;36;132;109;OK;;Пригревица. .:...°;Prigrevica;25502;
+Horgoš gr. – Bogojevo gr.;36;132;132;KRAJ;502;Богојево гр. (zaglavlje);Bogojevo gr.;25471;granična tačka 502
+(pruga od 210 km, strana 37);37;210;0;IZVEDENO;;(nije u OCR-u);Beograd ranžirna A;16201;početak pruge nije u OCR-u; Beograd ranžirna jer se slaže sa DIUM (do Kikinde gr. 210 km)
+(pruga od 210 km, strana 37);37;210;50;OK;;Лабука;Jabuka;22002;OCR „Лабука“ = Јабука
+(pruga od 210 km, strana 37);37;210;54;OK;;Качарево;Kačarevo;22003;
+(pruga od 210 km, strana 37);37;210;69;OK;;Дебеъача;Debeljača;22005;
+(pruga od 210 km, strana 37);37;210;74;OK;;КОВАЧИЦА;Kovačica;22006;
+(pruga od 210 km, strana 37);37;210;116;OK;;Зреъанин Фабрика;Zrenjanin fabrika;22501;
+(pruga od 210 km, strana 37);37;210;128;OK;;Елемир;Elemir;22503;
+(pruga od 210 km, strana 37);37;210;137;OK;;Меленци. ..';Melenci;22504;
+(pruga od 210 km, strana 37);37;210;144;OK;;Кумане;Kumane;22505;
+(pruga od 210 km, strana 37);37;210;154;OK;;Нови Бече};Novi Bečej;22506;
+(pruga od 210 km, strana 37);37;210;171;OK;;Банат. Милошево поле;Banatsko Miloševo polje;22508;
+(pruga od 210 km, strana 37);37;210;210;IZVEDENO;660;(nije u OCR-u);Banatsko Veliko Selo gr.;22899;kraj pruge nije u OCR-u; Kikinda granica (660) jer se slaže sa DIUM (Zrenjanin fabrika 94, Elemir 82 km)
+Beograd ranžirna – Vršac gr.;38;130;0;KRAJ;;Београд ранжирна (zaglavlje);Beograd ranžirna A;16201;Beograd ranžirna = A (odluka korisnika)
+Beograd ranžirna – Vršac gr.;38;130;24;OK;;Београд Дунав;Beograd dunav;16005;
+Beograd ranžirna – Vršac gr.;38;130;45;OK;;ПАНЧЕВО ВАРОШ;Pančevo varoš;21001;
+Beograd ranžirna – Vršac gr.;38;130;61;OK;;Банатско Ново Село;Banatsko Novo Selo;21002;
+Beograd ranžirna – Vršac gr.;38;130;74;OK;;Владимировац;Vladimirovac;21003;
+Beograd ranžirna – Vršac gr.;38;130;82;OK;;Алибунар........-;Alibunar;21004;
+Beograd ranžirna – Vršac gr.;38;130;88;OK;;Банатски Карловац;Banatski Karlovac;21005;
+Beograd ranžirna – Vršac gr.;38;130;130;KRAJ;661;Вршац гр. (zaglavlje);Vršac gr.;21099;granična tačka 661
+(pruga od 134 km, strana 39);39;134;4;OK;;Зреъанин фабрика;Zrenjanin fabrika;22501;
+(pruga od 134 km, strana 39);39;134;42;OK;;Бока;Boka;21611;
+(pruga od 134 km, strana 39);39;134;65;OK;;Велика Греда;Velika Greda;21606;
+(pruga od 134 km, strana 39);39;134;71;OK;;Банатско Пландиште;Banatsko Plandište;21605;
+(pruga od 134 km, strana 39);39;134;108;OK;;Потпораь;Potporanj;21301;
+(pruga od 134 km, strana 39);39;134;132;OK;;Бела Црква;Bela Crkva;21305;
+Banatsko Miloševo – Subotica;40;84;0;KRAJ;;Банатско Милошево (zaglavlje);Banatsko Miloševo;22509;
+Banatsko Miloševo – Subotica;40;84;27;OK;;Остодмйево;Ostojićevo;22604;
+Banatsko Miloševo – Subotica;40;84;71;OK;;Биково. .’..-;Bikovo;23807;
+Banatsko Miloševo – Subotica;40;84;84;KRAJ;;Суботица (zaglavlje);Subotica;23450;

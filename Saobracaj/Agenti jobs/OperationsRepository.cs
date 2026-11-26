@@ -95,7 +95,20 @@ namespace Saobracaj.Agenti_jobs
             {
                 if (table == "OperativniPlanVozovi" && synchronizeStarts)
                     SynchronizeStartHistory(c);
-                return Db.Table(c, null, (table == "OperativniPlanVozovi" ? "SELECT *,CASE WHEN ParentTrainID IS NULL THEN N'Glavna' ELSE N'    Podred '+CAST(SegmentNo AS nvarchar(10)) END AS Deonica FROM dbo.OperativniPlanVozovi WHERE CompletionRecorded=0 ORDER BY COALESCE(RootTrainID,ID),SegmentNo,ID" : "SELECT * FROM dbo.[" + table + "] ORDER BY ID"));
+                // Vozovi: deonice raspuštenog voza ispod glavnog voza.
+                if (table == "OperativniPlanVozovi")
+                    return Db.Table(c, null, "SELECT *,CASE WHEN ParentTrainID IS NULL THEN N'Glavna' ELSE N'    Podred '+CAST(SegmentNo AS nvarchar(10)) END AS Deonica FROM dbo.OperativniPlanVozovi WHERE CompletionRecorded=0 ORDER BY COALESCE(RootTrainID,ID),SegmentNo,ID");
+                // Mreža i najave: vreme unosa i poslednje izmene po lokalnom vremenu, samo za čitanje (čuvaju se samo kolone za unos).
+                bool saVremenima = table == "OperativniPlanMreza" || table == "OperativniPlanNajave";
+                var data = Db.Table(c, null, "SELECT *" +
+                    (saVremenima ? ", DATEADD(minute, DATEDIFF(minute, GETUTCDATE(), GETDATE()), CreatedUtc) AS Uneto, DATEADD(minute, DATEDIFF(minute, GETUTCDATE(), GETDATE()), IzmenjenoUtc) AS PoslednjaIzmena" : "") +
+                    " FROM dbo.[" + table + "] ORDER BY ID");
+                if (saVremenima)
+                {
+                    data.Columns["Uneto"].ReadOnly = true;
+                    data.Columns["PoslednjaIzmena"].ReadOnly = true;
+                }
+                return data;
             }
         }
 

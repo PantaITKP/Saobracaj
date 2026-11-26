@@ -1,0 +1,277 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Configuration;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+
+namespace Saobracaj.Agent.CimProvera
+{
+    internal enum Rezim
+    {
+        /// <summary>Svi izveštaji idu samo na IzvestajAdresa (testiranje).</summary>
+        Test,
+        /// <summary>Dolazni: odgovor pošiljaocu; odlazni: obaveštenje pošiljaocu (sebi).</summary>
+        Live,
+    }
+
+    /// <summary>
+    /// Podešavanja iz App.config (Saobracaj.Agent.CimProvera.exe.config). Prijemna/odlazna adresa i režim se menjaju
+    /// samo ovde, bez izmene koda. Tajne su šifrovane DPAPI-jem (komanda --zastiti) ili u promenljivim okruženja.
+    /// </summary>
+    internal sealed class AgentConfig
+    {
+        public const string AgentNaziv = "CimProvera";
+
+        // Mail
+        public string Nalog;               // sanduče koje agent čita (dolazni = INBOX, odlazni = Sent)
+        public string Lozinka;
+        public string ImapHost; public int ImapPort; public bool ImapSsl;
+        public string SmtpHost; public int SmtpPort; public bool SmtpSsl;
+        public string DolazniFolder;
+        public string OdlazniFolder;       // prazno = poseban folder "Sent" sa servera
+        public bool CitajOdlazne;
+        public string PosiljalacIzvestaja; // From izveštaja (ključ From ili PosiljalacIzvestaja; podrazumevano = sanduče)
+        public string ReplyTo;             // Reply-To izveštaja (ključ ReplyTo; podrazumevano = From)
+        public Rezim Rezim;
+        /// <summary>v3.0.5: vrednost ključa Rezim tačno kako piše u config-u (prekidač: samo „Test“ ili „Live“ dozvoljavaju slanje; bez ključa = Test).</summary>
+        public string RezimTekst = "Test";
+        /// <summary>
+        /// v3.0.5: prekidač se proverava pri SVAKOM slanju – agent ponovo čita ključ Rezim iz exe.config (izmena važi odmah, bez restarta).
+        /// Null (CimRadionica, testovi) = <see cref="RezimTekst"/>.
+        /// </summary>
+        public Func<string> RezimSada;
+        /// <summary>v3.0.5: Live je dozvoljen samo uz odobren spisak pošiljalaca (adrese ili @domen; ključ OdobreniPosiljaoci).</summary>
+        public List<string> OdobreniPosiljaoci = new List<string>();
+        /// <summary>v3.0.5: dnevni sažetak na agenti@ – u prvom prolazu posle ovog sata, za prethodni dan (ključ DnevniSazetakSat; -1 = isključen).</summary>
+        public int DnevniSazetakSat = 7;
+        public string IzvestajAdresa;      // u režimu Test svi izveštaji idu ovde (ključ TestPrimalac ili IzvestajAdresa)
+        public List<string> KopijaNa = new List<string>();
+        /// <summary>v2.8.4 (10): adrese koje automatski prosleđuju poštu na agenti@ – ne idu u primaoce u Live režimu (ključ ProsledjivanjeNaAgenti).</summary>
+        public List<string> ProsledjivanjeNaAgenti = new List<string>();
+        public List<string> InterniDomeni = new List<string>();
+        public bool OdgovoriNaIspravanDolazni;
+        public bool ObavestiIspravanOdlazni;
+        public DateTime ImportOd;
+        public string UpozorenjaNa;
+
+        // Putanje
+        public string PravilaFolder;
+        public string PravilaFajl;
+        public string SablonFajl;
+        public string StanjeFolder;
+        /// <summary>v3.0: keš čitanja (prazno = StanjeFolder\kes); CimRadionica koristi jedan keš za sve radne prostore.</summary>
+        public string KesFolder;
+        /// <summary>v3.0 (tačka 5): arhiva sandučeta (.eml po UID-u + indeks.csv); prazno = bez arhive. Podrazumevano „arhiva“ pored exe-a.</summary>
+        public string ArhivaFolder;
+        public string LogFolder;
+        public int LogDana;
+
+        // Lokalno čitanje (bez spoljnih servisa i ključeva)
+        public string TessdataFolder;
+        public string OcrJezici;
+        /// <summary>Jezici za drugo čitanje strane kada obrazac pokazuje zemlju (hun, ita, ron, bul, slv, hrv).</summary>
+        public string OcrDodatniJezici;
+        public double OcrMinPouzdanostReci;
+        public double PragPouzdanosti;
+        public int MaxPokusaja;
+        public int MaxPrilogMB;
+
+        // Obrasci (šabloni) i pragovi poravnanja / mastila
+        public string ObrasciFolder;
+        public Citanje.PragoviPoravnanja PragPoravnanja = new Citanje.PragoviPoravnanja();
+        /// <summary>Mastilo (udeo površine) u rubrici iznad kog rubrika bez pročitanog teksta nije prazna nego nečitljiva.</summary>
+        public double PragMastila;
+        /// <summary>Gustina mastila u kvadratiću iznad koje je polje označeno (X).</summary>
+        public double PragOznake;
+        /// <summary>Gustina mastila u kvadratiću ispod koje je polje prazno; između = nesigurno.</summary>
+        public double PragPraznogPolja;
+        /// <summary>U režimu Test: JSON sa pročitanim rubrikama i slika okvira za svaki list (prazno = ne čuva se).</summary>
+        public string RezultatiFolder;
+        /// <summary>Kratka potvrda pošiljaocu kada je dolazni CIM ispravan („tovarni list je ispravan“).</summary>
+        public bool PotvrdaIspravnogDolaznog;
+        /// <summary>Potpis u mailu sa izveštajem: ime (prazno = potpis počinje odeljenjem), telefon, odeljenje, e-mail.</summary>
+        public string PotpisIme, PotpisTelefon, PotpisOdeljenje, PotpisEmail;
+
+        // v2.9.0: upis u privremene tabele planiranje.tmp* (posle provere; greška ne menja proveru ni izveštaj)
+        /// <summary>Upis poslova i teretnica u bazu (podrazumevano isključeno; na serveru true).</summary>
+        public bool UpisUBazu;
+        /// <summary>v3.0.3 (3.5, OP_919): izvor upisa u planiranje.tmp* – „Agent“ (podrazumevano) ili „Alat“ (CimRadionica).</summary>
+        public string IzvorUpisa = "Agent";
+        /// <summary>Konekcija za upis: samo Konekcija.dpapi (DPAPI pod servisnim nalogom) ili CIMPROVERA_KONEKCIJA (ručni test).</summary>
+        public string Konekcija;
+
+        public string Bazni => AppDomain.CurrentDomain.BaseDirectory;
+
+        public static AgentConfig Ucitaj()
+        {
+            var cfg = Ucitaj(ConfigurationManager.AppSettings);
+            // v3.0.5: prekidač – pri svakom slanju ključ Rezim se čita ponovo iz exe.config na disku
+            cfg.RezimSada = () => { ConfigurationManager.RefreshSection("appSettings"); return ConfigurationManager.AppSettings["Rezim"]; };
+            return cfg;
+        }
+
+        /// <summary>
+        /// Podešavanja iz appSettings. Adrese nisu u kodu: CitajSanduce (ili Nalog) = sanduče koje se čita i nalog za IMAP/SMTP,
+        /// From (ili PosiljalacIzvestaja), ReplyTo, TestPrimalac (ili IzvestajAdresa); prazno = isto kao sanduče.
+        /// </summary>
+        internal static AgentConfig Ucitaj(System.Collections.Specialized.NameValueCollection a)
+        {
+            string S(string k, string d) => string.IsNullOrWhiteSpace(a[k]) ? d : a[k].Trim();
+            int I(string k, int d) => int.TryParse(a[k], NumberStyles.Integer, CultureInfo.InvariantCulture, out var v) ? v : d;
+            bool B(string k, bool d) => string.IsNullOrWhiteSpace(a[k]) ? d : string.Equals(a[k].Trim(), "true", StringComparison.OrdinalIgnoreCase);
+            double D(string k, double d) => double.TryParse(a[k], NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : d;
+            List<string> L(string k, string d) => S(k, d).Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries).Select(x => x.Trim()).Where(x => x.Length > 0).ToList();
+
+            var cfg = new AgentConfig
+            {
+                Nalog = S("CitajSanduce", S("Nalog", "")),
+                ImapHost = S("ImapHost", "mail.kprevoz.co.rs"),
+                ImapPort = I("ImapPort", 993),
+                ImapSsl = B("ImapSsl", true),
+                SmtpHost = S("SmtpHost", "mail.kprevoz.co.rs"),
+                SmtpPort = I("SmtpPort", 465),
+                SmtpSsl = B("SmtpSsl", true),
+                DolazniFolder = S("DolazniFolder", "INBOX"),
+                OdlazniFolder = S("OdlazniFolder", ""),
+                CitajOdlazne = B("CitajOdlazne", true),
+                Rezim = string.Equals(S("Rezim", "Test"), "Live", StringComparison.OrdinalIgnoreCase) ? Rezim.Live : Rezim.Test,
+                RezimTekst = a["Rezim"] == null ? "Test" : a["Rezim"].Trim(),   // ključa nema = podrazumevano Test; prazna vrednost = prekidač ne pušta
+                OdobreniPosiljaoci = L("OdobreniPosiljaoci", ""),
+                DnevniSazetakSat = I("DnevniSazetakSat", 7),
+                InterniDomeni = L("InterniDomeni", "kprevoz.co.rs"),
+                KopijaNa = L("KopijaNa", ""),
+                ProsledjivanjeNaAgenti = L("ProsledjivanjeNaAgenti", ""),
+                OdgovoriNaIspravanDolazni = B("OdgovoriNaIspravanDolazni", true),
+                ObavestiIspravanOdlazni = B("ObavestiIspravanOdlazni", false),
+                ImportOd = DateTime.ParseExact(S("ImportOd", DateTime.Today.ToString("yyyy-MM-dd")), "yyyy-MM-dd", CultureInfo.InvariantCulture),
+
+                PravilaFolder = S("PravilaFolder", "pravila"),
+                PravilaFajl = S("PravilaFajl", "cim_validation_rules.json"),
+                SablonFajl = S("SablonFajl", @"sablon\cim_sablon.json"),
+                StanjeFolder = S("StanjeFolder", "stanje"),
+                LogFolder = S("LogFolder", "logs"),
+                LogDana = I("LogDana", 90),
+
+                TessdataFolder = S("TessdataFolder", "tessdata"),
+                OcrJezici = S("OcrJezici", "eng+deu+fra+srp_latn+srp"),
+                OcrDodatniJezici = S("OcrDodatniJezici", "hun+ita+ron+bul+slv+hrv"),
+                OcrMinPouzdanostReci = double.TryParse(a["OcrMinPouzdanostReci"], NumberStyles.Float, CultureInfo.InvariantCulture, out var mp) ? mp : 0.3,
+                PragPouzdanosti = double.TryParse(a["PragPouzdanosti"], NumberStyles.Float, CultureInfo.InvariantCulture, out var prag) ? prag : 0.6,
+                MaxPokusaja = I("MaxPokusaja", 3),
+                MaxPrilogMB = I("MaxPrilogMB", 30),
+
+                ObrasciFolder = S("ObrasciFolder", @"sablon\obrasci"),
+                PragMastila = D("PragMastila", 0.004),
+                PragOznake = D("PragOznake", 0.15),
+                PragPraznogPolja = D("PragPraznogPolja", 0.05),
+                RezultatiFolder = S("RezultatiFolder", @"testovi\rezultati"),
+                PotvrdaIspravnogDolaznog = B("PotvrdaIspravnogDolaznog", false),
+                PotpisIme = S("PotpisIme", ""),
+                PotpisTelefon = S("PotpisTelefon", ""),
+                PotpisOdeljenje = S("PotpisOdeljenje", "Priprema saobraćaja"),
+                PotpisEmail = S("PotpisEmail", "priprema@kprevoz.co.rs"),
+            };
+            cfg.PragPoravnanja = new Citanje.PragoviPoravnanja
+            {
+                MinSidara = I("MinSidara", 12),
+                MinPoTrecini = I("MinSidaraPoTrecini", 2),
+                MaxOdstupanje = D("MaxOdstupanjePoravnanja", 0.006),
+                MinUdeoTeksta = D("MinUdeoTekstualnihSidara", 0.8),
+            };
+            cfg.ObrasciFolder = Apsolutna(cfg.ObrasciFolder);
+            if (cfg.RezultatiFolder.Length > 0) cfg.RezultatiFolder = Apsolutna(cfg.RezultatiFolder);
+            cfg.PosiljalacIzvestaja = S("From", S("PosiljalacIzvestaja", cfg.Nalog));
+            cfg.ReplyTo = S("ReplyTo", cfg.PosiljalacIzvestaja);
+            cfg.IzvestajAdresa = S("TestPrimalac", S("IzvestajAdresa", cfg.Nalog));
+            cfg.UpozorenjaNa = S("UpozorenjaNa", cfg.IzvestajAdresa);
+
+            cfg.PravilaFolder = Apsolutna(cfg.PravilaFolder);
+            cfg.SablonFajl = Apsolutna(cfg.SablonFajl);
+            cfg.TessdataFolder = Apsolutna(cfg.TessdataFolder);
+            cfg.StanjeFolder = Apsolutna(cfg.StanjeFolder);
+            var arh = S("ArhivaFolder", "arhiva");
+            cfg.ArhivaFolder = arh == "-" ? "" : Apsolutna(arh);
+            cfg.LogFolder = Apsolutna(cfg.LogFolder);
+
+            cfg.Lozinka = Tajna("Lozinka", "CIMPROVERA_LOZINKA");
+            cfg.UpisUBazu = B("UpisUBazu", false);
+            cfg.IzvorUpisa = string.Equals(S("IzvorUpisa", "Agent"), "Alat", StringComparison.OrdinalIgnoreCase) ? "Alat" : "Agent";
+            cfg.Konekcija = KonekcijaIz(Tajna("Konekcija", "CIMPROVERA_KONEKCIJA"), S("Konekcija", ""));
+            return cfg;
+        }
+
+        /// <summary>
+        /// Konekcija za upis samo iz Konekcija.dpapi (DPAPI pod servisnim nalogom, Instaliraj.ps1) ili promenljive CIMPROVERA_KONEKCIJA
+        /// (ručni test). Connection string u otvorenom tekstu (ključ „Konekcija“) se ne koristi – null, upozorenje bez sadržaja konekcije.
+        /// </summary>
+        internal static string KonekcijaIz(string tajna, string otvoreno)
+        {
+            if (!string.IsNullOrWhiteSpace(otvoreno)) OtvorenaKonekcija = true;
+            return string.IsNullOrWhiteSpace(tajna) ? null : tajna.Trim();
+        }
+
+        /// <summary>U config-u je connection string u otvorenom tekstu (ključ „Konekcija“) – ne koristi se.</summary>
+        public static bool OtvorenaKonekcija;
+
+        /// <summary>Relativna putanja se računa od foldera exe-a.</summary>
+        public static string Apsolutna(string p) =>
+            Path.IsPathRooted(p) ? p : Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, p));
+
+        public bool JeInterni(string adresa)
+        {
+            if (string.IsNullOrEmpty(adresa)) return false;
+            var at = adresa.LastIndexOf('@');
+            var domen = at >= 0 ? adresa.Substring(at + 1) : adresa;
+            return InterniDomeni.Any(d => string.Equals(d, domen.Trim(), StringComparison.OrdinalIgnoreCase));
+        }
+
+        /// <summary>
+        /// Tajna iz appSettings "&lt;kljuc&gt;.dpapi" (šifrovano pod nalogom koji pokreće agent) ili iz promenljive okruženja.
+        /// Vrednost u otvorenom tekstu u config-u se ne čita.
+        /// </summary>
+        public static string Tajna(string kljuc, string promenljiva)
+        {
+            var sifrovano = ConfigurationManager.AppSettings[kljuc + ".dpapi"];
+            var izOkruzenja = Environment.GetEnvironmentVariable(promenljiva);
+            if (!string.IsNullOrWhiteSpace(sifrovano))
+            {
+                try
+                {
+                    var bytes = ProtectedData.Unprotect(Convert.FromBase64String(sifrovano.Trim()), Entropija, Opseg);
+                    return Encoding.UTF8.GetString(bytes);
+                }
+                catch (CryptographicException)
+                {
+                    // Šifrovano pod drugim nalogom, ili je servisnom nalogu u međuvremenu postavljena nova lozinka
+                    // (Instaliraj.ps1) pa stari DPAPI ključ više ne važi: vrednost se tretira kao nepodešena.
+                    NedesifrovaneTajne.Add(kljuc);
+                }
+            }
+            return izOkruzenja;
+        }
+
+        /// <summary>Tajne iz config-a koje postoje, ali ne mogu da se dešifruju pod trenutnim nalogom.</summary>
+        public static readonly List<string> NedesifrovaneTajne = new List<string>();
+
+        /// <summary>DPAPI vrednost (base64, iz --zastiti) → tekst; null ako ne može da se dešifruje pod trenutnim nalogom.</summary>
+        public static string Desifruj(string base64)
+        {
+            if (string.IsNullOrWhiteSpace(base64)) return null;
+            try { return Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(base64.Trim()), Entropija, Opseg)); }
+            catch (CryptographicException) { return null; }
+            catch (FormatException) { return null; }
+        }
+
+        public static string Zastiti(string vrednost) =>
+            Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(vrednost), Entropija, Opseg));
+
+        private static readonly byte[] Entropija = Encoding.UTF8.GetBytes("Saobracaj.Agent.CimProvera");
+
+        private static DataProtectionScope Opseg =>
+            string.Equals(ConfigurationManager.AppSettings["DpapiOpseg"], "LocalMachine", StringComparison.OrdinalIgnoreCase)
+                ? DataProtectionScope.LocalMachine : DataProtectionScope.CurrentUser;
+    }
+}
