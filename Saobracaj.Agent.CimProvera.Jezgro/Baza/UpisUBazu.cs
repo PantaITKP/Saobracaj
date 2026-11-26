@@ -152,6 +152,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
             istiListIzUid.Clear();
             dokumentiMaila.Clear();
             priloziMaila.Clear();
+            noviPosloviMaila.Clear();
             grupaDokumenata.Clear();   // v3.2: poslovi ovog maila (znak „ista prepiska“ i Grupa događaja) – samo za tekući mail
             spiskoviMaila.Clear();
             var svoja = spoljna == null;
@@ -237,9 +238,11 @@ namespace Saobracaj.Agent.CimProvera.Baza
             }
             var spojeni = SpojiKopije(listovi);
             if (spojeni.Count < listovi.Count) ishod.Napomene.Add(listovi.Count + " listova = " + spojeni.Count + " tovarnih listova (kopije spojene)");
+            var vozoviMaila = new List<(VozListova voz, int id)>();
             foreach (var voz in Vozovi(spojeni))
             {
                 var id = UpisiVoz(voz, m, ishod);
+                vozoviMaila.Add((voz, id));
                 foreach (var l in voz.Listovi)
                 {
                     posloviMaila.Add((id, l.P));
@@ -293,8 +296,11 @@ AND Kreirano >= DATEADD(day, -@dana, SYSDATETIME())" + Iz(), "@j", id, "@v", p.B
                     if (vezano > 0) ishod.Napomene.Add("naknadno vezano " + vezano + " događaja BROJ_VOZA " + p.BrojVoza + " za posao " + id);
                 }
 
-            // 4. CIT 7 povezan sa poslom
-            foreach (var c7 in r.Cit7) PrimeniCit7(c7, DokId(c7.Fajl), m, ishod);
+            // 4. CIT 7 povezan sa poslom – v3.2.4 (B1): posle svih tovarnih listova i spiskova ovog maila, jer menja već upisano
+            var promenjenaStanica2 = new List<int>();
+            foreach (var c7 in r.Cit7) if (PrimeniCit7(c7, DokId(c7.Fajl), m, ishod) is int pj) promenjenaStanica2.Add(pj);
+            // v3.2.4 (B4): posle primene CIT 7 (nova Stanica2) ponovo se traži par grupa za poslove ovog maila
+            foreach (var a in promenjenaStanica2.Distinct()) PonovoParPosleCit7(a, vozoviMaila, m, ishod);
 
             // 5. v3.0 (2.10): događaji iz teksta maila
             UpisiDogadjaje(m, ishod);
@@ -365,6 +371,42 @@ VALUES (@j, @d, @t, @mid, @m, @vr, @vt, @z, @v, @r, @jez, @p" + (saGrupom ? ", @
                     Istorija(jobId, null, null, null, null, dokId, "DOGADJAJ", red);
             }
             if (upisano > 0) ishod.Napomene.Add("događaja iz teksta maila: " + upisano);
+        }
+
+        /// <summary>v3.2.4 (B4): poslovi otvoreni u tekućem mailu (INSERT) – samo takav posao sme da se spoji sa drugim posle CIT 7.</summary>
+        private readonly HashSet<int> noviPosloviMaila = new HashSet<int>();
+
+        /// <summary>
+        /// v3.2.4 (B4): CIT 7 je posao <paramref name="a"/> dao novu Stanicu2 – za svaki drugi posao otvoren u ovom mailu (dolazak/odlazak) ponovo se traži par
+        /// grupa (ista pravila: Stanica2, znak para, kola). Kada je par upravo posao A, posao B se briše (otvoren je u ovom mailu, nema ranijih podataka), a
+        /// njegova grupa se ponovo upisuje – u posao A. Bez znaka para ništa se ne spaja.
+        /// </summary>
+        private void PonovoParPosleCit7(int a, List<(VozListova voz, int id)> vozovi, MailZaUpis m, IshodUpisa ishod)
+        {
+            for (int i = 0; i < vozovi.Count; i++)
+            {
+                var (voz, b) = vozovi[i];
+                if (b == a || !noviPosloviMaila.Contains(b) || voz.Listovi.Count == 0) continue;
+                var l0 = voz.Listovi.OrderByDescending(x => !x.P.Prazna).ThenByDescending(x => x.BrojKola).First();
+                if (l0.P.VrstaLista != "DOLAZAK" && l0.P.VrstaLista != "ODLAZAK") continue;
+                var (par, opis) = ParGrupa(voz, m, ishod);
+                if (par != a) continue;
+                foreach (var t in Kolona("SELECT ID FROM planiranje.tmpTeretnica WHERE JobID = @b", "@b", b).Select(int.Parse).ToList())
+                    Izvrsi("UPDATE planiranje.tmpTeretnica SET JobID = @a WHERE ID = @t", "@a", a, "@t", t);
+                Izvrsi("UPDATE planiranje.tmpDokument SET JobID = NULL WHERE JobID = @b", "@b", b);
+                if (Skalar("SELECT OBJECT_ID(N'planiranje.tmpJobsDogadjaj', N'U')") != null) Izvrsi("UPDATE planiranje.tmpJobsDogadjaj SET JobID = @a WHERE JobID = @b", "@a", a, "@b", b);
+                Izvrsi("DELETE FROM planiranje.tmpJobsPolje WHERE JobID = @b; DELETE FROM planiranje.tmpJobsIstorija WHERE JobID = @b; DELETE FROM planiranje.tmpJobs WHERE ID = @b", "@b", b);
+                noviPosloviMaila.Remove(b); grupaDokumenata.Remove(b); ishod.NovihPoslova--;
+                var novi = UpisiVoz(voz, m, ishod);
+                foreach (var l in voz.Listovi)
+                    foreach (var did in l.SviDokumenti.Distinct())
+                        Izvrsi("UPDATE planiranje.tmpDokument SET JobID = ISNULL(JobID, @j), KljucPosiljke = ISNULL(KljucPosiljke, @k) WHERE ID = @d", "@j", novi, "@k", PodaciPosla.Skrati(l.P.KljucPosiljke, 200), "@d", did);
+                foreach (var t in Kolona("SELECT ID FROM planiranje.tmpTeretnica WHERE JobID = @a AND ISNULL(Zamenjena, 0) = 0", "@a", novi).Select(int.Parse).ToList())
+                    PosaoIzTeretnice(novi, t, Skalar("SELECT DokumentID FROM planiranje.tmpTeretnica WHERE ID = @t", "@t", t) is int dt ? dt : (int?)null, "SPISAK_KOLA", ishod);
+                Istorija(novi, null, null, null, null, null, "PAR_GRUPA", PodaciPosla.Skrati("posle CIT 7 (nova Stanica2): grupa posla " + b + " spojena sa poslom " + novi + " – " + opis + "; posao " + b + " je obrisan", 400));
+                ishod.Interno.Add("Posao " + b + " (otvoren u ovom mailu) spojen sa poslom " + novi + " posle primene CIT 7 – nova Stanica2, par grupa: " + opis + "; posao " + b + " je obrisan.");
+                vozovi[i] = (voz, novi);
+            }
         }
 
         /// <summary>v2.9.2: poslovi tovarnih listova maila koji se upisuje (za prebacivanje teretnice istog spiska).</summary>
@@ -723,6 +765,7 @@ OUTPUT INSERTED.ID VALUES (@mid, @uid, @san, @pos, @nas, @pri, @ime, @h, @tip, @
                 arg.AddRange(new object[] { "@Napomena", (object)NapomenaRedovi(null, p.Napomene) ?? DBNull.Value, "@Kreirao", Korisnik, "@dok", (object)dokId ?? DBNull.Value });
                 var novi = Convert.ToInt32(Skalar(sql, arg.ToArray()));
                 foreach (var po in p.Poreklo) UpisiPoreklo(novi, null, po, dokId);
+                noviPosloviMaila.Add(novi);   // v3.2.4 (B4)
                 Istorija(novi, null, null, null, "Ključ " + p.KljucPosiljke, dokId, "NOVI_POSAO", null);
                 MailUIstoriju(novi, m, dokId, "NOVI_POSAO");
                 ishod.NovihPoslova++;

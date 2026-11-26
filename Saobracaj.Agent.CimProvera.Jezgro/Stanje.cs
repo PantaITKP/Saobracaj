@@ -70,6 +70,9 @@ namespace Saobracaj.Agent.CimProvera
         public Dictionary<string, PorukaStanje> Poruke { get; set; } = new Dictionary<string, PorukaStanje>();
         public Dictionary<string, DateTime> Upozorenja { get; set; } = new Dictionary<string, DateTime>();
 
+        /// <summary>v3.2.4 (E): prekid veze sa sandučetom u toku (null = veza radi).</summary>
+        public PrekidVeze PrekidSanduceta { get; set; }
+
         /// <summary>
         /// Posle komande reset-stanje: obrađuju se samo poruke koje su u sanduče stigle od ovog trenutka; starije se
         /// preskaču bez preuzimanja. Null = bez nulte tačke (čita se od ImportOd).

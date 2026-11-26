@@ -175,7 +175,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
         public void GK30_greske_bez_r7_i_r57()
         {
             var i = Mail("GK30", "ste.obr06@gmail.com");
-            ImaGresku(i, "4", "R4"); ImaR16BezOvere(i); ImaGresku(i, "25", "R25-MASA"); ImaBezOvere(i, "R29", "29"); ImaR62Oblik(i);
+            ImaGresku(i, "4", "R4"); ImaR16BezOvere(i); ImaBezOvere(i, "R25-MASA", "25"); ImaBezOvere(i, "R29", "29"); ImaR62Oblik(i);
             NemaGreske(i, "7"); Assert.IsFalse(Nalazi(i).Any(n => n.Rubrika == "57"), Opis(i));
             Assert.IsFalse(Nalazi(i).Any(n => n.Pravilo == "CITLJIVOST"), "PDF sa poljima nije sken");
             var r4 = Nalazi(i).First(n => n.Pravilo == "R4");
@@ -249,7 +249,8 @@ namespace Saobracaj.Agent.CimProvera.Tests
         public void Engleski_izvestaj_bez_cirilice_i_srpskih_reci()
         {
             // v2.8.4: GK30 više nije u spisku – r62 preduzeće 3212 upisano anotacijom, pa je KP tovarni list (samo interni izveštaj, na srpskom)
-            foreach (var (s, od) in new[] { ("55_16261", "filep.veronika@rthkft.hu"), ("CIM COAL 16", "tibor.tasnadi@pspcargo.ro") })
+            // v3.2.4 (G): CIM COAL 16 više nema grešaka (r25 bez pečata – upozorenje) – izveštaj je interni, na srpskom
+            foreach (var (s, od) in new[] { ("55_16261", "filep.veronika@rthkft.hu") })
             {
                 var i = Mail(s, od);
                 Assert.IsTrue(i.Engleski, s);
@@ -448,11 +449,14 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.IsFalse(sp.MasaUpisana, "na spisku je samo tara");
             Assert.IsTrue(sp.Kola.All(k => k.Prazna), "kola su označena „Empty“");
             var n = Nalazi(i).Single(x => x.Pravilo == "R25-MASA");
-            Assert.AreEqual(Tezina.Greska, n.Tezina);
+            // v3.2.4 (G): bez pečata prevoznika – upozorenje; list više nema grešaka, pa je izveštaj interni (na srpskom, odluka 21.11.)
+            Assert.AreEqual(Tezina.Upozorenje, n.Tezina);
+            Assert.AreEqual(Izvestaj.RazlogBezGresaka, Izvestaj.RazlogInternog(i.Provera, pravila));
             StringAssert.Contains(n.Detalj, "wagon list 16.xlsx");
-            StringAssert.Contains(n.Detalj, "marked as empty");
+            StringAssert.Contains(n.Detalj, "označena kao prazna");
             // v2.8.2: „Netto: / Tare: / Brutto:“ bez brojeva – masa nije upisana kao broj; tara sa spiska (33 kola, 703 t) je prava vrednost
-            StringAssert.Contains(n.Tekst, "the mass is not entered as a number");
+            StringAssert.Contains(n.Tekst, "masa nije upisana kao broj");
+            StringAssert.Contains(n.Tekst, "Posle overe (pečat prevoznika) ovo će se smatrati greškom.");
             Assert.AreEqual(703000d, sp.TaraKg);
             CollectionAssert.AreEqual(new[] { "X kg", "703 000 kg", "X kg" }, n.DopunaRedovi, "redovi obrasca: Netto, Tare, Brutto; hiljade razmakom");
             Assert.IsTrue(n.DopunaUzOznake);
@@ -463,7 +467,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
         {
             var i = Mail("GK30", "ste.obr06@gmail.com");
             var n = Nalazi(i).Single(x => x.Pravilo == "R25-MASA");
-            Assert.AreEqual(Tezina.Greska, n.Tezina);
+            Assert.AreEqual(Tezina.Upozorenje, n.Tezina, "v3.2.4 (G): bez pečata prevoznika – upozorenje");
             // v2.8.4: r62 preduzeće 3212 upisano anotacijom → KP tovarni list, interni izveštaj na srpskom (ranije engleski: „the mass is not entered as a number“)
             Assert.IsTrue(i.Provera.Listovi.Single().KpRezim, "r62 preduzeće 3212 upisano anotacijom");
             CollectionAssert.AreEqual(new[] { "X kg", "X kg", "X kg" }, n.DopunaRedovi, "redovi T= / N= / G=");

@@ -36,6 +36,9 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         public double PouzdanostVrste;
         public Dictionary<string, ApiRubrika> Rubrike = new Dictionary<string, ApiRubrika>(StringComparer.OrdinalIgnoreCase);
         public bool IzKesa;
+        /// <summary>v3.2.4 (F, odluka 26.11.): za stranu „ostalo“ – šta strana jeste (faktura, carinska/tranzitna deklaracija, potvrda…) i citat sa strane
+        /// koji to pokazuje (naslov, natpis). Samo uz <see cref="CitanjeApi.SistemVrsta"/>.</summary>
+        public string OpisVrste = "", CitatVrste = "";
         /// <summary>v3.2: tokeni ovog poziva (0 kada je iz keša).</summary>
         public int Ulaz, Izlaz, KesUpis, KesCitanje;
     }
@@ -88,6 +91,17 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             + "- r24: NHM code digits as written.\n"
             + "If the page is upside down or rotated, read it in its correct orientation.\n"
             + "Never guess a character. Never copy content from one box into another. Never fill a box from general knowledge or from another page.";
+
+        /// <summary>
+        /// v3.2.4 (F, odluka 26.11.): uputstvo za stranu koja liči na obrazac CIM/CUV, a nije pročitana kao tovarni list – isto kao <see cref="Sistem"/>,
+        /// uz „opis_vrste“ i „citat_vrste“ (šta strana jeste i natpis sa strane koji to dokazuje). Poseban ključ keša – ostale strane se ne šalju ponovo.
+        /// </summary>
+        internal const string SistemVrsta = Sistem + "\n"
+            + "This page only LOOKS like a consignment note form. Decide first what it really is. Add two fields to the JSON:\n"
+            + "- \"opis_vrste\": what the page is, in a few English words (e.g. \"commercial invoice\", \"transit declaration T1\", \"export declaration\", \"phytosanitary certificate\", "
+            + "\"delivery note\", \"CMR road consignment note\", \"back side of a consignment note\", \"CIM consignment note\").\n"
+            + "- \"citat_vrste\": the title or printed words on the page that show this, copied exactly as written (empty if there are none).\n"
+            + "Use \"vrsta\":\"ostalo\" for anything that is not the front side of a CIM consignment note, CUV wagon note or CIT 23 wagon list.";
 
         /// <summary>v3.2 (tačka 3): uputstvo za stranu spiska kola (CIT 23 / Wagenliste) – brojevi kola i mase po kolima.</summary>
         internal const string SistemSpisak = "You read ONE scanned page of a railway wagon list (CIT 23 / Wagenliste / spisak kola) for the Serbian rail operator Kombinovani prevoz.\n"
@@ -442,7 +456,8 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             var i = t.IndexOf('{'); var j = t.LastIndexOf('}');
             if (i < 0 || j <= i) throw new FormatException("API odgovor nije JSON");
             var o = JObject.Parse(t.Substring(i, j - i + 1));
-            var s = new ApiStrana { Vrsta = (string)o["vrsta"] ?? "", PouzdanostVrste = (double?)o["pouzdanost_vrste"] ?? 0 };
+            var s = new ApiStrana { Vrsta = (string)o["vrsta"] ?? "", PouzdanostVrste = (double?)o["pouzdanost_vrste"] ?? 0,
+                                    OpisVrste = ((string)o["opis_vrste"] ?? "").Trim(), CitatVrste = ((string)o["citat_vrste"] ?? "").Trim() };
             foreach (var p in (o["rubrike"] as JObject)?.Properties() ?? Enumerable.Empty<JProperty>())
                 if (p.Value is JObject r)
                     s.Rubrike[p.Name.TrimStart('r', 'R')] = new ApiRubrika { Vrednost = (string)r["vrednost"] ?? "", Citat = (string)r["citat"] == "=" ? (string)r["vrednost"] ?? "" : (string)r["citat"] ?? "", Pouzdanost = (double?)r["pouzdanost"] ?? 0 };

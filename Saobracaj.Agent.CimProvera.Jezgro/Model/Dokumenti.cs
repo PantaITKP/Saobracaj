@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
@@ -513,5 +513,22 @@ namespace Saobracaj.Agent.CimProvera.Model
         /// <summary>Strane skena sa niskom pouzdanošću OCR-a (ispod 0,75) koje nisu tovarni list: ako u mailu nema tovarnog lista,
         /// to nije dokaz da ga nema – ručna provera (v2.8).</summary>
         [Interni] public List<int> NisaPouzdanost { get; set; } = new List<int>();
+        /// <summary>v3.2.4 (F, odluka 26.11.): strane koje liče na obrazac CIM/CUV, a API ih sa ≥ 0,90 i citatom sa strane prepoznaje kao drugi dokument –
+        /// ne računaju se kao nepročitane; mail ih vraća na ručnu proveru kada naslov/tekst pominje CIM/CUV ili u mailu postoji tovarni list.</summary>
+        [Interni] public List<ApiOdbacenaStrana> ApiOdbacene { get; set; } = new List<ApiOdbacenaStrana>();
+    }
+
+    /// <summary>v3.2.4 (F): strana koju je API odbacio kao ne-tovarni list.</summary>
+    internal sealed class ApiOdbacenaStrana
+    {
+        public int Strana { get; set; }
+        public string Vrsta { get; set; } = "";
+        public string Citat { get; set; } = "";
+        public double Pouzdanost { get; set; }
+        /// <summary>Napomena „liči na obrazac … ručna provera“ koja se vraća kada uslov ručne provere važi.</summary>
+        public string Napomena { get; set; } = "";
+        /// <summary>„API: nije tovarni list – commercial invoice (0,97), „INVOICE““</summary>
+        public string Opis() => "API: nije tovarni list – " + Vrsta + " (" + Pouzdanost.ToString("0.00", System.Globalization.CultureInfo.GetCultureInfo("sr-Latn-RS")) + ")"
+                                + (Citat.Length > 0 ? ", „" + (Citat.Length > 80 ? Citat.Substring(0, 79) + "…" : Citat).Replace("\n", " ").Replace("\r", "") + "“" : "");
     }
 }

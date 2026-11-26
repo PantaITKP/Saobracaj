@@ -925,15 +925,18 @@ namespace Saobracaj.Agent.CimProvera.Pravila
             if ((r.Popunjena || r.Status == StatusRubrike.Oznake || Regex.IsMatch(tekst25, @"[\p{L}.…]")) && !Prazno(tekst25) && !upucuje && !Regex.IsMatch(tekst25, @"\d{2,}"))
             {
                 var upisano = Regex.Replace(Regex.Replace(tekst25, @"\s*\n\s*", " / "), @"\s+", " ").Trim();
-                yield return new Pogodak("25", "r25-masa")
+                // v3.2.4 (G, Eurolog CIM 280 „Tara: … Netto: … Bruto: …“ pre utovara): bez pečata upozorenje, overen list greška
+                foreach (var x in PoOveri(k, new Pogodak("25", "r25-masa")
                 {
                     Poruka = k.U.Engleski ? "Box 25: the mass is not entered as a number." : "Rubrika 25: masa nije upisana kao broj.",
-                }.D((k.U.Engleski ? "The mass is not entered as a number. Entered: „" : "Masa nije upisana kao broj. Upisano: „") + upisano + "“." + spisakBezMase);
+                }.D((k.U.Engleski ? "The mass is not entered as a number. Entered: „" : "Masa nije upisana kao broj. Upisano: „") + upisano + "“." + spisakBezMase), true))
+                    yield return x;
                 yield break;
             }
-            yield return P("25", "r25-masa").D((r.Status == StatusRubrike.Oznake ? (k.U.Engleski ? "Only the form labels are entered, without values." : "Upisane su samo oznake, bez vrednosti.")
+            foreach (var x in PoOveri(k, P("25", "r25-masa").D((r.Status == StatusRubrike.Oznake ? (k.U.Engleski ? "Only the form labels are entered, without values." : "Upisane su samo oznake, bez vrednosti.")
                 : upucuje && k.Spiskovi.Count == 0 ? (k.U.Engleski ? "Box 25 refers to the wagon list, but no wagon list with masses is attached." : "Rubrika 25/21 upućuje na spisak kola, a spisak sa masom nije priložen.")
-                : (k.U.Engleski ? "(box is empty)" : "(rubrika je prazna)")) + spisakBezMase);
+                : (k.U.Engleski ? "(box is empty)" : "(rubrika je prazna)")) + spisakBezMase), true))
+                yield return x;
         }
 
         // iznos: 1–3 cifre sa grupama hiljada ili ceo broj bez vodeće nule, opciono decimale („,-“), opciono oznaka valute pre ili posle
@@ -980,12 +983,17 @@ namespace Saobracaj.Agent.CimProvera.Pravila
         /// šifra preduzeća). Sa pečatom ili potpisom prevoznika – greška; bez pečata (radna verzija) – upozorenje uz napomenu „Posle overe
         /// (pečat prevoznika) nedostatak će se smatrati greškom.“; pečat nije pouzdano prepoznat – upozorenje + INTERNO.
         /// </summary>
-        private static IEnumerable<Pogodak> PoOveri(Kontekst k, Pogodak pg)
+        /// <remarks>
+        /// v3.2.4 (G, odluka 26.11.): isto pravilo i za r29 datum u budućnosti, r25 masa nije upisana i X26 spisak naveden a nije priložen –
+        /// <paramref name="ovo"/>: rečenica „Posle overe (pečat prevoznika) ovo će se smatrati greškom.“
+        /// </remarks>
+        private static IEnumerable<Pogodak> PoOveri(Kontekst k, Pogodak pg, bool ovo = false)
         {
             var o = OveraPrevoznika(k);
             if (o == Overa.Da) { yield return pg; yield break; }
             pg.Tezina = Tezina.Upozorenje;
-            pg.Dodatak = ((pg.Dodatak ?? "") + (k.U.Engleski ? " After validation (carrier's stamp) the missing data will be treated as an error." : " Posle overe (pečat prevoznika) nedostatak će se smatrati greškom.")).Trim();
+            pg.Dodatak = ((pg.Dodatak ?? "") + (ovo ? (k.U.Engleski ? " After validation (carrier's stamp) this will be treated as an error." : " Posle overe (pečat prevoznika) ovo će se smatrati greškom.")
+                                                     : (k.U.Engleski ? " After validation (carrier's stamp) the missing data will be treated as an error." : " Posle overe (pečat prevoznika) nedostatak će se smatrati greškom."))).Trim();
             yield return pg;
             if (o == Overa.Nesigurno)
             {
@@ -1015,9 +1023,11 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                 yield return P("29", "r29-mesto").D((k.U.Engleski ? "Instead of a place, a company name is entered: „" : "Umesto mesta upisan je naziv firme: „") + r.Mesto + "“.");
             // "datum nije u budućnosti" – isti problem kao X25 (prikazuje se jednom)
             var d = Datum(r.Datum, k.U.ReferentniDatum.Year);
+            // v3.2.4 (G): radna verzija bez pečata – upozorenje (verovatno planirani datum otpreme), overen list – greška
             if (d.HasValue && d.Value.Date > k.U.ReferentniDatum.Date)
-                yield return P("29", "r29-buducnost").S("date", d.Value.ToString("dd.MM.yyyy"))
-                    .D((k.U.Engleski ? "The date " : "Datum ") + d.Value.ToString("dd.MM.yyyy") + (k.U.Engleski ? " is in the future." : " je u budućnosti."));
+                foreach (var x in PoOveri(k, P("29", "r29-buducnost").S("date", d.Value.ToString("dd.MM.yyyy"))
+                    .D((k.U.Engleski ? "The date " : "Datum ") + d.Value.ToString("dd.MM.yyyy") + (k.U.Engleski ? " is in the future." : " je u budućnosti.")), true))
+                    yield return x;
             // "datum <= r16": priručnik (Prilog 2, rubr. 29) to ne propisuje → samo X14 (upozorenje), vidi odluku u istoriji pravila v2.1.
         }
 
@@ -1688,8 +1698,10 @@ namespace Saobracaj.Agent.CimProvera.Pravila
             if (k.SpiskoviSaDosijeom.Count > 0 || !R9Pominje(k, TipDokumenta.SpisakKola)) yield break;   // v2.8.4: i iz dosijea
             var pomen = k.C.R9.Stavke.Select(s => (s.Sifra + " " + s.Tekst).Trim()).Concat(new[] { (k.C.R9.Tekst ?? "").Replace("\n", " / ") })
                 .FirstOrDefault(x => Pominje(x, TipDokumenta.SpisakKola)) ?? "";
-            yield return P("9", "spisak-nije-prilozen")
-                .D((k.U.Engleski ? "Box 9: „" : "U rubrici 9 piše „") + pomen + (k.U.Engleski ? "“, but no wagon list is attached to the mail." : "“, a spisak kola nije priložen u mailu."));
+            // v3.2.4 (G): spisak često stiže posebnim mailom – bez pečata upozorenje, overen list greška
+            foreach (var x in PoOveri(k, P("9", "spisak-nije-prilozen")
+                .D((k.U.Engleski ? "Box 9: „" : "U rubrici 9 piše „") + pomen + (k.U.Engleski ? "“, but no wagon list is attached to the mail." : "“, a spisak kola nije priložen u mailu.")), true))
+                yield return x;
         }
 
         /// <summary>X27: prilog naveden u r9 (faktura, EUR.1, sertifikat…), a nije u mailu – upozorenje.</summary>
@@ -1758,6 +1770,8 @@ namespace Saobracaj.Agent.CimProvera.Pravila
 
         private static IEnumerable<Pogodak> X25(Kontekst k)
         {
+            // v3.2.4 (G): R29 i X25 za isti datum su jedan nalaz – kada je R29 u pravilima, on ga prijavljuje (uz pravilo pečata)
+            if (k.P.PoId.ContainsKey("R29")) yield break;
             var d = Datum(k.C.R29.Datum, k.U.ReferentniDatum.Year);
             if (d.HasValue && d.Value.Date > k.U.ReferentniDatum.Date) yield return P("29", "r29-buducnost").S("date", d.Value.ToString("dd.MM.yyyy"));
         }

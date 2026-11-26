@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -269,6 +269,7 @@ namespace Saobracaj.Agent.CimProvera
 
                 Ishod ishod;
                 obrada.NaslovMaila = m.Subject;
+                obrada.TeloMaila = TeloMaila(m);
                 // v2.8.4 (8): dosije pošiljke (stanje\posiljke.json): nit, naslov, ključ lista, r8, kola
                 obrada.Dosije = Dosije.Ucitaj(cfg.StanjeFolder);
                 obrada.MailDosijea = new MailZaDosije

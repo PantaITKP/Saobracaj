@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -55,7 +55,7 @@ namespace Saobracaj.Agent.CimProvera.Radionica
             {
                 o["klasifikacija"] = new JObject
                 {
-                    ["prilozi"] = new JArray(ishod.OpisPriloga), ["preskoceno"] = new JArray(ishod.Preskoceno), ["nisu_procitani"] = new JArray(ishod.NisuProcitani),
+                    ["prilozi"] = new JArray(ishod.OpisPriloga), ["preskoceno"] = new JArray(ishod.Preskoceno), ["nisu_procitani"] = new JArray(ishod.NisuProcitani), ["api_odbacene"] = new JArray(ishod.ApiOdbacene),
                     ["neprepoznati"] = new JArray(ishod.Neprepoznati), ["niska_pouzdanost"] = new JArray(ishod.NisaPouzdanost),
                     ["dokumenti"] = new JArray((ishod.Provera?.Dokumenti ?? new List<Dokument>()).Select(d => new JObject
                     {

@@ -288,38 +288,9 @@ namespace Saobracaj.Agent.CimProvera
         /// <summary>Snimak poslova provere (tmpJobs, teretnice, broj stavki, događaji) u poslovi_provera.json – za izveštaj „bilo → sada“ posle brisanja.</summary>
         private static string SnimiPoslove(string konekcija, string izlaz)
         {
-            var j = new JObject();
-            using (var c = UpisUBazu.Otvori(konekcija))
-            {
-                JArray Upit(string sql)
-                {
-                    var arr = new JArray();
-                    using (var cmd = new System.Data.SqlClient.SqlCommand(sql, c) { CommandTimeout = 120 })
-                    using (var r = cmd.ExecuteReader())
-                        while (r.Read())
-                        {
-                            var o = new JObject();
-                            for (int i = 0; i < r.FieldCount; i++)
-                                o[r.GetName(i)] = r.IsDBNull(i) ? JValue.CreateNull() : r.GetValue(i) is DateTime dt ? (JToken)dt.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) : JToken.FromObject(r.GetValue(i));
-                            arr.Add(o);
-                        }
-                    return arr;
-                }
-                j["poslovi"] = Upit(@"SELECT j.*, so.Naziv AS OtpravnaNaziv, su.Naziv AS UputnaNaziv, s1.Naziv AS Stanica1Naziv, s2.Naziv AS Stanica2Naziv, s3.Naziv AS Stanica3Naziv,
-    pl.PaNaziv AS PlatilacNaziv, (SELECT COUNT(*) FROM planiranje.tmpTeretnica t WHERE t.JobID = j.ID) AS Teretnica,
-    (SELECT COUNT(*) FROM planiranje.tmpTeretnicaStavke s JOIN planiranje.tmpTeretnica t ON t.ID = s.BrojTeretnice WHERE t.JobID = j.ID) AS Stavki
-FROM planiranje.tmpJobs j
-LEFT JOIN planiranje.OP_Stanice so ON so.ID = j.OtpravnaID LEFT JOIN planiranje.OP_Stanice su ON su.ID = j.UputnaID
-LEFT JOIN planiranje.OP_Stanice s1 ON s1.ID = j.Stanica1ID LEFT JOIN planiranje.OP_Stanice s2 ON s2.ID = j.Stanica2ID LEFT JOIN planiranje.OP_Stanice s3 ON s3.ID = j.Stanica3ID
-LEFT JOIN dbo.Partnerji pl ON pl.PaSifra = j.PlatilacID
-WHERE j.Izvor = 'Provera' ORDER BY j.ID");
-                j["teretnice_bez_posla"] = Upit("SELECT ID, Referenca, KljucPosiljke, KljucSpiska, (SELECT COUNT(*) FROM planiranje.tmpTeretnicaStavke s WHERE s.BrojTeretnice = t.ID) AS Stavki FROM planiranje.tmpTeretnica t WHERE t.Izvor = 'Provera' AND t.JobID IS NULL");
-                j["dogadjaji"] = Upit("SELECT ID, JobID, DokumentID, Tip, MestoID, MestoTekst, Vreme, VremeTekst, VremenskaZona, Vrednost, Pouzdanost FROM planiranje.tmpJobsDogadjaj WHERE Izvor = 'Provera' ORDER BY ID");
-                j["dokumenti"] = Upit("SELECT ID, UID, ImeFajla, TipDokumenta, JobID, TeretnicaID FROM planiranje.tmpDokument WHERE Izvor = 'Provera' ORDER BY ID");
-            }
-            var f = Path.Combine(izlaz, "poslovi_provera.json");
-            File.WriteAllText(f, j.ToString(Formatting.Indented), new UTF8Encoding(false));
-            return f;
+            // v3.2.4 (H): isti snimak kao poslovi_agent.json (Baza.SnimakPoslova)
+            return SnimakPoslova.Sacuvaj(SnimakPoslova.Napravi(konekcija, UpisUBazu.IzvorProvera), Path.Combine(izlaz, "poslovi_provera.json"));
         }
+
     }
 }

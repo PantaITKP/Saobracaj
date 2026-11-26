@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
@@ -156,6 +156,7 @@ namespace Saobracaj.Agent.CimProvera.Radionica
                 foreach (var p in (JArray)kl["prilozi"]) sb.AppendLine("- " + M((string)p));
                 foreach (var p in (JArray)kl["preskoceno"]) sb.AppendLine("- preskočeno: " + M((string)p));
                 foreach (var p in (JArray)kl["nisu_procitani"]) sb.AppendLine("- **nije pročitano**: " + M((string)p));
+                foreach (var p in kl["api_odbacene"] as JArray ?? new JArray()) sb.AppendLine("- **API: nije tovarni list** (bez ručne provere): " + M((string)p));
                 sb.AppendLine();
                 sb.AppendLine("| Fajl | Strane | Tip | Opis | Izvor |").AppendLine("|---|---|---|---|---|");
                 foreach (var d in (JArray)kl["dokumenti"]) sb.AppendLine("| " + M(Path.GetFileName(((string)d["fajl"] ?? "").Split('/').Last())) + " | " + string.Join(",", ((JArray)d["strane"]).Select(x => (int)x)) + " | " + d["tip"] + " | " + M((string)d["opis"]) + " | " + d["izvor"] + ((bool?)d["iz_dosijea"] == true ? " (dosije)" : "") + " |");

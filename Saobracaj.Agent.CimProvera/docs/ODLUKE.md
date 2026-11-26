@@ -1443,3 +1443,59 @@ Uzrok: tri greške kruga 3.2.1 su iste vrste – kasniji dokument je brisao ili 
 **Ostalo**
 - **OP_925_tmp_Prilozi_Rucno.sql** (izvršen 25.11. uz odobrenje): samo tmp tabele; nove kolone dozvoljavaju NULL; ograničenje razloga istorije samo prošireno (RUCNO, IZRACUNATO). Posle izvršenja potvrđeno da program 3.2.2 (tačni fajlovi sa servera) i dalje upisuje (provera na 2 maila, redovi obrisani).
 - **Ukljuci-TestRezim.ps1:** prikaz limita API-ja – prazan ključ = „300 strana dnevno – podrazumevano“ (agent i ranije koristi 300).
+
+### 17.13 v3.2.4 – rani spisak bez neta, CIT 7 u istom mailu, kola odlučuju, prekid veze, API za strane „liči na CIM/CUV“, pečat odlučuje (PROMPT_v3.2.4, 26.11.)
+
+**A. Rani spisak kola bez neto mase (ID 1650 Carpinis → Busca, posao 1725)**
+- Puna ili prazna kola se ne zaključuju iz „bruto = tara“. Oznaka praznih kola je natpis u kratkoj ćeliji (≤ 40 znakova: „empty wagons“, „leere Wagen“, 9921/9922), ne reč u rečenici uputstva (list „Parametri“ u xlsm).
+- Kolona „NHM“ / „NHM code“ (zaglavlje bez šifre) daje NHM po kolima (4–8 cifara).
+- Bruto = tara sa spiska bez neta (pre utovara) nije bruto natovarenih kola: kada drugi spisak istog maila (K200, Bio1) daje neto po kolima, bruto = neto + tara.
+- Spisak natovarenih kola bez ijedne neto mase (posao nije po tovarnom listu prazan, tara po kolima ≤ 35 t) → neto i bruto se ne upisuju (ostaju NULL, odnosno vrednost iz tovarnog lista), tara sa spiska, INTERNO „Spisak kola bez neto mase – verovatno poslat pre utovara“. Kasnija verzija spiska sa netom popunjava neto i bruto (pravilo kasnijeg dokumenta 17.10).
+- NHM posla iz CIM r24 (spisak bez NHM-a ga ne menja).
+- Broj voza („Train nr.“, „Train no“, „Train number“, „Voz br.“, „Zug Nr.“) iz bilo koje rubrike lista (r7, r21, r13, r18, r20, r9, r14), ne samo iz r7.
+- Dokument bez brojeva kola nije spisak kola: nijedan broj kola sa ispravnom UIC kontrolnom cifrom → vrsta „ostalo“. Spisak jednih kola (CIM za jedan vagon) ostaje spisak. Obrasci železnice K-200 i KOL-65 i Bio1.pdf str. 2 imaju kola (i mase) i ostaju spiskovi kola.
+
+**B. CIT 7 u istom mailu sa CIM/CUV (UID 904 „RE: Status najave“, poslovi 1729 i 1730)**
+- Redosled u mailu: prvo listovi i spiskovi, pa CIT 7.
+- Kada r62 nije popunjen ni na CIT 7 ni na listu: veza po starim vrednostima iz zaglavlja CIT 7 (uputna r10, šifra uputne r12, primalac r4) jednakim trenutnim vrednostima lista za sve rubrike koje CIT 7 menja, uz broj voza (3–4 cifre u imenu fajla CIT 7 i u imenu fajla / r8 lista) kada je poznat na obe strane. Tačno jedan kandidat → veza + INTERNO „vezan po starim vrednostima i broju voza“; inače nepovezan kao i do sada.
+- CIT 7 vezan za list istog maila menja posao tog lista (po dokumentu u mailu) – pre traženja po ključu i kolima (CUV 264E ima ista kola kao raniji 264F).
+- Nova uputna za grupu 1 (dolazak) menja i Stanica2 posla (stanica okretanja), uz INTERNO.
+- Posle CIT 7 koji je promenio Stanica2 ponovo se traži par grupa za nove poslove istog maila (spajanje kao pri upisu lista).
+
+**C. Kola odlučuju (odluka 25.11.)**
+- Kada su kola poznata za obe grupe: ≥ 80 % istih kola → isti posao; 20–80 % → ne spaja se, INTERNO (deljenje/spajanje voza); < 20 % → različiti poslovi i kada ista prepiska, oznaka voza ili ponuda ukazuju na isti posao, INTERNO „znaci u sukobu … kola odlučuju“.
+- Oznaka voza, ponuda, ID i prepiska spajaju samo kada kola jedne grupe nisu poznata.
+- Kasniji spisak jedne grupe u već spojenom poslu sa < 20 % istih kola kao druga grupa → INTERNO „Posao X treba razdvojiti“; agent posao ne razdvaja sam.
+
+**E. Prekid veze sa sandučetom (noć 26.11. 01:47–02:15, DNS 08:19)**
+- Upozorenje „imap“ tek posle 3 uzastopna neuspela prolaza (≈ 6 min), jednom po prekidu.
+- Kada veza proradi – jedno obaveštenje „veza ponovo radi, prekid od – do, obrađeno posle prekida N mailova“, samo ako je upozorenje poslato.
+- Sva vremena u porukama i logu lokalna; u dnevnom sažetku red „PREKIDI VEZE SA SANDUČETOM“ (– kada ih nema). Stanje prekida se čuva u stanju agenta (prolaz je `--once`).
+
+**F. Strane „liči na CIM/CUV“ i „nepročitana strana“ idu na API** i kada naslov maila ne pominje CIM (5 mailova „Zaduženje ID 1711“). List se gradi iz rubrika API-ja (samo rubrike sa citatom i pouzdanošću ≥ praga; potrebne strane r1/r4 i bar jedna od r62/r16/r29/r21), pouzdanost strane 0,5 – nalazi o sadržaju takvog lista su interni.
+- I strana „kopija ili poleđina lista“ bez tovarnog lista ispred (postaje „ostalo“ uz ručnu proveru – UID 909 IMG_20261117_0026.pdf); poleđina koja se pripaja listu ispred ne ide na API.
+- Za te strane API dobija posebno uputstvo (isto kao za list, uz „opis_vrste“ i „citat_vrste“) – poseban ključ keša, ostale strane se ne šalju ponovo.
+- **API „ostalo“ (odluka korisnika 26.11., posle kruga J):** API ≥ 0,90 „ostalo“ skida ručnu proveru za tu stranu, uz uslove:
+  - API mora da kaže i šta strana jeste (opis vrste), sa citatom iz strane (bar polovina reči citata postoji u tekstu strane); to ide u INTERNO napomenu „API: nije tovarni list – <vrsta> (0,97)“;
+  - ručna provera ostaje ako naslov ili tekst maila pominje CIM/CUV/tovarni list/teretnicu, ili ako je u istom mailu već nađen tovarni list kome ova strana može biti kopija/poleđina;
+  - ako posle toga u mailu nema nijednog tovarnog lista, ishod je „nema CIM/CUV – bez odgovora“, a ne ručna provera;
+  - u dnevnom sažetku red „STRANE KOJE JE API ODBACIO KAO NE-TOVARNI LIST: N“ (sa spiskom), da se prati da li API nešto propušta.
+
+**G. Pečat odlučuje o težini (odluka 26.11.)**
+- Isto pravilo kao R16/R29/R62 i za: r29 datum u budućnosti (CUV 26X621), r25 masa nije upisana (Eurolog CIM 280) i X26 spisak naveden u r9 a nije priložen.
+- Bez pečata prevoznika → upozorenje uz rečenicu „Posle overe (pečat prevoznika) ovo će se smatrati greškom.“; sa pečatom → greška; pečat nije pouzdano prepoznat → upozorenje + INTERNO.
+- R29 i X25 su jedan nalaz: kada je R29 u pravilima, X25 se ne prijavlja posebno.
+
+**H. Dnevni snimak poslova agenta:** `Analiza\<datum>\poslovi_agent.json` – poslovi Izvor = 'Agent' otvoreni ili menjani tog dana, isti format kao poslovi_provera.json; ide u dnevni paket.
+
+**I. Isti spisak dvaput (1692):** dve aktivne teretnice sa istim kolima (≥ 80 %) i iste grupe, a NHM pročitan drugačije → starija se označava kao zamenjena (isti spisak). Ne važi kada je jedan spisak praznih, a drugi natovarenih kola (ista kola dolaze puna i vraćaju se prazna – Zmajevo).
+
+**Ostaje kako jeste (odluke 25.11.):** `_bez_posla`, prava na „Agent CIM“, folder pri prenosu u OP_Jobs (kasnije), Bor 55/56.
+
+**K. Postavljanje bez nove nulte tačke:** `Azuriraj-Agenta.ps1 -Build <bin> [-Suvo]` (i `-Vrati <backup>`, `-Sql <skripta>`), pokreće ga korisnik sa laptopa posle Claude-ove potvrde:
+- pauzira samo zadatak obrade (Disable), bez SLANJE_ZAUSTAVLJENO; nulta tačka i stanje agenta se ne diraju;
+- čeka kraj tekućeg prolaza do 10 min (exe/dll na serveru nije zaključan), inače vraća zadatak u Enabled i ne kopira ništa;
+- rezervna kopija `backup-pre-<verzija>-<datum>` sa proverom heša; kopiraju se samo fajlovi koji se razlikuju (config, *.dpapi, stanje, nulta tačka, logovi, arhiva ne);
+- SQL samo kompatibilan, pre ponovnog uključivanja;
+- Enable + jedan prolaz odmah; provera prvog prolaza u logu (verzija, režim Test, API, nulta tačka ista, mailovi iz pauze, bez ERROR);
+- odbija rad u 07:05–07:15 i 15:05–15:15 (arhiviranje); ista skripta i za buduće verzije.

@@ -24,6 +24,9 @@ namespace Saobracaj.Agent.CimProvera
         public List<string> NisaPouzdanost = new List<string>();
         public bool PrivremenaGreska;
         public bool Engleski;
+        /// <summary>v3.2.4 (F, odluka 26.11.): strane koje je API odbacio kao ne-tovarni list i koje mail NIJE vratio na ručnu proveru („fajl str. N: API: …“) –
+        /// za log, INTERNO i dnevni sažetak.</summary>
+        public List<string> ApiOdbacene = new List<string>();
     }
 
     /// <summary>
@@ -58,6 +61,7 @@ namespace Saobracaj.Agent.CimProvera
             foreach (var x in ishod.Preskoceno)
                 if (Regex.IsMatch(x, @"\.(ods|pages|xps|tif|tiff|bmp)\b", RegexOptions.IgnoreCase)) ishod.Neprepoznati.Add(Regex.Replace(x, @"\s*\(.*$", ""));
             var lc = citac as LokalniCitac;
+            var odbacene = new List<(string fajl, bool fajlImaList, ApiOdbacenaStrana s)>();
 
             // Isti fajl dvaput u mailu (npr. i u ZIP-u i kao prilog) čita se jednom.
             foreach (var f in fajlovi.GroupBy(x => x.Hes).Select(g => g.First()))
@@ -98,6 +102,7 @@ namespace Saobracaj.Agent.CimProvera
                     {
                         var r = citac.Procitaj(f);
                         dokumenti.AddRange(r.Dokumenti);
+                        foreach (var o in r.ApiOdbacene ?? new List<ApiOdbacenaStrana>()) odbacene.Add((f.Naziv, r.Dokumenti.Any(d => TipDokumenta.JeTovarniList(d.Tip)), o));
                         log?.Info("  prilog " + f.Naziv + " (" + f.Vrsta + "): " + VrstePoStranama(r.Dokumenti) + (r.NeprocitaneStrane > 0 ? ", nepročitano str.: " + r.NeprocitaneStrane : ""));
                         if (r.StraneOpis.Count > 0) log?.Info("    strane: " + string.Join(" | ", r.StraneOpis));
                         if (r.NeprocitaneStrane > 0 && !r.Dokumenti.Any(d => TipDokumenta.JeTovarniList(d.Tip)))
@@ -122,6 +127,8 @@ namespace Saobracaj.Agent.CimProvera
                 ishod.OpisPriloga.Add(System.IO.Path.GetFileName(f.Naziv.Split('/').Last()) + " – " + OpisPriloga(f, novi, ishod.Neprepoznati.Contains(f.Naziv)));
             }
             foreach (var n in ishod.Neprepoznati.Where(n => !fajlovi.Any(f => f.Naziv == n))) ishod.OpisPriloga.Add(System.IO.Path.GetFileName(n) + " – nije prepoznat");
+
+            ApiOdbaceneStrane(odbacene, dokumenti, ishod, NaslovMaila, TeloMaila, log);
 
             IstiListDvaput(dokumenti, log);
 
@@ -216,6 +223,32 @@ namespace Saobracaj.Agent.CimProvera
         /// v2.9.2 (3.2): nepročitan prilog može biti tovarni list – strana liči na CIM/CUV (natpisi rubrika na nepouzdanom skenu) ili naslov /
         /// tekst maila pominje CIM, CUV, tovarni list, teretnicu ili Frachtbrief. Inače nepročitan prilog ne traži internu poruku.
         /// </summary>
+        /// <summary>
+        /// v3.2.4 (F, odluka 26.11.): strana koja liči na obrazac CIM/CUV, a API je (≥ 0,90, opis vrste i citat sa strane) prepoznaje kao drugi dokument, nije
+        /// nepročitana – osim kada naslov ili tekst maila pominje CIM/CUV/tovarni list/teretnicu ili je u mailu nađen tovarni list (strana može biti njegova
+        /// kopija ili poleđina): tada ide na ručnu proveru kao i ranije, uz odluku API-ja u napomeni. Bez tovarnog lista u mailu ishod je „nema CIM/CUV“.
+        /// </summary>
+        internal static void ApiOdbaceneStrane(List<(string fajl, bool fajlImaList, ApiOdbacenaStrana s)> odbacene, List<Dokument> dokumenti, Ishod ishod, string naslov, string telo, Log log)
+        {
+            if (odbacene.Count == 0) return;
+            var imaList = dokumenti.Any(d => TipDokumenta.JeTovarniList(d.Tip));
+            var pominje = PominjeCim.IsMatch((naslov ?? "") + " " + (telo ?? ""));
+            if (imaList || pominje)
+            {
+                var razlog = pominje ? "naslov ili tekst maila pominje CIM/CUV/tovarni list" : "u mailu je tovarni list – strana može biti njegova kopija ili poleđina";
+                foreach (var g in odbacene.Where(x => !x.fajlImaList).GroupBy(x => x.fajl))
+                    ishod.NisuProcitani.Add(g.Key + ": " + g.Count() + " str. nije pročitano (" + string.Join("; ", g.Select(x => x.s.Napomena + " (" + x.s.Opis() + "; ručna provera ostaje: " + razlog + ")")) + ")");
+                log?.Info("  API odbacio " + odbacene.Count + " str. kao ne-tovarni list, ali ručna provera ostaje (" + razlog + ")");
+                return;
+            }
+            foreach (var x in odbacene)
+            {
+                var t = System.IO.Path.GetFileName(x.fajl.Split('/').Last()) + " str. " + x.s.Strana + ": " + x.s.Opis();
+                ishod.ApiOdbacene.Add(t);
+                log?.Info("  " + t + " – ne računa se kao nepročitana strana");
+            }
+        }
+
         internal static bool MozdaCim(Ishod ishod, string naslov, string telo)
         {
             if (ishod.NisuProcitani.Any(x => x.IndexOf("liči na CIM", StringComparison.OrdinalIgnoreCase) >= 0 || x.IndexOf("liči na obrazac CIM", StringComparison.OrdinalIgnoreCase) >= 0)) return true;
@@ -263,6 +296,8 @@ namespace Saobracaj.Agent.CimProvera
         public Func<List<ZapisLista>> RanijiListovi;
         /// <summary>Naslov maila koji se obrađuje (za istoriju listova).</summary>
         public string NaslovMaila;
+        /// <summary>v3.2.4 (F): telo maila (bez priloga) – da li mail pominje CIM/CUV kada je API odbacio stranu.</summary>
+        public string TeloMaila;
 
         private static readonly Regex ImeTovarnog = new Regex(@"(^|[^a-z])(cim|cuv|smgs)([^a-z]|$)|frachtbrief|wagenbrief|tovarni|consignment|nakladni|lettre", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 

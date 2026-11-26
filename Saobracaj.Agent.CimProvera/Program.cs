@@ -339,7 +339,7 @@ namespace Saobracaj.Agent.CimProvera
             if (string.IsNullOrEmpty(cfg.AnalizaFolder)) { Console.Error.WriteLine("AnalizaFolder je isključen (-)."); return 1; }
             var folderi = Radionica.PaketClaude.FolderiAgenta(cfg.AnalizaFolder, od, @do);
             var dani = Directory.Exists(cfg.AnalizaFolder) ? Directory.GetDirectories(cfg.AnalizaFolder).Where(d => DateTime.TryParseExact(Path.GetFileName(d), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var x) && x >= od && x <= @do).ToList() : new List<string>();
-            var zajednicki = dani.SelectMany(d => new[] { "INDEKS.md", "SAZETAK.md", "rezultati.jsonl" }.Select(f => Path.Combine(d, f))).Where(File.Exists).ToList();
+            var zajednicki = dani.SelectMany(d => new[] { "INDEKS.md", "SAZETAK.md", "rezultati.jsonl", "poslovi_agent.json" }.Select(f => Path.Combine(d, f))).Where(File.Exists).ToList();   // v3.2.4 (H): i poslovi agenta
             var zip = Path.Combine(izlaz, "Claude_Agent_" + od.ToString("yyyy-MM-dd") + "_" + @do.ToString("yyyy-MM-dd") + ".zip");
             // zajednički fajlovi dana dobijaju prefiks dana u zip-u
             var privremeni = Path.Combine(Path.GetTempPath(), "cimprovera-paket-" + Guid.NewGuid().ToString("N"));
@@ -793,6 +793,7 @@ UPDATE planiranje.tmpDokument SET JobID = NULL, TeretnicaID = NULL; DELETE FROM 
                     continue;
                 }
                 obrada.NaslovMaila = naslovMaila ?? ime;
+                obrada.TeloMaila = ulazniMail != null ? ObradaPoruke.TeloMaila(ulazniMail) : teloMaila ?? (string)mt?["telo"] ?? "";   // v3.2.4 (F)
                 // v2.8.4 (8): dosije pošiljke kroz niz validate poziva (isti folder stanja kao --stanje)
                 if (stanjePon != null)
                 {

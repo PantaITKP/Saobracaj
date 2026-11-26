@@ -95,6 +95,24 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             catch (IOException) { try { File.Delete(tmp); } catch { } }
         }
 
+        /// <summary>
+        /// v3.2.4 (A5, PROMPT „dokument bez brojeva kola nije spisak“): dokument prepoznat kao spisak kola bez ijednog broja kola sa ispravnom UIC
+        /// kontrolnom cifrom nije spisak (ostalo), ne pravi teretnicu i ne veže se za nju. Spisak jednih kola (CIM za jedan vagon + spisak, UID 280) ostaje.
+        /// Obrasci železnice sa kolima (K-200, KOL-65) imaju brojeve kola i ostaju spiskovi.
+        /// </summary>
+        internal static void NijeSpisakBezKola(RezultatPriloga r)
+        {
+            foreach (var d in r?.Dokumenti ?? new List<Dokument>())
+            {
+                if (d.Tip != TipDokumenta.SpisakKola) continue;
+                var ispravnih = d.Spisak.SelectMany(s => s.Kola).Select(k => Baza.BrojKolaUic.Cifre(k.Broj)).Where(b => b.Length == 12 && Baza.BrojKolaUic.KontrolnaIspravna(b)).Distinct().Count();
+                if (ispravnih >= 1) continue;
+                d.Opis = "nije spisak kola – " + ispravnih + " ispravan broj kola (bilo: " + d.Opis + ")";
+                d.Tip = TipDokumenta.Ostalo;
+                d.Spisak.Clear();
+            }
+        }
+
         public RezultatPriloga Procitaj(Prilog p)
         {
             // Ključ keša rezultata: verzija čitača, šabloni, OCR jezici i pragovi – svaka promena znači novo čitanje.
@@ -110,6 +128,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                 {
                     var r = Json.Iz<RezultatPriloga>(File.ReadAllText(kes, Encoding.UTF8));
                     foreach (var d in r.Dokumenti) d.Fajl = p.Naziv;
+                    NijeSpisakBezKola(r);
                     // v3.2: okrenute strane – iscrtavanje u ovom procesu (analiza, PRIMER) okreće stranu kao pri OCR-u
                     foreach (var kv in r.Uglovi ?? new Dictionary<int, int>()) PdfCrtac.ZapamtiUgao(p.Sadrzaj, kv.Key, kv.Value);
                     log?.Info("  " + p.Naziv + ": iz keša (" + Opis(r) + ")");
@@ -125,6 +144,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             BrojOcrStrana += strane.Count(s => s.Izvor == IzvorTeksta.Ocr);
             var rez = Klasifikuj(p, strane);
             foreach (var d in rez.Dokumenti) d.Fajl = p.Naziv;
+            NijeSpisakBezKola(rez);
             foreach (var s in strane.Where(x => x.Ugao != 0)) rez.Uglovi[s.Broj] = s.Ugao;
 
             try { Directory.CreateDirectory(kesFolder); UpisiAtomicno(kes, Json.U(rez)); }
@@ -612,14 +632,33 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                 }
                 rez.StraneOpis.Add("str." + s.Broj + " " + tip + " (" + (razlogTipa.Length > 0 ? razlogTipa + "; " : "") + s.SrednjaPouzdanost.ToString("0.00") + ")");
                 // v3.2 (tačka 3): strana nesigurne vrste (liči na obrazac, OCR < 0,75) – vrsta preko API-ja; tovarni list po API-ju → napomena za ručnu proveru
-                if (Api != null && s.Izvor == IzvorTeksta.Ocr && tip == TipDokumenta.Ostalo && s.SrednjaPouzdanost < 0.75 && sablon.BrojSidara(s.Reci) >= 3)
-                    ApiVrstaStrane(p, s, napomene);
+                // v3.2.4 (F, „Zaduženje ID 1711 HROM…“): i strana koja liči na obrazac CIM/CUV (natpisi rubrika, okvir i brojevi rubrika) i kada je OCR
+                // pouzdaniji i naslov maila ne pominje CIM; API CIM/CUV ≥ 0,90 → list iz rubrika API-ja (sa citatom), umesto ručne provere
+                CimList apiList = null;
+                ApiOdbacenaStrana apiOdbacena = null;
+                var nesigurnaVrsta = tip == TipDokumenta.Ostalo && s.Izvor == IzvorTeksta.Ocr && s.SrednjaPouzdanost < 0.75 && sablon.BrojSidara(s.Reci) >= 3;
+                // (UID 909 IMG_20261117_0026.pdf: „kopija ili poleđina lista“ bez tovarnog lista ispred, bez CIM u imenu fajla i pouzdan sken – ispod postaje
+                // „ostalo“ uz ručnu proveru; poleđina koja se pripaja listu ispred ne ide na API)
+                var kopijaBezLista = tip == TipDokumenta.KopijaLista && !rez.Dokumenti.Any(d => TipDokumenta.JeTovarniList(d.Tip)) && !ImeFajlaCim(p.Naziv)
+                                     && !(s.Izvor == IzvorTeksta.Ocr && s.SrednjaPouzdanost < 0.75);
+                if (Api != null && (tip == TipDokumenta.Ostalo || kopijaBezLista) && (nesigurnaVrsta || LiciNaObrazac(s) != null))
+                    apiList = ApiVrstaStrane(p, s, napomene, out apiOdbacena);
+                if (apiList != null)
+                {
+                    apiList.RedniBroj = ++rb;
+                    rez.Dokumenti.Add(new Dokument { Tip = apiList.Obrazac == "CUV" ? TipDokumenta.Cuv : TipDokumenta.Cim, Strane = { s.Broj }, Cim = { apiList }, Izvor = "api",
+                        Opis = "tovarni list " + apiList.Obrazac + " – pročitan preko API-ja (strana liči na obrazac, nije poravnata po šablonu)" });
+                    prethodni = null; prethodniTip = null;
+                    continue;
+                }
                 // v2.8.4 (1): niska pouzdanost OCR-a blokira zaključak „nema CIM-a“ samo za stranu čiji tip nije utvrđen po sadržaju
                 // (ostalo, ili samo po imenu fajla: „JCI and CIM….pdf“) – spisak kola prepoznat po natpisu „CIT 23“ nije skriveni tovarni list
                 if (s.Izvor == IzvorTeksta.Ocr && s.SrednjaPouzdanost < 0.75 && !TipDokumenta.JeTovarniList(tip) && tip != TipDokumenta.KopijaLista
-                    && (tip == TipDokumenta.Ostalo || razlogTipa.Length == 0 || razlogTipa.Contains("ime"))) rez.NisaPouzdanost.Add(s.Broj);
+                    && (tip == TipDokumenta.Ostalo || razlogTipa.Length == 0 || razlogTipa.Contains("ime")) && apiOdbacena == null) rez.NisaPouzdanost.Add(s.Broj);
                 // (v2.8.4: samo nepouzdan sken – pouzdano pročitana strana bez natpisa obrasca nije tovarni list, tačka 1.2)
-                if (tip == TipDokumenta.Ostalo && s.Izvor == IzvorTeksta.Ocr && s.SrednjaPouzdanost < 0.75 && sablon.BrojSidara(s.Reci) >= 3)
+                if (tip == TipDokumenta.Ostalo && s.Izvor == IzvorTeksta.Ocr && s.SrednjaPouzdanost < 0.75 && sablon.BrojSidara(s.Reci) >= 3 && apiOdbacena != null)
+                    apiOdbacena.Napomena = "str. " + s.Broj + ": liči na CIM/CUV obrazac, ali nije pouzdano pročitana (OCR pouzdanost " + s.SrednjaPouzdanost.ToString("0.00") + ")";
+                else if (tip == TipDokumenta.Ostalo && s.Izvor == IzvorTeksta.Ocr && s.SrednjaPouzdanost < 0.75 && sablon.BrojSidara(s.Reci) >= 3)
                 {
                     // Liči na CIM/CUV obrazac, ali OCR nije pročitao dovoljno naziva rubrika – ne sme da se zaključi "nema CIM-a".
                     rez.NeprocitaneStrane++;
@@ -806,8 +845,17 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                 if (tip == TipDokumenta.Ostalo && !(s.Izvor == IzvorTeksta.Ocr && s.SrednjaPouzdanost < 0.75 && sablon.BrojSidara(s.Reci) >= 3)
                     && LiciNaObrazac(s) is string licnost)
                 {
-                    rez.NeprocitaneStrane++;
-                    napomene.Add("str. " + s.Broj + ": liči na obrazac CIM/CUV (" + licnost + "), a nije pročitana kao tovarni list – ručna provera");
+                    var lici = "str. " + s.Broj + ": liči na obrazac CIM/CUV (" + licnost + "), a nije pročitana kao tovarni list – ručna provera";
+                    // v3.2.4 (F, odluka 26.11.): API (≥ 0,90, sa citatom sa strane) kaže da strana nije tovarni list – ne računa se kao nepročitana;
+                    // mail je vraća na ručnu proveru kada naslov/tekst pominje CIM/CUV ili u mailu postoji tovarni list (Obrada)
+                    if (apiOdbacena != null) { if (apiOdbacena.Napomena.Length == 0) apiOdbacena.Napomena = lici; }
+                    else { rez.NeprocitaneStrane++; napomene.Add(lici); }
+                }
+                if (apiOdbacena != null && !rez.ApiOdbacene.Contains(apiOdbacena))
+                {
+                    if (apiOdbacena.Napomena.Length == 0) apiOdbacena.Napomena = "str. " + s.Broj + ": liči na obrazac CIM/CUV, a nije pročitana kao tovarni list – ručna provera";
+                    rez.ApiOdbacene.Add(apiOdbacena);
+                    napomene.Add("str. " + s.Broj + ": " + apiOdbacena.Opis());
                 }
                 var dok = new Dokument { Tip = tip, Strane = { s.Broj }, Izvor = s.Izvor == IzvorTeksta.Ocr ? "ocr" : "tekst", Incoterms = Incoterms(s.Tekst) };
                 switch (tip)
@@ -1419,23 +1467,103 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         /// v3.2 (tačka 3): strana nesigurne vrste (liči na obrazac CIM/CUV, OCR &lt; 0,75) – vrsta preko API-ja. API „cim/cuv“ sa ≥ 0,90 →
         /// napomena za ručnu proveru (strana se ne čita kao list – rubrike nisu poravnate po šablonu).
         /// </summary>
-        private void ApiVrstaStrane(Prilog p, Strana s, List<string> napomene)
+        private CimList ApiVrstaStrane(Prilog p, Strana s, List<string> napomene, out ApiOdbacenaStrana odbacena)
         {
+            odbacena = null;
             var zapis = new Newtonsoft.Json.Linq.JObject { ["prilog"] = p.Naziv, ["strana"] = s.Broj, ["tip"] = TipDokumenta.Ostalo, ["ocr"] = Math.Round(s.SrednjaPouzdanost, 2), ["poslato"] = true,
-                ["razlog"] = "nesigurna vrsta strane (liči na obrazac, OCR " + s.SrednjaPouzdanost.ToString("0.00", CultureInfo.InvariantCulture) + ")" };
+                ["razlog"] = "nesigurna vrsta strane (liči na obrazac CIM/CUV, " + (s.Izvor == IzvorTeksta.Ocr ? "OCR " + s.SrednjaPouzdanost.ToString("0.00", CultureInfo.InvariantCulture) : "tekst") + ")" };
             ApiStrana a = null;
-            try { var slika = SlikaZaApi(p, s); SacuvajSlikuApi(p, s, slika, zapis); a = Api.Procitaj(slika, Path.GetFileName(p.Naziv ?? "") + ", str. " + s.Broj); }
+            try { var slika = SlikaZaApi(p, s); SacuvajSlikuApi(p, s, slika, zapis); a = Api.Procitaj(slika, Path.GetFileName(p.Naziv ?? "") + ", str. " + s.Broj, CitanjeApi.SistemVrsta); }
             catch (Exception ex) { Api.PoslednjaGreska = "slika strane nije napravljena (" + ex.GetType().Name + ")"; }
-            if (a == null) { zapis["greska"] = Api.PoslednjaGreska; Api.Zabelezi(zapis); return; }
+            if (a == null) { zapis["greska"] = Api.PoslednjaGreska; Api.Zabelezi(zapis); return null; }
             zapis["iz_kesa"] = a.IzKesa; zapis["vrsta_api"] = a.Vrsta; zapis["pouzdanost_vrste"] = a.PouzdanostVrste;
             zapis["tokeni"] = new Newtonsoft.Json.Linq.JObject { ["ulaz"] = a.Ulaz, ["izlaz"] = a.Izlaz, ["kes_upis"] = a.KesUpis, ["kes_citanje"] = a.KesCitanje };
+            CimList list = null;
             if ((a.Vrsta == "cim" || a.Vrsta == "cuv") && a.PouzdanostVrste >= 0.9)
             {
+                // v3.2.4 (F): list iz rubrika API-ja (samo rubrike sa citatom i pouzdanošću ≥ 0,80); nalazi o sadržaju su INTERNO (pouzdanost strane 0,5)
+                list = CimIzApi(a, Zaglavlje(s));
                 var r62 = a.Rubrike.TryGetValue("62", out var r) && r.ImaDokaz ? ", r62 „" + r.Vrednost + "“" : "";
-                napomene.Add("str. " + s.Broj + ": API prepoznaje tovarni list " + a.Vrsta.ToUpperInvariant() + " (pouzdanost " + a.PouzdanostVrste.ToString("0.00", CultureInfo.InvariantCulture) + r62 + ") – ručna provera");
-                zapis["prihvaceno"] = "napomena: tovarni list po API-ju";
+                if (list != null)
+                {
+                    napomene.Add("str. " + s.Broj + ": API prepoznaje tovarni list " + a.Vrsta.ToUpperInvariant() + " (pouzdanost " + a.PouzdanostVrste.ToString("0.00", CultureInfo.InvariantCulture) + r62
+                                 + ") – list pročitan preko API-ja (rubrike: r" + string.Join(", r", list.ApiRubrike) + "); nalazi o sadržaju su interni");
+                    zapis["prihvaceno"] = new Newtonsoft.Json.Linq.JArray(list.ApiRubrike.Select(x => "r" + x));
+                }
+                else
+                {
+                    napomene.Add("str. " + s.Broj + ": API prepoznaje tovarni list " + a.Vrsta.ToUpperInvariant() + " (pouzdanost " + a.PouzdanostVrste.ToString("0.00", CultureInfo.InvariantCulture) + r62 + ") – ručna provera");
+                    zapis["prihvaceno"] = "napomena: tovarni list po API-ju (premalo pročitanih rubrika)";
+                }
             }
+            // v3.2.4 (F, odluka 26.11.): API ≥ 0,90 „ostalo“ uz opis šta strana jeste i citat koji je zaista na strani → strana nije tovarni list
+            else if (a.Vrsta == "ostalo" && a.PouzdanostVrste >= 0.9 && a.OpisVrste.Length > 0 && CitatNaStrani(a.CitatVrste, s.Tekst))
+            {
+                odbacena = new ApiOdbacenaStrana { Strana = s.Broj, Vrsta = a.OpisVrste, Citat = a.CitatVrste, Pouzdanost = Math.Round(a.PouzdanostVrste, 2) };
+                zapis["opis_vrste"] = a.OpisVrste; zapis["citat_vrste"] = a.CitatVrste; zapis["prihvaceno"] = "nije tovarni list (" + a.OpisVrste + ")";
+            }
+            else if (a.Vrsta == "ostalo") { zapis["opis_vrste"] = a.OpisVrste; zapis["citat_vrste"] = a.CitatVrste; zapis["prihvaceno"] = "ručna provera (bez pouzdanog opisa ili citata sa strane)"; }
             Api.Zabelezi(zapis);
+            return list;
+        }
+
+        /// <summary>v3.2.4 (F): citat API-ja je zaista na strani – bar polovina njegovih reči (≥ 3 slova) postoji u tekstu strane (OCR/tekst), bar jedna.</summary>
+        internal static bool CitatNaStrani(string citat, string tekstStrane)
+        {
+            var reci = Regex.Matches(TekstUtil.Kljuc(citat ?? ""), @"\p{L}{3,}").Cast<Match>().Select(m => m.Value).Distinct().ToList();
+            if (reci.Count == 0) return false;
+            var t = " " + TekstUtil.Kljuc(tekstStrane ?? "") + " ";
+            var ima = reci.Count(r => t.Contains(r));
+            return ima >= 1 && ima * 2 >= reci.Count;
+        }
+
+        /// <summary>
+        /// v3.2.4 (F): tovarni list iz rubrika API-ja za stranu koja nije poravnata po šablonu – samo rubrike sa citatom i pouzdanošću ≥ PragApi.
+        /// Potrebne su strane (r1 ili r4) i bar jedna od r62/r16/r29/r21 (kao za prednju stranu lista); inače null (ručna provera).
+        /// Pouzdanost strane 0,5: nalazi o sadržaju rubrika su interni (pošiljaocu ništa na osnovu samog API čitanja).
+        /// </summary>
+        internal static CimList CimIzApi(ApiStrana a, string zaglavlje = "")
+        {
+            if (a == null) return null;
+            var c = new CimList { Obrazac = a.Vrsta == "cuv" ? "CUV" : "CIM", Sablon = "API", PouzdanostStrane = 0.5, Zaglavlje = zaglavlje ?? "" };
+            var prihvacene = new List<string>();
+            string V(string id) => a.Rubrike.TryGetValue(id, out var ar) && ar.ImaDokaz && ar.Pouzdanost >= CitanjeApi.PragApi ? ar.Vrednost.Replace("\r", "").Trim() : null;
+            double P(string id) => a.Rubrike.TryGetValue(id, out var ar) ? Math.Round(ar.Pouzdanost, 2) : 0;
+            void Osnova(Rubrika r, string id, string v) { r.Tekst = v; r.Status = StatusRubrike.Popunjeno; r.Pouzdanost = P(id); prihvacene.Add(id); }
+            string[] Redovi(string v) => v.Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray();
+            foreach (var (id, st) in new[] { ("1", c.R1), ("4", c.R4) })
+                if (V(id) is string v) { Osnova(st, id, v); var rd = Redovi(v); st.Naziv = rd.FirstOrDefault() ?? ""; st.Adresa = string.Join(", ", rd.Skip(1)); }
+            foreach (var (id, lr) in new[] { ("7", c.R7), ("9", c.R9), ("13", c.R13), ("18", c.R18), ("24", c.R24) })
+                if (V(id) is string v)
+                {
+                    Osnova(lr, id, v);
+                    if (id == "24") foreach (Match m in Regex.Matches(v, @"(?<!\d)(\d{4}(?:\s?\d{2}){0,2})(?!\d)")) lr.Stavke.Add(new SifraTekst { Sifra = Regex.Replace(m.Value, @"\s", ""), Tekst = "" });
+                    else if (id == "18") foreach (Match m in Regex.Matches(v, @"(?<!\d)(\d{2}\s?\d{2}\s?\d{4}\s?\d{3}-?\d)(?!\d)")) lr.Stavke.Add(new SifraTekst { Sifra = Regex.Replace(m.Value, @"\D", ""), Tekst = m.Value });
+                    else foreach (var x in Redovi(v)) lr.Stavke.Add(new SifraTekst { Sifra = Regex.Match(x, @"^\d+(\.\d+)?").Value, Tekst = x });
+                }
+            foreach (var (id, tr) in new[] { ("8", c.R8), ("12", c.R12), ("14", c.R14), ("15", c.R15), ("20", c.R20) })
+                if (V(id) is string v) Osnova(tr, id, v);
+            if (V("10") is string v10) { Osnova(c.R10, "10", v10); c.R10.Stanica = Redovi(v10).FirstOrDefault() ?? ""; c.R10.SifraStanice = Regex.Match(V("12") ?? "", @"\d{2}\s?\d{5}-?\d").Value; }
+            if (V("16") is string v16) { Osnova(c.R16, "16", v16); c.R16.Mesto = Redovi(v16).FirstOrDefault() ?? ""; c.R16.Datum = CimParser.NadjiDatum(v16, out _, out _) ?? ""; }
+            if (V("21") is string v21) { Osnova(c.R21, "21", v21); c.R21.OpisRobe = v21; }
+            if (V("25") is string v25) Osnova(c.R25, "25", v25);
+            if (V("29") is string v29) { Osnova(c.R29, "29", v29); c.R29.Mesto = Redovi(v29).FirstOrDefault() ?? ""; c.R29.Datum = CimParser.NadjiDatum(v29, out _, out _) ?? ""; }
+            if (V("57") is string v57)
+            {
+                Osnova(c.R57, "57", v57);
+                foreach (var x in Redovi(v57))
+                    if (Regex.Match(x, @"(?<!\d)(\d{4})(?!\d)\s*(.*)$") is Match m && m.Success) c.R57.Prevoznici.Add(new Prevoznik { Sifra = m.Groups[1].Value, Naziv = m.Groups[2].Value.Trim(), Deonica = "" });
+            }
+            if (V("62") is string v62 && Regex.Match(v62, @"(\d{2})\s*[-/ ]?\s*(\d{5,6}(?:-?\d)?)\s*[-/ ]?\s*(\d{4})\s*[-/ ]?\s*(\d{5,6}(?:-?\d)?)") is Match m62 && m62.Success)
+            {
+                Osnova(c.R62, "62", v62);
+                c.R62.Zemlja = m62.Groups[1].Value; c.R62.Stanica = m62.Groups[2].Value; c.R62.Preduzece = m62.Groups[3].Value; c.R62.Broj = m62.Groups[4].Value;
+                c.R62.NepouzdanaZaOdluke = P("62") < 0.9;
+            }
+            c.ApiRubrike = prihvacene;
+            var imaStrane = c.R1.Popunjena || c.R4.Popunjena;
+            var imaPodataka = c.R62.Popunjena || c.R16.Popunjena || c.R29.Popunjena || c.R21.Popunjena;
+            return imaStrane && imaPodataka ? c : null;
         }
 
         /// <summary>Slika strane za API: JPEG 200 dpi (sken PDF-a) ili okrenuta fotografija; manje od 5 MB.</summary>

@@ -274,7 +274,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
         /// <summary>v3.2 (17.0c/2): broj voza iz r7 – „Train no: 264F“, „Train No. 264F“, „Voz br. 264“, „Zug Nr. 264“ (oznaka sa bar jednom cifrom).</summary>
         internal static string BrojVozaIzR7(string r7)
         {
-            var m = Regex.Match(r7 ?? "", @"(?i)\b(?:train\s*no\.?|voz\s*br\.?|zug\s*-?\s*nr\.?)\s*[:#]?\s*(?<v>[A-Z0-9][A-Z0-9\-/]{0,14})(?![\p{L}\d])");
+            // v3.2.4 (A4): i „Train nr.“ / „Train number“
+            var m = Regex.Match(r7 ?? "", @"(?i)\b(?:train\s*(?:no|nr|number)\.?|voz\s*br\.?|zug\s*-?\s*nr\.?)\s*[:#]?\s*(?<v>[A-Z0-9][A-Z0-9\-/]{0,14})(?![\p{L}\d])");
             var v = m.Success ? m.Groups["v"].Value.Trim('-', '/') : "";
             return Regex.IsMatch(v, @"\d") ? v : null;
         }
@@ -297,6 +298,10 @@ namespace Saobracaj.Agent.CimProvera.Baza
             ref8 = OcrNula(ref8);
             // v3.2 (odluka 17.0c/2, 009/010 voz 264): r8 prazna – broj voza iz r7 („Train no: 264F“, „Voz br.“, „Zug Nr.“, „Train No.“)
             if (ref8 == null && BrojVozaIzR7(c.R7?.Tekst) is string vozR7) { ref8 = vozR7; r8 = "r7: " + vozR7; }
+            // v3.2.4 (A4, ID 1650: „Train nr. BIO1“ u r21): r8 i r7 bez broja voza – „Train nr./Train no./Zug Nr./Voz br.“ iz bilo koje rubrike lista
+            if (ref8 == null)
+                foreach (var (rub, txt) in new[] { ("r21", T(c.R21)), ("r13", T(c.R13)), ("r18", T(c.R18)), ("r20", T(c.R20)), ("r9", T(c.R9)), ("r14", T(c.R14)) })
+                    if (BrojVozaIzR7(txt) is string vozR) { ref8 = vozR; r8 = rub + ": " + vozR; break; }
             // v3.1 (3.0.6 tačka 4.10, UID 036 HER-SAD 82): bez reference u r8 – broj otpravljanja sa slovima iz r62 („HER-SAD82“), pa oznaka voza iz naslova maila
             if (ref8 == null && Regex.IsMatch(c.R62?.Broj ?? "", @"\p{L}") && Regex.IsMatch(c.R62.Broj, @"\d") && Oznaka(c.R62.Broj) is string r62Ref)
             { ref8 = r62Ref; r8 = "r62: " + c.R62.Broj; }
@@ -1264,6 +1269,10 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 var bezTare = g.Kola.Where(k => !k.TaraKg.HasValue && !k.Prazna).Select(k => BrojZaNapomenu(k.Broj)).ToList();
                 if (bezTare.Count > 0 && bezTare.Count < bk && g.Kola.Any(k => k.TaraKg.HasValue))
                     p.Napomene.Add("Spisak kola: nedostaje tara: kola " + string.Join(", ", bezTare.Take(10)) + (bezTare.Count > 10 ? " (+" + (bezTare.Count - 10) + ")" : ""));
+                // v3.2.4 (A2, krug J – ID 1650): bruto = tara uz neto > 0 je bruto sa spiska pre utovara (CIT23), a neto sa drugog spiska istog voza (K200,
+                // Bio1) – nemoguća kombinacija; bruto tih kola je neto + tara
+                var brutoTara = g.Kola.Where(k => k.NetoKg > 0 && k.TaraKg > 0 && k.BrutoKg.HasValue && Math.Abs(k.BrutoKg.Value - k.TaraKg.Value) < 1).ToList();
+                foreach (var k in brutoTara) k.BrutoKg = null;
                 double? neto = Zbir(k => k.NetoKg, 0.0001);
                 double? bruto = Zbir(k => k.BrutoKg ?? (k.TaraKg.HasValue && k.NetoKg.HasValue ? k.TaraKg + k.NetoKg : null), 0.9);
                 // prazna kola (Bor – Zabrze, CIT 23 praznih kola): jedina masa na spisku je tara kola
@@ -1273,6 +1282,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 if (prazna && tara > 0) { bruto = tara; neto = 0; }
                 else if (prazna && bruto > 0 && !(tara > 0)) { tara = bruto; neto = 0; }
                 var opis = new List<string>();
+                if (brutoTara.Count > 0) opis.Add("bruto = tara za " + brutoTara.Count + " kola (spisak pre utovara) – bruto = neto + tara");
                 // red „Ukupno“ (zbir sa spiska): samo kada spisak ima jednu grupu
                 if (grupe.Count == 1)
                 {
@@ -1289,7 +1299,24 @@ namespace Saobracaj.Agent.CimProvera.Baza
                         }
                         return zbir;
                     }
-                    tara = Uk(tara, s.UkupnoTaraKg, "tara"); neto = Uk(neto, s.UkupnoNetoKg, "neto"); bruto = Uk(bruto, s.UkupnoBrutoKg, "bruto");
+                    // v3.2.4 (A2, krug J – ID 1650): red „Ukupno“ spiska poslatog pre utovara ima bruto = tara (bez neta); kada kola imaju neto (K200/Bio1 istog
+                    // maila), taj bruto nije bruto natovarenih kola – važi zbir neto + tara
+                    var ukBruto = s.UkupnoBrutoKg;
+                    if (ukBruto > 0 && s.UkupnoTaraKg > 0 && Math.Abs(ukBruto.Value - s.UkupnoTaraKg.Value) <= 0.005 * ukBruto.Value && !(s.UkupnoNetoKg > 0) && neto > 0)
+                    { ukBruto = null; opis.Add("bruto iz reda „Ukupno“ = tara (spisak pre utovara) – nije upisan"); }
+                    tara = Uk(tara, s.UkupnoTaraKg, "tara"); neto = Uk(neto, s.UkupnoNetoKg, "neto"); bruto = Uk(bruto, ukBruto, "bruto");
+                }
+                // v3.2.4 (A2, ID 1650 Carpinis → Busca: CIT 23 poslat pre utovara – kolona „Net loaded weight“ prazna, bruto = tara): natovarena kola bez
+                // neto mase na spisku – neto i bruto NULL (ne 0 i ne bruto = tara), tara sa spiska; kasnija verzija spiska sa netom ih popunjava
+                // (krug J: ne kada je posao po tovarnom listu prazan – Lukavac 9922 – ni kada „tara“ nije verovatna tara kola – Prahovo 05: 924,4 t za 18 kola je neto)
+                var praznaPoListu = Regex.IsMatch(nhmPosla ?? "", "^992[12]");
+                var taraVerovatna = bk > 0 && tara / bk <= 35000;
+                if (!prazna && !praznaPoListu && taraVerovatna && tara > 0 && g.Kola.All(k => k.Prazna || !(k.NetoKg > 0)) && !(neto > 0))
+                {
+                    neto = null; bruto = null;
+                    var t0 = "Spisak kola bez neto mase (" + bk + " kola, tara " + (tara.Value / 1000).ToString("N3", sr) + " t) – verovatno poslat pre utovara; neto i bruto nisu upisani (NULL), tara sa spiska.";
+                    opis.Add("spisak bez neto mase – verovatno pre utovara");
+                    p.Napomene.Add(t0); p.Interno.Add(t0);
                 }
                 // v3.0.1 (3.2): spisak ima prednost samo ako je usklađen sam sa sobom – bruto = neto + tara (± 0,5 %), vrednosti po kolima u opsegu,
                 // bruto nije manji od neta/tare, kolone nisu iste. Inače se mase sa spiska ne upisuju (važe mase iz r25 tovarnog lista) + napomena

@@ -136,6 +136,18 @@ namespace Saobracaj.Agent.CimProvera
                 // v3.1 (3.0.6 tačka 4.14, UID 031): u mailu je tačno jedan tovarni list (isti mail kao CIT 7), a identifikatori nisu pouzdano pročitani –
                 // veza je taj list, kao i u upisu posla (interni izveštaj i upis se slažu)
                 if (veza == null && uMailu.Count == 1) { veza = uMailu[0]; osnov = new List<string> { "jedini tovarni list u istom mailu" }; }
+                // v3.2.4 (B2, „RE: Status najave“ 25.11. 14:29: CIT 7 uz CUV 264E i CIM 280F, obe r62 prazne): STARE vrednosti iz CIT 7 jednake trenutnim
+                // vrednostima tačno jednog lista u istom mailu, uz isti broj voza kada postoji – CIT 7 se primenjuje, uz INTERNO
+                // samo kada CIT 7 nema svoju identifikaciju (r62): CIT 7 sa r62 koji nijedan list maila nema odnosi se na drugi list (CUV_257 – Ljubljana Zalog)
+                if (veza == null && uMailu.Count > 1 && Cif(z.Stanica).Length < 5 && Cif(z.Broj).Length == 0)
+                {
+                    var (v2, os2) = PoStarimVrednostima(z, uMailu, d.Fajl);
+                    if (v2 != null)
+                    {
+                        veza = v2; osnov = os2;
+                        c.Napomene.Add("CIT 7 vezan po starim vrednostima i broju voza (" + string.Join(", ", os2) + ") za " + Path.GetFileName(v2.Fajl) + ".");
+                    }
+                }
                 c.Veza = veza; c.Osnov = osnov ?? new List<string>();
                 if (veza != null) c.Razlike = Razlike(z, veza);
                 else if (uMailu.Count > 0)
@@ -215,6 +227,44 @@ namespace Saobracaj.Agent.CimProvera
         /// pošiljaoca (r8). Uputna stanica, mesto isporuke i primalac NISU dokaz veze – CIT 7 ih upravo menja. Identifikacija bez
         /// broja otpravljanja važi samo kada je jedini kandidat sa tom zemljom, stanicom i preduzećem. Nema pouzdane veze → null (nepovezan).
         /// </summary>
+        /// <summary>
+        /// v3.2.4 (B2): veza CIT 7 sa listom istog maila kada identifikatori nisu popunjeni – stare vrednosti iz zaglavlja CIT 7 (uputna / šifra uputne /
+        /// primalac pre izmene) jednake su trenutnim vrednostima lista za SVE rubrike koje CIT 7 menja (bar jedna poređena), a broj voza (3–4 cifre u
+        /// imenu fajla CIT 7 i u r8 / imenu fajla lista) se poklapa kada je poznat na obe strane. Tačno jedan kandidat → veza; inače null.
+        /// </summary>
+        internal static (ZapisLista veza, List<string> osnov) PoStarimVrednostima(Cit7Zahtev z, List<ZapisLista> kandidati, string fajlCit7)
+        {
+            HashSet<string> Vozovi(params string[] t) => new HashSet<string>(t.Where(x => !string.IsNullOrEmpty(x))
+                .SelectMany(x => Regex.Matches(Path.GetFileNameWithoutExtension(x) + " " + x, @"(?<!\d)(\d{3,4})(?:[A-Z]\b|(?!\d))").Cast<Match>().Select(m => m.Groups[1].Value))
+                .Where(v => !Regex.IsMatch(v, @"^(19|20)\d\d$")));
+            var voz7 = Vozovi(Path.GetFileName(fajlCit7 ?? ""));
+            var pogodci = new List<(ZapisLista k, List<string> osnov)>();
+            foreach (var k in kandidati)
+            {
+                var osnov = new List<string>();
+                var poredjeno = 0; var ok = true;
+                foreach (var rub in z.Izmene.Select(x => x.Rubrika).Distinct())
+                {
+                    var stara = rub == "10" ? z.MestoIzdavanja : rub == "12" ? Regex.Match(z.StanicaIzdavanja ?? "", @"\d{2}\s?\d{5}-?\d").Value : rub == "4" ? z.Primalac : null;
+                    var sada = Polje(k, rub);
+                    if (string.IsNullOrWhiteSpace(stara) || string.IsNullOrWhiteSpace(sada)) continue;
+                    poredjeno++;
+                    var isto = rub == "12" ? Cif(stara).Length >= 7 && Cif(sada).Length >= 7 && Cif(stara).Substring(0, 7) == Cif(sada).Substring(0, 7) : Slicno(stara, sada);
+                    if (!isto) { ok = false; break; }
+                    osnov.Add("stara r" + rub + " „" + Regex.Replace(stara, @"\s+", " ").Trim() + "“");
+                }
+                if (!ok || poredjeno == 0) continue;
+                var vozL = Vozovi(Path.GetFileName(k.Fajl ?? ""), k.R8);
+                if (voz7.Count > 0 && vozL.Count > 0)
+                {
+                    if (!voz7.Overlaps(vozL)) continue;
+                    osnov.Add("broj voza " + voz7.Intersect(vozL).First());
+                }
+                pogodci.Add((k, osnov));
+            }
+            return pogodci.Count == 1 ? (pogodci[0].k, pogodci[0].osnov) : (null, null);
+        }
+
         private static (ZapisLista veza, List<string> osnov, int bod) Najbolji(Cit7Zahtev z, List<ZapisLista> kandidati)
         {
             var pogodci = new List<(ZapisLista k, List<string> osnov, int bod)>();

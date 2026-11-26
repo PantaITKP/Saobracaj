@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -68,6 +68,8 @@ namespace Saobracaj.Agent.CimProvera
             // v3.2.3 (B9): folder priloga po poslu nije dostupan – prilog ostaje u arhivi pošte
             if (!string.IsNullOrEmpty(r?.Upis?.PriloziGreska)) o["prilozi_greska"] = r.Upis.PriloziGreska;
             if (!string.IsNullOrEmpty(r?.GreskaUpisa)) o["greska_upisa"] = r.GreskaUpisa;
+            // v3.2.4 (F): strane koje je API odbacio kao ne-tovarni list
+            if (r?.Ishod?.ApiOdbacene?.Count > 0) o["api_odbacene"] = new JArray(r.Ishod.ApiOdbacene);
             if (!string.IsNullOrEmpty(izuzetak ?? r?.Greska)) o["greska"] = izuzetak ?? r.Greska;
             Dodaj(stanje, vreme, o);
         }
@@ -86,6 +88,20 @@ namespace Saobracaj.Agent.CimProvera
             };
             if (razlog != null) o["razlog"] = razlog;
             Dodaj(stanje, vreme, o);
+        }
+
+        /// <summary>v3.2.4 (E): završen prekid veze sa sandučetom (od – do, broj neuspelih prolaza, obrađeno posle prekida) – lokalno vreme.</summary>
+        public static void ZapisiPrekid(string stanje, PrekidVeze p, DateTimeOffset kraj, int obradjeno)
+        {
+            if (p == null) return;
+            var o = new JObject
+            {
+                ["tip"] = "prekid",
+                ["od"] = p.Od.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
+                ["do"] = kraj.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
+                ["prolaza"] = p.Neuspelih, ["upozorenje"] = p.UpozorenjePoslato, ["greska"] = p.Greska ?? "", ["obradjeno_posle"] = obradjeno,
+            };
+            Dodaj(stanje, kraj.LocalDateTime, o);
         }
 
         private static List<JObject> Redovi(string stanje, DateTime dan)
@@ -158,6 +174,24 @@ namespace Saobracaj.Agent.CimProvera
                 sb.AppendLine();
                 sb.AppendLine("GREŠKE OBRADE:");
                 foreach (var x in greske) sb.AppendLine("  – " + (string)x["vreme"] + " UID " + (long)x["uid"] + " „" + (string)x["naslov"] + "“: " + (string)x["greska"]);
+            }
+            // v3.2.4 (F, odluka 26.11.): da li API nešto propušta – strane koje je odbacio kao ne-tovarni list (bez ručne provere)
+            var odb = mailovi.Where(x => x["api_odbacene"] is JArray a && a.Count > 0).ToList();
+            sb.AppendLine("STRANE KOJE JE API ODBACIO KAO NE-TOVARNI LIST: " + odb.Sum(x => ((JArray)x["api_odbacene"]).Count));
+            foreach (var x in odb) foreach (var s in (JArray)x["api_odbacene"]) sb.AppendLine("  – UID " + (long)x["uid"] + " „" + (string)x["naslov"] + "“: " + (string)s);
+            // v3.2.4 (E): prekidi veze sa sandučetom (lokalno vreme)
+            var prekidi = redovi.Where(x => (string)x["tip"] == "prekid").ToList();
+            if (prekidi.Count == 0) sb.AppendLine("PREKIDI VEZE SA SANDUČETOM: –");
+            else
+            {
+                sb.AppendLine("PREKIDI VEZE SA SANDUČETOM:");
+                foreach (var x in prekidi)
+                {
+                    DateTime.TryParse((string)x["od"], CultureInfo.InvariantCulture, DateTimeStyles.None, out var od);
+                    DateTime.TryParse((string)x["do"], CultureInfo.InvariantCulture, DateTimeStyles.None, out var kr);
+                    sb.AppendLine("  " + od.ToString("HH:mm", CultureInfo.InvariantCulture) + " – " + kr.ToString("HH:mm", CultureInfo.InvariantCulture) + " (" + PrekidVeze.Trajanje(kr - od) + ", " + (int?)x["prolaza"] + " neuspelih prolaza"
+                                  + ((bool?)x["upozorenje"] == true ? ", upozorenje poslato" : "") + "; posle prekida obrađeno " + (int?)x["obradjeno_posle"] + " mailova)");
+                }
             }
             sb.AppendLine();
             // v3.1 (tačka 5): strane poslate na API i procena troška

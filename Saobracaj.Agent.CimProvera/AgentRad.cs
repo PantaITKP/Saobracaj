@@ -85,11 +85,33 @@ namespace Saobracaj.Agent.CimProvera
             catch (Exception ex)
             {
                 log.Greska("Rad sa sandučetom " + cfg.Nalog + " nije uspeo", ex);
-                // greška celog kruga (prijava, mreža…): najviše jednom na sat, ne na svaka 2 minuta
-                Upozori(stanje, "imap", "Agent ne može da pročita sanduče " + cfg.Nalog + ": " + ex.Message, 1);
+                // v3.2.4 (E): upozorenje tek posle 3 uzastopna neuspela prolaza (≈ 6 min), jednom po prekidu; vremena lokalna
+                var (prekid, posalji, tekstPrekida) = PrekidVeze.Neuspeh(stanje.PrekidSanduceta, DateTimeOffset.Now, ex.Message);
+                stanje.PrekidSanduceta = prekid;
+                log.Upozorenje(tekstPrekida);
+                if (posalji && Upozori(stanje, "imap", "Agent ne može da pročita sanduče " + cfg.Nalog + ". " + tekstPrekida, 1)) prekid.UpozorenjePoslato = true;
                 if (!dryRun) stanje.Sacuvaj();
                 return 1;
             }
+            // v3.2.4 (E): veza se vratila – zapis prekida za dnevni sažetak i (ako je upozorenje poslato) kratko obaveštenje
+            if (stanje.PrekidSanduceta is PrekidVeze bio)
+            {
+                var sada = DateTimeOffset.Now;
+                var tekstOporavka = PrekidVeze.Oporavak(bio, sada, obradjeno);
+                log.Info(tekstOporavka);
+                if (!dryRun) try { DnevniSazetak.ZapisiPrekid(cfg.StanjeFolder, bio, sada, obradjeno); } catch (Exception ex) { log.Upozorenje("Prekid veze nije upisan u dnevnik: " + ex.Message); }
+                if (bio.UpozorenjePoslato) Upozori(stanje, "imap-ponovo-radi", tekstOporavka, 0);
+                stanje.PrekidSanduceta = null;
+            }
+            // v3.2.4 (H): uz dnevni INDEKS – poslovi agenta (Izvor = 'Agent') otvoreni ili menjani danas, isti format kao poslovi_provera.json
+            if (!dryRun && obradjeno > 0 && cfg.UpisUBazu && !string.IsNullOrEmpty(cfg.Konekcija) && !string.IsNullOrEmpty(cfg.AnalizaFolder))
+                try
+                {
+                    var dan = DateTime.Today;
+                    var fajl = Path.Combine(cfg.AnalizaFolder, dan.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), "poslovi_agent.json");
+                    Baza.SnimakPoslova.Sacuvaj(Baza.SnimakPoslova.Napravi(cfg.Konekcija, cfg.IzvorUpisa, dan), fajl);
+                }
+                catch (Exception ex) { log.Upozorenje("poslovi_agent.json nije upisan: " + ex.Message); }
             DnevnaListaSifarnika(stanje);
             DnevniSazetakAkoTreba(stanje);
             if (!dryRun) stanje.Sacuvaj();
@@ -369,7 +391,10 @@ namespace Saobracaj.Agent.CimProvera
             if (string.IsNullOrEmpty(cfg.UpozorenjaNa)) { log.Upozorenje("Upozorenje „" + kljuc + "“ nema primaoca (UpozorenjaNa/IzvestajAdresa)."); return false; }
             if (!stanje.SmeUpozorenje(kljuc, sati))
             {
-                log.Info("Upozorenje „" + kljuc + "“ se ne šalje ponovo – poslednji pokušaj " + stanje.Upozorenja[kljuc].ToString("dd.MM. HH:mm") + " (najviše jednom na " + sati + " h).");
+                // v3.2.4 (E): posle neuspelog slanja stanje čuva pomereno vreme (ponovni pokušaj za 10 min) – prikazuje se sledeći dozvoljeni pokušaj, lokalno
+                var u = stanje.Upozorenja[kljuc];
+                var sledeci = (u.Kind == DateTimeKind.Utc ? u.ToLocalTime() : u).AddHours(sati);
+                log.Info("Upozorenje „" + kljuc + "“ se ne šalje ponovo – sledeći pokušaj najranije u " + sledeci.ToString("dd.MM. HH:mm") + " (najviše jednom na " + sati + " h).");
                 return false;
             }
             try

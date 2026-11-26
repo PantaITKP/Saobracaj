@@ -1,6 +1,39 @@
 # CimProvera – izmene programa
 
-## 2026-11-25 – 3.2.3: ispravke iz pregleda 51 posla, prilozi po poslu, forma tmpJobs (ODLUKE 17.12; NIJE postavljeno na server)
+## 2026-11-26 – 3.2.4: rani spisak bez neta, CIT 7 u istom mailu, kola odlučuju, prekid veze, API za strane „liči na CIM/CUV“, pečat odlučuje (ODLUKE 17.13; NIJE postavljeno na server)
+
+- **A (1725 / ID 1650):**
+  - „empty wagons“ samo kao natpis (≤ 40 znakova), ne u rečenici uputstva;
+  - kolona „NHM code“ daje NHM po kolima;
+  - spisak bez neto mase → neto i bruto se ne upisuju, tara sa spiska, INTERNO „verovatno pre utovara“;
+  - „Train nr.“ iz bilo koje rubrike;
+  - dokument bez ijednog ispravnog broja kola nije spisak.
+- **B (UID 904):**
+  - CIT 7 bez r62 se vezuje po starim vrednostima (r10/r12/r4) i broju voza;
+  - nova uputna grupe 1 menja Stanica2 (INTERNO);
+  - posle CIT 7 se ponovo traži par grupa.
+- **D:** kola odlučuju kada su poznata za obe grupe:
+  - ≥ 80 % isti posao;
+  - 20–80 % ne spaja se;
+  - < 20 % različiti poslovi, INTERNO „znaci u sukobu“;
+  - INTERNO „posao treba razdvojiti“.
+- **E:**
+  - upozorenje „imap“ tek posle 3 uzastopna neuspela prolaza;
+  - jedno obaveštenje „veza ponovo radi“;
+  - lokalna vremena;
+  - red „PREKIDI VEZE SA SANDUČETOM“ u dnevnom sažetku.
+- **F:**
+  - strane „liči na CIM/CUV“ i nepročitane strane (i „kopija lista“ bez lista ispred) idu na API i bez CIM-a u naslovu; list iz rubrika API-ja (`CimIzApi`);
+  - API ≥ 0,90 „ostalo“ uz opis i citat sa strane skida ručnu proveru (osim kada mail pominje CIM/CUV ili ima tovarni list) – „nema CIM/CUV“ i red u dnevnom sažetku.
+- **G:**
+  - r29 budućnost, r25 masa nije upisana i X26 po pečatu (bez pečata upozorenje + „Posle overe … ovo će se smatrati greškom.“);
+  - R29 i X25 jedan nalaz.
+- **H:** `Analiza\<datum>\poslovi_agent.json` (Izvor = 'Agent', taj dan) u dnevnom paketu.
+- **I:** isti spisak dvaput (≥ 80 % istih kola, druga NHM, oba puna ili oba prazna) → stariji zamenjen.
+- **K:** `Azuriraj-Agenta.ps1` – ažuriranje bez gašenja Test režima i bez nove nulte tačke (pauza zadatka, rezervna kopija, heš, provera prvog prolaza, `-Vrati`).
+- **SQL:** nema.
+
+## 2026-11-25 – 3.2.3: ispravke iz pregleda 51 posla, prilozi po poslu, forma tmpJobs (ODLUKE 17.12; postavljeno na server 25.11. u 13:39)
 
 - **A1:** domaći posao samo uz pouzdano srpsku otpravnu i uputnu; inače prevozni put → dolazak / odlazak / tranzit + INTERNO.
 - **A2:** par grupa odbijen samo zbog Stanice2 → INTERNO sa obe stanice i ID-jevima (pravilo se ne menja).
