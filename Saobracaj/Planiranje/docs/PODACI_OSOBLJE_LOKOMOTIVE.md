@@ -68,7 +68,7 @@ Ako nijedan mašinovođa ne prolazi proveru, plan prijavljuje konflikt „Nema m
 |---|---|
 | **Odsustva** | Bolovanje i godišnji se čitaju sami iz postojećih tabela. Ručno se unose samo odsustva koja tamo ne postoje. |
 | E-mail | Bez e-maila zadatak se upisuje, ali se javlja telefonom. |
-| Lekarski pregled, Periodični ispit, Školovanje | Unose se, ali ih ponuda **za sada ne proverava**. |
+| Lekarski pregled, Periodični ispit, Školovanje | Unose se, ali ih ponuda **za sada ne proverava**. „Lekarski pregled“ za sve radnike postavlja i dugme **Ažuriraj** na tabu Zdravstveni pregledi, po roku najnovijeg pregleda iz kadrovske evidencije. |
 | Radno mesto | Menja se u kadrovskom delu programa, ne ovde. |
 
 ---

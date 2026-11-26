@@ -25,6 +25,7 @@ namespace Saobracaj.Planiranje.Forme
         private readonly MatricaPanel matricaSerija = new MatricaPanel("Serija", true);
         private readonly DataGridView tabTurnusi = EkranOP.NovaTabela("ID", "DeSifra", "TurnusID");
         private readonly DataGridView tabOdsustva = EkranOP.NovaTabela();
+        private readonly DataGridView tabPregledi = EkranOP.NovaTabela();
         private readonly UredjivacReda poljaOsoba = new UredjivacReda("Dopuna za planiranje");
         private readonly UredjivacReda poljaTurnus = new UredjivacReda("Dodela turnusa");
         private readonly UredjivacReda poljaOdsustvo = new UredjivacReda("Odsustva");
@@ -239,6 +240,25 @@ namespace Saobracaj.Planiranje.Forme
             {
                 var _ = OsveziOdsustva();
             }
+        }
+
+        private async Task OsveziPreglede()
+        {
+            await EkranOP.Ucitaj(this, () => OsobljeRepo.ZdravstveniPregledi(), t => tabPregledi.DataSource = t);
+        }
+
+        // Ažuriraj: „Lekarski pregled“ svih radnika prema najnovijem pregledu, zatim osvežavanje pregleda i taba Osobe.
+        private async Task AzurirajLekarske()
+        {
+            if (IzmeneUloga().Count > 0 && !EkranOP.Potvrdi(this, "Na tabu Osobe imate nesačuvane izmene uloga, a ažuriranje osvežava i taj tab. Nastaviti bez čuvanja?")) return;
+            AzuriranjeLekarskih r = null;
+            await EkranOP.Ucitaj(this, () => OsobljeRepo.AzurirajLekarske(), x => r = x);
+            if (r == null) return;
+            await OsveziPreglede();
+            await Osvezi();
+            EkranOP.Poruka(this, "Ažurirano: " + r.Vazeci + " radnika sa važećim pregledom, " + r.BezVazeceg + " bez važećeg pregleda.\n" +
+                (r.Promenjeno == 0 ? "Nijedno čekiranje nije promenjeno." : "Promenjeno čekiranje: " + r.Promenjeno + ".") +
+                (r.PromenjenoOstalih == 0 ? "" : "\nNeaktivnim radnicima i radnicima bez ovih uloga promenjeno je još " + r.PromenjenoOstalih + "."));
         }
     }
 }

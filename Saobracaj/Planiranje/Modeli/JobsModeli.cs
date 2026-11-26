@@ -38,6 +38,8 @@ namespace Saobracaj.Planiranje.Modeli
         internal RobaPravca Roba1 = new RobaPravca();
         internal RobaPravca Roba2 = new RobaPravca();
         internal byte[] RowVer;
+        // Stavka ponude na osnovu koje se prevoz vrši (OP_PonudaJob, SPECIFIKACIJA_PONUDE.md odeljak 8.4).
+        internal int? PonudaStavkaID;
 
         internal int BrojPravaca { get { return Stanica2ID.HasValue ? 2 : 1; } }
 

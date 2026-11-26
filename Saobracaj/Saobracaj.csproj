@@ -2353,6 +2353,16 @@
     <Compile Include="Planiranje\Forme\EkranOP.cs" />
     <Compile Include="Planiranje\Podaci\TurnusiRepo.cs" />
     <Compile Include="Planiranje\Podaci\TablicaMasaRepo.cs" />
+    <Compile Include="Planiranje\Podaci\CenovnikRepo.cs" />
+    <Compile Include="Planiranje\Podaci\PonudeRepo.cs" />
+    <Compile Include="Planiranje\Podaci\PonudeSlicneRepo.cs" />
+    <Compile Include="Planiranje\Pravila\CenovnikObracun.cs" />
+    <Compile Include="Planiranje\Pravila\CenovnikUvoz.cs" />
+    <Compile Include="Planiranje\Pravila\PonudeArtikal.cs" />
+    <Compile Include="Planiranje\Pravila\PonudeKm.cs" />
+    <Compile Include="Planiranje\Pravila\KomercijalnoST34.cs" />
+    <Compile Include="Planiranje\Podaci\PonudeFaktureRepo.cs" />
+    <Compile Include="Planiranje\Pravila\FaktureRuta.cs" />
     <Compile Include="Planiranje\Podaci\TmpCimRepo.cs" />
     <Compile Include="Planiranje\Pravila\Turnusi.cs" />
     <Compile Include="Planiranje\Pravila\XlsxCitac.cs" />
@@ -2375,6 +2385,9 @@
     <Compile Include="Planiranje\Kontrole\GanttPanel.cs">
       <SubType>Component</SubType>
     </Compile>
+    <Compile Include="Planiranje\Kontrole\RasporedLokomotiva.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
     <Compile Include="Planiranje\Pravila\PonudaOsoblja.cs" />
     <Compile Include="Planiranje\Podaci\ZadatakRepo.cs" />
     <Compile Include="Planiranje\Podaci\TokPoslaRepo.cs" />
@@ -2383,6 +2396,10 @@
     </Compile>
     <Compile Include="Planiranje\Modeli\TaskModeli.cs" />
     <Compile Include="Planiranje\Modeli\JobsModeli.cs" />
+    <Compile Include="Planiranje\Modeli\CenovnikRed.cs" />
+    <Compile Include="Planiranje\Modeli\ObracunCene.cs" />
+    <Compile Include="Planiranje\Modeli\Ponuda.cs" />
+    <Compile Include="Planiranje\Modeli\PonudaStavka.cs" />
     <Compile Include="Planiranje\Podaci\JobsRepo.cs" />
     <Compile Include="Planiranje\Forme\frmOPJobs.cs">
       <SubType>Form</SubType>
@@ -2554,6 +2571,26 @@
     </Compile>
     <Compile Include="Planiranje\Forme\frmOPTablicaMasa.NoviIzgled.cs">
       <DependentUpon>frmOPTablicaMasa.cs</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Planiranje\Forme\frmOPCenovnik.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Planiranje\Forme\frmOPCenovnik.Designer.cs">
+      <DependentUpon>frmOPCenovnik.cs</DependentUpon>
+    </Compile>
+    <Compile Include="Planiranje\Forme\frmOPCenovnik.NoviIzgled.cs">
+      <DependentUpon>frmOPCenovnik.cs</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Planiranje\Forme\frmOPPonude.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Planiranje\Forme\frmOPPonude.Designer.cs">
+      <DependentUpon>frmOPPonude.cs</DependentUpon>
+    </Compile>
+    <Compile Include="Planiranje\Forme\frmOPPonude.NoviIzgled.cs">
+      <DependentUpon>frmOPPonude.cs</DependentUpon>
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="Planiranje\Forme\frmTmpJobs.cs">
@@ -3868,6 +3905,11 @@
     <ProjectReference Include="..\Saobracaj.Common\Saobracaj.Common.csproj">
       <Project>{651B3EE2-4D9A-4FD4-AD0B-2DB30868BF69}</Project>
       <Name>Saobracaj.Common</Name>
+    </ProjectReference>
+    <!-- Kontrola gantograma Braincase.GanttChart (github.com/jakesee/ganttchart, MIT), za raspored lokomotiva -->
+    <ProjectReference Include="..\GanttChart\GanttChart.csproj">
+      <Project>{F98F97D5-4F29-4531-AD05-D90F8E84C9AA}</Project>
+      <Name>GanttChart</Name>
     </ProjectReference>
   </ItemGroup>
   <ItemGroup>

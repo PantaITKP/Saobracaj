@@ -14,6 +14,11 @@ namespace Saobracaj.Planiranje.Podaci
         internal bool StaroMasinovodja, StaroPregledacKola, StaroVozovodja, StaroManevrista, StaroMasinovodjaManevra;
     }
 
+    internal sealed class AzuriranjeLekarskih
+    {
+        internal int Vazeci, BezVazeceg, Promenjeno, PromenjenoOstalih;
+    }
+
     // Ime i aktivnost dolaze iz dbo.Delavci kroz pogled. Uloge se jedine upisuju u Delavci (izuzetak od pravila 3.4).
     internal static class OsobljeRepo
     {
@@ -119,6 +124,62 @@ namespace Saobracaj.Planiranje.Podaci
                 "INSERT planiranje.OP_OsobljePlan (DeSifra, UPlaniranju, Izmenio) VALUES (@d, 0, @k)",
                 "@d", deSifra, "@k", PlaniranjeDb.Korisnik))
                 cmd.ExecuteNonQuery();
+        }
+
+        // Najnoviji pregled svakog radnika iz dbo.ZdravPreg; rok je datum pregleda + period u mesecima.
+        // Pregled bez datuma ili bez perioda (NULL ili 0) nema rok i ne važi. Važi i na dan isteka, pa je „važi“ isto što i PreostaloDana >= 0.
+        // Više pregleda istog radnika: važi i prikazuje se samo najnoviji (isti datum: poslednji upisan, veći ZpStZapisa).
+        // Prikaz: aktivni mašinovođa, pregledač (i stari Pregledac), vozovođa ili manevrista, kao na tabu Osobe; tabela prikazuje samo njih.
+        private const string PoslednjiPregledi =
+            "WITH Poslednji AS (SELECT z.ZpSifDe, z.ZpDatPregleda, z.ZpObdobjPreglM, " +
+            "ROW_NUMBER() OVER (PARTITION BY z.ZpSifDe ORDER BY z.ZpDatPregleda DESC, z.ZpStZapisa DESC) AS rn FROM dbo.ZdravPreg z), " +
+            "Pregled AS (SELECT o.DeSifra, o.Ime + N' ' + o.Prezime AS Radnik, p.ZpDatPregleda, p.ZpObdobjPreglM, " +
+            "CASE WHEN p.ZpObdobjPreglM > 0 THEN CAST(DATEADD(MONTH, p.ZpObdobjPreglM, p.ZpDatPregleda) AS date) END AS DatumIsteka, " +
+            "CAST(CASE WHEN o.Aktivan = 1 AND (o.Masinovodja = 1 OR o.PregledacKola = 1 OR o.Vozovodja = 1 OR o.Manevrista = 1) THEN 1 ELSE 0 END AS bit) AS Prikaz " +
+            "FROM planiranje.OP_vOsoblje o LEFT JOIN Poslednji p ON p.ZpSifDe = o.DeSifra AND p.rn = 1) ";
+
+        // Tab Zdravstveni pregledi: najhitniji prvi, a radnici bez važećeg roka na dnu.
+        internal static DataTable ZdravstveniPregledi()
+        {
+            using (var c = Db.Open())
+                return Db.Table(c, null, PoslednjiPregledi +
+                    "SELECT DeSifra AS [Šifra], Radnik, CAST(ZpDatPregleda AS date) AS [Datum pregleda], CAST(ZpObdobjPreglM AS int) AS [Važi (meseci)], " +
+                    "DatumIsteka AS [Datum isteka], DATEDIFF(DAY, CAST(GETDATE() AS date), DatumIsteka) AS [Preostalo dana] " +
+                    "FROM Pregled WHERE Prikaz = 1 ORDER BY CASE WHEN DatumIsteka IS NULL THEN 1 ELSE 0 END, [Preostalo dana], Radnik");
+        }
+
+        // Dugme Ažuriraj: LekarskiPregled za sve radnike u jednoj transakciji. Menjaju se samo redovi kojima se vrednost razlikuje.
+        // Radniku bez reda u OP_OsobljePlan red se pravi samo kad pregled važi, i to sa UPlaniranju = 0 (podrazumevano u tabeli je 1).
+        // Brojevi u poruci su za radnike iz tabele (Prikaz); PromenjenoOstalih su promene neaktivnima i radnicima bez ovih uloga.
+        internal static AzuriranjeLekarskih AzurirajLekarske()
+        {
+            using (var c = Db.Open())
+            using (var tx = c.BeginTransaction())
+            {
+                try
+                {
+                    DataTable t = Db.Table(c, tx,
+                        "DECLARE @s TABLE (DeSifra int PRIMARY KEY, Vazi bit NOT NULL, Staro bit NOT NULL, Prikaz bit NOT NULL); " +
+                        PoslednjiPregledi +
+                        "INSERT @s (DeSifra, Vazi, Staro, Prikaz) SELECT DISTINCT x.DeSifra, x.Vazi, ISNULL(op.LekarskiPregled, 0), x.Prikaz " +
+                        "FROM (SELECT DeSifra, CAST(CASE WHEN DATEDIFF(DAY, CAST(GETDATE() AS date), DatumIsteka) >= 0 THEN 1 ELSE 0 END AS bit) AS Vazi, Prikaz FROM Pregled) x " +
+                        "LEFT JOIN planiranje.OP_OsobljePlan op ON op.DeSifra = x.DeSifra; " +
+                        "UPDATE p SET LekarskiPregled = s.Vazi, Izmenio = @k FROM planiranje.OP_OsobljePlan p JOIN @s s ON s.DeSifra = p.DeSifra WHERE p.LekarskiPregled <> s.Vazi; " +
+                        "INSERT planiranje.OP_OsobljePlan (DeSifra, UPlaniranju, LekarskiPregled, Izmenio) " +
+                        "SELECT s.DeSifra, 0, 1, @k FROM @s s WHERE s.Vazi = 1 AND NOT EXISTS (SELECT 1 FROM planiranje.OP_OsobljePlan p WHERE p.DeSifra = s.DeSifra); " +
+                        "SELECT ISNULL(SUM(CASE WHEN Prikaz = 1 AND Vazi = 1 THEN 1 ELSE 0 END), 0) AS Vazeci, ISNULL(SUM(CASE WHEN Prikaz = 1 AND Vazi = 0 THEN 1 ELSE 0 END), 0) AS BezVazeceg, " +
+                        "ISNULL(SUM(CASE WHEN Prikaz = 1 AND Vazi <> Staro THEN 1 ELSE 0 END), 0) AS Promenjeno, ISNULL(SUM(CASE WHEN Prikaz = 0 AND Vazi <> Staro THEN 1 ELSE 0 END), 0) AS PromenjenoOstalih FROM @s;",
+                        "@k", PlaniranjeDb.Korisnik);
+                    tx.Commit();
+                    DataRow r = t.Rows[0];
+                    return new AzuriranjeLekarskih
+                    {
+                        Vazeci = Convert.ToInt32(r["Vazeci"]), BezVazeceg = Convert.ToInt32(r["BezVazeceg"]),
+                        Promenjeno = Convert.ToInt32(r["Promenjeno"]), PromenjenoOstalih = Convert.ToInt32(r["PromenjenoOstalih"])
+                    };
+                }
+                catch { tx.Rollback(); throw; }
+            }
         }
 
         internal static DataTable Kvalifikacije(int deSifra)

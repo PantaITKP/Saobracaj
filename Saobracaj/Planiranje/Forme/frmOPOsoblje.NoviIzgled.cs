@@ -1,4 +1,5 @@
 using System;
+using System.Drawing;
 using System.Linq;
 using System.Windows.Forms;
 using Saobracaj.Tema;
@@ -76,18 +77,36 @@ namespace Saobracaj.Planiranje.Forme
             unutra.TabPages.AddRange(new[] { sPruge, sLok });
             ThemeApplier.TabeviNovogIzgleda(unutra);
 
+            // Zdravstveni pregledi: samo prikaz iz dbo.ZdravPreg; Ažuriraj prenosi važenje u „Lekarski pregled“ svih radnika.
+            var kartPregledi = new KarticaPolja("Važenje lekarskog pregleda");
+            kartPregledi.Dugmad(EkranOP.Dugme("Ažuriraj", (s, e) => { var _ = AzurirajLekarske(); }));
+            kartPregledi.Tekst(new Label { Text = "Prikazani su aktivni mašinovođe, pregledači, vozovođe i manevristi. Za radnika sa više pregleda prikazuje se i važi najnoviji." });
+            kartPregledi.Tekst(new Label { Text = "Crveno: istekao ili nema pregleda (Lekarski pregled nečekiran). Žuto: ističe za " + DanaDoIsteka + " dana ili manje." });
+            tabPregledi.CellFormatting += BojaPregleda;
+            tabPregledi.DataBindingComplete += (s, e) =>
+            {
+                tabPregledi.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
+                foreach (string k in new[] { "Datum pregleda", "Datum isteka" })
+                    if (tabPregledi.Columns.Contains(k)) tabPregledi.Columns[k].DefaultCellStyle.Format = "dd.MM.yyyy";
+                if (tabPregledi.Columns.Contains("Radnik")) tabPregledi.Columns["Radnik"].FillWeight = 250;
+            };
+
             var tabovi = new TabControl();
             var s0 = new TabPage("Osobe");
             var s1 = new TabPage("Kvalifikacije");
             var s2 = new TabPage("Turnus");
             var s3 = new TabPage("Odsustva");
+            var s4 = new TabPage("Zdravstveni pregledi");
             EkranOP.Strana(s0, poljaOsoba.Kartica, tabOsoblje);
             s1.Controls.Add(unutra);
             s1.Controls.Add(kartKval);
             s1.Resize += (s, e) => { if (s1.ClientSize.Width > 0) kartKval.Height = kartKval.Rasporedi(s1.ClientSize.Width); };
             EkranOP.Strana(s2, poljaTurnus.Kartica, tabTurnusi);
             EkranOP.Strana(s3, poljaOdsustvo.Kartica, tabOdsustva);
-            tabovi.TabPages.AddRange(new[] { s0, s1, s2, s3 });
+            EkranOP.Strana(s4, kartPregledi, tabPregledi);
+            tabovi.TabPages.AddRange(new[] { s0, s1, s2, s3, s4 });
+            // Preostali dani zavise od današnjeg datuma, pa se tabela puni pri svakom otvaranju taba.
+            tabovi.Selected += (s, e) => { if (e.TabPage == s4) { var _ = OsveziPreglede(); } };
 
             FormClosing += (s, e) =>
             {
@@ -95,6 +114,22 @@ namespace Saobracaj.Planiranje.Forme
             };
             Load += (s, e) => { var _ = Osvezi(); };
             izgled.Zavrsi(tabovi, 1300, 820);
+        }
+
+        // Boje kao kod rokova kvalifikacija u matrici: crveno je bez važećeg pregleda, žuto ističe uskoro.
+        private const int DanaDoIsteka = 30;
+        private static readonly Color BojaIstekao = ColorTranslator.FromHtml("#F3B8C0");
+        private static readonly Color BojaIstice = ColorTranslator.FromHtml("#F7E8C4");
+
+        private void BojaPregleda(object sender, DataGridViewCellFormattingEventArgs e)
+        {
+            if (e.RowIndex < 0 || !tabPregledi.Columns.Contains("Preostalo dana")) return;
+            object v = tabPregledi.Rows[e.RowIndex].Cells["Preostalo dana"].Value;
+            int? dana = v == null || v == DBNull.Value ? (int?)null : Convert.ToInt32(v);
+            if (dana == null || dana < 0) e.CellStyle.BackColor = e.CellStyle.SelectionBackColor = BojaIstekao;
+            else if (dana <= DanaDoIsteka) e.CellStyle.BackColor = e.CellStyle.SelectionBackColor = BojaIstice;
+            else return;
+            e.CellStyle.SelectionForeColor = Theme.Tekst;
         }
     }
 }
