@@ -42,7 +42,7 @@ namespace Saobracaj.Planiranje.Podaci
             {
                 r.Tabela = Db.Table(c, null,
                     BezPogleda + "SELECT CAST(NULL AS nvarchar(20)) AS Faktura WHERE 1 = 0 " +
-                    "ELSE SELECT TOP " + (citaj + 1) + " Faktura, Datum, Partner, PartnerID, ArtikalSifra, NazivArtikla, NazivNaFakturi, Kolicina, JM, Kolicina2, JM2, Masa, Cena, Valuta, NHM " +
+                    "ELSE SELECT TOP " + (citaj + 1) + " * " +
                     "FROM planiranje.OP_vFakturaLargo WHERE (@p IS NULL OR PartnerID = @p) AND (@od IS NULL OR Datum >= @od) AND (@do IS NULL OR Datum <= @do) " +
                     "AND (@nhm IS NULL OR NHM LIKE @nhm + N'%' OR (LEN(NHM) >= 4 AND @nhm LIKE NHM + N'%')) " +
                     "ORDER BY Datum DESC, Faktura DESC",

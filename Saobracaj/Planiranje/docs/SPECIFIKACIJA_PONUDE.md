@@ -252,6 +252,11 @@ Cenovnik `Jeftina roba 2027`, pojas 271–280 (red 28), cene 2027: 1200 t = 13.1
 - Nađen tačno jedan artikal → `ArtikalStatus = NADJEN`. Nijedan → `NEMA`. Više → prikaži izbor, status `NADJEN` tek posle izbora.
 - Za `NEMA` stavka ostaje u ponudi, ponuda postaje `CEKA_ARTIKAL`, a dugme **„Obavesti komercijalistu“** upisuje događaj `KOMERCIJALISTA_OBAVESTEN` i, ako je kanal poznat (odeljak 11), šalje poruku. Komercijalista otvara novi `MaticniPodatak` u Largu; posle toga „Osveži artikle“ traži ponovo i status prelazi u `NADJEN`.
 - Nikad ne pravi artikal u Largu iz našeg koda.
+- **Dopuna 26.11.2026 (zahtev korisnika):**
+  - Za prevoz se nude samo artikli sa `MpSifProdSkup = 1` (`OP_040_PonudaArtikalGrupa.sql` dodaje grupu u `OP_vPonudaArtikal`); „Dodaj uslugu“ i dalje nudi sve artikle.
+  - `MpSifra` je šifra koja se upisuje u stavku, a `MpNaziv` (uz `MpDoNaziv` kad je naziv odsečen na 35 znakova) je ruta, tj. niz stanica. `Pravila/FaktureRuta.cs` razlaže naziv na stanice mreže (stanica sa crticom u imenu, npr. Lozovik-Saraorci, se prepoznaje; tačan naziv stanice ima prednost nad varijantom sa „gr“ ili bez njega).
+  - Kad nijedan naziv ne odgovara relaciji, artikal čija ruta ima iste stanice istim redom važi kao nađen (`NADJEN`).
+  - „Izaberi artikal…“ ređa artikle prevoza po sličnosti rute sa relacijom (`Pravila/ArtikalSlicnost.cs`): prvo ★ (odgovara relaciji), pa od najmanjeg odstupanja. Odstupanje je zbir mrežnih km između stanica na istom mestu u ruti; kad se broj stanica razlikuje, porede se prva i poslednja, uz 100 km za svaku stanicu viška ili manjka. Uz svaki artikal piše zašto je sličan (npr. „odstupanje 4 km: Radinac umesto Mala Krsna“).
 
 ## 8. Ekrani
 
@@ -272,6 +277,16 @@ Meni: Transport / Planiranje, nova grupa „Ponude“ pored „JOBS“, dugmad *
 Grid (`OP_vPonudaSlicne`): Ponuda, Datum, Partner, Relacija, Km, NHM, Bruto, EUR, Izvor (`Largo` / `Nacrt` / `Upisana`). Ispod grida traka sa dugmadima: **Otvori** (dupli klik isto), **Uporedi** (prikaz izabrane ponude pored predloga: razlika u km i u ceni u %), **Primeni cenu** (upisuje cenu izabrane stavke kao `CenaRucna` sa razlogom „po ponudi <broj>“).
 
 Ograničenje: Largo ponude imaju relaciju samo kao tekst u nazivu artikla, pa im je `Km = NULL`. Dodaj kvačicu **„Uključi ponude bez km“** (podrazumevano uključena): filter po daljini se na takve redove ne primenjuje, a filter po relaciji radi nad tekstom. Dopuna (faza 2b, ako korisnik odobri): računanje km za stare ponude parsiranjem naziva artikla u stanice kroz `StationNames.Normalize` i `OP_Stanice`, uz upis u keš tabelu; redovi koji se ne mogu parsirati ostaju bez km.
+
+### 8.2a `frmOPPonude`, tab „Slične fakture“ (dopuna 26.11.2026)
+
+Kao „Slične ponude“, nad stavkama Largo faktura (`dbo.Faktur`, `dbo.FakturPostav`), samo čitanje kroz `OP_vFakturaLargo` (`OP_039_SlicneFakture.sql`).
+
+- Naziv artikla na fakturi može biti izmenjen, pa se relacija uzima iz **današnjeg naziva artikla** u `MaticniPodatki` po šifri; naziv sa fakture se prikazuje pored njega.
+- Nazivi kolona faktura se proveravaju u bazi (po uzoru na `Ponudba`/`PonudbaPostav`: `FakStFak`, `FakDatFak`, `FakPart`, `FakPStFak`, `FakPSifra`, `FakPCenaEM` …). Ako obavezna kolona ne postoji, pogled je prazan, a izveštaj skripte ispisuje stvarne kolone.
+- **Masa (bruto, t)** je količina čija je jedinica mere „T“ (`FakPEM`/`FakPEM2`, kao `PonPEM2 = 'T'` u ponudama); bez jedinica mere uzima se druga količina. Obe količine i jedinice se prikazuju.
+- Filteri: partner, datum fakture od–do, daljina (km prvog pravca rute, iste osnove kao predponuda), NHM, reči relacije (u nazivu artikla ili na fakturi), „Ista relacija kao predponuda (po stanicama)“, „Uključi fakture bez km“. Dugmad: Traži, Prenesi iz predponude.
+- Grid: Faktura, Datum, Partner, Relacija, Na fakturi, Stanice (prepoznate iz naziva), Km, Izvor km, NHM, Količina, JM, Količina 2, JM 2, Bruto (t), Cena, Valuta. Ispod: Otvori (sve stavke fakture), Uporedi, Primeni cenu (ručna cena sa razlogom „po fakturi <broj> (Largo)“).
 
 ### 8.3 `frmOPPonude`, tab „Sve ponude“
 

@@ -40,6 +40,7 @@ namespace Saobracaj.Planiranje.Forme
         private readonly Label lblFakture = new Label { AutoSize = true, Margin = new Padding(12, 8, 4, 0) };
         private Dictionary<string, List<StanicaPonude>> recnikStanica;
         private readonly Dictionary<string, RutaArtikla> rute = new Dictionary<string, RutaArtikla>();
+        private readonly Dictionary<int, RutaArtikla> ruteArtikala = new Dictionary<int, RutaArtikla>();   // šifra artikla → ruta iz naziva
 
         // Partneri za slične ponude: „Svi partneri“ ili jedan ili više čekiranih. Lista je iz samih ponuda (naših i iz Larga).
         private sealed class StavkaPartnera
@@ -101,6 +102,8 @@ namespace Saobracaj.Planiranje.Forme
                 if (obr.Jeftina == null) upozorenja.Add("Nema cenovnika „Jeftina roba“ (uvoz na ekranu Cenovnik).");
                 if (obr.Rid == null) upozorenja.Add("Nema cenovnika „RID roba“ (uvoz na ekranu Cenovnik).");
                 if (sif.Artikli.Count == 0) upozorenja.Add("Nema artikala (dbo.MaticniPodatki), pa se artikal ne može naći.");
+                else if (!sif.Artikli.Any(a => a.ProdSkup.HasValue)) upozorenja.Add("Grupa artikala nije učitana (OP_040_PonudaArtikalGrupa.sql): za prevoz se nude svi artikli, a ne samo grupa 1.");
+                else if (sif.ArtikliPrevoz.Count == 0) upozorenja.Add("Nema artikala prevoza (MpSifProdSkup = 1), pa se artikal za prevoz ne može naći.");
                 if (obr.Kom == null || !obr.Kom.Ucitana) upozorenja.Add("Nema komercijalnih rastojanja (OP_036_KomercijalnaRastojanja.sql): po komercijalnom km cena se ne računa, izaberite „Mrežni“.");
                 if (upozorenja.Count > 0) EkranOP.Poruka(this, string.Join(Environment.NewLine, upozorenja));
                 var _ = PrikaziSve();
@@ -314,7 +317,7 @@ namespace Saobracaj.Planiranje.Forme
             decimal? koef = obr.Koeficijent(slucaj, datum);
             string kljuc = KljucRelacije(rel.Select(s => (int?)s.ID));
             bool istaRelacija = kljuc == relacijaStavki;
-            List<ArtikalLargo> kandidati = rel.Count >= 2 ? PonudeArtikal.Nadji(rel, sif.Artikli) : new List<ArtikalLargo>();
+            List<ArtikalLargo> kandidati = ArtikliZaRelaciju(rel);
             string upozorenjeStanica = rel.Count >= 2 ? PonudeArtikal.Upozorenje(rel) : null;
 
             // Km izabrane osnove (pravilo 4.5); mrežni i komercijalni se upisuju oba, kad postoje.
@@ -566,23 +569,47 @@ namespace Saobracaj.Planiranje.Forme
             return c;
         }
 
+        // Prevoz: artikli prevoza (MpSifProdSkup = 1) po sličnosti rute iz naziva sa relacijom stavke: ★ je artikal čiji naziv
+        // odgovara relaciji (status NADJEN), pa ostali od najmanjeg odstupanja po mreži (izbor je RUCNO). Usluga: svi artikli po šifri.
         private void IzaberiArtikal()
         {
             if (!MozeIzmena()) return;
             PonudaStavkaOP s = IzabranaStavka();
             if (s == null) { EkranOP.Poruka(this, "Izaberite stavku u predlogu cene."); return; }
-            List<ArtikalLargo> kandidati = s.Tip == PonudaStavkaOP.Prevoz ? PonudeArtikal.Nadji(RelacijaStavke(s), sif.Artikli) : new List<ArtikalLargo>();
-            List<ArtikalLargo> lista = kandidati.Concat(sif.Artikli.Where(a => !kandidati.Contains(a))).ToList();
-            if (lista.Count == 0) { EkranOP.Poruka(this, "Nema artikala (dbo.MaticniPodatki)."); return; }
+            bool prevoz = s.Tip == PonudaStavkaOP.Prevoz;
+            List<StanicaPonude> rel = prevoz ? RelacijaStavke(s) : new List<StanicaPonude>();
+            List<ArtikalLargo> kandidati = prevoz ? ArtikliZaRelaciju(rel) : new List<ArtikalLargo>();
+            List<ArtikalLargo> lista;
+            List<string> prikaz;
+            if (prevoz)
+            {
+                // Redosled po sličnosti je stabilan, pa ★ artikli idu napred bez menjanja ostalog redosleda.
+                List<SlicnostArtikla> rang = ArtikalSlicnost.Rangiraj(rel, sif.ArtikliPrevoz, RecnikStanica(), MrezaOd)
+                    .OrderByDescending(x => kandidati.Contains(x.Artikal)).ToList();
+                lista = rang.Select(x => x.Artikal).ToList();
+                prikaz = rang.Select(x => (kandidati.Contains(x.Artikal) ? "★ " : "") + x.Artikal.Prikaz + (string.IsNullOrEmpty(x.Opis) ? "" : "  ·  " + x.Opis)).ToList();
+            }
+            else
+            {
+                lista = sif.Artikli;
+                prikaz = lista.Select(a => a.Prikaz).ToList();
+            }
+            if (lista.Count == 0) { EkranOP.Poruka(this, prevoz ? "Nema artikala prevoza (MpSifProdSkup = 1)." : "Nema artikala (dbo.MaticniPodatki)."); return; }
             using (var d = new MaliDijalog("Artikal, stavka " + (ponuda.Stavke.IndexOf(s) + 1)))
             {
-                d.Width = Math.Max(d.Width, 640);
-                ComboBox izbor = Pretraga(d.Izbor(kandidati.Count > 0 ? "Artikal (★ naziv odgovara relaciji)" : "Artikal (nijedan naziv ne odgovara relaciji)",
-                    lista.Select(a => (kandidati.Contains(a) ? "★ " : "") + a.Prikaz).ToArray()));
-                if (s.ArtikalSifra.HasValue) izbor.SelectedIndex = Math.Max(0, lista.FindIndex(a => a.Sifra == s.ArtikalSifra.Value));
+                d.Width = Math.Max(d.Width, prevoz ? 960 : 640);
+                string natpis = !prevoz ? "Artikal"
+                    : (kandidati.Count > 0 ? "Artikal (★ odgovara relaciji; ostali po sličnosti rute sa " : "Artikal po sličnosti rute sa ")
+                      + PonudeArtikal.Relacija(rel) + (kandidati.Count > 0 ? ")" : "");
+                ComboBox izbor = Pretraga(d.Izbor(natpis, prikaz.ToArray()));
+                izbor.SelectedIndex = s.ArtikalSifra.HasValue ? Math.Max(0, lista.FindIndex(a => a.Sifra == s.ArtikalSifra.Value)) : 0;
                 if (!d.Prikazi(this)) return;
                 int i = izbor.SelectedIndex;
-                if (i < 0) i = lista.FindIndex(a => izbor.Text.Replace("★ ", "").Trim() == a.Prikaz);
+                if (i < 0) i = prikaz.FindIndex(p => p == izbor.Text.Trim());
+                // Ukucana šifra artikla („1845“ ili „1845 · ...“).
+                int sifra;
+                if (i < 0 && int.TryParse(new string(izbor.Text.Replace("★", "").Trim().TakeWhile(char.IsDigit).ToArray()), out sifra))
+                    i = lista.FindIndex(a => a.Sifra == sifra);
                 if (i < 0) { EkranOP.Poruka(this, "Izaberite artikal sa liste."); return; }
                 ArtikalLargo a2 = lista[i];
                 s.ArtikalSifra = a2.Sifra;
@@ -778,10 +805,11 @@ namespace Saobracaj.Planiranje.Forme
             var _ = EkranOP.Ucitaj(this, PonudeRepo.Artikli, lista =>
             {
                 sif.Artikli = lista;
+                ruteArtikala.Clear();
                 int nadjeno = 0, vise = 0;
                 foreach (PonudaStavkaOP s in ponuda.Stavke.Where(x => x.Tip == PonudaStavkaOP.Prevoz && !x.ImaArtikal))
                 {
-                    List<ArtikalLargo> k = PonudeArtikal.Nadji(RelacijaStavke(s), lista);
+                    List<ArtikalLargo> k = ArtikliZaRelaciju(RelacijaStavke(s));
                     if (k.Count > 1) { vise++; continue; }
                     if (k.Count == 0) continue;
                     s.ArtikalSifra = k[0].Sifra;
@@ -961,6 +989,11 @@ namespace Saobracaj.Planiranje.Forme
                 Dec(r, "EUR"), Convert.ToString(r["Valuta"]), "ponuda");
         }
 
+        private static string Tekst(DataRow r, string kolona)
+        {
+            return r.Table.Columns.Contains(kolona) && !r.IsNull(kolona) ? Convert.ToString(r[kolona]) : null;
+        }
+
         private static decimal? Dec(DataRow r, string kolona)
         {
             return r.Table.Columns.Contains(kolona) && !r.IsNull(kolona) ? Convert.ToDecimal(r[kolona]) : (decimal?)null;
@@ -1028,14 +1061,51 @@ namespace Saobracaj.Planiranje.Forme
             });
         }
 
-        // Ruta iz današnjeg naziva artikla, sa km prvog pravca; pamti se po nazivu.
-        private RutaArtikla Ruta(string nazivArtikla)
+        // Artikli prevoza čija je ruta iz naziva iste stanice istim redom kao relacija (rute artikala se pamte).
+        private List<ArtikalLargo> IstaRelacija(IList<StanicaPonude> rel)
         {
-            string kljuc = nazivArtikla ?? "";
+            if (rel.Count < 2) return new List<ArtikalLargo>();
+            var rezultat = new List<ArtikalLargo>();
+            foreach (ArtikalLargo a in sif.ArtikliPrevoz)
+            {
+                RutaArtikla r;
+                if (!ruteArtikala.TryGetValue(a.Sifra, out r)) ruteArtikala[a.Sifra] = r = FaktureRuta.Razlozi(a, RecnikStanica());
+                if (r.Cela && r.Stanice.Select(s => s.ID).SequenceEqual(rel.Select(s => s.ID))) rezultat.Add(a);
+            }
+            return rezultat;
+        }
+
+        // Artikal za relaciju: naziv odgovara relaciji (PonudeArtikal.Nadji), a kad takvog nema, ruta iz naziva ima iste stanice.
+        private List<ArtikalLargo> ArtikliZaRelaciju(IList<StanicaPonude> rel)
+        {
+            if (rel.Count < 2) return new List<ArtikalLargo>();
+            List<ArtikalLargo> k = PonudeArtikal.Nadji(rel, sif.ArtikliPrevoz);
+            return k.Count > 0 ? k : IstaRelacija(rel);
+        }
+
+        // Naziv stanice (normalizovan, sa „gr“ i bez) → stanice mreže, za razlaganje naziva artikla na stanice.
+        private Dictionary<string, List<StanicaPonude>> RecnikStanica()
+        {
+            if (recnikStanica == null) recnikStanica = FaktureRuta.Recnik(sif.Stanice);
+            return recnikStanica;
+        }
+
+        // Mrežni km od stanice do svih stanica, sa kešom (isti keš koristi i najbliža stanica za komercijalni km).
+        private Dictionary<int, decimal> MrezaOd(int stanica)
+        {
+            Dictionary<int, decimal> d;
+            if (!obr.Kom.MrezaOd.TryGetValue(stanica, out d)) obr.Kom.MrezaOd[stanica] = d = obr.Mreza.Rastojanja(stanica);
+            return d;
+        }
+
+        // Ruta iz današnjeg naziva artikla (pun naziv, dodatni naziv ili naziv, odsečen na 35 znakova), sa km prvog pravca;
+        // pamti se po nazivima.
+        private RutaArtikla Ruta(string nazivArtikla, string naziv = null, string doNaziv = null)
+        {
+            string kljuc = (nazivArtikla ?? "") + "|" + (naziv ?? "") + "|" + (doNaziv ?? "");
             RutaArtikla r;
             if (rute.TryGetValue(kljuc, out r)) return r;
-            if (recnikStanica == null) recnikStanica = FaktureRuta.Recnik(sif.Stanice);
-            r = FaktureRuta.Razlozi(nazivArtikla, recnikStanica);
+            r = FaktureRuta.RazloziNajbolje(RecnikStanica(), nazivArtikla, doNaziv, naziv);
             FaktureRuta.Km(r, obr.Mreza, obr.Kom);
             rute[kljuc] = r;
             return r;
@@ -1090,7 +1160,7 @@ namespace Saobracaj.Planiranje.Forme
                     {
                         string naziv = f.IsNull("NazivArtikla") ? null : Convert.ToString(f["NazivArtikla"]);
                         string naFakturi = f.IsNull("NazivNaFakturi") ? null : Convert.ToString(f["NazivNaFakturi"]);
-                        RutaArtikla ruta = Ruta(naziv);
+                        RutaArtikla ruta = Ruta(naziv, Tekst(f, "ArtikalNaziv"), Tekst(f, "ArtikalDoNaziv"));
                         if (artikli.Add(naziv ?? "") && ruta.Cela) saRutom++;
                         if (istaRuta != null && !(ruta.Cela && ruta.Stanice.Select(s => s.ID).SequenceEqual(istaRuta))) continue;
                         if (reci.Count > 0 && !reci.All(PonudeSlicneRepo.Reci((naziv ?? "") + " " + (naFakturi ?? "")).Contains)) continue;
@@ -1107,7 +1177,12 @@ namespace Saobracaj.Planiranje.Forme
                 tabFakture.Columns["Cena"].DefaultCellStyle.Format = "N2";
                 tabFakture.Columns["Km"].DefaultCellStyle.Format = "N0";
                 foreach (string k in new[] { "Količina", "Količina 2", "Bruto (t)" }) tabFakture.Columns[k].DefaultCellStyle.Format = "0.###";
-                tabFakture.Columns["Relacija"].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
+                // Mnogo kolona: nazivi dobijaju stalnu širinu (popuna ostatka bi ih skupila), a tabela se pomera vodoravno.
+                foreach (var k in new[] { Tuple.Create("Relacija", 280), Tuple.Create("Na fakturi", 200), Tuple.Create("Stanice", 260), Tuple.Create("Partner", 180) })
+                {
+                    tabFakture.Columns[k.Item1].AutoSizeMode = DataGridViewAutoSizeColumnMode.None;
+                    tabFakture.Columns[k.Item1].Width = Saobracaj.Tema.Theme.Dp(k.Item2);
+                }
                 var tekst = new List<string>();
                 if (r.Ukupno == 0)
                     tekst.Add("Pogled faktura je prazan: pustite OP_039_SlicneFakture.sql na bazi u kojoj su dbo.Faktur i dbo.FakturPostav i pošaljite njen izveštaj ako ostane prazan.");

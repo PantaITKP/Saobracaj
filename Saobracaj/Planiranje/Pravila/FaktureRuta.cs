@@ -37,26 +37,32 @@ namespace Saobracaj.Planiranje.Pravila
     {
         private const int NajviseDelova = 3;   // stanica sa crticom u nazivu (Lozovik-Saraorci) zauzima više delova
 
-        // Normalizovan naziv (i iz dbo.stanice i iz planiranja, sa „gr“ i bez njega) → stanice tog naziva.
+        // Normalizovan naziv (i iz dbo.stanice i iz planiranja) → stanice tog naziva. Varijanta sa „gr“ ili bez njega
+        // („Brasina“ ↔ „Brasina gr“) važi samo kad nijedna stanica nema baš taj naziv: „SUBOTICA GR“ je Subotica gr.,
+        // a ne Subotica (koja je u šifarniku takođe granična).
         internal static Dictionary<string, List<StanicaPonude>> Recnik(IEnumerable<StanicaPonude> stanice)
         {
-            var r = new Dictionary<string, List<StanicaPonude>>();
+            var tacan = new Dictionary<string, List<StanicaPonude>>();
+            var izveden = new Dictionary<string, List<StanicaPonude>>();
             foreach (StanicaPonude s in stanice)
                 foreach (string naziv in new[] { s.NazivLargo, s.Naziv }.Where(n => !string.IsNullOrWhiteSpace(n)).Distinct())
                 {
                     string osnova = StationNames.Normalize(naziv);
                     if (osnova.Length == 0) continue;
-                    var varijante = new List<string> { osnova };
-                    if (osnova.EndsWith(" gr")) varijante.Add(osnova.Substring(0, osnova.Length - 3).TrimEnd());
-                    else if (s.Granicna) varijante.Add(osnova + " gr");
-                    foreach (string v in varijante)
-                    {
-                        List<StanicaPonude> l;
-                        if (!r.TryGetValue(v, out l)) r[v] = l = new List<StanicaPonude>();
-                        if (!l.Contains(s)) l.Add(s);
-                    }
+                    Dodaj(tacan, osnova, s);
+                    if (osnova.EndsWith(" gr")) Dodaj(izveden, osnova.Substring(0, osnova.Length - 3).TrimEnd(), s);
+                    else if (s.Granicna) Dodaj(izveden, osnova + " gr", s);
                 }
-            return r;
+            foreach (KeyValuePair<string, List<StanicaPonude>> v in izveden)
+                if (!tacan.ContainsKey(v.Key)) tacan[v.Key] = v.Value;
+            return tacan;
+        }
+
+        private static void Dodaj(Dictionary<string, List<StanicaPonude>> r, string kljuc, StanicaPonude s)
+        {
+            List<StanicaPonude> l;
+            if (!r.TryGetValue(kljuc, out l)) r[kljuc] = l = new List<StanicaPonude>();
+            if (!l.Contains(s)) l.Add(s);
         }
 
         // Delovi naziva odvojeni crticom; najduži niz susednih delova koji je naziv tačno jedne stanice je stanica.
@@ -85,6 +91,26 @@ namespace Saobracaj.Planiranje.Pravila
                 i++;
             }
             return ruta;
+        }
+
+        // MpNaziv je char(35), pa je duga ruta odsečena, a pun naziv je često u dodatnom nazivu (MpDoNaziv).
+        // Ruta se zato traži u punom nazivu, u dodatnom nazivu i u samom nazivu: važi cela ruta, inače ona sa najviše stanica.
+        internal static RutaArtikla RazloziNajbolje(Dictionary<string, List<StanicaPonude>> recnik, params string[] nazivi)
+        {
+            RutaArtikla najbolja = null;
+            foreach (string n in nazivi.Where(x => !string.IsNullOrWhiteSpace(x)).Distinct())
+            {
+                RutaArtikla r = Razlozi(n, recnik);
+                if (najbolja == null || (r.Cela && !najbolja.Cela)
+                    || (r.Cela == najbolja.Cela && r.Stanice.Count - r.Nepoznato.Count > najbolja.Stanice.Count - najbolja.Nepoznato.Count))
+                    najbolja = r;
+            }
+            return najbolja ?? new RutaArtikla();
+        }
+
+        internal static RutaArtikla Razlozi(ArtikalLargo a, Dictionary<string, List<StanicaPonude>> recnik)
+        {
+            return RazloziNajbolje(recnik, a.NazivPun, a.DoNaziv, a.Naziv);
         }
 
         // Km prvog pravca (stanica 1 → 2), kao Km1 stavke ponude: mrežni uvek, komercijalni kad ga ima.

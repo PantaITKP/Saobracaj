@@ -15,7 +15,16 @@ namespace Saobracaj.Planiranje.Podaci
         internal DataTable NHM;                 // Broj, Prikaz, Naziv, RID (planiranje.tmpNHM, bez nje dbo.NHM)
         internal DataTable StaniceIzbor;        // ID, Naziv (stanice u mreži)
         internal List<StanicaPonude> Stanice;
-        internal List<ArtikalLargo> Artikli;
+        internal List<ArtikalLargo> Artikli;          // svi artikli (usluge)
+
+        // Artikli za prevoz: grupa proizvoda 1; dok grupa nije poznata (pre OP_040), svi.
+        internal List<ArtikalLargo> ArtikliPrevoz
+        {
+            get
+            {
+                return Artikli.Any(a => a.ProdSkup.HasValue) ? Artikli.Where(a => a.ProdSkup == ArtikalLargo.GrupaPrevoz).ToList() : Artikli;
+            }
+        }
         internal DataTable StaniceMape;         // za KontrolaMape
         internal DataTable VezeMape;
         internal readonly List<string> Upozorenja = new List<string>();
@@ -110,16 +119,20 @@ namespace Saobracaj.Planiranje.Podaci
                 "ELSE SELECT CAST(NULL AS nvarchar(24)) AS Broj, CAST(NULL AS nvarchar(80)) AS Prikaz, CAST(NULL AS nvarchar(50)) AS Naziv, CAST(NULL AS bit) AS RID WHERE 1 = 0");
         }
 
+        // Grupa proizvoda (ProdSkup) postoji posle OP_040; pre toga je null.
         internal static List<ArtikalLargo> Artikli()
         {
+            DataTable t;
             using (var c = Db.Open())
-                return Db.Table(c, null, "SELECT Sifra, Naziv, DoNaziv FROM planiranje.OP_vPonudaArtikal WHERE Sifra IS NOT NULL AND Naziv IS NOT NULL ORDER BY Sifra").Rows
-                    .Cast<DataRow>().Select(r => new ArtikalLargo
-                    {
-                        Sifra = Convert.ToInt32(r["Sifra"]),
-                        Naziv = Convert.ToString(r["Naziv"]).Trim(),
-                        DoNaziv = r.IsNull("DoNaziv") ? "" : Convert.ToString(r["DoNaziv"]).Trim()
-                    }).ToList();
+                t = Db.Table(c, null, "SELECT * FROM planiranje.OP_vPonudaArtikal WHERE Sifra IS NOT NULL AND Naziv IS NOT NULL ORDER BY Sifra");
+            bool grupa = t.Columns.Contains("ProdSkup");
+            return t.Rows.Cast<DataRow>().Select(r => new ArtikalLargo
+            {
+                Sifra = Convert.ToInt32(r["Sifra"]),
+                Naziv = Convert.ToString(r["Naziv"]).Trim(),
+                DoNaziv = r.IsNull("DoNaziv") ? "" : Convert.ToString(r["DoNaziv"]).Trim(),
+                ProdSkup = grupa ? PlanRepo.Ceo(r, "ProdSkup") : null
+            }).ToList();
         }
 
         internal static PodaciObracuna Obracun(DateTime datum)
