@@ -66,6 +66,7 @@ namespace Saobracaj.Planiranje.Forme
 
             poljaOpste.Prikaz("ID", "Šifra")
                 .Izbor("PlatilacID", "Platilac", true)
+                .Izbor("PonudaStavkaID", "Stavka ponude (platilac · ponuda / stavka)", true)
                 .Izbor("OrganizatorID", "Organizator", true)
                 .Izbor("TipPrevozaID", "Tip prevoza", true)
                 .Izbor("OtpravnaID", "Otpravna")
@@ -82,7 +83,8 @@ namespace Saobracaj.Planiranje.Forme
                 .BrojPrazno("Duzina1", "Dužina 1 (m)").BrojPrazno("Neto1", "Neto težina 1 (t)").Tekst("RIDBroj1", "RID broj 1").Tekst("OMBroj1", "OM broj 1");
             poljaRoba2.Izbor("NHM2", "NHM 2").BrojPrazno("Bruto2", "Bruto 2 (t)").BrojPrazno("BrojKola2", "Broj kola 2").Izbor("SerijaKola2", "Serija kola 2")
                 .BrojPrazno("Duzina2", "Dužina 2 (m)").BrojPrazno("Neto2", "Neto težina 2 (t)").Tekst("RIDBroj2", "RID broj 2").Tekst("OMBroj2", "OM broj 2");
-            Pretraga(poljaOpste, "PlatilacID", "OrganizatorID", "OtpravnaID", "UputnaID");
+            Pretraga(poljaOpste, "PlatilacID", "PonudaStavkaID", "OrganizatorID", "OtpravnaID", "UputnaID");
+            ((ComboBox)poljaOpste.Polje("PonudaStavkaID")).SelectionChangeCommitted += (s, e) => PrimeniStavku(poljaOpste.IzabranID("PonudaStavkaID"));
             Pretraga(poljaRelacija, "PreuzimaOdID", "PredajeOperateruID", "Stanica1ID", "Stanica2ID", "Stanica3ID");
             Pretraga(poljaRoba1, "NHM1");
             Pretraga(poljaRoba2, "NHM2");

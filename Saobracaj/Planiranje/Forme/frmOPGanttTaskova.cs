@@ -20,7 +20,9 @@ namespace Saobracaj.Planiranje.Forme
 
         private readonly Vrsta vrsta;
         private readonly Action<int> izaberiTask;
-        private readonly GanttPanel gantt = new GanttPanel { Dock = DockStyle.Fill };
+        // Lokomotive crta RasporedLokomotiva (biblioteka GanttChart), a osoblje GanttPanel; postoji samo jedna od njih.
+        private readonly RasporedLokomotiva raspored;
+        private readonly GanttPanel gantt;
         private readonly DateTimePicker dtOd = new DateTimePicker { Format = DateTimePickerFormat.Short, Width = Theme.Dp(110) };
         private readonly DateTimePicker dtDo = new DateTimePicker { Format = DateTimePickerFormat.Short, Width = Theme.Dp(110) };
         private readonly CheckBox chkSve = new CheckBox { AutoSize = true };
@@ -65,11 +67,21 @@ namespace Saobracaj.Planiranje.Forme
             lblLegenda.ForeColor = Theme.TekstSporedni;
             lblLegenda.Padding = new Padding(Theme.Dp(8), Theme.Dp(4), Theme.Dp(8), 0);
             lblLegenda.Text = v == Vrsta.Lokomotive
-                ? "Puna traka: task (vučna), tamna: task (potisak), isprekidana: posao sa nedeljnog plana bez taska, šrafirana: servis ili namenska. Žut okvir: preklapanje. Dvoklik na task ga bira na ekranu Taskovi."
+                ? "Red lokomotive je zbir njenih traka, a trake su redovi ispod nje; dvoklik na red lokomotive je skuplja ili širi. Puna traka: task (vučna), tamna: task (potisak), isprekidana: posao sa nedeljnog plana bez taska, šrafirana: servis ili namenska. Žut okvir: preklapanje. Dvoklik na task ga bira na ekranu Taskovi. Točkić pomera redove, srednji taster ceo prikaz."
                 : "Zelena: smena, puna traka: zadatak (task ili posao), šrafirana: odsustvo, isprekidana (red „Nepopunjena radna mesta“): radno mesto taska bez osobe. Žut okvir: preklapanje zadataka. Dvoklik na task ga bira na ekranu Taskovi.";
-            gantt.DvoklikTraka += t => { if (t.ZapisID.HasValue) izaberiTask?.Invoke(t.ZapisID.Value); };
+            Action<GanttTraka> dvoklik = t => { if (t.ZapisID.HasValue) izaberiTask?.Invoke(t.ZapisID.Value); };
+            if (v == Vrsta.Lokomotive)
+            {
+                raspored = new RasporedLokomotiva { Dock = DockStyle.Fill };
+                raspored.DvoklikTraka += dvoklik;
+            }
+            else
+            {
+                gantt = new GanttPanel { Dock = DockStyle.Fill };
+                gantt.DvoklikTraka += dvoklik;
+            }
 
-            Controls.Add(gantt);
+            Controls.Add(raspored ?? (Control)gantt);
             Controls.Add(lblLegenda);
             Controls.Add(traka);
             Shown += (s, e) => { if (v == Vrsta.Osoblje) { var _ = Ucitaj(); } else Prikazi(); };
@@ -124,7 +136,8 @@ namespace Saobracaj.Planiranje.Forme
                         l[j].Konflikt = true;
                     }
             }
-            gantt.Prikazi(od, doDatuma, chkSati.Checked, redovi, trake);
+            if (raspored != null) raspored.Prikazi(od, doDatuma, chkSati.Checked, redovi, trake);
+            else gantt.Prikazi(od, doDatuma, chkSati.Checked, redovi, trake);
             int konflikti = trake.Count(t => t.Konflikt && redovi.Any(r => r.Kljuc == t.RedKljuc));
             lblStanje.Text = redovi.Count + (vrsta == Vrsta.Lokomotive ? " lokomotiva" : " redova") + " · " + trake.Count(t => t.Do > od && t.Od < doDatuma && redovi.Any(r => r.Kljuc == t.RedKljuc)) + " traka"
                 + (konflikti > 0 ? " · preklapanja: " + konflikti : "");

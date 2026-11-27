@@ -79,7 +79,11 @@ namespace Saobracaj.Planiranje.Podaci
         {
             using (var c = Db.Open())
             {
-                DataTable t = Db.Table(c, null, "SELECT * FROM planiranje.OP_Jobs WHERE ID = @id", "@id", id);
+                // Stavka ponude (OP_034); dok skripta nije puštena, kolona je prazna.
+                DataTable t = Db.Table(c, null,
+                    "IF OBJECT_ID(N'planiranje.OP_PonudaJob', N'U') IS NOT NULL " +
+                    "SELECT j.*, pj.PonudaStavkaID FROM planiranje.OP_Jobs j LEFT JOIN planiranje.OP_PonudaJob pj ON pj.JobID = j.ID WHERE j.ID = @id " +
+                    "ELSE SELECT j.*, CAST(NULL AS int) AS PonudaStavkaID FROM planiranje.OP_Jobs j WHERE j.ID = @id", "@id", id);
                 return t.Rows.Count == 0 ? null : t.Rows[0];
             }
         }
@@ -101,7 +105,8 @@ namespace Saobracaj.Planiranje.Podaci
                 PreuzimaOdID = ceo("PreuzimaOdID"), PredajeOperateruID = ceo("PredajeOperateruID"),
                 Stanica1ID = Convert.ToInt32(r["Stanica1ID"]), Stanica2ID = ceo("Stanica2ID"), Stanica3ID = Convert.ToInt32(r["Stanica3ID"]),
                 ETD = r.IsNull("ETD") ? (DateTime?)null : Convert.ToDateTime(r["ETD"]),
-                Roba1 = roba(1), Roba2 = roba(2), RowVer = (byte[])r["RowVer"]
+                Roba1 = roba(1), Roba2 = roba(2), RowVer = (byte[])r["RowVer"],
+                PonudaStavkaID = r.Table.Columns.Contains("PonudaStavkaID") ? ceo("PonudaStavkaID") : null
             };
         }
 
@@ -163,12 +168,52 @@ namespace Saobracaj.Planiranje.Podaci
                         if (promene.Count > 0) Log(c, tx, id, "IZMENA", string.Join("; ", promene));
                     }
                     j.ID = id;
+                    VeziPonudu(c, tx, j);
                     UskladiPoslove(c, tx, j, napomene, relacija);
                     tx.Commit();
                     return id;
                 }
                 catch { tx.Rollback(); throw; }
             }
+        }
+
+        // Veza posla sa stavkom ponude (OP_PonudaJob) u istoj transakciji, uz red u LOG-u i događaj ponude.
+        // JOBS radi i dok OP_034 nije puštena: tada se veza ne upisuje.
+        private static void VeziPonudu(SqlConnection c, SqlTransaction tx, JobOP j)
+        {
+            if (Db.Table(c, tx, "SELECT OBJECT_ID(N'planiranje.OP_PonudaJob', N'U') AS t").Rows[0].IsNull("t"))
+            {
+                if (j.PonudaStavkaID.HasValue) throw new InvalidOperationException("Veza sa ponudom traži skriptu OP_034_Ponude.sql na bazi.");
+                return;
+            }
+            DataTable staro = Db.Table(c, tx,
+                "SELECT pj.PonudaStavkaID, s.PonudaID, s.RB FROM planiranje.OP_PonudaJob pj JOIN planiranje.OP_PonudaStavka s ON s.ID = pj.PonudaStavkaID WHERE pj.JobID = @j", "@j", j.ID);
+            int? bila = staro.Rows.Count == 0 ? (int?)null : Convert.ToInt32(staro.Rows[0]["PonudaStavkaID"]);
+            if (bila == j.PonudaStavkaID) return;
+            using (var cmd = Db.Command(c, tx, "DELETE planiranje.OP_PonudaJob WHERE JobID = @j", "@j", j.ID))
+                cmd.ExecuteNonQuery();
+            if (bila.HasValue)
+            {
+                DataRow r = staro.Rows[0];
+                string stara = PonudaOP.BrojZa(Convert.ToInt32(r["PonudaID"])) + " / " + r["RB"];
+                Log(c, tx, j.ID, "PONUDA", "Uklonjena veza sa stavkom ponude " + stara + ".");
+                PonudeRepo.Dogadjaj(c, tx, Convert.ToInt32(r["PonudaID"]), bila, "STAVKA_IZMENJENA", "Job " + j.ID + " više nije vezan za stavku " + r["RB"] + ".");
+            }
+            if (!j.PonudaStavkaID.HasValue) return;
+            DataTable st = Db.Table(c, tx,
+                "SELECT s.PonudaID, s.RB, s.Tip, s.ArtikalStatus, p.Status FROM planiranje.OP_PonudaStavka s JOIN planiranje.OP_Ponuda p ON p.ID = s.PonudaID WHERE s.ID = @s",
+                "@s", j.PonudaStavkaID.Value);
+            if (st.Rows.Count == 0) throw new InvalidOperationException("Izabrana stavka ponude više ne postoji.");
+            DataRow n = st.Rows[0];
+            int ponudaId = Convert.ToInt32(n["PonudaID"]);
+            if (Convert.ToString(n["Status"]) == PonudaOP.Otkazana) throw new InvalidOperationException("Ponuda " + PonudaOP.BrojZa(ponudaId) + " je otkazana.");
+            if (Convert.ToString(n["ArtikalStatus"]) == PonudaStavkaOP.ArtikalNema) throw new InvalidOperationException("Stavka ponude čeka artikal, pa se Job ne može vezati za nju.");
+            using (var cmd = Db.Command(c, tx, "INSERT planiranje.OP_PonudaJob (JobID, PonudaStavkaID, Izmenio) VALUES (@j, @s, @k)",
+                "@j", j.ID, "@s", j.PonudaStavkaID.Value, "@k", PlaniranjeDb.Korisnik))
+                cmd.ExecuteNonQuery();
+            string nova = PonudaOP.BrojZa(ponudaId) + " / " + n["RB"];
+            Log(c, tx, j.ID, "PONUDA", "Vezan za stavku ponude " + nova + ".");
+            PonudeRepo.Dogadjaj(c, tx, ponudaId, j.PonudaStavkaID, "JOB_VEZAN", "Job " + j.ID + " je vezan za stavku " + n["RB"] + ".");
         }
 
         private static void Log(SqlConnection c, SqlTransaction tx, int id, string akcija, string opis)

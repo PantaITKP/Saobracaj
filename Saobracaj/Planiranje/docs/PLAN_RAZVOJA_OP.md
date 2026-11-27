@@ -424,3 +424,73 @@ Kvalifikacija po seriji zamenjena je poznavanjem konkretne lokomotive (`OP_Osobl
 ## 8. Dorada KP-26-11-03-Mreza i stanice (3.11.2026)
 
 Urađeno u kodu, provereno na probnoj bazi i na lokalnoj kopiji podataka radne baze. Pravila su u odeljku 11 specifikacije, a rezultat u `PROVERA_REZULTAT.md`. Skripte `OP_009` i `OP_010` na radnoj bazi pokreće korisnik. Dok se ne pokrenu, program ne radi, jer `StaniceRepo` i `PlanRepo` čitaju nove kolone.
+
+## 9. Ponude kupcima (`SPECIFIKACIJA_PONUDE.md`)
+
+Grupa „Ponude“ u meniju Transport, posle grupe Planiranje. Šema i prava su u skriptama `OP_034_Ponude.sql` i `OP_035_FormePonude.sql`. Brojevi su za jedan veći od brojeva u specifikaciji, jer je `OP_033_SerijePogon.sql` već zauzet. Skripte na radnoj bazi pokreće korisnik, posle `OP_033`; ekrani Cenovnik i Ponude ne rade bez njih, a JOBS radi i bez njih (bez polja „Stavka ponude“). Provera je u `PROVERA_PONUDE.md` i `PROVERA_UVOZ_CENOVNIKA.md`.
+
+### Faza 1: cenovnik i kalkulator
+**Urađeno 22.11.2026, provereno na probnoj bazi.**
+
+- Tabele `OP_Cenovnik`, `OP_CenovnikStavka`, `OP_Ponuda`, `OP_PonudaStavka`, `OP_PonudaJob`, `OP_PonudaDogadjaj`, pogled `OP_vPonudaStavka` i parametri `PONUDA_KOEF_PRAZNO_JEDAN_PRAVAC` (0,5) i `PONUDA_KM_TOLERANCIJA` (15 km). Cene cenovnika imaju 4 decimale, jer su ćelije računate (npr. 14.253,855).
+- `CenovnikUvoz`: čita listove „Jeftina roba 2027“ i „RID roba 2027“ i proverava zaglavlje. Rupe, odstupanja od 2026 × 1,10 i pad cene sa masom ili km ispisuje bez ispravljanja. Ispravlja samo preklapanje pojasa od 1 km, uz prijavu („540-550“ → 541–550).
+- `CenovnikObracun`: pojas po `ceil(km)`, masa ispod 1200 t po ceni za 1200 t, iznad 2400 t greška, između stepenika linearno, koeficijent iz parametara, zaokruživanje na kraju. Svih 11 probnih slučajeva prolazi.
+- `PonudeKm`: km po grafu mreže (aktivne veze bez KiM, isto kao planiranje).
+- Ekran Cenovnik (`frmOPCenovnik`): tabovi Uvoz, Pregled, Istorija i Kalkulator. Kalkulator nije tražen kao tab, ali služi za proveru cene i km pre ekrana Ponude.
+
+**Otvoreno (pitanja iz odeljka 11 specifikacije):**
+1. (Rešeno 26.11.2026) Koeficijenti: jedan pravac puno 2/3, jedan pravac prazno 1/2, puno-prazno 1/1, puno-puno 4/3; km za cenu je prvi pravac. Parametri su u `OP_037`.
+2. (Rešeno 26.11.2026) Ponude 9467 i 9480 su po komercijalnom km (DIUM 277, pojas 271–280), puno-prazno.
+3. Cenovnik po datumu ponude ili uvek najnoviji (sada najnoviji).
+4. Rupe u listu RID (23) i dve ćelije sa padom cene (RID 161–170 km / 2400 t; Jeftina 161–170 km / 1600 t).
+5. Red „540-550“ u Excelu treba ispraviti u „541-550“.
+
+### Faza 2: ekran Ponude
+**Urađeno 22.11.2026, provereno na kopiji radne baze (sa probnim Largo tabelama).**
+
+- Pogledi `OP_vPonudaArtikal`, `OP_vPonudaLargo` i `OP_vPonudaSlicne` u `OP_034`: nad Largo objektima (tabela, pogled ili sinonim) ako postoje, inače prazni. NHM Largo stavke je broj iz napomene posle reči „NHM“ (sa dvotačkom, crtom ili razmakom), a km je prazan.
+- Ekran Ponude (`frmOPPonude`):
+  - **Predponuda:** mapa (klik postavlja redom stanicu 1, 2, 3), polja, predlog cene po masi i dugmad: ručna cena sa razlogom, artikal, usluga, obaveštenje komercijalisti, Job iz stavke;
+  - **Slične ponude:** filteri iznad tabele, Otvori, Uporedi i Primeni cenu. Posle probe korisnika (22.11.) partneri su lista sa čekiranjem („Svi partneri“ ili čekirani, sa pretragom), daljina, NHM i relacija se uključuju čekiranjem, a statusna linija pokazuje koliko Largo stavki pogled vidi;
+  - **Sve ponude:** lista sa filterima, Otvori, Otkaži i Događaji.
+- `PonudeArtikal`: artikal po relaciji `S1-S2-S3` iz `dbo.stanice`. Granična stanica bez „gr“ u nazivu (Brasina) poredi se i sa „GR“, a odsečen naziv (35 znakova) i kao početak relacije. Jedan kandidat daje NADJEN, nijedan NEMA, više njih izbor.
+- Status ponude: stavka bez artikla daje CEKA_ARTIKAL, svi artikli i cene daju SPREMNA. Stavka bez ikakve cene ostavlja NACRT (dopuna specifikacije, da Job ne krene bez cene).
+- Dodate vrste događaja PONUDA_IZMENJENA i PONUDA_OTKAZANA, jer otkazivanje i izmena zaglavlja nisu imali svoju vrstu.
+- Jedna predponuda ima jednu relaciju (sve mase) i usluge. Druga relacija je nova predponuda.
+- Slojevi mape (GPS, telegrami, plan) su na ovom ekranu isključeni, a mogu da se uključe u traci mape. `KontrolaMape` nije menjana.
+
+**Otvoreno:**
+1. Kanal obaveštenja komercijalisti (pitanje 3): sada se upisuje samo događaj, a komercijalisti se javlja ručno.
+2. (Rešeno 26.11.2026) Šifarnik NHM u ponudama je `planiranje.tmpNHM` (12.406 šifara iz tarife, prikaz „2520 10 00 · Gips; … (tarifni razred 2, RID)“), a RID roba je tarifni razred 2; korisnik može da promeni „RID roba“ i da upiše NHM kojeg nema na listi (upisuje se bez razmaka). Bez `tmpNHM` važi `dbo.NHM` uz poruku. Job iz stavke dobija NHM iz `dbo.NHM` po najdužoj šifri kojom NHM stavke počinje, jer JOBS čuva `dbo.NHM.ID`.
+3. Faza 2b (km za stare Largo ponude) nije rađena.
+
+### Faza 3: Job iz stavke ponude
+**Urađeno 22.11.2026, provereno na kopiji radne baze.**
+
+- JOBS (`frmOPJobs`) ima polje „Stavka ponude“ (platilac · ponuda / stavka). Nudi stavke prevoza sa artiklom iz ponuda SPREMNA i UPISANA, kao i stavke već vezane za neki Job.
+- Izbor stavke popunjava platioca, stanice 1–3 (preko veze sa `dbo.stanice`), NHM i bruto punog pravca; stanicu bez veze javlja porukom.
+- Čuvanje upisuje `OP_PonudaJob`, red „PONUDA“ u LOG-u i događaj JOB_VEZAN u istoj transakciji. Uklanjanje stavke briše vezu, a brisanje Job-a briše i vezu.
+- Bruto veći od mase stavke daje upozorenje, ali ne zabranjuje čuvanje.
+- Na ekranu Ponude dugme „Napravi Job iz stavke“ otvara JOBS sa izabranom stavkom.
+
+**Otvoreno (pitanje 6):** upozoriti ili blokirati kad bruto premašuje masu stavke (sada upozorava), i sme li više Job-ova na istu stavku (sada sme).
+
+### Dorada: komercijalni km (DORADA_KOMERCIJALNI_KM.md)
+**Urađeno 26.11.2026, provereno na probnoj bazi; skripte na radnoj bazi pušta korisnik.**
+
+- `OP_036_KomercijalnaRastojanja.sql`: DIUM RS(72) 2021 (11 granica, 1265 rastojanja) u `OP_KomGranica` i `OP_KomRastojanje`, pogled `OP_vKomRastojanje`, prazne kolone za ST 34 (`OP_MrezaVeza.KmKomercijalno`, `KmKomIzvor`, `OP_PrugaMesto.StacionazaKomKM`). Veza sa stanicama po petocifrenoj UIC šifri, granice po nazivu; izveštaj nepovezanih na kraju skripte. Podatke pravi `Alati/Gen_OP_036_DIUM.ps1` iz `docs/ulaz/DIUM_RS72_2021-07-01_rastojanja.csv`.
+- `OP_037_PonudaKmOsnov.sql`: `KmOsnov`, `KmKom1`, `KmKom2`, `KmKomIzvor` u `OP_PonudaStavka` (postojeće stavke MREZNI), pogledi stavki i sličnih ponuda sa osnovom km.
+- `PonudeKm` vraća mrežni i komercijalni km (DIUM: stanica–granica i tranzit), `CenovnikObracun.IzracunajPoOsnovi` računa cenu iz km izabrane osnove i ne računa je kad komercijalnog km nema.
+- Ponude: „Km za cenu“ (Komercijalni (DIUM) / Mrežni) iznad predloga cene, oba km ispod mape i u oblačiću kolone Km, slične ponude porede daljinu samo sa istom osnovom.
+
+**Odluke korisnika 26.11.2026:** Crveni Krst iz DIUM važi za Niš ranžirnu (tabela `OP_KomStanicaDodatna`); Beograd ranžirna = A; Kikinda granica (660) = Banatsko Veliko Selo gr., Prijepolje teretna granica (671) = Vrbnica gr. (odeljak 4a u `OP_036`); podrazumevana osnova je Komercijalni, izbor važi za celu ponudu, bez komercijalnog km izbor ostaje a cena je prazna, kod dva pravca cena po prvom pravcu.
+
+**Dopuna istog dana (na zahtev korisnika):**
+- Stanica bez svog komercijalnog km dobija km najbliže stanice po mreži koja ga ima (izvor `DIUM_NAJBLIZA`, parametar `PONUDA_KOM_NAJBLIZA_MAX_KM` = 50 km, `OP_037`), uz upozorenje u stavci.
+- ST 34 je uveden tamo gde se slaže sa DIUM: `OP_038_KomercijalnaST34.sql` (očišćen OCR, `docs/ulaz/STP34_2001_ociscen.csv`, alat `Alati/Gen_OP_038_ST34.ps1`) i `Pravila/KomercijalnoST34.cs`. Na delu pruge između dve DIUM tačke čija se razlika tačno slaže sa ST 34, stanica dobija km (izvor `STP34`), a dve stanice na takvom delu iste pruge dobijaju razliku km po ST 34. Na Probi je to 479 rastojanja stanica–granica i 124 stanice sa položajem (`PROVERA_ST34_IZVEDENO.md`).
+- Sve je provereno na probnoj bazi (skripte po dva puta, mreža nepromenjena, probni slučajevi i forma).
+
+**Otvoreno:** izveštaji skripti sa radne baze; stanice dalje od 50 km od stanice sa komercijalnim km (pitanje 8.3); ST 34 je pročitan samo delimično (pitanje 8.4). Detalji u `PROVERA_KOMERCIJALNO.md`.
+
+### Faza 4: upis u Largo
+**Nije započeto.** Čeka analizu brojača (odeljak 10 specifikacije) i pisano odobrenje.

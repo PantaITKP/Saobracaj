@@ -39,6 +39,7 @@ namespace Saobracaj
             DodajMapuLokomotiva();
             DodajTaskove();
             DodajJobs();
+            DodajPonude();
             UcitajStavkeIzRibona();
             // Ribbon se ne prikazuje, ali njegova dugmad i dalje nose događaje.
             Controls.Remove(ribbonControlAdv1);
@@ -96,6 +97,61 @@ namespace Saobracaj
                 if (forma.Pravo) forma.Show(); else forma.Dispose();
             };
             toolStripExOPPlaniranje.Items.Insert(0, dugme);
+        }
+
+        // Transport, nova grupa „Ponude“ odmah posle Planiranja (meni ređa grupe po Left): ponude kupcima i cenovnik.
+        private void DodajPonude()
+        {
+            var ponude = new ToolStripButton("Ponude") { DisplayStyle = ToolStripItemDisplayStyle.Text, Name = "tsbOPPonude" };
+            ponude.Click += (s, e) =>
+            {
+                if (!LozinkaPonuda("Ponude")) return;
+                var forma = new Saobracaj.Planiranje.Forme.frmOPPonude();
+                if (forma.Pravo) forma.Show(); else forma.Dispose();
+            };
+            var cenovnik = new ToolStripButton("Cenovnik") { DisplayStyle = ToolStripItemDisplayStyle.Text, Name = "tsbOPCenovnik" };
+            cenovnik.Click += (s, e) =>
+            {
+                if (!LozinkaPonuda("Cenovnik")) return;
+                var forma = new Saobracaj.Planiranje.Forme.frmOPCenovnik();
+                if (forma.Pravo) forma.Show(); else forma.Dispose();
+            };
+            var grupa = new ToolStrip { Text = "Ponude", Name = "toolStripOPPonude", Dock = DockStyle.None, GripStyle = ToolStripGripStyle.Hidden };
+            grupa.Items.Add(ponude);
+            grupa.Items.Add(cenovnik);
+            toolStripTabItem3.Panel.Controls.Add(grupa);
+            grupa.Left = toolStripExOPPlaniranje.Left + 1;
+        }
+
+        // Ponude i Cenovnik traže lozinku pri svakom otvaranju (zahtev korisnika 26.11.2026); lozinka je zakucana u kodu.
+        private const string LozinkaPonudaVrednost = "Pele16161!!!";
+
+        private bool LozinkaPonuda(string naslov)
+        {
+            using (var dijalog = new Form
+            {
+                Text = naslov + " · lozinka",
+                FormBorderStyle = FormBorderStyle.FixedDialog,
+                StartPosition = FormStartPosition.CenterParent,
+                MinimizeBox = false,
+                MaximizeBox = false,
+                ShowInTaskbar = false,
+                ClientSize = new Size(Theme.Dp(320), Theme.Dp(118)),
+                BackColor = Theme.Pozadina
+            })
+            {
+                var oznaka = new Label { Text = "Unesite lozinku:", AutoSize = true, Location = new Point(Theme.Dp(14), Theme.Dp(14)) };
+                var unos = new TextBox { UseSystemPasswordChar = true, Location = new Point(Theme.Dp(14), Theme.Dp(36)), Width = Theme.Dp(292) };
+                var uRedu = new Button { Text = "U redu", DialogResult = DialogResult.OK, Location = new Point(Theme.Dp(144), Theme.Dp(76)), Size = new Size(Theme.Dp(78), Theme.Dp(28)) };
+                var odustani = new Button { Text = "Odustani", DialogResult = DialogResult.Cancel, Location = new Point(Theme.Dp(228), Theme.Dp(76)), Size = new Size(Theme.Dp(78), Theme.Dp(28)) };
+                dijalog.Controls.AddRange(new Control[] { oznaka, unos, uRedu, odustani });
+                dijalog.AcceptButton = uRedu;
+                dijalog.CancelButton = odustani;
+                if (dijalog.ShowDialog(this) != DialogResult.OK) return false;
+                if (unos.Text == LozinkaPonudaVrednost) return true;
+                MessageBox.Show(this, "Pogrešna lozinka.", naslov, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return false;
+            }
         }
 
         // Transport / Planiranje, posle „Najave bez plana“: najave (jobs), rute i taskovi.

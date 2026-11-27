@@ -785,7 +785,7 @@ Ekran je proveren kroz formu na `Planiranje_RadnaKopija`, pre i posle `OP_026`/`
 
 ## 30. Gantogrami zauzetosti na ekranu Taskovi (8.11.2026)
 
-Bez SQL skripte. U zaglavlju ekrana Taskovi su dugmad „Gantogram lokomotiva“ i „Gantogram osoblja“ (`frmOPGanttTaskova`, crta `GanttPanel` kao nedeljni plan). Gantogram je samo prikaz; dvoklik na traku taska bira taj task na ekranu Taskovi (po potrebi uključuje „Svi taskovi perioda“).
+Bez SQL skripte. U zaglavlju ekrana Taskovi su dugmad „Gantogram lokomotiva“ i „Gantogram osoblja“ (`frmOPGanttTaskova`; osoblje crta `GanttPanel` kao nedeljni plan, a lokomotive od 22.11. kontrola iz odeljka 33). Gantogram je samo prikaz; dvoklik na traku taska bira taj task na ekranu Taskovi (po potrebi uključuje „Svi taskovi perioda“).
 
 - **Period** je period ekrana Taskovi i menja se u gantogramu; „Po satima“ je uključeno za period do 3 dana. „Osveži“ čita plan i taskove iznova.
 - **Lokomotive:**
@@ -844,6 +844,33 @@ Zadatak je u `RAZVOJ_Transport_kartice.md`. Skripta nije potrebna: brojevi se č
   - Dostupnost osoblja ima filter „Status sada“. Ne primenjuje se na nedelju dalju od dve nedelje od današnje.
   - Mreža i stanice se otvara na tabu Mapa (`frmOPStanice.NaMapi`).
 - Taskovi za period (`TaskRepo.ZaPeriod`, i na gantogramu) sada obuhvataju i task koji je krenuo pre perioda, a još traje u njemu.
+
+## 33. Raspored lokomotiva na biblioteci GanttChart (22.11.2026)
+
+Bez SQL skripte. Gantogram lokomotiva sa ekrana Taskovi (odeljak 30) crta kontrola `Kontrole/RasporedLokomotiva.cs`, koja nasleđuje `Chart` iz biblioteke Braincase.GanttChart (github.com/jakesee/ganttchart, MIT). Biblioteka je poseban projekat `GanttChart` u rešenju, sa referencom iz `Saobracaj.csproj`. Izvor, licenca i pet malih izmena biblioteke opisani su u `GanttChart/README.md`. Podaci, period, „Sve aktivne lokomotive“, „Po satima“, „Osveži“ i preklapanja su isti kao u odeljku 30. Gantogram osoblja i nedeljni plan i dalje crta `GanttPanel`.
+
+- **Red lokomotive** je grupa biblioteke: zbirna traka od prve do poslednje zauzetosti u periodu, a naziv (broj · serija · vuča) je desno od nje. Svaka traka (task, posao sa plana, servis ili namenska) je poseban red ispod lokomotive, sa nazivom desno od trake. Lokomotiva bez zauzetosti je samo red sa nazivom.
+- **Dvoklik** na red lokomotive je skuplja ili širi (ostaje tako i posle „Osveži“). Dvoklik na traku taska bira taj task na ekranu Taskovi.
+- **Boje** su kao na `GanttPanel`: puna traka je task (vučna), tamna potisak, isprekidana posao sa plana bez taska, šrafirana servis ili namenska. Žut okvir znači preklapanje. Lokomotiva sa preklapanjem ima žut okvir i na zbirnoj traci.
+- **Osa:** po satima su časovi, a na ponoć dan i datum. Po danima su dan i datum, a na početku i prvog u mesecu mesec i godina. Vikend je šrafiran. Period staje u širinu prozora kad može (najmanje 16 px po satu, odnosno 64 px po danu), inače se pomera klizačem.
+- **Pomeranje:** točkić pomera redove, a srednji taster ceo prikaz. Kad je naziv lokomotive van vidljivog dela, broj lokomotive se ispisuje uz levu ivicu. Posle „Osveži“ ili promene razmere prikaz ostaje na istom vremenu ako je ono u periodu.
+- **Opis** na prelazu mišem: lokomotiva i opis trake (task, uloga, relacija, vreme, status). Na redu lokomotive: broj traka i preklapanja.
+- Traka koja počinje pre perioda ili se završava posle njega seče se na granici perioda, jer biblioteka ne crta pre početka. Prava vremena su u opisu.
+- Ugrađene komande biblioteke (pomeranje i produženje traka mišem, deljenje, spajanje, dodavanje i brisanje) su isključene. Ekran je samo prikaz.
+- Brzina: 80 lokomotiva sa 960 traka složi se i iscrta za oko 0,4 s. Raspored u biblioteci posle svake trake preračunava ceo projekat, pa vreme raste brže od broja traka.
+
+## 34. Zdravstveni pregledi na ekranu Osoblje i kvalifikacije (23.11.2026)
+
+Bez SQL skripte. Zahtev je `Specifikacija_Zdravstveni_pregledi.md` (23.11.2026). Peti tab „Zdravstveni pregledi“ čita `dbo.ZdravPreg` (samo čitanje) i puni čekiranje „Lekarski pregled“ sa taba Osobe, odnosno `planiranje.OP_OsobljePlan.LekarskiPregled` (odeljak 25). U `dbo.Delavci` se ništa ne upisuje.
+
+- **Važenje.** Za radnika se uzima najnoviji pregled (po `ZpDatPregleda`, pa po `ZpStZapisa`). Rok je datum pregleda plus `ZpObdobjPreglM` meseci. Pregled važi i na dan isteka, a „danas“ je datum servera. Pregled bez datuma ili sa periodom 0 (ili praznim) nema rok i ne važi. Zapis bez datuma ne smatra se najnovijim ako radnik ima pregled sa datumom.
+- **Tabela** ima kolone Šifra, Radnik (ime i prezime), Datum pregleda, Važi (meseci), Datum isteka i Preostalo dana. Za radnika sa više pregleda prikazuje se samo najnoviji. Ako su dva pregleda na isti datum, prikazuje se poslednji upisani. Prikazani su samo aktivni mašinovođe, pregledači (i sa starom kolonom `Pregledac`), vozovođe i manevristi. Uloge i aktivnost se čitaju iz `OP_vOsoblje`, kao na tabu Osobe. Mašinovođa manevre bez neke od ovih uloga se ne prikazuje (zahtev korisnika 23.11.). Radnici bez pregleda su na dnu. Najhitniji su prvi. Crveno su radnici bez važećeg pregleda (istekao, nema ga ili nema rok), a žuto pregled koji ističe za 30 dana ili manje. Boje su iste kao za rokove u matrici kvalifikacija. Tabela je samo za čitanje i puni se pri svakom otvaranju taba i posle „Ažuriraj“.
+- **Ažuriraj** u jednoj transakciji čekira „Lekarski pregled“ radnicima čiji pregled važi, a ostalima ga skida, i neaktivnima. Menjaju se samo redovi sa drugačijom vrednošću (uz `Izmenio`), pa drugi klik istog dana ne menja ništa. Radniku bez reda u `OP_OsobljePlan` red se pravi samo kad pregled važi, i to sa „Uključi u plan“ = 0. Ažuriraju se svi radnici, i neaktivni i oni bez ovih uloga, iako se ne vide u tabeli. Posle upisa osvežavaju se tabela i tab Osobe. Poruka daje broj radnika iz tabele sa važećim pregledom, broj onih bez njega i broj njihovih promenjenih čekiranja. Promene kod ostalih radnika navode se posebno. Ako na tabu Osobe ima nesačuvanih izmena uloga, program prvo pita, jer ih osvežavanje taba Osobe odbacuje. Pri grešci se ništa ne upisuje.
+- Čekiranje i dalje može ručno da se menja na tabu Osobe, a sledeće „Ažuriraj“ ga ponovo postavlja po pregledu. Automatskog ažuriranja nema. Ponuda osoblja ga za sada ne proverava.
+- Otvorena pitanja iz zahteva (8.1–8.4) rešena su predlozima iz zahteva, a korisnik ih nije potvrdio: polje je `OP_OsobljePlan.LekarskiPregled`; samo poslednji pregled; radnici bez pregleda se prikazuju na dnu; ažuriranje samo dugmetom.
+- **Vrsta pregleda.** `ZdravPreg.ZpZdrPrSifra` je vrsta pregleda (`dbo.ZdrPregledi`: 1 REDOVNI, 2 VANREDNI). Po zahtevu se uzima najnoviji pregled bez obzira na vrstu, pa rok određuje i vanredni pregled. Čeka potvrdu korisnika.
+- Kod: `OsobljeRepo.ZdravstveniPregledi` i `OsobljeRepo.AzurirajLekarske` koriste isti upit (`PoslednjiPregledi`), pa tabela i čekiranje uvek imaju isto važenje. Ekran je u `frmOPOsoblje`.
+- Provera 23.11.2026 na `Planiranje_Proba`, sa probnom `dbo.ZdravPreg` od 13 zapisa (slučajevi iz poglavlja 6 i 7 zahteva): kriterijumi 1–9 su ispunjeni. Greška pri upisu (probni okidač na `OP_OsobljePlan`) vraća sve izmene. Baza je posle provere vraćena iz backup-a.
 
 ## Dodatak A. Kolone tabela (iz `SQL/OP_001_Sema.sql`)
 
