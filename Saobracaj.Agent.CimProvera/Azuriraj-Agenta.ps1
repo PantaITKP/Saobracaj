@@ -3,6 +3,7 @@
 #
 #   powershell -ExecutionPolicy Bypass -File "<repo>\Saobracaj.Agent.CimProvera\Azuriraj-Agenta.ps1" -Build "<repo>\Saobracaj.Agent.CimProvera\bin\x86\Debug\net462" -Suvo
 #   powershell -ExecutionPolicy Bypass -File "<repo>\Saobracaj.Agent.CimProvera\Azuriraj-Agenta.ps1" -Build "<repo>\Saobracaj.Agent.CimProvera\bin\x86\Debug\net462"
+#   powershell -ExecutionPolicy Bypass -File "<repo>\Saobracaj.Agent.CimProvera\Azuriraj-Agenta.ps1" -Build "<repo>\...\net462" -ProveriKorake
 #   powershell -ExecutionPolicy Bypass -File "<repo>\Saobracaj.Agent.CimProvera\Azuriraj-Agenta.ps1" -Vrati "\\192.168.1.6\Cloude\Agenti\CimProvera\backup-pre-3.2.4-<datum>"
 #
 # Agent radi kao zadatak 'Saobracaj\Agent CimProvera' na svaka 2 minuta (jedan prolaz pa kraj). Program se menja IZMEDJU dva prolaza:
@@ -15,12 +16,16 @@
 #   7. provera prvog prolaza u logu: verzija, rezim Test, API, nulta tacka ista, obradjeni mailovi iz pauze, bez ERROR
 # Ne radi u 07:05-07:15 ni u 15:05-15:15 (arhiviranje 07:10 / 15:10). Mailovi koji stignu za vreme pauze ostaju u sanducetu i agent ih obradi
 # u prvom prolazu posle ukljucivanja (nulta tacka se ne menja).
+# -Suvo: samo spisak fajlova. -ProveriKorake: kao pravo pokretanje kroz korake 0-3 (citanje zadatka kao posle iskljucivanja, zauzetost programa,
+# hesevi za rezervnu kopiju), BEZ iskljucivanja zadatka i bez ikakve izmene na serveru.
+# v3.2.4a: schtasks /s prvi put posle pauze ponekad vrati "ERROR: The system cannot find the path specified" (veza sa Task Scheduler-om servera se
+# tek uspostavlja; sledeci poziv uspe) - svaki schtasks poziv ima 3 pokusaja na 5 s; svaka greska (i neocekivana) ispisuje GRESKA i staje,
+# a ako je skripta vec iskljucila zadatak, prvo ga vraca u Enabled.
 # Skripta je namerno bez slova sa kvacicama (PowerShell 5.1 cita .ps1 bez BOM-a kao ANSI).
-param([string]$Build, [string]$Vrati, [switch]$Suvo, [string[]]$Sql, [string]$Server = '192.168.1.6')
+param([string]$Build, [string]$Vrati, [switch]$Suvo, [switch]$ProveriKorake, [string[]]$Sql, [string]$Server = '192.168.1.6', [string]$Zadatak = '\Saobracaj\Agent CimProvera')
 
 $ErrorActionPreference = 'Stop'
 $Folder = "\\$Server\Cloude\Agenti\CimProvera"
-$Zadatak = '\Saobracaj\Agent CimProvera'
 $Exe = Join-Path $Folder 'Saobracaj.Agent.CimProvera.exe'
 $Iskljuceno = @('*.config', '*.dpapi', '*.bak', 'komanda.*', 'arhiviranje.*', 'ponovna_obrada.*', 'nulta_tacka.txt', 'SLANJE_ZAUSTAVLJENO', '*.vshost.*')
 
@@ -28,12 +33,53 @@ function Korak($t) { Write-Host ''; Write-Host "=== $t" -ForegroundColor Cyan }
 function Ok($t)    { Write-Host "    OK  $t" -ForegroundColor Green }
 function Info($t)  { Write-Host "        $t" }
 function Paznja($t) { Write-Host "    PAZNJA  $t" -ForegroundColor Yellow }
-function Greska($t) { Write-Host "    GRESKA  $t" -ForegroundColor Red; exit 1 }
+$script:IskljucioSam = $false
+$script:SchtasksGreska = ''
 
-function StanjeZadatka { $r = schtasks /query /s $Server /tn $Zadatak /fo LIST 2>&1; if ($LASTEXITCODE -ne 0) { Greska "zadatak '$Zadatak' nije procitan: $r" }; (($r | Select-String 'Status:').ToString() -replace '^.*Status:\s*', '').Trim() }
-function Iskljuci { $r = schtasks /change /s $Server /tn $Zadatak /disable 2>&1; if ($LASTEXITCODE -ne 0) { Greska "zadatak nije iskljucen: $r" } }
-function Ukljuci  { $r = schtasks /change /s $Server /tn $Zadatak /enable 2>&1; if ($LASTEXITCODE -ne 0) { Greska "zadatak NIJE ponovo ukljucen: $r - ukljuciti rucno (Task Scheduler) i javiti Claude-u" } }
-function Pokreni  { $r = schtasks /run /s $Server /tn $Zadatak 2>&1; if ($LASTEXITCODE -ne 0) { Paznja "jedan prolaz nije pokrenut odmah ($r) - sledeci prolaz za najvise 2 min" } }
+# schtasks sa 3 pokusaja na 5 s; stderr se ne pretvara u gresku PowerShell-a (ErrorActionPreference Stop + 2>&1 u 5.1). Vraca redove izlaza ili $null.
+function Schtasks([string[]]$a) {
+    $poslednja = ''
+    for ($i = 1; $i -le 3; $i++) {
+        $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+        try { $out = @(& schtasks.exe @a 2>&1 | ForEach-Object { if ($_ -is [System.Management.Automation.ErrorRecord]) { $_.Exception.Message } else { "$_" } } | Where-Object { $_ -and $_ -ne 'System.Management.Automation.RemoteException' }); $kod = $LASTEXITCODE }
+        catch { $out = @($_.Exception.Message); $kod = 1 }
+        finally { $ErrorActionPreference = $eap }
+        if ($kod -eq 0) { return ,$out }
+        $poslednja = (($out -join ' ') -replace '\s+', ' ').Trim()
+        if ($i -lt 3) { Info ("schtasks " + $a[0] + " nije uspeo (" + $poslednja + ") - pokusaj " + ($i + 1) + " od 3 za 5 s"); Start-Sleep -Seconds 5 }
+    }
+    $script:SchtasksGreska = $poslednja
+    return $null
+}
+
+# ako je skripta iskljucila zadatak - vraca ga u Enabled (pre izlaza zbog greske)
+function VratiZadatak {
+    if (-not $script:IskljucioSam) { return }
+    Write-Host "    ...  zadatak je bio iskljucen ovom skriptom - vraca se u Enabled" -ForegroundColor Yellow
+    if ($null -ne (Schtasks @('/change', '/s', $Server, '/tn', $Zadatak, '/enable'))) { $script:IskljucioSam = $false; Write-Host "    OK  zadatak je vracen u Enabled" -ForegroundColor Green }
+    else { Write-Host ("    GRESKA  ZADATAK JE OSTAO ISKLJUCEN (" + $script:SchtasksGreska + ") - ukljuciti rucno: Task Scheduler na " + $Server + ", " + $Zadatak + ", Enable; javiti Claude-u") -ForegroundColor Red }
+}
+function Greska($t) { Write-Host "    GRESKA  $t" -ForegroundColor Red; VratiZadatak; exit 1 }
+trap { Write-Host ("    GRESKA  neocekivana greska: " + $_.Exception.Message) -ForegroundColor Red; VratiZadatak; exit 1 }
+
+function StanjeZadatka {
+    $r = Schtasks @('/query', '/s', $Server, '/tn', $Zadatak, '/fo', 'LIST')
+    if ($null -eq $r) { Greska ("zadatak '" + $Zadatak + "' na " + $Server + " nije procitan (3 pokusaja): " + $script:SchtasksGreska + ". Nista nije menjano na serveru.") }
+    $s = $r | Where-Object { $_ -match '^\s*Status:' } | Select-Object -First 1
+    if (-not $s) { Greska ("zadatak '" + $Zadatak + "': nema reda Status u izlazu schtasks. Nista nije menjano na serveru.") }
+    ($s -replace '^.*Status:\s*', '').Trim()
+}
+function Iskljuci {
+    if ($null -eq (Schtasks @('/change', '/s', $Server, '/tn', $Zadatak, '/disable'))) { Greska ("zadatak nije iskljucen (3 pokusaja): " + $script:SchtasksGreska + ". Nista nije menjano na serveru.") }
+    $script:IskljucioSam = $true
+}
+function Ukljuci {
+    if ($null -eq (Schtasks @('/change', '/s', $Server, '/tn', $Zadatak, '/enable'))) {
+        Write-Host ("    GRESKA  zadatak NIJE ponovo ukljucen (" + $script:SchtasksGreska + ") - ukljuciti rucno (Task Scheduler) i javiti Claude-u") -ForegroundColor Red; exit 1
+    }
+    $script:IskljucioSam = $false
+}
+function Pokreni { if ($null -eq (Schtasks @('/run', '/s', $Server, '/tn', $Zadatak))) { Paznja ("jedan prolaz nije pokrenut odmah (" + $script:SchtasksGreska + ") - sledeci prolaz za najvise 2 min") } }
 function Zauzet($f) { if (-not (Test-Path $f)) { return $false }; try { $s = [IO.File]::Open($f, 'Open', 'ReadWrite', 'None'); $s.Close(); return $false } catch { return $true } }
 function Hes($f) { (Get-FileHash $f -Algorithm SHA256).Hash }
 function Verzija($f) { if (Test-Path $f) { (Get-Item $f).VersionInfo.ProductVersion } else { '-' } }
@@ -118,6 +164,18 @@ if ($Suvo) {
     Info ("zauzet exe sada: " + (Zauzet $Exe))
     Write-Host ''
     Write-Host 'SUVO - nista nije promenjeno.' -ForegroundColor Green
+    exit 0
+}
+if ($ProveriKorake) {
+    Korak '1. (provera) Pauza: zadatak se NE iskljucuje; citanje stanja kao posle iskljucivanja'
+    Info ('bilo bi pozvano: schtasks /change /s ' + $Server + ' /tn "' + $Zadatak + '" /disable' + $(if (-not $bioUkljucen) { ' (preskace se - zadatak je vec iskljucen)' } else { '' }))
+    foreach ($i in 1..3) { Ok ('citanje ' + $i + '/3: zadatak ' + (StanjeZadatka)) }
+    Korak '2. (provera) Zauzetost programa na serveru (bez cekanja)'
+    Info ('exe zauzet: ' + (Zauzet $Exe) + '; Jezgro.dll zauzet: ' + (Zauzet (Join-Path $Folder 'Saobracaj.Agent.CimProvera.Jezgro.dll')) + ' (zauzet = prolaz agenta upravo radi; pravo pokretanje bi cekalo do 10 min)')
+    Korak '3. (provera) Citanje fajlova za rezervnu kopiju i hes (bez pisanja)'
+    foreach ($rel in $lista) { $s = Join-Path $Folder $rel; if (Test-Path $s) { Ok ('{0,-48} {1}' -f $rel, (Hes $s).Substring(0, 16)) } else { Info ('{0,-48} nov fajl (nema ga na serveru)' -f $rel) } }
+    Write-Host ''
+    Write-Host 'PROVERA KORAKA - nista nije promenjeno (zadatak nije iskljucivan).' -ForegroundColor Green
     exit 0
 }
 
