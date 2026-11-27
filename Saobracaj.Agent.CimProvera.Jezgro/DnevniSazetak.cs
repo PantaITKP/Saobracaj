@@ -68,6 +68,8 @@ namespace Saobracaj.Agent.CimProvera
             // v3.2.3 (B9): folder priloga po poslu nije dostupan – prilog ostaje u arhivi pošte
             if (!string.IsNullOrEmpty(r?.Upis?.PriloziGreska)) o["prilozi_greska"] = r.Upis.PriloziGreska;
             if (!string.IsNullOrEmpty(r?.GreskaUpisa)) o["greska_upisa"] = r.GreskaUpisa;
+            // v3.2.5 (A7): mail koji nije saobraćajni – sumnjiv (phishing)
+            if (!string.IsNullOrEmpty(r?.Sumnjiv)) o["sumnjiv"] = r.Sumnjiv;
             // v3.2.4 (F): strane koje je API odbacio kao ne-tovarni list
             if (r?.Ishod?.ApiOdbacene?.Count > 0) o["api_odbacene"] = new JArray(r.Ishod.ApiOdbacene);
             if (!string.IsNullOrEmpty(izuzetak ?? r?.Greska)) o["greska"] = izuzetak ?? r.Greska;
@@ -179,6 +181,10 @@ namespace Saobracaj.Agent.CimProvera
             var odb = mailovi.Where(x => x["api_odbacene"] is JArray a && a.Count > 0).ToList();
             sb.AppendLine("STRANE KOJE JE API ODBACIO KAO NE-TOVARNI LIST: " + odb.Sum(x => ((JArray)x["api_odbacene"]).Count));
             foreach (var x in odb) foreach (var s in (JArray)x["api_odbacene"]) sb.AppendLine("  – UID " + (long)x["uid"] + " „" + (string)x["naslov"] + "“: " + (string)s);
+            // v3.2.5 (A7): sumnjivi mailovi (phishing) – naslov i pošiljalac, da korisnik obavesti IT
+            var sumnjivi = mailovi.Where(x => x["sumnjiv"] != null).ToList();
+            sb.AppendLine("SUMNJIVI MAILOVI (PHISHING): " + sumnjivi.Count + (sumnjivi.Count > 0 ? " – ne otvarati linkove, obavestiti IT" : ""));
+            foreach (var x in sumnjivi) sb.AppendLine("  – UID " + (long)x["uid"] + " „" + (string)x["naslov"] + "“ od " + (string)x["od"] + ": " + (string)x["sumnjiv"]);
             // v3.2.4 (E): prekidi veze sa sandučetom (lokalno vreme)
             var prekidi = redovi.Where(x => (string)x["tip"] == "prekid").ToList();
             if (prekidi.Count == 0) sb.AppendLine("PREKIDI VEZE SA SANDUČETOM: –");

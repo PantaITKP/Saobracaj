@@ -86,7 +86,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         }
 
         /// <summary>Tekst polja/anotacije kao reči u pravougaoniku (redovi od vrha), font „AcroForm“ (podatak, nikad natpis rubrike).</summary>
-        private static void ReciUPravougaoniku(string vrednost, double x0, double x1, double gore, double dole, double w, double h, List<Rec> rez)
+        private static void ReciUPravougaoniku(string vrednost, double x0, double x1, double gore, double dole, double w, double h, List<Rec> rez, string font = "AcroForm")
         {
             var redovi = vrednost.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
             var visinaReda = Math.Min((gore - dole) / Math.Max(1, redovi.Length), 11.0);
@@ -98,7 +98,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                 foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(redovi[i], @"\S+"))
                 {
                     double a = x0 + 2 + m.Index * sirinaZnaka, z = a + m.Length * sirinaZnaka;
-                    rez.Add(new Rec { T = m.Value, X0 = a / w, X1 = Math.Min(z, x1) / w, Y0 = 1 - y1 / h, Y1 = 1 - y0 / h, Pouzdanost = 0.99, Velicina = vel, Font = "AcroForm" });
+                    rez.Add(new Rec { T = m.Value, X0 = a / w, X1 = Math.Min(z, x1) / w, Y0 = 1 - y1 / h, Y1 = 1 - y0 / h, Pouzdanost = 0.99, Velicina = vel, Font = font });
                 }
             }
         }
@@ -127,9 +127,32 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                 var b = an.Rectangle;
                 double x0 = Math.Min(b.Left, b.Right), x1 = Math.Max(b.Left, b.Right), gore = Math.Max(b.Top, b.Bottom), dole = Math.Min(b.Top, b.Bottom);
                 if (x0 < 0 || x1 > w + 1 || dole < 0 || gore > h + 1) continue;
-                ReciUPravougaoniku(sadrzaj, x0, x1, gore, dole, w, h, rez);
+                // v3.2.5 (E1): FreeText nije polje obrasca – posebna oznaka fonta („AcroFormFT“), i dalje podatak (Rec.JePodatak)
+                ReciUPravougaoniku(sadrzaj, x0, x1, gore, dole, w, h, rez, Rec.FontFreeText);
             }
             return rez;
+        }
+
+        /// <summary>
+        /// v3.2.5 (E1): reči iz keša strana koje su tekst FreeText anotacije (isti tekst na istom mestu) dobijaju font <see cref="Rec.FontFreeText"/> – keš pre 3.2.5
+        /// ih je čuvao kao „AcroForm“, pa bi ih pravilo „u rubrici sa poljem obrasca važi samo polje“ pogrešno smatralo poljem.
+        /// </summary>
+        internal static void OznaciFreeText(byte[] pdf, List<Strana> strane)
+        {
+            try
+            {
+                using (var doc = PdfDocument.Open(pdf, new ParsingOptions { UseLenientParsing = true, SkipMissingFonts = true }))
+                    foreach (var s in strane)
+                    {
+                        if (s.Broj < 1 || s.Broj > doc.NumberOfPages || !s.Reci.Any(w => w.Font == "AcroForm")) continue;
+                        var page = doc.GetPage(s.Broj);
+                        var ft = FreeTextAnotacije(page, page.Width, page.Height);
+                        if (ft.Count == 0) continue;
+                        foreach (var w in s.Reci.Where(w => w.Font == "AcroForm"))
+                            if (ft.Any(r => r.T == w.T && Math.Abs(r.Cx - w.Cx) < 0.02 && Math.Abs(r.Cy - w.Cy) < 0.01)) w.Font = Rec.FontFreeText;
+                    }
+            }
+            catch { /* PDF se ne otvara – reči ostaju kako su u kešu */ }
         }
 
         private static List<Strana> ProcitajTekst(byte[] pdf, Ocr ocr, int maxStrana, bool uvekOcr, Func<IEnumerable<Rec>, int> brojSidara, bool izWorda = false)

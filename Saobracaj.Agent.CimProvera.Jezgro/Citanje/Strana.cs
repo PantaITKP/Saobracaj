@@ -20,8 +20,10 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         public int Blok;
         /// <summary>Font reči iz tekstualnog okvira Word dokumenta pretvorenog u PDF (podatak, nikad natpis obrasca).</summary>
         public const string FontWord = "WordOkvir";
+        /// <summary>v3.2.5 (E1): tekst FreeText anotacije („pisaća mašina“ u Acrobat-u) – podatak, ali nije polje obrasca (AcroForm).</summary>
+        public const string FontFreeText = "AcroFormFT";
         /// <summary>Upisan podatak, nikad odštampani natpis: vrednost polja PDF obrasca ili tekst iz Word okvira.</summary>
-        [Newtonsoft.Json.JsonIgnore] public bool JePodatak => Font == "AcroForm" || Font == FontWord;
+        [Newtonsoft.Json.JsonIgnore] public bool JePodatak => Font == "AcroForm" || Font == FontFreeText || Font == FontWord;
         [Newtonsoft.Json.JsonIgnore] public double Cx => (X0 + X1) / 2;
         [Newtonsoft.Json.JsonIgnore] public double Cy => (Y0 + Y1) / 2;
         [Newtonsoft.Json.JsonIgnore] public double Visina => Y1 - Y0;

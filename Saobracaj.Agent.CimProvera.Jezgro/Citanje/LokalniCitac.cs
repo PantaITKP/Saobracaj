@@ -166,7 +166,13 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             if (!uvekOcr && File.Exists(kesStrana))
                 try { strane = Newtonsoft.Json.JsonConvert.DeserializeObject<List<Strana>>(File.ReadAllText(kesStrana, Encoding.UTF8)); } catch { strane = null; }
             // v2.8.4 (2): ugao okrenute strane iz keša – iscrtavanja (raster, kućice, PDF primer) okreću stranu isto kao pri OCR-u
-            if (strane != null) { foreach (var s in strane.Where(x => x.Ugao != 0)) PdfCrtac.ZapamtiUgao(p.Sadrzaj, s.Broj, s.Ugao); return strane; }
+            if (strane != null)
+            {
+                foreach (var s in strane.Where(x => x.Ugao != 0)) PdfCrtac.ZapamtiUgao(p.Sadrzaj, s.Broj, s.Ugao);
+                // v3.2.5 (E1): keš pre 3.2.5 čuva tekst FreeText anotacija sa fontom „AcroForm“ (kao polje obrasca) – ponovo se označava (bez OCR-a)
+                if (p.Vrsta == VrstaPriloga.Pdf && strane.Any(s => s.Reci.Any(w => w.Font == "AcroForm"))) PdfStrane.OznaciFreeText(p.Sadrzaj, strane);
+                return strane;
+            }
             try
             {
                 if (p.Vrsta == VrstaPriloga.Pdf) strane = PdfStrane.Procitaj(p.Sadrzaj, ocr, 60, uvekOcr, sablon.BrojSidara, TrebaSlika, p.IzWorda);
@@ -748,7 +754,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                     if (Api != null && PrimeniApi(p, s, raspored, cim, out apiRubrike, out apiNapomene, out apiKandidati) is CimList saApi) cim = saApi;
                     // Word → PDF: vrednosti su tekstualni sloj (bez OCR-a) – nema nečitljivih rubrika
                     // PDF sa poljima obrasca (AcroForm, npr. GK30): vrednosti su u poljima – štampane tačkice u r25 nisu nečitljiv upis
-                    if (raspored.IzWorda || s.Reci.Any(w => w.Font == "AcroForm")) CimParser.BezNecitljivih(cim);
+                    if (raspored.IzWorda || s.Reci.Any(w => w.Font == "AcroForm" || w.Font == Rec.FontFreeText)) CimParser.BezNecitljivih(cim);
                     // pouzdanost OCR-a strane: sken ispod 0,75 – nalazi o sadržaju rubrika postaju interne napomene (Motor, v2.8)
                     if (s.Izvor == IzvorTeksta.Ocr) cim.PouzdanostStrane = Math.Round(s.SrednjaPouzdanost, 2);
                     if (apiRubrike != null) cim.ApiRubrike = apiRubrike;

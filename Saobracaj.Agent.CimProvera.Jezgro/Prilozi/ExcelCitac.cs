@@ -61,9 +61,23 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
                     while (reader.Read())
                     {
                         if (stanje != "visible") continue;
-                        var red = new string[reader.FieldCount];
-                        for (int i = 0; i < reader.FieldCount; i++)
-                            red[i] = Convert.ToString(reader.GetValue(i), System.Globalization.CultureInfo.InvariantCulture)?.Trim() ?? "";
+                        // v3.2.5 (E3 tačka 1, UID 1111 „Trains program KP“: opseg A1:XFD4811 – 16 384 kolone × 4 800 redova formatiranih praznih ćelija,
+                        // 12,5 min): red se čita samo do poslednje ćelije sa vrednošću; prazne ćelije posle nje se ne prave (bez gubitka podataka)
+                        var n = reader.FieldCount;
+                        string[] celije = null;
+                        var poslednja = -1;
+                        for (int i = 0; i < n; i++)
+                        {
+                            var v = reader.GetValue(i);
+                            if (v == null || v is DBNull) continue;
+                            var s = Convert.ToString(v, System.Globalization.CultureInfo.InvariantCulture)?.Trim() ?? "";
+                            if (s.Length == 0) continue;
+                            if (celije == null) celije = new string[Math.Min(n, 256)];
+                            if (i >= celije.Length) Array.Resize(ref celije, Math.Min(n, Math.Max(i + 1, celije.Length * 2)));
+                            celije[i] = s; poslednja = i;
+                        }
+                        var red = new string[poslednja + 1];
+                        for (int i = 0; i <= poslednja; i++) red[i] = celije[i] ?? "";
                         bool skriven;
                         try { skriven = reader.RowHeight <= 0; } catch { skriven = false; }
                         list.Add((red, skriven));

@@ -521,6 +521,13 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 var s = i.ToString();
                 decimal? M(string k) => r.TryGetValue(k + s, out var v) && v is decimal d && (d > 0 || k == "Neto") ? d : (decimal?)null;
                 var (ne, ta, br) = (M("Neto"), M("Tara"), M("Bruto"));
+                // v3.2.5 (D, 1734: bruto 356,71 ≠ neto 0 + tara 326,05): sve tri mase poznate, a bruto ≠ neto + tara (> 0,5 %) – INTERNO (agent ne bira sam)
+                if (MaseSeNeSlazu(ne, ta, br) is string neslaganje)
+                {
+                    var t = "Posao " + jobId + ", grupa " + s + ": " + neslaganje;
+                    if (!ishod.Interno.Contains(t)) ishod.Interno.Add(t);
+                    continue;
+                }
                 if (new[] { ne, ta, br }.Count(x => x.HasValue) != 2) continue;
                 var kola = r["BrojKola" + s] is int bk && bk > 0 ? bk : 0;
                 if (kola == 0) continue;
@@ -1771,6 +1778,34 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
             return g.Any(Ima) ? g.Where(Ima).ToList() : g;
         }
 
+        /// <summary>v3.2.5 (C, odluka 27.11.): neto sa spiska i r25 se razlikuju, ali manje od 1 % (zaokruženje: 1 021,5 / 1 021,627 t) – ostaje r25.</summary>
+        internal static bool OstajeR25(double spisakKg, double r25Kg) => r25Kg > 0 && spisakKg > 0 && Math.Abs(spisakKg - r25Kg) > 0.5 && Math.Abs(spisakKg - r25Kg) <= 0.01 * r25Kg;
+
+        /// <summary>v3.2.5 (D, 1734): INTERNO kada spisak ima neto uz prazna kola po tovarnom listu.</summary>
+        internal static string PraznaSaNetomNaSpisku(double netoKg) =>
+            "spisak ima neto " + (netoKg / 1000).ToString("N3", CultureInfo.GetCultureInfo("sr-Latn-RS")) + " t, a kola su po tovarnom listu prazna (CUV/NHM 9922) – neto 0, bruto = tara; neto sa spiska nije upisan (ostatak u neočišćenim kolima?), proveriti";
+
+        /// <summary>v3.2.5 (E2): prazna kola – tara spiska i masa iz r25 (tara) se slažu (razlika do 1 %).</summary>
+        internal static bool TaraPraznihSeSlaze(double taraSpiskaKg, double r25Kg) => r25Kg > 0 && Math.Abs(taraSpiskaKg - r25Kg) <= 0.01 * r25Kg;
+
+        /// <summary>v3.2.5 (D, 1734): sve tri mase poznate, a bruto ≠ neto + tara (više od 0,5 %) – opis neslaganja; null kada se slažu ili nisu sve poznate.</summary>
+        internal static string MaseSeNeSlazu(decimal? ne, decimal? ta, decimal? br)
+        {
+            if (!(ne.HasValue && ta.HasValue && br.HasValue && br.Value > 0) || Math.Abs(br.Value - (ne.Value + ta.Value)) <= 0.005m * br.Value) return null;
+            var sr = CultureInfo.GetCultureInfo("sr-Latn-RS");
+            return "mase se ne slažu – bruto " + br.Value.ToString("N3", sr) + " t ≠ neto " + ne.Value.ToString("N3", sr) + " + tara " + ta.Value.ToString("N3", sr)
+                   + " t (razlika " + (br.Value - ne.Value - ta.Value).ToString("N3", sr) + " t); proveriti.";
+        }
+
+        /// <summary>v3.2.5 (D, 1735/1736): INTERNO za nepotpun spisak opisuje šta je stvarno upisano – sa spiska, iz tovarnog lista, nije poznato.</summary>
+        internal static string PorukaNepotpunogSpiska(string opis, IEnumerable<string> saSpiska, IEnumerable<string> izTl, IEnumerable<string> nema)
+        {
+            string L(IEnumerable<string> x) => string.Join(", ", x.Select(y => y.ToLowerInvariant()));
+            var a = L(saSpiska); var b = L(izTl); var c = L(nema);
+            return "Spisak kola nije potpun (" + opis + "), a mase iz r25 nisu pouzdano pročitane ili nisu usklađene – sa spiska upisano: " + (a.Length > 0 ? a : "ništa")
+                   + (b.Length > 0 ? "; iz tovarnog lista ostaje: " + b : "") + (c.Length > 0 ? "; nije poznato: " + c : "") + "; proveriti ručno";
+        }
+
         /// <summary>v3.2.1 (17.10): izvor upisa spiska važi samo dok se upisuje ovaj spisak.</summary>
         private void PosaoIzTeretnice(int jobId, int tid, int? dokId, string razlog, IshodUpisa ishod, SpisakKola izvorni = null)
         {
@@ -2006,13 +2041,21 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
             // v3.1 (provera 23.11., Coal 20): spisak nepotpun, a r25 nije pročitana ili nije usklađena – upisuje se samo ono što je na spisku, uz INTERNO
             if (p.SpisakNepotpun && !nepotpunIzR25)
             {
-                var t = "Spisak kola nije potpun (" + p.OpisNepotpunog + "), a mase iz r25 nisu pouzdano pročitane – upisano samo ono što je na spisku; tara i bruto proveriti ručno";
+                // v3.2.5 (D, 1735/1736: poruka „upisano samo ono što je na spisku“, a u poslu su bile mase iz r25): poruka opisuje šta je stvarno upisano –
+                // mase sa spiska, mase koje ostaju iz tovarnog lista (pravilo kasnijeg dokumenta: spisak ne briše popunjeno) i mase koje nisu poznate
+                bool Sa(string k) => p.V.TryGetValue(k + g0, out var x) && x is decimal xd && xd > 0;
+                bool Bilo(string k) => stari.TryGetValue(k + g0, out var x) && x is decimal xd && xd > 0;
+                var mase = new[] { "Neto", "Tara", "Bruto" };
+                var t = PorukaNepotpunogSpiska(p.OpisNepotpunog, mase.Where(Sa), mase.Where(k => !Sa(k) && Bilo(k)), mase.Where(k => !Sa(k) && !Bilo(k)));
                 p.Napomene.Add(t); ishod.Interno.Add(t);
                 Istorija(jobId, tid, null, null, null, dokId, razlog, PodaciPosla.Skrati(t, 400));
             }
             // v2.9.2 (3a.2): masa sa spiska jednaka DRUGOJ masi iz tovarnog lista (Coal 16: „neto“ spiska 2 425,806 = bruto r25; Prahovo 05:
             // „tara“ spiska 924,4 = neto r25) – kolona spiska je pogrešno pročitana: ta vrednost se ne upisuje + „proveriti kolone spiska“
-            if (gr.Count >= grupa)
+            // v3.2.5 (E2, 1859 VISU005: „tara sa spiska 618,700 t = neto iz tovarnog lista … sa spiska nije upisano“): kod CUV-a i praznih kola masa iz r25 je
+            // tara (kako god da je označena), pa se tara spiska poredi sa njom (tara–tara) – ova provera kolona se ne radi
+            var praznaGrupa = (prazanSpisak || !s.Kola.Any(k => k.NetoKg > 0)) && gr.Count >= grupa && gr[grupa - 1].Count > 0 && gr[grupa - 1].All(z => z.Prazna);
+            if (gr.Count >= grupa && !praznaGrupa)
             {
                 double? TlZbir(Func<ZapisTl, double?> f) { var g = SaMasama(gr[grupa - 1]); return g.Any(z => f(z) > 0) ? g.Sum(z => f(z) ?? 0) : (double?)null; }
                 var tlMase = new Dictionary<string, double?> { ["Neto"] = TlZbir(z => z.Neto), ["Tara"] = TlZbir(z => z.Tara), ["Bruto"] = TlZbir(z => z.Bruto) };
@@ -2045,6 +2088,35 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
             }
             // neto r25 ↔ spisak > 1 % (5.1): interna napomena u poreklu i istoriji
             var r25 = gr.Count >= grupa ? gr[grupa - 1].Where(z => z.Neto.HasValue).Sum(z => z.Neto.Value) : 0;
+            // v3.2.5 (D, odluka korisnika 27.11., 1734 FORTRACK: CUV/prazna kola, spisak GG056_empty.xls sa kolonom „neto“ 30,66 t – ostatak u neočišćenim kolima):
+            // grupa je po tovarnom listu prazna – neto 0, bruto = tara; neto sa spiska se ne upisuje ni posredno kroz bruto, uz INTERNO
+            var tlPrazna = gr.Count >= grupa && gr[grupa - 1].Count > 0 && gr[grupa - 1].All(z => z.Prazna);
+            if (tlPrazna && s.Kola.Any(k => k.NetoKg > 0) && !s.Kola.All(k => k.Prazna))
+            {
+                var netoSp = s.Kola.Sum(k => k.NetoKg ?? 0);
+                p.V.Remove("Neto" + g0); p.Poreklo.RemoveAll(x => x.Kolona == "Neto" + g0);
+                if (p.V.TryGetValue("Tara" + g0, out var tP) && tP is decimal tpd && tpd > 0)
+                {
+                    p.V["Bruto" + g0] = tpd; p.Poreklo.RemoveAll(x => x.Kolona == "Bruto" + g0);
+                    p.Postavi("Bruto" + g0, tpd, "prazna kola: bruto = tara sa spiska", "spisak", 90, "", "");
+                }
+                else { p.V.Remove("Bruto" + g0); p.Poreklo.RemoveAll(x => x.Kolona == "Bruto" + g0); }
+                var t = PraznaSaNetomNaSpisku(netoSp);
+                p.Napomene.Add(t); ishod.Interno.Add("Posao " + jobId + " – " + t);
+                Istorija(jobId, tid, null, null, null, dokId, razlog, PodaciPosla.Skrati(t, 400));
+            }
+            // v3.2.5 (E2): prazna kola – tara spiska i masa iz r25 (tara) se razlikuju više od 1 % → INTERNO (kada se slažu – bez napomene)
+            if (praznaGrupa && p.V.TryGetValue("Tara" + g0, out var tsp) && tsp is decimal tsd && tsd > 0)
+            {
+                var g25 = SaMasama(gr[grupa - 1]);
+                var tara25 = g25.Sum(z => z.Tara > 0 ? z.Tara.Value : z.Bruto > 0 ? z.Bruto.Value : z.Neto ?? 0);
+                if (tara25 > 0 && !TaraPraznihSeSlaze((double)tsd * 1000, tara25))
+                {
+                    var sr = CultureInfo.GetCultureInfo("sr-Latn-RS");
+                    var t = "Prazna kola: tara sa spiska " + tsd.ToString("N3", sr) + " t, masa iz tovarnog lista (r25, tara) " + (tara25 / 1000).ToString("N3", sr) + " t – upisan spisak, proveriti";
+                    p.Napomene.Add(t); ishod.Interno.Add("Posao " + jobId + " – " + t);
+                }
+            }
             // v3.0.1 (3.2): spisak nije usklađen sam sa sobom – mase sa spiska nisu upisane (ostaju iz r25), INTERNO „spisak – proveriti kolone“
             if (p.SpisakNeuskladjen) foreach (var x in p.Napomene.Where(x => x.StartsWith("Spisak kola – proveriti kolone", StringComparison.Ordinal))) ishod.Interno.Add(x);
             // v3.0.1 (3.2, amonijak UID 259: spisak „neto 1 630,5“ bez tare i bruta, r25 1 071,7 / 838,25 / 1 909,95): spisak samo sa netom ne
@@ -2085,9 +2157,31 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
                 && PosaoIzDokumenata.NesmislenNeto((double)ns0 * 1000, kolaSpisak, p.Grupe.Count > 0 && p.Grupe[Math.Min(grupa, p.Grupe.Count) - 1].prazna, r25 > 0 && r25Uskladjen ? r25 : (double?)null) is string bez)
             {
                 p.V.Remove("Neto" + g0); p.Poreklo.RemoveAll(x => x.Kolona == "Neto" + g0);
+                // v3.2.5 (D, 1734): bruto izračunat iz odbačenog neta (neto + tara) se takođe ne upisuje
+                if (p.Poreklo.Any(x => x.Kolona == "Bruto" + g0 && (x.Tekst ?? "").Contains("izračunat"))) { p.V.Remove("Bruto" + g0); p.Poreklo.RemoveAll(x => x.Kolona == "Bruto" + g0); }
                 var t = "Spisak kola: neto nije upisan – " + bez;
                 ishod.Napomene.Add(t); ishod.Interno.Add(t);
                 Istorija(jobId, tid, null, null, null, dokId, razlog, t);
+            }
+            // v3.2.5 (C, odluka korisnika 27.11., posao 1858 HER-SAD86: r25 1 021 627 kg, Wagenliste zaokruženo 1 021,5 t): spisak i r25 se razlikuju za manje od
+            // 1 % – ostaje r25 (drugi dokument ne menja tačniju vrednost), bruto = neto r25 + tara sa spiska; INTERNO „spisak X t, r25 Y t“. Razlika > 1 % – kao do sada
+            // (spisak ima prednost, 17.10); neverovatan r25 (van 1–300 %) ne odbacuje spisak (NesmislenNeto).
+            if (p.V.TryGetValue("Neto" + g0, out var nspC) && nspC is decimal nsC && nsC > 0 && !prazanSpisak && OstajeR25((double)nsC * 1000, r25))
+            {
+                var sr = CultureInfo.GetCultureInfo("sr-Latn-RS");
+                p.V["Neto" + g0] = PosaoIzDokumenata.Tone(r25);
+                var po = p.Poreklo.FirstOrDefault(x => x.Kolona == "Neto" + g0);
+                var t = "Posao " + jobId + ", grupa " + g0 + ": spisak " + nsC.ToString("N3", sr) + " t, r25 " + (r25 / 1000).ToString("N3", sr) + " t (razlika manja od 1 %) – ostaje r25";
+                if (po != null) { po.Vrednost = p.V["Neto" + g0]; po.Rubrika = "r25/r21"; po.Tekst = t; }
+                if (p.V.TryGetValue("Tara" + g0, out var tC) && tC is decimal tc && tc > 0)
+                {
+                    p.V["Bruto" + g0] = PosaoIzDokumenata.Tone(r25 + (double)tc * 1000);
+                    p.Poreklo.RemoveAll(x => x.Kolona == "Bruto" + g0);
+                    p.Postavi("Bruto" + g0, p.V["Bruto" + g0], "izračunato: neto r25 + tara sa spiska", "izračunato", 90, "", "");
+                }
+                else if (p.V.ContainsKey("Bruto" + g0)) { p.V.Remove("Bruto" + g0); p.Poreklo.RemoveAll(x => x.Kolona == "Bruto" + g0); }
+                ishod.Interno.Add(t); ishod.Napomene.Add(t);
+                Istorija(jobId, tid, null, null, null, dokId, razlog, PodaciPosla.Skrati(t, 400));
             }
             string napMase = null;
             if (p.V.TryGetValue("Neto" + g0, out var nsp) && nsp is decimal ns && ns > 0 && r25 > 0 && Math.Abs((double)ns * 1000 - r25) > 0.01 * r25)

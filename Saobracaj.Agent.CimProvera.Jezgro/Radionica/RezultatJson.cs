@@ -129,6 +129,7 @@ namespace Saobracaj.Agent.CimProvera.Radionica
                 case "Preskoceno": return "preskočeno (sopstveni odgovor / automatska poruka)";
                 case "BezPriloga": return "mail bez priloga – bez odgovora";
                 case "SamoPotpis": return "nema dokumenata (samo slike iz potpisa) – bez odgovora";
+                case ObradaPoruke.StatusSumnjiv: return "nije saobraćajni mail – sumnjiv (phishing), bez odgovora";
                 case "IstiPrilog": return "isti prilog kao ranije – bez odgovora (prijem zabeležen)";
                 case "IstiList": return "isti tovarni list, nepromenjen – bez novog izveštaja";
                 case "NemaCim": case "SamoSpisak": return "nema CIM/CUV – bez odgovora";

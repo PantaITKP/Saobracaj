@@ -581,7 +581,7 @@ namespace Saobracaj.Agent.CimProvera
             if (cilj.Length == 0) return null;
             var reci = c.ReciRubrika.Where(kv => kv.Key == rubrika || Regex.IsMatch(kv.Key, "^" + Regex.Escape(rubrika) + @"(?![\dab])")).SelectMany(kv => kv.Value)
                 // polja PDF obrasca (AcroForm): položaj reči je procena (višeredno polje) – ne precrtava se, dopuna ide u prazan prostor
-                .Where(x => x.X1 > x.X0 && x.Font != "AcroForm").OrderBy(x => Math.Round(x.Cy, 2)).ThenBy(x => x.X0).ToList();
+                .Where(x => x.X1 > x.X0 && x.Font != "AcroForm" && x.Font != Rec.FontFreeText).OrderBy(x => Math.Round(x.Cy, 2)).ThenBy(x => x.X0).ToList();
             // jedna reč ili niz susednih reči čiji spoj daje traženi tekst
             for (int i = 0; i < reci.Count; i++)
             {

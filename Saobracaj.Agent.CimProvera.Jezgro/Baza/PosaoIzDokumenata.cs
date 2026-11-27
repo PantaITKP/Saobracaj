@@ -259,6 +259,9 @@ namespace Saobracaj.Agent.CimProvera.Baza
         {
             var m = Regex.Match(t ?? "", @"(?<![\d.,/])(\d{1,3})\s*(?:x\s*)?(?:(?<serija>[EFGHIKLORSTUZ][a-z]{1,6})\b(?<!\b(?:Ton|Tons|Total|Type|Tara|Tare)\b)|empty\b|leer\w*|prazn\w*|praz\.)", RegexOptions.None);
             if (!m.Success && Regex.Match(t ?? "", @"(?i)(?<![\d.,/])(\d{1,3})\s+(?:empty|leer\w*|prazn\w*)\b") is var m2 && m2.Success) m = m2;
+            // v3.2.5 (D, Lukavac02 part1: OCR r21 „13   SA VIŠE   2 OSOVINE … / 13   BELADENE   MIT MEHR   2“ – reč „kola/Waggons“ nije pročitana):
+            // broj ispred „beladene/loaded/natovarenih/tovarenih/željezničkih“ na početku reda je broj kola
+            if (!m.Success && Regex.Match(t ?? "", @"(?im)(?:^|[/\n])\s*(\d{1,3})\s+(?:beladen\w*|loaded|natovaren\w*|tovaren\w*|[žz]eljezni[čc]k\w*|[žz]elezni[čc]k\w*)\b") is var m4 && m4.Success) m = m4;
             // v3.2.1 (tačka 3, voz 4 Světec → Prahovo): „Počet vagónů / Rechnung des Waggons: 20“, „Anzahl der Wagen: 20“, „Number of wagons: 20“, „Broj kola: 20“
             if (!m.Success && Regex.Match(t ?? "", @"(?i)(?:po[čc]et\s+vag[óo]n\w*|anzahl\s+(?:der\s+)?wagen|rech\w*\s+des\s+wag+ons?|number\s+of\s+wagons|broj\s+(?:kola|vagona)|liczba\s+wagon\w*)[^\d\n]{0,30}?(\d{1,3})(?![\d.,])") is var m3 && m3.Success) m = m3;
             return m.Success && int.TryParse(m.Groups[1].Value, out var n) && n > 0 && n < 200 ? n : 0;
@@ -294,6 +297,12 @@ namespace Saobracaj.Agent.CimProvera.Baza
             var ref8 = BezNatpisaVoza(Oznaka(r8));
             // v3.0.1 (3.8/3.9): referenca nije PIB / matični broj stranke (r1–r6), natpis obrasca („Рефернним“) ni OCR šum
             var razlogRef = ref8 == null ? null : NijeReferenca(ref8, r8, c);
+            // v3.2.5 (B, 1734 „empty“, 1735/1736 tekst izjave iz r7): referenca mora imati cifru, ne sme biti obična reč ni rečenica – INTERNO
+            if (razlogRef == null && ref8 != null && NijeOznakaReference(ref8) is string razlogB)
+            {
+                razlogRef = razlogB;
+                p.Interno.Add("r8 nije referenca: " + PodaciPosla.Skrati(Regex.Replace(r8, @"\s+", " ").Trim(), 120));
+            }
             if (razlogRef != null) ref8 = null;
             ref8 = OcrNula(ref8);
             // v3.2 (odluka 17.0c/2, 009/010 voz 264): r8 prazna – broj voza iz r7 („Train no: 264F“, „Voz br.“, „Zug Nr.“, „Train No.“)
@@ -745,6 +754,28 @@ namespace Saobracaj.Agent.CimProvera.Baza
             var bezCifara = !Regex.IsMatch(oznaka, @"\d");
             if (bezCifara && Regex.IsMatch(oznaka.Trim(), @"(?i)^(ref|реф|absend|odes[ií]l|exp[ée]d|r[ée]f[ée]renc)\p{L}*\.?$")) return "natpis obrasca";
             if (Citljivost.Smisao(oznaka) < Citljivost.PragSmisla) return "OCR šum";
+            return null;
+        }
+
+        /// <summary>v3.2.5 (B): obične reči koje stoje u r8 umesto reference (prazna kola, uputa na spisak, natpis).</summary>
+        private static readonly Regex ObicnaRecReference = new Regex(@"(?i)^(empty|leere?|prazn[aieo]?|prazna kola|wagon\s*-?\s*lists?|wagonlists?|wagenlisten?|siehe|see|vidi|vidjeti|attached|anbei|beiliegend|prilog|u prilogu|beilage|lista? kola|spisak|total|ukupno|keine|none|n/?a|nema)$", RegexOptions.Compiled);
+
+        /// <summary>
+        /// v3.2.5 (B, 1734 „empty“, 1735 „količinu težinu“, 1736 „količinu i težinu rohe Cargo Logistics-BH d. 0.0“ – izjava pošiljaoca iz r7 koja je
+        /// OCR-om prešla u r8): referenca mora da ima bar jednu cifru, ne sme biti obična reč (empty, leer, prazna, wagon list, Wagenliste, siehe…) niti
+        /// rečenica (više od 3 reči sa slovima). Vraća razlog ili null. Isto pravilo važi za vezivanje događaja po referenci (A5).
+        /// </summary>
+        internal static string NijeOznakaReference(string oznaka)
+        {
+            var t = Regex.Replace(oznaka ?? "", @"\s+", " ").Trim();
+            if (t.Length == 0) return "prazno";
+            var reci = t.Split(' ').Count(x => Regex.Matches(x, @"\p{L}").Count >= 2);
+            if (reci > 3) return "rečenica (" + reci + " reči), ne referenca";
+            var slova = Regex.Replace(Regex.Replace(t, @"[^\p{L}/ ]", " "), @"\s+", " ").Trim();
+            // obična reč ili niz običnih reči („siehe Wagenliste 1“) uz najviše dve cifre
+            var sveObicne = slova.Length > 0 && (ObicnaRecReference.IsMatch(slova) || slova.Split(' ').All(x => ObicnaRecReference.IsMatch(x)));
+            if (sveObicne && Regex.Replace(t, @"\D", "").Length <= 2) return "obična reč („" + slova + "“), ne referenca";
+            if (!Regex.IsMatch(t, @"\d")) return "bez cifre, ne referenca";
             return null;
         }
 

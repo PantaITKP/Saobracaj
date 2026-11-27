@@ -352,16 +352,18 @@ AND Kreirano >= DATEADD(day, -@dana, SYSDATETIME())" + Iz(), "@j", id, "@v", p.B
             {
                 foreach (var d in m.Dogadjaji)
                 {
+                    var (tip0, vr0) = TipZaBazu(d);
                     var isti = Skalar(@"SELECT TOP 1 ID FROM planiranje.tmpJobsDogadjaj WHERE ISNULL(JobID, 0) = ISNULL(@j, 0) AND Tip = @t AND ISNULL(Vrednost, '') = @v
-  AND ISNULL(VremeTekst, '') = @vt AND ISNULL(Recenica, '') = @r" + Iz(), "@j", (object)jobId ?? DBNull.Value, "@t", d.Tip, "@v", Prazno(N(d.Vrednost, 200)), "@vt", Prazno(N(d.VremeTekst, 100)), "@r", Prazno(N(d.Recenica, 1000)));
+  AND ISNULL(VremeTekst, '') = @vt AND ISNULL(Recenica, '') = @r" + Iz(), "@j", (object)jobId ?? DBNull.Value, "@t", tip0, "@v", Prazno(N(vr0, 200)), "@vt", Prazno(N(d.VremeTekst, 100)), "@r", Prazno(N(d.Recenica, 1000)));
                     if (isti != null) continue;
                     // v3.2 (2.2): Grupa = grupa voza ovog maila u tom poslu (dolazak/odlazak); NULL = ceo posao (OP_922 – bez kolone: kao ranije)
                     var grupaDog = jobId.HasValue && grupaDokumenata.TryGetValue(jobId.Value, out var gd) && gd > 0 ? (object)(byte)gd : DBNull.Value;
                     var saGrupom = ImaKolonu("tmpJobsDogadjaj", "Grupa");
+                    var (tipB, vrednostB) = TipZaBazu(d);
                     Izvrsi(@"INSERT planiranje.tmpJobsDogadjaj (JobID, DokumentID, Tip, MestoID, MestoTekst, Vreme, VremeTekst, VremenskaZona, Vrednost, Recenica, Jezik, Pouzdanost" + (saGrupom ? ", Grupa" : "") + @")
-VALUES (@j, @d, @t, @mid, @m, @vr, @vt, @z, @v, @r, @jez, @p" + (saGrupom ? ", @g" : "") + ")", "@j", (object)jobId ?? DBNull.Value, "@d", (object)dokId ?? DBNull.Value, "@t", d.Tip,
+VALUES (@j, @d, @t, @mid, @m, @vr, @vt, @z, @v, @r, @jez, @p" + (saGrupom ? ", @g" : "") + ")", "@j", (object)jobId ?? DBNull.Value, "@d", (object)dokId ?? DBNull.Value, "@t", tipB,
                         "@mid", (object)d.MestoID ?? DBNull.Value, "@m", N(d.MestoTekst, 200), "@vr", d.Vreme.HasValue ? (object)d.Vreme.Value.DateTime : DBNull.Value,
-                        "@vt", N(d.VremeTekst, 100), "@z", N(d.VremenskaZona, 10), "@v", N(d.Vrednost, 200), "@r", N(d.Recenica, 1000), "@jez", N(d.Jezik, 5), "@p", (byte)Math.Max(0, Math.Min(100, d.Pouzdanost)), "@g", grupaDog);
+                        "@vt", N(d.VremeTekst, 100), "@z", N(d.VremenskaZona, 10), "@v", N(vrednostB, 200), "@r", N(d.Recenica, 1000), "@jez", N(d.Jezik, 5), "@p", (byte)Math.Max(0, Math.Min(100, d.Pouzdanost)), "@g", grupaDog);
                     upisano++;
                 }
                 if (jobId == null) continue;
@@ -371,6 +373,30 @@ VALUES (@j, @d, @t, @mid, @m, @vr, @vt, @z, @v, @r, @jez, @p" + (saGrupom ? ", @
                     Istorija(jobId, null, null, null, null, dokId, "DOGADJAJ", red);
             }
             if (upisano > 0) ishod.Napomene.Add("događaja iz teksta maila: " + upisano);
+        }
+
+        private string definicijaTipaDogadjaja;
+
+        /// <summary>
+        /// v3.2.5 (A1, A2): tip i vrednost za tmpJobsDogadjaj. KOLA_ISKLJUCENA i POZICIJA traže OP_926 (prošireno ograničenje CK_tmpJobsDogadjaj_Tip); bez
+        /// njega se upisuju kao OTKACENA_KOLA („isključiti: <broj kola>“) i OSTALO_VAZNO („pozicija: <mesto>; …“), da agent ne padne na staroj šemi.
+        /// </summary>
+        /// <summary>v3.2.5: broj avize bez OP_926 se upisuje kao OSTALO_VAZNO sa ovim prefiksom (i tako se traži pri vezivanju).</summary>
+        internal const string PrefiksAvize = "aviza: ";
+
+        private (string tip, string vrednost) TipZaBazu(Radionica.Dogadjaj d)
+        {
+            if (d.Tip != "KOLA_ISKLJUCENA" && d.Tip != "POZICIJA" && d.Tip != "BROJ_AVIZE") return (d.Tip, d.Vrednost);
+            // ograničenje tipa (OP_918/OP_926): definicija se čita jednom; bez ograničenja – svaki tip je dozvoljen
+            if (definicijaTipaDogadjaja == null)
+                definicijaTipaDogadjaja = Skalar("SELECT definition FROM sys.check_constraints WHERE name = N'CK_tmpJobsDogadjaj_Tip'") as string ?? "*";
+            if (definicijaTipaDogadjaja == "*" || definicijaTipaDogadjaja.Contains("'" + d.Tip + "'")) return (d.Tip, d.Vrednost);
+            switch (d.Tip)
+            {
+                case "KOLA_ISKLJUCENA": return ("OTKACENA_KOLA", ("isključiti: " + d.Vrednost).Trim());
+                case "BROJ_AVIZE": return ("OSTALO_VAZNO", (PrefiksAvize + d.Vrednost).Trim());
+                default: return ("OSTALO_VAZNO", ("pozicija: " + d.MestoTekst + (string.IsNullOrEmpty(d.Vrednost) ? "" : "; " + d.Vrednost)).Trim());
+            }
         }
 
         /// <summary>v3.2.4 (B4): poslovi otvoreni u tekućem mailu (INSERT) – samo takav posao sme da se spoji sa drugim posle CIT 7.</summary>

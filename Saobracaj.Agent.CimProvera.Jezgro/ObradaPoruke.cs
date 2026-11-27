@@ -76,6 +76,8 @@ namespace Saobracaj.Agent.CimProvera
         public string Greska;
         /// <summary>v3.0.5: greška upisa u planiranje.tmp* (rollback) – za dnevni sažetak.</summary>
         public string GreskaUpisa;
+        /// <summary>v3.2.5 (A7): mail nije saobraćajni – sumnjiv (phishing); razlog (znaci). Null kada nije.</summary>
+        public string Sumnjiv;
     }
 
     /// <summary>
@@ -138,6 +140,9 @@ namespace Saobracaj.Agent.CimProvera
             }
             return rez;
         }
+
+        /// <summary>v3.2.5 (A7): status maila koji nije saobraćajni (phishing).</summary>
+        public const string StatusSumnjiv = "Sumnjiv";
 
         private bool Upozori(string kljuc, string tekst, int sati = 6) => UpozoriSpolja?.Invoke(kljuc, tekst, sati) ?? false;
 
@@ -202,7 +207,21 @@ namespace Saobracaj.Agent.CimProvera
                 if (razlog != null)
                 {
                     log.Info("  UID " + uid.Id + ": " + (razlog.StartsWith("sopstveni") ? razlog + " – preskočeno" : "preskočeno – " + razlog));
+                    // v3.2.5 (A6): sopstvene poruke agenta (izveštaji, INTERNO, sažetak) i automatske poruke ne daju događaje – ni u bazi ni u brojačima
+                    rez.Dogadjaji.Clear();
                     ps.Status = "Preskoceno"; return Korak.Gotova;
+                }
+                // v3.2.5 (A7, UID 1124 „De-activation Request for priprema@“): mail koji nije saobraćajni (nalog, lozinka, dugme za potvrdu, bez reči o vozu,
+                // kolima, stanici ni dokumentu) – nema događaja, nema upisa, nema odgovora; ide u dnevni sažetak („Sumnjivi mailovi (phishing)“). Linkovi se
+                // nikad ne otvaraju (agent ne preuzima ništa sa adresa iz maila).
+                // pošiljalac iz sopstvenog domena (cpanel@kprevoz.co.rs – „mailbox almost full“, krug G3) nije phishing
+                var odS = m.From.Mailboxes.FirstOrDefault()?.Address ?? "";
+                var sumnjiv = cfg.JeInterni(odS) ? null : Radionica.IzvlacenjeDogadjaja.SumnjivMail(m.Subject, TeloMaila(m));
+                if (sumnjiv != null)
+                {
+                    rez.Dogadjaji.Clear(); rez.Sumnjiv = sumnjiv;
+                    log.Info("  UID " + uid.Id + ": nije saobraćajni mail – sumnjiv (phishing): " + sumnjiv + " – bez događaja i bez odgovora.");
+                    ps.Status = StatusSumnjiv; return Korak.Gotova;
                 }
                 var prilozi = Raspakivanje.PriloziMaila(m).ToList();
                 trenutniPrilozi = prilozi; rez.Prilozi = prilozi;

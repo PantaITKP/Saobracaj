@@ -43,7 +43,7 @@ namespace Saobracaj.Agent.CimProvera
             public int ApiLimit;
         }
 
-        private const string Upotreba = "Upotreba: --proveri-folder <folder ili .msg/.eml>… --izlaz <folder> [--zadrzi] [--offline] [--deo 20] [--radnika 2] [--api [--api-limit 30]]";
+        private const string Upotreba = "Upotreba: --proveri-folder <folder ili .msg/.eml>… --izlaz <folder> [--zadrzi] [--nastavi] [--offline] [--deo 20] [--radnika 2] [--api [--api-limit 30]]";
 
         /// <summary>Konekcija za proveru na laptopu: CIMPROVERA_KONEKCIJA, config agenta, ili %LOCALAPPDATA%\Saobracaj\CimProvera\Konekcija.dpapi (DPAPI, trenutni korisnik).</summary>
         internal static string Konekcija(AgentConfig cfg)
@@ -84,6 +84,8 @@ namespace Saobracaj.Agent.CimProvera
             var velicina = int.TryParse(Op("--deo"), out var vd) && vd > 0 ? vd : 20;
             var radnika = int.TryParse(Op("--radnika"), out var rn) && rn > 0 ? Math.Min(rn, 4) : 2;
             var zadrzi = a.Remove("--zadrzi");
+            // v3.2.5 (G4 test): --nastavi – redovi Provera ranije provere se NE brišu na početku (nastavak na postojeće poslove Provera)
+            var nastavi = a.Remove("--nastavi");
             var online = !a.Remove("--offline");
             // v3.2 (0a): --api = čitanje slabo čitljivih strana preko Claude API-ja (ključ iz %LOCALAPPDATA%\Saobracaj\CimProvera\ApiKljuc.dpapi)
             var apiLimit = int.TryParse(Op("--api-limit"), out var al) && al > 0 ? al : 600;
@@ -105,7 +107,7 @@ namespace Saobracaj.Agent.CimProvera
             var sw = Stopwatch.StartNew();
 
             // 0. prethodni podaci provere (Izvor = 'Provera') se brišu – svaka provera počinje od praznog stanja
-            if (online) RadniProstor.ObrisiTmpPodatke(konekcija, null, UpisUBazu.IzvorProvera);
+            if (online && !nastavi) RadniProstor.ObrisiTmpPodatke(konekcija, null, UpisUBazu.IzvorProvera);
             // v3.2.3 (B6): prilozi po poslu ove provere su u <izlaz>\_Prilozi (nikad produkcioni share); ranija provera se briše jer su ID-jevi novi
             var priloziProvere = Path.Combine(izlaz, "_Prilozi");
             if (online && Directory.Exists(priloziProvere)) Directory.Delete(priloziProvere, true);

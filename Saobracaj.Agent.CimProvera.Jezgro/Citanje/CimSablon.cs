@@ -429,6 +429,24 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                     }
                 }
             }
+            // v3.2.5 (E1, CUV 26VISU005.pdf – obrazac sa poljima i dugmadima „Pulisci / Stampa / Esporta“): kada rubrika ima vrednost iz polja PDF obrasca
+            // (AcroForm), vrednost je samo izabrana vrednost polja – tekst strane koji je u toj rubrici ostao posle izbacivanja natpisa (stavke padajuće liste
+            // „RAILLOG …“, „SŽ - Tovor …“, „MIR …“, koje prekrivaju polja i ne vide se na strani) nije podatak; natpisi ostaju natpisi
+            // Samo r57 (prevoznici): u ostalim rubrikama ostaci natpisa („o“ iz „VAT no.“) utiču na pravila (R1) – CIM SAD-HER 79, regresija „Primeri“.
+            foreach (var kv in rez.Rubrike.Where(k => k.Key == "57").ToList())
+                if (kv.Value.Any(x => x.Font == "AcroForm"))
+                {
+                    var tekstStrane = kv.Value.Where(x => !x.JePodatak).ToList();
+                    if (tekstStrane.Count == 0) continue;
+                    if (Environment.GetEnvironmentVariable("CIMPROVERA_DBG") == "1")
+                        Console.Error.WriteLine("[dbg E1] r" + kv.Key + " izbačeno: " + string.Join(" ", tekstStrane.Select(x => x.T)));
+                    foreach (var x in tekstStrane)
+                    {
+                        kv.Value.Remove(x);
+                        var k = rez.Dodela.FindIndex(d => ReferenceEquals(d.rec, x));
+                        if (k >= 0) rez.Dodela[k] = (x, kv.Key, true);
+                    }
+                }
             return rez;
         }
 

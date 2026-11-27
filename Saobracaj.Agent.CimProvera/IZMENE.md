@@ -1,4 +1,23 @@
-# CimProvera – izmene programa
+﻿# CimProvera – izmene programa
+
+## 2026-11-27 – 3.2.5: događaji iz teksta maila, referenca, mase (ODLUKE 17.14; NIJE postavljeno na server)
+
+- **A1:** predaja voza („hand over … at Subotica … at around 10 pm“) = ETA, i u mailu sa tovarnim listom; vreme „10 pm“; nov tip KOLA_ISKLJUCENA (broj kola u Vrednost, vezivanje po broju kola u tačno jednom poslu).
+- **A2:** KP obrazac „Status najave“ po poljima – ID_NAJAVE, BROJ_KOLA, ETA, POZICIJA (nov tip); IZ/DO nije POLAZAK/DOLAZAK.
+- **A3:** BROJ_VOZA nikad iz datuma/vremena; samo uz oznaku ili kao prepoznat obrazac oznake.
+- **A4:** pitanje/molba („please send us an ETA“) nije događaj.
+- **A5:** vezivanje po referenci/broju voza samo na celu oznaku i samo za referencu koja prolazi B; u vezi piše vrednost.
+- **A6:** sopstvene i automatske poruke bez događaja.
+- **A7:** phishing → status `Sumnjiv`, bez događaja i odgovora; red „SUMNJIVI MAILOVI (PHISHING)“ u dnevnom sažetku.
+- **B:** referenca mora imati cifru, nije obična reč ni rečenica (NULL + INTERNO).
+- **C:** spisak i r25 razlika < 1 % → ostaje r25, bruto = neto + tara.
+- **D:** broj kola iz r21 bez reči „kola“; INTERNO nepotpunog spiska opisuje upisano; INTERNO kada bruto ≠ neto + tara.
+- **E1:** PDF obrazac – u r57 sa poljem obrasca samo vrednost polja (FreeText nije polje). **E2:** prazna kola tara–tara bez lažne napomene.
+- **Aviza:** nov tip BROJ_AVIZE („Aviso: 45695/14“), posebna vrednost za vezivanje – nije broj voza.
+- **E3/1 Excel:** red se čita samo do poslednje ćelije sa vrednošću (UID 1111: 12,5 min → 6 s).
+- **`--proveri-folder --nastavi`:** bez brisanja ranijih redova Provera na početku.
+- **SQL:** `Saobracaj\Planiranje\SQL\OP_926_tmp_Dogadjaj_tipovi.sql` (samo prošireno CK_tmpJobsDogadjaj_Tip – KOLA_ISKLJUCENA, POZICIJA, BROJ_AVIZE; bez njega agent upisuje stare tipove).
+- **Ispravka postojećih poslova:** `Ispravka_poslova_3.2.5.sql` (1734, 1735, 1736, 1858; ključ voza Lukavac02, prevezivanje 1736 → 1735) i `Brisanje_1736_3.2.5.sql` – pokreće korisnik.
 
 ## 2026-11-26 – 3.2.4: rani spisak bez neta, CIT 7 u istom mailu, kola odlučuju, prekid veze, API za strane „liči na CIM/CUV“, pečat odlučuje (ODLUKE 17.13; NIJE postavljeno na server)
 
