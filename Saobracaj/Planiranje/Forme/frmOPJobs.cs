@@ -34,6 +34,7 @@ namespace Saobracaj.Planiranje.Forme
         private Dictionary<int, string> naziviStanica = new Dictionary<int, string>();
         private DataTable stavkePonude;     // PonudeRepo.StavkeZaJob
         private int? stavkaZaNovi;          // „Napravi Job iz stavke“ na ekranu Ponude
+        private int? vezanaStavka;          // stavka ponude prikazanog posla, kako je pročitana iz baze
 
         public frmOPJobs()
         {
@@ -135,6 +136,13 @@ namespace Saobracaj.Planiranje.Forme
             return bruto <= masa || EkranOP.Potvrdi(this, "Bruto je veći od mase u stavci ponude (" + bruto.ToString("0.###") + " t, a u ponudi " + masa.ToString("0.###") + " t). Sačuvati ipak?");
         }
 
+        private string NazivStavke(int id)
+        {
+            DataRow r = stavkePonude == null || !stavkePonude.Columns.Contains("Naziv") ? null
+                : stavkePonude.Rows.Cast<DataRow>().FirstOrDefault(x => !x.IsNull("ID") && Convert.ToInt32(x["ID"]) == id);
+            return r != null ? "„" + r["Naziv"] + "“" : "(ID " + id + ")";
+        }
+
         private async Task OsveziStavkePonude()
         {
             int? izabrana = poljaOpste.IzabranID("PonudaStavkaID");
@@ -180,12 +188,28 @@ namespace Saobracaj.Planiranje.Forme
 
         private async Task Prikazi(int id)
         {
-            await EkranOP.Ucitaj(this, () => new { Red = JobsRepo.Jedan(id), Taskovi = TaskRepo.ZaNajavu(id, false), Pravci = JobsRepo.Pravci(id) }, d =>
+            HashSet<int> poznate = stavkePonude == null || !stavkePonude.Columns.Contains("ID") ? new HashSet<int>()
+                : new HashSet<int>(stavkePonude.Rows.Cast<DataRow>().Where(r => !r.IsNull("ID")).Select(r => Convert.ToInt32(r["ID"])));
+            await EkranOP.Ucitaj(this, () =>
+            {
+                DataRow red = JobsRepo.Jedan(id);
+                // Veza nastala posle otvaranja ekrana nije u listi stavki: lista se čita ponovo, inače bi polje ostalo prazno
+                // i čuvanje bi tiho uklonilo vezu.
+                bool novaVeza = red != null && red.Table.Columns.Contains("PonudaStavkaID") && !red.IsNull("PonudaStavkaID")
+                    && !poznate.Contains(Convert.ToInt32(red["PonudaStavkaID"]));
+                return new { Red = red, Taskovi = TaskRepo.ZaNajavu(id, false), Pravci = JobsRepo.Pravci(id), Stavke = novaVeza ? PonudeRepo.StavkeZaJob() : null };
+            }, d =>
             {
                 if (d.Red == null) { EkranOP.Poruka(this, "Posao " + id + " više ne postoji."); return; }
+                if (d.Stavke != null)
+                {
+                    stavkePonude = d.Stavke;
+                    poljaOpste.IzvorIzbora("PonudaStavkaID", d.Stavke, "Naziv", "ID", true);
+                }
                 ObezbediSeriju(poljaRoba1, "SerijaKola1", d.Red);
                 ObezbediSeriju(poljaRoba2, "SerijaKola2", d.Red);
                 foreach (UredjivacReda p in SvaPolja) p.Popuni(d.Red);
+                vezanaStavka = d.Red.Table.Columns.Contains("PonudaStavkaID") && !d.Red.IsNull("PonudaStavkaID") ? Convert.ToInt32(d.Red["PonudaStavkaID"]) : (int?)null;
                 PrikaziTaskove(id, d.Taskovi, d.Pravci);
                 OmoguciPravac2();
             });
@@ -216,6 +240,7 @@ namespace Saobracaj.Planiranje.Forme
         private void Novi()
         {
             foreach (UredjivacReda p in SvaPolja) p.Isprazni();
+            vezanaStavka = null;
             poljaOpste.IzaberiID("Status", 1);
             tabTaskovi.DataSource = null;
             lblTaskovi.Text = "Nov posao: taskovi se prave posle čuvanja.";
@@ -300,6 +325,9 @@ namespace Saobracaj.Planiranje.Forme
             catch (Exception ex) { EkranOP.Greska(this, ex); return; }
             if (!j.ETD.HasValue && !EkranOP.Potvrdi(this, "Posao nema ETD, pa se taskovi ne mogu napraviti. Sačuvati ipak?")) return;
             if (!ProveriMasuPonude(j)) return;
+            if (j.ID > 0 && vezanaStavka.HasValue && j.PonudaStavkaID != vezanaStavka
+                && !EkranOP.Potvrdi(this, "Posao je bio vezan za stavku ponude " + NazivStavke(vezanaStavka.Value)
+                    + (j.PonudaStavkaID.HasValue ? ", a sada se vezuje za drugu." : ", a polje Stavka ponude je prazno.") + " Sačuvati promenu veze?")) return;
             var napomene = new List<string>();
             await EkranOP.Ucitaj(this, () =>
             {

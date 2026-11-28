@@ -17,9 +17,13 @@ namespace Saobracaj.Planiranje.Pravila
     // Artikal iz Larga (dbo.MaticniPodatki): za prevoz naziv opisuje rutu „S1-S2-S3“.
     internal sealed class ArtikalLargo
     {
+        // Artikli prevoza (ruta u nazivu) su grupa proizvoda 1 (MpSifProdSkup, odluka korisnika 26.11.2026).
+        internal const int GrupaPrevoz = 1;
+
         internal int Sifra;
         internal string Naziv;
         internal string DoNaziv;
+        internal int? ProdSkup;             // MpSifProdSkup; null pre OP_040
 
         internal string NazivPun
         {

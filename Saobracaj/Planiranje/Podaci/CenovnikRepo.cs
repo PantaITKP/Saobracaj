@@ -126,7 +126,7 @@ namespace Saobracaj.Planiranje.Podaci
                     }
                     tx.Commit();
                 }
-                catch { tx.Rollback(); throw; }
+                catch { try { tx.Rollback(); } catch (InvalidOperationException) { } throw; }
             }
         }
     }

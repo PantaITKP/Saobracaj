@@ -15,7 +15,16 @@ namespace Saobracaj.Planiranje.Podaci
         internal DataTable NHM;                 // Broj, Prikaz, Naziv, RID (planiranje.tmpNHM, bez nje dbo.NHM)
         internal DataTable StaniceIzbor;        // ID, Naziv (stanice u mreži)
         internal List<StanicaPonude> Stanice;
-        internal List<ArtikalLargo> Artikli;
+        internal List<ArtikalLargo> Artikli;          // svi artikli (usluge)
+
+        // Artikli za prevoz: grupa proizvoda 1; dok grupa nije poznata (pre OP_040), svi.
+        internal List<ArtikalLargo> ArtikliPrevoz
+        {
+            get
+            {
+                return Artikli.Any(a => a.ProdSkup.HasValue) ? Artikli.Where(a => a.ProdSkup == ArtikalLargo.GrupaPrevoz).ToList() : Artikli;
+            }
+        }
         internal DataTable StaniceMape;         // za KontrolaMape
         internal DataTable VezeMape;
         internal readonly List<string> Upozorenja = new List<string>();
@@ -110,16 +119,20 @@ namespace Saobracaj.Planiranje.Podaci
                 "ELSE SELECT CAST(NULL AS nvarchar(24)) AS Broj, CAST(NULL AS nvarchar(80)) AS Prikaz, CAST(NULL AS nvarchar(50)) AS Naziv, CAST(NULL AS bit) AS RID WHERE 1 = 0");
         }
 
+        // Grupa proizvoda (ProdSkup) postoji posle OP_040; pre toga je null.
         internal static List<ArtikalLargo> Artikli()
         {
+            DataTable t;
             using (var c = Db.Open())
-                return Db.Table(c, null, "SELECT Sifra, Naziv, DoNaziv FROM planiranje.OP_vPonudaArtikal WHERE Sifra IS NOT NULL AND Naziv IS NOT NULL ORDER BY Sifra").Rows
-                    .Cast<DataRow>().Select(r => new ArtikalLargo
-                    {
-                        Sifra = Convert.ToInt32(r["Sifra"]),
-                        Naziv = Convert.ToString(r["Naziv"]).Trim(),
-                        DoNaziv = r.IsNull("DoNaziv") ? "" : Convert.ToString(r["DoNaziv"]).Trim()
-                    }).ToList();
+                t = Db.Table(c, null, "SELECT * FROM planiranje.OP_vPonudaArtikal WHERE Sifra IS NOT NULL AND Naziv IS NOT NULL ORDER BY Sifra");
+            bool grupa = t.Columns.Contains("ProdSkup");
+            return t.Rows.Cast<DataRow>().Select(r => new ArtikalLargo
+            {
+                Sifra = Convert.ToInt32(r["Sifra"]),
+                Naziv = Convert.ToString(r["Naziv"]).Trim(),
+                DoNaziv = r.IsNull("DoNaziv") ? "" : Convert.ToString(r["DoNaziv"]).Trim(),
+                ProdSkup = grupa ? PlanRepo.Ceo(r, "ProdSkup") : null
+            }).ToList();
         }
 
         internal static PodaciObracuna Obracun(DateTime datum)
@@ -191,7 +204,9 @@ namespace Saobracaj.Planiranje.Podaci
             using (var c = Db.Open())
                 t = Db.Table(c, null,
                     "IF OBJECT_ID(N'planiranje.OP_vKomRastojanje', N'V') IS NULL SELECT CAST(NULL AS int) AS Nema WHERE 1 = 0 " +
-                    "ELSE SELECT UIC, Naziv, JeGranica, StanicaID, GranicaSifra, GranicaNaziv, GranicaStanicaID, Km FROM planiranje.OP_vKomRastojanje");
+                    "ELSE SELECT UIC, Naziv, JeGranica, StanicaID, GranicaSifra, GranicaNaziv, GranicaStanicaID, Km FROM planiranje.OP_vKomRastojanje " +
+                    // Stanica sa dva reda za istu granicu (izveštaj OP_036): važi sopstveni DIUM red pre dodatnog, pa manji ID, uvek isto.
+                    "ORDER BY CASE WHEN Naziv LIKE N'% (po DIUM %' THEN 1 ELSE 0 END, ID");
             if (!t.Columns.Contains("UIC")) return k;
             k.Ucitana = true;
             foreach (DataRow r in t.Rows)
@@ -206,8 +221,10 @@ namespace Saobracaj.Planiranje.Podaci
                 else if (!r.IsNull("StanicaID"))
                 {
                     int s = Convert.ToInt32(r["StanicaID"]);
-                    k.Rastojanje[KomercijalnaRastojanja.Kljuc(s, g)] = km;
-                    k.NazivStanice[s] = Convert.ToString(r["Naziv"]);
+                    string kljuc = KomercijalnaRastojanja.Kljuc(s, g);
+                    if (k.Rastojanje.ContainsKey(kljuc)) continue;
+                    k.Rastojanje[kljuc] = km;
+                    if (!k.NazivStanice.ContainsKey(s)) k.NazivStanice[s] = Convert.ToString(r["Naziv"]);
                 }
             }
             return k;
@@ -491,7 +508,7 @@ namespace Saobracaj.Planiranje.Podaci
                         Dogadjaj(c, tx, ponudaId, s.Item1, "KOMERCIJALISTA_OBAVESTEN", "Treba otvoriti artikal (MaticniPodatak) za relaciju „" + s.Item2 + "“.");
                     tx.Commit();
                 }
-                catch { tx.Rollback(); throw; }
+                catch { try { tx.Rollback(); } catch (InvalidOperationException) { } throw; }
             }
         }
 
@@ -509,7 +526,7 @@ namespace Saobracaj.Planiranje.Podaci
                     Dogadjaj(c, tx, ponudaId, null, "PONUDA_OTKAZANA", "Predponuda " + PonudaOP.BrojZa(ponudaId) + " je otkazana.");
                     tx.Commit();
                 }
-                catch { tx.Rollback(); throw; }
+                catch { try { tx.Rollback(); } catch (InvalidOperationException) { } throw; }
             }
         }
 

@@ -87,6 +87,8 @@ namespace Saobracaj.Planiranje.Pravila
         internal static ObracunCene Izracunaj(decimal? km, int masaT, CenovnikPodaci cenovnik, SlucajPrevoza slucaj, decimal? koeficijent, string opisKm = null)
         {
             var o = new ObracunCene { Km = km, MasaT = masaT };
+            // Km za cenu se pamti i kad cenovnika nema, da stavka ima km po kojem će se računati.
+            if (km.HasValue && km.Value >= 0) o.KmZaCenu = (int)Math.Ceiling(km.Value);
             if (cenovnik == null || cenovnik.Redovi.Count == 0)
             {
                 o.Greska = "Nema cenovnika za ovu vrstu robe.";

@@ -492,5 +492,13 @@ Grupa „Ponude“ u meniju Transport, posle grupe Planiranje. Šema i prava su 
 
 **Otvoreno:** izveštaji skripti sa radne baze; stanice dalje od 50 km od stanice sa komercijalnim km (pitanje 8.3); ST 34 je pročitan samo delimično (pitanje 8.4). Detalji u `PROVERA_KOMERCIJALNO.md`.
 
+### Dopuna: slične fakture i izbor artikla (26.11.2026)
+**Urađeno, provereno na probnoj bazi (probne tabele faktura i artikala).**
+
+- Tab „Slične fakture“ u Ponudama (`OP_039_SlicneFakture.sql`, `PonudeFaktureRepo`, `FaktureRuta`): stavke Largo faktura sa današnjim nazivom artikla (ruta) po šifri, stanicama i km prvog pravca, masom po jedinici mere „T“, filterima i dugmadima kao kod sličnih ponuda (specifikacija ponuda, 8.2a).
+- Artikli za prevoz samo iz grupe `MpSifProdSkup = 1` (`OP_040_PonudaArtikalGrupa.sql`); ruta iz naziva artikla (i dodatnog naziva kad je naziv odsečen); artikal sa istim stanicama važi kao nađen; „Izaberi artikal…“ ređa po sličnosti rute po mreži (`ArtikalSlicnost`).
+
+**Otvoreno:** nazivi kolona `Faktur`/`FakturPostav` na radnoj bazi (izveštaj `OP_039`); da li su usluge (manevrisanje, RCH vuča) u grupi 1 ili u drugoj grupi (sada im se nude svi artikli).
+
 ### Faza 4: upis u Largo
 **Nije započeto.** Čeka analizu brojača (odeljak 10 specifikacije) i pisano odobrenje.

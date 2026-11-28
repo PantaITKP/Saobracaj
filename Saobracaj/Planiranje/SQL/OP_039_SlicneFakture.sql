@@ -106,6 +106,8 @@ SELECT  CAST(CAST(f.' + QUOTENAME(@broj) + N' AS nvarchar(20)) AS nvarchar(20)) 
         CAST(s.' + QUOTENAME(@sifra) + N' AS int) AS ArtikalSifra,
         ' + ISNULL(N'CAST(RTRIM(s.' + QUOTENAME(@naziv) + N') AS nvarchar(100))', N'CAST(NULL AS nvarchar(100))') + N' COLLATE DATABASE_DEFAULT AS NazivNaFakturi,
         CAST(RTRIM(m.MpNaziv) + CASE WHEN ISNULL(RTRIM(m.MpDoNaziv), N'''') IN (N'''', RTRIM(m.MpNaziv)) THEN N'''' ELSE N'' '' + RTRIM(m.MpDoNaziv) END AS nvarchar(100)) COLLATE DATABASE_DEFAULT AS NazivArtikla,
+        CAST(RTRIM(m.MpNaziv) AS nvarchar(35)) COLLATE DATABASE_DEFAULT AS ArtikalNaziv,
+        CAST(RTRIM(m.MpDoNaziv) AS nvarchar(60)) COLLATE DATABASE_DEFAULT AS ArtikalDoNaziv,
         ' + ISNULL(N'CAST(s.' + QUOTENAME(@kol) + N' AS decimal(14,3))', N'CAST(NULL AS decimal(14,3))') + N' AS Kolicina,
         ' + ISNULL(N'CAST(s.' + QUOTENAME(@kol2) + N' AS decimal(14,3))', N'CAST(NULL AS decimal(14,3))') + N' AS Kolicina2,
         ' + ISNULL(N'CAST(RTRIM(s.' + QUOTENAME(@em) + N') AS nvarchar(10))', N'CAST(NULL AS nvarchar(10))') + N' COLLATE DATABASE_DEFAULT AS JM,
@@ -128,7 +130,8 @@ DECLARE @prazan nvarchar(max) = N'CREATE VIEW planiranje.OP_vFakturaLargo
 AS
 SELECT CAST(NULL AS nvarchar(20)) AS Faktura, CAST(NULL AS date) AS Datum, CAST(NULL AS int) AS PartnerID, CAST(NULL AS nvarchar(100)) AS Partner,
        CAST(NULL AS int) AS StavkaZap, CAST(NULL AS int) AS RB, CAST(NULL AS int) AS ArtikalSifra, CAST(NULL AS nvarchar(100)) AS NazivNaFakturi,
-       CAST(NULL AS nvarchar(100)) AS NazivArtikla, CAST(NULL AS decimal(14,3)) AS Kolicina, CAST(NULL AS decimal(14,3)) AS Kolicina2,
+       CAST(NULL AS nvarchar(100)) AS NazivArtikla, CAST(NULL AS nvarchar(35)) AS ArtikalNaziv, CAST(NULL AS nvarchar(60)) AS ArtikalDoNaziv,
+       CAST(NULL AS decimal(14,3)) AS Kolicina, CAST(NULL AS decimal(14,3)) AS Kolicina2,
        CAST(NULL AS nvarchar(10)) AS JM, CAST(NULL AS nvarchar(10)) AS JM2, CAST(NULL AS decimal(14,3)) AS Masa,
        CAST(NULL AS decimal(14,2)) AS Cena, CAST(NULL AS nvarchar(3)) AS Valuta, CAST(NULL AS nvarchar(24)) AS NHM, CAST(NULL AS nvarchar(255)) AS Napomena
 WHERE 1 = 0';

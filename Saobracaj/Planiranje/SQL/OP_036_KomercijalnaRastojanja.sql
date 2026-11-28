@@ -1445,21 +1445,6 @@ JOIN (SELECT Kod, MIN(StanicaID) AS StanicaID FROM #kod WHERE Kod IS NOT NULL GR
      ON k.Kod = LEFT(r.UIC, 5)
 WHERE r.JeGranica = 0 AND r.StanicaID IS NULL AND r.UIC LIKE N'[0-9][0-9][0-9][0-9][0-9]-[0-9]';
 
--- Granične tačke po nazivu: „Subotica granica“ = „Subotica granica“, „Subotica gr.“, „Subotica gr“ ili „Subotica granicna“
--- (bez obzira na velika slova i kvačice).
-IF OBJECT_ID(N'tempdb..#gk') IS NOT NULL DROP TABLE #gk;
-SELECT  g.Sifra, COALESCE(s.DuplikatOd, s.ID) AS StanicaID
-INTO    #gk
-FROM    planiranje.OP_KomGranica g
-CROSS APPLY (SELECT CASE WHEN g.Naziv LIKE N'% granica' THEN LEFT(g.Naziv, LEN(g.Naziv) - 8) ELSE g.Naziv END AS Osnova) o
-JOIN    planiranje.OP_Stanice s ON s.Naziv COLLATE Latin1_General_CI_AI IN
-        (g.Naziv COLLATE Latin1_General_CI_AI, o.Osnova + N' gr.', o.Osnova + N' gr', o.Osnova + N' granicna', o.Osnova + N' granična');
-
-UPDATE g SET StanicaID = k.StanicaID, Izmenio = SUSER_SNAME(), Izmenjeno = SYSDATETIME()
-FROM planiranje.OP_KomGranica g
-JOIN (SELECT Sifra, MIN(StanicaID) AS StanicaID FROM #gk GROUP BY Sifra HAVING COUNT(DISTINCT StanicaID) = 1) k ON k.Sifra = g.Sifra
-WHERE g.StanicaID IS NULL;
-
 /* 4a. Veze po odluci korisnika (26.11.2026) ------------------------------
    Stanica se traži po nazivu (bez obzira na velika slova i kvačice); za Beograd ranžirnu još i po UIC,
    jer „Beograd ranžirna A“ može biti i pod drugom šifrom, a granica i po UIC granične stanice.
@@ -1506,6 +1491,21 @@ WHERE   o.Vrsta = N'DODATNA'
   AND   EXISTS (SELECT 1 FROM planiranje.OP_KomRastojanje r WHERE r.UIC = o.Kljuc AND r.JeGranica = 0)
   AND   NOT EXISTS (SELECT 1 FROM planiranje.OP_KomStanicaDodatna d WHERE d.StanicaID = k.StanicaID)
   AND   NOT EXISTS (SELECT 1 FROM planiranje.OP_KomRastojanje r WHERE r.StanicaID = k.StanicaID);
+
+-- Granične tačke po nazivu: „Subotica granica“ = „Subotica granica“, „Subotica gr.“, „Subotica gr“ ili „Subotica granicna“
+-- (bez obzira na velika slova i kvačice).
+IF OBJECT_ID(N'tempdb..#gk') IS NOT NULL DROP TABLE #gk;
+SELECT  g.Sifra, COALESCE(s.DuplikatOd, s.ID) AS StanicaID
+INTO    #gk
+FROM    planiranje.OP_KomGranica g
+CROSS APPLY (SELECT CASE WHEN g.Naziv LIKE N'% granica' THEN LEFT(g.Naziv, LEN(g.Naziv) - 8) ELSE g.Naziv END AS Osnova) o
+JOIN    planiranje.OP_Stanice s ON s.Naziv COLLATE Latin1_General_CI_AI IN
+        (g.Naziv COLLATE Latin1_General_CI_AI, o.Osnova + N' gr.', o.Osnova + N' gr', o.Osnova + N' granicna', o.Osnova + N' granična');
+
+UPDATE g SET StanicaID = k.StanicaID, Izmenio = SUSER_SNAME(), Izmenjeno = SYSDATETIME()
+FROM planiranje.OP_KomGranica g
+JOIN (SELECT Sifra, MIN(StanicaID) AS StanicaID FROM #gk GROUP BY Sifra HAVING COUNT(DISTINCT StanicaID) = 1) k ON k.Sifra = g.Sifra
+WHERE g.StanicaID IS NULL;
 
 -- Redovi graničnih tačaka u OP_KomRastojanje dobijaju stanicu svoje granice.
 UPDATE r SET StanicaID = g.StanicaID, Izmenio = SUSER_SNAME(), Izmenjeno = SYSDATETIME()
@@ -1560,8 +1560,26 @@ FROM   planiranje.OP_KomGranica g WHERE g.StanicaID IS NULL ORDER BY g.Sifra;
 SELECT N'Granica povezana' AS Provera, g.Sifra, g.Naziv, g.StanicaID, s.Naziv AS Stanica, s.UIC
 FROM   planiranje.OP_KomGranica g JOIN planiranje.OP_Stanice s ON s.ID = g.StanicaID ORDER BY g.Sifra;
 
-SELECT N'Odluka korisnika nije primenjena' AS Provera, o.Kljuc, o.Naziv, (SELECT COUNT(*) FROM #odlukaSt x WHERE x.RB = o.RB) AS NadjenoStanica, o.Napomena
-FROM   #odluka o WHERE (SELECT COUNT(*) FROM #odlukaSt x WHERE x.RB = o.RB) <> 1 ORDER BY o.RB;
+-- Stanica sa dva reda za istu granicu (dve šifre DIUM spojene u jednu stanicu ili dodatna veza uz sopstvenu):
+-- ponude uzimaju sopstveni red pre dodatnog, pa manji ID; vezu treba ispraviti.
+SELECT N'Stanica ima dva km za istu granicu' AS Provera, v.StanicaID, s.Naziv AS Stanica, v.GranicaSifra, COUNT(*) AS Redova,
+       MIN(v.Km) AS KmOd, MAX(v.Km) AS KmDo
+FROM   planiranje.OP_vKomRastojanje v LEFT JOIN planiranje.OP_Stanice s ON s.ID = v.StanicaID
+WHERE  v.JeGranica = 0 AND v.StanicaID IS NOT NULL
+GROUP BY v.StanicaID, s.Naziv, v.GranicaSifra HAVING COUNT(*) > 1
+ORDER BY s.Naziv, v.GranicaSifra;
+
+-- Odluka nije primenjena i kad je veza već postojala (ranije puštanje, ručni upis) i vodi na drugu stanicu.
+SELECT N'Odluka korisnika nije primenjena' AS Provera, o.Kljuc, o.Naziv, (SELECT COUNT(*) FROM #odlukaSt x WHERE x.RB = o.RB) AS NadjenoStanica,
+       CASE o.Vrsta WHEN N'GRANICA' THEN (SELECT g.StanicaID FROM planiranje.OP_KomGranica g WHERE g.Sifra = o.Kljuc)
+                    WHEN N'STANICA' THEN (SELECT MIN(r.StanicaID) FROM planiranje.OP_KomRastojanje r WHERE r.UIC = o.Kljuc AND r.JeGranica = 0) END AS SadaPovezana,
+       o.Napomena
+FROM   #odluka o
+WHERE  (SELECT COUNT(*) FROM #odlukaSt x WHERE x.RB = o.RB) <> 1
+   OR  (o.Vrsta = N'GRANICA' AND NOT EXISTS (SELECT 1 FROM planiranje.OP_KomGranica g JOIN #odlukaSt x ON x.RB = o.RB AND x.StanicaID = g.StanicaID WHERE g.Sifra = o.Kljuc))
+   OR  (o.Vrsta = N'STANICA' AND EXISTS (SELECT 1 FROM planiranje.OP_KomRastojanje r WHERE r.UIC = o.Kljuc AND r.JeGranica = 0
+                                          AND NOT EXISTS (SELECT 1 FROM #odlukaSt x WHERE x.RB = o.RB AND x.StanicaID = r.StanicaID)))
+ORDER BY o.RB;
 
 SELECT N'Dodatna stanica' AS Provera, d.StanicaID, s.Naziv AS Stanica, d.UIC, r.Naziv AS DIUM, d.Napomena
 FROM   planiranje.OP_KomStanicaDodatna d
