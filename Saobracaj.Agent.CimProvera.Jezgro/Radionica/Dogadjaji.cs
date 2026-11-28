@@ -73,7 +73,7 @@ namespace Saobracaj.Agent.CimProvera.Radionica
             ("POLAZAK", "ro", @"a plecat"), ("POLAZAK", "ro", @"\bplecare\b"),
             ("POLAZAK", "bg", @"тръгна"), ("POLAZAK", "bg", @"замина"),
             ("POLAZAK", "tr", @"hareket etti"), ("POLAZAK", "tr", @"\bkalk[ıi][şs]\b"), ("POLAZAK", "tr", @"yola [çc][ıi]kt[ıi]"),
-            ("KASNJENJE", "en", @"\bdelay(ed)?\b"), ("KASNJENJE", "en", @"\blate\b"),
+            ("KASNJENJE", "en", @"\bdelay(ed)?\b"), ("KASNJENJE", "en", @"\blate\b(?!\s+(?:repl(?:y|ay|ies)|response|answer|feedback))"),
             ("KASNJENJE", "sr", @"ka[šs]njenje"), ("KASNJENJE", "sr", @"\bkasni\b"), ("KASNJENJE", "sr", @"zaka[šs]n(io|ela|elo|eli)"),
             ("KASNJENJE", "de", @"Versp[äa]tung"), ("KASNJENJE", "de", @"versp[äa]tet"),
             ("KASNJENJE", "hu", @"k[ée]s[ée]s"), ("KASNJENJE", "hu", @"k[ée]sik"),
@@ -98,7 +98,8 @@ namespace Saobracaj.Agent.CimProvera.Radionica
 
         private static readonly Regex Mrn = new Regex(@"(?<![A-Z0-9])(\d{2}[A-Z]{2}[A-Z0-9]{12}[0-9A-Z]{2})(?![A-Z0-9])", RegexOptions.Compiled);
         // v3.0 (odluka 18.11.): „4,5 vagona“ / „3-4 wagons“ je raspon ili razlomak – broj kola nije siguran (vrednost kao tekst, niska pouzdanost)
-        private static readonly Regex BrojKola = new Regex(@"(?i)(?<![\d,.])(\d{1,3}(?:\s*[,.]\s*\d{1,2}|\s*[-–]\s*\d{1,3})?)\s*(?:x\s*)?(?:wagons?|kola\b|vagon[aie]?\b|vagoane|vagonlar?|Wagen\b|kocsi\b|kocsik|вагона?|wgs?\.?)(?!\w)", RegexOptions.Compiled);
+        // v3.2 (tačka 14): broj ispred kog je broj i razmak („4992 120-7 kocsi“) je deo broja kola, ne broj kola
+        private static readonly Regex BrojKola = new Regex(@"(?i)(?<![\d,.\-–])(?<!\d\s)(\d{1,3}(?:\s*[,.]\s*\d{1,2}|\s*[-–]\s*\d{1,3})?)\s*(?:x\s*)?(?:wagons?|kola\b|vagon[aie]?\b|vagoane|vagonlar?|Wagen\b|kocsi\b|kocsik|вагона?|wgs?\.?)(?!\w)", RegexOptions.Compiled);
         // v3.0 (odluka 18.11.): oznaka voza („HER-SAD 81“, „SAD-HER 79“, „LDC8“) – njen broj nikad nije kašnjenje
         private static readonly Regex OznakaVozaSaBrojem = new Regex(@"\b[A-Z]{2,6}[-_ ][A-Z]{2,6}\s*\d{1,4}\b|\b[A-Z]{2,6}\d{1,4}\b", RegexOptions.Compiled);
         // v3.0 (odluka 18.11.): ugrađene slike („[cid:image001.png@01DC…]“, „image002.jpg“, „[image: logo.png]“) se izbacuju pre analize
@@ -150,8 +151,9 @@ namespace Saobracaj.Agent.CimProvera.Radionica
                 foreach (Match m in BrojKola.Matches(rec))
                 {
                     var izrazKola = Regex.Replace(m.Value, @"[\d,.\-–]+\s*", "").Trim();
-                    if (Regex.IsMatch(m.Groups[1].Value, @"[,.\-–]"))
-                    { rez.Add(new Dogadjaj { Tip = "BROJ_KOLA", Vrednost = Regex.Replace(m.Groups[1].Value, @"\s+", ""), Jezik = jezik, Izraz = izrazKola, Recenica = Skrati(rec, 500), MestoTekst = mesto, MestoID = mestoId, Pouzdanost = 40, Raspon = true }); break; }
+                    // v3.2 (provera 24.11., tačka 14): broj kola je uvek ceo broj – „4,5 vagona“ (izmena utovara), „3-4 wagons“ i delovi broja kola
+                    // („93 85 4992 120-7 kocsi“) se ne upisuju kao BROJ_KOLA (rečenica ostaje u istoriji maila)
+                    if (Regex.IsMatch(m.Groups[1].Value, @"[,.\-–]")) continue;
                     if (int.TryParse(m.Groups[1].Value, out var n) && n > 0 && n <= 120)
                     { rez.Add(new Dogadjaj { Tip = "BROJ_KOLA", Vrednost = n.ToString(), Jezik = jezik, Izraz = izrazKola, Recenica = Skrati(rec, 500), MestoTekst = mesto, MestoID = mestoId, Pouzdanost = 80 }); break; }
                 }
@@ -196,12 +198,24 @@ namespace Saobracaj.Agent.CimProvera.Radionica
         /// <summary>Rečenice: redovi, pa unutar reda po „. “ / „! “ / „? “ ispred velikog slova; bez praznih i bez redova samo sa potpisom/telefonom.</summary>
         internal static IEnumerable<string> Recenice(string tekst)
         {
+            var sve = new List<string>();
             foreach (var red in (tekst ?? "").Replace("\r", "").Split('\n'))
             {
                 var r = Regex.Replace(red, @"\s+", " ").Trim();
-                if (r.Length < 3) continue;
-                foreach (var d in Regex.Split(r, @"(?<=[.!?])\s+(?=[\p{Lu}\d])"))
-                    if (d.Trim().Length >= 3) yield return d.Trim();
+                if (r.Length < 1) continue;
+                // v3.1 (3.0.6 tačka 5.1, UID 005 „ETA Subotica: 18.11.2026. 10:00“, 021 „on 20.11.2026 at approx. 22:00“): posle datuma ili skraćenice
+                // („2026.“, „approx.“, „ca.“) rečenica se ne prekida ispred vremena/broja – deli se samo ispred velikog slova, ili ispred broja kada
+                // prethodna reč nije broj ni skraćenica
+                foreach (var d in Regex.Split(r, @"(?<=[.!?])\s+(?=\p{Lu})|(?<=[^\d\s.!?]{3}[.!?])(?<!(?:approx|appr|ca|cca|oko|kb|etwa|circa|at|um|u|on|am)[.!?])\s+(?=\d)"))
+                    sve.Add(d.Trim());
+            }
+            // v3.1 (5.1, UID 036 „… érkezési ideje Szabadka⏎2026.11.20.-án / 10:00“): red koji je samo datum/vreme pripada prethodnoj rečenici
+            for (int i = 0; i < sve.Count; i++)
+            {
+                if (sve[i].Length == 0) continue;
+                if (i + 1 < sve.Count && Regex.IsMatch(sve[i + 1], @"^(?:(?:\d{1,4}[./\-]\s?){1,3}\S{0,4}\s*(?:/\s*)?)?(?:\d{1,2}[:h.]\d{2})?\s*(?:h|Uhr|óra|CET|EET)?\.?$") && Regex.IsMatch(sve[i + 1], @"\d"))
+                { sve[i] = sve[i] + " " + sve[i + 1]; sve[i + 1] = ""; }
+                if (sve[i].Trim().Length >= 3) yield return sve[i].Trim();
             }
         }
 
@@ -330,6 +344,14 @@ namespace Saobracaj.Agent.CimProvera.Radionica
                 }
                 else
                 {
+                    // v3.1 (3.0.6 tačka 5.3, UID 017 „19/20.11.2026 evening / night“): raspon dana „19/20.11.“ – početak raspona je prvi dan (19.11.)
+                    var rd = Regex.Match(t, @"(?<![\d.:/])(\d{1,2})\s*/\s*(\d{1,2})\.(\d{1,2})\.?(?:(20\d{2})\.?)?(?![\d])");
+                    if (rd.Success && int.Parse(rd.Groups[1].Value) is int ra && int.Parse(rd.Groups[2].Value) is int rb && ra >= 1 && ra <= 31 && rb == ra + 1 && int.Parse(rd.Groups[3].Value) is int rm && rm >= 1 && rm <= 12)
+                    {
+                        m = rd; dan = ra; mesec = rm; if (rd.Groups[4].Success) godina = int.Parse(rd.Groups[4].Value);
+                        delovi.Add(rd.Value.Trim() + " (raspon)");
+                    }
+                    else
                     // v3.0 (odluka 18.11.): prvi VAŽEĆI datum – „12:00/15.11.2026“: „00/15“ (deo vremena) nije datum, datum je posle kose crte
                     foreach (Match k in Regex.Matches(t, @"(?<![\d.:])(\d{1,2})[./](\d{1,2})(?:[./](20\d{2}|\d{2}))?\.?(?![\d/]|:\d)"))
                     {
@@ -370,7 +392,21 @@ namespace Saobracaj.Agent.CimProvera.Radionica
         }
 
         /// <summary>Mesto: reč(i) posle predloga (u/na/in/at/nach/bei/în/la/в/до) ili ispred „gr.“/„station“; inače poznata granična mesta.</summary>
+        /// <summary>v3.1 (3.0.6 tačka 5.2): mađarski i nemački nazivi mesta → naziv u šifarniku („Szabadka“ → Subotica, „Hidasnémeti“, „Rajka“).</summary>
+        internal static readonly Dictionary<string, string> NaziviMesta = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Szabadka"] = "Subotica", ["Maria-Theresiopel"] = "Subotica", ["Újvidék"] = "Novi Sad", ["Ujvidek"] = "Novi Sad", ["Neusatz"] = "Novi Sad",
+            ["Belgrád"] = "Beograd", ["Belgrad"] = "Beograd", ["Nagybecskerek"] = "Zrenjanin", ["Versec"] = "Vršac", ["Werschetz"] = "Vršac",
+            ["Hidasnemeti"] = "Hidasnémeti", ["Hidasnémeti"] = "Hidasnémeti", ["Rajka"] = "Rajka", ["Kelebija"] = "Kelebia", ["Kelebia"] = "Kelebia",
+        };
+
         internal static string Mesto(string t)
+        {
+            var mz = Mesto0(t);
+            return NaziviMesta.TryGetValue(mz, out var x) ? x : mz;
+        }
+
+        private static string Mesto0(string t)
         {
             // v3.0 (odluka 18.11.): „Arrival station of train: Prahovo“, „Stanica: Subotica“ – mesto je posle dvotačke
             var md = Regex.Match(t, @"(?i)\b(?:station|stanica|stanice|Bahnhof|állomás|gara|place|mesto)\b[^:\n]{0,40}:\s*(?<m>\p{L}[\p{L}\-]+(?:\s+(?:gr\.|granica|\p{Lu}[\p{L}\-]+))?)");
@@ -379,7 +415,7 @@ namespace Saobracaj.Agent.CimProvera.Radionica
             if (m.Success && !Regex.IsMatch(m.Groups["m"].Value, @"^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|January|February|March|April|May|June|July|August|September|October|November|December|ETA|ETD|CET|UTC|The|We|I|KP|RS|SRB|ID)$")) return m.Groups["m"].Value.Trim();
             m = Regex.Match(t, @"(?<m>\b\p{Lu}[\p{L}\-]+)\s+(?:gr\.|granica|border|station|stanica|Bahnhof|állomás)", RegexOptions.IgnoreCase);
             if (m.Success) return m.Groups["m"].Value.Trim();
-            m = Regex.Match(t, @"(?i)\b(Subotica|Kelebija|Kelebia|Šid|Sid|Tovarnik|Dimitrovgrad|Dragoman|Vršac|Vrsac|Stamora|Preševo|Presevo|Tabanovci|Zvornik|Brasina|Prijepolje|Bogojevo|Erdut|Constanta|Constanța|Kapikule|Svilengrad|Kalotina|Zmajevo|Prahovo|Bor|Vreoci|Novi Sad|Beograd|Ruma|Futog)\b");
+            m = Regex.Match(t, @"(?i)\b(Szabadka|Hidasn[ée]meti|Rajka|Subotica|Kelebija|Kelebia|Šid|Sid|Tovarnik|Dimitrovgrad|Dragoman|Vršac|Vrsac|Stamora|Preševo|Presevo|Tabanovci|Zvornik|Brasina|Prijepolje|Bogojevo|Erdut|Constanta|Constanța|Kapikule|Svilengrad|Kalotina|Zmajevo|Prahovo|Bor|Vreoci|Novi Sad|Beograd|Ruma|Futog)\b");
             return m.Success ? m.Value : "";
         }
 

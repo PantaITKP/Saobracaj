@@ -106,6 +106,9 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                         var osd = Orijentacija(original);
                         var probe = new List<int>();
                         if (osd != 0) probe.Add(osd == 90 ? 270 : osd == 270 ? 90 : 180);
+                        // v3.2 (odluka 24.11., 009 „CIM i CIT23 za overu“): naopako skenirana strana (180°) daje 0,71 – OSD nije siguran, pa se
+                        // 180° uvek proba kada čitanje nije pouzdano; prihvata se samo uz jasno bolje čitanje (kao 90/270)
+                        if (!probe.Contains(180)) probe.Add(180);
                         if (polozena || Prosek(prvo) < 0.6) foreach (var u in new[] { 90, 270 }) if (!probe.Contains(u)) probe.Add(u);
                         var najbolje = prvo; var najboljiUgao = 0;
                         foreach (var cw in probe)

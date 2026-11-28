@@ -218,7 +218,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
             ["R24"] = s => s.C.R24.Stavke = new List<SifraTekst> { new SifraTekst { Sifra = "252" } },
             ["R24-NHM6"] = s => s.C.R24.Stavke = new List<SifraTekst> { new SifraTekst { Sifra = "2520" } },
             ["R18-SPISAK"] = s => s.C.R18 = F(new ListaRubrika { Stavke = { new SifraTekst { Tekst = "po spisku kola" } } }, "po spisku kola"),
-            ["R25-MASA"] = s => s.C.R25 = new Masa(),
+            ["R25-MASA"] = s => { s.C.R25 = new Masa(); s.C.ElektronskiIspis = true; s.C.NapomenaIspisa = true; },   // v3.2.4 (G): overen list – greška (radna verzija: upozorenje)
             ["R26"] = s => s.C.R26 = F(new Iznos { Vrednost = "100", Valuta = "XXX" }, "100 XXX"),
             ["R27"] = s => s.C.R27 = F(new Iznos { Vrednost = "100", Valuta = "" }, "100"),
             ["R28"] = s => s.C.R28 = F(new Iznos { Vrednost = "250", Valuta = "" }, "250"),
@@ -227,7 +227,9 @@ namespace Saobracaj.Agent.CimProvera.Tests
             ["R49"] = s => s.C.R49 = new TekstRubrika(),
             ["R50"] = s => s.C.R50 = new TekstRubrika(),
             ["R58A"] = s => { s.C.R58a = F(new UgovorniPrevoznik(), "- / -"); s.C.R62.Preduzece = "2154"; },   // r62 = 3212 → KP2
-            ["R62"] = s => { s.C.R62.Zemlja = ""; s.C.R62.Stanica = ""; s.C.R62.Preduzece = ""; },
+            // v3.1 (odluka 1.1): R62 (greška) samo za PRAZNU rubriku na overenom listu; nepotpuna rubrika je R62-OBLIK (upozorenje)
+            ["R62"] = s => { s.C.R62 = new Identifikacija(); s.C.ElektronskiIspis = true; s.C.NapomenaIspisa = true; },
+            ["R62-OBLIK"] = s => { s.C.R62.Zemlja = ""; s.C.R62.Stanica = ""; s.C.R62.Preduzece = ""; },
             ["R21-DESC"] = s => { s.C.R21.ZaostaliTekstSablona = true; s.C.R21.ZaostaliTekst = "XXXX naziv robe"; },
             ["R21-UTI"] = s => s.C.R21.Uti.Add(new Uti { Tip = "22G1" }),
             ["R21-IMDG"] = s => { s.C.R23 = F(new TekstRubrika(), "X"); s.C.R21.UnBrojevi.Add("1203"); s.C.PomorskaDeonica = true; },
@@ -254,7 +256,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
             // v3.0 (2.9.3): X21 = različita opasna roba po kolima, a spisak bez RID podataka po kolima
             ["X21"] = s => { s.C.R23 = F(new TekstRubrika(), "X"); s.C.R21.UnBrojevi.AddRange(new[] { "1005", "1203" }); s.Ostali.Add(Spisak(Kola("317866560015", "281410"), Kola("317866560023", "271012"))); },
             ["X22"] = s => { s.C.R9 = F(new ListaRubrika { Stavke = { new SifraTekst { Sifra = "380", Tekst = "Faktura" } } }, "380 Faktura"); s.Ostali.Add(new Dokument { Tip = TipDokumenta.TranzitnaDeklaracija, Fajl = "T1.pdf" }); },
-            ["X26"] = s => { s.C.R9 = F(new ListaRubrika { Stavke = { new SifraTekst { Sifra = "271", Tekst = "Wagon list" } } }, "271 Wagon list"); },
+            ["X26"] = s => { s.C.R9 = F(new ListaRubrika { Stavke = { new SifraTekst { Sifra = "271", Tekst = "Wagon list" } } }, "271 Wagon list"); s.C.ElektronskiIspis = true; s.C.NapomenaIspisa = true; },   // v3.2.4 (G): overen list – greška
             ["X27"] = s => { s.C.R9 = F(new ListaRubrika { Stavke = { new SifraTekst { Sifra = "380", Tekst = "Faktura/Invoice" } } }, "380 Faktura/Invoice"); },
             ["X28"] = s => { s.C.R20 = F(new TekstRubrika(), "Franko prevoznina"); s.Ostali.Add(new Dokument { Tip = TipDokumenta.Faktura, Fajl = "faktura.pdf", Incoterms = "DAP Alesd" }); },
             ["X29"] = s => { var d = Spisak(Kola("317866560015", "262")); s.Ostali.Add(d); },
@@ -320,6 +322,8 @@ namespace Saobracaj.Agent.CimProvera.Tests
             var s = new Scenario();
             Kvarovi[id](s);
             var r = Proveri(s);
+            // v3.2.4 (G): datum u budućnosti prijavljuje R29 (jedan nalaz, uz pravilo pečata) – X25 samo kada R29 nije u pravilima
+            if (id == "X25") { Assert.IsTrue(Svi(r).Any(n => n.Kljuc == "r29-buducnost" && n.Pravilo == "R29"), string.Join(" | ", Svi(r))); Assert.IsFalse(Ima(r, "X25")); return; }
             Assert.IsTrue(Ima(r, id), id + " se nije javilo. Nalazi: " + string.Join(" | ", Svi(r)));
             var def = pravila.PoId[id];
             var ocekivano = def.Tezina;
@@ -511,7 +515,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
             return string.Join(",", n.Select(x => x.Pravilo + ":" + x.Tezina));
         }
 
-        [TestMethod] public void R25_tovarena_kola_prazna_r25_greska() => Assert.AreEqual("R25-MASA:error", R25Nalaz(s => { }));
+        [TestMethod] public void R25_tovarena_kola_prazna_r25_greska() { Assert.AreEqual("R25-MASA:error", R25Nalaz(s => { s.C.ElektronskiIspis = true; s.C.NapomenaIspisa = true; })); Assert.AreEqual("R25-MASA:warning", R25Nalaz(s => { }), "v3.2.4 (G): radna verzija bez pečata – upozorenje"); }
         [TestMethod] public void R25_nhm_9922_samo_preporuka() => Assert.AreEqual("R25-MASA:recommendation", R25Nalaz(s => s.C.R24.Stavke = new List<SifraTekst> { new SifraTekst { Sifra = "99 22" } }));
         [TestMethod] public void R25_cuv_u_r30_samo_preporuka() => Assert.AreEqual("R25-MASA:recommendation", R25Nalaz(s => { s.C.R30.Cim = false; s.C.R30.Cuv = true; s.C.Obrazac = "CUV"; }));
         [TestMethod] public void R25_r21_prazna_kola_samo_preporuka() => Assert.AreEqual("R25-MASA:recommendation", R25Nalaz(s => s.C.R21.Tekst = "20 prazna kola, serija Eanos"));
@@ -528,7 +532,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
         }
 
         [TestMethod]
-        public void R25_spisak_naveden_a_nije_prilozen_greska() => Assert.AreEqual("R25-MASA:error", R25Nalaz(s => s.C.R25 = F(new Masa(), "po spisku kola")));
+        public void R25_spisak_naveden_a_nije_prilozen_greska() { Assert.AreEqual("R25-MASA:error", R25Nalaz(s => { s.C.R25 = F(new Masa(), "po spisku kola"); s.C.ElektronskiIspis = true; s.C.NapomenaIspisa = true; })); Assert.AreEqual("R25-MASA:warning", R25Nalaz(s => s.C.R25 = F(new Masa(), "po spisku kola"))); }
 
         [TestMethod]
         public void R25_prazna_kola_poruka_i_primer()
@@ -613,10 +617,13 @@ namespace Saobracaj.Agent.CimProvera.Tests
         public void R29_buducnost_i_X25_jedna_stavka()
         {
             var s = new Scenario(); s.C.R29.Datum = "2026-11-16"; s.C.R16.Datum = "2026-11-16";
-            var n = Proveri(s).Listovi[0].Nalazi.Single(x => x.Kljuc == "r29-buducnost");
+            var r = Proveri(s);
+            var n = r.Listovi[0].Nalazi.Single(x => x.Kljuc == "r29-buducnost");
             Assert.AreEqual("R29", n.Pravilo);
-            Assert.IsTrue(n.Takodje.Any(t => t.Pravilo == "X25"));
-            Assert.AreEqual(Tezina.Greska, n.Tezina);
+            // v3.2.4 (G): R29 i X25 su jedan nalaz (X25 se ne prijavljuje uz R29); digitalni list bez pečata – upozorenje
+            Assert.IsFalse(Ima(r, "X25"));
+            Assert.AreEqual(Tezina.Upozorenje, n.Tezina);
+            StringAssert.Contains(n.Tekst, "Posle overe (pečat prevoznika) ovo će se smatrati greškom.");
         }
 
         [TestMethod]

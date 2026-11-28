@@ -4,7 +4,7 @@
    (Integrated Security, bez lozinke; nalog pravi Instaliraj.ps1 agenta).
 
    - Pisanje (SELECT/INSERT/UPDATE/DELETE) samo u planiranje.tmp* tabelama iz OP_910_tmp_Kreiranje.sql.
-   - Čitanje šifarnika: dbo.stanice, dbo.Partnerji, dbo.NHM; v2.9.2: dbo.Ponudba (broj ponude → platilac, samo čitanje).
+   - Čitanje šifarnika: dbo.stanice (do 3.0.5), planiranje.OP_Stanice (od 3.1), dbo.Partnerji, dbo.NHM; v2.9.2: dbo.Ponudba (broj ponude → platilac, samo čitanje).
    - v3.0: planiranje.tmpJobsDogadjaj (OP_918) – pisanje, kada tabela postoji.
    - Samo čitanje: planiranje.OP_Jobs, dbo.Teretnica, dbo.Najava (poređenje, tačka 8) i dbo.TeretnicaStavke (poređenje i
      poslednja dužina istih kola kada je nema na spisku – odluka 14.11.; agent je ne menja).
@@ -45,6 +45,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON planiranje.tmpJobsIstorija    TO [svc_ci
 GRANT SELECT, INSERT, UPDATE, DELETE ON planiranje.tmpSinonimi        TO [svc_cimprovera];
 -- čitanje šifarnika
 GRANT SELECT ON dbo.stanice   TO [svc_cimprovera];
+IF OBJECT_ID(N'planiranje.OP_Stanice', N'U') IS NOT NULL GRANT SELECT ON planiranje.OP_Stanice TO [svc_cimprovera];   -- v3.1: stanice iz OP_Stanice (i OP_921)
 GRANT SELECT ON dbo.Partnerji TO [svc_cimprovera];
 GRANT SELECT ON dbo.NHM       TO [svc_cimprovera];
 GRANT SELECT ON planiranje.tmpNHM TO [svc_cimprovera];   -- v2.9.1: šifarnik NHM iz tarife (OP_916 / OP_917)

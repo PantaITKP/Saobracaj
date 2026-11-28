@@ -2,7 +2,7 @@
 
   <!--
     v3.0: jezgro CimProvera – klasifikacija, OCR, pravila, PRIMER, odgovor, dosije, upis poslova, tok obrade poruke.
-    Koriste ga dve ljuske: agent (Saobracaj.Agent.CimProvera – IMAP/SMTP, zakazani rad) i CimRadionica (WinForms alat).
+    Koristi ga agent (Saobracaj.Agent.CimProvera – IMAP/SMTP, zakazani rad, provera foldera). v3.1: CimRadionica (WinForms alat) je uklonjena.
     Nijedno pravilo, parser ni generator ne postoji u dve kopije. Namespace-ovi su isti kao ranije (Saobracaj.Agent.CimProvera.*).
   -->
   <PropertyGroup>
@@ -14,7 +14,7 @@
     <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>
     <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
-    <Version>3.0.5</Version>
+    <Version>3.2.4</Version>
   </PropertyGroup>
 
   <ItemGroup>
@@ -30,6 +30,7 @@
   <ItemGroup>
     <Reference Include="System.Configuration" />
     <Reference Include="System.Security" />
+    <Reference Include="System.Net.Http" />
     <Reference Include="System.IO.Compression" />
     <Reference Include="System.Drawing" />
   </ItemGroup>
@@ -58,7 +59,6 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Saobracaj.Agent.CimProvera" />
-    <InternalsVisibleTo Include="CimRadionica" />
     <InternalsVisibleTo Include="Saobracaj.Agent.CimProvera.Tests" />
   </ItemGroup>
 

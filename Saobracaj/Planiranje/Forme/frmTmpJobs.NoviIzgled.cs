@@ -6,49 +6,150 @@ namespace Saobracaj.Planiranje.Forme
 {
     public partial class frmTmpJobs
     {
-        private const int VisinaDetalja = 270;
+        // Iste kartice i polja kao frmOPJobs.PrimeniNoviIzgled (isti redosled i nazivi); polja su zaključana.
+        private static readonly string[] KoloneOpste = { "ID", "PlatilacID", "OrganizatorID", "TipPrevozaID", "OtpravnaID", "UputnaID", "Status", "Napomena" };
+        private static readonly string[] KoloneRelacija = { "PreuzimaOdID", "PredajeOperateruID", "Stanica1ID", "Stanica2ID", "Stanica3ID", "ETD" };
+        private static string[] KoloneRobe(int i) => new[] { "NHM" + i, "Bruto" + i, "BrojKola" + i, "SerijaKola" + i, "Duzina" + i, "Neto" + i, "RIDBroj" + i, "OMBroj" + i };
+
+        private static void Zakljucaj(UredjivacReda u, params string[] kolone) => Otkljucaj(u, false, kolone);
+
+        // v3.2.3 (C2): ručni unos – polja se otključavaju dugmetom „Izmeni“ (ID ostaje zaključan)
+        private static void Otkljucaj(UredjivacReda u, bool moze, params string[] kolone)
+        {
+            foreach (string k in kolone)
+            {
+                if (k == "ID") continue;
+                Control c = u.Polje(k);
+                var t = c as TextBox;
+                if (t != null) { t.ReadOnly = !moze; continue; }
+                c.Enabled = moze;
+            }
+        }
+
+        private static FlowLayoutPanel Traka(params Control[] stavke)
+        {
+            var t = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = true, Padding = new Padding(Theme.Dp(8), Theme.Dp(4), Theme.Dp(8), Theme.Dp(4)) };
+            foreach (Control c in stavke)
+            {
+                var b = c as Button;
+                if (b != null)
+                {
+                    ThemeApplier.StilDugmeta(b, false);
+                    b.Height = Theme.Dp(28);
+                    b.Width = TextRenderer.MeasureText(b.Text, Theme.Tekstualni(9f, true)).Width + Theme.Dp(22);
+                    b.Margin = new Padding(0, Theme.Dp(2), Theme.Dp(6), Theme.Dp(2));
+                }
+                else if (c is CheckBox)
+                {
+                    ThemeApplier.StilCheckBoxa((CheckBox)c);
+                    c.AutoSize = true;
+                    c.Margin = new Padding(Theme.Dp(10), Theme.Dp(7), Theme.Dp(4), 0);
+                }
+                else if (c is Label)
+                {
+                    c.AutoSize = true;
+                    c.ForeColor = Theme.TekstSporedni;
+                    c.Font = Theme.Tekstualni(9f);
+                    c.Margin = new Padding(Theme.Dp(8), Theme.Dp(8), Theme.Dp(4), 0);
+                }
+                else
+                {
+                    c.Font = Theme.Tekstualni(9.5f);
+                    c.Margin = new Padding(0, Theme.Dp(4), Theme.Dp(6), 0);
+                }
+                t.Controls.Add(c);
+            }
+            return t;
+        }
+
+        private static Control Odeljak(string naslov, Control vrh, Control sadrzaj)
+        {
+            var p = new Panel { Dock = DockStyle.Fill, Padding = new Padding(Theme.Dp(6), Theme.Dp(2), Theme.Dp(6), Theme.Dp(4)) };
+            sadrzaj.Dock = DockStyle.Fill;
+            p.Controls.Add(sadrzaj);
+            if (vrh != null) { vrh.Dock = DockStyle.Top; p.Controls.Add(vrh); }
+            p.Controls.Add(new Label { Text = naslov, Dock = DockStyle.Top, Height = Theme.Dp(22), Font = Theme.Tekstualni(10f, true), ForeColor = Theme.Tekst });
+            return p;
+        }
 
         private void PrimeniNoviIzgled()
         {
-            var izgled = new IzgledForme(this, "Priprema / Porudžbine", "CIM poslovi (test)", null,
+            var izgled = new IzgledForme(this, "Priprema / Porudžbine", "JOBS – agent CimProvera (test; ručni unos samo u privremene tabele)", null,
                 () => prikazanPosao.HasValue ? "#" + prikazanPosao.Value : "");
+            izgled.Mreza.MaxKolona = 4;
 
-            filter.Datum("Od", "Kreirano od")
-                .Datum("Do", "Kreirano do")
-                .Tekst("Trazi", "Tekst (referenca, platilac, stanica)", siroko: true)
-                .Cekiranja("SamoPrazni", "Samo poslovi sa praznim partnerom ili stanicom")
-                .Dugmad(
-                    EkranOP.Dugme("Osveži", (s, e) => { var _ = Osvezi(); }),
-                    EkranOP.Dugme("Otvori teretnicu", (s, e) => OtvoriTeretnicu()));
-            filter.Kartica.Tekst(lblBroj);
-            ((DateTimePicker)filter.Polje("Od")).Value = DateTime.Today.AddDays(-7);
-            ((DateTimePicker)filter.Polje("Do")).Value = DateTime.Today;
-            ((TextBox)filter.Polje("Trazi")).KeyDown += (s, e) =>
-            {
-                if (e.KeyCode != Keys.Enter) return;
-                e.SuppressKeyPress = true;
-                var _ = Osvezi();
-            };
-            ((CheckBox)filter.Polje("SamoPrazni")).CheckedChanged += (s, e) => { var _ = Osvezi(); };
-            izgled.Mreza.MaxKolona = 1;
-            izgled.Mreza.Dodaj(filter.Kartica);
+            // ista polja, istim redom i sa istim nazivima kao forma JOBS
+            poljaOpste.Prikaz("ID", "Šifra")
+                .Izbor("PlatilacID", "Platilac", true)
+                .Izbor("OrganizatorID", "Organizator", true)
+                .Izbor("TipPrevozaID", "Tip prevoza", true)
+                .Izbor("OtpravnaID", "Otpravna")
+                .Izbor("UputnaID", "Uputna")
+                .Izbor("Status", "Status JOBS")
+                .Tekst("Napomena", "Napomena", true, Theme.Dp(40));
+            poljaRelacija.Izbor("PreuzimaOdID", "Preuzima od operatera", true)
+                .Izbor("PredajeOperateruID", "Predaje operateru", true)
+                .Izbor("Stanica1ID", "Stanica preuzimanja (1)", true)
+                .Izbor("Stanica2ID", "Stanica istovara (2) – drugi pravac", true)
+                .Izbor("Stanica3ID", "Stanica predaje (3)", true)
+                .Datum("ETD", "ETD", true, true);
+            poljaRoba1.Izbor("NHM1", "NHM 1").BrojPrazno("Bruto1", "Bruto 1 (t)").BrojPrazno("BrojKola1", "Broj kola 1").Izbor("SerijaKola1", "Serija kola 1")
+                .BrojPrazno("Duzina1", "Dužina 1 (m)").BrojPrazno("Neto1", "Neto težina 1 (t)").Tekst("RIDBroj1", "RID broj 1").Tekst("OMBroj1", "OM broj 1");
+            poljaRoba2.Izbor("NHM2", "NHM 2").BrojPrazno("Bruto2", "Bruto 2 (t)").BrojPrazno("BrojKola2", "Broj kola 2").Izbor("SerijaKola2", "Serija kola 2")
+                .BrojPrazno("Duzina2", "Dužina 2 (m)").BrojPrazno("Neto2", "Neto težina 2 (t)").Tekst("RIDBroj2", "RID broj 2").Tekst("OMBroj2", "OM broj 2");
+            Zakljucaj(poljaOpste, KoloneOpste);
+            ((TextBox)poljaOpste.Polje("ID")).ReadOnly = true;
+            Zakljucaj(poljaRelacija, KoloneRelacija);
+            Zakljucaj(poljaRoba1, KoloneRobe(1));
+            Zakljucaj(poljaRoba2, KoloneRobe(2));
+            foreach (UredjivacReda u in SvaPolja) izgled.Mreza.Dodaj(u.Kartica);
 
-            tabela.CellFormatting += Oboji;
-            tabela.SelectionChanged += (s, e) => { if (tabela.SelectedRows.Count == 1) { PrikaziDetalje(IzabranPosao); izgled.OsveziZaglavlje(); } };
-            tabela.CellDoubleClick += (s, e) => { if (e.RowIndex >= 0) OtvoriTeretnicu(); };
-            tabela.DataBindingComplete += (s, e) =>
+            // filteri koje tmp tabela podržava (period upisa, tekst, izvor, prazna polja) i dugmad „Osveži“ i „Otvori teretnicu“
+            dtOd.Value = DateTime.Today.AddDays(-7); dtDo.Value = DateTime.Today;
+            dtOd.Width = dtDo.Width = Theme.Dp(110);
+            txtTrazi.Width = Theme.Dp(220);
+            cboIzvor.Items.AddRange(new object[] { "Svi izvori", "Agent", "Provera", "Alat" });
+            cboIzvor.SelectedIndex = 1;
+            cboIzvor.Width = Theme.Dp(110);
+            FlowLayoutPanel traka = Traka(
+                new Label { Text = "Upisano od" }, dtOd, new Label { Text = "do" }, dtDo,
+                new Label { Text = "Traži" }, txtTrazi, new Label { Text = "Izvor" }, cboIzvor, chkPrazni,
+                EkranOP.Dugme("Osveži", (s, e) => { var _ = Osvezi(); }),
+                EkranOP.Dugme("Otvori teretnicu", (s, e) => OtvoriTeretnicu()),
+                btnIzmeni, btnSacuvaj, btnOdustani,
+                EkranOP.Dugme("Otvori dokument", (s, e) => OtvoriDokument()),
+                lblStanje);
+            btnIzmeni.Click += (s, e) => PocniIzmenu();
+            btnSacuvaj.Click += (s, e) => SacuvajIzmene();
+            btnOdustani.Click += (s, e) => { UrediMod(false); Prikazi(prikazanPosao); };
+            btnSacuvaj.Visible = btnOdustani.Visible = false;
+            txtTrazi.KeyDown += (s, e) => { if (e.KeyCode != Keys.Enter) return; e.SuppressKeyPress = true; var _ = Osvezi(); };
+            chkPrazni.CheckedChanged += (s, e) => { var _ = Osvezi(); };
+            cboIzvor.SelectedIndexChanged += (s, e) => { if (Visible) { var _ = Osvezi(); } };
+
+            // v3.2.3 (C2): red sa ručno unetim poljima; ETD bez vrednosti je prazan i posle čekiranja dobija format
+            lblRucno.Dock = DockStyle.Top;
+            lblRucno.Height = Theme.Dp(20);
+            lblRucno.ForeColor = System.Drawing.Color.FromArgb(0x1F, 0x4E, 0x99);
+            lblRucno.Font = Theme.Tekstualni(9f, true);
+            lblRucno.Padding = new Padding(Theme.Dp(8), 0, 0, 0);
+            ((DateTimePicker)poljaRelacija.Polje("ETD")).ValueChanged += (s, e) => FormatETD();
+            lblNepronadjeno.Dock = DockStyle.Top;
+            lblNepronadjeno.Height = Theme.Dp(20);
+            lblNepronadjeno.ForeColor = BojaNepronadjenog;
+            lblNepronadjeno.Font = Theme.Tekstualni(9f, true);
+            lblNepronadjeno.Padding = new Padding(Theme.Dp(8), 0, 0, 0);
+
+            tabJobs.SelectionChanged += (s, e) => { IzabranPosao(); izgled.OsveziZaglavlje(); };
+            tabJobs.CellDoubleClick += (s, e) => { if (e.RowIndex >= 0) OtvoriTeretnicu(); };
+            tabJobs.CellFormatting += Oboji;
+            tabJobs.DataBindingComplete += (s, e) =>
             {
-                foreach (DataGridViewColumn k in tabela.Columns)
-                {
-                    if (k.ValueType == typeof(decimal)) k.DefaultCellStyle.Format = "N3";
-                    if (k.ValueType == typeof(DateTime)) k.DefaultCellStyle.Format = "dd.MM.yyyy HH:mm";
-                    // ID šifre stoji odmah posle naziva, uži i siv
-                    if (k.Name.EndsWith("ID", StringComparison.Ordinal) || k.Name == "NHM1" || k.Name == "NHM2")
-                        k.DefaultCellStyle.ForeColor = System.Drawing.Color.DimGray;
-                }
-                if (tabela.Columns.Contains("Dužina 1 (m)")) tabela.Columns["Dužina 1 (m)"].DefaultCellStyle.Format = "N2";
+                tabJobs.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
+                if (tabJobs.Columns.Contains("ETD")) tabJobs.Columns["ETD"].DefaultCellStyle.Format = "dd.MM.yyyy HH:mm";
+                if (tabJobs.Columns.Contains("Kreirano")) tabJobs.Columns["Kreirano"].DefaultCellStyle.Format = "dd.MM.yyyy HH:mm";
             };
-            foreach (DataGridView g in new[] { tabDokumenti, tabPoreklo, tabIstorija })
+            foreach (DataGridView g in new[] { tabDokumenti, tabPoreklo, tabIstorija, tabAgent })
             {
                 g.Dock = DockStyle.Fill;
                 var gg = g;
@@ -59,34 +160,42 @@ namespace Saobracaj.Planiranje.Forme
                         if (k.ValueType == typeof(DateTime)) k.DefaultCellStyle.Format = "dd.MM.yyyy HH:mm";
                 };
             }
+            // v3.2.3 (C3): dvoklik na dokument otvara fajl iz foldera posla
+            tabDokumenti.CellDoubleClick += (s, e) => { if (e.RowIndex >= 0) OtvoriDokument(); };
+            tabDokumenti.DataBindingComplete += (s, e) => { if (tabDokumenti.Columns.Contains("PutanjaFajla")) tabDokumenti.Columns["PutanjaFajla"].HeaderText = "Fajl u folderu posla"; };
             tabPoreklo.DefaultCellStyle.WrapMode = DataGridViewTriState.True;
             tabIstorija.DefaultCellStyle.WrapMode = DataGridViewTriState.True;
 
-            var detalji = new TabControl { Dock = DockStyle.Bottom, Height = Theme.Dp(VisinaDetalja) };
-            var strNapomena = new TabPage("Napomena (tekst maila)");
+            // kartica „Agent“: podaci agenta odvojeni od dela koji je identičan formi JOBS
+            var agent = new TabControl { Dock = DockStyle.Fill };
+            var strAgent = new TabPage("Agent");
             var strDokumenti = new TabPage("Dokumenti");
             var strPoreklo = new TabPage("Poreklo polja");
             var strIstorija = new TabPage("Istorija");
+            var strNapomena = new TabPage("Napomena (tekst maila)");
             txtNapomena.Dock = DockStyle.Fill;
             txtNapomena.Font = Theme.Tekstualni(9f);
-            strNapomena.Controls.Add(txtNapomena);
+            strAgent.Controls.Add(tabAgent);
             strDokumenti.Controls.Add(tabDokumenti);
             strPoreklo.Controls.Add(tabPoreklo);
             strIstorija.Controls.Add(tabIstorija);
-            detalji.TabPages.Add(strNapomena);
-            detalji.TabPages.Add(strDokumenti);
-            detalji.TabPages.Add(strPoreklo);
-            detalji.TabPages.Add(strIstorija);
-            ThemeApplier.Apply(detalji);
-            ThemeApplier.TabeviNovogIzgleda(detalji);
+            strNapomena.Controls.Add(txtNapomena);
+            foreach (var t in new[] { strAgent, strDokumenti, strPoreklo, strIstorija, strNapomena }) agent.TabPages.Add(t);
+            ThemeApplier.Apply(agent);
+            ThemeApplier.TabeviNovogIzgleda(agent);
 
-            tabela.Dock = DockStyle.Fill;
+            var podela = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Vertical, SplitterWidth = Theme.Dp(6) };
+            podela.Panel1.Controls.Add(Odeljak("JOBS (planiranje.tmpJobs)", null, tabJobs));
+            podela.Panel2.Controls.Add(Odeljak("Agent – podaci izabranog posla", null, agent));
+            podela.SizeChanged += (s, e) => { if (podela.Width > Theme.Dp(200)) podela.SplitterDistance = (int)(podela.Width * 0.55); };
+
             var okvir = new Panel();
-            okvir.Controls.Add(tabela);
-            okvir.Controls.Add(new Splitter { Dock = DockStyle.Bottom, Height = Theme.Dp(6), BackColor = Theme.Pozadina2 });
-            okvir.Controls.Add(detalji);
+            okvir.Controls.Add(podela);
+            okvir.Controls.Add(lblRucno);
+            okvir.Controls.Add(lblNepronadjeno);
+            okvir.Controls.Add(traka);
 
-            Load += (s, e) => { var _ = Osvezi(); };
+            Load += (s, e) => { var _ = UcitajSifarnike(); };
             izgled.Zavrsi(okvir, 1500, 900);
         }
     }

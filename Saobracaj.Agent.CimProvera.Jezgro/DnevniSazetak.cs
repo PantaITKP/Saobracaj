@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -63,9 +63,13 @@ namespace Saobracaj.Agent.CimProvera
                 o["upis"] = new JObject
                 {
                     ["dokumenata"] = r.Upis.Dokumenata, ["novih"] = r.Upis.NovihPoslova, ["izmenjenih"] = r.Upis.IzmenjenihPoslova, ["istih"] = r.Upis.IstihPoslova,
-                    ["teretnica"] = r.Upis.Teretnica, ["stavki"] = r.Upis.Stavki,
+                    ["teretnica"] = r.Upis.Teretnica, ["stavki"] = r.Upis.Stavki, ["prilozi"] = r.Upis.PrilogaSnimljeno,
                 };
+            // v3.2.3 (B9): folder priloga po poslu nije dostupan – prilog ostaje u arhivi pošte
+            if (!string.IsNullOrEmpty(r?.Upis?.PriloziGreska)) o["prilozi_greska"] = r.Upis.PriloziGreska;
             if (!string.IsNullOrEmpty(r?.GreskaUpisa)) o["greska_upisa"] = r.GreskaUpisa;
+            // v3.2.4 (F): strane koje je API odbacio kao ne-tovarni list
+            if (r?.Ishod?.ApiOdbacene?.Count > 0) o["api_odbacene"] = new JArray(r.Ishod.ApiOdbacene);
             if (!string.IsNullOrEmpty(izuzetak ?? r?.Greska)) o["greska"] = izuzetak ?? r.Greska;
             Dodaj(stanje, vreme, o);
         }
@@ -84,6 +88,20 @@ namespace Saobracaj.Agent.CimProvera
             };
             if (razlog != null) o["razlog"] = razlog;
             Dodaj(stanje, vreme, o);
+        }
+
+        /// <summary>v3.2.4 (E): završen prekid veze sa sandučetom (od – do, broj neuspelih prolaza, obrađeno posle prekida) – lokalno vreme.</summary>
+        public static void ZapisiPrekid(string stanje, PrekidVeze p, DateTimeOffset kraj, int obradjeno)
+        {
+            if (p == null) return;
+            var o = new JObject
+            {
+                ["tip"] = "prekid",
+                ["od"] = p.Od.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
+                ["do"] = kraj.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
+                ["prolaza"] = p.Neuspelih, ["upozorenje"] = p.UpozorenjePoslato, ["greska"] = p.Greska ?? "", ["obradjeno_posle"] = obradjeno,
+            };
+            Dodaj(stanje, kraj.LocalDateTime, o);
         }
 
         private static List<JObject> Redovi(string stanje, DateTime dan)
@@ -146,6 +164,10 @@ namespace Saobracaj.Agent.CimProvera
             sb.AppendLine("UPIS POSLOVA (planiranje.tmp*, Izvor = Agent): mailova sa upisom " + upisi.Count + "; poslova novih " + S("novih") + ", izmenjenih " + S("izmenjenih")
                 + ", istih " + S("istih") + "; teretnica " + S("teretnica") + ", stavki " + S("stavki") + "; grešaka upisa " + greskeUpisa.Count);
             foreach (var x in greskeUpisa) sb.AppendLine("  – UID " + (long)x["uid"] + " „" + (string)x["naslov"] + "“: " + (string)x["greska_upisa"]);
+            // v3.2.3 (B9): prilozi po poslu (\\192.168.1.6\ai\Agent CIM\<ID posla>)
+            var bezFoldera = mailovi.Where(x => x["prilozi_greska"] != null).ToList();
+            sb.AppendLine("PRILOZI PO POSLU: snimljeno " + S("prilozi") + "; folder nedostupan u " + bezFoldera.Count + " mailova" + (bezFoldera.Count > 0 ? " (prilozi su u arhivi pošte; posle popravke: --popuni-priloge)" : ""));
+            foreach (var x in bezFoldera.Take(10)) sb.AppendLine("  – UID " + (long)x["uid"] + " „" + (string)x["naslov"] + "“: " + (string)x["prilozi_greska"]);
             var greske = poruke.Where(x => x["greska"] != null).ToList();
             if (greske.Count > 0)
             {
@@ -153,10 +175,36 @@ namespace Saobracaj.Agent.CimProvera
                 sb.AppendLine("GREŠKE OBRADE:");
                 foreach (var x in greske) sb.AppendLine("  – " + (string)x["vreme"] + " UID " + (long)x["uid"] + " „" + (string)x["naslov"] + "“: " + (string)x["greska"]);
             }
+            // v3.2.4 (F, odluka 26.11.): da li API nešto propušta – strane koje je odbacio kao ne-tovarni list (bez ručne provere)
+            var odb = mailovi.Where(x => x["api_odbacene"] is JArray a && a.Count > 0).ToList();
+            sb.AppendLine("STRANE KOJE JE API ODBACIO KAO NE-TOVARNI LIST: " + odb.Sum(x => ((JArray)x["api_odbacene"]).Count));
+            foreach (var x in odb) foreach (var s in (JArray)x["api_odbacene"]) sb.AppendLine("  – UID " + (long)x["uid"] + " „" + (string)x["naslov"] + "“: " + (string)s);
+            // v3.2.4 (E): prekidi veze sa sandučetom (lokalno vreme)
+            var prekidi = redovi.Where(x => (string)x["tip"] == "prekid").ToList();
+            if (prekidi.Count == 0) sb.AppendLine("PREKIDI VEZE SA SANDUČETOM: –");
+            else
+            {
+                sb.AppendLine("PREKIDI VEZE SA SANDUČETOM:");
+                foreach (var x in prekidi)
+                {
+                    DateTime.TryParse((string)x["od"], CultureInfo.InvariantCulture, DateTimeStyles.None, out var od);
+                    DateTime.TryParse((string)x["do"], CultureInfo.InvariantCulture, DateTimeStyles.None, out var kr);
+                    sb.AppendLine("  " + od.ToString("HH:mm", CultureInfo.InvariantCulture) + " – " + kr.ToString("HH:mm", CultureInfo.InvariantCulture) + " (" + PrekidVeze.Trajanje(kr - od) + ", " + (int?)x["prolaza"] + " neuspelih prolaza"
+                                  + ((bool?)x["upozorenje"] == true ? ", upozorenje poslato" : "") + "; posle prekida obrađeno " + (int?)x["obradjeno_posle"] + " mailova)");
+                }
+            }
+            sb.AppendLine();
+            // v3.1 (tačka 5): strane poslate na API i procena troška
+            var (apiStrana, apiUlaz, apiIzlaz) = Citanje.CitanjeApi.Brojac(stanje, dan);
+            sb.AppendLine("ČITANJE PREKO API-JA: strana " + apiStrana + ", tokena ulaz " + apiUlaz + " / izlaz " + apiIzlaz
+                + ", procena troška " + (apiUlaz / 1e6 * CenaApiUlaz + apiIzlaz / 1e6 * CenaApiIzlaz).ToString("0.00", CultureInfo.InvariantCulture) + " USD.");
             sb.AppendLine();
             sb.AppendLine("Server " + server + ", program " + verzija + ". Detalji: log agenta i stanje\\dnevnik\\" + Path.GetFileName(Fajl(stanje, dan)) + ".");
             return sb.ToString();
         }
+
+        /// <summary>v3.1: cene API-ja po milionu tokena (postavlja agent iz config-a) – za procenu troška.</summary>
+        internal static double CenaApiUlaz = 2.0, CenaApiIzlaz = 10.0;
 
         private static string OznakaFajl(string stanje) => Path.Combine(Dir(stanje), Oznaka);
 

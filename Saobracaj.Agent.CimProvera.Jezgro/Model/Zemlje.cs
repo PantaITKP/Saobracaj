@@ -49,6 +49,24 @@ namespace Saobracaj.Agent.CimProvera.Model
             ["NL"] = new[] { "holandija", "netherlands", "niederlande", "nederland", "pays-bas", "hollandia", "холандија" },
             ["BE"] = new[] { "belgija", "belgium", "belgien", "belgique", "белгија" },
             ["FR"] = new[] { "francuska", "france", "frankreich", "franciaország", "франција" },
+            // v3.1 (odluka 1.2, UID 047 „Republic of Belarus“): zemlja upisana punim nazivom je zemlja (upozorenje R1-ISO/R4-ISO), ne „nedostaje zemlja“
+            ["BY"] = new[] { "belarus", "republic of belarus", "bjelorusija", "belorusija", "bjelorusija", "weißrussland", "weissrussland", "belarus republic", "biélorussie",
+                             "bielorussia", "fehéroroszország", "bělorusko", "bielorusko", "białoruś", "беларусь", "белоруссия", "белорусија", "република беларус", "республика беларусь" },
+            ["RU"] = new[] { "rusija", "russia", "russian federation", "russland", "russie", "russia federation", "oroszország", "rusko", "rosja", "rusya", "русија", "россия", "российская федерация" },
+            ["LT"] = new[] { "litvanija", "lithuania", "litauen", "lituanie", "litva", "litwa", "lietuva", "литванија", "литва" },
+            ["LV"] = new[] { "letonija", "latvia", "lettland", "lettonie", "lotyšsko", "łotwa", "latvija", "летонија", "латвия" },
+            ["EE"] = new[] { "estonija", "estonia", "estland", "estonie", "estónsko", "eesti", "естонија", "эстония" },
+            ["ES"] = new[] { "španija", "spanija", "spain", "spanien", "espagne", "españa", "espana", "spagna", "španělsko", "hiszpania", "шпанија", "испания" },
+            ["PT"] = new[] { "portugal", "portugalija", "portogallo", "portugalsko", "portugalia", "португалија", "португалия" },
+            ["GB"] = new[] { "united kingdom", "great britain", "velika britanija", "england", "engleska", "großbritannien", "grossbritannien", "royaume-uni", "regno unito" },
+            ["DK"] = new[] { "danska", "denmark", "dänemark", "danemark", "danimarca", "dánsko", "dania", "danmark", "данска", "дания" },
+            ["SE"] = new[] { "švedska", "svedska", "sweden", "schweden", "suède", "svezia", "švédsko", "szwecja", "sverige", "шведска", "швеция" },
+            ["NO"] = new[] { "norveška", "norveska", "norway", "norwegen", "norvège", "norvegia", "norsko", "norwegia", "norge", "норвешка", "норвегия" },
+            ["FI"] = new[] { "finska", "finland", "finnland", "finlande", "finlandia", "finsko", "suomi", "финска", "финляндия" },
+            ["LU"] = new[] { "luksemburg", "luxembourg", "luxemburg", "lussemburgo", "lucembursko", "луксембург" },
+            ["KZ"] = new[] { "kazahstan", "kazakhstan", "kasachstan", "казахстан" },
+            ["GE"] = new[] { "gruzija", "georgia", "georgien", "géorgie", "грузија", "грузия" },
+            ["CN"] = new[] { "kina", "china", "chine", "cina", "кина", "китай" },
         });
 
         /// <summary>Skraćenice od 2–3 slova koje nisu ISO 3166 alpha-2 (ili jesu, ali se u adresi koriste za drugu zemlju: „SR“ = Srbija).</summary>
@@ -58,6 +76,7 @@ namespace Saobracaj.Agent.CimProvera.Model
             ["HRV"] = "HR", ["CRO"] = "HR", ["SLO"] = "SI", ["SVN"] = "SI", ["GER"] = "DE", ["DEU"] = "DE", ["BRD"] = "DE", ["AUT"] = "AT", ["CZE"] = "CZ",
             ["CR"] = "CZ", ["ČR"] = "CZ", ["SVK"] = "SK", ["POL"] = "PL", ["GRC"] = "GR", ["GRE"] = "GR", ["TUR"] = "TR", ["ITA"] = "IT", ["MKD"] = "MK",
             ["MNE"] = "ME", ["CG"] = "ME", ["BIH"] = "BA", ["ALB"] = "AL", ["UKR"] = "UA", ["MDA"] = "MD", ["SUI"] = "CH", ["CHE"] = "CH",
+            ["BLR"] = "BY", ["RUS"] = "RU", ["LTU"] = "LT", ["LVA"] = "LV", ["EST"] = "EE", ["ESP"] = "ES", ["PRT"] = "PT", ["GBR"] = "GB", ["UK"] = "GB", ["KAZ"] = "KZ",
         };
 
         private static Dictionary<string, string> Napravi(Dictionary<string, string[]> po)

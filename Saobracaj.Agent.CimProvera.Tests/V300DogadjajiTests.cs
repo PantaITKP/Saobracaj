@@ -153,11 +153,11 @@ namespace Saobracaj.Agent.CimProvera.Tests
         [TestMethod]
         public void Broj_kola_raspon_4_5_vagona_tekst_niska_pouzdanost()
         {
-            var d = IzvlacenjeDogadjaja.Izvuci("Utovar", "Natovarena 4,5 vagona treće izmene.", Mail, "kprevoz.co.rs");
-            var k = d.Single(x => x.Tip == "BROJ_KOLA");
-            Assert.AreEqual("4,5", k.Vrednost);
-            Assert.IsTrue(k.Raspon);
-            Assert.IsTrue(k.Pouzdanost <= 50);
+            // v3.2 (provera 24.11., tačka 14): broj kola je ceo broj – razlomak, raspon i deo broja kola se ne upisuju
+            Assert.IsFalse(IzvlacenjeDogadjaja.Izvuci("Utovar", "Natovarena 4,5 vagona treće izmene.", Mail, "kprevoz.co.rs").Any(x => x.Tip == "BROJ_KOLA"));
+            Assert.IsFalse(IzvlacenjeDogadjaja.Izvuci("Utovar", "Ostalo za utovar 1,5 vagona", Mail, "kprevoz.co.rs").Any(x => x.Tip == "BROJ_KOLA"));
+            Assert.IsFalse(IzvlacenjeDogadjaja.Izvuci("Kola", "A vonatból Rajka állomáson kisorozásra került a 93 85 4992 120-7 kocsi", Mail, "railcargo.com").Any(x => x.Tip == "BROJ_KOLA"));
+            Assert.IsFalse(IzvlacenjeDogadjaja.Izvuci("Kola", "3-4 wagons will be added", Mail, "railcargo.com").Any(x => x.Tip == "BROJ_KOLA"));
             var e = IzvlacenjeDogadjaja.Izvuci("Utovar", "Danas će biti završen istovar svih 32 vagona.", Mail, "kprevoz.co.rs").Single(x => x.Tip == "BROJ_KOLA");
             Assert.AreEqual("32", e.Vrednost); Assert.IsFalse(e.Raspon);
         }

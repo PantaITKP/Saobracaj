@@ -256,6 +256,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             c.R58a = Ugovorni(r.Rubrika("58a"));
             c.R62 = Identifikacija(r.Rubrika("62"));
             if (r.IzWorda) R62PoKucicama(c.R62, r);
+            DonjiRedR62IzR29(c);
             c.R99 = Pop(new TekstRubrika(), r.Rubrika("99"));
 
             // Polja za označavanje: gustina mastila u kvadratiću iz šablona (oznaceno / prazno / nesigurno), ne OCR.
@@ -519,6 +520,14 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             return r;
         }
 
+        /// <summary>v3.2: r25 iz teksta (API): svaki red je jedna reč preko širine rubrike, raščlanjeno istim pravilom kao OCR.</summary>
+        internal static Masa MasaIzTeksta(string tekst, double pouzdanost)
+        {
+            var redovi = (tekst ?? "").Replace("\r", "").Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0).ToList();
+            var reci = redovi.Select((r, i) => new Rec { T = r, X0 = 0.1, X1 = 0.9, Y0 = 0.1 + i * 0.02, Y1 = 0.11 + i * 0.02, Pouzdanost = Math.Round(pouzdanost, 2), Font = "API" }).ToList();
+            return Mase(reci);
+        }
+
         private static Masa Mase(List<Rec> reci)
         {
             var r = Pop(new Masa(), reci);
@@ -547,6 +556,25 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             if (m.Success) { r.Vrednost = (m.Groups[1].Value + m.Groups[4].Value).Trim(); r.Valuta = m.Groups[2].Value + m.Groups[3].Value; }
             else r.Vrednost = Regex.Match(r.Tekst, @"\d[\d.,]*").Value;
             return r;
+        }
+
+        /// <summary>
+        /// v3.1 (3.0.6 tačka 3.3, UID 026 – PSP Cargo, r29 „3414, 092542“): donji red r62 (šifra preduzeća i broj otpravljanja) pao je u okvir r29.
+        /// Kada r29 sadrži SAMO „4 cifre + 5–6 cifara (+ kontrolna)“, a r62 nema preduzeće ili broj, to je deo r62 – prenosi se u r62, a r29 je prazna
+        /// (mesto i datum nisu pročitani; R29 se tada ne prijavljuje kao „pogrešno upisano“, nego kao nepročitano/prazno po pravilu).
+        /// </summary>
+        internal static void DonjiRedR62IzR29(CimList c)
+        {
+            var t = (c.R29?.Tekst ?? "").Trim();
+            var m = Regex.Match(t, @"^\D{0,3}(?<p>\d{4})\s*[,;/]?\s+(?<b>\d{5,6}(?:\s?-\s?\d)?)\D{0,3}$");
+            if (!m.Success || c.R62 == null) return;
+            if (!string.IsNullOrWhiteSpace(c.R62.Preduzece) && !string.IsNullOrWhiteSpace(c.R62.Broj)) return;
+            if (string.IsNullOrWhiteSpace(c.R62.Preduzece)) c.R62.Preduzece = m.Groups["p"].Value;
+            if (string.IsNullOrWhiteSpace(c.R62.Broj)) c.R62.Broj = Regex.Replace(m.Groups["b"].Value, @"\s", "");
+            c.R62.Tekst = ((c.R62.Tekst ?? "") + "\n" + t).Trim();
+            if (c.R62.Status == StatusRubrike.Prazno) c.R62.Status = StatusRubrike.Popunjeno;
+            var pouzd = c.R29.Pouzdanost;
+            c.R29 = new MestoDatum { Status = StatusRubrike.Necitljivo, Pouzdanost = Math.Min(pouzd, 0.5), Tekst = "" };
         }
 
         private static MestoDatum MestoDatumRub(List<Rec> reci)

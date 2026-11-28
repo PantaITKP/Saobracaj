@@ -174,6 +174,7 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                     return (string.Join(", ", delovi), null, false);
                 }
                 case "R62":
+                case "R62-OBLIK":
                 {
                     var r = k.C.R62;
                     var delovi = new List<string>();
@@ -265,7 +266,8 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                     if (!bruto.HasValue && tara.HasValue && neto.HasValue) bruto = tara + neto;
                     if (!neto.HasValue && tara.HasValue && bruto.HasValue && bruto > tara) neto = bruto - tara;
                     var poznato = tara.HasValue || neto.HasValue || bruto.HasValue;
-                    if (!greska && !poznato) return ("", null, false);   // preporuka bez poznate mase: samo oznaka
+                    // preporuka bez poznate mase: samo oznaka (v3.2.4 G: upozorenje bez pečata dobija istu dopunu kao greška)
+                    if (!greska && n.Tezina != Tezina.Upozorenje && !poznato) return ("", null, false);
                     string Kg(double? v) => (v.HasValue ? v.Value.ToString("#,0", CultureInfo.InvariantCulture).Replace(",", " ") : Sablon.Masa) + " kg";   // hiljade razmakom („703 000 kg“)
                     var vrednost = new Dictionary<string, string> { ["tara"] = Kg(tara), ["neto"] = Kg(neto), ["bruto"] = Kg(bruto) };
                     var naziv = new Dictionary<string, string> { ["tara"] = en ? "Tare" : "Tara", ["neto"] = en ? "Net" : "Neto", ["bruto"] = en ? "Gross" : "Bruto" };

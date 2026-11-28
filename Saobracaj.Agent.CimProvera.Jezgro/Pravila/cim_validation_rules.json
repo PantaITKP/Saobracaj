@@ -26,8 +26,8 @@
       "RID tabela A, pogl. 3.2",
       "EWC katalog otpada (Odluka 2014/955/EU)"
     ],
-    "version": "3.0",
-    "updated": "2026-11-17",
+    "version": "3.1",
+    "updated": "2026-11-23",
     "company": {
       "name": "Kombinovani prevoz d.o.o.",
       "short": "KP",
@@ -289,6 +289,21 @@
           "R30 (ostaje samo INTERNO): nalaz samo kada su OBE kućice (CIM i CUV) pouzdano prazne. Kućica je pouzdano prazna kada je nacrtan kvadrat pronađen (prozor ± 0,045 × ± 0,025 strane; univerzalni obrazac ± 0,04 × ± 0,012) ili u široj okolini nema mastila, i kada je cela na strani; inače „nesigurno“. Nesigurna kućica r30 je samo INTERNO, ne „pošaljite čitljiviji dokument“.",
           "Vrsta dokumenta (odluka korisnika 19.11.): X u kućici CUV uz prazna kola (9922, „prazna kola / empty / leer“, tara bez neta) je CUV – NHM robe u r24 (prethodni tovar) i „CIM“ u nazivu fajla nisu suprotni znaci.",
           "KP3 (odluka korisnika 19.11.): KP kao izdavalac (3212 u r62) znači da je KP naveden – upozorenje, ne greška."
+        ]
+      },
+      {
+        "date": "2026-11-23",
+        "version": "3.1",
+        "basis": "PROMPT_v3.1 (tačke 1–5 iz PROMPT_v3.0.6, odluke korisnika 21.11.) i analiza Testiranje – krug 1",
+        "changes": [
+          "R62-OBLIK (novo, upozorenje – odluka 1.1): r62 ima vrednost, ali oblik nije propisan ili OCR nije pročitao ceo donji red – upozorenje sa predlogom („3212 161400“ → „3212 16140-0“), nikad greška „nedostaje“. R62 (greška) ostaje samo za praznu rubriku (posle overe; bez overe upozorenje, odluka 3.0.2).",
+          "R24 (odluka 1.6): CUV praznih kola bez NHM u r24 – bez nalaza.",
+          "R1/R4: zemlja punim nazivom („Republic of Belarus“) je zemlja – R1-ISO/R4-ISO, ne „nedostaje zemlja“ (odluka 1.2; rečnik zemalja dopunjen).",
+          "G3/X9/X20: spisak kola je naveden i kada OCR pročita „Wagon list“ kao „list“ / „gon list“, i kada r18/r21 upućuje na spisak („vidi spisak kola“, „see list“) – samo kada je spisak priložen (X26 i R18-SPISAK ostaju strogi).",
+          "R10: na skenu, kada je pročitana samo zemlja ili samo stanica, a pokrivenost rubrike rečima je ispod 0,6 – samo INTERNO „r10: stanica nije pročitana – proveriti ručno“ (nema dokaza – nema tvrdnje).",
+          "R21 (RID): UN broj posle cifre („50UN 1942“) se prepoznaje; X u r23 pročitan sa skena bez ikakvog RID znaka u r21 – samo INTERNO.",
+          "KP7: „Platitelj / Platac / Plátce / Płatnik“ znače platioca; „Platitelj u RS za KP 3212: X“ → platilac za SRB X. R14: „KP_9343“ je broj ponude.",
+          "Izveštaj: mail od KP (priprema@, disp@, @kprevoz.co.rs) – samo interni izveštaj; izveštaj bez grešaka (samo napomene) se ne šalje pošiljaocu – samo interna kopija (odluka 1.6). Pošiljka van Srbije (prevozni put bez 72/SRB/KP) – „nije KP pošiljka“: bez pravila, bez odgovora, posla i događaja. Isti list u više kopija (iste mase, nepouzdana r62) – nalazi jednom, INTERNO „isti list u N kopija“."
         ]
       },
       {
@@ -1290,6 +1305,22 @@
       "message_en": "Box 62: enter the country, station, company code and consignment number (5 digits + check digit).",
       "primer": "zemlja, stanica, preduzeće, broj otpravljanja (5 cifara + kontrolna)",
       "primer_en": "country, station, company, consignment number (5 digits + check digit)"
+    },
+    {
+      "id": "R62-OBLIK",
+      "popunjava": "pošiljalac",
+      "popunjava_basis": "GLV-CIM, Prilog 2, str. 34 – r62 upisuje pošiljalac ako ga zna; odluka korisnika 21.11.2026 (PROMPT_v3.0.6 1.1): upisano, ali ne po formatu – upozorenje sa predlogom ispravnog oblika",
+      "field": "r62",
+      "name": "Identifikacija pošiljke – oblik",
+      "flag": "O",
+      "filled_by": "sender",
+      "severity": "warning",
+      "check": "r62 ima vrednost, a neki deo nije pročitan ili nije u propisanom obliku (broj otpravljanja 12345-6) – upozorenje sa predlogom; nikad greška",
+      "basis": "odluka korisnika 21.11.2026 (1.1)",
+      "message": "Rubrika 62: upisati identifikaciju pošiljke u propisanom obliku (zemlja, stanica, šifra preduzeća, broj otpravljanja 12345-6).",
+      "message_en": "Box 62: enter the consignment identification in the prescribed form (country, station, company code, consignment number 12345-6).",
+      "primer": "72 240036 3212 16140-0",
+      "primer_en": "72 240036 3212 16140-0"
     },
     {
       "id": "R57",

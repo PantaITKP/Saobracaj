@@ -12,7 +12,7 @@
     <Nullable>disable</Nullable>
     <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
     <!-- verzija programa; v2.9.0: upis u planiranje.tmp* (pravila ostaju 2.8.4, meta.version u cim_validation_rules.json) -->
-    <Version>3.0.5</Version>
+    <Version>3.2.4</Version>
   </PropertyGroup>
 
   <ItemGroup>
@@ -21,11 +21,17 @@
     <None Include="Reset-CimProvera.ps1" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Ukljuci-TestRezim.ps1" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Iskljuci-Hitno.ps1" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Napravi-Paket.ps1" CopyToOutputDirectory="PreserveNewest" />
+    <!-- v3.2 (tačka 7): priprema za server – provere pre uključivanja (samo čitanje, ništa se ne šalje) -->
+    <None Include="Pokreni-KaoServis.ps1" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Proveri-Sanduce.ps1" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Proveri-MrezuApi.ps1" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
     <Reference Include="System.Configuration" />
     <Reference Include="System.Security" />
+    <Reference Include="System.Net.Http" />
     <Reference Include="System.IO.Compression" />
     <Reference Include="System.Drawing" />
   </ItemGroup>

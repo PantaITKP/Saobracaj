@@ -66,6 +66,33 @@ namespace Saobracaj.Agent.CimProvera
         public string KesFolder;
         /// <summary>v3.0 (tačka 5): arhiva sandučeta (.eml po UID-u + indeks.csv); prazno = bez arhive. Podrazumevano „arhiva“ pored exe-a.</summary>
         public string ArhivaFolder;
+        /// <summary>v3.1 (tačka 4): folder analiza za pregled (Analiza\YYYY-MM-DD\NNN_vreme_naslov); „-“ = bez analiza. Podrazumevano „Analiza“ pored exe-a.</summary>
+        public string AnalizaFolder;
+        /// <summary>
+        /// v3.1 (tačka 5): čitanje slabo čitljivih strana preko Claude API-ja. Podrazumevano ISKLJUČENO („CitanjeApi“ = „Iskljuceno“).
+        /// Ključ samo iz ApiKljuc.dpapi (DPAPI pod nalogom agenta; Instaliraj.ps1 -PostaviApiKljuc) – nikad u config-u u otvorenom tekstu.
+        /// </summary>
+        public bool CitanjeApi;
+        public string ApiKljuc;
+        public string ApiModel = "claude-sonnet-5-5";
+        /// <summary>Opciono: jeftiniji model samo za određivanje vrste strane (prazno = isti kao ApiModel).</summary>
+        public string ApiModelVrsta = "";
+        public int ApiDnevniLimitStrana = 300;
+        /// <summary>v3.2: timeout jednog zahteva (s), najveći broj izlaznih tokena po strani, adresa API-ja (testovi: lažni server).</summary>
+        public int ApiTimeoutSekundi = 120, ApiMaxTokena = 4096;   // v3.2.1 (tačka 7): odsečen odgovor se odmah ponavlja jednom sa 8 192 (CitanjeApi.MaxTokenaPonovo)
+        public string ApiUrl = "";
+        /// <summary>v3.2: folder brojača i dnevnika API-ja (prazno = StanjeFolder) i keša odgovora (prazno = StanjeFolder\api_kes). Provera foldera: izlaz\_API i keš korisnika.</summary>
+        public string ApiFolder = "", ApiKesFolder = "";
+        /// <summary>v3.2.3 (B): koren foldera priloga po poslu (ključ PriloziFolder; „-“ = isključeno).</summary>
+        public string PriloziFolder = "";
+        public const string PodrazumevaniPriloziFolder = @"\\192.168.1.6\ai\Agent CIM";
+        /// <summary>
+        /// v3.2 (odluka 24.11., tačka 5): UIC zemlje za koje je kontrolna cifra stanice u r62 (Luhn na 5 cifara) potvrđena na podacima
+        /// (ključ LuhnZemlje; podrazumevano 72 Srbija). Za ostale se API r62 prihvata samo kad se cifre poklapaju sa OCR-om.
+        /// </summary>
+        public List<string> LuhnZemlje = new List<string> { "72" };
+        /// <summary>Cene po milionu tokena (USD) za procenu troška u dnevnom sažetku.</summary>
+        public double ApiCenaUlaz = 2.0, ApiCenaIzlaz = 10.0;
         public string LogFolder;
         public int LogDana;
 
@@ -194,11 +221,28 @@ namespace Saobracaj.Agent.CimProvera
             cfg.StanjeFolder = Apsolutna(cfg.StanjeFolder);
             var arh = S("ArhivaFolder", "arhiva");
             cfg.ArhivaFolder = arh == "-" ? "" : Apsolutna(arh);
+            var an = S("AnalizaFolder", "Analiza");
+            cfg.AnalizaFolder = an == "-" ? "" : Apsolutna(an);
+            // v3.1 (tačka 5): API za čitanje – samo „Ukljuceno“ uključuje; sve ostalo (i bez ključa) je isključeno
+            cfg.CitanjeApi = string.Equals(S("CitanjeApi", "Iskljuceno"), "Ukljuceno", StringComparison.OrdinalIgnoreCase);
+            cfg.ApiKljuc = cfg.CitanjeApi ? ApiKljucIzFajla() ?? Tajna("ApiKljuc", "CIMPROVERA_API_KLJUC") : null;
+            cfg.ApiModel = S("ApiModel", cfg.ApiModel);
+            cfg.ApiModelVrsta = S("ApiModelVrsta", "");
+            cfg.ApiDnevniLimitStrana = int.TryParse(S("ApiDnevniLimitStrana", "300"), out var lim) && lim >= 0 ? lim : 300;
+            cfg.ApiTimeoutSekundi = Math.Max(10, I("ApiTimeoutSekundi", 120));
+            cfg.ApiMaxTokena = Math.Max(256, I("ApiMaxTokena", 4096));
+            cfg.ApiUrl = S("ApiUrl", "");
+            cfg.LuhnZemlje = L("LuhnZemlje", "72");
+            cfg.ApiCenaUlaz = double.TryParse(S("ApiCenaUlaz", "2"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var cu) ? cu : 2;
+            cfg.ApiCenaIzlaz = double.TryParse(S("ApiCenaIzlaz", "10"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var ci) ? ci : 10;
             cfg.LogFolder = Apsolutna(cfg.LogFolder);
 
             cfg.Lozinka = Tajna("Lozinka", "CIMPROVERA_LOZINKA");
             cfg.UpisUBazu = B("UpisUBazu", false);
-            cfg.IzvorUpisa = string.Equals(S("IzvorUpisa", "Agent"), "Alat", StringComparison.OrdinalIgnoreCase) ? "Alat" : "Agent";
+            cfg.IzvorUpisa = Baza.UpisUBazu.NormIzvor(S("IzvorUpisa", "Agent"));
+            // v3.2.3 (B): prilozi po poslu – podrazumevano share na serveru; „-“ = isključeno. Provera i alat uvek zadaju svoj folder (RadniProstor.Konfiguracija).
+            var pf = S("PriloziFolder", PodrazumevaniPriloziFolder);
+            cfg.PriloziFolder = pf == "-" ? "" : pf;
             cfg.Konekcija = KonekcijaIz(Tajna("Konekcija", "CIMPROVERA_KONEKCIJA"), S("Konekcija", ""));
             return cfg;
         }
@@ -251,6 +295,51 @@ namespace Saobracaj.Agent.CimProvera
                 }
             }
             return izOkruzenja;
+        }
+
+        /// <summary>v3.1 (tačka 5): ApiKljuc.dpapi pored exe-a (DPAPI pod nalogom agenta; pravi ga agent iz api_kljuc.zahtev – Instaliraj.ps1 -PostaviApiKljuc).</summary>
+        public static string ApiKljucFajl => Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ApiKljuc.dpapi");
+
+        /// <summary>
+        /// v3.2 (tačka 0.2): ključ korisnika na laptopu – %LOCALAPPDATA%\Saobracaj\CimProvera\ApiKljuc.dpapi (pored Konekcija.dpapi),
+        /// DPAPI za trenutnog korisnika; pravi ga komanda --postavi-api-kljuc.
+        /// </summary>
+        public static string ApiKljucKorisnika => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Saobracaj", "CimProvera", "ApiKljuc.dpapi");
+
+        /// <summary>Ključ iz ApiKljuc.dpapi pored exe-a (server), pa iz profila korisnika (laptop). null = nema ili ne može da se dešifruje pod ovim nalogom.</summary>
+        internal static string ApiKljucIzFajla()
+        {
+            foreach (var f in new[] { ApiKljucFajl, ApiKljucKorisnika })
+                try { if (File.Exists(f)) { var k = Desifruj(File.ReadAllText(f).Trim()); if (!string.IsNullOrEmpty(k)) return k; } } catch { }
+            return null;
+        }
+
+        /// <summary>v3.2 (tačka 0.2): ključ → DPAPI (trenutni korisnik) u zadati fajl. Ključ se ne vraća i ne ispisuje.</summary>
+        internal static void SacuvajApiKljuc(string kljuc, string fajl)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(fajl));
+            File.WriteAllText(fajl, Zastiti(kljuc.Trim()), new UTF8Encoding(false));
+        }
+
+        /// <summary>
+        /// v3.1 (tačka 5): jednokratni zahtev „api_kljuc.zahtev“ (Instaliraj.ps1 -PostaviApiKljuc; fajl čitaju samo administratori i servisni nalog) –
+        /// agent ga, pokrenut pod servisnim nalogom, šifruje DPAPI-jem u ApiKljuc.dpapi i odmah briše. Ključ se nikad ne upisuje u log.
+        /// Vraća opis ishoda (bez ključa) ili null kada zahteva nema.
+        /// </summary>
+        public static string PreuzmiZahtevApiKljuca(string stanjeFolder)
+        {
+            var kandidati = new[] { Path.Combine(Path.GetDirectoryName(stanjeFolder.TrimEnd('\\', '/')) ?? stanjeFolder, "api_kljuc.zahtev"), Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "api_kljuc.zahtev") };
+            var f = kandidati.FirstOrDefault(File.Exists);
+            if (f == null) return null;
+            try
+            {
+                var k = File.ReadAllText(f).Trim();
+                if (k.Length < 20) return "api_kljuc.zahtev je prazan ili prekratak – ključ nije upisan";
+                File.WriteAllText(ApiKljucFajl, Zastiti(k), new UTF8Encoding(false));
+                k = null;
+                return "API ključ šifrovan (DPAPI, nalog " + Environment.UserName + ") u " + ApiKljucFajl;
+            }
+            finally { try { File.Delete(f); } catch { } }
         }
 
         /// <summary>Tajne iz config-a koje postoje, ali ne mogu da se dešifruju pod trenutnim nalogom.</summary>

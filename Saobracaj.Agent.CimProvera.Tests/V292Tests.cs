@@ -393,11 +393,13 @@ namespace Saobracaj.Agent.CimProvera.Tests
             // voz 005NISBAR26 (286): CUV bez kola sa istim masama kao CIM nije grupa 2
             var cim = new ZapisTl { Kljuc = "a", Obrazac = "CIM", Nhm4 = "2502", Neto = 1301240, Tara = 459500, Bruto = 1760740 };
             var cuv = new ZapisTl { Kljuc = "b", Obrazac = "CUV", Prazna = true, Neto = 1301240, Tara = 459500, Bruto = 1760740 };
+            // v3.2 (17.2): grupe po smeru (isti voz = ista grupa); CUV bez kola sa istim masama kao CIM nema sopstvene mase – ne ulazi u grupu
+            cim.Smer = 1; cuv.Smer = 1; cim.BrojKola = 23;   // 005NISBAR26: CIM za 23 kola
             var g = UpisUBazu.Grupe(new[] { cim, cuv });
-            Assert.AreEqual(1, g.Count);
-            // sa sopstvenim masama i kolima grupa 2 ostaje
-            var prazna = new ZapisTl { Kljuc = "c", Obrazac = "CUV", Prazna = true, BrojKola = 5, Tara = 115000, Kola = { "315653770018" } };
-            Assert.AreEqual(2, UpisUBazu.Grupe(new[] { cim, prazna }).Count);
+            Assert.AreEqual(1, g[0].Count); Assert.AreSame(cim, g[0][0]); Assert.AreEqual(0, g[1].Count);
+            // sa sopstvenim masama i kolima ostaje u grupi (mešovit voz: tov. + praz.)
+            var prazna = new ZapisTl { Kljuc = "c", Obrazac = "CUV", Prazna = true, BrojKola = 5, Tara = 115000, Kola = { "315653770018" }, Smer = 1 };
+            Assert.AreEqual(2, UpisUBazu.Grupe(new[] { cim, prazna })[0].Count);
         }
 
         private static ListPosla Lp(int? s1, int? s3, int? otp, int? up, string nhm4, double? neto, double? tara = null, double? bruto = null, int bk = 0, params string[] kola)

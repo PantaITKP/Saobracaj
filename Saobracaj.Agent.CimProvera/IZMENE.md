@@ -1,5 +1,131 @@
 # CimProvera – izmene programa
 
+## 2026-11-26 – 3.2.4: rani spisak bez neta, CIT 7 u istom mailu, kola odlučuju, prekid veze, API za strane „liči na CIM/CUV“, pečat odlučuje (ODLUKE 17.13; NIJE postavljeno na server)
+
+- **A (1725 / ID 1650):**
+  - „empty wagons“ samo kao natpis (≤ 40 znakova), ne u rečenici uputstva;
+  - kolona „NHM code“ daje NHM po kolima;
+  - spisak bez neto mase → neto i bruto se ne upisuju, tara sa spiska, INTERNO „verovatno pre utovara“;
+  - „Train nr.“ iz bilo koje rubrike;
+  - dokument bez ijednog ispravnog broja kola nije spisak.
+- **B (UID 904):**
+  - CIT 7 bez r62 se vezuje po starim vrednostima (r10/r12/r4) i broju voza;
+  - nova uputna grupe 1 menja Stanica2 (INTERNO);
+  - posle CIT 7 se ponovo traži par grupa.
+- **D:** kola odlučuju kada su poznata za obe grupe:
+  - ≥ 80 % isti posao;
+  - 20–80 % ne spaja se;
+  - < 20 % različiti poslovi, INTERNO „znaci u sukobu“;
+  - INTERNO „posao treba razdvojiti“.
+- **E:**
+  - upozorenje „imap“ tek posle 3 uzastopna neuspela prolaza;
+  - jedno obaveštenje „veza ponovo radi“;
+  - lokalna vremena;
+  - red „PREKIDI VEZE SA SANDUČETOM“ u dnevnom sažetku.
+- **F:**
+  - strane „liči na CIM/CUV“ i nepročitane strane (i „kopija lista“ bez lista ispred) idu na API i bez CIM-a u naslovu; list iz rubrika API-ja (`CimIzApi`);
+  - API ≥ 0,90 „ostalo“ uz opis i citat sa strane skida ručnu proveru (osim kada mail pominje CIM/CUV ili ima tovarni list) – „nema CIM/CUV“ i red u dnevnom sažetku.
+- **G:**
+  - r29 budućnost, r25 masa nije upisana i X26 po pečatu (bez pečata upozorenje + „Posle overe … ovo će se smatrati greškom.“);
+  - R29 i X25 jedan nalaz.
+- **H:** `Analiza\<datum>\poslovi_agent.json` (Izvor = 'Agent', taj dan) u dnevnom paketu.
+- **I:** isti spisak dvaput (≥ 80 % istih kola, druga NHM, oba puna ili oba prazna) → stariji zamenjen.
+- **K:** `Azuriraj-Agenta.ps1` – ažuriranje bez gašenja Test režima i bez nove nulte tačke (pauza zadatka, rezervna kopija, heš, provera prvog prolaza, `-Vrati`).
+- **SQL:** nema.
+
+## 2026-11-25 – 3.2.3: ispravke iz pregleda 51 posla, prilozi po poslu, forma tmpJobs (ODLUKE 17.12; postavljeno na server 25.11. u 13:39)
+
+- **A1:** domaći posao samo uz pouzdano srpsku otpravnu i uputnu; inače prevozni put → dolazak / odlazak / tranzit + INTERNO.
+- **A2:** par grupa odbijen samo zbog Stanice2 → INTERNO sa obe stanice i ID-jevima (pravilo se ne menja).
+- **A3:** BrojPonude samo ako postoji u dbo.Ponudba; broj ugovora („42-0003-26“) i nepostojeća ponuda → NULL + INTERNO.
+- **A4:** neverovatna masa po kolima se ne upisuje (tara praznih 10–35 t, bruto punih ≤ 92 t) + INTERNO.
+- **A6:** treća masa iz dve poznate, poreklo „izračunato“.
+- **B:** prilozi po poslu u `\\192.168.1.6\ai\Agent CIM\<ID>` (config `PriloziFolder`):
+  - isti heš jednom, isto ime → vreme prijema u imenu;
+  - pri spajanju se prebacuju, uz `PREBACENO_U_<ID>.txt`;
+  - nedostupan folder → INTERNO i dnevni sažetak;
+  - `--popuni-priloge [--suvo]` (i `Pokreni-KaoServis.ps1 -Komanda popuni-priloge[-suvo]`);
+  - provera koristi `<izlaz>\_Prilozi`.
+- **C (Saobracaj):**
+  - frmTmpJobs: prazno ostaje prazno (KP/greške, ETD, šifra van liste);
+  - ručni unos samo u tmp (poreklo „Ručno“, ko i kada; agent ga ne prepisuje – INTERNO „razlika sa ručnim unosom“);
+  - „Otvori dokument“ i dvoklik (i na frmTmpTeretnica).
+- **SQL:** `OP_925_tmp_Prilozi_Rucno.sql` – PutanjaFajla, Izmenio, razlozi RUCNO / IZRACUNATO (samo tmp, NULL kolone, ograničenje prošireno).
+- **Ukljuci-TestRezim.ps1:** limit API-ja se prikazuje i kada ključ nije upisan („300 – podrazumevano“).
+
+## 2026-11-25 – 3.2.2: dopune pravila kasnijeg dokumenta (ODLUKE 17.11; obrada pošte ostaje ISKLJUČENA)
+
+- Nova verzija istog lista koja menja vrstu prazni polja koja model nove vrste propisuje kao prazna (dolazak: Stanica3, odlazak: Stanica1, tranzit/domaći: grupa 2) – samo kada ih je upisala ranija verzija tog lista; INTERNO „vrsta promenjena … ispražnjeno: …“.
+- CIT 7 = izmena ugovora o prevozu: menja samo izričito navedeno (otkačena kola, uputna, primalac, Box 25), svaka izmena u INTERNO; neto samo iz pouzdano pročitanog CIT 7 za poznatu grupu sa jednim listom, inače INTERNO. Stanica3 se više ne izvodi iz uputne CIT 7.
+
+## 2026-11-24 – 3.2.1: dorade posle pregleda izveštaja 3.2 (ODLUKE 17.9; obrada pošte ostaje ISKLJUČENA)
+
+- TIK: vrsta posla po većini listova, list koji odstupa → INTERNO; broj kola za listove po vagonu.
+- Nepoznate mase i broj kola su NULL (nikad 0) + INTERNO; prazna kola: neto 0, tara iz CUV-a/spiska. SQL: `OP_924_tmp_Tara_NULL.sql`.
+- Broj kola iz „Počet vagónů / Number of wagons: N“; tara iz neusklađenog spiska kada je potpuna (SAD-HER 81).
+- Bor → Zabrze jedan posao (broj kola grupe 2); Zmajevo Stanica3 za povratak praznih.
+- Platilac po UIC šifri iz r7; „plaćanje u RS za prevoznike na HR, SI, IT“ nije platilac KP.
+- API keš: samo odgovor ispravnog oblika; odsečen odgovor se odmah ponavlja jednom sa 8 192; neuspeh po hešu strane, najviše 2 pokušaja ukupno, pa lokalni OCR; neispravni zapisi se brišu.
+- Forme: NULL tara se prikazuje prazno / „–“; zbir stavki teretnice označava stavke bez podatka.
+- **Opšte pravilo kasnijeg dokumenta (ODLUKE 17.10):** kasniji dokument popunjava prazno, a popunjeno menja samo kao nova verzija istog dokumenta iste grupe; upis jedne grupe ne dira polja druge (i kada druga postoji samo kao spisak); popunjeno se nikad ne briše; KP „da“ ostaje. Zadržane razlike → INTERNO „razlika: polje staro → novo (dokument)“. Jedno mesto: `PrimeniPromene` → `PraviloKasnijegDokumenta`; testovi `V321PraviloKasnijegDokumentaTests`.
+
+## 2026-11-24 – 3.2: čitanje preko Claude API-ja, model posla po grupama, ispravke upisa iz provere 3.1 (obrada pošte ostaje ISKLJUČENA, `CitanjeApi` u config-u Iskljuceno)
+
+Odluke su u `docs/ODLUKE.md`, odeljak 17. SQL: `OP_922_tmp_Grupe_v32.sql` (samo tmp kolone i razlog istorije). Čitač L29, tekst L19.
+
+- **API klijent bez NuGet paketa** (`ApiKlijentHttp`, HttpClient, TLS 1.2, 2 ponavljanja na 429/5xx, ključ se maskira u svakoj grešci); `--postavi-api-kljuc` (skriveni unos → DPAPI korisnika) i `--proba-api`.
+- **Čitanje preko API-ja u čitaču:**
+  - šalju se CIM/CUV strane sa OCR < 0,80, nečitljivim rubrikama ili nesigurnom r62, spisak kola sa OCR < 0,80 i strana nesigurne vrste;
+  - prihvata se samo čitanje sa citatom koje prođe proveru: 0,50–0,80 samo uz nezavisnu potvrdu, Luhn r62 po zemlji (`LuhnZemlje`), nepotpun OCR, citat „=“;
+  - INFO-API u izveštaju; dnevnik strana i slike u `_API`; `--proveri-folder --api [--api-limit N]`.
+- **Orijentacija:** proba 180° za svaku nepouzdanu stranu; ugao se čuva i u kešu rezultata (slike u analizi i PRIMER-u su uspravne).
+- **Listovi CIM kompleta** (broj lista po natpisu ili velikoj cifri + ista r62; r62 ispod 0,50 samo za spajanje) → jedan list, jedan posao.
+- **Model posla po grupama:**
+  - grupa 1 = dolazak, grupa 2 = odlazak oko Stanice2; stanice po smeru;
+  - VrstaPosla, StanjeGrupe1/2, Grupa u dokumentu, teretnici i događaju;
+  - par grupa (ista Stanica2 + znak), INTERNO za sukobe, premeštanje i deljenje kola;
+  - mešovita roba u istoj grupi; spisak je jedna grupa.
+- **Ispravke upisa** (provera 3.1):
+  - referenca iz r7 („Train no: 264F“);
+  - broj i serija kola iz opisa („32 Uagps“, „20 empty“);
+  - otpravna iz potvrđene r62;
+  - nepouzdana r25 se ne upisuje;
+  - granica mora biti stanica u Srbiji (inače granica iz prevoznog puta ili INTERNO);
+  - NHM sa spiska van tarife ne briše NHM lista;
+  - partner po jedinstvenoj reči naziva (Kopax).
+- **Forme (aplikacija Saobracaj):** `frmTmpTeretnica` usklađena sa formom teretnice (samo čitanje, podaci agenta na kartici „Agent“); `frmTmpJobs` prikazuje vrstu posla i stanje grupa.
+- **Posle provere 24.11. (ODLUKE 17.8):**
+  - `OP_923_OP_Stanice_dopuna.sql`: Hulín upisan u OP_Stanice (1 red);
+  - nova verzija lista nalazi posao po zapisu grupe (GK30 u 1146, 270F jedan posao);
+  - „TEST/FW/RE“ nisu oznaka voza; broj voza iz teksta i „ex <voz>“ za prazna kola kao znak para (Prahovo 4);
+  - teretnica zadržava grupu, spisak praznih uz natovaren voz je grupa 2 (Zmajevo), dva CUV-a = dva posla (Srem);
+  - „KP ist <firma>“ = firma plaća deonicu KP; KP tovarni list i po r58a;
+  - Napomena samo kratki redovi agenta (mail → istorija, događaji → Događaji); BROJ_KOLA samo ceo broj; mesto događaja → ID stanice.
+
+## 2026-11-24 – 3.2 (priprema za server, PROMPT_v3.2 tačka 7; ništa nije postavljeno ni pokrenuto, obrada pošte ostaje ISKLJUČENA)
+
+Odluke su u `docs/ODLUKE.md`, 17.7. Uputstvo za korisnika: `docs/UPUTSTVO_Ukljucivanje_3.2.md` (koraci 1–11 i ponovna obrada).
+
+- **`--proveri-sanduce`** (samo čitanje, bez SMTP-a): po folderu broj poruka, UIDVALIDITY (isti kao u stanju agenta i u arhivi?), UIDNEXT; za INBOX da li prvi novi mail dobija UID posle nulte tačke (899 → ≥ 900). Prvi red „SPREMNO ZA UKLJUČIVANJE: DA|NE“ + razlozi. Skripta `Proveri-Sanduce.ps1`.
+- **`komanda.zahtev` / `Pokreni-KaoServis.ps1 -Komanda test-veze|proveri-sanduce|proba-api`:** jednokratna provera pod `svc_cimprovera` preko zadatka arhiviranja (umesto arhiviranja u tom pokretanju); samo komande sa spiska, izlaz u `komanda.izlaz.txt`.
+- **Promena UIDVALIDITY:** folder se više ne čita ispočetka – prolaz za taj folder staje, INTERNO upozorenje (jednom u 24 h) i red u logu da treba ponovo pokrenuti `Ukljuci-TestRezim.ps1`.
+- **Arhiviranje praznog sandučeta:** postojeća arhiva (.eml, `indeks.csv`) ostaje netaknuta (test); folder arhive se pravi i kada nijedna poruka nije upisana.
+- **`Proveri-MrezuApi.ps1`:** HTTPS POST bez ključa na api.anthropic.com (TLS 1.2, očekuje se 401), WinHTTP i .NET proxy, zaključak; pod `svc_cimprovera` preko jednokratnog S4U zadatka.
+
+## 2026-11-23 – v3.1: ispravke posle prvog kruga testiranja, OP_Stanice, provera bez GUI-ja, ukidanje CimRadionice (obrada pošte ostaje ISKLJUČENA)
+
+Odluke su u `docs/ODLUKE.md`, odeljak 16. Pravila 3.1 (novo pravilo R62-OBLIK).
+
+- **Ispravke (3.0.6 tačke 1–5):** R62-OBLIK (upisano, a ne po obliku → upozorenje sa predlogom); CIM unutar PDF-a sa više dokumenata; spisak kola bez sidara obrasca; kopije istog lista (jedan list, jedan posao, jedan izveštaj); „nije KP pošiljka“; mail od KP-a i izveštaj bez grešaka → samo interno; r9 „Wagon list“ sa OCR greškom; r29 kao donji red r62; r10 nečitka; „Platitelj“; „KP_9343“; UN broj; upis poslova (kopije, .xlsm, nepotpun spisak, prazna kola, tri mase, referenca, CIT 7); događaji (rečenice, opseg dana, nazivi mesta). Čitač L28.
+- **Svaka poruka dobija ishod;** uzrok dva preskočena maila (adresa „(disp@…“ u .msg) ispravljen.
+- **Stanice iz `planiranje.OP_Stanice`** (umesto `dbo.stanice`); `OP_920_tmp_v31.sql` (Izvor 'Provera', prevod tmp redova i sinonima), `OP_921_tmp_Prava_v31.sql` (GRANT SELECT na OP_Stanice, pokreće korisnik).
+- **`--proveri-folder`** (provera na laptopu bez GUI-ja, Izvor 'Provera', ništa se ne šalje) i **`paket-claude` / `Napravi-Paket.ps1`**.
+- **Analiza agenta za pregled** u `Analiza\<datum>\<NNN>_<vreme>_<naslov>\` + dnevni INDEKS, SAŽETAK, rezultati.jsonl.
+- **Čitanje preko API-ja** napravljeno i isključeno (`CitanjeApi`); `Instaliraj.ps1 -PostaviApiKljuc | -UkljuciApi | -IskljuciApi`. HTTP klijent čeka odobrenje biblioteke.
+- **Nulta tačka** = poslednji UID pre ponovnog uključivanja prosleđivanja: `Ukljuci-TestRezim.ps1 -PrvaPorukaOd "…"` / `-DoUid N`, komanda `nulta-tacka-arhiva --prva-poruka-od | --do-uid`.
+- **CimRadionica ukinuta** (projekat, GUI testovi, `InternalsVisibleTo`); lokalni tag `pre-uklanjanja-radionice`. Kalibracija i Primeri su regresioni testovi iz `Desktop\Testiranje\_Sacuvano_iz_radionice`.
+- **Forma tmpJobs** (aplikacija Saobracaj) prati formu JOBS; podaci agenta na delu „Agent“.
+
 ## 2026-11-20 – v3.0.5: priprema Test režima na serveru (obrada pošte ostaje ISKLJUČENA)
 
 Odluke su u `docs/ODLUKE.md`, odeljak 15.

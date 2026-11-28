@@ -174,10 +174,11 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.AreEqual("ZS-EUROLOG", List(i).Sablon);
             Ocekuje(i, Tezina.Upozorenje, "16", "R16", "Posle overe");   // v3.0.1 (R16): bez pouzdanog pečata prevoznika – upozorenje
             // v2.8.2: oznake bez brojeva („Tara: / Netto: / Bruto:“) – „masa nije upisana kao broj“
-            Ocekuje(i, Tezina.Greska, "25", "R25-MASA", "nije upisana kao broj"); NeSme(i, "R25");
+            // v3.2.4 (G): bez pečata prevoznika – upozorenje uz „Posle overe … ovo će se smatrati greškom.“
+            Ocekuje(i, Tezina.Upozorenje, "25", "R25-MASA", "nije upisana kao broj"); Ocekuje(i, Tezina.Upozorenje, "25", "R25-MASA", "Posle overe"); NeSme(i, "R25");
             Ocekuje(i, Tezina.Upozorenje, "29", "R29", "Posle overe");   // v3.0.2 (odluka 19.11.): bez pouzdanog pečata prevoznika – upozorenje
             NeSme(i, "R14"); // „KP 2026“ je broj – v2.7
-            Ocekuje(i, Tezina.Greska, "9", "X26", "nije priložen");
+            Ocekuje(i, Tezina.Upozorenje, "9", "X26", "nije priložen"); Ocekuje(i, Tezina.Upozorenje, "9", "X26", "Posle overe");   // v3.2.4 (G)
             Ocekuje(i, Tezina.Upozorenje, "18", "R18-SPISAK", "CIT 23");
             NeSme(i, "R57"); NeSme(i, "R57-DEONICA");
             Ocekuje(i, Tezina.Info, "7", "KP7-INFO", "EurologSystem");
@@ -418,7 +419,9 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Ocekuje(i, Tezina.Upozorenje, "4", "R4-ISO", "Romania");
             Ocekuje(i, Tezina.Upozorenje, "21", "X30", "31 wgs");
             Ocekuje(i, Tezina.Upozorenje, "14", "R14");
-            Assert.AreEqual(5, i.Provera.BrojUpozorenja, Opis(i));   // + R16 (v3.0.1)
+            // v3.1 (odluka 16.1): r62 „83 007047 3832 951478“ na tekstualnom PDF-u – broj otpravljanja bez crtice → R62-OBLIK (upozorenje, sa predlogom)
+            Ocekuje(i, Tezina.Upozorenje, "62", "R62-OBLIK", "12345-6", primer: "95147-8");
+            Assert.AreEqual(6, i.Provera.BrojUpozorenja, Opis(i));   // + R16 (v3.0.1), + R62-OBLIK (v3.1)
             // ne sme
             NeSme(i, "KP7-NIJE-PLATILAC"); NeSme(i, "KP7-INFO"); NeSme(i, "KP57"); NeSme(i, "KP3"); NeSme(i, "R30"); NeSme(i, "R57"); NeSme(i, "R57-DEONICA"); NeSme(i, "R12"); NeSme(i, "R20"); NeSme(i, "R29"); NeSme(i, "R62");
             NeSme(i, "R58A"); NeSme(i, "R49"); NeSme(i, "OBRAZAC");

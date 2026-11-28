@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -110,6 +110,17 @@ namespace Saobracaj.Agent.CimProvera
         public ObradaPoruke(AgentConfig cfg, Log log, Obrada obrada, PravilaSkup pravila, Stanje stanje, bool dryRun)
         {
             this.cfg = cfg; this.log = log; this.obrada = obrada; this.pravila = pravila; this.stanje = stanje; this.dryRun = dryRun;
+            // v3.2 (provera 24.11., tačka 14): mesto događaja („Subotica“, „Futog“) → ID iz planiranje.OP_Stanice i u radu sa bazom (agent,
+            // provera online) – ranije samo offline, pa je MestoID bio NULL i kada stanica postoji. Šifarnik se učitava jednom, kad zatreba.
+            if (!string.IsNullOrEmpty(cfg?.Konekcija))
+            {
+                var pk = new Lazy<Baza.Poklapanje>(() => { using (var c = Baza.UpisUBazu.Otvori(cfg.Konekcija)) return new Baza.Poklapanje(Baza.Sifarnici.Ucitaj(c, log)); });
+                StanicaPoNazivu = naziv =>
+                {
+                    try { var p = pk.Value.Stanica(naziv); return p.Pouzdanost >= 85 ? p.Id : null; }
+                    catch (Exception ex) { log?.Upozorenje("  šifarnik stanica za događaje nije učitan (" + ex.GetType().Name + ")"); return null; }
+                };
+            }
         }
 
         /// <summary>Obrada jedne poruke; status i broj pokušaja se vode u <paramref name="ps"/> (stanje poruke).</summary>
@@ -117,6 +128,8 @@ namespace Saobracaj.Agent.CimProvera
         {
             rez = new RezultatObrade();
             var sw = Stopwatch.StartNew();
+            // v3.1 (3.0.6 tačka 6.3): red na početku svakog maila – vidi se i dok traje obrada velikog maila
+            try { log.Info("obrađujem: UID " + u.Uid + " „" + (u.Poruka?.Subject ?? "") + "“ (" + (u.Poruka?.From.Mailboxes.FirstOrDefault()?.Address ?? "") + ")"); } catch { }
             try { rez.Korak = ObradiPoruku(u, ps); }
             finally
             {
@@ -256,6 +269,7 @@ namespace Saobracaj.Agent.CimProvera
 
                 Ishod ishod;
                 obrada.NaslovMaila = m.Subject;
+                obrada.TeloMaila = TeloMaila(m);
                 // v2.8.4 (8): dosije pošiljke (stanje\posiljke.json): nit, naslov, ključ lista, r8, kola
                 obrada.Dosije = Dosije.Ucitaj(cfg.StanjeFolder);
                 obrada.MailDosijea = new MailZaDosije
@@ -266,7 +280,7 @@ namespace Saobracaj.Agent.CimProvera
                 var pocetakProvere = DateTime.Now;
                 // v3.0.3: grupe NHM iz tarife (tmpNHM) pre prve provere – vrsta dokumenta ne računa nepostojeću šifru (OCR šum) kao znak
                 if (Pravila.Provere.NhmGrupe == null && cfg.UpisUBazu && !dryRun && !string.IsNullOrEmpty(cfg.Konekcija))
-                    try { Upis = Upis ?? new Baza.UpisUBazu(cfg.Konekcija, log, pravila.Kp) { Izvor = cfg.IzvorUpisa }; Upis.UcitajSifarnike(); }
+                    try { Upis = Upis ?? new Baza.UpisUBazu(cfg.Konekcija, log, pravila.Kp) { Izvor = cfg.IzvorUpisa, PriloziFolder = cfg.PriloziFolder }; Upis.UcitajSifarnike(); }
                     catch (Exception ex) { log.Upozorenje("Šifarnici nisu učitani pre provere (NHM tarifa): " + ex.Message); }
                 try { ishod = obrada.Proveri(prilozi, od, cfg.JeInterni(od), datum, en); }
                 catch (Exception ex)
@@ -334,6 +348,14 @@ namespace Saobracaj.Agent.CimProvera
                     Zapamti("nema CIM/CUV – bez odgovora", r, false);
                     return Korak.Gotova;
                 }
+                // v3.1 (3.0.6 tačka 2.3, UID 021): nijedan list nije KP pošiljka (prevozni put bez Srbije) – bez odgovora, bez posla i bez događaja
+                if (r.SamoNijeKp)
+                {
+                    log.Info("  UID " + uid.Id + ": " + Izvestaj.OpisListova(r, false) + " – nije KP pošiljka (prevozni put bez 72 / SRB / KP) – bez odgovora, bez posla.");
+                    ps.Status = "NijeKp";
+                    Zapamti("nije KP pošiljka – bez odgovora", r, false);
+                    return Korak.Gotova;
+                }
                 // v2.8.4 (6.2): isti tovarni list (ista r62, ili pošiljalac + r8 + relacija) sa nepromenjenim rubrikama je već prijavljen
                 var istiList = ponavljanja.IstiListovi(r);
                 if (istiList != null)
@@ -388,7 +410,7 @@ namespace Saobracaj.Agent.CimProvera
             }
             try
             {
-                Upis = Upis ?? new Baza.UpisUBazu(cfg.Konekcija, log, pravila.Kp) { Izvor = cfg.IzvorUpisa };
+                Upis = Upis ?? new Baza.UpisUBazu(cfg.Konekcija, log, pravila.Kp) { Izvor = cfg.IzvorUpisa, PriloziFolder = cfg.PriloziFolder };
                 var ishod = Upis.Upisi(new Baza.MailZaUpis
                 {
                     MessageId = m.MessageId ?? "", Uid = uid, Sanduce = cfg.Nalog + "|" + folder, Posiljalac = m.From.Mailboxes.FirstOrDefault()?.Address ?? "",
@@ -470,7 +492,7 @@ namespace Saobracaj.Agent.CimProvera
             Zabelezi("interni", poruka, primer);
             if (dryRun) { log.Info("    [dry-run] interni izveštaj za " + string.Join(", ", primaoci) + ": " + naslov); Console.WriteLine(telo); return; }
             Posalji(null, poruka);
-            log.Info("    interni izveštaj (" + (razlog == Izvestaj.RazlogKp ? "KP tovarni list, r62 = 3212" : "ručna provera") + ") poslat na " + string.Join(", ", primaoci) + ": " + naslov);
+            log.Info("    interni izveštaj (" + (razlog == Izvestaj.RazlogKp ? "KP tovarni list, r62 = 3212" : razlog == Izvestaj.RazlogNas ? "mail od KP" : razlog == Izvestaj.RazlogBezGresaka ? "bez grešaka – samo napomene" : "ručna provera") + ") poslat na " + string.Join(", ", primaoci) + ": " + naslov);
         }
 
         /// <summary>v2.8.1: interni izveštaj o CIT 7 (Test – IzvestajAdresa; Live – KopijaNa i UpozorenjaNa). Uvek na srpskom, nikad pošiljaocu.</summary>

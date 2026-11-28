@@ -214,11 +214,14 @@ namespace Saobracaj.Agent.CimProvera.Tests
                 var n = Svi(r).Where(x => x.Rubrika == "62" && x.Tezina != Tezina.Info).ToList();
                 Assert.IsTrue(n.Count > 0, "r62 „" + r62.Tekst + "“: " + string.Join(" | ", Svi(r).Select(x => x.Pravilo)));
                 Assert.IsTrue(n.All(x => x.Tezina == Tezina.Upozorenje), string.Join(" | ", n.Select(x => x.Pravilo + " " + x.Tezina)));
-                Assert.IsTrue(Svi(r.BezInternih()).Any(x => x.Pravilo == "R62" && x.Tezina == Tezina.Upozorenje), "napomena ide pošiljaocu");
+                // v3.1 (1.1): prazna r62 – R62 (upozorenje bez overe); nepotpuna – R62-OBLIK (upozorenje sa predlogom)
+                Assert.IsTrue(Svi(r.BezInternih()).Any(x => x.Pravilo.StartsWith("R62") && x.Tezina == Tezina.Upozorenje), "napomena ide pošiljaocu");
             }
-            // KP tovarni list (r62 = 3212): interni nalaz kao do sada – greška
+            // KP tovarni list (r62 = 3212): interni nalaz kao do sada – greška samo za praznu rubriku na overenom listu (v3.1, 1.1: nepotpuna je upozorenje)
             var kp = new Scenario();
             kp.C.R62.Broj = "";
+            Assert.AreEqual(Tezina.Upozorenje, Prvi(Proveri(kp), "R62-OBLIK").Tezina, "nepotpuna r62 nikad nije greška (1.1)");
+            kp.C.R62 = new Identifikacija();
             kp.C.ElektronskiIspis = true; kp.C.NapomenaIspisa = true;   // v3.0.2: overen list – greška (radna verzija: upozorenje, test R29_i_R62_…)
             var rk = Proveri(kp);
             Assert.IsTrue(rk.Listovi.Single().KpRezim);

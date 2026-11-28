@@ -201,10 +201,11 @@ namespace Saobracaj.Agent.CimProvera.Tests
             RezultatAlata r;
             using (var rad = new RadnikObrade(rp, Offline())) r = rad.Obradi(rp.Hronoloski()[0]);
             var vrste = r.Obrada.Poruke.Select(p => p.Vrsta).ToList();
-            Assert.AreEqual(1, vrste.Count(v => v == "kopija"), string.Join(", ", vrste));
+            // v3.2.4 (G): CIM COAL 16 bez pečata više nema grešaka (r25, r9 – upozorenja) – jedna interna poruka „bez grešaka“ umesto kopije izveštaja
+            Assert.AreEqual(1, vrste.Count(v => v == "kopija" || v == "interni"), string.Join(", ", vrste));
             Assert.AreEqual(0, vrste.Count(v => v == "izvestaj"), "više od 25 primalaca – pošiljaocu ništa");
-            StringAssert.StartsWith((string)r.Json["odluka"], "izveštaj samo interno");
-            Assert.IsTrue(r.Obrada.Poruke.Single(p => p.Vrsta == "kopija").Poruka.TextBody.Contains("INTERNO"), "puna interna kopija (sa internim nalazima)");
+            StringAssert.StartsWith((string)r.Json["odluka"], "interni izveštaj");
+            Assert.IsTrue(r.Obrada.Poruke.Single(p => p.Vrsta == "kopija" || p.Vrsta == "interni").Poruka.TextBody.Contains("INTERNO"), "puna interna poruka (sa internim nalazima)");
         }
 
         [TestMethod]

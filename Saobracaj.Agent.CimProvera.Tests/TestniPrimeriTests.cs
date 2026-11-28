@@ -67,6 +67,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
         /// <summary>v3.0.1 (odluka 18.11., R16): list bez pouzdanog pečata prevoznika – datum/vreme preuzimanja je upozorenje sa napomenom.</summary>
         /// <summary>v3.0.2: R29 i R62 kao R16 – bez pouzdanog pečata prevoznika upozorenje „Posle overe …“.</summary>
         private static void ImaBezOvere(Ishod i, string pravilo, string rubrika) => Assert.IsTrue(Nalazi(i).Any(n => n.Pravilo == pravilo && n.Rubrika == rubrika && n.Tezina == Tezina.Upozorenje && ((n.Tekst ?? "").Contains("Posle overe") || (n.Tekst ?? "").Contains("After validation"))), "očekivano " + pravilo + " upozorenje (bez overe)\n" + Opis(i));
+        private static void ImaR62Oblik(Ishod i) => Assert.IsTrue(Nalazi(i).Any(n => n.Pravilo == "R62-OBLIK" && n.Rubrika == "62" && n.Tezina == Tezina.Upozorenje), "očekivano R62-OBLIK upozorenje (odluka 1.1)\n" + Opis(i));
         private static void ImaR16BezOvere(Ishod i) => Assert.IsTrue(Nalazi(i).Any(n => n.Pravilo == "R16" && n.Tezina == Tezina.Upozorenje && ((n.Tekst ?? "").Contains("Posle overe") || (n.Tekst ?? "").Contains("After validation"))), "očekivano R16 upozorenje (bez overe)\n" + Opis(i));
         private static void ImaGresku(Ishod i, string rubrika, string pravilo = null) => Assert.IsTrue(Greska(i, rubrika, pravilo), "očekivana greška " + pravilo + " u r" + rubrika + "\n" + Opis(i));
 
@@ -148,7 +149,8 @@ namespace Saobracaj.Agent.CimProvera.Tests
             var i = Mail("cuv za 1 vagon", "strahinja.tadic@pansped.rs");
             var c = i.Provera.Listovi.Single().Cim;
             Assert.AreEqual("72", c.R62.Zemlja); Assert.AreEqual("163501", c.R62.Stanica); Assert.AreEqual("3212", c.R62.Preduzece); Assert.AreEqual("", c.R62.Broj);
-            ImaGresku(i, "58a", "KP2"); ImaBezOvere(i, "R62", "62"); ImaBezOvere(i, "R29", "29"); ImaR16BezOvere(i);
+            // v3.1 (odluka 1.1): nepotpuna r62 – R62-OBLIK upozorenje (bez napomene „posle overe“ – ne postaje greška)
+            ImaGresku(i, "58a", "KP2"); ImaR62Oblik(i); ImaBezOvere(i, "R29", "29"); ImaR16BezOvere(i);
             NemaGreske(i, "10"); NemaGreske(i, "20"); NemaGreske(i, "7");
             StringAssert.Contains(c.R10.Tekst, "Kelebia"); StringAssert.Contains(c.R20.Tekst, "Kelebia");
         }
@@ -173,7 +175,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
         public void GK30_greske_bez_r7_i_r57()
         {
             var i = Mail("GK30", "ste.obr06@gmail.com");
-            ImaGresku(i, "4", "R4"); ImaR16BezOvere(i); ImaGresku(i, "25", "R25-MASA"); ImaBezOvere(i, "R29", "29"); ImaBezOvere(i, "R62", "62");
+            ImaGresku(i, "4", "R4"); ImaR16BezOvere(i); ImaBezOvere(i, "R25-MASA", "25"); ImaBezOvere(i, "R29", "29"); ImaR62Oblik(i);
             NemaGreske(i, "7"); Assert.IsFalse(Nalazi(i).Any(n => n.Rubrika == "57"), Opis(i));
             Assert.IsFalse(Nalazi(i).Any(n => n.Pravilo == "CITLJIVOST"), "PDF sa poljima nije sken");
             var r4 = Nalazi(i).First(n => n.Pravilo == "R4");
@@ -215,12 +217,18 @@ namespace Saobracaj.Agent.CimProvera.Tests
         public void Scan130104_dva_lista_r20_i_r50_nisu_greske_pošiljaocu()
         {
             var i = Mail("11132026Scan130104", "priprema@kprevoz.co.rs");
-            Assert.AreEqual(2, i.Provera.Listovi.Count);
-            Assert.AreEqual(2, i.Provera.Listovi.Select(l => l.Oznaka).Distinct().Count(), "svaki list ima svoju oznaku");
+            // v3.1 (3.0.6 tačke 2.2 i 3.8): dva primerka ISTOG lista (iste mase, r62 nesigurna na jednom) – nalazi jednom, uz „isti list u 2 kopije“
+            // (ranije: dva lista sa po istim nalazima; upis ih je već spajao kao kopiju skena – ODLUKE 8)
+            Assert.AreEqual(1, i.Provera.Listovi.Count, Opis(i));
+            Assert.AreEqual(1, i.Provera.KopijeListova.Count);
+            Assert.AreEqual(2, i.Provera.Listovi[0].IstiListKopija);
+            Assert.IsTrue(Nalazi(i).Any(n => n.Pravilo == "KOPIJE" && n.SamoInterno));
             NemaGreske(i, "20"); NemaGreske(i, "50");
             Assert.IsTrue(Nalazi(i).Where(n => n.Pravilo == "R50").All(n => n.SamoInterno));
             var telo = Izvestaj.Telo(i.Provera, pravila, false);
-            StringAssert.Contains(telo, "Tovarni list 1: 72 16350-1 3212 15890-0");
+            // jedan list – telo bez zaglavlja „Tovarni list 1/2“, nalazi nisu ponovljeni
+            Assert.IsFalse(telo.Contains("Tovarni list 2") || telo.Contains("TOVARNI LIST 2"), telo);
+            Assert.AreEqual(1, System.Text.RegularExpressions.Regex.Matches(telo, "Rubrika 16 – Preuzimanje").Count, telo);
         }
 
         // ------------------------------------------------------------------------------------------- 4. jezik
@@ -241,7 +249,8 @@ namespace Saobracaj.Agent.CimProvera.Tests
         public void Engleski_izvestaj_bez_cirilice_i_srpskih_reci()
         {
             // v2.8.4: GK30 više nije u spisku – r62 preduzeće 3212 upisano anotacijom, pa je KP tovarni list (samo interni izveštaj, na srpskom)
-            foreach (var (s, od) in new[] { ("55_16261", "filep.veronika@rthkft.hu"), ("CIM COAL 16", "tibor.tasnadi@pspcargo.ro") })
+            // v3.2.4 (G): CIM COAL 16 više nema grešaka (r25 bez pečata – upozorenje) – izveštaj je interni, na srpskom
+            foreach (var (s, od) in new[] { ("55_16261", "filep.veronika@rthkft.hu") })
             {
                 var i = Mail(s, od);
                 Assert.IsTrue(i.Engleski, s);
@@ -440,11 +449,14 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.IsFalse(sp.MasaUpisana, "na spisku je samo tara");
             Assert.IsTrue(sp.Kola.All(k => k.Prazna), "kola su označena „Empty“");
             var n = Nalazi(i).Single(x => x.Pravilo == "R25-MASA");
-            Assert.AreEqual(Tezina.Greska, n.Tezina);
+            // v3.2.4 (G): bez pečata prevoznika – upozorenje; list više nema grešaka, pa je izveštaj interni (na srpskom, odluka 21.11.)
+            Assert.AreEqual(Tezina.Upozorenje, n.Tezina);
+            Assert.AreEqual(Izvestaj.RazlogBezGresaka, Izvestaj.RazlogInternog(i.Provera, pravila));
             StringAssert.Contains(n.Detalj, "wagon list 16.xlsx");
-            StringAssert.Contains(n.Detalj, "marked as empty");
+            StringAssert.Contains(n.Detalj, "označena kao prazna");
             // v2.8.2: „Netto: / Tare: / Brutto:“ bez brojeva – masa nije upisana kao broj; tara sa spiska (33 kola, 703 t) je prava vrednost
-            StringAssert.Contains(n.Tekst, "the mass is not entered as a number");
+            StringAssert.Contains(n.Tekst, "masa nije upisana kao broj");
+            StringAssert.Contains(n.Tekst, "Posle overe (pečat prevoznika) ovo će se smatrati greškom.");
             Assert.AreEqual(703000d, sp.TaraKg);
             CollectionAssert.AreEqual(new[] { "X kg", "703 000 kg", "X kg" }, n.DopunaRedovi, "redovi obrasca: Netto, Tare, Brutto; hiljade razmakom");
             Assert.IsTrue(n.DopunaUzOznake);
@@ -455,7 +467,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
         {
             var i = Mail("GK30", "ste.obr06@gmail.com");
             var n = Nalazi(i).Single(x => x.Pravilo == "R25-MASA");
-            Assert.AreEqual(Tezina.Greska, n.Tezina);
+            Assert.AreEqual(Tezina.Upozorenje, n.Tezina, "v3.2.4 (G): bez pečata prevoznika – upozorenje");
             // v2.8.4: r62 preduzeće 3212 upisano anotacijom → KP tovarni list, interni izveštaj na srpskom (ranije engleski: „the mass is not entered as a number“)
             Assert.IsTrue(i.Provera.Listovi.Single().KpRezim, "r62 preduzeće 3212 upisano anotacijom");
             CollectionAssert.AreEqual(new[] { "X kg", "X kg", "X kg" }, n.DopunaRedovi, "redovi T= / N= / G=");
@@ -628,10 +640,11 @@ namespace Saobracaj.Agent.CimProvera.Tests
             }
             var gk = Mail("GK30", "ste.obr06@gmail.com");
             // v2.8.4: r62 preduzeće 3212 upisano anotacijom – nedostaje samo broj otpravljanja
-            Assert.AreEqual("XXXXX-X", Nalazi(gk).Single(n => n.Pravilo == "R62").Dopuna, "r62 preduzeće 3212 upisano anotacijom, broj kao šablon");
+            // v3.1 (odluka 1.1): nepotpuna r62 je R62-OBLIK (upozorenje), dopuna ostaje šablon broja
+            Assert.AreEqual("XXXXX-X", Nalazi(gk).Single(n => n.Pravilo == "R62-OBLIK").Dopuna, "r62 preduzeće 3212 upisano anotacijom, broj kao šablon");
             Assert.AreEqual("MM-DD-XX", Nalazi(gk).Single(n => n.Pravilo == "R16").Dopuna, "datum nije u dokumentima (ne iz maila), sat XX");
             Assert.AreEqual("XXXX-XX-XX", Nalazi(gk).Single(n => n.Pravilo == "R29").Dopuna);
-            var r62 = Nalazi(gk).Single(n => n.Pravilo == "R62").DopunaPoPoljima;
+            var r62 = Nalazi(gk).Single(n => n.Pravilo == "R62-OBLIK").DopunaPoPoljima;
             Assert.AreEqual("XXXXX-X", r62["62.4"]); Assert.AreEqual(1, r62.Count, "zemlja, stanica i preduzeće su upisani (r62 preduzeće 3212 upisano anotacijom)");
             // 55 16261: datum iz r29 lista („Kiskoros, 13.11.2026“)
             Assert.AreEqual("11-13-XX", Nalazi(Mail("55_16261", "filep.veronika@rthkft.hu")).Single(n => n.Pravilo == "R16").Dopuna);

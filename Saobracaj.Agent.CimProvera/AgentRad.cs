@@ -57,6 +57,16 @@ namespace Saobracaj.Agent.CimProvera
             try
             {
                 log.Info("Program " + VerzijaPrograma + ", pravila " + pravila.Verzija + ".");
+                // v3.1 (tačka 5): čitanje preko API-ja – u logu samo da li je uključeno i da li je ključ učitan (nikad ključ ni sadržaj)
+                log.Info("Čitanje preko API-ja: " + (cfg.CitanjeApi ? "uključeno (" + cfg.ApiModel + ", limit " + cfg.ApiDnevniLimitStrana + " strana/dan), ključ učitan: " + (string.IsNullOrEmpty(cfg.ApiKljuc) ? "ne" : "da") + ", klijent: HttpClient" : "isključeno") + ".");
+                DnevniSazetak.CenaApiUlaz = cfg.ApiCenaUlaz; DnevniSazetak.CenaApiIzlaz = cfg.ApiCenaIzlaz;
+                // v3.2.1 (tačka 7): u kešu API-ja samo odgovori ispravnog oblika – neispravni zapisi se brišu na početku prolaza
+                if (cfg.CitanjeApi)
+                {
+                    var kesApi = string.IsNullOrEmpty(cfg.ApiKesFolder) ? System.IO.Path.Combine(cfg.StanjeFolder, "api_kes") : cfg.ApiKesFolder;
+                    var obrisano = Saobracaj.Agent.CimProvera.Citanje.CitanjeApi.OcistiKes(kesApi);
+                    if (obrisano > 0) log.Info("API keš: obrisano neispravnih zapisa " + obrisano + ".");
+                }
                 if (stanje.NultaTackaNalog != null)
                     log.Info("Nulta tačka: vreme reseta " + (stanje.NultaTacka.HasValue ? stanje.NultaTacka.Value.ToString("dd.MM.yyyy HH:mm:ss zzz") : "–") + ", UID " + (stanje.NultaTackaUid > 0 ? stanje.NultaTackaUid + " (" + stanje.NultaTackaNalog + ", UIDVALIDITY " + stanje.NultaTackaUidValidity + ")" : "još nije zapisan (zapisuje se u ovom krugu)") + " – obrađuju se samo poruke primljene posle reseta.");
                 log.Info("Sanduče: " + cfg.Nalog + " (From " + cfg.PosiljalacIzvestaja + ", Reply-To " + cfg.ReplyTo + (cfg.Rezim == Rezim.Test ? ", test primalac " + cfg.IzvestajAdresa : "") + ", režim " + cfg.Rezim + ")");
@@ -75,11 +85,33 @@ namespace Saobracaj.Agent.CimProvera
             catch (Exception ex)
             {
                 log.Greska("Rad sa sandučetom " + cfg.Nalog + " nije uspeo", ex);
-                // greška celog kruga (prijava, mreža…): najviše jednom na sat, ne na svaka 2 minuta
-                Upozori(stanje, "imap", "Agent ne može da pročita sanduče " + cfg.Nalog + ": " + ex.Message, 1);
+                // v3.2.4 (E): upozorenje tek posle 3 uzastopna neuspela prolaza (≈ 6 min), jednom po prekidu; vremena lokalna
+                var (prekid, posalji, tekstPrekida) = PrekidVeze.Neuspeh(stanje.PrekidSanduceta, DateTimeOffset.Now, ex.Message);
+                stanje.PrekidSanduceta = prekid;
+                log.Upozorenje(tekstPrekida);
+                if (posalji && Upozori(stanje, "imap", "Agent ne može da pročita sanduče " + cfg.Nalog + ". " + tekstPrekida, 1)) prekid.UpozorenjePoslato = true;
                 if (!dryRun) stanje.Sacuvaj();
                 return 1;
             }
+            // v3.2.4 (E): veza se vratila – zapis prekida za dnevni sažetak i (ako je upozorenje poslato) kratko obaveštenje
+            if (stanje.PrekidSanduceta is PrekidVeze bio)
+            {
+                var sada = DateTimeOffset.Now;
+                var tekstOporavka = PrekidVeze.Oporavak(bio, sada, obradjeno);
+                log.Info(tekstOporavka);
+                if (!dryRun) try { DnevniSazetak.ZapisiPrekid(cfg.StanjeFolder, bio, sada, obradjeno); } catch (Exception ex) { log.Upozorenje("Prekid veze nije upisan u dnevnik: " + ex.Message); }
+                if (bio.UpozorenjePoslato) Upozori(stanje, "imap-ponovo-radi", tekstOporavka, 0);
+                stanje.PrekidSanduceta = null;
+            }
+            // v3.2.4 (H): uz dnevni INDEKS – poslovi agenta (Izvor = 'Agent') otvoreni ili menjani danas, isti format kao poslovi_provera.json
+            if (!dryRun && obradjeno > 0 && cfg.UpisUBazu && !string.IsNullOrEmpty(cfg.Konekcija) && !string.IsNullOrEmpty(cfg.AnalizaFolder))
+                try
+                {
+                    var dan = DateTime.Today;
+                    var fajl = Path.Combine(cfg.AnalizaFolder, dan.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), "poslovi_agent.json");
+                    Baza.SnimakPoslova.Sacuvaj(Baza.SnimakPoslova.Napravi(cfg.Konekcija, cfg.IzvorUpisa, dan), fajl);
+                }
+                catch (Exception ex) { log.Upozorenje("poslovi_agent.json nije upisan: " + ex.Message); }
             DnevnaListaSifarnika(stanje);
             DnevniSazetakAkoTreba(stanje);
             if (!dryRun) stanje.Sacuvaj();
@@ -161,17 +193,20 @@ namespace Saobracaj.Agent.CimProvera
             f.Open(FolderAccess.ReadOnly);
             // stanje po sanduču (v2.7.1): „agenti@…|INBOX“ – zapisi drugog sanduča (npr. ranije stefan.obradovic@) se ne koriste
             var fs = stanje.FolderSanduceta(cfg.Nalog, f.FullName, DateTimeOffset.Now);
-            if (fs.UidValidity != f.UidValidity)
+            // v3.2 (PROMPT_v3.2 tačka 7): promena UIDVALIDITY (folder obrisan i napravljen ponovo) – folder se NE čita ispočetka (ranije: od nulte
+            // tačke / ImportOd) i poruke se NE preskaču tiho: prolaz za ovaj folder staje, INTERNO upozorenje (jednom u 24 h) i red u logu da treba
+            // ponovo pokrenuti Ukljuci-TestRezim.ps1. Stanje foldera se ne menja – novu nultu tačku postavlja nulta-tacka-arhiva.
+            switch (PromenaUidValidity.Odluci(fs.UidValidity, f.UidValidity))
             {
-                if (fs.UidValidity != 0)
-                {
-                    log.Upozorenje("UIDVALIDITY foldera " + f.FullName + " se promenio – čita se od ImportOd, duplikati se prepoznaju po Message-ID.");
-                    // v3.0 (2.9.3 tačka 4.3): INTERNO – folder je obrisan i napravljen ponovo (ili ispražnjen na serveru)
-                    Upozori(stanje, "uidvalidity-" + f.FullName, "UIDVALIDITY foldera " + f.FullName + " se promenio (" + fs.UidValidity + " → " + f.UidValidity + "). Agent ne obrađuje ponovo već obrađene poruke "
-                        + "(prepoznaju se po Message-ID i hešu priloga) i ne preskače nove; čita od nulte tačke / ImportOd. Arhiva i dosije ostaju ispravni.", 24);
-                }
-                fs.UidValidity = f.UidValidity;
-                fs.PoslednjiUid = 0;
+                case PromenaUidValidity.Odluka.Promenjen:
+                    var tekst = PromenaUidValidity.Poruka(cfg.Nalog, f.FullName, fs.UidValidity, f.UidValidity, fs.PoslednjiUid);
+                    log.Greska("INTERNO: " + tekst);
+                    Upozori(stanje, "uidvalidity-" + f.FullName, tekst, 24);
+                    return 0;
+                case PromenaUidValidity.Odluka.Prvi:
+                    fs.UidValidity = f.UidValidity;
+                    fs.PoslednjiUid = 0;
+                    break;
             }
             // v2.8.2 (posle reset-potpun): nulta tačka po UID-u – ako je reset nije mogao da zapiše (lozinka samo za nalog zadatka),
             // zapisuje se sada: najveći UID poruka koje su stigle PRE vremena reseta; poruke sa tim i manjim UID-om se ne obrađuju
@@ -280,6 +315,15 @@ namespace Saobracaj.Agent.CimProvera
                 throw;
             }
             if (!dryRun) try { DnevniSazetak.ZapisiPoruku(cfg.StanjeFolder, DateTime.Now, ulaz, rez); } catch (Exception ex) { log.Upozorenje("  UID " + uid.Id + ": dnevnik nije upisan: " + ex.Message); }
+            // v3.1 (tačka 4): analiza za pregled (zamena za CimRadionicu) – ANALIZA.md, rezultat.json, PRIMER, slike strana, odgovor; dnevni INDEKS/SAŽETAK
+            if (!dryRun && !string.IsNullOrEmpty(cfg.AnalizaFolder) && rez.Korak != Korak.PrivremenaGreska)
+                try
+                {
+                    var eml = string.IsNullOrEmpty(cfg.ArhivaFolder) ? null : new Arhiva(cfg.ArhivaFolder).Putanja(f.FullName, f.UidValidity, uid.Id);
+                    var folder = Radionica.AgentAnaliza.Zapisi(cfg.AnalizaFolder, ulaz, rez, pravila, cfg.UpisUBazu, eml);
+                    log.Info("  UID " + uid.Id + ": analiza → " + folder);
+                }
+                catch (Exception ex) { log.Upozorenje("  UID " + uid.Id + ": analiza za pregled nije upisana: " + ex.Message); }
             return rez.Korak;
         }
 
@@ -347,7 +391,10 @@ namespace Saobracaj.Agent.CimProvera
             if (string.IsNullOrEmpty(cfg.UpozorenjaNa)) { log.Upozorenje("Upozorenje „" + kljuc + "“ nema primaoca (UpozorenjaNa/IzvestajAdresa)."); return false; }
             if (!stanje.SmeUpozorenje(kljuc, sati))
             {
-                log.Info("Upozorenje „" + kljuc + "“ se ne šalje ponovo – poslednji pokušaj " + stanje.Upozorenja[kljuc].ToString("dd.MM. HH:mm") + " (najviše jednom na " + sati + " h).");
+                // v3.2.4 (E): posle neuspelog slanja stanje čuva pomereno vreme (ponovni pokušaj za 10 min) – prikazuje se sledeći dozvoljeni pokušaj, lokalno
+                var u = stanje.Upozorenja[kljuc];
+                var sledeci = (u.Kind == DateTimeKind.Utc ? u.ToLocalTime() : u).AddHours(sati);
+                log.Info("Upozorenje „" + kljuc + "“ se ne šalje ponovo – sledeći pokušaj najranije u " + sledeci.ToString("dd.MM. HH:mm") + " (najviše jednom na " + sati + " h).");
                 return false;
             }
             try

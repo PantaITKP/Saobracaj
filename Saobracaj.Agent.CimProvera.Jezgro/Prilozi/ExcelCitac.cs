@@ -41,15 +41,37 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
             if (tip != null)
                 return new List<Dokument> { new Dokument { Tip = tip, Strane = { 1 }, Opis = tip == TipDokumenta.Interni ? "interni obrazac KP (po imenu fajla)" : "najava (po imenu fajla)", Fajl = p.Naziv, Izvor = "excel" } };
 
-            DataSet ds;
-            using (var reader = ExcelReaderFactory.CreateReader(new MemoryStream(p.Sadrzaj)))
-                ds = reader.AsDataSet();
-
-            var redovi = new List<string[]>();
-            foreach (DataTable t in ds.Tables)
-                foreach (DataRow row in t.Rows)
-                    redovi.Add(SpojeniBrojKola(row.ItemArray.Select(c => Convert.ToString(c, System.Globalization.CultureInfo.InvariantCulture)?.Trim() ?? "").ToArray()));
+            var redovi = VidljiviRedovi(p.Sadrzaj).Select(SpojeniBrojKola).ToList();
             return AnalizaRedova(redovi, kp, p.Naziv, "excel", "Excel");
+        }
+
+        /// <summary>
+        /// v3.1 (3.0.6 tačka 4.2, UID 040 „CIT23 NHM 1001 Carpinis (public) - Busca.xlsm“: skriveni listovi „DB“ (1 962 kola) i „Foglio1“ (1 647 kola)
+        /// dali su „1823 prazna kola“; UID 013 – 31 umesto 27 kola): čitaju se samo VIDLJIVI listovi i vidljivi redovi. Ako bi svi redovi lista bili
+        /// „skriveni“ (format bez visine reda), filter po redu se ne primenjuje.
+        /// </summary>
+        internal static List<string[]> VidljiviRedovi(byte[] sadrzaj)
+        {
+            var rez = new List<string[]>();
+            using (var reader = ExcelReaderFactory.CreateReader(new MemoryStream(sadrzaj)))
+                do
+                {
+                    var stanje = (reader.VisibleState ?? "visible").ToLowerInvariant();
+                    var list = new List<(string[] red, bool skriven)>();
+                    while (reader.Read())
+                    {
+                        if (stanje != "visible") continue;
+                        var red = new string[reader.FieldCount];
+                        for (int i = 0; i < reader.FieldCount; i++)
+                            red[i] = Convert.ToString(reader.GetValue(i), System.Globalization.CultureInfo.InvariantCulture)?.Trim() ?? "";
+                        bool skriven;
+                        try { skriven = reader.RowHeight <= 0; } catch { skriven = false; }
+                        list.Add((red, skriven));
+                    }
+                    var filtriraj = list.Any(x => !x.skriven);
+                    rez.AddRange(list.Where(x => !filtriraj || !x.skriven).Select(x => x.red));
+                } while (reader.NextResult());
+            return rez;
         }
 
         /// <summary>
@@ -131,6 +153,8 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
             bool kljucSpiska = false;
             var sviTekstovi = new List<string>();
             int ridKolona = -1;
+            // v3.2.4 (A1/A3, ID 1650 CIT 23 .xlsm: kolona „NHM-ova sifra / NHM Code“ sa šiframa od 4 cifre „1001“): kolona NHM po zaglavlju
+            int nhmKolona = -1;
             // v2.9.0: red (ćelije) u kome su kola prvi put navedena – vrednosti po kolima za teretnicu
             var redKola = new Dictionary<string, string[]>();
             // v3.0.2 (HSL HER-SAD 80): broj kola koji se ponavlja u mnogo redova (kolona „poslednja kola“ / Zugschluss u svakom redu) nije broj
@@ -147,6 +171,8 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
 
                 for (int i = 0; i < celije.Length; i++)
                     if (ridKolona < 0 && Regex.IsMatch(celije[i], @"^\s*RID\b", RegexOptions.IgnoreCase)) ridKolona = i;
+                for (int i = 0; i < celije.Length; i++)
+                    if (nhmKolona < 0 && (celije[i] ?? "").Length <= 60 && Regex.IsMatch(celije[i] ?? "", @"(?i)\bNHM\b") && !Regex.IsMatch(celije[i] ?? "", @"\d{4}")) nhmKolona = i;
 
                 var kola = celije.Select(BrojKola).Where(x => x != null).Distinct().ToList();
                 if (kola.Count > 1 && kola.Any(x => redovaPoBroju[x] <= 3)) kola = kola.Where(x => redovaPoBroju[x] <= 3).ToList();
@@ -181,6 +207,8 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
                     if (nhm == null)
                         nhm = celije.Select(c => Regex.Match(c, @"\b(?:NHM|HS|NHM-?code)\b\W{0,3}(\d{2}(?:[ .]?\d{2}){1,3})(?![\d.,])", RegexOptions.IgnoreCase))
                             .Where(m => m.Success).Select(m => Regex.Replace(m.Groups[1].Value, @"[ .]", "")).FirstOrDefault();
+                    if (nhm == null && nhmKolona >= 0 && nhmKolona < celije.Length && Regex.IsMatch((celije[nhmKolona] ?? "").Trim(), @"^\d{4}(\d{2}){0,2}$") && !celije[nhmKolona].Trim().StartsWith("0"))
+                        nhm = celije[nhmKolona].Trim();
                     if (nhm != null) { stavka.Nhm = nhm; stavka.Prazna = nhm.StartsWith("9921") || nhm.StartsWith("9922"); }
                     // v2.8.1: kola označena kao prazna u svojoj vrsti („Empty“, „Leer“, „prazna“, rum. „gol“)
                     // v3.0: „EMPTY“ u redu sa tovarnim jedinicama (kontejner/prikolica) opisuje praznu jedinicu, ne kola – kola su natovarena
@@ -233,7 +261,9 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
         {
             if (spisak.Kola.Count == 0 || spisak.Kola.Any(k => k.Nhm.Length > 0)) return;
             var celije = redovi.Where(r => !r.Any(c => BrojKola(c) != null)).SelectMany(r => r).Select(c => (c ?? "").Trim()).ToList();
-            var recima = celije.FirstOrDefault(c => Regex.IsMatch(c, @"(?i)\b(empty wagons?|leere wagen|leerwagen|prazn[ai] (kola|vagoni)|vagoane goale|[üu]res kocsik?)\b"));
+            // v3.2.4 (A1, ID 1650: „… weighing of the empty wagons is not permitted“ u uputstvu na listu „Parametri“): oznaka praznih kola je natpis
+            // (kratka ćelija), ne reč u rečenici uputstva
+            var recima = celije.Where(c => c.Length <= 40).FirstOrDefault(c => Regex.IsMatch(c, @"(?i)\b(empty wagons?|leere wagen|leerwagen|prazn[ai] (kola|vagoni)|vagoane goale|[üu]res kocsik?)\b"));
             var sifrom = celije.FirstOrDefault(c => Regex.IsMatch(c, @"^992[12](00)?$"));
             // samo šifra 9922 u zaglavlju: kola bez mase robe; izričito „empty wagons“: kola su prazna i kada je OCR kolonu tare pročitao kao neto
             if (recima == null && (sifrom == null || spisak.Kola.Any(k => (k.NetoKg ?? 0) > 0))) return;

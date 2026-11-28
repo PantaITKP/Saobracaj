@@ -21,7 +21,8 @@
 #   - zadatak arhiviranja se odmah pokrece jednom; izvestaj: arhiva\izvestaj.txt.
 #   Iz sanduceta se nista ne brise.
 #   v3.0.5: -ObradaIskljucena -SaSyncfusion - isto, ali se unosi i Syncfusion kljuc (Word prilozi -> PDF), npr. pre Ukljuci-TestRezim.ps1
-param([switch]$ObradaIskljucena, [switch]$SaSyncfusion)
+#   v3.1: -PostaviApiKljuc (Claude API kljuc, DPAPI pod servisnim nalogom, bez nove lozinke naloga), -UkljuciApi / -IskljuciApi (prekidac CitanjeApi)
+param([switch]$ObradaIskljucena, [switch]$SaSyncfusion, [switch]$PostaviApiKljuc, [switch]$UkljuciApi, [switch]$IskljuciApi)
 
 $ErrorActionPreference = 'Stop'
 $SqlInstanca = 'SQLEXPRESS2008K'
@@ -65,6 +66,40 @@ if (-not (Test-Path $Exe)) { Stop-Greska "Nema $Exe" }
 $Racunar = $env:COMPUTERNAME
 $PunNalog = "$Racunar\$Nalog"
 Korak "Folder agenta: $Folder"
+
+# ------------------------------------------------------------------ v3.1: Claude API kljuc i prekidac (samostalno, bez nove lozinke naloga)
+# -PostaviApiKljuc: kljuc se unosi skriveno (Read-Host -AsSecureString) i upisuje u privremeni fajl api_kljuc.zahtev (citaju ga samo
+# administratori i servisni nalog); pokrece se zadatak arhiviranja (radi pod svc_cimprovera), agent kljuc sifruje DPAPI-jem u
+# ApiKljuc.dpapi i odmah brise zahtev. Lozinka servisnog naloga, ostale tajne i stanje zadataka se NE menjaju.
+# -UkljuciApi / -IskljuciApi: kljuc CitanjeApi u config-u (Ukljuceno / Iskljuceno). Podrazumevano je iskljuceno.
+if ($PostaviApiKljuc -or $UkljuciApi -or $IskljuciApi) {
+    if ($PostaviApiKljuc) {
+        Korak 'Claude API kljuc (DPAPI pod servisnim nalogom)'
+        $zahtev = Join-Path (Split-Path $Stanje) 'api_kljuc.zahtev'
+        $k = Obican (Read-Host '    API kljuc (desni klik = nalepi; ne prikazuje se)' -AsSecureString)
+        if ([string]::IsNullOrWhiteSpace($k) -or $k.Trim().Length -lt 20) { Stop-Greska 'Kljuc nije unet.' }
+        [IO.File]::WriteAllText($zahtev, $k.Trim(), (New-Object Text.UTF8Encoding($false))); $k = $null
+        if ((Alat 'icacls' @($zahtev, '/inheritance:r', '/grant:r', '*S-1-5-32-544:F', "${Nalog}:M", '/Q')) -ne 0) { Remove-Item $zahtev -Force; Stop-Greska 'prava na api_kljuc.zahtev nisu postavljena - zahtev obrisan.' }
+        Start-ScheduledTask -TaskPath '\Saobracaj\' -TaskName 'Arhiva CimProvera'
+        $rok = (Get-Date).AddMinutes(30)
+        do { Start-Sleep -Seconds 10 } while ((Test-Path $zahtev) -and (Get-Date) -lt $rok)
+        if (Test-Path $zahtev) { Remove-Item $zahtev -Force; Stop-Greska 'agent nije preuzeo zahtev za 30 min - zahtev obrisan, kljuc nije upisan.' }
+        if (-not (Test-Path (Join-Path $Folder 'ApiKljuc.dpapi'))) { Stop-Greska 'ApiKljuc.dpapi nije napravljen (log agenta).' }
+        [void](Alat 'icacls' @((Join-Path $Folder 'ApiKljuc.dpapi'), '/inheritance:r', '/grant:r', '*S-1-5-32-544:F', "${Nalog}:R", '/Q'))
+        Ok 'kljuc sifrovan u ApiKljuc.dpapi (citaju ga samo administratori i servisni nalog); privremeni zahtev je obrisan'
+    }
+    if ($UkljuciApi -or $IskljuciApi) {
+        $xml = New-Object Xml.XmlDocument; $xml.PreserveWhitespace = $true; $xml.Load($Cfg)
+        $app = $xml.SelectSingleNode('/configuration/appSettings')
+        $red = $app.SelectSingleNode("add[@key='CitanjeApi']")
+        if ($red -eq $null) { $red = $xml.CreateElement('add'); $red.SetAttribute('key', 'CitanjeApi'); [void]$app.AppendChild($red) }
+        $vr = if ($UkljuciApi) { 'Ukljuceno' } else { 'Iskljuceno' }
+        if ($UkljuciApi -and -not (Test-Path (Join-Path $Folder 'ApiKljuc.dpapi'))) { Stop-Greska 'nema ApiKljuc.dpapi - prvo -PostaviApiKljuc.' }
+        $red.SetAttribute('value', $vr); $xml.Save($Cfg)
+        Ok "CitanjeApi = $vr (vazi od sledeceg prolaza agenta)"
+    }
+    Write-Host ''; Read-Host 'Enter za izlaz'; exit 0
+}
 
 # ------------------------------------------------------------------ 1. .NET, mail server, Claude API
 Korak '1. Provera servera'

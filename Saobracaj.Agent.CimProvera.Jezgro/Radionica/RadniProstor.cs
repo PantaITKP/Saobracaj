@@ -55,6 +55,14 @@ namespace Saobracaj.Agent.CimProvera.Radionica
         /// <summary>Zajednički keš čitanja (C:\CimRadionica\kes).</summary>
         public string KesFolder;
         public List<string> KopijaNa = new List<string> { "priprema@kprevoz.co.rs" };
+        /// <summary>v3.1: izvor upisa u planiranje.tmp* – „Provera“ (--proveri-folder agenta; redovi se posle izveštaja brišu) ili „Alat“.</summary>
+        public string Izvor = UpisUBazu.IzvorProvera;
+        /// <summary>v3.2 (0a): čitanje preko Claude API-ja – ključ iz DPAPI-ja korisnika (ApiKljuc.dpapi), brojač i dnevnik u ApiFolder, keš u ApiKesFolder, limit strana za celu proveru.</summary>
+        public bool Api;
+        public string ApiFolder = "", ApiKesFolder = "";
+        public int ApiLimit = 600;
+        /// <summary>v3.2.3 (B6): folder priloga po poslu za proveru (&lt;izlaz&gt;\_Prilozi); prazno = bez priloga. Nikad produkcioni share.</summary>
+        public string PriloziFolder = "";
     }
 
     /// <summary>
@@ -241,12 +249,22 @@ namespace Saobracaj.Agent.CimProvera.Radionica
             {
                 ["CitajSanduce"] = Slanje.TestnaAdresa, ["From"] = Slanje.TestnaAdresa, ["ReplyTo"] = "priprema@kprevoz.co.rs", ["TestPrimalac"] = Slanje.TestnaAdresa,
                 ["Rezim"] = "Live", ["KopijaNa"] = string.Join(",", pa.KopijaNa), ["UpozorenjaNa"] = Slanje.TestnaAdresa,
-                ["StanjeFolder"] = StanjeFolder, ["LogFolder"] = LogFolder, ["RezultatiFolder"] = "", ["UpisUBazu"] = pa.Online ? "true" : "false", ["IzvorUpisa"] = "Alat",
+                ["StanjeFolder"] = StanjeFolder, ["LogFolder"] = LogFolder, ["RezultatiFolder"] = "", ["UpisUBazu"] = pa.Online ? "true" : "false", ["IzvorUpisa"] = UpisUBazu.NormIzvor(pa.Izvor),
             };
             var cfg = AgentConfig.Ucitaj(nv);
             cfg.Lozinka = null;
             cfg.Konekcija = pa.Online ? pa.Konekcija : null;
             cfg.KesFolder = pa.KesFolder;
+            // v3.2.3 (B6): provera i alat nikad ne pišu na produkcioni share – samo svoj folder (provera: <izlaz>\_Prilozi) ili ništa
+            cfg.PriloziFolder = pa.PriloziFolder ?? "";
+            if (pa.Api)
+            {
+                cfg.CitanjeApi = true;
+                cfg.ApiKljuc = AgentConfig.ApiKljucIzFajla();
+                cfg.ApiFolder = pa.ApiFolder ?? "";
+                cfg.ApiKesFolder = pa.ApiKesFolder ?? "";
+                cfg.ApiDnevniLimitStrana = pa.ApiLimit > 0 ? pa.ApiLimit : 600;   // folder brojača je nov za svaku proveru – limit važi za celu proveru
+            }
             return cfg;
         }
 
@@ -266,7 +284,7 @@ namespace Saobracaj.Agent.CimProvera.Radionica
                 using (var tx = c.BeginTransaction())
                 using (var cmd = new SqlCommand(Sifarnici.Tmp(ObrisiSql, px), c, tx) { CommandTimeout = 300 })
                 {
-                    cmd.Parameters.AddWithValue("@izvor", izvor == UpisUBazu.IzvorAgent ? UpisUBazu.IzvorAgent : UpisUBazu.IzvorAlat);
+                    cmd.Parameters.AddWithValue("@izvor", UpisUBazu.NormIzvor(izvor));
                     cmd.ExecuteNonQuery();
                     tx.Commit();
                 }
@@ -335,6 +353,8 @@ DELETE FROM planiranje.tmpTeretnica WHERE Izvor = @izvor; DELETE FROM planiranje
                 Ponude.Zamena = sifarniciOffline == null ? (Func<int, Ponude.Rezultat>)null : SifarniciKopija.Ponuda(SifarniciKopija.Folder(rp));
             }
             citac = new LokalniCitac(cfg, log, pravila.Kp);
+            // v3.2: potvrda r62 iz API-ja – stanica u OP_Stanice (offline: lokalna kopija šifarnika; online: citač učitava iz baze)
+            if (sifarniciOffline != null) { var pkS = new Poklapanje(sifarniciOffline); citac.StanicaPostoji = k => pkS.StaniceSaKodom(k).Count > 0; }
             var o = new Obrada(pravila, citac, log, cfg.PragPouzdanosti) { RanijiListovi = () => IstorijaListova.Ucitaj(cfg.StanjeFolder) };
             citanje = new Obrada(pravila, citac, log, cfg.PragPouzdanosti);
             stanje = Stanje.Ucitaj(cfg.StanjeFolder);
@@ -416,7 +436,7 @@ DELETE FROM planiranje.tmpTeretnica WHERE Izvor = @izvor; DELETE FROM planiranje
             string H(string x) => System.Net.WebUtility.HtmlEncode(x ?? "");
             var sb = new StringBuilder();
             sb.Append("<!doctype html><meta charset=\"utf-8\"><title>" + H(s.Naslov) + "</title><body style=\"font-family:Segoe UI,Arial,sans-serif;font-size:13px;max-width:1000px\">");
-            sb.Append("<p style=\"background:#fff3cd;border:1px solid #e0c060;padding:6px\"><b>CimRadionica – odgovor je pripremljen kao u režimu Live i NIJE poslat.</b><br>Mail: „" + H(s.Naslov) + "“ od " + H(s.Od) + ", " + H(s.Datum.ToString("dd.MM.yyyy HH:mm", CultureInfo.InvariantCulture)) + ". Odluka: " + H(RezultatJson.Odluka(r)) + ".</p>");
+            sb.Append("<p style=\"background:#fff3cd;border:1px solid #e0c060;padding:6px\"><b>Provera – odgovor je pripremljen kao u režimu Live i NIJE poslat.</b><br>Mail: „" + H(s.Naslov) + "“ od " + H(s.Od) + ", " + H(s.Datum.ToString("dd.MM.yyyy HH:mm", CultureInfo.InvariantCulture)) + ". Odluka: " + H(RezultatJson.Odluka(r)) + ".</p>");
             if (r.Poruke.Count == 0) sb.Append("<p><i>Nema odgovora (" + H(r.Status) + ").</i></p>");
             foreach (var p in r.Poruke)
             {
