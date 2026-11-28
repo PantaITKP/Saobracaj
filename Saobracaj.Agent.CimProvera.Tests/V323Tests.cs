@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -70,7 +70,8 @@ namespace Saobracaj.Agent.CimProvera.Tests
         public void A4_neverovatna_masa_po_kolima()
         {
             // 1629 Lukavac: tara 61,94 t za 26 praznih kola ≈ 2,4 t po kolima – verovatno 619,4
-            StringAssert.Contains(UpisUBazu.NeverovatnaMasa("Tara", 61.94m, 26, true), "10–35 t");
+            StringAssert.Contains(UpisUBazu.NeverovatnaMasa("Tara", 61.94m, 26, true), "10–45 t");
+            Assert.IsNull(UpisUBazu.NeverovatnaMasa("Tara", 74.45m, 2, true), "v3.2.6: 2 cisterne TNG po 37 t (posao 1935)");
             Assert.IsNull(UpisUBazu.NeverovatnaMasa("Tara", 619.4m, 26, true));
             Assert.IsNotNull(UpisUBazu.NeverovatnaMasa("Bruto", 1200m, 26, true), "bruto praznih = tara, 46 t po kolima nije verovatno");
             Assert.IsNotNull(UpisUBazu.NeverovatnaMasa("Bruto", 2600m, 26, false), "bruto punih najviše 92 t po kolima");

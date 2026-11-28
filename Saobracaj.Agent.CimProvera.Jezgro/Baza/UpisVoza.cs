@@ -472,7 +472,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
         }
 
         /// <summary>
-        /// v3.2.3 (A4): provera smisla mase po kolima – tara (i bruto) praznih kola 10–35 t po kolima, bruto natovarenih kola najviše 92 t po kolima.
+        /// v3.2.3 (A4): provera smisla mase po kolima – tara (i bruto) praznih kola 10–45 t po kolima (v3.2.6; bilo 10–35), bruto natovarenih kola najviše 92 t po kolima.
         /// Vraća razlog (za INTERNO) ili null kada je vrednost verovatna ili broj kola nije poznat.
         /// </summary>
         internal static string NeverovatnaMasa(string kolona, decimal tone, int kola, bool prazna)
@@ -481,7 +481,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
             var poKolima = tone / kola;
             var sr = CultureInfo.GetCultureInfo("sr-Latn-RS");
             var opis = kolona.ToLowerInvariant() + " " + tone.ToString("N3", sr) + " t za " + kola + " kola (" + poKolima.ToString("N2", sr) + " t po kolima)";
-            if (prazna && (kolona == "Tara" || kolona == "Bruto") && (poKolima < 10 || poKolima > 35)) return opis + " – tara praznih kola je 10–35 t po kolima";
+            // v3.2.6 (G5, posao 1935: 2 cisterne za TNG, r18 37,200 + 37,250 t): gornja granica tare praznih kola 45 t po kolima (bilo 35)
+            if (prazna && (kolona == "Tara" || kolona == "Bruto") && (poKolima < 10 || poKolima > 45)) return opis + " – tara praznih kola je 10–45 t po kolima";
             if (!prazna && kolona == "Bruto" && poKolima > 92) return opis + " – bruto natovarenih kola je najviše 92 t po kolima";
             return null;
         }

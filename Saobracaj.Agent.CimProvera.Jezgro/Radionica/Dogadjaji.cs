@@ -103,7 +103,7 @@ namespace Saobracaj.Agent.CimProvera.Radionica
             // v3.2.5 (A1, UID 1131 FORTRACK „we can't take over this wagon 33 87 7929 332-7. Please shunt out this wagon from the train.“): kola odbijena /
             // treba ih isključiti iz voza – broj kola (UIC, ispravna kontrolna cifra) ide u Vrednost (KolaIzTeksta)
             ("KOLA_ISKLJUCENA", "en", @"\b(?:can ?not|can't|cannot|won't|will not|unable to|could not|couldn't)\s+(?:take over|accept|receive|take)\b.{0,30}\b(?:wagons?|cars?)\b"),
-            ("KOLA_ISKLJUCENA", "en", @"\bshunt(?:ed|ing)? (?:out|off)\b"), ("KOLA_ISKLJUCENA", "en", @"\b(?:reject(?:ed)?|refuse[ds]?)\b.{0,30}\b(?:wagons?|cars?)\b"),
+            ("KOLA_ISKLJUCENA", "en", @"\bshunt(?:ed|ing)? (?:out|off)\b(?!\s+(?:the\s+|whole\s+|complete\s+|entire\s+)*train)"), ("KOLA_ISKLJUCENA", "en", @"\b(?:reject(?:ed)?|refuse[ds]?)\b.{0,30}\b(?:wagons?|cars?)\b"),
             ("KOLA_ISKLJUCENA", "sr", @"\bne (?:možemo|mozemo|može|moze|mogu|primamo|preuzimamo)\b.{0,20}\b(?:preuz|primi|prim)\w*.{0,30}\b(?:kola|vagon\w*)\b"),
             ("KOLA_ISKLJUCENA", "sr", @"\bisklju[čc]i(?:ti|te|mo)\b.{0,30}\b(?:kola|vagon\w*)\b"), ("KOLA_ISKLJUCENA", "sr", @"\bodbijen[aio]?\b.{0,20}\b(?:kola|vagon\w*)\b"),
             ("KOLA_ISKLJUCENA", "de", @"\b(?:nicht|kein\w*)\b.{0,20}\b(?:übernehmen|ubernehmen|annehmen)\b"), ("KOLA_ISKLJUCENA", "de", @"\baussetzen\b"),
@@ -229,16 +229,50 @@ namespace Saobracaj.Agent.CimProvera.Radionica
         /// nije saobraćajni – bar dva znaka (nalog/lozinka; deaktivacija/potvrda naloga; dugme ili link za potvrdu), a nijedne reči o vozu, kolima, stanici ni
         /// dokumentu. Vraća znake (razlog) ili null. Agent nikad ne otvara linkove iz maila – ovo se odlučuje samo po tekstu.
         /// </summary>
-        internal static string SumnjivMail(string naslov, string telo)
+        internal static string SumnjivMail(string naslov, string telo) => SumnjivMail(naslov, telo, null);
+
+        /// <summary>
+        /// v3.2.6 (C, UID 1269 „Reminder: Please Confirm to Continue®“, From support@kprevoz.co.rs, Return-Path admin@mobile-jiuyouapp.com): lažni pošiljalac iz
+        /// našeg domena (<paramref name="lazniReturnPath"/> = tuđi Return-Path) je sam po sebi znak – uz još jedan znak mail je sumnjiv i kada pominje voz/kola;
+        /// sam, bez ijedne reči o saobraćaju, takođe.
+        /// </summary>
+        internal static string SumnjivMail(string naslov, string telo, string lazniReturnPath)
         {
             var t = (naslov ?? "") + "\n" + (telo ?? "");
             var znaci = new List<string>();
+            var lazan = !string.IsNullOrEmpty(lazniReturnPath);
+            if (lazan) znaci.Add("lažni pošiljalac iz našeg domena (Return-Path " + lazniReturnPath + ")");
             if (Regex.IsMatch(t, @"(?i)\b(?:account|accounts|nalog\w*|konto|fi[óo]k\w*|password|lozink\w*|passwort|jelsz[óo]\w*|credentials?|mailbox|webmail|e-?mail account)\b")) znaci.Add("nalog/lozinka");
             if (Regex.IsMatch(t, @"(?i)\b(?:de-?activat\w*|deaktiv\w*|terminat\w* (?:of )?your (?:account|mailbox)|suspend\w* (?:your )?(?:account|mailbox)|verify your (?:account|email|identity|mailbox)|confirm your (?:account|email|identity|password)|re-?validat\w*|password (?:expir\w*|reset)|expir\w* password|unusual sign-?in|mailbox (?:is )?full|storage (?:is )?full|upgrade your mailbox|quota)\b")) znaci.Add("deaktivacija/potvrda naloga");
             if (Regex.IsMatch(t, @"(?i)\b(?:click here|click below|cancel request|(?:use )?(?:the )?(?:below )?button|button below|klikni\w*|verify now|confirm now|log ?in now|sign ?in now|keep (?:my )?(?:account|password|mailbox))\b")) znaci.Add("dugme/link za potvrdu");
-            if (znaci.Count < 2) return null;
+            if (znaci.Count < (lazan ? 1 : 2)) return null;
+            if (lazan && znaci.Count >= 2) return string.Join(", ", znaci);
             var saobracaj = Regex.IsMatch(t, @"(?i)\b(?:voz|vozovi|voza|train|trains|zug|vonat|vlak|wagon\w*|vagon\w*|kola|kocsi\w*|wagen|stanic\w*|station|bahnhof|[áa]llom[áa]s|CIM|CUV|tovarn\w*|teretnic\w*|consignment|frachtbrief|spisak|najav\w*|aviso|ETA|ETD|NHM|RID|prevoz robe|utovar|istovar)\b");
             return saobracaj ? null : string.Join(", ", znaci);
+        }
+
+        /// <summary>v3.2.6 (C): adresa iz zaglavlja Return-Path (envelope pošiljalac) – prvo zaglavlje; prazno kada ga nema (poslate poruke, lokalni fajl).</summary>
+        internal static string ReturnPath(MimeKit.MimeMessage m)
+        {
+            var h = m?.Headers?[MimeKit.HeaderId.ReturnPath] ?? "";
+            var x = Regex.Match(h, @"<([^<>\s]*)>");
+            var a = (x.Success ? x.Groups[1].Value : h).Trim();
+            return a.Contains("@") ? a : "";
+        }
+
+        /// <summary>v3.2.6 (C): poznate sistemske adrese našeg domena (obaveštenja servera) – izuzetak važi i bez Return-Path-a.</summary>
+        internal static readonly string[] SistemskeAdrese = { "cpanel", "mailer-daemon", "postmaster" };
+
+        /// <summary>
+        /// v3.2.6 (C): izuzetak „pošiljalac iz našeg domena nije phishing“ – samo kada je i Return-Path iz našeg domena, ili za poznatu sistemsku adresu
+        /// (cpanel@) bez Return-Path-a. Lažni pošiljalac (From naš domen, Return-Path tuđi) nikad nije izuzet. Vraća (izuzet, tuđi Return-Path ili null).
+        /// </summary>
+        internal static (bool izuzet, string lazniReturnPath) SopstveniDomen(string from, string returnPath, Func<string, bool> jeInterni)
+        {
+            if (string.IsNullOrEmpty(from) || !jeInterni(from)) return (false, null);
+            if (!string.IsNullOrEmpty(returnPath)) return jeInterni(returnPath) ? (true, null) : (false, returnPath);
+            var lokal = from.Substring(0, Math.Max(0, from.IndexOf('@'))).ToLowerInvariant();
+            return (SistemskeAdrese.Contains(lokal), null);
         }
 
         /// <summary>
@@ -274,6 +308,9 @@ namespace Saobracaj.Agent.CimProvera.Radionica
                     if (vremenski && vremeTekst.Length == 0 && mesto.Length == 0 && tip != "ETA" && tip != "ETD") continue;
                     // v3.2.5 (A4): pitanje ili molba („please send us an ETA Subotica“, „When will be shunt out?“) nije vremenski događaj
                     if (vremenski && pitanje) continue;
+                    // v3.2.6 (D, UID 1281 „Can they shunting out the train at 12:00?“): isključenje kola samo iz rečenice sa brojem kola (UIC, ispravna kontrolna
+                    // cifra) koja nije pitanje
+                    if (tip == "KOLA_ISKLJUCENA" && (pitanje || rec.Contains("?") || KolaIzTeksta(rec).Count == 0)) continue;
                     // v3.2.5 (A1): predaja voza („hand over … at Subotica … at around 10 pm“) je ETA samo uz vreme ili mesto
                     if (tip == "ETA" && !Regex.IsMatch(m.Value, @"(?i)\bETA\b|arriv|Ankunft|[ée]rkez|dolaz|sti[žz]|sosi|varı|varacak|пристиг") && vremeTekst.Length == 0 && mesto.Length == 0) continue;
                     nadjeni.Add(tip);
@@ -306,22 +343,71 @@ namespace Saobracaj.Agent.CimProvera.Radionica
                     if (Regex.IsMatch(m.Value, @"\d{2}[A-Z]{2}") && Regex.Matches(m.Value, @"\d").Count >= 4)
                         rez.Add(new Dogadjaj { Tip = "MRN", Vrednost = m.Value, Jezik = jezik, Izraz = "MRN", Recenica = Skrati(rec, 500), Pouzdanost = 90 });
             }
-            // v3.2.5 (A1): KOLA_ISKLJUCENA – jedan događaj po broju kola iz rečenice (ili iz celog novog dela poruke kada ga rečenica nema, „Please shunt
-            // out this wagon“); bez ispravnog broja kola ostaje jedan događaj bez vrednosti
+            // v3.2.5 (A1): KOLA_ISKLJUCENA – jedan događaj po broju kola iz rečenice
+            // v3.2.6 (D): samo iz rečenice sa brojem kola – nema više broja „iz celog maila“ ni događaja bez vrednosti
             var iskljucena = rez.Where(x => x.Tip == "KOLA_ISKLJUCENA").ToList();
             if (iskljucena.Count > 0)
             {
-                var sva = KolaIzTeksta(nov);
                 rez.RemoveAll(x => x.Tip == "KOLA_ISKLJUCENA");
                 var poKolima = new List<Dogadjaj>();
                 foreach (var d in iskljucena)
-                    foreach (var k in KolaIzTeksta(d.Recenica) is var u && u.Count > 0 ? u : sva)
+                    foreach (var k in KolaIzTeksta(d.Recenica))
                         if (!poKolima.Any(x => x.Vrednost == k)) { d.Pouzdanost = Math.Max(d.Pouzdanost, 85); poKolima.Add(Kopija(d, k)); }
-                if (poKolima.Count == 0) poKolima.Add(iskljucena[0]);
                 rez.AddRange(poKolima);
             }
             // isti tip + ista vrednost + isto vreme iz više rečenica → jednom (prvi)
-            return rez.GroupBy(d => d.Tip + "|" + d.Vrednost + "|" + d.VremeTekst + "|" + d.MestoTekst).Select(g => g.First()).ToList();
+            return SpojiIsteVesti(rez.GroupBy(d => d.Tip + "|" + d.Vrednost + "|" + d.VremeTekst + "|" + d.MestoTekst).Select(g => g.First()).ToList());
+        }
+
+        /// <summary>
+        /// v3.2.6 (E, UID 1270 DOLAZAK iz mađarske i engleske rečenice, UID 1276 POLAZAK Rajka sa vremenom i bez): u istom mailu vremenski događaji istog tipa,
+        /// mesta i dana su jedan događaj – ostaje onaj sa vremenom i najvećom pouzdanošću. Događaj bez vremena se spaja sa događajem istog tipa i mesta koji
+        /// ima vreme. Redosled ostalih događaja se ne menja.
+        /// </summary>
+        /// <summary>v3.2.6 (E): oznake sa cifrom iz rečenice (broj avize, voza, oznaka voza: „44288/26“, „SAD-HER83“), bez datuma i vremena.</summary>
+        internal static HashSet<string> OznakeSaCifrom(string rec)
+        {
+            var s = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var t = Regex.Replace(rec ?? "", @"\b\d{1,4}[.:]\d{1,2}(?:[.:]\d{2,4})?\.?\S*", " ");      // datumi i vremena („11.27-én“, „21:40“, „15.11.2026.“)
+            foreach (Match m in Regex.Matches(Regex.Replace(t, @"(?<=\b\p{Lu}{2,})[\s\-]+(?=\d)", ""), @"[\p{L}\d/]*\d[\p{L}\d/]*"))
+                if (m.Value.Length >= 4 && !Regex.IsMatch(m.Value, @"^(19|20)\d{2}$")) s.Add(m.Value);
+            return s;
+        }
+
+        internal static List<Dogadjaj> SpojiIsteVesti(List<Dogadjaj> l)
+        {
+            bool Vremenski(Dogadjaj d) => d.Tip == "ETA" || d.Tip == "ETD" || d.Tip == "DOLAZAK" || d.Tip == "POLAZAK";
+            string Mesto(Dogadjaj d) => d.MestoID.HasValue ? "#" + d.MestoID.Value : Saobracaj.Common.Text.TekstUtil.Kljuc(d.MestoTekst ?? "");
+            // ista vest u dva reda (UID 1270: „… 21:40-kor megérkezett“ / „Rajka állomásra.“ i „arrived at Rajka station on the 27th“ / „at 21:40.“): događaj sa
+            // vremenom bez mesta dobija mesto drugog događaja istog tipa – samo kada u mailu za taj tip postoji tačno jedno mesto
+            foreach (var t in l.Where(Vremenski).GroupBy(d => d.Tip))
+            {
+                var mesta = t.Where(d => Mesto(d).Length > 0).GroupBy(Mesto).ToList();
+                // samo dopuna: jedno mesto, i nijedan događaj sa tim mestom nema svoje vreme
+                if (mesta.Count != 1 || mesta[0].Any(d => d.Vreme.HasValue)) continue;
+                var izvor = mesta[0].OrderByDescending(d => d.Pouzdanost).First();
+                // ista vest: rečenice dele oznaku sa cifrom („44288/26“, „SAD-HER 83“) – krug: DOLAZAK „Stvarno primanje … 03:00“ ne dobija mesto iz rečenice
+                // „Original EUR 1 za voz za Prahovo je stigao“
+                foreach (var d in t.Where(d => Mesto(d).Length == 0 && d.Vreme.HasValue && OznakeSaCifrom(d.Recenica).Overlaps(OznakeSaCifrom(izvor.Recenica))))
+                {
+                    d.MestoTekst = izvor.MestoTekst; d.MestoID = izvor.MestoID;
+                    d.Pouzdanost = Math.Max(d.Pouzdanost, izvor.Pouzdanost);
+                }
+            }
+            var izbaci = new HashSet<Dogadjaj>();
+            foreach (var g in l.Where(Vremenski).GroupBy(d => d.Tip + "|" + Mesto(d)))
+            {
+                var saVremenom = g.Where(d => d.Vreme.HasValue).ToList();
+                foreach (var dan in saVremenom.GroupBy(d => d.Vreme.Value.Date))
+                {
+                    var najbolji = dan.OrderByDescending(d => d.Pouzdanost).First();
+                    foreach (var d in dan) if (d != najbolji) izbaci.Add(d);
+                }
+                var bez = g.Where(d => !d.Vreme.HasValue).ToList();
+                if (saVremenom.Count > 0) foreach (var d in bez) izbaci.Add(d);
+                else foreach (var d in bez.OrderByDescending(d => d.Pouzdanost).Skip(1)) izbaci.Add(d);
+            }
+            return izbaci.Count == 0 ? l : l.Where(d => !izbaci.Contains(d)).ToList();
         }
 
         /// <summary>v3.0: vrednost kašnjenja („3 sata“, „24 delay“) – broj iz oznake voza („HER-SAD 81“) nikad; jedinica kao cela reč.</summary>

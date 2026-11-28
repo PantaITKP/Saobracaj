@@ -283,6 +283,42 @@ namespace Saobracaj.Agent.CimProvera.Baza
             return Regex.IsMatch(v, @"\d") ? v : null;
         }
 
+        /// <summary>v3.2.6 (B2): najniža ocena poklapanja imena stanice kada dokument nema šifru stanice (r12/r17/r62).</summary>
+        internal const int PragImenaBezSifre = 95;
+
+        /// <summary>
+        /// v3.2.6 (B2, posao 2001: „32300 GORNJI MILANOVAC“ → Milatovac): stanica nađena samo po približnom imenu (ocena ispod 0,95; sinonim i tačan naziv
+        /// su 1,00), a dokument nema šifru stanice – ne prihvata se (Gornji Milanovac nije železnička stanica). Kandidati idu u INTERNO.
+        /// </summary>
+        internal static Pogodak BezPribliznogImena(Pogodak st, string sifra, string naziv, string tekst, PodaciPosla p)
+        {
+            if (st == null || !st.Id.HasValue || st.Pouzdanost >= PragImenaBezSifre || Regex.Replace(sifra ?? "", @"\D", "").Length >= 5) return st;
+            var kand = st.Kandidati.Length > 0 ? st.Kandidati : st.Id.ToString();
+            p?.Interno.Add(naziv + " stanica „" + PodaciPosla.Skrati(Regex.Replace(tekst ?? "", @"\s+", " ").Trim(), 80) + "“ nađena samo po približnom imenu ("
+                           + (st.Pouzdanost / 100.0).ToString("0.00", CultureInfo.InvariantCulture) + ", bez šifre stanice) – nije upisana; kandidati: " + kand + " – proveriti.");
+            return new Pogodak { Tekst = st.Tekst, Pouzdanost = st.Pouzdanost, Kandidati = kand, Napomena = "samo približno ime (" + st.Pouzdanost + " < " + PragImenaBezSifre + "), bez šifre stanice – nije prihvaćeno" };
+        }
+
+        /// <summary>
+        /// v3.2.6 (B1, poslovi 1936 „samo uputna Subotica“ i 2001 „samo uputna Milatovac“): minimum za otvaranje posla – bar jedno od: otpravna I uputna
+        /// prepoznate u OP_Stanice; r62 (potpuna i pouzdana); broj kola ili spisak kola (u listu ili u istom mailu); šifra stanice r12/r17. Vraća null kada
+        /// je minimum ispunjen, inače razlog za INTERNO („premalo podataka za posao – ručna provera …“).
+        /// </summary>
+        internal static string IspodMinimuma(PodaciPosla p, CimList c, bool spisakUMailu)
+        {
+            bool Ima(string k) => p.V.TryGetValue(k, out var v) && v != null;
+            if (Ima("OtpravnaID") && Ima("UputnaID")) return null;
+            if (Citanje.LokalniCitac.KljucR62(c?.R62) != null) return null;
+            if (p.Kola.Count > 0 || (p.V.TryGetValue("BrojKola1", out var bk) && bk is int n && n > 0) || spisakUMailu) return null;
+            string Cif(string x) => Regex.Replace(x ?? "", @"\D", "");
+            if (Cif(c?.R16?.SifraStanice).Length >= 5 || Cif(c?.R10?.SifraStanice).Length >= 5 || Cif(T(c?.R12)).Length >= 5) return null;
+            var ima = new List<string>();
+            if (Ima("OtpravnaID")) ima.Add("otpravna"); if (Ima("UputnaID")) ima.Add("uputna");
+            if (Ima("PlatilacID")) ima.Add("platilac"); if (p.NetoKg > 0 || p.BrutoKg > 0 || p.TaraKg > 0) ima.Add("mase");
+            return "premalo podataka za posao – ručna provera (nema otpravne i uputne iz šifarnika, r62, broja ni spiska kola, ni šifre stanice r12/r17"
+                   + (ima.Count > 0 ? "; ima samo: " + string.Join(", ", ima) : "") + ")";
+        }
+
         public static PodaciPosla Napravi(CimList c, Dokument d, RezultatLista l, Poklapanje pk, PraviloKp kp, string naslovMaila = null, string posiljalacMaila = null)
         {
             var p = new PodaciPosla();
@@ -370,14 +406,17 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 if (po29.Id.HasValue && isti.Contains(po29.Id.Value) && po29.Id != otp.Id)
                 { po29.Napomena = "šifra " + sifraOtp + " pripada stanicama " + string.Join(", ", isti) + " – izabrana po mestu ispostavljanja (r29)"; po29.Pouzdanost = Math.Min(85, po29.Pouzdanost); otp = po29; }
             }
+            // v3.2.6 (B2, posao 2001: „GORNJI MILANOVAC“ → Milatovac 0,89): stanica samo iz približnog imena (ispod 0,95) bez šifre stanice se ne prihvata
+            otp = BezPribliznogImena(otp, sifraOtp, "Otpravna", otpTekst, p);
             p.Postavi("OtpravnaID", otp, otpSifra.Length == 0 && r62Stanica.Length > 0 ? "r16 / r62 (šifra stanice " + r62Stanica + ")" : "r16", fajl);
             var upTekst = !string.IsNullOrWhiteSpace(c.R10?.Stanica) ? c.R10.Stanica + "\n" + T(c.R10) : T(c.R10);
             var upSifra = !string.IsNullOrWhiteSpace(c.R10?.SifraStanice) ? c.R10.SifraStanice : T(c.R12);
             var up = pk.Stanica(upTekst, upSifra, c.R10?.Zemlja);
+            up = BezPribliznogImena(up, Regex.IsMatch(upSifra ?? "", @"\d{5}") ? upSifra : "", "Uputna", upTekst, p);
             p.Postavi("UputnaID", up, "r10/r12", fajl);
             // v3.1 (3.0.6 tačka 4.12, 1040 – „BAR MONTENEGRO“): otpravna / uputna sa upisanim nazivom koja nije nađena u šifarniku – INTERNO napomena
             foreach (var (kol, st, txt) in new[] { ("otpravna", otp, otpTekst), ("uputna", up, upTekst) })
-                if (!st.Id.HasValue && !string.IsNullOrWhiteSpace(txt))
+                if (!st.Id.HasValue && !string.IsNullOrWhiteSpace(txt) && !st.Napomena.StartsWith("samo približno ime", StringComparison.Ordinal))
                     p.Interno.Add(char.ToUpper(kol[0]) + kol.Substring(1) + " stanica „" + PodaciPosla.Skrati(Regex.Replace(txt, @"\s+", " ").Trim(), 80) + "“ nije u šifarniku (planiranje.OP_Stanice) – "
                                   + (st.Napomena.Length > 0 ? st.Napomena : "nije pronađena") + (st.Kandidati.Length > 0 ? "; kandidati: " + st.Kandidati : "") + " – proveriti.");
 
@@ -1045,9 +1084,20 @@ namespace Saobracaj.Agent.CimProvera.Baza
         }
 
         /// <summary>12-cifreni brojevi kola iz r18 i r21.</summary>
-        internal static List<string> KolaIzLista(CimList c) =>
-            (c.R18?.Stavke ?? new List<SifraTekst>()).Select(x => Regex.Replace(x.Tekst ?? "", @"\D", ""))
+        internal static List<string> KolaIzLista(CimList c)
+        {
+            var l = (c.R18?.Stavke ?? new List<SifraTekst>()).Select(x => Regex.Replace(x.Tekst ?? "", @"\D", ""))
                 .Concat(c.R21?.BrojeviKola ?? new List<string>()).Select(x => Regex.Replace(x ?? "", @"\D", "")).Where(x => x.Length == 12).Distinct().ToList();
+            // v3.2.6 (G5, posao 1935 CUV „Debrecen, 2 wagons“: r18 „3780 7923 340-9 37.200kg / 3780 7923 346-6 37.250kg“): broj kola uz masu u istoj stavci –
+            // broj kola iz tovarnog lista (UIC, ispravna kontrolna cifra) ima prednost nad brojem iz opisa robe u r21 („10 empty P wagon“)
+            foreach (var t in (c.R18?.Stavke ?? new List<SifraTekst>()).Select(x => x.Tekst).Concat(new[] { c.R18?.Tekst }))
+                foreach (Match m in Regex.Matches(t ?? "", @"(?<![\d.,])\d{2}\s?\d{2}\s?\d{4}\s?\d{3}\s?-?\s?\d(?![\d.,])"))
+                {
+                    var k = Regex.Replace(m.Value, @"\D", "");
+                    if (k.Length == 12 && BrojKolaUic.KontrolnaIspravna(k) && !l.Contains(k)) l.Add(k);
+                }
+            return l;
+        }
 
         /// <summary>v3.0 (0a.4): zbir u kg se zaokružuje jednom, na ceo kilogram, pa deli sa 1000 (SAD-HER 80: 694 940,48 kg → 694,940 t).
         /// Pojedinačne mase (spisak) se ne zaokružuju pre sabiranja.</summary>

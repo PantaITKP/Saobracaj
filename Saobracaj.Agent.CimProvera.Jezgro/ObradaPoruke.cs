@@ -204,19 +204,29 @@ namespace Saobracaj.Agent.CimProvera
             catch (Exception ex) { log?.Upozorenje("  događaji iz teksta maila nisu izdvojeni: " + ex.Message); }
             {
                 var razlog = Slanje.RazlogPreskakanja(m, cfg, !odlazni);
-                if (razlog != null)
-                {
-                    log.Info("  UID " + uid.Id + ": " + (razlog.StartsWith("sopstveni") ? razlog + " – preskočeno" : "preskočeno – " + razlog));
-                    // v3.2.5 (A6): sopstvene poruke agenta (izveštaji, INTERNO, sažetak) i automatske poruke ne daju događaje – ni u bazi ni u brojačima
-                    rez.Dogadjaji.Clear();
-                    ps.Status = "Preskoceno"; return Korak.Gotova;
-                }
+                var sopstvena = razlog != null && razlog.StartsWith("sopstveni");
                 // v3.2.5 (A7, UID 1124 „De-activation Request for priprema@“): mail koji nije saobraćajni (nalog, lozinka, dugme za potvrdu, bez reči o vozu,
                 // kolima, stanici ni dokumentu) – nema događaja, nema upisa, nema odgovora; ide u dnevni sažetak („Sumnjivi mailovi (phishing)“). Linkovi se
                 // nikad ne otvaraju (agent ne preuzima ništa sa adresa iz maila).
                 // pošiljalac iz sopstvenog domena (cpanel@kprevoz.co.rs – „mailbox almost full“, krug G3) nije phishing
-                var odS = m.From.Mailboxes.FirstOrDefault()?.Address ?? "";
-                var sumnjiv = cfg.JeInterni(odS) ? null : Radionica.IzvlacenjeDogadjaja.SumnjivMail(m.Subject, TeloMaila(m));
+                // v3.2.6 (C, UID 1269 From support@kprevoz.co.rs, Return-Path admin@mobile-jiuyouapp.com): izuzetak samo uz Return-Path iz našeg domena (ili cpanel@
+                // bez Return-Path-a); lažni pošiljalac iz našeg domena je sam po sebi znak phishing-a. Provera je pre „bez priloga“ (i za mailove bez priloga) i
+                // pre preskakanja automatskih poruka (UID 663 „no-reply@kprevoz.co.rs“, Return-Path support@zn-ch-ng28.com) – samo sopstvene poruke agenta se ne proveravaju.
+                string sumnjiv = null;
+                if (!sopstvena)
+                {
+                    var odS = m.From.Mailboxes.FirstOrDefault()?.Address ?? "";
+                    var (izuzet, lazniRp) = Radionica.IzvlacenjeDogadjaja.SopstveniDomen(odS, Radionica.IzvlacenjeDogadjaja.ReturnPath(m), cfg.JeInterni);
+                    if (lazniRp != null) log.Upozorenje("  UID " + uid.Id + ": pošiljalac " + odS + " je iz našeg domena, a Return-Path je " + lazniRp + " – lažni pošiljalac.");
+                    sumnjiv = izuzet ? null : Radionica.IzvlacenjeDogadjaja.SumnjivMail(m.Subject, TeloMaila(m), lazniRp);
+                }
+                if (razlog != null && sumnjiv == null)
+                {
+                    log.Info("  UID " + uid.Id + ": " + (sopstvena ? razlog + " – preskočeno" : "preskočeno – " + razlog));
+                    // v3.2.5 (A6): sopstvene poruke agenta (izveštaji, INTERNO, sažetak) i automatske poruke ne daju događaje – ni u bazi ni u brojačima
+                    rez.Dogadjaji.Clear();
+                    ps.Status = "Preskoceno"; return Korak.Gotova;
+                }
                 if (sumnjiv != null)
                 {
                     rez.Dogadjaji.Clear(); rez.Sumnjiv = sumnjiv;

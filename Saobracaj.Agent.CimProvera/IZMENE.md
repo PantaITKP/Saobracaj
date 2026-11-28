@@ -1,6 +1,17 @@
 ﻿# CimProvera – izmene programa
 
-## 2026-11-27 – 3.2.5: događaji iz teksta maila, referenca, mase (ODLUKE 17.14; NIJE postavljeno na server)
+## 2026-11-28 – 3.2.6: CMR nije CIM, minimum za posao, phishing sa lažnim domenom (ODLUKE 17.15; NIJE postavljeno na server)
+
+- **A:** nova vrsta strane `cmr` (u bazi OSTALO) – pre pravila CIM-a, bez API-ja, bez posla; delovi istog fajla „nije KP pošiljka“ + posao ispod minimuma → INTERNO „nesigurno“.
+- **B:** minimum za otvaranje posla (otpravna i uputna, r62, kola/spisak, šifra r12/r17) – inače INTERNO „premalo podataka“; stanica iz približnog imena (< 0,95, bez šifre) se ne prihvata; referenca/broj voza ima prednost nad poslom maila/niti ispod minimuma.
+- **C:** izuzetak sopstvenog domena samo uz naš Return-Path (ili cpanel@ bez njega); lažni pošiljalac iz našeg domena je znak phishing-a; provera i pre preskakanja automatskih poruka.
+- **D:** KOLA_ISKLJUCENA samo uz broj kola u rečenici i ne iz pitanja; „shunt out the train“ nije isključenje kola.
+- **E:** isti vremenski događaj (tip, mesto, dan) u istom mailu jednom – sa vremenom i najvećom pouzdanošću.
+- **F:** `Azuriraj-Agenta.ps1 -Sql` – 3 pokušaja, `-l 60`, poruka za ručno pokretanje u SSMS, zadatak se vraća u Enabled.
+- **G5:** broj kola iz r18 uz masu ima prednost nad r21; tara praznih kola do 45 t po kolima.
+- **SQL (pokreće korisnik, `Saobracaj\Planiranje\SQL\Ispravke\`):** `Ispravka_poslova_3.2.6.sql` (2001 i 1936 – brisanje, 1933 – referenca i ključ, 1935 – 2 kola, tara i bruto 74,45; CMR dokumenti → OSTALO; 1795 – brisanje kao zakomentarisan blok) i `Sinonim_Bar_3.2.6.sql` („Industrijski kolosek luke Bar“ → 27 Bar). Bez nove OP skripte.
+
+## 2026-11-27 – 3.2.5: događaji iz teksta maila, referenca, mase (ODLUKE 17.14; postavljeno 27.11. u 19:45, `cbd60fb`)
 
 - **A1:** predaja voza („hand over … at Subotica … at around 10 pm“) = ETA, i u mailu sa tovarnim listom; vreme „10 pm“; nov tip KOLA_ISKLJUCENA (broj kola u Vrednost, vezivanje po broju kola u tačno jednom poslu).
 - **A2:** KP obrazac „Status najave“ po poljima – ID_NAJAVE, BROJ_KOLA, ETA, POZICIJA (nov tip); IZ/DO nije POLAZAK/DOLAZAK.

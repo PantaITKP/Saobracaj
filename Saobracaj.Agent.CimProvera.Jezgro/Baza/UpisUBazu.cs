@@ -229,10 +229,27 @@ namespace Saobracaj.Agent.CimProvera.Baza
             var posloviMaila = new List<(int id, PodaciPosla p)>();
             var listovi = new List<ListPosla>();
             // v3.1 (3.0.6 tačka 2.3): list koji nije KP pošiljka (prevozni put bez Srbije) ne otvara posao
-            foreach (var l in r.Listovi.Concat(r.KopijeListova).Where(x => x.Cim != null && string.IsNullOrEmpty(x.Cim.NeprepoznatObrazac) && !x.NijeKp))
+            // v3.2.6 (B1): spisak kola u istom mailu je deo minimuma za posao – samo kada je u mailu jedan tovarni list (UID 1219: spisak „Apafa, 8 wg“ ne daje
+            // minimum listu „LOKO CIM … SUBOTICA, 3 wg.docx“ bez stanica i kola)
+            var sviListovi = r.Listovi.Concat(r.KopijeListova).ToList();
+            var tovarnihListova = sviListovi.Where(x => x.Cim != null).Select(x => x.Dokument?.Fajl + "|" + (x.Dokument?.Strane.FirstOrDefault() ?? 0)).Distinct().Count();
+            var spisakUMailu = tovarnihListova == 1 && dokumenti.Any(d => d.Tip == TipDokumenta.SpisakKola && d.Spisak.Count > 0 && d.Spisak[0].Kola.Count > 0);
+            foreach (var l in sviListovi.Where(x => x.Cim != null && string.IsNullOrEmpty(x.Cim.NeprepoznatObrazac) && !x.NijeKp))
             {
                 var p = PosaoIzDokumenata.Napravi(l.Cim, l.Dokument, l, pk, kp, m.Naslov, m.Posiljalac);
                 if (p.KljucPosiljke == null) { ishod.Napomene.Add(l.Oznaka + ": tovarni list bez ključa pošiljke – posao nije upisan"); continue; }
+                // v3.2.6 (B1, 1936/2001): bez minimuma podataka posao se ne otvara – INTERNO
+                if (PosaoIzDokumenata.IspodMinimuma(p, l.Cim, spisakUMailu) is string malo)
+                {
+                    var poruka = l.Oznaka + ": " + malo + " – posao nije otvoren.";
+                    // v3.2.6 (A2, UID 1305: str. 1 i 3 „nije KP pošiljka“, str. 2 posao samo iz r10): drugi delovi istog fajla nisu KP pošiljka
+                    if (sviListovi.Any(x => x != l && x.NijeKp && x.Dokument != null && l.Dokument != null && IstiFajl(x.Dokument.Fajl, l.Dokument.Fajl)))
+                        poruka = l.Oznaka + ": nesigurno: delovi istog dokumenta se ne slažu (drugi listovi u „" + l.Dokument.Fajl + "“ nisu KP pošiljka) – posao nije otvoren.";
+                    foreach (var x in p.Interno) if (!ishod.Interno.Contains(x)) ishod.Interno.Add(x);
+                    ishod.Interno.Add(poruka);
+                    ishod.Napomene.Add(poruka);
+                    continue;
+                }
                 var did = DokId(l.Dokument?.Fajl);
                 listovi.Add(new ListPosla { P = p, DokId = did, Oznaka = l.Oznaka, SviDokumenti = did.HasValue ? new List<int> { did.Value } : new List<int>() });
             }
@@ -332,6 +349,13 @@ AND Kreirano >= DATEADD(day, -@dana, SYSDATETIME())" + Iz(), "@j", id, "@v", p.B
             // v3.0.1 (5): mail bez svog posla (bez dokumenata) – veza redom: nit, ID najave, broj voza / referenca, relacija + datum;
             // bez sigurne veze događaj ostaje bez posla, sa kandidatima (rezultat.json / ANALIZA.md)
             var veza = poslovi.Count > 0 ? "posao maila" : "";
+            // v3.2.6 (B3, UID 1305 → 2001 „samo uputna Milatovac“, a tekst „trailer on HER-SAD 86“ → 1858): posao maila ispod minimuma ne odlučuje kada mail
+            // ima referencu ili broj voza drugog posla
+            if (poslovi.Count > 0 && PrednostOznake(m, poslovi.Where(x => x.HasValue).Select(x => x.Value), "posla maila") is var boljiMail && boljiMail.HasValue)
+            {
+                poslovi = new List<int?> { boljiMail.Value.id }; veza = boljiMail.Value.veza;
+                ishod.Napomene.Add("događaji vezani za posao " + boljiMail.Value.id + " (" + veza + ")");
+            }
             var kandidati = new List<string>();
             if (poslovi.Count == 0)
             {

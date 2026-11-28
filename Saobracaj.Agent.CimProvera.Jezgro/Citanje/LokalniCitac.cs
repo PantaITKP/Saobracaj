@@ -253,7 +253,32 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         }
 
         /// <summary>Tekst zaglavlja strane (gornjih 9 %) – za G12 (informativni ispis, „Nem fuvarlevél“).</summary>
-        private static string Zaglavlje(Strana s) => string.Join(" ", Raspored.Linije(s.Reci.Where(w => w.Cy < 0.09).ToList()).Select(l => l.Tekst));
+        private static string Zaglavlje(Strana s) => Zaglavlje(s, 0.09);
+
+        private static string Zaglavlje(Strana s, double visina) => string.Join(" ", Raspored.Linije(s.Reci.Where(w => w.Cy < visina).ToList()).Select(l => l.Tekst));
+
+        /// <summary>
+        /// v3.2.6 (A): strana je CMR (drumski tovarni list) – vraća znake (za log) ili null. Znak CMR-a: „CMR“ kao reč („Destinataire du CMR“, „CMR
+        /// Beförderungsdokument“), „Lettre de voiture internationale“, „Internationaler Frachtbrief“, Konvencija o ugovoru o međunarodnom drumskom
+        /// prevozu robe, „Frachtführer“ (drumski prevoznik; CIM kaže „Beförderer“). Uslov: nijedna oznaka CIM-a – „CIM/CUV“ u zaglavlju strane, natpis
+        /// „Frachtbrief CIM / Lettre de voiture CIM / Wagenbrief“, šifra stanice UIC sa kontrolnom cifrom (r12/r17/r62).
+        /// </summary>
+        internal static string CmrZnaci(string tekst, string zaglavlje)
+        {
+            var t = " " + TekstUtil.Kljuc(tekst ?? "") + " ";
+            var z = " " + TekstUtil.Kljuc(zaglavlje ?? "") + " ";
+            var znaci = new List<string>();
+            // „CMR“ kao reč samo u zaglavlju strane ili u izrazu CMR-a – carinske deklaracije (EX/EAD, krug: „Zaduženje ID 1711 HROM3839“) navode „N730 CMR“ kao
+            // prethodni dokument, a nisu CMR
+            if (Regex.IsMatch(z, @" cmr ") || Regex.IsMatch(t, @" (du|des) cmr | cmr (beforderungsdokument|frachtbrief|consignment note)| (international consignment note|frachtbrief cmr|lettre de voiture cmr) ")) znaci.Add("CMR");
+            foreach (var k in new[] { "lettre de voiture internationale", "internationaler frachtbrief", "transport international de marchandises par route", "miedzynarodowy samochodowy list przewozowy",
+                                      "international carriage of goods by road", "medjunarodnom drumskom", "medunarodnom drumskom", "drumski tovarni list", "frachtfuhrer" })
+                if (t.Contains(" " + k)) znaci.Add(k);
+            if (znaci.Count == 0) return null;
+            var cim = Regex.IsMatch(z, @" (cim|cuv) ") || new[] { "frachtbrief cim", "lettre de voiture cim", "consignment note cim", "wagenbrief", "lettre wagon", "cim tasima", "wagon note cuv" }.Any(k => t.Contains(" " + k))
+                      || SifraStaniceUic.IsMatch(tekst ?? "");
+            return cim ? null : "CMR – drumski tovarni list (" + string.Join(", ", znaci.Distinct()) + "; bez oznaka CIM-a)";
+        }
 
         /// <summary>
         /// Odeljci „Rovat 7 / Feld 7“, „Rovat 13 / Feld 13“ (dodatni list, mađarski spisak kola) → rubrike 7 i 13 poslednjeg pročitanog
@@ -382,6 +407,9 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             bool ImeIma(params string[] k) => imeIma(k);
             string Vrati(string tip) => tip;
 
+            // v3.2.6 (A, UID 1305 „4255_001.pdf“, INEOS „Lieferschein / CMR Beförderungsdokument“): CMR – drumski tovarni list – pre svih pravila CIM-a.
+            // „Recipient of Consignment Note“ u zaglavlju CMR-a nije natpis obrasca CIM. CMR se ne proverava, ne ide na API i nikad ne otvara posao.
+            if (CmrZnaci(s.Tekst, Zaglavlje(s, 0.15)) is string cmr) { nadjeno.Add(cmr); return Vrati(TipDokumenta.Cmr); }
             var spisakTekst = ExcelCitac.SpisakKljucevi.Any(k => t.Contains(TekstUtil.Kljuc(k)));
             var formaCim = CimKljucevi.Any(k => t.Contains(TekstUtil.Kljuc(k)));
             var sidara = sablon.BrojSidara(s.Reci);
@@ -879,6 +907,10 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                         break;
                     case TipDokumenta.DozvolaOtpad:
                         var co = new CarinskiPodaci(); DopuniEwc(co, s); dok.Carinski.Add(co);
+                        break;
+                    case TipDokumenta.Cmr:
+                        // v3.2.6 (A): CMR se ne proverava i ne otvara posao – samo opis (znaci iz TipStrane)
+                        dok.Opis = razlogTipa.Length > 0 ? razlogTipa : "CMR – drumski tovarni list";
                         break;
                     case TipDokumenta.Najava:
                         // v2.8.3: najava voza se ne proverava; u log samo broj voza, stanice, broj kola, težina, dužina i ETA

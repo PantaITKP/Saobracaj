@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
@@ -68,6 +68,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
                     ids.AddRange(Kolona(sql, arg.ToArray()).Select(Broj).Where(x => x > 0));
                 }
                 var r = Jedan(ids, "nit (In-Reply-To/References)");
+                // v3.2.6 (B3): nit vodi na posao ispod minimuma (2001), a mail ima referencu / broj voza drugog posla (HER-SAD86 → 1858)
+                if (r.id.HasValue && PrednostOznake(m, new[] { r.id.Value }, "posla iz niti") is var bolji && bolji.HasValue) return (bolji.Value.id, bolji.Value.veza, new List<string>());
                 if (r.id.HasValue) return r;
             }
             var nit = NaslovNiti(m.Naslov);
@@ -78,6 +80,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 using (var rd = cmd.ExecuteReader())
                     while (rd.Read()) if (NaslovNiti(rd.GetString(1)) == nit) ids.Add(rd.GetInt32(0));
                 var r = Jedan(ids, "nit (isti naslov bez RE/FW)");
+                // v3.2.6 (B3): nit vodi na posao ispod minimuma (2001), a mail ima referencu / broj voza drugog posla (HER-SAD86 → 1858)
+                if (r.id.HasValue && PrednostOznake(m, new[] { r.id.Value }, "posla iz niti") is var bolji && bolji.HasValue) return (bolji.Value.id, bolji.Value.veza, new List<string>());
                 if (r.id.HasValue) return r;
             }
 
@@ -110,33 +114,10 @@ namespace Saobracaj.Agent.CimProvera.Baza
             }
 
             // (3) broj voza ili referenca posla (r8): iz događaja BROJ_VOZA, naslova i teksta maila
-            var oznake = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var d in m.Dogadjaji.Where(d => d.Tip == "BROJ_VOZA")) if (NormOznaka(d.Vrednost).Length >= 3) oznake.Add(NormOznaka(d.Vrednost));
-            var bvN = ExcelCitac.BrojVoza(m.Naslov);
-            if (NormOznaka(bvN).Length >= 3) oznake.Add(NormOznaka(bvN));
-            var posloviRef = new List<(int id, string refN, string vozN, string refT)>();
-            using (var cmd = Komanda("SELECT ID, ISNULL(Referenca, '') FROM planiranje.tmpJobs WHERE Kreirano >= DATEADD(day, -30, @t)" + Iz(), "@t", m.Primljeno))
-            using (var rd = cmd.ExecuteReader())
-                while (rd.Read())
-                {
-                    var refT = rd.GetString(1);
-                    // v3.2.5 (A5/B, UID 1016/1144 → 1734 „empty“): referenca koja ne prolazi pravilo reference (bez cifre, obična reč, rečenica) ne vezuje
-                    if (PosaoIzDokumenata.NijeOznakaReference(refT) != null) refT = "";
-                    posloviRef.Add((rd.GetInt32(0), NormOznaka(refT), NormOznaka(ExcelCitac.BrojVozaIzReference(refT)), refT));
-                }
-            var celeOznake = CeleOznake(m.Naslov);
-            var poOznaci = new List<(int id, string opis)>();
-            foreach (var p in posloviRef)
             {
-                if (p.vozN.Length >= 3 && oznake.Contains(p.vozN)) poOznaci.Add((p.id, "broj voza = " + p.vozN));
-                // v3.2.5 (A5): referenca samo kao cela oznaka (reč ili niz susednih reči naslova), nikad deo teksta
-                else if (p.refN.Length >= 4 && (oznake.Contains(p.refN) || celeOznake.Contains(p.refN))) poOznaci.Add((p.id, "referenca = " + p.refT.Trim()));
-            }
-            if (poOznaci.Count > 0)
-            {
-                var ids = poOznaci.Select(x => x.id).Distinct().ToList();
-                var r = Jedan(ids, ids.Count == 1 ? poOznaci.First().opis : "broj voza / referenca");
-                if (r.id.HasValue) return r;
+                var (oid, opis, oids) = PoOznaci(m);
+                if (oid.HasValue) return (oid, opis, new List<string>());
+                foreach (var j in oids) kandidati.Add("posao " + j + ": broj voza / referenca");
             }
 
             // (4) relacija iz naslova („Surčin – Alesd“, „Bor teretna - Subotica gr“) + datum ± 5 dana
@@ -166,6 +147,60 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 }
             }
             return (null, null, kandidati.Distinct().Take(10).ToList());
+        }
+
+        /// <summary>
+        /// Korak (3) vezivanja: broj voza ili referenca posla (r8) iz događaja BROJ_VOZA, naslova i teksta maila – samo cela oznaka (v3.2.5 A5).
+        /// Vraća posao kada je tačno jedan, opis veze („referenca = HER-SAD86“) i sve nađene poslove.
+        /// </summary>
+        internal (int? id, string opis, List<int> ids) PoOznaci(MailZaUpis m)
+        {
+            var oznake = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var d in m.Dogadjaji.Where(d => d.Tip == "BROJ_VOZA")) if (NormOznaka(d.Vrednost).Length >= 3) oznake.Add(NormOznaka(d.Vrednost));
+            var bvN = ExcelCitac.BrojVoza(m.Naslov);
+            if (NormOznaka(bvN).Length >= 3) oznake.Add(NormOznaka(bvN));
+            var posloviRef = new List<(int id, string refN, string vozN, string refT)>();
+            using (var cmd = Komanda("SELECT ID, ISNULL(Referenca, '') FROM planiranje.tmpJobs WHERE Kreirano >= DATEADD(day, -30, @t)" + Iz(), "@t", m.Primljeno))
+            using (var rd = cmd.ExecuteReader())
+                while (rd.Read())
+                {
+                    var refT = rd.GetString(1);
+                    // v3.2.5 (A5/B, UID 1016/1144 → 1734 „empty“): referenca koja ne prolazi pravilo reference (bez cifre, obična reč, rečenica) ne vezuje
+                    if (PosaoIzDokumenata.NijeOznakaReference(refT) != null) refT = "";
+                    posloviRef.Add((rd.GetInt32(0), NormOznaka(refT), NormOznaka(ExcelCitac.BrojVozaIzReference(refT)), refT));
+                }
+            var celeOznake = CeleOznake(m.Naslov);
+            var poOznaci = new List<(int id, string opis)>();
+            foreach (var p in posloviRef)
+            {
+                if (p.vozN.Length >= 3 && oznake.Contains(p.vozN)) poOznaci.Add((p.id, "broj voza = " + p.vozN));
+                // v3.2.5 (A5): referenca samo kao cela oznaka (reč ili niz susednih reči naslova), nikad deo teksta
+                else if (p.refN.Length >= 4 && (oznake.Contains(p.refN) || celeOznake.Contains(p.refN))) poOznaci.Add((p.id, "referenca = " + p.refT.Trim()));
+            }
+            var ids = poOznaci.Select(x => x.id).Distinct().ToList();
+            return ids.Count == 1 ? (ids[0], poOznaci.First().opis, ids) : ((int?)null, null, ids);
+
+        }
+
+        /// <summary>
+        /// v3.2.6 (B3): posao u bazi je ispod minimuma (B1) – nema otpravnu i uputnu, r62 ključ, broj kola ni spisak kola (teretnicu). Takav posao
+        /// (2001 „samo uputna Milatovac“) ne odlučuje vezu događaja kada mail ima referencu ili broj voza drugog posla.
+        /// </summary>
+        internal bool PosaoIspodMinimuma(int jobId)
+        {
+            var x = Skalar(@"SELECT CASE WHEN (j.OtpravnaID IS NOT NULL AND j.UputnaID IS NOT NULL) OR j.KljucPosiljke LIKE 'r62:%' OR ISNULL(j.BrojKola1, 0) > 0 OR ISNULL(j.BrojKola2, 0) > 0
+  OR EXISTS (SELECT 1 FROM planiranje.tmpTeretnica t WHERE t.JobID = j.ID) THEN 0 ELSE 1 END FROM planiranje.tmpJobs j WHERE j.ID = @j", "@j", jobId);
+            return x != null && Convert.ToInt32(x) == 1;
+        }
+
+        /// <summary>v3.2.6 (B3): posao iz niti ili posao maila je ispod minimuma – posao po referenci / broju voza ima prednost (null = nema boljeg).</summary>
+        internal (int id, string veza)? PrednostOznake(MailZaUpis m, IEnumerable<int> slabi, string sta)
+        {
+            var l = slabi.Distinct().ToList();
+            if (l.Count == 0 || !l.All(PosaoIspodMinimuma)) return null;
+            var (oid, opis, _) = PoOznaci(m);
+            if (!oid.HasValue || l.Contains(oid.Value)) return null;
+            return (oid.Value, opis + " (prednost nad " + sta + " " + string.Join(", ", l) + " – posao ispod minimuma podataka)");
         }
 
         /// <summary>

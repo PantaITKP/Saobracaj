@@ -377,6 +377,7 @@ namespace Saobracaj.Agent.CimProvera
                         return Regex.IsMatch(ime, @"train ?list|load ?list|ladeliste") || d.Spisak.Any(s => s.Kola.Count > 0 && s.Kola.All(k => k.Uti.Count > 0) && Regex.IsMatch(ime, "train|load"))
                             ? "spisak tovarnih jedinica" : "spisak kola";
                     case TipDokumenta.SastavVoza: return "izveštaj o sastavu voza (ne proverava se)";
+                    case TipDokumenta.Cmr: return "CMR – drumski tovarni list (ne proverava se, bez posla)";
                     case TipDokumenta.SpisakJedinica: return "spisak tovarnih jedinica";
                     case TipDokumenta.Cit7: return "CIT 7 – naknadni zahtev (interni izveštaj)";
                     case TipDokumenta.DodatniList: return "dodatni list";

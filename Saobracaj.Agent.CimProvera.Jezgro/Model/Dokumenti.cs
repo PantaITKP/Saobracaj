@@ -454,6 +454,11 @@ namespace Saobracaj.Agent.CimProvera.Model
         public const string Cit7 = "cit7";
         /// <summary>v2.8.3: spisak tovarnih jedinica (UTI: kontejneri, poluprikolice – „LKWA 0509677“) bez brojeva kola; ne proverava se.</summary>
         public const string SpisakJedinica = "spisak_jedinica";
+        /// <summary>
+        /// v3.2.6 (A, UID 1305 „4255_001.pdf“ LKW Walter / INEOS): CMR – drumski tovarni list (Frachtbrief / Lettre de voiture internationale, „Destinataire du CMR“,
+        /// Frachtführer). Čuva se kao dokument (u bazi OSTALO), ne proverava se po pravilima CIM-a i nikad ne otvara posao.
+        /// </summary>
+        public const string Cmr = "cmr";
         public const string Ostalo = "ostalo";
 
         public static readonly string[] Sve =

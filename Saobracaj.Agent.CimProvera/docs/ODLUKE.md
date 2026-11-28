@@ -1,4 +1,4 @@
-# CimProvera – odluke i izuzeci od GLV-CIM
+﻿# CimProvera – odluke i izuzeci od GLV-CIM
 
 Glavni izvor poslovnih odluka za agenta CimProvera (alat CimRadionica je ukinut u 3.1 – odeljak 16.8). Ažurira se u svakom zadatku.
 Za svaku stavku su navedeni datum (ako je poznat) i izvor u zagradi. Važi poslednja odluka; zamenjene stavke su označene „~~zamenjeno~~“ ili „(zamenjuje …)“.
@@ -1529,3 +1529,19 @@ Uzrok: tri greške kruga 3.2.1 su iste vrste – kasniji dokument je brisao ili 
 - **`--proveri-folder --nastavi`:** redovi Provera ranije provere se ne brišu na početku (provera nastavka na postojeće poslove – test G4).
 
 **Ostaje kako jeste (čeka odluku):** HER-SAD/SAD-HER shuttle, Bor 55/56, `_bez_posla`, prava na „Agent CIM“, folder pri prenosu u OP_Jobs.
+
+### 17.15 v3.2.6 – CMR nije CIM, minimum za posao, phishing sa lažnim domenom (PROMPT_v3.2.6, 28.11., posle prvog dana rada 3.2.5)
+
+**A. CMR (drumski tovarni list)** je posebna vrsta strane `cmr` (u bazi OSTALO). Znaci: „CMR“ u zaglavlju strane ili u izrazu CMR-a („Destinataire du CMR“, „CMR Beförderungsdokument“, „International consignment note“) – ne sama reč u tekstu (carinske deklaracije navode „N730 CMR“ kao prethodni dokument), „Lettre de voiture internationale“, „Internationaler Frachtbrief“, Konvencija o međunarodnom drumskom prevozu robe, „Frachtführer“ (CIM kaže „Beförderer“); uslov – nijedna oznaka CIM-a (CIM/CUV u zaglavlju strane, „Frachtbrief CIM / Lettre de voiture CIM / Wagenbrief“, šifra stanice UIC sa kontrolnom cifrom). Prepoznaje se pre svih pravila CIM-a (natpis „Recipient of Consignment Note“ u zaglavlju CMR-a nije natpis obrasca CIM – UID 1305), ne proverava se, ne ide na API i nikad ne otvara posao. Strane istog fajla od kojih su neke „nije KP pošiljka“, a jedna daje posao ispod minimuma → INTERNO „nesigurno: delovi istog dokumenta se ne slažu“, bez posla.
+
+**B. Minimum za otvaranje posla:** bar jedno od – otpravna I uputna iz OP_Stanice; r62 (potpuna, pouzdana); broj kola ili spisak kola (spisak iz istog maila samo kada je u mailu jedan tovarni list); šifra stanice r12/r17. Inače INTERNO „premalo podataka za posao – ručna provera“, bez posla (1936, 2001). **Stanica iz približnog imena** (ocena ispod 0,95, bez šifre stanice) se ne prihvata – kandidati u INTERNO („Gornji Milanovac“ → Milatovac). **Vezivanje događaja:** posao maila ili posao iz niti koji je ispod minimuma ne odlučuje kada mail ima referencu ili broj voza drugog posla (HER-SAD86 → 1858); u vezi piše „(prednost nad … – posao ispod minimuma podataka)“.
+
+**C. Phishing:** izuzetak „pošiljalac iz našeg domena“ važi samo kada je i Return-Path iz našeg domena, ili za poznatu sistemsku adresu (cpanel@, mailer-daemon@, postmaster@) bez Return-Path-a. Lažni pošiljalac iz našeg domena (From kprevoz.co.rs, Return-Path tuđi – UID 663, 851, 1269) je sam po sebi znak: uz još jedan znak je sumnjiv i kada pominje voz/kola, a sam – kada ne pominje saobraćaj; uvek upozorenje u logu. Provera ide pre „bez priloga“ i pre preskakanja automatskih poruka (no-reply@…); ne proveravaju se samo sopstvene poruke agenta.
+
+**D. KOLA_ISKLJUCENA** samo iz rečenice sa brojem kola (UIC, ispravna kontrolna cifra) koja nije pitanje; „shunt out the train“ (ceo voz) nije isključenje kola; nema više broja kola „iz celog maila“ ni događaja bez vrednosti.
+
+**E. Ista vest dva puta:** u istom mailu vremenski događaji (ETA, ETD, DOLAZAK, POLAZAK) istog tipa, mesta i dana su jedan događaj – ostaje onaj sa vremenom i najvećom pouzdanošću; događaj bez vremena se spaja sa istim tipom i mestom koji ima vreme. Kada je za taj tip u mailu samo jedno mesto i ono je bez vremena, događaj sa vremenom bez mesta dobija to mesto – samo kada dve rečenice dele oznaku sa cifrom (broj avize/voza, „44288/26“), tj. kada su ista vest (UID 1270: mađarska i engleska rečenica preko dva reda).
+
+**F. `Azuriraj-Agenta.ps1 -Sql`:** 3 pokušaja na 10 s, login timeout 60 s (`sqlcmd -l 60`); ako ne prođe – „SQL nije pokrenut – pokreni ručno u SSMS: <putanja>“, a zadatak se ipak vraća u Enabled (izmene baze su samo kompatibilne).
+
+**G5 (posao 1935):** broj kola iz r18 tovarnog lista (UIC broj uz masu u istoj stavci, „3780 7923 340-9 37.200kg“) ima prednost nad brojem iz opisa robe u r21 („10 empty P wagon“). Gornja granica tare praznih kola je 45 t po kolima (bilo 35 – cisterne za TNG imaju ~37 t; odluka Claude-a, korisnik može da vrati).

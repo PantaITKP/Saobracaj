@@ -12,6 +12,7 @@
 #   3. rezervna kopija backup-pre-<verzija>-<datum> (svi fajlovi koji se menjaju), provera hesa
 #   4. kopiranje fajlova build-a koji se razlikuju od servera, provera hesa; config, *.dpapi, stanje agenta, nulta tacka, logovi i arhiva se NE diraju
 #   5. SQL (samo ako je zadat -Sql; samo kompatibilne izmene: nove kolone NULL, ogranicenja samo prosirena) - pre ponovnog ukljucivanja
+#      (v3.2.6: 3 pokusaja na 10 s, login timeout 60 s; ako ne prodje - poruka "SQL nije pokrenut - pokreni rucno u SSMS", zadatak se ipak ukljucuje)
 #   6. ponovno ukljucivanje zadatka (Enable) i jedan prolaz odmah (schtasks /run)
 #   7. provera prvog prolaza u logu: verzija, rezim Test, API, nulta tacka ista, obradjeni mailovi iz pauze, bez ERROR
 # Ne radi u 07:05-07:15 ni u 15:05-15:15 (arhiviranje 07:10 / 15:10). Mailovi koji stignu za vreme pauze ostaju u sanducetu i agent ih obradi
@@ -221,17 +222,35 @@ if ((Hes (Join-Path $Folder 'Saobracaj.Agent.CimProvera.exe.config')) -eq $hesCf
 Ok ("verzija na serveru: " + (Verzija $Exe))
 
 # ------------------------------------------------------------------------------------------- 5. SQL
+# v3.2.6 (F, 27.11.: "Unable to complete login process due to delay in opening server connection"): svaki SQL skript ima 3 pokusaja na 10 s i login
+# timeout 60 s (-l 60). Skriptovi za -Sql su ponovljivi (OP_9xx: "moze vise puta"). Ako ne prodje: jasna poruka da se pokrene rucno u SSMS, a zadatak se
+# vraca u Enabled kao i inace (program radi i bez SQL-a - izmene baze su samo kompatibilne).
+function SqlSkript([string]$s) {
+    $poslednji = ''
+    for ($i = 1; $i -le 3; $i++) {
+        $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+        try { $out = & sqlcmd -S "$Server\SQLEXPRESS2008K" -d Perftech_Beograd -E -b -l 60 -f 65001 -i $s 2>&1; $kod = $LASTEXITCODE }
+        catch { $out = @($_.Exception.Message); $kod = -1 }
+        finally { $ErrorActionPreference = $eap }
+        if ($kod -eq 0) { return @{ Ok = $true; Izlaz = $out } }
+        $poslednji = (@($out) | ForEach-Object { "$_" }) -join ' '
+        Paznja ("SQL $s - pokusaj $i od 3 nije uspeo (kod $kod): " + $poslednji)
+        if ($i -lt 3) { Start-Sleep -Seconds 10 }
+    }
+    return @{ Ok = $false; Izlaz = $poslednji }
+}
+$sqlNijePokrenut = @()
 if ($Sql) {
     Korak '5. SQL (samo kompatibilne izmene: nove kolone NULL, ogranicenja samo prosirena)'
     foreach ($s in $Sql) {
-        $out = sqlcmd -S "$Server\SQLEXPRESS2008K" -d Perftech_Beograd -E -b -f 65001 -i $s 2>&1
-        if ($LASTEXITCODE -ne 0) { Paznja ("SQL $s nije uspeo: " + ($out -join ' ')); Paznja 'zadatak ostaje ISKLJUCEN - javiti Claude-u (program je vec zamenjen; za vracanje: -Vrati)'; exit 1 }
-        Ok "SQL $s"; $out | Select-Object -Last 6 | ForEach-Object { Info $_ }
+        $r = SqlSkript $s
+        if ($r.Ok) { Ok "SQL $s"; @($r.Izlaz) | Select-Object -Last 6 | ForEach-Object { Info $_ } }
+        else { $sqlNijePokrenut += $s; Paznja ("SQL nije pokrenut - pokreni rucno u SSMS: $s") }
     }
 } else { Korak '5. SQL: nema (ova verzija ne menja bazu)' }
 
 # ------------------------------------------------------------------------------------------- 6. ukljucivanje i 7. provera prvog prolaza
-if (-not $bioUkljucen) { Write-Host ''; Write-Host ("GOTOVO. Program je zamenjen (pauza " + [int]((Get-Date) - $pauza).TotalSeconds + " s). Zadatak obrade je bio iskljucen i ostaje iskljucen.") -ForegroundColor Green; exit 0 }
+if (-not $bioUkljucen) { foreach ($s in $sqlNijePokrenut) { Write-Host ('PAZNJA: SQL nije pokrenut - pokreni rucno u SSMS: ' + $s) -ForegroundColor Yellow }; Write-Host ''; Write-Host ("GOTOVO. Program je zamenjen (pauza " + [int]((Get-Date) - $pauza).TotalSeconds + " s). Zadatak obrade je bio iskljucen i ostaje iskljucen.") -ForegroundColor Green; exit 0 }
 Korak '6. Ukljucivanje zadatka obrade (Enable) i jedan prolaz odmah'
 Ukljuci
 $start = Get-Date
@@ -240,5 +259,6 @@ Ok ('zadatak: ' + (StanjeZadatka) + '; pauza je trajala ' + [int]($start - $pauz
 Korak '7. Provera prvog prolaza u logu (do 5 min)'
 $ok = ProveriPrviProlaz $start $verzijaNova $nulta
 Write-Host ''
+foreach ($s in $sqlNijePokrenut) { Write-Host ("PAZNJA: SQL nije pokrenut - pokreni rucno u SSMS: $s") -ForegroundColor Yellow }
 if ($ok) { Write-Host ("GOTOVO. Agent radi sa programom " + (Verzija $Exe) + "; mailovi iz pauze su u prvom prolazu. Rezervna kopija: $bk") -ForegroundColor Green }
 else { Write-Host ("PAZNJA: proveriti izlaz iznad i javiti Claude-u. Vracanje: Azuriraj-Agenta.ps1 -Vrati `"$bk`"") -ForegroundColor Yellow; exit 2 }
