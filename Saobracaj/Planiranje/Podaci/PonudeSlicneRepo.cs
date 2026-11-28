@@ -13,13 +13,15 @@ namespace Saobracaj.Planiranje.Podaci
         internal int LargoUkupno;       // stavki ponuda u Largu (pogled OP_vPonudaLargo), bez filtera
         internal int LargoSaNHM;        // od toga sa prepoznatim NHM-om
         internal bool ImaOsnovu;        // pogled ima KmOsnov (OP_037), pa se daljina poredi samo sa km iste osnove
+        internal bool Odseceno;         // nađeno je više od NajviseRedova: prikazane su najnovije
+        internal bool OdsecenoCitanje;  // uz filter relacije pregledano je samo najnovijih NajviseZaRelaciju stavki
     }
 
     // Pretraga sličnih ponuda (odeljak 8.2 specifikacije ponuda): naše stavke i stavke iz Larga (OP_vPonudaSlicne).
     internal static class PonudeSlicneRepo
     {
         internal const int NajviseRedova = 3000;
-        private const int NajviseZaRelaciju = 50000;
+        internal const int NajviseZaRelaciju = 50000;
 
         // Partneri koji imaju ponude (naše ili iz Larga), sa brojem stavki, za listu sa čekiranjem.
         internal static DataTable Partneri()
@@ -65,7 +67,7 @@ namespace Saobracaj.Planiranje.Podaci
                       "OR (Km IS NOT NULL AND KmOsnov = @osn AND (@od IS NULL OR Km >= @od) AND (@do IS NULL OR Km <= @do))) "
                     : "AND ((@od IS NULL AND @do IS NULL) OR (Km IS NULL AND @bez = 1) OR (Km IS NOT NULL AND (@od IS NULL OR Km >= @od) AND (@do IS NULL OR Km <= @do))) ";
                 r.Tabela = Db.Table(c, null,
-                    "SELECT TOP " + citaj + " Izvor, Ponuda, Datum, Partner, Relacija, Km, " +
+                    "SELECT TOP " + (citaj + 1) + " Izvor, Ponuda, Datum, Partner, Relacija, Km, " +
                     (r.ImaOsnovu ? "CASE KmOsnov WHEN N'KOMERCIJALNI' THEN N'komercijalni' WHEN N'MREZNI' THEN N'mrežni' END" : "CAST(NULL AS nvarchar(12))") + " AS [Osnova km], " +
                     "NHM, Bruto, EUR, Valuta, PonudaID, StavkaID, LargoPonStPon " +
                     "FROM planiranje.OP_vPonudaSlicne " +
@@ -79,12 +81,19 @@ namespace Saobracaj.Planiranje.Podaci
                 r.LargoSaNHM = u.IsNull("SaNHM") ? 0 : Convert.ToInt32(u["SaNHM"]);
             }
 
+            // Red više od granice kaže da li ima još (TOP n + 1), pa poruka o odsecanju nije pogađanje po broju redova.
+            if (r.Tabela.Rows.Count > citaj)
+            {
+                r.Tabela.Rows.RemoveAt(r.Tabela.Rows.Count - 1);
+                if (reci.Count == 0) r.Odseceno = true; else r.OdsecenoCitanje = true;
+            }
             if (reci.Count == 0) return r;
             DataTable filtrirano = r.Tabela.Clone();
             foreach (DataRow red in r.Tabela.Rows)
             {
-                if (filtrirano.Rows.Count >= NajviseRedova) break;
-                if (reci.All(Reci(Convert.ToString(red["Relacija"])).Contains)) filtrirano.ImportRow(red);
+                if (!reci.All(Reci(Convert.ToString(red["Relacija"])).Contains)) continue;
+                if (filtrirano.Rows.Count >= NajviseRedova) { r.Odseceno = true; break; }
+                filtrirano.ImportRow(red);
             }
             r.Tabela = filtrirano;
             return r;

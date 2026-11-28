@@ -219,9 +219,14 @@ namespace Saobracaj.Planiranje.Forme
             var mase = new List<int>();
             foreach (string deo in (tekst ?? "").Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries))
             {
+                string t = deo.Replace(" ", "");
+                if (t.Length == 0) continue;   // „2000, “ dok se kuca sledeća masa
+                // Tačka je samo razdvajač hiljada („1.200“): „150.5“ je greška, a ne 1505 t.
+                string[] grupe = t.Split('.');
+                bool hiljade = grupe.Length == 1 || (grupe[0].Length >= 1 && grupe[0].Length <= 3 && grupe.Skip(1).All(g => g.Length == 3));
                 int m;
-                if (!int.TryParse(deo.Replace(".", "").Replace(" ", ""), NumberStyles.Integer, CultureInfo.InvariantCulture, out m) || m <= 0)
-                    throw new FormatException("Bruto „" + deo + "“ nije ceo broj tona.");
+                if (!hiljade || !int.TryParse(t.Replace(".", ""), NumberStyles.Integer, CultureInfo.InvariantCulture, out m) || m <= 0)
+                    throw new FormatException("Bruto „" + deo.Trim() + "“ nije ceo broj tona.");
                 mase.Add(m);
             }
             if (mase.Count == 0) throw new FormatException("Unesite bar jednu bruto masu (t).");

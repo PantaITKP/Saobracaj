@@ -204,7 +204,9 @@ namespace Saobracaj.Planiranje.Podaci
             using (var c = Db.Open())
                 t = Db.Table(c, null,
                     "IF OBJECT_ID(N'planiranje.OP_vKomRastojanje', N'V') IS NULL SELECT CAST(NULL AS int) AS Nema WHERE 1 = 0 " +
-                    "ELSE SELECT UIC, Naziv, JeGranica, StanicaID, GranicaSifra, GranicaNaziv, GranicaStanicaID, Km FROM planiranje.OP_vKomRastojanje");
+                    "ELSE SELECT UIC, Naziv, JeGranica, StanicaID, GranicaSifra, GranicaNaziv, GranicaStanicaID, Km FROM planiranje.OP_vKomRastojanje " +
+                    // Stanica sa dva reda za istu granicu (izveštaj OP_036): važi sopstveni DIUM red pre dodatnog, pa manji ID, uvek isto.
+                    "ORDER BY CASE WHEN Naziv LIKE N'% (po DIUM %' THEN 1 ELSE 0 END, ID");
             if (!t.Columns.Contains("UIC")) return k;
             k.Ucitana = true;
             foreach (DataRow r in t.Rows)
@@ -219,8 +221,10 @@ namespace Saobracaj.Planiranje.Podaci
                 else if (!r.IsNull("StanicaID"))
                 {
                     int s = Convert.ToInt32(r["StanicaID"]);
-                    k.Rastojanje[KomercijalnaRastojanja.Kljuc(s, g)] = km;
-                    k.NazivStanice[s] = Convert.ToString(r["Naziv"]);
+                    string kljuc = KomercijalnaRastojanja.Kljuc(s, g);
+                    if (k.Rastojanje.ContainsKey(kljuc)) continue;
+                    k.Rastojanje[kljuc] = km;
+                    if (!k.NazivStanice.ContainsKey(s)) k.NazivStanice[s] = Convert.ToString(r["Naziv"]);
                 }
             }
             return k;
@@ -504,7 +508,7 @@ namespace Saobracaj.Planiranje.Podaci
                         Dogadjaj(c, tx, ponudaId, s.Item1, "KOMERCIJALISTA_OBAVESTEN", "Treba otvoriti artikal (MaticniPodatak) za relaciju „" + s.Item2 + "“.");
                     tx.Commit();
                 }
-                catch { tx.Rollback(); throw; }
+                catch { try { tx.Rollback(); } catch (InvalidOperationException) { } throw; }
             }
         }
 
@@ -522,7 +526,7 @@ namespace Saobracaj.Planiranje.Podaci
                     Dogadjaj(c, tx, ponudaId, null, "PONUDA_OTKAZANA", "Predponuda " + PonudaOP.BrojZa(ponudaId) + " je otkazana.");
                     tx.Commit();
                 }
-                catch { tx.Rollback(); throw; }
+                catch { try { tx.Rollback(); } catch (InvalidOperationException) { } throw; }
             }
         }
 

@@ -73,22 +73,34 @@ namespace Saobracaj.Planiranje.Pravila
             if (string.IsNullOrWhiteSpace(naziv) || naziv.IndexOf('-') < 0) return ruta;
             string[] delovi = naziv.Split('-').Select(d => d.Trim()).Where(d => d.Length > 0).ToArray();
             int i = 0;
+            string poslednji = null, poslednjiTekst = null;   // stanica kojom se naziv završava (normalizovano i kako piše)
             while (i < delovi.Length)
             {
                 bool nadjena = false;
                 for (int n = Math.Min(NajviseDelova, delovi.Length - i); n >= 1 && !nadjena; n--)
                 {
+                    string kljuc = StationNames.Normalize(string.Join(" ", delovi, i, n));
                     List<StanicaPonude> l;
-                    if (recnik.TryGetValue(StationNames.Normalize(string.Join(" ", delovi, i, n)), out l) && l.Count == 1)
-                    {
-                        ruta.Stanice.Add(l[0]);
-                        i += n;
-                        nadjena = true;
-                    }
+                    if (!recnik.TryGetValue(kljuc, out l)) continue;
+                    // Naziv više stanica nije stanica; kraći deo istog naziva se ne uzima umesto njega.
+                    if (l.Count == 1) ruta.Stanice.Add(l[0]); else ruta.Nepoznato.Add(string.Join("-", delovi, i, n));
+                    poslednji = l.Count == 1 && i + n == delovi.Length ? kljuc : null;
+                    poslednjiTekst = string.Join("-", delovi, i, n);
+                    i += n;
+                    nadjena = true;
                 }
                 if (nadjena) continue;
                 ruta.Nepoznato.Add(delovi[i]);
                 i++;
+            }
+            // MpNaziv je char(35): naziv te dužine je možda odsečen, pa poslednja stanica nije sigurna kad je njen naziv
+            // početak dužeg naziva stanice („…-SUBOTICA“ od „SUBOTICA GR“).
+            int duzina = naziv.Trim().Length;
+            if (poslednji != null && duzina >= PonudeArtikal.DuzinaNaziva - 1 && duzina <= PonudeArtikal.DuzinaNaziva
+                && recnik.Keys.Any(k => k.StartsWith(poslednji + " ", StringComparison.Ordinal)))
+            {
+                ruta.Stanice.RemoveAt(ruta.Stanice.Count - 1);
+                ruta.Nepoznato.Add(poslednjiTekst + "… (naziv je možda odsečen)");
             }
             return ruta;
         }

@@ -145,7 +145,13 @@ namespace Saobracaj.Planiranje.Pravila
             for (int red = PrviRed; red <= list.PoslednjiRed; red++)
             {
                 string tekst = list.Celija(red, 1);
-                if (tekst.Length == 0) break;
+                if (tekst.Length == 0)
+                {
+                    // Tabela se završava praznim redom; prazan red usred tabele bi tiho odsekao ostale pojaseve.
+                    int dalje = Enumerable.Range(red + 1, Math.Max(0, list.PoslednjiRed - red)).FirstOrDefault(x => Pojas(list.Celija(x, 1), out _, out _));
+                    if (dalje > 0) greska("Red " + red + " je prazan, a ispod njega (red " + dalje + ") ima još pojaseva km: tabela ne sme da ima prazan red.");
+                    break;
+                }
                 int kmOd, kmDo;
                 if (!Pojas(tekst, out kmOd, out kmDo))
                 {

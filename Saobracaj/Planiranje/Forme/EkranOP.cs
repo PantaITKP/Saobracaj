@@ -423,6 +423,15 @@ namespace Saobracaj.Planiranje.Forme
         {
             string s = polja[kolona].Text.Trim();
             if (s.Length == 0) return null;
+            // U srpskim podešavanjima tačka razdvaja hiljade, pa bi se „50.5“ pročitalo kao 505. Jedna tačka bez zareza je
+            // decimalni zarez, osim kad liči na hiljade: iza nje tačno tri cifre, a ispred 1–3 cifre bez vodeće nule
+            // („1.200“ ostaje 1200; „0.500“ i „0.6667“ su decimalni).
+            int tacka = s.IndexOf('.');
+            string ceo = tacka < 0 ? "" : s.Substring(0, tacka).TrimStart('-', '+');
+            bool hiljade = tacka >= 0 && s.Length - tacka - 1 == 3 && ceo.Length >= 1 && ceo.Length <= 3 && ceo[0] != '0';
+            if (s.IndexOf(',') < 0 && s.Count(z => z == '.') == 1 && !hiljade
+                && CultureInfo.CurrentCulture.NumberFormat.NumberDecimalSeparator == ",")
+                s = s.Replace('.', ',');
             decimal v;
             if (decimal.TryParse(s, NumberStyles.Number, CultureInfo.CurrentCulture, out v)
                 || decimal.TryParse(s.Replace(',', '.'), NumberStyles.Number, CultureInfo.InvariantCulture, out v))

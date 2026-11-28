@@ -100,6 +100,7 @@ namespace Saobracaj.Planiranje.Pravila
             }
 
             // Upis: samo gde DIUM nema red; ista stanica sa dve različite vrednosti (dve pruge) se ne uvodi.
+            var sporne = new HashSet<int>();
             foreach (KeyValuePair<string, List<Tuple<int, string>>> k in kandidati)
             {
                 if (kom.Rastojanje.ContainsKey(k.Key)) continue;
@@ -109,6 +110,7 @@ namespace Saobracaj.Planiranje.Pravila
                 if (vrednosti.Count > 1)
                 {
                     nalazi.Add("Neslaganje: " + naziv + " do granice " + k.Key.Substring(k.Key.IndexOf('|') + 1) + " ima više vrednosti (" + string.Join(", ", vrednosti) + "), ne uvodi se.");
+                    sporne.Add(stanica);
                     continue;
                 }
                 kom.Rastojanje[k.Key] = vrednosti[0];
@@ -117,7 +119,8 @@ namespace Saobracaj.Planiranje.Pravila
                 if (!kom.NazivStanice.ContainsKey(stanica)) kom.NazivStanice[stanica] = naziv;
             }
 
-            foreach (RedST34 r in potvrdjene.Where(r => r.StanicaID.HasValue).Distinct())
+            // Sporna stanica nema ni položaj na pruzi: neslaganje znači da je jedan njen položaj (ili veza po nazivu) pogrešan.
+            foreach (RedST34 r in potvrdjene.Where(r => r.StanicaID.HasValue && !sporne.Contains(r.StanicaID.Value)).Distinct())
             {
                 List<Tuple<string, int, string>> l;
                 if (!kom.PolozajST34.TryGetValue(r.StanicaID.Value, out l)) kom.PolozajST34[r.StanicaID.Value] = l = new List<Tuple<string, int, string>>();

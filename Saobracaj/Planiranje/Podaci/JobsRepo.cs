@@ -207,7 +207,11 @@ namespace Saobracaj.Planiranje.Podaci
             DataRow n = st.Rows[0];
             int ponudaId = Convert.ToInt32(n["PonudaID"]);
             if (Convert.ToString(n["Status"]) == PonudaOP.Otkazana) throw new InvalidOperationException("Ponuda " + PonudaOP.BrojZa(ponudaId) + " je otkazana.");
+            // Nova veza samo sa spremnom ili upisanom ponudom (lista stavki nudi i ranije vezane stavke ponuda u drugom statusu).
+            if (Convert.ToString(n["Status"]) != PonudaOP.Spremna && Convert.ToString(n["Status"]) != PonudaOP.Upisana)
+                throw new InvalidOperationException("Ponuda " + PonudaOP.BrojZa(ponudaId) + " nije spremna ni upisana, pa se nov Job ne može vezati za njenu stavku.");
             if (Convert.ToString(n["ArtikalStatus"]) == PonudaStavkaOP.ArtikalNema) throw new InvalidOperationException("Stavka ponude čeka artikal, pa se Job ne može vezati za nju.");
+            if (Convert.ToString(n["Tip"]) != PonudaStavkaOP.Prevoz) throw new InvalidOperationException("Job se vezuje samo za stavku prevoza.");
             using (var cmd = Db.Command(c, tx, "INSERT planiranje.OP_PonudaJob (JobID, PonudaStavkaID, Izmenio) VALUES (@j, @s, @k)",
                 "@j", j.ID, "@s", j.PonudaStavkaID.Value, "@k", PlaniranjeDb.Korisnik))
                 cmd.ExecuteNonQuery();

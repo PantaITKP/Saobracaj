@@ -295,7 +295,9 @@ INSERT #st34 (Pruga, Strana, Duzina, Km, Vrsta, GranicaSifra, NazivOCR, Naziv, K
 DECLARE @izvor nvarchar(30) = N'STP34_2001';
 DECLARE @n int;
 
+-- Ispravljena šifra u CSV-u briše staru vezu sa stanicom, pa korak 3 povezuje ponovo po novoj šifri.
 UPDATE t SET Strana = s.Strana, Vrsta = s.Vrsta, GranicaSifra = s.GranicaSifra, NazivOCR = s.NazivOCR, Kod = s.Kod, Napomena = s.Napomena,
+             StanicaID = CASE WHEN ISNULL(t.Kod, N'') <> ISNULL(s.Kod, N'') THEN NULL ELSE t.StanicaID END,
              Izvor = @izvor, Izmenio = SUSER_SNAME(), Izmenjeno = SYSDATETIME()
 FROM planiranje.OP_KomST34 t JOIN #st34 s ON s.Pruga = t.Pruga AND s.Duzina = t.Duzina AND s.Km = t.Km AND s.Naziv = t.Naziv
 WHERE t.Strana <> s.Strana OR t.Vrsta <> s.Vrsta OR ISNULL(t.GranicaSifra, '') <> ISNULL(s.GranicaSifra, '') OR ISNULL(t.NazivOCR, N'') <> ISNULL(s.NazivOCR, N'')
