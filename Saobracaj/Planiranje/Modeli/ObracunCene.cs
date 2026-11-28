@@ -20,6 +20,8 @@ namespace Saobracaj.Planiranje.Modeli
         internal int? KmOd;
         internal int? KmDo;
         internal int MasaT;
+        internal int? MasaZaCenu;           // prazno u jednom pravcu: cena se čita za ovu masu (1600 t), a ne za bruto
+        internal string OpisDela;           // razdvojeno puno-prazno: „pravac 1 puno“
         internal int? CenovnikID;
         internal string Cenovnik;
         internal decimal? OsnovnaCena;      // posle interpolacije, pre koeficijenta, bez zaokruživanja

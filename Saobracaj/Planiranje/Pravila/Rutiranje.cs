@@ -186,6 +186,62 @@ namespace Saobracaj.Planiranje.Pravila
             return rezultat;
         }
 
+        // Ekran Mreža i stanice: alternative kao na Google mapama. K najkraćih puteva se obično razlikuje za par kilometara
+        // (drugi kolosek kroz čvor), pa se traži i najbolji obilazak svake deonice prve rute (po istoj mreži kao prva ruta).
+        // Ostaju prva ruta, ruta bez zastoja i rute čija se dužina od svake već zadržane razlikuje više od razlikaKm.
+        internal static void ZadrziRazlicite(PlanKontekst k, RuteSaZastojima rez, ZahtevRute z, decimal razlikaKm, int najvise)
+        {
+            if (rez.Rute.Count == 0) return;
+            Func<List<DeonicaRute>, string> kljuc = d => string.Join(",", d.Select(x => x.VezaID));
+            var kandidati = new List<RezultatRute>(rez.Rute);
+            var vidjeno = new HashSet<string>(rez.Rute.Select(r => kljuc(r.Deonice)));
+            if (rez.Graf != null)
+            {
+                var obilasci = new List<List<DeonicaRute>>();
+                foreach (int veza in rez.Rute[0].Deonice.Select(d => d.VezaID).Distinct())
+                {
+                    List<DeonicaRute> r = rez.Graf.Najkraca(z.OdID, z.DoID, new HashSet<int> { veza });
+                    if (r != null && vidjeno.Add(kljuc(r))) obilasci.Add(r);
+                }
+                foreach (List<DeonicaRute> r in obilasci.OrderBy(o => o.Sum(d => d.Km)))
+                {
+                    RezultatRute rr = IzDeonica(k, r, z);
+                    DodajZastoje(k, rr, z);
+                    kandidati.Add(rr);
+                }
+            }
+            rez.Rute = Razlicite(kandidati, r => r.Km, r => r == rez.BezZastoja, razlikaKm, najvise);
+        }
+
+        // Redom: prva uvek, „uvek“ (npr. ruta bez zastoja) uvek, ostale samo kad se po km od svake zadržane razlikuju više od razlikaKm.
+        internal static List<T> Razlicite<T>(IEnumerable<T> kandidati, Func<T, decimal> km, Func<T, bool> uvek, decimal razlikaKm, int najvise)
+        {
+            var zadrzane = new List<T>();
+            foreach (T r in kandidati)
+            {
+                if (zadrzane.Count >= najvise) break;
+                if (zadrzane.Count == 0 || (uvek != null && uvek(r)) || zadrzane.All(x => Math.Abs(km(x) - km(r)) > razlikaKm)) zadrzane.Add(r);
+            }
+            return zadrzane;
+        }
+
+        // K najkraćih puteva i najbolji obilazak svake deonice prvog, po dužini (kandidati za Razlicite).
+        internal static List<List<DeonicaRute>> KandidatiRuta(Graf graf, int od, int doStanice)
+        {
+            Func<List<DeonicaRute>, string> kljuc = d => string.Join(",", d.Select(x => x.VezaID));
+            List<List<DeonicaRute>> kandidati = graf.Alternative(od, doStanice, 3);
+            if (kandidati.Count == 0) return kandidati;
+            var vidjeno = new HashSet<string>(kandidati.Select(kljuc));
+            var obilasci = new List<List<DeonicaRute>>();
+            foreach (int veza in kandidati[0].Select(d => d.VezaID).Distinct())
+            {
+                List<DeonicaRute> r = graf.Najkraca(od, doStanice, new HashSet<int> { veza });
+                if (r != null && vidjeno.Add(kljuc(r))) obilasci.Add(r);
+            }
+            kandidati.AddRange(obilasci.OrderBy(o => o.Sum(d => d.Km)));
+            return kandidati;
+        }
+
         // Zastoji na ruti, spojeni u uzastopne deonice istog razloga.
         internal static void DodajZastoje(PlanKontekst k, RezultatRute r, ZahtevRute z)
         {

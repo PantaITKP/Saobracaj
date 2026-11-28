@@ -29,6 +29,7 @@ namespace Saobracaj.Planiranje.Modeli
         internal int MasaT;
         internal bool? Pravac1Puno;
         internal bool? Pravac2Puno;
+        internal int? RazdvojeniPravac;     // razdvojeno puno-prazno (OP_043): stavka je deo za pravac 1 ili 2; null = ceo prevoz
         internal int? CenovnikID;
         internal int? KmZaCenu;
         internal decimal? OsnovnaCena;

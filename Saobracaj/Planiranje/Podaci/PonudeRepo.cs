@@ -51,6 +51,22 @@ namespace Saobracaj.Planiranje.Podaci
             return kljuc != null && Parametri.TryGetValue(kljuc, out redovi) ? ParametriPravila.Nadji(redovi, datum) : null;
         }
 
+        // Razdvojeno puno-prazno: koeficijent dela za pun ili prazan pravac (2/3, 1/3).
+        internal decimal? KoeficijentDela(bool puno, DateTime datum)
+        {
+            List<ParametarRed> redovi;
+            string kljuc = puno ? CenovnikObracun.KljucRazdvojenoPuno : CenovnikObracun.KljucRazdvojenoPrazno;
+            return Parametri.TryGetValue(kljuc, out redovi) ? ParametriPravila.Nadji(redovi, datum) : null;
+        }
+
+        // Prazno u jednom pravcu: masa po kojoj se čita cenovnik (1600 t, i bez OP_043).
+        internal int MasaPrazno(DateTime datum)
+        {
+            List<ParametarRed> redovi;
+            decimal? v = Parametri.TryGetValue(CenovnikObracun.KljucMasaPrazno, out redovi) ? ParametriPravila.Nadji(redovi, datum) : null;
+            return v.HasValue && v.Value > 0 ? (int)v.Value : CenovnikObracun.PodrazumevanaMasaPrazno;
+        }
+
         internal decimal KmTolerancija(DateTime datum)
         {
             List<ParametarRed> redovi;
@@ -305,7 +321,8 @@ namespace Saobracaj.Planiranje.Podaci
                 KmOsnov = s.Table.Columns.Contains("KmOsnov") ? Convert.ToString(s["KmOsnov"]) : PonudaStavkaOP.OsnovMrezni,
                 KmKom1 = s.Table.Columns.Contains("KmKom1") ? PlanRepo.Dec(s, "KmKom1") : null,
                 KmKom2 = s.Table.Columns.Contains("KmKom2") ? PlanRepo.Dec(s, "KmKom2") : null,
-                KmKomIzvor = s.Table.Columns.Contains("KmKomIzvor") ? txt("KmKomIzvor") : null
+                KmKomIzvor = s.Table.Columns.Contains("KmKomIzvor") ? txt("KmKomIzvor") : null,
+                RazdvojeniPravac = s.Table.Columns.Contains("RazdvojeniPravac") ? PlanRepo.Ceo(s, "RazdvojeniPravac") : null
             };
         }
 
@@ -381,6 +398,14 @@ namespace Saobracaj.Planiranje.Podaci
                         }
                         Dogadjaj(c, tx, p.ID, null, "PONUDA_IZMENJENA", "Predponuda " + p.Broj + " sačuvana: " + p.Stavke.Count + " stavki, status " + status + ".");
                     }
+                    // Razdvojeno puno-prazno (OP_043): kolona je opciona, pa se upisuje posebno; bez skripte se razdvojena ponuda ne čuva.
+                    bool imaRazdvoji = !Db.Table(c, tx, "SELECT COL_LENGTH(N'planiranje.OP_PonudaStavka', N'RazdvojeniPravac') AS K").Rows[0].IsNull("K");
+                    if (!imaRazdvoji && p.Stavke.Any(s => s.RazdvojeniPravac.HasValue))
+                        throw new InvalidOperationException("Razdvajanje punog od praznog traži skriptu OP_043_PonudaRazdvoji.sql na bazi.");
+                    if (imaRazdvoji)
+                        foreach (PonudaStavkaOP s in p.Stavke)
+                            using (var cmd = Db.Command(c, tx, "UPDATE planiranje.OP_PonudaStavka SET RazdvojeniPravac = @r WHERE ID = @id", "@r", (object)s.RazdvojeniPravac ?? DBNull.Value, "@id", s.ID))
+                                cmd.ExecuteNonQuery();
                     var rowVer = (byte[])Db.Table(c, tx, "SELECT RowVer FROM planiranje.OP_Ponuda WHERE ID = @id", "@id", p.ID).Rows[0]["RowVer"];
                     tx.Commit();
                     p.Status = status;

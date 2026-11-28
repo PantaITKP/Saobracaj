@@ -187,7 +187,14 @@ namespace Saobracaj.Planiranje.Forme
                 CenovnikPodaci cenovnik = CenovnikRepo.ZaObracun(vrsta, datum);
                 decimal? koef = PonudeRepo.Koeficijent(slucaj, datum);
                 decimal? kmZaCenu = CenovnikObracun.KmZaCenu(km.Km1, km.Km2, dvaPravca);
-                return new { Km = km, Rezultati = mase.Select(m => CenovnikObracun.Izracunaj(kmZaCenu, m, cenovnik, slucaj, koef)).ToList() };
+                // Prazno u jednom pravcu: 1/2 cene za 1600 t (OP_043), kao u ponudi.
+                int? masaZaCenu = null;
+                if (slucaj == SlucajPrevoza.JedanPravacPrazno)
+                {
+                    decimal? masaPrazno = ParametriPravila.Nadji(ParametriRepo.ZaKljuc(CenovnikObracun.KljucMasaPrazno), datum, null, null, null);
+                    masaZaCenu = masaPrazno.HasValue && masaPrazno.Value > 0 ? (int)masaPrazno.Value : CenovnikObracun.PodrazumevanaMasaPrazno;
+                }
+                return new { Km = km, Rezultati = mase.Select(m => CenovnikObracun.Izracunaj(kmZaCenu, m, cenovnik, slucaj, koef, null, masaZaCenu)).ToList() };
             }, p =>
             {
                 poljaObracun.Polje("KmOpis").Text = kmRucno.HasValue ? "uneto ručno" : p.Km.Opis;

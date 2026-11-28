@@ -2,7 +2,7 @@
 
 Dopuna `SPECIFIKACIJA_PONUDE.md` (odeljci 4.1, 10 i Dodatak A).
 
-**Stanje (28.11.2026):** prevedeno i probano na `Planiranje_Proba`, sa pravom strukturom Largo tabela. Usklađeno je sa kodom ponude iz Larga (`ponudba.bdf`). **Stvarni upis je isključen** (`PONUDA_LARGO_UPIS = 0`) dok se ne uradi probni upis na radnoj bazi i ne stigne pisano odobrenje.
+**Stanje (28.11.2026):** prevedeno, probano na `Planiranje_Proba` sa pravom strukturom Largo tabela i usklađeno sa kodom ponude iz Larga (`ponudba.bdf`). **Stvarni upis je uključen na radnoj bazi** (`PONUDA_LARGO_UPIS = 1`, na zahtev korisnika 28.11.2026). Probni upis na radnoj bazi pre toga nije potvrđen, jer nijedna predponuda tamo nije bila SPREMNA. Svaki prenos i dalje prvo radi probni upis, prikaže njegov rezultat i traži potvrdu. Isključuje se sa `UPDATE planiranje.OP_Parametri SET Vrednost = 0 WHERE Kljuc = N'PONUDA_LARGO_UPIS'`.
 
 ## Šta je dodato
 | Fajl | Namena |

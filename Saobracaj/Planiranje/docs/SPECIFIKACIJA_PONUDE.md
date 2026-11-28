@@ -192,12 +192,28 @@ Cena iz cenovnika je cena za prevoz tamo i nazad sa jednim punim pravcem. Km za 
 | Slučaj | Koeficijent | Subotica gr. – Radinac (277 km), 2000 t |
 |---|---|---|
 | Jedan pravac (stanice 1 i 3), puno | 2/3 | 9.955 EUR |
-| Jedan pravac, prazno | 1/2 | 7.466 EUR |
+| Jedan pravac, prazno | 1/2 cene za **1600 t**, bez obzira na bruto (dopuna 28.11.2026) | |
 | Dva pravca (stanice 1, 2, 3), puno-prazno ili prazno-puno | 1/1 | 14.933 EUR (kao ponude 9467 i 9480) |
 | Dva pravca, puno-puno | 4/3 | 19.910 EUR |
-| Dva pravca, prazno-prazno | nije dogovoren: osnovna cena uz upozorenje | |
+| Dva pravca, prazno-prazno | ne postoji (korisnik 28.11.2026): nema cene, a predponuda se ne može sačuvati | |
 
 Ranija protivurečnost (ponude 9467 i 9480 sa tri stanice imaju cenu pojasa 271–280 bez koeficijenta) je rešena: to je puno-prazno, koeficijent 1, po komercijalnom km (DIUM 277).
+
+**Dopuna 28.11.2026 (korisnik, `OP_043_PonudaRazdvoji.sql`):**
+
+- **Jedan pravac, prazno.** Cena je 1/2 cene iz cenovnika za 1600 t, ista za svaki bruto. Masa je u parametru `PONUDA_MASA_PRAZNO_T`. Isto pravilo važi i u kalkulatoru na ekranu Cenovnik.
+- **Razdvoji puno i prazno.** Kod dva pravca puno-prazno ili prazno-puno, uz čekirano „Razdvoji puno i prazno“, svaka masa daje dve stavke: pun pravac 2/3 (`PONUDA_KOEF_RAZDVOJENO_PUNO`) i prazan pravac 1/3 (`PONUDA_KOEF_RAZDVOJENO_PRAZNO`). Zbir je 1/1. Stavka pamti pravac u `OP_PonudaStavka.RazdvojeniPravac` (1 ili 2). Za druge slučajeve čekiranje ne važi i stavka to kaže.
+- **Tonaža između kolona cenovnika** (na primer 1300 t između 1200 i 1600) dobija proporcionalnu cenu, kao i do sada.
+
+Proba (Subotica gr. – Radinac, mrežni km 258,9, pojas 251–260):
+
+| Slučaj | Cena |
+|---|---|
+| Jedan pravac, puno: 1200 / 1300 / 1400 / 1600 t | 8.397 / 8.463 / 8.529 / 8.661 |
+| Jedan pravac, prazno: svaki bruto | 6.496 (1/2 od 12.992,10 za 1600 t) |
+| Puno-prazno, 2000 t | 14.291 |
+| Puno-prazno, razdvojeno | 9.528 + 4.764 |
+| Puno-puno | 19.055 |
 
 ### 5.4 Provera ulaza cenovnika (uvoz iz Excela, `frmOPCenovnik`)
 

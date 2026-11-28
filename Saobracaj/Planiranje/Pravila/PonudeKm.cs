@@ -16,6 +16,11 @@ namespace Saobracaj.Planiranje.Pravila
         internal bool DvaPravca;
         internal KmKomercijalno Kom1;
         internal KmKomercijalno Kom2;
+        // Alternativne rute po pravcu (kao na Google mapama) i izabrana; Ruta/Km/Kom pravca su iz izabrane.
+        internal List<RutaPonude> Rute1 = new List<RutaPonude>();
+        internal List<RutaPonude> Rute2 = new List<RutaPonude>();
+        internal int Izabrana1;
+        internal int Izabrana2;
 
         internal string Opis
         {
@@ -55,12 +60,21 @@ namespace Saobracaj.Planiranje.Pravila
         }
     }
 
+    // Jedna ruta pravca: deonice po mreži, mrežni km i komercijalni km po toj ruti.
+    internal sealed class RutaPonude
+    {
+        internal List<DeonicaRute> Deonice;
+        internal decimal Km;
+        internal KmKomercijalno Kom;
+    }
+
     // Komercijalni km jednog pravca: vrednost i izvor, ili razlog zašto ga nema.
     internal sealed class KmKomercijalno
     {
         internal const string IzvorDium = "DIUM";
         internal const string IzvorStp34 = "STP34";                  // ST 34 između DIUM tačaka, gde se slaže sa DIUM
         internal const string IzvorDiumNajbliza = "DIUM_NAJBLIZA";   // stanica nema svoj km, pa važi najbliža stanica po mreži
+        internal const string IzvorPoRuti = "MREZA_KOM";             // zbir tarifnih km po izabranoj (alternativnoj) ruti
         internal const string RazlogNemaGranicu = "nema graničnu tačku";
         internal const string RazlogNijePovezana = "stanica nije povezana";
 
@@ -92,6 +106,7 @@ namespace Saobracaj.Planiranje.Pravila
             {
                 case IzvorDiumNajbliza: return "po najbližoj stanici sa komercijalnim km";
                 case IzvorStp34: return "ST 34 uz DIUM";
+                case IzvorPoRuti: return "po izabranoj ruti (DIUM i ST 34)";
                 default: return izvor;
             }
         }
@@ -126,6 +141,28 @@ namespace Saobracaj.Planiranje.Pravila
 
         internal static string Kljuc(int stanicaId, string granica) { return stanicaId + "|" + granica; }
         internal static string KljucTranzita(string a, string b) { return a + "|" + b; }
+
+        // Km stanice do svake granice za koju ga ima (iz Rastojanje), za komercijalni km po ruti.
+        private Dictionary<int, Dictionary<string, int>> poStanici;
+
+        internal Dictionary<string, int> DoGranica(int stanica)
+        {
+            if (poStanici == null)
+            {
+                poStanici = new Dictionary<int, Dictionary<string, int>>();
+                foreach (KeyValuePair<string, int?> r in Rastojanje)
+                {
+                    if (!r.Value.HasValue) continue;
+                    int i = r.Key.IndexOf('|');
+                    int s = int.Parse(r.Key.Substring(0, i));
+                    Dictionary<string, int> d;
+                    if (!poStanici.TryGetValue(s, out d)) poStanici[s] = d = new Dictionary<string, int>();
+                    d[r.Key.Substring(i + 1)] = r.Value.Value;
+                }
+            }
+            Dictionary<string, int> rez;
+            return poStanici.TryGetValue(stanica, out rez) ? rez : new Dictionary<string, int>();
+        }
 
         internal string Izvor(string kljuc)
         {
@@ -164,6 +201,145 @@ namespace Saobracaj.Planiranje.Pravila
                 if (kom != null) k.Kom2 = Komercijalno(kom, stanica2.Value, stanica3, graf);
             }
             return k;
+        }
+
+        // Ponude sa izborom rute (zahtev korisnika 28.11.2026): po pravcu alternative kao na Google mapama (razlika veća od razlikaKm),
+        // izbor1/izbor2 su izabrane rute. Prva ruta (najkraća po mreži) ima komercijalni km kao do sada (tarifa DIUM/ST 34 između krajeva),
+        // a ostale komercijalni km sabran po samoj ruti (KomercijalnoPoRuti).
+        internal static KmPonude IzracunajSaRutama(Graf graf, KomercijalnaRastojanja kom, int stanica1, int? stanica2, int stanica3, int izbor1, int izbor2, decimal razlikaKm, int najvise)
+        {
+            var k = new KmPonude { DvaPravca = stanica2.HasValue };
+            int kraj1 = stanica2 ?? stanica3;
+            k.Rute1 = Rute(graf, kom, stanica1, kraj1, razlikaKm, najvise);
+            k.Izabrana1 = k.Rute1.Count == 0 ? 0 : Math.Max(0, Math.Min(izbor1, k.Rute1.Count - 1));
+            RutaPonude r1 = k.Rute1.Count == 0 ? null : k.Rute1[k.Izabrana1];
+            k.Ruta1 = r1 == null ? null : r1.Deonice;
+            k.Km1 = r1 == null ? (decimal?)null : r1.Km;
+            if (kom != null) k.Kom1 = r1 == null ? Komercijalno(kom, stanica1, kraj1, graf) : r1.Kom;
+            if (stanica2.HasValue)
+            {
+                k.Rute2 = Rute(graf, kom, stanica2.Value, stanica3, razlikaKm, najvise);
+                k.Izabrana2 = k.Rute2.Count == 0 ? 0 : Math.Max(0, Math.Min(izbor2, k.Rute2.Count - 1));
+                RutaPonude r2 = k.Rute2.Count == 0 ? null : k.Rute2[k.Izabrana2];
+                k.Ruta2 = r2 == null ? null : r2.Deonice;
+                k.Km2 = r2 == null ? (decimal?)null : r2.Km;
+                if (kom != null) k.Kom2 = r2 == null ? Komercijalno(kom, stanica2.Value, stanica3, graf) : r2.Kom;
+            }
+            return k;
+        }
+
+        private static List<RutaPonude> Rute(Graf graf, KomercijalnaRastojanja kom, int od, int doStanice, decimal razlikaKm, int najvise)
+        {
+            List<List<DeonicaRute>> izabrane = Rutiranje.Razlicite(Rutiranje.KandidatiRuta(graf, od, doStanice), r => r.Sum(d => d.Km), null, razlikaKm, najvise);
+            var rute = izabrane.Select(r => new RutaPonude { Deonice = r, Km = r.Sum(d => d.Km) }).ToList();
+            if (kom == null || rute.Count == 0) return rute;
+            // Tarifa između krajeva (DIUM) je obično veća od zbira po prvoj ruti, pa bi duža ruta po golom zbiru ispala jeftinija.
+            // Zato: prva ruta ima tarifu kao do sada (bez tarife važi zbir po ruti), a ostale tarifu prve rute uvećanu za razliku
+            // zbirova po rutama (izabrana minus prva). Bez tarife ili bez zbira prve rute važi zbir po izabranoj ruti.
+            KmKomercijalno tarifa = Komercijalno(kom, od, doStanice, graf);
+            KmKomercijalno zbirPrve = KomercijalnoPoRuti(kom, od, rute[0].Deonice);
+            rute[0].Kom = tarifa.Km.HasValue || !zbirPrve.Km.HasValue ? tarifa : zbirPrve;
+            for (int i = 1; i < rute.Count; i++)
+            {
+                KmKomercijalno zbir = KomercijalnoPoRuti(kom, od, rute[i].Deonice);
+                if (zbir.Km.HasValue && tarifa.Km.HasValue && zbirPrve.Km.HasValue)
+                {
+                    decimal razlika = zbir.Km.Value - zbirPrve.Km.Value;
+                    zbir = new KmKomercijalno
+                    {
+                        Km = tarifa.Km.Value + razlika,
+                        Izvor = KmKomercijalno.IzvorPoRuti,
+                        Detalj = "tarifa prve rute " + tarifa.Tekst + " km (" + tarifa.IzvorOpis + ") " + razlika.ToString("+0;-0;+0") + " km razlike po rutama (zbir izabrane "
+                            + zbir.Tekst + ", prve " + zbirPrve.Tekst + "); " + zbir.Detalj
+                    };
+                }
+                rute[i].Kom = zbir;
+            }
+            return rute;
+        }
+
+        // Komercijalni km po ruti (odluka korisnika 28.11.2026): ruta se deli na delove između stanica koje imaju tarifni km
+        // (granična tačka, stanica DIUM, stanica na potvrđenom delu ST 34), a km dela je redom:
+        // 1. dve granične tačke: tranzit DIUM;
+        // 2. obe na istoj pruzi ST 34 (potvrđenoj po DIUM): razlika km na pruzi;
+        // 3. granična tačka i stanica sa km do nje: DIUM (tarifa sme biti i duža od mreže, npr. brdska pruga: 0,7–2,5 × mreža);
+        // 4. obe imaju km do iste granice i razlika se slaže sa mrežom dela (±15 %, najmanje 2 km): razlika.
+        // Stanica koja se ne slaže preskače se do sledeće; ako ni tada deo nema tarifni km, ruta nema komercijalni km.
+        internal static KmKomercijalno KomercijalnoPoRuti(KomercijalnaRastojanja kom, int od, List<DeonicaRute> ruta)
+        {
+            if (kom == null || !kom.Ucitana) return new KmKomercijalno { Razlog = "komercijalna rastojanja nisu učitana (OP_036)" };
+            var stanice = new List<int> { od };
+            var kmOd = new List<decimal> { 0 };
+            foreach (DeonicaRute d in ruta) { stanice.Add(d.DoID); kmOd.Add(kmOd[kmOd.Count - 1] + d.Km); }
+            Func<int, bool> sidro = s => kom.GranicaStanice.ContainsKey(s) || kom.NazivStanice.ContainsKey(s) || kom.PolozajST34.ContainsKey(s);
+            Func<int, string> naziv = s => { string g, n; return kom.GranicaStanice.TryGetValue(s, out g) ? kom.NazivGranice[g] : kom.NazivStanice.TryGetValue(s, out n) ? n : "stanica " + s; };
+            if (!sidro(stanice[0]) || !sidro(stanice[stanice.Count - 1]))
+                return new KmKomercijalno
+                {
+                    Razlog = KmKomercijalno.RazlogNijePovezana,
+                    Detalj = "krajnja stanica rute nema tarifni km (nije granična tačka, stanica DIUM ni na potvrđenom delu ST 34)"
+                };
+            List<int> sidra = Enumerable.Range(0, stanice.Count).Where(i => sidro(stanice[i])).ToList();
+            decimal ukupno = 0;
+            var delovi = new List<string>();
+            int a = 0;
+            while (sidra[a] != stanice.Count - 1)
+            {
+                Tuple<int, int, string> deo = null;
+                for (int b = a + 1; b < sidra.Count && deo == null; b++)
+                {
+                    int i = sidra[a], j = sidra[b];
+                    Tuple<int, string> km = DeoRute(kom, stanice[i], stanice[j], kmOd[j] - kmOd[i]);
+                    if (km != null) deo = Tuple.Create(b, km.Item1, km.Item2);
+                }
+                if (deo == null)
+                    return new KmKomercijalno
+                    {
+                        Razlog = KmKomercijalno.RazlogNijePovezana,
+                        Detalj = "deo rute od " + naziv(stanice[sidra[a]]) + " nema tarifni km ni do jedne sledeće stanice sa DIUM ili ST 34 km"
+                    };
+                ukupno += deo.Item2;
+                delovi.Add(naziv(stanice[sidra[a]]) + " – " + naziv(stanice[sidra[deo.Item1]]) + " " + deo.Item2 + " (" + deo.Item3 + ")");
+                a = deo.Item1;
+            }
+            return new KmKomercijalno
+            {
+                Km = ukupno,
+                Izvor = KmKomercijalno.IzvorPoRuti,
+                Detalj = "po izabranoj ruti, " + delovi.Count + (delovi.Count == 1 ? " deo" : " delova") + ": " + string.Join("; ", delovi)
+            };
+        }
+
+        // Tarifni km jednog dela rute (pravila 1–4 iz KomercijalnoPoRuti) ili null.
+        private static Tuple<int, string> DeoRute(KomercijalnaRastojanja kom, int a, int b, decimal mreza)
+        {
+            string ga, gb;
+            kom.GranicaStanice.TryGetValue(a, out ga);
+            kom.GranicaStanice.TryGetValue(b, out gb);
+            int? km;
+            if (ga != null && gb != null)
+                return kom.Tranzit.TryGetValue(KomercijalnaRastojanja.KljucTranzita(ga, gb), out km) && km.HasValue ? Tuple.Create(km.Value, "DIUM tranzit") : null;
+            List<Tuple<string, int, string>> pa, pb;
+            if (kom.PolozajST34.TryGetValue(a, out pa) && kom.PolozajST34.TryGetValue(b, out pb))
+            {
+                var par = (from x in pa from y in pb where x.Item1 == y.Item1 select Math.Abs(x.Item2 - y.Item2)).OrderBy(d => d).Cast<int?>().FirstOrDefault();
+                if (par.HasValue) return Tuple.Create(par.Value, "ST 34");
+            }
+            if (ga != null || gb != null)
+            {
+                string g = ga ?? gb;
+                int s = ga != null ? b : a;
+                int v;
+                if (kom.DoGranica(s).TryGetValue(g, out v) && mreza > 0 && v >= mreza * 0.7m && v <= mreza * 2.5m) return Tuple.Create(v, "DIUM");
+                return null;
+            }
+            Dictionary<string, int> da = kom.DoGranica(a), db = kom.DoGranica(b);
+            decimal dozvoljeno = Math.Max(2m, mreza * 0.15m);
+            var najbolja = da.Keys.Where(db.ContainsKey)
+                .Select(g => new { g, razlika = Math.Abs(da[g] - db[g]) })
+                .Where(x => Math.Abs(x.razlika - mreza) <= dozvoljeno)
+                .OrderBy(x => Math.Abs(x.razlika - mreza)).FirstOrDefault();
+            return najbolja == null ? null : Tuple.Create(najbolja.razlika, "DIUM do " + kom.NazivGranice[najbolja.g]);
         }
 
         // Najbliža stanica po mreži koja ima komercijalni km do granice, ili null kad nijedna nije dostupna.

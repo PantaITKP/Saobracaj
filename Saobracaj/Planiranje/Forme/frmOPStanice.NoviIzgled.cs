@@ -105,6 +105,7 @@ namespace Saobracaj.Planiranje.Forme
             mapa.StanicaPomerena += PomeriStanicu;
             mapa.StanicaIzabrana += IzaberiNaMapi;
             mapa.VezaKliknuta += ZameniZatvor;
+            mapa.RutaIzabrana += i => PrikaziRutu(i, false);
             // Kombinacije trasa su ispod mape, jer tekst trasa traži širinu.
             tabKombinacije.Dock = DockStyle.Bottom;
             tabKombinacije.Height = VisinaKombinacija;

@@ -16,7 +16,20 @@ namespace Saobracaj.Planiranje.Pravila
         internal const string KljucPraznoJedanPravac = "PONUDA_KOEF_PRAZNO_JEDAN_PRAVAC";
         internal const string KljucPunoPrazno = "PONUDA_KOEF_PUNO_PRAZNO";
         internal const string KljucPunoPuno = "PONUDA_KOEF_PUNO_PUNO";
-        internal static readonly string[] KljuceviKoeficijenata = { KljucPunoJedanPravac, KljucPraznoJedanPravac, KljucPunoPrazno, KljucPunoPuno };
+        // Pravilo 28.11.2026 (OP_043): prazno u jednom pravcu je 1/2 cene za 1600 t; razdvojeno puno-prazno je 2/3 za pun i 1/3 za prazan pravac.
+        internal const string KljucMasaPrazno = "PONUDA_MASA_PRAZNO_T";
+        internal const string KljucRazdvojenoPuno = "PONUDA_KOEF_RAZDVOJENO_PUNO";
+        internal const string KljucRazdvojenoPrazno = "PONUDA_KOEF_RAZDVOJENO_PRAZNO";
+        internal const int PodrazumevanaMasaPrazno = 1600;
+        internal static readonly string[] KljuceviKoeficijenata = { KljucPunoJedanPravac, KljucPraznoJedanPravac, KljucPunoPrazno, KljucPunoPuno, KljucRazdvojenoPuno, KljucRazdvojenoPrazno, KljucMasaPrazno };
+
+        internal const string PorukaPraznoPrazno = "Prazno-prazno ne postoji: u dva pravca bar jedan pravac mora biti pun.";
+
+        // Razdvajanje puno od praznog ima smisla samo za dva pravca kad je jedan pun, a drugi prazan.
+        internal static bool MozeRazdvojiti(SlucajPrevoza s)
+        {
+            return s == SlucajPrevoza.DvaPravcaPunoPrazno;
+        }
 
         internal static SlucajPrevoza Slucaj(bool dvaPravca, bool pravac1Puno, bool pravac2Puno)
         {
@@ -26,7 +39,7 @@ namespace Saobracaj.Planiranje.Pravila
             return SlucajPrevoza.DvaPravcaPraznoPrazno;
         }
 
-        // Parametar koeficijenta za slučaj; za dva prazna pravca koeficijent nije dogovoren.
+        // Parametar koeficijenta za slučaj; prazno-prazno ne postoji (korisnik 28.11.2026), pa nema ni koeficijent.
         internal static string KljucKoeficijenta(SlucajPrevoza s)
         {
             switch (s)
@@ -70,7 +83,8 @@ namespace Saobracaj.Planiranje.Pravila
 
         // Cena iz km izabrane osnove. Pravilo 4.6: za komercijalnu osnovu bez komercijalnog km cena se ne računa
         // i nikad se tiho ne prelazi na mrežni km; korisnik bira mrežni km ili unosi ručnu cenu.
-        internal static ObracunCene IzracunajPoOsnovi(string osnov, decimal? km, string razlogBezKm, int masaT, CenovnikPodaci cenovnik, SlucajPrevoza slucaj, decimal? koeficijent)
+        internal static ObracunCene IzracunajPoOsnovi(string osnov, decimal? km, string razlogBezKm, int masaT, CenovnikPodaci cenovnik, SlucajPrevoza slucaj, decimal? koeficijent,
+            int? masaZaCenu = null, string opisDela = null)
         {
             if (osnov == PonudaStavkaOP.OsnovKomercijalni && !km.HasValue)
                 return new ObracunCene
@@ -79,14 +93,22 @@ namespace Saobracaj.Planiranje.Pravila
                     Greska = "Nema komercijalnog rastojanja za ovu relaciju" + (string.IsNullOrEmpty(razlogBezKm) ? "" : " (" + razlogBezKm + ")")
                         + ": izaberite mrežni km ili unesite ručnu cenu."
                 };
-            return Izracunaj(km, masaT, cenovnik, slucaj, koeficijent, OpisOsnove(osnov));
+            return Izracunaj(km, masaT, cenovnik, slucaj, koeficijent, OpisOsnove(osnov), masaZaCenu, opisDela);
         }
 
         // koeficijent: vrednost parametra za slučaj, ili null kad parametar nije upisan.
         // opisKm: koji je km (mrežni ili komercijalni), samo za objašnjenje.
-        internal static ObracunCene Izracunaj(decimal? km, int masaT, CenovnikPodaci cenovnik, SlucajPrevoza slucaj, decimal? koeficijent, string opisKm = null)
+        // masaZaCenu: masa po kojoj se čita cenovnik kad nije bruto (prazno u jednom pravcu: 1600 t); opisDela: razdvojeni deo, za objašnjenje.
+        internal static ObracunCene Izracunaj(decimal? km, int masaT, CenovnikPodaci cenovnik, SlucajPrevoza slucaj, decimal? koeficijent, string opisKm = null,
+            int? masaZaCenu = null, string opisDela = null)
         {
-            var o = new ObracunCene { Km = km, MasaT = masaT };
+            var o = new ObracunCene { Km = km, MasaT = masaT, MasaZaCenu = masaZaCenu, OpisDela = opisDela };
+            // Prazno-prazno ne postoji kao slučaj (korisnik 28.11.2026): bar jedan pravac je pun.
+            if (slucaj == SlucajPrevoza.DvaPravcaPraznoPrazno)
+            {
+                o.Greska = PorukaPraznoPrazno;
+                return o;
+            }
             // Km za cenu se pamti i kad cenovnika nema, da stavka ima km po kojem će se računati.
             if (km.HasValue && km.Value >= 0) o.KmZaCenu = (int)Math.Ceiling(km.Value);
             if (cenovnik == null || cenovnik.Redovi.Count == 0)
@@ -120,11 +142,13 @@ namespace Saobracaj.Planiranje.Pravila
             o.KmDo = pojas.KmDo;
 
             // 2. Masa: ispod najmanjeg stepenika važi njegova cena, iznad najvećeg cene nema, između linearno.
-            if (masaT <= 0)
+            //    Prazno u jednom pravcu ne zavisi od bruta: čita se cena za masaZaCenu (1600 t).
+            if (masaT <= 0 && !masaZaCenu.HasValue)
             {
                 o.Greska = "Bruto masa mora biti veća od nule.";
                 return o;
             }
+            masaT = masaZaCenu ?? masaT;
             int[] stepenici = cenovnik.Redovi.Select(r => r.MasaT).Distinct().OrderBy(m => m).ToArray();
             int najmanja = stepenici[0], najveca = stepenici[stepenici.Length - 1];
             if (masaT > najveca)
@@ -178,11 +202,13 @@ namespace Saobracaj.Planiranje.Pravila
             var d = new List<string>();
             d.Add(c.Naziv + " (važi od " + c.VaziOd.ToString("dd.MM.yyyy", CultureInfo.CurrentCulture) + ")");
             d.Add(Broj(o.Km.Value, 1) + " km" + (opisKm == null ? "" : " (" + opisKm + ")") + " → pojas " + o.Pojas);
+            int masa = o.MasaZaCenu ?? o.MasaT;
+            string pre = o.MasaZaCenu.HasValue ? "prazno: cena za " : "";
             if (m0 == m1)
-                d.Add(o.MasaT + " t" + (o.MasaT < m0 ? " (ispod " + m0 + " t važi cena za " + m0 + " t)" : "") + " = " + Broj(c0, 2));
+                d.Add(pre + masa + " t" + (masa < m0 ? " (ispod " + m0 + " t važi cena za " + m0 + " t)" : "") + " = " + Broj(c0, 2));
             else
-                d.Add(o.MasaT + " t između " + m0 + " t (" + Broj(c0, 2) + ") i " + m1 + " t (" + Broj(c1, 2) + ") = " + Broj(o.OsnovnaCena.Value, 2));
-            d.Add("× " + TekstKoeficijenta(o.Koeficijent.Value) + " (" + OpisSlucaja(slucaj) + ")");
+                d.Add(pre + masa + " t između " + m0 + " t (" + Broj(c0, 2) + ") i " + m1 + " t (" + Broj(c1, 2) + ") = " + Broj(o.OsnovnaCena.Value, 2));
+            d.Add("× " + TekstKoeficijenta(o.Koeficijent.Value) + " (" + OpisSlucaja(slucaj) + (o.OpisDela != null ? ", " + o.OpisDela : "") + ")");
             d.Add("= " + Broj(o.Cena.Value, 0) + " " + c.Valuta);
             return string.Join("; ", d);
         }

@@ -29,6 +29,13 @@ namespace Saobracaj.Planiranje.Forme
         private readonly TextBox lblRuta = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, BorderStyle = BorderStyle.None };
         private readonly DataGridView tabKombinacije = EkranOP.NovaTabela("RB");
         private List<KombinacijaTrasa> kombinacije = new List<KombinacijaTrasa>();
+        // Poslednji izračun rute: alternative na mapi (kao na Google mapama) i opis izabrane.
+        private RuteSaZastojima rute;
+        private IList<DeonicaPruge> deoniceRute;
+        private bool biramRutu;
+        // Rute kraće razlike od ove su približne i ne prikazuju se kao posebne (zahtev korisnika 28.11.2026).
+        private const decimal RazlikaRuteKm = 20m;
+        private const int NajviseRuta = 5;
         private readonly HashSet<int> rucnoZatvorene = new HashSet<int>();
         private const int DanaNajava = 90;
         private readonly DataGridView tabPruge = EkranOP.NovaTabela("PrugaID");
@@ -317,38 +324,104 @@ namespace Saobracaj.Planiranje.Forme
             await EkranOP.Ucitaj(this, () =>
             {
                 PlanKontekst k = PlanRepo.Ucitaj(z.Datum, z.Datum.AddDays(1));
-                RuteSaZastojima rute = Rutiranje.IzracunajSaZastojima(k, z);
-                List<KombinacijaTrasa> kombinacijeTrasa = KombinacijeTrasa.SaZastojima(k, rute, z, TraseRepo.ZaKombinacije(z.Datum), brutoT);
-                return new { Rute = rute, Kombinacije = kombinacijeTrasa, Nazivi = new Dictionary<int, string>(k.NaziviStanica), Deonice = StaniceRepo.DeonicePruga() };
+                RuteSaZastojima rez0 = Rutiranje.IzracunajSaZastojima(k, z);
+                Rutiranje.ZadrziRazlicite(k, rez0, z, RazlikaRuteKm, NajviseRuta);
+                List<KombinacijaTrasa> kombinacijeTrasa = KombinacijeTrasa.SaZastojima(k, rez0, z, TraseRepo.ZaKombinacije(z.Datum), brutoT);
+                return new { Rute = rez0, Kombinacije = kombinacijeTrasa, Nazivi = new Dictionary<int, string>(k.NaziviStanica), Deonice = StaniceRepo.DeonicePruga() };
             }, rez =>
             {
+                rute = rez.Rute;
+                deoniceRute = rez.Deonice;
                 PrikaziKombinacije(rez.Kombinacije, rez.Nazivi);
                 if (rez.Rute.Rute.Count == 0)
                 {
                     lblRuta.Text = "Između ovih stanica nema pruge" + (rucnoZatvorene.Count > 0 ? " uz ručno zatvorene deonice." : ".");
+                    mapa.CrtajAlternative(null, -1, false);
                     mapa.CrtajRute(null, null);
                     return;
                 }
-                lblRuta.Text = RutaTekst.OpisSaZastojima(rez.Rute) + Environment.NewLine + Environment.NewLine + PregledPruga.TekstRute(rez.Rute.Rute[0], rez.Deonice);
-                mapa.CrtajRute(null, rez.Rute.Rute[0].Deonice.Select(d => d.VezaID));
+                PrikaziRutu(0, true);
             });
         }
 
         private void PrikaziKombinacije(List<KombinacijaTrasa> lista, Dictionary<int, string> nazivi)
         {
             kombinacije = lista;
-            tabKombinacije.DataSource = EkranOP.TabelaKombinacija(lista, nazivi);
+            biramRutu = true;
+            try { tabKombinacije.DataSource = EkranOP.TabelaKombinacija(lista, nazivi); }
+            finally { biramRutu = false; }
+        }
+
+        // Natpis u oblačiću: prva ruta sa dužinom, ostale sa razlikom; opis u oblačiću ima i zastoje.
+        private List<Tuple<string, string, List<int>>> Alternative()
+        {
+            RezultatRute prva = rute.Rute[0];
+            return rute.Rute.Select((r, i) =>
+            {
+                string dodatak = (r == rute.BezZastoja ? " · bez zastoja" : r.Zastoji.Count > 0 ? " · zastoja " + r.Zastoji.Count : "");
+                string natpis = "Ruta " + (i + 1) + " · " + r.Km.ToString("N0") + " km" + (i > 0 ? " (" + (r.Km - prva.Km).ToString("+#,0;-#,0") + ")" : "");
+                string opis = "Ruta " + (i + 1) + ": " + r.Km.ToString("N1") + " km, elektro " + r.KmElektro.ToString("N0") + ", dizel " + r.KmDizel.ToString("N0")
+                    + (r.Zastoji.Count > 0 ? ", zastoja " + r.Zastoji.Count : "") + ". Klik bira rutu.";
+                return Tuple.Create(natpis + dodatak, opis, r.Deonice.Select(d => d.VezaID).ToList());
+            }).ToList();
+        }
+
+        // Izbor rute na mapi (oblačić ili linija) ili iz tabele: opis levo, ruta zeleno, ostale sivoplavo,
+        // i prva kombinacija trasa te rute u tabeli.
+        private void PrikaziRutu(int i, bool zumiraj)
+        {
+            if (rute == null || i < 0 || i >= rute.Rute.Count) return;
+            RezultatRute r = rute.Rute[i];
+            string opis = i == 0 ? RutaTekst.OpisSaZastojima(rute)
+                : "Ruta " + (i + 1) + " (" + (r.Km - rute.Rute[0].Km).ToString("+#,0.0;-#,0.0") + " km od rute 1)" + Environment.NewLine + RutaTekst.Opis(r)
+                  + (r.Zastoji.Count > 0 ? Environment.NewLine + Environment.NewLine + "ZASTOJI (samo obaveštenje):" + Environment.NewLine + string.Join(Environment.NewLine, r.Zastoji.Select(z => "• " + z.Tekst)) : "");
+            string spisak = rute.Rute.Count < 2 ? "" : "RUTE (razlika veća od " + RazlikaRuteKm.ToString("N0") + " km; klik na mapi bira rutu):" + Environment.NewLine
+                + string.Join(Environment.NewLine, rute.Rute.Select((x, j) => (j == i ? "► " : "   ") + "Ruta " + (j + 1) + ": " + x.Km.ToString("N1") + " km"
+                    + (x == rute.BezZastoja ? ", bez zastoja" : x.Zastoji.Count > 0 ? ", zastoja " + x.Zastoji.Count : ""))) + Environment.NewLine + Environment.NewLine;
+            lblRuta.Text = spisak + opis + Environment.NewLine + Environment.NewLine + PregledPruga.TekstRute(r, deoniceRute);
+            mapa.CrtajAlternative(Alternative(), i, zumiraj);
+            OznaciKombinaciju(i + 1);
+        }
+
+        private void OznaciKombinaciju(int rutaRB)
+        {
+            biramRutu = true;
+            try
+            {
+                tabKombinacije.ClearSelection();
+                foreach (DataGridViewRow red in tabKombinacije.Rows)
+                {
+                    var v = red.DataBoundItem as DataRowView;
+                    if (v == null) continue;
+                    int k = Convert.ToInt32(v["RB"]);
+                    if (k < 0 || k >= kombinacije.Count || kombinacije[k].RutaRB != rutaRB) continue;
+                    red.Selected = true;
+                    tabKombinacije.FirstDisplayedScrollingRowIndex = red.Index;
+                    break;
+                }
+            }
+            finally { biramRutu = false; }
         }
 
         // Izabrana kombinacija crta svoju rutu, jer alternativna ruta može imati bolje trase.
+        // Kombinacija alternativne rute bira tu rutu; lanac trasa ide zeleno, a sve alternative ostaju sivoplave.
         private void CrtajKombinaciju()
         {
-            if (tabKombinacije.SelectedRows.Count != 1) return;
+            if (biramRutu || tabKombinacije.SelectedRows.Count != 1) return;
             var red = tabKombinacije.SelectedRows[0].DataBoundItem as DataRowView;
             if (red == null) return;
             int i = Convert.ToInt32(red["RB"]);
             if (i < 0 || i >= kombinacije.Count) return;
-            mapa.CrtajRute(null, kombinacije[i].Ruta.Deonice.Select(d => d.VezaID));
+            KombinacijaTrasa k = kombinacije[i];
+            if (rute != null && k.RutaRB.HasValue && k.RutaRB.Value <= rute.Rute.Count)
+            {
+                biramRutu = true;
+                try { PrikaziRutu(k.RutaRB.Value - 1, false); }
+                finally { biramRutu = false; }
+                return;
+            }
+            if (rute != null && rute.Rute.Count > 0) mapa.CrtajAlternative(Alternative(), -1, false);
+            mapa.CrtajRute(null, k.Ruta.Deonice.Select(d => d.VezaID), false);
         }
 
     }

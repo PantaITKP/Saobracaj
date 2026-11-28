@@ -67,6 +67,12 @@ namespace Saobracaj.Planiranje.Forme
         private PodaciObracuna obr;
         private PonudaOP ponuda = new PonudaOP();
         private KmPonude km;
+        // Izabrane rute po pravcu (alternative na mapi); nova relacija vraća na prvu, a otvorena ponuda bira rutu po upisanom km.
+        private int izbor1, izbor2;
+        private string kljucRuta;
+        private bool izborIzStavki;
+        private const decimal RazlikaRuteKm = 20m;
+        private const int NajviseRuta = 5;
         private string relacijaStavki;   // stanice za koje važe ručne cene i artikli stavki
         private string nepotpunUnos;     // greška bruto mase ili relacije zbog koje stavke ne prate polja
         private bool punjenje;
@@ -117,7 +123,8 @@ namespace Saobracaj.Planiranje.Forme
         // Za ponude je dovoljna mreža: GPS, telegrami i plan se ne učitavaju, a mogu da se uključe u traci mape.
         private void IskljuciSlojeveMape()
         {
-            var iskljuci = new HashSet<string> { "Lokomotive", "Vozila", "Telegrami", "Stanje na mreži", "Najave" };
+            // Telegrami (zatvori) ostaju uključeni, da se pri izboru rute vidi koja je deonica zatvorena (zahtev korisnika 28.11.2026).
+            var iskljuci = new HashSet<string> { "Lokomotive", "Vozila", "Stanje na mreži", "Najave" };
             foreach (CheckBox c in SveKontrole(mapa).OfType<CheckBox>())
                 if (iskljuci.Contains(c.Text)) c.Checked = false;
         }
@@ -208,30 +215,103 @@ namespace Saobracaj.Planiranje.Forme
             Preracunaj();
         }
 
-        // Km, ruta na mapi i oznake stanica; stavke se ne menjaju.
+        // Km, rute na mapi i oznake stanica; stavke se ne menjaju.
+        // Po pravcu se nude alternativne rute kao na Google mapama (razlika veća od RazlikaRuteKm); klik na rutu menja km (RutaNaMapi).
         private void PrikaziRelaciju()
         {
             if (sif == null || obr == null) return;
             bool dvaPravca;
             List<StanicaPonude> rel = Relacija(out dvaPravca);
-            km = rel.Count >= 2 ? PonudeKm.Izracunaj(obr.Mreza, obr.Kom, rel[0].ID, dvaPravca ? rel[1].ID : (int?)null, rel[rel.Count - 1].ID) : null;
+            string kljuc = KljucRelacije(rel.Select(s => (int?)s.ID)) + (dvaPravca ? "|2" : "");
+            bool novaRelacija = kljuc != kljucRuta;
+            if (novaRelacija && !izborIzStavki) { izbor1 = 0; izbor2 = 0; }
+            kljucRuta = kljuc;
+            km = rel.Count >= 2 ? Km(rel, dvaPravca) : null;
+            if (km != null && izborIzStavki)
+            {
+                // Sačuvana ponuda: izabrana je ruta čiji mrežni km odgovara upisanom km stavke.
+                PonudaStavkaOP prva = ponuda.Stavke.FirstOrDefault(s => s.Tip == PonudaStavkaOP.Prevoz);
+                Func<List<RutaPonude>, decimal?, int> nadji = (rute, upisano) =>
+                    upisano.HasValue ? Math.Max(0, rute.FindIndex(r => Math.Abs(r.Km - upisano.Value) < 0.06m)) : 0;
+                if (prva != null) { izbor1 = nadji(km.Rute1, prva.Km1); izbor2 = nadji(km.Rute2, prva.Km2); }
+                if (izbor1 != km.Izabrana1 || izbor2 != km.Izabrana2) km = Km(rel, dvaPravca);
+            }
+            izborIzStavki = false;
 
-            var veze = new List<int>();
-            if (km != null && km.Ruta1 != null) veze.AddRange(km.Ruta1.Select(d => d.VezaID));
-            if (km != null && km.Ruta2 != null) veze.AddRange(km.Ruta2.Select(d => d.VezaID));
             var tacke = new List<Tuple<int, string, string>>();
             for (int i = 0; i < PoljaStanica.Length; i++)
             {
                 int? id = polja.IzabranID(PoljaStanica[i]);
                 if (id.HasValue) tacke.Add(Tuple.Create(id.Value, (i + 1).ToString(), "#9B2030"));
             }
-            NaMapi(() => mapa.CrtajRute(null, veze.Count > 0 ? veze : null));
+            if (km == null || (km.Rute1.Count == 0 && km.Rute2.Count == 0))
+            {
+                NaMapi(() => mapa.CrtajAlternative(null, -1, false));
+                NaMapi(() => mapa.CrtajRute(null, null));
+            }
+            else
+            {
+                var alternative = AlternativeNaMapi(km);
+                var izabrane = new List<int> { km.Izabrana1 };
+                if (km.DvaPravca && km.Rute2.Count > 0) izabrane.Add(km.Rute1.Count + km.Izabrana2);
+                NaMapi(() => mapa.CrtajAlternative(alternative, izabrane, novaRelacija));
+            }
             NaMapi(() => mapa.OznaciTacke(tacke));
 
             // Oba km: „Km: mreža 270,0 · komercijalno 277 (DIUM)“; razlog kad komercijalnog nema je u oblačiću.
             if (rel.Count < 2) lblKm.Text = "Km: izaberite stanice 1 i 3 (jedan pravac) ili 1, 2 i 3 (dva pravca), klikom na mapi ili u poljima.";
-            else lblKm.Text = "Km: " + km.OpisOba + "  ·  " + PonudeArtikal.Relacija(rel) + (PonudeArtikal.Upozorenje(rel) is string u ? Environment.NewLine + u : "");
+            else lblKm.Text = "Km: " + km.OpisOba + "  ·  " + PonudeArtikal.Relacija(rel) + OpisIzboraRute(km)
+                + (PonudeArtikal.Upozorenje(rel) is string u ? Environment.NewLine + u : "");
             oblacic.SetToolTip(lblKm, km == null ? "" : OpisKomercijalnog(km));
+        }
+
+        private KmPonude Km(List<StanicaPonude> rel, bool dvaPravca)
+        {
+            return PonudeKm.IzracunajSaRutama(obr.Mreza, obr.Kom, rel[0].ID, dvaPravca ? rel[1].ID : (int?)null, rel[rel.Count - 1].ID,
+                izbor1, izbor2, RazlikaRuteKm, NajviseRuta);
+        }
+
+        // „ · ruta 2 od 3“ (i za pravac 2), kad ima više ruta.
+        private static string OpisIzboraRute(KmPonude k)
+        {
+            var d = new List<string>();
+            if (k.Rute1.Count > 1) d.Add((k.DvaPravca ? "pravac 1: " : "") + "ruta " + (k.Izabrana1 + 1) + " od " + k.Rute1.Count);
+            if (k.DvaPravca && k.Rute2.Count > 1) d.Add("pravac 2: ruta " + (k.Izabrana2 + 1) + " od " + k.Rute2.Count);
+            return d.Count == 0 ? "" : "  ·  " + string.Join(", ", d) + " (klik na rutu na mapi bira drugu)";
+        }
+
+        // Oblačići na mapi: „Ruta 2 · 477 km · kom. 480“; kod dva pravca „P1 Ruta 2 …“ / „P2 Ruta 1 …“.
+        private static List<Tuple<string, string, List<int>>> AlternativeNaMapi(KmPonude k)
+        {
+            var lista = new List<Tuple<string, string, List<int>>>();
+            Action<List<RutaPonude>, string> dodaj = (rute, pravac) =>
+            {
+                for (int i = 0; i < rute.Count; i++)
+                {
+                    RutaPonude r = rute[i];
+                    string kom = r.Kom == null ? "" : r.Kom.Km.HasValue ? " · kom. " + r.Kom.Tekst : " · kom. nema";
+                    string natpis = pravac + "Ruta " + (i + 1) + " · " + r.Km.ToString("N0") + " km" + kom;
+                    string opis = pravac + "Ruta " + (i + 1) + ": mreža " + r.Km.ToString("N1") + " km"
+                        + (r.Kom == null ? "" : r.Kom.Km.HasValue ? ", komercijalno " + r.Kom.Tekst + " km (" + KmKomercijalno.OpisIzvora(r.Kom.Izvor) + ")" : ", komercijalno nema: " + r.Kom.Razlog)
+                        + ". Klik bira rutu.";
+                    lista.Add(Tuple.Create(natpis, opis, r.Deonice.Select(d => d.VezaID).ToList()));
+                }
+            };
+            dodaj(k.Rute1, k.DvaPravca ? "P1 " : "");
+            if (k.DvaPravca) dodaj(k.Rute2, "P2 ");
+            return lista;
+        }
+
+        // Klik na rutu na mapi: indeks u listi AlternativeNaMapi (prvo rute pravca 1, pa pravca 2).
+        private void RutaNaMapi(int indeks)
+        {
+            if (km == null) return;
+            if (indeks < km.Rute1.Count) izbor1 = indeks;
+            else if (km.DvaPravca && indeks - km.Rute1.Count < km.Rute2.Count) izbor2 = indeks - km.Rute1.Count;
+            else return;
+            if (ponuda.SamoCitanje || punjenje) { PrikaziRelaciju(); return; }
+            izmenjeno = true;
+            Preracunaj();
         }
 
         private static string OpisKomercijalnog(KmPonude k)
@@ -345,15 +425,32 @@ namespace Saobracaj.Planiranje.Forme
                 foreach (string n in saKom.Where(x => x.Izvor == KmKomercijalno.IzvorDiumNajbliza)
                              .Select(x => x.NajblizaNaziv + " (" + (x.NajblizaKm ?? 0).ToString("N1") + " km po mreži)" + (x == km.Kom1 ? "" : ", pravac 2, ne utiče na cenu")).Distinct())
                     upozorenjaKom.Add("Stanica nema svoj komercijalni km: važi km najbliže stanice " + n + ".");
+            if (osnov == PonudaStavkaOP.OsnovKomercijalni && kmKom1.HasValue && km.Kom1.Izvor == KmKomercijalno.IzvorPoRuti)
+                upozorenjaKom.Add("Izabrana je alternativna ruta: komercijalni km je sabran po njoj (DIUM i ST 34), a ne po tarifi između krajnjih stanica.");
             string upozorenjeKom = upozorenjaKom.Count == 0 ? null : string.Join(" ", upozorenjaKom);
+
+            // Pravilo cene (korisnik 28.11.2026): prazno u jednom pravcu je 1/2 cene za 1600 t, ne za bruto.
+            // „Razdvoji“ kod dva pravca puno-prazno: dve stavke po masi, pun pravac 2/3 i prazan 1/3 (zbir 1/1).
+            int? masaZaCenu = slucaj == SlucajPrevoza.JedanPravacPrazno ? obr.MasaPrazno(datum) : (int?)null;
+            bool razdvoji = polja.Cek("Razdvoji") && CenovnikObracun.MozeRazdvojiti(slucaj);
+            string porukaRazdvoji = polja.Cek("Razdvoji") && !razdvoji
+                ? "Razdvajanje važi samo za dva pravca puno-prazno ili prazno-puno: stavka je cela." : null;
+            // Delovi jedne mase: (razdvojeni pravac, koeficijent, opis dela); bez razdvajanja jedan deo bez pravca.
+            var delovi = !razdvoji ? new List<Tuple<int?, decimal?, string>> { Tuple.Create((int?)null, koef, (string)null) }
+                : new[] { 1, 2 }.Select(pr =>
+                {
+                    bool puno = pr == 1 ? p1 : p2;
+                    return Tuple.Create((int?)pr, obr.KoeficijentDela(puno, datum), "razdvojeno: pravac " + pr + (puno ? " puno" : " prazno"));
+                }).ToList();
 
             List<PonudaStavkaOP> stare = ponuda.Stavke.Where(s => s.Tip == PonudaStavkaOP.Prevoz).ToList();
             var nove = new List<PonudaStavkaOP>();
             if (rel.Count >= 2)
                 foreach (int m in mase.Distinct())
+                foreach (Tuple<int?, decimal?, string> deo in delovi)
                 {
-                    PonudaStavkaOP stara = stare.FirstOrDefault(x => x.MasaT == m);
-                    ObracunCene o = CenovnikObracun.IzracunajPoOsnovi(osnov, kmCena, razlogBezKom, m, obr.Cenovnik(rid), slucaj, koef);
+                    PonudaStavkaOP stara = stare.FirstOrDefault(x => x.MasaT == m && x.RazdvojeniPravac == deo.Item1);
+                    ObracunCene o = CenovnikObracun.IzracunajPoOsnovi(osnov, kmCena, razlogBezKom, m, obr.Cenovnik(rid), slucaj, deo.Item2, masaZaCenu, deo.Item3);
                     var s = new PonudaStavkaOP
                     {
                         ID = stara != null ? stara.ID : 0,
@@ -373,6 +470,7 @@ namespace Saobracaj.Planiranje.Forme
                         MasaT = m,
                         Pravac1Puno = p1,
                         Pravac2Puno = dvaPravca ? p2 : (bool?)null,
+                        RazdvojeniPravac = deo.Item1,
                         CenovnikID = o.CenovnikID,
                         KmZaCenu = o.KmZaCenu,
                         OsnovnaCena = o.OsnovnaCena,
@@ -398,7 +496,7 @@ namespace Saobracaj.Planiranje.Forme
                         s.ArtikalNaziv = kandidati[0].NazivPun;
                         s.ArtikalStatus = PonudaStavkaOP.ArtikalNadjen;
                     }
-                    var poruke = new List<string> { o.Poruka, upozorenjeKom };
+                    var poruke = new List<string> { o.Poruka, upozorenjeKom, porukaRazdvoji };
                     if (!s.ImaArtikal) poruke.Add(kandidati.Count > 1 ? PorukaViseArtikala : PorukaCekaArtikal);
                     poruke.Add(upozorenjeStanica);
                     if (s.BrojJobova > 0 && !istaRelacija) poruke.Add("Stavka je vezana za Job: promena relacije menja osnov Job-a.");
@@ -488,7 +586,7 @@ namespace Saobracaj.Planiranje.Forme
                 string upozorenje = s.Upozorenje;
                 if (s.CenaRucna.HasValue && !usluga) upozorenje = (upozorenje == null ? "" : upozorenje + " ") + "Ručna cena: " + s.RazlogRucne;
                 if (s.BrojJobova > 0) upozorenje = (upozorenje == null ? "" : upozorenje + " ") + "Job-ova: " + s.BrojJobova + ".";
-                t.Rows.Add(i, i + 1, usluga ? "usluga: " + s.Opis : "prevoz", usluga ? (object)DBNull.Value : s.MasaT, kmTekst, NazivCenovnika(s.CenovnikID),
+                t.Rows.Add(i, i + 1, usluga ? "usluga: " + s.Opis : s.RazdvojeniPravac.HasValue ? "prevoz, pravac " + s.RazdvojeniPravac + ((s.RazdvojeniPravac == 1 ? s.Pravac1Puno : s.Pravac2Puno) == true ? " puno" : " prazno") : "prevoz", usluga ? (object)DBNull.Value : s.MasaT, kmTekst, NazivCenovnika(s.CenovnikID),
                     Vrednost(s.OsnovnaCena), Vrednost(s.Koeficijent), Vrednost(s.CenaIzracunata), Vrednost(s.CenaRucna), Vrednost(s.Cena),
                     s.ArtikalTekst, upozorenje, s.ObjasnjenjeCene, usluga ? null : KmOpisStavke(s));
             }
@@ -730,6 +828,8 @@ namespace Saobracaj.Planiranje.Forme
                 int? platilac = polja.IzabranID("PlatilacID");
                 if (!platilac.HasValue) throw new FormatException("Izaberite platioca.");
                 if (nepotpunUnos != null) throw new FormatException(nepotpunUnos);
+                if (ponuda.Stavke.Any(s => s.Tip == PonudaStavkaOP.Prevoz && s.Pravac1Puno == false && s.Pravac2Puno == false))
+                    throw new FormatException(CenovnikObracun.PorukaPraznoPrazno);
                 if (ponuda.Stavke.Count == 0) throw new FormatException("Predponuda nema stavki: izaberite stanice i unesite bruto masu (ili dodajte uslugu).");
                 DataRow pl = sif.Platioci.Rows.Cast<DataRow>().First(r => Convert.ToInt32(r["ID"]) == platilac.Value);
                 ponuda.PlatilacID = platilac.Value;
@@ -791,7 +891,8 @@ namespace Saobracaj.Planiranje.Forme
                     if (nhm.SelectedIndex < 0) nhm.Text = prva.NHM;
                 }
                 ((CheckBox)polja.Polje("JeRID")).Checked = prva != null && prva.JeRID;
-                polja.Polje("Mase").Text = string.Join(", ", ponuda.Stavke.Where(s => s.Tip == PonudaStavkaOP.Prevoz).Select(s => s.MasaT));
+                polja.Polje("Mase").Text = string.Join(", ", ponuda.Stavke.Where(s => s.Tip == PonudaStavkaOP.Prevoz).Select(s => s.MasaT).Distinct());
+                ((CheckBox)polja.Polje("Razdvoji")).Checked = ponuda.Stavke.Any(s => s.RazdvojeniPravac.HasValue);
                 ((ComboBox)polja.Polje("Smer1")).SelectedItem = prva != null && prva.Pravac1Puno == false ? "Prazno" : "Puno";
                 ((ComboBox)polja.Polje("Smer2")).SelectedItem = prva == null || !prva.Pravac2Puno.HasValue ? "" : prva.Pravac2Puno.Value ? "Puno" : "Prazno";
                 relacijaStavki = prva == null ? null : KljucRelacije(new[] { prva.Stanica1ID, prva.Stanica2ID, prva.Stanica3ID });
@@ -801,6 +902,8 @@ namespace Saobracaj.Planiranje.Forme
             }
             finally { punjenje = false; }
             izmenjeno = false;
+            kljucRuta = null;
+            izborIzStavki = true;
             PrikaziRelaciju();
             PrikaziPredlog();
             List<string> osnove = ponuda.Stavke.Where(s => s.Tip == PonudaStavkaOP.Prevoz).Select(s => s.KmOsnov).Distinct().ToList();

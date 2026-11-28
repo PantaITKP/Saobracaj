@@ -39,6 +39,11 @@ namespace Saobracaj.Planiranje.Kontrole
         {
             mapa.JsZatvoriVezu(id);
         }
+
+        public void IzaberiRutu(int indeks)
+        {
+            mapa.JsIzaberiRutu(indeks);
+        }
     }
 
     // Uzorak u legendi: linija (puna ili isprekidana), krug ili oznaka sa brojem, isto kao na mapi.
@@ -147,7 +152,8 @@ namespace Saobracaj.Planiranje.Kontrole
         private List<ZatvorNaMapi> zatvori;
         private PlanNaMapi plan;
         private bool gpsUToku, zatvoriUToku, planUToku, gpsPrviPut = true;
-        private string prilaz = "", put = "", tacke = "[]";
+        private string prilaz = "", put = "", tacke = "[]", alternative = "[]";
+        private string izabranaAlternativa = "";
 
         internal bool Ucitana { get; private set; }
         internal List<PozicijaLokomotive> Pozicije { get; private set; }
@@ -159,6 +165,7 @@ namespace Saobracaj.Planiranje.Kontrole
         internal event Action<int> StanicaIzabrana;
         internal event Action<int, double, double> StanicaPomerena;
         internal event Action<int> VezaKliknuta;
+        internal event Action<int> RutaIzabrana;
         internal event Action PozicijeOsvezene;
 
         private static CheckBox Sloj(string naziv)
@@ -252,11 +259,38 @@ namespace Saobracaj.Planiranje.Kontrole
         }
 
         // Prilaz lokomotive (ljubičasto, isprekidano) i predlog puta (zeleno); prazno briše.
-        internal void CrtajRute(IEnumerable<int> prilazVeze, IEnumerable<int> putVeze)
+        internal void CrtajRute(IEnumerable<int> prilazVeze, IEnumerable<int> putVeze, bool zumiraj = true)
         {
             prilaz = prilazVeze == null ? "" : string.Join(",", prilazVeze);
             put = putVeze == null ? "" : string.Join(",", putVeze);
-            Pozovi("crtajRute", prilaz, put);
+            Pozovi("crtajRute", prilaz, put, zumiraj ? 0 : 1);
+        }
+
+        // Alternativne rute (natpis u oblačiću, opis, deonice); izabrana je predlog puta, ostale sivoplavo. Klik javlja RutaIzabrana.
+        // izabrana = -1: sve su sivoplave (izabran je drugi put, npr. lanac trasa). Prazna lista briše alternative.
+        internal void CrtajAlternative(IList<Tuple<string, string, List<int>>> rute, int izabrana, bool zumiraj)
+        {
+            CrtajAlternative(rute, new[] { izabrana }, zumiraj);
+        }
+
+        // Više izabranih (ponuda u dva pravca: po jedna ruta za svaki pravac).
+        internal void CrtajAlternative(IList<Tuple<string, string, List<int>>> rute, IList<int> izabrane, bool zumiraj)
+        {
+            var lista = new List<object>();
+            for (int i = 0; i < (rute?.Count ?? 0); i++)
+            {
+                List<int> v = rute[i].Item3;
+                // Oblačić na sredini dela rute koji nemaju ostale rute, da se oblačići ne preklope na zajedničkoj deonici.
+                var tudje = new HashSet<int>(rute.Where((r, j) => j != i).SelectMany(r => r.Item3));
+                List<int> svoje = v.Where(x => !tudje.Contains(x)).ToList();
+                if (svoje.Count == 0) svoje = v;
+                lista.Add(new { n = rute[i].Item1, t = rute[i].Item2, v, u = svoje.Count == 0 ? 0 : svoje[svoje.Count / 2] });
+            }
+            alternative = Newtonsoft.Json.JsonConvert.SerializeObject(lista);
+            List<int> iz = (izabrane ?? new int[0]).Where(i => i >= 0 && i < lista.Count).Distinct().ToList();
+            izabranaAlternativa = string.Join(",", iz);
+            if (iz.Count > 0) { prilaz = ""; put = string.Join(",", iz.SelectMany(i => rute[i].Item3)); }
+            Pozovi("crtajAlternative", alternative, izabranaAlternativa, zumiraj ? 1 : 0);
         }
 
         // Oznake na stanicama: stanica, natpis, boja.
@@ -290,7 +324,8 @@ namespace Saobracaj.Planiranje.Kontrole
             CrtajVozila();
             CrtajPlan();
             Pozovi("oznaciTacke", tacke);
-            if (prilaz.Length > 0 || put.Length > 0) Pozovi("crtajRute", prilaz, put);
+            if (alternative != "[]") Pozovi("crtajAlternative", alternative, izabranaAlternativa, 0);
+            if (prilaz.Length > 0 || put.Length > 0) Pozovi("crtajRute", prilaz, put, 0);
         }
 
         // Legenda u dnu, u istom redu kao traka slojeva; grupe redom kao slojevi.
@@ -352,6 +387,7 @@ namespace Saobracaj.Planiranje.Kontrole
         internal void JsPomeriStanicu(int id, double lat, double lon) { StanicaPomerena?.Invoke(id, lat, lon); }
         internal void JsIzaberiStanicu(int id) { StanicaIzabrana?.Invoke(id); }
         internal void JsZatvoriVezu(int id) { VezaKliknuta?.Invoke(id); }
+        internal void JsIzaberiRutu(int indeks) { RutaIzabrana?.Invoke(indeks); }
 
         // ---------- Lokomotive (GPS) ----------
 
@@ -713,6 +749,8 @@ namespace Saobracaj.Planiranje.Kontrole
                 "<style>html,body,#m{height:100%;margin:0}.lokt{font:bold 11px sans-serif;padding:1px 4px}.tackat{font:bold 12px sans-serif;padding:2px 6px}.zt{white-space:normal;width:380px}" +
                 ".pm,.pn{display:inline-block;color:#fff;font:bold 11px sans-serif;border:2px solid #fff;border-radius:3px;padding:0 5px;box-shadow:0 0 2px #333;white-space:nowrap}" +
                 ".pm{background:" + BojaMreze + "}.pn{background:" + BojaNajava + "}.upoz{border:2px solid #FFD400;box-shadow:0 0 0 2px #D7261E}.leaflet-div-icon.ikona{background:none;border:none}" +
+                ".rb{display:inline-block;background:#fff;color:#333;font:bold 11px sans-serif;border:1px solid #7C8DB5;border-radius:4px;padding:2px 6px;box-shadow:0 1px 3px rgba(0,0,0,.4);white-space:nowrap;cursor:pointer}" +
+                ".rbi{background:" + BojaPuta + ";color:#fff;border-color:#fff}" +
                 "</style></head><body><div id='m'></div><script>" +
                 "var m=L.map('m',{preferCanvas:true}).setView([44.2,20.9],7);" +
                 "L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'&copy; OpenStreetMap contributors'}).addTo(m);" +
@@ -728,11 +766,24 @@ namespace Saobracaj.Planiranje.Kontrole
                 // uRuti: 0 nije na ruti, 1 prilaz lokomotive, 2 predlog puta.
                 "function stil(a){a.setStyle({color:a.zatvor?'#E0301E':(a.uRuti==2?'" + BojaPuta + "':a.uRuti==1?'" + BojaPrilaza + "':a.boja),weight:a.uRuti||a.zatvor?5:2,dashArray:a.zatvor?'6,6':(a.uRuti==1?'10,6':null)});vidljiva(a);}" +
                 "function oznaciZatvor(id,z){l[id].zatvor=z;stil(l[id]);return 1;}" +
-                "function crtajRute(ids1,ids2){for(var i=0;i<ruta.length;i++){var b=l[ruta[i]];if(b){b.uRuti=0;stil(b);}}ruta=[];var g=null;" +
+                "function crtajRute(ids1,ids2,nz){for(var i=0;i<ruta.length;i++){var b=l[ruta[i]];if(b){b.uRuti=0;stil(b);}}ruta=[];var g=null;" +
                 "var delovi=[[ids1,1],[ids2,2]];for(var d=0;d<2;d++){var lista=delovi[d][0]?delovi[d][0].split(','):[];" +
                 "for(var k=0;k<lista.length;k++){var a=l[lista[k]];if(!a)continue;ruta.push(lista[k]);a.uRuti=delovi[d][1];stil(a);a.bringToFront();g=g?g.extend(a.getBounds()):L.latLngBounds(a.getBounds().getSouthWest(),a.getBounds().getNorthEast());}}" +
                 // Predlog puta je iznad zatvora, a lokomotive i oznake ostaju na vrhu.
-                "lok.eachLayer(function(x){x.bringToFront();});voz.eachLayer(function(x){x.bringToFront();});tac.eachLayer(function(x){x.bringToFront();});if(g)m.fitBounds(g.pad(0.1));return 1;}" +
+                "lok.eachLayer(function(x){x.bringToFront();});voz.eachLayer(function(x){x.bringToFront();});tac.eachLayer(function(x){x.bringToFront();});if(g&&!nz)m.fitBounds(g.pad(0.1));return 1;}" +
+                // Alternativne rute kao na Google mapama: ostale rute sivoplavo, izabrana zeleno preko njih, oblačić sa dužinom;
+                // klik na rutu ili oblačić bira rutu (window.external.IzaberiRutu).
+                "var alt=L.layerGroup().addTo(m);" +
+                "function izaberiRutu(i){return function(){window.external.IzaberiRutu(i);};}" +
+                // iz: izabrane rute, npr. '0' ili '0,3' (dva pravca); prazno: nijedna.
+                "function crtajAlternative(js,izs,zum){alt.clearLayers();var a=JSON.parse(js),g=null,iz={},sel=[],t=(''+izs).split(',');" +
+                "for(var x=0;x<t.length;x++)if(t[x]!==''&&a[+t[x]]){iz[+t[x]]=1;sel=sel.concat(a[+t[x]].v);}" +
+                "for(var i=0;i<a.length;i++){var r=a[i];for(var k=0;k<r.v.length;k++){var p=l[r.v[k]];if(!p)continue;" +
+                "g=g?g.extend(p.getBounds()):L.latLngBounds(p.getBounds().getSouthWest(),p.getBounds().getNorthEast());" +
+                "if(!iz[i])L.polyline(p.getLatLngs(),{color:'#7C8DB5',weight:6,opacity:0.85}).bindTooltip(r.t,{sticky:true}).on('click',izaberiRutu(i)).addTo(alt);}}" +
+                "for(var j=0;j<a.length;j++){var q=l[a[j].u];if(!q)continue;var ll=q.getLatLngs(),c=ll[Math.floor(ll.length/2)];" +
+                "L.marker(c,{icon:L.divIcon({className:'ikona',html:'<span class=\"rb'+(iz[j]?' rbi':'')+'\">'+a[j].n+'</span>',iconSize:null,iconAnchor:[-6,12]}),zIndexOffset:iz[j]?950:900}).bindTooltip(a[j].t).on('click',izaberiRutu(j)).addTo(alt);}" +
+                "crtajRute('',sel.join(','),1);if(zum&&g)m.fitBounds(g.pad(0.1));return 1;}" +
                 // Zatvori su iznad pruga, a ispod lokomotiva; klik na zatvorenu deonicu i dalje menja ručni zatvor.
                 "var zat=L.layerGroup().addTo(m),bojeZ=['#D7261E','#F08C00','#2F80ED'];" +
                 "function crtajZatvore(js){zat.clearLayers();var a=JSON.parse(js);for(var i=0;i<a.length;i++){var z=a[i],b=bojeZ[z.n];" +

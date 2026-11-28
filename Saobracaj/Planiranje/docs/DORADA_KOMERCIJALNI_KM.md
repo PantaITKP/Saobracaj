@@ -107,3 +107,39 @@ Za `OP_PonudaStavka` koja već postoji, postojeći redovi dobijaju `KmOsnov = 'M
 2. Da li izbor osnove treba da bude jedan za celu ponudu (predlog) ili posebno po stavci.
 3. Da li DIUM pokriva sve stanice koje komercijalisti koriste. Spisak nepovezanih ide u `docs/PROVERA_KOMERCIJALNO.md`; stanice koje fale korisnik dopunjuje ručno.
 4. Ko i kada proverava ST 34 i da li se na kraju uvodi.
+
+## Dopuna 28.11.2026: izbor rute na ponudi (odluka korisnika)
+
+Na mapi ponude se po pravcu nude alternativne rute, kao na Google mapama. Rute čija se mrežna dužina razlikuje do 20 km ne prikazuju se kao posebne. Klik na rutu (liniju ili oblačić) bira je, a km stavke i cena se preračunaju. Sloj telegrama je na mapi ponude uključen.
+
+Korisnik je odlučio da se komercijalni km računa po izabranoj ruti.
+
+**Zbir po ruti** (`PonudeKm.KomercijalnoPoRuti`): ruta se deli na delove između stanica koje imaju tarifni km (granična tačka, stanica DIUM, stanica na potvrđenom delu ST 34). Km dela se određuje redom:
+
+1. Dve granične tačke: tranzit DIUM.
+2. Obe stanice su na istoj pruzi ST 34: razlika km na pruzi.
+3. Granična tačka i stanica: DIUM. Tarifa sme da bude 0,7–2,5 puta veća od mrežnog km.
+4. Obe stanice imaju km do iste granice: razlika, ako se slaže sa mrežom dela (±15 %, najmanje 2 km).
+
+Stanica koja se ne slaže preskače se. Ako deo rute ni tada nema tarifni km, ruta nema komercijalni km.
+
+**Km za cenu** (`PonudeKm.IzracunajSaRutama`):
+
+| Ruta | Komercijalni km | Izvor |
+|---|---|---|
+| Prva (najkraća po mreži) | Tarifa između krajeva kao do sada (DIUM, ST 34, najbliža stanica). Bez tarife važi zbir po ruti. | Tarifa, ili `MREZA_KOM` kad je zbir |
+| Ostale | Tarifa prve rute + (zbir po izabranoj − zbir po prvoj). Bez tarife ili bez zbira prve rute važi zbir po izabranoj ruti. | `MREZA_KOM` |
+
+Razlika se uzima zato što je tarifa DIUM obično veća od zbira po delovima (Prahovo – Šid gr.: DIUM 497, zbir po prvoj ruti 436). Sa golim zbirom duža ruta bi ispala jeftinija.
+
+Primeri sa Proba baze:
+
+| Relacija | Ruta 1 | Ruta 2 | Ruta 3 | Ruta 4 | Ruta 5 |
+|---|---|---|---|---|---|
+| Prahovo – Šid gr. | 497 | 537 | 614 | | |
+| Dimitrovgrad gr. – Subotica gr. | 548 | 593 | 630 | 666 | 700 |
+| Beograd ranžirna – Niš ranžirna | 239 | 255 | 315 | 386 | nema |
+
+Za Beograd ranžirnu – Niš ranžirnu ranije nije bilo komercijalnog km, a sada je ruta 1 zbir po ruti.
+
+**Sačuvana ponuda.** Ponovo otvorena ponuda bira rutu čiji mrežni km odgovara upisanom `Km1` (i `Km2`).

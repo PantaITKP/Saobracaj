@@ -24,7 +24,7 @@ namespace Saobracaj.Planiranje.Forme
                 .IzborVrednosti("Smer1", "Pravac 1", "Puno", "Prazno")
                 .IzborVrednosti("Smer2", "Pravac 2", "", "Puno", "Prazno")
                 .Datum("Datum", "Datum ponude")
-                .Cekiranja("JeRID", "RID roba (cenovnik RID)")
+                .Cekiranja("JeRID", "RID roba (cenovnik RID)", "Razdvoji", "Razdvoji puno i prazno (2/3 + 1/3)")
                 .Tekst("Napomena", "Napomena", siroko: true)
                 .Podrazumevano("Smer1", "Puno")
                 .Podrazumevano("Smer2", "")
@@ -52,9 +52,11 @@ namespace Saobracaj.Planiranje.Forme
             polja.Polje("Mase").TextChanged += (s, e) => Promena();
             polja.Polje("Napomena").TextChanged += (s, e) => { if (!punjenje && sif != null) izmenjeno = true; };
             ((CheckBox)polja.Polje("JeRID")).CheckedChanged += (s, e) => Promena();
+            ((CheckBox)polja.Polje("Razdvoji")).CheckedChanged += (s, e) => Promena();
             ((DateTimePicker)polja.Polje("Datum")).ValueChanged += (s, e) => Promena();
             odlozeno.Tick += (s, e) => Preracunaj();
             mapa.StanicaIzabrana += KlikNaMapi;
+            mapa.RutaIzabrana += RutaNaMapi;
             tabPredlog.CellDoubleClick += (s, e) => { if (e.RowIndex >= 0) RucnaCena(); };
             tabPredlog.CellFormatting += (s, e) =>
             {
