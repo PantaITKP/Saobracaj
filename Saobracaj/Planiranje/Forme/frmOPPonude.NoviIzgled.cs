@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Linq;
 using System.Windows.Forms;
 using Saobracaj.Tema;
@@ -37,6 +37,8 @@ namespace Saobracaj.Planiranje.Forme
                     EkranOP.Dugme("Osveži artikle", (s, e) => OsveziArtikle()),
                     EkranOP.Dugme("Obavesti komercijalistu", (s, e) => ObavestiKomercijalistu()),
                     EkranOP.Dugme("Napravi Job iz stavke", (s, e) => NapraviJob()),
+                    EkranOP.Dugme("Predpregled / štampa", (s, e) => Predpregled()),
+                    EkranOP.Dugme("Prenesi u Largo", (s, e) => PrenesiULargo()),
                     EkranOP.Dugme("Obriši stavku", (s, e) => ObrisiStavku()),
                     EkranOP.Dugme("Očisti stanice", (s, e) => OcistiStanice()));
             polja.Isprazni();

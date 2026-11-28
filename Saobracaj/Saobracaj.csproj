@@ -2364,6 +2364,13 @@
     <Compile Include="Planiranje\Pravila\PonudeKm.cs" />
     <Compile Include="Planiranje\Pravila\KomercijalnoST34.cs" />
     <Compile Include="Planiranje\Podaci\PonudeFaktureRepo.cs" />
+    <Compile Include="Planiranje\Podaci\PonudeLargoRepo.cs" />
+    <Compile Include="Planiranje\Pravila\PonudaPredpregled.cs" />
+    <Compile Include="Planiranje\Modeli\PonudaIspis.cs" />
+    <Compile Include="Planiranje\Forme\frmOPPonude.Largo.cs">
+      <DependentUpon>frmOPPonude.cs</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="Planiranje\Pravila\FaktureRuta.cs" />
     <Compile Include="Planiranje\Pravila\ArtikalSlicnost.cs" />
     <Compile Include="Planiranje\Podaci\TmpCimRepo.cs" />
@@ -3423,6 +3430,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Pepeo\PlaniranjeVremena.resx">
       <DependentUpon>PlaniranjeVremena.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Planiranje\Forme\frmOPPonude.resx">
+      <DependentUpon>frmOPPonude.cs</DependentUpon>
     </EmbeddedResource>
     <EmbeddedResource Include="Properties\Resources.resx">
       <Generator>ResXFileCodeGenerator</Generator>

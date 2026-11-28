@@ -1330,5 +1330,10 @@ namespace Saobracaj.Planiranje.Forme
             if (!id.HasValue) { EkranOP.Poruka(this, "Izaberite ponudu u listi."); return; }
             var _ = EkranOP.Ucitaj(this, () => PonudeRepo.Dogadjaji(id.Value), t => PrikaziTabelu("Događaji, predponuda " + PonudaOP.BrojZa(id.Value), t));
         }
+
+        private void frmOPPonude_Load(object sender, EventArgs e)
+        {
+
+        }
     }
 }
