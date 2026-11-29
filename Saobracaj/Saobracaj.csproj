@@ -1831,6 +1831,9 @@
       <DependentUpon>MainP.cs</DependentUpon>
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="Dashboard\NajaveDashboard.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
     <Compile Include="MainP.Kartice.cs">
       <DependentUpon>MainP.cs</DependentUpon>
       <SubType>Form</SubType>

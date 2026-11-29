@@ -156,7 +156,14 @@ namespace Saobracaj.Dokumenta
             txtSifra.Text = Sifra;
             VratiPodatke(txtSifra.Text);
             RefreshDataGrid();
-            
+
+        }
+
+        // Dashboard: forma otvorena kao iz menija (korisnik i prava), pa postavljena na jednu najavu.
+        public void PrikaziNajavu(int id)
+        {
+            txtSifra.Text = id.ToString();
+            VratiPodatke(txtSifra.Text);
         }
 
         private void RefreshDataGrid()

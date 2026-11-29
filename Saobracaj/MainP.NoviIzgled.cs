@@ -25,13 +25,16 @@ namespace Saobracaj
             public List<ToolStripButton> Stavke;
         }
 
-        private const int PocetniModul = 2; // Transport
-
         private readonly List<ModulMenija> moduliMenija = new List<ModulMenija>();
         private SideMenu bocniMeni;
         private HeroMeni hero;
         private MrezaKartica grupeMenija;
-        private int aktivniModul = PocetniModul;
+        private Saobracaj.Dashboard.NajaveDashboard dashboard;
+        private const int DashboardModul = 0;
+        private int transportModul = 3;
+        private int aktivniModul = DashboardModul;
+
+        private bool NaDashboardu => aktivniModul == DashboardModul;
 
         private void PrimeniNoviIzgled()
         {
@@ -41,6 +44,9 @@ namespace Saobracaj
             DodajJobs();
             DodajPonude();
             UcitajStavkeIzRibona();
+            // Dashboard je prvi modul u bočnom meniju i početna strana programa; ostali moduli su redom iz ribbon-a.
+            moduliMenija.Insert(DashboardModul, new ModulMenija { Naziv = "Dashboard", Ikona = Ikona.Tabla });
+            transportModul = moduliMenija.FindIndex(m => m.Naziv == toolStripTabItem3.Text);
             // Ribbon se ne prikazuje, ali njegova dugmad i dalje nose događaje.
             Controls.Remove(ribbonControlAdv1);
 
@@ -64,14 +70,28 @@ namespace Saobracaj
 
             grupeMenija = new MrezaKartica { Dock = DockStyle.Fill };
 
+            // Dashboard zauzima ceo glavni deo; dok se vidi, bordo zaglavlje i grupe formi su skriveni.
+            // „Otvori najave“ ide preko dugmeta iz ribbon-a, pa i pravo proverava forma Najave.
+            dashboard = new Saobracaj.Dashboard.NajaveDashboard(Korisnik) { Dock = DockStyle.Fill, Visible = false };
+            dashboard.OtvoriNajave += (s, e) => toolStripButton15.PerformClick();
+            // Dvoklik na najavu: forma kao iz menija (korisnik i provera prava), postavljena na tu najavu.
+            dashboard.OtvoriNajavu += (s, id) =>
+            {
+                var forma = new Dokumenta.frmNajava(Korisnik, 0);
+                if (!forma.Pravo) { forma.Dispose(); return; }
+                forma.Show();
+                forma.PrikaziNajavu(id);
+            };
+
             // Redosled dodavanja određuje dokovanje: poslednja dodata kontrola se prva rasporedi.
             var glavniDeo = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Pozadina };
+            glavniDeo.Controls.Add(dashboard);
             glavniDeo.Controls.Add(grupeMenija);
             glavniDeo.Controls.Add(hero);
             Controls.Add(glavniDeo);
             Controls.Add(bocniMeni);
 
-            PrikaziModul(PocetniModul);
+            PrikaziModul(DashboardModul);
             ResumeLayout(true);
         }
 
@@ -197,6 +217,9 @@ namespace Saobracaj
         {
             aktivniModul = indeks;
             bocniMeni.Izaberi(indeks);
+            hero.Visible = !NaDashboardu;
+            grupeMenija.Visible = !NaDashboardu;
+            dashboard.Visible = NaDashboardu;
             hero.PostaviModul(moduliMenija[indeks].Naziv);
             PrikaziKarticeZaModul();
             if (hero.Pretraga.TextLength > 0)
@@ -256,6 +279,8 @@ namespace Saobracaj
         {
             if (keyData == (Keys.Control | Keys.K))
             {
+                // Pretraga je u bordo zaglavlju modula; sa Dashboard-a se prelazi na Transport.
+                if (NaDashboardu) PrikaziModul(transportModul);
                 hero.Pretraga.Focus();
                 hero.Pretraga.SelectAll();
                 return true;

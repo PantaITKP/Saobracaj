@@ -69,13 +69,13 @@ namespace Saobracaj
             Disposed += (s, e) => tajmerKartica.Dispose();
         }
 
-        private bool KarticeVidljive => aktivniModul == PocetniModul && Visible && WindowState != FormWindowState.Minimized;
+        private bool KarticeVidljive => aktivniModul == transportModul && Visible && WindowState != FormWindowState.Minimized;
 
         // Poziva se pri promeni modula: tajmer radi samo dok se Transport vidi, a povratak na Transport odmah osvežava.
         private void PrikaziKarticeZaModul()
         {
             if (hero == null || karticaJobs == null) return;
-            hero.PrikaziPrecice(aktivniModul == PocetniModul);
+            hero.PrikaziPrecice(aktivniModul == transportModul);
             PodesiTajmerKartica();
             if (KarticeVidljive && IsHandleCreated) { var _ = OsveziKartice(); }
         }
