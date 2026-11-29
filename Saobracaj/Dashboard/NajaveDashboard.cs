@@ -15,7 +15,8 @@ using Saobracaj.Tema.Controls;
 namespace Saobracaj.Dashboard
 {
     // Početna strana: pregled aktivnih najava, isti skup koji prikazuje forma „Najave“ (bez arhive):
-    // Status <> 7, ili Status = 7 sa praznom fakturom, uz iste obavezne veze (partneri, stanice, bar jedan zapis u NajavaLog).
+    // Status <> 7, ili Status = 7 sa praznom fakturom, uz iste obavezne veze (partneri, stanice, bar jedan zapis u NajavaLog),
+    // i samo najave čiji je prvi upis u tekućoj godini (starije forma Najave i dalje prikazuje, na dnu liste).
     // Samo čitanje. Crta se GDI+-om, boje i fontovi iz Tema.Theme; raspored po uzoru na TerminalPriv dashboard (SaobracajMTA).
     // Klik na traku, deo prstena ili stubić filtrira ostale kartice; ponovni klik ili čip „✕“ poništava filter.
     public class NajaveDashboard : UserControl
@@ -247,6 +248,8 @@ namespace Saobracaj.Dashboard
                     (imaTip ? "OUTER APPLY (SELECT TOP 1 RTRIM(x.Naziv) AS Naziv FROM dbo.TipSaobPrevoza x WHERE x.ID = n.TipPrevoza) tp " : "") +
                     // Isti uslov i iste obavezne veze kao lista u formi Najave (frmNajava, Arhiv = 0).
                     "WHERE ((n.Status <> 7) OR (n.Status = 7 AND n.Faktura = N'')) " +
+                    // Samo aktuelne najave: prvi upis (NajavaLog) u tekućoj godini; forma Najave stare drži na dnu liste (korisnik 29.11.2026).
+                    "AND lg.Prvi >= DATEADD(year, DATEDIFF(year, 0, GETDATE()), 0) " +
                     "AND EXISTS (SELECT 1 FROM dbo.Partnerji x WHERE x.PaSifra = n.Posiljalac) AND EXISTS (SELECT 1 FROM dbo.Partnerji x WHERE x.PaSifra = n.Prevoznik) " +
                     "AND EXISTS (SELECT 1 FROM dbo.Partnerji x WHERE x.PaSifra = n.Primalac) AND EXISTS (SELECT 1 FROM dbo.Partnerji x WHERE x.PaSifra = n.PrevoznikZa) " +
                     "AND EXISTS (SELECT 1 FROM dbo.stanice x WHERE x.ID = n.Uputna) AND EXISTS (SELECT 1 FROM dbo.stanice x WHERE x.ID = n.Otpravna) " +
@@ -594,7 +597,7 @@ namespace Saobracaj.Dashboard
             float sirina = g.MeasureString("Saobraćaj  /", FTekst).Width;
             Pisi(g, "Dashboard", Theme.Tekstualni(9.5f, true), Color.White, new RectangleF(x + sirina, D(18), D(120), D(20)), SfLevo);
             Pisi(g, pozdrav + (korisnik.Length > 0 ? ", " + korisnik : ""), FPozdrav, Color.White, new RectangleF(x - D(2), D(40), D(560), D(40)), SfLevo);
-            Pisi(g, dani[(int)d.DayOfWeek] + ", " + d.ToString("dd.MM.yyyy") + " · aktivne najave, bez arhive", Theme.Tekstualni(10f), Theme.SvetloNaBordo,
+            Pisi(g, dani[(int)d.DayOfWeek] + ", " + d.ToString("dd.MM.yyyy") + " · aktivne najave iz " + d.Year + ". godine, bez arhive", Theme.Tekstualni(10f), Theme.SvetloNaBordo,
                 new RectangleF(x, D(80), D(560), D(22)), SfLevo);
 
             // Dugmad desno: Osveži, Otvori najave, izbor mere.
