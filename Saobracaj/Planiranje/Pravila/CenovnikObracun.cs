@@ -118,6 +118,7 @@ namespace Saobracaj.Planiranje.Pravila
             }
             o.CenovnikID = cenovnik.ID;
             o.Cenovnik = cenovnik.Naziv;
+            o.Valuta = cenovnik.Valuta;
 
             // 1. Km → pojas („do 50“ važi za 0–50, dalje pojasi od 10 km).
             if (!km.HasValue)
@@ -209,8 +210,58 @@ namespace Saobracaj.Planiranje.Pravila
             else
                 d.Add(pre + masa + " t između " + m0 + " t (" + Broj(c0, 2) + ") i " + m1 + " t (" + Broj(c1, 2) + ") = " + Broj(o.OsnovnaCena.Value, 2));
             d.Add("× " + TekstKoeficijenta(o.Koeficijent.Value) + " (" + OpisSlucaja(slucaj) + (o.OpisDela != null ? ", " + o.OpisDela : "") + ")");
-            d.Add("= " + Broj(o.Cena.Value, 0) + " " + c.Valuta);
+            d.Add(KrajObjasnjenja(o.Cena.Value, c.Valuta));
             return string.Join("; ", d);
+        }
+
+        private static string KrajObjasnjenja(decimal cena, string valuta)
+        {
+            return "= " + Broj(cena, 0) + " " + valuta;
+        }
+
+        // Razdvojeno puno-prazno (pravilo 28.11.2026, OP_043): deo je udeo (2/3 za pun, 1/3 za prazan pravac) koeficijenta
+        // puno-prazno, pa delovi zajedno daju cenu cele stavke i kad se taj koeficijent promeni. Delovi se ne zaokružuju
+        // nezavisno: prazan deo je zaokružena cela cena minus zaokružen pun deo (inače 9.528 + 4.764 = 14.292 umesto 14.291).
+        // obracun(koeficijent, opisDela) računa jednu stavku; rezultat je [pravac 1, pravac 2].
+        internal static ObracunCene[] Razdvoji(Func<decimal?, string, ObracunCene> obracun, decimal? koefCeo, decimal? udeoPun, decimal? udeoPrazan, bool pravac1Puno)
+        {
+            ObracunCene ceo = obracun(koefCeo, null);
+            var delovi = new ObracunCene[2];
+            for (int pr = 1; pr <= 2; pr++)
+            {
+                bool puno = pr == 1 ? pravac1Puno : !pravac1Puno;
+                decimal? udeo = puno ? udeoPun : udeoPrazan;
+                decimal? k = udeo.HasValue ? Tacan(koefCeo ?? 1) * Tacan(udeo.Value) : (decimal?)null;
+                ObracunCene o = obracun(k, "razdvojeno: pravac " + pr + (puno ? " puno" : " prazno"));
+                if (!udeo.HasValue && o.Greska == null)
+                {
+                    // Bez udela deo bi dobio celu cenu (koeficijent 1), pa bi zbir delova bio dvostruk.
+                    o.Cena = null;
+                    o.Koeficijent = null;
+                    o.Objasnjenje = null;
+                    o.Upozorenja.Clear();
+                    o.Greska = "Nema udela za razdvojeni deo (" + (puno ? KljucRazdvojenoPuno : KljucRazdvojenoPrazno)
+                        + ", skripta OP_043): unesite ručnu cenu ili isključite „Razdvoji“.";
+                }
+                else if (!koefCeo.HasValue && o.Greska == null)
+                    o.Upozorenja.Add("Koeficijent nije definisan (" + OpisSlucaja(SlucajPrevoza.DvaPravcaPunoPrazno) + "): deo je računat od osnovne cene.");
+                delovi[pr - 1] = o;
+            }
+
+            ObracunCene pun = delovi[pravac1Puno ? 0 : 1], prazan = delovi[pravac1Puno ? 1 : 0];
+            bool zbirJeCeo = udeoPun.HasValue && udeoPrazan.HasValue && Math.Abs(Tacan(udeoPun.Value) + Tacan(udeoPrazan.Value) - 1) < 0.000001m;
+            if (zbirJeCeo && ceo.Cena.HasValue && pun.Cena.HasValue && prazan.Cena.HasValue)
+            {
+                decimal ostatak = ceo.Cena.Value - pun.Cena.Value, bilo = prazan.Cena.Value;
+                string kraj = KrajObjasnjenja(bilo, prazan.Valuta);
+                if (ostatak != bilo && Math.Abs(ostatak - bilo) <= 1 && prazan.Objasnjenje != null && prazan.Objasnjenje.EndsWith(kraj))
+                {
+                    prazan.Cena = ostatak;
+                    prazan.Objasnjenje = prazan.Objasnjenje.Substring(0, prazan.Objasnjenje.Length - kraj.Length) + KrajObjasnjenja(ostatak, prazan.Valuta)
+                        + " (cela cena " + Broj(ceo.Cena.Value, 0) + " minus pun deo " + Broj(pun.Cena.Value, 0) + ")";
+                }
+            }
+            return delovi;
         }
 
         // Parametar ima četiri decimale (0,6667; 1,3333), pa se vrednost koja je trećina računa kao tačna trećina:

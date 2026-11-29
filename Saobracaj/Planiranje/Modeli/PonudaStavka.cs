@@ -72,6 +72,17 @@ namespace Saobracaj.Planiranje.Modeli
             get { return CenaRucna ?? CenaIzracunata; }
         }
 
+        // Razdvojena stavka: „pravac 1 puno“ ili „pravac 2 prazno“; null za ceo prevoz.
+        internal string OpisRazdvojenog
+        {
+            get { return RazdvojeniPravac.HasValue ? "pravac " + RazdvojeniPravac + (DeoPun ? " puno" : " prazno") : null; }
+        }
+
+        internal bool DeoPun
+        {
+            get { return RazdvojeniPravac.HasValue && (RazdvojeniPravac == 1 ? Pravac1Puno : Pravac2Puno) == true; }
+        }
+
         internal bool ImaArtikal
         {
             get { return ArtikalStatus != ArtikalNema && ArtikalSifra.HasValue; }

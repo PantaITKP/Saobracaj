@@ -203,6 +203,12 @@ Ranija protivurečnost (ponude 9467 i 9480 sa tri stanice imaju cenu pojasa 271�
 
 - **Jedan pravac, prazno.** Cena je 1/2 cene iz cenovnika za 1600 t, ista za svaki bruto. Masa je u parametru `PONUDA_MASA_PRAZNO_T`. Isto pravilo važi i u kalkulatoru na ekranu Cenovnik.
 - **Razdvoji puno i prazno.** Kod dva pravca puno-prazno ili prazno-puno, uz čekirano „Razdvoji puno i prazno“, svaka masa daje dve stavke: pun pravac 2/3 (`PONUDA_KOEF_RAZDVOJENO_PUNO`) i prazan pravac 1/3 (`PONUDA_KOEF_RAZDVOJENO_PRAZNO`). Zbir je 1/1. Stavka pamti pravac u `OP_PonudaStavka.RazdvojeniPravac` (1 ili 2). Za druge slučajeve čekiranje ne važi i stavka to kaže.
+  - Udeli se primenjuju na koeficijent puno-prazno (`PONUDA_KOEF_PUNO_PRAZNO`), pa delovi zajedno uvek daju cenu cele stavke.
+  - Prazan deo je zaokružena cela cena minus zaokružen pun deo, da zbir ne odstupi za 1 EUR zbog zaokruživanja.
+  - Bez udela (OP_043 nije puštena) deo nema cenu, umesto da dobije celu cenu.
+  - Uključivanje i isključivanje „Razdvoji“ čuva stavku: ceo prevoz i deo za pun pravac prelaze jedan u drugi (ID, artikal, veza sa Job-om); ručna cena ostaje samo na istom delu.
+  - Delovi su označeni pravcem u tabeli predponude, na izboru stavke za Job, u štampi i u napomeni stavke u Largu (`PonPOpomba`). Količina (t) je za oba dela bruto.
+  - Slične ponude prikazuju razdvojenu stavku kao jedan red sa zbirom oba dela (pogled `OP_vPonudaSlicne` iz OP_043).
 - **Tonaža između kolona cenovnika** (na primer 1300 t između 1200 i 1600) dobija proporcionalnu cenu, kao i do sada.
 
 Proba (Subotica gr. – Radinac, mrežni km 258,9, pojas 251–260):
@@ -212,7 +218,7 @@ Proba (Subotica gr. – Radinac, mrežni km 258,9, pojas 251–260):
 | Jedan pravac, puno: 1200 / 1300 / 1400 / 1600 t | 8.397 / 8.463 / 8.529 / 8.661 |
 | Jedan pravac, prazno: svaki bruto | 6.496 (1/2 od 12.992,10 za 1600 t) |
 | Puno-prazno, 2000 t | 14.291 |
-| Puno-prazno, razdvojeno | 9.528 + 4.764 |
+| Puno-prazno, razdvojeno | 9.528 + 4.763 (ranije 4.764, zbir 14.292) |
 | Puno-puno | 19.055 |
 
 ### 5.4 Provera ulaza cenovnika (uvoz iz Excela, `frmOPCenovnik`)

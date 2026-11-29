@@ -435,73 +435,78 @@ namespace Saobracaj.Planiranje.Forme
             bool razdvoji = polja.Cek("Razdvoji") && CenovnikObracun.MozeRazdvojiti(slucaj);
             string porukaRazdvoji = polja.Cek("Razdvoji") && !razdvoji
                 ? "Razdvajanje važi samo za dva pravca puno-prazno ili prazno-puno: stavka je cela." : null;
-            // Delovi jedne mase: (razdvojeni pravac, koeficijent, opis dela); bez razdvajanja jedan deo bez pravca.
-            var delovi = !razdvoji ? new List<Tuple<int?, decimal?, string>> { Tuple.Create((int?)null, koef, (string)null) }
-                : new[] { 1, 2 }.Select(pr =>
-                {
-                    bool puno = pr == 1 ? p1 : p2;
-                    return Tuple.Create((int?)pr, obr.KoeficijentDela(puno, datum), "razdvojeno: pravac " + pr + (puno ? " puno" : " prazno"));
-                }).ToList();
+            decimal? udeoPun = obr.KoeficijentDela(true, datum), udeoPrazan = obr.KoeficijentDela(false, datum);
+            int punPravac = p1 ? 1 : 2;
 
             List<PonudaStavkaOP> stare = ponuda.Stavke.Where(s => s.Tip == PonudaStavkaOP.Prevoz).ToList();
+            var uzete = new HashSet<PonudaStavkaOP>();
             var nove = new List<PonudaStavkaOP>();
             if (rel.Count >= 2)
                 foreach (int m in mase.Distinct())
-                foreach (Tuple<int?, decimal?, string> deo in delovi)
                 {
-                    PonudaStavkaOP stara = stare.FirstOrDefault(x => x.MasaT == m && x.RazdvojeniPravac == deo.Item1);
-                    ObracunCene o = CenovnikObracun.IzracunajPoOsnovi(osnov, kmCena, razlogBezKom, m, obr.Cenovnik(rid), slucaj, deo.Item2, masaZaCenu, deo.Item3);
-                    var s = new PonudaStavkaOP
+                    // Delovi jedne mase: bez razdvajanja jedna stavka, sa razdvajanjem pravac 1 i pravac 2.
+                    Func<decimal?, string, ObracunCene> obracun = (k, opisDela) =>
+                        CenovnikObracun.IzracunajPoOsnovi(osnov, kmCena, razlogBezKom, m, obr.Cenovnik(rid), slucaj, k, masaZaCenu, opisDela);
+                    ObracunCene[] obracuni = razdvoji ? CenovnikObracun.Razdvoji(obracun, koef, udeoPun, udeoPrazan, p1) : new[] { obracun(koef, null) };
+                    for (int d = 0; d < obracuni.Length; d++)
                     {
-                        ID = stara != null ? stara.ID : 0,
-                        BrojJobova = stara != null ? stara.BrojJobova : 0,
-                        Tip = PonudaStavkaOP.Prevoz,
-                        Stanica1ID = rel[0].ID,
-                        Stanica2ID = dvaPravca ? rel[1].ID : (int?)null,
-                        Stanica3ID = rel[rel.Count - 1].ID,
-                        Km1 = km.Km1,
-                        Km2 = km.Km2,
-                        KmOsnov = osnov,
-                        KmKom1 = kmKom1,
-                        KmKom2 = dvaPravca ? kmKom2 : null,
-                        KmKomIzvor = izvorKom,
-                        NHM = nhm,
-                        JeRID = rid,
-                        MasaT = m,
-                        Pravac1Puno = p1,
-                        Pravac2Puno = dvaPravca ? p2 : (bool?)null,
-                        RazdvojeniPravac = deo.Item1,
-                        CenovnikID = o.CenovnikID,
-                        KmZaCenu = o.KmZaCenu,
-                        OsnovnaCena = o.OsnovnaCena,
-                        Koeficijent = o.Koeficijent,
-                        CenaIzracunata = o.Cena,
-                        ObjasnjenjeCene = o.Objasnjenje ?? o.Greska
-                    };
-                    s.KmOpis = KmOpisStavke(s) + (razlogBezKom != null ? Environment.NewLine + "Komercijalnog nema: " + razlogBezKom : "");
-                    if (stara != null && istaRelacija)
-                    {
-                        s.CenaRucna = stara.CenaRucna;
-                        s.RazlogRucne = stara.RazlogRucne;
+                        int? pravac = razdvoji ? d + 1 : (int?)null;
+                        ObracunCene o = obracuni[d];
+                        PonudaStavkaOP stara = StaraStavka(stare, uzete, m, pravac, punPravac);
+                        // Ručna cena važi samo za isti deo: ručna cena celog prevoza nije cena dela, i obrnuto.
+                        bool istiDeo = stara != null && stara.RazdvojeniPravac == pravac;
+                        var s = new PonudaStavkaOP
+                        {
+                            ID = stara != null ? stara.ID : 0,
+                            BrojJobova = stara != null ? stara.BrojJobova : 0,
+                            Tip = PonudaStavkaOP.Prevoz,
+                            Stanica1ID = rel[0].ID,
+                            Stanica2ID = dvaPravca ? rel[1].ID : (int?)null,
+                            Stanica3ID = rel[rel.Count - 1].ID,
+                            Km1 = km.Km1,
+                            Km2 = km.Km2,
+                            KmOsnov = osnov,
+                            KmKom1 = kmKom1,
+                            KmKom2 = dvaPravca ? kmKom2 : null,
+                            KmKomIzvor = izvorKom,
+                            NHM = nhm,
+                            JeRID = rid,
+                            MasaT = m,
+                            Pravac1Puno = p1,
+                            Pravac2Puno = dvaPravca ? p2 : (bool?)null,
+                            RazdvojeniPravac = pravac,
+                            CenovnikID = o.CenovnikID,
+                            KmZaCenu = o.KmZaCenu,
+                            OsnovnaCena = o.OsnovnaCena,
+                            Koeficijent = o.Koeficijent,
+                            CenaIzracunata = o.Cena,
+                            ObjasnjenjeCene = o.Objasnjenje ?? o.Greska
+                        };
+                        s.KmOpis = KmOpisStavke(s) + (razlogBezKom != null ? Environment.NewLine + "Komercijalnog nema: " + razlogBezKom : "");
+                        if (istiDeo && istaRelacija)
+                        {
+                            s.CenaRucna = stara.CenaRucna;
+                            s.RazlogRucne = stara.RazlogRucne;
+                        }
+                        if (stara != null && istaRelacija && stara.ImaArtikal)
+                        {
+                            s.ArtikalSifra = stara.ArtikalSifra;
+                            s.ArtikalNaziv = stara.ArtikalNaziv;
+                            s.ArtikalStatus = stara.ArtikalStatus;
+                        }
+                        else if (kandidati.Count == 1)
+                        {
+                            s.ArtikalSifra = kandidati[0].Sifra;
+                            s.ArtikalNaziv = kandidati[0].NazivPun;
+                            s.ArtikalStatus = PonudaStavkaOP.ArtikalNadjen;
+                        }
+                        var poruke = new List<string> { o.Poruka, upozorenjeKom, porukaRazdvoji };
+                        if (!s.ImaArtikal) poruke.Add(kandidati.Count > 1 ? PorukaViseArtikala : PorukaCekaArtikal);
+                        poruke.Add(upozorenjeStanica);
+                        if (s.BrojJobova > 0 && !istaRelacija) poruke.Add("Stavka je vezana za Job: promena relacije menja osnov Job-a.");
+                        s.Upozorenje = string.Join(" ", poruke.Where(x => !string.IsNullOrEmpty(x)));
+                        nove.Add(s);
                     }
-                    if (stara != null && istaRelacija && stara.ImaArtikal)
-                    {
-                        s.ArtikalSifra = stara.ArtikalSifra;
-                        s.ArtikalNaziv = stara.ArtikalNaziv;
-                        s.ArtikalStatus = stara.ArtikalStatus;
-                    }
-                    else if (kandidati.Count == 1)
-                    {
-                        s.ArtikalSifra = kandidati[0].Sifra;
-                        s.ArtikalNaziv = kandidati[0].NazivPun;
-                        s.ArtikalStatus = PonudaStavkaOP.ArtikalNadjen;
-                    }
-                    var poruke = new List<string> { o.Poruka, upozorenjeKom, porukaRazdvoji };
-                    if (!s.ImaArtikal) poruke.Add(kandidati.Count > 1 ? PorukaViseArtikala : PorukaCekaArtikal);
-                    poruke.Add(upozorenjeStanica);
-                    if (s.BrojJobova > 0 && !istaRelacija) poruke.Add("Stavka je vezana za Job: promena relacije menja osnov Job-a.");
-                    s.Upozorenje = string.Join(" ", poruke.Where(x => !string.IsNullOrEmpty(x)));
-                    nove.Add(s);
                 }
             relacijaStavki = kljuc;
             List<PonudaStavkaOP> usluge = ponuda.Stavke.Where(s => s.Tip == PonudaStavkaOP.Usluga).ToList();
@@ -510,7 +515,19 @@ namespace Saobracaj.Planiranje.Forme
             PrikaziPredlog(greskaMasa);
         }
 
-        private const string PorukaViseArtikala = "Više artikala odgovara relaciji: izaberite artikal.";
+        // Stara stavka iste mase za novi deo: prvo isti deo. Kad se „Razdvoji“ uključi ili isključi, ceo prevoz i deo za pun pravac
+        // nasleđuju jedan drugog (ID, artikal i veza sa Job-om), da se stavka sa Job-om ne briše; kod isključivanja prednost ima deo sa Job-om.
+        private static PonudaStavkaOP StaraStavka(List<PonudaStavkaOP> stare, HashSet<PonudaStavkaOP> uzete, int masa, int? pravac, int punPravac)
+        {
+            List<PonudaStavkaOP> iste = stare.Where(x => x.MasaT == masa && !uzete.Contains(x)).ToList();
+            PonudaStavkaOP s = iste.FirstOrDefault(x => x.RazdvojeniPravac == pravac);
+            if (s == null && pravac == punPravac) s = iste.FirstOrDefault(x => !x.RazdvojeniPravac.HasValue);
+            if (s == null && !pravac.HasValue) s = iste.OrderByDescending(x => x.BrojJobova > 0).ThenByDescending(x => x.DeoPun).FirstOrDefault();
+            if (s != null) uzete.Add(s);
+            return s;
+        }
+
+        private const string PorukaViseArtikala ="Više artikala odgovara relaciji: izaberite artikal.";
         private const string PorukaCekaArtikal = "Čeka artikal: komercijalista otvara novi artikal za relaciju.";
 
         // Posle izbora artikla otpada samo poruka o artiklu; upozorenja cene, km i stanica ostaju.
@@ -586,7 +603,7 @@ namespace Saobracaj.Planiranje.Forme
                 string upozorenje = s.Upozorenje;
                 if (s.CenaRucna.HasValue && !usluga) upozorenje = (upozorenje == null ? "" : upozorenje + " ") + "Ručna cena: " + s.RazlogRucne;
                 if (s.BrojJobova > 0) upozorenje = (upozorenje == null ? "" : upozorenje + " ") + "Job-ova: " + s.BrojJobova + ".";
-                t.Rows.Add(i, i + 1, usluga ? "usluga: " + s.Opis : s.RazdvojeniPravac.HasValue ? "prevoz, pravac " + s.RazdvojeniPravac + ((s.RazdvojeniPravac == 1 ? s.Pravac1Puno : s.Pravac2Puno) == true ? " puno" : " prazno") : "prevoz", usluga ? (object)DBNull.Value : s.MasaT, kmTekst, NazivCenovnika(s.CenovnikID),
+                t.Rows.Add(i, i + 1, usluga ? "usluga: " + s.Opis : s.RazdvojeniPravac.HasValue ? "prevoz, " + s.OpisRazdvojenog : "prevoz", usluga ? (object)DBNull.Value : s.MasaT, kmTekst, NazivCenovnika(s.CenovnikID),
                     Vrednost(s.OsnovnaCena), Vrednost(s.Koeficijent), Vrednost(s.CenaIzracunata), Vrednost(s.CenaRucna), Vrednost(s.Cena),
                     s.ArtikalTekst, upozorenje, s.ObjasnjenjeCene, usluga ? null : KmOpisStavke(s));
             }

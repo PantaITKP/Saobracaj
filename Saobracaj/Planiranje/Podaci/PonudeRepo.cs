@@ -345,6 +345,10 @@ namespace Saobracaj.Planiranje.Podaci
                 {
                     if (Db.Table(c, tx, "SELECT COL_LENGTH(N'planiranje.OP_PonudaStavka', N'KmOsnov') AS K").Rows[0].IsNull("K"))
                         throw new InvalidOperationException("U bazi nema kolona za osnovu km (mrežni ili komercijalni): pustite OP_037_PonudaKmOsnov.sql.");
+                    // Razdvojeno puno-prazno (OP_043): kolona je opciona, pa se upisuje posebno; bez skripte se razdvojena ponuda ne čuva.
+                    bool imaRazdvoji = !Db.Table(c, tx, "SELECT COL_LENGTH(N'planiranje.OP_PonudaStavka', N'RazdvojeniPravac') AS K").Rows[0].IsNull("K");
+                    if (!imaRazdvoji && p.Stavke.Any(s => s.RazdvojeniPravac.HasValue))
+                        throw new InvalidOperationException("Razdvajanje punog od praznog traži skriptu OP_043_PonudaRazdvoji.sql na bazi.");
                     if (nova)
                     {
                         using (var cmd = Db.Command(c, tx,
@@ -373,6 +377,11 @@ namespace Saobracaj.Planiranje.Podaci
                         // Redni brojevi se prvo pomeraju u negativne, da preraspodela ne udari u jedinstveni (PonudaID, RB).
                         using (var cmd = Db.Command(c, tx, "UPDATE planiranje.OP_PonudaStavka SET RB = -RB WHERE PonudaID = @id AND RB > 0", "@id", p.ID))
                             cmd.ExecuteNonQuery();
+                        // Deo koji postaje ceo prevoz u jednom pravcu ne sme da zadrži pravac dok se menja (CK_OP_PonudaStavka_Razdvojeni);
+                        // pravac se upisuje ponovo posle izmene stavki.
+                        if (imaRazdvoji)
+                            using (var cmd = Db.Command(c, tx, "UPDATE planiranje.OP_PonudaStavka SET RazdvojeniPravac = NULL WHERE PonudaID = @id AND RazdvojeniPravac IS NOT NULL", "@id", p.ID))
+                                cmd.ExecuteNonQuery();
                         foreach (PonudaStavkaOP stara in stare.Values.Where(x => !p.Stavke.Any(s => s.ID == x.ID)))
                         {
                             if (stara.BrojJobova > 0) throw new InvalidOperationException("Stavka " + Opis(stara) + " je vezana za Job i ne može da se obriše.");
@@ -398,12 +407,8 @@ namespace Saobracaj.Planiranje.Podaci
                         }
                         Dogadjaj(c, tx, p.ID, null, "PONUDA_IZMENJENA", "Predponuda " + p.Broj + " sačuvana: " + p.Stavke.Count + " stavki, status " + status + ".");
                     }
-                    // Razdvojeno puno-prazno (OP_043): kolona je opciona, pa se upisuje posebno; bez skripte se razdvojena ponuda ne čuva.
-                    bool imaRazdvoji = !Db.Table(c, tx, "SELECT COL_LENGTH(N'planiranje.OP_PonudaStavka', N'RazdvojeniPravac') AS K").Rows[0].IsNull("K");
-                    if (!imaRazdvoji && p.Stavke.Any(s => s.RazdvojeniPravac.HasValue))
-                        throw new InvalidOperationException("Razdvajanje punog od praznog traži skriptu OP_043_PonudaRazdvoji.sql na bazi.");
                     if (imaRazdvoji)
-                        foreach (PonudaStavkaOP s in p.Stavke)
+                        foreach (PonudaStavkaOP s in p.Stavke.Where(x => x.RazdvojeniPravac.HasValue))
                             using (var cmd = Db.Command(c, tx, "UPDATE planiranje.OP_PonudaStavka SET RazdvojeniPravac = @r WHERE ID = @id", "@r", (object)s.RazdvojeniPravac ?? DBNull.Value, "@id", s.ID))
                                 cmd.ExecuteNonQuery();
                     var rowVer = (byte[])Db.Table(c, tx, "SELECT RowVer FROM planiranje.OP_Ponuda WHERE ID = @id", "@id", p.ID).Rows[0]["RowVer"];
@@ -477,6 +482,7 @@ namespace Saobracaj.Planiranje.Podaci
             if (a.MasaT != b.MasaT) r.Add("masa " + a.MasaT + " → " + b.MasaT + " t");
             if (a.Stanica1ID != b.Stanica1ID || a.Stanica2ID != b.Stanica2ID || a.Stanica3ID != b.Stanica3ID) r.Add("relacija");
             if (a.Pravac1Puno != b.Pravac1Puno || a.Pravac2Puno != b.Pravac2Puno) r.Add("smer");
+            if (a.RazdvojeniPravac != b.RazdvojeniPravac) r.Add((a.OpisRazdvojenog ?? "ceo prevoz") + " → " + (b.OpisRazdvojenog ?? "ceo prevoz"));
             if (a.JeRID != b.JeRID || a.NHM != b.NHM) r.Add("NHM / vrsta robe");
             if (a.KmOsnov != b.KmOsnov) r.Add("osnova km " + CenovnikObracun.OpisOsnove(a.KmOsnov) + " → " + CenovnikObracun.OpisOsnove(b.KmOsnov));
             if (Iznos(a.CenaIzracunata) != Iznos(b.CenaIzracunata)) r.Add("izračunata cena " + Tekst(a.CenaIzracunata) + " → " + Tekst(b.CenaIzracunata));
@@ -487,7 +493,7 @@ namespace Saobracaj.Planiranje.Podaci
 
         private static string Opis(PonudaStavkaOP s)
         {
-            return "RB " + s.RB + (s.Tip == PonudaStavkaOP.Usluga ? " (usluga " + s.Opis + ")" : " (" + s.MasaT + " t)");
+            return "RB " + s.RB + (s.Tip == PonudaStavkaOP.Usluga ? " (usluga " + s.Opis + ")" : " (" + s.MasaT + " t" + (s.RazdvojeniPravac.HasValue ? ", " + s.OpisRazdvojenog : "") + ")");
         }
 
         private static string Tekst(decimal? v)
@@ -570,10 +576,14 @@ namespace Saobracaj.Planiranje.Podaci
         {
             DataTable t;
             using (var c = Db.Open())
+            {
+                // Dva dela razdvojene stavke (OP_043) imaju istu masu i relaciju, pa ih naziv razlikuje po pravcu.
+                string razdvojeni = Db.Table(c, null, "SELECT COL_LENGTH(N'planiranje.OP_PonudaStavka', N'RazdvojeniPravac') AS K").Rows[0].IsNull("K")
+                    ? "CAST(NULL AS tinyint)" : "s.RazdvojeniPravac";
                 t = Db.Table(c, null,
                     "IF OBJECT_ID(N'planiranje.OP_PonudaJob', N'U') IS NULL " +
                     "SELECT CAST(NULL AS int) AS ID, CAST(NULL AS nvarchar(300)) AS Naziv WHERE 1 = 0 " +
-                    "ELSE SELECT s.ID, s.PonudaID, s.RB, p.Status, p.PlatilacID, p.PlatilacNaziv, s.MasaT, s.NHM, s.Pravac1Puno, s.Pravac2Puno, " +
+                    "ELSE SELECT s.ID, s.PonudaID, s.RB, p.Status, p.PlatilacID, p.PlatilacNaziv, s.MasaT, s.NHM, s.Pravac1Puno, s.Pravac2Puno, " + razdvojeni + " AS RazdvojeniPravac, " +
                     "COALESCE(s.CenaRucna, s.CenaIzracunata) AS Cena, o1.Naziv AS Stanica1, o2.Naziv AS Stanica2, o3.Naziv AS Stanica3, " +
                     IzvornaStanica("s.Stanica1ID") + " AS Stanica1Largo, " + IzvornaStanica("s.Stanica2ID") + " AS Stanica2Largo, " + IzvornaStanica("s.Stanica3ID") + " AS Stanica3Largo, " +
                     // JOBS čuva dbo.NHM.ID; NHM stavke je šifra iz tmpNHM (8 cifara), pa važi najduža šifra iz dbo.NHM kojom počinje.
@@ -585,13 +595,20 @@ namespace Saobracaj.Planiranje.Podaci
                     "WHERE s.Tip = N'PREVOZ' AND ((p.Status IN (N'SPREMNA', N'UPISANA') AND s.ArtikalStatus <> N'NEMA') " +
                     "OR EXISTS (SELECT 1 FROM planiranje.OP_PonudaJob j WHERE j.PonudaStavkaID = s.ID)) " +
                     "ORDER BY p.PlatilacNaziv, s.PonudaID DESC, s.RB");
+            }
             if (t.Columns.Contains("Naziv")) return t;
             t.Columns.Add("Naziv", typeof(string));
             foreach (DataRow r in t.Rows)
             {
                 string relacija = Convert.ToString(r["Stanica1"]) + (r.IsNull("Stanica2") ? "" : "-" + r["Stanica2"]) + "-" + r["Stanica3"];
                 string status = Convert.ToString(r["Status"]);
-                r["Naziv"] = r["PlatilacNaziv"] + " · " + PonudaOP.BrojZa(Convert.ToInt32(r["PonudaID"])) + " / " + r["RB"] + " · " + relacija + " · " + r["MasaT"] + " t"
+                string deo = r.IsNull("RazdvojeniPravac") ? "" : " · " + new PonudaStavkaOP
+                {
+                    RazdvojeniPravac = Convert.ToInt32(r["RazdvojeniPravac"]),
+                    Pravac1Puno = r.IsNull("Pravac1Puno") ? (bool?)null : Convert.ToBoolean(r["Pravac1Puno"]),
+                    Pravac2Puno = r.IsNull("Pravac2Puno") ? (bool?)null : Convert.ToBoolean(r["Pravac2Puno"])
+                }.OpisRazdvojenog;
+                r["Naziv"] = r["PlatilacNaziv"] + " · " + PonudaOP.BrojZa(Convert.ToInt32(r["PonudaID"])) + " / " + r["RB"] + " · " + relacija + " · " + r["MasaT"] + " t" + deo
                     + (r.IsNull("Cena") ? "" : " · " + Convert.ToDecimal(r["Cena"]).ToString("N0") + " EUR")
                     + (Convert.ToInt32(r["BrojJobova"]) > 0 ? " · Job-ova: " + r["BrojJobova"] : "")
                     + (status == PonudaOP.Spremna || status == PonudaOP.Upisana ? "" : " · ponuda: " + status);

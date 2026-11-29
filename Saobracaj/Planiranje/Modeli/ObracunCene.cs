@@ -27,6 +27,7 @@ namespace Saobracaj.Planiranje.Modeli
         internal decimal? OsnovnaCena;      // posle interpolacije, pre koeficijenta, bez zaokruživanja
         internal decimal? Koeficijent;
         internal decimal? Cena;             // cele EUR
+        internal string Valuta;             // valuta cenovnika, kad je cenovnik nađen
         internal string Objasnjenje;
         internal string Greska;             // nema cene: korisnik unosi ručnu
         internal readonly List<string> Upozorenja = new List<string>();

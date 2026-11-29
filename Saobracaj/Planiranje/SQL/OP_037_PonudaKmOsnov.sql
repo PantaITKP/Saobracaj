@@ -15,6 +15,7 @@
 
    - Može da se pokrene više puta. Pokreće se ručno, posle OP_034 i OP_036.
    - Ako se OP_034 pusti ponovo (ona pravi poglede bez novih kolona), posle nje pustiti i OP_037.
+   - Ako se OP_037 pusti ponovo, posle nje pustiti i OP_043 (pogledi sa razdvojenim stavkama puno-prazno).
    - Broj: dorada predviđa OP_036, ali je OP_036 dobila komercijalna rastojanja (OP_035 je bio zauzet).
    ===================================================================== */
 SET ANSI_NULLS ON;

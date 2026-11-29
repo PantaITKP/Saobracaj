@@ -92,7 +92,7 @@ namespace Saobracaj.Planiranje.Podaci
                 i.Redovi.Add(new PonudaIspisRed
                 {
                     RB = ++rb, Sifra = s.ArtikalSifra.HasValue ? s.ArtikalSifra.Value.ToString() : "?", Naziv = s.ArtikalNaziv ?? (s.Opis ?? "(artikal nije izabran)"),
-                    NHM = prevoz && !string.IsNullOrWhiteSpace(s.NHM) ? "NHM: " + s.NHM : null, Cena = s.Cena ?? 0m,
+                    NHM = NapomenaStavke(s), Cena = s.Cena ?? 0m,
                     JM2 = prevoz ? "T" : null, Kolicina2 = prevoz ? s.MasaT : 0
                 });
                 if (!s.Cena.HasValue || !s.ImaArtikal) i.Upozorenja.Add("Stavka " + rb + " nema " + (s.ImaArtikal ? "cenu" : "artikal") + ".");
@@ -182,7 +182,7 @@ namespace Saobracaj.Planiranje.Podaci
                             { "PonPEM", em1.Length > 0 ? em1 : "VOZ" }, { "PonPEM2", em2.Length > 0 ? em2 : (prevoz ? "T" : "") },
                             { "PonPKol", 1m }, { "PonPKol2", prevoz ? (decimal)s.MasaT : 0m }, { "PonPCenaEM", cena }, { "PonPIsCenaEM1", 1 },
                             { "PonPProcPopusta", 0m }, { "PonPZnesPopusta", 0m }, { "PonPZnesDavka", 0m }, { "PonPZnesPost", cena }, { "PonPZnesSk", cena },
-                            { "PonPOpomba", prevoz && !string.IsNullOrWhiteSpace(s.NHM) ? "NHM: " + s.NHM : "" },
+                            { "PonPOpomba", NapomenaStavke(s) ?? "" },
                             { "PonPVrstDokRef", "" }, { "PonPStDokRef", 0 }, { "PonPDokZap", 0 },
                             { "PonPVrstDokVez", "" }, { "PonPStDokVez", 0 }, { "PonPDokVezZap", 0 },
                             { "PonPSmSifra", smSifra }, { "PonPLokac", "*" }, { "PonPBarCode", art.Table.Columns.Contains("MpBarCode") ? art["MpBarCode"] : DBNull.Value }
@@ -267,6 +267,16 @@ namespace Saobracaj.Planiranje.Podaci
                 "BEGIN CATCH SELECT CAST(NULL AS nvarchar(100)) AS Naziv WHERE 1 = 0 END CATCH",
                 "@t", tabela, "@k", kolonaSifre);
             return t.Rows.Count > 0 && !t.Rows[0].IsNull(0) && Convert.ToString(t.Rows[0][0]).Trim().Length > 0 ? Convert.ToString(t.Rows[0][0]).Trim() : "šifra " + s;
+        }
+
+        // Napomena stavke prevoza (štampa i PonPOpomba): NHM i, kod razdvojene stavke, pravac, jer dva dela imaju isti artikal i masu.
+        private static string NapomenaStavke(PonudaStavkaOP s)
+        {
+            if (s.Tip != PonudaStavkaOP.Prevoz) return null;
+            var d = new List<string>();
+            if (!string.IsNullOrWhiteSpace(s.NHM)) d.Add("NHM: " + s.NHM);
+            if (s.RazdvojeniPravac.HasValue) d.Add(s.OpisRazdvojenog);
+            return d.Count == 0 ? null : string.Join("; ", d);
         }
 
         // Način isporuke (dbo.NacinDobave na radnoj bazi, 28.11.2026) opisuje slučaj prevoza: 5 puno, 6 prazno, 7 prazno/puno, 8 puno/prazno,
