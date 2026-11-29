@@ -378,6 +378,7 @@ namespace Saobracaj.Agent.CimProvera
                             ? "spisak tovarnih jedinica" : "spisak kola";
                     case TipDokumenta.SastavVoza: return "izveštaj o sastavu voza (ne proverava se)";
                     case TipDokumenta.Cmr: return "CMR – drumski tovarni list (ne proverava se, bez posla)";
+                    case TipDokumenta.Uputstvo: return "uputstvo za prevoz (ne proverava se, bez posla)";
                     case TipDokumenta.SpisakJedinica: return "spisak tovarnih jedinica";
                     case TipDokumenta.Cit7: return "CIT 7 – naknadni zahtev (interni izveštaj)";
                     case TipDokumenta.DodatniList: return "dodatni list";
@@ -469,7 +470,8 @@ namespace Saobracaj.Agent.CimProvera
                 if (Citat.IsMatch(red) || Regex.IsMatch(red, @"^--\s*$")) break;
                 if (red.TrimStart().StartsWith(">")) continue;
                 sb.AppendLine(red);
-                if (red.Trim().Length <= 40 && Pozdrav.IsMatch(red)) break;
+                // v3.2.7 (B5, UID 1422 „S pozdravom | Srdačan pozdrav | Best regards“): i dvojezična / trojezična linija pozdrava (do 60 znakova)
+                if (red.Trim().Length <= 60 && Pozdrav.IsMatch(red)) break;
             }
             return sb.ToString();
         }

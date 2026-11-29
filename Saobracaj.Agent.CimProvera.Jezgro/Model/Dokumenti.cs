@@ -459,6 +459,11 @@ namespace Saobracaj.Agent.CimProvera.Model
         /// Frachtführer). Čuva se kao dokument (u bazi OSTALO), ne proverava se po pravilima CIM-a i nikad ne otvara posao.
         /// </summary>
         public const string Cmr = "cmr";
+        /// <summary>
+        /// v3.2.7 (D, posao 1795, UID 1060 „Transport instructions.pdf“): uputstvo za prevoz (Transport instructions / Instructions de transport / Transportanweisung /
+        /// Uputstvo za prevoz) – i kada je na obrascu CIM/CUV, a bez r62 i brojeva kola. Čuva se kao dokument (u bazi OSTALO), ne otvara posao.
+        /// </summary>
+        public const string Uputstvo = "uputstvo_za_prevoz";
         public const string Ostalo = "ostalo";
 
         public static readonly string[] Sve =

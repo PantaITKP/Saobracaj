@@ -167,7 +167,9 @@ namespace Saobracaj.Agent.CimProvera
         /// <summary>Telo maila kao običan tekst (TextBody, inače HtmlBody bez oznaka; citat u HTML-u – blockquote – se izbacuje).</summary>
         internal static string TeloMaila(MimeMessage m)
         {
-            if (!string.IsNullOrWhiteSpace(m.TextBody)) return TekstUtil.Ocisti(m.TextBody);
+            // v3.2.7 (B5, UID 1422): text/plain koji je klijent pokvario (redovi slepljeni, ostale oznake „<div>“, „<br>“) – čita se HTML deo
+            var pokvaren = !string.IsNullOrWhiteSpace(m.TextBody) && !string.IsNullOrWhiteSpace(m.HtmlBody) && System.Text.RegularExpressions.Regex.IsMatch(m.TextBody, @"(?i)<\s*/?\s*(div|br|span)\b[^>@]*>|<!--\s*originalMessage");
+            if (!string.IsNullOrWhiteSpace(m.TextBody) && !pokvaren) return TekstUtil.Ocisti(m.TextBody);
             var h = m.HtmlBody ?? "";
             h = System.Text.RegularExpressions.Regex.Replace(h, @"<(blockquote|style|script|head)\b.*?</\1>", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Singleline);
             h = System.Text.RegularExpressions.Regex.Replace(h, @"<br\s*/?>|</p>|</div>|</tr>", "\n", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
@@ -392,7 +394,10 @@ namespace Saobracaj.Agent.CimProvera
                     log.Info("  UID " + uid.Id + ": " + Izvestaj.OpisListova(r, false) + " – isti tovarni list kao " + istiList.Oznaka + " (" + istiList.Vreme.ToString("dd.MM. HH:mm")
                         + "), sadržaj rubrika nepromenjen – već prijavljeno, bez novog izveštaja.");
                     ps.Status = "IstiList";
-                    Zapamti("isti tovarni list kao " + istiList.Oznaka + " – bez novog izveštaja", r, false);
+                    // v3.2.7 (A, UID 1356 → posao 1963 udvostručen): isti list, nepromenjen sadržaj – upis samo beleži prijem, posao se ne menja
+                    istiListZaUpis = istiList.Oznaka;
+                    try { Zapamti("isti tovarni list kao " + istiList.Oznaka + " – bez novog izveštaja", r, false); }
+                    finally { istiListZaUpis = null; }
                     return Korak.Gotova;
                 }
 
@@ -428,6 +433,9 @@ namespace Saobracaj.Agent.CimProvera
             }
         }
 
+        /// <summary>v3.2.7 (A): oznaka ranijeg maila sa istim tovarnim listom (status IstiList) za tekući upis; null = obična obrada.</summary>
+        private string istiListZaUpis;
+
         private Baza.IshodUpisa UpisiUBazu(MimeMessage m, long uid, string folder, RezultatProvere r, List<(string ime, byte[] sadrzaj)> prilozi, Dosije.Posiljka dosije)
         {
             if (!cfg.UpisUBazu || dryRun) return null;   // r == null: ponovljeni mail (isti prilozi) – samo prijem i Napomena
@@ -445,7 +453,7 @@ namespace Saobracaj.Agent.CimProvera
                     MessageId = m.MessageId ?? "", Uid = uid, Sanduce = cfg.Nalog + "|" + folder, Posiljalac = m.From.Mailboxes.FirstOrDefault()?.Address ?? "",
                     Prethodni = new[] { m.InReplyTo }.Concat(m.References ?? Enumerable.Empty<string>()).Where(x => !string.IsNullOrWhiteSpace(x)).ToList(),
                     Naslov = m.Subject ?? "", Primljeno = m.Date == DateTimeOffset.MinValue ? DateTime.Now : m.Date.LocalDateTime, Telo = TeloMaila(m),
-                    Prilozi = prilozi, Provera = r, Dosije = dosije, Dogadjaji = rez.Dogadjaji,
+                    Prilozi = prilozi, Provera = r, Dosije = dosije, Dogadjaji = rez.Dogadjaji, IstiListKao = istiListZaUpis,
                 });
                 log.Info("  UID " + uid + ": upis u bazu – " + ishod);
                 rez.Upis = ishod;
@@ -466,9 +474,16 @@ namespace Saobracaj.Agent.CimProvera
         /// jedno interno obaveštenje (najviše jednom na 6 h). Provera i izveštaj su već završeni i ne menjaju se.
         /// </summary>
         /// <summary>v2.9.2 (3.3): kratka interna poruka (samo režim Test) – mail bez novog izveštaja je ažurirao posao (nova verzija spiska kola).</summary>
+        /// <summary>v3.2.7 (E2): upis je samo „isti posao“ – bez izmena, bez novog i izmenjenog posla.</summary>
+        internal static bool BezIzmena(Baza.IshodUpisa iu) => iu != null && iu.Promene.Count == 0 && iu.NovihPoslova == 0 && iu.IzmenjenihPoslova == 0 && iu.IstihPoslova > 0
+                                                              // zaštita iz 3.2.7 (A) – odbijena izmena kola/masa se uvek javlja
+                                                              && !iu.Interno.Any(x => x.Contains("izmena nije upisana"));
+
         private void PosaljiInternoAzurirano(MimeMessage m, Baza.IshodUpisa iu)
         {
             if (dryRun || cfg.Rezim != Rezim.Test) return;
+            // v3.2.7 (E2, UID 1429 → 1735 „istih 1“): upis bez ijedne izmene i bez novog posla nije „ažuriran posao“ – nema interne poruke
+            if (BezIzmena(iu)) { log.Info("  interna poruka o ažuriranom poslu se ne šalje – upis „istih " + iu.IstihPoslova + "“ bez izmena."); return; }
             try
             {
                 var od = m.From.Mailboxes.FirstOrDefault()?.Address ?? "";

@@ -296,6 +296,8 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             // Sidra za poravnanje: samo odštampani nazivi (ne podaci koji slučajno liče na naziv).
             var nazivi = lista.Where(r => JeNaziv(r, potpisi)).ToList();
             rez.Probe = Obrasci.Probaj(nazivi.Count >= 5 ? nazivi : lista, raster, lista);
+            if (Environment.GetEnvironmentVariable("CIMPROVERA_DBG") == "1")
+                foreach (var pr in rez.Probe) Console.WriteLine("  proba " + pr.Obrazac + ": pouzdano=" + pr.Pouzdano + " ukupno=" + pr.Ukupno + " tekst=" + pr.Tekst + "/" + pr.TekstKandidata + " odst=" + pr.Odstupanje.ToString("0.0000") + " " + pr.Razlog);
             var naj = rez.Probe.FirstOrDefault();
             // v3.0 (2.9.3 tačka 2): poravnanje za svaku stranu posebno; okviri rubrika ne smeju da izađu van strane – inače ponovo,
             // sa sledećim pouzdanim obrascem čiji su okviri na strani (ako ga nema, PRIMER stavlja oznake uz ivicu + INTERNO)

@@ -263,6 +263,22 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         /// prevozu robe, „Frachtführer“ (drumski prevoznik; CIM kaže „Beförderer“). Uslov: nijedna oznaka CIM-a – „CIM/CUV“ u zaglavlju strane, natpis
         /// „Frachtbrief CIM / Lettre de voiture CIM / Wagenbrief“, šifra stanice UIC sa kontrolnom cifrom (r12/r17/r62).
         /// </summary>
+        /// <summary>
+        /// v3.2.7 (D): strana je uputstvo za prevoz – naziv „Transport instructions / Instructions de transport / Transportanweisung / Uputstvo (upute) za prevoz“
+        /// u imenu fajla ili u zaglavlju strane, a na strani nema r62 (zemlja, stanica, preduzeće, broj) ni broja kola (UIC). Vraća razlog ili null.
+        /// </summary>
+        internal static string UputstvoZaPrevoz(string tekst, string zaglavlje, string fajl)
+        {
+            var ime = TekstUtil.Kljuc(System.IO.Path.GetFileNameWithoutExtension(fajl ?? ""));
+            var z = TekstUtil.Kljuc(zaglavlje ?? "");
+            var natpis = new[] { "transport instruction", "transport instructions", "instructions de transport", "transportanweisung", "uputstvo za prevoz", "uputstva za prevoz", "upute za prijevoz", "uputa za prijevoz" }
+                .FirstOrDefault(k => ime.Contains(k) || z.Contains(k));
+            if (natpis == null) return null;
+            if (Radionica.IzvlacenjeDogadjaja.KolaIzTeksta(tekst).Count > 0) return null;
+            if (Regex.IsMatch(tekst ?? "", @"(?<!\d)\d{2}\s?\d{5}(?:\s?-\s?\d)?\s+\d{4}\s+\d{4,8}(?!\d)")) return null;   // r62: 72 16501 3212 123456
+            return "uputstvo za prevoz („" + natpis + "“ u " + (ime.Contains(natpis) ? "imenu fajla" : "zaglavlju") + "; bez r62 i brojeva kola)";
+        }
+
         internal static string CmrZnaci(string tekst, string zaglavlje)
         {
             var t = " " + TekstUtil.Kljuc(tekst ?? "") + " ";
@@ -410,6 +426,8 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             // v3.2.6 (A, UID 1305 „4255_001.pdf“, INEOS „Lieferschein / CMR Beförderungsdokument“): CMR – drumski tovarni list – pre svih pravila CIM-a.
             // „Recipient of Consignment Note“ u zaglavlju CMR-a nije natpis obrasca CIM. CMR se ne proverava, ne ide na API i nikad ne otvara posao.
             if (CmrZnaci(s.Tekst, Zaglavlje(s, 0.15)) is string cmr) { nadjeno.Add(cmr); return Vrati(TipDokumenta.Cmr); }
+            // v3.2.7 (D, UID 1060 „Transport instructions.pdf“, obrazac K-504 bez r62 i kola, r16 „MÁV Strecke … ŽSR Strecke … Notfallnummer“): uputstvo za prevoz
+            if (UputstvoZaPrevoz(s.Tekst, Zaglavlje(s, 0.15), fajl) is string up) { nadjeno.Add(up); return Vrati(TipDokumenta.Uputstvo); }
             var spisakTekst = ExcelCitac.SpisakKljucevi.Any(k => t.Contains(TekstUtil.Kljuc(k)));
             var formaCim = CimKljucevi.Any(k => t.Contains(TekstUtil.Kljuc(k)));
             var sidara = sablon.BrojSidara(s.Reci);
@@ -907,6 +925,9 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                         break;
                     case TipDokumenta.DozvolaOtpad:
                         var co = new CarinskiPodaci(); DopuniEwc(co, s); dok.Carinski.Add(co);
+                        break;
+                    case TipDokumenta.Uputstvo:
+                        dok.Opis = razlogTipa.Length > 0 ? razlogTipa : "uputstvo za prevoz";
                         break;
                     case TipDokumenta.Cmr:
                         // v3.2.6 (A): CMR se ne proverava i ne otvara posao – samo opis (znaci iz TipStrane)
@@ -1920,6 +1941,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         /// <summary>Komanda "sablon-nacrt": nacrt šablona novog obrasca iz jedne strane uzorka (JSON + slika za proveru).</summary>
         public (Newtonsoft.Json.Linq.JObject json, byte[] png, List<string> napomene) NacrtSablona(Prilog p, int brojStrane, string id, string naziv, bool uvekOcr, Newtonsoft.Json.Linq.JObject mapa)
         {
+            p = KaoPdf(p);   // v3.2.7 (C): uzorak može biti i Word (.docx) – pretvara se u PDF kao u radu
             var strane = Strane(p, uvekOcr);
             var s = strane.FirstOrDefault(x => x.Broj == brojStrane) ?? throw new ArgumentException("nema strane " + brojStrane);
             if (s.Raster == null) s.PostaviRaster(Raster.IzSlike(p.Vrsta == VrstaPriloga.Pdf ? PdfCrtac.StranaUPng(p.Sadrzaj, brojStrane, 150) : PdfCrtac.SlikaOkrenuta(p.Sadrzaj)));

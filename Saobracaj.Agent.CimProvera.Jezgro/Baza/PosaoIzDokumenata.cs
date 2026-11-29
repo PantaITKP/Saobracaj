@@ -257,7 +257,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
         /// </summary>
         internal static int BrojKolaIzOpisa(string t)
         {
-            var m = Regex.Match(t ?? "", @"(?<![\d.,/])(\d{1,3})\s*(?:x\s*)?(?:(?<serija>[EFGHIKLORSTUZ][a-z]{1,6})\b(?<!\b(?:Ton|Tons|Total|Type|Tara|Tare)\b)|empty\b|leer\w*|prazn\w*|praz\.)", RegexOptions.None);
+            var m = Regex.Match(t ?? "", @"(?<![\d.,/])(\d{1,3})\s*(?:x\s*)?(?:(?<serija>[EFGHIKLORSTUZ][a-z]{1,6})\b(?<!\b(?:Ton|Tons|Total|Type|Tara|Tare)\b)(?![).])|empty\b|leer\w*|prazn\w*|praz\.)", RegexOptions.None);
             if (!m.Success && Regex.Match(t ?? "", @"(?i)(?<![\d.,/])(\d{1,3})\s+(?:empty|leer\w*|prazn\w*)\b") is var m2 && m2.Success) m = m2;
             // v3.2.5 (D, Lukavac02 part1: OCR r21 „13   SA VIŠE   2 OSOVINE … / 13   BELADENE   MIT MEHR   2“ – reč „kola/Waggons“ nije pročitana):
             // broj ispred „beladene/loaded/natovarenih/tovarenih/željezničkih“ na početku reda je broj kola
@@ -946,6 +946,23 @@ namespace Saobracaj.Agent.CimProvera.Baza
             }
         }
 
+        /// <summary>
+        /// v3.2.7 (odluka korisnika 29.11., 264F „JCI i CIM za voz 264 Sombor (u.m. Bukovački Salaši) - San Martin“): utovarno mesto „u.m. Y“ iz naslova ili teksta
+        /// maila – Y je stanica u Srbiji iz OP_Stanice (poklapanje imena ≥ 0,95 ili sinonim, kao B2) i nije otpravna. Vraća (stanica, Y) ili null.
+        /// </summary>
+        internal static (Pogodak st, string mesto)? Stanica2IzUm(Poklapanje pk, int? otpravna, string naslov, string telo)
+        {
+            foreach (var um in UtovarnaMesta(("naslov maila", naslov), ("tekst maila", telo)).Where(x => x.rubrika.EndsWith("(utovarno mesto)", StringComparison.Ordinal)))
+            {
+                var st = pk.Stanica(um.tekst, null, null, false, new[] { "SRB" }, samoDrzave: new[] { "SRB" });
+                if (!st.Id.HasValue || st.Id == otpravna || st.Pouzdanost < PragImenaBezSifre) continue;
+                st.Tekst = um.izvorniTekst;
+                st.Napomena = (st.Napomena.Length > 0 ? st.Napomena + "; " : "") + um.rubrika;
+                return (st, um.tekst);
+            }
+            return null;
+        }
+
         /// <summary>Stanica2 = utovarno mesto koje nije otpravna stanica (prvo koje daje stanicu u Srbiji); null ako ga nema.</summary>
         internal static Pogodak Stanica2(Poklapanje pk, int? otpravna, params (string rubrika, string tekst)[] izvori)
         {
@@ -1090,11 +1107,12 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 .Concat(c.R21?.BrojeviKola ?? new List<string>()).Select(x => Regex.Replace(x ?? "", @"\D", "")).Where(x => x.Length == 12).Distinct().ToList();
             // v3.2.6 (G5, posao 1935 CUV „Debrecen, 2 wagons“: r18 „3780 7923 340-9 37.200kg / 3780 7923 346-6 37.250kg“): broj kola uz masu u istoj stavci –
             // broj kola iz tovarnog lista (UIC, ispravna kontrolna cifra) ima prednost nad brojem iz opisa robe u r21 („10 empty P wagon“)
+            // v3.2.7 (C, UID 1219 domaći ŽS list: „3784 781 3852-2 32.400 kg“): bilo koji raspored razmaka (4-3-4-1 kao i 2-2-4-3-1)
             foreach (var t in (c.R18?.Stavke ?? new List<SifraTekst>()).Select(x => x.Tekst).Concat(new[] { c.R18?.Tekst }))
-                foreach (Match m in Regex.Matches(t ?? "", @"(?<![\d.,])\d{2}\s?\d{2}\s?\d{4}\s?\d{3}\s?-?\s?\d(?![\d.,])"))
+                foreach (var k0 in Radionica.IzvlacenjeDogadjaja.KolaIzTeksta(t))
                 {
-                    var k = Regex.Replace(m.Value, @"\D", "");
-                    if (k.Length == 12 && BrojKolaUic.KontrolnaIspravna(k) && !l.Contains(k)) l.Add(k);
+                    var k = Regex.Replace(k0, @"\D", "");
+                    if (k.Length == 12 && !l.Contains(k)) l.Add(k);
                 }
             return l;
         }

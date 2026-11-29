@@ -30,6 +30,11 @@ namespace Saobracaj.Agent.CimProvera.Baza
         public Dosije.Posiljka Dosije;
         /// <summary>v3.0 (2.10): događaji iz teksta maila (novi deo poruke) – samo zapis, polja posla se ne menjaju.</summary>
         public List<Radionica.Dogadjaj> Dogadjaji = new List<Radionica.Dogadjaj>();
+        /// <summary>
+        /// v3.2.7 (A, UID 1356 „Delim GIPS sa vama“): mail čiji su svi tovarni listovi isti kao u ranijem mailu („UID 1344“), sadržaj rubrika nepromenjen –
+        /// upis beleži samo prijem (dokumenti, spisak, događaji); posao ranijeg maila se ne menja. null = obična obrada.
+        /// </summary>
+        public string IstiListKao;
     }
 
     /// <summary>Rezultat upisa jednog maila (za log).</summary>
@@ -234,7 +239,44 @@ namespace Saobracaj.Agent.CimProvera.Baza
             var sviListovi = r.Listovi.Concat(r.KopijeListova).ToList();
             var tovarnihListova = sviListovi.Where(x => x.Cim != null).Select(x => x.Dokument?.Fajl + "|" + (x.Dokument?.Strane.FirstOrDefault() ?? 0)).Distinct().Count();
             var spisakUMailu = tovarnihListova == 1 && dokumenti.Any(d => d.Tip == TipDokumenta.SpisakKola && d.Spisak.Count > 0 && d.Spisak[0].Kola.Count > 0);
-            foreach (var l in sviListovi.Where(x => x.Cim != null && string.IsNullOrEmpty(x.Cim.NeprepoznatObrazac) && !x.NijeKp))
+            // v3.2.7 (A, UID 1356): isti tovarni list kao u ranijem mailu, sadržaj rubrika nepromenjen – posao tog maila se ne menja; dokumenti se samo vezuju
+            var poslovIstog = m.IstiListKao != null && Regex.Match(m.IstiListKao, @"\d+") is Match mu && mu.Success
+                ? Kolona("SELECT DISTINCT JobID FROM planiranje.tmpDokument WHERE UID = @u AND Sanduce = @s AND JobID IS NOT NULL" + Iz(), "@u", long.Parse(mu.Value), "@s", N(m.Sanduce, 200)).Select(x => Convert.ToInt32(x)).ToList()
+                : new List<int>();
+            if (poslovIstog.Count > 0)
+            {
+                foreach (var l in sviListovi.Where(x => x.Cim != null && string.IsNullOrEmpty(x.Cim.NeprepoznatObrazac) && !x.NijeKp))
+                {
+                    var p = PosaoIzDokumenata.Napravi(l.Cim, l.Dokument, l, pk, kp, m.Naslov, m.Posiljalac);
+                    foreach (var jid in poslovIstog) posloviMaila.Add((jid, p));
+                    if (DokId(l.Dokument?.Fajl) is int did)
+                        Izvrsi("UPDATE planiranje.tmpDokument SET JobID = ISNULL(JobID, @j) WHERE ID = @d", "@j", poslovIstog[0], "@d", did);
+                }
+                foreach (var jid in poslovIstog)
+                {
+                    var dokIst = DokId(sviListovi.FirstOrDefault()?.Dokument?.Fajl);
+                    MailUIstoriju(jid, m, dokIst, "PONOVLJEN_MAIL");
+                    // v3.2.7 (odluka korisnika 29.11., 264F): jedini izuzetak – Stanica2 iz „u.m. Y“ u naslovu ili tekstu maila (Y u OP_Stanice), osim kada je ručno
+                    var stari = Red("SELECT OtpravnaID, Stanica2ID FROM planiranje.tmpJobs WHERE ID = @j", "@j", jid);
+                    var otp = stari != null && stari["OtpravnaID"] is int o ? o : (int?)null;
+                    var st2Staro = stari != null && stari["Stanica2ID"] is int s0 ? s0 : (int?)null;
+                    var rucnoS2 = Skalar("SELECT TOP 1 1 FROM planiranje.tmpJobsPolje WHERE JobID = @j AND TeretnicaID IS NULL AND Kolona = 'Stanica2ID' AND RucnoIzmenjeno = 1", "@j", jid) != null;
+                    if (!rucnoS2 && PosaoIzDokumenata.Stanica2IzUm(pk, otp, m.Naslov, m.Telo) is var um && um.HasValue && um.Value.st.Id != st2Staro)
+                    {
+                        var s2 = um.Value.st.Id.Value;
+                        Izvrsi("UPDATE planiranje.tmpJobs SET Stanica2ID = @s, Izmenjeno = SYSDATETIME() WHERE ID = @j", "@s", s2, "@j", jid);
+                        UpisiPoreklo(jid, null, new PoljePorekla { Kolona = "Stanica2ID", Vrednost = s2, Tekst = PodaciPosla.Skrati(um.Value.st.Tekst, 1000), Rubrika = "naslov maila (u.m.)", Pouzdanost = um.Value.st.Pouzdanost }, dokIst);
+                        var t = "Stanica2 iz naslova: u.m. " + um.Value.mesto;
+                        Istorija(jid, null, "Stanica2ID", st2Staro?.ToString(), s2.ToString(), dokIst, "NOVA_VERZIJA_CIM", t);
+                        ishod.Interno.Add("Posao " + jid + ": " + t + " (" + (st2Staro.HasValue ? MestoStanice(st2Staro.Value) + " → " : "") + MestoStanice(s2) + ")");
+                        ishod.Promene.Add("posao " + jid + ": Stanica2ID " + (st2Staro?.ToString() ?? "NULL") + " → " + s2 + " (u.m. iz naslova)");
+                        ishod.IzmenjenihPoslova++;
+                    }
+                    else ishod.IstihPoslova++;
+                }
+                ishod.Napomene.Add("isti tovarni list kao " + m.IstiListKao + ", sadržaj rubrika nepromenjen – posao " + string.Join(", ", poslovIstog) + " se ne menja");
+            }
+            foreach (var l in sviListovi.Where(x => poslovIstog.Count == 0 && x.Cim != null && string.IsNullOrEmpty(x.Cim.NeprepoznatObrazac) && !x.NijeKp))
             {
                 var p = PosaoIzDokumenata.Napravi(l.Cim, l.Dokument, l, pk, kp, m.Naslov, m.Posiljalac);
                 if (p.KljucPosiljke == null) { ishod.Napomene.Add(l.Oznaka + ": tovarni list bez ključa pošiljke – posao nije upisan"); continue; }
@@ -847,6 +889,14 @@ OUTPUT INSERTED.ID VALUES (@mid, @uid, @san, @pos, @nas, @pri, @ime, @h, @tip, @
                     Istorija(jid, null, k, ss, ns, dokId, razlog, "OCR varijanta iste vrednosti – zadržan tačan tekst");
                 }
             }
+            // v3.2.7 (A, posao 1963: 27 → 54 kola, neto 1.526,82 → 3.053,64, bruto 2.109,187): zaštita pre upisa izmena kola i masa
+            foreach (var (kol, zasto) in ZastitaKolaIMasa(stari, p.V, promene, g => KolaAktivneTeretnice(jid, g)))
+            {
+                if (!promene.Remove(kol)) continue;
+                Istorija(jid, null, kol, Tekst(stari.TryGetValue(kol, out var s0) ? s0 : null), Tekst(p.V[kol]), dokId, razlog, PodaciPosla.Skrati("nije upisano: " + zasto, 400));
+                var poruka = "Posao " + jid + ": " + zasto + " – izmena nije upisana, ostaje ranija vrednost; proveriti.";
+                if (!ishod.Interno.Contains(poruka)) ishod.Interno.Add(poruka);
+            }
             var napomena = NapomenaRedovi(stari["Napomena"] as string, p.Napomene);
             MailUIstoriju(jid, m, dokId, razlog);
             if (promene.Count == 0)
@@ -859,6 +909,50 @@ OUTPUT INSERTED.ID VALUES (@mid, @uid, @san, @pos, @nas, @pri, @ime, @h, @tip, @
             PrimeniPromene(jid, stari, p, promene, rucno, dokId, razlog, napomena);
             ishod.IzmenjenihPoslova++;
             return jid;
+        }
+
+        /// <summary>
+        /// v3.2.7 (A, posao 1963): izmene kola i masa postojećeg posla koje se ne upisuju – vraća (kolona, razlog) za kolone iz <paramref name="promene"/>.
+        /// (1) broj kola grupe posle izmene je tačno 2× stari, a aktivna teretnica grupe ima stari broj kola → ni kola ni mase te grupe;
+        /// (2) posle izmene bruto ≠ neto + tara (više od 0,5 t i 0,5 %) → mase te grupe. <paramref name="kolaSpiska"/>: broj stavki aktivne teretnice grupe (null = nema).
+        /// </summary>
+        internal static List<(string kolona, string zasto)> ZastitaKolaIMasa(IDictionary<string, object> stari, IDictionary<string, object> novi, IList<string> promene, Func<int, int?> kolaSpiska)
+        {
+            var rez = new List<(string, string)>();
+            decimal? D(object v) => v == null || v is DBNull ? (decimal?)null : Convert.ToDecimal(v, CultureInfo.InvariantCulture);
+            object Posle(string k) => promene.Contains(k) && novi.ContainsKey(k) ? novi[k] : stari.TryGetValue(k, out var s) ? s : null;
+            var sr = CultureInfo.GetCultureInfo("sr-Latn-RS");
+            for (int g = 1; g <= 2; g++)
+            {
+                var kolMasa = new[] { "Neto" + g, "Tara" + g, "Bruto" + g };
+                var kolGrupe = kolMasa.Concat(new[] { "BrojKola" + g }).Where(promene.Contains).ToList();
+                if (kolGrupe.Count == 0) continue;
+                var kStaro = D(stari.TryGetValue("BrojKola" + g, out var ks) ? ks : null); var kNovo = D(Posle("BrojKola" + g));
+                if (promene.Contains("BrojKola" + g) && kStaro > 0 && kNovo == 2 * kStaro && kolaSpiska(g) is int ns && ns == (int)kStaro.Value)
+                {
+                    var z = "grupa " + g + ": broj kola " + kStaro.Value.ToString("0", sr) + " → " + kNovo.Value.ToString("0", sr) + " (tačno dvostruko), a spisak kola ima " + ns + " – isti list sabran dvaput";
+                    foreach (var k in kolGrupe) rez.Add((k, z));
+                    continue;
+                }
+                if (!kolMasa.Any(promene.Contains)) continue;
+                var n = D(Posle("Neto" + g)); var t = D(Posle("Tara" + g)); var b = D(Posle("Bruto" + g));
+                if (n == null || t == null || b == null || b <= 0) continue;
+                var razlika = b.Value - (n.Value + t.Value);
+                if (Math.Abs(razlika) > 0.5m && Math.Abs(razlika) > 0.005m * b.Value)
+                {
+                    var z = "grupa " + g + ": mase se ne slažu – bruto " + b.Value.ToString("N3", sr) + " t ≠ neto " + n.Value.ToString("N3", sr) + " + tara " + t.Value.ToString("N3", sr) + " t (razlika " + razlika.ToString("N3", sr) + " t)";
+                    foreach (var k in kolMasa.Where(promene.Contains)) rez.Add((k, z));
+                }
+            }
+            return rez;
+        }
+
+        /// <summary>v3.2.7 (A): broj stavki aktivne (nezamenjene) teretnice grupe posla; null = grupa nema teretnicu.</summary>
+        private int? KolaAktivneTeretnice(int jobId, int grupa)
+        {
+            var x = Skalar("SELECT TOP 1 (SELECT COUNT(*) FROM planiranje.tmpTeretnicaStavke s WHERE s.BrojTeretnice = t.ID) FROM planiranje.tmpTeretnica t WHERE t.JobID = @j AND ISNULL(t.Grupa, 1) = @g"
+                           + (ImaZamenjena() ? " AND ISNULL(t.Zamenjena, 0) = 0" : "") + " ORDER BY t.ID DESC", "@j", jobId, "@g", (byte)grupa);
+            return x == null || x is DBNull ? (int?)null : Convert.ToInt32(x);
         }
 
         /// <summary>Kolone čija se vrednost razlikuje (poređenje kao tekst: brojevi bez suvišnih nula, bit kao 0/1).</summary>

@@ -48,6 +48,12 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         public bool Univerzalni;
         /// <summary>v2.8.3: natpisi obrasca (ključ, bez dijakritika) od kojih bar jedan mora biti na strani; prazno = bez uslova.</summary>
         public List<string> Natpisi = new List<string>();
+        /// <summary>
+        /// v3.2.7 (C, UID 1219 „LOKO CIM … 3 wg.docx“ – domaći ŽS tovarni list kao Word sa slikom obrasca): šablon važi samo za stranu nastalu iz Word-a
+        /// (tekstualni okviri, font „WordOkvir“). Natpisi su samo na slici (OCR ih ne čita), pa je početno poravnanje identitet (isti Word raspored), a dorada po
+        /// linijama okvira i krugovima brojeva.
+        /// </summary>
+        public bool SamoWord;
         /// <summary>Položaj oznake „CIT“ (© 200x CIT) na uzorku, ako postoji.</summary>
         public (double x, double y)? CitOznaka;
 
@@ -87,6 +93,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             s.VisinaNatpisa = (double?)j["visina_natpisa"] ?? 0;
             if (j["prazno_mastilo"] is JObject pm) foreach (var p in pm.Properties()) s.PraznoMastilo[p.Name] = (double)p.Value;
             s.Univerzalni = (bool?)j["univerzalni"] ?? false;
+            s.SamoWord = (bool?)j["samo_word"] ?? false;
             if (j["natpisi"] is JArray nat) s.Natpisi = nat.Select(x => Saobracaj.Common.Text.TekstUtil.Kljuc((string)x)).Where(x => x.Length > 0).Distinct().ToList();
             if (j["cit_oznaka"] is JArray co && co.Count == 2) s.CitOznaka = ((double)co[0], (double)co[1]);
             return s;
@@ -127,6 +134,8 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         public bool PoNatpisu;
         public double[] X = { 1, 0, 0 }, Y = { 0, 1, 0 };
         public int Tekst, TekstKandidata, Brojevi, Linije;
+        /// <summary>v3.2.7 (C): šablon samo za Word (ZS-DOMACI) – bira se samo kada je poklapanje bar dvostruko bolje od drugog pouzdanog šablona.</summary>
+        public bool SamoWord;
         public int Ukupno => Tekst + Brojevi + Linije;
         public int[] PoTrecinama = new int[3];
         public double Odstupanje;
@@ -156,7 +165,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         public static Poravnanje Izracunaj(ObrazacSablon s, List<Rec> reci, Raster raster, PragoviPoravnanja prag, List<Rec> sveReci = null)
         {
             sveReci = sveReci ?? reci; // brojevi rubrika i oznaka CIT se traže među svim rečima strane (nisu uvek u fontu naziva)
-            var p = new Poravnanje { Obrazac = s.Id, Univerzalni = s.Univerzalni };
+            var p = new Poravnanje { Obrazac = s.Id, Univerzalni = s.Univerzalni, SamoWord = s.SamoWord };
             // v2.8.3: šablon posebne štampe (TCDD 3370A) važi samo za stranu sa njegovim natpisom obrasca
             if (s.Natpisi.Count > 0)
             {
@@ -165,6 +174,8 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                 p.PoNatpisu = true;
             }
 
+            // v3.2.7 (C): šablon samo za Word stranu
+            if (s.SamoWord && !sveReci.Any(r => r.Font == Rec.FontWord)) { p.Razlog = "šablon samo za Word (tekstualni okviri)"; return p; }
             // 1) Tekstualna sidra: reč koja se na strani javlja jednom i postoji u šablonu.
             var brojPojava = new Dictionary<string, int>();
             foreach (var r in reci) { var n = CimSablon.Norm(r.T); if (n.Length >= 4) brojPojava[n] = brojPojava.TryGetValue(n, out var k) ? k + 1 : 1; }
@@ -193,6 +204,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             if (hipoteza == null) hipoteza = HipotezaKrugovi(s, krugovi);
             // v2.8.3: sken umanjen/uvećan (deo većeg skena, druga rezolucija) – razmera iz okvira obrasca, potvrđena krugovima brojeva
             if (hipoteza == null) hipoteza = HipotezaOkvir(s, raster, krugovi);
+            if (hipoteza == null && s.SamoWord) hipoteza = (1, 0, 1, 0);
             if (hipoteza == null) { p.Razlog = "nema dovoljno sidara za početno poravnanje"; return p; }
             p.X = new[] { hipoteza.Value.ax, 0, hipoteza.Value.bx }; p.Y = new[] { 0, hipoteza.Value.ay, hipoteza.Value.by };
 
@@ -506,9 +518,21 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         /// Svi obrasci, redom od najboljeg: pouzdan nacionalni šablon (fino podešen) ima prednost nad univerzalnim CIT šablonom,
         /// pa najviše sidara, manje odstupanje, id.
         /// </summary>
-        public List<Poravnanje> Probaj(List<Rec> reci, Raster raster, List<Rec> sveReci = null) =>
-            Sabloni.Select(s => Poravnanje.Izracunaj(s, reci, raster, Prag, sveReci))
+        public List<Poravnanje> Probaj(List<Rec> reci, Raster raster, List<Rec> sveReci = null)
+        {
+            var l = Sabloni.Select(s => Poravnanje.Izracunaj(s, reci, raster, Prag, sveReci))
                 .OrderByDescending(p => p.Pouzdano).ThenByDescending(p => p.PoNatpisu).ThenBy(p => p.Univerzalni).ThenByDescending(p => p.Ukupno).ThenBy(p => p.Odstupanje).ThenBy(p => p.Obrazac, StringComparer.Ordinal).ToList();
+            // v3.2.7 (C): šablon samo za Word (identitet + linije) pobeđuje samo uz bar dvostruko više saglasnih sidara od drugog pouzdanog šablona
+            // (domaći ŽS list: ZS-DOMACI 115 / CIT 41; Word CUV exGK33: ZS-DOMACI 34 / CIT 188)
+            var prvi = l.FirstOrDefault();
+            var drugi = l.Skip(1).FirstOrDefault(p => p.Pouzdano && !p.SamoWord);
+            if (prvi != null && prvi.SamoWord && prvi.Pouzdano && drugi != null && prvi.Ukupno < 2 * drugi.Ukupno)
+            {
+                prvi.Razlog = (prvi.Razlog + "; šablon samo za Word ima " + prvi.Ukupno + " sidara, " + drugi.Obrazac + " " + drugi.Ukupno + " – prednost " + drugi.Obrazac).Trim(' ', ';');
+                l.Remove(prvi); l.Insert(l.IndexOf(drugi) + 1, prvi);
+            }
+            return l;
+        }
 
         public ObrazacSablon Po(string id) => Sabloni.FirstOrDefault(s => s.Id == id);
 

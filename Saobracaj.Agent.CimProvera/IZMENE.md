@@ -1,6 +1,15 @@
 ﻿# CimProvera – izmene programa
 
-## 2026-11-28 – 3.2.6: CMR nije CIM, minimum za posao, phishing sa lažnim domenom (ODLUKE 17.15; NIJE postavljeno na server)
+## 2026-11-29 – 3.2.7: udvostručen posao, događaji na srpskom, Word domaći tovarni list (ODLUKE 17.16; NIJE postavljeno na server)
+
+- **A (1963):** IstiList ne menja posao (izuzetak: Stanica2 iz „u.m. Y“ u naslovu/tekstu maila, odluka 29.11.); kopija lista prepoznaje mase u pogrešnoj jedinici; zaštita pre upisa – dvostruka kola uz spisak i bruto ≠ neto + tara se ne upisuju (INTERNO).
+- **B:** molbe na srpskom/mađarskom/nemačkom nisu događaj; vreme ETA iz dela rečenice; očekivano ≠ dolazak; spreman ≠ polazak; naslov ne daje DOLAZAK/POLAZAK; broj voza ne iz potpisa; pokvaren text/plain → HTML.
+- **C:** šablon ZS-DOMACI (domaći ŽS tovarni list iz Word-a); brojevi kola u svakom rasporedu razmaka.
+- **D:** uputstvo za prevoz – posebna vrsta, bez posla.
+- **E:** dužina sa spiska (< 1 % ostaje upisana); bez INTERNO „Ažuriran posao“ za „istih N“; OCR šum nije serija kola.
+- **SQL (pokreće korisnik):** `Saobracaj\Planiranje\SQL\Ispravke\Ispravka_poslova_3.2.7.sql` (1963 – 27 kola i mase, lažni TL zapis; 1854 – 28 kola, mase opciono; 1795 – opciono).
+
+## 2026-11-28 – 3.2.6: CMR nije CIM, minimum za posao, phishing sa lažnim domenom (ODLUKE 17.15; postavljeno 28.11. u 16:18, `5cb2453`)
 
 - **A:** nova vrsta strane `cmr` (u bazi OSTALO) – pre pravila CIM-a, bez API-ja, bez posla; delovi istog fajla „nije KP pošiljka“ + posao ispod minimuma → INTERNO „nesigurno“.
 - **B:** minimum za otvaranje posla (otpravna i uputna, r62, kola/spisak, šifra r12/r17) – inače INTERNO „premalo podataka“; stanica iz približnog imena (< 0,95, bez šifre) se ne prihvata; referenca/broj voza ima prednost nad poslom maila/niti ispod minimuma.

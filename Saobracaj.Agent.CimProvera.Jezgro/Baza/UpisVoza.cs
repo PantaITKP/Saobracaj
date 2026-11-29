@@ -810,6 +810,16 @@ FROM planiranje.tmpJobs j WHERE j.Kreirano >= DATEADD(day, -@dana, SYSDATETIME()
         private static string N0(string s, int n) => string.IsNullOrEmpty(s) ? "" : s.Length <= n ? s : s.Substring(0, n);
 
         /// <summary>Dva zapisa TL su isti tovarni list (kopija iz drugog maila sa drugim ključem): ista kola (≥ 80 %) ili iste mase (bar dve, nijedna različita).</summary>
+        /// <summary>
+        /// v3.2.7 (A, GIPS.pdf UID 1356: „Tara: 580.26 / Btto: 2107.08“ bez jedinice pročitano kao kg – 580,26 kg prema 580 260 kg u ranijem zapisu): ista masa
+        /// u granici tolerancije, i kada je jedna pročitana u kg, a druga u t (tačno ×1000).
+        /// </summary>
+        internal static bool IstaMasa(double x, double y, double tol)
+        {
+            bool Blizu(double a, double b) => Math.Abs(a - b) <= tol * Math.Max(a, b);
+            return Blizu(x, y) || Blizu(x * 1000, y) || Blizu(x, y * 1000);
+        }
+
         internal static bool IstiZapis(ZapisTl a, ZapisTl b)
         {
             // v3.2 (provera 24.11., amonijak UID 259: 001784 / 001792, bruto 955 450 / 954 500 kg): dve RAZLIČITE pouzdane r62 nikad nisu isti list
@@ -824,11 +834,11 @@ FROM planiranje.tmpJobs j WHERE j.Kreirano >= DATEADD(day, -@dana, SYSDATETIME()
             // Ista grupa robe, isti broj kola (više kola), reference iste ili jedna nije upisana, mase bez većih razlika (± 5 %) → zamena, ne zbir.
             if (a.Kljuc.StartsWith("r62:", StringComparison.Ordinal) != b.Kljuc.StartsWith("r62:", StringComparison.Ordinal) && a.Grupa.Length > 0 && a.Grupa == b.Grupa
                 && a.BrojKola > 1 && a.BrojKola == b.BrojKola && (string.IsNullOrEmpty(a.Ref) || string.IsNullOrEmpty(b.Ref) || a.Ref == b.Ref)
-                && new[] { (a.Neto, b.Neto), (a.Tara, b.Tara), (a.Bruto, b.Bruto) }.All(m => !(m.Item1 > 0 && m.Item2 > 0) || Math.Abs(m.Item1.Value - m.Item2.Value) <= 0.05 * Math.Max(m.Item1.Value, m.Item2.Value)))
+                && new[] { (a.Neto, b.Neto), (a.Tara, b.Tara), (a.Bruto, b.Bruto) }.All(m => !(m.Item1 > 0 && m.Item2 > 0) || IstaMasa(m.Item1.Value, m.Item2.Value, 0.05)))
                 return true;
             int iste = 0, razlicite = 0;
             foreach (var (x, y) in new[] { (a.Neto, b.Neto), (a.Tara, b.Tara), (a.Bruto, b.Bruto) })
-                if (x > 0 && y > 0) { if (Math.Abs(x.Value - y.Value) <= 0.001 * Math.Max(x.Value, y.Value)) iste++; else razlicite++; }   // v3.0.1 (3.1): kopija = iste mase ± 0,1 %
+                if (x > 0 && y > 0) { if (IstaMasa(x.Value, y.Value, 0.001)) iste++; else razlicite++; }   // v3.0.1 (3.1): kopija = iste mase ± 0,1 %
             // v2.9.2: kopije skena sa jednom masom (Prahovo 05: samo neto 924,4) – ista masa, ista grupa robe i isti broj kola
             // v3.0 (LDC8, UID 789): kopija sa jednom masom bez pročitanog broja kola (0) je isti list za VIŠE kola (ne za list jednih kola –
             // ID 1654: dva vagona uglja mogu imati isti neto 60,130)
@@ -1037,6 +1047,14 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
                     if (tl[stari].GrupaPosla == z.GrupaPosla) verzije.Add(z.Kljuc);
                     PromenaVrste(tl[stari], z, stari);
                     DopuniZapis(z, tl[stari]);
+                    // v3.2.7 (A): masa nove kopije pročitana u pogrešnoj jedinici (kg kao t, ×1000) – ostaje masa ranijeg zapisa
+                    double? Jedinica(double? nova, double? ranija)
+                    {
+                        if (!(nova > 0 && ranija > 0)) return nova;
+                        var direktno = Math.Abs(nova.Value - ranija.Value) <= 0.001 * Math.Max(nova.Value, ranija.Value);
+                        return !direktno && IstaMasa(nova.Value, ranija.Value, 0.001) ? ranija : nova;
+                    }
+                    z.Neto = Jedinica(z.Neto, tl[stari].Neto); z.Tara = Jedinica(z.Tara, tl[stari].Tara); z.Bruto = Jedinica(z.Bruto, tl[stari].Bruto);
                     tl.Remove(stari);
                     if (id.HasValue) Izvrsi("DELETE FROM planiranje.tmpJobsPolje WHERE JobID = @j AND TeretnicaID IS NULL AND Kolona = @k", "@j", id.Value, "@k", stari);
                     ishod.Napomene.Add("tovarni list " + l.Oznaka + " je kopija ranijeg (" + stari + ") – zapis zamenjen");
@@ -1780,6 +1798,22 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
         }
 
         /// <summary>v3.2.5 (C, odluka 27.11.): neto sa spiska i r25 se razlikuju, ali manje od 1 % (zaokruženje: 1 021,5 / 1 021,627 t) – ostaje r25.</summary>
+        /// <summary>
+        /// v3.2.7 (E1): dužina grupe sa spiska prema već upisanoj (prvi dokument). null = nema razlike ili nema obe vrednosti; inače (opis, zadrži upisanu):
+        /// razlika ispod 1 % → zadrži upisanu, veća → spisak + INTERNO.
+        /// </summary>
+        internal static (string tekst, bool zadrzi)? DuzinaSaSpiska(IDictionary<string, object> stari, IDictionary<string, object> novi, int grupa)
+        {
+            var k = "Duzina" + grupa;
+            if (stari == null || !stari.TryGetValue(k, out var s) || s == null || s is DBNull || !novi.TryGetValue(k, out var n) || n == null || n is DBNull) return null;
+            var ds = Convert.ToDecimal(s, CultureInfo.InvariantCulture); var dn = Convert.ToDecimal(n, CultureInfo.InvariantCulture);
+            if (ds <= 0 || dn <= 0 || ds == dn) return null;
+            var sr = CultureInfo.GetCultureInfo("sr-Latn-RS");
+            return Math.Abs(ds - dn) < 0.01m * ds
+                ? ("dužina sa spiska " + dn.ToString("N1", sr) + " m, upisano " + ds.ToString("N1", sr) + " m (razlika manja od 1 %) – ostaje upisana", true)
+                : ("dužina sa spiska " + dn.ToString("N1", sr) + " m, upisano " + ds.ToString("N1", sr) + " m (razlika veća od 1 %) – upisan spisak; proveriti", false);
+        }
+
         internal static bool OstajeR25(double spisakKg, double r25Kg) => r25Kg > 0 && spisakKg > 0 && Math.Abs(spisakKg - r25Kg) > 0.5 && Math.Abs(spisakKg - r25Kg) <= 0.01 * r25Kg;
 
         /// <summary>v3.2.5 (D, 1734): INTERNO kada spisak ima neto uz prazna kola po tovarnom listu.</summary>
@@ -2183,6 +2217,14 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
                 else if (p.V.ContainsKey("Bruto" + g0)) { p.V.Remove("Bruto" + g0); p.Poreklo.RemoveAll(x => x.Kolona == "Bruto" + g0); }
                 ishod.Interno.Add(t); ishod.Napomene.Add(t);
                 Istorija(jobId, tid, null, null, null, dokId, razlog, PodaciPosla.Skrati(t, 400));
+            }
+            // v3.2.7 (E1, posao 2157: „Duzina2 411,4 → 410 (SPISAK_KOLA)“): dužina iz drugog dokumenta – isto pravilo kao za masu: razlika ispod 1 % ne menja prvu
+            // (upisanu) vrednost; veća razlika – spisak se upisuje uz INTERNO
+            if (DuzinaSaSpiska(stari, p.V, Convert.ToInt32(g0)) is (string tekstD, bool zadrzi))
+            {
+                if (zadrzi) { p.V["Duzina" + g0] = stari["Duzina" + g0]; p.Poreklo.RemoveAll(x => x.Kolona == "Duzina" + g0); ishod.Napomene.Add("Posao " + jobId + ", grupa " + g0 + ": " + tekstD); }
+                else { ishod.Interno.Add("Posao " + jobId + ", grupa " + g0 + ": " + tekstD); ishod.Napomene.Add("Posao " + jobId + ", grupa " + g0 + ": " + tekstD); }
+                Istorija(jobId, tid, "Duzina" + g0, null, null, dokId, razlog, PodaciPosla.Skrati(tekstD, 400));
             }
             string napMase = null;
             if (p.V.TryGetValue("Neto" + g0, out var nsp) && nsp is decimal ns && ns > 0 && r25 > 0 && Math.Abs((double)ns * 1000 - r25) > 0.01 * r25)
