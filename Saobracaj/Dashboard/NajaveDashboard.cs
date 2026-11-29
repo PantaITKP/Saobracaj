@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using Saobracaj.Agenti_jobs;
 using Saobracaj.Planiranje.Podaci;
+using Saobracaj.Planiranje.Pravila;
 using Saobracaj.Tema;
 using Saobracaj.Tema.Controls;
 
@@ -29,6 +30,9 @@ namespace Saobracaj.Dashboard
             public bool Rid, Tovareno, PredatoNefakturisano;
             public string BrojNajave;
             public DateTime? PredvidjenoPrimanje;              // null kad nije uneto (u bazi 01.01.1900)
+            public int OtpravnaID, UputnaID;                  // dbo.stanice; van Srbije ili „Nema“ već zamenjene graničnom
+            public decimal? Km;                                // po mreži planiranja; null kad stanica nije u mreži ili puta nema
+            public decimal? Btkm { get { return Km.HasValue ? Km.Value * Bruto : (decimal?)null; } }   // bruto tonski km
             public readonly string[] K = new string[BrojDimenzija];
         }
 
@@ -47,9 +51,9 @@ namespace Saobracaj.Dashboard
             { "Platilac", "Status", "Vrsta prevoza", "Prijem", "Otvorena", "Granični prelaz", "Relacija", "Otpravna", "Uputna", "Prevoznik", "Pošiljalac", "Primalac" };
 
         // Lista najava ispod kartica: kolone, udeo u širini, poravnanje desno za brojeve.
-        private static readonly string[] KoloneListe = { "ID", "Broj najave", "Status", "Platilac", "Relacija", "Granični prelaz", "Prevoznik", "Bruto t", "Kola", "Plan. prijem" };
-        private static readonly float[] SirineListe = { .06f, .10f, .12f, .14f, .17f, .10f, .12f, .07f, .04f, .08f };
-        private static readonly bool[] DesnoListe = { true, false, false, false, false, false, false, true, true, true };
+        private static readonly string[] KoloneListe = { "ID", "Broj najave", "Status", "Platilac", "Relacija", "Granični prelaz", "Prevoznik", "Bruto t", "Km", "Btkm", "Kola", "Plan. prijem" };
+        private static readonly float[] SirineListe = { .055f, .06f, .11f, .13f, .16f, .09f, .10f, .06f, .05f, .08f, .04f, .065f };
+        private static readonly bool[] DesnoListe = { true, false, false, false, false, false, false, true, true, true, true, true };
         private const int NajviseRedovaListe = 300;
         private static readonly string[] Prijemi = { "kasni", "danas", "sutra", "2–7 dana", "kasnije", "bez datuma" };
         private static readonly string[] Starosti = { "do 7 dana", "8–14 dana", "15–30 dana", "31–90 dana", "preko 90" };
@@ -231,7 +235,8 @@ namespace Saobracaj.Dashboard
             {
                 bool imaTip = Db.Table(c, null, "SELECT OBJECT_ID(N'dbo.TipSaobPrevoza', N'U') AS T").Rows[0]["T"] != DBNull.Value;
                 DataTable t = Db.Table(c, null,
-                    "SELECT n.ID, ISNULL(n.Status, 0) AS Status, sv.Opis AS StatusNaziv, pl.Naziv AS Platilac, so.Opis AS Otpravna, su.Opis AS Uputna, sg.Opis AS Granicna, " +
+                    "SELECT n.ID, ISNULL(n.Status, 0) AS Status, sv.Opis AS StatusNaziv, pl.Naziv AS Platilac, COALESCE(sog.Opis, so.Opis) AS Otpravna, COALESCE(sug.Opis, su.Opis) AS Uputna, sg.Opis AS Granicna, " +
+                    "CASE WHEN sog.Opis IS NULL THEN n.Otpravna ELSE n.Otpravnagr END AS OtpravnaID, CASE WHEN sug.Opis IS NULL THEN n.Uputna ELSE n.Uputnagr END AS UputnaID, " +
                     (imaTip ? "tp.Naziv" : "CAST(NULL AS nvarchar(100))") + " AS Tip, " +
                     "ISNULL(n.Tezina, 0) AS Bruto, ISNULL(n.NetoTezinaM, 0) AS Neto, ISNULL(n.BrojKola, 0) AS Kola, ISNULL(n.RID, 0) AS RID, ISNULL(n.Tovareno, 0) AS Tovareno, " +
                     "n.PredvidjenoPrimanje, lg.Prvi, n.BrojNajave, pr.Naziv AS Prevoznik, po.Naziv AS Posiljalac, pm.Naziv AS Primalac " +
@@ -242,8 +247,11 @@ namespace Saobracaj.Dashboard
                     "OUTER APPLY (SELECT TOP 1 RTRIM(x.PaNaziv) AS Naziv FROM dbo.Partnerji x WHERE x.PaSifra = n.Prevoznik) pr " +
                     "OUTER APPLY (SELECT TOP 1 RTRIM(x.PaNaziv) AS Naziv FROM dbo.Partnerji x WHERE x.PaSifra = n.Posiljalac) po " +
                     "OUTER APPLY (SELECT TOP 1 RTRIM(x.PaNaziv) AS Naziv FROM dbo.Partnerji x WHERE x.PaSifra = n.Primalac) pm " +
-                    "OUTER APPLY (SELECT TOP 1 RTRIM(x.Opis) AS Opis FROM dbo.stanice x WHERE x.ID = n.Otpravna) so " +
-                    "OUTER APPLY (SELECT TOP 1 RTRIM(x.Opis) AS Opis FROM dbo.stanice x WHERE x.ID = n.Uputna) su " +
+                    // Stanica van Srbije (stanice.Drzava <> SRB) ili neuneta („Nema“) se zamenjuje graničnom (Otpravnagr / Uputnagr), kad je ona uneta (korisnik 29.11.2026).
+                    "OUTER APPLY (SELECT TOP 1 RTRIM(x.Opis) AS Opis, RTRIM(x.Drzava) AS Drzava FROM dbo.stanice x WHERE x.ID = n.Otpravna) so " +
+                    "OUTER APPLY (SELECT TOP 1 RTRIM(x.Opis) AS Opis FROM dbo.stanice x WHERE x.ID = n.Otpravnagr AND RTRIM(x.Opis) <> N'Nema' AND (ISNULL(so.Drzava, N'') <> N'SRB' OR so.Opis = N'Nema')) sog " +
+                    "OUTER APPLY (SELECT TOP 1 RTRIM(x.Opis) AS Opis, RTRIM(x.Drzava) AS Drzava FROM dbo.stanice x WHERE x.ID = n.Uputna) su " +
+                    "OUTER APPLY (SELECT TOP 1 RTRIM(x.Opis) AS Opis FROM dbo.stanice x WHERE x.ID = n.Uputnagr AND RTRIM(x.Opis) <> N'Nema' AND (ISNULL(su.Drzava, N'') <> N'SRB' OR su.Opis = N'Nema')) sug " +
                     "OUTER APPLY (SELECT TOP 1 RTRIM(x.Opis) AS Opis FROM dbo.stanice x WHERE x.ID = n.Granicna) sg " +
                     (imaTip ? "OUTER APPLY (SELECT TOP 1 RTRIM(x.Naziv) AS Naziv FROM dbo.TipSaobPrevoza x WHERE x.ID = n.TipPrevoza) tp " : "") +
                     // Isti uslov i iste obavezne veze kao lista u formi Najave (frmNajava, Arhiv = 0).
@@ -273,6 +281,8 @@ namespace Saobracaj.Dashboard
                     };
                     red.PredatoNefakturisano = red.Status == 7;
                     red.BrojNajave = Tekst(r, "BrojNajave", "");
+                    red.OtpravnaID = r.IsNull("OtpravnaID") ? 0 : Convert.ToInt32(r["OtpravnaID"]);
+                    red.UputnaID = r.IsNull("UputnaID") ? 0 : Convert.ToInt32(r["UputnaID"]);
                     DateTime? predvidjeno = r.IsNull("PredvidjenoPrimanje") ? (DateTime?)null : Convert.ToDateTime(r["PredvidjenoPrimanje"]);
                     red.PredvidjenoPrimanje = predvidjeno.HasValue && predvidjeno.Value.Year >= 2000 ? predvidjeno : null;
                     red.K[DPrevoznik] = Tekst(r, "Prevoznik", "(bez prevoznika)");
@@ -290,8 +300,35 @@ namespace Saobracaj.Dashboard
                     red.K[DStarost] = StarostKorpa(Convert.ToDateTime(r["Prvi"]), rez.Sada);
                     rez.Redovi.Add(red);
                 }
+                KmPoMrezi(c, rez.Redovi);
             }
             return rez;
+        }
+
+        // Km po mreži planiranja: isti graf kao Ponude i Planiranje (OP_MrezaVeza, bez KiM, najkraći put). Stanica najave
+        // (dbo.stanice) je čvor preko OP_Stanice.IzvorniID (i duplikata). Bez šeme planiranja km ostaje prazan.
+        private static void KmPoMrezi(System.Data.SqlClient.SqlConnection c, List<Red> redovi)
+        {
+            if (Db.Table(c, null, "SELECT OBJECT_ID(N'planiranje.OP_MrezaVeza', N'U') AS T").Rows[0]["T"] == DBNull.Value) return;
+            var cvor = new Dictionary<int, int>();
+            foreach (DataRow r in Db.Table(c, null,
+                "SELECT x.IzvorniID, COALESCE(x.DuplikatOd, x.ID) AS ID FROM planiranje.OP_Stanice x WHERE x.IzvorniID IS NOT NULL " +
+                "ORDER BY CASE WHEN x.DuplikatOd IS NULL THEN 0 ELSE 1 END, x.ID").Rows)
+            {
+                int izvorni = Convert.ToInt32(r["IzvorniID"]);
+                if (!cvor.ContainsKey(izvorni)) cvor[izvorni] = Convert.ToInt32(r["ID"]);
+            }
+            Graf graf = PonudeRepo.Mreza();
+            var izracunato = new Dictionary<long, decimal?>();
+            foreach (Red r in redovi)
+            {
+                int a, b;
+                if (!cvor.TryGetValue(r.OtpravnaID, out a) || !cvor.TryGetValue(r.UputnaID, out b)) continue;
+                long par = ((long)a << 32) | (uint)b;
+                decimal? km;
+                if (!izracunato.TryGetValue(par, out km)) izracunato[par] = km = a == b ? 0m : PonudeKm.Km(graf, a, b);
+                r.Km = km;
+            }
         }
 
         private static string Tekst(DataRow r, string kolona, string prazno)
@@ -547,9 +584,9 @@ namespace Saobracaj.Dashboard
             KarticaLista(g, new RectangleF(xc, yr2, w3, hRed), 9, DGranicna, "Granični prelazi", BrojStavki(DGranicna, "prelaz", "prelaza", "prelaza"), false);
 
             float yr3 = yr2 + hRed + G;
-            KarticaTrake(g, new RectangleF(xa, yr3, w1, hRed), 10, DRelacija, "Relacije", "otpravna → uputna stanica");
-            KarticaLista(g, new RectangleF(xb, yr3, w2, hRed), 11, DOtpravna, "Otpravne stanice", BrojStavki(DOtpravna, "stanica", "stanice", "stanica"), false);
-            KarticaLista(g, new RectangleF(xc, yr3, w3, hRed), 12, DUputna, "Uputne stanice", BrojStavki(DUputna, "stanica", "stanice", "stanica"), false);
+            KarticaTrake(g, new RectangleF(xa, yr3, w1, hRed), 10, DRelacija, "Relacije", "otpravna → uputna; van Srbije ili „Nema“ = granični prelaz");
+            KarticaLista(g, new RectangleF(xb, yr3, w2, hRed), 11, DOtpravna, "Otpravne stanice", BrojStavki(DOtpravna, "stanica", "stanice", "stanica") + " · van Srbije ili „Nema“: granični prelaz", false);
+            KarticaLista(g, new RectangleF(xc, yr3, w3, hRed), 12, DUputna, "Uputne stanice", BrojStavki(DUputna, "stanica", "stanice", "stanica") + " · van Srbije ili „Nema“: granični prelaz", false);
 
             float yr4 = yr3 + hRed + G;
             KarticaTrake(g, new RectangleF(xa, yr4, w1, hRed), 13, DPrevoznik, "Prevoznici", BrojStavki(DPrevoznik, "prevoznik", "prevoznika", "prevoznika"));
@@ -1009,7 +1046,9 @@ namespace Saobracaj.Dashboard
                 case 5: return n.K[DGranicna];
                 case 6: return n.K[DPrevoznik];
                 case 7: return n.Bruto.ToString("N0");
-                case 8: return n.Kola.ToString("N0");
+                case 8: return n.Km.HasValue ? n.Km.Value.ToString("N0") : "—";
+                case 9: return n.Btkm.HasValue ? n.Btkm.Value.ToString("N0") : "—";
+                case 10: return n.Kola.ToString("N0");
                 default: return n.PredvidjenoPrimanje.HasValue ? n.PredvidjenoPrimanje.Value.ToString("dd.MM.yy") : "—";
             }
         }
@@ -1023,8 +1062,10 @@ namespace Saobracaj.Dashboard
                 case 0: kljuc = r => r.ID; break;
                 case 2: kljuc = r => RedosledStatusa(r.K[DStatus]); break;
                 case 7: kljuc = r => r.Bruto; break;
-                case 8: kljuc = r => r.Kola; break;
-                case 9: kljuc = r => r.PredvidjenoPrimanje ?? DateTime.MaxValue; break;
+                case 8: kljuc = r => r.Km ?? -1m; break;
+                case 9: kljuc = r => r.Btkm ?? -1m; break;
+                case 10: kljuc = r => r.Kola; break;
+                case 11: kljuc = r => r.PredvidjenoPrimanje ?? DateTime.MaxValue; break;
                 default: kljuc = r => Celija(r, _sortKolona); break;
             }
             return (_sortOpadajuce ? f.OrderByDescending(kljuc) : f.OrderBy(kljuc)).ThenByDescending(r => r.ID).ToList();
@@ -1042,7 +1083,10 @@ namespace Saobracaj.Dashboard
             float a = Lok(i);
             RectangleF u = Unutra(r, i);
             string pod = (lista.Count > prikaz ? "prikazano " + prikaz.ToString("N0") + " od " + lista.Count.ToString("N0") : lista.Count.ToString("N0") + " " + RecNajava(lista.Count))
-                + (ImaFiltera ? " po izabranim filterima" : "") + " · klik na naslov kolone sortira, dvoklik otvara najavu";
+                + (ImaFiltera ? " po izabranim filterima" : "")
+                + " · ukupno " + lista.Sum(n => n.Btkm ?? 0).ToString("N0") + " btkm (km po mreži × bruto)"
+                + (lista.Any(n => !n.Km.HasValue) ? ", bez km: " + lista.Count(n => !n.Km.HasValue) : "")
+                + " · klik na naslov kolone sortira, dvoklik otvara najavu";
             NaslovKartice(g, u, a, "Najave", pod, false);
             if (lista.Count == 0) { Prazno(g, u, a); return h; }
 
@@ -1086,7 +1130,7 @@ namespace Saobracaj.Dashboard
                             using (var b = new SolidBrush(A(BojaStatusa(n.K[DStatus]), a))) g.FillEllipse(b, celija.X, y + (visinaReda - D(9)) / 2, D(9), D(9));
                             celija = new RectangleF(celija.X + D(15), y, celija.Width - D(15), visinaReda);
                         }
-                        bool istakni = k == 9 && kasni;
+                        bool istakni = k == 11 && kasni;
                         Pisi(g, Celija(n, k), istakni || (izabran && k == 0) ? Theme.Tekstualni(9f, true) : fCel, A(istakni ? Theme.Primarna : Theme.Tekst, a), celija, DesnoListe[k] ? SfDesno : SfLevo);
                     }
                     Pogodak(red, kljuc);
