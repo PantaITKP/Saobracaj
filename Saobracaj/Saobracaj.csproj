@@ -2367,6 +2367,7 @@
     <Compile Include="Planiranje\Pravila\FaktureRuta.cs" />
     <Compile Include="Planiranje\Pravila\ArtikalSlicnost.cs" />
     <Compile Include="Planiranje\Podaci\TmpCimRepo.cs" />
+    <Compile Include="Planiranje\Podaci\TmpNajavaRepo.cs" />
     <Compile Include="Planiranje\Pravila\Turnusi.cs" />
     <Compile Include="Planiranje\Pravila\XlsxCitac.cs" />
     <Compile Include="Planiranje\Pravila\RazlikeTrasa.cs" />

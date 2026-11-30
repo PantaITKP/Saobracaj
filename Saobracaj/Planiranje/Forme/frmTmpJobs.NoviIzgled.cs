@@ -118,7 +118,10 @@ namespace Saobracaj.Planiranje.Forme
                 EkranOP.Dugme("Otvori teretnicu", (s, e) => OtvoriTeretnicu()),
                 btnIzmeni, btnSacuvaj, btnOdustani,
                 EkranOP.Dugme("Otvori dokument", (s, e) => OtvoriDokument()),
+                btnNajava, btnOtvoriNajavu, lblNajava,
                 lblStanje);
+            btnNajava.Click += (s, e) => PrebaciUNajavu();
+            btnOtvoriNajavu.Click += (s, e) => { if (prebacenaNajava.HasValue) OtvoriNajavu(prebacenaNajava.Value); };
             btnIzmeni.Click += (s, e) => PocniIzmenu();
             btnSacuvaj.Click += (s, e) => SacuvajIzmene();
             btnOdustani.Click += (s, e) => { UrediMod(false); Prikazi(prikazanPosao); };

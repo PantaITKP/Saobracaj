@@ -5,6 +5,7 @@ using System.Drawing;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using Saobracaj.Common;
 using Saobracaj.Planiranje.Podaci;
 
 namespace Saobracaj.Planiranje.Forme
@@ -53,11 +54,21 @@ namespace Saobracaj.Planiranje.Forme
         private DataRow prikazanRed;
         private readonly Dictionary<Control, Color> bojeOkvira = new Dictionary<Control, Color>();
 
+        // „Prebaci u najavu“ (PROMPT_PrebaciUNajavu): vidi ga samo korisnik koji sme da unosi najave (frmNajava: Upis i Izmena)
+        private readonly Button btnNajava = new Button { Text = "Prebaci u najavu" };
+        private readonly Button btnOtvoriNajavu = new Button { Text = "Otvori najavu" };
+        private readonly Label lblNajava = new Label();
+        private readonly bool smeNajavu;
+        private int? prebacenaNajava;
+
         public frmTmpJobs()
         {
             InitializeComponent();
             PrimeniNoviIzgled();
             Pravo = PraviloPristupa.Proveri(code);
+            try { smeNajavu = Pravo && TmpNajavaRepo.MozeDaUnosiNajave(); } catch (Exception) { smeNajavu = false; }
+            btnNajava.Visible = smeNajavu;
+            btnOtvoriNajavu.Visible = false;
         }
 
         private IEnumerable<UredjivacReda> SvaPolja { get { return new[] { poljaOpste, poljaRelacija, poljaRoba1, poljaRoba2 }; } }
@@ -126,6 +137,7 @@ namespace Saobracaj.Planiranje.Forme
                 OznaciRucna(new DataTable { Columns = { "Kolona", "Izmenio", "Izmenjeno" } });
                 txtNapomena.Text = ""; lblNepronadjeno.Text = "";
                 tabDokumenti.DataSource = null; tabPoreklo.DataSource = null; tabIstorija.DataSource = null; tabAgent.DataSource = null;
+                PrikaziNajave(new Dictionary<int, int>());
                 return;
             }
             int posao = id.Value;
@@ -138,6 +150,7 @@ namespace Saobracaj.Planiranje.Forme
                 Ist = TmpCimRepo.Istorija(posao),
                 Agt = TmpCimRepo.PodaciAgenta(posao),
                 Ruc = TmpCimRepo.RucnaPolja(posao),
+                Naj = TmpNajavaRepo.Prebaceno(posao),
             }, d =>
             {
                 if (prikazanPosao != posao) return;   // korisnik je u međuvremenu izabrao drugi posao
@@ -158,7 +171,80 @@ namespace Saobracaj.Planiranje.Forme
                 tabPoreklo.DataSource = d.Por;
                 tabIstorija.DataSource = d.Ist;
                 tabAgent.DataSource = d.Agt;
+                PrikaziNajave(d.Naj);
             });
+        }
+
+        // „već prebačeno: najava <ID>“ i dugme „Otvori najavu“ za izabrani posao
+        private void PrikaziNajave(Dictionary<int, int> naj)
+        {
+            prebacenaNajava = naj.Count > 0 ? naj.OrderBy(x => x.Key).Last().Value : (int?)null;
+            lblNajava.Text = naj.Count == 0 ? "" : "već prebačeno: " + string.Join(", ", naj.OrderBy(x => x.Key).Select(x => "grupa " + x.Key + " → najava " + x.Value));
+            btnOtvoriNajavu.Visible = naj.Count > 0;
+            btnOtvoriNajavu.Text = prebacenaNajava.HasValue ? "Otvori najavu " + prebacenaNajava.Value : "Otvori najavu";
+        }
+
+        private void PrebaciUNajavu()
+        {
+            if (!smeNajavu) { EkranOP.Poruka(this, "Nemate pravo unosa najava (forma frmNajava: Upis i Izmena)."); return; }
+            if (uredjuje) { EkranOP.Poruka(this, "Prvo sačuvajte ili odustanite od ručnih izmena."); return; }
+            int? id = prikazanPosao;
+            if (!id.HasValue) { EkranOP.Poruka(this, "Izaberite posao."); return; }
+            int posao = id.Value;
+            var _ = EkranOP.Ucitaj(this, () => TmpNajavaRepo.Ucitaj(posao), d =>
+            {
+                if (prikazanPosao != posao) return;
+                if (d.Posao == null) { EkranOP.Poruka(this, "Posao " + posao + " više ne postoji."); return; }
+                if (!d.ImaVezu) { EkranOP.Poruka(this, "Prebacivanje u najavu traži skriptu OP_927_tmp_NajavaVeza.sql (kolone NajavaID1/2 i razlog istorije PREBACENO_U_NAJAVU) – javite administratoru baze."); return; }
+                string ref_ = (d.Posao.Referenca ?? "").Trim();
+                string ostale = string.Join("\n", d.Grupe.Where(g => !g.Prebacuje).Select(g => "• " + g.Opis + ": " + g.Razlog));
+                if (d.Predlozi.Count == 0)
+                {
+                    var vec = d.Grupe.Where(g => g.NajavaID.HasValue).Select(g => g.NajavaID.Value).ToList();
+                    string tekst = "Posao " + posao + (ref_.Length > 0 ? " (" + ref_ + ")" : "") + " nema grupu za prebacivanje.\n\n" + ostale;
+                    if (vec.Count == 0) { EkranOP.Poruka(this, tekst); return; }
+                    if (EkranOP.Potvrdi(this, tekst + "\n\nOtvoriti najavu " + string.Join(", ", vec) + "?")) foreach (int n in vec) OtvoriNajavu(n);
+                    return;
+                }
+                // jedna potvrda, bez pregleda; šta nema → 0 / '' / 1900-01-01 (odluka 30.11.)
+                if (!EkranOP.Potvrdi(this, "Prebaciti posao " + posao + (ref_.Length > 0 ? " (" + ref_ + ")" : "") + " u najavu? Biće upisano " + d.Predlozi.Count +
+                    (d.Predlozi.Count == 1 ? " najava." : " najave.") + "\n\n" + string.Join("\n", d.Predlozi.Select(n => "• " + n.OpisGrupe)) +
+                    (ostale.Length > 0 ? "\n\nNe prebacuje se:\n" + ostale : ""))) return;
+                var predlozi = d.Predlozi;
+                var __ = EkranOP.Ucitaj(this, () =>
+                {
+                    // svaka grupa u svojoj transakciji: greška u jednoj ne poništava već upisanu drugu
+                    var rez = new List<Tuple<PredlogNajave, int?, string>>();
+                    foreach (PredlogNajave n in predlozi)
+                    {
+                        try { rez.Add(Tuple.Create(n, (int?)TmpNajavaRepo.Upisi(n), (string)null)); }
+                        catch (Exception ex) { rez.Add(Tuple.Create(n, (int?)null, ex.Message)); }
+                    }
+                    return rez;
+                }, rez =>
+                {
+                    var delovi = new List<string>();
+                    foreach (var x in rez)
+                    {
+                        if (!x.Item2.HasValue) { delovi.Add(x.Item1.OpisGrupe + ": NIJE upisano – " + x.Item3); continue; }
+                        var prazna = NajavaIzTmp.PraznaPolja(x.Item1);
+                        delovi.Add("Najava " + x.Item2.Value + " – " + x.Item1.OpisGrupe +
+                            (prazna.Count == 0 ? "" : "\n   Ostalo prazno: " + string.Join("\n   ", prazna)));
+                    }
+                    var upisane = rez.Where(x => x.Item2.HasValue).Select(x => x.Item2.Value).ToList();
+                    Prikazi(posao);
+                    string poruka = string.Join("\n\n", delovi);
+                    if (upisane.Count == 0) { EkranOP.Poruka(this, poruka); return; }
+                    if (EkranOP.Potvrdi(this, poruka + "\n\nOtvoriti najavu " + string.Join(" i ", upisane) + " (frmNajava)?"))
+                        foreach (int n in upisane) OtvoriNajavu(n);
+                });
+            });
+        }
+
+        // isto kao „Otvori najavu“ na centralnoj tabli (frmCentralnaTablaCpajal): frmNajava sa šifrom najave
+        internal static void OtvoriNajavu(int id)
+        {
+            new Saobracaj.Dokumenta.frmNajava(id.ToString(System.Globalization.CultureInfo.InvariantCulture)).Show();
         }
 
         // Natpisi polja forme JOBS po kolonama – za red „nije pronađeno u šifarniku“ ispod kartica.
