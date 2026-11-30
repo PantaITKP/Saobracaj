@@ -11,7 +11,7 @@ namespace Saobracaj.Planiranje.Pravila
     internal static class CenovnikObracun
     {
         // Koeficijenti (odluka korisnika 26.11.2026): cena iz cenovnika je cena za puno-prazno ili prazno-puno (1/1);
-        // jedan pravac puno 2/3, jedan pravac prazno 1/2, puno-puno 4/3. Vrednosti su u parametrima, ne u kodu.
+        // jedan pravac puno 2/3, jedan pravac prazno 1/2, puno-puno 4/3. Vrednosti su u parametrima; bez parametra važi PraviloKoeficijenta.
         internal const string KljucPunoJedanPravac = "PONUDA_KOEF_PUNO_JEDAN_PRAVAC";
         internal const string KljucPraznoJedanPravac = "PONUDA_KOEF_PRAZNO_JEDAN_PRAVAC";
         internal const string KljucPunoPrazno = "PONUDA_KOEF_PUNO_PRAZNO";
@@ -24,6 +24,26 @@ namespace Saobracaj.Planiranje.Pravila
         internal static readonly string[] KljuceviKoeficijenata = { KljucPunoJedanPravac, KljucPraznoJedanPravac, KljucPunoPrazno, KljucPunoPuno, KljucRazdvojenoPuno, KljucRazdvojenoPrazno, KljucMasaPrazno };
 
         internal const string PorukaPraznoPrazno = "Prazno-prazno ne postoji: u dva pravca bar jedan pravac mora biti pun.";
+
+        // Pravila cene (korisnik 26. i 28.11.2026), kad parametar nije upisan u bazi (OP_034, OP_037, OP_043):
+        // jedan pravac puno 2/3; puno-prazno (dva pravca) 1/1; prazno u jednom pravcu 1/2 cene za 1600 t; puno-puno 2/3 po pravcu (4/3);
+        // razdvojeno puno-prazno: pun pravac 2/3, prazan 1/3. Parametar u bazi ima prednost (vrednost se menja bez prevođenja).
+        internal static decimal? PraviloKoeficijenta(SlucajPrevoza s)
+        {
+            switch (s)
+            {
+                case SlucajPrevoza.JedanPravacPuno: return 2m / 3m;
+                case SlucajPrevoza.JedanPravacPrazno: return 0.5m;
+                case SlucajPrevoza.DvaPravcaPunoPrazno: return 1m;
+                case SlucajPrevoza.DvaPravcaPunoPuno: return 4m / 3m;
+                default: return null;
+            }
+        }
+
+        internal static decimal PraviloUdela(bool puno)
+        {
+            return puno ? 2m / 3m : 1m / 3m;
+        }
 
         // Razdvajanje puno od praznog ima smisla samo za dva pravca kad je jedan pun, a drugi prazan.
         internal static bool MozeRazdvojiti(SlucajPrevoza s)

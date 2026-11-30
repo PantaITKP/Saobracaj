@@ -24,7 +24,7 @@ namespace Saobracaj.Planiranje.Forme
 
         private readonly KontrolaMape mapa = new KontrolaMape { Dock = DockStyle.Fill };
         private readonly Label lblKm = new Label { Dock = DockStyle.Bottom, AutoSize = false, Padding = new Padding(8, 4, 8, 4) };
-        private readonly UredjivacReda polja = new UredjivacReda("Predponuda");
+        private readonly UredjivacReda polja = new UredjivacReda("Lead");
         // Objašnjenje cene je u oblačiću reda (odeljak 8.1), pa kolona nije prikazana.
         private readonly DataGridView tabPredlog = EkranOP.NovaTabela("Indeks", "Objašnjenje", "KmOpis");
         // Km za cenu: komercijalni (DIUM) ili mrežni, za sve stavke predponude (DORADA_KOMERCIJALNI_KM.md, odeljak 5).
@@ -56,7 +56,7 @@ namespace Saobracaj.Planiranje.Forme
         private readonly HashSet<int> izabraniPartneri = new HashSet<int>();
         private readonly StavkaPartnera sviPartneri = new StavkaPartnera { Tekst = "Svi partneri" };
         private bool punjenjePartnera;
-        private readonly UredjivacReda poljaSve = new UredjivacReda("Sve ponude");
+        private readonly UredjivacReda poljaSve = new UredjivacReda("Svi leadovi");
         private readonly DataGridView tabSve = EkranOP.NovaTabela("ID");
         private readonly Timer odlozeno = new Timer { Interval = 400 };
         private TabControl tabovi;
@@ -99,6 +99,9 @@ namespace Saobracaj.Planiranje.Forme
                     polja.IzvorIzbora("PlatilacID", sif.Platioci, "Naziv", "ID", true);
                     polja.IzvorIzbora("NHM", sif.NHM, "Prikaz", "Broj", true);
                     foreach (string k in PoljaStanica) polja.IzvorIzbora(k, sif.StaniceIzbor, "Naziv", "ID", true);
+                    polja.IzvorIzbora("ReferentSifra", sif.Referenti, "Naziv", "ID", true);
+                    polja.IzvorIzbora("UsloviIsporukeSifra", sif.UsloviIsporuke, "Naziv", "ID", true);
+                    polja.IzvorIzbora("PrimalacID", sif.Platioci, "Naziv", "ID", true);
                     poljaSve.IzvorIzbora("PlatilacID", sif.Platioci, "Naziv", "ID", true);
                 }
                 finally { punjenje = false; }
@@ -619,7 +622,7 @@ namespace Saobracaj.Planiranje.Forme
                 + (poruka != null ? " · " + poruka : "");
             if (dugmeSacuvaj != null)
             {
-                dugmeSacuvaj.Text = ponuda.ID > 0 ? "Sačuvaj izmene" : "Napravi predponudu";
+                dugmeSacuvaj.Text = ponuda.ID > 0 ? "Sačuvaj izmene" : "Sačuvaj Lead";
                 dugmeSacuvaj.Enabled = !ponuda.SamoCitanje;
             }
             rbKomercijalni.Enabled = rbMrezni.Enabled = !ponuda.SamoCitanje;
@@ -847,16 +850,25 @@ namespace Saobracaj.Planiranje.Forme
                 if (nepotpunUnos != null) throw new FormatException(nepotpunUnos);
                 if (ponuda.Stavke.Any(s => s.Tip == PonudaStavkaOP.Prevoz && s.Pravac1Puno == false && s.Pravac2Puno == false))
                     throw new FormatException(CenovnikObracun.PorukaPraznoPrazno);
-                if (ponuda.Stavke.Count == 0) throw new FormatException("Predponuda nema stavki: izaberite stanice i unesite bruto masu (ili dodajte uslugu).");
+                if (ponuda.Stavke.Count == 0) throw new FormatException("Lead nema stavki: izaberite stanice i unesite bruto masu (ili dodajte uslugu).");
                 DataRow pl = sif.Platioci.Rows.Cast<DataRow>().First(r => Convert.ToInt32(r["ID"]) == platilac.Value);
                 ponuda.PlatilacID = platilac.Value;
                 ponuda.PlatilacNaziv = Convert.ToString(pl["Naziv"]);
                 ponuda.Datum = polja.DatumVreme("Datum").Date;
                 ponuda.Napomena = polja.TekstIliNull("Napomena");
+                // Tekst mejla se čuva kako je nalepljen (bez skraćivanja razmaka unutar teksta).
+                string mejl = polja.Polje("TekstMaila").Text;
+                ponuda.TekstMaila = string.IsNullOrWhiteSpace(mejl) ? null : mejl.Trim();
+                ponuda.KontaktOsoba = polja.TekstIliNull("KontaktOsoba");
+                ponuda.ReferentSifra = polja.IzabranID("ReferentSifra");
+                ponuda.UsloviIsporukeSifra = polja.IzabranID("UsloviIsporukeSifra");
+                ponuda.PrimalacID = polja.IzabranID("PrimalacID");
+                ponuda.MestoTroska = polja.TekstIliNull("MestoTroska");
+                ponuda.Modul = polja.TekstIliNull("Modul");
                 bool nova = ponuda.ID == 0;
                 PonudeRepo.Sacuvaj(ponuda);
                 izmenjeno = false;
-                EkranOP.Poruka(this, (nova ? "Napravljena je predponuda " : "Sačuvana je predponuda ") + ponuda.Broj + ": " + ponuda.Stavke.Count + " stavki, status „" + OpisStatusa(ponuda.Status) + "“."
+                EkranOP.Poruka(this, (nova ? "Napravljen je Lead " : "Sačuvan je Lead ") + ponuda.Broj + ": " + ponuda.Stavke.Count + " stavki, status „" + OpisStatusa(ponuda.Status) + "“."
                     + (ponuda.Status == PonudaOP.CekaArtikal ? " Za stavke bez artikla javite komercijalisti (dugme „Obavesti komercijalistu“)." : ""));
             });
             if (uspeh) { var _ = OtvoriPonudu(ponuda.ID, false); }
@@ -864,7 +876,7 @@ namespace Saobracaj.Planiranje.Forme
 
         private bool OdbaciIzmene()
         {
-            return !izmenjeno || EkranOP.Potvrdi(this, "Predponuda " + ponuda.Broj + " ima nesačuvane izmene. Odbaciti ih?");
+            return !izmenjeno || EkranOP.Potvrdi(this, "Lead " + ponuda.Broj + " ima nesačuvane izmene. Odbaciti ih?");
         }
 
         private void Nova()
@@ -897,6 +909,13 @@ namespace Saobracaj.Planiranje.Forme
                 polja.IzaberiID("PlatilacID", ponuda.ID > 0 ? ponuda.PlatilacID : (int?)null);
                 ((DateTimePicker)polja.Polje("Datum")).Value = ponuda.Datum;
                 polja.Polje("Napomena").Text = ponuda.Napomena ?? "";
+                polja.Polje("TekstMaila").Text = (ponuda.TekstMaila ?? "").Replace("\r\n", "\n").Replace("\n", Environment.NewLine);
+                polja.Polje("KontaktOsoba").Text = ponuda.KontaktOsoba ?? "";
+                polja.IzaberiID("ReferentSifra", ponuda.ReferentSifra);
+                polja.IzaberiID("UsloviIsporukeSifra", ponuda.UsloviIsporukeSifra);
+                polja.IzaberiID("PrimalacID", ponuda.PrimalacID);
+                polja.Polje("MestoTroska").Text = ponuda.MestoTroska ?? "";
+                polja.Polje("Modul").Text = ponuda.Modul ?? "";
                 polja.IzaberiID("Stanica1ID", prva == null ? null : prva.Stanica1ID);
                 polja.IzaberiID("Stanica2ID", prva == null ? null : prva.Stanica2ID);
                 polja.IzaberiID("Stanica3ID", prva == null ? null : prva.Stanica3ID);
@@ -929,9 +948,40 @@ namespace Saobracaj.Planiranje.Forme
                     + "Prikazana je osnova prve stavke („" + CenovnikObracun.OpisOsnove(prva.KmOsnov) + "“); cene stavki se ne menjaju dok ne promenite polja ili osnovu.");
         }
 
+        // Zaglavlje Tražnje i Ponude (kontakt, referent, uslovi isporuke, mesto troška, modul) iz poslednje Tražnje, a bez nje
+        // iz poslednje ponude istog partnera. Popunjavaju se samo prazna polja: ono što je korisnik upisao ostaje.
+        private async Task PredloziZaglavlje()
+        {
+            int? platilac = polja.IzabranID("PlatilacID");
+            if (!platilac.HasValue || ponuda.SamoCitanje) return;
+            PodrazumevanoLeada p;
+            try { p = await Task.Run(() => PonudeRepo.Podrazumevano(platilac.Value)); }
+            catch (Exception ex) { PrikaziPredlog("Predlog zaglavlja iz Larga nije učitan: " + ex.Message); return; }
+            if (IsDisposed || polja.IzabranID("PlatilacID") != platilac || p.Izvor == null) return;
+            var preuzeto = new List<string>();
+            Action<string, string, string> tekst = (kolona, vrednost, naziv) =>
+            {
+                if (string.IsNullOrEmpty(vrednost) || polja.Tekst(kolona).Length > 0) return;
+                polja.Polje(kolona).Text = vrednost;
+                preuzeto.Add(naziv);
+            };
+            Action<string, int?, string> izbor = (kolona, vrednost, naziv) =>
+            {
+                if (!vrednost.HasValue || polja.IzabranID(kolona).HasValue) return;
+                polja.IzaberiID(kolona, vrednost);
+                if (polja.IzabranID(kolona) == vrednost) preuzeto.Add(naziv);
+            };
+            tekst("KontaktOsoba", p.KontaktOsoba, "kontakt osoba");
+            izbor("ReferentSifra", p.ReferentSifra, "referent");
+            izbor("UsloviIsporukeSifra", p.UsloviIsporukeSifra, "uslovi isporuke");
+            tekst("MestoTroska", p.MestoTroska, "mesto troška");
+            tekst("Modul", p.Modul, "modul");
+            if (preuzeto.Count > 0) PrikaziPredlog("Iz " + p.Izvor + " preuzeto: " + string.Join(", ", preuzeto) + " (proverite).");
+        }
+
         private void ObavestiKomercijalistu()
         {
-            if (ponuda.ID == 0 || izmenjeno) { EkranOP.Poruka(this, "Prvo sačuvajte predponudu."); return; }
+            if (ponuda.ID == 0 || izmenjeno) { EkranOP.Poruka(this, "Prvo sačuvajte Lead."); return; }
             List<PonudaStavkaOP> bez = ponuda.Stavke.Where(s => !s.ImaArtikal).ToList();
             if (bez.Count == 0) { EkranOP.Poruka(this, "Sve stavke imaju artikal."); return; }
             List<string> relacije = bez.Select(s => s.Tip == PonudaStavkaOP.Usluga ? "usluga " + s.Opis : PonudeArtikal.Relacija(RelacijaStavke(s))).Distinct().ToList();
@@ -946,7 +996,7 @@ namespace Saobracaj.Planiranje.Forme
         // Odeljak 8.4: Job iz stavke spremne ili upisane ponude; JOBS se otvara sa unapred izabranom stavkom.
         private void NapraviJob()
         {
-            if (ponuda.ID == 0 || izmenjeno) { EkranOP.Poruka(this, "Prvo sačuvajte predponudu."); return; }
+            if (ponuda.ID == 0 || izmenjeno) { EkranOP.Poruka(this, "Prvo sačuvajte Lead."); return; }
             PonudaStavkaOP s = IzabranaStavka();
             if (s == null && ponuda.Stavke.Count(x => x.Tip == PonudaStavkaOP.Prevoz) == 1) s = ponuda.Stavke.First(x => x.Tip == PonudaStavkaOP.Prevoz);
             if (s == null || s.Tip != PonudaStavkaOP.Prevoz) { EkranOP.Poruka(this, "Izaberite stavku prevoza u predlogu cene."); return; }
@@ -1432,7 +1482,7 @@ namespace Saobracaj.Planiranje.Forme
         {
             int? id = IzabranaUListi();
             if (!id.HasValue) { EkranOP.Poruka(this, "Izaberite ponudu u listi."); return; }
-            if (!EkranOP.Potvrdi(this, "Otkazati predponudu " + PonudaOP.BrojZa(id.Value) + "? Otkazana ponuda se više ne menja i ne nudi se za Job.")) return;
+            if (!EkranOP.Potvrdi(this, "Otkazati Lead " + PonudaOP.BrojZa(id.Value) + "? Otkazan Lead se više ne menja i ne nudi se za Job.")) return;
             bool uspeh = EkranOP.Izvrsi(this, () =>
             {
                 PonudaOP p = PonudeRepo.Ucitaj(id.Value);
@@ -1448,7 +1498,7 @@ namespace Saobracaj.Planiranje.Forme
         {
             int? id = IzabranaUListi() ?? (ponuda.ID > 0 ? ponuda.ID : (int?)null);
             if (!id.HasValue) { EkranOP.Poruka(this, "Izaberite ponudu u listi."); return; }
-            var _ = EkranOP.Ucitaj(this, () => PonudeRepo.Dogadjaji(id.Value), t => PrikaziTabelu("Događaji, predponuda " + PonudaOP.BrojZa(id.Value), t));
+            var _ = EkranOP.Ucitaj(this, () => PonudeRepo.Dogadjaji(id.Value), t => PrikaziTabelu("Događaji, Lead " + PonudaOP.BrojZa(id.Value), t));
         }
 
         private void frmOPPonude_Load(object sender, EventArgs e)

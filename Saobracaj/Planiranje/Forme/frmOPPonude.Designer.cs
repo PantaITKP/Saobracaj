@@ -26,7 +26,7 @@ namespace Saobracaj.Planiranje.Forme
             this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
             this.ClientSize = new System.Drawing.Size(1500, 900);
             this.Name = "frmOPPonude";
-            this.Text = "Planiranje · Ponude kupcima";
+            this.Text = "Planiranje · Leadovi";
             this.Load += new System.EventHandler(this.frmOPPonude_Load);
             this.ResumeLayout(false);
 

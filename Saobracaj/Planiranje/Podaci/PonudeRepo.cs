@@ -27,7 +27,17 @@ namespace Saobracaj.Planiranje.Podaci
         }
         internal DataTable StaniceMape;         // za KontrolaMape
         internal DataTable VezeMape;
+        internal DataTable Referenti;           // ID, Naziv (dbo.Delavci: referent Tražnje i Ponude)
+        internal DataTable UsloviIsporuke;      // ID, Naziv (dbo.DobavPogoji)
         internal readonly List<string> Upozorenja = new List<string>();
+    }
+
+    // Podrazumevani podaci zaglavlja Leada iz poslednje Tražnje (PovKupcev) istog partnera, ili iz njegove poslednje ponude (Ponudba).
+    internal sealed class PodrazumevanoLeada
+    {
+        internal string Izvor;                  // „Tražnja 8928“, „ponuda 9491“ ili null kad partner nema nijednu
+        internal string KontaktOsoba, MestoTroska, Modul;
+        internal int? ReferentSifra, UsloviIsporukeSifra;
     }
 
     // Sve što obračun traži, učitano jednom: mreža, oba cenovnika i parametri.
@@ -44,19 +54,22 @@ namespace Saobracaj.Planiranje.Podaci
             return jeRid ? Rid : Jeftina;
         }
 
+        // Koeficijent iz parametra; bez parametra važi pravilo cene (CenovnikObracun.PraviloKoeficijenta), a ne 1.
         internal decimal? Koeficijent(SlucajPrevoza slucaj, DateTime datum)
         {
             string kljuc = CenovnikObracun.KljucKoeficijenta(slucaj);
             List<ParametarRed> redovi;
-            return kljuc != null && Parametri.TryGetValue(kljuc, out redovi) ? ParametriPravila.Nadji(redovi, datum) : null;
+            decimal? v = kljuc != null && Parametri.TryGetValue(kljuc, out redovi) ? ParametriPravila.Nadji(redovi, datum) : null;
+            return v ?? CenovnikObracun.PraviloKoeficijenta(slucaj);
         }
 
-        // Razdvojeno puno-prazno: koeficijent dela za pun ili prazan pravac (2/3, 1/3).
+        // Razdvojeno puno-prazno: udeo pun (2/3) ili prazan (1/3) pravac; bez parametra važi pravilo.
         internal decimal? KoeficijentDela(bool puno, DateTime datum)
         {
             List<ParametarRed> redovi;
             string kljuc = puno ? CenovnikObracun.KljucRazdvojenoPuno : CenovnikObracun.KljucRazdvojenoPrazno;
-            return Parametri.TryGetValue(kljuc, out redovi) ? ParametriPravila.Nadji(redovi, datum) : null;
+            decimal? v = Parametri.TryGetValue(kljuc, out redovi) ? ParametriPravila.Nadji(redovi, datum) : null;
+            return v ?? CenovnikObracun.PraviloUdela(puno);
         }
 
         // Prazno u jednom pravcu: masa po kojoj se čita cenovnik (1600 t, i bez OP_043).
@@ -111,11 +124,69 @@ namespace Saobracaj.Planiranje.Podaci
                     Granicna = !r.IsNull("Granicna") && Convert.ToBoolean(r["Granicna"])
                 }).ToList();
                 s.StaniceIzbor = st.DefaultView.ToTable(false, "ID", "Naziv");
+
+                // Šifarnici Larga za zaglavlje Leada (isti kao RelSel u ponudba.bdf / povpkup.bdf); bez tabele lista je prazna.
+                s.Referenti = SifarnikLarga(c, "dbo.Delavci", "DeSifra", "RTRIM(DeIme) + N'' '' + RTRIM(DePriimek)", "DeIme", "DePriimek");
+                s.UsloviIsporuke = SifarnikLarga(c, "dbo.DobavPogoji", "DobPSifra", "RTRIM(DobPOpis)", "DobPOpis");
             }
             s.Artikli = Artikli();
             s.StaniceMape = StaniceRepo.Sve(false);
             s.VezeMape = StaniceRepo.Veze();
             return s;
+        }
+
+        // ID, Naziv iz šifarnika Larga. Tabela i izrazi su konstante iz koda (izraz naziva sa udvojenim navodnicima za EXEC);
+        // kolone se proveravaju pre upita, pa šifarnik koji na bazi ne postoji daje praznu listu umesto greške.
+        private static DataTable SifarnikLarga(SqlConnection c, string tabela, string kolonaSifre, string izrazNaziva, params string[] kolone)
+        {
+            string uslov = string.Join(" AND ", new[] { kolonaSifre }.Concat(kolone).Select(k => "COL_LENGTH(N'" + tabela + "', N'" + k + "') IS NOT NULL"));
+            // ID je int (izbor u formi poredi int); šifra koja nije ceo broj se ne nudi.
+            string id = "CASE WHEN LTRIM(RTRIM(CAST(" + kolonaSifre + " AS varchar(20)))) NOT LIKE ''%[^0-9]%'' AND LEN(LTRIM(RTRIM(CAST(" + kolonaSifre + " AS varchar(20))))) BETWEEN 1 AND 9 " +
+                "THEN CAST(" + kolonaSifre + " AS int) END";
+            return Db.Table(c, null,
+                "IF " + uslov + " EXEC (N'SELECT ID, Naziv FROM (SELECT " + id + " AS ID, CAST(" + izrazNaziva + " AS nvarchar(100)) AS Naziv FROM " + tabela + ") x " +
+                "WHERE ID IS NOT NULL ORDER BY Naziv') " +
+                "ELSE SELECT CAST(NULL AS int) AS ID, CAST(NULL AS nvarchar(100)) AS Naziv WHERE 1 = 0");
+        }
+
+        // Podrazumevani podaci zaglavlja Leada: poslednja Tražnja istog partnera (PovKupcev), a bez nje njegova poslednja ponuda (Ponudba).
+        // Kolone se čitaju ako postoje (SELECT *), pa nepoznata ili drugačija šema Larga ne obara ekran.
+        internal static PodrazumevanoLeada Podrazumevano(int partner)
+        {
+            var p = new PodrazumevanoLeada();
+            using (var c = Db.Open())
+            {
+                Func<string, string, string, DataRow> poslednji = (tabela, kolonaPartnera, kolonaBroja) =>
+                    Db.Table(c, null,
+                        "IF COL_LENGTH(N'" + tabela + "', N'" + kolonaPartnera + "') IS NOT NULL AND COL_LENGTH(N'" + tabela + "', N'" + kolonaBroja + "') IS NOT NULL " +
+                        "EXEC (N'SELECT TOP 1 * FROM " + tabela + " WHERE " + kolonaPartnera + " = " + partner + " ORDER BY " + kolonaBroja + " DESC') " +
+                        "ELSE SELECT 1 AS Nema WHERE 1 = 0").Rows.Cast<DataRow>().FirstOrDefault();
+                Func<DataRow, string, string> txt = (r, k) => r.Table.Columns.Contains(k) && !r.IsNull(k) ? Convert.ToString(r[k]).Trim() : null;
+                Func<DataRow, string, int?> ceo = (r, k) => { int v; return int.TryParse(txt(r, k), out v) ? v : (int?)null; };
+
+                DataRow t = poslednji("dbo.PovKupcev", "PkPart", "PkStPov");
+                if (t != null)
+                {
+                    p.Izvor = "Tražnja " + txt(t, "PkStPov");
+                    p.KontaktOsoba = txt(t, "PkKontOseba");
+                    p.ReferentSifra = ceo(t, "PkRefer");
+                    p.MestoTroska = txt(t, "PkSmSifra");
+                    p.Modul = txt(t, "PkModul");
+                    p.UsloviIsporukeSifra = ceo(t, "PkDobPogoji");
+                    return p;
+                }
+                DataRow o = poslednji("dbo.Ponudba", "PonPart", "PonStPon");
+                if (o != null)
+                {
+                    p.Izvor = "ponuda " + txt(o, "PonStPon");
+                    p.KontaktOsoba = txt(o, "PonKontOseba");
+                    p.ReferentSifra = ceo(o, "PonRefer");
+                    p.MestoTroska = txt(o, "PonSmSifra");
+                    p.Modul = txt(o, "PonModul");
+                    p.UsloviIsporukeSifra = ceo(o, "PonDobPogoji");
+                }
+            }
+            return p;
         }
 
         // NHM iz planiranje.tmpNHM (tarifa Srbija Kargo, isti šifarnik kao agent CimProvera, OP_916/OP_917); Broj je šifra od 8 cifara.
@@ -246,12 +317,12 @@ namespace Saobracaj.Planiranje.Podaci
             return k;
         }
 
-        // Koeficijent za slučaj na dan ponude; null kad parametar nije upisan (obračun tada upozorava).
+        // Koeficijent za slučaj na dan ponude (kalkulator); bez parametra važi pravilo cene, a ne 1.
         internal static decimal? Koeficijent(SlucajPrevoza slucaj, DateTime datum)
         {
             string kljuc = CenovnikObracun.KljucKoeficijenta(slucaj);
             if (kljuc == null) return null;
-            return ParametriPravila.Nadji(ParametriRepo.ZaKljuc(kljuc), datum, null, null, null);
+            return ParametriPravila.Nadji(ParametriRepo.ZaKljuc(kljuc), datum, null, null, null) ?? CenovnikObracun.PraviloKoeficijenta(slucaj);
         }
 
         // ---------- Lista i učitavanje ----------
@@ -260,7 +331,7 @@ namespace Saobracaj.Planiranje.Podaci
         {
             using (var c = Db.Open())
                 return Db.Table(c, null,
-                    "SELECT p.ID, N'P-' + RIGHT(N'000' + CAST(p.ID AS nvarchar(10)), CASE WHEN p.ID > 9999 THEN LEN(CAST(p.ID AS nvarchar(10))) ELSE 4 END) AS Ponuda, " +
+                    "SELECT p.ID, N'L-' + RIGHT(N'000' + CAST(p.ID AS nvarchar(10)), CASE WHEN p.ID > 9999 THEN LEN(CAST(p.ID AS nvarchar(10))) ELSE 4 END) AS Lead, " +
                     "p.Datum, p.PlatilacNaziv AS Platilac, p.Status, " +
                     "(SELECT COUNT(*) FROM planiranje.OP_PonudaStavka s WHERE s.PonudaID = p.ID) AS Stavki, " +
                     "(SELECT COUNT(*) FROM planiranje.OP_PonudaStavka s WHERE s.PonudaID = p.ID AND s.ArtikalStatus = N'NEMA') AS [Čeka artikal], " +
@@ -294,6 +365,17 @@ namespace Saobracaj.Planiranje.Podaci
                     LargoPonStPon = PlanRepo.Ceo(r, "LargoPonStPon"),
                     RowVer = (byte[])r["RowVer"]
                 };
+                // Lead (OP_044): kolone su opcione, bez skripte polja ostaju prazna.
+                Func<string, string> txt = k => r.Table.Columns.Contains(k) && !r.IsNull(k) ? Convert.ToString(r[k]) : null;
+                Func<string, int?> ceo = k => r.Table.Columns.Contains(k) ? PlanRepo.Ceo(r, k) : null;
+                p.TekstMaila = txt("TekstMaila");
+                p.KontaktOsoba = txt("KontaktOsoba");
+                p.ReferentSifra = ceo("ReferentSifra");
+                p.MestoTroska = txt("MestoTroska");
+                p.Modul = txt("Modul");
+                p.UsloviIsporukeSifra = ceo("UsloviIsporukeSifra");
+                p.PrimalacID = ceo("PrimalacID");
+                p.LargoTraznjaStPov = ceo("LargoTraznjaStPov");
                 foreach (DataRow s in Db.Table(c, null,
                     "SELECT s.*, (SELECT COUNT(*) FROM planiranje.OP_PonudaJob j WHERE j.PonudaStavkaID = s.ID) AS BrojJobova " +
                     "FROM planiranje.OP_PonudaStavka s WHERE s.PonudaID = @id ORDER BY s.RB", "@id", id).Rows)
@@ -411,6 +493,7 @@ namespace Saobracaj.Planiranje.Podaci
                         foreach (PonudaStavkaOP s in p.Stavke.Where(x => x.RazdvojeniPravac.HasValue))
                             using (var cmd = Db.Command(c, tx, "UPDATE planiranje.OP_PonudaStavka SET RazdvojeniPravac = @r WHERE ID = @id", "@r", (object)s.RazdvojeniPravac ?? DBNull.Value, "@id", s.ID))
                                 cmd.ExecuteNonQuery();
+                    SacuvajLead(c, tx, p);
                     var rowVer = (byte[])Db.Table(c, tx, "SELECT RowVer FROM planiranje.OP_Ponuda WHERE ID = @id", "@id", p.ID).Rows[0]["RowVer"];
                     tx.Commit();
                     p.Status = status;
@@ -424,6 +507,31 @@ namespace Saobracaj.Planiranje.Podaci
                     throw;
                 }
             }
+        }
+
+        // Lead (OP_044): tekst mejla i podaci zaglavlja Tražnje. Kolone su opcione; bez skripte se Lead čuva bez njih,
+        // osim kad je tekst mejla upisan (tada se traži skripta, da se tekst ne izgubi).
+        internal static bool ImaLeadKolone(SqlConnection c, SqlTransaction tx)
+        {
+            return !Db.Table(c, tx, "SELECT COL_LENGTH(N'planiranje.OP_Ponuda', N'TekstMaila') AS K").Rows[0].IsNull("K");
+        }
+
+        private static void SacuvajLead(SqlConnection c, SqlTransaction tx, PonudaOP p)
+        {
+            if (!ImaLeadKolone(c, tx))
+            {
+                if (!string.IsNullOrWhiteSpace(p.TekstMaila))
+                    throw new InvalidOperationException("Tekst mejla traži skriptu OP_044_Lead.sql na bazi.");
+                return;
+            }
+            using (var cmd = Db.Command(c, tx,
+                "UPDATE planiranje.OP_Ponuda SET TekstMaila = @tm, KontaktOsoba = @ko, ReferentSifra = @rf, MestoTroska = @sm, Modul = @mo, " +
+                "UsloviIsporukeSifra = @dp, PrimalacID = @pr WHERE ID = @id",
+                "@tm", (object)(string.IsNullOrWhiteSpace(p.TekstMaila) ? null : p.TekstMaila) ?? DBNull.Value,
+                "@ko", (object)Skrati(p.KontaktOsoba, 35) ?? DBNull.Value, "@rf", (object)p.ReferentSifra ?? DBNull.Value,
+                "@sm", (object)Skrati(p.MestoTroska, 8) ?? DBNull.Value, "@mo", (object)Skrati(p.Modul, 10) ?? DBNull.Value,
+                "@dp", (object)p.UsloviIsporukeSifra ?? DBNull.Value, "@pr", (object)p.PrimalacID ?? DBNull.Value, "@id", p.ID))
+                cmd.ExecuteNonQuery();
         }
 
         private static readonly string KoloneStavke =

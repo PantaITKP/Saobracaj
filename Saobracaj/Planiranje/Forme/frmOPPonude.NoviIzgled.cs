@@ -9,12 +9,15 @@ namespace Saobracaj.Planiranje.Forme
     {
         private void PrimeniNoviIzgled()
         {
-            var izgled = new IzgledForme(this, "Transport / Ponude", "Ponude kupcima", null);
+            var izgled = new IzgledForme(this, "Transport / Leadovi", "Leadovi", null);
 
-            // ---------- Predponuda: mapa levo, polja i predlog cene desno ----------
-            dugmeSacuvaj = EkranOP.Dugme("Napravi predponudu", (s, e) => Sacuvaj());
-            polja.Prikaz("Broj", "Ponuda")
+            // ---------- Lead: mapa levo, polja i predlog cene desno ----------
+            // Tok (PREDLOG_LEAD_TRAZNJA_PONUDA.md): tekst mejla kupca se nalepi prvi, prema njemu se prave stavke,
+            // a „Prenesi u Largo“ pravi Tražnju kupca i Ponudu.
+            dugmeSacuvaj = EkranOP.Dugme("Sačuvaj Lead", (s, e) => Sacuvaj());
+            polja.Prikaz("Broj", "Lead")
                 .Prikaz("Status", "Status")
+                .Tekst("TekstMaila", "Tekst mejla kupca (nalepite Ctrl+V)", siroko: true, visina: Theme.Dp(110))
                 .Izbor("PlatilacID", "Platilac", siroko: true)
                 .Izbor("NHM", "NHM")
                 .Tekst("Mase", "Bruto (t), više masa razdvojiti zarezom")
@@ -26,6 +29,13 @@ namespace Saobracaj.Planiranje.Forme
                 .Datum("Datum", "Datum ponude")
                 .Cekiranja("JeRID", "RID roba (cenovnik RID)", "Razdvoji", "Razdvoji puno i prazno (2/3 + 1/3)")
                 .Tekst("Napomena", "Napomena", siroko: true)
+                // Zaglavlje Tražnje i Ponude u Largu; predlog iz poslednje Tražnje (ili ponude) istog partnera.
+                .Tekst("KontaktOsoba", "Kontakt osoba")
+                .Izbor("ReferentSifra", "Referent")
+                .Izbor("UsloviIsporukeSifra", "Uslovi isporuke")
+                .Izbor("PrimalacID", "Primalac (prazno = platilac)")
+                .Tekst("MestoTroska", "Mesto troška")
+                .Tekst("Modul", "Modul (DOMA, INO)")
                 .Podrazumevano("Smer1", "Puno")
                 .Podrazumevano("Smer2", "")
                 .Dugmad(
@@ -38,7 +48,7 @@ namespace Saobracaj.Planiranje.Forme
                     EkranOP.Dugme("Obavesti komercijalistu", (s, e) => ObavestiKomercijalistu()),
                     EkranOP.Dugme("Napravi Job iz stavke", (s, e) => NapraviJob()),
                     EkranOP.Dugme("Predpregled / štampa", (s, e) => Predpregled()),
-                    EkranOP.Dugme("Prenesi u Largo", (s, e) => PrenesiULargo()),
+                    EkranOP.Dugme("Prenesi u Largo (Tražnja + Ponuda)", (s, e) => PrenesiULargo()),
                     EkranOP.Dugme("Obriši stavku", (s, e) => ObrisiStavku()),
                     EkranOP.Dugme("Očisti stanice", (s, e) => OcistiStanice()));
             polja.Isprazni();
@@ -50,7 +60,19 @@ namespace Saobracaj.Planiranje.Forme
             ((ComboBox)polja.Polje("NHM")).TextChanged += (s, e) => Promena();
             ((ComboBox)polja.Polje("PlatilacID")).SelectedIndexChanged += (s, e) => { if (!punjenje && sif != null) { izmenjeno = true; PrikaziPredlog(); } };
             polja.Polje("Mase").TextChanged += (s, e) => Promena();
-            polja.Polje("Napomena").TextChanged += (s, e) => { if (!punjenje && sif != null) izmenjeno = true; };
+            var mejl = (TextBox)polja.Polje("TekstMaila");
+            mejl.ScrollBars = ScrollBars.Vertical;
+            mejl.AcceptsReturn = true;
+            mejl.WordWrap = true;
+            mejl.MaxLength = 0;
+            ((TextBox)polja.Polje("KontaktOsoba")).MaxLength = 35;
+            ((TextBox)polja.Polje("MestoTroska")).MaxLength = 8;
+            ((TextBox)polja.Polje("Modul")).MaxLength = 10;
+            foreach (string k in new[] { "Napomena", "TekstMaila", "KontaktOsoba", "MestoTroska", "Modul" })
+                polja.Polje(k).TextChanged += (s, e) => { if (!punjenje && sif != null) izmenjeno = true; };
+            foreach (string k in new[] { "ReferentSifra", "UsloviIsporukeSifra", "PrimalacID" })
+                ((ComboBox)polja.Polje(k)).SelectedIndexChanged += (s, e) => { if (!punjenje && sif != null) izmenjeno = true; };
+            ((ComboBox)polja.Polje("PlatilacID")).SelectedIndexChanged += (s, e) => { if (!punjenje && sif != null) { var _ = PredloziZaglavlje(); } };
             ((CheckBox)polja.Polje("JeRID")).CheckedChanged += (s, e) => Promena();
             ((CheckBox)polja.Polje("Razdvoji")).CheckedChanged += (s, e) => Promena();
             ((DateTimePicker)polja.Polje("Datum")).ValueChanged += (s, e) => Promena();
@@ -85,15 +107,32 @@ namespace Saobracaj.Planiranje.Forme
             var levo = new Panel { Dock = DockStyle.Fill };
             levo.Controls.Add(mapa);
             levo.Controls.Add(lblKm);
-            var desno = new Panel { Dock = DockStyle.Fill };
+            // Desno: polja Leada gore (sa skrolom, jer tekst mejla i zaglavlje Tražnje produžuju karticu), stavke sa cenom dole;
+            // granica se pomera mišem, a na početku polja dobijaju najviše 60% visine da se stavke uvek vide.
+            var desno = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal };
+            var gore = desno.Panel1;
+            gore.AutoScroll = true;
+            gore.Controls.Add(polja.Kartica);
             tabPredlog.Dock = DockStyle.Fill;
-            desno.Controls.Add(tabPredlog);
-            desno.Controls.Add(trakaKm);
-            polja.Kartica.Dock = DockStyle.Top;
-            desno.Controls.Add(polja.Kartica);
-            EventHandler rasporedi = (s, e) => { if (desno.ClientSize.Width > 0) polja.Kartica.Height = polja.Kartica.Rasporedi(desno.ClientSize.Width); };
-            desno.Resize += rasporedi;
-            desno.HandleCreated += rasporedi;
+            desno.Panel2.Controls.Add(tabPredlog);
+            desno.Panel2.Controls.Add(trakaKm);
+            EventHandler rasporedi = (s, e) =>
+            {
+                int sirina = gore.ClientSize.Width - SystemInformation.VerticalScrollBarWidth;
+                if (sirina <= 0) return;
+                polja.Kartica.Location = new System.Drawing.Point(0, gore.AutoScrollPosition.Y);
+                polja.Kartica.Width = sirina;
+                polja.Kartica.Height = polja.Kartica.Rasporedi(sirina);
+            };
+            gore.Resize += rasporedi;
+            gore.HandleCreated += rasporedi;
+            bool podeljenoDesno = false;
+            desno.SizeChanged += (s, e) =>
+            {
+                if (podeljenoDesno || desno.Height < Theme.Dp(400)) return;
+                podeljenoDesno = true;
+                desno.SplitterDistance = Math.Min(polja.Kartica.Height + Theme.Dp(4), desno.Height * 60 / 100);
+            };
             var podela = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Vertical };
             podela.Panel1.Controls.Add(levo);
             podela.Panel2.Controls.Add(desno);
@@ -104,7 +143,7 @@ namespace Saobracaj.Planiranje.Forme
                 podeljeno = true;
                 podela.SplitterDistance = podela.Width * 45 / 100;
             };
-            strPredponuda = new TabPage("Predponuda");
+            strPredponuda = new TabPage("Lead");
             strPredponuda.Controls.Add(podela);
 
             // ---------- Slične ponude: filteri iznad tabele, dugmad ispod ----------
@@ -122,7 +161,7 @@ namespace Saobracaj.Planiranje.Forme
                 .Podrazumevano("BezKm", true)
                 .Dugmad(
                     EkranOP.Dugme("Traži", (s, e) => { var _ = TraziSlicne(); }),
-                    EkranOP.Dugme("Prenesi iz predponude", (s, e) => PrenesiIzPredponude()));
+                    EkranOP.Dugme("Prenesi iz Leada", (s, e) => PrenesiIzPredponude()));
             poljaSlicne.Isprazni();
             // Upisana vrednost uključuje svoj uslov, a prazno polje ga isključuje; čekiranje se može i ručno skinuti.
             foreach (var uslov in new[] { new { Cek = "PoDaljini", Polja = new[] { "KmOd", "KmDo" } }, new { Cek = "PoNHM", Polja = new[] { "NHM" } }, new { Cek = "PoRelaciji", Polja = new[] { "Relacija" } } })
@@ -135,6 +174,7 @@ namespace Saobracaj.Planiranje.Forme
             trakaSlicne.Controls.Add(EkranOP.Dugme("Otvori", (s, e) => OtvoriSlicnu()));
             trakaSlicne.Controls.Add(EkranOP.Dugme("Uporedi", (s, e) => Uporedi()));
             trakaSlicne.Controls.Add(EkranOP.Dugme("Primeni cenu", (s, e) => PrimeniCenu()));
+            trakaSlicne.Controls.Add(EkranOP.Dugme("Izveštaj: Largo vs cenovnik", (s, e) => IzvestajLargoCenovnik()));
             trakaSlicne.Controls.Add(lblSlicne);
             foreach (Button b in trakaSlicne.Controls.OfType<Button>()) b.AutoSize = true;
             var donjiSlicne = new Panel();
@@ -153,11 +193,11 @@ namespace Saobracaj.Planiranje.Forme
                 .BrojPrazno("KmDo", "Daljina do (km)")
                 .Tekst("NHM", "NHM")
                 .Tekst("Relacija", "Relacija (reči iz naziva artikla ili sa fakture)", siroko: true)
-                .Cekiranja("IstaRelacija", "Ista relacija kao predponuda (po stanicama)", "BezKm", "Uključi fakture bez km")
+                .Cekiranja("IstaRelacija", "Ista relacija kao Lead (po stanicama)", "BezKm", "Uključi fakture bez km")
                 .Podrazumevano("BezKm", true)
                 .Dugmad(
                     EkranOP.Dugme("Traži", (s, e) => { var _ = TraziFakture(); }),
-                    EkranOP.Dugme("Prenesi iz predponude", (s, e) => PrenesiUFakture()));
+                    EkranOP.Dugme("Prenesi iz Leada", (s, e) => PrenesiUFakture()));
             poljaFakture.Isprazni();
             Pretraga((ComboBox)poljaFakture.Polje("PartnerID"), false);
             var trakaFakture = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, WrapContents = true, Padding = new Padding(4) };
@@ -174,7 +214,7 @@ namespace Saobracaj.Planiranje.Forme
             var strFakture = new TabPage("Slične fakture");
             EkranOP.Strana(strFakture, poljaFakture.Kartica, donjiFakture);
 
-            // ---------- Sve ponude ----------
+            // ---------- Svi leadovi ----------
             poljaSve.IzborVrednosti("Status", "Status", "", "NACRT", "CEKA_ARTIKAL", "SPREMNA", "UPISANA", "OTKAZANA")
                 .Izbor("PlatilacID", "Platilac", siroko: true)
                 .Datum("Od", "Datum od", moguPrazno: true)
@@ -182,12 +222,12 @@ namespace Saobracaj.Planiranje.Forme
                 .Dugmad(
                     EkranOP.Dugme("Prikaži", (s, e) => { var _ = PrikaziSve(); }),
                     EkranOP.Dugme("Otvori", (s, e) => OtvoriIzListe()),
-                    EkranOP.Dugme("Otkaži ponudu", (s, e) => Otkazi()),
+                    EkranOP.Dugme("Otkaži Lead", (s, e) => Otkazi()),
                     EkranOP.Dugme("Događaji", (s, e) => Dogadjaji()));
             poljaSve.Isprazni();
             Pretraga((ComboBox)poljaSve.Polje("PlatilacID"), false);
             tabSve.CellDoubleClick += (s, e) => { if (e.RowIndex >= 0) OtvoriIzListe(); };
-            var strSve = new TabPage("Sve ponude");
+            var strSve = new TabPage("Svi leadovi");
             EkranOP.Strana(strSve, poljaSve.Kartica, tabSve);
 
             tabovi = new TabControl();
@@ -198,7 +238,7 @@ namespace Saobracaj.Planiranje.Forme
 
             FormClosing += (s, e) =>
             {
-                if (izmenjeno && ponuda != null && !EkranOP.Potvrdi(this, "Predponuda " + ponuda.Broj + " ima nesačuvane izmene. Zatvoriti bez čuvanja?")) e.Cancel = true;
+                if (izmenjeno && ponuda != null && !EkranOP.Potvrdi(this, "Lead " + ponuda.Broj + " ima nesačuvane izmene. Zatvoriti bez čuvanja?")) e.Cancel = true;
             };
             FormClosed += (s, e) => oblacic.Dispose();
             Load += (s, e) => { var _ = Ucitaj(); };

@@ -6,6 +6,7 @@
      (PONUDA_KOEF_PUNO_PRAZNO, OP_037), pa zbir udela mora biti 1; program prazan deo računa kao celu cenu minus pun deo.
    - OP_PonudaStavka.RazdvojeniPravac: 1 ili 2 kod razdvojene stavke, NULL inače. Razdvojena stavka je samo prevoz
      u dva pravca kad je jedan pun a drugi prazan; jedna ponuda ima najviše jedan deo po masi i pravcu.
+   - Broj u pogledu je „L-0001“ (Lead, od 30.11.2026; ranije „P-0001“): ako je skripta puštena ranije, pustiti je ponovo.
    - Pogledi OP_vPonudaStavka (nova kolona RazdvojeniPravac) i OP_vPonudaSlicne (razdvojena stavka je jedan red sa zbirom
      oba dela) prave se ponovo. Pokreće se posle OP_037; ako se OP_034 ili OP_037 puste ponovo, posle njih pustiti i OP_043. */
 SET ANSI_NULLS ON;
@@ -59,7 +60,7 @@ IF OBJECT_ID(N'planiranje.OP_vPonudaStavka', N'V') IS NOT NULL DROP VIEW planira
 GO
 CREATE VIEW planiranje.OP_vPonudaStavka
 AS
-SELECT  s.ID, s.PonudaID, N'P-' + RIGHT(N'000' + CAST(p.ID AS nvarchar(10)), CASE WHEN p.ID > 9999 THEN LEN(CAST(p.ID AS nvarchar(10))) ELSE 4 END) AS BrojPonude,
+SELECT  s.ID, s.PonudaID, N'L-' + RIGHT(N'000' + CAST(p.ID AS nvarchar(10)), CASE WHEN p.ID > 9999 THEN LEN(CAST(p.ID AS nvarchar(10))) ELSE 4 END) AS BrojPonude,
         p.Datum, p.PlatilacID, p.PlatilacNaziv, p.Status AS StatusPonude,
         s.RB, s.Tip, s.Stanica1ID, s1.Naziv AS Stanica1, s.Stanica2ID, s2.Naziv AS Stanica2, s.Stanica3ID, s3.Naziv AS Stanica3,
         s.Km1, s.Km2, s.KmOsnov, s.KmKom1, s.KmKom2, s.KmKomIzvor,

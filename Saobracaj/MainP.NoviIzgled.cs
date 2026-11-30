@@ -122,10 +122,11 @@ namespace Saobracaj
         // Transport, nova grupa „Ponude“ odmah posle Planiranja (meni ređa grupe po Left): ponude kupcima i cenovnik.
         private void DodajPonude()
         {
-            var ponude = new ToolStripButton("Ponude") { DisplayStyle = ToolStripItemDisplayStyle.Text, Name = "tsbOPPonude" };
+            // „Leadovi“ (do 30.11.2026 „Ponude“): Lead iz mejla kupca, iz koga se u Largu prave Tražnja i Ponuda.
+            var ponude = new ToolStripButton("Leadovi") { DisplayStyle = ToolStripItemDisplayStyle.Text, Name = "tsbOPPonude" };
             ponude.Click += (s, e) =>
             {
-                if (!LozinkaPonuda("Ponude")) return;
+                if (!LozinkaPonuda("Leadovi")) return;
                 var forma = new Saobracaj.Planiranje.Forme.frmOPPonude();
                 if (forma.Pravo) forma.Show(); else forma.Dispose();
             };

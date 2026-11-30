@@ -11,7 +11,7 @@ namespace Saobracaj.Planiranje.Forme
     {
         private void Predpregled()
         {
-            if (ponuda.ID == 0 || izmenjeno) { EkranOP.Poruka(this, "Prvo sačuvajte predponudu."); return; }
+            if (ponuda.ID == 0 || izmenjeno) { EkranOP.Poruka(this, "Prvo sačuvajte Lead."); return; }
             PonudaOP p = ponuda;
             var _ = EkranOP.Ucitaj(this, () => PonudeLargoRepo.Ispis(p), i => PonudaPredpregled.Prikazi(this, i));
         }
@@ -19,7 +19,7 @@ namespace Saobracaj.Planiranje.Forme
         // Uvek prvo probni upis (poništava se); stvarni upis tek kad je PONUDA_LARGO_UPIS = 1 i korisnik potvrdi.
         private void PrenesiULargo()
         {
-            if (ponuda.ID == 0 || izmenjeno) { EkranOP.Poruka(this, "Prvo sačuvajte predponudu."); return; }
+            if (ponuda.ID == 0 || izmenjeno) { EkranOP.Poruka(this, "Prvo sačuvajte Lead."); return; }
             if (ponuda.Status == PonudaOP.Upisana) { EkranOP.Poruka(this, "Ponuda " + ponuda.Broj + " je već upisana u Largo kao " + ponuda.LargoPonStPon + "."); return; }
             if (ponuda.Status != PonudaOP.Spremna)
             {
@@ -37,10 +37,14 @@ namespace Saobracaj.Planiranje.Forme
                         + "Stvarni upis u Largo je isključen (PONUDA_LARGO_UPIS = 0, OP_042). Ovo je bio samo probni upis: u Largu nije ostao nijedan red.");
                     return;
                 }
-                if (!EkranOP.Potvrdi(this, probni.Tekst + Environment.NewLine + Environment.NewLine + "Upisati ponudu u Largo?")) return;
+                // Dok upis Tražnje nije proveren (PONUDA_LARGO_TRAZNJA_UPIS = 0, OP_044), stvarni upis je samo Ponuda, bez veze na Tražnju.
+                bool saTraznjom = probni.PkStPov > 0 && PonudeLargoRepo.TraznjaOmogucena();
+                string pitanje = saTraznjom ? "Upisati Tražnju i Ponudu u Largo?"
+                    : "Upisati SAMO PONUDU u Largo? Tražnja se za sada upisuje samo probno (" + PonudeLargoRepo.KljucTraznja + " = 0, OP_044).";
+                if (!EkranOP.Potvrdi(this, probni.Tekst + Environment.NewLine + Environment.NewLine + pitanje)) return;
                 LargoRezultat r = PonudeLargoRepo.Upisi(p, false);
                 upisano = true;
-                EkranOP.Poruka(this, r.Tekst + Environment.NewLine + "Ponuda se sada vidi u Largu: Ponuda [broj] " + r.PonStPon + ".");
+                EkranOP.Poruka(this, r.Tekst + Environment.NewLine + "U Largu se sada vidi: " + (r.PkStPov > 0 ? "Potražnja kupca " + r.PkStPov + " i " : "") + "Ponuda " + r.PonStPon + ".");
             });
             if (uspeh && upisano) { var _ = OtvoriPonudu(ponuda.ID, false); }
         }
