@@ -10,6 +10,8 @@
 #   [ { "naziv": "...", "trazi": { "OtpravnaID": 480, "UputnaID": 328 }, "ocekivano": { "BrojKola1": 28, "Tara1": 593.4 }, "nema": false }, ... ]
 #   "trazi" - polja po kojima se nalazi posao (sva moraju biti jednaka); "ocekivano" - polja koja se porede (broj: +-0.01);
 #   "nema": true - takav posao NE sme da postoji (npr. posao iz CMR-a, phishing). "broj_poslova" na vrhu: { "broj_poslova": N, "poslovi": [...] }.
+#   v3.3.1: "dokument": "11302026Scan103031*" - dokument(i) tog imena (tmpDokument.ImeFajla, -like) moraju biti vezani za posao iz "trazi" (C: overeni sken / kopija).
+#   v3.3.1: <Skup>\rucno.json - simulirane rucne izmene pre zadatog maila (A): [ { "Pre": "UID_1628", "Trazi": {...}, "Kolone": {...} } ] -> --rucno.
 # Skripta je namerno bez slova sa kvacicama (PowerShell 5.1 cita .ps1 bez BOM-a kao ANSI).
 param([Parameter(Mandatory = $true)][string]$Build, [string]$Skup = 'C:\Users\Stefan\Desktop\Testiranje\_ZlatniSkup', [switch]$BezApi)
 
@@ -22,6 +24,8 @@ if (-not (Test-Path $ulaz) -or -not (Test-Path $ocekivanoF)) { Write-Host "GRESK
 $izlaz = Join-Path $Skup ('izlaz_' + (Get-Date).ToString('yyyyMMdd_HHmm'))
 $arg = @('--proveri-folder', $ulaz, '--izlaz', $izlaz)
 if (-not $BezApi) { $arg += '--api' }
+$rucnoF = Join-Path $Skup 'rucno.json'
+if (Test-Path $rucnoF) { $arg += @('--rucno', $rucnoF) }
 Write-Host "=== Obrada zlatnog skupa (Provera, bez slanja): $ulaz" -ForegroundColor Cyan
 & $exe @arg | Out-File (Join-Path $Skup 'poslednja_obrada.log') -Encoding UTF8
 if ($LASTEXITCODE -ne 0) { Write-Host "GRESKA  obrada nije uspela (izlazni kod $LASTEXITCODE)" -ForegroundColor Red }
@@ -29,7 +33,8 @@ if ($LASTEXITCODE -ne 0) { Write-Host "GRESKA  obrada nije uspela (izlazni kod $
 $posloviF = Join-Path $izlaz 'poslovi_provera.json'
 if (-not (Test-Path $posloviF)) { Write-Host "GRESKA  nema $posloviF" -ForegroundColor Red; exit 2 }
 $poslovi = @((Get-Content $posloviF -Raw -Encoding UTF8 | ConvertFrom-Json))
-if ($poslovi.Count -eq 1 -and $poslovi[0].poslovi) { $poslovi = @($poslovi[0].poslovi) }
+$dokumenti = @()
+if ($poslovi.Count -eq 1 -and $poslovi[0].poslovi) { $dokumenti = @($poslovi[0].dokumenti); $poslovi = @($poslovi[0].poslovi) }
 $cfg = Get-Content $ocekivanoF -Raw -Encoding UTF8 | ConvertFrom-Json
 $stavke = if ($cfg.poslovi) { @($cfg.poslovi) } else { @($cfg) }
 
@@ -50,6 +55,15 @@ foreach ($s in $stavke) {
         $st = if ($nadjeni.Count -eq 0) { 'OK' } else { 'PALO' }
         if ($st -eq 'PALO') { $palo++ }
         $rez += [pscustomobject]@{ Stavka = $s.naziv; Polje = '(posao ne sme da postoji)'; Ocekivano = 'nema'; Dobijeno = "$($nadjeni.Count) posla"; Ishod = $st }
+        continue
+    }
+    if ($s.dokument) {
+        $docs = @($dokumenti | Where-Object { $_.ImeFajla -like $s.dokument })
+        $jid = if ($nadjeni.Count -eq 1) { $nadjeni[0].ID } else { $null }
+        $vezani = @($docs | Where-Object { $null -ne $jid -and $_.JobID -eq $jid })
+        $st = if ($docs.Count -gt 0 -and $vezani.Count -eq $docs.Count) { 'OK' } else { 'PALO' }
+        if ($st -eq 'PALO') { $palo++ }
+        $rez += [pscustomobject]@{ Stavka = $s.naziv; Polje = "dokument $($s.dokument)"; Ocekivano = "posao $jid"; Dobijeno = (($docs | ForEach-Object { if ($null -eq $_.JobID) { 'bez posla' } else { "posao $($_.JobID)" } }) -join ', '); Ishod = $st }
         continue
     }
     if ($nadjeni.Count -ne 1) {

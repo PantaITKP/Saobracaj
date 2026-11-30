@@ -1570,3 +1570,10 @@ Uzrok: tri greške kruga 3.2.1 su iste vrste – kasniji dokument je brisao ili 
 - **Par poslova (dolazak + odlazak):** ista Stanica2 (i duplikat) i bar jedan znak (kola ≥ 80 %, primalac dolaska = pošiljalac odlaska, ponuda, ID, oznaka voza); kola < 20 % ili 20–80 % – ne spaja se; samo stanica → predlog para. Datum dokumenata nije uslov (granica 9). Posao sa najavom ili ručnim izmenama ostaje; oba – ne spaja se. Provera posle upisa svakog maila i jednom dnevno.
 - **K501:** svoja pravila; K27 bez platioca je greška uvek; „KP UIC 3212“ je prevoznik, ne platilac; K501 i ZS-DOMACI se ne proveravaju po pravilima CIM-a.
 - **Događaji:** ETA/ETD samo sa satom; zona samo izričita, inače CET.
+
+### 17.18 v3.3.1 – ručna uputna i spajanje, suva provera SQL skripti, overeni sken i kopija, pošiljalac/primalac na formi (PROMPT_v3.3.1, 30.11.)
+
+- **Ručna uputna i par (odluka korisnika 30.11., posao 2296):** ručna UputnaID = Stanica2ID znači da je korisnik ispravio samo odredište dolaska – spajanje sa odlaskom sme da postavi uputnu odlaska (Stanica2 ostaje ručna, INTERNO, istorija PAR_GRUPA). Ručna uputna ≠ Stanica2 se ne dira (INTERNO predlog). Isto za ručnu otpravnu = Stanica2 (posao samo sa odlaskom). Poreklo zamenjene kolone više nije „ručno“.
+- **SQL skripte se ne predaju neprobane:** suva provera bez baze (stanje „pre“ iz rezervne kopije ili SELECT-a) mora da prođe sve uslove; neprepoznat uslov je greška. Pravilo spajanja u SQL-u mora biti isto kao `UpisUBazu.PlanSpajanja` (test).
+- **Overeni sken / kopija bez r62 i stanica:** samo uz bar dva znaka (kola ≥ 80 %, r25 ±1 %, MRN, pošiljalac + primalac); jedan najbolji kandidat, inače INTERNO. Sama kola nisu dovoljna.
+- **Forma tmpJobs:** pošiljalac i primalac grupe se prikazuju i ručno menjaju kao Platilac; ne ulaze u filter „Samo sa praznim partnerom ili stanicom“ (stari poslovi ih nemaju).

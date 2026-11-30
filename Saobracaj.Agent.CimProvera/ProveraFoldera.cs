@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
@@ -29,6 +29,8 @@ namespace Saobracaj.Agent.CimProvera
     {
         internal sealed class PosaoRadnika
         {
+            /// <summary>v3.3.1 (G1, slučaj A): simulirane ručne izmene (JSON) – primenjuju se pre zadatog maila, samo nad redovima Izvor = 'Provera'.</summary>
+            public string Rucno = "";
             public string Koren = "";
             public string PriloziFolder = "";
             public List<string> Kljucevi = new List<string>();
@@ -43,7 +45,65 @@ namespace Saobracaj.Agent.CimProvera
             public int ApiLimit;
         }
 
-        private const string Upotreba = "Upotreba: --proveri-folder <folder ili .msg/.eml>… --izlaz <folder> [--zadrzi] [--nastavi] [--offline] [--deo 20] [--radnika 2] [--api [--api-limit 30]]";
+        private const string Upotreba = "Upotreba: --proveri-folder <folder ili .msg/.eml>… --izlaz <folder> [--zadrzi] [--nastavi] [--offline] [--deo 20] [--radnika 2] [--api [--api-limit 30]] [--rucno <rucno.json>]";
+
+        /// <summary>
+        /// v3.3.1 (G1, PROMPT_v3.3.1 tačka A): ručna izmena u formi tmpJobs, simulirana u proveri – pre maila čiji fajl sadrži <see cref="Pre"/> („UID_1628“)
+        /// posao Provera koji odgovara <see cref="Trazi"/> dobija <see cref="Kolone"/> kao ručni unos (poreklo RucnoIzmenjeno = 1, istorija RUCNO).
+        /// Menja samo redove Izvor = 'Provera'.
+        /// </summary>
+        internal sealed class RucnaIzmenaProvere
+        {
+            public string Pre = "";
+            public Dictionary<string, object> Trazi = new Dictionary<string, object>();
+            public Dictionary<string, object> Kolone = new Dictionary<string, object>();
+        }
+
+        internal static List<RucnaIzmenaProvere> UcitajRucne(string fajl) =>
+            string.IsNullOrEmpty(fajl) || !File.Exists(fajl) ? new List<RucnaIzmenaProvere>() : JsonConvert.DeserializeObject<List<RucnaIzmenaProvere>>(File.ReadAllText(fajl, Encoding.UTF8)) ?? new List<RucnaIzmenaProvere>();
+
+        private static object VrednostJson(object v) => v is long l ? (object)(int)l : v is double d ? (object)(decimal)d : v ?? DBNull.Value;
+
+        /// <summary>Primena simulirane ručne izmene (Izvor = 'Provera'); vraća opis za izlaz radnika.</summary>
+        internal static string PrimeniRucnu(string konekcija, RucnaIzmenaProvere r)
+        {
+            if (string.IsNullOrEmpty(konekcija)) return "nema konekcije";
+            if (r.Trazi.Keys.Concat(r.Kolone.Keys).Any(k => !Regex.IsMatch(k, @"^[A-Za-z][A-Za-z0-9]{0,40}$"))) return "neispravno ime kolone";
+            using (var c = new System.Data.SqlClient.SqlConnection(konekcija))
+            {
+                c.Open();
+                using (var o = c.CreateCommand()) { o.CommandText = "SET ARITHABORT ON; SET ANSI_WARNINGS ON; SET QUOTED_IDENTIFIER ON; SET ANSI_NULLS ON; SET ANSI_PADDING ON; SET CONCAT_NULL_YIELDS_NULL ON;"; o.ExecuteNonQuery(); }
+                System.Data.SqlClient.SqlCommand Cmd(System.Data.SqlClient.SqlTransaction tx, string sql, params object[] arg)
+                {
+                    var cmd = c.CreateCommand(); cmd.Transaction = tx; cmd.CommandText = sql;
+                    for (int i = 0; i + 1 < arg.Length; i += 2) cmd.Parameters.AddWithValue((string)arg[i], arg[i + 1] ?? DBNull.Value);
+                    return cmd;
+                }
+                var uslov = string.Join("", r.Trazi.Keys.Select((k, i) => " AND " + k + " = @t" + i));
+                var targ = r.Trazi.Values.SelectMany((v, i) => new object[] { "@t" + i, VrednostJson(v) }).ToArray();
+                var ids = new List<int>();
+                using (var cmd = Cmd(null, "SELECT ID FROM planiranje.tmpJobs WHERE Izvor = 'Provera'" + uslov, targ))
+                using (var rd = cmd.ExecuteReader()) while (rd.Read()) ids.Add(rd.GetInt32(0));
+                if (ids.Count != 1) return "nađeno poslova Provera: " + ids.Count + " (" + string.Join(", ", r.Trazi.Select(x => x.Key + "=" + x.Value)) + ") – ručna izmena nije primenjena";
+                var id = ids[0];
+                using (var tx = c.BeginTransaction())
+                {
+                    var kol = r.Kolone.Keys.ToList();
+                    var arg = new List<object> { "@id", id };
+                    for (int i = 0; i < kol.Count; i++) { arg.Add("@v" + i); arg.Add(VrednostJson(r.Kolone[kol[i]])); }
+                    using (var cmd = Cmd(tx, "UPDATE planiranje.tmpJobs SET " + string.Join(", ", kol.Select((k, i) => k + " = @v" + i)) + ", Izmenio = N'admin (simulacija)', Izmenjeno = SYSDATETIME() WHERE ID = @id AND Izvor = 'Provera'", arg.ToArray()))
+                        cmd.ExecuteNonQuery();
+                    foreach (var k in kol)
+                    {
+                        var v = r.Kolone[k] == null ? null : Convert.ToString(r.Kolone[k], CultureInfo.InvariantCulture);
+                        using (var cmd = Cmd(tx, Saobracaj.Common.TmpJobsUpiti.RucnoPoreklo, "@id", id, "@k", k, "@v", v, "@t", "ručni unos: admin (simulacija u proveri)", "@izm", "admin (simulacija)")) cmd.ExecuteNonQuery();
+                        using (var cmd = Cmd(tx, Saobracaj.Common.TmpJobsUpiti.RucnoIstorija, "@id", id, "@k", k, "@s", null, "@n", v, "@nap", "ručni unos (simulacija u proveri, " + r.Pre + ")")) cmd.ExecuteNonQuery();
+                    }
+                    tx.Commit();
+                }
+                return "posao " + id + ": " + string.Join(", ", r.Kolone.Select(x => x.Key + " = " + x.Value)) + " (ručno, pre " + r.Pre + ")";
+            }
+        }
 
         /// <summary>Konekcija za proveru na laptopu: CIMPROVERA_KONEKCIJA, config agenta, ili %LOCALAPPDATA%\Saobracaj\CimProvera\Konekcija.dpapi (DPAPI, trenutni korisnik).</summary>
         internal static string Konekcija(AgentConfig cfg)
@@ -90,6 +150,9 @@ namespace Saobracaj.Agent.CimProvera
             // v3.2 (0a): --api = čitanje slabo čitljivih strana preko Claude API-ja (ključ iz %LOCALAPPDATA%\Saobracaj\CimProvera\ApiKljuc.dpapi)
             var apiLimit = int.TryParse(Op("--api-limit"), out var al) && al > 0 ? al : 600;
             var api = a.Remove("--api");
+            // v3.3.1 (G1): simulirane ručne izmene između mailova (zlatni skup, slučaj A)
+            var rucno = Op("--rucno");
+            if (rucno != null) rucno = Path.GetFullPath(rucno);
             var ulazi = a.Skip(1).Where(x => !x.StartsWith("--", StringComparison.Ordinal)).ToList();
             if (izlaz == null || ulazi.Count == 0) { Console.Error.WriteLine(Upotreba); return 1; }
             izlaz = Path.GetFullPath(izlaz);
@@ -143,11 +206,12 @@ namespace Saobracaj.Agent.CimProvera
             for (int i = 0; i < stavke.Count; i += velicina)
             {
                 var deo = stavke.Skip(i).Take(velicina).ToList();
-                var posao = new PosaoRadnika { Koren = koren, Kljucevi = deo.Select(x => x.Kljuc).ToList(), Online = online, Verzija = verzija, Kes = KesKorisnika, Analiza = izlaz, PriloziFolder = Path.Combine(izlaz, "_Prilozi"), Api = api, ApiFolder = apiFolder, ApiLimit = apiLimit };
+                var posao = new PosaoRadnika { Koren = koren, Kljucevi = deo.Select(x => x.Kljuc).ToList(), Online = online, Verzija = verzija, Kes = KesKorisnika, Analiza = izlaz, PriloziFolder = Path.Combine(izlaz, "_Prilozi"), Api = api, ApiFolder = apiFolder, ApiLimit = apiLimit, Rucno = rucno ?? "" };
                 var javljeni = new HashSet<string>();
                 var p = PokreniRadnika(posao, konekcija, l =>
                 {
                     if (l.StartsWith("OBRADJUJEM ", StringComparison.Ordinal)) { Console.WriteLine("  obrađujem: " + l.Substring(l.IndexOf('|') + 1).Trim()); return; }
+                    if (l.StartsWith("RUCNO ", StringComparison.Ordinal)) { Console.WriteLine("  ručna izmena (simulacija): " + l.Substring(6)); return; }
                     var m = Regex.Match(l, @"^(?:OK|GRESKA) (.+?) \| ");
                     if (m.Success) { javljeni.Add(m.Groups[1].Value); n++; Console.WriteLine(n + "/" + stavke.Count + " [" + sw.Elapsed.ToString(@"hh\:mm\:ss") + "] " + l); }
                 }, true);
@@ -211,9 +275,18 @@ namespace Saobracaj.Agent.CimProvera
                 Verzija = posao.Verzija, KesFolder = posao.Kes, Izvor = UpisUBazu.IzvorProvera,
                 Api = posao.Api, ApiFolder = posao.ApiFolder, ApiLimit = posao.ApiLimit, PriloziFolder = posao.Online ? posao.PriloziFolder ?? "" : "", ApiKesFolder = posao.Api ? Path.Combine(Path.GetDirectoryName(posao.Kes) ?? posao.Kes, "api_kes") : "",
             };
+            var rucne = posao.SamoCitanje || !posao.Online ? new List<RucnaIzmenaProvere>() : UcitajRucne(posao.Rucno);
             using (var rad = new RadnikObrade(rp, pa))
                 foreach (var s in rp.Hronoloski().Where(x => posao.Kljucevi.Contains(x.Kljuc)))
                 {
+                    // v3.3.1 (G1): ručna izmena pre ovog maila (Izvor = 'Provera')
+                    foreach (var ri in rucne.Where(x => x.Pre.Length > 0 && new[] { s.Fajl, s.Izvor, s.Putanja }.Any(f => (f ?? "").IndexOf(x.Pre, StringComparison.OrdinalIgnoreCase) >= 0)).ToList())
+                    {
+                        string opis;
+                        try { opis = PrimeniRucnu(pa.Konekcija, ri); } catch (Exception ex) { opis = "greška: " + ex.Message.Replace('\n', ' '); }
+                        Console.WriteLine("RUCNO " + opis);
+                        rucne.Remove(ri);
+                    }
                     if (posao.SamoCitanje)
                     {
                         try { rad.Procitaj(s); Console.WriteLine("CITANO " + s.Kljuc + " | "); }

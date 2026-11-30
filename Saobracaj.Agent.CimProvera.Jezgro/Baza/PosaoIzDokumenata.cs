@@ -39,6 +39,11 @@ namespace Saobracaj.Agent.CimProvera.Baza
         public string Obrazac = "";
         /// <summary>Pošiljalac (r1) i primalac (r4), normalizovani nazivi.</summary>
         public string Posiljalac = "", Primalac = "";
+        /// <summary>v3.3.1 (C): značajne reči r1 / r4 (veza overene verzije i kopije bez r62) i MRN iz r99/r9.</summary>
+        public string R1Znaci = "", R4Znaci = "";
+        public List<string> Mrn = new List<string>();
+        /// <summary>v3.3.1 (C): svi brojevi iz r25 (samo cifre, ≥ 1000; npr. „270,370 / 40,000 / 310,370“ → 270370, 40000, 310370) – znak r25 kopije lista.</summary>
+        public List<long> R25Brojevi = new List<long>();
         public bool Polazi, Zavrsava;
         /// <summary>Prazna kola (CUV, NHM 9921/9922).</summary>
         public bool Prazna;
@@ -385,6 +390,10 @@ namespace Saobracaj.Agent.CimProvera.Baza
             p.BrojVoza = new[] { r8, T(c.R15), naslovMaila ?? "" }.Select(ExcelCitac.BrojVoza).FirstOrDefault(x => x.Length > 0) ?? "";
             p.BrojOtpravljanja = Regex.Replace(c.R62?.Broj ?? "", @"\D", "");
             p.Posiljalac = Slicnost.Partner(c.R1?.Naziv); p.Primalac = Slicnost.Partner(c.R4?.Naziv);
+            p.R1Znaci = UpisUBazu.ZnakoviStranke(Motor.RubrikaLista(c, "1")?.Tekst ?? c.R1?.Naziv);
+            p.R4Znaci = UpisUBazu.ZnakoviStranke(Motor.RubrikaLista(c, "4")?.Tekst ?? c.R4?.Naziv);
+            p.Mrn = UpisUBazu.MrnLista(c).Take(3).ToList();
+            p.R25Brojevi = UpisUBazu.BrojeviR25(Motor.RubrikaLista(c, "25")?.Tekst);
 
             // stanice: otpravna (r16/r17; šifra iz r16, inače iz r62 – zemlja + stanica), uputna (r10/r12)
             var otpTekst = !string.IsNullOrWhiteSpace(c.R16?.Mesto) ? c.R16.Mesto + (T(c.R16).Length > 0 && T(c.R16) != c.R16.Mesto ? "\n" + T(c.R16) : "") : T(c.R16);

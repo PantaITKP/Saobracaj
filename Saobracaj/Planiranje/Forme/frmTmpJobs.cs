@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Drawing;
@@ -61,9 +61,13 @@ namespace Saobracaj.Planiranje.Forme
         private readonly bool smeNajavu;
         private int? prebacenaNajava;
 
+        // v3.3.1 (F): pošiljalac i primalac po grupi (OP_928) – polja i kolone samo kada kolone postoje
+        private readonly bool imaPartnere;
+
         public frmTmpJobs()
         {
             InitializeComponent();
+            try { imaPartnere = TmpCimRepo.ImaPartnereGrupa(); } catch (Exception) { imaPartnere = false; }
             PrimeniNoviIzgled();
             Pravo = PraviloPristupa.Proveri(code);
             try { smeNajavu = Pravo && TmpNajavaRepo.MozeDaUnosiNajave(); } catch (Exception) { smeNajavu = false; }
@@ -94,6 +98,13 @@ namespace Saobracaj.Planiranje.Forme
                 poljaRoba2.IzvorIzbora("NHM2", d.NHM, "Naziv", "ID", true);
                 poljaRoba1.IzvorIzbora("SerijaKola1", d.SerijeKola, "Naziv", "ID", true);
                 poljaRoba2.IzvorIzbora("SerijaKola2", d.SerijeKola, "Naziv", "ID", true);
+                if (imaPartnere)
+                {
+                    poljaRoba1.IzvorIzbora("PosiljalacID1", d.Partneri, "Naziv", "ID", true);
+                    poljaRoba1.IzvorIzbora("PrimalacID1", d.Partneri, "Naziv", "ID", true);
+                    poljaRoba2.IzvorIzbora("PosiljalacID2", d.Partneri, "Naziv", "ID", true);
+                    poljaRoba2.IzvorIzbora("PrimalacID2", d.Partneri, "Naziv", "ID", true);
+                }
                 foreach (UredjivacReda p in SvaPolja) p.Isprazni();
                 var _ = Osvezi();
             });
@@ -253,6 +264,8 @@ namespace Saobracaj.Planiranje.Forme
             ["PlatilacID"] = "Platilac", ["OrganizatorID"] = "Organizator", ["OtpravnaID"] = "Otpravna", ["UputnaID"] = "Uputna",
             ["PreuzimaOdID"] = "Preuzima od operatera", ["PredajeOperateruID"] = "Predaje operateru", ["Stanica1ID"] = "Stanica preuzimanja (1)",
             ["Stanica2ID"] = "Stanica istovara (2)", ["Stanica3ID"] = "Stanica predaje (3)", ["NHM1"] = "NHM 1", ["NHM2"] = "NHM 2",
+            // v3.3.1 (F2): pošiljalac i primalac po grupi (OP_928)
+            ["PosiljalacID1"] = "Pošiljalac 1", ["PrimalacID1"] = "Primalac 1", ["PosiljalacID2"] = "Pošiljalac 2", ["PrimalacID2"] = "Primalac 2",
         };
 
         // Prazno polje (agent nije pronašao šifru) ostaje prazno; tekst iz dokumenta se prikazuje u boji ispod kartica i polje dobija istu boju okvira.

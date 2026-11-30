@@ -139,6 +139,47 @@ namespace Saobracaj.Agent.CimProvera.Baza
         private string NazivPartnera(int id) => sif?.Partneri.FirstOrDefault(p => p.PaSifra == id) is PartnerZapis z ? id + " " + z.PaNaziv : id.ToString();
 
         /// <summary>
+        /// v3.3.0 (C3), v3.3.1 (A, B3): pravilo spajanja – koje kolone posla koji ostaje (<paramref name="k"/>) dobijaju vrednost pripojene grupe
+        /// <paramref name="g"/> posla <paramref name="d"/>. Kolone grupe i strane grupe (grupa 1: otpravna, Stanica1, PreuzimaOd; grupa 2: uputna, Stanica3,
+        /// PredajeOperateru) iz pripojenog posla kada nisu prazne; pošiljalac/primalac grupe; zajedničke kolone samo kada su prazne; ručne kolone se ne
+        /// diraju, osim ručne uputne (otpravne) jednake Stanici2 (A1–A3). Ista pravila mora da ima i SQL spajanje (Ispravka_poslova_*.sql) – test V331.
+        /// Čista funkcija (bez baze) – koristi je i suva provera SQL skripti.
+        /// </summary>
+        internal static Dictionary<string, object> PlanSpajanja(IDictionary<string, object> k, IDictionary<string, object> d, int g, ISet<string> rucno,
+            Func<string, object, string> opis, List<string> poruke, Dictionary<string, string> napomeneKolona)
+        {
+            bool Prazno(object v) => v == null || v is DBNull || (v is string s0 && s0.Length == 0);
+            object V(IDictionary<string, object> r, string c) => r.TryGetValue(c, out var v) ? v : null;
+            var ruc = new HashSet<string>(rucno ?? new HashSet<string>(), StringComparer.OrdinalIgnoreCase);
+            var kolone = new List<string>();
+            kolone.AddRange(KoloneGrupeSpoj.Select(x => x + g).Where(k.ContainsKey));
+            kolone.AddRange(g == 1 ? new[] { "OtpravnaID", "Stanica1ID", "PreuzimaOdID" } : new[] { "UputnaID", "Stanica3ID", "PredajeOperateruID" });
+            if (k.ContainsKey("PosiljalacID" + g)) kolone.AddRange(new[] { "PosiljalacID" + g, "PrimalacID" + g });
+            // v3.3.1 (A1–A3): strana pripojene grupe (grupa 2: uputna, grupa 1: otpravna) zamenjuje ručnu vrednost samo kada je ona jednaka Stanici2
+            var stranaPara = g == 2 ? "UputnaID" : "OtpravnaID";
+            if (ruc.Contains(stranaPara) && V(d, stranaPara) is int dSi && !(V(k, stranaPara) is int kSi && kSi == dSi))
+            {
+                if (UpisUBazu.RucnaStranaSmePar(stranaPara, V(k, stranaPara), V(k, "Stanica2ID")))
+                {
+                    ruc.Remove(stranaPara);
+                    var t = UpisUBazu.PorukaRucnaStranaPara(stranaPara, opis(stranaPara, V(k, stranaPara)), opis(stranaPara, dSi));
+                    napomeneKolona?.Add(stranaPara, t);
+                    poruke?.Add(t);
+                }
+                else poruke?.Add(stranaPara + " je ručno " + opis(stranaPara, V(k, stranaPara)) + " i ostaje; predlog: " + (g == 2 ? "uputna odlaska " : "otpravna dolaska ") + opis(stranaPara, dSi));
+            }
+            var postavi = new Dictionary<string, object>();
+            foreach (var c in kolone.Where(c => d.ContainsKey(c) && !ruc.Contains(c)))
+                if (!Prazno(d[c])) postavi[c] = d[c];
+            foreach (var c in ZajednickeKolone.Where(c => k.ContainsKey(c) && d.ContainsKey(c) && !ruc.Contains(c)))
+                if (Prazno(k[c]) && !Prazno(d[c])) postavi[c] = d[c];
+            if (k.ContainsKey("KPTovarniList") && V(d, "KPTovarniList") is bool kpd && kpd && !(V(k, "KPTovarniList") is bool kpk && kpk)) postavi["KPTovarniList"] = true;
+            if (V(d, "ImaGreske") is bool gd && gd && !(V(k, "ImaGreske") is bool gk && gk)) postavi["ImaGreske"] = true;
+            postavi["StanjeGrupe" + g] = "STIGLA";
+            return postavi;
+        }
+
+        /// <summary>
         /// v3.3.0 (C3): posao <paramref name="drop"/> (samo grupa <paramref name="g"/>) se pripaja poslu <paramref name="keep"/>: kolone grupe, kolone strane
         /// te grupe (grupa 1: otpravna, Stanica1, PreuzimaOd; grupa 2: uputna, Stanica3, PredajeOperateru), pošiljalac i primalac grupe; zajedničke kolone samo
         /// kada su prazne. Zapisi TL, poreklo, teretnice, dokumenti, događaji i istorija prelaze na posao koji ostaje; drugi posao se briše (DELETE).
@@ -149,18 +190,10 @@ namespace Saobracaj.Agent.CimProvera.Baza
             var k = Red("SELECT * FROM planiranje.tmpJobs WHERE ID = @id", "@id", keep);
             var d = Red("SELECT * FROM planiranje.tmpJobs WHERE ID = @id", "@id", drop);
             var rucno = new HashSet<string>(Kolona("SELECT Kolona FROM planiranje.tmpJobsPolje WHERE JobID = @id AND TeretnicaID IS NULL AND RucnoIzmenjeno = 1", "@id", keep), StringComparer.OrdinalIgnoreCase);
-            var kolone = new List<string>();
-            kolone.AddRange(KoloneGrupeSpoj.Select(x => x + g).Where(k.ContainsKey));
-            kolone.AddRange((g == 1 ? new[] { "OtpravnaID", "Stanica1ID", "PreuzimaOdID" } : new[] { "UputnaID", "Stanica3ID", "PredajeOperateruID" }));
-            if (k.ContainsKey("PosiljalacID" + g)) kolone.AddRange(new[] { "PosiljalacID" + g, "PrimalacID" + g });
-            var postavi = new Dictionary<string, object>();
-            foreach (var c in kolone.Where(c => d.ContainsKey(c) && !rucno.Contains(c)))
-                if (!(d[c] is DBNull) && d[c] != null) postavi[c] = d[c];
-            foreach (var c in ZajednickeKolone.Where(c => k.ContainsKey(c) && d.ContainsKey(c) && !rucno.Contains(c)))
-                if ((k[c] is DBNull || k[c] == null || (k[c] is string ks && ks.Length == 0)) && !(d[c] is DBNull) && d[c] != null) postavi[c] = d[c];
-            if (k.ContainsKey("KPTovarniList") && d["KPTovarniList"] is bool kpd && kpd && !(k["KPTovarniList"] is bool kpk && kpk)) postavi["KPTovarniList"] = true;
-            if (d["ImaGreske"] is bool gd && gd && !(k["ImaGreske"] is bool gk && gk)) postavi["ImaGreske"] = true;
-            postavi["StanjeGrupe" + g] = "STIGLA";
+            var napomeneKolona = new Dictionary<string, string>();
+            var poruke = new List<string>();
+            var postavi = PlanSpajanja(k, d, g, rucno, VrednostZaRazliku, poruke, napomeneKolona);
+            foreach (var t in poruke) ishod.Interno.Add("Posao " + keep + " – " + t + ".");
             // zapisi TL i poreklo prelaze na posao koji ostaje (poreklo kolona koje se upisuju zamenjuje staro)
             foreach (var c in postavi.Keys.ToList())
                 Izvrsi("DELETE FROM planiranje.tmpJobsPolje WHERE JobID = @k AND TeretnicaID IS NULL AND Kolona = @c; UPDATE planiranje.tmpJobsPolje SET JobID = @k WHERE JobID = @d AND TeretnicaID IS NULL AND Kolona = @c",
@@ -187,7 +220,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
             var ii = 0; foreach (var c in postavi.Keys) { arg.Add("@p" + ii++); arg.Add(postavi[c] ?? DBNull.Value); }
             Izvrsi("UPDATE planiranje.tmpJobs SET " + set + ", Izmenjeno = SYSDATETIME(), Izmenio = @kor WHERE ID = @id", arg.Concat(new object[] { "@kor", Korisnik }).ToArray());
             foreach (var c in postavi.Keys.Where(x => x != "StanjeGrupe" + g && x != "VrstaPosla"))
-                Istorija(keep, null, c, Tekst(k.TryGetValue(c, out var st) ? st : null), Tekst(postavi[c]), null, "PAR_GRUPA", PodaciPosla.Skrati("iz posla " + drop + " (grupa " + g + ")", 400));
+                Istorija(keep, null, c, Tekst(k.TryGetValue(c, out var st) ? st : null), Tekst(postavi[c]), null, "PAR_GRUPA",
+                    PodaciPosla.Skrati("iz posla " + drop + " (grupa " + g + ")" + (napomeneKolona.TryGetValue(c, out var nk) ? ": " + nk : ""), 400));
             // teretnice, dokumenti, događaji, istorija
             Izvrsi("UPDATE planiranje.tmpTeretnica SET JobID = @k WHERE JobID = @d", "@k", keep, "@d", drop);
             Izvrsi("UPDATE planiranje.tmpDokument SET JobID = @k WHERE JobID = @d", "@k", keep, "@d", drop);

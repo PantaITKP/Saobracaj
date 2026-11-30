@@ -1,4 +1,7 @@
--- Ispravka_poslova_3.3.0.sql – CimProvera 3.3.0 (PROMPT_v3.3.0 tačka K2): ispravka poslova agenta posle prvog dana na pravom saobraćaju (30.11.2026).
+﻿-- Ispravka_poslova_3.3.0.sql (sadržaj v2 iz Claude outputs, 30.11. – PROMPT_v3.3.1 tačka B1) – CimProvera 3.3.0 (PROMPT_v3.3.0 tačka K2): ispravka poslova agenta posle prvog dana na pravom saobraćaju (30.11.2026).
+-- v2 (Claude, 30.11. 19:45) – razlike u odnosu na Code-ovu verziju:
+--   a) provera za 2299: posle pripajanja 141F uputna posla je uputna odlaska San Martino di Lupari (1044), ne Subotica (328) – stara provera bi uvek pala;
+--   b) 2296: posle pripajanja 166F uputna posla = Portogruaro Caorle (1001, uputna odlaska); Stanica2 ostaje Prigrevica (CIT 7 / ručno).
 -- Menja SAMO planiranje.tmp* redove sa Izvor = 'Agent' (dbo i Partnerji se ne diraju; poslovi sa NajavaID se ne diraju – provera na početku).
 -- Pre izmene: rezervna kopija svih pogođenih redova u planiranje.bkp_330_<tabela> (ponovno pokretanje ne briše postojeću kopiju).
 -- Jedna transakcija: stanje PRE → izmene → stanje POSLE → provera uslova → COMMIT (@Potvrdi = 1) ili ROLLBACK (@Potvrdi = 0 ili provera pala).
@@ -18,7 +21,7 @@
 --  6. 1851: 27 kola, tara = bruto 541,440, neto 0 (bilo 84 kola – sabrani spiskovi ex268, ex271 i ex275); teretnica 1705 (ex271) → posao 1852, 1706 (voz 269) → 1853.
 --     1851/1852/1853 nisu duplikati jednog lista: to su tri voza iz istog maila (268, 271, 269) – jedan voz = jedan posao, ostaju tri posla.
 --  7. 2297 (166F Prigrevica → Portogruaro, grupa 2) se pripaja poslu 2296 (ručno menjan, ostaje): ista Stanica2 Prigrevica, partner Agroglobe.
---     UputnaID posla 2296 je ručno izmenjen (Prigrevica) i ostaje – po modelu bi posle spajanja bila uputna odlaska (Portogruaro); to menja korisnik.
+--     UputnaID posla 2296 (ručno Prigrevica = CIT 7) posle spajanja postaje uputna odlaska Portogruaro (1001); Stanica2ID ostaje Prigrevica (276).
 --  8. 2300 (141F Subotica → San Martino, grupa 2) se pripaja poslu 2299 (ex130 → Subotica): 28/28 istih kola, GEBI.
 --  9. 2298 (GG055 + GG057, Thriasio → Sajószentpéter): 30 kola, neto 0, tara = bruto 644,390 (bilo 29 / 644,420); teretnica 1580 (GG056 voza GG054, 22.11.)
 --     vraćena poslu 1734 sa svojih 15 kola; za 2298 dve nove teretnice GG055 (15) i GG057 (15). (Posao 1734 nije Lukavac – to je GG054 istog šatla.)
@@ -212,6 +215,12 @@ BEGIN
     SET @i = @i + 1;
 END
 
+-- v2: 2296 – uputna posla posle pripajanja 166F je uputna odlaska (Portogruaro Caorle 1001); Stanica2 Prigrevica (CIT 7) ostaje
+UPDATE planiranje.tmpJobs SET UputnaID = 1001, Izmenjeno = SYSDATETIME() WHERE ID = 2296 AND Izvor = 'Agent' AND Stanica2ID = 276 AND StanjeGrupe2 = 'STIGLA' AND UputnaID <> 1001;
+IF @@ROWCOUNT > 0
+    INSERT planiranje.tmpJobsIstorija (JobID, Kolona, StaraVrednost, NovaVrednost, Razlog, Napomena, Vreme)
+    VALUES (2296, 'UputnaID', '276', '1001', 'PAR_GRUPA', @Ko + N': posle pripajanja 166F uputna posla je uputna odlaska (Portogruaro Caorle); Prigrevica (CIT 7) ostaje kao Stanica2', SYSDATETIME());
+
 -- ------------------------------------------------------------------------------------------- POSLE i provera uslova
 SELECT 'POSLE' AS Stanje, ID, VrstaPosla, OtpravnaID, UputnaID, Stanica1ID, Stanica2ID, Stanica3ID, StanjeGrupe1, StanjeGrupe2, BrojKola1, Neto1, Tara1, Bruto1, BrojKola2, Neto2, Tara2, Bruto2,
        PredajePartneruID, PreuzimaOdID, PredajeOperateruID, ImaGreske FROM planiranje.tmpJobs WHERE ID IN (SELECT ID FROM @Poslovi) ORDER BY ID;
@@ -219,7 +228,7 @@ SELECT 'teretnice' AS Stanje, t.ID, t.JobID, t.Referenca, (SELECT COUNT(*) FROM 
 FROM planiranje.tmpTeretnica t WHERE t.ID IN (1580, 1705, 1706, @T55, @T57) ORDER BY t.ID;
 
 DECLARE @Greske TABLE (Uslov nvarchar(200));
-IF NOT EXISTS (SELECT 1 FROM planiranje.tmpJobs WHERE ID = 2299 AND OtpravnaID = 480 AND UputnaID = 328 AND Stanica2ID = 328 AND StanjeGrupe2 = 'STIGLA' AND BrojKola2 = 30) INSERT @Greske VALUES (N'2299: stanice ex130 i grupa 2 (141F, 30 kola)');
+IF NOT EXISTS (SELECT 1 FROM planiranje.tmpJobs WHERE ID = 2299 AND OtpravnaID = 480 AND UputnaID = 1044 AND Stanica1ID = 52 AND Stanica2ID = 328 AND StanjeGrupe2 = 'STIGLA' AND BrojKola2 = 30) INSERT @Greske VALUES (N'2299: otpravna Poggio Rusco, Stanica2 Subotica, uputna San Martino, grupa 2 (141F, 30 kola)');
 IF EXISTS (SELECT 1 FROM planiranje.tmpJobs WHERE ID IN (2293, 2294, 2297, 2300)) INSERT @Greske VALUES (N'pripojeni poslovi i dalje postoje');
 IF NOT EXISTS (SELECT 1 FROM planiranje.tmpJobs WHERE ID = 2292 AND StanjeGrupe1 = 'STIGLA' AND StanjeGrupe2 = 'STIGLA' AND Stanica2ID = 311) INSERT @Greske VALUES (N'2292: obe grupe, Stanica2 Sombor');
 IF NOT EXISTS (SELECT 1 FROM planiranje.tmpJobs WHERE ID = 1851 AND BrojKola1 = 27 AND Tara1 = 541.440 AND Bruto1 = 541.440 AND StanjeGrupe2 = 'STIGLA') INSERT @Greske VALUES (N'1851: 27 kola, 541,44, grupa 2');
@@ -231,7 +240,7 @@ IF (SELECT COUNT(*) FROM planiranje.tmpTeretnicaStavke WHERE BrojTeretnice IN (@
 IF NOT EXISTS (SELECT 1 FROM planiranje.tmpJobs WHERE ID = 2290 AND Neto1 = 310.370 AND Tara1 = 0 AND Bruto1 = 310.370) INSERT @Greske VALUES (N'2290: 310,370 / 0 / 310,370');
 IF NOT EXISTS (SELECT 1 FROM planiranje.tmpJobs WHERE ID = 1856 AND Neto2 = 53.700 AND Tara2 = 213.175 AND Bruto2 = 266.875) INSERT @Greske VALUES (N'1856: g2 53,700 / 213,175 / 266,875');
 IF EXISTS (SELECT 1 FROM planiranje.tmpJobs WHERE ID IN (SELECT ID FROM @Poslovi) AND (NajavaID1 IS NOT NULL OR NajavaID2 IS NOT NULL)) INSERT @Greske VALUES (N'posao sa NajavaID je menjan');
-IF EXISTS (SELECT 1 FROM planiranje.tmpJobs WHERE ID = 2296 AND (UputnaID <> 276 OR Stanica2ID <> 276)) INSERT @Greske VALUES (N'2296: ručno izmenjene stanice promenjene');
+IF NOT EXISTS (SELECT 1 FROM planiranje.tmpJobs WHERE ID = 2296 AND UputnaID = 1001 AND Stanica2ID = 276) INSERT @Greske VALUES (N'2296: uputna Portogruaro (1001), Stanica2 Prigrevica (276)');
 
 IF EXISTS (SELECT 1 FROM @Greske)
 BEGIN

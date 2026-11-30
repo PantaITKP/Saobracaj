@@ -69,6 +69,11 @@ namespace Saobracaj.Agent.CimProvera.Baza
         /// <summary>v3.3.0 (H3, C2b): pošiljalac (r1) i primalac (r4) lista – Partnerji.PaSifra; čuva se i bez kolona OP_928 (znak para po partneru).</summary>
         [JsonProperty("pos")] public int? Posiljalac;
         [JsonProperty("pri")] public int? Primalac;
+        /// <summary>v3.3.1 (C): značajne reči r1 / r4 i MRN lista – veza overene verzije i kopije bez r62 i stanica.</summary>
+        [JsonProperty("r1z", NullValueHandling = NullValueHandling.Ignore)] public string R1Znaci;
+        [JsonProperty("r4z", NullValueHandling = NullValueHandling.Ignore)] public string R4Znaci;
+        [JsonProperty("mrn", NullValueHandling = NullValueHandling.Ignore)] public List<string> Mrn;
+        [JsonProperty("m25", NullValueHandling = NullValueHandling.Ignore)] public List<long> R25;
 
         /// <summary>v3.2: grupa posla zapisa (1 ili 2).</summary>
         [JsonIgnore] public int GrupaPosla => Smer == 2 ? 2 : Smer == 1 ? 1 : (Prazna ? 2 : 1);
@@ -86,6 +91,9 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 Ref = UpisUBazu.NormOznaka(S("Referenca")),
                 Smer = p.Smer, VrstaLista = p.VrstaLista ?? "", Serija = S("SerijaKola1"), Datum = p.Datum?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "",
                 Posiljalac = p.V.TryGetValue("PosiljalacID", out var pz) ? pz as int? : null, Primalac = p.V.TryGetValue("PrimalacID", out var pr) ? pr as int? : null,
+                R1Znaci = string.IsNullOrEmpty(p.R1Znaci) ? null : PodaciPosla.Skrati(p.R1Znaci, 80), R4Znaci = string.IsNullOrEmpty(p.R4Znaci) ? null : PodaciPosla.Skrati(p.R4Znaci, 80),
+                Mrn = p.Mrn != null && p.Mrn.Count > 0 ? p.Mrn.ToList() : null,
+                R25 = p.R25Brojevi != null && p.R25Brojevi.Count > 0 ? p.R25Brojevi.ToList() : null,
             };
             // prazna kola: neto 0; bruto = tara kada je navedena samo jedna
             // v3.3.0 (H2, 1856 g2 „WAGON 21 CUV“: tara 27,6 t upisana kao neto): masa praznih kola je tara – neto bez tare i bruta postaje tara (neto 0)
@@ -1105,6 +1113,8 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
             if (drugaPostoji && grupe[smer - 1].Count > 0 && grupe[smer - 1].All(z => noviKljucevi.Contains(KolonaTl(z.Kljuc)) && !verzije.Contains(z.Kljuc))
                 && !(id.HasValue && Skalar("SELECT TOP 1 ID FROM planiranje.tmpTeretnica WHERE JobID = @j AND Grupa = @g AND ISNULL(Zamenjena, 0) = 0", "@j", id.Value, "@g", (byte)smer) != null))
                 izvor.Preuzima.Add(smer);
+            // v3.3.1 (A): grupa stiže uz postojeću drugu grupu (par dolazak + odlazak) – ručna uputna/otpravna jednaka Stanici2 sme da se zameni
+            if (drugaPostoji && izvor.Preuzima.Contains(smer)) izvor.RucnoSmePar = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { smer == 2 ? "UputnaID" : "OtpravnaID" };
             // v3.2.2 (odluka 1): nova verzija istog lista promenila je vrstu – polja koja model nove vrste propisuje kao prazna smeju da se isprazne,
             // ali samo ako ih je upisala ranija verzija tog lista (dokument porekla polja = dokument ranije verzije); upisano drugom grupom ili spiskom ostaje
             if (id.HasValue)
@@ -1167,6 +1177,13 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
                         zbir.V[kol] = vr.Value;
                         if (glavni.P.Poreklo.FirstOrDefault(x => x.Kolona == kp0) is PoljePorekla pp0)
                             zbir.Poreklo.Add(new PoljePorekla { Kolona = kol, Vrednost = pp0.Vrednost, Tekst = pp0.Tekst, Rubrika = pp0.Rubrika, Pouzdanost = pp0.Pouzdanost, Kandidati = pp0.Kandidati, Fajl = pp0.Fajl });
+                    }
+                    // v3.3.1 (F3): partner nije pronađen – tekst r1/r4 ostaje u poreklu (forma tmpJobs ga prikazuje „? tekst“, kao Platioca)
+                    else if (!vr.HasValue && !bilo && !(staroZaglavlje != null && staroZaglavlje.ContainsKey(kol) && Skalar("SELECT TOP 1 1 FROM planiranje.tmpJobsPolje WHERE JobID = @j AND TeretnicaID IS NULL AND Kolona = @k", "@j", id ?? -1, "@k", kol) != null)
+                             && glavni.P.Poreklo.FirstOrDefault(x => x.Kolona == kp0 && !string.IsNullOrWhiteSpace(x.Tekst)) is PoljePorekla pn)
+                    {
+                        zbir.V[kol] = null;
+                        zbir.Poreklo.Add(new PoljePorekla { Kolona = kol, Vrednost = null, Tekst = pn.Tekst, Rubrika = pn.Rubrika, Pouzdanost = 0, Kandidati = pn.Kandidati, Fajl = pn.Fajl });
                     }
                 }
             // Stanica2 iz bilo kog lista voza

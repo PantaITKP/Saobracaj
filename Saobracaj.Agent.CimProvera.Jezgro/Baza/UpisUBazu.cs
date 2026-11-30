@@ -241,6 +241,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
             var sviListovi = r.Listovi.Concat(r.KopijeListova).ToList();
             var tovarnihListova = sviListovi.Where(x => x.Cim != null).Select(x => x.Dokument?.Fajl + "|" + (x.Dokument?.Strane.FirstOrDefault() ?? 0)).Distinct().Count();
             var spisakUMailu = tovarnihListova == 1 && dokumenti.Any(d => d.Tip == TipDokumenta.SpisakKola && d.Spisak.Count > 0 && d.Spisak[0].Kola.Count > 0);
+            // v3.3.1 (C): MRN svih listova maila (znak veze kopije – „MRN iz r99 ili iz drugog dokumenta istog maila“)
+            var mrnMaila = new HashSet<string>(sviListovi.Where(x => x.Cim != null).SelectMany(x => MrnLista(x.Cim)));
             // v3.2.7 (A, UID 1356): isti tovarni list kao u ranijem mailu, sadržaj rubrika nepromenjen – posao tog maila se ne menja; dokumenti se samo vezuju
             var poslovIstog = m.IstiListKao != null && Regex.Match(m.IstiListKao, @"\d+") is Match mu && mu.Success
                 ? Kolona("SELECT DISTINCT JobID FROM planiranje.tmpDokument WHERE UID = @u AND Sanduce = @s AND JobID IS NOT NULL" + Iz(), "@u", long.Parse(mu.Value), "@s", N(m.Sanduce, 200)).Select(x => Convert.ToInt32(x)).ToList()
@@ -285,9 +287,14 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 {
                     // v3.3.0 (F3, UID 1556 4632_001.pdf): list bez ključa koji nosi isti MRN (r99) kao drugi list maila je kopija tog lista na drugom obrascu
                     var mrnL = MrnLista(l.Cim);
+                    // v3.3.1 (C): kopija / overena verzija lista iz ranijeg maila – bar dva znaka (kola, r25, MRN, pošiljalac + primalac)
+                    if (VeziOverenuIliKopiju(l, p, DokId(l.Dokument?.Fajl), mrnMaila, ishod)) continue;
                     if (mrnL.Count > 0) { kopijePoMrn.Add((l, mrnL)); continue; }
                     ishod.Napomene.Add(l.Oznaka + ": tovarni list bez ključa pošiljke – posao nije upisan"); continue;
                 }
+                // v3.3.1 (C, UID 1566): list bez čitljivog r62 i bez stanica (overeni sken, kopija na drugom obrascu) – postojeći posao uz bar dva znaka
+                var bezStanica = !(p.V.TryGetValue("OtpravnaID", out var oC) && oC != null) && !(p.V.TryGetValue("UputnaID", out var uC) && uC != null);
+                if (bezStanica && Citanje.LokalniCitac.KljucR62(l.Cim.R62) == null && VeziOverenuIliKopiju(l, p, DokId(l.Dokument?.Fajl), mrnMaila, ishod)) continue;
                 // v3.2.6 (B1, 1936/2001): bez minimuma podataka posao se ne otvara – INTERNO
                 if (PosaoIzDokumenata.IspodMinimuma(p, l.Cim, spisakUMailu) is string malo)
                 {
@@ -306,15 +313,9 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 if (l.Cim.Sablon == "API" && !(p.V.TryGetValue("OtpravnaID", out var oA) && oA != null) && !(p.V.TryGetValue("UputnaID", out var uA) && uA != null)
                     && Citanje.LokalniCitac.KljucR62(l.Cim.R62) == null)
                 {
+                    // v3.3.1 (C): veza sa postojećim poslom traži bar dva znaka (VeziOverenuIliKopiju gore) – sama kola više nisu dovoljna
                     var istiPosao = PosaoPoKolima(p.Kola);
-                    if (istiPosao.HasValue && did.HasValue)
-                    {
-                        Izvrsi("UPDATE planiranje.tmpDokument SET JobID = ISNULL(JobID, @j) WHERE ID = @d", "@j", istiPosao.Value, "@d", did.Value);
-                        Istorija(istiPosao, null, null, null, null, did, "NOVA_VERZIJA_CIM", PodaciPosla.Skrati(l.Oznaka + ": skenirana (overena) verzija lista – ista kola; pročitano preko API-ja, posao se ne menja", 400));
-                        ishod.Napomene.Add(l.Oznaka + ": skenirana i overena verzija lista posla " + istiPosao + " (ista kola, API) – posao se ne menja");
-                        ishod.IstihPoslova++;
-                    }
-                    else ishod.Interno.Add(l.Oznaka + ": list pročitan preko API-ja bez otpravne, uputne i r62" + (p.Kola.Count > 0 ? " (" + p.Kola.Count + " kola nisu ni u jednom poslu)" : "") + " – posao nije otvoren; ručna provera.");
+                    ishod.Interno.Add(l.Oznaka + ": list pročitan preko API-ja bez otpravne, uputne i r62" + (istiPosao.HasValue ? " (ista kola kao posao " + istiPosao + ", ali bez drugog znaka – r25, MRN, pošiljalac i primalac)" : p.Kola.Count > 0 ? " (" + p.Kola.Count + " kola nisu ni u jednom poslu)" : "") + " – posao nije otvoren ni vezan; ručna provera.");
                     continue;
                 }
                 listovi.Add(new ListPosla { P = p, DokId = did, Oznaka = l.Oznaka, SviDokumenti = did.HasValue ? new List<int> { did.Value } : new List<int>() });
@@ -562,7 +563,26 @@ VALUES (@j, @d, @t, @mid, @m, @vr, @vt, @z, @v, @r, @jez, @p" + (saGrupom ? ", @
         internal static HashSet<string> MrnLista(CimList c)
         {
             var t = ((Motor.RubrikaLista(c, "99")?.Tekst ?? "") + " " + (Motor.RubrikaLista(c, "9")?.Tekst ?? "")).ToUpperInvariant();
-            return new HashSet<string>(Regex.Matches(t, @"(?<![A-Z0-9])\d{2}[A-Z]{2}[A-Z0-9]{14}(?![A-Z0-9])").Cast<Match>().Select(m => m.Value).Where(v => v.Count(char.IsDigit) >= 6));
+            return MrnIzTeksta(t);
+        }
+
+        /// <summary>
+        /// v3.3.1 (C, 4632_001.pdf „26S1006044685633K7“): MRN = 2 cifre godine + 2 slova zemlje + 14 znakova; OCR u oznaci zemlje meša slova i cifre
+        /// (I/1, O/0, S/5, B/8) – oznaka zemlje se ispravlja pre poređenja (26S1… → 26SI…).
+        /// </summary>
+        internal static HashSet<string> MrnIzTeksta(string tekst)
+        {
+            var t = (tekst ?? "").ToUpperInvariant();
+            var rez = new HashSet<string>();
+            foreach (Match m in Regex.Matches(t, @"(?<![A-Z0-9])\d{2}[A-Z0-9]{2}[A-Z0-9]{14}(?![A-Z0-9])"))
+            {
+                var v = m.Value;
+                var z = new string(v.Substring(2, 2).Select(ch => ch == '1' ? 'I' : ch == '0' ? 'O' : ch == '5' ? 'S' : ch == '8' ? 'B' : ch).ToArray());
+                if (!z.All(char.IsLetter) || !Regex.IsMatch(v.Substring(2, 2), "[A-Z]")) continue;   // bar jedno pravo slovo u oznaci zemlje
+                v = v.Substring(0, 2) + z + v.Substring(4);
+                if (v.Count(char.IsDigit) >= 6) rez.Add(v);
+            }
+            return rez;
         }
 
         /// <summary>v3.2.4 (B4): poslovi otvoreni u tekućem mailu (INSERT) – samo takav posao sme da se spoji sa drugim posle CIT 7.</summary>
@@ -594,12 +614,27 @@ VALUES (@j, @d, @t, @mid, @m, @vr, @vt, @z, @v, @r, @jez, @p" + (saGrupom ? ", @
                 var sm = l0.P.Smer == 2 ? 2 : 1;
                 var rucnoN = new HashSet<string>(Kolona("SELECT Kolona FROM planiranje.tmpJobsPolje WHERE JobID = @j AND TeretnicaID IS NULL AND RucnoIzmenjeno = 1", "@j", novi), StringComparer.OrdinalIgnoreCase);
                 foreach (var kol in sm == 2 ? new[] { "UputnaID", "Stanica3ID", "PredajeOperateruID" } : new[] { "OtpravnaID", "Stanica1ID", "PreuzimaOdID" })
-                    if (!rucnoN.Contains(kol) && l0.P.V.TryGetValue(kol, out var vK) && vK is int iK)
+                    if (l0.P.V.TryGetValue(kol, out var vK) && vK is int iK)
                     {
                         var staro = Skalar("SELECT " + kol + " FROM planiranje.tmpJobs WHERE ID = @j", "@j", novi);
                         if (staro is int sK && sK == iK) continue;
+                        var napPar = "grupa " + sm + " pripojena posle CIT 7 – strana grupe iz njenog lista";
+                        if (rucnoN.Contains(kol))
+                        {
+                            // v3.3.1 (A1–A3): ručna vrednost jednaka Stanici2 → sme da se zameni; inače ostaje, uz predlog
+                            var st2 = Skalar("SELECT Stanica2ID FROM planiranje.tmpJobs WHERE ID = @j", "@j", novi);
+                            if (!RucnaStranaSmePar(kol, staro, st2))
+                            {
+                                if (kol == "UputnaID" || kol == "OtpravnaID")
+                                    ishod.Interno.Add("Posao " + novi + " – " + kol + " je ručno " + VrednostZaRazliku(kol, staro) + " i ostaje; predlog: " + (kol == "UputnaID" ? "uputna odlaska " : "otpravna dolaska ") + VrednostZaRazliku(kol, iK) + ".");
+                                continue;
+                            }
+                            Izvrsi("DELETE FROM planiranje.tmpJobsPolje WHERE JobID = @j AND TeretnicaID IS NULL AND Kolona = @k AND RucnoIzmenjeno = 1", "@j", novi, "@k", kol);
+                            napPar = PorukaRucnaStranaPara(kol, VrednostZaRazliku(kol, staro), VrednostZaRazliku(kol, iK));
+                            ishod.Interno.Add("Posao " + novi + " – " + napPar + ".");
+                        }
                         Izvrsi("UPDATE planiranje.tmpJobs SET " + kol + " = @v WHERE ID = @j", "@v", iK, "@j", novi);
-                        Istorija(novi, null, kol, Tekst(staro), iK.ToString(), null, "PAR_GRUPA", PodaciPosla.Skrati("grupa " + sm + " pripojena posle CIT 7 – strana grupe iz njenog lista", 400));
+                        Istorija(novi, null, kol, Tekst(staro), iK.ToString(), null, "PAR_GRUPA", PodaciPosla.Skrati(napPar, 400));
                     }
                 foreach (var l in voz.Listovi)
                     foreach (var did in l.SviDokumenti.Distinct())
@@ -1115,6 +1150,11 @@ OUTPUT INSERTED.ID VALUES (@mid, @uid, @san, @pos, @nas, @pri, @ime, @h, @tip, @
             /// Svaka upisana izmena ide u INTERNO.
             /// </summary>
             public HashSet<string> SamoKolone;
+            /// <summary>
+            /// v3.3.1 (A): spajanje dolaska i odlaska – strana posla koju pripojena grupa nosi (grupa 2: UputnaID, grupa 1: OtpravnaID) sme da zameni ručnu
+            /// vrednost samo kada je ručna vrednost jednaka Stanici2 (korisnik je ispravio samo odredište dolaska / polazište odlaska).
+            /// </summary>
+            public HashSet<string> RucnoSmePar;
         }
 
         private readonly Dictionary<string, bool> razloziIstorije = new Dictionary<string, bool>(StringComparer.Ordinal);
@@ -1234,6 +1274,17 @@ OUTPUT INSERTED.ID VALUES (@mid, @uid, @san, @pos, @nas, @pri, @ime, @h, @tip, @
             return (l.Where(r.Contains).ToList(), l.Where(k => !r.Contains(k)).ToList());
         }
 
+        /// <summary>
+        /// v3.3.1 (A1, A3, odluka korisnika 30.11. – posao 2296): pri spajanju dolaska i odlaska ručna UputnaID (OtpravnaID) sme da se zameni stranom
+        /// pripojene grupe samo kada je jednaka Stanica2ID – korisnik je tada ispravio samo odredište dolaska (polazište odlaska). Stanica2 ostaje ručna.
+        /// </summary>
+        internal static bool RucnaStranaSmePar(string kolona, object rucnaVrednost, object stanica2) =>
+            (kolona == "UputnaID" || kolona == "OtpravnaID") && rucnaVrednost is int r && stanica2 is int s && r == s;
+
+        internal static string PorukaRucnaStranaPara(string kolona, string stara, string nova) =>
+            (kolona == "UputnaID" ? "uputna" : "otpravna") + " posla promenjena posle spajanja: " + stara + " → " + nova
+            + " (ručna vrednost je bila " + (kolona == "UputnaID" ? "odredište dolaska" : "polazište odlaska") + ")";
+
         /// <summary>Vrednost za tekst INTERNO: stanica imenom, KP da/ne, prazno „(prazno)“.</summary>
         private string VrednostZaRazliku(string k, object v)
         {
@@ -1251,13 +1302,30 @@ OUTPUT INSERTED.ID VALUES (@mid, @uid, @san, @pos, @nas, @pri, @ime, @h, @tip, @
         private void PrimeniPromene(int jid, IDictionary<string, object> stari, PodaciPosla p, List<string> promene, List<string> rucno, int? dokId, string razlog, string napomena)
         {
             var dok = (izvorUpisa?.Dokument ?? "").Length > 0 ? izvorUpisa.Dokument : razlog;
+            // v3.3.1 (A1): spajanje dolaska i odlaska – ručna uputna (otpravna) jednaka Stanici2 je odredište dolaska (polazište odlaska), pa je sme zameniti strana pripojene grupe
+            var rucnoPar = new List<string>();
+            if (izvorUpisa?.RucnoSmePar != null && rucno != null)
+                foreach (var k in promene.Where(x => izvorUpisa.RucnoSmePar.Contains(x) && rucno.Contains(x, StringComparer.OrdinalIgnoreCase)).ToList())
+                    if (RucnaStranaSmePar(k, stari.TryGetValue(k, out var rs) ? rs : null, stari.TryGetValue("Stanica2ID", out var s2r) ? s2r : null) && !PraznaVrednost(k, p.V[k]) && Tekst(stari[k]) != Tekst(p.V[k]))
+                        rucnoPar.Add(k);
+            if (rucnoPar.Count > 0) rucno = rucno.Where(x => !rucnoPar.Contains(x, StringComparer.OrdinalIgnoreCase)).ToList();
             // v3.2.3 (C2): agent nikad ne prepisuje ručno unetu vrednost; dokument koji kaže drugačije → INTERNO „razlika sa ručnim unosom“
             var (rucne, ostale) = RazdvojiRucne(promene, rucno);
             foreach (var k in rucne)
             {
+                // v3.3.1 (A4): dokument (npr. CIT 7) daje istu vrednost kao ručni unos – nema konflikta, ni INTERNO poruke
+                if (Tekst(stari[k]) == Tekst(p.V[k])) continue;
                 Istorija(jid, null, k, Tekst(stari[k]), Tekst(p.V[k]), dokId, razlog, "ručno izmenjeno – nije menjano");
                 if (!PraznaVrednost(k, p.V[k]))
-                    ishodUpisa?.Interno.Add("Posao " + jid + " – razlika sa ručnim unosom: " + k + " ručno " + VrednostZaRazliku(k, stari[k]) + ", dokument " + VrednostZaRazliku(k, p.V[k]) + " (" + dok + ") – ručna vrednost ostaje.");
+                    ishodUpisa?.Interno.Add("Posao " + jid + " – razlika sa ručnim unosom: " + k + " ručno " + VrednostZaRazliku(k, stari[k]) + ", dokument " + VrednostZaRazliku(k, p.V[k]) + " (" + dok + ") – ručna vrednost ostaje"
+                                            + (izvorUpisa?.RucnoSmePar != null && izvorUpisa.RucnoSmePar.Contains(k) ? "; predlog: " + (k == "UputnaID" ? "uputna odlaska " : "otpravna dolaska ") + VrednostZaRazliku(k, p.V[k]) : "") + ".");
+            }
+            foreach (var k in rucnoPar)
+            {
+                Izvrsi("DELETE FROM planiranje.tmpJobsPolje WHERE JobID = @j AND TeretnicaID IS NULL AND Kolona = @k AND RucnoIzmenjeno = 1", "@j", jid, "@k", k);
+                var t = PorukaRucnaStranaPara(k, VrednostZaRazliku(k, stari[k]), VrednostZaRazliku(k, p.V[k]));
+                Istorija(jid, null, k, Tekst(stari[k]), Tekst(p.V[k]), dokId, "PAR_GRUPA", PodaciPosla.Skrati(t, 400));
+                ishodUpisa?.Interno.Add("Posao " + jid + " – " + t + ".");
             }
             promene = ostale;
             // v3.2.1 (17.10): opšte pravilo kasnijeg dokumenta – zadržane razlike u INTERNO i istoriju
