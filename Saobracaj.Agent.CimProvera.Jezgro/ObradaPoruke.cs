@@ -269,6 +269,14 @@ namespace Saobracaj.Agent.CimProvera
                     catch (Exception ex) { log.Upozorenje("  UID " + uid.Id + ": " + Ponavljanja.Ime + " nije upisan: " + ex.Message); }
                     // v2.9.0: upis u privremene tabele – posle provere i izveštaja; greška ne menja ni jedno ni drugo
                     var iu = UpisiUBazu(m, uid.Id, u.Folder, rr, prilozi, obrada.PoslednjaPosiljka);
+                    // v3.3.0 (B3): CIT 7 bez posla čeka svoj list; primenjeni čekajući se uklanjaju
+                    if (iu != null && rr != null && rr.Cit7.Count > 0)
+                        try
+                        {
+                            var (dod, ukl) = CekajuciCit7.Azuriraj(cfg.StanjeFolder, rr.Cit7, rr, oznaka, m.Date == DateTimeOffset.MinValue ? DateTime.Now : m.Date.LocalDateTime);
+                            if (dod + ukl > 0) log.Info("  UID " + uid.Id + ": čekajući CIT 7 – dodato " + dod + ", primenjeno i uklonjeno " + ukl + ".");
+                        }
+                        catch (Exception ex) { log.Upozorenje("  UID " + uid.Id + ": " + CekajuciCit7.ImeFajla + " nije upisan: " + ex.Message); }
                     // v2.9.2 (3.3): mail bez novog izveštaja (isti tovarni list, nova verzija spiska) koji je ažurirao posao – u režimu Test
                     // kratka interna poruka šta je ažurirano (pošiljaocu ništa)
                     // v3.0 (0a.1): INTERNO napomena upisa („spisak (28 kola) ≠ tovarni list (30 kola) – proveriti“) ide i uz poslat izveštaj
@@ -305,7 +313,7 @@ namespace Saobracaj.Agent.CimProvera
                 obrada.Dosije = Dosije.Ucitaj(cfg.StanjeFolder);
                 obrada.MailDosijea = new MailZaDosije
                 {
-                    Oznaka = oznaka, MessageId = m.MessageId ?? "", Naslov = m.Subject ?? "", Posiljalac = od, Vreme = datum,
+                    Oznaka = oznaka, MessageId = m.MessageId ?? "", Naslov = m.Subject ?? "", Posiljalac = od, Vreme = datum, Telo = TeloMaila(m),
                     Prethodni = m.References.Concat(string.IsNullOrEmpty(m.InReplyTo) ? new string[0] : new[] { m.InReplyTo }).Distinct().ToList(),
                 };
                 var pocetakProvere = DateTime.Now;
@@ -477,13 +485,24 @@ namespace Saobracaj.Agent.CimProvera
         /// <summary>v3.2.7 (E2): upis je samo „isti posao“ – bez izmena, bez novog i izmenjenog posla.</summary>
         internal static bool BezIzmena(Baza.IshodUpisa iu) => iu != null && iu.Promene.Count == 0 && iu.NovihPoslova == 0 && iu.IzmenjenihPoslova == 0 && iu.IstihPoslova > 0
                                                               // zaštita iz 3.2.7 (A) – odbijena izmena kola/masa se uvek javlja
-                                                              && !iu.Interno.Any(x => x.Contains("izmena nije upisana"));
+                                                              && !iu.Interno.Any(BitnoInterno);
+
+        /// <summary>
+        /// v3.3.0 (J1): INTERNO koje se javlja i bez izmena posla – zaustavljen upis (invarijanta / zaštita), spajanje ili predlog para, drugi tovarni list,
+        /// čekajući CIT 7. Napomene o partneru koji nije u šifarniku i slično ostaju u analizi, bez posebnog maila.
+        /// </summary>
+        internal static bool BitnoInterno(string x) =>
+            x != null && System.Text.RegularExpressions.Regex.IsMatch(x, @"izmena nije upisana|nije upisan u posao|drugi tovarni list|pripojen|spojen|Predlog para|čeka tovarni list|čekajući CIT 7|nije sabran|nije primenjen|više kandidata");
+
+        /// <summary>v3.3.0 (J1): nov posao bez izmena i bez bitnog INTERNO („0 izmena“) – interni mail „Ažuriran posao“ se ne šalje.</summary>
+        internal static bool NovBezIzmena(Baza.IshodUpisa iu) => iu != null && iu.Promene.Count == 0 && iu.IzmenjenihPoslova == 0 && !iu.Interno.Any(BitnoInterno);
 
         private void PosaljiInternoAzurirano(MimeMessage m, Baza.IshodUpisa iu)
         {
             if (dryRun || cfg.Rezim != Rezim.Test) return;
             // v3.2.7 (E2, UID 1429 → 1735 „istih 1“): upis bez ijedne izmene i bez novog posla nije „ažuriran posao“ – nema interne poruke
             if (BezIzmena(iu)) { log.Info("  interna poruka o ažuriranom poslu se ne šalje – upis „istih " + iu.IstihPoslova + "“ bez izmena."); return; }
+            if (NovBezIzmena(iu)) { log.Info("  interna poruka o ažuriranom poslu se ne šalje – " + (iu.NovihPoslova > 0 ? "nov posao" : "upis") + " bez izmena i bez bitnog INTERNO (" + iu.Interno.Count + " napomena u analizi)."); return; }
             try
             {
                 var od = m.From.Mailboxes.FirstOrDefault()?.Address ?? "";

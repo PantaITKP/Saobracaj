@@ -630,8 +630,16 @@ namespace Saobracaj.Agent.CimProvera
             ? "If you have any questions or need help with the corrections, please do not hesitate to contact us." + Environment.NewLine + Environment.NewLine + "Thank you in advance for your cooperation."
             : "Ukoliko imate bilo kakvih pitanja ili Vam je potrebna pomoć oko ispravke, slobodno nas kontaktirajte." + Environment.NewLine + Environment.NewLine + "Unapred hvala na saradnji.";
 
+        /// <summary>v3.3.0 (J2): podnožje nosi verziju programa i verziju pravila („Automatska provera agenta CimProvera 3.3.0 (pravila 3.1)“).</summary>
         private static string Futer(PravilaSkup p, bool en) =>
-            (en ? "Checked automatically by the CIM check agent, rules version " : "Automatska provera agenta za CIM, verzija pravila ") + p.Verzija + ".";
+            (en ? "Checked automatically by the agent CimProvera " : "Automatska provera agenta CimProvera ") + ProgramKratko() + (en ? " (rules " : " (pravila ") + p.Verzija + ").";
+
+        internal static string ProgramKratko()
+        {
+            var v = Radionica.RezultatJson.VerzijaPrograma ?? "";
+            var i = v.IndexOf('+');
+            return i > 0 ? v.Substring(0, i) : v;
+        }
 
         /// <summary>
         /// Tekstualni deo maila. <paramref name="uvod"/> = napomena na vrhu (režim Test, odlazni mail, interna kopija) – nije deo pisma.

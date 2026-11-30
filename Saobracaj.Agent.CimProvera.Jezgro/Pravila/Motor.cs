@@ -294,6 +294,13 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                     rez.Listovi.Add(rl);
                     continue;
                 }
+                // v3.3.0 (G1, tačka 4): domaći tovarni list K501 (i ZS-DOMACI iz Word-a) ima svoja pravila (K27, KSRB, K10…K66), ne pravila CIM-a
+                if (K501Provera.JeK501(cim))
+                {
+                    foreach (var n in K501Provera.Proveri(cim, u.Engleski)) Dodaj(rl.Nalazi, n);
+                    rez.Listovi.Add(rl);
+                    continue;
+                }
                 foreach (var def in p.Sva)
                 {
                     // v3.0.2: pravila koja zavise od vrste dokumenta – ne kada je vrsta nesigurna; za CUV nema platioca ni KP u r13

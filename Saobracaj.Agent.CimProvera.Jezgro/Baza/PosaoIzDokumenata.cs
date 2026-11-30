@@ -151,7 +151,12 @@ namespace Saobracaj.Agent.CimProvera.Baza
             "SerijaKola1", "SerijaKola2", "KljucPosiljke", "Referenca", "BrojPonude", "ImaGreske", "KPTovarniList", "PredajePartneruID", "Tara1", "Tara2",
             // v3.2 (tačka 2.2, OP_922)
             "VrstaPosla", "StanjeGrupe1", "StanjeGrupe2",
+            // v3.3.0 (H3, OP_928): pošiljalac (r1) i primalac (r4) po grupi – Partnerji.PaSifra
+            "PosiljalacID1", "PosiljalacID2", "PrimalacID1", "PrimalacID2",
         };
+
+        /// <summary>v3.3.0 (H3): kolone pošiljaoca i primaoca po grupi (OP_928) – bez njih u bazi se ne upisuju.</summary>
+        public static readonly string[] KolonePartnera = { "PosiljalacID1", "PosiljalacID2", "PrimalacID1", "PrimalacID2" };
 
         /// <summary>Kolone koje spisak kola menja (prednost nad zbirnim podacima tovarnog lista).</summary>
         public static readonly string[] KoloneSpiska =
@@ -387,6 +392,9 @@ namespace Saobracaj.Agent.CimProvera.Baza
             var r62Stanica = Regex.Replace(c.R62?.Zemlja ?? "", @"\D", "").Length == 2 && Regex.Replace(c.R62?.Stanica ?? "", @"\D", "").Length >= 5 && !(c.R62?.NepouzdanaZaOdluke ?? false)
                 ? Regex.Replace(c.R62.Zemlja, @"\D", "") + Regex.Replace(c.R62.Stanica, @"\D", "") : "";
             var otp = pk.Stanica(otpTekst, otpSifra.Length > 0 ? otpSifra : r62Stanica.Length > 0 ? r62Stanica : null, c.R16?.Zemlja);
+            // v3.3.0 (H1, 2147 „MBOX TERMINALS, NIS (ŽS NIŠ RANŽIRNA)“ → Niš): naziv ŽS stanice u zagradi ima prednost nad imenom mesta
+            if (otpSifra.Length == 0 && StanicaUZagradi(otpTekst) is string zsO && pk.Stanica(zsO, null, c.R16?.Zemlja) is Pogodak pzO && pzO.Id.HasValue && pzO.Pouzdanost >= 90 && pzO.Id != otp.Id)
+            { pzO.Napomena = (pzO.Napomena + "; naziv ŽS stanice u zagradi „" + zsO + "“ ima prednost nad imenom").Trim(' ', ';'); otp = pzO; }
             if (!otp.Id.HasValue && otpSifra.Length > 0 && r62Stanica.Length > 0) otp = pk.Stanica(otpTekst, r62Stanica, c.R16?.Zemlja);
             // v3.2 (odluka 24.11., tačka 6, PANC009): šifra stanice iz potvrđene r62 ima prednost nad tekstom r16 („- Pancevo“ → Pančevo glavna,
             // a r62 72 21001-3 = Pančevo varoš). Samo kada r16 nema svoju šifru i šifra iz r62 vodi na tačno jednu stanicu.
@@ -412,6 +420,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
             var upTekst = !string.IsNullOrWhiteSpace(c.R10?.Stanica) ? c.R10.Stanica + "\n" + T(c.R10) : T(c.R10);
             var upSifra = !string.IsNullOrWhiteSpace(c.R10?.SifraStanice) ? c.R10.SifraStanice : T(c.R12);
             var up = pk.Stanica(upTekst, upSifra, c.R10?.Zemlja);
+            if (string.IsNullOrWhiteSpace(upSifra) && StanicaUZagradi(upTekst) is string zsU && pk.Stanica(zsU, null, c.R10?.Zemlja) is Pogodak pzU && pzU.Id.HasValue && pzU.Pouzdanost >= 90 && pzU.Id != up.Id)
+            { pzU.Napomena = (pzU.Napomena + "; naziv ŽS stanice u zagradi „" + zsU + "“ ima prednost nad imenom").Trim(' ', ';'); up = pzU; }
             up = BezPribliznogImena(up, Regex.IsMatch(upSifra ?? "", @"\d{5}") ? upSifra : "", "Uputna", upTekst, p);
             p.Postavi("UputnaID", up, "r10/r12", fajl);
             // v3.1 (3.0.6 tačka 4.12, 1040 – „BAR MONTENEGRO“): otpravna / uputna sa upisanim nazivom koja nije nađena u šifarniku – INTERNO napomena
@@ -477,6 +487,10 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 p.Postavi("PredajePartneruID", pr, "r4 (KP poslednji u lancu)", fajl);
             }
             else p.Postavi("PredajePartneruID", null, "KP nije poslednji u lancu prevoznika (" + opisPuta + ")", "r4", 100, "", fajl);
+            // v3.3.0 (H3, nacrt 3.2.8 3a): pošiljalac (r1) i primalac (r4) lista → PosiljalacID / PrimalacID grupe (u upisu: …1 ili …2), ista provera
+            // partnera kao za platioca (sinonimi); nije pronađen → INTERNO
+            PartnerStrane(p, c.R1, "PosiljalacID", "posiljalac", "pošiljalac (r1)", fajl, pk);
+            PartnerStrane(p, c.R4, "PrimalacID", "primalac", "primalac (r4)", fajl, pk);
 
             // v2.9.1 (ispravka 16.11.): deonica KP iz šifara u r57 („3212 KP 72 0711 210013“ → 0711 Subotica gr. – 210013 Pančevo Varoš)
             var (kodOd, kodDo) = SifreDeonice(pk, iKp >= 0 ? put[iKp] : null);
@@ -570,6 +584,18 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 p.Postavi("PlatilacID", null, PodaciPosla.Skrati(r7, 400), pon.Rubrika, 0, "ponuda " + pon.Broj + " nije pronađena u sistemu KP", fajl);
             else if (pon.Stanje == Ponude.Stanje.Nedostupna && pl == null)
                 p.Postavi("PlatilacID", null, PodaciPosla.Skrati(r7, 400), pon.Rubrika, 0, "ponuda " + pon.Broj + " nije proverena – baza nedostupna", fajl);
+            // v3.3.0 (G1, K27/K27b): K501 – platilac iz r27 („Platilac prevoznih troškova EurologSystem d.o.o. Beograd“) → PlatilacID; nije u Partnerji → INTERNO
+            if (Pravila.K501Provera.JeK501(c))
+            {
+                var plK = Pravila.K501Provera.Platilac(T(c.R7));
+                if (plK != null)
+                {
+                    var ppK = pk.Partner(plK, null, null, "platilac"); ppK.Tekst = PodaciPosla.Skrati(T(c.R7), 400) + " → „" + plK + "“";
+                    p.Postavi("PlatilacID", ppK, "r27 (K501)", fajl);
+                    if (!ppK.Id.HasValue) p.Interno.Add("K27b: platilac iz r27 „" + plK + "“ nije pronađen u Partnerji (ni sinonim) – nije upisan" + (ppK.Kandidati?.Length > 0 ? "; kandidati: " + ppK.Kandidati : ""));
+                }
+                else p.Postavi("PlatilacID", null, PodaciPosla.Skrati(T(c.R7), 400), "r27 (K501)", 0, "platilac za KP nije naveden u r27", fajl);
+            }
             // v3.2.3 (A3, 1648/1649 „42-0003-26“ = broj ugovora PKP-a iz r13): BrojPonude se upisuje samo kada ponuda postoji u tabeli ponuda KP
             // (dbo.Ponudba, samo čitanje); inače NULL + INTERNO. Nedostupna baza: vrednost ostaje uz napomenu (nije „nema u tabeli“).
             if (pon.Stanje != Ponude.Stanje.Nadjena && p.V.TryGetValue("BrojPonude", out var bpv) && bpv is string bps && bps.Trim().Length > 0)
@@ -618,6 +644,14 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 p.Napomene.Add("Mase iz r25 nisu upisane (" + zasto + ").");
                 tara = neto = bruto = null;
                 opisMasa += " – nije upisano: " + zasto;
+            }
+            // v3.3.0 (F2, posao 2290 – EMU 02/03 i putnička kola „na sopstvenim točkovima“, r25 270,370 / 40,000 / 310,370): vozilo koje se prevozi kao roba na
+            // sopstvenim točkovima (NHM 8601–8606) – neto = masa vozila (zbir), tara 0, bruto = neto
+            if (VoziloKaoRoba(p.Nhm4, T(c.R21)) && MasaVozila(T(c.R25), neto, tara, bruto) is double mv)
+            {
+                neto = mv; tara = 0; bruto = mv;
+                opisMasa += " – vozilo na sopstvenim točkovima (NHM " + p.Nhm4 + "): neto = masa vozila " + Tone(mv).ToString(System.Globalization.CultureInfo.InvariantCulture) + " t, tara 0, bruto = neto";
+                p.Napomene.Add("Vozilo na sopstvenim točkovima: neto = masa vozila, tara 0, bruto = neto.");
             }
             p.Postavi("Neto1", Tone(neto ?? 0), opisMasa, "r25/r21", neto.HasValue ? (opisMasa.Contains("neto izračunat") ? 80 : 90) : 0, "", fajl);
             p.Postavi("Tara1", Tone(tara ?? 0), opisMasa, "r25/r21", tara.HasValue ? (opisMasa.Contains("tara izračunata") ? 80 : 90) : 0, "", fajl);
@@ -975,6 +1009,51 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 return st;
             }
             return null;
+        }
+
+        /// <summary>
+        /// v3.3.0 (H3): partner strane lista (r1 / r4; K501 r10 / r16) → p.V[kljuc] (PaSifra) sa poreklom. Ključ je bez broja grupe („PosiljalacID“) –
+        /// upis ga stavlja u kolonu grupe lista. Naziv postoji, a partner nije pronađen → INTERNO.
+        /// </summary>
+        internal static void PartnerStrane(PodaciPosla p, Model.Strana s, string kljuc, string uloga, string opis, string fajl, Poklapanje pk)
+        {
+            var naziv = ((s?.Naziv ?? "").Split('\n', ',', ';')[0]).Trim();
+            if (naziv.Length < 3) { p.Postavi(kljuc, null, "", opis, 0, "", fajl); return; }
+            if (pk == null) return;
+            var pg = pk.Partner(naziv, null, DrzaveStrane(s), uloga);
+            pg.Tekst = PodaciPosla.Skrati(T(s).Length > 0 ? T(s) : naziv, 400);
+            p.Postavi(kljuc, pg, opis, fajl);
+            if (!pg.Id.HasValue) p.Interno.Add(opis + " „" + naziv + "“ nije pronađen u Partnerji (ni sinonim) – nije upisan" + (pg.Kandidati?.Length > 0 ? "; kandidati: " + pg.Kandidati : ""));
+        }
+
+        /// <summary>v3.3.0 (F2): šinsko vozilo kao roba – NHM 8601–8606 (lokomotive, motorni vozovi, putnička i teretna kola) ili „na sopstvenim točkovima“.</summary>
+        /// <summary>v3.3.0 (H1): naziv železničke stanice u zagradi – „(ŽS NIŠ RANŽIRNA)“, „(ŽEL. ST. …)“, „(stanica …)“.</summary>
+        internal static string StanicaUZagradi(string tekst)
+        {
+            var m = Regex.Match(tekst ?? "", @"(?i)\(\s*(?:ŽS|ZS|ŽEL\.?\s*ST\.?|ZEL\.?\s*ST\.?|železnička stanica|zeleznicka stanica|stanica|station)\s+([^)]{3,40})\)");
+            return m.Success ? m.Groups[1].Value.Trim() : null;
+        }
+
+        internal static bool VoziloKaoRoba(string nhm4, string r21) =>
+            Regex.IsMatch(nhm4 ?? "", "^860[1-6]") ||
+            Regex.IsMatch(r21 ?? "", @"(?i)\b(on (its|their) own wheels|auf eigenen r[äa]dern|sur (ses|leurs) propres roues|na sopstvenim to[čc]kovima|na vlastitim kota[čc]ima|na lastnih kolesih|saj[áa]t kerek)");
+
+        /// <summary>
+        /// v3.3.0 (F2): masa vozila iz r25 – kada r25 nosi više delova i zbir (270,370 / 40,000 / 310,370), masa je zbir (najveći broj = zbir ostalih);
+        /// inače bruto, pa neto. null kada mase nema.
+        /// </summary>
+        internal static double? MasaVozila(string r25, double? neto, double? tara, double? bruto)
+        {
+            var brojevi = Regex.Matches(r25 ?? "", @"\d{1,3}(?:[.,\s]\d{3})*(?:[.,]\d{1,3})?").Cast<Match>().Select(m => Kg(m.Value)).Where(x => x.HasValue && x.Value >= 1000).Select(x => x.Value).ToList();
+            if (brojevi.Count >= 3)
+            {
+                var max = brojevi.Max();
+                var ostali = brojevi.Sum() - max;
+                if (Math.Abs(max - ostali) <= 0.005 * max) return max;
+            }
+            var poznate = new[] { neto, tara, bruto }.Where(x => x > 0).Select(x => x.Value).ToList();
+            if (poznate.Count >= 2 && neto > 0 && tara > 0 && bruto > 0 && Math.Abs(bruto.Value - neto.Value - tara.Value) <= 0.005 * bruto.Value) return bruto;
+            return bruto > 0 ? bruto : neto > 0 ? neto : (double?)null;
         }
 
         private static string[] DrzaveStrane(Model.Strana s) => s == null ? null : Poklapanje.Drzave(s.SifraZemlje).Concat(Poklapanje.Drzave(Model.Zemlje.Iso(s.NazivZemlje) ?? s.NazivZemlje)).Distinct().ToArray();

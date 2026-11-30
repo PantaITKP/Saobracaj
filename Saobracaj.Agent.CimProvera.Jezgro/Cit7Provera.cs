@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -108,6 +108,70 @@ namespace Saobracaj.Agent.CimProvera
         public List<string> Napomene = new List<string>();
         /// <summary>„pošiljalac“, „primalac“ ili opis kada nije utvrđeno.</summary>
         public string Podnosilac = "";
+        /// <summary>v3.3.0 (B3): čekajući CIT 7 iz ranijeg maila (nije bilo lista) – primenjuje se na list iz ovog maila; ID reda tmpDokument i oznaka maila.</summary>
+        public int? CekajuciDokId;
+        public string CekajuciIzMaila;
+        /// <summary>v3.3.0 (B3): CIT 7 pročitan OCR-om sa skena (za čekajući CIT 7 – dokument nije u ovom mailu).</summary>
+        public bool? Ocr;
+        /// <summary>v3.3.0 (B3): posao na koji je CIT 7 primenjen (upis); null = nije primenjen.</summary>
+        public int? PrimenjenNaPosao;
+        /// <summary>v3.3.0 (B3): CIT 7 nije vezan ni za jedan posao – čuva se kao čekajući (stanje\cit7_cekaju.json).</summary>
+        public bool Ceka;
+    }
+
+    /// <summary>v3.3.0 (B3): CIT 7 koji čeka svoj tovarni list (stanje\cit7_cekaju.json, 30 dana).</summary>
+    internal sealed class CekajuciCit7
+    {
+        public string Fajl { get; set; } = "";
+        public string IzMaila { get; set; } = "";
+        public DateTime Vreme { get; set; }
+        public int? DokId { get; set; }
+        public bool Ocr { get; set; }
+        public Cit7Zahtev Z { get; set; }
+
+        public const string ImeFajla = "cit7_cekaju.json";
+
+        public static List<CekajuciCit7> Ucitaj(string folder)
+        {
+            try
+            {
+                var f = Path.Combine(folder ?? "", ImeFajla);
+                return File.Exists(f) ? JsonConvert.DeserializeObject<List<CekajuciCit7>>(File.ReadAllText(f, Encoding.UTF8)) ?? new List<CekajuciCit7>() : new List<CekajuciCit7>();
+            }
+            catch { return new List<CekajuciCit7>(); }
+        }
+
+        public static void Sacuvaj(string folder, List<CekajuciCit7> l)
+        {
+            Directory.CreateDirectory(folder);
+            var f = Path.Combine(folder, ImeFajla);
+            var tmp = f + ".tmp";
+            File.WriteAllText(tmp, JsonConvert.SerializeObject(l.Where(x => x.Vreme >= DateTime.Now.AddDays(-30)).ToList(), Formatting.Indented), new UTF8Encoding(false));
+            if (File.Exists(f)) File.Replace(tmp, f, null); else File.Move(tmp, f);
+        }
+
+        /// <summary>Posle upisa: novi nepovezani CIT 7 se dodaju, primenjeni čekajući se uklanjaju.</summary>
+        public static (int dodato, int uklonjeno) Azuriraj(string folder, IEnumerable<Cit7Rezultat> cit7, RezultatProvere r, string oznakaMaila, DateTime vreme)
+        {
+            var l = Ucitaj(folder);
+            int d = 0, u = 0;
+            foreach (var c in cit7)
+            {
+                if (c.CekajuciIzMaila != null && c.PrimenjenNaPosao.HasValue)
+                    u += l.RemoveAll(x => x.IzMaila == c.CekajuciIzMaila && x.Fajl == c.Fajl);
+                else if (c.Ceka && c.CekajuciIzMaila == null && !l.Any(x => x.IzMaila == oznakaMaila && x.Fajl == c.Fajl))
+                {
+                    l.Add(new CekajuciCit7
+                    {
+                        Fajl = c.Fajl, IzMaila = oznakaMaila, Vreme = vreme, DokId = c.CekajuciDokId, Z = c.Z,
+                        Ocr = r?.Dokumenti.FirstOrDefault(x => x.Tip == TipDokumenta.Cit7 && x.Fajl == c.Fajl)?.Izvor == "ocr",
+                    });
+                    d++;
+                }
+            }
+            if (d + u > 0) Sacuvaj(folder, l);
+            return (d, u);
+        }
     }
 
     /// <summary>
@@ -119,23 +183,41 @@ namespace Saobracaj.Agent.CimProvera
     internal static class Cit7Provera
     {
 
-        public static List<Cit7Rezultat> Proveri(RezultatProvere r, List<ZapisLista> ranije, DateTime datum, string mail)
+        public static List<Cit7Rezultat> Proveri(RezultatProvere r, List<ZapisLista> ranije, DateTime datum, string mail) => Proveri(r, ranije, datum, mail, null);
+
+        /// <summary>v3.3.0 (B3): i čekajući CIT 7 iz ranijih mailova – primenjuju se kada se u ovom mailu pojavi njihov list (znak iz sadržaja, ne samo stanica).</summary>
+        public static List<Cit7Rezultat> Proveri(RezultatProvere r, List<ZapisLista> ranije, DateTime datum, string mail, List<CekajuciCit7> cekaju)
         {
             var rez = new List<Cit7Rezultat>();
+            // v3.3.0 (B1, UID 1608): CIT 7 se nikad ne vezuje pre tovarnog lista iz istog maila – kandidati su i kopije listova (drugi list istog PDF-a)
+            var uMailu = r.Listovi.Concat(r.KopijeListova ?? new List<RezultatLista>()).Where(l => l.Cim != null && string.IsNullOrEmpty(l.Cim.NeprepoznatObrazac))
+                .Select(l => { var x = IstorijaListova.Iz(l, r.Dokumenti, datum, mail); x.IzIstogMaila = true; x.Lista = l; return x; })
+                .GroupBy(x => x.Fajl + "|" + x.Identifikacija + "|" + x.R1 + "|" + x.R10).Select(g => g.First()).ToList();
+            foreach (var ck in cekaju ?? new List<CekajuciCit7>())
+            {
+                if (ck?.Z == null || uMailu.Count == 0) continue;
+                var (v, os, bod) = Najbolji(ck.Z, uMailu, ck.Fajl);
+                if (v == null || bod < 60) continue;
+                var c0 = new Cit7Rezultat { Fajl = ck.Fajl, Z = ck.Z, Veza = v, Osnov = os, CekajuciDokId = ck.DokId, CekajuciIzMaila = ck.IzMaila, Ocr = ck.Ocr };
+                c0.Razlike = Razlike(ck.Z, v);
+                foreach (var iz in ck.Z.Izmene) c0.Izmene.Add((iz.Rubrika, StaraVrednost(iz.Rubrika, ck.Z, v), iz.Vrednost));
+                c0.Napomene.Add("Čekajući CIT 7 iz " + ck.IzMaila + " (" + ck.Vreme.ToString("dd.MM.yyyy HH:mm") + ") – list je stigao u ovom mailu (" + string.Join(", ", os) + ").");
+                rez.Add(c0);
+            }
             var cit7 = r.Dokumenti.Where(d => d.Tip == TipDokumenta.Cit7 && d.Cit7 != null).ToList();
             if (cit7.Count == 0) return rez;
-            var uMailu = r.Listovi.Where(l => l.Cim != null && string.IsNullOrEmpty(l.Cim.NeprepoznatObrazac))
-                .Select(l => { var x = IstorijaListova.Iz(l, r.Dokumenti, datum, mail); x.IzIstogMaila = true; x.Lista = l; return x; }).ToList();
             var raniji = (ranije ?? new List<ZapisLista>()).ToList();
             foreach (var d in cit7)
             {
                 var z = d.Cit7;
                 var c = new Cit7Rezultat { Fajl = d.Fajl, Z = z };
-                var (veza, osnov, _) = Najbolji(z, uMailu);
-                if (veza == null) (veza, osnov, _) = Najbolji(z, raniji);
+                var (veza, osnov, _) = Najbolji(z, uMailu, d.Fajl);
+                // v3.3.0 (B2): list iz ranijeg maila samo uz jak znak (r62, kola, ili pošiljalac/primalac uz broj voza) – ne samo pošiljalac i primalac
+                if (veza == null) { var nr = Najbolji(z, raniji, d.Fajl); if (nr.bod >= 60) { veza = nr.veza; osnov = nr.osnov; } }
                 // v3.1 (3.0.6 tačka 4.14, UID 031): u mailu je tačno jedan tovarni list (isti mail kao CIT 7), a identifikatori nisu pouzdano pročitani –
                 // veza je taj list, kao i u upisu posla (interni izveštaj i upis se slažu)
-                if (veza == null && uMailu.Count == 1) { veza = uMailu[0]; osnov = new List<string> { "jedini tovarni list u istom mailu" }; }
+                // v3.3.0 (B2): samo bez suprotnog znaka (druga identifikacija r62, drugi broj voza)
+                if (veza == null && uMailu.Count == 1 && !SuprotanZnak(z, uMailu[0], d.Fajl)) { veza = uMailu[0]; osnov = new List<string> { "jedini tovarni list u istom mailu" }; }
                 // v3.2.4 (B2, „RE: Status najave“ 25.11. 14:29: CIT 7 uz CUV 264E i CIM 280F, obe r62 prazne): STARE vrednosti iz CIT 7 jednake trenutnim
                 // vrednostima tačno jednog lista u istom mailu, uz isti broj voza kada postoji – CIT 7 se primenjuje, uz INTERNO
                 // samo kada CIT 7 nema svoju identifikaciju (r62): CIT 7 sa r62 koji nijedan list maila nema odnosi se na drugi list (CUV_257 – Ljubljana Zalog)
@@ -265,13 +347,13 @@ namespace Saobracaj.Agent.CimProvera
             return pogodci.Count == 1 ? (pogodci[0].k, pogodci[0].osnov) : (null, null);
         }
 
-        private static (ZapisLista veza, List<string> osnov, int bod) Najbolji(Cit7Zahtev z, List<ZapisLista> kandidati)
+        private static (ZapisLista veza, List<string> osnov, int bod) Najbolji(Cit7Zahtev z, List<ZapisLista> kandidati, string fajlCit7)
         {
             var pogodci = new List<(ZapisLista k, List<string> osnov, int bod)>();
             foreach (var k in kandidati)
             {
                 var osnov = new List<string>();
-                var b = Bodovi(z, k, osnov, kandidati);
+                var b = Bodovi(z, k, osnov, kandidati, fajlCit7);
                 if (b > 0) pogodci.Add((k, osnov, b));
             }
             if (pogodci.Count == 0) return (null, null, 0);
@@ -285,22 +367,47 @@ namespace Saobracaj.Agent.CimProvera
             Cif(z.Stanica).Length >= 5 && Cif(z.Stanica) == Cif(k.Stanica) && Cif(z.Zemlja).Length == 2 && Cif(z.Zemlja) == Cif(k.Zemlja)
             && Cif(z.Preduzece).Length == 4 && Cif(z.Preduzece) == Cif(k.Preduzece);
 
-        private static int Bodovi(Cit7Zahtev z, ZapisLista k, List<string> osnov, List<ZapisLista> svi)
+        /// <summary>
+        /// v3.3.0 (B2): znaci veze CIT 7 – tovarni list: (1) identifikacija r62 (zemlja + stanica + preduzeće + broj; bez broja na jednoj strani samo kada
+        /// je list jedini te stanice i preduzeća); (2) pošiljalac i primalac CIT 7 ↔ r1 / r4 lista; (3) broj voza iz imena fajla („144.1.E-KP-08-26-CIT7.3“ →
+        /// 144) ↔ ime fajla / r8 lista; (4) brojevi kola; (5) referenca r8 sa bar jednom cifrom. Stanica sama (uputna, mesto) nikad nije znak.
+        /// Suprotan znak (druga r62, drugi broj voza) poništava vezu.
+        /// </summary>
+        internal static int Bodovi(Cit7Zahtev z, ZapisLista k, List<string> osnov, List<ZapisLista> svi, string fajlCit7)
         {
             var b = 0;
             if (Cif(z.Broj).Length >= 5 && Cif(z.Broj) == Cif(k.Broj) && Cif(z.Stanica).Length >= 5 && Cif(z.Stanica) == Cif(k.Stanica))
             { b += 100; osnov.Add("identifikacija r62 " + z.Identifikacija); }
-            else if (Cif(z.Broj).Length == 0 && IstaIdBezBroja(z, k) && svi.Count(x => IstaIdBezBroja(z, x)) == 1)
+            else if ((Cif(z.Broj).Length == 0 || Cif(k.Broj).Length == 0) && IstaIdBezBroja(z, k) && svi.Count(x => IstaIdBezBroja(z, x)) == 1)
             { b += 60; osnov.Add("identifikacija bez broja otpravljanja " + z.Identifikacija + " (jedini list te stanice i preduzeća)"); }
             var zajednicka = z.BrojeviKola.Intersect(k.Kola).Count();
             if (zajednicka > 0) { b += 60; osnov.Add("brojevi kola (" + zajednicka + ")"); }
-            // referenca pošiljaoca (r8) u tekstu CIT 7 – bez opštih reči („Train no:“, „Ref.“), sa bar jednom cifrom i slovom ili 6+ znakova
+            // pošiljalac i primalac iz „Podaci o pošiljci“ CIT 7 = r1 i r4 lista (oba)
+            if (Slicno(NazivStrane(z.Posiljalac), NazivStrane(k.R1)) && Slicno(NazivStrane(z.Primalac), NazivStrane(k.R4)))
+            { b += 50; osnov.Add("pošiljalac i primalac (r1/r4)"); }
+            // broj voza iz imena fajla CIT 7 ↔ ime fajla / r8 lista
+            var voz7 = Dosije.Vozovi(Path.GetFileName(fajlCit7 ?? ""));
+            var vozL = Dosije.Vozovi(Path.GetFileName((k.Fajl ?? "").Split('/', '\\').Last()), k.R8);
+            if (voz7.Count > 0 && voz7.Overlaps(vozL)) { b += 50; osnov.Add("broj voza " + voz7.Intersect(vozL).First() + " (ime fajla)"); }
+            // referenca pošiljaoca (r8) u tekstu CIT 7 – bez opštih reči („Train no:“, „Ref.“); v3.3.0 (B2, UID 1624 „POGGIO RUSCO“): mora imati cifru
             var r8 = Regex.Replace(Kljuc(k.R8), @"^(train no|train|zug nr|ref|reference|referenca|referenz|order|nalog)\s*", "").Trim();
-            if (r8.Length >= 4 && (Regex.IsMatch(r8, @"\d") && Regex.IsMatch(r8, "[a-z]") || r8.Length >= 6)
+            if (r8.Length >= 4 && Regex.IsMatch(r8, @"\d") && (Regex.IsMatch(r8, "[a-z]") || r8.Length >= 6)
                 && (" " + Kljuc(z.Tekst) + " ").Contains(" " + r8 + " "))
             { b += 50; osnov.Add("referenca r8 „" + k.R8 + "“"); }
+            if (b > 0 && SuprotanZnak(z, k, fajlCit7)) { osnov.Clear(); return 0; }
             return b;
         }
+
+        /// <summary>v3.3.0 (B2): suprotan znak – obe strane imaju punu identifikaciju r62 i ona se razlikuje, ili oba imaju broj voza i on se razlikuje.</summary>
+        internal static bool SuprotanZnak(Cit7Zahtev z, ZapisLista k, string fajlCit7)
+        {
+            if (Cif(z.Broj).Length >= 5 && Cif(k.Broj).Length >= 5 && Cif(z.Stanica).Length >= 5 && Cif(k.Stanica).Length >= 5
+                && (Cif(z.Broj) != Cif(k.Broj) || Cif(z.Stanica) != Cif(k.Stanica))) return true;
+            var voz7 = Dosije.Vozovi(Path.GetFileName(fajlCit7 ?? ""));
+            var vozL = Dosije.Vozovi(Path.GetFileName((k.Fajl ?? "").Split('/', '\\').Last()), k.R8);
+            return voz7.Count > 0 && vozL.Count > 0 && !voz7.Overlaps(vozL);
+        }
+
         private static List<string> Razlike(Cit7Zahtev z, ZapisLista k)
         {
             var r = new List<string>();

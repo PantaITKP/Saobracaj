@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Data.SqlClient;
 using System.Linq;
@@ -67,7 +67,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
             StringAssert.StartsWith(n.PrevozniPut, "Wanne-Eickel – Novi Sad ranžirna (Subotica gr. →");
             Assert.IsTrue(n.PrevozniPut.Length <= NajavaIzTmp.MaxPrevozniPut);
             var zaProveru = NajavaIzTmp.ZaProveru(n);
-            CollectionAssert.AreEqual(new[] { "Pošiljalac – upisan Kombinovani prevoz – proveriti i dopuniti (pošiljaoca (r1) agent ne čuva)",
+            CollectionAssert.AreEqual(new[] { "Pošiljalac – upisan Kombinovani prevoz – proveriti i dopuniti (agent nema pošiljaoca (r1) za ovu grupu)",
                 "NHM – prazno (agent nije pronašao NHM)", "NHM 2 – prazno" }, zaProveru, string.Join(" | ", zaProveru));
         }
 

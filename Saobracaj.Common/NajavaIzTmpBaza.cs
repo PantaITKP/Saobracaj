@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Data.SqlClient;
@@ -73,6 +73,8 @@ namespace Saobracaj.Common
             m = JsonP.Match(json); if (m.Success) l.Prazna = m.Groups[1].Value == "true";
             m = JsonSm.Match(json); if (m.Success) l.Smer = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
             m = JsonVl.Match(json); if (m.Success) l.VrstaLista = m.Groups[1].Value;
+            m = System.Text.RegularExpressions.Regex.Match(json, "\"pos\"\\s*:\\s*(\\d+)"); if (m.Success) l.Posiljalac = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
+            m = System.Text.RegularExpressions.Regex.Match(json, "\"pri\"\\s*:\\s*(\\d+)"); if (m.Success) l.Primalac = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
             return l;
         }
 
@@ -94,6 +96,7 @@ namespace Saobracaj.Common
                 SerijaKola1 = Str(r, "SerijaKola1"), SerijaKola2 = Str(r, "SerijaKola2"), RIDBroj1 = Str(r, "RIDBroj1"), RIDBroj2 = Str(r, "RIDBroj2"),
                 OMBroj1 = Str(r, "OMBroj1"), OMBroj2 = Str(r, "OMBroj2"),
                 NajavaID1 = Int(r, "NajavaID1"), NajavaID2 = Int(r, "NajavaID2"),
+                PosiljalacID1 = Int(r, "PosiljalacID1"), PosiljalacID2 = Int(r, "PosiljalacID2"), PrimalacID1 = Int(r, "PrimalacID1"), PrimalacID2 = Int(r, "PrimalacID2"),
             };
             foreach (DataRow x in Tabela(c, tx, "SELECT TekstIzDokumenta FROM planiranje.tmpJobsPolje WHERE JobID = @id AND TeretnicaID IS NULL AND Kolona LIKE N'TL:%' ORDER BY ID", "@id", id).Rows)
                 p.Listovi.Add(ListIzJsona(x.IsNull(0) ? "" : Convert.ToString(x[0])));

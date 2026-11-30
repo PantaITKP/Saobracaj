@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -18,6 +18,8 @@ namespace Saobracaj.Agent.CimProvera
         public string Naslov = "";
         public string Posiljalac = "";
         public DateTime Vreme;
+        /// <summary>v3.3.0 (A1): tekst maila (ID najave kao znak iz sadržaja).</summary>
+        public string Telo = "";
     }
 
     /// <summary>
@@ -41,6 +43,16 @@ namespace Saobracaj.Agent.CimProvera
             public bool Digitalni { get; set; }
             /// <summary>Greške (bez napomena i internih nalaza) kao „pravilo|rubrika“.</summary>
             public List<string> Nalazi { get; set; } = new List<string>();
+            // v3.3.0 (A2): podaci za „isti list“ kada r62 nije čitljiva – otpravna, uputna, pošiljalac, primalac, broj kola, kola, datum r29
+            /// <summary>r62 kao cifre (zemlja+stanica+preduzeće+broj) kada je ceo broj pročitan; prazno inače.</summary>
+            public string R62 { get; set; } = "";
+            public string Posiljalac { get; set; } = "";
+            public string Primalac { get; set; } = "";
+            public string Otpravna { get; set; } = "";
+            public string Uputna { get; set; } = "";
+            public int BrojKola { get; set; }
+            public List<string> Kola { get; set; } = new List<string>();
+            public string Datum29 { get; set; } = "";
         }
 
         public sealed class Posiljka
@@ -58,6 +70,12 @@ namespace Saobracaj.Agent.CimProvera
             /// <summary>Prateći dokumenti iz ranijih mailova (bez tovarnih listova) – priloženost na celom dosijeu.</summary>
             public List<Dokument> Dokumenti { get; set; } = new List<Dokument>();
             public List<ListZapis> Listovi { get; set; } = new List<ListZapis>();
+            /// <summary>v3.3.0 (A1): brojevi vozova iz dokumenata i imena fajlova („ex144“, „141F“, „voz 279“ → 144, 141, 279).</summary>
+            public List<string> Vozovi { get; set; } = new List<string>();
+            /// <summary>v3.3.0 (A1): ID najave („ID 1727“) iz naslova i teksta maila.</summary>
+            public List<string> IdNajave { get; set; } = new List<string>();
+            /// <summary>v3.3.0 (A3): vreme svakog maila dosijea (oznaka → vreme) – dokumenti starijeg dana se vezuju samo po sadržaju.</summary>
+            public Dictionary<string, DateTime> VremenaMailova { get; set; } = new Dictionary<string, DateTime>();
         }
 
         public List<Posiljka> Posiljke { get; set; } = new List<Posiljka>();
@@ -94,8 +112,59 @@ namespace Saobracaj.Agent.CimProvera
             return N(t);
         }
 
-        /// <summary>Opšti, kratak naslov („CIM“, „CUV“, „Documents“) – sam nije dovoljan za vezu.</summary>
-        private static bool OpstiNaslov(string n) => n.Length < 6 || Regex.IsMatch(n, @"^(cim|cuv|cim cuv|documents?|dokumenta(cija)?|tovarni list|fw|scan\w*)$");
+        /// <summary>
+        /// Opšti naslov („CIM“, „Najava voza“, „Status najave“, „Dokumentacija“, „instrukcije“, „Slike“, „voy …“, prazan, samo „RE:“) – ista osoba ga šalje
+        /// za različite vozove. v3.3.0 (A1): takav naslov nikad ne spaja dokumente; dosije se gradi samo po sadržaju.
+        /// </summary>
+        internal static bool OpstiNaslov(string n)
+        {
+            n = (n ?? "").Trim();
+            return n.Length < 6
+                   || Regex.IsMatch(n, @"^(cim|cuv|cim cuv|cim i cuv|documents?|dokumenta(cija)?|dokumenti|tovarni list|tovarni listovi|fw|re|scan\w*|slike|slika|photos?|pictures?)$")
+                   || Regex.IsMatch(n, @"^(najava voza|najava|status najave|instrukcije|cim instrukcije|cuv instrukcije|instructions?|cim instructions?|train announcement|announcement|najava vlaka)$")
+                   || Regex.IsMatch(n, @"^voy\b");
+        }
+
+        // ------------------------------------------------------------------------------------------- znaci iz sadržaja (v3.3.0, A1)
+
+        /// <summary>
+        /// Brojevi vozova iz teksta ili imena fajla: „ex144“, „ex 268“, „144E“, „141F“, „144.1.E-KP…“, „voz 279“, „train no. 141“, „CUV_144_1“ → 144, 268, 141, 279.
+        /// Godine (19xx/20xx) i datumi se ne uzimaju.
+        /// </summary>
+        internal static HashSet<string> Vozovi(params string[] tekstovi)
+        {
+            var s = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var t0 in tekstovi.Where(x => !string.IsNullOrWhiteSpace(x)))
+            {
+                var t = Regex.Replace(t0, @"\d{1,2}[./]\d{1,2}[./]\d{2,4}", " ");   // datumi
+                foreach (Match m in Regex.Matches(t, @"(?i)(?<![\p{L}\d])ex\s?(\d{3,4})(?!\d)")) s.Add(m.Groups[1].Value);
+                foreach (Match m in Regex.Matches(t, @"(?i)(?<![\p{L}\d.])(\d{3})(?:\s?|[._]1[._])([EF])(?![\p{L}])")) s.Add(m.Groups[1].Value);
+                foreach (Match m in Regex.Matches(t, @"(?i)(?<![\p{L}])(?:voz|voza|vlak|train|zug|vonat)\s*(?:br\.?|no\.?|nr\.?|broj|number)?\s*[:#]?\s*(\d{3,4})(?![\d.,/])")) s.Add(m.Groups[1].Value);
+                foreach (Match m in Regex.Matches(t, @"(?i)(?<![\p{L}])(?:cim|cuv|cit\s?7)[\s_.]*(?:1[._])?(\d{3})(?!\d)")) s.Add(m.Groups[1].Value);
+            }
+            s.RemoveWhere(x => Regex.IsMatch(x, @"^(19|20)\d\d$") || x.TrimStart('0').Length < 2);
+            return s;
+        }
+
+        /// <summary>ID najave („ID 1727“, „ID: 1737“, „Najava broj 261685“) iz naslova i teksta.</summary>
+        internal static HashSet<string> IdNajave(params string[] tekstovi)
+        {
+            var s = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var t in tekstovi.Where(x => !string.IsNullOrWhiteSpace(x)))
+            {
+                foreach (Match m in Regex.Matches(t, @"(?<![\p{L}\d])ID\s*(?:broj\s*)?[:#.]?\s*(\d{3,6})(?!\d)")) s.Add(m.Groups[1].Value);
+                foreach (Match m in Regex.Matches(t, @"(?i)najava\s+broj\s*[:#.]?\s*(\d{4,7})(?!\d)")) s.Add(m.Groups[1].Value);
+            }
+            return s;
+        }
+
+        private static IEnumerable<string> VozoviDokumenata(IEnumerable<Dokument> docs) =>
+            docs.SelectMany(d => Vozovi(Path.GetFileName((d.Fajl ?? "").Split('/', '\\').Last())))
+                .Concat(Listovi(docs).SelectMany(c => Vozovi(Motor.RubrikaLista(c, "8")?.Tekst, Motor.RubrikaLista(c, "15")?.Tekst)))
+                .Distinct();
+
+        /// <summary>Isti dan (lokalno vreme) – dosije ne ide preko dana bez znaka iz sadržaja (A3).</summary>
+        private static bool IstiDan(DateTime a, DateTime b) => a.Date == b.Date;
 
         private static string R8(CimList c)
         {
@@ -132,25 +201,68 @@ namespace Saobracaj.Agent.CimProvera
             var kljucevi = listovi.Select(Ponavljanja.KljucLista).Where(k => k != null).ToList();
             var r8 = listovi.Select(R8).Where(x => x.Length > 0).ToList();
             var kola = Kola(docs).ToList();
+            // v3.3.0 (A1): znaci iz sadržaja – broj voza (dokument, ime fajla, naslov) i ID najave
+            var vozovi = new HashSet<string>(VozoviDokumenata(docs).Concat(Vozovi(mail.Naslov)));
+            var ids = IdNajave(mail.Naslov, mail.Telo);
+            var opsti = OpstiNaslov(naslov);
+            // jaki znaci (ključ/r62, kola, ID najave, r8 sa cifrom) svih dosijea imaju prednost nad slabijim (broj voza, nit, naslov) – dva prolaza
             foreach (var p in aktivne)
             {
-                if (mail.Prethodni.Any(x => p.MessageIds.Contains(x))) { razlog = "nit (In-Reply-To/References)"; return p; }
+                // v3.3.0 (A3): dosije ranijeg dana se vezuje samo po r62 / ključu lista, brojevima kola ili ID-u najave
+                var istiDan = IstiDan(p.Poslednji, mail.Vreme);
                 if (kljucevi.Any(k => p.Kljucevi.Contains(k))) { razlog = "isti tovarni list (" + kljucevi.First(k => p.Kljucevi.Contains(k)) + ")"; return p; }
-                var istiR8 = r8.FirstOrDefault(x => p.R8.Contains(x));
-                if (istiR8 != null) { razlog = "r8 „" + istiR8 + "“"; return p; }
                 var zajednickaKola = kola.Count(k => p.Kola.Contains(k));
                 if (zajednickaKola >= 3) { razlog = zajednickaKola + " ista broja kola"; return p; }
-                if (naslov.Length > 0 && p.Naslovi.Contains(naslov))
-                {
-                    if (!OpstiNaslov(naslov)) { razlog = "naslov „" + naslov + "“"; return p; }
-                    // kratak opšti naslov („CIM“) uz još jedan znak: isti pošiljalac lista
-                    if (listovi.Select(Posiljalac).Any(x => x.Length > 0 && p.Posiljaoci.Contains(x))) { razlog = "naslov „" + naslov + "“ i isti pošiljalac"; return p; }
-                }
-                // naslov pominje pošiljaoca lista iz dosijea („CIM YU DIN COMMERCE“ ↔ r1 „Yu Din Commerce D.o.o“)
-                var pos = p.Posiljaoci.FirstOrDefault(x => x.Length >= 6 && (" " + naslov + " ").Contains(" " + x + " "));
-                if (pos != null) { razlog = "naslov pominje pošiljaoca „" + pos + "“"; return p; }
+                var istiId = ids.FirstOrDefault(x => p.IdNajave.Contains(x));
+                if (istiId != null) { razlog = "ID najave " + istiId; return p; }
+                // različit broj voza je suprotan znak – nit i r8 tada ne spajaju (prepiska „Status najave“ nosi više vozova)
+                var drugiVoz = vozovi.Count > 0 && p.Vozovi.Count > 0 && !vozovi.Overlaps(p.Vozovi);
+                var istiR8 = r8.FirstOrDefault(x => p.R8.Contains(x) && Regex.IsMatch(x, @"\d"));
+                if (istiR8 != null && !drugiVoz && istiDan) { razlog = "r8 „" + istiR8 + "“"; return p; }
+            }
+            foreach (var p in aktivne)
+            {
+                var istiDan = IstiDan(p.Poslednji, mail.Vreme);
+                var drugiVoz = vozovi.Count > 0 && p.Vozovi.Count > 0 && !vozovi.Overlaps(p.Vozovi);
+                var istiVoz = vozovi.Count > 0 && vozovi.Overlaps(p.Vozovi);
+                if (istiVoz && istiDan) { razlog = "broj voza " + vozovi.First(x => p.Vozovi.Contains(x)); return p; }
+                // nit (In-Reply-To/References): istog dana i bez suprotnog znaka; inače samo uz znak iz sadržaja (gore)
+                if (mail.Prethodni.Any(x => p.MessageIds.Contains(x)) && istiDan && !drugiVoz) { razlog = "nit (In-Reply-To/References)"; return p; }
+                // naslov sam nikad ne spaja – neopšti naslov je kandidat, spaja se tek uz znak iz sadržaja (ključ, kola, ID, voz – gore) ili isti pošiljalac lista istog dana
+                if (!opsti && naslov.Length > 0 && p.Naslovi.Contains(naslov) && istiDan && !drugiVoz
+                    && listovi.Select(Posiljalac).Any(x => x.Length > 0 && p.Posiljaoci.Contains(x))) { razlog = "naslov „" + naslov + "“ i isti pošiljalac lista"; return p; }
             }
             return null;
+        }
+
+        /// <summary>
+        /// v3.3.0 (A1, A3): prateći dokumenti dosijea koji važe za ovaj mail. Dokument drugog voza (broj voza u imenu ili sadržaju ≠ vozovi maila) se nikad
+        /// ne uzima; dokument ranijeg dana samo uz isti r62 ili ista kola (≥ 3 ili ≥ 50 % spiska); istog dana – i bez toga, ako nije drugog voza.
+        /// </summary>
+        public static List<Dokument> DokumentiZaMail(Posiljka p, MailZaDosije mail, List<Dokument> docs, out List<string> odbijeni)
+        {
+            odbijeni = new List<string>();
+            var rez = new List<Dokument>();
+            if (p == null) return rez;
+            var vozovi = new HashSet<string>(VozoviDokumenata(docs).Concat(Vozovi(mail.Naslov)));
+            var kola = new HashSet<string>(Kola(docs));
+            var r62 = new HashSet<string>(Listovi(docs).Select(c => Regex.Replace((c.R62?.Zemlja ?? "") + (c.R62?.Stanica ?? "") + (c.R62?.Preduzece ?? "") + (c.R62?.Broj ?? ""), @"\D", "")).Where(x => x.Length >= 12));
+            foreach (var d in DokumentiIzDosijea(p))
+            {
+                var vozDok = Vozovi(Path.GetFileName((d.Fajl ?? "").Split('/', '\\').Last()));
+                var kolaDok = d.Spisak.SelectMany(s => s.Kola.Select(k => Regex.Replace(k.Broj ?? "", @"\D", ""))).Concat(d.Cit7?.BrojeviKola.Select(k => Regex.Replace(k ?? "", @"\D", "")) ?? Enumerable.Empty<string>())
+                    .Where(k => k.Length == 12).Distinct().ToList();
+                var r62Dok = d.Spisak.Select(s => Regex.Replace((s.R62?.Zemlja ?? "") + (s.R62?.Stanica ?? "") + (s.R62?.Preduzece ?? "") + (s.R62?.Broj ?? ""), @"\D", ""))
+                    .Concat(d.Cit7 != null ? new[] { Regex.Replace(d.Cit7.Zemlja + d.Cit7.Stanica + d.Cit7.Preduzece + d.Cit7.Broj, @"\D", "") } : new string[0]).Where(x => x.Length >= 12).ToList();
+                var istih = kolaDok.Count(kola.Contains);
+                var poSadrzaju = r62Dok.Any(r62.Contains) || istih >= 3 || (kolaDok.Count > 0 && istih * 2 >= kolaDok.Count);
+                var drugiVoz = vozDok.Count > 0 && vozovi.Count > 0 && !vozDok.Overlaps(vozovi);
+                var vreme = p.VremenaMailova.TryGetValue(d.IzMaila ?? "", out var v) ? v : (DateTime?)null;
+                var istiDan = vreme.HasValue && IstiDan(vreme.Value, mail.Vreme);
+                if (poSadrzaju && !drugiVoz || istiDan && !drugiVoz && (kolaDok.Count == 0 || istih > 0 || kola.Count == 0)) rez.Add(d);
+                else odbijeni.Add(d.Tip + " (" + d.Fajl + ", " + d.IzMaila + ": " + (drugiVoz ? "drugi voz " + string.Join("/", vozDok) : !istiDan ? "raniji dan bez istog r62 i kola" : "druga kola") + ")");
+            }
+            return rez;
         }
 
         /// <summary>Zapis maila u dosije (nova pošiljka ako p == null): nit, naslov, ključevi, r8, kola, prateći dokumenti i nalazi listova.</summary>
@@ -167,6 +279,11 @@ namespace Saobracaj.Agent.CimProvera
             Dodaj(p.R8, listovi.Select(R8));
             Dodaj(p.Posiljaoci, listovi.Select(Posiljalac));
             Dodaj(p.Kola, Kola(docs));
+            // v3.3.0 (A1, A3): broj voza, ID najave i vreme maila
+            Dodaj(p.Vozovi, VozoviDokumenata(docs).Concat(Vozovi(mail.Naslov)));
+            Dodaj(p.IdNajave, IdNajave(mail.Naslov, mail.Telo));
+            if (p.VremenaMailova == null) p.VremenaMailova = new Dictionary<string, DateTime>();
+            p.VremenaMailova[mail.Oznaka] = mail.Vreme;
             foreach (var d in docs.Where(d => !TipDokumenta.JeTovarniList(d.Tip) && !d.IzDosijea && d.Tip != TipDokumenta.Ostalo))
                 if (!p.Dokumenti.Any(x => x.Tip == d.Tip && x.Fajl == d.Fajl && x.Strane.SequenceEqual(d.Strane)))
                     p.Dokumenti.Add(new Dokument { Tip = d.Tip, Fajl = d.Fajl, Strane = d.Strane.ToList(), Opis = d.Opis, Carinski = d.Carinski, Spisak = d.Spisak, Izvor = d.Izvor, IzMaila = mail.Oznaka });
@@ -181,6 +298,9 @@ namespace Saobracaj.Agent.CimProvera
                         Digitalni = l.Dokument?.Izvor != "ocr",
                         // v2.8.4: samo greške – napomene (ISO šifra zemlje i sl.) ne ulaze u „ispravljeno / ostalo neispravljeno“
                         Nalazi = l.Nalazi.Where(n => n.Tezina == Tezina.Greska && !n.SamoInterno).Select(n => n.Pravilo + "|" + n.Rubrika).Distinct().ToList(),
+                        R62 = R62Cifre(l.Cim), Posiljalac = N(l.Cim.R1?.Naziv), Primalac = N(l.Cim.R4?.Naziv),
+                        Otpravna = N(Motor.RubrikaLista(l.Cim, "16")?.Tekst), Uputna = N(Motor.RubrikaLista(l.Cim, "10")?.Tekst),
+                        BrojKola = KolaLista(l.Cim).Count, Kola = KolaLista(l.Cim), Datum29 = l.Cim.R29?.Datum ?? "",
                     });
                 }
             return p;
@@ -211,7 +331,9 @@ namespace Saobracaj.Agent.CimProvera
                 var sken = l.Dokument?.Izvor == "ocr";
                 var raniji = p.Listovi.Where(x => k != null && x.Kljuc == k).OrderByDescending(x => x.Vreme).FirstOrDefault();
                 // skenirana i overena verzija: sken, u dosijeu proveren digitalni list (isti ključ, ili jedini digitalni list kada r62 skena nije pouzdana)
-                var digitalni = sken ? (p.Listovi.Where(x => x.Digitalni && (x.Kljuc == k || k == null || !k.StartsWith("r62:"))).OrderByDescending(x => x.Vreme).FirstOrDefault()) : null;
+                // v3.3.0 (A2, UID 1647 Gdynia → Surčin proglašen overenom verzijom CUV-a ex130): samo kada se slaže r62; bez čitljive r62 – iste otpravna,
+                // uputna, pošiljalac i primalac i bar jedno od: isti broj kola, ista kola, isti datum r29. Inače je to drugi list.
+                var digitalni = sken ? (p.Listovi.Where(x => x.Digitalni && (x.Kljuc == k || ((k == null || !k.StartsWith("r62:")) && IstiListPoSadrzaju(x, l.Cim, out _)))).OrderByDescending(x => x.Vreme).FirstOrDefault()) : null;
                 if (digitalni != null && (raniji == null || raniji.Digitalni))
                 {
                     l.DosijeVeza = digitalni.Oznaka; l.OverenaVerzija = true;
@@ -233,6 +355,41 @@ namespace Saobracaj.Agent.CimProvera
                     : "Ovo je nova verzija tovarnog lista od " + raniji.Vreme.ToString("dd.MM.yyyy") + ". Ispravljeno: " + Lista(ispravljeno) + ". Ostalo neispravljeno: " + Lista(ostalo) + ".");
             }
             if (uvodi.Count > 0) r.UvodDosijea = string.Join(Environment.NewLine, uvodi.Distinct());
+        }
+
+        /// <summary>r62 kao cifre kada je pročitana cela (zemlja 2, stanica ≥ 5, preduzeće 4, broj ≥ 5) i pouzdana; inače prazno.</summary>
+        internal static string R62Cifre(CimList c)
+        {
+            var r = c?.R62;
+            if (r == null || r.NepouzdanaZaOdluke) return "";
+            string C(string s) => Regex.Replace(s ?? "", @"\D", "");
+            return C(r.Zemlja).Length == 2 && C(r.Stanica).Length >= 5 && C(r.Preduzece).Length == 4 && C(r.Broj).Length >= 5 ? C(r.Zemlja) + C(r.Stanica) + C(r.Preduzece) + C(r.Broj) : "";
+        }
+
+        private static List<string> KolaLista(CimList c) =>
+            (c?.R18?.Stavke ?? new List<SifraTekst>()).Select(x => Regex.Replace((x.Sifra ?? "") + (x.Tekst ?? ""), @"\D", "")).Where(x => x.Length == 12).Distinct().ToList();
+
+        /// <summary>
+        /// v3.3.0 (A2): da li je list <paramref name="c"/> isti tovarni list kao raniji zapis dosijea. Isti r62 → da; različit r62 → ne. Kada r62 nije
+        /// čitljiva na jednom od njih: moraju se slagati otpravna, uputna, pošiljalac i primalac, i bar jedno od: broj kola, ista kola, datum r29.
+        /// </summary>
+        internal static bool IstiListPoSadrzaju(ListZapis x, CimList c, out string zasto)
+        {
+            zasto = "";
+            if (x == null || c == null) { zasto = "nema podataka"; return false; }
+            var r62 = R62Cifre(c);
+            if (r62.Length > 0 && (x.R62 ?? "").Length > 0) { zasto = r62 == x.R62 ? "isti r62" : "različit r62"; return r62 == x.R62; }
+            bool Isto(string a, string b) => !string.IsNullOrWhiteSpace(a) && !string.IsNullOrWhiteSpace(b) && (a == b || Cit7Provera.Slicno(a, b));
+            var otp = N(Motor.RubrikaLista(c, "16")?.Tekst); var up = N(Motor.RubrikaLista(c, "10")?.Tekst);
+            var pos = N(c.R1?.Naziv); var prim = N(c.R4?.Naziv);
+            if (!(Isto(otp, x.Otpravna) && Isto(up, x.Uputna) && Isto(pos, x.Posiljalac) && Isto(prim, x.Primalac))) { zasto = "otpravna, uputna, pošiljalac ili primalac se ne slažu"; return false; }
+            var kola = KolaLista(c);
+            var bk = kola.Count;
+            if (bk > 0 && x.BrojKola > 0 && bk == x.BrojKola) { zasto = "isti broj kola"; return true; }
+            if (kola.Count > 0 && (x.Kola?.Count ?? 0) > 0 && kola.Intersect(x.Kola).Count() * 2 >= Math.Min(kola.Count, x.Kola.Count)) { zasto = "ista kola"; return true; }
+            if (!string.IsNullOrEmpty(c.R29?.Datum) && c.R29.Datum == x.Datum29) { zasto = "isti datum r29"; return true; }
+            zasto = "nema potvrde (broj kola, kola, datum r29)";
+            return false;
         }
 
         private static IEnumerable<string> Sortiraj(IEnumerable<string> rubrike) =>

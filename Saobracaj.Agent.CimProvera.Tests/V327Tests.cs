@@ -111,8 +111,11 @@ namespace Saobracaj.Agent.CimProvera.Tests
         {
             // krug „Re: Lukavac02 (NHM 2836)“ 14.11. 15:49 – u 3.2.6 DOLAZAK
             var d = IzvlacenjeDogadjaja.Izvuci("Re: Lukavac02 (NHM 2836)", "In this case, arrival in Subotica is expected tomorrow afternoon/evening.", new DateTimeOffset(2026, 11, 14, 15, 49, 0, TimeSpan.FromHours(1)), "cargo.ba");
-            Assert.IsTrue(d.Any(x => x.Tip == "ETA" && x.MestoTekst == "Subotica"), string.Join(" | ", d));
+            // v3.3.0 (I): „tomorrow afternoon/evening“ nema sat – nije ni ETA ni DOLAZAK
+            Assert.IsFalse(d.Any(x => x.Tip == "ETA"), string.Join(" | ", d));
             Assert.IsFalse(d.Any(x => x.Tip == "DOLAZAK"), string.Join(" | ", d));
+            var s = IzvlacenjeDogadjaja.Izvuci("Re: Lukavac02 (NHM 2836)", "In this case, arrival in Subotica is expected tomorrow at 16:00.", new DateTimeOffset(2026, 11, 14, 15, 49, 0, TimeSpan.FromHours(1)), "cargo.ba");
+            Assert.IsTrue(s.Any(x => x.Tip == "ETA" && x.MestoTekst == "Subotica"), string.Join(" | ", s));
         }
 
         [TestMethod]

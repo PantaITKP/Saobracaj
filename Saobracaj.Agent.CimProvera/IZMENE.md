@@ -1,5 +1,20 @@
 ﻿# CimProvera – izmene programa
 
+## 2026-11-30 – 3.3.0: ispravke posle prvog dana na pravom saobraćaju (30.11.) i domaći tovarni list K501 (ODLUKE 17.17)
+
+- **A (dosije, 2299/1647):** opšti naslov („Najava voza“, „Status najave“, „Dokumentacija“, „instrukcije“, „Slike“, „voy …“, prazan) nikad ne spaja; dosije po sadržaju (ključ/r62, kola ≥ 3, ID najave, broj voza, r8 sa cifrom); nit istog dana bez suprotnog znaka; drugi broj voza je suprotan znak; dokumenti iz dosijea samo istog voza, raniji dan samo uz r62/kola; „overena verzija“ samo uz isti r62 (ili iste otpravna/uputna/pošiljalac/primalac i broj kola/kola/r29); veza mimo ključa koja nosi druge stanice → drugi tovarni list (nov posao, INTERNO); nova verzija lista nikad ne menja Otpravnu/Uputnu/Stanicu1/Stanicu2 postojeće grupe.
+- **B (CIT 7):** veza po r62 i kada list nema broj otpravljanja, po pošiljaocu i primaocu (r1/r4), po broju voza iz imena fajla, kola, r8 samo sa cifrom; suprotan znak (druga r62 / drugi voz) poništava vezu; nikad samo po dosijeu ili stanici; nepovezan CIT 7 čeka list (stanje\cit7_cekaju.json) i primenjuje se kad list stigne; datum CIT 7 samo napomena; Box 13/50 u Napomenu; Box 4 → primalac grupe.
+- **C (parovi):** provera para posle svakog upisa maila (i za postojeće poslove) i jednom dnevno pre sažetka; znaci: kola ≥ 80 %, primalac dolaska = pošiljalac odlaska, ponuda, ID, oznaka voza; datum nije uslov; samo ista stanica → INTERNO „predlog para“; posao sa najavom/ručnim izmenama ostaje, drugi se pripaja.
+- **D (veliki PDF, 1647):** vidljiv tekst PDF-a ima prednost nad OCR-om; tekst sa svih strana (do 400), OCR do 60. strane; poljski „Wykaz wagonów“ (broj kola 4+7 + kontrolna cifra, mase u kg); strana sa kolima i masama je spisak i kada ime fajla kaže „invoice/cim“.
+- **E:** spiskovi različitih vozova se ne sabiraju (isti r62, isti broj voza ili isti mail); spisak istog ključa bez r62 sa drugim kolima je nova teretnica (F6, teretnica 1580).
+- **F:** neprepoznat obrazac → API (pravilo F); vozila na sopstvenim točkovima (NHM 8601–8606): neto = masa vozila, tara 0; kopija lista po istom MRN-u; „Allegato casella 57“ nije tovarni list; spisak istih kola – jasna napomena; mase iz spiskova jednom po mailu; prazna kola iz r25: neto 0, bruto = tara.
+- **G (K501):** čitač domaćeg tovarnog lista (Word/RTF i Excel sa tekstualnim okvirima, po sadržaju i rasporedu), K-pravila (K27 platilac obavezno, KSRB, K10/K16, K12/K30, K22, K24/K41, K40, K42, K44, K66) umesto pravila CIM-a (i za ZS-DOMACI), platilac iz r27 → PlatilacID.
+- **H:** naziv ŽS stanice u zagradi ima prednost (Niš ranžirna); tara praznih kola iz CUV-a nije neto (1856); pošiljalac/primalac po grupi (OP_928 – kolone PosiljalacID1/2, PrimalacID1/2; bez njih u zapisu TL), „Prebaci u najavu“ ih koristi.
+- **I (događaji):** ETA/ETD samo sa satom; „danas/today“ bez sata nije DOLAZAK/POLAZAK; neizvestan/otkazan polazak nije POLAZAK/ETA; ETA u prošlosti se ne upisuje; „Očekivano vreme prijema“ = ETA; zona samo izričita, inače CET.
+- **J:** INTERNO „Ažuriran posao“ samo uz izmene ili bitno INTERNO; podnožje „Automatska provera agenta CimProvera 3.3.0 (pravila 3.1)“.
+- **L:** `Proveri-ZlatniSkup.ps1`, `Proveri-Testove.ps1`; `Azuriraj-Agenta.ps1` odbija postavljanje bez prolaza testova i zlatnog skupa za build (`-PreskociTestove "<razlog>"`); samoprovera u dnevnom sažetku (predlozi para, CIT 7 koji čeka, invarijante).
+- **SQL:** `Saobracaj\Planiranje\SQL\OP_928_tmp_Posiljalac_Primalac.sql` (nove NULL kolone u planiranje.tmpJobs).
+
 ## 2026-11-29 – 3.2.7: udvostručen posao, događaji na srpskom, Word domaći tovarni list (ODLUKE 17.16; NIJE postavljeno na server)
 
 - **A (1963):** IstiList ne menja posao (izuzetak: Stanica2 iz „u.m. Y“ u naslovu/tekstu maila, odluka 29.11.); kopija lista prepoznaje mase u pogrešnoj jedinici; zaštita pre upisa – dvostruka kola uz spisak i bruto ≠ neto + tara se ne upisuju (INTERNO).

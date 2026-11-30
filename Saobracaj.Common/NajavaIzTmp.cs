@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -26,6 +26,8 @@ namespace Saobracaj.Common
         public bool Prazna;
         public int Smer;
         public string VrstaLista = "";
+        /// <summary>CimProvera 3.3.0 (H3): pošiljalac (r1) i primalac (r4) lista iz zapisa TL („pos“ / „pri“, Partnerji.PaSifra).</summary>
+        public int? Posiljalac, Primalac;
         public int GrupaPosla => Smer == 2 ? 2 : Smer == 1 ? 1 : (Prazna ? 2 : 1);
     }
 
@@ -51,6 +53,12 @@ namespace Saobracaj.Common
         public decimal? Bruto1, Neto1, Tara1, Duzina1, Bruto2, Neto2, Tara2, Duzina2;
         public string SerijaKola1, SerijaKola2, RIDBroj1, RIDBroj2, OMBroj1, OMBroj2;
         public int? NajavaID1, NajavaID2;
+        /// <summary>CimProvera 3.3.0 (H3, OP_928): pošiljalac i primalac po grupi (Partnerji.PaSifra); NULL kada ih agent nije upisao ili kolona ne postoji.</summary>
+        public int? PosiljalacID1, PosiljalacID2, PrimalacID1, PrimalacID2;
+        /// <summary>Pošiljalac grupe: kolona posla, pa zapis TL te grupe.</summary>
+        public int? Posiljalac(int g) => (g == 1 ? PosiljalacID1 : PosiljalacID2) ?? Listovi.Where(l => l.GrupaPosla == g).Select(l => l.Posiljalac).FirstOrDefault(x => x.HasValue);
+        /// <summary>Primalac grupe: kolona posla, pa zapis TL te grupe.</summary>
+        public int? Primalac(int g) => (g == 1 ? PrimalacID1 : PrimalacID2) ?? Listovi.Where(l => l.GrupaPosla == g).Select(l => l.Primalac).FirstOrDefault(x => x.HasValue);
         public List<TmpListZaNajavu> Listovi = new List<TmpListZaNajavu>();
         public List<TmpDogadjajZaNajavu> Dogadjaji = new List<TmpDogadjajZaNajavu>();
 
@@ -490,9 +498,10 @@ namespace Saobracaj.Common
             int? za = (g == 2 || tranzit) ? p.PredajeOperateruID : (p.PredajePartneruID ?? (imaG2 || domaci ? null : p.PredajeOperateruID));
             if (domaci) za = p.PredajeOperateruID ?? p.PredajePartneruID;
             n.PrevoznikZa = Partner(n, "PrevoznikZa", za, s.OznakaPrimalac, "Primalac", s);
-            int? prim = izOveGrupe ? p.PredajePartneruID : null;
+            // CimProvera 3.3.0 (H3): pošiljalac i primalac grupe (r1 / r4) kada ih agent ima; inače kao ranije (primalac = PredajePartneru, pošiljalac = KP)
+            int? prim = p.Primalac(g) ?? (izOveGrupe ? p.PredajePartneruID : null);
             n.Primalac = Partner(n, "Primalac", prim, s.OznakaPrimalac, "Primalac", s);
-            n.Posiljalac = Partner(n, "Posiljalac", null, null, "", s);   // r1 agent ne čuva → Kombinovani prevoz
+            n.Posiljalac = Partner(n, "Posiljalac", p.Posiljalac(g), s.OznakaPosiljalac, "Posiljalac", s);
 
             // roba: NHM grupe; RobaNhm2 = roba povratka (grupa 2) u najavi grupe 1 kada posao ima i povratak
             string nap;
@@ -567,7 +576,7 @@ namespace Saobracaj.Common
             n.AdHoc = false; n.Faktura = ""; n.Zadatak = ""; n.DispecerRID = ""; n.PorudzbinaID = 0; n.TehnologijaID = 1;   // TehnologijaID 1 – kao u ručnim najavama n.DodatnoPorudzbina = ""; n.NapomenaPriprema = "";
 
             // zašto partnera nema (poruka posle upisa)
-            n.Oznaci("Posiljalac", "pošiljaoca (r1) agent ne čuva");
+            if (n.PartnerKP.Contains("Posiljalac")) n.Oznaci("Posiljalac", p.Posiljalac(g).HasValue ? "pošiljalac iz r1 nije u šifarniku partnera" : "agent nema pošiljaoca (r1) za ovu grupu");
             if (n.PartnerKP.Contains("Primalac")) n.Oznaci("Primalac", g == 2 && !tranzit && !domaci ? "KP nije poslednji u lancu (odlazak) – primaoca agent ne čuva" : "agent nije pronašao primaoca");
             if (n.PartnerKP.Contains("Prevoznik")) n.Oznaci("Prevoznik", g == 2 && !tranzit && !domaci ? (izOveGrupe ? "KP je prvi u lancu (odlazak) – u ručnim najavama izvoza „Preuzima od“ je najčešće pošiljalac" : "„Preuzima od“ u poslu je prevoznik grupe 1") : "agent nije pronašao prevoznika od kog KP preuzima");
             if (n.PartnerKP.Contains("PrevoznikZa")) n.Oznaci("PrevoznikZa", "agent nije pronašao kome KP predaje");

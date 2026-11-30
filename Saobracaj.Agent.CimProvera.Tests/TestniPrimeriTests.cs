@@ -590,7 +590,10 @@ namespace Saobracaj.Agent.CimProvera.Tests
             var istiPrimalac = new ZapisLista { Fajl = "A.pdf", R4 = "Primalac B", R10 = "Wien", R12 = "81 01234-5" };
             Assert.IsNull(Cit7Provera.Proveri(r, new List<ZapisLista> { istiPrimalac }, new DateTime(2026, 11, 13), "x").Single().Veza, "uputna/primalac nisu veza");
             var poReferenci = new ZapisLista { Fajl = "B.pdf", R8 = "GK30" };
-            Assert.AreEqual("B.pdf", Cit7Provera.Proveri(r, new List<ZapisLista> { istiPrimalac, poReferenci }, new DateTime(2026, 11, 13), "x").Single().Veza?.Fajl, "referenca r8");
+            // v3.3.0 (B2): list iz RANIJEG maila samo uz jak znak (≥ 60 bodova) – sama referenca r8 (50) nije dovoljna, CIT 7 čeka
+            Assert.IsNull(Cit7Provera.Proveri(r, new List<ZapisLista> { istiPrimalac, poReferenci }, new DateTime(2026, 11, 13), "x").Single().Veza, "sama referenca r8 iz ranijeg maila");
+            var b = new List<string>();
+            Assert.AreEqual(50, Cit7Provera.Bodovi(z, poReferenci, b, new List<ZapisLista> { istiPrimalac, poReferenci }, "CIT7.pdf"), string.Join(", ", b));
             z.BrojeviKola.Add("338407649205");
             var poKolima = new ZapisLista { Fajl = "C.pdf", Kola = { "338407649205", "338407648942" } };
             Assert.AreEqual("C.pdf", Cit7Provera.Proveri(r, new List<ZapisLista> { istiPrimalac, poKolima }, new DateTime(2026, 11, 13), "x").Single().Veza?.Fajl, "brojevi kola");

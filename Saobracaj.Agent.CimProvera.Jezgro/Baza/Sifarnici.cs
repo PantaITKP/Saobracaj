@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Data.SqlClient;
 using System.Globalization;
@@ -100,6 +100,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
 
         /// <summary>v3.1: stari ID iz dbo.stanice → ID u planiranje.OP_Stanice (IzvorniID, uz COALESCE(DuplikatOd, ID)). Za učestalost iz OP_Jobs/TeretnicaStavke.</summary>
         public Dictionary<int, int> StaroUNovo = new Dictionary<int, int>();
+        /// <summary>v3.3.0 (C2): duplikat stanice → glavna stanica (OP_Stanice.DuplikatOd) – ista Stanica2 za par poslova.</summary>
+        public Dictionary<int, int> Duplikati = new Dictionary<int, int>();
 
         /// <summary>
         /// v3.1: stanice iz planiranje.OP_Stanice (samo čitanje). Duplikati (DuplikatOd) se ne nude kao poseban pogodak – njihov naziv vodi na glavnu
@@ -122,7 +124,7 @@ FROM planiranje.OP_Stanice";
                         int? dup = r.IsDBNull(6) ? (int?)null : r.GetInt32(6);
                         int? izv = r.IsDBNull(7) ? (int?)null : r.GetInt32(7);
                         if (izv.HasValue) s.StaroUNovo[izv.Value] = dup ?? id;
-                        if (dup.HasValue) { duplikati.Add((naziv, dup.Value)); continue; }
+                        if (dup.HasValue) { duplikati.Add((naziv, dup.Value)); s.Duplikati[id] = dup.Value; continue; }
                         if (r.GetInt32(8) == 0 && Regex.IsMatch(naziv, @"^(Nema|POČETAK PRUGE|KRAJ PRUGE|Km\s)", RegexOptions.IgnoreCase)) continue;   // nisu stanice
                         s.Stanice.Add(new StanicaZapis
                         {

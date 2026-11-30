@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using UglyToad.PdfPig;
@@ -155,6 +155,33 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             catch { /* PDF se ne otvara – reči ostaju kako su u kešu */ }
         }
 
+        /// <summary>v3.3.0 (D4): najviše strana čiji se tekst čita (klasifikacija svih strana); OCR samo do maxStrana.</summary>
+        internal const int MaxStranaTeksta = 400;
+
+        /// <summary>
+        /// v3.3.0 (D1): strana ima vidljiv tekst PDF-a (ne nevidljivi sloj skenera – režim iscrtavanja 3) sa bar 30 reči od kojih većina ima slova ili cifre.
+        /// </summary>
+        internal static bool VidljivTekst(Page page, List<Rec> reci)
+        {
+            if (reci == null || reci.Count(r => r.Font != "AcroForm") < 30) return false;
+            try
+            {
+                var slova = page.Letters;
+                if (slova.Count == 0) return false;
+                var nevidljivih = slova.Count(l => (int)l.RenderingMode == 3 /* Neither – nevidljiv tekst skenera */);
+                if (nevidljivih * 2 > slova.Count) return false;
+            }
+            catch { return false; }
+            return reci.Count(r => System.Text.RegularExpressions.Regex.IsMatch(r.T ?? "", @"[\p{L}\d]{2}")) * 2 > reci.Count;
+        }
+
+        /// <summary>v3.3.0 (D1): tekst strane liči na tovarni list ili spisak (natpisi CIM/CUV, „Frachtbrief“, „Wagenliste“, r62…) – vredi OCR natpisa obrasca.</summary>
+        private static bool LiciNaObrazac(List<Rec> reci)
+        {
+            var t = " " + Saobracaj.Common.Text.TekstUtil.Kljuc(string.Join(" ", reci.Select(r => r.T))) + " ";
+            return System.Text.RegularExpressions.Regex.IsMatch(t, @" (cim|cuv|frachtbrief|frachtzahler|wagenliste|lettre de voiture|consignment note|tovarni list|list przewozowy|wykaz wagon\w*|przesylki|wagenbrief|sendungs\w*) ");
+        }
+
         private static List<Strana> ProcitajTekst(byte[] pdf, Ocr ocr, int maxStrana, bool uvekOcr, Func<IEnumerable<Rec>, int> brojSidara, bool izWorda = false)
         {
             var rez = new List<Strana>();
@@ -169,10 +196,13 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                         if (t[i] != t[i + 1] || Math.Abs(slova[i].GlyphRectangle.Left - slova[i + 1].GlyphRectangle.Left) > slova[i].GlyphRectangle.Width * 0.5 + 0.5) return t;
                     return new string(t.Where((c, i) => i % 2 == 0).ToArray());
                 }
-                foreach (var page in doc.GetPages().Take(maxStrana))
+                // v3.3.0 (D4, UID 1647 – 120 strana, pročitano 60): tekst PDF-a se čita sa svih strana (jeftino, do 400); OCR (skup) samo do maxStrana –
+                // strana bez teksta posle toga se ne čita (u napomeni strane i logu)
+                foreach (var page in doc.GetPages().Take(Math.Max(maxStrana, MaxStranaTeksta)))
                 {
                     var s = new Strana { Broj = page.Number };
                     double w = page.Width, h = page.Height;
+                    var posleGranice = page.Number > maxStrana;
                     foreach (var wd in page.GetWords())
                     {
                         var t = wd.Text?.Trim();
@@ -234,6 +264,15 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                     }
 
                     var slika = VelikaSlika(page, w, h);
+                    // v3.3.0 (D1, UID 1647 str. 1: tekst CIM-a u PDF-u, a išla je na OCR – r1/r4 „nečitljivi“): vidljiv tekst PDF-a (ne nevidljivi sloj skenera)
+                    // ima prednost nad OCR-om – OCR samo dopunjuje natpise obrasca na mestima bez teksta; strana sa tekstom koja ne liči na obrazac se ne OCR-uje
+                    var vidljiv = VidljivTekst(page, s.Reci);
+                    if (slika != null && vidljiv && brojSidara != null && brojSidara(s.Reci) < 3 && !LiciNaObrazac(s.Reci)) slika = null;
+                    if (slika != null && posleGranice)
+                    {
+                        if (s.Reci.Count == 0) s.Napomena = "strana posle " + maxStrana + ". bez teksta – nije pročitana OCR-om (fakture/MRN se ne čitaju dalje od prepoznavanja)";
+                        slika = null;
+                    }
                     if (slika != null && ocr != null)
                     {
                         List<Rec> ocrReci = null;
@@ -279,6 +318,18 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                             // Sken sa "nevidljivim" tekstom koji je napravio skener (često loš): ako naš OCR prepozna više naziva
                             // rubrika CIM obrasca, koristi se samo naš OCR; inače se tekst iz PDF-a dopunjuje OCR rečima.
                             // Okrenut sken (v2.8.4): tekst skenera je u koordinatama neokrenute strane – koristi se samo OCR.
+                            if (vidljiv && s.Reci.Count > 0)
+                            {
+                                // tekst PDF-a ostaje; OCR samo gde nema teksta (natpisi obrasca sa slike)
+                                var dodato = 0;
+                                if (s.Ugao == 0 && page.Rotation.Value % 360 == 0)
+                                    foreach (var r in ocrReci)
+                                        if (!s.Reci.Any(x => Math.Abs(x.Cx - r.Cx) < 0.015 && Math.Abs(x.Cy - r.Cy) < 0.008)) { s.Reci.Add(r); dodato++; }
+                                s.Napomena += (s.Napomena.Length > 0 ? "; " : "") + "tekst PDF-a ima prednost (OCR dopunio " + dodato + " reči natpisa)";
+                                s.Ugao = 0;
+                                rez.Add(s);
+                                continue;
+                            }
                             if (s.Ugao != 0 || page.Rotation.Value % 360 != 0) { s.Reci = ocrReci; }
                             else if (s.Reci.Count > 0 && brojSidara != null && brojSidara(ocrReci) > brojSidara(s.Reci))
                             {

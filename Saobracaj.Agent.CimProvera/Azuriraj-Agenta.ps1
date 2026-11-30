@@ -23,7 +23,7 @@
 # tek uspostavlja; sledeci poziv uspe) - svaki schtasks poziv ima 3 pokusaja na 5 s; svaka greska (i neocekivana) ispisuje GRESKA i staje,
 # a ako je skripta vec iskljucila zadatak, prvo ga vraca u Enabled.
 # Skripta je namerno bez slova sa kvacicama (PowerShell 5.1 cita .ps1 bez BOM-a kao ANSI).
-param([string]$Build, [string]$Vrati, [switch]$Suvo, [switch]$ProveriKorake, [string[]]$Sql, [string]$Server = '192.168.1.6', [string]$Zadatak = '\Saobracaj\Agent CimProvera')
+param([string]$Build, [string]$Vrati, [switch]$Suvo, [switch]$ProveriKorake, [string[]]$Sql, [string]$Server = '192.168.1.6', [string]$Zadatak = '\Saobracaj\Agent CimProvera', [string]$PreskociTestove)
 
 $ErrorActionPreference = 'Stop'
 $Folder = "\\$Server\Cloude\Agenti\CimProvera"
@@ -148,6 +148,31 @@ Info "na serveru: $verzijaSad"
 Info ($(if ($Vrati) { 'vraca se:  ' } else { 'novi build: ' }) + $verzijaNova)
 if (UVremenuArhiviranja) { Greska 'sada je 5 min oko arhiviranja (07:10 / 15:10) - pokrenuti posle 07:15 / 15:15. Nista nije menjano.' }
 Ok 'van termina arhiviranja'
+
+# v3.3.0 (PROMPT_v3.3.0 tacka L2): postavljanje samo posle prolaza jedinicnih testova (Proveri-Testove.ps1) i zlatnog skupa (Proveri-ZlatniSkup.ps1)
+# za ovaj build; -PreskociTestove "<razlog>" preskace proveru samo uz upisan razlog (log na serveru i lokalno)
+if (-not $Vrati) {
+    $exeBuild = Get-Item (Join-Path $Build 'Saobracaj.Agent.CimProvera.exe')
+    $tr = Join-Path $PSScriptRoot 'TestResults'
+    function DokazTesta($ime, $polje) {
+        $f = Join-Path $tr $ime
+        if (-not (Test-Path $f)) { return "nema $ime (pokrenuti " + $(if ($ime -like 'zlatni*') { 'Proveri-ZlatniSkup.ps1' } else { 'Proveri-Testove.ps1' }) + ")" }
+        $j = Get-Content $f -Raw -Encoding UTF8 | ConvertFrom-Json
+        if (-not $j.prosao) { return "$ime : NIJE PROSAO (palo " + $j.palo + ")" }
+        $v = [DateTime]::ParseExact($j.vreme, 'yyyy-MM-dd HH:mm:ss', $null)
+        if ($v -lt $exeBuild.LastWriteTime) { return "$ime : rezultat (" + $j.vreme + ") je stariji od build-a (" + $exeBuild.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss') + ")" }
+        return $null
+    }
+    $problemi = @((DokazTesta 'jedinicni_poslednji.json'), (DokazTesta 'zlatni_skup_poslednji.json') | Where-Object { $_ })
+    if ($problemi.Count -gt 0) {
+        if (-not $PreskociTestove) { foreach ($p in $problemi) { Info $p }; Greska 'testovi ili zlatni skup nisu prosli za ovaj build - postavljanje odbijeno (ili -PreskociTestove "<razlog>"). Nista nije menjano.' }
+        $red = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss') + '  POSTAVLJANJE BEZ TESTOVA (' + $env:USERNAME + '): ' + $PreskociTestove + ' | ' + ($problemi -join ' | ')
+        New-Item -ItemType Directory -Force $tr | Out-Null
+        Add-Content -Path (Join-Path $tr 'preskoceni_testovi.log') -Value $red -Encoding UTF8
+        if (-not $Suvo -and -not $ProveriKorake) { try { Add-Content -Path (Join-Path $Folder 'logs\azuriranje.log') -Value $red -Encoding UTF8 } catch { Paznja ('red u logs\azuriranje.log nije upisan: ' + $_.Exception.Message) } }
+        Paznja ('testovi se preskacu: ' + $PreskociTestove)
+    } else { Ok 'jedinicni testovi i zlatni skup prosli za ovaj build' }
+}
 $stanje = StanjeZadatka
 Info "zadatak obrade '$Zadatak': $stanje"
 $bioUkljucen = $stanje -ne 'Disabled'

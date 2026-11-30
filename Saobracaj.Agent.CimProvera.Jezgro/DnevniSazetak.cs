@@ -64,6 +64,9 @@ namespace Saobracaj.Agent.CimProvera
                 {
                     ["dokumenata"] = r.Upis.Dokumenata, ["novih"] = r.Upis.NovihPoslova, ["izmenjenih"] = r.Upis.IzmenjenihPoslova, ["istih"] = r.Upis.IstihPoslova,
                     ["teretnica"] = r.Upis.Teretnica, ["stavki"] = r.Upis.Stavki, ["prilozi"] = r.Upis.PrilogaSnimljeno,
+                    // v3.3.0 (L4): samoprovera – invarijante, CIT 7 koji čekaju, predlozi i spajanja parova
+                    ["invarijante"] = r.Upis.InvarijantiZaustavilo, ["cit7_ceka"] = r.Upis.Cit7Ceka, ["cit7_primenjen"] = r.Upis.Cit7Primenjen,
+                    ["predlozi_para"] = r.Upis.PredloziPara, ["spojeno_parova"] = r.Upis.SpojenihParova,
                 };
             // v3.2.3 (B9): folder priloga po poslu nije dostupan – prilog ostaje u arhivi pošte
             if (!string.IsNullOrEmpty(r?.Upis?.PriloziGreska)) o["prilozi_greska"] = r.Upis.PriloziGreska;
@@ -73,6 +76,14 @@ namespace Saobracaj.Agent.CimProvera
             // v3.2.4 (F): strane koje je API odbacio kao ne-tovarni list
             if (r?.Ishod?.ApiOdbacene?.Count > 0) o["api_odbacene"] = new JArray(r.Ishod.ApiOdbacene);
             if (!string.IsNullOrEmpty(izuzetak ?? r?.Greska)) o["greska"] = izuzetak ?? r.Greska;
+            Dodaj(stanje, vreme, o);
+        }
+
+        /// <summary>v3.3.0 (C1): rezultat noćne provere parova (spojeno, predlozi).</summary>
+        public static void ZapisiParove(string stanje, DateTime vreme, int spojeno, int predlozi, string greska = null)
+        {
+            var o = new JObject { ["tip"] = "parovi", ["vreme"] = vreme.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture), ["spojeno"] = spojeno, ["predlozi"] = predlozi };
+            if (greska != null) o["greska"] = greska;
             Dodaj(stanje, vreme, o);
         }
 
@@ -185,6 +196,13 @@ namespace Saobracaj.Agent.CimProvera
             var sumnjivi = mailovi.Where(x => x["sumnjiv"] != null).ToList();
             sb.AppendLine("SUMNJIVI MAILOVI (PHISHING): " + sumnjivi.Count + (sumnjivi.Count > 0 ? " – ne otvarati linkove, obavestiti IT" : ""));
             foreach (var x in sumnjivi) sb.AppendLine("  – UID " + (long)x["uid"] + " „" + (string)x["naslov"] + "“ od " + (string)x["od"] + ": " + (string)x["sumnjiv"]);
+            // v3.3.0 (L4): dnevna samoprovera – poslovi sa jednom grupom i kandidatom za par, CIT 7 koji čeka list, invarijante koje su zaustavile upis
+            int Zbir(string k) => mailovi.Where(x => x["upis"] != null).Sum(x => (int?)x["upis"][k] ?? 0);
+            var nocna = redovi.Where(x => (string)x["tip"] == "parovi").ToList();
+            sb.AppendLine("SAMOPROVERA: predloga para (samo ista stanica) " + (Zbir("predlozi_para") + nocna.Sum(x => (int?)x["predlozi"] ?? 0))
+                + ", spojenih parova " + (Zbir("spojeno_parova") + nocna.Sum(x => (int?)x["spojeno"] ?? 0))
+                + ", CIT 7 čeka list " + Zbir("cit7_ceka") + " (primenjeno čekajućih " + Zbir("cit7_primenjen") + ")"
+                + ", invarijanti zaustavilo upis " + Zbir("invarijante") + (nocna.Count > 0 ? "; noćna provera parova: " + nocna.Count + "×" : ""));
             // v3.2.4 (E): prekidi veze sa sandučetom (lokalno vreme)
             var prekidi = redovi.Where(x => (string)x["tip"] == "prekid").ToList();
             if (prekidi.Count == 0) sb.AppendLine("PREKIDI VEZE SA SANDUČETOM: –");

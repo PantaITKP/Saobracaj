@@ -92,6 +92,8 @@ namespace Saobracaj.Agent.CimProvera
                         if (!word) celije = TabelarniCim.IzExcela(f.Sadrzaj);
                         else if (f.Sadrzaj.Length > 4 && f.Sadrzaj[0] == 'P' && f.Sadrzaj[1] == 'K') try { celije = TabelarniCim.IzWorda(f.Sadrzaj); } catch { celije = null; }
                         var tovarni = celije == null ? null : lc?.TovarniIzTabele(f, celije, word ? "word" : "excel");
+                        // v3.3.0 (G, UID 1650): Excel K501 – popunjen obrazac (podaci u tekstualnim okvirima preko slike obrasca), ne tabela
+                        if (tovarni == null && !word && K501IzExcela(f) is Dokument k501) tovarni = k501;
                         if (tovarni != null) dokumenti.Add(tovarni);
                         else if (!word) dokumenti.AddRange(ExcelCitac.Procitaj(f, pravila.Kp));
                         else ProcitajWord(f, dokumenti, ishod);
@@ -141,8 +143,10 @@ namespace Saobracaj.Agent.CimProvera
                     if (pos != null)
                     {
                         PoslednjaPosiljka = pos; RazlogVeze = razlog;
-                        var iz = Dosije.DokumentiIzDosijea(pos);
-                        log?.Info("  dosije pošiljke " + pos.Id + " (" + razlog + "; ranije: " + string.Join(", ", pos.Mailovi) + ")" + (iz.Count > 0 ? ", dokumenti iz dosijea: " + string.Join(", ", iz.Select(d => d.Tip + " (" + d.Fajl + ")")) : ""));
+                        // v3.3.0 (A1, A3): samo dokumenti istog voza – raniji dan samo uz isti r62 ili ista kola
+                        var iz = global::Saobracaj.Agent.CimProvera.Dosije.DokumentiZaMail(pos, MailDosijea, dokumenti, out var odbijeni);
+                        log?.Info("  dosije pošiljke " + pos.Id + " (" + razlog + "; ranije: " + string.Join(", ", pos.Mailovi) + ")" + (iz.Count > 0 ? ", dokumenti iz dosijea: " + string.Join(", ", iz.Select(d => d.Tip + " (" + d.Fajl + ")")) : "")
+                                  + (odbijeni.Count > 0 ? "; nisu uzeti (drugi voz / raniji dan bez znaka iz sadržaja): " + string.Join(", ", odbijeni) : ""));
                         dokumenti.AddRange(iz);
                     }
                 }
@@ -170,7 +174,7 @@ namespace Saobracaj.Agent.CimProvera
                 try { global::Saobracaj.Agent.CimProvera.Dosije.Primeni(PoslednjaPosiljka, ishod.Provera, ishod.Engleski); }
                 catch (Exception ex) { log?.Upozorenje("  dosije (verzije) nije primenjen: " + ex.Message); }
             // v2.8.1: CIT 7 – veza sa listom iz istog maila ili iz ranije obrađenih (stanje\listovi.json), izmene i provere (interno)
-            try { ishod.Provera.Cit7 = Cit7Provera.Proveri(ishod.Provera, RanijiListovi?.Invoke(), referentniDatum, NaslovMaila); }
+            try { ishod.Provera.Cit7 = Cit7Provera.Proveri(ishod.Provera, RanijiListovi?.Invoke(), referentniDatum, NaslovMaila, CekajuciCit7Izvor?.Invoke()); }
             catch (Exception ex) { log?.Upozorenje("  CIT 7 nije proveren: " + ex.Message); }
             // v2.9.0 (7a.3): broj kola u tovarnom listu i na spisku kola (i iz dosijea) – interna napomena u izveštaju
             try { NapomenaBrojaKola(ishod.Provera); }
@@ -292,8 +296,21 @@ namespace Saobracaj.Agent.CimProvera
             Dosije.Sacuvaj();
         }
 
+        /// <summary>v3.3.0 (G): domaći tovarni list K501 iz Excel-a (tekstualni okviri); null kada nije K501.</summary>
+        internal Dokument K501IzExcela(Prilog f)
+        {
+            var bl = K501Citac.OkviriExcela(f.Sadrzaj);
+            if (bl.Count < 3 || K501Citac.Znaci(f.Naziv, bl) is null) return null;
+            var c = K501Citac.Procitaj(bl, f.Naziv, out var opis);
+            if (c == null) return null;
+            log?.Info("    K501 (Excel, tekstualni okviri): " + string.Join("; ", opis));
+            return new Dokument { Tip = TipDokumenta.Cim, Fajl = f.Naziv, Strane = { 1 }, Cim = { c }, Izvor = "excel", Opis = "domaći tovarni list K501 (Excel obrazac)" };
+        }
+
         /// <summary>v2.8.1: ranije obrađeni tovarni listovi (za CIT 7 bez lista u istom mailu); null = nema istorije.</summary>
         public Func<List<ZapisLista>> RanijiListovi;
+        /// <summary>v3.3.0 (B3): CIT 7 koji čekaju svoj tovarni list (stanje\cit7_cekaju.json); null = nema.</summary>
+        public Func<List<CekajuciCit7>> CekajuciCit7Izvor;
         /// <summary>Naslov maila koji se obrađuje (za istoriju listova).</summary>
         public string NaslovMaila;
         /// <summary>v3.2.4 (F): telo maila (bez priloga) – da li mail pominje CIM/CUV kada je API odbacio stranu.</summary>

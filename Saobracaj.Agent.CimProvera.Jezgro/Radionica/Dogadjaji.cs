@@ -61,6 +61,7 @@ namespace Saobracaj.Agent.CimProvera.Radionica
             ("ETA", "en", @"\bETA\b"), ("ETA", "en", @"expected (time of )?arrival"),
             // v3.2.7 (B3, krug: „arrival in Subotica is expected tomorrow afternoon/evening“, „dolazak se očekuje“): očekivani dolazak je ETA
             ("ETA", "en", @"\barrival\b.{0,50}\b(?:is |are )?expected\b"), ("ETA", "sr", @"\bdolazak\b.{0,40}\bo[čc]ekuje\b"), ("ETA", "en", @"estimated (time of )?arrival"), ("ETA", "en", @"will arrive"), ("ETA", "en", @"arriving"),
+            ("ETA", "sr", @"o[čc]ekivan[io]? vreme (prijema|dolaska|predaje|primopredaje)"), ("ETA", "sr", @"predvi[đd]en[io]? vreme (prijema|dolaska|predaje)"),
             ("ETA", "sr", @"o[čc]ekivan[io]? dolazak"), ("ETA", "sr", @"o[čc]ekuje se (dolazak|da stigne)"), ("ETA", "sr", @"sti[žz]e"), ("ETA", "sr", @"trebalo bi da stigne"),
             ("ETA", "de", @"voraussichtliche? Ankunft"), ("ETA", "de", @"Ankunft voraussichtlich"), ("ETA", "de", @"wird .{0,30}ankommen"),
             ("ETA", "hu", @"v[áa]rhat[óo] [ée]rkez[ée]s"), ("ETA", "hu", @"[ée]rkezik"),
@@ -397,6 +398,9 @@ namespace Saobracaj.Agent.CimProvera.Radionica
                         if (!poKolima.Any(x => x.Vrednost == k)) { d.Pouzdanost = Math.Max(d.Pouzdanost, 85); poKolima.Add(Kopija(d, k)); }
                 rez.AddRange(poKolima);
             }
+            // v3.3.0 (I): vremenski događaji bez sata nisu događaj (ETA/ETD; DOLAZAK/POLAZAK samo sa „danas/today“), neizvestan ili otkazan polazak
+            // („train driver … sick leave … revise the plan“) nije POLAZAK ni ETA, a ETA u prošlosti (pre vremena maila) se ne upisuje
+            rez.RemoveAll(d => BezVremenaIliNeizvesno(d, datumMaila));
             // isti tip + ista vrednost + isto vreme iz više rečenica → jednom (prvi)
             return SpojiIsteVesti(rez.GroupBy(d => d.Tip + "|" + d.Vrednost + "|" + d.VremeTekst + "|" + d.MestoTekst).Select(g => g.First()).ToList());
         }
@@ -414,6 +418,25 @@ namespace Saobracaj.Agent.CimProvera.Radionica
             foreach (Match m in Regex.Matches(Regex.Replace(t, @"(?<=\b\p{Lu}{2,})[\s\-]+(?=\d)", ""), @"[\p{L}\d/]*\d[\p{L}\d/]*"))
                 if (m.Value.Length >= 4 && !Regex.IsMatch(m.Value, @"^(19|20)\d{2}$")) s.Add(m.Value);
             return s;
+        }
+
+        /// <summary>Izričito vreme (sat): „14:00“, „15.30 h“, „10 pm“, „u 7 časova“, „um 8 Uhr“.</summary>
+        internal static bool ImaSat(string vremeTekst) =>
+            Regex.IsMatch(vremeTekst ?? "", @"(?i)\b\d{1,2}[:h]\d{2}\b|\b\d{1,2}\.\d{2}\s*(h|č|cas|sati|uhr|óra)|\b\d{1,2}\s*(am|pm|h|č|časova|casova|sati|uhr|óra|óráig|kor)\b|\b\d{1,2}[:.]\d{2}\b(?![.\d])");
+
+        private static readonly Regex Neizvesno = new Regex(@"(?i)\b(sick leave|on sick|bolovanj\w*|cancel\w*|otkaz\w*|revise the plan|postpon\w*|odlo[žz]\w*|not possible|nije mogu[ćc]\w*|nem lehet|storn\w*|delayed indefinitely|uncertain|neizvesn\w*)\b", RegexOptions.Compiled);
+
+        /// <summary>v3.3.0 (I): događaj se ne upisuje – vremenski bez sata, iz neizvesne/otkazane rečenice, ili ETA pre vremena maila.</summary>
+        internal static bool BezVremenaIliNeizvesno(Dogadjaj d, DateTimeOffset datumMaila)
+        {
+            var vremenski = d.Tip == "ETA" || d.Tip == "ETD" || d.Tip == "DOLAZAK" || d.Tip == "POLAZAK";
+            if (!vremenski) return false;
+            if ((d.Tip == "POLAZAK" || d.Tip == "ETA" || d.Tip == "ETD") && Neizvesno.IsMatch(d.Recenica ?? "")) return true;
+            var sat = ImaSat(d.VremeTekst);
+            if ((d.Tip == "ETA" || d.Tip == "ETD") && !sat) return true;
+            if ((d.Tip == "DOLAZAK" || d.Tip == "POLAZAK") && !sat && Regex.IsMatch(d.VremeTekst ?? "", @"(?i)\b(today|danas|tonight|ve[čc]eras|heute|ma|azi|bugün|tomorrow|sutra|morgen)\b")) return true;
+            if (d.Tip == "ETA" && d.Vreme.HasValue && datumMaila != DateTimeOffset.MinValue && d.Vreme.Value < datumMaila.AddHours(-1)) return true;
+            return false;
         }
 
         internal static List<Dogadjaj> SpojiIsteVesti(List<Dogadjaj> l)
@@ -531,9 +554,7 @@ namespace Saobracaj.Agent.CimProvera.Radionica
         {
             var m = Regex.Match(t, @"\b(CEST|CET|EEST|EET|UTC|GMT|TRT|MSK)\b");
             if (m.Success) return m.Value == "GMT" ? "UTC" : m.Value.Replace("CEST", "CET").Replace("EEST", "EET");
-            var d = (domen ?? "").ToLowerInvariant();
-            if (Regex.IsMatch(d, @"\.(tr)$") || jezik == "tr") return "TRT";
-            if (Regex.IsMatch(d, @"\.(ro|bg|ua|md|gr)$") || jezik == "ro" || jezik == "bg") return "EET";
+            // v3.3.0 (I, UID 1668 „02.12 14:00“ → +03:00): zona po domenu ili jeziku se ne pretpostavlja – bez izričite zone važi CET/CEST (Europe/Belgrade)
             return "CET";
         }
 
