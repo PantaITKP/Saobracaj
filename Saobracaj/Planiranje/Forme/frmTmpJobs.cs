@@ -206,7 +206,7 @@ namespace Saobracaj.Planiranje.Forme
                     if (EkranOP.Potvrdi(this, tekst + "\n\nOtvoriti najavu " + string.Join(", ", vec) + "?")) foreach (int n in vec) OtvoriNajavu(n);
                     return;
                 }
-                // jedna potvrda, bez pregleda; šta nema → 0 / '' / 1900-01-01 (odluka 30.11.)
+                // jedna potvrda, bez pregleda; partner koji nedostaje = Kombinovani prevoz, stanica = „Nema“ (odluke 30.11.)
                 if (!EkranOP.Potvrdi(this, "Prebaciti posao " + posao + (ref_.Length > 0 ? " (" + ref_ + ")" : "") + " u najavu? Biće upisano " + d.Predlozi.Count +
                     (d.Predlozi.Count == 1 ? " najava." : " najave.") + "\n\n" + string.Join("\n", d.Predlozi.Select(n => "• " + n.OpisGrupe)) +
                     (ostale.Length > 0 ? "\n\nNe prebacuje se:\n" + ostale : ""))) return;
@@ -227,9 +227,9 @@ namespace Saobracaj.Planiranje.Forme
                     foreach (var x in rez)
                     {
                         if (!x.Item2.HasValue) { delovi.Add(x.Item1.OpisGrupe + ": NIJE upisano – " + x.Item3); continue; }
-                        var prazna = NajavaIzTmp.PraznaPolja(x.Item1);
+                        var zaProveru = NajavaIzTmp.ZaProveru(x.Item1);
                         delovi.Add("Najava " + x.Item2.Value + " – " + x.Item1.OpisGrupe +
-                            (prazna.Count == 0 ? "" : "\n   Ostalo prazno: " + string.Join("\n   ", prazna)));
+                            (zaProveru.Count == 0 ? "" : "\n   Proveriti i dopuniti:\n   • " + string.Join("\n   • ", zaProveru)));
                     }
                     var upisane = rez.Where(x => x.Item2.HasValue).Select(x => x.Item2.Value).ToList();
                     Prikazi(posao);

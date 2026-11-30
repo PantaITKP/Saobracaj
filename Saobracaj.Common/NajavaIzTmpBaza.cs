@@ -39,10 +39,10 @@ namespace Saobracaj.Common
         public static SifarnikNajave Sifarnik(SqlConnection c, SqlTransaction tx)
         {
             var s = new SifarnikNajave();
-            foreach (DataRow r in Tabela(c, tx, "SELECT ID, RTRIM(Opis) AS Opis FROM dbo.stanice").Rows)
-                s.Stanice.Add(new StanicaNajave(Convert.ToInt32(r["ID"]), Convert.ToString(r["Opis"])));
-            foreach (DataRow r in Tabela(c, tx, "SELECT ID, RTRIM(Naziv) AS Naziv, IzvorniID FROM planiranje.OP_Stanice").Rows)
-                s.OpStanice[Convert.ToInt32(r["ID"])] = new OpStanicaNajave { ID = Convert.ToInt32(r["ID"]), Naziv = Convert.ToString(r["Naziv"]), IzvorniID = Int(r, "IzvorniID") };
+            foreach (DataRow r in Tabela(c, tx, "SELECT ID, RTRIM(Opis) AS Opis, RTRIM(ISNULL(Drzava, '')) AS Drzava FROM dbo.stanice").Rows)
+                s.Stanice.Add(new StanicaNajave(Convert.ToInt32(r["ID"]), Convert.ToString(r["Opis"]), Convert.ToString(r["Drzava"])));
+            foreach (DataRow r in Tabela(c, tx, "SELECT ID, RTRIM(Naziv) AS Naziv, IzvorniID, RTRIM(ISNULL(Drzava, N'')) AS Drzava FROM planiranje.OP_Stanice").Rows)
+                s.OpStanice[Convert.ToInt32(r["ID"])] = new OpStanicaNajave { ID = Convert.ToInt32(r["ID"]), Naziv = Convert.ToString(r["Naziv"]), IzvorniID = Int(r, "IzvorniID"), Drzava = Convert.ToString(r["Drzava"]) };
             foreach (DataRow r in Tabela(c, tx, "SELECT ID, Kod8 FROM planiranje.tmpNHM").Rows)
                 s.TmpNhmKod8[Convert.ToInt32(r["ID"])] = Convert.ToString(r["Kod8"]).Trim();
             foreach (DataRow r in Tabela(c, tx, "SELECT ID, RTRIM(ISNULL(Broj, '')) AS Broj FROM dbo.NHM").Rows)

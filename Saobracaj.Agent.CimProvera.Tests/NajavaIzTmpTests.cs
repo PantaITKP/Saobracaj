@@ -10,7 +10,8 @@ namespace Saobracaj.Agent.CimProvera.Tests
     /// <summary>
     /// „Prebaci u najavu“ (PROMPT_PrebaciUNajavu, faza 2, tačka 8): pravila prenosa tmp posla u dbo.Najava (Saobracaj.Common.NajavaIzTmp) bez baze –
     /// pet poslova iz faze 1 (1858, 1735, 1854, 2157, 2158; podaci izvađeni iz baze samo čitanjem 30.11.) – i proba upisa na kopiji posla
-    /// (odluka 30.11.: bez pregleda i bez provere obaveznih polja – šta nema = 0 / '' / 1900-01-01, posle upisa spisak praznih polja)
+    /// (odluke 30.11.: bez pregleda i bez provere obaveznih polja; partner koji nedostaje = 1 Kombinovani prevoz, stanica koja nije pronađena =
+    /// 424 „Nema“, posle upisa spisak za proveru)
     /// (Izvor = 'Provera') u transakciji sa ROLLBACK (samo uz CIMPROVERA_KONEKCIJA_TEST).
     /// </summary>
     [TestClass]
@@ -45,7 +46,8 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.AreEqual(3366, n.PrevoznikZa, "KP poslednji – predaje primaocu");
             Assert.AreEqual(3366, n.Primalac);
             Assert.AreEqual(1580, n.Platilac);
-            Assert.AreEqual(0, n.Posiljalac, "r1 agent ne čuva – 0");
+            Assert.AreEqual(NajavaIzTmp.KombinovaniPrevoz, n.Posiljalac, "r1 agent ne čuva – Kombinovani prevoz (1), nikad 0");
+            Assert.AreEqual(1, n.TehnologijaID, "kao u ručnim najavama");
             Assert.AreEqual(NajavaIzTmp.TipUvozTranzitTovareno, n.TipPrevoza);
             Assert.AreEqual(1, n.Tovareno);
             Assert.AreEqual(1, n.ImaPovrat, "grupa 2 čeka – posao ima povratak");
@@ -64,9 +66,9 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.AreEqual("Iz agenta CimProvera: tmp posao 1858, grupa 1, ref. HER-SAD86", n.Komentar);
             StringAssert.StartsWith(n.PrevozniPut, "Wanne-Eickel – Novi Sad ranžirna (Subotica gr. →");
             Assert.IsTrue(n.PrevozniPut.Length <= NajavaIzTmp.MaxPrevozniPut);
-            var prazna = NajavaIzTmp.PraznaPolja(n);
-            CollectionAssert.AreEqual(new[] { "Pošiljalac (pošiljaoca (r1) agent ne čuva)", "NHM (agent nije pronašao NHM)", "NHM 2" }, prazna,
-                string.Join(" | ", prazna));
+            var zaProveru = NajavaIzTmp.ZaProveru(n);
+            CollectionAssert.AreEqual(new[] { "Pošiljalac – upisan Kombinovani prevoz – proveriti i dopuniti (pošiljaoca (r1) agent ne čuva)",
+                "NHM – prazno (agent nije pronašao NHM)", "NHM 2 – prazno" }, zaProveru, string.Join(" | ", zaProveru));
         }
 
         [TestMethod]
@@ -87,8 +89,8 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.AreEqual(417, n.Granicna);
             Assert.AreEqual(2548, n.Prevoznik);
             Assert.AreEqual(1645, n.PrevoznikZa);
-            Assert.AreEqual(0, n.Primalac);
-            Assert.AreEqual(0, n.Platilac);
+            Assert.AreEqual(NajavaIzTmp.KombinovaniPrevoz, n.Primalac);
+            Assert.AreEqual(NajavaIzTmp.KombinovaniPrevoz, n.Platilac);
             Assert.AreEqual(NajavaIzTmp.TipUvozTranzitTovareno, n.TipPrevoza);
             Assert.AreEqual(0, n.ImaPovrat);
             Assert.AreEqual(147, n.RobaNHM, "2836 – šifra na 4 cifre");
@@ -100,8 +102,9 @@ namespace Saobracaj.Agent.CimProvera.Tests
             StringAssert.Contains(n.Napomene["PredvidjenoPrimanje"], "drugo mesto");
             Assert.AreEqual("Lukavac – Chop Chop (Brasina gr. → Subotica gr.)", n.PrevozniPut);
             Assert.AreEqual("Iz agenta CimProvera: tmp posao 1735, grupa 1", n.Komentar);
-            var prazna = NajavaIzTmp.PraznaPolja(n).Select(x => x.Split(' ')[0]).ToList();
-            CollectionAssert.AreEquivalent(new[] { "Platilac", "Pošiljalac", "Primalac", "Predviđeno" }, prazna, string.Join(" | ", NajavaIzTmp.PraznaPolja(n)));
+            var zaProveru = NajavaIzTmp.ZaProveru(n);
+            CollectionAssert.AreEqual(new[] { "Platilac", "Pošiljalac", "Primalac", "Predviđeno" }, zaProveru.Select(x => x.Split(' ')[0]).ToList(), string.Join(" | ", zaProveru));
+            Assert.IsTrue(zaProveru.Take(3).All(x => x.Contains("upisan Kombinovani prevoz – proveriti i dopuniti")));
         }
 
         [TestMethod]
@@ -122,16 +125,16 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.AreEqual(1, n1.ImaPovrat);
             Assert.AreEqual(64, n1.RobaNHM, "2704 koks");
             Assert.AreEqual(162, n1.RobaNhm2, "povratak praznih kola: 9922 → „9920 PRAZAN“");
-            Assert.AreEqual(0, n1.Prevoznik, "agent nije pronašao CDC u šifarniku");
+            Assert.AreEqual(NajavaIzTmp.KombinovaniPrevoz, n1.Prevoznik, "agent nije pronašao CDC u šifarniku");
             Assert.AreEqual(2927, n1.PrevoznikZa);
             Assert.AreEqual(2927, n1.Primalac);
             Assert.AreEqual(28, n1.BrojKola);
             Assert.AreEqual(0m, n1.Tezina);
-            CollectionAssert.Contains(NajavaIzTmp.PraznaPolja(n1), "Bruto (agent nije pronašao bruto)");
+            CollectionAssert.Contains(NajavaIzTmp.ZaProveru(n1), "Bruto – prazno (agent nije pronašao bruto)");
 
             var n2 = Predlog(p, 2);
             Assert.AreEqual("", n2.BrojNajave, "ID najave iz događaja je za grupu 1");
-            CollectionAssert.Contains(NajavaIzTmp.PraznaPolja(n2), "Broj najave (nema reference ni broja voza)");
+            CollectionAssert.Contains(NajavaIzTmp.ZaProveru(n2), "Broj najave – prazno (nema reference ni broja voza)");
             Assert.AreEqual(54, n2.Otpravna, "Bor");
             Assert.AreEqual(1504, n2.Uputna);
             Assert.AreEqual(424, n2.OtpravnaGr);
@@ -143,8 +146,8 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.AreEqual(162, n2.RobaNHM);
             Assert.AreEqual(0, n2.RobaNhm2);
             Assert.AreEqual(3531, n2.PrevoznikZa);
-            Assert.AreEqual(0, n2.Prevoznik, "„Preuzima od“ u poslu je prevoznik grupe 1");
-            Assert.AreEqual(0, n2.Primalac);
+            Assert.AreEqual(NajavaIzTmp.KombinovaniPrevoz, n2.Prevoznik, "„Preuzima od“ u poslu je prevoznik grupe 1");
+            Assert.AreEqual(NajavaIzTmp.KombinovaniPrevoz, n2.Primalac);
             Assert.AreEqual(37, n2.BrojKola);
             Assert.AreEqual(828.75m, n2.Tezina);
             Assert.AreEqual("Ea", n2.SerijaVagona);
@@ -171,9 +174,9 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.AreEqual(0, n.ImaPovrat);
             Assert.AreEqual(1857, n.Platilac);
             Assert.AreEqual(1647, n.PrevoznikZa);
-            Assert.AreEqual(0, n.Prevoznik);
+            Assert.AreEqual(NajavaIzTmp.KombinovaniPrevoz, n.Prevoznik);
             StringAssert.Contains(n.Napomene["Prevoznik"], "KP je prvi u lancu");
-            Assert.AreEqual(0, n.Primalac);
+            Assert.AreEqual(NajavaIzTmp.KombinovaniPrevoz, n.Primalac);
             Assert.AreEqual(21, n.RobaNHM, "2306");
             Assert.AreEqual(1770.35m, n.Tezina);
             Assert.AreEqual(1231.15m, n.NetoTezinaM);
@@ -197,7 +200,29 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.AreEqual(678.7m, n.Tezina);
             Assert.AreEqual(3325, n.PrevoznikZa, "partner bez oznake „Primalac“ se upisuje (postoji u šifarniku)");
             StringAssert.Contains(n.Napomene["PrevoznikZa"], "nema oznaku");
-            Assert.AreEqual(0, n.Platilac);
+            Assert.AreEqual(NajavaIzTmp.KombinovaniPrevoz, n.Platilac);
+        }
+
+        [TestMethod]
+        public void Posao1795_tranzit_bez_otpravne_stanica_Nema_i_poruka()
+        {
+            var p = Posao1795();
+            var grupe = NajavaIzTmp.Grupe(p);
+            Assert.AreEqual(1, grupe.Count(g => g.Prebacuje));
+            var n = Predlog(p, 1);
+            Assert.AreEqual(424, n.Otpravna, "agent nije našao otpravnu – „Nema“, nikad 0 (Prijepolje) ni NULL");
+            Assert.AreEqual(1175, n.Uputna, "Lyschitsy");
+            Assert.AreEqual(328, n.OtpravnaGr, "Subotica gr.");
+            Assert.AreEqual(424, n.UputnaGr, "izlazna granica nije pronađena");
+            Assert.AreEqual(328, n.Granicna);
+            Assert.AreEqual(NajavaIzTmp.TipPrazno, n.TipPrevoza);
+            Assert.AreEqual(162, n.RobaNHM);
+            foreach (int partner in new[] { n.Posiljalac, n.Primalac, n.Prevoznik, n.PrevoznikZa, n.Platilac })
+                Assert.AreEqual(NajavaIzTmp.KombinovaniPrevoz, partner);
+            var zaProveru = NajavaIzTmp.ZaProveru(n);
+            CollectionAssert.Contains(zaProveru, "Otpravna – stanica nije pronađena – izaberite ručno (agent nije pronašao stanicu)");
+            CollectionAssert.Contains(zaProveru, "Uputna granična – stanica nije pronađena – izaberite ručno (agent nije pronašao stanicu)");
+            Assert.AreEqual(5, zaProveru.Count(x => x.Contains("upisan Kombinovani prevoz")));
         }
 
         // ------------------------------------------------------------------------------------------------ pravila
@@ -243,7 +268,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
         }
 
         [TestMethod]
-        public void Stanica_bez_poklapanja_je_0_a_granicne_koje_nema_Nema()
+        public void Stanica_koja_nije_pronadjena_je_Nema_424()
         {
             var s = Sifarnik();
             s.OpStanice[9999] = new OpStanicaNajave { ID = 9999, Naziv = "Nepostojeća stanica" };
@@ -251,20 +276,56 @@ namespace Saobracaj.Agent.CimProvera.Tests
             p.OtpravnaID = 9999;
             p.Stanica1ID = null;
             var n = NajavaIzTmp.Predlog(p, 1, s, "test");
-            Assert.AreEqual(0, n.Otpravna, "bez jednoznačnog poklapanja po nazivu → 0");
-            StringAssert.Contains(n.Napomene["Otpravna"], "upisano 0");
-            Assert.AreEqual(424, n.OtpravnaGr, "granične koje nema – „Nema“ (424), kao u frmNajava");
-            StringAssert.Contains(n.Napomene["OtpravnaGr"], "ulaznu graničnu");
+            Assert.AreEqual(424, n.Otpravna, "nije pronađena → „Nema“ (424); 0 je Prijepolje, NULL ne prolazi kroz frmNajava");
+            Assert.AreEqual(424, n.OtpravnaGr, "ulazna granica se očekuje, agent je nije našao");
             Assert.AreEqual(424, n.Granicna);
-            Assert.IsTrue(NajavaIzTmp.PraznaPolja(n).Any(x => x.StartsWith("Otpravna (", StringComparison.Ordinal)));
+            Assert.AreEqual(424, n.UputnaGr, "izlazna granica se u grupi 1 ne očekuje");
+            var zaProveru = NajavaIzTmp.ZaProveru(n);
+            Assert.IsTrue(zaProveru.Any(x => x.StartsWith("Otpravna – stanica nije pronađena – izaberite ručno", StringComparison.Ordinal)), string.Join(" | ", zaProveru));
+            Assert.IsTrue(zaProveru.Any(x => x.StartsWith("Otpravna granična – stanica nije pronađena", StringComparison.Ordinal)));
+            Assert.IsFalse(zaProveru.Any(x => x.StartsWith("Uputna granična", StringComparison.Ordinal)), "granična koja se ne očekuje nije u poruci");
 
-            // više istoimenih bez IzvorniID → 0
+            // više istoimenih bez IzvorniID → „Nema“ (nov šifarnik: indeks naziva se pravi pri prvom traženju)
+            s = Sifarnik();
             s.Stanice.Add(new StanicaNajave(5001, "Dupla")); s.Stanice.Add(new StanicaNajave(5002, "Dupla"));
             s.OpStanice[5000] = new OpStanicaNajave { ID = 5000, Naziv = "Dupla" };
             p.OtpravnaID = 5000;
             n = NajavaIzTmp.Predlog(p, 1, s, "test");
-            Assert.AreEqual(0, n.Otpravna);
+            Assert.AreEqual(424, n.Otpravna, "više istoimenih bez IzvorniID – nije jednoznačno");
             StringAssert.Contains(n.Napomene["Otpravna"], "kandidati: 5001 Dupla, 5002 Dupla");
+        }
+
+        [TestMethod]
+        public void Stanica_po_slicnom_nazivu_samo_jedan_kandidat_iste_drzave()
+        {
+            var s = new SifarnikNajave();
+            s.Stanice.Add(new StanicaNajave(10, "Mali Krivalj", "SRB"));
+            s.Stanice.Add(new StanicaNajave(11, "Vilovo Gardinovci", "SRB"));
+            s.Stanice.Add(new StanicaNajave(12, "Subotica Fabrika", "HU"));
+            s.Stanice.Add(new StanicaNajave(14, "Novi Banovci", "SRB")); s.Stanice.Add(new StanicaNajave(15, "Novi Banovca", "SRB"));
+            s.Stanice.Add(new StanicaNajave(16, "odv. skr. 53 Požega", "SRB"));
+            s.OpStanice[1] = new OpStanicaNajave { ID = 1, Naziv = "Mali Krivelj", Drzava = "SRB" };
+            s.OpStanice[2] = new OpStanicaNajave { ID = 2, Naziv = "Vilovo/Gardinovci", Drzava = "SRB" };
+            s.OpStanice[3] = new OpStanicaNajave { ID = 3, Naziv = "Subotica Fabrik", Drzava = "BA" };
+            s.OpStanice[4] = new OpStanicaNajave { ID = 4, Naziv = "Novi Banovc", Drzava = "SRB" };
+            s.OpStanice[5] = new OpStanicaNajave { ID = 5, Naziv = "Odv. skr. 54 Požega", Drzava = "SRB" };
+            s.OpStanice[6] = new OpStanicaNajave { ID = 6, Naziv = "Mali Krivelj", Drzava = "" };
+
+            var a = NajavaIzTmp.UpariStanicu(1, s);
+            Assert.AreEqual(StanjeStanice.PoSlicnomNazivu, a.Stanje); Assert.AreEqual(10, a.ID);
+            StringAssert.Contains(a.Napomena, "Mali Krivelj → Mali Krivalj");
+            Assert.AreEqual(11, NajavaIzTmp.UpariStanicu(2, s).ID, "„/“ i razmak – 0,94");
+            Assert.IsNull(NajavaIzTmp.UpariStanicu(3, s).ID, "druga država");
+            Assert.AreEqual(StanjeStanice.NijedanKandidat, NajavaIzTmp.UpariStanicu(4, s).Stanje, "dva slična kandidata – nije jednoznačno");
+            Assert.IsNull(NajavaIzTmp.UpariStanicu(5, s).ID, "različiti brojevi u nazivu");
+            Assert.IsNull(NajavaIzTmp.UpariStanicu(6, s).ID, "nepoznata država – bez sličnog naziva");
+            Assert.AreEqual(0, NajavaIzTmp.Slicnost("Odv. skr. 54 Požega", "odv. skr. 53 Požega"));
+
+            // u najavi: ID po sličnom nazivu + poruka „X → Y – proveriti“
+            var p = new TmpPosaoZaNajavu { ID = 1, VrstaPosla = "DOMACI", StanjeGrupe1 = "STIGLA", OtpravnaID = 1, UputnaID = 2 };
+            var n = NajavaIzTmp.Predlog(p, 1, s, "test");
+            Assert.AreEqual(10, n.Otpravna);
+            CollectionAssert.Contains(NajavaIzTmp.ZaProveru(n), "Otpravna – stanica po sličnom nazivu: Mali Krivelj → Mali Krivalj – proveriti");
         }
 
         [TestMethod]
@@ -314,16 +375,20 @@ namespace Saobracaj.Agent.CimProvera.Tests
         }
 
         [TestMethod]
-        public void Prazna_polja_posle_upisa_bez_blokiranja()
+        public void Spisak_za_proveru_posle_upisa_bez_blokiranja()
         {
-            var n = new PredlogNajave { TrebaPrimanje = true, Tovareno = 0 };
-            var prazna = NajavaIzTmp.PraznaPolja(n);
-            foreach (string o in new[] { "Broj najave", "Platilac", "Pošiljalac", "Primalac", "Preuzima od", "Predaje za", "Otpravna", "Uputna", "NHM", "Bruto",
-                "Broj kola", "Dužina", "Serija", "Predviđeno primanje" })
-                CollectionAssert.Contains(prazna, o);
-            CollectionAssert.DoesNotContain(prazna, "Neto", "prazna kola: neto 0 nije prazno polje");
-            CollectionAssert.DoesNotContain(prazna, "Predviđena predaja", "grupa bez predaje");
-            CollectionAssert.DoesNotContain(prazna, "NHM 2", "bez povratka");
+            var n = new PredlogNajave { TrebaPrimanje = true, Tovareno = 0, Posiljalac = 1, Platilac = 1 };
+            n.PartnerKP.Add("Posiljalac"); n.PartnerKP.Add("Platilac");
+            n.StanicaNijePronadjena.Add("Uputna");
+            var l = NajavaIzTmp.ZaProveru(n);
+            CollectionAssert.Contains(l, "Platilac – upisan Kombinovani prevoz – proveriti i dopuniti");
+            CollectionAssert.Contains(l, "Pošiljalac – upisan Kombinovani prevoz – proveriti i dopuniti");
+            CollectionAssert.Contains(l, "Uputna – stanica nije pronađena – izaberite ručno");
+            foreach (string o in new[] { "Broj najave", "NHM", "Bruto", "Broj kola", "Dužina", "Serija", "Predviđeno primanje" })
+                CollectionAssert.Contains(l, o + " – prazno");
+            Assert.IsFalse(l.Any(x => x.StartsWith("Neto", StringComparison.Ordinal)), "prazna kola: neto 0 nije prazno polje");
+            Assert.IsFalse(l.Any(x => x.StartsWith("Predviđena predaja", StringComparison.Ordinal)), "grupa bez predaje");
+            Assert.IsFalse(l.Any(x => x.StartsWith("NHM 2", StringComparison.Ordinal)), "bez povratka");
         }
 
         // ------------------------------------------------------------------------------------------------ proba upisa (ROLLBACK)
@@ -379,7 +444,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
                     var p = NajavaIzTmpBaza.Posao(c, tx, kopija);
                     Assert.AreEqual("Provera", p.Izvor);
                     var n = NajavaIzTmp.Predlog(p, 1, s, "test-najava");
-                    Assert.AreEqual(0, n.Posiljalac, "pošiljalac 0 – upis se ne blokira");
+                    Assert.AreEqual(NajavaIzTmp.KombinovaniPrevoz, n.Posiljalac, "pošiljalac – Kombinovani prevoz, upis se ne blokira");
 
                     novaNajava = NajavaIzTmpUpis.Upisi(c, tx, n, "test-najava", saVezom);
                     Assert.AreEqual(maxPre + 1, novaNajava, "ID = MAX + 1 (procedura), pročitan u istoj vezi");
@@ -387,7 +452,11 @@ namespace Saobracaj.Agent.CimProvera.Tests
                     Assert.AreEqual(n.Otpravna, Convert.ToInt32(Skalar(c, tx, "SELECT Otpravna FROM dbo.Najava WHERE ID = @id", "@id", novaNajava)));
                     Assert.AreEqual(n.Tezina, Convert.ToDecimal(Skalar(c, tx, "SELECT Tezina FROM dbo.Najava WHERE ID = @id", "@id", novaNajava)));
                     Assert.AreEqual(1, Convert.ToInt32(Skalar(c, tx, "SELECT Status FROM dbo.Najava WHERE ID = @id", "@id", novaNajava)));
-                    Assert.AreEqual(0, Convert.ToInt32(Skalar(c, tx, "SELECT Posiljalac FROM dbo.Najava WHERE ID = @id", "@id", novaNajava)));
+                    Assert.AreEqual(1, Convert.ToInt32(Skalar(c, tx, "SELECT Posiljalac FROM dbo.Najava WHERE ID = @id", "@id", novaNajava)));
+                    Assert.AreEqual(1, Convert.ToInt32(Skalar(c, tx, "SELECT TehnologijaID FROM dbo.Najava WHERE ID = @id", "@id", novaNajava)));
+                    Assert.AreEqual(1, Convert.ToInt32(Skalar(c, tx, "SELECT COUNT(*) FROM dbo.Najava n JOIN dbo.Partnerji a ON a.PaSifra = n.Posiljalac JOIN dbo.Partnerji b ON b.PaSifra = n.Primalac " +
+                        "JOIN dbo.stanice so ON so.ID = n.Otpravna JOIN dbo.stanice su ON su.ID = n.Uputna JOIN dbo.stanice sg ON sg.ID = n.Granicna WHERE n.ID = @id", "@id", novaNajava)),
+                        "najava je vidljiva na listi frmNajava (INNER JOIN partnera i stanica)");
                     StringAssert.StartsWith(Convert.ToString(Skalar(c, tx, "SELECT Komentar FROM dbo.Najava WHERE ID = @id", "@id", novaNajava)), "Iz agenta CimProvera: tmp posao " + kopija + ", grupa 1");
                     Assert.AreEqual("Unos novog zapisa", Convert.ToString(Skalar(c, tx, "SELECT RTRIM(Akcija) FROM dbo.NajavaLog WHERE ID = @id", "@id", novaNajava)), "NajavaLog kao kod ručnog unosa");
                     if (saVezom)
@@ -472,6 +541,8 @@ namespace Saobracaj.Agent.CimProvera.Tests
             s.Partneri[3325] = "CD Cargo Hungary Kft.";
             s.Partneri[3366] = "DP WORLD"; s.OznakaPosiljalac.Add(3366); s.OznakaPrevoznik.Add(3366); s.OznakaPrimalac.Add(3366);
             s.Partneri[3531] = "FORTRACK RAIL KFT"; s.OznakaPosiljalac.Add(3531); s.OznakaPrevoznik.Add(3531); s.OznakaPrimalac.Add(3531);
+            s.Stanice.Add(new StanicaNajave(1175, "Lyschitsy"));
+            s.OpStanice[1166] = new OpStanicaNajave { ID = 1166, Naziv = "Lyschitsy", IzvorniID = 1175 };
             // partneri iz ranije najave HER-SAD (261748)
             s.Partneri[3493] = "CTH CONTAINER TERMINAL HERNE GMBH"; s.OznakaPosiljalac.Add(3493); s.OznakaPrevoznik.Add(3493); s.OznakaPrimalac.Add(3493);
             s.Partneri[3355] = "BUDAMAR SOUTH, s.r.o."; s.OznakaPosiljalac.Add(3355); s.OznakaPrevoznik.Add(3355); s.OznakaPrimalac.Add(3355);
@@ -559,6 +630,17 @@ namespace Saobracaj.Agent.CimProvera.Tests
             };
             p.Listovi.Add(new TmpListZaNajavu { Obrazac = "CUV", Prazna = true, Smer = 2, VrstaLista = "ODLAZAK" });
             p.Dogadjaji.Add(new TmpDogadjajZaNajavu { ID = 5275, Tip = "ID_NAJAVE", MestoID = null, Vreme = null, Vrednost = "1721", Grupa = 2 });
+            return p;
+        }
+
+        private static TmpPosaoZaNajavu Posao1795()
+        {
+            var p = new TmpPosaoZaNajavu
+            {
+                ID = 1795, Referenca = null, VrstaPosla = "TRANZIT", StanjeGrupe1 = "STIGLA", StanjeGrupe2 = "NIJE_POTREBNA", Izvor = "Agent",
+                UputnaID = 1166, Stanica1ID = 329, NHM1 = 24794, Neto1 = 0m,
+            };
+            p.Listovi.Add(new TmpListZaNajavu { Obrazac = "CUV", Prazna = true, Smer = 1, VrstaLista = "TRANZIT" });
             return p;
         }
 
