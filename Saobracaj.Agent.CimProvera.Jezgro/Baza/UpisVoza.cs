@@ -2445,7 +2445,8 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
             GranicaSaSpiska(jobId, s, dokId, stari);
             PrevoznikSaSpiska(jobId, s, dokId, stari);
             // v3.3.2 (C4, 2451: r25 571,440 / 2.062,290, spisak 571,450 / 2.062,300): masa grupe iz tovarnog lista ostaje kada se spisak razlikuje manje od 1 %
-            foreach (var mk in new[] { "Neto", "Tara", "Bruto" }.Select(x => x + g0).Where(promene.Contains).ToList())
+            // (samo natovarena kola – kod praznih kola (CUV) tara sa spiska ima prednost nad r25, odluka 3.3.0 F6: GG054/GG055)
+            foreach (var mk in new[] { "Neto", "Tara", "Bruto" }.Select(x => x + g0).Where(x => !prazanSpisak && promene.Contains(x)).ToList())
                 if (stari.TryGetValue(mk, out var sm0) && sm0 != null && !(sm0 is DBNull) && Convert.ToDecimal(sm0) > 0 && p.V.TryGetValue(mk, out var nm0) && nm0 is decimal nmd && nmd > 0
                     && Math.Abs(nmd - Convert.ToDecimal(sm0)) < 0.01m * Convert.ToDecimal(sm0))
                     promene.Remove(mk);
