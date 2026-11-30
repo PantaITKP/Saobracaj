@@ -38,7 +38,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
     internal sealed class LokalniCitac : ICitacDokumenata, IDisposable
     {
         /// <summary>Menja se kada se promeni logika čitanja – stari keš se tada ne koristi.</summary>
-        public const string VerzijaCitaca = "L30";   // v3.3.0: tekst PDF-a ima prednost nad OCR-om, poljski spisak (Wykaz wagonów), strana sa kolima i masama je spisak, K501 (domaći list), RTF. L29 v3.2: listovi CIM kompleta (veliki broj lista + ista r62 = isti list), čitanje preko API-ja. L28 v3.1: obrazac CIM ima prednost nad pomenom spiska/fakture (40+ natpisa), strana sa više brojeva kola je spisak (ne CUV po imenu fajla), donji red r62 iz r29, Excel samo vidljivi listovi i redovi. L27 v3.0.4: pečat prevoznika u r58a (tri stanja i znak). L26 v3.0.3: kućica CIM/CUV – širi prozor kvadrata, „nesigurno“ bez okvira uz mastilo u okolini i uz ivicu strane. L25 v3.0.2: kućice sa X (nacrtan kvadrat uz šablon, X u kvadratu), mase po kolima (zaglavlje i ponovljena kolona spiska). L24 v3.0.1: mera čitljivosti polja (pokrivenost rečima), mastilo r58a, zemlje u svim oblicima. L23 v3.0 (e): opšti OCR kućice bez potvrde isečka ne dobija 0,85; pouzdanost delova r62. L22 v3.0 (0a.5): keš čuva reči i natpise po rubrikama; L21 v2.9.2: prelivanje r57, ponovni OCR r57/r58a, klasifikacija (Wagenliste, mreža obrasca); L20 v2.8.4: ciljani OCR – kućica van strane se preskače (ranije „Out of memory.“), L19: nastavak spiska kola CIT 23, orijentacija skena
+        public const string VerzijaCitaca = "L31";   // v3.3.2: teretnica stranog prevoznika (HŽ) je spisak, dva lista u PDF-u po masama r25 / primerci istog lista po sadržaju, brza carinska strana. L30 v3.3.0: tekst PDF-a ima prednost nad OCR-om, poljski spisak (Wykaz wagonów), strana sa kolima i masama je spisak, K501 (domaći list), RTF. L29 v3.2: listovi CIM kompleta (veliki broj lista + ista r62 = isti list), čitanje preko API-ja. L28 v3.1: obrazac CIM ima prednost nad pomenom spiska/fakture (40+ natpisa), strana sa više brojeva kola je spisak (ne CUV po imenu fajla), donji red r62 iz r29, Excel samo vidljivi listovi i redovi. L27 v3.0.4: pečat prevoznika u r58a (tri stanja i znak). L26 v3.0.3: kućica CIM/CUV – širi prozor kvadrata, „nesigurno“ bez okvira uz mastilo u okolini i uz ivicu strane. L25 v3.0.2: kućice sa X (nacrtan kvadrat uz šablon, X u kvadratu), mase po kolima (zaglavlje i ponovljena kolona spiska). L24 v3.0.1: mera čitljivosti polja (pokrivenost rečima), mastilo r58a, zemlje u svim oblicima. L23 v3.0 (e): opšti OCR kućice bez potvrde isečka ne dobija 0,85; pouzdanost delova r62. L22 v3.0 (0a.5): keš čuva reči i natpise po rubrikama; L21 v2.9.2: prelivanje r57, ponovni OCR r57/r58a, klasifikacija (Wagenliste, mreža obrasca); L20 v2.8.4: ciljani OCR – kućica van strane se preskače (ranije „Out of memory.“), L19: nastavak spiska kola CIT 23, orijentacija skena
         /// <summary>Menja se kada se promeni čitanje teksta strana (PDF tekst, OCR, slika strane) – tada se OCR ponavlja.</summary>
         public const string VerzijaTeksta = "L20";   // v3.3.0: vidljiv tekst PDF-a ima prednost nad OCR-om, tekst sa svih strana (OCR do 60. strane). L19 v3.2: proba 180° za svaku nepouzdanu stranu (naopako skenirana strana). L18 v2.8.4: orijentacija skena ispod 0,75 (OSD + proba 90°/270°), crno-beli sken, FreeText anotacije
 
@@ -557,6 +557,8 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             // v3.3.0 (D3, UID 1647 str. 4–8 „faktura“ po imenu „CIM+MRN+INVOICE“): redovi „broj kola + mase po kolima“ (poljski Wykaz wagonów) su spisak kola
             // i kada se na strani ili u imenu fajla pominju „invoice“ ili „cim“ – sadržaj ima prednost nad imenom fajla
             if (sidara < 8 && WykazWagonow(s.Tekst).Count >= 1) { nadjeno.Add("redovi spiska kola sa masama (Wykaz wagonów)"); return Vrati(TipDokumenta.SpisakKola); }
+            // v3.3.2 (E1): teretnica stranog prevoznika (HŽ) je spisak kola – ime fajla „Teretnica“ nije dovoljno za interni KP obrazac
+            if (sidara < 8 && TeretnicaPrevoznika(s.Tekst).Count >= 2) { nadjeno.Add("teretnica prevoznika (broj kola, serija, osovine, dužina, tara, neto)"); return Vrati(TipDokumenta.SpisakKola); }
             if (sidara < 8 && KolaSaMasama(s.Tekst) >= 3 && ImeIma("invoice", "faktura", "rechnung", "cim", "cuv")) { nadjeno.Add("brojevi kola sa masama – spisak kola"); return Vrati(TipDokumenta.SpisakKola); }
 
             // ---- ime fajla: samo kada sadržaj strane nije dao rezultat
@@ -632,6 +634,29 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                 if (Math.Abs(n + t - b) > 2 || t < 8000 || t > 45000) continue;
                 if (rez.Any(x => x.Broj == broj)) continue;
                 rez.Add(new KolaNaSpisku { Broj = broj, Rb = int.Parse(m.Groups["rb"].Value), Osovine = int.TryParse(m.Groups["os"].Value, out var os) ? os : (int?)null, NetoKg = n, TaraKg = t, BrutoKg = b, Prazna = n == 0 });
+            }
+            return rez;
+        }
+
+        /// <summary>
+        /// v3.3.2 (E1, UID 1703 „Teretnica 47591.pdf“): teretnica stranog prevoznika (HŽ „T e r e t n i c a“, kolone Broj vagona / Slovna serija / br. os. /
+        /// Duž (m) / Tara (t) / Neto (t)) – red „01  33 87 393 8011 5 Res  4  19.9  23.2  39.0 …“. Broj kola 2-2-3-4-1 (i drugi rasporedi razmaka), mase u t.
+        /// </summary>
+        internal static readonly Regex TeretnicaRed = new Regex(@"(?m)^\s*(?<rb>\d{1,3})\s+(?<b>(?:\d[ \-]?){11}\d)\s+(?<se>\p{L}{1,8})\s+(?<os>\d{1,2})\s+(?<du>\d{1,2}[.,]\d{1,2})\s+(?<t>\d{1,2}[.,]\d{1,3})\s+(?<n>\d{1,3}[.,]\d{1,3})(?![\d])", RegexOptions.Compiled);
+
+        /// <summary>v3.3.2 (E1): kola sa teretnice stranog prevoznika – samo redovi sa ispravnom kontrolnom cifrom, tara 8–45 t, osovine 2–12, dužina 5–50 m.</summary>
+        internal static List<KolaNaSpisku> TeretnicaPrevoznika(string tekst)
+        {
+            var rez = new List<KolaNaSpisku>();
+            double D(string v) => double.Parse(v.Replace(',', '.'), CultureInfo.InvariantCulture);
+            foreach (Match m in TeretnicaRed.Matches(tekst ?? ""))
+            {
+                var broj = Regex.Replace(m.Groups["b"].Value, @"\D", "");
+                if (broj.Length != 12 || !Baza.BrojKolaUic.KontrolnaIspravna(broj) || rez.Any(x => x.Broj == broj)) continue;
+                var os = int.Parse(m.Groups["os"].Value); var du = D(m.Groups["du"].Value); var t = D(m.Groups["t"].Value) * 1000; var n = D(m.Groups["n"].Value) * 1000;
+                if (os < 2 || os > 12 || du < 5 || du > 50 || t < 8000 || t > 45000 || n > 100000) continue;
+                rez.Add(new KolaNaSpisku { Broj = broj, Rb = int.Parse(m.Groups["rb"].Value), Serija = m.Groups["se"].Value, Osovine = os, DuzinaM = du, DuzinaIzvor = "spisak",
+                    TaraKg = t, NetoKg = n, BrutoKg = t + n, Prazna = n == 0 });
             }
             return rez;
         }
@@ -924,11 +949,12 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                     // v2.8.3: strana sa nazivom primerka „Original“ je prvi primerak NOVOG lista (TCDD: 12 listova istog pošiljaoca i
                     // primaoca, r62/r18 na skenu nepouzdani) – nikad se ne pripaja prethodnom
                     var np0 = NazivPrimerka(s);
-                    var isti = np0 != null && (np0.StartsWith("Original") || np0 == "Eredeti") ? null : primerci.FirstOrDefault(x => x.IstiList(primerak));
+                    // v3.3.2 (B1): „Original“ sledećeg primerka istog lista (isti sadržaj: imena, mase r25, stanice, broj) je isti list
+                    var isti = np0 != null && (np0.StartsWith("Original") || np0 == "Eredeti") ? primerci.FirstOrDefault(x => x.IstiSadrzaj(primerak)) : primerci.FirstOrDefault(x => x.IstiList(primerak));
                     if (isti != null)
                     {
                         // primerak („Foglio di via“, „Duplicata“, „Ankunftsschein“…): strana ide uz isti list
-                        var dl = rez.Dokumenti.LastOrDefault(x => x.Cim.Any(c => Primerak.Od(c).IstiList(primerak)));
+                        var dl = rez.Dokumenti.LastOrDefault(x => x.Cim.Any(c => Primerak.Od(c).IstiList(primerak) || Primerak.Od(c).IstiSadrzaj(primerak)));
                         if (dl != null) { dl.Strane.Add(s.Broj); dl.Opis += "; str. " + s.Broj + " primerak" + (NazivPrimerka(s) is string np ? " „" + np + "“" : ""); }
                         prethodni = null; continue;
                     }
@@ -1112,19 +1138,48 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             public int BrojLista;  // v3.2: veliki broj lista CIM kompleta (1–6), 0 = nije na strani
             public string R62;     // v3.2: potpuna r62 (zemlja + stanica + preduzeće + broj, samo cifre), null = nije potpuna
 
+            /// <summary>v3.3.2 (B): brojevi iz r25 (samo cifre, ≥ 4) – mase lista; i stanice r16 + r10 (slova).</summary>
+            public string Mase = "";
+            public string Stanice = "";
+
             public static Primerak Od(CimList c) => new Primerak
             {
                 Imena = Regex.Replace(TekstUtil.Kljuc(c.R1.Naziv + " " + c.R1.Adresa + " " + c.R4.Naziv), @"[^a-z]", ""),
                 Kola = Regex.Replace(c.R18.Tekst ?? "", @"\D", ""),
                 Broj = Regex.Replace(c.R62.Broj ?? "", @"\D", ""),
+                Mase = string.Join(" ", Regex.Matches(c.R25?.Tekst ?? "", @"\d[\d.,' ]*\d").Cast<Match>().Select(m => Regex.Replace(m.Value, @"\D", "")).Where(x => x.Length >= 4).Take(4)),
+                Stanice = Regex.Replace(TekstUtil.Kljuc((c.R16?.Tekst ?? "") + " " + (c.R10?.Tekst ?? "")), @"[^a-z]", ""),
             };
+
+            /// <summary>v3.3.2 (B2): mase r25 oba lista su pročitane i različite (Acte tren S2078: 752 600 / 738 250).</summary>
+            public bool DrugeMase(Primerak o) => Mase.Length >= 4 && o.Mase.Length >= 4 && TekstUtil.Rastojanje(Mase, o.Mase) > 1;
+
+            /// <summary>
+            /// v3.3.2 (B1, Vp 0040: 5 primeraka istog lista): isti sadržaj – isti pošiljalac/primalac, iste mase r25, iste stanice r16/r10 i isti (ili nepročitan)
+            /// broj otpravljanja. Važi i kada strana nosi naziv primerka „Original“ (brojna oznaka primerka potvrđuje isti list).
+            /// </summary>
+            public bool IstiSadrzaj(Primerak o)
+            {
+                if (Imena.Length < 8 || o.Imena.Length < 8 || Mase.Length < 4 || o.Mase.Length < 4) return false;
+                if (Mase != o.Mase) return false;
+                if (Broj.Length >= 5 && o.Broj.Length >= 5 && Broj != o.Broj) return false;
+                if (Stanice.Length >= 6 && o.Stanice.Length >= 6 && TekstUtil.Rastojanje(Stanice, o.Stanice) > Math.Max(Stanice.Length, o.Stanice.Length) * 0.3) return false;
+                var a = Imena.Length > 60 ? Imena.Substring(0, 60) : Imena;
+                var b = o.Imena.Length > 60 ? o.Imena.Substring(0, 60) : o.Imena;
+                return TekstUtil.Rastojanje(a, b) <= Math.Max(a.Length, b.Length) * 0.25;
+            }
 
             public bool IstiList(Primerak o)
             {
-                if (Imena.Length < 8 || o.Imena.Length < 8) return Imena == o.Imena && Kola == o.Kola && Broj == o.Broj;
+                if (Imena.Length < 8 || o.Imena.Length < 8) return Imena == o.Imena && Kola == o.Kola && Broj == o.Broj && !DrugeMase(o);
                 // različita kola ili različit broj pošiljke (kada su pouzdano pročitani) = različiti listovi (npr. 14 listova TCDD)
                 if (Kola.Length >= 10 && o.Kola.Length >= 10 && TekstUtil.Rastojanje(Kola, o.Kola) > 2) return false;
                 if (Broj.Length >= 5 && o.Broj.Length >= 5 && TekstUtil.Rastojanje(Broj, o.Broj) > 1) return false;
+                // v3.3.2 (B2, „Acte tren S2078.pdf“ str. 1 i 5: r62 …60615 i …60616, isti obrazac i stanice): različit broj otpravljanja uz različite mase r25
+                // (ili potpuno pročitane, a različite r62) = drugi list i unutar istog PDF-a – ne „primerak“
+                if (Broj.Length >= 5 && o.Broj.Length >= 5 && Broj != o.Broj && (DrugeMase(o) || (R62 != null && o.R62 != null && R62 != o.R62))) return false;
+                if (DrugeMase(o) && Kola.Length >= 10 && o.Kola.Length >= 10 && Kola != o.Kola) return false;
+                if (DrugeMase(o) && Broj != o.Broj) return false;
                 var a = Imena.Length > 60 ? Imena.Substring(0, 60) : Imena;
                 var b = o.Imena.Length > 60 ? o.Imena.Substring(0, 60) : o.Imena;
                 return TekstUtil.Rastojanje(a, b) <= Math.Max(a.Length, b.Length) * 0.25;
@@ -1147,6 +1202,15 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                 var t0 = string.Join("\n", linije.Select(l => l.Tekst));
                 double? Zbir(string natpis) { var mz = Regex.Match(t0, natpis + @"\s*:\s*(\d{4,8})(?!\d)", RegexOptions.IgnoreCase); return mz.Success ? double.Parse(mz.Groups[1].Value) : (double?)null; }
                 sp.UkupnoNetoKg = Zbir("Netto") ?? sp.UkupnoNetoKg; sp.UkupnoTaraKg = Zbir("Tara") ?? sp.UkupnoTaraKg; sp.UkupnoBrutoKg = Zbir("Brutto") ?? sp.UkupnoBrutoKg;
+            }
+            // v3.3.2 (E1): teretnica stranog prevoznika (HŽ) – tekstualni izvor sa serijom, osovinama, dužinom i masama po kolima
+            var terPrev = TeretnicaPrevoznika(string.Join("\n", linije.Select(l => l.Tekst)));
+            if (terPrev.Count >= 2 && terPrev.Count >= sp.Kola.Count(k => Baza.BrojKolaUic.KontrolnaIspravna(Baza.BrojKolaUic.Cifre(k.Broj))))
+            {
+                sp.Kola = terPrev;
+                sp.MasaUpisana = true;
+                sp.NetoKg = terPrev.Sum(k => k.NetoKg ?? 0); sp.TaraKg = terPrev.Sum(k => k.TaraKg ?? 0); sp.BrutoKg = terPrev.Sum(k => k.BrutoKg ?? 0);
+                sp.TeretnicaPrevoznika = true;
             }
             if (!sp.R62.Popunjena) sp.R62 = R62PoNatpisima(string.Join("\n", linije.Select(l => l.Tekst))) ?? R62SaSpiska(linije);
             if (!sp.R62.Popunjena || string.IsNullOrEmpty(sp.R62.Stanica) || string.IsNullOrEmpty(sp.R62.Broj))

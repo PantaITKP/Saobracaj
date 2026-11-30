@@ -348,6 +348,14 @@ namespace Saobracaj.Agent.CimProvera
                 }
 
                 var r = ishod.Provera;
+                // v3.3.2 (E2): planirana predaja iz najave partnera (Excel) – događaj ETA za posao maila
+                try
+                {
+                    foreach (var dn in r.Dokumenti.Where(d => d.Tip == TipDokumenta.Najava && !string.IsNullOrEmpty(d.TekstNajave)))
+                        if (NajavaVoza.PredajaIzNajave(dn.TekstNajave, x => (StanicaPoNazivu?.Invoke(x), x)) is Radionica.Dogadjaj ev)
+                        { ev.Recenica = "najava " + System.IO.Path.GetFileName(dn.Fajl ?? "") + ": " + ev.Recenica; rez.Dogadjaji.Add(ev); }
+                }
+                catch (Exception ex) { log.Upozorenje("  događaj iz najave nije izdvojen: " + ex.Message); }
                 // v2.8.1: CIT 7 – interni izveštaj (veza sa listom, izmene, upozorenja); pošiljaocu ništa
                 if (r.Cit7.Count > 0 && !ps.Cit7Poslat)
                     try { PosaljiCit7(m, r); if (!dryRun) ps.Cit7Poslat = true; }

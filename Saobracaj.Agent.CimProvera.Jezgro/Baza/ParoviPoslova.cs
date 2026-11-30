@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Data;
+using System.Globalization;
 using System.Linq;
 using System.Text.RegularExpressions;
 
@@ -134,6 +135,41 @@ namespace Saobracaj.Agent.CimProvera.Baza
             }
             ishod.SpojenihParova += spojeno;
             return spojeno;
+        }
+
+        /// <summary>
+        /// v3.3.2 (C3, posao 2292: grupa 1 Portogruaro → Sombor bez tare, grupa 2 tara 574,68): CUV-CUV (obe grupe prazna kola) sa istim kolima (≥ 80 %) –
+        /// prazna tara grupe se uzima iz druge grupe, bruto = tara (neto 0), poreklo IZRACUNATO. Upisana vrednost se ne menja.
+        /// </summary>
+        private void TaraIzDrugeGrupe(int jobId, IshodUpisa ishod)
+        {
+            var stari = Red("SELECT * FROM planiranje.tmpJobs WHERE ID = @id", "@id", jobId);
+            if (stari == null || !(stari.TryGetValue("VrstaPosla", out var vp) && vp as string == "CUV-CUV")) return;
+            var tl = ZapisiTl(jobId).Values.ToList();
+            var k1 = tl.Where(z => z.GrupaPosla == 1).SelectMany(z => z.Kola).Select(BrojKolaUic.Cifre).Distinct().ToList();
+            var k2 = tl.Where(z => z.GrupaPosla == 2).SelectMany(z => z.Kola).Select(BrojKolaUic.Cifre).Distinct().ToList();
+            foreach (var t in Kolona("SELECT ID FROM planiranje.tmpTeretnica WHERE JobID = @j AND ISNULL(Zamenjena, 0) = 0", "@j", jobId).Select(int.Parse))
+            {
+                var g = Skalar("SELECT Grupa FROM planiranje.tmpTeretnica WHERE ID = @t", "@t", t);
+                var kola = Kolona("SELECT BrojKola FROM planiranje.tmpTeretnicaStavke WHERE BrojTeretnice = @t", "@t", t).Select(BrojKolaUic.Cifre).ToList();
+                if (g is byte gb && gb == 1) k1 = k1.Concat(kola).Distinct().ToList(); else if (g is byte gb2 && gb2 == 2) k2 = k2.Concat(kola).Distinct().ToList();
+            }
+            if (k1.Count == 0 || k2.Count == 0 || UdeoIstihKola(k1, k2) < 0.8) return;
+            decimal? D(string k) => stari.TryGetValue(k, out var v) && v != null && !(v is DBNull) ? Convert.ToDecimal(v, CultureInfo.InvariantCulture) : (decimal?)null;
+            for (int g = 1; g <= 2; g++)
+            {
+                var drugi = 3 - g;
+                if (D("Tara" + g) is decimal tg && tg > 0) continue;
+                if (!(D("Tara" + drugi) is decimal td && td > 0)) continue;
+                if ((D("Neto" + g) ?? 0) > 0) continue;
+                var p = new PodaciPosla();
+                var opis = "tara grupe " + drugi + " (ista prazna kola, " + (int)Math.Round(UdeoIstihKola(k1, k2) * 100) + " %)";
+                p.Postavi("Tara" + g, td, opis, "izračunato", 90);
+                var promene = new List<string> { "Tara" + g };
+                if (!(D("Bruto" + g) is decimal bg && bg > 0)) { p.Postavi("Bruto" + g, td, "bruto = tara (prazna kola, neto 0)", "izračunato", 90); promene.Add("Bruto" + g); }
+                PrimeniPromene(jobId, stari, p, promene, Kolona("SELECT Kolona FROM planiranje.tmpJobsPolje WHERE JobID = @id AND TeretnicaID IS NULL AND RucnoIzmenjeno = 1", "@id", jobId), null, RazlogIstorije("IZRACUNATO", "SPISAK_KOLA"), null);
+                ishod.Napomene.Add("Posao " + jobId + ", grupa " + g + ": " + opis + " – Tara" + g + " = " + td.ToString("0.###", CultureInfo.InvariantCulture) + " t (izračunato)");
+            }
         }
 
         private string NazivPartnera(int id) => sif?.Partneri.FirstOrDefault(p => p.PaSifra == id) is PartnerZapis z ? id + " " + z.PaNaziv : id.ToString();

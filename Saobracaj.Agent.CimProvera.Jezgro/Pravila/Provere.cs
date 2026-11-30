@@ -1607,9 +1607,14 @@ namespace Saobracaj.Agent.CimProvera.Pravila
             var saIdentifikacijom = k.Spiskovi.Where(x => x.s.R62.Popunjena && !Prazno(x.s.R62.Stanica) && !Prazno(x.s.R62.Broj)).ToList();
             foreach (var (dok, s) in saIdentifikacijom.Count > 0 ? saIdentifikacijom : k.Spiskovi)
             {
+                // v3.3.2 (E5): K-200 / KOL-65 su interni obrasci KP (tranzitna lista) – nemaju rubriku 62
+                if (s.InterniObrazacKp || Regex.IsMatch(Saobracaj.Common.Text.TekstUtil.Kljuc(System.IO.Path.GetFileNameWithoutExtension(dok.Fajl ?? "")).Replace(" ", ""), @"^(k-?200|kol-?65)")) continue;
                 var l = s.R62;
                 // OCR spiska: identifikacija pročitana samo delimično (npr. "1 620 2") ne može pouzdano da se poredi.
                 if (l.Popunjena && dok.Izvor == "ocr" && (Prazno(l.Zemlja) || Prazno(l.Stanica) || Prazno(l.Preduzece) || Prazno(l.Broj))) continue;
+                // v3.3.2 (E5, UID 1698 „CIT 23 Ortisoara.pdf“: „62 / 44“ – oznake rubrika umesto 78 741025 3957 250110): identifikacija koja ne liči na r62
+                // (zemlja 2 cifre, stanica bar 5, broj otpravljanja bar 5 cifara) nije pročitana – nema neslaganja
+                if (l.Popunjena && (Cifre(l.Zemlja).Length != 2 || Cifre(l.Stanica).Length < 5 || Cifre(l.Broj).Length < 5)) continue;
                 if (!l.Popunjena)
                 {
                     // v2.8.4 (5): identifikacija nije upisana na spisku (COAL 16+, SKM) – to nije neslaganje; najviše napomena

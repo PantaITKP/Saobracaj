@@ -196,6 +196,9 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                         if (t[i] != t[i + 1] || Math.Abs(slova[i].GlyphRectangle.Left - slova[i + 1].GlyphRectangle.Left) > slova[i].GlyphRectangle.Width * 0.5 + 0.5) return t;
                     return new string(t.Where((c, i) => i % 2 == 0).ToArray());
                 }
+                // v3.3.2 (H1, UID 1703 EXA COMPLETA – 19 str. izvozne deklaracije, 391 s): posle carinskih strana zaredom, sledeća strana se prvo čita brzo
+                // (110 dpi); puni OCR samo kada liči na tovarni list ili spisak kola
+                var carinskihZaredom = 0;
                 // v3.3.0 (D4, UID 1647 – 120 strana, pročitano 60): tekst PDF-a se čita sa svih strana (jeftino, do 400); OCR (skup) samo do maxStrana –
                 // strana bez teksta posle toga se ne čita (u napomeni strane i logu)
                 foreach (var page in doc.GetPages().Take(Math.Max(maxStrana, MaxStranaTeksta)))
@@ -273,6 +276,20 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                         if (s.Reci.Count == 0) s.Napomena = "strana posle " + maxStrana + ". bez teksta – nije pročitana OCR-om (fakture/MRN se ne čitaju dalje od prepoznavanja)";
                         slika = null;
                     }
+                    if (slika != null && ocr != null && carinskihZaredom >= 2 && !uvekOcr && s.Reci.Count < 20)
+                    {
+                        List<Rec> brzo = null;
+                        try { brzo = ocr.Prepoznaj(PdfCrtac.StranaUPng(pdf, page.Number, 110), out _, 110); } catch { brzo = null; }
+                        if (brzo != null && brzo.Count > 0 && !LiciNaListIliSpisak(brzo, brojSidara))
+                        {
+                            s.Reci = brzo; s.Izvor = IzvorTeksta.Ocr; s.Ugao = ocr.PoslednjiUgao;
+                            s.Napomena = "carinska strana (posle " + carinskihZaredom + " carinskih zaredom) – brzo čitanje 110 dpi, bez punog OCR-a (v3.3.2 H1)";
+                            PdfCrtac.ZapamtiUgao(pdf, page.Number, s.Ugao);
+                            if (LiciNaCarinsku(brzo)) carinskihZaredom++; else carinskihZaredom = 0;
+                            rez.Add(s);
+                            continue;
+                        }
+                    }
                     if (slika != null && ocr != null)
                     {
                         List<Rec> ocrReci = null;
@@ -343,10 +360,29 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                             s.Izvor = IzvorTeksta.Ocr;
                         }
                     }
+                    // v3.3.2 (H1): niz carinskih strana (deklaracija, EUR.1, T1, faktura) bez obrasca lista i bez brojeva kola
+                    if (s.Izvor == IzvorTeksta.Ocr) { if (LiciNaCarinsku(s.Reci) && !LiciNaListIliSpisak(s.Reci, brojSidara)) carinskihZaredom++; else carinskihZaredom = 0; }
                     rez.Add(s);
                 }
             }
             return rez;
+        }
+
+        private static readonly System.Text.RegularExpressions.Regex CarinskeReci = new System.Text.RegularExpressions.Regex(
+            @"(?i)\b(dichiarazione|esportazione|dogana|customs|declaration|d[eé]claration|zoll|carin\w*|deklarac\w*|eori|exporter|esportatore|movement certificate|accompanying document|documento di accompagnamento|tariff|nomenclatur\w*|consignor|destinatario|valuta|invoice|fattura)\b|\b\d{2}[A-Z]{2}[A-Z0-9]{14}\b",
+            System.Text.RegularExpressions.RegexOptions.Compiled);
+
+        /// <summary>v3.3.2 (H1): strana liči na carinski dokument (bar tri carinske reči / MRN).</summary>
+        internal static bool LiciNaCarinsku(List<Rec> reci) => CarinskeReci.Matches(string.Join(" ", reci.Select(r => r.T))).Count >= 3;
+
+        /// <summary>v3.3.2 (H1): strana liči na tovarni list (natpisi rubrika, obrazac) ili spisak kola (bar dva broja kola sa ispravnom kontrolnom cifrom).</summary>
+        internal static bool LiciNaListIliSpisak(List<Rec> reci, Func<IEnumerable<Rec>, int> brojSidara)
+        {
+            if ((brojSidara?.Invoke(reci) ?? 0) >= 3 || LiciNaObrazac(reci)) return true;
+            var t = string.Join(" ", reci.Select(r => r.T));
+            if (System.Text.RegularExpressions.Regex.IsMatch(t, @"(?i)\b(cim|cuv|frachtbrief|lettera di vettura|wagenbrief|tovarni list|spisak kola|wagenliste|wagon list|teretnica)\b")) return true;
+            return System.Text.RegularExpressions.Regex.Matches(t, @"(?<!\d)(?:\d[ \-]?){11}\d(?!\d)").Cast<System.Text.RegularExpressions.Match>()
+                .Count(m => Baza.BrojKolaUic.KontrolnaIspravna(System.Text.RegularExpressions.Regex.Replace(m.Value, @"\D", ""))) >= 2;
         }
 
         /// <summary>

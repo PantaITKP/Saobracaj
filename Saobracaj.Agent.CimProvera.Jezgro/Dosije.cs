@@ -53,6 +53,9 @@ namespace Saobracaj.Agent.CimProvera
             public int BrojKola { get; set; }
             public List<string> Kola { get; set; } = new List<string>();
             public string Datum29 { get; set; } = "";
+            /// <summary>v3.3.2 (D2): zemlja (UIC, 2 cifre) otpravne (r17) i uputne (r12) stanice – smer pošiljke za vezu po kolima.</summary>
+            public string OtpravnaZemlja { get; set; } = "";
+            public string UputnaZemlja { get; set; } = "";
         }
 
         public sealed class Posiljka
@@ -103,6 +106,48 @@ namespace Saobracaj.Agent.CimProvera
         // ------------------------------------------------------------------------------------------- ključevi
 
         private static string N(string s) => Regex.Replace(PraviloKp.Normalizuj(s ?? ""), @"\s+", " ").Trim();
+
+        /// <summary>v3.3.2 (D2): zemlja stanice iz šifre UIC („72 12420-6“ → „72“); prazno kada šifra nije pročitana.</summary>
+        internal static string ZemljaStanice(string sifra)
+        {
+            var m = Regex.Match(sifra ?? "", @"(?<!\d)(\d{2})\s?\d{5}(?:\s?-?\s?\d)?(?!\d)");
+            return m.Success ? m.Groups[1].Value : "";
+        }
+
+        private static bool IstoMesto(string a, string b)
+        {
+            if (string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b)) return false;
+            var x = a.Length > 30 ? a.Substring(0, 30) : a; var y = b.Length > 30 ? b.Substring(0, 30) : b;
+            return x.Contains(y) || y.Contains(x) || Saobracaj.Common.Text.TekstUtil.Rastojanje(x, y) <= Math.Max(2, Math.Min(x.Length, y.Length) / 5);
+        }
+
+        /// <summary>
+        /// v3.3.2 (D2, UID 1700 → dokumenti UID 1698 po „28 ista broja kola“): ista kola su znak iste pošiljke samo u istom smeru (iste otpravna i uputna).
+        /// Izuzetak: dolazak i odlazak oko iste stanice u Srbiji (par 3.3.0 C – Vp 0040 + Vo 0065: uputna jednog = otpravna drugog, šifra 72).
+        /// Tranzit istih kola u suprotnom smeru (prazno Savski Marof → Ortisoara, tovareno Ortisoara → Portogruaro) nije ista pošiljka. Bez listova – kao do sada.
+        /// </summary>
+        internal static bool KolaUIstomSmeru(IList<ListZapis> novi, IList<ListZapis> stari)
+        {
+            var n = novi.Where(x => x.Otpravna.Length > 0 && x.Uputna.Length > 0).ToList();
+            var s = stari.Where(x => x.Otpravna.Length > 0 && x.Uputna.Length > 0).ToList();
+            if (n.Count == 0 || s.Count == 0) return true;
+            foreach (var a in n)
+                foreach (var b in s)
+                {
+                    if (IstoMesto(a.Otpravna, b.Otpravna) && IstoMesto(a.Uputna, b.Uputna)) return true;
+                    if (IstoMesto(a.Otpravna, b.Uputna) && (a.OtpravnaZemlja == "72" || b.UputnaZemlja == "72")) return true;
+                    if (IstoMesto(a.Uputna, b.Otpravna) && (a.UputnaZemlja == "72" || b.OtpravnaZemlja == "72")) return true;
+                }
+            return false;
+        }
+
+        /// <summary>v3.3.2 (D2): zapisi listova mail-a (isti oblik kao u dosijeu) – za proveru smera.</summary>
+        internal static List<ListZapis> ZapisiListova(IEnumerable<Dokument> docs) =>
+            Listovi(docs).Select(c => new ListZapis
+            {
+                Otpravna = N(Motor.RubrikaLista(c, "16")?.Tekst), Uputna = N(Motor.RubrikaLista(c, "10")?.Tekst),
+                OtpravnaZemlja = ZemljaStanice(Motor.RubrikaLista(c, "17")?.Tekst), UputnaZemlja = ZemljaStanice(Motor.RubrikaLista(c, "12")?.Tekst),
+            }).ToList();
 
         /// <summary>Naslov bez „RE:/FW:/Fwd:/Odg:/AW:/SV:/TR:/WG:“ (i ponovljenih), normalizovan.</summary>
         internal static string Naslov(string s)
@@ -204,6 +249,7 @@ namespace Saobracaj.Agent.CimProvera
             // v3.3.0 (A1): znaci iz sadržaja – broj voza (dokument, ime fajla, naslov) i ID najave
             var vozovi = new HashSet<string>(VozoviDokumenata(docs).Concat(Vozovi(mail.Naslov)));
             var ids = IdNajave(mail.Naslov, mail.Telo);
+            var zapisiMaila = ZapisiListova(docs);
             var opsti = OpstiNaslov(naslov);
             // jaki znaci (ključ/r62, kola, ID najave, r8 sa cifrom) svih dosijea imaju prednost nad slabijim (broj voza, nit, naslov) – dva prolaza
             foreach (var p in aktivne)
@@ -212,19 +258,22 @@ namespace Saobracaj.Agent.CimProvera
                 var istiDan = IstiDan(p.Poslednji, mail.Vreme);
                 if (kljucevi.Any(k => p.Kljucevi.Contains(k))) { razlog = "isti tovarni list (" + kljucevi.First(k => p.Kljucevi.Contains(k)) + ")"; return p; }
                 var zajednickaKola = kola.Count(k => p.Kola.Contains(k));
-                if (zajednickaKola >= 3) { razlog = zajednickaKola + " ista broja kola"; return p; }
+                // v3.3.2 (D2): ista kola samo u istom smeru (ili par dolazak/odlazak oko stanice u Srbiji)
+                if (zajednickaKola >= 3 && KolaUIstomSmeru(zapisiMaila, p.Listovi)) { razlog = zajednickaKola + " ista broja kola"; return p; }
                 var istiId = ids.FirstOrDefault(x => p.IdNajave.Contains(x));
                 if (istiId != null) { razlog = "ID najave " + istiId; return p; }
                 // različit broj voza je suprotan znak – nit i r8 tada ne spajaju (prepiska „Status najave“ nosi više vozova)
-                var drugiVoz = vozovi.Count > 0 && p.Vozovi.Count > 0 && !vozovi.Overlaps(p.Vozovi);
+                // v3.3.2 (D2): suprotan smer (tranzit istih kola nazad) je suprotan znak kao drugi voz
+                var drugiVoz = (vozovi.Count > 0 && p.Vozovi.Count > 0 && !vozovi.Overlaps(p.Vozovi)) || !KolaUIstomSmeru(zapisiMaila, p.Listovi);
                 var istiR8 = r8.FirstOrDefault(x => p.R8.Contains(x) && Regex.IsMatch(x, @"\d"));
                 if (istiR8 != null && !drugiVoz && istiDan) { razlog = "r8 „" + istiR8 + "“"; return p; }
             }
             foreach (var p in aktivne)
             {
                 var istiDan = IstiDan(p.Poslednji, mail.Vreme);
-                var drugiVoz = vozovi.Count > 0 && p.Vozovi.Count > 0 && !vozovi.Overlaps(p.Vozovi);
-                var istiVoz = vozovi.Count > 0 && vozovi.Overlaps(p.Vozovi);
+                var suprotanSmer = !KolaUIstomSmeru(zapisiMaila, p.Listovi);
+                var drugiVoz = (vozovi.Count > 0 && p.Vozovi.Count > 0 && !vozovi.Overlaps(p.Vozovi)) || suprotanSmer;
+                var istiVoz = vozovi.Count > 0 && vozovi.Overlaps(p.Vozovi) && !suprotanSmer;
                 if (istiVoz && istiDan) { razlog = "broj voza " + vozovi.First(x => p.Vozovi.Contains(x)); return p; }
                 // nit (In-Reply-To/References): istog dana i bez suprotnog znaka; inače samo uz znak iz sadržaja (gore)
                 if (mail.Prethodni.Any(x => p.MessageIds.Contains(x)) && istiDan && !drugiVoz) { razlog = "nit (In-Reply-To/References)"; return p; }
@@ -301,6 +350,7 @@ namespace Saobracaj.Agent.CimProvera
                         R62 = R62Cifre(l.Cim), Posiljalac = N(l.Cim.R1?.Naziv), Primalac = N(l.Cim.R4?.Naziv),
                         Otpravna = N(Motor.RubrikaLista(l.Cim, "16")?.Tekst), Uputna = N(Motor.RubrikaLista(l.Cim, "10")?.Tekst),
                         BrojKola = KolaLista(l.Cim).Count, Kola = KolaLista(l.Cim), Datum29 = l.Cim.R29?.Datum ?? "",
+                        OtpravnaZemlja = ZemljaStanice(Motor.RubrikaLista(l.Cim, "17")?.Tekst), UputnaZemlja = ZemljaStanice(Motor.RubrikaLista(l.Cim, "12")?.Tekst),
                     });
                 }
             return p;

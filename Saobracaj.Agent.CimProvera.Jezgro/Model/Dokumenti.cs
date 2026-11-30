@@ -288,6 +288,8 @@ namespace Saobracaj.Agent.CimProvera.Model
         [Opis("Da li je za ta kola označen RID.")] public bool Rid { get; set; }
         [Opis("MRN brojevi upisani uz ta kola/UTI.")] public List<string> Mrn { get; set; } = new List<string>();
         [Opis("Da li su kola prazna.")] public bool Prazna { get; set; }
+        /// <summary>v3.3.2 (C1): K-200 / KOL-65 „TOV“ – kola su natovarena (masa „Težina“ je bruto).</summary>
+        [Interni] public bool Natovarena { get; set; }
         // v2.9.0: vrednosti po kolima za upis teretnice (tmpTeretnicaStavke); null = kolona nije na spisku ili je prazna
         /// <summary>Redni broj sa spiska (0 = nije upisan).</summary>
         [Interni] public int Rb { get; set; }
@@ -351,6 +353,12 @@ namespace Saobracaj.Agent.CimProvera.Model
         [Interni] public string PrelazniPut { get; set; } = "";
         /// <summary>v2.9.1: NHM po tovarnim jedinicama (prikolice/kontejneri na kolima) – intermodalni voz: NHM1 = najčešća grupa po jedinicama.</summary>
         [Interni] public List<string> NhmJedinica { get; set; } = new List<string>();
+        /// <summary>v3.3.2 (E1): spisak je teretnica stranog prevoznika (HŽ…) – tekstualni izvor najvišeg prioriteta za teretnicu.</summary>
+        [Interni] public bool TeretnicaPrevoznika { get; set; }
+        /// <summary>v3.3.2 (A3): brojevi kola sa spiska koji ne prolaze kontrolnu cifru UIC (ne upisuju se u teretnicu – INTERNO).</summary>
+        [Interni] public List<string> NeispravniBrojevi { get; set; } = new List<string>();
+        /// <summary>v3.3.2 (C1, KOL-65): spisak je KOL-65 / K-200 (interni obrazac KP sa kolima) – prioritet 2 za teretnicu.</summary>
+        [Interni] public bool InterniObrazacKp { get; set; }
         [Opis("Kola na spisku.")] public List<KolaNaSpisku> Kola { get; set; } = new List<KolaNaSpisku>();
     }
 
@@ -502,6 +510,8 @@ namespace Saobracaj.Agent.CimProvera.Model
         [Interni] public bool IzDosijea { get; set; }
         [Interni] public string IzMaila { get; set; } = "";
         [Interni] public string Izvor { get; set; } = "claude"; // claude | excel
+        /// <summary>v3.3.2 (E2): tekst najave voza partnera (Excel, redovi „natpis | vrednost“) – događaj predaje i dužina voza.</summary>
+        [Interni] public string TekstNajave { get; set; } = "";
         /// <summary>Za cit7: pročitan naknadni zahtev (v2.8.1).</summary>
         [Interni] public Cit7Zahtev Cit7 { get; set; }
     }

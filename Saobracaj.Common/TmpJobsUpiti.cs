@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using System.Linq;
 
 namespace Saobracaj.Common
@@ -40,7 +40,7 @@ namespace Saobracaj.Common
 
         /// <summary>Naziv partnera iz dbo.Partnerji; kada šifre nema – tekst iz dokumenta iz porekla sa „? “ ispred (forma ga boji), kao Platilac.</summary>
         private static string NazivPartnera(int g, string uloga) =>
-            "ISNULL(RTRIM(p" + uloga + g + ".PaNaziv), N'? ' + fp" + uloga + g + ".TekstIzDokumenta)";
+            "ISNULL(RTRIM(p" + uloga + g + ".PaNaziv), N'? ' + NULLIF(fp" + uloga + g + ".TekstIzDokumenta, N''))";
 
         /// <summary>
         /// Lista poslova (kartica JOBS): iste kolone kao lista JOBS (Šifra, Platilac, Stanica 1–3, ETD, Status) + podaci agenta; sa OP_928 i Pošiljalac 1,
@@ -59,8 +59,8 @@ namespace Saobracaj.Common
                 }
             return
                 "SELECT j.ID AS Sifra, " +
-                "ISNULL(RTRIM(pl.PaNaziv), N'? ' + fpl.TekstIzDokumenta) AS Platilac, ISNULL(RTRIM(s1.Naziv), N'? ' + fs1.TekstIzDokumenta) AS [Stanica 1], " +
-                "RTRIM(s2.Naziv) AS [Stanica 2], ISNULL(RTRIM(s3.Naziv), N'? ' + fs3.TekstIzDokumenta) AS [Stanica 3], j.ETD, RTRIM(st.Opis) AS Status, " +
+                "ISNULL(RTRIM(pl.PaNaziv), N'? ' + NULLIF(fpl.TekstIzDokumenta, N'')) AS Platilac, ISNULL(RTRIM(s1.Naziv), N'? ' + NULLIF(fs1.TekstIzDokumenta, N'')) AS [Stanica 1], " +
+                "RTRIM(s2.Naziv) AS [Stanica 2], ISNULL(RTRIM(s3.Naziv), N'? ' + NULLIF(fs3.TekstIzDokumenta, N'')) AS [Stanica 3], j.ETD, RTRIM(st.Opis) AS Status, " +
                 partneri +
                 "j.Referenca AS [Referenca], j.Verzija, " + (imaIzvor ? "j.Izvor" : "N'Agent'") + " AS Izvor, j.Kreirano " +
                 "FROM planiranje.tmpJobs j " +

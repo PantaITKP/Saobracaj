@@ -1,3 +1,4 @@
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
@@ -10,6 +11,42 @@ namespace Saobracaj.Agent.CimProvera.Citanje
     /// </summary>
     internal static class NajavaVoza
     {
+        /// <summary>
+        /// v3.3.2 (E2, „Copy of LOGRAIL KP.xlsx“): planirana predaja iz najave partnera – „Predviđeni datum i vrijeme predaje … | 10.01.2025. u 03:00 h“ i
+        /// „Kolodvor primopredaje … | Tovarnik / Šid“ → događaj ETA (mesto: naša granična stanica). Datum se ne proverava (stari primeri su namerni).
+        /// </summary>
+        internal static Radionica.Dogadjaj PredajaIzNajave(string tekst, Func<string, (int? id, string naziv)> stanica)
+        {
+            var t = tekst ?? "";
+            var v = System.Text.RegularExpressions.Regex.Match(t, @"(?im)^[^\n|]*(predaj|primopredaj|handover)[^\n|]*\|\s*(\d{1,2})\.\s?(\d{1,2})\.\s?(\d{4})\.?\s*(?:u\s*)?(\d{1,2})[:.](\d{2})");
+            if (!v.Success) return null;
+            var mz = System.Text.RegularExpressions.Regex.Match(t, @"(?im)^[^\n|]*(kolodvor primopredaj\w*|handover station|stanica primopredaj\w*|stanica predaj\w*)[^\n|]*\|\s*([^\n|]+)");
+            var mesto = mz.Success ? mz.Groups[2].Value.Trim() : "";
+            DateTime dt;
+            try { dt = new DateTime(int.Parse(v.Groups[4].Value), int.Parse(v.Groups[3].Value), int.Parse(v.Groups[2].Value), int.Parse(v.Groups[5].Value), int.Parse(v.Groups[6].Value), 0); }
+            catch { return null; }
+            var zona = TimeZoneInfo.FindSystemTimeZoneById("Central European Standard Time");
+            var d = new Radionica.Dogadjaj { Tip = "ETA", Vreme = new DateTimeOffset(dt, zona.GetUtcOffset(dt)), VremeTekst = dt.ToString("dd.MM.yyyy HH:mm"), VremenskaZona = "CET",
+                Recenica = v.Value.Trim(), Jezik = "hr", Pouzdanost = 90, Izraz = "najava partnera (predaja)" };
+            // „Tovarnik / Šid“: naša strana je stanica koju šifarnik prepozna (Šid gr.)
+            // primopredaja je na granici – prvo granična varijanta („Šid gr.“), pa naziv kako piše
+            foreach (var deo in mesto.Split('/', ',', '-').Select(x => x.Trim()).Where(x => x.Length > 1).Reverse())
+            {
+                var (id, naziv) = Regex.IsMatch(deo, @"(?i)\bgr\.?$") ? (null, null) : stanica?.Invoke(deo + " gr.") ?? (null, null);
+                if (!id.HasValue) (id, naziv) = stanica?.Invoke(deo) ?? (null, null);
+                if (id.HasValue) { d.MestoID = id; d.MestoTekst = naziv ?? deo; break; }
+            }
+            if (d.MestoTekst.Length == 0) d.MestoTekst = mesto;
+            return d;
+        }
+
+        /// <summary>v3.3.2 (E2): dužina voza iz najave („Dužina vlaka / train lenght (m) | 420“), m; null kada nije navedena.</summary>
+        internal static decimal? DuzinaIzNajave(string tekst)
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(tekst ?? "", @"(?im)^[^\n|]*(du[žz]ina vlaka|du[žz]ina voza|train len\w*)[^\n|]*\|\s*(\d{2,4}(?:[.,]\d+)?)");
+            return m.Success && decimal.TryParse(m.Groups[2].Value.Replace(',', '.'), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var v) && v >= 20 && v <= 1500 ? v : (decimal?)null;
+        }
+
         internal static readonly string[] Natpisi =
         {
             "najava voza", "train announcement", "zuganmeldung", "otkaz voza", "train cancellation", "zugkundigung", "zugkündigung",

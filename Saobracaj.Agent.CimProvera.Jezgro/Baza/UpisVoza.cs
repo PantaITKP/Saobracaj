@@ -145,7 +145,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
         {
             var ka = a.P.KljucPosiljke ?? ""; var kb = b.P.KljucPosiljke ?? "";
             bool r62a = ka.StartsWith("r62:", StringComparison.Ordinal), r62b = kb.StartsWith("r62:", StringComparison.Ordinal);
-            if (r62a && r62b) return ka == kb;   // dve pouzdane r62: isti broj = isti list
+            if (r62a && r62b) return ka == kb || R62Kompatibilni(ka, kb);   // dve pouzdane r62: isti broj = isti list (v3.3.2: i OCR varijanta kontrolne cifre stanice)
             // v3.0.1 (3.1, amonijak UID 259: 001784 i 001792, bruto 955 450 / 954 500 kg spojeni → 12 kola umesto 24): bez pouzdane r62 kopije su
             // SAMO listovi sa istim masama (± 0,1 %), istim kolima i istim (ili kompatibilnim) brojem otpravljanja. Nesiguran r62 nikad nije razlog za spajanje.
             if (!KompatibilanBroj(a.P.BrojOtpravljanja, b.P.BrojOtpravljanja)) return false;
@@ -161,10 +161,35 @@ namespace Saobracaj.Agent.CimProvera.Baza
             // uputna iste ili nepročitane – kopija istog lista (mase se ne sabiraju: 2609,8 → 1304,9)
             bool IstoIliNema(int? x, int? y) => !x.HasValue || !y.HasValue || x == y;
             if (iste == 3 && IstoIliNema(a.Otpravna, b.Otpravna) && IstoIliNema(a.Uputna, b.Uputna)) return true;
+            // v3.3.2 (B1, Vp 0040 „CIM JSW…pdf“: 5 primeraka istog lista, r62 primerka 1 nepročitana): primerak istog lista u ISTOM fajlu – iste mase
+            // (bar jedna, nijedna različita), kompatibilan broj otpravljanja, otpravna i uputna iste ili nepročitane
+            if ((iste >= 1 || ZajednickaMasaR25(a.P, b.P)) && a.DokId.HasValue && a.DokId == b.DokId && IstoIliNema(a.Otpravna, b.Otpravna) && IstoIliNema(a.Uputna, b.Uputna)
+                && !(r62a && r62b) && (a.P.Kola.Count == 0 || b.P.Kola.Count == 0 || a.P.Kola.Intersect(b.P.Kola).Count() >= 0.8 * Math.Min(a.P.Kola.Count, b.P.Kola.Count))) return true;
             // isti sadržaj (ključ „sadrzaj:“/„list:“) samo uz bar jednu istu masu ili kada nijedan nema masu
             if (ka == kb && ka.Length > 0 && !ka.StartsWith("ref:", StringComparison.Ordinal) && (iste >= 1 || NemaMasa(a.P, b.P))) return true;
             return iste >= 1 && a.P.Posiljalac.Length >= 3 && Slicnost.Ocena(a.P.Posiljalac, b.P.Posiljalac) >= 0.9 && a.P.Primalac.Length >= 3 && Slicnost.Ocena(a.P.Primalac, b.P.Primalac) >= 0.9
                    && a.Otpravna.HasValue && a.Otpravna == b.Otpravna && a.Uputna.HasValue && a.Uputna == b.Uputna;
+        }
+
+        /// <summary>
+        /// v3.3.2 (B1, Vp 0040: „r62:83-067744-3128-247125“ i „r62:83-06774-3128-247125“): ista zemlja, preduzeće i broj otpravljanja, a stanica se razlikuje
+        /// samo po kontrolnoj cifri (5 cifara bez nje, ili ista prvih 5 cifara) – isti list.
+        /// </summary>
+        internal static bool R62Kompatibilni(string ka, string kb)
+        {
+            var a = ka.Substring(4).Split('-'); var b = kb.Substring(4).Split('-');
+            if (a.Length != 4 || b.Length != 4) return false;
+            if (a[0] != b[0] || a[2] != b[2] || a[3].TrimStart('0') != b[3].TrimStart('0') || a[3].Length < 5) return false;
+            var sa = a[1]; var sb = b[1];
+            return sa.Length >= 5 && sb.Length >= 5 && sa.Substring(0, 5) == sb.Substring(0, 5);
+        }
+
+        /// <summary>v3.3.2 (B1): bar jedan isti broj (≥ 10 000 kg, ± 0,1 %) u tekstu r25 oba lista – primerak istog lista kada OCR nije razdvojio neto/bruto.</summary>
+        internal static bool ZajednickaMasaR25(PodaciPosla a, PodaciPosla b)
+        {
+            var x = (a.R25Brojevi ?? new List<long>()).Concat(new[] { a.NetoKg, a.TaraKg, a.BrutoKg }.Where(v => v.HasValue).Select(v => (long)v.Value)).Where(v => v >= 10000).ToList();
+            var y = (b.R25Brojevi ?? new List<long>()).Concat(new[] { b.NetoKg, b.TaraKg, b.BrutoKg }.Where(v => v.HasValue).Select(v => (long)v.Value)).Where(v => v >= 10000).ToList();
+            return x.Any(v => y.Any(w => Math.Abs(v - w) <= 0.001 * Math.Max(v, w)));
         }
 
         /// <summary>Broj parova masa (neto, tara, bruto) koji su oba navedena i isti u granici tolerancije, i broj različitih.</summary>
@@ -211,6 +236,9 @@ namespace Saobracaj.Agent.CimProvera.Baza
             if (l.P.Kola.Count == 0) l.P.Kola = kopija.P.Kola;
             if (l.P.Nhm4.Length == 0) l.P.Nhm4 = kopija.P.Nhm4;
             if (l.P.BrojVoza.Length == 0) l.P.BrojVoza = kopija.P.BrojVoza;
+            // v3.3.2 (B1): brojevi iz r25 i MRN svih primeraka (OCR primerka može da pročita bruto koji drugi nije)
+            l.P.R25Brojevi = (l.P.R25Brojevi ?? new List<long>()).Concat(kopija.P.R25Brojevi ?? new List<long>()).Distinct().Take(10).ToList();
+            l.P.Mrn = (l.P.Mrn ?? new List<string>()).Concat(kopija.P.Mrn ?? new List<string>()).Distinct().Take(3).ToList();
         }
 
         /// <summary>
@@ -275,10 +303,24 @@ namespace Saobracaj.Agent.CimProvera.Baza
         {
             string Ref(ListPosla x) => NormOznaka(x.P.V.TryGetValue("Referenca", out var v) ? v as string : null);
             var va = NormOznaka(a.P.BrojVoza); var vb = NormOznaka(b.P.BrojVoza);
-            if (va.Length > 0 && vb.Length > 0 && va != vb) return false;
+            if (va.Length > 0 && vb.Length > 0 && va != vb && !KompatibilneReference(va, vb)) return false;
             var ra = Ref(a); var rb = Ref(b);
-            if (ra.Length > 0 && rb.Length > 0 && ra != rb) return false;
+            if (ra.Length > 0 && rb.Length > 0 && !KompatibilneReference(ra, rb)) return false;
             return true;
+        }
+
+        /// <summary>
+        /// v3.3.2 (B2, „Acte tren S2078.pdf“: r8 „AG-0069 - CDEE S 2078“ i OCR „82078“): reference istog voza – iste, jedna sadrži drugu, ili se završni broj
+        /// jedne završava završnim brojem druge (OCR „S“ → „8“). „268F“ / „269F“ nisu kompatibilne.
+        /// </summary>
+        internal static bool KompatibilneReference(string ra, string rb)
+        {
+            if (ra == rb || ra.Contains(rb) || rb.Contains(ra)) return true;
+            string Kraj(string x) { var m = Regex.Match(x ?? "", @"(\d+)\D*$"); return m.Success ? m.Groups[1].Value : ""; }
+            var ka = Kraj(ra); var kb = Kraj(rb);
+            if (ka.Length < 3 || kb.Length < 3) return false;
+            var sufA = Regex.Match(ra, @"\d+(\D*)$").Groups[1].Value; var sufB = Regex.Match(rb, @"\d+(\D*)$").Groups[1].Value;
+            return sufA == sufB && ka != kb && (ka.EndsWith(kb, StringComparison.Ordinal) || kb.EndsWith(ka, StringComparison.Ordinal)) && Math.Abs(ka.Length - kb.Length) == 1;
         }
 
         /// <summary>
@@ -2402,6 +2444,20 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
             if (napMase != null && !promene.Contains("Neto" + g0)) Istorija(jobId, tid, "Neto" + g0, null, null, dokId, razlog, napMase);
             GranicaSaSpiska(jobId, s, dokId, stari);
             PrevoznikSaSpiska(jobId, s, dokId, stari);
+            // v3.3.2 (C4, 2451: r25 571,440 / 2.062,290, spisak 571,450 / 2.062,300): masa grupe iz tovarnog lista ostaje kada se spisak razlikuje manje od 1 %
+            foreach (var mk in new[] { "Neto", "Tara", "Bruto" }.Select(x => x + g0).Where(promene.Contains).ToList())
+                if (stari.TryGetValue(mk, out var sm0) && sm0 != null && !(sm0 is DBNull) && Convert.ToDecimal(sm0) > 0 && p.V.TryGetValue(mk, out var nm0) && nm0 is decimal nmd && nmd > 0
+                    && Math.Abs(nmd - Convert.ToDecimal(sm0)) < 0.01m * Convert.ToDecimal(sm0))
+                    promene.Remove(mk);
+            // v3.3.2 (C2, 2451: Tara1 571,45 sa spiska uz neto 752,6 i bruto 1.036,18): stroga invarijanta mase i za mase sa spiska – kada posle izmene
+            // bruto ≠ neto + tara, nijedna masa grupe se ne upisuje (ni samo tara), uz INTERNO
+            foreach (var (kol, zasto) in ZastitaKolaIMasa(stari, p.V, promene, gx => KolaAktivneTeretnice(jobId, gx)).ToList())
+            {
+                if (!promene.Remove(kol)) continue;
+                Istorija(jobId, tid, kol, Tekst(stari.TryGetValue(kol, out var s0) ? s0 : null), Tekst(p.V[kol]), dokId, razlog, PodaciPosla.Skrati("nije upisano: " + zasto, 400));
+                var poruka = "Posao " + jobId + ": " + zasto + " – mase sa spiska nisu upisane, ostaju ranije vrednosti; proveriti.";
+                if (!ishod.Interno.Contains(poruka)) ishod.Interno.Add(poruka);
+            }
             if (promene.Count == 0) return;
             foreach (var po in p.Poreklo) if (po.Rubrika != "istorija") po.Rubrika = "spisak";
             PrimeniPromene(jobId, stari, p, promene, rucno, dokId, razlog, null);

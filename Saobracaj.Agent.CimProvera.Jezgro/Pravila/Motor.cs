@@ -362,6 +362,15 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                         Dodaj(rl.Nalazi, new Nalaz { Pravilo = "CITLJIVOST", Rubrika = r, Tezina = Tezina.Info, TezinaPravila = Tezina.Info, Tekst = t30, Uputstvo = t30, SamoInterno = true, Vrednost = TekstRubrike(cim, r), Kljuc = "citljivost|" + r });
                         continue;
                     }
+                    // v3.3.2 (E4, UID 1698 „Savski Marof nach Ortisoara…pdf“ – PDF sa tekstom): digitalni dokument nije sken – rubrika koju agent nije
+                    // razložio iz teksta nije „nečitljiva“ za pošiljaoca; samo INTERNO napomena, list ne ide na ručnu proveru zbog toga
+                    if (k.Dok != null && (k.Dok.Izvor == "tekst" || k.Dok.Izvor == "excel" || k.Dok.Izvor == "word"))
+                    {
+                        var ti = u.Engleski ? "Box " + r + " was not parsed from the PDF text (digital document, not a scan) – check manually if needed."
+                                            : "r" + r + " nije razložena iz teksta PDF-a (digitalni dokument, nije sken) – proveriti po potrebi.";
+                        Dodaj(rl.Nalazi, new Nalaz { Pravilo = "CITLJIVOST", Rubrika = r, Tezina = Tezina.Info, TezinaPravila = Tezina.Info, Tekst = ti, Uputstvo = ti, SamoInterno = true, Vrednost = TekstRubrike(cim, r), Kljuc = "citljivost|" + r });
+                        continue;
+                    }
                     var tekst = p.Sistemska("necitljivo", u.Engleski, "Rubrika {field} nije čitljiva na skenu – pošaljite čitljiviji dokument.").Replace("{field}", r);
                     Dodaj(rl.Nalazi, new Nalaz { Pravilo = "CITLJIVOST", Rubrika = r, Tezina = Tezina.Upozorenje, TezinaPravila = Tezina.Upozorenje, Tekst = tekst, Uputstvo = tekst, Vrednost = TekstRubrike(cim, r), Kljuc = "citljivost|" + r });
                     rl.ZaRucnuProveru = true;

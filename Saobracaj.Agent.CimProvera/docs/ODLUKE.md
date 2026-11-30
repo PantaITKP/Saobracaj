@@ -1577,3 +1577,11 @@ Uzrok: tri greške kruga 3.2.1 su iste vrste – kasniji dokument je brisao ili 
 - **SQL skripte se ne predaju neprobane:** suva provera bez baze (stanje „pre“ iz rezervne kopije ili SELECT-a) mora da prođe sve uslove; neprepoznat uslov je greška. Pravilo spajanja u SQL-u mora biti isto kao `UpisUBazu.PlanSpajanja` (test).
 - **Overeni sken / kopija bez r62 i stanica:** samo uz bar dva znaka (kola ≥ 80 %, r25 ±1 %, MRN, pošiljalac + primalac); jedan najbolji kandidat, inače INTERNO. Sama kola nisu dovoljna.
 - **Forma tmpJobs:** pošiljalac i primalac grupe se prikazuju i ručno menjaju kao Platilac; ne ulaze u filter „Samo sa praznim partnerom ili stanicom“ (stari poslovi ih nemaju).
+
+### 17.19 v3.3.2 – teretnica, više listova u PDF-u, K-200/KOL-65, tranzit, brzina (PROMPT_v3.3.2, 30.11. uveče – 1.12.)
+
+- **Teretnica (odluka korisnika 30.11.):** RB se dodeljuje 1…N, kola tačno redom glavnog spiska (redom kojim su zakačena). Glavni spisak: pokriva kola (≥ 90 % ispravnih brojeva), pa prioritet izvora: tekst/Excel i teretnica prevoznika → K-200/KOL-65 PDF → OCR → API → fotografija.
+- **Stavke:** otpravna = početak dela puta KP za grupu, uputna = uputna tovarnog lista; teretnica stanica od/do = deo puta (dolazak S1→S2, odlazak S2→S3, tranzit S1→S3).
+- **Tranzit suprotnog smera (odluka korisnika 30.11.):** dva TRANZIT posla, bez spajanja i bez dosijea po kolima.
+- **Platilac:** KP 3212 u r7 nije platilac; nalogodavac samo kada je jednoznačan u Partnerji, inače prazno + INTERNO.
+- **Pečat na skenu (E3):** nije menjano u 3.3.2 – raster je crno-beli, plavi okrugli otisak ostaje ispod praga mastila; potrebno je čitanje boje strane (3.3.3).

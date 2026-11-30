@@ -63,10 +63,36 @@ namespace Saobracaj.Agent.CimProvera
             var lc = citac as LokalniCitac;
             var odbacene = new List<(string fajl, bool fajlImaList, ApiOdbacenaStrana s)>();
 
+            // v3.3.2 (H3, H4): redosled čitanja – Excel/Word, PDF tovarnih listova i spiskova, ostali PDF-ovi, pa fotografije (samo kada drugog nema);
+            // posle MaxMinutaPoMailu ostali prilozi se ne čitaju (INTERNO „obrada prekinuta – ručna provera“) – mail se ne gubi
+            var sat = System.Diagnostics.Stopwatch.StartNew();
+            int RedCitanja(Prilog x)
+            {
+                if (x.Vrsta == VrstaPriloga.Excel || x.Vrsta == VrstaPriloga.Word) return 0;
+                if (JeFotografija(x)) return 3;
+                return ImeTovarnog.IsMatch(System.IO.Path.GetFileNameWithoutExtension(x.Naziv) ?? "") || Regex.IsMatch(x.Naziv ?? "", @"(?i)cim|cuv|cit ?23|spisak|wagon|teretnic|k-?200|kol-?65") ? 1 : 2;
+            }
             // Isti fajl dvaput u mailu (npr. i u ZIP-u i kao prilog) čita se jednom.
-            foreach (var f in fajlovi.GroupBy(x => x.Hes).Select(g => g.First()))
+            foreach (var f in fajlovi.GroupBy(x => x.Hes).Select(g => g.First()).Select((x, i) => (x, i)).OrderBy(x => RedCitanja(x.x)).ThenBy(x => x.i).Select(x => x.x))
             {
                 var pre = dokumenti.Count;
+                if (sat.Elapsed.TotalMinutes > MaxMinutaPoMailu && f.Vrsta != VrstaPriloga.Excel && f.Vrsta != VrstaPriloga.Word)
+                {
+                    var t0 = System.IO.Path.GetFileName(f.Naziv.Split('/').Last());
+                    log?.Upozorenje("  prilog " + f.Naziv + " – nije čitan: obrada maila traje duže od " + MaxMinutaPoMailu + " min (v3.3.2 H4)");
+                    ishod.NisuProcitani.Add(f.Naziv + ": obrada prekinuta posle " + MaxMinutaPoMailu + " min – ručna provera");
+                    ishod.OpisPriloga.Add(t0 + " – nije čitan (obrada prekinuta posle " + MaxMinutaPoMailu + " min – ručna provera)");
+                    continue;
+                }
+                // v3.3.2 (H3): fotografija (Viber) kada u mailu već postoji tekstualni spisak kola i tovarni list – samo brza klasifikacija, bez punog OCR-a
+                if (JeFotografija(f) && dokumenti.Any(d => d.Tip == TipDokumenta.SpisakKola && d.Izvor != "ocr" && d.Izvor != "api" && d.Spisak.Count > 0 && d.Spisak[0].Kola.Count > 0)
+                    && dokumenti.Any(d => TipDokumenta.JeTovarniList(d.Tip)))
+                {
+                    log?.Info("  prilog " + f.Naziv + " – fotografija, nije čitana OCR-om: u mailu postoje tovarni list i tekstualni spisak kola (v3.3.2 H3)");
+                    dokumenti.Add(new Dokument { Tip = TipDokumenta.Ostalo, Strane = { 1 }, Fajl = f.Naziv, Izvor = "ocr", Opis = "fotografija – nije čitana (tekstualni izvor istog sadržaja postoji)" });
+                    ishod.OpisPriloga.Add(System.IO.Path.GetFileName(f.Naziv.Split('/').Last()) + " – fotografija, nije čitana (tekstualni spisak i tovarni list postoje)");
+                    continue;
+                }
                 // Logo, slika iz potpisa, ikona: ne čita se (nema OCR-a) i nije razlog za ručnu proveru
                 if (Raspakivanje.Ukras(f) is string ukras)
                 {
@@ -323,6 +349,12 @@ namespace Saobracaj.Agent.CimProvera
         /// vrednosti iz tekstualnog sloja). Neuspelo pretvaranje, ili ime koje liči na tovarni list a obrazac nije prepoznat → ručna
         /// provera (nikad „nema tovarnog lista“ pošiljaocu). Log: pretvoren, trajanje, broj strana i vrsta svake strane.
         /// </summary>
+        /// <summary>v3.3.2 (H4): najviše minuta čitanja priloga po mailu (posle toga INTERNO „obrada prekinuta – ručna provera“).</summary>
+        public double MaxMinutaPoMailu = 8;
+
+        /// <summary>v3.3.2 (H3): fotografija (JPG/PNG/HEIC…), ne PDF sken.</summary>
+        internal static bool JeFotografija(Prilog f) => Regex.IsMatch(f?.Naziv ?? "", @"(?i)\.(jpe?g|png|heic|bmp|gif|webp)$");
+
         private void ProcitajWord(Prilog f, List<Dokument> dokumenti, Ishod ishod)
         {
             var pdf = WordUPdf.Pretvori(f, out var razlog, out var trajanje);

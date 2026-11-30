@@ -23,6 +23,8 @@ namespace Saobracaj.Agent.CimProvera.Tests.SqlProvera
         public readonly Dictionary<int, HashSet<string>> Rucno = new Dictionary<int, HashSet<string>>();
         /// <summary>Teretnica → (posao, broj stavki).</summary>
         public readonly Dictionary<int, (int? job, int stavki)> Teretnice = new Dictionary<int, (int? job, int stavki)>();
+        /// <summary>v3.3.2: RB stavki teretnica koje skripta upisuje (zamena stavki) – za proveru „RB 1…N“.</summary>
+        public readonly Dictionary<int, List<int>> RbStavki = new Dictionary<int, List<int>>();
         /// <summary>@Novi: UID maila → ID novog posla.</summary>
         public readonly Dictionary<int, int> Novi = new Dictionary<int, int>();
         public readonly List<string> Greske = new List<string>();
@@ -127,6 +129,13 @@ namespace Saobracaj.Agent.CimProvera.Tests.SqlProvera
                     if (Poslovi.Values.Any(p => Equals(p.TryGetValue("KljucPosiljke", out var k) ? k : null, ine.Groups[1].Value))) { preskoci = true; Dnevnik.Add("preskočeno (posao postoji): " + ine.Groups[1].Value); continue; }
                     n = ine.Groups[2].Value;
                 }
+                // v3.3.2: IF NOT EXISTS (SELECT 1 FROM planiranje.tmpTeretnica WHERE JobID = N) BEGIN <naredba> – nova teretnica samo ako posao nema nijednu
+                var inet = Regex.Match(n, @"^IF NOT EXISTS \(SELECT 1 FROM planiranje\.tmpTeretnica WHERE JobID = (\d+)\) BEGIN (.*)$", RegexOptions.IgnoreCase);
+                if (inet.Success)
+                {
+                    if (Teretnice.Values.Any(t => t.job == int.Parse(inet.Groups[1].Value))) { preskoci = true; Dnevnik.Add("preskočeno (posao " + inet.Groups[1].Value + " ima teretnicu)"); continue; }
+                    n = inet.Groups[2].Value;
+                }
                 if (Naredba(n) == Ishod.Stop) return;
             }
         }
@@ -223,8 +232,19 @@ namespace Saobracaj.Agent.CimProvera.Tests.SqlProvera
                 Teretnice[a] = (ta.job, ta.stavki + tb.stavki); Teretnice[b] = (tb.job, 0);
                 return Ishod.Dalje;
             }
-            if ((m = Regex.Match(n, @"^INSERT planiranje\.tmpTeretnicaStavke \([^)]*\) VALUES \(\d+, (\d+|@\w+),", RegexOptions.IgnoreCase)).Success)
-            { DodajStavke(Broj(m.Groups[1].Value).Value, 1); return Ishod.Dalje; }
+            // v3.3.2: zamena stavki teretnice (brisanje iz tmp je samo DELETE)
+            if ((m = Regex.Match(n, @"^DELETE FROM planiranje\.tmpTeretnicaStavke WHERE BrojTeretnice = (\d+|@\w+)$", RegexOptions.IgnoreCase)).Success)
+            { var tb = Broj(m.Groups[1].Value).Value; var x0 = Teretnice.TryGetValue(tb, out var y0) ? y0 : (null, 0); Teretnice[tb] = (x0.job, 0); RbStavki[tb] = new List<int>(); return Ishod.Dalje; }
+            if ((m = Regex.Match(n, @"^UPDATE planiranje\.tmpTeretnica SET StanicaOd = (\d+|NULL), StanicaDo = (\d+|NULL)(?:,.*?)? WHERE ID = (\d+|@\w+)$", RegexOptions.IgnoreCase)).Success)
+                return Ishod.Dalje;
+            if ((m = Regex.Match(n, @"^INSERT planiranje\.tmpTeretnicaStavke \([^)]*\) VALUES \((\d+), (\d+|@\w+),", RegexOptions.IgnoreCase)).Success)
+            {
+                var tb = Broj(m.Groups[2].Value).Value;
+                DodajStavke(tb, 1);
+                if (!RbStavki.TryGetValue(tb, out var rl)) RbStavki[tb] = rl = new List<int>();
+                rl.Add(int.Parse(m.Groups[1].Value));
+                return Ishod.Dalje;
+            }
             if ((m = Regex.Match(n, @"^INSERT planiranje\.tmpTeretnicaStavke \([^)]*\) SELECT x\.rb, (\d+|@\w+),.* FROM \(VALUES (.*)\) x\(", RegexOptions.IgnoreCase)).Success)
             {
                 var redova = Regex.Matches(m.Groups[2].Value, @"\(\s*\d+\s*,").Count;
@@ -467,6 +487,9 @@ namespace Saobracaj.Agent.CimProvera.Tests.SqlProvera
                     var job = Novi.TryGetValue(int.Parse(m.Groups[1].Value), out var nj) ? nj : -1;
                     pala = Teretnice.Values.Where(t => t.job == job).Sum(t => t.stavki) != int.Parse(m.Groups[2].Value);
                 }
+                // v3.3.2: RB stavki teretnica posla je 1…N (proverava se za teretnice čije stavke skripta upisuje)
+                else if (Regex.IsMatch(n, @"^IF EXISTS \(SELECT 1 FROM planiranje\.tmpTeretnicaStavke s JOIN planiranje\.tmpTeretnica t ON t\.ID = s\.BrojTeretnice WHERE t\.JobID IN \(SELECT ID FROM @Poslovi\) GROUP BY s\.BrojTeretnice HAVING MIN\(s\.RB\) <> 1 OR MAX\(s\.RB\) <> COUNT\(\*\) OR COUNT\(DISTINCT s\.RB\) <> COUNT\(\*\)\) INSERT @Greske", RegexOptions.IgnoreCase))
+                    pala = RbStavki.Any(x => x.Value.Count > 0 && (x.Value.Min() != 1 || x.Value.Max() != x.Value.Count || x.Value.Distinct().Count() != x.Value.Count));
                 else { Neprepoznato.Add(poruka + " ← " + (n.Length > 160 ? n.Substring(0, 160) + "…" : n)); return; }
                 if (pala) Greske.Add(poruka);
             }

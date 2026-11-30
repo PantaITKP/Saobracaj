@@ -251,7 +251,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
         {
             var sa = Saobracaj.Common.TmpJobsUpiti.ListaJobs(true, true);
             var bez = Saobracaj.Common.TmpJobsUpiti.ListaJobs(true, false);
-            foreach (var k in new[] { "[Pošiljalac 1]", "[Primalac 1]", "[Pošiljalac 2]", "[Primalac 2]", "j.PosiljalacID1", "j.PrimalacID2", "N'? ' + fps1.TekstIzDokumenta" })
+            foreach (var k in new[] { "[Pošiljalac 1]", "[Primalac 1]", "[Pošiljalac 2]", "[Primalac 2]", "j.PosiljalacID1", "j.PrimalacID2", "N'? ' + NULLIF(fps1.TekstIzDokumenta, N'')" })
             {
                 StringAssert.Contains(sa, k);
                 Assert.IsFalse(bez.Contains(k), "bez OP_928: " + k);

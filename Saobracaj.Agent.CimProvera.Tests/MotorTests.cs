@@ -638,7 +638,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
         [TestMethod]
         public void Necitljiva_rubrika_je_upozorenje_a_ne_greska_posiljaoca()
         {
-            var s = new Scenario();
+            var s = new Scenario { IzvorCim = "ocr" };
             s.C.R16.Status = StatusRubrike.Necitljivo; s.C.R16.Datum = "";
             var r = Proveri(s);
             Assert.IsFalse(Ima(r, "R16"), "nečitljivo ≠ greška pošiljaoca");
@@ -646,6 +646,14 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.AreEqual(Tezina.Upozorenje, n.Tezina);
             StringAssert.Contains(n.Tekst, "16");
             Assert.IsTrue(r.ZaRucnuProveru);
+            // v3.3.2 (E4): PDF sa tekstom nije sken – nerazložena rubrika je samo INTERNO napomena, bez ručne provere
+            var d = new Scenario();
+            d.C.R16.Status = StatusRubrike.Necitljivo; d.C.R16.Datum = "";
+            var rd = Proveri(d);
+            var nd = Prvi(rd, "CITLJIVOST");
+            Assert.AreEqual(Tezina.Info, nd.Tezina);
+            Assert.IsTrue(nd.SamoInterno);
+            Assert.IsFalse(rd.ZaRucnuProveru);
         }
 
         [TestMethod]

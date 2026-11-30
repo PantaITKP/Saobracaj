@@ -579,7 +579,25 @@ namespace Saobracaj.Agent.CimProvera.Baza
             var a = kp == null ? null : Provere.AnalizirajR7(r7, kp);
             var pl = a?.ZaSrbiju.FirstOrDefault(x => !x.Kp);
             if (pl != null) { var pp = pk.Partner(pl.Naziv, UicPlatioca(pl.Naziv, pl.Zapis, kp?.Uic ?? "3212"), null, "platilac"); pp.Tekst = PodaciPosla.Skrati(pl.Zapis, 400) + " → „" + pl.Naziv + "“"; p.Postavi("PlatilacID", pp, "r7", fajl); }
-            else p.Postavi("PlatilacID", null, PodaciPosla.Skrati(r7, 400), "r7", 0, a?.ZaSrbiju.Any(x => x.Kp) == true ? "KP je naveden kao platilac – nije upisano" : "platilac za deonicu KP nije pronađen u r7", fajl);
+            else if (a?.ZaSrbiju.Any(x => x.Kp) == true || (kp != null && kp.JeKp(r7) && Regex.IsMatch(r7 ?? "", @"(?i)(pla[cć]|zahl|pay|frach|fracht)")))
+            {
+                // v3.3.2 (F1, UID 1698 „16. Plaćanje u RS KP : 3212“): KP 3212 je naša šifra za naplatu, ne platilac – nije „nepronađen platilac“ (bez teksta u poreklu);
+                // platilac je nalogodavac (r15 / r7, npr. „RCL Pos AG-0069“ = Rail Cargo Logistic) samo kada je jednoznačan, inače prazno uz INTERNO kandidat
+                var r15 = T(c.R15);
+                var nal = Regex.Match(r15 + "\n" + r7, @"(?i)\b(rail cargo logistic\w*|rcl\b[^\n]{0,30}|[A-Z][\w.&-]+(?: [A-Z][\w.&-]+){0,3} (?:gmbh|ag|d\.?o\.?o\.?|s\.?r\.?l\.?|s\.?a\.?|kft|ltd))");
+                Pogodak pn = nal.Success ? pk.Partner(nal.Value.Trim(), null, null, "platilac") : null;
+                if (pn != null && pn.Id.HasValue && pn.Pouzdanost >= 90)
+                {
+                    pn.Tekst = PodaciPosla.Skrati("nalogodavac: " + nal.Value.Trim(), 400);
+                    p.Postavi("PlatilacID", pn, "r15/r7 (nalogodavac; KP 3212 je šifra za naplatu)", fajl);
+                }
+                else
+                {
+                    p.Postavi("PlatilacID", null, "", "r7", 0, "KP (3212) u r7 je šifra za naplatu, ne platilac" + (nal.Success ? "; nalogodavac „" + nal.Value.Trim() + "“" + (pn?.Kandidati?.Length > 0 ? " – kandidati: " + pn.Kandidati : " – nije jednoznačan u Partnerji") : ""), fajl);
+                    p.Interno.Add("Platilac nije upisan: KP (3212) u r7 je naša šifra za naplatu" + (nal.Success ? "; nalogodavac „" + nal.Value.Trim() + "“ nije jednoznačan u Partnerji" + (pn?.Kandidati?.Length > 0 ? " (kandidati: " + pn.Kandidati + ")" : "") : "") + ".");
+                }
+            }
+            else p.Postavi("PlatilacID", null, PodaciPosla.Skrati(r7, 400), "r7", 0, "platilac za deonicu KP nije pronađen u r7", fajl);
             // v2.9.2 (1): broj ponude (r7, pa r13, pa r14) određuje platioca deonice KP – ponuda ima prednost nad firmom iz r7
             var pon = Provere.PonudaLista0(c);
             if (pon.Oznaka != null && JeBrojPonude(pon.Oznaka) && p.V["BrojPonude"] == null) p.Postavi("BrojPonude", pon.Oznaka, pon.Zapis, pon.Rubrika, 90, pon.Broj.HasValue ? "" : "nije ceo broj – ne traži se u tabeli ponuda", fajl);
@@ -775,6 +793,9 @@ namespace Saobracaj.Agent.CimProvera.Baza
             var jaki = dobri.Where(x => Regex.IsMatch(x, @"[\-/]") && Regex.IsMatch(x, @"\d") || x.Length >= 5).ToList();
             if (sum * 2 >= tokeni.Count && jaki.Count == 0) return null;
             // ceo tekst kada je čist („LDC8-HAMMNOV1“, „SAD HER 79“, „Budamar Coal 17“): kratke reči su manjina, sve reči su slova/cifre
+            // v3.3.2 (I, 2451: r8 „AG-0069 - CDEE S 2078“ → „AG-0069“): samostalna crtica između delova oznake je deo oznake (cela oznaka, radi pretrage)
+            var bezCrtica = tokeni.Where(x => x != "-" && x != "–").ToList();
+            if (bezCrtica.Count(x => x.Length <= 2) * 2 < bezCrtica.Count + 1 && bezCrtica.Count >= 2 && tokeni.Count > bezCrtica.Count && bezCrtica.All(x => Regex.IsMatch(x, @"^[\p{L}\d][\p{L}\d\-/\._]*$")) && t.Length <= 100) return t;
             if (sum * 2 < tokeni.Count && tokeni.All(x => Regex.IsMatch(x, @"^[\p{L}\d][\p{L}\d\-/\._]*$")) && t.Length <= 100) return t;
             var izbor = (jaki.Count > 0 ? jaki : dobri).OrderByDescending(x => Regex.IsMatch(x, @"\d") && Regex.IsMatch(x, @"[\-/]")).ThenByDescending(x => x.Length).First();
             return PodaciPosla.Skrati(izbor, 100);
@@ -1087,13 +1108,20 @@ namespace Saobracaj.Agent.CimProvera.Baza
         /// v3.2 (tačka 1, UMIAS 347 / Lyshchitsy): granične stanice u Srbiji pomenute u prevoznom putu – r13 (i bez „via“: „1,Šid gr. (501) S.Marof gr.“),
         /// r50, r57, r20 – redom kojim se javljaju. Samo stanice iz OP_Stanice u Srbiji koje su granične.
         /// </summary>
+        /// <summary>v3.3.2 (D3): natpisi rubrike prevoznog puta (srp/hr/eng/nem/fr/it/rum), ne nazivi stanica.</summary>
+        private static readonly Regex NatpisPuta = new Regex(@"(?i)^(prevo\w*|prijevo\w*|prevozni put|prijevozni put|put|route|routing|itin\w*|weg|beförderungsweg|beforderungsweg|via|percorso|itinerario|traseu|ruta|grenz\w*|granic\w*|gr\.?)\W*$", RegexOptions.Compiled);
+
         internal static List<Pogodak> GraniceSrbije(Poklapanje pk, CimList c)
         {
             var rez = new List<Pogodak>();
             var tekstovi = Prelazi(c).Concat(new[] { T(c.R13), T(c.R50), T(c.R57), T(c.R20) }.SelectMany(t => Regex.Split(t ?? "", @"\s{2,}|[/,;\n()]|\s-\s|\s–\s")));
             foreach (var t in tekstovi.Select(x => Regex.Replace(x ?? "", @"\b\d+\b", " ").Trim()).Where(x => x.Length >= 3).Distinct())
             {
+                // v3.3.2 (D3, posao 2450: „prevo:“ iz natpisa „Prevozni put“ → Preševo gr.): natpis rubrike nije stanica; kratak odlomak (< 6 slova) samo uz skoro tačno poklapanje
+                var slova = Regex.Replace(t, @"[^\p{L}]", "");
+                if (NatpisPuta.IsMatch(t.Trim()) || slova.Length < 3) continue;
                 var p = pk.Stanica(t, null, null, true, new[] { "SRB" }, samoDrzave: new[] { "SRB" });
+                if (slova.Length < 6 && p.Pouzdanost < 97) continue;
                 if (p.Id.HasValue && pk.DrzavaStanice(p.Id.Value) == "SRB" && (p.Napomena.Contains("granična varijanta") || pk.JeGranicna(p.Id.Value)) && p.Pouzdanost >= 88 && !rez.Any(x => x.Id == p.Id))
                 { p.Napomena = (p.Napomena + "; granica iz prevoznog puta („" + PodaciPosla.Skrati(t, 40) + "“)").Trim(' ', ';'); rez.Add(p); }
             }

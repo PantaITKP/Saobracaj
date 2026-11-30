@@ -38,11 +38,40 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
         public static List<Dokument> Procitaj(Prilog p, PraviloKp kp)
         {
             var tip = TipPoImenu(p.Naziv);
+            List<string[]> redovi = null;
+            try { redovi = VidljiviRedovi(p.Sadrzaj).Select(SpojeniBrojKola).ToList(); } catch when (tip != null) { }
+            // v3.3.2 (E2, UID 1698 „Copy of LOGRAIL KP.xlsx“: „NAJAVA VLAKA / train announcement“): najava voza po sadržaju
+            if (redovi != null && tip == null && NajavaPoSadrzaju(redovi))
+                return new List<Dokument> { new Dokument { Tip = TipDokumenta.Najava, Strane = { 1 }, Opis = "najava voza (po sadržaju: " + NajavaOpis(redovi) + ")", Fajl = p.Naziv, Izvor = "excel",
+                    TekstNajave = string.Join("\n", redovi.Take(80).Select(r => string.Join(" | ", r.Where(c => !string.IsNullOrWhiteSpace(c)).Select(c => c.Trim()))).Where(x => x.Length > 0)) } };
+            // v3.3.2 (A, C1, E1): K-200 / KOL-65 / teretnica sa kolima su spisak kola (sadržaj ima prednost nad imenom fajla); interni obrazac je samo bez kola
+            if (tip == TipDokumenta.Interni && redovi != null)
+            {
+                var a = AnalizaRedova(redovi, kp, p.Naziv, "excel", "Excel");
+                var sp = a.FirstOrDefault(x => x.Tip == TipDokumenta.SpisakKola);
+                if (sp != null)
+                {
+                    sp.Spisak[0].InterniObrazacKp = true;
+                    sp.Opis = "spisak kola (" + (Regex.IsMatch(TekstUtil.Kljuc(p.Naziv ?? ""), @"kol ?-?65") ? "KOL-65" : Regex.IsMatch(TekstUtil.Kljuc(p.Naziv ?? ""), @"k ?-?200") ? "K-200" : "teretnica") + ", Excel, " + sp.Spisak[0].Kola.Count + " kola)";
+                    return a;
+                }
+            }
             if (tip != null)
                 return new List<Dokument> { new Dokument { Tip = tip, Strane = { 1 }, Opis = tip == TipDokumenta.Interni ? "interni obrazac KP (po imenu fajla)" : "najava (po imenu fajla)", Fajl = p.Naziv, Izvor = "excel" } };
-
-            var redovi = VidljiviRedovi(p.Sadrzaj).Select(SpojeniBrojKola).ToList();
             return AnalizaRedova(redovi, kp, p.Naziv, "excel", "Excel");
+        }
+
+        /// <summary>v3.3.2 (E2): najava voza partnera po sadržaju („NAJAVA VLAKA“, „train announcement“, „Zugankündigung“…), bez brojeva kola u tabeli.</summary>
+        internal static bool NajavaPoSadrzaju(List<string[]> redovi)
+        {
+            var t = TekstUtil.Kljuc(string.Join(" ", redovi.Take(40).SelectMany(r => r)));
+            return Regex.IsMatch(t, @"\b(najava vlaka|najava voza|train announcement|announcement of (the )?train|zugankundigung|avizare tren)\b");
+        }
+
+        private static string NajavaOpis(List<string[]> redovi)
+        {
+            var t = string.Join(" | ", redovi.Take(40).Select(r => string.Join(" ", r.Where(c => !string.IsNullOrWhiteSpace(c)))).Where(x => x.Length > 0));
+            return t.Length > 200 ? t.Substring(0, 200) + "…" : t;
         }
 
         /// <summary>
@@ -169,6 +198,8 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
             int ridKolona = -1;
             // v3.2.4 (A1/A3, ID 1650 CIT 23 .xlsm: kolona „NHM-ova sifra / NHM Code“ sa šiframa od 4 cifre „1001“): kolona NHM po zaglavlju
             int nhmKolona = -1;
+            // v3.3.2 (C1, K-200 / KOL-65: kolona „Dokument“ 250110 je broj otpravljanja, ne NHM; „COD“ 100300 je NHM)
+            int dokKolona = -1, codKolona = -1;
             // v2.9.0: red (ćelije) u kome su kola prvi put navedena – vrednosti po kolima za teretnicu
             var redKola = new Dictionary<string, string[]>();
             // v3.0.2 (HSL HER-SAD 80): broj kola koji se ponavlja u mnogo redova (kolona „poslednja kola“ / Zugschluss u svakom redu) nije broj
@@ -187,6 +218,13 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
                     if (ridKolona < 0 && Regex.IsMatch(celije[i], @"^\s*RID\b", RegexOptions.IgnoreCase)) ridKolona = i;
                 for (int i = 0; i < celije.Length; i++)
                     if (nhmKolona < 0 && (celije[i] ?? "").Length <= 60 && Regex.IsMatch(celije[i] ?? "", @"(?i)\bNHM\b") && !Regex.IsMatch(celije[i] ?? "", @"\d{4}")) nhmKolona = i;
+                if (!celije.Any(c => BrojKola(c) != null))
+                    for (int i = 0; i < celije.Length; i++)
+                    {
+                        var hk = TekstUtil.Kljuc(celije[i] ?? "").Trim();
+                        if (dokKolona < 0 && Regex.IsMatch(hk, @"^(dokument|document|dok|broj dokumenta|br\.? dok\w*)$")) dokKolona = i;
+                        if (codKolona < 0 && Regex.IsMatch(hk, @"^(cod|kod|code|nhm kod|sifra robe)$")) codKolona = i;
+                    }
 
                 var kola = celije.Select(BrojKola).Where(x => x != null).Distinct().ToList();
                 if (kola.Count > 1 && kola.Any(x => redovaPoBroju[x] <= 3)) kola = kola.Where(x => redovaPoBroju[x] <= 3).ToList();
@@ -216,7 +254,8 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
                     var stavka = new KolaNaSpisku { Broj = k, Uti = uti, Mrn = mrn };
                     if (ridKolona >= 0 && ridKolona < celije.Length)
                         stavka.Rid = Regex.IsMatch(celije[ridKolona], @"^(x|х|da|yes|ja|oui)$", RegexOptions.IgnoreCase);
-                    var nhm = celije.FirstOrDefault(c => Regex.IsMatch(c, @"^\d{6}$") && !c.StartsWith("0") && BrojKola(c) == null);
+                    var nhm = codKolona >= 0 && codKolona < celije.Length && Regex.IsMatch((celije[codKolona] ?? "").Trim(), @"^\d{4}(\d{2}){0,2}$") && !celije[codKolona].Trim().StartsWith("0") ? celije[codKolona].Trim()
+                        : celije.Where((c, ci) => ci != dokKolona).FirstOrDefault(c => Regex.IsMatch(c, @"^\d{6}$") && !c.StartsWith("0") && BrojKola(c) == null);
                     // "Fly ashes, NHM 2620" / "NHM: 2620 00": šifra uz oznaku NHM (i kada nema 6 cifara – proverava X29)
                     if (nhm == null)
                         nhm = celije.Select(c => Regex.Match(c, @"\b(?:NHM|HS|NHM-?code)\b\W{0,3}(\d{2}(?:[ .]?\d{2}){1,3})(?![\d.,])", RegexOptions.IgnoreCase))
@@ -228,7 +267,9 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
                     // v3.0: „EMPTY“ u redu sa tovarnim jedinicama (kontejner/prikolica) opisuje praznu jedinicu, ne kola – kola su natovarena
                     // (intermodal SAD-HER 80: kola 3580 4992 301-6 sa dva prazna kontejnera)
                     var imaJedinice = uti.Count > 0 || celije.Any(c => Regex.IsMatch((c ?? "").Trim(), @"^[A-Z]{4}\s?\d{6,7}$"));
-                    if (!imaJedinice && celije.Any(c => Regex.IsMatch(c.Trim(), @"^(empty|leer|leere?|prazn[ao]?|gol|goale|vide|[üu]res)$", RegexOptions.IgnoreCase))) stavka.Prazna = true;
+                    if (!imaJedinice && celije.Any(c => Regex.IsMatch(c.Trim(), @"^(empty|leer|leere?|prazn[ao]?|gol|goale|vide|[üu]res|pra)$", RegexOptions.IgnoreCase))) stavka.Prazna = true;
+                    // v3.3.2 (C1): K-200 / KOL-65 „tov/pra“ – TOV = natovarena kola
+                    if (celije.Any(c => Regex.IsMatch((c ?? "").Trim(), @"^tov$", RegexOptions.IgnoreCase))) stavka.Natovarena = true;
                     spisak.Kola.Add(stavka);
                     redKola[k] = celije;
                 }
@@ -316,6 +357,8 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
             ("serija", new Regex(@"^(serija|series|gattung|type|tip|vrsta kola|kategorija|wagon type|typ)\b", RegexOptions.Compiled)),
             ("napomena", new Regex(@"^(napomena|primedba|remarks?|bemerkung\w*|note|notes)\b", RegexOptions.Compiled)),
             ("kemler", new Regex(@"^(kemler|un broj|un nr|un no|un)\b", RegexOptions.Compiled)),
+            // v3.3.2 (C1, KOL-65 „Težina“: kod PRA tara, kod TOV bruto po kolima)
+            ("tezina", new Regex(@"^(tezina|masa|weight|gewicht)$", RegexOptions.Compiled)),
         };
 
         /// <summary>
@@ -406,6 +449,9 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
             double? MaxKolone(string polje) => spisak.Kola.Select(x => Broj(Celija(x.Broj, polje))).Where(v => v.HasValue).Select(v => v.Value).DefaultIfEmpty(0).Max();
             double Faktor(string polje) => MaxKolone(polje) is double m && m > 0 && m < 200 ? 1000 : 1;
             var fT = Faktor("tara"); var fN = Faktor("neto"); var fB = Faktor("bruto");
+            // v3.3.2 (C1): KOL-65 – red „Ukupno“ po koloni „Težina“
+            if (!kol.ContainsKey("tara") && !kol.ContainsKey("neto") && !kol.ContainsKey("bruto") && kol.TryGetValue("tezina", out var tzk))
+            { if (spisak.Kola.All(k => k.Prazna)) kol["tara"] = tzk; else if (spisak.Kola.All(k => k.Natovarena)) kol["bruto"] = tzk; fT = Faktor("tara"); fB = Faktor("bruto"); }
             if (Environment.GetEnvironmentVariable("CIMPROVERA_DBG") == "1")
             {
                 Console.Error.WriteLine("[dbg spisak] kolone: " + string.Join(", ", kol.Select(x => x.Key + "=" + x.Value)) + "; faktori t/n/b " + fT + "/" + fN + "/" + fB);
@@ -457,6 +503,13 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
                 var ke = Celija(x.Broj, "kemler");
                 if (!string.IsNullOrEmpty(ke) && Regex.IsMatch(ke, @"^\d{2,3}X?\s*/\s*\d{4}$|^\d{4}$")) x.KemlerUn = Regex.Replace(ke, @"\s", "");
                 if (Broj(Celija(x.Broj, "rb")) is double rb && rb >= 1 && rb < 1000 && Math.Abs(rb - Math.Round(rb)) < 0.01) x.Rb = (int)rb;
+                // v3.3.2 (C1): KOL-65 „Težina“ – prazna kola (PRA): tara; natovarena (TOV): bruto
+                if (!kol.ContainsKey("tara") && !kol.ContainsKey("neto") && !kol.ContainsKey("bruto") && Broj(Celija(x.Broj, "tezina")) is double tz)
+                {
+                    var f0 = MaxKolone("tezina") is double mz && mz > 0 && mz < 200 ? 1000 : 1;
+                    if (x.Prazna) { x.TaraKg = Math.Round(tz * f0, 2); x.NetoKg = 0; x.BrutoKg = x.TaraKg; }
+                    else if (x.Natovarena) x.BrutoKg = Math.Round(tz * f0, 2);
+                }
             }
             // provera smisla (OCR skena pomera kolone): tara kola 8–40 t, neto 0 ili 1–100 t, bruto ≥ tara; kolona koja za većinu
             // kola nema smisla se odbacuje (bolje bez mase nego pogrešna masa)
