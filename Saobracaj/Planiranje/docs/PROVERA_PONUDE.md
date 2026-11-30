@@ -45,7 +45,7 @@ Cenovnik `Jeftina roba 2027`, jedan pravac, puno (koeficijent 1). Svih 11 sluča
 | 275 | 2100 | 15.272 | 15.272 | 271–280 |
 | 275 | 1700 | 13.914 | 13.914 | 271–280 |
 | 275 | 1000 | 13.178 | 13.178 | 271–280 |
-| 275 | 2500 | greška „iznad 2400 t“ | „Masa 2500 t je iznad 2400 t: cena ne postoji.“ | 271–280 |
+| 275 | 2500 | proporcionalni nastavak 2200–2400 t (od 30.11.2026; ranije greška „iznad 2400 t“) | 15.611 + 450 × 300/200 = 16.286, uz upozorenje | 271–280 |
 | 271 | 2000 | isti pojas kao 275 | 14.933 | 271–280 |
 | 280,2 | 2000 | pojas 281–290 | 15.253 | 281–290 |
 | 701 | 2000 | greška „nema pojasa“ | „Nema pojasa za 701 km (cenovnik ide do 700 km).“ | — |

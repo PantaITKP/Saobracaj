@@ -2375,6 +2375,7 @@
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="Planiranje\Podaci\IzvestajLargoRepo.cs" />
+    <Compile Include="Planiranje\Podaci\IzvestajPorudzbeniceRepo.cs" />
     <Compile Include="Planiranje\Forme\frmOPPonude.Izvestaj.cs">
       <DependentUpon>frmOPPonude.cs</DependentUpon>
       <SubType>Form</SubType>

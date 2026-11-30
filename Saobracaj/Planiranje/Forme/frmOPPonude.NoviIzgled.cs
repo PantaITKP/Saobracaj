@@ -175,6 +175,7 @@ namespace Saobracaj.Planiranje.Forme
             trakaSlicne.Controls.Add(EkranOP.Dugme("Uporedi", (s, e) => Uporedi()));
             trakaSlicne.Controls.Add(EkranOP.Dugme("Primeni cenu", (s, e) => PrimeniCenu()));
             trakaSlicne.Controls.Add(EkranOP.Dugme("Izveštaj: Largo vs cenovnik", (s, e) => IzvestajLargoCenovnik()));
+            trakaSlicne.Controls.Add(EkranOP.Dugme("Izveštaj: porudžbenice stara/nova cena", (s, e) => IzvestajPorudzbenice()));
             trakaSlicne.Controls.Add(lblSlicne);
             foreach (Button b in trakaSlicne.Controls.OfType<Button>()) b.AutoSize = true;
             var donjiSlicne = new Panel();

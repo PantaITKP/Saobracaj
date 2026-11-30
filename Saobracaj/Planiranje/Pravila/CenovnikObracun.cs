@@ -162,7 +162,8 @@ namespace Saobracaj.Planiranje.Pravila
             o.KmOd = pojas.KmOd;
             o.KmDo = pojas.KmDo;
 
-            // 2. Masa: ispod najmanjeg stepenika važi njegova cena, iznad najvećeg cene nema, između linearno.
+            // 2. Masa: ispod najmanjeg stepenika važi njegova cena, između linearno, iznad najvećeg proporcionalni nastavak
+            //    poslednja dva stepenika (korisnik 30.11.2026: 2500 t iz 2000 i 2400 t), uz upozorenje.
             //    Prazno u jednom pravcu ne zavisi od bruta: čita se cena za masaZaCenu (1600 t).
             if (masaT <= 0 && !masaZaCenu.HasValue)
             {
@@ -172,13 +173,19 @@ namespace Saobracaj.Planiranje.Pravila
             masaT = masaZaCenu ?? masaT;
             int[] stepenici = cenovnik.Redovi.Select(r => r.MasaT).Distinct().OrderBy(m => m).ToArray();
             int najmanja = stepenici[0], najveca = stepenici[stepenici.Length - 1];
+            int m0, m1;
             if (masaT > najveca)
             {
-                o.Greska = "Masa " + masaT + " t je iznad " + najveca + " t: cena ne postoji.";
-                return o;
+                if (stepenici.Length < 2)
+                {
+                    o.Greska = "Masa " + masaT + " t je iznad " + najveca + " t, a cenovnik ima samo jedan stepenik mase: cena ne postoji.";
+                    return o;
+                }
+                m0 = stepenici[stepenici.Length - 2];
+                m1 = najveca;
+                o.Upozorenja.Add("Masa " + masaT + " t je iznad " + najveca + " t: cena je proporcionalni nastavak stepenika " + m0 + " i " + m1 + " t.");
             }
-            int m0, m1;
-            if (masaT <= najmanja) m0 = m1 = najmanja;
+            else if (masaT <= najmanja) m0 = m1 = najmanja;
             else
             {
                 m0 = stepenici.Last(m => m <= masaT);
@@ -228,7 +235,7 @@ namespace Saobracaj.Planiranje.Pravila
             if (m0 == m1)
                 d.Add(pre + masa + " t" + (masa < m0 ? " (ispod " + m0 + " t važi cena za " + m0 + " t)" : "") + " = " + Broj(c0, 2));
             else
-                d.Add(pre + masa + " t između " + m0 + " t (" + Broj(c0, 2) + ") i " + m1 + " t (" + Broj(c1, 2) + ") = " + Broj(o.OsnovnaCena.Value, 2));
+                d.Add(pre + masa + " t " + (masa > m1 ? "proporcionalno iznad" : "između") + " " + m0 + " t (" + Broj(c0, 2) + ") i " + m1 + " t (" + Broj(c1, 2) + ") = " + Broj(o.OsnovnaCena.Value, 2));
             d.Add("× " + TekstKoeficijenta(o.Koeficijent.Value) + " (" + OpisSlucaja(slucaj) + (o.OpisDela != null ? ", " + o.OpisDela : "") + ")");
             d.Add(KrajObjasnjenja(o.Cena.Value, c.Valuta));
             return string.Join("; ", d);
