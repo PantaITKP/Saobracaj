@@ -36,6 +36,8 @@ $poslovi = @((Get-Content $posloviF -Raw -Encoding UTF8 | ConvertFrom-Json))
 $dokumenti = @()
 if ($poslovi.Count -eq 1 -and $poslovi[0].poslovi) { $dokumenti = @($poslovi[0].dokumenti); $poslovi = @($poslovi[0].poslovi) }
 $cfg = Get-Content $ocekivanoF -Raw -Encoding UTF8 | ConvertFrom-Json
+# v3.3.3 (I): rezultati provere po mailu (nalazi, pecat) iz <izlaz>\_Analiza\<verzija>\rezultati.jsonl
+$rezultati = @(Get-ChildItem (Join-Path $izlaz '_Analiza') -Recurse -Filter rezultati.jsonl -ErrorAction SilentlyContinue | ForEach-Object { Get-Content $_.FullName -Encoding UTF8 } | Where-Object { $_.Trim().Length -gt 0 } | ForEach-Object { $_ | ConvertFrom-Json })
 $stavke = if ($cfg.poslovi) { @($cfg.poslovi) } else { @($cfg) }
 
 function Vrednost($o, $k) { $p = $o.PSObject.Properties[$k]; if ($p) { $p.Value } else { $null } }
@@ -51,7 +53,7 @@ function Jednako($a, $b) {
 $rez = @(); $palo = 0
 foreach ($s in $stavke) {
     $nadjeni = @($poslovi | Where-Object { $p = $_; $ok = $true; foreach ($t in $s.trazi.PSObject.Properties) { if (-not (Jednako (Vrednost $p $t.Name) $t.Value)) { $ok = $false } }; $ok })
-    if ($s.nema) {
+    if ($s.nema -and -not $s.message_id) {
         $st = if ($nadjeni.Count -eq 0) { 'OK' } else { 'PALO' }
         if ($st -eq 'PALO') { $palo++ }
         $rez += [pscustomobject]@{ Stavka = $s.naziv; Polje = '(posao ne sme da postoji)'; Ocekivano = 'nema'; Dobijeno = "$($nadjeni.Count) posla"; Ishod = $st }
@@ -64,6 +66,25 @@ foreach ($s in $stavke) {
         $st = if ($docs.Count -gt 0 -and $vezani.Count -eq $docs.Count) { 'OK' } else { 'PALO' }
         if ($st -eq 'PALO') { $palo++ }
         $rez += [pscustomobject]@{ Stavka = $s.naziv; Polje = "dokument $($s.dokument)"; Ocekivano = "posao $jid"; Dobijeno = (($docs | ForEach-Object { if ($null -eq $_.JobID) { 'bez posla' } else { "posao $($_.JobID)" } }) -join ', '); Ishod = $st }
+        continue
+    }
+    # v3.3.3 (I): provera rezultata maila (Message-ID) - nalaz pravila sa tezinom (npr. KP7-NIJE-PLATILAC = error, ne samo interno) i pecat lista
+    if ($s.message_id) {
+        $r = @($rezultati | Where-Object { $_.poruka.message_id -eq $s.message_id })
+        $listovi = @($r | ForEach-Object { @($_.provera.listovi) } | Where-Object { $null -ne $_ -and (-not $s.fajl -or $_.fajl -like "*$($s.fajl)*") })
+        if ($s.nalaz) {
+            $n = @($listovi | ForEach-Object { @($_.nalazi) } | Where-Object { $_.pravilo -eq $s.nalaz -and (-not $s.tezina -or $_.tezina -eq $s.tezina) -and ($null -eq $s.samo_interno -or [bool]$_.samo_interno -eq [bool]$s.samo_interno) })
+            # "nema": true - takav nalaz ne sme da postoji (npr. NIJE-KP za list koji prolazi kroz Srbiju)
+            $st = if (($n.Count -gt 0) -ne [bool]$s.nema -and $r.Count -gt 0) { 'OK' } else { 'PALO' }
+            if ($st -eq 'PALO') { $palo++ }
+            $rez += [pscustomobject]@{ Stavka = $s.naziv; Polje = "nalaz $($s.nalaz)"; Ocekivano = $(if ($s.nema) { 'nema' } else { "$($s.tezina)$(if ($null -ne $s.samo_interno) { ', interno=' + $s.samo_interno })" }); Dobijeno = "$($n.Count) nalaza (mail $($r.Count), listova $($listovi.Count))"; Ishod = $st }
+        }
+        if ($s.pecat) {
+            $p = @($listovi | Where-Object { ([string]$_.pecat).StartsWith($s.pecat) })
+            $st = if ($p.Count -gt 0) { 'OK' } else { 'PALO' }
+            if ($st -eq 'PALO') { $palo++ }
+            $rez += [pscustomobject]@{ Stavka = $s.naziv; Polje = 'pecat'; Ocekivano = $s.pecat; Dobijeno = (($listovi | ForEach-Object { $_.pecat }) -join ' | '); Ishod = $st }
+        }
         continue
     }
     if ($nadjeni.Count -ne 1) {

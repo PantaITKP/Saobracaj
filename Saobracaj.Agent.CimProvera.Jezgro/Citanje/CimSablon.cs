@@ -92,6 +92,16 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                 return Osnova(MastiloU(r0, ugao), id);
             }
 
+            /// <summary>
+            /// v3.3.3 (F1): udeo plavog/ljubičastog mastila (otisak pečata) u rubrici iz šablona – i malo preko ivica (pečat često prelazi okvir); null bez podatka o boji.
+            /// </summary>
+            public double? BojaU(string id)
+            {
+                if (Raster == null || Obrazac == null || !Obrazac.Rubrike.TryGetValue(id, out var r0)) return null;
+                var r = NaStrani(r0);
+                return r == null ? null : Raster.UdeoBoje(r[0] - 0.01, r[1] - 0.01, r[2] + 0.01, r[3] + 0.01);
+            }
+
             /// <summary>Mastilo podataka u kućicama iz šablona (npr. "16" = mesec–dan–čas); null ako kućica nema u šablonu.</summary>
             public double? MastiloKucica(string id) =>
                 Obrazac != null && Obrazac.Kucice.TryGetValue(id, out var r0) ? Osnova(MastiloU(r0), "#" + id) : null;

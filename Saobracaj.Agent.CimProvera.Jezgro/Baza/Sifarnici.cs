@@ -10,6 +10,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
     internal sealed class StanicaZapis
     {
         public int Id; public string Opis = ""; public bool Granicna; public string Kod = ""; public string Drzava = "";
+        /// <summary>v3.3.3 (C): OP_Stanice.Granicna – stanica na granici (npr. 629 „Zvornik Novi“ uz 391 „Zvornik Novi“); nije granični prelaz.</summary>
+        public bool NaGranici;
         /// <summary>v3.1: UIC šifra iz planiranje.OP_Stanice („7223499“ = 72 + 5 cifara, bez kontrolne).</summary>
         public string Uic = "";
         internal string Norm; internal string KodCifre; internal string UicCifre;
@@ -107,7 +109,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
         /// v3.1: stanice iz planiranje.OP_Stanice (samo čitanje). Duplikati (DuplikatOd) se ne nude kao poseban pogodak – njihov naziv vodi na glavnu
         /// stanicu. Granična stanica = GranicniPrelaz ili „X gr.“ (u OP_Stanice „Granicna“ znači stanicu na granici, npr. „Subotica“, ne prelaz).
         /// </summary>
-        internal const string StaniceSql = @"SELECT ID, Naziv, ISNULL(CAST(GranicniPrelaz AS int), 0), ISNULL(Kod, ''), ISNULL(UIC, ''), ISNULL(Drzava, ''), DuplikatOd, IzvorniID, CAST(Aktivna AS int)
+        internal const string StaniceSql = @"SELECT ID, Naziv, ISNULL(CAST(GranicniPrelaz AS int), 0), ISNULL(Kod, ''), ISNULL(UIC, ''), ISNULL(Drzava, ''), DuplikatOd, IzvorniID, CAST(Aktivna AS int), ISNULL(CAST(Granicna AS int), 0)
 FROM planiranje.OP_Stanice";
 
         public static Sifarnici Ucitaj(SqlConnection c, Log log, SqlTransaction tx = null, string prefiks = null)
@@ -129,7 +131,7 @@ FROM planiranje.OP_Stanice";
                         s.Stanice.Add(new StanicaZapis
                         {
                             Id = id, Opis = naziv, Granicna = r.GetInt32(2) == 1 || Regex.IsMatch(naziv, @"\sgr\.?$", RegexOptions.IgnoreCase),
-                            Kod = r.GetString(3).Trim(), Uic = r.GetString(4).Trim(), Drzava = r.GetString(5).Trim(),
+                            Kod = r.GetString(3).Trim(), Uic = r.GetString(4).Trim(), Drzava = r.GetString(5).Trim(), NaGranici = r.GetInt32(9) == 1,
                         });
                     }
             }
@@ -304,6 +306,18 @@ WHERE ID IS NOT NULL GROUP BY ID";
             var ocene = new Dictionary<int, double>();
             var normalizovani = Varijante(tekst).Select(Slicnost.Stanica).Where(n => n.Length >= 2).Distinct().ToList();
             OceniVarijante(normalizovani, ocene, Dozvoljena);
+            // v3.3.3 (C, UID 1726 r10 „SLATINA / ROMANIA“ → 1350 „Slatina RO“): naziv u šifarniku sa oznakom države na kraju poredi se i bez nje – samo uz istu
+            // državu iz dokumenta (Slatina HR / Slatina RO: presuđuje država)
+            if (drzave.Count > 0)
+                foreach (var st in s.Stanice.Where(x => Dozvoljena(x) && drzave.Contains(x.Drzava) && Regex.IsMatch(x.Norm ?? "", @" [A-Z]{2,3}$") && x.Norm.EndsWith(" " + x.Drzava, StringComparison.Ordinal)))
+                {
+                    var bez = st.Norm.Substring(0, st.Norm.Length - st.Drzava.Length - 1);
+                    foreach (var n in normalizovani)
+                    {
+                        var o = Slicnost.Ocena(n, bez);
+                        if (o > 0.5 && (!ocene.TryGetValue(st.Id, out var b0) || o > b0)) ocene[st.Id] = o;
+                    }
+                }
             // v3.1 (1040): kratak naziv stanice (3 slova, „BAR“) kao posebna reč – samo uz državu iz dokumenta (inače „BAR“ u nazivu firme)
             if ((ocene.Count == 0 || ocene.Values.Max() < PragStanice) && drzave.Count > 0)
                 foreach (var w in normalizovani.SelectMany(n => n.Split(' ')).Where(w => w.Length == 3).Distinct())
@@ -376,6 +390,8 @@ WHERE ID IS NOT NULL GROUP BY ID";
             var izbor = bliski
                 .OrderByDescending(x => drzave.Count > 0 && drzave.Contains(x.st.Drzava))
                 .ThenByDescending(x => x.o >= najbolja - 0.0001)
+                // v3.3.3 (C, UID 1726: 391 „Zvornik Novi“ i 629 „Zvornik Novi“ granična): isti naziv – otpravna/uputna je stanica koja nije granična
+                .ThenByDescending(x => granicna || !(x.st.Granicna || x.st.NaGranici) || !bliski.Any(y => y.st.Norm == x.st.Norm && !(y.st.Granicna || y.st.NaGranici)))
                 .ThenByDescending(x => Upotreba(x.st))
                 .ThenByDescending(x => sifra != null && Sifra(sifra, x.st))
                 .ThenBy(x => x.st.Id).First();

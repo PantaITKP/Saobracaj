@@ -253,7 +253,17 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                 }
 
                 // v3.1 (3.0.6 tačka 2.3): pošiljka bez Srbije u prevoznom putu – nije KP pošiljka: pravila se ne primenjuju, samo INTERNO napomena
-                if (!Provere.KpPosiljka(cim, u.Dokumenti))
+                // v3.3.3 (H, Lukavac02 str. 1: r7 „SRB: KP 3212 … KP 044/2026“ i r13 „Kelebia Gr./Subotica-Brasina Gr.“ na originalu, a OCR ih nije pročitao):
+                // sken kome OCR nije pročitao Srbiju u putu nije „nije KP“ kada je drugi list istog fajla KP pošiljka – proverava se kao KP, uz INTERNO i ručnu proveru
+                var kpDrugiList = dok.Izvor == "ocr" && (cim.KpUPrimerku || listovi.Any(x => !ReferenceEquals(x.c, cim) && x.d.Fajl == dok.Fajl && !kopijaOd.ContainsKey(x.c) && Provere.KpPosiljka(x.c, u.Dokumenti)));
+                if (kpDrugiList && !Provere.KpPosiljka(cim, u.Dokumenti))
+                {
+                    var tk = u.Engleski ? "Uncertain: OCR did not read Serbia (72 / SRB / KP) in the route of this list, but another list or copy in the same file is a KP consignment – checked as a KP consignment; manual check."
+                                        : "Nesigurno: OCR nije pročitao Srbiju (72 / SRB / KP) u prevoznom putu ovog lista, a drugi list ili primerak istog fajla je KP pošiljka – proverava se kao KP pošiljka; ručna provera.";
+                    rl.Nalazi.Add(new Nalaz { Pravilo = "KP-NESIGURNO", Rubrika = "–", Tezina = Tezina.Info, TezinaPravila = Tezina.Info, Tekst = tk, Uputstvo = tk, SamoInterno = true, Kljuc = "kp-nesigurno" });
+                    rl.ZaRucnuProveru = true;
+                }
+                else if (!Provere.KpPosiljka(cim, u.Dokumenti))
                 {
                     var tn = u.Engleski ? "Not a KP consignment: the route (boxes 13, 57, 62, stations, wagon list) does not include Serbia (72 / SRB / KP) – no check, no job."
                                         : "Nije KP pošiljka: prevozni put (r13, r57, r62, stanice, spisak) nema Srbiju (72 / SRB / KP) – bez provere, bez posla.";
@@ -382,6 +392,10 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                 {
                     foreach (var n in rl.Nalazi.Where(n => n.Tezina == Tezina.Greska || n.Tezina == Tezina.Upozorenje).ToList())
                     {
+                        // v3.3.3 (D1, UID 1726 r7 „Frachtzahler fuer ŽS Strecke ist KP UIC 3212“): KP kao platilac za deonicu kroz Srbiju je GREŠKA i na skenu
+                        // niske pouzdanosti kada je r7 pročitana preko API-ja ili pouzdano (≥ 0,80) – tekst je jasan, nalaz ide pošiljaocu
+                        if (string.Equals(n.Pravilo, "KP7-NIJE-PLATILAC", StringComparison.OrdinalIgnoreCase)
+                            && (cim.ApiRubrike.Contains("7") || (cim.R7 != null && cim.R7.Pouzdanost >= 0.80))) continue;
                         var procitano = !string.IsNullOrEmpty(n.Detalj) ? n.Detalj : n.Tekst;
                         n.Tekst = (u.Engleski ? "Box " + n.Rubrika + " is not reliably readable on the scan (OCR " : "Rubrika " + n.Rubrika + " nije pouzdano čitljiva na skenu (OCR ")
                                   + cim.PouzdanostStrane.ToString("0.00") + (u.Engleski ? ") – check manually. Agent read: " : ") – proveriti ručno. Agent je pročitao: ") + procitano;

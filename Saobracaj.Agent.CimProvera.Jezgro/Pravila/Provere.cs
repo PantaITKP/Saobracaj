@@ -1115,7 +1115,8 @@ namespace Saobracaj.Agent.CimProvera.Pravila
         internal static readonly HashSet<string> ZavisiOdVrste = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "R30", "KP7-PLATILAC", "KP3", "KP57" };
 
         /// <summary>v3.0.2 (2.3): pravila samo za CIM – za CUV nema platioca ni KP u r13.</summary>
-        internal static readonly HashSet<string> SamoCim = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "KP7-PLATILAC", "KP7-NIJE-PLATILAC", "KP7-NEJASNO", "KP3" };
+        // v3.3.3 (D1, Vt 0033 CUV „16. Plaćanje u RS KP : 3212“): KP kao platilac za Srbiju je greška i na CUV-u – KP7-NIJE-PLATILAC nije samo za CIM
+        internal static readonly HashSet<string> SamoCim = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "KP7-PLATILAC", "KP7-NEJASNO", "KP3" };
 
         /// <summary>
         /// v3.0.2 (2.2): vrsta dokumenta (CIM / CUV) redom: X u kućici (sa slike), naziv obrasca (samo jedan naslov u zaglavlju), NHM 9922 i
@@ -1747,6 +1748,8 @@ namespace Saobracaj.Agent.CimProvera.Pravila
             {
                 var lose = s.Kola.Select(x => Cifre(x.Nhm)).Where(x => x.Length > 0 && los(x)).ToList();
                 if (lose.Count == 0) continue;
+                // v3.3.3 (B3, UID 1726 CIT 23: „upisano 3461 (4 cifre)“ – to su plombe): NHM sa 6 cifara u zaglavlju spiska važi za redove – X29-NHM6 se ne prijavljuje
+                if (sest && Cifre(s.NhmZaglavlje).Length >= 6) continue;
                 var g = lose.GroupBy(x => x).OrderByDescending(x => x.Count()).First();
                 var opis = (k.U.Engleski ? "Wagon list (" : "Spisak kola (") + Fajlovi(new[] { dok }) + "): " + (k.U.Engleski ? "entered " : "upisano ") + g.Key + " (" + g.Key.Length
                            + (k.U.Engleski ? " digits) in " + lose.Count + " rows." : " cifre) u " + lose.Count + " " + (lose.Count % 10 == 1 && lose.Count % 100 != 11 ? "redu." : "redova."));
@@ -1758,6 +1761,8 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                     if (izvor != null) pg.Dodatak = pg.Dodatak.TrimEnd('.') + (k.U.Engleski ? "; 6 digits preferred" : "; poželjno 6 cifara") + izvor + ".";
                 }
                 else pg.Pr(PredlogNhm(k, g.Key));
+                // v3.3.3 (B5): nalaz sa spiska koji nije pouzdano pročitan (sken, nepotpun) ne ide pošiljaocu – samo INTERNO
+                if (s.Nepotpun || (dok.Izvor == "ocr" && s.Kola.Count > 0 && !(s.UkupnoNetoKg > 0 || s.UkupnoTaraKg > 0) && sest)) pg.SamoInterno = true;
                 yield return pg;
             }
         }
@@ -2106,7 +2111,10 @@ namespace Saobracaj.Agent.CimProvera.Pravila
             var pon = PonudaKonteksta(k);
             if (pon.Stanje == Baza.Ponude.Stanje.Nadjena || pon.Stanje == Baza.Ponude.Stanje.Nedostupna) yield break;
             yield return P("7", "kp7-nije-platilac").D((k.U.Engleski ? "Kombinovani prevoz is stated as the payer for the section through Serbia: „" : "Kombinovani prevoz je naveden kao platilac za deonicu kroz Srbiju: „")
-                + string.Join("“; „", kp.Select(p => p.Zapis)) + (k.U.Engleski ? "“. KP can be the payer only for sections outside Serbia." : "“. KP može biti platilac samo za deonice van Srbije.") + PonudaNijeNadjena(pon, k.U.Engleski));
+                + string.Join("“; „", kp.Select(p => p.Zapis))
+                // v3.3.3 (D1, odluka korisnika 1.12.): tekst greške – platilac za deonicu kroz Srbiju ne može biti prevozilac KP; treba navesti platioca i šifru frankature
+                + (k.U.Engleski ? "“. The payer for the section through Serbia cannot be the carrier KP (UIC 3212) – please state the payer of the carriage charges for that section (name and franking code)."
+                                : "“. Platilac za deonicu kroz Srbiju ne može biti prevozilac KP (UIC 3212) – navedite platioca prevoznine za tu deonicu (naziv i šifru frankature).") + PonudaNijeNadjena(pon, k.U.Engleski));
         }
 
         /// <summary>KP7-NEJASNO (upozorenje): „16. IŽS: KP 3212“ – nije jasno da li je KP platilac ili prevoznik.</summary>

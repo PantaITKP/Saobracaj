@@ -258,6 +258,10 @@ namespace Saobracaj.Agent.CimProvera.Model
         [Interni] public string R58bPolje { get; set; } = "";
         /// <summary>v3.0.1 (1.1): sken – mastilo podataka u r58a (pečat/potpis prevoznika), udeo površine; -1 = nije mereno (tekst PDF-a, Word, Excel).</summary>
         [Interni] public double MastiloR58a { get; set; } = -1;
+        /// <summary>v3.3.3 (F1): udeo plavog/ljubičastog mastila u r58a (otisak pečata u boji); -1 = nije mereno (crno-bela slika, tekst PDF-a).</summary>
+        [Interni] public double BojaR58a { get; set; } = -1;
+        /// <summary>v3.3.3 (H): neki primerak ovog lista u istom PDF-u pokazuje KP pošiljku (Srbija u putu) – list se ne proglašava „nije KP“.</summary>
+        [Interni] public bool KpUPrimerku { get; set; }
         /// <summary>v3.0.4: pečat ugovornog prevoznika u r58a sa skena – „da“, „ne“, „nesigurno“ („“ = nije sken / nije ocenjeno).</summary>
         [Interni] public string PecatPrevoznika { get; set; } = "";
         /// <summary>v3.0.4: znak na osnovu kog je odlučeno o pečatu (za ANALIZA.md).</summary>
@@ -357,6 +361,17 @@ namespace Saobracaj.Agent.CimProvera.Model
         [Interni] public bool TeretnicaPrevoznika { get; set; }
         /// <summary>v3.3.2 (A3): brojevi kola sa spiska koji ne prolaze kontrolnu cifru UIC (ne upisuju se u teretnicu – INTERNO).</summary>
         [Interni] public List<string> NeispravniBrojevi { get; set; } = new List<string>();
+        /// <summary>
+        /// v3.3.3 (A3, UID 1557 red 21 „3355 930 5397-7“): kola sa neispravnom kontrolnom cifrom koja nisu upisana – sa mestom u spisku (Rb) i masama,
+        /// da bi kasniji izvor istih kola (CIT 23) na tom mestu mogao da upiše ispravan broj.
+        /// </summary>
+        [Interni] public List<KolaNaSpisku> IzostavljenaKola { get; set; } = new List<KolaNaSpisku>();
+        /// <summary>v3.3.3 (B4, B5): spisak sa skena nije potpun (manje kola od poslednjeg RB / red zbira ≠ zbir kolona) – nalazi sa njega su samo INTERNO.</summary>
+        [Interni] public bool Nepotpun { get; set; }
+        [Interni] public string OpisNepotpunog { get; set; } = "";
+        /// <summary>v3.3.3 (B4): očekivan broj kola (poslednji RB u tabeli) i zbir neta iz reda zbira – za proveru posle čitanja strane preko API-ja.</summary>
+        [Interni] public int OcekivanoKola { get; set; }
+        [Interni] public double? ZbirNetoKg { get; set; }
         /// <summary>v3.3.2 (C1, KOL-65): spisak je KOL-65 / K-200 (interni obrazac KP sa kolima) – prioritet 2 za teretnicu.</summary>
         [Interni] public bool InterniObrazacKp { get; set; }
         [Opis("Kola na spisku.")] public List<KolaNaSpisku> Kola { get; set; } = new List<KolaNaSpisku>();

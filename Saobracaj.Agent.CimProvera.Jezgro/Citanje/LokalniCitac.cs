@@ -38,7 +38,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
     internal sealed class LokalniCitac : ICitacDokumenata, IDisposable
     {
         /// <summary>Menja se kada se promeni logika čitanja – stari keš se tada ne koristi.</summary>
-        public const string VerzijaCitaca = "L31";   // v3.3.2: teretnica stranog prevoznika (HŽ) je spisak, dva lista u PDF-u po masama r25 / primerci istog lista po sadržaju, brza carinska strana. L30 v3.3.0: tekst PDF-a ima prednost nad OCR-om, poljski spisak (Wykaz wagonów), strana sa kolima i masama je spisak, K501 (domaći list), RTF. L29 v3.2: listovi CIM kompleta (veliki broj lista + ista r62 = isti list), čitanje preko API-ja. L28 v3.1: obrazac CIM ima prednost nad pomenom spiska/fakture (40+ natpisa), strana sa više brojeva kola je spisak (ne CUV po imenu fajla), donji red r62 iz r29, Excel samo vidljivi listovi i redovi. L27 v3.0.4: pečat prevoznika u r58a (tri stanja i znak). L26 v3.0.3: kućica CIM/CUV – širi prozor kvadrata, „nesigurno“ bez okvira uz mastilo u okolini i uz ivicu strane. L25 v3.0.2: kućice sa X (nacrtan kvadrat uz šablon, X u kvadratu), mase po kolima (zaglavlje i ponovljena kolona spiska). L24 v3.0.1: mera čitljivosti polja (pokrivenost rečima), mastilo r58a, zemlje u svim oblicima. L23 v3.0 (e): opšti OCR kućice bez potvrde isečka ne dobija 0,85; pouzdanost delova r62. L22 v3.0 (0a.5): keš čuva reči i natpise po rubrikama; L21 v2.9.2: prelivanje r57, ponovni OCR r57/r58a, klasifikacija (Wagenliste, mreža obrasca); L20 v2.8.4: ciljani OCR – kućica van strane se preskače (ranije „Out of memory.“), L19: nastavak spiska kola CIT 23, orijentacija skena
+        public const string VerzijaCitaca = "L33";   // v3.3.3 (L33: oznaka KP iz primerka lista; L32): maska boje strane (plavi/ljubičasti otisak pečata u r58a), besmislen OCR rubrike ustupa API-ju, CIT 23 sa skena (kolone po zaglavlju, red zbira, NHM iz zaglavlja). L31 v3.3.2: teretnica stranog prevoznika (HŽ) je spisak, dva lista u PDF-u po masama r25 / primerci istog lista po sadržaju, brza carinska strana. L30 v3.3.0: tekst PDF-a ima prednost nad OCR-om, poljski spisak (Wykaz wagonów), strana sa kolima i masama je spisak, K501 (domaći list), RTF. L29 v3.2: listovi CIM kompleta (veliki broj lista + ista r62 = isti list), čitanje preko API-ja. L28 v3.1: obrazac CIM ima prednost nad pomenom spiska/fakture (40+ natpisa), strana sa više brojeva kola je spisak (ne CUV po imenu fajla), donji red r62 iz r29, Excel samo vidljivi listovi i redovi. L27 v3.0.4: pečat prevoznika u r58a (tri stanja i znak). L26 v3.0.3: kućica CIM/CUV – širi prozor kvadrata, „nesigurno“ bez okvira uz mastilo u okolini i uz ivicu strane. L25 v3.0.2: kućice sa X (nacrtan kvadrat uz šablon, X u kvadratu), mase po kolima (zaglavlje i ponovljena kolona spiska). L24 v3.0.1: mera čitljivosti polja (pokrivenost rečima), mastilo r58a, zemlje u svim oblicima. L23 v3.0 (e): opšti OCR kućice bez potvrde isečka ne dobija 0,85; pouzdanost delova r62. L22 v3.0 (0a.5): keš čuva reči i natpise po rubrikama; L21 v2.9.2: prelivanje r57, ponovni OCR r57/r58a, klasifikacija (Wagenliste, mreža obrasca); L20 v2.8.4: ciljani OCR – kućica van strane se preskače (ranije „Out of memory.“), L19: nastavak spiska kola CIT 23, orijentacija skena
         /// <summary>Menja se kada se promeni čitanje teksta strana (PDF tekst, OCR, slika strane) – tada se OCR ponavlja.</summary>
         public const string VerzijaTeksta = "L20";   // v3.3.0: vidljiv tekst PDF-a ima prednost nad OCR-om, tekst sa svih strana (OCR do 60. strane). L19 v3.2: proba 180° za svaku nepouzdanu stranu (naopako skenirana strana). L18 v2.8.4: orijentacija skena ispod 0,75 (OSD + proba 90°/270°), crno-beli sken, FreeText anotacije
 
@@ -171,6 +171,13 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                 foreach (var s in strane.Where(x => x.Ugao != 0)) PdfCrtac.ZapamtiUgao(p.Sadrzaj, s.Broj, s.Ugao);
                 // v3.2.5 (E1): keš pre 3.2.5 čuva tekst FreeText anotacija sa fontom „AcroForm“ (kao polje obrasca) – ponovo se označava (bez OCR-a)
                 if (p.Vrsta == VrstaPriloga.Pdf && strane.Any(s => s.Reci.Any(w => w.Font == "AcroForm"))) PdfStrane.OznaciFreeText(p.Sadrzaj, strane);
+                // v3.3.3 (F1): keš strana pre 3.3.3 nema masku boje (otisak pečata) – raster se ponovo pravi iz slike strane (bez OCR-a, isti prag), keš se dopunjuje
+                if (strane.Any(s => s.Slika != null && s.SlikaBoje == null))
+                {
+                    foreach (var s in strane.Where(x => x.Slika != null && x.SlikaBoje == null))
+                        try { s.PostaviRaster(Raster.IzSlike(p.Vrsta == VrstaPriloga.Pdf ? PdfCrtac.StranaUPng(p.Sadrzaj, s.Broj, 150) : PdfCrtac.SlikaOkrenuta(p.Sadrzaj))); } catch { }
+                    try { UpisiAtomicno(kesStrana, Newtonsoft.Json.JsonConvert.SerializeObject(strane)); } catch { }
+                }
                 return strane;
             }
             try
@@ -661,6 +668,65 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             return rez;
         }
 
+        /// <summary>v3.3.3 (B): red CIT 23 – [RB] broj kola (12 cifara, razmaci/crtica) … [plombe 4 cifre …] tri mase u t sa tri decimale na kraju reda.</summary>
+        internal static readonly Regex Cit23Red = new Regex(@"(?m)^\s*(?:(?<rb>\d{1,3})\s+)?(?<b>(?:\d[ \-]?){11}\d)(?![\d])(?<sred>.*?)(?<m1>\d{1,3}[.,]\d{3})\s+(?<m2>\d{1,3}[.,]\d{3})\s+(?<m3>\d{1,3}[.,]\d{3})\s*$", RegexOptions.Compiled);
+
+        /// <summary>
+        /// v3.3.3 (B1–B3, UID 1726 CIT 23 „CIM ALRO 6.pdf“ str. 2): kola sa kucanog spiska CIT 23 – broj kola sa ispravnom kontrolnom cifrom i tri mase na kraju reda.
+        /// Kolone po zaglavlju („Masa robe / Masse Lad.“ = neto, „Tara vagona / Tare Wg.“ = tara, „Bruto masa vag. / Brutto Wag.“ = bruto), uz proveru neto + tara = bruto
+        /// (± 2 kg; inače se traži raspored koji je usklađen). Kolone plombi (3461, 3232 …) se nikad ne čitaju kao NHM ni kao mase. Red zbira (bez broja kola) važi samo
+        /// kada je jednak zbiru kolona – i iznad tabele. NHM iz zaglavlja („NHM … 2818.20“) važi za sve redove.
+        /// </summary>
+        internal static List<KolaNaSpisku> Cit23Kola(string tekst, out (double? neto, double? tara, double? bruto) ukupno, out string nhmZaglavlja, out (double neto, double tara, double bruto)? zbirNejednak)
+        {
+            ukupno = (null, null, null); nhmZaglavlja = ""; zbirNejednak = null;
+            var rez = new List<KolaNaSpisku>();
+            var t = tekst ?? "";
+            double T(string v) => double.Parse(v.Replace(',', '.'), CultureInfo.InvariantCulture) * 1000;
+            // redosled kolona masa po zaglavlju (podrazumevano: neto, tara, bruto – CIT 23)
+            int Poz(string rx) { var m = Regex.Match(t, rx, RegexOptions.IgnoreCase); return m.Success ? m.Index : -1; }
+            var pN = Poz(@"masa robe|masse lad|ladungs|netto"); var pT = Poz(@"tara vagona|tare wg|(?<!\p{L})tara(?!\p{L})"); var pB = Poz(@"bruto masa|brutto wag|(?<!\p{L})brutt?o(?!\p{L})");
+            var redosled = new[] { ("n", pN < 0 ? 0 : pN), ("t", pT < 0 ? 1 : pT), ("b", pB < 0 ? 2 : pB) }.OrderBy(x => x.Item2).Select(x => x.Item1).ToArray();
+            var permutacije = new[] { new[] { 0, 1, 2 }, new[] { 1, 0, 2 }, new[] { 0, 2, 1 }, new[] { 2, 0, 1 }, new[] { 1, 2, 0 }, new[] { 2, 1, 0 } };
+            (double n, double ta, double b)? Rasporedi(double[] v)
+            {
+                double M(string k) => v[Array.IndexOf(redosled, k)];
+                if (Math.Abs(M("n") + M("t") - M("b")) <= 2) return (M("n"), M("t"), M("b"));
+                // zaglavlje nije pročitano kako treba – raspored u kome je neto + tara = bruto i tara bar 8 t
+                foreach (var pm in permutacije)
+                    if (Math.Abs(v[pm[0]] + v[pm[1]] - v[pm[2]]) <= 2 && v[pm[1]] >= 8000) return (v[pm[0]], v[pm[1]], v[pm[2]]);
+                return null;
+            }
+            foreach (Match m in Cit23Red.Matches(t))
+            {
+                var broj = Regex.Replace(m.Groups["b"].Value, @"\D", "");
+                if (broj.Length != 12 || !Baza.BrojKolaUic.KontrolnaIspravna(broj) || rez.Any(x => x.Broj == broj)) continue;
+                var r = Rasporedi(new[] { T(m.Groups["m1"].Value), T(m.Groups["m2"].Value), T(m.Groups["m3"].Value) });
+                if (r == null) continue;
+                var (n, ta, b) = r.Value;
+                if (ta < 8000 || ta > 45000 || b > 130000) continue;
+                rez.Add(new KolaNaSpisku { Broj = broj, Rb = int.TryParse(m.Groups["rb"].Value, out var rb) ? rb : rez.Count + 1, NetoKg = n, TaraKg = ta, BrutoKg = b, Prazna = n == 0 });
+            }
+            if (rez.Count == 0) return rez;
+            // red zbira: tri mase bez broja kola (i iznad prvog reda – CIT 23 Zvornik Novi), usklađen sam sa sobom i bar 1,5× veći od mase jednih kola;
+            // važi kao „Ukupno“ samo kada je jednak zbiru kolona (± 0,5 %), inače je znak nepotpunog spiska (B4)
+            double sn = rez.Sum(k => k.NetoKg ?? 0), st = rez.Sum(k => k.TaraKg ?? 0), sb = rez.Sum(k => k.BrutoKg ?? 0);
+            bool Isto(double a, double c) => Math.Abs(a - c) <= 0.005 * Math.Max(a, c);
+            foreach (Match m in Regex.Matches(t, @"(?m)^[^\d\n]*(?<a>\d{1,4}[.,]\d{3})\s+(?<c>\d{1,4}[.,]\d{3})\s+(?<d>\d{1,4}[.,]\d{3})\s*$"))
+            {
+                var r = Rasporedi(new[] { T(m.Groups["a"].Value), T(m.Groups["c"].Value), T(m.Groups["d"].Value) });
+                if (r == null || r.Value.b < 1.5 * rez.Max(k => k.BrutoKg ?? 0)) continue;
+                if (Isto(r.Value.n, sn) && Isto(r.Value.ta, st) && Isto(r.Value.b, sb)) ukupno = (r.Value.n, r.Value.ta, r.Value.b);
+                else zbirNejednak = (r.Value.n, r.Value.ta, r.Value.b);
+                break;
+            }
+            // NHM iz zaglavlja: „NHM“, pa u istom ili jednom od sledeća četiri reda (pre prvog reda kola) šifra „2818.20“ / „281820“
+            var zaglavlje = t.Substring(0, Math.Max(0, Cit23Red.Match(t) is Match prvi && prvi.Success ? prvi.Index : t.Length));
+            var nhm = Regex.Match(zaglavlje, @"NHM[^\n]*(?:\n[^\n]*){0,4}?(?<![\d.,])(?<h>\d{4}[.\s]?\d{2})(?![\d.,])");
+            if (nhm.Success) nhmZaglavlja = Regex.Replace(nhm.Groups["h"].Value, @"\D", "");
+            return rez;
+        }
+
         /// <summary>v3.3.0 (D3): brojevi kola (ispravna kontrolna cifra) iza kojih u istom redu slede bar dve mase (4–6 cifara ili t sa decimalama).</summary>
         internal static int KolaSaMasama(string tekst)
         {
@@ -956,6 +1022,8 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                         // primerak („Foglio di via“, „Duplicata“, „Ankunftsschein“…): strana ide uz isti list
                         var dl = rez.Dokumenti.LastOrDefault(x => x.Cim.Any(c => Primerak.Od(c).IstiList(primerak) || Primerak.Od(c).IstiSadrzaj(primerak)));
                         if (dl != null) { dl.Strane.Add(s.Broj); dl.Opis += "; str. " + s.Broj + " primerak" + (NazivPrimerka(s) is string np ? " „" + np + "“" : ""); }
+                        // v3.3.3 (H, Lukavac02): primerak na kome OCR vidi Srbiju u putu (KP pošiljka) – list nije „nije KP“ ni kada glavna strana to ne pokazuje
+                        if (dl != null && Provere.KpPosiljka(cim, new List<Dokument>())) foreach (var c0 in dl.Cim) c0.KpUPrimerku = true;
                         prethodni = null; continue;
                     }
                     primerci.Add(primerak);
@@ -1212,6 +1280,30 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                 sp.NetoKg = terPrev.Sum(k => k.NetoKg ?? 0); sp.TaraKg = terPrev.Sum(k => k.TaraKg ?? 0); sp.BrutoKg = terPrev.Sum(k => k.BrutoKg ?? 0);
                 sp.TeretnicaPrevoznika = true;
             }
+            // v3.3.3 (B1–B3, UID 1726 CIT 23): kucani spisak CIT 23 sa skena – kolone masa po zaglavlju (neto + tara = bruto), plombe nisu NHM ni mase, red zbira samo
+            // kada je zbir, NHM iz zaglavlja; ima prednost kada je pročitao bar isto ispravnih kola kao opšta analiza tabele
+            if (!sp.TeretnicaPrevoznika && wykaz.Count == 0)
+            {
+                var tekstSpiska = string.Join("\n", linije.Select(l => l.Tekst));
+                var cit = Cit23Kola(tekstSpiska, out var uk, out var nhmZ, out var zbirN);
+                if (cit.Count >= 3 && cit.Count >= sp.Kola.Count(k => Baza.BrojKolaUic.KontrolnaIspravna(Baza.BrojKolaUic.Cifre(k.Broj))))
+                {
+                    sp.Kola = cit;
+                    sp.MasaUpisana = true;
+                    sp.NetoKg = cit.Sum(k => k.NetoKg ?? 0); sp.TaraKg = cit.Sum(k => k.TaraKg ?? 0); sp.BrutoKg = cit.Sum(k => k.BrutoKg ?? 0);
+                    sp.UkupnoNetoKg = uk.neto; sp.UkupnoTaraKg = uk.tara; sp.UkupnoBrutoKg = uk.bruto;
+                    if (nhmZ.Length >= 4) sp.NhmZaglavlje = nhmZ;
+                    // (B4) potpunost: poslednji RB u tabeli i red zbira – nepotpun spisak sa skena ide na API za stranu, pa INTERNO
+                    var poslednjiRb = Regex.Matches(tekstSpiska, @"(?m)^\s*(\d{1,3})\s+\d{2,4}\s?\S").Cast<Match>().Select(x => int.Parse(x.Groups[1].Value)).Where(x => x <= 200).DefaultIfEmpty(0).Max();
+                    sp.OcekivanoKola = Math.Max(poslednjiRb, cit.Count); sp.ZbirNetoKg = zbirN?.neto;
+                    if (zbirN != null || poslednjiRb > cit.Count)
+                    {
+                        sp.Nepotpun = true;
+                        sp.OpisNepotpunog = "pročitano " + cit.Count + " kola" + (poslednjiRb > cit.Count ? ", poslednji RB u tabeli " + poslednjiRb : "")
+                            + (zbirN != null ? ", red zbira (neto " + (zbirN.Value.neto / 1000).ToString("0.000", CultureInfo.InvariantCulture) + " t) ≠ zbir kolona" : "");
+                    }
+                }
+            }
             if (!sp.R62.Popunjena) sp.R62 = R62PoNatpisima(string.Join("\n", linije.Select(l => l.Tekst))) ?? R62SaSpiska(linije);
             if (!sp.R62.Popunjena || string.IsNullOrEmpty(sp.R62.Stanica) || string.IsNullOrEmpty(sp.R62.Broj))
                 sp.R62 = R62PoObliku(string.Join("\n", linije.Select(l => l.Tekst)), kp.Uic) ?? sp.R62;
@@ -1425,6 +1517,42 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             finally { slika?.Dispose(); }
         }
 
+        /// <summary>v3.3.3 (C4): rubrike teksta (nazivi, stanice, prilozi, pečat) u kojima besmislen OCR ustupa mesto API-ju.</summary>
+        private static readonly HashSet<string> RubrikeTekstaApi = new HashSet<string> { "1", "4", "10", "16", "18", "58a" };
+        /// <summary>v3.3.3 (C2): pošiljalac, primalac, uputna i otpravna – API ≥ 0,70 kada OCR nije čitljiv.</summary>
+        private static readonly HashSet<string> RubrikeImenaApi = new HashSet<string> { "1", "4", "10", "16" };
+
+        /// <summary>Ćirilična slova koja OCR za latinicu čita kao slična latinična (ЗВОРНИК → 3BOPHHK, ЖРС → XPC).</summary>
+        private static readonly Dictionary<char, string> CirilicaKaoLatinica = new Dictionary<char, string>
+        {
+            ['А'] = "A", ['В'] = "B", ['Е'] = "E", ['К'] = "K", ['М'] = "M", ['Н'] = "H", ['О'] = "O", ['Р'] = "P", ['С'] = "C", ['Т'] = "T", ['Х'] = "X", ['З'] = "3",
+            ['И'] = "H", ['Л'] = "N", ['П'] = "N", ['Ж'] = "X", ['Б'] = "6", ['У'] = "Y", ['Ч'] = "Y", ['Ш'] = "W", ['Ц'] = "U", ['Ј'] = "J", ['Д'] = "A", ['Г'] = "r",
+        };
+
+        /// <summary>
+        /// v3.3.3 (C4): OCR rubrike je besmislen u odnosu na API – razlog ili null. (1) API je ćirilica, a OCR je ista reč pročitana latiničnim slovima sličnog oblika
+        /// („3BOPHHK HOBM“ = ЗВОРНИК НОВИ); (2) bar trećina reči OCR-a meša cifre i slova („6p.“, „3BOPHHK“, „j5-“) ili mala i velika slova usred reči („npeBo3“).
+        /// </summary>
+        internal static string OcrBesmislen(string ocr, string api)
+        {
+            ocr = (ocr ?? "").Trim(); api = (api ?? "").Trim();
+            if (ocr.Length == 0 || api.Length == 0) return null;
+            if (Regex.IsMatch(api, @"\p{IsCyrillic}"))
+            {
+                var lat = new string(api.ToUpperInvariant().SelectMany(ch => CirilicaKaoLatinica.TryGetValue(ch, out var l) ? l : ch.ToString()).ToArray());
+                foreach (var w in Regex.Matches(ocr.ToUpperInvariant(), @"[\p{L}\d]{4,}").Cast<Match>().Select(m => m.Value))
+                    if (Regex.Matches(lat, @"[\p{L}\d]{4,}").Cast<Match>().Any(m => Saobracaj.Common.Text.TekstUtil.Rastojanje(m.Value, w) <= Math.Max(1, w.Length / 4)))
+                        return "ćirilica pročitana kao latinica";
+            }
+            var reci = Regex.Matches(ocr, @"[\p{L}\d][\p{L}\d.\-]*").Cast<Match>().Select(m => m.Value.Trim('.', '-')).Where(w => w.Length >= 2).ToList();
+            if (reci.Count == 0) return null;
+            var los = reci.Count(w => (Regex.IsMatch(w, @"\d") && Regex.IsMatch(w, @"\p{L}") && !Regex.IsMatch(w, @"^\d+(?:st|nd|rd|th|[a-zA-Z])$|^[A-Z]{1,4}\d+$|^\d+[A-Z]{1,3}$"))
+                                     || Regex.IsMatch(w, @"\p{Ll}\p{Lu}")
+                                     // „6p“ = ćirilično „бр“ (natpis „Кола бр.“, „Пошиљка бр.“) pročitano latinicom
+                                     || w == "6p");
+            return los * 3 >= reci.Count ? "reči od mešanih cifara i slova (" + los + " od " + reci.Count + ")" : null;
+        }
+
         private static readonly string[] VazneRubrike = { "1", "4", "7", "9", "10", "13", "14", "16", "18", "20", "21", "24", "25", "29", "57", "58a", "62" };
 
         /// <summary>Lokalno čitanje rubrike je pouzdano (popunjeno, OCR ≥ 0,85; r62 bez nesigurnih cifara) – API ga ne menja, samo poredi.</summary>
@@ -1448,6 +1576,10 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             // v3.2 (tačka 3, UMIAS 347): r62 sa nesigurnim ciframa (ili OCR < 0,70) je označena kao nečitljiva (R62-NECITLJIVA) – i ona šalje stranu
             if (r.Obrazac.Rubrike.ContainsKey("62") && c.R62 != null && c.R62.Status == StatusRubrike.Popunjeno && !necitljive.Contains("62")
                 && (c.R62.NepouzdanoCitanje || c.R62.NesigurniDelovi.Count > 0 || c.R62.Pouzdanost < 0.70)) necitljive.Add("62");
+            // v3.3.3 (G1): r62 čija kontrolna cifra stanice ne prolazi proveru (Luhn, samo zemlje iz LuhnZemlje) – API za r62
+            if (r.Obrazac.Rubrike.ContainsKey("62") && c.R62 != null && c.R62.Status == StatusRubrike.Popunjeno && !necitljive.Contains("62")
+                && cfg.LuhnZemlje.Contains(Regex.Replace(c.R62.Zemlja ?? "", @"\D", "")) && Regex.Replace(c.R62.Stanica ?? "", @"\D", "") is string st62 && st62.Length == 6
+                && !Baza.PosaoIzDokumenata.KontrolnaStanice(st62.Substring(0, 5), st62[5])) necitljive.Add("62");
             var zapis = new Newtonsoft.Json.Linq.JObject { ["prilog"] = p.Naziv, ["strana"] = s.Broj, ["tip"] = c.Obrazac == "CUV" ? TipDokumenta.Cuv : TipDokumenta.Cim, ["ocr"] = ocrP,
                 ["necitljive"] = new Newtonsoft.Json.Linq.JArray(necitljive.Select(x => "r" + x)) };
             var salji = s.Izvor == IzvorTeksta.Ocr && CitanjeApi.TrebaPoslati(TipDokumenta.Cim, ocrP, false, necitljive.Count > 0);
@@ -1504,6 +1636,15 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                         zamene[id] = ar;
                         napomene.Add("OCR nepotpun u r" + id + ": OCR „" + (lok.Tekst ?? "").Replace("\n", " / ") + "“ → API „" + ar.Vrednost.Replace("\n", " / ") + "“.");
                     }
+                    // v3.3.3 (C4, UID 1726 r18 „D Kona 6p.“ / API „It. Wagenliste“, r58a „3BOPHHK HOBM“ / API „ЖРС / ЗВОРНИК НОВИ 6“): OCR je besmislen
+                    // (ćirilica pročitana kao latinica, reči od mešanih cifara i slova) – važi API (≥ 0,85, bez greške provere)
+                    else if (!cifreRazlicite && RubrikeTekstaApi.Contains(id) && ar.Pouzdanost >= 0.85 && OcrBesmislen(lok.Tekst, ar.Vrednost) is string zastoB
+                             && CitanjeApi.Proveri(id, ar, lok, cfg.LuhnZemlje, StanicaPostoji).greska == null)
+                    {
+                        ishod = "prihvaćeno: OCR besmislen (" + zastoB + ")";
+                        zamene[id] = ar;
+                        napomene.Add("OCR besmislen u r" + id + " (" + zastoB + "): OCR „" + (lok.Tekst ?? "").Replace("\n", " / ") + "“ → API „" + ar.Vrednost.Replace("\n", " / ") + "“.");
+                    }
                     // 17.0c/3: neslaganje samo kad se razlikuju cifre ili je sličnost normalizovanog teksta (edit-rastojanje) ispod 0,70
                     else if (cifreRazlicite || CitanjeApi.SlicnostTeksta(lok.Tekst, ar.Vrednost) < 0.70)
                     {
@@ -1549,6 +1690,14 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                         // potvrda spiskom kola dolazi kad su pročitani svi dokumenti maila (Obrada.PotvrdiApiKandidate)
                         ishod = "kandidat: bruto = neto + tara, čeka poređenje sa spiskom kola";
                         kandidati.Add(new ApiKandidat { Rubrika = id, Vrednost = ar.Vrednost, Citat = ar.Citat, Pouzdanost = ar.Pouzdanost, Strana = s.Broj });
+                    }
+                    // v3.3.3 (C2, UID 1726 r1 API „NOVA ALUMINA d.o.o.“ 0,75 / OCR „(nme un anpeca) …“ 0,68): pošiljalac, primalac, otpravna i uputna – OCR ispod praga
+                    // čitljivosti (0,70), API ≥ 0,70 sa citatom: važi API (upis partnera/stanice i dalje traži pogodak u šifarniku)
+                    else if (RubrikeImenaApi.Contains(id) && ar.Pouzdanost >= 0.70 && (lok == null || lok.Pouzdanost < 0.70 || lok.Status == StatusRubrike.Necitljivo || OcrBesmislen(lok.Tekst, ar.Vrednost) != null))
+                    {
+                        ishod = "prihvaćeno: OCR nečitljiv / besmislen, API " + ar.Pouzdanost.ToString("0.00", CultureInfo.InvariantCulture);
+                        zamene[id] = ar;
+                        napomene.Add("r" + id + ": OCR nečitljiv („" + (lok?.Tekst ?? "").Replace("\n", " / ") + "“) – važi API „" + ar.Vrednost.Replace("\n", " / ") + "“ (" + ar.Pouzdanost.ToString("0.00", CultureInfo.InvariantCulture) + ").");
                     }
                     else ishod = "odbijeno: pouzdanost API-ja " + ar.Pouzdanost.ToString("0.00", CultureInfo.InvariantCulture) + " < 0,80 bez nezavisne potvrde" + (potvrde.Count > 0 ? " (samo: " + string.Join("; ", potvrde) + ")" : "");
                 }
@@ -1604,10 +1753,12 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         {
             if (Api == null || dok?.Spisak == null || dok.Spisak.Count == 0) return;
             if (!apiKolaSpiska.TryGetValue(dok, out var sva)) apiKolaSpiska[dok] = sva = new List<CitanjeApi.ApiKola>();
-            if (s.Izvor == IzvorTeksta.Ocr && s.SrednjaPouzdanost < CitanjeApi.PragOcr)
+            // v3.3.3 (B4): i spisak sa skena koji nije potpun (manje kola od poslednjeg RB, red zbira ≠ zbir kolona) – API za tu stranu
+            var nepotpun = dok.Spisak[0].Nepotpun;
+            if (s.Izvor == IzvorTeksta.Ocr && (s.SrednjaPouzdanost < CitanjeApi.PragOcr || nepotpun))
             {
                 var zapis = new Newtonsoft.Json.Linq.JObject { ["prilog"] = p.Naziv, ["strana"] = s.Broj, ["tip"] = TipDokumenta.SpisakKola, ["ocr"] = Math.Round(s.SrednjaPouzdanost, 2), ["poslato"] = true,
-                    ["razlog"] = "spisak kola, OCR " + s.SrednjaPouzdanost.ToString("0.00", CultureInfo.InvariantCulture) + " < 0,80" };
+                    ["razlog"] = nepotpun ? "spisak kola nije potpun (" + dok.Spisak[0].OpisNepotpunog + ")" : "spisak kola, OCR " + s.SrednjaPouzdanost.ToString("0.00", CultureInfo.InvariantCulture) + " < 0,80" };
                 ApiStrana a = null;
                 try { var slika = SlikaZaApi(p, s); SacuvajSlikuApi(p, s, slika, zapis); a = Api.Procitaj(slika, Path.GetFileName(p.Naziv ?? "") + ", str. " + s.Broj + " (spisak kola)", CitanjeApi.SistemSpisak); }
                 catch (Exception ex) { Api.PoslednjaGreska = "slika strane nije napravljena (" + ex.GetType().Name + ")"; }
@@ -1635,6 +1786,11 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                 zapis["prihvaceno"] = "dodato kola " + dodato + ", dopunjene mase " + dopunjeno + ", ispravljeni brojevi " + zamenjeno;
                 Api.Zabelezi(zapis);
                 if (dodato + dopunjeno + zamenjeno > 0) dok.Opis += " [API: +" + dodato + " kola, mase " + dopunjeno + ", ispravljeno " + zamenjeno + "]";
+                // v3.3.3 (B4): posle API-ja spisak je potpun kada ima očekivan broj kola i (ako postoji red zbira) isti zbir neta
+                var sp0 = dok.Spisak[0];
+                if (sp0.Nepotpun && sp0.Kola.Count(k => Baza.BrojKolaUic.KontrolnaIspravna(Baza.BrojKolaUic.Cifre(k.Broj))) >= sp0.OcekivanoKola
+                    && (sp0.ZbirNetoKg == null || Math.Abs(sp0.Kola.Sum(k => k.NetoKg ?? 0) - sp0.ZbirNetoKg.Value) <= 0.005 * sp0.ZbirNetoKg.Value))
+                { sp0.Nepotpun = false; sp0.OpisNepotpunog = ""; }
             }
             else if (sva.Count > 0) PrimeniApiKola(dok.Spisak[0], sva);
         }

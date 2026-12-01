@@ -311,7 +311,9 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             if (strana.Izvor == IzvorTeksta.Ocr && c.MastiloR58a >= 0)
             {
                 int okviri = 0; try { okviri = r.OkviriOtiska("58a"); } catch { }
-                var (ps, pz) = Pecat58a(r.Rubrika("58a"), c.MastiloR58a, c.R62, okviri);
+                // v3.3.3 (F1): boja strane – plavi/ljubičasti otisak u r58a
+                c.BojaR58a = r.BojaU("58a") is double b58 ? Math.Round(b58, 4) : -1;
+                var (ps, pz) = Pecat58a(r.Rubrika("58a"), c.MastiloR58a, c.R62, okviri, c.BojaR58a);
                 c.PecatPrevoznika = ps; c.PecatZnak = pz;
             }
 
@@ -753,9 +755,33 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         /// najviše jedna nečitljiva, bez datuma i teksta pečata – „3212 KP“, „0022, UZ“); inače „nesigurno“. Broj otpravljanja u r62 i datum
         /// u r29 nisu dokaz pečata.
         /// </summary>
-        internal static (string stanje, string znak) Pecat58a(IList<Rec> reci, double mastilo, Identifikacija r62 = null, int okviriOtiska = 0)
+        /// <summary>v3.3.3 (F1): najmanji udeo plavog/ljubičastog mastila u r58a koji je otisak pečata (0,4 % površine rubrike sa okolinom).</summary>
+        internal const double PragBojePecata = 0.004;
+
+        /// <summary>
+        /// v3.3.3 (F2): tekst iz r58a koji je otisak pečata prevozioca – ćirilični natpis železnice/stanice („ЖРС / ЗВОРНИК НОВИ 6“), naziv prevozioca sa pravnom formom
+        /// ili rečju železničkog prevoza („Cargo Trans Vagon S.A.“, „INRAIL“, „Rail Cargo“), ili železnica + stanica + broj. „3212 KP“ (kucana šifra) nije pečat.
+        /// </summary>
+        internal static bool TekstPecataApi(string t)
+        {
+            t = (t ?? "").Trim();
+            if (t.Length < 4) return false;
+            if (Regex.IsMatch(t, @"^[\d\s\-/.,:]*(KP|K\.P\.)?[\d\s\-/.,:]*$", RegexOptions.IgnoreCase)) return false;
+            if (Regex.IsMatch(t, @"\p{IsCyrillic}{3,}")) return true;
+            if (Regex.IsMatch(t, @"(?i)(?<!\p{L})(inrail|cargo|rail|vagon|wagon|bahn|kolej|zeleznic\p{L}*|železnic\p{L}*|žrs|zrs|žs|hž|sž|cfr|máv|mav|öbb|obb|db)(?!\p{L})")
+                && Regex.IsMatch(t, @"(?i)(?<!\p{L})(s\.\s?a\.?|sa|d\.?o\.?o\.?|gmbh|ag|kft|srl|s\.r\.l\.?)(?!\p{L})|(?<!\d)\d{1,3}(?!\d)|inrail")) return true;
+            return false;
+        }
+
+        internal static (string stanje, string znak) Pecat58a(IList<Rec> reci, double mastilo, Identifikacija r62 = null, int okviriOtiska = 0, double boja = -1)
         {
             var m = mastilo.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture);
+            // v3.3.3 (F1, UID 1726 „ЖРС ЗВОРНИК НОВИ 6“, 1700 „Cargo Trans Vagon S.A.“, 1703 INRAIL): plavi ili ljubičasti otisak u r58a je pečat – boja strane,
+            // ne samo crno-beli raster (bled otisak u boji ostaje ispod praga mastila)
+            if (boja >= PragBojePecata) return ("da", "otisak u boji (plavi/ljubičasti) u r58a – udeo " + boja.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture));
+            // v3.3.3 (F2): tekst pečata koji je API pročitao u r58a (reči „API“ posle zamene) – ćirilica ili naziv prevozioca sa pravnom formom, uz trag mastila
+            var api = string.Join(" ", reci.Where(w => w.Font == "API").Select(w => w.T ?? "")).Trim();
+            if (TekstPecataApi(api) && (mastilo < 0 || mastilo >= 0.005)) return ("da", "tekst pečata pročitan preko API-ja („" + api + "“)");
             // v3.0.4b (6, 72): strana pretamna – ništa se ne može zaključiti
             if (mastilo >= 0.5) return ("nesigurno", "strana pretamna (mastilo " + m + ")");
             // v3.0.4b (2, UID 62): elektronska overa – kod u r58a sa delovima r62 i datumom („54-547893-50089-2154-20261108“)

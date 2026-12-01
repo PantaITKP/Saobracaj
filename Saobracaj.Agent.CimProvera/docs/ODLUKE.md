@@ -1585,3 +1585,15 @@ Uzrok: tri greške kruga 3.2.1 su iste vrste – kasniji dokument je brisao ili 
 - **Tranzit suprotnog smera (odluka korisnika 30.11.):** dva TRANZIT posla, bez spajanja i bez dosijea po kolima.
 - **Platilac:** KP 3212 u r7 nije platilac; nalogodavac samo kada je jednoznačan u Partnerji, inače prazno + INTERNO.
 - **Pečat na skenu (E3):** nije menjano u 3.3.2 – raster je crno-beli, plavi okrugli otisak ostaje ispod praga mastila; potrebno je čitanje boje strane (3.3.3).
+
+### 17.20 v3.3.3 – lošiji spisak ne prepisuje bolji, CIT 23 sa skena, stanice i platilac KP, pečat po boji (PROMPT_v3.3.3, 1.12.)
+
+- **Zamena teretnice:** nova verzija spiska zamenjuje postojeću samo kada je bar jednako dobra (prioritet izvora, broj kola, slaganje sa r25); inače samo popunjava prazna polja i ispravlja broj kola po kontrolnoj cifri na istom mestu. Prioritet postojeće teretnice: zapis u istoriji („prioritet spiska N“), pa ime izvornog dokumenta; nepoznat PDF = 3 (kao OCR).
+- **Platilac (odluka korisnika 1.12.):** KP kao platilac za deonicu kroz Srbiju je greška dokumenta – PlatilacID NULL, ručni izbor na formi; nalogodavac se više ne upisuje automatski (menja 17.19 „nalogodavac samo kada je jednoznačan“).
+- **Referenca:** deo za KP iz r7 („KP 42/26“) kada r8 nema referencu (potvrdio korisnik za 2546).
+- **Stanice:** agent ne dodaje stanice u OP_Stanice (rizik: isti naziv u dve zemlje, pogrešna šifra iz OCR-a); kada stanica nije nađena – INTERNO sa kandidatima. Isti naziv u šifarniku: za otpravnu/uputnu prednost ima stanica koja nije „na granici“.
+- **Pečat:** plavi/ljubičasti otisak u r58a ili tekst pečata koji je pročitao API = pečat; kucana šifra prevozioca („3212 KP“) nije pečat.
+- **r62 (Italija):** kontrolna cifra stanice 83 nije Luhn (83 06774 → Luhn 4, dokument 9) – agent ne presuđuje; API r62 se za te zemlje prihvata samo uz poklapanje sa OCR-om (17.0c).
+- **Lukavac02:** „nije KP“ samo kada nijedan drugi list ni primerak istog fajla nije KP pošiljka (sken).
+- **KP7-NIJE-PLATILAC i na CUV-u** (primer korisnika Vt 0033 je CUV); KP7-PLATILAC, KP7-NEJASNO i KP3 ostaju samo za CIM.
+- **Brzina (G2):** prepoznavanje primerka pre punog OCR-a po velikim brojevima brzog čitanja (110 dpi) nije dalo nijedan pogodak na Vp 0040 (brzo čitanje ne čita mase i r62 dovoljno tačno), a dodalo je ~5 min – nije uključeno. Sledeći korak bi bio poređenje rasporeda mastila (otisak strane), uz merenje na više PDF-ova.

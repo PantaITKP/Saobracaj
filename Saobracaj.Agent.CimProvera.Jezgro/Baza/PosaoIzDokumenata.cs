@@ -284,6 +284,40 @@ namespace Saobracaj.Agent.CimProvera.Baza
             return m.Success && !Regex.IsMatch(m.Groups["s"].Value, "^(Ton|Tons|Total|Type|Tara|Tare)$") ? m.Groups["s"].Value.Substring(0, 1) : "";
         }
 
+        /// <summary>
+        /// v3.3.3 (C1): krajevi prevoznog puta – r57 relacije („Zvornik Novi - Zvornik Novi gr.“ … „Stamora Moravita gr. - Slatina“): prva stanica prve i poslednja
+        /// stanica poslednje relacije; bez relacija u r57 – prva stanica iz r50, pa iz r13 („1. Zvornik Novi/Brasina - Vršac/…“; poslednja se tada ne uzima).
+        /// </summary>
+        internal static (string prva, string poslednja, string izvor) KrajeviPuta(CimList c)
+        {
+            List<(string od, string doo)> Relacije(string t) => (t ?? "").Replace("\r", "").Split('\n')
+                .Select(x => Regex.Match(x.Trim(), @"^(?:\d+\.\s*)?(?<a>\p{L}[\p{L}\s.]{1,40}?)\s+[-–]\s+(?<b>\p{L}[\p{L}\s.]{1,40}?)\s*$"))
+                .Where(m => m.Success).Select(m => (m.Groups["a"].Value.Trim(), m.Groups["b"].Value.Trim())).ToList();
+            var r57 = Relacije(T(c.R57));
+            if (r57.Count > 0) return (r57[0].od, r57[r57.Count - 1].doo, "r57");
+            foreach (var (rub, t) in new[] { ("r50", Motor.RubrikaLista(c, "50")?.Tekst), ("r13", T(c.R13)) })
+            {
+                var m = Regex.Match(t ?? "", @"^\s*(?:\d+\.\s*)?(?<a>\p{L}[\p{L}\s.]{2,40}?)\s*[/\-–]", RegexOptions.Multiline);
+                if (m.Success) return (m.Groups["a"].Value.Trim(), null, rub);
+            }
+            return (null, null, "");
+        }
+
+        /// <summary>
+        /// v3.3.3 (E1): broj pošiljke KP iz r7 u nizu brojeva pošiljke po prevoziocima („CIM 6: ŽRS 89/26, KP 42/26, DBC RO 26/26“ → „KP 42/26“). Traži se bar još
+        /// jedan prevozilac sa brojem istog oblika (n/godina) – samo „KP 42/26“ bez drugih nije dovoljno (može biti ponuda ili druga oznaka). null = nema.
+        /// </summary>
+        internal static string BrojPosiljkeKp(string r7)
+        {
+            foreach (var red in Regex.Split(r7 ?? "", @"\r?\n"))
+            {
+                var brojevi = Regex.Matches(red, @"(?<![\p{L}\d])(?<p>[\p{L}]{2,5}(?:\s[A-Z]{2})?)\s*:?\s*(?<b>\d{1,5}\s?/\s?\d{2,4})(?![\d/])").Cast<Match>().ToList();
+                var kp = brojevi.FirstOrDefault(m => m.Groups["p"].Value == "KP");
+                if (kp != null && brojevi.Count >= 2) return "KP " + Regex.Replace(kp.Groups["b"].Value, @"\s", "");
+            }
+            return null;
+        }
+
         /// <summary>v3.2 (17.0c/2): broj voza iz r7 – „Train no: 264F“, „Train No. 264F“, „Voz br. 264“, „Zug Nr. 264“ (oznaka sa bar jednom cifrom).</summary>
         internal static string BrojVozaIzR7(string r7)
         {
@@ -351,6 +385,11 @@ namespace Saobracaj.Agent.CimProvera.Baza
             }
             if (razlogRef != null) ref8 = null;
             ref8 = OcrNula(ref8);
+            // v3.3.3 (E1, UID 1726 r7 „CIM 6: ŽRS 89/26, KP 42/26, DBC RO 26/26“): broj pošiljke kod svakog prevozioca – referenca posla je deo za KP;
+            // r8 ima prednost, a deo iz r7 tada ide u napomenu
+            var kpBroj = BrojPosiljkeKp(T(c.R7));
+            if (kpBroj != null && ref8 == null) { ref8 = kpBroj; r8 = "r7: " + kpBroj; }
+            else if (kpBroj != null && !string.Equals(ref8, kpBroj, StringComparison.OrdinalIgnoreCase)) p.Interno.Add("r7 navodi broj pošiljke KP „" + kpBroj + "“ – referenca je iz r8 („" + ref8 + "“).");
             // v3.2 (odluka 17.0c/2, 009/010 voz 264): r8 prazna – broj voza iz r7 („Train no: 264F“, „Voz br.“, „Zug Nr.“, „Train No.“)
             if (ref8 == null && BrojVozaIzR7(c.R7?.Tekst) is string vozR7) { ref8 = vozR7; r8 = "r7: " + vozR7; }
             // v3.2.4 (A4, ID 1650: „Train nr. BIO1“ u r21): r8 i r7 bez broja voza – „Train nr./Train no./Zug Nr./Voz br.“ iz bilo koje rubrike lista
@@ -433,6 +472,24 @@ namespace Saobracaj.Agent.CimProvera.Baza
             { pzU.Napomena = (pzU.Napomena + "; naziv ŽS stanice u zagradi „" + zsU + "“ ima prednost nad imenom").Trim(' ', ';'); up = pzU; }
             up = BezPribliznogImena(up, Regex.IsMatch(upSifra ?? "", @"\d{5}") ? upSifra : "", "Uputna", upTekst, p);
             p.Postavi("UputnaID", up, "r10/r12", fajl);
+            // v3.3.3 (C1, UID 1726: r16 „npeBo3 Mjeceu…“, r10/r12 nečitljivi): rezervni izvor je prevozni put – r57 (prva i poslednja relacija), za otpravnu i r50/r13;
+            // stanica mora biti pouzdano nađena (≥ 0,90) i ne sme biti granična (kraj relacije „… gr.“ nije otpravna ni uputna)
+            if (!otp.Id.HasValue || !up.Id.HasValue)
+            {
+                var (prva, poslednja, izvorPuta) = KrajeviPuta(c);
+                Pogodak Rez(string naziv, string zemlja) => string.IsNullOrWhiteSpace(naziv) ? null
+                    : pk.Stanica(naziv, null, zemlja) is Pogodak x && x.Id.HasValue && x.Pouzdanost >= 90 && !pk.JeGranicna(x.Id.Value) ? x : null;
+                if (!otp.Id.HasValue && Rez(prva, c.R16?.Zemlja) is Pogodak po)
+                {
+                    po.Napomena = (po.Napomena + "; rezervni izvor: prva stanica prevoznog puta (" + izvorPuta + ") – r16 nije dala stanicu").Trim(' ', ';');
+                    otp = po; p.Postavi("OtpravnaID", otp, izvorPuta + " (prevozni put; r16 nije dala stanicu)", fajl);
+                }
+                if (!up.Id.HasValue && izvorPuta == "r57" && Rez(poslednja, c.R10?.Zemlja) is Pogodak pu)
+                {
+                    pu.Napomena = (pu.Napomena + "; rezervni izvor: poslednja stanica prevoznog puta (r57) – r10/r12 nisu dale stanicu").Trim(' ', ';');
+                    up = pu; p.Postavi("UputnaID", up, "r57 (prevozni put; r10/r12 nisu dale stanicu)", fajl);
+                }
+            }
             // v3.1 (3.0.6 tačka 4.12, 1040 – „BAR MONTENEGRO“): otpravna / uputna sa upisanim nazivom koja nije nađena u šifarniku – INTERNO napomena
             foreach (var (kol, st, txt) in new[] { ("otpravna", otp, otpTekst), ("uputna", up, upTekst) })
                 if (!st.Id.HasValue && !string.IsNullOrWhiteSpace(txt) && !st.Napomena.StartsWith("samo približno ime", StringComparison.Ordinal))
@@ -583,19 +640,25 @@ namespace Saobracaj.Agent.CimProvera.Baza
             {
                 // v3.3.2 (F1, UID 1698 „16. Plaćanje u RS KP : 3212“): KP 3212 je naša šifra za naplatu, ne platilac – nije „nepronađen platilac“ (bez teksta u poreklu);
                 // platilac je nalogodavac (r15 / r7, npr. „RCL Pos AG-0069“ = Rail Cargo Logistic) samo kada je jednoznačan, inače prazno uz INTERNO kandidat
+                // v3.3.3 (D, odluka korisnika 1.12.): KP kao platilac za deonicu kroz Srbiju je greška dokumenta (KP7-NIJE-PLATILAC) – PlatilacID ostaje NULL
+                // (ručni izbor na formi). INTERNO navodi šta piše i kandidate; (D2) platilac druge deonice („fuer ŽRS Strecke ist Nova Alumina“) nije kandidat.
                 var r15 = T(c.R15);
-                var nal = Regex.Match(r15 + "\n" + r7, @"(?i)\b(rail cargo logistic\w*|rcl\b[^\n]{0,30}|[A-Z][\w.&-]+(?: [A-Z][\w.&-]+){0,3} (?:gmbh|ag|d\.?o\.?o\.?|s\.?r\.?l\.?|s\.?a\.?|kft|ltd))");
-                Pogodak pn = nal.Success ? pk.Partner(nal.Value.Trim(), null, null, "platilac") : null;
-                if (pn != null && pn.Id.HasValue && pn.Pouzdanost >= 90)
+                var drugeDeonice = a?.Platioci.Where(x => !x.PokrivaSrbiju && x.Naziv.Length > 0).Select(x => x.Naziv).ToList() ?? new List<string>();
+                var zapisKp = a?.ZaSrbiju.Where(x => x.Kp).Select(x => x.Zapis).FirstOrDefault() ?? PodaciPosla.Skrati(r7, 200);
+                var kand = new List<string>();
+                foreach (Match nal in Regex.Matches(r15 + "\n" + r7, @"(?i)\b(rail cargo logistic\w*|rcl\b[^\n]{0,30}|[A-Z][\w.&-]+(?: [A-Z][\w.&-]+){0,3} (?:gmbh|ag|d\.?o\.?o\.?|s\.?r\.?l\.?|s\.?a\.?|kft|ltd))"))
                 {
-                    pn.Tekst = PodaciPosla.Skrati("nalogodavac: " + nal.Value.Trim(), 400);
-                    p.Postavi("PlatilacID", pn, "r15/r7 (nalogodavac; KP 3212 je šifra za naplatu)", fajl);
+                    var naz = nal.Value.Trim();
+                    if (drugeDeonice.Any(x => Provere.IstiPartner(x, naz)) || (kp != null && kp.JeKp(naz))) continue;
+                    var pn = pk.Partner(naz, null, null, "platilac");
+                    var opis = "„" + naz + "“" + (pn?.Id != null && pn.Pouzdanost >= 90 ? " (" + pn.Id + ")" : pn?.Kandidati?.Length > 0 ? " (kandidati: " + pn.Kandidati + ")" : "");
+                    if (!kand.Contains(opis)) kand.Add(opis);
                 }
-                else
-                {
-                    p.Postavi("PlatilacID", null, "", "r7", 0, "KP (3212) u r7 je šifra za naplatu, ne platilac" + (nal.Success ? "; nalogodavac „" + nal.Value.Trim() + "“" + (pn?.Kandidati?.Length > 0 ? " – kandidati: " + pn.Kandidati : " – nije jednoznačan u Partnerji") : ""), fajl);
-                    p.Interno.Add("Platilac nije upisan: KP (3212) u r7 je naša šifra za naplatu" + (nal.Success ? "; nalogodavac „" + nal.Value.Trim() + "“ nije jednoznačan u Partnerji" + (pn?.Kandidati?.Length > 0 ? " (kandidati: " + pn.Kandidati + ")" : "") : "") + ".");
-                }
+                p.Postavi("PlatilacID", null, "", "r7", 0, "KP (UIC 3212) naveden kao platilac za deonicu kroz Srbiju – greška dokumenta (KP7-NIJE-PLATILAC); platilac se bira ručno"
+                    + (kand.Count > 0 ? "; mogući platilac (nalogodavac): " + string.Join(", ", kand) : ""), fajl);
+                p.Interno.Add("Platilac nije upisan: u dokumentu piše „" + zapisKp + "“ – KP ne može biti platilac za deonicu kroz Srbiju (greška dokumenta, KP7-NIJE-PLATILAC); platilac se bira ručno na formi"
+                    + (kand.Count > 0 ? "; mogući platilac (nalogodavac): " + string.Join(", ", kand) : "")
+                    + (drugeDeonice.Count > 0 ? "; platioci drugih deonica nisu kandidati: " + string.Join(", ", drugeDeonice) : "") + ".");
             }
             else p.Postavi("PlatilacID", null, PodaciPosla.Skrati(r7, 400), "r7", 0, "platilac za deonicu KP nije pronađen u r7", fajl);
             // v2.9.2 (1): broj ponude (r7, pa r13, pa r14) određuje platioca deonice KP – ponuda ima prednost nad firmom iz r7
