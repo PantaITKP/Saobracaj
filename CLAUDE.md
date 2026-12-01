@@ -116,9 +116,15 @@ Dodatno: filter dozvola alata se nikad ne zaobilazi drugim putem (C#, PowerShell
 | 3.3.1 | `cfe35bb` / cimprovera-3.3.1 | 30.11. 21:08 | ručna uputna i spajanje, suva provera SQL-a, overeni sken i kopija, pošiljalac/primalac na formi |
 | 3.3.2 | `9141823` / cimprovera-3.3.2 | 1.12. 01:19 | teretnica (redosled, RB, kontrolna cifra), više listova u PDF-u, K-200/KOL-65, tranzit; SQL 3.3.2 COMMIT |
 | 3.3.3 | `d8f3cd3` / cimprovera-3.3.3 | 1.12. 12:33 | lošiji spisak ne prepisuje bolji, CIT 23 sa skena, stanice i platilac KP, pečat po boji |
-| 3.3.4 | (u radu) | – | registar grešaka, ID najave neutralan, isti sukobi u oba prolaza, redosled u vremenu, razvrstavanje strana, tabele (kg/t, zaglavlje, zatvaranje), API prvo, RID, BrojPonude, samo CIT 23, 20 min |
+| 3.3.4 | `898458f` / cimprovera-3.3.4 | 1.12. 23:47 | registar grešaka (RegistarRani/KasniTests), OceniPar u oba prolaza, ID najave neutralan, 279E posle 279F = nov posao, TabelaKola, API prvo na skenu (bez vrednosti druge rubrike), E3, RID, BrojPonude, samo CIT 23, 20 min; arhiva 927 mailova upoređena |
 
 ## 7. Poznate zamke
+- **API prvo na skenu (3.3.4):** API ponekad pročita drugo polje obrasca (r7 = sadržaj r9, r4 = r7, r8 = adresa) – zato `LokalniCitac.TudjaRubrika` i provere u `CitanjeApi.Proveri`. Svaku promenu pravila API-ja proveri ponovnom obradom arhive (lažne GREŠKE KP7-PLATILAC).
+- **Testovi koji zavise od API-ja** koriste `ApiSamoKes` (samo `%LOCALAPPDATA%\Saobracaj\CimProvera\api_kes`, bez slanja); bez zapisa – Inconclusive.
+- **Snimci (Kalibracija/Primeri)** zavise od Syncfusion ključa (Word prilozi) – test ga učitava sam; bez toga rezultat zavisi od redosleda testova.
+- **Python/heredoc pri izmeni C# koda** pretvara backslash-b, backslash-n i backslash-t u kontrolne znake – posle svake skripte proveri da u fajlu nema kontrolnih znakova (`grep -cP` sa klasom x00-x08, x0b, x0c, x0e-x1f); u 3.3.4 je jedan regex granice bio pokvaren. Za izmene koristi Edit ili skriptu iz fajla (raw string).
+- **Promena logike čitanja** traži novu `LokalniCitac.VerzijaCitaca` (keš rezultata), inače provera na laptopu koristi stare rezultate.
+- **Pun skup testova** traje ~30 min (sa paralelnom ponovnom obradom i duže); dok traje, ne build-ovati (DLL testova je zaključan).
 
 - Log servera piše tek na kraju priloga – veliki sken (26 strana) može 10+ min da izgleda kao da agent stoji; gledaj vreme poslednjeg reda i UID u obradi.
 - `Azuriraj-Agenta.ps1` čeka da tekući prolaz završi najviše 10 min, inače vraća zadatak bez kopiranja – ponovi kasnije.

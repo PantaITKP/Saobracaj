@@ -459,6 +459,33 @@ namespace Saobracaj.Agent.CimProvera.Tests
         }
 
         [TestMethod]
+        public void J_suva_provera_SQL_3_3_4()
+        {
+            // SQL ispravka 3.3.4 nad stanjem „pre“ iz baze (stanje_334.json): bez grešaka i neprepoznatih naredbi, svi uslovi provere prolaze
+            var repo = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", "..", "..", "..", ".."));
+            var sqlF = Path.Combine(repo, "Saobracaj", "Planiranje", "SQL", "Ispravke", "Ispravka_poslova_3.3.4.sql");
+            var st = Path.Combine(repo, "Saobracaj.Agent.CimProvera.Tests", "SqlProvera", "stanje_334.json");
+            if (!File.Exists(sqlF) || !File.Exists(st)) Assert.Inconclusive("nema " + sqlF + " / " + st);
+            var s = SqlProvera.SuvaProveraSql.IzJsona(st);
+            s.Izvrsi(File.ReadAllText(sqlF, System.Text.Encoding.UTF8));
+            var opis = "greške: " + string.Join("; ", s.Greske) + " | neprepoznato: " + string.Join("; ", s.Neprepoznato) + " | uslovi: " + string.Join(" | ", s.Uslovi);
+            Assert.AreEqual(0, s.Greske.Count, opis);
+            Assert.AreEqual(0, s.Neprepoznato.Count, opis);
+            Assert.IsTrue(s.Uslovi.Count > 0, opis);
+            // 2603: jedan posao CIM-CIM, 10 + 10 kola, RID
+            Assert.AreEqual("CIM-CIM", s.Poslovi[2603]["VrstaPosla"], opis);
+            Assert.AreEqual(10, Convert.ToInt32(s.Poslovi[2603]["BrojKola2"]), opis);
+            StringAssert.Contains(Convert.ToString(s.Poslovi[2603]["RIDBroj1"]), "UN 1830");
+            // 2607: 23 kola, Šid gr., SŽ TP, RC 10/2026; 2608: Bogojevo gr., Eurolog, 54F; 2290: RID prazan
+            Assert.AreEqual(23, Convert.ToInt32(s.Poslovi[2607]["BrojKola1"]), opis);
+            Assert.AreEqual(382, Convert.ToInt32(s.Poslovi[2607]["Stanica1ID"]), opis);
+            Assert.AreEqual("RC 10/2026", s.Poslovi[2607]["BrojPonude"], opis);
+            Assert.AreEqual(52, Convert.ToInt32(s.Poslovi[2608]["Stanica3ID"]), opis);
+            Assert.AreEqual("54F", s.Poslovi[2608]["Referenca"], opis);
+            Assert.IsTrue(s.Poslovi[2290]["RIDBroj1"] == null || Convert.ToString(s.Poslovi[2290]["RIDBroj1"]) == "", opis);
+        }
+
+        [TestMethod]
         public void Z947_oznake_KP_u_imenima_fajlova_razlikuju_vozove_spiskova()
         {
             Assert.AreEqual(("GG", "054"), UpisUBazu.OznakaFajla("Cit23 gg054.pdf"));
