@@ -1,4 +1,4 @@
-grešaka 0, upozorenja 12, listova 1
+grešaka 0, upozorenja 11, listova 1
 warning	G6	r9
 warning	R1-ISO	r1
 warning	R4-ISO	r4
@@ -9,7 +9,6 @@ warning	R29	r29
 warning	R58A	r58a
 warning	R62	r62
 warning	R49	r49
-warning	X26	r9
 warning	X27	r9
 info	KP7-INFO	r7
 recommendation	REC8	r1

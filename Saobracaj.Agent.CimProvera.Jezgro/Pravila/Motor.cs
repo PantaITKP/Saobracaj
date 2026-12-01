@@ -346,6 +346,14 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                     }
                 }
 
+                // v3.3.4 (registar R-E288): kućica r22 samo sa skena (bez API potvrde i bez šifre 7.11) – R22/X5 se ne javljaju, samo INTERNO
+                if (cim.Obrazac != "CUV" && Provere.R22SaSkenaNesigurna(k))
+                {
+                    var t22 = u.Engleski ? "Box 22 (special consignment) looks marked on the scan, but it is not confirmed and box 7 has no code 11 – check manually."
+                                         : "r22 (naročita pošiljka) izgleda označena na skenu, a nije potvrđena i u r7 nema šifre 11 – proveriti ručno.";
+                    Dodaj(rl.Nalazi, new Nalaz { Pravilo = "KUCICA-SKEN", Rubrika = "22", Tezina = Tezina.Info, TezinaPravila = Tezina.Info, Tekst = t22, Uputstvo = t22, SamoInterno = true, Vrednost = TekstRubrike(cim, "22"), Kljuc = "kucica-sken|22" });
+                }
+
                 // v3.0.1 (2.2): „nema dokaza – nema tvrdnje“. Nalaz (greška ili upozorenje) u rubrici čiji je tekst nečitljiv po meri polja
                 // (niska pouzdanost OCR-a, malo prepoznatih reči, većina znakova bez smisla) ne ide pošiljaocu – samo INTERNO „rubrika N nečitljiva – ručna provera“.
                 NecitljivaPolja(rl, k, u.Engleski);
@@ -417,6 +425,24 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                         rl.Nalazi.Add(new Nalaz { Pravilo = "NEPOUZDANO-OCR", Rubrika = "–", Tezina = Tezina.Info, TezinaPravila = Tezina.Info, Tekst = tekst, Uputstvo = tekst, SamoInterno = true, Kljuc = "nepouzdano-ocr" });
                     }
                 }
+                // v3.3.4 (E3, UID 1772/1784 – lažna GREŠKA KP7-PLATILAC: platilac je naveden, samo nije pročitan): GREŠKA pošiljaocu zasnovana na rubrici sa
+                // skena ide samo kada je rubrika pročitana preko API-ja ili pouzdano (≥ 0,90); inače je samo INTERNO, a list ide na ručnu proveru
+                // (arhiva UID 657: i strana ispod praga skena – r9 „19 H“ 0,82 dala je GREŠKU X9/X20 – važi za svaku OCR stranu)
+                if (k.Ocr)
+                    foreach (var n in rl.Nalazi.Where(n => n.Tezina == Tezina.Greska && !n.SamoInterno).ToList())
+                    {
+                        var rid = Regex.Match(n.Rubrika ?? "", @"^\d+[a-z]?").Value;
+                        if (rid.Length == 0 || cim.ApiRubrike.Contains(rid)) continue;
+                        var rub = RubrikaLista(cim, rid);
+                        if (rub == null || rub.Status == StatusRubrike.Prazno || rub.Pouzdanost >= 0.90) continue;
+                        if (string.Equals(n.Pravilo, "KP7-NIJE-PLATILAC", StringComparison.OrdinalIgnoreCase) && rub.Pouzdanost >= 0.80) continue;
+                        var procitano = !string.IsNullOrEmpty(n.Detalj) ? n.Detalj : n.Tekst;
+                        n.Tekst = (u.Engleski ? "Box " + rid + " is not reliably read on the scan (" : "Rubrika " + rid + " nije pouzdano pročitana na skenu (")
+                                  + rub.Pouzdanost.ToString("0.00") + (u.Engleski ? ", not confirmed by API) – check manually. Agent read: " : ", API je nije potvrdio) – proveriti ručno. Agent je pročitao: ") + procitano;
+                        n.Uputstvo = n.Tekst; n.Detalj = ""; n.Primer = ""; n.Dopuna = ""; n.Pogresno = ""; n.DopunaRedovi = null;
+                        n.Tezina = Tezina.Info; n.SamoInterno = true;
+                        rl.ZaRucnuProveru = true;
+                    }
                 rl.Nalazi = SpojiPoRubrici(rl.Nalazi);
                 // v3.1 (3.0.6 tačka 3.8): isti list u više kopija – nalazi su prijavljeni jednom
                 if (rl.IstiListKopija > 1)
@@ -589,6 +615,9 @@ namespace Saobracaj.Agent.CimProvera.Pravila
             if (!r.Popunjena) return "";
             var t = Regex.Replace(r.Tekst ?? "", @"\s*\n\s*", " / ");
             t = Regex.Replace(t, @"\s{2,}", " ").Trim();
+            // v3.3.4 (registar R-E063): ćirilično „КР“ (OCR čita latinično KP ćirilicom, i mešano „КP“/„KР“) se u prikazu upisane vrednosti
+            // dopunjuje latinicom – „КР (KP)“; latinično „KP“ ostaje kako je
+            t = Regex.Replace(t, @"(?<![\p{L}\d])(?:К[РP]|KР)(?![\p{L}\d])(?!\s*\(KP\))", m => m.Value + " (KP)");
             return t.Length > 140 ? t.Substring(0, 137) + "…" : t;
         }
 
@@ -654,6 +683,9 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                 string Broj(Identifikacija r) => System.Text.RegularExpressions.Regex.Replace(r?.Broj ?? "", @"\D", "");
                 var moj = Broj(c.R62);
                 Spiskovi = Spiskovi.Where(x => x.dok.Fajl == dok?.Fajl || moj.Length == 0 || Broj(x.s.R62).Length == 0 || Broj(x.s.R62) == moj).ToList();
+                // v3.3.4 (registar R-E277, 027: CUV ex256 i spisak „… train no. ex263 ….xlsx“ u istom mailu): dokument drugog voza ne pripada ovom listu
+                Spiskovi = Spiskovi.Where(x => !DrugiVoz(x.dok)).ToList();
+                ViseListova = true;
             }
             switch ((u.RezimKp ?? "auto").ToLowerInvariant())
             {
@@ -686,5 +718,33 @@ namespace Saobracaj.Agent.CimProvera.Pravila
         public bool VrstaNesigurna;
 
         public IEnumerable<Dokument> Tip(string tip) => Svi.Where(d => d.Tip == tip);
+
+        /// <summary>v3.3.4 (registar R-E277): u mailu je više tovarnih listova – priloženost se gleda po listu (dokumenti drugog voza se ne računaju).</summary>
+        public bool ViseListova;
+
+        // broj voza iz naziva fajla / teksta: „train no. ex256“, „Train no: 264F“, „voz 263“, „Zug Nr. 256“
+        private static readonly System.Text.RegularExpressions.Regex VozRx = new System.Text.RegularExpressions.Regex(
+            @"(?i)(?<![\p{L}])(?:train|voz|vlak|zug|tren|vonat)\s*(?:nr|no|br|broj|number|nummer|n°)?\s*[.:]?\s*(?:ex\s*)?(\d{3,6})(?!\d)", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+        private static string Voz(string t) { var m = VozRx.Match(t ?? ""); return m.Success ? m.Groups[1].Value : ""; }
+
+        /// <summary>Broj voza ovog lista: iz naziva fajla lista, r8, r15 (prazno ako nije naveden).</summary>
+        public string VozLista =>
+            new[] { Voz(System.IO.Path.GetFileName((Dok?.Fajl ?? "").Split('/').Last())), Voz(C?.R8?.Tekst), Voz(C?.R15?.Tekst), Prilozi.ExcelCitac.BrojVozaIzReference(C?.R8?.Tekst ?? "") }
+                .FirstOrDefault(x => x.Length > 0 && !System.Text.RegularExpressions.Regex.IsMatch(x, @"^(19|20)\d{2}$")) ?? "";
+
+        /// <summary>
+        /// v3.3.4 (registar R-E277): dokument (drugi fajl) izričito navodi drugi broj voza od ovog lista – pripada drugom listu istog maila. Bez broja voza
+        /// (na listu ili na dokumentu) dokument ostaje zajednički.
+        /// </summary>
+        public bool DrugiVoz(Dokument d)
+        {
+            if (d == null || Dok == null || d.Fajl == Dok.Fajl) return false;
+            var moj = VozLista;
+            if (moj.Length == 0) return false;
+            var njegovi = new[] { Voz(System.IO.Path.GetFileName((d.Fajl ?? "").Split('/').Last())) }.Concat(d.Spisak.Select(s => s.BrojVoza ?? ""))
+                .Where(x => x.Length > 0).Distinct().ToList();
+            return njegovi.Count > 0 && !njegovi.Contains(moj);
+        }
     }
 }

@@ -268,8 +268,10 @@ namespace Saobracaj.Agent.CimProvera.Pravila
         /// <summary>Rubrika 9 je prazna, a u mailu su prateći dokumenti: R9 ih navodi sve u jednoj stavci (G3/X9/X20/X22 se tada ne ponavljaju).</summary>
         private static bool R9PraznaObuhvata(Kontekst k) => !k.C.R9.Popunjena && R9Potrebni(k).Count > 0;
 
+        // v3.3.4 (registar R-E277, 027 ex256): priloženost po listu – kada je u mailu više tovarnih listova, dokument drugog voza (spisak „… ex263 ….xlsx“) se ne
+        // traži u r9 ovog lista
         private static List<Dokument> R9Potrebni(Kontekst k) =>
-            k.Svi.Where(d => TipDokumenta.JeCarinski(d.Tip) || d.Tip == TipDokumenta.SpisakKola || d.Tip == TipDokumenta.DodatniList).ToList();
+            k.Svi.Where(d => (TipDokumenta.JeCarinski(d.Tip) || d.Tip == TipDokumenta.SpisakKola || d.Tip == TipDokumenta.DodatniList) && !(k.ViseListova && k.DrugiVoz(d))).ToList();
 
         private static IEnumerable<Pogodak> G3(Kontekst k)
         {
@@ -655,7 +657,9 @@ namespace Saobracaj.Agent.CimProvera.Pravila
         private static IEnumerable<Pogodak> R18Spisak(Kontekst k)
         {
             if (k.SpiskoviSaDosijeom.Count > 0 || !R18PominjeSpisak(k)) yield break;   // v2.8.4: spisak iz dosijea pošiljke je priložen
-            yield return P("18", "r18-spisak").D((k.U.Engleski ? "Entered: „" : "Upisano: „") + Regex.Replace(k.C.R18.Tekst ?? "", @"\s+", " ").Trim() + "“.");
+            // v3.3.4 (registar R-L139, 2231/2403): kada i r9 navodi spisak, X26 i R18-SPISAK su isti problem („spisak nije priložen“) – isti ključ, pa se
+            // prikazuje jedan nalaz, a drugi je „takođe“ uz njega
+            yield return P("18", R9Pominje(k, TipDokumenta.SpisakKola) ? "spisak-nije-prilozen" : "r18-spisak").D((k.U.Engleski ? "Entered: „" : "Upisano: „") + Regex.Replace(k.C.R18.Tekst ?? "", @"\s+", " ").Trim() + "“.");
         }
 
         private static IEnumerable<Pogodak> R20(Kontekst k)
@@ -1519,14 +1523,21 @@ namespace Saobracaj.Agent.CimProvera.Pravila
 
         private static IEnumerable<Pogodak> X5(Kontekst k)
         {
-            if (k.C.R22.Popunjena && !R7Stavke(k, "11").Any(s => !Prazno(s.Tekst))) yield return P("7", "r7-11");
+            if (k.C.R22.Popunjena && !R22SaSkenaNesigurna(k) && !R7Stavke(k, "11").Any(s => !Prazno(s.Tekst))) yield return P("7", "r7-11");
         }
 
         /// <summary>R22 (upozorenje, v2.7): označena naročita pošiljka – poseban red za r22 (šifra 7.11 je X5, rubrika 7).</summary>
         private static IEnumerable<Pogodak> R22(Kontekst k)
         {
-            if (k.C.R22.Popunjena) yield return P("22", "r22");
+            if (k.C.R22.Popunjena && !R22SaSkenaNesigurna(k)) yield return P("22", "r22");
         }
+
+        /// <summary>
+        /// v3.3.4 (registar R-E288, 044 ID 1593 004NISBAR26): kućica r22 („naročita pošiljka“) pročitana samo sa skena (OCR, API je nije potvrdio), a u r7
+        /// nema šifre 11 sa brojem odobrenja – oznaka nije pouzdana: R22 i X5 se ne javljaju pošiljaocu, Motor daje samo INTERNO „proveriti ručno“.
+        /// </summary>
+        internal static bool R22SaSkenaNesigurna(Kontekst k) =>
+            k.C.R22.Popunjena && k.Ocr && !(k.C.ApiRubrike?.Contains("22") ?? false) && !R7Stavke(k, "11").Any(s => !Prazno(s.Tekst));
 
         private static IEnumerable<Pogodak> X6(Kontekst k) => R21Ewc(k);
 
@@ -1651,8 +1662,10 @@ namespace Saobracaj.Agent.CimProvera.Pravila
             if (k.Spiskovi.Count == 0 || N(k.C.R23.Tekst) != "x") yield break;
             var kola = k.Spiskovi.SelectMany(s => s.s.Kola).Where(x => !x.Prazna).ToList();
             var unR21 = UnUR21(k);
-            var nhm = kola.Select(x => Cifre(x.Nhm)).Where(x => x.Length >= 4).Select(x => x.Substring(0, 4)).Distinct().ToList();
-            var razlicita = unR21.Count > 1 || (nhm.Count > 1 && unR21.Count != nhm.Count);
+            // v3.3.4 (arhiva UID 732: GG055 – NHM 1274 i 9922, bez UN broja u r21 → lažna GREŠKA X21): NHM praznih kola (9921/9922) nije roba, a „različita
+            // opasna roba“ traži bar jedan UN broj u r21
+            var nhm = kola.Select(x => Cifre(x.Nhm)).Where(x => x.Length >= 4).Select(x => x.Substring(0, 4)).Where(x => !x.StartsWith("992", StringComparison.Ordinal)).Distinct().ToList();
+            var razlicita = unR21.Count > 1 || (unR21.Count >= 1 && nhm.Count > 1 && unR21.Count != nhm.Count);
             var poKolima = kola.Count > 0 && kola.All(x => x.Rid || UnBroj(x.KemlerUn) != null);
             if (razlicita && !poKolima)
             {
@@ -1905,7 +1918,11 @@ namespace Saobracaj.Agent.CimProvera.Pravila
             t = Regex.Replace(t, @"[ \t]{2,}", " ");
             // v3.1 (3.0.6 tačka 3.5, UID 013 „Platitelj u RS za KP 3212: Panšped doo“): hrvatski/bosanski „platitelj“, „platac“, češki/slovački
             // „plátce“, poljski „płatnik“ znače platioca – svode se na „platilac“ pre analize
-            t = Regex.Replace(t, @"(?<!\p{L})(?:platitelj\p{L}*|platac|platca|pl[áa]tce|p[łl]atnik\p{L}*|platnik)(?!\p{L})", "platilac", RegexOptions.IgnoreCase);
+            t = Regex.Replace(t, @"(?<!\p{L})(?:platitelj\p{L}*|platac|platca|pl[áa]tce|p[łl]atnik\p{L}*|platnik|pla[cč]nik\p{L}*)(?!\p{L})", "platilac", RegexOptions.IgnoreCase);
+            // v3.3.4 (F4, UID 1772 „16 Plačnik prevoza na RS je SŽ TP po ponudbi KP št. RC 10/2026“): „platilac (prevoza) na/u RS je X“ = platilac za Srbiju;
+            // „po ponudbi/ponudi KP …“ je broj ponude, ne deo naziva platioca
+            t = Regex.Replace(t, @"(?i)\s+po\s+ponud\p{L}*\s+", "; ponuda ");
+            t = Regex.Replace(t, @"(?<!\p{L})platilac\s+(?:prevoz\p{L}*\s+)?(?:na|u|in|for|za)\s+(?:RS|SRB|Srbiji|Srbija|Serbia|Serbien)\s+(?:je|is|ist|=)\s+", m => "platilac za SRB: ", RegexOptions.IgnoreCase);
             // „u RS / u SRB / in RS“ posle reči za platioca je deonica kroz Srbiju („Platitelj u RS za KP 3212: X“ → „platilac za SRB: X“)
             t = Regex.Replace(t, @"(?<!\p{L})platilac\s+(?:u|in|für|fur|for|za)\s+(RS|SRB|Srbiji|Srbija|Serbia|Serbien)\s+(?:za|for|für|fur)\s+KP\s*-?\s*" + Regex.Escape(kp.Uic) + @"\s*[:\-–]\s*",
                 m => "platilac za SRB: ", RegexOptions.IgnoreCase);

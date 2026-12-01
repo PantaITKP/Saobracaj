@@ -13,7 +13,8 @@
 #   v3.3.1: "dokument": "11302026Scan103031*" - dokument(i) tog imena (tmpDokument.ImeFajla, -like) moraju biti vezani za posao iz "trazi" (C: overeni sken / kopija).
 #   v3.3.1: <Skup>\rucno.json - simulirane rucne izmene pre zadatog maila (A): [ { "Pre": "UID_1628", "Trazi": {...}, "Kolone": {...} } ] -> --rucno.
 # Skripta je namerno bez slova sa kvacicama (PowerShell 5.1 cita .ps1 bez BOM-a kao ANSI).
-param([Parameter(Mandatory = $true)][string]$Build, [string]$Skup = 'C:\Users\Stefan\Desktop\Testiranje\_ZlatniSkup', [switch]$BezApi)
+# v3.3.4: -Izvor Alat - provera sa redovima Izvor = 'Alat' (moze istovremeno sa ponovnom obradom arhive, koja koristi 'Provera')
+param([Parameter(Mandatory = $true)][string]$Build, [string]$Skup = 'C:\Users\Stefan\Desktop\Testiranje\_ZlatniSkup', [switch]$BezApi, [string]$Izvor = 'Provera')
 
 $ErrorActionPreference = 'Stop'
 $exe = Join-Path $Build 'Saobracaj.Agent.CimProvera.exe'
@@ -24,6 +25,7 @@ if (-not (Test-Path $ulaz) -or -not (Test-Path $ocekivanoF)) { Write-Host "GRESK
 $izlaz = Join-Path $Skup ('izlaz_' + (Get-Date).ToString('yyyyMMdd_HHmm'))
 $arg = @('--proveri-folder', $ulaz, '--izlaz', $izlaz)
 if (-not $BezApi) { $arg += '--api' }
+if ($Izvor -eq 'Alat') { $arg += @('--izvor', 'Alat') }
 $rucnoF = Join-Path $Skup 'rucno.json'
 if (Test-Path $rucnoF) { $arg += @('--rucno', $rucnoF) }
 Write-Host "=== Obrada zlatnog skupa (Provera, bez slanja): $ulaz" -ForegroundColor Cyan
