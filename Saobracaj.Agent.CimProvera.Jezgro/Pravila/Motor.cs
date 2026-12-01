@@ -428,8 +428,11 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                 // v3.3.4 (E3, UID 1772/1784 – lažna GREŠKA KP7-PLATILAC: platilac je naveden, samo nije pročitan): GREŠKA pošiljaocu zasnovana na rubrici sa
                 // skena ide samo kada je rubrika pročitana preko API-ja ili pouzdano (≥ 0,90); inače je samo INTERNO, a list ide na ručnu proveru
                 // (arhiva UID 657: i strana ispod praga skena – r9 „19 H“ 0,82 dala je GREŠKU X9/X20 – važi za svaku OCR stranu)
+                // (i nalazi „takođe“ ispod drugog nalaza iste rubrike – posle spajanja po rubrici mogu ponovo izaći kao posebna GREŠKA; zato se primenjuje i posle spajanja)
+                void E3()
+                {
                 if (k.Ocr)
-                    foreach (var n in rl.Nalazi.Where(n => n.Tezina == Tezina.Greska && !n.SamoInterno).ToList())
+                    foreach (var n in rl.Nalazi.Concat(rl.Nalazi.SelectMany(x => x.Takodje ?? new List<Nalaz>())).Where(n => n.Tezina == Tezina.Greska && !n.SamoInterno).ToList())
                     {
                         var rid = Regex.Match(n.Rubrika ?? "", @"^\d+[a-z]?").Value;
                         if (rid.Length == 0 || cim.ApiRubrike.Contains(rid)) continue;
@@ -443,7 +446,10 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                         n.Tezina = Tezina.Info; n.SamoInterno = true;
                         rl.ZaRucnuProveru = true;
                     }
+                }
+                E3();
                 rl.Nalazi = SpojiPoRubrici(rl.Nalazi);
+                E3();
                 // v3.1 (3.0.6 tačka 3.8): isti list u više kopija – nalazi su prijavljeni jednom
                 if (rl.IstiListKopija > 1)
                 {

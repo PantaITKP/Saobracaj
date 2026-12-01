@@ -978,6 +978,20 @@ namespace Saobracaj.Agent.CimProvera.Tests
         }
 
         [TestMethod]
+        public void A657_sken_r9_nepouzdana_bez_GRESKE_X9_X20_UID_1556()
+        {
+            // ponovna obrada arhive 3.3.4 (UID 1556 „RE: Slike“, 4632_001.pdf): r9 OCR „19 H“ (0,82, API je nije pročitao) → GREŠKA X9/X20 pošiljaocu; E3: samo INTERNO
+            var m = Mail(1556);
+            var i = Proveri(PriloziMaila(m), "posiljalac@primer.rs", new DateTime(2026, 11, 30), m.Subject, api: true);
+            var l = i.Provera.Listovi.FirstOrDefault(x => x.Dokument != null && (x.Dokument.Fajl ?? "").EndsWith("4632_001.pdf", StringComparison.OrdinalIgnoreCase));
+            Assert.IsNotNull(l, Izvestaj.Dokumenti(i.Provera.Dokumenti));
+            var los = l.Nalazi.Where(n => (n.Pravilo == "X9" || n.Pravilo == "X20") && n.Tezina == Tezina.Greska && !n.SamoInterno).ToList();
+            var r9 = Motor.RubrikaLista(l.Cim, "9");
+            Assert.AreEqual(0, los.Count, "r9 „" + r9?.Tekst + "“ " + r9?.Pouzdanost + " status " + r9?.Status + ", API: " + string.Join(",", l.Cim.ApiRubrike) + ", izvor " + l.Dokument.Izvor
+                + ", nalazi: " + string.Join("; ", los.Select(n => n.Pravilo + " r" + n.Rubrika + " " + n.Tezina)));
+        }
+
+        [TestMethod]
         public void R_L221_spisak_iz_TAD_str_2_UID_1691()
         {
             // 2403 (UID 1691): str. 2 TAD-a (CIT 23) „nije spisak – 0 kola“, lažni R18-SPISAK/X26 → spisak iz TAD str. 2, bez R18-SPISAK/X26
