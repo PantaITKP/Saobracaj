@@ -1254,8 +1254,10 @@ OUTPUT INSERTED.ID VALUES (@mid, @uid, @san, @pos, @nas, @pri, @ime, @h, @tip, @
         /// <summary>v3.2.7 (A): broj stavki aktivne (nezamenjene) teretnice grupe posla; null = grupa nema teretnicu.</summary>
         private int? KolaAktivneTeretnice(int jobId, int grupa)
         {
-            var x = Skalar("SELECT TOP 1 (SELECT COUNT(*) FROM planiranje.tmpTeretnicaStavke s WHERE s.BrojTeretnice = t.ID) FROM planiranje.tmpTeretnica t WHERE t.JobID = @j AND ISNULL(t.Grupa, 1) = @g"
-                           + (ImaZamenjena() ? " AND ISNULL(t.Zamenjena, 0) = 0" : "") + " ORDER BY t.ID DESC", "@j", jobId, "@g", (byte)grupa);
+            // v3.3.4 (arhiva UID 94/211 Lukavac#2 part1/part2: isti list u dva dela, dva spiska po 13 RAZLIČITIH kola – 26 je tačno): broj različitih kola u svim
+            // aktivnim teretnicama grupe, ne samo u poslednjoj
+            var x = Skalar("SELECT NULLIF(COUNT(DISTINCT s.BrojKola), 0) FROM planiranje.tmpTeretnicaStavke s JOIN planiranje.tmpTeretnica t ON t.ID = s.BrojTeretnice WHERE t.JobID = @j AND ISNULL(t.Grupa, 1) = @g"
+                           + (ImaZamenjena() ? " AND ISNULL(t.Zamenjena, 0) = 0" : ""), "@j", jobId, "@g", (byte)grupa);
             return x == null || x is DBNull ? (int?)null : Convert.ToInt32(x);
         }
 
