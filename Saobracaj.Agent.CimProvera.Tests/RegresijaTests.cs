@@ -238,7 +238,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
             NeSme(i, "X26"); NeSme(i, "G3"); NeSme(i, "X9"); NeSme(i, "X20");
             NeSme(i, "R12"); NeSme(i, "X19"); NeSme(i, "G2");
             // v2.8: R62 važi za svaki list (test 2026-11-13) – r62 ovog CUV-a je prazna
-            Ocekuje(i, Tezina.Upozorenje, "62", "R62", "Posle overe"); NeSme(i, "KP7-PLATILAC"); NeSme(i, "KP7-NIJE-PLATILAC"); NeSme(i, "KP57");
+            Ocekuje(i, Tezina.Greska, "62", "R62", "rubrika je prazna");   // v3.3.5 (B7): prazna r62 je GREŠKA i bez pečata NeSme(i, "KP7-PLATILAC"); NeSme(i, "KP7-NIJE-PLATILAC"); NeSme(i, "KP57");
             Assert.IsFalse(Svi(i).Any(n => n.Pravilo == "CITLJIVOST" && Regex.IsMatch(n.Rubrika, "^(1|4|7|10|13|14|18|20|21|2[3-9]|30)$")),
                 "upozorenja „nečitljivo“ sa poleđine: " + Opis(i));
         }

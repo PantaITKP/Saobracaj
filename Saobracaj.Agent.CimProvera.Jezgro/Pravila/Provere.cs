@@ -2100,6 +2100,13 @@ namespace Saobracaj.Agent.CimProvera.Pravila
         /// </summary>
         internal static string SkiniPrefiksKp(string naziv, PraviloKp kp)
         {
+            // v3.3.5 (arhiva UID 732, API r7 „16:SRB:UIC 3212 VTG Railtrain“): „UIC 3212 <firma>“ – firma plaća deonicu KP (UIC šifra KP-a je oznaka deonice)
+            var mu = Regex.Match(naziv ?? "", @"^\s*UIC\s*" + Regex.Escape(kp?.Uic ?? "3212") + @"\s*[:\-–]?\s+(?<f>\p{L}.+)$", RegexOptions.IgnoreCase);
+            if (mu.Success)
+            {
+                var fu = mu.Groups["f"].Value.Trim(' ', ',', ';', '.', ':', '-', '–');
+                if (Regex.IsMatch(fu, @"\p{L}{3,}") && !(kp != null && kp.JeKp(fu) && Regex.Replace(kp.OcrIspravka(fu), @"(?i)\bKP\b|kombinovani\s+prevoz|" + kp.Uic + @"|uic|[\s.,()\-]", "").Length <= 3)) return fu;
+            }
             var m = Regex.Match(naziv ?? "", @"^\s*(?:(?<za>for|za|f[üu]e?r|pour|per)\s+)?(?:KP|K\.P\.|Kombinovani\s+prevoz)\s*(?:\(?\s*(?:UIC\s*)?" + Regex.Escape(kp?.Uic ?? "3212") + @"\s*\)?)?(?<sep>\s*[:\-–]\s*|\s+)(?<f>.+)$", RegexOptions.IgnoreCase);
             if (!m.Success) return naziv;
             if (!m.Groups["za"].Success && m.Groups["sep"].Value.Trim().Length == 0) return naziv;   // „KP Panšped“ bez „for/za“ i bez „:“/„-“ ostaje

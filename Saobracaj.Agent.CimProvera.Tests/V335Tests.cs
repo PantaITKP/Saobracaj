@@ -264,6 +264,17 @@ namespace Saobracaj.Agent.CimProvera.Tests
         }
 
         [TestMethod]
+        public void C7_UIC_3212_pa_firma_je_platilac_deonice_KP_arhiva_732()
+        {
+            // arhiva UID 732 (API r7): „16:SRB:UIC 3212 VTG Railtrain“ – VTG Railtrain plaća deonicu KP; KP nije platilac (bez lažne KP7-NIJE-PLATILAC)
+            Assert.AreEqual("VTG Railtrain", Provere.SkiniPrefiksKp("UIC 3212 VTG Railtrain", pravila.Kp));
+            Assert.AreEqual("UIC 3212", Provere.SkiniPrefiksKp("UIC 3212", pravila.Kp));
+            var t = "CH_Freightpayer:VTG HELLAS, CH 009/2026,Frachtzahler MZ strecke Argo Logi.NT Skopje MZ-T 2190, Operators MZ-T 1065,16:SRB:UIC 3212 VTG Railtrain\nFrachtzahler/ HU Retrack UIC 5059;(Fortrack Rail KFT)Frachtzahler: VTG Rail Logistics Hungaria Kft.";
+            var a = Provere.AnalizirajR7(t, pravila.Kp);
+            Assert.IsFalse(a.ZaSrbiju.Any(p => p.Kp), string.Join("; ", a.Platioci.Select(p => p.Zapis + " → " + p.Naziv + (p.Kp ? " (KP)" : ""))));
+        }
+
+        [TestMethod]
         public void C9_oznaka_deonice_nije_naziv_KP5_jedan_nalaz()
         {
             Assert.IsTrue(Provere.OznakaDeonice("Transport in SRB"));
