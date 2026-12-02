@@ -2495,6 +2495,14 @@ WHERE t.ID IN (@a, @b) AND d.TipDokumenta IN ('cim', 'cuv', 'kopija_lista')", "@
                 {
                     var sr = CultureInfo.GetCultureInfo("sr-Latn-RS");
                     var t = "Prazna kola: tara sa spiska " + tsd.ToString("N3", sr) + " t, masa iz tovarnog lista (r25, tara) " + (tara25 / 1000).ToString("N3", sr) + " t – upisan spisak, proveriti";
+                    // v3.3.5 (C3, arhiva UID 732 – GG055+GG057: zahtev za OM sa taron polovine kola, 321,95 umesto 644,39): spisak zahteva za OM nije
+                    // izvor masa – tara i bruto ostaju iz tovarnog lista
+                    var imeT = Skalar("SELECT d.ImeFajla FROM planiranje.tmpTeretnica t JOIN planiranje.tmpDokument d ON d.ID = t.DokumentID WHERE t.ID = @t", "@t", tid) as string;
+                    if (JeZahtevZaOm(System.IO.Path.GetFileNameWithoutExtension(imeT ?? "")))
+                    {
+                        foreach (var mk in new[] { "Tara" + g0, "Bruto" + g0, "Neto" + g0 }) { p.V.Remove(mk); p.Poreklo.RemoveAll(x => x.Kolona == mk); }
+                        t = "Prazna kola: tara sa zahteva za OM („" + imeT + "“) " + tsd.ToString("N3", sr) + " t ≠ tovarni list " + (tara25 / 1000).ToString("N3", sr) + " t – zahtev za OM nije izvor masa, ostaje tovarni list; proveriti";
+                    }
                     p.Napomene.Add(t); ishod.Interno.Add("Posao " + jobId + " – " + t);
                 }
             }

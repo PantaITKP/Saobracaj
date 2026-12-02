@@ -202,6 +202,9 @@ namespace Saobracaj.Agent.CimProvera.Tests
             // CIT 23 Subotica 26G742 (Excel bez tare) – postojeća teretnica 3079 ima taru
             Assert.IsNotNull(UpisUBazu.SamoDopunaSpiska("CIT 23 - voz br. 26G742", "CIT23.xlsx", new[] { 0m, 0m }, new object[] { 20.42m, DBNull.Value }));
             Assert.IsNull(UpisUBazu.SamoDopunaSpiska("CIT 23 - voz br. 26G742", "CIT23.xlsx", new[] { 20.4m }, new object[] { 20.42m }));
+            // arhiva UID 732: Excel zahteva za OM nikad nije glavni spisak (K200 ima prednost)
+            Assert.IsTrue(UpisUBazu.PrioritetSpiska(new Dokument { Fajl = "ZAHTEV ZA OM BROJ I ODGOVOR NA ZAHTEV  blanko obrazac za popunjavanje.xlsx", Izvor = "excel" })
+                          > UpisUBazu.PrioritetSpiska(new Dokument { Fajl = "K200.pdf", Izvor = "tekst" }));
             // prazna vrednost nikad ne briše taru
             Assert.IsTrue(UpisUBazu.NeBriseSe.Contains("Tara"));
             Assert.IsTrue(UpisUBazu.PraznaVrednost(0m) && UpisUBazu.PraznaVrednost(DBNull.Value) && !UpisUBazu.PraznaVrednost(35.05m));

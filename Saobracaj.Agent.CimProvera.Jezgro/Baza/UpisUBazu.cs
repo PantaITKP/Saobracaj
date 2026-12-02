@@ -889,6 +889,9 @@ VALUES (@j, @d, @t, @mid, @m, @vr, @vt, @z, @v, @r, @jez, @p" + (saGrupom ? ", @
         internal static int PrioritetSpiska(Dokument d)
         {
             var ime = (d.Fajl ?? "").ToLowerInvariant();
+            // v3.3.5 (C3, arhiva UID 732 – „ZAHTEV ZA OM BROJ I ODGOVOR NA ZAHTEV … .xlsx“ potisnuo K200, tara 644,39 → 321,95): zahtev za OM broj nikad nije glavni
+            // spisak (izvor redosleda i masa) – najniži prioritet, samo dopunjuje prazna polja
+            if (JeZahtevZaOm(System.IO.Path.GetFileNameWithoutExtension(d.Fajl ?? ""))) return 6;
             if (Regex.IsMatch(ime, @"\.(jpe?g|png|heic|bmp|gif|tiff?|webp)$")) return 5;
             if (d.Izvor == "api") return 4;
             if (d.Izvor == "ocr") return 3;
@@ -2391,6 +2394,9 @@ FROM planiranje.tmpTeretnicaStavke s JOIN planiranje.tmpTeretnica t ON t.ID = s.
             foreach (var t in nepovezane)
             {
                 var razlog = "";
+                // v3.3.5 (C3, arhiva UID 732 – GG055+GG057): zahtev za OM broj nije spisak posla – ne vezuje se naknadno (ušao bi u zbir masa i zamene teretnica)
+                var imeZ = Skalar("SELECT d.ImeFajla FROM planiranje.tmpTeretnica t JOIN planiranje.tmpDokument d ON d.ID = t.DokumentID WHERE t.ID = @t", "@t", t.id) as string;
+                if (JeZahtevZaOm(t.ref_) || JeZahtevZaOm(System.IO.Path.GetFileNameWithoutExtension(imeZ ?? ""))) continue;
                 var ref8 = p.V.TryGetValue("Referenca", out var rv) ? rv as string ?? "" : "";
                 if (t.kp.Length > 0 && t.kp == p.KljucPosiljke) razlog = "r62";
                 else if (p.BrojVoza.Length > 0 && (ExcelCitac.BrojVoza(t.ref_) == p.BrojVoza || t.kljuc.StartsWith("voz:" + p.BrojVoza + "#"))) razlog = "broj voza " + p.BrojVoza;
