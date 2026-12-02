@@ -11,7 +11,8 @@ using Saobracaj.Planiranje.Pravila;
 
 namespace Saobracaj.Planiranje.Forme
 {
-    // JOBS (Zadatak 14): posao koji zamenjuje najavu. Po čuvanju se za svaki pravac pravi posao i, kad ima rute, task.
+    // JOBS (Zadatak 14): posao koji zamenjuje najavu. Po čuvanju se za svaki pravac pravi posao i početni task (bez rute);
+    // ruta i trase se biraju na tasku (Izbor rute), pa delovi posle splita mogu imati različite rute.
     public partial class frmOPJobs : Saobracaj.Tema.BaseForm
     {
         public static string code = "frmOPJobs";
@@ -315,39 +316,50 @@ namespace Saobracaj.Planiranje.Forme
             await EkranOP.Ucitaj(this, () =>
             {
                 int id = JobsRepo.Sacuvaj(j, napomene);
-                // Pravci bez taska: task se pravi iz rute koju korisnik izabere (Izbor rute).
-                List<int> bezTaska = JobsRepo.Pravci(id).Rows.Cast<DataRow>()
-                    .Where(r => Convert.ToInt32(r["Taskova"]) == 0)
-                    .Select(r => Convert.ToInt32(r["RBDeonice"])).ToList();
-                return new { Id = id, BezTaska = bezTaska };
+                // Po jedan početni task za svaki pravac bez taska; ruta i trase se biraju na tasku (Izbor rute).
+                List<string> taskovi = j.ETD.HasValue ? JobsRepo.NapraviPocetneTaskove(id) : new List<string>();
+                return new { Id = id, Taskovi = taskovi };
             }, d =>
             {
-                string poruka = "Posao " + d.Id + " je sačuvan." + (napomene.Count > 0 ? "\n\n" + string.Join("\n", napomene) : "");
                 var _ = Osvezi(d.Id);
                 var __ = Prikazi(d.Id);
                 if (j.PonudaStavkaID.HasValue) { var ___ = OsveziStavkePonude(); }
-                if (d.BezTaska.Count > 0 && j.ETD.HasValue)
-                {
-                    if (EkranOP.Potvrdi(this, poruka + "\n\n" + (d.BezTaska.Count == 1 ? "Pravac " + d.BezTaska[0] + " nema task." : "Pravci " + string.Join(" i ", d.BezTaska) + " nemaju task.")
-                        + " Izabrati rutu i napraviti task sada?\n\n(Kasnije: desni klik na posao u tabeli → Izaberi rutu.)"))
-                        IzaberiRutu(d.Id);
-                }
-                else EkranOP.Poruka(this, poruka);
+                EkranOP.Poruka(this, "Posao " + d.Id + " je sačuvan." + (napomene.Count > 0 ? "\n\n" + string.Join("\n", napomene) : "")
+                    + (d.Taskovi.Count > 0 ? "\n\n" + string.Join("\n", d.Taskovi) + "\n\nRuta i trase: dvoklik na task u tabeli taskova (ili desni klik na posao → Izaberi rutu)." : ""));
             });
         }
 
-        // Desni klik „Izaberi rutu“: mapa sa alternativnim rutama po pravcu; izabrana ruta se pamti na tasku pravca.
-        private void IzaberiRutu(int? id = null)
+        // Izbor rute je na tasku: task izabran u tabeli taskova, a kad pravac ima jedan otvoren task, taj.
+        // Posao bez taskova (stari JOBS, prenete najave) prvo dobija početne taskove.
+        private async Task IzaberiRutu(bool izTabeleTaskova = false)
         {
-            id = id ?? tabelaJobs.Izabran ?? poljaOpste.ID;
+            int? id = izTabeleTaskova ? poljaOpste.ID : tabelaJobs.Izabran ?? poljaOpste.ID;
             if (!id.HasValue) { EkranOP.Poruka(this, "Izaberite posao u tabeli."); return; }
-            using (var f = new frmOPIzborRute(id.Value))
+            if (id != poljaOpste.ID) { await Prikazi(id.Value); if (id != poljaOpste.ID) return; }
+            List<TaskOP> otvoreni = prikazaniTaskovi.Values.Where(t => t.Otvoren).ToList();
+            TaskOP izabran = null;
+            DataRow red = EkranOP.Izabran(tabTaskovi);
+            if (red != null) prikazaniTaskovi.TryGetValue(Convert.ToInt32(red["Task"]), out izabran);
+            TaskOP task = izTabeleTaskova || otvoreni.Count != 1 ? izabran : otvoreni[0];
+            if (task == null && prikazaniTaskovi.Count == 0)
             {
-                if (f.ShowDialog(this) != DialogResult.OK) return;
-                if (f.Poruke.Count > 0) EkranOP.Poruka(this, string.Join("\n", f.Poruke));
+                if (!EkranOP.Potvrdi(this, "Posao " + id + " nema taskove. Napraviti početne taskove (po jedan za svaki pravac), pa izabrati rutu?")) return;
+                List<string> poruke = null;
+                await EkranOP.Ucitaj(this, () => JobsRepo.NapraviPocetneTaskove(id.Value), p => poruke = p);
+                if (poruke == null) return;
+                await Prikazi(id.Value);
+                var _ = Osvezi(id);
+                otvoreni = prikazaniTaskovi.Values.Where(t => t.Otvoren).ToList();
+                if (otvoreni.Count != 1) { EkranOP.Poruka(this, string.Join("\n", poruke) + "\n\nIzaberite task u tabeli taskova (dvoklik) za izbor rute."); return; }
+                task = otvoreni[0];
             }
-            var _ = Osvezi(id);
-            var __ = Prikazi(id.Value);
+            if (task == null) { EkranOP.Poruka(this, "Izaberite task u tabeli „Taskovi izabranog posla“ (dvoklik bira rutu)."); return; }
+            if (!task.Otvoren) { EkranOP.Poruka(this, "Task " + task.ID + " je " + StatusTaska.Naziv(task.Status).ToLowerInvariant() + ": ruta se menja samo na otvorenom tasku."); return; }
+            if (frmOPIzborRute.Izaberi(this, task.ID))
+            {
+                var _ = Osvezi(id);
+                var __ = Prikazi(id.Value);
+            }
         }
 
         // Dokumentacija posla (kao dokumenta najave): fajlovi po vrsti, uz dokumenta izvorne najave.
@@ -424,7 +436,7 @@ namespace Saobracaj.Planiranje.Forme
             await EkranOP.Ucitaj(this, () => JobsRepo.PrenesiNajave(od), n =>
             {
                 EkranOP.Poruka(this, "Preneto najava: " + n[0] + "." + (n[1] > 0 ? "\nPreskočeno (bez dve različite stanice): " + n[1] + "." : "") +
-                    "\n\nTaskovi za prenete najave prave se na ekranu Taskovi (Napravi task iz izabrane rute).");
+                    "\n\nPočetni taskovi prenete najave: desni klik na posao → Izaberi rutu.");
                 var _ = Osvezi();
             });
         }

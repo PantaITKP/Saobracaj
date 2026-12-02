@@ -11,7 +11,7 @@ using Saobracaj.Planiranje.Pravila;
 
 namespace Saobracaj.Planiranje.Forme
 {
-    // Najave (jobs) → izbor rute → task; task se deli po ruti ili brutu, spaja, dobija lokomotive i prolazi statuse.
+    // JOBS pravi početni task po pravcu; ovde se na tasku bira ruta, task se deli po ruti ili brutu, spaja, dobija lokomotive i prolazi statuse.
     public partial class frmOPTaskovi : Saobracaj.Tema.BaseForm
     {
         public static string code = "frmOPTaskovi";
@@ -273,14 +273,6 @@ namespace Saobracaj.Planiranje.Forme
                   + ". Trase nemaju vremena, pa presedanje nije provereno.";
         }
 
-        // Izabrana ruta u ponudi trasa (dugme iznad tabele ili dvoklik).
-        private void NapraviIzIzabraneRute()
-        {
-            DataRow r = EkranOP.Izabran(tabRute);
-            if (r == null) { EkranOP.Poruka(this, "Izaberite rutu u ponudi trasa."); return; }
-            var _ = NapraviTask(Convert.ToInt32(r["RB"]));
-        }
-
         private static string Bro(decimal? v, string jedinica = "")
         {
             return v.HasValue ? v.Value.ToString("#,##0.##", CultureInfo.GetCultureInfo("sr-Latn-RS")) + jedinica : "–";
@@ -441,29 +433,21 @@ namespace Saobracaj.Planiranje.Forme
             foreach (Control c in trakeAkcija) c.Enabled = !zakljucaj;
         }
 
-        private async Task NapraviTask(int rb)
+        // Ruta i trase se biraju na tasku: isti task dobija izabranu rutu (lokomotive i osoblje ostaju).
+        private void IzaberiRutu()
         {
-            RuteNajave d = prikazaneRute;
-            if (d == null || rb < 0 || rb >= d.Kombinacije.Count) return;
-            List<TaskOP> postojeci = taskovi.Where(t => t.Status != StatusTaska.Storniran && t.Najave.Any(n => n.PosaoID == d.PosaoID)).ToList();
-            if (postojeci.Any(t => !t.Otvoren))
-            {
-                EkranOP.Poruka(this, "Najava " + d.Najava + " ima lansiran ili završen task (" + string.Join(", ", postojeci.Where(t => !t.Otvoren).Select(t => t.ID)) + "), pa se nova ruta ne može izabrati.");
-                return;
-            }
-            if (postojeci.Count > 0 && !EkranOP.Potvrdi(this, "Najava " + d.Najava + " već ima taskove " + string.Join(", ", postojeci.Select(t => t.ID))
-                + ".\n\nStornirati ih i napraviti novi task iz izabrane rute?")) return;
-            DataRow red = d.Tabela.Rows[rb];
-            string opis = Convert.ToString(red["Ruta"]) + ": " + Convert.ToString(red["Kombinacija trasa"]);
-            TaskOP novi = TaskPravila.IzRute(d.Racun, d.Kombinacije[rb], opis);
-            bool storno = postojeci.Count > 0;
-            await Radnja(() => (int?)TaskRepo.Kreiraj(novi, storno), null);
+            TaskOP t = JedanTask();
+            if (t == null) return;
+            if (!t.Otvoren) { EkranOP.Poruka(this, "Ruta se menja samo na otvorenom tasku."); return; }
+            izaberiPosle = t.ID;
+            if (frmOPIzborRute.Izaberi(this, t.ID)) { var _ = OsveziTaskove(); }
         }
 
         private async Task SplitRute()
         {
             TaskOP t = JedanTask();
             if (t == null) return;
+            if (t.Otvoren && TaskPravila.BezRute(t)) { EkranOP.Poruka(this, "Task " + t.ID + " nema izabranu rutu. Prvo izaberite rutu (dugme Izaberi rutu), pa podelite task na stanici rute."); return; }
             if (!t.Otvoren || t.Stanice.Count < 3) { EkranOP.Poruka(this, !t.Otvoren ? "Deli se samo otvoren task." : "Ruta taska nema stanicu između početne i krajnje."); return; }
             List<int> mesta;
             using (var dlg = new DijalogSplitRute(t, Naziv, TaskPravila.PromeneTrase(t)))

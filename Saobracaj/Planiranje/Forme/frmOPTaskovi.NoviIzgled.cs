@@ -165,10 +165,9 @@ namespace Saobracaj.Planiranje.Forme
             };
 
             EkranOP.StilKombinacija(tabRute);
-            tabRute.CellDoubleClick += (s, e) => { if (e.RowIndex >= 0 && !EkranOP.UcitavaSe(this)) NapraviIzIzabraneRute(); };
-            Button napravi = EkranOP.Dugme("Napravi task iz izabrane rute", (s, e) => NapraviIzIzabraneRute());
+            // Ponuda trasa je samo pregled; ruta se bira na tasku (dugme Izaberi rutu).
             lblRute.Dock = DockStyle.None;
-            FlowLayoutPanel trakaRuta = Traka(napravi, lblRute);
+            FlowLayoutPanel trakaRuta = Traka(lblRute);
 
             tabTaskovi.MultiSelect = true;
             tabTaskovi.SelectionChanged += (s, e) => PrikaziDetaljeTaska();
@@ -193,6 +192,7 @@ namespace Saobracaj.Planiranje.Forme
             };
 
             FlowLayoutPanel akcije = Traka(
+                EkranOP.Dugme("Izaberi rutu", (s, e) => IzaberiRutu()),
                 EkranOP.Dugme("Split rute", (s, e) => { var _ = SplitRute(); }),
                 EkranOP.Dugme("Split bruto", (s, e) => { var _ = SplitBruto(); }),
                 EkranOP.Dugme("Spoji izabrane", (s, e) => { var _ = Spoji(); }),
@@ -213,7 +213,7 @@ namespace Saobracaj.Planiranje.Forme
                 EkranOP.Dugme("Ukloni", (s, e) => { var _ = UkloniMesto(); }),
                 EkranOP.Dugme("Odaberi osoblje", (s, e) => OdaberiOsoblje()));
             tabOsoblje.CellDoubleClick += (s, e) => { if (e.RowIndex >= 0 && !EkranOP.UcitavaSe(this)) { var _ = IzmeniMesto(); } };
-            trakeAkcija.AddRange(new Control[] { akcije, lok, osoblje, napravi });
+            trakeAkcija.AddRange(new Control[] { akcije, lok, osoblje });
             PopuniSirinu(tabLokomotive);
             PopuniSirinu(tabOsoblje);
             PopuniSirinu(tabStanice);

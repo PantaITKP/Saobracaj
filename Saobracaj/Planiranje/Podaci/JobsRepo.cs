@@ -148,6 +148,7 @@ namespace Saobracaj.Planiranje.Podaci
                 {
                     int id;
                     bool relacija = true;
+                    var robaPromenjena = new HashSet<int>();
                     if (j.ID == 0)
                     {
                         using (var cmd = Db.Command(c, tx, "INSERT planiranje.OP_Jobs (" + Kolone + ", Kreirao) VALUES (" + Vrednosti + ", @kor); SELECT CAST(SCOPE_IDENTITY() AS int);", Parametri(j)))
@@ -165,11 +166,13 @@ namespace Saobracaj.Planiranje.Podaci
                         PlaniranjeDb.IzvrsiSaRowVer(c, tx, skup, Parametri(j).Concat(new object[] { "@id", id, "@rv", j.RowVer }).ToArray());
                         List<string> promene = pre.Where(p => posle[p.Key] != p.Value).Select(p => p.Key + ": " + p.Value + " → " + posle[p.Key]).ToList();
                         relacija = new[] { "Stanica 1", "Stanica 2", "Stanica 3", "ETD" }.Any(k => pre[k] != posle[k]);
+                        for (int i = 1; i <= 2; i++)
+                            if (!relacija && new[] { "Bruto ", "Broj kola ", "Serija kola ", "Dužina " }.Any(k => pre[k + i] != posle[k + i])) robaPromenjena.Add(i);
                         if (promene.Count > 0) Log(c, tx, id, "IZMENA", string.Join("; ", promene));
                     }
                     j.ID = id;
                     VeziPonudu(c, tx, j);
-                    UskladiPoslove(c, tx, j, napomene, relacija);
+                    UskladiPoslove(c, tx, j, napomene, relacija, robaPromenjena);
                     tx.Commit();
                     return id;
                 }
@@ -233,16 +236,41 @@ namespace Saobracaj.Planiranje.Podaci
                 cmd.ExecuteNonQuery();
         }
 
+        // Početni task (alias t): otvoren, bez izabrane rute (nijedna stanica nema prugu), bez lokomotiva i osoblja, samo za svoj pravac.
+        // Ne znači da je pravac u radu: menja se zajedno sa pravcem JOBS-a.
+        private const string PocetniTask =
+            "t.Status = N'OTVOREN' AND t.Nastanak = N'RUTA' " +
+            "AND NOT EXISTS (SELECT 1 FROM planiranje.OP_TaskStanica s WHERE s.TaskID = t.ID AND s.PrugaID IS NOT NULL) " +
+            "AND NOT EXISTS (SELECT 1 FROM planiranje.OP_TaskLokomotiva l WHERE l.TaskID = t.ID) " +
+            "AND NOT EXISTS (SELECT 1 FROM planiranje.OP_TaskOsoblje o WHERE o.TaskID = t.ID) " +
+            "AND NOT EXISTS (SELECT 1 FROM planiranje.OP_TaskNajava x WHERE x.TaskID = t.ID AND ISNULL(x.PosaoID, 0) <> tn.PosaoID)";
+
+        // Briše početne taskove posla, da ih čuvanje JOBS-a napravi ponovo sa novim stanicama, ETD-om i robom.
+        private static int ObrisiPocetne(SqlConnection c, SqlTransaction tx, int posaoId)
+        {
+            const string ids = "SELECT tn.TaskID FROM planiranje.OP_TaskNajava tn JOIN planiranje.OP_Task t ON t.ID = tn.TaskID WHERE tn.PosaoID = @p AND " + PocetniTask;
+            DataTable lista = Db.Table(c, tx, ids, "@p", posaoId);
+            if (lista.Rows.Count == 0) return 0;
+            string spisak = string.Join(",", lista.Rows.Cast<DataRow>().Select(r => Convert.ToInt32(r["TaskID"])));
+            using (var cmd = Db.Command(c, tx,
+                "DELETE planiranje.OP_Zadatak WHERE TaskID IN (" + spisak + "); " +
+                "DELETE planiranje.OP_TaskVeza WHERE TaskID IN (" + spisak + ") OR IzvorniTaskID IN (" + spisak + "); " +
+                "DELETE planiranje.OP_Task WHERE ID IN (" + spisak + ");"))
+                cmd.ExecuteNonQuery();
+            DogadjajRepo.Upisi(c, tx, posaoId, "TASK_BRISANJE", "Početni task " + spisak + " je obrisan (promena pravca na JOBS-u).");
+            return lista.Rows.Count;
+        }
+
         // Svaki pravac je jedan posao (RBDeonice = pravac). Posao bez aktivnog taska i lokomotiva dobija nove stanice i ETD;
-        // posao koji je već u radu se ne menja, a o tome se vraća napomena.
-        private static void UskladiPoslove(SqlConnection c, SqlTransaction tx, JobOP j, List<string> napomene, bool relacijaPromenjena = true)
+        // posao koji je već u radu se ne menja, a o tome se vraća napomena. Početni task (bez rute) ne znači da je posao u radu.
+        private static void UskladiPoslove(SqlConnection c, SqlTransaction tx, JobOP j, List<string> napomene, bool relacijaPromenjena, HashSet<int> robaPromenjena)
         {
             Db.Lock(c, tx, "OP_Job_" + j.ID);
             for (int pravac = 1; pravac <= 2; pravac++)
             {
                 DataTable postoji = Db.Table(c, tx,
                     "SELECT p.ID, p.RowVer, " +
-                    "(SELECT COUNT(*) FROM planiranje.OP_TaskNajava tn JOIN planiranje.OP_Task t ON t.ID = tn.TaskID WHERE tn.PosaoID = p.ID AND t.Status <> N'STORNIRAN') AS Taskova, " +
+                    "(SELECT COUNT(*) FROM planiranje.OP_TaskNajava tn JOIN planiranje.OP_Task t ON t.ID = tn.TaskID WHERE tn.PosaoID = p.ID AND t.Status <> N'STORNIRAN' AND NOT (" + PocetniTask + ")) AS Taskova, " +
                     "(SELECT COUNT(*) FROM planiranje.OP_PosaoLokomotiva l WHERE l.PosaoID = p.ID) AS Lokomotiva " +
                     "FROM planiranje.OP_Posao p WHERE p.NajavaID = @j AND p.RBDeonice = @r AND p.Status <> N'OTKAZAN'",
                     "@j", j.ID, "@r", pravac);
@@ -253,6 +281,7 @@ namespace Saobracaj.Planiranje.Podaci
                     if (postoji.Rows.Count == 0) continue;
                     if (uRadu) { napomene.Add("Pravac 2 više ne postoji, ali njegov posao ima taskove ili lokomotive, pa nije otkazan."); continue; }
                     int stari = Convert.ToInt32(postoji.Rows[0]["ID"]);
+                    ObrisiPocetne(c, tx, stari);
                     using (var cmd = Db.Command(c, tx, "UPDATE planiranje.OP_Posao SET Status = N'OTKAZAN', Izmenio = @k, Izmenjeno = SYSDATETIME() WHERE ID = @id", "@k", PlaniranjeDb.Korisnik, "@id", stari))
                         cmd.ExecuteNonQuery();
                     DogadjajRepo.Upisi(c, tx, stari, "JOB_PRAVAC", "Pravac 2 je uklonjen sa posla " + j.ID + ", posao je otkazan.");
@@ -270,7 +299,14 @@ namespace Saobracaj.Planiranje.Podaci
                     DogadjajRepo.Upisi(c, tx, novi, "NAJAVA", "Posao " + j.ID + ", pravac " + pravac + " je ušao u plan.");
                     continue;
                 }
-                if (uRadu) { if (relacijaPromenjena) napomene.Add("Pravac " + pravac + " ima taskove ili lokomotive, pa stanice i ETD njegovog posla nisu menjani."); continue; }
+                if (uRadu)
+                {
+                    if (relacijaPromenjena || robaPromenjena.Contains(pravac))
+                        napomene.Add("Pravac " + pravac + " ima taskove sa rutom ili lokomotive, pa njegov posao i taskovi nisu menjani.");
+                    continue;
+                }
+                if ((relacijaPromenjena || robaPromenjena.Contains(pravac)) && ObrisiPocetne(c, tx, Convert.ToInt32(postoji.Rows[0]["ID"])) > 0)
+                    napomene.Add("Pravac " + pravac + ": početni task je napravljen ponovo, sa novim podacima.");
                 using (var cmd = Db.Command(c, tx,
                     "UPDATE planiranje.OP_Posao SET PrijemStanicaID = " + stanica + ", PredajaStanicaID = " + stanica.Replace("@s", "@d") + ", PlaniraniPrijem = @etd, " +
                     "Izmenio = @k, Izmenjeno = SYSDATETIME() WHERE ID = @id",
@@ -286,6 +322,41 @@ namespace Saobracaj.Planiranje.Podaci
             using (var cmd = Db.Command(c, null, "UPDATE planiranje.OP_Posao SET PlaniraniPrijem = @p, Izmenio = @k, Izmenjeno = SYSDATETIME() WHERE ID = @id",
                 "@p", prijem, "@k", PlaniranjeDb.Korisnik, "@id", posaoId))
                 cmd.ExecuteNonQuery();
+        }
+
+        // Početni taskovi pravaca bez taska (čuvanje JOBS-a): po jedan task po pravcu, bez rute; pravac 2 kreće kad se završi task pravca 1.
+        // Svaki pravac je posebna transakcija; vraća poruke za korisnika.
+        internal static List<string> NapraviPocetneTaskove(int jobId)
+        {
+            var poruke = new List<string>();
+            TaskOP prethodni = null;
+            foreach (DataRow red in Pravci(jobId).Rows)
+            {
+                int pravac = Convert.ToInt32(red["RBDeonice"]), posaoId = Convert.ToInt32(red["ID"]);
+                if (Convert.ToInt32(red["Taskova"]) > 0)
+                {
+                    prethodni = TaskRepo.ZaNajavu(jobId, false).Where(t => t.Najave.Any(n => n.PosaoID == posaoId)).OrderByDescending(t => t.Do ?? DateTime.MinValue).FirstOrDefault();
+                    continue;
+                }
+                try
+                {
+                    if (pravac > 1 && prethodni != null && prethodni.Do.HasValue) PomeriPrijem(posaoId, prethodni.Do.Value);
+                    PosaoPlan posao = PlanRepo.Posao(posaoId);
+                    if (posao == null) throw new InvalidOperationException("pravac nema ETD.");
+                    PlanKontekst k = PlanRepo.Ucitaj(posao.Prijem.Date, posao.Prijem.Date.AddDays(7));
+                    TaskOP novi = TaskPravila.Pocetni(PlanRacun.Izracunaj(k, posao), pravac);
+                    int id = TaskRepo.Kreiraj(novi, false);
+                    Zapisi(jobId, "TASK", "Pravac " + pravac + ": početni task " + id + " (ruta se bira na tasku).");
+                    poruke.Add("Pravac " + pravac + ": task " + id + " (" + posao.Relacija + "), ruta se bira na tasku.");
+                    prethodni = TaskRepo.Jedan(id) ?? novi;
+                }
+                catch (Exception ex)
+                {
+                    poruke.Add("Pravac " + pravac + ": task nije napravljen (" + ex.Message + ")");
+                    prethodni = null;
+                }
+            }
+            return poruke;
         }
 
         // Poslovi (pravci) JOBS-a, da bi se za svaki napravio task.
@@ -309,13 +380,15 @@ namespace Saobracaj.Planiranje.Podaci
                 {
                     Db.Lock(c, tx, "OP_Job_" + id);
                     using (var cmd = Db.Command(c, tx,
-                        "SELECT (SELECT COUNT(*) FROM planiranje.OP_TaskNajava tn JOIN planiranje.OP_Task t ON t.ID = tn.TaskID WHERE tn.NajavaID = @j AND t.Status <> N'STORNIRAN') + " +
+                        "SELECT (SELECT COUNT(*) FROM planiranje.OP_TaskNajava tn JOIN planiranje.OP_Task t ON t.ID = tn.TaskID WHERE tn.NajavaID = @j AND t.Status <> N'STORNIRAN' AND NOT (" + PocetniTask + ")) + " +
                         "(SELECT COUNT(*) FROM planiranje.OP_PosaoLokomotiva l JOIN planiranje.OP_Posao p ON p.ID = l.PosaoID WHERE p.NajavaID = @j AND p.Status <> N'OTKAZAN')", "@j", id))
                         if (Convert.ToInt32(cmd.ExecuteScalar()) > 0)
-                            throw new InvalidOperationException("Posao " + id + " ima taskove ili lokomotive. Prvo stornirajte taskove.");
+                            throw new InvalidOperationException("Posao " + id + " ima taskove sa rutom ili lokomotive. Prvo stornirajte taskove.");
                     DataTable poslovi = Db.Table(c, tx, "SELECT ID FROM planiranje.OP_Posao WHERE NajavaID = @j AND Status <> N'OTKAZAN'", "@j", id);
                     foreach (DataRow p in poslovi.Rows)
                     {
+                        // Početni taskovi (bez rute) nestaju sa poslom.
+                        ObrisiPocetne(c, tx, Convert.ToInt32(p["ID"]));
                         using (var cmd = Db.Command(c, tx, "UPDATE planiranje.OP_Posao SET Status = N'OTKAZAN', Izmenio = @k, Izmenjeno = SYSDATETIME() WHERE ID = @id", "@k", PlaniranjeDb.Korisnik, "@id", p["ID"]))
                             cmd.ExecuteNonQuery();
                         DogadjajRepo.Upisi(c, tx, Convert.ToInt32(p["ID"]), "JOB_BRISANJE", "Posao " + id + " je obrisan.");
@@ -389,7 +462,7 @@ namespace Saobracaj.Planiranje.Podaci
                         DataTable etd = Db.Table(c, tx, "SELECT ETD FROM planiranje.OP_Jobs WHERE ID = @id", "@id", najava);
                         j.ETD = etd.Rows[0].IsNull("ETD") ? (DateTime?)null : Convert.ToDateTime(etd.Rows[0]["ETD"]);
                         if (Db.Table(c, tx, "SELECT 1 FROM planiranje.OP_Posao WHERE NajavaID = @j AND Status <> N'OTKAZAN'", "@j", najava).Rows.Count == 0)
-                            UskladiPoslove(c, tx, j, new List<string>());
+                            UskladiPoslove(c, tx, j, new List<string>(), true, new HashSet<int>());
                     }
                     tx.Commit();
                     return new[] { preneti.Count, preskoceno };

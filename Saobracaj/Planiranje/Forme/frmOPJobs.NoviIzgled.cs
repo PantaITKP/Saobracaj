@@ -115,7 +115,9 @@ namespace Saobracaj.Planiranje.Forme
 
             // Izbor u tabeli JOBS prikazuje posao; desni klik nudi izbor rute i dokumentaciju.
             tabelaJobs.RedIzabran += r => { var _ = Prikazi(Convert.ToInt32(r["Sifra"])); };
-            tabelaJobs.DodajUMeni("Izaberi rutu…", () => IzaberiRutu());
+            tabelaJobs.DodajUMeni("Izaberi rutu…", () => { var _ = IzaberiRutu(); });
+            // Dvoklik na task bira njegovu rutu i trase.
+            tabTaskovi.CellDoubleClick += (s, e) => { if (e.RowIndex >= 0 && !EkranOP.UcitavaSe(this)) { var _ = IzaberiRutu(true); } };
             tabelaJobs.DodajUMeni("Dokumentacija…", OtvoriDokumentaciju);
             tabTaskovi.DataBindingComplete += (s, e) =>
             {

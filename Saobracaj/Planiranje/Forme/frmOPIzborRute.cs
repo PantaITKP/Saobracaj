@@ -13,10 +13,11 @@ using Saobracaj.Tema;
 
 namespace Saobracaj.Planiranje.Forme
 {
-    // JOBS, desni klik „Izaberi rutu“: po pravcu alternativne rute kao na Google mapama (isti račun kao na ekranu Mreža i stanice),
-    // od najkraće do najduže. Trase su iz reda vožnje koji koristi DispMain (TraseRepo.IzRedaVoznje).
-    // Za svaku rutu se vidi spisak trasa, a deo rute bez trase je crven, uz poruku da za njega treba tražiti trasu.
-    // Izabrana ruta se pamti na tasku pravca (TaskPravila.IzRute: stanice, pruge i trase rute); JOBS sa dva pravca bira dve rute.
+    // Izbor rute NA TASKU (JOBS: dvoklik na task ili desni klik „Izaberi rutu“; ekran Taskovi: „Izaberi rutu“).
+    // Alternativne rute između početne i krajnje stanice taska kao na Google mapama (isti račun kao na ekranu Mreža i stanice),
+    // od najkraće do najduže, sa trasama iz reda vožnje koji koristi DispMain (TraseRepo.IzRedaVoznje) za bruto i dužinu taska.
+    // Deo rute bez trase je crven, uz poruku da za njega treba tražiti trasu. Izabrana ruta se upisuje u isti task
+    // (TaskRepo.PromeniRutu: broj taska, lokomotive i osoblje ostaju), pa delovi posle splita mogu imati različite rute.
     internal sealed class frmOPIzborRute : BaseForm
     {
         private const decimal RazlikaRuteKm = 20m;
@@ -24,46 +25,44 @@ namespace Saobracaj.Planiranje.Forme
         private static readonly Color BojaBezTrase = ColorTranslator.FromHtml("#C62828");
         private static readonly Color BojaTrase = ColorTranslator.FromHtml("#2F6B4F");
 
-        private sealed class Pravac
+        private sealed class Podaci
         {
-            internal int Broj;
-            internal int PosaoID;
-            internal string Relacija = "";
-            internal DateTime? Prijem;
-            internal decimal Bruto;
-            // Razlog zbog kog se ruta ne može izabrati (nema ETD, task nije otvoren); null = može.
-            internal string Napomena;
+            internal TaskOP Task;
+            internal DateTime Datum;
             internal List<KombinacijaTrasa> Rute = new List<KombinacijaTrasa>();
             internal Dictionary<int, string> Nazivi = new Dictionary<int, string>();
-            internal List<TaskOP> Taskovi = new List<TaskOP>();
-            internal int? Izbor;
-            internal bool MozeIzbor { get { return Napomena == null && Rute.Count > 0; } }
+            // Ruta koju task sada ima (ista putanja), ako je među ponuđenim.
+            internal int? Trenutna;
+            // Razlog zbog kog se ruta ne može izabrati; null = može.
+            internal string Napomena;
         }
 
-        private readonly int jobId;
+        private readonly int taskId;
         private readonly KontrolaMape mapa = new KontrolaMape { Dock = DockStyle.Fill };
         private readonly DataGridView tabRute = EkranOP.NovaTabela("RB", "BezKm");
         private readonly RichTextBox txtTrase = new RichTextBox { ReadOnly = true, BorderStyle = BorderStyle.None, BackColor = Color.White, DetectUrls = false };
-        private readonly Label lblPravac = new Label();
+        private readonly Label lblTask = new Label();
         private readonly Label lblIzbor = new Label();
-        private readonly RadioButton rbPravac1 = new RadioButton { Text = "Pravac 1" };
-        private readonly RadioButton rbPravac2 = new RadioButton { Text = "Pravac 2" };
-        private readonly Button btnNapravi = new Button { Text = "Napravi taskove iz izabranih ruta" };
-        private List<Pravac> pravci = new List<Pravac>();
-        private Pravac tekuci;
+        private readonly Button btnSacuvaj = new Button { Text = "Sačuvaj rutu na tasku" };
+        private Podaci d;
+        private int? izbor;
         private bool punjenje;
 
-        // Poruke o napravljenim taskovima, za ekran JOBS.
-        internal List<string> Poruke { get; } = new List<string>();
-
-        internal frmOPIzborRute(int jobId)
+        private frmOPIzborRute(int taskId)
         {
-            this.jobId = jobId;
-            Text = "Izbor rute · posao " + jobId;
+            this.taskId = taskId;
+            Text = "Izbor rute · task " + taskId;
             StartPosition = FormStartPosition.CenterParent;
             ShowInTaskbar = false;
             MinimizeBox = false;
             PrimeniIzgled();
+        }
+
+        // Otvara izbor rute za task; true kad je nova ruta upisana.
+        internal static bool Izaberi(IWin32Window vlasnik, int taskId)
+        {
+            using (var f = new frmOPIzborRute(taskId))
+                return f.ShowDialog(vlasnik) == DialogResult.OK;
         }
 
         // ---------- Izgled ----------
@@ -73,20 +72,13 @@ namespace Saobracaj.Planiranje.Forme
             var t = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = true, Padding = new Padding(0, Theme.Dp(2), 0, Theme.Dp(2)) };
             foreach (Control c in stavke)
             {
-                if (c is Button)
+                var b = c as Button;
+                if (b != null)
                 {
-                    var b = (Button)c;
-                    ThemeApplier.StilDugmeta(b, b == stavke[0] && b.Text.StartsWith("Napravi"));
+                    ThemeApplier.StilDugmeta(b, b == stavke[0]);
                     b.Height = Theme.Dp(30);
                     b.Width = TextRenderer.MeasureText(b.Text, Theme.Tekstualni(9f, true)).Width + Theme.Dp(24);
                     b.Margin = new Padding(0, Theme.Dp(2), Theme.Dp(6), Theme.Dp(2));
-                }
-                else if (c is RadioButton)
-                {
-                    c.AutoSize = true;
-                    c.Font = Theme.Tekstualni(9.5f, true);
-                    c.ForeColor = Theme.Tekst;
-                    c.Margin = new Padding(0, Theme.Dp(6), Theme.Dp(18), 0);
                 }
                 t.Controls.Add(c);
             }
@@ -100,13 +92,14 @@ namespace Saobracaj.Planiranje.Forme
 
         private void PrimeniIzgled()
         {
-            var izgled = new IzgledForme(this, "Transport / Planiranje / JOBS", "Izbor rute · posao " + jobId, null);
+            var izgled = new IzgledForme(this, "Transport / Planiranje / Taskovi", "Izbor rute · task " + taskId, null);
 
-            lblPravac.Dock = DockStyle.Top;
-            lblPravac.Height = Theme.Dp(44);
-            lblPravac.Font = Theme.Tekstualni(9f);
-            lblPravac.ForeColor = Theme.TekstSporedni;
-            lblPravac.Text = "Računam rute...";
+            lblTask.Dock = DockStyle.Top;
+            lblTask.Height = Theme.Dp(62);
+            lblTask.Font = Theme.Tekstualni(9f);
+            lblTask.ForeColor = Theme.TekstSporedni;
+            lblTask.Padding = new Padding(Theme.Dp(8), Theme.Dp(6), Theme.Dp(8), 0);
+            lblTask.Text = "Računam rute...";
 
             tabRute.SelectionChanged += (s, e) => RutaIzTabele();
             tabRute.DataBindingComplete += (s, e) =>
@@ -137,24 +130,18 @@ namespace Saobracaj.Planiranje.Forme
             lblIzbor.Font = Theme.Tekstualni(9f, true);
             lblIzbor.ForeColor = Theme.Tekst;
             lblIzbor.Padding = new Padding(Theme.Dp(8), Theme.Dp(4), Theme.Dp(8), 0);
-            btnNapravi.Click += (s, e) => { var _ = Napravi(); };
-            FlowLayoutPanel dugmad = Traka(btnNapravi, EkranOP.Dugme("Otkaži", (s, e) => Close()));
+            btnSacuvaj.Click += (s, e) => { var _ = Sacuvaj(); };
+            btnSacuvaj.Enabled = false;
+            FlowLayoutPanel dugmad = Traka(btnSacuvaj, EkranOP.Dugme("Otkaži", (s, e) => Close()));
             dugmad.Dock = DockStyle.Bottom;
             dugmad.Padding = new Padding(Theme.Dp(8), Theme.Dp(4), Theme.Dp(8), Theme.Dp(6));
             var dno = new Panel { Dock = DockStyle.Bottom, Height = Theme.Dp(96), BackColor = Theme.Pozadina };
             dno.Controls.Add(lblIzbor);
             dno.Controls.Add(dugmad);
 
-            FlowLayoutPanel trakaPravca = Traka(rbPravac1, rbPravac2);
-            trakaPravca.Padding = new Padding(Theme.Dp(8), Theme.Dp(4), Theme.Dp(8), 0);
-            rbPravac1.CheckedChanged += (s, e) => { if (rbPravac1.Checked && !punjenje) IzaberiPravac(pravci.FirstOrDefault(p => p.Broj == 1)); };
-            rbPravac2.CheckedChanged += (s, e) => { if (rbPravac2.Checked && !punjenje) IzaberiPravac(pravci.FirstOrDefault(p => p.Broj == 2)); };
-            lblPravac.Padding = new Padding(Theme.Dp(8), Theme.Dp(2), Theme.Dp(8), 0);
-
             var levo = new Panel { Dock = DockStyle.Fill, BackColor = Color.White };
             levo.Controls.Add(levoPodela);
-            levo.Controls.Add(lblPravac);
-            levo.Controls.Add(trakaPravca);
+            levo.Controls.Add(lblTask);
             levo.Controls.Add(dno);
 
             var podela = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Vertical, SplitterWidth = Theme.Dp(6), BackColor = Theme.Pozadina2 };
@@ -181,26 +168,14 @@ namespace Saobracaj.Planiranje.Forme
 
         private async Task Ucitaj()
         {
-            int id = jobId;
-            await EkranOP.Ucitaj(this, () => new { Stanice = StaniceRepo.Sve(false), Veze = StaniceRepo.Veze(), Pravci = PripremiPravce(id) }, d =>
+            int id = taskId;
+            await EkranOP.Ucitaj(this, () => new { Stanice = StaniceRepo.Sve(false), Veze = StaniceRepo.Veze(), Podaci = Pripremi(id) }, x =>
             {
-                pravci = d.Pravci;
+                d = x.Podaci;
+                izbor = d.Trenutna;
                 IskljuciSlojeveMape();
-                mapa.Prikazi(d.Stanice, d.Veze);
-                Pravac p1 = pravci.FirstOrDefault(p => p.Broj == 1), p2 = pravci.FirstOrDefault(p => p.Broj == 2);
-                punjenje = true;
-                try
-                {
-                    rbPravac1.Visible = p1 != null;
-                    rbPravac2.Visible = p2 != null;
-                    if (p1 != null) rbPravac1.Text = "Pravac 1: " + (p1.Relacija.Length > 0 ? p1.Relacija : "?");
-                    if (p2 != null) rbPravac2.Text = "Pravac 2: " + (p2.Relacija.Length > 0 ? p2.Relacija : "?");
-                }
-                finally { punjenje = false; }
-                Pravac prvi = pravci.FirstOrDefault(p => p.MozeIzbor) ?? p1;
-                if (prvi == null) { lblPravac.Text = "Posao nema pravaca."; OsveziIzbor(); return; }
-                if (prvi.Broj == 2) rbPravac2.Checked = true; else rbPravac1.Checked = true;
-                if (tekuci == null) IzaberiPravac(prvi);
+                mapa.Prikazi(x.Stanice, x.Veze);
+                Prikazi();
             });
             if (!IsDisposed && !mapa.Ucitana) mapa.PrikaziUcitavanje(false);
         }
@@ -218,106 +193,89 @@ namespace Saobracaj.Planiranje.Forme
             foreach (Control c in roditelj.Controls)
             {
                 yield return c;
-                foreach (Control d in SveKontrole(c)) yield return d;
+                foreach (Control x in SveKontrole(c)) yield return x;
             }
         }
 
-        // Van UI niti: pravci posla, njihovi taskovi i rute.
-        private static List<Pravac> PripremiPravce(int jobId)
+        // Van UI niti: task, rute između njegovih stanica i trase za njegov bruto i dužinu.
+        private static Podaci Pripremi(int taskId)
         {
-            DataRow job = JobsRepo.Jedan(jobId);
-            if (job == null) throw new InvalidOperationException("Posao " + jobId + " više ne postoji.");
-            List<TaskOP> taskovi = TaskRepo.ZaNajavu(jobId, false);
-            var konteksti = new Dictionary<DateTime, PlanKontekst>();
-            var traseNaDan = new Dictionary<DateTime, List<TrasaZaRutu>>();
-            var lista = new List<Pravac>();
-            foreach (DataRow red in JobsRepo.Pravci(jobId).Rows)
+            TaskOP t = TaskRepo.Jedan(taskId);
+            if (t == null) throw new InvalidOperationException("Task " + taskId + " više ne postoji ili je storniran.");
+            int? posaoId = t.Najave.Select(n => n.PosaoID).FirstOrDefault(x => x.HasValue);
+            PosaoPlan posao = posaoId.HasValue ? PlanRepo.Posao(posaoId.Value) : null;
+            var p = new Podaci { Task = t, Datum = (t.ETD ?? (posao != null ? posao.Prijem : DateTime.Today)).Date };
+            PlanKontekst k = PlanRepo.Ucitaj(p.Datum, p.Datum.AddDays(7));
+            p.Nazivi = new Dictionary<int, string>(k.NaziviStanica);
+            List<TrasaZaRutu> trase = TraseRepo.IzRedaVoznje(p.Datum);
+            if (!trase.Any(x => x.ID < 0)) throw new InvalidOperationException("Planer prvo treba da uveze red vožnje (isti red vožnje koristi DispMain).");
+            p.Rute = Rute(k, t, p.Datum, trase);
+            if (!TaskPravila.BezRute(t))
             {
-                var p = new Pravac { Broj = Convert.ToInt32(red["RBDeonice"]), PosaoID = Convert.ToInt32(red["ID"]) };
-                lista.Add(p);
-                p.Taskovi = taskovi.Where(t => t.Najave.Any(n => n.PosaoID == p.PosaoID)).ToList();
-                PosaoPlan posao = PlanRepo.Posao(p.PosaoID);
-                if (posao != null)
-                {
-                    p.Relacija = posao.Relacija;
-                    p.Prijem = posao.Prijem;
-                }
-                if (posao == null) { p.Napomena = "Pravac nema ETD, pa se ruta ne može izračunati. Unesite ETD na JOBS-u."; continue; }
-                if (!posao.PrijemID.HasValue || !posao.PredajaID.HasValue || posao.PrijemID == posao.PredajaID)
-                {
-                    p.Napomena = "Stanice pravca nisu povezane sa mrežom planiranja, pa ruta ne može da se izračuna.";
-                    continue;
-                }
-                PlanKontekst k;
-                if (!konteksti.TryGetValue(posao.Prijem.Date, out k)) konteksti[posao.Prijem.Date] = k = PlanRepo.Ucitaj(posao.Prijem.Date, posao.Prijem.Date.AddDays(7));
-                List<TrasaZaRutu> trase;
-                if (!traseNaDan.TryGetValue(posao.Prijem.Date, out trase))
-                {
-                    traseNaDan[posao.Prijem.Date] = trase = TraseRepo.IzRedaVoznje(posao.Prijem.Date);
-                    if (!trase.Any(t => t.ID < 0)) throw new InvalidOperationException("Planer prvo treba da uveze red vožnje (isti red vožnje koristi DispMain).");
-                }
-                RezultatPosla r = PlanRacun.Izracunaj(k, posao);
-                p.Bruto = r.Bruto;
-                p.Nazivi = new Dictionary<int, string>(k.NaziviStanica);
-                p.Rute = Rute(k, r, trase);
-                TaskOP zakljucan = p.Taskovi.FirstOrDefault(t => !t.Otvoren);
-                if (zakljucan != null)
-                    p.Napomena = "Task " + zakljucan.ID + " je " + StatusTaska.Naziv(zakljucan.Status).ToLowerInvariant() + ": ruta se menja samo dok je task otvoren.";
-                else if (p.Rute.Count == 0)
-                    p.Napomena = "Između stanica pravca nema pruge.";
+                List<int> sada = t.Stanice.Select(s => s.StanicaID).ToList();
+                int i = p.Rute.FindIndex(x => new[] { x.Ruta.Deonice[0].OdID }.Concat(x.Ruta.Deonice.Select(z => z.DoID)).SequenceEqual(sada));
+                if (i >= 0) p.Trenutna = i;
             }
-            return lista;
+            if (!t.Otvoren) p.Napomena = "Task je " + StatusTaska.Naziv(t.Status).ToLowerInvariant() + ": ruta se menja samo na otvorenom tasku.";
+            else if (p.Rute.Count == 0) p.Napomena = "Između stanica taska nema pruge.";
+            return p;
         }
 
         // Alternativne rute kao na ekranu Mreža i stanice, sa najboljom kombinacijom trasa za svaku; lanac trasa preko mreže je ruta više.
         // Ista putanja se nudi jednom (bolja kombinacija trasa), a redosled je po km.
-        private static List<KombinacijaTrasa> Rute(PlanKontekst k, RezultatPosla r, List<TrasaZaRutu> trase)
+        private static List<KombinacijaTrasa> Rute(PlanKontekst k, TaskOP t, DateTime datum, List<TrasaZaRutu> trase)
         {
-            PosaoPlan p = r.Posao;
-            var z = new ZahtevRute { OdID = p.PrijemID.Value, DoID = p.PredajaID.Value, DuzinaM = p.DuzinaM, Datum = p.Prijem.Date, BrojAlternativa = 3 };
+            var z = new ZahtevRute { OdID = t.OdID, DoID = t.DoID, DuzinaM = t.DuzinaM, Datum = datum, BrojAlternativa = 3 };
             RuteSaZastojima rez = Rutiranje.IzracunajSaZastojima(k, z);
             Rutiranje.ZadrziRazlicite(k, rez, z, RazlikaRuteKm, NajviseRuta);
-            List<KombinacijaTrasa> sve = KombinacijeTrasa.SaZastojima(k, rez, z, trase, r.Bruto > 0 ? r.Bruto : (decimal?)null);
+            List<KombinacijaTrasa> sve = KombinacijeTrasa.SaZastojima(k, rez, z, trase, t.BrutoT > 0 ? t.BrutoT : (decimal?)null);
             var poPutu = new List<KombinacijaTrasa>();
             var vidjeno = new HashSet<string>();
             foreach (KombinacijaTrasa x in sve)
-                if (vidjeno.Add(string.Join(",", x.Ruta.Deonice.Select(d => d.VezaID)))) poPutu.Add(x);
+                if (vidjeno.Add(string.Join(",", x.Ruta.Deonice.Select(z2 => z2.VezaID)))) poPutu.Add(x);
             return poPutu.OrderBy(x => x.Ruta.Km).ThenBy(x => x.KmBezTrase).ToList();
         }
 
         // ---------- Prikaz ----------
 
-        private void IzaberiPravac(Pravac p)
+        private string Naziv(int id)
         {
-            if (p == null) return;
-            bool drugi = tekuci != p;
-            tekuci = p;
-            var t = new DataTable();
-            t.Columns.Add("RB", typeof(int));
-            t.Columns.Add("BezKm", typeof(decimal));
-            foreach (string k in new[] { "Ruta", "Km", "Razlika km", "Trase", "Bez trase km", "Elektrifikacija", "Zastoji" }) t.Columns.Add(k);
-            for (int i = 0; i < p.Rute.Count; i++)
+            string n;
+            return d != null && d.Nazivi.TryGetValue(id, out n) ? n : id.ToString();
+        }
+
+        private void Prikazi()
+        {
+            TaskOP t = d.Task;
+            var tab = new DataTable();
+            tab.Columns.Add("RB", typeof(int));
+            tab.Columns.Add("BezKm", typeof(decimal));
+            foreach (string k in new[] { "Ruta", "Km", "Razlika km", "Trase", "Bez trase km", "Elektrifikacija", "Zastoji" }) tab.Columns.Add(k);
+            for (int i = 0; i < d.Rute.Count; i++)
             {
-                KombinacijaTrasa x = p.Rute[i];
-                int bez = x.Delovi.Count(d => d.Trasa == null);
-                t.Rows.Add(i, x.KmBezTrase, NazivRute(x, i), x.Ruta.Km.ToString("N1"), i == 0 ? "" : (x.Ruta.Km - p.Rute[0].Ruta.Km).ToString("+#,0.0;-#,0.0"),
+                KombinacijaTrasa x = d.Rute[i];
+                int bez = x.Delovi.Count(z => z.Trasa == null);
+                tab.Rows.Add(i, x.KmBezTrase, NazivRute(x, i) + (d.Trenutna == i ? " (sada)" : ""), x.Ruta.Km.ToString("N1"), i == 0 ? "" : (x.Ruta.Km - d.Rute[0].Ruta.Km).ToString("+#,0.0;-#,0.0"),
                     bez == 0 ? "sve trase (" + x.BrojTrasa + ")" : "TRAŽITI TRASU: " + bez + (bez == 1 ? " deo" : " dela") + (x.BrojTrasa > 0 ? " · trasa " + x.BrojTrasa : ""),
                     x.KmBezTrase.ToString("N1"), EkranOP.Elektrifikacija(x.Ruta), x.Ruta.Zastoji.Count == 0 ? "nema" : string.Join("; ", x.Ruta.Zastoji.Select(z => z.Tekst)));
             }
             punjenje = true;
-            try { tabRute.DataSource = t; }
+            try { tabRute.DataSource = tab; }
             finally { punjenje = false; }
             OznaciIzbor();
 
-            var opis = new List<string>();
-            opis.Add("Pravac " + p.Broj + (p.Relacija.Length > 0 ? ": " + p.Relacija : "") + (p.Prijem.HasValue ? " · ETD " + p.Prijem.Value.ToString("dd.MM.yyyy HH:mm") : "")
-                + (p.Bruto > 0 ? " · bruto " + p.Bruto.ToString("#,##0.#") + " t" : "") + " · ruta: " + p.Rute.Count);
-            if (p.Napomena != null) opis.Add(p.Napomena);
-            else if (p.Taskovi.Count > 0) opis.Add("Pravac ima task " + string.Join(", ", p.Taskovi.Select(x => x.ID)) + ": izbor nove rute ga stornira i pravi nov task.");
-            else opis.Add("Kliknite rutu u tabeli ili na mapi.");
-            lblPravac.Text = string.Join(Environment.NewLine, opis);
-            lblPravac.ForeColor = p.Napomena != null ? BojaBezTrase : Theme.TekstSporedni;
-            PrikaziRutu(drugi);
+            var opis = new List<string>
+            {
+                "Task " + t.ID + " · " + Naziv(t.OdID) + " – " + Naziv(t.DoID) + " · najava " + t.OznakaNajava
+                    + (t.ETD.HasValue ? " · ETD " + t.ETD.Value.ToString("dd.MM.yyyy HH:mm") : ""),
+                "Bruto " + t.BrutoT.ToString("#,##0.#") + " t · " + t.BrojKola + " kola" + (t.DuzinaM.HasValue ? " · dužina " + t.DuzinaM.Value.ToString("#,##0.#") + " m" : "")
+                    + " · sada: " + (TaskPravila.BezRute(t) ? "ruta nije izabrana" : t.Km.ToString("N1") + " km") + " · ruta: " + d.Rute.Count
+            };
+            if (d.Napomena != null) opis.Add(d.Napomena);
+            else opis.Add("Kliknite rutu u tabeli ili na mapi. Trase su za bruto i dužinu ovog taska.");
+            lblTask.Text = string.Join(Environment.NewLine, opis);
+            lblTask.ForeColor = d.Napomena != null ? BojaBezTrase : Theme.TekstSporedni;
+            PrikaziRutu(true);
         }
 
         private static string NazivRute(KombinacijaTrasa x, int i)
@@ -327,16 +285,16 @@ namespace Saobracaj.Planiranje.Forme
 
         private void OznaciIzbor()
         {
-            if (punjenje || tekuci == null) return;
+            if (punjenje || d == null) return;
             punjenje = true;
             try
             {
                 tabRute.ClearSelection();
-                if (!tekuci.Izbor.HasValue) return;
+                if (!izbor.HasValue) return;
                 foreach (DataGridViewRow red in tabRute.Rows)
                 {
                     var v = red.DataBoundItem as DataRowView;
-                    if (v == null || Convert.ToInt32(v["RB"]) != tekuci.Izbor.Value) continue;
+                    if (v == null || Convert.ToInt32(v["RB"]) != izbor.Value) continue;
                     red.Selected = true;
                     tabRute.CurrentCell = red.Cells.Cast<DataGridViewCell>().FirstOrDefault(c => c.Visible);
                     break;
@@ -347,28 +305,28 @@ namespace Saobracaj.Planiranje.Forme
 
         private void RutaIzTabele()
         {
-            if (punjenje || tekuci == null || tabRute.SelectedRows.Count != 1) return;
+            if (punjenje || d == null || tabRute.SelectedRows.Count != 1) return;
             var v = tabRute.SelectedRows[0].DataBoundItem as DataRowView;
             if (v == null) return;
             Izaberi(Convert.ToInt32(v["RB"]));
         }
 
-        // Klik na rutu na mapi: indeks je redni broj u listi ruta pravca (isti kao RB u tabeli).
+        // Klik na rutu na mapi: indeks je redni broj u listi ruta (isti kao RB u tabeli).
         private void RutaSaMape(int indeks)
         {
-            if (tekuci == null || indeks < 0 || indeks >= tekuci.Rute.Count) return;
+            if (d == null || indeks < 0 || indeks >= d.Rute.Count) return;
             Izaberi(indeks);
         }
 
         private void Izaberi(int indeks)
         {
-            if (!tekuci.MozeIzbor)
+            if (d.Napomena != null)
             {
-                EkranOP.Poruka(this, tekuci.Napomena ?? "Za ovaj pravac nema rute.");
+                EkranOP.Poruka(this, d.Napomena);
                 OznaciIzbor();
                 return;
             }
-            tekuci.Izbor = indeks;
+            izbor = indeks;
             OznaciIzbor();
             PrikaziRutu(false);
         }
@@ -384,27 +342,26 @@ namespace Saobracaj.Planiranje.Forme
         private void PrikaziTrase()
         {
             txtTrase.Clear();
-            Pravac p = tekuci;
-            if (p == null) return;
-            if (!p.Izbor.HasValue)
+            if (d == null) return;
+            if (!izbor.HasValue)
             {
-                Red(p.Rute.Count == 0 ? (p.Napomena ?? "Nema rute.") : "Izaberite rutu u tabeli ili klikom na mapi.", Theme.TekstSporedni, false);
+                Red(d.Rute.Count == 0 ? (d.Napomena ?? "Nema rute.") : "Izaberite rutu u tabeli ili klikom na mapi.", Theme.TekstSporedni, false);
                 return;
             }
-            int i = p.Izbor.Value;
-            KombinacijaTrasa x = p.Rute[i];
-            Red(NazivRute(x, i) + " · " + x.Ruta.Km.ToString("N1") + " km" + (i > 0 ? " (" + (x.Ruta.Km - p.Rute[0].Ruta.Km).ToString("+#,0.0;-#,0.0") + " km od najkraće)" : " (najkraća)")
+            int i = izbor.Value;
+            KombinacijaTrasa x = d.Rute[i];
+            Red(NazivRute(x, i) + " · " + x.Ruta.Km.ToString("N1") + " km" + (i > 0 ? " (" + (x.Ruta.Km - d.Rute[0].Ruta.Km).ToString("+#,0.0;-#,0.0") + " km od najkraće)" : " (najkraća)")
                 + " · elektrifikacija: " + EkranOP.Elektrifikacija(x.Ruta), Theme.Tekst, true);
             Red("", Theme.Tekst, false);
             int rb = 0;
-            foreach (DeoKombinacije d in x.Delovi)
+            foreach (DeoKombinacije z in x.Delovi)
             {
                 rb++;
-                string tekst = EkranOP.TekstDela(d, x.Ruta, p.Nazivi, false);
-                if (d.Trasa != null) Red(rb + ". Trasa " + tekst + " · " + d.Km.ToString("N1") + " km", BojaTrase, false);
+                string tekst = EkranOP.TekstDela(z, x.Ruta, d.Nazivi, false);
+                if (z.Trasa != null) Red(rb + ". Trasa " + tekst + " · " + z.Km.ToString("N1") + " km", BojaTrase, false);
                 else Red(rb + ". " + tekst + "  →  TRAŽITI TRASU za ovaj deo", BojaBezTrase, true);
             }
-            int bez = x.Delovi.Count(d => d.Trasa == null);
+            int bez = x.Delovi.Count(z => z.Trasa == null);
             Red("", Theme.Tekst, false);
             if (bez == 0) Red("Za celu rutu postoje trase (" + x.BrojTrasa + ").", BojaTrase, true);
             else Red("Bez trase: " + bez + (bez == 1 ? " deo" : " dela") + ", ukupno " + x.KmBezTrase.ToString("N1") + " km. Za te delove zatražite trasu; na mapi su označeni sa „!“.", BojaBezTrase, true);
@@ -443,38 +400,37 @@ namespace Saobracaj.Planiranje.Forme
             e.CellStyle.Font = Theme.Tekstualni(9f, true);
         }
 
-        // Sve rute pravca sivoplavo, izabrana zeleno; krajevi pravca i delovi bez trase su označeni na stanicama.
+        // Sve rute sivoplavo, izabrana zeleno; krajevi taska i delovi bez trase su označeni na stanicama.
         private void CrtajNaMapi(bool zumiraj)
         {
-            Pravac p = tekuci;
-            if (p == null || p.Rute.Count == 0)
+            if (d == null || d.Rute.Count == 0)
             {
                 NaMapi(() => mapa.CrtajAlternative(null, -1, false));
                 NaMapi(() => mapa.CrtajRute(null, null, false));
                 NaMapi(() => mapa.OznaciTacke(new List<Tuple<int, string, string>>()));
                 return;
             }
-            var alternative = p.Rute.Select((x, i) =>
+            var alternative = d.Rute.Select((x, i) =>
             {
                 decimal bez = x.KmBezTrase;
                 string natpis = NazivRute(x, i) + " · " + x.Ruta.Km.ToString("N0") + " km" + (bez > 0 ? " · bez trase " + bez.ToString("N0") + " km" : " · sve trase");
                 string opis = NazivRute(x, i) + ": " + x.Ruta.Km.ToString("N1") + " km, trasa " + x.BrojTrasa + (bez > 0 ? ", bez trase " + bez.ToString("N1") + " km" : "") + ". Klik bira rutu.";
-                return Tuple.Create(natpis, opis, x.Ruta.Deonice.Select(d => d.VezaID).ToList());
+                return Tuple.Create(natpis, opis, x.Ruta.Deonice.Select(z => z.VezaID).ToList());
             }).ToList();
-            if (!p.Izbor.HasValue) NaMapi(() => mapa.CrtajRute(null, null, false));
-            NaMapi(() => mapa.CrtajAlternative(alternative, p.Izbor ?? -1, zumiraj));
+            if (!izbor.HasValue) NaMapi(() => mapa.CrtajRute(null, null, false));
+            int izabrana = izbor ?? -1;
+            NaMapi(() => mapa.CrtajAlternative(alternative, izabrana, zumiraj));
 
-            KombinacijaTrasa prva = p.Rute[0];
             var tacke = new List<Tuple<int, string, string>>
             {
-                Tuple.Create(prva.Ruta.Deonice[0].OdID, "Od", "#9B2030"),
-                Tuple.Create(prva.Ruta.Deonice[prva.Ruta.Deonice.Count - 1].DoID, "Do", "#9B2030")
+                Tuple.Create(d.Task.OdID, "Od", "#9B2030"),
+                Tuple.Create(d.Task.DoID, "Do", "#9B2030")
             };
-            if (p.Izbor.HasValue)
-                foreach (DeoKombinacije d in p.Rute[p.Izbor.Value].Delovi.Where(d => d.Trasa == null))
+            if (izbor.HasValue)
+                foreach (DeoKombinacije z in d.Rute[izbor.Value].Delovi.Where(z => z.Trasa == null))
                 {
-                    tacke.Add(Tuple.Create(d.OdID, "!", "#C62828"));
-                    tacke.Add(Tuple.Create(d.DoID, "!", "#C62828"));
+                    tacke.Add(Tuple.Create(z.OdID, "!", "#C62828"));
+                    tacke.Add(Tuple.Create(z.DoID, "!", "#C62828"));
                 }
             NaMapi(() => mapa.OznaciTacke(tacke));
         }
@@ -488,98 +444,52 @@ namespace Saobracaj.Planiranje.Forme
 
         private void OsveziIzbor()
         {
-            var redovi = new List<string>();
-            foreach (Pravac p in pravci.OrderBy(x => x.Broj))
+            if (d == null) { lblIzbor.Text = ""; btnSacuvaj.Enabled = false; return; }
+            string stanje;
+            if (izbor.HasValue)
             {
-                string stanje;
-                if (p.Izbor.HasValue)
-                {
-                    KombinacijaTrasa x = p.Rute[p.Izbor.Value];
-                    stanje = NazivRute(x, p.Izbor.Value) + " · " + x.Ruta.Km.ToString("N1") + " km" + (x.KmBezTrase > 0 ? " · bez trase " + x.KmBezTrase.ToString("N1") + " km" : " · sve trase");
-                }
-                else if (p.Napomena != null) stanje = p.Taskovi.Count > 0 ? "ostaje task " + string.Join(", ", p.Taskovi.Select(t => t.ID)) : "ne bira se";
-                else if (p.Taskovi.Count > 0) stanje = "ostaje task " + string.Join(", ", p.Taskovi.Select(t => t.ID));
-                else stanje = "ruta nije izabrana";
-                redovi.Add("Pravac " + p.Broj + ": " + stanje);
+                KombinacijaTrasa x = d.Rute[izbor.Value];
+                stanje = NazivRute(x, izbor.Value) + " · " + x.Ruta.Km.ToString("N1") + " km" + (x.KmBezTrase > 0 ? " · bez trase " + x.KmBezTrase.ToString("N1") + " km" : " · sve trase")
+                    + (izbor == d.Trenutna ? " (task već ima ovu rutu)" : "");
             }
-            lblIzbor.Text = string.Join(Environment.NewLine, redovi);
-            btnNapravi.Enabled = pravci.Any(p => p.Izbor.HasValue);
+            else stanje = d.Napomena != null ? "ruta se ne bira" : "ruta nije izabrana";
+            lblIzbor.Text = "Task " + d.Task.ID + ": " + stanje;
+            btnSacuvaj.Enabled = d.Napomena == null && izbor.HasValue && izbor != d.Trenutna;
         }
 
-        // ---------- Pravljenje taskova ----------
+        // ---------- Upis ----------
 
-        private string OpisRute(Pravac p, int i)
+        private string OpisRute(int i)
         {
-            KombinacijaTrasa x = p.Rute[i];
-            return NazivRute(x, i) + " (" + x.Ruta.Km.ToString("N1") + " km): " + string.Join(" → ", x.Delovi.Select(d => EkranOP.TekstDela(d, x.Ruta, p.Nazivi, true)));
+            KombinacijaTrasa x = d.Rute[i];
+            return NazivRute(x, i) + " (" + x.Ruta.Km.ToString("N1") + " km): " + string.Join(" → ", x.Delovi.Select(z => EkranOP.TekstDela(z, x.Ruta, d.Nazivi, true)));
         }
 
-        // Pravac 2 kreće kad se završi task prvog pravca (kao ranije pri čuvanju JOBS-a). Svaki pravac je posebna transakcija.
-        private async Task Napravi()
+        private async Task Sacuvaj()
         {
-            List<Pravac> bez = pravci.Where(p => p.MozeIzbor && !p.Izbor.HasValue && p.Taskovi.Count == 0).ToList();
-            if (bez.Count > 0)
-            {
-                EkranOP.Poruka(this, "Izaberite rutu za " + string.Join(" i ", bez.Select(p => "pravac " + p.Broj)) + (pravci.Count > 1 ? ": posao sa dva pravca ima rutu za svaki pravac." : "."));
-                IzaberiPravac(bez[0]);
-                if (bez[0].Broj == 2) rbPravac2.Checked = true; else rbPravac1.Checked = true;
-                return;
-            }
-            List<Pravac> izabrani = pravci.Where(p => p.Izbor.HasValue).ToList();
-            if (izabrani.Count == 0) return;
-            List<Pravac> storno = izabrani.Where(p => p.Taskovi.Count > 0).ToList();
-            if (storno.Count > 0 && !EkranOP.Potvrdi(this, string.Join(Environment.NewLine, storno.Select(p => "Pravac " + p.Broj + ": task " + string.Join(", ", p.Taskovi.Select(t => t.ID)) + " biće storniran."))
-                + Environment.NewLine + Environment.NewLine + "Napraviti nove taskove iz izabranih ruta?")) return;
-            List<Pravac> lista = pravci.OrderBy(p => p.Broj).ToList();
-            var izbor = lista.ToDictionary(p => p.Broj, p => p.Izbor.HasValue ? new { Komb = p.Rute[p.Izbor.Value], Opis = OpisRute(p, p.Izbor.Value) } : null);
-            int id = jobId;
-            btnNapravi.Enabled = false;
+            if (d == null || !izbor.HasValue) return;
+            KombinacijaTrasa x = d.Rute[izbor.Value];
+            string opis = OpisRute(izbor.Value);
+            TaskOP stari = d.Task, novi;
+            try { novi = TaskPravila.SaRutom(stari, x, opis); }
+            catch (Exception ex) { EkranOP.Greska(this, ex); return; }
+            if (stari.Lokomotive.Count > 0 && novi.ETA != stari.ETA
+                && !EkranOP.Potvrdi(this, "Task ima lokomotive (" + TaskRepo.OpisLokomotiva(stari.Lokomotive) + "). Nova ruta menja ETA na "
+                    + (novi.ETA.HasValue ? novi.ETA.Value.ToString("dd.MM. HH:mm") : "–") + ". Sačuvati?")) return;
+            btnSacuvaj.Enabled = false;
+            int jobId = stari.Najave[0].NajavaID;
             await EkranOP.Ucitaj(this, () =>
             {
-                var poruke = new List<string>();
-                TaskOP prethodni = null;
-                foreach (Pravac p in lista)
-                {
-                    var iz = izbor[p.Broj];
-                    if (iz == null)
-                    {
-                        prethodni = p.Taskovi.OrderByDescending(t => t.Do ?? DateTime.MinValue).FirstOrDefault();
-                        continue;
-                    }
-                    try
-                    {
-                        if (p.Broj > 1 && prethodni != null && prethodni.Do.HasValue) JobsRepo.PomeriPrijem(p.PosaoID, prethodni.Do.Value);
-                        PosaoPlan posao = PlanRepo.Posao(p.PosaoID);
-                        if (posao == null) throw new InvalidOperationException("pravac nema ETD.");
-                        PlanKontekst k = PlanRepo.Ucitaj(posao.Prijem.Date, posao.Prijem.Date.AddDays(7));
-                        RezultatPosla r = PlanRacun.Izracunaj(k, posao);
-                        TaskOP novi = TaskPravila.IzRute(r, iz.Komb, iz.Opis);
-                        int taskId = TaskRepo.Kreiraj(novi, p.Taskovi.Count > 0);
-                        // Nov task nasleđuje „Aktivan za planiranje“ od taska koji zamenjuje.
-                        if (p.Taskovi.Any(t => !t.AktivanPlan))
-                        {
-                            TaskOP upisan = TaskRepo.Jedan(taskId);
-                            if (upisan != null) TaskRepo.PostaviAktivan(upisan, false);
-                        }
-                        JobsRepo.Zapisi(id, "RUTA","Pravac " + p.Broj + ": " + iz.Opis + " → task " + taskId + ".");
-                        poruke.Add("Pravac " + p.Broj + ": task " + taskId + ", " + iz.Opis
-                            + (iz.Komb.KmBezTrase > 0 ? Environment.NewLine + "   Bez trase " + iz.Komb.KmBezTrase.ToString("N1") + " km: zatražite trasu." : ""));
-                        prethodni = TaskRepo.Jedan(taskId) ?? novi;
-                    }
-                    catch (Exception ex)
-                    {
-                        poruke.Add("Pravac " + p.Broj + ": task nije napravljen (" + ex.Message + ")");
-                        prethodni = null;
-                    }
-                }
-                return poruke;
-            }, poruke =>
+                TaskRepo.PromeniRutu(stari, novi);
+                JobsRepo.Zapisi(jobId, "RUTA", "Task " + stari.ID + ": " + opis + ".");
+                return true;
+            }, _ =>
             {
-                Poruke.AddRange(poruke);
+                if (x.KmBezTrase > 0) EkranOP.Poruka(this, "Ruta je upisana u task " + stari.ID + ".\n\nBez trase " + x.KmBezTrase.ToString("N1") + " km: zatražite trasu.");
                 DialogResult = DialogResult.OK;
                 Close();
             });
-            if (!IsDisposed) btnNapravi.Enabled = pravci.Any(p => p.Izbor.HasValue);
+            if (!IsDisposed) OsveziIzbor();
         }
     }
 }

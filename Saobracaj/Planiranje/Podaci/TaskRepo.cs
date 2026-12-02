@@ -249,6 +249,52 @@ namespace Saobracaj.Planiranje.Podaci
             }
         }
 
+        // Izbor rute na tasku: isti task (broj, lokomotive, osoblje) dobija stanice, pruge i trase izabrane rute.
+        // Delovi rute iste najave posle ovog taska pomeraju km za razliku dužine (bruto delovi istog mesta ostaju).
+        internal static void PromeniRutu(TaskOP stari, TaskOP novi)
+        {
+            using (var c = Db.Open())
+            using (var tx = c.BeginTransaction())
+            {
+                try
+                {
+                    Db.Lock(c, tx, "OP_Task_" + stari.ID);
+                    ProveriVerziju(c, tx, stari);
+                    TaskPravila.ProveriOtvoren(stari);
+                    novi.TrajanjeMin = Trajanje(novi);
+                    PlaniranjeDb.IzvrsiSaRowVer(c, tx,
+                        "UPDATE planiranje.OP_Task SET Km=@km, ETA=@eta, TrajanjeMin=@traj, OpisRute=@opis, Izmenio=@k, Izmenjeno=SYSDATETIME() WHERE ID=@id AND RowVer=@rv",
+                        "@km", novi.Km, "@eta", (object)novi.ETA, "@traj", novi.TrajanjeMin.Value, "@opis", (object)novi.OpisRute, "@k", PlaniranjeDb.Korisnik, "@id", stari.ID, "@rv", stari.RowVer);
+                    using (var cmd = Db.Command(c, tx, "DELETE planiranje.OP_TaskStanica WHERE TaskID = @t", "@t", stari.ID))
+                        cmd.ExecuteNonQuery();
+                    for (int i = 0; i < novi.Stanice.Count; i++)
+                    {
+                        TaskStanica s = novi.Stanice[i];
+                        using (var cmd = Db.Command(c, tx, "INSERT planiranje.OP_TaskStanica (TaskID, RB, StanicaID, Km, PrugaID, TrasaID) VALUES (@t, @rb, @s, @km, @p, @tr)",
+                            "@t", stari.ID, "@rb", i + 1, "@s", s.StanicaID, "@km", s.Km, "@p", (object)s.PrugaID, "@tr", (object)s.TrasaID))
+                            cmd.ExecuteNonQuery();
+                    }
+                    decimal razlika = novi.Km - stari.Km;
+                    foreach (TaskNajavaDeo n in stari.Najave)
+                    {
+                        if (razlika != 0)
+                            using (var cmd = Db.Command(c, tx,
+                                "UPDATE tn SET KmOd = tn.KmOd + @r, KmDo = tn.KmDo + @r FROM planiranje.OP_TaskNajava tn JOIN planiranje.OP_Task t ON t.ID = tn.TaskID " +
+                                "WHERE tn.NajavaID = @n AND ISNULL(tn.PosaoID, 0) = @p AND tn.TaskID <> @id AND t.Status <> N'STORNIRAN' AND tn.KmOd >= @do AND tn.KmOd <> @od",
+                                "@r", razlika, "@n", n.NajavaID, "@p", n.PosaoID ?? 0, "@id", stari.ID, "@do", n.KmDo, "@od", n.KmOd))
+                                cmd.ExecuteNonQuery();
+                        using (var cmd = Db.Command(c, tx, "UPDATE planiranje.OP_TaskNajava SET KmDo = KmOd + @km WHERE TaskID = @id AND NajavaID = @n",
+                            "@km", novi.Km, "@id", stari.ID, "@n", n.NajavaID))
+                            cmd.ExecuteNonQuery();
+                    }
+                    ProveriLokomotive(c, tx, novi);
+                    Dogadjaj(c, tx, new[] { stari }, "TASK_RUTA", "Task " + stari.ID + ": " + novi.OpisRute);
+                    tx.Commit();
+                }
+                catch { tx.Rollback(); throw; }
+            }
+        }
+
         // Split rute, split bruta i spajanje: izvorni taskovi se storniraju, a novi dobijaju status Otvoren.
         internal static List<int> Zameni(IList<TaskOP> izvorni, IList<TaskOP> novi, string vrsta)
         {

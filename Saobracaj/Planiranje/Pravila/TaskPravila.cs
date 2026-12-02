@@ -5,52 +5,94 @@ using Saobracaj.Planiranje.Modeli;
 
 namespace Saobracaj.Planiranje.Pravila
 {
-    // Pravila taskova (odeljak 22 specifikacije): task iz izabrane rute, split rute, split bruta i spajanje.
+    // Pravila taskova (odeljak 22 specifikacije): početni task pravca, izbor rute na tasku, split rute, split bruta i spajanje.
     // Ovde se samo računa; upis i ponovna provera su u TaskRepo.
     internal static class TaskPravila
     {
         private const int NajduziOpis = 1000;
 
-        // Task prepisuje podatke najave; vreme vožnje se srazmerno km prenosi sa računa posla na izabranu rutu.
-        internal static TaskOP IzRute(RezultatPosla r, KombinacijaTrasa k, string opisRute)
+        internal const string OpisBezRute = "Ruta nije izabrana";
+
+        // Početni task pravca, pri čuvanju JOBS-a: samo stanica preuzimanja i stanica predaje, bez pruga i trasa.
+        // Km i vremena su iz računa posla (najkraća ruta), a bruto i kola sa pravca JOBS-a; rutu i trase bira planer na tasku.
+        internal static TaskOP Pocetni(RezultatPosla r, int pravac)
         {
-            if (k.Ruta.Deonice.Count == 0) throw new InvalidOperationException("Izabrana ruta nema deonica.");
             PosaoPlan p = r.Posao;
+            if (!p.PrijemID.HasValue || !p.PredajaID.HasValue || p.PrijemID == p.PredajaID)
+                throw new InvalidOperationException("stanice pravca nisu povezane sa mrežom planiranja.");
+            decimal km = r.Ruta.Count > 0 ? r.Km : 0;
+            decimal bruto = BrutoPravca(r);
             var t = new TaskOP
             {
-                BrutoT = r.Bruto,
+                BrutoT = bruto,
                 BrojKola = p.BrojKola ?? 0,
                 DuzinaM = p.DuzinaM,
                 TipKola = p.TipKola,
-                OpisRute = Skrati(opisRute),
-                Nastanak = NastanakTaska.Ruta
+                OpisRute = OpisBezRute + " (pravac " + pravac + ")",
+                Nastanak = NastanakTaska.Ruta,
+                Km = km,
+                ETD = r.Polazak,
+                ETA = Minut(r.Dolazak)
             };
-            t.Stanice.Add(new TaskStanica { StanicaID = k.Ruta.Deonice[0].OdID });
+            t.Stanice.Add(new TaskStanica { StanicaID = p.PrijemID.Value });
+            t.Stanice.Add(new TaskStanica { StanicaID = p.PredajaID.Value, Km = km });
+            t.Najave.Add(new TaskNajavaDeo { NajavaID = p.NajavaID, PosaoID = p.ID, BrojNajave = p.BrojNajave, KmOd = 0, KmDo = km, BrutoT = bruto, BrojKola = t.BrojKola });
+            return t;
+        }
+
+        // Bruto taska je bruto unet na pravcu JOBS-a, a Teretnica samo kad ga nema: zbir Teretnice broji ista kola
+        // dvaput kad najava ima i prijemnu i predajnu teretnicu (posao 261757: 2 × 1.979 t).
+        private static decimal BrutoPravca(RezultatPosla r)
+        {
+            decimal? jobs = r.Posao.BrutoNajava;
+            return jobs.GetValueOrDefault() > 0 ? jobs.Value : r.Bruto;
+        }
+
+        // Task bez izabrane rute: nijedna deonica nema prugu (početni task).
+        internal static bool BezRute(TaskOP t)
+        {
+            return t.Stanice.Skip(1).All(s => !s.PrugaID.HasValue);
+        }
+
+        // Nova ruta istog taska (Izbor rute na tasku): stanice, pruge i trase izabrane rute; ETD ostaje,
+        // a vreme vožnje se srazmerno km prenosi sa dosadašnje rute. Vraća kopiju sa novom rutom.
+        internal static TaskOP SaRutom(TaskOP t, KombinacijaTrasa k, string opisRute)
+        {
+            ProveriOtvoren(t);
+            if (k.Ruta.Deonice.Count == 0) throw new InvalidOperationException("Izabrana ruta nema deonica.");
+            if (k.Ruta.Deonice[0].OdID != t.OdID || k.Ruta.Deonice[k.Ruta.Deonice.Count - 1].DoID != t.DoID)
+                throw new InvalidOperationException("Ruta ne povezuje početnu i krajnju stanicu taska.");
+            TaskOP n = Kopija(t, t.Nastanak);
+            n.ID = t.ID;
+            n.RowVer = t.RowVer;
+            n.Status = t.Status;
+            n.AktivanPlan = t.AktivanPlan;
+            n.ATD = t.ATD;
+            n.ATA = t.ATA;
+            n.ETD = t.ETD;
+            n.OpisRute = Skrati(opisRute);
+            n.Stanice.Add(new TaskStanica { StanicaID = k.Ruta.Deonice[0].OdID });
             decimal km = 0;
             int deo = 0;
             foreach (DeonicaRute d in k.Ruta.Deonice)
             {
                 km += d.Km;
                 int? trasa = deo < k.Delovi.Count && k.Delovi[deo].Trasa != null ? (int?)k.Delovi[deo].Trasa.ID : null;
-                t.Stanice.Add(new TaskStanica { StanicaID = d.DoID, Km = km, PrugaID = d.PrugaID, TrasaID = trasa });
+                n.Stanice.Add(new TaskStanica { StanicaID = d.DoID, Km = km, PrugaID = d.PrugaID, TrasaID = trasa });
                 if (deo < k.Delovi.Count && d.DoID == k.Delovi[deo].DoID) deo++;
             }
-            t.Km = km;
-            t.ETD = r.Polazak;
-            double minuta = (r.Dolazak - r.Polazak).TotalMinutes;
-            if (r.Km > 0 && km > 0) minuta = minuta * (double)(km / r.Km);
-            t.ETA = Minut(r.Polazak.AddMinutes(minuta));
-            t.Najave.Add(new TaskNajavaDeo
+            n.Km = km;
+            n.ETA = t.ETA;
+            if (t.ETD.HasValue && t.ETA.HasValue && t.Km > 0)
+                n.ETA = Minut(t.ETD.Value.AddMinutes((t.ETA.Value - t.ETD.Value).TotalMinutes * (double)(km / t.Km)));
+            n.Lokomotive = t.Lokomotive.Select(Kopija).ToList();
+            n.Najave = t.Najave.Select(x =>
             {
-                NajavaID = p.NajavaID,
-                PosaoID = p.ID,
-                BrojNajave = p.BrojNajave,
-                KmOd = 0,
-                KmDo = km,
-                BrutoT = t.BrutoT,
-                BrojKola = t.BrojKola
-            });
-            return t;
+                TaskNajavaDeo y = x.Kopija();
+                y.KmDo = x.KmOd + km;
+                return y;
+            }).ToList();
+            return n;
         }
 
         internal const decimal PodrazumevanaObradaMin = 180;
