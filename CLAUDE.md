@@ -125,6 +125,7 @@ Dodatno: filter dozvola alata se nikad ne zaobilazi drugim putem (C#, PowerShell
 | 3.3.1 | `cfe35bb` / cimprovera-3.3.1 | 30.11. 21:08 | ručna uputna i spajanje, suva provera SQL-a, overeni sken i kopija, pošiljalac/primalac na formi |
 | 3.3.2 | `9141823` / cimprovera-3.3.2 | 1.12. 01:19 | teretnica (redosled, RB, kontrolna cifra), više listova u PDF-u, K-200/KOL-65, tranzit; SQL 3.3.2 COMMIT |
 | 3.3.3 | `d8f3cd3` / cimprovera-3.3.3 | 1.12. 12:33 | lošiji spisak ne prepisuje bolji, CIT 23 sa skena, stanice i platilac KP, pečat po boji |
+| 3.3.5 | `bc3714d` / cimprovera-3.3.5 | 2.12. 22:52 (bez -PreskociTestove) | odluke 2.12. (primerci, CIT 23 merodavan, prioritetne rubrike, R62 uvek GREŠKA, KP u r7/r13/r57, Bor 55=56, šatl po obrtu, r15 broj voza), voz 280 / 26G742 / ZAHTEV ZA OM, upis 1937 (CHECK) i deadlock, kategorija testova Otvoreno; SQL 1730/3211, 1731/3079, 1797 COMMIT; 2296 samo proba |
 | 3.3.4 | `898458f` / cimprovera-3.3.4 | 1.12. 23:47 | registar grešaka (RegistarRani/KasniTests), OceniPar u oba prolaza, ID najave neutralan, 279E posle 279F = nov posao, TabelaKola, API prvo na skenu (bez vrednosti druge rubrike), E3, RID, BrojPonude, samo CIT 23, 20 min; arhiva 927 mailova upoređena |
 
 ## 7. Poznate zamke
