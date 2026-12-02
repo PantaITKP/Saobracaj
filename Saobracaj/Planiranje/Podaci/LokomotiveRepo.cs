@@ -6,12 +6,15 @@ namespace Saobracaj.Planiranje.Podaci
 {
     internal static class LokomotiveRepo
     {
-        internal static DataTable Lokomotive(bool samoAktivne)
+        // Lozinka lokomotive je u starom šifarniku (dbo.Mesta.Password); čita se samo za šifarnik lokomotiva.
+        internal static DataTable Lokomotive(bool samoAktivne, bool saLozinkom = false)
         {
             using (var c = Db.Open())
                 return Db.Table(c, null,
                     "SELECT l.ID, l.Broj, l.Naziv, l.SerijaID, s.Oznaka AS Serija, s.VrstaVuce, l.Vlasnistvo, l.Zakupodavac, " +
-                    "l.ImaGPS, l.TechnodisID, l.MaticnaStanicaID, m.Naziv AS MaticnaStanica, l.Aktivna, l.IzvorniSmSifra, l.RowVer " +
+                    "l.ImaGPS, l.TechnodisID, l.MaticnaStanicaID, m.Naziv AS MaticnaStanica, l.Aktivna, l.IzvorniSmSifra, " +
+                    (saLozinkom ? "(SELECT TOP 1 RTRIM(sm.Password) FROM dbo.Mesta sm WHERE sm.SmSifra = l.IzvorniSmSifra) AS Lozinka, " : "") +
+                    "l.RowVer " +
                     "FROM planiranje.OP_Lokomotive l " +
                     "LEFT JOIN planiranje.OP_SerijeLokomotiva s ON s.ID = l.SerijaID " +
                     "LEFT JOIN planiranje.OP_Stanice m ON m.ID = l.MaticnaStanicaID " +
@@ -38,13 +41,28 @@ namespace Saobracaj.Planiranje.Podaci
                 cmd.ExecuteNonQuery();
         }
 
-        internal static void SacuvajLokomotivu(int id, byte[] rowVer, string broj, string naziv, int? serija, string vlasnistvo, string zakupodavac, bool gps, string technodis, int? maticna, bool aktivna)
+        // lozinka == null: lozinka se ne menja. Inače se upisuje u dbo.Mesta.Password reda IzvorniSmSifra, u istoj transakciji.
+        internal static void SacuvajLokomotivu(int id, byte[] rowVer, string broj, string naziv, int? serija, string vlasnistvo, string zakupodavac, bool gps, string technodis, int? maticna, bool aktivna, string lozinka = null)
         {
             using (var c = Db.Open())
-                PlaniranjeDb.IzvrsiSaRowVer(c, null,
-                    "UPDATE planiranje.OP_Lokomotive SET Broj=@b, Naziv=@n, SerijaID=@s, Vlasnistvo=@v, Zakupodavac=@z, ImaGPS=@g, TechnodisID=@t, MaticnaStanicaID=@m, Aktivna=@a " +
-                    "WHERE ID=@id AND RowVer=@rv",
-                    "@b", broj, "@n", (object)naziv, "@s", (object)serija, "@v", vlasnistvo, "@z", (object)zakupodavac, "@g", gps, "@t", (object)technodis, "@m", (object)maticna, "@a", aktivna, "@id", id, "@rv", rowVer);
+            using (var tx = c.BeginTransaction())
+            {
+                try
+                {
+                    PlaniranjeDb.IzvrsiSaRowVer(c, tx,
+                        "UPDATE planiranje.OP_Lokomotive SET Broj=@b, Naziv=@n, SerijaID=@s, Vlasnistvo=@v, Zakupodavac=@z, ImaGPS=@g, TechnodisID=@t, MaticnaStanicaID=@m, Aktivna=@a " +
+                        "WHERE ID=@id AND RowVer=@rv",
+                        "@b", broj, "@n", (object)naziv, "@s", (object)serija, "@v", vlasnistvo, "@z", (object)zakupodavac, "@g", gps, "@t", (object)technodis, "@m", (object)maticna, "@a", aktivna, "@id", id, "@rv", rowVer);
+                    if (lozinka != null)
+                        using (var cmd = Db.Command(c, tx,
+                            "UPDATE sm SET Password = @p FROM dbo.Mesta sm JOIN planiranje.OP_Lokomotive l ON sm.SmSifra = l.IzvorniSmSifra WHERE l.ID = @id",
+                            "@p", lozinka, "@id", id))
+                            if (cmd.ExecuteNonQuery() == 0)
+                                throw new InvalidOperationException("Lokomotiva nema red u starom šifarniku (Mesta), pa lozinka ne može da se upiše.");
+                    tx.Commit();
+                }
+                catch { tx.Rollback(); throw; }
+            }
         }
 
         internal static void DodajSeriju(string oznaka, string opis, string vuca, decimal? masa, decimal? masaOsovine, decimal? snaga, int? vmax, decimal? duzina, string vlasnistvo, bool aktivna)

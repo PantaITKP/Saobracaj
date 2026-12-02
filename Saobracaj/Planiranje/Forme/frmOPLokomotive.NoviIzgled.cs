@@ -14,6 +14,7 @@ namespace Saobracaj.Planiranje.Forme
                 .Izbor("SerijaID", "Serija")
                 .IzborVrednosti("Vlasnistvo", "Vlasništvo", "SOPSTVENA", "ZAKUP")
                 .Tekst("TechnodisID", "Technodis ID")
+                .Tekst("Lozinka", "Lozinka (stari šifarnik, do 10 znakova)")
                 .Cekiranja("ImaGPS", "GPS", "Aktivna", "Aktivna")
                 .Podrazumevano("Aktivna", true)
                 .Podrazumevano("Vlasnistvo", "SOPSTVENA")

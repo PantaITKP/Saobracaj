@@ -29,7 +29,7 @@ namespace Saobracaj.Planiranje.Forme
         {
             await EkranOP.Ucitaj(this, () => new
             {
-                Lok = LokomotiveRepo.Lokomotive(false),
+                Lok = LokomotiveRepo.Lokomotive(false, saLozinkom: true),
                 Ser = LokomotiveRepo.Serije(),
                 Zau = LokomotiveRepo.Zauzetosti()
             }, p =>
@@ -52,10 +52,16 @@ namespace Saobracaj.Planiranje.Forme
             DataRow red = poljaLok.Red;
             string zakupodavac = red == null || red["Zakupodavac"] == DBNull.Value ? null : Convert.ToString(red["Zakupodavac"]);
             int? maticna = red == null || red["MaticnaStanicaID"] == DBNull.Value ? (int?)null : Convert.ToInt32(red["MaticnaStanicaID"]);
+            // Lozinka je u dbo.Mesta.Password (kao u starom šifarniku lokomotiva) i upisuje se samo kad je promenjena.
+            string lozinka = poljaLok.Tekst("Lozinka");
+            string staraLozinka = red == null ? "" : Convert.ToString(red["Lozinka"]).Trim();
+            if (lozinka.Length > 10) { EkranOP.Poruka(this, "Lozinka može imati najviše 10 znakova."); return; }
+            if (!poljaLok.ID.HasValue && lozinka.Length > 0) { EkranOP.Poruka(this, "Lozinka se unosi samo za lokomotive iz starog šifarnika (Mesta). Sačuvajte lokomotivu bez lozinke."); return; }
+            string novaLozinka = lozinka == staraLozinka ? null : lozinka;
             bool uspeh = EkranOP.Izvrsi(this, () =>
             {
                 if (poljaLok.ID.HasValue)
-                    LokomotiveRepo.SacuvajLokomotivu(poljaLok.ID.Value, poljaLok.RowVer, broj, poljaLok.TekstIliNull("Naziv"), poljaLok.IzabranID("SerijaID"), vlasnistvo, zakupodavac, poljaLok.Cek("ImaGPS"), poljaLok.TekstIliNull("TechnodisID"), maticna, poljaLok.Cek("Aktivna"));
+                    LokomotiveRepo.SacuvajLokomotivu(poljaLok.ID.Value, poljaLok.RowVer, broj, poljaLok.TekstIliNull("Naziv"), poljaLok.IzabranID("SerijaID"), vlasnistvo, zakupodavac, poljaLok.Cek("ImaGPS"), poljaLok.TekstIliNull("TechnodisID"), maticna, poljaLok.Cek("Aktivna"), novaLozinka);
                 else
                     LokomotiveRepo.DodajLokomotivu(broj, poljaLok.TekstIliNull("Naziv"), poljaLok.IzabranID("SerijaID"), vlasnistvo, null, poljaLok.Cek("ImaGPS"), poljaLok.TekstIliNull("TechnodisID"), null, poljaLok.Cek("Aktivna"));
             });
