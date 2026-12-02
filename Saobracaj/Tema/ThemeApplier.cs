@@ -139,6 +139,27 @@ namespace Saobracaj.Tema
             g.GridVisualStyles = Syncfusion.Windows.Forms.GridVisualStyles.Metro;
             g.BackColor = Color.White;
             g.BorderStyle = BorderStyle.None;
+
+            // Metro stil podrazumeva plavu; zaglavlje, traka za grupisanje i izbor reda dobijaju boje teme.
+            var boje = new Syncfusion.Windows.Forms.GridMetroColors();
+            boje.GroupDropAreaColor.BackColor = Theme.Primarna;
+            boje.GroupDropAreaColor.BorderTopColor = Theme.Tamna;
+            boje.GroupDropAreaColor.BorderLeftColor = Theme.Tamna;
+            boje.HeaderBottomBorderColor = Theme.Primarna;
+            boje.HeaderColor.NormalColor = Theme.ZaglavljeTabele;
+            boje.HeaderColor.HoverColor = Theme.SvetloNaBordo;
+            boje.HeaderColor.PressedColor = Theme.ObaveznoIvica;
+            boje.HeaderTextColor.NormalTextColor = Theme.TekstSporedni;
+            boje.HeaderTextColor.HoverTextColor = Theme.Primarna;
+            boje.HeaderTextColor.PressedTextColor = Theme.Primarna;
+            boje.SortIconColor.NormalSortIconColor = Theme.Primarna;
+            boje.SortIconColor.HoverSortIconColor = Theme.Akcent;
+            g.SetMetroStyle(boje);
+
+            g.TableOptions.SelectionBackColor = Theme.ObaveznoPodloga;
+            g.TableOptions.SelectionTextColor = Theme.Primarna;
+            g.AlphaBlendSelectionColor = Color.FromArgb(50, Theme.Primarna);
+            g.TableDescriptor.Appearance.AnyRecordFieldCell.TextColor = Theme.Tekst;
         }
 
         // Tema bez ikakvog pomeranja kontrola, za forme čija logika zavisi od rasporeda.
