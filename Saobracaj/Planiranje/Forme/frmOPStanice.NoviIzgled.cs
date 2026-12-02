@@ -22,7 +22,7 @@ namespace Saobracaj.Planiranje.Forme
 
         private void PrimeniNoviIzgled()
         {
-            var izgled = new IzgledForme(this, "Transport / Šifarnici planiranja", "Mreža i stanice", null);
+            var izgled = new IzgledForme(this, "Transport / Tabla", "Mreža i stanice", null);
             tabela.MultiSelect = true;
             tabela.SelectionChanged += (s, e) => { if (tabela.SelectedRows.Count == 1) PopuniIzabrani(); };
 
@@ -63,8 +63,8 @@ namespace Saobracaj.Planiranje.Forme
                 .Prikaz("Vaga", "Vaga")
                 .Prikaz("Rampa", "Rampa");
 
-            poljaRuta.Izbor("OdID", "Od")
-                .Izbor("DoID", "Do")
+            poljaRuta.IzborSaPretragom("OdID", "Od")
+                .IzborSaPretragom("DoID", "Do")
                 .IzborVrednosti("Vuca", "Vuča", "Dizel", "Električna")
                 .IzborVrednosti("Osovinsko", "Osovinsko opterećenje", "Bez provere", "16 t (A)", "18 t (B)", "20 t (C)", "22.5 t (D)")
                 .BrojPrazno("BrutoT", "Bruto voza (t)")

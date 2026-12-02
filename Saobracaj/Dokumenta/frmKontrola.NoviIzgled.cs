@@ -8,7 +8,7 @@ namespace Saobracaj.Dokumenta
     {
         private void PrimeniNoviIzgled()
         {
-            IzgledForme.ZadrziRaspored(this, "Transport / Kontrola dokumentacije", "Kontrolna forma", toolStrip1, () => string.IsNullOrWhiteSpace(txtSifra.Text) ? "" : "#" + txtSifra.Text.Trim());
+            IzgledForme.ZadrziRaspored(this, "Kontrola / Kontrola dokumentacije", "Kontrolna forma", toolStrip1, () => string.IsNullOrWhiteSpace(txtSifra.Text) ? "" : "#" + txtSifra.Text.Trim());
         }
     }
 }

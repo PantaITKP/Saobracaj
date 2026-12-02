@@ -278,6 +278,143 @@ namespace Saobracaj.Planiranje.Forme
             return this;
         }
 
+        // Duga lista (stanice): dok se kuca, ispod polja se otvara lista predloga koji sadrže otkucani tekst bilo gde u nazivu
+        // (bez razlike u kvačicama i veličini slova). Lista vezana za podatke se ne filtrira, jer ComboBox tada puca na
+        // zastarelom indeksu izbora. Strelice i Enter ili klik biraju predlog; pri izlasku iz polja bira se stavka sa tim
+        // nazivom, pa prvi predlog; bez pogotka ostaje prethodni izbor.
+        internal UredjivacReda IzborSaPretragom(string kolona, string natpis, bool siroko = false)
+        {
+            Izbor(kolona, natpis, siroko);
+            var c = (ComboBox)polja[kolona];
+            c.DropDownStyle = ComboBoxStyle.DropDown;
+            var lista = new ListaPredloga { Visible = false, IntegralHeight = false, Font = c.Font };
+            object pre = null;
+            Action zatvori = () => lista.Visible = false;
+            Action<object> izaberi = id =>
+            {
+                zatvori();
+                c.SelectedValue = id;
+                c.SelectionStart = c.Text.Length;
+            };
+            lista.Izabrano += (s, e) =>
+            {
+                var p = lista.SelectedItem as Predlog;
+                if (p != null) izaberi(p.ID);
+            };
+            c.Enter += (s, e) => pre = c.SelectedValue;
+            c.TextUpdate += (s, e) =>
+            {
+                List<Predlog> pogodci = Predlozi(c, c.Text);
+                Form forma = c.FindForm();
+                if (pogodci.Count == 0 || forma == null) { zatvori(); return; }
+                if (lista.Parent != forma) forma.Controls.Add(lista);
+                lista.BeginUpdate();
+                lista.Items.Clear();
+                lista.Items.AddRange(pogodci.ToArray());
+                lista.SelectedIndex = 0;
+                lista.EndUpdate();
+                Point mesto = forma.PointToClient(c.PointToScreen(new Point(0, c.Height)));
+                lista.SetBounds(mesto.X, mesto.Y, Math.Max(c.Width, Theme.Dp(260)), Math.Min(pogodci.Count, 12) * lista.ItemHeight + Theme.Dp(4));
+                lista.Visible = true;
+                lista.BringToFront();
+            };
+            c.KeyDown += (s, e) =>
+            {
+                if (!lista.Visible) return;
+                if (e.KeyCode == Keys.Down || e.KeyCode == Keys.Up)
+                {
+                    int i = lista.SelectedIndex + (e.KeyCode == Keys.Down ? 1 : -1);
+                    lista.SelectedIndex = Math.Max(0, Math.Min(lista.Items.Count - 1, i));
+                    e.Handled = true;
+                }
+                else if (e.KeyCode == Keys.Enter)
+                {
+                    izaberi(((Predlog)lista.SelectedItem).ID);
+                    e.Handled = e.SuppressKeyPress = true;
+                }
+                else if (e.KeyCode == Keys.Escape)
+                {
+                    zatvori();
+                    e.Handled = e.SuppressKeyPress = true;
+                }
+            };
+            c.Leave += (s, e) =>
+            {
+                zatvori();
+                var izvor = c.DataSource as DataTable;
+                if (izvor == null) return;
+                string tekst = BezKvacica(c.Text.Trim());
+                object izbor = pre;
+                if (c.SelectedIndex >= 0 && BezKvacica(c.GetItemText(c.SelectedItem).Trim()) == tekst)
+                    izbor = c.SelectedValue;
+                else
+                {
+                    DataRow tacan = izvor.Rows.Cast<DataRow>().FirstOrDefault(r => BezKvacica(Convert.ToString(r[c.DisplayMember]).Trim()) == tekst);
+                    if (tacan != null) izbor = tacan[c.ValueMember];
+                    else
+                    {
+                        List<Predlog> pogodci = Predlozi(c, tekst);
+                        if (pogodci.Count > 0) izbor = pogodci[0].ID;
+                    }
+                }
+                if (izbor == null) c.SelectedIndex = -1; else c.SelectedValue = izbor;
+            };
+            return this;
+        }
+
+        // Predlozi za izbor sa pretragom: prvo nazivi koji počinju tekstom, pa ostali, u redosledu izvora.
+        private static List<Predlog> Predlozi(ComboBox c, string tekst)
+        {
+            var izvor = c.DataSource as DataTable;
+            string trazi = BezKvacica(tekst.Trim());
+            if (izvor == null || trazi.Length == 0) return new List<Predlog>();
+            return izvor.Rows.Cast<DataRow>()
+                .Select(r => new Predlog { Naziv = Convert.ToString(r[c.DisplayMember]).Trim(), ID = r[c.ValueMember] })
+                .Where(p => p.Naziv.Length > 0 && BezKvacica(p.Naziv).Contains(trazi))
+                .OrderBy(p => BezKvacica(p.Naziv).StartsWith(trazi) ? 0 : 1)
+                .ToList();
+        }
+
+        private static string BezKvacica(string tekst)
+        {
+            return tekst.ToLowerInvariant().Replace('š', 's').Replace('đ', 'd').Replace('č', 'c').Replace('ć', 'c').Replace('ž', 'z');
+        }
+
+        private sealed class Predlog
+        {
+            internal string Naziv;
+            internal object ID;
+            public override string ToString() => Naziv;
+        }
+
+        // Lista predloga ne uzima fokus: klik bira predlog, a kursor ostaje u polju za kucanje.
+        private sealed class ListaPredloga : ListBox
+        {
+            internal event EventHandler Izabrano;
+
+            internal ListaPredloga()
+            {
+                SetStyle(ControlStyles.Selectable, false);
+            }
+
+            protected override void WndProc(ref Message m)
+            {
+                const int WM_LBUTTONDOWN = 0x201, WM_LBUTTONDBLCLK = 0x203;
+                if (m.Msg == WM_LBUTTONDOWN || m.Msg == WM_LBUTTONDBLCLK)
+                {
+                    int lp = m.LParam.ToInt32();
+                    int i = IndexFromPoint(new Point((short)(lp & 0xFFFF), (short)(lp >> 16)));
+                    if (i >= 0)
+                    {
+                        SelectedIndex = i;
+                        Izabrano?.Invoke(this, EventArgs.Empty);
+                    }
+                    return;
+                }
+                base.WndProc(ref m);
+            }
+        }
+
         internal UredjivacReda IzborVrednosti(string kolona, string natpis, params string[] vrednosti)
         {
             Izbor(kolona, natpis);

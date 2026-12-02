@@ -8,7 +8,7 @@ namespace Saobracaj.Sifarnici
     {
         private void PrimeniNoviIzgled()
         {
-            var izgled = new IzgledForme(this, "Transport / Kontrola dokumentacije", "Tip dokumenta", toolStrip1, () => string.IsNullOrWhiteSpace(txtSifra.Text) ? "" : "#" + txtSifra.Text.Trim());
+            var izgled = new IzgledForme(this, "Kontrola / Kontrola dokumentacije", "Tip dokumenta", toolStrip1, () => string.IsNullOrWhiteSpace(txtSifra.Text) ? "" : "#" + txtSifra.Text.Trim());
             txtSifra.TextChanged += (s, e) => izgled.OsveziZaglavlje();
             izgled.Mreza.Dodaj(new KarticaPolja("Podaci")
                 .Polje(label1, txtSifra)

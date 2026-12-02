@@ -8,7 +8,7 @@ namespace Saobracaj.Dokumenta
     {
         private void PrimeniNoviIzgled()
         {
-            var izgled = new IzgledForme(this, "Transport / Radni nalozi", "Putni list", null);
+            var izgled = new IzgledForme(this, "Kontrola / Kontrola dokumentacije", "Putni list", null);
             izgled.Mreza.Dodaj(new KarticaPolja("Podaci")
                 .Polje(new Label { Text = "" }, textBox1)
                 .Dugmad(button1));

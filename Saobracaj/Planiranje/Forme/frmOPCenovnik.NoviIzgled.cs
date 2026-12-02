@@ -8,7 +8,7 @@ namespace Saobracaj.Planiranje.Forme
     {
         private void PrimeniNoviIzgled()
         {
-            var izgled = new IzgledForme(this, "Transport / Ponude", "Cenovnik", null);
+            var izgled = new IzgledForme(this, "Prodaja / Ponude", "Cenovnik", null);
 
             poljaUvoz.Tekst("Fajl", "Fajl", siroko: true)
                 .Broj("Godina", "Godina (listovi „… godina“)", 0, 2100)

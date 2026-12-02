@@ -8,7 +8,7 @@ namespace Saobracaj.Dokumenta
     {
         private void PrimeniNoviIzgled()
         {
-            var izgled = new IzgledForme(this, "Transport / Kontrola dokumentacije", "Najavljeni vozovi", null);
+            var izgled = new IzgledForme(this, "Kontrola / Kontrola dokumentacije", "Najavljeni vozovi", null);
             izgled.Mreza.Dodaj(new KarticaPolja("Podaci")
                 .Polje(label1, dateTimePicker1)
                 .Polje(label2, dateTimePicker2)

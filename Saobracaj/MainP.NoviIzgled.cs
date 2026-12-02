@@ -43,7 +43,9 @@ namespace Saobracaj
             DodajTaskove();
             DodajJobs();
             DodajPonude();
+            UrediTransport();
             UcitajStavkeIzRibona();
+            IzdvojiProdajuIKontrolu();
             // Dashboard je prvi modul u bočnom meniju i početna strana programa; ostali moduli su redom iz ribbon-a.
             moduliMenija.Insert(DashboardModul, new ModulMenija { Naziv = "Dashboard", Ikona = Ikona.Tabla });
             transportModul = moduliMenija.FindIndex(m => m.Naziv == toolStripTabItem3.Text);
@@ -185,6 +187,43 @@ namespace Saobracaj
                 if (forma.Pravo) forma.Show(); else forma.Dispose();
             };
             toolStripExOPPlaniranje.Items.Insert(toolStripExOPPlaniranje.Items.IndexOf(tsbOPNajaveBezPlana) + 1, dugme);
+        }
+
+        // Raspored Transporta po skici od 02.12.2026: stavke izbačene iz trake ne vide se ni na karticama ni u pretrazi,
+        // a dugmad ostaju u formi jer ih MainP.cs i dalje koristi.
+        private void UrediTransport()
+        {
+            foreach (ToolStripButton dugme in new[] { toolStripButton26, toolStripButton27, toolStripButton88, toolStripButton94 })
+                toolStripEx10.Items.Remove(dugme);
+            foreach (ToolStripButton dugme in new[] { toolStripButton32, toolStripButton33, toolStripButton34 })
+                toolStripEx11.Items.Remove(dugme);
+            toolStripButton28.Text = "Novi RN";
+            toolStripButton137.Text = "Pepeo-Garnitura pracenje";
+            // Mreža i stanice prelazi iz Šifarnika planiranja u Tablu, odmah posle Garnitura praćenja.
+            toolStripEx10.Items.Insert(toolStripEx10.Items.IndexOf(toolStripButton137) + 1, tsbOPStanice);
+            // Putni list prelazi iz Radnih naloga u Kontrolu dokumentacije, posle Prijemno/Predajna dok.
+            toolStripEx26.Items.Insert(toolStripEx26.Items.IndexOf(toolStripButton132) + 1, toolStripButton131);
+        }
+
+        // Ponude i Kontrola dokumentacije su posebni moduli bočnog menija, odmah posle Transporta;
+        // u Transportu prve idu Planiranje i Šifarnici planiranja, ostale grupe zadržavaju redosled.
+        private void IzdvojiProdajuIKontrolu()
+        {
+            int transport = moduliMenija.FindIndex(m => m.Naziv == toolStripTabItem3.Text);
+            List<GrupaMenija> grupe = moduliMenija[transport].Grupe;
+            GrupaMenija ponude = grupe.Find(g => g.Naziv == "Ponude");
+            GrupaMenija kontrola = grupe.Find(g => g.Naziv == toolStripEx26.Text);
+            grupe.Remove(ponude);
+            grupe.Remove(kontrola);
+            var prve = new[] { toolStripExOPPlaniranje.Text, toolStripExOPSifarnici.Text };
+            moduliMenija[transport].Grupe = grupe.Where(g => prve.Contains(g.Naziv)).OrderBy(g => Array.IndexOf(prve, g.Naziv))
+                .Concat(grupe.Where(g => !prve.Contains(g.Naziv))).ToList();
+
+            var prodaja = new ModulMenija { Naziv = "Prodaja", Ikona = Ikona.Dokument };
+            if (ponude != null) prodaja.Grupe.Add(ponude);
+            var kontrolaModul = new ModulMenija { Naziv = "Kontrola", Ikona = Ikona.Cekiraj };
+            if (kontrola != null) kontrolaModul.Grupe.Add(kontrola);
+            moduliMenija.InsertRange(transport + 1, new[] { prodaja, kontrolaModul });
         }
 
         private void UcitajStavkeIzRibona()

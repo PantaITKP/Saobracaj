@@ -12,7 +12,7 @@ namespace Saobracaj.Dokumenta
         {
             IzgledForme.Akcija(toolStripButton4, "Refresh", Ikona.Osvezi, System.Drawing.Color.White);
 
-            var izgled = new IzgledForme(this, "Transport / Kontrola dokumentacije", "Najava", toolStrip1,
+            var izgled = new IzgledForme(this, "Kontrola / Kontrola dokumentacije", "Najava", toolStrip1,
                 () => string.IsNullOrWhiteSpace(txtSifra.Text) ? "" : "#" + txtSifra.Text.Trim(),
                 () => string.IsNullOrWhiteSpace(cboStatusPredaje.Text) ? "" : "Status: " + cboStatusPredaje.Text.Trim(),
                 new ToolStripButton[] { toolStripButton4 });

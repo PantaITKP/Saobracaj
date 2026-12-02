@@ -9,7 +9,7 @@ namespace Saobracaj.Planiranje.Forme
     {
         private void PrimeniNoviIzgled()
         {
-            var izgled = new IzgledForme(this, "Transport / Leadovi", "Leadovi", null);
+            var izgled = new IzgledForme(this, "Prodaja / Ponude", "Leadovi", null);
 
             // ---------- Lead: mapa levo, polja i predlog cene desno ----------
             // Tok (PREDLOG_LEAD_TRAZNJA_PONUDA.md): tekst mejla kupca se nalepi prvi, prema njemu se prave stavke,
