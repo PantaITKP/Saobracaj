@@ -61,6 +61,43 @@ namespace Saobracaj.Agent.CimProvera.Baza
     }
 
     /// <summary>
+    /// v3.3.5 (A2, UID 1829 / 1937): upis prekinut jer je server već vratio transakciju – nosi prvu SQL grešku (pravi uzrok, npr. deadlock 1205).
+    /// </summary>
+    internal sealed class UpisPrekinutException : Exception
+    {
+        public SqlException Uzrok { get; }
+        public UpisPrekinutException(SqlException uzrok, Exception posledica = null)
+            : base("upis prekinut – " + OpisSqlGreske(uzrok) + (posledica != null ? " (posledica: " + posledica.Message + ")" : ""), (Exception)uzrok ?? posledica) { Uzrok = uzrok; }
+
+        public static string OpisSqlGreske(SqlException ex) =>
+            ex == null ? "transakcija je već vraćena na serveru (uzrok nije zabeležen)"
+                : "SQL greška " + ex.Number + (ex.Number == 1205 ? " (deadlock)" : ex.Number == 1222 ? " (zaključavanje – istek čekanja)" : ex.Number == -2 ? " (istek vremena)" : "") + ": " + ex.Message;
+
+        /// <summary>Privremena greška upisa (ponavlja se): deadlock 1205, istek čekanja zaključavanja 1222, istek vremena -2, prekid veze.</summary>
+        public static bool JePrivremena(Exception ex)
+        {
+            for (var e = ex; e != null; e = e.InnerException)
+            {
+                var s = e as SqlException ?? (e as UpisPrekinutException)?.Uzrok;
+                if (s != null && PrivremeniBrojevi.Contains(s.Number)) return true;
+            }
+            return false;
+        }
+
+        public static string PraviUzrok(Exception ex)
+        {
+            for (var e = ex; e != null; e = e.InnerException)
+            {
+                if (e is UpisPrekinutException u) return u.Message;
+                if (e is SqlException s) return OpisSqlGreske(s);
+            }
+            return ex?.Message ?? "";
+        }
+
+        internal static readonly HashSet<int> PrivremeniBrojevi = new HashSet<int> { 1205, 1222, -2, 53, 64, 121, 233, 10053, 10054, 10060, 40143, 40197, 40501, 40613 };
+    }
+
+    /// <summary>
     /// v2.9.0: upis obrađenog maila u privremene tabele planiranje.tmp* (tačka 4 zahteva). Jedan mail = jedna transakcija; greška
     /// → rollback i izuzetak pozivaocu (provera i izveštaj se ne menjaju). Agent piše samo u planiranje.tmp*, šifarnike samo čita.
     /// </summary>
@@ -163,6 +200,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
             grupaDokumenata.Clear();   // v3.2: poslovi ovog maila (znak „ista prepiska“ i Grupa događaja) – samo za tekući mail
             spiskoviMaila.Clear();
             var svoja = spoljna == null;
+            PrvaSqlGreska = null;
             c = svoja ? Otvori(konekcija) : spoljna.Connection;
             try
             {
@@ -177,9 +215,11 @@ namespace Saobracaj.Agent.CimProvera.Baza
                     PosloviMaila(m, ishod);
                     if (svoja) tx.Commit();
                 }
-                catch
+                catch (Exception ex)
                 {
-                    if (svoja) try { tx.Rollback(); } catch { }
+                    if (svoja && tx.Connection != null) try { tx.Rollback(); } catch { }
+                    // v3.3.5 (A2): pravi uzrok (npr. deadlock 1205) umesto „This SqlTransaction has completed“
+                    if (!(ex is UpisPrekinutException) && !(ex is SqlException) && PrvaSqlGreska != null) throw new UpisPrekinutException(PrvaSqlGreska, ex);
                     throw;
                 }
             }
@@ -398,13 +438,32 @@ namespace Saobracaj.Agent.CimProvera.Baza
                                       + (spisak.NeispravniBrojevi.Count > 12 ? " …" : "") + "; ne upisuje se u teretnicu" + (spisak.NeispravniBrojevi.Any(x => x.Contains("→")) ? " (→ ispravka sa drugog spiska istih kola)" : "") + ".");
                 // v3.0.1 (3.4): spisak praznih kola – jedina masa je tara (i u stavkama teretnice)
                 if (PosaoIzDokumenata.NormalizujPrazna(spisak, glavni.Fajl)) ishod.Napomene.Add("spisak praznih kola (" + spisak.Kola.Count + " kola) – masa sa spiska je tara, neto 0");
+                // v3.3.5 (B6, odluka 2.12.): provera smislenosti tare po kolima (≈ 10–40 t; tolerancija 8–45 t) – tara van opsega se ne upisuje, INTERNO
+                var losaTara = TaraVanOpsega(spisak);
+                if (losaTara.Count > 0)
+                    ishod.Interno.Add("Spisak „" + System.IO.Path.GetFileName(glavni.Fajl ?? "") + "“: tara van opsega po kolima (8–45 t) – nije upisana: " + string.Join(", ", losaTara.Take(8)) + (losaTara.Count > 8 ? " …" : "") + "; proveriti jedinicu (kg/t) i kolonu.");
                 if (natovarenTlUMailu && Natovaren(spisak) != true && !spisak.Kola.Any(k => k.Prazna)) natovareniUzList.Add(spisak);
                 var jobId = PoveziSpisak(spisak, glavni, posloviMaila, m);
                 // v3.3.4 (H): samo spisak (CIT 23) bez tovarnog lista u mailu – posao kojim su kola ušla (po kolima gore, inače po stanicama spiska)
                 string kakoSamo = null; var poStanicama = false;
                 if (posloviMaila.Count == 0)
                 {
-                    if (jobId.HasValue) kakoSamo = "ista kola kao posao " + jobId;
+                    // v3.3.5 (C1, voz 280: CIT 23 natovarenog voza upisan kao grupa 2 starog posla 1730 – isti broj voza šatla od prošle nedelje):
+                    // „samo CIT 23“ važi samo za PRAZNA kola (povratak praznih); natovaren spisak bez lista ide samo uz posao istog obrta (B11) –
+                    // list istih kola/voza iz poslednja 3 dana ili prazan dolazak istih kola čija grupa 2 još čeka; inače teretnica bez posla + INTERNO
+                    var natovarenSpisak = StanjeSpiska(spisak) == true || spisak.Kola.Any(k => k.NetoKg > 0);
+                    if (jobId.HasValue && natovarenSpisak && !PosaoIstogObrta(jobId.Value, spisak, m.Primljeno, out var zastoObrt, m.Naslov + " " + System.IO.Path.GetFileNameWithoutExtension(glavni.Fajl ?? "")))
+                    {
+                        ishod.Interno.Add("Natovaren spisak „" + System.IO.Path.GetFileName(glavni.Fajl ?? "") + "“ (" + spisak.Kola.Count + " kola) nije vezan za posao " + jobId + " – " + zastoObrt
+                                          + "; teretnica čeka tovarni list (CIM/CUV) istog voza.");
+                        jobId = null;
+                    }
+                    // v3.3.5 (C3): zahtev za OM broj nije CIT 23 – ne primenjuje „samo CIT 23“ (samo dopuna teretnice istih kola i RID)
+                    if (jobId.HasValue && (natovarenSpisak || JeZahtevZaOm(m.Naslov) || JeZahtevZaOm(System.IO.Path.GetFileNameWithoutExtension(glavni.Fajl ?? "")))) kakoSamo = null;
+                    else if (jobId.HasValue) kakoSamo = "ista kola kao posao " + jobId;
+                    else if (natovarenSpisak)
+                        ishod.Interno.Add("Upisan spisak bez posla: „" + System.IO.Path.GetFileName(glavni.Fajl ?? "") + "“ (" + spisak.Kola.Count + " natovarenih kola) – nema tovarnog lista istog voza; "
+                                          + "CIM/CUV koji stigne kasnije pripaja teretnicu svom poslu.");
                     else if (PosaoUlaskaPoStanicama(spisak, out var opisSt) is int jSt) { jobId = jSt; kakoSamo = opisSt; poStanicama = true; }
                     else
                         ishod.Interno.Add("Upisan spisak bez posla: „" + System.IO.Path.GetFileName(glavni.Fajl ?? "") + "“ (" + spisak.Kola.Count + " kola"
@@ -600,18 +659,38 @@ VALUES (@j, @d, @t, @mid, @m, @vr, @vt, @z, @v, @r, @jez, @p" + (saGrupom ? ", @
         private (string tip, string vrednost) TipZaBazu(Radionica.Dogadjaj d)
         {
             // v3.3.4 (registar R-L130, R-L136): OTKAZ_VOZA i PRIJEM_PLAN – bez proširenog ograničenja tipa kao OSTALO_VAZNO sa opisom (šema se ne menja)
-            if (d.Tip != "KOLA_ISKLJUCENA" && d.Tip != "POZICIJA" && d.Tip != "BROJ_AVIZE" && d.Tip != "OTKAZ_VOZA" && d.Tip != "PRIJEM_PLAN") return (d.Tip, d.Vrednost);
+            // v3.3.5 (A2, UID 1937 – CHECK CK_tmpJobsDogadjaj_Tip): SVAKI tip se proverava prema ograničenju baze; tip koji baza ne zna
+            // ide kao OSTALO_VAZNO sa opisom – jedan događaj nikad ne obara upis celog maila.
             // ograničenje tipa (OP_918/OP_926): definicija se čita jednom; bez ograničenja – svaki tip je dozvoljen
+            // v3.3.5 (A2, UID 1937): nalog servera (svc) NE VIDI definiciju ograničenja (bez VIEW DEFINITION → NULL), pa je 3.3.4 zaključivala
+            // „svaki tip je dozvoljen“ i upisala PRIJEM_PLAN → CHECK 547 → rollback celog maila. Nevidljiva definicija = poznata lista OP_926.
             if (definicijaTipaDogadjaja == null)
-                definicijaTipaDogadjaja = Skalar("SELECT definition FROM sys.check_constraints WHERE name = N'CK_tmpJobsDogadjaj_Tip'") as string ?? "*";
-            if (definicijaTipaDogadjaja == "*" || definicijaTipaDogadjaja.Contains("'" + d.Tip + "'")) return (d.Tip, d.Vrednost);
+            {
+                var postoji = Skalar("SELECT 1 FROM sys.objects WHERE name = N'CK_tmpJobsDogadjaj_Tip'") != null
+                              || Skalar("SELECT OBJECT_ID(N'planiranje.tmpJobsDogadjaj', N'U')") != null;
+                definicijaTipaDogadjaja = Skalar("SELECT definition FROM sys.check_constraints WHERE name = N'CK_tmpJobsDogadjaj_Tip'") as string
+                                          ?? (postoji ? TipoviOp926 : "*");
+            }
+            return TipZaOgranicenje(d, definicijaTipaDogadjaja);
+        }
+
+        /// <summary>v3.3.5 (A2): tipovi koje dozvoljava CK_tmpJobsDogadjaj_Tip posle OP_926 (kada nalog ne vidi definiciju ograničenja).</summary>
+        internal const string TipoviOp926 = "'ETA','ETD','DOLAZAK','POLAZAK','KASNJENJE','OTKACENA_KOLA','KOLA_ISKLJUCENA','BROJ_KOLA','ID_NAJAVE','BROJ_VOZA','BROJ_AVIZE','MRN','POZICIJA','OSTALO_VAZNO'";
+
+        /// <summary>v3.3.5 (A2): tip i vrednost za datu definiciju ograničenja („*“ = bez ograničenja) – izdvojeno radi testa.</summary>
+        internal static (string tip, string vrednost) TipZaOgranicenje(Radionica.Dogadjaj d, string definicija)
+        {
+            if (definicija == "*" || definicija.Contains("'" + d.Tip + "'")) return (d.Tip, d.Vrednost);
             switch (d.Tip)
             {
                 case "KOLA_ISKLJUCENA": return ("OTKACENA_KOLA", ("isključiti: " + d.Vrednost).Trim());
                 case "BROJ_AVIZE": return ("OSTALO_VAZNO", (PrefiksAvize + d.Vrednost).Trim());
                 case "OTKAZ_VOZA": return ("OSTALO_VAZNO", string.IsNullOrEmpty(d.Vrednost) ? Radionica.IzvlacenjeDogadjaja.OpisOtkaza : d.Vrednost);
                 case "PRIJEM_PLAN": return ("OSTALO_VAZNO", string.IsNullOrEmpty(d.Vrednost) ? Radionica.IzvlacenjeDogadjaja.OpisPrijema : d.Vrednost);
-                default: return ("OSTALO_VAZNO", ("pozicija: " + d.MestoTekst + (string.IsNullOrEmpty(d.Vrednost) ? "" : "; " + d.Vrednost)).Trim());
+                case "POZICIJA": return ("OSTALO_VAZNO", ("pozicija: " + d.MestoTekst + (string.IsNullOrEmpty(d.Vrednost) ? "" : "; " + d.Vrednost)).Trim());
+                default:
+                    var opis = (d.Tip.ToLowerInvariant().Replace('_', ' ') + ": " + (d.Vrednost ?? "") + (string.IsNullOrEmpty(d.MestoTekst) ? "" : " (" + d.MestoTekst + ")")).Trim().TrimEnd(':');
+                    return ("OSTALO_VAZNO", opis);
             }
         }
 
@@ -1316,12 +1395,17 @@ OUTPUT INSERTED.ID VALUES (@mid, @uid, @san, @pos, @nas, @pri, @ime, @h, @tip, @
 
         private readonly Dictionary<string, bool> razloziIstorije = new Dictionary<string, bool>(StringComparer.Ordinal);
 
+        /// <summary>v3.3.5 (A2): razlozi koje dozvoljava CK_tmpJobsIstorija_Razlog (stanje baze 2.12.2026).</summary>
+        internal const string RazloziOp925 = "'PREBACENO_U_NAJAVU','IZRACUNATO','RUCNO','PAR_GRUPA','CIT18_BEZ_ORIGINALA','CIT18','DOGADJAJ','PONOVLJEN_MAIL','POVRATAK_PRAZNIH','CIT7','SPISAK_KOLA','NOVA_VERZIJA_CIM','NOVI_POSAO'";
+
         /// <summary>v3.2.3: razlog istorije koji baza dozvoljava (CK_tmpJobsIstorija_Razlog; novi razlozi dolaze sa OP_925) – inače zamena.</summary>
         internal string RazlogIstorije(string zeljeni, string zamena)
         {
             if (!razloziIstorije.TryGetValue(zeljeni, out var ima))
-                razloziIstorije[zeljeni] = ima = Skalar("SELECT TOP 1 1 FROM sys.check_constraints WHERE name = N'CK_tmpJobsIstorija_Razlog' AND definition LIKE @d", "@d", "%'" + zeljeni + "'%") != null
-                                                  || Skalar("SELECT TOP 1 1 FROM sys.check_constraints WHERE name = N'CK_tmpJobsIstorija_Razlog'") == null;
+                // v3.3.5 (A2): nalog bez VIEW DEFINITION vidi definiciju kao NULL – tada važi poznata lista (OP_925), ne „sve je dozvoljeno“
+                razloziIstorije[zeljeni] = ima = Skalar("SELECT definition FROM sys.check_constraints WHERE name = N'CK_tmpJobsIstorija_Razlog'") is string def
+                    ? def.Contains("'" + zeljeni + "'")
+                    : RazloziOp925.Contains("'" + zeljeni + "'");
             return ima ? zeljeni : zamena;
         }
 
@@ -1626,6 +1710,44 @@ FROM planiranje.tmpJobs j WHERE j.Kreirano >= DATEADD(day, -@dana, SYSDATETIME()
             return jd;
         }
 
+        /// <summary>
+        /// v3.3.5 (C1, B11 – šatl, jedan posao po obrtu): natovaren spisak bez tovarnog lista u mailu sme uz posao samo kada je to isti obrt:
+        /// (a) posao ima tovarni list sa ≥ 80 % istih kola, upisan najviše 3 dana pre maila; ili (b) posao je otvoren dolaskom PRAZNIH istih kola
+        /// (≥ 80 %), a grupa 2 (odlazak) još nema kola. Stara grupa drugog voza/datuma se nikad ne prepisuje.
+        /// </summary>
+        private bool PosaoIstogObrta(int jobId, SpisakKola s, DateTime primljeno, out string zasto, string spisakNaslov = null)
+        {
+            zasto = "";
+            var kolaS = s.Kola.Select(k => BrojKolaUic.Cifre(k.Broj)).Where(x => x.Length == 12).Distinct().ToList();
+            var j = Red("SELECT BrojKola1, Neto1, Tara1, BrojKola2, Kreirano, Izmenjeno, StanjeGrupe2 = " + (ImaKolonu("tmpJobs", "StanjeGrupe2") ? "StanjeGrupe2" : "CAST(NULL AS varchar(20))") + " FROM planiranje.tmpJobs WHERE ID = @j", "@j", jobId);
+            if (j == null || j.Count == 0) { zasto = "posao ne postoji"; return false; }
+            DateTime? Dt(object v) => v is DateTime d ? d : (DateTime?)null;
+            // vreme posla = poslednji primljen mail posla (ne vreme upisa – ponovna obrada arhive upisuje sada)
+            var poslednje = Dt(Skalar("SELECT MAX(Primljeno) FROM planiranje.tmpDokument WHERE JobID = @j" + Iz(), "@j", jobId)) ?? Dt(j["Izmenjeno"]) ?? Dt(j["Kreirano"]) ?? DateTime.MinValue;
+            foreach (var z in ZapisiTl(jobId).Values)
+            {
+                var kz = z.Kola.Select(BrojKolaUic.Cifre).Where(x => x.Length == 12).ToList();
+                if (kz.Count > 0 && kolaS.Count > 0 && UdeoIstihKola(kz, kolaS) >= 0.8 && !z.Prazna && (primljeno - poslednje).TotalDays <= 3) return true;
+            }
+            // (c) aktivna teretnica posla sa ≥ 80 % istih kola iz maila u poslednja 3 dana – nova verzija istog spiska (Odjava 13:49 → CIT 23 15:54, 26G742)
+            foreach (var t in Kolona("SELECT t.ID FROM planiranje.tmpTeretnica t JOIN planiranje.tmpDokument d ON d.ID = t.DokumentID WHERE t.JobID = @j AND ISNULL(t.Zamenjena, 0) = 0 AND d.Primljeno >= DATEADD(day, -3, @t)", "@j", jobId, "@t", primljeno).Select(int.Parse))
+            {
+                var kt = Kolona("SELECT BrojKola FROM planiranje.tmpTeretnicaStavke WHERE BrojTeretnice = @t", "@t", t).Select(BrojKolaUic.Cifre).Where(x => x.Length == 12).ToList();
+                if (kt.Count > 0 && kolaS.Count > 0 && UdeoIstihKola(kt, kolaS) >= 0.8) return true;
+            }
+            // (d) natovaren list posla istog broja voza (r8 / naslov spiska) iz maila u poslednja 3 dana
+            if ((primljeno - poslednje).TotalDays <= 3)
+                foreach (var z in ZapisiTl(jobId).Values.Where(z => !z.Prazna && !string.IsNullOrEmpty(z.Ref)))
+                    if (IstiVozOznake(z.Ref, s.BrojVoza) || IstiVozOznake(spisakNaslov ?? "", z.Ref)) return true;
+            var kolaJ = KolaPosla(jobId).Select(BrojKolaUic.Cifre).Where(x => x.Length == 12).ToList();
+            var prazanDolazak = j["BrojKola1"] is int k1 && k1 > 0 && (j["Neto1"] == null || Convert.ToDecimal(j["Neto1"]) == 0m) && j["Tara1"] != null && Convert.ToDecimal(j["Tara1"]) > 0m;
+            var g2Prazna = !(j["BrojKola2"] is int k2 && k2 > 0) && Skalar("SELECT TOP 1 ID FROM planiranje.tmpTeretnica WHERE JobID = @j AND Grupa = 2 AND ISNULL(Zamenjena, 0) = 0", "@j", jobId) == null;
+            if (prazanDolazak && g2Prazna && kolaJ.Count > 0 && kolaS.Count > 0 && UdeoIstihKola(kolaJ, kolaS) >= 0.8) return true;
+            zasto = !prazanDolazak ? "posao nije otvoren dolaskom praznih istih kola i nema tovarni list ovih kola iz poslednja 3 dana (drugi obrt šatla)"
+                  : !g2Prazna ? "grupa 2 posla već ima kola (drugi voz)" : "kola se ne poklapaju (< 80 %)";
+            return false;
+        }
+
         /// <summary>v2.9.2: posao samo praznih kola (NHM 9921/9922, CUV) – svi zapisi tovarnih listova su prazna kola.</summary>
         private bool PosaoPraznih(int jobId)
         {
@@ -1830,7 +1952,12 @@ OUTPUT INSERTED.ID VALUES (@j, @b, 1, 0, 0, 0, @kor, @nap, 0, @d, 1, @ks, @kp, @
                 var (prStari, opisStarog) = PrioritetTeretnice(tid.Value, d);
                 var istiIzvor = tidPoKljucu == tid && string.Equals(System.IO.Path.GetFileName(d?.Fajl ?? ""), opisStarog, StringComparison.OrdinalIgnoreCase);
                 var (r25Nova, r25Stara) = SlaganjeSaR25(jobId, nove, stare.Values.ToList());
-                if (!NovaVerzijaBolja(prNovi, prStari, nove.Count, stare.Count, istiIzvor, r25Nova, r25Stara, out var zasto))
+                // v3.3.5 (C3, INDEKS 017/031 „ZAHTEV ZA OM BROJ ID 1741/1758“ → „nova verzija teretnice 1797, izmena 12“, tara obrisana): zahtev za OM broj
+                // (RID zahtev infrastrukturi) i svaki spisak BEZ TARE, a postojeća teretnica ima taru, nisu nova verzija – samo popunjavaju prazna polja
+                // istih kola (RID, neto…); tara, redosled i stavke ostaju
+                var samoDopuna = SamoDopunaSpiska(m?.Naslov, d?.Fajl, nove.Select(x => x.Tara), stare.Values.Select(x => x.TryGetValue("Tara", out var tv) ? tv : null));
+                string zasto = samoDopuna;
+                if (samoDopuna != null || !NovaVerzijaBolja(prNovi, prStari, nove.Count, stare.Count, istiIzvor, r25Nova, r25Stara, out zasto))
                 {
                     var (dopunjeno, ispravljeno) = DopuniPostojecuTeretnicu(tid.Value, jobId, nove, stare, dokId, System.IO.Path.GetFileName(d?.Fajl ?? ""));
                     var ukupnoKola = stare.Count + ispravljeno;
@@ -1857,6 +1984,8 @@ OUTPUT INSERTED.ID VALUES (@j, @b, 1, 0, 0, 0, @kor, @nap, 0, @d, 1, @ks, @kp, @
                     if (!stare.TryGetValue(st.BrojKola, out var red)) { DodajStavku(tid.Value, st, dokId); Istorija(jobId, tid, "BrojKola", null, st.BrojKola, dokId, "SPISAK_KOLA", "dodata kola"); izmena++; continue; }
                     var kol = st.Kolone();
                     var raz = Uporedi(red, kol, kol.Keys);
+                    // v3.3.5 (C2/C3): prazna ili nulta vrednost novog spiska nikad ne briše popunjenu taru, dužinu, seriju, osovine, NHM ni RID postojeće stavke
+                    raz = raz.Where(k => !(NeBriseSe.Contains(k) && PraznaVrednost(kol[k]) && !PraznaVrednost(red[k]))).ToList();
                     // novija verzija ima prednost nad starijom; OCR skena ne gazi popunjenu vrednost iz Excel-a (izvor stavke = njen dokument)
                     if (ocr && Tabela(ImeDokumenta(red["DokumentID"]) ?? (staraTabela ? ".xlsx" : "")))
                     { var pre = raz.Count; raz = raz.Where(k => red[k] == null || red[k] is DBNull || (red[k] is decimal dv && dv == 0)).ToList(); zadrzano += pre - raz.Count; }
@@ -1984,6 +2113,40 @@ OUTPUT INSERTED.ID VALUES (@j, @b, 1, 0, 0, 0, @kor, @nap, 0, @d, 1, @ks, @kp, @
             bool Isto(decimal a, decimal b) => a > 0 && b > 0 && Math.Abs(a - b) <= 0.01m * b;
             return reference.Any(r => Isto(neto, r) || Isto(tara, r) || Isto(neto + tara, r));
         }
+
+        /// <summary>
+        /// v3.3.5 (C3): spisak koji samo dopunjuje postojeću teretnicu (razlog) ili null. Zahtev za OM broj (RID zahtev infrastrukturi – naslov / ime fajla
+        /// „ZAHTEV ZA OM“, „OM broj“) nikad nije nova verzija; spisak bez tare (sve 0) ne zamenjuje teretnicu koja ima taru.
+        /// </summary>
+        internal static string SamoDopunaSpiska(string naslov, string fajl, IEnumerable<decimal> taraNovih, IEnumerable<object> taraStarih)
+        {
+            if (JeZahtevZaOm(naslov) || JeZahtevZaOm(System.IO.Path.GetFileNameWithoutExtension(fajl ?? "")))
+                return "je zahtev za OM broj (RID zahtev infrastrukturi), a ne nova verzija spiska";
+            decimal D(object v) => v == null || v is DBNull ? 0 : Convert.ToDecimal(v, CultureInfo.InvariantCulture);
+            if (taraNovih.All(x => x <= 0) && taraStarih.Any(x => D(x) > 0)) return "nema tare (postojeća teretnica je ima)";
+            return null;
+        }
+
+        /// <summary>v3.3.5 (B6): kola čija tara nije smislena (van 8–45 t) – tara se briše sa spiska (ne upisuje), vraća opis „broj (tara t)“.</summary>
+        internal static List<string> TaraVanOpsega(SpisakKola s)
+        {
+            var l = new List<string>();
+            foreach (var k in s.Kola.Where(k => k.TaraKg.HasValue && k.TaraKg.Value > 0 && (k.TaraKg.Value < 8000 || k.TaraKg.Value > 45000)))
+            {
+                l.Add(BrojKolaUic.ZaTeretnicu(k.Broj) + " (" + (k.TaraKg.Value / 1000).ToString("0.###", CultureInfo.InvariantCulture) + " t)");
+                k.TaraKg = null;
+            }
+            return l;
+        }
+
+        /// <summary>v3.3.5 (C2/C3): kolone stavke koje prazna vrednost novog spiska ne briše.</summary>
+        internal static readonly HashSet<string> NeBriseSe = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Tara", "Duzina", "Serija", "BrojOsovina", "VRNP", "RID" };
+
+        internal static bool PraznaVrednost(object v) => v == null || v is DBNull || (v is decimal dv && dv == 0) || (v is double dd && dd == 0) || (v is string sv && sv.Trim().Length == 0);
+
+        /// <summary>v3.3.5 (C3): „ZAHTEV ZA OM BROJ ID 1741“, „Zahtev za OM broj“, „OM broj – zahtev“.</summary>
+        internal static bool JeZahtevZaOm(string t) =>
+            Regex.IsMatch(Saobracaj.Common.Text.TekstUtil.Kljuc(t ?? ""), @"(?<![a-z])zahtev\w*\s+za\s+om(?![a-z])|(?<![a-z])om\s+broj\w*\s+zahtev|(?<![a-z])zahtev\w*\s+om\s+broj");
 
         /// <summary>
         /// v3.3.3 (A1): nova verzija spiska zamenjuje postojeću teretnicu samo kada je bar jednako dobra: izvor istog ili višeg prioriteta (manji broj),
@@ -2199,6 +2362,22 @@ FROM planiranje.tmpTeretnicaStavke s JOIN planiranje.tmpTeretnica t ON t.ID = s.
             PrimeniPromene(jobId, stari, p, new List<string> { "Stanica2ID" }, new List<string>(), dokId, "SPISAK_KOLA", null);
         }
 
+        /// <summary>
+        /// v3.3.5 (C1/C2): oznaka voza iz reference teretnice („voz 280“, „Odjava natovarenih vagona - voz br. 26G742 …“) je isti voz kao broj voza / referenca lista
+        /// („280F“, „280 F“, „26G742“): cela oznaka u tekstu, ili isti broj voza (cifre) kada se oznake razlikuju samo slovom E/F i razmakom.
+        /// </summary>
+        internal static bool IstiVozOznake(string tekstTeretnice, string voz)
+        {
+            var v = NormOznaka(voz ?? "");
+            if (v.Length < 3 || !Regex.IsMatch(v, @"\d")) return false;
+            var cele = CeleOznake(tekstTeretnice ?? "");
+            if (cele.Contains(v)) return true;
+            var mv = Regex.Match(v, @"^(\d{2,5})[EF]?$");
+            if (!mv.Success) return false;
+            var b = mv.Groups[1].Value.TrimStart('0');
+            return cele.Any(x => Regex.Match(x, @"^(\d{2,5})[EF]?$") is var mx && mx.Success && mx.Groups[1].Value.TrimStart('0') == b);
+        }
+
         /// <summary>Nepovezane teretnice (spisak pre tovarnog lista) za posao: isti voz, ista kola, r62 ili isti dosije. Vraća broj povezanih.</summary>
         private int PoveziNepovezane(int jobId, PodaciPosla p, MailZaUpis m, IshodUpisa ishod)
         {
@@ -2212,8 +2391,11 @@ FROM planiranje.tmpTeretnicaStavke s JOIN planiranje.tmpTeretnica t ON t.ID = s.
             foreach (var t in nepovezane)
             {
                 var razlog = "";
+                var ref8 = p.V.TryGetValue("Referenca", out var rv) ? rv as string ?? "" : "";
                 if (t.kp.Length > 0 && t.kp == p.KljucPosiljke) razlog = "r62";
                 else if (p.BrojVoza.Length > 0 && (ExcelCitac.BrojVoza(t.ref_) == p.BrojVoza || t.kljuc.StartsWith("voz:" + p.BrojVoza + "#"))) razlog = "broj voza " + p.BrojVoza;
+                // v3.3.5 (C1/C2: „voz 280“ ↔ CIM 280F, „Odjava … voz br. 26G742“ ↔ CIM 26G742): isti voz i kada se oznaka piše drugačije (280 = 280F = „280 F“)
+                else if (IstiVozOznake(t.ref_, p.BrojVoza) || IstiVozOznake(t.ref_, ref8)) razlog = "broj voza " + (p.BrojVoza.Length > 0 ? p.BrojVoza : ref8);
                 else if (p.Kola.Count > 0)
                 {
                     var kola = Kolona("SELECT BrojKola FROM planiranje.tmpTeretnicaStavke WHERE BrojTeretnice = @t", "@t", t.id).Select(BrojKolaUic.Cifre).ToList();
@@ -2256,8 +2438,20 @@ WHERE e.JobID IS NULL AND e.DokumentID IN (SELECT d2.ID FROM planiranje.tmpDokum
             return v;
         }
 
+        /// <summary>v3.3.5 (A2): prva SQL greška u tekućoj transakciji (deadlock 1205 i sl.) – pravi uzrok kada kasnije padne „SqlTransaction has completed“.</summary>
+        internal SqlException PrvaSqlGreska;
+
+        private T Sql<T>(Func<T> f)
+        {
+            try { return f(); }
+            catch (SqlException ex) { if (PrvaSqlGreska == null) PrvaSqlGreska = ex; throw; }
+        }
+
         private SqlCommand Komanda(string sql, params object[] arg)
         {
+            // v3.3.5 (A2): transakcija koju je server već vratio (deadlock, XACT_ABORT) se nikad više ne koristi
+            if (tx != null && tx.Connection == null)
+                throw new UpisPrekinutException(PrvaSqlGreska);
             var cmd = new SqlCommand(Sifarnici.Tmp(sql, Prefiks), c, tx) { CommandTimeout = 120 };
             for (int i = 0; i + 1 < arg.Length; i += 2)
             {
@@ -2269,14 +2463,14 @@ WHERE e.JobID IS NULL AND e.DokumentID IN (SELECT d2.ID FROM planiranje.tmpDokum
             return cmd;
         }
 
-        private void Izvrsi(string sql, params object[] arg) { using (var cmd = Komanda(sql, arg)) cmd.ExecuteNonQuery(); }
-        private int IzvrsiBroj(string sql, params object[] arg) { using (var cmd = Komanda(sql, arg)) return cmd.ExecuteNonQuery(); }
+        private void Izvrsi(string sql, params object[] arg) { using (var cmd = Komanda(sql, arg)) Sql(() => cmd.ExecuteNonQuery()); }
+        private int IzvrsiBroj(string sql, params object[] arg) { using (var cmd = Komanda(sql, arg)) return Sql(() => cmd.ExecuteNonQuery()); }
 
         private object Skalar(string sql, params object[] arg)
         {
             using (var cmd = Komanda(sql, arg))
             {
-                var v = cmd.ExecuteScalar();
+                var v = Sql(() => cmd.ExecuteScalar());
                 return v is DBNull ? null : v;
             }
         }
@@ -2285,8 +2479,12 @@ WHERE e.JobID IS NULL AND e.DokumentID IN (SELECT d2.ID FROM planiranje.tmpDokum
         {
             var red = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
             using (var cmd = Komanda(sql, arg))
-            using (var r = cmd.ExecuteReader())
-                if (r.Read()) for (int i = 0; i < r.FieldCount; i++) red[r.GetName(i)] = r.IsDBNull(i) ? null : r.GetValue(i);
+                Sql(() =>
+                {
+                    using (var r = cmd.ExecuteReader())
+                        if (r.Read()) for (int i = 0; i < r.FieldCount; i++) red[r.GetName(i)] = r.IsDBNull(i) ? null : r.GetValue(i);
+                    return 0;
+                });
             return red;
         }
 
@@ -2294,8 +2492,12 @@ WHERE e.JobID IS NULL AND e.DokumentID IN (SELECT d2.ID FROM planiranje.tmpDokum
         {
             var l = new List<string>();
             using (var cmd = Komanda(sql, arg))
-            using (var r = cmd.ExecuteReader())
-                while (r.Read()) if (!r.IsDBNull(0)) l.Add(Convert.ToString(r.GetValue(0), CultureInfo.InvariantCulture));
+                Sql(() =>
+                {
+                    using (var r = cmd.ExecuteReader())
+                        while (r.Read()) if (!r.IsDBNull(0)) l.Add(Convert.ToString(r.GetValue(0), CultureInfo.InvariantCulture));
+                    return 0;
+                });
             return l;
         }
     }

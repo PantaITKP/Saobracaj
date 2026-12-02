@@ -229,7 +229,8 @@ namespace Saobracaj.Agent.CimProvera.Tests
             ["R58A"] = s => { s.C.R58a = F(new UgovorniPrevoznik(), "- / -"); s.C.R62.Preduzece = "2154"; },   // r62 = 3212 → KP2
             // v3.1 (odluka 1.1): R62 (greška) samo za PRAZNU rubriku na overenom listu; nepotpuna rubrika je R62-OBLIK (upozorenje)
             ["R62"] = s => { s.C.R62 = new Identifikacija(); s.C.ElektronskiIspis = true; s.C.NapomenaIspisa = true; },
-            ["R62-OBLIK"] = s => { s.C.R62.Zemlja = ""; s.C.R62.Stanica = ""; s.C.R62.Preduzece = ""; },
+            // v3.3.5 (B7): nepotpuna r62 je GREŠKA (R62-OBLIK sa težinom „error“); upozorenje iz JSON-a ostaje samo za oblik broja (bez crtice pred kontrolnom cifrom)
+            ["R62-OBLIK"] = s => { s.C.R62.Broj = "161400"; },
             ["R21-DESC"] = s => { s.C.R21.ZaostaliTekstSablona = true; s.C.R21.ZaostaliTekst = "XXXX naziv robe"; },
             ["R21-UTI"] = s => s.C.R21.Uti.Add(new Uti { Tip = "22G1" }),
             ["R21-IMDG"] = s => { s.C.R23 = F(new TekstRubrika(), "X"); s.C.R21.UnBrojevi.Add("1203"); s.C.PomorskaDeonica = true; },
@@ -268,7 +269,8 @@ namespace Saobracaj.Agent.CimProvera.Tests
             ["X25"] = s => { s.C.R29.Datum = "2026-11-16"; s.C.R16.Datum = "2026-11-16"; },
             ["KP57"] = s => { Inostrani(s); BezKpUR7iR13(s.C); s.C.R62.Preduzece = "2154"; s.C.R58a.Sifra = "2154"; s.C.R58a.Naziv = "SŽ Cargo"; s.C.R58a.Tekst = "2154 SŽ Cargo"; s.C.R57.Prevoznici.Clear(); s.C.R57.Tekst = "2154 SŽ Cargo"; },
             ["KP2"] = s => s.C.R58a = F(new UgovorniPrevoznik { Sifra = "2154", Naziv = "VTG Railtrain" }, "2154 VTG Railtrain"),
-            ["KP3"] = s => { s.C.R13.Stavke[0].Tekst = "SŽ Cargo, Niš - Dimitrovgrad"; BezKpVanR13(s); },   // v3.0.2: KP nigde – greška (KP u r57/r58a/r7 – upozorenje)
+            ["KP3"] = s => { s.C.R13.Stavke[0].Tekst = "SŽ Cargo, Niš - Dimitrovgrad"; BezKpVanR13(s); s.C.ElektronskiIspis = true; s.C.NapomenaIspisa = true; },   // v3.3.5 (B8): KP nije u r13 – greška na overenom listu (radna verzija: upozorenje)
+            ["KP7"] = s => { s.C.R7 = F(new ListaRubrika { Stavke = { new SifraTekst { Sifra = "16", Tekst = "Platilac za deonicu SRB: Lokomotiva d.o.o." } } }, "16 Platilac za deonicu SRB: Lokomotiva d.o.o."); s.C.ElektronskiIspis = true; s.C.NapomenaIspisa = true; },   // v3.3.5 (B8): r7 bez KP – greška na overenom listu
             ["KP7-PLATILAC"] = s => s.C.R7 = F(new ListaRubrika { Stavke = { new SifraTekst { Sifra = "16", Tekst = "Frachtzahler HU: Kombinovani prevoz" } } }, "16 Frachtzahler HU: Kombinovani prevoz"),
             ["KP7-NIJE-PLATILAC"] = s => s.C.R7 = F(new ListaRubrika { Stavke = { new SifraTekst { Sifra = "16", Tekst = "Frachtzahler SRB: Kombinovani prevoz" } } }, "16 Frachtzahler SRB: Kombinovani prevoz"),
             ["KP7-NEJASNO"] = s => s.C.R7 = F(new ListaRubrika { Stavke = { new SifraTekst { Sifra = "16", Tekst = "IŽS: KP 3212" } } }, "16. IŽS: KP 3212"),
@@ -474,6 +476,9 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.AreEqual(Tezina.Upozorenje, u.Tezina);
             StringAssert.Contains(u.Tekst, "navesti KP i u rubrici 13");
             BezKpVanR13(bez);
+            // v3.3.5 (B8): KP3 je GREŠKA na overenom listu (pravilo pečata – radna verzija bez pečata: upozorenje)
+            Assert.AreEqual(Tezina.Upozorenje, Prvi(Proveri(bez), "KP3").Tezina);
+            bez.C.ElektronskiIspis = true; bez.C.NapomenaIspisa = true;
             Assert.AreEqual(Tezina.Greska, Prvi(Proveri(bez), "KP3").Tezina);
         }
 

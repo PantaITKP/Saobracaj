@@ -103,7 +103,9 @@ namespace Saobracaj.Agent.CimProvera.Tests
             var d1853 = new StranaPara { Grupa = 1, BrojKola = 30, Partner = 2331, Vozovi = UpisUBazu.VozoviIzTeksta("CUV for train no. 269 Zrenjanin - Poggio Rusco.pdf") };
             var o288 = new StranaPara { Grupa = 2, Partner = 2331, VlakR15 = v, Vozovi = UpisUBazu.VozoviIzTeksta("288F") };
             var o = UpisUBazu.OceniPar(d1853, o288);
-            Assert.IsTrue(o.Spoji && o.Jak, string.Join(", ", o.Znaci) + " | " + string.Join(", ", o.Sukobi));
+            // v3.3.5 (B12, odluka 2.12.): broj voza X presuđuje – 281 ≠ 269 je sukob; N = 30 sam nije znak
+            Assert.IsFalse(o.Spoji, string.Join(", ", o.Znaci) + " | " + string.Join(", ", o.Sukobi));
+            StringAssert.Contains(string.Join("; ", o.Sukobi), "r15 odlaska: vlak br. 281");
             // 2605 (279E, 27 kola, povratak praznih posle 279F – posao 2157) ↔ 2606: partner i prepiska nisu dovoljni, r15 (30 vagona / vlak 281) ne potvrđuje – sukob
             var d2605 = new StranaPara { Grupa = 1, BrojKola = 27, Partner = 2331, Vozovi = UpisUBazu.VozoviIzTeksta("Train no: 279E"), Oznake = new HashSet<string>(UpisUBazu.KljuceviPara("279E")), PovratakVoza = "279E" };
             var oo = UpisUBazu.OceniPar(d2605, o288, true);

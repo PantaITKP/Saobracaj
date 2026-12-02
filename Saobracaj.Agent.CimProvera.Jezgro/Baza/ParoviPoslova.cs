@@ -26,7 +26,12 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 .Select(BrojKolaUic.Cifre).Where(x => x.Length == 12).Distinct().ToList();
 
         /// <summary>Glavna stanica (OP_Stanice.DuplikatOd) – duplikat i glavna stanica su ista Stanica2.</summary>
-        private int? GlavnaStanica(int? id) => id.HasValue && sif != null && sif.Duplikati.TryGetValue(id.Value, out var g) ? g : id;
+        private int? GlavnaStanica(int? id) => Cvor(id.HasValue && sif != null && sif.Duplikati.TryGetValue(id.Value, out var g) ? g : id);
+
+        /// <summary>v3.3.5 (B10, odluka 2.12., R-L228): Bor (OP_Stanice 55) i Bor teretna (56) su isti čvor za Stanica2 i spajanje – upisuje se 56.</summary>
+        internal const int BorStanica = 55, BorTeretna = 56;
+
+        internal static int? Cvor(int? id) => id == BorStanica ? BorTeretna : id;
 
         private sealed class PosaoZaPar
         {

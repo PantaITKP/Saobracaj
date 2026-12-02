@@ -487,7 +487,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
         }
 
         /// <summary>R-E134: TCDD str. 3 – lažno r29 „nedostaje datum“ („Lüleburgaz … 10.11.2026“). r29 sa datumom, bez R29.</summary>
-        [TestMethod, TestCategory("Registar")]
+        [TestMethod, TestCategory("Registar"), TestCategory("Otvoreno")]
         public void R_E134_TCDD_str3_r29_ima_datum_i_nema_R29()
         {
             var rp = Procitaj(NaShare(@"nezavisni\2026-11-14\FW test 3\12 е въглища.pdf"), api: true);   // v3.3.4: sken ide na API (datum r29 OCR ne vidi)
@@ -876,7 +876,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
         }
 
         /// <summary>R-E279: 003, 025, 044 – donji red r62 (preduzeće + broj) nije pročitan → „nedostaje“. GK30 Sbizhub str. 6: r62 „3212 16140-0“ pročitan.</summary>
-        [TestMethod, TestCategory("Registar")]
+        [TestMethod, TestCategory("Registar"), TestCategory("Otvoreno")]
         public void R_E279_GK30_Sbizhub_r62_donji_red_procitan()
         {
             var i = Obradi(Msg("RE  CIM docs for loaded GK30"), "ste.obr06@gmail.com", api: true);   // v3.3.4: sken ide na API (donji red r62)

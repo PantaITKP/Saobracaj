@@ -564,7 +564,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.Inconclusive("Čeka odluku korisnika (otvorena_pitanja E4 / OTVORENA_PITANJA_01.12 F4) – očekivani ishod nije određen.");
         }
 
-        [TestMethod]
+        [TestMethod, TestCategory("Otvoreno")]
         public void R_L106_skenirani_Wykaz_wagonow_28_kola_UID_1087()
         {
             // 1854 (UID 1087): skenirani Wykaz wagonów (28 kola) nije pročitan → grupa 1: 28 kola, 1.119,6 / 626,25 / 1.745,85
@@ -576,6 +576,30 @@ namespace Saobracaj.Agent.CimProvera.Tests
             var sp = i.Provera.Dokumenti.Where(x => x.Tip == TipDokumenta.SpisakKola).SelectMany(x => x.Spisak).ToList();
             Assert.AreEqual(1119600, sp.Sum(s => s.Kola.Sum(k => k.NetoKg ?? 0)), 1000);
             Assert.AreEqual(626250, sp.Sum(s => s.Kola.Sum(k => k.TaraKg ?? 0)), 1000);
+        }
+
+        [TestMethod]
+        public void R_L278a_PKP_tekst_PDF_natpis_polja_nazwa_nije_naziv_UID_1805()
+        {
+            // 3.3.5 (nacrt t. 7): r1 „(nazwa, — / PL NTA SPÓŁKA Z O.O. …“ – natpis polja nije naziv, „PL“ je zemlja; bez lažne GREŠKE R1
+            var m = Mail(1805);
+            var i = Proveri(PriloziMaila(m, x => x.IndexOf("CIM", StringComparison.OrdinalIgnoreCase) >= 0), "priprema@kprevoz.co.rs", new DateTime(2026, 12, 1), m.Subject);
+            var nal = Svi(i.Provera).ToList();
+            Assert.IsFalse(nal.Any(n => n.Pravilo == "R1" && n.Tezina == Tezina.Greska), string.Join(" | ", nal.Select(n => n.Pravilo + " " + n.Tezina)));
+            var c = i.Provera.Listovi.First(l => l.Cim != null).Cim;
+            StringAssert.StartsWith(c.R1.Naziv, "NTA");
+            Assert.AreEqual("PL", c.R1.SifraZemlje);
+        }
+
+        [TestMethod, TestCategory("Otvoreno")]
+        public void R_L278_PKP_tekst_PDF_r7_i_NHM_sa_spiska_UID_1805()
+        {
+            // 3.3.5 OTVORENO (nacrt t. 7): r7 tekst-PDF-a PKP („16 Frachtzahler für HU+RS Strecken ist Firma Rail&Sea Logistics GmbH … KP RS 3212“) se ne razlaže
+            // (lažna KP7-PLATILAC), NHM 4810923000 sa spiska (str. 3–9) se ne čita (lažne R21/R24 – r18 „wg. wykazu wagonowego / siehe Wagenliste“)
+            var m = Mail(1805);
+            var i = Proveri(PriloziMaila(m, x => x.IndexOf("CIM", StringComparison.OrdinalIgnoreCase) >= 0), "priprema@kprevoz.co.rs", new DateTime(2026, 12, 1), m.Subject);
+            var gr = Svi(i.Provera).Where(n => n.Tezina == Tezina.Greska && (n.Pravilo == "KP7-PLATILAC" || n.Pravilo == "R21" || n.Pravilo == "R24")).Select(n => n.Pravilo).ToList();
+            Assert.AreEqual(0, gr.Count, string.Join(", ", gr));
         }
 
         [TestMethod]
@@ -991,7 +1015,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
                 + ", nalazi: " + string.Join("; ", los.Select(n => n.Pravilo + " r" + n.Rubrika + " " + n.Tezina)));
         }
 
-        [TestMethod]
+        [TestMethod, TestCategory("Otvoreno")]
         public void R_L221_spisak_iz_TAD_str_2_UID_1691()
         {
             // 2403 (UID 1691): str. 2 TAD-a (CIT 23) „nije spisak – 0 kola“, lažni R18-SPISAK/X26 → spisak iz TAD str. 2, bez R18-SPISAK/X26

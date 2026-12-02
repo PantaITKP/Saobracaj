@@ -41,7 +41,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         /// <summary>v3.3.4 (E1, E2): sken tovarnog lista uvek ide na API, a kod neslaganja sa OCR-om važi API (posle provere). Testovi bez API-ja ne zavise od ovoga.</summary>
         public static bool ApiPrvoNaSkenu = true;
 
-        public const string VerzijaCitaca = "L37";   // v3.3.4 (L37: API vrednost koja je OCR tekst druge rubrike ne zamenjuje OCR, r8 iz API-ja nije adresa; L36: API r7 koja je spisak priloga se ne prihvata; L35: pečat se ne traži van okvira r58a, r8 iz API-ja kada OCR r8 nema cifara; L34: API prvo na skenu lista i API ima prednost kod neslaganja, tabela kola – broj bez kontrolne cifre, kg/t, kolone koda; L33: oznaka KP iz primerka lista; L32): maska boje strane (plavi/ljubičasti otisak pečata u r58a), besmislen OCR rubrike ustupa API-ju, CIT 23 sa skena (kolone po zaglavlju, red zbira, NHM iz zaglavlja). L31 v3.3.2: teretnica stranog prevoznika (HŽ) je spisak, dva lista u PDF-u po masama r25 / primerci istog lista po sadržaju, brza carinska strana. L30 v3.3.0: tekst PDF-a ima prednost nad OCR-om, poljski spisak (Wykaz wagonów), strana sa kolima i masama je spisak, K501 (domaći list), RTF. L29 v3.2: listovi CIM kompleta (veliki broj lista + ista r62 = isti list), čitanje preko API-ja. L28 v3.1: obrazac CIM ima prednost nad pomenom spiska/fakture (40+ natpisa), strana sa više brojeva kola je spisak (ne CUV po imenu fajla), donji red r62 iz r29, Excel samo vidljivi listovi i redovi. L27 v3.0.4: pečat prevoznika u r58a (tri stanja i znak). L26 v3.0.3: kućica CIM/CUV – širi prozor kvadrata, „nesigurno“ bez okvira uz mastilo u okolini i uz ivicu strane. L25 v3.0.2: kućice sa X (nacrtan kvadrat uz šablon, X u kvadratu), mase po kolima (zaglavlje i ponovljena kolona spiska). L24 v3.0.1: mera čitljivosti polja (pokrivenost rečima), mastilo r58a, zemlje u svim oblicima. L23 v3.0 (e): opšti OCR kućice bez potvrde isečka ne dobija 0,85; pouzdanost delova r62. L22 v3.0 (0a.5): keš čuva reči i natpise po rubrikama; L21 v2.9.2: prelivanje r57, ponovni OCR r57/r58a, klasifikacija (Wagenliste, mreža obrasca); L20 v2.8.4: ciljani OCR – kućica van strane se preskače (ranije „Out of memory.“), L19: nastavak spiska kola CIT 23, orijentacija skena
+        public const string VerzijaCitaca = "L39";   // v3.3.5 (L39: natpis polja „(nazwa, …“ u r1/r4 nije naziv; L38: primerak prepoznat pre API-ja se ne šalje na API, slabe rubrike sa primerka, primerak po r8 + r25, r13/r57/r58a nisu „tuđa rubrika“, prioritetne rubrike – API ≥ 0,75); v3.3.4 (L37: API vrednost koja je OCR tekst druge rubrike ne zamenjuje OCR, r8 iz API-ja nije adresa; L36: API r7 koja je spisak priloga se ne prihvata; L35: pečat se ne traži van okvira r58a, r8 iz API-ja kada OCR r8 nema cifara; L34: API prvo na skenu lista i API ima prednost kod neslaganja, tabela kola – broj bez kontrolne cifre, kg/t, kolone koda; L33: oznaka KP iz primerka lista; L32): maska boje strane (plavi/ljubičasti otisak pečata u r58a), besmislen OCR rubrike ustupa API-ju, CIT 23 sa skena (kolone po zaglavlju, red zbira, NHM iz zaglavlja). L31 v3.3.2: teretnica stranog prevoznika (HŽ) je spisak, dva lista u PDF-u po masama r25 / primerci istog lista po sadržaju, brza carinska strana. L30 v3.3.0: tekst PDF-a ima prednost nad OCR-om, poljski spisak (Wykaz wagonów), strana sa kolima i masama je spisak, K501 (domaći list), RTF. L29 v3.2: listovi CIM kompleta (veliki broj lista + ista r62 = isti list), čitanje preko API-ja. L28 v3.1: obrazac CIM ima prednost nad pomenom spiska/fakture (40+ natpisa), strana sa više brojeva kola je spisak (ne CUV po imenu fajla), donji red r62 iz r29, Excel samo vidljivi listovi i redovi. L27 v3.0.4: pečat prevoznika u r58a (tri stanja i znak). L26 v3.0.3: kućica CIM/CUV – širi prozor kvadrata, „nesigurno“ bez okvira uz mastilo u okolini i uz ivicu strane. L25 v3.0.2: kućice sa X (nacrtan kvadrat uz šablon, X u kvadratu), mase po kolima (zaglavlje i ponovljena kolona spiska). L24 v3.0.1: mera čitljivosti polja (pokrivenost rečima), mastilo r58a, zemlje u svim oblicima. L23 v3.0 (e): opšti OCR kućice bez potvrde isečka ne dobija 0,85; pouzdanost delova r62. L22 v3.0 (0a.5): keš čuva reči i natpise po rubrikama; L21 v2.9.2: prelivanje r57, ponovni OCR r57/r58a, klasifikacija (Wagenliste, mreža obrasca); L20 v2.8.4: ciljani OCR – kućica van strane se preskače (ranije „Out of memory.“), L19: nastavak spiska kola CIT 23, orijentacija skena
         /// <summary>Menja se kada se promeni čitanje teksta strana (PDF tekst, OCR, slika strane) – tada se OCR ponavlja.</summary>
         public const string VerzijaTeksta = "L20";   // v3.3.0: vidljiv tekst PDF-a ima prednost nad OCR-om, tekst sa svih strana (OCR do 60. strane). L19 v3.2: proba 180° za svaku nepouzdanu stranu (naopako skenirana strana). L18 v2.8.4: orijentacija skena ispod 0,75 (OSD + proba 90°/270°), crno-beli sken, FreeText anotacije
 
@@ -969,6 +969,17 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                         continue;
                     }
                     var cim = CimParser.Napravi(raspored, s, Pragovi);
+                    // v3.3.5 (B1, odluka korisnika 2.12. – primerci CIM/CUV su identične kopije za različite adrese): strana koja je po lokalnom OCR-u SIGURNO
+                    // primerak već pročitanog lista (isti broj otpravljanja, ili iste mase r25 uz istu r8 / isti sadržaj) se ne šalje na API i ne čita ponovo;
+                    // sa nje se uzimaju samo rubrike koje na prvom primerku nisu pročitane sigurno (< 0,80) – ako su ovde bolje (C8: r8 prazan na skenu 067)
+                    if (s.Izvor == IzvorTeksta.Ocr && PrimerakPreApi(cim, primerci, rez) is Dokument dPre)
+                    {
+                        cim.StranaLista = s.Broj;
+                        var dopuna = DopuniSaPrimerka(dPre.Cim[0], cim);
+                        dPre.Strane.Add(s.Broj); dPre.Opis += "; str. " + s.Broj + " primerak (bez API-ja" + (dopuna.Count > 0 ? ", dopunjeno r" + string.Join(", r", dopuna) : "") + ")";
+                        if (Provere.KpPosiljka(cim, new List<Dokument>())) foreach (var c0 in dPre.Cim) c0.KpUPrimerku = true;
+                        prethodni = null; continue;
+                    }
                     // Nečitljive rubrike skena: ponovni OCR samo njihovog pravougaonika (veća rezolucija, srp/hrv/deu).
                     reciPonovljene = null;
                     if (PonoviNecitljive(p, s, raspored, cim) is CimSablon.Rezultat bolji) { raspored = bolji; cim = CimParser.Napravi(raspored, s, Pragovi); }
@@ -1041,11 +1052,13 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                     // primaoca, r62/r18 na skenu nepouzdani) – nikad se ne pripaja prethodnom
                     var np0 = NazivPrimerka(s);
                     // v3.3.2 (B1): „Original“ sledećeg primerka istog lista (isti sadržaj: imena, mase r25, stanice, broj) je isti list
-                    var isti = np0 != null && (np0.StartsWith("Original") || np0 == "Eredeti") ? primerci.FirstOrDefault(x => x.IstiSadrzaj(primerak)) : primerci.FirstOrDefault(x => x.IstiList(primerak));
+                    // v3.3.5 (C4, INDEKS 036 str. 3 – „CUV list 2“ sa istom r8 278F, istim r25 i r7 kao CIM): ista r8 i iste mase r25 = primerak i kada kućica r30 nije pročitana
+                    var isti = np0 != null && (np0.StartsWith("Original") || np0 == "Eredeti") ? primerci.FirstOrDefault(x => x.IstiSadrzaj(primerak) || x.IstiPoR8(primerak)) : primerci.FirstOrDefault(x => x.IstiList(primerak) || x.IstiPoR8(primerak));
                     if (isti != null)
                     {
                         // primerak („Foglio di via“, „Duplicata“, „Ankunftsschein“…): strana ide uz isti list
-                        var dl = rez.Dokumenti.LastOrDefault(x => x.Cim.Any(c => Primerak.Od(c).IstiList(primerak) || Primerak.Od(c).IstiSadrzaj(primerak)));
+                        var dl = rez.Dokumenti.LastOrDefault(x => x.Cim.Any(c => Primerak.Od(c).IstiList(primerak) || Primerak.Od(c).IstiSadrzaj(primerak) || Primerak.Od(c).IstiPoR8(primerak)));
+                        if (dl != null) { var dop = DopuniSaPrimerka(dl.Cim[0], cim); if (dop.Count > 0) dl.Opis += "; sa primerka str. " + s.Broj + " dopunjeno r" + string.Join(", r", dop); }
                         if (dl != null) { dl.Strane.Add(s.Broj); dl.Opis += "; str. " + s.Broj + " primerak" + (NazivPrimerka(s) is string np ? " „" + np + "“" : ""); }
                         // v3.3.3 (H, Lukavac02): primerak na kome OCR vidi Srbiju u putu (KP pošiljka) – list nije „nije KP“ ni kada glavna strana to ne pokazuje
                         if (dl != null && Provere.KpPosiljka(cim, new List<Dokument>())) foreach (var c0 in dl.Cim) c0.KpUPrimerku = true;
@@ -1222,6 +1235,44 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             }
         }
 
+        /// <summary>
+        /// v3.3.5 (B1): dokument lista čiji je ova strana sigurno primerak (po lokalnom OCR-u, pre API-ja) ili null.
+        /// </summary>
+        private static Dokument PrimerakPreApi(CimList cim, List<Primerak> primerci, RezultatPriloga rez)
+        {
+            if (primerci.Count == 0) return null;
+            var imaPodataka = (cim.R1.Popunjena || cim.R4.Popunjena) && (cim.R62.Popunjena || cim.R16.Popunjena || cim.R29.Popunjena || cim.R21.Popunjena);
+            if (!imaPodataka) return null;
+            var pr = Primerak.Od(cim);
+            pr.R62 = KljucR62(cim.R62);
+            if (!primerci.Any(x => x.SigurnoIstiList(pr))) return null;
+            return rez.Dokumenti.LastOrDefault(x => TipDokumenta.JeTovarniList(x.Tip) && x.Cim.Count > 0 && string.IsNullOrEmpty(x.Cim[0].NeprepoznatObrazac) && x.Cim.Any(c => Primerak.Od(c).SigurnoIstiList(pr)));
+        }
+
+        /// <summary>
+        /// v3.3.5 (B1, C8): rubrike prvog primerka koje nisu pročitane sigurno (prazne ili &lt; 0,80) uzimaju se sa sledećeg primerka kada je tamo pročitana
+        /// pouzdanije (bar 0,80); vraća spisak dopunjenih rubrika. Rubrike pročitane preko API-ja se ne menjaju.
+        /// </summary>
+        internal static List<string> DopuniSaPrimerka(CimList prvi, CimList drugi)
+        {
+            var l = new List<string>();
+            if (prvi == null || drugi == null || ReferenceEquals(prvi, drugi)) return l;
+            foreach (var id in new[] { "1", "4", "7", "8", "10", "12", "13", "14", "16", "18", "21", "23", "24", "25", "29", "57", "58a", "62" })
+            {
+                if (prvi.ApiRubrike.Contains(id)) continue;
+                var pp = typeof(CimList).GetProperty("R" + id);
+                if (pp == null || !pp.CanWrite) continue;
+                var a = pp.GetValue(prvi) as Rubrika; var b = pp.GetValue(drugi) as Rubrika;
+                if (a == null || b == null || b.Status != StatusRubrike.Popunjeno || b.Pouzdanost < 0.80) continue;
+                var slaba = a.Status != StatusRubrike.Popunjeno || a.Pouzdanost < 0.80;
+                if (!slaba || b.Pouzdanost <= a.Pouzdanost) continue;
+                pp.SetValue(prvi, b);
+                prvi.ApiNapomene.Add("r" + id + " sa primerka (str. " + drugi.StranaLista + ", " + b.Pouzdanost.ToString("0.00", CultureInfo.InvariantCulture) + "): „" + (b.Tekst ?? "").Replace("\n", " / ") + "“ – na prvom primerku nije pročitana sigurno.");
+                l.Add(id);
+            }
+            return l;
+        }
+
         /// <summary>Otisak lista za prepoznavanje primeraka istog tovarnog lista u jednom PDF-u.</summary>
         internal sealed class Primerak
         {
@@ -1235,8 +1286,19 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             public string Mase = "";
             public string Stanice = "";
 
+            /// <summary>v3.3.5 (C4): r8 (referenca pošiljaoca) – slova i cifre, bez razmaka i bez natpisa („Train no: 278F“ = „278 F“ = „278F“).</summary>
+            public string Ref = "";
+
+            internal static string RefPrimerka(string r8)
+            {
+                var t = TekstUtil.Kljuc(r8 ?? "");
+                t = Regex.Replace(t, @"(?<![a-z])(train|zug|voz|vlak|treno|no|nr|br|broj|ref|referenca|reference)(?![a-z])", " ");
+                return Regex.Replace(t, @"[^a-z0-9]", "");
+            }
+
             public static Primerak Od(CimList c) => new Primerak
             {
+                Ref = RefPrimerka(c.R8?.Tekst),
                 Imena = Regex.Replace(TekstUtil.Kljuc(c.R1.Naziv + " " + c.R1.Adresa + " " + c.R4.Naziv), @"[^a-z]", ""),
                 Kola = Regex.Replace(c.R18.Tekst ?? "", @"\D", ""),
                 Broj = Regex.Replace(c.R62.Broj ?? "", @"\D", ""),
@@ -1272,6 +1334,28 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                 var a = Imena.Length > 60 ? Imena.Substring(0, 60) : Imena;
                 var b = o.Imena.Length > 60 ? o.Imena.Substring(0, 60) : o.Imena;
                 return TekstUtil.Rastojanje(a, b) <= Math.Max(a.Length, b.Length) * 0.25;
+            }
+
+            /// <summary>
+            /// v3.3.5 (C4): ista r8 (bar 3 znaka, sa cifrom) i iste mase r25 (bar dve vrednosti), bez drugih kola i drugog broja otpravljanja – primerak istog lista
+            /// i kada se kućica r30 (CIM/CUV) ili imena pročitaju različito.
+            /// </summary>
+            public bool IstiPoR8(Primerak o)
+            {
+                if (Ref.Length < 3 || !Regex.IsMatch(Ref, @"\d") || Ref != o.Ref) return false;
+                if (Mase.Length < 9 || Mase != o.Mase || DrugaKola(o)) return false;
+                return !(Broj.Length >= 5 && o.Broj.Length >= 5 && Broj != o.Broj);
+            }
+
+            /// <summary>
+            /// v3.3.5 (B1): sigurno isti list već pre API-ja (lokalni OCR): isti broj otpravljanja (≥ 5 cifara) i isti list, ili iste mase r25 uz istu r8 /
+            /// isti sadržaj; nikad uz druga kola ili druge mase (10 CIM-ova po jedna kola – 2604 – nisu primerci).
+            /// </summary>
+            public bool SigurnoIstiList(Primerak o)
+            {
+                if (DrugaKola(o) || DrugeMase(o)) return false;
+                if (Broj.Length >= 5 && o.Broj.Length >= 5) return Broj == o.Broj && Mase.Length >= 4 && Mase == o.Mase && IstiList(o);
+                return IstiPoR8(o) || (Mase.Length >= 9 && Mase == o.Mase && IstiSadrzaj(o));
             }
 
             public bool IstiList(Primerak o)
@@ -1661,11 +1745,26 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             foreach (var r in new[] { "1", "4", "7", "8", "9", "10", "12", "13", "16", "18", "21", "24", "25", "29", "57", "62" })
             {
                 if (r == id) continue;
+                // v3.3.5 (C6, INDEKS 054 – API r13 „13.3 3212 KP, 7853 GPR…“ i r58a „Kombinovani prevoz … UIC CODE KP 3212“ odbijeni kao „tuđa rubrika“): r13, r57
+                // i r58a po prirodi nose iste prevoznike (KP 3212) – sličnost među njima nije znak da je API pročitao pogrešno polje
+                if (SrodneRubrike.Contains(id) && SrodneRubrike.Contains(r)) continue;
                 var t = Regex.Replace(Motor.RubrikaLista(c, r)?.Tekst ?? "", @"\s+", " ").Trim();
                 if (t.Length >= 8 && CitanjeApi.SlicnostTeksta(t, a) >= 0.60) return r;
             }
             return null;
         }
+        /// <summary>v3.3.5 (C6): rubrike koje nose iste prevoznike (r13 prevozni put, r57 prevoznici, r58a ugovorni prevoznik).</summary>
+        private static readonly HashSet<string> SrodneRubrike = new HashSet<string> { "13", "57", "58a" };
+
+        /// <summary>
+        /// v3.3.5 (B4, odluka korisnika 2.12.): prioritetne rubrike prijema i otpreme (r1, r4, r7, r10, r13, r16, r18, r21, r23, r24, r57, r62) i pečat r58a –
+        /// na skenu kod neslaganja OCR-a i API-ja važi API (citat, ≥ 0,75, provera bez greške, nije tekst druge rubrike), ne „zadržan OCR“.
+        /// </summary>
+        internal static readonly HashSet<string> PrioritetneRubrike = new HashSet<string> { "1", "4", "7", "10", "13", "16", "18", "21", "23", "24", "57", "62", "58a" };
+
+        /// <summary>v3.3.5 (C6, INDEKS 054: API r7 „… ist EurologSystem doo Beograd“ 0,75 i r58a „Kombinovani prevoz … UIC CODE KP 3212“ 0,70 odbijeni): prag API-ja za prioritetne rubrike.</summary>
+        internal const double PragApiPrioritetne = 0.70;
+
         private CimList PrimeniApi(Prilog p, Strana s, CimSablon.Rezultat r, CimList c, out List<string> prihvacene, out List<string> napomene, out List<ApiKandidat> kandidati)
         {
             prihvacene = null; napomene = null; kandidati = new List<ApiKandidat>();
@@ -1751,7 +1850,8 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                     // v3.3.4 (E2, UID 1772 r16 „NOVI SAD RANŽIRN“ = sadržaj r10 – šablon pomeren; UID 1784 r10 „a3058115“ = šifra iz r12, r7 „EunologSystem“): kada se
                     // OCR i API razlikuju, na skenu važi API (≥ 0,85, citat, bez greške provere – kontrolna cifra, stanica u šifarniku, zbir); r62 zemlje bez
                     // provere kontrolne cifre i dalje samo uz poklapanje sa OCR-om
-                    else if ((cifreRazlicite || CitanjeApi.SlicnostTeksta(lok.Tekst, ar.Vrednost) < 0.70) && ApiPrvoNaSkenu && s.Izvor == IzvorTeksta.Ocr && ar.Pouzdanost >= (ocrP < 0.85 ? 0.75 : 0.85)
+                    else if ((cifreRazlicite || CitanjeApi.SlicnostTeksta(lok.Tekst, ar.Vrednost) < 0.70) && ApiPrvoNaSkenu && s.Izvor == IzvorTeksta.Ocr
+                             && ar.Pouzdanost >= (PrioritetneRubrike.Contains(id) ? PragApiPrioritetne : ocrP < 0.85 ? 0.75 : 0.85)
                              && CitanjeApi.Proveri(id, ar, lok, cfg.LuhnZemlje, StanicaPostoji) is var pr2 && pr2.greska == null
                              && !(id == "62" && !pr2.potvrde.Any(x => x.StartsWith("kontrolna")) && !pr2.potvrde.Contains(CitanjeApi.PotvrdaOcr))
                              // v3.3.4 (arhiva UID 94 r7 = r9, UID 285 r4 = r7, UID 2 r8 = adresa iz r4): API vrednost koja je OCR tekst DRUGE rubrike iste strane
@@ -1833,6 +1933,14 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                         ishod = "prihvaćeno: izjava o platiocu – OCR nepouzdan, API " + ar.Pouzdanost.ToString("0.00", CultureInfo.InvariantCulture);
                         zamene[id] = ar;
                         napomene.Add("r7: OCR nepouzdan („" + (lok?.Tekst ?? "").Replace("\n", " / ") + "“) – važi API „" + ar.Vrednost.Replace("\n", " / ") + "“ (" + ar.Pouzdanost.ToString("0.00", CultureInfo.InvariantCulture) + ").");
+                    }
+                    // v3.3.5 (B4, C6): prioritetna rubrika (r1, r4, r7, r10, r13, r16, r18, r21, r23, r24, r57, r62, r58a) na skenu – važi API ≥ 0,70 (citat, provera bez greške,
+                    // nije tekst druge rubrike), ne nepouzdan OCR
+                    else if (PrioritetneRubrike.Contains(id) && id != "62" && ApiPrvoNaSkenu && s.Izvor == IzvorTeksta.Ocr && ar.Pouzdanost >= PragApiPrioritetne && TudjaRubrika(c, id, ar.Vrednost) == null)
+                    {
+                        ishod = "prihvaćeno: prioritetna rubrika – na skenu važi API " + ar.Pouzdanost.ToString("0.00", CultureInfo.InvariantCulture);
+                        zamene[id] = ar;
+                        napomene.Add("r" + id + " (prioritetna rubrika): važi API „" + ar.Vrednost.Replace("\n", " / ") + "“ (" + ar.Pouzdanost.ToString("0.00", CultureInfo.InvariantCulture) + "), OCR je bio „" + (lok?.Tekst ?? "").Replace("\n", " / ") + "“.");
                     }
                     else ishod = "odbijeno: pouzdanost API-ja " + ar.Pouzdanost.ToString("0.00", CultureInfo.InvariantCulture) + " < 0,80 bez nezavisne potvrde" + (potvrde.Count > 0 ? " (samo: " + string.Join("; ", potvrde) + ")" : "");
                 }

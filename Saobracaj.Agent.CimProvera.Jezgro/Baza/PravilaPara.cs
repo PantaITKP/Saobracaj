@@ -82,15 +82,19 @@ namespace Saobracaj.Agent.CimProvera.Baza
             if (istaPrepiska) o.Znaci.Add("ista prepiska");
 
             // B4: r15 odlaska „Vlak br. 281 / 30 vagona“ – natovaren voz je nastao od praznog voza tog broja
-            var brojKolaDol = kd.Count > 0 ? kd.Count : dol.BrojKola;
             var vozoviDol = new HashSet<string>(dol.Vozovi.Select(OsnovaVoza).Where(x => x.Length > 0));
+            // v3.3.5 (B12): broj voza dolaska i iz oznake („Vlak 136“ → VOZ#136) kada brojevi vozova nisu izdvojeni
+            foreach (var oz in dol.Oznake) if (oz.Split('#') is var dd && dd.Length == 2 && Regex.IsMatch(dd[1], @"^\d{2,5}[EF]?$")) vozoviDol.Add(OsnovaVoza(dd[1]));
+            // v3.3.5 (B12, odluka korisnika 2.12. – CIM 166F r15 „Vlak br. 218 / 27 vagona“ spojen sa 275E samo zato što je N = 27): broj voza X PRESUĐUJE
+            // (218 = ex218 / 218E), N samo potvrđuje; X različit od voza dolaska je SUKOB (osim ≥ 80 % istih kola uz redosled u vremenu u redu);
+            // N bez poklapanja X nije znak (skoro svi šatlovi imaju 27 kola)
+            var vremeURedu = !(dol.Datum.HasValue && odl.Datum.HasValue && dol.Datum.Value.Date > odl.Datum.Value.Date);
             foreach (var (broj, n) in odl.VlakR15)
             {
                 if (vozoviDol.Contains(OsnovaVoza(broj))) { o.Znaci.Add("r15 odlaska: vlak br. " + broj + (n > 0 ? " / " + n + " vagona" : "") + " = voz dolaska"); o.Jak = true; }
-                else if (n > 0 && brojKolaDol > 0 && n == brojKolaDol) { o.Znaci.Add("r15 odlaska: vlak br. " + broj + " / " + n + " vagona = " + brojKolaDol + " kola dolaska"); o.Jak = true; }
-                // (različit broj vagona ili voza nije sukob: natovaren voz se često sastavlja od više praznih – 141F „vlak 202 / 30 vagona“ uz dolazak od 28 kola)
+                else if (vozoviDol.Count > 0 && !(o.Udeo >= 0.8 && vremeURedu))
+                    o.Sukobi.Add("r15 odlaska: vlak br. " + broj + (n > 0 ? " / " + n + " vagona" : "") + " ≠ voz dolaska " + string.Join("/", dol.Vozovi) + " – natovaren voz je nastao od drugog praznog voza");
             }
-            // (r15 koji imenuje drugi prazan voz NIJE sukob – zlatni skup 1624+1628: 166F uz dolazak 144E; 288F ↔ 279E razdvaja pravilo povratka praznih B3)
 
             // B3 (šatl, 279E posle 279F): dolazak koji je povratak praznih posle već upisanog odlaska istog voza je početak sledećeg obrta – za par mu treba jak
             // znak (ista kola, r15, isti ID najave, ista oznaka); partner i prepiska nisu dovoljni (ista kola i isti partner stalno kruže)

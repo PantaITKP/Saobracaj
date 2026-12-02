@@ -160,7 +160,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
             var bvN = ExcelCitac.BrojVoza(m.Naslov);
             if (NormOznaka(bvN).Length >= 3) oznake.Add(NormOznaka(bvN));
             var posloviRef = new List<(int id, string refN, string vozN, string refT)>();
-            using (var cmd = Komanda("SELECT ID, ISNULL(Referenca, '') FROM planiranje.tmpJobs WHERE Kreirano >= DATEADD(day, -30, @t)" + Iz(), "@t", m.Primljeno))
+            var datumPosla = new Dictionary<int, DateTime>();
+            using (var cmd = Komanda("SELECT ID, ISNULL(Referenca, ''), ISNULL(Izmenjeno, Kreirano) FROM planiranje.tmpJobs WHERE Kreirano >= DATEADD(day, -30, @t)" + Iz(), "@t", m.Primljeno))
             using (var rd = cmd.ExecuteReader())
                 while (rd.Read())
                 {
@@ -168,6 +169,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
                     // v3.2.5 (A5/B, UID 1016/1144 → 1734 „empty“): referenca koja ne prolazi pravilo reference (bez cifre, obična reč, rečenica) ne vezuje
                     if (PosaoIzDokumenata.NijeOznakaReference(refT) != null) refT = "";
                     posloviRef.Add((rd.GetInt32(0), NormOznaka(refT), NormOznaka(ExcelCitac.BrojVozaIzReference(refT)), refT));
+                    if (!rd.IsDBNull(2)) datumPosla[rd.GetInt32(0)] = rd.GetDateTime(2);
                 }
             var celeOznake = CeleOznake(m.Naslov);
             var poOznaci = new List<(int id, string opis)>();
@@ -178,8 +180,21 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 else if (p.refN.Length >= 4 && (oznake.Contains(p.refN) || celeOznake.Contains(p.refN))) poOznaci.Add((p.id, "referenca = " + p.refT.Trim()));
             }
             var ids = poOznaci.Select(x => x.id).Distinct().ToList();
+            // v3.3.5 (C10, 2.12.: 24 od 50 događaja nevezano – „voz br. 280“, „278“, „26G742“): šatl vozi isti broj voza svake nedelje – kada isti broj
+            // ima više poslova, događaj ide u posao tekućeg obrta (jedini posao menjan/otvoren u poslednja 4 dana pre maila)
+            if (ids.Count > 1)
+            {
+                if (TekuciObrt(ids, datumPosla, m.Primljeno) is int tek) return (tek, poOznaci.First(x => x.id == tek).opis + " (tekući obrt – posao iz poslednja 4 dana)", ids);
+            }
             return ids.Count == 1 ? (ids[0], poOznaci.First().opis, ids) : ((int?)null, null, ids);
 
+        }
+
+        /// <summary>v3.3.5 (C10): od više poslova istog broja voza (šatl) – jedini posao menjan/otvoren u poslednja 4 dana pre maila; inače null.</summary>
+        internal static int? TekuciObrt(IEnumerable<int> ids, IDictionary<int, DateTime> datumPosla, DateTime primljeno)
+        {
+            var skori = ids.Distinct().Where(j => datumPosla.TryGetValue(j, out var dp) && dp >= primljeno.AddDays(-4) && dp <= primljeno.AddDays(1)).ToList();
+            return skori.Count == 1 ? skori[0] : (int?)null;
         }
 
         /// <summary>

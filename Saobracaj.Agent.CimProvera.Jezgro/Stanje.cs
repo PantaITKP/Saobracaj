@@ -35,6 +35,8 @@ namespace Saobracaj.Agent.CimProvera
             public string PoslednjaGreska { get; set; }
             /// <summary>v2.8.1: interni izveštaj o CIT 7 je poslat (ne ponavlja se pri ponovnom pokušaju obrade).</summary>
             public bool Cit7Poslat { get; set; }
+            /// <summary>v3.3.5 (A2): izveštaj je poslat – ponovni prolaz posle privremene greške upisa ga ne šalje drugi put.</summary>
+            public bool IzvestajPoslat { get; set; }
             /// <summary>
             /// v3.0: obrada je započeta, a nije završena – upisuje se PRE obrade. Ako proces agenta padne (blokiran DLL, nestanak struje,
             /// prekid zadatka), sledeće pokretanje to vidi, računa pokušaj i posle MaxPokusaja šalje interno obaveštenje (mail ne ispada tiho).

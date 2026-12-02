@@ -377,6 +377,26 @@ namespace Saobracaj.Agent.CimProvera.Baza
             return o == null ? (int?)null : Convert.ToInt32(o);
         }
 
+        /// <summary>
+        /// v3.3.5 (C1, B11): list je drugi obrt u odnosu na posao – grupa istog smera ima zapise TL sa datumom, i svi su udaljeni više od 4 dana od datuma lista
+        /// (šatl vozi isti broj voza svake nedelje). Vraća opis ili null.
+        /// </summary>
+        private string DrugiObrt(int jobId, ListPosla l, int smer, DateTime primljeno)
+        {
+            if (l?.P == null) return null;
+            var datumi = new List<DateTime>();
+            foreach (var z in ZapisiTl(jobId).Values.Where(z => (z.Smer == 2 ? 2 : 1) == smer))
+            {
+                if (DateTime.TryParseExact(z.Datum ?? "", "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d)) { datumi.Add(d); continue; }
+                // list bez datuma (radna verzija bez r29/r16) – datum prijema maila sa tim listom
+                if (!string.IsNullOrEmpty(z.Kljuc) && Skalar("SELECT MAX(Primljeno) FROM planiranje.tmpDokument WHERE JobID = @j AND KljucPosiljke = @k" + Iz(), "@j", jobId, "@k", PodaciPosla.Skrati(z.Kljuc, 200)) is DateTime dp) datumi.Add(dp);
+            }
+            if (datumi.Count == 0) return null;
+            var dl = (l.P.Datum ?? primljeno).Date;
+            if (datumi.Any(d => Math.Abs((d.Date - dl).TotalDays) <= 4)) return null;
+            return "list od " + dl.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture) + ", grupa " + smer + " posla ima listove od " + string.Join(", ", datumi.Select(d => d.ToString("dd.MM.", CultureInfo.InvariantCulture)).Distinct());
+        }
+
         /// <summary>Zapisi TL posla.</summary>
         private Dictionary<string, ZapisTl> ZapisiTl(int jobId)
         {
@@ -1117,6 +1137,16 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
                 id = null; veza = "";
                 if (glavni0.P.VrstaLista == "DOLAZAK" || glavni0.P.VrstaLista == "ODLAZAK")
                     if (ParGrupa(voz, m, ishod) is var par2 && par2.id.HasValue) { id = par2.id; parGrupa = true; opisPara = par2.opis; veza = "grupa " + smer + " vezana uz posao " + par2.id + ": " + par2.opis; }
+            }
+            // v3.3.5 (C1, B11 – šatl: voz 280 svake nedelje, CIM 280F od 2.12. upisan u posao 280F od 25.11.): veza koja nije isti ključ lista (isti voz i relacija,
+            // verzija lista, znaci, dosije) ne vodi u posao čija ista grupa ima listove sa datumom udaljenim više od 4 dana – to je drugi obrt (nov posao)
+            if (id.HasValue && !parGrupa && !veza.StartsWith("ključ", StringComparison.Ordinal) && !noviPosloviMaila.Contains(id.Value) && DrugiObrt(id.Value, glavni0, smer, m.Primljeno) is string drugiObrt)
+            {
+                ishod.Interno.Add("Posao " + id + ": " + string.Join(", ", voz.Listovi.Select(x => x.Oznaka)) + " je drugi obrt (" + drugiObrt + ") – nov posao (veza je bila: " + veza + ").");
+                Istorija(id, null, null, null, null, voz.Listovi.Select(x => x.DokId).FirstOrDefault(x => x.HasValue), "NOVA_VERZIJA_CIM", PodaciPosla.Skrati("drugi obrt: " + drugiObrt + " – nije upisan (veza: " + veza + ")", 400));
+                id = null; veza = "";
+                if (glavni0.P.VrstaLista == "DOLAZAK" || glavni0.P.VrstaLista == "ODLAZAK")
+                    if (ParGrupa(voz, m, ishod) is var par3 && par3.id.HasValue) { id = par3.id; parGrupa = true; opisPara = par3.opis; veza = "grupa " + smer + " vezana uz posao " + par3.id + ": " + par3.opis; }
             }
             var povratak = false;   // v3.2: povratak praznih je grupa 2 (odlazak) – zaglavlje se ne gazi kroz parGrupa
             if (veza.Length > 0 && !veza.StartsWith("ključ", StringComparison.Ordinal)) ishod.Napomene.Add(voz.Listovi.Count + " tovarnih listova → posao " + id + " (" + veza + ")");
@@ -2042,6 +2072,9 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
             return g.Any(Ima) ? g.Where(Ima).ToList() : g;
         }
 
+        /// <summary>v3.3.5 (B2, odluka 2.12.): CIT 23 (spisak) je merodavan za mase – pravilo „razlika do 1 % → ostaje r25“ (3.2.5 C) se više ne primenjuje.</summary>
+        internal static readonly bool? CitMerodavan = true;
+
         /// <summary>v3.2.5 (C, odluka 27.11.): neto sa spiska i r25 se razlikuju, ali manje od 1 % (zaokruženje: 1 021,5 / 1 021,627 t) – ostaje r25.</summary>
         /// <summary>
         /// v3.2.7 (E1): dužina grupe sa spiska prema već upisanoj (prvi dokument). null = nema razlike ili nema obe vrednosti; inače (opis, zadrži upisanu):
@@ -2514,7 +2547,14 @@ WHERE t.ID IN (@a, @b) AND d.TipDokumenta IN ('cim', 'cuv', 'kopija_lista')", "@
             // v3.2.5 (C, odluka korisnika 27.11., posao 1858 HER-SAD86: r25 1 021 627 kg, Wagenliste zaokruženo 1 021,5 t): spisak i r25 se razlikuju za manje od
             // 1 % – ostaje r25 (drugi dokument ne menja tačniju vrednost), bruto = neto r25 + tara sa spiska; INTERNO „spisak X t, r25 Y t“. Razlika > 1 % – kao do sada
             // (spisak ima prednost, 17.10); neverovatan r25 (van 1–300 %) ne odbacuje spisak (NesmislenNeto).
-            if (p.V.TryGetValue("Neto" + g0, out var nspC) && nspC is decimal nsC && nsC > 0 && !prazanSpisak && OstajeR25((double)nsC * 1000, r25))
+            // v3.3.5 (B2, odluka korisnika 2.12. – „CIT 23 je merodavniji i podaci se uzimaju sa njega“, J2: i kada je razlika ≤ 1 %): spisak (CIT 23) ostaje,
+            // r25 služi samo za proveru – razlika do 1 % samo napomena; veća razlika ide INTERNO (ranije pravilo)
+            if (p.V.TryGetValue("Neto" + g0, out var nspB) && nspB is decimal nsB && nsB > 0 && !prazanSpisak && OstajeR25((double)nsB * 1000, r25) && Math.Abs((double)nsB * 1000 - r25) > 0.5)
+            {
+                var srB = CultureInfo.GetCultureInfo("sr-Latn-RS");
+                ishod.Napomene.Add("Posao " + jobId + ", grupa " + g0 + ": spisak (CIT 23) " + nsB.ToString("N3", srB) + " t, r25 " + (r25 / 1000).ToString("N3", srB) + " t (razlika manja od 1 %) – važi spisak (CIT 23)");
+            }
+            if (CitMerodavan == false && p.V.TryGetValue("Neto" + g0, out var nspC) && nspC is decimal nsC && nsC > 0 && !prazanSpisak && OstajeR25((double)nsC * 1000, r25))
             {
                 var sr = CultureInfo.GetCultureInfo("sr-Latn-RS");
                 p.V["Neto" + g0] = PosaoIzDokumenata.Tone(r25);
@@ -2558,7 +2598,8 @@ WHERE t.ID IN (@a, @b) AND d.TipDokumenta IN ('cim', 'cuv', 'kopija_lista')", "@
             PrevoznikSaSpiska(jobId, s, dokId, stari);
             // v3.3.2 (C4, 2451: r25 571,440 / 2.062,290, spisak 571,450 / 2.062,300): masa grupe iz tovarnog lista ostaje kada se spisak razlikuje manje od 1 %
             // (samo natovarena kola – kod praznih kola (CUV) tara sa spiska ima prednost nad r25, odluka 3.3.0 F6: GG054/GG055)
-            foreach (var mk in new[] { "Neto", "Tara", "Bruto" }.Select(x => x + g0).Where(x => !prazanSpisak && promene.Contains(x)).ToList())
+            // v3.3.5 (B2, odluka 2.12. – CIT 23 merodavan i kada je razlika ≤ 1 %): pravilo se više ne primenjuje (HER-SAD82: neto 948,215 iz r25 uz bruto 1.578,5 sa spiska)
+            foreach (var mk in new[] { "Neto", "Tara", "Bruto" }.Select(x => x + g0).Where(x => CitMerodavan != true && !prazanSpisak && promene.Contains(x)).ToList())
                 if (stari.TryGetValue(mk, out var sm0) && sm0 != null && !(sm0 is DBNull) && Convert.ToDecimal(sm0) > 0 && p.V.TryGetValue(mk, out var nm0) && nm0 is decimal nmd && nmd > 0
                     && Math.Abs(nmd - Convert.ToDecimal(sm0)) < 0.01m * Convert.ToDecimal(sm0))
                     promene.Remove(mk);

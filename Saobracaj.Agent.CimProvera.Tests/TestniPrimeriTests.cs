@@ -67,7 +67,8 @@ namespace Saobracaj.Agent.CimProvera.Tests
         /// <summary>v3.0.1 (odluka 18.11., R16): list bez pouzdanog pečata prevoznika – datum/vreme preuzimanja je upozorenje sa napomenom.</summary>
         /// <summary>v3.0.2: R29 i R62 kao R16 – bez pouzdanog pečata prevoznika upozorenje „Posle overe …“.</summary>
         private static void ImaBezOvere(Ishod i, string pravilo, string rubrika) => Assert.IsTrue(Nalazi(i).Any(n => n.Pravilo == pravilo && n.Rubrika == rubrika && n.Tezina == Tezina.Upozorenje && ((n.Tekst ?? "").Contains("Posle overe") || (n.Tekst ?? "").Contains("After validation"))), "očekivano " + pravilo + " upozorenje (bez overe)\n" + Opis(i));
-        private static void ImaR62Oblik(Ishod i) => Assert.IsTrue(Nalazi(i).Any(n => n.Pravilo == "R62-OBLIK" && n.Rubrika == "62" && n.Tezina == Tezina.Upozorenje), "očekivano R62-OBLIK upozorenje (odluka 1.1)\n" + Opis(i));
+        // v3.3.5 (B7, odluka 2.12. – menja 1.1): nepotpuna r62 je GREŠKA (R62-OBLIK), i na radnoj verziji
+        private static void ImaR62Oblik(Ishod i) => Assert.IsTrue(Nalazi(i).Any(n => n.Pravilo == "R62-OBLIK" && n.Rubrika == "62" && n.Tezina == Tezina.Greska), "očekivana R62-OBLIK greška (B7)\n" + Opis(i));
         private static void ImaR16BezOvere(Ishod i) => Assert.IsTrue(Nalazi(i).Any(n => n.Pravilo == "R16" && n.Tezina == Tezina.Upozorenje && ((n.Tekst ?? "").Contains("Posle overe") || (n.Tekst ?? "").Contains("After validation"))), "očekivano R16 upozorenje (bez overe)\n" + Opis(i));
         private static void ImaGresku(Ishod i, string rubrika, string pravilo = null) => Assert.IsTrue(Greska(i, rubrika, pravilo), "očekivana greška " + pravilo + " u r" + rubrika + "\n" + Opis(i));
 
@@ -205,9 +206,8 @@ namespace Saobracaj.Agent.CimProvera.Tests
             var i = Mail("CUV_257", "stefan.janjic@eurologsystem.rs");
             foreach (var l in i.Provera.Listovi)
             {
-                // v2.8.4 (odluka KP 2026-11-14): spoljni pošiljalac – prazna r62 je napomena, prazna r58a je greška pošiljaoca
-                Assert.IsTrue(l.Nalazi.Any(n => n.Pravilo == "R62" && n.Tezina == Tezina.Upozorenje && !n.SamoInterno), l.Oznaka);
-                Assert.IsFalse(l.Nalazi.Any(n => n.Pravilo == "R62" && n.Tezina == Tezina.Greska), l.Oznaka);
+                // v3.3.5 (B7, odluka 2.12. – menja odluku 2026-11-14): prazna r62 je GREŠKA i za spoljnog pošiljaoca
+                Assert.IsTrue(l.Nalazi.Any(n => n.Pravilo == "R62" && n.Tezina == Tezina.Greska && !n.SamoInterno), l.Oznaka);
                 // v3.0 (2.9.3 tačka 3): r62 prazna – r58a prazna je upozorenje „proveriti“ (izdavalac nepoznat), pošiljaocu
                 Assert.IsTrue(l.Nalazi.Any(n => n.Pravilo == "R58A" && n.Tezina == Tezina.Upozorenje && !n.SamoInterno && n.Tekst.Contains("proveriti")), l.Oznaka + ": r58a prazna – proveriti");
             }

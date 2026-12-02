@@ -131,7 +131,8 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Ponuda(8926, 2109, "MBOX Terminals D.O.O.");
             var c = ListSaR7("Frachtzahler für SRB: MBOX Terminals doo, Ponuda 8926");
             var svi = Svi(Proveri(c)).ToList();
-            Assert.IsFalse(svi.Any(n => n.Pravilo.StartsWith("KP7") && n.Tezina != Tezina.Info), string.Join(" | ", svi.Select(n => n.Pravilo + " " + n.Tezina)));
+            // v3.3.5 (B8): r7 bez KP je KP7 (posebno pravilo) – ovde se proverava samo platilac (KP7-PLATILAC / NIJE-PLATILAC / NEJASNO)
+            Assert.IsFalse(svi.Any(n => n.Pravilo.StartsWith("KP7-") && n.Tezina != Tezina.Info), string.Join(" | ", svi.Select(n => n.Pravilo + " " + n.Tezina)));
             Assert.IsFalse(svi.Any(n => n.Kljuc == "ponuda" && n.Tezina == Tezina.Upozorenje));
         }
 

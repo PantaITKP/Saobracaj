@@ -83,7 +83,7 @@ namespace Saobracaj.Agent.CimProvera.Radionica
             ("ETD", "bg", @"очаквано заминаване"), ("ETD", "bg", @"ще тръгне"),
             ("ETD", "tr", @"tahmini kalk[ıi][şs]"), ("ETD", "tr", @"hareket edecek"),
             ("DOLAZAK", "en", @"(has |have )?arrived"), ("DOLAZAK", "en", @"\barrival\b"),
-            ("DOLAZAK", "sr", @"\bsti(gao|gla|glo|gli)\b"), ("DOLAZAK", "sr", @"\bdolazak\b"), ("DOLAZAK", "sr", @"prispe(o|la|lo|li)"),
+            ("DOLAZAK", "sr", @"\bsti(gao|gla|glo|gli)\b"), ("DOLAZAK", "sr", @"\bzavr[šs]i(o|la|lo|li)\s+vo[žz]nju\b"), ("DOLAZAK", "sr", @"\bdolazak\b"), ("DOLAZAK", "sr", @"prispe(o|la|lo|li)"),
             ("DOLAZAK", "de", @"\bangekommen\b"), ("DOLAZAK", "de", @"\bAnkunft\b"), ("DOLAZAK", "de", @"eingetroffen"),
             ("DOLAZAK", "hu", @"meg[ée]rkezett"), ("DOLAZAK", "hu", @"\b[ée]rkez[ée]s\b"),
             ("DOLAZAK", "ro", @"a sosit"), ("DOLAZAK", "ro", @"\bsosire\b"),
@@ -96,7 +96,7 @@ namespace Saobracaj.Agent.CimProvera.Radionica
             ("POLAZAK", "ro", @"a plecat"), ("POLAZAK", "ro", @"\bplecare\b"),
             ("POLAZAK", "bg", @"тръгна"), ("POLAZAK", "bg", @"замина"),
             ("POLAZAK", "tr", @"hareket etti"), ("POLAZAK", "tr", @"\bkalk[ıi][şs]\b"), ("POLAZAK", "tr", @"yola [çc][ıi]kt[ıi]"),
-            ("KASNJENJE", "en", @"\bdelay(ed)?\b"), ("KASNJENJE", "en", @"\blate\b(?!\s+(?:repl(?:y|ay|ies)|response|answer|feedback))"),
+            ("KASNJENJE", "en", @"(?<!\bwithout\s|\bno\s|\bany\s)\bdelay(ed)?\b"), ("KASNJENJE", "en", @"\blate\b(?!\s+(?:repl(?:y|ay|ies)|response|answer|feedback))"),
             ("KASNJENJE", "sr", @"ka[šs]njenje"), ("KASNJENJE", "sr", @"\bkasni\b"), ("KASNJENJE", "sr", @"zaka[šs]n(io|ela|elo|eli)"),
             ("KASNJENJE", "de", @"Versp[äa]tung"), ("KASNJENJE", "de", @"versp[äa]tet"),
             ("KASNJENJE", "hu", @"k[ée]s[ée]s"), ("KASNJENJE", "hu", @"k[ée]sik"),
@@ -197,6 +197,11 @@ namespace Saobracaj.Agent.CimProvera.Radionica
             var @do = granice.Where(g => g.Index > i).Select(g => g.Index).DefaultIfEmpty(rec.Length).Min();
             return rec.Substring(od, Math.Max(0, @do - od));
         }
+
+        /// <summary>v3.3.5 (nacrt t. 11): vremenski događaj čije je vreme više od 10 dana pre maila – istorija, ne beleži se.</summary>
+        internal static bool StarDogadjaj(Dogadjaj d, DateTimeOffset datumMaila) =>
+            (d.Tip == "ETA" || d.Tip == "ETD" || d.Tip == "DOLAZAK" || d.Tip == "POLAZAK") && d.Vreme.HasValue && datumMaila > DateTimeOffset.MinValue
+            && d.Vreme.Value < datumMaila.AddDays(-10);
 
         /// <summary>v3.2.5 (A4, UID 1144 „please send us an ETA Subotica.“): pitanje ili molba za podatak nije događaj (ETA, ETD, dolazak, polazak).</summary>
         internal static bool PitanjeIliMolba(string rec)
@@ -463,6 +468,8 @@ namespace Saobracaj.Agent.CimProvera.Radionica
             // v3.3.0 (I): vremenski događaji bez sata nisu događaj (ETA/ETD; DOLAZAK/POLAZAK samo sa „danas/today“), neizvestan ili otkazan polazak
             // („train driver … sick leave … revise the plan“) nije POLAZAK ni ETA, a ETA u prošlosti (pre vremena maila) se ne upisuje
             rez.RemoveAll(d => BezVremenaIliNeizvesno(d, datumMaila));
+            // v3.3.5 (nacrt t. 11, UID 1848 „Arrived Alesd 17:10 / 17.11.2026“ u mailu od 2.12.): stari događaj (više od 10 dana pre maila) se ne beleži
+            rez.RemoveAll(d => StarDogadjaj(d, datumMaila));
             // v3.3.4 (registar R-L130): OSTALO_VAZNO iste rečenice kao OTKAZ_VOZA nosi isti opis – u bazi (oba kao OSTALO_VAZNO „otkaz voza“) je jedan red
             foreach (var o in rez.Where(x => x.Tip == "OSTALO_VAZNO" && string.IsNullOrEmpty(x.Vrednost) && rez.Any(y => y.Tip == "OTKAZ_VOZA" && y.Recenica == x.Recenica)))
                 o.Vrednost = OpisOtkaza;

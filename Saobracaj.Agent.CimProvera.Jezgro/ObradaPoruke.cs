@@ -132,7 +132,18 @@ namespace Saobracaj.Agent.CimProvera
             var sw = Stopwatch.StartNew();
             // v3.1 (3.0.6 tačka 6.3): red na početku svakog maila – vidi se i dok traje obrada velikog maila
             try { log.Info("obrađujem: UID " + u.Uid + " „" + (u.Poruka?.Subject ?? "") + "“ (" + (u.Poruka?.From.Mailboxes.FirstOrDefault()?.Address ?? "") + ")"); } catch { }
-            try { rez.Korak = ObradiPoruku(u, ps); }
+            upisPrivremeno = false;
+            try
+            {
+                rez.Korak = ObradiPoruku(u, ps);
+                // v3.3.5 (A2): upis nije uspeo ni posle ponavljanja zbog privremene greške (deadlock, istek) – mail ide u sledeći prolaz;
+                // izveštaj koji je već poslat se ne šalje ponovo (ps.IzvestajPoslat)
+                if (upisPrivremeno && (rez.Korak == Korak.Gotova || rez.Korak == Korak.Obradjena))
+                {
+                    ps.PoslednjaGreska = "upis u bazu – privremena greška: " + rez.GreskaUpisa;
+                    rez.Korak = Korak.PrivremenaGreska;
+                }
+            }
             finally
             {
                 rez.Status = ps.Status ?? "";
@@ -271,6 +282,9 @@ namespace Saobracaj.Agent.CimProvera
                 void Zapamti(string ishodTxt, RezultatProvere rr, bool prijavljeno)
                 {
                     if (dryRun) return;
+                    // v3.3.5 (A2): prvo upis; posle privremene greške upisa prilozi se ne pamte („isti prilog“), da sledeći prolaz ponovi ceo upis
+                    var iu = UpisiUBazu(m, uid.Id, u.Folder, rr, prilozi, obrada.PoslednjaPosiljka);
+                    if (upisPrivremeno) return;
                     try
                     {
                         ponavljanja.ZapamtiPriloge(prilozi, oznaka, ishodTxt, DateTime.Now);
@@ -279,8 +293,7 @@ namespace Saobracaj.Agent.CimProvera
                         obrada.ZapamtiUDosije(rr);
                     }
                     catch (Exception ex) { log.Upozorenje("  UID " + uid.Id + ": " + Ponavljanja.Ime + " nije upisan: " + ex.Message); }
-                    // v2.9.0: upis u privremene tabele – posle provere i izveštaja; greška ne menja ni jedno ni drugo
-                    var iu = UpisiUBazu(m, uid.Id, u.Folder, rr, prilozi, obrada.PoslednjaPosiljka);
+                    // v2.9.0: upis u privremene tabele – posle provere i izveštaja; greška ne menja ni jedno ni drugo (v3.3.5: upis je na početku)
                     // v3.3.0 (B3): CIT 7 bez posla čeka svoj list; primenjeni čekajući se uklanjaju
                     if (iu != null && rr != null && rr.Cit7.Count > 0)
                         try
@@ -451,7 +464,9 @@ namespace Saobracaj.Agent.CimProvera
 
                 dodatak = Por(r, null);
                 poslatDodatak = false;
-                try { PosaljiIzvestaj(m, r, en, jeOdlazni, ishod.NisuProcitani); }
+                // v3.3.5 (A2): ponovljen prolaz posle privremene greške upisa – izveštaj je već poslat, ne šalje se drugi put
+                if (ps.IzvestajPoslat) { log.Info("  UID " + uid.Id + ": izveštaj je poslat u ranijem pokušaju – ponavlja se samo upis u bazu."); dodatak = null; Zapamti("izveštaj poslat (ranije)", r, true); return Korak.Obradjena; }
+                try { PosaljiIzvestaj(m, r, en, jeOdlazni, ishod.NisuProcitani); ps.IzvestajPoslat = true; }
                 catch (Exception ex)
                 {
                     log.Greska("  UID " + uid.Id + ": izveštaj nije poslat", ex);
@@ -469,6 +484,11 @@ namespace Saobracaj.Agent.CimProvera
         /// <summary>v3.2.7 (A): oznaka ranijeg maila sa istim tovarnim listom (status IstiList) za tekući upis; null = obična obrada.</summary>
         private string istiListZaUpis;
 
+        /// <summary>v3.3.5 (A2): broj pokušaja upisa posle privremene greške i pauza pre ponavljanja (s).</summary>
+        internal const int MaxPokusajaUpisa = 3;
+        internal static int PauzaUpisa(int pokusaj) => pokusaj == 1 ? 2 : 5;
+        private bool upisPrivremeno;
+
         private Baza.IshodUpisa UpisiUBazu(MimeMessage m, long uid, string folder, RezultatProvere r, List<(string ime, byte[] sadrzaj)> prilozi, Dosije.Posiljka dosije)
         {
             if (!cfg.UpisUBazu || dryRun) return null;   // r == null: ponovljeni mail (isti prilozi) – samo prijem i Napomena
@@ -478,27 +498,42 @@ namespace Saobracaj.Agent.CimProvera
                 Upozori("upis-baza", "Upis u bazu (UpisUBazu = true) nije podešen: nema konekcije (Konekcija / Konekcija.dpapi / CIMPROVERA_KONEKCIJA). Provera i izveštaji rade normalno.", 24);
                 return null;
             }
-            try
+            // v3.3.5 (A2, UID 1829 deadlock): privremena greška (deadlock 1205, istek) – cela transakcija se ponavlja do 3 puta sa pauzom;
+            // svaki put nova transakcija (stara se nikad ne koristi posle rollback-a). Ako ne uspe ni tada – mail ide u sledeći prolaz.
+            for (int pokusaj = 1; ; pokusaj++)
             {
-                Upis = Upis ?? new Baza.UpisUBazu(cfg.Konekcija, log, pravila.Kp) { Izvor = cfg.IzvorUpisa, PriloziFolder = cfg.PriloziFolder };
-                var ishod = Upis.Upisi(new Baza.MailZaUpis
+                try
                 {
-                    MessageId = m.MessageId ?? "", Uid = uid, Sanduce = cfg.Nalog + "|" + folder, Posiljalac = m.From.Mailboxes.FirstOrDefault()?.Address ?? "",
-                    Prethodni = new[] { m.InReplyTo }.Concat(m.References ?? Enumerable.Empty<string>()).Where(x => !string.IsNullOrWhiteSpace(x)).ToList(),
-                    Naslov = m.Subject ?? "", Primljeno = m.Date == DateTimeOffset.MinValue ? DateTime.Now : m.Date.LocalDateTime, Telo = TeloMaila(m),
-                    Prilozi = prilozi, Provera = r, Dosije = dosije, Dogadjaji = rez.Dogadjaji, IstiListKao = istiListZaUpis,
-                });
-                log.Info("  UID " + uid + ": upis u bazu – " + ishod);
-                rez.Upis = ishod;
-                return ishod;
-            }
-            catch (Exception ex)
-            {
-                log.Greska("  UID " + uid + ": upis u bazu nije uspeo (rollback) – provera i izveštaj nisu promenjeni", ex);
-                rez.GreskaUpisa = ex.Message;
-                Upozori("upis-baza", "Upis u privremene tabele (planiranje.tmp*) nije uspeo za mail UID " + uid + " „" + m.Subject + "“: " + ex.Message
-                    + Environment.NewLine + "Transakcija je vraćena (rollback). Provera i izveštaj su poslati normalno. Detalji su u logu.", 6);
-                return null;
+                    Upis = Upis ?? new Baza.UpisUBazu(cfg.Konekcija, log, pravila.Kp) { Izvor = cfg.IzvorUpisa, PriloziFolder = cfg.PriloziFolder };
+                    var ishod = Upis.Upisi(new Baza.MailZaUpis
+                    {
+                        MessageId = m.MessageId ?? "", Uid = uid, Sanduce = cfg.Nalog + "|" + folder, Posiljalac = m.From.Mailboxes.FirstOrDefault()?.Address ?? "",
+                        Prethodni = new[] { m.InReplyTo }.Concat(m.References ?? Enumerable.Empty<string>()).Where(x => !string.IsNullOrWhiteSpace(x)).ToList(),
+                        Naslov = m.Subject ?? "", Primljeno = m.Date == DateTimeOffset.MinValue ? DateTime.Now : m.Date.LocalDateTime, Telo = TeloMaila(m),
+                        Prilozi = prilozi, Provera = r, Dosije = dosije, Dogadjaji = rez.Dogadjaji, IstiListKao = istiListZaUpis,
+                    });
+                    log.Info("  UID " + uid + ": upis u bazu – " + ishod + (pokusaj > 1 ? " (uspeo u " + pokusaj + ". pokušaju)" : ""));
+                    rez.Upis = ishod;
+                    return ishod;
+                }
+                catch (Exception ex)
+                {
+                    var uzrok = Baza.UpisPrekinutException.PraviUzrok(ex);
+                    var privremena = Baza.UpisPrekinutException.JePrivremena(ex);
+                    if (privremena && pokusaj < MaxPokusajaUpisa)
+                    {
+                        log.Upozorenje("  UID " + uid + ": upis u bazu – " + uzrok + "; rollback, ponovni pokušaj " + (pokusaj + 1) + "/" + MaxPokusajaUpisa + " za " + PauzaUpisa(pokusaj) + " s.");
+                        System.Threading.Thread.Sleep(PauzaUpisa(pokusaj) * 1000);
+                        continue;
+                    }
+                    log.Greska("  UID " + uid + ": upis u bazu nije uspeo (rollback) – " + uzrok + (privremena ? " – privremena greška, mail ide u sledeći prolaz" : " – provera i izveštaj nisu promenjeni"), ex);
+                    rez.GreskaUpisa = uzrok;
+                    if (privremena) upisPrivremeno = true;
+                    Upozori("upis-baza", "Upis u privremene tabele (planiranje.tmp*) nije uspeo za mail UID " + uid + " „" + m.Subject + "“: " + uzrok + Environment.NewLine
+                        + (privremena ? "Privremena greška posle " + pokusaj + " pokušaja – mail se ponovo upisuje u sledećem prolazu (izveštaj se ne šalje ponovo)."
+                                      : "Transakcija je vraćena (rollback). Provera i izveštaj su poslati normalno. Detalji su u logu."), 6);
+                    return null;
+                }
             }
         }
 

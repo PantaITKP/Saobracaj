@@ -366,6 +366,10 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             return new Masa { Status = StatusRubrike.Popunjeno, Tekst = n.red + "\n" + t.red + "\n" + b.red, Pouzdanost = Math.Round(pMin, 2) };
         }
 
+        /// <summary>v3.3.5 (nacrt t. 7): red je natpis polja obrasca („(nazwa, adres, podpis)“, „(Name, Anschrift, Unterschrift)“), ne upis.</summary>
+        internal static bool NatpisPoljaStrane(string l) =>
+            Regex.IsMatch(l ?? "", @"(?i)^\s*\(?\s*(?:nazwa|name|nom|naziv|név|nev|denumire|adres\p{L}*|anschrift|unterschrift|podpis|signature)\b[\s,;.()/—–-]*(?:(?:nazwa|name|nom|adres\p{L}*|anschrift|unterschrift|podpis|signature)\b[\s,;.()/—–-]*)*\)?\s*$");
+
         private static Model.Strana StranaRub(List<Rec> reci)
         {
             var s = Pop(new Model.Strana(), reci);
@@ -384,6 +388,13 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             // v3.0.1: zemlja u bilo kom obliku (naziv na jezicima suseda, ćirilica, skraćenica „SRB“, pokvaren naziv „Srbijja“) – kako je upisana
             s.NazivZemlje = Zemlje.Nadji(t);
             var bezKontakta = linije.Where(l => !Regex.IsMatch(l, @"@|(?:\+|00)\d{5}|\b(tel|fax|e-?mail|vat|pdv|pib|dič|ust|tva)\b", RegexOptions.IgnoreCase)).ToList();
+            // v3.3.5 (nacrt t. 7, UID 1805 PKP tekst-PDF: „(nazwa, adres…“ / „(Name, Anschrift…“): red sa natpisom polja nije naziv; oznaka jezika
+            // natpisa („PL “, „DE “) ispred naziva se skida
+            var imaNatpis = bezKontakta.Any(NatpisPoljaStrane);
+            bezKontakta = bezKontakta.Where(l => !NatpisPoljaStrane(l)).ToList();
+            if (imaNatpis && string.IsNullOrEmpty(s.SifraZemlje) && bezKontakta.Count > 0 && Regex.Match(bezKontakta[0], @"^([A-Z]{2})\s+(?=\p{Lu}{2,})") is Match mz && mz.Success && IsoZemlje.Contains(mz.Groups[1].Value))
+                s.SifraZemlje = mz.Groups[1].Value;
+            if (imaNatpis) bezKontakta = bezKontakta.Select(l => Regex.Replace(l, @"^(?:PL|DE|EN|FR|IT|HU|CZ|SK)\s+(?=\p{Lu}{2,})", "")).ToList();
             s.Naziv = bezKontakta.FirstOrDefault() ?? "";
             s.Adresa = string.Join(", ", bezKontakta.Skip(1));
             // Potpis (grafika) lokalno ne može pouzdano da se utvrdi; ne prijavljuje se kao nedostatak.

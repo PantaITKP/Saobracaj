@@ -213,14 +213,14 @@ namespace Saobracaj.Agent.CimProvera.Tests
                 var r = Proveri(s);
                 var n = Svi(r).Where(x => x.Rubrika == "62" && x.Tezina != Tezina.Info).ToList();
                 Assert.IsTrue(n.Count > 0, "r62 „" + r62.Tekst + "“: " + string.Join(" | ", Svi(r).Select(x => x.Pravilo)));
-                Assert.IsTrue(n.All(x => x.Tezina == Tezina.Upozorenje), string.Join(" | ", n.Select(x => x.Pravilo + " " + x.Tezina)));
-                // v3.1 (1.1): prazna r62 – R62 (upozorenje bez overe); nepotpuna – R62-OBLIK (upozorenje sa predlogom)
-                Assert.IsTrue(Svi(r.BezInternih()).Any(x => x.Pravilo.StartsWith("R62") && x.Tezina == Tezina.Upozorenje), "napomena ide pošiljaocu");
+                // v3.3.5 (B7, odluka korisnika 2.12. – menja 1.1): prazna ili nepotpuna r62 je GREŠKA i za spoljnog pošiljaoca, bez obzira na pečat
+                Assert.IsTrue(n.All(x => x.Tezina == Tezina.Greska), string.Join(" | ", n.Select(x => x.Pravilo + " " + x.Tezina)));
+                Assert.IsTrue(Svi(r.BezInternih()).Any(x => x.Pravilo.StartsWith("R62") && x.Tezina == Tezina.Greska), "greška ide pošiljaocu");
             }
             // KP tovarni list (r62 = 3212): interni nalaz kao do sada – greška samo za praznu rubriku na overenom listu (v3.1, 1.1: nepotpuna je upozorenje)
             var kp = new Scenario();
             kp.C.R62.Broj = "";
-            Assert.AreEqual(Tezina.Upozorenje, Prvi(Proveri(kp), "R62-OBLIK").Tezina, "nepotpuna r62 nikad nije greška (1.1)");
+            Assert.AreEqual(Tezina.Greska, Prvi(Proveri(kp), "R62-OBLIK").Tezina, "v3.3.5 (B7): nepotpuna r62 je greška");
             kp.C.R62 = new Identifikacija();
             kp.C.ElektronskiIspis = true; kp.C.NapomenaIspisa = true;   // v3.0.2: overen list – greška (radna verzija: upozorenje, test R29_i_R62_…)
             var rk = Proveri(kp);

@@ -83,6 +83,10 @@ namespace Saobracaj.Agent.CimProvera.Baza
 
         public void Postavi(string kolona, object v, string tekst, string rubrika, int pouzdanost = 100, string kandidati = "", string fajl = "")
         {
+            // v3.3.5 (B10, odluka korisnika 2.12.): Bor (55) i Bor teretna (56) su za Stanica2 isti čvor – kola uđu prazna u Bor, a puna odlaze iz Bor teretne;
+            // upisuje se Bor teretna (56). Uputna/otpravna ostaju kako piše na listu.
+            if (string.Equals(kolona, "Stanica2ID", StringComparison.OrdinalIgnoreCase) && v is int s2 && s2 == UpisUBazu.BorStanica)
+            { v = UpisUBazu.BorTeretna; tekst = (tekst ?? "") + " (Bor → Bor teretna, isti čvor)"; }
             V[kolona] = v;
             Poreklo.RemoveAll(x => string.Equals(x.Kolona, kolona, StringComparison.OrdinalIgnoreCase));
             Poreklo.Add(new PoljePorekla { Kolona = kolona, Vrednost = v, Tekst = Skrati(tekst, 1000), Rubrika = rubrika, Pouzdanost = Math.Max(0, Math.Min(100, pouzdanost)), Kandidati = Skrati(kandidati, 1000), Fajl = fajl });
@@ -414,13 +418,15 @@ namespace Saobracaj.Agent.CimProvera.Baza
             if (ref8 == null && Regex.IsMatch(c.R62?.Broj ?? "", @"\p{L}") && Regex.IsMatch(c.R62.Broj, @"\d") && Oznaka(c.R62.Broj) is string r62Ref)
             { ref8 = r62Ref; r8 = "r62: " + c.R62.Broj; }
             if (ref8 == null && OznakaVozaIzNaslova(naslovMaila) is string izNaslova) { ref8 = izNaslova; r8 = "naslov maila: " + naslovMaila; }
+            // v3.3.5 (C1): „280 F“ i „280F“ su ista oznaka voza – upisuje se bez razmaka
+            if (ref8 != null && Regex.IsMatch(ref8.Trim(), @"^\d{2,5}\s+[EF]$")) ref8 = Regex.Replace(ref8.Trim(), @"\s+", "");
             p.Postavi("Referenca", ref8, r8, "r8", ref8 == null ? 0 : (int)Math.Round(100 * Math.Min(1, c.R8.Pouzdanost)), r8.Length > 0 && ref8 == null ? (razlogRef ?? "ne liči na oznaku") + " – nije upisano" : "", fajl);
             var r14 = T(c.R14);
             // v3.0.1 (3.9): broj ponude je ceo broj (ponuda KP) ili obrazac stranog ugovora sa crticama („42-0003-26“); ništa drugo
             var ponuda = JeBrojPonude(Oznaka(r14)) ? Oznaka(r14) : null;
             var r7 = !string.IsNullOrWhiteSpace(c.R7?.Tekst) ? c.R7.Tekst : string.Join("\n", (c.R7?.Stavke ?? new List<SifraTekst>()).Select(x => (x.Sifra + " " + x.Tekst).Trim()));
             var ponuda7 = ponuda == null ? PonudaIzR7(r7) ?? PonudaIzR7(T(c.R8)) : null;
-            if (!JeBrojPonude(ponuda7)) ponuda7 = null;
+            if (!JeBrojPonude(ponuda7) && !(ponuda7 != null && ponuda7 == KpPonudaPosleFirme(r7))) ponuda7 = null;
             if (ponuda != null) p.Postavi("BrojPonude", ponuda, r14, "r14", (int)Math.Round(100 * Math.Min(1, c.R14.Pouzdanost)), "", fajl);
             else if (ponuda7 != null) p.Postavi("BrojPonude", ponuda7, PodaciPosla.Skrati(r7, 300), "r7", 85, "", fajl);
             else p.Postavi("BrojPonude", null, r14, "r14", 0, r14.Length > 0 ? "ne liči na oznaku – nije upisano" : "", fajl);
@@ -745,7 +751,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
             // v3.2.3 (A3, 1648/1649 „42-0003-26“ = broj ugovora PKP-a iz r13): BrojPonude se upisuje samo kada ponuda postoji u tabeli ponuda KP
             // (dbo.Ponudba, samo čitanje); inače NULL + INTERNO. Nedostupna baza: vrednost ostaje uz napomenu (nije „nema u tabeli“).
             // v3.3.4 (G2): oznaka ponude KP sa slovima iz r7 („po ponudbi KP št. RC 10/2026“) nije broj iz dbo.Ponudba – upisuje se kako piše (izričito ponuda KP)
-            var ponudaKpIzR7 = p.V.TryGetValue("BrojPonude", out var bpv0) && bpv0 is string bps0 && Regex.IsMatch(bps0, @"^[A-Z]{1,4} ?\d{1,6}/\d{2,4}$");
+            var ponudaKpIzR7 = p.V.TryGetValue("BrojPonude", out var bpv0) && bpv0 is string bps0 && (Regex.IsMatch(bps0, @"^[A-Z]{1,4} ?\d{1,6}/\d{2,4}$") || bps0 == KpPonudaPosleFirme(r7));
             if (!ponudaKpIzR7 && pon.Stanje != Ponude.Stanje.Nadjena && p.V.TryGetValue("BrojPonude", out var bpv) && bpv is string bps && bps.Trim().Length > 0)
             {
                 var po0 = p.Poreklo.FirstOrDefault(x => x.Kolona == "BrojPonude");
@@ -1038,12 +1044,24 @@ namespace Saobracaj.Agent.CimProvera.Baza
         }
 
         /// <summary>Broj ponude iz r7: „KP Ponuda 8957“, „Ponuda br. 42-0003-26“, „Offer 8957“.</summary>
+        /// <summary>
+        /// v3.3.5 (nacrt t. 6, UID 1806 „Payer for RS streche is Lokomotiva d.o.o. KP 7492/25“): „KP &lt;broj&gt;/&lt;godina&gt;“ odmah iza naziva firme (pravni oblik)
+        /// je broj ponude KP → „7492/25“. „KP 42/26“ bez firme ispred (referenca, odluka 1.12. za 2546) se ne dira.
+        /// </summary>
+        internal static string KpPonudaPosleFirme(string r7)
+        {
+            var m = Regex.Match(r7 ?? "", @"(?i)(?:d\.?\s?o\.?\s?o\.?|gmbh|ltd\.?|s\.?r\.?l\.?|a\.?\s?d\.?|kft\.?|s\.?p\.?a\.?|sp\.?\s?z\s?o\.?\s?o\.?|a\.?s\.?)\s*[,;]?\s*(?=KP\s*\d)");
+            return m.Success ? Provere.KpPonudaIzaFirme(r7.Substring(m.Index + m.Length)) : null;
+        }
+
         internal static string PonudaIzR7(string r7)
         {
             // v3.3.4 (G2, UID 1772 r7 „Plačnik prevoza na RS je SŽ TP po ponudbi KP št. RC 10/2026“): slovenački „ponudbi … št.“ i oznaka sa slovima
             // ispred broja („RC 10/2026“) – broj ponude KP, ne referenca
             var ms = Regex.Match(r7 ?? "", @"(?i)(?<!\p{L})(?:ponudb[aei]|ponud[aeiu])\s+(?:\S{1,4}\s+)?(?:št\.?|st\.?|br\.?|broj|no\.?|nr\.?)\s*[:#]?\s*(?<p>[A-Z]{1,4}\s?\d{1,6}\s?/\s?\d{2,4})(?![\d/])");
             if (ms.Success) return Regex.Replace(ms.Groups["p"].Value, @"\s*/\s*", "/");
+            // v3.3.5 (nacrt t. 6, UID 1806 „Payer for RS streche is Lokomotiva d.o.o. KP 7492/25“): „KP <broj>/<godina>“ iza naziva firme je broj ponude KP
+            if (KpPonudaPosleFirme(r7) is string kpPon) return kpPon;
             var m = Regex.Match(r7 ?? "", @"(?i)(?<!\p{L})(?:ponud[aeiu]|offer|angebot|ajánlat)\s*(?:br\.?|broj|no\.?|nr\.?|number)?\s*[:#]?\s*([\p{L}\d][\p{L}\d\-/]{2,30})");
             return m.Success && Regex.IsMatch(m.Groups[1].Value, @"\d") ? Oznaka(m.Groups[1].Value) : null;
         }
@@ -1300,8 +1318,26 @@ namespace Saobracaj.Agent.CimProvera.Baza
 
         internal static List<Pogodak> GraniceSrbije(Poklapanje pk, CimList c)
         {
+            // v3.3.5 (B5, odluka korisnika 2.12.): granice primarno iz r13 (prevozni put) i r57 (prevoznici i deonice); r50 (pa r20) samo kada r13 i r57 ne daju granicu
+            var rez = GraniceIzTekstova(pk, Prelazi(c).Concat(new[] { T(c.R13), T(c.R57) }));
+            return rez.Count > 0 ? rez : GraniceIzTekstova(pk, new[] { T(c.R50), T(c.R20) });
+        }
+
+        /// <summary>v3.3.5 (B5): razlika granice iz r13/r57 i r50 – INTERNO (ne GREŠKA pošiljaocu); null kada nema razlike ili nema obe.</summary>
+        internal static string RazlikaGranicaR50(Poklapanje pk, CimList c)
+        {
+            var g1357 = GraniceIzTekstova(pk, Prelazi(c).Concat(new[] { T(c.R13), T(c.R57) })).Where(x => x.Id.HasValue).ToList();
+            var g50 = GraniceIzTekstova(pk, new[] { T(c.R50) }).Where(x => x.Id.HasValue).ToList();
+            if (g1357.Count == 0 || g50.Count == 0) return null;
+            var a = new HashSet<int>(g1357.Select(x => x.Id.Value)); var b = new HashSet<int>(g50.Select(x => x.Id.Value));
+            if (a.SetEquals(b) || a.IsSupersetOf(b)) return null;
+            return "granica iz r50 (" + string.Join(", ", g50.Select(x => x.Tekst)) + ") razlikuje se od r13/r57 (" + string.Join(", ", g1357.Select(x => x.Tekst)) + ") – važi r13/r57; proveriti";
+        }
+
+        private static List<Pogodak> GraniceIzTekstova(Poklapanje pk, IEnumerable<string> izvori)
+        {
             var rez = new List<Pogodak>();
-            var tekstovi = Prelazi(c).Concat(new[] { T(c.R13), T(c.R50), T(c.R57), T(c.R20) }.SelectMany(t => Regex.Split(t ?? "", @"\s{2,}|[/,;\n()]|\s-\s|\s–\s")));
+            var tekstovi = izvori.SelectMany(t => Regex.Split(t ?? "", @"\s{2,}|[/,;\n()]|\s-\s|\s–\s"));
             foreach (var t in tekstovi.Select(x => Regex.Replace(x ?? "", @"\b\d+\b", " ").Trim()).Where(x => x.Length >= 3).Distinct())
             {
                 // v3.3.2 (D3, posao 2450: „prevo:“ iz natpisa „Prevozni put“ → Preševo gr.): natpis rubrike nije stanica; kratak odlomak (< 6 slova) samo uz skoro tačno poklapanje
@@ -1338,6 +1374,9 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 p.Interno.Add((ulaz ? "Ulazna" : "Izlazna") + " granica (" + kol.Replace("ID", "") + ") nije određena iz prevoznog puta (r13/r50/r57)" + bilo
                               + " – u OP_Stanice nema graničnog prelaza za taj put (GranicniPrelaz = 1) ili nije pročitan; proveriti.");
             }
+            // v3.3.5 (B5): r13/r57 ↔ r50 se razlikuju – INTERNO
+            try { if ((p.VrstaLista == "DOLAZAK" || p.VrstaLista == "ODLAZAK" || p.VrstaLista == "TRANZIT") && RazlikaGranicaR50(pk, c) is string raz) p.Interno.Add("Granica: " + raz + "."); }
+            catch { }
         }
 
         /// <summary>Granični prelazi iz r13 („13.4 VIA ŠID/TOVARNIK DOBOVA/SAVSKI MAROF-…“) redom.</summary>
