@@ -20,7 +20,8 @@ namespace Saobracaj.Planiranje.Forme
         private readonly DataGridView tabRazlike = EkranOP.NovaTabela();
         private readonly DataGridView tabGreske = EkranOP.NovaTabela();
         private readonly DataGridView tabIstorija = EkranOP.NovaTabela("ID", "PrethodnaVerzijaID");
-        private readonly DataGridView tabTrase = EkranOP.NovaTabela("ID", "VerzijaID", "PocetnaStanicaID", "KrajnjaStanicaID", "AdHocNajavaID", "AdHoc", "AdHocVaziOd", "AdHocVaziDo", "AdHocStatus");
+        // Syncfusion tabela sa Excel filterom, kao lista JOBS (TabelaSaFilterom); izbor se vraća po ID-ju trase.
+        private readonly TabelaSaFilterom tabTrase = new TabelaSaFilterom("ID", "ID", "VerzijaID", "PocetnaStanicaID", "KrajnjaStanicaID", "AdHocNajavaID", "AdHoc", "AdHocVaziOd", "AdHocVaziDo", "AdHocStatus");
         private readonly DataGridView tabAdHoc = EkranOP.NovaTabela("ID", "VerzijaID", "PocetnaStanicaID", "KrajnjaStanicaID", "AdHoc", "StanjeRazlike", "OpisPromene", "Greska");
         private readonly Label lblBrojaci = new Label { AutoSize = true, Text = "Izaberite datoteku." };
         private readonly ComboBox cboVerzija = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
@@ -70,7 +71,8 @@ namespace Saobracaj.Planiranje.Forme
             object v = cboVerzija.SelectedValue;
             if (v == null || v is DataRowView) return;
             int id = Convert.ToInt32(v);
-            await EkranOP.Ucitaj(this, () => TraseRepo.Trase(id), t => tabTrase.DataSource = t);
+            // Ista šema za svaku verziju, pa filteri ostaju i kad se promeni verzija ili posle ispravke stanica.
+            await EkranOP.Ucitaj(this, () => TraseRepo.Trase(id), t => tabTrase.Prikazi(t, poljaTrasa.ID));
         }
 
         private async Task IzaberiDatoteku()

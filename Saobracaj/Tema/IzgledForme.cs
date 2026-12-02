@@ -268,9 +268,29 @@ namespace Saobracaj.Tema
                 forma.StartPosition = FormStartPosition.CenterScreen;
         }
 
+        private int samoTraka;
+
+        // Sakrivanje delova ekrana (JOBS): bez kartica donji deo zauzima ceo prostor ispod zaglavlja,
+        // a bez sadržaja donjeg dela od njega ostaje samo traka visine visinaTrake.
+        public void PrikaziDelove(bool kartice, bool donjiSadrzaj, int visinaTrake)
+        {
+            if (okvirDonji == null) return;
+            forma.SuspendLayout();
+            Mreza.Visible = kartice;
+            podela.Visible = kartice && donjiSadrzaj;
+            okvirDonji.Dock = kartice ? DockStyle.Bottom : DockStyle.Fill;
+            bool biloSazeto = samoTraka > 0;
+            samoTraka = kartice && !donjiSadrzaj ? visinaTrake + okvirDonji.Padding.Vertical : 0;
+            // Posle sažimanja donjeg dela visina se ponovo računa, i kad je podela ranije pomerena.
+            if (biloSazeto && samoTraka == 0) podelaPomerena = false;
+            PodesiDonji();
+            forma.ResumeLayout(true);
+        }
+
         // Kartice dobijaju koliko im treba, a tabela sve ostalo; povlačenje podele isključuje ovo pravilo.
         private void PodesiDonji()
         {
+            if (samoTraka > 0 && okvirDonji != null) { okvirDonji.Height = samoTraka; return; }
             if (okvirDonji == null || podelaPomerena || forma.ClientSize.Height <= 0) return;
             int gore = glava.Height + (forma.Controls.Contains(traka) ? traka.Height : 0) + podela.Height;
             okvirDonji.Height = Math.Max(Theme.Dp(200), forma.ClientSize.Height - gore - Mreza.PotrebnaVisina);

@@ -137,6 +137,9 @@ namespace Saobracaj.Planiranje.Modeli
         internal string Nastanak = NastanakTaska.Ruta;
         internal string OpisRute;
         internal string Napomena;
+        // Aktivan za planiranje (OP_045): neaktivan task se vidi, ali ne ulazi u gantograme ni u Ponudu osoblja,
+        // ne lansira se i ne dobija lokomotive ni osoblje. Dok skripta nije puštena, svaki task je aktivan.
+        internal bool AktivanPlan = true;
         internal byte[] RowVer;
         internal List<TaskStanica> Stanice = new List<TaskStanica>();
         internal List<TaskNajavaDeo> Najave = new List<TaskNajavaDeo>();

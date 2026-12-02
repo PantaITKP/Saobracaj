@@ -41,6 +41,8 @@ namespace Saobracaj.Planiranje.Forme
         // Pravac JOBS-a (posao) izabran u listi najava.
         private int? izabraniPosao;
         private bool punjenje;
+        // Broj voza za trase iz reda vožnje DispMain-a (Izbor rute, negativan TrasaID), čita se kad zatreba.
+        private readonly Dictionary<int, string> brojeviReda = new Dictionary<int, string>();
 
         private sealed class RuteNajave
         {
@@ -310,12 +312,13 @@ namespace Saobracaj.Planiranje.Forme
             var tab = new DataTable();
             tab.Columns.Add("Redosled");
             tab.Columns.Add("Task", typeof(int));
+            tab.Columns.Add(KolonaAktivan, typeof(bool));
             foreach (string k in new[] { "Najava", "Od", "Do", "Km", "Bruto t", "EA", "Dužina m", "ETD", "ATD", "ETA", "ATA", "Trajanje", "Zauzeta do", "Status", "Lokomotive", "Nastao", "Upozorenje", "Ruta" })
                 tab.Columns.Add(k);
             foreach (var x in redovi)
             {
                 TaskOP t = x.T;
-                tab.Rows.Add(TaskPravila.Redosled(x.N.DeoRute, x.N.DelovaBruto, x.N.RBDela), t.ID,
+                tab.Rows.Add(TaskPravila.Redosled(x.N.DeoRute, x.N.DelovaBruto, x.N.RBDela), t.ID, t.AktivanPlan,
                     t.Najave.Count > 1 ? x.N.BrojNajave + " (+" + string.Join(", ", t.Najave.Where(n => n != x.N).Select(n => n.BrojNajave)) + ")" : x.N.BrojNajave,
                     Naziv(t.OdID), Naziv(t.DoID), Bro(t.Km), Bro(t.BrutoT), t.BrojKola, Bro(t.DuzinaM), Vreme(t.ETD), Vreme(t.ATD), Vreme(t.ETA), Vreme(t.ATA), TaskPravila.TekstTrajanja(t.TrajanjeMin), Vreme(t.Do),
                     StatusTaska.Naziv(t.Status), TaskRepo.OpisLokomotiva(t.Lokomotive), NastanakTaska.Naziv(t.Nastanak), TaskPravila.UpozorenjeVremena(t, taskovi), t.OpisRute);
@@ -373,11 +376,21 @@ namespace Saobracaj.Planiranje.Forme
             {
                 foreach (TaskLokomotiva l in t.Lokomotive)
                     lok.Rows.Add(l.LokomotivaID, l.Broj, l.Uloga == TaskLokomotiva.Vucna ? "Vučna" : "Potisak");
+                List<int> nepoznate = t.Stanice.Where(s => s.TrasaID < 0 && !brojeviReda.ContainsKey(s.TrasaID.Value)).Select(s => s.TrasaID.Value).ToList();
+                if (nepoznate.Count > 0)
+                {
+                    try { foreach (var b in TraseRepo.BrojeviIzRedaVoznje(nepoznate)) brojeviReda[b.Key] = b.Value; }
+                    catch (Exception) { }
+                }
                 for (int i = 0; i < t.Stanice.Count; i++)
                 {
                     TaskStanica s = t.Stanice[i];
                     TrasaOP trasa = s.TrasaID.HasValue ? kontekst?.Trase.FirstOrDefault(x => x.ID == s.TrasaID.Value) : null;
-                    st.Rows.Add(i + 1, Naziv(s.StanicaID), Bro(s.Km), i == 0 ? "" : trasa != null ? trasa.BrojVoza : s.TrasaID.HasValue ? "#" + s.TrasaID : "bez trase");
+                    string izReda;
+                    string tekst = i == 0 ? "" : trasa != null ? trasa.BrojVoza
+                        : s.TrasaID.HasValue && brojeviReda.TryGetValue(s.TrasaID.Value, out izReda) ? izReda
+                        : s.TrasaID.HasValue ? "#" + s.TrasaID : "bez trase";
+                    st.Rows.Add(i + 1, Naziv(s.StanicaID), Bro(s.Km), tekst);
                 }
                 lblTask.Text = "Task " + t.ID + " · " + StatusTaska.Naziv(t.Status) + " · " + Naziv(t.OdID) + " – " + Naziv(t.DoID) + " · " + Bro(t.Km, " km")
                     + " · " + Bro(t.BrutoT, " t") + " · " + t.BrojKola + " EA · najave: " + t.OznakaNajava;

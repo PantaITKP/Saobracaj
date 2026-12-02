@@ -202,7 +202,7 @@ namespace Saobracaj.Planiranje.Forme
             await EkranOP.Ucitaj(this, () =>
             {
                 List<DeonicaPruge> deonice = StaniceRepo.DeonicePruga();
-                var trase = TraseRepo.ZaKombinacije(DateTime.Today).Select(t => new ParUpotrebe { OdID = t.OdID, DoID = t.DoID, Broj = 1 });
+                var trase = TraseRepo.IzRedaVoznje(DateTime.Today).Select(t => new ParUpotrebe { OdID = t.OdID, DoID = t.DoID, Broj = 1 });
                 return new { Deonice = deonice, Pregled = PregledPruga.Izracunaj(deonice, trase.ToList(), NajaveRepo.ParoviOd(DateTime.Today.AddDays(-DanaNajava))) };
             }, r =>
             {
@@ -326,7 +326,7 @@ namespace Saobracaj.Planiranje.Forme
                 PlanKontekst k = PlanRepo.Ucitaj(z.Datum, z.Datum.AddDays(1));
                 RuteSaZastojima rez0 = Rutiranje.IzracunajSaZastojima(k, z);
                 Rutiranje.ZadrziRazlicite(k, rez0, z, RazlikaRuteKm, NajviseRuta);
-                List<KombinacijaTrasa> kombinacijeTrasa = KombinacijeTrasa.SaZastojima(k, rez0, z, TraseRepo.ZaKombinacije(z.Datum), brutoT);
+                List<KombinacijaTrasa> kombinacijeTrasa = KombinacijeTrasa.SaZastojima(k, rez0, z, TraseRepo.IzRedaVoznje(z.Datum), brutoT);
                 return new { Rute = rez0, Kombinacije = kombinacijeTrasa, Nazivi = new Dictionary<int, string>(k.NaziviStanica), Deonice = StaniceRepo.DeonicePruga() };
             }, rez =>
             {

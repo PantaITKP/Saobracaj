@@ -220,6 +220,12 @@ namespace Saobracaj.Planiranje.Podaci
             PonudeRepo.Dogadjaj(c, tx, ponudaId, j.PonudaStavkaID, "JOB_VEZAN", "Job " + j.ID + " je vezan za stavku " + n["RB"] + ".");
         }
 
+        // Zapis u LOG JOBS-a sa drugih ekrana: izbor rute (RUTA) i dokumentacija (DOKUMENT).
+        internal static void Zapisi(int jobId, string akcija, string opis)
+        {
+            using (var c = Db.Open()) Log(c, null, jobId, akcija, opis);
+        }
+
         private static void Log(SqlConnection c, SqlTransaction tx, int id, string akcija, string opis)
         {
             using (var cmd = Db.Command(c, tx, "INSERT planiranje.OP_JobsLog (JobID, Korisnik, Akcija, Opis) VALUES (@j, @k, @a, @o)",

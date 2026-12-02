@@ -65,12 +65,13 @@ namespace Saobracaj.Planiranje.Forme
         }
 
         // Kombinacije trasa za najavu: isti račun kao na mapi, a bruto i dužina su iz najave. Koristi ga i ekran Taskovi.
+        // Trase su iz reda vožnje koji koristi DispMain (TraseRepo.IzRedaVoznje).
         internal static List<KombinacijaTrasa> KombinacijeZa(PlanKontekst k, RezultatPosla r)
         {
             PosaoPlan p = r.Posao;
             if (!p.PrijemID.HasValue || !p.PredajaID.HasValue || p.PrijemID == p.PredajaID) return new List<KombinacijaTrasa>();
             var z = new ZahtevRute { OdID = p.PrijemID.Value, DoID = p.PredajaID.Value, DuzinaM = p.DuzinaM, Datum = p.Prijem.Date, BrojAlternativa = 3 };
-            return KombinacijeTrasa.SaZastojima(k, Rutiranje.IzracunajSaZastojima(k, z), z, TraseRepo.ZaKombinacije(p.Prijem.Date), r.Bruto > 0 ? r.Bruto : (decimal?)null);
+            return KombinacijeTrasa.SaZastojima(k, Rutiranje.IzracunajSaZastojima(k, z), z, TraseRepo.IzRedaVoznje(p.Prijem.Date), r.Bruto > 0 ? r.Bruto : (decimal?)null);
         }
 
         private static PodaciEkrana Pripremi(int id)

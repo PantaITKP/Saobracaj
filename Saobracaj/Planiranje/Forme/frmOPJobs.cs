@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Globalization;
@@ -21,15 +21,14 @@ namespace Saobracaj.Planiranje.Forme
         private readonly UredjivacReda poljaRelacija = new UredjivacReda("Relacija");
         private readonly UredjivacReda poljaRoba1 = new UredjivacReda("Podaci o robi · pravac 1");
         private readonly UredjivacReda poljaRoba2 = new UredjivacReda("Podaci o robi · pravac 2");
-        private readonly DataGridView tabJobs = EkranOP.NovaTabela();
+        // Syncfusion tabela sa Excel filterom (kao TerminalPriv u SaobracajMTA); ključ reda je šifra posla.
+        private readonly TabelaSaFilterom tabelaJobs = new TabelaSaFilterom("Sifra");
         private readonly DataGridView tabTaskovi = EkranOP.NovaTabela();
         private readonly CheckBox chkSvi = new CheckBox { Text = "Svi JOBS" };
-        private readonly CheckBox chkPlatilac = new CheckBox { Text = "Filtriraj po platiocu" };
         private readonly ComboBox cboTaskovi = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
         private readonly Label lblStanje = new Label();
         private readonly Label lblTaskovi = new Label { Text = "Izaberite posao." };
 
-        private int? filterPlatilac;
         private bool punjenje;
         private Dictionary<int, string> naziviStanica = new Dictionary<int, string>();
         private DataTable stavkePonude;     // PonudeRepo.StavkeZaJob
@@ -157,33 +156,15 @@ namespace Saobracaj.Planiranje.Forme
         private async Task Osvezi(int? izaberi = null)
         {
             bool svi = chkSvi.Checked;
-            int? platilac = filterPlatilac;
             FilterJobsTaskova taskovi = FilterTaskova;
             int? trenutni = izaberi ?? poljaOpste.ID;
-            await EkranOP.Ucitaj(this, () => JobsRepo.Lista(svi, platilac, taskovi), t =>
+            // Platilac se filtrira u tabeli (Excel filter kolone Platilac).
+            await EkranOP.Ucitaj(this, () => JobsRepo.Lista(svi, null, taskovi), t =>
             {
-                punjenje = true;
-                tabJobs.DataSource = t;
-                punjenje = false;
-                lblStanje.Text = "Poslova: " + t.Rows.Count + (svi ? " (svi)" : " (bez predatih)") + (platilac.HasValue ? " · filter po platiocu" : "")
+                tabelaJobs.Prikazi(t, trenutni);
+                lblStanje.Text = "Poslova: " + t.Rows.Count + (svi ? " (svi)" : " (bez predatih)")
                     + (taskovi == FilterJobsTaskova.BezTaskova ? " · bez taskova" : taskovi == FilterJobsTaskova.SaTaskovima ? " · sa taskovima" : "");
-                if (!trenutni.HasValue) return;
-                foreach (DataGridViewRow r in tabJobs.Rows)
-                    if (Convert.ToInt32(r.Cells["Sifra"].Value) == trenutni.Value)
-                    {
-                        tabJobs.CurrentCell = r.Cells["Sifra"];
-                        r.Selected = true;
-                        return;
-                    }
             });
-        }
-
-        private void IzabranPosao()
-        {
-            if (punjenje) return;
-            DataRow r = EkranOP.Izabran(tabJobs);
-            if (r == null) return;
-            var _ = Prikazi(Convert.ToInt32(r["Sifra"]));
         }
 
         private async Task Prikazi(int id)
@@ -220,12 +201,14 @@ namespace Saobracaj.Planiranje.Forme
             Dictionary<int, int> pravacPosla = pravci.Rows.Cast<DataRow>().ToDictionary(r => Convert.ToInt32(r["ID"]), r => Convert.ToInt32(r["RBDeonice"]));
             var t = new DataTable();
             t.Columns.Add("Pravac", typeof(int));
+            t.Columns.Add(KolonaAktivan, typeof(bool));
             foreach (string k in new[] { "Redosled", "Task", "Od", "Do", "Km", "Bruto t", "ETD", "ETA", "Status", "Lokomotive" }) t.Columns.Add(k);
             Func<int, string> naziv = s => { string n; return naziviStanica.TryGetValue(s, out n) ? n : s.ToString(); };
+            prikazaniTaskovi = taskovi.ToDictionary(x => x.ID);
             foreach (var x in taskovi.SelectMany(tk => tk.Najave.Where(n => n.NajavaID == id).Select(n => new { T = tk, N = n }))
                 .OrderBy(x => x.N.PosaoID.HasValue && pravacPosla.ContainsKey(x.N.PosaoID.Value) ? pravacPosla[x.N.PosaoID.Value] : 9)
                 .ThenBy(x => x.N.KmOd).ThenBy(x => x.N.RBDela))
-                t.Rows.Add(x.N.PosaoID.HasValue && pravacPosla.ContainsKey(x.N.PosaoID.Value) ? (object)pravacPosla[x.N.PosaoID.Value] : DBNull.Value,
+                t.Rows.Add(x.N.PosaoID.HasValue && pravacPosla.ContainsKey(x.N.PosaoID.Value) ? (object)pravacPosla[x.N.PosaoID.Value] : DBNull.Value, x.T.AktivanPlan,
                     TaskPravila.Redosled(x.N.DeoRute, x.N.DelovaBruto, x.N.RBDela), x.T.ID, naziv(x.T.OdID), naziv(x.T.DoID),
                     x.T.Km.ToString("#,##0.0"), x.T.BrutoT.ToString("#,##0.#"), Vreme(x.T.ETD), Vreme(x.T.ETA), StatusTaska.Naziv(x.T.Status), TaskRepo.OpisLokomotiva(x.T.Lokomotive));
             tabTaskovi.DataSource = t;
@@ -332,46 +315,47 @@ namespace Saobracaj.Planiranje.Forme
             await EkranOP.Ucitaj(this, () =>
             {
                 int id = JobsRepo.Sacuvaj(j, napomene);
-                napomene.AddRange(NapraviTaskove(id));
-                return id;
-            }, id =>
+                // Pravci bez taska: task se pravi iz rute koju korisnik izabere (Izbor rute).
+                List<int> bezTaska = JobsRepo.Pravci(id).Rows.Cast<DataRow>()
+                    .Where(r => Convert.ToInt32(r["Taskova"]) == 0)
+                    .Select(r => Convert.ToInt32(r["RBDeonice"])).ToList();
+                return new { Id = id, BezTaska = bezTaska };
+            }, d =>
             {
-                EkranOP.Poruka(this, "Posao " + id + " je sačuvan." + (napomene.Count > 0 ? "\n\n" + string.Join("\n", napomene) : ""));
-                var _ = Osvezi(id);
-                var __ = Prikazi(id);
+                string poruka = "Posao " + d.Id + " je sačuvan." + (napomene.Count > 0 ? "\n\n" + string.Join("\n", napomene) : "");
+                var _ = Osvezi(d.Id);
+                var __ = Prikazi(d.Id);
                 if (j.PonudaStavkaID.HasValue) { var ___ = OsveziStavkePonude(); }
+                if (d.BezTaska.Count > 0 && j.ETD.HasValue)
+                {
+                    if (EkranOP.Potvrdi(this, poruka + "\n\n" + (d.BezTaska.Count == 1 ? "Pravac " + d.BezTaska[0] + " nema task." : "Pravci " + string.Join(" i ", d.BezTaska) + " nemaju task.")
+                        + " Izabrati rutu i napraviti task sada?\n\n(Kasnije: desni klik na posao u tabeli → Izaberi rutu.)"))
+                        IzaberiRutu(d.Id);
+                }
+                else EkranOP.Poruka(this, poruka);
             });
         }
 
-        // Za svaki pravac bez taska pravi se task iz najbolje ponuđene rute (kao „Napravi task“ na ekranu Taskovi).
-        // Pravac 2 kreće kad se završi task prvog pravca. Ruta se posle može promeniti na ekranu Taskovi.
-        private static List<string> NapraviTaskove(int jobId)
+        // Desni klik „Izaberi rutu“: mapa sa alternativnim rutama po pravcu; izabrana ruta se pamti na tasku pravca.
+        private void IzaberiRutu(int? id = null)
         {
-            var poruke = new List<string>();
-            TaskOP prethodni = null;
-            foreach (DataRow pr in JobsRepo.Pravci(jobId).Rows)
+            id = id ?? tabelaJobs.Izabran ?? poljaOpste.ID;
+            if (!id.HasValue) { EkranOP.Poruka(this, "Izaberite posao u tabeli."); return; }
+            using (var f = new frmOPIzborRute(id.Value))
             {
-                int posaoId = Convert.ToInt32(pr["ID"]), pravac = Convert.ToInt32(pr["RBDeonice"]);
-                if (Convert.ToInt32(pr["Taskova"]) > 0)
-                {
-                    prethodni = TaskRepo.ZaNajavu(jobId, false).Where(t => t.Najave.Any(n => n.PosaoID == posaoId)).OrderByDescending(t => t.Do ?? DateTime.MinValue).FirstOrDefault();
-                    continue;
-                }
-                if (pravac > 1 && prethodni != null && prethodni.Do.HasValue) JobsRepo.PomeriPrijem(posaoId, prethodni.Do.Value);
-                PosaoPlan p = PlanRepo.Posao(posaoId);
-                if (p == null) { poruke.Add("Pravac " + pravac + ": nema ETD, task nije napravljen."); prethodni = null; continue; }
-                PlanKontekst k = PlanRepo.Ucitaj(p.Prijem.Date, p.Prijem.Date.AddDays(7));
-                RezultatPosla r = PlanRacun.Izracunaj(k, p);
-                List<KombinacijaTrasa> komb = frmOPPosao.KombinacijeZa(k, r);
-                if (komb.Count == 0) { poruke.Add("Pravac " + pravac + " (" + p.Relacija + "): nema rute, task nije napravljen."); prethodni = null; continue; }
-                DataTable tab = EkranOP.TabelaKombinacija(komb, k.NaziviStanica, true);
-                string opis = Convert.ToString(tab.Rows[0]["Ruta"]) + ": " + Convert.ToString(tab.Rows[0]["Kombinacija trasa"]);
-                TaskOP novi = TaskPravila.IzRute(r, komb[0], opis);
-                int id = TaskRepo.Kreiraj(novi, false);
-                poruke.Add("Pravac " + pravac + ": task " + id + " (" + p.Relacija + ", " + Convert.ToString(tab.Rows[0]["Ruta km"]) + " km).");
-                prethodni = novi;
+                if (f.ShowDialog(this) != DialogResult.OK) return;
+                if (f.Poruke.Count > 0) EkranOP.Poruka(this, string.Join("\n", f.Poruke));
             }
-            return poruke;
+            var _ = Osvezi(id);
+            var __ = Prikazi(id.Value);
+        }
+
+        // Dokumentacija posla (kao dokumenta najave): fajlovi po vrsti, uz dokumenta izvorne najave.
+        private void OtvoriDokumentaciju()
+        {
+            int? id = tabelaJobs.Izabran ?? poljaOpste.ID;
+            if (!id.HasValue) { EkranOP.Poruka(this, "Izaberite posao u tabeli."); return; }
+            using (var f = new frmOPJobsDokumenta(id.Value)) f.ShowDialog(this);
         }
 
         private async Task Obrisi()
@@ -387,22 +371,20 @@ namespace Saobracaj.Planiranje.Forme
             });
         }
 
-        private void FiltrirajPoPlatiocu()
+        // ---- Taskovi izabranog posla: Aktivan za planiranje (OP_045) ----
+
+        private const string KolonaAktivan = "Aktivan za planiranje";
+        private Dictionary<int, TaskOP> prikazaniTaskovi = new Dictionary<int, TaskOP>();
+
+        // Klik na čekiranje u tabeli taskova menja polje na tasku i ponovo čita posao.
+        private void KlikNaTask(DataGridViewCellEventArgs e)
         {
-            if (chkPlatilac.Checked)
-            {
-                filterPlatilac = poljaOpste.IzabranID("PlatilacID");
-                if (!filterPlatilac.HasValue)
-                {
-                    EkranOP.Poruka(this, "Izaberite platioca u opštim podacima, pa uključite filter.");
-                    punjenje = true;
-                    chkPlatilac.Checked = false;
-                    punjenje = false;
-                    return;
-                }
-            }
-            else filterPlatilac = null;
-            var _ = Osvezi();
+            if (e.RowIndex < 0 || tabTaskovi.Columns[e.ColumnIndex].Name != KolonaAktivan || EkranOP.UcitavaSe(this)) return;
+            var red = tabTaskovi.Rows[e.RowIndex].DataBoundItem as DataRowView;
+            TaskOP t;
+            if (red == null || !prikazaniTaskovi.TryGetValue(Convert.ToInt32(red["Task"]), out t)) return;
+            int? posao = poljaOpste.ID;
+            var _ = EkranOP.PromeniAktivanTask(this, t, () => { if (posao.HasValue) { var __ = Prikazi(posao.Value); } });
         }
 
         private void PrikaziLog()

@@ -2413,6 +2413,14 @@
     <Compile Include="Planiranje\Forme\MaliDijalog.cs">
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="Planiranje\Forme\frmOPIzborRute.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Planiranje\Forme\frmOPJobsDokumenta.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Planiranje\Podaci\JobsDokumentaRepo.cs" />
+    <Compile Include="Planiranje\Forme\TabelaSaFilterom.cs" />
     <Compile Include="Planiranje\Modeli\TaskModeli.cs" />
     <Compile Include="Planiranje\Modeli\JobsModeli.cs" />
     <Compile Include="Planiranje\Modeli\CenovnikRed.cs" />

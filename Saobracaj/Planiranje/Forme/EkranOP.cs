@@ -115,6 +115,16 @@ namespace Saobracaj.Planiranje.Forme
             return MessageBox.Show(forma, tekst, forma.Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes;
         }
 
+        // „Aktivan za planiranje“ na tasku (OP_045), sa ekrana JOBS i Taskovi: neaktivan task se vidi, ali ne ulazi u gantograme
+        // ni u Ponudu osoblja, ne lansira se i ne dobija lokomotive ni osoblje.
+        internal static async Task PromeniAktivanTask(Form forma, Modeli.TaskOP t, Action posle)
+        {
+            bool aktivan = !t.AktivanPlan;
+            if (!aktivan && !Potvrdi(forma, "Task " + t.ID + " više neće biti aktivan za planiranje: neće ulaziti u gantograme ni u Ponudu osoblja, "
+                + "neće moći da se lansira i neće mu se dodeljivati lokomotive ni osoblje. Nastaviti?")) return;
+            await Ucitaj(forma, () => { Podaci.TaskRepo.PostaviAktivan(t, aktivan); return true; }, _ => posle());
+        }
+
         internal static DataRow Izabran(DataGridView g)
         {
             // U SelectionChanged posle izbora iz koda CurrentRow još pokazuje prethodni red.
@@ -127,7 +137,7 @@ namespace Saobracaj.Planiranje.Forme
 
         // Deo bez trase je predlog „od stanice do stanice“: kroz čvorove u kojima ruta prelazi na drugu prugu.
         // Kratko: samo prva i poslednja stanica dela, bez čvorova.
-        private static string TekstDela(DeoKombinacije d, RezultatRute ruta, IDictionary<int, string> nazivi, bool kratko)
+        internal static string TekstDela(DeoKombinacije d, RezultatRute ruta, IDictionary<int, string> nazivi, bool kratko)
         {
             Func<int, string> naziv = id => { string n; return nazivi.TryGetValue(id, out n) ? n : "?"; };
             string od = naziv(d.OdID), doS = naziv(d.DoID);

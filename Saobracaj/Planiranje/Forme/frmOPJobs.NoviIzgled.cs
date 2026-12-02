@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Drawing;
 using System.Windows.Forms;
 using Saobracaj.Tema;
 
@@ -96,7 +97,9 @@ namespace Saobracaj.Planiranje.Forme
                 EkranOP.Dugme("Sačuvaj", (s, e) => { var _ = Sacuvaj(); }),
                 EkranOP.Dugme("Obriši", (s, e) => { var _ = Obrisi(); }),
                 EkranOP.Dugme("Osveži", (s, e) => { var _ = Osvezi(); }),
-                chkPlatilac, chkSvi, new Label { Text = "Taskovi" }, cboTaskovi,
+                EkranOP.Dugme("Poništi filtere", (s, e) => tabelaJobs.PonistiFiltere()),
+                chkSvi, new Label { Text = "Taskovi" }, cboTaskovi,
+                EkranOP.Dugme("Dokumentacija", (s, e) => OtvoriDokumentaciju()),
                 EkranOP.Dugme("LOG", (s, e) => PrikaziLog()),
                 EkranOP.Dugme("Taskovi", (s, e) => OtvoriTaskove()),
                 EkranOP.Dugme("Prenesi najave u JOBS (privremeno)", (s, e) => { var _ = PrenesiNajave(); }),
@@ -109,30 +112,79 @@ namespace Saobracaj.Planiranje.Forme
             cboTaskovi.Font = Theme.Tekstualni(9.5f);
             cboTaskovi.Margin = new Padding(0, Theme.Dp(4), Theme.Dp(6), 0);
             cboTaskovi.SelectedIndexChanged += (s, e) => { if (Visible) { var _ = Osvezi(); } };
-            chkPlatilac.CheckedChanged += (s, e) => { if (!punjenje) FiltrirajPoPlatiocu(); };
 
-            tabJobs.SelectionChanged += (s, e) => IzabranPosao();
-            tabJobs.DataBindingComplete += (s, e) =>
+            // Izbor u tabeli JOBS prikazuje posao; desni klik nudi izbor rute i dokumentaciju.
+            tabelaJobs.RedIzabran += r => { var _ = Prikazi(Convert.ToInt32(r["Sifra"])); };
+            tabelaJobs.DodajUMeni("Izaberi rutu…", () => IzaberiRutu());
+            tabelaJobs.DodajUMeni("Dokumentacija…", OtvoriDokumentaciju);
+            tabTaskovi.DataBindingComplete += (s, e) =>
             {
-                tabJobs.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
-                if (tabJobs.Columns.Contains("ETD")) tabJobs.Columns["ETD"].DefaultCellStyle.Format = "dd.MM.yyyy HH:mm";
+                tabTaskovi.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
+                if (tabTaskovi.Columns.Contains(KolonaAktivan)) tabTaskovi.Columns[KolonaAktivan].ToolTipText = "Klik menja: neaktivan task ne ulazi u gantograme i Ponudu osoblja.";
             };
-            tabTaskovi.DataBindingComplete += (s, e) => tabTaskovi.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
+            tabTaskovi.CellContentClick += (s, e) => KlikNaTask(e);
+            // Neaktivan task je siv, kao storniran na ekranu Taskovi.
+            tabTaskovi.CellFormatting += (s, e) =>
+            {
+                if (e.RowIndex < 0 || !tabTaskovi.Columns.Contains(KolonaAktivan)) return;
+                object v = tabTaskovi.Rows[e.RowIndex].Cells[KolonaAktivan].Value;
+                if (v is bool && !(bool)v) { e.CellStyle.ForeColor = Theme.TekstSporedni; e.CellStyle.BackColor = Theme.Pozadina; }
+            };
             lblTaskovi.Dock = DockStyle.Top;
             lblTaskovi.Height = Theme.Dp(20);
             lblTaskovi.ForeColor = Theme.TekstSporedni;
 
-            var podela = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Vertical, SplitterWidth = Theme.Dp(6) };
-            podela.Panel1.Controls.Add(Odeljak("JOBS", null, tabJobs));
+            podela = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Vertical, SplitterWidth = Theme.Dp(6), BackColor = Theme.Pozadina2 };
+            podela.Panel1.BackColor = Color.White;
+            podela.Panel2.BackColor = Color.White;
+            podela.Panel1.Controls.Add(Odeljak("JOBS", null, tabelaJobs.Grid));
             podela.Panel2.Controls.Add(Odeljak("Taskovi izabranog posla", lblTaskovi, tabTaskovi));
             podela.SizeChanged += (s, e) => { if (podela.Width > Theme.Dp(200)) podela.SplitterDistance = (int)(podela.Width * 0.55); };
 
+            // Delovi ekrana se sakrivaju kao na ekranu Taskovi; prostor sakrivenog dela preuzimaju ostali.
+            trakaPrikaza = Traka(new Label { Text = "Prikaži:" }, chkPrikazGlavni, chkPrikazJobs, chkPrikazTaskova);
+            trakaPrikaza.Padding = new Padding(Theme.Dp(8), 0, Theme.Dp(8), Theme.Dp(2));
+            foreach (CheckBox c in new[] { chkPrikazGlavni, chkPrikazJobs, chkPrikazTaskova })
+            {
+                c.Checked = true;
+                CheckBox ovaj = c;
+                c.CheckedChanged += (s, e) => PrikaziDelove(ovaj);
+            }
+
+            trakaAkcija = traka;
             var okvir = new Panel();
             okvir.Controls.Add(podela);
+            okvir.Controls.Add(trakaPrikaza);
             okvir.Controls.Add(traka);
 
             Load += (s, e) => { var _ = UcitajSifarnike(); };
+            this.izgled = izgled;
             izgled.Zavrsi(okvir, 1500, 900);
+        }
+
+        private readonly CheckBox chkPrikazGlavni = new CheckBox { Text = "Glavni deo" };
+        private readonly CheckBox chkPrikazJobs = new CheckBox { Text = "Tabela JOBS" };
+        private readonly CheckBox chkPrikazTaskova = new CheckBox { Text = "Tabela taskova" };
+        private IzgledForme izgled;
+        private SplitContainer podela;
+        private FlowLayoutPanel trakaAkcija, trakaPrikaza;
+
+        // Glavni deo su kartice sa poljima posla; tabele JOBS i taskova dele donji deo. Jedan deo uvek ostaje vidljiv.
+        private void PrikaziDelove(CheckBox promenjen)
+        {
+            bool glavni = chkPrikazGlavni.Checked, jobs = chkPrikazJobs.Checked, taskovi = chkPrikazTaskova.Checked;
+            if (!glavni && !jobs && !taskovi)
+            {
+                promenjen.Checked = true;
+                return;
+            }
+            // SplitContainer ne dozvoljava da oba dela budu skrivena, zato se prvo otvara ono što ostaje.
+            podela.Panel1Collapsed = false;
+            podela.Panel2Collapsed = false;
+            if (!jobs && taskovi) podela.Panel1Collapsed = true;
+            if (jobs && !taskovi) podela.Panel2Collapsed = true;
+            podela.Visible = jobs || taskovi;
+            izgled.PrikaziDelove(glavni, jobs || taskovi, trakaAkcija.Height + trakaPrikaza.Height);
         }
     }
 }

@@ -18,7 +18,7 @@ namespace Saobracaj.Planiranje.Podaci
                 return Ucitaj(c, null, "SELECT @id", true, "@id", taskId).FirstOrDefault();
         }
 
-        // Taskovi za izbor u Ponudi osoblja: otvoreni i lansirani, od pre 7 dana pa nadalje.
+        // Taskovi za izbor u Ponudi osoblja: otvoreni i lansirani, od pre 7 dana pa nadalje, aktivni za planiranje.
         internal static DataTable ZaIzborOsoblja()
         {
             using (var c = Db.Open())
@@ -28,7 +28,8 @@ namespace Saobracaj.Planiranje.Podaci
                     "N' · ' + a.Naziv + N' – ' + b.Naziv + ISNULL(N' · ' + CONVERT(nvarchar(5), t.ETD, 104) + N' ' + CONVERT(nvarchar(5), t.ETD, 108), N'') + " +
                     "N' · osoblje: ' + CAST((SELECT COUNT(*) FROM planiranje.OP_TaskOsoblje o WHERE o.TaskID = t.ID) AS nvarchar(10)) AS Naziv " +
                     "FROM planiranje.OP_Task t JOIN planiranje.OP_Stanice a ON a.ID = t.StanicaOdID JOIN planiranje.OP_Stanice b ON b.ID = t.StanicaDoID " +
-                    "WHERE t.Status IN (N'OTVOREN', N'LANSIRAN') AND (t.ETD IS NULL OR t.ETD >= DATEADD(day, -7, CAST(GETDATE() AS date))) ORDER BY t.ETD, t.ID");
+                    "WHERE t.Status IN (N'OTVOREN', N'LANSIRAN') AND (t.ETD IS NULL OR t.ETD >= DATEADD(day, -7, CAST(GETDATE() AS date)))" +
+                    (ImaAktivanPlan(c) ? " AND t.AktivanPlan = 1" : "") + " ORDER BY t.ETD, t.ID");
         }
 
         // Radno mesto taska (ko, gde, kada). Menja se dok mu zadatak nije poslat.
@@ -37,6 +38,7 @@ namespace Saobracaj.Planiranje.Podaci
             if (o.Do <= o.Od) throw new InvalidOperationException("Kraj radnog mesta mora biti posle početka.");
             if (t.Status == StatusTaska.Storniran || t.Status == StatusTaska.Zavrsen)
                 throw new InvalidOperationException("Task " + t.ID + " je " + StatusTaska.Naziv(t.Status).ToLowerInvariant() + ".");
+            if (o.ID == 0 && !t.AktivanPlan) throw new InvalidOperationException("Task " + t.ID + ": " + UslovAktivan);
             using (var c = Db.Open())
             using (var tx = c.BeginTransaction())
             {
@@ -123,8 +125,10 @@ namespace Saobracaj.Planiranje.Podaci
         private static List<TaskOP> Ucitaj(SqlConnection c, SqlTransaction tx, string idUpit, bool saStorniranim, params object[] args)
         {
             var poId = new Dictionary<int, TaskOP>();
+            bool aktivan = ImaAktivanPlan(c, tx);
             foreach (DataRow r in Db.Table(c, tx,
-                "SELECT t.ID, t.Km, t.BrutoT, t.BrojKola, t.DuzinaM, t.TipKola, t.ETD, t.ATD, t.ETA, t.ATA, t.Status, t.Nastanak, t.OpisRute, t.Napomena, t.TrajanjeMin, t.RowVer " +
+                "SELECT t.ID, t.Km, t.BrutoT, t.BrojKola, t.DuzinaM, t.TipKola, t.ETD, t.ATD, t.ETA, t.ATA, t.Status, t.Nastanak, t.OpisRute, t.Napomena, t.TrajanjeMin, t.RowVer" +
+                (aktivan ? ", t.AktivanPlan " : " ") +
                 "FROM planiranje.OP_Task t WHERE t.ID IN (" + idUpit + ")" + (saStorniranim ? "" : " AND t.Status <> N'STORNIRAN'"), args).Rows)
                 poId[Convert.ToInt32(r["ID"])] = new TaskOP
                 {
@@ -143,7 +147,8 @@ namespace Saobracaj.Planiranje.Podaci
                     OpisRute = r.IsNull("OpisRute") ? null : Convert.ToString(r["OpisRute"]),
                     Napomena = r.IsNull("Napomena") ? null : Convert.ToString(r["Napomena"]),
                     RowVer = (byte[])r["RowVer"],
-                    TrajanjeMin = PlanRepo.Ceo(r, "TrajanjeMin")
+                    TrajanjeMin = PlanRepo.Ceo(r, "TrajanjeMin"),
+                    AktivanPlan = !aktivan || r.IsNull("AktivanPlan") || Convert.ToBoolean(r["AktivanPlan"])
                 };
             if (poId.Count == 0) return new List<TaskOP>();
 
@@ -312,9 +317,41 @@ namespace Saobracaj.Planiranje.Podaci
             }
         }
 
+        // OP_045: kolona AktivanPlan na OP_Task; dok skripta nije puštena, svaki task je aktivan.
+        internal static bool ImaAktivanPlan(SqlConnection c, SqlTransaction tx = null)
+        {
+            return !Db.Table(c, tx, "SELECT COL_LENGTH('planiranje.OP_Task', 'AktivanPlan') AS a").Rows[0].IsNull("a");
+        }
+
+        internal const string UslovAktivan = "Task nije aktivan za planiranje. Čekirajte „Aktivan za planiranje“ (ekran Taskovi ili JOBS).";
+
+        // Aktivan za planiranje: isključuje se samo otvoren task, a uključuje svaki koji nije storniran ni završen.
+        internal static void PostaviAktivan(TaskOP t, bool aktivan)
+        {
+            if (!aktivan && !t.Otvoren) throw new InvalidOperationException("Task " + t.ID + " je " + StatusTaska.Naziv(t.Status).ToLowerInvariant() + ": isključuje se samo otvoren task.");
+            if (t.Status == StatusTaska.Storniran || t.Status == StatusTaska.Zavrsen) throw new InvalidOperationException("Task " + t.ID + " je " + StatusTaska.Naziv(t.Status).ToLowerInvariant() + ".");
+            using (var c = Db.Open())
+            using (var tx = c.BeginTransaction())
+            {
+                try
+                {
+                    if (!ImaAktivanPlan(c, tx)) throw new InvalidOperationException("Polje „Aktivan za planiranje“ traži skriptu OP_045_TaskAktivanPlan.sql na bazi.");
+                    Db.Lock(c, tx, "OP_Task_" + t.ID);
+                    PlaniranjeDb.IzvrsiSaRowVer(c, tx, "UPDATE planiranje.OP_Task SET AktivanPlan=@a, Izmenio=@k, Izmenjeno=SYSDATETIME() WHERE ID=@id AND RowVer=@rv",
+                        "@a", aktivan, "@k", PlaniranjeDb.Korisnik, "@id", t.ID, "@rv", t.RowVer);
+                    Dogadjaj(c, tx, new[] { t }, "TASK_AKTIVAN", "Task " + t.ID + ": " + (aktivan ? "aktivan za planiranje." : "nije aktivan za planiranje."));
+                    tx.Commit();
+                    t.AktivanPlan = aktivan;
+                }
+                catch { tx.Rollback(); throw; }
+            }
+        }
+
         // Jedna vučna, ostale potisak; preklapanje sa drugim taskom ili kalendarom lokomotive se ne može potvrditi.
         internal static void SacuvajLokomotive(TaskOP t, List<TaskLokomotiva> lokomotive)
         {
+            // Neaktivnom tasku se lokomotive samo uklanjaju.
+            if (!t.AktivanPlan && lokomotive.Count > 0) throw new InvalidOperationException("Task " + t.ID + ": " + UslovAktivan);
             if (lokomotive.Count > 0 && lokomotive.Count(l => l.Uloga == TaskLokomotiva.Vucna) != 1)
                 throw new InvalidOperationException("Task ima tačno jednu vučnu lokomotivu, a ostale su potisak.");
             if (lokomotive.Select(l => l.LokomotivaID).Distinct().Count() != lokomotive.Count)
@@ -376,6 +413,7 @@ namespace Saobracaj.Planiranje.Podaci
             if (novi == StatusTaska.Lansiran)
             {
                 if (t.Status != StatusTaska.Otvoren) greska = "Lansira se samo otvoren task.";
+                else if (!t.AktivanPlan) greska = UslovAktivan;
                 else if (!t.Lokomotive.Any(l => l.Uloga == TaskLokomotiva.Vucna)) greska = "Task nema vučnu lokomotivu.";
                 else if (!t.ETD.HasValue || !t.ETA.HasValue) greska = "Task nema ETD i ETA.";
             }

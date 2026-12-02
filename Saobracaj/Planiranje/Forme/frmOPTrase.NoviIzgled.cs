@@ -40,11 +40,13 @@ namespace Saobracaj.Planiranje.Forme
                 .Dugmad(
                     EkranOP.Dugme("Sačuvaj stanice", (s, e) => SacuvajStanice()),
                     EkranOP.Dugme("Izračunaj rutu", (s, e) => { var _ = IzracunajRutu(); }),
-                    EkranOP.Dugme("Osveži", (s, e) => { var _ = PrikaziVerziju(); }));
+                    EkranOP.Dugme("Osveži", (s, e) => { var _ = PrikaziVerziju(); }),
+                    EkranOP.Dugme("Poništi filtere", (s, e) => tabTrase.PonistiFiltere()));
             poljaTrasa.Kartica.Polje(new Label { Text = "Verzija" }, cboVerzija, siroko: true);
             cboVerzija.SelectedIndexChanged += (s, e) => { var _ = PrikaziVerziju(); };
-            tabTrase.SelectionChanged += (s, e) => { if (tabTrase.SelectedRows.Count > 0) poljaTrasa.Popuni(EkranOP.Izabran(tabTrase)); };
-            EkranOP.Strana(strTrase, poljaTrasa.Kartica, tabTrase);
+            tabTrase.RedIzabran += r => poljaTrasa.Popuni(r);
+            tabTrase.DodajUMeni("Izračunaj rutu", () => { var _ = IzracunajRutu(); });
+            EkranOP.Strana(strTrase, poljaTrasa.Kartica, tabTrase.Grid);
 
             // Ad hoc
             var strAdHoc = new TabPage("Ad hoc");

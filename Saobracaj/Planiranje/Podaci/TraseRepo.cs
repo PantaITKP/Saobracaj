@@ -149,43 +149,79 @@ namespace Saobracaj.Planiranje.Podaci
                     "@p", (object)pocetna, "@k", (object)krajnja, "@id", id, "@rv", rowVer);
         }
 
-        // Trase koje važe na dan: važeća verzija i odobrene ad hoc. Veza sa stanicama se dopunjuje samo u memoriji.
-        internal static List<TrasaZaRutu> ZaKombinacije(DateTime datum)
+        private const string OdobreneAdHoc =
+            "(t.AdHoc = 1 AND t.AdHocStatus = N'ODOBRENA' AND (t.AdHocVaziOd IS NULL OR t.AdHocVaziOd <= @d) AND (t.AdHocVaziDo IS NULL OR t.AdHocVaziDo >= @d))";
+
+        // Izbor rute, ekran Posao (i Taskovi), Mreža i stanice: trase iz reda vožnje koji koristi DispMain (aktivni dokument koji je uvezao Planer,
+        // samo trase sa dozvoljenom težinom, bez provere datuma, kao „Predloži trase“) i odobrene ad hoc trase.
+        // Trasa iz reda vožnje ima ID = -dbo.OperativniPlanTrasa.ID, pa se na tasku ne meša sa OP_Trase.
+        // Stanice se uzimaju iz OP_Trase kad je trasa tamo preneta (IzvorniRouteID, ručne ispravke), a inače po nazivu (samo u memoriji).
+        // Bez uvezenog reda vožnje ostaju samo ad hoc trase.
+        internal static List<TrasaZaRutu> IzRedaVoznje(DateTime datum)
         {
             var trase = new List<TrasaZaRutu>();
-            var stanice = new List<StanicaZaTrasu>();
+            List<StanicaZaTrasu> stanice;
             using (var c = Db.Open())
             {
                 foreach (DataRow r in Db.Table(c, null,
+                    "SELECT t.ID, t.Train AS BrojVoza, o.PocetnaStanicaID, o.KrajnjaStanicaID, t.[From] AS PocetnaNaziv, t.[To] AS KrajnjaNaziv, " +
+                    "t.MaxWeight AS MaxMasaT, t.LengthValue AS MaxDuzinaM " +
+                    "FROM dbo.OperativniPlanPodesavanje p JOIN dbo.OperativniPlanTrasa t ON t.DocumentID = p.AktivniDokumentID " +
+                    "LEFT JOIN planiranje.OP_Trase o ON o.IzvorniRouteID = t.ID " +
+                    "WHERE p.ID = 1 AND t.MaxWeight IS NOT NULL").Rows)
+                    trase.Add(TrasaIzReda(r, -Convert.ToInt32(r["ID"])));
+                foreach (DataRow r in Db.Table(c, null,
                     "SELECT t.ID, t.BrojVoza, t.PocetnaStanicaID, t.KrajnjaStanicaID, t.PocetnaNaziv, t.KrajnjaNaziv, t.MaxMasaT, t.MaxDuzinaM " +
-                    "FROM planiranje.OP_Trase t LEFT JOIN planiranje.OP_TraseVerzija v ON v.ID = t.VerzijaID " +
-                    "WHERE (t.AdHoc = 0 AND v.Status = N'VAZECA' AND v.VaziOd <= @d AND v.VaziDo >= @d) " +
-                    "OR (t.AdHoc = 1 AND t.AdHocStatus = N'ODOBRENA' AND (t.AdHocVaziOd IS NULL OR t.AdHocVaziOd <= @d) AND (t.AdHocVaziDo IS NULL OR t.AdHocVaziDo >= @d))",
-                    "@d", datum.Date).Rows)
-                    trase.Add(new TrasaZaRutu
-                    {
-                        ID = Convert.ToInt32(r["ID"]),
-                        Broj = Db.Text(r, "BrojVoza"),
-                        OdID = r.IsNull("PocetnaStanicaID") ? (int?)null : Convert.ToInt32(r["PocetnaStanicaID"]),
-                        DoID = r.IsNull("KrajnjaStanicaID") ? (int?)null : Convert.ToInt32(r["KrajnjaStanicaID"]),
-                        OdNaziv = Db.Text(r, "PocetnaNaziv"),
-                        DoNaziv = Db.Text(r, "KrajnjaNaziv"),
-                        MaxMasaT = r.IsNull("MaxMasaT") ? (decimal?)null : Convert.ToDecimal(r["MaxMasaT"]),
-                        MaxDuzinaM = r.IsNull("MaxDuzinaM") ? (decimal?)null : Convert.ToDecimal(r["MaxDuzinaM"])
-                    });
-                foreach (DataRow r in Db.Table(c, null, "SELECT ID, Naziv, NazivStari, Drzava, GranicniPrelaz, DuplikatOd FROM planiranje.OP_Stanice").Rows)
-                    stanice.Add(new StanicaZaTrasu
-                    {
-                        ID = Convert.ToInt32(r["ID"]),
-                        Naziv = Db.Text(r, "Naziv"),
-                        NazivStari = r.IsNull("NazivStari") ? null : Db.Text(r, "NazivStari"),
-                        Drzava = r.IsNull("Drzava") ? null : Db.Text(r, "Drzava"),
-                        GranicniPrelaz = !r.IsNull("GranicniPrelaz") && Convert.ToBoolean(r["GranicniPrelaz"]),
-                        DuplikatOd = r.IsNull("DuplikatOd") ? (int?)null : Convert.ToInt32(r["DuplikatOd"])
-                    });
+                    "FROM planiranje.OP_Trase t WHERE " + OdobreneAdHoc, "@d", datum.Date).Rows)
+                    trase.Add(TrasaIzReda(r, Convert.ToInt32(r["ID"])));
+                stanice = StaniceZaTrase(c);
             }
             KombinacijeTrasa.PoveziStanice(trase, stanice);
             return trase;
+        }
+
+        // Broj voza za trase iz reda vožnje DispMain-a na tasku (negativan TrasaID).
+        internal static Dictionary<int, string> BrojeviIzRedaVoznje(IEnumerable<int> trasaIds)
+        {
+            var brojevi = new Dictionary<int, string>();
+            List<int> ids = trasaIds.Where(x => x < 0).Distinct().ToList();
+            if (ids.Count == 0) return brojevi;
+            using (var c = Db.Open())
+                foreach (DataRow r in Db.Table(c, null,
+                    "SELECT ID, Train FROM dbo.OperativniPlanTrasa WHERE ID IN (" + string.Join(",", ids.Select(x => -x)) + ")").Rows)
+                    brojevi[-Convert.ToInt32(r["ID"])] = Db.Text(r, "Train");
+            return brojevi;
+        }
+
+        private static TrasaZaRutu TrasaIzReda(DataRow r, int id)
+        {
+            return new TrasaZaRutu
+            {
+                ID = id,
+                Broj = Db.Text(r, "BrojVoza"),
+                OdID = r.IsNull("PocetnaStanicaID") ? (int?)null : Convert.ToInt32(r["PocetnaStanicaID"]),
+                DoID = r.IsNull("KrajnjaStanicaID") ? (int?)null : Convert.ToInt32(r["KrajnjaStanicaID"]),
+                OdNaziv = Db.Text(r, "PocetnaNaziv"),
+                DoNaziv = Db.Text(r, "KrajnjaNaziv"),
+                MaxMasaT = r.IsNull("MaxMasaT") ? (decimal?)null : Convert.ToDecimal(r["MaxMasaT"]),
+                MaxDuzinaM = r.IsNull("MaxDuzinaM") ? (decimal?)null : Convert.ToDecimal(r["MaxDuzinaM"])
+            };
+        }
+
+        private static List<StanicaZaTrasu> StaniceZaTrase(SqlConnection c)
+        {
+            var stanice = new List<StanicaZaTrasu>();
+            foreach (DataRow r in Db.Table(c, null, "SELECT ID, Naziv, NazivStari, Drzava, GranicniPrelaz, DuplikatOd FROM planiranje.OP_Stanice").Rows)
+                stanice.Add(new StanicaZaTrasu
+                {
+                    ID = Convert.ToInt32(r["ID"]),
+                    Naziv = Db.Text(r, "Naziv"),
+                    NazivStari = r.IsNull("NazivStari") ? null : Db.Text(r, "NazivStari"),
+                    Drzava = r.IsNull("Drzava") ? null : Db.Text(r, "Drzava"),
+                    GranicniPrelaz = !r.IsNull("GranicniPrelaz") && Convert.ToBoolean(r["GranicniPrelaz"]),
+                    DuplikatOd = r.IsNull("DuplikatOd") ? (int?)null : Convert.ToInt32(r["DuplikatOd"])
+                });
+            return stanice;
         }
 
         // Rezultat rutiranja: polja trase i spisak službenih mesta, u jednoj transakciji.

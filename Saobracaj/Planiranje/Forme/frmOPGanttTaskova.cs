@@ -104,7 +104,8 @@ namespace Saobracaj.Planiranje.Forme
                 return new
                 {
                     K = k,
-                    T = TaskRepo.ZaPeriod(od, doDatuma, false),
+                    // Task koji nije aktivan za planiranje (OP_045) ne ulazi u gantogram.
+                    T = TaskRepo.ZaPeriod(od, doDatuma, false).Where(t => t.AktivanPlan).ToList(),
                     O = vrsta == Vrsta.Osoblje ? ZadatakRepo.Kontekst(k, od, doDatuma) : null
                 };
             }, d =>

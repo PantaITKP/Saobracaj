@@ -1,5 +1,6 @@
 using System;
 using System.Drawing;
+using System.Linq;
 using System.Windows.Forms;
 using Saobracaj.Planiranje.Modeli;
 using Saobracaj.Tema;
@@ -12,6 +13,7 @@ namespace Saobracaj.Planiranje.Forme
         private static readonly Color BojaUpozorenje = ColorTranslator.FromHtml("#8E1B2A");
         private static readonly Color BojaLansiran = ColorTranslator.FromHtml("#2A5878");
         private static readonly Color BojaZavrsen = ColorTranslator.FromHtml("#2F6B4F");
+        private const string KolonaAktivan = "Aktivan za planiranje";
 
         // Naslov odeljka, pa trake i natpisi odozgo, a poslednja kontrola (tabela) popunjava ostatak.
         private static Control Odeljak(string naslov, params Control[] sadrzaj)
@@ -176,6 +178,18 @@ namespace Saobracaj.Planiranje.Forme
             {
                 tabTaskovi.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.DisplayedCells;
                 if (tabTaskovi.Columns.Contains("Ruta")) tabTaskovi.Columns["Ruta"].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
+                if (tabTaskovi.Columns.Contains(KolonaAktivan))
+                    tabTaskovi.Columns[KolonaAktivan].ToolTipText = "Klik menja: neaktivan task ne ulazi u gantograme i Ponudu osoblja, ne lansira se i ne dobija lokomotive ni osoblje.";
+            };
+            // Klik na čekiranje „Aktivan za planiranje“ menja polje na tasku.
+            tabTaskovi.CellContentClick += (s, e) =>
+            {
+                if (e.RowIndex < 0 || tabTaskovi.Columns[e.ColumnIndex].Name != KolonaAktivan || EkranOP.UcitavaSe(this)) return;
+                int id = Convert.ToInt32(tabTaskovi.Rows[e.RowIndex].Cells["Task"].Value);
+                TaskOP t = taskovi.FirstOrDefault(x => x.ID == id);
+                if (t == null) return;
+                izaberiPosle = id;
+                var _ = EkranOP.PromeniAktivanTask(this, t, () => { var __ = OsveziTaskove(); });
             };
 
             FlowLayoutPanel akcije = Traka(
@@ -295,6 +309,9 @@ namespace Saobracaj.Planiranje.Forme
             DataGridViewRow r = tabTaskovi.Rows[e.RowIndex];
             string status = Convert.ToString(r.Cells["Status"].Value);
             string kolona = tabTaskovi.Columns[e.ColumnIndex].Name;
+            // Task koji nije aktivan za planiranje je siv, kao storniran.
+            object aktivan = tabTaskovi.Columns.Contains(KolonaAktivan) ? r.Cells[KolonaAktivan].Value : null;
+            if (aktivan is bool && !(bool)aktivan) { e.CellStyle.ForeColor = BojaStorno; e.CellStyle.BackColor = Theme.Pozadina; }
             if (status == StatusTaska.Naziv(StatusTaska.Storniran)) { e.CellStyle.ForeColor = BojaStorno; e.CellStyle.Font = Theme.Tekstualni(9f, false); }
             else if (kolona == "Upozorenje" && Convert.ToString(e.Value).Length > 0) e.CellStyle.ForeColor = BojaUpozorenje;
             else if (kolona == "Status" && status == StatusTaska.Naziv(StatusTaska.Lansiran)) e.CellStyle.ForeColor = BojaLansiran;
