@@ -29,6 +29,14 @@ namespace Saobracaj.Planiranje.Forme
         private readonly CheckBox chkSati = new CheckBox { Text = "Po satima", AutoSize = true };
         private readonly Label lblStanje = new Label { AutoSize = true };
         private readonly Label lblLegenda = new Label { Dock = DockStyle.Bottom, Height = Theme.Dp(40) };
+        // Samo za lokomotive: izbor koje se vide na gantogramu (lista za čekiranje levo, uključuje se opcijom „Izbor lokomotiva“).
+        private readonly CheckBox chkIzbor = new CheckBox { Text = "Izbor lokomotiva", AutoSize = true };
+        private readonly Panel pnlIzbor = new Panel { Dock = DockStyle.Left, Width = Theme.Dp(230), Visible = false };
+        private readonly CheckedListBox lstIzbor = new CheckedListBox { Dock = DockStyle.Fill, CheckOnClick = true, IntegralHeight = false, BorderStyle = BorderStyle.None };
+        // Sakrivene lokomotive ostaju sakrivene do zatvaranja programa, i posle ponovnog otvaranja gantograma.
+        private static readonly HashSet<int?> sakrivene = new HashSet<int?>();
+        private bool punimIzbor;
+        private int skriveno;
 
         private PlanKontekst kontekst;
         private List<TaskOP> taskovi;
@@ -57,7 +65,10 @@ namespace Saobracaj.Planiranje.Forme
             dtOd.ValueChanged += (s, e) => Prikazi();
             dtDo.ValueChanged += (s, e) => Prikazi();
             var traka = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Padding = new Padding(Theme.Dp(8), Theme.Dp(6), Theme.Dp(8), Theme.Dp(4)) };
-            foreach (Control c in new Control[] { new Label { Text = "Od", AutoSize = true }, dtOd, new Label { Text = "Do", AutoSize = true }, dtDo, osvezi, chkSve, chkSati, lblStanje })
+            var stavke = new List<Control> { new Label { Text = "Od", AutoSize = true }, dtOd, new Label { Text = "Do", AutoSize = true }, dtDo, osvezi, chkSve, chkSati };
+            if (v == Vrsta.Lokomotive) stavke.Add(chkIzbor);
+            stavke.Add(lblStanje);
+            foreach (Control c in stavke)
             {
                 c.Margin = new Padding(0, c is Label ? Theme.Dp(6) : Theme.Dp(2), Theme.Dp(8), 0);
                 traka.Controls.Add(c);
@@ -67,7 +78,7 @@ namespace Saobracaj.Planiranje.Forme
             lblLegenda.ForeColor = Theme.TekstSporedni;
             lblLegenda.Padding = new Padding(Theme.Dp(8), Theme.Dp(4), Theme.Dp(8), 0);
             lblLegenda.Text = v == Vrsta.Lokomotive
-                ? "Red lokomotive je zbir njenih traka, a trake su redovi ispod nje; dvoklik na red lokomotive je skuplja ili širi. Puna traka: task (vučna), tamna: task (potisak), isprekidana: posao sa nedeljnog plana bez taska, šrafirana: servis ili namenska. Žut okvir: preklapanje. Dvoklik na task ga bira na ekranu Taskovi. Točkić pomera redove, srednji taster ceo prikaz."
+                ? "Red lokomotive je zbir njenih traka, a trake su redovi ispod nje; klik na lokomotivu levo ili dvoklik na njen red je skuplja ili širi. „Izbor lokomotiva“: čekirane se vide na gantogramu. Puna traka: task (vučna), tamna: task (potisak), isprekidana: posao sa nedeljnog plana bez taska, šrafirana: servis ili namenska. Žut okvir: preklapanje. Dvoklik na task ga bira na ekranu Taskovi. Točkić pomera redove, srednji taster ceo prikaz."
                 : "Zelena: smena, puna traka: zadatak (task ili posao), šrafirana: odsustvo, isprekidana (red „Nepopunjena radna mesta“): radno mesto taska bez osobe. Žut okvir: preklapanje zadataka. Dvoklik na task ga bira na ekranu Taskovi.";
             Action<GanttTraka> dvoklik = t => { if (t.ZapisID.HasValue) izaberiTask?.Invoke(t.ZapisID.Value); };
             if (v == Vrsta.Lokomotive)
@@ -82,9 +93,80 @@ namespace Saobracaj.Planiranje.Forme
             }
 
             Controls.Add(raspored ?? (Control)gantt);
+            if (raspored != null)
+            {
+                // Nazivi lokomotiva su levo od gantograma, a lista za izbor (kad je uključena) skroz levo.
+                Controls.Add(new NaziviLokomotiva(raspored) { Dock = DockStyle.Left });
+                NapraviIzbor();
+                Controls.Add(pnlIzbor);
+            }
             Controls.Add(lblLegenda);
             Controls.Add(traka);
             Shown += (s, e) => { if (v == Vrsta.Osoblje) { var _ = Ucitaj(); } else Prikazi(); };
+        }
+
+        private sealed class StavkaIzbora
+        {
+            internal int? Kljuc;
+            internal string Tekst;
+            public override string ToString() { return Tekst; }
+        }
+
+        private void NapraviIzbor()
+        {
+            var vrh = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Padding = new Padding(Theme.Dp(6), Theme.Dp(4), Theme.Dp(6), Theme.Dp(4)) };
+            var sve = new Button { Text = "Sve", AutoSize = true };
+            var nijedna = new Button { Text = "Nijedna", AutoSize = true };
+            ThemeApplier.StilDugmeta(sve, false);
+            ThemeApplier.StilDugmeta(nijedna, false);
+            vrh.Controls.Add(sve);
+            vrh.Controls.Add(nijedna);
+            Action<bool> sveIliNijedna = vidi =>
+            {
+                foreach (StavkaIzbora s in lstIzbor.Items)
+                    if (vidi) sakrivene.Remove(s.Kljuc);
+                    else sakrivene.Add(s.Kljuc);
+                Prikazi();
+            };
+            sve.Click += (s, e) => sveIliNijedna(true);
+            nijedna.Click += (s, e) => sveIliNijedna(false);
+            // ItemCheck stiže pre promene; gantogram se crta posle, kad lista završi sa promenom.
+            lstIzbor.ItemCheck += (s, e) =>
+            {
+                if (punimIzbor) return;
+                var st = (StavkaIzbora)lstIzbor.Items[e.Index];
+                if (e.NewValue == CheckState.Checked) sakrivene.Remove(st.Kljuc);
+                else sakrivene.Add(st.Kljuc);
+                BeginInvoke((Action)Prikazi);
+            };
+            pnlIzbor.Controls.Add(lstIzbor);
+            pnlIzbor.Controls.Add(vrh);
+            pnlIzbor.Controls.Add(new Panel { Dock = DockStyle.Right, Width = 1, BackColor = Theme.Linija });
+            chkIzbor.CheckedChanged += (s, e) => pnlIzbor.Visible = chkIzbor.Checked;
+            // Ako su neke lokomotive ranije sakrivene, lista je odmah otvorena da se to vidi.
+            chkIzbor.Checked = sakrivene.Count > 0;
+        }
+
+        // Lista za izbor sadrži sve lokomotive koje bi se videle bez izbora; pravi se iznova samo kad se taj skup promeni.
+        private void PopuniIzbor(List<GanttRed> kandidati)
+        {
+            punimIzbor = true;
+            try
+            {
+                bool isti = lstIzbor.Items.Count == kandidati.Count
+                    && kandidati.Select((r, i) => ((StavkaIzbora)lstIzbor.Items[i]).Kljuc == r.Kljuc).All(x => x);
+                if (!isti)
+                {
+                    lstIzbor.BeginUpdate();
+                    lstIzbor.Items.Clear();
+                    foreach (GanttRed r in kandidati)
+                        lstIzbor.Items.Add(new StavkaIzbora { Kljuc = r.Kljuc, Tekst = r.Naslov + (string.IsNullOrEmpty(r.Podnaslov) ? "" : " · " + r.Podnaslov) });
+                    lstIzbor.EndUpdate();
+                }
+                for (int i = 0; i < lstIzbor.Items.Count; i++)
+                    lstIzbor.SetItemChecked(i, !sakrivene.Contains(((StavkaIzbora)lstIzbor.Items[i]).Kljuc));
+            }
+            finally { punimIzbor = false; }
         }
 
         private DateTime Od => dtOd.Value.Date;
@@ -140,7 +222,7 @@ namespace Saobracaj.Planiranje.Forme
             if (raspored != null) raspored.Prikazi(od, doDatuma, chkSati.Checked, redovi, trake);
             else gantt.Prikazi(od, doDatuma, chkSati.Checked, redovi, trake);
             int konflikti = trake.Count(t => t.Konflikt && redovi.Any(r => r.Kljuc == t.RedKljuc));
-            lblStanje.Text = redovi.Count + (vrsta == Vrsta.Lokomotive ? " lokomotiva" : " redova") + " · " + trake.Count(t => t.Do > od && t.Od < doDatuma && redovi.Any(r => r.Kljuc == t.RedKljuc)) + " traka"
+            lblStanje.Text = redovi.Count + (vrsta == Vrsta.Lokomotive ? " lokomotiva" + (skriveno > 0 ? " (sakriveno: " + skriveno + ")" : "") : " redova") + " · " + trake.Count(t => t.Do > od && t.Od < doDatuma && redovi.Any(r => r.Kljuc == t.RedKljuc)) + " traka"
                 + (konflikti > 0 ? " · preklapanja: " + konflikti : "");
         }
 
@@ -186,6 +268,8 @@ namespace Saobracaj.Planiranje.Forme
                 TaskLokomotiva l = taskovi.SelectMany(t => t.Lokomotive).FirstOrDefault(x => x.LokomotivaID == id);
                 redovi.Add(new GanttRed { Kljuc = id, Naslov = l?.Broj ?? "#" + id, Podnaslov = "nije aktivna" });
             }
+            PopuniIzbor(redovi);
+            skriveno = redovi.RemoveAll(r => sakrivene.Contains(r.Kljuc));
         }
 
         private void Osoblje(DateTime od, DateTime doDatuma, List<GanttRed> redovi, List<GanttTraka> trake)

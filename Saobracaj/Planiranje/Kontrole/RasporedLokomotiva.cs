@@ -12,6 +12,7 @@ namespace Saobracaj.Planiranje.Kontrole
     // Raspored lokomotiva na kontroli Braincase.GanttChart (github.com/jakesee/ganttchart, MIT, projekat GanttChart u rešenju).
     // Lokomotiva je grupa sa zbirnom trakom, a svaka njena traka (task, posao, servis) je poseban red ispod nje.
     // Ulaz je isti kao za GanttPanel. Samo prikaz: ugrađene komande biblioteke (pomeranje, deljenje, brisanje traka) su isključene.
+    // Nazive lokomotiva ispisuje NaziviLokomotiva levo od gantograma, poravnate sa redovima; u gantogramu red lokomotive nema natpis.
     internal sealed class RasporedLokomotiva : Chart
     {
         private sealed class Stavka : Task
@@ -30,9 +31,6 @@ namespace Saobracaj.Planiranje.Kontrole
         private readonly List<IDisposable> resursi = new List<IDisposable>();
         private readonly TaskFormat posao, potisak, zauzetost, nacrt, dostupnost, lokomotiva, slobodna;
         private readonly Pen konflikt;
-        private readonly SolidBrush pozadinaNatpisa = new SolidBrush(Color.FromArgb(235, Color.White));
-        private readonly Pen okvirNatpisa = new Pen(Theme.Linija);
-        private readonly SolidBrush tekstNatpisa = new SolidBrush(Theme.Tekst);
 
         private readonly List<Stavka> lokomotive = new List<Stavka>();
         // Skupljene lokomotive ostaju skupljene posle osvežavanja.
@@ -41,8 +39,13 @@ namespace Saobracaj.Planiranje.Kontrole
         private DateTime od = DateTime.Today, doVreme = DateTime.Today.AddDays(7);
         // Leva ivica vidljivog dela (piksel sveta) sa poslednjeg crtanja; biblioteka je ne izlaže.
         private float vidljivoX;
+        // Gornja ivica vidljivog dela i redovi lokomotiva sa poslednjeg crtanja, za levi panel sa nazivima.
+        internal float VidljivoY { get; private set; }
+        internal List<RedNaziva> Nazivi { get; } = new List<RedNaziva>();
 
         internal event Action<GanttTraka> DvoklikTraka;
+        // Posle svakog crtanja gantograma (pomeranje, skupljanje, novi podaci).
+        internal event Action Nacrtano;
 
         internal RasporedLokomotiva()
         {
@@ -81,7 +84,7 @@ namespace Saobracaj.Planiranje.Kontrole
 
             PaintTask += (s, e) => Oblikuj(e);
             PaintTimeline += (s, e) => Oznake(e);
-            PaintOverlay += (s, e) => NatpisiLokomotiva(e);
+            PaintOverlay += (s, e) => ZapamtiRedove(e);
         }
 
         private SolidBrush Cetka(Color c)
@@ -100,13 +103,7 @@ namespace Saobracaj.Planiranje.Kontrole
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing)
-            {
-                resursi.ForEach(r => r.Dispose());
-                pozadinaNatpisa.Dispose();
-                okvirNatpisa.Dispose();
-                tekstNatpisa.Dispose();
-            }
+            if (disposing) resursi.ForEach(r => r.Dispose());
             base.Dispose(disposing);
         }
 
@@ -125,7 +122,9 @@ namespace Saobracaj.Planiranje.Kontrole
             ClearToolTips();
             foreach (GanttRed r in redovi)
             {
-                var lok = new Stavka { Red = r, Name = r.Naslov + (string.IsNullOrEmpty(r.Podnaslov) ? "" : " · " + r.Podnaslov) };
+                string naziv = r.Naslov + (string.IsNullOrEmpty(r.Podnaslov) ? "" : " · " + r.Podnaslov);
+                // Prazan naziv: biblioteka ne piše natpis uz red lokomotive, naziv je u levom panelu.
+                var lok = new Stavka { Red = r, Name = string.Empty };
                 p.Add(lok);
                 lokomotive.Add(lok);
                 List<GanttTraka> svoje = uPeriodu.Where(t => t.RedKljuc == r.Kljuc).OrderBy(t => t.Od).ToList();
@@ -142,7 +141,7 @@ namespace Saobracaj.Planiranje.Kontrole
                     SetToolTip(s, r.Naslov + " · " + (t.Opis ?? t.Tekst));
                 }
                 int preklapanja = svoje.Count(t => t.Konflikt);
-                SetToolTip(lok, lok.Name + "\nTraka u periodu: " + svoje.Count + (preklapanja > 0 ? "\nU preklapanju: " + preklapanja : "") + "\nDvoklik skuplja ili širi lokomotivu.");
+                SetToolTip(lok, naziv + "\nTraka u periodu: " + svoje.Count + (preklapanja > 0 ? "\nU preklapanju: " + preklapanja : "") + "\nDvoklik skuplja ili širi lokomotivu.");
                 if (skupljene.Contains(r.Kljuc)) p.SetCollapse(lok, true);
             }
             projekat = p;
@@ -213,32 +212,37 @@ namespace Saobracaj.Planiranje.Kontrole
             e.Major = major;
         }
 
-        // Biblioteka piše naziv desno od trake. Kad je taj naziv van vidljivog dela, broj lokomotive se ispiše uz levu ivicu.
-        private void NatpisiLokomotiva(ChartPaintEventArgs e)
+        // Pamti pomeraj i redove lokomotiva iz ovog crtanja, da levi panel nacrta nazive u istoj visini.
+        private void ZapamtiRedove(ChartPaintEventArgs e)
         {
-            Graphics g = e.Graphics;
-            float vx, vy;
-            using (Matrix m = g.Transform) { vx = -m.OffsetX; vy = -m.OffsetY; }
-            vidljivoX = vx;
-            float vidljivo = ClientSize.Width - SystemInformation.VerticalScrollBarWidth;
-            float zaglavlje = HeaderOneHeight + HeaderTwoHeight;
-            Font f = Theme.Tekstualni(9f, true);
+            using (Matrix m = e.Graphics.Transform) { vidljivoX = -m.OffsetX; VidljivoY = -m.OffsetY; }
+            Nazivi.Clear();
             foreach (Stavka lok in lokomotive)
             {
                 int red;
                 if (!TryGetRow(lok, out red)) continue;
-                // Isto kao Chart._GenerateModels (celobrojno deljenje), da se natpis poklopi sa trakom.
-                float y = red * BarSpacing + zaglavlje + (BarSpacing - BarHeight) / 2;
-                if (y < vy + zaglavlje || y > vy + ClientSize.Height) continue;
-                // Razmak natpisa od trake kao u Chart._DrawTasks.
-                float naziv = GetSpan(lok.End) + Math.Min(MinorWidth / 2f, BarHeight / 2f) + 3f;
-                if (naziv >= vx && naziv < vx + vidljivo - Theme.Dp(80)) continue;
-                SizeF v = g.MeasureString(lok.Red.Naslov, f);
-                var r = new RectangleF(vx + Theme.Dp(4), y, v.Width + Theme.Dp(8), BarHeight);
-                g.FillRectangle(pozadinaNatpisa, r);
-                g.DrawRectangle(okvirNatpisa, r.X, r.Y, r.Width, r.Height);
-                g.DrawString(lok.Red.Naslov, f, tekstNatpisa, r.X + Theme.Dp(4), r.Y + (r.Height - v.Height) / 2f);
+                bool grupa = projekat.IsGroup(lok);
+                Nazivi.Add(new RedNaziva
+                {
+                    Red = lok.Red, Indeks = red, Grupa = grupa, Skupljena = lok.IsCollapsed,
+                    Konflikt = grupa && projekat.DirectMembersOf(lok).OfType<Stavka>().Any(x => x.Traka.Konflikt)
+                });
             }
+            Nacrtano?.Invoke();
+        }
+
+        // Točkić nad levim panelom pomera redove gantograma.
+        internal void Tockic(MouseEventArgs e) { OnMouseWheel(e); }
+
+        // Klik na naziv u levom panelu skuplja ili širi lokomotivu, kao dvoklik na njen red.
+        internal void Prebaci(GanttRed r)
+        {
+            Stavka lok = lokomotive.FirstOrDefault(x => x.Red == r);
+            if (lok == null || !projekat.IsGroup(lok)) return;
+            projekat.SetCollapse(lok, !lok.IsCollapsed);
+            if (lok.IsCollapsed) skupljene.Add(r.Kljuc);
+            else skupljene.Remove(r.Kljuc);
+            Invalidate();
         }
 
         // Klik u biblioteci bira traku, a srednji taster sa Shift/Alt dodaje ili briše traku; ovde se ništa od toga ne radi.
@@ -255,11 +259,111 @@ namespace Saobracaj.Planiranje.Kontrole
                 DvoklikTraka?.Invoke(s.Traka);
                 return;
             }
-            if (!projekat.IsGroup(s)) return;
-            projekat.SetCollapse(s, !s.IsCollapsed);
-            if (s.IsCollapsed) skupljene.Add(s.Red.Kljuc);
-            else skupljene.Remove(s.Red.Kljuc);
-            Invalidate();
+            Prebaci(s.Red);
+        }
+    }
+
+    internal sealed class RedNaziva
+    {
+        internal GanttRed Red;
+        // Red u gantogramu (0 = prvi ispod zaglavlja).
+        internal int Indeks;
+        internal bool Grupa, Skupljena, Konflikt;
+    }
+
+    // Levi panel uz RasporedLokomotiva: broj, serija i vuča svake lokomotive u visini njenog reda, van vidljivog dela gantograma.
+    // Prati vertikalno pomeranje gantograma; točkić nad panelom pomera gantogram, klik na lokomotivu sa trakama je skuplja ili širi.
+    internal sealed class NaziviLokomotiva : Control
+    {
+        private static readonly Color Zuta = ColorTranslator.FromHtml("#E0A800");
+        private const TextFormatFlags Jedan = TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine;
+
+        private readonly RasporedLokomotiva raspored;
+        private readonly ToolTip savet = new ToolTip();
+        private RedNaziva podMisem;
+
+        internal NaziviLokomotiva(RasporedLokomotiva r)
+        {
+            raspored = r;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+            Width = Theme.Dp(240);
+            BackColor = Theme.Pozadina;
+            r.Nacrtano += Invalidate;
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                raspored.Nacrtano -= Invalidate;
+                savet.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+
+        private int Zaglavlje => raspored.HeaderOneHeight + raspored.HeaderTwoHeight;
+
+        private float Y(RedNaziva n) { return n.Indeks * raspored.BarSpacing + Zaglavlje - raspored.VidljivoY; }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            int zaglavlje = Zaglavlje, sirina = ClientSize.Width, h = raspored.BarSpacing;
+            Font naslov = Theme.Tekstualni(9f, true), podnaslov = Theme.Tekstualni(8.5f);
+            using (var linija = new Pen(Theme.Linija))
+            using (var pozadinaZaglavlja = new SolidBrush(Theme.ZaglavljeTabele))
+            using (var zuta = new SolidBrush(Zuta))
+            {
+                g.SetClip(new Rectangle(0, zaglavlje, sirina, Math.Max(0, ClientSize.Height - zaglavlje)));
+                foreach (RedNaziva n in raspored.Nazivi)
+                {
+                    int y = (int)Y(n);
+                    if (y + h < zaglavlje || y > ClientSize.Height) continue;
+                    g.DrawLine(linija, 0, y, sirina, y);
+                    if (n.Konflikt) g.FillRectangle(zuta, 0, y + 1, Theme.Dp(3), h - 1);
+                    if (n.Grupa) TextRenderer.DrawText(g, n.Skupljena ? "▸" : "▾", naslov, new Rectangle(Theme.Dp(6), y, Theme.Dp(14), h), Theme.TekstSporedni, Jedan);
+                    var r = new Rectangle(Theme.Dp(22), y, sirina - Theme.Dp(26), h);
+                    TextRenderer.DrawText(g, n.Red.Naslov, naslov, r, n.Grupa ? Theme.Tekst : Theme.TekstSporedni, Jedan);
+                    int w = TextRenderer.MeasureText(g, n.Red.Naslov, naslov, r.Size, Jedan).Width + Theme.Dp(6);
+                    if (!string.IsNullOrEmpty(n.Red.Podnaslov) && w < r.Width)
+                        TextRenderer.DrawText(g, n.Red.Podnaslov, podnaslov, new Rectangle(r.X + w, y, r.Width - w, h), Theme.TekstSporedni, Jedan);
+                }
+                g.ResetClip();
+                g.FillRectangle(pozadinaZaglavlja, 0, 0, sirina, zaglavlje);
+                g.DrawLine(linija, 0, zaglavlje - 1, sirina, zaglavlje - 1);
+                TextRenderer.DrawText(g, "Lokomotiva", naslov, new Rectangle(Theme.Dp(8), 0, sirina - Theme.Dp(8), zaglavlje), Theme.TekstSporedni, Jedan);
+                g.DrawLine(linija, sirina - 1, 0, sirina - 1, ClientSize.Height);
+            }
+        }
+
+        private RedNaziva Na(int y)
+        {
+            if (y < Zaglavlje) return null;
+            return raspored.Nazivi.FirstOrDefault(n => y >= Y(n) && y < Y(n) + raspored.BarSpacing);
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            RedNaziva n = Na(e.Y);
+            Cursor = n != null && n.Grupa ? Cursors.Hand : Cursors.Default;
+            if (n == podMisem) return;
+            podMisem = n;
+            savet.SetToolTip(this, n == null ? null : n.Red.Naslov + (string.IsNullOrEmpty(n.Red.Podnaslov) ? "" : " · " + n.Red.Podnaslov)
+                + (n.Grupa ? "\nKlik skuplja ili širi lokomotivu." : "\nBez traka u periodu."));
+        }
+
+        protected override void OnMouseClick(MouseEventArgs e)
+        {
+            base.OnMouseClick(e);
+            RedNaziva n = Na(e.Y);
+            if (n != null && n.Grupa && e.Button == MouseButtons.Left) raspored.Prebaci(n.Red);
+        }
+
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            base.OnMouseWheel(e);
+            raspored.Tockic(e);
         }
     }
 }
