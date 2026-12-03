@@ -48,6 +48,7 @@ namespace Saobracaj.Tema.Controls
         private readonly Func<string> status;
         private Bitmap pozadina;
         private ToolStrip akcije;
+        private bool ugradjena;
 
         public GlavaForme(string putanja, string naslov, Func<string> oznakaZapisa, Func<string> status)
         {
@@ -60,9 +61,30 @@ namespace Saobracaj.Tema.Controls
             BackColor = Theme.Tamna;
         }
 
+        public string Putanja => putanja;
+        public string Naslov => naslov;
+
+        // Forma u glavnom prozoru: putanja i naslov idu u naslovnu traku prozora, a od zaglavlja ostaju samo
+        // glavne akcije (oznaka zapisa i status levo od njih); forma bez akcija nema zaglavlje.
+        public bool Ugradjena
+        {
+            get { return ugradjena; }
+            set
+            {
+                ugradjena = value;
+                Height = value ? Theme.Dp(52) : Theme.Dp(82);
+                Visible = !value || akcije != null;
+                Invalidate();
+            }
+        }
+
+        // Visina koju zaglavlje zauzima na formi (sakriveno zaglavlje ne zauzima ništa).
+        public int ZauzetaVisina => ugradjena && akcije == null ? 0 : Height;
+
         public void PostaviAkcije(ToolStrip traka)
         {
             akcije = traka;
+            if (ugradjena) Visible = true;
             traka.Parent = this;
             traka.Dock = DockStyle.None;
             traka.AutoSize = true;
@@ -107,13 +129,18 @@ namespace Saobracaj.Tema.Controls
             CrtajPozadinu(g, new Rectangle(0, 0, Width, Height));
 
             int levo = Theme.Dp(20);
-            TextRenderer.DrawText(g, putanja, Theme.Tekstualni(8.5f, true), new Point(levo, Theme.Dp(10)), Theme.RozeNaBordo);
+            int x = levo;
+            int sredina = Height / 2;
+            if (!ugradjena)
+            {
+                TextRenderer.DrawText(g, putanja, Theme.Tekstualni(8.5f, true), new Point(levo, Theme.Dp(10)), Theme.RozeNaBordo);
 
-            Font fontNaslova = Theme.Naslovni(20f);
-            Point mesto = new Point(levo - Theme.Dp(2), Theme.Dp(30));
-            TextRenderer.DrawText(g, naslov, fontNaslova, mesto, Color.White);
-            int x = mesto.X + TextRenderer.MeasureText(g, naslov, fontNaslova).Width + Theme.Dp(8);
-            int sredina = mesto.Y + TextRenderer.MeasureText(g, naslov, fontNaslova).Height / 2;
+                Font fontNaslova = Theme.Naslovni(20f);
+                Point mesto = new Point(levo - Theme.Dp(2), Theme.Dp(30));
+                TextRenderer.DrawText(g, naslov, fontNaslova, mesto, Color.White);
+                x = mesto.X + TextRenderer.MeasureText(g, naslov, fontNaslova).Width + Theme.Dp(8);
+                sredina = mesto.Y + TextRenderer.MeasureText(g, naslov, fontNaslova).Height / 2;
+            }
 
             string zapis = oznakaZapisa();
             if (!string.IsNullOrWhiteSpace(zapis))

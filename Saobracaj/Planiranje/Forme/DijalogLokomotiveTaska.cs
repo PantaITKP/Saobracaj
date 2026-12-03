@@ -107,7 +107,7 @@ namespace Saobracaj.Planiranje.Forme
             {
                 KandidatTaska c = ponuda[i];
                 LokomotivaOP l = c.Lokomotiva;
-                t.Rows.Add(i, i + 1, l.Broj + (string.IsNullOrEmpty(l.Serija) ? "" : " · " + l.Serija), l.Vuca == "E" ? "EL" : l.Vuca == "D" ? "DZ" : "?",
+                t.Rows.Add(i, i + 1, l.Broj, l.Vuca == "E" ? "EL" : l.Vuca == "D" ? "DZ" : "?",
                     c.Lokacija, c.IzvorLokacije, c.Km.HasValue ? c.Km.Value.ToString("#,##0.0", Kultura) : "nepoznato", Minuti(c.DolazakMin), Vreme(c.Stize),
                     !c.Km.HasValue ? "–" : c.KasniMin == 0 ? "Da" : "Kasni " + Minuti(c.KasniMin), c.Zauzetost, c.Sledeci, c.NapomenaVuce);
             }
@@ -137,7 +137,8 @@ namespace Saobracaj.Planiranje.Forme
                 int? izabran = IzabranIndeks();
                 LokomotivaOP pre = izabran.HasValue ? ponuda[izabran.Value].Lokomotiva : null;
                 Prikazi(d);
-                lblGps.Text = "GPS pozicija za " + d.Count + " lokomotiva. Lokomotiva bez kasnijeg plana računa se od GPS pozicije.";
+                lblGps.Text = "GPS pozicija za " + d.Count + " lokomotiva. Lokomotiva bez kasnijeg plana računa se od ručno unete stanice (u putu, rasformirana), pa od GPS pozicije. "
+                    + "Lokomotive van planiranja se ne prikazuju (Taskovi, Lokomotive za planiranje).";
                 // Izbor se vraća po lokomotivi, ne po mestu u listi.
                 if (pre != null)
                     foreach (DataGridViewRow r in tabela.Rows)

@@ -753,6 +753,18 @@ namespace Saobracaj.Planiranje.Forme
             f.Show(this);
         }
 
+        // Planiranje, status (u putu, rasformirana) i ručna lokacija lokomotiva; posle promene ponuda za task čita novi kontekst.
+        private void OtvoriLokomotive()
+        {
+            bool promenjeno;
+            using (var dlg = new DijalogLokomotivePlaniranje())
+            {
+                dlg.ShowDialog(this);
+                promenjeno = dlg.Promenjeno;
+            }
+            if (promenjeno && !IsDisposed) { var _ = Osvezi(); }
+        }
+
         private void IzaberiTask(int id)
         {
             if (IsDisposed) return;

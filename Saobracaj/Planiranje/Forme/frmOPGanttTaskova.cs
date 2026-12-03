@@ -261,12 +261,13 @@ namespace Saobracaj.Planiranje.Forme
             }
             var sa = new HashSet<int>(trake.Where(t => t.Do > od && t.Od < doDatuma).Select(t => t.RedKljuc.Value));
             foreach (LokomotivaOP l in kontekst.Lokomotive.Where(x => chkSve.Checked || sa.Contains(x.ID)).OrderBy(x => x.Vuca == "E" ? 0 : 1).ThenBy(x => x.Broj))
-                redovi.Add(new GanttRed { Kljuc = l.ID, Naslov = l.Broj, Podnaslov = (string.IsNullOrEmpty(l.Serija) ? "" : l.Serija + " · ") + (l.Vuca == "E" ? "električna" : l.Vuca == "D" ? "dizel" : "") });
-            // Lokomotiva sa taskom koja nije među aktivnim (npr. ugašena posle dodele) dobija red, da se task ne izgubi.
+                redovi.Add(new GanttRed { Kljuc = l.ID, Naslov = l.Broj, Podnaslov = l.Vuca });
+            // Lokomotiva sa trakom koja nije među aktivnim (npr. ugašena posle dodele ili na servisu) dobija red, da se traka ne izgubi.
             foreach (int id in sa.Where(id => redovi.All(r => r.Kljuc != id)))
             {
-                TaskLokomotiva l = taskovi.SelectMany(t => t.Lokomotive).FirstOrDefault(x => x.LokomotivaID == id);
-                redovi.Add(new GanttRed { Kljuc = id, Naslov = l?.Broj ?? "#" + id, Podnaslov = "nije aktivna" });
+                ZauzetostLok z = kontekst.Kalendar.FirstOrDefault(x => x.LokomotivaID == id && !string.IsNullOrEmpty(x.Broj));
+                string broj = z?.Broj ?? taskovi.SelectMany(t => t.Lokomotive).FirstOrDefault(x => x.LokomotivaID == id)?.Broj;
+                redovi.Add(new GanttRed { Kljuc = id, Naslov = broj ?? "#" + id, Podnaslov = z?.Vuca });
             }
             PopuniIzbor(redovi);
             skriveno = redovi.RemoveAll(r => sakrivene.Contains(r.Kljuc));

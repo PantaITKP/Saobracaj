@@ -104,6 +104,27 @@ namespace Saobracaj.Planiranje.Modeli
         internal bool ImaGPS;
         internal bool Zakup;
         internal int? MaticnaStanicaID;
+        // OP_047: lokomotiva koja ne ulazi u planiranje ne nudi se za task; u putu ili rasformirana ima ručnu lokaciju.
+        internal bool UPlaniranju = true;
+        internal string StatusPlana;
+        internal int? LokacijaStanicaID;
+        internal DateTime? LokacijaVreme;
+    }
+
+    // Status lokomotive u planiranju (OP_047): obe vrednosti traže stanicu, koja je tada ručna lokacija.
+    internal static class StatusLokomotive
+    {
+        internal const string UPutu = "U_PUTU", Rasformirana = "RASFORMIRANA";
+
+        internal static string Naziv(string status)
+        {
+            return status == UPutu ? "U putu" : status == Rasformirana ? "Rasformirana" : "";
+        }
+
+        internal static string Sifra(string naziv)
+        {
+            return naziv == "U putu" ? UPutu : naziv == "Rasformirana" ? Rasformirana : null;
+        }
     }
 
     internal sealed class ZauzetostLok
@@ -117,6 +138,9 @@ namespace Saobracaj.Planiranje.Modeli
         internal string Napomena;
         internal int? PredajaStanicaID;
         internal int RB = 1;
+        // Broj i vuča lokomotive, i kad nije aktivna (gantogram je tada ne nalazi među aktivnima).
+        internal string Broj;
+        internal string Vuca;
     }
 
     internal sealed class PosaoPlan

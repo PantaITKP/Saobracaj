@@ -89,7 +89,7 @@ namespace Saobracaj.Planiranje.Pravila
             var lista = new List<KandidatTaska>();
             foreach (LokomotivaOP l in k.Lokomotive)
             {
-                if (t.Lokomotive.Any(x => x.LokomotivaID == l.ID)) continue;
+                if (t.Lokomotive.Any(x => x.LokomotivaID == l.ID) || !l.UPlaniranju) continue;
                 var c = new KandidatTaska { Lokomotiva = l };
 
                 // Vuča: elektrificirana ruta traži električnu, ruta sa delom bez mreže dizel.
@@ -97,7 +97,8 @@ namespace Saobracaj.Planiranje.Pravila
                 else if (el.KmBezMreze > 0) { c.VucaOdgovara = l.Vuca == "D"; c.NapomenaVuce = l.Vuca == "D" ? "" : "ruta ima " + el.KmBezMreze.ToString("N1") + " km bez mreže"; }
                 else { c.VucaOdgovara = true; c.NapomenaVuce = ""; }
 
-                // Lokacija u vreme polaska: kraj poslednjeg taska ili posla pre polaska, inače GPS, inače matična stanica.
+                // Lokacija u vreme polaska: kraj poslednjeg taska ili posla pre polaska, inače ručno uneta stanica (u putu, rasformirana),
+                // inače GPS, inače matična stanica.
                 TaskOP preTask = drugi.Where(x => x.Lokomotive.Any(y => y.LokomotivaID == l.ID) && x.Do.HasValue && x.Do.Value <= polazak)
                     .OrderByDescending(x => x.Do.Value).FirstOrDefault();
                 ZauzetostLok prePosao = k.Kalendar.Where(z => z.LokomotivaID == l.ID && z.Vrsta == "POSAO" && z.Do <= polazak && !(z.PosaoID.HasValue && posloviTaska.Contains(z.PosaoID.Value)))
@@ -112,7 +113,12 @@ namespace Saobracaj.Planiranje.Pravila
                     c.StanicaID = prePosao.PredajaStanicaID; slobodnaOd = prePosao.Do; c.IzvorLokacije = "Posao (plan)";
                 }
                 GpsLokacija g;
-                if (gps != null && gps.TryGetValue(l.ID, out g) && g.StanicaID.HasValue && (!slobodnaOd.HasValue || slobodnaOd.Value <= sada))
+                bool bezKasnijegPlana = !slobodnaOd.HasValue || slobodnaOd.Value <= sada;
+                if (l.StatusPlana != null && l.LokacijaStanicaID.HasValue && bezKasnijegPlana)
+                {
+                    c.StanicaID = l.LokacijaStanicaID; slobodnaOd = null; c.IzvorLokacije = "Ručno · " + StatusLokomotive.Naziv(l.StatusPlana);
+                }
+                else if (gps != null && gps.TryGetValue(l.ID, out g) && g.StanicaID.HasValue && bezKasnijegPlana)
                 {
                     c.StanicaID = g.StanicaID; slobodnaOd = null; c.IzvorLokacije = "GPS";
                 }

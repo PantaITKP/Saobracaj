@@ -21,6 +21,21 @@ namespace Saobracaj.Planiranje.Forme
                 .Dugmad(
                     EkranOP.Dugme("Sačuvaj", (s, e) => SacuvajOsobe()),
                     EkranOP.Dugme("Osveži", (s, e) => { var _ = Osvezi(); }));
+            poljaOsoba.Kartica.Cekiranja(cekSamoSaUlogom);
+            // Promena filtera ponovo učitava listu; nesačuvane uloge u tabeli bi se izgubile, pa se pita.
+            bool vracanje = false;
+            cekSamoSaUlogom.CheckedChanged += (s, e) =>
+            {
+                if (vracanje) return;
+                if (IzmeneUloga().Count > 0 && !EkranOP.Potvrdi(this, "Imate nesačuvane izmene uloga. Promeniti prikaz bez čuvanja?"))
+                {
+                    vracanje = true;
+                    cekSamoSaUlogom.Checked = !cekSamoSaUlogom.Checked;
+                    vracanje = false;
+                    return;
+                }
+                var _ = Osvezi();
+            };
             // Uloge se čekiraju u tabeli; čekiranje odmah ulazi u DataTable, pa ga Sačuvaj vidi.
             tabOsoblje.Uredjive(Uloge);
             foreach (var n in new[] { new[] { "UPlaniranju", "Uključi u plan" }, new[] { "Masinovodja", "Mašinovođa" }, new[] { "PregledacKola", "Pregledač kola" },

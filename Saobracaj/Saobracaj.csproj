@@ -2457,6 +2457,9 @@
     <Compile Include="Planiranje\Forme\DijalogLokomotiveTaska.cs">
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="Planiranje\Forme\DijalogLokomotivePlaniranje.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="Planiranje\Forme\frmOPGanttTaskova.cs">
       <SubType>Form</SubType>
     </Compile>

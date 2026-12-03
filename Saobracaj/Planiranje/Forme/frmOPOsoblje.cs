@@ -37,6 +37,8 @@ namespace Saobracaj.Planiranje.Forme
         private readonly CheckBox cekPregledaci = new CheckBox { Text = "Pregledači" };
         private readonly CheckBox cekVozovodje = new CheckBox { Text = "Vozovođe" };
         private readonly CheckBox cekManevristi = new CheckBox { Text = "Manevristi" };
+        // Tab Osobe: bez neaktivnih i bez radnika koji nemaju nijednu ulogu (administracija i ostali).
+        private readonly CheckBox cekSamoSaUlogom = new CheckBox { Text = "Samo aktivni sa ulogom (bez neaktivnih i administracije)", Checked = true };
         private readonly DateTimePicker dtPregledOd = new DateTimePicker { Format = DateTimePickerFormat.Custom, CustomFormat = "dd.MM.yyyy", Value = DateTime.Today.AddDays(-30) };
         private readonly DateTimePicker dtPregledDo = new DateTimePicker { Format = DateTimePickerFormat.Custom, CustomFormat = "dd.MM.yyyy", Value = DateTime.Today.AddDays(60) };
         private byte[] planRowVer;
@@ -77,7 +79,7 @@ namespace Saobracaj.Planiranje.Forme
                 poljaOdsustvo.IzvorIzbora("RazlogID", p.Razlozi, "Naziv", "ID", true);
                 poljaOdsustvo.IzvorIzbora("OdobrioDeSifra", p.Zaposleni.Copy(), "Naziv", "DeSifra", true);
                 // Filteri ostaju; izbor se vraća bez događaja, pa se dopuna i turnusi pune ovde.
-                tabOsoblje.Prikazi(p.Osobe, izabrana);
+                tabOsoblje.Prikazi(SamoSaUlogom(p.Osobe), izabrana);
                 var _ = PrikaziOsobu();
                 // Neupisane izmene u matrici se ne gaze osvežavanjem drugog taba.
                 if (!matricaPruga.ImaIzmena) matricaPruga.Postavi(p.Pruge.Radnici, p.Pruge.Redovi, p.Pruge.Stavke);
@@ -102,6 +104,18 @@ namespace Saobracaj.Planiranje.Forme
                 planRowVer = p.Rv;
                 tabTurnusi.DataSource = p.Tur;
             });
+        }
+
+        // Redovi se brišu iz učitane tabele i prihvataju, pa izmene uloga u tabeli i dalje imaju Original verziju (IzmeneUloga).
+        private DataTable SamoSaUlogom(DataTable osobe)
+        {
+            if (!cekSamoSaUlogom.Checked) return osobe;
+            string[] sveUloge = { "Masinovodja", "PregledacKola", "Vozovodja", "Manevrista", "MasinovodjaManevra" };
+            string[] kolone = sveUloge.Where(osobe.Columns.Contains).ToArray();
+            foreach (DataRow r in osobe.Rows.Cast<DataRow>().ToList())
+                if (!Bit(r, "Aktivan") || !kolone.Any(k => Bit(r, k))) r.Delete();
+            osobe.AcceptChanges();
+            return osobe;
         }
 
         private static bool Bit(DataRow r, string kolona, DataRowVersion verzija = DataRowVersion.Current)

@@ -274,6 +274,7 @@ namespace Saobracaj
             bocniMeni.Izaberi(indeks);
             hero.Sazet = false;
             hero.Visible = !NaDashboardu;
+            Text = "Glavni meni";
             grupeMenija.Visible = !NaDashboardu;
             dashboard.Visible = NaDashboardu;
             domacinForme.Visible = false;

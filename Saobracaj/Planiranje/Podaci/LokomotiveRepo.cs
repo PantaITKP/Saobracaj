@@ -1,6 +1,8 @@
 using System;
 using System.Data;
+using System.Data.SqlClient;
 using Saobracaj.Agenti_jobs;
+using Saobracaj.Planiranje.Modeli;
 
 namespace Saobracaj.Planiranje.Podaci
 {
@@ -20,6 +22,51 @@ namespace Saobracaj.Planiranje.Podaci
                     "LEFT JOIN planiranje.OP_Stanice m ON m.ID = l.MaticnaStanicaID " +
                     "WHERE (@sve = 1 OR l.Aktivna = 1) ORDER BY l.Broj",
                     "@sve", samoAktivne ? 0 : 1);
+        }
+
+        // OP_047: Planiranje, status (u putu, rasformirana) i ručna lokacija; dok skripta nije puštena, sve aktivne se planiraju.
+        internal static bool ImaPlaniranje(SqlConnection c, SqlTransaction tx = null)
+        {
+            return !Db.Table(c, tx, "SELECT COL_LENGTH('planiranje.OP_Lokomotive', 'LokacijaStanicaID') AS a").Rows[0].IsNull("a");
+        }
+
+        // Aktivne lokomotive za ekran „Lokomotive za planiranje“ (Taskovi).
+        internal static DataTable ZaPlaniranje()
+        {
+            using (var c = Db.Open())
+            {
+                bool ima = ImaPlaniranje(c);
+                return Db.Table(c, null,
+                    "SELECT l.ID, l.Broj, s.VrstaVuce, l.ImaGPS, " +
+                    (ima ? "l.UPlaniranju, l.StatusPlana, l.LokacijaStanicaID, st.Naziv AS Lokacija, l.LokacijaVreme, l.LokacijaIzmenio, "
+                         : "CAST(1 AS bit) AS UPlaniranju, CAST(NULL AS nvarchar(20)) AS StatusPlana, CAST(NULL AS int) AS LokacijaStanicaID, CAST(NULL AS nvarchar(200)) AS Lokacija, " +
+                           "CAST(NULL AS datetime2) AS LokacijaVreme, CAST(NULL AS nvarchar(128)) AS LokacijaIzmenio, ") +
+                    "m.Naziv AS MaticnaStanica, l.RowVer " +
+                    "FROM planiranje.OP_Lokomotive l " +
+                    "LEFT JOIN planiranje.OP_SerijeLokomotiva s ON s.ID = l.SerijaID " +
+                    "LEFT JOIN planiranje.OP_Stanice m ON m.ID = l.MaticnaStanicaID " +
+                    (ima ? "LEFT JOIN planiranje.OP_Stanice st ON st.ID = l.LokacijaStanicaID " : "") +
+                    "WHERE l.Aktivna = 1 ORDER BY l.Broj");
+            }
+        }
+
+        // Lokomotiva koja ne ulazi u planiranje nema status ni ručnu lokaciju; status traži stanicu.
+        internal static void SacuvajPlaniranje(int id, byte[] rowVer, bool uPlaniranju, string status, int? stanica)
+        {
+            if (!uPlaniranju) { status = null; stanica = null; }
+            if (status == null) stanica = null;
+            if (status != null && StatusLokomotive.Naziv(status).Length == 0) throw new ArgumentException("Nepoznat status lokomotive: " + status);
+            if (status != null && !stanica.HasValue) throw new InvalidOperationException("Za status „" + StatusLokomotive.Naziv(status) + "“ izaberite stanicu.");
+            using (var c = Db.Open())
+            {
+                if (!ImaPlaniranje(c)) throw new InvalidOperationException("Planiranje i lokacija lokomotive traže skriptu OP_047_LokomotivaPlaniranje.sql na bazi.");
+                PlaniranjeDb.IzvrsiSaRowVer(c, null,
+                    "UPDATE planiranje.OP_Lokomotive SET UPlaniranju=@u, " +
+                    "LokacijaVreme = CASE WHEN ISNULL(StatusPlana, N'') <> ISNULL(@s, N'') OR ISNULL(LokacijaStanicaID, 0) <> ISNULL(@st, 0) THEN SYSDATETIME() ELSE LokacijaVreme END, " +
+                    "LokacijaIzmenio = CASE WHEN ISNULL(StatusPlana, N'') <> ISNULL(@s, N'') OR ISNULL(LokacijaStanicaID, 0) <> ISNULL(@st, 0) THEN @k ELSE LokacijaIzmenio END, " +
+                    "StatusPlana=@s, LokacijaStanicaID=@st WHERE ID=@id AND RowVer=@rv",
+                    "@u", uPlaniranju, "@s", (object)status, "@st", (object)stanica, "@k", PlaniranjeDb.Korisnik, "@id", id, "@rv", rowVer);
+            }
         }
 
         internal static DataTable Serije()

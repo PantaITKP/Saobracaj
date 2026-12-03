@@ -89,6 +89,7 @@ namespace Saobracaj.Planiranje.Podaci
                     i.PlatilacPIB = Tekst(pa, "PaDMatSt");
                 }
                 DataRow sablon = SablonZaglavlja(c, null, p.PlatilacID, i.Upozorenja);
+                if (UpozorenjeNacina(p) is string un) i.Upozorenja.Add(un);
                 if (sablon != null)
                 {
                     i.SablonPonStPon = Convert.ToInt32(sablon["PonStPon"]);
@@ -158,6 +159,7 @@ namespace Saobracaj.Planiranje.Podaci
                     if (pa == null) throw new InvalidOperationException("Platilac " + p.PlatilacID + " nije u dbo.Partnerji.");
                     var napomene = new List<string>();
                     DataRow sablon = SablonZaglavlja(c, tx, p.PlatilacID, napomene);
+                    if (UpozorenjeNacina(p) is string un) napomene.Add(un);
                     if (sablon == null) throw new InvalidOperationException("U Largu nema nijedne ponude koja može da posluži kao šablon (dbo.Ponudba je prazna).");
                     int sablonBroj = Convert.ToInt32(sablon["PonStPon"]);
                     DataTable sablonStavke = Db.Table(c, tx, "SELECT TOP 1 * FROM dbo.PonudbaPostav WHERE PonPStPon = @n ORDER BY PonPStPos", "@n", sablonBroj);
@@ -436,7 +438,8 @@ namespace Saobracaj.Planiranje.Podaci
         }
 
         // Način isporuke (dbo.NacinDobave na radnoj bazi, 28.11.2026) opisuje slučaj prevoza: 5 puno, 6 prazno, 7 prazno/puno, 8 puno/prazno,
-        // 9 prazno/prazno, 10 puno/puno. Slučaj je isti za sve stavke prevoza (jedna relacija po predponudi); bez prevoza važi šablon.
+        // 9 prazno/prazno, 10 puno/puno. Zaglavlje ima jedan način: kad Lead ima više relacija, važi slučaj prve stavke prevoza
+        // (UpozorenjeNacina javlja kad se relacije razlikuju); bez prevoza važi šablon.
         private static int? NacinDobave(PonudaOP p)
         {
             PonudaStavkaOP s = p.Stavke.FirstOrDefault(x => x.Tip == PonudaStavkaOP.Prevoz && x.Pravac1Puno.HasValue);
@@ -445,6 +448,13 @@ namespace Saobracaj.Planiranje.Podaci
             if (!s.Pravac2Puno.HasValue) return puno1 ? 5 : 6;
             bool puno2 = s.Pravac2Puno.Value;
             return puno1 ? (puno2 ? 10 : 8) : (puno2 ? 7 : 9);
+        }
+
+        private static string UpozorenjeNacina(PonudaOP p)
+        {
+            int n = p.Stavke.Where(x => x.Tip == PonudaStavkaOP.Prevoz && x.Pravac1Puno.HasValue)
+                .Select(x => Tuple.Create(x.Pravac1Puno.Value, x.Pravac2Puno)).Distinct().Count();
+            return n > 1 ? "Relacije Leada imaju različite pravce puno/prazno, a zaglavlje ponude u Largu ima jedan način isporuke: upisan je po prvoj stavci prevoza. Proverite ga u Largu." : null;
         }
 
         private static bool IstiPartner(DataRow sablon, int platilac, string kolona = "PonPart")

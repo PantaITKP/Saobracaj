@@ -27,7 +27,7 @@ namespace Saobracaj.Planiranje.Podaci
             using (var c = Db.Open())
                 return Db.Table(c, null,
                     "SELECT o.*, s.Naziv AS MaticnaStanica, CAST(ISNULL(p.Auto, 0) AS bit) AS Auto, CAST(ISNULL(p.SamoDomicilna, 0) AS bit) AS SamoDomicilna, " +
-                    "CAST(ISNULL(p.LekarskiPregled, 0) AS bit) AS LekarskiPregled, CAST(ISNULL(p.PeriodicniIspit, 0) AS bit) AS PeriodicniIspit, CAST(ISNULL(p.Skolovanje, 0) AS bit) AS Skolovanje " +
+                    "CAST(ISNULL(p.Lekarski, 0) AS bit) AS LekarskiPregled, CAST(ISNULL(p.PeriodicniIspit, 0) AS bit) AS PeriodicniIspit, CAST(ISNULL(p.Skolovanje, 0) AS bit) AS Skolovanje " +
                     "FROM planiranje.OP_vOsoblje o " +
                     "LEFT JOIN planiranje.OP_Stanice s ON s.ID = o.MaticnaStanicaID " +
                     "LEFT JOIN planiranje.OP_OsobljePlan p ON p.DeSifra = o.DeSifra " +
@@ -56,13 +56,13 @@ namespace Saobracaj.Planiranje.Podaci
             if (rowVer != null)
             {
                 PlaniranjeDb.IzvrsiSaRowVer(c, tx,
-                    "UPDATE planiranje.OP_OsobljePlan SET MaticnaStanicaID=@m, UPlaniranju=@u, Auto=@a, SamoDomicilna=@sd, LekarskiPregled=@lp, PeriodicniIspit=@pi, Skolovanje=@sk, Napomena=@n, Izmenio=@k " +
+                    "UPDATE planiranje.OP_OsobljePlan SET MaticnaStanicaID=@m, UPlaniranju=@u, Auto=@a, SamoDomicilna=@sd, Lekarski=@lp, PeriodicniIspit=@pi, Skolovanje=@sk, Napomena=@n, Izmenio=@k " +
                     "WHERE DeSifra=@d AND RowVer=@rv",
                     "@m", (object)maticnaStanicaId, "@u", uPlaniranju, "@a", auto, "@sd", samoDomicilna, "@lp", lekarski, "@pi", ispit, "@sk", skolovanje, "@n", (object)napomena, "@k", PlaniranjeDb.Korisnik, "@d", deSifra, "@rv", rowVer);
                 return;
             }
             using (var cmd = Db.Command(c, tx,
-                "INSERT planiranje.OP_OsobljePlan (DeSifra, MaticnaStanicaID, UPlaniranju, Auto, SamoDomicilna, LekarskiPregled, PeriodicniIspit, Skolovanje, Napomena, Izmenio) VALUES (@d, @m, @u, @a, @sd, @lp, @pi, @sk, @n, @k)",
+                "INSERT planiranje.OP_OsobljePlan (DeSifra, MaticnaStanicaID, UPlaniranju, Auto, SamoDomicilna, Lekarski, PeriodicniIspit, Skolovanje, Napomena, Izmenio) VALUES (@d, @m, @u, @a, @sd, @lp, @pi, @sk, @n, @k)",
                 "@d", deSifra, "@m", (object)maticnaStanicaId, "@u", uPlaniranju, "@a", auto, "@sd", samoDomicilna, "@lp", lekarski, "@pi", ispit, "@sk", skolovanje, "@n", (object)napomena, "@k", PlaniranjeDb.Korisnik))
                 cmd.ExecuteNonQuery();
         }
@@ -148,7 +148,7 @@ namespace Saobracaj.Planiranje.Podaci
                     "FROM Pregled WHERE Prikaz = 1 ORDER BY CASE WHEN DatumIsteka IS NULL THEN 1 ELSE 0 END, PreostaloDana, Radnik");
         }
 
-        // Dugme Ažuriraj: LekarskiPregled za sve radnike u jednoj transakciji. Menjaju se samo redovi kojima se vrednost razlikuje.
+        // Dugme Ažuriraj: Lekarski (OP_048: bivši LekarskiPregled) za sve radnike u jednoj transakciji. Menjaju se samo redovi kojima se vrednost razlikuje.
         // Radniku bez reda u OP_OsobljePlan red se pravi samo kad pregled važi, i to sa UPlaniranju = 0 (podrazumevano u tabeli je 1).
         // Brojevi u poruci su za radnike iz tabele (Prikaz); PromenjenoOstalih su promene neaktivnima i radnicima bez ovih uloga.
         internal static AzuriranjeLekarskih AzurirajLekarske()
@@ -161,11 +161,11 @@ namespace Saobracaj.Planiranje.Podaci
                     DataTable t = Db.Table(c, tx,
                         "DECLARE @s TABLE (DeSifra int PRIMARY KEY, Vazi bit NOT NULL, Staro bit NOT NULL, Prikaz bit NOT NULL); " +
                         PoslednjiPregledi +
-                        "INSERT @s (DeSifra, Vazi, Staro, Prikaz) SELECT DISTINCT x.DeSifra, x.Vazi, ISNULL(op.LekarskiPregled, 0), x.Prikaz " +
+                        "INSERT @s (DeSifra, Vazi, Staro, Prikaz) SELECT DISTINCT x.DeSifra, x.Vazi, ISNULL(op.Lekarski, 0), x.Prikaz " +
                         "FROM (SELECT DeSifra, CAST(CASE WHEN DATEDIFF(DAY, CAST(GETDATE() AS date), DatumIsteka) >= 0 THEN 1 ELSE 0 END AS bit) AS Vazi, Prikaz FROM Pregled) x " +
                         "LEFT JOIN planiranje.OP_OsobljePlan op ON op.DeSifra = x.DeSifra; " +
-                        "UPDATE p SET LekarskiPregled = s.Vazi, Izmenio = @k FROM planiranje.OP_OsobljePlan p JOIN @s s ON s.DeSifra = p.DeSifra WHERE p.LekarskiPregled <> s.Vazi; " +
-                        "INSERT planiranje.OP_OsobljePlan (DeSifra, UPlaniranju, LekarskiPregled, Izmenio) " +
+                        "UPDATE p SET Lekarski = s.Vazi, Izmenio = @k FROM planiranje.OP_OsobljePlan p JOIN @s s ON s.DeSifra = p.DeSifra WHERE p.Lekarski <> s.Vazi; " +
+                        "INSERT planiranje.OP_OsobljePlan (DeSifra, UPlaniranju, Lekarski, Izmenio) " +
                         "SELECT s.DeSifra, 0, 1, @k FROM @s s WHERE s.Vazi = 1 AND NOT EXISTS (SELECT 1 FROM planiranje.OP_OsobljePlan p WHERE p.DeSifra = s.DeSifra); " +
                         "SELECT ISNULL(SUM(CASE WHEN Prikaz = 1 AND Vazi = 1 THEN 1 ELSE 0 END), 0) AS Vazeci, ISNULL(SUM(CASE WHEN Prikaz = 1 AND Vazi = 0 THEN 1 ELSE 0 END), 0) AS BezVazeceg, " +
                         "ISNULL(SUM(CASE WHEN Prikaz = 1 AND Vazi <> Staro THEN 1 ELSE 0 END), 0) AS Promenjeno, ISNULL(SUM(CASE WHEN Prikaz = 0 AND Vazi <> Staro THEN 1 ELSE 0 END), 0) AS PromenjenoOstalih FROM @s;",

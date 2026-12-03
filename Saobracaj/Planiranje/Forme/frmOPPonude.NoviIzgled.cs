@@ -19,7 +19,7 @@ namespace Saobracaj.Planiranje.Forme
                 .Prikaz("Status", "Status")
                 .Tekst("TekstMaila", "Tekst mejla kupca (nalepite Ctrl+V)", siroko: true, visina: Theme.Dp(110))
                 .Izbor("PlatilacID", "Platilac", siroko: true)
-                .Izbor("NHM", "NHM")
+                .IzborSaPretragom("NHM", "NHM")
                 .Tekst("Mase", "Bruto (t), više masa razdvojiti zarezom")
                 .Izbor("Stanica1ID", "Stanica 1")
                 .Izbor("Stanica2ID", "Stanica 2 (samo za dva pravca)")
@@ -41,6 +41,8 @@ namespace Saobracaj.Planiranje.Forme
                 .Dugmad(
                     dugmeSacuvaj,
                     EkranOP.Dugme("Nova", (s, e) => Nova()),
+                    EkranOP.Dugme("Nova relacija", (s, e) => NovaRelacija()),
+                    EkranOP.Dugme("Izmeni relaciju", (s, e) => IzmeniRelaciju()),
                     EkranOP.Dugme("Dodaj uslugu", (s, e) => DodajUslugu()),
                     EkranOP.Dugme("Ručna cena…", (s, e) => RucnaCena()),
                     EkranOP.Dugme("Izaberi artikal…", (s, e) => IzaberiArtikal()),
@@ -53,7 +55,6 @@ namespace Saobracaj.Planiranje.Forme
                     EkranOP.Dugme("Očisti stanice", (s, e) => OcistiStanice()));
             polja.Isprazni();
             foreach (string k in new[] { "PlatilacID", "Stanica1ID", "Stanica2ID", "Stanica3ID" }) Pretraga((ComboBox)polja.Polje(k), false);
-            Pretraga((ComboBox)polja.Polje("NHM"));
             foreach (string k in PoljaStanica.Concat(new[] { "Smer1", "Smer2" }))
                 ((ComboBox)polja.Polje(k)).SelectedIndexChanged += (s, e) => Promena();
             ((ComboBox)polja.Polje("NHM")).SelectedIndexChanged += (s, e) => IzabranNHM();
@@ -75,16 +76,22 @@ namespace Saobracaj.Planiranje.Forme
             ((ComboBox)polja.Polje("PlatilacID")).SelectedIndexChanged += (s, e) => { if (!punjenje && sif != null) { var _ = PredloziZaglavlje(); } };
             ((CheckBox)polja.Polje("JeRID")).CheckedChanged += (s, e) => Promena();
             ((CheckBox)polja.Polje("Razdvoji")).CheckedChanged += (s, e) => Promena();
-            ((DateTimePicker)polja.Polje("Datum")).ValueChanged += (s, e) => Promena();
+            // Datum važi za sve relacije (koeficijenti i masa praznog po datumu).
+            ((DateTimePicker)polja.Polje("Datum")).ValueChanged += (s, e) => { if (!punjenje && sif != null) sveRelacije = true; Promena(); };
             odlozeno.Tick += (s, e) => Preracunaj();
             mapa.StanicaIzabrana += KlikNaMapi;
             mapa.RutaIzabrana += RutaNaMapi;
             tabPredlog.CellDoubleClick += (s, e) => { if (e.RowIndex >= 0) RucnaCena(); };
+            System.Drawing.Font podebljano = null;
             tabPredlog.CellFormatting += (s, e) =>
             {
                 var red = e.RowIndex >= 0 ? tabPredlog.Rows[e.RowIndex].DataBoundItem as System.Data.DataRowView : null;
                 if (red != null && red["Cena EUR"] == DBNull.Value) e.CellStyle.ForeColor = System.Drawing.Color.Firebrick;
+                // Kad Lead ima više relacija, stavke relacije koju polja menjaju su podebljane.
+                if (red != null && red["Rel."] != DBNull.Value && Convert.ToInt32(red["Rel."]) == aktivnaRelacija && BrojRelacija() > 1)
+                    e.CellStyle.Font = podebljano ?? (podebljano = new System.Drawing.Font(tabPredlog.Font, System.Drawing.FontStyle.Bold));
             };
+            FormClosed += (s, e) => { if (podebljano != null) podebljano.Dispose(); };
             tabPredlog.CellToolTipTextNeeded += (s, e) =>
             {
                 var red = e.RowIndex >= 0 ? tabPredlog.Rows[e.RowIndex].DataBoundItem as System.Data.DataRowView : null;

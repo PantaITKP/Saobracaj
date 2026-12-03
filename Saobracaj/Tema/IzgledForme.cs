@@ -292,7 +292,7 @@ namespace Saobracaj.Tema
         {
             if (samoTraka > 0 && okvirDonji != null) { okvirDonji.Height = samoTraka; return; }
             if (okvirDonji == null || podelaPomerena || forma.ClientSize.Height <= 0) return;
-            int gore = glava.Height + (forma.Controls.Contains(traka) ? traka.Height : 0) + podela.Height;
+            int gore = glava.ZauzetaVisina + (forma.Controls.Contains(traka) ? traka.Height : 0) + podela.Height;
             okvirDonji.Height = Math.Max(Theme.Dp(200), forma.ClientSize.Height - gore - Mreza.PotrebnaVisina);
         }
     }

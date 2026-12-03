@@ -220,8 +220,8 @@ namespace Saobracaj.Planiranje.Forme
             });
         }
 
-        // „1800, 2000; 2100“: svaka masa je posebna stavka.
-        internal static List<int> Mase(string tekst)
+        // „1800, 2000; 2100“: svaka masa je posebna stavka. dozvoliNulu: prazna kola (NHM 9920) mogu imati bruto 0.
+        internal static List<int> Mase(string tekst, bool dozvoliNulu = false)
         {
             var mase = new List<int>();
             foreach (string deo in (tekst ?? "").Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries))
@@ -232,7 +232,7 @@ namespace Saobracaj.Planiranje.Forme
                 string[] grupe = t.Split('.');
                 bool hiljade = grupe.Length == 1 || (grupe[0].Length >= 1 && grupe[0].Length <= 3 && grupe.Skip(1).All(g => g.Length == 3));
                 int m;
-                if (!hiljade || !int.TryParse(t.Replace(".", ""), NumberStyles.Integer, CultureInfo.InvariantCulture, out m) || m <= 0)
+                if (!hiljade || !int.TryParse(t.Replace(".", ""), NumberStyles.Integer, CultureInfo.InvariantCulture, out m) || m < 0 || (m == 0 && !dozvoliNulu))
                     throw new FormatException("Bruto „" + deo.Trim() + "“ nije ceo broj tona.");
                 mase.Add(m);
             }

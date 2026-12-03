@@ -155,8 +155,10 @@ namespace Saobracaj.Planiranje.Podaci
                         VaziDo = Dat(r, "VaziDo")
                     });
 
+                bool planiranje = LokomotiveRepo.ImaPlaniranje(c);
                 foreach (DataRow r in Db.Table(c, null,
-                    "SELECT l.ID, l.Broj, l.SerijaID, s.Oznaka, s.VrstaVuce, s.MasaT, l.ImaGPS, l.Vlasnistvo, l.MaticnaStanicaID " +
+                    "SELECT l.ID, l.Broj, l.SerijaID, s.Oznaka, s.VrstaVuce, s.MasaT, l.ImaGPS, l.Vlasnistvo, l.MaticnaStanicaID" +
+                    (planiranje ? ", l.UPlaniranju, l.StatusPlana, l.LokacijaStanicaID, l.LokacijaVreme " : " ") +
                     "FROM planiranje.OP_Lokomotive l LEFT JOIN planiranje.OP_SerijeLokomotiva s ON s.ID = l.SerijaID WHERE l.Aktivna = 1 ORDER BY l.Broj").Rows)
                     k.Lokomotive.Add(new LokomotivaOP
                     {
@@ -168,7 +170,11 @@ namespace Saobracaj.Planiranje.Podaci
                         MasaT = Dec(r, "MasaT"),
                         ImaGPS = Convert.ToBoolean(r["ImaGPS"]),
                         Zakup = Txt(r, "Vlasnistvo") == "ZAKUP",
-                        MaticnaStanicaID = Ceo(r, "MaticnaStanicaID")
+                        MaticnaStanicaID = Ceo(r, "MaticnaStanicaID"),
+                        UPlaniranju = !planiranje || Convert.ToBoolean(r["UPlaniranju"]),
+                        StatusPlana = planiranje ? Txt(r, "StatusPlana") : null,
+                        LokacijaStanicaID = planiranje ? Ceo(r, "LokacijaStanicaID") : null,
+                        LokacijaVreme = planiranje ? Dat(r, "LokacijaVreme") : null
                     });
 
                 k.Kalendar = Kalendar(c, null, od.AddDays(-DanaUnazadKalendar), doDatuma.AddDays(14), null);
@@ -180,8 +186,9 @@ namespace Saobracaj.Planiranje.Podaci
         {
             var lista = new List<ZauzetostLok>();
             foreach (DataRow r in Db.Table(c, tx,
-                "SELECT k.LokomotivaID, k.Vrsta, k.PosaoID, k.RB, k.Od, k.Do, k.Projekat, k.Napomena, p.PredajaStanicaID " +
+                "SELECT k.LokomotivaID, k.Vrsta, k.PosaoID, k.RB, k.Od, k.Do, k.Projekat, k.Napomena, p.PredajaStanicaID, l.Broj, s.VrstaVuce " +
                 "FROM planiranje.OP_vLokomotivaKalendar k LEFT JOIN planiranje.OP_Posao p ON p.ID = k.PosaoID " +
+                "LEFT JOIN planiranje.OP_Lokomotive l ON l.ID = k.LokomotivaID LEFT JOIN planiranje.OP_SerijeLokomotiva s ON s.ID = l.SerijaID " +
                 "WHERE k.Od < @do AND k.Do > @od AND (@l IS NULL OR k.LokomotivaID = @l)",
                 "@od", od, "@do", doVreme, "@l", (object)lokomotiva).Rows)
                 lista.Add(new ZauzetostLok
@@ -194,7 +201,9 @@ namespace Saobracaj.Planiranje.Podaci
                     Do = Convert.ToDateTime(r["Do"]),
                     Projekat = Txt(r, "Projekat"),
                     Napomena = Txt(r, "Napomena"),
-                    PredajaStanicaID = Ceo(r, "PredajaStanicaID")
+                    PredajaStanicaID = Ceo(r, "PredajaStanicaID"),
+                    Broj = Txt(r, "Broj"),
+                    Vuca = Txt(r, "VrstaVuce")
                 });
             return lista;
         }

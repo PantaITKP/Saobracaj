@@ -32,7 +32,11 @@ namespace Saobracaj.Planiranje.Kontrole
         private readonly TaskFormat posao, potisak, zauzetost, nacrt, dostupnost, lokomotiva, slobodna;
         private readonly Pen konflikt;
 
+        private readonly SolidBrush podlogaNatpisa = new SolidBrush(Color.FromArgb(225, Theme.Pozadina2));
+        private readonly StringFormat jedanRed = new StringFormat(StringFormatFlags.NoWrap) { Trimming = StringTrimming.EllipsisCharacter, LineAlignment = StringAlignment.Center };
+
         private readonly List<Stavka> lokomotive = new List<Stavka>();
+        private readonly List<Stavka> trakeStavke = new List<Stavka>();
         // Skupljene lokomotive ostaju skupljene posle osvežavanja.
         private readonly HashSet<int?> skupljene = new HashSet<int?>();
         private ProjectManager projekat;
@@ -70,8 +74,10 @@ namespace Saobracaj.Planiranje.Kontrole
             var srafura = new HatchBrush(HatchStyle.WideUpwardDiagonal, Servis, Theme.Pozadina2);
             resursi.Add(srafura);
             Func<Brush, Pen, Brush, TaskFormat> f = (pozadina, ivica, slova) => new TaskFormat { BackFill = pozadina, Border = ivica, Color = slova, ForeFill = providna, SlackFill = providna };
-            posao = f(Cetka(Theme.Akcent), okvir, tekst);
-            potisak = f(Cetka(Theme.Tamna), okvir, tekst);
+            // Natpis je u traci (NatpisiTrake), pa na tamnim trakama piše belo.
+            Brush belo = Cetka(Color.White);
+            posao = f(Cetka(Theme.Akcent), okvir, belo);
+            potisak = f(Cetka(Theme.Tamna), okvir, belo);
             zauzetost = f(srafura, okvir, Cetka(Theme.TekstSporedni));
             nacrt = f(Cetka(Theme.ObaveznoPodloga), isprekidan, Cetka(Theme.Primarna));
             dostupnost = f(Cetka(Dostupna), okvir, tekst);
@@ -103,7 +109,12 @@ namespace Saobracaj.Planiranje.Kontrole
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) resursi.ForEach(r => r.Dispose());
+            if (disposing)
+            {
+                resursi.ForEach(r => r.Dispose());
+                podlogaNatpisa.Dispose();
+                jedanRed.Dispose();
+            }
             base.Dispose(disposing);
         }
 
@@ -119,6 +130,7 @@ namespace Saobracaj.Planiranje.Kontrole
             var p = new ProjectManager { Start = od, Now = DateTime.Now - od };
             List<GanttTraka> uPeriodu = trake.Where(t => t.Do > od && t.Od < doVreme).ToList();
             lokomotive.Clear();
+            trakeStavke.Clear();
             ClearToolTips();
             foreach (GanttRed r in redovi)
             {
@@ -132,8 +144,10 @@ namespace Saobracaj.Planiranje.Kontrole
                 if (svoje.Count == 0) { p.SetEnd(lok, TimeSpan.Zero); continue; }
                 foreach (GanttTraka t in svoje)
                 {
-                    var s = new Stavka { Red = r, Traka = t, Name = t.Tekst };
+                    // Natpis trake piše NatpisiTrake u samoj traci, pa biblioteka ne piše ništa desno od nje.
+                    var s = new Stavka { Red = r, Traka = t, Name = string.Empty };
                     p.Add(s);
+                    trakeStavke.Add(s);
                     p.Group(lok, s);
                     // Biblioteka ne crta pre početka projekta, pa se traka seče na period; prava vremena su u opisu.
                     p.SetStart(s, t.Od > od ? t.Od - od : TimeSpan.Zero);
@@ -155,7 +169,8 @@ namespace Saobracaj.Planiranje.Kontrole
         {
             bool satno = TimeResolution == TimeResolution.Hour;
             double jedinica = satno ? (doVreme - od).TotalHours : (doVreme - od).TotalDays;
-            int raspolozivo = ClientSize.Width - SystemInformation.VerticalScrollBarWidth - Theme.Dp(220);
+            // Malo mesta desno za natpis uske trake na kraju perioda (natpisi su inače u trakama).
+            int raspolozivo = ClientSize.Width - SystemInformation.VerticalScrollBarWidth - Theme.Dp(80);
             MinorWidth = Math.Max(Theme.Dp(satno ? 16 : 64), (int)(raspolozivo / Math.Max(1, jedinica)));
         }
 
@@ -178,18 +193,55 @@ namespace Saobracaj.Planiranje.Kontrole
                 e.Font = Theme.Tekstualni(9f, true);
                 return;
             }
-            TaskFormat f;
-            switch (s.Traka.Vrsta)
-            {
-                case VrstaTrake.DvostrukaVuca: f = potisak; break;
-                case VrstaTrake.Zauzetost: f = zauzetost; break;
-                case VrstaTrake.Nacrt:
-                case VrstaTrake.BezLokomotive: f = nacrt; break;
-                case VrstaTrake.Dostupnost: f = dostupnost; break;
-                default: f = posao; break;
-            }
+            TaskFormat f = Format(s.Traka);
             if (s.Traka.Konflikt) f.Border = konflikt;
             e.Format = f;
+        }
+
+        private TaskFormat Format(GanttTraka t)
+        {
+            switch (t.Vrsta)
+            {
+                case VrstaTrake.DvostrukaVuca: return potisak;
+                case VrstaTrake.Zauzetost: return zauzetost;
+                case VrstaTrake.Nacrt:
+                case VrstaTrake.BezLokomotive: return nacrt;
+                case VrstaTrake.Dostupnost: return dostupnost;
+                default: return posao;
+            }
+        }
+
+        // Natpis trake (task, posao, servis...) u samoj traci, od leve ivice njenog vidljivog dela.
+        // Široka traka uža od natpisa ga skraćuje (…); kratka traka u koju natpis ne staje ima ga desno od sebe, kao ranije.
+        private void NatpisiTrake(Graphics g)
+        {
+            float zaglavlje = HeaderOneHeight + HeaderTwoHeight;
+            float desno = vidljivoX + ClientSize.Width - SystemInformation.VerticalScrollBarWidth;
+            float razmak = Theme.Dp(4), siroka = Theme.Dp(120);
+            foreach (Stavka s in trakeStavke)
+            {
+                int red;
+                if (!TryGetRow(s, out red)) continue;
+                // Isto kao Chart._GenerateModels (celobrojno deljenje), da se natpis poklopi sa trakom.
+                float y = red * BarSpacing + zaglavlje + (BarSpacing - BarHeight) / 2;
+                if (y < VidljivoY + zaglavlje || y > VidljivoY + ClientSize.Height) continue;
+                float x = GetSpan(s.Start), kraj = x + GetSpan(s.Duration);
+                float levo = Math.Max(x, vidljivoX), vidljivo = Math.Min(kraj, desno) - levo;
+                if (kraj < vidljivoX) continue;
+                TaskFormat f = Format(s.Traka);
+                string tekst = s.Traka.Tekst ?? "";
+                SizeF v = g.MeasureString(tekst, Font, PointF.Empty, jedanRed);
+                if (vidljivo >= v.Width + 2 * razmak || vidljivo >= siroka)
+                {
+                    var r = new RectangleF(levo + razmak, y, Math.Min(v.Width + 1, vidljivo - 2 * razmak), BarHeight);
+                    // Šrafura (servis, namenska) je preživa za tekst, pa natpis dobija svetlu podlogu.
+                    if (s.Traka.Vrsta == VrstaTrake.Zauzetost) g.FillRectangle(podlogaNatpisa, r.X - 2, y + 2, r.Width + 4, BarHeight - 4);
+                    g.DrawString(tekst, Font, f.Color, r, jedanRed);
+                }
+                else if (kraj + razmak < desno)
+                    g.DrawString(tekst, Font, s.Traka.Vrsta == VrstaTrake.Posao || s.Traka.Vrsta == VrstaTrake.DvostrukaVuca ? zauzetost.Color : f.Color,
+                        new RectangleF(kraj + razmak, y, desno - kraj - razmak, BarHeight), jedanRed);
+            }
         }
 
         // Oznake ose na srpskom: po satima čas i datum na ponoć, po danima dan i mesec.
@@ -216,6 +268,7 @@ namespace Saobracaj.Planiranje.Kontrole
         private void ZapamtiRedove(ChartPaintEventArgs e)
         {
             using (Matrix m = e.Graphics.Transform) { vidljivoX = -m.OffsetX; VidljivoY = -m.OffsetY; }
+            NatpisiTrake(e.Graphics);
             Nazivi.Clear();
             foreach (Stavka lok in lokomotive)
             {

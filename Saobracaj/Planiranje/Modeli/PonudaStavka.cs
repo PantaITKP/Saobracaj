@@ -50,6 +50,10 @@ namespace Saobracaj.Planiranje.Modeli
         // Samo za prikaz: oba km sa izvorom (oblačić kolone Km).
         internal string KmOpis;
 
+        // Samo za ekran: broj relacije Leada (stanice, NHM, pravci i bruto jedne relacije); usluge 0. Ne čuva se, pri otvaranju
+        // se određuje po stanicama, ruti, NHM-u i pravcima stavki.
+        internal int Relacija;
+
         internal bool Komercijalni
         {
             get { return KmOsnov == OsnovKomercijalni; }

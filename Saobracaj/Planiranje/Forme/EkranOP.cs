@@ -368,9 +368,11 @@ namespace Saobracaj.Planiranje.Forme
             var izvor = c.DataSource as DataTable;
             string trazi = BezKvacica(tekst.Trim());
             if (izvor == null || trazi.Length == 0) return new List<Predlog>();
+            // I bez razmaka: šifra NHM „29051100“ nalazi „2905 11 00 · ...“.
+            string traziSpojeno = trazi.Replace(" ", "");
             return izvor.Rows.Cast<DataRow>()
                 .Select(r => new Predlog { Naziv = Convert.ToString(r[c.DisplayMember]).Trim(), ID = r[c.ValueMember] })
-                .Where(p => p.Naziv.Length > 0 && BezKvacica(p.Naziv).Contains(trazi))
+                .Where(p => p.Naziv.Length > 0 && (BezKvacica(p.Naziv).Contains(trazi) || BezKvacica(p.Naziv).Replace(" ", "").Contains(traziSpojeno)))
                 .OrderBy(p => BezKvacica(p.Naziv).StartsWith(trazi) ? 0 : 1)
                 .ToList();
         }

@@ -1,7 +1,7 @@
 ﻿/* =====================================================================
    OP_029_OsobljeSerijeProvere.sql
    Osoblje i kvalifikacije:
-   - OP_OsobljePlan dobija čekiranja LekarskiPregled, PeriodicniIspit
+   - OP_OsobljePlan dobija čekiranja Lekarski (ranije LekarskiPregled), PeriodicniIspit
      (položio periodični ispit) i Skolovanje (prošao školovanje).
    - Poznavanje lokomotiva se zamenjuje poznavanjem serija: nova tabela
      OP_OsobljeSerija (DeSifra, SerijaID, VaziDo, Napomena).
@@ -16,8 +16,9 @@ SET QUOTED_IDENTIFIER ON;
 SET NOCOUNT ON;
 SET XACT_ABORT ON;
 GO
-IF COL_LENGTH('planiranje.OP_OsobljePlan', 'LekarskiPregled') IS NULL
-    ALTER TABLE planiranje.OP_OsobljePlan ADD LekarskiPregled bit NOT NULL CONSTRAINT DF_OP_OsobljePlan_Lekarski DEFAULT (0);
+-- Kolona se od OP_048 (03.12.2026) zove Lekarski; stara baza sa LekarskiPregled se ne dira (OP_048 je preimenuje).
+IF COL_LENGTH('planiranje.OP_OsobljePlan', 'Lekarski') IS NULL AND COL_LENGTH('planiranje.OP_OsobljePlan', 'LekarskiPregled') IS NULL
+    ALTER TABLE planiranje.OP_OsobljePlan ADD Lekarski bit NOT NULL CONSTRAINT DF_OP_OsobljePlan_Lekarski DEFAULT (0);
 IF COL_LENGTH('planiranje.OP_OsobljePlan', 'PeriodicniIspit') IS NULL
     ALTER TABLE planiranje.OP_OsobljePlan ADD PeriodicniIspit bit NOT NULL CONSTRAINT DF_OP_OsobljePlan_Ispit DEFAULT (0);
 IF COL_LENGTH('planiranje.OP_OsobljePlan', 'Skolovanje') IS NULL
@@ -63,7 +64,7 @@ GO
 
 DROP TABLE planiranje.OP_OsobljeSerija;
 ALTER TABLE planiranje.OP_OsobljePlan DROP CONSTRAINT DF_OP_OsobljePlan_Lekarski;
-ALTER TABLE planiranje.OP_OsobljePlan DROP COLUMN LekarskiPregled;
+ALTER TABLE planiranje.OP_OsobljePlan DROP COLUMN Lekarski;
 ALTER TABLE planiranje.OP_OsobljePlan DROP CONSTRAINT DF_OP_OsobljePlan_Ispit;
 ALTER TABLE planiranje.OP_OsobljePlan DROP COLUMN PeriodicniIspit;
 ALTER TABLE planiranje.OP_OsobljePlan DROP CONSTRAINT DF_OP_OsobljePlan_Skolovanje;

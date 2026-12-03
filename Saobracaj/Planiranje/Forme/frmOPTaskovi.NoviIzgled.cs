@@ -129,6 +129,7 @@ namespace Saobracaj.Planiranje.Forme
                 EkranOP.Dugme("Osveži", (s, e) => { var _ = Osvezi(); }),
                 chkStorno, Oznaka("Prikaz"), cboFilter, Oznaka("Status"), cboStatus, lblStanje,
                 EkranOP.Dugme("Gantogram lokomotiva", (s, e) => OtvoriGantogram(frmOPGanttTaskova.Vrsta.Lokomotive)),
+                EkranOP.Dugme("Lokomotive za planiranje", (s, e) => OtvoriLokomotive()),
                 EkranOP.Dugme("Gantogram osoblja", (s, e) => OtvoriGantogram(frmOPGanttTaskova.Vrsta.Osoblje)));
             zaglavlje.Padding = new Padding(Theme.Dp(8), Theme.Dp(4), Theme.Dp(8), Theme.Dp(4));
             cboFilter.SelectedIndexChanged += (s, e) => { if (taskovi != null) PrikaziTaskove(); };

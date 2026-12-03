@@ -4,6 +4,7 @@ using System.Drawing;
 using System.Linq;
 using System.Windows.Forms;
 using Saobracaj.Tema;
+using Saobracaj.Tema.Controls;
 
 namespace Saobracaj
 {
@@ -94,12 +95,29 @@ namespace Saobracaj
             forma.MaximumSize = Size.Empty;
             forma.Dock = DockStyle.Fill;
             forma.Visible = false;
+            // Zaglavlje se pravi u konstruktoru ili u Load-u forme, pa se sažima u oba slučaja.
+            SaziZaglavlje(forma);
+            forma.Load += (s, e) => SaziZaglavlje(forma);
             domacinForme.Controls.Add(forma);
             forma.FormClosed += (s, e) => FormaZatvorena(forma);
             forma.Disposed += (s, e) => FormaZatvorena(forma);
             otvorene.Add(o2);
             IdiNa(StranicaForme(forma));
             return forma;
+        }
+
+        private static void SaziZaglavlje(Form forma)
+        {
+            foreach (GlavaForme glava in forma.Controls.OfType<GlavaForme>())
+                glava.Ugradjena = true;
+        }
+
+        // Naslov prikazane forme ide u naslovnu traku glavnog prozora, umesto bordo zaglavlja forme.
+        private static string NaslovProzora(OtvorenaForma o)
+        {
+            GlavaForme glava = o.Forma.Controls.OfType<GlavaForme>().FirstOrDefault();
+            if (glava == null) return o.Naziv;
+            return string.IsNullOrWhiteSpace(glava.Putanja) ? glava.Naslov : glava.Naslov + "  —  " + glava.Putanja;
         }
 
         // Naslov bez prefiksa programa („Kombinovani prevoz - Stanice“ → „Stanice“), za forme otvorene van kartica.
@@ -176,6 +194,7 @@ namespace Saobracaj
             hero.PostaviModul(moduliMenija[o.Modul].Naziv);
             hero.Sazet = true;
             hero.Visible = true;
+            Text = NaslovProzora(o);
             PrikaziKarticeZaModul();
             o.Forma.Select();
         }
