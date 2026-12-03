@@ -11,7 +11,7 @@ using Saobracaj.Planiranje.Pravila;
 
 namespace Saobracaj.Planiranje.Forme
 {
-    // JOBS pravi početni task po pravcu; ovde se na tasku bira ruta, task se deli po ruti ili brutu, spaja, dobija lokomotive i prolazi statuse.
+    // Taskovi perioda (pretraga po prikazu i statusu); na tasku se bira ruta, task se deli po ruti ili brutu, spaja, dobija lokomotive i prolazi statuse.
     public partial class frmOPTaskovi : Saobracaj.Tema.BaseForm
     {
         public static string code = "frmOPTaskovi";
@@ -19,12 +19,10 @@ namespace Saobracaj.Planiranje.Forme
 
         private readonly DateTimePicker dtOd = new DateTimePicker { Format = DateTimePickerFormat.Short };
         private readonly DateTimePicker dtDo = new DateTimePicker { Format = DateTimePickerFormat.Short };
-        private readonly CheckBox chkSvi = new CheckBox { Text = "Svi taskovi perioda" };
         private readonly CheckBox chkStorno = new CheckBox { Text = "Prikaži stornirane" };
         private readonly Label lblStanje = new Label();
-        private readonly DataGridView tabNajave = EkranOP.NovaTabela("PosaoID", "NajavaID");
         private readonly DataGridView tabRute = EkranOP.NovaTabela("RB");
-        private readonly Label lblRute = new Label { Text = "Izaberite najavu." };
+        private readonly Label lblRute = new Label { Text = "Izaberite task." };
         private readonly DataGridView tabTaskovi = EkranOP.NovaTabela();
         private readonly DataGridView tabLokomotive = EkranOP.NovaTabela("LokomotivaID");
         private readonly DataGridView tabOsoblje = EkranOP.NovaTabela("ID");
@@ -32,23 +30,17 @@ namespace Saobracaj.Planiranje.Forme
         private readonly Label lblTask = new Label { Text = "Izaberite task." };
 
         private PlanKontekst kontekst;
-        private List<RezultatPosla> poslovi = new List<RezultatPosla>();
         private List<TaskOP> taskovi = new List<TaskOP>();
         private DataTable aktivneLokomotive;
-        private readonly Dictionary<int, RuteNajave> rute = new Dictionary<int, RuteNajave>();
-        private RuteNajave prikazaneRute;
-        private int? izabranaNajava;
-        // Pravac JOBS-a (posao) izabran u listi najava.
-        private int? izabraniPosao;
-        private bool punjenje;
+        private readonly Dictionary<int, RuteJoba> rute = new Dictionary<int, RuteJoba>();
+        // Posao (pravac) čija je ponuda trasa prikazana ili se računa.
+        private int? posaoRuta;
         // Broj voza za trase iz reda vožnje DispMain-a (Izbor rute, negativan TrasaID), čita se kad zatreba.
         private readonly Dictionary<int, string> brojeviReda = new Dictionary<int, string>();
 
-        private sealed class RuteNajave
+        private sealed class RuteJoba
         {
-            internal int PosaoID;
-            internal int NajavaID;
-            internal string Najava;
+            internal string Oznaka;
             internal RezultatPosla Racun;
             internal List<KombinacijaTrasa> Kombinacije;
             internal DataTable Tabela;
@@ -57,7 +49,6 @@ namespace Saobracaj.Planiranje.Forme
         private sealed class PodaciEkrana
         {
             internal PlanKontekst Kontekst;
-            internal List<RezultatPosla> Poslovi;
             internal List<TaskOP> Taskovi;
             internal DataTable Lokomotive;
         }
@@ -75,15 +66,18 @@ namespace Saobracaj.Planiranje.Forme
         // Za otvorene i taskove koji kasne period se pri otvaranju širi na sve takve taskove.
         internal frmOPTaskovi(FilterTaskova filter) : this()
         {
-            chkSvi.Checked = true;
             cboFilter.SelectedIndex = (int)filter;
             prosiriPeriod = filter == FilterTaskova.Otvoreni || filter == FilterTaskova.Kasne;
         }
 
         private readonly ComboBox cboFilter = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
+        // Pretraga po statusu taska: prva stavka su svi statusi, ostale prate StatusiPretrage.
+        private readonly ComboBox cboStatus = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
+        private static readonly string[] StatusiPretrage = { StatusTaska.Otvoren, StatusTaska.Lansiran, StatusTaska.Zavrsen, StatusTaska.Storniran };
         private bool prosiriPeriod;
 
         private FilterTaskova Filter => cboFilter.SelectedIndex < 0 ? FilterTaskova.Svi : (FilterTaskova)cboFilter.SelectedIndex;
+        private string IzabranStatus => cboStatus.SelectedIndex <= 0 ? null : StatusiPretrage[cboStatus.SelectedIndex - 1];
 
         private async Task PrvoOsvezavanje()
         {
@@ -106,38 +100,29 @@ namespace Saobracaj.Planiranje.Forme
         private DateTime PeriodOd => dtOd.Value.Date;
         private DateTime PeriodDo => dtDo.Value.Date.AddDays(1);
 
-        private async Task Osvezi(bool saKontekstom = true)
+        private async Task Osvezi()
         {
             DateTime od = PeriodOd, doDatuma = PeriodDo;
             if (doDatuma <= od) { EkranOP.Poruka(this, "Datum Do mora biti posle datuma Od."); return; }
             bool storno = chkStorno.Checked;
-            PlanKontekst stari = saKontekstom ? null : kontekst;
             DataTable lok = aktivneLokomotive;
-            await EkranOP.Ucitaj(this, () =>
+            await EkranOP.Ucitaj(this, () => new PodaciEkrana
             {
-                // Isti poslovi i isti račun (km, bruto, BTTO, telegrami) kao na nedeljnom planu.
-                PlanKontekst k = stari ?? PlanRepo.Ucitaj(od, doDatuma);
-                return new PodaciEkrana
-                {
-                    Kontekst = k,
-                    Poslovi = PlanRepo.Poslovi(od, doDatuma).Select(p => PlanRacun.Izracunaj(k, p)).ToList(),
-                    Taskovi = TaskRepo.ZaPeriod(od, doDatuma, storno),
-                    Lokomotive = lok ?? LokomotiveRepo.Lokomotive(true)
-                };
+                Kontekst = PlanRepo.Ucitaj(od, doDatuma),
+                Taskovi = TaskRepo.ZaPeriod(od, doDatuma, storno),
+                Lokomotive = lok ?? LokomotiveRepo.Lokomotive(true)
             }, d =>
             {
-                if (saKontekstom) rute.Clear();
+                rute.Clear();
+                posaoRuta = null;
                 kontekst = d.Kontekst;
-                poslovi = d.Poslovi;
                 taskovi = d.Taskovi;
                 aktivneLokomotive = d.Lokomotive;
-                PrikaziNajave();
                 PrikaziTaskove();
             });
         }
 
-        // Posle promene taska čitaju se samo taskovi; poslovi (km, bruto, telegrami) se tada ne menjaju, a njihov račun je spor.
-        // Kolona „Taskovi“ u najavama se računa iz taskova, pa se i ona osvežava.
+        // Posle promene taska čitaju se samo taskovi.
         private async Task OsveziTaskove()
         {
             DateTime od = PeriodOd, doDatuma = PeriodDo;
@@ -146,7 +131,6 @@ namespace Saobracaj.Planiranje.Forme
             await EkranOP.Ucitaj(this, () => TaskRepo.ZaPeriod(od, doDatuma, storno), t =>
             {
                 taskovi = t;
-                PrikaziNajave();
                 PrikaziTaskove();
             });
         }
@@ -155,102 +139,45 @@ namespace Saobracaj.Planiranje.Forme
         private int? izaberiPosle;
         private readonly List<Control> trakeAkcija = new List<Control>();
 
-        private const string Zastavica = "⚑";
-
-        // Kolone kao „Bez lokomotive“ na nedeljnom planu, uz taskove najave.
-        private void PrikaziNajave()
+        // Ponuda trasa za posao (pravac) izabranog taska, samo dok je deo „Ponuda trasa“ uključen.
+        private void PrikaziRuteTaska()
         {
-            int? najava = izabranaNajava;
-            var t = new DataTable();
-            t.Columns.Add("PosaoID", typeof(int));
-            t.Columns.Add("NajavaID", typeof(int));
-            foreach (string k in new[] { "Najava", "Telegram", "Relacija", "Prijem", "Km", "Bruto (t)", "BTTO", "Broj kola", "Tip kola", "Taskovi" })
-                t.Columns.Add(k);
-            foreach (RezultatPosla r in poslovi)
+            if (!chkPrikazTrasa.Checked) return;
+            List<TaskOP> lista = IzabraniTaskovi();
+            TaskOP t = lista.Count == 1 ? lista[0] : null;
+            TaskNajavaDeo n = t?.Najave.FirstOrDefault(x => x.PosaoID.HasValue);
+            if (n == null)
             {
-                PosaoPlan p = r.Posao;
-                // Red je pravac JOBS-a (posao): taskovi i oznaka su po pravcu („1000005/2“).
-                List<TaskOP> njeni = taskovi.Where(x => x.Status != StatusTaska.Storniran && x.Najave.Any(n => n.PosaoID == p.ID)).ToList();
-                t.Rows.Add(p.ID, p.NajavaID, p.BrojNajave + (string.IsNullOrEmpty(p.StatusNajave) ? "" : " / " + p.StatusNajave),
-                    r.Telegrami.Count == 0 ? "" : Zastavica + " " + r.Telegrami.Count, p.Relacija, p.Prijem.ToString("dd.MM. HH:mm"),
-                    r.Ruta.Count == 0 ? "nema rute" : r.Km.ToString("#,##0.0"), r.Bruto.ToString("#,##0.#"), r.Ruta.Count == 0 ? "–" : r.Btto.ToString("#,##0"),
-                    p.BrojKola?.ToString() ?? "–", p.TipKola ?? "–", OpisTaskova(njeni));
+                posaoRuta = null;
+                tabRute.DataSource = PraznaTabelaRuta();
+                lblRute.Text = t == null ? "Izaberite task." : "Task " + t.ID + " nema posao, pa nema ni ponude trasa.";
+                return;
             }
-            punjenje = true;
-            tabNajave.DataSource = t;
-            punjenje = false;
-            lblStanje.Text = "Najava: " + poslovi.Count + " · bez taskova: " + t.Rows.Cast<DataRow>().Count(x => Convert.ToString(x["Taskovi"]).Length == 0)
-                + " · aktivnih taskova: " + taskovi.Count(x => x.Status != StatusTaska.Storniran)
-                + " · lansiranih: " + taskovi.Count(x => x.Status == StatusTaska.Lansiran);
-            if (najava.HasValue)
-                foreach (DataGridViewRow r in tabNajave.Rows)
-                    if (Convert.ToInt32(r.Cells["NajavaID"].Value) == najava.Value && (!izabraniPosao.HasValue || Convert.ToInt32(r.Cells["PosaoID"].Value) == izabraniPosao.Value))
-                    {
-                        // Bez međukoraka „ništa nije izabrano“, koji bi ispraznio taskove i izgubio izabran task.
-                        punjenje = true;
-                        tabNajave.ClearSelection();
-                        tabNajave.CurrentCell = r.Cells.Cast<DataGridViewCell>().First(x => x.Visible);
-                        r.Selected = true;
-                        punjenje = false;
-                        IzabranaNajavaPromenjena();
-                        return;
-                    }
-            IzabranaNajavaPromenjena();
-        }
-
-        // „3 · 1 lans.“: broj aktivnih taskova najave, i koliko je lansirano ili završeno.
-        private static string OpisTaskova(List<TaskOP> lista)
-        {
-            if (lista.Count == 0) return "";
-            int lans = lista.Count(x => x.Status == StatusTaska.Lansiran), zav = lista.Count(x => x.Status == StatusTaska.Zavrsen);
-            return lista.Count + (lans > 0 ? " · " + lans + " lans." : "") + (zav > 0 ? " · " + zav + " zav." : "");
-        }
-
-        private string OpisTelegramaNajave(int posaoId)
-        {
-            RezultatPosla r = Racun(posaoId);
-            if (r == null || r.Telegrami.Count == 0) return null;
-            return string.Join("\n", r.Telegrami.Select(x => "Telegram " + x.Broj + " (" + (x.Vrsta == "ZATVOR" ? "zatvor" : "upozorenje") + "): "
-                + Naziv(x.OdID ?? 0) + " – " + Naziv(x.DoID ?? 0)));
-        }
-
-        private RezultatPosla Racun(int posaoId)
-        {
-            return poslovi.FirstOrDefault(r => r.Posao.ID == posaoId);
-        }
-
-        private void IzabranaNajavaPromenjena()
-        {
-            if (punjenje) return;
-            DataRow r = EkranOP.Izabran(tabNajave);
-            int? najava = r == null ? (int?)null : Convert.ToInt32(r["NajavaID"]);
-            bool promena = najava != izabranaNajava;
-            izabranaNajava = najava;
-            izabraniPosao = r == null ? (int?)null : Convert.ToInt32(r["PosaoID"]);
-            if (!chkSvi.Checked && promena) PrikaziTaskove();
-            if (r == null) { tabRute.DataSource = PraznaTabelaRuta(); prikazaneRute = null; lblRute.Text = "Izaberite najavu."; return; }
-            RezultatPosla racun = Racun(izabraniPosao.Value);
-            var _ = UcitajRute(izabraniPosao.Value, najava.Value, racun != null ? racun.Posao.BrojNajave : Convert.ToString(r["NajavaID"]));
+            if (posaoRuta == n.PosaoID.Value) return;
+            posaoRuta = n.PosaoID.Value;
+            var _ = UcitajRute(n.PosaoID.Value, n.BrojNajave);
         }
 
         // Rute kojima se posao može završiti: isti račun kao ponuda trasa na ekranu Posao.
-        private async Task UcitajRute(int posaoId, int najavaId, string oznaka)
+        private async Task UcitajRute(int posaoId, string oznaka)
         {
-            RuteNajave gotove;
+            RuteJoba gotove;
             if (rute.TryGetValue(posaoId, out gotove)) { PrikaziRute(gotove); return; }
             tabRute.DataSource = PraznaTabelaRuta();
-            lblRute.Text = "Računam rute za najavu " + oznaka + "...";
+            lblRute.Text = "Računam rute za " + oznaka + "...";
             PlanKontekst k = kontekst;
-            RezultatPosla racun = Racun(posaoId);
-            if (racun == null) return;
+            if (k == null) return;
             await EkranOP.Ucitaj(this, () =>
             {
+                PosaoPlan p = PlanRepo.Posao(posaoId);
+                if (p == null) return new RuteJoba { Oznaka = oznaka };
+                RezultatPosla racun = PlanRacun.Izracunaj(k, p);
                 List<KombinacijaTrasa> komb = frmOPPosao.KombinacijeZa(k, racun);
-                return new RuteNajave { PosaoID = posaoId, NajavaID = najavaId, Najava = oznaka, Racun = racun, Kombinacije = komb, Tabela = EkranOP.TabelaKombinacija(komb, k.NaziviStanica, true) };
+                return new RuteJoba { Oznaka = oznaka, Racun = racun, Kombinacije = komb, Tabela = EkranOP.TabelaKombinacija(komb, k.NaziviStanica, true) };
             }, d =>
             {
                 rute[posaoId] = d;
-                if (izabranaNajava == najavaId) PrikaziRute(d);
+                if (posaoRuta == posaoId) PrikaziRute(d);
             });
         }
 
@@ -261,15 +188,15 @@ namespace Saobracaj.Planiranje.Forme
             return EkranOP.TabelaKombinacija(new List<KombinacijaTrasa>(), kontekst?.NaziviStanica ?? new Dictionary<int, string>(), true);
         }
 
-        private void PrikaziRute(RuteNajave d)
+        private void PrikaziRute(RuteJoba d)
         {
-            prikazaneRute = d;
+            if (d.Racun == null) { tabRute.DataSource = PraznaTabelaRuta(); lblRute.Text = d.Oznaka + ": posao nije nađen ili nema planirani prijem."; return; }
             tabRute.DataSource = d.Tabela.Copy();
             PosaoPlan p = d.Racun.Posao;
             // Isti tekst kao „Ponuda trasa“ na ekranu Posao.
             lblRute.Text = d.Kombinacije.Count == 0
-                ? "Najava " + d.Najava + " · " + p.Relacija + ": nema rute."
-                : "Najava " + d.Najava + " · " + p.Relacija + ". Trase koje dozvoljavaju bruto " + Bro(d.Racun.Bruto, " t") + (p.DuzinaM.HasValue ? " i dužinu " + Bro(p.DuzinaM, " m") : "")
+                ? d.Oznaka + " · " + p.Relacija + ": nema rute."
+                : d.Oznaka + " · " + p.Relacija + ". Trase koje dozvoljavaju bruto " + Bro(d.Racun.Bruto, " t") + (p.DuzinaM.HasValue ? " i dužinu " + Bro(p.DuzinaM, " m") : "")
                   + ". Trase nemaju vremena, pa presedanje nije provereno.";
         }
 
@@ -283,20 +210,17 @@ namespace Saobracaj.Planiranje.Forme
             return kontekst == null ? id.ToString() : kontekst.Naziv(id);
         }
 
-        // Red taska po najavi: spojen task sa dve najave ima red pod svakom od njih.
+        // Jedan red po tasku, po prikazu i statusu; delovi istog posla su jedan do drugog, redom po ruti.
         private void PrikaziTaskove()
         {
             int? izabran = izaberiPosle ?? IzabraniTaskovi().Select(t => (int?)t.ID).FirstOrDefault();
             izaberiPosle = null;
-            var redNajave = new Dictionary<int, int>();
-            for (int i = 0; i < poslovi.Count; i++)
-                if (!redNajave.ContainsKey(poslovi[i].Posao.NajavaID)) redNajave[poslovi[i].Posao.NajavaID] = i;
             FilterTaskova filter = Filter;
+            string status = IzabranStatus;
             DateTime danas = DateTime.Today;
-            var redovi = taskovi.Where(t => KarticeTransporta.Prolazi(t, filter, danas)).SelectMany(t => t.Najave.Select(n => new { T = t, N = n }))
-                .Where(x => chkSvi.Checked || x.N.NajavaID == izabranaNajava)
-                .OrderBy(x => redNajave.ContainsKey(x.N.NajavaID) ? redNajave[x.N.NajavaID] : int.MaxValue)
-                .ThenBy(x => x.N.NajavaID)
+            List<TaskOP> vidljivi = taskovi.Where(t => KarticeTransporta.Prolazi(t, filter, danas) && (status == null || t.Status == status)).ToList();
+            var redovi = vidljivi.Where(t => t.Najave.Count > 0).Select(t => new { T = t, N = t.Najave.OrderBy(n => n.NajavaID).First() })
+                .OrderBy(x => x.N.NajavaID)
                 .ThenBy(x => x.N.PosaoID ?? 0)
                 .ThenBy(x => x.T.Status == StatusTaska.Storniran ? 1 : 0)
                 .ThenBy(x => x.N.KmOd).ThenBy(x => x.N.RBDela).ThenBy(x => x.T.ID).ToList();
@@ -305,17 +229,22 @@ namespace Saobracaj.Planiranje.Forme
             tab.Columns.Add("Redosled");
             tab.Columns.Add("Task", typeof(int));
             tab.Columns.Add(KolonaAktivan, typeof(bool));
-            foreach (string k in new[] { "Najava", "Od", "Do", "Km", "Bruto t", "EA", "Dužina m", "ETD", "ATD", "ETA", "ATA", "Trajanje", "Zauzeta do", "Status", "Lokomotive", "Nastao", "Upozorenje", "Ruta" })
+            foreach (string k in new[] { "JOBS", "Od", "Do", "Km", "Bruto t", "EA", "Dužina m", "ETD", "ATD", "ETA", "ATA", "Trajanje", "Zauzeta do", "Status", "Lokomotive", "Nastao", "Upozorenje", "Ruta" })
                 tab.Columns.Add(k);
             foreach (var x in redovi)
             {
                 TaskOP t = x.T;
                 tab.Rows.Add(TaskPravila.Redosled(x.N.DeoRute, x.N.DelovaBruto, x.N.RBDela), t.ID, t.AktivanPlan,
-                    t.Najave.Count > 1 ? x.N.BrojNajave + " (+" + string.Join(", ", t.Najave.Where(n => n != x.N).Select(n => n.BrojNajave)) + ")" : x.N.BrojNajave,
+                    t.OznakaNajava,
                     Naziv(t.OdID), Naziv(t.DoID), Bro(t.Km), Bro(t.BrutoT), t.BrojKola, Bro(t.DuzinaM), Vreme(t.ETD), Vreme(t.ATD), Vreme(t.ETA), Vreme(t.ATA), TaskPravila.TekstTrajanja(t.TrajanjeMin), Vreme(t.Do),
                     StatusTaska.Naziv(t.Status), TaskRepo.OpisLokomotiva(t.Lokomotive), NastanakTaska.Naziv(t.Nastanak), TaskPravila.UpozorenjeVremena(t, taskovi), t.OpisRute);
             }
             tabTaskovi.DataSource = tab;
+            lblStanje.Text = "Prikazano taskova: " + vidljivi.Count + " od " + taskovi.Count
+                + " · otvorenih: " + vidljivi.Count(x => x.Status == StatusTaska.Otvoren)
+                + " · lansiranih: " + vidljivi.Count(x => x.Status == StatusTaska.Lansiran)
+                + " · završenih: " + vidljivi.Count(x => x.Status == StatusTaska.Zavrsen)
+                + (chkStorno.Checked ? " · storniranih: " + vidljivi.Count(x => x.Status == StatusTaska.Storniran) : "");
             if (izabran.HasValue)
                 foreach (DataGridViewRow r in tabTaskovi.Rows)
                     if (Convert.ToInt32(r.Cells["Task"].Value) == izabran.Value)
@@ -332,6 +261,12 @@ namespace Saobracaj.Planiranje.Forme
         private static string Vreme(DateTime? v)
         {
             return v.HasValue ? v.Value.ToString("dd.MM.yy HH:mm") : "";
+        }
+
+        // Veza mreže između dve susedne stanice rute (u bilo kom smeru), ili null.
+        private VezaMreze Deonica(int a, int b)
+        {
+            return kontekst?.Veze?.FirstOrDefault(v => (v.A == a && v.B == b) || (v.A == b && v.B == a));
         }
 
         private List<TaskOP> IzabraniTaskovi()
@@ -363,7 +298,8 @@ namespace Saobracaj.Planiranje.Forme
             lok.Columns.Add("Lokomotiva");
             lok.Columns.Add("Uloga");
             var st = new DataTable();
-            foreach (string k in new[] { "RB", "Mesto", "Km", "Trasa" }) st.Columns.Add(k);
+            foreach (string k in new[] { "RB", "Mesto", "Km", "Trasa", "Elektrificirana", "Klasa", "Vmax km/h", "Kolosečnost", "Merodavni uspon ‰", "Merodavni pad ‰" })
+                st.Columns.Add(k);
             if (t != null)
             {
                 foreach (TaskLokomotiva l in t.Lokomotive)
@@ -382,10 +318,17 @@ namespace Saobracaj.Planiranje.Forme
                     string tekst = i == 0 ? "" : trasa != null ? trasa.BrojVoza
                         : s.TrasaID.HasValue && brojeviReda.TryGetValue(s.TrasaID.Value, out izReda) ? izReda
                         : s.TrasaID.HasValue ? "#" + s.TrasaID : "bez trase";
-                    st.Rows.Add(i + 1, Naziv(s.StanicaID), Bro(s.Km), tekst);
+                    // Podaci pruge su za deonicu od prethodne stanice do ove (kao trasa).
+                    VezaMreze v = i == 0 ? null : Deonica(t.Stanice[i - 1].StanicaID, s.StanicaID);
+                    if (v == null) st.Rows.Add(i + 1, Naziv(s.StanicaID), Bro(s.Km), tekst);
+                    else st.Rows.Add(i + 1, Naziv(s.StanicaID), Bro(s.Km), tekst,
+                        v.Elektrificirana.HasValue ? (v.Elektrificirana.Value ? "Da" : "Ne") : "–", v.Klasa ?? "–",
+                        v.Vmax.HasValue ? v.Vmax.Value.ToString() : "–",
+                        v.Dvokolosecna.HasValue ? (v.Dvokolosecna.Value ? "dvokolosečna" : "jednokolosečna") : "–",
+                        Bro(v.MerodavniUspon), Bro(v.MerodavniPad));
                 }
                 lblTask.Text = "Task " + t.ID + " · " + StatusTaska.Naziv(t.Status) + " · " + Naziv(t.OdID) + " – " + Naziv(t.DoID) + " · " + Bro(t.Km, " km")
-                    + " · " + Bro(t.BrutoT, " t") + " · " + t.BrojKola + " EA · najave: " + t.OznakaNajava;
+                    + " · " + Bro(t.BrutoT, " t") + " · " + t.BrojKola + " EA · JOBS: " + t.OznakaNajava;
             }
             else lblTask.Text = lista.Count > 1 ? "Izabrano taskova: " + lista.Count + " (za spajanje)." : "Izaberite task.";
             tabLokomotive.DataSource = lok;
@@ -398,6 +341,7 @@ namespace Saobracaj.Planiranje.Forme
                         m.Osoba ?? "–", m.StatusZadatka == null ? "nije izabrano" : m.StatusZadatka.ToLowerInvariant(), m.Napomena);
             tabOsoblje.DataSource = os;
             tabStanice.DataSource = st;
+            PrikaziRuteTaska();
         }
 
         // Akcija nad taskom: upis van UI niti, pa novo čitanje taskova. Dugmad akcija su zaključana dok traju upis
@@ -503,7 +447,7 @@ namespace Saobracaj.Planiranje.Forme
             catch (Exception ex) { EkranOP.Greska(this, ex); return; }
             if (!EkranOP.Potvrdi(this, "Taskovi " + string.Join(", ", lista.Select(t => t.ID)) + " se storniraju, a nastaje jedan task:\n\n"
                 + Naziv(spojen.OdID) + " – " + Naziv(spojen.DoID) + ", " + Bro(spojen.Km, " km") + ", " + Bro(spojen.BrutoT, " t") + ", " + spojen.BrojKola + " EA"
-                + "\nNajave: " + spojen.OznakaNajava + (spojen.Lokomotive.Count > 0 ? "\nLokomotive: " + TaskRepo.OpisLokomotiva(spojen.Lokomotive) : ""))) return;
+                + "\nJOBS: " + spojen.OznakaNajava + (spojen.Lokomotive.Count > 0 ? "\nLokomotive: " + TaskRepo.OpisLokomotiva(spojen.Lokomotive) : ""))) return;
             await Radnja(() => (int?)TaskRepo.Zameni(lista, new[] { spojen }, NastanakTaska.Spajanje).FirstOrDefault());
         }
 
@@ -755,38 +699,8 @@ namespace Saobracaj.Planiranje.Forme
             TaskOP t = taskovi.FirstOrDefault(x => x.ID == id);
             if (t == null) { EkranOP.Poruka(this, "Task " + id + " nije u periodu ekrana. Osvežite taskove."); return; }
             izaberiPosle = id;
-            // Task druge najave se vidi tek uz „Svi taskovi perioda“.
-            if (!chkSvi.Checked && t.Najave.All(n => n.NajavaID != izabranaNajava)) chkSvi.Checked = true;
-            else PrikaziTaskove();
+            PrikaziTaskove();
             Activate();
-        }
-
-        // Za probni rad: najava se vraća na početak (bez ijednog taska), pa se task pravi iznova iz rute.
-        private async Task ObrisiTaskoveNajave()
-        {
-            if (!izabranaNajava.HasValue) { EkranOP.Poruka(this, "Izaberite najavu."); return; }
-            int najava = izabranaNajava.Value;
-            List<TaskOP> njeni = taskovi.Where(t => t.Najave.Any(n => n.NajavaID == najava)).ToList();
-            List<TaskOP> spojeni = njeni.Where(t => t.Najave.Count > 1).ToList();
-            if (!EkranOP.Potvrdi(this, "Obrisati iz baze SVE taskove najave " + najava + ", i stornirane?"
-                + (njeni.Any(t => t.Status == StatusTaska.Lansiran || t.Status == StatusTaska.Zavrsen) ? "\n\nMeđu njima ima lansiranih ili završenih taskova." : "")
-                + (spojeni.Count > 0 ? "\n\nTaskovi " + string.Join(", ", spojeni.Select(t => t.ID)) + " su spojeni sa drugim najavama, pa nestaju i iz njih." : "")
-                + "\n\nBrisanje se ne može poništiti.")) return;
-            await EkranOP.Ucitaj(this, () => TaskRepo.ObrisiZaNajavu(najava), n =>
-            {
-                EkranOP.Poruka(this, "Obrisano taskova: " + n + ". Najava " + najava + " je bez taskova.");
-                var _ = OsveziTaskove();
-            });
-        }
-
-        private async Task UzmiNajave()
-        {
-            DateTime od = PeriodOd, doDatuma = PeriodDo;
-            await EkranOP.Ucitaj(this, () => PosaoRepo.UzmiNajave(od, doDatuma), n =>
-            {
-                EkranOP.Poruka(this, "Novih poslova iz najava: " + n + ".");
-                var _ = Osvezi(false);
-            });
         }
     }
 }

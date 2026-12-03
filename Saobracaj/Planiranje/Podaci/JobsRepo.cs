@@ -64,7 +64,11 @@ namespace Saobracaj.Planiranje.Podaci
             using (var c = Db.Open())
                 return Db.Table(c, null,
                     "SELECT j.ID AS Sifra, RTRIM(pl.PaNaziv) AS Platilac, RTRIM(s1.Opis) AS [Stanica 1], RTRIM(s2.Opis) AS [Stanica 2], RTRIM(s3.Opis) AS [Stanica 3], " +
-                    "j.ETD, (SELECT COUNT(DISTINCT tn.TaskID) FROM planiranje.OP_TaskNajava tn JOIN planiranje.OP_Task t ON t.ID = tn.TaskID " +
+                    // Ima taskove i Broj taskova: svi nestornirani taskovi (isto kao filter „Sa taskovima“); Otvorenih: otvoreni i lansirani.
+                    "j.ETD, CASE WHEN " + KarticeRepo.ImaTask + " THEN N'Da' ELSE N'Ne' END AS [Ima taskove], " +
+                    "(SELECT COUNT(DISTINCT tn.TaskID) FROM planiranje.OP_TaskNajava tn JOIN planiranje.OP_Task t ON t.ID = tn.TaskID " +
+                    "WHERE tn.NajavaID = j.ID AND t.Status <> N'STORNIRAN') AS [Broj taskova], " +
+                    "(SELECT COUNT(DISTINCT tn.TaskID) FROM planiranje.OP_TaskNajava tn JOIN planiranje.OP_Task t ON t.ID = tn.TaskID " +
                     "WHERE tn.NajavaID = j.ID AND t.Status IN (N'OTVOREN', N'LANSIRAN')) AS [Otvorenih taskova], " +
                     "RTRIM(st.Opis) AS Status, j.IzvornaNajavaID AS [Iz najave] " +
                     "FROM planiranje.OP_Jobs j " +

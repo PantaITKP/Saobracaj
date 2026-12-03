@@ -12,6 +12,7 @@ namespace Saobracaj.Planiranje.Modeli
         internal int? PrugaID;
         internal bool? Elektrificirana;
         internal string KategorijaPruge;
+        internal string Klasa;
         internal decimal? OsovinskoT;
         internal int? Vmax;
         internal bool? Dvokolosecna;

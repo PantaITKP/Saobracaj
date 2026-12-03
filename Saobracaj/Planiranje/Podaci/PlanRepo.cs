@@ -54,7 +54,7 @@ namespace Saobracaj.Planiranje.Podaci
             {
                 var veze = new List<VezaMreze>();
                 foreach (DataRow r in Db.Table(c, null, "SELECT v.ID, v.StanicaAID, v.StanicaBID, v.DuzinaKm, v.PrugaID, COALESCE(v.Elektrificirana, p.Elektrificirana) AS Elektrificirana, " +
-                    "p.Kategorija, v.OsovinskoT, v.Vmax, v.Dvokolosecna, v.MerodavniUspon, v.MerodavniPad, v.KiM " +
+                    "p.Kategorija, v.Klasa, v.OsovinskoT, v.Vmax, v.Dvokolosecna, v.MerodavniUspon, v.MerodavniPad, v.KiM " +
                     "FROM planiranje.OP_MrezaVeza v LEFT JOIN planiranje.OP_Pruga p ON p.ID = v.PrugaID WHERE v.Aktivna = 1").Rows)
                     veze.Add(new VezaMreze
                     {
@@ -65,6 +65,7 @@ namespace Saobracaj.Planiranje.Podaci
                         PrugaID = Ceo(r, "PrugaID"),
                         Elektrificirana = r.IsNull("Elektrificirana") ? (bool?)null : Convert.ToBoolean(r["Elektrificirana"]),
                         KategorijaPruge = Txt(r, "Kategorija"),
+                        Klasa = Txt(r, "Klasa"),
                         OsovinskoT = Dec(r, "OsovinskoT"),
                         Vmax = Ceo(r, "Vmax"),
                         Dvokolosecna = r.IsNull("Dvokolosecna") ? (bool?)null : Convert.ToBoolean(r["Dvokolosecna"]),

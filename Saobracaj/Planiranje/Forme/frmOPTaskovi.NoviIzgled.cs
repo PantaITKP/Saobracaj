@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Drawing;
 using System.Linq;
 using System.Windows.Forms;
@@ -121,48 +121,24 @@ namespace Saobracaj.Planiranje.Forme
             cboFilter.Items.AddRange(new object[] { "Svi", "Otvoreni", "Otvoreni danas", "Kasne" });
             cboFilter.SelectedIndex = 0;
             cboFilter.Width = Theme.Dp(130);
+            cboStatus.Items.Add("Svi statusi");
+            foreach (string st in StatusiPretrage) cboStatus.Items.Add(StatusTaska.Naziv(st));
+            cboStatus.SelectedIndex = 0;
+            cboStatus.Width = Theme.Dp(120);
             FlowLayoutPanel zaglavlje = Traka(Oznaka("Od"), dtOd, Oznaka("Do"), dtDo,
                 EkranOP.Dugme("Osveži", (s, e) => { var _ = Osvezi(); }),
-                EkranOP.Dugme("Uzmi najave", (s, e) => { var _ = UzmiNajave(); }),
-                chkSvi, chkStorno, Oznaka("Prikaz"), cboFilter, lblStanje,
+                chkStorno, Oznaka("Prikaz"), cboFilter, Oznaka("Status"), cboStatus, lblStanje,
                 EkranOP.Dugme("Gantogram lokomotiva", (s, e) => OtvoriGantogram(frmOPGanttTaskova.Vrsta.Lokomotive)),
                 EkranOP.Dugme("Gantogram osoblja", (s, e) => OtvoriGantogram(frmOPGanttTaskova.Vrsta.Osoblje)));
             zaglavlje.Padding = new Padding(Theme.Dp(8), Theme.Dp(4), Theme.Dp(8), Theme.Dp(4));
-            chkSvi.CheckedChanged += (s, e) => PrikaziTaskove();
             cboFilter.SelectedIndexChanged += (s, e) => { if (taskovi != null) PrikaziTaskove(); };
+            // Stornirani se čitaju iz baze samo uz „Prikaži stornirane“, pa ga izbor tog statusa uključuje.
+            cboStatus.SelectedIndexChanged += (s, e) =>
+            {
+                if (IzabranStatus == StatusTaska.Storniran && !chkStorno.Checked) chkStorno.Checked = true;
+                else if (taskovi != null) PrikaziTaskove();
+            };
             chkStorno.CheckedChanged += (s, e) => { var _ = OsveziTaskove(); };
-
-            tabNajave.SelectionChanged += (s, e) => IzabranaNajavaPromenjena();
-            PopuniSirinu(tabNajave);
-            // Kao na nedeljnom planu: status i zastavica se vide bez pomeranja, a zastavica je plava.
-            tabNajave.DataBindingComplete += (s, e) =>
-            {
-                if (tabNajave.Columns.Contains("Najava")) tabNajave.Columns["Najava"].MinimumWidth = Theme.Dp(170);
-                if (tabNajave.Columns.Contains("Relacija")) tabNajave.Columns["Relacija"].MinimumWidth = Theme.Dp(220);
-                if (tabNajave.Columns.Contains("Telegram")) tabNajave.Columns["Telegram"].FillWeight = 40;
-            };
-            tabNajave.CellFormatting += (s, e) =>
-            {
-                if (e.RowIndex < 0) return;
-                string kolona = tabNajave.Columns[e.ColumnIndex].Name;
-                if (kolona == "Telegram")
-                {
-                    e.CellStyle.ForeColor = Color.RoyalBlue;
-                    e.CellStyle.SelectionForeColor = Color.RoyalBlue;
-                    e.CellStyle.Font = Theme.Tekstualni(9.5f, true);
-                }
-                else if (kolona == "Taskovi" && Convert.ToString(e.Value).Length == 0)
-                {
-                    e.Value = "nema";
-                    e.CellStyle.ForeColor = BojaUpozorenje;
-                    e.FormattingApplied = true;
-                }
-            };
-            tabNajave.CellToolTipTextNeeded += (s, e) =>
-            {
-                if (e.RowIndex < 0 || tabNajave.Columns[e.ColumnIndex].Name != "Telegram") return;
-                e.ToolTipText = OpisTelegramaNajave(Convert.ToInt32(tabNajave.Rows[e.RowIndex].Cells["PosaoID"].Value));
-            };
 
             EkranOP.StilKombinacija(tabRute);
             // Ponuda trasa je samo pregled; ruta se bira na tasku (dugme Izaberi rutu).
@@ -200,8 +176,7 @@ namespace Saobracaj.Planiranje.Forme
                 EkranOP.Dugme("Lansiraj", (s, e) => { var _ = Lansiraj(); }),
                 EkranOP.Dugme("Završi", (s, e) => { var _ = Zavrsi(); }),
                 EkranOP.Dugme("Vrati u otvoren", (s, e) => { var _ = VratiUOtvoren(); }),
-                EkranOP.Dugme("Storniraj", (s, e) => { var _ = Storniraj(); }),
-                EkranOP.Dugme("Obriši taskove najave (proba)", (s, e) => { var _ = ObrisiTaskoveNajave(); }));
+                EkranOP.Dugme("Storniraj", (s, e) => { var _ = Storniraj(); }));
             FlowLayoutPanel lok = Traka(
                 EkranOP.Dugme("+ Vučna", (s, e) => { var _ = DodajLokomotivu(TaskLokomotiva.Vucna); }),
                 EkranOP.Dugme("+ Potisak", (s, e) => { var _ = DodajLokomotivu(TaskLokomotiva.Potisak); }),
@@ -216,12 +191,12 @@ namespace Saobracaj.Planiranje.Forme
             trakeAkcija.AddRange(new Control[] { akcije, lok, osoblje });
             PopuniSirinu(tabLokomotive);
             PopuniSirinu(tabOsoblje);
-            PopuniSirinu(tabStanice);
+            // Stanice imaju i podatke pruge po deonici, pa kolone prate sadržaj, a tabela se pomera vodoravno.
+            tabStanice.DataBindingComplete += (s, e) => tabStanice.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.AllCells;
 
-            // Gore najave, ispod ponuda trasa (obe preko cele širine), a na dnu taskovi i detalji izabranog taska.
-            Control najave = Odeljak("Najave (jobs)", tabNajave);
+            // Gore ponuda trasa za posao izabranog taska (preko cele širine), a ispod taskovi i detalji izabranog taska.
             Control trase = Odeljak("Ponuda trasa", trakaRuta, tabRute);
-            Control listaTaskova = Odeljak("Taskovi (redosled po najavi i ruti)", akcije, tabTaskovi);
+            Control listaTaskova = Odeljak("Taskovi", akcije, tabTaskovi);
             Natpis(lblTask, 34);
             lblTask.AutoEllipsis = true;
             lblTask.Padding = new Padding(Theme.Dp(6), Theme.Dp(4), Theme.Dp(6), 0);
@@ -235,23 +210,25 @@ namespace Saobracaj.Planiranje.Forme
             desnoGore.Controls.Add(lblTask);
             SplitContainer detalji = Podela(Orientation.Horizontal, desnoGore, Odeljak("Stanice rute taska", tabStanice), 0.45);
             SplitContainer dole = Podela(Orientation.Vertical, listaTaskova, detalji, 0.72);
-            SplitContainer gore = Podela(Orientation.Horizontal, najave, trase, 0.55);
-            SplitContainer sadrzaj = Podela(Orientation.Horizontal, gore, dole, 0.55);
+            SplitContainer sadrzaj = Podela(Orientation.Horizontal, trase, dole, 0.35);
 
-            FlowLayoutPanel prikaz = Traka(Oznaka("Prikaži:"), chkPrikazNajave, chkPrikazTrasa, chkPrikazTaskova, chkPrikazLokomotiva, chkPrikazOsoblja);
+            FlowLayoutPanel prikaz = Traka(Oznaka("Prikaži:"), chkPrikazTrasa, chkPrikazTaskova, chkPrikazLokomotiva, chkPrikazOsoblja);
             prikaz.Padding = new Padding(Theme.Dp(8), 0, Theme.Dp(8), Theme.Dp(4));
-            foreach (CheckBox c in new[] { chkPrikazNajave, chkPrikazTrasa, chkPrikazTaskova, chkPrikazLokomotiva, chkPrikazOsoblja })
+            foreach (CheckBox c in new[] { chkPrikazTrasa, chkPrikazTaskova, chkPrikazLokomotiva, chkPrikazOsoblja })
             {
-                c.Checked = c != chkPrikazOsoblja;
+                // Ponuda trasa se računa za posao izabranog taska, pa je na početku isključena.
+                c.Checked = c != chkPrikazOsoblja && c != chkPrikazTrasa;
                 CheckBox ovaj = c;
                 c.CheckedChanged += (s, e) =>
                 {
                     // Lokomotive i osoblje dele isto mesto: uključivanje jednog gasi drugo.
                     if (ovaj.Checked && ovaj == chkPrikazOsoblja) chkPrikazLokomotiva.Checked = false;
                     if (ovaj.Checked && ovaj == chkPrikazLokomotiva) chkPrikazOsoblja.Checked = false;
-                    PrikaziDelove(ovaj, sadrzaj, gore, dole);
+                    PrikaziDelove(ovaj, sadrzaj, dole);
+                    if (ovaj == chkPrikazTrasa && ovaj.Checked) { posaoRuta = null; PrikaziRuteTaska(); }
                 };
             }
+            PrikaziDelove(chkPrikazTaskova, sadrzaj, dole);
 
             var okvir = new Panel();
             okvir.Controls.Add(sadrzaj);
@@ -262,7 +239,6 @@ namespace Saobracaj.Planiranje.Forme
             izgled.Zavrsi(okvir, 1500, 900);
         }
 
-        private readonly CheckBox chkPrikazNajave = new CheckBox { Text = "Najave" };
         private readonly CheckBox chkPrikazTrasa = new CheckBox { Text = "Ponuda trasa" };
         private readonly CheckBox chkPrikazTaskova = new CheckBox { Text = "Taskovi" };
         private readonly CheckBox chkPrikazLokomotiva = new CheckBox { Text = "Lokomotive" };
@@ -271,11 +247,11 @@ namespace Saobracaj.Planiranje.Forme
 
         // Sakriva i vraća delove ekrana; prostor sakrivenog dela preuzimaju ostali. Jedan deo uvek ostaje vidljiv.
         // Desni deo (sa stanicama rute) vidi se kad su uključene lokomotive ili osoblje.
-        private void PrikaziDelove(CheckBox promenjen, SplitContainer sadrzaj, SplitContainer gore, SplitContainer dole)
+        private void PrikaziDelove(CheckBox promenjen, SplitContainer sadrzaj, SplitContainer dole)
         {
-            bool najave = chkPrikazNajave.Checked, trase = chkPrikazTrasa.Checked, taskovi = chkPrikazTaskova.Checked;
+            bool trase = chkPrikazTrasa.Checked, taskovi = chkPrikazTaskova.Checked;
             bool lok = chkPrikazLokomotiva.Checked || chkPrikazOsoblja.Checked;
-            if (!najave && !trase && !taskovi && !lok)
+            if (!trase && !taskovi && !lok)
             {
                 promenjen.Checked = true;
                 return;
@@ -283,17 +259,13 @@ namespace Saobracaj.Planiranje.Forme
             panelOsoblja.Visible = chkPrikazOsoblja.Checked;
             panelLokomotiva.Visible = !chkPrikazOsoblja.Checked;
             // SplitContainer ne dozvoljava da oba dela budu skrivena, zato se prvo otvara ono što ostaje.
-            gore.Panel1Collapsed = false;
-            gore.Panel2Collapsed = false;
             dole.Panel1Collapsed = false;
             dole.Panel2Collapsed = false;
             sadrzaj.Panel1Collapsed = false;
             sadrzaj.Panel2Collapsed = false;
-            if (!najave && trase) gore.Panel1Collapsed = true;
-            if (najave && !trase) gore.Panel2Collapsed = true;
             if (!taskovi && lok) dole.Panel1Collapsed = true;
             if (taskovi && !lok) dole.Panel2Collapsed = true;
-            if (!najave && !trase) sadrzaj.Panel1Collapsed = true;
+            if (!trase) sadrzaj.Panel1Collapsed = true;
             if (!taskovi && !lok) sadrzaj.Panel2Collapsed = true;
         }
 
