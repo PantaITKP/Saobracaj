@@ -26,25 +26,25 @@ namespace Saobracaj
         private void DodajKarticeStanja()
         {
             karticaJobs = new KarticaStanja("Jobs", Ikona.Aktovka, "novih", "sa taskovima");
-            karticaJobs.Click += (s, e) => Otvori(new frmOPJobs());
-            karticaJobs.KlikA += (s, e) => Otvori(new frmOPJobs(FilterJobsTaskova.BezTaskova));
-            karticaJobs.KlikB += (s, e) => Otvori(new frmOPJobs(FilterJobsTaskova.SaTaskovima));
+            karticaJobs.Click += (s, e) => Otvori(new frmOPJobs(), "Jobs");
+            karticaJobs.KlikA += (s, e) => Otvori(new frmOPJobs(FilterJobsTaskova.BezTaskova), "Jobs · novi");
+            karticaJobs.KlikB += (s, e) => Otvori(new frmOPJobs(FilterJobsTaskova.SaTaskovima), "Jobs · sa taskovima");
 
             karticaTaskovi = new KarticaStanja("Taskovi", Ikona.Klipbord, "danas", "otvorenih");
-            karticaTaskovi.Click += (s, e) => Otvori(new frmOPTaskovi());
-            karticaTaskovi.KlikA += (s, e) => Otvori(new frmOPTaskovi(FilterTaskova.Danas));
-            karticaTaskovi.KlikB += (s, e) => Otvori(new frmOPTaskovi(FilterTaskova.Otvoreni));
-            karticaTaskovi.KlikC += (s, e) => Otvori(new frmOPTaskovi(FilterTaskova.Kasne));
+            karticaTaskovi.Click += (s, e) => Otvori(new frmOPTaskovi(), "Taskovi");
+            karticaTaskovi.KlikA += (s, e) => Otvori(new frmOPTaskovi(FilterTaskova.Danas), "Taskovi · danas");
+            karticaTaskovi.KlikB += (s, e) => Otvori(new frmOPTaskovi(FilterTaskova.Otvoreni), "Taskovi · otvoreni");
+            karticaTaskovi.KlikC += (s, e) => Otvori(new frmOPTaskovi(FilterTaskova.Kasne), "Taskovi · kasne");
 
             karticaMapa = new KarticaStanja("Mapa mreže", Ikona.Pin, "zatvora danas", null);
-            karticaMapa.Click += (s, e) => Otvori(frmOPStanice.NaMapi());
-            karticaMapa.KlikA += (s, e) => Otvori(frmOPStanice.NaMapi());
+            karticaMapa.Click += (s, e) => Otvori(frmOPStanice.NaMapi(), "Mapa mreže");
+            karticaMapa.KlikA += (s, e) => Otvori(frmOPStanice.NaMapi(), "Mapa mreže");
 
             karticaOsoblje = new KarticaStanja("Osoblje", Ikona.Korisnik, "raspoređeno", "slobodno");
-            karticaOsoblje.Click += (s, e) => Otvori(new frmOPDostupnost());
-            karticaOsoblje.KlikA += (s, e) => Otvori(new frmOPDostupnost(StatusOsobe.Rasporedjen));
-            karticaOsoblje.KlikB += (s, e) => Otvori(new frmOPDostupnost(StatusOsobe.Slobodan));
-            karticaOsoblje.KlikC += (s, e) => Otvori(new frmOPDostupnost(StatusOsobe.Odsutan));
+            karticaOsoblje.Click += (s, e) => Otvori(new frmOPDostupnost(), "Osoblje");
+            karticaOsoblje.KlikA += (s, e) => Otvori(new frmOPDostupnost(StatusOsobe.Rasporedjen), "Osoblje · raspoređeno");
+            karticaOsoblje.KlikB += (s, e) => Otvori(new frmOPDostupnost(StatusOsobe.Slobodan), "Osoblje · slobodno");
+            karticaOsoblje.KlikC += (s, e) => Otvori(new frmOPDostupnost(StatusOsobe.Odsutan), "Osoblje · odsutno");
 
             karticaJobs.Saveti("Aktivni poslovi (nisu predati) bez ijednog taska.", "Aktivni poslovi sa bar jednim taskom koji nije storniran.");
             karticaTaskovi.Saveti("Otvoreni i lansirani taskovi čiji period (ETD – ETA) obuhvata današnji datum.",
@@ -69,7 +69,7 @@ namespace Saobracaj
             Disposed += (s, e) => tajmerKartica.Dispose();
         }
 
-        private bool KarticeVidljive => aktivniModul == transportModul && Visible && WindowState != FormWindowState.Minimized;
+        private bool KarticeVidljive => aktivniModul == transportModul && prikazanaForma == null && Visible && WindowState != FormWindowState.Minimized;
 
         // Poziva se pri promeni modula: tajmer radi samo dok se Transport vidi, a povratak na Transport odmah osvežava.
         private void PrikaziKarticeZaModul()
@@ -85,10 +85,10 @@ namespace Saobracaj
             tajmerKartica.Enabled = KarticeVidljive;
         }
 
-        private static void Otvori(Saobracaj.Tema.BaseForm forma)
+        private void Otvori(Saobracaj.Tema.BaseForm forma, string naziv)
         {
             bool pravo = forma is frmOPJobs j ? j.Pravo : forma is frmOPTaskovi t ? t.Pravo : forma is frmOPStanice m ? m.Pravo : forma is frmOPDostupnost d && d.Pravo;
-            if (pravo) forma.Show(); else forma.Dispose();
+            if (pravo) OtvoriUnutar(forma, naziv); else forma.Dispose();
         }
 
         private void PrikaziCekanje()

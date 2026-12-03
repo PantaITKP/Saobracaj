@@ -281,11 +281,24 @@ namespace Saobracaj.Tema.Controls
             kartica.Parent = this;
         }
 
+        // Sakrivena kartica ne zauzima mesto; ostale se ponovo raspoređuju.
+        public void PrikaziKarticu(Control kartica, bool prikazi)
+        {
+            if (prikazi) sakrivene.Remove(kartica); else sakrivene.Add(kartica);
+            kartica.Visible = prikazi;
+            Rasporedi();
+        }
+
+        public bool ImaPrikazanih => kartice.Any(k => !sakrivene.Contains(k));
+
+        private readonly HashSet<Control> sakrivene = new HashSet<Control>();
+
         public void Ocisti()
         {
             foreach (Control k in kartice)
                 k.Dispose();
             kartice.Clear();
+            sakrivene.Clear();
             AutoScrollPosition = Point.Empty;
         }
 
@@ -297,7 +310,8 @@ namespace Saobracaj.Tema.Controls
 
         public void Rasporedi()
         {
-            if (radi || kartice.Count == 0 || ClientSize.Width <= 0) return;
+            List<Control> prikazane = kartice.Where(k => !sakrivene.Contains(k)).ToList();
+            if (radi || prikazane.Count == 0 || ClientSize.Width <= 0) return;
             radi = true;
             SuspendLayout();
             int sirinaNaPocetku = ClientSize.Width;
@@ -307,12 +321,12 @@ namespace Saobracaj.Tema.Controls
             var visine = new int[kolona];
             int pomak = AutoScrollPosition.Y;
 
-            for (int i = 0; i < kartice.Count; i++)
+            for (int i = 0; i < prikazane.Count; i++)
             {
                 // Svaka kartica ide u trenutno najkraću kolonu, da prostor ostane ravnomeran.
                 int k = Array.IndexOf(visine, visine.Min());
-                int visina = ((IKartica)kartice[i]).Rasporedi(sirina);
-                kartice[i].SetBounds(Razmak + k * (sirina + Razmak), Razmak + visine[k] + pomak, sirina, visina);
+                int visina = ((IKartica)prikazane[i]).Rasporedi(sirina);
+                prikazane[i].SetBounds(Razmak + k * (sirina + Razmak), Razmak + visine[k] + pomak, sirina, visina);
                 visine[k] += visina + Razmak;
             }
             int najvise = visine.Max();

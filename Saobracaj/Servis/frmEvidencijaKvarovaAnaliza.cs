@@ -117,29 +117,54 @@ namespace Saobracaj.Servis
         }
         private void frmEvidencijaKvarovaAnaliza_Load(object sender, EventArgs e)
         {
-            var select = "  select EvidencijaKvarova.ID, Kvarovi.ID, Lokomotiva, Kvarovi.Naziv as Kvar, GrupaKvarova.Naziv as GrupaKvarova, DatumPrijave, Rtrim(Delavci.DePriimek) + ' ' + Rtrim(Delavci.DeIme) as Prijavio,  StatusKvara.Naziv as Status, Rtrim(D2.DePriimek) + ' ' + Rtrim(D2.DeIme) as Prijavio, DatumPromene, Napomena  from EvidencijaKvarova " +
-             " inner join Delavci on Delavci.DeSifra = EvidencijaKvarova.Prijavio " +
-             " inner join Delavci d2 on d2.DeSifra = EvidencijaKvarova.Promenio " +
-             " inner join Kvarovi on Kvarovi.ID = EvidencijaKvarova.Kvar " +
-             " inner join StatusKvara on EvidencijaKvarova.StatusKvara = StatusKvara.ID " +
-             " inner join GrupaKvarova on Kvarovi.GrupaKvarovaID = GrupaKvarova.ID " ;
+            if (Pravo) UcitajAsync();
+        }
 
-            var s_connection = ConfigurationManager.ConnectionStrings["Saobracaj.Properties.Settings.Perftech_BeogradConnectionString"].ConnectionString;
-            SqlConnection myConnection = new SqlConnection(s_connection);
-            var c = new SqlConnection(s_connection);
-            var dataAdapter = new SqlDataAdapter(select, c);
+        // LEFT JOIN: prijava se prikazuje i kad mašinovođa, kvar ili status nisu u šifarniku (ranije je takva ispadala iz tabele).
+        private const string UpitKvarova =
+            "SELECT ek.ID, RTRIM(ek.Lokomotiva) AS Lokomotiva, kv.Naziv AS Kvar, gk.Naziv AS [Grupa kvara], ek.DatumPrijave AS [Datum prijave], " +
+            " RTRIM(d.DePriimek) + ' ' + RTRIM(d.DeIme) AS Prijavio, sk.Naziv AS Status, ek.StatusKvara AS StatusID, " +
+            " RTRIM(d2.DePriimek) + ' ' + RTRIM(d2.DeIme) AS Promenio, ek.DatumPromene AS [Datum promene], ek.Napomena " +
+            "FROM EvidencijaKvarova ek " +
+            " LEFT JOIN Delavci d ON d.DeSifra = ek.Prijavio " +
+            " LEFT JOIN Delavci d2 ON d2.DeSifra = ek.Promenio " +
+            " LEFT JOIN Kvarovi kv ON kv.ID = ek.Kvar " +
+            " LEFT JOIN StatusKvara sk ON sk.ID = ek.StatusKvara " +
+            " LEFT JOIN GrupaKvarova gk ON gk.ID = kv.GrupaKvarovaID " +
+            "ORDER BY ek.ID DESC";
 
-            var commandBuilder = new SqlCommandBuilder(dataAdapter);
-            var ds = new DataSet();
-            dataAdapter.Fill(ds);
-            // dataGridView1.ReadOnly = true;
-            gridGroupingControl1.DataSource = ds.Tables[0];
-            gridGroupingControl1.ShowGroupDropArea = true;
-            this.gridGroupingControl1.TopLevelGroupOptions.ShowFilterBar = true;
-            foreach (GridColumnDescriptor column in this.gridGroupingControl1.TableDescriptor.Columns)
+        private bool ucitava;
+
+        private async void UcitajAsync()
+        {
+            if (ucitava) return;
+            ucitava = true;
+            dashboard.Ucitavanje(true);
+            try
             {
-                column.AllowFilter = true;
+                var s_connection = ConfigurationManager.ConnectionStrings["Saobracaj.Properties.Settings.Perftech_BeogradConnectionString"].ConnectionString;
+                DateTime sada = DateTime.Now;
+                DataTable t = await System.Threading.Tasks.Task.Run(() =>
+                {
+                    var rez = new DataTable();
+                    using (var c = new SqlConnection(s_connection))
+                    {
+                        c.Open();
+                        using (var cmd = new SqlCommand("SELECT GETDATE()", c)) sada = (DateTime)cmd.ExecuteScalar();
+                        using (var da = new SqlDataAdapter(UpitKvarova, c)) da.Fill(rez);
+                    }
+                    return rez;
+                });
+                if (IsDisposed) return;
+                tabela.Prikazi(t, tabela.Izabran);
+                dashboard.Prikazi(t, sada);
             }
+            catch (Exception ex)
+            {
+                if (IsDisposed) return;
+                dashboard.Ucitavanje(false, "Podaci nisu učitani: " + ex.Message);
+            }
+            finally { ucitava = false; }
         }
     }
 }

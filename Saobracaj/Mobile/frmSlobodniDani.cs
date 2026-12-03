@@ -151,52 +151,7 @@ namespace Saobracaj.Mobile
             var commandBuilder = new SqlCommandBuilder(dataAdapter);
             var ds = new DataSet();
             dataAdapter.Fill(ds);
-            dataGridView1.ReadOnly = true;
-            dataGridView1.DataSource = ds.Tables[0];
-
-            //string value = dataGridView3.Rows[0].Cells[0].Value.ToString();
-            DataGridViewColumn column = dataGridView1.Columns[0];
-            dataGridView1.Columns[0].HeaderText = "ID";
-            dataGridView1.Columns[0].Width = 50;
-
-            DataGridViewColumn column2 = dataGridView1.Columns[1];
-            dataGridView1.Columns[1].HeaderText = "Zaposleni ID";
-            dataGridView1.Columns[1].Width = 50;
-
-            DataGridViewColumn column3 = dataGridView1.Columns[2];
-            dataGridView1.Columns[2].HeaderText = "Radnik Zahtevao";
-            dataGridView1.Columns[2].Width = 250;
-           
-
-            DataGridViewColumn column4 = dataGridView1.Columns[3];
-            dataGridView1.Columns[3].HeaderText = "Tip";
-            dataGridView1.Columns[3].Width = 90;
-
-            DataGridViewColumn column5 = dataGridView1.Columns[4];
-            dataGridView1.Columns[4].HeaderText = "Vreme Od";
-            dataGridView1.Columns[4].Width = 90;
-
-            DataGridViewColumn column6 = dataGridView1.Columns[5];
-            dataGridView1.Columns[5].HeaderText = "Vreme Do";
-            dataGridView1.Columns[5].Width = 50;
-
-            DataGridViewColumn column7 = dataGridView1.Columns[6];
-            dataGridView1.Columns[6].HeaderText = "Status";
-            dataGridView1.Columns[6].Width = 50;
-
-            DataGridViewColumn column8 = dataGridView1.Columns[7];
-            dataGridView1.Columns[7].HeaderText = "Napomena";
-            dataGridView1.Columns[7].Width = 250;
-
-            DataGridViewColumn column9 = dataGridView1.Columns[8];
-            dataGridView1.Columns[8].HeaderText = "Odobrio";
-            dataGridView1.Columns[8].Width = 250;
-
-            DataGridViewColumn column10 = dataGridView1.Columns[9];
-            dataGridView1.Columns[9].HeaderText = "Vreme zahteva";
-            dataGridView1.Columns[9].Width = 100;
-
-
+            tabela.Prikazi(ds.Tables[0], tabela.Izabran);
         }
 
         private void frmSlobodniDani_Load(object sender, EventArgs e)
@@ -244,28 +199,6 @@ namespace Saobracaj.Mobile
             RefreshDataGrid();
         }
 
-        private void dataGridView1_SelectionChanged(object sender, EventArgs e)
-        {
-            try
-            {
-                foreach (DataGridViewRow row in dataGridView1.Rows)
-                {
-
-                    if (row.Selected)
-                    {
-                        txtID.Text = row.Cells[0].Value.ToString();
-                        txtNapomena.Text = row.Cells[7].Value.ToString();
-                    }
-                }
-
-
-            }
-            catch
-            {
-                MessageBox.Show("Nije uspela selekcija stavki");
-            }
-        }
-
         private void metroButton1_Click(object sender, EventArgs e)
         {
             RefreshDataGrid();
@@ -273,16 +206,8 @@ namespace Saobracaj.Mobile
 
         int ProveriNadredjenog(int RegistrovaniKorisnik)
         {
-            int ZaposleniID = 0;
-            foreach (DataGridViewRow row in dataGridView1.Rows)
-            {
-
-                if (row.Selected)
-                {
-                    ZaposleniID = Convert.ToInt32(row.Cells[1].Value.ToString());
-                  
-                }
-            }
+            DataRow row = tabela.IzabranRed;
+            int ZaposleniID = row == null ? 0 : Convert.ToInt32(row["Zaposleni"]);
 
             string query = "Select DeOdobrava from Delavci where DeSifra="  + ZaposleniID;
             var s_connection10 = ConfigurationManager.ConnectionStrings["WindowsFormsApplication1.Properties.Settings.NedraConnectionString"].ConnectionString;
@@ -347,21 +272,18 @@ namespace Saobracaj.Mobile
                 }
                 conn.Close();
                 
-                foreach (DataGridViewRow row in dataGridView1.Rows)
+                DataRow row = tabela.IzabranRed;
+                if (row != null)
                 {
-
-                    if (row.Selected)
-                    {
-                        ZaposleniID = Convert.ToInt32(row.Cells[1].Value.ToString());
-                        DatumOd = Convert.ToDateTime(row.Cells[4].Value.ToString());
-                        DatumDo = Convert.ToDateTime(row.Cells[5].Value.ToString());
-                        Odobrio = DeSifra ;
-                        Napomena = row.Cells[7].Value.ToString();
-                        DatumZahteva = Convert.ToDateTime(row.Cells[10].Value.ToString());
-                        SlobodanDan = 1;
-                        Dokumenta.frmEvidencijaGodišnjihOdmora fego = new Dokumenta.frmEvidencijaGodišnjihOdmora(ZaposleniID, DatumOd, DatumDo, Odobrio, Napomena, 1, DatumZahteva);
-                        fego.Show();
-                    }
+                    ZaposleniID = Convert.ToInt32(row["Zaposleni"]);
+                    DatumOd = Convert.ToDateTime(row["DatumOd"]);
+                    DatumDo = Convert.ToDateTime(row["DatumDo"]);
+                    Odobrio = DeSifra ;
+                    Napomena = row["Napomena"].ToString();
+                    DatumZahteva = Convert.ToDateTime(row["DatumZahteva"]);
+                    SlobodanDan = 1;
+                    Dokumenta.frmEvidencijaGodišnjihOdmora fego = new Dokumenta.frmEvidencijaGodišnjihOdmora(ZaposleniID, DatumOd, DatumDo, Odobrio, Napomena, 1, DatumZahteva);
+                    fego.Show();
                 }
             }
         }

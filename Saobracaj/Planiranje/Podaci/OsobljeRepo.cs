@@ -143,9 +143,9 @@ namespace Saobracaj.Planiranje.Podaci
         {
             using (var c = Db.Open())
                 return Db.Table(c, null, PoslednjiPregledi +
-                    "SELECT DeSifra AS [Šifra], Radnik, CAST(ZpDatPregleda AS date) AS [Datum pregleda], CAST(ZpObdobjPreglM AS int) AS [Važi (meseci)], " +
-                    "DatumIsteka AS [Datum isteka], DATEDIFF(DAY, CAST(GETDATE() AS date), DatumIsteka) AS [Preostalo dana] " +
-                    "FROM Pregled WHERE Prikaz = 1 ORDER BY CASE WHEN DatumIsteka IS NULL THEN 1 ELSE 0 END, [Preostalo dana], Radnik");
+                    "SELECT DeSifra, Radnik, CAST(ZpDatPregleda AS date) AS DatumPregleda, CAST(ZpObdobjPreglM AS int) AS VaziMeseci, " +
+                    "DatumIsteka, DATEDIFF(DAY, CAST(GETDATE() AS date), DatumIsteka) AS PreostaloDana " +
+                    "FROM Pregled WHERE Prikaz = 1 ORDER BY CASE WHEN DatumIsteka IS NULL THEN 1 ELSE 0 END, PreostaloDana, Radnik");
         }
 
         // Dugme Ažuriraj: LekarskiPregled za sve radnike u jednoj transakciji. Menjaju se samo redovi kojima se vrednost razlikuje.
@@ -180,6 +180,48 @@ namespace Saobracaj.Planiranje.Podaci
                 }
                 catch { tx.Rollback(); throw; }
             }
+        }
+
+        private static bool? imaAktivnosti;
+
+        // Smene se računaju iz dbo.Aktivnosti, koje probne baze nemaju.
+        internal static bool ImaAktivnosti
+        {
+            get
+            {
+                if (!imaAktivnosti.HasValue)
+                    using (var c = Db.Open())
+                        imaAktivnosti = !Db.Table(c, null, "SELECT OBJECT_ID(N'dbo.Aktivnosti', N'U') AS o").Rows[0].IsNull("o");
+                return imaAktivnosti.Value;
+            }
+        }
+
+        // Tab Smene: isto pravilo kao izveštaj Broj smena (frmBrojSmena). Aktivnosti radnika sa istim VremeOd se sabiraju (Ukupno su sati),
+        // pa je smena 0,5 za više od 0 a manje od 7 sati, 1 za više od 7 a manje od 17 sati i 0 za više od 17 sati.
+        // Tačno 0, 7 i 17 sati ne daju smenu (kao u izveštaju); te aktivnosti i one preko 17 sati broji kolona BezSmene30.
+        // Periodi po VremeOd: poslednjih 30 dana sa današnjim i od prvog u mesecu, oba do kraja današnjeg dana.
+        // Prikaz: aktivni radnici sa ulogom kao na tabu Osobe i aktivni radnici sa aktivnošću u periodu (radno mesto iz Delavci za filter).
+        internal static DataTable Smene(DateTime danas)
+        {
+            DateTime sutra = danas.Date.AddDays(1), od30 = danas.Date.AddDays(-29), odMeseca = new DateTime(danas.Year, danas.Month, 1);
+            using (var c = Db.Open())
+                return Db.Table(c, null,
+                    "WITH Akt AS (SELECT a.Zaposleni AS DeSifra, a.VremeOd, SUM(a.Ukupno) AS Sati FROM dbo.Aktivnosti a " +
+                    "WHERE a.VremeOd >= @pocetak AND a.VremeOd < @sutra GROUP BY a.Zaposleni, a.VremeOd), " +
+                    "Sm AS (SELECT DeSifra, VremeOd, Sati, CASE WHEN Sati > 0 AND Sati < 7 THEN 0.5 WHEN Sati > 7 AND Sati < 17 THEN 1.0 WHEN Sati > 17 THEN 0.0 END AS Smena FROM Akt) " +
+                    "SELECT o.DeSifra, o.Naziv AS Radnik, RTRIM(dm.DmNaziv) AS RadnoMesto, " +
+                    "ISNULL(SUM(CASE WHEN s.VremeOd >= @od30 THEN s.Smena END), 0) AS Smene30, " +
+                    "ISNULL(SUM(CASE WHEN s.VremeOd >= @odMeseca THEN s.Smena END), 0) AS SmeneMesec, " +
+                    "ISNULL(SUM(CASE WHEN s.VremeOd >= @od30 THEN s.Sati END), 0) AS Sati30, " +
+                    "ISNULL(SUM(CASE WHEN s.VremeOd >= @odMeseca THEN s.Sati END), 0) AS SatiMesec, " +
+                    "COUNT(CASE WHEN s.VremeOd >= @od30 AND ISNULL(s.Smena, 0) = 0 THEN 1 END) AS BezSmene30, " +
+                    "MAX(s.VremeOd) AS PoslednjaAktivnost " +
+                    "FROM planiranje.OP_vOsoblje o JOIN dbo.Delavci d ON d.DeSifra = o.DeSifra " +
+                    "LEFT JOIN dbo.DelovnaMesta dm ON dm.DmSifra = d.DeSifDelMes " +
+                    "LEFT JOIN Sm s ON s.DeSifra = o.DeSifra " +
+                    "WHERE o.Aktivan = 1 AND (o.Masinovodja = 1 OR o.PregledacKola = 1 OR o.Vozovodja = 1 OR o.Manevrista = 1 OR s.DeSifra IS NOT NULL) " +
+                    "GROUP BY o.DeSifra, o.Naziv, dm.DmNaziv ORDER BY o.Naziv",
+                    "@pocetak", od30 < odMeseca ? od30 : odMeseca, "@sutra", sutra, "@od30", od30, "@odMeseca", odMeseca);
         }
 
         internal static DataTable Kvalifikacije(int deSifra)

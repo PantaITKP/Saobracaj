@@ -1,4 +1,4 @@
-﻿# Predlog izmena: Lead (L-0001) → Tražnja kupca + Ponuda u Largu
+# Predlog izmena: Lead (L-0001) → Tražnja kupca + Ponuda u Largu
 
 Dopuna `PRENOS_PONUDE_U_LARGO.md` i `SPECIFIKACIJA_PONUDE.md`. Predlog od 30.11.2026.
 Izvor za Tražnju: Largo skripta `povpkup.bdf` (forma „Potražnja kupca“, tabele `PovKupcev` i `PovKupcevPostav`) i slike Tražnje 8940.

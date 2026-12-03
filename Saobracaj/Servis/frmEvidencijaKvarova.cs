@@ -127,85 +127,62 @@ namespace Saobracaj.Servis
 
             conn.Close();
         }
-        private void RefreshDataGrid()
-        {
-            var select = "select EvidencijaKvarova.ID, Kvarovi.ID, Lokomotiva, Kvarovi.Naziv as Kvar, GrupaKvarova.Naziv as GrupaKvarova, DatumPrijave, Rtrim(Delavci.DePriimek) + ' ' + Rtrim(Delavci.DeIme) as Prijavio,  StatusKvara.Naziv as Status, Rtrim(D2.DePriimek) + ' ' + Rtrim(D2.DeIme) as Prijavio, DatumPromene, Napomena  from EvidencijaKvarova " +
+        // Ista lista za sve prikaze; uslov sužava upit (lokomotiva, status), a Excel filter radi nad prikazanim redovima.
+        private const string UpitKvarova = "select EvidencijaKvarova.ID, Kvarovi.ID as KvarID, Lokomotiva, Kvarovi.Naziv as Kvar, GrupaKvarova.Naziv as GrupaKvarova, DatumPrijave, " +
+             " Rtrim(Delavci.DePriimek) + ' ' + Rtrim(Delavci.DeIme) as Prijavio, StatusKvara.Naziv as Status, Rtrim(D2.DePriimek) + ' ' + Rtrim(D2.DeIme) as Promenio, DatumPromene, Napomena from EvidencijaKvarova " +
              " inner join Delavci on Delavci.DeSifra = EvidencijaKvarova.Prijavio " +
              " inner join Delavci d2 on d2.DeSifra = EvidencijaKvarova.Promenio " +
              " inner join Kvarovi on Kvarovi.ID = EvidencijaKvarova.Kvar " +
              " inner join StatusKvara on EvidencijaKvarova.StatusKvara = StatusKvara.ID " +
              " inner join GrupaKvarova on Kvarovi.GrupaKvarovaID = GrupaKvarova.ID ";
 
+        // Poslednji izabran prikaz (sve, lokomotiva, status) ponavlja se posle promene statusa ili kvara.
+        private Action poslednjiPrikaz;
+
+        private void Ucitaj(string uslov, string parametar, object vrednost)
+        {
             var s_connection = ConfigurationManager.ConnectionStrings["WindowsFormsApplication1.Properties.Settings.NedraConnectionString"].ConnectionString;
-            SqlConnection myConnection = new SqlConnection(s_connection);
-            var c = new SqlConnection(s_connection);
-            var dataAdapter = new SqlDataAdapter(select, c);
-
-            var commandBuilder = new SqlCommandBuilder(dataAdapter);
-            var ds = new DataSet();
-            dataAdapter.Fill(ds);
-            dataGridView1.ReadOnly = true;
-            dataGridView1.DataSource = ds.Tables[0];
-
-            foreach (DataGridViewRow row in dataGridView1.Rows)
+            var dt = new DataTable();
+            using (var c = new SqlConnection(s_connection))
+            using (var dataAdapter = new SqlDataAdapter(UpitKvarova + uslov + " order by EvidencijaKvarova.ID", c))
             {
-                var pom = row.Cells[7].Value.ToString();
-
-                if (pom == "Popravljen")
-                {
-                    row.DefaultCellStyle.BackColor = Color.LightGreen;
-                    row.DefaultCellStyle.SelectionBackColor = Color.LightGreen;
-                }
-                else if (pom == "Kritican")
-                {
-                    row.DefaultCellStyle.BackColor = Color.OrangeRed;
-                    row.DefaultCellStyle.SelectionBackColor = Color.OrangeRed;
-                }
-                
+                if (parametar != null) dataAdapter.SelectCommand.Parameters.AddWithValue(parametar, vrednost ?? DBNull.Value);
+                dataAdapter.Fill(dt);
             }
-            dataGridView1.Refresh();
-
+            int? izabran = tabelaKvarova.Izabran;
+            tabelaKvarova.Prikazi(dt, izabran);
+            OsveziStanje();
         }
 
+        private void RefreshDataGrid()
+        {
+            poslednjiPrikaz = RefreshDataGrid;
+            Ucitaj("", null, null);
+        }
 
         private void RefreshDataGridPoStatusu()
         {
-            var select = "select EvidencijaKvarova.ID, Kvarovi.ID, Lokomotiva, Kvarovi.Naziv as Kvar, GrupaKvarova.Naziv as GrupaKvarova, DatumPrijave, Rtrim(Delavci.DePriimek) + ' ' + Rtrim(Delavci.DeIme) as Prijavio,  StatusKvara.Naziv as Status, Rtrim(D2.DePriimek) + ' ' + Rtrim(D2.DeIme) as Prijavio, DatumPromene, Napomena  from EvidencijaKvarova " +
-             " inner join Delavci on Delavci.DeSifra = EvidencijaKvarova.Prijavio " +
-             " inner join Delavci d2 on d2.DeSifra = EvidencijaKvarova.Promenio " +
-             " inner join Kvarovi on Kvarovi.ID = EvidencijaKvarova.Kvar " +
-             " inner join StatusKvara on EvidencijaKvarova.StatusKvara = StatusKvara.ID " +
-             " inner join GrupaKvarova on Kvarovi.GrupaKvarovaID = GrupaKvarova.ID " +
-             " where StatusKvara = " + cboStatusi.SelectedValue;
+            poslednjiPrikaz = RefreshDataGridPoStatusu;
+            Ucitaj(" where StatusKvara = @Status", "@Status", cboStatusi.SelectedValue);
+        }
 
-            var s_connection = ConfigurationManager.ConnectionStrings["WindowsFormsApplication1.Properties.Settings.NedraConnectionString"].ConnectionString;
-            SqlConnection myConnection = new SqlConnection(s_connection);
-            var c = new SqlConnection(s_connection);
-            var dataAdapter = new SqlDataAdapter(select, c);
+        private void RefreshDataGridLokomotiva()
+        {
+            poslednjiPrikaz = RefreshDataGridLokomotiva;
+            Ucitaj(" where EvidencijaKvarova.Lokomotiva = @Lokomotiva", "@Lokomotiva", cboLokomotiva.SelectedValue);
+        }
 
-            var commandBuilder = new SqlCommandBuilder(dataAdapter);
-            var ds = new DataSet();
-            dataAdapter.Fill(ds);
-            dataGridView1.ReadOnly = true;
-            dataGridView1.DataSource = ds.Tables[0];
+        private void OsveziPrikaz()
+        {
+            (poslednjiPrikaz ?? RefreshDataGrid)();
+        }
 
-            foreach (DataGridViewRow row in dataGridView1.Rows)
-            {
-                var pom = row.Cells[7].Value.ToString();
-
-                if (pom == "Popravljen")
-                {
-                    row.DefaultCellStyle.BackColor = Color.LightGreen;
-                    row.DefaultCellStyle.SelectionBackColor = Color.LightGreen;
-                }
-                else if (pom == "Kritican")
-                {
-                    row.DefaultCellStyle.BackColor = Color.OrangeRed;
-                    row.DefaultCellStyle.SelectionBackColor = Color.OrangeRed;
-                }
-                dataGridView1.Refresh();
-            }
-
+        // Radnje važe za sve izabrane redove (Ctrl/Shift + klik).
+        private List<DataRow> Izabrani()
+        {
+            List<DataRow> redovi = tabelaKvarova.IzabraniRedovi;
+            if (redovi.Count == 0) MessageBox.Show("Izaberite kvar u tabeli (više kvarova: Ctrl ili Shift + klik).", "Evidencija kvarova");
+            return redovi;
         }
 
         private void metroButton1_Click(object sender, EventArgs e)
@@ -269,54 +246,7 @@ namespace Saobracaj.Servis
             cboGrupaKvara.ValueMember = "ID";
 
             usao = 1;
-        }
-
-        private void RefreshDataGridLokomotiva()
-        {
-            var select = "select EvidencijaKvarova.ID, Kvarovi.ID, Lokomotiva, Kvarovi.Naziv as Kvar, GrupaKvarova.Naziv as GrupaKvarova, DatumPrijave, Rtrim(Delavci.DePriimek) + ' ' + Rtrim(Delavci.DeIme) as Prijavio,  StatusKvara.Naziv as Status, Rtrim(D2.DePriimek) + ' ' + Rtrim(D2.DeIme) as Prijavio, DatumPromene, Napomena  from EvidencijaKvarova " +
-             " inner join Delavci on Delavci.DeSifra = EvidencijaKvarova.Prijavio " +
-             " inner join Delavci d2 on d2.DeSifra = EvidencijaKvarova.Promenio " +
-             " inner join Kvarovi on Kvarovi.ID = EvidencijaKvarova.Kvar " +
-             " inner join StatusKvara on EvidencijaKvarova.StatusKvara = StatusKvara.ID " +
-             " inner join GrupaKvarova on Kvarovi.GrupaKvarovaID = GrupaKvarova.ID where EvidencijaKvarova.Lokomotiva = '" + cboLokomotiva.SelectedValue + "'";
-            
-            var s_connection = ConfigurationManager.ConnectionStrings["WindowsFormsApplication1.Properties.Settings.NedraConnectionString"].ConnectionString;
-            SqlConnection myConnection = new SqlConnection(s_connection);
-            var c = new SqlConnection(s_connection);
-            var dataAdapter = new SqlDataAdapter(select, c);
-
-            var commandBuilder = new SqlCommandBuilder(dataAdapter);
-            var ds = new DataSet();
-            dataAdapter.Fill(ds);
-            dataGridView1.ReadOnly = true;
-            dataGridView1.DataSource = ds.Tables[0];
-
-
-
-
-
-            foreach (DataGridViewRow row in dataGridView1.Rows)
-            {
-                var pom = row.Cells[7].Value.ToString();
-
-                if (pom == "Popravljen")
-                {
-                    row.DefaultCellStyle.BackColor = Color.LightGreen;
-                    row.DefaultCellStyle.SelectionBackColor = Color.LightGreen;
-                }
-                else if (pom == "Kritican")
-                {
-                    row.DefaultCellStyle.BackColor = Color.OrangeRed;
-                    row.DefaultCellStyle.SelectionBackColor = Color.OrangeRed;
-                }
-
-
-
-
-                dataGridView1.Refresh();
-
-            }
-
+            RefreshDataGrid();
         }
 
         private void cboPretraziLokomotivu_Click(object sender, EventArgs e)
@@ -327,40 +257,18 @@ namespace Saobracaj.Servis
         private void metroButton2_Click(object sender, EventArgs e)
         {
             InsertKvarovi ins = new InsertKvarovi();
-            foreach (DataGridViewRow row in dataGridView1.SelectedRows)
-            {
-                if (row.Selected)
-                {
-                    ins.UpdEvidenciKvarovaPoID(Convert.ToInt32(row.Cells[0].Value.ToString()), Convert.ToInt32(cboStatusi.SelectedValue), Convert.ToInt32(cboZaposleni.SelectedValue));
-                    
-                }
-            }
-            RefreshDataGrid();
-
-
+            List<DataRow> redovi = Izabrani();
+            if (redovi.Count == 0) return;
+            foreach (DataRow row in redovi)
+                ins.UpdEvidenciKvarovaPoID(Convert.ToInt32(row["ID"]), Convert.ToInt32(cboStatusi.SelectedValue), Convert.ToInt32(cboZaposleni.SelectedValue));
+            OsveziPrikaz();
         }
 
-        private void dataGridView1_SelectionChanged(object sender, EventArgs e)
+        // Izabran kvar: šifra u zaglavlju i slike iz njegovog foldera.
+        private void KvarIzabran(DataRow row)
         {
-            try
-            {
-                foreach (DataGridViewRow row in dataGridView1.Rows)
-                {
-                    if (row.Selected)
-                    {
-                        txtSifra.Text = row.Cells[0].Value.ToString();
-                        // txtPutanja.Text = row.Cells[2].Value.ToString();
-                    }
-                }
-
-
-            }
-            catch
-            {
-                MessageBox.Show("Nije uspela selekcija stavki");
-            }
+            txtSifra.Text = row["ID"].ToString();
             string path = Path.Combine(@"//192.168.1.6/KvaroviSlike/", txtSifra.Text + "/");
-            //txtPutanja.Text = "\\192.168.1.6\";
             DirectoryInfo dir_info = new DirectoryInfo(path);
             txtDirectory.Text = dir_info.FullName;
         }
@@ -444,14 +352,11 @@ namespace Saobracaj.Servis
         private void metroButton3_Click(object sender, EventArgs e)
         {
             InsertKvarovi ins = new InsertKvarovi();
-            foreach (DataGridViewRow row in dataGridView1.Rows)
-            {
-                if (row.Selected)
-                {
-                    ins.UpdEvidenciKvarovaPromeniKvar(Convert.ToInt32(row.Cells[0].Value.ToString()),  Convert.ToInt32(cboKvar.SelectedValue));
-                    RefreshDataGrid();
-                }
-            }
+            List<DataRow> redovi = Izabrani();
+            if (redovi.Count == 0) return;
+            foreach (DataRow row in redovi)
+                ins.UpdEvidenciKvarovaPromeniKvar(Convert.ToInt32(row["ID"]), Convert.ToInt32(cboKvar.SelectedValue));
+            OsveziPrikaz();
         }
 
         private void cboGrupaKvara_SelectedValueChanged(object sender, EventArgs e)
@@ -480,15 +385,14 @@ namespace Saobracaj.Servis
 
         private void metroButton5_Click(object sender, EventArgs e)
         {
+            List<DataRow> redovi = Izabrani();
+            if (redovi.Count == 0) return;
             InsertKvarovi ins = new InsertKvarovi();
             ins.DeleteStampajKvarovi();
 
-            foreach (DataGridViewRow row in dataGridView1.Rows)
+            foreach (DataRow row in redovi)
             {
-                if (row.Selected == true)
-                {
-                    ins.InsStampajKvarovi(Convert.ToInt32(row.Cells[0].Value.ToString()), row.Cells[2].Value.ToString(), row.Cells[3].Value.ToString(), row.Cells[4].Value.ToString(), Convert.ToDateTime(row.Cells[5].Value.ToString()), row.Cells[6].Value.ToString(), row.Cells[7].Value.ToString(), row.Cells[10].Value.ToString());
-                }
+                ins.InsStampajKvarovi(Convert.ToInt32(row["ID"]), row["Lokomotiva"].ToString(), row["Kvar"].ToString(), row["GrupaKvarova"].ToString(), Convert.ToDateTime(row["DatumPrijave"]), row["Prijavio"].ToString(), row["Status"].ToString(), row["Napomena"].ToString());
             }
 
         }

@@ -8,11 +8,6 @@ using System.Windows.Forms;
 using System.Data.OleDb;
 using System.Data.SqlClient;
 using System.Configuration;
-using Syncfusion.Windows.Forms.Grid.Grouping;
-using Syncfusion.Data;
-using Syncfusion.Drawing;
-using Syncfusion.Windows.Forms.Grid;
-using Syncfusion.Grouping;
 
 namespace Saobracaj.Mobile
 {
@@ -121,42 +116,70 @@ namespace Saobracaj.Mobile
         }
         private void frmAnalizaGO_Load(object sender, EventArgs e)
         {
-            var select = " Select DopustStavke.ID as StavkaID, DoLeto as Godina, DoSifDe as SifraRadnik, (Rtrim(i.DeIme) + ' ' + RTrim(i.DePriimek)) as Radnik, " +
-" VremeOd, VremeDo, Ukupno, Napomena, Razlog,   StatusGodmora,Odobrio as SifraOdobrio, (Rtrim(o.DeIme) + ' ' + RTrim(o.DePriimek)) as Odobrio, DatumZahteva, DatumPovratka " +
-" from DopustStavke inner join Dopust on Dopust.DoStZapisa = DopustStavke.IdNadredjena " +
-" inner " +
-" join Delavci i on i.DeSifra = DoSifDe " +
-" inner " +
-" join Delavci o on o.DeSifra = Odobrio";
+            if (Pravo) UcitajAsync();
+        }
 
-            var s_connection = ConfigurationManager.ConnectionStrings["Saobracaj.Properties.Settings.Perftech_BeogradConnectionString"].ConnectionString;
-            SqlConnection myConnection = new SqlConnection(s_connection);
-            var c = new SqlConnection(s_connection);
-            var dataAdapter = new SqlDataAdapter(select, c);
+        // LEFT JOIN: stavka se prikazuje i kad radnik, odobravalac ili zaglavlje (Dopust) nisu nađeni (ranije je takva ispadala iz tabele).
+        // Status: StatusGodmora kao u frmEvidencijaGodišnjihOdmora (0 = nije izabran).
+        private const string IzrazRadnika = "(RTRIM(i.DeIme) + ' ' + RTRIM(i.DePriimek))";
 
-            var commandBuilder = new SqlCommandBuilder(dataAdapter);
-            var ds = new DataSet();
-            dataAdapter.Fill(ds);
-            gridGroupingControl1.DataSource = ds.Tables[0];
-            gridGroupingControl1.ShowGroupDropArea = true;
-            this.gridGroupingControl1.TopLevelGroupOptions.ShowFilterBar = true;
-            foreach (GridColumnDescriptor column in this.gridGroupingControl1.TableDescriptor.Columns)
+        private const string UpitZahteva =
+            "SELECT s.ID AS StavkaID, d.DoLeto AS Godina, d.DoSifDe AS SifraRadnik, " + IzrazRadnika + " AS Radnik, RTRIM(dm.DmNaziv) AS RadnoMesto, " +
+            " s.VremeOd, s.VremeDo, s.Ukupno, s.Napomena, s.Razlog, s.StatusGodmora AS StatusID, " +
+            " CASE ISNULL(s.StatusGodmora, 0) WHEN 1 THEN N'Zahtevano' WHEN 2 THEN N'Planirano' WHEN 3 THEN N'Prihvaćeno' WHEN 4 THEN N'Realizovano' WHEN 5 THEN N'Odbijeno' ELSE N'Bez statusa' END AS Status, " +
+            " s.Odobrio AS SifraOdobrio, (RTRIM(o.DeIme) + ' ' + RTRIM(o.DePriimek)) AS Odobrio, s.DatumZahteva, s.DatumPovratka " +
+            "FROM DopustStavke s " +
+            " LEFT JOIN Dopust d ON d.DoStZapisa = s.IdNadredjena " +
+            " LEFT JOIN Delavci i ON i.DeSifra = d.DoSifDe " +
+            " LEFT JOIN DelovnaMesta dm ON dm.DmSifra = i.DeSifDelMes " +
+            " LEFT JOIN Delavci o ON o.DeSifra = s.Odobrio " +
+            "ORDER BY s.ID DESC";
+
+        // Pravo na dane po radniku i godini, samo aktivni radnici (preostali dani na dashboardu).
+        private const string UpitPrava =
+            "SELECT d.DoLeto AS Godina, d.DoSifDe AS SifraRadnik, " + IzrazRadnika + " AS Radnik, RTRIM(dm.DmNaziv) AS RadnoMesto, d.DoSkupaj AS Pravo " +
+            "FROM Dopust d " +
+            " INNER JOIN Delavci i ON i.DeSifra = d.DoSifDe " +
+            " LEFT JOIN DelovnaMesta dm ON dm.DmSifra = i.DeSifDelMes " +
+            "WHERE i.DeSifStat = 'A'";
+
+        private bool ucitava;
+        private DateTime danas = DateTime.Now;
+
+        private async void UcitajAsync()
+        {
+            if (ucitava) return;
+            ucitava = true;
+            dashboard.Ucitavanje(true);
+            try
             {
-                column.AllowFilter = true;
+                var s_connection = ConfigurationManager.ConnectionStrings["Saobracaj.Properties.Settings.Perftech_BeogradConnectionString"].ConnectionString;
+                DateTime sada = DateTime.Now;
+                var prava = new DataTable();
+                DataTable t = await System.Threading.Tasks.Task.Run(() =>
+                {
+                    var rez = new DataTable();
+                    using (var c = new SqlConnection(s_connection))
+                    {
+                        c.Open();
+                        using (var cmd = new SqlCommand("SELECT GETDATE()", c)) sada = (DateTime)cmd.ExecuteScalar();
+                        using (var da = new SqlDataAdapter(UpitZahteva, c)) da.Fill(rez);
+                        using (var da = new SqlDataAdapter(UpitPrava, c)) da.Fill(prava);
+                    }
+                    return rez;
+                });
+                if (IsDisposed) return;
+                danas = sada;
+                tabela.Prikazi(t, tabela.Izabran);
+                DodajZbir();
+                dashboard.Prikazi(t, prava, sada);
             }
-            GridSummaryColumnDescriptor summaryColumnDescriptor = new GridSummaryColumnDescriptor();
-            summaryColumnDescriptor.Appearance.AnySummaryCell.Interior = new BrushInfo(Color.FromArgb(192, 255, 162));
-            summaryColumnDescriptor.DataMember = "Ukupno";
-            summaryColumnDescriptor.Format = "{Sum}";
-            summaryColumnDescriptor.Name = "Potrošeno";
-            summaryColumnDescriptor.SummaryType = Syncfusion.Grouping.SummaryType.Int32Aggregate;
-
-            GridSummaryRowDescriptor summaryRowDescriptor = new GridSummaryRowDescriptor();
-            summaryRowDescriptor.SummaryColumns.Add(summaryColumnDescriptor);
-            summaryRowDescriptor.Appearance.AnySummaryCell.Interior = new BrushInfo(Color.FromArgb(255, 231, 162));
-
-            this.gridGroupingControl1.TableDescriptor.SummaryRows.Add(summaryRowDescriptor);
+            catch (Exception ex)
+            {
+                if (IsDisposed) return;
+                dashboard.Ucitavanje(false, "Podaci nisu učitani: " + ex.Message);
+            }
+            finally { ucitava = false; }
         }
     }
-    }
-
+}

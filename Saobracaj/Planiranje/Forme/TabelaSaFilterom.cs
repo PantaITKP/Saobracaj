@@ -11,7 +11,7 @@ namespace Saobracaj.Planiranje.Forme
     // Syncfusion tabela sa Excel filterom (uzor: forma TerminalPriv u SaobracajMTA), u bojama KP teme: Excel filter u zaglavlju kolone
     // (datum kao drvo godina > mesec > dan), filter bar, grupisanje prevlačenjem kolone i „Poništi filtere“ na desni klik.
     // Osvežavanje puni istu DataTable, pa filteri, sortiranje i grupisanje ostaju, a izbor se vraća po ključnoj koloni.
-    // Samo pregled: ćelije se ne uređuju. Koristi se na ekranima JOBS i Trase.
+    // Samo pregled: ćelije se ne uređuju, osim kolona iz Uredjive (čekiranje uloga na Osoblju). Koristi se na ekranima JOBS, Trase, Evidencija kvarova i Osoblje.
     internal sealed class TabelaSaFilterom
     {
         private static readonly HashSet<string> UvekSkrivene = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "RowVer" };
@@ -22,6 +22,7 @@ namespace Saobracaj.Planiranje.Forme
         private Syncfusion.GridHelperClasses.GridExcelFilter excelFilter;
         private Syncfusion.GridHelperClasses.GridDynamicFilter dinamickiFilter;
         private bool punjenje;
+        private readonly bool visestruki;
 
         internal GridGroupingControl Grid { get; } = new GridGroupingControl();
         // Meni na desni klik; ekran dodaje svoje stavke ispred „Poništi filtere“ (DodajUMeni).
@@ -32,11 +33,17 @@ namespace Saobracaj.Planiranje.Forme
         internal event Action<DataRow> RedIzabran;
         internal DataTable Tabela { get { return tabela; } }
         internal int Prikazano { get { return tabela == null ? 0 : Grid.Table.FilteredRecords.Count; } }
+        // Boja pozadine reda (npr. po statusu); null ostavlja belu.
+        internal Func<DataRow, Color?> BojaReda { get; set; }
 
         // kljuc: kolona sa jedinstvenim celim brojem reda (ID, Sifra); skrivene: kolone koje se ne prikazuju (ostaju u redu).
-        internal TabelaSaFilterom(string kljuc, params string[] skrivene)
+        internal TabelaSaFilterom(string kljuc, params string[] skrivene) : this(kljuc, false, skrivene) { }
+
+        // visestruki: biranje više redova (Ctrl/Shift + klik) za radnje nad svim izabranim (IzabraniRedovi).
+        internal TabelaSaFilterom(string kljuc, bool visestruki, params string[] skrivene)
         {
             this.kljuc = kljuc;
+            this.visestruki = visestruki;
             this.skrivene = new HashSet<string>(skrivene, StringComparer.OrdinalIgnoreCase);
             GridGroupingControl g = Grid;
             ThemeApplier.StilGrupneTabele(g);
@@ -54,13 +61,35 @@ namespace Saobracaj.Planiranje.Forme
             PodesiIzbor(g.TableOptions);
 
             g.SelectedRecordsChanged += (s, e) => IzborPromenjen();
-            // Samo pregled: ćelije sa podacima se ne uređuju, a u filter baru se kuca.
+            g.QueryCellStyleInfo += (s, e) =>
+            {
+                if (BojaReda == null) return;
+                GridTableCellType tip = e.TableCellIdentity.TableCellType;
+                if (tip != GridTableCellType.RecordFieldCell && tip != GridTableCellType.AlternateRecordFieldCell) return;
+                Syncfusion.Grouping.Element el = e.TableCellIdentity.DisplayElement;
+                Syncfusion.Grouping.Record r = el == null ? null : el.GetRecord();
+                var v = r == null ? null : r.GetData() as DataRowView;
+                Color? boja = v == null ? null : BojaReda(v.Row);
+                if (boja.HasValue) e.Style.BackColor = boja.Value;
+            };
+            // Ćelije sa podacima se ne uređuju (osim kolona iz Uredjive), a u filter baru se kuca.
             g.TableControlCurrentCellStartEditing += (s, e) =>
             {
                 Syncfusion.Windows.Forms.Grid.GridCurrentCell c = e.TableControl.CurrentCell;
-                GridTableCellType tip = e.TableControl.GetTableViewStyleInfo(c.RowIndex, c.ColIndex).TableCellIdentity.TableCellType;
-                if (tip == GridTableCellType.RecordFieldCell || tip == GridTableCellType.AlternateRecordFieldCell)
+                GridTableCellStyleInfoIdentity id = e.TableControl.GetTableViewStyleInfo(c.RowIndex, c.ColIndex).TableCellIdentity;
+                if ((id.TableCellType == GridTableCellType.RecordFieldCell || id.TableCellType == GridTableCellType.AlternateRecordFieldCell)
+                    && (id.Column == null || !uredive.Contains(id.Column.MappingName)))
                     e.Inner.Cancel = true;
+            };
+            // Čekiranje odmah ulazi u DataRow, da ga ekran vidi kao izmenu (RowState Modified) i bez prelaska na drugi red.
+            g.TableControlCurrentCellChanged += (s, e) =>
+            {
+                Syncfusion.Windows.Forms.Grid.GridCurrentCell c = e.TableControl.CurrentCell;
+                GridTableCellStyleInfo stil = e.TableControl.GetTableViewStyleInfo(c.RowIndex, c.ColIndex);
+                GridColumnDescriptor kolona = stil.TableCellIdentity.Column;
+                if (kolona == null || !uredive.Contains(kolona.MappingName) || stil.CellType != "CheckBox") return;
+                c.ConfirmChanges();
+                g.BeginInvoke(new Action(ZavrsiIzmene));
             };
             Meni.Items.Add("Poništi filtere", null, (s, e) => PonistiFiltere());
             g.ContextMenuStrip = Meni;
@@ -73,7 +102,9 @@ namespace Saobracaj.Planiranje.Forme
                 Syncfusion.Grouping.Element el = e.TableControl.GetTableViewStyleInfo(red, kolona).TableCellIdentity.DisplayElement;
                 Syncfusion.Grouping.Record r = el == null ? null : el.GetRecord();
                 if (r == null) return;
-                if (g.Table.SelectedRecords.Count == 1 && g.Table.SelectedRecords[0].Record == r) return;
+                // Red koji je već izabran ostaje u izboru (i kad je izabrano više redova).
+                foreach (Syncfusion.Grouping.SelectedRecord izabran in g.Table.SelectedRecords)
+                    if (izabran.Record == r) return;
                 g.Table.SelectedRecords.Clear();
                 r.SetCurrent();
                 g.Table.SelectedRecords.Add(r);
@@ -82,10 +113,10 @@ namespace Saobracaj.Planiranje.Forme
 
         // Biraju se redovi (zapisi), ne ćelije; izabran red je u boji teme (bez ApplySelectionColor Syncfusion crta sistemsku plavu).
         // Ponavlja se i posle DataSource-a, jer opis tabele tada nastaje iznova.
-        private static void PodesiIzbor(GridTableOptionsStyleInfo o)
+        private void PodesiIzbor(GridTableOptionsStyleInfo o)
         {
             o.AllowSelection = Syncfusion.Windows.Forms.Grid.GridSelectionFlags.None;
-            o.ListBoxSelectionMode = System.Windows.Forms.SelectionMode.One;
+            o.ListBoxSelectionMode = visestruki ? System.Windows.Forms.SelectionMode.MultiExtended : System.Windows.Forms.SelectionMode.One;
             o.ListBoxSelectionColorOptions = GridListBoxSelectionColorOptions.ApplySelectionColor;
             o.SelectionBackColor = Theme.ObaveznoPodloga;
             o.SelectionTextColor = Theme.Primarna;
@@ -108,6 +139,33 @@ namespace Saobracaj.Planiranje.Forme
 
         private ToolStripSeparator razdvajac;
 
+        // Naslov i format prikaza kolone (npr. „dd.MM.yyyy“ za datum bez vremena); poziva se pre prvog Prikazi.
+        internal TabelaSaFilterom Kolona(string ime, string naslov, string format = null)
+        {
+            naslovi[ime] = naslov;
+            if (format != null) formati[ime] = format;
+            return this;
+        }
+
+        // Kolone koje korisnik menja u tabeli (npr. čekiranje uloga); izmene ostaju u DataTable dok ih ekran ne upiše.
+        internal TabelaSaFilterom Uredjive(params string[] kolone)
+        {
+            uredive.UnionWith(kolone);
+            return this;
+        }
+
+        // Upisuje ćeliju i red koji su u izmeni u DataTable (pre čitanja izmena ili čuvanja).
+        internal void ZavrsiIzmene()
+        {
+            if (tabela == null) return;
+            Grid.TableControl.CurrentCell.EndEdit();
+            Grid.Table.EndEdit();
+        }
+
+        private readonly HashSet<string> uredive = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, string> naslovi = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, string> formati = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
         // Prvi put se grid vezuje za tabelu; posle se puni ista DataTable (ista šema), da ostanu filteri, sortiranje i grupisanje.
         // izaberi: ključ reda koji se bira posle prikaza, ako ga filter i dalje prikazuje.
         internal void Prikazi(DataTable t, int? izaberi = null)
@@ -118,6 +176,12 @@ namespace Saobracaj.Planiranje.Forme
             {
                 GridTableControl tc = Grid.TableControl;
                 int vrh = tc.TopRowIndex;
+                // Osvežavanje odbacuje izmenu koja je u toku (red u izmeni se ne bi obrisao).
+                if (tabela != null && uredive.Count > 0)
+                {
+                    tc.CurrentCell.CancelEdit();
+                    Grid.Table.CancelEdit();
+                }
                 if (tabela == null || !IstaSema(tabela, t)) Vezi(t);
                 else
                 {
@@ -144,17 +208,25 @@ namespace Saobracaj.Planiranje.Forme
 
                 Grid.Table.SelectedRecords.Clear();
                 Izabran = null;
-                if (!izaberi.HasValue) return;
-                foreach (Syncfusion.Grouping.Record r in Grid.Table.FilteredRecords)
-                    if (Kljuc(r) == izaberi.Value)
-                    {
-                        r.SetCurrent();
-                        Grid.Table.SelectedRecords.Add(r);
-                        Izabran = izaberi;
-                        return;
-                    }
+                if (izaberi.HasValue) Izaberi(izaberi.Value);
             }
             finally { punjenje = false; }
+        }
+
+        // Bira i pokazuje red sa ključem, ako ga filter prikazuje; false kad ga nema među prikazanim.
+        internal bool Izaberi(int kljucReda)
+        {
+            if (tabela == null) return false;
+            foreach (Syncfusion.Grouping.Record r in Grid.Table.FilteredRecords)
+                if (Kljuc(r) == kljucReda)
+                {
+                    Grid.Table.SelectedRecords.Clear();
+                    r.SetCurrent();
+                    Grid.Table.SelectedRecords.Add(r);
+                    Izabran = kljucReda;
+                    return true;
+                }
+            return false;
         }
 
         // Syncfusion kolonu tipa TimeSpan razlaže na Ticks, Days, Hours...; vreme (polazak, dolazak) se zato prikazuje kao „ČČ:MM“.
@@ -195,7 +267,7 @@ namespace Saobracaj.Planiranje.Forme
             tabela = t;
             Grid.DataSource = t;
             GridTableDescriptor td = Grid.TableDescriptor;
-            td.AllowEdit = false;
+            td.AllowEdit = uredive.Count > 0;
             td.AllowNew = false;
             td.AllowRemove = false;
             td.TableOptions.ColumnHeaderRowHeight = Theme.Dp(34);
@@ -208,13 +280,16 @@ namespace Saobracaj.Planiranje.Forme
             foreach (GridColumnDescriptor k in td.Columns)
             {
                 k.AllowFilter = true;
-                k.Appearance.AnyRecordFieldCell.ReadOnly = true;
+                k.Appearance.AnyRecordFieldCell.ReadOnly = !uredive.Contains(k.MappingName);
                 DataColumn kolona = t.Columns.Contains(k.MappingName) ? t.Columns[k.MappingName] : null;
                 if (skrivene.Contains(k.MappingName) || UvekSkrivene.Contains(k.MappingName) || (kolona != null && kolona.DataType == typeof(byte[])))
                 {
                     sakrij.Add(k.MappingName);
                     continue;
                 }
+                string naslov, format;
+                if (naslovi.TryGetValue(k.MappingName, out naslov)) k.HeaderText = naslov;
+                formati.TryGetValue(k.MappingName, out format);
                 string primer = "";
                 if (kolona != null)
                 {
@@ -222,10 +297,16 @@ namespace Saobracaj.Planiranje.Forme
                     {
                         // Pravi datum: Excel filter nudi drvo godina > mesec > dan.
                         k.Appearance.AnyRecordFieldCell.CellValueType = typeof(DateTime);
-                        k.Appearance.AnyRecordFieldCell.Format = "dd.MM.yyyy HH:mm";
-                        primer = "00.00.0000 00:00";
+                        k.Appearance.AnyRecordFieldCell.Format = format ?? "dd.MM.yyyy HH:mm";
+                        // Samo pregled: bez dugmeta kalendara u ćeliji.
+                        k.Appearance.AnyRecordFieldCell.ShowButtons = Syncfusion.Windows.Forms.Grid.GridShowButtons.Hide;
+                        primer = format == null ? "00.00.0000 00:00" : new DateTime(2000, 12, 31, 23, 59, 0).ToString(format);
                     }
-                    else primer = NajduziTekst(t, kolona);
+                    else
+                    {
+                        if (format != null) k.Appearance.AnyRecordFieldCell.Format = format;
+                        primer = NajduziTekst(t, kolona);
+                    }
                 }
                 k.Width = SirinaKolone(Grid.Font, k.HeaderText, primer);
             }
@@ -286,14 +367,31 @@ namespace Saobracaj.Planiranje.Forme
             tc.Refresh();
         }
 
-        // Red izabranog zapisa u vezanoj tabeli (sa skrivenim kolonama), ili null.
+        // Red izabranog zapisa u vezanoj tabeli (sa skrivenim kolonama), ili null; pri višestrukom izboru poslednji izabran.
         internal DataRow IzabranRed
         {
             get
             {
-                if (tabela == null || Grid.Table.SelectedRecords.Count != 1) return null;
-                var v = Grid.Table.SelectedRecords[0].Record.GetData() as DataRowView;
+                int n = tabela == null ? 0 : Grid.Table.SelectedRecords.Count;
+                if (n == 0 || (n > 1 && !visestruki)) return null;
+                var v = Grid.Table.SelectedRecords[n - 1].Record.GetData() as DataRowView;
                 return v == null ? null : v.Row;
+            }
+        }
+
+        // Svi izabrani redovi (pri višestrukom izboru).
+        internal List<DataRow> IzabraniRedovi
+        {
+            get
+            {
+                var redovi = new List<DataRow>();
+                if (tabela == null) return redovi;
+                foreach (Syncfusion.Grouping.SelectedRecord izabran in Grid.Table.SelectedRecords)
+                {
+                    var v = izabran.Record.GetData() as DataRowView;
+                    if (v != null) redovi.Add(v.Row);
+                }
+                return redovi;
             }
         }
 

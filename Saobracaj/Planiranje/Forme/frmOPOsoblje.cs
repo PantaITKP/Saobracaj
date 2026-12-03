@@ -20,12 +20,16 @@ namespace Saobracaj.Planiranje.Forme
 
         public bool Pravo { get; }
 
-        private readonly DataGridView tabOsoblje = EkranOP.NovaTabela("MaticnaStanicaID", "Ime", "Prezime");
+        // Syncfusion tabela sa Excel filterom; uloge se čekiraju u tabeli (Uredjive u PrimeniNoviIzgled), izbor se vraća po šifri radnika.
+        private readonly TabelaSaFilterom tabOsoblje = new TabelaSaFilterom("DeSifra", "MaticnaStanicaID", "Ime", "Prezime");
         private readonly MatricaPanel matricaPruga = new MatricaPanel("Pruga", false);
         private readonly MatricaPanel matricaSerija = new MatricaPanel("Serija", true);
         private readonly DataGridView tabTurnusi = EkranOP.NovaTabela("ID", "DeSifra", "TurnusID");
         private readonly DataGridView tabOdsustva = EkranOP.NovaTabela();
-        private readonly DataGridView tabPregledi = EkranOP.NovaTabela();
+        // Syncfusion tabela sa Excel filterom (TabelaSaFilterom); izbor se vraća po šifri radnika.
+        private readonly TabelaSaFilterom tabPregledi = new TabelaSaFilterom("DeSifra");
+        private readonly TabelaSaFilterom tabSmene = new TabelaSaFilterom("DeSifra");
+        private readonly Label lblPeriodSmena = new Label();
         private readonly UredjivacReda poljaOsoba = new UredjivacReda("Dopuna za planiranje");
         private readonly UredjivacReda poljaTurnus = new UredjivacReda("Dodela turnusa");
         private readonly UredjivacReda poljaOdsustvo = new UredjivacReda("Odsustva");
@@ -48,7 +52,7 @@ namespace Saobracaj.Planiranje.Forme
         {
             get
             {
-                DataRow r = EkranOP.Izabran(tabOsoblje);
+                DataRow r = tabOsoblje.IzabranRed;
                 return r == null ? (int?)null : Convert.ToInt32(r["DeSifra"]);
             }
         }
@@ -72,8 +76,9 @@ namespace Saobracaj.Planiranje.Forme
                 poljaOdsustvo.IzvorIzbora("DeSifra", p.Zaposleni, "Naziv", "DeSifra", true);
                 poljaOdsustvo.IzvorIzbora("RazlogID", p.Razlozi, "Naziv", "ID", true);
                 poljaOdsustvo.IzvorIzbora("OdobrioDeSifra", p.Zaposleni.Copy(), "Naziv", "DeSifra", true);
-                tabOsoblje.DataSource = p.Osobe;
-                IzaberiOsobu(izabrana);
+                // Filteri ostaju; izbor se vraća bez događaja, pa se dopuna i turnusi pune ovde.
+                tabOsoblje.Prikazi(p.Osobe, izabrana);
+                var _ = PrikaziOsobu();
                 // Neupisane izmene u matrici se ne gaze osvežavanjem drugog taba.
                 if (!matricaPruga.ImaIzmena) matricaPruga.Postavi(p.Pruge.Radnici, p.Pruge.Redovi, p.Pruge.Stavke);
                 if (!matricaSerija.ImaIzmena) matricaSerija.Postavi(p.Serije.Radnici, p.Serije.Redovi, p.Serije.Stavke);
@@ -81,20 +86,9 @@ namespace Saobracaj.Planiranje.Forme
             await OsveziOdsustva();
         }
 
-        private void IzaberiOsobu(int? sifra)
-        {
-            if (!sifra.HasValue) return;
-            foreach (DataGridViewRow r in tabOsoblje.Rows)
-                if (r.Visible && Convert.ToInt32(r.Cells["DeSifra"].Value) == sifra.Value)
-                {
-                    tabOsoblje.CurrentCell = r.Cells["Naziv"];
-                    return;
-                }
-        }
-
         private async Task PrikaziOsobu()
         {
-            DataRow r = EkranOP.Izabran(tabOsoblje);
+            DataRow r = tabOsoblje.IzabranRed;
             poljaOsoba.Popuni(r);
             if (r == null) return;
             int d = Convert.ToInt32(r["DeSifra"]);
@@ -118,10 +112,10 @@ namespace Saobracaj.Planiranje.Forme
 
         private List<IzmenaUloga> IzmeneUloga()
         {
-            tabOsoblje.EndEdit();
-            var t = tabOsoblje.DataSource as DataTable;
+            tabOsoblje.ZavrsiIzmene();
+            DataTable t = tabOsoblje.Tabela;
             if (t == null) return new List<IzmenaUloga>();
-            // EndEdit zatvara samo ćeliju; red ostaje u izmeni (RowState Unchanged) dok se ne pređe na drugi red, pa se izmena ne bi videla.
+            // Red koji je ostao u izmeni (RowState Unchanged) se zatvara, da se izmena vidi.
             foreach (DataRow r in t.Rows)
                 if (r.HasVersion(DataRowVersion.Proposed)) r.EndEdit();
             return t.Rows.Cast<DataRow>()
@@ -148,7 +142,8 @@ namespace Saobracaj.Planiranje.Forme
             List<IzmenaUloga> uloge = IzmeneUloga();
             int? d = IzabranaOsoba;
             int? matica = poljaOsoba.IzabranID("MaticnaStanicaID");
-            var t = (DataTable)tabOsoblje.DataSource;
+            DataTable t = tabOsoblje.Tabela;
+            if (t == null) return;
 
             // Radnik sa ulogom mora imati matičnu stanicu; proveravaju se izmenjeni i izabrani radnik.
             var bezStanice = new List<string>();
@@ -244,7 +239,19 @@ namespace Saobracaj.Planiranje.Forme
 
         private async Task OsveziPreglede()
         {
-            await EkranOP.Ucitaj(this, () => OsobljeRepo.ZdravstveniPregledi(), t => tabPregledi.DataSource = t);
+            await EkranOP.Ucitaj(this, () => OsobljeRepo.ZdravstveniPregledi(), t => tabPregledi.Prikazi(t, tabPregledi.Izabran));
+        }
+
+        private async Task OsveziSmene()
+        {
+            DateTime danas = DateTime.Today;
+            lblPeriodSmena.Text = "Poslednjih 30 dana: " + danas.AddDays(-29).ToString("dd.MM.yyyy") + " – " + danas.ToString("dd.MM.yyyy") +
+                ". Od početka meseca: " + new DateTime(danas.Year, danas.Month, 1).ToString("dd.MM.yyyy") + " – " + danas.ToString("dd.MM.yyyy") + ".";
+            await EkranOP.Ucitaj(this, () => OsobljeRepo.ImaAktivnosti ? OsobljeRepo.Smene(danas) : null, t =>
+            {
+                if (t == null) { lblPeriodSmena.Text = "U ovoj bazi nema tabele dbo.Aktivnosti, pa se smene ne mogu izračunati."; return; }
+                tabSmene.Prikazi(t, tabSmene.Izabran);
+            });
         }
 
         // Ažuriraj: „Lekarski pregled“ svih radnika prema najnovijem pregledu, zatim osvežavanje pregleda i taba Osobe.

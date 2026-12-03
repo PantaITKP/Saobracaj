@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Linq;
 using System.Windows.Forms;
 
 namespace Saobracaj.Tema.Controls
@@ -175,7 +176,8 @@ namespace Saobracaj.Tema.Controls
         }
     }
 
-    // Bordo gornji deo glavnog menija: traka sa pretragom, naslov modula i brze prečice.
+    // Bordo gornji deo glavnog menija. Traka: Nazad / Napred / Meni, jezičci otvorenih formi (ili putanja),
+    // pretraga i korisnik sa satom; ispod nje naslov modula i brze prečice. Dok je otvorena forma, vidi se samo traka.
     public class HeroMeni : Panel
     {
         private readonly List<Control> precice = new List<Control>();
@@ -183,13 +185,27 @@ namespace Saobracaj.Tema.Controls
         private readonly TextBox pretraga;
         private readonly Panel isecakPretrage = new Panel();
         private readonly Label nagovestaj;
+        private readonly NavDugme nazad, napred, meni, ostale;
+        private readonly KorisnikSat korisnikSat;
+        private readonly List<TabForme> tabovi = new List<TabForme>();
+        private readonly ToolTip savet = new ToolTip();
         private Bitmap pozadina;
         private string modul = "";
+        private bool sazet, preciceVidljive;
 
         private static int LevoDesno => Theme.Dp(32);
         private static int VisinaTrake => Theme.Dp(52);
+        private static int VrhTrake => Theme.Dp(22);
+        private static int VelicinaNav => Theme.Dp(36);
+        private static int RazmakNav => Theme.Dp(2);
 
         public TextBox Pretraga => pretraga;
+
+        public event EventHandler Nazad;
+        public event EventHandler Napred;
+        public event EventHandler NaMeni;
+        public event EventHandler<Form> FormaIzabrana;
+        public event EventHandler<Form> FormaZatvori;
 
         // Klik na „Ažurirano …“ sa ikonom osvežavanja ispod kartica stanja.
         public event EventHandler OsveziKartice
@@ -198,7 +214,7 @@ namespace Saobracaj.Tema.Controls
             remove { osvezavanje.Click -= value; }
         }
 
-        public HeroMeni()
+        public HeroMeni(string korisnik)
         {
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.UserPaint, true);
             Dock = DockStyle.Top;
@@ -211,11 +227,88 @@ namespace Saobracaj.Tema.Controls
             nagovestaj.Click += (s, e) => pretraga.Focus();
             pretraga.TextChanged += (s, e) => nagovestaj.Visible = pretraga.TextLength == 0;
             osvezavanje.Parent = this;
+
+            nazad = new NavDugme(Ikona.StrelicaLevo, "Nazad") { Parent = this, Enabled = false };
+            napred = new NavDugme(Ikona.StrelicaDesno, "Napred") { Parent = this, Enabled = false };
+            meni = new NavDugme(Ikona.Kuca, "Povratak na meni") { Parent = this, Enabled = false };
+            ostale = new NavDugme(Ikona.Dole, "Ostale otvorene forme") { Parent = this, Visible = false };
+            nazad.Click += (s, e) => Nazad?.Invoke(this, EventArgs.Empty);
+            napred.Click += (s, e) => Napred?.Invoke(this, EventArgs.Empty);
+            meni.Click += (s, e) => NaMeni?.Invoke(this, EventArgs.Empty);
+            ostale.Click += (s, e) => PrikaziOstale();
+            savet.SetToolTip(meni, "Povratak na meni (Alt+Home)");
+            savet.SetToolTip(ostale, "Ostale otvorene forme");
+            korisnikSat = new KorisnikSat(korisnik) { Parent = this };
+        }
+
+        // Dok je otvorena forma, od zaglavlja ostaje samo traka; forma ispod ima svoje bordo zaglavlje.
+        public bool Sazet
+        {
+            get { return sazet; }
+            set
+            {
+                if (sazet == value) return;
+                sazet = value;
+                PrimeniPrecice();
+            }
+        }
+
+        // Opis je naziv stranice na koju dugme vodi; null znači da dugme nije dostupno.
+        public void PostaviNavigaciju(string opisNazad, string opisNapred, bool meniDostupan)
+        {
+            nazad.Enabled = opisNazad != null;
+            napred.Enabled = opisNapred != null;
+            meni.Enabled = meniDostupan;
+            savet.SetToolTip(nazad, opisNazad == null ? "Nazad (Alt+←)" : "Nazad: " + opisNazad + " (Alt+←)");
+            savet.SetToolTip(napred, opisNapred == null ? "Napred (Alt+→)" : "Napred: " + opisNapred + " (Alt+→)");
+        }
+
+        public void PostaviForme(IEnumerable<KeyValuePair<Form, string>> forme, Form aktivna)
+        {
+            SuspendLayout();
+            bool bilo = tabovi.Count > 0;
+            // ToolTip drži jezičak (a preko njega i zatvorenu formu) dok mu se savet ne obriše.
+            foreach (TabForme t in tabovi)
+            {
+                savet.SetToolTip(t, null);
+                t.Dispose();
+            }
+            tabovi.Clear();
+            foreach (KeyValuePair<Form, string> f in forme)
+            {
+                var tab = new TabForme(f.Key, f.Value) { Parent = this, Aktivna = f.Key == aktivna };
+                tab.Izabrana += (s, e) => FormaIzabrana?.Invoke(this, tab.Forma);
+                tab.Zatvori += (s, e) => FormaZatvori?.Invoke(this, tab.Forma);
+                savet.SetToolTip(tab, f.Value + " (srednji taster ili Ctrl+F4 zatvara)");
+                tabovi.Add(tab);
+            }
+            // Bez jezičaka traka prikazuje putanju, pa se pozadina crta ponovo.
+            if (bilo != tabovi.Count > 0) NovaPozadina();
+            RasporediTabove();
+            ResumeLayout(false);
+        }
+
+        private void PrikaziOstale()
+        {
+            var meniOstalih = new ContextMenuStrip { Font = Theme.Tekstualni(9.5f) };
+            foreach (TabForme t in tabovi)
+            {
+                if (t.Visible) continue;
+                Form forma = t.Forma;
+                meniOstalih.Items.Add(t.Text, null, (s, e) => FormaIzabrana?.Invoke(this, forma));
+            }
+            meniOstalih.Closed += (s, e) => BeginInvoke((Action)meniOstalih.Dispose);
+            meniOstalih.Show(ostale, new Point(0, ostale.Height));
         }
 
         public void PostaviModul(string tekst)
         {
             modul = tekst;
+            NovaPozadina();
+        }
+
+        private void NovaPozadina()
+        {
             pozadina?.Dispose();
             pozadina = null;
             Invalidate();
@@ -237,11 +330,21 @@ namespace Saobracaj.Tema.Controls
             Rasporedi();
         }
 
-        // Red kartica se vidi samo na modulu za koji su napravljene.
+        // Red kartica se vidi samo na modulu za koji su napravljene; bez njega zaglavlje je niže, pa grupe formi idu gore.
         public void PrikaziPrecice(bool vidljive)
         {
+            preciceVidljive = vidljive;
+            PrimeniPrecice();
+        }
+
+        private void PrimeniPrecice()
+        {
+            bool vidljive = preciceVidljive && !sazet;
             foreach (Control c in precice) c.Visible = vidljive;
             osvezavanje.Visible = vidljive && precice.Exists(c => c is KarticaStanja);
+            int visina = sazet ? VrhTrake + VisinaTrake + Theme.Dp(12) : precice.Count > 0 && preciceVidljive ? Theme.Dp(306) : Theme.Dp(214);
+            if (Height != visina) Height = visina;
+            else NovaPozadina();
         }
 
         public void PostaviAzurirano(string tekst)
@@ -250,18 +353,89 @@ namespace Saobracaj.Tema.Controls
             Rasporedi();
         }
 
+        private Rectangle Traka => new Rectangle(LevoDesno, VrhTrake, Width - 2 * LevoDesno, VisinaTrake);
+
+        private int KrajNavigacije => Traka.X + Theme.Dp(8) + 3 * VelicinaNav + 2 * RazmakNav;
+
+        private Rectangle OkvirKorisnika
+        {
+            get
+            {
+                int sirina = Theme.Dp(236);
+                return new Rectangle(Traka.Right - Theme.Dp(14) - sirina, Traka.Y + Theme.Dp(6), sirina, VisinaTrake - Theme.Dp(12));
+            }
+        }
+
+        // Pretraga je desno, uz korisnika, da bi jezičci otvorenih formi imali što više mesta.
         private Rectangle OkvirPretrage
         {
             get
             {
-                int sirina = Math.Min(Theme.Dp(460), Math.Max(Theme.Dp(240), Width - Theme.Dp(420)));
-                return new Rectangle((Width - sirina) / 2, Theme.Dp(22) + (VisinaTrake - Theme.Dp(38)) / 2, sirina, Theme.Dp(38));
+                int desno = OkvirKorisnika.X - Theme.Dp(20);
+                int sirina = Math.Max(Theme.Dp(200), Math.Min(Theme.Dp(340), (desno - KrajNavigacije) / 3));
+                return new Rectangle(desno - sirina, VrhTrake + (VisinaTrake - Theme.Dp(38)) / 2, sirina, Theme.Dp(38));
+            }
+        }
+
+        // Prostor između navigacije i pretrage: jezičci otvorenih formi ili putanja „Saobraćaj / modul“.
+        private Rectangle OkvirSredine
+        {
+            get
+            {
+                int levo = KrajNavigacije + Theme.Dp(17);
+                return new Rectangle(levo, VrhTrake + (VisinaTrake - VelicinaNav) / 2, Math.Max(0, OkvirPretrage.X - Theme.Dp(16) - levo), VelicinaNav);
+            }
+        }
+
+        private void RasporediTabove()
+        {
+            ostale.Visible = false;
+            if (tabovi.Count == 0) return;
+            Rectangle s = OkvirSredine;
+            int razmak = Theme.Dp(4);
+            int najmanje = Theme.Dp(110);
+            int n = tabovi.Count;
+            int prikazano = n;
+            int sirina = 0;
+            // Koliko jezičaka stane: prvo u željenoj širini, pa sabijeno do najmanje; ostali idu u padajuću listu.
+            for (; prikazano >= 1; prikazano--)
+            {
+                int mesto = s.Width - (prikazano < n ? VelicinaNav + razmak : 0) - (prikazano - 1) * razmak;
+                sirina = mesto / prikazano;
+                if (sirina >= najmanje || prikazano == 1) break;
+            }
+            // Aktivna forma je uvek među prikazanima.
+            var vidljivi = Enumerable.Range(0, prikazano).ToList();
+            int aktivna = tabovi.FindIndex(t => t.Aktivna);
+            if (aktivna >= prikazano) vidljivi[prikazano - 1] = aktivna;
+            int x = s.X;
+            for (int i = 0; i < n; i++)
+            {
+                bool vidi = vidljivi.Contains(i);
+                tabovi[i].Visible = vidi;
+                if (!vidi) continue;
+                int w = Math.Min(tabovi[i].ZeljenaSirina(), Math.Max(Theme.Dp(60), sirina));
+                tabovi[i].SetBounds(x, s.Y, w, s.Height);
+                x += w + razmak;
+            }
+            if (prikazano < n)
+            {
+                ostale.SetBounds(x, s.Y, VelicinaNav, VelicinaNav);
+                ostale.Visible = true;
             }
         }
 
         private void Rasporedi()
         {
             if (Width <= 0 || pretraga == null) return;
+            int y = VrhTrake + (VisinaTrake - VelicinaNav) / 2;
+            int xNav = Traka.X + Theme.Dp(8);
+            nazad.SetBounds(xNav, y, VelicinaNav, VelicinaNav);
+            napred.SetBounds(xNav + VelicinaNav + RazmakNav, y, VelicinaNav, VelicinaNav);
+            meni.SetBounds(xNav + 2 * (VelicinaNav + RazmakNav), y, VelicinaNav, VelicinaNav);
+            korisnikSat.Bounds = OkvirKorisnika;
+            RasporediTabove();
+
             Rectangle o = OkvirPretrage;
             int levo = Theme.Dp(38);
             isecakPretrage.Bounds = new Rectangle(o.X + levo, o.Y + 1, o.Width - levo - Theme.Dp(58), o.Height - 2);
@@ -291,7 +465,8 @@ namespace Saobracaj.Tema.Controls
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 BordoPozadina.Crtaj(g, ClientRectangle, 18f, new Point(Width - Theme.Dp(90), -Theme.Dp(40)), Theme.Dp(340), Theme.Sjaj, 190);
 
-                float k = Width / 1200f, v = Height / 420f;
+                // Kose linije su iste u punom i sažetom zaglavlju; niže zaglavlje vidi samo njihov gornji deo.
+                float k = Width / 1200f, v = Theme.Dp(306) / 420f;
                 using (var linija = new Pen(Color.FromArgb(34, Color.White)))
                     foreach (float pomak in new[] { 0f, 30f, 60f, 340f, 370f, 400f })
                         g.DrawLine(linija, (pomak - 40) * k, 430 * v, (pomak + 700) * k, -10 * v);
@@ -321,18 +496,32 @@ namespace Saobracaj.Tema.Controls
                 using (var c = new SolidBrush(Theme.RozeNaBordo))
                     g.DrawString("Ctrl K", Theme.Tekstualni(7.5f, true), c, oznaka, f);
 
-                using (var c = new SolidBrush(Theme.RozeNaBordo))
-                    g.DrawString("Saobraćaj  /", Theme.Tekstualni(9.5f), c, LevoDesno + Theme.Dp(14), Theme.Dp(39));
-                float x = LevoDesno + Theme.Dp(14) + g.MeasureString("Saobraćaj  /", Theme.Tekstualni(9.5f)).Width;
-                g.DrawString(modul, Theme.Tekstualni(9.5f, true), Brushes.White, x, Theme.Dp(39));
+                int crta = KrajNavigacije + Theme.Dp(8);
+                using (var p = new Pen(Color.FromArgb(52, Color.White)))
+                    g.DrawLine(p, crta, VrhTrake + Theme.Dp(12), crta, VrhTrake + VisinaTrake - Theme.Dp(12));
 
-                using (var c = new Pen(Theme.RozeNaBordo))
-                    g.DrawLine(c, LevoDesno, Theme.Dp(99), LevoDesno + Theme.Dp(44), Theme.Dp(99));
-                using (var c = new SolidBrush(Theme.RozeNaBordo))
-                    g.DrawString(modul.ToUpper(), Theme.Tekstualni(8.5f, true), c, LevoDesno + Theme.Dp(54), Theme.Dp(91));
-                g.DrawString(modul, Theme.Naslovni(26f), Brushes.White, LevoDesno - Theme.Dp(6), Theme.Dp(108));
-                using (var c = new SolidBrush(Theme.SvetloNaBordo))
-                    g.DrawString("Izaberite formu iz grupa ispod ili pokrenite neku od čestih radnji.", Theme.Tekstualni(11f), c, LevoDesno - Theme.Dp(2), Theme.Dp(160));
+                // Putanja se vidi dok nema otvorenih formi; posle nje mesto zauzimaju jezičci.
+                Rectangle sredina = OkvirSredine;
+                if (tabovi.Count == 0 && sredina.Width > 0)
+                {
+                    float y = sredina.Y + (sredina.Height - g.MeasureString("S", Theme.Tekstualni(9.5f)).Height) / 2;
+                    float x = sredina.X;
+                    using (var c = new SolidBrush(Theme.RozeNaBordo))
+                        g.DrawString("Saobraćaj  /", Theme.Tekstualni(9.5f), c, x, y);
+                    x += g.MeasureString("Saobraćaj  /", Theme.Tekstualni(9.5f)).Width;
+                    using (var f = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
+                        g.DrawString(modul, Theme.Tekstualni(9.5f, true), Brushes.White, new RectangleF(x, y, Math.Max(0, sredina.Right - x), sredina.Height), f);
+                }
+                if (!sazet)
+                {
+                    using (var c = new Pen(Theme.RozeNaBordo))
+                        g.DrawLine(c, LevoDesno, Theme.Dp(99), LevoDesno + Theme.Dp(44), Theme.Dp(99));
+                    using (var c = new SolidBrush(Theme.RozeNaBordo))
+                        g.DrawString(modul.ToUpper(), Theme.Tekstualni(8.5f, true), c, LevoDesno + Theme.Dp(54), Theme.Dp(91));
+                    g.DrawString(modul, Theme.Naslovni(26f), Brushes.White, LevoDesno - Theme.Dp(6), Theme.Dp(108));
+                    using (var c = new SolidBrush(Theme.SvetloNaBordo))
+                        g.DrawString("Izaberite formu iz grupa ispod ili pokrenite neku od čestih radnji.", Theme.Tekstualni(11f), c, LevoDesno - Theme.Dp(2), Theme.Dp(160));
+                }
             }
             isecakPretrage.BackColor = boja;
             pretraga.BackColor = boja;
@@ -354,7 +543,11 @@ namespace Saobracaj.Tema.Controls
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) pozadina?.Dispose();
+            if (disposing)
+            {
+                pozadina?.Dispose();
+                savet.Dispose();
+            }
             base.Dispose(disposing);
         }
     }

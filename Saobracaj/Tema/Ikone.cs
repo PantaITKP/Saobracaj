@@ -8,7 +8,7 @@ namespace Saobracaj.Tema
     {
         Korisnik, Brava, Oko, StrelicaDesno, Dole, Levo, Desno, Prva, Poslednja, Osvezi, Cekiraj, Plus, Kanta,
         Filter, Lista, Dokument, Mejl, Stampa, Pretraga, Preuzmi, Sat, Zatvori, Minus, Strelice,
-        Knjiga, Klipbord, Voz, Alat, Aktovka, Stit, Kalkulator, Tabla, Pin
+        Knjiga, Klipbord, Voz, Alat, Aktovka, Stit, Kalkulator, Tabla, Pin, StrelicaLevo, Kuca
     }
 
     // Linijske ikone iz dizajn predloga, crtane u mreži 24 x 24.
@@ -199,6 +199,15 @@ namespace Saobracaj.Tema
                     g.DrawArc(p, 6, 3, 12, 12, 150, 240);
                     Linija(g, p, 6.8f, 12, 12, 21, 17.2f, 12);
                     g.DrawEllipse(p, 9.5f, 6.5f, 5, 5);
+                    break;
+                case Ikona.StrelicaLevo:
+                    Linija(g, p, 19, 12, 5, 12);
+                    Linija(g, p, 11, 6, 5, 12, 11, 18);
+                    break;
+                case Ikona.Kuca:
+                    Linija(g, p, 3, 11, 12, 3, 21, 11);
+                    Linija(g, p, 6, 9, 6, 20, 18, 20, 18, 9);
+                    Linija(g, p, 10, 20, 10, 14, 14, 14, 14, 20);
                     break;
                 default:
                     throw new ArgumentOutOfRangeException(nameof(ikona));

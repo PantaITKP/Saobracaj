@@ -21,22 +21,13 @@ namespace Saobracaj.Planiranje.Forme
                 .Dugmad(
                     EkranOP.Dugme("Sačuvaj", (s, e) => SacuvajOsobe()),
                     EkranOP.Dugme("Osveži", (s, e) => { var _ = Osvezi(); }));
-            tabOsoblje.SelectionChanged += (s, e) => { if (tabOsoblje.SelectedRows.Count > 0) { var _ = PrikaziOsobu(); } };
-            tabOsoblje.DataBindingComplete += (s, e) =>
-            {
-                tabOsoblje.ReadOnly = false;
-                foreach (DataGridViewColumn c in tabOsoblje.Columns)
-                    c.ReadOnly = !Uloge.Contains(c.Name);
-                foreach (var n in new[] { new[] { "UPlaniranju", "Uključi u plan" }, new[] { "Masinovodja", "Mašinovođa" }, new[] { "PregledacKola", "Pregledač kola" },
-                    new[] { "Vozovodja", "Vozovođa" }, new[] { "MasinovodjaManevra", "Mašinovođa manevre" }, new[] { "MaticnaStanica", "Matična stanica" }, new[] { "Auto", "AUTO" },
-                    new[] { "SamoDomicilna", "Samo domicilna" }, new[] { "LekarskiPregled", "Lekarski pregled" }, new[] { "PeriodicniIspit", "Periodični ispit" }, new[] { "Skolovanje", "Školovanje" } })
-                    if (tabOsoblje.Columns.Contains(n[0])) tabOsoblje.Columns[n[0]].HeaderText = n[1];
-            };
-            // Čekiranje mora odmah da uđe u izvor podataka, da bi Sačuvaj video izmenu.
-            tabOsoblje.CurrentCellDirtyStateChanged += (s, e) =>
-            {
-                if (tabOsoblje.IsCurrentCellDirty) tabOsoblje.CommitEdit(DataGridViewDataErrorContexts.Commit);
-            };
+            // Uloge se čekiraju u tabeli; čekiranje odmah ulazi u DataTable, pa ga Sačuvaj vidi.
+            tabOsoblje.Uredjive(Uloge);
+            foreach (var n in new[] { new[] { "UPlaniranju", "Uključi u plan" }, new[] { "Masinovodja", "Mašinovođa" }, new[] { "PregledacKola", "Pregledač kola" },
+                new[] { "Vozovodja", "Vozovođa" }, new[] { "MasinovodjaManevra", "Mašinovođa manevre" }, new[] { "MaticnaStanica", "Matična stanica" }, new[] { "Auto", "AUTO" },
+                new[] { "SamoDomicilna", "Samo domicilna" }, new[] { "LekarskiPregled", "Lekarski pregled" }, new[] { "PeriodicniIspit", "Periodični ispit" }, new[] { "Skolovanje", "Školovanje" } })
+                tabOsoblje.Kolona(n[0], n[1]);
+            tabOsoblje.RedIzabran += r => { var _ = PrikaziOsobu(); };
 
             poljaTurnus.Izbor("TurnusID", "Turnus")
                 .Datum("Od", "Prvi radni dan")
@@ -79,17 +70,33 @@ namespace Saobracaj.Planiranje.Forme
 
             // Zdravstveni pregledi: samo prikaz iz dbo.ZdravPreg; Ažuriraj prenosi važenje u „Lekarski pregled“ svih radnika.
             var kartPregledi = new KarticaPolja("Važenje lekarskog pregleda");
-            kartPregledi.Dugmad(EkranOP.Dugme("Ažuriraj", (s, e) => { var _ = AzurirajLekarske(); }));
+            kartPregledi.Dugmad(
+                EkranOP.Dugme("Ažuriraj", (s, e) => { var _ = AzurirajLekarske(); }),
+                EkranOP.Dugme("Poništi filtere", (s, e) => tabPregledi.PonistiFiltere()));
             kartPregledi.Tekst(new Label { Text = "Prikazani su aktivni mašinovođe, pregledači, vozovođe i manevristi. Za radnika sa više pregleda prikazuje se i važi najnoviji." });
             kartPregledi.Tekst(new Label { Text = "Crveno: istekao ili nema pregleda (Lekarski pregled nečekiran). Žuto: ističe za " + DanaDoIsteka + " dana ili manje." });
-            tabPregledi.CellFormatting += BojaPregleda;
-            tabPregledi.DataBindingComplete += (s, e) =>
-            {
-                tabPregledi.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
-                foreach (string k in new[] { "Datum pregleda", "Datum isteka" })
-                    if (tabPregledi.Columns.Contains(k)) tabPregledi.Columns[k].DefaultCellStyle.Format = "dd.MM.yyyy";
-                if (tabPregledi.Columns.Contains("Radnik")) tabPregledi.Columns["Radnik"].FillWeight = 250;
-            };
+            tabPregledi.Kolona("DeSifra", "Šifra")
+                .Kolona("DatumPregleda", "Datum pregleda", "dd.MM.yyyy")
+                .Kolona("VaziMeseci", "Važi (meseci)")
+                .Kolona("DatumIsteka", "Datum isteka", "dd.MM.yyyy")
+                .Kolona("PreostaloDana", "Preostalo dana");
+            tabPregledi.BojaReda = BojaPregleda;
+
+            // Smene: obračun kao u izveštaju Broj smena, za poslednjih 30 dana i od početka meseca.
+            var kartSmene = new KarticaPolja("Broj smena");
+            kartSmene.Dugmad(
+                EkranOP.Dugme("Osveži", (s, e) => { var _ = OsveziSmene(); }),
+                EkranOP.Dugme("Poništi filtere", (s, e) => tabSmene.PonistiFiltere()));
+            kartSmene.Tekst(lblPeriodSmena);
+            kartSmene.Tekst(new Label { Text = "Smena iz evidencije aktivnosti: do 7 sati 0,5; od 7 do 17 sati 1; preko 17 sati 0. Bez smene: aktivnosti od tačno 0, 7 ili 17 sati i preko 17 sati." });
+            tabSmene.Kolona("DeSifra", "Šifra")
+                .Kolona("RadnoMesto", "Radno mesto")
+                .Kolona("Smene30", "Smene 30 dana", "0.0")
+                .Kolona("SmeneMesec", "Smene od 1. u mesecu", "0.0")
+                .Kolona("Sati30", "Sati 30 dana", "0.##")
+                .Kolona("SatiMesec", "Sati od 1. u mesecu", "0.##")
+                .Kolona("BezSmene30", "Bez smene (30 dana)")
+                .Kolona("PoslednjaAktivnost", "Poslednja aktivnost", "dd.MM.yyyy HH:mm");
 
             var tabovi = new TabControl();
             var s0 = new TabPage("Osobe");
@@ -97,16 +104,22 @@ namespace Saobracaj.Planiranje.Forme
             var s2 = new TabPage("Turnus");
             var s3 = new TabPage("Odsustva");
             var s4 = new TabPage("Zdravstveni pregledi");
-            EkranOP.Strana(s0, poljaOsoba.Kartica, tabOsoblje);
+            var s5 = new TabPage("Smene");
+            EkranOP.Strana(s0, poljaOsoba.Kartica, tabOsoblje.Grid);
             s1.Controls.Add(unutra);
             s1.Controls.Add(kartKval);
             s1.Resize += (s, e) => { if (s1.ClientSize.Width > 0) kartKval.Height = kartKval.Rasporedi(s1.ClientSize.Width); };
             EkranOP.Strana(s2, poljaTurnus.Kartica, tabTurnusi);
             EkranOP.Strana(s3, poljaOdsustvo.Kartica, tabOdsustva);
-            EkranOP.Strana(s4, kartPregledi, tabPregledi);
-            tabovi.TabPages.AddRange(new[] { s0, s1, s2, s3, s4 });
-            // Preostali dani zavise od današnjeg datuma, pa se tabela puni pri svakom otvaranju taba.
-            tabovi.Selected += (s, e) => { if (e.TabPage == s4) { var _ = OsveziPreglede(); } };
+            EkranOP.Strana(s4, kartPregledi, tabPregledi.Grid);
+            EkranOP.Strana(s5, kartSmene, tabSmene.Grid);
+            tabovi.TabPages.AddRange(new[] { s0, s1, s2, s3, s4, s5 });
+            // Preostali dani i periodi smena zavise od današnjeg datuma, pa se tabela puni pri svakom otvaranju taba.
+            tabovi.Selected += (s, e) =>
+            {
+                if (e.TabPage == s4) { var _ = OsveziPreglede(); }
+                if (e.TabPage == s5) { var _ = OsveziSmene(); }
+            };
 
             FormClosing += (s, e) =>
             {
@@ -121,15 +134,12 @@ namespace Saobracaj.Planiranje.Forme
         private static readonly Color BojaIstekao = ColorTranslator.FromHtml("#F3B8C0");
         private static readonly Color BojaIstice = ColorTranslator.FromHtml("#F7E8C4");
 
-        private void BojaPregleda(object sender, DataGridViewCellFormattingEventArgs e)
+        private static Color? BojaPregleda(System.Data.DataRow r)
         {
-            if (e.RowIndex < 0 || !tabPregledi.Columns.Contains("Preostalo dana")) return;
-            object v = tabPregledi.Rows[e.RowIndex].Cells["Preostalo dana"].Value;
-            int? dana = v == null || v == DBNull.Value ? (int?)null : Convert.ToInt32(v);
-            if (dana == null || dana < 0) e.CellStyle.BackColor = e.CellStyle.SelectionBackColor = BojaIstekao;
-            else if (dana <= DanaDoIsteka) e.CellStyle.BackColor = e.CellStyle.SelectionBackColor = BojaIstice;
-            else return;
-            e.CellStyle.SelectionForeColor = Theme.Tekst;
+            int? dana = r.IsNull("PreostaloDana") ? (int?)null : Convert.ToInt32(r["PreostaloDana"]);
+            if (dana == null || dana < 0) return BojaIstekao;
+            if (dana <= DanaDoIsteka) return BojaIstice;
+            return null;
         }
     }
 }

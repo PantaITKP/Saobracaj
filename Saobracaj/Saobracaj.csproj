@@ -1838,6 +1838,13 @@
       <DependentUpon>MainP.cs</DependentUpon>
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="MainP.Navigacija.cs">
+      <DependentUpon>MainP.cs</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Tema\Controls\Navigacija.cs">
+      <SubType>Component</SubType>
+    </Compile>
     <Compile Include="Sifarnici\frmStanice.NoviIzgled.cs">
       <DependentUpon>frmStanice.cs</DependentUpon>
       <SubType>Form</SubType>
@@ -2002,6 +2009,9 @@
       <DependentUpon>frmEvidencijaKvarova.cs</DependentUpon>
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="Servis\KvaroviDashboard.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
     <Compile Include="Servis\frmEvidencijaKvarovaAnaliza.NoviIzgled.cs">
       <DependentUpon>frmEvidencijaKvarovaAnaliza.cs</DependentUpon>
       <SubType>Form</SubType>
@@ -2073,6 +2083,9 @@
     <Compile Include="Servis\frmNamirenjaSumarno.NoviIzgled.cs">
       <DependentUpon>frmNamirenjaSumarno.cs</DependentUpon>
       <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Mobile\OdmoriDashboard.cs">
+      <SubType>UserControl</SubType>
     </Compile>
     <Compile Include="Mobile\frmAnalizaGO.NoviIzgled.cs">
       <DependentUpon>frmAnalizaGO.cs</DependentUpon>

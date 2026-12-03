@@ -64,10 +64,18 @@ namespace Saobracaj
                 bocniMeni.DodajModul(m.Naziv, m.Ikona);
             bocniMeni.ModulIzabran += (s, i) => PrikaziModul(i);
 
-            hero = new HeroMeni();
+            hero = new HeroMeni(Korisnik);
             // Stare prečice (Novi radni nalog, Centralna tabla, Najavljeni vozovi, Pronađi vagon) ostaju u grupama i pretrazi.
             DodajKarticeStanja();
-            hero.Pretraga.TextChanged += (s, e) => PrikaziSadrzaj();
+            PripremiNavigaciju();
+            hero.Pretraga.TextChanged += (s, e) =>
+            {
+                // Pretraga sa otvorene forme vraća na meni modula, gde se vide pogoci.
+                if (prikazanaForma != null && hero.Pretraga.TextLength > 0)
+                    IdiNa(new Stranica { Modul = aktivniModul }, true);
+                else
+                    PrikaziSadrzaj();
+            };
             hero.Pretraga.KeyDown += PretragaTaster;
 
             grupeMenija = new MrezaKartica { Dock = DockStyle.Fill };
@@ -81,14 +89,14 @@ namespace Saobracaj
             {
                 var forma = new Dokumenta.frmNajava(Korisnik, 0);
                 if (!forma.Pravo) { forma.Dispose(); return; }
-                forma.Show();
-                forma.PrikaziNajavu(id);
+                ((Dokumenta.frmNajava)OtvoriUnutar(forma, "Najava " + id)).PrikaziNajavu(id);
             };
 
             // Redosled dodavanja određuje dokovanje: poslednja dodata kontrola se prva rasporedi.
             var glavniDeo = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Pozadina };
             glavniDeo.Controls.Add(dashboard);
             glavniDeo.Controls.Add(grupeMenija);
+            glavniDeo.Controls.Add(domacinForme);
             glavniDeo.Controls.Add(hero);
             Controls.Add(glavniDeo);
             Controls.Add(bocniMeni);
@@ -104,7 +112,7 @@ namespace Saobracaj
             dugme.Click += (s, e) =>
             {
                 var forma = new Saobracaj.Planiranje.Forme.frmOPMapa();
-                if (forma.Pravo) forma.Show(); else forma.Dispose();
+                if (forma.Pravo) OtvoriUnutar(forma); else forma.Dispose();
             };
             toolStripEx10.Items.Insert(toolStripEx10.Items.IndexOf(toolStripButton139) + 1, dugme);
         }
@@ -116,7 +124,7 @@ namespace Saobracaj
             dugme.Click += (s, e) =>
             {
                 var forma = new Saobracaj.Planiranje.Forme.frmOPJobs();
-                if (forma.Pravo) forma.Show(); else forma.Dispose();
+                if (forma.Pravo) OtvoriUnutar(forma); else forma.Dispose();
             };
             toolStripExOPPlaniranje.Items.Insert(0, dugme);
         }
@@ -130,14 +138,14 @@ namespace Saobracaj
             {
                 if (!LozinkaPonuda("Leadovi")) return;
                 var forma = new Saobracaj.Planiranje.Forme.frmOPPonude();
-                if (forma.Pravo) forma.Show(); else forma.Dispose();
+                if (forma.Pravo) OtvoriUnutar(forma); else forma.Dispose();
             };
             var cenovnik = new ToolStripButton("Cenovnik") { DisplayStyle = ToolStripItemDisplayStyle.Text, Name = "tsbOPCenovnik" };
             cenovnik.Click += (s, e) =>
             {
                 if (!LozinkaPonuda("Cenovnik")) return;
                 var forma = new Saobracaj.Planiranje.Forme.frmOPCenovnik();
-                if (forma.Pravo) forma.Show(); else forma.Dispose();
+                if (forma.Pravo) OtvoriUnutar(forma); else forma.Dispose();
             };
             var grupa = new ToolStrip { Text = "Ponude", Name = "toolStripOPPonude", Dock = DockStyle.None, GripStyle = ToolStripGripStyle.Hidden };
             grupa.Items.Add(ponude);
@@ -184,7 +192,7 @@ namespace Saobracaj
             dugme.Click += (s, e) =>
             {
                 var forma = new Saobracaj.Planiranje.Forme.frmOPTaskovi();
-                if (forma.Pravo) forma.Show(); else forma.Dispose();
+                if (forma.Pravo) OtvoriUnutar(forma); else forma.Dispose();
             };
             toolStripExOPPlaniranje.Items.Insert(toolStripExOPPlaniranje.Items.IndexOf(tsbOPNajaveBezPlana) + 1, dugme);
         }
@@ -255,14 +263,23 @@ namespace Saobracaj
 
         private void PrikaziModul(int indeks)
         {
+            IdiNa(new Stranica { Modul = indeks });
+        }
+
+        // Meni modula (ili Dashboard); ugrađene forme ostaju otvorene ispod, u jezičcima gornje trake.
+        private void PrikaziMeni(int indeks, bool zadrziPretragu)
+        {
             aktivniModul = indeks;
+            prikazanaForma = null;
             bocniMeni.Izaberi(indeks);
+            hero.Sazet = false;
             hero.Visible = !NaDashboardu;
             grupeMenija.Visible = !NaDashboardu;
             dashboard.Visible = NaDashboardu;
+            domacinForme.Visible = false;
             hero.PostaviModul(moduliMenija[indeks].Naziv);
             PrikaziKarticeZaModul();
-            if (hero.Pretraga.TextLength > 0)
+            if (hero.Pretraga.TextLength > 0 && !zadrziPretragu)
                 hero.Pretraga.Clear();
             else
                 PrikaziSadrzaj();
@@ -276,28 +293,28 @@ namespace Saobracaj
             if (upit.Length == 0)
             {
                 foreach (GrupaMenija g in moduliMenija[aktivniModul].Grupe)
-                    grupeMenija.Dodaj(NapraviKarticu(g.Naziv, g.Stavke));
+                    grupeMenija.Dodaj(NapraviKarticu(aktivniModul, g.Naziv, g.Stavke));
             }
             else
             {
                 string trazi = BezKvacica(upit);
-                foreach (ModulMenija m in moduliMenija)
-                    foreach (GrupaMenija g in m.Grupe)
+                for (int i = 0; i < moduliMenija.Count; i++)
+                    foreach (GrupaMenija g in moduliMenija[i].Grupe)
                     {
                         var pogodak = g.Stavke.Where(b => BezKvacica(b.Text).Contains(trazi)).ToList();
                         if (pogodak.Count > 0)
-                            grupeMenija.Dodaj(NapraviKarticu(m.Naziv + " / " + g.Naziv, pogodak));
+                            grupeMenija.Dodaj(NapraviKarticu(i, moduliMenija[i].Naziv + " / " + g.Naziv, pogodak));
                     }
             }
             grupeMenija.ResumeLayout(true);
             grupeMenija.Rasporedi();
         }
 
-        private static KarticaGrupe NapraviKarticu(string naziv, IEnumerable<ToolStripButton> stavke)
+        private KarticaGrupe NapraviKarticu(int modul, string naziv, IEnumerable<ToolStripButton> stavke)
         {
             var kartica = new KarticaGrupe(naziv);
             foreach (ToolStripButton dugme in stavke)
-                kartica.Dodaj(dugme.Text, dugme.PerformClick);
+                kartica.Dodaj(dugme.Text, () => PokreniStavku(modul, dugme));
             return kartica;
         }
 
@@ -317,6 +334,7 @@ namespace Saobracaj
 
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
+            if (NavigacioniTaster(keyData)) return true;
             if (keyData == (Keys.Control | Keys.K))
             {
                 // Pretraga je u bordo zaglavlju modula; sa Dashboard-a se prelazi na Transport.
