@@ -104,7 +104,9 @@ namespace Saobracaj.Planiranje.Podaci
                 return Ucitaj(c, null,
                     "SELECT tn.TaskID FROM planiranje.OP_TaskNajava tn JOIN planiranje.OP_vPosao p ON p.ID = tn.PosaoID WHERE " + PlanRepo.UPeriodu +
                     // I task koji je krenuo pre perioda, a još traje u njemu (kraj je ETA, a bez nje ETD).
-                    "UNION SELECT t.ID FROM planiranje.OP_Task t WHERE t.ETD < @do AND COALESCE(t.ETA, t.ETD) >= @od",
+                    "UNION SELECT t.ID FROM planiranje.OP_Task t WHERE t.ETD < @do AND COALESCE(t.ETA, t.ETD) >= @od " +
+                    // Otvoren task bez ETD-a se vidi u svakom periodu, da ne nestane dok mu se ne upiše vreme.
+                    "UNION SELECT t.ID FROM planiranje.OP_Task t WHERE t.ETD IS NULL AND t.Status = N'OTVOREN'",
                     saStorniranim, "@od", od, "@do", doDatuma);
         }
 

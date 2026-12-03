@@ -121,7 +121,8 @@ namespace Saobracaj.Planiranje.Pravila
         }
 
         // Split rute: task se deli na stanicama sa izabranim indeksima (bez prve i poslednje).
-        // Svaki deo nosi ceo sastav i iste lokomotive, a vremena se dele srazmerno km.
+        // Svaki deo nosi ceo sastav i iste lokomotive, a vremena se dele srazmerno km (bez ETA: do procenjenog kraja vožnje,
+        // da svaki deo dobije ETD; ETA delova ostaje prazna kao na izvornom tasku).
         internal static List<TaskOP> SplitRute(TaskOP t, IEnumerable<int> mesta)
         {
             ProveriOtvoren(t);
@@ -132,6 +133,7 @@ namespace Saobracaj.Planiranje.Pravila
             granice.Insert(0, 0);
             granice.Add(t.Stanice.Count - 1);
 
+            DateTime? kraj = KrajVoznje(t);
             var delovi = new List<TaskOP>();
             for (int g = 0; g + 1 < granice.Count; g++)
             {
@@ -146,8 +148,8 @@ namespace Saobracaj.Planiranje.Pravila
                     TrasaID = i == 0 ? null : s.TrasaID
                 }).ToList();
                 d.Km = kmB - kmA;
-                d.ETD = Vreme(t.ETD, t.ETA, Udeo(t, a));
-                d.ETA = Vreme(t.ETD, t.ETA, Udeo(t, b));
+                d.ETD = Vreme(t.ETD, kraj, Udeo(t, a));
+                d.ETA = t.ETA.HasValue ? Vreme(t.ETD, kraj, Udeo(t, b)) : null;
                 d.OpisRute = Skrati(t.OpisRute + " · deo " + (g + 1) + " od " + (granice.Count - 1));
                 foreach (TaskNajavaDeo n in t.Najave)
                 {
@@ -160,6 +162,13 @@ namespace Saobracaj.Planiranje.Pravila
                 delovi.Add(d);
             }
             return delovi;
+        }
+
+        // Kraj vožnje za podelu vremena: ETA, a bez nje ETD + vožnja po podrazumevanoj brzini (bez obrade).
+        private static DateTime? KrajVoznje(TaskOP t)
+        {
+            if (t.ETA.HasValue || !t.ETD.HasValue) return t.ETA;
+            return t.ETD.Value.AddMinutes(TrajanjeMin(t.Km, 0, PodrazumevanaBrzinaKmh));
         }
 
         // Split bruta na više delova (Predlog splita): svi voze istu rutu jedan za drugim, deo k polazi k trajanja vožnje posle prvog.
@@ -176,7 +185,8 @@ namespace Saobracaj.Planiranje.Pravila
                 throw new InvalidOperationException("Zbir bruta delova (" + bruto.Sum().ToString("#,##0.###") + " t) nije jednak brutu taska (" + t.BrutoT.ToString("#,##0.###") + " t).");
             if (t.BrojKola > 0 && kola.Any(k => k < 1))
                 throw new InvalidOperationException("Task ima " + t.BrojKola + " kola, a delova je " + bruto.Count + ": svaki deo mora imati bar jedna kola.");
-            TimeSpan? voznja = t.ETD.HasValue && t.ETA.HasValue ? t.ETA.Value - t.ETD.Value : (TimeSpan?)null;
+            DateTime? kraj = KrajVoznje(t);
+            TimeSpan? voznja = t.ETD.HasValue && kraj.HasValue ? kraj.Value - t.ETD.Value : (TimeSpan?)null;
             var delovi = new List<TaskOP>();
             for (int i = 0; i < bruto.Count; i++)
             {
@@ -184,7 +194,7 @@ namespace Saobracaj.Planiranje.Pravila
                 if (i > 0 && voznja.HasValue)
                 {
                     d.ETD = t.ETD.Value + TimeSpan.FromTicks(voznja.Value.Ticks * i);
-                    d.ETA = t.ETA.Value + TimeSpan.FromTicks(voznja.Value.Ticks * i);
+                    d.ETA = t.ETA.HasValue ? t.ETA.Value + TimeSpan.FromTicks(voznja.Value.Ticks * i) : (DateTime?)null;
                 }
                 if (i == 0 || lokomotiveSvima) d.Lokomotive = t.Lokomotive.Select(Kopija).ToList();
                 delovi.Add(d);
