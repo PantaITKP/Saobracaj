@@ -2452,6 +2452,7 @@
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="Planiranje\Pravila\TaskPravila.cs" />
+    <Compile Include="Planiranje\Pravila\PredlogSplita.cs" />
     <Compile Include="Planiranje\Pravila\PonudaLokomotivaTaska.cs" />
     <Compile Include="Planiranje\Forme\DijalogLokomotiveTaska.cs">
       <SubType>Form</SubType>

@@ -162,44 +162,34 @@ namespace Saobracaj.Planiranje.Pravila
             return delovi;
         }
 
-        // Drugi bruto deo podrazumevano polazi kad prvi stigne i vozi isto toliko.
-        internal static void PredlogVremenaDrugogDela(TaskOP t, out DateTime? etd, out DateTime? eta)
+        // Split bruta na više delova (Predlog splita): svi voze istu rutu jedan za drugim, deo k polazi k trajanja vožnje posle prvog.
+        // Prvi deo zadržava lokomotive, ostali samo kad korisnik tako izabere. Task ne mora biti upisan (deo posle splita rute).
+        internal static List<TaskOP> SplitBrutoNa(TaskOP t, IList<decimal> bruto, IList<int> kola, bool lokomotiveSvima)
         {
-            if (t.ETD.HasValue && t.ETA.HasValue)
-            {
-                etd = t.ETA;
-                eta = t.ETA.Value + (t.ETA.Value - t.ETD.Value);
-            }
-            else
-            {
-                etd = t.ETD;
-                eta = t.ETA;
-            }
-        }
-
-        // Split bruta: prvi deo ima uneti bruto i broj kola i vremena izvornog taska, a drugi ostatak i svoja vremena.
-        // Oba voze istu rutu. Prvi deo zadržava lokomotive, a drugi samo kad korisnik tako izabere;
-        // ako se tada vremena preklapaju, upis odbija provera preklapanja lokomotiva.
-        internal static List<TaskOP> SplitBruto(TaskOP t, decimal bruto, int kola, DateTime? etdDrugog, DateTime? etaDrugog, bool lokomotiveDrugom)
-        {
-            if (etdDrugog.HasValue && etaDrugog.HasValue && etaDrugog.Value <= etdDrugog.Value)
-                throw new InvalidOperationException("ETA drugog dela mora biti posle ETD.");
-            ProveriOtvoren(t);
             if (t.Najave.Count != 1)
-                throw new InvalidOperationException("Task nosi više najava. Split bruta radi se na tasku jedne najave.");
-            if (bruto <= 0 || bruto >= t.BrutoT)
-                throw new InvalidOperationException("Bruto prvog dela mora biti veći od 0 i manji od " + t.BrutoT.ToString("#,##0.###") + " t.");
-            if (t.BrojKola > 0 && (kola < 1 || kola >= t.BrojKola))
-                throw new InvalidOperationException("Broj kola prvog dela mora biti od 1 do " + (t.BrojKola - 1) + ".");
-            if (t.BrojKola == 0 && kola != 0)
-                throw new InvalidOperationException("Task nema upisan broj kola, pa ni prvi deo ne može da ih ima.");
-
-            TaskOP prvi = DeoMase(t, bruto, kola), drugi = DeoMase(t, t.BrutoT - bruto, t.BrojKola - kola);
-            prvi.Lokomotive = t.Lokomotive.Select(Kopija).ToList();
-            drugi.ETD = etdDrugog;
-            drugi.ETA = etaDrugog;
-            if (lokomotiveDrugom) drugi.Lokomotive = t.Lokomotive.Select(Kopija).ToList();
-            return new List<TaskOP> { prvi, drugi };
+                throw new InvalidOperationException("Task nosi više JOBS-ova. Split bruta radi se na tasku jednog JOBS-a.");
+            if (bruto.Count < 2 || bruto.Count != kola.Count)
+                throw new InvalidOperationException("Split bruta traži bar dva dela.");
+            if (bruto.Any(b => b <= 0))
+                throw new InvalidOperationException("Bruto svakog dela mora biti veći od 0.");
+            if (Math.Abs(bruto.Sum() - t.BrutoT) > 0.001m)
+                throw new InvalidOperationException("Zbir bruta delova (" + bruto.Sum().ToString("#,##0.###") + " t) nije jednak brutu taska (" + t.BrutoT.ToString("#,##0.###") + " t).");
+            if (t.BrojKola > 0 && kola.Any(k => k < 1))
+                throw new InvalidOperationException("Task ima " + t.BrojKola + " kola, a delova je " + bruto.Count + ": svaki deo mora imati bar jedna kola.");
+            TimeSpan? voznja = t.ETD.HasValue && t.ETA.HasValue ? t.ETA.Value - t.ETD.Value : (TimeSpan?)null;
+            var delovi = new List<TaskOP>();
+            for (int i = 0; i < bruto.Count; i++)
+            {
+                TaskOP d = DeoMase(t, bruto[i], kola[i]);
+                if (i > 0 && voznja.HasValue)
+                {
+                    d.ETD = t.ETD.Value + TimeSpan.FromTicks(voznja.Value.Ticks * i);
+                    d.ETA = t.ETA.Value + TimeSpan.FromTicks(voznja.Value.Ticks * i);
+                }
+                if (i == 0 || lokomotiveSvima) d.Lokomotive = t.Lokomotive.Select(Kopija).ToList();
+                delovi.Add(d);
+            }
+            return delovi;
         }
 
         private static TaskOP DeoMase(TaskOP t, decimal bruto, int kola)

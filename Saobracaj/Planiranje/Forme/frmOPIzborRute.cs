@@ -13,7 +13,8 @@ using Saobracaj.Tema;
 
 namespace Saobracaj.Planiranje.Forme
 {
-    // Izbor rute NA TASKU (JOBS: dvoklik na task ili desni klik „Izaberi rutu“; ekran Taskovi: „Izaberi rutu“).
+    // Ruta taska i izbor rute NA TASKU (JOBS: dvoklik na task ili desni klik „Izaberi rutu“; ekran Taskovi: „Prikaži rutu“).
+    // Mapa prikazuje rutu koju task sada ima; na otvorenom tasku se može izabrati druga.
     // Alternativne rute između početne i krajnje stanice taska kao na Google mapama (isti račun kao na ekranu Mreža i stanice),
     // od najkraće do najduže, sa trasama iz reda vožnje koji koristi DispMain (TraseRepo.IzRedaVoznje) za bruto i dužinu taska.
     // Deo rute bez trase je crven, uz poruku da za njega treba tražiti trasu. Izabrana ruta se upisuje u isti task
@@ -35,6 +36,8 @@ namespace Saobracaj.Planiranje.Forme
             internal int? Trenutna;
             // Razlog zbog kog se ruta ne može izabrati; null = može.
             internal string Napomena;
+            // Deonice rute koju task sada ima; crta se i kad nije među ponuđenim rutama.
+            internal List<int> VezeTaska = new List<int>();
         }
 
         private readonly int taskId;
@@ -51,7 +54,7 @@ namespace Saobracaj.Planiranje.Forme
         private frmOPIzborRute(int taskId)
         {
             this.taskId = taskId;
-            Text = "Izbor rute · task " + taskId;
+            Text = "Ruta taska " + taskId;
             StartPosition = FormStartPosition.CenterParent;
             ShowInTaskbar = false;
             MinimizeBox = false;
@@ -92,7 +95,7 @@ namespace Saobracaj.Planiranje.Forme
 
         private void PrimeniIzgled()
         {
-            var izgled = new IzgledForme(this, "Transport / Planiranje / Taskovi", "Izbor rute · task " + taskId, null);
+            var izgled = new IzgledForme(this, "Transport / Planiranje / Taskovi", "Ruta taska " + taskId, null);
 
             lblTask.Dock = DockStyle.Top;
             lblTask.Height = Theme.Dp(62);
@@ -173,15 +176,16 @@ namespace Saobracaj.Planiranje.Forme
             {
                 d = x.Podaci;
                 izbor = d.Trenutna;
-                IskljuciSlojeveMape();
+                IskljuciSlojeve(mapa);
                 mapa.Prikazi(x.Stanice, x.Veze);
                 Prikazi();
             });
             if (!IsDisposed && !mapa.Ucitana) mapa.PrikaziUcitavanje(false);
         }
 
-        // Za izbor rute je dovoljna mreža; telegrami (zatvori) ostaju, da se vidi koja deonica je zatvorena.
-        private void IskljuciSlojeveMape()
+        // Za izbor i prikaz rute je dovoljna mreža; telegrami (zatvori) ostaju, da se vidi koja deonica je zatvorena.
+        // Isto koristi panel Ruta na ekranu Taskovi.
+        internal static void IskljuciSlojeve(KontrolaMape mapa)
         {
             var iskljuci = new HashSet<string> { "Lokomotive", "Vozila", "Stanje na mreži", "Najave" };
             foreach (CheckBox c in SveKontrole(mapa).OfType<CheckBox>())
@@ -197,6 +201,20 @@ namespace Saobracaj.Planiranje.Forme
             }
         }
 
+        // Deonice mreže (ID veze, isti kao na mapi) između susednih stanica rute taska; prazno kad task nema rutu.
+        internal static List<int> VezeTaska(TaskOP t, IList<VezaMreze> veze)
+        {
+            var rez = new List<int>();
+            if (t == null || veze == null || TaskPravila.BezRute(t)) return rez;
+            for (int i = 1; i < t.Stanice.Count; i++)
+            {
+                int a = t.Stanice[i - 1].StanicaID, b = t.Stanice[i].StanicaID;
+                VezaMreze v = veze.FirstOrDefault(x => (x.A == a && x.B == b) || (x.A == b && x.B == a));
+                if (v != null) rez.Add(v.ID);
+            }
+            return rez;
+        }
+
         // Van UI niti: task, rute između njegovih stanica i trase za njegov bruto i dužinu.
         private static Podaci Pripremi(int taskId)
         {
@@ -210,6 +228,7 @@ namespace Saobracaj.Planiranje.Forme
             List<TrasaZaRutu> trase = TraseRepo.IzRedaVoznje(p.Datum);
             if (!trase.Any(x => x.ID < 0)) throw new InvalidOperationException("Planer prvo treba da uveze red vožnje (isti red vožnje koristi DispMain).");
             p.Rute = Rute(k, t, p.Datum, trase);
+            p.VezeTaska = VezeTaska(t, k.Veze);
             if (!TaskPravila.BezRute(t))
             {
                 List<int> sada = t.Stanice.Select(s => s.StanicaID).ToList();
@@ -272,7 +291,8 @@ namespace Saobracaj.Planiranje.Forme
                     + " · sada: " + (TaskPravila.BezRute(t) ? "ruta nije izabrana" : t.Km.ToString("N1") + " km") + " · ruta: " + d.Rute.Count
             };
             if (d.Napomena != null) opis.Add(d.Napomena);
-            else opis.Add("Kliknite rutu u tabeli ili na mapi. Trase su za bruto i dužinu ovog taska.");
+            else opis.Add((d.Trenutna == null && d.VezeTaska.Count > 0 ? "Ruta taska (zeleno) nije među ponuđenim. " : "")
+                + "Kliknite rutu u tabeli ili na mapi da je promenite. Trase su za bruto i dužinu ovog taska.");
             lblTask.Text = string.Join(Environment.NewLine, opis);
             lblTask.ForeColor = d.Napomena != null ? BojaBezTrase : Theme.TekstSporedni;
             PrikaziRutu(true);
@@ -417,7 +437,9 @@ namespace Saobracaj.Planiranje.Forme
                 string opis = NazivRute(x, i) + ": " + x.Ruta.Km.ToString("N1") + " km, trasa " + x.BrojTrasa + (bez > 0 ? ", bez trase " + bez.ToString("N1") + " km" : "") + ". Klik bira rutu.";
                 return Tuple.Create(natpis, opis, x.Ruta.Deonice.Select(z => z.VezaID).ToList());
             }).ToList();
-            if (!izbor.HasValue) NaMapi(() => mapa.CrtajRute(null, null, false));
+            // Bez izbora zeleno je ruta koju task sada ima.
+            List<int> sada = d.VezeTaska;
+            if (!izbor.HasValue) NaMapi(() => mapa.CrtajRute(null, sada.Count > 0 ? sada : null, false));
             int izabrana = izbor ?? -1;
             NaMapi(() => mapa.CrtajAlternative(alternative, izabrana, zumiraj));
 

@@ -168,9 +168,8 @@ namespace Saobracaj.Planiranje.Forme
             };
 
             FlowLayoutPanel akcije = Traka(
-                EkranOP.Dugme("Izaberi rutu", (s, e) => IzaberiRutu()),
-                EkranOP.Dugme("Split rute", (s, e) => { var _ = SplitRute(); }),
-                EkranOP.Dugme("Split bruto", (s, e) => { var _ = SplitBruto(); }),
+                EkranOP.Dugme("Prikaži rutu", (s, e) => PrikaziRutu()),
+                EkranOP.Dugme("Predloži split", (s, e) => { var _ = PredloziSplit(); }),
                 EkranOP.Dugme("Spoji izabrane", (s, e) => { var _ = Spoji(); }),
                 EkranOP.Dugme("Vremena", (s, e) => { var _ = Vremena(); }),
                 EkranOP.Dugme("Lansiraj", (s, e) => { var _ = Lansiraj(); }),
@@ -193,6 +192,15 @@ namespace Saobracaj.Planiranje.Forme
             PopuniSirinu(tabOsoblje);
             // Stanice imaju i podatke pruge po deonici, pa kolone prate sadržaj, a tabela se pomera vodoravno.
             tabStanice.DataBindingComplete += (s, e) => tabStanice.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.AllCells;
+            PopuniSirinu(tabTrase);
+            tabTrase.CellFormatting += (s, e) =>
+            {
+                if (e.RowIndex < 0) return;
+                string kolona = tabTrase.Columns[e.ColumnIndex].Name;
+                string v = Convert.ToString(e.Value);
+                if ((kolona == "Bruto taska" || kolona == "Dužina taska") && v.StartsWith("PREKO")) e.CellStyle.ForeColor = BojaUpozorenje;
+                else if (kolona == "Trasa" && v == "bez trase") e.CellStyle.ForeColor = BojaUpozorenje;
+            };
 
             // Gore ponuda trasa za posao izabranog taska (preko cele širine), a ispod taskovi i detalji izabranog taska.
             Control trase = Odeljak("Ponuda trasa", trakaRuta, tabRute);
@@ -200,32 +208,44 @@ namespace Saobracaj.Planiranje.Forme
             Natpis(lblTask, 34);
             lblTask.AutoEllipsis = true;
             lblTask.Padding = new Padding(Theme.Dp(6), Theme.Dp(4), Theme.Dp(6), 0);
-            // Gore desno je panel Lokomotive ili panel Osoblje (radna mesta taska); natpis izabranog taska je iznad oba.
+            // Desno su delovi izabranog taska jedan ispod drugog, svaki po izboru korisnika; natpis izabranog taska je iznad svih.
             panelLokomotiva = Odeljak("Lokomotive taska", lok, tabLokomotive);
             panelOsoblja = Odeljak("Osoblje taska (radna mesta)", osoblje, tabOsoblje);
-            panelOsoblja.Visible = false;
-            var desnoGore = new Panel { Dock = DockStyle.Fill };
-            desnoGore.Controls.Add(panelOsoblja);
-            desnoGore.Controls.Add(panelLokomotiva);
-            desnoGore.Controls.Add(lblTask);
-            SplitContainer detalji = Podela(Orientation.Horizontal, desnoGore, Odeljak("Stanice rute taska", tabStanice), 0.45);
-            SplitContainer dole = Podela(Orientation.Vertical, listaTaskova, detalji, 0.72);
+            delovi = new[]
+            {
+                Tuple.Create(chkPrikazLokomotiva, panelLokomotiva, 1f),
+                Tuple.Create(chkPrikazOsoblja, panelOsoblja, 1f),
+                Tuple.Create(chkPrikazRute, Odeljak("Ruta taska", okvirMape), 2f),
+                Tuple.Create(chkPrikazTrasaTaska, Odeljak("Trase taska", tabTrase), 1f),
+                Tuple.Create(chkPrikazStanica, Odeljak("Stanice rute taska", tabStanice), 1.4f)
+            };
+            // Delovi ostaju u svojim redovima (skriven ima visinu 0): mapa (WebBrowser) bi pri premeštanju izgubila učitanu stranicu.
+            panelDelova = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = delovi.Length };
+            panelDelova.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            for (int i = 0; i < delovi.Length; i++)
+            {
+                panelDelova.RowStyles.Add(new RowStyle(SizeType.Absolute, 0));
+                delovi[i].Item2.Margin = Padding.Empty;
+                panelDelova.Controls.Add(delovi[i].Item2, 0, i);
+            }
+            var desno = new Panel { Dock = DockStyle.Fill };
+            desno.Controls.Add(panelDelova);
+            desno.Controls.Add(lblTask);
+            SplitContainer dole = Podela(Orientation.Vertical, listaTaskova, desno, 0.62);
             SplitContainer sadrzaj = Podela(Orientation.Horizontal, trase, dole, 0.35);
 
-            FlowLayoutPanel prikaz = Traka(Oznaka("Prikaži:"), chkPrikazTrasa, chkPrikazTaskova, chkPrikazLokomotiva, chkPrikazOsoblja);
+            FlowLayoutPanel prikaz = Traka(Oznaka("Prikaži:"), chkPrikazTrasa, chkPrikazTaskova, chkPrikazLokomotiva, chkPrikazOsoblja, chkPrikazRute, chkPrikazTrasaTaska, chkPrikazStanica);
             prikaz.Padding = new Padding(Theme.Dp(8), 0, Theme.Dp(8), Theme.Dp(4));
-            foreach (CheckBox c in new[] { chkPrikazTrasa, chkPrikazTaskova, chkPrikazLokomotiva, chkPrikazOsoblja })
+            foreach (CheckBox c in new[] { chkPrikazTrasa, chkPrikazTaskova, chkPrikazLokomotiva, chkPrikazOsoblja, chkPrikazRute, chkPrikazTrasaTaska, chkPrikazStanica })
             {
-                // Ponuda trasa se računa za posao izabranog taska, pa je na početku isključena.
-                c.Checked = c != chkPrikazOsoblja && c != chkPrikazTrasa;
+                // Na početku su samo taskovi; ponuda trasa i delovi izabranog taska se uključuju po potrebi.
+                c.Checked = c == chkPrikazTaskova;
                 CheckBox ovaj = c;
                 c.CheckedChanged += (s, e) =>
                 {
-                    // Lokomotive i osoblje dele isto mesto: uključivanje jednog gasi drugo.
-                    if (ovaj.Checked && ovaj == chkPrikazOsoblja) chkPrikazLokomotiva.Checked = false;
-                    if (ovaj.Checked && ovaj == chkPrikazLokomotiva) chkPrikazOsoblja.Checked = false;
                     PrikaziDelove(ovaj, sadrzaj, dole);
                     if (ovaj == chkPrikazTrasa && ovaj.Checked) { posaoRuta = null; PrikaziRuteTaska(); }
+                    if (ovaj == chkPrikazRute && ovaj.Checked) { var _ = PripremiMapu(); }
                 };
             }
             PrikaziDelove(chkPrikazTaskova, sadrzaj, dole);
@@ -243,21 +263,33 @@ namespace Saobracaj.Planiranje.Forme
         private readonly CheckBox chkPrikazTaskova = new CheckBox { Text = "Taskovi" };
         private readonly CheckBox chkPrikazLokomotiva = new CheckBox { Text = "Lokomotive" };
         private readonly CheckBox chkPrikazOsoblja = new CheckBox { Text = "Osoblje" };
+        private readonly CheckBox chkPrikazRute = new CheckBox { Text = "Ruta" };
+        private readonly CheckBox chkPrikazTrasaTaska = new CheckBox { Text = "Trase" };
+        private readonly CheckBox chkPrikazStanica = new CheckBox { Text = "Stanice na ruti" };
         private Control panelLokomotiva, panelOsoblja;
+        // Delovi desno: čekiranje, panel i udeo visine kad je uključen.
+        private Tuple<CheckBox, Control, float>[] delovi;
+        private TableLayoutPanel panelDelova;
 
         // Sakriva i vraća delove ekrana; prostor sakrivenog dela preuzimaju ostali. Jedan deo uvek ostaje vidljiv.
-        // Desni deo (sa stanicama rute) vidi se kad su uključene lokomotive ili osoblje.
+        // Desni deo vidi se kad je uključen bar jedan deo izabranog taska (lokomotive, osoblje, ruta, trase, stanice).
         private void PrikaziDelove(CheckBox promenjen, SplitContainer sadrzaj, SplitContainer dole)
         {
             bool trase = chkPrikazTrasa.Checked, taskovi = chkPrikazTaskova.Checked;
-            bool lok = chkPrikazLokomotiva.Checked || chkPrikazOsoblja.Checked;
+            bool lok = delovi.Any(x => x.Item1.Checked);
             if (!trase && !taskovi && !lok)
             {
                 promenjen.Checked = true;
                 return;
             }
-            panelOsoblja.Visible = chkPrikazOsoblja.Checked;
-            panelLokomotiva.Visible = !chkPrikazOsoblja.Checked;
+            panelDelova.SuspendLayout();
+            for (int i = 0; i < delovi.Length; i++)
+            {
+                bool vidi = delovi[i].Item1.Checked;
+                delovi[i].Item2.Visible = vidi;
+                panelDelova.RowStyles[i] = vidi ? new RowStyle(SizeType.Percent, delovi[i].Item3 * 100) : new RowStyle(SizeType.Absolute, 0);
+            }
+            panelDelova.ResumeLayout(true);
             // SplitContainer ne dozvoljava da oba dela budu skrivena, zato se prvo otvara ono što ostaje.
             dole.Panel1Collapsed = false;
             dole.Panel2Collapsed = false;

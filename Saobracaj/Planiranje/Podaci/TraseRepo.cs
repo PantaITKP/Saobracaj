@@ -180,17 +180,35 @@ namespace Saobracaj.Planiranje.Podaci
             return trase;
         }
 
-        // Broj voza za trase iz reda vožnje DispMain-a na tasku (negativan TrasaID).
-        internal static Dictionary<int, string> BrojeviIzRedaVoznje(IEnumerable<int> trasaIds)
+        // Trase taska (broj voza, najveća masa i dužina): negativan TrasaID je red vožnje DispMain-a, pozitivan OP_Trase.
+        internal static Dictionary<int, TrasaZaRutu> ZaTask(IEnumerable<int> trasaIds)
         {
-            var brojevi = new Dictionary<int, string>();
-            List<int> ids = trasaIds.Where(x => x < 0).Distinct().ToList();
-            if (ids.Count == 0) return brojevi;
+            var rez = new Dictionary<int, TrasaZaRutu>();
+            List<int> ids = trasaIds.Distinct().ToList();
+            List<int> izReda = ids.Where(x => x < 0).Select(x => -x).ToList(), nase = ids.Where(x => x > 0).ToList();
+            if (ids.Count == 0) return rez;
             using (var c = Db.Open())
-                foreach (DataRow r in Db.Table(c, null,
-                    "SELECT ID, Train FROM dbo.OperativniPlanTrasa WHERE ID IN (" + string.Join(",", ids.Select(x => -x)) + ")").Rows)
-                    brojevi[-Convert.ToInt32(r["ID"])] = Db.Text(r, "Train");
-            return brojevi;
+            {
+                if (izReda.Count > 0)
+                    foreach (DataRow r in Db.Table(c, null,
+                        "SELECT t.ID, t.Train AS BrojVoza, o.PocetnaStanicaID, o.KrajnjaStanicaID, t.[From] AS PocetnaNaziv, t.[To] AS KrajnjaNaziv, " +
+                        "t.MaxWeight AS MaxMasaT, t.LengthValue AS MaxDuzinaM " +
+                        "FROM dbo.OperativniPlanTrasa t OUTER APPLY (SELECT TOP 1 x.PocetnaStanicaID, x.KrajnjaStanicaID FROM planiranje.OP_Trase x WHERE x.IzvorniRouteID = t.ID) o " +
+                        "WHERE t.ID IN (" + string.Join(",", izReda) + ")").Rows)
+                    {
+                        TrasaZaRutu t = TrasaIzReda(r, -Convert.ToInt32(r["ID"]));
+                        rez[t.ID] = t;
+                    }
+                if (nase.Count > 0)
+                    foreach (DataRow r in Db.Table(c, null,
+                        "SELECT t.ID, t.BrojVoza, t.PocetnaStanicaID, t.KrajnjaStanicaID, t.PocetnaNaziv, t.KrajnjaNaziv, t.MaxMasaT, t.MaxDuzinaM " +
+                        "FROM planiranje.OP_Trase t WHERE t.ID IN (" + string.Join(",", nase) + ")").Rows)
+                    {
+                        TrasaZaRutu t = TrasaIzReda(r, Convert.ToInt32(r["ID"]));
+                        rez[t.ID] = t;
+                    }
+            }
+            return rez;
         }
 
         private static TrasaZaRutu TrasaIzReda(DataRow r, int id)
