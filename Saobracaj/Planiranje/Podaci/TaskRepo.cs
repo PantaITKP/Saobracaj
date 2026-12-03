@@ -291,6 +291,8 @@ namespace Saobracaj.Planiranje.Podaci
                     }
                     ProveriLokomotive(c, tx, novi);
                     Dogadjaj(c, tx, new[] { stari }, "TASK_RUTA", "Task " + stari.ID + ": " + novi.OpisRute);
+                    // Nova ruta menja trajanje: ETA ovog taska i polasci sledećih.
+                    PreracunajNiz(c, tx, stari);
                     tx.Commit();
                 }
                 catch { tx.Rollback(); throw; }
@@ -325,6 +327,9 @@ namespace Saobracaj.Planiranje.Podaci
                     foreach (TaskOP n in novi) ProveriLokomotive(c, tx, n);
                     foreach (int najava in izvorni.Concat(novi).SelectMany(x => x.Najave).Select(x => x.NajavaID).Distinct())
                         Prenumerisi(c, tx, najava);
+                    // Vremena novih delova i taskova posle njih idu nizom od prvog novog dela.
+                    foreach (TaskNajavaDeo n in novi.SelectMany(x => x.Najave).GroupBy(x => new { x.NajavaID, P = x.PosaoID ?? 0 }).Select(g => g.First()))
+                        PreracunajNiz(c, tx, n.NajavaID, n.PosaoID, ids);
                     Dogadjaj(c, tx, izvorni.Concat(novi), "TASK_" + vrsta, NastanakTaska.Naziv(vrsta) + ": task " + string.Join(", ", izvorni.Select(x => x.ID))
                         + " → " + string.Join(", ", ids) + ".");
                     tx.Commit();
@@ -431,11 +436,12 @@ namespace Saobracaj.Planiranje.Podaci
             return string.Join(" + ", lokomotive.OrderBy(l => l.Uloga == TaskLokomotiva.Vucna ? 0 : 1).Select(l => l.Broj + (l.Uloga == TaskLokomotiva.Potisak ? " (potisak)" : "")));
         }
 
-        internal static void SacuvajVremena(TaskOP t, DateTime? etd, DateTime? atd, DateTime? eta, DateTime? ata)
+        // ETA se ne unosi: (ATD, a bez njega ETD) + trajanje. Posle upisa se preračunava niz taskova pravca od ovog taska.
+        internal static void SacuvajVremena(TaskOP t, DateTime? etd, DateTime? atd, DateTime? ata)
         {
-            if (etd.HasValue && eta.HasValue && eta.Value <= etd.Value) throw new InvalidOperationException("ETA mora biti posle ETD.");
             if (atd.HasValue && ata.HasValue && ata.Value <= atd.Value) throw new InvalidOperationException("ATA mora biti posle ATD.");
             if (t.Status == StatusTaska.Storniran) throw new InvalidOperationException("Storniran task se ne menja.");
+            DateTime? eta = TaskPravila.RacunajEta(etd, atd, t.TrajanjeMin ?? Trajanje(t), null);
             using (var c = Db.Open())
             using (var tx = c.BeginTransaction())
             {
@@ -448,10 +454,40 @@ namespace Saobracaj.Planiranje.Podaci
                     if (t.Status != StatusTaska.Zavrsen)
                         ProveriLokomotive(c, tx, new TaskOP { ID = t.ID, ETD = etd, ATD = atd, ETA = eta, ATA = ata, TrajanjeMin = t.TrajanjeMin, Lokomotive = t.Lokomotive });
                     Dogadjaj(c, tx, new[] { t }, "TASK_VREMENA", "Task " + t.ID + ": ETD " + Vreme(etd) + ", ATD " + Vreme(atd) + ", ETA " + Vreme(eta) + ", ATA " + Vreme(ata) + ".");
+                    PreracunajNiz(c, tx, t);
                     tx.Commit();
                 }
                 catch { tx.Rollback(); throw; }
             }
+        }
+
+        // Niz taskova pravca (svaka najava taska): od datog taska ETA = polazak + trajanje, a sledeći task polazi kad prethodni stigne.
+        // Izmenjeni taskovi se upisuju u istoj transakciji, a preklapanje njihovih lokomotiva odbija ceo upis.
+        private static void PreracunajNiz(SqlConnection c, SqlTransaction tx, TaskOP od)
+        {
+            foreach (TaskNajavaDeo n in od.Najave.GroupBy(x => new { x.NajavaID, P = x.PosaoID ?? 0 }).Select(g => g.First()))
+                PreracunajNiz(c, tx, n.NajavaID, n.PosaoID, new[] { od.ID });
+        }
+
+        private static void PreracunajNiz(SqlConnection c, SqlTransaction tx, int najavaId, int? posaoId, ICollection<int> odTaskova)
+        {
+            List<TaskOP> niz = Ucitaj(c, tx, "SELECT TaskID FROM planiranje.OP_TaskNajava WHERE NajavaID = @n AND ISNULL(PosaoID, 0) = @p", false,
+                "@n", najavaId, "@p", posaoId ?? 0);
+            // Od prvog od datih taskova u redosledu pravca (posle splita: prvi novi deo).
+            int pocetak = niz.FindIndex(x => odTaskova.Contains(x.ID));
+            if (pocetak < 0) return;
+            List<TaskOP> izmenjeni = TaskPravila.PreracunajNiz(niz, pocetak, x => x.TrajanjeMin ?? Trajanje(x));
+            foreach (TaskOP t in izmenjeni)
+            {
+                Db.Lock(c, tx, "OP_Task_" + t.ID);
+                using (var cmd = Db.Command(c, tx, "UPDATE planiranje.OP_Task SET ETD=@etd, ETA=@eta, Izmenio=@k, Izmenjeno=SYSDATETIME() WHERE ID=@id AND Status <> N'STORNIRAN'",
+                    "@etd", (object)t.ETD, "@eta", (object)t.ETA, "@k", PlaniranjeDb.Korisnik, "@id", t.ID))
+                    cmd.ExecuteNonQuery();
+                if (t.Lokomotive.Count > 0) ProveriLokomotive(c, tx, t);
+            }
+            List<TaskOP> ostali = izmenjeni.Where(x => x != niz[pocetak]).ToList();
+            if (ostali.Count > 0)
+                Dogadjaj(c, tx, ostali, "TASK_VREMENA", "Niz posle taska " + niz[pocetak].ID + ": " + string.Join("; ", ostali.Select(x => "task " + x.ID + " ETD " + Vreme(x.ETD) + ", ETA " + Vreme(x.ETA))) + ".");
         }
 
         // Otvoren → Lansiran → Završen; Lansiran se može vratiti u Otvoren, a Otvoren i Lansiran stornirati.
@@ -486,6 +522,8 @@ namespace Saobracaj.Planiranje.Podaci
                         "@s", novi, "@atd", (object)atd, "@ata", (object)ata, "@r", novi == StatusTaska.Storniran ? "RUCNO" : null, "@k", PlaniranjeDb.Korisnik, "@id", t.ID, "@rv", t.RowVer);
                     if (novi == StatusTaska.Storniran)
                         foreach (int najava in t.Najave.Select(n => n.NajavaID).Distinct()) Prenumerisi(c, tx, najava);
+                    // ATD menja ETA, a ATA polazak sledećeg taska; niz se preračunava od ovog taska.
+                    else PreracunajNiz(c, tx, t);
                     Dogadjaj(c, tx, new[] { t }, "TASK_STATUS", "Task " + t.ID + ": " + StatusTaska.Naziv(t.Status) + " → " + StatusTaska.Naziv(novi) + ".");
                     tx.Commit();
                 }

@@ -592,15 +592,16 @@ namespace Saobracaj.Planiranje.Forme
             TaskOP t = JedanTask();
             if (t == null) return;
             if (t.Status == StatusTaska.Storniran) { EkranOP.Poruka(this, "Storniran task se ne menja."); return; }
-            var dlg = new MaliDijalog("Vremena · task " + t.ID);
+            // ETA se ne unosi: (ATD, a bez njega ETD) + trajanje; sledeći taskovi pravca polaze kad prethodni stigne (ATA, inače ETA).
+            var dlg = new MaliDijalog("Vremena · task " + t.ID + " · ETA = ATD (ili ETD) + " + TaskPravila.TekstTrajanja(t.TrajanjeMin));
             DateTimePicker etd = DatumPrazno(dlg, "ETD (planirani polazak)", t.ETD), atd = DatumPrazno(dlg, "ATD (stvarni polazak)", t.ATD),
-                eta = DatumPrazno(dlg, "ETA (planirani dolazak)", t.ETA), ata = DatumPrazno(dlg, "ATA (stvarni dolazak)", t.ATA);
+                ata = DatumPrazno(dlg, "ATA (stvarni dolazak, prenosi se u ETD sledećeg taska)", t.ATA);
             using (dlg)
             {
                 if (!dlg.Prikazi(this)) return;
             }
-            DateTime? vEtd = Vrednost(etd), vAtd = Vrednost(atd), vEta = Vrednost(eta), vAta = Vrednost(ata);
-            await Radnja(() => TaskRepo.SacuvajVremena(t, vEtd, vAtd, vEta, vAta));
+            DateTime? vEtd = Vrednost(etd), vAtd = Vrednost(atd), vAta = Vrednost(ata);
+            await Radnja(() => TaskRepo.SacuvajVremena(t, vEtd, vAtd, vAta));
         }
 
         private async Task Lansiraj()

@@ -164,6 +164,39 @@ namespace Saobracaj.Planiranje.Pravila
             return delovi;
         }
 
+        // ETA se računa: (ATD, a bez njega ETD) + trajanje taska; bez polaska ostaje kakva jeste.
+        internal static DateTime? RacunajEta(DateTime? etd, DateTime? atd, int trajanjeMin, DateTime? sada)
+        {
+            DateTime? polazak = atd ?? etd;
+            return polazak.HasValue ? Minut(polazak.Value.AddMinutes(trajanjeMin)) : sada;
+        }
+
+        // Vremena niza taskova jednog pravca (redosled kao na ekranu), od taska sa indeksom pocetak:
+        // svakom tasku ETA = (ATD ili ETD) + trajanje, a svaki sledeći otvoren task bez ATD-a polazi (ETD) kad prethodni stigne
+        // (ATA, a bez nje ETA). Završen task se ne menja, ali njegov ATA važi za sledeći. Vraća taskove kojima su se vremena promenila.
+        internal static List<TaskOP> PreracunajNiz(IList<TaskOP> niz, int pocetak, Func<TaskOP, int> trajanje)
+        {
+            var izmenjeni = new List<TaskOP>();
+            for (int i = Math.Max(0, pocetak); i < niz.Count; i++)
+            {
+                TaskOP t = niz[i];
+                if (t.Status == StatusTaska.Zavrsen || t.Status == StatusTaska.Storniran) continue;
+                DateTime? etd = t.ETD;
+                if (i > pocetak && t.Otvoren && !t.ATD.HasValue)
+                {
+                    TaskOP pre = niz[i - 1];
+                    DateTime? dolazak = pre.ATA ?? pre.ETA;
+                    if (dolazak.HasValue) etd = dolazak;
+                }
+                DateTime? eta = RacunajEta(etd, t.ATD, trajanje(t), t.ETA);
+                if (etd == t.ETD && eta == t.ETA) continue;
+                t.ETD = etd;
+                t.ETA = eta;
+                izmenjeni.Add(t);
+            }
+            return izmenjeni;
+        }
+
         // Kraj vožnje za podelu vremena: ETA, a bez nje ETD + vožnja po podrazumevanoj brzini (bez obrade).
         private static DateTime? KrajVoznje(TaskOP t)
         {
