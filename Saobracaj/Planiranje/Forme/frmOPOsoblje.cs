@@ -24,7 +24,15 @@ namespace Saobracaj.Planiranje.Forme
 
         // Faza 2: svi podaci radnika se menjaju u gridu. Stanice su combo kolone (cmbMaticna, cmbTeren) vezane na ID kolone,
         // a same ID kolone se ne prikazuju.
-        private readonly DataGridView tabOsoblje = EkranOP.NovaTabela("RowVer", "MaticnaStanicaID", "TerenStanicaID");
+        // Status iz Delavci i Izmenio ostaju u podacima (DodajRadnika, Sačuvaj), ali se ne prikazuju.
+        private readonly DataGridView tabOsoblje = EkranOP.NovaTabela("RowVer", "MaticnaStanicaID", "TerenStanicaID", "StatusDelavci", "Izmenio");
+        // Filter po stanici: matična ili stanica na terenu (Teren = 1).
+        private readonly ComboBox cbStanica = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220 };
+        private bool punimStanice;
+        // Sortiranje iz zaglavlja (Šifra, Radnik) – pamti se i posle Osveži/Sačuvaj.
+        private string sortOsoba;
+        // Srpski redosled slova (č, ć posle c; đ posle d; š posle s; ž posle z) za sortiranje i spisak stanica.
+        private static readonly System.Globalization.CultureInfo Srpski = SrpskaKultura();
         private readonly DataGridViewComboBoxColumn cmbMaticna = KolonaStanice("cmbMaticna", "MaticnaStanicaID", "Matična stanica");
         private readonly DataGridViewComboBoxColumn cmbTeren = KolonaStanice("cmbTeren", "TerenStanicaID", "Stanica na terenu");
         private readonly KarticaPolja kartOsobe = new KarticaPolja("Radnici u planiranju");
@@ -94,6 +102,9 @@ namespace Saobracaj.Planiranje.Forme
                 poljaOdsustvo.IzvorIzbora("DeSifra", p.Zaposleni, "Naziv", "DeSifra", true);
                 poljaOdsustvo.IzvorIzbora("RazlogID", p.Razlozi, "Naziv", "ID", true);
                 poljaOdsustvo.IzvorIzbora("OdobrioDeSifra", p.Zaposleni.Copy(), "Naziv", "DeSifra", true);
+                PostaviFilterStanica(p.Osobe);
+                p.Osobe.Locale = Srpski;
+                if (sortOsoba != null) p.Osobe.DefaultView.Sort = sortOsoba;
                 tabOsoblje.DataSource = p.Osobe;
                 IzaberiOsobu(izabrana);
                 // Neupisane izmene u matrici se ne gaze osvežavanjem drugog taba.
@@ -255,12 +266,15 @@ namespace Saobracaj.Planiranje.Forme
                 {
                     if (!r.IsNull("TerenStanicaID")) r["TerenStanicaID"] = DBNull.Value;
                     tabOsoblje.InvalidateRow(red);
+                    // Poslednji radnik na terenu: kolona „Stanica na terenu“ se skriva (posle obrade događaja).
+                    BeginInvoke((Action)OsveziKolonuTerena);
                     return;
                 }
                 tabOsoblje.InvalidateRow(red);
-                // Promena tekuće ćelije unutar CellValueChanged nije dozvoljena (ponovni ulaz), pa ide posle obrade događaja.
+                // Promena tekuće ćelije i kolona unutar CellValueChanged nije dozvoljena (ponovni ulaz), pa ide posle obrade događaja.
                 BeginInvoke((Action)(() =>
                 {
+                    OsveziKolonuTerena();
                     if (red >= tabOsoblje.Rows.Count || !tabOsoblje.Rows[red].Visible || !TerenCekiran(red)) return;
                     tabOsoblje.CurrentCell = tabOsoblje.Rows[red].Cells[cmbTeren.Index];
                     tabOsoblje.BeginEdit(true);
@@ -278,6 +292,103 @@ namespace Saobracaj.Planiranje.Forme
         {
             var r = (tabOsoblje.Rows[red].DataBoundItem as DataRowView)?.Row;
             return r != null && Bit(r, "Teren");
+        }
+
+        // Kolona „Stanica na terenu“ se vidi samo kad bar jedan prikazan radnik ima čekiran Teren.
+        private void OsveziKolonuTerena()
+        {
+            bool ima = tabOsoblje.Rows.Cast<DataGridViewRow>().Any(g => g.Visible && TerenCekiran(g.Index));
+            if (cmbTeren.Visible == ima) return;
+            if (!ima && tabOsoblje.CurrentCell != null && tabOsoblje.CurrentCell.OwningColumn == cmbTeren)
+            {
+                tabOsoblje.EndEdit();
+                tabOsoblje.CurrentCell = tabOsoblje.CurrentRow.Cells["Naziv"];
+            }
+            cmbTeren.Visible = ima;
+        }
+
+        private static System.Globalization.CultureInfo SrpskaKultura()
+        {
+            foreach (string ime in new[] { "sr-Latn-RS", "sr-Latn-CS" })
+                try { return System.Globalization.CultureInfo.GetCultureInfo(ime); }
+                catch (System.Globalization.CultureNotFoundException) { }
+            return System.Globalization.CultureInfo.CurrentCulture;
+        }
+
+        // Sortiranje iz menija zaglavlja (Šifra kao broj, Radnik po prezimenu i imenu srpskim redosledom).
+        // Menja se samo redosled prikaza (DataView.Sort): izmene u redovima ostaju, a filteri se ponovo primenjuju.
+        private void SortirajOsobe(DataGridViewColumn kolona, bool rastuce)
+        {
+            var t = tabOsoblje.DataSource as DataTable;
+            if (t == null) return;
+            int? izabrana = IzabranaOsoba;
+            tabOsoblje.EndEdit();
+            sortOsoba = "[" + kolona.DataPropertyName + "] " + (rastuce ? "ASC" : "DESC");
+            t.Locale = Srpski;
+            t.DefaultView.Sort = sortOsoba;
+            PrimeniFilter();
+            IzaberiOsobu(izabrana);
+        }
+
+        // Stavka filtera po stanici.
+        private sealed class StavkaStanice
+        {
+            internal int? ID;
+            internal bool BezMaticne;
+            internal string Naziv;
+            public override string ToString() { return Naziv; }
+        }
+
+        private static int? IdIliNull(DataRow r, string kolona)
+        {
+            return r.IsNull(kolona) ? (int?)null : Convert.ToInt32(r[kolona]);
+        }
+
+        // Spisak filtera: (sve stanice), (bez matične stanice), zatim stanice koje su matične ili stanice na terenu
+        // bar jednog radnika, po nazivu. Izbor se zadržava ako stanica i dalje postoji.
+        private void PostaviFilterStanica(DataTable osobe)
+        {
+            var nazivi = new Dictionary<int, string>();
+            var izvor = cmbMaticna.DataSource as DataTable;
+            if (izvor != null)
+                foreach (DataRow s in izvor.Rows)
+                    if (!s.IsNull("ID")) nazivi[Convert.ToInt32(s["ID"])] = Convert.ToString(s["Naziv"]);
+            var ids = new HashSet<int>();
+            foreach (DataRow o in osobe.Rows)
+            {
+                int? m = IdIliNull(o, "MaticnaStanicaID"), t = IdIliNull(o, "TerenStanicaID");
+                if (m.HasValue) ids.Add(m.Value);
+                if (t.HasValue && Bit(o, "Teren")) ids.Add(t.Value);
+            }
+            var stanice = ids.Select(id => new StavkaStanice { ID = id, Naziv = nazivi.ContainsKey(id) ? nazivi[id] : "stanica ID " + id })
+                .OrderBy(s => s.Naziv, StringComparer.Create(Srpski, true)).ToList();
+
+            var bila = cbStanica.SelectedItem as StavkaStanice;
+            punimStanice = true;
+            try
+            {
+                cbStanica.Items.Clear();
+                cbStanica.Items.Add(new StavkaStanice { Naziv = "(sve stanice)" });
+                cbStanica.Items.Add(new StavkaStanice { BezMaticne = true, Naziv = "(bez matične stanice)" });
+                foreach (StavkaStanice s in stanice) cbStanica.Items.Add(s);
+                int i = 0;
+                if (bila != null && bila.BezMaticne) i = 1;
+                else if (bila != null && bila.ID.HasValue)
+                {
+                    int k = stanice.FindIndex(s => s.ID == bila.ID);
+                    if (k >= 0) i = k + 2;
+                }
+                cbStanica.SelectedIndex = i;
+            }
+            finally { punimStanice = false; }
+        }
+
+        private bool ProlaziStanicu(DataRow r)
+        {
+            var s = cbStanica.SelectedItem as StavkaStanice;
+            if (s == null || (!s.BezMaticne && !s.ID.HasValue)) return true;
+            if (s.BezMaticne) return r.IsNull("MaticnaStanicaID");
+            return IdIliNull(r, "MaticnaStanicaID") == s.ID || (Bit(r, "Teren") && IdIliNull(r, "TerenStanicaID") == s.ID);
         }
 
         // Filteri iznad grida: Aktivni/Svi, uloge (unija – radnik sa bilo kojom čekiranom ulogom) i deo imena.
@@ -300,9 +411,11 @@ namespace Saobracaj.Planiranje.Forme
                     if (r == null) continue;
                     bool vidi = (!samoAktivni || Bit(r, "Aktivan"))
                         && (uloge.Length == 0 || uloge.Any(u => Bit(r, u)))
-                        && (ime.Length == 0 || Saobracaj.Agenti_jobs.StationNames.Normalize(Convert.ToString(r["Naziv"])).Contains(ime));
+                        && (ime.Length == 0 || Saobracaj.Agenti_jobs.StationNames.Normalize(Convert.ToString(r["Naziv"])).Contains(ime))
+                        && ProlaziStanicu(r);
                     if (g.Visible != vidi) g.Visible = vidi;
                 }
+                OsveziKolonuTerena();
                 IzaberiOsobu(izabrana);
                 if (tabOsoblje.CurrentCell == null)
                 {
@@ -342,6 +455,7 @@ namespace Saobracaj.Planiranje.Forme
             // Novi radnik mora biti vidljiv: filteri se vraćaju na sve uloge i bez imena.
             foreach (CheckBox u in cekUloge) u.Checked = false;
             txtIme.Text = "";
+            if (cbStanica.Items.Count > 0) cbStanica.SelectedIndex = 0;   // nov radnik nema matičnu stanicu
             await Osvezi();
             IzaberiOsobu(sifra);
             EkranOP.Poruka(this, "Radnik je dodat kao aktivan. Čekirajte uloge i izaberite matičnu stanicu, pa Sačuvaj.");

@@ -56,15 +56,42 @@ namespace Saobracaj.Agenti_jobs
         private bool filling;
         private string active = "";
         private readonly Dictionary<string, string> captions = new Dictionary<string, string>();
+        private readonly Dictionary<string, string> postavljeni = new Dictionary<string, string>();   // poslednji naslov koji je postavio filter
+        // Sortiranje iz istog menija (iznad filtera) – samo za tabele koje postave MozeSortiranje i Sortiraj; ostale tabele ga nemaju.
+        private readonly ToolStripMenuItem sortRastuce = new ToolStripMenuItem("Sortiraj rastuće");
+        private readonly ToolStripMenuItem sortOpadajuce = new ToolStripMenuItem("Sortiraj opadajuće");
+        private readonly ToolStripSeparator sortCrta = new ToolStripSeparator();
+        private DataGridViewColumn sortKolona;
+        public Func<DataGridViewColumn, bool> MozeSortiranje;
+        public Action<DataGridViewColumn, bool> Sortiraj;   // true = rastuće
+
+        public static GridColumnFilters Za(DataGridView grid)
+        {
+            GridColumnFilters filter;
+            return Instances.TryGetValue(grid, out filter) ? filter : null;
+        }
+
         public GridColumnFilters(DataGridView target)
         {
             grid = target;
             Instances.Remove(grid);
             Instances.Add(grid, this);
+            popup.Items.Add(sortRastuce);
+            popup.Items.Add(sortOpadajuce);
+            popup.Items.Add(sortCrta);
+            sortRastuce.Click += (s, e) => SortirajKolonu(true);
+            sortOpadajuce.Click += (s, e) => SortirajKolonu(false);
             popup.Items.Add(input);
             popup.Items.Add("Obriši filter", null, clearFilter_Click);
             popup.Items.Add("Vrati sve", null, resetFilters_Click);
             input.TextChanged += input_TextChanged;
+        }
+
+        private void SortirajKolonu(bool rastuce)
+        {
+            DataGridViewColumn kolona = sortKolona;
+            popup.Close();
+            if (kolona != null && Sortiraj != null) Sortiraj(kolona, rastuce);
         }
 
         private void clearFilter_Click(object sender, EventArgs e)
@@ -153,6 +180,9 @@ namespace Saobracaj.Agenti_jobs
             filling = true;
             input.Text = filters.ContainsKey(active) ? filters[active] : "";
             filling = false;
+            bool sort = Sortiraj != null && MozeSortiranje != null && MozeSortiranje(col);
+            sortKolona = sort ? col : null;
+            sortRastuce.Available = sortOpadajuce.Available = sortCrta.Available = sort;
             var rect = grid.GetCellDisplayRectangle(e.ColumnIndex, -1, true);
             popup.Show(grid, new Point(Math.Max(0, rect.Left), rect.Bottom));
             input.Focus();
@@ -188,9 +218,14 @@ namespace Saobracaj.Agenti_jobs
                     continue;
                 }
 
-                if (!captions.ContainsKey(key))
-                    captions[key] = col.HeaderText.Split('\n')[0];
-                col.HeaderText = captions[key] + (filters.ContainsKey(key) ? "\nFilter: " + filters[key] : "");
+                // Naslov se pamti po koloni. Ako ga je forma u međuvremenu promenila (npr. „DeSifra“ → „Šifra“ posle vezivanja),
+                // pamti se novi naslov – inače bi filter vratio ime polja iz baze.
+                string ime = string.IsNullOrEmpty(col.Name) ? key : col.Name;
+                string postavljen;
+                if (!captions.ContainsKey(ime) || !postavljeni.TryGetValue(ime, out postavljen) || postavljen != col.HeaderText)
+                    captions[ime] = col.HeaderText.Split('\n')[0];
+                col.HeaderText = captions[ime] + (filters.ContainsKey(key) ? "\nFilter: " + filters[key] : "");
+                postavljeni[ime] = col.HeaderText;
                 col.SortMode = DataGridViewColumnSortMode.NotSortable;
                 col.ToolTipText = "Klik za pretragu ove kolone. Vrati sve je u meniju desnog klika.";
             }
