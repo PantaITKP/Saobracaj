@@ -84,6 +84,7 @@ namespace Saobracaj.Planiranje.Pravila
         internal string Detalj;         // npr. „Subotica granica – Radinac“
         internal string NajblizaNaziv;  // za DIUM_NAJBLIZA: stanica čiji km važi
         internal decimal? NajblizaKm;   // i njena udaljenost po mreži
+        internal decimal KmBezDium;     // deo Km po mrežnom km u Crnoj Gori (samo deonice bez tarifnog km iz OP_052); Izvor null kad nema ni dela u Srbiji ni tarife CG
 
         internal string Tekst
         {
@@ -94,9 +95,12 @@ namespace Saobracaj.Planiranje.Pravila
         {
             get
             {
-                return Izvor == IzvorDiumNajbliza
+                string cg = KmBezDium > 0 ? "mrežni km u Crnoj Gori " + KmBezDium.ToString("N1") : null;
+                if (Izvor == null) return cg;
+                string srb = Izvor == IzvorDiumNajbliza
                     ? "po najbližoj stanici " + NajblizaNaziv + ", " + (NajblizaKm ?? 0).ToString("N1") + " km po mreži"
                     : OpisIzvora(Izvor);
+                return cg == null ? srb : srb + " + " + cg;
             }
         }
 
@@ -138,6 +142,11 @@ namespace Saobracaj.Planiranje.Pravila
         internal const decimal PodrazumevanoNajblizaMaxKm = 50;
         // Keš mrežnih rastojanja od stanice do svih stanica (za najbližu).
         internal readonly Dictionary<int, Dictionary<int, decimal>> MrezaOd = new Dictionary<int, Dictionary<int, decimal>>();
+        // Stanice Crne Gore (crnogorskog DIUM nema); deo rute kroz njih ide po tarifnim km iz ST 34 (TarifaVezeCG).
+        internal readonly HashSet<int> StaniceBezDium = new HashSet<int>();
+        // Tarifni km deonica u CG (OP_MrezaVeza.KmKomercijalno, KmKomIzvor = ST34_CG, OP_052): ST 34 pruga 14 i ogranci.
+        // Deonica bez tarifnog km ide po mrežnom km, kao i pre OP_052.
+        internal readonly Dictionary<int, decimal> TarifaVezeCG = new Dictionary<int, decimal>();
 
         internal static string Kljuc(int stanicaId, string granica) { return stanicaId + "|" + granica; }
         internal static string KljucTranzita(string a, string b) { return a + "|" + b; }
@@ -268,6 +277,8 @@ namespace Saobracaj.Planiranje.Pravila
         internal static KmKomercijalno KomercijalnoPoRuti(KomercijalnaRastojanja kom, int od, List<DeonicaRute> ruta)
         {
             if (kom == null || !kom.Ucitana) return new KmKomercijalno { Razlog = "komercijalna rastojanja nisu učitana (OP_036)" };
+            if (ImaDeoBezDium(kom, od, ruta))
+                return SaDelomBezDium(kom, od, ruta, (x, y, deo) => KomercijalnoPoRuti(kom, x, deo));
             var stanice = new List<int> { od };
             var kmOd = new List<decimal> { 0 };
             foreach (DeonicaRute d in ruta) { stanice.Add(d.DoID); kmOd.Add(kmOd[kmOd.Count - 1] + d.Km); }
@@ -307,6 +318,81 @@ namespace Saobracaj.Planiranje.Pravila
                 Km = ukupno,
                 Izvor = KmKomercijalno.IzvorPoRuti,
                 Detalj = "po izabranoj ruti, " + delovi.Count + (delovi.Count == 1 ? " deo" : " delova") + ": " + string.Join("; ", delovi)
+            };
+        }
+
+        private static bool UDrzaviBezDium(KomercijalnaRastojanja kom, int od, DeonicaRute d)
+        {
+            return kom.StaniceBezDium.Contains(od) || kom.StaniceBezDium.Contains(d.DoID);
+        }
+
+        private static bool ImaDeoBezDium(KomercijalnaRastojanja kom, int od, List<DeonicaRute> ruta)
+        {
+            if (kom.StaniceBezDium.Count == 0 || ruta == null) return false;
+            int pre = od;
+            foreach (DeonicaRute d in ruta)
+            {
+                if (UDrzaviBezDium(kom, pre, d)) return true;
+                pre = d.DoID;
+            }
+            return false;
+        }
+
+        // Ruta sa delom u Crnoj Gori (odluka korisnika 04.12.2026, crnogorskog DIUM nema): deo u Srbiji po DIUM do granične tačke
+        // (Vrbnica gr. je granica DIUM „Prijepolje teretna granica“), deo u CG po tarifnim km iz ST 34 (OP_052; zbir po deonicama,
+        // zaokružen na ceo km), i to se sabira. Deonica CG bez tarifnog km (pre OP_052) ide po mrežnom km.
+        // srbija(od, do, deonice) računa deo u Srbiji; bez njegovog km ruta nema komercijalni km.
+        private static KmKomercijalno SaDelomBezDium(KomercijalnaRastojanja kom, int od, List<DeonicaRute> ruta, Func<int, int, List<DeonicaRute>, KmKomercijalno> srbija)
+        {
+            decimal kmCg = 0, kmCgTarifa = 0;
+            var srb = new List<KmKomercijalno>();
+            var delovi = new List<string>();
+            int i = 0, pocetak = od;
+            while (i < ruta.Count)
+            {
+                bool cg = UDrzaviBezDium(kom, pocetak, ruta[i]);
+                var deo = new List<DeonicaRute>();
+                int kraj = pocetak;
+                while (i < ruta.Count && UDrzaviBezDium(kom, kraj, ruta[i]) == cg) { deo.Add(ruta[i]); kraj = ruta[i].DoID; i++; }
+                if (cg)
+                {
+                    decimal tarifa = 0, mreza = 0, t;
+                    foreach (DeonicaRute d in deo)
+                        if (kom.TarifaVezeCG.TryGetValue(d.VezaID, out t)) tarifa += t; else mreza += d.Km;
+                    tarifa = Math.Round(tarifa, 0, MidpointRounding.AwayFromZero);
+                    kmCgTarifa += tarifa;
+                    kmCg += mreza;
+                    if (mreza == 0)
+                        delovi.Add("Crna Gora " + tarifa.ToString("N0") + " km tarifno (ST 34)");
+                    else if (tarifa == 0)
+                        delovi.Add("Crna Gora " + mreza.ToString("N1") + " km po mreži");
+                    else
+                        delovi.Add("Crna Gora " + tarifa.ToString("N0") + " km tarifno (ST 34) + " + mreza.ToString("N1") + " km po mreži");
+                }
+                else
+                {
+                    KmKomercijalno s = srbija(pocetak, kraj, deo);
+                    if (!s.Km.HasValue)
+                        return new KmKomercijalno { Razlog = s.Razlog, Detalj = "deo rute u Srbiji nema komercijalni km: " + s.Detalj };
+                    srb.Add(s);
+                    delovi.Add("Srbija " + s.Tekst + " km (" + s.IzvorOpis + (s.Detalj != null ? ", " + s.Detalj : "") + ")");
+                }
+                pocetak = kraj;
+            }
+            KmKomercijalno slabiji = srb.OrderBy(s => KmKomercijalno.Pouzdanost(s.Izvor)).FirstOrDefault();
+            // Tarifni km CG su iz ST 34 (izvor STP34); za stavku važi slabiji od izvora Srbije i STP34.
+            string izvor = slabiji == null ? null : slabiji.Izvor;
+            if (kmCgTarifa > 0 && (izvor == null || KmKomercijalno.Pouzdanost(KmKomercijalno.IzvorStp34) < KmKomercijalno.Pouzdanost(izvor)))
+                izvor = KmKomercijalno.IzvorStp34;
+            bool najbliza = slabiji != null && izvor == slabiji.Izvor;
+            return new KmKomercijalno
+            {
+                Km = srb.Sum(s => s.Km.Value) + kmCgTarifa + Math.Round(kmCg, 1, MidpointRounding.AwayFromZero),
+                Izvor = izvor,
+                NajblizaNaziv = najbliza ? slabiji.NajblizaNaziv : null,
+                NajblizaKm = najbliza ? slabiji.NajblizaKm : null,
+                KmBezDium = Math.Round(kmCg, 1, MidpointRounding.AwayFromZero),
+                Detalj = string.Join("; ", delovi) + (kmCg > 0 ? " (crnogorskog DIUM nema)" : " (Crna Gora po ST 34, pruga 14)")
             };
         }
 
@@ -364,6 +450,11 @@ namespace Saobracaj.Planiranje.Pravila
         {
             if (kom == null || !kom.Ucitana)
                 return new KmKomercijalno { Razlog = "komercijalna rastojanja nisu učitana (OP_036)" };
+            if (graf != null && (kom.StaniceBezDium.Contains(a) || kom.StaniceBezDium.Contains(b)))
+            {
+                List<DeonicaRute> ruta = graf.Najkraca(a, b);
+                if (ruta != null) return SaDelomBezDium(kom, a, ruta, (x, y, deo) => Komercijalno(kom, x, y, graf));
+            }
             string ga, gb;
             kom.GranicaStanice.TryGetValue(a, out ga);
             kom.GranicaStanice.TryGetValue(b, out gb);

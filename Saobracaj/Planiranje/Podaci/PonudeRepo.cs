@@ -296,6 +296,17 @@ namespace Saobracaj.Planiranje.Podaci
                     "ORDER BY CASE WHEN Naziv LIKE N'% (po DIUM %' THEN 1 ELSE 0 END, ID");
             if (!t.Columns.Contains("UIC")) return k;
             k.Ucitana = true;
+            // Crna Gora nema DIUM: deo rute u CG ide po tarifnim km iz ST 34 (OP_052), a bez njih po mrežnom km (odluka korisnika 04.12.2026).
+            using (var c = Db.Open())
+            {
+                // RegKljuc CG: i za stanice CG koje su preuzete iz dbo.stanice i zadržale svoju oznaku države (OP_049).
+                foreach (DataRow r in Db.Table(c, null, "SELECT ID FROM planiranje.OP_Stanice WHERE Drzava = N'MNE' OR RegKljuc LIKE N'CG:%'").Rows)
+                    k.StaniceBezDium.Add(Convert.ToInt32(r["ID"]));
+                // Tarifni km deonica u CG iz ST 34 (OP_052); bez OP_052 prazno, pa deo u CG ide po mrežnom km.
+                foreach (DataRow r in Db.Table(c, null,
+                    "SELECT ID, KmKomercijalno FROM planiranje.OP_MrezaVeza WHERE Aktivna = 1 AND KmKomIzvor = N'ST34_CG' AND KmKomercijalno IS NOT NULL").Rows)
+                    k.TarifaVezeCG[Convert.ToInt32(r["ID"])] = Convert.ToDecimal(r["KmKomercijalno"]);
+            }
             foreach (DataRow r in t.Rows)
             {
                 string g = Convert.ToString(r["GranicaSifra"]).Trim();

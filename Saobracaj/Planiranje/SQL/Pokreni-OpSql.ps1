@@ -6,7 +6,7 @@ param(
 # - Skripta se deli po redovima GO; svi delovi idu kroz istu konekciju (transakcija i #tabele traju).
 # - Bez -Potvrdi skripta radi probu: red "INSERT #Cfg VALUES (0); -- POTVRDI" ostaje 0 (ROLLBACK).
 #   Sa -Potvrdi taj red postaje 1 (COMMIT, ako provere u skripti prodju).
-# - Odbija skriptu sa DROP TABLE/DATABASE/SCHEMA, TRUNCATE, RESTORE, ALTER DATABASE, DROP COLUMN
+# - Odbija skriptu sa DROP TABLE (osim privremenih #tabela)/DATABASE/SCHEMA, TRUNCATE, RESTORE, ALTER DATABASE, DROP COLUMN
 #   i DELETE bez WHERE (zabrane koraka 2). Komentari se ne proveravaju.
 # - Konekcioni string se nikad ne ispisuje.
 $ErrorActionPreference = 'Stop'
@@ -15,7 +15,7 @@ $tekst = [IO.File]::ReadAllText((Resolve-Path $Fajl), [Text.Encoding]::UTF8)
 $bez = [regex]::Replace($tekst, '(?s)/\*.*?\*/', '')
 $bez = [regex]::Replace($bez, '(?m)--.*$', '')
 $bez = [regex]::Replace($bez, "(?s)N?'(?:[^']|'')*'", "''")
-$zabrane = @('\bDROP\s+TABLE\b', '\bDROP\s+DATABASE\b', '\bDROP\s+SCHEMA\b', '\bTRUNCATE\b', '\bRESTORE\b', '\bALTER\s+DATABASE\b', '\bDROP\s+COLUMN\b')
+$zabrane = @('\bDROP\s+TABLE\s+(?!#)','\bDROP\s+DATABASE\b', '\bDROP\s+SCHEMA\b', '\bTRUNCATE\b', '\bRESTORE\b', '\bALTER\s+DATABASE\b', '\bDROP\s+COLUMN\b')
 foreach ($z in $zabrane) { if ($bez -match "(?i)$z") { throw "Skripta sadrzi zabranjenu naredbu ($z) - ne pokrece se." } }
 foreach ($m in [regex]::Matches($bez, '(?is)\bDELETE\b(.*?)(;|\bGO\b|$)')) {
     if ($m.Groups[1].Value -notmatch '(?i)\bWHERE\b') { throw 'Skripta sadrzi DELETE bez WHERE - ne pokrece se.' }

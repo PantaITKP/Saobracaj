@@ -314,7 +314,7 @@ namespace Saobracaj.Planiranje.Forme
                     string kom = r.Kom == null ? "" : r.Kom.Km.HasValue ? " · kom. " + r.Kom.Tekst : " · kom. nema";
                     string natpis = pravac + "Ruta " + (i + 1) + " · " + r.Km.ToString("N0") + " km" + kom;
                     string opis = pravac + "Ruta " + (i + 1) + ": mreža " + r.Km.ToString("N1") + " km"
-                        + (r.Kom == null ? "" : r.Kom.Km.HasValue ? ", komercijalno " + r.Kom.Tekst + " km (" + KmKomercijalno.OpisIzvora(r.Kom.Izvor) + ")" : ", komercijalno nema: " + r.Kom.Razlog)
+                        + (r.Kom == null ? "" : r.Kom.Km.HasValue ? ", komercijalno " + r.Kom.Tekst + " km (" + r.Kom.IzvorOpis + ")" : ", komercijalno nema: " + r.Kom.Razlog)
                         + ". Klik bira rutu.";
                     lista.Add(Tuple.Create(natpis, opis, r.Deonice.Select(d => d.VezaID).ToList()));
                 }
@@ -543,6 +543,10 @@ namespace Saobracaj.Planiranje.Forme
                 foreach (string n in saKom.Where(x => x.Izvor == KmKomercijalno.IzvorDiumNajbliza)
                              .Select(x => x.NajblizaNaziv + " (" + (x.NajblizaKm ?? 0).ToString("N1") + " km po mreži)" + (x == km.Kom1 ? "" : ", pravac 2, ne utiče na cenu")).Distinct())
                     upozorenjaKom.Add("Stanica nema svoj komercijalni km: važi km najbliže stanice " + n + ".");
+            if (osnov == PonudaStavkaOP.OsnovKomercijalni)
+                foreach (KmKomercijalno x in saKom.Where(x => x.KmBezDium > 0))
+                    upozorenjaKom.Add("Deo rute u Crnoj Gori (" + x.KmBezDium.ToString("N1") + " km) je po mrežnom km, jer crnogorskog DIUM nema"
+                        + (x == km.Kom1 ? "" : " (pravac 2, ne utiče na cenu)") + ".");
             if (osnov == PonudaStavkaOP.OsnovKomercijalni && kmKom1.HasValue && km.Kom1.Izvor == KmKomercijalno.IzvorPoRuti)
                 upozorenjaKom.Add("Izabrana je alternativna ruta: komercijalni km je sabran po njoj (DIUM i ST 34), a ne po tarifi između krajnjih stanica.");
             string upozorenjeKom = upozorenjaKom.Count == 0 ? null : string.Join(" ", upozorenjaKom);

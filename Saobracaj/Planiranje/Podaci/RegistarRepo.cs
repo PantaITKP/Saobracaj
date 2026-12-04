@@ -69,7 +69,9 @@ namespace Saobracaj.Planiranje.Podaci
             var lista = new List<PovezivanjeRegistra.StanicaZaVezu>();
             using (var c = Db.Open())
                 foreach (DataRow r in Db.Table(c, null,
-                    "SELECT ID, Naziv, UIC, SifraIZS, RegKljuc, NazivRegistar, AltNazivi FROM planiranje.OP_Stanice WHERE (Aktivna = 1 OR RegKljuc IS NOT NULL) AND DuplikatOd IS NULL ORDER BY ID").Rows)
+                    // Stanice Crne Gore (OP_049, RegKljuc CG:...) nisu u Registru Srbije, pa se uvozom ne vezuju po nazivu.
+                    "SELECT ID, Naziv, UIC, SifraIZS, RegKljuc, NazivRegistar, AltNazivi FROM planiranje.OP_Stanice WHERE (Aktivna = 1 OR RegKljuc IS NOT NULL) AND DuplikatOd IS NULL " +
+                    "AND ISNULL(RegKljuc, N'') NOT LIKE N'CG:%' ORDER BY ID").Rows)
                     lista.Add(new PovezivanjeRegistra.StanicaZaVezu
                     {
                         ID = Convert.ToInt32(r["ID"]),
@@ -110,7 +112,7 @@ namespace Saobracaj.Planiranje.Podaci
                     "SELECT p.Kategorija, p.RedniBroj, m.Naziv, m.Aktivno, m.Klasa, m.VmaxDesni, m.VmaxLevi, m.MaxDuzinaVozaAB, m.MaxDuzinaVozaBA " +
                     "FROM planiranje.OP_PrugaMesto m JOIN planiranje.OP_Pruga p ON p.ID = m.PrugaID " +
                     "JOIN planiranje.OP_RegistarVerzija v ON v.ID = p.RegistarVerzijaID " +
-                    "WHERE v.Status = N'VAZECA' AND p.RedniBroj IS NOT NULL ORDER BY p.ID, m.RB").Rows)
+                    "WHERE v.Status = N'VAZECA' AND p.RedniBroj IS NOT NULL" + SamoSrbija(c, null, "v.") + " ORDER BY p.ID, m.RB").Rows)
                     lista.Add(new MestoZaPoredjenje
                     {
                         // Isti ključ kao PrugaRegistra.Kljuc: broj iz Registra, i kad je u bazi broj u stotinama (OP_028).
@@ -136,7 +138,8 @@ namespace Saobracaj.Planiranje.Podaci
                 try
                 {
                     Db.Lock(c, tx, "OP_Registar");
-                    DataTable pret = Db.Table(c, tx, "SELECT ID FROM planiranje.OP_RegistarVerzija WHERE Status=N'VAZECA'");
+                    // Registar.xlsx je Registar Srbije: arhivira se samo srpska važeća verzija, a Crna Gora (OP_049) ostaje.
+                    DataTable pret = Db.Table(c, tx, "SELECT ID FROM planiranje.OP_RegistarVerzija WHERE Status=N'VAZECA'" + SamoSrbija(c, tx, ""));
                     object prethodna = pret.Rows.Count == 0 ? null : pret.Rows[0]["ID"];
                     if (prethodna != null)
                         using (var cmd = Db.Command(c, tx, "UPDATE planiranje.OP_RegistarVerzija SET Status=N'ARHIVA' WHERE ID=@id", "@id", prethodna))
@@ -309,6 +312,13 @@ namespace Saobracaj.Planiranje.Podaci
                     "@ns", (object)m.NagibStanice, "@mr", (object)m.MinPoluprecnikM, "@nv", (object)m.NadmorskaVisina))
                     cmd.ExecuteNonQuery();
             }
+        }
+
+        // OP_049: OP_RegistarVerzija.Drzava, važeća verzija po državi (SRB, MNE). Pre OP_049 kolone nema i sve verzije su srpske.
+        private static string SamoSrbija(SqlConnection c, SqlTransaction tx, string alias)
+        {
+            bool ima = Db.Table(c, tx, "SELECT COL_LENGTH(N'planiranje.OP_RegistarVerzija', N'Drzava') AS D").Rows[0]["D"] != DBNull.Value;
+            return ima ? " AND " + alias + "Drzava = N'SRB'" : "";
         }
 
         private static string Skrati(string s, int n)
