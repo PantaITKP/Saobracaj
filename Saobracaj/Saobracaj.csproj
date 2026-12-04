@@ -2418,6 +2418,7 @@
     <Compile Include="Planiranje\Kontrole\GanttPanel.cs">
       <SubType>Component</SubType>
     </Compile>
+    <Compile Include="Planiranje\Kontrole\FilterKolone.cs" />
     <Compile Include="Planiranje\Kontrole\RasporedLokomotiva.cs">
       <SubType>UserControl</SubType>
     </Compile>

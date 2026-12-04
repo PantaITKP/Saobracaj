@@ -26,6 +26,11 @@ namespace Saobracaj.Planiranje.Pravila
         internal string Turnus;
         internal bool Auto;
         internal bool SamoDomicilna;
+        // Za oznaku na gantogramu osoblja (MŠ-A-Z-I-Š); ponuda ih ne proverava.
+        internal bool Pomocnik;
+        internal bool Lekarski;
+        internal bool PeriodicniIspit;
+        internal bool Skolovanje;
     }
 
     internal sealed class KvalifikacijaOsobe

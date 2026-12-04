@@ -25,7 +25,7 @@ namespace Saobracaj.Planiranje.Podaci
             {
                 foreach (DataRow r in Db.Table(c, null,
                     "SELECT o.DeSifra, o.Naziv, o.Telefon, o.Email, p.Masinovodja, p.PregledacKola, p.Manevrista, p.Vozovodja, p.MasinovodjaManevre, p.Aktivan, p.MaticnaStanicaID, " +
-                    "p.Teren, p.TerenStanicaID, p.Auto, p.SamoDomicilna, " +
+                    "p.Teren, p.TerenStanicaID, p.Auto, p.SamoDomicilna, p.PomocnikMasinovodje, p.Lekarski, p.PeriodicniIspit, p.Skolovanje, " +
                     "(SELECT TOP 1 t.Naziv FROM planiranje.OP_OsobljeTurnus d JOIN planiranje.OP_Turnus t ON t.ID = d.TurnusID WHERE d.DeSifra = o.DeSifra ORDER BY d.Od DESC) AS Turnus " +
                     "FROM planiranje.OP_OsobljePlan p JOIN planiranje.OP_vOsoblje o ON o.DeSifra = p.DeSifra WHERE p.Aktivan = 1 ORDER BY o.Naziv").Rows)
                     k.Osobe.Add(new OsobaPlan
@@ -45,7 +45,11 @@ namespace Saobracaj.Planiranje.Podaci
                         TerenID = PlanRepo.Ceo(r, "TerenStanicaID"),
                         Turnus = Txt(r, "Turnus"),
                         Auto = !r.IsNull("Auto") && Convert.ToBoolean(r["Auto"]),
-                        SamoDomicilna = !r.IsNull("SamoDomicilna") && Convert.ToBoolean(r["SamoDomicilna"])
+                        SamoDomicilna = !r.IsNull("SamoDomicilna") && Convert.ToBoolean(r["SamoDomicilna"]),
+                        Pomocnik = !r.IsNull("PomocnikMasinovodje") && Convert.ToBoolean(r["PomocnikMasinovodje"]),
+                        Lekarski = !r.IsNull("Lekarski") && Convert.ToBoolean(r["Lekarski"]),
+                        PeriodicniIspit = !r.IsNull("PeriodicniIspit") && Convert.ToBoolean(r["PeriodicniIspit"]),
+                        Skolovanje = !r.IsNull("Skolovanje") && Convert.ToBoolean(r["Skolovanje"])
                     });
                 // Dorada 2: poznavanje pruge sa delom Od–Do; ponuda proverava svaku deonicu puta.
                 foreach (DataRow r in Db.Table(c, null, "SELECT DeSifra, PrugaID, VaziDo, OdStanicaID, DoStanicaID FROM planiranje.OP_OsobljePruga").Rows)

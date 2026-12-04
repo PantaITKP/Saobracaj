@@ -28,7 +28,7 @@ namespace Saobracaj.Planiranje.Forme
         private readonly CheckBox chkSve = new CheckBox { AutoSize = true };
         private readonly CheckBox chkSati = new CheckBox { Text = "Po satima", AutoSize = true };
         private readonly Label lblStanje = new Label { AutoSize = true };
-        private readonly Label lblLegenda = new Label { Dock = DockStyle.Bottom, Height = Theme.Dp(40) };
+        private readonly Label lblLegenda = new Label { Dock = DockStyle.Bottom, Height = Theme.Dp(56) };
         // Samo za lokomotive: izbor koje se vide na gantogramu (lista za čekiranje levo, uključuje se opcijom „Izbor lokomotiva“).
         private readonly CheckBox chkIzbor = new CheckBox { Text = "Izbor lokomotiva", AutoSize = true };
         private readonly Panel pnlIzbor = new Panel { Dock = DockStyle.Left, Width = Theme.Dp(230), Visible = false };
@@ -37,6 +37,24 @@ namespace Saobracaj.Planiranje.Forme
         private static readonly HashSet<int?> sakrivene = new HashSet<int?>();
         private bool punimIzbor;
         private int skriveno;
+        // Samo za osoblje: filter uloga kao na tabu Osobe (unija; bez čekiranja – sve). Tag je kolona u OP_OsobljePlan.
+        private readonly CheckBox[] cekUloge =
+        {
+            new CheckBox { Text = "Mašinovođa", Tag = "Masinovodja", AutoSize = true }, new CheckBox { Text = "Pregledač kola", Tag = "PregledacKola", AutoSize = true },
+            new CheckBox { Text = "Vozovođa", Tag = "Vozovodja", AutoSize = true }, new CheckBox { Text = "Manevrista", Tag = "Manevrista", AutoSize = true },
+            new CheckBox { Text = "Pomoćnik mašinovođe", Tag = "PomocnikMasinovodje", AutoSize = true }, new CheckBox { Text = "Mašinovođa manevre", Tag = "MasinovodjaManevre", AutoSize = true }
+        };
+        // Samo za osoblje: kolone levo (matična stanica, stanica na terenu, turnus), Excel filteri (kolona → izabrane vrednosti;
+        // -1 = radnik) i sortiranje. Važe do zatvaranja programa, i posle ponovnog otvaranja gantograma.
+        private static readonly string[] nasloviKolona = { "Matična stanica", "Stanica na terenu", "Turnus" };
+        private static readonly bool[] vidljiveKolone = { true, false, false };
+        private static readonly Dictionary<int, HashSet<string>> filteriKolona = new Dictionary<int, HashSet<string>>();
+        private static int sortKolona = -2;
+        private static bool sortOpadajuce;
+        // Redovi osoba pre filtera kolona (za liste vrednosti u filteru).
+        private List<GanttRed> kandidati = new List<GanttRed>();
+        private static readonly Color Bolovanje = ColorTranslator.FromHtml("#C0392B");
+        private static readonly Color Godisnji = ColorTranslator.FromHtml("#2E86C1");
 
         private PlanKontekst kontekst;
         private List<TaskOP> taskovi;
@@ -68,18 +86,28 @@ namespace Saobracaj.Planiranje.Forme
             var stavke = new List<Control> { new Label { Text = "Od", AutoSize = true }, dtOd, new Label { Text = "Do", AutoSize = true }, dtDo, osvezi, chkSve, chkSati };
             if (v == Vrsta.Lokomotive) stavke.Add(chkIzbor);
             stavke.Add(lblStanje);
+            if (v == Vrsta.Osoblje)
+            {
+                // Uloge idu u novi red trake.
+                var uloge = new Label { Text = "Uloge:", AutoSize = true };
+                stavke.Add(uloge);
+                stavke.AddRange(cekUloge);
+                foreach (CheckBox c in cekUloge) c.CheckedChanged += (s, e) => Prikazi();
+            }
             foreach (Control c in stavke)
             {
                 c.Margin = new Padding(0, c is Label ? Theme.Dp(6) : Theme.Dp(2), Theme.Dp(8), 0);
                 traka.Controls.Add(c);
             }
+            if (v == Vrsta.Osoblje) traka.SetFlowBreak(lblStanje, true);
             ThemeApplier.StilDugmeta(osvezi, false);
             lblStanje.ForeColor = Theme.TekstSporedni;
             lblLegenda.ForeColor = Theme.TekstSporedni;
             lblLegenda.Padding = new Padding(Theme.Dp(8), Theme.Dp(4), Theme.Dp(8), 0);
             lblLegenda.Text = v == Vrsta.Lokomotive
                 ? "Red lokomotive je zbir njenih traka, a trake su redovi ispod nje; klik na lokomotivu levo ili dvoklik na njen red je skuplja ili širi. „Izbor lokomotiva“: čekirane se vide na gantogramu. Puna traka: task (vučna), tamna: task (potisak), isprekidana: posao sa nedeljnog plana bez taska, šrafirana: servis ili namenska. Žut okvir: preklapanje. Dvoklik na task ga bira na ekranu Taskovi. Točkić pomera redove, srednji taster ceo prikaz."
-                : "Zelena: smena, puna traka: zadatak (task ili posao), šrafirana: odsustvo, isprekidana (red „Nepopunjena radna mesta“): radno mesto taska bez osobe. Žut okvir: preklapanje zadataka. Dvoklik na task ga bira na ekranu Taskovi.";
+                : "Klik na zaglavlje kolone levo (Radnik, Matična stanica…): sortiranje i filter kao u Excelu; desni klik: izbor kolona i poništavanje filtera. Ispod imena: uloge (MŠ mašinovođa, PK pregledač kola, VZ vozovođa, MN manevrista, PM pomoćnik mašinovođe, MM mašinovođa manevre), A auto, Z važeći lekarski pregled, I položen periodični ispit, Š školovanje. "
+                  + "Zelena: smena, puna traka: zadatak (task ili posao), šrafirana: odsustvo (crvena bolovanje, plava godišnji odmor, siva ostalo), isprekidana (red „Nepopunjena radna mesta“): radno mesto taska bez osobe. Žut okvir: preklapanje zadataka. Dvoklik na task ga bira na ekranu Taskovi.";
             Action<GanttTraka> dvoklik = t => { if (t.ZapisID.HasValue) izaberiTask?.Invoke(t.ZapisID.Value); };
             if (v == Vrsta.Lokomotive)
             {
@@ -88,7 +116,11 @@ namespace Saobracaj.Planiranje.Forme
             }
             else
             {
-                gantt = new GanttPanel { Dock = DockStyle.Fill };
+                gantt = new GanttPanel { Dock = DockStyle.Fill, NaslovImena = "Radnik" };
+                for (int i = 0; i < nasloviKolona.Length; i++)
+                    gantt.Kolone.Add(new GanttKolona { Naslov = nasloviKolona[i], Sirina = Theme.Dp(125), Vidljiva = vidljiveKolone[i] });
+                gantt.Filtrirana = kol => filteriKolona.ContainsKey(kol);
+                gantt.KlikZaglavlja += KlikZaglavlja;
                 gantt.DvoklikTraka += dvoklik;
             }
 
@@ -222,7 +254,7 @@ namespace Saobracaj.Planiranje.Forme
             if (raspored != null) raspored.Prikazi(od, doDatuma, chkSati.Checked, redovi, trake);
             else gantt.Prikazi(od, doDatuma, chkSati.Checked, redovi, trake);
             int konflikti = trake.Count(t => t.Konflikt && redovi.Any(r => r.Kljuc == t.RedKljuc));
-            lblStanje.Text = redovi.Count + (vrsta == Vrsta.Lokomotive ? " lokomotiva" + (skriveno > 0 ? " (sakriveno: " + skriveno + ")" : "") : " redova") + " · " + trake.Count(t => t.Do > od && t.Od < doDatuma && redovi.Any(r => r.Kljuc == t.RedKljuc)) + " traka"
+            lblStanje.Text = redovi.Count + (vrsta == Vrsta.Lokomotive ? " lokomotiva" + (skriveno > 0 ? " (sakriveno: " + skriveno + ")" : "") : " redova" + (skriveno > 0 ? " (filterom sakriveno: " + skriveno + ")" : "")) + " · " + trake.Count(t => t.Do > od && t.Od < doDatuma && redovi.Any(r => r.Kljuc == t.RedKljuc)) + " traka"
                 + (konflikti > 0 ? " · preklapanja: " + konflikti : "");
         }
 
@@ -296,15 +328,21 @@ namespace Saobracaj.Planiranje.Forme
                     RedKljuc = s.DeSifra, Od = s.Od.Value, Do = s.Do.Value, Vrsta = VrstaTrake.Dostupnost, Tekst = "Smena " + s.Vrsta.ToLowerInvariant(),
                     Opis = "Smena " + s.Vrsta.ToLowerInvariant() + "\n" + Vreme(s.Od.Value) + " – " + Vreme(s.Do.Value) + (s.LokacijaPosleID.HasValue ? "\nPosle smene: " + Naziv(s.LokacijaPosleID.Value) : "")
                 });
+            // Odsustva po radniku (bolovanje, godišnji odmor, ručni unos); preklopljena se slažu u trake istog reda.
             foreach (OdsustvoOsobe o in osoblje.Odsustva.Where(x => x.Do >= od && x.Od < doDatuma))
+            {
+                string naziv = NazivOdsustva(o.Vrsta);
                 trake.Add(new GanttTraka
                 {
-                    RedKljuc = o.DeSifra, Od = o.Od.Date, Do = o.Do.Date.AddDays(1), Vrsta = VrstaTrake.Zauzetost, Tekst = o.Vrsta,
-                    Opis = "Odsustvo: " + o.Vrsta + "\n" + o.Od.ToString("dd.MM.yyyy") + " – " + o.Do.ToString("dd.MM.yyyy")
+                    RedKljuc = o.DeSifra, Od = o.Od.Date, Do = o.Do.Date.AddDays(1), Vrsta = VrstaTrake.Zauzetost, Tekst = naziv,
+                    Boja = o.Vrsta == "BOLOVANJE" ? Bolovanje : o.Vrsta == "GODISNJI" ? Godisnji : (Color?)null,
+                    Opis = "Odsustvo: " + naziv + "\n" + o.Od.ToString("dd.MM.yyyy") + " – " + o.Do.ToString("dd.MM.yyyy")
                 });
-            // Radna mesta taskova bez izabrane osobe.
+            }
+            string[] uloge = cekUloge.Where(c => c.Checked).Select(c => (string)c.Tag).ToArray();
+            // Radna mesta taskova bez izabrane osobe (sa filterom uloga samo ta radna mesta).
             foreach (TaskOP t in aktivniTaskovi.Values)
-                foreach (TaskOsoba m in t.Osoblje.Where(x => string.IsNullOrEmpty(x.Osoba) && x.Do > od && x.Od < doDatuma))
+                foreach (TaskOsoba m in t.Osoblje.Where(x => string.IsNullOrEmpty(x.Osoba) && x.Do > od && x.Od < doDatuma && (uloge.Length == 0 || uloge.Contains(KolonaUloge(x.Uloga)))))
                     trake.Add(new GanttTraka
                     {
                         RedKljuc = null, Od = m.Od, Do = m.Do, ZapisID = t.ID, Vrsta = VrstaTrake.BezLokomotive,
@@ -312,31 +350,172 @@ namespace Saobracaj.Planiranje.Forme
                         Opis = "Task " + t.ID + ": " + TaskOsoba.NazivUloge(m.Uloga) + " bez osobe\n" + Naziv(m.StanicaID) + "\n" + Vreme(m.Od) + " – " + Vreme(m.Do)
                     });
 
-            var saZauzetoscu = new HashSet<int>(trake.Where(t => t.RedKljuc.HasValue && t.Vrsta != VrstaTrake.Dostupnost && t.Do > od && t.Od < doDatuma).Select(t => t.RedKljuc.Value));
             var saSmenom = new HashSet<int>(trake.Where(t => t.RedKljuc.HasValue && t.Do > od && t.Od < doDatuma).Select(t => t.RedKljuc.Value));
-            Func<OsobaPlan, int> redUloge = o => o.Masinovodja ? 0 : o.MasinovodjaManevra ? 1 : o.Pregledac ? 2 : o.Vozovodja ? 3 : o.Manevrista ? 4 : 5;
-            foreach (OsobaPlan o in osoblje.Osobe.Where(x => chkSve.Checked ? x.Aktivan : saSmenom.Contains(x.DeSifra)).OrderBy(redUloge).ThenBy(x => x.Naziv))
-                redovi.Add(new GanttRed { Kljuc = o.DeSifra, Naslov = o.Naziv, Podnaslov = Uloge(o) + (saZauzetoscu.Contains(o.DeSifra) ? "" : " · bez zadatka") });
+            Func<OsobaPlan, int> redUloge = o => o.Masinovodja ? 0 : o.MasinovodjaManevra ? 1 : o.Pomocnik ? 2 : o.Pregledac ? 3 : o.Vozovodja ? 4 : o.Manevrista ? 5 : 6;
+            foreach (OsobaPlan o in osoblje.Osobe.Where(x => (chkSve.Checked ? x.Aktivan : saSmenom.Contains(x.DeSifra)) && (uloge.Length == 0 || uloge.Any(u => ImaUlogu(x, u))))
+                .OrderBy(redUloge).ThenBy(x => x.Naziv))
+                redovi.Add(new GanttRed
+                {
+                    Kljuc = o.DeSifra, Naslov = o.Naziv, Podnaslov = Oznaka(o),
+                    Vrednosti = new[]
+                    {
+                        o.MaticnaID.HasValue ? Naziv(o.MaticnaID.Value) : "",
+                        o.Teren && o.TerenID.HasValue ? Naziv(o.TerenID.Value) : "",
+                        o.Turnus ?? ""
+                    }
+                });
             // Osoba sa zadatkom koja nije u planiranju i dalje dobija red; samo odsustvo ili smena van planiranja se ne prikazuje.
+            // Sa filterom uloga ostaje samo ako je zadatak te uloge.
             var saZadatkom = new HashSet<int>(trake.Where(t => t.RedKljuc.HasValue && (t.Vrsta == VrstaTrake.Posao || t.Vrsta == VrstaTrake.DvostrukaVuca) && t.Do > od && t.Od < doDatuma).Select(t => t.RedKljuc.Value));
-            foreach (int d in saZadatkom.Where(d => redovi.All(r => r.Kljuc != d)))
+            foreach (int d in saZadatkom.Where(d => redovi.All(r => r.Kljuc != d) && osoblje.Osobe.All(o => o.DeSifra != d)))
             {
+                if (uloge.Length > 0 && !osoblje.Zadaci.Any(x => x.DeSifra == d && uloge.Contains(KolonaUloge(x.Uloga)))) continue;
                 ZadatakOsobe z = osoblje.Zadaci.FirstOrDefault(x => x.DeSifra == d);
                 redovi.Add(new GanttRed { Kljuc = d, Naslov = z?.Osoba ?? "#" + d, Podnaslov = "nije u planiranju" });
             }
+            // Excel filteri i sortiranje kolona levo; red „Nepopunjena radna mesta“ ostaje na dnu, bez filtera.
+            kandidati = redovi.ToList();
+            redovi.RemoveAll(r => !ProlaziFiltere(r, null));
+            skriveno = kandidati.Count - redovi.Count;
+            if (sortKolona > -2)
+            {
+                var poredak = sortOpadajuce
+                    ? redovi.OrderByDescending(r => Vrednost(r, sortKolona), StringComparer.CurrentCultureIgnoreCase)
+                    : redovi.OrderBy(r => Vrednost(r, sortKolona), StringComparer.CurrentCultureIgnoreCase);
+                List<GanttRed> l = poredak.ThenBy(r => r.Naslov, StringComparer.CurrentCultureIgnoreCase).ToList();
+                redovi.Clear();
+                redovi.AddRange(l);
+            }
+            gantt.SortKolona = sortKolona;
+            gantt.SortOpadajuce = sortOpadajuce;
             if (trake.Any(t => !t.RedKljuc.HasValue))
                 redovi.Add(new GanttRed { Kljuc = null, Naslov = "Nepopunjena radna mesta", Podnaslov = "taskovi bez osobe" });
         }
 
-        private static string Uloge(OsobaPlan o)
+        // Filter uloga unapred (npr. čekirane uloge sa taba Osobe); kolone kao OsobljeRepo.KoloneUloga.
+        internal void PostaviUloge(IEnumerable<string> kolone)
         {
-            var l = new List<string>();
-            if (o.Masinovodja) l.Add("mašinovođa");
-            if (o.MasinovodjaManevra) l.Add("maš. manevre");
-            if (o.Pregledac) l.Add("pregledač");
-            if (o.Vozovodja) l.Add("vozovođa");
-            if (o.Manevrista) l.Add("manevrista");
-            return l.Count == 0 ? "bez uloge" : string.Join(", ", l);
+            var izabrane = new HashSet<string>(kolone ?? Enumerable.Empty<string>());
+            foreach (CheckBox c in cekUloge) c.Checked = izabrane.Contains((string)c.Tag);
+        }
+
+        // Vrednost kolone levo za filter i sortiranje: -1 = ime radnika; prazno je „(prazno)“.
+        private static string Vrednost(GanttRed r, int kolona)
+        {
+            string v = kolona < 0 ? r.Naslov : r.Vrednosti != null && kolona < r.Vrednosti.Length ? r.Vrednosti[kolona] : null;
+            return string.IsNullOrEmpty(v) ? FilterKolone.Prazno : v;
+        }
+
+        private static bool ProlaziFiltere(GanttRed r, int? osimKolone)
+        {
+            return filteriKolona.All(f => f.Key == osimKolone || f.Value.Contains(Vrednost(r, f.Key)));
+        }
+
+        // Levi klik: Excel meni kolone (vrednosti iz redova koji prolaze ostale filtere); desni: izbor kolona.
+        private void KlikZaglavlja(int kolona, MouseButtons taster, Point ekran)
+        {
+            if (taster == MouseButtons.Right) { MeniKolona(ekran); return; }
+            if (taster != MouseButtons.Left) return;
+            HashSet<string> izabrane;
+            filteriKolona.TryGetValue(kolona, out izabrane);
+            FilterKolone.Prikazi(gantt, ekran, kandidati.Where(r => ProlaziFiltere(r, kolona)).Select(r => Vrednost(r, kolona)), izabrane,
+                opadajuce => { sortKolona = kolona; sortOpadajuce = opadajuce; Prikazi(); },
+                izbor =>
+                {
+                    if (izbor == null) filteriKolona.Remove(kolona);
+                    else filteriKolona[kolona] = izbor;
+                    Prikazi();
+                },
+                kolona < 0 ? (Action)null : () => PostaviKolonu(kolona, false));
+        }
+
+        // Sakrivena kolona gubi i svoj filter i sortiranje, da ne filtrira nevidljivo.
+        private void PostaviKolonu(int kolona, bool vidljiva)
+        {
+            vidljiveKolone[kolona] = vidljiva;
+            gantt.Kolone[kolona].Vidljiva = vidljiva;
+            if (!vidljiva)
+            {
+                filteriKolona.Remove(kolona);
+                if (sortKolona == kolona) sortKolona = -2;
+            }
+            Prikazi();
+            gantt.Invalidate();
+        }
+
+        private void MeniKolona(Point ekran)
+        {
+            var meni = new ContextMenuStrip();
+            for (int i = 0; i < nasloviKolona.Length; i++)
+            {
+                int k = i;
+                var stavka = new ToolStripMenuItem(nasloviKolona[i]) { Checked = vidljiveKolone[i], CheckOnClick = false };
+                stavka.Click += (s, e) => PostaviKolonu(k, !vidljiveKolone[k]);
+                meni.Items.Add(stavka);
+            }
+            meni.Items.Add(new ToolStripSeparator());
+            var ponisti = new ToolStripMenuItem("Poništi filtere i sortiranje") { Enabled = filteriKolona.Count > 0 || sortKolona > -2 };
+            ponisti.Click += (s, e) => { filteriKolona.Clear(); sortKolona = -2; Prikazi(); gantt.Invalidate(); };
+            meni.Items.Add(ponisti);
+            meni.Closed += (s, e) => BeginInvoke((Action)meni.Dispose);
+            meni.Show(ekran);
+        }
+
+        private static bool ImaUlogu(OsobaPlan o, string kolona)
+        {
+            switch (kolona)
+            {
+                case "Masinovodja": return o.Masinovodja;
+                case "PregledacKola": return o.Pregledac;
+                case "Vozovodja": return o.Vozovodja;
+                case "Manevrista": return o.Manevrista;
+                case "PomocnikMasinovodje": return o.Pomocnik;
+                case "MasinovodjaManevre": return o.MasinovodjaManevra;
+                default: return false;
+            }
+        }
+
+        // Uloga radnog mesta taska → kolona uloge u OP_OsobljePlan (za filter).
+        private static string KolonaUloge(string uloga)
+        {
+            switch (uloga)
+            {
+                case "MASINOVODJA": return "Masinovodja";
+                case "PREGLEDAC_PRIJEM":
+                case "PREGLEDAC_PREDAJA": return "PregledacKola";
+                case "VOZOVODJA": return "Vozovodja";
+                case "MANEVRISTA": return "Manevrista";
+                case "MASINOVODJA_MANEVRA": return "MasinovodjaManevre";
+                default: return null;
+            }
+        }
+
+        // Oznaka ispod imena: uloge (MŠ/PK/VZ/MN/PM/MM), pa A auto, Z lekarski pregled, I periodični ispit, Š školovanje – samo ono što radnik ima.
+        private static string Oznaka(OsobaPlan o)
+        {
+            var u = new List<string>();
+            if (o.Masinovodja) u.Add("MŠ");
+            if (o.Pregledac) u.Add("PK");
+            if (o.Vozovodja) u.Add("VZ");
+            if (o.Manevrista) u.Add("MN");
+            if (o.Pomocnik) u.Add("PM");
+            if (o.MasinovodjaManevra) u.Add("MM");
+            var l = new List<string> { u.Count == 0 ? "bez uloge" : string.Join("/", u) };
+            if (o.Auto) l.Add("A");
+            if (o.Lekarski) l.Add("Z");
+            if (o.PeriodicniIspit) l.Add("I");
+            if (o.Skolovanje) l.Add("Š");
+            return string.Join("-", l);
+        }
+
+        private static string NazivOdsustva(string vrsta)
+        {
+            switch (vrsta)
+            {
+                case "BOLOVANJE": return "Bolovanje";
+                case "GODISNJI": return "Godišnji odmor";
+                default: return string.IsNullOrEmpty(vrsta) ? "Odsustvo" : vrsta.Substring(0, 1) + vrsta.Substring(1).ToLowerInvariant().Replace('_', ' ');
+            }
         }
     }
 }

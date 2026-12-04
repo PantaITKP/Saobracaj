@@ -23,6 +23,7 @@ namespace Saobracaj
         {
             public string Naziv;
             public List<ToolStripButton> Stavke;
+            public int Kolona = -1;
         }
 
         private readonly List<ModulMenija> moduliMenija = new List<ModulMenija>();
@@ -44,6 +45,7 @@ namespace Saobracaj
             DodajJobs();
             DodajPonude();
             UrediTransport();
+            UrediAdministraciju();
             UcitajStavkeIzRibona();
             IzdvojiProdajuIKontrolu();
             // Dashboard je prvi modul u bočnom meniju i početna strana programa; ostali moduli su redom iz ribbon-a.
@@ -211,6 +213,18 @@ namespace Saobracaj
             toolStripEx10.Items.Insert(toolStripEx10.Items.IndexOf(toolStripButton137) + 1, tsbOPStanice);
             // Putni list prelazi iz Radnih naloga u Kontrolu dokumentacije, posle Prijemno/Predajna dok.
             toolStripEx26.Items.Insert(toolStripEx26.Items.IndexOf(toolStripButton132) + 1, toolStripButton131);
+            // Operativa (skica 04.12.2026): Notifikacije iz Administracije i Zahtevi za ad hoc trasu iz Planiranja.
+            var operativa = new ToolStrip { Text = "Operativa", Name = "toolStripOPOperativa", Dock = DockStyle.None, GripStyle = ToolStripGripStyle.Hidden };
+            operativa.Items.Add(toolStripButton120);
+            operativa.Items.Add(tsbOPAdHoc);
+            toolStripTabItem3.Panel.Controls.Add(operativa);
+        }
+
+        // Administracija po skici od 04.12.2026: bez Automobila, Notifikacija (prešle u Transport / Operativa) i Dozvola mašinovođe.
+        private void UrediAdministraciju()
+        {
+            toolStripEx32.Items.Remove(toolStripButton36);
+            toolStripTabItem7.Panel.Controls.Remove(toolStripEx33);
         }
 
         // Ponude i Kontrola dokumentacije su posebni moduli bočnog menija, odmah posle Transporta;
@@ -223,9 +237,12 @@ namespace Saobracaj
             GrupaMenija kontrola = grupe.Find(g => g.Naziv == toolStripEx26.Text);
             grupe.Remove(ponude);
             grupe.Remove(kontrola);
-            var prve = new[] { toolStripExOPPlaniranje.Text, toolStripExOPSifarnici.Text };
+            var prve = new[] { toolStripExOPPlaniranje.Text, toolStripExOPSifarnici.Text, "Operativa" };
             moduliMenija[transport].Grupe = grupe.Where(g => prve.Contains(g.Naziv)).OrderBy(g => Array.IndexOf(prve, g.Naziv))
                 .Concat(grupe.Where(g => !prve.Contains(g.Naziv))).ToList();
+            // Operativa stoji ispod Planiranja, kao na skici.
+            GrupaMenija operativa = moduliMenija[transport].Grupe.Find(g => g.Naziv == "Operativa");
+            if (operativa != null) operativa.Kolona = 0;
 
             var prodaja = new ModulMenija { Naziv = "Prodaja", Ikona = Ikona.Dokument };
             if (ponude != null) prodaja.Grupe.Add(ponude);
@@ -294,7 +311,7 @@ namespace Saobracaj
             if (upit.Length == 0)
             {
                 foreach (GrupaMenija g in moduliMenija[aktivniModul].Grupe)
-                    grupeMenija.Dodaj(NapraviKarticu(aktivniModul, g.Naziv, g.Stavke));
+                    grupeMenija.Dodaj(NapraviKarticu(aktivniModul, g.Naziv, g.Stavke), g.Kolona);
             }
             else
             {

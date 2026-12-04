@@ -26,7 +26,8 @@ namespace Saobracaj.Planiranje.Forme
             kartOsobe.Dugmad(
                 EkranOP.Dugme("Sačuvaj", (s, e) => SacuvajOsobe()),
                 EkranOP.Dugme("Dodaj radnika", (s, e) => { var _ = DodajRadnika(); }),
-                EkranOP.Dugme("Osveži", (s, e) => { var _ = Osvezi(); }));
+                EkranOP.Dugme("Osveži", (s, e) => { var _ = Osvezi(); }),
+                EkranOP.Dugme("Gantogram osoblja", (s, e) => OtvoriGantogram()));
             cbPrikaz.SelectedIndexChanged += (s, e) => PrimeniFilter();
             txtIme.TextChanged += (s, e) => PrimeniFilter();
             foreach (CheckBox c in cekUloge) c.CheckedChanged += (s, e) => PrimeniFilter();

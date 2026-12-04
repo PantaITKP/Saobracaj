@@ -15,7 +15,17 @@ namespace Saobracaj.Planiranje.Kontrole
         internal int? Kljuc;
         internal string Naslov;
         internal string Podnaslov;
+        // Vrednosti dodatnih kolona levo od gantograma (GanttPanel.Kolone), istim redom.
+        internal string[] Vrednosti;
         internal int Traka;
+    }
+
+    // Dodatna kolona levo od gantograma (posle kolone naslova reda); sakrivena se ne crta.
+    internal sealed class GanttKolona
+    {
+        internal string Naslov;
+        internal int Sirina;
+        internal bool Vidljiva = true;
     }
 
     internal sealed class GanttTraka
@@ -31,6 +41,8 @@ namespace Saobracaj.Planiranje.Kontrole
         internal int? ZapisID;
         // Opis na prelazu mišem.
         internal string Opis;
+        // Boja šrafure trake Zauzetost (npr. bolovanje, godišnji odmor); prazno = siva.
+        internal Color? Boja;
         internal int Traka;
         internal Rectangle Okvir;
     }
@@ -59,7 +71,18 @@ namespace Saobracaj.Planiranje.Kontrole
 
         private int VisinaTrake => Theme.Dp(20);
         private int RazmakTrake => Theme.Dp(2);
-        private int SirinaNaslova => Theme.Dp(170);
+        private int SirinaImena => Theme.Dp(170);
+        private int SirinaNaslova => SirinaImena + Kolone.Where(k => k.Vidljiva).Sum(k => k.Sirina);
+
+        // Dodatne kolone levo (GanttRed.Vrednosti) i naslov kolone imena; bez naslova zaglavlje levo ostaje prazno.
+        internal readonly List<GanttKolona> Kolone = new List<GanttKolona>();
+        internal string NaslovImena { get; set; }
+        // Stanje filtera i sortiranja zaglavlja levo (-1 = kolona imena, inače indeks u Kolone); samo za prikaz oznake.
+        internal Func<int, bool> Filtrirana;
+        internal int SortKolona = -2;
+        internal bool SortOpadajuce;
+        // Klik na zaglavlje kolone levo: kolona (-1 = ime), taster i tačka ekrana ispod zaglavlja kolone.
+        internal event Action<int, MouseButtons, Point> KlikZaglavlja;
         private int VisinaZaglavlja => Theme.Dp(30);
 
         internal GanttPanel()
@@ -147,10 +170,19 @@ namespace Saobracaj.Planiranje.Kontrole
                 {
                     int h = VisinaReda(r);
                     g.DrawLine(linija, 0, y + h, ClientSize.Width, y + h);
-                    g.DrawString(r.Naslov, naslov, tekst, new RectangleF(Theme.Dp(8), y + Theme.Dp(4), SirinaNaslova - Theme.Dp(12), h - Theme.Dp(4)));
+                    g.DrawString(r.Naslov, naslov, tekst, new RectangleF(Theme.Dp(8), y + Theme.Dp(4), SirinaImena - Theme.Dp(12), h - Theme.Dp(4)));
                     if (!string.IsNullOrEmpty(r.Podnaslov))
-                        g.DrawString(r.Podnaslov, Font, sporedni, new RectangleF(Theme.Dp(8), y + Theme.Dp(22), SirinaNaslova - Theme.Dp(12), Theme.Dp(16)));
-                    foreach (GanttTraka t in trake.Where(x => x.RedKljuc == r.Kljuc))
+                        g.DrawString(r.Podnaslov, Font, sporedni, new RectangleF(Theme.Dp(8), y + Theme.Dp(22), SirinaImena - Theme.Dp(12), Theme.Dp(16)));
+                    int x = SirinaImena;
+                    for (int i = 0; i < Kolone.Count; i++)
+                    {
+                        if (!Kolone[i].Vidljiva) continue;
+                        string v = r.Vrednosti != null && i < r.Vrednosti.Length ? r.Vrednosti[i] : null;
+                        if (!string.IsNullOrEmpty(v))
+                            g.DrawString(v, Font, tekst, new RectangleF(x + Theme.Dp(6), y + Theme.Dp(6), Kolone[i].Sirina - Theme.Dp(10), h - Theme.Dp(6)));
+                        x += Kolone[i].Sirina;
+                    }
+                    foreach (GanttTraka t in trake.Where(tr => tr.RedKljuc == r.Kljuc))
                         NacrtajTraku(g, t, y, sirina);
                     y += h;
                 }
@@ -168,6 +200,15 @@ namespace Saobracaj.Planiranje.Kontrole
                 g.FillRectangle(pozadina, 0, 0, ClientSize.Width, VisinaZaglavlja);
             g.DrawLine(linija, 0, VisinaZaglavlja, ClientSize.Width, VisinaZaglavlja);
             g.DrawLine(linija, SirinaNaslova, 0, SirinaNaslova, ClientSize.Height);
+            if (!string.IsNullOrEmpty(NaslovImena)) NacrtajZaglavljeKolone(g, -1, NaslovImena, 0, SirinaImena, naslov, sporedni);
+            int xk = SirinaImena;
+            for (int i = 0; i < Kolone.Count; i++)
+            {
+                if (!Kolone[i].Vidljiva) continue;
+                g.DrawLine(linija, xk, 0, xk, ClientSize.Height);
+                NacrtajZaglavljeKolone(g, i, Kolone[i].Naslov, xk, Kolone[i].Sirina, naslov, sporedni);
+                xk += Kolone[i].Sirina;
+            }
             TimeSpan korak = poSatima ? TimeSpan.FromHours(3) : TimeSpan.FromDays(1);
             for (DateTime t = od; t < doVreme; t += korak)
             {
@@ -176,6 +217,56 @@ namespace Saobracaj.Planiranje.Kontrole
                 string s = poSatima ? t.ToString(t.Hour == 0 ? "dd.MM." : "HH:mm") : Skraceno(t) + " " + t.ToString("dd.MM.");
                 g.DrawString(s, naslov, sporedni, x + Theme.Dp(3), Theme.Dp(7));
             }
+        }
+
+        // Zaglavlje kolone levo: naslov, strelica sortiranja i oznaka filtera (▼ je istaknut kad je kolona filtrirana).
+        private void NacrtajZaglavljeKolone(Graphics g, int kolona, string tekst, int x, int sirina, Font naslov, Brush sporedni)
+        {
+            if (KlikZaglavlja == null)
+            {
+                g.DrawString(tekst, naslov, sporedni, x + Theme.Dp(6), Theme.Dp(7));
+                return;
+            }
+            bool filtrirana = Filtrirana != null && Filtrirana(kolona);
+            string sort = SortKolona == kolona ? (SortOpadajuce ? " ↓" : " ↑") : "";
+            using (var istaknut = new SolidBrush(Theme.Primarna))
+            using (var f = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
+            {
+                int strelica = Theme.Dp(16);
+                g.DrawString(tekst + sort, naslov, filtrirana || sort.Length > 0 ? istaknut : sporedni,
+                    new RectangleF(x + Theme.Dp(6), Theme.Dp(7), Math.Max(0, sirina - strelica - Theme.Dp(8)), Theme.Dp(18)), f);
+                g.DrawString(filtrirana ? "▼" : "▾", naslov, filtrirana ? istaknut : sporedni, x + sirina - strelica, Theme.Dp(7));
+            }
+        }
+
+        // Kolona levo na x u zaglavlju: -1 = ime, indeks u Kolone, ili null (nije kolona levo).
+        private int? KolonaNa(int x)
+        {
+            if (x < SirinaImena) return -1;
+            int xk = SirinaImena;
+            for (int i = 0; i < Kolone.Count; i++)
+            {
+                if (!Kolone[i].Vidljiva) continue;
+                if (x < xk + Kolone[i].Sirina) return i;
+                xk += Kolone[i].Sirina;
+            }
+            return null;
+        }
+
+        private int LevoKolone(int kolona)
+        {
+            if (kolona < 0) return 0;
+            int xk = SirinaImena;
+            for (int i = 0; i < kolona; i++) if (Kolone[i].Vidljiva) xk += Kolone[i].Sirina;
+            return xk;
+        }
+
+        protected override void OnMouseClick(MouseEventArgs e)
+        {
+            base.OnMouseClick(e);
+            if (KlikZaglavlja == null || e.Y >= VisinaZaglavlja) return;
+            int? k = KolonaNa(e.X);
+            if (k.HasValue) KlikZaglavlja(k.Value, e.Button, PointToScreen(new Point(LevoKolone(k.Value), VisinaZaglavlja)));
         }
 
         private static string Skraceno(DateTime t)
@@ -194,7 +285,7 @@ namespace Saobracaj.Planiranje.Kontrole
             switch (t.Vrsta)
             {
                 case VrstaTrake.Zauzetost:
-                    using (var srafura = new HatchBrush(HatchStyle.WideUpwardDiagonal, Servis, Theme.Pozadina2))
+                    using (var srafura = new HatchBrush(HatchStyle.WideUpwardDiagonal, t.Boja ?? Servis,Theme.Pozadina2))
                         g.FillRectangle(srafura, r);
                     tekst = Theme.Tekst;
                     break;
@@ -256,6 +347,8 @@ namespace Saobracaj.Planiranje.Kontrole
             base.OnMouseMove(e);
             if (e.Button == MouseButtons.None)
             {
+                if (KlikZaglavlja != null)
+                    Cursor = e.Y < VisinaZaglavlja && e.X < SirinaNaslova ? Cursors.Hand : Cursors.Default;
                 GanttTraka t = TrakaNa(e.Location);
                 if (t != podMisem) { podMisem = t; opis.SetToolTip(this, t == null ? null : t.Opis ?? t.Tekst); }
             }

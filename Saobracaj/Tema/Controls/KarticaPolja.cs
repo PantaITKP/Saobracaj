@@ -275,11 +275,15 @@ namespace Saobracaj.Tema.Controls
             BackColor = Theme.Pozadina;
         }
 
-        public void Dodaj<T>(T kartica) where T : Control, IKartica
+        // Kolona >= 0 drži karticu u toj koloni (npr. ispod srodne grupe); inače ide u najkraću kolonu.
+        public void Dodaj<T>(T kartica, int kolona = -1) where T : Control, IKartica
         {
             kartice.Add(kartica);
+            if (kolona >= 0) zeljenaKolona[kartica] = kolona;
             kartica.Parent = this;
         }
+
+        private readonly Dictionary<Control, int> zeljenaKolona = new Dictionary<Control, int>();
 
         // Sakrivena kartica ne zauzima mesto; ostale se ponovo raspoređuju.
         public void PrikaziKarticu(Control kartica, bool prikazi)
@@ -299,6 +303,7 @@ namespace Saobracaj.Tema.Controls
                 k.Dispose();
             kartice.Clear();
             sakrivene.Clear();
+            zeljenaKolona.Clear();
             AutoScrollPosition = Point.Empty;
         }
 
@@ -325,6 +330,7 @@ namespace Saobracaj.Tema.Controls
             {
                 // Svaka kartica ide u trenutno najkraću kolonu, da prostor ostane ravnomeran.
                 int k = Array.IndexOf(visine, visine.Min());
+                if (zeljenaKolona.TryGetValue(prikazane[i], out int zeljena) && zeljena < kolona) k = zeljena;
                 int visina = ((IKartica)prikazane[i]).Rasporedi(sirina);
                 prikazane[i].SetBounds(Razmak + k * (sirina + Razmak), Razmak + visine[k] + pomak, sirina, visina);
                 visine[k] += visina + Razmak;

@@ -426,6 +426,14 @@ namespace Saobracaj.Planiranje.Forme
             finally { filtriram = false; }
         }
 
+        // Gantogram osoblja za narednu nedelju, sa ulogama čekiranim u filteru; taskove i plan učitava sam.
+        private void OtvoriGantogram()
+        {
+            var f = new frmOPGanttTaskova(frmOPGanttTaskova.Vrsta.Osoblje, DateTime.Today, DateTime.Today.AddDays(7), null, null, null);
+            f.PostaviUloge(cekUloge.Where(c => c.Checked).Select(c => (string)c.Tag));
+            f.Show(this);
+        }
+
         // Dodaj radnika: izbor iz dbo.Delavci onih kojih nema u OP_OsobljePlan; upisuje se aktivan, bez uloga.
         private async Task DodajRadnika()
         {
