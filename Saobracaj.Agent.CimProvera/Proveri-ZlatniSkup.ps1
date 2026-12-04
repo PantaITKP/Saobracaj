@@ -1,0 +1,117 @@
+# Zlatni skup (regresija) agenta CimProvera - v3.3.0 (PROMPT_v3.3.0 tacka L1).
+# Mailovi iz arhive sa ocekivanim rezultatom (posao, grupe, stanice, kola, mase, CIT 7, spajanje) se obradjuju u rezimu Provera (bez slanja,
+# Izvor = 'Provera', redovi se brisu posle provere), pa se poslovi porede sa ocekivano.json. Izlaz: tabela "ocekivano / dobijeno" i
+# <repo>\Saobracaj.Agent.CimProvera\TestResults\zlatni_skup_poslednji.json (Azuriraj-Agenta.ps1 odbija postavljanje ako nije prosao).
+#
+#   powershell -ExecutionPolicy Bypass -File Proveri-ZlatniSkup.ps1 -Build "<repo>\Saobracaj.Agent.CimProvera\bin\x86\Debug\net462"
+#   [-Skup "C:\Users\Stefan\Desktop\Testiranje\_ZlatniSkup"] [-BezApi]
+#
+# Skup: <Skup>\ulaz\*.eml (UID_<n>.eml) i <Skup>\ocekivano.json:
+#   [ { "naziv": "...", "trazi": { "OtpravnaID": 480, "UputnaID": 328 }, "ocekivano": { "BrojKola1": 28, "Tara1": 593.4 }, "nema": false }, ... ]
+#   "trazi" - polja po kojima se nalazi posao (sva moraju biti jednaka); "ocekivano" - polja koja se porede (broj: +-0.01);
+#   "nema": true - takav posao NE sme da postoji (npr. posao iz CMR-a, phishing). "broj_poslova" na vrhu: { "broj_poslova": N, "poslovi": [...] }.
+#   v3.3.1: "dokument": "11302026Scan103031*" - dokument(i) tog imena (tmpDokument.ImeFajla, -like) moraju biti vezani za posao iz "trazi" (C: overeni sken / kopija).
+#   v3.3.1: <Skup>\rucno.json - simulirane rucne izmene pre zadatog maila (A): [ { "Pre": "UID_1628", "Trazi": {...}, "Kolone": {...} } ] -> --rucno.
+# Skripta je namerno bez slova sa kvacicama (PowerShell 5.1 cita .ps1 bez BOM-a kao ANSI).
+# v3.3.4: -Izvor Alat - provera sa redovima Izvor = 'Alat' (moze istovremeno sa ponovnom obradom arhive, koja koristi 'Provera')
+param([Parameter(Mandatory = $true)][string]$Build, [string]$Skup = 'C:\Users\Stefan\Desktop\Testiranje\_ZlatniSkup', [switch]$BezApi, [string]$Izvor = 'Provera')
+
+$ErrorActionPreference = 'Stop'
+$exe = Join-Path $Build 'Saobracaj.Agent.CimProvera.exe'
+if (-not (Test-Path $exe)) { Write-Host "GRESKA  nema $exe" -ForegroundColor Red; exit 2 }
+$ulaz = Join-Path $Skup 'ulaz'
+$ocekivanoF = Join-Path $Skup 'ocekivano.json'
+if (-not (Test-Path $ulaz) -or -not (Test-Path $ocekivanoF)) { Write-Host "GRESKA  nema $ulaz ili $ocekivanoF" -ForegroundColor Red; exit 2 }
+$izlaz = Join-Path $Skup ('izlaz_' + (Get-Date).ToString('yyyyMMdd_HHmm'))
+$arg = @('--proveri-folder', $ulaz, '--izlaz', $izlaz)
+if (-not $BezApi) { $arg += '--api' }
+if ($Izvor -eq 'Alat') { $arg += @('--izvor', 'Alat') }
+$rucnoF = Join-Path $Skup 'rucno.json'
+if (Test-Path $rucnoF) { $arg += @('--rucno', $rucnoF) }
+Write-Host "=== Obrada zlatnog skupa (Provera, bez slanja): $ulaz" -ForegroundColor Cyan
+& $exe @arg | Out-File (Join-Path $Skup 'poslednja_obrada.log') -Encoding UTF8
+if ($LASTEXITCODE -ne 0) { Write-Host "GRESKA  obrada nije uspela (izlazni kod $LASTEXITCODE)" -ForegroundColor Red }
+
+$posloviF = Join-Path $izlaz 'poslovi_provera.json'
+if (-not (Test-Path $posloviF)) { Write-Host "GRESKA  nema $posloviF" -ForegroundColor Red; exit 2 }
+$poslovi = @((Get-Content $posloviF -Raw -Encoding UTF8 | ConvertFrom-Json))
+$dokumenti = @()
+if ($poslovi.Count -eq 1 -and $poslovi[0].poslovi) { $dokumenti = @($poslovi[0].dokumenti); $poslovi = @($poslovi[0].poslovi) }
+$cfg = Get-Content $ocekivanoF -Raw -Encoding UTF8 | ConvertFrom-Json
+# v3.3.3 (I): rezultati provere po mailu (nalazi, pecat) iz <izlaz>\_Analiza\<verzija>\rezultati.jsonl
+$rezultati = @(Get-ChildItem (Join-Path $izlaz '_Analiza') -Recurse -Filter rezultati.jsonl -ErrorAction SilentlyContinue | ForEach-Object { Get-Content $_.FullName -Encoding UTF8 } | Where-Object { $_.Trim().Length -gt 0 } | ForEach-Object { $_ | ConvertFrom-Json })
+$stavke = if ($cfg.poslovi) { @($cfg.poslovi) } else { @($cfg) }
+
+function Vrednost($o, $k) { $p = $o.PSObject.Properties[$k]; if ($p) { $p.Value } else { $null } }
+function Jednako($a, $b) {
+    if ($null -eq $a -and $null -eq $b) { return $true }
+    if ($null -eq $a -or $null -eq $b) { return $false }
+    $da = 0.0; $db = 0.0
+    if ([double]::TryParse([string]$a, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$da) -and
+        [double]::TryParse([string]$b, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$db)) { return [Math]::Abs($da - $db) -le 0.01 }
+    return ([string]$a).Trim() -eq ([string]$b).Trim()
+}
+
+$rez = @(); $palo = 0
+foreach ($s in $stavke) {
+    $nadjeni = @($poslovi | Where-Object { $p = $_; $ok = $true; foreach ($t in $s.trazi.PSObject.Properties) { if (-not (Jednako (Vrednost $p $t.Name) $t.Value)) { $ok = $false } }; $ok })
+    if ($s.nema -and -not $s.message_id) {
+        $st = if ($nadjeni.Count -eq 0) { 'OK' } else { 'PALO' }
+        if ($st -eq 'PALO') { $palo++ }
+        $rez += [pscustomobject]@{ Stavka = $s.naziv; Polje = '(posao ne sme da postoji)'; Ocekivano = 'nema'; Dobijeno = "$($nadjeni.Count) posla"; Ishod = $st }
+        continue
+    }
+    if ($s.dokument) {
+        $docs = @($dokumenti | Where-Object { $_.ImeFajla -like $s.dokument })
+        $jid = if ($nadjeni.Count -eq 1) { $nadjeni[0].ID } else { $null }
+        $vezani = @($docs | Where-Object { $null -ne $jid -and $_.JobID -eq $jid })
+        $st = if ($docs.Count -gt 0 -and $vezani.Count -eq $docs.Count) { 'OK' } else { 'PALO' }
+        if ($st -eq 'PALO') { $palo++ }
+        $rez += [pscustomobject]@{ Stavka = $s.naziv; Polje = "dokument $($s.dokument)"; Ocekivano = "posao $jid"; Dobijeno = (($docs | ForEach-Object { if ($null -eq $_.JobID) { 'bez posla' } else { "posao $($_.JobID)" } }) -join ', '); Ishod = $st }
+        continue
+    }
+    # v3.3.3 (I): provera rezultata maila (Message-ID) - nalaz pravila sa tezinom (npr. KP7-NIJE-PLATILAC = error, ne samo interno) i pecat lista
+    if ($s.message_id) {
+        $r = @($rezultati | Where-Object { $_.poruka.message_id -eq $s.message_id })
+        $listovi = @($r | ForEach-Object { @($_.provera.listovi) } | Where-Object { $null -ne $_ -and (-not $s.fajl -or $_.fajl -like "*$($s.fajl)*") })
+        if ($s.nalaz) {
+            $n = @($listovi | ForEach-Object { @($_.nalazi) } | Where-Object { $_.pravilo -eq $s.nalaz -and (-not $s.tezina -or $_.tezina -eq $s.tezina) -and ($null -eq $s.samo_interno -or [bool]$_.samo_interno -eq [bool]$s.samo_interno) })
+            # "nema": true - takav nalaz ne sme da postoji (npr. NIJE-KP za list koji prolazi kroz Srbiju)
+            $st = if (($n.Count -gt 0) -ne [bool]$s.nema -and $r.Count -gt 0) { 'OK' } else { 'PALO' }
+            if ($st -eq 'PALO') { $palo++ }
+            $rez += [pscustomobject]@{ Stavka = $s.naziv; Polje = "nalaz $($s.nalaz)"; Ocekivano = $(if ($s.nema) { 'nema' } else { "$($s.tezina)$(if ($null -ne $s.samo_interno) { ', interno=' + $s.samo_interno })" }); Dobijeno = "$($n.Count) nalaza (mail $($r.Count), listova $($listovi.Count))"; Ishod = $st }
+        }
+        if ($s.pecat) {
+            $p = @($listovi | Where-Object { ([string]$_.pecat).StartsWith($s.pecat) })
+            $st = if ($p.Count -gt 0) { 'OK' } else { 'PALO' }
+            if ($st -eq 'PALO') { $palo++ }
+            $rez += [pscustomobject]@{ Stavka = $s.naziv; Polje = 'pecat'; Ocekivano = $s.pecat; Dobijeno = (($listovi | ForEach-Object { $_.pecat }) -join ' | '); Ishod = $st }
+        }
+        continue
+    }
+    if ($nadjeni.Count -ne 1) {
+        $palo++
+        $rez += [pscustomobject]@{ Stavka = $s.naziv; Polje = '(posao)'; Ocekivano = '1 posao'; Dobijeno = "$($nadjeni.Count) posla"; Ishod = 'PALO' }
+        continue
+    }
+    foreach ($o in $s.ocekivano.PSObject.Properties) {
+        $d = Vrednost $nadjeni[0] $o.Name
+        $st = if (Jednako $d $o.Value) { 'OK' } else { 'PALO' }
+        if ($st -eq 'PALO') { $palo++ }
+        $rez += [pscustomobject]@{ Stavka = $s.naziv; Polje = $o.Name; Ocekivano = $o.Value; Dobijeno = $d; Ishod = $st }
+    }
+}
+if ($cfg.broj_poslova) {
+    $st = if ($poslovi.Count -eq [int]$cfg.broj_poslova) { 'OK' } else { 'PALO' }
+    if ($st -eq 'PALO') { $palo++ }
+    $rez += [pscustomobject]@{ Stavka = '(ukupno)'; Polje = 'broj poslova'; Ocekivano = $cfg.broj_poslova; Dobijeno = $poslovi.Count; Ishod = $st }
+}
+$rez | Format-Table -AutoSize | Out-String -Width 250 | Write-Host
+$prosao = $palo -eq 0
+$zapis = [pscustomobject]@{ vreme = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss'); build = (Get-Item $exe).VersionInfo.ProductVersion; exe_vreme = (Get-Item $exe).LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss'); stavki = $rez.Count; palo = $palo; prosao = $prosao; izlaz = $izlaz }
+$tr = Join-Path $PSScriptRoot 'TestResults'
+New-Item -ItemType Directory -Force $tr | Out-Null
+$zapis | ConvertTo-Json | Out-File (Join-Path $tr 'zlatni_skup_poslednji.json') -Encoding UTF8
+$rez | Export-Csv (Join-Path $izlaz 'zlatni_skup_tabela.csv') -NoTypeInformation -Delimiter ';' -Encoding UTF8
+if ($prosao) { Write-Host "ZLATNI SKUP: PROSAO ($($rez.Count) provera)" -ForegroundColor Green; exit 0 }
+Write-Host "ZLATNI SKUP: PALO $palo od $($rez.Count) provera" -ForegroundColor Red; exit 1

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Globalization;
 using System.IO;
 using System.Text;
@@ -46,7 +46,26 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 j["poslovi"] = Upit(@"SELECT j.*, so.Naziv AS OtpravnaNaziv, su.Naziv AS UputnaNaziv, s1.Naziv AS Stanica1Naziv, s2.Naziv AS Stanica2Naziv, s3.Naziv AS Stanica3Naziv,
     pl.PaNaziv AS PlatilacNaziv, (SELECT COUNT(*) FROM planiranje.tmpTeretnica t WHERE t.JobID = j.ID) AS Teretnica,
     (SELECT COUNT(*) FROM planiranje.tmpTeretnicaStavke s JOIN planiranje.tmpTeretnica t ON t.ID = s.BrojTeretnice WHERE t.JobID = j.ID) AS Stavki,
-    (SELECT COUNT(*) FROM planiranje.tmpTeretnicaStavke s JOIN planiranje.tmpTeretnica t ON t.ID = s.BrojTeretnice WHERE t.JobID = j.ID AND ISNULL(t.Zamenjena, 0) = 0) AS StavkiAktivnih
+    (SELECT COUNT(*) FROM planiranje.tmpTeretnicaStavke s JOIN planiranje.tmpTeretnica t ON t.ID = s.BrojTeretnice WHERE t.JobID = j.ID AND ISNULL(t.Zamenjena, 0) = 0) AS StavkiAktivnih,
+    (SELECT COUNT(*) FROM planiranje.tmpTeretnicaStavke s WHERE s.BrojTeretnice = (SELECT TOP 1 t.ID FROM planiranje.tmpTeretnica t WHERE t.JobID = j.ID AND ISNULL(t.Zamenjena, 0) = 0 AND ISNULL(t.Grupa, 1) = 1 ORDER BY t.ID DESC)) AS T1Stavki,
+    (SELECT TOP 1 REPLACE(REPLACE(s.BrojKola, ' ', ''), '-', '') FROM planiranje.tmpTeretnicaStavke s WHERE s.BrojTeretnice = (SELECT TOP 1 t.ID FROM planiranje.tmpTeretnica t WHERE t.JobID = j.ID AND ISNULL(t.Zamenjena, 0) = 0 AND ISNULL(t.Grupa, 1) = 1 ORDER BY t.ID DESC) ORDER BY s.RB, s.ID) AS T1PrvaKola,
+    (SELECT TOP 1 REPLACE(REPLACE(s.BrojKola, ' ', ''), '-', '') FROM planiranje.tmpTeretnicaStavke s WHERE s.RB = 21 AND s.BrojTeretnice = (SELECT TOP 1 t.ID FROM planiranje.tmpTeretnica t WHERE t.JobID = j.ID AND ISNULL(t.Zamenjena, 0) = 0 AND ISNULL(t.Grupa, 1) = 1 ORDER BY t.ID DESC) ORDER BY s.ID) AS T1KolaRb21,
+    (SELECT SUM(s.Tara) FROM planiranje.tmpTeretnicaStavke s WHERE s.BrojTeretnice = (SELECT TOP 1 t.ID FROM planiranje.tmpTeretnica t WHERE t.JobID = j.ID AND ISNULL(t.Zamenjena, 0) = 0 AND ISNULL(t.Grupa, 1) = 1 ORDER BY t.ID DESC)) AS T1Tara,
+    (SELECT SUM(s.Duzina) FROM planiranje.tmpTeretnicaStavke s WHERE s.BrojTeretnice = (SELECT TOP 1 t.ID FROM planiranje.tmpTeretnica t WHERE t.JobID = j.ID AND ISNULL(t.Zamenjena, 0) = 0 AND ISNULL(t.Grupa, 1) = 1 ORDER BY t.ID DESC)) AS T1Duzina,
+    (SELECT CASE WHEN COUNT(*) > 0 AND MIN(s.RB) = 1 AND MAX(s.RB) = COUNT(*) AND COUNT(DISTINCT s.RB) = COUNT(*) THEN 1 ELSE 0 END FROM planiranje.tmpTeretnicaStavke s WHERE s.BrojTeretnice = (SELECT TOP 1 t.ID FROM planiranje.tmpTeretnica t WHERE t.JobID = j.ID AND ISNULL(t.Zamenjena, 0) = 0 AND ISNULL(t.Grupa, 1) = 1 ORDER BY t.ID DESC)) AS T1RbRedom,
+    (SELECT MIN(s.BrojOsovina) FROM planiranje.tmpTeretnicaStavke s WHERE s.BrojTeretnice = (SELECT TOP 1 t.ID FROM planiranje.tmpTeretnica t WHERE t.JobID = j.ID AND ISNULL(t.Zamenjena, 0) = 0 AND ISNULL(t.Grupa, 1) = 1 ORDER BY t.ID DESC)) AS T1OsovineMin,
+    (SELECT MAX(s.BrojOsovina) FROM planiranje.tmpTeretnicaStavke s WHERE s.BrojTeretnice = (SELECT TOP 1 t.ID FROM planiranje.tmpTeretnica t WHERE t.JobID = j.ID AND ISNULL(t.Zamenjena, 0) = 0 AND ISNULL(t.Grupa, 1) = 1 ORDER BY t.ID DESC)) AS T1OsovineMax,
+    (SELECT t2.StanicaOd FROM planiranje.tmpTeretnica t2 WHERE t2.ID = (SELECT TOP 1 t.ID FROM planiranje.tmpTeretnica t WHERE t.JobID = j.ID AND ISNULL(t.Zamenjena, 0) = 0 AND ISNULL(t.Grupa, 1) = 1 ORDER BY t.ID DESC)) AS T1Od,
+    (SELECT t2.StanicaDo FROM planiranje.tmpTeretnica t2 WHERE t2.ID = (SELECT TOP 1 t.ID FROM planiranje.tmpTeretnica t WHERE t.JobID = j.ID AND ISNULL(t.Zamenjena, 0) = 0 AND ISNULL(t.Grupa, 1) = 1 ORDER BY t.ID DESC)) AS T1Do,
+    (SELECT COUNT(*) FROM planiranje.tmpTeretnicaStavke s WHERE s.BrojTeretnice = (SELECT TOP 1 t.ID FROM planiranje.tmpTeretnica t WHERE t.JobID = j.ID AND ISNULL(t.Zamenjena, 0) = 0 AND ISNULL(t.Grupa, 1) = 2 ORDER BY t.ID DESC)) AS T2Stavki,
+    (SELECT TOP 1 REPLACE(REPLACE(s.BrojKola, ' ', ''), '-', '') FROM planiranje.tmpTeretnicaStavke s WHERE s.BrojTeretnice = (SELECT TOP 1 t.ID FROM planiranje.tmpTeretnica t WHERE t.JobID = j.ID AND ISNULL(t.Zamenjena, 0) = 0 AND ISNULL(t.Grupa, 1) = 2 ORDER BY t.ID DESC) ORDER BY s.RB, s.ID) AS T2PrvaKola,
+    (SELECT SUM(s.Tara) FROM planiranje.tmpTeretnicaStavke s WHERE s.BrojTeretnice = (SELECT TOP 1 t.ID FROM planiranje.tmpTeretnica t WHERE t.JobID = j.ID AND ISNULL(t.Zamenjena, 0) = 0 AND ISNULL(t.Grupa, 1) = 2 ORDER BY t.ID DESC)) AS T2Tara,
+    (SELECT SUM(s.Duzina) FROM planiranje.tmpTeretnicaStavke s WHERE s.BrojTeretnice = (SELECT TOP 1 t.ID FROM planiranje.tmpTeretnica t WHERE t.JobID = j.ID AND ISNULL(t.Zamenjena, 0) = 0 AND ISNULL(t.Grupa, 1) = 2 ORDER BY t.ID DESC)) AS T2Duzina,
+    (SELECT CASE WHEN COUNT(*) > 0 AND MIN(s.RB) = 1 AND MAX(s.RB) = COUNT(*) AND COUNT(DISTINCT s.RB) = COUNT(*) THEN 1 ELSE 0 END FROM planiranje.tmpTeretnicaStavke s WHERE s.BrojTeretnice = (SELECT TOP 1 t.ID FROM planiranje.tmpTeretnica t WHERE t.JobID = j.ID AND ISNULL(t.Zamenjena, 0) = 0 AND ISNULL(t.Grupa, 1) = 2 ORDER BY t.ID DESC)) AS T2RbRedom,
+    (SELECT MIN(s.BrojOsovina) FROM planiranje.tmpTeretnicaStavke s WHERE s.BrojTeretnice = (SELECT TOP 1 t.ID FROM planiranje.tmpTeretnica t WHERE t.JobID = j.ID AND ISNULL(t.Zamenjena, 0) = 0 AND ISNULL(t.Grupa, 1) = 2 ORDER BY t.ID DESC)) AS T2OsovineMin,
+    (SELECT MAX(s.BrojOsovina) FROM planiranje.tmpTeretnicaStavke s WHERE s.BrojTeretnice = (SELECT TOP 1 t.ID FROM planiranje.tmpTeretnica t WHERE t.JobID = j.ID AND ISNULL(t.Zamenjena, 0) = 0 AND ISNULL(t.Grupa, 1) = 2 ORDER BY t.ID DESC)) AS T2OsovineMax,
+    (SELECT t2.StanicaOd FROM planiranje.tmpTeretnica t2 WHERE t2.ID = (SELECT TOP 1 t.ID FROM planiranje.tmpTeretnica t WHERE t.JobID = j.ID AND ISNULL(t.Zamenjena, 0) = 0 AND ISNULL(t.Grupa, 1) = 2 ORDER BY t.ID DESC)) AS T2Od,
+    (SELECT t2.StanicaDo FROM planiranje.tmpTeretnica t2 WHERE t2.ID = (SELECT TOP 1 t.ID FROM planiranje.tmpTeretnica t WHERE t.JobID = j.ID AND ISNULL(t.Zamenjena, 0) = 0 AND ISNULL(t.Grupa, 1) = 2 ORDER BY t.ID DESC)) AS T2Do
 FROM planiranje.tmpJobs j
 LEFT JOIN planiranje.OP_Stanice so ON so.ID = j.OtpravnaID LEFT JOIN planiranje.OP_Stanice su ON su.ID = j.UputnaID
 LEFT JOIN planiranje.OP_Stanice s1 ON s1.ID = j.Stanica1ID LEFT JOIN planiranje.OP_Stanice s2 ON s2.ID = j.Stanica2ID LEFT JOIN planiranje.OP_Stanice s3 ON s3.ID = j.Stanica3ID

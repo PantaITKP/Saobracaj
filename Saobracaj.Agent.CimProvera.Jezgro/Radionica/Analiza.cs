@@ -46,6 +46,49 @@ namespace Saobracaj.Agent.CimProvera.Radionica
             return f;
         }
 
+        /// <summary>
+        /// Registar R-L216 (UID 1719: obrada pala 3/3 sa izuzetkom, a dnevni INDEKS je bez maila i SAZETAK kaže „0 neobrađenih“): agent posle izuzetka u obradi
+        /// maila upisuje red neobrađenog maila u analizu dana (rezultat.json sa statusom <see cref="RadniProstor.StatusNeuspeh"/>, ANALIZA.md) i ponovo pravi
+        /// INDEKS.md / SAZETAK.md dana. Vraća folder.
+        /// </summary>
+        public static string NapisiNeobradjenAgent(string koren, UlaznaPoruka u, string greska, DateTime? dan = null)
+        {
+            var m = u?.Poruka;
+            var d = (dan ?? DateTime.Now).Date;
+            var naslov = m?.Subject ?? "";
+            var datum = m?.Date ?? DateTimeOffset.MinValue;
+            var folder = AgentAnaliza.FolderMaila(koren, d, u?.Folder ?? "", u?.Uid ?? 0, naslov, datum);
+            Directory.CreateDirectory(folder);
+            var odluka = "nije obrađen – greška obrade";
+            var j = new JObject
+            {
+                ["sema"] = RezultatJson.VerzijaSeme,
+                ["verzija"] = new JObject { ["program"] = RezultatJson.VerzijaPrograma, ["pravila"] = "", ["citac"] = LokalniCitac.VerzijaCitaca },
+                ["obradjeno"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
+                ["poruka"] = new JObject
+                {
+                    ["izvor"] = u?.Izvor ?? "", ["uid"] = u?.Uid ?? 0, ["folder"] = u?.Folder ?? "", ["message_id"] = (m?.MessageId ?? "").Trim('<', '>'),
+                    ["datum"] = datum == DateTimeOffset.MinValue ? "" : datum.ToString("yyyy-MM-dd HH:mm:ss zzz", CultureInfo.InvariantCulture),
+                    ["od"] = PrimaociLive.Ocisti(m?.From.Mailboxes.FirstOrDefault()?.Address), ["naslov"] = naslov,
+                },
+                ["korak"] = "NijeObradjena", ["status"] = RadniProstor.StatusNeuspeh, ["odluka"] = odluka, ["greska"] = greska ?? "",
+                ["odgovor"] = new JArray(), ["dogadjaji"] = new JArray(), ["trajanje"] = new JObject { ["ukupno"] = 0 },
+            };
+            File.WriteAllText(Path.Combine(folder, "rezultat.json"), RezultatJson.U(j), new UTF8Encoding(false));
+            var sb = new StringBuilder();
+            sb.AppendLine("# " + Path.GetFileName(folder) + " – " + naslov).AppendLine();
+            sb.AppendLine("| | |").AppendLine("|---|---|");
+            sb.AppendLine("| UID | " + (u?.Uid ?? 0) + " (" + (u?.Folder ?? "") + ") |");
+            sb.AppendLine("| Od | " + (string)j["poruka"]["od"] + " |");
+            sb.AppendLine("| Odluka | **" + odluka + "** (" + RadniProstor.StatusNeuspeh + ") |").AppendLine();
+            sb.AppendLine("## Mail nije obrađen").AppendLine();
+            sb.AppendLine("Obrada je završila izuzetkom – nema nalaza, odgovora ni upisa. Agent ponavlja pokušaj (RedPoruka).").AppendLine();
+            sb.AppendLine("```").AppendLine(greska ?? "").AppendLine("```");
+            File.WriteAllText(Path.Combine(folder, "ANALIZA.md"), sb.ToString(), new UTF8Encoding(false));
+            ZbirnoUFolderu(Path.GetDirectoryName(folder), "agent " + d.ToString("dd.MM.yyyy.", CultureInfo.InvariantCulture));
+            return folder;
+        }
+
         /// <summary>v3.0: analiza maila koji nije obrađen (greška okruženja) – da se vidi u INDEKS.md i SAZETAK.md. Vraća folder.</summary>
         public static string NapisiNeuspeh(string koren, string verzija, int rb, StavkaProstora s, string folderRezultata)
         {

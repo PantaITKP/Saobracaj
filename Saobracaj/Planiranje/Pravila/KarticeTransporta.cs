@@ -17,7 +17,7 @@ namespace Saobracaj.Planiranje.Pravila
         // Uloge koje se raspoređuju na taskove (OP_027).
         internal static bool Broji(OsobaPlan o)
         {
-            return o.Aktivan && o.UPlaniranju && (o.Masinovodja || o.Pregledac || o.Manevrista || o.Vozovodja || o.MasinovodjaManevra);
+            return o.Aktivan && (o.Masinovodja || o.Pregledac || o.Manevrista || o.Vozovodja || o.MasinovodjaManevra);
         }
 
         // Osoba se broji jednom: odsustvo, pa zadatak koji je u toku, pa slobodan dan iz smene, inače slobodna.

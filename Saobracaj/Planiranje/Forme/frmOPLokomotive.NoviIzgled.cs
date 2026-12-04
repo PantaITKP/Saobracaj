@@ -27,7 +27,7 @@ namespace Saobracaj.Planiranje.Forme
 
             poljaSer.Tekst("Oznaka", "Oznaka")
                 .Tekst("Opis", "Opis")
-                .IzborVrednosti("VrstaVuce", "Pogon (E električna, D dizel)", "", "E", "D")
+                .IzborVrednosti("VrstaVuce", "Vrsta vuče (E elektro, D dizel)", "", "E", "D")
                 .BrojPrazno("MasaT", "Masa (t)")
                 .BrojPrazno("MasaPoOsovini", "Masa po osovini (t)")
                 .BrojPrazno("SnagaKW", "Snaga (kW)")
@@ -41,6 +41,9 @@ namespace Saobracaj.Planiranje.Forme
                     EkranOP.Dugme("Sačuvaj", (s, e) => SacuvajSeriju()),
                     EkranOP.Dugme("Osveži", (s, e) => { var _ = Osvezi(); }));
             tabSerije.SelectionChanged += (s, e) => { if (tabSerije.SelectedRows.Count > 0) poljaSer.Popuni(EkranOP.Izabran(tabSerije)); };
+            // Dužina teksta prema koloni u bazi (Oznaka nvarchar(20), Opis nvarchar(100)).
+            ((TextBox)poljaSer.Polje("Oznaka")).MaxLength = 20;
+            ((TextBox)poljaSer.Polje("Opis")).MaxLength = 100;
 
             poljaZau.Izbor("LokomotivaID", "Lokomotiva")
                 .IzborVrednosti("Vrsta", "Vrsta", "SERVIS", "NAMENSKA", "PROJEKAT", "OSTALO")

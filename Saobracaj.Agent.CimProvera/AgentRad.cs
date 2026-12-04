@@ -50,7 +50,7 @@ namespace Saobracaj.Agent.CimProvera
             catch (Exception ex) { log.Greska("Pravila nisu učitana", ex); Upozori(stanje, "pravila", "Pravila nisu učitana: " + ex.Message); return 1; }
 
             using var citac = new LokalniCitac(cfg, log, pravila.Kp);
-            var obrada = new Obrada(pravila, citac, log, cfg.PragPouzdanosti) { RanijiListovi = () => IstorijaListova.Ucitaj(cfg.StanjeFolder) };
+            var obrada = new Obrada(pravila, citac, log, cfg.PragPouzdanosti) { RanijiListovi = () => IstorijaListova.Ucitaj(cfg.StanjeFolder), CekajuciCit7Izvor = () => CekajuciCit7.Ucitaj(cfg.StanjeFolder) };
             // v3.0: tok obrade poruke je u jezgru (ObradaPoruke) – isti za agenta, CimRadionica i ponovnu obradu
             obradaPoruke = new ObradaPoruke(cfg, log, obrada, pravila, stanje, dryRun) { UpozoriSpolja = (k, t, h) => Upozori(stanje, k, t, h) };
             int obradjeno = 0;
@@ -59,7 +59,7 @@ namespace Saobracaj.Agent.CimProvera
                 log.Info("Program " + VerzijaPrograma + ", pravila " + pravila.Verzija + ".");
                 // v3.1 (tačka 5): čitanje preko API-ja – u logu samo da li je uključeno i da li je ključ učitan (nikad ključ ni sadržaj)
                 log.Info("Čitanje preko API-ja: " + (cfg.CitanjeApi ? "uključeno (" + cfg.ApiModel + ", limit " + cfg.ApiDnevniLimitStrana + " strana/dan), ključ učitan: " + (string.IsNullOrEmpty(cfg.ApiKljuc) ? "ne" : "da") + ", klijent: HttpClient" : "isključeno") + ".");
-                DnevniSazetak.CenaApiUlaz = cfg.ApiCenaUlaz; DnevniSazetak.CenaApiIzlaz = cfg.ApiCenaIzlaz;
+                DnevniSazetak.CenaApiUlaz = cfg.ApiCenaUlaz; DnevniSazetak.CenaApiIzlaz = cfg.ApiCenaIzlaz; DnevniSazetak.LimitApiStrana = cfg.ApiDnevniLimitStrana;
                 // v3.2.1 (tačka 7): u kešu API-ja samo odgovori ispravnog oblika – neispravni zapisi se brišu na početku prolaza
                 if (cfg.CitanjeApi)
                 {
@@ -312,6 +312,10 @@ namespace Saobracaj.Agent.CimProvera
             {
                 // v3.0.5: dnevnik za dnevni sažetak (greška obrade); izuzetak ide dalje kao i ranije (RedPoruka – ponovni pokušaj)
                 if (!dryRun) try { DnevniSazetak.ZapisiPoruku(cfg.StanjeFolder, DateTime.Now, ulaz, null, ex.GetType().Name + ": " + ex.Message); } catch { }
+                // registar R-L216 (UID 1719): neobrađen mail se vidi i u dnevnom INDEKS-u / SAŽETKU analize („Nisu obrađeni“)
+                if (!dryRun && !string.IsNullOrEmpty(cfg.AnalizaFolder))
+                    try { Radionica.Analiza.NapisiNeobradjenAgent(cfg.AnalizaFolder, ulaz, ex.GetType().Name + ": " + ex.Message); }
+                    catch (Exception ex2) { log.Upozorenje("  UID " + uid.Id + ": analiza neobrađenog maila nije upisana: " + ex2.Message); }
                 throw;
             }
             if (!dryRun) try { DnevniSazetak.ZapisiPoruku(cfg.StanjeFolder, DateTime.Now, ulaz, rez); } catch (Exception ex) { log.Upozorenje("  UID " + uid.Id + ": dnevnik nije upisan: " + ex.Message); }
@@ -367,6 +371,17 @@ namespace Saobracaj.Agent.CimProvera
             {
                 var dani = DnevniSazetak.ZaSlanje(cfg.StanjeFolder, DateTime.Now, cfg.DnevniSazetakSat);
                 if (dani.Count == 0 || !stanje.SmeUpozorenje("dnevni-sazetak-pokusaj", 1)) return;
+                // v3.3.0 (C1): jednom dnevno (pre sažetka) – provera parova za sve otvorene poslove agenta sa jednom grupom
+                if (cfg.UpisUBazu && !string.IsNullOrEmpty(cfg.Konekcija) && stanje.SmeUpozorenje("nocna-parovi", 20))
+                    try
+                    {
+                        var up = new Baza.UpisUBazu(cfg.Konekcija, log, null) { Izvor = cfg.IzvorUpisa, PriloziFolder = cfg.PriloziFolder };
+                        var iu = up.ProveriSveParove();
+                        log.Info("Noćna provera parova: spojeno " + iu.SpojenihParova + ", predloga para " + iu.PredloziPara + (iu.Interno.Count > 0 ? " – " + string.Join("; ", iu.Interno.Take(10)) : ""));
+                        DnevniSazetak.ZapisiParove(cfg.StanjeFolder, DateTime.Now, iu.SpojenihParova, iu.PredloziPara);
+                        stanje.ZapisiUpozorenje("nocna-parovi", true, 20);
+                    }
+                    catch (Exception ex) { log.Upozorenje("Noćna provera parova nije urađena: " + ex.Message); DnevniSazetak.ZapisiParove(cfg.StanjeFolder, DateTime.Now, 0, 0, ex.Message); }
                 foreach (var dan in dani)
                 {
                     var rezim = Prekidac.Vazeci(cfg, out _)?.ToString() ?? cfg.RezimTekst;

@@ -22,6 +22,7 @@ namespace Saobracaj.Planiranje.Pravila
         internal DateTime Sada = DateTime.Now;
 
         private Dictionary<string, MestoPruge> indeksMesta;
+        private Dictionary<string, List<int>> indeksRB;
 
         private MestoPruge Mesto(int pruga, int stanica)
         {
@@ -31,11 +32,32 @@ namespace Saobracaj.Planiranje.Pravila
                 foreach (MestoPruge m in MestaPruga)
                 {
                     string kljuc = m.PrugaID + "|" + m.StanicaID;
-                    if (!indeksMesta.ContainsKey(kljuc)) indeksMesta[kljuc] = m;
+                    // Stanica više puta na istoj pruzi: važi najmanji RB (isto kao MIN(RB) u optimizatoru), nezavisno od redosleda čitanja.
+                    MestoPruge postojece;
+                    if (!indeksMesta.TryGetValue(kljuc, out postojece) || m.RB < postojece.RB) indeksMesta[kljuc] = m;
                 }
             }
             MestoPruge r;
             return indeksMesta.TryGetValue(pruga + "|" + stanica, out r) ? r : null;
+        }
+
+        // Svi RB stanice na pruzi (stanica može biti više puta na istoj pruzi), rastuće.
+        internal List<int> RBoviNaPruzi(int pruga, int stanica)
+        {
+            if (indeksRB == null)
+            {
+                indeksRB = new Dictionary<string, List<int>>();
+                foreach (MestoPruge m in MestaPruga)
+                {
+                    string kljuc = m.PrugaID + "|" + m.StanicaID;
+                    List<int> l;
+                    if (!indeksRB.TryGetValue(kljuc, out l)) indeksRB[kljuc] = l = new List<int>();
+                    if (!l.Contains(m.RB)) l.Add(m.RB);
+                }
+                foreach (List<int> l in indeksRB.Values) l.Sort();
+            }
+            List<int> r;
+            return indeksRB.TryGetValue(pruga + "|" + stanica, out r) ? r : new List<int>();
         }
 
         internal int? RBNaPruzi(int pruga, int stanica)

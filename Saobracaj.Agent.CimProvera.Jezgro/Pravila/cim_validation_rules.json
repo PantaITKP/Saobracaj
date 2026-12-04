@@ -1286,7 +1286,7 @@
     },
     {
       "id": "R62",
-      "severity_spoljni": "warning",
+      "severity_spoljni_ukinuto": "v3.3.5 (B7, odluka korisnika 2026-12-02): R62 je uvek GREŠKA – i za list drugog izdavaoca i na radnoj verziji bez pečata; nesigurno pročitana r62 sa skena ide INTERNO",
       "popunjava": "pošiljalac",
       "popunjava_basis": "interna odluka KP 2026-11-14 – r62 pošiljalac upisuje ako ga zna; prazan ili nepotpun r62 je napomena za pošiljaoca, kod KP tovarnog lista (r62 = 3212) interni nalaz (GLV-CIM, Prilog 2, str. 34)",
       "field": "r62",
@@ -2030,8 +2030,16 @@
       "id": "KP7",
       "popunjava": "pošiljalac",
       "popunjava_basis": "GLV-CIM Prilog 2, str. 26 (rubrike 1-30 popunjava pošiljalac)",
-      "ne_proverava_se": "obrisano u v2.7 (interna odluka KP 2026-11-12); zamenjuju ga KP7-PLATILAC, KP7-NIJE-PLATILAC, KP7-NEJASNO i KP7-INFO",
-      "field": "7"
+      "field": "7",
+      "severity": "error",
+      "filled_by": "sender",
+      "if": "svaki CIM, r7 popunjena",
+      "then": "KP naveden u r7 u bilo kom obliku (KP, Kombinovani prevoz, UIC 3212, SRB: KP 3212, KP 7492/25 iza naziva firme), ali ne kao platilac kroz Srbiju; radna verzija bez pečata – upozorenje",
+      "basis": "odluka korisnika 2026-12-02 (v3.3.5 B8; menja odluku 2.7 – obrisano u v2.7)",
+      "message": "Rubrika 7: navedite Kombinovani prevoz (KP, UIC 3212) kao prevoznika za deonicu kroz Srbiju (KP nije platilac).",
+      "message_en": "Box 7: state Kombinovani prevoz (KP, UIC 3212) as the carrier for the section through Serbia (KP is not the payer).",
+      "primer": "16 Platilac za SRB (KP 3212): <naziv platioca>",
+      "primer_en": "16 Payer for SRB (KP 3212): <payer name>"
     },
     {
       "id": "KP7-PLATILAC",

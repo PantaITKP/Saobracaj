@@ -119,7 +119,32 @@ namespace Saobracaj.Agent.CimProvera
             if (posiljalac.Length >= 3 && r8.Length >= 3 && (od.Length >= 3 || doo.Length >= 3)) return "list:" + posiljalac + "|" + r8 + "|" + od + "|" + doo;
             // poslednje: pošiljalac + sadržaj rubrika (isti fajl → isti ključ; ime fajla, vreme i redosled priloga ne ulaze)
             var sadrzaj = N(Motor.RubrikaLista(c, "1")?.Tekst);
-            return sadrzaj.Length >= 3 ? "sadrzaj:" + Otisak(c) : null;
+            if (sadrzaj.Length < 3) return null;
+            // registar R-L090 (1734: „sadrzaj:<heš>“ OCR teksta – laptop 02ca…, server 73d9…): ključ iz normalizovanih polja lista (stranke, stanice, mase, kola,
+            // NHM, datumi), ne iz celog OCR teksta – isti list pročitan na dve mašine daje isti ključ. Bez masa i brojeva kola (polja ne razlikuju listove po
+            // kolima) – kao do sada, otisak sadržaja rubrika.
+            var polja = KljucPolja(c);
+            return "sadrzaj:" + (polja != null ? Prilog.Sha256(Encoding.UTF8.GetBytes(polja)).Substring(0, 24) : Otisak(c));
+        }
+
+        /// <summary>
+        /// Registar R-L090: normalizovana polja lista za ključ „sadrzaj:“ – pošiljalac i primalac (naziv), otpravna i uputna (šifra ili naziv), brojevi iz r25,
+        /// brojevi kola (UIC, ispravna kontrolna cifra), NHM iz r24, datumi r16/r29. null kada nema ni masa ni brojeva kola.
+        /// </summary>
+        internal static string KljucPolja(CimList c)
+        {
+            string Rec(string s) => Regex.Replace(N(s), @"[^a-z0-9]", "");
+            string Naziv(Model.Strana s) => Rec(!string.IsNullOrWhiteSpace(s?.Naziv) ? s.Naziv : s?.Tekst);
+            var mase = Regex.Matches(string.Join(" ", new[] { c.R25?.Tekst, c.R25?.Ukupno, c.R25?.Tara }.Concat(c.R25?.Pojedinacne ?? new List<string>())), @"\d[\d.,' ]*\d|\d")
+                .Cast<Match>().Select(m => Cif(m.Value)).Where(x => x.Length >= 3).Distinct().OrderBy(x => x, StringComparer.Ordinal).ToList();
+            var kola = (c.R18?.Stavke ?? new List<SifraTekst>()).Select(x => x.Tekst).Concat(new[] { c.R18?.Tekst }).Concat(c.R21?.BrojeviKola ?? new List<string>())
+                .SelectMany(t => Regex.Matches(t ?? "", @"(?<!\d)(?:\d[ \-]?){11}\d(?!\d)").Cast<Match>().Select(m => Cif(m.Value)))
+                .Where(k => k.Length == 12 && Baza.BrojKolaUic.KontrolnaIspravna(k)).Distinct().OrderBy(x => x, StringComparer.Ordinal).ToList();
+            if (mase.Count == 0 && kola.Count == 0) return null;
+            var nhm = (c.R24?.Stavke ?? new List<SifraTekst>()).Select(x => Cif(x.Sifra.Length > 0 ? x.Sifra : x.Tekst)).Where(x => x.Length >= 4).Distinct().OrderBy(x => x, StringComparer.Ordinal);
+            string Stanica(string sifra, string naziv) => Cif(sifra).Length >= 5 ? Cif(sifra) : Rec(naziv);
+            return string.Join("|", Naziv(c.R1), Naziv(c.R4), Stanica(c.R16?.SifraStanice, c.R16?.Mesto), Stanica(c.R10?.SifraStanice, c.R10?.Stanica),
+                string.Join(",", mase), string.Join(",", kola), string.Join(",", nhm), c.R16?.Datum ?? "", c.R29?.Datum ?? "");
         }
 
         private static readonly string[] RubrikeOtiska = { "1", "4", "7", "8", "9", "10", "12", "13", "14", "16", "17", "18", "20", "21", "24", "25", "29", "30", "57", "58a", "62" };

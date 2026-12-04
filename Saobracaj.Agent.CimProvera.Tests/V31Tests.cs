@@ -234,8 +234,8 @@ namespace Saobracaj.Agent.CimProvera.Tests
         [TestMethod]
         public void Raspon_i_late_reply_5_3_i_5_4()
         {
-            var e = Prvi("In this case, ETA Vrsac: 19/20.11.2026 evening/night.", "ETA", "pspcargo.ro");
-            Assert.IsNotNull(e); Assert.AreEqual(19, e.Vreme.Value.Day, e.VremeTekst);
+            // v3.3.0 (I): raspon „19/20.11. evening/night“ nema sat – ETA se ne upisuje
+            Assert.IsNull(Prvi("In this case, ETA Vrsac: 19/20.11.2026 evening/night.", "ETA", "pspcargo.ro"));
             Assert.IsNull(Prvi("Sorry for the late replay.", "KASNJENJE", "pspcargo.ro"), "kasni odgovor nije kašnjenje voza");
             Assert.IsNotNull(Prvi("The train is late, 3 hours delay.", "KASNJENJE", "pspcargo.ro"));
         }

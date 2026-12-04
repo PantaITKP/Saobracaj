@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Saobracaj.Agent.CimProvera.Radionica;
@@ -16,12 +16,8 @@ namespace Saobracaj.Agent.CimProvera.Tests
         {
             var d = IzvlacenjeDogadjaja.Izvuci("Zmajevo soy train  (SBGT26_SRB04)",
                 "Dear all!\n\nCan you take over this train?\n\nETA Subotica 18/morning\n\nZmajevo - soy train (SBGT26_SRB04)\n\nThank you!\n\nBalogh Lajos\nÜzemeltetés", Mail, "railcargo.com");
-            var eta = d.Single(x => x.Tip == "ETA");
-            Assert.AreEqual("Subotica", eta.MestoTekst);
-            Assert.AreEqual(new DateTime(2026, 11, 18, 8, 0, 0), eta.Vreme.Value.DateTime, "18. ujutru (mesec maila)");
-            Assert.AreEqual("CET", eta.VremenskaZona);
-            Assert.AreEqual(TimeSpan.FromHours(1), eta.Vreme.Value.Offset);
-            Assert.AreEqual("en", eta.Jezik);
+            // v3.3.0 (I): „18/morning“ nema sat – ETA bez sata se ne upisuje
+            Assert.IsFalse(d.Any(x => x.Tip == "ETA"), string.Join(" | ", d));
             Assert.IsTrue(d.Any(x => x.Tip == "BROJ_VOZA" && x.Vrednost == "SBGT26_SRB04"), string.Join(" | ", d));
         }
 
@@ -39,8 +35,9 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.IsTrue(d.Any(x => x.Tip == "KASNJENJE" && x.Vrednost.StartsWith("3")), string.Join(" | ", d));
             var eta = d.Single(x => x.Tip == "ETA");
             Assert.AreEqual("ro", eta.Jezik);
-            Assert.AreEqual("EET", eta.VremenskaZona);
-            Assert.AreEqual(new DateTimeOffset(2026, 11, 18, 10, 30, 0, TimeSpan.FromHours(2)), eta.Vreme);
+            // v3.3.0 (I): zona se ne pretpostavlja po domenu/jeziku – bez izričite zone CET
+            Assert.AreEqual("CET", eta.VremenskaZona);
+            Assert.AreEqual(new DateTimeOffset(2026, 11, 18, 10, 30, 0, TimeSpan.FromHours(1)), eta.Vreme);
             Assert.AreEqual("Stamora", eta.MestoTekst);
         }
 
@@ -64,18 +61,21 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.AreEqual("de", de.Single(x => x.Tip == "ETA").Jezik);
             Assert.AreEqual(new DateTime(2026, 11, 18, 14, 0, 0), de.Single(x => x.Tip == "ETA").Vreme.Value.DateTime);
             var hu = IzvlacenjeDogadjaja.Izvuci("Vonat", "A vonat várható érkezése holnap reggel Kelebiára.", Mail, "railcargo.com");
-            Assert.AreEqual("hu", hu.Single(x => x.Tip == "ETA").Jezik);
+            Assert.IsFalse(hu.Any(x => x.Tip == "ETA"), "v3.3.0 (I): „holnap reggel“ bez sata nije ETA");
             var bg = IzvlacenjeDogadjaja.Izvuci("Влак", "Влакът ще пристигне утре в 10:00 в Калотина.", Mail, "bdz.bg");
-            Assert.AreEqual("EET", bg.Single(x => x.Tip == "ETA").VremenskaZona);
+            Assert.AreEqual("bg", bg.Single(x => x.Tip == "ETA").Jezik);
+            Assert.AreEqual("CET", bg.Single(x => x.Tip == "ETA").VremenskaZona, "v3.3.0 (I): bez izričite zone CET");
             var tr = IzvlacenjeDogadjaja.Izvuci("Tren", "Tren yarın 09:00 Kapıkule tahmini varış.", Mail, "tcdd.gov.tr");
-            Assert.AreEqual("TRT", tr.Single(x => x.Tip == "ETA").VremenskaZona);
-            Assert.AreEqual(TimeSpan.FromHours(3), tr.Single(x => x.Tip == "ETA").Vreme.Value.Offset);
+            Assert.AreEqual("CET", tr.Single(x => x.Tip == "ETA").VremenskaZona, "v3.3.0 (I): bez izričite zone CET");
+            Assert.AreEqual(TimeSpan.FromHours(1), tr.Single(x => x.Tip == "ETA").Vreme.Value.Offset);
+            var trZ = IzvlacenjeDogadjaja.Izvuci("Tren", "Tren yarın 09:00 TRT Kapıkule tahmini varış.", Mail, "tcdd.gov.tr");
+            Assert.AreEqual("TRT", trZ.Single(x => x.Tip == "ETA").VremenskaZona, "izričita zona važi");
         }
 
         [TestMethod]
         public void Recnik_izraza_po_jeziku_sa_brojem()
         {
-            var d = IzvlacenjeDogadjaja.Izvuci("a", "ETA Subotica 18/morning", Mail).Concat(IzvlacenjeDogadjaja.Izvuci("b", "ETA Kelebia 19.11. 10:00", Mail)).ToList();
+            var d = IzvlacenjeDogadjaja.Izvuci("a", "ETA Subotica 18.11. 08:00", Mail).Concat(IzvlacenjeDogadjaja.Izvuci("b", "ETA Kelebia 19.11. 10:00", Mail)).ToList();
             var r = IzvlacenjeDogadjaja.RecnikIz(d);
             Assert.AreEqual(2, r.Single(x => x.tip == "ETA" && x.jezik == "en").broj);
         }

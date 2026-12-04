@@ -41,7 +41,29 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         private List<LinijaOkvira> hl, vl;
         private List<Oblik> krugovi;
 
-        private Raster(int w, int h, bool[] ink, bool[] svetlo = null) { W = w; H = h; this.ink = ink; this.svetlo = svetlo; }
+        /// <summary>v3.3.3 (F1): plavo/ljubičasto mastilo (otisak pečata) – null kada je raster napravljen bez boje (stari keš, crno-beli sken).</summary>
+        private readonly bool[] boja;
+
+        private Raster(int w, int h, bool[] ink, bool[] svetlo = null, bool[] boja = null) { W = w; H = h; this.ink = ink; this.svetlo = svetlo; this.boja = boja; }
+
+        /// <summary>v3.3.3 (F1): piksel otiska u boji – plavi ili ljubičasti (B znatno iznad G, R ne iznad B), dovoljno taman da nije pozadina.</summary>
+        internal static bool PlavoLjubicasto(byte b, byte g, byte r) => b >= g + 35 && b + 10 >= r && (r + g + b) / 3 < 215 && b - Math.Min(r, g) >= 45;
+
+        /// <summary>
+        /// v3.3.3 (F1): udeo piksela otiska u boji (plavo/ljubičasto) u pravougaoniku (relativne koordinate 0–1); null kada raster nema podatak o boji.
+        /// </summary>
+        public double? UdeoBoje(double rx0, double ry0, double rx1, double ry1)
+        {
+            if (boja == null) return null;
+            int x0 = Math.Max(0, (int)(rx0 * W)), y0 = Math.Max(0, (int)(ry0 * H)), x1 = Math.Min(W, (int)(rx1 * W)), y1 = Math.Min(H, (int)(ry1 * H));
+            if (x1 <= x0 || y1 <= y0) return 0;
+            long n = 0;
+            for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) if (boja[y * W + x]) n++;
+            return (double)n / ((long)(x1 - x0) * (y1 - y0));
+        }
+
+        /// <summary>v3.3.3 (F1): maska boje kao PNG 1 bit (za keš strana); null bez podatka o boji.</summary>
+        public byte[] UPngBoje() => boja == null ? null : UPng(boja);
 
         public bool Ink(int x, int y) => x >= 0 && y >= 0 && x < W && y < H && ink[y * W + x];
 
@@ -62,6 +84,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                         g.DrawImage(orig, 0, 0, w, h);
                     }
                     var siva = new byte[w * h];
+                    var plavo = new bool[w * h];
                     var data = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
                     try
                     {
@@ -70,7 +93,10 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                         {
                             Marshal.Copy(data.Scan0 + y * data.Stride, red, 0, data.Stride);
                             for (int x = 0; x < w; x++)
+                            {
                                 siva[y * w + x] = (byte)((red[x * 3] * 114 + red[x * 3 + 1] * 587 + red[x * 3 + 2] * 299) / 1000);
+                                plavo[y * w + x] = PlavoLjubicasto(red[x * 3], red[x * 3 + 1], red[x * 3 + 2]);
+                            }
                         }
                     }
                     finally { bmp.UnlockBits(data); }
@@ -79,7 +105,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                     var svetlo = new bool[w * h];
                     var pragLinija = Math.Min(225, prag + 55);
                     for (int i = 0; i < ink.Length; i++) { ink[i] = siva[i] < prag; svetlo[i] = siva[i] < pragLinija; }
-                    return new Raster(w, h, ink, svetlo);
+                    return new Raster(w, h, ink, svetlo, plavo);
                 }
             }
         }
@@ -131,10 +157,12 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         }
 
         /// <summary>Iz zapisa UPng (bez ponovnog praga i bez smanjivanja).</summary>
-        public static Raster IzPng(byte[] png, byte[] pngLinije = null)
+        public static Raster IzPng(byte[] png, byte[] pngLinije = null, byte[] pngBoje = null)
         {
             var r = IzPng1(png);
-            return pngLinije == null ? r : new Raster(r.W, r.H, r.ink, IzPng1(pngLinije).ink);
+            if (pngLinije == null && pngBoje == null) return r;
+            var bo = pngBoje == null ? null : IzPng1(pngBoje);
+            return new Raster(r.W, r.H, r.ink, pngLinije == null ? null : IzPng1(pngLinije).ink, bo != null && bo.W == r.W && bo.H == r.H ? bo.ink : null);
         }
 
         private static Raster IzPng1(byte[] png)

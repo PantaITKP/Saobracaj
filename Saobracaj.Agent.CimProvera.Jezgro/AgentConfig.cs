@@ -52,6 +52,11 @@ namespace Saobracaj.Agent.CimProvera
         /// <summary>v2.8.4 (10): adrese koje automatski prosleđuju poštu na agenti@ – ne idu u primaoce u Live režimu (ključ ProsledjivanjeNaAgenti).</summary>
         public List<string> ProsledjivanjeNaAgenti = new List<string>();
         public List<string> InterniDomeni = new List<string>();
+        /// <summary>
+        /// Registar R-L140 (UID 1498 „Dnevni meni“ restorana – 10 s OCR-a): pošiljaoci koji nikad ne šalju saobraćajne dokumente – cela adresa ili domen
+        /// (ključ PreskociPosiljaoce, „,“ ili „;“). Mail se preskače pre čitanja priloga: bez OCR-a, događaja, odgovora i upisa.
+        /// </summary>
+        public List<string> PreskociPosiljaoce = new List<string> { "tajnizacin.rs" };
         public bool OdgovoriNaIspravanDolazni;
         public bool ObavestiIspravanOdlazni;
         public DateTime ImportOd;
@@ -83,6 +88,11 @@ namespace Saobracaj.Agent.CimProvera
         public string ApiUrl = "";
         /// <summary>v3.2: folder brojača i dnevnika API-ja (prazno = StanjeFolder) i keša odgovora (prazno = StanjeFolder\api_kes). Provera foldera: izlaz\_API i keš korisnika.</summary>
         public string ApiFolder = "", ApiKesFolder = "";
+        /// <summary>
+        /// v3.3.4 (registar – testovi grešaka koje rešava API na skenu): API samo iz keša odgovora – bez ključa i bez slanja; promašaj keša ne beleži neuspeh
+        /// ni brojač. Interno polje (ne čita se iz config-a) – samo za automatske testove.
+        /// </summary>
+        internal bool ApiSamoKes;
         /// <summary>v3.2.3 (B): koren foldera priloga po poslu (ključ PriloziFolder; „-“ = isključeno).</summary>
         public string PriloziFolder = "";
         public const string PodrazumevaniPriloziFolder = @"\\192.168.1.6\ai\Agent CIM";
@@ -169,6 +179,7 @@ namespace Saobracaj.Agent.CimProvera
                 OdobreniPosiljaoci = L("OdobreniPosiljaoci", ""),
                 DnevniSazetakSat = I("DnevniSazetakSat", 7),
                 InterniDomeni = L("InterniDomeni", "kprevoz.co.rs"),
+                PreskociPosiljaoce = L("PreskociPosiljaoce", "tajnizacin.rs"),
                 KopijaNa = L("KopijaNa", ""),
                 ProsledjivanjeNaAgenti = L("ProsledjivanjeNaAgenti", ""),
                 OdgovoriNaIspravanDolazni = B("OdgovoriNaIspravanDolazni", true),
@@ -263,6 +274,16 @@ namespace Saobracaj.Agent.CimProvera
         /// <summary>Relativna putanja se računa od foldera exe-a.</summary>
         public static string Apsolutna(string p) =>
             Path.IsPathRooted(p) ? p : Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, p));
+
+        /// <summary>Registar R-L140: pošiljalac (adresa ili domen) je na listi PreskociPosiljaoce.</summary>
+        public bool PreskociPosiljaoca(string adresa)
+        {
+            if (string.IsNullOrEmpty(adresa) || PreskociPosiljaoce == null) return false;
+            var a = adresa.Trim();
+            var domen = a.Contains("@") ? a.Substring(a.LastIndexOf('@') + 1) : a;
+            return PreskociPosiljaoce.Any(x => string.Equals(x.Trim(), a, StringComparison.OrdinalIgnoreCase) || string.Equals(x.Trim().TrimStart('@'), domen, StringComparison.OrdinalIgnoreCase)
+                                               || domen.EndsWith("." + x.Trim().TrimStart('@'), StringComparison.OrdinalIgnoreCase));
+        }
 
         public bool JeInterni(string adresa)
         {

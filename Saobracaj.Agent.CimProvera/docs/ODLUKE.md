@@ -1545,3 +1545,109 @@ Uzrok: tri greške kruga 3.2.1 su iste vrste – kasniji dokument je brisao ili 
 **F. `Azuriraj-Agenta.ps1 -Sql`:** 3 pokušaja na 10 s, login timeout 60 s (`sqlcmd -l 60`); ako ne prođe – „SQL nije pokrenut – pokreni ručno u SSMS: <putanja>“, a zadatak se ipak vraća u Enabled (izmene baze su samo kompatibilne).
 
 **G5 (posao 1935):** broj kola iz r18 tovarnog lista (UIC broj uz masu u istoj stavci, „3780 7923 340-9 37.200kg“) ima prednost nad brojem iz opisa robe u r21 („10 empty P wagon“). Gornja granica tare praznih kola je 45 t po kolima (bilo 35 – cisterne za TNG imaju ~37 t; odluka Claude-a, korisnik može da vrati).
+
+### 17.16 v3.2.7 – udvostručen posao (isti list pod drugim ključem), događaji na srpskom, Word domaći tovarni list (PROMPT_v3.2.7, 29.11.)
+
+**A. Posao 1963 (GIPS, 27 → 54 kola).** Uzrok: isti GIPS.pdf je u UID 1356 pročitan sa nepouzdanom r62 (ključ „list:…“ umesto „r62:…“), a tara i bruto bez jedinice (580,26 kg umesto t) – provera kopije zato nije prepoznala isti list, nastao je drugi zapis lista (TL) u istoj grupi i zbir grupe je sabrao oba. Ispravke:
+- „isti tovarni list, sadržaj rubrika nepromenjen“ (IstiList) beleži samo prijem – dokumenti se vezuju za posao ranijeg maila, posao se ne menja – jedini izuzetak (odluka korisnika 29.11., 264F): „X (u.m. Y)“ u naslovu ili tekstu maila, Y u OP_Stanice (≥ 0,95 ili sinonim) i nije otpravna → Stanica2 = Y (osim ručno uneto), INTERNO „Stanica2 iz naslova: u.m. Y“;
+- kopija istog lista prepoznaje i mase pročitane u pogrešnoj jedinici (×1000), a zapis zadržava ranije mase;
+- pre upisa izmena u postojeći posao: broj kola grupe tačno 2× stari uz spisak sa starim brojem → kola i mase grupe se ne upisuju; bruto ≠ neto + tara (više od 0,5 t i 0,5 %) → mase grupe se ne upisuju; u oba slučaja INTERNO „… – izmena nije upisana, ostaje ranija vrednost“.
+
+**B. Događaji:** molba na srpskom/hrvatskom („molim (vas) za“, „zamolio bih“, „javite“, „možete li“, „da li znate“), mađarskom („kérem/kérjük … ETA“), nemačkom („bitte um“) i najava da će podatak stići („we'll send an update“) nije događaj; vreme ETA/ETD iz dela rečenice sa izrazom (zarez, „and“, „however“…); „expected / estimated / várható / predviđeno / očekivano“ je ETA/ETD, nikad DOLAZAK/POLAZAK; „ready for departure / spreman za polazak“ nije POLAZAK; naslov maila sam ne daje DOLAZAK ni POLAZAK; broj voza se ne uzima iz adrese, telefona ni e-pošte. Pokvaren text/plain (redovi slepljeni, ostale oznake „<div>“) – čita se HTML deo; linija pozdrava do 60 znakova („S pozdravom | Srdačan pozdrav | Best regards“) završava tekst pošiljaoca.
+
+**C. Word domaći ŽS tovarni list („ТОВАРНИ ЛИСТ – ЗУТП унутрашњи превоз робе“, slika obrasca + tekstualni okviri):** nov šablon **ZS-DOMACI** (polja domaćeg lista mapirana na rubrike CIM-a: pošiljalac → r1, primalac → r4, otpravna → r16, šifra → r17, uputna → r10, šifra → r12, kola → r18, roba → r21, NHM → r24, masa → r25). Šablon važi samo za Word stranu (`samo_word`; natpisi su samo na slici i OCR ih ne čita – poravnanje identitet + linije okvira) i bira se samo kada ima bar dvostruko više saglasnih sidara od drugog pouzdanog šablona. Brojevi kola i u rasporedu „3784 781 3852-2“. Pravila provere su i dalje pravila CIM-a (domaći list dobija nalaze CIM-a – za odluku).
+
+**D. Uputstvo za prevoz** (nova vrsta `uputstvo_za_prevoz`, u bazi OSTALO): „Transport instructions / Instructions de transport / Transportanweisung / Uputstvo (upute) za prevoz“ u imenu fajla ili zaglavlju, a na strani nema r62 ni brojeva kola – i kada je na obrascu CIM/CUV (UID 1060: K-504 sa rutom u r16). Ne proverava se i ne otvara posao.
+
+**E.** Dužina iz drugog dokumenta: razlika ispod 1 % ne menja upisanu vrednost, veća – spisak + INTERNO. INTERNO „Ažuriran posao“ se ne šalje kada je upis „istih N“ bez izmena (osim kada je izmena odbijena zaštitom iz A). Broj kola iz opisa robe: oznaka serije iza koje je „)“ ili „.“ nije serija kola (1854: OCR „# j 2 Lag)“ → „2 kola“).
+
+### 17.17 v3.3.0 – dosije po sadržaju, CIT 7 posle lista i čekajući, parovi poslova, poljski spisak, K501 (PROMPT_v3.3.0, 30.11., prvi dan na pravom saobraćaju)
+
+- **Naslov maila sam nikad ne spaja dokumente.** Opšti naslovi (najava voza, status najave, dokumentacija, instrukcije, slike, prazan, samo RE:/FW:, „voy …“) se ne koriste; ostali naslovi su samo kandidat (uz isti pošiljalac lista istog dana). Znaci iz sadržaja: ključ lista / r62, kola (≥ 3), ID najave, broj voza (ime fajla, r8, r15, naslov), r8 sa cifrom. Raniji dan – samo ključ, kola ili ID najave. Drugi broj voza je suprotan znak.
+- **Ista / overena verzija lista** samo uz isti r62; bez čitljive r62 – iste otpravna, uputna, pošiljalac i primalac i bar jedno od: broj kola, ista kola, datum r29.
+- **Invarijanta A4:** nova verzija lista (NOVA_VERZIJA_CIM) ne menja Otpravnu/Uputnu/Stanicu1/Stanicu2 grupe koja postoji – to sme samo CIT 7 ili ručni unos. Veza mimo ključa (dosije, verzija, znaci) koja nosi druge stanice: list se ne upisuje u taj posao, nego kao nov posao, uz INTERNO „drugi tovarni list?“ (odluka: nov posao umesto „nema upisa“ – Gdynia → Surčin je pravi nov posao).
+- **CIT 7:** veza po r62 (i bez broja otpravljanja na jednoj strani), pošiljaocu i primaocu, broju voza iz imena fajla, kolima; nikad samo po stanici ili dosijeu. Nepovezan CIT 7 čeka u stanje\cit7_cekaju.json (30 dana) i primenjuje se kad stigne list sa jakim znakom (r62, kola, ili pošiljalac/primalac + voz).
+- **Par poslova (dolazak + odlazak):** ista Stanica2 (i duplikat) i bar jedan znak (kola ≥ 80 %, primalac dolaska = pošiljalac odlaska, ponuda, ID, oznaka voza); kola < 20 % ili 20–80 % – ne spaja se; samo stanica → predlog para. Datum dokumenata nije uslov (granica 9). Posao sa najavom ili ručnim izmenama ostaje; oba – ne spaja se. Provera posle upisa svakog maila i jednom dnevno.
+- **K501:** svoja pravila; K27 bez platioca je greška uvek; „KP UIC 3212“ je prevoznik, ne platilac; K501 i ZS-DOMACI se ne proveravaju po pravilima CIM-a.
+- **Događaji:** ETA/ETD samo sa satom; zona samo izričita, inače CET.
+
+### 17.18 v3.3.1 – ručna uputna i spajanje, suva provera SQL skripti, overeni sken i kopija, pošiljalac/primalac na formi (PROMPT_v3.3.1, 30.11.)
+
+- **Ručna uputna i par (odluka korisnika 30.11., posao 2296):** ručna UputnaID = Stanica2ID znači da je korisnik ispravio samo odredište dolaska – spajanje sa odlaskom sme da postavi uputnu odlaska (Stanica2 ostaje ručna, INTERNO, istorija PAR_GRUPA). Ručna uputna ≠ Stanica2 se ne dira (INTERNO predlog). Isto za ručnu otpravnu = Stanica2 (posao samo sa odlaskom). Poreklo zamenjene kolone više nije „ručno“.
+- **SQL skripte se ne predaju neprobane:** suva provera bez baze (stanje „pre“ iz rezervne kopije ili SELECT-a) mora da prođe sve uslove; neprepoznat uslov je greška. Pravilo spajanja u SQL-u mora biti isto kao `UpisUBazu.PlanSpajanja` (test).
+- **Overeni sken / kopija bez r62 i stanica:** samo uz bar dva znaka (kola ≥ 80 %, r25 ±1 %, MRN, pošiljalac + primalac); jedan najbolji kandidat, inače INTERNO. Sama kola nisu dovoljna.
+- **Forma tmpJobs:** pošiljalac i primalac grupe se prikazuju i ručno menjaju kao Platilac; ne ulaze u filter „Samo sa praznim partnerom ili stanicom“ (stari poslovi ih nemaju).
+
+### 17.19 v3.3.2 – teretnica, više listova u PDF-u, K-200/KOL-65, tranzit, brzina (PROMPT_v3.3.2, 30.11. uveče – 1.12.)
+
+- **Teretnica (odluka korisnika 30.11.):** RB se dodeljuje 1…N, kola tačno redom glavnog spiska (redom kojim su zakačena). Glavni spisak: pokriva kola (≥ 90 % ispravnih brojeva), pa prioritet izvora: tekst/Excel i teretnica prevoznika → K-200/KOL-65 PDF → OCR → API → fotografija.
+- **Stavke:** otpravna = početak dela puta KP za grupu, uputna = uputna tovarnog lista; teretnica stanica od/do = deo puta (dolazak S1→S2, odlazak S2→S3, tranzit S1→S3).
+- **Tranzit suprotnog smera (odluka korisnika 30.11.):** dva TRANZIT posla, bez spajanja i bez dosijea po kolima.
+- **Platilac:** KP 3212 u r7 nije platilac; nalogodavac samo kada je jednoznačan u Partnerji, inače prazno + INTERNO.
+- **Pečat na skenu (E3):** nije menjano u 3.3.2 – raster je crno-beli, plavi okrugli otisak ostaje ispod praga mastila; potrebno je čitanje boje strane (3.3.3).
+
+### 17.20 v3.3.3 – lošiji spisak ne prepisuje bolji, CIT 23 sa skena, stanice i platilac KP, pečat po boji (PROMPT_v3.3.3, 1.12.)
+
+- **Zamena teretnice:** nova verzija spiska zamenjuje postojeću samo kada je bar jednako dobra (prioritet izvora, broj kola, slaganje sa r25); inače samo popunjava prazna polja i ispravlja broj kola po kontrolnoj cifri na istom mestu. Prioritet postojeće teretnice: zapis u istoriji („prioritet spiska N“), pa ime izvornog dokumenta; nepoznat PDF = 3 (kao OCR).
+- **Platilac (odluka korisnika 1.12.):** KP kao platilac za deonicu kroz Srbiju je greška dokumenta – PlatilacID NULL, ručni izbor na formi; nalogodavac se više ne upisuje automatski (menja 17.19 „nalogodavac samo kada je jednoznačan“).
+- **Referenca:** deo za KP iz r7 („KP 42/26“) kada r8 nema referencu (potvrdio korisnik za 2546).
+- **Stanice:** agent ne dodaje stanice u OP_Stanice (rizik: isti naziv u dve zemlje, pogrešna šifra iz OCR-a); kada stanica nije nađena – INTERNO sa kandidatima. Isti naziv u šifarniku: za otpravnu/uputnu prednost ima stanica koja nije „na granici“.
+- **Pečat:** plavi/ljubičasti otisak u r58a ili tekst pečata koji je pročitao API = pečat; kucana šifra prevozioca („3212 KP“) nije pečat.
+- **r62 (Italija):** kontrolna cifra stanice 83 nije Luhn (83 06774 → Luhn 4, dokument 9) – agent ne presuđuje; API r62 se za te zemlje prihvata samo uz poklapanje sa OCR-om (17.0c).
+- **Lukavac02:** „nije KP“ samo kada nijedan drugi list ni primerak istog fajla nije KP pošiljka (sken).
+- **KP7-NIJE-PLATILAC i na CUV-u** (primer korisnika Vt 0033 je CUV); KP7-PLATILAC, KP7-NEJASNO i KP3 ostaju samo za CIM.
+- **Brzina (G2):** prepoznavanje primerka pre punog OCR-a po velikim brojevima brzog čitanja (110 dpi) nije dalo nijedan pogodak na Vp 0040 (brzo čitanje ne čita mase i r62 dovoljno tačno), a dodalo je ~5 min – nije uključeno. Sledeći korak bi bio poređenje rasporeda mastila (otisak strane), uz merenje na više PDF-ova.
+
+### 17.21 v3.3.4 – registar grešaka, spajanje parova, tabele kola, API prvo na skenu, RID, samo CIT 23 (PROMPT_v3.3.4, 1.12.)
+
+- **ID najave (odluka korisnika 1.12.):** „ID nnn“ u naslovu je ID najave u KP sistemu – isti ID je jak znak para, različit je neutralan (dolazak i odlazak imaju svaki svoju najavu).
+- **Ista pravila u oba prolaza:** spajanje za vreme upisa i provera parova posle upisa / noćna provera koriste istu funkciju (`OceniPar`) – drugi prolaz ne sme da spoji ono što je prvi odbio zbog sukoba.
+- **Redosled u vremenu (odluka korisnika 1.12. u 12:50):** dolazak istih kola posle odlaska je početak sledećeg obrta (nov posao). Dolazak „NNNE“ za koji već postoji odlazak „NNNF“ je povratak praznih (šatl): partner i prepiska nisu dovoljni, potreban je jak znak (ista kola, r15, ID najave, ista oznaka).
+- **r15 „Vlak br. X / N vagona“:** jak znak para kada je X voz dolaska ili N = broj kola dolaska. Različit broj vagona ili voza NIJE sukob (natovaren voz se sastavlja od više praznih – zlatni skup 141F „vlak 202 / 30 vagona“ uz ex130 od 28 kola).
+- **288F ↔ 1853:** u pravoj bazi 1853 ima 30 kola, pa „30 vagona“ iz r15 daje jak znak. U izolovanom skupu (bez broja kola dolaska) 288F ostaje sam – bolje nespajanje nego pogrešno spajanje.
+- **Granica bruta po osovinama:** 2 osovine 50 t, 3 → 70 t, 4 → 90 t, 6 → 135 t, 8 i više 180 t, nepoznat broj osovina 135 t po kolima. Ranija provera „1726: 14 kola i bruto 25 kola“ (141 t po kolima) i dalje zaustavlja upis.
+- **API prvo na skenu:** svaka skenirana strana tovarnog lista ide na API (keš odgovora i dnevni limit ostaju; spisak traženih rubrika nije menjan da keš ostane važeći – r12/r17/r50/r99 i dalje iz OCR-a i rezervnih izvora). Kod neslaganja važi API uz citat i proveru. Izuzetak: r62 zemalja bez provere kontrolne cifre (Italija) samo uz poklapanje sa OCR-om (17.0c).
+- **GREŠKA pošiljaocu sa skena:** samo za rubriku pročitanu preko API-ja ili pouzdano (≥ 0,90); inače INTERNO i ručna provera (lažne KP7-PLATILAC kod 1772 i 1784). KP7-NIJE-PLATILAC ostaje GREŠKA i uz r7 ≥ 0,80 (3.3.3 D1).
+- **Spisak bez kontrolne cifre:** kontrolna cifra UIC se izračunava (zapisano u opisu spiska); kada drugi izvor istog maila nosi pune brojeve (evidencija plombi), oni ih potvrđuju.
+- **Lažna kola na skenu:** broj koji se od dominantne serije (≥ 80 % kola istih prve 4 cifre) razlikuje i u prve dve cifre i u šifri zemlje nije broj kola te pošiljke (UID 1764 „10337300000-1“). Spisak različitih vlasnika (HER-SAD) nema dominantnu seriju – ništa se ne izbacuje.
+- **Spiskovi različitih r62 se ne sabiraju** ni u istom mailu (zlatni skup 947: Cit23 gg054 i GG056).
+- **Otpravna = uputna:** pogrešno pročitan list (r16 sa mesta r10); otpravna iz šifre stanice r62 (i nepouzdane – vodi na tačno jednu stanicu) ili iz mesta r29.
+- **Uputna iz r4:** kada r10/r12 ne daju stanicu – grad primaoca iz r4 ako je to stanica van Srbije (tačan naziv ≥ 0,95, nije granična); INTERNO.
+- **Pečat van okvira – NE (odluka u 3.3.4):** rezervna provera otiska u donjoj desnoj četvrtini lista je uklonjena – tamo su žig stanice prijema (r61) i carinski žig (Lukavac02 bi dobio lažnu overu), a bled sivoplavi pečat KP iz UID 1784 (dole levo, r58a) ni tako nije prepoznat. Bez prepoznatog pečata nalazi R16/R25/R29/R62/X26 ostaju upozorenja – bezbedna strana (nema lažne GREŠKE).
+- **Spiskovi sa različitom oznakom KP u imenu fajla** („Cit23 gg054.pdf“ i „GG056_empty.xls“ u istom mailu, zlatni skup 947) su različiti vozovi – ne sabiraju se ni kada r62 spiska nije pročitan.
+- **Dva skena istog lista u istom mailu** (1703: „CIM JSW…pdf“ i „EXA COMPLETA…pdf“) sa istim masama natovarenih kola (neto > 0 i bruto, ± 0,1 %) i istim brojem kola su jedan list i kada su brojevi kola pročitani OCR-om različito (prazna kola – iste tare nisu dovoljne: šatl).
+- **Sledeći obrt istih kola:** list sa drugim brojem voza u istom smeru (288F posle 279F, ista 25 kola) nikad nije nova verzija posla – broj voza posla se uzima i iz r8 zapisa TL, ne samo iz kolone Referenca.
+- **Referenca sa skena < 0,90:** čist broj voza sa natpisom („Train no: 141F“, ≥ 0,80) ostaje referenca (zlatni skup 1633+1643); ostali OCR tekst r8 sa skena važi samo uz API ili ≥ 0,90.
+- **RID:** RIDBroj grupe = „UN nnnn kl. k Kemler kk PG nn“ (≤ 50 znakova, kućica RID na najavi); OMBroj ostaje „Kemler/UN“. r23 označen bez UN broja → INTERNO. Broj odobrenja vanredne pošiljke ide u napomenu.
+- **BrojPonude:** oznaka ponude KP sa slovima („RC 10/2026“) se upisuje kako piše, bez provere u dbo.Ponudba (tamo su samo celi brojevi).
+- **Samo CIT 23 (odluka korisnika 1.12.):** grupa 2 posla kojim su kola ušla; uputna posla (koja je bila uputna dolaska = Stanica2) postaje uputna spiska – kao 3.3.1 A pri spajanju. Kola koja ne počinju sa 31 – isto vezivanje uz INTERNO „nedostaje CIM/CUV“.
+- **Provera na laptopu – Izvor 'Alat':** CimRadionica je ukinuta u 3.1 (u bazi nema redova 'Alat'), CHECK dozvoljava vrednost – druga provera istovremeno sa ponovnom obradom arhive bez izmene šeme.
+- **Ograničenje 20 min (odluka korisnika 1.12.):** proverava se pre svake strane i pre svakog poziva API-ja; nepotpun prilog se ne pamti u kešu (sledeće čitanje je potpuno).
+- **API na skenu – granica (posle ponovne obrade arhive):** API ne zamenjuje OCR kada je njegova vrednost OCR tekst DRUGE rubrike iste strane (API je pročitao pogrešno polje – arhiva UID 94 r7 = r9, UID 285 r4 = r7), kada je r7 iz API-ja samo spisak priloga, ni kada je r8 iz API-ja dugačak tekst ili adresa, a OCR r8 kratka oznaka („EMU train 03“). Bez ovoga su nastale lažne GREŠKE KP7-PLATILAC i izgubljene reference.
+- **GREŠKA sa skena (E3) važi za svaku OCR stranu**, i ispod praga skena (UID 657: r9 „19 H“ → lažne X9/X20).
+- **Referenca r8 sa skena bez API-ja:** odbija se ispod 0,70 (osim čistog broja voza „264F“ ≥ 0,50 i „Train no: 141F“ ≥ 0,80) i kada počinje malom jednoslovnom rečju („j ex VIT/…“); prag 0,90 je bio prestrog (141F, 264F).
+- **Lažna kola van serije** se izbacuju samo sa spiska pročitanog OCR-om/API-jem; Excel i tekst PDF-a se ne filtriraju (mešoviti vozovi – arhiva UID 197, 535, 919, 002).
+- **Delimičan spisak** (manje od 60 % kola najpotpunijeg spiska iste grupe) ne određuje redosled teretnice ni kada je izvor višeg prioriteta (arhiva UID 316: T1 sa 3 kola uz spisak 12 kola).
+- **Granični prelaz iz prevoznog puta:** za ulaz prvi, za izlaz poslednji prelaz u Srbiji redom puta; crtica bez razmaka deli delove puta („Gevelja-Tabanovce/Presevo-Subotica/Kelebia“ – arhiva UID 692/732).
+- **Otpravna = uputna** se ne briše bez zamene (r62, r29) i ne primenjuje se na K501 (arhiva UID 53, Beograd ranž. → Beograd ranž.).
+- **X21 (RID po kolima):** NHM praznih kola (9921/9922) nije roba; „različita opasna roba“ traži bar jedan UN broj u r21.
+- **Isti list u istom mailu – sirove mase r25:** isti brojevi iz r25 (bar dva, ≥ 1000 kg) i isti broj kola = isti list i kada mase nisu upisane (1703); prazna referenca/broj ponude glavnog lista voza popunjavaju se iz drugog lista istog voza (1375: 279F).
+- **Oznaka KP u imenu fajla** („gg55“ = „GG055“) – spiskovi sa različitim oznakama se ne sabiraju, osim kada posao ima tovarne listove sa obe oznake (1631 GG055 + GG057).
+- **r15 drugog praznog voza nije sukob para** (1624+1628: 166F uz 144E); 288F ↔ 279E razdvaja pravilo povratka praznih (B3), kada posao 279F ima referencu.
+- **Prazna kola „ex NNN“** (CUV „for train no. ex256“) imaju ključ para VOZ#NNNF (registar R-E299).
+- **Testovi grešaka koje rešava API:** čitač sa API-jem samo iz keša odgovora (`ApiSamoKes`, interno polje – ne čita se iz config-a, bez ključa i bez slanja); bez zapisa u kešu test je „Inconclusive“, ne pada.
+
+### 17.22 v3.3.5 – rad po praksi prijema i otpreme, greške iz rada 2.12. (PROMPT_v3.3.5, 2.12.)
+
+- **Odluke korisnika 2.12. (deo B prompta) važe ispred ranijih pravila** koja im protivreče: primerci se čitaju jednom (B1), CIT 23 je merodavan za mase i kada je razlika prema r25 ≤ 1 % (B2, J2), prioritetne rubrike preko API-ja (B4), granice iz r13/r57 (B5), R62 uvek GREŠKA (B7), KP u r7, r13 i r57 (B8 – menja odluku 2.7), Bor 55 = Bor teretna 56 (B10), šatl – jedan posao po obrtu (B11), r15 – broj voza presuđuje (B12), najave se zanemaruju (B13).
+- **Pravilo pečata za B8 (J6, konzervativno):** nova i pooštrena pravila (KP7 „r7 bez KP“, KP3 i KP57 kada je KP samo u drugoj rubrici) – radna verzija bez pečata = upozorenje. Postojeće GREŠKE (prazne r1, r16, r10/r12, prazna r57, KP kao platilac) ostaju GREŠKE kao i do sada – nisu ublažene.
+- **R62 (B7):** GREŠKA za praznu ili nepotpunu r62 i za list drugog izdavaoca (`severity_spoljni` ukinut); oblik broja bez crtice ostaje upozorenje sa predlogom; nesiguran sken – INTERNO. Pogrešna kontrolna cifra broja otpravljanja se posebno ne računa (nema propisanog algoritma za sve uprave) – kontrolna cifra stanice (Luhn) i dalje šalje r62 na API.
+- **r12 na API-ju (J1):** spisak traženih rubrika API-ja nije proširen (r12) – keš API odgovora bi postao nevažeći za ceo arhiv; r12 i dalje iz OCR-a i rezervnih izvora (šifra stanice). r25 se čita preko API-ja kao i do sada.
+- **Prag API-ja za prioritetne rubrike: 0,70** (r7 „… ist EurologSystem doo Beograd“ 0,75 i r58a „Kombinovani prevoz … UIC CODE KP 3212“ 0,70 bili su odbijeni). Zaštita od pogrešnog polja (tekst druge rubrike, r7 spisak priloga, r8 adresa) ostaje; r13/r57/r58a nisu „tuđa rubrika“ jedna drugoj.
+- **Primerci pre API-ja (B1):** strana se proglašava primerkom pre API-ja samo uz jak znak (isti broj otpravljanja i iste mase r25, ili ista r8 i iste mase r25, ili isti sadržaj sa istim masama); u sumnji ide na API kao i do sada. Prenose se samo rubrike koje su na prvom primerku nesigurne (< 0,80), a na primerku ≥ 0,80 i bolje.
+- **Šatl (B11, C1):** natovaren spisak bez tovarnog lista ide uz posao samo istog obrta – posao ima list istih kola (≥ 80 %) iz poslednja 3 dana, ili je otvoren dolaskom praznih istih kola, a grupa 2 još nema kola. List istog broja voza čija grupa ima listove udaljene više od 4 dana je drugi obrt – nov posao. „Pun voz bez praznog dolaska u bazi = novi posao“ (beleška korisnika).
+- **Tara po kolima (B6):** opseg smislenosti 8–45 t (prompt: ≈ 10–40 t, uz toleranciju za laka dvoosovinska i teška šestoosovinska kola); van opsega – ne upisuje se, INTERNO.
+- **Tara kontejnerskih kola (J4, R-L230):** ostaje otvoreno – tabela „WAGON DARA“ (Cinkoturk) se ne čita pouzdano; tara grupe je ispravna (r25), tara stavki ostaje sa CIT 23 (kola + kontejneri) uz postojeće INTERNO. Nije dodata nova logika (zamrzavanje koda).
+- **INTERNO u Live (B14, J7):** `KopijaNa = priprema@kprevoz.co.rs` samo u App.config repoa; config na serveru se pri postavljanju ne menja (Azuriraj-Agenta.ps1 ne kopira *.config) – upisuje se pri prelasku na Live, posle potvrde adrese.
+- **Upis u bazu (A2):** nalog servera (svc) ne vidi definicije CHECK ograničenja – agent više ne zaključuje „sve je dozvoljeno“; poznate liste OP_926 / OP_925 su u kodu. Privremena greška upisa: 3 pokušaja, pa sledeći prolaz bez ponovnog slanja izveštaja.
+- **2296 (H4):** SQL razdvajanja je samo pripremljen (`Razdvajanje_2296_3.3.5.sql`, @Potvrdi = 0) – čeka potvrdu korisnika; vraća ručnu uputnu = Stanica2 (Prigrevica).

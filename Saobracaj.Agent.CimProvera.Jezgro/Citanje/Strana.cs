@@ -46,11 +46,13 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         public byte[] Slika;
         /// <summary>Ista strana sa svetlijim pragom (samo za linije okvira).</summary>
         public byte[] SlikaLinije;
+        /// <summary>v3.3.3 (F1): maska plavog/ljubičastog mastila (otisak pečata) – PNG 1 bit; null za crno-belu stranu ili stari keš.</summary>
+        public byte[] SlikaBoje;
 
         private Raster raster;
         [Newtonsoft.Json.JsonIgnore]
-        public Raster Raster => raster ?? (Slika == null ? null : raster = Raster.IzPng(Slika, SlikaLinije));
-        public void PostaviRaster(Raster r) { raster = r; Slika = r?.UPng(); SlikaLinije = r?.UPngLinije(); }
+        public Raster Raster => raster ?? (Slika == null ? null : raster = Raster.IzPng(Slika, SlikaLinije, SlikaBoje));
+        public void PostaviRaster(Raster r) { raster = r; Slika = r?.UPng(); SlikaLinije = r?.UPngLinije(); SlikaBoje = r?.UPngBoje(); }
 
         private string tekst;
         /// <summary>Tekst strane red po red (reči sortirane po redovima, pa po x).</summary>

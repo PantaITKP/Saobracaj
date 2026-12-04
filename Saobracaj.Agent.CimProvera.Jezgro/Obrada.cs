@@ -63,10 +63,39 @@ namespace Saobracaj.Agent.CimProvera
             var lc = citac as LokalniCitac;
             var odbacene = new List<(string fajl, bool fajlImaList, ApiOdbacenaStrana s)>();
 
+            // v3.3.2 (H3, H4): redosled čitanja – Excel/Word, PDF tovarnih listova i spiskova, ostali PDF-ovi, pa fotografije (samo kada drugog nema);
+            // posle MaxMinutaPoMailu ostali prilozi se ne čitaju (INTERNO „obrada prekinuta – ručna provera“) – mail se ne gubi
+            var sat = System.Diagnostics.Stopwatch.StartNew();
+            // v3.3.4 (I1, odluka korisnika 1.12.: 20 min): rok važi i usred priloga – posle svake strane i pre svakog poziva API-ja (PdfStrane.Rok)
+            PdfStrane.Rok = DateTime.Now.AddMinutes(MaxMinutaPoMailu); PdfStrane.RokMinuta = MaxMinutaPoMailu; PdfStrane.NeprocitanoPosleRoka = 0;
+            try {
+            int RedCitanja(Prilog x)
+            {
+                if (x.Vrsta == VrstaPriloga.Excel || x.Vrsta == VrstaPriloga.Word) return 0;
+                if (JeFotografija(x)) return 3;
+                return ImeTovarnog.IsMatch(System.IO.Path.GetFileNameWithoutExtension(x.Naziv) ?? "") || Regex.IsMatch(x.Naziv ?? "", @"(?i)cim|cuv|cit ?23|spisak|wagon|teretnic|k-?200|kol-?65") ? 1 : 2;
+            }
             // Isti fajl dvaput u mailu (npr. i u ZIP-u i kao prilog) čita se jednom.
-            foreach (var f in fajlovi.GroupBy(x => x.Hes).Select(g => g.First()))
+            foreach (var f in fajlovi.GroupBy(x => x.Hes).Select(g => g.First()).Select((x, i) => (x, i)).OrderBy(x => RedCitanja(x.x)).ThenBy(x => x.i).Select(x => x.x))
             {
                 var pre = dokumenti.Count;
+                if (sat.Elapsed.TotalMinutes > MaxMinutaPoMailu && f.Vrsta != VrstaPriloga.Excel && f.Vrsta != VrstaPriloga.Word)
+                {
+                    var t0 = System.IO.Path.GetFileName(f.Naziv.Split('/').Last());
+                    log?.Upozorenje("  prilog " + f.Naziv + " – nije čitan: obrada maila traje duže od " + MaxMinutaPoMailu + " min (v3.3.4 I1)");
+                    ishod.NisuProcitani.Add(f.Naziv + ": obrada prekinuta posle " + MaxMinutaPoMailu + " min – ručna provera");
+                    ishod.OpisPriloga.Add(t0 + " – nije čitan (obrada prekinuta posle " + MaxMinutaPoMailu + " min – ručna provera)");
+                    continue;
+                }
+                // v3.3.2 (H3): fotografija (Viber) kada u mailu već postoji tekstualni spisak kola i tovarni list – samo brza klasifikacija, bez punog OCR-a
+                if (JeFotografija(f) && dokumenti.Any(d => d.Tip == TipDokumenta.SpisakKola && d.Izvor != "ocr" && d.Izvor != "api" && d.Spisak.Count > 0 && d.Spisak[0].Kola.Count > 0)
+                    && dokumenti.Any(d => TipDokumenta.JeTovarniList(d.Tip)))
+                {
+                    log?.Info("  prilog " + f.Naziv + " – fotografija, nije čitana OCR-om: u mailu postoje tovarni list i tekstualni spisak kola (v3.3.2 H3)");
+                    dokumenti.Add(new Dokument { Tip = TipDokumenta.Ostalo, Strane = { 1 }, Fajl = f.Naziv, Izvor = "ocr", Opis = "fotografija – nije čitana (tekstualni izvor istog sadržaja postoji)" });
+                    ishod.OpisPriloga.Add(System.IO.Path.GetFileName(f.Naziv.Split('/').Last()) + " – fotografija, nije čitana (tekstualni spisak i tovarni list postoje)");
+                    continue;
+                }
                 // Logo, slika iz potpisa, ikona: ne čita se (nema OCR-a) i nije razlog za ručnu proveru
                 if (Raspakivanje.Ukras(f) is string ukras)
                 {
@@ -92,6 +121,8 @@ namespace Saobracaj.Agent.CimProvera
                         if (!word) celije = TabelarniCim.IzExcela(f.Sadrzaj);
                         else if (f.Sadrzaj.Length > 4 && f.Sadrzaj[0] == 'P' && f.Sadrzaj[1] == 'K') try { celije = TabelarniCim.IzWorda(f.Sadrzaj); } catch { celije = null; }
                         var tovarni = celije == null ? null : lc?.TovarniIzTabele(f, celije, word ? "word" : "excel");
+                        // v3.3.0 (G, UID 1650): Excel K501 – popunjen obrazac (podaci u tekstualnim okvirima preko slike obrasca), ne tabela
+                        if (tovarni == null && !word && K501IzExcela(f) is Dokument k501) tovarni = k501;
                         if (tovarni != null) dokumenti.Add(tovarni);
                         else if (!word) dokumenti.AddRange(ExcelCitac.Procitaj(f, pravila.Kp));
                         else ProcitajWord(f, dokumenti, ishod);
@@ -100,7 +131,14 @@ namespace Saobracaj.Agent.CimProvera
                     }
                     else
                     {
+                        var preRoka = PdfStrane.NeprocitanoPosleRoka;
                         var r = citac.Procitaj(f);
+                        if (PdfStrane.NeprocitanoPosleRoka > preRoka)
+                        {
+                            var n = PdfStrane.NeprocitanoPosleRoka - preRoka;
+                            log?.Upozorenje("  prilog " + f.Naziv + " – obrada prekinuta posle " + MaxMinutaPoMailu + " min: " + n + " str. nije pročitano (v3.3.4 I1)");
+                            ishod.NisuProcitani.Add(f.Naziv + ": obrada prekinuta posle " + MaxMinutaPoMailu + " min – " + n + " str. nije pročitano, ručna provera");
+                        }
                         dokumenti.AddRange(r.Dokumenti);
                         foreach (var o in r.ApiOdbacene ?? new List<ApiOdbacenaStrana>()) odbacene.Add((f.Naziv, r.Dokumenti.Any(d => TipDokumenta.JeTovarniList(d.Tip)), o));
                         log?.Info("  prilog " + f.Naziv + " (" + f.Vrsta + "): " + VrstePoStranama(r.Dokumenti) + (r.NeprocitaneStrane > 0 ? ", nepročitano str.: " + r.NeprocitaneStrane : ""));
@@ -127,6 +165,7 @@ namespace Saobracaj.Agent.CimProvera
                 ishod.OpisPriloga.Add(System.IO.Path.GetFileName(f.Naziv.Split('/').Last()) + " – " + OpisPriloga(f, novi, ishod.Neprepoznati.Contains(f.Naziv)));
             }
             foreach (var n in ishod.Neprepoznati.Where(n => !fajlovi.Any(f => f.Naziv == n))) ishod.OpisPriloga.Add(System.IO.Path.GetFileName(n) + " – nije prepoznat");
+            } finally { PdfStrane.Rok = null; }
 
             ApiOdbaceneStrane(odbacene, dokumenti, ishod, NaslovMaila, TeloMaila, log);
 
@@ -141,8 +180,10 @@ namespace Saobracaj.Agent.CimProvera
                     if (pos != null)
                     {
                         PoslednjaPosiljka = pos; RazlogVeze = razlog;
-                        var iz = Dosije.DokumentiIzDosijea(pos);
-                        log?.Info("  dosije pošiljke " + pos.Id + " (" + razlog + "; ranije: " + string.Join(", ", pos.Mailovi) + ")" + (iz.Count > 0 ? ", dokumenti iz dosijea: " + string.Join(", ", iz.Select(d => d.Tip + " (" + d.Fajl + ")")) : ""));
+                        // v3.3.0 (A1, A3): samo dokumenti istog voza – raniji dan samo uz isti r62 ili ista kola
+                        var iz = global::Saobracaj.Agent.CimProvera.Dosije.DokumentiZaMail(pos, MailDosijea, dokumenti, out var odbijeni);
+                        log?.Info("  dosije pošiljke " + pos.Id + " (" + razlog + "; ranije: " + string.Join(", ", pos.Mailovi) + ")" + (iz.Count > 0 ? ", dokumenti iz dosijea: " + string.Join(", ", iz.Select(d => d.Tip + " (" + d.Fajl + ")")) : "")
+                                  + (odbijeni.Count > 0 ? "; nisu uzeti (drugi voz / raniji dan bez znaka iz sadržaja): " + string.Join(", ", odbijeni) : ""));
                         dokumenti.AddRange(iz);
                     }
                 }
@@ -170,7 +211,7 @@ namespace Saobracaj.Agent.CimProvera
                 try { global::Saobracaj.Agent.CimProvera.Dosije.Primeni(PoslednjaPosiljka, ishod.Provera, ishod.Engleski); }
                 catch (Exception ex) { log?.Upozorenje("  dosije (verzije) nije primenjen: " + ex.Message); }
             // v2.8.1: CIT 7 – veza sa listom iz istog maila ili iz ranije obrađenih (stanje\listovi.json), izmene i provere (interno)
-            try { ishod.Provera.Cit7 = Cit7Provera.Proveri(ishod.Provera, RanijiListovi?.Invoke(), referentniDatum, NaslovMaila); }
+            try { ishod.Provera.Cit7 = Cit7Provera.Proveri(ishod.Provera, RanijiListovi?.Invoke(), referentniDatum, NaslovMaila, CekajuciCit7Izvor?.Invoke()); }
             catch (Exception ex) { log?.Upozorenje("  CIT 7 nije proveren: " + ex.Message); }
             // v2.9.0 (7a.3): broj kola u tovarnom listu i na spisku kola (i iz dosijea) – interna napomena u izveštaju
             try { NapomenaBrojaKola(ishod.Provera); }
@@ -253,6 +294,11 @@ namespace Saobracaj.Agent.CimProvera
         {
             if (ishod.NisuProcitani.Any(x => x.IndexOf("liči na CIM", StringComparison.OrdinalIgnoreCase) >= 0 || x.IndexOf("liči na obrazac CIM", StringComparison.OrdinalIgnoreCase) >= 0)) return true;
             if (ishod.Neprepoznati.Concat(ishod.NisuProcitani).Any(x => PominjeCim.IsMatch(System.IO.Path.GetFileName((x ?? "").Split(':')[0])))) return true;
+            // registar R-L126 (UID 1451 „Dokumentacija za predaju ID 1738“: CIM na fotografiji nepročitan, uz K-200/KOL-65 – mail bez ručne provere): nepročitana
+            // fotografija/sken uz naslov KP pripreme („Dokumentacija za predaju“, „Zaduženje ID“) ili uz spisak kola istog maila može biti tovarni list
+            var slika = ishod.NisaPouzdanost.Concat(ishod.NisuProcitani).Concat(ishod.Neprepoznati).Any(x => Regex.IsMatch(x ?? "", @"(?i)\.(?:jpe?g|png|heic|bmp|tiff?|gif)\b"));
+            if ((slika || ishod.NisaPouzdanost.Count > 0) && Regex.IsMatch(naslov ?? "", @"(?i)\b(?:dokumentacij\w*\s+za\s+predaju|dokumenatcij\w*\s+za\s+predaju|zadu[žz]enj\w*)\b")) return true;
+            if (slika && (ishod.Provera?.Dokumenti.Any(d => d.Tip == TipDokumenta.SpisakKola && d.Spisak.Any(s => s.Kola.Count > 0)) ?? false)) return true;
             return PominjeCim.IsMatch((naslov ?? "") + " " + (telo ?? ""));
         }
 
@@ -292,8 +338,21 @@ namespace Saobracaj.Agent.CimProvera
             Dosije.Sacuvaj();
         }
 
+        /// <summary>v3.3.0 (G): domaći tovarni list K501 iz Excel-a (tekstualni okviri); null kada nije K501.</summary>
+        internal Dokument K501IzExcela(Prilog f)
+        {
+            var bl = K501Citac.OkviriExcela(f.Sadrzaj);
+            if (bl.Count < 3 || K501Citac.Znaci(f.Naziv, bl) is null) return null;
+            var c = K501Citac.Procitaj(bl, f.Naziv, out var opis);
+            if (c == null) return null;
+            log?.Info("    K501 (Excel, tekstualni okviri): " + string.Join("; ", opis));
+            return new Dokument { Tip = TipDokumenta.Cim, Fajl = f.Naziv, Strane = { 1 }, Cim = { c }, Izvor = "excel", Opis = "domaći tovarni list K501 (Excel obrazac)" };
+        }
+
         /// <summary>v2.8.1: ranije obrađeni tovarni listovi (za CIT 7 bez lista u istom mailu); null = nema istorije.</summary>
         public Func<List<ZapisLista>> RanijiListovi;
+        /// <summary>v3.3.0 (B3): CIT 7 koji čekaju svoj tovarni list (stanje\cit7_cekaju.json); null = nema.</summary>
+        public Func<List<CekajuciCit7>> CekajuciCit7Izvor;
         /// <summary>Naslov maila koji se obrađuje (za istoriju listova).</summary>
         public string NaslovMaila;
         /// <summary>v3.2.4 (F): telo maila (bez priloga) – da li mail pominje CIM/CUV kada je API odbacio stranu.</summary>
@@ -306,6 +365,12 @@ namespace Saobracaj.Agent.CimProvera
         /// vrednosti iz tekstualnog sloja). Neuspelo pretvaranje, ili ime koje liči na tovarni list a obrazac nije prepoznat → ručna
         /// provera (nikad „nema tovarnog lista“ pošiljaocu). Log: pretvoren, trajanje, broj strana i vrsta svake strane.
         /// </summary>
+        /// <summary>v3.3.2 (H4): najviše minuta čitanja priloga po mailu (posle toga INTERNO „obrada prekinuta – ručna provera“).</summary>
+        public double MaxMinutaPoMailu = 20;
+
+        /// <summary>v3.3.2 (H3): fotografija (JPG/PNG/HEIC…), ne PDF sken.</summary>
+        internal static bool JeFotografija(Prilog f) => Regex.IsMatch(f?.Naziv ?? "", @"(?i)\.(jpe?g|png|heic|bmp|gif|webp)$");
+
         private void ProcitajWord(Prilog f, List<Dokument> dokumenti, Ishod ishod)
         {
             var pdf = WordUPdf.Pretvori(f, out var razlog, out var trajanje);
@@ -378,6 +443,7 @@ namespace Saobracaj.Agent.CimProvera
                             ? "spisak tovarnih jedinica" : "spisak kola";
                     case TipDokumenta.SastavVoza: return "izveštaj o sastavu voza (ne proverava se)";
                     case TipDokumenta.Cmr: return "CMR – drumski tovarni list (ne proverava se, bez posla)";
+                    case TipDokumenta.Uputstvo: return "uputstvo za prevoz (ne proverava se, bez posla)";
                     case TipDokumenta.SpisakJedinica: return "spisak tovarnih jedinica";
                     case TipDokumenta.Cit7: return "CIT 7 – naknadni zahtev (interni izveštaj)";
                     case TipDokumenta.DodatniList: return "dodatni list";
@@ -469,7 +535,8 @@ namespace Saobracaj.Agent.CimProvera
                 if (Citat.IsMatch(red) || Regex.IsMatch(red, @"^--\s*$")) break;
                 if (red.TrimStart().StartsWith(">")) continue;
                 sb.AppendLine(red);
-                if (red.Trim().Length <= 40 && Pozdrav.IsMatch(red)) break;
+                // v3.2.7 (B5, UID 1422 „S pozdravom | Srdačan pozdrav | Best regards“): i dvojezična / trojezična linija pozdrava (do 60 znakova)
+                if (red.Trim().Length <= 60 && Pozdrav.IsMatch(red)) break;
             }
             return sb.ToString();
         }

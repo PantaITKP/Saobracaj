@@ -64,7 +64,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         public CitanjeApi(AgentConfig cfg, Log log, IApiKlijent klijent = null) { this.cfg = cfg; this.log = log; Klijent = klijent; }
 
         /// <summary>API je uključen i spreman: prekidač, ključ (DPAPI) i klijent.</summary>
-        public bool Spreman => cfg.CitanjeApi && !string.IsNullOrEmpty(cfg.ApiKljuc) && Klijent != null;
+        public bool Spreman => cfg.CitanjeApi && (cfg.ApiSamoKes || (!string.IsNullOrEmpty(cfg.ApiKljuc) && Klijent != null));
 
         /// <summary>Da li stranu treba poslati: tip CIM/CUV/spisak sa OCR pouzdanošću ispod praga, nesigurna vrsta ili nečitljive rubrike.</summary>
         public static bool TrebaPoslati(string tip, double ocrPouzdanost, bool nesigurnaVrsta, bool imaNecitljivih) =>
@@ -152,6 +152,8 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         {
             PoslednjaGreska = "";
             if (!Spreman || png == null || png.Length == 0) { PoslednjaGreska = "API nije uključen"; return null; }
+            // v3.3.4 (I1): posle roka obrade maila nema novih poziva API-ja (keš se i dalje čita)
+            var rokIstekao = PdfStrane.RokIstekao;
             var hes = Prilozi.Prilog.Sha256(png) + "_" + Prilozi.Prilog.Sha256(Encoding.UTF8.GetBytes((sistem ?? Sistem) + "|" + cfg.ApiModel)).Substring(0, 8);
             var kes = Path.Combine(KesFolder, hes + ".json");
             using (var m = new System.Threading.Mutex(false, "Local\\CimProveraApi_" + hes.Substring(0, 24)))
@@ -167,7 +169,15 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                         try { File.Delete(kes); } catch { }
                         Interno.Add("API: neispravan zapis u kešu za " + opis + " je obrisan.");
                     }
+                    // v3.3.4: samo keš (automatski testovi) – promašaj keša se ne šalje i ne beleži kao neuspeh
+                    if (cfg.ApiSamoKes) { PoslednjaGreska = "API samo iz keša – nema zapisa za ovu stranu"; return null; }
                     // neuspesi se pamte posebno, po hešu strane – najviše 2 pokušaja ukupno (i kroz više pokretanja); posle toga lokalni OCR, bez slanja
+                    if (rokIstekao)
+                    {
+                        PoslednjaGreska = "obrada maila je prekoračila " + PdfStrane.RokMinuta.ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " min – API nije pozvan";
+                        Interno.Add("API: " + opis + " – " + PoslednjaGreska + "; ručna provera.");
+                        return null;
+                    }
                     var neuspehFajl = Path.Combine(KesFolder, hes + ".neuspeh.json");
                     var pokusaja = BrojPokusaja(neuspehFajl);
                     if (pokusaja >= MaxPokusaja)
@@ -238,6 +248,11 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                         Interno.Add("API: limit strana (" + cfg.ApiDnevniLimitStrana + ") je dostignut – " + opis + " je pročitana lokalnim OCR-om.");
                         return false;
                     }
+                    // v3.3.4 (E5): upozorenje na 80 % dnevnog limita (jednom – kada brojač pređe prag)
+                    var pre80 = Brojac(ApiFolder, DateTime.Today).strana;
+                    var prag80 = (int)Math.Ceiling(cfg.ApiDnevniLimitStrana * 0.8);
+                    if (cfg.ApiDnevniLimitStrana > 0 && pre80 + 1 == prag80)
+                        Interno.Add("API: potrošeno 80 % dnevnog limita (" + prag80 + " od " + cfg.ApiDnevniLimitStrana + " strana) – posle limita strane se čitaju lokalnim OCR-om.");
                     Zapisi(ApiFolder, DateTime.Today, 1, 0, 0);   // strana se računa pre slanja – drugi proces ne može da pređe limit
                     return true;
                 }
@@ -361,11 +376,36 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         /// - r18 / r21: kontrolne cifre brojeva kola.
         /// Vraća razlog odbijanja (null = u redu) i spisak potvrda.
         /// </summary>
+        /// <summary>
+        /// v3.3.4: tekst je samo spisak priloženih dokumenata (faktura, packing list, spisak kola/CIT 23, sertifikat, EUR.1, deklaracija…) – bar tri naziva
+        /// dokumenta, bez platioca/prevozioca, šifre rubrike 7 („7.16“, „16.“) i UIC šifre prevozioca.
+        /// </summary>
+        internal static bool LiciNaPriloge(string tekst)
+        {
+            var t = (tekst ?? "").ToLowerInvariant();
+            var dok = Regex.Matches(t, @"rechnung|invoice|faktur|packliste|packing|wagen ?liste|wagon ?list|spisak kola|cit ?23|certifi|zertifi|sertifik|eur\.? ?1|deklarac|declaration|lieferschein|dobavnic").Count;
+            if (dok < 3) return false;
+            return !Regex.IsMatch(t, @"platilac|pla[cč]nik|frachtzahler|zahler|payer|pagatore|payeur|platn|prevoznik|carrier|befoerder|beförder|\b(?:7\.)?1[0-9]\.|\b3212\b|\bkp\b");
+        }
+
         internal static (string greska, List<string> potvrde) Proveri(string id, ApiRubrika r, Rubrika lok, ICollection<string> luhnZemlje, Func<string, bool> stanicaPostoji)
         {
             var potvrde = new List<string>();
             if (r == null || !r.ImaDokaz) return ("bez citata – nije dokaz", potvrde);
             string Cif(string x) => Regex.Replace(x ?? "", @"\D", "");
+            // v3.3.4 (arhiva UID 94/211 Lukavac: API r7 „RECHNUNG / PACKLISTE / WAGEN LISTE-CIT 23 / CERTIFIKAT“ = sadržaj r9, OCR r7 sa platiocem 0,91 → lažna
+            // GREŠKA KP7-PLATILAC): r7 koja je samo spisak priloženih dokumenata (bez platioca, prevozioca, šifre 7.x) nije r7
+            if (id == "7" && LiciNaPriloge(r.Vrednost) && !LiciNaPriloge(lok?.Tekst ?? "") && Regex.IsMatch(lok?.Tekst ?? "", @"\p{L}{3}"))
+                return ("API r7 je spisak priloga (sadržaj r9), a OCR r7 nije", potvrde);
+            // v3.3.4 (arhiva UID 2/657 „EMU train 03“: API r8 = adresa ministarstva iz r4 „… Ad: 22-26 Nemanjina Str., 11000 Belgrade“): referenca je kratka oznaka –
+            // dugačak tekst ili adresa iz API-ja ne zamenjuje kratku OCR oznaku sa cifrom
+            if (id == "8")
+            {
+                var av = Regex.Replace(r.Vrednost ?? "", @"\s+", " ").Trim(); var ov = Regex.Replace(lok?.Tekst ?? "", @"\s+", " ").Trim();
+                var adresa = Regex.IsMatch(av, @"(?i)\b(?:str\.|street|ulica|strasse|straße|via |rue |\d{5} \p{L}|republic|ministry|ministarstvo)");
+                if ((adresa || av.Length > 40) && ov.Length > 0 && ov.Length <= 30 && Regex.IsMatch(ov, @"\d"))
+                    return ("API r8 je dugačak tekst ili adresa („" + (av.Length > 60 ? av.Substring(0, 60) + "…" : av) + "“), a OCR r8 je kratka oznaka", potvrde);
+            }
             if (id == "62")
             {
                 var a = R62IzTeksta(r.Vrednost);

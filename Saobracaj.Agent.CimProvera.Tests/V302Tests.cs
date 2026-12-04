@@ -114,7 +114,8 @@ namespace Saobracaj.Agent.CimProvera.Tests
             var s = new MotorTests.ScenarioJavni();
             s.C.R13 = MotorTests.Popuni(new ListaRubrika(), "1 via Kelebia - Subotica");
             var n = s.Proveri().Listovi.SelectMany(l => l.Nalazi).Single(x => x.Pravilo == "KP3");
-            Assert.AreEqual(Tezina.Upozorenje, n.Tezina); Assert.IsTrue(n.Ublazeno);
+            // v3.3.5 (B8): KP samo u r57/r58a/r7 – GREŠKA na overenom listu; radna verzija bez pečata – upozorenje
+            Assert.AreEqual(Tezina.Upozorenje, n.Tezina);
             StringAssert.Contains(n.Tekst, "navesti KP i u rubrici 13 (tačka 3)");
             // KP nigde (r57, r58a, r7, r62)
             var b = new MotorTests.ScenarioJavni { Rezim = "spoljni" };
@@ -123,6 +124,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
             b.C.R58a = MotorTests.Popuni(new UgovorniPrevoznik { Sifra = "2155", Naziv = "RCH" }, "2155 RCH");
             b.C.R62 = MotorTests.Popuni(new Identifikacija { Zemlja = "55", Stanica = "123456", Preduzece = "2155", Broj = "12345-6" });
             b.C.R7 = MotorTests.Popuni(new ListaRubrika { Stavke = { new SifraTekst { Sifra = "16", Tekst = "Platilac za deonicu SRB: Lokomotiva d.o.o." } } }, "16 Platilac za deonicu SRB: Lokomotiva d.o.o.");
+            b.C.ElektronskiIspis = true; b.C.NapomenaIspisa = true;
             Assert.AreEqual(Tezina.Greska, b.Proveri().Listovi.SelectMany(l => l.Nalazi).Single(x => x.Pravilo == "KP3").Tezina);
         }
 
@@ -135,7 +137,9 @@ namespace Saobracaj.Agent.CimProvera.Tests
             s.C.R29 = new MestoDatum { Status = StatusRubrike.Prazno };
             s.C.R62 = new Identifikacija();   // v3.1 (1.1): „posle overe … greškom“ važi za PRAZNU r62; nepotpuna je R62-OBLIK (upozorenje, test V31)
             var svi = s.Proveri().Listovi.SelectMany(l => l.Nalazi).ToList();
-            foreach (var pr in new[] { "R29", "R62" })
+            // v3.3.5 (B7): R62 je uvek GREŠKA – pravilo pečata važi samo za R29 (i R16/R25/X26)
+            Assert.AreEqual(Tezina.Greska, svi.First(x => x.Pravilo == "R62" && !x.SamoInterno).Tezina);
+            foreach (var pr in new[] { "R29" })
             {
                 var n = svi.First(x => x.Pravilo == pr && !x.SamoInterno);
                 Assert.AreEqual(Tezina.Upozorenje, n.Tezina, pr);

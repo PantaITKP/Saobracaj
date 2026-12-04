@@ -15,6 +15,7 @@ namespace Saobracaj.Planiranje.Kontrole
         internal string Naziv;
         internal bool Masinovodja;
         internal bool Manevrista;
+        internal bool MasinovodjaManevre;
     }
 
     internal sealed class RedMatrice
@@ -29,6 +30,19 @@ namespace Saobracaj.Planiranje.Kontrole
         internal int RedID;
         internal DateTime? VaziDo;
         internal string Napomena;
+        // Deo reda (npr. deo pruge Od–Do kao ID stanica); prazno kad red nema delove. Značenje zna korisnik kontrole.
+        internal int? OdID;
+        internal int? DoID;
+
+        internal StavkaMatrice Kopija()
+        {
+            return new StavkaMatrice { DeSifra = DeSifra, RedID = RedID, VaziDo = VaziDo, Napomena = Napomena, OdID = OdID, DoID = DoID };
+        }
+
+        internal bool Isto(StavkaMatrice o)
+        {
+            return o != null && VaziDo == o.VaziDo && (Napomena ?? "") == (o.Napomena ?? "") && OdID == o.OdID && DoID == o.DoID;
+        }
     }
 
     internal sealed class IzmeneMatrice
@@ -53,6 +67,14 @@ namespace Saobracaj.Planiranje.Kontrole
         private readonly Timer klikTajmer = new Timer();
         private readonly ToolStripMenuItem stavkaRok, stavkaTrajno, stavkaRedDa, stavkaRedNe, stavkaKolonaDa, stavkaKolonaNe;
         private readonly bool saUlogama;
+
+        // Kuke korisnika kontrole (kontrola ne zna šta je red): priprema nove ćelije (npr. cela pruga),
+        // uređivanje (dijalog; vraća true ako je potvrđeno), kratka oznaka u ćeliji i opis u tooltipu.
+        // Bez kuke Uredi koristi se dijalog roka važenja.
+        internal Action<StavkaMatrice> PripremiNovu;
+        internal Func<StavkaMatrice, RadnikMatrice, RedMatrice, bool> Uredi;
+        internal Func<StavkaMatrice, string> Oznaka;
+        internal Func<StavkaMatrice, string> Opis;
 
         private Dictionary<string, StavkaMatrice> pocetno = new Dictionary<string, StavkaMatrice>();
         private Dictionary<string, StavkaMatrice> stanje = new Dictionary<string, StavkaMatrice>();
@@ -91,7 +113,7 @@ namespace Saobracaj.Planiranje.Kontrole
                 e.Handled = true;
             };
 
-            stavkaRok = (ToolStripMenuItem)meni.Items.Add("Važi do...", null, (s, e) => IzmeniRok(klikKolona, klikRed));
+            stavkaRok = (ToolStripMenuItem)meni.Items.Add("Uredi...", null, (s, e) => UrediCeliju(klikKolona, klikRed));
             stavkaTrajno = (ToolStripMenuItem)meni.Items.Add("Trajno", null, (s, e) => PostaviRok(klikKolona, klikRed, null));
             meni.Items.Add(new ToolStripSeparator());
             stavkaRedDa = (ToolStripMenuItem)meni.Items.Add("Čekiraj ceo red", null, (s, e) => CekirajRed(klikRed, true));
@@ -108,14 +130,14 @@ namespace Saobracaj.Planiranje.Kontrole
             gore.Controls.Add(txtRed);
             if (saUlogama)
             {
-                cboUloga.Items.AddRange(new object[] { "Svi", "Mašinovođe", "Manevristi" });
+                cboUloga.Items.AddRange(new object[] { "Svi", "Mašinovođe", "Manevristi", "Mašinovođe manevre" });
                 cboUloga.SelectedIndex = 0;
-                cboUloga.Width = Theme.Dp(110);
+                cboUloga.Width = Theme.Dp(150);
                 cboUloga.SelectedIndexChanged += (s, e) => PrimeniFilter();
                 gore.Controls.Add(Natpis("Uloga"));
                 gore.Controls.Add(cboUloga);
             }
-            gore.Controls.Add(Natpis("Klik čekira · dvoklik ili desni klik: rok i ceo red/kolona · žuto: ističe za 30 dana · crveno: istekao"));
+            gore.Controls.Add(Natpis("Klik čekira/odčekira · dvoklik ili desni klik: uređivanje i ceo red/kolona · žuto: ističe za 30 dana · crveno: istekao"));
             txtRadnik.TextChanged += (s, e) => PrimeniFilter();
             txtRed.TextChanged += (s, e) => PrimeniFilter();
 
@@ -145,7 +167,11 @@ namespace Saobracaj.Planiranje.Kontrole
 
         private static string Skraceno(RadnikMatrice r)
         {
-            return r.Masinovodja && r.Manevrista ? "M, MAN" : r.Manevrista ? "MAN" : "M";
+            var u = new List<string>();
+            if (r.Masinovodja) u.Add("M");
+            if (r.Manevrista) u.Add("MAN");
+            if (r.MasinovodjaManevre) u.Add("MM");
+            return string.Join(", ", u);
         }
 
         internal bool ImaIzmena => Izmene().Ima;
@@ -176,7 +202,7 @@ namespace Saobracaj.Planiranje.Kontrole
                 grid.Rows[i].Cells[0].Value = r.Naziv;
             }
             pocetno = stavke.ToDictionary(s => Kljuc(s.DeSifra, s.RedID));
-            stanje = pocetno.ToDictionary(p => p.Key, p => new StavkaMatrice { DeSifra = p.Value.DeSifra, RedID = p.Value.RedID, VaziDo = p.Value.VaziDo, Napomena = p.Value.Napomena });
+            stanje = pocetno.ToDictionary(p => p.Key, p => p.Value.Kopija());
             grid.ResumeLayout();
             PrimeniFilter();
         }
@@ -188,7 +214,8 @@ namespace Saobracaj.Planiranje.Kontrole
             for (int k = 1; k < grid.Columns.Count; k++)
             {
                 var r = (RadnikMatrice)grid.Columns[k].Tag;
-                bool uloga = !saUlogama || cboUloga.SelectedIndex <= 0 || (cboUloga.SelectedIndex == 1 ? r.Masinovodja : r.Manevrista);
+                int i = cboUloga.SelectedIndex;
+                bool uloga = !saUlogama || i <= 0 || (i == 1 ? r.Masinovodja : i == 2 ? r.Manevrista : r.MasinovodjaManevre);
                 grid.Columns[k].Visible = uloga && (radnik.Length == 0 || NaziviStanica.Normalizuj(r.Naziv).Contains(radnik));
             }
             foreach (DataGridViewRow v in grid.Rows)
@@ -206,7 +233,8 @@ namespace Saobracaj.Planiranje.Kontrole
         {
             if (e.ColumnIndex < 1 || e.RowIndex < 0) return;
             StavkaMatrice s = Stavka(e.ColumnIndex, e.RowIndex);
-            e.Value = s == null ? "" : s.VaziDo.HasValue ? "✓ " + s.VaziDo.Value.ToString("dd.MM.yy") : "✓";
+            string oznaka = s == null || Oznaka == null ? null : Oznaka(s);
+            e.Value = s == null ? "" : "✓" + (string.IsNullOrEmpty(oznaka) ? "" : " " + oznaka) + (s.VaziDo.HasValue ? " " + s.VaziDo.Value.ToString("dd.MM.yy") : "");
             e.FormattingApplied = true;
             if (s?.VaziDo == null) return;
             if (s.VaziDo.Value.Date < DateTime.Today) e.CellStyle.BackColor = e.CellStyle.SelectionBackColor = BojaIstekao;
@@ -218,7 +246,13 @@ namespace Saobracaj.Planiranje.Kontrole
         private void Napomena(object sender, DataGridViewCellToolTipTextNeededEventArgs e)
         {
             StavkaMatrice s = Stavka(e.ColumnIndex, e.RowIndex);
-            if (s != null) e.ToolTipText = s.VaziDo.HasValue ? "Važi do " + s.VaziDo.Value.ToString("dd.MM.yyyy") : "Trajno";
+            if (s == null) return;
+            var redovi = new List<string>();
+            string opis = Opis == null ? null : Opis(s);
+            if (!string.IsNullOrEmpty(opis)) redovi.Add(opis);
+            redovi.Add(s.VaziDo.HasValue ? "Važi do " + s.VaziDo.Value.ToString("dd.MM.yyyy") : "Trajno");
+            if (!string.IsNullOrWhiteSpace(s.Napomena)) redovi.Add(s.Napomena.Trim());
+            e.ToolTipText = string.Join("\n", redovi);
         }
 
         private void Klik(object sender, DataGridViewCellMouseEventArgs e)
@@ -232,7 +266,8 @@ namespace Saobracaj.Planiranje.Kontrole
                 if (!imaKolonu && !imaRed) return;
                 if (imaKolonu && imaRed) grid.CurrentCell = grid[e.ColumnIndex, e.RowIndex];
                 bool cekirana = Stavka(e.ColumnIndex, e.RowIndex) != null;
-                stavkaRok.Enabled = stavkaTrajno.Enabled = cekirana;
+                stavkaRok.Enabled = imaKolonu && imaRed;
+                stavkaTrajno.Enabled = cekirana;
                 stavkaRedDa.Enabled = stavkaRedNe.Enabled = imaRed;
                 stavkaKolonaDa.Enabled = stavkaKolonaNe.Enabled = imaKolonu;
                 meni.Show(Cursor.Position);
@@ -250,14 +285,21 @@ namespace Saobracaj.Planiranje.Kontrole
         {
             klikTajmer.Stop();
             if (e.Button != MouseButtons.Left || e.ColumnIndex < 1 || e.RowIndex < 0) return;
-            if (Stavka(e.ColumnIndex, e.RowIndex) == null) PromeniCeliju(e.ColumnIndex, e.RowIndex);
-            else IzmeniRok(e.ColumnIndex, e.RowIndex);
+            UrediCeliju(e.ColumnIndex, e.RowIndex);
         }
 
         internal void PromeniCeliju(int kolona, int red)
         {
             if (kolona < 1 || red < 0) return;
-            PostaviCeliju(kolona, red, Stavka(kolona, red) == null);
+            StavkaMatrice s = Stavka(kolona, red);
+            // Ćelija sa delom (oznaka), rokom ili napomenom se odčekira tek posle potvrde; prazna trajna – bez pitanja.
+            if (s != null && ImaPodatke(s))
+            {
+                string radnik = ((RadnikMatrice)grid.Columns[kolona].Tag).Naziv, naziv = ((RedMatrice)grid.Rows[red].Tag).Naziv;
+                if (MessageBox.Show(FindForm(), "Obrisati poznavanje „" + naziv + "“ – " + radnik + " (" + Detalji(s) + ")?", "Poznavanje",
+                        MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            }
+            PostaviCeliju(kolona, red, s == null);
             grid.InvalidateCell(kolona, red);
         }
 
@@ -269,14 +311,39 @@ namespace Saobracaj.Planiranje.Kontrole
             if (stanje.ContainsKey(k)) return;
             // Vraćanje čekiranja u istom prolazu zadržava raniji rok i napomenu.
             StavkaMatrice p;
-            stanje[k] = pocetno.TryGetValue(k, out p)
-                ? new StavkaMatrice { DeSifra = d, RedID = r, VaziDo = p.VaziDo, Napomena = p.Napomena }
-                : new StavkaMatrice { DeSifra = d, RedID = r };
+            if (pocetno.TryGetValue(k, out p)) { stanje[k] = p.Kopija(); return; }
+            var nova = new StavkaMatrice { DeSifra = d, RedID = r };
+            PripremiNovu?.Invoke(nova);
+            stanje[k] = nova;
+        }
+
+        private bool ImaPodatke(StavkaMatrice s)
+        {
+            return s.VaziDo.HasValue || !string.IsNullOrWhiteSpace(s.Napomena) || (Oznaka != null && !string.IsNullOrEmpty(Oznaka(s)));
+        }
+
+        private string Detalji(StavkaMatrice s)
+        {
+            var d = new List<string>();
+            string opis = Opis == null ? null : Opis(s);
+            if (!string.IsNullOrEmpty(opis)) d.Add(opis);
+            d.Add(s.VaziDo.HasValue ? "važi do " + s.VaziDo.Value.ToString("dd.MM.yyyy") : "trajno");
+            if (!string.IsNullOrWhiteSpace(s.Napomena)) d.Add("napomena: " + s.Napomena.Trim());
+            return string.Join("; ", d);
+        }
+
+        // Odčekiranje celog reda ili kolone: jedno pitanje ako bar jedna ćelija ima deo, rok ili napomenu.
+        private bool PotvrdiOdcekiranje(IEnumerable<StavkaMatrice> stavke)
+        {
+            int n = stavke.Count(x => x != null && ImaPodatke(x));
+            return n == 0 || MessageBox.Show(FindForm(), "Obrisati i " + n + " poznavanja sa delom pruge, rokom ili napomenom?", "Poznavanje",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
         }
 
         internal void CekirajRed(int red, bool cekirana)
         {
             if (red < 0) return;
+            if (!cekirana && !PotvrdiOdcekiranje(Enumerable.Range(1, grid.Columns.Count - 1).Where(k => grid.Columns[k].Visible).Select(k => Stavka(k, red)))) return;
             for (int k = 1; k < grid.Columns.Count; k++)
                 if (grid.Columns[k].Visible) PostaviCeliju(k, red, cekirana);
             grid.Invalidate();
@@ -285,6 +352,7 @@ namespace Saobracaj.Planiranje.Kontrole
         internal void CekirajKolonu(int kolona, bool cekirana)
         {
             if (kolona < 1) return;
+            if (!cekirana && !PotvrdiOdcekiranje(Enumerable.Range(0, grid.Rows.Count).Where(r => grid.Rows[r].Visible).Select(r => Stavka(kolona, r)))) return;
             for (int r = 0; r < grid.Rows.Count; r++)
                 if (grid.Rows[r].Visible) PostaviCeliju(kolona, r, cekirana);
             grid.Invalidate();
@@ -298,10 +366,33 @@ namespace Saobracaj.Planiranje.Kontrole
             grid.InvalidateCell(kolona, red);
         }
 
-        private void IzmeniRok(int kolona, int red)
+        // Uređivanje ćelije (dvoklik ili „Uredi...“): radi se nad kopijom; prazna ćelija se čekira tek kad se dijalog potvrdi.
+        private void UrediCeliju(int kolona, int red)
         {
-            StavkaMatrice s = Stavka(kolona, red);
-            if (s == null) return;
+            if (kolona < 1 || red < 0 || kolona >= grid.Columns.Count || red >= grid.Rows.Count) return;
+            var radnik = (RadnikMatrice)grid.Columns[kolona].Tag;
+            var redM = (RedMatrice)grid.Rows[red].Tag;
+            string k = Kljuc(radnik.DeSifra, redM.ID);
+            StavkaMatrice s = Stavka(kolona, red), radna;
+            if (s != null) radna = s.Kopija();
+            else
+            {
+                StavkaMatrice p;
+                if (pocetno.TryGetValue(k, out p)) radna = p.Kopija();
+                else
+                {
+                    radna = new StavkaMatrice { DeSifra = radnik.DeSifra, RedID = redM.ID };
+                    PripremiNovu?.Invoke(radna);
+                }
+            }
+            bool potvrdjeno = Uredi != null ? Uredi(radna, radnik, redM) : UrediRok(radna);
+            if (!potvrdjeno) return;
+            stanje[k] = radna;
+            grid.InvalidateCell(kolona, red);
+        }
+
+        private bool UrediRok(StavkaMatrice s)
+        {
             using (var d = new MaliDijalog("Rok važenja"))
             {
                 ComboBox vrsta = d.Izbor("Važi", "Do datuma", "Trajno");
@@ -309,8 +400,9 @@ namespace Saobracaj.Planiranje.Kontrole
                 if (!s.VaziDo.HasValue) vrsta.SelectedIndex = 1;
                 datum.Enabled = vrsta.SelectedIndex == 0;
                 vrsta.SelectedIndexChanged += (o, e) => datum.Enabled = vrsta.SelectedIndex == 0;
-                if (!d.Prikazi(FindForm())) return;
-                PostaviRok(kolona, red, vrsta.SelectedIndex == 0 ? datum.Value.Date : (DateTime?)null);
+                if (!d.Prikazi(FindForm())) return false;
+                s.VaziDo = vrsta.SelectedIndex == 0 ? datum.Value.Date : (DateTime?)null;
+                return true;
             }
         }
 
@@ -320,7 +412,7 @@ namespace Saobracaj.Planiranje.Kontrole
             foreach (KeyValuePair<string, StavkaMatrice> p in stanje)
             {
                 StavkaMatrice s;
-                if (!pocetno.TryGetValue(p.Key, out s) || s.VaziDo != p.Value.VaziDo) iz.Upisi.Add(p.Value);
+                if (!pocetno.TryGetValue(p.Key, out s) || !s.Isto(p.Value)) iz.Upisi.Add(p.Value);
             }
             foreach (KeyValuePair<string, StavkaMatrice> p in pocetno)
                 if (!stanje.ContainsKey(p.Key)) iz.Brisi.Add(p.Value);

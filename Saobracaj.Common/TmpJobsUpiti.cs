@@ -1,0 +1,130 @@
+﻿using System.Collections.Generic;
+using System.Linq;
+
+namespace Saobracaj.Common
+{
+    /// <summary>
+    /// v3.3.1 (PROMPT_v3.3.1 tačka F): SQL upiti forme tmpJobs (aplikacija Saobracaj, TmpCimRepo) – izdvojeni da se proveravaju bez baze (testovi agenta).
+    /// Pošiljalac i primalac po grupi (OP_928: PosiljalacID1/2, PrimalacID1/2) ulaze u upite samo kada kolone postoje; bez OP_928 forma radi kao do sada.
+    /// </summary>
+    public static class TmpJobsUpiti
+    {
+        /// <summary>Kolone OP_928 (pošiljalac i primalac po grupi).</summary>
+        public static readonly string[] KolonePartneraGrupa = { "PosiljalacID1", "PrimalacID1", "PosiljalacID2", "PrimalacID2" };
+
+        /// <summary>Natpis polja / kolone liste za kolonu OP_928.</summary>
+        public static readonly Dictionary<string, string> NatpisiPartneraGrupa = new Dictionary<string, string>
+        {
+            ["PosiljalacID1"] = "Pošiljalac 1", ["PrimalacID1"] = "Primalac 1", ["PosiljalacID2"] = "Pošiljalac 2", ["PrimalacID2"] = "Primalac 2",
+        };
+
+        /// <summary>Provera kolone (isti obrazac kao za kolonu Izvor): ne-NULL = postoji.</summary>
+        public const string SqlImaPartnereGrupa = "SELECT COL_LENGTH('planiranje.tmpJobs', 'PosiljalacID1') AS d";
+
+        /// <summary>Kolone koje korisnik sme ručno da unese na formi tmpJobs (ista polja kao forma JOBS; ID i podaci agenta ne) – sa kolonama OP_928 kada postoje.</summary>
+        public static string[] RucneKolone(bool imaPartnere)
+        {
+            var l = new List<string>
+            {
+                "PlatilacID", "OrganizatorID", "TipPrevozaID", "OtpravnaID", "UputnaID", "Status", "Napomena",
+                "PreuzimaOdID", "PredajeOperateruID", "Stanica1ID", "Stanica2ID", "Stanica3ID", "ETD",
+                "NHM1", "Bruto1", "BrojKola1", "SerijaKola1", "Duzina1", "Neto1", "RIDBroj1", "OMBroj1",
+                "NHM2", "Bruto2", "BrojKola2", "SerijaKola2", "Duzina2", "Neto2", "RIDBroj2", "OMBroj2",
+            };
+            if (imaPartnere) l.AddRange(KolonePartneraGrupa);
+            return l.ToArray();
+        }
+
+        private static string Poreklo(string alias, string kolona) =>
+            "LEFT JOIN planiranje.tmpJobsPolje " + alias + " ON " + alias + ".JobID = j.ID AND " + alias + ".TeretnicaID IS NULL AND " + alias + ".Kolona = N'" + kolona + "' ";
+
+        /// <summary>Naziv partnera iz dbo.Partnerji; kada šifre nema – tekst iz dokumenta iz porekla sa „? “ ispred (forma ga boji), kao Platilac.</summary>
+        private static string NazivPartnera(int g, string uloga) =>
+            "ISNULL(RTRIM(p" + uloga + g + ".PaNaziv), N'? ' + NULLIF(fp" + uloga + g + ".TekstIzDokumenta, N''))";
+
+        /// <summary>
+        /// Lista poslova (kartica JOBS): iste kolone kao lista JOBS (Šifra, Platilac, Stanica 1–3, ETD, Status) + podaci agenta; sa OP_928 i Pošiljalac 1,
+        /// Primalac 1, Pošiljalac 2, Primalac 2. Filter „Samo sa praznim partnerom ili stanicom“ NE obuhvata kolone OP_928 (stari poslovi ih nemaju).
+        /// Parametri: @od, @do, @t, @t0, @prazni, @iz (samo sa kolonom Izvor).
+        /// </summary>
+        public static string ListaJobs(bool imaIzvor, bool imaPartnere)
+        {
+            string partneri = "", spojevi = "";
+            if (imaPartnere)
+                for (int g = 1; g <= 2; g++)
+                {
+                    partneri += NazivPartnera(g, "s") + " AS [Pošiljalac " + g + "], " + NazivPartnera(g, "r") + " AS [Primalac " + g + "], ";
+                    spojevi += "LEFT JOIN dbo.Partnerji ps" + g + " ON ps" + g + ".PaSifra = j.PosiljalacID" + g + " LEFT JOIN dbo.Partnerji pr" + g + " ON pr" + g + ".PaSifra = j.PrimalacID" + g + " "
+                               + Poreklo("fps" + g, "PosiljalacID" + g) + Poreklo("fpr" + g, "PrimalacID" + g);
+                }
+            return
+                "SELECT j.ID AS Sifra, " +
+                "ISNULL(RTRIM(pl.PaNaziv), N'? ' + NULLIF(fpl.TekstIzDokumenta, N'')) AS Platilac, ISNULL(RTRIM(s1.Naziv), N'? ' + NULLIF(fs1.TekstIzDokumenta, N'')) AS [Stanica 1], " +
+                "RTRIM(s2.Naziv) AS [Stanica 2], ISNULL(RTRIM(s3.Naziv), N'? ' + NULLIF(fs3.TekstIzDokumenta, N'')) AS [Stanica 3], j.ETD, RTRIM(st.Opis) AS Status, " +
+                partneri +
+                "j.Referenca AS [Referenca], j.Verzija, " + (imaIzvor ? "j.Izvor" : "N'Agent'") + " AS Izvor, j.Kreirano " +
+                "FROM planiranje.tmpJobs j " +
+                "LEFT JOIN dbo.Partnerji pl ON pl.PaSifra = j.PlatilacID " +
+                "LEFT JOIN planiranje.OP_Stanice s1 ON s1.ID = j.Stanica1ID LEFT JOIN planiranje.OP_Stanice s2 ON s2.ID = j.Stanica2ID LEFT JOIN planiranje.OP_Stanice s3 ON s3.ID = j.Stanica3ID " +
+                "LEFT JOIN planiranje.OP_Stanice so ON so.ID = j.OtpravnaID LEFT JOIN planiranje.OP_Stanice su ON su.ID = j.UputnaID " +
+                "LEFT JOIN dbo.StatusVoza st ON st.ID = j.Status " +
+                Poreklo("fpl", "PlatilacID") + Poreklo("fs1", "Stanica1ID") + Poreklo("fs3", "Stanica3ID") +
+                spojevi +
+                "WHERE j.Kreirano >= @od AND j.Kreirano < @do " +
+                (imaIzvor ? "AND (@iz IS NULL OR j.Izvor = @iz) " : "") +
+                "AND (@t IS NULL OR j.Referenca LIKE @t OR pl.PaNaziv LIKE @t OR fpl.TekstIzDokumenta LIKE @t OR so.Naziv LIKE @t OR su.Naziv LIKE @t OR s1.Naziv LIKE @t OR s3.Naziv LIKE @t OR CAST(j.ID AS nvarchar(12)) = @t0) " +
+                "AND (@prazni = 0 OR j.PlatilacID IS NULL OR j.PreuzimaOdID IS NULL OR j.PredajeOperateruID IS NULL OR j.OtpravnaID IS NULL OR j.UputnaID IS NULL OR j.Stanica1ID IS NULL OR j.Stanica3ID IS NULL) " +
+                "ORDER BY j.ID DESC";
+        }
+
+        /// <summary>Podaci agenta (kartica „Agent“): redovi Podatak / Vrednost; sa OP_928 i „Pošiljalac 1 / 2“ i „Primalac 1 / 2“. Parametar @id.</summary>
+        public static string PodaciAgenta(bool imaIzvor, bool imaGrupe, bool imaPartnere)
+        {
+            string Partner(string uloga, string kolona) =>
+                "ISNULL(RTRIM(p" + uloga + "1.PaNaziv), ISNULL(N'? ' + NULLIF(f" + uloga + "1.TekstIzDokumenta, N''), N'')) + N' / ' + " +
+                "ISNULL(RTRIM(p" + uloga + "2.PaNaziv), ISNULL(N'? ' + NULLIF(f" + uloga + "2.TekstIzDokumenta, N''), N''))";
+            string Spoj(string uloga, string kolona, int g) =>
+                "LEFT JOIN dbo.Partnerji p" + uloga + g + " ON p" + uloga + g + ".PaSifra = j." + kolona + g + " " +
+                "LEFT JOIN planiranje.tmpJobsPolje f" + uloga + g + " ON f" + uloga + g + ".JobID = j.ID AND f" + uloga + g + ".TeretnicaID IS NULL AND f" + uloga + g + ".Kolona = N'" + kolona + g + "' ";
+            return
+                (imaGrupe
+                    ? "SELECT N'Vrsta posla' AS Podatak, ISNULL(j.VrstaPosla, N'') AS Vrednost FROM planiranje.tmpJobs j WHERE j.ID = @id UNION ALL " +
+                      "SELECT N'Grupa 1 (dolazak)', ISNULL(j.StanjeGrupe1, N'') FROM planiranje.tmpJobs j WHERE j.ID = @id UNION ALL " +
+                      "SELECT N'Grupa 2 (odlazak)', ISNULL(j.StanjeGrupe2, N'') FROM planiranje.tmpJobs j WHERE j.ID = @id UNION ALL "
+                    : "") +
+                "SELECT N'Referenca (r8)' AS Podatak, ISNULL(j.Referenca, N'') AS Vrednost FROM planiranje.tmpJobs j WHERE j.ID = @id UNION ALL " +
+                "SELECT N'Broj ponude', ISNULL(j.BrojPonude, N'') FROM planiranje.tmpJobs j WHERE j.ID = @id UNION ALL " +
+                "SELECT N'Verzija', CAST(j.Verzija AS nvarchar(10)) FROM planiranje.tmpJobs j WHERE j.ID = @id UNION ALL " +
+                // v3.2.3 (C1): NULL (nije pročitano) je prazno, ne „ne“
+                "SELECT N'Ima greške (CIM)', CASE j.ImaGreske WHEN 1 THEN N'da' WHEN 0 THEN N'ne' ELSE N'' END FROM planiranje.tmpJobs j WHERE j.ID = @id UNION ALL " +
+                "SELECT N'KP tovarni list', CASE j.KPTovarniList WHEN 1 THEN N'da' WHEN 0 THEN N'ne' ELSE N'' END FROM planiranje.tmpJobs j WHERE j.ID = @id UNION ALL " +
+                "SELECT N'Tara 1 / Tara 2 (t)', ISNULL(CAST(j.Tara1 AS nvarchar(20)), N'–') + N' / ' + ISNULL(CAST(j.Tara2 AS nvarchar(20)), N'–') FROM planiranje.tmpJobs j WHERE j.ID = @id UNION ALL " +
+                (imaPartnere
+                    ? "SELECT N'Pošiljalac 1 / 2', " + Partner("s", "PosiljalacID") + " FROM planiranje.tmpJobs j " + Spoj("s", "PosiljalacID", 1) + Spoj("s", "PosiljalacID", 2) + "WHERE j.ID = @id UNION ALL " +
+                      "SELECT N'Primalac 1 / 2', " + Partner("r", "PrimalacID") + " FROM planiranje.tmpJobs j " + Spoj("r", "PrimalacID", 1) + Spoj("r", "PrimalacID", 2) + "WHERE j.ID = @id UNION ALL "
+                    : "") +
+                "SELECT N'Predaje partneru', ISNULL(RTRIM(p.PaNaziv), N'') FROM planiranje.tmpJobs j LEFT JOIN dbo.Partnerji p ON p.PaSifra = j.PredajePartneruID WHERE j.ID = @id UNION ALL " +
+                "SELECT N'Izvor', " + (imaIzvor ? "j.Izvor" : "N'Agent'") + " FROM planiranje.tmpJobs j WHERE j.ID = @id UNION ALL " +
+                "SELECT N'Ključ pošiljke', ISNULL(j.KljucPosiljke, N'') FROM planiranje.tmpJobs j WHERE j.ID = @id UNION ALL " +
+                "SELECT N'Kreirano / izmenjeno', CONVERT(nvarchar(16), j.Kreirano, 120) + ISNULL(N' / ' + CONVERT(nvarchar(16), j.Izmenjeno, 120), N'') FROM planiranje.tmpJobs j WHERE j.ID = @id";
+        }
+
+        // ------------------------------------------------------------------------------------------- ručna izmena (SacuvajRucno)
+
+        /// <summary>UPDATE posla: @v0…@vN, @izm, @id, @rv (RowVer – zapis koji je u međuvremenu promenio agent se ne prepisuje).</summary>
+        public static string RucnoPosao(IList<string> kolone) =>
+            "UPDATE planiranje.tmpJobs SET " + string.Join(", ", kolone.Select((k, i) => k + " = @v" + i)) + ", Izmenio = @izm, Izmenjeno = SYSDATETIME() WHERE ID = @id AND RowVer = @rv";
+
+        /// <summary>Poreklo „Ručno“: RucnoIzmenjeno = 1 (agent vrednost više ne menja). Parametri @id, @k, @v, @t, @izm.</summary>
+        public const string RucnoPoreklo =
+            "IF EXISTS (SELECT 1 FROM planiranje.tmpJobsPolje WHERE JobID = @id AND TeretnicaID IS NULL AND Kolona = @k) " +
+            "UPDATE planiranje.tmpJobsPolje SET Vrednost = @v, Rubrika = N'Ručno', TekstIzDokumenta = @t, DokumentID = NULL, Pouzdanost = 100, Kandidati = NULL, RucnoIzmenjeno = 1, Izmenio = @izm, Izmenjeno = SYSDATETIME() " +
+            "WHERE JobID = @id AND TeretnicaID IS NULL AND Kolona = @k " +
+            "ELSE INSERT planiranje.tmpJobsPolje (JobID, TeretnicaID, Kolona, Vrednost, TekstIzDokumenta, Rubrika, Pouzdanost, RucnoIzmenjeno, Izmenio, Izvor) " +
+            "SELECT @id, NULL, @k, @v, @t, N'Ručno', 100, 1, @izm, j.Izvor FROM planiranje.tmpJobs j WHERE j.ID = @id";
+
+        /// <summary>Istorija: razlog RUCNO. Parametri @id, @k, @s, @n, @nap.</summary>
+        public const string RucnoIstorija =
+            "INSERT planiranje.tmpJobsIstorija (JobID, Kolona, StaraVrednost, NovaVrednost, Razlog, Napomena, Izvor) SELECT @id, @k, @s, @n, 'RUCNO', @nap, j.Izvor FROM planiranje.tmpJobs j WHERE j.ID = @id";
+    }
+}

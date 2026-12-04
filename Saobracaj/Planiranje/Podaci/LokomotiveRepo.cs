@@ -112,6 +112,15 @@ namespace Saobracaj.Planiranje.Podaci
             }
         }
 
+        // Oznaka serije je jedinstvena (UNIQUE u bazi); provera pre čuvanja daje razumljivu poruku. id = serija koja se menja.
+        internal static bool PostojiOznakaSerije(string oznaka, int? id)
+        {
+            using (var c = Db.Open())
+                return Convert.ToInt32(Db.Table(c, null,
+                    "SELECT COUNT(*) AS N FROM planiranje.OP_SerijeLokomotiva WHERE Oznaka = @o AND (@id IS NULL OR ID <> @id)",
+                    "@o", oznaka, "@id", (object)id).Rows[0]["N"]) > 0;
+        }
+
         internal static void DodajSeriju(string oznaka, string opis, string vuca, decimal? masa, decimal? masaOsovine, decimal? snaga, int? vmax, decimal? duzina, string vlasnistvo, bool aktivna)
         {
             using (var c = Db.Open())

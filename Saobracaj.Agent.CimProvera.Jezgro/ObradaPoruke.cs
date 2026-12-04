@@ -132,7 +132,18 @@ namespace Saobracaj.Agent.CimProvera
             var sw = Stopwatch.StartNew();
             // v3.1 (3.0.6 tačka 6.3): red na početku svakog maila – vidi se i dok traje obrada velikog maila
             try { log.Info("obrađujem: UID " + u.Uid + " „" + (u.Poruka?.Subject ?? "") + "“ (" + (u.Poruka?.From.Mailboxes.FirstOrDefault()?.Address ?? "") + ")"); } catch { }
-            try { rez.Korak = ObradiPoruku(u, ps); }
+            upisPrivremeno = false;
+            try
+            {
+                rez.Korak = ObradiPoruku(u, ps);
+                // v3.3.5 (A2): upis nije uspeo ni posle ponavljanja zbog privremene greške (deadlock, istek) – mail ide u sledeći prolaz;
+                // izveštaj koji je već poslat se ne šalje ponovo (ps.IzvestajPoslat)
+                if (upisPrivremeno && (rez.Korak == Korak.Gotova || rez.Korak == Korak.Obradjena))
+                {
+                    ps.PoslednjaGreska = "upis u bazu – privremena greška: " + rez.GreskaUpisa;
+                    rez.Korak = Korak.PrivremenaGreska;
+                }
+            }
             finally
             {
                 rez.Status = ps.Status ?? "";
@@ -143,6 +154,9 @@ namespace Saobracaj.Agent.CimProvera
 
         /// <summary>v3.2.5 (A7): status maila koji nije saobraćajni (phishing).</summary>
         public const string StatusSumnjiv = "Sumnjiv";
+
+        /// <summary>Registar R-L140: pošiljalac sa liste PreskociPosiljaoce (prilozi se ne čitaju).</summary>
+        public const string StatusPreskocenPosiljalac = "PreskocenPosiljalac";
 
         private bool Upozori(string kljuc, string tekst, int sati = 6) => UpozoriSpolja?.Invoke(kljuc, tekst, sati) ?? false;
 
@@ -167,7 +181,9 @@ namespace Saobracaj.Agent.CimProvera
         /// <summary>Telo maila kao običan tekst (TextBody, inače HtmlBody bez oznaka; citat u HTML-u – blockquote – se izbacuje).</summary>
         internal static string TeloMaila(MimeMessage m)
         {
-            if (!string.IsNullOrWhiteSpace(m.TextBody)) return TekstUtil.Ocisti(m.TextBody);
+            // v3.2.7 (B5, UID 1422): text/plain koji je klijent pokvario (redovi slepljeni, ostale oznake „<div>“, „<br>“) – čita se HTML deo
+            var pokvaren = !string.IsNullOrWhiteSpace(m.TextBody) && !string.IsNullOrWhiteSpace(m.HtmlBody) && System.Text.RegularExpressions.Regex.IsMatch(m.TextBody, @"(?i)<\s*/?\s*(div|br|span)\b[^>@]*>|<!--\s*originalMessage");
+            if (!string.IsNullOrWhiteSpace(m.TextBody) && !pokvaren) return TekstUtil.Ocisti(m.TextBody);
             var h = m.HtmlBody ?? "";
             h = System.Text.RegularExpressions.Regex.Replace(h, @"<(blockquote|style|script|head)\b.*?</\1>", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Singleline);
             h = System.Text.RegularExpressions.Regex.Replace(h, @"<br\s*/?>|</p>|</div>|</tr>", "\n", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
@@ -233,6 +249,15 @@ namespace Saobracaj.Agent.CimProvera
                     log.Info("  UID " + uid.Id + ": nije saobraćajni mail – sumnjiv (phishing): " + sumnjiv + " – bez događaja i bez odgovora.");
                     ps.Status = StatusSumnjiv; return Korak.Gotova;
                 }
+                // registar R-L140 (UID 1498 „Dnevni meni“ restorana obrađivan 10 s sa OCR-om): pošiljalac sa liste PreskociPosiljaoce – bez čitanja priloga,
+                // događaja, odgovora i upisa
+                var odP = m.From.Mailboxes.FirstOrDefault()?.Address ?? "";
+                if (!odlazni && cfg.PreskociPosiljaoca(odP))
+                {
+                    log.Info("  UID " + uid.Id + ": pošiljalac " + odP + " je na listi PreskociPosiljaoce – preskočeno (prilozi se ne čitaju).");
+                    rez.Dogadjaji.Clear();
+                    ps.Status = StatusPreskocenPosiljalac; return Korak.Gotova;
+                }
                 var prilozi = Raspakivanje.PriloziMaila(m).ToList();
                 trenutniPrilozi = prilozi; rez.Prilozi = prilozi;
                 if (prilozi.Count == 0)
@@ -257,6 +282,9 @@ namespace Saobracaj.Agent.CimProvera
                 void Zapamti(string ishodTxt, RezultatProvere rr, bool prijavljeno)
                 {
                     if (dryRun) return;
+                    // v3.3.5 (A2): prvo upis; posle privremene greške upisa prilozi se ne pamte („isti prilog“), da sledeći prolaz ponovi ceo upis
+                    var iu = UpisiUBazu(m, uid.Id, u.Folder, rr, prilozi, obrada.PoslednjaPosiljka);
+                    if (upisPrivremeno) return;
                     try
                     {
                         ponavljanja.ZapamtiPriloge(prilozi, oznaka, ishodTxt, DateTime.Now);
@@ -265,8 +293,15 @@ namespace Saobracaj.Agent.CimProvera
                         obrada.ZapamtiUDosije(rr);
                     }
                     catch (Exception ex) { log.Upozorenje("  UID " + uid.Id + ": " + Ponavljanja.Ime + " nije upisan: " + ex.Message); }
-                    // v2.9.0: upis u privremene tabele – posle provere i izveštaja; greška ne menja ni jedno ni drugo
-                    var iu = UpisiUBazu(m, uid.Id, u.Folder, rr, prilozi, obrada.PoslednjaPosiljka);
+                    // v2.9.0: upis u privremene tabele – posle provere i izveštaja; greška ne menja ni jedno ni drugo (v3.3.5: upis je na početku)
+                    // v3.3.0 (B3): CIT 7 bez posla čeka svoj list; primenjeni čekajući se uklanjaju
+                    if (iu != null && rr != null && rr.Cit7.Count > 0)
+                        try
+                        {
+                            var (dod, ukl) = CekajuciCit7.Azuriraj(cfg.StanjeFolder, rr.Cit7, rr, oznaka, m.Date == DateTimeOffset.MinValue ? DateTime.Now : m.Date.LocalDateTime);
+                            if (dod + ukl > 0) log.Info("  UID " + uid.Id + ": čekajući CIT 7 – dodato " + dod + ", primenjeno i uklonjeno " + ukl + ".");
+                        }
+                        catch (Exception ex) { log.Upozorenje("  UID " + uid.Id + ": " + CekajuciCit7.ImeFajla + " nije upisan: " + ex.Message); }
                     // v2.9.2 (3.3): mail bez novog izveštaja (isti tovarni list, nova verzija spiska) koji je ažurirao posao – u režimu Test
                     // kratka interna poruka šta je ažurirano (pošiljaocu ništa)
                     // v3.0 (0a.1): INTERNO napomena upisa („spisak (28 kola) ≠ tovarni list (30 kola) – proveriti“) ide i uz poslat izveštaj
@@ -303,7 +338,7 @@ namespace Saobracaj.Agent.CimProvera
                 obrada.Dosije = Dosije.Ucitaj(cfg.StanjeFolder);
                 obrada.MailDosijea = new MailZaDosije
                 {
-                    Oznaka = oznaka, MessageId = m.MessageId ?? "", Naslov = m.Subject ?? "", Posiljalac = od, Vreme = datum,
+                    Oznaka = oznaka, MessageId = m.MessageId ?? "", Naslov = m.Subject ?? "", Posiljalac = od, Vreme = datum, Telo = TeloMaila(m),
                     Prethodni = m.References.Concat(string.IsNullOrEmpty(m.InReplyTo) ? new string[0] : new[] { m.InReplyTo }).Distinct().ToList(),
                 };
                 var pocetakProvere = DateTime.Now;
@@ -338,6 +373,19 @@ namespace Saobracaj.Agent.CimProvera
                 }
 
                 var r = ishod.Provera;
+                // v3.3.2 (E2): planirana predaja iz najave partnera (Excel) – događaj ETA za posao maila
+                try
+                {
+                    // registar R-L133 (UID 1502 Word najava „*ETA ŠID: 02.12.2026. 14:00“): i formular najave voza KP (Word/PDF – podaci u opisu dokumenta) daje ETA
+                    foreach (var dn in r.Dokumenti.Where(d => d.Tip == TipDokumenta.Najava))
+                    {
+                        Func<string, (int?, string)> st = x => (StanicaPoNazivu?.Invoke(x), x);
+                        var ev = (!string.IsNullOrEmpty(dn.TekstNajave) ? NajavaVoza.PredajaIzNajave(dn.TekstNajave, st) : null)
+                                 ?? NajavaVoza.EtaIzNajave(!string.IsNullOrEmpty(dn.TekstNajave) ? dn.TekstNajave : dn.Opis, st);
+                        if (ev != null) { ev.Recenica = "najava " + System.IO.Path.GetFileName(dn.Fajl ?? "") + ": " + ev.Recenica; rez.Dogadjaji.Add(ev); }
+                    }
+                }
+                catch (Exception ex) { log.Upozorenje("  događaj iz najave nije izdvojen: " + ex.Message); }
                 // v2.8.1: CIT 7 – interni izveštaj (veza sa listom, izmene, upozorenja); pošiljaocu ništa
                 if (r.Cit7.Count > 0 && !ps.Cit7Poslat)
                     try { PosaljiCit7(m, r); if (!dryRun) ps.Cit7Poslat = true; }
@@ -392,7 +440,10 @@ namespace Saobracaj.Agent.CimProvera
                     log.Info("  UID " + uid.Id + ": " + Izvestaj.OpisListova(r, false) + " – isti tovarni list kao " + istiList.Oznaka + " (" + istiList.Vreme.ToString("dd.MM. HH:mm")
                         + "), sadržaj rubrika nepromenjen – već prijavljeno, bez novog izveštaja.");
                     ps.Status = "IstiList";
-                    Zapamti("isti tovarni list kao " + istiList.Oznaka + " – bez novog izveštaja", r, false);
+                    // v3.2.7 (A, UID 1356 → posao 1963 udvostručen): isti list, nepromenjen sadržaj – upis samo beleži prijem, posao se ne menja
+                    istiListZaUpis = istiList.Oznaka;
+                    try { Zapamti("isti tovarni list kao " + istiList.Oznaka + " – bez novog izveštaja", r, false); }
+                    finally { istiListZaUpis = null; }
                     return Korak.Gotova;
                 }
 
@@ -413,7 +464,9 @@ namespace Saobracaj.Agent.CimProvera
 
                 dodatak = Por(r, null);
                 poslatDodatak = false;
-                try { PosaljiIzvestaj(m, r, en, jeOdlazni, ishod.NisuProcitani); }
+                // v3.3.5 (A2): ponovljen prolaz posle privremene greške upisa – izveštaj je već poslat, ne šalje se drugi put
+                if (ps.IzvestajPoslat) { log.Info("  UID " + uid.Id + ": izveštaj je poslat u ranijem pokušaju – ponavlja se samo upis u bazu."); dodatak = null; Zapamti("izveštaj poslat (ranije)", r, true); return Korak.Obradjena; }
+                try { PosaljiIzvestaj(m, r, en, jeOdlazni, ishod.NisuProcitani); ps.IzvestajPoslat = true; }
                 catch (Exception ex)
                 {
                     log.Greska("  UID " + uid.Id + ": izveštaj nije poslat", ex);
@@ -428,6 +481,14 @@ namespace Saobracaj.Agent.CimProvera
             }
         }
 
+        /// <summary>v3.2.7 (A): oznaka ranijeg maila sa istim tovarnim listom (status IstiList) za tekući upis; null = obična obrada.</summary>
+        private string istiListZaUpis;
+
+        /// <summary>v3.3.5 (A2): broj pokušaja upisa posle privremene greške i pauza pre ponavljanja (s).</summary>
+        internal const int MaxPokusajaUpisa = 3;
+        internal static int PauzaUpisa(int pokusaj) => pokusaj == 1 ? 2 : 5;
+        private bool upisPrivremeno;
+
         private Baza.IshodUpisa UpisiUBazu(MimeMessage m, long uid, string folder, RezultatProvere r, List<(string ime, byte[] sadrzaj)> prilozi, Dosije.Posiljka dosije)
         {
             if (!cfg.UpisUBazu || dryRun) return null;   // r == null: ponovljeni mail (isti prilozi) – samo prijem i Napomena
@@ -437,27 +498,42 @@ namespace Saobracaj.Agent.CimProvera
                 Upozori("upis-baza", "Upis u bazu (UpisUBazu = true) nije podešen: nema konekcije (Konekcija / Konekcija.dpapi / CIMPROVERA_KONEKCIJA). Provera i izveštaji rade normalno.", 24);
                 return null;
             }
-            try
+            // v3.3.5 (A2, UID 1829 deadlock): privremena greška (deadlock 1205, istek) – cela transakcija se ponavlja do 3 puta sa pauzom;
+            // svaki put nova transakcija (stara se nikad ne koristi posle rollback-a). Ako ne uspe ni tada – mail ide u sledeći prolaz.
+            for (int pokusaj = 1; ; pokusaj++)
             {
-                Upis = Upis ?? new Baza.UpisUBazu(cfg.Konekcija, log, pravila.Kp) { Izvor = cfg.IzvorUpisa, PriloziFolder = cfg.PriloziFolder };
-                var ishod = Upis.Upisi(new Baza.MailZaUpis
+                try
                 {
-                    MessageId = m.MessageId ?? "", Uid = uid, Sanduce = cfg.Nalog + "|" + folder, Posiljalac = m.From.Mailboxes.FirstOrDefault()?.Address ?? "",
-                    Prethodni = new[] { m.InReplyTo }.Concat(m.References ?? Enumerable.Empty<string>()).Where(x => !string.IsNullOrWhiteSpace(x)).ToList(),
-                    Naslov = m.Subject ?? "", Primljeno = m.Date == DateTimeOffset.MinValue ? DateTime.Now : m.Date.LocalDateTime, Telo = TeloMaila(m),
-                    Prilozi = prilozi, Provera = r, Dosije = dosije, Dogadjaji = rez.Dogadjaji,
-                });
-                log.Info("  UID " + uid + ": upis u bazu – " + ishod);
-                rez.Upis = ishod;
-                return ishod;
-            }
-            catch (Exception ex)
-            {
-                log.Greska("  UID " + uid + ": upis u bazu nije uspeo (rollback) – provera i izveštaj nisu promenjeni", ex);
-                rez.GreskaUpisa = ex.Message;
-                Upozori("upis-baza", "Upis u privremene tabele (planiranje.tmp*) nije uspeo za mail UID " + uid + " „" + m.Subject + "“: " + ex.Message
-                    + Environment.NewLine + "Transakcija je vraćena (rollback). Provera i izveštaj su poslati normalno. Detalji su u logu.", 6);
-                return null;
+                    Upis = Upis ?? new Baza.UpisUBazu(cfg.Konekcija, log, pravila.Kp) { Izvor = cfg.IzvorUpisa, PriloziFolder = cfg.PriloziFolder };
+                    var ishod = Upis.Upisi(new Baza.MailZaUpis
+                    {
+                        MessageId = m.MessageId ?? "", Uid = uid, Sanduce = cfg.Nalog + "|" + folder, Posiljalac = m.From.Mailboxes.FirstOrDefault()?.Address ?? "",
+                        Prethodni = new[] { m.InReplyTo }.Concat(m.References ?? Enumerable.Empty<string>()).Where(x => !string.IsNullOrWhiteSpace(x)).ToList(),
+                        Naslov = m.Subject ?? "", Primljeno = m.Date == DateTimeOffset.MinValue ? DateTime.Now : m.Date.LocalDateTime, Telo = TeloMaila(m),
+                        Prilozi = prilozi, Provera = r, Dosije = dosije, Dogadjaji = rez.Dogadjaji, IstiListKao = istiListZaUpis,
+                    });
+                    log.Info("  UID " + uid + ": upis u bazu – " + ishod + (pokusaj > 1 ? " (uspeo u " + pokusaj + ". pokušaju)" : ""));
+                    rez.Upis = ishod;
+                    return ishod;
+                }
+                catch (Exception ex)
+                {
+                    var uzrok = Baza.UpisPrekinutException.PraviUzrok(ex);
+                    var privremena = Baza.UpisPrekinutException.JePrivremena(ex);
+                    if (privremena && pokusaj < MaxPokusajaUpisa)
+                    {
+                        log.Upozorenje("  UID " + uid + ": upis u bazu – " + uzrok + "; rollback, ponovni pokušaj " + (pokusaj + 1) + "/" + MaxPokusajaUpisa + " za " + PauzaUpisa(pokusaj) + " s.");
+                        System.Threading.Thread.Sleep(PauzaUpisa(pokusaj) * 1000);
+                        continue;
+                    }
+                    log.Greska("  UID " + uid + ": upis u bazu nije uspeo (rollback) – " + uzrok + (privremena ? " – privremena greška, mail ide u sledeći prolaz" : " – provera i izveštaj nisu promenjeni"), ex);
+                    rez.GreskaUpisa = uzrok;
+                    if (privremena) upisPrivremeno = true;
+                    Upozori("upis-baza", "Upis u privremene tabele (planiranje.tmp*) nije uspeo za mail UID " + uid + " „" + m.Subject + "“: " + uzrok + Environment.NewLine
+                        + (privremena ? "Privremena greška posle " + pokusaj + " pokušaja – mail se ponovo upisuje u sledećem prolazu (izveštaj se ne šalje ponovo)."
+                                      : "Transakcija je vraćena (rollback). Provera i izveštaj su poslati normalno. Detalji su u logu."), 6);
+                    return null;
+                }
             }
         }
 
@@ -466,9 +542,27 @@ namespace Saobracaj.Agent.CimProvera
         /// jedno interno obaveštenje (najviše jednom na 6 h). Provera i izveštaj su već završeni i ne menjaju se.
         /// </summary>
         /// <summary>v2.9.2 (3.3): kratka interna poruka (samo režim Test) – mail bez novog izveštaja je ažurirao posao (nova verzija spiska kola).</summary>
+        /// <summary>v3.2.7 (E2): upis je samo „isti posao“ – bez izmena, bez novog i izmenjenog posla.</summary>
+        internal static bool BezIzmena(Baza.IshodUpisa iu) => iu != null && iu.Promene.Count == 0 && iu.NovihPoslova == 0 && iu.IzmenjenihPoslova == 0 && iu.IstihPoslova > 0
+                                                              // zaštita iz 3.2.7 (A) – odbijena izmena kola/masa se uvek javlja
+                                                              && !iu.Interno.Any(BitnoInterno);
+
+        /// <summary>
+        /// v3.3.0 (J1): INTERNO koje se javlja i bez izmena posla – zaustavljen upis (invarijanta / zaštita), spajanje ili predlog para, drugi tovarni list,
+        /// čekajući CIT 7. Napomene o partneru koji nije u šifarniku i slično ostaju u analizi, bez posebnog maila.
+        /// </summary>
+        internal static bool BitnoInterno(string x) =>
+            x != null && System.Text.RegularExpressions.Regex.IsMatch(x, @"izmena nije upisana|nije upisan u posao|drugi tovarni list|pripojen|spojen|Predlog para|čeka tovarni list|čekajući CIT 7|nije sabran|nije primenjen|više kandidata");
+
+        /// <summary>v3.3.0 (J1): nov posao bez izmena i bez bitnog INTERNO („0 izmena“) – interni mail „Ažuriran posao“ se ne šalje.</summary>
+        internal static bool NovBezIzmena(Baza.IshodUpisa iu) => iu != null && iu.Promene.Count == 0 && iu.IzmenjenihPoslova == 0 && !iu.Interno.Any(BitnoInterno);
+
         private void PosaljiInternoAzurirano(MimeMessage m, Baza.IshodUpisa iu)
         {
             if (dryRun || cfg.Rezim != Rezim.Test) return;
+            // v3.2.7 (E2, UID 1429 → 1735 „istih 1“): upis bez ijedne izmene i bez novog posla nije „ažuriran posao“ – nema interne poruke
+            if (BezIzmena(iu)) { log.Info("  interna poruka o ažuriranom poslu se ne šalje – upis „istih " + iu.IstihPoslova + "“ bez izmena."); return; }
+            if (NovBezIzmena(iu)) { log.Info("  interna poruka o ažuriranom poslu se ne šalje – " + (iu.NovihPoslova > 0 ? "nov posao" : "upis") + " bez izmena i bez bitnog INTERNO (" + iu.Interno.Count + " napomena u analizi)."); return; }
             try
             {
                 var od = m.From.Mailboxes.FirstOrDefault()?.Address ?? "";

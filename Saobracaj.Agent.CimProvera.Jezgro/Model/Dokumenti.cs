@@ -258,6 +258,10 @@ namespace Saobracaj.Agent.CimProvera.Model
         [Interni] public string R58bPolje { get; set; } = "";
         /// <summary>v3.0.1 (1.1): sken – mastilo podataka u r58a (pečat/potpis prevoznika), udeo površine; -1 = nije mereno (tekst PDF-a, Word, Excel).</summary>
         [Interni] public double MastiloR58a { get; set; } = -1;
+        /// <summary>v3.3.3 (F1): udeo plavog/ljubičastog mastila u r58a (otisak pečata u boji); -1 = nije mereno (crno-bela slika, tekst PDF-a).</summary>
+        [Interni] public double BojaR58a { get; set; } = -1;
+        /// <summary>v3.3.3 (H): neki primerak ovog lista u istom PDF-u pokazuje KP pošiljku (Srbija u putu) – list se ne proglašava „nije KP“.</summary>
+        [Interni] public bool KpUPrimerku { get; set; }
         /// <summary>v3.0.4: pečat ugovornog prevoznika u r58a sa skena – „da“, „ne“, „nesigurno“ („“ = nije sken / nije ocenjeno).</summary>
         [Interni] public string PecatPrevoznika { get; set; } = "";
         /// <summary>v3.0.4: znak na osnovu kog je odlučeno o pečatu (za ANALIZA.md).</summary>
@@ -288,6 +292,8 @@ namespace Saobracaj.Agent.CimProvera.Model
         [Opis("Da li je za ta kola označen RID.")] public bool Rid { get; set; }
         [Opis("MRN brojevi upisani uz ta kola/UTI.")] public List<string> Mrn { get; set; } = new List<string>();
         [Opis("Da li su kola prazna.")] public bool Prazna { get; set; }
+        /// <summary>v3.3.2 (C1): K-200 / KOL-65 „TOV“ – kola su natovarena (masa „Težina“ je bruto).</summary>
+        [Interni] public bool Natovarena { get; set; }
         // v2.9.0: vrednosti po kolima za upis teretnice (tmpTeretnicaStavke); null = kolona nije na spisku ili je prazna
         /// <summary>Redni broj sa spiska (0 = nije upisan).</summary>
         [Interni] public int Rb { get; set; }
@@ -351,6 +357,23 @@ namespace Saobracaj.Agent.CimProvera.Model
         [Interni] public string PrelazniPut { get; set; } = "";
         /// <summary>v2.9.1: NHM po tovarnim jedinicama (prikolice/kontejneri na kolima) – intermodalni voz: NHM1 = najčešća grupa po jedinicama.</summary>
         [Interni] public List<string> NhmJedinica { get; set; } = new List<string>();
+        /// <summary>v3.3.2 (E1): spisak je teretnica stranog prevoznika (HŽ…) – tekstualni izvor najvišeg prioriteta za teretnicu.</summary>
+        [Interni] public bool TeretnicaPrevoznika { get; set; }
+        /// <summary>v3.3.2 (A3): brojevi kola sa spiska koji ne prolaze kontrolnu cifru UIC (ne upisuju se u teretnicu – INTERNO).</summary>
+        [Interni] public List<string> NeispravniBrojevi { get; set; } = new List<string>();
+        /// <summary>
+        /// v3.3.3 (A3, UID 1557 red 21 „3355 930 5397-7“): kola sa neispravnom kontrolnom cifrom koja nisu upisana – sa mestom u spisku (Rb) i masama,
+        /// da bi kasniji izvor istih kola (CIT 23) na tom mestu mogao da upiše ispravan broj.
+        /// </summary>
+        [Interni] public List<KolaNaSpisku> IzostavljenaKola { get; set; } = new List<KolaNaSpisku>();
+        /// <summary>v3.3.3 (B4, B5): spisak sa skena nije potpun (manje kola od poslednjeg RB / red zbira ≠ zbir kolona) – nalazi sa njega su samo INTERNO.</summary>
+        [Interni] public bool Nepotpun { get; set; }
+        [Interni] public string OpisNepotpunog { get; set; } = "";
+        /// <summary>v3.3.3 (B4): očekivan broj kola (poslednji RB u tabeli) i zbir neta iz reda zbira – za proveru posle čitanja strane preko API-ja.</summary>
+        [Interni] public int OcekivanoKola { get; set; }
+        [Interni] public double? ZbirNetoKg { get; set; }
+        /// <summary>v3.3.2 (C1, KOL-65): spisak je KOL-65 / K-200 (interni obrazac KP sa kolima) – prioritet 2 za teretnicu.</summary>
+        [Interni] public bool InterniObrazacKp { get; set; }
         [Opis("Kola na spisku.")] public List<KolaNaSpisku> Kola { get; set; } = new List<KolaNaSpisku>();
     }
 
@@ -459,6 +482,11 @@ namespace Saobracaj.Agent.CimProvera.Model
         /// Frachtführer). Čuva se kao dokument (u bazi OSTALO), ne proverava se po pravilima CIM-a i nikad ne otvara posao.
         /// </summary>
         public const string Cmr = "cmr";
+        /// <summary>
+        /// v3.2.7 (D, posao 1795, UID 1060 „Transport instructions.pdf“): uputstvo za prevoz (Transport instructions / Instructions de transport / Transportanweisung /
+        /// Uputstvo za prevoz) – i kada je na obrascu CIM/CUV, a bez r62 i brojeva kola. Čuva se kao dokument (u bazi OSTALO), ne otvara posao.
+        /// </summary>
+        public const string Uputstvo = "uputstvo_za_prevoz";
         public const string Ostalo = "ostalo";
 
         public static readonly string[] Sve =
@@ -497,6 +525,8 @@ namespace Saobracaj.Agent.CimProvera.Model
         [Interni] public bool IzDosijea { get; set; }
         [Interni] public string IzMaila { get; set; } = "";
         [Interni] public string Izvor { get; set; } = "claude"; // claude | excel
+        /// <summary>v3.3.2 (E2): tekst najave voza partnera (Excel, redovi „natpis | vrednost“) – događaj predaje i dužina voza.</summary>
+        [Interni] public string TekstNajave { get; set; } = "";
         /// <summary>Za cit7: pročitan naknadni zahtev (v2.8.1).</summary>
         [Interni] public Cit7Zahtev Cit7 { get; set; }
     }

@@ -427,8 +427,8 @@ namespace Saobracaj.Agent.CimProvera.Tests
             var p = d.Zapamti(null, Mail8("UID 277", "CIT23 za voz 256 Pančevo Glavna - Portogruaro", t0, "<a@x>"), spisak, null);
             // nit (In-Reply-To)
             Assert.AreSame(p, d.Nadji(Mail8("UID 280", "Nešto drugo", t0.AddHours(2), "<b@x>", "<a@x>"), new List<Dokument>(), out var r1)); StringAssert.Contains(r1, "nit");
-            // naslov bez RE:/FW:/Fwd:/Odg:/AW:
-            Assert.AreSame(p, d.Nadji(Mail8("UID 281", "Fwd: RE: Odg: CIT23 za voz 256 Pančevo Glavna - Portogruaro", t0.AddHours(3)), new List<Dokument>(), out var r2)); StringAssert.Contains(r2, "naslov");
+            // naslov bez RE:/FW:/Fwd:/Odg:/AW: – v3.3.0 (A): spaja znak iz sadržaja naslova (broj voza 256), ne sam naslov
+            Assert.AreSame(p, d.Nadji(Mail8("UID 281", "Fwd: RE: Odg: CIT23 za voz 256 Pančevo Glavna - Portogruaro", t0.AddHours(3)), new List<Dokument>(), out var r2)); StringAssert.Contains(r2, "voz");
             // rok 7 dana
             Assert.IsNull(d.Nadji(Mail8("UID 290", "RE: CIT23 za voz 256 Pančevo Glavna - Portogruaro", t0.AddDays(8)), new List<Dokument>(), out _));
             // r8 („Train no: 256F“ / „Train no. 256F“)
@@ -446,8 +446,8 @@ namespace Saobracaj.Agent.CimProvera.Tests
             var d = Dosije.Ucitaj(NovFolder());
             var c = MotorTests.IspravanCim(); c.R1.Naziv = "Yu Din Commerce D.o.o";
             var p = d.Zapamti(null, Mail8("UID 315", "Sremska Mitrovica - Revere carinjenje", new DateTime(2026, 11, 14, 11, 55, 0)), SaListom(c), null);
-            Assert.AreSame(p, d.Nadji(Mail8("UID 335", "CIM YU DIN COMMERCE", new DateTime(2026, 11, 14, 12, 25, 0)), new List<Dokument>(), out var r));
-            StringAssert.Contains(r, "yu din commerce");
+            // v3.3.0 (A1): naslov sam nikad ne spaja dokumente – ime pošiljaoca u naslovu bez znaka iz sadržaja (r62, kola, voz, ID najave) nije veza
+            Assert.IsNull(d.Nadji(Mail8("UID 335", "CIM YU DIN COMMERCE", new DateTime(2026, 11, 14, 12, 25, 0)), new List<Dokument>(), out _));
         }
 
         [TestMethod]

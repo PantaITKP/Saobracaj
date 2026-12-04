@@ -16,7 +16,7 @@ FROM (
     UNION ALL SELECT N'Lokomotive (Mesta.Lokomotiva=1)', (SELECT COUNT(*) FROM dbo.Mesta WHERE Lokomotiva = 1), (SELECT COUNT(*) FROM planiranje.OP_Lokomotive WHERE IzvorniSmSifra IS NOT NULL)
     UNION ALL SELECT N'Pruge', (SELECT COUNT(*) FROM dbo.Pruga), (SELECT COUNT(*) FROM planiranje.OP_Pruga WHERE IzvorniID IS NOT NULL)
     UNION ALL SELECT N'Trase (OperativniPlanTrasa)', (SELECT COUNT(*) FROM dbo.OperativniPlanTrasa), (SELECT COUNT(*) FROM planiranje.OP_Trase WHERE IzvorniRouteID IS NOT NULL)
-    UNION ALL SELECT N'Osoblje u planiranju (Delavci + OP_OsobljePlan)', NULL, (SELECT COUNT(*) FROM planiranje.OP_OsobljePlan WHERE UPlaniranju = 1)
+    UNION ALL SELECT N'Osoblje u planiranju (OP_OsobljePlan, Aktivan = 1)', NULL, (SELECT COUNT(*) FROM planiranje.OP_OsobljePlan WHERE Aktivan = 1)
     UNION ALL SELECT N'Mesta na pruzi (OP)', NULL, (SELECT COUNT(*) FROM planiranje.OP_PrugaMesto)
     UNION ALL SELECT N'Veze mreže (OP)', NULL, (SELECT COUNT(*) FROM planiranje.OP_MrezaVeza)
 ) x;
@@ -70,18 +70,22 @@ WHERE (s.Latitude IS NULL OR s.Longitude IS NULL)
   AND EXISTS (SELECT 1 FROM planiranje.OP_Trase t WHERE t.PocetnaStanicaID = s.ID OR t.KrajnjaStanicaID = s.ID)
 ORDER BY s.Naziv;
 
--- 12. Mašinovođe bez kvalifikacije
+-- 12. Mašinovođe bez kvalifikacije (serija: OP_OsobljeLokomotiva.LokomotivaID = ID serije, dorada 2)
 SELECT N'12. Mašinovođa bez kvalifikacije' AS Provera, o.DeSifra, o.Naziv,
-       (SELECT COUNT(*) FROM planiranje.OP_OsobljeLokomotiva k WHERE k.DeSifra = o.DeSifra) AS Lokomotiva,
+       (SELECT COUNT(*) FROM planiranje.OP_OsobljeLokomotiva k WHERE k.DeSifra = o.DeSifra) AS Serija,
        (SELECT COUNT(*) FROM planiranje.OP_OsobljePruga k WHERE k.DeSifra = o.DeSifra) AS Pruga
 FROM planiranje.OP_vOsoblje o
-WHERE o.Masinovodja = 1 AND o.Aktivan = 1 AND o.UPlaniranju = 1
+WHERE o.Masinovodja = 1 AND o.Aktivan = 1
   AND (NOT EXISTS (SELECT 1 FROM planiranje.OP_OsobljeLokomotiva k WHERE k.DeSifra = o.DeSifra)
     OR NOT EXISTS (SELECT 1 FROM planiranje.OP_OsobljePruga k WHERE k.DeSifra = o.DeSifra))
 ORDER BY o.Naziv;
 
--- 13. Osoblje bez matične lokacije
-SELECT N'13. Osoba bez matične lokacije' AS Provera, DeSifra, Naziv FROM planiranje.OP_vOsoblje WHERE MaticnaStanicaID IS NULL AND Aktivan = 1 AND UPlaniranju = 1 ORDER BY Naziv;
+-- 13. Aktivan radnik sa ulogom bez matične stanice (šest uloga iz OP_OsobljePlan)
+SELECT N'13. Radnik sa ulogom bez matične stanice' AS Provera, o.DeSifra, o.Naziv
+FROM planiranje.OP_vOsoblje o
+WHERE o.MaticnaStanicaID IS NULL AND o.Aktivan = 1
+  AND (o.Masinovodja = 1 OR o.PregledacKola = 1 OR o.Vozovodja = 1 OR o.Manevrista = 1 OR o.PomocnikMasinovodje = 1 OR o.MasinovodjaManevre = 1)
+ORDER BY o.Naziv;
 
 -- 14. Ostrva u mreži: stanice iz trasa bez ijedne veze
 SELECT DISTINCT N'14. Stanica iz trase bez veze u mreži' AS Provera, s.ID, s.Naziv
@@ -89,4 +93,46 @@ FROM planiranje.OP_Stanice s
 WHERE EXISTS (SELECT 1 FROM planiranje.OP_Trase t WHERE t.PocetnaStanicaID = s.ID OR t.KrajnjaStanicaID = s.ID)
   AND NOT EXISTS (SELECT 1 FROM planiranje.OP_MrezaVeza v WHERE v.StanicaAID = s.ID OR v.StanicaBID = s.ID)
 ORDER BY s.Naziv;
+
+-- 15. Poznavanje pruge: Od/Do nije stanica sa te pruge ili nije uneto
+SELECT N'15. Deo pruge van pruge ili bez Od/Do' AS Provera, k.DeSifra, o.Naziv, k.PrugaID, p.Naziv AS Pruga, k.OdStanicaID, k.DoStanicaID
+FROM planiranje.OP_OsobljePruga k
+JOIN planiranje.OP_Pruga p ON p.ID = k.PrugaID
+LEFT JOIN planiranje.OP_vOsoblje o ON o.DeSifra = k.DeSifra
+WHERE k.OdStanicaID IS NULL OR k.DoStanicaID IS NULL
+   OR NOT EXISTS (SELECT 1 FROM planiranje.OP_PrugaMesto m WHERE m.PrugaID = k.PrugaID AND m.StanicaID = k.OdStanicaID)
+   OR NOT EXISTS (SELECT 1 FROM planiranje.OP_PrugaMesto m WHERE m.PrugaID = k.PrugaID AND m.StanicaID = k.DoStanicaID)
+ORDER BY o.Naziv, p.Naziv;
+
+-- 16. Poznavanje pruge: Od = Do (dozvoljeno, npr. industrijski kolosek; samo za pregled)
+SELECT N'16. Od = Do (za pregled)' AS Provera, k.DeSifra, o.Naziv, p.Naziv AS Pruga, s.Naziv AS Stanica
+FROM planiranje.OP_OsobljePruga k
+JOIN planiranje.OP_Pruga p ON p.ID = k.PrugaID
+LEFT JOIN planiranje.OP_Stanice s ON s.ID = k.OdStanicaID
+LEFT JOIN planiranje.OP_vOsoblje o ON o.DeSifra = k.DeSifra
+WHERE k.OdStanicaID = k.DoStanicaID;
+
+-- 17. Poznavanje pruge iz neaktuelne verzije registra
+SELECT N'17. Pruga van važeće verzije registra' AS Provera, k.DeSifra, o.Naziv, p.Naziv AS Pruga, v.Naziv AS Verzija
+FROM planiranje.OP_OsobljePruga k
+JOIN planiranje.OP_Pruga p ON p.ID = k.PrugaID
+JOIN planiranje.OP_RegistarVerzija v ON v.ID = p.RegistarVerzijaID
+LEFT JOIN planiranje.OP_vOsoblje o ON o.DeSifra = k.DeSifra
+WHERE v.Status <> N'VAZECA';
+
+-- 18. Poznavanje neaktivne serije (ostaje u bazi, ali se ne vidi u matrici)
+SELECT N'18. Znanje neaktivne serije' AS Provera, k.DeSifra, o.Naziv, s.Oznaka
+FROM planiranje.OP_OsobljeLokomotiva k
+JOIN planiranje.OP_SerijeLokomotiva s ON s.ID = k.LokomotivaID
+LEFT JOIN planiranje.OP_vOsoblje o ON o.DeSifra = k.DeSifra
+WHERE s.Aktivna = 0;
+
+-- 19. Stanica na terenu bez oznake Teren (ne bi smelo, štiti CHECK iz OP_042)
+SELECT N'19. Stanica na terenu bez oznake Teren' AS Provera, DeSifra FROM planiranje.OP_OsobljePlan WHERE Teren = 0 AND TerenStanicaID IS NOT NULL;
+
+-- 20. UPlaniranju različito od Aktivan (program ih drži jednakim)
+SELECT N'20. UPlaniranju <> Aktivan' AS Provera, DeSifra, Aktivan, UPlaniranju FROM planiranje.OP_OsobljePlan WHERE UPlaniranju <> Aktivan;
+
+-- 21. Aktivan u planu, a u Delavci status P (samo za pregled; odluka 3.12.)
+SELECT N'21. Aktivan u planu, status P u Delavci' AS Provera, DeSifra, Naziv, StatusDelavci FROM planiranje.OP_vOsoblje WHERE Aktivan = 1 AND StatusDelavci = N'P' ORDER BY Naziv;
 GO

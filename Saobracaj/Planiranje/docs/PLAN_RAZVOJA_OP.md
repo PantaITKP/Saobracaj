@@ -34,6 +34,7 @@ Izvori plana:
 9. **Osoblje se ne kopira.**
    - Forme čitaju `dbo.Delavci` kroz `planiranje.OP_vOsoblje`.
    - Podaci koje Delavci nema (matična stanica za planiranje, „u planiranju“) su u `OP_OsobljePlan`, sa ključem `DeSifra`.
+   - Od dorade 2 (odeljak 9b) i uloge i aktivnost su u `OP_OsobljePlan`; iz Delavci se samo čitaju ime, telefon, e-mail i status.
    - Kvalifikacije, turnusi, smene, odsustva i zadaci koriste `DeSifra`.
    - Bolovanja i godišnji se čitaju iz `Bolovanje` i `Dopust/DopustStavke` (`OP_vOdsustvo`). U `OP_Odsustvo` se unosi samo ono čega tamo nema (slobodan dan, ostalo).
 10. **Nema stranih ključeva prema `dbo`.** Veza je u kolonama `Izvorni*` i `DeSifra`, a proverava se u kodu.
@@ -419,11 +420,28 @@ Nije urađeno: naučeni sloj tablice masa, jer Teretnica nema utvrđenu vezu sa 
 
 ## 7. Dorada KP-26-11-03-Osoblje (3.11.2026)
 
-Kvalifikacija po seriji zamenjena je poznavanjem konkretne lokomotive (`OP_OsobljeLokomotiva`), a pruge su u `OP_OsobljePruga`. `OP_OsobljeKvalifikacija` i stare tabele `dbo.DelavciPrugaMasin` i `dbo.DelavciLokMasin` planiranje više ne koristi; podaci se prenose jednom skriptom `OP_008`. Uloge se upisuju u `dbo.Delavci`, što je jedini izuzetak od pravila 3.4 specifikacije. Redosled na bazi: `OP_007`, zatim `OP_008`.
+Kvalifikacija po seriji zamenjena je poznavanjem konkretne lokomotive (`OP_OsobljeLokomotiva`), a pruge su u `OP_OsobljePruga`. `OP_OsobljeKvalifikacija` i stare tabele `dbo.DelavciPrugaMasin` i `dbo.DelavciLokMasin` planiranje više ne koristi; podaci se prenose jednom skriptom `OP_008`. Uloge se upisuju u `dbo.Delavci`, što je jedini izuzetak od pravila 3.4 specifikacije (ukinuto doradom 2, odeljak 9b; poznavanje lokomotive je tamo zamenjeno poznavanjem serije). Redosled na bazi: `OP_007`, zatim `OP_008`.
 
 ## 8. Dorada KP-26-11-03-Mreza i stanice (3.11.2026)
 
 Urađeno u kodu, provereno na probnoj bazi i na lokalnoj kopiji podataka radne baze. Pravila su u odeljku 11 specifikacije, a rezultat u `PROVERA_REZULTAT.md`. Skripte `OP_009` i `OP_010` na radnoj bazi pokreće korisnik. Dok se ne pokrenu, program ne radi, jer `StaniceRepo` i `PlanRepo` čitaju nove kolone.
+
+## 9b. Dorada 2: Osoblje i kvalifikacije (KP-26-12-03, 4.12.2026)
+
+Pravila su u odeljku 35 specifikacije, a rezultat i redosled puštanja u `KP-26-12-03-Osoblje dorada 2 rezultat.md` (mrežni disk). Ukratko:
+- `OP_OsobljePlan` je izvor istine za uloge i aktivnost (šest uloga, Teren / stanica na terenu); upis u `dbo.Delavci` ukinut; `Aktivan` svuda umesto `UPlaniranju`.
+- Tab Osobe: grid je jedini unos, filteri, Dodaj radnika, obavezna stanica na terenu.
+- Tab Kvalifikacije: matrica pruga sa delom pruge (Od–Do) i matrica serija (`OP_OsobljeLokomotiva` po seriji), dijalozi, potvrda pri odčekiranju.
+- Ponuda osoblja i optimizator: deonice rute, serije, istekao rok, polazna stanica na terenu; pravilo RB za stanicu koja je više puta na pruzi.
+- Tab Odsustva (nove uloge u filteru) i šifarnik serija (provere unosa, RowVer).
+- Skripte: `OP_041` → `OP_042` (`@Potvrdi = 0`, pa `1`) → `OP_004`, zatim nova verzija programa. Pokreće korisnik.
+
+**Ostalo za kasnije:**
+1. C# testovi za pravila ponude (deo pruge, `ParDeonice`, `OpsegRadnika`, Teren) – posebnog projekta testova nema (odluka 2.5).
+2. `OP_049`: stanice trasa i deonice taskova koje nisu mesta pruge (9 deonica taskova, 22 veze mreže) – posle dorade 2.
+3. Brisanje `OP_OsobljeSerija` posle potvrde korisnika.
+4. Rezervna kopija baze od DBA pre `OP_042` (skripta pravi samo `bkp_OP042_*` tabele).
+5. Pomoćnik mašinovođe u ponudi osoblja.
 
 ## 9. Ponude kupcima (`SPECIFIKACIJA_PONUDE.md`)
 

@@ -1,0 +1,146 @@
+# CLAUDE.md – Saobracaj / agent CimProvera
+
+Ovaj fajl čita svaki novi razgovor sa Claude Code-om. Dopunjava se posle svake verzije agenta (odeljak „Istorija verzija“ i „Odluke korisnika“).
+Jezik: srpski, latinica. Kratko i konkretno; tabele „treba / upisano / uzrok“.
+
+## 1. Sistem
+
+- **Repo:** `C:\Users\Stefan\source\repos\Saobracaj`, radna grana `novi-izgled` (glavna `master`).
+  - `Saobracaj.Agent.CimProvera` – exe agenta (komande, `--proveri-folder`, skripte `*.ps1`, `IZMENE.md`, `docs\ODLUKE.md`).
+  - `Saobracaj.Agent.CimProvera.Jezgro` – čitanje (OCR, API, šabloni, Excel/Word/K501), pravila (`Pravila\Provere.cs`, `Motor.cs`), upis u bazu (`Baza\UpisUBazu.cs`, `UpisVoza.cs`, `PosaoIzDokumenata.cs`, `ParoviPoslova.cs`), dosije, CIT 7.
+  - `Saobracaj.Agent.CimProvera.Tests` – jedinični testovi (`V3xxTests.cs` po verziji), `SqlProvera\SuvaProveraSql.cs`, `Snimak\` (snimak kalibracije).
+  - `Saobracaj.Common` (deljeno sa aplikacijom: `TmpJobsUpiti.cs`, najava iz tmp), aplikacija `Saobracaj` (forma `Planiranje\Forme\frmTmpJobs*.cs`, `frmNajava`, `NajavaIzTmp.cs`).
+  - SQL: `Saobracaj\Planiranje\SQL\OP_9xx_*.sql` (šema) i `Saobracaj\Planiranje\SQL\Ispravke\` (ispravke podataka).
+- **Server:** KPSRV-NOVI (192.168.1.6), share `S:\Agenti\CimProvera` = `\\192.168.1.6\Cloude\Agenti\CimProvera`. Zadatak `\Saobracaj\Agent CimProvera` na svaka 2 min, **Test režim** (slanje samo na agenti@kprevoz.co.rs).
+  - `logs\CimProvera-<yyyyMMdd>.log`, `Analiza\<yyyy-MM-dd>\` (INDEKS.md, SAZETAK.md, rezultati.jsonl, poslovi_agent.json, folder po mailu), `arhiva\INBOX\<UID>.eml` (samo čitanje), `backup-pre-<verzija>-<datum>`.
+- **Baza:** Perftech_Beograd (compat 80 → `SET ARITHABORT ON`). Agent piše samo u šemu `planiranje`: tmpJobs, tmpTeretnica, tmpTeretnicaStavke, tmpDokument, tmpJobsIstorija, tmpJobsPolje, tmpJobsDogadjaj, tmpSinonimi, OP_Stanice. `dbo` i `Partnerji` se samo čitaju. Kolona `Izvor`: `Agent` (server), `Alat` (CimRadionica), `Provera` (laptop, briše se posle provere).
+  - Jedinice u `dbo.TeretnicaStavke`: t i m (ne kg/mm). `Najava.Zadatak` = broj voza.
+- **Dokumentacija korisnika:** `C:\Users\Stefan\Desktop\Claude outputs\` (PROMPT_v*.md, nacrti, IZVESTAJ_Agent_*.md dnevne analize, IZVESTAJ_Testovi_*.md, OTVORENA_PITANJA_*.md). Moji izveštaji: `C:\Users\Stefan\Desktop\Testiranje\_Provera_3.3\IZVESTAJ_v3.3.<n>.md`. Registar grešaka: `_Provera_3.3\REGISTAR_GRESAKA.md`.
+- **Lokalno (laptop STEFAN-LP):** ključevi u `%LOCALAPPDATA%\Saobracaj\CimProvera\` (ApiKljuc.dpapi, Konekcija.dpapi, Syncfusion.dpapi – DPAPI, nikad u repo/chat/log), OCR keš `...\kes`, API keš `...\api_kes`.
+
+## 2. Model posla (pravila koja važe)
+
+- **Posao = jedan obrt kola oko stanice u Srbiji (Stanica2).** Grupa 1 = dolazak (ulazna granica Stanica1 → Stanica2), grupa 2 = odlazak (Stanica2 → izlazna granica Stanica3). Otpravna posla = otpravna grupe 1, uputna posla = uputna grupe 2. TRANZIT i DOMACI imaju samo grupu 1 (tranzit: Stanica1 → Stanica3).
+- **Jedan voz = jedan posao.** Više tovarnih listova istog voza: mase se sabiraju, teretnica ima sva kola. Primerci (Original, 2–5, Duplikat), poleđine (rubrike 70–99) i kopije istog lista su jedan list. Različit r62 (broj otpravljanja) ili različite mase r25 i kola = drugi list, i u istom PDF-u.
+- **Spajanje dolaska i odlaska:** ista Stanica2 **i** bar jedan znak: kola ≥ 80 %, primalac dolaska = pošiljalac odlaska, ista ponuda / prepiska / ID najave, r15 „Vlak br. X“ = voz dolaska (jak znak). Suprotan znak: preklapanje kola < 20 %, oba posla već imaju obe grupe. Samo ista stanica → INTERNO „predlog para“.
+  - **r15 (odluka 2.12., B12):** broj voza X presuđuje (218 = ex218 / 218E); X različit od voza dolaska je **sukob** (osim ≥ 80 % istih kola uz redosled u vremenu); N vagona sam **nije** znak (šatlovi imaju 27 kola). Posao 2296 (144E + 166F „Vlak br. 218“) – SQL razdvajanja pripremljen, čeka potvrdu.
+  - **Bor (55) i Bor teretna (56)** su za Stanica2 i spajanje isti čvor – upisuje se 56 (odluka 2.12., B10).
+  - **Šatl – jedan posao po obrtu (2.12., B11):** dolazak praznih otvara posao (grupa 1), prvi sledeći odlazak punih istih kola je grupa 2; pun voz bez praznog dolaska u bazi = nov posao. List istog broja voza sa datumom > 4 dana od listova grupe posla = drugi obrt (nov posao).
+  - Od 3.3.4: različit ID najave („ID 313“ ≠ „ID 328“) je **neutralan**; isti ID je jak znak. **Oba prolaza** (za vreme upisa i posle upisa maila) primenjuju **ista pravila** (znake i sukobe).
+  - **Redosled u vremenu:** dolazak koji stiže posle odlaska istih kola je početak sledećeg obrta (novi posao, NEPOTPUN, grupa 1). Kod šatlova 100 % istih kola nije dovoljno. E/F posle broja voza = prazan/pun.
+  - Posao sa NajavaID ili ručnim izmenama ostaje, drugi se pripaja njemu. Ručna UputnaID = Stanica2ID sme da postane uputna odlaska pri spajanju (3.3.1).
+  - Tranzitni vozovi istih kola u suprotnom smeru (Vt 0033 / Vt 0072) ostaju **dva posla** (kriterijum daje korisnik).
+- **CIT 7** se obrađuje posle tovarnih listova istog maila i vezuje se na posao baš tog lista (r62, pošiljalac/primalac, broj voza iz imena fajla, kola) – **nikad samo po stanici**. Bez veze čeka (`stanje\cit7_cekaju.json`). Box 10/12 → uputna (i Stanica2 kod CUV dolaska), Box 4 → primalac, Box 13/50 → Napomena. Posle CIT 7 ponovna provera para.
+- **Dosije** se gradi samo po sadržaju (r62/ključ, kola, ID najave, broj voza, r8 sa cifrom). Opšti naslov („Najava voza“, „Status najave“, „Dokumentacija“, „instrukcije“, „Slike“, prazan) sam nikad ne spaja. NOVA_VERZIJA nikad ne menja Otpravnu/Uputnu/Stanicu1/Stanicu2. Dosije po kolima samo u istom smeru.
+- **Prepisivanje:** kasniji dokument samo popunjava prazno; ručno menjano polje (`tmpJobsPolje.RucnoIzmenjeno`, `Izmenio` ≠ CimProvera) se ne dira; **lošiji izvor ne prepisuje bolji** (3.3.3).
+- **Isti list u istom mailu:** primerci samo uz pretežno ista kola; dva skena sa istim masama natovarenih kola (neto i bruto ± 0,1 %) i istim brojem kola su jedan list (1703). Spiskovi sa različitom oznakom KP u imenu fajla (GG054 / GG056) se ne sabiraju. Drugi broj voza istog smera (288F posle 279F) nikad nije nova verzija posla.
+- **Mase:** bruto = neto + tara (stroga invarijanta – ako ne važi, nijedna masa se ne upisuje, INTERNO). **CIT 23 (spisak) je merodavan** (odluka 2.12., B2/J2) – i kada je razlika prema r25 ≤ 1 %; r25 samo za proveru (veća razlika INTERNO). Dokumenti su u kg, teretnica i posao u t; tara po kolima van 8–45 t se ne upisuje (INTERNO). Prazna kola: neto 0, bruto = tara. Vozila na sopstvenim točkovima (NHM 8601–8606): neto = masa vozila, tara 0. Spiskovi različitih vozova se nikad ne sabiraju. Mase se računaju jednom po mailu, posle svih dokumenata.
+- **Teretnica:** RB = 1…N automatski, **kola tačno redom glavnog spiska** (tim redom su u vozu). Jedan izvor redosleda; prioritet: tekst/Excel i teretnica stranog prevoznika → K-200/KOL-65 PDF → OCR → API → fotografija. Ostali spiskovi samo dopunjuju prazna polja po broju kola. Broj kola mora proći kontrolnu cifru UIC (sudija između izvora). Osovine 2–12. VRNP = NHM robe. Stanice stavki po delu puta KP. Kolone po zaglavlju; plombe i NHM nikad nisu masa; jedinica (kg/t) po veličini i zbiru. Tabela se „zatvara“ (redovi = poslednji RB/Ukupno/r21; zbir = Ukupno/r25 ±1 %), inače API, pa INTERNO „nepotpun“.
+- **Platilac:** KP („KP 3212“, „Plaćanje u RS KP : 3212“) naveden kao platilac za deonicu kroz Srbiju = **GREŠKA** dokumenta (KP7-NIJE-PLATILAC); PlatilacID ostaje NULL za ručni unos na formi. Platilac druge deonice („fuer ŽRS Strecke ist …“) nije kandidat. „FREIGHT PAYER FOR … KP – CINKOTURK“ je u redu (platilac Cinkoturk). Nalogodavac se ne upisuje automatski.
+- **Pečat:** bez pečata (radna verzija) nalazi R16/R25/R29/X26 i KP7/KP3/KP57 (KP samo u drugoj rubrici) su upozorenja, sa pečatom greške. **R62 je uvek GREŠKA** (prazna ili nepotpuna, i na radnoj verziji i za list drugog izdavaoca – 2.12., B7); nesigurno pročitana r62 sa skena → INTERNO.
+- **KP u r7, r13 i r57 (2.12., B8):** KP mora biti naveden u sve tri rubrike u bilo kom obliku (KP, Kombinovani prevoz, UIC 3212, „SRB: KP 3212“, „KP 7492/25“ iza naziva firme = broj ponude), ali nikad kao platilac kroz Srbiju. r7 bez KP → KP7 (GREŠKA; menja odluku 2.7). Pečat = plavi/ljubičasti otisak u okviru r58a ili tekst pečata koji je API pročitao. Otisak van okvira r58a se ne traži (žig stanice r61 / carinski žig = lažna overa, 3.3.4).
+- **Sken (3.3.4):** svaka skenirana strana lista ide na API; kod neslaganja važi API (citat + provera). GREŠKA pošiljaocu sa rubrike skena samo kada je rubrika pročitana preko API-ja ili ≥ 0,90 – inače INTERNO.
+  - **Prioritetne rubrike (2.12., B4):** r1, r4, r7, r10, r13, r16, r18, r21, r23, r24, r57, r62 (+ r58a pečat) – na skenu važi API ≥ 0,70; r13/r57/r58a nisu „tuđa rubrika“ jedna drugoj.
+  - **Primerci (2.12., B1):** ceo se čita samo prvi primerak; strana koja je sigurno primerak (isti broj otpravljanja i mase, ili ista r8 i mase r25) ne ide na API; nesigurne rubrike (< 0,80) se uzimaju sa sledećeg primerka.
+  - **Granice (2.12., B5):** Stanica1/Stanica3 iz r13 i r57; r50 samo kada one ne daju granicu; razlika → INTERNO.
+- **K501 / domaći list:** DOMACI, samo grupa 1; u r27 je obavezan platilac za KP (K27); K-pravila umesto pravila CIM-a.
+- **Samo CIT 23 sa kolima 31** (odluka 1.12.): CIM nije potreban; agent nalazi posao kojim su kola ušla i dopunjuje drugi smer. Teretnica bez posla uvek ide uz INTERNO. **Važi samo za prazna kola** (3.3.5, voz 280): natovaren CIT 23 bez CIM-a – teretnica bez posla (ili grupa 2 posla otvorenog praznim dolaskom istih kola); CIM istog voza je kasnije pripaja svom poslu.
+- **ZAHTEV ZA OM BROJ** (RID zahtev infrastrukturi) i spisak bez tare nisu nova verzija teretnice – samo dopunjuju prazna polja; prazna vrednost nikad ne briše taru (3.3.5, C3).
+- **RID** (odluka 1.12.): r23 „RID da“ + UN broj iz r21 → RID polja grupe (UN, klasa, Kemler, PG); prazni neočišćeni tankovi su RID. Broj odobrenja vanredne pošiljke nije RID.
+- **Referenca:** r8 ima prednost; inače deo za KP iz r7 („KP 42/26“). „po ponudbi KP št. RC 10/2026“ → BrojPonude. OCR smeće nikad nije referenca.
+- **Događaji:** ETA/ETD samo sa satom; zona samo kada je izričita, inače Europe/Belgrade; pitanje/molba nije događaj.
+- **Stari primeri** (2025, mart 2026) su namerni – datum dokumenta nikad nije razlog za odbijanje ili nespajanje.
+- **Ograničenje po mailu:** 20 min (od 3.3.4), proverava se i usred priloga; posle prekida INTERNO „obrada prekinuta – ručna provera“, mail se ne gubi.
+
+## 3. Bezbednosne granice 1–9 (uvek, bez izuzetka – nisu pitanje dozvole)
+
+1. **Test režim:** slanje mailova samo na agenti@kprevoz.co.rs. Prelazak na slanje pošiljaocima je odluka korisnika. Ponovna obrada iz arhive je bez slanja (`Izvor = 'Provera'`, redovi se brišu posle provere).
+2. **Iz sandučeta se ništa ne briše.** Arhiva je samo za čitanje.
+3. **Tajne samo DPAPI** – nikad u kodu, logu, repou, paketu ili chatu. Korisnik nikad ne lepi kodove za prijavu u chat.
+4. **Baza:** upis samo u šemu `planiranje`; `dbo` i `Partnerji` samo čitanje. Pre izmene podataka rezervna kopija `planiranje.bkp_<verzija>_<tabela>`; svaka skripta u transakciji (pre → izmena → posle → provera → COMMIT, inače ROLLBACK). Brisanje iz tmp samo DELETE.
+5. **Poslovi sa `NajavaID1`/`NajavaID2` i ručno menjana polja se ne diraju** – samo se navedu u izveštaju.
+6. **Postavljanje** samo skriptom `Saobracaj.Agent.CimProvera\Azuriraj-Agenta.ps1` (`-Build … -Suvo`, pa pravo), **van 07:05–07:15 i 15:05–15:15**; skripta pravi `backup-pre-*`; posle postavljanja prati 2–3 prolaza u logu, a ako agent ne radi – `-Vrati <backup>` i zapiši zašto.
+7. Bez izmena bezbednosnih podešavanja Windows-a i prava; agent ne radi pod `sa`.
+8. **Agent ništa ne prebacuje u najavu** – nikad `dbo.Najava`/`NajavaLog`/`InsertNajava`. Dugme „Prebaci u najavu“ (frmTmpJobs) pokreće samo korisnik ručno; Claude ga ne pokreće i ne testira na pravim podacima.
+9. **Stari primeri su namerni.**
+
+Dodatno: filter dozvola alata se nikad ne zaobilazi drugim putem (C#, PowerShell, drugi alat) – tada se skripta ostavlja korisniku i u izveštaju se navodi koje pravilo treba promeniti.
+
+## 4. Način rada
+
+### Tok jedne verzije (3.3.n)
+1. Pročitaj `PROMPT_v3.3.<n>.md` (Claude outputs), prethodni izveštaj, nacrt i ovaj fajl. Napiši kratko šta si razumeo i nastavi bez čekanja (ako prompt daje punu kontrolu).
+2. Kod + jedinični testovi (`V3xxTests.cs`) za svaku tačku; svaka nova greška dobija red u registru i test.
+3. Verzija u oba csproj-a (`Saobracaj.Agent.CimProvera`, `.Jezgro`); `IZMENE.md` i `docs\ODLUKE.md` (odeljak 17.x).
+4. Build (Debug x86, net462) → `Proveri-Testove.ps1` (svi, 0 palo) → `Proveri-ZlatniSkup.ps1 -Build <bin>` (sve provere prolaze).
+5. Commit → **build posle commita** (oznaka `3.3.n+<commit>`) → ponovi testove i zlatni skup na tom build-u (Azuriraj-Agenta.ps1 odbija build noviji od dokaza testova) → tag `cimprovera-3.3.n` → push (grana i tag).
+6. `Azuriraj-Agenta.ps1 -Build <bin> -Suvo`, pa pravo (van zabranjenih termina; ako agent obrađuje veliki mail, skripta čeka do 10 min – ponovi). Prati 3 prolaza („Program 3.3.n“, režim Test, bez ERROR).
+7. SQL ispravke (ako su potrebne) – posle postavljanja, redosledom ispod.
+8. Izveštaj `IZVESTAJ_v3.3.<n>.md`; dopuni ovaj CLAUDE.md; poruka „GOTOVO – 3.3.n postavljena“ ili „NIJE ZAVRŠENO – …“.
+
+### Testovi
+- **Jedinični:** `powershell -ExecutionPolicy Bypass -File Saobracaj.Agent.CimProvera\Proveri-Testove.ps1` (vstest x86) → `Saobracaj.Agent.CimProvera\TestResults\jedinicni_poslednji.json`. 10 testova se preskače (nema sačuvanih podataka) – to je normalno.
+- **Snimak kalibracije** (`Tests\Snimak`, sačuvani mailovi): namerne promene se ažuriraju sa `CIMPROVERA_SNIMAK_AZURIRAJ=1` i objašnjavaju u izveštaju.
+- **Zlatni skup:** `C:\Users\Stefan\Desktop\Testiranje\_ZlatniSkup\` (`ulaz\UID_<n>.eml`, `ocekivano.json`, `rucno.json`); pokretanje `Proveri-ZlatniSkup.ps1 -Build "<repo>\Saobracaj.Agent.CimProvera\bin\x86\Debug\net462"` → `TestResults\zlatni_skup_poslednji.json`. Stara očekivanja se čuvaju kao `ocekivano_<verzija>.json`. Svaka provera mora da prođe; nova greška = nova stavka.
+- **Registar grešaka** (`_Provera_3.3\REGISTAR_GRESAKA.md`): svaka greška ima oznaku R-nnn, datum/UID/posao, opis, pravilo, verziju ispravke, **automatski test** (jedinični ili zlatni skup) i status. Greška bez testa = verzija nije završena.
+- **Ponovna obrada (Provera režim):** `Saobracaj.Agent.CimProvera.exe --proveri-folder <folder sa UID_n.eml> --izlaz <folder> --api [--api-limit N] [--radnika 2] [--izvor Alat] [--zadrzi]`. Upisuje `Izvor = 'Provera'` (ili `'Alat'` uz `--izvor Alat`, od 3.3.4) i briše te redove na početku i na kraju (`--zadrzi` ih ostavlja za SQL generator) – **dve provere sa istim Izvor ne smeju da rade istovremeno**; zlatni skup uz arhivu: `Proveri-ZlatniSkup.ps1 -Izvor Alat`. API u proveri ima svoj brojač (ne troši limit servera od 300 strana/dan); keš odgovora `%LOCALAPPDATA%\...\api_kes`.
+- **Suva provera SQL-a:** `Tests\SqlProvera\SuvaProveraSql.cs` – stanje „pre“ iz `bkp_*` (SELECT) u `stanje_<verzija>.json`, izvršavanje naredbi skripte nad modelom, svi uslovi provere. Pravilo spajanja u SQL-u = `UpisUBazu.PlanSpajanja`.
+
+### SQL redosled (ispravke podataka)
+1. Suva provera (SuvaProveraSql) – mora da prođe.
+2. Rezervna kopija pogođenih redova `planiranje.bkp_<ver>_<tabela>` (skripta je pravi pre transakcije).
+3. Proba `@Potvrdi = 0` (ROLLBACK) – proveri izlaz („PROBA – ROLLBACK (provera prošla)“).
+4. COMMIT `@Potvrdi = 1` samo ako je proba prošla; nikad COMMIT skripte koja je pala.
+5. SELECT provera posle COMMIT-a; u izveštaj: broj redova po tabeli, nazivi rezervnih kopija, pre → posle po poslu.
+- Ko pokreće: podrazumevano **korisnik** (u SSMS-u). Claude ih pokreće sam samo kada prompt verzije/korisnik to izričito dozvoli (3.3.2, 3.3.4). Konekcija: Windows nalog, ne `sa`.
+
+### Postavljanje
+- `powershell -ExecutionPolicy Bypass -File Saobracaj.Agent.CimProvera\Azuriraj-Agenta.ps1 -Build "<repo>\Saobracaj.Agent.CimProvera\bin\x86\Debug\net462" -Suvo`, pa bez `-Suvo`. Ne radi 07:05–07:15 i 15:05–15:15 (arhiviranje). Vraćanje: `-Vrati "\\192.168.1.6\Cloude\Agenti\CimProvera\backup-pre-<ver>-<datum>"`.
+- Aplikaciju Saobracaj korisnicima ne postavlja Claude – u izveštaju navedi fajlove (`Saobracaj.exe`, `Saobracaj.Common.dll`).
+
+### Pravila saradnje
+- Commit/push samo kada prompt verzije ili korisnik to dozvoli (verzije 3.3.x to dozvoljavaju).
+- Pre ponovne obrade koja nije deo zadatka – obrazloži; u zadacima sa punom kontrolom pokreći sam.
+- Kada nešto nije jasno: izaberi rešenje najbliže pravilima, zapiši ga u izveštaj („Odluke koje sam doneo sam“) i nastavi.
+- PowerShell skripte u repou su bez slova sa kvačicama (PS 5.1 čita .ps1 bez BOM-a kao ANSI).
+
+## 5. Odluke korisnika (hronološki, najvažnije)
+
+- **30.11.:** agent ništa ne prebacuje u najavu; stari primeri su namerni; RB teretnice automatski 1…N, a kola redom sa dokumenta; tranzitni parovi istih kola ostaju dva posla; ručna uputna = Stanica2 sme da postane uputna odlaska (2296).
+- **1.12.:**
+  - KP kao platilac kroz Srbiju = GREŠKA, platilac prazan i ručno se bira na formi;
+  - referenca „KP 42/26“ za 2546 je dobra; Nova Alumina Zvornik = Partnerji 1669;
+  - ograničenje po mailu 20 min;
+  - 279E (povratak praznih posle odlaska 279F) je **početak novog posla**, ne deo 2157;
+  - 2603 i 2604 imaju istih 10 kola – jedan posao; različit ID najave je neutralan;
+  - samo CIT 23 sa kolima 31 – CIM nije potreban, dopuna drugog smera posla kojim su kola ušla; teretnica bez posla uvek uz INTERNO;
+  - RID mora da se upiše.
+- **2.12. (sastanak prijema i otpreme, PROMPT_v3.3.5 deo B):** primerci se čitaju jednom (r18/r21 na svakom); CIT 23 merodavan za kola i mase; bitni dokumenti (tovarni list, CIT 23, carinski, faktura, tranzitni), ostale strane samo razvrstati; prioritetne rubrike r1, r4, r7, r10, r13, r16, r18, r21, r23, r24, r57, r62; granice iz r13/r57; dokumenti u kg → teretnica u t; R62 uvek GREŠKA; greške zbog kojih se list vraća (stanice, pošiljalac, prevoznik, KP kao platilac; KP u r7, r13, r57); radna i konačna verzija – agent ne čeka konačnu; Bor 55 = Bor teretna 56; šatl – jedan posao po obrtu; r15 – broj voza presuđuje; najave se zanemaruju; INTERNO u Live → priprema@kprevoz.co.rs (adresa čeka potvrdu). Posle 3.3.5 – **zamrzavanje koda** (samo ozbiljne greške).
+
+## 6. Istorija verzija (dopunjava se posle svake)
+
+| Verzija | Commit / tag | Na serveru | Glavno |
+|---|---|---|---|
+| 3.3.0 | `715e7c5` / cimprovera-3.3.0 | 30.11. 19:06 | dosije po sadržaju, CIT 7 posle lista i čekajući, parovi, poljski spisak, K501 |
+| 3.3.1 | `cfe35bb` / cimprovera-3.3.1 | 30.11. 21:08 | ručna uputna i spajanje, suva provera SQL-a, overeni sken i kopija, pošiljalac/primalac na formi |
+| 3.3.2 | `9141823` / cimprovera-3.3.2 | 1.12. 01:19 | teretnica (redosled, RB, kontrolna cifra), više listova u PDF-u, K-200/KOL-65, tranzit; SQL 3.3.2 COMMIT |
+| 3.3.3 | `d8f3cd3` / cimprovera-3.3.3 | 1.12. 12:33 | lošiji spisak ne prepisuje bolji, CIT 23 sa skena, stanice i platilac KP, pečat po boji |
+| 3.3.5 | `bc3714d` / cimprovera-3.3.5 | 2.12. 22:52 (bez -PreskociTestove) | odluke 2.12. (primerci, CIT 23 merodavan, prioritetne rubrike, R62 uvek GREŠKA, KP u r7/r13/r57, Bor 55=56, šatl po obrtu, r15 broj voza), voz 280 / 26G742 / ZAHTEV ZA OM, upis 1937 (CHECK) i deadlock, kategorija testova Otvoreno; SQL 1730/3211, 1731/3079, 1797 COMMIT; 2296 samo proba |
+| 3.3.4 | `898458f` / cimprovera-3.3.4 | 1.12. 23:47 | registar grešaka (RegistarRani/KasniTests), OceniPar u oba prolaza, ID najave neutralan, 279E posle 279F = nov posao, TabelaKola, API prvo na skenu (bez vrednosti druge rubrike), E3, RID, BrojPonude, samo CIT 23, 20 min; arhiva 927 mailova upoređena |
+
+## 7. Poznate zamke
+- **API prvo na skenu (3.3.4):** API ponekad pročita drugo polje obrasca (r7 = sadržaj r9, r4 = r7, r8 = adresa) – zato `LokalniCitac.TudjaRubrika` i provere u `CitanjeApi.Proveri`. Svaku promenu pravila API-ja proveri ponovnom obradom arhive (lažne GREŠKE KP7-PLATILAC).
+- **Testovi koji zavise od API-ja** koriste `ApiSamoKes` (samo `%LOCALAPPDATA%\Saobracaj\CimProvera\api_kes`, bez slanja); bez zapisa – Inconclusive.
+- **Snimci (Kalibracija/Primeri)** zavise od Syncfusion ključa (Word prilozi) – test ga učitava sam; bez toga rezultat zavisi od redosleda testova.
+- **Python/heredoc pri izmeni C# koda** pretvara backslash-b, backslash-n i backslash-t u kontrolne znake – posle svake skripte proveri da u fajlu nema kontrolnih znakova (`grep -cP` sa klasom x00-x08, x0b, x0c, x0e-x1f); u 3.3.4 je jedan regex granice bio pokvaren. Za izmene koristi Edit ili skriptu iz fajla (raw string).
+- **Promena logike čitanja** traži novu `LokalniCitac.VerzijaCitaca` (keš rezultata), inače provera na laptopu koristi stare rezultate.
+- **Pun skup testova** traje ~30 min (sa paralelnom ponovnom obradom i duže); dok traje, ne build-ovati (DLL testova je zaključan).
+
+- Log servera piše tek na kraju priloga – veliki sken (26 strana) može 10+ min da izgleda kao da agent stoji; gledaj vreme poslednjeg reda i UID u obradi.
+- `Azuriraj-Agenta.ps1` čeka da tekući prolaz završi najviše 10 min, inače vraća zadatak bez kopiranja – ponovi kasnije.
+- Brzina OCR-a na laptopu varira (isti mail 445 s ili 701 s); meri sa praznim i toplim kešom.
+- `poslovi_agent.json` se osvežava sa zakašnjenjem; za najnovije stanje gledaj ANALIZA.md maila i log.
+- **Nalog servera (svc) ne vidi definicije CHECK ograničenja** (`sys.check_constraints.definition` = NULL) – kod nikad ne sme da zaključi „sve je dozvoljeno“ (UID 1937, 3.3.5); liste tipova događaja / razloga istorije su u kodu (`TipoviOp926`, `RazloziOp925`) – nova vrednost u šemi traži i izmenu koda.
+- **Laptop je u WORKGROUP-u:** Windows prijava na SQL Server nije moguća („untrusted domain“); `Konekcija.dpapi` na laptopu (i SSMS) radi pod `sa`. SQL ispravke 3.3.5 su izvršene preko nje (uz izričitu dozvolu u promptu) – vidi IZVESTAJ_v3.3.5 „Odluke“.
+- **Bash alat i heredoc:** dvostruka kosa crta se sažima, a kontrolni znaci (backslash-b/n/t) se tumače – izmene C# koda praviti Python skriptom upisanom preko Write (raw stringovi), uz proveru kontrolnih znakova.
+- **Ponovna obrada (--proveri-folder)** piše i `_Analiza\<verzija>\INDEKS.md` i `SAZETAK.md` (kao server) – tu se proveravaju „Nisu obrađeni“ i redovi INDEKS-a. Redovi upisa nose vreme obrade, ne vreme maila – pravila „istog obrta“ koriste `tmpDokument.Primljeno`.

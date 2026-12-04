@@ -2396,6 +2396,7 @@
     <Compile Include="Planiranje\Pravila\FaktureRuta.cs" />
     <Compile Include="Planiranje\Pravila\ArtikalSlicnost.cs" />
     <Compile Include="Planiranje\Podaci\TmpCimRepo.cs" />
+    <Compile Include="Planiranje\Podaci\TmpNajavaRepo.cs" />
     <Compile Include="Planiranje\Pravila\Turnusi.cs" />
     <Compile Include="Planiranje\Pravila\XlsxCitac.cs" />
     <Compile Include="Planiranje\Pravila\RazlikeTrasa.cs" />
@@ -2423,6 +2424,8 @@
     <Compile Include="Planiranje\Pravila\PonudaOsoblja.cs" />
     <Compile Include="Planiranje\Podaci\ZadatakRepo.cs" />
     <Compile Include="Planiranje\Podaci\TokPoslaRepo.cs" />
+    <Compile Include="Planiranje\Forme\DijalogPoznavanjePruge.cs" />
+    <Compile Include="Planiranje\Forme\DijalogPoznavanjeSerije.cs" />
     <Compile Include="Planiranje\Forme\MaliDijalog.cs">
       <SubType>Form</SubType>
     </Compile>

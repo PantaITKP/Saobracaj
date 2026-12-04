@@ -74,7 +74,9 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.IsNull(UpisUBazu.NeverovatnaMasa("Tara", 74.45m, 2, true), "v3.2.6: 2 cisterne TNG po 37 t (posao 1935)");
             Assert.IsNull(UpisUBazu.NeverovatnaMasa("Tara", 619.4m, 26, true));
             Assert.IsNotNull(UpisUBazu.NeverovatnaMasa("Bruto", 1200m, 26, true), "bruto praznih = tara, 46 t po kolima nije verovatno");
-            Assert.IsNotNull(UpisUBazu.NeverovatnaMasa("Bruto", 2600m, 26, false), "bruto punih najviše 92 t po kolima");
+            // v3.3.4 (D3, R-L235): granica bruta zavisi od broja osovina – nepoznat broj osovina 135 t po kolima (bilo fiksno 92 t)
+            Assert.IsNotNull(UpisUBazu.NeverovatnaMasa("Bruto", 3600m, 26, false), "bruto punih, osovine nepoznate – najviše 135 t po kolima");
+            Assert.IsNull(UpisUBazu.NeverovatnaMasa("Bruto", 2600m, 26, false), "100 t po kolima uz nepoznat broj osovina je moguće (6-osovinska kola)");
             Assert.IsNull(UpisUBazu.NeverovatnaMasa("Bruto", 2392m, 26, false));
             Assert.IsNull(UpisUBazu.NeverovatnaMasa("Tara", 61.94m, 0, true), "broj kola nije poznat – nema provere");
             Assert.IsNull(UpisUBazu.NeverovatnaMasa("Neto", 5000m, 26, false), "neto se ovde ne proverava (NesmislenNeto)");

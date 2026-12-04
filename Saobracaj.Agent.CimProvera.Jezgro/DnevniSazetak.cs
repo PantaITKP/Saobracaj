@@ -58,12 +58,17 @@ namespace Saobracaj.Agent.CimProvera
                 ["odluka"] = r?.Odluka ?? "",
                 ["poruke"] = new JArray((r?.Poruke ?? new List<PripremljenaPoruka>()).Select(x => x.Vrsta ?? "")),
                 ["nalazi"] = nalazi,
+                // registar R-L226 (sažetak 30.11.: „program 3.3.2“, a radile su 3.2.7, 3.3.0 i 3.3.1): verzija programa koja je obradila mail
+                ["program"] = Izvestaj.ProgramKratko(),
             };
             if (r?.Upis != null)
                 o["upis"] = new JObject
                 {
                     ["dokumenata"] = r.Upis.Dokumenata, ["novih"] = r.Upis.NovihPoslova, ["izmenjenih"] = r.Upis.IzmenjenihPoslova, ["istih"] = r.Upis.IstihPoslova,
                     ["teretnica"] = r.Upis.Teretnica, ["stavki"] = r.Upis.Stavki, ["prilozi"] = r.Upis.PrilogaSnimljeno,
+                    // v3.3.0 (L4): samoprovera – invarijante, CIT 7 koji čekaju, predlozi i spajanja parova
+                    ["invarijante"] = r.Upis.InvarijantiZaustavilo, ["cit7_ceka"] = r.Upis.Cit7Ceka, ["cit7_primenjen"] = r.Upis.Cit7Primenjen,
+                    ["predlozi_para"] = r.Upis.PredloziPara, ["spojeno_parova"] = r.Upis.SpojenihParova,
                 };
             // v3.2.3 (B9): folder priloga po poslu nije dostupan – prilog ostaje u arhivi pošte
             if (!string.IsNullOrEmpty(r?.Upis?.PriloziGreska)) o["prilozi_greska"] = r.Upis.PriloziGreska;
@@ -73,6 +78,14 @@ namespace Saobracaj.Agent.CimProvera
             // v3.2.4 (F): strane koje je API odbacio kao ne-tovarni list
             if (r?.Ishod?.ApiOdbacene?.Count > 0) o["api_odbacene"] = new JArray(r.Ishod.ApiOdbacene);
             if (!string.IsNullOrEmpty(izuzetak ?? r?.Greska)) o["greska"] = izuzetak ?? r.Greska;
+            Dodaj(stanje, vreme, o);
+        }
+
+        /// <summary>v3.3.0 (C1): rezultat noćne provere parova (spojeno, predlozi).</summary>
+        public static void ZapisiParove(string stanje, DateTime vreme, int spojeno, int predlozi, string greska = null)
+        {
+            var o = new JObject { ["tip"] = "parovi", ["vreme"] = vreme.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture), ["spojeno"] = spojeno, ["predlozi"] = predlozi };
+            if (greska != null) o["greska"] = greska;
             Dodaj(stanje, vreme, o);
         }
 
@@ -185,6 +198,13 @@ namespace Saobracaj.Agent.CimProvera
             var sumnjivi = mailovi.Where(x => x["sumnjiv"] != null).ToList();
             sb.AppendLine("SUMNJIVI MAILOVI (PHISHING): " + sumnjivi.Count + (sumnjivi.Count > 0 ? " – ne otvarati linkove, obavestiti IT" : ""));
             foreach (var x in sumnjivi) sb.AppendLine("  – UID " + (long)x["uid"] + " „" + (string)x["naslov"] + "“ od " + (string)x["od"] + ": " + (string)x["sumnjiv"]);
+            // v3.3.0 (L4): dnevna samoprovera – poslovi sa jednom grupom i kandidatom za par, CIT 7 koji čeka list, invarijante koje su zaustavile upis
+            int Zbir(string k) => mailovi.Where(x => x["upis"] != null).Sum(x => (int?)x["upis"][k] ?? 0);
+            var nocna = redovi.Where(x => (string)x["tip"] == "parovi").ToList();
+            sb.AppendLine("SAMOPROVERA: predloga para (samo ista stanica) " + (Zbir("predlozi_para") + nocna.Sum(x => (int?)x["predlozi"] ?? 0))
+                + ", spojenih parova " + (Zbir("spojeno_parova") + nocna.Sum(x => (int?)x["spojeno"] ?? 0))
+                + ", CIT 7 čeka list " + Zbir("cit7_ceka") + " (primenjeno čekajućih " + Zbir("cit7_primenjen") + ")"
+                + ", invarijanti zaustavilo upis " + Zbir("invarijante") + (nocna.Count > 0 ? "; noćna provera parova: " + nocna.Count + "×" : ""));
             // v3.2.4 (E): prekidi veze sa sandučetom (lokalno vreme)
             var prekidi = redovi.Where(x => (string)x["tip"] == "prekid").ToList();
             if (prekidi.Count == 0) sb.AppendLine("PREKIDI VEZE SA SANDUČETOM: –");
@@ -202,15 +222,20 @@ namespace Saobracaj.Agent.CimProvera
             sb.AppendLine();
             // v3.1 (tačka 5): strane poslate na API i procena troška
             var (apiStrana, apiUlaz, apiIzlaz) = Citanje.CitanjeApi.Brojac(stanje, dan);
-            sb.AppendLine("ČITANJE PREKO API-JA: strana " + apiStrana + ", tokena ulaz " + apiUlaz + " / izlaz " + apiIzlaz
+            sb.AppendLine("ČITANJE PREKO API-JA: strana " + apiStrana + (LimitApiStrana > 0 ? " od dnevnog limita " + LimitApiStrana + " (" + (100 * apiStrana / LimitApiStrana) + " %)" + (apiStrana * 10 >= LimitApiStrana * 8 ? " – UPOZORENJE: 80 % limita" : "") : "") + ", tokena ulaz " + apiUlaz + " / izlaz " + apiIzlaz
                 + ", procena troška " + (apiUlaz / 1e6 * CenaApiUlaz + apiIzlaz / 1e6 * CenaApiIzlaz).ToString("0.00", CultureInfo.InvariantCulture) + " USD.");
             sb.AppendLine();
-            sb.AppendLine("Server " + server + ", program " + verzija + ". Detalji: log agenta i stanje\\dnevnik\\" + Path.GetFileName(Fajl(stanje, dan)) + ".");
+            // registar R-L226: sve verzije programa koje su tog dana obrađivale mailove (redom prve pojave)
+            var verzije = poruke.Select(x => (string)x["program"] ?? "").Where(x => x.Length > 0).Distinct().ToList();
+            var tekVerzija = verzije.Count > 1 || (verzije.Count == 1 && verzije[0] != verzija) ? "; tog dana radile verzije: " + string.Join(", ", verzije) : "";
+            sb.AppendLine("Server " + server + ", program " + verzija + tekVerzija + ". Detalji: log agenta i stanje\\dnevnik\\" + Path.GetFileName(Fajl(stanje, dan)) + ".");
             return sb.ToString();
         }
 
         /// <summary>v3.1: cene API-ja po milionu tokena (postavlja agent iz config-a) – za procenu troška.</summary>
         internal static double CenaApiUlaz = 2.0, CenaApiIzlaz = 10.0;
+        /// <summary>v3.3.4 (E5): dnevni limit API strana (postavlja agent iz config-a) – u sažetku i upozorenje na 80 %.</summary>
+        internal static int LimitApiStrana = 300;
 
         private static string OznakaFajl(string stanje) => Path.Combine(Dir(stanje), Oznaka);
 

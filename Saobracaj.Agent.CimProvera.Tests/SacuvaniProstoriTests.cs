@@ -38,6 +38,9 @@ namespace Saobracaj.Agent.CimProvera.Tests
             var poruke = Path.Combine(sacuvano, "poruke");
             if (!Directory.Exists(poruke)) Assert.Inconclusive("Nema sačuvanog radnog prostora: " + poruke);
             var azuriraj = Environment.GetEnvironmentVariable("CIMPROVERA_SNIMAK_AZURIRAJ") == "1";
+            // v3.3.4: kao agent pri pokretanju (Program, ProveraFoldera) – Syncfusion ključ za Word priloge; bez ovoga rezultat zavisi od redosleda testova
+            // („fw test1“: CUV .docx pročitan samo kada je neki raniji test već učitao ključ)
+            try { Prilozi.WordUPdf.UcitajKljuc(); } catch { }
             var snimci = Path.Combine(sacuvano, "_regresija");
             Directory.CreateDirectory(snimci);
 

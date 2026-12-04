@@ -24,10 +24,10 @@ namespace Saobracaj.Planiranje.Podaci
             using (var c = Db.Open())
             {
                 foreach (DataRow r in Db.Table(c, null,
-                    "SELECT o.DeSifra, o.Naziv, o.Telefon, o.Email, o.Masinovodja, o.PregledacKola, o.Manevrista, o.Vozovodja, o.MasinovodjaManevra, o.Aktivan, o.UPlaniranju, o.MaticnaStanicaID, " +
-                    "(SELECT p.Auto FROM planiranje.OP_OsobljePlan p WHERE p.DeSifra = o.DeSifra) AS Auto, (SELECT p.SamoDomicilna FROM planiranje.OP_OsobljePlan p WHERE p.DeSifra = o.DeSifra) AS SamoDomicilna, " +
+                    "SELECT o.DeSifra, o.Naziv, o.Telefon, o.Email, p.Masinovodja, p.PregledacKola, p.Manevrista, p.Vozovodja, p.MasinovodjaManevre, p.Aktivan, p.MaticnaStanicaID, " +
+                    "p.Teren, p.TerenStanicaID, p.Auto, p.SamoDomicilna, " +
                     "(SELECT TOP 1 t.Naziv FROM planiranje.OP_OsobljeTurnus d JOIN planiranje.OP_Turnus t ON t.ID = d.TurnusID WHERE d.DeSifra = o.DeSifra ORDER BY d.Od DESC) AS Turnus " +
-                    "FROM planiranje.OP_vOsoblje o WHERE o.UPlaniranju = 1 ORDER BY o.Naziv").Rows)
+                    "FROM planiranje.OP_OsobljePlan p JOIN planiranje.OP_vOsoblje o ON o.DeSifra = p.DeSifra WHERE p.Aktivan = 1 ORDER BY o.Naziv").Rows)
                     k.Osobe.Add(new OsobaPlan
                     {
                         DeSifra = Convert.ToInt32(r["DeSifra"]),
@@ -38,18 +38,26 @@ namespace Saobracaj.Planiranje.Podaci
                         Pregledac = Convert.ToBoolean(r["PregledacKola"]),
                         Manevrista = Convert.ToBoolean(r["Manevrista"]),
                         Vozovodja = Convert.ToBoolean(r["Vozovodja"]),
-                        MasinovodjaManevra = Convert.ToBoolean(r["MasinovodjaManevra"]),
+                        MasinovodjaManevra = Convert.ToBoolean(r["MasinovodjaManevre"]),
                         Aktivan = Convert.ToBoolean(r["Aktivan"]),
-                        UPlaniranju = Convert.ToBoolean(r["UPlaniranju"]),
                         MaticnaID = PlanRepo.Ceo(r, "MaticnaStanicaID"),
+                        Teren = Convert.ToBoolean(r["Teren"]),
+                        TerenID = PlanRepo.Ceo(r, "TerenStanicaID"),
                         Turnus = Txt(r, "Turnus"),
                         Auto = !r.IsNull("Auto") && Convert.ToBoolean(r["Auto"]),
                         SamoDomicilna = !r.IsNull("SamoDomicilna") && Convert.ToBoolean(r["SamoDomicilna"])
                     });
-                foreach (DataRow r in Db.Table(c, null, "SELECT DeSifra, PrugaID, VaziDo FROM planiranje.OP_OsobljePruga").Rows)
-                    k.Kvalifikacije.Add(new KvalifikacijaOsobe { DeSifra = Convert.ToInt32(r["DeSifra"]), Vrsta = "PRUGA", PrugaID = PlanRepo.Ceo(r, "PrugaID"), VaziDo = PlanRepo.Dat(r, "VaziDo") });
-                // Poznavanje serija (OP_029); poznavanje pojedinačnih lokomotiva se više ne koristi.
-                foreach (DataRow r in Db.Table(c, null, "SELECT DeSifra, SerijaID, VaziDo FROM planiranje.OP_OsobljeSerija").Rows)
+                // Dorada 2: poznavanje pruge sa delom Od–Do; ponuda proverava svaku deonicu puta.
+                foreach (DataRow r in Db.Table(c, null, "SELECT DeSifra, PrugaID, VaziDo, OdStanicaID, DoStanicaID FROM planiranje.OP_OsobljePruga").Rows)
+                    k.Kvalifikacije.Add(new KvalifikacijaOsobe
+                    {
+                        DeSifra = Convert.ToInt32(r["DeSifra"]), Vrsta = "PRUGA", PrugaID = PlanRepo.Ceo(r, "PrugaID"), VaziDo = PlanRepo.Dat(r, "VaziDo"),
+                        OdStanicaID = PlanRepo.Ceo(r, "OdStanicaID"), DoStanicaID = PlanRepo.Ceo(r, "DoStanicaID")
+                    });
+                foreach (DataRow r in Db.Table(c, null, "SELECT ID, ISNULL(NULLIF(RTRIM(Sifra), N''), Naziv) AS Oznaka FROM planiranje.OP_Pruga").Rows)
+                    k.NaziviPruga[Convert.ToInt32(r["ID"])] = Txt(r, "Oznaka");
+                // Dorada 2: poznavanje serija je OP_OsobljeLokomotiva (LokomotivaID = ID serije, posle OP_042); OP_OsobljeSerija se više ne čita.
+                foreach (DataRow r in Db.Table(c, null, "SELECT DeSifra, LokomotivaID AS SerijaID, VaziDo FROM planiranje.OP_OsobljeLokomotiva").Rows)
                     k.Kvalifikacije.Add(new KvalifikacijaOsobe { DeSifra = Convert.ToInt32(r["DeSifra"]), Vrsta = "SERIJA", SerijaID = PlanRepo.Ceo(r, "SerijaID"), VaziDo = PlanRepo.Dat(r, "VaziDo") });
                 foreach (DataRow r in Db.Table(c, null, "SELECT DeSifra, Datum, Vrsta, Od, Do, LokacijaPosleStanicaID FROM planiranje.OP_Smena WHERE Datum >= @od AND Datum < @do", "@od", sireOd, "@do", sireDo).Rows)
                     k.Smene.Add(new SmenaOsobe { DeSifra = Convert.ToInt32(r["DeSifra"]), Datum = Convert.ToDateTime(r["Datum"]), Vrsta = Txt(r, "Vrsta"), Od = PlanRepo.Dat(r, "Od"), Do = PlanRepo.Dat(r, "Do"), LokacijaPosleID = PlanRepo.Ceo(r, "LokacijaPosleStanicaID") });

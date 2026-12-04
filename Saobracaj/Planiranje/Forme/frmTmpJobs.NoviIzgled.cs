@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Windows.Forms;
 using Saobracaj.Tema;
 
@@ -9,7 +9,10 @@ namespace Saobracaj.Planiranje.Forme
         // Iste kartice i polja kao frmOPJobs.PrimeniNoviIzgled (isti redosled i nazivi); polja su zaključana.
         private static readonly string[] KoloneOpste = { "ID", "PlatilacID", "OrganizatorID", "TipPrevozaID", "OtpravnaID", "UputnaID", "Status", "Napomena" };
         private static readonly string[] KoloneRelacija = { "PreuzimaOdID", "PredajeOperateruID", "Stanica1ID", "Stanica2ID", "Stanica3ID", "ETD" };
-        private static string[] KoloneRobe(int i) => new[] { "NHM" + i, "Bruto" + i, "BrojKola" + i, "SerijaKola" + i, "Duzina" + i, "Neto" + i, "RIDBroj" + i, "OMBroj" + i };
+        // v3.3.1 (F1): i pošiljalac/primalac grupe (OP_928) – zaključavaju se i otključavaju dugmetom „Izmeni“ kao ostala polja
+        private string[] KoloneRobe(int i) => imaPartnere
+            ? new[] { "NHM" + i, "Bruto" + i, "BrojKola" + i, "SerijaKola" + i, "Duzina" + i, "Neto" + i, "RIDBroj" + i, "OMBroj" + i, "PosiljalacID" + i, "PrimalacID" + i }
+            : new[] { "NHM" + i, "Bruto" + i, "BrojKola" + i, "SerijaKola" + i, "Duzina" + i, "Neto" + i, "RIDBroj" + i, "OMBroj" + i };
 
         private static void Zakljucaj(UredjivacReda u, params string[] kolone) => Otkljucaj(u, false, kolone);
 
@@ -97,6 +100,12 @@ namespace Saobracaj.Planiranje.Forme
                 .BrojPrazno("Duzina1", "Dužina 1 (m)").BrojPrazno("Neto1", "Neto težina 1 (t)").Tekst("RIDBroj1", "RID broj 1").Tekst("OMBroj1", "OM broj 1");
             poljaRoba2.Izbor("NHM2", "NHM 2").BrojPrazno("Bruto2", "Bruto 2 (t)").BrojPrazno("BrojKola2", "Broj kola 2").Izbor("SerijaKola2", "Serija kola 2")
                 .BrojPrazno("Duzina2", "Dužina 2 (m)").BrojPrazno("Neto2", "Neto težina 2 (t)").Tekst("RIDBroj2", "RID broj 2").Tekst("OMBroj2", "OM broj 2");
+            // v3.3.1 (F1): pošiljalac i primalac grupe – izbor iz dbo.Partnerji (sa praznom vrednošću), kao Platilac; bez OP_928 polja nema
+            if (imaPartnere)
+            {
+                poljaRoba1.Izbor("PosiljalacID1", "Pošiljalac 1", true).Izbor("PrimalacID1", "Primalac 1", true);
+                poljaRoba2.Izbor("PosiljalacID2", "Pošiljalac 2", true).Izbor("PrimalacID2", "Primalac 2", true);
+            }
             Zakljucaj(poljaOpste, KoloneOpste);
             ((TextBox)poljaOpste.Polje("ID")).ReadOnly = true;
             Zakljucaj(poljaRelacija, KoloneRelacija);
@@ -118,7 +127,10 @@ namespace Saobracaj.Planiranje.Forme
                 EkranOP.Dugme("Otvori teretnicu", (s, e) => OtvoriTeretnicu()),
                 btnIzmeni, btnSacuvaj, btnOdustani,
                 EkranOP.Dugme("Otvori dokument", (s, e) => OtvoriDokument()),
+                btnNajava, btnOtvoriNajavu, lblNajava,
                 lblStanje);
+            btnNajava.Click += (s, e) => PrebaciUNajavu();
+            btnOtvoriNajavu.Click += (s, e) => { if (prebacenaNajava.HasValue) OtvoriNajavu(prebacenaNajava.Value); };
             btnIzmeni.Click += (s, e) => PocniIzmenu();
             btnSacuvaj.Click += (s, e) => SacuvajIzmene();
             btnOdustani.Click += (s, e) => { UrediMod(false); Prikazi(prikazanPosao); };

@@ -48,6 +48,9 @@ namespace Saobracaj.Agent.CimProvera.Tests
             return p;
         }
 
+        /// <summary>v3.3.5: isto kao <see cref="Proveri"/> – za V335Tests.</summary>
+        internal static Ishod ProveriPrimer(string fajl) => Proveri(fajl);
+
         /// <summary>Jedan dokument = jedan mail (spoljni pošiljalac, datum prijema 10.11.2026). Čita se jednom po pokretanju testova.</summary>
         private static Ishod Proveri(string fajl)
         {
@@ -235,7 +238,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
             NeSme(i, "X26"); NeSme(i, "G3"); NeSme(i, "X9"); NeSme(i, "X20");
             NeSme(i, "R12"); NeSme(i, "X19"); NeSme(i, "G2");
             // v2.8: R62 važi za svaki list (test 2026-11-13) – r62 ovog CUV-a je prazna
-            Ocekuje(i, Tezina.Upozorenje, "62", "R62", "Posle overe"); NeSme(i, "KP7-PLATILAC"); NeSme(i, "KP7-NIJE-PLATILAC"); NeSme(i, "KP57");
+            Ocekuje(i, Tezina.Greska, "62", "R62", "rubrika je prazna");   // v3.3.5 (B7): prazna r62 je GREŠKA i bez pečata NeSme(i, "KP7-PLATILAC"); NeSme(i, "KP7-NIJE-PLATILAC"); NeSme(i, "KP57");
             Assert.IsFalse(Svi(i).Any(n => n.Pravilo == "CITLJIVOST" && Regex.IsMatch(n.Rubrika, "^(1|4|7|10|13|14|18|20|21|2[3-9]|30)$")),
                 "upozorenja „nečitljivo“ sa poleđine: " + Opis(i));
         }
@@ -469,7 +472,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
         }
 
         [TestMethod, TestCategory("Regresija")]
-        public void Kp_bez_kp_u_r57_i_r58a_daje_KP57_a_r7_bez_kp_nije_KP7()
+        public void Kp_bez_kp_u_r57_i_r58a_daje_KP57_a_r7_bez_kp_daje_KP7()
         {
             var r = KopijaCim258(c =>
             {
@@ -478,8 +481,10 @@ namespace Saobracaj.Agent.CimProvera.Tests
                 c.R13.Stavke.RemoveAll(s => s.Sifra == "3"); c.R58a = new UgovorniPrevoznik(); c.R62 = new Identifikacija();
             });
             var svi = r.Listovi.SelectMany(l => l.Nalazi).SelectMany(n => new[] { n }.Concat(n.Takodje)).ToList();
-            // v2.7: „bez KP u r7“ više nije greška KP7 (KP7 obrisan); platilac za Srbiju ovde nije naveden → KP7-PLATILAC
-            Assert.IsFalse(svi.Any(n => n.Pravilo == "KP7" || n.Pravilo == "KP7-NIJE-PLATILAC"), string.Join(" | ", svi));
+            // v3.3.5 (B8, odluka korisnika 2.12. – menja odluku 2.7): KP mora biti naveden u r7 – „bez KP u r7“ je ponovo KP7 (GREŠKA, bez pečata upozorenje);
+            // KP nije platilac (nema KP7-NIJE-PLATILAC); platilac za Srbiju ovde nije naveden → KP7-PLATILAC
+            Assert.IsTrue(svi.Any(n => n.Pravilo == "KP7" && (n.Tezina == Tezina.Greska || n.Tezina == Tezina.Upozorenje)), string.Join(" | ", svi));
+            Assert.IsFalse(svi.Any(n => n.Pravilo == "KP7-NIJE-PLATILAC"), string.Join(" | ", svi));
             Assert.IsTrue(svi.Any(n => n.Pravilo == "KP7-PLATILAC"), string.Join(" | ", svi));
             // v3.0.2 (2.4): polazak iz Srbije – KP je prvi prevoznik, mesto mu je u r58a: nema KP57, nedostatak pokriva R58A/KP2
             Assert.IsFalse(svi.Any(n => n.Pravilo == "KP57"), string.Join(" | ", svi));

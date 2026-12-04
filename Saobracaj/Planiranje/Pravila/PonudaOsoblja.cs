@@ -16,9 +16,13 @@ namespace Saobracaj.Planiranje.Pravila
         internal bool Manevrista;
         internal bool Vozovodja;
         internal bool MasinovodjaManevra;
+        // Dorada 2: Aktivan (OP_OsobljePlan) je jedini uslov „u planiranju“; UPlaniranju se više ne čita.
         internal bool Aktivan;
-        internal bool UPlaniranju;
         internal int? MaticnaID;
+        // Teren: dok je radnik na terenu, polazi iz stanice na terenu; matična stanica se ne menja.
+        internal bool Teren;
+        internal int? TerenID;
+        internal int? PolaznaID { get { return Teren && TerenID.HasValue ? TerenID : MaticnaID; } }
         internal string Turnus;
         internal bool Auto;
         internal bool SamoDomicilna;
@@ -31,7 +35,18 @@ namespace Saobracaj.Planiranje.Pravila
         internal int? LokomotivaID;
         internal int? SerijaID;
         internal int? PrugaID;
+        // Deo pruge koji radnik zna (ID stanica); prazno = cela pruga (stari redovi pre OP_042).
+        internal int? OdStanicaID;
+        internal int? DoStanicaID;
         internal DateTime? VaziDo;
+    }
+
+    // Deonica puta posla na jednoj pruzi (od stanice do stanice).
+    internal sealed class DeonicaTermina
+    {
+        internal int PrugaID;
+        internal int OdID;
+        internal int DoID;
     }
 
     internal sealed class SmenaOsobe
@@ -83,6 +98,8 @@ namespace Saobracaj.Planiranje.Pravila
         internal List<SmenaOsobe> Smene = new List<SmenaOsobe>();
         internal List<OdsustvoOsobe> Odsustva = new List<OdsustvoOsobe>();
         internal List<ZadatakOsobe> Zadaci = new List<ZadatakOsobe>();
+        // Oznake pruga za ocene („Bez pruge M1 …“).
+        internal Dictionary<int, string> NaziviPruga = new Dictionary<int, string>();
     }
 
     internal sealed class TerminPosla
@@ -96,7 +113,15 @@ namespace Saobracaj.Planiranje.Pravila
         internal int? PrijemID;
         internal int? PredajaID;
         internal List<int> Lokomotive = new List<int>();
-        internal List<int> Pruge = new List<int>();
+        // Dorada 2: deonice puta (pruga, od, do) umesto samo liste pruga – radnik mora znati deo pruge kojim posao ide.
+        internal List<DeonicaTermina> Deonice = new List<DeonicaTermina>();
+
+        internal void DodajDeonicu(int? pruga, int od, int doId)
+        {
+            if (!pruga.HasValue || od == doId) return;
+            if (Deonice.Any(d => d.PrugaID == pruga.Value && d.OdID == od && d.DoID == doId)) return;
+            Deonice.Add(new DeonicaTermina { PrugaID = pruga.Value, OdID = od, DoID = doId });
+        }
         // Termin taska: zadaci se vezuju za task, pa drugi task iste najave ne smeta.
         internal int? TaskID;
         internal int Kljuc { get { return TaskID.HasValue ? -TaskID.Value : PosaoID; } }
@@ -174,7 +199,7 @@ namespace Saobracaj.Planiranje.Pravila
             decimal brzina = k.Plan.Parametar("BRZINA_PRAZNE_VOZNJE_KMH", od, null, null, null, 50);
             Dictionary<int, decimal> dist = k.Plan.Graf.Rastojanja(stanica);
             var lista = new List<KandidatOsoba>();
-            foreach (OsobaPlan o in k.Osobe.Where(x => x.Aktivan && x.UPlaniranju && ImaUlogu(x, uloga)))
+            foreach (OsobaPlan o in k.Osobe.Where(x => x.Aktivan && ImaUlogu(x, uloga)))
             {
                 string izvor;
                 int? lok = Lokacija(k, o, od, out izvor);
@@ -236,7 +261,7 @@ namespace Saobracaj.Planiranje.Pravila
             Dictionary<int, decimal> doPutnika = k.Plan.Graf.Rastojanja(lokacijaPutnika);
             string ulogaPrevoza = UlogaPrevoza(uloga);
             KandidatOsoba najbolji = null;
-            foreach (OsobaPlan v in k.Osobe.Where(x => x.Auto && (x.Masinovodja || x.Pregledac || x.Vozovodja || x.Manevrista) && x.Aktivan && x.UPlaniranju && x.DeSifra != putnik.DeSifra && (drugiPutnik == null || x.DeSifra != drugiPutnik.DeSifra)))
+            foreach (OsobaPlan v in k.Osobe.Where(x => x.Auto && (x.Masinovodja || x.Pregledac || x.Vozovodja || x.Manevrista) && x.Aktivan && x.DeSifra != putnik.DeSifra && (drugiPutnik == null || x.DeSifra != drugiPutnik.DeSifra)))
             {
                 string izvor;
                 int? lokacija = Lokacija(k, v, dolazak, out izvor);
@@ -375,21 +400,91 @@ namespace Saobracaj.Planiranje.Pravila
             return k.Zadaci.FirstOrDefault(z => z.DeSifra == osoba && z.Kljuc != posao && z.Aktivan && z.Od < doVreme.AddHours((double)odmorH) && z.Do > od.AddHours(-(double)odmorH));
         }
 
+        // Istekao VaziDo se ne računa (važi i na sam dan isteka).
+        private static bool Vazi(KvalifikacijaOsobe q, DateTime datum)
+        {
+            return !q.VaziDo.HasValue || q.VaziDo.Value.Date >= datum.Date;
+        }
+
         private static bool Kvalifikovan(OsobljeKontekst k, int osoba, string vrsta, int vrednost, DateTime datum)
         {
             return k.Kvalifikacije.Any(q => q.DeSifra == osoba && q.Vrsta == vrsta && (vrsta == "SERIJA" ? q.SerijaID == vrednost : vrsta == "LOKOMOTIVA" ? q.LokomotivaID == vrednost : q.PrugaID == vrednost)
-                && (!q.VaziDo.HasValue || q.VaziDo.Value.Date >= datum.Date));
+                && Vazi(q, datum));
         }
 
-        // Stanica predaje poslednjeg zadatka, zatim lokacija posle smene, zatim matična stanica.
+        // Deo pruge (dorada 2): deonica je pokrivena ako su RB obe njene stanice unutar Od–Do radnika na toj pruzi
+        // (Od = Do pokriva samo tu stanicu, pa nijednu deonicu). Znanje bez Od/Do je cela pruga.
+        // Deonica čija stanica nije mesto pruge (RB nepoznat – npr. veza iz naziva) se ne može proveriti po delu:
+        // tada je pokriva samo znanje cele pruge (Od–Do od prvog do poslednjeg mesta).
+        internal static bool PoznajeDeonicu(PlanKontekst plan, IEnumerable<KvalifikacijaOsobe> znanja, DeonicaTermina d, DateTime datum)
+        {
+            int x1, x2;
+            bool rbDeonice = ParDeonice(plan.RBoviNaPruzi(d.PrugaID, d.OdID), plan.RBoviNaPruzi(d.PrugaID, d.DoID), out x1, out x2);
+            foreach (KvalifikacijaOsobe q in znanja.Where(x => x.Vrsta == "PRUGA" && x.PrugaID == d.PrugaID && Vazi(x, datum)))
+            {
+                if (!q.OdStanicaID.HasValue || !q.DoStanicaID.HasValue) return true;
+                int min, max;
+                if (!OpsegRadnika(plan.RBoviNaPruzi(d.PrugaID, q.OdStanicaID.Value), plan.RBoviNaPruzi(d.PrugaID, q.DoStanicaID.Value), q.OdStanicaID == q.DoStanicaID, out min, out max)) continue;
+                if (!rbDeonice)
+                {
+                    List<int> rb = plan.MestaPruga.Where(m => m.PrugaID == d.PrugaID).Select(m => m.RB).ToList();
+                    if (rb.Count > 0 && min <= rb.Min() && max >= rb.Max()) return true;
+                    continue;
+                }
+                if (x1 >= min && x1 <= max && x2 >= min && x2 <= max) return true;
+            }
+            return false;
+        }
+
+        // RB deonice A–B kad je stanica više puta na pruzi: par susednih RB (najmanja razlika). Isto pravilo kao model.py (_par_deonice).
+        internal static bool ParDeonice(IList<int> rbA, IList<int> rbB, out int a, out int b)
+        {
+            a = b = 0;
+            bool ima = false;
+            foreach (int x in rbA)
+                foreach (int y in rbB)
+                    if (!ima || Math.Abs(x - y) < Math.Abs(a - b)) { a = x; b = y; ima = true; }
+            return ima;
+        }
+
+        // Od–Do radnika kad je stanica više puta na pruzi: par RB koji daje najširi opseg. Od = Do pokriva samo tu stanicu
+        // (jedan RB, pa nijednu deonicu). Isto pravilo kao model.py (_opseg_radnika).
+        internal static bool OpsegRadnika(IList<int> rbOd, IList<int> rbDo, bool istaStanica, out int min, out int max)
+        {
+            min = max = 0;
+            if (rbOd.Count == 0 || rbDo.Count == 0) return false;
+            if (istaStanica) { min = max = rbOd[0]; return true; }
+            bool ima = false;
+            foreach (int x in rbOd)
+                foreach (int y in rbDo)
+                    if (!ima || Math.Abs(x - y) > max - min) { min = Math.Min(x, y); max = Math.Max(x, y); ima = true; }
+            return true;
+        }
+
+        // Nepoznate deonice po pruzi: „M1“ kad radnik ne zna prugu, „M1 (Resnik – Mala Krsna)“ kad ne zna samo deo.
+        private static List<string> BezPruge(OsobljeKontekst k, int osoba, TerminPosla t, DateTime datum)
+        {
+            List<KvalifikacijaOsobe> znanja = k.Kvalifikacije.Where(q => q.DeSifra == osoba && q.Vrsta == "PRUGA").ToList();
+            var opis = new List<string>();
+            foreach (IGrouping<int, DeonicaTermina> g in t.Deonice.Where(d => !PoznajeDeonicu(k.Plan, znanja, d, datum)).GroupBy(d => d.PrugaID))
+            {
+                string pruga;
+                if (!k.NaziviPruga.TryGetValue(g.Key, out pruga)) pruga = g.Key.ToString();
+                bool znaDeo = znanja.Any(q => q.PrugaID == g.Key && Vazi(q, datum));
+                opis.Add(znaDeo ? pruga + " (" + k.Plan.Naziv(g.First().OdID) + " – " + k.Plan.Naziv(g.Last().DoID) + ")" : pruga);
+            }
+            return opis;
+        }
+
+        // Stanica predaje poslednjeg zadatka, zatim lokacija posle smene, zatim polazna stanica (stanica na terenu dok je Teren, inače matična).
         private static int? Lokacija(OsobljeKontekst k, OsobaPlan o, DateTime trenutak, out string izvor)
         {
             ZadatakOsobe z = k.Zadaci.Where(x => x.DeSifra == o.DeSifra && x.Aktivan && x.Uloga == UlogaMasinovodja && x.Do <= trenutak).OrderByDescending(x => x.Do).FirstOrDefault();
             if (z?.PredajaStanicaID != null) { izvor = "posle smene"; return z.PredajaStanicaID; }
             SmenaOsobe s = k.Smene.Where(x => x.DeSifra == o.DeSifra && x.LokacijaPosleID.HasValue && x.Datum < trenutak.Date).OrderByDescending(x => x.Datum).FirstOrDefault();
             if (s != null) { izvor = "posle smene"; return s.LokacijaPosleID; }
-            izvor = "matična";
-            return o.MaticnaID;
+            izvor = o.Teren && o.TerenID.HasValue ? "teren" : "matična";
+            return o.PolaznaID;
         }
 
         private static string Termin(ZadatakOsobe z)
@@ -404,7 +499,7 @@ namespace Saobracaj.Planiranje.Pravila
             decimal brzina = k.Plan.Parametar("BRZINA_PRAZNE_VOZNJE_KMH", t.Polazak, null, null, null, 50);
             Dictionary<int, decimal> dist = t.PrijemID.HasValue ? k.Plan.Graf.Rastojanja(t.PrijemID.Value) : new Dictionary<int, decimal>();
             var lista = new List<KandidatOsoba>();
-            foreach (OsobaPlan o in k.Osobe.Where(x => x.Masinovodja && x.Aktivan && x.UPlaniranju))
+            foreach (OsobaPlan o in k.Osobe.Where(x => x.Masinovodja && x.Aktivan))
             {
                 string izvor;
                 int? lok = Lokacija(k, o, t.Polazak, out izvor);
@@ -413,7 +508,7 @@ namespace Saobracaj.Planiranje.Pravila
                 List<int> lokBezSerije = t.Lokomotive.Where(l => !SerijaLokomotive(k, l).HasValue).ToList();
                 List<int> bezSerije = t.Lokomotive.Select(l => SerijaLokomotive(k, l)).Where(s => s.HasValue).Select(s => s.Value).Distinct()
                     .Where(s => !Kvalifikovan(k, o.DeSifra, "SERIJA", s, t.Polazak)).ToList();
-                List<int> bezPruge = t.Pruge.Where(p => !Kvalifikovan(k, o.DeSifra, "PRUGA", p, t.Polazak)).ToList();
+                List<string> bezPruge = BezPruge(k, o.DeSifra, t, t.Polazak);
                 c.ImaSeriju = bezSerije.Count == 0 && lokBezSerije.Count == 0;
                 c.ImaPrugu = bezPruge.Count == 0;
 
@@ -457,8 +552,8 @@ namespace Saobracaj.Planiranje.Pravila
             if (!stanica.HasValue) return lista;
             decimal brzina = k.Plan.Parametar("BRZINA_PRAZNE_VOZNJE_KMH", vreme, null, null, null, 50);
             Dictionary<int, decimal> dist = k.Plan.Graf.Rastojanja(stanica.Value);
-            // Samo domicilna: pregledač radi samo u svojoj stanici.
-            foreach (OsobaPlan o in k.Osobe.Where(x => (x.Pregledac || x.Manevrista) && x.Aktivan && x.UPlaniranju && (!x.SamoDomicilna || x.MaticnaID == stanica)))
+            // Samo domicilna: pregledač radi samo u svojoj polaznoj stanici (na terenu – stanica na terenu).
+            foreach (OsobaPlan o in k.Osobe.Where(x => (x.Pregledac || x.Manevrista) && x.Aktivan && (!x.SamoDomicilna || x.PolaznaID == stanica)))
             {
                 string izvor;
                 int? lok = Lokacija(k, o, vreme, out izvor);
@@ -501,7 +596,7 @@ namespace Saobracaj.Planiranje.Pravila
             var t = new TerminPosla { PosaoID = r.Posao.ID, BrojNajave = r.Posao.BrojNajave, Prijem = r.Posao.Prijem, Polazak = r.Polazak, Dolazak = r.Dolazak, Predaja = r.Predaja, PrijemID = r.Posao.PrijemID, PredajaID = r.Posao.PredajaID };
             foreach (ZauzetostLok z in k.Kalendar.Where(x => x.PosaoID == r.Posao.ID && x.Vrsta == "POSAO"))
                 if (!t.Lokomotive.Contains(z.LokomotivaID)) t.Lokomotive.Add(z.LokomotivaID);
-            t.Pruge.AddRange(r.Ruta.Where(d => d.PrugaID.HasValue).Select(d => d.PrugaID.Value).Distinct());
+            foreach (DeonicaRute d in r.Ruta) t.DodajDeonicu(d.PrugaID, d.OdID, d.DoID);
             return t;
         }
 

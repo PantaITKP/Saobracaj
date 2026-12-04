@@ -10,5 +10,6 @@ warning	R21-MRN	r21
 error	R21-EWC	r21
 warning	X27	r9
 warning	X28	r20
+info	KP7	r7
 info	KP7-INFO	r7
 recommendation	REC8	r1

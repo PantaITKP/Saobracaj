@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.Data.SqlClient;
@@ -355,7 +355,7 @@ DELETE FROM planiranje.tmpTeretnica WHERE Izvor = @izvor; DELETE FROM planiranje
             citac = new LokalniCitac(cfg, log, pravila.Kp);
             // v3.2: potvrda r62 iz API-ja – stanica u OP_Stanice (offline: lokalna kopija šifarnika; online: citač učitava iz baze)
             if (sifarniciOffline != null) { var pkS = new Poklapanje(sifarniciOffline); citac.StanicaPostoji = k => pkS.StaniceSaKodom(k).Count > 0; }
-            var o = new Obrada(pravila, citac, log, cfg.PragPouzdanosti) { RanijiListovi = () => IstorijaListova.Ucitaj(cfg.StanjeFolder) };
+            var o = new Obrada(pravila, citac, log, cfg.PragPouzdanosti) { RanijiListovi = () => IstorijaListova.Ucitaj(cfg.StanjeFolder), CekajuciCit7Izvor = () => CekajuciCit7.Ucitaj(cfg.StanjeFolder) };
             citanje = new Obrada(pravila, citac, log, cfg.PragPouzdanosti);
             stanje = Stanje.Ucitaj(cfg.StanjeFolder);
             obrada = new ObradaPoruke(cfg, log, o, pravila, stanje, false)

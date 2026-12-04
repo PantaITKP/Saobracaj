@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using UglyToad.PdfPig;
@@ -155,6 +155,47 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             catch { /* PDF se ne otvara – reči ostaju kako su u kešu */ }
         }
 
+        /// <summary>v3.3.0 (D4): najviše strana čiji se tekst čita (klasifikacija svih strana); OCR samo do maxStrana.</summary>
+        internal const int MaxStranaTeksta = 400;
+
+        /// <summary>
+        /// v3.3.0 (D1): strana ima vidljiv tekst PDF-a (ne nevidljivi sloj skenera – režim iscrtavanja 3) sa bar 30 reči od kojih većina ima slova ili cifre.
+        /// </summary>
+        internal static bool VidljivTekst(Page page, List<Rec> reci)
+        {
+            if (reci == null || reci.Count(r => r.Font != "AcroForm") < 30) return false;
+            try
+            {
+                var slova = page.Letters;
+                if (slova.Count == 0) return false;
+                var nevidljivih = slova.Count(l => (int)l.RenderingMode == 3 /* Neither – nevidljiv tekst skenera */);
+                if (nevidljivih * 2 > slova.Count) return false;
+            }
+            catch { return false; }
+            return reci.Count(r => System.Text.RegularExpressions.Regex.IsMatch(r.T ?? "", @"[\p{L}\d]{2}")) * 2 > reci.Count;
+        }
+
+        /// <summary>v3.3.0 (D1): tekst strane liči na tovarni list ili spisak (natpisi CIM/CUV, „Frachtbrief“, „Wagenliste“, r62…) – vredi OCR natpisa obrasca.</summary>
+        private static bool LiciNaObrazac(List<Rec> reci)
+        {
+            var t = " " + Saobracaj.Common.Text.TekstUtil.Kljuc(string.Join(" ", reci.Select(r => r.T))) + " ";
+            return System.Text.RegularExpressions.Regex.IsMatch(t, @" (cim|cuv|frachtbrief|frachtzahler|wagenliste|lettre de voiture|consignment note|tovarni list|list przewozowy|wykaz wagon\w*|przesylki|wagenbrief|sendungs\w*) ");
+        }
+
+        /// <summary>
+        /// v3.3.4 (I1, UID 1766 – 26 strana, preko 12 min bez prekida): rok obrade maila (početak + ograničenje, 20 min). Proverava se pre svake strane
+        /// koja ide na OCR i pre svakog poziva API-ja; posle roka strana se ne čita (napomena), a prilog se ne pamti u kešu (nepotpun).
+        /// [ThreadStatic] – svaki radnik ima svoj mail.
+        /// </summary>
+        [ThreadStatic] public static DateTime? Rok;
+        /// <summary>v3.3.4 (I1): ograničenje u minutima (za tekst napomene).</summary>
+        [ThreadStatic] public static double RokMinuta;
+        /// <summary>v3.3.4 (I1): broj strana koje posle roka nisu pročitane (od poslednjeg Resetuj).</summary>
+        [ThreadStatic] public static int NeprocitanoPosleRoka;
+        /// <summary>v3.3.4 (I1): zapis napretka u log („prilog X: strana 12/26“).</summary>
+        [ThreadStatic] public static Action<string> Napredak;
+        public static bool RokIstekao => Rok.HasValue && DateTime.Now > Rok.Value;
+
         private static List<Strana> ProcitajTekst(byte[] pdf, Ocr ocr, int maxStrana, bool uvekOcr, Func<IEnumerable<Rec>, int> brojSidara, bool izWorda = false)
         {
             var rez = new List<Strana>();
@@ -169,10 +210,17 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                         if (t[i] != t[i + 1] || Math.Abs(slova[i].GlyphRectangle.Left - slova[i + 1].GlyphRectangle.Left) > slova[i].GlyphRectangle.Width * 0.5 + 0.5) return t;
                     return new string(t.Where((c, i) => i % 2 == 0).ToArray());
                 }
-                foreach (var page in doc.GetPages().Take(maxStrana))
+                // v3.3.2 (H1, UID 1703 EXA COMPLETA – 19 str. izvozne deklaracije, 391 s): posle carinskih strana zaredom, sledeća strana se prvo čita brzo
+                // (110 dpi); puni OCR samo kada liči na tovarni list ili spisak kola
+                var carinskihZaredom = 0;
+                // v3.3.0 (D4, UID 1647 – 120 strana, pročitano 60): tekst PDF-a se čita sa svih strana (jeftino, do 400); OCR (skup) samo do maxStrana –
+                // strana bez teksta posle toga se ne čita (u napomeni strane i logu)
+                var ukupnoStrana = doc.NumberOfPages;
+                foreach (var page in doc.GetPages().Take(Math.Max(maxStrana, MaxStranaTeksta)))
                 {
                     var s = new Strana { Broj = page.Number };
                     double w = page.Width, h = page.Height;
+                    var posleGranice = page.Number > maxStrana;
                     foreach (var wd in page.GetWords())
                     {
                         var t = wd.Text?.Trim();
@@ -234,6 +282,41 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                     }
 
                     var slika = VelikaSlika(page, w, h);
+                    // v3.3.0 (D1, UID 1647 str. 1: tekst CIM-a u PDF-u, a išla je na OCR – r1/r4 „nečitljivi“): vidljiv tekst PDF-a (ne nevidljivi sloj skenera)
+                    // ima prednost nad OCR-om – OCR samo dopunjuje natpise obrasca na mestima bez teksta; strana sa tekstom koja ne liči na obrazac se ne OCR-uje
+                    var vidljiv = VidljivTekst(page, s.Reci);
+                    if (slika != null && vidljiv && brojSidara != null && brojSidara(s.Reci) < 3 && !LiciNaObrazac(s.Reci)) slika = null;
+                    if (slika != null && posleGranice)
+                    {
+                        if (s.Reci.Count == 0) s.Napomena = "strana posle " + maxStrana + ". bez teksta – nije pročitana OCR-om (fakture/MRN se ne čitaju dalje od prepoznavanja)";
+                        slika = null;
+                    }
+                    // v3.3.4 (I1): posle roka obrade maila strana se ne čita OCR-om
+                    if (slika != null && ocr != null && RokIstekao)
+                    {
+                        s.Napomena = "obrada prekinuta posle " + RokMinuta.ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " min – strana nije pročitana (ručna provera)";
+                        NeprocitanoPosleRoka++;
+                        rez.Add(s);
+                        continue;
+                    }
+                    if (slika != null && ocr != null) Napredak?.Invoke("strana " + page.Number + "/" + ukupnoStrana + " (OCR)");
+                    // v3.3.4 (C4, UID 1766 str. 1–10 i 21–26, UID 1772 str. 7–37, UID 1784 str. 1–4, 8): u skenu sa 5+ strana svaka strana posle prve se prvo čita
+                    // brzo (110 dpi); carinska i prateća strana (deklaracija, T1, MRN/LRN, EUR.1, faktura, dobavnica, specifikacija, zapisnik) ostaje samo
+                    // zapisana – puni OCR samo za tovarni list, spisak kola, CIT 7 i najavu
+                    if (slika != null && ocr != null && (carinskihZaredom >= 2 || (ukupnoStrana >= 5 && page.Number >= 2)) && !uvekOcr && s.Reci.Count < 20)
+                    {
+                        List<Rec> brzo = null;
+                        try { brzo = ocr.Prepoznaj(PdfCrtac.StranaUPng(pdf, page.Number, 110), out _, 110); } catch { brzo = null; }
+                        if (brzo != null && brzo.Count > 0 && !LiciNaListIliSpisak(brzo, brojSidara) && (carinskihZaredom >= 2 || LiciNaCarinsku(brzo)))
+                        {
+                            s.Reci = brzo; s.Izvor = IzvorTeksta.Ocr; s.Ugao = ocr.PoslednjiUgao;
+                            s.Napomena = "carinska/prateća strana – brzo čitanje 110 dpi, bez punog OCR-a (v3.3.4 C4)";
+                            PdfCrtac.ZapamtiUgao(pdf, page.Number, s.Ugao);
+                            if (LiciNaCarinsku(brzo)) carinskihZaredom++; else carinskihZaredom = 0;
+                            rez.Add(s);
+                            continue;
+                        }
+                    }
                     if (slika != null && ocr != null)
                     {
                         List<Rec> ocrReci = null;
@@ -279,6 +362,18 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                             // Sken sa "nevidljivim" tekstom koji je napravio skener (često loš): ako naš OCR prepozna više naziva
                             // rubrika CIM obrasca, koristi se samo naš OCR; inače se tekst iz PDF-a dopunjuje OCR rečima.
                             // Okrenut sken (v2.8.4): tekst skenera je u koordinatama neokrenute strane – koristi se samo OCR.
+                            if (vidljiv && s.Reci.Count > 0)
+                            {
+                                // tekst PDF-a ostaje; OCR samo gde nema teksta (natpisi obrasca sa slike)
+                                var dodato = 0;
+                                if (s.Ugao == 0 && page.Rotation.Value % 360 == 0)
+                                    foreach (var r in ocrReci)
+                                        if (!s.Reci.Any(x => Math.Abs(x.Cx - r.Cx) < 0.015 && Math.Abs(x.Cy - r.Cy) < 0.008)) { s.Reci.Add(r); dodato++; }
+                                s.Napomena += (s.Napomena.Length > 0 ? "; " : "") + "tekst PDF-a ima prednost (OCR dopunio " + dodato + " reči natpisa)";
+                                s.Ugao = 0;
+                                rez.Add(s);
+                                continue;
+                            }
                             if (s.Ugao != 0 || page.Rotation.Value % 360 != 0) { s.Reci = ocrReci; }
                             else if (s.Reci.Count > 0 && brojSidara != null && brojSidara(ocrReci) > brojSidara(s.Reci))
                             {
@@ -292,10 +387,29 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                             s.Izvor = IzvorTeksta.Ocr;
                         }
                     }
+                    // v3.3.2 (H1): niz carinskih strana (deklaracija, EUR.1, T1, faktura) bez obrasca lista i bez brojeva kola
+                    if (s.Izvor == IzvorTeksta.Ocr) { if (LiciNaCarinsku(s.Reci) && !LiciNaListIliSpisak(s.Reci, brojSidara)) carinskihZaredom++; else carinskihZaredom = 0; }
                     rez.Add(s);
                 }
             }
             return rez;
+        }
+
+        private static readonly System.Text.RegularExpressions.Regex CarinskeReci = new System.Text.RegularExpressions.Regex(
+            @"(?i)\b(dichiarazione|esportazione|dogana|customs|declaration|d[eé]claration|zoll|carin\w*|deklarac\w*|eori|exporter|esportatore|movement certificate|accompanying document|documento di accompagnamento|tariff|nomenclatur\w*|consignor|destinatario|valuta|invoice|fattura|faktura|ra[cč]un|rechnung|proforma|dobavnic\w*|dostavnic\w*|lieferschein|delivery note|packing list|specifikacij\w*|specification|zapisnik|protokol|lrn|mrn|eur\.?\s?1|tranzit\w*|transit|izvoz\w*|ausfuhr\w*|versand\w*|gümrük|beyanname|fatura|irsaliye|tovorni list za|carinarnica)\b|\b\d{2}[A-Z]{2}[A-Z0-9]{14}\b",
+            System.Text.RegularExpressions.RegexOptions.Compiled);
+
+        /// <summary>v3.3.2 (H1): strana liči na carinski dokument (bar tri carinske reči / MRN).</summary>
+        internal static bool LiciNaCarinsku(List<Rec> reci) => CarinskeReci.Matches(string.Join(" ", reci.Select(r => r.T))).Count >= 3;
+
+        /// <summary>v3.3.2 (H1): strana liči na tovarni list (natpisi rubrika, obrazac) ili spisak kola (bar dva broja kola sa ispravnom kontrolnom cifrom).</summary>
+        internal static bool LiciNaListIliSpisak(List<Rec> reci, Func<IEnumerable<Rec>, int> brojSidara)
+        {
+            if ((brojSidara?.Invoke(reci) ?? 0) >= 3 || LiciNaObrazac(reci)) return true;
+            var t = string.Join(" ", reci.Select(r => r.T));
+            if (System.Text.RegularExpressions.Regex.IsMatch(t, @"(?i)\b(cim|cuv|frachtbrief|lettera di vettura|wagenbrief|tovarni list|spisak kola|wagenliste|wagon list|teretnica)\b")) return true;
+            return System.Text.RegularExpressions.Regex.Matches(t, @"(?<!\d)(?:\d[ \-]?){11}\d(?!\d)").Cast<System.Text.RegularExpressions.Match>()
+                .Count(m => Baza.BrojKolaUic.KontrolnaIspravna(System.Text.RegularExpressions.Regex.Replace(m.Value, @"\D", ""))) >= 2;
         }
 
         /// <summary>
