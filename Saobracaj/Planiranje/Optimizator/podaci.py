@@ -137,6 +137,13 @@ def ucitaj(c: pyodbc.Connection, od: datetime, do: datetime, vreme_s: float) -> 
         "SELECT m.PrugaID, m.StanicaID, MIN(m.RB) AS RB FROM planiranje.OP_PrugaMesto m JOIN planiranje.OP_Pruga p ON p.ID = m.PrugaID "
         "JOIN planiranje.OP_RegistarVerzija v ON v.ID = p.RegistarVerzijaID WHERE v.Status = N'VAZECA' AND m.StanicaID IS NOT NULL GROUP BY m.PrugaID, m.StanicaID")}
 
+    # Svi RB stanice na pruzi (stanica može biti više puta na istoj pruzi) – za poznavanje dela pruge (model.zna_deonicu).
+    rb_svi: dict[tuple[int, int], list[int]] = {}
+    for r in c.execute(
+        "SELECT m.PrugaID, m.StanicaID, m.RB FROM planiranje.OP_PrugaMesto m JOIN planiranje.OP_Pruga p ON p.ID = m.PrugaID "
+        "JOIN planiranje.OP_RegistarVerzija v ON v.ID = p.RegistarVerzijaID WHERE v.Status = N'VAZECA' AND m.StanicaID IS NOT NULL"):
+        rb_svi.setdefault((r.PrugaID, r.StanicaID), []).append(r.RB)
+
     rute: dict[int, list[tuple]] = {}
     neelektrificirano: set[int] = set()
     for r in c.execute(
@@ -165,21 +172,23 @@ def ucitaj(c: pyodbc.Connection, od: datetime, do: datetime, vreme_s: float) -> 
             if n is not None:
                 potrebno[s] = n
         poslovi.append(Posao(r.ID, _pocetak_dana(r.PlaniraniPrijem), _pocetak_dana(r.PlaniranaPredaja), r.PrijemStanicaID, r.PredajaStanicaID, potrebno, r.ID in neelektrificirano,
-                             r.Projekat, sorted({d[2] for d in deonice if d[2] is not None}), _pocetak_dana(r.PlaniraniPolazak)))
+                             r.Projekat, [(d[2], d[0], d[1]) for d in deonice if d[2] is not None and d[0] != d[1]], _pocetak_dana(r.PlaniraniPolazak)))
 
     zauzetosti = [Zauzetost(r.LokomotivaID, r.Vrsta, _pocetak_dana(r.Od), _pocetak_dana(r.Do), r.Projekat, r.PredajaStanicaID) for r in c.execute(
         "SELECT k.LokomotivaID, k.Vrsta, k.Od, k.Do, k.Projekat, p.PredajaStanicaID FROM planiranje.OP_vLokomotivaKalendar k "
         "LEFT JOIN planiranje.OP_Posao p ON p.ID = k.PosaoID WHERE k.Od < ? AND k.Do > ?", do + timedelta(days=14), od - timedelta(days=30))]
 
-    osobe = {r.DeSifra: Osoba(r.DeSifra) for r in c.execute("SELECT DeSifra FROM planiranje.OP_vOsoblje WHERE UPlaniranju = 1 AND Aktivan = 1 AND Masinovodja = 1")}
-    for r in c.execute("SELECT DeSifra, PrugaID FROM planiranje.OP_OsobljePruga WHERE VaziDo IS NULL OR VaziDo >= ?", od):
+    # Dorada 2: Aktivan (OP_OsobljePlan) je jedini uslov; UPlaniranju se više ne čita.
+    osobe = {r.DeSifra: Osoba(r.DeSifra) for r in c.execute("SELECT DeSifra FROM planiranje.OP_OsobljePlan WHERE Aktivan = 1 AND Masinovodja = 1")}
+    # Poznavanje pruge sa delom Od–Do; rok se proverava po datumu posla (model.zna_deonicu).
+    for r in c.execute("SELECT DeSifra, PrugaID, OdStanicaID, DoStanicaID, VaziDo FROM planiranje.OP_OsobljePruga WHERE VaziDo IS NULL OR VaziDo >= ?", od):
         if r.DeSifra in osobe:
-            osobe[r.DeSifra].pruge.add(r.PrugaID)
-    # Poznavanje serija (OP_029): mašinovođa zna svaku aktivnu lokomotivu serije koju poznaje.
-    for r in c.execute("SELECT k.DeSifra, l.ID AS LokomotivaID FROM planiranje.OP_OsobljeSerija k JOIN planiranje.OP_Lokomotive l ON l.SerijaID = k.SerijaID "
+            osobe[r.DeSifra].pruge.setdefault(r.PrugaID, []).append((r.OdStanicaID, r.DoStanicaID, _pocetak_dana(r.VaziDo)))
+    # Poznavanje serija (dorada 2: OP_OsobljeLokomotiva, LokomotivaID = ID serije, posle OP_042): mašinovođa zna svaku aktivnu lokomotivu te serije.
+    for r in c.execute("SELECT k.DeSifra, l.ID AS LokomotivaID, k.VaziDo FROM planiranje.OP_OsobljeLokomotiva k JOIN planiranje.OP_Lokomotive l ON l.SerijaID = k.LokomotivaID "
                        "WHERE l.Aktivna = 1 AND (k.VaziDo IS NULL OR k.VaziDo >= ?)", od):
         if r.DeSifra in osobe:
-            osobe[r.DeSifra].lokomotive.add(r.LokomotivaID)
+            osobe[r.DeSifra].lokomotive[r.LokomotivaID] = _pocetak_dana(r.VaziDo)
     for r in c.execute("SELECT DeSifra, Od, Do FROM planiranje.OP_Smena WHERE Vrsta <> N'SLOBODAN' AND Od IS NOT NULL AND Do IS NOT NULL AND Od < ? AND Do > ?", do, od - timedelta(days=1)):
         if r.DeSifra in osobe:
             osobe[r.DeSifra].smene.append((_pocetak_dana(r.Od), _pocetak_dana(r.Do)))
@@ -192,7 +201,7 @@ def ucitaj(c: pyodbc.Connection, od: datetime, do: datetime, vreme_s: float) -> 
 
     return Ulaz(poslovi, lokomotive, zauzetosti, list(osobe.values()), minuta,
                 int(par.get("TEZINA_RAVNOMERNOST", 30)), int(par.get("TEZINA_SERVIS", 120)),
-                int(par.get("ODMOR_POSLE_SMENE_H", 12)), int(par.get("MAX_RAD_H", 12)), vreme_s)
+                int(par.get("ODMOR_POSLE_SMENE_H", 12)), int(par.get("MAX_RAD_H", 12)), vreme_s, rb_svi)
 
 
 def upisi_nacrt(c: pyodbc.Connection, vrsta: str, od: datetime, do: datetime, ulaz: Ulaz, dodele: list) -> tuple[int, int]:

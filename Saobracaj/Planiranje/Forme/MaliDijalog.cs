@@ -53,6 +53,31 @@ namespace Saobracaj.Planiranje.Forme
             return t;
         }
 
+        internal CheckBox Cekiranje(string tekst, bool vrednost = false)
+        {
+            var c = new CheckBox { Text = tekst, Checked = vrednost, AutoSize = true, Margin = new Padding(0, 6, 0, 2) };
+            raspored.Controls.Add(c);
+            ClientSize = new Size(ClientSize.Width, ClientSize.Height + Theme.Dp(30));
+            return c;
+        }
+
+        internal Button Dugme(string tekst, EventHandler klik)
+        {
+            var b = new Button { Text = tekst, AutoSize = true, Margin = new Padding(0, 6, 0, 2) };
+            b.Click += klik;
+            raspored.Controls.Add(b);
+            ClientSize = new Size(ClientSize.Width, ClientSize.Height + Theme.Dp(36));
+            return b;
+        }
+
+        internal Label Natpis(string tekst)
+        {
+            var l = new Label { Text = tekst, AutoSize = true, MaximumSize = new Size(Theme.Dp(350), 0), Margin = new Padding(0, 2, 0, 4) };
+            raspored.Controls.Add(l);
+            ClientSize = new Size(ClientSize.Width, ClientSize.Height + Theme.Dp(34));
+            return l;
+        }
+
         internal bool Prikazi(IWin32Window vlasnik)
         {
             var dugmad = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = Theme.Dp(44), FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(8) };

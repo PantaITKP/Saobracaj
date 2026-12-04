@@ -1,0 +1,251 @@
+/* =====================================================================
+   OP_045_Registar_Uvoz.sql  (generiše Napravi-OP045-Registar.ps1, ne menjati ručno)
+   Obnova posle OP_900, korak 2a/2b: ponovni uvoz Registra pruga IŽS sa ISTIM ID-jevima.
+   Izvor: @@FAJL@@, @@VELICINA@@ bajtova, izmenjen @@DATUM@@, SHA256 @@SHA@@
+   Napravljeno: @@NAPRAVLJENO@@
+
+   - OP_RegistarVerzija ID 2 (VAZECA), OP_Pruga ID 99–189 (M1–M32, R1–R22, L1–L24, MP1–MP13),
+     OP_PrugaMesto redom iz Registra. Čitač i povezivanje su isti kao u programu (RegistarCitac,
+     PovezivanjeRegistra), ali se OP_Stanice i OP_MrezaVeza NE menjaju i ne prave se nove stanice
+     (stanice iz prvog uvoza već postoje, sa RegKljuc).
+   - Posle upisa: Sifra/KiM/RegKljuc/VrstaKod već upisuje uvoz (OP_009, OP_010 korak 8);
+     StanicaID duplikata -> glavna stanica (OP_015, OP_016); Elektrificirana po OP_019;
+     RedniBroj je već 1xx–4xx (OP_028); StacionazaKomKM ostaje prazno (OP_036).
+   - Provere 2b; kritično odstupanje -> ROLLBACK. Posle provera FK_OP_MrezaVeza_Pruga i
+     FK_OP_OsobljePruga_Pruga (uslov kao OP_043 B1.8).
+   - #Cfg: 0 = proba (ROLLBACK), 1 = upis (COMMIT samo ako kritične provere prođu i ako je
+     batch provera izvršen do kraja – znak #Gotovo 5; ispravka 04.12. posle nalaza u OP_047).
+     Pokretanje: Pokreni-OpSql.ps1 -Fajl OP_045_Registar_Uvoz.sql [-Potvrdi]
+   - Ništa se ne briše; dbo se samo čita.
+   ===================================================================== */
+SET ANSI_NULLS ON;
+SET QUOTED_IDENTIFIER ON;
+SET ARITHABORT ON;
+SET NOCOUNT ON;
+SET XACT_ABORT ON;
+SET NOEXEC OFF;
+GO
+-- #Cfg se ne briše (bez DROP): skripta se pokreće u novoj konekciji.
+CREATE TABLE #Cfg (Potvrdi bit NOT NULL);
+INSERT #Cfg VALUES (0); -- POTVRDI
+-- Dozvoljen broj veza mreže čija stanica nije na pruzi veze (pravilo koraka 2: 0).
+CREATE TABLE #Prag (VezaVanPruge int NOT NULL);
+INSERT #Prag VALUES (0);
+-- Spisak kritičnih odstupanja (pravi se pre transakcije; redovi se upisuju u njoj).
+CREATE TABLE #Krit (Provera nvarchar(200) NOT NULL, Broj int NOT NULL);
+-- Znak da su provere 2b izvršene do kraja (batch koji padne ga ne upiše -> nema FK ni COMMIT-a).
+CREATE TABLE #Gotovo (Korak int NOT NULL);
+GO
+/* ---------- Preduslovi ---------- */
+DECLARE @g nvarchar(400);
+IF NOT EXISTS (SELECT 1 FROM planiranje.OP_RegistarVerzija WHERE ID = 1)
+    SET @g = N'Nema verzije 1 (prvo OP_044).';
+ELSE IF EXISTS (SELECT 1 FROM planiranje.OP_RegistarVerzija WHERE ID >= 2 OR Status = N'VAZECA')
+    SET @g = N'Verzija 2 ili važeća verzija već postoji – ništa se ne menja.';
+ELSE IF EXISTS (SELECT 1 FROM planiranje.OP_Pruga WHERE ID >= 99)
+    SET @g = N'OP_Pruga već ima ID 99 ili veći – ništa se ne menja.';
+ELSE IF EXISTS (SELECT 1 FROM planiranje.OP_PrugaMesto)
+    SET @g = N'OP_PrugaMesto nije prazna – ništa se ne menja.';
+IF @g IS NOT NULL
+BEGIN
+    RAISERROR(N'OP_045: %s', 16, 1, @g);
+    SET NOEXEC ON;
+END
+GO
+SELECT N'PRE' AS Stanje, (SELECT COUNT(*) FROM planiranje.OP_RegistarVerzija) AS Verzija, (SELECT COUNT(*) FROM planiranje.OP_Pruga) AS Pruga,
+       (SELECT COUNT(*) FROM planiranje.OP_PrugaMesto) AS Mesto, (SELECT COUNT(*) FROM planiranje.OP_OsobljePruga) AS OsobljePruga;
+GO
+BEGIN TRAN;
+GO
+--@@PODACI@@
+/* ---------- 4. Dorade posle uvoza ---------- */
+IF @@TRANCOUNT = 0 BEGIN RAISERROR(N'OP_045: transakcija nije otvorena – ostatak se ne izvršava.', 16, 1); SET NOEXEC ON; END
+GO
+/* 4a. Mesta bez stanice (osim KRAJ PRUGE): prvi uvoz je i za oznake (POČETAK PRUGE, Km 102+000 Pb...) i za mesta
+       iza granice na L14 vezao stanice, i one su krajevi veza u OP_MrezaVeza te pruge. Mesto dobija tu stanicu
+       samo kada je dokaz jednoznačan: tačno jedna stanica istog naziva na kraju veze iste pruge.
+       Pre OP_900 je bilo samo 23 mesta bez StanicaID (sva KRAJ PRUGE).
+       OP_010 korak 8 se NE ponavlja: njegov UPDATE nije jednoznačan kada se poklopi više redova #Stavka
+       (proba 04.12.: duplirane stanice na 5 pruga umesto 102/105/139 kao pre brisanja). */
+UPDATE m SET StanicaID = k.StID, PovezanoPo = N'OBNOVA'
+FROM planiranje.OP_PrugaMesto m
+JOIN (SELECT m2.ID AS MestoID, MIN(s.ID) AS StID
+      FROM planiranje.OP_PrugaMesto m2
+      JOIN planiranje.OP_MrezaVeza v ON v.PrugaID = m2.PrugaID
+      JOIN planiranje.OP_Stanice s ON s.ID IN (v.StanicaAID, v.StanicaBID)
+      WHERE m2.StanicaID IS NULL AND m2.NazivOriginal NOT LIKE N'%КРАЈ ПРУГЕ%'
+        AND (s.Naziv COLLATE Latin1_General_CI_AI = m2.Naziv COLLATE Latin1_General_CI_AI
+             OR s.Naziv COLLATE Cyrillic_General_CI_AI = m2.NazivOriginal COLLATE Cyrillic_General_CI_AI
+             OR s.NazivRegistar COLLATE Cyrillic_General_CI_AI = m2.NazivOriginal COLLATE Cyrillic_General_CI_AI)
+      GROUP BY m2.ID
+      HAVING COUNT(DISTINCT s.ID) = 1) k ON k.MestoID = m.ID;
+PRINT N'4a. Mesta vezana po vezama mreže iste pruge: ' + CAST(@@ROWCOUNT AS nvarchar(10)) + N'.';
+-- Drugi prolaz: stanica istog naziva koja je jedina u šifarniku (npr. Km 2+330 = 1635 iz prvog uvoza).
+UPDATE m SET StanicaID = k.StID, PovezanoPo = N'OBNOVA'
+FROM planiranje.OP_PrugaMesto m
+JOIN (SELECT m2.ID AS MestoID, MIN(s.ID) AS StID
+      FROM planiranje.OP_PrugaMesto m2
+      JOIN planiranje.OP_Stanice s ON s.Naziv COLLATE Latin1_General_CI_AI = m2.Naziv COLLATE Latin1_General_CI_AI
+      WHERE m2.StanicaID IS NULL AND m2.NazivOriginal NOT LIKE N'%КРАЈ ПРУГЕ%'
+      GROUP BY m2.ID
+      HAVING COUNT(DISTINCT s.ID) = 1) k ON k.MestoID = m.ID;
+PRINT N'4a. Mesta vezana po jedinstvenom nazivu stanice: ' + CAST(@@ROWCOUNT AS nvarchar(10)) + N'.';
+SELECT N'4a. vezano po mreži' AS Korak, p.Sifra, m.RB, m.Naziv, m.StanicaID, s.Naziv AS Stanica, s.Aktivna, s.DuplikatOd
+FROM planiranje.OP_PrugaMesto m JOIN planiranje.OP_Pruga p ON p.ID = m.PrugaID JOIN planiranje.OP_Stanice s ON s.ID = m.StanicaID
+WHERE m.PovezanoPo = N'OBNOVA' ORDER BY p.ID, m.RB;
+GO
+-- 4b. OP_015 / OP_016: mesto na ugašenoj (duplikat) stanici prelazi na glavnu.
+UPDATE m SET StanicaID = d.DuplikatOd
+FROM planiranje.OP_PrugaMesto m JOIN planiranje.OP_Stanice d ON d.ID = m.StanicaID
+WHERE d.DuplikatOd IS NOT NULL;
+PRINT N'4. Mesta prevezana sa duplikata: ' + CAST(@@ROWCOUNT AS nvarchar(10)) + N'.';
+GO
+
+/* ---------- 5. Provere 2b ---------- */
+IF @@TRANCOUNT = 0 BEGIN RAISERROR(N'OP_045: transakcija nije otvorena – ostatak se ne izvršava.', 16, 1); SET NOEXEC ON; END
+GO
+DECLARE @n int, @m int;
+
+-- 2b.1 ID-jevi 99–189, broj pruga i mesta po pruzi
+SELECT @n = COUNT(*), @m = SUM(CASE WHEN ID BETWEEN 99 AND 189 THEN 1 ELSE 0 END) FROM planiranje.OP_Pruga WHERE RegistarVerzijaID = 2;
+IF @n <> 91 OR @m <> 91 INSERT #Krit VALUES (N'2b.1 verzija 2 nema tačno 91 prugu sa ID 99–189', @n);
+SELECT N'2b.1' AS Provera, p.ID, p.Sifra, p.RedniBroj, p.Naziv, p.Elektrificirana, p.IzvorniID, p.KiM,
+       (SELECT COUNT(*) FROM planiranje.OP_PrugaMesto m WHERE m.PrugaID = p.ID) AS Mesta,
+       (SELECT COUNT(*) FROM planiranje.OP_PrugaMesto m WHERE m.PrugaID = p.ID AND m.StanicaID IS NOT NULL) AS SaStanicom
+FROM planiranje.OP_Pruga p WHERE p.RegistarVerzijaID = 2 ORDER BY p.ID;
+
+-- 2b.2 veze mreže: pruga postoji i obe stanice su na toj pruzi
+SELECT @n = COUNT(*) FROM planiranje.OP_MrezaVeza v WHERE v.PrugaID IS NOT NULL AND NOT EXISTS (SELECT 1 FROM planiranje.OP_Pruga p WHERE p.ID = v.PrugaID);
+IF @n > 0 INSERT #Krit VALUES (N'2b.2 OP_MrezaVeza.PrugaID kog nema u OP_Pruga', @n);
+SELECT @n = COUNT(*) FROM planiranje.OP_MrezaVeza v WHERE v.PrugaID IS NOT NULL
+   AND (NOT EXISTS (SELECT 1 FROM planiranje.OP_PrugaMesto m WHERE m.PrugaID = v.PrugaID AND m.StanicaID = v.StanicaAID)
+     OR NOT EXISTS (SELECT 1 FROM planiranje.OP_PrugaMesto m WHERE m.PrugaID = v.PrugaID AND m.StanicaID = v.StanicaBID));
+SELECT N'2b.2 veza mreže čija stanica (tačno taj ID) nije na pruzi veze – ukupno' AS Provera, @n AS Broj;
+-- OP_MrezaVeza je vraćena iz OP_MrezaVeza_bak_20261103 (stanje pre OP_010/OP_015/OP_016), pa njene veze upućuju i na
+-- kasnije ugašene duplikate stanica. Kritično je samo ono što to ne objašnjava: ni stanica, ni njena glavna stanica
+-- (DuplikatOd), ni mesto istog naziva nisu na pruzi veze.
+SELECT @n = COUNT(*) FROM (
+    SELECT v.ID, x.StID FROM planiranje.OP_MrezaVeza v
+    JOIN (SELECT ID, StanicaAID AS StID FROM planiranje.OP_MrezaVeza UNION ALL SELECT ID, StanicaBID FROM planiranje.OP_MrezaVeza) x ON x.ID = v.ID
+    JOIN planiranje.OP_Stanice s ON s.ID = x.StID
+    WHERE v.PrugaID IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM planiranje.OP_PrugaMesto m WHERE m.PrugaID = v.PrugaID AND m.StanicaID IN (s.ID, ISNULL(s.DuplikatOd, s.ID)))
+      AND NOT EXISTS (SELECT 1 FROM planiranje.OP_PrugaMesto m WHERE m.PrugaID = v.PrugaID
+                      AND (m.Naziv COLLATE Latin1_General_CI_AI = s.Naziv COLLATE Latin1_General_CI_AI
+                           OR m.NazivOriginal COLLATE Cyrillic_General_CI_AI = s.NazivRegistar COLLATE Cyrillic_General_CI_AI))) z;
+IF @n > (SELECT VezaVanPruge FROM #Prag) INSERT #Krit VALUES (N'2b.2 stanica veze nije na pruzi veze (ni preko glavne stanice ni po nazivu)', @n);
+SELECT N'2b.2 neobjašnjeno (kritično)' AS Provera, @n AS Broj;
+SELECT N'2b.2 veza van pruge' AS Provera, v.ID AS VezaID, v.Izvor, v.PrugaID, p.Sifra, a.Naziv AS StanicaA, b.Naziv AS StanicaB,
+       CASE WHEN EXISTS (SELECT 1 FROM planiranje.OP_PrugaMesto m WHERE m.PrugaID = v.PrugaID AND m.StanicaID = v.StanicaAID) THEN N'da' ELSE N'NE' END AS ANaPruzi,
+       CASE WHEN EXISTS (SELECT 1 FROM planiranje.OP_PrugaMesto m WHERE m.PrugaID = v.PrugaID AND m.StanicaID = v.StanicaBID) THEN N'da' ELSE N'NE' END AS BNaPruzi,
+       CASE WHEN a.DuplikatOd IS NOT NULL OR b.DuplikatOd IS NOT NULL THEN N'duplikat' ELSE N'' END AS Razlog
+FROM planiranje.OP_MrezaVeza v
+LEFT JOIN planiranje.OP_Pruga p ON p.ID = v.PrugaID
+JOIN planiranje.OP_Stanice a ON a.ID = v.StanicaAID JOIN planiranje.OP_Stanice b ON b.ID = v.StanicaBID
+WHERE v.PrugaID IS NOT NULL
+  AND (NOT EXISTS (SELECT 1 FROM planiranje.OP_PrugaMesto m WHERE m.PrugaID = v.PrugaID AND m.StanicaID = v.StanicaAID)
+    OR NOT EXISTS (SELECT 1 FROM planiranje.OP_PrugaMesto m WHERE m.PrugaID = v.PrugaID AND m.StanicaID = v.StanicaBID))
+ORDER BY v.PrugaID, v.ID;
+-- ostale reference na pruge
+SELECT @n = COUNT(*) FROM planiranje.OP_TaskStanica t WHERE t.PrugaID IS NOT NULL AND NOT EXISTS (SELECT 1 FROM planiranje.OP_Pruga p WHERE p.ID = t.PrugaID);
+IF @n > 0 INSERT #Krit VALUES (N'2b.2 OP_TaskStanica.PrugaID kog nema u OP_Pruga', @n);
+SELECT @n = COUNT(*) FROM planiranje.OP_OsobljePruga o WHERE NOT EXISTS (SELECT 1 FROM planiranje.OP_Pruga p WHERE p.ID = o.PrugaID);
+IF @n > 0 INSERT #Krit VALUES (N'2b.2 OP_OsobljePruga.PrugaID kog nema u OP_Pruga', @n);
+SELECT @n = COUNT(*) FROM planiranje.OP_TaskStanica t WHERE t.PrugaID IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM planiranje.OP_PrugaMesto m WHERE m.PrugaID = t.PrugaID AND m.StanicaID = t.StanicaID);
+SELECT N'2b.2 OP_TaskStanica: stanica nije na pruzi (informativno)' AS Provera, @n AS Broj;
+
+-- 2b.3 OP_Stanice.Pruge prema OP_PrugaMesto (šifre pruga na kojima je stanica)
+SELECT N'2b.3 Pruge u OP_Stanice, a stanica nije na toj pruzi' AS Provera, s.ID, s.Naziv, s.Pruge, p.Sifra
+FROM planiranje.OP_Stanice s JOIN planiranje.OP_Pruga p ON p.RegistarVerzijaID = 2
+   AND N', ' + s.Pruge + N',' LIKE N'%, ' + p.Sifra + N',%'
+WHERE s.Pruge IS NOT NULL AND NOT EXISTS (SELECT 1 FROM planiranje.OP_PrugaMesto m WHERE m.PrugaID = p.ID AND m.StanicaID = s.ID)
+ORDER BY s.Naziv, p.Sifra;
+SELECT N'2b.3 stanica je na pruzi, a pruga nije u OP_Stanice.Pruge' AS Provera, s.ID, s.Naziv, s.Pruge, p.Sifra
+FROM planiranje.OP_PrugaMesto m JOIN planiranje.OP_Pruga p ON p.ID = m.PrugaID AND p.RegistarVerzijaID = 2
+JOIN planiranje.OP_Stanice s ON s.ID = m.StanicaID
+WHERE ISNULL(m.VrstaMesta, N'') <> N'oznaka' AND N', ' + ISNULL(s.Pruge, N'') + N',' NOT LIKE N'%, ' + p.Sifra + N',%'
+GROUP BY s.ID, s.Naziv, s.Pruge, p.Sifra ORDER BY s.Naziv, p.Sifra;
+
+-- 2b.4 činjenice od pre brisanja: 88 pruga sa mestima, 23 mesta bez StanicaID, duplirane stanice na 102/105/139
+SELECT @n = COUNT(*) FROM planiranje.OP_Pruga p WHERE p.RegistarVerzijaID = 2 AND EXISTS (SELECT 1 FROM planiranje.OP_PrugaMesto m WHERE m.PrugaID = p.ID);
+IF @n <> 88 INSERT #Krit VALUES (N'2b.4 broj pruga sa mestima nije 88', @n);
+SELECT @m = COUNT(*) FROM planiranje.OP_PrugaMesto WHERE StanicaID IS NULL;
+SELECT N'2b.4 mesta bez StanicaID (pre brisanja 23)' AS Provera, @m AS Broj, CASE WHEN @m = 23 THEN N'kao pre brisanja' ELSE N'ODSTUPANJE' END AS Ocena;
+SELECT N'2b.4' AS Provera, @n AS PrugaSaMestima,
+       (SELECT COUNT(*) FROM planiranje.OP_PrugaMesto WHERE StanicaID IS NULL) AS MestaBezStanice,
+       (SELECT COUNT(*) FROM planiranje.OP_PrugaMesto WHERE StanicaID IS NULL AND ISNULL(VrstaMesta, N'') <> N'oznaka') AS BezStaniceBezOznaka;
+SELECT N'2b.4 mesta bez StanicaID' AS Provera, p.Sifra, m.RB, m.Naziv, m.NazivOriginal, m.VrstaMesta, m.Aktivno
+FROM planiranje.OP_PrugaMesto m JOIN planiranje.OP_Pruga p ON p.ID = m.PrugaID
+WHERE m.StanicaID IS NULL ORDER BY p.ID, m.RB;
+SELECT N'2b.4 stanica dva puta na istoj pruzi' AS Provera, p.ID AS PrugaID, p.Sifra, s.ID AS StanicaID, s.Naziv, COUNT(*) AS Puta
+FROM planiranje.OP_PrugaMesto m JOIN planiranje.OP_Pruga p ON p.ID = m.PrugaID JOIN planiranje.OP_Stanice s ON s.ID = m.StanicaID
+GROUP BY p.ID, p.Sifra, s.ID, s.Naziv HAVING COUNT(*) > 1 ORDER BY p.ID;
+SELECT @n = COUNT(DISTINCT x.PrugaID) FROM (SELECT m.PrugaID FROM planiranje.OP_PrugaMesto m WHERE m.StanicaID IS NOT NULL GROUP BY m.PrugaID, m.StanicaID HAVING COUNT(*) > 1) x;
+SELECT @m = COUNT(DISTINCT x.PrugaID) FROM (SELECT m.PrugaID FROM planiranje.OP_PrugaMesto m WHERE m.StanicaID IS NOT NULL GROUP BY m.PrugaID, m.StanicaID HAVING COUNT(*) > 1) x WHERE x.PrugaID IN (102, 105, 139);
+SELECT N'2b.4 pruge sa dupliranom stanicom' AS Provera, @n AS Ukupno, @m AS Od102_105_139, CASE WHEN @n = 3 AND @m = 3 THEN N'kao pre brisanja' ELSE N'ODSTUPANJE' END AS Ocena;
+
+-- 2b.5 brojevi pruga iz OP_OsobljePruga_Excel
+IF OBJECT_ID(N'planiranje.OP_OsobljePruga_Excel', N'U') IS NULL
+    PRINT N'2b.5 planiranje.OP_OsobljePruga_Excel ne postoji – provera preskočena.';
+ELSE
+    PRINT N'2b.5 planiranje.OP_OsobljePruga_Excel postoji – proveriti ručno (kolone nisu poznate generatoru).';
+
+-- 2b.6 zavisnosti od OP_PrugaMesto.ID
+SELECT N'2b.6 FK prema OP_PrugaMesto' AS Provera, OBJECT_NAME(fk.parent_object_id) AS Tabela, fk.name
+FROM sys.foreign_keys fk WHERE fk.referenced_object_id = OBJECT_ID(N'planiranje.OP_PrugaMesto');
+SELECT N'2b.6 pogledi/procedure koji čitaju OP_PrugaMesto' AS Provera, OBJECT_SCHEMA_NAME(object_id) + N'.' + OBJECT_NAME(object_id) AS Objekat
+FROM sys.sql_modules WHERE definition LIKE N'%OP_PrugaMesto%';
+
+SELECT N'KRITIČNO' AS Provera, Provera AS Opis, Broj FROM #Krit;
+INSERT #Gotovo VALUES (5);
+GO
+
+/* ---------- 6. FK prema OP_Pruga (uslov kao OP_043 B1.8), samo bez kritičnih odstupanja ---------- */
+IF @@TRANCOUNT = 0 BEGIN RAISERROR(N'OP_045: transakcija nije otvorena – ostatak se ne izvršava.', 16, 1); SET NOEXEC ON; END
+GO
+IF NOT EXISTS (SELECT 1 FROM #Krit) AND EXISTS (SELECT 1 FROM #Gotovo WHERE Korak = 5)
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N'FK_OP_MrezaVeza_Pruga')
+       AND NOT EXISTS (SELECT 1 FROM planiranje.OP_MrezaVeza v WHERE v.PrugaID IS NOT NULL AND NOT EXISTS (SELECT 1 FROM planiranje.OP_Pruga p WHERE p.ID = v.PrugaID))
+    BEGIN
+        ALTER TABLE planiranje.OP_MrezaVeza WITH CHECK ADD CONSTRAINT FK_OP_MrezaVeza_Pruga FOREIGN KEY (PrugaID) REFERENCES planiranje.OP_Pruga(ID);
+        PRINT N'6. FK_OP_MrezaVeza_Pruga.';
+    END
+    IF NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N'FK_OP_OsobljePruga_Pruga')
+       AND NOT EXISTS (SELECT 1 FROM planiranje.OP_OsobljePruga o WHERE NOT EXISTS (SELECT 1 FROM planiranje.OP_Pruga p WHERE p.ID = o.PrugaID))
+    BEGIN
+        ALTER TABLE planiranje.OP_OsobljePruga WITH CHECK ADD CONSTRAINT FK_OP_OsobljePruga_Pruga FOREIGN KEY (PrugaID) REFERENCES planiranje.OP_Pruga(ID);
+        PRINT N'6. FK_OP_OsobljePruga_Pruga.';
+    END
+END
+ELSE PRINT N'6. FK nisu napravljeni (kritična odstupanja ili provere nisu izvršene do kraja).';
+GO
+
+/* ---------- 7. COMMIT / ROLLBACK ---------- */
+IF @@TRANCOUNT = 0 BEGIN RAISERROR(N'OP_045: transakcija nije otvorena – ostatak se ne izvršava.', 16, 1); SET NOEXEC ON; END
+GO
+SELECT N'POSLE' AS Stanje, (SELECT COUNT(*) FROM planiranje.OP_RegistarVerzija) AS Verzija, (SELECT COUNT(*) FROM planiranje.OP_Pruga) AS Pruga,
+       (SELECT COUNT(*) FROM planiranje.OP_PrugaMesto) AS Mesto, (SELECT COUNT(*) FROM planiranje.OP_OsobljePruga) AS OsobljePruga,
+       (SELECT COUNT(*) FROM sys.foreign_keys WHERE name IN (N'FK_OP_MrezaVeza_Pruga', N'FK_OP_OsobljePruga_Pruga')) AS NoviFK;
+DECLARE @k int;
+SELECT @k = COUNT(*) FROM #Krit;
+IF NOT EXISTS (SELECT 1 FROM #Gotovo WHERE Korak = 5)
+BEGIN
+    INSERT #Krit VALUES (N'7. Provere 2b nisu izvršene do kraja', 1);
+    SET @k = @k + 1;
+END
+IF @k = 0 AND (SELECT Potvrdi FROM #Cfg) = 1
+BEGIN
+    COMMIT;
+    PRINT N'OP_045: COMMIT (kritične provere prošle).';
+END
+ELSE
+BEGIN
+    ROLLBACK;
+    IF @k > 0 PRINT N'OP_045: KRITIČNA ODSTUPANJA (' + CAST(@k AS nvarchar(10)) + N') – ROLLBACK (spisak iznad).';
+    ELSE PRINT N'OP_045: PROBA – ROLLBACK (provere prošle).';
+END
+GO
+SET NOEXEC OFF;
+GO

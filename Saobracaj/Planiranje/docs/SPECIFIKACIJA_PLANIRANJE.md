@@ -42,7 +42,7 @@ Princip je **„Ponudi mi“**: sistem nudi kandidate, a čovek potvrđuje.
    - `LocoTechnodis`, `OperativniPlanVozovi`.
    
    Čitaju se kroz poglede iz odeljka 4.3.
-4. **Upis samo u šemu `planiranje`.** Jedini izuzetak (dorada KP-26-11-03-Osoblje): `OsobljeRepo` upisuje četiri kolone uloga u `dbo.Delavci` (`Masinovodja`, `PregledacKola`, `Vozovodja`, `Manevrista`). U proveri grep-om dozvoljen je samo taj red. Nijedan `INSERT/UPDATE/DELETE/MERGE` iz novog koda ne sme da ide na `dbo.`. Svaki repozitorijum piše samo u `planiranje.OP_*`. Pre svake predaje uradi proveru: `grep -rnE "(INSERT|UPDATE|DELETE|MERGE)[^;]*dbo\." Planiranje/` mora biti prazno.
+4. **Upis samo u šemu `planiranje`.** Raniji izuzetak (dorada KP-26-11-03-Osoblje, upis uloga u `dbo.Delavci`) ukinut je doradom 2 (odeljak 35): uloge su u `OP_OsobljePlan`. Nijedan `INSERT/UPDATE/DELETE/MERGE` iz novog koda ne sme da ide na `dbo.`. Svaki repozitorijum piše samo u `planiranje.OP_*`. Pre svake predaje uradi proveru: `grep -rnE "(INSERT|UPDATE|DELETE|MERGE)[^;]*dbo\." Planiranje/` mora biti prazno.
 5. **`dbo.PrugaStavke` se ne koristi** (ni čitanje ni upis), jer se menja u starom programu.
 6. **Bez stranih ključeva prema `dbo`.** Veza ide preko kolona `Izvorni*` i `DeSifra` i proverava se u kodu.
 7. **Bez SQL-a u formama.** Sav pristup bazi ide kroz klase u `Planiranje/Podaci/`, sa parametrima i bez lepljenja korisničkog unosa u upit.
@@ -89,7 +89,7 @@ Sve je u šemi `planiranje`. Tačne kolone su u `SQL/OP_001_Sema.sql` i u dodatk
 | `OP_PosaoRuta` | deonice rute: `StanicaOdID/DoID`, `PrugaID`, `DuzinaKm`, `TrasaID`, `Stanje` (IMA_TRASU/NEMAMO_TRASU/ZAHTEV_ADHOC/ZATVOR) |
 | `OP_PosaoLokomotiva` | `LokomotivaID`, `RB`, `Vucna`, `Od–Do`, `PraznaVoznjaMin` |
 | `OP_PlanVerzija`, `OP_PlanVerzijaStavka` | snimak plana (NEDELJNI/OPERATIVNI) |
-| `OP_OsobljePlan` | dopuna za `Delavci`: `DeSifra` (PK), `MaticnaStanicaID`, `UPlaniranju`, `Auto` (zna da vozi auto), `SamoDomicilna` (radi samo u matičnoj stanici) |
+| `OP_OsobljePlan` | podaci radnika za planiranje (izvor istine od dorade 2, odeljak 35): `DeSifra` (PK), `Aktivan`, šest uloga, `MaticnaStanicaID`, `Teren`, `TerenStanicaID`, `Auto` (zna da vozi auto), `SamoDomicilna` (radi samo u polaznoj stanici), provere; `UPlaniranju` = `Aktivan` |
 | `OP_OsobljeKvalifikacija` | `DeSifra`, `Vrsta` SERIJA/PRUGA, `SerijaID`/`PrugaID`, `VaziDo` |
 | `OP_Turnus`, `OP_OsobljeTurnus` | turnus i ko ga radi od kog datuma |
 | `OP_Smena` | `DeSifra`, `Datum`, `Vrsta` DNEVNA/NOCNA/SLOBODAN, `Izvor` TURNUS/RUCNO |
@@ -320,7 +320,7 @@ Uzor za raspored su `*.dc.html` iz dizajna (ekrani 1–7). Podaci na njima su pr
 |---|---|
 | `frmOPStanice` | Tabovi Stanice, Registar i Mapa (`WebBrowser`, Leaflet, natpis „© OpenStreetMap contributors“). Filteri „Samo SRB“, „Samo stanice“, „Za proveru“. Dugmad: „Spoji duplikate“ (reference na drugu stanicu se prebacuju na prvu, druga dobija `Aktivna = 0` i `DuplikatOd`), „Uvezi Registar“ i „Dopuni iz starog šifarnika“. Mapa: rutiranje, prevlačenje tačke (`KoordIzvor = RUCNO`), zatvor deonice klikom. Detalji su u odeljku 11. |
 | `frmOPLokomotive` | Tabovi Lokomotive (serija, vlasništvo, zakupodavac, Technodis, matična stanica, aktivna), Serije, Zauzetost (sa proverom preklapanja sa poslovima) i „Dopuni iz starog šifarnika“. |
-| `frmOPOsoblje` | Lista iz `OP_vOsoblje`: ime, uloge i aktivnost su samo za čitanje (iz Delavci). Menjaju se matična stanica i „u planiranju“, kvalifikacije (serija/pruga, važi do), turnus i odsustva (prikaz `OP_vOdsustvo`, unos u `OP_Odsustvo`). |
+| `frmOPOsoblje` | Od dorade 2 (odeljak 35): tab Osobe – grid sa ulogama, aktivnošću, matičnom stanicom i terenom (`OP_OsobljePlan`; ime iz Delavci samo za čitanje); Kvalifikacije – matrice pruga (sa delom pruge) i serija; turnus; odsustva (prikaz `OP_vOdsustvo`, unos u `OP_Odsustvo`); zdravstveni pregledi. |
 | `frmOPTurnusi` | Turnusi i „Generiši smene“ (period, osobe; pravilo 8.8). |
 | `frmOPTablicaMasa` | Serija × pruga ili relacija × smer × sloj → max masa, broj lokomotiva, važi od–do. Uvoz iz Excela sa kolonama Serija, Pruga ili Od/Do, Smer, Sloj, MaxMasa, BrojLok. |
 | `frmOPParametri` | Ključ, opseg (stanica, stanica do, serija), vrednost, jedinica, važi od–do, izvor, opis. |
@@ -387,8 +387,8 @@ Za rutu važi najmanja vrednost. Broj lokomotiva:
 
 **8.9 Ponuda osoblja.**
 - **Mašinovođa** iz `OP_vOsoblje` prolazi ako ispunjava sve uslove:
-  - `Masinovodja = 1`, `Aktivan = 1`, `UPlaniranju = 1`;
-  - poznaje svaku lokomotivu posla i svaku prugu na ruti (`OP_OsobljeLokomotiva`, `OP_OsobljePruga`), a `VaziDo` je prazan ili ≥ datum;
+  - `Masinovodja = 1`, `Aktivan = 1` (`OP_OsobljePlan`; od dorade 2 bez `UPlaniranju`);
+  - poznaje seriju svake lokomotive posla (`OP_OsobljeLokomotiva` po seriji) i svaku deonicu rute (`OP_OsobljePruga`, deo pruge Od–Do; odeljak 35), a `VaziDo` je prazan ili ≥ datum;
   - ima smenu koja pokriva polazak–predaju;
   - trajanje je ≤ `MAX_RAD_H`;
   - nema odsustvo u `OP_vOdsustvo`;
@@ -683,7 +683,7 @@ Skripta je `OP_028_PrugaBrojevi.sql`, a na radnoj bazi je pokreće korisnik. Dru
 
 Skripta je `OP_029_OsobljeSerijeProvere.sql`, a program ne radi bez nje. Pokreće se posle `OP_028`.
 - **Provere osobe.** Na tabu Osobe ekrana Osoblje i kvalifikacije su čekiranja „Lekarski pregled“, „Položio periodični ispit“ i „Prošao školovanje“ (`OP_OsobljePlan.LekarskiPregled`, `PeriodicniIspit`, `Skolovanje`). Čuvaju se dugmetom Sačuvaj, kao AUTO. Ponuda osoblja ih za sada ne proverava.
-- **Poznavanje serija.** Matrica „Poznavanje lokomotiva“ je zamenjena matricom „Poznavanje serija“ (`OP_OsobljeSerija`: osoba, serija, važi do). Redovi su aktivne serije, sa vrstom vuče i brojem aktivnih lokomotiva. Radnici su mašinovođe, manevristi i mašinovođe na manevri.
+- **Poznavanje serija.** (Od dorade 2 serije su u `OP_OsobljeLokomotiva`, a `OP_OsobljeSerija` se ne čita – odeljak 35.) Matrica „Poznavanje lokomotiva“ je zamenjena matricom „Poznavanje serija“ (`OP_OsobljeSerija`: osoba, serija, važi do). Redovi su aktivne serije, sa vrstom vuče i brojem aktivnih lokomotiva. Radnici su mašinovođe, manevristi i mašinovođe na manevri.
 - Skripta prenosi postojeća znanja iz `OP_OsobljeLokomotiva` na seriju lokomotive: rok je najkasniji, a bez roka ako je jedna od tih lokomotiva bez roka. `OP_OsobljeLokomotiva` ostaje, ali je program više ne koristi.
 - **Ponuda osoblja** traži da mašinovođa poznaje seriju svake lokomotive posla ili taska (vučne i potiska). Kolona „Serija“ je Da ili Ne, a ocena „Bez serije 185, 193“. Lokomotiva bez serije se ne može proveriti („Lokomotiva bez serije: …“).
 - **Optimizator** (`podaci.py`) dobija iste parove osoba–lokomotiva, izvedene iz serija (aktivne lokomotive serije koju osoba poznaje).
@@ -872,6 +872,25 @@ Bez SQL skripte. Zahtev je `Specifikacija_Zdravstveni_pregledi.md` (23.11.2026).
 - Kod: `OsobljeRepo.ZdravstveniPregledi` i `OsobljeRepo.AzurirajLekarske` koriste isti upit (`PoslednjiPregledi`), pa tabela i čekiranje uvek imaju isto važenje. Ekran je u `frmOPOsoblje`.
 - Provera 23.11.2026 na `Planiranje_Proba`, sa probnom `dbo.ZdravPreg` od 13 zapisa (slučajevi iz poglavlja 6 i 7 zahteva): kriterijumi 1–9 su ispunjeni. Greška pri upisu (probni okidač na `OP_OsobljePlan`) vraća sve izmene. Baza je posle provere vraćena iz backup-a.
 
+## 35. Dorada 2: Osoblje i kvalifikacije (KP-26-12-03, 4.12.2026)
+
+Zahtev je `KP-26-12-03-Osoblje dorada 2.md`, a rezultat `KP-26-12-03-Osoblje dorada 2 rezultat.md` (mrežni disk, `03_Projektovanje\Moduli\Transport`). Skripte su `OP_041_Osoblje_Excel_sema.sql` (šema, bez podataka) i `OP_042_Osoblje_dorada2.sql` (podaci, u transakciji, `@Potvrdi`), zatim provera `OP_004_Provera.sql`. Program ne radi bez njih (čita nove kolone `OP_OsobljePlan` i `OP_OsobljePruga`).
+
+- **Izvor istine.** Uloge i podaci radnika za planiranje su u `OP_OsobljePlan`: `Aktivan`, šest uloga (`Masinovodja`, `PregledacKola`, `Vozovodja`, `Manevrista`, `PomocnikMasinovodje`, `MasinovodjaManevre`), `MaticnaStanicaID`, `Teren`, `TerenStanicaID`, `Auto`, `SamoDomicilna`, `Lekarski`, `PeriodicniIspit`, `Skolovanje`, `Napomena`. Iz `dbo.Delavci` se samo čitaju ime, telefon, e-mail i status. **Upis u `dbo.Delavci` je ukinut** (izuzetak iz pravila 3.4 više ne važi; grep iz 3.4 je prazan).
+- **Aktivan umesto UPlaniranju.** Svuda (ponuda, dostupnost, kartice, optimizator) uslov je samo `Aktivan = 1`. Kolona `UPlaniranju` ostaje; program pri svakom upisu u nju stavlja istu vrednost kao u `Aktivan` (OP_042 ih jednom usklađuje).
+- **Tab Osobe.** Grid je jedini unos (nema polja ispod). Filteri: Aktivni/Svi, ime, uloge. Matična stanica i stanica na terenu su padajuće liste (aktivne stanice SRB, plus stanica koja je već upisana). „Dodaj radnika“ dodaje zaposlenog iz `dbo.Delavci` kojeg još nema u `OP_OsobljePlan` (Aktivan = 1). Matična stanica je obavezna za radnika sa ulogom i za „Samo domicilna“.
+- **Teren.** Radnik zadržava matičnu stanicu. Čekiranje Terena ne upisuje ništa: ćelija „Stanica na terenu“ postaje aktivna i obavezna (bez nje se ne čuva). Ista stanica kao matična daje upozorenje, ne blokira. Odčekiranje briše stanicu na terenu (NULL); CHECK `CK_OP_OsobljePlan_TerenStanica` (`Teren = 1 OR TerenStanicaID IS NULL`). Dok je Teren = 1, **polazna stanica** (blizina, prevoz, „Samo domicilna“) je stanica na terenu.
+- **Tab Kvalifikacije.** Dve matrice iste kontrole `MatricaPanel`: pruge i serije, filter uloga (mašinovođe, manevristi, mašinovođe manevre, svi). Čekiranje ćelije pruge upisuje celu prugu (prvo i poslednje mesto po RB); dvoklik otvara `DijalogPoznavanjePruge` (deo pruge Od–Do, rok sa „Trajno“, napomena), a `DijalogPoznavanjeSerije` rok i napomenu. Ćelija sa delom pruge ima oznaku „deo“. Odčekiranje ćelije (ili reda/kolone) koja ima deo pruge, rok ili napomenu traži potvrdu.
+- **Deo pruge.** `OP_OsobljePruga.OdStanicaID` / `DoStanicaID` su stanice sa te pruge (`OP_PrugaMesto`). Od = Do je dozvoljeno uz upozorenje (industrijski kolosek), bez CHECK-a. Prazni Od/Do = cela pruga (OP_042 ih dopunjuje). Deonica posla je pokrivena ako su RB obe njene stanice unutar Od–Do radnika.
+- **Stanica više puta na istoj pruzi** (petlje; isto pravilo u C# i u `model.py`): za deonicu A–B uzima se par RB-ova koji su susedni na pruzi (najmanja |RB_A − RB_B|); za Od/Do radnika par koji daje najširi opseg. Stanica koja nije mesto pruge (RB nepoznat) – deonicu pokriva samo znanje cele pruge.
+- **Serije.** `OP_OsobljeLokomotiva` je jedina tabela poznavanja serija: `LokomotivaID` je ID serije (FK `FK_OP_OsobljeLokomotiva_Serija` prema `OP_SerijeLokomotiva`). OP_042 pretvara stare redove po lokomotivi u serije i prenosi `OP_OsobljeSerija` (tabela ostaje do potvrde brisanja, program je ne čita). Zamenjuje odeljak 25 i pravilo 8.9 („poznaje svaku lokomotivu“).
+- **Ponuda osoblja.** Mašinovođa mora da zna seriju svake lokomotive posla i svaku deonicu rute (ocene „Bez serije 185, 193“ i „Bez pruge M1“ / „Bez pruge M1 (Resnik – Mala Krsna)“ kad ne zna samo deo). Istekao `VaziDo` se ne računa (važi na sam dan isteka). Izvor lokacije „teren“ ili „matična“.
+- **Optimizator** (`podaci.py`, `model.py`): osobe iz `OP_OsobljePlan` (`Aktivan = 1 AND Masinovodja = 1`), serije i pruge sa rokom i delom pruge, deonice posla; lokaciju osoba ne zna, pa Teren na njega ne utiče. Testovi `test_model.py` (20). Verzije sa kojima su testovi prošli su u napomeni u `requirements.txt`.
+- **Tab Odsustva.** Filter uloga dobio „Pomoćnici“ i „Mašinovođe manevre“; `OdsustvaRepo.Pregled(od, do, uloge)`.
+- **Šifarnik serija** (`frmOPLokomotive`, tab Serije): oznaka obavezna, najviše 20 znakova i jedinstvena; opis do 100; masa, snaga, dužina, masa po osovini ≥ 0 (do 2 decimale), Vmax ceo broj; istovremena izmena (RowVer) daje poruku i ponovo učitava red.
+- **Provera `OP_004`:** izmenjene stavke 12–13 (poznavanje serija, uloga bez matične) i nove 15–21 (Od/Do nije stanica pruge, Od = Do, neaktuelna verzija registra, neaktivna serija, stanica na terenu bez Terena, UPlaniranju ≠ Aktivan, aktivan sa statusom P u Delavci).
+- **Za kasnije:** C# testovi (pravila ponude, `ParDeonice` / `OpsegRadnika`), `OP_049` (stanice trasa kojih nema na pruzi), brisanje `OP_OsobljeSerija` posle potvrde, rezervna kopija baze od DBA pre OP_042.
+
 ## Dodatak A. Kolone tabela (iz `SQL/OP_001_Sema.sql`)
 
 Izvučeno automatski iz skripte. Kad se razlikuje, važi skripta.
@@ -938,7 +957,7 @@ Izvučeno automatski iz skripte. Kad se razlikuje, važi skripta.
 |---|---|---|---|
 | `DeSifra` | int | NOT NULL | PK; dbo.Delavci.DeSifra |
 | `MaticnaStanicaID` | int | NULL | → OP_Stanice.ID |
-| `UPlaniranju` | bit | NOT NULL |  |
+| `UPlaniranju` | bit | NOT NULL | od dorade 2 = `Aktivan`; ostale kolone dodale OP_011, OP_029, OP_041 (odeljak 35) |
 | `Napomena` | nvarchar(300) | NULL |  |
 | `Izmenio` | nvarchar(50) | NOT NULL |  |
 | `RowVer` | rowversion | NOT NULL |  |

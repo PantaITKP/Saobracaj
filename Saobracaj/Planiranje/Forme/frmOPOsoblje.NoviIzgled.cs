@@ -2,6 +2,7 @@ using System;
 using System.Drawing;
 using System.Linq;
 using System.Windows.Forms;
+using Saobracaj.Planiranje.Podaci;
 using Saobracaj.Tema;
 using Saobracaj.Tema.Controls;
 
@@ -13,30 +14,57 @@ namespace Saobracaj.Planiranje.Forme
         {
             var izgled = new IzgledForme(this, "Transport / Šifarnici planiranja", "Osoblje i kvalifikacije", null);
 
-            // Uloge se menjaju u tabeli i upisuju u Delavci; ime i aktivnost se samo prikazuju.
-            poljaOsoba.Izbor("MaticnaStanicaID", "Matična stanica")
-                .Tekst("Napomena", "Napomena")
-                .Cekiranja("UPlaniranju", "Uključi u plan", "Auto", "AUTO", "SamoDomicilna", "Samo domicilna")
-                .Cekiranja("LekarskiPregled", "Lekarski pregled", "PeriodicniIspit", "Položio periodični ispit", "Skolovanje", "Prošao školovanje")
-                .Dugmad(
-                    EkranOP.Dugme("Sačuvaj", (s, e) => SacuvajOsobe()),
-                    EkranOP.Dugme("Osveži", (s, e) => { var _ = Osvezi(); }));
+            // Dorada 2, faza 2: grid je jedini unos podataka radnika (OP_OsobljePlan) i čuva se dugmetom Sačuvaj.
+            // Ime i status se samo prikazuju (dbo.Delavci). Iznad grida su filteri i dugmad.
+            cbPrikaz.Items.AddRange(new object[] { "Aktivni", "Svi" });
+            cbPrikaz.SelectedIndex = 0;
+            kartOsobe.Polje(new Label { Text = "Prikaz" }, cbPrikaz);
+            kartOsobe.Polje(new Label { Text = "Pretraga po imenu" }, txtIme);
+            kartOsobe.Cekiranja(cekUloge);
+            kartOsobe.Tekst(new Label { Text = "Uloge: prikazuje se radnik sa bilo kojom čekiranom ulogom; bez čekiranja – sve. Zaglavlja: plavo Uloge, zeleno Stanica, žuto Status. Uklanjanje radnika je odčekiranje „Aktivan“." });
+            kartOsobe.Dugmad(
+                EkranOP.Dugme("Sačuvaj", (s, e) => SacuvajOsobe()),
+                EkranOP.Dugme("Dodaj radnika", (s, e) => { var _ = DodajRadnika(); }),
+                EkranOP.Dugme("Osveži", (s, e) => { var _ = Osvezi(); }));
+            cbPrikaz.SelectedIndexChanged += (s, e) => PrimeniFilter();
+            txtIme.TextChanged += (s, e) => PrimeniFilter();
+            foreach (CheckBox c in cekUloge) c.CheckedChanged += (s, e) => PrimeniFilter();
+
+            // Stanice su combo kolone (dodate pre vezivanja, pa ih grid ne pravi ponovo); ID kolone su skrivene u NovaTabela.
+            tabOsoblje.Columns.Add(cmbMaticna);
+            tabOsoblje.Columns.Add(cmbTeren);
             tabOsoblje.SelectionChanged += (s, e) => { if (tabOsoblje.SelectedRows.Count > 0) { var _ = PrikaziOsobu(); } };
             tabOsoblje.DataBindingComplete += (s, e) =>
             {
                 tabOsoblje.ReadOnly = false;
                 foreach (DataGridViewColumn c in tabOsoblje.Columns)
-                    c.ReadOnly = !Uloge.Contains(c.Name);
-                foreach (var n in new[] { new[] { "UPlaniranju", "Uključi u plan" }, new[] { "Masinovodja", "Mašinovođa" }, new[] { "PregledacKola", "Pregledač kola" },
-                    new[] { "Vozovodja", "Vozovođa" }, new[] { "MasinovodjaManevra", "Mašinovođa manevre" }, new[] { "MaticnaStanica", "Matična stanica" }, new[] { "Auto", "AUTO" },
-                    new[] { "SamoDomicilna", "Samo domicilna" }, new[] { "LekarskiPregled", "Lekarski pregled" }, new[] { "PeriodicniIspit", "Periodični ispit" }, new[] { "Skolovanje", "Školovanje" } })
+                    c.ReadOnly = !(CekiranjaOsobe.Contains(c.Name) || c == cmbMaticna || c == cmbTeren || c.Name == "Napomena");
+                foreach (var n in new[] { new[] { "DeSifra", "Šifra" }, new[] { "Naziv", "Radnik" }, new[] { "Aktivan", "Aktivan" }, new[] { "Masinovodja", "Mašinovođa" }, new[] { "PregledacKola", "Pregledač kola" },
+                    new[] { "Vozovodja", "Vozovođa" }, new[] { "Manevrista", "Manevrista" }, new[] { "PomocnikMasinovodje", "Pomoćnik mašinovođe" }, new[] { "MasinovodjaManevre", "Mašinovođa manevre" },
+                    new[] { "cmbMaticna", "Matična stanica" }, new[] { "Teren", "Teren" }, new[] { "cmbTeren", "Stanica na terenu" }, new[] { "Auto", "AUTO" },
+                    new[] { "SamoDomicilna", "Samo domicilna" }, new[] { "Lekarski", "Lekarski pregled" }, new[] { "PeriodicniIspit", "Periodični ispit" }, new[] { "Skolovanje", "Školovanje" },
+                    new[] { "Napomena", "Napomena" }, new[] { "Izmenio", "Izmenio" }, new[] { "StatusDelavci", "Status (Delavci)" } })
                     if (tabOsoblje.Columns.Contains(n[0])) tabOsoblje.Columns[n[0]].HeaderText = n[1];
+                RasporediKoloneOsoba();
+                if (e.ListChangedType == System.ComponentModel.ListChangedType.Reset) PrimeniFilter();
             };
-            // Čekiranje mora odmah da uđe u izvor podataka, da bi Sačuvaj video izmenu.
+            // Čekiranje i izbor iz combo-a moraju odmah da uđu u izvor podataka, da bi Sačuvaj video izmenu.
             tabOsoblje.CurrentCellDirtyStateChanged += (s, e) =>
             {
-                if (tabOsoblje.IsCurrentCellDirty) tabOsoblje.CommitEdit(DataGridViewDataErrorContexts.Commit);
+                if (tabOsoblje.IsCurrentCellDirty && !(tabOsoblje.CurrentCell is DataGridViewTextBoxCell)) tabOsoblje.CommitEdit(DataGridViewDataErrorContexts.Commit);
             };
+            tabOsoblje.CellValueChanged += TerenPromenjen;
+            tabOsoblje.CellBeginEdit += (s, e) =>
+            {
+                if (e.RowIndex >= 0 && tabOsoblje.Columns[e.ColumnIndex] == cmbTeren && !TerenCekiran(e.RowIndex)) e.Cancel = true;
+            };
+            tabOsoblje.CellFormatting += (s, e) =>
+            {
+                if (e.RowIndex >= 0 && e.ColumnIndex >= 0 && tabOsoblje.Columns[e.ColumnIndex] == cmbTeren && !TerenCekiran(e.RowIndex))
+                    e.CellStyle.BackColor = e.CellStyle.SelectionBackColor = BojaNeaktivno;
+            };
+            // Vrednost koja nije u spisku stanica ne sme da sruši grid (PostaviStanice ih dodaje, ovo je samo zaštita).
+            tabOsoblje.DataError += (s, e) => { e.ThrowException = false; };
 
             poljaTurnus.Izbor("TurnusID", "Turnus")
                 .Datum("Od", "Prvi radni dan")
@@ -54,15 +82,16 @@ namespace Saobracaj.Planiranje.Forme
                     EkranOP.Dugme("Osveži", (s, e) => { var _ = OsveziOdsustva(); }));
             poljaOdsustvo.Kartica.Polje(new Label { Text = "Pregled od" }, dtPregledOd);
             poljaOdsustvo.Kartica.Polje(new Label { Text = "Pregled do" }, dtPregledDo);
-            poljaOdsustvo.Kartica.Cekiranja(cekMasinovodje, cekPregledaci, cekVozovodje, cekManevristi);
+            poljaOdsustvo.Kartica.Cekiranja(cekMasinovodje, cekPregledaci, cekVozovodje, cekManevristi, cekPomocnici, cekMasinovodjeManevre);
             EventHandler filter = (s, e) => { var _ = OsveziOdsustva(); };
-            foreach (CheckBox c in new[] { cekMasinovodje, cekPregledaci, cekVozovodje, cekManevristi }) c.CheckedChanged += filter;
+            foreach (CheckBox c in new[] { cekMasinovodje, cekPregledaci, cekVozovodje, cekManevristi, cekPomocnici, cekMasinovodjeManevre }) c.CheckedChanged += filter;
             dtPregledOd.ValueChanged += filter;
             dtPregledDo.ValueChanged += filter;
 
             // Kvalifikacije: dve matrice i zajedničko čuvanje.
             var kartKval = new KarticaPolja("Poznavanje pruga i serija lokomotiva");
             kartKval.Tekst(new Label { Text = "Prikazani su aktivni radnici. Kvalifikacija bez roka je trajna, a istekla se ne računa pri planiranju." });
+            kartKval.Tekst(new Label { Text = "Pruge: klik na praznu ćeliju = cela pruga bez roka; dvoklik ili desni klik → Uredi: deo pruge Od–Do i rok. „deo“ u ćeliji = radnik zna samo deo pruge (Od–Do u opisu ćelije). Serije: dvoklik → rok i napomena." });
             kartKval.Dugmad(
                 EkranOP.Dugme("Sačuvaj", (s, e) => { var _ = SacuvajMatrice(); }),
                 EkranOP.Dugme("Osveži", (s, e) => { var _ = OsveziMatrice(); }));
@@ -97,7 +126,7 @@ namespace Saobracaj.Planiranje.Forme
             var s2 = new TabPage("Turnus");
             var s3 = new TabPage("Odsustva");
             var s4 = new TabPage("Zdravstveni pregledi");
-            EkranOP.Strana(s0, poljaOsoba.Kartica, tabOsoblje);
+            EkranOP.Strana(s0, kartOsobe, tabOsoblje);
             s1.Controls.Add(unutra);
             s1.Controls.Add(kartKval);
             s1.Resize += (s, e) => { if (s1.ClientSize.Width > 0) kartKval.Height = kartKval.Rasporedi(s1.ClientSize.Width); };
@@ -114,6 +143,45 @@ namespace Saobracaj.Planiranje.Forme
             };
             Load += (s, e) => { var _ = Osvezi(); };
             izgled.Zavrsi(tabovi, 1300, 820);
+        }
+
+        // Tab Osobe: redosled kolona i grupe (Uloge | Stanica | Status) bojom zaglavlja; ime je zamrznuto.
+        private static readonly Color BojaUloge = ColorTranslator.FromHtml("#D6E4F5");
+        private static readonly Color BojaStanica = ColorTranslator.FromHtml("#D9EED9");
+        private static readonly Color BojaStatus = ColorTranslator.FromHtml("#F5EBC9");
+        private static readonly Color BojaNeaktivno = ColorTranslator.FromHtml("#ECECEC");
+
+        private void RasporediKoloneOsoba()
+        {
+            string[] redosled =
+            {
+                "DeSifra", "Naziv", "Aktivan",
+                "Masinovodja", "PregledacKola", "Vozovodja", "Manevrista", "PomocnikMasinovodje", "MasinovodjaManevre",
+                "cmbMaticna", "Teren", "cmbTeren",
+                "Auto", "SamoDomicilna", "Lekarski", "PeriodicniIspit", "Skolovanje",
+                "Napomena", "StatusDelavci", "Izmenio"
+            };
+            // Premeštanje kolona preko zamrznute kolone nije dozvoljeno, pa se zamrzavanje skida i vraća na kraju.
+            foreach (DataGridViewColumn c in tabOsoblje.Columns) c.Frozen = false;
+            int i = 0;
+            foreach (string k in redosled)
+                if (tabOsoblje.Columns.Contains(k)) tabOsoblje.Columns[k].DisplayIndex = i++;
+            // Isto svojstvo vezano na dve kolone (ako ih grid ipak napravi): prikazuje se samo combo.
+            foreach (DataGridViewColumn c in tabOsoblje.Columns)
+                if (c != cmbMaticna && c != cmbTeren && (c.DataPropertyName == "MaticnaStanicaID" || c.DataPropertyName == "TerenStanicaID")) c.Visible = false;
+            tabOsoblje.EnableHeadersVisualStyles = false;
+            foreach (DataGridViewColumn c in tabOsoblje.Columns)
+            {
+                Color? b = OsobljeRepo.KoloneUloga.Contains(c.Name) ? BojaUloge
+                    : c == cmbMaticna || c == cmbTeren || c.Name == "Teren" ? BojaStanica
+                    : new[] { "Aktivan", "Auto", "SamoDomicilna", "Lekarski", "PeriodicniIspit", "Skolovanje" }.Contains(c.Name) ? BojaStatus
+                    : (Color?)null;
+                if (b.HasValue) c.HeaderCell.Style.BackColor = b.Value;
+            }
+            if (tabOsoblje.Columns.Contains("Naziv")) tabOsoblje.Columns["Naziv"].Frozen = true;
+            if (tabOsoblje.Columns.Contains("Napomena")) tabOsoblje.Columns["Napomena"].Width = 220;
+            var napomena = tabOsoblje.Columns.Contains("Napomena") ? tabOsoblje.Columns["Napomena"] as DataGridViewTextBoxColumn : null;
+            if (napomena != null) napomena.MaxInputLength = 300;   // OP_OsobljePlan.Napomena nvarchar(300)
         }
 
         // Boje kao kod rokova kvalifikacija u matrici: crveno je bez važećeg pregleda, žuto ističe uskoro.

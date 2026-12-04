@@ -1,5 +1,6 @@
 using System;
 using System.Data;
+using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Saobracaj.Planiranje.Podaci;
@@ -12,7 +13,8 @@ namespace Saobracaj.Planiranje.Forme
         public bool Pravo { get; }
 
         private readonly DataGridView tabLokomotive = EkranOP.NovaTabela("ID", "SerijaID", "MaticnaStanicaID", "MaticnaStanica", "Zakupodavac");
-        private readonly DataGridView tabSerije = EkranOP.NovaTabela("ID", "IzvorniID");
+        // IzvorniID (veza sa starim šifarnikom) se samo prikazuje u tabeli.
+        private readonly DataGridView tabSerije = EkranOP.NovaTabela("ID");
         private readonly DataGridView tabZauzetost = EkranOP.NovaTabela("ID", "LokomotivaID");
         private readonly UredjivacReda poljaLok = new UredjivacReda("Lokomotiva");
         private readonly UredjivacReda poljaSer = new UredjivacReda("Serija");
@@ -25,7 +27,7 @@ namespace Saobracaj.Planiranje.Forme
             Pravo = PraviloPristupa.Proveri(code);
         }
 
-        private async Task Osvezi()
+        private async Task Osvezi(int? serija = null)
         {
             await EkranOP.Ucitaj(this, () => new
             {
@@ -39,6 +41,7 @@ namespace Saobracaj.Planiranje.Forme
                 tabLokomotive.DataSource = p.Lok;
                 tabSerije.DataSource = p.Ser;
                 tabZauzetost.DataSource = p.Zau;
+                if (serija.HasValue) IzaberiSeriju(serija.Value);
             });
         }
 
@@ -62,22 +65,70 @@ namespace Saobracaj.Planiranje.Forme
             if (uspeh) { var _ = Osvezi(); }
         }
 
+        // Dorada 2 (šifarnik serija): oznaka obavezna, do 20 znakova i jedinstvena; opis do 100; brojevi ≥ 0 sa najviše
+        // 2 decimale; Vmax ceo broj. Istovremena izmena (RowVer): poruka, pa se red ponovo učita.
         private void SacuvajSeriju()
         {
             string oznaka = poljaSer.Tekst("Oznaka");
             if (oznaka.Length == 0) { EkranOP.Poruka(this, "Unesite oznaku serije."); return; }
-            bool uspeh = EkranOP.Izvrsi(this, () =>
+            if (oznaka.Length > 20) { EkranOP.Poruka(this, "Oznaka serije može imati najviše 20 znakova."); return; }
+            string opis = poljaSer.TekstIliNull("Opis");
+            if (opis != null && opis.Length > 100) { EkranOP.Poruka(this, "Opis može imati najviše 100 znakova."); return; }
+            decimal? masa, masaOsovine, snaga, duzina, vmax;
+            try
             {
-                decimal? masa = poljaSer.DecimalIliNull("MasaT", "Masa"), masaOsovine = poljaSer.DecimalIliNull("MasaPoOsovini", "Masa po osovini"),
-                    snaga = poljaSer.DecimalIliNull("SnagaKW", "Snaga"), duzina = poljaSer.DecimalIliNull("DuzinaM", "Dužina"), vmax = poljaSer.DecimalIliNull("VmaxKmh", "Vmax");
-                int? v = vmax.HasValue ? (int?)vmax.Value : null;
-                string vlasnistvo = poljaSer.TekstIliNull("Vlasnistvo");
-                if (poljaSer.ID.HasValue)
-                    LokomotiveRepo.SacuvajSeriju(poljaSer.ID.Value, poljaSer.RowVer, oznaka, poljaSer.TekstIliNull("Opis"), poljaSer.TekstIliNull("VrstaVuce"), masa, masaOsovine, snaga, v, duzina, vlasnistvo, poljaSer.Cek("Aktivna"));
+                masa = Nenegativan(poljaSer.DecimalIliNull("MasaT", "Masa (t)"), "Masa (t)", 2);
+                masaOsovine = Nenegativan(poljaSer.DecimalIliNull("MasaPoOsovini", "Masa po osovini (t)"), "Masa po osovini (t)", 2);
+                snaga = Nenegativan(poljaSer.DecimalIliNull("SnagaKW", "Snaga (kW)"), "Snaga (kW)", 2);
+                duzina = Nenegativan(poljaSer.DecimalIliNull("DuzinaM", "Dužina (m)"), "Dužina (m)", 2);
+                vmax = Nenegativan(poljaSer.DecimalIliNull("VmaxKmh", "Vmax (km/h)"), "Vmax (km/h)", 0);
+            }
+            catch (FormatException ex) { EkranOP.Poruka(this, ex.Message); return; }
+            int? v = vmax.HasValue ? (int?)vmax.Value : null;
+            string vuca = poljaSer.TekstIliNull("VrstaVuce"), vlasnistvo = poljaSer.TekstIliNull("Vlasnistvo");
+            int? id = poljaSer.ID;
+            bool aktivna = poljaSer.Cek("Aktivna");
+            byte[] rowVer = poljaSer.RowVer;
+            try
+            {
+                if (LokomotiveRepo.PostojiOznakaSerije(oznaka, id)) { EkranOP.Poruka(this, "Serija sa oznakom „" + oznaka + "“ već postoji. Oznaka mora biti jedinstvena."); return; }
+                if (id.HasValue)
+                    LokomotiveRepo.SacuvajSeriju(id.Value, rowVer, oznaka, opis, vuca, masa, masaOsovine, snaga, v, duzina, vlasnistvo, aktivna);
                 else
-                    LokomotiveRepo.DodajSeriju(oznaka, poljaSer.TekstIliNull("Opis"), poljaSer.TekstIliNull("VrstaVuce"), masa, masaOsovine, snaga, v, duzina, vlasnistvo, poljaSer.Cek("Aktivna"));
-            });
-            if (uspeh) { var _ = Osvezi(); }
+                    LokomotiveRepo.DodajSeriju(oznaka, opis, vuca, masa, masaOsovine, snaga, v, duzina, vlasnistvo, aktivna);
+            }
+            catch (DBConcurrencyException)
+            {
+                EkranOP.Poruka(this, "Seriju „" + oznaka + "“ je u međuvremenu promenio drugi korisnik, pa izmena nije sačuvana. Red se ponovo učitava – unesite izmenu ponovo.");
+                var __ = Osvezi(id);
+                return;
+            }
+            catch (Exception ex) { EkranOP.Greska(this, ex); return; }
+            var _ = Osvezi(id);
+        }
+
+        private static decimal? Nenegativan(decimal? v, string natpis, int decimala)
+        {
+            if (!v.HasValue) return null;
+            if (v.Value < 0) throw new FormatException("Polje „" + natpis + "“ ne može biti negativno.");
+            if (decimal.Round(v.Value, decimala) != v.Value)
+                throw new FormatException(decimala == 0 ? "Polje „" + natpis + "“ mora biti ceo broj." : "Polje „" + natpis + "“ može imati najviše " + decimala + " decimale.");
+            return v;
+        }
+
+        // Posle čuvanja ili sukoba izmena: isti red ponovo izabran, a polja popunjena iz baze.
+        private void IzaberiSeriju(int id)
+        {
+            foreach (DataGridViewRow r in tabSerije.Rows)
+            {
+                var red = (r.DataBoundItem as DataRowView)?.Row;
+                if (red == null || Convert.ToInt32(red["ID"]) != id || !r.Visible) continue;
+                tabSerije.ClearSelection();
+                tabSerije.CurrentCell = r.Cells.Cast<DataGridViewCell>().First(c => c.Visible);
+                r.Selected = true;
+                poljaSer.Popuni(red);
+                return;
+            }
         }
 
         private void SacuvajZauzetost()

@@ -132,7 +132,8 @@ namespace Saobracaj.Planiranje.Forme
                     Prijem = t.Od ?? baza, Polazak = t.Od ?? baza, Dolazak = t.ETA ?? t.Do ?? baza, Predaja = t.Do ?? baza, PrijemID = t.OdID, PredajaID = t.DoID
                 };
                 x.Lokomotive.AddRange(t.Lokomotive.Select(l => l.LokomotivaID));
-                x.Pruge.AddRange(t.Stanice.Where(s => s.PrugaID.HasValue).Select(s => s.PrugaID.Value).Distinct());
+                // Stanica taska nosi prugu deonice kojom se do nje stiže: deonica = (prethodna stanica, ova stanica, pruga).
+                for (int i = 1; i < t.Stanice.Count; i++) x.DodajDeonicu(t.Stanice[i].PrugaID, t.Stanice[i - 1].StanicaID, t.Stanice[i].StanicaID);
                 return x;
             };
             TerminPosla tm = osnova(), tp = osnova(), td = osnova();

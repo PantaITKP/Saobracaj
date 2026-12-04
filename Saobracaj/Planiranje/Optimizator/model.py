@@ -21,7 +21,8 @@ class Posao:
     potrebno_po_seriji: dict[int, int]  # serija -> 1 ili 2 lokomotive; serije koje ne mogu nisu u rečniku
     samo_dizel: bool = False
     projekat: Optional[str] = None
-    pruge: list[int] = field(default_factory=list)
+    # Deonice puta (pruga, od stanice, do stanice) – dorada 2: mašinovođa mora znati deo pruge kojim posao ide.
+    deonice: list[tuple[int, int, int]] = field(default_factory=list)
     polazak: Optional[datetime] = None
 
 
@@ -46,8 +47,10 @@ class Zauzetost:
 @dataclass
 class Osoba:
     sifra: int
-    lokomotive: set[int] = field(default_factory=set)
-    pruge: set[int] = field(default_factory=set)
+    # Lokomotive čiju seriju zna -> važi do (None = trajno). Dorada 2: iz OP_OsobljeLokomotiva (serija) preko OP_Lokomotive.SerijaID.
+    lokomotive: dict[int, Optional[datetime]] = field(default_factory=dict)
+    # Pruga -> znanja (od stanice, do stanice, važi do); od/do None = cela pruga.
+    pruge: dict[int, list[tuple[Optional[int], Optional[int], Optional[datetime]]]] = field(default_factory=dict)
     smene: list[tuple[datetime, datetime]] = field(default_factory=list)
     odsustva: list[tuple[datetime, datetime]] = field(default_factory=list)
     zadaci: list[tuple[datetime, datetime]] = field(default_factory=list)
@@ -65,6 +68,9 @@ class Ulaz:
     odmor_h: int = 12
     max_rad_h: int = 12
     vreme_resavanja_s: float = 30.0
+    # Redni brojevi mesta na pruzi: (pruga, stanica) -> RB ili lista RB (stanica može biti više puta na istoj pruzi);
+    # OP_PrugaMesto, važeća verzija registra.
+    rb_mesta: dict[tuple[int, int], object] = field(default_factory=dict)
 
 
 @dataclass
@@ -124,13 +130,70 @@ def _moze_lokomotiva(ulaz: Ulaz, l: Lokomotiva, p: Posao, kalendar: list[Zauzeto
     return prazna
 
 
+def _vazi(vazi_do: Optional[datetime], dan: datetime) -> bool:
+    """Istekao rok se ne računa; važi i na sam dan isteka."""
+    return vazi_do is None or vazi_do.date() >= dan.date()
+
+
+def zna_lokomotivu(o: Osoba, lokomotiva: int, dan: datetime) -> bool:
+    return lokomotiva in o.lokomotive and _vazi(o.lokomotive[lokomotiva], dan)
+
+
+def _rbovi(ulaz: Ulaz, pruga: int, stanica: int) -> list[int]:
+    v = ulaz.rb_mesta.get((pruga, stanica))
+    if v is None:
+        return []
+    return sorted(set(v)) if isinstance(v, (list, tuple, set)) else [v]
+
+
+def _par_deonice(rb_a: list[int], rb_b: list[int]) -> Optional[tuple[int, int]]:
+    """Deonica A–B kad je stanica više puta na pruzi: par susednih RB (najmanja razlika). Isto kao PonudaOsoblja.ParDeonice."""
+    parovi = [(a, b) for a in rb_a for b in rb_b]
+    return min(parovi, key=lambda p: abs(p[0] - p[1])) if parovi else None
+
+
+def _opseg_radnika(rb_od: list[int], rb_do: list[int], ista_stanica: bool) -> Optional[tuple[int, int]]:
+    """Od–Do radnika: par RB koji daje najširi opseg; Od = Do pokriva samo tu stanicu. Isto kao PonudaOsoblja.OpsegRadnika."""
+    if not rb_od or not rb_do:
+        return None
+    if ista_stanica:
+        return rb_od[0], rb_od[0]
+    a, b = max(((x, y) for x in rb_od for y in rb_do), key=lambda p: abs(p[0] - p[1]))
+    return min(a, b), max(a, b)
+
+
+def zna_deonicu(ulaz: Ulaz, o: Osoba, deonica: tuple[int, int, int], dan: datetime) -> bool:
+    """Deonica je pokrivena ako su RB obe njene stanice unutar Od–Do radnika na toj pruzi (Od = Do pokriva samo tu stanicu).
+    Znanje bez Od/Do je cela pruga. Deonica čija stanica nema RB na pruzi (npr. veza iz naziva) se ne može proveriti po delu:
+    tada je pokriva samo znanje cele pruge (isto kao PonudaOsoblja.PoznajeDeonicu)."""
+    pruga, od, do = deonica
+    par = _par_deonice(_rbovi(ulaz, pruga, od), _rbovi(ulaz, pruga, do))
+    for a, b, vazi_do in o.pruge.get(pruga, ()):
+        if not _vazi(vazi_do, dan):
+            continue
+        if a is None or b is None:
+            return True
+        opseg = _opseg_radnika(_rbovi(ulaz, pruga, a), _rbovi(ulaz, pruga, b), a == b)
+        if opseg is None:
+            continue
+        lo, hi = opseg
+        if par is None:
+            sva = [r for (pr, st) in ulaz.rb_mesta if pr == pruga for r in _rbovi(ulaz, pr, st)]
+            if sva and lo <= min(sva) and hi >= max(sva):
+                return True
+            continue
+        if lo <= par[0] <= hi and lo <= par[1] <= hi:
+            return True
+    return False
+
+
 def _moze_osoba(ulaz: Ulaz, o: Osoba, p: Posao, lokomotive: set[int]) -> bool:
     od = p.polazak or p.prijem
     if (p.predaja - od) > timedelta(hours=ulaz.max_rad_h):
         return False
-    if not (lokomotive & o.lokomotive):
+    if not any(zna_lokomotivu(o, l, od) for l in lokomotive):
         return False
-    if any(x not in o.pruge for x in p.pruge):
+    if not all(zna_deonicu(ulaz, o, d, od) for d in p.deonice):
         return False
     if not any(a <= od and b >= p.predaja for a, b in o.smene):
         return False
@@ -194,7 +257,7 @@ def resi(ulaz: Ulaz) -> Rezultat:
             kandidati.append(v)
             # Mašinovođa mora da poznaje svaku izabranu lokomotivu.
             for l in ulaz.lokomotive:
-                if (p.id, l.id) in x and l.id not in o.lokomotive:
+                if (p.id, l.id) in x and not zna_lokomotivu(o, l.id, p.polazak or p.prijem):
                     model.Add(v + x[(p.id, l.id)] <= 1)
         bez = model.NewBoolVar(f"bez_masinovodje_{p.id}")
         model.Add(sum(kandidati) + bez == dodeljen[p.id])

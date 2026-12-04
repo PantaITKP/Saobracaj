@@ -6,41 +6,58 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using Saobracaj.Planiranje.Kontrole;
 using Saobracaj.Planiranje.Podaci;
+using Saobracaj.Tema.Controls;
 
 namespace Saobracaj.Planiranje.Forme
 {
     public partial class frmOPOsoblje : Saobracaj.Tema.BaseForm
     {
         public static string code = "frmOPOsoblje";
-        // Mašinovođa manevre se menja tek kad Delavci ima kolonu (OP_026); do tada pogled daje 0 i kolona je samo za čitanje.
-        private static string[] uloge;
-        private static string[] Uloge => uloge ?? (uloge = OsobljeRepo.ImaMasinovodjuManevra
-            ? new[] { "Masinovodja", "PregledacKola", "Vozovodja", "Manevrista", "MasinovodjaManevra" }
-            : new[] { "Masinovodja", "PregledacKola", "Vozovodja", "Manevrista" });
+        // Dorada 2: uloge i podaci radnika su u OP_OsobljePlan (šest uloga); u dbo.Delavci se ništa ne upisuje.
+        private static string[] Uloge => OsobljeRepo.KoloneUloga;
+        // Čekiranja u gridu taba Osobe (uloge i status).
+        private static readonly string[] CekiranjaOsobe =
+            { "Aktivan", "Masinovodja", "PregledacKola", "Vozovodja", "Manevrista", "PomocnikMasinovodje", "MasinovodjaManevre",
+              "Teren", "Auto", "SamoDomicilna", "Lekarski", "PeriodicniIspit", "Skolovanje" };
 
         public bool Pravo { get; }
 
-        private readonly DataGridView tabOsoblje = EkranOP.NovaTabela("MaticnaStanicaID", "Ime", "Prezime");
+        // Faza 2: svi podaci radnika se menjaju u gridu. Stanice su combo kolone (cmbMaticna, cmbTeren) vezane na ID kolone,
+        // a same ID kolone se ne prikazuju.
+        private readonly DataGridView tabOsoblje = EkranOP.NovaTabela("RowVer", "MaticnaStanicaID", "TerenStanicaID");
+        private readonly DataGridViewComboBoxColumn cmbMaticna = KolonaStanice("cmbMaticna", "MaticnaStanicaID", "Matična stanica");
+        private readonly DataGridViewComboBoxColumn cmbTeren = KolonaStanice("cmbTeren", "TerenStanicaID", "Stanica na terenu");
+        private readonly KarticaPolja kartOsobe = new KarticaPolja("Radnici u planiranju");
+        private readonly ComboBox cbPrikaz = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
+        private readonly TextBox txtIme = new TextBox();
+        private readonly CheckBox[] cekUloge =
+        {
+            new CheckBox { Text = "Mašinovođa", Tag = "Masinovodja" }, new CheckBox { Text = "Pregledač kola", Tag = "PregledacKola" },
+            new CheckBox { Text = "Vozovođa", Tag = "Vozovodja" }, new CheckBox { Text = "Manevrista", Tag = "Manevrista" },
+            new CheckBox { Text = "Pomoćnik mašinovođe", Tag = "PomocnikMasinovodje" }, new CheckBox { Text = "Mašinovođa manevre", Tag = "MasinovodjaManevre" }
+        };
+        private bool filtriram;
         private readonly MatricaPanel matricaPruga = new MatricaPanel("Pruga", false);
         private readonly MatricaPanel matricaSerija = new MatricaPanel("Serija", true);
         private readonly DataGridView tabTurnusi = EkranOP.NovaTabela("ID", "DeSifra", "TurnusID");
         private readonly DataGridView tabOdsustva = EkranOP.NovaTabela();
         private readonly DataGridView tabPregledi = EkranOP.NovaTabela();
-        private readonly UredjivacReda poljaOsoba = new UredjivacReda("Dopuna za planiranje");
         private readonly UredjivacReda poljaTurnus = new UredjivacReda("Dodela turnusa");
         private readonly UredjivacReda poljaOdsustvo = new UredjivacReda("Odsustva");
         private readonly CheckBox cekMasinovodje = new CheckBox { Text = "Mašinovođe" };
         private readonly CheckBox cekPregledaci = new CheckBox { Text = "Pregledači" };
         private readonly CheckBox cekVozovodje = new CheckBox { Text = "Vozovođe" };
         private readonly CheckBox cekManevristi = new CheckBox { Text = "Manevristi" };
+        private readonly CheckBox cekPomocnici = new CheckBox { Text = "Pomoćnici mašinovođe" };
+        private readonly CheckBox cekMasinovodjeManevre = new CheckBox { Text = "Mašinovođe manevre" };
         private readonly DateTimePicker dtPregledOd = new DateTimePicker { Format = DateTimePickerFormat.Custom, CustomFormat = "dd.MM.yyyy", Value = DateTime.Today.AddDays(-30) };
         private readonly DateTimePicker dtPregledDo = new DateTimePicker { Format = DateTimePickerFormat.Custom, CustomFormat = "dd.MM.yyyy", Value = DateTime.Today.AddDays(60) };
-        private byte[] planRowVer;
 
         public frmOPOsoblje()
         {
             InitializeComponent();
             PrimeniNoviIzgled();
+            PoveziMatrice();
             Pravo = PraviloPristupa.Proveri(code);
         }
 
@@ -64,10 +81,12 @@ namespace Saobracaj.Planiranje.Forme
                 Razlozi = OdsustvaRepo.Razlozi(),
                 Zaposleni = OdsustvaRepo.Zaposleni(),
                 Pruge = KvalifikacijeRepo.Pruge(),
-                Serije = KvalifikacijeRepo.Serije()
+                Serije = KvalifikacijeRepo.Serije(),
+                Mesta = KvalifikacijeRepo.MestaPruga()
             }, p =>
             {
-                poljaOsoba.IzvorIzbora("MaticnaStanicaID", p.Stanice, "Naziv", "ID", true);
+                PostaviStanice(p.Stanice, p.Osobe);
+                PostaviMesta(p.Mesta);
                 poljaTurnus.IzvorIzbora("TurnusID", p.Turnusi, "Naziv", "ID", false);
                 poljaOdsustvo.IzvorIzbora("DeSifra", p.Zaposleni, "Naziv", "DeSifra", true);
                 poljaOdsustvo.IzvorIzbora("RazlogID", p.Razlozi, "Naziv", "ID", true);
@@ -95,18 +114,12 @@ namespace Saobracaj.Planiranje.Forme
         private async Task PrikaziOsobu()
         {
             DataRow r = EkranOP.Izabran(tabOsoblje);
-            poljaOsoba.Popuni(r);
             if (r == null) return;
             int d = Convert.ToInt32(r["DeSifra"]);
-            await EkranOP.Ucitaj(this, () => new
-            {
-                Rv = OsobljeRepo.PlanRowVer(d),
-                Tur = TurnusiRepo.DodeleOsobe(d)
-            }, p =>
+            await EkranOP.Ucitaj(this, () => TurnusiRepo.DodeleOsobe(d), t =>
             {
                 if (IzabranaOsoba != d) return;
-                planRowVer = p.Rv;
-                tabTurnusi.DataSource = p.Tur;
+                tabTurnusi.DataSource = t;
             });
         }
 
@@ -116,63 +129,270 @@ namespace Saobracaj.Planiranje.Forme
             return v != DBNull.Value && Convert.ToBoolean(v);
         }
 
-        private List<IzmenaUloga> IzmeneUloga()
+        // Izmenjeni redovi taba Osobe (DataRow sa RowState Modified).
+        private List<DataRow> IzmenjeniRedovi()
         {
             tabOsoblje.EndEdit();
             var t = tabOsoblje.DataSource as DataTable;
-            if (t == null) return new List<IzmenaUloga>();
+            if (t == null) return new List<DataRow>();
             // EndEdit zatvara samo ćeliju; red ostaje u izmeni (RowState Unchanged) dok se ne pređe na drugi red, pa se izmena ne bi videla.
             foreach (DataRow r in t.Rows)
                 if (r.HasVersion(DataRowVersion.Proposed)) r.EndEdit();
-            return t.Rows.Cast<DataRow>()
-                .Where(r => r.RowState == DataRowState.Modified && Uloge.Any(u => Bit(r, u) != Bit(r, u, DataRowVersion.Original)))
-                .Select(r => new IzmenaUloga
-                {
-                    DeSifra = Convert.ToInt32(r["DeSifra"]),
-                    Naziv = Convert.ToString(r["Naziv"]),
-                    Masinovodja = Bit(r, "Masinovodja"),
-                    PregledacKola = Bit(r, "PregledacKola"),
-                    Vozovodja = Bit(r, "Vozovodja"),
-                    Manevrista = Bit(r, "Manevrista"),
-                    MasinovodjaManevra = Bit(r, "MasinovodjaManevra"),
-                    StaroMasinovodja = Bit(r, "Masinovodja", DataRowVersion.Original),
-                    StaroPregledacKola = Bit(r, "PregledacKola", DataRowVersion.Original),
-                    StaroVozovodja = Bit(r, "Vozovodja", DataRowVersion.Original),
-                    StaroManevrista = Bit(r, "Manevrista", DataRowVersion.Original),
-                    StaroMasinovodjaManevra = Bit(r, "MasinovodjaManevra", DataRowVersion.Original)
-                }).ToList();
+            return t.Rows.Cast<DataRow>().Where(r => r.RowState == DataRowState.Modified).ToList();
         }
 
+        private static RadnikPlana Radnik(DataRow r)
+        {
+            return new RadnikPlana
+            {
+                DeSifra = Convert.ToInt32(r["DeSifra"]),
+                Naziv = Convert.ToString(r["Naziv"]),
+                Aktivan = Bit(r, "Aktivan"),
+                Masinovodja = Bit(r, "Masinovodja"),
+                PregledacKola = Bit(r, "PregledacKola"),
+                Vozovodja = Bit(r, "Vozovodja"),
+                Manevrista = Bit(r, "Manevrista"),
+                PomocnikMasinovodje = Bit(r, "PomocnikMasinovodje"),
+                MasinovodjaManevre = Bit(r, "MasinovodjaManevre"),
+                MaticnaStanicaID = r.IsNull("MaticnaStanicaID") ? (int?)null : Convert.ToInt32(r["MaticnaStanicaID"]),
+                Teren = Bit(r, "Teren"),
+                // Bez Terena stanica na terenu ne postoji (CK_OP_OsobljePlan_TerenStanica).
+                TerenStanicaID = !Bit(r, "Teren") || r.IsNull("TerenStanicaID") ? (int?)null : Convert.ToInt32(r["TerenStanicaID"]),
+                Auto = Bit(r, "Auto"),
+                SamoDomicilna = Bit(r, "SamoDomicilna"),
+                Lekarski = Bit(r, "Lekarski"),
+                PeriodicniIspit = Bit(r, "PeriodicniIspit"),
+                Skolovanje = Bit(r, "Skolovanje"),
+                Napomena = r.IsNull("Napomena") || string.IsNullOrWhiteSpace(Convert.ToString(r["Napomena"])) ? null : Convert.ToString(r["Napomena"]).Trim(),
+                RowVer = r.IsNull("RowVer") ? null : (byte[])r["RowVer"]
+            };
+        }
+
+        // Sačuvaj: svi izmenjeni redovi grida u jednoj transakciji (OsobljeRepo.Sacuvaj proverava RowVer po redu).
         private void SacuvajOsobe()
         {
-            List<IzmenaUloga> uloge = IzmeneUloga();
-            int? d = IzabranaOsoba;
-            int? matica = poljaOsoba.IzabranID("MaticnaStanicaID");
-            var t = (DataTable)tabOsoblje.DataSource;
+            List<RadnikPlana> radnici = IzmenjeniRedovi().Select(Radnik).ToList();
+            if (radnici.Count == 0) { EkranOP.Poruka(this, "Nema izmena."); return; }
 
-            // Radnik sa ulogom mora imati matičnu stanicu; proveravaju se izmenjeni i izabrani radnik.
-            var bezStanice = new List<string>();
-            foreach (DataRow r in t.Rows.Cast<DataRow>().Where(x => uloge.Any(u => u.DeSifra == Convert.ToInt32(x["DeSifra"])) || Convert.ToInt32(x["DeSifra"]) == d))
-            {
-                bool izabran = Convert.ToInt32(r["DeSifra"]) == d;
-                if (Uloge.Any(u => Bit(r, u)) && (izabran ? !matica.HasValue : r.IsNull("MaticnaStanicaID")))
-                    bezStanice.Add(Convert.ToString(r["Naziv"]));
-            }
+            // Radnik sa bar jednom od šest uloga ili „Samo domicilna“ mora imati matičnu stanicu.
+            List<string> bezStanice = radnici.Where(r => (r.ImaUlogu || r.SamoDomicilna) && !r.MaticnaStanicaID.HasValue).Select(r => r.Naziv).ToList();
             if (bezStanice.Count > 0)
             {
-                EkranOP.Poruka(this, "Radnik sa ulogom mora imati matičnu stanicu. Izaberite radnika i upišite stanicu:\n\n" + string.Join("\n", bezStanice.Take(15)));
+                EkranOP.Poruka(this, "Radnik sa ulogom ili „Samo domicilna“ mora imati matičnu stanicu. Izaberite stanicu u koloni „Matična stanica“:\n\n" + string.Join("\n", bezStanice.Take(15)) +
+                    (bezStanice.Count > 15 ? "\n… i još " + (bezStanice.Count - 15) : ""));
                 return;
             }
-            if (d.HasValue && poljaOsoba.Cek("SamoDomicilna") && !matica.HasValue)
+            // Radnik na terenu mora imati stanicu na terenu (ispravka 04.12.).
+            List<string> terenBez = radnici.Where(r => r.Teren && !r.TerenStanicaID.HasValue).Select(r => r.Naziv).ToList();
+            if (terenBez.Count > 0)
             {
-                EkranOP.Poruka(this, "Za „Samo domicilna“ izaberite matičnu stanicu.");
+                EkranOP.Poruka(this, "Radnik na terenu mora imati stanicu na terenu. Izaberite stanicu u koloni „Stanica na terenu“ ili odčekirajte Teren:\n\n" + string.Join("\n", terenBez.Take(15)) +
+                    (terenBez.Count > 15 ? "\n… i još " + (terenBez.Count - 15) : ""));
                 return;
             }
-            if (EkranOP.Izvrsi(this, () => OsobljeRepo.SacuvajOsobe(uloge, d, planRowVer, matica, poljaOsoba.Cek("UPlaniranju"), poljaOsoba.Cek("Auto"), poljaOsoba.Cek("SamoDomicilna"),
-                poljaOsoba.Cek("LekarskiPregled"), poljaOsoba.Cek("PeriodicniIspit"), poljaOsoba.Cek("Skolovanje"), poljaOsoba.TekstIliNull("Napomena"))))
+            if (EkranOP.Izvrsi(this, () => OsobljeRepo.Sacuvaj(radnici)))
             {
                 var _ = Osvezi();
             }
+        }
+
+        // ---------- Tab Osobe: stanice, Teren, filteri, dodavanje radnika (faza 2) ----------
+
+        private static DataGridViewComboBoxColumn KolonaStanice(string ime, string kolona, string naslov)
+        {
+            return new DataGridViewComboBoxColumn
+            {
+                Name = ime,
+                DataPropertyName = kolona,
+                HeaderText = naslov,
+                DisplayMember = "Naziv",
+                ValueMember = "ID",
+                DisplayStyle = DataGridViewComboBoxDisplayStyle.Nothing,
+                FlatStyle = FlatStyle.Flat,
+                Width = 170,
+                SortMode = DataGridViewColumnSortMode.NotSortable
+            };
+        }
+
+        // Izvor combo kolona: prazna stavka + aktivne stanice u Srbiji. Stanica koju radnik već ima, a nije na spisku
+        // (neaktivna ili van Srbije), dodaje se sa oznakom, da se vrednost ne izgubi i da grid ne javlja grešku.
+        private void PostaviStanice(DataTable stanice, DataTable osobe)
+        {
+            var t = new DataTable();
+            t.Columns.Add("ID", typeof(int));
+            t.Columns.Add("Naziv", typeof(string));
+            t.Rows.Add(DBNull.Value, "");
+            var ima = new HashSet<int>();
+            foreach (DataRow s in stanice.Rows)
+            {
+                int id = Convert.ToInt32(s["ID"]);
+                if (ima.Add(id)) t.Rows.Add(id, Convert.ToString(s["Naziv"]));
+            }
+            foreach (DataRow o in osobe.Rows)
+                foreach (string k in new[] { "MaticnaStanicaID", "TerenStanicaID" })
+                    if (!o.IsNull(k) && ima.Add(Convert.ToInt32(o[k])))
+                        t.Rows.Add(Convert.ToInt32(o[k]), "(stanica ID " + Convert.ToInt32(o[k]) + " – nije na spisku)");
+            cmbMaticna.DataSource = t;
+            cmbTeren.DataSource = t.Copy();
+        }
+
+        // Teren (ispravka 04.12.): matična stanica se nikad ne menja. Odčekiranje briše stanicu na terenu (NULL);
+        // čekiranje ne upisuje ništa – fokus prelazi na „Stanica na terenu“, koja je obavezna pri čuvanju.
+        // Stanica na terenu jednaka matičnoj: samo upozorenje.
+        private void TerenPromenjen(object sender, DataGridViewCellEventArgs e)
+        {
+            if (e.RowIndex < 0 || e.ColumnIndex < 0) return;
+            DataGridViewColumn kolona = tabOsoblje.Columns[e.ColumnIndex];
+            var r = (tabOsoblje.Rows[e.RowIndex].DataBoundItem as DataRowView)?.Row;
+            if (r == null) return;
+            int red = e.RowIndex;
+            if (kolona.Name == "Teren")
+            {
+                if (!Bit(r, "Teren"))
+                {
+                    if (!r.IsNull("TerenStanicaID")) r["TerenStanicaID"] = DBNull.Value;
+                    tabOsoblje.InvalidateRow(red);
+                    return;
+                }
+                tabOsoblje.InvalidateRow(red);
+                // Promena tekuće ćelije unutar CellValueChanged nije dozvoljena (ponovni ulaz), pa ide posle obrade događaja.
+                BeginInvoke((Action)(() =>
+                {
+                    if (red >= tabOsoblje.Rows.Count || !tabOsoblje.Rows[red].Visible || !TerenCekiran(red)) return;
+                    tabOsoblje.CurrentCell = tabOsoblje.Rows[red].Cells[cmbTeren.Index];
+                    tabOsoblje.BeginEdit(true);
+                }));
+            }
+            else if (kolona == cmbTeren && Bit(r, "Teren") && !r.IsNull("TerenStanicaID") && Equals(r["TerenStanicaID"], r["MaticnaStanicaID"]))
+            {
+                string ime = Convert.ToString(r["Naziv"]);
+                BeginInvoke((Action)(() => EkranOP.Poruka(this, "Stanica na terenu je ista kao matična stanica (" + ime + "). Proverite izbor – čuvanje nije blokirano.")));
+            }
+        }
+
+        // Stanica na terenu se bira samo kad je Teren čekiran.
+        private bool TerenCekiran(int red)
+        {
+            var r = (tabOsoblje.Rows[red].DataBoundItem as DataRowView)?.Row;
+            return r != null && Bit(r, "Teren");
+        }
+
+        // Filteri iznad grida: Aktivni/Svi, uloge (unija – radnik sa bilo kojom čekiranom ulogom) i deo imena.
+        // Redovi se skrivaju u gridu (ne preko RowFilter-a), jer RowFilter koristi filter u zaglavlju kolona.
+        private void PrimeniFilter()
+        {
+            if (filtriram || !(tabOsoblje.DataSource is DataTable)) return;
+            filtriram = true;
+            try
+            {
+                int? izabrana = IzabranaOsoba;
+                tabOsoblje.EndEdit();
+                tabOsoblje.CurrentCell = null;
+                bool samoAktivni = cbPrikaz.SelectedIndex != 1;
+                string[] uloge = cekUloge.Where(c => c.Checked).Select(c => (string)c.Tag).ToArray();
+                string ime = Saobracaj.Agenti_jobs.StationNames.Normalize(txtIme.Text.Trim());
+                foreach (DataGridViewRow g in tabOsoblje.Rows)
+                {
+                    var r = (g.DataBoundItem as DataRowView)?.Row;
+                    if (r == null) continue;
+                    bool vidi = (!samoAktivni || Bit(r, "Aktivan"))
+                        && (uloge.Length == 0 || uloge.Any(u => Bit(r, u)))
+                        && (ime.Length == 0 || Saobracaj.Agenti_jobs.StationNames.Normalize(Convert.ToString(r["Naziv"])).Contains(ime));
+                    if (g.Visible != vidi) g.Visible = vidi;
+                }
+                IzaberiOsobu(izabrana);
+                if (tabOsoblje.CurrentCell == null)
+                {
+                    DataGridViewRow prvi = tabOsoblje.Rows.Cast<DataGridViewRow>().FirstOrDefault(x => x.Visible);
+                    if (prvi != null) tabOsoblje.CurrentCell = prvi.Cells["Naziv"];
+                }
+            }
+            finally { filtriram = false; }
+        }
+
+        // Dodaj radnika: izbor iz dbo.Delavci onih kojih nema u OP_OsobljePlan; upisuje se aktivan, bez uloga.
+        private async Task DodajRadnika()
+        {
+            if (IzmenjeniRedovi().Count > 0 && !EkranOP.Potvrdi(this, "Imate nesačuvane izmene, a dodavanje osvežava tabelu. Nastaviti bez čuvanja?")) return;
+            DataTable kandidati = null;
+            await EkranOP.Ucitaj(this, () => OsobljeRepo.ZaDodavanje(), t => kandidati = t);
+            if (kandidati == null) return;
+            if (kandidati.Rows.Count == 0) { EkranOP.Poruka(this, "Svi zaposleni iz kadrovske evidencije su već u planiranju."); return; }
+            kandidati.Columns.Add("Prikaz", typeof(string), "Naziv + ' (' + DeSifra + ISNULL(', ' + StatusDelavci, '') + ')'");
+            int? izabran;
+            using (var d = new MaliDijalog("Dodaj radnika"))
+            {
+                ComboBox c = d.Izbor("Radnik (prezime i ime, šifra, status u Delavci)");
+                c.DropDownStyle = ComboBoxStyle.DropDown;
+                c.AutoCompleteMode = AutoCompleteMode.SuggestAppend;
+                c.AutoCompleteSource = AutoCompleteSource.ListItems;
+                c.DisplayMember = "Prikaz";
+                c.ValueMember = "DeSifra";
+                c.DataSource = kandidati;
+                c.SelectedIndex = -1;
+                if (!d.Prikazi(this)) return;
+                izabran = c.SelectedValue == null || c.SelectedIndex < 0 ? (int?)null : Convert.ToInt32(c.SelectedValue);
+            }
+            if (!izabran.HasValue) { EkranOP.Poruka(this, "Izaberite radnika sa spiska."); return; }
+            int sifra = izabran.Value;
+            if (!EkranOP.Izvrsi(this, () => OsobljeRepo.DodajRadnika(sifra))) return;
+            // Novi radnik mora biti vidljiv: filteri se vraćaju na sve uloge i bez imena.
+            foreach (CheckBox u in cekUloge) u.Checked = false;
+            txtIme.Text = "";
+            await Osvezi();
+            IzaberiOsobu(sifra);
+            EkranOP.Poruka(this, "Radnik je dodat kao aktivan. Čekirajte uloge i izaberite matičnu stanicu, pa Sačuvaj.");
+        }
+
+        // ---------- Tab Kvalifikacije: deo pruge i dijalozi (faza 3) ----------
+
+        // Mesta sa stanicom po pruzi (RB redom) – za celu prugu, dijalog i opis dela u ćeliji.
+        private Dictionary<int, List<MestoNaPruzi>> mestaPoPruzi = new Dictionary<int, List<MestoNaPruzi>>();
+
+        private void PostaviMesta(List<MestoNaPruzi> mesta)
+        {
+            mestaPoPruzi = mesta.GroupBy(m => m.PrugaID).ToDictionary(g => g.Key, g => g.OrderBy(m => m.RB).ToList());
+        }
+
+        private List<MestoNaPruzi> Mesta(int prugaID)
+        {
+            List<MestoNaPruzi> m;
+            return mestaPoPruzi.TryGetValue(prugaID, out m) ? m : new List<MestoNaPruzi>();
+        }
+
+        // Kuke matrica: MatricaPanel ostaje opšta, a značenje dela (Od–Do = ID stanica pruge) zna forma.
+        private void PoveziMatrice()
+        {
+            // Klik na praznu ćeliju = cela pruga (prvo i poslednje mesto sa stanicom po RB), bez roka.
+            matricaPruga.PripremiNovu = s =>
+            {
+                List<MestoNaPruzi> m = Mesta(s.RedID);
+                if (m.Count == 0) return;
+                s.OdID = m[0].StanicaID;
+                s.DoID = m[m.Count - 1].StanicaID;
+            };
+            matricaPruga.Uredi = (s, radnik, red) => DijalogPoznavanjePruge.Prikazi(this, radnik.Naziv, red.Naziv, Mesta(s.RedID), s);
+            matricaPruga.Oznaka = s => !s.OdID.HasValue || !s.DoID.HasValue ? "?" : CelaPruga(s) ? null : "deo";
+            matricaPruga.Opis = OpisDela;
+            matricaSerija.Uredi = (s, radnik, red) => DijalogPoznavanjeSerije.Prikazi(this, radnik.Naziv, red.Naziv, s);
+        }
+
+        // Cela pruga: krajevi su prvo i poslednje mesto sa stanicom (u bilo kom smeru).
+        private bool CelaPruga(StavkaMatrice s)
+        {
+            List<MestoNaPruzi> m = Mesta(s.RedID);
+            if (m.Count == 0) return true;
+            int a = m[0].StanicaID, b = m[m.Count - 1].StanicaID;
+            return (s.OdID == a && s.DoID == b) || (s.OdID == b && s.DoID == a);
+        }
+
+        private string OpisDela(StavkaMatrice s)
+        {
+            if (!s.OdID.HasValue || !s.DoID.HasValue) return "Deo pruge nije zadat (pri čuvanju: cela pruga)";
+            List<MestoNaPruzi> m = Mesta(s.RedID);
+            Func<int, string> naziv = id => m.Where(x => x.StanicaID == id).Select(x => x.RB + " – " + x.Naziv).FirstOrDefault() ?? "stanica ID " + id + " (nije na pruzi)";
+            return (CelaPruga(s) ? "Cela pruga: " : "Deo pruge: ") + naziv(s.OdID.Value) + "  →  " + naziv(s.DoID.Value) +
+                (s.OdID == s.DoID ? "  (Od = Do)" : "");
         }
 
         private async Task SacuvajMatrice()
@@ -206,7 +426,7 @@ namespace Saobracaj.Planiranje.Forme
 
         private bool ImaNesacuvano()
         {
-            return IzmeneUloga().Count > 0 || matricaPruga.ImaIzmena || matricaSerija.ImaIzmena;
+            return IzmenjeniRedovi().Count > 0 || matricaPruga.ImaIzmena || matricaSerija.ImaIzmena;
         }
 
         private void DodeliTurnus()
@@ -225,8 +445,15 @@ namespace Saobracaj.Planiranje.Forme
         private async Task OsveziOdsustva()
         {
             DateTime od = dtPregledOd.Value.Date, doDan = dtPregledDo.Value.Date;
-            bool m = cekMasinovodje.Checked, p = cekPregledaci.Checked, v = cekVozovodje.Checked, a = cekManevristi.Checked;
-            await EkranOP.Ucitaj(this, () => OdsustvaRepo.Pregled(od, doDan, m, p, v, a), t => tabOdsustva.DataSource = t);
+            // Filter uloga (šest uloga, unija): kolona uloge u OP_vOdsustvoPregled za svako čekiranje.
+            var uloge = new List<string>();
+            if (cekMasinovodje.Checked) uloge.Add("Masinovodja");
+            if (cekPregledaci.Checked) uloge.Add("PregledacKola");
+            if (cekVozovodje.Checked) uloge.Add("Vozovodja");
+            if (cekManevristi.Checked) uloge.Add("Manevrista");
+            if (cekPomocnici.Checked) uloge.Add("PomocnikMasinovodje");
+            if (cekMasinovodjeManevre.Checked) uloge.Add("MasinovodjaManevre");
+            await EkranOP.Ucitaj(this, () => OdsustvaRepo.Pregled(od, doDan, uloge), t => tabOdsustva.DataSource = t);
         }
 
         private void DodajOdsustvo()
@@ -250,7 +477,7 @@ namespace Saobracaj.Planiranje.Forme
         // Ažuriraj: „Lekarski pregled“ svih radnika prema najnovijem pregledu, zatim osvežavanje pregleda i taba Osobe.
         private async Task AzurirajLekarske()
         {
-            if (IzmeneUloga().Count > 0 && !EkranOP.Potvrdi(this, "Na tabu Osobe imate nesačuvane izmene uloga, a ažuriranje osvežava i taj tab. Nastaviti bez čuvanja?")) return;
+            if (IzmenjeniRedovi().Count > 0 && !EkranOP.Potvrdi(this, "Na tabu Osobe imate nesačuvane izmene, a ažuriranje osvežava i taj tab. Nastaviti bez čuvanja?")) return;
             AzuriranjeLekarskih r = null;
             await EkranOP.Ucitaj(this, () => OsobljeRepo.AzurirajLekarske(), x => r = x);
             if (r == null) return;

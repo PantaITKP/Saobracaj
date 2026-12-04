@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Data;
+using System.Linq;
 using Saobracaj.Agenti_jobs;
 
 namespace Saobracaj.Planiranje.Podaci
@@ -23,16 +25,17 @@ namespace Saobracaj.Planiranje.Podaci
                     "@d", deSifra);
         }
 
-        // Više čekiranih uloga je unija; bez čekirane uloge prikazuju se svi.
-        internal static DataTable Pregled(DateTime od, DateTime doDatuma, bool masinovodje, bool pregledaci, bool vozovodje, bool manevristi)
+        // Više čekiranih uloga je unija; bez čekirane uloge prikazuju se svi. Uloge su kolone iz OsobljeRepo.KoloneUloga
+        // (šest uloga iz OP_OsobljePlan, preko pogleda posle OP_042); naziv kolone ulazi u upit samo sa te liste.
+        internal static DataTable Pregled(DateTime od, DateTime doDatuma, IEnumerable<string> uloge)
         {
+            List<string> kolone = (uloge ?? Enumerable.Empty<string>()).Where(u => OsobljeRepo.KoloneUloga.Contains(u)).Distinct().ToList();
+            string uslov = kolone.Count == 0 ? "" : " AND (" + string.Join(" OR ", kolone.Select(k => "[" + k + "] = 1")) + ")";
             using (var c = Db.Open())
                 return Db.Table(c, null,
                     "SELECT Zaposleni, [Od], [Do], Razlog, Odobrio, Napomena FROM planiranje.OP_vOdsustvoPregled " +
-                    "WHERE [Od] <= @do AND [Do] >= @od AND (@svi = 1 OR (@m = 1 AND Masinovodja = 1) OR (@p = 1 AND PregledacKola = 1) OR (@v = 1 AND Vozovodja = 1) OR (@a = 1 AND Manevrista = 1)) " +
-                    "ORDER BY [Od] DESC, Zaposleni",
-                    "@od", od, "@do", doDatuma, "@svi", masinovodje || pregledaci || vozovodje || manevristi ? 0 : 1,
-                    "@m", masinovodje ? 1 : 0, "@p", pregledaci ? 1 : 0, "@v", vozovodje ? 1 : 0, "@a", manevristi ? 1 : 0);
+                    "WHERE [Od] <= @do AND [Do] >= @od" + uslov + " ORDER BY [Od] DESC, Zaposleni",
+                    "@od", od, "@do", doDatuma);
         }
 
         internal static DataTable Razlozi()

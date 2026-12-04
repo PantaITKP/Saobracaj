@@ -2395,6 +2395,8 @@
     <Compile Include="Planiranje\Pravila\PonudaOsoblja.cs" />
     <Compile Include="Planiranje\Podaci\ZadatakRepo.cs" />
     <Compile Include="Planiranje\Podaci\TokPoslaRepo.cs" />
+    <Compile Include="Planiranje\Forme\DijalogPoznavanjePruge.cs" />
+    <Compile Include="Planiranje\Forme\DijalogPoznavanjeSerije.cs" />
     <Compile Include="Planiranje\Forme\MaliDijalog.cs">
       <SubType>Form</SubType>
     </Compile>
