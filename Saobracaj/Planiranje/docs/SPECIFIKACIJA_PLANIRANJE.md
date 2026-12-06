@@ -937,12 +937,12 @@ Zadatak je `docs/ZADATAK_TURNUS_GANTOGRAM.md`. Skripta `OP_053_TurnusObrazacPrem
 
 ## 37. Automatska radna mesta taska (6.12.2026)
 
-Rešenje „Rešenje automatska radna mesta taska“ (pravila iz `Tabela_za_Pantu.xlsx` i odgovori od 6.12.2026). Skripta `OP_054_TaskOsobljeAuto.sql` (idempotentna; pravila se upisuju samo za vrstu koja ih nema; na radnoj bazi je pokreće korisnik): `OP_TaskVrsta` (8 vrsta), `OP_TaskVrstaOsoblje` (38 pravila), `OP_Task.VrstaTaska` / `OsobljePopunjeno` / `OsobljePopunio`, `OP_TaskOsoblje.Izvor` / `LokomotivaID`, uloga `POMOCNIK_MASINOVODJE` u `CK_OP_TaskOsoblje_Uloga` i `CK_OP_Zadatak_Uloga`. Program radi i bez nje, ali bez automatskih mesta (dugme javlja da treba pustiti skriptu).
+Rešenje „Rešenje automatska radna mesta taska“ (pravila iz `Tabela_za_Pantu.xlsx` i odgovori od 6.12.2026). Skripta `OP_054_TaskOsobljeAuto.sql` (idempotentna; pravila se upisuju samo za vrstu koja ih nema; na radnoj bazi je pokreće korisnik): `OP_TaskVrsta` (8 vrsta), `OP_TaskVrstaOsoblje` (37 pravila), `OP_Task.VrstaTaska` / `OsobljePopunjeno` / `OsobljePopunio`, `OP_TaskOsoblje.Izvor` / `LokomotivaID`, uloga `POMOCNIK_MASINOVODJE` u `CK_OP_TaskOsoblje_Uloga` i `CK_OP_Zadatak_Uloga`. Program radi i bez nje, ali bez automatskih mesta (dugme javlja da treba pustiti skriptu).
 
 - **Pravila:** 8.15; `Pravila/RadnaMestaTaska.cs`, čitanje `Podaci/TaskVrsteRepo.cs`, upis `TaskRepo` (`PopuniAutomatski`, `PopuniOsoblje`, `UskladiMasinovodje`).
 - **Ekran Taskovi, „Osoblje taska“:** kolone Radno mesto · Stanica početka rada · Od · Do · Osoba · Zadatak · Izvor (A / R) · Napomena; dugme „Popuni radna mesta“ (jedan ili više taskova; dijalog sa vrstom i listom mesta sa kvačicom); u natpisu izabranog taska vrsta (sa „(predlog)“ dok nije sačuvana). Ručno dodato mesto dobija stanicu i vreme po istom pravilu.
-- **Odluke 6.12.2026 (posle prve verzije):** Manevra bez običnog Mašinovođe (ostaje Mašinovođa na manevri); granična stanica = samo granični prelaz; mašinovođa dodatne lokomotive se nudi u Ponudi osoblja. **Otvoreno:** Vaganje i dalje ima oba mašinovođe.
-- **Provereno 6.12.2026:** OP_054 dva puta zaredom na `Planiranje_Proba` (38 pravila, drugi prolaz ništa ne menja); predlog za task 9 iz rešenja (Šid gr. – Novi Sad ranžirna) daje tačno mesta i vremena iz primera, dizel + potisak dodaju pomoćnika i mašinovođu „Lok … – potisak“, postojeća i ranije uklonjena mesta su isključena. Ekran nije proban uživo (probna baza nema taskove ni OP_045).
+- **Odluke 6.12.2026 (posle prve verzije):** Manevra i Vaganje bez običnog Mašinovođe (ostaje Mašinovođa na manevri); granična stanica = samo granični prelaz; mašinovođa dodatne lokomotive se nudi u Ponudi osoblja.
+- **Provereno 6.12.2026:** OP_054 dva puta zaredom na `Planiranje_Proba` (37 pravila, drugi prolaz ništa ne menja); predlog za task 9 iz rešenja (Šid gr. – Novi Sad ranžirna) daje tačno mesta i vremena iz primera, dizel + potisak dodaju pomoćnika i mašinovođu „Lok … – potisak“, postojeća i ranije uklonjena mesta su isključena. Ekran nije proban uživo (probna baza nema taskove ni OP_045).
 
 ## Dodatak A. Kolone tabela (iz `SQL/OP_001_Sema.sql`)
 
