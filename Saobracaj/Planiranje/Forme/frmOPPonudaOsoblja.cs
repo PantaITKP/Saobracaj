@@ -118,7 +118,8 @@ namespace Saobracaj.Planiranje.Forme
             PlanKontekst k = PlanRepo.Ucitaj(baza.AddDays(-1), baza.AddDays(7));
             OsobljeKontekst o = ZadatakRepo.Kontekst(k, baza.AddDays(-1), baza.AddDays(7));
             var d = new Podaci { Task = t, Kontekst = o, Zadaci = ZadatakRepo.ZaTask(id), Lokomotive = TaskRepo.OpisLokomotiva(t.Lokomotive) };
-            foreach (TaskOsoba m in t.Osoblje)
+            // Mašinovođa vučne lokomotive pre mašinovođe dodatne lokomotive (OP_054, LokomotivaID).
+            foreach (TaskOsoba m in t.Osoblje.OrderBy(x => x.LokomotivaID.HasValue ? 1 : 0))
                 if (!d.Mesta.ContainsKey(m.Uloga)) d.Mesta[m.Uloga] = m;
             TaskOsoba mas, pri, pre;
             d.Mesta.TryGetValue(PonudaOsoblja.UlogaMasinovodja, out mas);

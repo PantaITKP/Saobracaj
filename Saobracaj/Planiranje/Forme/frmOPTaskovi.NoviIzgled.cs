@@ -184,6 +184,7 @@ namespace Saobracaj.Planiranje.Forme
                 EkranOP.Dugme("Ukloni", (s, e) => { var _ = UkloniLokomotivu(); }));
             FlowLayoutPanel osoblje = Traka(
                 EkranOP.Dugme("+ Radno mesto", (s, e) => { var _ = DodajMesto(); }),
+                EkranOP.Dugme("Popuni radna mesta", (s, e) => { var _ = PopuniMesta(); }),
                 EkranOP.Dugme("Izmeni", (s, e) => { var _ = IzmeniMesto(); }),
                 EkranOP.Dugme("Ukloni", (s, e) => { var _ = UkloniMesto(); }),
                 EkranOP.Dugme("Odaberi osoblje", (s, e) => OdaberiOsoblje()));

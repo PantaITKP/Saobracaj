@@ -134,6 +134,19 @@ namespace Saobracaj.Planiranje.Podaci
             "OR o.PomocnikMasinovodje = 1 OR o.MasinovodjaManevre = 1) THEN 1 ELSE 0 END AS bit) AS Prikaz " +
             "FROM planiranje.OP_vOsoblje o LEFT JOIN Poslednji p ON p.ZpSifDe = o.DeSifra AND p.rn = 1) ";
 
+        // Datum isteka najnovijeg lekarskog pregleda po radniku (samo radnici sa poznatim rokom); baza bez dbo.ZdravPreg daje prazno.
+        internal static Dictionary<int, DateTime> IstekLekarskih()
+        {
+            var d = new Dictionary<int, DateTime>();
+            using (var c = Db.Open())
+            {
+                if (Db.Table(c, null, "SELECT OBJECT_ID(N'dbo.ZdravPreg', N'U') AS o").Rows[0].IsNull("o")) return d;
+                foreach (DataRow r in Db.Table(c, null, PoslednjiPregledi + "SELECT DeSifra, DatumIsteka FROM Pregled WHERE DatumIsteka IS NOT NULL").Rows)
+                    d[Convert.ToInt32(r["DeSifra"])] = Convert.ToDateTime(r["DatumIsteka"]);
+            }
+            return d;
+        }
+
         // Tab Zdravstveni pregledi: najhitniji prvi, a radnici bez važećeg roka na dnu.
         internal static DataTable ZdravstveniPregledi()
         {

@@ -8,15 +8,21 @@ using Saobracaj.Tema;
 
 namespace Saobracaj.Planiranje.Kontrole
 {
-    internal enum VrstaTrake { Posao, DvostrukaVuca, Zauzetost, BezLokomotive, Nacrt, Dostupnost }
+    // Period: svetla pozadinska traka preko celog reda (npr. premeštaj u stanicu); Ukinuta: isprekidan okvir bez boje
+    // (smena iz turnusa u periodu odsustva); Oznaka: samo tekst (npr. pokrivenost dana).
+    internal enum VrstaTrake { Posao, DvostrukaVuca, Zauzetost, BezLokomotive, Nacrt, Dostupnost, Period, Ukinuta, Oznaka }
 
     internal sealed class GanttRed
     {
         internal int? Kljuc;
         internal string Naslov;
         internal string Podnaslov;
+        // Podnaslov po delovima (tekst, crveno) umesto Podnaslov, npr. oznaka MŠ-A-Z-I-Š sa crvenim slovom koje fali.
+        internal List<KeyValuePair<string, bool>> PodnaslovDelovi;
         // Vrednosti dodatnih kolona levo od gantograma (GanttPanel.Kolone), istim redom.
         internal string[] Vrednosti;
+        // Red bez imena i pomeranja (npr. pokrivenost grupe): naslov sporednom bojom, pozadina zaglavlja.
+        internal bool Zbirni;
         internal int Traka;
     }
 
@@ -41,8 +47,13 @@ namespace Saobracaj.Planiranje.Kontrole
         internal int? ZapisID;
         // Opis na prelazu mišem.
         internal string Opis;
-        // Boja šrafure trake Zauzetost (npr. bolovanje, godišnji odmor); prazno = siva.
+        // Boja šrafure trake Zauzetost (npr. bolovanje, godišnji odmor); prazno = siva. Kod BezLokomotive boja okvira.
         internal Color? Boja;
+        // Uređivanje (GanttPanel.UrediSmene): traka se pomera mišem (vreme i red) i razvlači za ivicu;
+        // Izvor je mala oznaka u traci (T turnus, R ručno).
+        internal bool Pomerljiva;
+        internal bool Razvlacljiva;
+        internal string Izvor;
         internal int Traka;
         internal Rectangle Okvir;
     }
@@ -68,6 +79,44 @@ namespace Saobracaj.Planiranje.Kontrole
         internal event Action<GanttTraka> DvoklikTraka;
         internal event Action<GanttTraka, int> PrevucenaTraka;
         internal event Action<GanttTraka, Point> DesniKlikTraka;
+
+        // ---------- Uređivanje (gantogram osoblja); dok je UrediSmene = false, ništa od ovoga ne radi ----------
+        // Kontrola ništa ne upisuje: javlja događaje, a forma upisuje i ponovo prikazuje.
+        private bool urediSmene;
+        internal bool UrediSmene
+        {
+            get { return urediSmene; }
+            set
+            {
+                urediSmene = value;
+                // Tastatura (strelice, Delete) traži da panel može da dobije fokus.
+                SetStyle(ControlStyles.Selectable, value);
+                TabStop = value;
+            }
+        }
+        // Pomerena ili razvučena traka: novi red (null = isti), novo vreme i da li je Ctrl pri puštanju (kopija).
+        internal event Action<GanttTraka, int?, DateTime, DateTime, bool> IzmenjenaTraka;
+        // Prevlačenje po praznom delu reda ili dvoklik na prazno (dnevna 07–19 tog dana).
+        internal event Action<int, DateTime, DateTime> NovaTraka;
+        internal event Action<IList<GanttTraka>> ObrisaneTrake;
+        internal event Action<int, DateTime, Point> DesniKlikPrazno;
+        // Klik bez vučenja na traku koja se ne pomera (npr. „Nepopunjeno radno mesto“).
+        internal event Action<GanttTraka> KlikTraka;
+        // Provera tokom vučenja (tekst ide u opis ispod vremena); null = bez napomene.
+        internal Func<GanttTraka, int?, DateTime, DateTime, string> ProveraVucenja;
+        // Naziv reda za opis tokom vučenja na drugi red.
+        internal Func<int, string> NazivReda;
+
+        private enum Hvat { Nema, Pomeranje, LevaIvica, DesnaIvica, Nova }
+        private Hvat hvat;
+        private DateTime hvatOd, hvatDo, senkaOd, senkaDo;
+        private int? hvatRed, senkaRed;
+        private readonly HashSet<GanttTraka> izabrane = new HashSet<GanttTraka>();
+        private readonly ToolTip opisVucenja = new ToolTip();
+
+        private int Ivica => Theme.Dp(6);
+
+        internal IList<GanttTraka> Izabrane => izabrane.ToList();
 
         private int VisinaTrake => Theme.Dp(20);
         private int RazmakTrake => Theme.Dp(2);
@@ -99,7 +148,7 @@ namespace Saobracaj.Planiranje.Kontrole
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) opis.Dispose();
+            if (disposing) { opis.Dispose(); opisVucenja.Dispose(); podebljan?.Dispose(); }
             base.Dispose(disposing);
         }
 
@@ -112,6 +161,14 @@ namespace Saobracaj.Planiranje.Kontrole
             redovi.AddRange(noviRedovi);
             trake.Clear();
             trake.AddRange(noveTrake.Where(t => t.Do > od && t.Od < doVreme));
+            // Izbor preživljava novi prikaz po istom redu i vremenu (posle upisa forma pravi nove trake).
+            List<GanttTraka> bile = izabrane.ToList();
+            izabrane.Clear();
+            foreach (GanttTraka b in bile)
+            {
+                GanttTraka ista = trake.FirstOrDefault(t => t.RedKljuc == b.RedKljuc && t.Od == b.Od && t.Do == b.Do && t.Vrsta == b.Vrsta);
+                if (ista != null) izabrane.Add(ista);
+            }
             RasporediTrake();
             PodesiVisinu();
             Invalidate();
@@ -122,7 +179,9 @@ namespace Saobracaj.Planiranje.Kontrole
             foreach (GanttRed red in redovi)
             {
                 var krajevi = new List<DateTime>();
-                foreach (GanttTraka t in trake.Where(x => x.RedKljuc == red.Kljuc).OrderBy(x => x.Od))
+                // Pozadinski period ne zauzima traku reda; crta se preko celog reda, ispod ostalih.
+                foreach (GanttTraka t in trake.Where(x => x.RedKljuc == red.Kljuc && x.Vrsta == VrstaTrake.Period)) t.Traka = 0;
+                foreach (GanttTraka t in trake.Where(x => x.RedKljuc == red.Kljuc && x.Vrsta != VrstaTrake.Period).OrderBy(x => x.Od))
                 {
                     int i = krajevi.FindIndex(k => k <= t.Od);
                     if (i < 0) { krajevi.Add(t.Do); i = krajevi.Count - 1; }
@@ -169,9 +228,12 @@ namespace Saobracaj.Planiranje.Kontrole
                 foreach (GanttRed r in redovi)
                 {
                     int h = VisinaReda(r);
+                    if (r.Zbirni)
+                        using (var pozadina = new SolidBrush(Theme.ZaglavljeTabele)) g.FillRectangle(pozadina, 0, y, ClientSize.Width, h);
                     g.DrawLine(linija, 0, y + h, ClientSize.Width, y + h);
-                    g.DrawString(r.Naslov, naslov, tekst, new RectangleF(Theme.Dp(8), y + Theme.Dp(4), SirinaImena - Theme.Dp(12), h - Theme.Dp(4)));
-                    if (!string.IsNullOrEmpty(r.Podnaslov))
+                    g.DrawString(r.Naslov, naslov, r.Zbirni ? sporedni : tekst, new RectangleF(Theme.Dp(8), y + Theme.Dp(4), SirinaImena - Theme.Dp(12), h - Theme.Dp(4)));
+                    if (r.PodnaslovDelovi != null) NacrtajDelove(g, r.PodnaslovDelovi, Theme.Dp(8), y + Theme.Dp(22), sporedni);
+                    else if (!string.IsNullOrEmpty(r.Podnaslov))
                         g.DrawString(r.Podnaslov, Font, sporedni, new RectangleF(Theme.Dp(8), y + Theme.Dp(22), SirinaImena - Theme.Dp(12), Theme.Dp(16)));
                     int x = SirinaImena;
                     for (int i = 0; i < Kolone.Count; i++)
@@ -182,8 +244,9 @@ namespace Saobracaj.Planiranje.Kontrole
                             g.DrawString(v, Font, tekst, new RectangleF(x + Theme.Dp(6), y + Theme.Dp(6), Kolone[i].Sirina - Theme.Dp(10), h - Theme.Dp(6)));
                         x += Kolone[i].Sirina;
                     }
-                    foreach (GanttTraka t in trake.Where(tr => tr.RedKljuc == r.Kljuc))
-                        NacrtajTraku(g, t, y, sirina);
+                    // Pozadinski periodi prvi, da ostale trake budu iznad njih.
+                    foreach (GanttTraka t in trake.Where(tr => tr.RedKljuc == r.Kljuc).OrderBy(tr => tr.Vrsta == VrstaTrake.Period ? 0 : 1))
+                        NacrtajTraku(g, t, y, sirina, h);
                     y += h;
                 }
                 NacrtajMrezu(g, linija, sporedni, naslov, sirina, pomak);
@@ -192,7 +255,51 @@ namespace Saobracaj.Planiranje.Kontrole
             if (prevlacenje && vucena != null)
                 using (var okvir = new Pen(Theme.Primarna, 2) { DashStyle = DashStyle.Dash })
                     g.DrawRectangle(okvir, poslednja.X - vucena.Okvir.Width / 2, poslednja.Y - VisinaTrake / 2, vucena.Okvir.Width, VisinaTrake);
+            if (UrediSmene && hvat != Hvat.Nema && prevlacenje) NacrtajSenku(g, sirina);
         }
+
+        // Senka nove pozicije trake tokom vučenja.
+        private void NacrtajSenku(Graphics g, int sirina)
+        {
+            int? yReda = VrhReda(senkaRed);
+            if (!yReda.HasValue) return;
+            float x1 = X(senkaOd, sirina), x2 = X(senkaDo, sirina);
+            var r = new RectangleF(x1, yReda.Value + Theme.Dp(5), Math.Max(Theme.Dp(4), x2 - x1), VisinaTrake);
+            using (var b = new SolidBrush(Color.FromArgb(90, Theme.Primarna)))
+            using (var okvir = new Pen(Theme.Primarna, 1.5f) { DashStyle = DashStyle.Dash })
+            {
+                g.FillRectangle(b, r);
+                g.DrawRectangle(okvir, r.X, r.Y, r.Width, r.Height);
+            }
+        }
+
+        private int? VrhReda(int? kljuc)
+        {
+            int y = VisinaZaglavlja + AutoScrollPosition.Y;
+            foreach (GanttRed r in redovi)
+            {
+                if (r.Kljuc == kljuc && !r.Zbirni) return y;
+                y += VisinaReda(r);
+            }
+            return null;
+        }
+
+        private void NacrtajDelove(Graphics g, List<KeyValuePair<string, bool>> delovi, float x, float y, Brush sporedni)
+        {
+            using (var crveno = new SolidBrush(Color.FromArgb(0xC6, 0x28, 0x28)))
+            using (var f = new StringFormat(StringFormat.GenericTypographic) { FormatFlags = StringFormatFlags.MeasureTrailingSpaces | StringFormatFlags.NoWrap })
+                foreach (KeyValuePair<string, bool> d in delovi)
+                {
+                    if (string.IsNullOrEmpty(d.Key)) continue;
+                    if (x > SirinaImena - Theme.Dp(4)) break;
+                    Font slova = d.Value ? Podebljan : Font;
+                    g.DrawString(d.Key, slova, d.Value ? crveno : sporedni, x, y, f);
+                    x += g.MeasureString(d.Key, slova, PointF.Empty, f).Width;
+                }
+        }
+
+        private Font podebljan;
+        private Font Podebljan => podebljan ?? (podebljan = new Font(Font, FontStyle.Bold));
 
         private void NacrtajMrezu(Graphics g, Pen linija, Brush sporedni, Font naslov, int sirina, int pomak)
         {
@@ -275,15 +382,33 @@ namespace Saobracaj.Planiranje.Kontrole
             return dani[(int)t.DayOfWeek];
         }
 
-        private void NacrtajTraku(Graphics g, GanttTraka t, int yReda, int sirina)
+        private void NacrtajTraku(Graphics g, GanttTraka t, int yReda, int sirina, int visinaReda)
         {
             float x1 = X(t.Od, sirina), x2 = X(t.Do, sirina);
             int y = yReda + Theme.Dp(5) + t.Traka * (VisinaTrake + RazmakTrake);
             var r = new Rectangle((int)x1, y, Math.Max(Theme.Dp(4), (int)(x2 - x1)), VisinaTrake);
+            // Pozadinski period zauzima ceo red; natpis je pri dnu, ispod traka.
+            if (t.Vrsta == VrstaTrake.Period) r = new Rectangle((int)x1, yReda + 1, Math.Max(Theme.Dp(4), (int)(x2 - x1)), visinaReda - 1);
             t.Okvir = r;
             Color tekst = Color.White;
             switch (t.Vrsta)
             {
+                case VrstaTrake.Period:
+                    using (var b = new SolidBrush(Color.FromArgb(70, t.Boja ?? Color.SteelBlue))) g.FillRectangle(b, r);
+                    using (var okvir = new Pen(Color.FromArgb(140, t.Boja ?? Color.SteelBlue))) g.DrawRectangle(okvir, r.X, r.Y, r.Width - 1, r.Height - 1);
+                    using (var b = new SolidBrush(t.Boja ?? Color.SteelBlue))
+                    using (var f = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, LineAlignment = StringAlignment.Far, FormatFlags = StringFormatFlags.NoWrap })
+                        g.DrawString(t.Tekst, Font, b, new RectangleF(r.X + Theme.Dp(4), r.Y, Math.Max(0, r.Width - Theme.Dp(6)), r.Height - Theme.Dp(1)), f);
+                    if (izabrane.Contains(t))
+                        using (var okvir = new Pen(Theme.Primarna, 2)) g.DrawRectangle(okvir, r);
+                    return;
+                case VrstaTrake.Ukinuta:
+                    using (var okvir = new Pen(Theme.TekstSporedni, 1.5f) { DashStyle = DashStyle.Dash }) g.DrawRectangle(okvir, r);
+                    tekst = Theme.TekstSporedni;
+                    break;
+                case VrstaTrake.Oznaka:
+                    tekst = Theme.TekstSporedni;
+                    break;
                 case VrstaTrake.Zauzetost:
                     using (var srafura = new HatchBrush(HatchStyle.WideUpwardDiagonal, t.Boja ?? Servis,Theme.Pozadina2))
                         g.FillRectangle(srafura, r);
@@ -292,8 +417,8 @@ namespace Saobracaj.Planiranje.Kontrole
                 case VrstaTrake.BezLokomotive:
                 case VrstaTrake.Nacrt:
                     using (var b = new SolidBrush(Theme.ObaveznoPodloga)) g.FillRectangle(b, r);
-                    using (var okvir = new Pen(Theme.Akcent, 1.5f) { DashStyle = DashStyle.Dash }) g.DrawRectangle(okvir, r);
-                    tekst = Theme.Primarna;
+                    using (var okvir = new Pen(t.Boja ?? Theme.Akcent, 1.5f) { DashStyle = DashStyle.Dash }) g.DrawRectangle(okvir, r);
+                    tekst = t.Boja ?? Theme.Primarna;
                     break;
                 case VrstaTrake.Dostupnost:
                     using (var b = new SolidBrush(Dostupna)) g.FillRectangle(b, r);
@@ -308,14 +433,30 @@ namespace Saobracaj.Planiranje.Kontrole
             }
             if (t.Konflikt)
                 using (var okvir = new Pen(Zuta, 3)) g.DrawRectangle(okvir, r);
+            if (izabrane.Contains(t))
+                using (var okvir = new Pen(Theme.Primarna, 2)) g.DrawRectangle(okvir, r.X - 1, r.Y - 1, r.Width + 2, r.Height + 2);
+            // Oznaka izvora (T turnus, R ručno) u desnom uglu; tekst trake se skraćuje da je ne prekrije.
+            int izvor = 0;
+            if (!string.IsNullOrEmpty(t.Izvor) && r.Width > Theme.Dp(90) && !(t.Tekst ?? "").EndsWith(" " + t.Izvor))
+            {
+                izvor = Theme.Dp(12);
+                using (var b = new SolidBrush(Color.FromArgb(150, t.Izvor == "R" ? Theme.Primarna : Theme.TekstSporedni)))
+                using (var f = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+                {
+                    var oznaka = new Rectangle(r.Right - izvor - Theme.Dp(1), r.Y + Theme.Dp(3), izvor, r.Height - Theme.Dp(6));
+                    g.FillRectangle(b, oznaka);
+                    g.DrawString(t.Izvor, Font, Brushes.White, oznaka, f);
+                }
+            }
             using (var b = new SolidBrush(tekst))
             using (var f = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap })
-                g.DrawString(t.Tekst, Font, b, new RectangleF(r.X + Theme.Dp(4), r.Y, Math.Max(0, r.Width - Theme.Dp(6)), r.Height), f);
+                g.DrawString(t.Tekst, Font, b, new RectangleF(r.X + Theme.Dp(4), r.Y, Math.Max(0, r.Width - Theme.Dp(6) - izvor), r.Height), f);
         }
 
+        // Pozadinski period ima najmanju prednost: traka iznad njega se hvata prva.
         private GanttTraka TrakaNa(Point p)
         {
-            return trake.LastOrDefault(t => t.Okvir.Contains(p));
+            return trake.LastOrDefault(t => t.Okvir.Contains(p) && t.Vrsta != VrstaTrake.Period) ?? trake.LastOrDefault(t => t.Okvir.Contains(p));
         }
 
         // Prazan rezultat kad je tačka na naslovu ili ispod poslednjeg reda; drugi izlaz razlikuje red „Bez lokomotive“.
@@ -332,9 +473,214 @@ namespace Saobracaj.Planiranje.Kontrole
             return false;
         }
 
+        // Red u koji se može upisati (uređivanje): ima ključ i nije zbirni (pokrivenost, „Nepopunjena radna mesta“).
+        private int? RedZaUpis(Point p)
+        {
+            if (p.Y < VisinaZaglavlja || p.X < SirinaNaslova) return null;
+            int y = VisinaZaglavlja + AutoScrollPosition.Y;
+            foreach (GanttRed r in redovi)
+            {
+                int h = VisinaReda(r);
+                if (p.Y >= y && p.Y < y + h) return r.Zbirni ? null : r.Kljuc;
+                y += h;
+            }
+            return null;
+        }
+
+        // Vreme na x (obrnuto od X).
+        private DateTime Vreme(int x)
+        {
+            int sirina = Math.Max(1, ClientSize.Width - SirinaNaslova);
+            double deo = Math.Max(0, Math.Min(1, (x - SirinaNaslova) / (double)sirina));
+            return od.AddMinutes(deo * (doVreme - od).TotalMinutes);
+        }
+
+        // Korak lepljenja: 15 min po satima, 1 h po danima; Alt bez lepljenja; Shift ceo dan (periodi stanice).
+        private TimeSpan Korak
+        {
+            get
+            {
+                if ((ModifierKeys & Keys.Shift) != 0) return TimeSpan.FromDays(1);
+                if ((ModifierKeys & Keys.Alt) != 0) return TimeSpan.FromMinutes(1);
+                return poSatima ? TimeSpan.FromMinutes(15) : TimeSpan.FromHours(1);
+            }
+        }
+
+        private static DateTime Zalepi(DateTime t, TimeSpan korak)
+        {
+            long k = korak.Ticks;
+            long dan = t.Date.Ticks;
+            return new DateTime(dan + (long)Math.Round((t.Ticks - dan) / (double)k) * k);
+        }
+
+        private void UrediPritisak(MouseEventArgs e)
+        {
+            Focus();
+            pritisak = e.Location;
+            prevlacenje = false;
+            hvat = Hvat.Nema;
+            if (e.Button != MouseButtons.Left || e.Y < VisinaZaglavlja || e.X < SirinaNaslova) return;
+            GanttTraka t = TrakaNa(e.Location);
+            bool ctrl = (ModifierKeys & Keys.Control) != 0;
+            if (t != null && t.Pomerljiva)
+            {
+                if (!ctrl && !izabrane.Contains(t)) { izabrane.Clear(); izabrane.Add(t); Invalidate(); }
+                vucena = t;
+                hvatOd = t.Od;
+                hvatDo = t.Do;
+                hvatRed = t.RedKljuc;
+                bool leva = t.Razvlacljiva && Math.Abs(e.X - t.Okvir.Left) <= Ivica;
+                bool desna = t.Razvlacljiva && Math.Abs(e.X - t.Okvir.Right) <= Ivica;
+                hvat = leva ? Hvat.LevaIvica : desna ? Hvat.DesnaIvica : Hvat.Pomeranje;
+                return;
+            }
+            vucena = null;
+            if (t != null) return;   // traka koja se ne pomera (odsustvo, zadatak): klik se obrađuje pri puštanju
+            int? red = RedZaUpis(e.Location);
+            if (!ctrl && izabrane.Count > 0) { izabrane.Clear(); Invalidate(); }
+            if (!red.HasValue) return;
+            hvat = Hvat.Nova;
+            hvatRed = red;
+            hvatOd = hvatDo = Zalepi(Vreme(e.X), Korak);
+        }
+
+        private void UrediVucenje(MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.None)
+            {
+                GanttTraka t = TrakaNa(e.Location);
+                bool ivica = t != null && t.Pomerljiva && t.Razvlacljiva && (Math.Abs(e.X - t.Okvir.Left) <= Ivica || Math.Abs(e.X - t.Okvir.Right) <= Ivica);
+                Cursor = ivica ? Cursors.SizeWE : t != null && t.Pomerljiva ? Cursors.SizeAll
+                    : KlikZaglavlja != null && e.Y < VisinaZaglavlja && e.X < SirinaNaslova ? Cursors.Hand : Cursors.Default;
+                if (t != podMisem) { podMisem = t; opis.SetToolTip(this, t == null ? null : t.Opis ?? t.Tekst); }
+                return;
+            }
+            if (hvat == Hvat.Nema || e.Button != MouseButtons.Left) return;
+            if (!prevlacenje && Math.Abs(e.X - pritisak.X) + Math.Abs(e.Y - pritisak.Y) < Theme.Dp(6)) return;
+            prevlacenje = true;
+            TimeSpan korak = Korak;
+            TimeSpan pomak = Vreme(e.X) - Vreme(pritisak.X);
+            senkaRed = hvatRed;
+            switch (hvat)
+            {
+                case Hvat.Pomeranje:
+                    senkaOd = Zalepi(hvatOd + pomak, korak);
+                    senkaDo = senkaOd + (hvatDo - hvatOd);
+                    senkaRed = RedZaUpis(e.Location) ?? hvatRed;
+                    break;
+                case Hvat.LevaIvica:
+                    senkaDo = hvatDo;
+                    senkaOd = Zalepi(hvatOd + pomak, korak);
+                    if (senkaOd > senkaDo - korak) senkaOd = senkaDo - korak;
+                    break;
+                case Hvat.DesnaIvica:
+                    senkaOd = hvatOd;
+                    senkaDo = Zalepi(hvatDo + pomak, korak);
+                    if (senkaDo < senkaOd + korak) senkaDo = senkaOd + korak;
+                    break;
+                case Hvat.Nova:
+                    DateTime sada = Zalepi(Vreme(e.X), korak);
+                    senkaOd = sada < hvatOd ? sada : hvatOd;
+                    senkaDo = sada < hvatOd ? hvatOd : sada;
+                    break;
+            }
+            string tekst = senkaOd.ToString("dd.MM. HH:mm") + " – " + senkaDo.ToString("dd.MM. HH:mm") + " (" + Sati(senkaDo - senkaOd) + " h)";
+            if (senkaRed.HasValue && senkaRed != hvatRed && NazivReda != null) tekst += "\n→ " + NazivReda(senkaRed.Value);
+            if (hvat == Hvat.Pomeranje && (ModifierKeys & Keys.Control) != 0) tekst += "\nCtrl: kopija";
+            string provera = ProveraVucenja?.Invoke(hvat == Hvat.Nova ? null : vucena, senkaRed, senkaOd, senkaDo);
+            if (!string.IsNullOrEmpty(provera)) tekst += "\n" + provera;
+            opisVucenja.Show(tekst, this, e.X + Theme.Dp(16), e.Y + Theme.Dp(16));
+            Invalidate();
+        }
+
+        private static string Sati(TimeSpan t)
+        {
+            return t.TotalHours.ToString(t.TotalHours % 1 == 0 ? "0" : "0.##");
+        }
+
+        private void UrediPustanje(MouseEventArgs e)
+        {
+            Hvat h = hvat;
+            GanttTraka t = vucena;
+            bool bilo = prevlacenje;
+            hvat = Hvat.Nema;
+            vucena = null;
+            prevlacenje = false;
+            opisVucenja.Hide(this);
+            Invalidate();
+            if (e.Button == MouseButtons.Right)
+            {
+                GanttTraka desna = TrakaNa(e.Location);
+                if (desna != null)
+                {
+                    if (!izabrane.Contains(desna)) { izabrane.Clear(); if (desna.Pomerljiva) izabrane.Add(desna); Invalidate(); }
+                    DesniKlikTraka?.Invoke(desna, e.Location);
+                    return;
+                }
+                int? red = RedZaUpis(e.Location);
+                if (red.HasValue) DesniKlikPrazno?.Invoke(red.Value, Vreme(e.X), PointToScreen(e.Location));
+                return;
+            }
+            if (e.Button != MouseButtons.Left) return;
+            bool ctrl = (ModifierKeys & Keys.Control) != 0;
+            if (!bilo)
+            {
+                GanttTraka klik = TrakaNa(e.Location);
+                if (klik != null && klik.Pomerljiva && ctrl)
+                {
+                    if (!izabrane.Remove(klik)) izabrane.Add(klik);
+                    Invalidate();
+                }
+                else if (klik != null && !klik.Pomerljiva) KlikTraka?.Invoke(klik);
+                return;
+            }
+            switch (h)
+            {
+                case Hvat.Pomeranje:
+                    if (t == null || (senkaOd == t.Od && senkaRed == t.RedKljuc)) return;
+                    IzmenjenaTraka?.Invoke(t, senkaRed != t.RedKljuc ? senkaRed : null, senkaOd, senkaDo, ctrl);
+                    break;
+                case Hvat.LevaIvica:
+                case Hvat.DesnaIvica:
+                    if (t == null || (senkaOd == t.Od && senkaDo == t.Do)) return;
+                    IzmenjenaTraka?.Invoke(t, null, senkaOd, senkaDo, false);
+                    break;
+                case Hvat.Nova:
+                    if (hvatRed.HasValue && senkaDo > senkaOd) NovaTraka?.Invoke(hvatRed.Value, senkaOd, senkaDo);
+                    break;
+            }
+        }
+
+        // Strelice levo-desno pomeraju izabrane trake za korak lepljenja; Delete ih ukida.
+        protected override bool IsInputKey(Keys keyData)
+        {
+            if (UrediSmene && (keyData == Keys.Left || keyData == Keys.Right)) return true;
+            return base.IsInputKey(keyData);
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (!UrediSmene || izabrane.Count == 0) return;
+            if (e.KeyCode == Keys.Delete)
+            {
+                e.Handled = true;
+                ObrisaneTrake?.Invoke(izabrane.ToList());
+            }
+            else if (e.KeyCode == Keys.Left || e.KeyCode == Keys.Right)
+            {
+                e.Handled = true;
+                TimeSpan korak = (e.Modifiers & Keys.Shift) != 0 ? TimeSpan.FromDays(1) : poSatima ? TimeSpan.FromMinutes(15) : TimeSpan.FromHours(1);
+                if (e.KeyCode == Keys.Left) korak = -korak;
+                foreach (GanttTraka t in izabrane.Where(x => x.Pomerljiva).ToList())
+                    IzmenjenaTraka?.Invoke(t, null, t.Od + korak, t.Do + korak, false);
+            }
+        }
+
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
+            if (UrediSmene) { UrediPritisak(e); return; }
             Focus();
             GanttTraka t = TrakaNa(e.Location);
             vucena = t != null && t.PosaoID.HasValue && t.Vrsta != VrstaTrake.Nacrt ? t : null;
@@ -345,6 +691,7 @@ namespace Saobracaj.Planiranje.Kontrole
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
+            if (UrediSmene) { UrediVucenje(e); return; }
             if (e.Button == MouseButtons.None)
             {
                 if (KlikZaglavlja != null)
@@ -362,6 +709,7 @@ namespace Saobracaj.Planiranje.Kontrole
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
+            if (UrediSmene) { UrediPustanje(e); return; }
             if (e.Button == MouseButtons.Right)
             {
                 GanttTraka desna = TrakaNa(e.Location);
@@ -384,6 +732,13 @@ namespace Saobracaj.Planiranje.Kontrole
             base.OnMouseDoubleClick(e);
             GanttTraka t = TrakaNa(e.Location);
             if (t != null && (t.PosaoID.HasValue || t.ZapisID.HasValue)) DvoklikTraka?.Invoke(t);
+            // Dvoklik na prazan deo reda: nova dnevna 07–19 tog dana.
+            if (UrediSmene && t == null && e.Button == MouseButtons.Left)
+            {
+                int? red = RedZaUpis(e.Location);
+                DateTime dan = Vreme(e.X).Date;
+                if (red.HasValue) NovaTraka?.Invoke(red.Value, dan.AddHours(7), dan.AddHours(19));
+            }
         }
     }
 }

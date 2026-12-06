@@ -321,7 +321,7 @@ Uzor za raspored su `*.dc.html` iz dizajna (ekrani 1–7). Podaci na njima su pr
 | `frmOPStanice` | Tabovi Stanice, Registar i Mapa (`WebBrowser`, Leaflet, natpis „© OpenStreetMap contributors“). Filteri „Samo SRB“, „Samo stanice“, „Za proveru“. Dugmad: „Spoji duplikate“ (reference na drugu stanicu se prebacuju na prvu, druga dobija `Aktivna = 0` i `DuplikatOd`), „Uvezi Registar“ i „Dopuni iz starog šifarnika“. Mapa: rutiranje, prevlačenje tačke (`KoordIzvor = RUCNO`), zatvor deonice klikom. Detalji su u odeljku 11. |
 | `frmOPLokomotive` | Tabovi Lokomotive (serija, vlasništvo, zakupodavac, Technodis, matična stanica, aktivna), Serije, Zauzetost (sa proverom preklapanja sa poslovima) i „Dopuni iz starog šifarnika“. |
 | `frmOPOsoblje` | Od dorade 2 (odeljak 35): tab Osobe – grid sa ulogama, aktivnošću, matičnom stanicom i terenom (`OP_OsobljePlan`; ime iz Delavci samo za čitanje); Kvalifikacije – matrice pruga (sa delom pruge) i serija; turnus; odsustva (prikaz `OP_vOdsustvo`, unos u `OP_Odsustvo`); zdravstveni pregledi. |
-| `frmOPTurnusi` | Turnusi i „Generiši smene“ (period, osobe; pravilo 8.8). |
+| `frmOPTurnusi` | Turnusi (sa obrascem, pravilo 8.8a), „Generiši smene“ (period, osobe; pravila 8.8 i 8.8a) i „Uvoz iz Excela“ (odeljak 36). |
 | `frmOPTablicaMasa` | Serija × pruga ili relacija × smer × sloj → max masa, broj lokomotiva, važi od–do. Uvoz iz Excela sa kolonama Serija, Pruga ili Od/Do, Smer, Sloj, MaxMasa, BrojLok. |
 | `frmOPParametri` | Ključ, opseg (stanica, stanica do, serija), vrednost, jedinica, važi od–do, izvor, opis. |
 
@@ -385,6 +385,13 @@ Za rutu važi najmanja vrednost. Broj lokomotiva:
 
 **8.8 Smene iz turnusa.** Za osobu, turnus i period, dan d je radni ako je `(d − Od) mod (DanaRada + DanaOdmora) < DanaRada`. Radni dan dobija DNEVNA ili NOCNA (`Od` = d + `Pocetak`, `Do` = `Od` + `TrajanjeMin`), ostali dani SLOBODAN. `Izvor = RUCNO` se ne prepisuje.
 
+**8.8a Obrazac turnusa** (OP_053, 4.12.2026). `OP_Turnus.Obrazac` su oznake dana odvojene zarezom: `D` dnevna, `N` noćna, `-` slobodan, najviše 31 dan (npr. `D,N,-,-`). Kad obrazac postoji, za dan d je n = broj oznaka i indeks = `((d − Od) mod n + n) mod n`, gde je `Od` = `OP_OsobljeTurnus.Od` (prvi dan obrasca, kod `D,N,-,-` prva dnevna):
+- `D` → DNEVNA, `Od` = d + `Pocetak`, `Do` = `Od` + `TrajanjeMin`;
+- `N` → NOCNA, `Od` = d + `Pocetak` + `TrajanjeMin` (07:00 + 12 h = 19:00), `Do` = `Od` + `TrajanjeMin`;
+- `-` → SLOBODAN.
+
+Bez obrasca važi 8.8 (`DanaRada` / `DanaOdmora`, `Nocna`). Turnus „Dan 07–19 / noć 19–07 / 2 slobodna“ (`D,N,-,-`, 07:00, 720 min) dodaje OP_053. Odsustvo ne menja fazu: radnik se posle odmora vraća u istu fazu, a smenu za vreme odsustva pokriva neko drugi. Pomoćnik mašinovođe ima svoje faze, nezavisno od mašinovođe.
+
 **8.9 Ponuda osoblja.**
 - **Mašinovođa** iz `OP_vOsoblje` prolazi ako ispunjava sve uslove:
   - `Masinovodja = 1`, `Aktivan = 1` (`OP_OsobljePlan`; od dorade 2 bez `UPlaniranju`);
@@ -447,6 +454,22 @@ Ako voza nema, koriste se `Najava.StvarnoPrimanje` i `StvarnaPredaja`. Svaka pro
   - 0,6 kad je Levenshtein ≤ 2;
   - −0,3 kad je kandidat dalje od 5 km (ako su koordinate poznate).
 - **Redosled kod Registra:** prvo naziv (kod više kandidata najbliža koordinata), zatim UIC (ako ga oba imaju), na kraju ručno. U `PovezanoPo` se upisuje kako je mesto povezano.
+
+**8.14 Matična stanica na dan, premeštaj i teren po periodu** (OP_053, 4.12.2026; zadatak ga je zvao 8.10, a taj broj je zauzet). `OP_OsobljeStanica` čuva periode osobe: `PREMESTAJ` (premeštaj u drugu stanicu) ili `TEREN`, `Od`–`Do` (prazno `Do` = do daljeg).
+- Matična stanica na dan d je stanica perioda koji pokriva d (kasniji početak ima prednost), inače `OP_OsobljePlan.MaticnaStanicaID` (`planiranje.OP_fMaticnaNaDan`, za period `OP_fMaticnaPeriod`; u C# `OsobaPlan.MaticnaNa`).
+- Novi period skraćuje ili deli preklopljene periode iste osobe (osoba u jednom danu ima jednu stanicu).
+- Polazna stanica za ponudu osoblja (blizina, prevoz) i „Samo domicilna“ je matična na dan posla: dok je radnik premešten, domicilna mu je nova stanica. Stari `Teren` / `TerenStanicaID` iz `OP_OsobljePlan` važe samo dok osoba nema nijedan TEREN period (OP_053 ih jednom prenosi kao TEREN od dana pokretanja, bez kraja).
+- Filter „Stanica“: na tabu Osobe obuhvata osobu ako joj je stanica matična, stanica na terenu ili stanica perioda od danas nadalje; na gantogramu osoblja ako joj je matična na bilo koji dan prikazanog perioda jednaka izabranoj.
+
+**8.15 Automatska radna mesta taska** (OP_054, 6.12.2026; `RadnaMestaTaska`). Vrsta taska (`OP_TaskVrsta`) određuje radna mesta iz tabele pravila `OP_TaskVrstaOsoblje` (uloga, broj, stanica početka rada POLAZNA / KRAJNJA, termin, uslov vuče, napomena).
+- Vrsta vuče vozova se predlaže iz stanica: granična je stanica sa `Granicna = 1` ili `GranicniPrelaz = 1`; granična → granična = Voz u tranzitu, granična → unutrašnja = Prijem GR / Predaja UN, unutrašnja → unutrašnja = Prijem UN / Predaja UN, unutrašnja → granična = Prijem UN / Predaja GR. Manevru, vaganje, tehnički i komercijalni pregled bira korisnik. Sačuvana vrsta (`OP_Task.VrstaTaska`) ima prednost nad predlogom.
+- Termin: polazak = ATD, inače ETD; kraj = kraj zauzetosti taska (`TaskOP.Do`). PRE_POLASKA = polazak − `TrajanjeMin` do polaska; VOZNJA i TRAJANJE_TASKA = polazak do kraja; POSLE_DOLASKA = ETA do ETA + `TrajanjeMin` (podrazumevano 60). Task bez polaska nema predloga.
+- Uslov vuče (`Pogon` E / D) važi za vučnu lokomotivu taska (`OP_SerijeLokomotiva.VrstaVuce`); bez vučne lokomotive mesto se preskače i to se kaže.
+- Na svaku lokomotivu taska ide jedan mašinovođa: za vučnu je u pravilima, a za svaku dodatnu (potisak) mesto Mašinovođa sa `LokomotivaID`, polazna stanica, vožnja, napomena „Lok … – potisak“.
+- Popunjavanje samo dodaje. Postojeće mesto pokriva predlog iste uloge (prvo sa istom napomenom, pa bilo koje), a mašinovođa lokomotive samo po lokomotivi.
+- Automatski (`Izvor = AUTO`): jednom po tasku, pri nastanku (izbor rute, split, spajanje: `Kreiraj`, `PromeniRutu`, `Zameni`), u istoj transakciji, samo otvorenom tasku aktivnom za planiranje sa polaskom; upisuju se vrsta i `OsobljePopunjeno`. Posle toga po pravilima dodaje samo korisnik (dugme „Popuni radna mesta“); mesta koja task nema su tada isključena (ranije uklonjena), osim mesta sa uslovom vuče.
+- Lokomotive (`SacuvajLokomotive`): nova dodatna lokomotiva dobija mašinovođu; mesto skinute lokomotive (ili one koja je postala vučna) prelazi na dodatnu lokomotivu bez mašinovođe ili se briše, ako zadatak nije poslat (inače ostaje uz upozorenje). Mašinovođa koga je korisnik uklonio za lokomotivu koja ostaje ne vraća se (upozorenje „Lokomotiva … nema mašinovođu“). Dizel vučna bez pomoćnika daje upozorenje, pomoćnik se ne dodaje sam.
+- Ručna izmena mesta postavlja `Izvor = RUCNO`. Rukovalac manevre je Manevrista sa napomenom „Rukovalac manevre“; Pomoćnik mašinovođe (`POMOCNIK_MASINOVODJE`) se u Ponudi osoblja nudi osobama sa oznakom `PomocnikMasinovodje`, kao ostalo radno mesto.
 
 ## 9. Faze rada i prihvatanje
 
@@ -890,6 +913,35 @@ Zahtev je `KP-26-12-03-Osoblje dorada 2.md`, a rezultat `KP-26-12-03-Osoblje dor
 - **Šifarnik serija** (`frmOPLokomotive`, tab Serije): oznaka obavezna, najviše 20 znakova i jedinstvena; opis do 100; masa, snaga, dužina, masa po osovini ≥ 0 (do 2 decimale), Vmax ceo broj; istovremena izmena (RowVer) daje poruku i ponovo učitava red.
 - **Provera `OP_004`:** izmenjene stavke 12–13 (poznavanje serija, uloga bez matične) i nove 15–21 (Od/Do nije stanica pruge, Od = Do, neaktuelna verzija registra, neaktivna serija, stanica na terenu bez Terena, UPlaniranju ≠ Aktivan, aktivan sa statusom P u Delavci).
 - **Za kasnije:** C# testovi (pravila ponude, `ParDeonice` / `OpsegRadnika`), `OP_049` (stanice trasa kojih nema na pruzi), brisanje `OP_OsobljeSerija` posle potvrde, rezervna kopija baze od DBA pre OP_042.
+
+## 36. Turnus po obrascu, premeštaj po periodu i gantogram osoblja kao editor (4.12.2026)
+
+Zadatak je `docs/ZADATAK_TURNUS_GANTOGRAM.md`. Skripta `OP_053_TurnusObrazacPremestaj.sql` (idempotentna; na radnoj bazi je pokreće korisnik): `OP_Turnus.Obrazac` (nvarchar(61): 31 oznaka i 30 zareza; zadatak je tražio 60, što ne staje), CHECK `CK_OP_Turnus_Obrazac`, turnus `D,N,-,-`, `OP_Smena.Razlog` i `UmestoDeSifra`, tabela `OP_OsobljeStanica` sa funkcijama `OP_fMaticnaNaDan` i `OP_fMaticnaPeriod`, prenos postojećeg terena i parametar `TURNUS_MIN_ODMOR_H` (12 h). Program posle ove verzije traži OP_053 (ekran Turnusi i gantogram osoblja čitaju nove kolone).
+
+- **Turnus po obrascu:** pravilo 8.8a; polje „Obrazac“ na ekranu Turnusi sa proverom formata.
+- **Uvoz iz Excela** (`TurnusExcel`, `DijalogUvozTurnusa`, dugme na ekranu Turnusi). Tabela ima blokove po stanicama (spojena ćelija sa nazivom stanice, desno mesec i godina), u bloku red uloge („Mašinovođe“, „Pomoćni(c)i mašinovođe“, „MAŠINOVOĐA“, i sa greškama u kucanju) sa brojevima dana i po dva reda za svakog radnika. Čita se poslednji mesec u listu. Ćelija: 12 gore = dnevna, 6 dole = noćna, 6 gore = kraj noćne; vrednost u donjem redu koja potiče samo od spojene ćelije se ne računa (`XlsxList.IzSpajanja`). Tekst (G.O., slava, L.P.) je odsustvo: navodi se u izveštaju, ne uvozi se; noćna koja se završava na dan odsustva pripada tom odsustvu. Faza: prva dnevna; `Od` dodele je isti dan ciklusa na 1. u mesecu ili ranije (npr. Jevtić Dragan: dnevna 2.11 → `Od` 29.10), da generisani mesec bude ceo. Odstupanja od obrasca se nabrajaju i ne upisuju. Ime se upoređuje sa `OP_vOsoblje` („Prezime Ime“; razmaci, velika i mala slova, ćirilica): tačno = Prepoznat, bez kvačica ili obrnut redosled ili više osoba istog imena = Nesiguran (predlog), red sa dva imena uvek traži ručni izbor. Položene serije i stanica bloka se porede sa kvalifikacijama i matičnom stanicom i samo prijavljuju. „Upiši izabrane“: `TurnusiRepo.Dodeli` (ista faza istog obrasca se preskače; ako postoji otvorena dodela koja počinje kasnije, nova počinje ceo broj ciklusa posle nje), pa `GenerisiSmene` za mesec iz tabele i sledeći.
+- **Premeštaj po periodu:** pravilo 8.14; `OsobljeStanicaRepo` (`ZaOsobu`, `Dodaj`, `Izmeni`, `Obrisi`, `MaticnaZaPeriod`, `Stanje` / `Vrati` za poništavanje); tab Osobe ispod tabele radnika: periodi izabranog radnika, „Dodaj period“ i „Obriši period“; ekran Dostupnost prikazuje premeštaj ili teren na današnji dan.
+- **`GanttPanel` editor** (sve uključuje `UrediSmene = true`; gantogram Taskova i nedeljni plan rade kao ranije). Traka ima `Pomerljiva`, `Razvlacljiva` i `Izvor` (T / R). Vučenje pomera vreme i red, ivica (6 px) menja početak ili kraj; lepljenje 15 min po satima, 1 h po danima, Alt bez lepljenja, Shift ceo dan; tokom vučenja senka i opis „dd.MM. HH:mm – dd.MM. HH:mm (n h)“ sa novim radnikom i proverom. Ctrl pri puštanju = kopija; prevlačenje po praznom ili dvoklik (07–19) = nova traka; Ctrl+klik izbor, strelice pomeraju izabrane, Delete ih ukida. Događaji: `IzmenjenaTraka`, `NovaTraka`, `ObrisaneTrake`, `DesniKlikPrazno`, `KlikTraka`. Nove vrste traka: `Period` (pozadina reda), `Ukinuta`, `Oznaka`; red `Zbirni`; podnaslov po delovima (crveno slovo).
+- **Gantogram osoblja** (`frmOPGanttTaskova.Uredjivanje.cs`, upis `SmeneRepo` u transakciji, jedna smena po osobi po danu početka):
+  - pomeranje ili promena trajanja kod istog radnika: novi `Od`/`Do`, `Datum = Od.Date`, `RUCNO`, razlog; stari dan postaje SLOBODAN/RUCNO; TURNUS ili SLOBODAN na novom danu se prepisuje, a ručna smena tek posle pitanja;
+  - prebacivanje na drugog radnika (zamena): kod novog `RUCNO` sa `UmestoDeSifra`, kod starog SLOBODAN/RUCNO; razlog oba reda je „Zamena: smena … prelazi sa X na Y“ (dnevnik izmene je u `OP_Smena.Razlog`, jer `OP_PosaoDogadjaj` važi samo za posao);
+  - kopija i nova traka: nova `RUCNO`, NOCNA ako počinje između 17:00 i 05:00; ukidanje: SLOBODAN/RUCNO;
+  - desni klik na smenu: Ukini, Vrati na turnus (briše ručni zapis i generiše taj dan), Predloži zamenu; na prazno: dnevna 07–19, noćna 19–07, Premesti u stanicu od–do;
+  - Ctrl+Z / Ctrl+Y: pre svakog upisa čuvaju se pogođeni redovi `OP_Smena` ili periodi osobe;
+  - tvrda pravila (upis se odbija): preklapanje smena iste osobe, odsustvo (`OP_vOdsustvo`), bez važećeg lekarskog (čekiran `Lekarski`, a ako je poznat rok iz `dbo.ZdravPreg`, po datumu smene) ili bez periodičnog ispita (samo oznaka Da/Ne); meko pravilo: odmor kraći od `TURNUS_MIN_ODMOR_H` traži potvrdu, traka ostaje sa žutim okvirom;
+  - smena iz turnusa koja počinje u odsustvu je ukinuta (isprekidan okvir) i ne broji se u pokrivenost;
+  - pokrivenost: ispod svake grupe (matična stanica na prvi dan × MŠ / PM; dvojna uloga MŠ/PM se broji kao MŠ) red sa brojem dnevnih (pokrivaju 12:00) i noćnih (pokrivaju 23:00) po danu, po matičnoj na taj dan; ispod minimuma `TURNUS_POKRIVENOST_MIN` (odluka 5.12.: uvek 1 dnevna i 1 noćna po ulozi u svakoj stanici; parametar može da dobije red po stanici, ali se ne koristi) je traka „Nepopunjeno“; klik otvara predlog zamene (ista stanica na taj dan, uloga i dvojna uloga, lekarski i periodični, bez odsustva, preklapanja i smene istog dana, dovoljno odmora; po satima u mesecu rastuće, „ima auto“); izbor upisuje `RUCNO` sa razlogom „Zamena“;
+  - kolona „Matična stanica“ je stanica na prvi dan, uz promenu („Zrenjanin → Ruma od 15.12.“); period stanice je svetla traka u redu radnika (pomera se i razvlači, Shift na ceo dan); grupisanje po matičnoj na prvi dan; ispod imena Z i I crveni kad fale.
+- **Provereno 4.12.2026:** OP_053 dva puta zaredom na `Planiranje_Proba`; CHECK obrasca; generator (7.3); uvoz `NOVEMBAR 2026 OJ.xlsx` (4 stanice, 41 radnik, red sa dva imena na ručni izbor; generisani novembar se poklapa sa Excelom osim odstupanja i odsustava); upis smena, periodi i funkcije preko `SmeneRepo` / `OsobljeStanicaRepo` na probnoj bazi (privremeno dopunjena šema, posle vraćena iz rezervne kopije); `GanttPanel` simuliranim mišem. Ekran gantograma osoblja nije proban uživo: probne baze nemaju šemu dorade 2.
+
+## 37. Automatska radna mesta taska (6.12.2026)
+
+Rešenje „Rešenje automatska radna mesta taska“ (pravila iz `Tabela_za_Pantu.xlsx` i odgovori od 6.12.2026). Skripta `OP_054_TaskOsobljeAuto.sql` (idempotentna; pravila se upisuju samo za vrstu koja ih nema; na radnoj bazi je pokreće korisnik): `OP_TaskVrsta` (8 vrsta), `OP_TaskVrstaOsoblje` (39 pravila), `OP_Task.VrstaTaska` / `OsobljePopunjeno` / `OsobljePopunio`, `OP_TaskOsoblje.Izvor` / `LokomotivaID`, uloga `POMOCNIK_MASINOVODJE` u `CK_OP_TaskOsoblje_Uloga` i `CK_OP_Zadatak_Uloga`. Program radi i bez nje, ali bez automatskih mesta (dugme javlja da treba pustiti skriptu).
+
+- **Pravila:** 8.15; `Pravila/RadnaMestaTaska.cs`, čitanje `Podaci/TaskVrsteRepo.cs`, upis `TaskRepo` (`PopuniAutomatski`, `PopuniOsoblje`, `UskladiMasinovodje`).
+- **Ekran Taskovi, „Osoblje taska“:** kolone Radno mesto · Stanica početka rada · Od · Do · Osoba · Zadatak · Izvor (A / R) · Napomena; dugme „Popuni radna mesta“ (jedan ili više taskova; dijalog sa vrstom i listom mesta sa kvačicom); u natpisu izabranog taska vrsta (sa „(predlog)“ dok nije sačuvana). Ručno dodato mesto dobija stanicu i vreme po istom pravilu.
+- **Otvoreno:** kod Manevre i Vaganja u pravilima su i Mašinovođa i Mašinovođa na manevri (pitanje korisniku). Drugi mašinovođa (dodatna lokomotiva) se još ne nudi u Ponudi osoblja – ona vodi jednog mašinovođu po zadatku posla; traži posebnu doradu.
+- **Provereno 6.12.2026:** OP_054 dva puta zaredom na `Planiranje_Proba` (39 pravila, drugi prolaz ništa ne menja); predlog za task 9 iz rešenja (Šid gr. – Novi Sad ranžirna) daje tačno mesta i vremena iz primera, dizel + potisak dodaju pomoćnika i mašinovođu „Lok … – potisak“, postojeća i ranije uklonjena mesta su isključena. Ekran nije proban uživo (probna baza nema taskove ni OP_045).
 
 ## Dodatak A. Kolone tabela (iz `SQL/OP_001_Sema.sql`)
 

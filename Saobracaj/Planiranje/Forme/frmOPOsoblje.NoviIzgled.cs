@@ -22,7 +22,7 @@ namespace Saobracaj.Planiranje.Forme
             kartOsobe.Polje(new Label { Text = "Pretraga po imenu" }, txtIme);
             kartOsobe.Polje(new Label { Text = "Stanica" }, cbStanica);
             kartOsobe.Cekiranja(cekUloge);
-            kartOsobe.Tekst(new Label { Text = "Uloge: prikazuje se radnik sa bilo kojom čekiranom ulogom; bez čekiranja – sve. Stanica: matična ili stanica na terenu. Klik na zaglavlje Šifra / Radnik: sortiranje i filter. Zaglavlja: plavo Uloge, zeleno Stanica, žuto Status. Uklanjanje radnika je odčekiranje „Aktivan“." });
+            kartOsobe.Tekst(new Label { Text = "Uloge: prikazuje se radnik sa bilo kojom čekiranom ulogom; bez čekiranja – sve. Stanica: matična, stanica na terenu ili stanica premeštaja i terena po periodu (od danas). Klik na zaglavlje Šifra / Radnik: sortiranje i filter. Zaglavlja: plavo Uloge, zeleno Stanica, žuto Status. Uklanjanje radnika je odčekiranje „Aktivan“." });
             kartOsobe.Dugmad(
                 EkranOP.Dugme("Sačuvaj", (s, e) => SacuvajOsobe()),
                 EkranOP.Dugme("Dodaj radnika", (s, e) => { var _ = DodajRadnika(); }),
@@ -152,6 +152,24 @@ namespace Saobracaj.Planiranje.Forme
             var s4 = new TabPage("Zdravstveni pregledi");
             var s5 = new TabPage("Smene");
             EkranOP.Strana(s0, kartOsobe, tabOsoblje);
+            // Ispod radnika: periodi premeštaja i terena izabranog radnika (pravilo 8.14), po uzoru na dodelu turnusa.
+            poljaPeriod.Izbor("StanicaID", "Stanica")
+                .Datum("Od", "Od")
+                .Datum("Do", "Do", moguPrazno: true)
+                .IzborVrednosti("Vrsta", "Vrsta", "Premeštaj", "Teren")
+                .Tekst("Napomena", "Napomena")
+                .Dugmad(
+                    EkranOP.Dugme("Dodaj period", (s, e) => DodajPeriod()),
+                    EkranOP.Dugme("Obriši period", (s, e) => ObrisiPeriod()));
+            poljaPeriod.Kartica.Tekst(new Label { Text = "Dok period traje, matična stanica radnika je stanica iz perioda (ponuda osoblja, „Samo domicilna“, gantogram). Prazno „Do“ = do daljeg. Preklopljeni periodi istog radnika se skraćuju." });
+            var periodi = new Panel { Dock = DockStyle.Bottom, Height = Theme.Dp(250) };
+            tabPeriodi.Dock = DockStyle.Fill;
+            periodi.Controls.Add(tabPeriodi);
+            poljaPeriod.Kartica.Dock = DockStyle.Top;
+            periodi.Controls.Add(poljaPeriod.Kartica);
+            periodi.Resize += (s, e) => { if (periodi.ClientSize.Width > 0) poljaPeriod.Kartica.Height = poljaPeriod.Kartica.Rasporedi(periodi.ClientSize.Width); };
+            s0.Controls.Add(new Splitter { Dock = DockStyle.Bottom, Height = Theme.Dp(4) });
+            s0.Controls.Add(periodi);
             s1.Controls.Add(unutra);
             s1.Controls.Add(kartKval);
             s1.Resize += (s, e) => { if (s1.ClientSize.Width > 0) kartKval.Height = kartKval.Rasporedi(s1.ClientSize.Width); };

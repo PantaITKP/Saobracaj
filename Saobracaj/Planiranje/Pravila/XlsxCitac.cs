@@ -12,6 +12,8 @@ namespace Saobracaj.Planiranje.Pravila
     {
         internal readonly Dictionary<int, Dictionary<int, string>> Redovi = new Dictionary<int, Dictionary<int, string>>();
         internal int PoslednjiRed;
+        // Ćelije koje su vrednost dobile samo zato što su u spojenoj oblasti (sve osim gornje leve).
+        internal readonly HashSet<(int Red, int Kolona)> IzSpajanja = new HashSet<(int Red, int Kolona)>();
 
         internal string Celija(int red, int kolona)
         {
@@ -66,7 +68,10 @@ namespace Saobracaj.Planiranje.Pravila
                     if (v.Length == 0) continue;
                     for (int r = r1; r <= r2; r++)
                         for (int k = k1; k <= k2; k++)
+                        {
                             Upisi(rezultat, r, k, v);
+                            if (r != r1 || k != k1) rezultat.IzSpajanja.Add((r, k));
+                        }
                 }
                 return rezultat;
             }

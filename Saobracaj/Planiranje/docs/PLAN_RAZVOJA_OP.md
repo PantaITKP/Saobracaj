@@ -443,6 +443,26 @@ Pravila su u odeljku 35 specifikacije, a rezultat i redosled puštanja u `KP-26-
 4. Rezervna kopija baze od DBA pre `OP_042` (skripta pravi samo `bkp_OP042_*` tabele).
 5. Pomoćnik mašinovođe u ponudi osoblja.
 
+## 9c. Turnus po obrascu, premeštaj po periodu i gantogram kao editor (`ZADATAK_TURNUS_GANTOGRAM.md`)
+
+Pravila 8.8a i 8.14 i odeljak 36 specifikacije. Skripta `OP_053_TurnusObrazacPremestaj.sql` je puštena dva puta zaredom na `Planiranje_Proba`; **na radnoj bazi je pokreće korisnik**, pre nove verzije programa (ekran Turnusi i gantogram osoblja čitaju nove kolone).
+
+| Faza | Sadržaj | Stanje |
+|---|---|---|
+| 1 | SQL `OP_053` (obrazac, `Razlog` / `UmestoDeSifra`, `OP_OsobljeStanica`, funkcije, prenos terena, parametri) | Urađeno 04.12.2026 (proba; radna baza – korisnik) |
+| 2 | Generator sa obrascem (`Turnusi`, `TurnusiRepo`), polje „Obrazac“ na ekranu Turnusi; provera 7.3 | Urađeno 04.12.2026 |
+| 3 | Uvoz iz Excela (`TurnusExcel`, `DijalogUvozTurnusa`); provera 7.4 na `NOVEMBAR 2026 OJ.xlsx` | Urađeno 04.12.2026 (parser i generator; upis u bazu nije pušten na radnoj) |
+| 4 | Premeštaj po periodu (`OsobljeStanicaRepo`, tab Osobe, ponuda osoblja, Dostupnost); provera 7.8 | Urađeno 04.12.2026 (repozitorijum i funkcije na probi) |
+| 5 | `GanttPanel` editor i gantogram osoblja (`frmOPGanttTaskova.Uredjivanje.cs`, `SmeneRepo`); provere 7.5–7.7, 7.9 | Urađeno 04.12.2026 (upis i Ctrl+Z na probi, kontrola simuliranim mišem; ekran uživo čeka bazu sa šemom dorade 2) |
+| 6 | Specifikacija: 8.8a, 8.14 (zadatak je tražio 8.10, broj je zauzet), odeljak 36 | Urađeno 04.12.2026 |
+
+**Odluke korisnika (5.12.2026, pitanja iz odeljka 9 zadatka):**
+1. Red „Mrkić Đorđe / Radošev Dušan“ (Zrenjanin) ostaje na ručnom izboru osobe pri uvozu.
+2. Minimum pokrivenosti je uvek 1 dnevna i 1 noćna po ulozi (MŠ, PM), u svakoj stanici: `TURNUS_POKRIVENOST_MIN` = 1, bez redova po stanici.
+3. Lekarski se proverava po datumu smene (rok iz `dbo.ZdravPreg`), a periodični ispit po oznaci Da/Ne.
+
+**Napomena:** Teren na tabu Osobe (čekiranje `Teren`) i TEREN period postoje uporedo: posle OP_053 važi period; stari Teren se uzima samo dok osoba nema TEREN period.
+
 ## 9. Ponude kupcima (`SPECIFIKACIJA_PONUDE.md`)
 
 Grupa „Ponude“ u meniju Transport, posle grupe Planiranje. Šema i prava su u skriptama `OP_034_Ponude.sql` i `OP_035_FormePonude.sql`. Brojevi su za jedan veći od brojeva u specifikaciji, jer je `OP_033_SerijePogon.sql` već zauzet. Skripte na radnoj bazi pokreće korisnik, posle `OP_033`; ekrani Cenovnik i Ponude ne rade bez njih, a JOBS radi i bez njih (bez polja „Stavka ponude“). Provera je u `PROVERA_PONUDE.md` i `PROVERA_UVOZ_CENOVNIKA.md`.

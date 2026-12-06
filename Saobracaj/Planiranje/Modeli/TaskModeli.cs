@@ -97,19 +97,27 @@ namespace Saobracaj.Planiranje.Modeli
         internal DateTime Od;
         internal DateTime Do;
         internal string Napomena;
+        // OP_054: AUTO (po pravilima vrste taska ili po lokomotivi) ili RUCNO; ručna izmena automatskog mesta ga čini ručnim.
+        internal string Izvor = IzvorRucno;
+        // Mašinovođa dodatne lokomotive taska (potisak): mesto prati tu lokomotivu.
+        internal int? LokomotivaID;
         internal byte[] RowVer;
         // Aktivan zadatak (POSLAT/PRIHVACEN) ili poslednji, za prikaz.
         internal string Osoba;
         internal string StatusZadatka;
 
+        internal const string IzvorAuto = "AUTO";
+        internal const string IzvorRucno = "RUCNO";
+
         // Redosled u izboru radnog mesta na ekranu Taskovi.
-        internal static readonly string[] Uloge = { "MASINOVODJA", "PREGLEDAC_PRIJEM", "PREGLEDAC_PREDAJA", "MANEVRISTA", "VOZOVODJA", "MASINOVODJA_MANEVRA", "OSTALO" };
+        internal static readonly string[] Uloge = { "MASINOVODJA", "POMOCNIK_MASINOVODJE", "PREGLEDAC_PRIJEM", "PREGLEDAC_PREDAJA", "MANEVRISTA", "VOZOVODJA", "MASINOVODJA_MANEVRA", "OSTALO" };
 
         internal static string NazivUloge(string u)
         {
             switch (u)
             {
                 case "MASINOVODJA": return "Mašinovođa";
+                case "POMOCNIK_MASINOVODJE": return "Pomoćnik mašinovođe";
                 case "PREGLEDAC_PRIJEM": return "Pregledač, prijem";
                 case "PREGLEDAC_PREDAJA": return "Pregledač, predaja";
                 case "MANEVRISTA": return "Manevrista";
@@ -140,6 +148,9 @@ namespace Saobracaj.Planiranje.Modeli
         // Aktivan za planiranje (OP_045): neaktivan task se vidi, ali ne ulazi u gantograme ni u Ponudu osoblja,
         // ne lansira se i ne dobija lokomotive ni osoblje. Dok skripta nije puštena, svaki task je aktivan.
         internal bool AktivanPlan = true;
+        // OP_054: vrsta taska (OP_TaskVrsta; prazno = predlog iz stanica) i kada je task popunjen radnim mestima po pravilima.
+        internal string VrstaTaska;
+        internal DateTime? OsobljePopunjeno;
         internal byte[] RowVer;
         internal List<TaskStanica> Stanice = new List<TaskStanica>();
         internal List<TaskNajavaDeo> Najave = new List<TaskNajavaDeo>();

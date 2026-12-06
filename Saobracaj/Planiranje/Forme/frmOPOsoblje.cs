@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using Saobracaj.Planiranje.Kontrole;
 using Saobracaj.Planiranje.Podaci;
+using Saobracaj.Planiranje.Pravila;
 using Saobracaj.Tema.Controls;
 
 namespace Saobracaj.Planiranje.Forme
@@ -54,6 +55,11 @@ namespace Saobracaj.Planiranje.Forme
         private readonly TabelaSaFilterom tabSmene = new TabelaSaFilterom("DeSifra");
         private readonly Label lblPeriodSmena = new Label();
         private readonly UredjivacReda poljaTurnus = new UredjivacReda("Dodela turnusa");
+        // Pravilo 8.14: premeštaj u drugu stanicu i teren po periodu (OP_OsobljeStanica) za izabranu osobu.
+        private readonly DataGridView tabPeriodi = EkranOP.NovaTabela("ID", "DeSifra", "StanicaID");
+        private readonly UredjivacReda poljaPeriod = new UredjivacReda("Premeštaj i teren po periodu (izabrani radnik)");
+        // Periodi od danas pa nadalje, po radniku (filter „Stanica“).
+        private ILookup<int, PeriodStanice> periodiOsoba = new PeriodStanice[0].ToLookup(p => p.DeSifra);
         private readonly UredjivacReda poljaOdsustvo = new UredjivacReda("Odsustva");
         private readonly CheckBox cekMasinovodje = new CheckBox { Text = "Mašinovođe" };
         private readonly CheckBox cekPregledaci = new CheckBox { Text = "Pregledači" };
@@ -93,9 +99,12 @@ namespace Saobracaj.Planiranje.Forme
                 Zaposleni = OdsustvaRepo.Zaposleni(),
                 Pruge = KvalifikacijeRepo.Pruge(),
                 Serije = KvalifikacijeRepo.Serije(),
-                Mesta = KvalifikacijeRepo.MestaPruga()
+                Mesta = KvalifikacijeRepo.MestaPruga(),
+                Periodi = OsobljeStanicaRepo.ZaPeriod(DateTime.Today, DateTime.Today.AddYears(50))
             }, p =>
             {
+                periodiOsoba = p.Periodi.ToLookup(x => x.DeSifra);
+                poljaPeriod.IzvorIzbora("StanicaID", p.Stanice, "Naziv", "ID", false);
                 PostaviStanice(p.Stanice, p.Osobe);
                 PostaviMesta(p.Mesta);
                 poljaTurnus.IzvorIzbora("TurnusID", p.Turnusi, "Naziv", "ID", false);
@@ -130,11 +139,41 @@ namespace Saobracaj.Planiranje.Forme
             DataRow r = EkranOP.Izabran(tabOsoblje);
             if (r == null) return;
             int d = Convert.ToInt32(r["DeSifra"]);
-            await EkranOP.Ucitaj(this, () => TurnusiRepo.DodeleOsobe(d), t =>
+            await EkranOP.Ucitaj(this, () => new { Turnusi = TurnusiRepo.DodeleOsobe(d), Periodi = OsobljeStanicaRepo.Postoji ? OsobljeStanicaRepo.ZaOsobu(d) : null }, t =>
             {
                 if (IzabranaOsoba != d) return;
-                tabTurnusi.DataSource = t;
+                tabTurnusi.DataSource = t.Turnusi;
+                tabPeriodi.DataSource = t.Periodi;
             });
+        }
+
+        // Premeštaj ili teren od–do za izabranog radnika; preklopljeni periodi se skraćuju (OsobljeStanicaRepo.Dodaj).
+        private void DodajPeriod()
+        {
+            int? d = IzabranaOsoba, s = poljaPeriod.IzabranID("StanicaID");
+            if (!OsobljeStanicaRepo.Postoji) { EkranOP.Poruka(this, "U bazi nema tabele OP_OsobljeStanica. Pokrenite skriptu OP_053."); return; }
+            if (!d.HasValue || !s.HasValue) { EkranOP.Poruka(this, "Izaberite radnika u tabeli i stanicu."); return; }
+            DateTime od = poljaPeriod.DatumVreme("Od").Date;
+            DateTime? doDatuma = poljaPeriod.DatumIliNull("Do")?.Date;
+            if (doDatuma < od) { EkranOP.Poruka(this, "Kraj perioda ne može biti pre početka. Za period bez kraja ostavite „Do“ prazno."); return; }
+            string vrsta = poljaPeriod.Tekst("Vrsta") == "Teren" ? OsobljeStanicaRepo.Teren : OsobljeStanicaRepo.Premestaj;
+            string napomena = poljaPeriod.TekstIliNull("Napomena");
+            if (EkranOP.Izvrsi(this, () => OsobljeStanicaRepo.Dodaj(d.Value, s.Value, od, doDatuma, vrsta, napomena)))
+            {
+                var _ = Osvezi();
+            }
+        }
+
+        private void ObrisiPeriod()
+        {
+            DataRow r = EkranOP.Izabran(tabPeriodi);
+            if (r == null) { EkranOP.Poruka(this, "Izaberite period u tabeli."); return; }
+            if (!EkranOP.Potvrdi(this, "Obrisati period " + Convert.ToString(r["Vrsta"]).ToLowerInvariant() + " " + Convert.ToString(r["Stanica"]) + " od " + Convert.ToDateTime(r["Od"]).ToString("dd.MM.yyyy") + "?")) return;
+            int id = Convert.ToInt32(r["ID"]);
+            if (EkranOP.Izvrsi(this, () => OsobljeStanicaRepo.Obrisi(id)))
+            {
+                var _ = Osvezi();
+            }
         }
 
         private static bool Bit(DataRow r, string kolona, DataRowVersion verzija = DataRowVersion.Current)
@@ -359,6 +398,7 @@ namespace Saobracaj.Planiranje.Forme
                 int? m = IdIliNull(o, "MaticnaStanicaID"), t = IdIliNull(o, "TerenStanicaID");
                 if (m.HasValue) ids.Add(m.Value);
                 if (t.HasValue && Bit(o, "Teren")) ids.Add(t.Value);
+                foreach (PeriodStanice p in periodiOsoba[Convert.ToInt32(o["DeSifra"])]) ids.Add(p.StanicaID);
             }
             var stanice = ids.Select(id => new StavkaStanice { ID = id, Naziv = nazivi.ContainsKey(id) ? nazivi[id] : "stanica ID " + id })
                 .OrderBy(s => s.Naziv, StringComparer.Create(Srpski, true)).ToList();
@@ -388,7 +428,9 @@ namespace Saobracaj.Planiranje.Forme
             var s = cbStanica.SelectedItem as StavkaStanice;
             if (s == null || (!s.BezMaticne && !s.ID.HasValue)) return true;
             if (s.BezMaticne) return r.IsNull("MaticnaStanicaID");
-            return IdIliNull(r, "MaticnaStanicaID") == s.ID || (Bit(r, "Teren") && IdIliNull(r, "TerenStanicaID") == s.ID);
+            // Matična, stanica na terenu ili stanica premeštaja/terena po periodu od danas nadalje (pravilo 8.14).
+            return IdIliNull(r, "MaticnaStanicaID") == s.ID || (Bit(r, "Teren") && IdIliNull(r, "TerenStanicaID") == s.ID)
+                || periodiOsoba[Convert.ToInt32(r["DeSifra"])].Any(p => p.StanicaID == s.ID);
         }
 
         // Filteri iznad grida: Aktivni/Svi, uloge (unija – radnik sa bilo kojom čekiranom ulogom) i deo imena.

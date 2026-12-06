@@ -45,16 +45,20 @@ namespace Saobracaj.Planiranje.Podaci
                 try
                 {
                     Db.Lock(c, tx, "OP_Task_" + t.ID);
+                    bool auto = TaskVrsteRepo.Ima(c, tx);
+                    if (o.Uloga == PonudaOsoblja.UlogaPomocnik && !auto)
+                        throw new InvalidOperationException("Radno mesto „Pomoćnik mašinovođe“ traži skriptu OP_054_TaskOsobljeAuto.sql na bazi.");
                     if (o.ID == 0)
-                        using (var cmd = Db.Command(c, tx,
-                            "INSERT planiranje.OP_TaskOsoblje (TaskID, Uloga, StanicaID, Od, Do, Napomena, Kreirao) VALUES (@t, @u, @s, @od, @do, @n, @k)",
-                            "@t", t.ID, "@u", o.Uloga, "@s", o.StanicaID, "@od", o.Od, "@do", o.Do, "@n", (object)o.Napomena, "@k", PlaniranjeDb.Korisnik))
-                            cmd.ExecuteNonQuery();
+                    {
+                        o.Izvor = TaskOsoba.IzvorRucno;
+                        UpisiMesto(c, tx, t.ID, o, auto);
+                    }
                     else
                     {
                         ProveriBezZadatka(c, tx, o);
+                        // Ručno izmenjeno automatsko mesto postaje ručno.
                         PlaniranjeDb.IzvrsiSaRowVer(c, tx,
-                            "UPDATE planiranje.OP_TaskOsoblje SET StanicaID=@s, Od=@od, Do=@do, Napomena=@n WHERE ID=@id AND RowVer=@rv",
+                            "UPDATE planiranje.OP_TaskOsoblje SET StanicaID=@s, Od=@od, Do=@do, Napomena=@n" + (auto ? ", Izvor=N'RUCNO'" : "") + " WHERE ID=@id AND RowVer=@rv",
                             "@s", o.StanicaID, "@od", o.Od, "@do", o.Do, "@n", (object)o.Napomena, "@id", o.ID, "@rv", o.RowVer);
                     }
                     Dogadjaj(c, tx, new[] { t }, "TASK_OSOBLJE", "Task " + t.ID + ": " + TaskOsoba.NazivUloge(o.Uloga) + " " + o.Od.ToString("dd.MM. HH:mm") + " – " + o.Do.ToString("dd.MM. HH:mm") + (o.ID == 0 ? " dodat." : " izmenjen."));
@@ -89,6 +93,132 @@ namespace Saobracaj.Planiranje.Podaci
             using (var cmd = Db.Command(c, tx, "SELECT COUNT(*) FROM planiranje.OP_Zadatak WHERE TaskOsobljeID = @id AND Status IN (N'POSLAT', N'PRIHVACEN')", "@id", o.ID))
                 if (Convert.ToInt32(cmd.ExecuteScalar()) > 0)
                     throw new InvalidOperationException(TaskOsoba.NazivUloge(o.Uloga) + ": zadatak je već poslat (" + o.Osoba + "). Prvo ga treba odbiti u Ponudi osoblja.");
+        }
+
+        private static bool ImaPoslatZadatak(SqlConnection c, SqlTransaction tx, int mestoId)
+        {
+            using (var cmd = Db.Command(c, tx, "SELECT COUNT(*) FROM planiranje.OP_Zadatak WHERE TaskOsobljeID = @id AND Status IN (N'POSLAT', N'PRIHVACEN')", "@id", mestoId))
+                return Convert.ToInt32(cmd.ExecuteScalar()) > 0;
+        }
+
+        // Izvor i lokomotiva se upisuju tek posle OP_054.
+        private static void UpisiMesto(SqlConnection c, SqlTransaction tx, int taskId, TaskOsoba o, bool auto)
+        {
+            using (var cmd = Db.Command(c, tx,
+                "INSERT planiranje.OP_TaskOsoblje (TaskID, Uloga, StanicaID, Od, Do, Napomena, Kreirao" + (auto ? ", Izvor, LokomotivaID" : "") + ") " +
+                "VALUES (@t, @u, @s, @od, @do, @n, @k" + (auto ? ", @iz, @lok" : "") + ")",
+                "@t", taskId, "@u", o.Uloga, "@s", o.StanicaID, "@od", o.Od, "@do", o.Do, "@n", (object)o.Napomena, "@k", PlaniranjeDb.Korisnik,
+                "@iz", o.Izvor ?? TaskOsoba.IzvorRucno, "@lok", (object)o.LokomotivaID))
+                cmd.ExecuteNonQuery();
+        }
+
+        private static void ObrisiMesto(SqlConnection c, SqlTransaction tx, int mestoId)
+        {
+            using (var cmd = Db.Command(c, tx,
+                "UPDATE planiranje.OP_Zadatak SET TaskOsobljeID = NULL WHERE TaskOsobljeID = @id; DELETE planiranje.OP_TaskOsoblje WHERE ID = @id", "@id", mestoId))
+                cmd.ExecuteNonQuery();
+        }
+
+        // Vrsta i oznaka da je task popunjen po pravilima (prvo popunjavanje ostaje upisano).
+        private static void OznaciPopunjen(SqlConnection c, SqlTransaction tx, int taskId, string vrsta)
+        {
+            using (var cmd = Db.Command(c, tx,
+                "UPDATE planiranje.OP_Task SET VrstaTaska = @v, OsobljePopunjeno = ISNULL(OsobljePopunjeno, SYSDATETIME()), OsobljePopunio = ISNULL(OsobljePopunio, @k) WHERE ID = @id",
+                "@v", (object)vrsta, "@k", PlaniranjeDb.Korisnik, "@id", taskId))
+                cmd.ExecuteNonQuery();
+        }
+
+        // Pravilo 8.15: pri nastanku taska (izbor rute, split, spajanje) radna mesta se dodaju sama, jednom po tasku,
+        // samo aktivnom tasku sa polaskom. Postojeća mesta ostaju, a dodaju se ona koja nedostaju.
+        private static void PopuniAutomatski(SqlConnection c, SqlTransaction tx, IEnumerable<int> taskovi)
+        {
+            if (!TaskVrsteRepo.Ima(c, tx)) return;
+            PravilaOsoblja pravila = null;
+            foreach (int id in taskovi)
+            {
+                TaskOP t = Ucitaj(c, tx, "SELECT @id", false, "@id", id).FirstOrDefault();
+                if (t == null || !t.AktivanPlan || t.OsobljePopunjeno.HasValue || !t.Od.HasValue || !t.Otvoren) continue;
+                if (pravila == null) pravila = TaskVrsteRepo.Ucitaj(c, tx);
+                string vrsta = RadnaMestaTaska.Vrsta(t, pravila);
+                if (vrsta == null) continue;
+                List<TaskOsoba> nova = RadnaMestaTaska.Predlog(t, vrsta, pravila, new List<string>()).Where(x => x.Ukljuceno).Select(x => x.Mesto).ToList();
+                foreach (TaskOsoba m in nova) UpisiMesto(c, tx, t.ID, m, true);
+                OznaciPopunjen(c, tx, t.ID, vrsta);
+                if (nova.Count > 0)
+                    Dogadjaj(c, tx, new[] { t }, "TASK_OSOBLJE", "Task " + t.ID + " (" + pravila.NazivVrste(vrsta) + "): automatski dodato radnih mesta: " + nova.Count + ".");
+            }
+        }
+
+        // Dugme „Popuni radna mesta“: vrsta koju je korisnik potvrdio i izabrana mesta; postojeća se ne menjaju.
+        internal static void PopuniOsoblje(TaskOP t, string vrsta, List<TaskOsoba> mesta)
+        {
+            if (t.Status == StatusTaska.Storniran || t.Status == StatusTaska.Zavrsen)
+                throw new InvalidOperationException("Task " + t.ID + " je " + StatusTaska.Naziv(t.Status).ToLowerInvariant() + ".");
+            if (!t.AktivanPlan) throw new InvalidOperationException("Task " + t.ID + ": " + UslovAktivan);
+            using (var c = Db.Open())
+            using (var tx = c.BeginTransaction())
+            {
+                try
+                {
+                    if (!TaskVrsteRepo.Ima(c, tx)) throw new InvalidOperationException("Popunjavanje radnih mesta traži skriptu OP_054_TaskOsobljeAuto.sql na bazi.");
+                    Db.Lock(c, tx, "OP_Task_" + t.ID);
+                    foreach (TaskOsoba m in mesta)
+                    {
+                        if (m.Do <= m.Od) throw new InvalidOperationException(TaskOsoba.NazivUloge(m.Uloga) + ": kraj radnog mesta mora biti posle početka.");
+                        m.Izvor = TaskOsoba.IzvorAuto;
+                        UpisiMesto(c, tx, t.ID, m, true);
+                    }
+                    OznaciPopunjen(c, tx, t.ID, vrsta);
+                    Dogadjaj(c, tx, new[] { t }, "TASK_OSOBLJE", "Task " + t.ID + ": popunjena radna mesta (" + vrsta + "), dodato: " + mesta.Count + ".");
+                    tx.Commit();
+                }
+                catch { tx.Rollback(); throw; }
+            }
+        }
+
+        // Na svaku lokomotivu taska ide jedan mašinovođa: za vučnu je u pravilima vrste, a za svaku dodatnu se dodaje ovde.
+        // Mesto lokomotive koja je skinuta ili postala vučna prelazi na dodatnu lokomotivu bez mašinovođe, a višak se briše
+        // ako mu zadatak nije poslat. Mašinovođa koga je korisnik uklonio za lokomotivu koja ostaje ne vraća se (samo upozorenje).
+        private static void UskladiMasinovodje(SqlConnection c, SqlTransaction tx, TaskOP t, List<TaskLokomotiva> stare, List<TaskLokomotiva> nove, List<string> upozorenja)
+        {
+            TaskOP sada = Ucitaj(c, tx, "SELECT @id", true, "@id", t.ID).FirstOrDefault();
+            if (sada == null) return;
+            List<TaskLokomotiva> dodatne = nove.Where(l => l.Uloga != TaskLokomotiva.Vucna).ToList();
+            List<TaskOsoba> vezana = sada.Osoblje.Where(o => o.LokomotivaID.HasValue).ToList();
+            List<TaskOsoba> slobodna = vezana.Where(o => !dodatne.Any(l => l.LokomotivaID == o.LokomotivaID)).ToList();
+            foreach (TaskLokomotiva l in dodatne.Where(l => !vezana.Any(o => o.LokomotivaID == l.LokomotivaID)))
+            {
+                TaskOsoba m = RadnaMestaTaska.MasinovodjaLokomotive(t, l);
+                TaskOsoba prenos = slobodna.FirstOrDefault(o => !ImaPoslatZadatak(c, tx, o.ID));
+                if (prenos != null)
+                {
+                    slobodna.Remove(prenos);
+                    using (var cmd = Db.Command(c, tx, "UPDATE planiranje.OP_TaskOsoblje SET LokomotivaID = @l, Napomena = @n WHERE ID = @id",
+                        "@l", l.LokomotivaID, "@n", m.Napomena, "@id", prenos.ID))
+                        cmd.ExecuteNonQuery();
+                }
+                else if (!stare.Any(x => x.LokomotivaID == l.LokomotivaID))
+                {
+                    if (m.Do > m.Od) UpisiMesto(c, tx, t.ID, m, true);
+                }
+                else upozorenja.Add("Lokomotiva " + l.Broj + " nema mašinovođu.");
+            }
+            foreach (TaskOsoba o in slobodna)
+            {
+                if (ImaPoslatZadatak(c, tx, o.ID))
+                    upozorenja.Add(TaskOsoba.NazivUloge(o.Uloga) + (o.Napomena != null ? " (" + o.Napomena + ")" : "") + ": zadatak je već poslat (" + o.Osoba
+                        + "), pa mesto ostaje. Zadatak treba odbiti u Ponudi osoblja.");
+                else ObrisiMesto(c, tx, o.ID);
+            }
+            // Pomoćnik prati vučnu lokomotivu, ali se ne dodaje sam: samo upozorenje.
+            if (nove.Any(l => l.Uloga == TaskLokomotiva.Vucna) && !sada.Osoblje.Any(o => o.Uloga == PonudaOsoblja.UlogaPomocnik))
+            {
+                PravilaOsoblja pravila = TaskVrsteRepo.Ucitaj(c, tx);
+                var provera = new TaskOP { ID = t.ID, Lokomotive = nove, Stanice = sada.Stanice, VrstaTaska = sada.VrstaTaska };
+                string vrsta = RadnaMestaTaska.Vrsta(provera, pravila);
+                if (pravila.PogonVucne(provera) == "D" && pravila.Pravila.Any(p => p.VrstaTaska == vrsta && p.Uloga == PonudaOsoblja.UlogaPomocnik))
+                    upozorenja.Add("Vučna lokomotiva je dizel, a task nema pomoćnika mašinovođe. Dodajte ga dugmetom „Popuni radna mesta“.");
+            }
         }
 
         internal static List<TaskOP> ZaNajavu(int najavaId, bool saStorniranim)
@@ -127,10 +257,10 @@ namespace Saobracaj.Planiranje.Podaci
         private static List<TaskOP> Ucitaj(SqlConnection c, SqlTransaction tx, string idUpit, bool saStorniranim, params object[] args)
         {
             var poId = new Dictionary<int, TaskOP>();
-            bool aktivan = ImaAktivanPlan(c, tx);
+            bool aktivan = ImaAktivanPlan(c, tx), auto = TaskVrsteRepo.Ima(c, tx);
             foreach (DataRow r in Db.Table(c, tx,
                 "SELECT t.ID, t.Km, t.BrutoT, t.BrojKola, t.DuzinaM, t.TipKola, t.ETD, t.ATD, t.ETA, t.ATA, t.Status, t.Nastanak, t.OpisRute, t.Napomena, t.TrajanjeMin, t.RowVer" +
-                (aktivan ? ", t.AktivanPlan " : " ") +
+                (aktivan ? ", t.AktivanPlan" : "") + (auto ? ", t.VrstaTaska, t.OsobljePopunjeno " : " ") +
                 "FROM planiranje.OP_Task t WHERE t.ID IN (" + idUpit + ")" + (saStorniranim ? "" : " AND t.Status <> N'STORNIRAN'"), args).Rows)
                 poId[Convert.ToInt32(r["ID"])] = new TaskOP
                 {
@@ -150,7 +280,9 @@ namespace Saobracaj.Planiranje.Podaci
                     Napomena = r.IsNull("Napomena") ? null : Convert.ToString(r["Napomena"]),
                     RowVer = (byte[])r["RowVer"],
                     TrajanjeMin = PlanRepo.Ceo(r, "TrajanjeMin"),
-                    AktivanPlan = !aktivan || r.IsNull("AktivanPlan") || Convert.ToBoolean(r["AktivanPlan"])
+                    AktivanPlan = !aktivan || r.IsNull("AktivanPlan") || Convert.ToBoolean(r["AktivanPlan"]),
+                    VrstaTaska = !auto || r.IsNull("VrstaTaska") ? null : Convert.ToString(r["VrstaTaska"]),
+                    OsobljePopunjeno = auto ? PlanRepo.Dat(r, "OsobljePopunjeno") : null
                 };
             if (poId.Count == 0) return new List<TaskOP>();
 
@@ -183,7 +315,8 @@ namespace Saobracaj.Planiranje.Podaci
                     t.Lokomotive.Add(new TaskLokomotiva { LokomotivaID = Convert.ToInt32(r["LokomotivaID"]), Uloga = Convert.ToString(r["Uloga"]), Broj = Convert.ToString(r["Broj"]).Trim() });
             // Radna mesta, sa osobom iz aktivnog zadatka (inače poslednjeg).
             foreach (DataRow r in Db.Table(c, tx,
-                "SELECT o.ID, o.TaskID, o.Uloga, o.StanicaID, o.Od, o.Do, o.Napomena, o.RowVer, z.Status AS StatusZadatka, os.Naziv AS Osoba " +
+                "SELECT o.ID, o.TaskID, o.Uloga, o.StanicaID, o.Od, o.Do, o.Napomena, o.RowVer, z.Status AS StatusZadatka, os.Naziv AS Osoba" +
+                (auto ? ", o.Izvor, o.LokomotivaID " : " ") +
                 "FROM planiranje.OP_TaskOsoblje o " +
                 "OUTER APPLY (SELECT TOP 1 x.Status, x.DeSifra FROM planiranje.OP_Zadatak x WHERE x.TaskOsobljeID = o.ID " +
                 "ORDER BY CASE WHEN x.Status IN (N'POSLAT', N'PRIHVACEN') THEN 0 ELSE 1 END, x.ID DESC) z " +
@@ -201,7 +334,9 @@ namespace Saobracaj.Planiranje.Podaci
                         Napomena = r.IsNull("Napomena") ? null : Convert.ToString(r["Napomena"]),
                         RowVer = (byte[])r["RowVer"],
                         StatusZadatka = r.IsNull("StatusZadatka") ? null : Convert.ToString(r["StatusZadatka"]),
-                        Osoba = r.IsNull("Osoba") ? null : Convert.ToString(r["Osoba"]).Trim()
+                        Osoba = r.IsNull("Osoba") ? null : Convert.ToString(r["Osoba"]).Trim(),
+                        Izvor = auto ? Convert.ToString(r["Izvor"]) : TaskOsoba.IzvorRucno,
+                        LokomotivaID = auto ? PlanRepo.Ceo(r, "LokomotivaID") : null
                     });
 
             // Redosled po najavi i ruti: deo rute (KmOd), pa redni broj bruto dela; broj taska ne određuje redosled.
@@ -244,6 +379,7 @@ namespace Saobracaj.Planiranje.Podaci
                     Prenumerisi(c, tx, najava);
                     Dogadjaj(c, tx, new[] { novi }, "TASK_NOV", "Task " + id + ": " + novi.OpisRute
                         + (postojeci.Count > 0 ? " Stornirani taskovi: " + string.Join(", ", postojeci.Select(p => p.ID)) + "." : ""));
+                    PopuniAutomatski(c, tx, new[] { id });
                     tx.Commit();
                     return id;
                 }
@@ -293,6 +429,8 @@ namespace Saobracaj.Planiranje.Podaci
                     Dogadjaj(c, tx, new[] { stari }, "TASK_RUTA", "Task " + stari.ID + ": " + novi.OpisRute);
                     // Nova ruta menja trajanje: ETA ovog taska i polasci sledećih.
                     PreracunajNiz(c, tx, stari);
+                    // Početni task posle izbora rute; već popunjen task se ne dira.
+                    PopuniAutomatski(c, tx, new[] { stari.ID });
                     tx.Commit();
                 }
                 catch { tx.Rollback(); throw; }
@@ -330,6 +468,8 @@ namespace Saobracaj.Planiranje.Podaci
                     // Vremena novih delova i taskova posle njih idu nizom od prvog novog dela.
                     foreach (TaskNajavaDeo n in novi.SelectMany(x => x.Najave).GroupBy(x => new { x.NajavaID, P = x.PosaoID ?? 0 }).Select(g => g.First()))
                         PreracunajNiz(c, tx, n.NajavaID, n.PosaoID, ids);
+                    // Posle preračuna vremena, da radna mesta dobiju vremena novih delova.
+                    PopuniAutomatski(c, tx, ids);
                     Dogadjaj(c, tx, izvorni.Concat(novi), "TASK_" + vrsta, NastanakTaska.Naziv(vrsta) + ": task " + string.Join(", ", izvorni.Select(x => x.ID))
                         + " → " + string.Join(", ", ids) + ".");
                     tx.Commit();
@@ -401,8 +541,10 @@ namespace Saobracaj.Planiranje.Podaci
         }
 
         // Jedna vučna, ostale potisak; preklapanje sa drugim taskom ili kalendarom lokomotive se ne može potvrditi.
-        internal static void SacuvajLokomotive(TaskOP t, List<TaskLokomotiva> lokomotive)
+        // Posle OP_054 svaka dodatna lokomotiva dobija mašinovođu (pravilo 8.15); vraća upozorenja za korisnika.
+        internal static List<string> SacuvajLokomotive(TaskOP t, List<TaskLokomotiva> lokomotive)
         {
+            var upozorenja = new List<string>();
             // Neaktivnom tasku se lokomotive samo uklanjaju.
             if (!t.AktivanPlan && lokomotive.Count > 0) throw new InvalidOperationException("Task " + t.ID + ": " + UslovAktivan);
             if (lokomotive.Count > 0 && lokomotive.Count(l => l.Uloga == TaskLokomotiva.Vucna) != 1)
@@ -425,10 +567,12 @@ namespace Saobracaj.Planiranje.Podaci
                     PlaniranjeDb.IzvrsiSaRowVer(c, tx, "UPDATE planiranje.OP_Task SET Izmenio=@k, Izmenjeno=SYSDATETIME() WHERE ID=@id AND RowVer=@rv",
                         "@k", PlaniranjeDb.Korisnik, "@id", t.ID, "@rv", t.RowVer);
                     Dogadjaj(c, tx, new[] { t }, "TASK_LOKOMOTIVE", "Task " + t.ID + ": " + (lokomotive.Count == 0 ? "bez lokomotiva" : OpisLokomotiva(lokomotive)) + ".");
+                    if (TaskVrsteRepo.Ima(c, tx)) UskladiMasinovodje(c, tx, t, t.Lokomotive, lokomotive, upozorenja);
                     tx.Commit();
                 }
                 catch { tx.Rollback(); throw; }
             }
+            return upozorenja;
         }
 
         internal static string OpisLokomotiva(IEnumerable<TaskLokomotiva> lokomotive)

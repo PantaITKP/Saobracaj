@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Saobracaj.Planiranje.Podaci;
+using Saobracaj.Planiranje.Pravila;
 
 namespace Saobracaj.Planiranje.Forme
 {
@@ -38,8 +39,24 @@ namespace Saobracaj.Planiranje.Forme
                 EkranOP.Poruka(this, "Početak unesite u obliku ČČ:MM, na primer 07:00.");
                 return;
             }
-            bool uspeh = EkranOP.Izvrsi(this, () => TurnusiRepo.Sacuvaj(polja.ID, naziv, pocetak, polja.CeoBroj("TrajanjeMin"), polja.CeoBroj("DanaRada"), polja.CeoBroj("DanaOdmora"), polja.Cek("Nocna"), polja.Cek("Aktivan")));
+            // Obrazac (pravilo 8.8a): velika slova i bez razmaka, pa provera kao CK_OP_Turnus_Obrazac.
+            string obrazac = polja.Tekst("Obrazac").Replace(" ", "").ToUpperInvariant();
+            string greska;
+            if (obrazac.Length > 0 && !Turnusi.Proveri(obrazac, out greska)) { EkranOP.Poruka(this, greska); return; }
+            if (obrazac.Length > 0 && polja.CeoBroj("TrajanjeMin") > 720 && obrazac.Contains("N"))
+            {
+                EkranOP.Poruka(this, "Noćna iz obrasca počinje kad se dnevna završi i traje isto toliko, pa trajanje smene sa D i N u obrascu može biti najviše 720 minuta.");
+                return;
+            }
+            bool uspeh = EkranOP.Izvrsi(this, () => TurnusiRepo.Sacuvaj(polja.ID, naziv, pocetak, polja.CeoBroj("TrajanjeMin"), polja.CeoBroj("DanaRada"), polja.CeoBroj("DanaOdmora"), polja.Cek("Nocna"), polja.Cek("Aktivan"), obrazac.Length == 0 ? null : obrazac));
             if (uspeh) { var _ = Osvezi(); }
+        }
+
+        private void UvozIzExcela()
+        {
+            using (var d = new DijalogUvozTurnusa())
+                d.ShowDialog(this);
+            var _ = Osvezi();
         }
 
         private async Task Generisi()

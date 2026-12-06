@@ -51,6 +51,9 @@ namespace Saobracaj.Planiranje.Podaci
                         PeriodicniIspit = !r.IsNull("PeriodicniIspit") && Convert.ToBoolean(r["PeriodicniIspit"]),
                         Skolovanje = !r.IsNull("Skolovanje") && Convert.ToBoolean(r["Skolovanje"])
                     });
+                // Pravilo 8.14: premeštaj i teren po periodu; matična i polazna stanica se računaju na dan.
+                ILookup<int, PeriodStanice> periodi = OsobljeStanicaRepo.ZaPeriod(sireOd, sireDo).ToLookup(p => p.DeSifra);
+                foreach (OsobaPlan o in k.Osobe) o.Periodi = periodi[o.DeSifra].ToList();
                 // Dorada 2: poznavanje pruge sa delom Od–Do; ponuda proverava svaku deonicu puta.
                 foreach (DataRow r in Db.Table(c, null, "SELECT DeSifra, PrugaID, VaziDo, OdStanicaID, DoStanicaID FROM planiranje.OP_OsobljePruga").Rows)
                     k.Kvalifikacije.Add(new KvalifikacijaOsobe
@@ -63,8 +66,14 @@ namespace Saobracaj.Planiranje.Podaci
                 // Dorada 2: poznavanje serija je OP_OsobljeLokomotiva (LokomotivaID = ID serije, posle OP_042); OP_OsobljeSerija se više ne čita.
                 foreach (DataRow r in Db.Table(c, null, "SELECT DeSifra, LokomotivaID AS SerijaID, VaziDo FROM planiranje.OP_OsobljeLokomotiva").Rows)
                     k.Kvalifikacije.Add(new KvalifikacijaOsobe { DeSifra = Convert.ToInt32(r["DeSifra"]), Vrsta = "SERIJA", SerijaID = PlanRepo.Ceo(r, "SerijaID"), VaziDo = PlanRepo.Dat(r, "VaziDo") });
-                foreach (DataRow r in Db.Table(c, null, "SELECT DeSifra, Datum, Vrsta, Od, Do, LokacijaPosleStanicaID FROM planiranje.OP_Smena WHERE Datum >= @od AND Datum < @do", "@od", sireOd, "@do", sireDo).Rows)
-                    k.Smene.Add(new SmenaOsobe { DeSifra = Convert.ToInt32(r["DeSifra"]), Datum = Convert.ToDateTime(r["Datum"]), Vrsta = Txt(r, "Vrsta"), Od = PlanRepo.Dat(r, "Od"), Do = PlanRepo.Dat(r, "Do"), LokacijaPosleID = PlanRepo.Ceo(r, "LokacijaPosleStanicaID") });
+                // Razlog i UmestoDeSifra postoje posle OP_053 (kao i OP_OsobljeStanica).
+                string rucno = OsobljeStanicaRepo.Postoji ? ", Razlog, UmestoDeSifra" : ", CAST(NULL AS nvarchar(200)) AS Razlog, CAST(NULL AS int) AS UmestoDeSifra";
+                foreach (DataRow r in Db.Table(c, null, "SELECT DeSifra, Datum, Vrsta, Od, Do, LokacijaPosleStanicaID, Izvor" + rucno + " FROM planiranje.OP_Smena WHERE Datum >= @od AND Datum < @do", "@od", sireOd, "@do", sireDo).Rows)
+                    k.Smene.Add(new SmenaOsobe
+                    {
+                        DeSifra = Convert.ToInt32(r["DeSifra"]), Datum = Convert.ToDateTime(r["Datum"]), Vrsta = Txt(r, "Vrsta"), Od = PlanRepo.Dat(r, "Od"), Do = PlanRepo.Dat(r, "Do"),
+                        LokacijaPosleID = PlanRepo.Ceo(r, "LokacijaPosleStanicaID"), Izvor = Txt(r, "Izvor"), Razlog = Txt(r, "Razlog"), UmestoDeSifra = PlanRepo.Ceo(r, "UmestoDeSifra")
+                    });
                 foreach (DataRow r in Db.Table(c, null, "SELECT DeSifra, Vrsta, [Od], [Do] FROM planiranje.OP_vOdsustvo WHERE [Od] < @do AND [Do] >= @od AND [Od] IS NOT NULL AND [Do] IS NOT NULL", "@od", sireOd, "@do", sireDo).Rows)
                     k.Odsustva.Add(new OdsustvoOsobe { DeSifra = Convert.ToInt32(r["DeSifra"]), Vrsta = Txt(r, "Vrsta"), Od = Convert.ToDateTime(r["Od"]), Do = Convert.ToDateTime(r["Do"]) });
                 k.Zadaci = Zadaci(c, null, "z.Od < @do AND z.Do > @od", "@od", sireOd, "@do", sireDo);

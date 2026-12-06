@@ -2370,6 +2370,8 @@
     <Compile Include="Planiranje\Pravila\ParametriPravila.cs" />
     <Compile Include="Planiranje\Forme\EkranOP.cs" />
     <Compile Include="Planiranje\Podaci\TurnusiRepo.cs" />
+    <Compile Include="Planiranje\Podaci\OsobljeStanicaRepo.cs" />
+    <Compile Include="Planiranje\Podaci\SmeneRepo.cs" />
     <Compile Include="Planiranje\Podaci\TablicaMasaRepo.cs" />
     <Compile Include="Planiranje\Podaci\CenovnikRepo.cs" />
     <Compile Include="Planiranje\Podaci\PonudeRepo.cs" />
@@ -2398,6 +2400,7 @@
     <Compile Include="Planiranje\Podaci\TmpCimRepo.cs" />
     <Compile Include="Planiranje\Podaci\TmpNajavaRepo.cs" />
     <Compile Include="Planiranje\Pravila\Turnusi.cs" />
+    <Compile Include="Planiranje\Pravila\TurnusExcel.cs" />
     <Compile Include="Planiranje\Pravila\XlsxCitac.cs" />
     <Compile Include="Planiranje\Pravila\RazlikeTrasa.cs" />
     <Compile Include="Planiranje\Pravila\RegistarSifre.cs" />
@@ -2467,8 +2470,20 @@
     <Compile Include="Planiranje\Forme\frmOPGanttTaskova.cs">
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="Planiranje\Forme\frmOPGanttTaskova.Uredjivanje.cs">
+      <DependentUpon>frmOPGanttTaskova.cs</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="Planiranje\Podaci\TaskRepo.cs" />
+    <Compile Include="Planiranje\Podaci\TaskVrsteRepo.cs" />
+    <Compile Include="Planiranje\Pravila\RadnaMestaTaska.cs" />
+    <Compile Include="Planiranje\Forme\DijalogPopuniMesta.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="Planiranje\Forme\DijalogSplitRute.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Planiranje\Forme\DijalogUvozTurnusa.cs">
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="Planiranje\Forme\frmOPTaskovi.cs">

@@ -140,7 +140,10 @@ namespace Saobracaj.Planiranje.Forme
                 DateTime pon = Ponedeljak;
                 string uloga = o.Masinovodja && o.Pregledac ? "Mašinovođa, pregledač" : o.Masinovodja ? "Mašinovođa" : o.Pregledac ? "Pregledač" : "–";
                 IEnumerable<string> redovi = t.Rows.Cast<DataRow>().Select(r => string.Join(" · ", r.ItemArray.Where(x => x != null && x != DBNull.Value && !(x is byte[]) && !(x is int)).Select(Convert.ToString)));
-                lblOsoba.Text = o.Naziv + "\nUloga: " + uloga + "\nMatična lokacija: " + kontekst.Plan.Naziv(o.MaticnaID) + (o.Teren && o.TerenID.HasValue ? "\nNa terenu: " + kontekst.Plan.Naziv(o.TerenID) : "") + "\nTurnus: " + (o.Turnus ?? "–") + "\nKvalifikacije:\n" + (t.Rows.Count == 0 ? "nema" : string.Join("\n", redovi));
+                PeriodStanice danas = o.PeriodNa(DateTime.Today);
+                string period = danas != null ? "\n" + (danas.Vrsta == "TEREN" ? "Na terenu: " : "Premešten u: ") + kontekst.Plan.Naziv(danas.StanicaID) + (danas.Do.HasValue ? " do " + danas.Do.Value.ToString("dd.MM.yyyy") : "")
+                    : o.StariTeren ? "\nNa terenu: " + kontekst.Plan.Naziv(o.TerenID) : "";
+                lblOsoba.Text = o.Naziv + "\nUloga: " + uloga + "\nMatična lokacija: " + kontekst.Plan.Naziv(o.MaticnaID) + period + "\nTurnus: " + (o.Turnus ?? "–") + "\nKvalifikacije:\n" + (t.Rows.Count == 0 ? "nema" : string.Join("\n", redovi));
                 List<ZadatakOsobe> z = kontekst.Zadaci.Where(x => x.DeSifra == o.DeSifra && x.Aktivan && x.Od >= pon && x.Od < pon.AddDays(7)).ToList();
                 ZadatakOsobe poslednji = z.OrderByDescending(x => x.Do).FirstOrDefault();
                 lblZauzetost.Text = z.Count == 0 ? "Nema zadataka ove nedelje." : string.Join("\n", z.Select(x => "Najava " + x.BrojNajave + ": " + x.Od.ToString("dd.MM. HH:mm") + " – " + x.Do.ToString("HH:mm")))

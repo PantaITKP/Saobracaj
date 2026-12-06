@@ -13,6 +13,7 @@ namespace Saobracaj.Planiranje.Forme
                 .Broj("TrajanjeMin", "Trajanje (min)", 0, 1440)
                 .Broj("DanaRada", "Dana rada", 0, 60)
                 .Broj("DanaOdmora", "Dana odmora", 0, 60)
+                .Tekst("Obrazac", "Obrazac (npr. D,N,-,-)")
                 .Cekiranja("Nocna", "Noćna", "Aktivan", "Aktivan")
                 .Podrazumevano("Aktivan", true)
                 .Podrazumevano("TrajanjeMin", 720)
@@ -21,7 +22,10 @@ namespace Saobracaj.Planiranje.Forme
                 .Dugmad(
                     EkranOP.Dugme("Nov", (s, e) => { tabela.ClearSelection(); polja.Popuni(null); }),
                     EkranOP.Dugme("Sačuvaj", (s, e) => Sacuvaj()),
-                    EkranOP.Dugme("Osveži", (s, e) => { var _ = Osvezi(); }));
+                    EkranOP.Dugme("Osveži", (s, e) => { var _ = Osvezi(); }),
+                    EkranOP.Dugme("Uvoz iz Excela", (s, e) => UvozIzExcela()));
+            polja.Kartica.Tekst(new System.Windows.Forms.Label { Text = "Obrazac: oznake dana odvojene zarezom, D dnevna, N noćna, - slobodan (najviše 31 dan). Prvi dan obrasca je „Prvi radni dan“ dodele. " +
+                "D počinje u „Početak“, N kad se dnevna završi (07:00 + 12 h = 19:00), obe traju „Trajanje“. Sa obrascem se „Dana rada“, „Dana odmora“ i „Noćna“ ne koriste; prazan obrazac = turnus kao do sada." });
             tabela.SelectionChanged += (s, e) => { if (tabela.SelectedRows.Count > 0) polja.Popuni(EkranOP.Izabran(tabela)); };
 
             poljaGen.Datum("Od", "Od")

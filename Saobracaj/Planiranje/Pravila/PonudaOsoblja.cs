@@ -23,6 +23,32 @@ namespace Saobracaj.Planiranje.Pravila
         internal bool Teren;
         internal int? TerenID;
         internal int? PolaznaID { get { return Teren && TerenID.HasValue ? TerenID : MaticnaID; } }
+        // Pravilo 8.14: premeštaj i teren po periodu (OP_OsobljeStanica, OP_053); prazno bez perioda ili na bazi bez OP_053.
+        internal List<PeriodStanice> Periodi = new List<PeriodStanice>();
+
+        // Period koji pokriva dan (kasniji početak ima prednost, kao OP_fMaticnaNaDan).
+        internal PeriodStanice PeriodNa(DateTime dan)
+        {
+            return Periodi.Where(p => p.Pokriva(dan)).OrderByDescending(p => p.Od).ThenByDescending(p => p.ID).FirstOrDefault();
+        }
+
+        // Matična stanica na dan: period (premeštaj ili teren), inače stalna matična.
+        internal int? MaticnaNa(DateTime dan)
+        {
+            PeriodStanice p = PeriodNa(dan);
+            return p != null ? p.StanicaID : MaticnaID;
+        }
+
+        // Polazna stanica na dan (blizina, prevoz, „Samo domicilna“): matična na dan; stari Teren važi samo dok radnik
+        // nema nijedan TEREN period (pre prenosa iz OP_053).
+        internal int? PolaznaNa(DateTime dan)
+        {
+            PeriodStanice p = PeriodNa(dan);
+            if (p != null) return p.StanicaID;
+            return StariTeren ? TerenID : MaticnaID;
+        }
+
+        internal bool StariTeren { get { return Teren && TerenID.HasValue && !Periodi.Any(x => x.Vrsta == "TEREN"); } }
         internal string Turnus;
         internal bool Auto;
         internal bool SamoDomicilna;
@@ -31,6 +57,29 @@ namespace Saobracaj.Planiranje.Pravila
         internal bool Lekarski;
         internal bool PeriodicniIspit;
         internal bool Skolovanje;
+        // Datum isteka najnovijeg lekarskog pregleda (dbo.ZdravPreg), kad je poznat; gantogram osoblja proverava po datumu smene.
+        internal DateTime? LekarskiDo;
+
+        // Važeći lekarski na dan: čekiran Lekarski, a ako je rok poznat, dan nije posle isteka (važi i na dan isteka).
+        internal bool VaziLekarski(DateTime dan)
+        {
+            return Lekarski && (!LekarskiDo.HasValue || dan.Date <= LekarskiDo.Value.Date);
+        }
+    }
+
+    // Jedan period iz planiranje.OP_OsobljeStanica: premeštaj (PREMESTAJ) ili teren (TEREN) od–do.
+    internal sealed class PeriodStanice
+    {
+        internal int ID;
+        internal int DeSifra;
+        internal int StanicaID;
+        internal DateTime Od;
+        // Prazno = do daljeg.
+        internal DateTime? Do;
+        internal string Vrsta;
+        internal string Napomena;
+
+        internal bool Pokriva(DateTime dan) { return Od <= dan.Date && (!Do.HasValue || Do.Value >= dan.Date); }
     }
 
     internal sealed class KvalifikacijaOsobe
@@ -62,6 +111,10 @@ namespace Saobracaj.Planiranje.Pravila
         internal DateTime? Od;
         internal DateTime? Do;
         internal int? LokacijaPosleID;
+        // TURNUS ili RUCNO; ručna izmena sa gantograma ima razlog, a zamena i radnika umesto koga radi (OP_053).
+        internal string Izvor;
+        internal string Razlog;
+        internal int? UmestoDeSifra;
     }
 
     internal sealed class OdsustvoOsobe
@@ -174,6 +227,8 @@ namespace Saobracaj.Planiranje.Pravila
         internal const string UlogaVozovodja = "VOZOVODJA";
         internal const string UlogaMasinovodjaManevra = "MASINOVODJA_MANEVRA";
         internal const string UlogaOstalo = "OSTALO";
+        // OP_054: nudi se osobama sa oznakom Pomoćnik mašinovođe.
+        internal const string UlogaPomocnik = "POMOCNIK_MASINOVODJE";
 
         // Samo mašinovođa i pregledači imaju par i vozača iz osoblja (dorada 12).
         internal static bool ImaPrevoz(string uloga)
@@ -183,7 +238,7 @@ namespace Saobracaj.Planiranje.Pravila
 
         internal static bool OstaloMesto(string uloga)
         {
-            return uloga == UlogaManevrista || uloga == UlogaVozovodja || uloga == UlogaMasinovodjaManevra || uloga == UlogaOstalo;
+            return uloga == UlogaManevrista || uloga == UlogaVozovodja || uloga == UlogaMasinovodjaManevra || uloga == UlogaOstalo || uloga == UlogaPomocnik;
         }
 
         private static bool ImaUlogu(OsobaPlan o, string uloga)
@@ -193,6 +248,7 @@ namespace Saobracaj.Planiranje.Pravila
                 case UlogaManevrista: return o.Manevrista;
                 case UlogaVozovodja: return o.Vozovodja;
                 case UlogaMasinovodjaManevra: return o.MasinovodjaManevra;
+                case UlogaPomocnik: return o.Pomocnik;
                 default: return true;
             }
         }
@@ -481,15 +537,17 @@ namespace Saobracaj.Planiranje.Pravila
             return opis;
         }
 
-        // Stanica predaje poslednjeg zadatka, zatim lokacija posle smene, zatim polazna stanica (stanica na terenu dok je Teren, inače matična).
+        // Stanica predaje poslednjeg zadatka, zatim lokacija posle smene, zatim polazna stanica na taj dan
+        // (premeštaj ili teren po periodu, pravilo 8.14; inače matična).
         private static int? Lokacija(OsobljeKontekst k, OsobaPlan o, DateTime trenutak, out string izvor)
         {
             ZadatakOsobe z = k.Zadaci.Where(x => x.DeSifra == o.DeSifra && x.Aktivan && x.Uloga == UlogaMasinovodja && x.Do <= trenutak).OrderByDescending(x => x.Do).FirstOrDefault();
             if (z?.PredajaStanicaID != null) { izvor = "posle smene"; return z.PredajaStanicaID; }
             SmenaOsobe s = k.Smene.Where(x => x.DeSifra == o.DeSifra && x.LokacijaPosleID.HasValue && x.Datum < trenutak.Date).OrderByDescending(x => x.Datum).FirstOrDefault();
             if (s != null) { izvor = "posle smene"; return s.LokacijaPosleID; }
-            izvor = o.Teren && o.TerenID.HasValue ? "teren" : "matična";
-            return o.PolaznaID;
+            PeriodStanice p = o.PeriodNa(trenutak);
+            izvor = p != null ? (p.Vrsta == "TEREN" ? "teren" : "premeštaj") : o.StariTeren ? "teren" : "matična";
+            return o.PolaznaNa(trenutak);
         }
 
         private static string Termin(ZadatakOsobe z)
@@ -557,8 +615,8 @@ namespace Saobracaj.Planiranje.Pravila
             if (!stanica.HasValue) return lista;
             decimal brzina = k.Plan.Parametar("BRZINA_PRAZNE_VOZNJE_KMH", vreme, null, null, null, 50);
             Dictionary<int, decimal> dist = k.Plan.Graf.Rastojanja(stanica.Value);
-            // Samo domicilna: pregledač radi samo u svojoj polaznoj stanici (na terenu – stanica na terenu).
-            foreach (OsobaPlan o in k.Osobe.Where(x => (x.Pregledac || x.Manevrista) && x.Aktivan && (!x.SamoDomicilna || x.PolaznaID == stanica)))
+            // Samo domicilna: pregledač radi samo u svojoj polaznoj stanici na taj dan (dok je premešten ili na terenu – ta stanica).
+            foreach (OsobaPlan o in k.Osobe.Where(x => (x.Pregledac || x.Manevrista) && x.Aktivan && (!x.SamoDomicilna || x.PolaznaNa(vreme) == stanica)))
             {
                 string izvor;
                 int? lok = Lokacija(k, o, vreme, out izvor);

@@ -55,7 +55,11 @@ namespace Saobracaj.Planiranje.Forme
             internal PlanKontekst Kontekst;
             internal List<TaskOP> Taskovi;
             internal DataTable Lokomotive;
+            internal PravilaOsoblja Pravila;
         }
+
+        // Pravila radnih mesta taska (OP_054); null dok skripta nije puštena.
+        private PravilaOsoblja pravilaOsoblja;
 
         public frmOPTaskovi()
         {
@@ -114,7 +118,8 @@ namespace Saobracaj.Planiranje.Forme
             {
                 Kontekst = PlanRepo.Ucitaj(od, doDatuma),
                 Taskovi = TaskRepo.ZaPeriod(od, doDatuma, storno),
-                Lokomotive = lok ?? LokomotiveRepo.Lokomotive(true)
+                Lokomotive = lok ?? LokomotiveRepo.Lokomotive(true),
+                Pravila = TaskVrsteRepo.Ucitaj()
             }, d =>
             {
                 rute.Clear();
@@ -122,6 +127,7 @@ namespace Saobracaj.Planiranje.Forme
                 kontekst = d.Kontekst;
                 taskovi = d.Taskovi;
                 aktivneLokomotive = d.Lokomotive;
+                pravilaOsoblja = d.Pravila;
                 PrikaziTaskove();
             });
         }
@@ -323,17 +329,18 @@ namespace Saobracaj.Planiranje.Forme
                         Bro(v.MerodavniUspon), Bro(v.MerodavniPad));
                 }
                 lblTask.Text = "Task " + t.ID + " · " + StatusTaska.Naziv(t.Status) + " · " + Naziv(t.OdID) + " – " + Naziv(t.DoID) + " · " + Bro(t.Km, " km")
-                    + " · " + Bro(t.BrutoT, " t") + " · " + t.BrojKola + " EA · JOBS: " + t.OznakaNajava;
+                    + " · " + Bro(t.BrutoT, " t") + " · " + t.BrojKola + " EA · JOBS: " + t.OznakaNajava + OpisVrste(t);
             }
             else lblTask.Text = lista.Count > 1 ? "Izabrano taskova: " + lista.Count + " (za spajanje)." : "Izaberite task.";
             tabLokomotive.DataSource = lok;
             var os = new DataTable();
             os.Columns.Add("ID", typeof(int));
-            foreach (string k in new[] { "Radno mesto", "Mesto", "Od", "Do", "Osoba", "Zadatak", "Napomena" }) os.Columns.Add(k);
+            foreach (string k in new[] { "Radno mesto", "Stanica početka rada", "Od", "Do", "Osoba", "Zadatak", "Izvor", "Napomena" }) os.Columns.Add(k);
             if (t != null)
                 foreach (TaskOsoba m in t.Osoblje)
                     os.Rows.Add(m.ID, TaskOsoba.NazivUloge(m.Uloga), Naziv(m.StanicaID), m.Od.ToString("dd.MM. HH:mm"), m.Do.ToString("dd.MM. HH:mm"),
-                        m.Osoba ?? "–", m.StatusZadatka == null ? "nije izabrano" : m.StatusZadatka.ToLowerInvariant(), m.Napomena);
+                        m.Osoba ?? "–", m.StatusZadatka == null ? "nije izabrano" : m.StatusZadatka.ToLowerInvariant(),
+                        pravilaOsoblja == null ? "" : m.Izvor == TaskOsoba.IzvorAuto ? "A" : "R", m.Napomena);
             tabOsoblje.DataSource = os;
             tabStanice.DataSource = st;
             tabTrase.DataSource = TabelaTrasa(t);
@@ -533,7 +540,7 @@ namespace Saobracaj.Planiranje.Forme
                 Uloga = uloga == TaskLokomotiva.Vucna ? TaskLokomotiva.Potisak : l.Uloga
             }).ToList();
             nove.Add(new TaskLokomotiva { LokomotivaID = izabrana.ID, Broj = izabrana.Broj, Uloga = uloga == TaskLokomotiva.Potisak && nove.Count == 0 ? TaskLokomotiva.Vucna : uloga });
-            await Radnja(() => TaskRepo.SacuvajLokomotive(t, nove));
+            await SacuvajLokomotive(t, nove);
         }
 
         private int? IzabranaLokomotiva()
@@ -553,7 +560,7 @@ namespace Saobracaj.Planiranje.Forme
                 .Select(l => new TaskLokomotiva { LokomotivaID = l.LokomotivaID, Broj = l.Broj, Uloga = l.Uloga }).ToList();
             // Kad se ukloni vučna, prva potisna postaje vučna.
             if (nove.Count > 0 && nove.All(l => l.Uloga != TaskLokomotiva.Vucna)) nove[0].Uloga = TaskLokomotiva.Vucna;
-            await Radnja(() => TaskRepo.SacuvajLokomotive(t, nove));
+            await SacuvajLokomotive(t, nove);
         }
 
         private async Task PostaviVucnu()
@@ -569,7 +576,7 @@ namespace Saobracaj.Planiranje.Forme
                 Broj = l.Broj,
                 Uloga = l.LokomotivaID == lok.Value ? TaskLokomotiva.Vucna : TaskLokomotiva.Potisak
             }).ToList();
-            await Radnja(() => TaskRepo.SacuvajLokomotive(t, nove));
+            await SacuvajLokomotive(t, nove);
         }
 
         private static DateTimePicker DatumPrazno(MaliDijalog dlg, string natpis, DateTime? vrednost)
@@ -642,24 +649,19 @@ namespace Saobracaj.Planiranje.Forme
             await Radnja(() => TaskRepo.PromeniStatus(t, StatusTaska.Storniran));
         }
 
-        // Radno mesto taska: uloga, stanica (sa rute taska) i vreme; predlog je polazna stanica za mašinovođu i
-        // pregledača na prijemu (pregledač sat pre polaska), a krajnja za pregledača na predaji (sat posle dolaska).
-        // Predlog za ulogu: rad u polaznoj stanici sat pre polaska (prijem, manevra), vožnja sa vozom od ETD
-        // do kraja zauzetosti taska (mašinovođa, vozovođa, ostali), a predaja u krajnjoj stanici sat posle dolaska.
-        private static void PredlogMesta(TaskOP t, TaskOsoba m)
+        // Predlog stanice početka rada i vremena za ulogu: po pravilu vrste taska (OP_054), a bez njega
+        // prijem i manevra sat pre polaska, predaja u krajnjoj stanici sat posle dolaska, ostali vožnja.
+        private void PredlogMesta(TaskOP t, TaskOsoba m)
         {
-            DateTime polazak = t.Od ?? DateTime.Now, dolazak = t.ETA ?? t.Do ?? polazak;
-            switch (m.Uloga)
-            {
-                case Pravila.PonudaOsoblja.UlogaPrijem:
-                case Pravila.PonudaOsoblja.UlogaManevrista:
-                case Pravila.PonudaOsoblja.UlogaMasinovodjaManevra:
-                    m.StanicaID = t.OdID; m.Od = polazak.AddHours(-1); m.Do = polazak; break;
-                case Pravila.PonudaOsoblja.UlogaPredaja:
-                    m.StanicaID = t.DoID; m.Od = dolazak; m.Do = dolazak.AddHours(1); break;
-                default:
-                    m.StanicaID = t.OdID; m.Od = polazak; m.Do = t.Do ?? polazak.AddHours(1); break;
-            }
+            RadnaMestaTaska.PredlogZaUlogu(t, m, pravilaOsoblja);
+        }
+
+        // Vrsta taska u natpisu izabranog taska; bez sačuvane vrste prikazuje se predlog iz stanica.
+        private string OpisVrste(TaskOP t)
+        {
+            if (pravilaOsoblja == null) return "";
+            string v = RadnaMestaTaska.Vrsta(t, pravilaOsoblja);
+            return v == null ? "" : " · Vrsta: " + pravilaOsoblja.NazivVrste(v) + (t.VrstaTaska == null ? " (predlog)" : "");
         }
 
         // Radno mesto taska: uloga (samo kod novog), stanica sa rute taska, vreme i napomena.
@@ -671,7 +673,7 @@ namespace Saobracaj.Planiranje.Forme
             ComboBox uloga = dlg.Izbor("Radno mesto", TaskOsoba.Uloge.Select(TaskOsoba.NazivUloge).ToArray());
             uloga.SelectedIndex = Array.IndexOf(TaskOsoba.Uloge, m.Uloga);
             uloga.Enabled = novo;
-            ComboBox stanica = dlg.Izbor("Stanica", stanice.Select(Naziv).ToArray());
+            ComboBox stanica = dlg.Izbor("Stanica početka rada", stanice.Select(Naziv).ToArray());
             stanica.SelectedIndex = stanice.IndexOf(m.StanicaID);
             DateTimePicker od = dlg.Datum("Od", m.Od, true), doV = dlg.Datum("Do", m.Do, true);
             TextBox napomena = dlg.Tekst(novo ? "Napomena (za „Ostali“: koji posao)" : "Napomena");
@@ -731,6 +733,34 @@ namespace Saobracaj.Planiranje.Forme
             if (m == null) { EkranOP.Poruka(this, "Izaberite radno mesto."); return; }
             if (!EkranOP.Potvrdi(this, "Ukloniti radno mesto „" + TaskOsoba.NazivUloge(m.Uloga) + ", " + Naziv(m.StanicaID) + "“ sa taska " + t.ID + "?")) return;
             await Radnja(() => TaskRepo.ObrisiOsobu(t, m));
+        }
+
+        // Radna mesta po pravilima vrste taska za izabrane taskove; postojeća mesta ostaju, dodaju se samo čekirana.
+        private async Task PopuniMesta()
+        {
+            List<TaskOP> lista = IzabraniTaskovi();
+            if (lista.Count == 0) { EkranOP.Poruka(this, "Izaberite task."); return; }
+            if (pravilaOsoblja == null) { EkranOP.Poruka(this, "Popunjavanje radnih mesta traži skriptu OP_054_TaskOsobljeAuto.sql na bazi."); return; }
+            List<TaskOP> zaPopunu = lista.Where(t => (t.Status == StatusTaska.Otvoren || t.Status == StatusTaska.Lansiran) && t.AktivanPlan).ToList();
+            if (zaPopunu.Count == 0) { EkranOP.Poruka(this, "Radna mesta se dodaju otvorenom ili lansiranom tasku aktivnom za planiranje."); return; }
+            List<Tuple<TaskOP, string, List<TaskOsoba>>> izbor;
+            using (var dlg = new DijalogPopuniMesta(zaPopunu, pravilaOsoblja, Naziv))
+            {
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                izbor = dlg.Izbor;
+            }
+            int preskoceno = lista.Count - zaPopunu.Count;
+            await Radnja(() => { foreach (var x in izbor) TaskRepo.PopuniOsoblje(x.Item1, x.Item2, x.Item3); },
+                "Dodato radnih mesta: " + izbor.Sum(x => x.Item3.Count) + (izbor.Count > 1 ? " (taskova: " + izbor.Count + ")" : "") + "."
+                + (preskoceno > 0 ? " Preskočeno taskova (nisu otvoreni ili aktivni): " + preskoceno + "." : ""));
+        }
+
+        // Lokomotive taska; posle upisa poruka o mašinovođama dodatnih lokomotiva i pomoćniku (pravilo 8.15).
+        private async Task SacuvajLokomotive(TaskOP t, List<TaskLokomotiva> nove)
+        {
+            List<string> upozorenja = null;
+            await Radnja(() => { upozorenja = TaskRepo.SacuvajLokomotive(t, nove); });
+            if (upozorenja != null && upozorenja.Count > 0 && !IsDisposed) EkranOP.Poruka(this, string.Join("\n", upozorenja));
         }
 
         // Konkretnu osobu za radna mesta taska bira Ponuda osoblja; po zatvaranju se taskovi čitaju iznova.
