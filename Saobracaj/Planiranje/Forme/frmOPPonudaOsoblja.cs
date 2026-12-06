@@ -118,8 +118,8 @@ namespace Saobracaj.Planiranje.Forme
             PlanKontekst k = PlanRepo.Ucitaj(baza.AddDays(-1), baza.AddDays(7));
             OsobljeKontekst o = ZadatakRepo.Kontekst(k, baza.AddDays(-1), baza.AddDays(7));
             var d = new Podaci { Task = t, Kontekst = o, Zadaci = ZadatakRepo.ZaTask(id), Lokomotive = TaskRepo.OpisLokomotiva(t.Lokomotive) };
-            // Mašinovođa vučne lokomotive pre mašinovođe dodatne lokomotive (OP_054, LokomotivaID).
-            foreach (TaskOsoba m in t.Osoblje.OrderBy(x => x.LokomotivaID.HasValue ? 1 : 0))
+            // Mašinovođa dodatne lokomotive (OP_054, LokomotivaID) nije glavni mašinovođa: bira se među ostalim mestima.
+            foreach (TaskOsoba m in t.Osoblje.Where(x => !x.LokomotivaID.HasValue))
                 if (!d.Mesta.ContainsKey(m.Uloga)) d.Mesta[m.Uloga] = m;
             TaskOsoba mas, pri, pre;
             d.Mesta.TryGetValue(PonudaOsoblja.UlogaMasinovodja, out mas);
@@ -138,6 +138,8 @@ namespace Saobracaj.Planiranje.Forme
                 return x;
             };
             TerminPosla tm = osnova(), tp = osnova(), td = osnova();
+            // Glavni mašinovođa poznaje seriju lokomotiva koje nemaju svog mašinovođu (vučna i potisak bez mesta).
+            tm.Lokomotive.RemoveAll(l => t.Osoblje.Any(x => x.LokomotivaID == l));
             if (mas != null)
             {
                 tm.PrijemID = mas.StanicaID; tm.Polazak = mas.Od; tm.Predaja = mas.Do;
@@ -155,9 +157,10 @@ namespace Saobracaj.Planiranje.Forme
             d.StanicaPrijema = pri != null ? k.Naziv(pri.StanicaID) : null;
             d.StanicaPredaje = pre != null ? k.Naziv(pre.StanicaID) : null;
             // Ostala radna mesta: svako ima svoju ponudu za stanicu i vreme mesta.
-            foreach (TaskOsoba m in t.Osoblje.Where(x => PonudaOsoblja.OstaloMesto(x.Uloga)))
+            foreach (TaskOsoba m in t.Osoblje.Where(x => PonudaOsoblja.OstaloMesto(x)))
             {
-                List<KandidatOsoba> lista = PonudaOsoblja.ZaMesto(o, tm, m.Uloga, m.StanicaID, m.Od, m.Do, m.ID);
+                List<KandidatOsoba> lista = m.LokomotivaID.HasValue ? PonudaOsoblja.ZaMasinovodjuLokomotive(o, osnova(), m)
+                    : PonudaOsoblja.ZaMesto(o, tm, m.Uloga, m.StanicaID, m.Od, m.Do, m.ID);
                 foreach (KandidatOsoba c in lista) c.MestoID = m.ID;
                 d.OstalaMesta.Add(m);
                 d.PoMestu[m.ID] = lista;
@@ -216,9 +219,10 @@ namespace Saobracaj.Planiranje.Forme
                 zaPrijem = d.Prijem;
                 zaPredaju = d.Predaja;
                 zadaci = d.Zadaci;
+                ostalaMesta = d.OstalaMesta;
                 izabrani.Clear();
                 greskePrevoza.Clear();
-                ZadatakOsobe predlog = zadaci.FirstOrDefault(z => z.Status == "PREDLOZEN" && z.Uloga == PonudaOsoblja.UlogaMasinovodja);
+                ZadatakOsobe predlog = zadaci.FirstOrDefault(z => z.Status == "PREDLOZEN" && z.Uloga == PonudaOsoblja.UlogaMasinovodja && Glavni(z));
                 KandidatOsoba predlozen = predlog == null ? null : masinovodje.FirstOrDefault(c => c.Prolazi && c.Osoba.DeSifra == predlog.DeSifra);
                 if (predlozen != null) Izaberi(PonudaOsoblja.UlogaMasinovodja, predlozen);
                 if (d.Task != null)
@@ -228,7 +232,7 @@ namespace Saobracaj.Planiranje.Forme
                     lblZaglavlje.Text = "Ponuda osoblja · Task " + d.Task.ID + " · najava " + d.Task.OznakaNajava + " · " + pk.Naziv(d.Task.OdID) + " – " + pk.Naziv(d.Task.DoID)
                         + "   ·   Lokomotive: " + (d.Lokomotive.Length > 0 ? d.Lokomotive : "nisu dodeljene")
                         + "   ·   Mašinovođa: " + (mesta.TryGetValue(PonudaOsoblja.UlogaMasinovodja, out m) ? Mesto(m, pk.Naziv(m.StanicaID)) : "nije traženo na tasku")
-                        + (d.Task.Osoblje.Count > mesta.Count ? "   ·   Za svaku ulogu nudi se prvo radno mesto taska." : "");
+                        + (d.Task.Osoblje.Count(x => !PonudaOsoblja.OstaloMesto(x)) > mesta.Count ?"   ·   Za svaku ulogu nudi se prvo radno mesto taska." : "");
                     lblNaslovMasinovodja.Text = "Mašinovođa" + (mesta.TryGetValue(PonudaOsoblja.UlogaMasinovodja, out m) ? ": " + Mesto(m, pk.Naziv(m.StanicaID)) : " – nije traženo na tasku");
                     lblNaslovPrijem.Text = "Pregledač: prijem" + (mesta.TryGetValue(PonudaOsoblja.UlogaPrijem, out m) ? ", " + Mesto(m, d.StanicaPrijema) : " – nije traženo na tasku");
                     lblNaslovPredaja.Text = "Pregledač: predaja" + (mesta.TryGetValue(PonudaOsoblja.UlogaPredaja, out m) ? ", " + Mesto(m, d.StanicaPredaje) : " – nije traženo na tasku");
@@ -244,7 +248,6 @@ namespace Saobracaj.Planiranje.Forme
                 tabMasinovodje.DataSource = TabelaMasinovodja(masinovodje);
                 tabPrijem.DataSource = TabelaPregledaca(zaPrijem);
                 tabPredaja.DataSource = TabelaPregledaca(zaPredaju);
-                ostalaMesta = d.OstalaMesta;
                 poMestu = d.PoMestu;
                 punjenje = true;
                 cboOstalo.Items.Clear();
@@ -296,6 +299,12 @@ namespace Saobracaj.Planiranje.Forme
             }
         }
 
+        // Zadatak glavnog mesta uloge (mašinovođa, pregledač), a ne nekog od ostalih mesta (npr. mašinovođa dodatne lokomotive).
+        private bool Glavni(ZadatakOsobe z)
+        {
+            return !(z.TaskOsobljeID.HasValue && ostalaMesta.Any(m => m.ID == z.TaskOsobljeID.Value));
+        }
+
         private static string OpisUloge(string u)
         {
             if (PonudaOsoblja.JePrevoz(u)) return "Prevoz: " + OpisUloge(PonudaOsoblja.UlogaPutnika(u)).ToLowerInvariant();
@@ -324,7 +333,7 @@ namespace Saobracaj.Planiranje.Forme
                 return;
             }
             string drugaUloga = uloga == PonudaOsoblja.UlogaMasinovodja ? PonudaOsoblja.UlogaPrijem : PonudaOsoblja.UlogaMasinovodja;
-            if (c.Partner != null && !izabrani.ContainsKey(drugaUloga) && !zadaci.Any(z => z.Uloga == drugaUloga && z.Aktivan))
+            if (c.Partner != null && !izabrani.ContainsKey(drugaUloga) && !zadaci.Any(z => z.Uloga == drugaUloga && z.Aktivan && Glavni(z)))
                 izabrani[drugaUloga] = c.Partner;
             UskladiPar();
         }
@@ -334,7 +343,7 @@ namespace Saobracaj.Planiranje.Forme
         {
             KandidatOsoba c;
             if (izabrani.TryGetValue(uloga, out c)) return c;
-            ZadatakOsobe z = zadaci.FirstOrDefault(x => x.Uloga == uloga && x.Aktivan);
+            ZadatakOsobe z = zadaci.FirstOrDefault(x => x.Uloga == uloga && x.Aktivan && Glavni(x));
             return z == null ? null : lista.FirstOrDefault(x => x.Osoba.DeSifra == z.DeSifra);
         }
 
@@ -361,7 +370,7 @@ namespace Saobracaj.Planiranje.Forme
             ostali = m != null && poMestu.ContainsKey(m.ID) ? poMestu[m.ID] : new List<KandidatOsoba>();
             tabOstali.DataSource = TabelaPregledaca(ostali);
             if (m == null)
-                lblNaslovOstalo.Text = zaTask ? "Ostala radna mesta – task ih nema (manevrista, vozovođa, mašinovođa na manevri, ostali)" : "Ostala radna mesta – samo za task";
+                lblNaslovOstalo.Text = zaTask ? "Ostala radna mesta – task ih nema (manevrista, vozovođa, mašinovođa na manevri, pomoćnik, mašinovođa dodatne lokomotive, ostali)" : "Ostala radna mesta – samo za task";
             else
                 lblNaslovOstalo.Text = "Ostala radna mesta (" + ostalaMesta.Count + ")";
         }
@@ -389,7 +398,7 @@ namespace Saobracaj.Planiranje.Forme
             if (termin == null) return;
             // Task traži samo uloge za koje ima radno mesto; posao najave uvek traži mašinovođu.
             bool trebaMasinovodja = !zaTask || mesta.ContainsKey(PonudaOsoblja.UlogaMasinovodja);
-            if (trebaMasinovodja && !izabrani.ContainsKey(PonudaOsoblja.UlogaMasinovodja) && !zadaci.Any(z => z.Uloga == PonudaOsoblja.UlogaMasinovodja && z.Aktivan))
+            if (trebaMasinovodja && !izabrani.ContainsKey(PonudaOsoblja.UlogaMasinovodja) && !zadaci.Any(z => z.Uloga == PonudaOsoblja.UlogaMasinovodja && z.Aktivan && Glavni(z)))
             {
                 EkranOP.Poruka(this, "Izaberite mašinovođu.");
                 return;
@@ -458,13 +467,14 @@ namespace Saobracaj.Planiranje.Forme
             int posao = z.PosaoID;
             int? taskZadatka = z.TaskID;
             string uloga = z.Uloga;
+            bool ostalo = PonudaOsoblja.OstaloMesto(uloga) || !Glavni(z);
             await EkranOP.Ucitaj(this, () => { ZadatakRepo.Odgovori(z, prihvatio, razlog); return taskZadatka.HasValue ? PripremiTask(taskZadatka.Value) : Pripremi(posao); }, d =>
             {
-                var _ = OsveziPosleOdgovora(prihvatio, uloga, d);
+                var _ = OsveziPosleOdgovora(prihvatio, uloga, ostalo, d);
             });
         }
 
-        private async Task OsveziPosleOdgovora(bool prihvatio, string uloga, Podaci d)
+        private async Task OsveziPosleOdgovora(bool prihvatio, string uloga, bool ostalo, Podaci d)
         {
             await Osvezi();
             if (prihvatio) return;
@@ -477,7 +487,7 @@ namespace Saobracaj.Planiranje.Forme
                 return;
             }
             // Posle odbijanja odmah se predlaže sledeći kandidat iste uloge.
-            if (PonudaOsoblja.OstaloMesto(uloga))
+            if (ostalo)
             {
                 EkranOP.Poruka(this, OpisUloge(uloga) + ": zadatak je odbijen. Izaberite drugu osobu u odeljku „Ostala radna mesta“.");
                 return;

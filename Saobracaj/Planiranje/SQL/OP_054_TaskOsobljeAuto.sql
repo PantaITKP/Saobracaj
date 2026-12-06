@@ -3,7 +3,7 @@
    Automatska radna mesta taska (docs/RESENJE_RADNA_MESTA_TASKA.md, 06.12.2026).
 
    - planiranje.OP_TaskVrsta: vrste taska (vuča vozova i ostalo), 8 vrsta.
-   - planiranje.OP_TaskVrstaOsoblje: pravila – koja radna mesta vrsta taska traži,
+   - planiranje.OP_TaskVrstaOsoblje: pravila (38) – koja radna mesta vrsta taska traži,
      u kojoj stanici rad počinje (POLAZNA / KRAJNJA) i kada (Termin). Pravila se
      upisuju samo za vrstu koja ih još nema, pa ponovno pokretanje ne briše izmene.
    - OP_Task.VrstaTaska, OsobljePopunjeno, OsobljePopunio: vrsta i oznaka da je
@@ -120,12 +120,13 @@ INSERT @p SELECT Sifra, 40, N'PREGLEDAC_PRIJEM',     N'POLAZNA', N'PRE_POLASKA',
 INSERT @p SELECT Sifra, 50, N'PREGLEDAC_PREDAJA',    N'KRAJNJA', N'POSLE_DOLASKA', NULL, NULL FROM @vuca;
 INSERT @p SELECT Sifra, 60, N'MANEVRISTA',           N'POLAZNA', N'PRE_POLASKA',   NULL, N'Rukovalac manevre' FROM @vuca WHERE Sifra <> N'TRANZIT';
 INSERT @p SELECT Sifra, 70, N'MANEVRISTA',           N'POLAZNA', N'PRE_POLASKA',   NULL, NULL FROM @vuca WHERE Sifra <> N'TRANZIT';
--- Manevra i vaganje: ceo tim za vreme taska u polaznoj stanici (mašinovođa i mašinovođa na manevri – otvoreno pitanje).
-INSERT @p VALUES (N'MANEVRA', 10, N'MASINOVODJA',         N'POLAZNA', N'TRAJANJE_TASKA', NULL, NULL);
+-- Manevra: tim za vreme taska u polaznoj stanici; od mašinovođa samo mašinovođa na manevri (odluka 06.12.2026).
 INSERT @p VALUES (N'MANEVRA', 20, N'MASINOVODJA_MANEVRA', N'POLAZNA', N'TRAJANJE_TASKA', NULL, NULL);
 INSERT @p VALUES (N'MANEVRA', 30, N'VOZOVODJA',           N'POLAZNA', N'TRAJANJE_TASKA', NULL, NULL);
 INSERT @p VALUES (N'MANEVRA', 40, N'MANEVRISTA',          N'POLAZNA', N'TRAJANJE_TASKA', NULL, N'Rukovalac manevre');
 INSERT @p VALUES (N'MANEVRA', 50, N'MANEVRISTA',          N'POLAZNA', N'TRAJANJE_TASKA', NULL, NULL);
+-- Vaganje: kao manevra, uz mašinovođu (u Excelu oba mašinovođe; pitanje za vaganje je još otvoreno).
+INSERT @p VALUES (N'VAGANJE', 10, N'MASINOVODJA',         N'POLAZNA', N'TRAJANJE_TASKA', NULL, NULL);
 INSERT @p SELECT N'VAGANJE', RB, Uloga, Stanica, Termin, Pogon, Napomena FROM @p WHERE VrstaTaska = N'MANEVRA';
 INSERT @p VALUES (N'TEH_PREGLED', 10, N'PREGLEDAC_PRIJEM', N'POLAZNA', N'TRAJANJE_TASKA', NULL, NULL);
 INSERT @p VALUES (N'KOM_PREGLED', 10, N'VOZOVODJA',        N'POLAZNA', N'TRAJANJE_TASKA', NULL, NULL);
@@ -173,7 +174,7 @@ GO
 SELECT N'Pravila po vrsti taska (OP_054)' AS Provera, v.RB, v.Sifra, v.Naziv,
        (SELECT COUNT(*) FROM planiranje.OP_TaskVrstaOsoblje p WHERE p.VrstaTaska = v.Sifra AND p.Aktivno = 1) AS RadnihMesta
 FROM planiranje.OP_TaskVrsta v ORDER BY v.RB;
-SELECT N'Ukupno pravila (očekivano 39)' AS Provera, COUNT(*) AS Broj FROM planiranje.OP_TaskVrstaOsoblje;
+SELECT N'Ukupno pravila (očekivano 38)' AS Provera, COUNT(*) AS Broj FROM planiranje.OP_TaskVrstaOsoblje;
 GO
 
 PRINT N'OP_054 završena.';

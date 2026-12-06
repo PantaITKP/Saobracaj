@@ -41,9 +41,10 @@ namespace Saobracaj.Planiranje.Podaci
                     RB = Convert.ToInt32(r["RB"]),
                     Napomena = r.IsNull("Napomena") ? null : Convert.ToString(r["Napomena"])
                 });
-            // Granična je stanica sa oznakom Granična ili granični prelaz (kolona iz registra, OP_009).
+            // Granična je samo granični prelaz („… gr.“, kolona iz registra, OP_009); stara oznaka Granična (npr. Dimitrovgrad, Šid)
+            // važi samo na bazi bez te kolone (odluka 6.12.2026).
             bool prelaz = !Db.Table(c, tx, "SELECT COL_LENGTH('planiranje.OP_Stanice', 'GranicniPrelaz') AS a").Rows[0].IsNull("a");
-            foreach (DataRow r in Db.Table(c, tx, "SELECT ID FROM planiranje.OP_Stanice WHERE Granicna = 1" + (prelaz ? " OR GranicniPrelaz = 1" : "")).Rows)
+            foreach (DataRow r in Db.Table(c, tx, "SELECT ID FROM planiranje.OP_Stanice WHERE " + (prelaz ? "GranicniPrelaz = 1" : "Granicna = 1")).Rows)
                 p.Granicne.Add(Convert.ToInt32(r["ID"]));
             foreach (DataRow r in Db.Table(c, tx,
                 "SELECT l.ID, s.VrstaVuce FROM planiranje.OP_Lokomotive l JOIN planiranje.OP_SerijeLokomotiva s ON s.ID = l.SerijaID WHERE s.VrstaVuce IS NOT NULL").Rows)

@@ -241,6 +241,35 @@ namespace Saobracaj.Planiranje.Pravila
             return uloga == UlogaManevrista || uloga == UlogaVozovodja || uloga == UlogaMasinovodjaManevra || uloga == UlogaOstalo || uloga == UlogaPomocnik;
         }
 
+        // Mesto iz liste „Ostala radna mesta“: ostale uloge i mašinovođa dodatne lokomotive (OP_054, pravilo 8.15).
+        internal static bool OstaloMesto(TaskOsoba m)
+        {
+            return OstaloMesto(m.Uloga) || m.LokomotivaID.HasValue;
+        }
+
+        // Mašinovođa dodatne lokomotive (potisak): ponuda kao za ostalo mesto (stanica i vreme mesta, ko nije u stanici dolazi sam
+        // sa AUTO), uz poznavanje serije te lokomotive i pruga taska, kao kod mašinovođe vučne.
+        internal static List<KandidatOsoba> ZaMasinovodjuLokomotive(OsobljeKontekst k, TerminPosla t, TaskOsoba m)
+        {
+            int lokomotiva = m.LokomotivaID.Value;
+            int? serija = SerijaLokomotive(k, lokomotiva);
+            List<KandidatOsoba> lista = ZaMesto(k, t, UlogaMasinovodja, m.StanicaID, m.Od, m.Do, m.ID);
+            foreach (KandidatOsoba c in lista)
+            {
+                List<string> bezPruge = BezPruge(k, c.Osoba.DeSifra, t, m.Od);
+                c.ImaSeriju = serija.HasValue && Kvalifikovan(k, c.Osoba.DeSifra, "SERIJA", serija.Value, m.Od);
+                c.ImaPrugu = bezPruge.Count == 0;
+                if (!c.Prolazi) continue;
+                string greska = !serija.HasValue ? "Lokomotiva bez serije: " + BrojLokomotive(k, lokomotiva)
+                    : c.ImaSeriju != true ? "Bez serije " + OznakaSerije(k, serija.Value)
+                    : bezPruge.Count > 0 ? "Bez pruge " + string.Join(", ", bezPruge) : null;
+                if (greska == null) continue;
+                c.Prolazi = false;
+                c.Ocena = greska;
+            }
+            return lista.OrderBy(x => x.Prolazi ? 0 : 1).ThenBy(x => x.MinutaDoLokacije).ThenBy(x => x.Osoba.Naziv).ToList();
+        }
+
         private static bool ImaUlogu(OsobaPlan o, string uloga)
         {
             switch (uloga)
@@ -249,6 +278,7 @@ namespace Saobracaj.Planiranje.Pravila
                 case UlogaVozovodja: return o.Vozovodja;
                 case UlogaMasinovodjaManevra: return o.MasinovodjaManevra;
                 case UlogaPomocnik: return o.Pomocnik;
+                case UlogaMasinovodja: return o.Masinovodja;
                 default: return true;
             }
         }
