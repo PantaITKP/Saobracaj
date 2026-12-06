@@ -23,7 +23,8 @@ namespace Saobracaj.Planiranje.Forme
         private readonly Label lblStanje = new Label();
         private readonly DataGridView tabRute = EkranOP.NovaTabela("RB");
         private readonly Label lblRute = new Label { Text = "Izaberite task." };
-        private readonly DataGridView tabTaskovi = EkranOP.NovaTabela();
+        // Syncfusion tabela sa Excel filterom po kolonama (kao JOBS); više taskova se bira Ctrl/Shift + klik (spajanje).
+        private readonly TabelaSaFilterom tabelaTaskova = new TabelaSaFilterom("Task", true);
         private readonly DataGridView tabLokomotive = EkranOP.NovaTabela("LokomotivaID");
         private readonly DataGridView tabOsoblje = EkranOP.NovaTabela("ID");
         private readonly DataGridView tabStanice = EkranOP.NovaTabela();
@@ -235,42 +236,107 @@ namespace Saobracaj.Planiranje.Forme
                 .ThenBy(x => x.T.Status == StatusTaska.Storniran ? 1 : 0)
                 .ThenBy(x => x.N.KmOd).ThenBy(x => x.N.RBDela).ThenBy(x => x.T.ID).ToList();
 
+            // Brojevi i vremena su pravog tipa: Excel filter nudi drvo datuma, a sortiranje ide po vrednosti.
             var tab = new DataTable();
             tab.Columns.Add("Redosled");
             tab.Columns.Add("Task", typeof(int));
             tab.Columns.Add(KolonaAktivan, typeof(bool));
-            foreach (string k in new[] { "JOBS", "Od", "Do", "Km", "Bruto t", "EA", "Dužina m", "ETD", "ATD", "ETA", "ATA", "Trajanje", "Zauzeta do", "Status", "Lokomotive", "Nastao", "Upozorenje", "Ruta" })
-                tab.Columns.Add(k);
+            foreach (string k in new[] { "JOBS", "Od", "Do" }) tab.Columns.Add(k);
+            foreach (string k in new[] { "Km", "Bruto t" }) tab.Columns.Add(k, typeof(decimal));
+            tab.Columns.Add("EA", typeof(int));
+            tab.Columns.Add("Dužina m", typeof(decimal));
+            foreach (string k in new[] { "ETD", "ATD", "ETA", "ATA" }) tab.Columns.Add(k, typeof(DateTime));
+            tab.Columns.Add("Trajanje");
+            tab.Columns.Add("Zauzeta do", typeof(DateTime));
+            foreach (string k in new[] { "Status", "Lokomotive", "Nastao", "Upozorenje", "Ruta" }) tab.Columns.Add(k);
             foreach (var x in redovi)
             {
                 TaskOP t = x.T;
                 tab.Rows.Add(TaskPravila.Redosled(x.N.DeoRute, x.N.DelovaBruto, x.N.RBDela), t.ID, t.AktivanPlan,
                     t.OznakaNajava,
-                    Naziv(t.OdID), Naziv(t.DoID), Bro(t.Km), Bro(t.BrutoT), t.BrojKola, Bro(t.DuzinaM), Vreme(t.ETD), Vreme(t.ATD), Vreme(t.ETA), Vreme(t.ATA), TaskPravila.TekstTrajanja(t.TrajanjeMin), Vreme(t.Do),
+                    Naziv(t.OdID), Naziv(t.DoID), t.Km, t.BrutoT, t.BrojKola, Prazno(t.DuzinaM), Prazno(t.ETD), Prazno(t.ATD), Prazno(t.ETA), Prazno(t.ATA),
+                    TaskPravila.TekstTrajanja(t.TrajanjeMin), Prazno(t.Do),
                     StatusTaska.Naziv(t.Status), TaskRepo.OpisLokomotiva(t.Lokomotive), NastanakTaska.Naziv(t.Nastanak), TaskPravila.UpozorenjeVremena(t, taskovi), t.OpisRute);
             }
-            tabTaskovi.DataSource = tab;
+            prikazujemTaskove = true;
+            try
+            {
+                tabelaTaskova.Prikazi(tab, izabran);
+                PoveziAktivan();
+            }
+            finally { prikazujemTaskove = false; }
             lblStanje.Text = "Prikazano taskova: " + vidljivi.Count + " od " + taskovi.Count
                 + " · otvorenih: " + vidljivi.Count(x => x.Status == StatusTaska.Otvoren)
                 + " · lansiranih: " + vidljivi.Count(x => x.Status == StatusTaska.Lansiran)
                 + " · završenih: " + vidljivi.Count(x => x.Status == StatusTaska.Zavrsen)
                 + (chkStorno.Checked ? " · storniranih: " + vidljivi.Count(x => x.Status == StatusTaska.Storniran) : "");
-            if (izabran.HasValue)
-                foreach (DataGridViewRow r in tabTaskovi.Rows)
-                    if (Convert.ToInt32(r.Cells["Task"].Value) == izabran.Value)
-                    {
-                        // Posle povezivanja je izabran i prvi red; bez brisanja bi ostala dva izabrana, pa bi sledeće osvežavanje uzelo prvi.
-                        tabTaskovi.ClearSelection();
-                        tabTaskovi.CurrentCell = r.Cells["Redosled"];
-                        r.Selected = true;
-                        break;
-                    }
             PrikaziDetaljeTaska();
         }
 
         private static string Vreme(DateTime? v)
         {
             return v.HasValue ? v.Value.ToString("dd.MM.yy HH:mm") : "";
+        }
+
+        private static object Prazno<T>(T? v) where T : struct
+        {
+            return v.HasValue ? (object)v.Value : DBNull.Value;
+        }
+
+        // Tabela se puni iz koda (filteri i sortiranje ostaju); za to vreme izbor i čekiranje ne pokreću radnje.
+        private bool prikazujemTaskove;
+        private DataTable tabelaAktivan;
+
+        // Čekiranje „Aktivan za planiranje“ u tabeli menja polje na tasku (posle potvrde), pa se taskovi čitaju iznova.
+        private void PoveziAktivan()
+        {
+            if (tabelaTaskova.Tabela == tabelaAktivan) return;
+            if (tabelaAktivan != null) tabelaAktivan.ColumnChanged -= AktivanPromenjen;
+            tabelaAktivan = tabelaTaskova.Tabela;
+            if (tabelaAktivan != null) tabelaAktivan.ColumnChanged += AktivanPromenjen;
+        }
+
+        private int? aktivanUToku;
+
+        private void AktivanPromenjen(object sender, DataColumnChangeEventArgs e)
+        {
+            if (prikazujemTaskove || e.Column.ColumnName != KolonaAktivan || e.Row.IsNull("Task")) return;
+            int id = Convert.ToInt32(e.Row["Task"]);
+            if (aktivanUToku == id) return;
+            aktivanUToku = id;
+            // Posle izmene ćelije: tabela završava upis, pa tek onda pitanje i čitanje.
+            BeginInvoke(new Action(() => { var _ = PromeniAktivan(id); }));
+        }
+
+        private async Task PromeniAktivan(int id)
+        {
+            try
+            {
+                TaskOP t = taskovi.FirstOrDefault(x => x.ID == id);
+                bool osvezeno = false;
+                if (t != null && !EkranOP.UcitavaSe(this))
+                {
+                    izaberiPosle = id;
+                    await EkranOP.PromeniAktivanTask(this, t, () => { osvezeno = true; var __ = OsveziTaskove(); });
+                }
+                // Odustajanje ili greška: čekiranje se vraća na stanje taska.
+                if (!osvezeno && !IsDisposed) { izaberiPosle = id; PrikaziTaskove(); }
+            }
+            finally { aktivanUToku = null; }
+        }
+
+        // Detalji izabranog taska posle promene izbora; događaj izbora dolazi više puta, pa se prikaz radi jednom.
+        private bool detaljiNaCekanju;
+
+        private void ZakaziDetalje()
+        {
+            if (prikazujemTaskove || detaljiNaCekanju || IsDisposed || !IsHandleCreated) return;
+            detaljiNaCekanju = true;
+            BeginInvoke(new Action(() =>
+            {
+                detaljiNaCekanju = false;
+                if (!IsDisposed) PrikaziDetaljeTaska();
+            }));
         }
 
         // Veza mreže između dve susedne stanice rute (u bilo kom smeru), ili null.
@@ -282,13 +348,11 @@ namespace Saobracaj.Planiranje.Forme
         private List<TaskOP> IzabraniTaskovi()
         {
             var ids = new List<int>();
-            foreach (DataGridViewRow r in tabTaskovi.SelectedRows)
+            foreach (DataRow r in tabelaTaskova.IzabraniRedovi)
             {
-                int id = Convert.ToInt32(r.Cells["Task"].Value);
+                int id = Convert.ToInt32(r["Task"]);
                 if (!ids.Contains(id)) ids.Add(id);
             }
-            if (ids.Count == 0 && tabTaskovi.CurrentRow != null && tabTaskovi.Columns.Contains("Task"))
-                ids.Add(Convert.ToInt32(tabTaskovi.CurrentRow.Cells["Task"].Value));
             return ids.Select(id => taskovi.FirstOrDefault(t => t.ID == id)).Where(t => t != null).ToList();
         }
 

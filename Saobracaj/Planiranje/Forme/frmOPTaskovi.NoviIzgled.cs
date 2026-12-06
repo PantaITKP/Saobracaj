@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Data;
 using System.Drawing;
 using System.Linq;
 using System.Windows.Forms;
@@ -146,27 +147,25 @@ namespace Saobracaj.Planiranje.Forme
             lblRute.Dock = DockStyle.None;
             FlowLayoutPanel trakaRuta = Traka(lblRute);
 
-            tabTaskovi.MultiSelect = true;
-            tabTaskovi.SelectionChanged += (s, e) => PrikaziDetaljeTaska();
-            tabTaskovi.CellDoubleClick += (s, e) => { if (e.RowIndex >= 0 && !EkranOP.UcitavaSe(this)) { var _ = Vremena(); } };
-            tabTaskovi.CellFormatting += BojaTaska;
-            tabTaskovi.DataBindingComplete += (s, e) =>
+            // Tabela taskova: Excel filter u zaglavlju svake kolone, filter bar, grupisanje prevlačenjem kolone, „Poništi filtere“ na desni klik.
+            // Čekiranje „Aktivan za planiranje“ menja polje na tasku (PoveziAktivan), dvoklik na red otvara Vremena.
+            tabelaTaskova.Uredjive(KolonaAktivan);
+            foreach (string k in new[] { "ETD", "ATD", "ETA", "ATA", "Zauzeta do" }) tabelaTaskova.Kolona(k, k, "dd.MM.yy HH:mm");
+            foreach (string k in new[] { "Km", "Bruto t", "Dužina m" }) tabelaTaskova.Kolona(k, k, "#,##0.##");
+            tabelaTaskova.BojaReda = r => r[KolonaAktivan] is bool && !(bool)r[KolonaAktivan] ? Theme.Pozadina : (Color?)null;
+            tabelaTaskova.StilCelije = StilTaska;
+            tabelaTaskova.Grid.SelectedRecordsChanged += (s, e) => ZakaziDetalje();
+            tabelaTaskova.Grid.TableControlCellDoubleClick += (s, e) =>
             {
-                tabTaskovi.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.DisplayedCells;
-                if (tabTaskovi.Columns.Contains("Ruta")) tabTaskovi.Columns["Ruta"].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
-                if (tabTaskovi.Columns.Contains(KolonaAktivan))
-                    tabTaskovi.Columns[KolonaAktivan].ToolTipText = "Klik menja: neaktivan task ne ulazi u gantograme i Ponudu osoblja, ne lansira se i ne dobija lokomotive ni osoblje.";
+                Syncfusion.Windows.Forms.Grid.Grouping.GridTableCellStyleInfoIdentity id =
+                    e.TableControl.GetTableViewStyleInfo(e.Inner.RowIndex, e.Inner.ColIndex).TableCellIdentity;
+                bool zapis = id.TableCellType == Syncfusion.Windows.Forms.Grid.Grouping.GridTableCellType.RecordFieldCell
+                    || id.TableCellType == Syncfusion.Windows.Forms.Grid.Grouping.GridTableCellType.AlternateRecordFieldCell;
+                if (!zapis || (id.Column != null && id.Column.MappingName == KolonaAktivan) || EkranOP.UcitavaSe(this)) return;
+                var _ = Vremena();
             };
-            // Klik na čekiranje „Aktivan za planiranje“ menja polje na tasku.
-            tabTaskovi.CellContentClick += (s, e) =>
-            {
-                if (e.RowIndex < 0 || tabTaskovi.Columns[e.ColumnIndex].Name != KolonaAktivan || EkranOP.UcitavaSe(this)) return;
-                int id = Convert.ToInt32(tabTaskovi.Rows[e.RowIndex].Cells["Task"].Value);
-                TaskOP t = taskovi.FirstOrDefault(x => x.ID == id);
-                if (t == null) return;
-                izaberiPosle = id;
-                var _ = EkranOP.PromeniAktivanTask(this, t, () => { var __ = OsveziTaskove(); });
-            };
+            tabelaTaskova.DodajUMeni("Vremena…", () => { var _ = Vremena(); });
+            tabelaTaskova.DodajUMeni("Prikaži rutu", PrikaziRutu);
 
             FlowLayoutPanel akcije = Traka(
                 EkranOP.Dugme("Prikaži rutu", (s, e) => PrikaziRutu()),
@@ -206,7 +205,7 @@ namespace Saobracaj.Planiranje.Forme
 
             // Gore ponuda trasa za posao izabranog taska (preko cele širine), a ispod taskovi i detalji izabranog taska.
             Control trase = Odeljak("Ponuda trasa", trakaRuta, tabRute);
-            Control listaTaskova = Odeljak("Taskovi", akcije, tabTaskovi);
+            Control listaTaskova = Odeljak("Taskovi", akcije, tabelaTaskova.Grid);
             Natpis(lblTask, 34);
             lblTask.AutoEllipsis = true;
             lblTask.Padding = new Padding(Theme.Dp(6), Theme.Dp(4), Theme.Dp(6), 0);
@@ -308,21 +307,16 @@ namespace Saobracaj.Planiranje.Forme
             g.DataBindingComplete += (s, e) => g.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
         }
 
-        // Storniran je siv, lansiran plav, završen zelen, a upozorenje o vremenu crveno.
-        private void BojaTaska(object sender, DataGridViewCellFormattingEventArgs e)
+        // Storniran je siv, lansiran plav, završen zelen, a upozorenje o vremenu crveno; task koji nije aktivan za planiranje je siv (i pozadina).
+        private static void StilTaska(DataRow r, string kolona, Syncfusion.Windows.Forms.Grid.Grouping.GridTableCellStyleInfo stil)
         {
-            if (e.RowIndex < 0 || !tabTaskovi.Columns.Contains("Status")) return;
-            DataGridViewRow r = tabTaskovi.Rows[e.RowIndex];
-            string status = Convert.ToString(r.Cells["Status"].Value);
-            string kolona = tabTaskovi.Columns[e.ColumnIndex].Name;
-            // Task koji nije aktivan za planiranje je siv, kao storniran.
-            object aktivan = tabTaskovi.Columns.Contains(KolonaAktivan) ? r.Cells[KolonaAktivan].Value : null;
-            if (aktivan is bool && !(bool)aktivan) { e.CellStyle.ForeColor = BojaStorno; e.CellStyle.BackColor = Theme.Pozadina; }
-            if (status == StatusTaska.Naziv(StatusTaska.Storniran)) { e.CellStyle.ForeColor = BojaStorno; e.CellStyle.Font = Theme.Tekstualni(9f, false); }
-            else if (kolona == "Upozorenje" && Convert.ToString(e.Value).Length > 0) e.CellStyle.ForeColor = BojaUpozorenje;
-            else if (kolona == "Status" && status == StatusTaska.Naziv(StatusTaska.Lansiran)) e.CellStyle.ForeColor = BojaLansiran;
-            else if (kolona == "Status" && status == StatusTaska.Naziv(StatusTaska.Zavrsen)) e.CellStyle.ForeColor = BojaZavrsen;
-            if (kolona == "Redosled" || kolona == "Task") e.CellStyle.Font = Theme.Tekstualni(9f, true);
+            string status = Convert.ToString(r["Status"]);
+            if (r[KolonaAktivan] is bool && !(bool)r[KolonaAktivan]) stil.TextColor = BojaStorno;
+            if (status == StatusTaska.Naziv(StatusTaska.Storniran)) stil.TextColor = BojaStorno;
+            else if (kolona == "Upozorenje" && Convert.ToString(r["Upozorenje"]).Length > 0) stil.TextColor = BojaUpozorenje;
+            else if (kolona == "Status" && status == StatusTaska.Naziv(StatusTaska.Lansiran)) stil.TextColor = BojaLansiran;
+            else if (kolona == "Status" && status == StatusTaska.Naziv(StatusTaska.Zavrsen)) stil.TextColor = BojaZavrsen;
+            if ((kolona == "Redosled" || kolona == "Task") && status != StatusTaska.Naziv(StatusTaska.Storniran)) stil.Font.Bold = true;
         }
     }
 }

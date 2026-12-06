@@ -11,7 +11,7 @@ namespace Saobracaj.Planiranje.Forme
     // Syncfusion tabela sa Excel filterom (uzor: forma TerminalPriv u SaobracajMTA), u bojama KP teme: Excel filter u zaglavlju kolone
     // (datum kao drvo godina > mesec > dan), filter bar, grupisanje prevlačenjem kolone i „Poništi filtere“ na desni klik.
     // Osvežavanje puni istu DataTable, pa filteri, sortiranje i grupisanje ostaju, a izbor se vraća po ključnoj koloni.
-    // Samo pregled: ćelije se ne uređuju, osim kolona iz Uredjive (čekiranje uloga na Osoblju). Koristi se na ekranima JOBS, Trase, Evidencija kvarova i Osoblje.
+    // Samo pregled: ćelije se ne uređuju, osim kolona iz Uredjive (čekiranje uloga na Osoblju). Koristi se na ekranima JOBS, Taskovi, Trase, Evidencija kvarova i Osoblje.
     internal sealed class TabelaSaFilterom
     {
         private static readonly HashSet<string> UvekSkrivene = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "RowVer" };
@@ -35,6 +35,8 @@ namespace Saobracaj.Planiranje.Forme
         internal int Prikazano { get { return tabela == null ? 0 : Grid.Table.FilteredRecords.Count; } }
         // Boja pozadine reda (npr. po statusu); null ostavlja belu.
         internal Func<DataRow, Color?> BojaReda { get; set; }
+        // Stil jedne ćelije (red, naziv kolone, stil): boja teksta, podebljanje i sl. (npr. status i upozorenje na Taskovima).
+        internal Action<DataRow, string, GridTableCellStyleInfo> StilCelije { get; set; }
 
         // kljuc: kolona sa jedinstvenim celim brojem reda (ID, Sifra); skrivene: kolone koje se ne prikazuju (ostaju u redu).
         internal TabelaSaFilterom(string kljuc, params string[] skrivene) : this(kljuc, false, skrivene) { }
@@ -63,14 +65,16 @@ namespace Saobracaj.Planiranje.Forme
             g.SelectedRecordsChanged += (s, e) => IzborPromenjen();
             g.QueryCellStyleInfo += (s, e) =>
             {
-                if (BojaReda == null) return;
+                if (BojaReda == null && StilCelije == null) return;
                 GridTableCellType tip = e.TableCellIdentity.TableCellType;
                 if (tip != GridTableCellType.RecordFieldCell && tip != GridTableCellType.AlternateRecordFieldCell) return;
                 Syncfusion.Grouping.Element el = e.TableCellIdentity.DisplayElement;
                 Syncfusion.Grouping.Record r = el == null ? null : el.GetRecord();
                 var v = r == null ? null : r.GetData() as DataRowView;
-                Color? boja = v == null ? null : BojaReda(v.Row);
+                if (v == null) return;
+                Color? boja = BojaReda == null ? null : BojaReda(v.Row);
                 if (boja.HasValue) e.Style.BackColor = boja.Value;
+                if (StilCelije != null && e.TableCellIdentity.Column != null) StilCelije(v.Row, e.TableCellIdentity.Column.MappingName, e.Style);
             };
             // Ćelije sa podacima se ne uređuju (osim kolona iz Uredjive), a u filter baru se kuca.
             g.TableControlCurrentCellStartEditing += (s, e) =>
