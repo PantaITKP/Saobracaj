@@ -12,6 +12,23 @@ namespace Saobracaj.Planiranje.Forme
     public partial class frmOPLargoDokumenti
     {
         private Action RasporediZaglavlje;
+        private readonly Button dugmeIzmeni = new Button { Text = "Izmeni" };
+        private readonly List<Button> dugmadUredjivanja = new List<Button>();
+
+        // Stavke se menjaju samo u režimu IZMENA ili UNOS: tada su izmenljive kolone žute, u PREGLEDU je sve zaključano.
+        private void PodesiKoloneStavki()
+        {
+            bool uredjuje = rezim != Rezim.Pregled && dok != null;
+            tabStavke.ReadOnly = !uredjuje;
+            foreach (DataGridViewColumn c in tabStavke.Columns)
+            {
+                bool menja = uredjuje && LargoDokumentiRepo.IzmenljiveStavke.Contains(c.Name);
+                c.ReadOnly = !menja;
+                if (c.ValueType == typeof(decimal)) c.DefaultCellStyle.Format = c.Name == "Rabat %" || c.Name == "Cena" || c.Name == "Iznos" || c.Name == "PDV" || c.Name == "Ukupno" ? "N2" : "#,##0.####";
+                c.DefaultCellStyle.BackColor = menja ? Color.LightYellow : Color.Empty;
+            }
+            if (tabStavke.Columns.Contains("Naziv")) tabStavke.Columns["Naziv"].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
+        }
 
         // Zaglavlje kao u Largu, samo polja koja se koriste (popunjenost od 2025, docs/LARGO_DOKUMENTI.md).
         private static UredjivacReda NapraviZaglavlje(VrstaDokumenta v)
@@ -40,10 +57,13 @@ namespace Saobracaj.Planiranje.Forme
                     EkranOP.Dugme("Nova", (s, e) => { var _ = Nova(); }),
                     EkranOP.Dugme("Kopiraj", (s, e) => { var _ = Kopiraj(); }),
                     EkranOP.Dugme("Porudžbina iz ponude", (s, e) => { var _ = PorudzbinaIzPonude(); }),
-                    EkranOP.Dugme("Dodaj stavku", (s, e) => { var _ = DodajStavku(); }),
-                    EkranOP.Dugme("Obriši stavku", (s, e) => ObrisiStavku()),
-                    EkranOP.Dugme("Sačuvaj", (s, e) => Sacuvaj()),
-                    EkranOP.Dugme("Odustani", (s, e) => { var _ = Odustani(); }));
+                    dugmeIzmeni);
+            dugmeIzmeni.Click += (s, e) => Izmeni();
+            // Dugmad uređivanja su uz stavke (iznad tabele) i rade samo u režimu IZMENA ili UNOS.
+            dugmadUredjivanja.Add(EkranOP.Dugme("Dodaj stavku", (s, e) => { var _ = DodajStavku(); }));
+            dugmadUredjivanja.Add(EkranOP.Dugme("Obriši stavku", (s, e) => ObrisiStavku()));
+            dugmadUredjivanja.Add(EkranOP.Dugme("Sačuvaj", (s, e) => Sacuvaj()));
+            dugmadUredjivanja.Add(EkranOP.Dugme("Odustani", (s, e) => { var _ = Odustani(); }));
             vezivanje = true;
             try
             {
@@ -70,26 +90,13 @@ namespace Saobracaj.Planiranje.Forme
                 ((ComboBox)z.Polje("PlatilacID")).SelectedIndexChanged += (s, e) => { if (zaglavlja[vrsta.Sifra] == z) { var _ = IzabranPlatilac(); } };
             }
 
-            tabLista.SelectionChanged += (s, e) => { var _ = IzabranDokument(); };
-            tabLista.DataBindingComplete += (s, e) =>
-            {
-                foreach (string k in new[] { "Datum", "Važi do" })
-                    if (tabLista.Columns.Contains(k)) tabLista.Columns[k].DefaultCellStyle.Format = "dd.MM.yyyy";
-                if (tabLista.Columns.Contains("Iznos")) tabLista.Columns["Iznos"].DefaultCellStyle.Format = "N2";
-            };
+            // Lista: Syncfusion tabela sa Excel filterom po kolonama (kao JOBS i Taskovi).
+            tabLista.Kolona("Datum", "Datum", "dd.MM.yyyy").Kolona("Važi do", "Važi do", "dd.MM.yyyy").Kolona("Iznos", "Iznos", "N2");
+            tabLista.RedIzabran += r => { var _ = IzabranDokument(); };
+            tabLista.DodajUMeni("Izmeni", Izmeni);
+            tabLista.DodajUMeni("Kopiraj kao nov dokument", () => { var _ = Kopiraj(); });
 
-            // Stavke: menjaju se količine, cena, rabat, status, napomena i neto kg; iznosi se računaju odmah.
-            tabStavke.DataBindingComplete += (s, e) =>
-            {
-                tabStavke.ReadOnly = false;
-                foreach (DataGridViewColumn c in tabStavke.Columns)
-                {
-                    c.ReadOnly = !LargoDokumentiRepo.IzmenljiveStavke.Contains(c.Name);
-                    if (c.ValueType == typeof(decimal)) c.DefaultCellStyle.Format = c.Name == "Rabat %" ? "N2" : c.Name == "Cena" || c.Name == "Iznos" || c.Name == "PDV" || c.Name == "Ukupno" ? "N2" : "#,##0.####";
-                    if (!c.ReadOnly) c.DefaultCellStyle.BackColor = Color.LightYellow;
-                }
-                if (tabStavke.Columns.Contains("Naziv")) tabStavke.Columns["Naziv"].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
-            };
+            tabStavke.DataBindingComplete += (s, e) => PodesiKoloneStavki();
             tabStavke.CellValueChanged += (s, e) => StavkaPromenjena(e);
             tabStavke.DataError += (s, e) =>
             {
@@ -115,33 +122,55 @@ namespace Saobracaj.Planiranje.Forme
                 if (v.Row.RowState == DataRowState.Added) e.CellStyle.ForeColor = Color.SeaGreen;
             };
 
-            // Desno: zaglavlje izabrane vrste gore, stavke ispod.
-            var desno = new Panel { Dock = DockStyle.Fill };
-            tabStavke.Dock = DockStyle.Fill;
-            desno.Controls.Add(tabStavke);
-            desno.Controls.Add(new Label { Text = "Stavke (žuta polja se menjaju; zeleno = nova stavka, narandžasto = preneta / otpremljena)", Dock = DockStyle.Top, Height = Theme.Dp(22), TextAlign = ContentAlignment.MiddleLeft });
+            // Desno: traka režima (PREGLED / IZMENA / UNOS), pa zaglavlje gore (sa klizačem) i stavke dole; granica se pomera mišem.
+            var zagPanel = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
             foreach (KeyValuePair<string, UredjivacReda> p in zaglavlja)
             {
                 p.Value.Kartica.Dock = DockStyle.Top;
                 p.Value.Kartica.Visible = p.Key == vrsta.Sifra;
-                desno.Controls.Add(p.Value.Kartica);
+                zagPanel.Controls.Add(p.Value.Kartica);
             }
-            natpisDokumenta.Dock = DockStyle.Top;
-            natpisDokumenta.Height = Theme.Dp(26);
-            natpisDokumenta.TextAlign = ContentAlignment.MiddleLeft;
-            natpisDokumenta.Font = new Font(natpisDokumenta.Font, FontStyle.Bold);
-            desno.Controls.Add(natpisDokumenta);
             RasporediZaglavlje = () =>
             {
-                if (desno.ClientSize.Width > 0) Zag.Kartica.Height = Zag.Kartica.Rasporedi(desno.ClientSize.Width);
+                int sirina = zagPanel.ClientSize.Width - SystemInformation.VerticalScrollBarWidth;
+                if (sirina > 0) Zag.Kartica.Height = Zag.Kartica.Rasporedi(sirina);
             };
-            desno.Resize += (s, e) => RasporediZaglavlje();
-            desno.HandleCreated += (s, e) => RasporediZaglavlje();
+            zagPanel.Resize += (s, e) => RasporediZaglavlje();
+            zagPanel.HandleCreated += (s, e) => RasporediZaglavlje();
+
+            var stavkePanel = new Panel { Dock = DockStyle.Fill };
+            tabStavke.Dock = DockStyle.Fill;
+            stavkePanel.Controls.Add(tabStavke);
+            var traka = new FlowLayoutPanel { Dock = DockStyle.Top, Height = Theme.Dp(36), WrapContents = false, Padding = new Padding(0, Theme.Dp(4), 0, 0) };
+            traka.Controls.Add(new Label { Text = "STAVKE", AutoSize = true, Font = new Font(Font, FontStyle.Bold), Margin = new Padding(Theme.Dp(4), Theme.Dp(6), Theme.Dp(12), 0) });
+            foreach (Button b in dugmadUredjivanja) { b.AutoSize = true; traka.Controls.Add(b); }
+            traka.Controls.Add(new Label { Text = "žuto = menja se · zeleno = nova stavka · narandžasto = preneta / otpremljena", AutoSize = true, ForeColor = Color.DimGray, Margin = new Padding(Theme.Dp(12), Theme.Dp(8), 0, 0) });
+            stavkePanel.Controls.Add(traka);
+
+            var desnaPodela = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal };
+            desnaPodela.Panel1.Controls.Add(zagPanel);
+            desnaPodela.Panel2.Controls.Add(stavkePanel);
+            bool podeljenoDesno = false;
+            desnaPodela.SizeChanged += (s, e) =>
+            {
+                if (podeljenoDesno || desnaPodela.Height < Theme.Dp(300)) return;
+                podeljenoDesno = true;
+                desnaPodela.SplitterDistance = desnaPodela.Height * 45 / 100;
+            };
+
+            var desno = new Panel { Dock = DockStyle.Fill };
+            desno.Controls.Add(desnaPodela);
+            natpisDokumenta.Dock = DockStyle.Top;
+            natpisDokumenta.Height = Theme.Dp(30);
+            natpisDokumenta.TextAlign = ContentAlignment.MiddleLeft;
+            natpisDokumenta.Padding = new Padding(Theme.Dp(8), 0, 0, 0);
+            natpisDokumenta.Font = new Font(Font.FontFamily, Font.Size + 1.5f, FontStyle.Bold);
+            desno.Controls.Add(natpisDokumenta);
 
             // Levo lista dokumenata, desno izabrani dokument; granica se pomera mišem.
             var podela = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Vertical };
-            tabLista.Dock = DockStyle.Fill;
-            podela.Panel1.Controls.Add(tabLista);
+            tabLista.Grid.Dock = DockStyle.Fill;
+            podela.Panel1.Controls.Add(tabLista.Grid);
             podela.Panel2.Controls.Add(desno);
             bool podeljeno = false;
             podela.SizeChanged += (s, e) =>
@@ -162,7 +191,7 @@ namespace Saobracaj.Planiranje.Forme
             strana.Resize += rasporedi;
             strana.HandleCreated += rasporedi;
 
-            Load += (s, e) => { OsveziNatpis(); var _ = UcitajSifarnike(); };
+            Load += (s, e) => { PostaviRezim(Rezim.Pregled); var _ = UcitajSifarnike(); };
             FormClosing += (s, e) => { if (!MozeDaNapusti()) e.Cancel = true; };
             izgled.Zavrsi(strana, 1400, 860);
         }

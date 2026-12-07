@@ -20,7 +20,7 @@ namespace Saobracaj.Planiranje.Forme
 
         private readonly UredjivacReda filter = new UredjivacReda("Ponude i porudžbine (Largo)");
         private readonly Dictionary<string, UredjivacReda> zaglavlja = new Dictionary<string, UredjivacReda>();
-        private readonly DataGridView tabLista = EkranOP.NovaTabela("Šifra platioca");
+        private readonly TabelaSaFilterom tabLista = new TabelaSaFilterom("Broj", "Šifra platioca");
         private readonly DataGridView tabStavke = EkranOP.NovaTabela("Zap", "Roditelj", "RefVrsta", "RefBroj", "RefZap");
         private readonly Label natpisDokumenta = new Label();
 
@@ -81,26 +81,20 @@ namespace Saobracaj.Planiranje.Forme
             int verzija = ++verzijaListe;
             VrstaDokumenta v = vrsta;
             DateTime od = filter.DatumVreme("Od").Date;
-            await EkranOP.Ucitaj(this, () => ZaFiltere(LargoDokumentiRepo.Lista(v, od)), t =>
+            await EkranOP.Ucitaj(this, () => LargoDokumentiRepo.Lista(v, od), t =>
             {
                 if (verzija != verzijaListe) return;
                 vezivanje = true;
-                try
-                {
-                    tabLista.DataSource = t;
-                    tabLista.ClearSelection();
-                    if (izaberi.HasValue)
-                        foreach (DataGridViewRow red in tabLista.Rows)
-                        {
-                            var r = red.DataBoundItem as DataRowView;
-                            if (r == null || Convert.ToInt32(r["Broj"]) != izaberi.Value) continue;
-                            tabLista.CurrentCell = red.Cells.Cast<DataGridViewCell>().First(c => c.Visible);
-                            red.Selected = true;
-                            break;
-                        }
-                }
+                try { tabLista.Prikazi(t, izaberi); }
                 finally { vezivanje = false; }
             });
+        }
+
+        private void OcistiIzborListe()
+        {
+            vezivanje = true;
+            try { tabLista.Grid.Table.SelectedRecords.Clear(); }
+            finally { vezivanje = false; }
         }
 
         // Kolone filtera (__filter_…) se dodaju odmah posle čitanja, dok nijedan red nije izmenjen (Prepare radi AcceptChanges).
@@ -119,11 +113,18 @@ namespace Saobracaj.Planiranje.Forme
         private async Task IzabranDokument()
         {
             if (vezivanje || cuvanje) return;
-            DataRow r = EkranOP.Izabran(tabLista);
+            DataRow r = tabLista.IzabranRed;
             if (r == null) return;
             int broj = Convert.ToInt32(r["Broj"]);
             if (dok != null && dok.Broj == broj && dok.Vrsta == vrsta) return;
-            if (!MozeDaNapusti()) return;
+            if (!MozeDaNapusti())
+            {
+                // Ostaje dokument koji se uređuje; izbor u listi se vraća na njega.
+                vezivanje = true;
+                try { if (dok != null && dok.Broj.HasValue) tabLista.Izaberi(dok.Broj.Value); else tabLista.Grid.Table.SelectedRecords.Clear(); }
+                finally { vezivanje = false; }
+                return;
+            }
             await Otvori(vrsta, broj);
         }
 
@@ -153,8 +154,9 @@ namespace Saobracaj.Planiranje.Forme
             }
             finally { vezivanje = false; }
             izmenjeno = d.Stavke.GetChanges() != null || !d.Broj.HasValue;
+            // Sačuvan dokument se otvara za pregled; nov (Nova, Kopiraj, Porudžbina iz ponude) je unos.
+            PostaviRezim(d.Broj.HasValue ? Rezim.Pregled : Rezim.Unos);
             OsveziIznos();
-            OsveziNatpis();
         }
 
         private void Ocisti()
@@ -168,7 +170,7 @@ namespace Saobracaj.Planiranje.Forme
             }
             finally { vezivanje = false; }
             izmenjeno = false;
-            OsveziNatpis();
+            PostaviRezim(Rezim.Pregled);
         }
 
         private string OpisDokumenta()
@@ -176,15 +178,61 @@ namespace Saobracaj.Planiranje.Forme
             return dok == null ? "" : dok.Vrsta.Naziv.ToLowerInvariant() + " " + (dok.Broj.HasValue ? dok.Broj.ToString() : "(nova)");
         }
 
+        // Režim rada je uvek obeležen: PREGLED (sve zaključano), IZMENA (sačuvan dokument posle „Izmeni“), UNOS (nov dokument).
+        private enum Rezim { Pregled, Izmena, Unos }
+        private Rezim rezim = Rezim.Pregled;
+
+        private void PostaviRezim(Rezim r)
+        {
+            rezim = r;
+            bool uredjuje = r != Rezim.Pregled && dok != null;
+            foreach (UredjivacReda z in zaglavlja.Values) z.Kartica.Enabled = uredjuje;
+            PodesiKoloneStavki();
+            foreach (Button b in dugmadUredjivanja) b.Enabled = uredjuje;
+            dugmeIzmeni.Enabled = r == Rezim.Pregled && dok != null && dok.Broj.HasValue;
+            OsveziNatpis();
+        }
+
         private void OsveziNatpis()
         {
-            natpisDokumenta.Text = dok == null ? "Izaberite dokument u listi ili kliknite „Nova“."
-                : dok.Vrsta.Naziv + " " + (dok.Broj.HasValue ? dok.Broj.ToString() : "(nova, još nije u Largu)") + (izmenjeno ? "  ·  IZMENJENO, nije sačuvano" : "");
+            if (dok == null)
+            {
+                natpisDokumenta.Text = "PREGLED  ·  izaberite dokument u listi ili kliknite „Nova“";
+                natpisDokumenta.BackColor = System.Drawing.Color.Gainsboro;
+                natpisDokumenta.ForeColor = System.Drawing.Color.Black;
+                return;
+            }
+            string opis = dok.Vrsta.Naziv + " " + (dok.Broj.HasValue ? dok.Broj.ToString() : "(nova, još nije u Largu)");
+            string izm = izmenjeno ? "  ·  IZMENJENO, nije sačuvano" : "";
+            switch (rezim)
+            {
+                case Rezim.Pregled:
+                    natpisDokumenta.Text = "PREGLED  ·  " + opis + "  ·  za izmenu kliknite „Izmeni“";
+                    natpisDokumenta.BackColor = System.Drawing.Color.Gainsboro;
+                    natpisDokumenta.ForeColor = System.Drawing.Color.Black;
+                    break;
+                case Rezim.Izmena:
+                    natpisDokumenta.Text = "IZMENA  ·  " + opis + izm + "  ·  Sačuvaj ili Odustani";
+                    natpisDokumenta.BackColor = System.Drawing.Color.FromArgb(255, 224, 160);
+                    natpisDokumenta.ForeColor = System.Drawing.Color.FromArgb(120, 60, 0);
+                    break;
+                default:
+                    natpisDokumenta.Text = "UNOS  ·  " + opis + izm + "  ·  popunite zaglavlje i stavke, pa Sačuvaj";
+                    natpisDokumenta.BackColor = System.Drawing.Color.FromArgb(200, 235, 200);
+                    natpisDokumenta.ForeColor = System.Drawing.Color.FromArgb(0, 90, 30);
+                    break;
+            }
+        }
+
+        private void Izmeni()
+        {
+            if (dok == null || !dok.Broj.HasValue) { EkranOP.Poruka(this, "Izaberite dokument u listi."); return; }
+            PostaviRezim(Rezim.Izmena);
         }
 
         private void Izmena()
         {
-            if (vezivanje || dok == null) return;
+            if (vezivanje || dok == null || rezim == Rezim.Pregled) return;
             if (!izmenjeno) { izmenjeno = true; OsveziNatpis(); }
         }
 
@@ -239,7 +287,7 @@ namespace Saobracaj.Planiranje.Forme
             {
                 Prikazi(new DokumentLargo { Vrsta = v, Stavke = t });
                 PodrazumevanaPolja();
-                tabLista.ClearSelection();
+                OcistiIzborListe();
             });
         }
 
@@ -313,7 +361,7 @@ namespace Saobracaj.Planiranje.Forme
                 DataRow zag = izvor.Zaglavlje;
                 Prikazi(new DokumentLargo { Vrsta = v, Zaglavlje = zag, Stavke = t });
                 PodrazumevanaPolja();
-                tabLista.ClearSelection();
+                OcistiIzborListe();
             });
         }
 
@@ -559,11 +607,13 @@ namespace Saobracaj.Planiranje.Forme
 
         private async Task Odustani()
         {
-            if (dok == null || !izmenjeno) return;
-            if (!EkranOP.Potvrdi(this, "Odbaciti izmene u dokumentu " + OpisDokumenta() + "?")) return;
+            if (dok == null || rezim == Rezim.Pregled) return;
+            if (izmenjeno && !EkranOP.Potvrdi(this, "Odbaciti izmene u dokumentu " + OpisDokumenta() + "?")) return;
+            bool bilo = izmenjeno;
             izmenjeno = false;
-            if (dok.Broj.HasValue) { int b = dok.Broj.Value; dok = null; await Otvori(vrsta, b); }
-            else Ocisti();
+            if (!dok.Broj.HasValue) Ocisti();
+            else if (!bilo) PostaviRezim(Rezim.Pregled);
+            else { int b = dok.Broj.Value; dok = null; await Otvori(vrsta, b); }
         }
     }
 }
