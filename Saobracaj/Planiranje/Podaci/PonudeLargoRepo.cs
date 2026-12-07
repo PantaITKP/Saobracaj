@@ -369,7 +369,7 @@ namespace Saobracaj.Planiranje.Podaci
 
         // Najveći broj u koloni, preko svih tabela dokumenta i njegovih arhiva (dbo.<prefiks>…, npr. Ponudba, PonudbaArh, PonudbaPArhiv),
         // sa zaključavanjem do kraja transakcije. Prefiks je konstanta iz koda.
-        private static int Najveci(SqlConnection c, SqlTransaction tx, string prefiksTabele, string kolona)
+        internal static int Najveci(SqlConnection c, SqlTransaction tx, string prefiksTabele, string kolona)
         {
             var delovi = new List<string>();
             foreach (DataRow r in Db.Table(c, tx,
@@ -496,7 +496,7 @@ namespace Saobracaj.Planiranje.Podaci
 
         // INSERT jednog reda: kolone iz sys.columns (bez identity, computed i timestamp). Vrednost je „preko“, ili iz šablona za kolone sa spiska
         // i za obavezne kolone bez podrazumevane vrednosti; ostale kolone dobijaju podrazumevanu vrednost tabele.
-        private static void Ubaci(SqlConnection c, SqlTransaction tx, string tabela, DataRow sablon, string[] kopiraj, Dictionary<string, object> preko, List<string> nedostaju)
+        internal static void Ubaci(SqlConnection c, SqlTransaction tx, string tabela, DataRow sablon, string[] kopiraj, Dictionary<string, object> preko, List<string> nedostaju)
         {
             // Duzina: broj znakova tekstualne kolone (-1 = max, text i ntext), 0 za ostale tipove.
             DataTable kol = Db.Table(c, tx,

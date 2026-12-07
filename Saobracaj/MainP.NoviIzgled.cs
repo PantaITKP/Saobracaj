@@ -156,10 +156,18 @@ namespace Saobracaj
                 var forma = new Saobracaj.Planiranje.Forme.frmOPPonudaUNarudzbinu();
                 if (forma.Pravo) OtvoriUnutar(forma); else forma.Dispose();
             };
+            // Ponude i porudžbine Larga: unos i izmena (docs/LARGO_DOKUMENTI.md); bez lozinke, kao Ponude u porudžbinu.
+            var dokumenti = new ToolStripButton("Ponude i porudžbine") { DisplayStyle = ToolStripItemDisplayStyle.Text, Name = "tsbOPLargoDokumenti" };
+            dokumenti.Click += (s, e) =>
+            {
+                var forma = new Saobracaj.Planiranje.Forme.frmOPLargoDokumenti();
+                if (forma.Pravo) OtvoriUnutar(forma); else forma.Dispose();
+            };
             var grupa = new ToolStrip { Text = "Ponude", Name = "toolStripOPPonude", Dock = DockStyle.None, GripStyle = ToolStripGripStyle.Hidden };
             grupa.Items.Add(ponude);
             grupa.Items.Add(cenovnik);
             grupa.Items.Add(uNarudzbinu);
+            grupa.Items.Add(dokumenti);
             toolStripTabItem3.Panel.Controls.Add(grupa);
             grupa.Left = toolStripExOPPlaniranje.Left + 1;
         }
