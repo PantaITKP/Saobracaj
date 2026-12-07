@@ -41,7 +41,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         /// <summary>v3.3.4 (E1, E2): sken tovarnog lista uvek ide na API, a kod neslaganja sa OCR-om važi API (posle provere). Testovi bez API-ja ne zavise od ovoga.</summary>
         public static bool ApiPrvoNaSkenu = true;
 
-        public const string VerzijaCitaca = "L39";   // v3.3.5 (L39: natpis polja „(nazwa, …“ u r1/r4 nije naziv; L38: primerak prepoznat pre API-ja se ne šalje na API, slabe rubrike sa primerka, primerak po r8 + r25, r13/r57/r58a nisu „tuđa rubrika“, prioritetne rubrike – API ≥ 0,75); v3.3.4 (L37: API vrednost koja je OCR tekst druge rubrike ne zamenjuje OCR, r8 iz API-ja nije adresa; L36: API r7 koja je spisak priloga se ne prihvata; L35: pečat se ne traži van okvira r58a, r8 iz API-ja kada OCR r8 nema cifara; L34: API prvo na skenu lista i API ima prednost kod neslaganja, tabela kola – broj bez kontrolne cifre, kg/t, kolone koda; L33: oznaka KP iz primerka lista; L32): maska boje strane (plavi/ljubičasti otisak pečata u r58a), besmislen OCR rubrike ustupa API-ju, CIT 23 sa skena (kolone po zaglavlju, red zbira, NHM iz zaglavlja). L31 v3.3.2: teretnica stranog prevoznika (HŽ) je spisak, dva lista u PDF-u po masama r25 / primerci istog lista po sadržaju, brza carinska strana. L30 v3.3.0: tekst PDF-a ima prednost nad OCR-om, poljski spisak (Wykaz wagonów), strana sa kolima i masama je spisak, K501 (domaći list), RTF. L29 v3.2: listovi CIM kompleta (veliki broj lista + ista r62 = isti list), čitanje preko API-ja. L28 v3.1: obrazac CIM ima prednost nad pomenom spiska/fakture (40+ natpisa), strana sa više brojeva kola je spisak (ne CUV po imenu fajla), donji red r62 iz r29, Excel samo vidljivi listovi i redovi. L27 v3.0.4: pečat prevoznika u r58a (tri stanja i znak). L26 v3.0.3: kućica CIM/CUV – širi prozor kvadrata, „nesigurno“ bez okvira uz mastilo u okolini i uz ivicu strane. L25 v3.0.2: kućice sa X (nacrtan kvadrat uz šablon, X u kvadratu), mase po kolima (zaglavlje i ponovljena kolona spiska). L24 v3.0.1: mera čitljivosti polja (pokrivenost rečima), mastilo r58a, zemlje u svim oblicima. L23 v3.0 (e): opšti OCR kućice bez potvrde isečka ne dobija 0,85; pouzdanost delova r62. L22 v3.0 (0a.5): keš čuva reči i natpise po rubrikama; L21 v2.9.2: prelivanje r57, ponovni OCR r57/r58a, klasifikacija (Wagenliste, mreža obrasca); L20 v2.8.4: ciljani OCR – kućica van strane se preskače (ranije „Out of memory.“), L19: nastavak spiska kola CIT 23, orijentacija skena
+        public const string VerzijaCitaca = "L40";   // v3.3.6 (L40: oznaka obrasca „CIT 23“ nije broj kola, spisak drugog voza uz CUV jednih kola, CIT_23.xls i format ćelije sa doslovnim ciframa – broj kola); v3.3.5 (L39: natpis polja „(nazwa, …“ u r1/r4 nije naziv; L38: primerak prepoznat pre API-ja se ne šalje na API, slabe rubrike sa primerka, primerak po r8 + r25, r13/r57/r58a nisu „tuđa rubrika“, prioritetne rubrike – API ≥ 0,75); v3.3.4 (L37: API vrednost koja je OCR tekst druge rubrike ne zamenjuje OCR, r8 iz API-ja nije adresa; L36: API r7 koja je spisak priloga se ne prihvata; L35: pečat se ne traži van okvira r58a, r8 iz API-ja kada OCR r8 nema cifara; L34: API prvo na skenu lista i API ima prednost kod neslaganja, tabela kola – broj bez kontrolne cifre, kg/t, kolone koda; L33: oznaka KP iz primerka lista; L32): maska boje strane (plavi/ljubičasti otisak pečata u r58a), besmislen OCR rubrike ustupa API-ju, CIT 23 sa skena (kolone po zaglavlju, red zbira, NHM iz zaglavlja). L31 v3.3.2: teretnica stranog prevoznika (HŽ) je spisak, dva lista u PDF-u po masama r25 / primerci istog lista po sadržaju, brza carinska strana. L30 v3.3.0: tekst PDF-a ima prednost nad OCR-om, poljski spisak (Wykaz wagonów), strana sa kolima i masama je spisak, K501 (domaći list), RTF. L29 v3.2: listovi CIM kompleta (veliki broj lista + ista r62 = isti list), čitanje preko API-ja. L28 v3.1: obrazac CIM ima prednost nad pomenom spiska/fakture (40+ natpisa), strana sa više brojeva kola je spisak (ne CUV po imenu fajla), donji red r62 iz r29, Excel samo vidljivi listovi i redovi. L27 v3.0.4: pečat prevoznika u r58a (tri stanja i znak). L26 v3.0.3: kućica CIM/CUV – širi prozor kvadrata, „nesigurno“ bez okvira uz mastilo u okolini i uz ivicu strane. L25 v3.0.2: kućice sa X (nacrtan kvadrat uz šablon, X u kvadratu), mase po kolima (zaglavlje i ponovljena kolona spiska). L24 v3.0.1: mera čitljivosti polja (pokrivenost rečima), mastilo r58a, zemlje u svim oblicima. L23 v3.0 (e): opšti OCR kućice bez potvrde isečka ne dobija 0,85; pouzdanost delova r62. L22 v3.0 (0a.5): keš čuva reči i natpise po rubrikama; L21 v2.9.2: prelivanje r57, ponovni OCR r57/r58a, klasifikacija (Wagenliste, mreža obrasca); L20 v2.8.4: ciljani OCR – kućica van strane se preskače (ranije „Out of memory.“), L19: nastavak spiska kola CIT 23, orijentacija skena
         /// <summary>Menja se kada se promeni čitanje teksta strana (PDF tekst, OCR, slika strane) – tada se OCR ponavlja.</summary>
         public const string VerzijaTeksta = "L20";   // v3.3.0: vidljiv tekst PDF-a ima prednost nad OCR-om, tekst sa svih strana (OCR do 60. strane). L19 v3.2: proba 180° za svaku nepouzdanu stranu (naopako skenirana strana). L18 v2.8.4: orijentacija skena ispod 0,75 (OSD + proba 90°/270°), crno-beli sken, FreeText anotacije
 
@@ -144,6 +144,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
 
             var t0 = DateTime.Now;
             var prePrekida = PdfStrane.NeprocitanoPosleRoka;
+            var preMemorije = PdfStrane.NeprocitanoZbogMemorije;
             var pn = p.Naziv;
             var napredak0 = PdfStrane.Napredak;
             if (log != null) PdfStrane.Napredak = t => log.Info("    prilog " + Path.GetFileName(pn ?? "") + ": " + t);
@@ -160,6 +161,12 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             {
                 rez.NeprocitaneStrane += PdfStrane.NeprocitanoPosleRoka - prePrekida;
                 rez.Napomena = ((rez.Napomena ?? "") + "; obrada prekinuta posle " + PdfStrane.RokMinuta.ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " min – " + (PdfStrane.NeprocitanoPosleRoka - prePrekida) + " str. nije pročitano").Trim(' ', ';');
+            }
+            // v3.3.6 (A2): prilog prekinut zbog nestanka memorije se ne pamti u kešu
+            else if (PdfStrane.NeprocitanoZbogMemorije > preMemorije || PdfStrane.MemorijaPrekinuta)
+            {
+                rez.NeprocitaneStrane += PdfStrane.NeprocitanoZbogMemorije - preMemorije;
+                rez.Napomena = ((rez.Napomena ?? "") + "; nestalo memorije (OutOfMemory) – " + (PdfStrane.NeprocitanoZbogMemorije - preMemorije) + " str. nije pročitano").Trim(' ', ';');
             }
             else
                 try { Directory.CreateDirectory(kesFolder); UpisiAtomicno(kes, Json.U(rez)); }
@@ -1230,7 +1237,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                         foreach (Match m in Regex.Matches(t, @"\b\d{2}[A-Z]{2}[A-Z0-9]{14}\b"))
                             if (JeMrn(m.Value) && !c.Mrn.Contains(m.Value)) c.Mrn.Add(m.Value);
                     }
-                    catch (Exception ex) { log?.Upozorenje("MRN OCR nije uspeo (str. " + broj + "): " + ex.Message); }
+                    catch (Exception ex) { PdfStrane.Oom(ex); log?.Upozorenje("MRN OCR nije uspeo (str. " + broj + "): " + ex.Message); }
                 }
             }
         }
@@ -1616,6 +1623,8 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         /// </summary>
         private void CiljaniOcr(Prilog p, Strana s, CimSablon.Rezultat r)
         {
+            // v3.3.6 (A2): posle nestanka memorije u prilogu nema ponovnog OCR-a (bio bi „Parameter is not valid“ / pad x86)
+            if (PdfStrane.MemorijaPrekinuta) return;
             if (ocr == null || r.Obrazac == null || r.Obrazac.Kucice.Count == 0 || s.Izvor != IzvorTeksta.Ocr || p?.Sadrzaj == null) return;
             System.Drawing.Bitmap slika = null;
             try
@@ -1679,9 +1688,9 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                     r.Dodela.Add((nova, rub, false));
                 }
                 // greška jedne kućice ne prekida ostale
-                catch (Exception ex) { log?.Upozorenje("Ciljani OCR kućice " + kv.Key + " nije uspeo (str. " + s.Broj + "): " + ex.GetType().Name + ": " + ex.Message); }
+                catch (Exception ex) { PdfStrane.Oom(ex); log?.Upozorenje("Ciljani OCR kućice " + kv.Key + " nije uspeo (str. " + s.Broj + "): " + ex.GetType().Name + ": " + ex.Message); }
             }
-            catch (Exception ex) { log?.Upozorenje("Ciljani OCR kućica nije uspeo (str. " + s.Broj + "): " + ex.GetType().Name + ": " + ex.Message); }
+            catch (Exception ex) { PdfStrane.Oom(ex); log?.Upozorenje("Ciljani OCR kućica nije uspeo (str. " + s.Broj + "): " + ex.GetType().Name + ": " + ex.Message); }
             finally { slika?.Dispose(); }
         }
 
@@ -1800,7 +1809,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                     try { var f = Path.Combine(cfg.ApiFolder, "api", "slike", Radionica.RadniProstor.BezbednoIme(Path.GetFileNameWithoutExtension(p.Naziv ?? "prilog"), 50) + "_str" + s.Broj + ".jpg"); Directory.CreateDirectory(Path.GetDirectoryName(f)); File.WriteAllBytes(f, slika); zapis["slika"] = Path.GetFileName(f); } catch { }
                 a = Api.Procitaj(slika, Path.GetFileName(p.Naziv ?? "") + ", str. " + s.Broj);
             }
-            catch (Exception ex) { Api.PoslednjaGreska = "slika strane nije napravljena (" + ex.GetType().Name + ")"; }
+            catch (Exception ex) { PdfStrane.Oom(ex); Api.PoslednjaGreska = "slika strane nije napravljena (" + ex.GetType().Name + ")"; }
             if (a == null)
             {
                 zapis["greska"] = Api.PoslednjaGreska;
@@ -2004,7 +2013,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                     ["razlog"] = nepotpun ? "spisak kola nije potpun (" + dok.Spisak[0].OpisNepotpunog + ")" : "spisak kola, OCR " + s.SrednjaPouzdanost.ToString("0.00", CultureInfo.InvariantCulture) + " < 0,80" };
                 ApiStrana a = null;
                 try { var slika = SlikaZaApi(p, s); SacuvajSlikuApi(p, s, slika, zapis); a = Api.Procitaj(slika, Path.GetFileName(p.Naziv ?? "") + ", str. " + s.Broj + " (spisak kola)", CitanjeApi.SistemSpisak); }
-                catch (Exception ex) { Api.PoslednjaGreska = "slika strane nije napravljena (" + ex.GetType().Name + ")"; }
+                catch (Exception ex) { PdfStrane.Oom(ex); Api.PoslednjaGreska = "slika strane nije napravljena (" + ex.GetType().Name + ")"; }
                 if (a == null) zapis["greska"] = Api.PoslednjaGreska;
                 else
                 {
@@ -2087,7 +2096,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                 ["razlog"] = "nesigurna vrsta strane (liči na obrazac CIM/CUV, " + (s.Izvor == IzvorTeksta.Ocr ? "OCR " + s.SrednjaPouzdanost.ToString("0.00", CultureInfo.InvariantCulture) : "tekst") + ")" };
             ApiStrana a = null;
             try { var slika = SlikaZaApi(p, s); SacuvajSlikuApi(p, s, slika, zapis); a = Api.Procitaj(slika, Path.GetFileName(p.Naziv ?? "") + ", str. " + s.Broj, CitanjeApi.SistemVrsta); }
-            catch (Exception ex) { Api.PoslednjaGreska = "slika strane nije napravljena (" + ex.GetType().Name + ")"; }
+            catch (Exception ex) { PdfStrane.Oom(ex); Api.PoslednjaGreska = "slika strane nije napravljena (" + ex.GetType().Name + ")"; }
             if (a == null) { zapis["greska"] = Api.PoslednjaGreska; Api.Zabelezi(zapis); return null; }
             zapis["iz_kesa"] = a.IzKesa; zapis["vrsta_api"] = a.Vrsta; zapis["pouzdanost_vrste"] = a.PouzdanostVrste;
             zapis["tokeni"] = new Newtonsoft.Json.Linq.JObject { ["ulaz"] = a.Ulaz, ["izlaz"] = a.Izlaz, ["kes_upis"] = a.KesUpis, ["kes_citanje"] = a.KesCitanje };
@@ -2204,6 +2213,8 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         /// </summary>
         private CimSablon.Rezultat PonoviNecitljive(Prilog p, Strana s, CimSablon.Rezultat r, CimList c)
         {
+            // v3.3.6 (A2): posle nestanka memorije u prilogu nema ponovnog OCR-a (bio bi „Parameter is not valid“ / pad x86)
+            if (PdfStrane.MemorijaPrekinuta) return null;
             if (ocr == null || s.Izvor != IzvorTeksta.Ocr || p?.Sadrzaj == null || r.Obrazac == null) return null;
             var ids = VazneRubrike.Where(id => r.Obrazac.Rubrike.ContainsKey(id) && RubrikaLista(c, id) is Rubrika rub && rub.Status == StatusRubrike.Necitljivo).ToList();
             if (ids.Count == 0) return null;
@@ -2235,7 +2246,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                 if (bolje > 0) reciPonovljene = reci;
                 return bolje > 0 ? r2 : null;
             }
-            catch (Exception ex) { log?.Upozorenje("Ponovni OCR rubrika nije uspeo (str. " + s.Broj + "): " + ex.Message); return null; }
+            catch (Exception ex) { PdfStrane.Oom(ex); log?.Upozorenje("Ponovni OCR rubrika nije uspeo (str. " + s.Broj + "): " + ex.Message); return null; }
         }
 
         /// <summary>
@@ -2248,6 +2259,8 @@ namespace Saobracaj.Agent.CimProvera.Citanje
 
         private CimSablon.Rezultat PonoviR7(Prilog p, Strana s, CimSablon.Rezultat r, CimList c)
         {
+            // v3.3.6 (A2): posle nestanka memorije u prilogu nema ponovnog OCR-a (bio bi „Parameter is not valid“ / pad x86)
+            if (PdfStrane.MemorijaPrekinuta) return null;
             if (ocr == null || s.Izvor != IzvorTeksta.Ocr || p?.Sadrzaj == null || r.Obrazac == null || !r.Obrazac.Rubrike.ContainsKey("7") || kp == null) return null;
             // naziv platioca je ceo kada se završava pravnim oblikom ili rečju od bar 3 slova („Pansped i“ je odsečen OCR-om)
             bool Ceo(string n) => Regex.IsMatch(n ?? "", @"(?i)(d\.?\s?o\.?\s?o\.?|a\.?\s?d\.?|gmbh|kft\.?|zrt\.?|s\.?r\.?l\.?|s\.?r\.?o\.?|a\.?\s?s\.?|spa|ltd\.?)$|\p{L}{3,}\.?$");
@@ -2298,7 +2311,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                 }
                 return null;
             }
-            catch (Exception ex) { log?.Upozorenje("Ponovni OCR r7 nije uspeo (str. " + s.Broj + "): " + ex.Message); return null; }
+            catch (Exception ex) { PdfStrane.Oom(ex); log?.Upozorenje("Ponovni OCR r7 nije uspeo (str. " + s.Broj + "): " + ex.Message); return null; }
         }
 
         /// <summary>
@@ -2308,6 +2321,8 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         /// </summary>
         private CimSablon.Rezultat PonoviRubriku(Prilog p, Strana s, CimSablon.Rezultat r, CimList c, string id, Func<CimList, bool> dovoljno, Func<CimList, int> ocena)
         {
+            // v3.3.6 (A2): posle nestanka memorije u prilogu nema ponovnog OCR-a (bio bi „Parameter is not valid“ / pad x86)
+            if (PdfStrane.MemorijaPrekinuta) return null;
             if (ocr == null || s.Izvor != IzvorTeksta.Ocr || p?.Sadrzaj == null || r.Obrazac == null || !r.Obrazac.Rubrike.ContainsKey(id)) return null;
             if (ocena(c) >= 2 || (id == "58a" && dovoljno(c))) return null;
             var pre = ocena(c);
@@ -2381,7 +2396,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                 }
                 return null;
             }
-            catch (Exception ex) { log?.Upozorenje("Ponovni OCR r" + id + " nije uspeo (str. " + s.Broj + "): " + ex.Message); return null; }
+            catch (Exception ex) { PdfStrane.Oom(ex); log?.Upozorenje("Ponovni OCR r" + id + " nije uspeo (str. " + s.Broj + "): " + ex.Message); return null; }
         }
 
         /// <summary>Očekivan broj cifara u kućicama: 16 mesec–dan(–čas), 12 šifra stanice, 24 NHM, 62.1 zemlja, 62.2 stanica, 62.3 preduzeće, 62.4 broj otpravljanja.</summary>

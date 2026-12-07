@@ -21,8 +21,25 @@ namespace Saobracaj.Common
         /// <summary>Provera kolone (isti obrazac kao za kolonu Izvor): ne-NULL = postoji.</summary>
         public const string SqlImaPartnereGrupa = "SELECT COL_LENGTH('planiranje.tmpJobs', 'PosiljalacID1') AS d";
 
+        /// <summary>v3.3.6 (M, O – OP_929): kolone IzmenjenoPosleNajave1/2 i NapomenaKorisnika1/2 postoje (ne-NULL = postoje).</summary>
+        public const string SqlImaOp929 = "SELECT COL_LENGTH('planiranje.tmpJobs', 'NapomenaKorisnika1') AS d";
+
+        /// <summary>v3.3.6 (O): napomena korisnika po pravcu – agent je nikad ne piše; korisnik je unosi na formi.</summary>
+        public static readonly string[] KoloneNapomeneKorisnika = { "NapomenaKorisnika1", "NapomenaKorisnika2" };
+        public const int NajduzaNapomenaKorisnika = 1000;
+
+        /// <summary>v3.3.6 (M): „Najava usklađena“ – briše oznaku ažuriranja posle najave. Parametar @id.</summary>
+        public const string NajavaUskladjena = "UPDATE planiranje.tmpJobs SET IzmenjenoPosleNajave1 = NULL, IzmenjenoPosleNajave2 = NULL WHERE ID = @id";
+
+        /// <summary>v3.3.6 (M): oznaka ažuriranja posle najave (po grupi) i izmene iz istorije („POSLE_NAJAVE: …“). Parametar @id.</summary>
+        public const string PosleNajave =
+            "SELECT j.IzmenjenoPosleNajave1, j.IzmenjenoPosleNajave2, j.NajavaID1, j.NajavaID2 FROM planiranje.tmpJobs j WHERE j.ID = @id";
+
         /// <summary>Kolone koje korisnik sme ručno da unese na formi tmpJobs (ista polja kao forma JOBS; ID i podaci agenta ne) – sa kolonama OP_928 kada postoje.</summary>
-        public static string[] RucneKolone(bool imaPartnere)
+        public static string[] RucneKolone(bool imaPartnere) => RucneKolone(imaPartnere, false);
+
+        /// <summary>v3.3.6 (O): i napomena korisnika po pravcu (OP_929), kada kolone postoje.</summary>
+        public static string[] RucneKolone(bool imaPartnere, bool imaNapomenuKorisnika)
         {
             var l = new List<string>
             {
@@ -32,6 +49,7 @@ namespace Saobracaj.Common
                 "NHM2", "Bruto2", "BrojKola2", "SerijaKola2", "Duzina2", "Neto2", "RIDBroj2", "OMBroj2",
             };
             if (imaPartnere) l.AddRange(KolonePartneraGrupa);
+            if (imaNapomenuKorisnika) l.AddRange(KoloneNapomeneKorisnika);
             return l.ToArray();
         }
 
@@ -47,7 +65,10 @@ namespace Saobracaj.Common
         /// Primalac 1, Pošiljalac 2, Primalac 2. Filter „Samo sa praznim partnerom ili stanicom“ NE obuhvata kolone OP_928 (stari poslovi ih nemaju).
         /// Parametri: @od, @do, @t, @t0, @prazni, @iz (samo sa kolonom Izvor).
         /// </summary>
-        public static string ListaJobs(bool imaIzvor, bool imaPartnere)
+        public static string ListaJobs(bool imaIzvor, bool imaPartnere) => ListaJobs(imaIzvor, imaPartnere, false);
+
+        /// <summary>v3.3.6 (M, O – OP_929): i kolone „Posle najave“ (grupa ažurirana posle prebacivanja u najavu) i „Napomena korisnika“ (da / prazno).</summary>
+        public static string ListaJobs(bool imaIzvor, bool imaPartnere, bool imaOp929)
         {
             string partneri = "", spojevi = "";
             if (imaPartnere)
@@ -63,6 +84,8 @@ namespace Saobracaj.Common
                 "RTRIM(s2.Naziv) AS [Stanica 2], ISNULL(RTRIM(s3.Naziv), N'? ' + NULLIF(fs3.TekstIzDokumenta, N'')) AS [Stanica 3], j.ETD, RTRIM(st.Opis) AS Status, " +
                 partneri +
                 "j.Referenca AS [Referenca], j.Verzija, " + (imaIzvor ? "j.Izvor" : "N'Agent'") + " AS Izvor, j.Kreirano " +
+                (imaOp929 ? ", CASE WHEN j.IzmenjenoPosleNajave1 IS NOT NULL OR j.IzmenjenoPosleNajave2 IS NOT NULL THEN N'da' ELSE N'' END AS [Posle najave], " +
+                            "CASE WHEN ISNULL(j.NapomenaKorisnika1, N'') <> N'' OR ISNULL(j.NapomenaKorisnika2, N'') <> N'' THEN N'da' ELSE N'' END AS [Napomena korisnika] " : "") +
                 "FROM planiranje.tmpJobs j " +
                 "LEFT JOIN dbo.Partnerji pl ON pl.PaSifra = j.PlatilacID " +
                 "LEFT JOIN planiranje.OP_Stanice s1 ON s1.ID = j.Stanica1ID LEFT JOIN planiranje.OP_Stanice s2 ON s2.ID = j.Stanica2ID LEFT JOIN planiranje.OP_Stanice s3 ON s3.ID = j.Stanica3ID " +

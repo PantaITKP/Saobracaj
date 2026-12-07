@@ -33,6 +33,9 @@ namespace Saobracaj.Agent.CimProvera.Baza
 
         internal static int? Cvor(int? id) => id == BorStanica ? BorTeretna : id;
 
+        /// <summary>v3.3.6 (K7b): „predlog para“ samo po istoj Stanica2, bez ijednog znaka – isključen (false); true = ponašanje do 3.3.5.</summary>
+        internal static bool PrikaziPredlogeBezZnaka = false;
+
         private sealed class PosaoZaPar
         {
             public int Id; public int Grupa; public int? St2; public string Ponuda = ""; public string Ref = ""; public bool Najava; public bool Rucno;
@@ -135,7 +138,9 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 }
                 if (pogodci.Count == 0)
                 {
-                    if (predlozi.Count > 0)
+                    // v3.3.6 (K7b, predlozi 3471 + 3490 Vrbas, 2295 + 2000/2023/3481/3491): par samo po istoj Stanica2, bez ijednog znaka (kola, partner, ponuda,
+                    // ID, broj voza) nije predlog – ne broji se i ne ide u INTERNO (PrikaziPredlogeBezZnaka = true vraća ponašanje 3.3.5)
+                    if (predlozi.Count > 0 && PrikaziPredlogeBezZnaka)
                     {
                         ishod.PredloziPara++;
                         ishod.Interno.Add("Predlog para " + a + " + " + string.Join(" / ", predlozi) + " – ista Stanica2 (" + MestoStanice(pa.St2) + "), bez drugog znaka (kola, partner, ponuda, ID, oznaka voza) – nije spojeno.");
@@ -234,6 +239,20 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 if (Prazno(k[c]) && !Prazno(d[c])) postavi[c] = d[c];
             if (k.ContainsKey("KPTovarniList") && V(d, "KPTovarniList") is bool kpd && kpd && !(V(k, "KPTovarniList") is bool kpk && kpk)) postavi["KPTovarniList"] = true;
             if (V(d, "ImaGreske") is bool gd && gd && !(V(k, "ImaGreske") is bool gk && gk)) postavi["ImaGreske"] = true;
+            // v3.3.6 (O): ručna napomena korisnika grupe prelazi sa grupom; obe napomene iste grupe → spojen tekst sa oznakom izvora + INTERNO
+            var nk = "NapomenaKorisnika" + g;
+            if (k.ContainsKey(nk) && V(d, nk) is string nd && nd.Trim().Length > 0)
+            {
+                var nkk = V(k, nk) as string;
+                if (string.IsNullOrWhiteSpace(nkk)) postavi[nk] = nd;
+                else if (nkk.Trim() != nd.Trim())
+                {
+                    var izDrop = V(d, "ID") is object idd ? Convert.ToString(idd, System.Globalization.CultureInfo.InvariantCulture) : "?";
+                    var spojeno = nkk.TrimEnd() + "\n[iz posla " + izDrop + "] " + nd.Trim();
+                    postavi[nk] = spojeno.Length > 1000 ? spojeno.Substring(0, 1000) : spojeno;
+                    poruke?.Add("obe grupe " + g + " imaju napomenu korisnika – spojen tekst (iz posla " + izDrop + "); proveriti");
+                }
+            }
             postavi["StanjeGrupe" + g] = "STIGLA";
             return postavi;
         }
@@ -278,9 +297,15 @@ namespace Saobracaj.Agent.CimProvera.Baza
             var arg = new List<object> { "@id", keep };
             var ii = 0; foreach (var c in postavi.Keys) { arg.Add("@p" + ii++); arg.Add(postavi[c] ?? DBNull.Value); }
             Izvrsi("UPDATE planiranje.tmpJobs SET " + set + ", Izmenjeno = SYSDATETIME(), Izmenio = @kor WHERE ID = @id", arg.Concat(new object[] { "@kor", Korisnik }).ToArray());
+            var najave = NajavePosla(keep);
             foreach (var c in postavi.Keys.Where(x => x != "StanjeGrupe" + g && x != "VrstaPosla"))
+            {
+                // v3.3.6 (M, tačka 4): spajanje para menja grupu koja je već u najavi – oznaka „posle najave“
+                var pn = c.StartsWith("NapomenaKorisnika", StringComparison.Ordinal) ? null : NajavaZaKolonu(c, najave);
+                if (pn != null) ZabeleziPosleNajave(keep, pn.Value.grupe, c + " " + VrednostZaRazliku(c, k.TryGetValue(c, out var s0) ? s0 : null) + " → " + VrednostZaRazliku(c, postavi[c]) + " (spajanje sa poslom " + drop + ")");
                 Istorija(keep, null, c, Tekst(k.TryGetValue(c, out var st) ? st : null), Tekst(postavi[c]), null, "PAR_GRUPA",
-                    PodaciPosla.Skrati("iz posla " + drop + " (grupa " + g + ")" + (napomeneKolona.TryGetValue(c, out var nk) ? ": " + nk : ""), 400));
+                    PodaciPosla.Skrati("iz posla " + drop + " (grupa " + g + ")" + (napomeneKolona.TryGetValue(c, out var nk) ? ": " + nk : "") + (pn != null ? "; " + pn.Value.napomena : ""), 400));
+            }
             // teretnice, dokumenti, događaji, istorija
             Izvrsi("UPDATE planiranje.tmpTeretnica SET JobID = @k WHERE JobID = @d", "@k", keep, "@d", drop);
             Izvrsi("UPDATE planiranje.tmpDokument SET JobID = @k WHERE JobID = @d", "@k", keep, "@d", drop);

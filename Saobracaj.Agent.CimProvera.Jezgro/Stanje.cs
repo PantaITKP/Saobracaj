@@ -42,6 +42,11 @@ namespace Saobracaj.Agent.CimProvera
             /// prekid zadatka), sledeće pokretanje to vidi, računa pokušaj i posle MaxPokusaja šalje interno obaveštenje (mail ne ispada tiho).
             /// </summary>
             public bool UToku { get; set; }
+            /// <summary>v3.3.6 (A3): prilog (PDF/slika) čije je čitanje počelo – upisuje se pre OCR-a. Ako proces padne, sledeći pokušaj ide u
+            /// bezbednom režimu: taj prilog se preskače (INTERNO „prilog X nije pročitan – ručna provera“), ostali se obrađuju normalno.</summary>
+            public string PrilogUToku { get; set; }
+            /// <summary>v3.3.6 (A3): prilozi pri kojima je proces pao u ranijim pokušajima (preskaču se).</summary>
+            public List<string> PriloziPad { get; set; }
         }
 
         /// <summary>

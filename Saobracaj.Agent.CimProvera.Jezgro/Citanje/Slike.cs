@@ -191,7 +191,8 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             }
         }
 
-        public static Bitmap Ucitaj(byte[] png) { using (var ms = new MemoryStream(png)) return new Bitmap(new Bitmap(ms)); }
+        // v3.3.6 (A2): unutrašnja slika iz toka se oslobađa odmah (ranije je čekala finalizer – curenje GDI memorije po strani, UID 1973/2250)
+        public static Bitmap Ucitaj(byte[] png) { using (var ms = new MemoryStream(png)) using (var b = new Bitmap(ms)) return new Bitmap(b); }
 
         // ------------------------------------------------------------------------------------------- crtanje za proveru
 

@@ -64,10 +64,17 @@ namespace Saobracaj.Planiranje.Forme
         // v3.3.1 (F): pošiljalac i primalac po grupi (OP_928) – polja i kolone samo kada kolone postoje
         private readonly bool imaPartnere;
 
+        // v3.3.6 (M, O – OP_929): oznaka „ažurirano posle najave“ + „Najava usklađena“; napomena korisnika po pravcu
+        private readonly bool imaOp929;
+        private readonly Button btnUskladjena = new Button { Text = "Najava usklađena" };
+        private string posleNajaveOpis;
+        private static readonly Color BojaPosleNajave = Color.FromArgb(0xFF, 0xF4, 0xC8);
+
         public frmTmpJobs()
         {
             InitializeComponent();
             try { imaPartnere = TmpCimRepo.ImaPartnereGrupa(); } catch (Exception) { imaPartnere = false; }
+            try { imaOp929 = TmpCimRepo.ImaOp929(); } catch (Exception) { imaOp929 = false; }
             PrimeniNoviIzgled();
             Pravo = PraviloPristupa.Proveri(code);
             try { smeNajavu = Pravo && TmpNajavaRepo.MozeDaUnosiNajave(); } catch (Exception) { smeNajavu = false; }
@@ -149,6 +156,7 @@ namespace Saobracaj.Planiranje.Forme
                 txtNapomena.Text = ""; lblNepronadjeno.Text = "";
                 tabDokumenti.DataSource = null; tabPoreklo.DataSource = null; tabIstorija.DataSource = null; tabAgent.DataSource = null;
                 PrikaziNajave(new Dictionary<int, int>());
+                PrikaziPosleNajave(null);
                 return;
             }
             int posao = id.Value;
@@ -162,6 +170,7 @@ namespace Saobracaj.Planiranje.Forme
                 Agt = TmpCimRepo.PodaciAgenta(posao),
                 Ruc = TmpCimRepo.RucnaPolja(posao),
                 Naj = TmpNajavaRepo.Prebaceno(posao),
+                Pn = TmpCimRepo.PosleNajave(posao),
             }, d =>
             {
                 if (prikazanPosao != posao) return;   // korisnik je u međuvremenu izabrao drugi posao
@@ -183,7 +192,36 @@ namespace Saobracaj.Planiranje.Forme
                 tabIstorija.DataSource = d.Ist;
                 tabAgent.DataSource = d.Agt;
                 PrikaziNajave(d.Naj);
+                PrikaziPosleNajave(d.Pn);
             });
+        }
+
+        // v3.3.6 (M): grupa ažurirana posle prebacivanja u najavu – oznaka uz „već prebačeno“ i dugme „Najava usklađena“ (izmene su na kartici Istorija: „POSLE_NAJAVE“)
+        private void PrikaziPosleNajave(DataRow pn)
+        {
+            var delovi = new List<string>();
+            if (pn != null)
+                for (int g = 1; g <= 2; g++)
+                {
+                    string k = "IzmenjenoPosleNajave" + g;
+                    if (pn.IsNull(k)) continue;
+                    delovi.Add("grupa " + g + (pn.IsNull("NajavaID" + g) ? "" : " (najava " + Convert.ToString(pn["NajavaID" + g]) + ")") + " " + Convert.ToDateTime(pn[k]).ToString("dd.MM.yyyy HH:mm"));
+                }
+            posleNajaveOpis = delovi.Count == 0 ? null : string.Join(", ", delovi);
+            btnUskladjena.Visible = posleNajaveOpis != null && Pravo;
+            if (posleNajaveOpis != null)
+                lblNajava.Text = (lblNajava.Text.Length > 0 ? lblNajava.Text + " · " : "") + "AŽURIRANO POSLE NAJAVE: " + posleNajaveOpis + " – izmene na kartici Istorija (POSLE_NAJAVE)";
+        }
+
+        private void NajavaUskladjena()
+        {
+            int? id = prikazanPosao;
+            if (!id.HasValue || posleNajaveOpis == null) return;
+            if (!EkranOP.Potvrdi(this, "Potvrđujete da je najava usklađena sa izmenama posla " + id.Value + " (" + posleNajaveOpis + ")?\n\nOznaka se briše; najava se ne menja automatski.")) return;
+            string bilo = posleNajaveOpis;
+            if (!EkranOP.Izvrsi(this, () => TmpCimRepo.NajavaUskladjena(id.Value, bilo))) return;
+            Prikazi(id.Value);
+            var _ = Osvezi();
         }
 
         // „već prebačeno: najava <ID>“ i dugme „Otvori najavu“ za izabrani posao
@@ -266,6 +304,8 @@ namespace Saobracaj.Planiranje.Forme
             ["Stanica2ID"] = "Stanica istovara (2)", ["Stanica3ID"] = "Stanica predaje (3)", ["NHM1"] = "NHM 1", ["NHM2"] = "NHM 2",
             // v3.3.1 (F2): pošiljalac i primalac po grupi (OP_928)
             ["PosiljalacID1"] = "Pošiljalac 1", ["PrimalacID1"] = "Primalac 1", ["PosiljalacID2"] = "Pošiljalac 2", ["PrimalacID2"] = "Primalac 2",
+            // v3.3.6 (O): napomena korisnika po pravcu
+            ["NapomenaKorisnika1"] = "Napomena – dolazak (1)", ["NapomenaKorisnika2"] = "Napomena – odlazak (2)",
         };
 
         // Prazno polje (agent nije pronašao šifru) ostaje prazno; tekst iz dokumenta se prikazuje u boji ispod kartica i polje dobija istu boju okvira.
@@ -416,6 +456,9 @@ namespace Saobracaj.Planiranje.Forme
                 if (!Saobracaj.Common.TmpJobsForma.Promenjeno(stara, nova)) continue;
                 izmene[k] = nova; stare[k] = stara;
             }
+            foreach (string k in Saobracaj.Common.TmpJobsUpiti.KoloneNapomeneKorisnika)
+                if (izmene.ContainsKey(k) && izmene[k] is string sn && sn.Length > Saobracaj.Common.TmpJobsUpiti.NajduzaNapomenaKorisnika)
+                    greske.Add(Natpisi[k] + ": najviše " + Saobracaj.Common.TmpJobsUpiti.NajduzaNapomenaKorisnika + " znakova (uneto " + sn.Length + ")");
             if (greske.Count > 0) { EkranOP.Poruka(this, "Nije sačuvano:\n" + string.Join("\n", greske)); return; }
             if (izmene.Count == 0) { EkranOP.Poruka(this, "Nema izmena."); UrediMod(false); return; }
             string spisak = string.Join("\n", izmene.Keys.Select(k => (Natpisi.ContainsKey(k) ? Natpisi[k] : k) + ": " + Saobracaj.Common.TmpJobsForma.Prikaz(stare[k]) + " → " + Saobracaj.Common.TmpJobsForma.Prikaz(izmene[k])));
@@ -463,6 +506,9 @@ namespace Saobracaj.Planiranje.Forme
         private Font kurziv;
         private void Oboji(object sender, DataGridViewCellFormattingEventArgs e)
         {
+            // v3.3.6 (M): red posla ažuriranog posle prebacivanja u najavu – svetlo žuta pozadina
+            if (e.RowIndex >= 0 && tabJobs.Columns.Contains("Posle najave") && Convert.ToString(tabJobs.Rows[e.RowIndex].Cells["Posle najave"].Value) == "da")
+                e.CellStyle.BackColor = BojaPosleNajave;
             if (e.RowIndex < 0 || e.ColumnIndex < 0 || !(e.Value is string s) || !s.StartsWith("? ", StringComparison.Ordinal)) return;
             e.CellStyle.ForeColor = BojaNepronadjenog;
             e.CellStyle.Font = kurziv ?? (kurziv = new Font(tabJobs.Font, FontStyle.Italic));

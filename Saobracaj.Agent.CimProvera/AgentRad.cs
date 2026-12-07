@@ -258,7 +258,9 @@ namespace Saobracaj.Agent.CimProvera
                 if (mid.Length == 0 && sz == null)
                     try { mid = f.GetMessage(u).MessageId ?? ""; } catch { }
                 List<string> imena;
-                try { imena = sz?.Attachments?.Select(a => TekstUtil.Ocisti(a.FileName ?? a.ContentType?.Name ?? "(bez imena)")).ToList() ?? new List<string>(); }
+                // v3.3.6 (Q4, UID 2469): prosleđena poruka (message/rfc822) bez imena – naslov poruke + „.eml“ (kao pri raspakivanju), ne „(bez imena)“
+                try { imena = sz?.Attachments?.Select(a => TekstUtil.Ocisti(a.FileName ?? a.ContentType?.Name
+                          ?? (a is MailKit.BodyPartMessage bm ? (bm.Envelope?.Subject ?? "poruka") + ".eml" : "(bez imena)"))).ToList() ?? new List<string>(); }
                 catch { imena = new List<string>(); }
                 // v2.8.3: procena trajanja (PDF/slike i veličina) – teški mail ide na kraj kruga
                 int pdfSlika = 0; long bajtova = 0;
@@ -285,13 +287,40 @@ namespace Saobracaj.Agent.CimProvera
             var q = new RedPoruka(stanje, fs, cfg.MaxPokusaja, log, dryRun)
             {
                 // jednom po poruci, interno (u test režimu agenti@), nikad pošiljaocu
-                PosleZadnjegPokusaja = (s, ps) => Upozori(stanje, "poruka-" + s.Kljuc,
+                PosleZadnjegPokusaja = (s, ps) =>
+                {
+                    // v3.3.6 (B, R-L216 ponovo – UID 1973): mail koji je pao ili je posle 3 pokušaja na ručnoj proveri mora da bude u INDEKS-u, SAŽETKU i dnevnom sažetku
+                    NeobradjenPosleZadnjeg(s, ps);
+                    Upozori(stanje, "poruka-" + s.Kljuc,
                     "Mail UID " + s.Uid + " (" + s.Folder + ") od " + s.Od + ", naslov „" + s.Naslov + "“, Message-ID " + s.MessageId + Environment.NewLine
                     + "nije obrađen posle " + ps.Pokusaja + " pokušaja. Status: greška – ručna provera; agent ga više ne pokušava. Pošiljaocu nije ništa poslato." + Environment.NewLine
                     + "Prilozi: " + (s.Prilozi.Count == 0 ? "nema" : string.Join(", ", s.Prilozi)) + Environment.NewLine
-                    + "Greška: " + ps.PoslednjaGreska, 24 * 365),
+                    + "Greška: " + ps.PoslednjaGreska, 24 * 365);
+                },
             };
             return q.Obradi(red, (s, ps) => ObradiPoruku(f, s, ps, odlazni, pravila, sanduce, indeks));
+        }
+
+        /// <summary>v3.3.6 (B): neobrađen mail posle poslednjeg pokušaja (pad procesa ili greška) → red u INDEKS-u („nije obrađeno – pad procesa /
+        /// ručna provera“), brojač u SAŽETKU i dnevni sažetak (UID, naslov, pošiljalac, prilog pri padu).</summary>
+        private void NeobradjenPosleZadnjeg(RedPoruka.Stavka s, Stanje.PorukaStanje ps)
+        {
+            if (dryRun) return;
+            var ulaz = JezgroNeobradjen(s);
+            var greska = "nije obrađeno – " + (ps.PoslednjaGreska != null && ps.PoslednjaGreska.Contains("proces agenta je pao") ? "pad procesa" : "greška obrade")
+                         + " / ručna provera (posle " + ps.Pokusaja + " pokušaja): " + ps.PoslednjaGreska;
+            try { DnevniSazetak.ZapisiPoruku(cfg.StanjeFolder, DateTime.Now, ulaz, null, greska); } catch (Exception ex) { log.Upozorenje("  UID " + s.Uid + ": dnevnik nije upisan: " + ex.Message); }
+            if (!string.IsNullOrEmpty(cfg.AnalizaFolder))
+                try { Radionica.Analiza.NapisiNeobradjenAgent(cfg.AnalizaFolder, ulaz, greska); }
+                catch (Exception ex) { log.Upozorenje("  UID " + s.Uid + ": analiza neobrađenog maila nije upisana: " + ex.Message); }
+        }
+
+        internal static UlaznaPoruka JezgroNeobradjen(RedPoruka.Stavka s)
+        {
+            var m = new MimeKit.MimeMessage { Subject = s.Naslov ?? "" };
+            try { if (!string.IsNullOrEmpty(s.Od)) m.From.Add(MimeKit.MailboxAddress.Parse(s.Od)); } catch { }
+            if (!string.IsNullOrEmpty(s.MessageId)) try { m.MessageId = s.MessageId.Trim('<', '>'); } catch { }
+            return new UlaznaPoruka { Poruka = m, Uid = s.Uid, Folder = s.Folder, Kljuc = s.Kljuc, Izvor = "imap" };
         }
 
         /// <summary>v3.0: poruka iz IMAP foldera (samo čitanje) → tok obrade u jezgru; poređenje sa prvim izveštajem (Test) ostaje u agentu.</summary>

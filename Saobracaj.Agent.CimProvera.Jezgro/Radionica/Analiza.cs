@@ -59,7 +59,10 @@ namespace Saobracaj.Agent.CimProvera.Radionica
             var datum = m?.Date ?? DateTimeOffset.MinValue;
             var folder = AgentAnaliza.FolderMaila(koren, d, u?.Folder ?? "", u?.Uid ?? 0, naslov, datum);
             Directory.CreateDirectory(folder);
-            var odluka = "nije obrađen – greška obrade";
+            // v3.3.6 (B, UID 1973): posle poslednjeg pokušaja odluka nosi razlog („nije obrađeno – pad procesa / ručna provera“)
+            var odluka = (greska ?? "").StartsWith("nije obrađeno – ", StringComparison.Ordinal)
+                ? PodaciPoslaSkrati((greska ?? "").Split(new[] { " (posle", ":" }, 2, StringSplitOptions.None)[0], 120)
+                : "nije obrađen – greška obrade";
             var j = new JObject
             {
                 ["sema"] = RezultatJson.VerzijaSeme,
@@ -88,6 +91,8 @@ namespace Saobracaj.Agent.CimProvera.Radionica
             ZbirnoUFolderu(Path.GetDirectoryName(folder), "agent " + d.ToString("dd.MM.yyyy.", CultureInfo.InvariantCulture));
             return folder;
         }
+
+        private static string PodaciPoslaSkrati(string s, int n) => s.Length <= n ? s : s.Substring(0, n);
 
         /// <summary>v3.0: analiza maila koji nije obrađen (greška okruženja) – da se vidi u INDEKS.md i SAZETAK.md. Vraća folder.</summary>
         public static string NapisiNeuspeh(string koren, string verzija, int rb, StavkaProstora s, string folderRezultata)

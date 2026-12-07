@@ -182,6 +182,14 @@ namespace Saobracaj.Agent.CimProvera.Radionica
         /// <summary>v3.2.7 (B3): očekivano / procenjeno vreme – ETA/ETD, nikad DOLAZAK/POLAZAK.</summary>
         private static readonly Regex Ocekivano = new Regex(@"(?i)\b(?:expected|estimated|planned|v[áa]rhat[óo]\w*|predvi[đd]en\w*|o[čc]ekivan\w*|o[čc]ekuje\w*|voraussichtlich\w*|estimat[ăa]|очаквано|tahmini)\b", RegexOptions.Compiled);
 
+        /// <summary>
+        /// v3.3.6 (D2, UID 2004 „ETA Subotica 03.12. 23:00. After arrival we can take over …“): dolazak kao uslov ili u budućem vremenu („after/upon arrival“,
+        /// „will arrive“, „posle/po dolasku“, „kad stigne“, „nach Ankunft“, „érkezés után“, „după sosire“) nikad nije DOLAZAK.
+        /// </summary>
+        internal static readonly Regex BuduciDolazak = new Regex(@"(?i)\b(?:after|upon|on|before|until|till|prior to)\s+(?:the\s+)?(?:its\s+|their\s+)?arrival\b|\b(?:will|shall|should|would|is going to|are going to)\s+(?:be\s+)?arriv\w*|\bwill have arrived\b"
+            + @"|\b(?:posle|nakon|po|pre|do|prije|poslije)\s+(?:njegovog\s+|njihovog\s+)?(?:dolaska|prispe[ćc]a|dolasku)\b|\bkad(?:a)?\s+(?:voz\s+|vlak\s+)?stign?e\b|\bsti[ćc]i\s+[ćc]e\b|\b[ćc]e\s+sti[ćc]i\b"
+            + @"|\bnach\s+(?:der\s+)?Ankunft\b|\bvor\s+(?:der\s+)?Ankunft\b|\bwird\s+\w*\s*(?:ankommen|eintreffen)\b|\b[ée]rkez[ée]s\s+ut[áa]n\b|\bmeg\s*fog\s+[ée]rkezni\b|\bdup[ăa]\s+sosire\b|\bva\s+sosi\b|\bvar[ıi][şs]tan sonra\b", RegexOptions.Compiled);
+
         /// <summary>v3.2.7 (B4): spreman za polazak (nije krenuo).</summary>
         private static readonly Regex SpremanZaPolazak = new Regex(@"(?i)\bready (?:for|to) (?:departure|depart|leave|go)\b|\bspreman\w* za (?:polazak|otpremu|odlazak)\b|\babfahrbereit\b|\bindul[áa]sra k[ée]sz\b", RegexOptions.Compiled);
 
@@ -286,19 +294,48 @@ namespace Saobracaj.Agent.CimProvera.Radionica
         /// našeg domena (<paramref name="lazniReturnPath"/> = tuđi Return-Path) je sam po sebi znak – uz još jedan znak mail je sumnjiv i kada pominje voz/kola;
         /// sam, bez ijedne reči o saobraćaju, takođe.
         /// </summary>
-        internal static string SumnjivMail(string naslov, string telo, string lazniReturnPath)
+        internal static string SumnjivMail(string naslov, string telo, string lazniReturnPath) => SumnjivMail(naslov, telo, lazniReturnPath, null);
+
+        /// <summary>
+        /// v3.3.6 (C, UID 1976 „[ Kprevoz ]: Email address confirmation for priprema@kprevoz.co.rs“ i 2005 „Re: Fwd: Shipping Advice … Kindly find attached“
+        /// bez priloga): znaci iz zaglavlja i strukture maila (<see cref="ZnaciPoruke"/>) – naša adresa/domen u naslovu tuđeg pošiljaoca, „attached“ bez
+        /// pravog priloga, „Re:/Fwd:“ bez veze ka prethodnoj poruci od spoljnog pošiljaoca.
+        /// </summary>
+        internal static string SumnjivMail(string naslov, string telo, string lazniReturnPath, IList<string> dodatniZnaci)
         {
             var t = (naslov ?? "") + "\n" + (telo ?? "");
             var znaci = new List<string>();
             var lazan = !string.IsNullOrEmpty(lazniReturnPath);
             if (lazan) znaci.Add("lažni pošiljalac iz našeg domena (Return-Path " + lazniReturnPath + ")");
+            if (dodatniZnaci != null) znaci.AddRange(dodatniZnaci);
             if (Regex.IsMatch(t, @"(?i)\b(?:account|accounts|nalog\w*|konto|fi[óo]k\w*|password|lozink\w*|passwort|jelsz[óo]\w*|credentials?|mailbox|webmail|e-?mail account)\b")) znaci.Add("nalog/lozinka");
             if (Regex.IsMatch(t, @"(?i)\b(?:de-?activat\w*|deaktiv\w*|terminat\w* (?:of )?your (?:account|mailbox)|suspend\w* (?:your )?(?:account|mailbox)|verify your (?:account|email|identity|mailbox)|confirm your (?:account|email|identity|password)|re-?validat\w*|password (?:expir\w*|reset)|expir\w* password|unusual sign-?in|mailbox (?:is )?full|storage (?:is )?full|upgrade your mailbox|quota)\b")) znaci.Add("deaktivacija/potvrda naloga");
+            // v3.3.6 (C, UID 1976 „Email address confirmation“ / „Confirm Your Email Here“): potvrda e-mail adrese (višejezično), kada nije već znak naloga
+            else if (Regex.IsMatch(t, @"(?i)\b(?:(?:confirm|verify|validate|potvrdi\w*|best[äa]tig\w*)\s+(?:your\s+|vašu\s+|svoju\s+|ihre\s+)?(?:e-?mail|adres\w*)|(?:e-?mail|email address)\s+(?:address\s+)?(?:confirmation|verification|validation|potvrd\w*|best[äa]tigung))\b"))
+                znaci.Add("potvrda e-mail adrese");
             if (Regex.IsMatch(t, @"(?i)\b(?:click here|click below|cancel request|(?:use )?(?:the )?(?:below )?button|button below|klikni\w*|verify now|confirm now|log ?in now|sign ?in now|keep (?:my )?(?:account|password|mailbox))\b")) znaci.Add("dugme/link za potvrdu");
             if (znaci.Count < (lazan ? 1 : 2)) return null;
             if (lazan && znaci.Count >= 2) return string.Join(", ", znaci);
             var saobracaj = Regex.IsMatch(t, @"(?i)\b(?:voz|vozovi|voza|train|trains|zug|vonat|vlak|wagon\w*|vagon\w*|kola|kocsi\w*|wagen|stanic\w*|station|bahnhof|[áa]llom[áa]s|CIM|CUV|tovarn\w*|teretnic\w*|consignment|frachtbrief|spisak|najav\w*|aviso|ETA|ETD|NHM|RID|prevoz robe|utovar|istovar)\b");
             return saobracaj ? null : string.Join(", ", znaci);
+        }
+
+        /// <summary>
+        /// v3.3.6 (C): znaci phishing-a iz zaglavlja i strukture maila spoljnog pošiljaoca (interni pošiljalac – nijedan): naša adresa u naslovu
+        /// („… for priprema@kprevoz.co.rs“), „attached / u prilogu / im Anhang“ bez pravog priloga (samo slika u telu), „Re:/Fwd:“ bez In-Reply-To i References.
+        /// </summary>
+        internal static List<string> ZnaciPoruke(string naslov, string telo, string od, bool imaInReplyTo, int pravihPriloga, Func<string, bool> jeInterni)
+        {
+            var z = new List<string>();
+            if (string.IsNullOrEmpty(od) || (jeInterni?.Invoke(od) ?? false)) return z;
+            naslov = naslov ?? "";
+            foreach (Match a in Regex.Matches(naslov, @"[\w.+\-]+@[\w\-]+(?:\.[\w\-]+)+"))
+                if (jeInterni?.Invoke(a.Value) ?? false) { z.Add("naša adresa u naslovu spoljnog pošiljaoca (" + a.Value + ")"); break; }
+            if (pravihPriloga == 0 && Regex.IsMatch(naslov + "\n" + (telo ?? ""), @"(?i)\b(?:find attached|attached (?:is|are|please|file|document)|see attached|please find (?:the )?attach\w*|kindly find|u prilogu|im anhang|anbei|mellékelten|csatol\w*|în atașament|in allegato)\b"))
+                z.Add("najavljen prilog, a mail nema prilog");
+            if (!imaInReplyTo && Regex.IsMatch(naslov, @"(?i)^\s*(?:re|fw|fwd|aw|wg|odg|vs|sv)\s*:"))
+                z.Add("„Re:/Fwd:“ bez veze sa prethodnom porukom");
+            return z;
         }
 
         /// <summary>v3.2.6 (C): adresa iz zaglavlja Return-Path (envelope pošiljalac) – prvo zaglavlje; prazno kada ga nema (poslate poruke, lokalni fajl).</summary>
@@ -381,6 +418,10 @@ namespace Saobracaj.Agent.CimProvera.Radionica
                     if (tip == "KASNJENJE" && pitanje) continue;
                     if ((tip == "DOLAZAK" || tip == "POLAZAK") && (ocekivano || izNaslova)) continue;
                     if (tip == "POLAZAK" && spreman) continue;
+                    // v3.3.6 (D2): dolazak kao uslov / u budućem vremenu nije DOLAZAK (ETA iz iste rečenice ostaje)
+                    if (tip == "DOLAZAK" && BuduciDolazak.IsMatch(rec)) continue;
+                    // v3.3.6 (K5b, UID 2095/2099/2100 „urgent“ u naslovu): OSTALO_VAZNO samo iz naslova, bez vremena i mesta, nije događaj
+                    if (tip == "OSTALO_VAZNO" && izNaslova && vremeTekst.Length == 0 && mesto.Length == 0) continue;
                     // v3.2.6 (D, UID 1281 „Can they shunting out the train at 12:00?“): isključenje kola samo iz rečenice sa brojem kola (UIC, ispravna kontrolna
                     // cifra) koja nije pitanje
                     if (tip == "KOLA_ISKLJUCENA" && (pitanje || rec.Contains("?") || KolaIzTeksta(rec).Count == 0)) continue;
@@ -474,7 +515,10 @@ namespace Saobracaj.Agent.CimProvera.Radionica
             foreach (var o in rez.Where(x => x.Tip == "OSTALO_VAZNO" && string.IsNullOrEmpty(x.Vrednost) && rez.Any(y => y.Tip == "OTKAZ_VOZA" && y.Recenica == x.Recenica)))
                 o.Vrednost = OpisOtkaza;
             // isti tip + ista vrednost + isto vreme iz više rečenica → jednom (prvi)
-            return SpojiIsteVesti(rez.GroupBy(d => d.Tip + "|" + d.Vrednost + "|" + d.VremeTekst + "|" + d.MestoTekst).Select(g => g.First()).ToList());
+            var spojeni = SpojiIsteVesti(rez.GroupBy(d => d.Tip + "|" + d.Vrednost + "|" + d.VremeTekst + "|" + d.MestoTekst).Select(g => g.First()).ToList());
+            // v3.3.6 (D3, UID 1981 „naša lokomotiva je stigla u Tovarnik“): DOLAZAK u prošlom vremenu bez vremena u rečenici → vreme maila
+            foreach (var d in spojeni) DolazakUVremeMaila(d, datumMaila);
+            return spojeni;
         }
 
         /// <summary>
@@ -511,6 +555,20 @@ namespace Saobracaj.Agent.CimProvera.Radionica
             if ((d.Tip == "DOLAZAK" || d.Tip == "POLAZAK") && !sat && Regex.IsMatch(d.VremeTekst ?? "", @"(?i)\b(today|danas|tonight|ve[čc]eras|heute|ma|azi|bugün|tomorrow|sutra|morgen)\b")) return true;
             if (d.Tip == "ETA" && d.Vreme.HasValue && datumMaila != DateTimeOffset.MinValue && d.Vreme.Value < datumMaila.AddHours(-1)) return true;
             return false;
+        }
+
+        /// <summary>v3.3.6 (D3): oznaka vremena DOLASKA preuzetog iz vremena maila (rečenica ga nema).</summary>
+        public const string VremeMaila = "(vreme maila)";
+
+        /// <summary>v3.3.6 (D3): DOLAZAK sa mestom, bez vremena u rečenici (prošlo vreme: „stigla je“, „arrived“) dobija vreme maila (Europe/Belgrade).</summary>
+        internal static void DolazakUVremeMaila(Dogadjaj d, DateTimeOffset datumMaila)
+        {
+            if (d.Tip != "DOLAZAK" || d.Vreme.HasValue || datumMaila == DateTimeOffset.MinValue) return;
+            if (!string.IsNullOrWhiteSpace(d.VremeTekst) || string.IsNullOrWhiteSpace(d.MestoTekst)) return;
+            d.Vreme = datumMaila;
+            d.VremeTekst = VremeMaila;
+            d.VremenskaZona = "";
+            d.Pouzdanost = Math.Min(d.Pouzdanost, 70);
         }
 
         internal static List<Dogadjaj> SpojiIsteVesti(List<Dogadjaj> l)
@@ -817,13 +875,18 @@ namespace Saobracaj.Agent.CimProvera.Radionica
             var md = Regex.Match(t, @"(?i)\b(?:station|stanica|stanice|Bahnhof|állomás|gara|place|mesto)\b[^:\n]{0,40}:\s*(?<m>\p{L}[\p{L}\-]+(?:\s+(?:gr\.|granica|\p{Lu}[\p{L}\-]+))?)");
             if (md.Success && char.IsUpper(md.Groups["m"].Value[0])) return md.Groups["m"].Value.Trim();
             // registar R-L137 (UID 1504 „ETD Radinac: 01.12.2026. 02:00“): mesto odmah iza ETA/ETD, ispred datuma/vremena
-            var me = Regex.Match(t, @"\bET[AD]\s*(?<m>\p{Lu}[\p{L}\-]+(?:\s+gr\.)?)\s*[:\-–]?\s*\d");
+            // v3.3.6 (K5d, UID 2059 „ETD Niš ranžirna: 03.12. 20:00“): stanica od dve reči (nastavak malim slovom: ranžirna, teretna…)
+            var me = Regex.Match(t, @"\bET[AD]\s*(?<m>\p{Lu}[\p{L}\-]+(?:\s+(?:gr\.|ranžirna|ranzirna|teretna|putnička|putnicka|glavna|varoš|varos|\p{Lu}[\p{L}\-]+))?)\s*[:\-–]?\s*\d");
             if (me.Success && !Regex.IsMatch(me.Groups["m"].Value, @"^(?:CET|CEST|EET|UTC|GMT|TRT|ETA|ETD|ID)$")) return me.Groups["m"].Value.Trim();
-            var m = Regex.Match(t, @"(?:\b(?:u|na|in|at|to|nach|bei|ab|în|la|в|до|on)\s+)(?<m>\p{Lu}[\p{L}\-]+(?:\s+(?:gr\.|granica|border|Grenze|\p{Lu}[\p{L}\-]+))?)");
+            var m = Regex.Match(t, @"(?:\b(?:u|na|in|at|to|nach|bei|ab|în|la|в|до|on)\s+)(?<m>\p{Lu}[\p{L}\-]+(?:\s+(?:gr\.|granica|border|Grenze|ranžirna|ranzirna|teretna|putnička|putnicka|glavna|varoš|varos|\p{Lu}[\p{L}\-]+))?)");
             if (m.Success && !Regex.IsMatch(m.Groups["m"].Value, @"^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|January|February|March|April|May|June|July|August|September|October|November|December|ETA|ETD|CET|UTC|The|We|I|KP|RS|SRB|ID)$")) return m.Groups["m"].Value.Trim();
             m = Regex.Match(t, @"(?<m>\b\p{Lu}[\p{L}\-]+)\s+(?:gr\.|granica|border|station|stanica|Bahnhof|állomás)", RegexOptions.IgnoreCase);
             if (m.Success) return m.Groups["m"].Value.Trim();
-            m = Regex.Match(t, @"(?i)\b(Szabadka|Hidasn[ée]meti|Rajka|Subotica|Kelebija|Kelebia|Šid|Sid|Tovarnik|Dimitrovgrad|Dragoman|Vršac|Vrsac|Stamora|Preševo|Presevo|Tabanovci|Zvornik|Brasina|Prijepolje|Bogojevo|Erdut|Constanta|Constanța|Kapikule|Svilengrad|Kalotina|Zmajevo|Prahovo|Bor|Vreoci|Novi Sad|Beograd|Ruma|Futog)\b");
+            // v3.3.6 (D4, UID 1992 „574663 Stamora M – Carpinis … Arrived Carpinis 21:54/02.12.“): mesto odmah iza „Arrived“ ima prednost nad relacijom
+            m = Regex.Match(t, @"\b(?i:arrived|angekommen in|a sosit (?:la|în))\s+(?<m>\p{Lu}[\p{L}\-]+)(?=\s*[\d,.;(]|\s*$)");
+            if (m.Success) return m.Groups["m"].Value.Trim();
+            // v3.3.6 (D4): mesto van naše mreže (RO) se upisuje kao tekst – događaj bez mesta se ne upisuje
+            m = Regex.Match(t, @"(?i)\b(Szabadka|Hidasn[ée]meti|Rajka|Subotica|Kelebija|Kelebia|Šid|Sid|Tovarnik|Dimitrovgrad|Dragoman|Vršac|Vrsac|Stamora Moravita|Stamora|Carpini[sș]|Busca|Preševo|Presevo|Tabanovci|Zvornik|Brasina|Prijepolje|Bogojevo|Erdut|Constanta|Constanța|Kapikule|Svilengrad|Kalotina|Zmajevo|Prahovo|Bor|Vreoci|Novi Sad|Beograd|Ruma|Futog)\b");
             return m.Success ? m.Value : "";
         }
 

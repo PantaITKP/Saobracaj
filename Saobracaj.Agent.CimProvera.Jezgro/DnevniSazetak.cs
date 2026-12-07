@@ -69,6 +69,8 @@ namespace Saobracaj.Agent.CimProvera
                     // v3.3.0 (L4): samoprovera – invarijante, CIT 7 koji čekaju, predlozi i spajanja parova
                     ["invarijante"] = r.Upis.InvarijantiZaustavilo, ["cit7_ceka"] = r.Upis.Cit7Ceka, ["cit7_primenjen"] = r.Upis.Cit7Primenjen,
                     ["predlozi_para"] = r.Upis.PredloziPara, ["spojeno_parova"] = r.Upis.SpojenihParova,
+                    // v3.3.6 (M): poslovi ažurirani posle prebacivanja u najavu
+                    ["posle_najave"] = new JArray(r.Upis.PosleNajave.Distinct()),
                 };
             // v3.2.3 (B9): folder priloga po poslu nije dostupan – prilog ostaje u arhivi pošte
             if (!string.IsNullOrEmpty(r?.Upis?.PriloziGreska)) o["prilozi_greska"] = r.Upis.PriloziGreska;
@@ -188,7 +190,8 @@ namespace Saobracaj.Agent.CimProvera
             {
                 sb.AppendLine();
                 sb.AppendLine("GREŠKE OBRADE:");
-                foreach (var x in greske) sb.AppendLine("  – " + (string)x["vreme"] + " UID " + (long)x["uid"] + " „" + (string)x["naslov"] + "“: " + (string)x["greska"]);
+                // v3.3.6 (B): i pošiljalac (pad procesa: prilog pri padu je u tekstu greške)
+                foreach (var x in greske) sb.AppendLine("  – " + (string)x["vreme"] + " UID " + (long)x["uid"] + " „" + (string)x["naslov"] + "“" + ((string)x["od"] is string od && od.Length > 0 ? " od " + od : "") + ": " + (string)x["greska"]);
             }
             // v3.2.4 (F, odluka 26.11.): da li API nešto propušta – strane koje je odbacio kao ne-tovarni list (bez ručne provere)
             var odb = mailovi.Where(x => x["api_odbacene"] is JArray a && a.Count > 0).ToList();
@@ -201,10 +204,16 @@ namespace Saobracaj.Agent.CimProvera
             // v3.3.0 (L4): dnevna samoprovera – poslovi sa jednom grupom i kandidatom za par, CIT 7 koji čeka list, invarijante koje su zaustavile upis
             int Zbir(string k) => mailovi.Where(x => x["upis"] != null).Sum(x => (int?)x["upis"][k] ?? 0);
             var nocna = redovi.Where(x => (string)x["tip"] == "parovi").ToList();
-            sb.AppendLine("SAMOPROVERA: predloga para (samo ista stanica) " + (Zbir("predlozi_para") + nocna.Sum(x => (int?)x["predlozi"] ?? 0))
-                + ", spojenih parova " + (Zbir("spojeno_parova") + nocna.Sum(x => (int?)x["spojeno"] ?? 0))
+            // v3.3.6 (K7): brojevi iz istog izvora kao log – upis mailova i noćna provera odvojeno (poslednja noćna provera = red „Noćna provera parova“ u logu)
+            var poslednjaNocna = nocna.LastOrDefault();
+            sb.AppendLine("SAMOPROVERA: predloga para – pri upisu " + Zbir("predlozi_para")
+                + (poslednjaNocna != null ? ", noćna provera " + ((int?)poslednjaNocna["predlozi"] ?? 0) + " (" + (string)poslednjaNocna["vreme"] + ")" : "")
+                + "; spojenih parova – pri upisu " + Zbir("spojeno_parova") + (nocna.Count > 0 ? ", noćna provera " + nocna.Sum(x => (int?)x["spojeno"] ?? 0) : "")
                 + ", CIT 7 čeka list " + Zbir("cit7_ceka") + " (primenjeno čekajućih " + Zbir("cit7_primenjen") + ")"
                 + ", invarijanti zaustavilo upis " + Zbir("invarijante") + (nocna.Count > 0 ? "; noćna provera parova: " + nocna.Count + "×" : ""));
+            // v3.3.6 (M): poslovi ažurirani posle prebacivanja u najavu (uskladiti najavu ručno)
+            var posleNajave = mailovi.Where(x => x["upis"]?["posle_najave"] is JArray).SelectMany(x => ((JArray)x["upis"]["posle_najave"]).Select(v => (int)v)).Distinct().OrderBy(x => x).ToList();
+            sb.AppendLine("AŽURIRANO POSLE NAJAVE: " + posleNajave.Count + (posleNajave.Count > 0 ? " – poslovi " + string.Join(", ", posleNajave) + " (uskladiti najavu ručno)" : ""));
             // v3.2.4 (E): prekidi veze sa sandučetom (lokalno vreme)
             var prekidi = redovi.Where(x => (string)x["tip"] == "prekid").ToList();
             if (prekidi.Count == 0) sb.AppendLine("PREKIDI VEZE SA SANDUČETOM: –");
