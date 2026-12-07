@@ -149,9 +149,17 @@ namespace Saobracaj
                 var forma = new Saobracaj.Planiranje.Forme.frmOPCenovnik();
                 if (forma.Pravo) OtvoriUnutar(forma); else forma.Dispose();
             };
+            // Stavke Largo ponude u zadnju porudžbinu platioca; bez lozinke (odluka korisnika 07.12.2026).
+            var uNarudzbinu = new ToolStripButton("Ponude u porudžbinu") { DisplayStyle = ToolStripItemDisplayStyle.Text, Name = "tsbOPPonudaUNarudzbinu" };
+            uNarudzbinu.Click += (s, e) =>
+            {
+                var forma = new Saobracaj.Planiranje.Forme.frmOPPonudaUNarudzbinu();
+                if (forma.Pravo) OtvoriUnutar(forma); else forma.Dispose();
+            };
             var grupa = new ToolStrip { Text = "Ponude", Name = "toolStripOPPonude", Dock = DockStyle.None, GripStyle = ToolStripGripStyle.Hidden };
             grupa.Items.Add(ponude);
             grupa.Items.Add(cenovnik);
+            grupa.Items.Add(uNarudzbinu);
             toolStripTabItem3.Panel.Controls.Add(grupa);
             grupa.Left = toolStripExOPPlaniranje.Left + 1;
         }
