@@ -2,8 +2,8 @@
    OP_054_TaskOsobljeAuto.sql
    Automatska radna mesta taska (docs/RESENJE_RADNA_MESTA_TASKA.md, 06.12.2026).
 
-   - planiranje.OP_TaskVrsta: vrste taska (vuča vozova i ostalo), 8 vrsta.
-   - planiranje.OP_TaskVrstaOsoblje: pravila (37) – koja radna mesta vrsta taska traži,
+   - planiranje.OP_TaskVrsta: vrste taska (vuča vozova i ostalo), 9 vrsta.
+   - planiranje.OP_TaskVrstaOsoblje: pravila (39) – koja radna mesta vrsta taska traži,
      u kojoj stanici rad počinje (POLAZNA / KRAJNJA) i kada (Termin). Pravila se
      upisuju samo za vrstu koja ih još nema, pa ponovno pokretanje ne briše izmene.
    - OP_Task.VrstaTaska, OsobljePopunjeno, OsobljePopunio: vrsta i oznaka da je
@@ -45,6 +45,7 @@ INSERT @v VALUES (N'PRIJEM_GR',   N'Prijem GR / Predaja UN',        N'VUCA',   2
 INSERT @v VALUES (N'PRIJEM_UN',   N'Prijem UN / Predaja UN',        N'VUCA',   30);
 INSERT @v VALUES (N'PREDAJA_GR',  N'Prijem UN / Predaja GR',        N'VUCA',   40);
 INSERT @v VALUES (N'MANEVRA',     N'Manevra',                       N'OSTALO', 50);
+INSERT @v VALUES (N'IND_KOLOSEK', N'Industrijski kolosek',          N'OSTALO', 55);
 INSERT @v VALUES (N'VAGANJE',     N'Vaganje',                       N'OSTALO', 60);
 INSERT @v VALUES (N'TEH_PREGLED', N'Tehnički pregled',              N'OSTALO', 70);
 INSERT @v VALUES (N'KOM_PREGLED', N'Komercijalni pregled',          N'OSTALO', 80);
@@ -125,6 +126,10 @@ INSERT @p VALUES (N'MANEVRA', 20, N'MASINOVODJA_MANEVRA', N'POLAZNA', N'TRAJANJE
 INSERT @p VALUES (N'MANEVRA', 30, N'VOZOVODJA',           N'POLAZNA', N'TRAJANJE_TASKA', NULL, NULL);
 INSERT @p VALUES (N'MANEVRA', 40, N'MANEVRISTA',          N'POLAZNA', N'TRAJANJE_TASKA', NULL, N'Rukovalac manevre');
 INSERT @p VALUES (N'MANEVRA', 50, N'MANEVRISTA',          N'POLAZNA', N'TRAJANJE_TASKA', NULL, NULL);
+-- Industrijski kolosek (postavka na kolosek klijenta i izvlačenje; odluka 06.12.2026 po analizi evidencije rada):
+-- mašinovođa na manevri i manevrista za vreme taska u polaznoj stanici.
+INSERT @p VALUES (N'IND_KOLOSEK', 10, N'MASINOVODJA_MANEVRA', N'POLAZNA', N'TRAJANJE_TASKA', NULL, NULL);
+INSERT @p VALUES (N'IND_KOLOSEK', 20, N'MANEVRISTA',          N'POLAZNA', N'TRAJANJE_TASKA', NULL, NULL);
 -- Vaganje: isto kao manevra, bez običnog mašinovođe (odluka 06.12.2026).
 INSERT @p SELECT N'VAGANJE', RB, Uloga, Stanica, Termin, Pogon, Napomena FROM @p WHERE VrstaTaska = N'MANEVRA';
 INSERT @p VALUES (N'TEH_PREGLED', 10, N'PREGLEDAC_PRIJEM', N'POLAZNA', N'TRAJANJE_TASKA', NULL, NULL);
@@ -173,7 +178,7 @@ GO
 SELECT N'Pravila po vrsti taska (OP_054)' AS Provera, v.RB, v.Sifra, v.Naziv,
        (SELECT COUNT(*) FROM planiranje.OP_TaskVrstaOsoblje p WHERE p.VrstaTaska = v.Sifra AND p.Aktivno = 1) AS RadnihMesta
 FROM planiranje.OP_TaskVrsta v ORDER BY v.RB;
-SELECT N'Ukupno pravila (očekivano 37)' AS Provera, COUNT(*) AS Broj FROM planiranje.OP_TaskVrstaOsoblje;
+SELECT N'Ukupno pravila (očekivano 39)' AS Provera, COUNT(*) AS Broj FROM planiranje.OP_TaskVrstaOsoblje;
 GO
 
 PRINT N'OP_054 završena.';
