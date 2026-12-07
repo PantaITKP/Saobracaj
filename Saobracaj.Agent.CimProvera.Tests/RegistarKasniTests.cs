@@ -599,7 +599,23 @@ namespace Saobracaj.Agent.CimProvera.Tests
             var m = Mail(1805);
             var i = Proveri(PriloziMaila(m, x => x.IndexOf("CIM", StringComparison.OrdinalIgnoreCase) >= 0), "priprema@kprevoz.co.rs", new DateTime(2026, 12, 1), m.Subject);
             var gr = Svi(i.Provera).Where(n => n.Tezina == Tezina.Greska && (n.Pravilo == "KP7-PLATILAC" || n.Pravilo == "R21" || n.Pravilo == "R24")).Select(n => n.Pravilo).ToList();
+            // 3.3.6 (E1): R21/R24 uz r18 „wg. wykazu wagonowego“ i nepročitan spisak su samo INTERNO; r7 tekst-PDF-a PKP se ne čita (prazna) – 3.3.7
             Assert.AreEqual(0, gr.Count, string.Join(", ", gr));
+        }
+
+        [TestMethod]
+        public void R_L278b_R21_R24_uz_nepročitan_spisak_samo_INTERNO_UID_1805()
+        {
+            // 3.3.6 (E1): r18 upućuje na spisak kola, a spisak sa robom nije pročitan → R21/R24 nisu GREŠKA pošiljaocu
+            var m = Mail(1805);
+            var i = Proveri(PriloziMaila(m, x => x.IndexOf("CIM", StringComparison.OrdinalIgnoreCase) >= 0), "priprema@kprevoz.co.rs", new DateTime(2026, 12, 1), m.Subject);
+            var gr = Svi(i.Provera).Where(n => n.Tezina == Tezina.Greska && (n.Pravilo == "R21" || n.Pravilo == "R24")).Select(n => n.Pravilo).ToList();
+            Assert.AreEqual(0, gr.Count, string.Join(", ", gr) + " | " + Izvestaj.Dokumenti(i.Provera.Dokumenti) + " | spiskovi: "
+                + string.Join("; ", i.Provera.Dokumenti.Where(d => d.Tip == TipDokumenta.SpisakKola).Select(d => d.Fajl + " izvor=" + d.Izvor + " kola=" + d.Spisak.Sum(s => s.Kola.Count) + " nhm=" + d.Spisak.Sum(s => s.Kola.Count(k => !string.IsNullOrEmpty(k.Nhm)))))
+                + " | r18=" + Svi(i.Provera).Where(n => n.Pravilo == "R24").Select(n => n.Tekst).FirstOrDefault());
+            Assert.IsTrue(Provere.UpucujeNaSpisak("wg. wykazu wagonowego"));
+            Assert.IsTrue(Provere.UpucujeNaSpisak("siehe Wagenliste"));
+            Assert.IsFalse(Provere.UpucujeNaSpisak("33 80 4970 123-4"));
         }
 
         [TestMethod]
@@ -1088,7 +1104,10 @@ namespace Saobracaj.Agent.CimProvera.Tests
             var s = new SpisakKola { NetoRobeKg = 559588 };
             for (int i = 0; i < 18; i++) s.Kola.Add(new KolaNaSpisku { Broj = "3356499" + (5000 + i), Uti = { "LKWA 0" + (509600 + i) }, TaraKg = 26000, NetoKg = 44710 });
             var p = PosaoIzDokumenata.IzSpiska(s, Pk(), "", "Specification Novi Sad-Herne 86.xls");
-            Assert.AreEqual(804.780m, p.V["Neto1"], "neto = masa tovarnih jedinica");
+            // v3.3.6 (Q1 – menja R-L227 predlog a): neto = masa robe; neto TJ (804,780) − masa robe ide u taru; bruto = 18 × (26 + 44,71) t
+            Assert.AreEqual(559.588m, p.V["Neto1"], "neto = masa robe");
+            Assert.AreEqual(1272.780m, p.V["Bruto1"], "bruto = tara kola + neto TJ");
+            Assert.AreEqual(1272.780m - 559.588m, p.V["Tara1"], "tara = bruto − masa robe");
             Assert.IsTrue(p.Napomene.Concat(p.Poreklo.Select(x => x.Tekst)).Any(x => x.Contains("559,588") || x.Contains("559.588")), "masa robe u napomeni: " + string.Join("; ", p.Napomene));
         }
 

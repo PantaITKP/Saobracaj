@@ -71,7 +71,7 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
                         {
                             var v = reader.GetValue(j);
                             if (v == null || v == DBNull.Value) continue;
-                            var s = Convert.ToString(v, System.Globalization.CultureInfo.InvariantCulture)?.Trim() ?? "";
+                            var s = FormatCelije.Tekst(reader, j, v);
                             if (s.Length > 0) lista.Add(new Celija { Red = i, Kol = j, Tekst = s });
                         }
                         i++;

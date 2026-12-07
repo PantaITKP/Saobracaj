@@ -73,7 +73,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         private TesseractEngine Engine() => engine ?? (engine = new TesseractEngine(tessdata, jezici, EngineMode.LstmOnly));
 
         /// <summary>OCR slike (JPEG/PNG/TIFF bajtovi). Koordinate reči su relativne (0–1) u odnosu na sliku posle ispravljanja orijentacije.</summary>
-        public List<Rec> Prepoznaj(byte[] slika, out string napomena, int dpi = 300)
+        private List<Rec> Prepoznaj0(byte[] slika, out string napomena, int dpi)
         {
             napomena = "";
             lock (sync)
@@ -216,7 +216,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         /// Ciljani OCR cifara (broj rubrike u krugu, kućice datuma, NHM, r62): samo cifre i dozvoljeni znaci, jedan red.
         /// Vraća pročitan tekst i pouzdanost (0–1); prazno ako ništa nije pročitano.
         /// </summary>
-        public (string tekst, double pouzdanost) Cifre(byte[] slika, string dozvoljeno = "0123456789", bool jednaRec = false)
+        private (string tekst, double pouzdanost) Cifre0(byte[] slika, string dozvoljeno, bool jednaRec)
         {
             lock (sync)
             {
@@ -251,7 +251,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         }
 
         /// <summary>OCR isečka (npr. jedne rubrike) zadatim jezicima; koordinate reči relativne u odnosu na isečak.</summary>
-        public List<Rec> PrepoznajJezicima(byte[] slika, string jeziciIsecka, int dpi = 400)
+        private List<Rec> PrepoznajJezicima0(byte[] slika, string jeziciIsecka, int dpi)
         {
             var dostupni = string.Join("+", (jeziciIsecka ?? "").Split('+').Where(j => File.Exists(Path.Combine(tessdata, j + ".traineddata"))));
             if (dostupni.Length == 0) dostupni = jezici;
@@ -270,7 +270,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         /// v2.8.4 (3): OCR isečka kao jednog bloka redova (PageSegMode.SingleBlock) – za tekst rubrike u redovima (r7), kada SparseText
         /// izgubi reči („Panšped doo“ → „Panšped i“). Bez praga pouzdanosti reči (proveru radi pozivalac).
         /// </summary>
-        public List<Rec> PrepoznajBlok(byte[] slika, string jeziciIsecka, int dpi = 400)
+        private List<Rec> PrepoznajBlok0(byte[] slika, string jeziciIsecka, int dpi)
         {
             var dostupni = string.Join("+", (jeziciIsecka ?? "").Split('+').Where(j => File.Exists(Path.Combine(tessdata, j + ".traineddata"))));
             if (dostupni.Length == 0) dostupni = jezici;
@@ -303,7 +303,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         private TesseractEngine alfanum;
 
         /// <summary>Cela strana samo velikim latiničnim slovima i ciframa (MRN, šifre) – opšti OCR sa ćirilicom ih kvari.</summary>
-        public string Alfanum(byte[] slika)
+        private string Alfanum0(byte[] slika)
         {
             lock (sync)
             {
@@ -343,6 +343,67 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             return rez;
         }
 
+        // v3.3.6 (A, UID 1973 – uzrok pada procesa): nativni Tesseract 5.2 pada sa AccessViolation u classify_word_and_language na strani 11 skena
+        // CIM-KUMUR (reprodukovano na laptopu, privatna memorija 166 MB – nije memorija). .NET 4.x takvu grešku ne hvata pa proces nestaje.
+        // Svaki poziv OCR-a hvata pad nativne biblioteke, odbacuje Tesseract mašine (prave se ponovo) i baca običnu grešku – strana ide
+        // na drugi put (iscrtavanje PDFium-om / API) ili ostaje nepročitana, a ostale strane i prilozi se čitaju.
+        /// <summary>v3.3.6 (A): broj padova nativnog OCR-a u ovom procesu.</summary>
+        public int BrojPadova { get; private set; }
+
+        private Exception Pad(Exception ex)
+        {
+            BrojPadova++;
+            // mašine posle pada nisu pouzdane – ne oslobađaju se (Dispose bi mogao ponovo da padne), samo se odbacuju
+            engine = null; osd = null; cifre = null; alfanum = null; sDodatnim.Clear();
+            return new OcrPadException("OCR (Tesseract) je pao na ovoj slici (" + ex.GetType().Name + ") – strana nije pročitana OCR-om", ex);
+        }
+
+        [System.Runtime.ExceptionServices.HandleProcessCorruptedStateExceptions, System.Security.SecurityCritical]
+        public List<Rec> Prepoznaj(byte[] slika, out string napomena, int dpi = 300)
+        {
+            Exception pad; napomena = "";
+            try { return Prepoznaj0(slika, out napomena, dpi); }
+            catch (AccessViolationException ex) { pad = ex; }
+            catch (System.Runtime.InteropServices.SEHException ex) { pad = ex; }
+            throw Pad(pad);   // posle catch bloka: izuzetak bacen IZ catch-a pada procesa nasledjuje ozbiljnost (CSE) i obican catch ga ne hvata
+        }
+        [System.Runtime.ExceptionServices.HandleProcessCorruptedStateExceptions, System.Security.SecurityCritical]
+        public (string tekst, double pouzdanost) Cifre(byte[] slika, string dozvoljeno = "0123456789", bool jednaRec = false)
+        {
+            Exception pad;
+            try { return Cifre0(slika, dozvoljeno, jednaRec); }
+            catch (AccessViolationException ex) { pad = ex; }
+            catch (System.Runtime.InteropServices.SEHException ex) { pad = ex; }
+            throw Pad(pad);   // posle catch bloka: izuzetak bacen IZ catch-a pada procesa nasledjuje ozbiljnost (CSE) i obican catch ga ne hvata
+        }
+        [System.Runtime.ExceptionServices.HandleProcessCorruptedStateExceptions, System.Security.SecurityCritical]
+        public List<Rec> PrepoznajJezicima(byte[] slika, string jeziciIsecka, int dpi = 400)
+        {
+            Exception pad;
+            try { return PrepoznajJezicima0(slika, jeziciIsecka, dpi); }
+            catch (AccessViolationException ex) { pad = ex; }
+            catch (System.Runtime.InteropServices.SEHException ex) { pad = ex; }
+            throw Pad(pad);   // posle catch bloka: izuzetak bacen IZ catch-a pada procesa nasledjuje ozbiljnost (CSE) i obican catch ga ne hvata
+        }
+        [System.Runtime.ExceptionServices.HandleProcessCorruptedStateExceptions, System.Security.SecurityCritical]
+        public List<Rec> PrepoznajBlok(byte[] slika, string jeziciIsecka, int dpi = 400)
+        {
+            Exception pad;
+            try { return PrepoznajBlok0(slika, jeziciIsecka, dpi); }
+            catch (AccessViolationException ex) { pad = ex; }
+            catch (System.Runtime.InteropServices.SEHException ex) { pad = ex; }
+            throw Pad(pad);   // posle catch bloka: izuzetak bacen IZ catch-a pada procesa nasledjuje ozbiljnost (CSE) i obican catch ga ne hvata
+        }
+        [System.Runtime.ExceptionServices.HandleProcessCorruptedStateExceptions, System.Security.SecurityCritical]
+        public string Alfanum(byte[] slika)
+        {
+            Exception pad;
+            try { return Alfanum0(slika); }
+            catch (AccessViolationException ex) { pad = ex; }
+            catch (System.Runtime.InteropServices.SEHException ex) { pad = ex; }
+            throw Pad(pad);   // posle catch bloka: izuzetak bacen IZ catch-a pada procesa nasledjuje ozbiljnost (CSE) i obican catch ga ne hvata
+        }
+
         public void Dispose()
         {
             engine?.Dispose();
@@ -351,5 +412,14 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             foreach (var e in sDodatnim.Values) e.Dispose();
             alfanum?.Dispose();
         }
+    }
+}
+
+namespace Saobracaj.Agent.CimProvera.Citanje
+{
+    /// <summary>v3.3.6 (A): pad nativnog OCR-a (AccessViolation u Tesseract-u) pretvoren u običnu grešku jedne slike.</summary>
+    internal sealed class OcrPadException : Exception
+    {
+        public OcrPadException(string poruka, Exception unutra) : base(poruka, unutra) { }
     }
 }

@@ -105,7 +105,7 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
                         {
                             var v = reader.GetValue(i);
                             if (v == null || v is DBNull) continue;
-                            var s = Convert.ToString(v, System.Globalization.CultureInfo.InvariantCulture)?.Trim() ?? "";
+                            var s = FormatCelije.Tekst(reader, i, v);
                             if (s.Length == 0) continue;
                             if (celije == null) celije = new string[Math.Min(n, 256)];
                             if (i >= celije.Length) Array.Resize(ref celije, Math.Min(n, Math.Max(i + 1, celije.Length * 2)));
@@ -508,6 +508,8 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
                 if (!string.IsNullOrEmpty(nap)) x.Napomena = nap.Length > 100 ? nap.Substring(0, 100) : nap;
                 var ke = Celija(x.Broj, "kemler");
                 if (!string.IsNullOrEmpty(ke) && Regex.IsMatch(ke, @"^\d{2,3}X?\s*/\s*\d{4}$|^\d{4}$")) x.KemlerUn = Regex.Replace(ke, @"\s", "");
+                // v3.3.6 (P): kolona Kemler/UN je RID kontekst – „33 UN 1203“, „X423/2257“, „UN 1830“
+                else if (!string.IsNullOrEmpty(ke) && Pravila.RidPrepoznavac.Prepoznaj(ke, true).FirstOrDefault() is var rn && rn != null) x.KemlerUn = rn.KemlerUn;
                 if (Broj(Celija(x.Broj, "rb")) is double rb && rb >= 1 && rb < 1000 && Math.Abs(rb - Math.Round(rb)) < 0.01) x.Rb = (int)rb;
                 // v3.3.2 (C1): KOL-65 „Težina“ – prazna kola (PRA): tara; natovarena (TOV): bruto
                 if (!kol.ContainsKey("tara") && !kol.ContainsKey("neto") && !kol.ContainsKey("bruto") && Broj(Celija(x.Broj, "tezina")) is double tz)

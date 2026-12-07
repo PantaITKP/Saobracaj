@@ -10,9 +10,14 @@ namespace Saobracaj.Planiranje.Forme
         private static readonly string[] KoloneOpste = { "ID", "PlatilacID", "OrganizatorID", "TipPrevozaID", "OtpravnaID", "UputnaID", "Status", "Napomena" };
         private static readonly string[] KoloneRelacija = { "PreuzimaOdID", "PredajeOperateruID", "Stanica1ID", "Stanica2ID", "Stanica3ID", "ETD" };
         // v3.3.1 (F1): i pošiljalac/primalac grupe (OP_928) – zaključavaju se i otključavaju dugmetom „Izmeni“ kao ostala polja
-        private string[] KoloneRobe(int i) => imaPartnere
-            ? new[] { "NHM" + i, "Bruto" + i, "BrojKola" + i, "SerijaKola" + i, "Duzina" + i, "Neto" + i, "RIDBroj" + i, "OMBroj" + i, "PosiljalacID" + i, "PrimalacID" + i }
-            : new[] { "NHM" + i, "Bruto" + i, "BrojKola" + i, "SerijaKola" + i, "Duzina" + i, "Neto" + i, "RIDBroj" + i, "OMBroj" + i };
+        // v3.3.6 (O): i napomena korisnika po pravcu (OP_929)
+        private string[] KoloneRobe(int i)
+        {
+            var l = new System.Collections.Generic.List<string> { "NHM" + i, "Bruto" + i, "BrojKola" + i, "SerijaKola" + i, "Duzina" + i, "Neto" + i, "RIDBroj" + i, "OMBroj" + i };
+            if (imaPartnere) { l.Add("PosiljalacID" + i); l.Add("PrimalacID" + i); }
+            if (imaOp929) l.Add("NapomenaKorisnika" + i);
+            return l.ToArray();
+        }
 
         private static void Zakljucaj(UredjivacReda u, params string[] kolone) => Otkljucaj(u, false, kolone);
 
@@ -106,6 +111,12 @@ namespace Saobracaj.Planiranje.Forme
                 poljaRoba1.Izbor("PosiljalacID1", "Pošiljalac 1", true).Izbor("PrimalacID1", "Primalac 1", true);
                 poljaRoba2.Izbor("PosiljalacID2", "Pošiljalac 2", true).Izbor("PrimalacID2", "Primalac 2", true);
             }
+            // v3.3.6 (O): napomena korisnika po pravcu – ručni unos (agent je nikad ne piše); bez OP_929 polja nema
+            if (imaOp929)
+            {
+                poljaRoba1.Tekst("NapomenaKorisnika1", "Napomena – dolazak (1)", true, Theme.Dp(40));
+                poljaRoba2.Tekst("NapomenaKorisnika2", "Napomena – odlazak (2)", true, Theme.Dp(40));
+            }
             Zakljucaj(poljaOpste, KoloneOpste);
             ((TextBox)poljaOpste.Polje("ID")).ReadOnly = true;
             Zakljucaj(poljaRelacija, KoloneRelacija);
@@ -127,11 +138,13 @@ namespace Saobracaj.Planiranje.Forme
                 EkranOP.Dugme("Otvori teretnicu", (s, e) => OtvoriTeretnicu()),
                 btnIzmeni, btnSacuvaj, btnOdustani,
                 EkranOP.Dugme("Otvori dokument", (s, e) => OtvoriDokument()),
-                btnNajava, btnOtvoriNajavu, lblNajava,
+                btnNajava, btnOtvoriNajavu, btnUskladjena, lblNajava,
                 lblStanje);
             btnNajava.Click += (s, e) => PrebaciUNajavu();
             btnOtvoriNajavu.Click += (s, e) => { if (prebacenaNajava.HasValue) OtvoriNajavu(prebacenaNajava.Value); };
             btnIzmeni.Click += (s, e) => PocniIzmenu();
+            btnUskladjena.Click += (s, e) => NajavaUskladjena();
+            btnUskladjena.Visible = false;
             btnSacuvaj.Click += (s, e) => SacuvajIzmene();
             btnOdustani.Click += (s, e) => { UrediMod(false); Prikazi(prikazanPosao); };
             btnSacuvaj.Visible = btnOdustani.Visible = false;

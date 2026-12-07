@@ -289,7 +289,10 @@ WHERE ID IS NOT NULL GROUP BY ID";
         public string DrzavaStanice(int id) => s.Stanice.FirstOrDefault(x => x.Id == id)?.Drzava ?? "";
 
         /// <summary>Granična stanica: „X gr.“ po nazivu ili oznaka Granicna.</summary>
-        public bool JeGranicna(int id) => s.Stanice.FirstOrDefault(x => x.Id == id) is StanicaZapis z && (z.Granicna || Regex.IsMatch(z.Norm ?? "", @" GR$"));
+        public bool JeGranicna(int id) => s.Stanice.FirstOrDefault(x => x.Id == id) is StanicaZapis z && (z.Granicna || Regex.IsMatch(z.Norm ?? "", @" GR$")
+            // v3.3.6 (K2/Q2, UID 2105 / 2455 Niš – Prijepolje – Bijelo Polje – Bar): cilj sinonima GRANICA (odluka korisnika, „BIJELO POLJE“ / „MNE“ → 277
+            // Prijepolje teretna) je granična stanica i kada u OP_Stanice nema oznaku GranicniPrelaz; šifarnik se ne menja
+            || s.Sinonimi.Any(x => x.Tip == "GRANICA" && x.CiljniId == id));
 
         /// <summary>
         /// Stanica po nazivu (tačka 2.1): najbliži naziv (prag 0,88); kod skoro jednakih (razlika &lt; 0,03) prednost ima država iz

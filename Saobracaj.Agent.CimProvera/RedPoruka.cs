@@ -93,8 +93,17 @@ namespace Saobracaj.Agent.CimProvera
                 {
                     ps.UToku = false;
                     ps.Pokusaja++;
-                    ps.PoslednjaGreska = "obrada prekinuta – proces agenta je pao tokom obrade (greška okruženja, npr. blokiran DLL, ili prekid zadatka)"
+                    ps.PoslednjaGreska = "obrada prekinuta – proces agenta je pao tokom obrade (greška okruženja, npr. blokiran DLL, nestanak memorije, ili prekid zadatka)"
+                                         + (string.IsNullOrEmpty(ps.PrilogUToku) ? "" : "; prilog pri padu: " + ps.PrilogUToku)
                                          + (string.IsNullOrEmpty(ps.PoslednjaGreska) ? "" : "; ranije: " + ps.PoslednjaGreska);
+                    // v3.3.6 (A3): bezbedni režim – prilog koji se čitao pri padu se u sledećem pokušaju preskače (INTERNO, ručna provera)
+                    if (!string.IsNullOrEmpty(ps.PrilogUToku))
+                    {
+                        ps.PriloziPad = ps.PriloziPad ?? new List<string>();
+                        if (!ps.PriloziPad.Contains(ps.PrilogUToku)) ps.PriloziPad.Add(ps.PrilogUToku);
+                        log?.Upozorenje("  UID " + s.Uid + ": bezbedni režim – prilog „" + ps.PrilogUToku + "“ (u obradi pri padu) se preskače, ostali prilozi se obrađuju.");
+                        ps.PrilogUToku = null;
+                    }
                     log?.Upozorenje("  UID " + s.Uid + ": prethodna obrada nije završena (pokušaj " + ps.Pokusaja + "/" + max + ") – " + ps.PoslednjaGreska);
                     if (ps.Pokusaja >= max)
                     {

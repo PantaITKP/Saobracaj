@@ -728,8 +728,11 @@ namespace Saobracaj.Agent.CimProvera.Tests
                 .First(d => d.Tip == TipDokumenta.SpisakKola).Spisak[0];
             var sn = Sp(novi);
             var p = PosaoIzDokumenata.IzSpiska(sn, Pk(), "", Path.GetFileName(novi));
-            Assert.AreEqual(666.700m, p.V["Tara1"], "tara sa nove verzije spiska");
+            // v3.3.6 (Q1): tovarne jedinice – neto posla = masa robe, tara = bruto − masa robe (tara kola 666,700 + tara TJ); bruto spiska ostaje.
+            // Do 3.3.5 ovde je bila tara kola 666,700 (neto spiska uključivao taru TJ). Nova verzija spiska i dalje daje svoje mase (bruto 1.361,640).
+            Assert.AreEqual(882.014m, p.V["Tara1"], "tara sa nove verzije spiska (kola + tovarne jedinice, Q1)");
             Assert.AreEqual(1361.640m, p.V["Bruto1"], "bruto sa nove verzije spiska");
+            Assert.AreEqual(1361.640m - 882.014m, p.V["Neto1"], "neto = masa robe (Q1)");
             // 3) nova verzija istog izvora (Excel) zamenjuje staru
             var ss = Sp(stari);
             Assert.IsTrue(UpisUBazu.NovaVerzijaBolja(1, 1, sn.Kola.Count, ss.Kola.Count, false, null, null, out var zasto), "nova verzija spiska je bar jednako dobra: " + zasto);
@@ -1077,9 +1080,12 @@ namespace Saobracaj.Agent.CimProvera.Tests
             var sp = ExcelCitac.Procitaj(x, pravila.Kp).Where(d => d.Tip == TipDokumenta.SpisakKola).SelectMany(d => d.Spisak).OrderByDescending(s => s.Kola.Count).FirstOrDefault();
             Assert.IsNotNull(sp, "specifikacija je spisak kola");
             var p = PosaoIzDokumenata.IzSpiska(sp, Pk(), "", x.Naziv);
-            Assert.AreEqual(637.769m, p.V["Neto1"], "neto = masa tovarnih jedinica sa robom");
+            // v3.3.6 (Q1, odluka u PROMPT_v3.3.6 – menja R-E309): neto intermodala = masa robe (Netto TJ), tara = bruto − masa robe (kola + tovarne jedinice)
+            Assert.IsTrue(sp.NetoRobeKg > 0, "masa robe na specifikaciji");
+            Assert.AreEqual(PosaoIzDokumenata.Tone(sp.NetoRobeKg.Value), p.V["Neto1"], "neto = masa robe");
             Assert.IsTrue(p.V.TryGetValue("Tara1", out var t) && t is decimal td && td > 0, "tara nije 0");
             Assert.IsTrue(p.V.TryGetValue("Bruto1", out var b) && b is decimal bd && bd > 637.769m, "bruto nije 0");
+            Assert.AreEqual((decimal)p.V["Neto1"] + (decimal)p.V["Tara1"], (decimal)p.V["Bruto1"], "bruto = neto + tara");
         }
 
         /// <summary>R-E311: 031 CIT 7 – interni CIT 7 izveštaj „NEPOVEZAN“, a upis ga vezao za 1027. Izveštaj i upis isti posao: CIT 7 voz 264 vezan za list voza 264.</summary>

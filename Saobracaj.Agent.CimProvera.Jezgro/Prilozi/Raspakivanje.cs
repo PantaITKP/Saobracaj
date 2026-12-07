@@ -73,6 +73,10 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
 
             if (vrsta != VrstaPriloga.Ostalo)
             {
+                // v3.3.6 (Q4): ime bez ekstenzije dobija ekstenziju po sadržaju (čitači Excel-a / Word-a biraju format po ekstenziji)
+                if (ext.Length == 0)
+                    naziv += vrsta == VrstaPriloga.Pdf ? ".pdf" : vrsta == VrstaPriloga.Excel ? ".xlsx" : vrsta == VrstaPriloga.Word ? ".docx"
+                           : media == "image/png" ? ".png" : media == "image/jpeg" ? ".jpg" : "";
                 rez.Add(new Prilog { Naziv = naziv, Sadrzaj = sadrzaj, Vrsta = vrsta, MediaType = media });
                 return rez;
             }
@@ -268,6 +272,19 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
                 case ".xls": case ".xlsx": case ".xlsm": return VrstaPriloga.Excel;
                 // Word i RTF se pretvaraju u PDF (Syncfusion DocIO); .odt ide na ručnu proveru sa razlogom
                 case ".docx": case ".docm": case ".doc": case ".dot": case ".dotx": case ".dotm": case ".rtf": case ".odt": return VrstaPriloga.Word;
+            }
+            // v3.3.6 (Q4): prilog bez imena / ekstenzije – vrsta po potpisu sadržaja (Office ZIP: xl/ = Excel, word/ = Word)
+            if (ext.Length == 0 && JeZip(b))
+            {
+                try
+                {
+                    using (var z = new ZipArchive(new MemoryStream(b), ZipArchiveMode.Read))
+                    {
+                        if (z.Entries.Any(e => e.FullName.StartsWith("xl/", StringComparison.OrdinalIgnoreCase))) return VrstaPriloga.Excel;
+                        if (z.Entries.Any(e => e.FullName.StartsWith("word/", StringComparison.OrdinalIgnoreCase))) return VrstaPriloga.Word;
+                    }
+                }
+                catch (InvalidDataException) { }
             }
             if (b.Length > 3 && b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF) { media = "image/jpeg"; return VrstaPriloga.Slika; }
             if (b.Length > 8 && b[0] == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G') { media = "image/png"; return VrstaPriloga.Slika; }

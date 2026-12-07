@@ -173,8 +173,8 @@ namespace Saobracaj.Agent.CimProvera.Pravila
         internal static bool UpucujeNaSpisak(string tekst)
         {
             var t = " " + N(tekst) + " ";
-            return Regex.IsMatch(t, @" (vidi|videti|see|siehe|voir|vedi|lasd|according to|prema|po) (prilozen\w* |attached |beigefugt\w* |enclosed )?(spisa?k\w*|list\w*|wagenl\w*|wagonl\w*|wagon list|cit ?23|vykaz\w*) ")
-                   || Regex.IsMatch(t, @" (spisak kola|wagon list|wagenliste|list of wagons|cit ?23) ");
+            return Regex.IsMatch(t, @" (vidi|videti|see|siehe|voir|vedi|lasd|according to|prema|po|wg|wedlug|podle|conform|gemass) (prilozen\w* |attached |beigefugt\w* |enclosed )?(spisa?k\w*|list\w*|wagenl\w*|wagonl\w*|wagon list|cit ?23|vykaz\w*|wykaz\w*) ")
+                   || Regex.IsMatch(t, @" (spisak kola|wagon list|wagenliste|list of wagons|cit ?23|wykaz wagon\w*|vykaz voz\w*) ");
         }
 
         /// <summary>UN/EDIFACT 1001 šifra stavke r9 → vrsta dokumenta (stavka sa šifrom je samo taj dokument: „916 … Frachtbr. CIT 23“ je dodatni list).</summary>
@@ -239,7 +239,8 @@ namespace Saobracaj.Agent.CimProvera.Pravila
 
         internal static int BrojKolaUTekstu(string t)
         {
-            var m = Regex.Match(t ?? "", @"(?<![\d.,/])(\d{1,3})\s*(?:\p{L}+[\s\-]+){0,3}?(?:kola|vagona|vagon[ai]?|wagons?|wgs?\.?|wagen|kocsi|carri|wagons|vozů|vozu|vagoane|вагона|кола)\b", RegexOptions.IgnoreCase);
+            // v3.3.6 (K1, UID 2105 / posao 3477: r18 „CIT-23 wagon list“ → BrojKola 23, a voz ima 18 kola): broj iz oznake obrasca (CIT 23, CIM 23, K-200, KOL-65) nije broj kola
+            var m = Regex.Match(t ?? "", @"(?<![\d.,/])(?<!\b(?:CIT|CIM|CUV|K|KOL|ЦИТ)\s?[-–.]?\s?)(\d{1,3})\s*(?:\p{L}+[\s\-]+){0,3}?(?:kola|vagona|vagon[ai]?|wagons?|wgs?\.?|wagen|kocsi|carri|wagons|vozů|vozu|vagoane|вагона|кола)\b", RegexOptions.IgnoreCase);
             return m.Success && int.TryParse(m.Groups[1].Value, out var n) && n > 0 && n < 200 ? n : 0;
         }
 
@@ -784,7 +785,26 @@ namespace Saobracaj.Agent.CimProvera.Pravila
             // v3.3.5 (nacrt t. 7, UID 1805 PKP: r18 „wg. wykazu wagonowego / siehe Wagenliste“, roba i NHM na spisku): r18/r21 upućuje na spisak, a priloženi
             // spisak ima robu ili NHM po kolima – naznačenje robe je na spisku, nema greške
             if (!k.C.R21.Popunjena && RobaNaSpisku(k)) yield break;
+            // v3.3.6 (E1, R-L278): r18/r21 upućuje na spisak, a spisak sa robom nije pročitan – nalaz nije dokazan, samo INTERNO (nikad GREŠKA pošiljaocu)
+            if (!k.C.R21.Popunjena && UpucujeNaNeprocitanSpisak(k)) { yield return SamoInterno(P("21", "r21"), k, "21"); yield break; }
             if (!k.C.R21.Popunjena) yield return P("21", "r21");
+        }
+
+        /// <summary>v3.3.6 (E1): r18 ili r21 upućuje na spisak kola, a nijedan priloženi spisak nema robu/NHM uz kola (nije pročitan ili ne postoji).</summary>
+        internal static bool UpucujeNaNeprocitanSpisak(Kontekst k) =>
+            // samo kada spisak NIJE pouzdano pročitan: nema spiska sa kolima iz Excela (ćelije). Spisak iz PDF-a (tekst ili OCR) bez NHM može
+            // biti samo nepročitana kolona robe (UID 1805, PKP wykaz: 35 kola, NHM 0) → INTERNO; Excel spisak bez NHM ostaje GREŠKA R24
+            // (HER-SAD 80/81, TabelarniTests)
+            (UpucujeNaSpisak(k.C.R18?.Tekst) || UpucujeNaSpisak(k.C.R21?.Tekst)) && !RobaNaSpisku(k)
+            && !k.Spiskovi.Any(x => x.s.Kola.Count > 0 && (string.Equals(x.dok?.Izvor, "excel", StringComparison.OrdinalIgnoreCase) || string.Equals(x.dok?.Izvor, "word", StringComparison.OrdinalIgnoreCase)));
+
+        /// <summary>v3.3.6 (E1): nalaz čiji dokaz nije pouzdano pročitan ide samo INTERNO (ručna provera), nikad kao GREŠKA pošiljaocu.</summary>
+        internal static Pogodak SamoInterno(Pogodak p, Kontekst k, string rubrika)
+        {
+            p.Tezina = Tezina.Info; p.SamoInterno = true;
+            p.Poruka = (k.U.Engleski ? "Box " + rubrika + " refers to the wagon list, but the list (goods/NHM per wagon) was not read – manual check; not reported to the sender."
+                                     : "r" + rubrika + " upućuje na spisak kola, a spisak (roba/NHM po kolima) nije pročitan – ručna provera; ne prijavljuje se pošiljaocu.");
+            return p;
         }
 
         /// <summary>v3.3.5 (nacrt t. 7): r18 ili r21 upućuje na spisak kola, a priloženi spisak ima NHM (ili naziv robe) uz kola.</summary>
@@ -807,6 +827,8 @@ namespace Saobracaj.Agent.CimProvera.Pravila
             if (!r.Popunjena && RobaNaSpisku(k)) yield break;
             // v3.1 (odluka 1.6, UID 011 – CUV „povratak praznih ex Prahovo 4“): CUV praznih kola bez NHM u r24 – bez nalaza
             if (!r.Popunjena && (k.C.Obrazac == "CUV" || JeCuv(k))) yield break;
+            // v3.3.6 (E1, R-L278): NHM na spisku koji nije pročitan – samo INTERNO
+            if (!r.Popunjena && UpucujeNaNeprocitanSpisak(k)) { yield return SamoInterno(P("24", "r24"), k, "24"); yield break; }
             if (!r.Popunjena) { yield return P("24", "r24"); yield break; }
             if (!k.Citljivo(r, "24")) yield break;
             // v2.7: greška samo kada NHM ima manje od 4 cifre (4–5 cifara: preporuka R24-NHM6)
@@ -1866,6 +1888,8 @@ namespace Saobracaj.Agent.CimProvera.Pravila
             "za", "deonicu", "deonica", "deonici", "deonice", "ceo", "celu", "put", "relaciju", "relacija", "for", "fo", "the", "section", "sections", "whole", "route", "routes", "entire",
             "path", "part", "teil", "fuer", "fur", "auf", "die", "der", "den", "strecke", "ganze", "gesamte", "pour", "la", "le", "de", "du", "sur", "az", "a", "szakaszon", "szakasz",
             "on", "in", "i", "und", "and", "et", "kroz", "through", "durch",
+            // v3.3.6 (K4, UID 2117 „Payer lines is …“, „payer for all sections“): ceo put
+            "lines", "line", "all", "alle", "sve", "svim", "svih", "celom", "cijeli", "cijelu", "toate", "tutte", "osszes",
         };
 
         /// <summary>Pravni oblik firme na kraju naziva (posle njega naziv je završen).</summary>
@@ -1953,6 +1977,10 @@ namespace Saobracaj.Agent.CimProvera.Pravila
             t = Regex.Replace(t, @"(?<!\p{L})platilac\s+(?:u|in|für|fur|for|za)\s+(RS|SRB|Srbiji|Srbija|Serbia|Serbien)\s+(?:za|for|für|fur)\s+KP\s*-?\s*" + Regex.Escape(kp.Uic) + @"\s*[:\-–]\s*",
                 m => "platilac za SRB: ", RegexOptions.IgnoreCase);
             t = IspraviRecPlatioca(t);
+            // v3.3.6 (E5a, UID 2070: „Frachtzahler für IŽS strecke ist Budamar South d.o.o. Belgrade, für MAV strecke ist BUDAMAR LOGISTICS, a.s., für ŽSR und ČD
+            // strecke ist ČD Cargo“): „, für/for/za X strecke/section/deonicu …“ počinje zapis platioca sledeće deonice – naziv prethodnog se tu završava
+            t = Regex.Replace(t, @"\s*[,;]\s*(?=(?:für|fuer|for|za|na|pour|per)\s+(?:die\s+|the\s+|la\s+)?[\p{L}\-]{2,12}(?:\s*(?:,|und|and|i|et|e)\s*[\p{L}\-]{2,12}){0,4}\s+(?:strecke\p{L}*|section\p{L}*|deonic\p{L}*|dionic\p{L}*|szakasz\p{L}*|tron[çc]on\p{L}*|tratt\p{L}*)(?!\p{L}))",
+                "; Frachtzahler ", RegexOptions.IgnoreCase);
             // v3.2.1 (odluka 24.11., tačka 11 – UMIAS „Placanje u RS za Prevoznik na HR,SI,IT: INRAIL 3128“): plaćanje za prevoznike na navedenim
             // deonicama (HR, SI, IT) – ta firma plaća te deonice, ne deonicu KP
             t = Regex.Replace(t, @"(?i)(?<!\p{L})(?:platilac|pla[ćc]anje|placanje|payer|payment)\s+(?:u|in)\s+(?:RS|SRB)\s+(?:za|for)\s+\p{L}{3,15}\s+(?:na|on|in)\s+(?<z>(?:[A-Z]{2}\s*,\s*)*[A-Z]{2})\s*:",
@@ -2146,11 +2174,16 @@ namespace Saobracaj.Agent.CimProvera.Pravila
             var ostali = a.Platioci.Where(p => p.Naziv.Length > 0).Select(p => p.Zapis).ToList();
             // v3.0.1 (2.2, UID 62 FORTRACK: „… Logistics Hungaria Kft.; 3212, 8331.“ – OCR je izgubio „SRB: KP UIC 3212, KP Ponuda 8331“): na skenu
             // r7 sa šifrom KP (3212) bez pročitanog zapisa za Srbiju nije dokaz da platilac nije naveden – samo INTERNO, ručna provera
-            if (k.Ocr && r.Popunjena && Regex.IsMatch(Tekst(r), @"(?<!\d)" + Regex.Escape(k.P.Kp.Uic ?? "3212") + @"(?!\d)"))
+            // v3.3.6 (K4/E1, UID 2117 „Payer lines is Видатаг Logistic“): r7 sa skena pročitana sa < 90 % (a nije potvrđena preko API-ja) – nalaz nije dokazan
+            var nesigurna = k.Ocr && r.Popunjena && r.Pouzdanost < 0.90 && !(k.C.ApiRubrike?.Contains("7") ?? false);
+            if (nesigurna || (k.Ocr && r.Popunjena && Regex.IsMatch(Tekst(r), @"(?<!\d)" + Regex.Escape(k.P.Kp.Uic ?? "3212") + @"(?!\d)")))
             {
                 var i = P("7", "kp7-platilac-nejasno");
                 i.Tezina = Tezina.Info; i.SamoInterno = true;
-                i.Poruka = (k.U.Engleski ? "r7 unreadable – manual check: box 7 contains the KP code " : "r7 nečitljiva – ručna provera: u r7 je šifra KP ") + (k.P.Kp.Uic ?? "3212")
+                i.Poruka = (nesigurna
+                               ? (k.U.Engleski ? "r7 read with " + Math.Round(r.Pouzdanost * 100) + " % confidence – manual check" : "r7 pročitana sa " + Math.Round(r.Pouzdanost * 100) + " % sigurnosti – ručna provera")
+                                 + (ostali.Count > 0 ? (k.U.Engleski ? "; read: „" : "; pročitano: „") + string.Join("“; „", ostali) + "“" : "")
+                               : (k.U.Engleski ? "r7 unreadable – manual check: box 7 contains the KP code " : "r7 nečitljiva – ručna provera: u r7 je šifra KP ") + (k.P.Kp.Uic ?? "3212"))
                            + (k.U.Engleski ? ", but the payer for the section through Serbia was not reliably read (KP7-PLATILAC is not reported to the sender)." : ", a platilac za deonicu kroz Srbiju nije pouzdano pročitan (KP7-PLATILAC se ne prijavljuje pošiljaocu).");
                 yield return i;
                 yield break;
@@ -2214,7 +2247,7 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                 if (x != null && !IstiPartner(x, pon.Naziv))
                 {
                     pg.Tezina = Tezina.Upozorenje;
-                    pg.Poruka = "r7 navodi " + x + ", ponuda " + pon.Broj + " glasi na " + pon.Naziv + " (šifra " + pon.PartnerId + ") – za platioca deonice SRB uzima se ponuda.";
+                    pg.Poruka = "r7 navodi " + x + ", ponuda " + pon.Broj + " glasi na " + pon.Naziv + " (šifra " + pon.PartnerId + ") – za platioca deonice SRB upisuje se r7; proveriti (v3.3.6 J7).";
                 }
                 else pg.Poruka = "Platilac za deonicu SRB preko ponude " + pon.Broj + ": " + pon.Naziv + " (šifra " + pon.PartnerId + ").";
                 yield return pg;
@@ -2265,14 +2298,32 @@ namespace Saobracaj.Agent.CimProvera.Pravila
         private static readonly Regex OznakaSrbije = new Regex(@"(?<![\p{L}])(?:SRB|RS|KP|Srbij\p{L}*|Serbi\p{L}*)(?![\p{L}])|(?<!\d)3212(?!\d)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         /// <summary>Broj ponude iz teksta: kada ih ima više – najbliži oznaci SRB / KP / 3212.</summary>
-        internal static (string oznaka, int? broj, string zapis) BrojPonude(string tekst)
+        /// <summary>v3.3.6 (K9, UID 2205 „13.3 3212 KP - 2178 HŽC“): naziv/oznaka prevoznika – broj uz njega je UIC kod prevoznika, nikad broj ponude.</summary>
+        internal static readonly Regex PrevoznikPosleRx = new Regex(
+            @"^\s*[,;:/]?\s*(?:H[ŽZ]\s?C|H[ŽZ]\s?Cargo|H[ŽZ]PP|H[ŽZ]I|S[ŽZ](?:\s?Cargo)?|SBB|CFI|CFR|INR|InRail|Inrail|[ČC]D(?:\s?Cargo)?|M[AÁ]V|GySEV|[ŽZ]SSK|[ŽZ]SR|RCA|RCH|LTE|[ÖO]BB|DB|PKP|BD[ŽZ]|TCDD|TTK|[ŽZ]FBH|[ŽZ]RS|[ŽZ]CG|ZPCG|IŽS|IZS|[ŽZ]S|GPR|Grampet\p{L}*|Ferest\p{L}*|Rail\p{L}*|Cargo)(?![\p{L}])",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        /// <summary>v3.3.6 (K9): „KP-&lt;broj&gt;“ iz spiska prevoznika („3212 KP - 2178 HŽC“) nije broj ponude: ispred KP stoji UIC kod (4 cifre)
+        /// ili iza broja sledi naziv drugog prevoznika.</summary>
+        internal static bool KpCrticaJeSpisakPrevoznika(string tekst, Match m)
+        {
+            var pre = tekst.Substring(Math.Max(0, m.Index - 8), Math.Min(8, m.Index));
+            if (Regex.IsMatch(pre, @"(?<!\d)\d{4}\s*[,;:/-]?\s*$")) return true;
+            var posle = tekst.Substring(m.Index + m.Length, Math.Min(25, tekst.Length - m.Index - m.Length));
+            return PrevoznikPosleRx.IsMatch(posle);
+        }
+
+        internal static (string oznaka, int? broj, string zapis) BrojPonude(string tekst) => BrojPonude(tekst, true);
+
+        /// <param name="kpCrtica">v3.3.6 (K9): „KP-9343“ / „KP_9343“ se prihvata (r7); u r13 (13.3 – spisak prevoznika sa UIC kodovima) ne.</param>
+        internal static (string oznaka, int? broj, string zapis) BrojPonude(string tekst, bool kpCrtica)
         {
             if (string.IsNullOrWhiteSpace(tekst)) return (null, null, "");
             var pogodci = PonudaRx.Matches(tekst).Cast<Match>().ToList();
             // v3.1 (3.0.6 tačka 3.6, UID 049 „Payer for Serbian stretch is Lokomotiva d.o.o. KP_9343“): „KP_9343“ / „KP-9343“ je broj ponude KP
             // (nikad UIC 3212 ni godina „KP 2026“)
-            if (pogodci.Count == 0)
-                pogodci = PonudaKpRx.Matches(tekst).Cast<Match>().Where(m => !Regex.IsMatch(m.Groups["b"].Value, @"^(3212|199\d|20[0-3]\d)$")).ToList();
+            if (pogodci.Count == 0 && kpCrtica)
+                pogodci = PonudaKpRx.Matches(tekst).Cast<Match>().Where(m => !Regex.IsMatch(m.Groups["b"].Value, @"^(3212|199\d|20[0-3]\d)$") && !KpCrticaJeSpisakPrevoznika(tekst, m)).ToList();
             if (pogodci.Count == 0) return (null, null, "");
             var oznake = OznakaSrbije.Matches(tekst).Cast<Match>().Select(m => m.Index).ToList();
             var m0 = pogodci.OrderBy(m => oznake.Count == 0 ? 0 : oznake.Min(o => Math.Abs(o - m.Index))).First();
@@ -2295,7 +2346,7 @@ namespace Saobracaj.Agent.CimProvera.Pravila
             var izvori = new[] { ("r7", c.R7 == null ? "" : Tekst(c.R7)), ("r13", c.R13 == null ? "" : Tekst(c.R13)), ("r14", c.R14?.Tekst ?? "") };
             foreach (var (rub, t) in izvori)
             {
-                var (o, b, z) = BrojPonude(t);
+                var (o, b, z) = BrojPonude(t, rub != "r13");
                 if (o == null) continue;
                 p.Oznaka = o; p.Broj = b; p.Rubrika = rub; p.Zapis = z;
                 break;

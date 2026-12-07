@@ -697,7 +697,29 @@ namespace Saobracaj.Agent.CimProvera.Baza
             // deonicu KP); nikad iz najave ili ugovora (odluka 14.11.). Firma koja nije u Partnerji → NULL i kandidati.
             var a = kp == null ? null : Provere.AnalizirajR7(r7, kp);
             var pl = a?.ZaSrbiju.FirstOrDefault(x => !x.Kp);
-            if (pl != null) { var pp = pk.Partner(pl.Naziv, UicPlatioca(pl.Naziv, pl.Zapis, kp?.Uic ?? "3212"), null, "platilac"); pp.Tekst = PodaciPosla.Skrati(pl.Zapis, 400) + " → „" + pl.Naziv + "“"; p.Postavi("PlatilacID", pp, "r7", fajl); }
+            Pogodak ppR7 = null;
+            if (pl != null)
+            {
+                var pp = pk.Partner(pl.Naziv, UicPlatioca(pl.Naziv, pl.Zapis, kp?.Uic ?? "3212"), null, "platilac"); pp.Tekst = PodaciPosla.Skrati(pl.Zapis, 400) + " → „" + pl.Naziv + "“";
+                // v3.3.6 (E5a, UID 2070 / posao 3474): pronađeni partner je platilac DRUGE deonice iste r7 („für MAV strecke ist BUDAMAR LOGISTICS“) → ne upisuje se
+                var drugeDeon = a.Platioci.Where(x => !x.PokrivaSrbiju && x.Naziv.Length > 0 && !Provere.IstiPartner(x.Naziv, pl.Naziv)).ToList();
+                var sukobDeonice = pp.Id.HasValue ? drugeDeon.FirstOrDefault(x => pk.Partner(x.Naziv, null, null, "platilac")?.Id == pp.Id) : null;
+                if (sukobDeonice != null)
+                {
+                    p.Postavi("PlatilacID", null, pp.Tekst, "r7", 0, "pronađeni partner " + pp.Id + " je platilac druge deonice („" + sukobDeonice.Naziv + "“) – nije upisan", fajl);
+                    p.Interno.Add("Platilac nije upisan: r7 za deonicu SRB navodi „" + pl.Naziv + "“, a šifarnik daje partnera " + pp.Id + " koji je platilac druge deonice iste r7 („"
+                                  + sukobDeonice.Naziv + "“) – upisati ručno (v3.3.6 E5a).");
+                }
+                else
+                {
+                    p.Postavi("PlatilacID", pp, "r7", fajl);
+                    ppR7 = pp;
+                    // v3.3.6 (E5): KP7-INFO navodi platioca, a PlatilacID ostaje prazan → uvek INTERNO sa razlogom
+                    if (!pp.Id.HasValue)
+                        p.Interno.Add("Platilac nije upisan: platilac „" + pl.Naziv + "“ iz r7 " + (pp.Kandidati?.Length > 0 ? "ima više kandidata u šifarniku (" + pp.Kandidati + ")" : "nije pronađen u šifarniku")
+                                      + " – upisati ručno (v3.3.6 E5).");
+                }
+            }
             else if (a?.ZaSrbiju.Any(x => x.Kp) == true || (kp != null && kp.JeKp(r7) && Regex.IsMatch(r7 ?? "", @"(?i)(pla[cć]|zahl|pay|frach|fracht)")))
             {
                 // v3.3.2 (F1, UID 1698 „16. Plaćanje u RS KP : 3212“): KP 3212 je naša šifra za naplatu, ne platilac – nije „nepronađen platilac“ (bez teksta u poreklu);
@@ -728,9 +750,17 @@ namespace Saobracaj.Agent.CimProvera.Baza
             if (pon.Oznaka != null && JeBrojPonude(pon.Oznaka) && p.V["BrojPonude"] == null) p.Postavi("BrojPonude", pon.Oznaka, pon.Zapis, pon.Rubrika, 90, pon.Broj.HasValue ? "" : "nije ceo broj – ne traži se u tabeli ponuda", fajl);
             if (pon.Stanje == Ponude.Stanje.Nadjena)
             {
-                var r7Firma = pl != null && !Provere.IstiPartner(pl.Naziv, pon.Naziv) ? " (r7 navodi „" + pl.Naziv + "“ – ponuda ima prednost)" : "";
-                p.Postavi("PlatilacID", pon.PartnerId, "ponuda " + pon.Broj + " → " + pon.PartnerId + " " + pon.Naziv + r7Firma + "; " + pon.Zapis, pon.Rubrika, 100, "", fajl);
+                // v3.3.6 (K9.4, J7 – do odluke korisnika): kada r7 jasno navodi drugog platioca za deonicu SRB nego što glasi ponuda, upisuje se platilac iz r7
+                // i INTERNO „ponuda X glasi na Y, a r7 kaže Z – proveriti“ (ranije je ponuda tiho prepisivala r7 – UID 2205, posao 3488)
+                var r7Drugi = pl != null && ppR7?.Id != null && !string.IsNullOrWhiteSpace(pl.Naziv) && !Provere.IstiPartner(pl.Naziv, pon.Naziv);
+                if (r7Drugi)
+                    p.Interno.Add("Ponuda " + pon.Broj + " glasi na " + pon.Naziv + " (šifra " + pon.PartnerId + "), a r7 za deonicu SRB navodi „" + pl.Naziv
+                                  + "“ – upisan platilac iz r7; proveriti (v3.3.6 K9/J7).");
+                else
+                    p.Postavi("PlatilacID", pon.PartnerId, "ponuda " + pon.Broj + " → " + pon.PartnerId + " " + pon.Naziv + "; " + pon.Zapis, pon.Rubrika, 100, "", fajl);
                 p.Postavi("BrojPonude", pon.Broj.Value.ToString(CultureInfo.InvariantCulture), pon.Zapis, pon.Rubrika, 100, "", fajl);
+                // v3.3.6 (K3): poruke istog upisa se slažu sa upisanim stanjem – platilac nađen preko ponude nije „nije upisan“
+                if (!r7Drugi) p.Interno.RemoveAll(x => x.StartsWith("Platilac nije upisan:", StringComparison.Ordinal));
             }
             else if (pon.Stanje == Ponude.Stanje.NijeNadjena && pl == null)
                 p.Postavi("PlatilacID", null, PodaciPosla.Skrati(r7, 400), pon.Rubrika, 0, "ponuda " + pon.Broj + " nije pronađena u sistemu KP", fajl);
@@ -856,7 +886,9 @@ namespace Saobracaj.Agent.CimProvera.Baza
             // poslove – posao se traži po znacima: ID iz naslova, r8, relacija, kola, mase, datum)
             if (k != null && k.StartsWith("r62:", StringComparison.Ordinal))
             {
-                if (R62Ispravna(c.R62)) return k;
+                // v3.3.6 (K8.1, UID 2199 str. 7: r62 „45500“ sa 0,76 → „drugi list“ → tri posla): nesigurno pročitana r62 (< 0,90) nije ključ – različita
+                // r62 znači različit list samo kada su obe pročitane sigurno; list se tada traži po znacima (mase, kola, r8, relacija)
+                if (R62Ispravna(c.R62) && !(c.R62.Pouzdanost > 0 && c.R62.Pouzdanost < 0.9)) return k;
                 if (referenca != null && (otpravna.HasValue || uputna.HasValue))
                     return "ref:" + Regex.Replace(Slicnost.Osnovno(referenca), @"\s", "") + "|" + (otpravna?.ToString() ?? "") + "|" + (uputna?.ToString() ?? "");
                 return "r62x:" + k.Substring(4);
@@ -1599,14 +1631,17 @@ namespace Saobracaj.Agent.CimProvera.Baza
             var t21 = T(c.R21) + "\n" + T(c.R18);
             var r23 = Regex.Replace(T(c.R23), @"\s+", " ").Trim();
             var oznacen = c.R23?.Popunjena ?? false;
-            var un = (c.R21?.UnBrojevi ?? new List<string>()).Concat(Regex.Matches(t21, @"(?i)\bUN\s?-?(\d{4})\b").Cast<Match>().Select(x => x.Groups[1].Value)).Distinct().ToList();
+            // v3.3.6 (P): zajednički prepoznavač – „33 UN 1203“, „33UN1203“, „УН 1203“, „33/1203“ (samo u RID kontekstu: r23 označen ili reč RID/klasa/Kemler…)
+            var nalazi = RidPrepoznavac.Prepoznaj(t21, oznacen);
+            var un = (c.R21?.UnBrojevi ?? new List<string>()).Concat(nalazi.Select(x => x.Un)).Distinct().ToList();
             if (un.Count == 0) return (null, odobrenje, oznacen);
             var delovi = new List<string>();
             foreach (var u in un.Take(2))
             {
                 var d = "UN " + u;
-                // Kemler ispred UN broja („80, UN 1830“, „80/1830“, „80 UN 1830“)
-                var km = Regex.Match(t21, @"(?<![\d/.,])(?<k>[2-9]\d{1,2}X?)\s*[,/]?\s*(?:UN\s?-?)?" + u + @"\b");
+                // Kemler ispred UN broja („80, UN 1830“, „80/1830“, „80 UN 1830“, „X423 UN 2257“)
+                var kn = nalazi.FirstOrDefault(x => x.Un == u && x.Kemler.Length > 0)?.Kemler;
+                var km = kn != null ? Regex.Match(kn, @"(?<k>.+)") : Regex.Match(t21, @"(?<![\d/.,])(?<k>X?[2-9]\d{1,2}X?)\s*[,/]?\s*(?:UN\s?-?)?" + u + @"\b");
                 // klasa: „…, 8, PG II“ / „klasa 8“ / „class 8“ / „Kl. 8“
                 var kl = Regex.Match(t21, @"(?i)(?:\b(?:klasa|class|klasse|kl\.?|cl\.?)\s*(?<c>\d(?:\.\d)?)\b|,\s*(?<c>\d(?:\.\d)?)\s*,\s*(?:PG|VG|GE|GP)\s*I{1,3}\b)");
                 var pg = Regex.Match(t21, @"(?i)\b(?:PG|VG|GE|GP)\s*(?<g>I{1,3})\b");
@@ -1625,7 +1660,9 @@ namespace Saobracaj.Agent.CimProvera.Baza
         {
             var rid = (c.R23?.Popunjena ?? false) || (c.R21?.UnBrojevi?.Count ?? 0) > 0 || (c.R21?.RidKlase?.Count ?? 0) > 0;
             if (!rid) return "";
-            var l = KemlerRx.Matches(T(c.R21)).Cast<Match>().Select(m => m.Groups[1].Value + "/" + m.Groups[2].Value).Distinct().ToList();
+            // v3.3.6 (P): zajednički prepoznavač (i „33 UN 1203“, „X423/2257“) – RID je ovde već potvrđen (r23 / UN / klasa)
+            var l = RidPrepoznavac.Prepoznaj(T(c.R21), true).Where(x => x.Kemler.Length > 0).Select(x => x.Kemler + "/" + x.Un)
+                .Concat(KemlerRx.Matches(T(c.R21)).Cast<Match>().Select(m => m.Groups[1].Value + "/" + m.Groups[2].Value)).Distinct().ToList();
             return PodaciPosla.Skrati(string.Join(", ", l), 100);
         }
 
@@ -1688,7 +1725,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
             {
                 if (Iste(tara, neto)) r.Add("tara jednaka netu");
                 if (Iste(neto, bruto)) r.Add("neto i bruto sa istim zbirom");
-                else if (Iste(tara, bruto)) r.Add("tara i bruto sa istim zbirom");
+                // v3.3.6 (E5b): upisana masa robe 0 (kola na sopstvenim točkovima kao roba, UID 2070) – bruto = tara je ispravno
+                else if (Iste(tara, bruto) && !(neto == 0 && kola.All(k => k.NetoKg == 0))) r.Add("tara i bruto sa istim zbirom");
                 if (neto > 0 && bk > 0 && neto.Value / bk < 1000) r.Add("neto " + Tt(neto) + " t za " + bk + " kola (manje od 1 t po kolima)");
             }
             var van = kola.Count(k => (!prazna && k.NetoKg > 110000) || (k.TaraKg.HasValue && (k.TaraKg < 7000 || k.TaraKg > 45000)) || k.BrutoKg > 140000
@@ -1806,7 +1844,16 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 // (krug J: ne kada je posao po tovarnom listu prazan – Lukavac 9922 – ni kada „tara“ nije verovatna tara kola – Prahovo 05: 924,4 t za 18 kola je neto)
                 var praznaPoListu = Regex.IsMatch(nhmPosla ?? "", "^992[12]");
                 var taraVerovatna = bk > 0 && tara / bk <= 35000;
-                if (!prazna && !praznaPoListu && taraVerovatna && tara > 0 && g.Kola.All(k => k.Prazna || !(k.NetoKg > 0)) && !(neto > 0))
+                // v3.3.6 (E5b, UID 2070 / posao 3474 – 35 novih kola na sopstvenim točkovima, „Masa robe“ 0 i „Bruto masa vag.“ = tara u svim redovima; odluka
+                // korisnika 3.12.: upisana težina se prepisuje tačno kako piše, i 0): pravilo „pre utovara“ samo kada kolona mase nije upisana (prazna)
+                var maseUpisane = g.Kola.Count > 0 && g.Kola.All(k => k.NetoKg.HasValue && k.BrutoKg.HasValue);
+                if (maseUpisane && !(neto > 0) && !prazna)
+                {
+                    var t0 = "Spisak kola: masa robe 0 upisana za svih " + bk + " kola, bruto po kolima " + (bruto.HasValue ? (bruto.Value / 1000).ToString("N3", sr) + " t" : "–") + " – prepisano kako piše (v3.3.6 E5b)";
+                    opis.Add("masa robe 0 upisana na spisku – prepisano"); p.Napomene.Add(t0);
+                    neto = 0;
+                }
+                if (!maseUpisane && !prazna && !praznaPoListu && taraVerovatna && tara > 0 && g.Kola.All(k => k.Prazna || !(k.NetoKg > 0)) && !(neto > 0))
                 {
                     neto = null; bruto = null;
                     var t0 = "Spisak kola bez neto mase (" + bk + " kola, tara " + (tara.Value / 1000).ToString("N3", sr) + " t) – verovatno poslat pre utovara; neto i bruto nisu upisani (NULL), tara sa spiska.";
@@ -1833,10 +1880,19 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 var bezTareBruta = g.Kola.Count(k => !k.Prazna && !k.BrutoKg.HasValue && !k.TaraKg.HasValue);
                 if (bruto.HasValue && bezTareBruta > 0) { opis.Add("bruto bez tare za " + bezTareBruta + " kola"); p.Napomene.Add("Spisak kola: bruto bez tare za " + bezTareBruta + " kola"); }
                 // v3.0.2 (3.7): intermodalni spisak – neto je masa tovarnih jedinica sa robom; čista roba samo u napomenu
+                // v3.3.6 (Q1, 3495 SAD-HER 88: Neto2 995,332 sa spiska umesto mase robe 759,138 = r25): kod tovarnih jedinica neto posla je MASA ROBE;
+                // „neto“ spiska uključuje taru prikolica/kontejnera – ona ide u taru (tara = bruto − masa robe: tara kola + tara TJ), bruto ostaje
                 if (s.NetoRobeKg > 0 && grupe.Count == 1)
                 {
-                    opis.Add("masa robe (Netto tovarnih jedinica) " + (s.NetoRobeKg.Value / 1000).ToString("N3", sr) + " t – samo napomena");
-                    p.Napomene.Add("Masa robe (Netto tovarnih jedinica): " + (s.NetoRobeKg.Value / 1000).ToString("N3", sr) + " t – neto posla je masa tovarnih jedinica sa robom");
+                    var netoTj = neto;
+                    if (!bruto.HasValue && tara.HasValue && netoTj.HasValue) bruto = tara + netoTj;
+                    neto = s.NetoRobeKg.Value;
+                    if (bruto.HasValue && bruto > neto) tara = bruto - neto;
+                    else if (!bruto.HasValue) tara = null;
+                    var t = "Masa robe (Netto tovarnih jedinica): " + (s.NetoRobeKg.Value / 1000).ToString("N3", sr) + " t – neto posla je masa robe"
+                            + (netoTj.HasValue ? "; neto spiska " + (netoTj.Value / 1000).ToString("N3", sr) + " t uključuje taru tovarnih jedinica" : "")
+                            + (tara.HasValue ? ", tara (kola + tovarne jedinice) = bruto − masa robe" : "") + " (v3.3.6 Q1)";
+                    opis.Add(t); p.Napomene.Add(t);
                 }
                 else if (neto == null && tara.HasValue && bruto.HasValue && bruto >= tara) { neto = bruto - tara; opis.Add("neto izračunat (bruto − tara)"); }
                 else if (tara == null && neto.HasValue && bruto.HasValue && bruto >= neto) { tara = bruto - neto; opis.Add("tara izračunata (bruto − neto)"); }

@@ -23,7 +23,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             foreach (var s in rez)
                 if (izWorda || trebaSlika != null && trebaSlika(s.Reci))
                     try { s.PostaviRaster(Raster.IzSlike(PdfCrtac.StranaUPng(pdf, s.Broj, 150))); }
-                    catch (Exception ex) { s.Napomena += (s.Napomena.Length > 0 ? "; " : "") + "slika strane nije iscrtana (" + ex.Message + ")"; }
+                    catch (Exception ex) { Oom(ex); s.Napomena += (s.Napomena.Length > 0 ? "; " : "") + "slika strane nije iscrtana (" + ex.Message + ")"; }
             return rez;
         }
 
@@ -196,6 +196,41 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         [ThreadStatic] public static Action<string> Napredak;
         public static bool RokIstekao => Rok.HasValue && DateTime.Now > Rok.Value;
 
+        /// <summary>v3.3.6 (A2, UID 1973 i 2250): posle stvarnog nestanka memorije (OutOfMemoryException uz veliku zauzetost procesa, ili drugi
+        /// OutOfMemory u istom prilogu) OCR ostalih strana tog priloga se ne radi – one bi i tako dale „Parameter is not valid“, a proces x86 može da padne.
+        /// Prilog ide na ručnu proveru (INTERNO sa brojem nepročitanih strana), ostali prilozi maila se čitaju normalno.</summary>
+        [ThreadStatic] public static bool MemorijaPrekinuta;
+        [ThreadStatic] public static int NeprocitanoZbogMemorije;
+        [ThreadStatic] private static int oomUPrilogu;
+        /// <summary>Granica zauzetosti procesa (privatni bajtovi) iznad koje se prvi OutOfMemory smatra stvarnim nestankom memorije (podesivo).</summary>
+        public static long OomGranicaBajtova = 900L * 1024 * 1024;
+
+        /// <summary>v3.3.6 (A2): početak priloga – brojači memorije se vraćaju, memorija se oslobađa.</summary>
+        public static void PocniPrilog()
+        {
+            MemorijaPrekinuta = false; oomUPrilogu = 0;
+            Oslobodi();
+        }
+
+        /// <summary>v3.3.6 (A2): oslobađanje slika strana (GDI+/Pdfium bitmape čekaju finalizer) – posle svake OCR strane i svakog priloga.</summary>
+        public static void Oslobodi()
+        {
+            GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+        }
+
+        /// <summary>v3.3.6 (A2): beleži izuzetak OCR-a; OutOfMemory (i GDI „Out of memory“) uz veliku zauzetost ili drugi put u prilogu → prekid priloga.</summary>
+        public static void Oom(Exception ex)
+        {
+            var jeOom = false;
+            for (var e = ex; e != null; e = e.InnerException) if (e is OutOfMemoryException || e is InsufficientMemoryException) jeOom = true;
+            if (!jeOom) return;
+            oomUPrilogu++;
+            long privatni = 0;
+            try { privatni = System.Diagnostics.Process.GetCurrentProcess().PrivateMemorySize64; } catch { }
+            if (oomUPrilogu >= 2 || privatni >= OomGranicaBajtova) MemorijaPrekinuta = true;
+            try { Oslobodi(); } catch { }
+        }
+
         private static List<Strana> ProcitajTekst(byte[] pdf, Ocr ocr, int maxStrana, bool uvekOcr, Func<IEnumerable<Rec>, int> brojSidara, bool izWorda = false)
         {
             var rez = new List<Strana>();
@@ -278,7 +313,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                                 continue;
                             }
                         }
-                        catch (Exception ex) { s.Napomena = "tekst PDF-a je pokvaren, a iscrtavanje strane nije uspelo (" + ex.Message + ")"; }
+                        catch (Exception ex) { Oom(ex); s.Napomena = "tekst PDF-a je pokvaren, a iscrtavanje strane nije uspelo (" + ex.Message + ")"; }
                     }
 
                     var slika = VelikaSlika(page, w, h);
@@ -299,14 +334,22 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                         rez.Add(s);
                         continue;
                     }
-                    if (slika != null && ocr != null) Napredak?.Invoke("strana " + page.Number + "/" + ukupnoStrana + " (OCR)");
+                    // v3.3.6 (A2): posle nestanka memorije ostale strane priloga se ne čitaju OCR-om (ručna provera)
+                    if (slika != null && ocr != null && MemorijaPrekinuta)
+                    {
+                        s.Napomena = "nije pročitana – nestalo memorije u ovom prilogu (OutOfMemory), OCR priloga prekinut (ručna provera)";
+                        NeprocitanoZbogMemorije++;
+                        rez.Add(s);
+                        continue;
+                    }
+                    if (slika != null && ocr != null) { Oslobodi(); Napredak?.Invoke("strana " + page.Number + "/" + ukupnoStrana + " (OCR)"); }
                     // v3.3.4 (C4, UID 1766 str. 1–10 i 21–26, UID 1772 str. 7–37, UID 1784 str. 1–4, 8): u skenu sa 5+ strana svaka strana posle prve se prvo čita
                     // brzo (110 dpi); carinska i prateća strana (deklaracija, T1, MRN/LRN, EUR.1, faktura, dobavnica, specifikacija, zapisnik) ostaje samo
                     // zapisana – puni OCR samo za tovarni list, spisak kola, CIT 7 i najavu
                     if (slika != null && ocr != null && (carinskihZaredom >= 2 || (ukupnoStrana >= 5 && page.Number >= 2)) && !uvekOcr && s.Reci.Count < 20)
                     {
                         List<Rec> brzo = null;
-                        try { brzo = ocr.Prepoznaj(PdfCrtac.StranaUPng(pdf, page.Number, 110), out _, 110); } catch { brzo = null; }
+                        try { brzo = ocr.Prepoznaj(PdfCrtac.StranaUPng(pdf, page.Number, 110), out _, 110); } catch (Exception ex) { Oom(ex); brzo = null; }
                         if (brzo != null && brzo.Count > 0 && !LiciNaListIliSpisak(brzo, brojSidara) && (carinskihZaredom >= 2 || LiciNaCarinsku(brzo)))
                         {
                             s.Reci = brzo; s.Izvor = IzvorTeksta.Ocr; s.Ugao = ocr.PoslednjiUgao;
@@ -342,7 +385,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                                         r.Y0 = 1 - (bb.Top - r.Y0 * bb.Height) / h; r.Y1 = 1 - (bb.Top - r.Y1 * bb.Height) / h;
                                     }
                             }
-                            catch (Exception ex) { ocrReci = null; nap = "sken nije pročitan direktno (" + ex.Message + ")"; }
+                            catch (Exception ex) { Oom(ex); ocrReci = null; nap = "sken nije pročitan direktno (" + ex.Message + ")"; }
                         }
                         // 2) format slike koji Tesseract ne učitava (JBIG2, CCITT, JPEG2000…): strana se iscrtava PDFium-om
                         if (ocrReci == null || ocrReci.Count == 0)
@@ -353,7 +396,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                                 s.Ugao = ocr.PoslednjiUgao;
                                 nap = "sken pročitan posle iscrtavanja strane" + (nap2.Length > 0 ? ", " + nap2 : "");
                             }
-                            catch (Exception ex) { ocrReci = new List<Rec>(); nap = (nap.Length > 0 ? nap + "; " : "") + "iscrtavanje skena nije uspelo (" + ex.Message + ")"; }
+                            catch (Exception ex) { Oom(ex); ocrReci = new List<Rec>(); nap = (nap.Length > 0 ? nap + "; " : "") + "iscrtavanje skena nije uspelo (" + ex.Message + ")"; }
                         }
                         s.Napomena = nap;
                         PdfCrtac.ZapamtiUgao(pdf, page.Number, s.Ugao);
@@ -454,7 +497,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                 nap = "OCR iscrtane strane" + (nap.Length > 0 ? ", " + nap : "");
                 return sve;
             }
-            catch (Exception ex) { nap = "OCR slike obrasca nije uspeo (" + ex.Message + ")"; return new List<Rec>(); }
+            catch (Exception ex) { Oom(ex); nap = "OCR slike obrasca nije uspeo (" + ex.Message + ")"; return new List<Rec>(); }
         }
 
         /// <summary>

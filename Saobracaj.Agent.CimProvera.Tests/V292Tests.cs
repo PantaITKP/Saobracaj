@@ -147,7 +147,9 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.AreEqual(Tezina.Upozorenje, u.Tezina);
             StringAssert.Contains(u.Tekst, "r7 navodi Panšped doo, ponuda 5856 glasi na FEREST RAIL SpA");
             var p = PosaoIzDokumenata.Napravi(c, null, null, new Poklapanje(UpisUBazuTests.Sif()), pravila.Kp);
-            Assert.AreEqual(1584, p.V["PlatilacID"], "ponuda ima prednost nad firmom iz r7");
+            // v3.3.6 (K9.4 / J7, konzervativno do odluke korisnika): kada ponuda glasi na drugog partnera, upisuje se platilac iz r7 + INTERNO
+            // (do 3.3.5: ponuda je imala prednost – 1584)
+            Assert.AreEqual(1969, p.V["PlatilacID"], "platilac iz r7 (Panšped), ponuda drugog partnera samo INTERNO");
         }
 
         [TestMethod]

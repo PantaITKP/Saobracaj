@@ -28,6 +28,42 @@ namespace Saobracaj.Planiranje.Podaci
                 return Db.Table(c, null, Saobracaj.Common.TmpJobsUpiti.SqlImaPartnereGrupa).Rows[0]["d"] != DBNull.Value;
         }
 
+        // v3.3.6 (M, O – OP_929): IzmenjenoPosleNajave1/2 i NapomenaKorisnika1/2 – bez njih forma radi kao do sada
+        private static bool? imaOp929;
+        internal static bool ImaOp929()
+        {
+            if (imaOp929.HasValue) return imaOp929.Value;
+            using (var c = Db.Open())
+                imaOp929 = Db.Table(c, null, Saobracaj.Common.TmpJobsUpiti.SqlImaOp929).Rows[0]["d"] != DBNull.Value;
+            return imaOp929.Value;
+        }
+
+        // v3.3.6 (M): oznaka „ažurirano posle najave“ po grupi (NULL = nije) i broj najave grupe
+        internal static DataRow PosleNajave(int jobId)
+        {
+            if (!ImaOp929()) return null;
+            using (var c = Db.Open())
+            {
+                DataTable t = Db.Table(c, null, Saobracaj.Common.TmpJobsUpiti.PosleNajave, "@id", jobId);
+                return t.Rows.Count == 0 ? null : t.Rows[0];
+            }
+        }
+
+        // v3.3.6 (M): „Najava usklađena“ – korisnik potvrđuje da je najavu uskladio; oznaka se briše, u istoriju ko i kada (razlog RUCNO)
+        internal static void NajavaUskladjena(int jobId, string bilo)
+        {
+            string korisnik = PlaniranjeDb.Korisnik;
+            using (var c = Db.Open())
+            using (var tx = c.BeginTransaction())
+            {
+                using (var cmd = Db.Command(c, tx, Saobracaj.Common.TmpJobsUpiti.NajavaUskladjena, "@id", jobId)) cmd.ExecuteNonQuery();
+                using (var cmd = Db.Command(c, tx, Saobracaj.Common.TmpJobsUpiti.RucnoIstorija,
+                    "@id", jobId, "@k", "IzmenjenoPosleNajave", "@s", (object)bilo, "@n", DBNull.Value, "@nap", "Najava usklađena (forma tmpJobs) – " + korisnik))
+                    cmd.ExecuteNonQuery();
+                tx.Commit();
+            }
+        }
+
         private static string Poreklo(string alias, string kolona)
         {
             return "LEFT JOIN planiranje.tmpJobsPolje " + alias + " ON " + alias + ".JobID = j.ID AND " + alias + ".TeretnicaID IS NULL AND " + alias + ".Kolona = N'" + kolona + "' ";
@@ -118,7 +154,7 @@ namespace Saobracaj.Planiranje.Podaci
             bool imaIzvor;
             using (var c0 = Db.Open()) imaIzvor = Db.Table(c0, null, "SELECT COL_LENGTH('planiranje.tmpJobs', 'Izvor') AS d").Rows[0]["d"] != DBNull.Value;
             // v3.3.1 (F3): kolone Pošiljalac 1, Primalac 1, Pošiljalac 2, Primalac 2 (kada postoje); upit u Saobracaj.Common.TmpJobsUpiti (testira se bez baze)
-            string sql = Saobracaj.Common.TmpJobsUpiti.ListaJobs(imaIzvor, ImaPartnereGrupa());
+            string sql = Saobracaj.Common.TmpJobsUpiti.ListaJobs(imaIzvor, ImaPartnereGrupa(), ImaOp929());
             string t = string.IsNullOrWhiteSpace(tekst) ? null : "%" + tekst.Trim() + "%";
             using (var c = Db.Open())
                 return Db.Table(c, null, sql, "@od", od.Date, "@do", doDana.Date.AddDays(1), "@t", t, "@t0", (object)(tekst ?? "").Trim(), "@prazni", samoPrazni ? 1 : 0,
@@ -257,9 +293,10 @@ namespace Saobracaj.Planiranje.Podaci
             get
             {
                 if (rucneKolone != null) return rucneKolone;
-                bool ima;
+                bool ima, nap;
                 try { ima = ImaPartnereGrupa(); } catch (Exception) { ima = false; }
-                return rucneKolone = Saobracaj.Common.TmpJobsUpiti.RucneKolone(ima);
+                try { nap = ImaOp929(); } catch (Exception) { nap = false; }
+                return rucneKolone = Saobracaj.Common.TmpJobsUpiti.RucneKolone(ima, nap);
             }
         }
 

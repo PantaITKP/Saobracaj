@@ -179,6 +179,24 @@ namespace Saobracaj.Agent.CimProvera
         private string testLive;
 
         /// <summary>Telo maila kao običan tekst (TextBody, inače HtmlBody bez oznaka; citat u HTML-u – blockquote – se izbacuje).</summary>
+        /// <summary>
+        /// v3.2.6 / v3.3.6 (C): phishing – lažni pošiljalac iz našeg domena, tekst (nalog, potvrda, dugme) i znaci zaglavlja i strukture (UID 1976 / 2005: naša
+        /// adresa u naslovu, „attached“ bez priloga, „Re:“ bez veze). Neispravna adresa u From („admin@…com]“) → Return-Path. Vraća razlog ili null.
+        /// </summary>
+        internal static string SumnjivaPoruka(MimeMessage m, Func<string, bool> jeInterni, out string od, out string lazniRp)
+        {
+            od = m.From.Mailboxes.FirstOrDefault()?.Address ?? "";
+            var rp = Radionica.IzvlacenjeDogadjaja.ReturnPath(m);
+            var (izuzet, lazni) = Radionica.IzvlacenjeDogadjaja.SopstveniDomen(od, rp, jeInterni);
+            lazniRp = lazni;
+            if (izuzet) return null;
+            var odZnaci = System.Text.RegularExpressions.Regex.IsMatch(od, @"^[\w.+\-]+@[\w\-]+(?:\.[\w\-]+)+$") ? od : (rp.Length > 0 ? rp : od);
+            var telo = TeloMaila(m);
+            var znaci = Radionica.IzvlacenjeDogadjaja.ZnaciPoruke(m.Subject, telo, odZnaci,
+                !string.IsNullOrEmpty(m.InReplyTo) || m.References.Count > 0, m.Attachments.Count(), jeInterni);
+            return Radionica.IzvlacenjeDogadjaja.SumnjivMail(m.Subject, telo, lazni, znaci);
+        }
+
         internal static string TeloMaila(MimeMessage m)
         {
             // v3.2.7 (B5, UID 1422): text/plain koji je klijent pokvario (redovi slepljeni, ostale oznake „<div>“, „<br>“) – čita se HTML deo
@@ -231,10 +249,8 @@ namespace Saobracaj.Agent.CimProvera
                 string sumnjiv = null;
                 if (!sopstvena)
                 {
-                    var odS = m.From.Mailboxes.FirstOrDefault()?.Address ?? "";
-                    var (izuzet, lazniRp) = Radionica.IzvlacenjeDogadjaja.SopstveniDomen(odS, Radionica.IzvlacenjeDogadjaja.ReturnPath(m), cfg.JeInterni);
+                    sumnjiv = SumnjivaPoruka(m, cfg.JeInterni, out var odS, out var lazniRp);
                     if (lazniRp != null) log.Upozorenje("  UID " + uid.Id + ": pošiljalac " + odS + " je iz našeg domena, a Return-Path je " + lazniRp + " – lažni pošiljalac.");
-                    sumnjiv = izuzet ? null : Radionica.IzvlacenjeDogadjaja.SumnjivMail(m.Subject, TeloMaila(m), lazniRp);
                 }
                 if (razlog != null && sumnjiv == null)
                 {
@@ -346,12 +362,21 @@ namespace Saobracaj.Agent.CimProvera
                 if (Pravila.Provere.NhmGrupe == null && cfg.UpisUBazu && !dryRun && !string.IsNullOrEmpty(cfg.Konekcija))
                     try { Upis = Upis ?? new Baza.UpisUBazu(cfg.Konekcija, log, pravila.Kp) { Izvor = cfg.IzvorUpisa, PriloziFolder = cfg.PriloziFolder }; Upis.UcitajSifarnike(); }
                     catch (Exception ex) { log.Upozorenje("Šifarnici nisu učitani pre provere (NHM tarifa): " + ex.Message); }
+                // v3.3.6 (A3): bezbedni režim – prilog pri kom je proces pao u ranijem pokušaju se preskače; prilog koji se čita upisuje se u stanje pre OCR-a
+                obrada.PreskociPriloge = new HashSet<string>(ps?.PriloziPad ?? new List<string>());
+                obrada.PrePriloga = ime =>
+                {
+                    if (ps == null) return;
+                    ps.PrilogUToku = ime;
+                    if (!dryRun && stanje?.Putanja != null) try { stanje.Sacuvaj(); } catch (Exception ex) { log.Upozorenje("  stanje pre priloga nije upisano: " + ex.Message); }
+                };
                 try { ishod = obrada.Proveri(prilozi, od, cfg.JeInterni(od), datum, en); }
                 catch (Exception ex)
                 {
                     log.Greska("  UID " + uid.Id + ": obrada nije uspela", ex);
                     ishod = new Ishod { PrivremenaGreska = true, NisuProcitani = { ex.Message } };
                 }
+                finally { obrada.PrePriloga = null; if (ps != null) ps.PrilogUToku = null; }
                 rez.Ishod = ishod; rez.Engleski = en;
                 rez.Trajanje["provera"] = (DateTime.Now - pocetakProvere).TotalSeconds;
                 if (WordUPdf.NedostajaoKljuc && !WordUPdf.KljucUcitan)

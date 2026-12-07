@@ -12,7 +12,7 @@
     <Nullable>disable</Nullable>
     <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
     <!-- verzija programa; v2.9.0: upis u planiranje.tmp* (pravila ostaju 2.8.4, meta.version u cim_validation_rules.json) -->
-    <Version>3.3.5</Version>
+    <Version>3.3.6</Version>
   </PropertyGroup>
 
   <ItemGroup>
@@ -58,6 +58,11 @@
     <ProjectReference Include="..\Saobracaj.Common\Saobracaj.Common.csproj" />
     <ProjectReference Include="..\Saobracaj.Agent.CimProvera.Jezgro\Saobracaj.Agent.CimProvera.Jezgro.csproj" />
   </ItemGroup>
+
+  <!-- v3.3.6 (A2): x86 exe sa oznakom LargeAddressAware (4 GB na 64-bitnom Windows-u) -->
+  <Target Name="PostaviLaa" AfterTargets="Build" Condition="'$(PlatformTarget)' == 'x86'">
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\Postavi-LAA.ps1&quot; -Exe &quot;$(TargetDir)$(TargetName).exe&quot;" />
+  </Target>
 
   <ItemGroup>
     <InternalsVisibleTo Include="Saobracaj.Agent.CimProvera.Tests" />

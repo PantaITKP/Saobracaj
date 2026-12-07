@@ -187,8 +187,10 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Console.WriteLine("uk n=" + s.UkupnoNetoKg + " t=" + s.UkupnoTaraKg + " b=" + s.UkupnoBrutoKg + " | " + string.Join(" | ", p.Napomene));
             Console.WriteLine(string.Join("; ", p.V.Where(x => x.Value != null).Select(x => x.Key + "=" + x.Value)));
             Assert.AreEqual(19, p.V["BrojKola1"]);
-            Assert.AreEqual(694.940m, p.V["Neto1"], "neto 694 940,48 kg → 694,940 t");
-            Assert.AreEqual(666.700m, p.V["Tara1"]);
+            // v3.3.6 (Q1): tovarne jedinice – neto posla = masa robe (479,626 t), tara = bruto − masa robe (kola 666,700 + TJ 215,314);
+            // do 3.3.5 neto 694,940 (masa TJ sa robom) i tara 666,700. Zaokruživanje u celim kg se i dalje proverava preko bruta.
+            Assert.AreEqual(479.626m, p.V["Neto1"], "neto = masa robe (Q1)");
+            Assert.AreEqual(882.014m, p.V["Tara1"], "tara = bruto − masa robe (Q1)");
             Assert.AreEqual(1361.640m, p.V["Bruto1"], "bruto 1 361 640,48 kg → 1 361,640 t");
         }
 

@@ -40,6 +40,11 @@ namespace Saobracaj.Agent.CimProvera
         private readonly Log log;
         private readonly double prag;
 
+        /// <summary>v3.3.6 (A3): poziva se pre čitanja svakog PDF-a/slike (upis priloga u stanje – posle pada procesa zna se koji je prilog bio u obradi).</summary>
+        public Action<string> PrePriloga;
+        /// <summary>v3.3.6 (A3): prilozi pri kojima je proces pao u ranijem pokušaju – ne čitaju se (INTERNO, ručna provera).</summary>
+        public HashSet<string> PreskociPriloge = new HashSet<string>();
+
         public Obrada(PravilaSkup pravila, ICitacDokumenata citac, Log log, double prag)
         {
             this.pravila = pravila; this.citac = citac; this.log = log; this.prag = prag;
@@ -129,10 +134,34 @@ namespace Saobracaj.Agent.CimProvera
                         if (tovarni != null || !word)
                             log?.Info("  prilog " + f.Naziv + " (" + f.Vrsta + "): " + VrstePoStranama(dokumenti.Skip(pre)) + (tovarni != null ? " – " + tovarni.Opis : ""));
                     }
+                    else if (PreskociPriloge != null && PreskociPriloge.Contains(f.Naziv))
+                    {
+                        // v3.3.6 (A3): bezbedni režim posle pada procesa
+                        log?.Upozorenje("  prilog " + f.Naziv + " – nije čitan: proces agenta je pao tokom čitanja ovog priloga u prethodnom pokušaju (bezbedni režim, v3.3.6 A3)");
+                        ishod.NisuProcitani.Add(f.Naziv + ": prilog nije pročitan – proces agenta je pao tokom njegovog čitanja (bezbedni režim) – ručna provera");
+                    }
                     else
                     {
                         var preRoka = PdfStrane.NeprocitanoPosleRoka;
-                        var r = citac.Procitaj(f);
+                        var preMem = PdfStrane.NeprocitanoZbogMemorije;
+                        PdfStrane.PocniPrilog();
+                        PrePriloga?.Invoke(f.Naziv);
+                        RezultatPriloga r;
+                        try { r = citac.Procitaj(f); }
+                        catch (OutOfMemoryException)
+                        {
+                            // v3.3.6 (A2): nestanak memorije van OCR strane – prilog na ručnu proveru, memorija se oslobađa, ostali prilozi se čitaju
+                            PdfStrane.Oslobodi();
+                            throw new TrajnaGreskaCitanja("nestalo memorije (OutOfMemoryException) – prilog nije pročitan, ručna provera");
+                        }
+                        finally { PdfStrane.MemorijaPrekinuta = false; }
+                        if (PdfStrane.NeprocitanoZbogMemorije > preMem)
+                        {
+                            var nm = PdfStrane.NeprocitanoZbogMemorije - preMem;
+                            log?.Upozorenje("  prilog " + f.Naziv + " – nestalo memorije (OutOfMemory): OCR priloga prekinut, " + nm + " str. nije pročitano (v3.3.6 A2)");
+                            ishod.NisuProcitani.Add(f.Naziv + ": nestalo memorije (OutOfMemory) – " + nm + " str. nije pročitano, ručna provera");
+                        }
+                        PdfStrane.Oslobodi();
                         if (PdfStrane.NeprocitanoPosleRoka > preRoka)
                         {
                             var n = PdfStrane.NeprocitanoPosleRoka - preRoka;
@@ -297,9 +326,26 @@ namespace Saobracaj.Agent.CimProvera
             // registar R-L126 (UID 1451 „Dokumentacija za predaju ID 1738“: CIM na fotografiji nepročitan, uz K-200/KOL-65 – mail bez ručne provere): nepročitana
             // fotografija/sken uz naslov KP pripreme („Dokumentacija za predaju“, „Zaduženje ID“) ili uz spisak kola istog maila može biti tovarni list
             var slika = ishod.NisaPouzdanost.Concat(ishod.NisuProcitani).Concat(ishod.Neprepoznati).Any(x => Regex.IsMatch(x ?? "", @"(?i)\.(?:jpe?g|png|heic|bmp|tiff?|gif)\b"));
-            if ((slika || ishod.NisaPouzdanost.Count > 0) && Regex.IsMatch(naslov ?? "", @"(?i)\b(?:dokumentacij\w*\s+za\s+predaju|dokumenatcij\w*\s+za\s+predaju|zadu[žz]enj\w*)\b")) return true;
+            // v3.3.6 (Q5, UID 2393/2394 „Zaduženje ID 1779 ABEU …“ – TAD, CMR/dostavnica, faktura, izvozna deklaracija bez CIM-a): strane niske pouzdanosti u
+            // fajlu koji je već razvrstan kao carinski/CMR/faktura (bez tovarnog lista) nisu znak CIM-a – isti obrazac, isti ishod
+            var nesigurniBezPoznatih = ishod.NisaPouzdanost.Where(x => !FajlSamoPrateci(ishod, x)).ToList();
+            if ((slika || nesigurniBezPoznatih.Count > 0) && Regex.IsMatch(naslov ?? "", @"(?i)\b(?:dokumentacij\w*\s+za\s+predaju|dokumenatcij\w*\s+za\s+predaju|zadu[žz]enj\w*)\b")) return true;
             if (slika && (ishod.Provera?.Dokumenti.Any(d => d.Tip == TipDokumenta.SpisakKola && d.Spisak.Any(s => s.Kola.Count > 0)) ?? false)) return true;
             return PominjeCim.IsMatch((naslov ?? "") + " " + (telo ?? ""));
+        }
+
+        /// <summary>v3.3.6 (Q5): prateći dokumenti (carinski, CMR/dostavnica, faktura) – njihove nesigurne strane nisu znak tovarnog lista.</summary>
+        private static readonly HashSet<string> PrateciTipovi = new HashSet<string>
+            { TipDokumenta.Cmr, TipDokumenta.TranzitnaDeklaracija, TipDokumenta.IzvoznaDeklaracija, TipDokumenta.Faktura, TipDokumenta.TabelaMrn };
+
+        /// <summary>v3.3.6 (Q5): fajl iz zapisa „ime.pdf: str. …“ ima bar jedan prateći dokument, a nijedan tovarni list ni spisak kola.</summary>
+        internal static bool FajlSamoPrateci(Ishod ishod, string zapis)
+        {
+            var i = (zapis ?? "").IndexOf(": ", StringComparison.Ordinal);
+            if (i <= 0 || ishod.Provera == null) return false;
+            var fajl = zapis.Substring(0, i);
+            var dok = ishod.Provera.Dokumenti.Where(d => !d.IzDosijea && string.Equals(d.Fajl, fajl, StringComparison.OrdinalIgnoreCase)).ToList();
+            return dok.Any(d => PrateciTipovi.Contains(d.Tip)) && !dok.Any(d => TipDokumenta.JeTovarniList(d.Tip) || d.Tip == TipDokumenta.SpisakKola);
         }
 
         private static readonly Regex PominjeCim = new Regex(@"(?i)(?<![\p{L}])(cim|cuv|tovarn\p{L}*\s+list\p{L}*|teretnic\p{L}*|frachtbrief\p{L}*|consignment\s+note|wagon\s+note|lettre\s+de\s+voiture|товарн\p{L}*\s+лист\p{L}*|теретниц\p{L}*)(?![\p{L}])", RegexOptions.Compiled);
