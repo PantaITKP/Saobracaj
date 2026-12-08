@@ -1,4 +1,6 @@
 ﻿using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using Saobracaj.Planiranje.Modeli;
 using Saobracaj.Planiranje.Podaci;
@@ -13,7 +15,10 @@ namespace Saobracaj.Planiranje.Forme
         {
             if (ponuda.ID == 0 || izmenjeno) { EkranOP.Poruka(this, "Prvo sačuvajte Lead."); return; }
             PonudaOP p = ponuda;
-            var _ = EkranOP.Ucitaj(this, () => PonudeLargoRepo.Ispis(p), i => PonudaPredpregled.Prikazi(this, i));
+            // Na štampi umesto naziva artikla stoje nazivi stanica relacije (stanice se čitaju na UI niti, pre učitavanja).
+            Dictionary<PonudaStavkaOP, string> relacije = p.Stavke.Where(s => s.Tip == PonudaStavkaOP.Prevoz)
+                .ToDictionary(s => s, s => string.Join("-", RelacijaStavke(s).Select(x => x.Naziv)));
+            var _ = EkranOP.Ucitaj(this, () => PonudeLargoRepo.Ispis(p, s => relacije.TryGetValue(s, out string r) ? r : null), i => PonudaPredpregled.Prikazi(this, i));
         }
 
         // Uvek prvo probni upis (poništava se); stvarni upis tek kad je PONUDA_LARGO_UPIS = 1 i korisnik potvrdi.

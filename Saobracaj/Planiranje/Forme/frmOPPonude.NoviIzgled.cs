@@ -46,8 +46,8 @@ namespace Saobracaj.Planiranje.Forme
                     EkranOP.Dugme("Dodaj uslugu", (s, e) => DodajUslugu()),
                     EkranOP.Dugme("Ručna cena…", (s, e) => RucnaCena()),
                     EkranOP.Dugme("Izaberi artikal…", (s, e) => IzaberiArtikal()),
+                    EkranOP.Dugme("Novi artikal…", (s, e) => NoviArtikal()),
                     EkranOP.Dugme("Osveži artikle", (s, e) => OsveziArtikle()),
-                    EkranOP.Dugme("Obavesti komercijalistu", (s, e) => ObavestiKomercijalistu()),
                     EkranOP.Dugme("Napravi Job iz stavke", (s, e) => NapraviJob()),
                     EkranOP.Dugme("Predpregled / štampa", (s, e) => Predpregled()),
                     EkranOP.Dugme("Prenesi u Largo (Tražnja + Ponuda)", (s, e) => PrenesiULargo()),
@@ -82,6 +82,7 @@ namespace Saobracaj.Planiranje.Forme
             mapa.StanicaIzabrana += KlikNaMapi;
             mapa.RutaIzabrana += RutaNaMapi;
             tabPredlog.CellDoubleClick += (s, e) => { if (e.RowIndex >= 0) RucnaCena(); };
+            tabPredlog.CurrentCellChanged += (s, e) => ZapamtiIzborPredloga();
             System.Drawing.Font podebljano = null;
             tabPredlog.CellFormatting += (s, e) =>
             {

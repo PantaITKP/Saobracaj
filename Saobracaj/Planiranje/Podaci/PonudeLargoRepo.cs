@@ -67,7 +67,8 @@ namespace Saobracaj.Planiranje.Podaci
 
         // ---------- Predpregled (samo čitanje) ----------
 
-        internal static PonudaIspis Ispis(PonudaOP p)
+        // relacija: nazivi stanica stavke prevoza („Stanica1-Stanica2-Stanica3“); na štampi stoje umesto naziva artikla.
+        internal static PonudaIspis Ispis(PonudaOP p, Func<PonudaStavkaOP, string> relacija = null)
         {
             var i = new PonudaIspis
             {
@@ -118,9 +119,11 @@ namespace Saobracaj.Planiranje.Podaci
             foreach (PonudaStavkaOP s in p.Stavke.OrderBy(x => x.RB))
             {
                 bool prevoz = s.Tip == PonudaStavkaOP.Prevoz;
+                string stanice = prevoz && relacija != null ? relacija(s) : null;
                 i.Redovi.Add(new PonudaIspisRed
                 {
-                    RB = ++rb, Sifra = s.ArtikalSifra.HasValue ? s.ArtikalSifra.Value.ToString() : "?", Naziv = s.ArtikalNaziv ?? (s.Opis ?? "(artikal nije izabran)"),
+                    RB = ++rb, Sifra = s.ArtikalSifra.HasValue ? s.ArtikalSifra.Value.ToString() : "?",
+                    Naziv = !string.IsNullOrWhiteSpace(stanice) ? stanice : s.ArtikalNaziv ?? (s.Opis ?? "(artikal nije izabran)"),
                     NHM = NapomenaStavke(s), Cena = s.Cena ?? 0m,
                     JM2 = prevoz ? "T" : null, Kolicina2 = prevoz ? s.MasaT : 0
                 });
