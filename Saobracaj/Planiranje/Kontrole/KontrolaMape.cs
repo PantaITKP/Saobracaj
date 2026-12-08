@@ -159,6 +159,8 @@ namespace Saobracaj.Planiranje.Kontrole
         internal List<PozicijaLokomotive> Pozicije { get; private set; }
         // Stanice se prevlače samo na ekranu Mreža i stanice.
         internal bool DozvoliPomeranje { get; set; }
+        // Dugme „Potrebna akcija“ (podsetnik za dispečere); na Leadovima je sakriveno (odluka korisnika 08.12.2026).
+        internal bool PrikaziAkciju { get { return btnAkcija.Visible; } set { btnAkcija.Visible = value; } }
         internal Func<DataRow, bool> ZaProveru { get; set; }
         internal string DodatakLegende { get; set; } = "";
 
