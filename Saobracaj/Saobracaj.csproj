@@ -2386,6 +2386,10 @@
     <Compile Include="Planiranje\Podaci\PonudaUNarudzbinuRepo.cs" />
     <Compile Include="Planiranje\Podaci\LargoDokumentiRepo.cs" />
     <Compile Include="Planiranje\Podaci\VazecePorudzbineRepo.cs" />
+    <Compile Include="Planiranje\Podaci\MaticniPodaciRepo.cs" />
+    <Compile Include="Planiranje\Forme\frmOPNoviArtikal.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="Planiranje\Pravila\PonudaPredpregled.cs" />
     <Compile Include="Planiranje\Modeli\PonudaIspis.cs" />
     <Compile Include="Planiranje\Forme\frmOPPonude.Largo.cs">
