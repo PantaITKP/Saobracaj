@@ -2385,6 +2385,7 @@
     <Compile Include="Planiranje\Podaci\PonudeLargoRepo.cs" />
     <Compile Include="Planiranje\Podaci\PonudaUNarudzbinuRepo.cs" />
     <Compile Include="Planiranje\Podaci\LargoDokumentiRepo.cs" />
+    <Compile Include="Planiranje\Podaci\VazecePorudzbineRepo.cs" />
     <Compile Include="Planiranje\Pravila\PonudaPredpregled.cs" />
     <Compile Include="Planiranje\Modeli\PonudaIspis.cs" />
     <Compile Include="Planiranje\Forme\frmOPPonude.Largo.cs">
@@ -2667,6 +2668,12 @@
     <Compile Include="Planiranje\Forme\frmOPLargoDokumenti.NoviIzgled.cs">
       <DependentUpon>frmOPLargoDokumenti.cs</DependentUpon>
       <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Planiranje\Forme\frmOPVazecePorudzbine.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Planiranje\Forme\frmOPVazecePorudzbine.Designer.cs">
+      <DependentUpon>frmOPVazecePorudzbine.cs</DependentUpon>
     </Compile>
     <Compile Include="Planiranje\Forme\frmOPPonude.cs">
       <SubType>Form</SubType>

@@ -163,11 +163,19 @@ namespace Saobracaj
                 var forma = new Saobracaj.Planiranje.Forme.frmOPLargoDokumenti();
                 if (forma.Pravo) OtvoriUnutar(forma); else forma.Dispose();
             };
+            // Važeća porudžbina po platiocu (OP_059): u nju Ponude u porudžbinu prenosi stavke.
+            var vazece = new ToolStripButton("Važeće porudžbine") { DisplayStyle = ToolStripItemDisplayStyle.Text, Name = "tsbOPVazecePorudzbine" };
+            vazece.Click += (s, e) =>
+            {
+                var forma = new Saobracaj.Planiranje.Forme.frmOPVazecePorudzbine();
+                if (forma.Pravo) OtvoriUnutar(forma); else forma.Dispose();
+            };
             var grupa = new ToolStrip { Text = "Ponude", Name = "toolStripOPPonude", Dock = DockStyle.None, GripStyle = ToolStripGripStyle.Hidden };
             grupa.Items.Add(ponude);
             grupa.Items.Add(cenovnik);
             grupa.Items.Add(uNarudzbinu);
             grupa.Items.Add(dokumenti);
+            grupa.Items.Add(vazece);
             toolStripTabItem3.Panel.Controls.Add(grupa);
             grupa.Left = toolStripExOPPlaniranje.Left + 1;
         }

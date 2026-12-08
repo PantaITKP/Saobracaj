@@ -13,7 +13,7 @@ namespace Saobracaj.Planiranje.Forme
             var izgled = new IzgledForme(this, "Prodaja / Ponude", "Ponude u porudžbinu", null);
 
             polja.IzborSaPretragom("PlatilacID", "Platilac", siroko: true)
-                .Tekst("Narudzbina", "Zadnja porudžbina", siroko: true)
+                .Tekst("Narudzbina", "Važeća porudžbina", siroko: true)
                 .Prikaz("Period", "Ponude")
                 .Dugmad(
                     EkranOP.Dugme("Osveži", (s, e) => { var _ = Osvezi(ponudaID); }),
