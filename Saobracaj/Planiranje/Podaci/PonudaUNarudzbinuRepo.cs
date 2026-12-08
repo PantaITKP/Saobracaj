@@ -7,7 +7,7 @@ using Saobracaj.Agenti_jobs;
 
 namespace Saobracaj.Planiranje.Podaci
 {
-    // Zadnja porudžbina platioca (dbo.Narocilo), za prikaz i za proveru da se u međuvremenu nije promenila.
+    // Važeća porudžbina platioca (dbo.Narocilo + planiranje.OP_VazecaPorudzbina), za prikaz i za proveru da se u međuvremenu nije promenila.
     internal sealed class NarudzbinaLargo
     {
         internal int Broj, OznakaModula;
@@ -38,7 +38,7 @@ namespace Saobracaj.Planiranje.Podaci
         }
     }
 
-    // Prenos stavki Largo ponude u zadnju porudžbinu platioca (docs/ZADATAK_PONUDA_U_NARUDZBINU.md, odluke korisnika 07.12.2026).
+    // Prenos stavki Largo ponude u važeću porudžbinu platioca (do 07.12.2026: zadnju; docs/ZADATAK_PONUDA_U_NARUDZBINU.md, odluke korisnika 07.12.2026).
     // Pravila:
     //  - Piše se samo u dbo.NarociloPostav (nove stavke), dbo.Narocilo (samo NaZnes), dbo.Povezave (veza PON → NAR) i dbo.PonudbaPostav
     //    (samo polja veze); ništa se ne briše.
@@ -77,17 +77,22 @@ namespace Saobracaj.Planiranje.Podaci
                     "ORDER BY pa.PaNaziv, pa.PaSifra", "@od", OdDatuma);
         }
 
-        internal static NarudzbinaLargo ZadnjaNarudzbina(int platilac)
+        internal static NarudzbinaLargo VazecaNarudzbina(int platilac)
         {
             using (var c = Db.Open())
-                return ZadnjaNarudzbina(c, null, platilac);
+                return VazecaNarudzbina(c, null, platilac);
         }
 
-        private static NarudzbinaLargo ZadnjaNarudzbina(SqlConnection c, SqlTransaction tx, int platilac)
+        // Važeća porudžbina platioca (Prodaja / Važeće porudžbine, OP_059; odluka korisnika 07.12.2026): prenos ide samo u nju.
+        // Platilac bez važeće porudžbine nema u šta da prenese stavke.
+        private static NarudzbinaLargo VazecaNarudzbina(SqlConnection c, SqlTransaction tx, int platilac)
         {
+            if (Db.Table(c, tx, "SELECT OBJECT_ID(N'planiranje.OP_VazecaPorudzbina') AS O").Rows[0].IsNull(0))
+                throw new InvalidOperationException("Na bazi nema tabele važećih porudžbina: pustite skriptu OP_059_VazecaPorudzbina.sql.");
             DataTable t = Db.Table(c, tx,
-                "SELECT TOP 1 NaStNar, NaStNarModul, NaDatNar, RTRIM(NaModul) AS NaModul, RTRIM(NaStatus) AS NaStatus, RTRIM(NaAliasStatus) AS NaAliasStatus, " +
-                "RTRIM(NaValutaCene) AS NaValutaCene, NaZnes FROM dbo.Narocilo WHERE NaPartPlac = @p ORDER BY NaDatNar DESC, NaStNar DESC", "@p", platilac);
+                "SELECT TOP 1 n.NaStNar, n.NaStNarModul, n.NaDatNar, RTRIM(n.NaModul) AS NaModul, RTRIM(n.NaStatus) AS NaStatus, RTRIM(n.NaAliasStatus) AS NaAliasStatus, " +
+                "RTRIM(n.NaValutaCene) AS NaValutaCene, n.NaZnes FROM planiranje.OP_VazecaPorudzbina v JOIN dbo.Narocilo n ON n.NaStNar = v.NaStNar " +
+                "WHERE v.PlatilacID = @p AND n.NaPartPlac = @p", "@p", platilac);
             if (t.Rows.Count == 0) return null;
             DataRow r = t.Rows[0];
             return new NarudzbinaLargo
@@ -182,10 +187,10 @@ namespace Saobracaj.Planiranje.Podaci
                 try
                 {
                     Db.Lock(c, tx, "LARGO_NAR_" + narudzbina);
-                    NarudzbinaLargo nar = ZadnjaNarudzbina(c, tx, platilac);
-                    if (nar == null) throw new InvalidOperationException("Platilac " + platilac + " nema nijednu porudžbinu u Largu.");
+                    NarudzbinaLargo nar = VazecaNarudzbina(c, tx, platilac);
+                    if (nar == null) throw new InvalidOperationException("Platilac " + platilac + " nema važeću porudžbinu (Prodaja / Važeće porudžbine).");
                     if (nar.Broj != narudzbina)
-                        throw new InvalidOperationException("Zadnja porudžbina platioca više nije " + narudzbina + ", nego " + nar.Broj + " (nastala je novija porudžbina). Osvežite prikaz.");
+                        throw new InvalidOperationException("Važeća porudžbina platioca više nije " + narudzbina + ", nego " + nar.Broj + " (u međuvremenu je obeležena druga). Osvežite prikaz.");
 
                     DataTable zag = Db.Table(c, tx, "SELECT PonStPon, PonPart, RTRIM(PonValutaCene) AS Valuta FROM dbo.Ponudba WHERE PonStPon = @n", "@n", ponuda);
                     if (zag.Rows.Count == 0) throw new InvalidOperationException("Ponuda " + ponuda + " ne postoji u Largu.");

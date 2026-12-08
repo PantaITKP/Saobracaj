@@ -9,7 +9,7 @@ using Saobracaj.Planiranje.Podaci;
 
 namespace Saobracaj.Planiranje.Forme
 {
-    // Prenos stavki Largo ponude u zadnju porudžbinu platioca (docs/ZADATAK_PONUDA_U_NARUDZBINU.md): izbor platioca, ponude i stavki,
+    // Prenos stavki Largo ponude u važeću porudžbinu platioca (docs/ZADATAK_PONUDA_U_NARUDZBINU.md): izbor platioca, ponude i stavki,
     // probni upis, pa (uz NARUDZBINA_IZ_PONUDE_UPIS = 1 i potvrdu) stvarni upis.
     public partial class frmOPPonudaUNarudzbinu : Saobracaj.Tema.BaseForm
     {
@@ -55,7 +55,7 @@ namespace Saobracaj.Planiranje.Forme
             await Osvezi(null);
         }
 
-        // Zadnja porudžbina i ponude izabranog platioca; zadrzi: ponuda koja ostaje izabrana (posle upisa ili „Osveži“).
+        // Važeća porudžbina i ponude izabranog platioca; zadrzi: ponuda koja ostaje izabrana (posle upisa ili „Osveži“).
         private async Task Osvezi(int? zadrzi)
         {
             int verzija = ++verzijaPlatioca;
@@ -67,11 +67,11 @@ namespace Saobracaj.Planiranje.Forme
             polja.Polje("Narudzbina").Text = "";
             if (!platilacID.HasValue) return;
             int platilac = platilacID.Value;
-            await EkranOP.Ucitaj(this, () => new { Nar = PonudaUNarudzbinuRepo.ZadnjaNarudzbina(platilac), Pon = ZaFiltere(PonudaUNarudzbinuRepo.Ponude(platilac)) }, r =>
+            await EkranOP.Ucitaj(this, () => new { Nar = PonudaUNarudzbinuRepo.VazecaNarudzbina(platilac), Pon = ZaFiltere(PonudaUNarudzbinuRepo.Ponude(platilac)) }, r =>
             {
                 if (verzija != verzijaPlatioca) return;
                 narudzbina = r.Nar;
-                polja.Polje("Narudzbina").Text = r.Nar == null ? "platilac nema nijednu porudžbinu" : r.Nar.Opis;
+                polja.Polje("Narudzbina").Text = r.Nar == null ? "platilac nema važeću porudžbinu (obeležite je u Prodaja / Važeće porudžbine)" : r.Nar.Opis;
                 PostaviPonude(r.Pon);
                 if (!zadrzi.HasValue) return;
                 foreach (DataGridViewRow red in tabPonude.Rows)
@@ -184,7 +184,7 @@ namespace Saobracaj.Planiranje.Forme
             tabStavke.EndEdit();
             if (!platilacID.HasValue) { EkranOP.Poruka(this, "Izaberite platioca."); return; }
             if (!ponudaID.HasValue || !(tabStavke.DataSource is DataTable stavke)) { EkranOP.Poruka(this, "Izaberite ponudu."); return; }
-            if (narudzbina == null) { EkranOP.Poruka(this, "Platilac nema nijednu porudžbinu u Largu: stavke nemaju u šta da se prenesu."); return; }
+            if (narudzbina == null) { EkranOP.Poruka(this, "Platilac nema važeću porudžbinu: obeležite je u Prodaja / Važeće porudžbine, pa osvežite."); return; }
 
             List<DataRow> izabrane = stavke.Rows.Cast<DataRow>().Where(r => !r.IsNull("Izaberi") && Convert.ToBoolean(r["Izaberi"])).ToList();
             if (izabrane.Count == 0) { EkranOP.Poruka(this, "Čekirajte bar jednu stavku ponude."); return; }
