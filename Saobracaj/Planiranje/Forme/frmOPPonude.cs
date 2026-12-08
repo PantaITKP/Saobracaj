@@ -702,8 +702,56 @@ namespace Saobracaj.Planiranje.Forme
             return "cenovnik " + id;
         }
 
+        // Izabrana stavka predloga (prati se pri kliku): posle svakog osvežavanja tabele ostaje izabrana ista stavka, a ne prva.
+        private PonudaStavkaOP izabranaUPredlogu;
+        private int izabranRedPredloga = -1;
+        private bool vezivanjePredloga;
+
+        private void ZapamtiIzborPredloga()
+        {
+            if (vezivanjePredloga) return;
+            DataRow r = EkranOP.Izabran(tabPredlog);
+            int i = r == null ? -1 : Convert.ToInt32(r["Indeks"]);
+            izabranaUPredlogu = i >= 0 && i < ponuda.Stavke.Count ? ponuda.Stavke[i] : null;
+            izabranRedPredloga = tabPredlog.CurrentCell != null ? tabPredlog.CurrentCell.RowIndex : -1;
+        }
+
+        // Ista stavka (isti objekat), pa ista po relaciji, masi i delu (preračun pravi nove objekte), pa isti red.
+        private int RedZaPovratak()
+        {
+            PonudaStavkaOP s = izabranaUPredlogu;
+            if (s == null) return izabranRedPredloga;
+            int i = ponuda.Stavke.IndexOf(s);
+            if (i < 0)
+                i = ponuda.Stavke.FindIndex(x => x.Tip == s.Tip && (x.Tip == PonudaStavkaOP.Usluga
+                    ? x.Opis == s.Opis && x.ID == s.ID
+                    : x.Relacija == s.Relacija && x.MasaT == s.MasaT && x.RazdvojeniPravac == s.RazdvojeniPravac));
+            if (i < 0 && s.Tip == PonudaStavkaOP.Prevoz)
+                i = ponuda.Stavke.FindIndex(x => x.Tip == PonudaStavkaOP.Prevoz && x.Relacija == s.Relacija && x.MasaT == s.MasaT);
+            return i >= 0 ? i : izabranRedPredloga;
+        }
+
+        private void VratiIzborPredloga(int red, int kolona, int prviRed)
+        {
+            if (tabPredlog.Rows.Count == 0) return;
+            if (red < 0) red = 0;
+            if (red >= tabPredlog.Rows.Count) red = tabPredlog.Rows.Count - 1;
+            DataGridViewCell c = kolona >= 0 && kolona < tabPredlog.Columns.Count && tabPredlog.Columns[kolona].Visible
+                ? tabPredlog.Rows[red].Cells[kolona]
+                : tabPredlog.Rows[red].Cells.Cast<DataGridViewCell>().FirstOrDefault(x => x.Visible);
+            try
+            {
+                if (prviRed >= 0 && prviRed < tabPredlog.Rows.Count) tabPredlog.FirstDisplayedScrollingRowIndex = prviRed;
+                if (c != null) tabPredlog.CurrentCell = c;
+            }
+            catch (InvalidOperationException) { }
+        }
+
         private void PrikaziPredlog(string poruka = null)
         {
+            int redPovratka = RedZaPovratak();
+            int kolonaPovratka = tabPredlog.CurrentCell != null ? tabPredlog.CurrentCell.ColumnIndex : -1;
+            int prviRed = tabPredlog.Rows.Count > 0 ? tabPredlog.FirstDisplayedScrollingRowIndex : -1;
             var t = new DataTable();
             t.Columns.Add("Indeks", typeof(int));
             t.Columns.Add("RB", typeof(int));
@@ -735,11 +783,18 @@ namespace Saobracaj.Planiranje.Forme
                     Vrednost(s.OsnovnaCena), Vrednost(s.Koeficijent), Vrednost(s.CenaIzracunata), Vrednost(s.CenaRucna), Vrednost(s.Cena),
                     s.ArtikalTekst, upozorenje, s.ObjasnjenjeCene, usluga ? null : KmOpisStavke(s));
             }
-            tabPredlog.DataSource = t;
-            foreach (string k in new[] { "Osnova", "Izračunata", "Ručna" }) tabPredlog.Columns[k].DefaultCellStyle.Format = "N2";
-            tabPredlog.Columns["Cena EUR"].DefaultCellStyle.Format = "N0";
-            tabPredlog.Columns["Koef."].DefaultCellStyle.Format = "0.####";
-            tabPredlog.Columns["Upozorenje"].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
+            vezivanjePredloga = true;
+            try
+            {
+                tabPredlog.DataSource = t;
+                foreach (string k in new[] { "Osnova", "Izračunata", "Ručna" }) tabPredlog.Columns[k].DefaultCellStyle.Format = "N2";
+                tabPredlog.Columns["Cena EUR"].DefaultCellStyle.Format = "N0";
+                tabPredlog.Columns["Koef."].DefaultCellStyle.Format = "0.####";
+                tabPredlog.Columns["Upozorenje"].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
+                VratiIzborPredloga(redPovratka, kolonaPovratka, prviRed);
+            }
+            finally { vezivanjePredloga = false; }
+            ZapamtiIzborPredloga();
 
             polja.Polje("Broj").Text = ponuda.Broj;
             string status = ponuda.SamoCitanje ? ponuda.Status : ponuda.IzvediStatus();
@@ -870,6 +925,22 @@ namespace Saobracaj.Planiranje.Forme
                 // Redosled po sličnosti je stabilan, pa ★ artikli idu napred bez menjanja ostalog redosleda.
                 List<SlicnostArtikla> rang = ArtikalSlicnost.Rangiraj(rel, sif.ArtikliPrevoz, RecnikStanica(), MrezaOd)
                     .OrderByDescending(x => kandidati.Contains(x.Artikal)).ToList();
+                // Artikal koji odgovara relaciji bira se sam (prvi ★ po sličnosti); lista se otvara samo ako takvog nema.
+                if (kandidati.Count > 0)
+                {
+                    ArtikalLargo najbolji = rang.Select(x => x.Artikal).First(kandidati.Contains);
+                    s.ArtikalSifra = najbolji.Sifra;
+                    s.ArtikalNaziv = najbolji.NazivPun;
+                    s.ArtikalStatus = PonudaStavkaOP.ArtikalNadjen;
+                    s.Upozorenje = BezPorukeArtikla(s.Upozorenje);
+                    izmenjeno = true;
+                    PrikaziPredlog("Stavka " + (ponuda.Stavke.IndexOf(s) + 1) + ": izabran artikal " + najbolji.Prikaz
+                        + (kandidati.Count > 1 ? " (odgovara relaciji još " + (kandidati.Count - 1) + ")" : "") + ". Sačuvajte predponudu.");
+                    return;
+                }
+                if (!EkranOP.Potvrdi(this, "Nema artikla koji odgovara relaciji " + PonudeArtikal.Relacija(rel) + "."
+                    + Environment.NewLine + "Komercijalista treba da otvori artikal za ovu relaciju."
+                    + Environment.NewLine + Environment.NewLine + "Da li ipak želite da izaberete artikal ručno sa liste?")) return;
                 lista = rang.Select(x => x.Artikal).ToList();
                 prikaz = rang.Select(x => (kandidati.Contains(x.Artikal) ? "★ " : "") + x.Artikal.Prikaz + (string.IsNullOrEmpty(x.Opis) ? "" : "  ·  " + x.Opis)).ToList();
             }
@@ -935,6 +1006,7 @@ namespace Saobracaj.Planiranje.Forme
                     s.ArtikalNaziv = sif.Artikli[i].NazivPun;
                 }
                 ponuda.Stavke.Add(s);
+                izabranaUPredlogu = s;
             }
             izmenjeno = true;
             PrikaziPredlog();
@@ -1011,7 +1083,7 @@ namespace Saobracaj.Planiranje.Forme
                 PonudeRepo.Sacuvaj(ponuda);
                 izmenjeno = false;
                 EkranOP.Poruka(this, (nova ? "Napravljen je Lead " : "Sačuvan je Lead ") + ponuda.Broj + ": " + ponuda.Stavke.Count + " stavki, status „" + OpisStatusa(ponuda.Status) + "“."
-                    + (ponuda.Status == PonudaOP.CekaArtikal ? " Za stavke bez artikla javite komercijalisti (dugme „Obavesti komercijalistu“)." : ""));
+                    + (ponuda.Status == PonudaOP.CekaArtikal ? " Za stavke bez artikla javite komercijalisti da otvori artikal." : ""));
             });
             if (uspeh) { var _ = OtvoriPonudu(ponuda.ID, false, kljucAktivne); }
         }
@@ -1025,6 +1097,8 @@ namespace Saobracaj.Planiranje.Forme
         {
             if (!OdbaciIzmene()) return;
             ponuda = new PonudaOP();
+            izabranaUPredlogu = null;
+            izabranRedPredloga = -1;
             PrikaziPonudu();
         }
 
@@ -1033,6 +1107,8 @@ namespace Saobracaj.Planiranje.Forme
             if (pitaj && !OdbaciIzmene()) return;
             await EkranOP.Ucitaj(this, () => PonudeRepo.Ucitaj(id), p =>
             {
+                // Drugi Lead počinje od prve stavke; ponovo učitan isti (posle čuvanja) zadržava izabranu.
+                if (p.ID != ponuda.ID) { izabranaUPredlogu = null; izabranRedPredloga = -1; }
                 ponuda = p;
                 PrikaziPonudu(kljucAktivne);
                 tabovi.SelectedTab = strPredponuda;
@@ -1104,7 +1180,8 @@ namespace Saobracaj.Planiranje.Forme
             nepotpunUnos = null;
         }
 
-        // Prethodna relacija ostaje sa svojim cenama i artiklima; polja se prazne za novu (NHM i RID ostaju, kupac često vozi istu robu).
+        // Prethodna relacija ostaje sa svojim cenama i artiklima. Za novu se briše samo bruto (odluka korisnika 08.12.2026):
+        // stanice, pravci, razdvajanje, NHM i RID ostaju, jer se sledeći unos obično razlikuje samo po masi.
         private void NovaRelacija()
         {
             if (!MozeIzmena()) return;
@@ -1113,19 +1190,13 @@ namespace Saobracaj.Planiranje.Forme
             if (Aktivne().Count == 0) { EkranOP.Poruka(this, "Relacija " + aktivnaRelacija + " nema stavki: izaberite stanice i unesite bruto, pa dodajte novu relaciju."); return; }
             aktivnaRelacija = ponuda.Stavke.Where(s => s.Tip == PonudaStavkaOP.Prevoz).Select(s => s.Relacija).DefaultIfEmpty(0).Max() + 1;
             punjenje = true;
-            try
-            {
-                foreach (string k in PoljaStanica) polja.IzaberiID(k, null);
-                polja.Polje("Mase").Text = "";
-                ((CheckBox)polja.Polje("Razdvoji")).Checked = false;
-                ((ComboBox)polja.Polje("Smer1")).SelectedItem = "Puno";
-                ((ComboBox)polja.Polje("Smer2")).SelectedItem = "";
-            }
+            try { polja.Polje("Mase").Text = ""; }
             finally { punjenje = false; }
             relacijaStavki = null;
             nepotpunUnos = null;
             Preracunaj();
-            PrikaziPredlog("Nova relacija " + aktivnaRelacija + ": izaberite stanice, NHM, bruto i pravce.");
+            PrikaziPredlog("Nova relacija " + aktivnaRelacija + ": unesite bruto (stanice, pravci i NHM su preuzeti iz prethodne relacije i mogu se promeniti).");
+            polja.Polje("Mase").Focus();
         }
 
         // Polja prelaze na relaciju izabrane stavke; nedovršena nova relacija (bez stavki) se odbacuje.
@@ -1178,20 +1249,6 @@ namespace Saobracaj.Planiranje.Forme
             if (preuzeto.Count > 0) PrikaziPredlog("Iz " + p.Izvor + " preuzeto: " + string.Join(", ", preuzeto) + " (proverite).");
         }
 
-        private void ObavestiKomercijalistu()
-        {
-            if (ponuda.ID == 0 || izmenjeno) { EkranOP.Poruka(this, "Prvo sačuvajte Lead."); return; }
-            List<PonudaStavkaOP> bez = ponuda.Stavke.Where(s => !s.ImaArtikal).ToList();
-            if (bez.Count == 0) { EkranOP.Poruka(this, "Sve stavke imaju artikal."); return; }
-            List<string> relacije = bez.Select(s => s.Tip == PonudaStavkaOP.Usluga ? "usluga " + s.Opis : PonudeArtikal.Relacija(RelacijaStavke(s))).Distinct().ToList();
-            EkranOP.Izvrsi(this, () =>
-            {
-                PonudeRepo.ObavestiKomercijalistu(ponuda.ID, bez.Select(s => Tuple.Create(s.ID, s.Tip == PonudaStavkaOP.Usluga ? "usluga " + s.Opis : PonudeArtikal.Relacija(RelacijaStavke(s)))).ToList());
-                EkranOP.Poruka(this, "Zabeleženo je da komercijalista treba da otvori artikal za: " + string.Join("; ", relacije) + "."
-                    + Environment.NewLine + "Kanal obaveštenja (mejl) još nije određen, pa mu javite i sami. Kad otvori artikal, kliknite „Osveži artikle“.");
-            });
-        }
-
         // Odeljak 8.4: Job iz stavke spremne ili upisane ponude; JOBS se otvara sa unapred izabranom stavkom.
         private void NapraviJob()
         {
@@ -1232,6 +1289,42 @@ namespace Saobracaj.Planiranje.Forme
                 PrikaziPredlog();
                 EkranOP.Poruka(this, nadjeno == 0 && vise == 0 ? "Nije nađen nijedan nov artikal."
                     : (nadjeno > 0 ? "Nađeno artikala: " + nadjeno + ". Sačuvajte predponudu. " : "") + (vise > 0 ? "Stavki sa više mogućih artikala: " + vise + " (dugme „Izaberi artikal…“)." : ""));
+            });
+        }
+
+        // Nov matični podatak (artikal prevoza) u Largu za relaciju stavke: naziv od naziva stanica (frmOPNoviArtikal). Posle upisa artikal
+        // dobijaju izabrana stavka i ostale stavke iste relacije bez artikla.
+        private void NoviArtikal(PonudaStavkaOP s = null)
+        {
+            if (!MozeIzmena()) return;
+            s = s ?? IzabranaStavka();
+            if (s == null || s.Tip != PonudaStavkaOP.Prevoz) { EkranOP.Poruka(this, "Izaberite stavku prevoza čija relacija treba artikal."); return; }
+            List<StanicaPonude> rel = RelacijaStavke(s);
+            if (rel.Count < 2) { EkranOP.Poruka(this, "Stavka nema obe stanice relacije."); return; }
+            int sifra;
+            using (var f = new frmOPNoviArtikal(MaticniPodaciRepo.NazivRelacije(rel)))
+            {
+                if (f.ShowDialog(this) != DialogResult.OK || !f.Sifra.HasValue) return;
+                sifra = f.Sifra.Value;
+            }
+            string kljuc = KljucRelacije(new[] { s.Stanica1ID, s.Stanica2ID, s.Stanica3ID });
+            var _ = EkranOP.Ucitaj(this, PonudeRepo.Artikli, lista =>
+            {
+                sif.Artikli = lista;
+                ruteArtikala.Clear();
+                ArtikalLargo a = lista.FirstOrDefault(x => x.Sifra == sifra);
+                int n = 0;
+                foreach (PonudaStavkaOP x in ponuda.Stavke.Where(x => x.Tip == PonudaStavkaOP.Prevoz
+                    && (x == s || (!x.ImaArtikal && KljucRelacije(new[] { x.Stanica1ID, x.Stanica2ID, x.Stanica3ID }) == kljuc))))
+                {
+                    x.ArtikalSifra = sifra;
+                    x.ArtikalNaziv = a == null ? null : a.NazivPun;
+                    x.ArtikalStatus = PonudaStavkaOP.ArtikalNadjen;
+                    x.Upozorenje = BezPorukeArtikla(x.Upozorenje);
+                    n++;
+                }
+                izmenjeno = true;
+                PrikaziPredlog("Nov artikal " + sifra + (a == null ? "" : " · " + a.NazivPun) + " dodeljen je stavkama relacije: " + n + ". Sačuvajte predponudu.");
             });
         }
 
