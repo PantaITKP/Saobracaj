@@ -938,9 +938,14 @@ namespace Saobracaj.Planiranje.Forme
                         + (kandidati.Count > 1 ? " (odgovara relaciji još " + (kandidati.Count - 1) + ")" : "") + ". Sačuvajte predponudu.");
                     return;
                 }
-                if (!EkranOP.Potvrdi(this, "Nema artikla koji odgovara relaciji " + PonudeArtikal.Relacija(rel) + "."
-                    + Environment.NewLine + "Komercijalista treba da otvori artikal za ovu relaciju."
-                    + Environment.NewLine + Environment.NewLine + "Da li ipak želite da izaberete artikal ručno sa liste?")) return;
+                // Artikal se može napraviti odmah (odluka korisnika 08.12.2026), a ručni izbor sa liste ostaje.
+                if (EkranOP.Potvrdi(this, "Nema artikla koji odgovara relaciji " + PonudeArtikal.Relacija(rel) + "."
+                    + Environment.NewLine + Environment.NewLine + "Napraviti nov artikal (matični podatak) za ovu relaciju?"))
+                {
+                    NoviArtikal(s);
+                    return;
+                }
+                if (!EkranOP.Potvrdi(this, "Da li želite da izaberete postojeći artikal ručno sa liste?")) return;
                 lista = rang.Select(x => x.Artikal).ToList();
                 prikaz = rang.Select(x => (kandidati.Contains(x.Artikal) ? "★ " : "") + x.Artikal.Prikaz + (string.IsNullOrEmpty(x.Opis) ? "" : "  ·  " + x.Opis)).ToList();
             }
