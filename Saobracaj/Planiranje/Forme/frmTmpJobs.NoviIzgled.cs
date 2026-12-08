@@ -138,10 +138,11 @@ namespace Saobracaj.Planiranje.Forme
                 EkranOP.Dugme("Otvori teretnicu", (s, e) => OtvoriTeretnicu()),
                 btnIzmeni, btnSacuvaj, btnOdustani,
                 EkranOP.Dugme("Otvori dokument", (s, e) => OtvoriDokument()),
-                btnNajava, btnOtvoriNajavu, btnUskladjena, lblNajava,
+                btnNajava, btnOtvoriNajavu, btnOtvoriTeretnicuNajave, btnUskladjena, lblNajava,
                 lblStanje);
             btnNajava.Click += (s, e) => PrebaciUNajavu();
             btnOtvoriNajavu.Click += (s, e) => { if (prebacenaNajava.HasValue) OtvoriNajavu(prebacenaNajava.Value); };
+            btnOtvoriTeretnicuNajave.Click += (s, e) => { if (prebacenaTeretnica.HasValue) OtvoriTeretnicuNajave(prebacenaTeretnica.Value); };
             btnIzmeni.Click += (s, e) => PocniIzmenu();
             btnUskladjena.Click += (s, e) => NajavaUskladjena();
             btnUskladjena.Visible = false;

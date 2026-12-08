@@ -350,8 +350,8 @@ namespace Saobracaj.Common
         }
 
         public static string VrstaPosla(TmpPosaoZaNajavu p) => (p.VrstaPosla ?? "").Trim().ToUpperInvariant();
-        private static bool JeTranzit(TmpPosaoZaNajavu p) => VrstaPosla(p) == "TRANZIT" || p.Listovi.Any(l => l.GrupaPosla == 1 && (l.VrstaLista ?? "").ToUpperInvariant() == "TRANZIT");
-        private static bool JeDomaci(TmpPosaoZaNajavu p) => VrstaPosla(p) == "DOMACI" || p.Listovi.Any(l => l.GrupaPosla == 1 && (l.VrstaLista ?? "").ToUpperInvariant() == "DOMACI");
+        internal static bool JeTranzit(TmpPosaoZaNajavu p) => VrstaPosla(p) == "TRANZIT" || p.Listovi.Any(l => l.GrupaPosla == 1 && (l.VrstaLista ?? "").ToUpperInvariant() == "TRANZIT");
+        internal static bool JeDomaci(TmpPosaoZaNajavu p) => VrstaPosla(p) == "DOMACI" || p.Listovi.Any(l => l.GrupaPosla == 1 && (l.VrstaLista ?? "").ToUpperInvariant() == "DOMACI");
 
         /// <summary>Opis grupe za pregled: „grupa 1 – dolazak (CIM)“, „tranzit (CUV)“.</summary>
         public static string OpisGrupe(TmpPosaoZaNajavu p, int g)
