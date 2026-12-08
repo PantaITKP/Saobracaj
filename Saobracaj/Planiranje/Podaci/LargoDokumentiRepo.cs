@@ -190,12 +190,12 @@ namespace Saobracaj.Planiranje.Podaci
                 : "";
             DataTable t = Db.Table(c, tx,
                 "SELECT s." + v.KljucP + " AS Zap, s." + S + "IntParent AS Roditelj, s." + S + "StPos AS RB, RTRIM(s." + S + "Oznaka) AS Oznaka, " +
-                "s." + S + "Sifra AS Artikal, RTRIM(s." + S + "Naziv) AS Naziv, RTRIM(s." + S + "EM) AS JM, s." + v.KolKol + " AS Kol, " +
+                "s." + S + "Sifra AS Artikal, RTRIM(m.MpNaziv) AS [Naziv artikla], RTRIM(s." + S + "Naziv) AS Naziv, RTRIM(s." + S + "EM) AS JM, s." + v.KolKol + " AS Kol, " +
                 "RTRIM(s." + S + "EM2) AS JM2, s." + v.KolKol2 + " AS Kol2, s." + S + "CenaEM AS Cena, ISNULL(s." + S + "ProcPopusta, 0) AS [Rabat %], " +
                 "s." + S + "ZnesPost AS Iznos, s." + S + "ZnesDavka AS PDV, s." + S + "ZnesSk AS Ukupno, RTRIM(s." + S + "Status) AS Status, " +
                 "RTRIM(s." + S + "Opomba) AS Napomena, s." + S + "NetoKg AS [Neto kg], " + posebno + ", " +
                 "RTRIM(s." + S + "VrstDokRef) AS RefVrsta, s." + S + "StDokRef AS RefBroj, s." + S + "DokZap AS RefZap " +
-                "FROM " + v.TabelaP + " s " + spoj +
+                "FROM " + v.TabelaP + " s LEFT JOIN dbo.MaticniPodatki m ON m.MpSifra = s." + S + "Sifra " + spoj +
                 "WHERE s." + v.VezaP + " = @b ORDER BY s." + S + "StPos, s." + v.KljucP, "@b", broj);
             Pripremi(t);
             return t;

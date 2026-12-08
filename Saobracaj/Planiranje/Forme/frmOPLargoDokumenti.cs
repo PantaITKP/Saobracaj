@@ -20,8 +20,9 @@ namespace Saobracaj.Planiranje.Forme
 
         private readonly UredjivacReda filter = new UredjivacReda("Ponude i porudžbine (Largo)");
         private readonly Dictionary<string, UredjivacReda> zaglavlja = new Dictionary<string, UredjivacReda>();
+        private readonly Dictionary<string, UredjivacReda> tekstovi = new Dictionary<string, UredjivacReda>();
         private readonly TabelaSaFilterom tabLista = new TabelaSaFilterom("Broj", "Šifra platioca");
-        private readonly DataGridView tabStavke = EkranOP.NovaTabela("Zap", "Roditelj", "RefVrsta", "RefBroj", "RefZap");
+        private readonly DataGridView tabStavke = EkranOP.NovaTabela("Zap", "Roditelj", "RefVrsta", "RefBroj", "RefZap", "Artikal");
         private readonly Label natpisDokumenta = new Label();
 
         private VrstaDokumenta vrsta = VrstaDokumenta.Ponuda;
@@ -38,6 +39,10 @@ namespace Saobracaj.Planiranje.Forme
         }
 
         private UredjivacReda Zag { get { return zaglavlja[vrsta.Sifra]; } }
+        private UredjivacReda Tek { get { return tekstovi[vrsta.Sifra]; } }
+        // Tekst 1–3 su u posebnom delu (Tekstovi), da se mogu skloniti; ostala polja su u zaglavlju.
+        private UredjivacReda Uredjivac(VrstaDokumenta v, string polje) { return polje.StartsWith("Napomena") ? tekstovi[v.Sifra] : zaglavlja[v.Sifra]; }
+        private void PopuniZaglavlje(DataRow r) { Zag.Popuni(r); Tek.Popuni(r); }
 
         // ---------- Čitanje ----------
 
@@ -148,7 +153,7 @@ namespace Saobracaj.Planiranje.Forme
             vezivanje = true;
             try
             {
-                Zag.Popuni(d.Zaglavlje);
+                PopuniZaglavlje(d.Zaglavlje);
                 if (!d.Broj.HasValue) Zag.Polje("Broj").Text = "nova";
                 tabStavke.DataSource = d.Stavke;
             }
@@ -165,7 +170,7 @@ namespace Saobracaj.Planiranje.Forme
             vezivanje = true;
             try
             {
-                Zag.Popuni(null);
+                PopuniZaglavlje(null);
                 tabStavke.DataSource = null;
             }
             finally { vezivanje = false; }
@@ -186,7 +191,7 @@ namespace Saobracaj.Planiranje.Forme
         {
             rezim = r;
             bool uredjuje = r != Rezim.Pregled && dok != null;
-            foreach (UredjivacReda z in zaglavlja.Values) z.Kartica.Enabled = uredjuje;
+            foreach (UredjivacReda z in zaglavlja.Values.Concat(tekstovi.Values)) z.Kartica.Enabled = uredjuje;
             PodesiKoloneStavki();
             foreach (Button b in dugmadUredjivanja) b.Enabled = uredjuje;
             dugmeIzmeni.Enabled = r == Rezim.Pregled && dok != null && dok.Broj.HasValue;
@@ -249,7 +254,7 @@ namespace Saobracaj.Planiranje.Forme
         {
             if (v == vrsta) return;
             vrsta = v;
-            foreach (KeyValuePair<string, UredjivacReda> p in zaglavlja) p.Value.Kartica.Visible = p.Key == v.Sifra;
+            PrikaziDelove(null);
             RasporediZaglavlje?.Invoke();
             if (zadrzi != null) Prikazi(zadrzi); else Ocisti();
             await OsveziListu(null);
@@ -310,7 +315,7 @@ namespace Saobracaj.Planiranje.Forme
                     var c = (ComboBox)Zag.Polje(p.K);
                     if (c.SelectedIndex < 0 && c.Items.Contains(p.V)) c.SelectedItem = p.V;
                 }
-                Zag.Polje("Napomena3").Text = "";
+                Tek.Polje("Napomena3").Text = "";
             }
             finally { vezivanje = false; }
         }
@@ -331,7 +336,7 @@ namespace Saobracaj.Planiranje.Forme
                 vezivanje = true;
                 try
                 {
-                    Zag.Popuni(r);
+                    PopuniZaglavlje(r);
                     tabStavke.DataSource = stavke;
                 }
                 finally { vezivanje = false; }
@@ -368,7 +373,7 @@ namespace Saobracaj.Planiranje.Forme
         private static DataRow NovaStavka(DataTable t, DataRow izvor)
         {
             DataRow n = t.NewRow();
-            foreach (string k in new[] { "Oznaka", "Artikal", "Naziv", "JM", "Kol", "JM2", "Kol2", "Cena", "Rabat %", "Iznos", "PDV", "Ukupno", "Napomena", "Neto kg" })
+            foreach (string k in new[] { "Oznaka", "Artikal", "Naziv artikla", "Naziv", "JM", "Kol", "JM2", "Kol2", "Cena", "Rabat %", "Iznos", "PDV", "Ukupno", "Napomena", "Neto kg" })
                 if (izvor.Table.Columns.Contains(k) && t.Columns.Contains(k)) n[k] = izvor[k];
             n["Status"] = "OD";
             n["RB"] = t.Rows.Count + 1;
@@ -418,7 +423,7 @@ namespace Saobracaj.Planiranje.Forme
                     foreach (KeyValuePair<string, object> p in polja)
                     {
                         Control c;
-                        try { c = z.Polje(p.Key); } catch (KeyNotFoundException) { continue; }
+                        try { c = Uredjivac(VrstaDokumenta.Narudzbina, p.Key).Polje(p.Key); } catch (KeyNotFoundException) { continue; }
                         if (c is ComboBox cb && cb.DataSource != null) cb.SelectedValue = p.Value ?? DBNull.Value;
                         else if (c is ComboBox cv) cv.SelectedItem = p.Value;
                         else if (c is DateTimePicker d && p.Value is DateTime dt) d.Value = dt;
@@ -511,6 +516,7 @@ namespace Saobracaj.Planiranje.Forme
                 n["Oznaka"] = oznaka.Length > 0 ? oznaka.Substring(0, 1) : "S";
                 n["Artikal"] = a;
                 n["Naziv"] = Convert.ToString(r.Art["MpNaziv"]).Trim();
+                n["Naziv artikla"] = n["Naziv"];
                 n["JM"] = em1.Length > 0 ? em1 : "VOZ";
                 n["JM2"] = em2;
                 n["Kol"] = kol;
@@ -550,7 +556,8 @@ namespace Saobracaj.Planiranje.Forme
             var d = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
             foreach (KeyValuePair<string, string> p in v.Zaglavlje)
             {
-                if (p.Key.EndsWith("ID")) d[p.Key] = z.IzabranID(p.Key);
+                if (p.Key.StartsWith("Napomena")) d[p.Key] = tekstovi[v.Sifra].Tekst(p.Key);
+                else if (p.Key.EndsWith("ID")) d[p.Key] = z.IzabranID(p.Key);
                 else if (p.Key.StartsWith("Datum") || p.Key == "VaziDo") d[p.Key] = z.DatumVreme(p.Key).Date;
                 else if (p.Key == "DanaDoPlacanja") d[p.Key] = z.CeoBroj(p.Key);
                 else d[p.Key] = z.Tekst(p.Key);

@@ -15,6 +15,13 @@ namespace Saobracaj.Planiranje.Forme
         private readonly Button dugmeIzmeni = new Button { Text = "Izmeni" };
         private readonly List<Button> dugmadUredjivanja = new List<Button>();
 
+        // Delovi ekrana se sakrivaju i prikazuju kvačicama „Prikaži:“ (kao na ekranima JOBS i Taskovi); prostor sakrivenog dela preuzimaju ostali.
+        private readonly CheckBox chkLista = new CheckBox { Text = "Lista", Checked = true, AutoSize = true };
+        private readonly CheckBox chkZaglavlje = new CheckBox { Text = "Zaglavlje", Checked = true, AutoSize = true };
+        private readonly CheckBox chkTekstovi = new CheckBox { Text = "Tekstovi", Checked = true, AutoSize = true };
+        private readonly CheckBox chkStavke = new CheckBox { Text = "Stavke", Checked = true, AutoSize = true };
+        private SplitContainer podela, desnaPodela;
+
         // Stavke se menjaju samo u režimu IZMENA ili UNOS: tada su izmenljive kolone žute, u PREGLEDU je sve zaključano.
         private void PodesiKoloneStavki()
         {
@@ -27,23 +34,65 @@ namespace Saobracaj.Planiranje.Forme
                 if (c.ValueType == typeof(decimal)) c.DefaultCellStyle.Format = c.Name == "Rabat %" || c.Name == "Cena" || c.Name == "Iznos" || c.Name == "PDV" || c.Name == "Ukupno" ? "N2" : "#,##0.####";
                 c.DefaultCellStyle.BackColor = menja ? Color.LightYellow : Color.Empty;
             }
-            if (tabStavke.Columns.Contains("Naziv")) tabStavke.Columns["Naziv"].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
+            // Artikal se prikazuje nazivom iz šifarnika (šifra je skrivena); „Naziv na dokumentu“ je tekst stavke u Largu.
+            if (tabStavke.Columns.Contains("Naziv artikla"))
+            {
+                tabStavke.Columns["Naziv artikla"].HeaderText = "Artikal";
+                tabStavke.Columns["Naziv artikla"].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
+                tabStavke.Columns["Naziv artikla"].MinimumWidth = Theme.Dp(160);
+            }
+            if (tabStavke.Columns.Contains("Naziv"))
+            {
+                tabStavke.Columns["Naziv"].HeaderText = "Naziv na dokumentu";
+                tabStavke.Columns["Naziv"].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
+            }
         }
 
         // Zaglavlje kao u Largu, samo polja koja se koriste (popunjenost od 2025, docs/LARGO_DOKUMENTI.md).
         private static UredjivacReda NapraviZaglavlje(VrstaDokumenta v)
         {
-            var z = new UredjivacReda(v.Naziv);
+            var z = new UredjivacReda(v.Naziv + " – zaglavlje");
             z.Prikaz("Broj", "Broj").IzborVrednosti("Status", "Status", LargoDokumentiRepo.Statusi).Datum("Datum", v.JePonuda ? "Datum ponude" : "Datum porudžbine");
             if (v.JePonuda) z.Datum("DatumUpita", "Datum upita").Datum("VaziDo", "Važi do");
             else z.Tekst("BrojKupca", "Br. porudžbine kupca").Izbor("ObjekatID", "Vrsta prevoza");
             z.IzborSaPretragom("PlatilacID", "Platilac", siroko: true).IzborSaPretragom("PrimalacID", "Primalac", siroko: true)
                 .Tekst("Kontakt", "Kontakt osoba").Izbor("ReferentID", "Referent").Izbor("MestoTroska", "Mesto troška")
                 .Izbor("Valuta", "Valuta").Izbor("UsloviID", "Uslovi (rok)").Izbor("NacinDobaveID", "Način isporuke").Izbor("NacinPlacanjaID", "Način plaćanja")
-                .Broj("DanaDoPlacanja", "Dana do plaćanja", 0, 999).Izbor("Jezik", "Jezik").Izbor("Modul", "Modul").Prikaz("Iznos", "Iznos")
-                .Tekst("Napomena1", "Tekst 1", siroko: true, visina: Theme.Dp(40)).Tekst("Napomena2", "Tekst 2", siroko: true, visina: Theme.Dp(40))
-                .Tekst("Napomena3", "Tekst 3", siroko: true, visina: Theme.Dp(60));
+                .Broj("DanaDoPlacanja", "Dana do plaćanja", 0, 999).Izbor("Jezik", "Jezik").Izbor("Modul", "Modul").Prikaz("Iznos", "Iznos");
             return z;
+        }
+
+        private static UredjivacReda NapraviTekstove(VrstaDokumenta v)
+        {
+            var t = new UredjivacReda(v.Naziv + " – tekstovi");
+            t.Tekst("Napomena1", "Tekst 1", siroko: true, visina: Theme.Dp(40)).Tekst("Napomena2", "Tekst 2", siroko: true, visina: Theme.Dp(40))
+                .Tekst("Napomena3", "Tekst 3", siroko: true, visina: Theme.Dp(60));
+            return t;
+        }
+
+        // Jedan deo uvek ostaje vidljiv. Zaglavlje i tekstovi dele gornji deo desne strane, stavke donji.
+        private void PrikaziDelove(CheckBox promenjen)
+        {
+            if (podela == null) return;
+            bool lista = chkLista.Checked, zag = chkZaglavlje.Checked, tek = chkTekstovi.Checked, stavke = chkStavke.Checked;
+            if (!lista && !zag && !tek && !stavke)
+            {
+                if (promenjen != null) promenjen.Checked = true;
+                return;
+            }
+            foreach (KeyValuePair<string, UredjivacReda> p in zaglavlja) p.Value.Kartica.Visible = zag && p.Key == vrsta.Sifra;
+            foreach (KeyValuePair<string, UredjivacReda> p in tekstovi) p.Value.Kartica.Visible = tek && p.Key == vrsta.Sifra;
+            bool gore = zag || tek, desno = gore || stavke;
+            // SplitContainer ne dozvoljava da oba dela budu skrivena, zato se prvo otvara ono što ostaje.
+            desnaPodela.Panel1Collapsed = false;
+            desnaPodela.Panel2Collapsed = false;
+            if (!gore && stavke) desnaPodela.Panel1Collapsed = true;
+            if (gore && !stavke) desnaPodela.Panel2Collapsed = true;
+            podela.Panel1Collapsed = false;
+            podela.Panel2Collapsed = false;
+            if (!lista) podela.Panel1Collapsed = true;
+            else if (!desno) podela.Panel2Collapsed = true;
+            RasporediZaglavlje?.Invoke();
         }
 
         private void PrimeniNoviIzgled()
@@ -78,10 +127,11 @@ namespace Saobracaj.Planiranje.Forme
             {
                 UredjivacReda z = NapraviZaglavlje(v);
                 zaglavlja[v.Sifra] = z;
+                tekstovi[v.Sifra] = NapraviTekstove(v);
                 // Svaka izmena polja označava dokument kao izmenjen; platilac novog dokumenta popunjava ostala polja.
                 foreach (string k in v.Zaglavlje.Select(p => p.Key).Concat(new[] { "Status" }))
                 {
-                    Control c = z.Polje(k);
+                    Control c = Uredjivac(v, k).Polje(k);
                     if (c is ComboBox cb) cb.SelectedIndexChanged += (s, e) => Izmena();
                     else if (c is DateTimePicker d) d.ValueChanged += (s, e) => Izmena();
                     else if (c is NumericUpDown n) n.ValueChanged += (s, e) => Izmena();
@@ -122,22 +172,24 @@ namespace Saobracaj.Planiranje.Forme
                 if (v.Row.RowState == DataRowState.Added) e.CellStyle.ForeColor = Color.SeaGreen;
             };
 
-            // Desno: traka režima (PREGLED / IZMENA / UNOS), pa zaglavlje gore (sa klizačem) i stavke dole; granica se pomera mišem.
+            // Desno gore: zaglavlje i tekstovi (sa klizačem). Poslednja dodata kartica stoji na vrhu, zato tekstovi idu prvi.
             var zagPanel = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
-            foreach (KeyValuePair<string, UredjivacReda> p in zaglavlja)
+            foreach (UredjivacReda u in tekstovi.Values.Concat(zaglavlja.Values))
             {
-                p.Value.Kartica.Dock = DockStyle.Top;
-                p.Value.Kartica.Visible = p.Key == vrsta.Sifra;
-                zagPanel.Controls.Add(p.Value.Kartica);
+                u.Kartica.Dock = DockStyle.Top;
+                zagPanel.Controls.Add(u.Kartica);
             }
             RasporediZaglavlje = () =>
             {
                 int sirina = zagPanel.ClientSize.Width - SystemInformation.VerticalScrollBarWidth;
-                if (sirina > 0) Zag.Kartica.Height = Zag.Kartica.Rasporedi(sirina);
+                if (sirina <= 0) return;
+                Zag.Kartica.Height = Zag.Kartica.Rasporedi(sirina);
+                Tek.Kartica.Height = Tek.Kartica.Rasporedi(sirina);
             };
             zagPanel.Resize += (s, e) => RasporediZaglavlje();
             zagPanel.HandleCreated += (s, e) => RasporediZaglavlje();
 
+            // Desno dole: traka STAVKE sa dugmadima uređivanja, pa tabela stavki.
             var stavkePanel = new Panel { Dock = DockStyle.Fill };
             tabStavke.Dock = DockStyle.Fill;
             stavkePanel.Controls.Add(tabStavke);
@@ -147,7 +199,9 @@ namespace Saobracaj.Planiranje.Forme
             traka.Controls.Add(new Label { Text = "žuto = menja se · zeleno = nova stavka · narandžasto = preneta / otpremljena", AutoSize = true, ForeColor = Color.DimGray, Margin = new Padding(Theme.Dp(12), Theme.Dp(8), 0, 0) });
             stavkePanel.Controls.Add(traka);
 
-            var desnaPodela = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal };
+            desnaPodela = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, SplitterWidth = Theme.Dp(6), BackColor = Theme.Pozadina2 };
+            desnaPodela.Panel1.BackColor = Color.White;
+            desnaPodela.Panel2.BackColor = Color.White;
             desnaPodela.Panel1.Controls.Add(zagPanel);
             desnaPodela.Panel2.Controls.Add(stavkePanel);
             bool podeljenoDesno = false;
@@ -158,6 +212,7 @@ namespace Saobracaj.Planiranje.Forme
                 desnaPodela.SplitterDistance = desnaPodela.Height * 45 / 100;
             };
 
+            // Traka režima (PREGLED / IZMENA / UNOS) iznad dokumenta.
             var desno = new Panel { Dock = DockStyle.Fill };
             desno.Controls.Add(desnaPodela);
             natpisDokumenta.Dock = DockStyle.Top;
@@ -168,7 +223,9 @@ namespace Saobracaj.Planiranje.Forme
             desno.Controls.Add(natpisDokumenta);
 
             // Levo lista dokumenata, desno izabrani dokument; granica se pomera mišem.
-            var podela = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Vertical };
+            podela = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Vertical, SplitterWidth = Theme.Dp(6), BackColor = Theme.Pozadina2 };
+            podela.Panel1.BackColor = Color.White;
+            podela.Panel2.BackColor = Color.White;
             tabLista.Grid.Dock = DockStyle.Fill;
             podela.Panel1.Controls.Add(tabLista.Grid);
             podela.Panel2.Controls.Add(desno);
@@ -180,8 +237,20 @@ namespace Saobracaj.Planiranje.Forme
                 podela.SplitterDistance = podela.Width * 38 / 100;
             };
 
+            // Traka „Prikaži:“ ispod filtera.
+            var trakaPrikaza = new FlowLayoutPanel { Dock = DockStyle.Top, Height = Theme.Dp(30), WrapContents = false, Padding = new Padding(Theme.Dp(8), Theme.Dp(4), 0, 0), BackColor = Theme.Pozadina };
+            trakaPrikaza.Controls.Add(new Label { Text = "Prikaži:", AutoSize = true, Font = new Font(Font, FontStyle.Bold), Margin = new Padding(0, Theme.Dp(4), Theme.Dp(8), 0) });
+            foreach (CheckBox c in new[] { chkLista, chkZaglavlje, chkTekstovi, chkStavke })
+            {
+                CheckBox ovaj = c;
+                c.Margin = new Padding(0, Theme.Dp(2), Theme.Dp(14), 0);
+                c.CheckedChanged += (s, e) => PrikaziDelove(ovaj);
+                trakaPrikaza.Controls.Add(c);
+            }
+
             var strana = new Panel { Dock = DockStyle.Fill };
             strana.Controls.Add(podela);
+            strana.Controls.Add(trakaPrikaza);
             filter.Kartica.Dock = DockStyle.Top;
             strana.Controls.Add(filter.Kartica);
             EventHandler rasporedi = (s, e) =>
@@ -191,6 +260,7 @@ namespace Saobracaj.Planiranje.Forme
             strana.Resize += rasporedi;
             strana.HandleCreated += rasporedi;
 
+            PrikaziDelove(null);
             Load += (s, e) => { PostaviRezim(Rezim.Pregled); var _ = UcitajSifarnike(); };
             FormClosing += (s, e) => { if (!MozeDaNapusti()) e.Cancel = true; };
             izgled.Zavrsi(strana, 1400, 860);
