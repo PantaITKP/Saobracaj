@@ -64,6 +64,13 @@ namespace Saobracaj.Common
                 });
             if (l.Count == 0) return l;
             var po = l.ToDictionary(x => x.ID);
+            // Dopuna 1: imena fajlova dokumenata teretnice (uputna po teretnici iz imena spiska)
+            foreach (DataRow r in Tabela(c, tx, "SELECT d.TeretnicaID, d.ImeFajla FROM planiranje.tmpDokument d JOIN planiranje.tmpTeretnica t ON t.ID = d.TeretnicaID WHERE " + uslov +
+                " AND d.ImeFajla IS NOT NULL ORDER BY d.ID", arg).Rows)
+            {
+                TmpTeretnicaZaNajavu t;
+                if (po.TryGetValue(Convert.ToInt32(r["TeretnicaID"]), out t)) t.Fajlovi.Add(Convert.ToString(r["ImeFajla"]));
+            }
             foreach (DataRow r in Tabela(c, tx, "SELECT s.ID, s.BrojTeretnice, s.RB, s.BrojKola, s.Serija, s.BrojOsovina, s.Duzina, s.Tara, s.Neto, s.G, s.P, s.R, s.RR, s.RucKoc, " +
                 "s.VRNP, s.Reon, s.Primedba, s.RID, s.Dokument, s.Otkacena FROM planiranje.tmpTeretnicaStavke s JOIN planiranje.tmpTeretnica t ON t.ID = s.BrojTeretnice WHERE " + uslov +
                 " ORDER BY s.BrojTeretnice, s.RB, s.ID", arg).Rows)
@@ -107,11 +114,12 @@ namespace Saobracaj.Common
         }
 
         /// <summary>Teretnice grupe za prenos: čitanje tmp teretnica, ranijih kola i šifarnika + NajavaIzTmpTeretnica.Pripremi (bez upisa).</summary>
-        public static TeretniceGrupe Pripremi(SqlConnection c, SqlTransaction tx, TmpPosaoZaNajavu p, int g, SifarnikNajave s, string korisnik, DateTime sada, List<TmpTeretnicaZaNajavu> sve = null)
+        public static TeretniceGrupe Pripremi(SqlConnection c, SqlTransaction tx, TmpPosaoZaNajavu p, int g, SifarnikNajave s, string korisnik, DateTime sada, List<TmpTeretnicaZaNajavu> sve = null,
+            StaniceGrupe stanice = null)
         {
             sve = sve ?? Teretnice(c, tx, p.ID);
             var kola = NajavaIzTmpTeretnica.AktivneGrupe(p, g, sve).Where(t => !t.TeretnicaID.HasValue).SelectMany(t => t.Stavke).Select(x => NajavaIzTmpTeretnica.ZaTeretnicu(x.BrojKola));
-            return NajavaIzTmpTeretnica.Pripremi(p, g, sve, s, RanijaKola(c, tx, kola), PraznaStanica(c, tx), korisnik, sada);
+            return NajavaIzTmpTeretnica.Pripremi(p, g, sve, s, RanijaKola(c, tx, kola), PraznaStanica(c, tx), korisnik, sada, stanice);
         }
 
         // ---------------------------------------------------------------------------------------------------- upis
@@ -278,7 +286,8 @@ namespace Saobracaj.Common
                     cmd.Parameters.AddWithValue("@n", id.ToString(CultureInfo.InvariantCulture));
                     cmd.Parameters.AddWithValue("@r", RazlogIstorije);
                     string nap = "teretnica " + id + ", " + t.Stavke.Count + " stavki – grupa " + t.Grupa + ", najava " + najavaId + ", tmp teretnica " + t.TmpTeretnicaID +
-                        (t.OtkacenaKola.Count > 0 ? ", otkačena kola nisu prenesena: " + t.OtkacenaKola.Count : "") + " – " + (izmenio ?? "").Trim();
+                        (t.OtkacenaKola.Count > 0 ? ", otkačena kola nisu prenesena: " + t.OtkacenaKola.Count : "") +
+                        ((t.OpisStanica ?? "").Length > 0 ? " – stanice: " + t.OpisStanica : "") + " – " + (izmenio ?? "").Trim();
                     cmd.Parameters.AddWithValue("@nap", nap.Length > 400 ? nap.Substring(0, 400) : nap);
                     if (cmd.ExecuteNonQuery() != 1) throw new InvalidOperationException("Istorija prenosa teretnice nije upisana – upis je poništen.");
                 }
@@ -307,8 +316,12 @@ namespace Saobracaj.Common
         public static RezultatGrupe UpisiGrupu(SqlConnection c, SqlTransaction tx, PredlogNajave najava, int? postojecaNajava, TeretniceGrupe teretnice, string izmenio)
         {
             if (najava == null && !postojecaNajava.HasValue) throw new ArgumentException("Nema ni predloga najave ni postojeće najave.");
+            // Dopuna 1: obavezna stanica najave mora biti izabrana iz dbo.Stanice (korisnik je bira u potvrdi) – ne upisuje se 0 ni „Nema“
+            if (najava != null && najava.StanicaNijePronadjena.Count > 0)
+                throw new InvalidOperationException("Ništa nije upisano – stanica nije izabrana: " +
+                    string.Join(", ", najava.StanicaNijePronadjena.OrderBy(x => x).Select(x => NajavaIzTmp.Natpisi.ContainsKey(x) ? NajavaIzTmp.Natpisi[x] : x)) + " (izaberite je u potvrdi).");
             if (teretnice != null && !teretnice.MozeUpis)
-                throw new InvalidOperationException("Ništa nije upisano – teretnica ima greške: " + string.Join("; ", teretnice.Greske));
+                throw new InvalidOperationException("Ništa nije upisano – teretnica ima greške: " + string.Join("; ", teretnice.Greske.Concat(teretnice.NedostajuStanice)));
             if (teretnice != null && teretnice.Predlozi.Count > 0 && !ImaVezu(c, tx))
                 throw new InvalidOperationException("Prenos teretnice traži skriptu OP_930_tmp_TeretnicaVeza.sql (kolone TeretnicaID i TeretnicaOtisak) – ništa nije upisano.");
             var rez = new RezultatGrupe();

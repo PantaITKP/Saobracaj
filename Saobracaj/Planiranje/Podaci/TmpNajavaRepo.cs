@@ -24,6 +24,9 @@ namespace Saobracaj.Planiranje.Podaci
         /// <summary>Grupe koje su već u najavi, a njihova aktivna teretnica još nije prebačena (grupa → najava): prenosi se samo teretnica.</summary>
         internal Dictionary<int, int> SamoTeretnica = new Dictionary<int, int>();
         internal bool ImaVezuTeretnice;
+        // Dopuna 1: stanice grupe iz dbo.Stanice (predlog; korisnik ih menja u potvrdi) – ključ = grupa; sve tmp teretnice posla
+        internal Dictionary<int, StaniceGrupe> Stanice = new Dictionary<int, StaniceGrupe>();
+        internal List<TmpTeretnicaZaNajavu> SveTeretnice = new List<TmpTeretnicaZaNajavu>();
     }
 
     /// <summary>Teretnice izabranog posla za red ispod trake: prebačene (grupa → dbo.Teretnica.ID) i promene posle prebacivanja.</summary>
@@ -74,32 +77,60 @@ namespace Saobracaj.Planiranje.Podaci
                 if (r.Posao == null) return r;
                 r.Sifarnik = NajavaIzTmpBaza.Sifarnik(c, null);
                 r.Grupe = NajavaIzTmp.Grupe(r.Posao);
+                r.ImaVezuTeretnice = NajavaIzTmpTeretnicaUpis.ImaVezu(c, null);
+                var sve = NajavaIzTmpTeretnicaUpis.Teretnice(c, null, jobId);
+                r.SveTeretnice = sve;
                 foreach (GrupaZaNajavu g in r.Grupe)
                 {
                     if (!g.Prebacuje) continue;
                     // najava sa istim komentarom (veza izgubljena ili upisana pre OP_927) – ne prebacuje se ponovo
                     int? ranije = NajavaIzTmpBaza.NajavaPoKomentaru(c, null, jobId, g.Grupa);
                     if (ranije.HasValue) { g.Prebacuje = false; g.NajavaID = ranije; g.Razlog = "već prebačeno: najava " + ranije.Value; continue; }
-                    r.Predlozi.Add(NajavaIzTmp.Predlog(r.Posao, g.Grupa, r.Sifarnik, PlaniranjeDb.Korisnik));
+                    // Dopuna 1: stanice najave i teretnice iz dbo.Stanice (isti izbor za oba)
+                    r.Stanice[g.Grupa] = NajavaIzTmpStanice.Predlozi(r.Posao, g.Grupa, r.Sifarnik, sve, true);
+                    r.Predlozi.Add(NajavaIzTmp.Predlog(r.Posao, g.Grupa, r.Sifarnik, PlaniranjeDb.Korisnik, r.Stanice[g.Grupa]));
                 }
                 // teretnice: za svaku grupu koja se prebacuje i za grupu koja je već u najavi a ima neprebačenu aktivnu teretnicu
-                r.ImaVezuTeretnice = NajavaIzTmpTeretnicaUpis.ImaVezu(c, null);
-                var sve = NajavaIzTmpTeretnicaUpis.Teretnice(c, null, jobId);
                 DateTime sada = DateTime.Now;
                 foreach (PredlogNajave n in r.Predlozi)
-                    r.Teretnice[n.Grupa] = NajavaIzTmpTeretnicaUpis.Pripremi(c, null, r.Posao, n.Grupa, r.Sifarnik, PlaniranjeDb.Korisnik, sada, sve);
+                    r.Teretnice[n.Grupa] = NajavaIzTmpTeretnicaUpis.Pripremi(c, null, r.Posao, n.Grupa, r.Sifarnik, PlaniranjeDb.Korisnik, sada, sve, r.Stanice[n.Grupa]);
                 if (r.ImaVezuTeretnice)
                     foreach (GrupaZaNajavu g in r.Grupe)
                     {
                         if (g.Prebacuje || !g.NajavaID.HasValue || r.Teretnice.ContainsKey(g.Grupa)) continue;
-                        var tg = NajavaIzTmpTeretnicaUpis.Pripremi(c, null, r.Posao, g.Grupa, r.Sifarnik, PlaniranjeDb.Korisnik, sada, sve);
+                        var stg = NajavaIzTmpStanice.Predlozi(r.Posao, g.Grupa, r.Sifarnik, sve, false);
+                        var tg = NajavaIzTmpTeretnicaUpis.Pripremi(c, null, r.Posao, g.Grupa, r.Sifarnik, PlaniranjeDb.Korisnik, sada, sve, stg);
                         if (tg.Predlozi.Count == 0) continue;
+                        r.Stanice[g.Grupa] = stg;
                         r.Teretnice[g.Grupa] = tg;
                         r.SamoTeretnica[g.Grupa] = g.NajavaID.Value;
                     }
             }
             return r;
         }
+
+        /// <summary>
+        /// Dopuna 1: posle izbora stanica u potvrdi – najave i teretnice se ponovo pripremaju sa izabranim stanicama (dbo.Stanice); ostalo kao pri učitavanju.
+        /// </summary>
+        internal static void Preracunaj(PodaciZaNajavu d)
+        {
+            using (var c = Db.Open())
+            {
+                DateTime sada = DateTime.Now;
+                for (int i = 0; i < d.Predlozi.Count; i++)
+                {
+                    int g = d.Predlozi[i].Grupa;
+                    d.Predlozi[i] = NajavaIzTmp.Predlog(d.Posao, g, d.Sifarnik, PlaniranjeDb.Korisnik, d.Stanice[g]);
+                }
+                foreach (int g in d.Teretnice.Keys.ToList())
+                    d.Teretnice[g] = NajavaIzTmpTeretnicaUpis.Pripremi(c, null, d.Posao, g, d.Sifarnik, PlaniranjeDb.Korisnik, sada, d.SveTeretnice,
+                        d.Stanice.TryGetValue(g, out var st) ? st : null);
+            }
+        }
+
+        /// <summary>Stanice za padajuće liste potvrde – isti upit kao frmTeretnica / frmNajava (ID, Opis iz dbo.Stanice, po nazivu).</summary>
+        internal static List<StanicaNajave> SifarnikStanica(PodaciZaNajavu d)
+            => d.Sifarnik.Stanice.Where(x => (x.Naziv ?? "").Trim().Length > 0).OrderBy(x => x.Naziv, StringComparer.CurrentCultureIgnoreCase).ThenBy(x => x.ID).ToList();
 
         /// <summary>Prebačene teretnice i promene posle prebacivanja (bez OP_930 – prazno).</summary>
         internal static StanjeTeretnica Teretnice(int jobId)

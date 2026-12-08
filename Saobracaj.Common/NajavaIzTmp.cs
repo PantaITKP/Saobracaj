@@ -18,6 +18,9 @@ namespace Saobracaj.Common
     //    (nikad 0 = Prijepolje; NULL ne prolazi kroz frmNajava), brojevi 0, tekst '', datum 1900-01-01.
     //  - Stanice po nazivu u dbo.stanice: isti naziv → taj ID (više istoimenih: IzvorniID bira); inače jedan sličan naziv (≥ 0,90, ista država);
     //    inače 424 „Nema“ i „stanica nije pronađena – izaberite ručno“.
+    //  - DOPUNA 1 (8.12.2026, odluka korisnika): gornja dva pravila o stanicama više ne važe za Predlog – stanice se biraju direktno iz dbo.Stanice
+    //    (NajavaIzTmpStanice: šifra sa dokumenta, naziv, praksa), kao na izvornim formama; obavezna stanica bez sigurnog pogotka ostaje 0 i korisnik je
+    //    bira u potvrdi (upis grupe je blokiran dok je ne izabere). Granična koja se ne očekuje i dalje = 424 „Nema“. UpariStanicu ostaje samo za proveru.
 
     /// <summary>Tovarni list grupe (zapis „TL:“ u tmpJobsPolje): obrazac (CIM/CUV/…), prazna kola, smer i vrsta lista.</summary>
     public sealed class TmpListZaNajavu
@@ -61,6 +64,8 @@ namespace Saobracaj.Common
         public int? Primalac(int g) => (g == 1 ? PrimalacID1 : PrimalacID2) ?? Listovi.Where(l => l.GrupaPosla == g).Select(l => l.Primalac).FirstOrDefault(x => x.HasValue);
         public List<TmpListZaNajavu> Listovi = new List<TmpListZaNajavu>();
         public List<TmpDogadjajZaNajavu> Dogadjaji = new List<TmpDogadjajZaNajavu>();
+        /// <summary>Dopuna 1: tekst sa dokumenta za stanice (tmpJobsPolje: OtpravnaID, UputnaID, Stanica1ID–Stanica3ID, KPTovarniList) – šifra i naziv za dbo.Stanice.</summary>
+        public Dictionary<string, PoljeStanice> PoljaStanica = new Dictionary<string, PoljeStanice>(StringComparer.Ordinal);
 
         public int? NajavaID(int g) => g == 1 ? NajavaID1 : NajavaID2;
         public string Stanje(int g) => ((g == 1 ? StanjeGrupe1 : StanjeGrupe2) ?? "").Trim().ToUpperInvariant();
@@ -71,8 +76,10 @@ namespace Saobracaj.Common
         public int ID;
         public string Naziv = "";
         public string Drzava = "";
+        /// <summary>dbo.Stanice.Kod („126011“, „73020222“, „15712-3“) – šifra za poređenje sa dokumentom (Dopuna 1).</summary>
+        public string Kod = "";
         public StanicaNajave() { }
-        public StanicaNajave(int id, string naziv, string drzava = null) { ID = id; Naziv = (naziv ?? "").Trim(); Drzava = (drzava ?? "").Trim(); }
+        public StanicaNajave(int id, string naziv, string drzava = null, string kod = null) { ID = id; Naziv = (naziv ?? "").Trim(); Drzava = (drzava ?? "").Trim(); Kod = (kod ?? "").Trim(); }
         public override string ToString() => ID + " " + Naziv;
     }
 
@@ -97,6 +104,9 @@ namespace Saobracaj.Common
         public Dictionary<int, string> Partneri = new Dictionary<int, string>();
         /// <summary>Oznake iz dbo.Partnerji (frmNajava: Pošiljalac → Posiljalac = 1, Prevoznik → Prevoznik = 1; Primalac, Platilac, Predaje za → Primalac = 1).</summary>
         public HashSet<int> OznakaPosiljalac = new HashSet<int>(), OznakaPrevoznik = new HashSet<int>(), OznakaPrimalac = new HashSet<int>();
+        /// <summary>Dopuna 1 – praksa: dbo.Stanice.ID → broj izbora u poslednjih ~650 ručnih najava i teretnica (granice: Otpravnagr/Uputnagr + Od/Do teretnice;
+        /// stanice: Otpravna/Uputna + Od/Do teretnice).</summary>
+        public Dictionary<int, int> PraksaGranica = new Dictionary<int, int>(), PraksaStanica = new Dictionary<int, int>();
 
         private Dictionary<string, List<StanicaNajave>> poNazivu;
         internal List<StanicaNajave> PoNazivu(string n)
@@ -181,6 +191,12 @@ namespace Saobracaj.Common
         public Dictionary<string, string> Napomene = new Dictionary<string, string>(StringComparer.Ordinal);
         /// <summary>Stanice: polje (Otpravna, Uputna, OtpravnaGr, UputnaGr) → rezultat poređenja po nazivu.</summary>
         public Dictionary<string, UparenaStanica> Stanice = new Dictionary<string, UparenaStanica>(StringComparer.Ordinal);
+        /// <summary>Dopuna 1: stanice grupe iz dbo.Stanice (predlog i izbor korisnika u potvrdi) i polje najave → izbor.</summary>
+        public StaniceGrupe IzborStanica;
+        public Dictionary<string, IzborStanice> StanicePolja = new Dictionary<string, IzborStanice>(StringComparer.Ordinal);
+        /// <summary>„Otpravna 225 Niš ranžirna (dokument – šifra), …“ – za poruku i istoriju.</summary>
+        public string OpisStanica() => string.Join(", ", new[] { "Otpravna", "Uputna", "OtpravnaGr", "UputnaGr" }.Where(StanicePolja.ContainsKey)
+            .Select(k => NajavaIzTmp.Natpisi[k] + " " + StanicePolja[k].Opisano));
 
         internal void Oznaci(string polje, string napomena)
         {
@@ -403,23 +419,35 @@ namespace Saobracaj.Common
             return id.HasValue && s.OpStanice.TryGetValue(id.Value, out o) ? o.Naziv.Trim() : "";
         }
 
-        // OP_Stanice → dbo.stanice; nije pronađena (ili je agent nije našao, a očekuje se) → 424 „Nema“ + „nije pronađena – izaberite ručno“;
-        // granične koje u grupi nema (ne očekuje se) → 424 bez poruke.
-        private static int Stanica(PredlogNajave n, string polje, int? opId, SifarnikNajave s, bool ocekuje)
+        // Dopuna 1 (8.12.2026): stanica iz dbo.Stanice (NajavaIzTmpStanice – šifra, naziv, praksa, izbor korisnika), ne prevod OP_Stanice → dbo.
+        // Granične koje u grupi nema (ne očekuju se) → 424 „Nema“ bez poruke (frmNajava). Obavezna stanica koja nije izabrana → 0 i blokira upis grupe
+        // (StanicaNijePronadjena) dok je korisnik ne izabere u potvrdi – ne pogađa se.
+        private static int Stanica(PredlogNajave n, string polje, IzborStanice iz, SifarnikNajave s, bool ocekuje)
         {
-            var u = UpariStanicu(opId, s);
-            n.Stanice[polje] = u;
-            if (u.ID.HasValue)
+            if (!ocekuje) return s.NemaStanice;
+            if (iz == null) iz = new IzborStanice { Obrazlozenje = "agent nije pronašao stanicu" };
+            n.StanicePolja[polje] = iz;
+            n.Stanice[polje] = new UparenaStanica
             {
-                if (u.Napomena.Length > 0) n.Oznaci(polje, u.Napomena);
-                if (u.Stanje == StanjeStanice.PoSlicnomNazivu) n.StanicaPoSlicnom[polje] = u.OpNaziv + " → " + u.Naziv;
-                return u.ID.Value;
+                OpID = iz.OpID, OpNaziv = iz.NazivPosla, ID = iz.ID, Naziv = iz.Opis, Napomena = iz.Obrazlozenje, Kandidati = iz.Kandidati.ToList(),
+                Stanje = iz.ID.HasValue ? (iz.PoSlicnomNazivu ? StanjeStanice.PoSlicnomNazivu : StanjeStanice.Jedna)
+                    : iz.Kandidati.Count > 1 ? StanjeStanice.ViseKandidata : iz.OpID.HasValue ? StanjeStanice.NijedanKandidat : StanjeStanice.Nema,
+            };
+            if (iz.ID.HasValue)
+            {
+                if (iz.PoSlicnomNazivu) n.StanicaPoSlicnom[polje] = iz.NazivPosla + " → " + iz.Opis;
+                else if (iz.Proveriti) n.Oznaci(polje, iz.Obrazlozenje);
+                return iz.ID.Value;
             }
-            if (u.Stanje == StanjeStanice.Nema && !ocekuje) return s.NemaStanice;
             n.StanicaNijePronadjena.Add(polje);
-            n.Oznaci(polje, u.Stanje == StanjeStanice.Nema ? "agent nije pronašao stanicu"
-                : u.Napomena + (u.Kandidati.Count > 0 ? "; kandidati: " + string.Join(", ", u.Kandidati.Select(k => k.ID + " " + k.Naziv)) : ""));
-            return s.NemaStanice;
+            n.Oznaci(polje, iz.Obrazlozenje + (iz.Kandidati.Count > 0 ? "; kandidati: " + string.Join(", ", iz.Kandidati.Select(k => k.ID + " " + k.Naziv)) : ""));
+            return 0;
+        }
+
+        private static string NazivStanice(PredlogNajave n, string polje, int? opId, SifarnikNajave s)
+        {
+            IzborStanice iz;
+            return n.StanicePolja.TryGetValue(polje, out iz) && iz.ID.HasValue ? iz.Opis : NazivOp(opId, s);
         }
 
         /// <summary>Isto mesto za događaj: ista stanica ili stanica i njena granična („Subotica“ i „Subotica gr.“) – mail kaže „ETA Subotica“.</summary>
@@ -455,7 +483,10 @@ namespace Saobracaj.Common
         }
 
         /// <summary>Najava za grupu g po pravilima (PROMPT_PrebaciUNajavu, faza 1) – upisuje se bez pregleda; šta nema = 0 / '' / 1900-01-01.</summary>
-        public static PredlogNajave Predlog(TmpPosaoZaNajavu p, int g, SifarnikNajave s, string korisnik)
+        public static PredlogNajave Predlog(TmpPosaoZaNajavu p, int g, SifarnikNajave s, string korisnik) => Predlog(p, g, s, korisnik, null);
+
+        /// <param name="stanice">Stanice grupe iz dbo.Stanice (predlog + izbor korisnika u potvrdi); null = predlog bez teretnica (NajavaIzTmpStanice.Predlozi).</param>
+        public static PredlogNajave Predlog(TmpPosaoZaNajavu p, int g, SifarnikNajave s, string korisnik, StaniceGrupe stanice)
         {
             bool tranzit = JeTranzit(p), domaci = JeDomaci(p);
             bool imaG2 = p.Stanje(2) == "STIGLA" || p.Stanje(2) == "CEKA" || (p.Stanje(2).Length == 0 && ImaGrupu(p, 2));
@@ -477,13 +508,16 @@ namespace Saobracaj.Common
             if (tranzit || domaci) { otp = p.OtpravnaID; upt = p.UputnaID; }
             else if (g == 1) { otp = p.OtpravnaID; upt = p.Stanica2ID ?? p.UputnaID; }
             else { otp = p.Stanica2ID ?? p.OtpravnaID; upt = p.UputnaID; }
-            n.Otpravna = Stanica(n, "Otpravna", otp, s, true);
-            n.Uputna = Stanica(n, "Uputna", upt, s, true);
+            // Dopuna 1: stanice iz dbo.Stanice po mestu posla (isto pravilo kao gore: grupa 1 = otpravna → Stanica 2, grupa 2 = Stanica 2 → uputna)
+            var st = stanice ?? NajavaIzTmpStanice.Predlozi(p, g, s);
+            n.IzborStanica = st;
+            n.Otpravna = Stanica(n, "Otpravna", st.Slot(NajavaIzTmpStanice.SlotOtpravne(p, g)), s, true);
+            n.Uputna = Stanica(n, "Uputna", st.Slot(NajavaIzTmpStanice.SlotUputne(p, g)), s, true);
             // granične: grupa 1 = ulazna (Stanica1), grupa 2 = izlazna (Stanica3), tranzit obe, domaći nijedna; „nema“ = stanica Nema (424), ne 0
             int? gr1 = domaci ? null : (tranzit || g == 1) ? p.Stanica1ID : null;
             int? gr3 = domaci ? null : (tranzit || g == 2) ? p.Stanica3ID : null;
-            n.OtpravnaGr = Stanica(n, "OtpravnaGr", gr1, s, !domaci && (tranzit || g == 1));
-            n.UputnaGr = Stanica(n, "UputnaGr", gr3, s, !domaci && (tranzit || g == 2));
+            n.OtpravnaGr = Stanica(n, "OtpravnaGr", st.Slot(NajavaIzTmpStanice.Stanica1), s, NajavaIzTmpStanice.OcekujeUlaznuGranicu(p, g));
+            n.UputnaGr = Stanica(n, "UputnaGr", st.Slot(NajavaIzTmpStanice.Stanica3), s, NajavaIzTmpStanice.OcekujeIzlaznuGranicu(p, g));
             // „Trenutna“ (Granicna): u ručno unetim najavama je stvarna stanica (granica ili odredište) → mesto gde KP preuzima voz:
             // ulazna granica (grupa 1 / tranzit), otpravna (grupa 2 i domaći)
             n.Granicna = (domaci || (g == 2 && !tranzit)) ? n.Otpravna : n.OtpravnaGr;
@@ -565,8 +599,10 @@ namespace Saobracaj.Common
             n.CIM = listovi.Count > 0 || ImaGrupu(p, g);
 
             // relacija i komentar
-            string rel = NazivOp(otp, s) + " – " + NazivOp(upt, s);
-            string s1 = NazivOp(gr1, s), s3 = NazivOp(gr3, s);
+            // nazivi iz dbo.Stanice (izabrane stanice), inače naziv iz posla
+            string rel = NazivStanice(n, "Otpravna", otp, s) + " – " + NazivStanice(n, "Uputna", upt, s);
+            string s1 = NajavaIzTmpStanice.OcekujeUlaznuGranicu(p, g) ? NazivStanice(n, "OtpravnaGr", gr1, s) : "";
+            string s3 = NajavaIzTmpStanice.OcekujeIzlaznuGranicu(p, g) ? NazivStanice(n, "UputnaGr", gr3, s) : "";
             if (s1.Length > 0 && s3.Length > 0) rel += " (" + s1 + " → " + s3 + ")";
             else if (s1.Length > 0) rel += " (" + s1 + " →)";
             else if (s3.Length > 0) rel += " (→ " + s3 + ")";
@@ -607,8 +643,10 @@ namespace Saobracaj.Common
             foreach (string polje in new[] { "Otpravna", "Uputna", "OtpravnaGr", "UputnaGr" })
             {
                 string x;
+                IzborStanice iz;
                 if (n.StanicaPoSlicnom.TryGetValue(polje, out x)) l.Add(Natpisi[polje] + " – stanica po sličnom nazivu: " + x + " – proveriti");
                 else if (n.StanicaNijePronadjena.Contains(polje)) l.Add(Natpisi[polje] + " – stanica nije pronađena – izaberite ručno" + razlog(polje));
+                else if (n.StanicePolja.TryGetValue(polje, out iz) && iz.Proveriti) l.Add(Natpisi[polje] + " – " + iz.ID + " " + iz.Opis + " (" + iz.Obrazlozenje + ")");
             }
             Action<string, bool> prazno = (polje, da) => { if (da) l.Add(Natpisi[polje] + " – prazno" + razlog(polje)); };
             prazno("BrojNajave", (n.BrojNajave ?? "").Trim().Length == 0);

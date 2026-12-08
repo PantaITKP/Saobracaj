@@ -267,6 +267,7 @@ namespace Saobracaj.Planiranje.Forme
         // Jedna grupa za upis: predlog najave (null = najava već postoji, prenosi se samo teretnica), postojeća najava, teretnice grupe i opis.
         private sealed class GrupaUpisa
         {
+            internal int Grupa;
             internal PredlogNajave Najava;
             internal int? PostojecaNajava;
             internal TeretniceGrupe Teretnice;
@@ -304,9 +305,9 @@ namespace Saobracaj.Planiranje.Forme
                 // grupe za upis: nove najave (sa teretnicama) i grupe koje su već u najavi a teretnica im nije prebačena (samo teretnica)
                 var grupe = new List<GrupaUpisa>();
                 foreach (PredlogNajave n in d.Predlozi)
-                    grupe.Add(new GrupaUpisa { Najava = n, Teretnice = d.Teretnice.TryGetValue(n.Grupa, out var tg) ? tg : null, Opis = n.OpisGrupe });
+                    grupe.Add(new GrupaUpisa { Grupa = n.Grupa, Najava = n, Teretnice = d.Teretnice.TryGetValue(n.Grupa, out var tg) ? tg : null, Opis = n.OpisGrupe });
                 foreach (var kv in d.SamoTeretnica.OrderBy(x => x.Key))
-                    grupe.Add(new GrupaUpisa { PostojecaNajava = kv.Value, Teretnice = d.Teretnice[kv.Key], Opis = NajavaIzTmp.OpisGrupe(d.Posao, kv.Key) + " – samo teretnica uz postojeću najavu " + kv.Value });
+                    grupe.Add(new GrupaUpisa { Grupa = kv.Key, PostojecaNajava = kv.Value, Teretnice = d.Teretnice[kv.Key], Opis = NajavaIzTmp.OpisGrupe(d.Posao, kv.Key) + " – samo teretnica uz postojeću najavu " + kv.Value });
 
                 if (grupe.Count == 0)
                 {
@@ -322,15 +323,15 @@ namespace Saobracaj.Planiranje.Forme
                     return;
                 }
 
-                // provere pre upisa: grupa sa greškom u teretnici se ne upisuje uopšte (ni najava)
-                var blokirane = grupe.Where(g => g.Teretnice != null && !g.Teretnice.MozeUpis).ToList();
+                // provere pre upisa: grupa sa greškom u teretnici se ne upisuje uopšte (ni najava); stanica koja nije izabrana nije greška – bira se u potvrdi (Dopuna 1)
+                var blokirane = grupe.Where(g => g.Teretnice != null && g.Teretnice.Greske.Count > 0).ToList();
                 var zaUpis = grupe.Where(g => !blokirane.Contains(g)).ToList();
                 string spisakBlokiranih = string.Join("\n", blokirane.Select(g => "• " + g.Opis + " – NE UPISUJE SE (ni najava, ni teretnica):\n   – " + string.Join("\n   – ", g.Teretnice.Greske)));
                 if (zaUpis.Count == 0) { EkranOP.Poruka(this, "Posao " + posao + (ref_.Length > 0 ? " (" + ref_ + ")" : "") + ": ništa nije upisano – teretnica ne prolazi provere.\n\n" + spisakBlokiranih); return; }
                 var upozorenja = zaUpis.Where(g => g.Teretnice != null && g.Teretnice.Upozorenja.Count > 0)
                     .Select(g => "• " + g.Opis + ": " + string.Join("; ", g.Teretnice.Upozorenja)).ToList();
 
-                // jedna potvrda, bez pregleda; partner koji nedostaje = Kombinovani prevoz, stanica = „Nema“ (odluke 30.11.)
+                // jedna potvrda; partner koji nedostaje = Kombinovani prevoz (odluke 30.11.); stanice iz dbo.Stanice u padajućim listama potvrde (Dopuna 1, 8.12.)
                 int najava = zaUpis.Count(g => g.Najava != null);
                 string pitanje = "Prebaciti posao " + posao + (ref_.Length > 0 ? " (" + ref_ + ")" : "") + " u najavu? Biće upisano " +
                     (najava > 0 ? najava + (najava == 1 ? " najava" : " najave") : "") + (zaUpis.Any(g => g.Teretnice != null && g.Teretnice.Predlozi.Count > 0) ? (najava > 0 ? " sa teretnicom" : "samo teretnica") : "") + ".\n\n" +
@@ -338,9 +339,16 @@ namespace Saobracaj.Planiranje.Forme
                     (upozorenja.Count > 0 ? "\n\nUPOZORENJE (možete da nastavite):\n" + string.Join("\n", upozorenja) : "") +
                     (spisakBlokiranih.Length > 0 ? "\n\n" + spisakBlokiranih : "") +
                     (ostale.Length > 0 ? "\n\nNe prebacuje se:\n" + ostale : "");
-                if (!EkranOP.Potvrdi(this, pitanje)) return;
+                if (!PotvrdiStanice(d, zaUpis, pitanje)) return;
                 var __ = EkranOP.Ucitaj(this, () =>
                 {
+                    // Dopuna 1: najave i teretnice ponovo sa izabranim stanicama (dbo.Stanice)
+                    TmpNajavaRepo.Preracunaj(d);
+                    foreach (GrupaUpisa g in zaUpis)
+                    {
+                        if (g.Najava != null) g.Najava = d.Predlozi.First(x => x.Grupa == g.Grupa);
+                        g.Teretnice = d.Teretnice.TryGetValue(g.Grupa, out var tgp) ? tgp : null;
+                    }
                     // svaka grupa u svojoj transakciji (najava + log + veza + teretnice + istorija): greška u jednoj ne poništava već upisanu drugu
                     var rez = new List<Tuple<GrupaUpisa, NajavaIzTmpTeretnicaUpis.RezultatGrupe, string>>();
                     foreach (GrupaUpisa g in zaUpis)
@@ -362,7 +370,9 @@ namespace Saobracaj.Planiranje.Forme
                         {
                             najave.Add(x.Item2.NajavaID);
                             var zaProveru = NajavaIzTmp.ZaProveru(x.Item1.Najava);
-                            tekst.Add("Najava " + x.Item2.NajavaID + " – " + x.Item1.Opis + (zaProveru.Count == 0 ? "" : "\n   Proveriti i dopuniti:\n   • " + string.Join("\n   • ", zaProveru)));
+                            string sta = x.Item1.Najava.OpisStanica();
+                            tekst.Add("Najava " + x.Item2.NajavaID + " – " + x.Item1.Opis + (sta.Length > 0 ? "\n   Stanice: " + sta : "") +
+                                (zaProveru.Count == 0 ? "" : "\n   Proveriti i dopuniti:\n   • " + string.Join("\n   • ", zaProveru)));
                         }
                         else tekst.Add(x.Item1.Opis);
                         var tg = x.Item1.Teretnice;
@@ -371,6 +381,7 @@ namespace Saobracaj.Planiranje.Forme
                             teretnice.Add(x.Item2.Teretnice[i]);
                             var pt = tg.Predlozi[i];
                             tekst.Add("   Teretnica " + x.Item2.Teretnice[i] + " – " + x.Item2.StavkiPoTeretnici[i] + " stavki (" + pt.NazivOd + " → " + pt.NazivDo + ", najava " + x.Item2.NajavaID + ")" +
+                                (pt.OpisStanica.Length > 0 ? "\n      Stanice: " + pt.OpisStanica : "") +
                                 (pt.Napomene.Count > 0 ? "\n      • " + string.Join("\n      • ", pt.Napomene) : ""));
                         }
                         if (x.Item2.Teretnice.Count > 1) tekst.Add("   Grupa ima " + x.Item2.Teretnice.Count + " teretnice – svaka je prebačena kao posebna teretnica.");
@@ -392,6 +403,102 @@ namespace Saobracaj.Planiranje.Forme
                     }
                 });
             });
+        }
+
+        // Stavka padajuće liste stanica (dbo.Stanice: ID + Opis, kao frmTeretnica / frmNajava)
+        private sealed class StavkaStanice
+        {
+            internal int ID;
+            internal string Opis = "";
+            public override string ToString() => Opis + "  (" + ID + ")";
+        }
+
+        // Dopuna 1 (PROMPT_PrebaciUNajavu_teretnica_dopuna1, 8.12.2026): potvrda pre upisa sa stanicama iz dbo.Stanice u padajućim listama – predlog (šifra sa
+        // dokumenta, naziv, praksa) korisnik može da promeni; prazna stanica blokira „Prebaci“ dok je korisnik ne izabere. Vraća true = upisati.
+        private bool PotvrdiStanice(PodaciZaNajavu d, List<GrupaUpisa> zaUpis, string tekst)
+        {
+            var lista = TmpNajavaRepo.SifarnikStanica(d).Select(x => new StavkaStanice { ID = x.ID, Opis = x.Naziv }).ToArray();
+            using (var f = new Form
+            {
+                Text = "Prebaci u najavu – potvrda i stanice (šifarnik dbo.Stanice)", StartPosition = FormStartPosition.CenterParent, Width = 1100, Height = 760,
+                MinimizeBox = false, ShowIcon = false, ShowInTaskbar = false, Font = this.Font,
+            })
+            {
+                var txt = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Top, Height = 210, Text = (tekst ?? "").Replace("\n", "\r\n") };
+                var tabela = new TableLayoutPanel { Dock = DockStyle.Fill, AutoScroll = true, ColumnCount = 3, Padding = new Padding(6) };
+                tabela.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 330));
+                tabela.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 330));
+                tabela.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+                var dole = new FlowLayoutPanel { Dock = DockStyle.Bottom, FlowDirection = FlowDirection.RightToLeft, Height = 46, Padding = new Padding(6) };
+                var btnOdustani = new Button { Text = "Odustani", DialogResult = DialogResult.Cancel, Width = 110, Height = 30 };
+                var btnPrebaci = new Button { Text = "Prebaci", DialogResult = DialogResult.OK, Width = 110, Height = 30 };
+                var lblStanje = new Label { AutoSize = true, ForeColor = Color.Firebrick, Padding = new Padding(0, 8, 12, 0) };
+                dole.Controls.AddRange(new Control[] { btnOdustani, btnPrebaci, lblStanje });
+                f.AcceptButton = btnPrebaci; f.CancelButton = btnOdustani;
+
+                var stanice = zaUpis.Where(g => d.Stanice.ContainsKey(g.Grupa)).Select(g => Tuple.Create(g, d.Stanice[g.Grupa])).ToList();
+                Action proveri = () =>
+                {
+                    int prazne = stanice.Sum(x => x.Item2.Prazne.Count);
+                    btnPrebaci.Enabled = prazne == 0;
+                    lblStanje.Text = prazne == 0 ? "" : "Izaberite stanicu (" + prazne + ") – do tada se ništa ne upisuje.";
+                };
+                var naslov = new Label { Text = "Stanice iz šifarnika dbo.Stanice (kao na formama Teretnica i Najava) – proverite predlog i po potrebi izaberite drugu:", AutoSize = true, Font = new Font(this.Font, FontStyle.Bold) };
+                tabela.Controls.Add(naslov, 0, 0); tabela.SetColumnSpan(naslov, 3);
+                foreach (var x in stanice)
+                {
+                    var grupa = new Label { Text = x.Item1.Opis, AutoSize = true, Font = new Font(this.Font, FontStyle.Bold), Padding = new Padding(0, 10, 0, 2) };
+                    tabela.Controls.Add(grupa); tabela.SetColumnSpan(grupa, 3);
+                    foreach (IzborStanice iz in x.Item2.Svi)
+                    {
+                        var lbl = new Label { Text = iz.Natpis + (iz.Koristi.Length > 0 ? "\r\n→ " + iz.Koristi : "") + (iz.NazivPosla.Length > 0 ? "\r\nu poslu: " + iz.NazivPosla : ""), AutoSize = true, MaximumSize = new Size(320, 0) };
+                        var cb = new ComboBox { DropDownStyle = ComboBoxStyle.DropDown, AutoCompleteMode = AutoCompleteMode.SuggestAppend, AutoCompleteSource = AutoCompleteSource.ListItems, Width = 320 };
+                        cb.Items.AddRange(lista);
+                        if (iz.ID.HasValue) { var sel = lista.FirstOrDefault(s => s.ID == iz.ID.Value); if (sel != null) cb.SelectedItem = sel; }
+                        var izv = new Label { AutoSize = true, MaximumSize = new Size(400, 0) };
+                        IzborStanice ovaj = iz;
+                        Action osvezi = () =>
+                        {
+                            izv.Text = ovaj.ID.HasValue ? ovaj.IzvorTekst + ": " + ovaj.Obrazlozenje
+                                : "NIJE IZABRANA – " + ovaj.Obrazlozenje + (ovaj.Kandidati.Count > 0 ? "; kandidati: " + string.Join(", ", ovaj.Kandidati.Take(6).Select(k => k.ID + " " + k.Naziv)) : "");
+                            izv.ForeColor = !ovaj.ID.HasValue ? Color.Firebrick : ovaj.Proveriti ? Color.DarkOrange : SystemColors.ControlText;
+                            cb.BackColor = !ovaj.ID.HasValue ? Color.MistyRose : ovaj.Proveriti ? Color.LemonChiffon : SystemColors.Window;
+                        };
+                        cb.SelectedIndexChanged += (s, e) =>
+                        {
+                            var izabrana = cb.SelectedItem as StavkaStanice;
+                            if (izabrana == null) return;
+                            ovaj.IzaberiRucno(izabrana.ID, izabrana.Opis);
+                            osvezi(); proveri();
+                        };
+                        // otkucan tekst koji nije stanica iz liste se ne prihvata – vraća se izabrana stanica
+                        cb.Validating += (s, e) =>
+                        {
+                            if (cb.SelectedItem is StavkaStanice) return;
+                            string upisano = cb.Text.Trim();
+                            var tacno = lista.FirstOrDefault(k => string.Equals(k.ToString(), upisano, StringComparison.CurrentCultureIgnoreCase));
+                            if (tacno == null)
+                            {
+                                var poNazivu = lista.Where(k => string.Equals(k.Opis, upisano, StringComparison.CurrentCultureIgnoreCase)).Take(2).ToList();
+                                if (poNazivu.Count == 1) tacno = poNazivu[0];
+                            }
+                            if (tacno != null) cb.SelectedItem = tacno;
+                            else if (ovaj.ID.HasValue) cb.SelectedItem = lista.FirstOrDefault(k => k.ID == ovaj.ID.Value);
+                            else cb.Text = "";
+                        };
+                        osvezi();
+                        tabela.Controls.Add(lbl); tabela.Controls.Add(cb); tabela.Controls.Add(izv);
+                    }
+                }
+                if (stanice.Count == 0)
+                {
+                    var nema = new Label { Text = "(nema stanica za izbor)", AutoSize = true };
+                    tabela.Controls.Add(nema); tabela.SetColumnSpan(nema, 3);
+                }
+                f.Controls.Add(tabela); f.Controls.Add(txt); f.Controls.Add(dole);
+                proveri();
+                return f.ShowDialog(this) == DialogResult.OK && stanice.All(x => x.Item2.Prazne.Count == 0);
+            }
         }
 
         // isto kao „Otvori najavu“ na centralnoj tabli (frmCentralnaTablaCpajal): frmNajava sa šifrom najave

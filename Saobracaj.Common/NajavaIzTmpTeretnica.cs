@@ -18,8 +18,9 @@ namespace Saobracaj.Common
     //   (nema)                       → BrojTeretnice („Voz broj“) → „0“ – tako ga korisnici upisuju (100 % ručnih teretnica)
     //   deo puta KP posla            → StanicaOd / StanicaDo      → dolazak: Stanica1 → Stanica2; odlazak: Stanica2 → Stanica3; tranzit / domaći: Stanica1 →
     //                                                                Stanica3 (isto pravilo kao agent, UpisUBazu.DeoPutaTeretnice); posao bez stanice →
-    //                                                                tmpTeretnica.StanicaOd/Do; domaći bez granica → otpravna / uputna; OP_Stanice → dbo.stanice
-    //                                                                istim prevodom kao najava (NajavaIzTmp.UpariStanicu) – nije prevedena = GREŠKA (ne upisuje se)
+    //                                                                tmpTeretnica.StanicaOd/Do; domaći bez granica → otpravna / uputna. DOPUNA 1: stanica se bira
+    //                                                                direktno iz dbo.Stanice (NajavaIzTmpStanice: šifra sa dokumenta, naziv, praksa), iste kao
+    //                                                                za najavu; bez sigurnog pogotka ostaje prazna i korisnik je bira u potvrdi (do tada nema upisa)
     //   = StanicaOd                  → StanicaPopisa              → kao u ručnim teretnicama (99 %)
     //   vreme prebacivanja           → VremeOd = VremeDo          → kao „Novi“ u frmTeretnica (oba DateTime.Now)
     //   ID nove najave               → BrojLista                  → poslednje 4 cifre ID najave (261795 → „1795“, 98 % ručnih)
@@ -38,7 +39,8 @@ namespace Saobracaj.Common
     //   G, R, RR                     → G, R, RR                   → iz tmp (agent upisuje 0)
     //   VRNP (NHM)                   → VRNP
     //   deo puta (zaglavlje)         → Otpravna / Uputna          → StanicaOd / StanicaDo zaglavlja (95 % ručnih stavki)
-    //   otpravna / uputna lista grupe → Izvozna / Uvozna          → kao Otpravna / Uputna najave (ručne: Izvozna = otpravna, Uvozna = uputna najave)
+    //   otpravna / uputna lista grupe → Izvozna / Uvozna          → kao Otpravna / Uputna najave (ručne: Izvozna = otpravna, Uvozna = uputna najave);
+    //                                                                Uvozna po teretnici iz imena fajla spiska iste zemlje (3698: Sindos / Thriasio) – proveriti
     //   Reon, Primedba, Dokument (r62) → isto                     → prazno = '' (kao forma)
     //   RID (UN) + RIDBroj grupe („UN 2031 Kemler 85“) → RID      → obrazac „Kemler/UN“ („85/2031“, kao „268/1005“ u ručnim stavkama); bez Kemlera samo UN
     //  VEZA: planiranje.tmpTeretnica.TeretnicaID = dbo.Teretnica.ID, TeretnicaOtisak = otisak tmp teretnice u trenutku prenosa (OP_930).
@@ -68,6 +70,8 @@ namespace Saobracaj.Common
         /// <summary>Otisak tmp teretnice u trenutku prenosa (za oznaku „promenjena posle prebacivanja“).</summary>
         public string TeretnicaOtisak;
         public List<TmpStavkaZaTeretnicu> Stavke = new List<TmpStavkaZaTeretnicu>();
+        /// <summary>Dopuna 1: imena fajlova dokumenata ove teretnice (tmpDokument) – uputna po teretnici („12.06_SINDOS..xls“).</summary>
+        public List<string> Fajlovi = new List<string>();
     }
 
     /// <summary>Poslednja dbo stavka istih kola (frmTeretnica.VratiPodatkeKola: Serija, BrojOsovina, Duzina, Tara, P, RucKoc).</summary>
@@ -112,6 +116,10 @@ namespace Saobracaj.Common
         public string Otisak = "";
         /// <summary>Greške zbog kojih se ništa ne upisuje (ni najava).</summary>
         public List<string> Greske = new List<string>();
+        /// <summary>Dopuna 1: stanice koje nisu izabrane iz dbo.Stanice – nije greška posla; korisnik ih bira u potvrdi, do tada nema upisa.</summary>
+        public List<string> NedostajuStanice = new List<string>();
+        /// <summary>„Od 225 Niš ranžirna (dokument – šifra), Do 1365 Prijepolje gr. (naziv), …“ – poruka i istorija.</summary>
+        public string OpisStanica = "";
         /// <summary>Napomene za poruku posle upisa (polja iz ranije teretnice, RID, odsečeni tekst…).</summary>
         public List<string> Napomene = new List<string>();
         public string Opis => "tmp teretnica " + TmpTeretnicaID + " (" + Stavke.Count + " kola" + (NazivOd.Length > 0 || NazivDo.Length > 0 ? ", " + NazivOd + " → " + NazivDo : "") + ")";
@@ -129,7 +137,8 @@ namespace Saobracaj.Common
         /// <summary>Kada grupa nema teretnicu: „teretnica nije prebačena – nema je u poslu“.</summary>
         public string BezTeretnice = "";
         public List<string> Greske => Predlozi.SelectMany(p => p.Greske.Select(g => (Predlozi.Count > 1 ? "tmp teretnica " + p.TmpTeretnicaID + ": " : "") + g)).ToList();
-        public bool MozeUpis => Greske.Count == 0;
+        public List<string> NedostajuStanice => Predlozi.SelectMany(p => p.NedostajuStanice.Select(g => (Predlozi.Count > 1 ? "tmp teretnica " + p.TmpTeretnicaID + ": " : "") + g)).ToList();
+        public bool MozeUpis => Greske.Count == 0 && NedostajuStanice.Count == 0;
     }
 
     public static class NajavaIzTmpTeretnica
@@ -277,13 +286,18 @@ namespace Saobracaj.Common
             return s.Substring(0, max);
         }
 
-        private static int? Stanica(int? opId, string polje, SifarnikNajave s, List<string> greske, out string naziv)
+        // Dopuna 1: stanica iz dbo.Stanice (NajavaIzTmpStanice); nije izabrana → NedostajuStanice (korisnik bira u potvrdi), ne prevod OP_Stanice.
+        private static int? Stanica(IzborStanice iz, string polje, PredlogTeretnice pr, List<string> opis, out string naziv)
         {
             naziv = "";
-            if (!opId.HasValue) { greske.Add(polje + ": agent nije pronašao stanicu – dopunite posao („Izmeni ručno“)"); return null; }
-            var u = NajavaIzTmp.UpariStanicu(opId, s);
-            if (u.ID.HasValue) { naziv = u.Naziv; return u.ID.Value; }
-            greske.Add(polje + ": stanica nije prevedena u šifarnik stanica (" + (u.OpNaziv.Length > 0 ? "„" + u.OpNaziv + "“, " : "") + u.Napomena + ")");
+            if (iz != null && iz.ID.HasValue)
+            {
+                naziv = iz.Opis;
+                opis.Add(polje + " " + iz.Opisano);
+                if (iz.Proveriti) pr.Napomene.Add(polje + ": " + iz.ID + " " + iz.Opis + " – " + iz.Obrazlozenje);
+                return iz.ID.Value;
+            }
+            pr.NedostajuStanice.Add(polje + ": " + (iz == null ? "agent nije pronašao stanicu" : iz.Obrazlozenje) + " – izaberite stanicu u potvrdi");
             return null;
         }
 
@@ -292,16 +306,20 @@ namespace Saobracaj.Common
         /// </summary>
         /// <param name="ranija">Broj kola („33854850210-7“) → poslednja dbo stavka istih kola (frmTeretnica.VratiPodatkeKola); može biti prazno.</param>
         /// <param name="praznaStanica">dbo.stanice bez naziva (1072) – Uvrstena / Otkacena kada se ne izaberu; null = nema je u šifarniku (GREŠKA).</param>
+        /// <param name="stanice">Dopuna 1: stanice grupe iz dbo.Stanice (predlog + izbor korisnika); null = NajavaIzTmpStanice.Predlozi.</param>
         public static TeretniceGrupe Pripremi(TmpPosaoZaNajavu p, int g, IList<TmpTeretnicaZaNajavu> sve, SifarnikNajave s, IDictionary<string, RanijaKola> ranija,
-            int? praznaStanica, string korisnik, DateTime sada)
+            int? praznaStanica, string korisnik, DateTime sada, StaniceGrupe stanice = null)
         {
             var r = new TeretniceGrupe { JobID = p.ID, Grupa = g };
             var aktivne = AktivneGrupe(p, g, sve);
             if (aktivne.Count == 0) { r.BezTeretnice = BezTeretnicePoruka; return r; }
             foreach (var t in aktivne.Where(x => x.TeretnicaID.HasValue)) r.VecPrebacene[t.ID] = t.TeretnicaID.Value;
             string ridGrupe = g == 1 ? p.RIDBroj1 : p.RIDBroj2;
-            int? otpL, uptL;
-            StaniceLista(p, g, out otpL, out uptL);
+            var stg = stanice ?? NajavaIzTmpStanice.Predlozi(p, g, s, sve, !p.NajavaID(g).HasValue);
+            var izIzv = stg.Slot(NajavaIzTmpStanice.SlotOtpravne(p, g));
+            var izUvzGrupe = stg.Slot(NajavaIzTmpStanice.SlotUputne(p, g));
+            string slotOd, slotDo;
+            NajavaIzTmpStanice.DeoPutaSlotovi(p, g, aktivne.FirstOrDefault(x => !x.TeretnicaID.HasValue), out slotOd, out slotDo);
 
             foreach (var t in aktivne.Where(x => !x.TeretnicaID.HasValue))
             {
@@ -310,13 +328,15 @@ namespace Saobracaj.Common
                     TmpTeretnicaID = t.ID, JobID = p.ID, Grupa = g, BrojTeretnice = BrojTeretniceForme, VremeOd = sada, VremeDo = sada,
                     Prijemna = 0, Predajna = 0, Prevozna = 0, RN = 0, Carinska = 1, Korisnik = Skrati(korisnik, MaxKorisnik, "Korisnik", null), Otisak = Otisak(t),
                 };
-                int? od, @do;
-                DeoPuta(p, g, t, out od, out @do);
                 string nOd, nDo, nX;
-                int? sOd = Stanica(od, "Stanica od (deo puta KP)", s, pr.Greske, out nOd);
-                int? sDo = Stanica(@do, "Stanica do (deo puta KP)", s, pr.Greske, out nDo);
-                int? izv = Stanica(otpL, "Izvozna (otpravna lista)", s, pr.Greske, out nX);
-                int? uvz = Stanica(uptL, "Uvozna (uputna lista)", s, pr.Greske, out nX);
+                var opis = new List<string>();
+                IzborStanice izUvz;
+                if (!stg.UvoznaTeretnice.TryGetValue(t.ID, out izUvz)) izUvz = izUvzGrupe;
+                int? sOd = Stanica(stg.Slot(slotOd), "Od", pr, opis, out nOd);
+                int? sDo = Stanica(stg.Slot(slotDo), "Do", pr, opis, out nDo);
+                int? izv = Stanica(izIzv, "Izvozna", pr, opis, out nX);
+                int? uvz = Stanica(izUvz, "Uvozna", pr, opis, out nX);
+                pr.OpisStanica = string.Join(", ", opis);
                 if (!praznaStanica.HasValue) pr.Greske.Add("u šifarniku stanica nema stanice bez naziva (Uvrštena / Otkačena kada se ne izaberu)");
                 pr.StanicaOd = sOd ?? 0; pr.StanicaDo = sDo ?? 0; pr.StanicaPopisa = pr.StanicaOd;
                 pr.NazivOd = nOd; pr.NazivDo = nDo;
