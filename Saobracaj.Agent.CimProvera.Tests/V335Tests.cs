@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -172,17 +172,16 @@ namespace Saobracaj.Agent.CimProvera.Tests
             var odl = new StranaPara { Grupa = 2, VlakR15 = UpisUBazu.VlakIzR15("Maršrutni voz br. 166 Prigrevica - Portogruaro. Vlak br. 218 / 27 vagona"), Vozovi = UpisUBazu.VozoviIzTeksta("166F") };
             // 275E (27 kola) – N = 27 ali X = 218 ≠ 275 → sukob
             var d275 = new StranaPara { Grupa = 1, BrojKola = 27, Vozovi = UpisUBazu.VozoviIzTeksta("Train no: 275E") };
+            // v3.3.7 (1.2): B12 ukinut – r15 je samo potvrda; X ≠ voz dolaska nije sukob, ali bez istih kola nema spajanja (2296 ostaje razdvojen – F1)
             var o = UpisUBazu.OceniPar(d275, odl);
             Assert.IsFalse(o.Spoji, string.Join(", ", o.Znaci));
-            Assert.IsTrue(o.Sukobi.Any(s => s.Contains("218")), string.Join("; ", o.Sukobi));
-            // 144E (29 kola) – X = 218 ≠ 144 → sukob (posao 2296, H4)
+            Assert.IsFalse(o.Sukobi.Any(s => s.Contains("218")), string.Join("; ", o.Sukobi));
             Assert.IsFalse(UpisUBazu.OceniPar(new StranaPara { Grupa = 1, BrojKola = 29, Partner = 1, Vozovi = UpisUBazu.VozoviIzTeksta("144E") }, new StranaPara { Grupa = 2, Partner = 1, VlakR15 = odl.VlakR15, Vozovi = odl.Vozovi }).Spoji);
-            // 218E – X presuđuje: jak znak
+            // 218E – r15 = voz dolaska: potvrda, predlog para (nije spajanje bez kola)
             var o218 = UpisUBazu.OceniPar(new StranaPara { Grupa = 1, Vozovi = UpisUBazu.VozoviIzTeksta("Train no: 218E") }, odl);
-            Assert.IsTrue(o218.Spoji && o218.Jak, string.Join("; ", o218.Sukobi));
-            // 278F r15 „Vlak br. 276 / 27 vagona“ → par sa 276E
+            Assert.IsTrue(!o218.Spoji && o218.SamoPotvrda, string.Join("; ", o218.Sukobi));
             var o278 = new StranaPara { Grupa = 2, VlakR15 = UpisUBazu.VlakIzR15("Vlak br. 276 / 27 vagona"), Vozovi = UpisUBazu.VozoviIzTeksta("278F") };
-            Assert.IsTrue(UpisUBazu.OceniPar(new StranaPara { Grupa = 1, BrojKola = 27, Vozovi = UpisUBazu.VozoviIzTeksta("276E") }, o278).Spoji);
+            Assert.IsTrue(UpisUBazu.OceniPar(new StranaPara { Grupa = 1, BrojKola = 27, Vozovi = UpisUBazu.VozoviIzTeksta("276E") }, o278).SamoPotvrda);
             // X različit, ali ≥ 80 % istih kola i redosled u vremenu u redu – nije sukob
             var kola = Enumerable.Range(0, 1000).Select(i => "33807814" + i.ToString("000")).Select(b => Enumerable.Range(0, 10).Select(k => b + k).First(BrojKolaUic.KontrolnaIspravna)).Distinct().Take(10).ToList();
             var oKola = UpisUBazu.OceniPar(new StranaPara { Grupa = 1, Kola = kola, Vozovi = UpisUBazu.VozoviIzTeksta("275E"), Datum = new DateTime(2026, 12, 1) },

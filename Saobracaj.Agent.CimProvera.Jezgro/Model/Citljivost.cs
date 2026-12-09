@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Linq;
 using System.Text.RegularExpressions;
 
@@ -82,6 +82,10 @@ namespace Saobracaj.Agent.CimProvera.Model
         {
             var s = t.Trim('.', ',', ';', ':', '(', ')', '"', '„', '“', '\'', '/', '-', '–', '!', '?');
             if (s.Length == 0) return t.Length <= 1;   // sama interpunkcija („;“, „-“) je neutralna kada je kratka
+            // v3.3.7 (K11, UID 2619 r25 „tara: 462.940,00 neto:1309.300,00 bruto:1772.240,00“): natpis i broj spojeni dvotačkom / jednakošću su smisleni
+            // kada je natpis smislena reč („neto:1309.300,00“, „N=1649,142“, „Brutto:2223842“)
+            var nb = Regex.Match(s, @"^(\p{L}{1,12}\.?)[:=]\s*(\d[\d.,]*)$");
+            if (nb.Success) return nb.Groups[1].Value.Length <= 2 || Smislen(nb.Groups[1].Value);
             // donja crta je deo oznake („SBGT26_SRB04“), ali ne na početku/kraju („_547893“)
             if ((Regex.IsMatch(s, @"[©£$|~^<>{}\[\]\\@#%*=+¦]") || Regex.IsMatch(s, @"^_|_$")) &&!Regex.IsMatch(s, @"^[\w.\-]+@[\w.\-]+$") && !Regex.IsMatch(s, @"^\d+%$")) return false;
             if (Regex.IsMatch(s, @"^[\d.,/\-:]+$")) return true;                      // broj, datum, šifra

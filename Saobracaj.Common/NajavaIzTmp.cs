@@ -390,6 +390,8 @@ namespace Saobracaj.Common
                 var x = new GrupaZaNajavu { Grupa = g, Opis = OpisGrupe(p, g), NajavaID = p.NajavaID(g) };
                 if (x.NajavaID.HasValue) x.Razlog = "već prebačeno: najava " + x.NajavaID.Value;
                 else if (st == "CEKA") x.Razlog = "čeka dokument – ne prebacuje se";
+                // v3.3.7 (A3): posao pripojen drugom poslu (spajanje para) se ne prebacuje – prebacuje se posao kome je pripojen
+                else if (st == "PRIPOJEN") x.Razlog = "posao je pripojen drugom poslu – ne prebacuje se";
                 else if (!ImaGrupu(p, g)) { if (st.Length == 0) continue; x.Razlog = "nema dokumenta (" + st + ")"; }
                 else x.Prebacuje = true;
                 l.Add(x);

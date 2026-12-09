@@ -517,6 +517,8 @@ namespace Saobracaj.Planiranje.Forme
             ["PosiljalacID1"] = "Pošiljalac 1", ["PrimalacID1"] = "Primalac 1", ["PosiljalacID2"] = "Pošiljalac 2", ["PrimalacID2"] = "Primalac 2",
             // v3.3.6 (O): napomena korisnika po pravcu
             ["NapomenaKorisnika1"] = "Napomena – dolazak (1)", ["NapomenaKorisnika2"] = "Napomena – odlazak (2)",
+            // v3.3.7 (K2): ETA po pravcu (OP_931)
+            ["ETA1"] = "ETA – dolazak", ["ETA2"] = "ETA – odlazak",
         };
 
         // Prazno polje (agent nije pronašao šifru) ostaje prazno; tekst iz dokumenta se prikazuje u boji ispod kartica i polje dobija istu boju okvira.
@@ -574,8 +576,13 @@ namespace Saobracaj.Planiranje.Forme
         // v3.2.3 (C1): ETD koji agent nije pročitao je prazan (ne današnji datum)
         private void FormatETD()
         {
-            var d = poljaRelacija.Polje("ETD") as DateTimePicker;
-            if (d != null) d.CustomFormat = d.Checked ? "dd.MM.yyyy HH:mm" : " ";
+            // v3.3.7 (K2): i ETA1 / ETA2 (pravac 1 / 2); ETD nije na formi kada postoje ETA1/ETA2
+            foreach (var (u, k) in new[] { (poljaRelacija, "ETD"), (poljaRoba1, "ETA1"), (poljaRoba2, "ETA2") })
+            {
+                DateTimePicker d = null;
+                try { d = u.Polje(k) as DateTimePicker; } catch (KeyNotFoundException) { }
+                if (d != null) d.CustomFormat = d.Checked ? "dd.MM.yyyy HH:mm" : " ";
+            }
         }
 
         // v3.2.3 (C2): ručno uneta polja – okvir u boji, savet „ručno: ko, kada“ i red ispod kartica; podatak je isti kao na pravoj formi

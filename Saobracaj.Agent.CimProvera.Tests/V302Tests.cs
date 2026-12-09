@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -139,12 +139,9 @@ namespace Saobracaj.Agent.CimProvera.Tests
             var svi = s.Proveri().Listovi.SelectMany(l => l.Nalazi).ToList();
             // v3.3.5 (B7): R62 je uvek GREŠKA – pravilo pečata važi samo za R29 (i R16/R25/X26)
             Assert.AreEqual(Tezina.Greska, svi.First(x => x.Pravilo == "R62" && !x.SamoInterno).Tezina);
+            // v3.3.7 (1.1.3, 8.12.): prazna obavezna rubrika je GREŠKA i bez pečata – i R29 (ranije upozorenje „Posle overe“)
             foreach (var pr in new[] { "R29" })
-            {
-                var n = svi.First(x => x.Pravilo == pr && !x.SamoInterno);
-                Assert.AreEqual(Tezina.Upozorenje, n.Tezina, pr);
-                StringAssert.Contains(n.Tekst, "Posle overe (pečat prevoznika) nedostatak će se smatrati greškom.", pr);
-            }
+                Assert.AreEqual(Tezina.Greska, svi.First(x => x.Pravilo == pr && !x.SamoInterno).Tezina, pr);
             var o = new MotorTests.ScenarioJavni();
             o.C.R29 = new MestoDatum { Status = StatusRubrike.Prazno }; o.C.ElektronskiIspis = true; o.C.NapomenaIspisa = true;
             Assert.AreEqual(Tezina.Greska, o.Proveri().Listovi.SelectMany(l => l.Nalazi).First(x => x.Pravilo == "R29").Tezina);

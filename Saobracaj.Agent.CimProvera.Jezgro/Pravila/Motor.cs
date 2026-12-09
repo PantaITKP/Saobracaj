@@ -276,6 +276,9 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                 // razilaze – INTERNO „vrsta dokumenta nesigurna“ i bez pravila koja zavise od vrste (R30, KP7-PLATILAC, KP3, KP57)
                 var vrsta = Provere.VrstaDokumenta(k);
                 if (vrsta.vrsta != null && !vrsta.nesigurna) cim.Obrazac = vrsta.vrsta;
+                // v3.3.7 (K27, 1933 / UID 2652: „vrsta nesigurna (CIM/CUV): CUV“, NHM 9922, r21 „EMPTY“ – grupa upisana kao CIM): nesigurna vrsta sa praznim kolima
+                // (NHM 9921/9922 i oznaka praznih kola) je CUV – nesigurna vrsta nikad ne upisuje grupu praznih kola kao CIM
+                else if (vrsta.nesigurna && Provere.PraznaKolaCuv(cim)) cim.Obrazac = "CUV";
                 k.VrstaNesigurna = vrsta.nesigurna;
                 if (vrsta.nesigurna)
                 {

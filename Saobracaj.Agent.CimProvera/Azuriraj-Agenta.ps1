@@ -283,6 +283,9 @@ Pokreni
 Ok ('zadatak: ' + (StanjeZadatka) + '; pauza je trajala ' + [int]($start - $pauza).TotalSeconds + ' s')
 Korak '7. Provera prvog prolaza u logu (do 5 min)'
 $ok = ProveriPrviProlaz $start $verzijaNova $nulta
+# v3.3.7 (G4): red u logs\azuriranje.log za svako pravo postavljanje i vracanje (do 3.3.6 red se upisivao samo uz -PreskociTestove, zato od 3.3.5 nije bilo reda)
+$redA = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss') + '  ' + $(if ($Vrati) { 'VRACANJE' } else { 'POSTAVLJANJE' }) + ' (' + $env:USERNAME + '): ' + $verzijaSad + ' -> ' + (Verzija $Exe) + '; rezervna kopija ' + $bk + '; prvi prolaz: ' + $(if ($ok) { 'u redu' } else { 'PAZNJA' })
+try { Add-Content -Path (Join-Path $Folder 'logs\azuriranje.log') -Value $redA -Encoding UTF8 } catch { Paznja ('red u logs\azuriranje.log nije upisan: ' + $_.Exception.Message) }
 Write-Host ''
 foreach ($s in $sqlNijePokrenut) { Write-Host ("PAZNJA: SQL nije pokrenut - pokreni rucno u SSMS: $s") -ForegroundColor Yellow }
 if ($ok) { Write-Host ("GOTOVO. Agent radi sa programom " + (Verzija $Exe) + "; mailovi iz pauze su u prvom prolazu. Rezervna kopija: $bk") -ForegroundColor Green }

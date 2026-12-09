@@ -591,7 +591,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.AreEqual("PL", c.R1.SifraZemlje);
         }
 
-        [TestMethod, TestCategory("Otvoreno")]
+        [TestMethod]
         public void R_L278_PKP_tekst_PDF_r7_i_NHM_sa_spiska_UID_1805()
         {
             // 3.3.5 OTVORENO (nacrt t. 7): r7 tekst-PDF-a PKP („16 Frachtzahler für HU+RS Strecken ist Firma Rail&Sea Logistics GmbH … KP RS 3212“) se ne razlaže
@@ -599,7 +599,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
             var m = Mail(1805);
             var i = Proveri(PriloziMaila(m, x => x.IndexOf("CIM", StringComparison.OrdinalIgnoreCase) >= 0), "priprema@kprevoz.co.rs", new DateTime(2026, 12, 1), m.Subject);
             var gr = Svi(i.Provera).Where(n => n.Tezina == Tezina.Greska && (n.Pravilo == "KP7-PLATILAC" || n.Pravilo == "R21" || n.Pravilo == "R24")).Select(n => n.Pravilo).ToList();
-            // 3.3.6 (E1): R21/R24 uz r18 „wg. wykazu wagonowego“ i nepročitan spisak su samo INTERNO; r7 tekst-PDF-a PKP se ne čita (prazna) – 3.3.7
+            // 3.3.6 (E1): R21/R24 uz r18 „wg. wykazu wagonowego“ i nepročitan spisak su samo INTERNO; 3.3.7 (K-R278): r7 sa tekstom koji nije razložen – INTERNO
             Assert.AreEqual(0, gr.Count, string.Join(", ", gr));
         }
 

@@ -90,6 +90,15 @@ namespace Saobracaj.Agent.CimProvera
                 stanje.PrekidSanduceta = prekid;
                 log.Upozorenje(tekstPrekida);
                 if (posalji && Upozori(stanje, "imap", "Agent ne može da pročita sanduče " + cfg.Nalog + ". " + tekstPrekida, 1)) prekid.UpozorenjePoslato = true;
+                // v3.3.7 (K12): mail ide preko istog servera – upozorenje i drugim kanalom (fajl UPOZORENJE_<datum>.txt u korenu agenta, Windows event log)
+                if (posalji && !prekid.VanMailaZapisano && !dryRun)
+                    try
+                    {
+                        var f = PrekidVeze.ZapisiVanMaila(KorenAgenta(), "Agent ne može da pročita sanduče " + cfg.Nalog + ". " + tekstPrekida, DateTimeOffset.Now, log.Upozorenje);
+                        prekid.VanMailaZapisano = true;
+                        log.Upozorenje("Upozorenje zapisano u " + f + ".");
+                    }
+                    catch (Exception ex2) { log.Upozorenje("Upozorenje van maila nije zapisano: " + ex2.Message); }
                 if (!dryRun) stanje.Sacuvaj();
                 return 1;
             }
@@ -100,7 +109,10 @@ namespace Saobracaj.Agent.CimProvera
                 var tekstOporavka = PrekidVeze.Oporavak(bio, sada, obradjeno);
                 log.Info(tekstOporavka);
                 if (!dryRun) try { DnevniSazetak.ZapisiPrekid(cfg.StanjeFolder, bio, sada, obradjeno); } catch (Exception ex) { log.Upozorenje("Prekid veze nije upisan u dnevnik: " + ex.Message); }
-                if (bio.UpozorenjePoslato) Upozori(stanje, "imap-ponovo-radi", tekstOporavka, 0);
+                // v3.3.7 (K12): obaveštenje o oporavku i kada upozorenje mailom nije prošlo (prekid od najmanje 3 prolaza), uz red u fajlu upozorenja
+                if (bio.UpozorenjePoslato || bio.Neuspelih >= PrekidVeze.PragProlaza) Upozori(stanje, "imap-ponovo-radi", tekstOporavka, 0);
+                if (bio.VanMailaZapisano && !dryRun)
+                    try { PrekidVeze.ZapisiVanMaila(KorenAgenta(), tekstOporavka, sada, log.Upozorenje); } catch (Exception ex2) { log.Upozorenje("Oporavak nije zapisan u fajl upozorenja: " + ex2.Message); }
                 stanje.PrekidSanduceta = null;
             }
             // v3.2.4 (H): uz dnevni INDEKS – poslovi agenta (Izvor = 'Agent') otvoreni ili menjani danas, isti format kao poslovi_provera.json
@@ -407,7 +419,8 @@ namespace Saobracaj.Agent.CimProvera
                         var up = new Baza.UpisUBazu(cfg.Konekcija, log, null) { Izvor = cfg.IzvorUpisa, PriloziFolder = cfg.PriloziFolder };
                         var iu = up.ProveriSveParove();
                         log.Info("Noćna provera parova: spojeno " + iu.SpojenihParova + ", predloga para " + iu.PredloziPara + (iu.Interno.Count > 0 ? " – " + string.Join("; ", iu.Interno.Take(10)) : ""));
-                        DnevniSazetak.ZapisiParove(cfg.StanjeFolder, DateTime.Now, iu.SpojenihParova, iu.PredloziPara);
+                        // v3.3.7 (A4, A7): spajanja i predlozi idu u dnevni sažetak (mail na agenti@ odmah posle provere) – isti izvor kao red loga
+                        DnevniSazetak.ZapisiParove(cfg.StanjeFolder, DateTime.Now, iu.SpojenihParova, iu.PredloziPara, null, iu.Interno);
                         stanje.ZapisiUpozorenje("nocna-parovi", true, 20);
                     }
                     catch (Exception ex) { log.Upozorenje("Noćna provera parova nije urađena: " + ex.Message); DnevniSazetak.ZapisiParove(cfg.StanjeFolder, DateTime.Now, 0, 0, ex.Message); }
@@ -428,6 +441,9 @@ namespace Saobracaj.Agent.CimProvera
                 log.Greska("Dnevni sažetak nije poslat (ponovni pokušaj za 10 min): " + ex.Message);
             }
         }
+
+        /// <summary>v3.3.7 (K12): koren agenta (S:\Agenti\CimProvera) – roditelj foldera stanja.</summary>
+        private string KorenAgenta() => Path.GetDirectoryName((cfg.StanjeFolder ?? "stanje").TrimEnd('\\', '/')) ?? ".";
 
         private bool Upozori(Stanje stanje, string kljuc, string tekst, int sati = 6)
         {

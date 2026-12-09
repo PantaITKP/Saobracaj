@@ -84,10 +84,12 @@ namespace Saobracaj.Agent.CimProvera
         }
 
         /// <summary>v3.3.0 (C1): rezultat noćne provere parova (spojeno, predlozi).</summary>
-        public static void ZapisiParove(string stanje, DateTime vreme, int spojeno, int predlozi, string greska = null)
+        public static void ZapisiParove(string stanje, DateTime vreme, int spojeno, int predlozi, string greska = null, IEnumerable<string> detalji = null)
         {
             var o = new JObject { ["tip"] = "parovi", ["vreme"] = vreme.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture), ["spojeno"] = spojeno, ["predlozi"] = predlozi };
             if (greska != null) o["greska"] = greska;
+            // v3.3.7 (A4, A7): svako noćno spajanje i predlog ulaze u dnevni sažetak – isti izvor kao red loga
+            if (detalji != null) o["detalji"] = new JArray(detalji.Take(40).ToArray());
             Dodaj(stanje, vreme, o);
         }
 
@@ -211,6 +213,12 @@ namespace Saobracaj.Agent.CimProvera
                 + "; spojenih parova – pri upisu " + Zbir("spojeno_parova") + (nocna.Count > 0 ? ", noćna provera " + nocna.Sum(x => (int?)x["spojeno"] ?? 0) : "")
                 + ", CIT 7 čeka list " + Zbir("cit7_ceka") + " (primenjeno čekajućih " + Zbir("cit7_primenjen") + ")"
                 + ", invarijanti zaustavilo upis " + Zbir("invarijante") + (nocna.Count > 0 ? "; noćna provera parova: " + nocna.Count + "×" : ""));
+            // v3.3.7 (A4, A7): spajanja i predlozi poslednje noćne provere (isti tekst kao red loga „Noćna provera parova“)
+            if (poslednjaNocna?["detalji"] is JArray det && det.Count > 0)
+            {
+                sb.AppendLine("NOĆNA PROVERA PAROVA (" + (string)poslednjaNocna["vreme"] + "): spojeno " + ((int?)poslednjaNocna["spojeno"] ?? 0) + ", predloga " + ((int?)poslednjaNocna["predlozi"] ?? 0));
+                foreach (var d in det) sb.AppendLine("  – " + (string)d);
+            }
             // v3.3.6 (M): poslovi ažurirani posle prebacivanja u najavu (uskladiti najavu ručno)
             var posleNajave = mailovi.Where(x => x["upis"]?["posle_najave"] is JArray).SelectMany(x => ((JArray)x["upis"]["posle_najave"]).Select(v => (int)v)).Distinct().OrderBy(x => x).ToList();
             sb.AppendLine("AŽURIRANO POSLE NAJAVE: " + posleNajave.Count + (posleNajave.Count > 0 ? " – poslovi " + string.Join(", ", posleNajave) + " (uskladiti najavu ručno)" : ""));

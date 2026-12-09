@@ -520,7 +520,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
             return string.Join(",", n.Select(x => x.Pravilo + ":" + x.Tezina));
         }
 
-        [TestMethod] public void R25_tovarena_kola_prazna_r25_greska() { Assert.AreEqual("R25-MASA:error", R25Nalaz(s => { s.C.ElektronskiIspis = true; s.C.NapomenaIspisa = true; })); Assert.AreEqual("R25-MASA:warning", R25Nalaz(s => { }), "v3.2.4 (G): radna verzija bez pečata – upozorenje"); }
+        [TestMethod] public void R25_tovarena_kola_prazna_r25_greska() { Assert.AreEqual("R25-MASA:error", R25Nalaz(s => { s.C.ElektronskiIspis = true; s.C.NapomenaIspisa = true; })); Assert.AreEqual("R25-MASA:error", R25Nalaz(s => { }), "v3.3.7 (1.1.3): prazna r25 je GREŠKA i na radnoj verziji bez pečata (ranije v3.2.4 G – upozorenje)"); }
         [TestMethod] public void R25_nhm_9922_samo_preporuka() => Assert.AreEqual("R25-MASA:recommendation", R25Nalaz(s => s.C.R24.Stavke = new List<SifraTekst> { new SifraTekst { Sifra = "99 22" } }));
         [TestMethod] public void R25_cuv_u_r30_samo_preporuka() => Assert.AreEqual("R25-MASA:recommendation", R25Nalaz(s => { s.C.R30.Cim = false; s.C.R30.Cuv = true; s.C.Obrazac = "CUV"; }));
         [TestMethod] public void R25_r21_prazna_kola_samo_preporuka() => Assert.AreEqual("R25-MASA:recommendation", R25Nalaz(s => s.C.R21.Tekst = "20 prazna kola, serija Eanos"));

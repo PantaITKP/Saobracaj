@@ -179,7 +179,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
             // v2.8.2: oznake bez brojeva („Tara: / Netto: / Bruto:“) – „masa nije upisana kao broj“
             // v3.2.4 (G): bez pečata prevoznika – upozorenje uz „Posle overe … ovo će se smatrati greškom.“
             Ocekuje(i, Tezina.Upozorenje, "25", "R25-MASA", "nije upisana kao broj"); Ocekuje(i, Tezina.Upozorenje, "25", "R25-MASA", "Posle overe"); NeSme(i, "R25");
-            Ocekuje(i, Tezina.Upozorenje, "29", "R29", "Posle overe");   // v3.0.2 (odluka 19.11.): bez pouzdanog pečata prevoznika – upozorenje
+            Ocekuje(i, Tezina.Greska, "29", "R29", "rubrika je prazna");   // v3.3.7 (1.1.3, 8.12.): prazna obavezna rubrika je GREŠKA i bez pečata (ranije upozorenje „Posle overe“, odluka 19.11. povučena)
             NeSme(i, "R14"); // „KP 2026“ je broj – v2.7
             Ocekuje(i, Tezina.Upozorenje, "9", "X26", "nije priložen"); Ocekuje(i, Tezina.Upozorenje, "9", "X26", "Posle overe");   // v3.2.4 (G)
             Ocekuje(i, Tezina.Upozorenje, "18", "R18-SPISAK", "CIT 23");
@@ -229,7 +229,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.AreEqual("K-505", List(i).Sablon);
             CollectionAssert.Contains(i.Provera.Listovi[0].Dokument.Strane, 2);
             Ocekuje(i, Tezina.Upozorenje, "16", "R16", "Posle overe");   // v3.0.1 (R16): bez pouzdanog pečata prevoznika – upozorenje
-            Ocekuje(i, Tezina.Upozorenje, "29", "R29", "Posle overe");   // v3.0.2 (odluka 19.11.): bez pouzdanog pečata prevoznika – upozorenje
+            Ocekuje(i, Tezina.Greska, "29", "R29", "rubrika je prazna");   // v3.3.7 (1.1.3, 8.12.): prazna obavezna rubrika je GREŠKA i bez pečata
             NeSme(i, "R57"); NeSme(i, "R57-DEONICA");
             NeSme(i, "KP7-NEJASNO");   // v3.0.2 (2.3): CUV – nema provere platioca (ranije upozorenje „16.IŽS: KP 3212“)
             Ocekuje(i, Tezina.Upozorenje, "9", "G6");

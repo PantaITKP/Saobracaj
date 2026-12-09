@@ -49,7 +49,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 var ids = new List<int>();
                 foreach (var k in kolaDog)
                     ids.AddRange(Kolona("SELECT DISTINCT t.JobID FROM planiranje.tmpTeretnicaStavke s JOIN planiranje.tmpTeretnica t ON t.ID = s.BrojTeretnice AND t.JobID IS NOT NULL"
-                        + (ImaZamenjena() ? " AND ISNULL(t.Zamenjena, 0) = 0" : "") + " JOIN planiranje.tmpJobs j ON j.ID = t.JobID AND j.Kreirano >= DATEADD(day, -30, @t)" + Iz("j")
+                        + (ImaZamenjena() ? " AND ISNULL(t.Zamenjena, 0) = 0" : "") + " JOIN planiranje.tmpJobs j ON j.ID = t.JobID AND j.Kreirano >= DATEADD(day, -30, @t)" + Iz("j") + Aktivan("j")
                         + " WHERE REPLACE(REPLACE(s.BrojKola, '-', ''), ' ', '') = @k", "@t", m.Primljeno, "@k", BrojKolaUic.Cifre(k)).Select(Broj).Where(x => x > 0));
                 var r = Jedan(ids, "broj kola = " + string.Join(", ", kolaDog));
                 if (r.id.HasValue) return r;
@@ -135,7 +135,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 if (stanice.Count >= 2)
                 {
                     var ids = new List<int>();
-                    using (var cmd = Komanda(@"SELECT ID, OtpravnaID, UputnaID, Stanica1ID, Stanica3ID FROM planiranje.tmpJobs WHERE Kreirano >= DATEADD(day, -5, @t) AND Kreirano <= DATEADD(day, 5, @t)" + Iz(), "@t", m.Primljeno))
+                    using (var cmd = Komanda(@"SELECT ID, OtpravnaID, UputnaID, Stanica1ID, Stanica3ID FROM planiranje.tmpJobs WHERE Kreirano >= DATEADD(day, -5, @t) AND Kreirano <= DATEADD(day, 5, @t)" + Iz() + Aktivan(), "@t", m.Primljeno))
                     using (var rd = cmd.ExecuteReader())
                         while (rd.Read())
                         {
@@ -161,7 +161,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
             if (NormOznaka(bvN).Length >= 3) oznake.Add(NormOznaka(bvN));
             var posloviRef = new List<(int id, string refN, string vozN, string refT)>();
             var datumPosla = new Dictionary<int, DateTime>();
-            using (var cmd = Komanda("SELECT ID, ISNULL(Referenca, ''), ISNULL(Izmenjeno, Kreirano) FROM planiranje.tmpJobs WHERE Kreirano >= DATEADD(day, -30, @t)" + Iz(), "@t", m.Primljeno))
+            using (var cmd = Komanda("SELECT ID, ISNULL(Referenca, ''), ISNULL(Izmenjeno, Kreirano) FROM planiranje.tmpJobs WHERE Kreirano >= DATEADD(day, -30, @t)" + Iz() + Aktivan(), "@t", m.Primljeno))
             using (var rd = cmd.ExecuteReader())
                 while (rd.Read())
                 {

@@ -371,7 +371,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
         {
             if (string.IsNullOrEmpty(kljuc)) return null;
             var k = PodaciPosla.Skrati(kljuc, 200);
-            var o = Skalar("SELECT ID FROM planiranje.tmpJobs WHERE KljucPosiljke = @k" + Iz(), "@k", k)
+            var o = Skalar("SELECT ID FROM planiranje.tmpJobs WHERE KljucPosiljke = @k" + Iz() + Aktivan(), "@k", k)
                     ?? Skalar("SELECT TOP 1 JobID FROM planiranje.tmpJobsPolje WHERE TeretnicaID IS NULL AND Kolona = @c" + Iz() + " ORDER BY ID DESC", "@c", KolonaTl(kljuc))
                     ?? Skalar("SELECT TOP 1 JobID FROM planiranje.tmpDokument WHERE KljucPosiljke = @k AND JobID IS NOT NULL" + Iz() + " ORDER BY ID DESC", "@k", k);
             return o == null ? (int?)null : Convert.ToInt32(o);
@@ -550,8 +550,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
             var ser = BrojKolaUic.NajcescaOznaka(g.SelectMany(z => z.Kola).Distinct().Select(k => (k, "")));
             if (ser.Length == 0) ser = g.Select(z => z.Serija ?? "").FirstOrDefault(x => x.Length > 0) ?? "";
             p.Postavi("SerijaKola" + s, ser.Length == 0 ? null : ser, "iz brojeva kola (UIC 438)", "r18", ser.Length > 0 ? 80 : 0);
-            var om = string.Join(", ", g.Select(z => z.Om).Where(x => x.Length > 0).Distinct());
-            p.Postavi("OMBroj" + s, om.Length == 0 ? null : PodaciPosla.Skrati(om, 100), om, "r21", om.Length > 0 ? 80 : 0);
+            // v3.3.7 (1.1.6, K-RID): agent ne piše OMBroj
             var rid = g.Select(z => z.Rid).FirstOrDefault(x => x.Length > 0);
             p.Postavi("RIDBroj" + s, rid, rid ?? "", "r7", rid != null ? 80 : 0);
             p.V["Duzina" + s] = null;
@@ -684,7 +683,7 @@ WHERE t.JobID IS NOT NULL AND s.BrojKola IN (" + string.Join(", ", imena) + ") A
             using (var r = cmd.ExecuteReader())
                 while (r.Read()) { var j = r.GetInt32(0); if (!kandidati.ContainsKey(j)) kandidati[j] = new HashSet<string>(); kandidati[j].Add(BrojKolaUic.Cifre(r.GetString(1))); }
             using (var cmd = Komanda(@"SELECT p.JobID, p.TekstIzDokumenta FROM planiranje.tmpJobsPolje p JOIN planiranje.tmpJobs j ON j.ID = p.JobID
-WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(day, -30, SYSDATETIME())" + Iz("j")))
+WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(day, -30, SYSDATETIME())" + Iz("j") + Aktivan("j")))
             using (var r = cmd.ExecuteReader())
                 while (r.Read())
                 {
@@ -830,7 +829,7 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
     ISNULL((SELECT TOP 1 p.Pouzdanost FROM planiranje.tmpJobsPolje p WHERE p.JobID = j.ID AND p.TeretnicaID IS NULL AND p.Kolona = 'OtpravnaID' ORDER BY p.ID DESC), 0),
     ISNULL((SELECT TOP 1 p.Pouzdanost FROM planiranje.tmpJobsPolje p WHERE p.JobID = j.ID AND p.TeretnicaID IS NULL AND p.Kolona = 'UputnaID' ORDER BY p.ID DESC), 0),
     (SELECT MAX(d.Primljeno) FROM planiranje.tmpDokument d WHERE d.JobID = j.ID), ISNULL(j.BrojPonude, ''), ISNULL(NULLIF(j.BrojKola1, 0), ISNULL(j.BrojKola2, 0))
-FROM planiranje.tmpJobs j WHERE j.Kreirano >= DATEADD(day, -@dana, SYSDATETIME())" + Iz("j"), "@dana", DanaZaVezu))
+FROM planiranje.tmpJobs j WHERE j.Kreirano >= DATEADD(day, -@dana, SYSDATETIME())" + Iz("j") + Aktivan("j"), "@dana", DanaZaVezu))
             using (var r = cmd.ExecuteReader())
                 while (r.Read())
                     kand[r.GetInt32(0)] = new ZnaciPosla
@@ -1006,7 +1005,7 @@ FROM planiranje.tmpJobs j WHERE j.Kreirano >= DATEADD(day, -@dana, SYSDATETIME()
             var st2 = voz.Listovi.Select(x => x.P.V.TryGetValue("Stanica2ID", out var v) ? v as int? : null).FirstOrDefault(x => x.HasValue);
             var nadjeni = new List<(int id, string opis)>();
             using (var cmd = Komanda(@"SELECT p.JobID, p.TekstIzDokumenta, j.Stanica2ID FROM planiranje.tmpJobsPolje p JOIN planiranje.tmpJobs j ON j.ID = p.JobID
-WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(day, -@dana, SYSDATETIME())" + Iz("j"), "@dana", DanaZaVezu))
+WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(day, -@dana, SYSDATETIME())" + Iz("j") + Aktivan("j"), "@dana", DanaZaVezu))
             using (var r = cmd.ExecuteReader())
                 while (r.Read())
                 {
@@ -1075,7 +1074,7 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
                 foreach (var l in voz.Listovi) { orig = PosaoPoKljucu(l.P.KljucPosiljke); if (orig != null) break; }
                 if (orig == null)
                     foreach (var l in voz.Listovi.Where(x => x.P.BrojOtpravljanja.Length >= 5))
-                        if (Skalar("SELECT TOP 1 ID FROM planiranje.tmpJobs WHERE KljucPosiljke LIKE @k" + Iz() + " ORDER BY ID DESC", "@k", "%-" + l.P.BrojOtpravljanja) is object o && o != DBNull.Value) { orig = Convert.ToInt32(o); break; }
+                        if (Skalar("SELECT TOP 1 ID FROM planiranje.tmpJobs WHERE KljucPosiljke LIKE @k" + Iz() + Aktivan() + " ORDER BY ID DESC", "@k", "%-" + l.P.BrojOtpravljanja) is object o && o != DBNull.Value) { orig = Convert.ToInt32(o); break; }
                 var kolaCit = string.Join(", ", voz.Listovi.SelectMany(x => x.P.Kola).Distinct().Select(PosaoIzDokumenata.BrojZaNapomenu));
                 // v3.0.3 (2.1, UID 184 → posao UID 230): r62 nije upareno – ponuda + relacija + roba + period (± 10 dana)
                 if (orig == null) { var (oj, kand) = Cit18PoZnacima(ZnaciCit18Lista(voz.Listovi[0], m), null); orig = oj; cit18Kandidati = kand; }
@@ -1523,7 +1522,7 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
             var saPartnerom = ImaKolonu("tmpJobs", "PosiljalacID1");
             var partnerK = new Dictionary<int, int?>();
             using (var cmd = Komanda("SELECT ID, Stanica2ID, ISNULL(Referenca, ''), ISNULL(BrojPonude, '')"
-                                     + (saPartnerom ? (smer == 2 ? ", ISNULL(PrimalacID1, PredajePartneruID)" : ", PosiljalacID2") : ", CAST(NULL AS int)")
+                                     + (saPartnerom ? (smer == 2 ? ", PrimalacID1" : ", PosiljalacID2") : ", CAST(NULL AS int)")
                                      + " FROM planiranje.tmpJobs WHERE StanjeGrupe" + smer + " = 'CEKA'" + Iz()))
             using (var r = cmd.ExecuteReader())
                 while (r.Read())
@@ -1534,8 +1533,8 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
             if (kand.Count == 0) return (null, null);
             st2 = GlavnaStanica(st2);
             // partner ovog voza: odlazak → pošiljalac (r1), dolazak → primalac (r4)
-            var partner0 = voz.Listovi.Select(x => x.P.V.TryGetValue(smer == 2 ? "PosiljalacID" : "PrimalacID", out var v) ? v as int? : null).FirstOrDefault(x => x.HasValue)
-                           ?? (smer == 1 ? voz.Listovi.Select(x => x.P.V.TryGetValue("PredajePartneruID", out var v) ? v as int? : null).FirstOrDefault(x => x.HasValue) : null);
+            // v3.3.7 (K28): partner dolaska je samo primalac (r4) – PredajePartneruID nije primalac i ne daje znak para
+            var partner0 = voz.Listovi.Select(x => x.P.V.TryGetValue(smer == 2 ? "PosiljalacID" : "PrimalacID", out var v) ? v as int? : null).FirstOrDefault(x => x.HasValue);
 
             string Ime(int? s) => s.HasValue ? MestoStanice(s) + " (" + s + ")" : "–";
             // v3.3.4 (B2): ista pravila (znaci i sukobi) kao provera parova posle upisa maila – OceniPar
@@ -1548,7 +1547,7 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
             };
             if (smer == 1) strana0.PovratakVoza = PovratakVoza(strana0.Vozovi, null);
             var pogodci = new List<(int id, string opis, bool jak)>();
-            var premestanje = new List<string>(); var deljenje = new List<string>(); var sukobi = new List<string>();
+            var premestanje = new List<string>(); var deljenje = new List<string>(); var sukobi = new List<string>(); var potvrde = new List<string>();
             foreach (var k in kand)
             {
                 var pk0 = CitajZaPar(k.id);
@@ -1590,11 +1589,30 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
                     if (udeo >= 0.2) deljenje.Add("posao " + k.id + " (" + opisKola + ", Stanica2 " + Ime(st2) + ")");
                     continue;
                 }
-                pogodci.Add((k.id, string.Join(", ", oc.Znaci) + ", Stanica2 " + Ime(st2), oc.Jak));
+                // v3.3.7 (1.1.1): oznaka voza, ID najave, r15 i prepiska su samo potvrda – bez istih kola (ili partnera/ponude) samo predlog + INTERNO
+                if (oc.SamoPotvrda) { potvrde.Add("posao " + k.id + ": " + string.Join(", ", oc.Znaci)); continue; }
+                if (!oc.Spoji) continue;
+                pogodci.Add((k.id, string.Join(", ", oc.Znaci) + (oc.Napomene.Count > 0 ? "; " + string.Join("; ", oc.Napomene) : "") + ", Stanica2 " + Ime(st2), oc.Jak));
             }
             foreach (var x in premestanje) ishod.Interno.Add("Grupa " + smer + ": ista kola kao " + x + " – moguće premeštanje kola, potreban poseban posao (nije spojeno).");
             if (pogodci.Count == 0 && deljenje.Count > 0) ishod.Interno.Add("Grupa " + smer + ": delimično ista kola kao " + string.Join("; ", deljenje) + " – deljenje ili spajanje kola, nije spojeno (proveriti).");
             foreach (var x in sukobi) ishod.Interno.Add("Grupa " + smer + ": znaci u sukobu – " + x + " – nije spojeno.");
+            if (pogodci.Count == 0 && potvrde.Count > 0)
+            {
+                ishod.PredloziPara++;
+                ishod.Interno.Add("Grupa " + smer + ": predlog para – " + string.Join("; ", potvrde) + " – kola nisu poznata (oznaka voza, ID najave i r15 su samo potvrda), nije spojeno; proveriti.");
+            }
+            // v3.3.7 (A2/A5): kola ovog voza već aktivna u drugom otvorenom poslu iste grupe – nema para (isti obrt ne može imati ista kola u dva posla)
+            if (pogodci.Count > 0 && kola0.Count >= 2)
+            {
+                var treci = KolaUTrecemPoslu(pogodci.Select(x => x.id).Concat(noviPosloviMaila), smer, kola0.Where(x => x.Length == 12).ToList());
+                if (treci != null)
+                {
+                    ishod.PredloziPara++;
+                    ishod.Interno.Add("Grupa " + smer + ": par sa " + string.Join(", ", pogodci.Select(x => "posao " + x.id)) + " nije spojen – " + treci + "; proveriti ručno.");
+                    return (null, null);
+                }
+            }
             // v3.2 (provera 24.11., 9.6): tačno jedan kandidat sa jakim znakom (ista kola, oznaka voza, ID najave, r15) ima prednost nad kandidatima samo
             // sa ponudom / partnerom / prepiskom
             var jaki = pogodci.Where(x => x.jak).ToList();
@@ -1760,13 +1778,21 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
             return Regex.Match(PraviloKp.Normalizuj(opis), @"[a-z]+").Value;
         }
 
+        /// <summary>v3.3.7 (V5): pun naziv stanice za poruke („Novi Sad ranžirna (231)“), ne prva reč.</summary>
+        internal string NazivStanice(int? id)
+        {
+            if (!id.HasValue) return "–";
+            var opis = (sif.Stanice.FirstOrDefault(x => x.Id == id.Value)?.Opis ?? "").Trim();
+            return (opis.Length > 0 ? opis + " " : "") + "(" + id.Value.ToString(System.Globalization.CultureInfo.InvariantCulture) + ")";
+        }
+
         /// <summary>Original za CIT 18 po znacima: tačno jedan posao – veza; više – kandidati (opis), bez veze.</summary>
         private (int? id, string kandidati) Cit18PoZnacima(ZnaciCit18 cit, int? osim)
         {
             if (cit.Ponuda.Length == 0) return (null, "");
             var siroci = new HashSet<int>(Kolona("SELECT DISTINCT JobID FROM planiranje.tmpJobsIstorija WHERE Razlog = @r AND JobID IS NOT NULL" + Iz(), "@r", Cit18BezOriginala).Select(int.Parse));
             var nadjeni = new List<(int id, string opis)>();
-            foreach (var j in Kolona("SELECT ID FROM planiranje.tmpJobs WHERE BrojPonude = @p" + Iz(), "@p", cit.Ponuda).Select(int.Parse))
+            foreach (var j in Kolona("SELECT ID FROM planiranje.tmpJobs WHERE BrojPonude = @p" + Iz() + Aktivan(), "@p", cit.Ponuda).Select(int.Parse))
             {
                 if (j == osim || siroci.Contains(j)) continue;
                 if (SlazeSeCit18(cit, ZnaciCit18Posla(j), MestoStanice) is string op) nadjeni.Add((j, op));
@@ -2151,6 +2177,9 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
                 ? ("dužina sa spiska " + dn.ToString("N1", sr) + " m, upisano " + ds.ToString("N1", sr) + " m (razlika manja od 1 %) – ostaje upisana", true)
                 : ("dužina sa spiska " + dn.ToString("N1", sr) + " m, upisano " + ds.ToString("N1", sr) + " m (razlika veća od 1 %) – upisan spisak; proveriti", false);
         }
+
+        /// <summary>v3.3.7 (K-MASA, pravilo 1.1.2 – 8.12.): spisak (CIT 23) i r25 se razlikuju za više od 0,5 % → INTERNO sa obe vrednosti (upisuje se CIT 23).</summary>
+        internal static bool RazlikaMaseInterno(double spisakKg, double r25Kg) => r25Kg > 0 && spisakKg > 0 && Math.Abs(spisakKg - r25Kg) > 0.005 * r25Kg;
 
         internal static bool OstajeR25(double spisakKg, double r25Kg) => r25Kg > 0 && spisakKg > 0 && Math.Abs(spisakKg - r25Kg) > 0.5 && Math.Abs(spisakKg - r25Kg) <= 0.01 * r25Kg;
 
@@ -2645,10 +2674,12 @@ WHERE t.ID IN (@a, @b) AND d.TipDokumenta IN ('cim', 'cuv', 'kopija_lista')", "@
             // (spisak ima prednost, 17.10); neverovatan r25 (van 1–300 %) ne odbacuje spisak (NesmislenNeto).
             // v3.3.5 (B2, odluka korisnika 2.12. – „CIT 23 je merodavniji i podaci se uzimaju sa njega“, J2: i kada je razlika ≤ 1 %): spisak (CIT 23) ostaje,
             // r25 služi samo za proveru – razlika do 1 % samo napomena; veća razlika ide INTERNO (ranije pravilo)
-            if (p.V.TryGetValue("Neto" + g0, out var nspB) && nspB is decimal nsB && nsB > 0 && !prazanSpisak && OstajeR25((double)nsB * 1000, r25) && Math.Abs((double)nsB * 1000 - r25) > 0.5)
+            if (p.V.TryGetValue("Neto" + g0, out var nspB) && nspB is decimal nsB && nsB > 0 && !prazanSpisak && OstajeR25((double)nsB * 1000, r25) && Math.Abs((double)nsB * 1000 - r25) > 0.5
+                && !RazlikaMaseInterno((double)nsB * 1000, r25))
             {
+                // v3.3.7 (K-MASA, 1.1.2): razlika do 0,5 % – samo napomena; veća razlika ide INTERNO (ispod, napMase)
                 var srB = CultureInfo.GetCultureInfo("sr-Latn-RS");
-                ishod.Napomene.Add("Posao " + jobId + ", grupa " + g0 + ": spisak (CIT 23) " + nsB.ToString("N3", srB) + " t, r25 " + (r25 / 1000).ToString("N3", srB) + " t (razlika manja od 1 %) – važi spisak (CIT 23)");
+                ishod.Napomene.Add("Posao " + jobId + ", grupa " + g0 + ": spisak (CIT 23) " + nsB.ToString("N3", srB) + " t, r25 " + (r25 / 1000).ToString("N3", srB) + " t (razlika do 0,5 %) – važi spisak (CIT 23)");
             }
             if (CitMerodavan == false && p.V.TryGetValue("Neto" + g0, out var nspC) && nspC is decimal nsC && nsC > 0 && !prazanSpisak && OstajeR25((double)nsC * 1000, r25))
             {
@@ -2676,11 +2707,14 @@ WHERE t.ID IN (@a, @b) AND d.TipDokumenta IN ('cim', 'cuv', 'kopija_lista')", "@
                 Istorija(jobId, tid, "Duzina" + g0, null, null, dokId, razlog, PodaciPosla.Skrati(tekstD, 400));
             }
             string napMase = null;
-            if (p.V.TryGetValue("Neto" + g0, out var nsp) && nsp is decimal ns && ns > 0 && r25 > 0 && Math.Abs((double)ns * 1000 - r25) > 0.01 * r25)
+            // v3.3.7 (K-MASA, pravilo 1.1.2 – 8.12.): prag 0,5 % (ranije 1 %) i razlika ide INTERNO sa obe vrednosti; upisuje se CIT 23 (spisak)
+            if (p.V.TryGetValue("Neto" + g0, out var nsp) && nsp is decimal ns && ns > 0 && !prazanSpisak && RazlikaMaseInterno((double)ns * 1000, r25))
             {
                 var sr = CultureInfo.GetCultureInfo("sr-Latn-RS");
-                napMase = "r25 i spisak se razlikuju: neto u tovarnom listu (r25) " + (r25 / 1000).ToString("N3", sr) + " t" + (r25Uskladjen ? "" : " (r25 nije usklađen sam sa sobom)") + ", spisak kola " + ns.ToString("N3", sr) + " t – upisan spisak";
+                napMase = "r25 i spisak se razlikuju za više od 0,5 %: neto u tovarnom listu (r25) " + (r25 / 1000).ToString("N3", sr) + " t" + (r25Uskladjen ? "" : " (r25 nije usklađen sam sa sobom)") + ", spisak kola (CIT 23) " + ns.ToString("N3", sr) + " t – upisan spisak (CIT 23)";
                 ishod.Napomene.Add(napMase);
+                var napI = "Posao " + jobId + ", grupa " + g0 + ": " + napMase;
+                if (!ishod.Interno.Contains(napI)) ishod.Interno.Add(napI);
                 var po = p.Poreklo.FirstOrDefault(x => x.Kolona == "Neto" + g0);
                 if (po != null) po.Kandidati = napMase;
             }
