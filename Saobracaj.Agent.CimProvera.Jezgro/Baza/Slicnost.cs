@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -68,6 +68,14 @@ namespace Saobracaj.Agent.CimProvera.Baza
             foreach (var niz in PravniNizovi)
                 for (int i = 0; i + niz.Length <= reci.Count; i++)
                     if (Enumerable.Range(0, niz.Length).All(j => reci[i + j] == niz[j])) { reci.RemoveRange(i, niz.Length); i--; }
+            // v3.3.7 (K9, PaSifra 3148 „L Q A d.o.o.“ = „LQA d.o.o.“): niz pojedinačnih slova je jedna reč (posle uklanjanja pravnog oblika)
+            for (int i = 0; i + 1 < reci.Count; i++)
+                if (reci[i].Length == 1 && reci[i + 1].Length == 1 && char.IsLetter(reci[i][0]) && char.IsLetter(reci[i + 1][0]))
+                {
+                    int k = i; var sb = new StringBuilder();
+                    while (k < reci.Count && reci[k].Length == 1 && char.IsLetter(reci[k][0])) sb.Append(reci[k++]);
+                    reci.RemoveRange(i, k - i); reci.Insert(i, sb.ToString());
+                }
             var g = Osnovno(grad);
             reci = reci.Where(x => !PravneReci.Contains(x) && !Gradovi.Contains(x) && x != g && x.Length >= 2).ToList();
             if (reci.Count(x => !Zemlje.Contains(x)) >= 2) reci = reci.Where(x => !Zemlje.Contains(x)).ToList();

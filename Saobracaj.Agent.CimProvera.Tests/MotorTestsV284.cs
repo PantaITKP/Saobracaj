@@ -1,4 +1,4 @@
-using System.Linq;
+﻿using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Saobracaj.Agent.CimProvera.Citanje;
 using Saobracaj.Agent.CimProvera.Model;
@@ -257,8 +257,8 @@ namespace Saobracaj.Agent.CimProvera.Tests
             s.C.R62.PouzdanostCifara = 0.70;
             s.C.R8 = new TekstRubrika();   // kao na skenu YU DIN COMMERCE (r8 bez reference)
             var r = Proveri(s);
-            // sa napomenom (prazna r8) status ostaje i dodaje se „r62 nečitljiva“
-            Assert.AreEqual("[INTERNO] Ručna provera – Tovarni list CIM (1722_261114123020_001.pdf) – napomene, r62 nečitljiva", Izvestaj.Naslov(r, pravila, false));
+            // sa nalazom status ostaje i dodaje se „r62 nečitljiva“; v3.3.7 (1.1.3): prazne obavezne rubrike scenarija su GREŠKA i bez pečata → „potrebne ispravke“
+            Assert.AreEqual("[INTERNO] Ručna provera – Tovarni list CIM (1722_261114123020_001.pdf) – potrebne ispravke, r62 nečitljiva", Izvestaj.Naslov(r, pravila, false));
             // kao YU DIN COMMERCE: bez grešaka i napomena – samo „r62 nečitljiva“
             foreach (var l in r.Listovi) l.Nalazi.RemoveAll(x => x.Tezina != Tezina.Info);
             var n = Izvestaj.Naslov(r, pravila, false);

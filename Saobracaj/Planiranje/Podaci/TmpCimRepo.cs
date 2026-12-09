@@ -30,6 +30,16 @@ namespace Saobracaj.Planiranje.Podaci
 
         // v3.3.6 (M, O – OP_929): IzmenjenoPosleNajave1/2 i NapomenaKorisnika1/2 – bez njih forma radi kao do sada
         private static bool? imaOp929;
+        // v3.3.7 (A3, K2): OP_931 – PripojenPoslu, ETA1, ETA2
+        private static bool? imaOp931;
+        internal static bool ImaOp931()
+        {
+            if (imaOp931.HasValue) return imaOp931.Value;
+            using (var c = Db.Open())
+                imaOp931 = Db.Table(c, null, Saobracaj.Common.TmpJobsUpiti.SqlImaOp931).Rows[0]["d"] != DBNull.Value;
+            return imaOp931.Value;
+        }
+
         internal static bool ImaOp929()
         {
             if (imaOp929.HasValue) return imaOp929.Value;
@@ -154,7 +164,8 @@ namespace Saobracaj.Planiranje.Podaci
             bool imaIzvor;
             using (var c0 = Db.Open()) imaIzvor = Db.Table(c0, null, "SELECT COL_LENGTH('planiranje.tmpJobs', 'Izvor') AS d").Rows[0]["d"] != DBNull.Value;
             // v3.3.1 (F3): kolone Pošiljalac 1, Primalac 1, Pošiljalac 2, Primalac 2 (kada postoje); upit u Saobracaj.Common.TmpJobsUpiti (testira se bez baze)
-            string sql = Saobracaj.Common.TmpJobsUpiti.ListaJobs(imaIzvor, ImaPartnereGrupa(), ImaOp929());
+            bool op931; try { op931 = ImaOp931(); } catch (Exception) { op931 = false; }
+            string sql = Saobracaj.Common.TmpJobsUpiti.ListaJobs(imaIzvor, ImaPartnereGrupa(), ImaOp929(), op931);
             string t = string.IsNullOrWhiteSpace(tekst) ? null : "%" + tekst.Trim() + "%";
             using (var c = Db.Open())
                 return Db.Table(c, null, sql, "@od", od.Date, "@do", doDana.Date.AddDays(1), "@t", t, "@t0", (object)(tekst ?? "").Trim(), "@prazni", samoPrazni ? 1 : 0,
@@ -293,10 +304,11 @@ namespace Saobracaj.Planiranje.Podaci
             get
             {
                 if (rucneKolone != null) return rucneKolone;
-                bool ima, nap;
+                bool ima, nap, eta;
                 try { ima = ImaPartnereGrupa(); } catch (Exception) { ima = false; }
                 try { nap = ImaOp929(); } catch (Exception) { nap = false; }
-                return rucneKolone = Saobracaj.Common.TmpJobsUpiti.RucneKolone(ima, nap);
+                try { eta = ImaOp931(); } catch (Exception) { eta = false; }
+                return rucneKolone = Saobracaj.Common.TmpJobsUpiti.RucneKolone(ima, nap, eta);
             }
         }
 

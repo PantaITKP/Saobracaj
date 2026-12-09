@@ -240,7 +240,8 @@ namespace Saobracaj.Agent.CimProvera.Pravila
         internal static int BrojKolaUTekstu(string t)
         {
             // v3.3.6 (K1, UID 2105 / posao 3477: r18 „CIT-23 wagon list“ → BrojKola 23, a voz ima 18 kola): broj iz oznake obrasca (CIT 23, CIM 23, K-200, KOL-65) nije broj kola
-            var m = Regex.Match(t ?? "", @"(?<![\d.,/])(?<!\b(?:CIT|CIM|CUV|K|KOL|ЦИТ)\s?[-–.]?\s?)(\d{1,3})\s*(?:\p{L}+[\s\-]+){0,3}?(?:kola|vagona|vagon[ai]?|wagons?|wgs?\.?|wagen|kocsi|carri|wagons|vozů|vozu|vagoane|вагона|кола)\b", RegexOptions.IgnoreCase);
+            // v3.3.7 (K26, UID 2652 r21 „24 / WAGON“): kosa crta između broja i reči kola je dozvoljena
+            var m = Regex.Match(t ?? "", @"(?<![\d.,/])(?<!\b(?:CIT|CIM|CUV|K|KOL|ЦИТ)\s?[-–.]?\s?)(\d{1,3})\s*(?:/\s*)?(?:\p{L}+[\s\-]+){0,3}?(?:kola|vagona|vagon[ai]?|wagons?|wgs?\.?|wagen|kocsi|carri|wagons|vozů|vozu|vagoane|вагона|кола)\b", RegexOptions.IgnoreCase);
             return m.Success && int.TryParse(m.Groups[1].Value, out var n) && n > 0 && n < 200 ? n : 0;
         }
 
@@ -363,6 +364,17 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                     proveriteZemlju.Tezina = Tezina.Upozorenje;
                     proveriteZemlju.Poruka = k.U.Engleski ? "Please check the country (according to box 10/12: " + iso4 + ")." : "Proverite zemlju (prema r10/r12: " + iso4 + ").";
                 }
+                // v3.3.7 (K16, J12 / 1.1.5: UID 2605 „Saluzzo (CN) – Italy“, UID 2652 r1 „Serbia“ ispod štampanog „Potpis/Unterschrift“, „RAVENNA – ITALY“):
+                // zemlja napisana rečima bilo gde u adresi ili rečima rubrike je UPOZORENJE; GREŠKA samo kada država uopšte nije navedena
+                else if (ZemljaRecimaURubrici(k, s, broj) is string oblik)
+                {
+                    var iso = Zemlje.Iso(oblik);
+                    proveriteZemlju = P(broj, "r" + broj + "-iso").D((k.U.Engleski ? "Country entered in words („" : "Zemlja upisana rečima („") + oblik + "“)"
+                        + (iso != null ? (k.U.Engleski ? " – enter the country according to ISO 3166: " : " – zemlju upisati po ISO 3166: ") + iso + "." : "."));
+                    if (iso != null) proveriteZemlju.Pr(iso);
+                    proveriteZemlju.Tezina = Tezina.Upozorenje;
+                    proveriteZemlju.Poruka = k.U.Engleski ? "Box " + broj + ": enter the country according to ISO 3166." : "Rubrika " + broj + ": zemlju upisati po ISO 3166.";
+                }
                 else fali.Add(k.U.Engleski ? "country (ISO 3166 code)" : "zemlja (ISO 3166 šifra)");
             }
             if (proveriteZemlju != null) yield return proveriteZemlju;
@@ -421,6 +433,21 @@ namespace Saobracaj.Agent.CimProvera.Pravila
         /// v2.8.2: naziv zemlje je u redovima ADRESE, a ne samo u nazivu firme („Louis Dreyfus Company Hungary Kft.“, „Elektroprivreda
         /// Srbije“). Iz teksta rubrike se izbacuje naziv (prvi deo upisa), pa se zemlja traži u ostatku.
         /// </summary>
+        /// <summary>v3.3.7 (K16): oblik zemlje (naziv, ćirilica, skraćenica) u adresi rubrike ili u rečima okvira rubrike (i ispod štampanog natpisa); null ako ga nema.</summary>
+        internal static string ZemljaRecimaURubrici(Kontekst k, Strana s, string broj)
+        {
+            var reci = k.C.ReciRubrika != null && k.C.ReciRubrika.TryGetValue(broj, out var rr) && rr != null ? string.Join(" ", rr.Select(w => w.T)) : "";
+            // naziv firme nije zemlja („Louis Dreyfus Company Hungary Kft.“) – iz reči rubrike se izbacuje naziv
+            var naziv = (s?.Naziv ?? "").Trim();
+            if (naziv.Length > 0) { var i = reci.IndexOf(naziv, StringComparison.OrdinalIgnoreCase); if (i >= 0) reci = reci.Remove(i, naziv.Length); else reci = ""; }
+            foreach (var t in new[] { AdresaBezNaziva(s), reci })
+            {
+                var z = Zemlje.Nadji(t);
+                if (!string.IsNullOrEmpty(z) && Zemlje.Iso(z) != null) return z;
+            }
+            return null;
+        }
+
         internal static bool ZemljaUAdresi(Strana s)
         {
             if (s == null || Prazno(s.NazivZemlje)) return false;
@@ -605,6 +632,9 @@ namespace Saobracaj.Agent.CimProvera.Pravila
         }
 
         internal enum Overa { Ne, Da, Nesigurno }
+
+        /// <summary>v3.3.7 (K-PRAZNO, 1.1.3): prazna obavezna rubrika je GREŠKA sa pečatom ili bez (ranije: bez pečata upozorenje „posle overe“).</summary>
+        internal static readonly bool PraznaUvekGreska = true;
 
         /// <summary>
         /// v3.0.1 (1.1): da li list ima pečat ili potpis prevoznika (overen pri preuzimanju).
@@ -918,6 +948,10 @@ namespace Saobracaj.Agent.CimProvera.Pravila
             return Regex.IsMatch(t, @"(?<!\p{L})(prazn\p{L}* (kola|vagon\p{L}*)|empty (private )?wagons?|leerwagen\p{L}*|leere wagen|[üu]res kocsi\p{L}*|wagons? vides?|vagoni vuoti)(?!\p{L})", RegexOptions.IgnoreCase);
         }
 
+        /// <summary>v3.3.7 (K30): tara praznih kola upisana u r18/r21 („Tara: 829.850 kg“, „TARA WEIGHT: 829.850“, „Tare 540 t“).</summary>
+        internal static bool TaraURubrikama(string tekst) =>
+            Regex.IsMatch(tekst ?? "", @"(?i)\b(?:tara|tare)(?:\s+weight)?\b\W{0,6}\d[\d.,\s]{1,12}");
+
         /// <summary>
         /// R25-MASA (v2.7.1, zamenjuje R25): masa je obavezna za tovarena kola (greška), za prazna kola poželjna (preporuka).
         /// Prazna r25 koja upućuje (r25/r21) na priloženi spisak kola sa upisanom masom nije greška. Nečitljiva r25 → CITLJIVOST.
@@ -930,6 +964,8 @@ namespace Saobracaj.Agent.CimProvera.Pravila
             if (!prazna) yield break;
             if (PraznaKola(k))
             {
+                // v3.3.7 (K30, UID 2652 CUV praznih: r18 „Tara: 829.850 kg“, r21 „24 / WAGON … TARA WEIGHT: 829.850“): tara upisana u r18/r21 – nema preporuke
+                if (TaraURubrikama((k.C.R18?.Tekst ?? "") + "\n" + (k.C.R21?.Tekst ?? ""))) yield break;
                 var def = k.P.PoId["R25-MASA"].Json;
                 yield return new Pogodak("25", "r25-masa") { Tezina = Tezina.Preporuka, Poruka = (string)def[k.U.Engleski ? "message_prazna_en" : "message_prazna"] }
                     .Pr((string)def[k.U.Engleski ? "primer_prazna_en" : "primer_prazna"]);
@@ -972,7 +1008,7 @@ namespace Saobracaj.Agent.CimProvera.Pravila
             }
             foreach (var x in PoOveri(k, P("25", "r25-masa").D((r.Status == StatusRubrike.Oznake ? (k.U.Engleski ? "Only the form labels are entered, without values." : "Upisane su samo oznake, bez vrednosti.")
                 : upucuje && k.Spiskovi.Count == 0 ? (k.U.Engleski ? "Box 25 refers to the wagon list, but no wagon list with masses is attached." : "Rubrika 25/21 upućuje na spisak kola, a spisak sa masom nije priložen.")
-                : (k.U.Engleski ? "(box is empty)" : "(rubrika je prazna)")) + spisakBezMase), true))
+                : (k.U.Engleski ? "(box is empty)" : "(rubrika je prazna)")) + spisakBezMase), true, praznaRubrika: !upucuje && r.Status != StatusRubrike.Necitljivo))
                 yield return x;
         }
 
@@ -1024,8 +1060,11 @@ namespace Saobracaj.Agent.CimProvera.Pravila
         /// v3.2.4 (G, odluka 26.11.): isto pravilo i za r29 datum u budućnosti, r25 masa nije upisana i X26 spisak naveden a nije priložen –
         /// <paramref name="ovo"/>: rečenica „Posle overe (pečat prevoznika) ovo će se smatrati greškom.“
         /// </remarks>
-        private static IEnumerable<Pogodak> PoOveri(Kontekst k, Pogodak pg, bool ovo = false)
+        private static IEnumerable<Pogodak> PoOveri(Kontekst k, Pogodak pg, bool ovo = false, bool praznaRubrika = false)
         {
+            // v3.3.7 (K-PRAZNO, pravilo 1.1.3 – korisnik 8.12.: „Svaka prazna obavezna rubrika je po default-u greška, bez obzira da li je sa pečatom ili bez“):
+            // stvarno prazna obavezna rubrika je GREŠKA i na radnoj verziji; pravilo radne i konačne verzije ostaje samo za oblik i sadržaj
+            if (praznaRubrika && PraznaUvekGreska) { yield return pg; yield break; }
             var o = OveraPrevoznika(k);
             if (o == Overa.Da) { yield return pg; yield break; }
             pg.Tezina = Tezina.Upozorenje;
@@ -1045,7 +1084,7 @@ namespace Saobracaj.Agent.CimProvera.Pravila
         private static IEnumerable<Pogodak> R29(Kontekst k)
         {
             var r = k.C.R29;
-            if (!r.Popunjena) { foreach (var x in PoOveri(k, P("29", "r29").D(k.U.Engleski ? "(box is empty)" : "(rubrika je prazna)"))) yield return x; yield break; }
+            if (!r.Popunjena) { foreach (var x in PoOveri(k, P("29", "r29").D(k.U.Engleski ? "(box is empty)" : "(rubrika je prazna)"), praznaRubrika: r.Status != StatusRubrike.Necitljivo)) yield return x; yield break; }
             if (!k.Citljivo(r, "29")) yield break;
             var fali = new List<string>();
             // mesto ima bar dva slova („.“ ili „13.11.2026.“ nije mesto – cuv za 1 vagon)
@@ -1122,6 +1161,16 @@ namespace Saobracaj.Agent.CimProvera.Pravila
             var imaTaru = Cifre(c.R25?.Tara).Length > 0 || Regex.IsMatch(r25, @"(?i)\bta(ra|re)\b\D{0,6}[1-9]");
             var imaNeto = Regex.IsMatch(r25, @"(?i)\b(ne[tl]+o|net|n)\b\s*[:.]?\s*[1-9]");
             return imaTaru && !imaNeto;
+        }
+
+        /// <summary>v3.3.7 (K27): NHM samo 9921/9922 i r21 (ili r18) kaže „EMPTY / prazna / leer …“ – grupa praznih kola (CUV) i kada je vrsta obrasca nesigurna.</summary>
+        internal static bool PraznaKolaCuv(CimList c)
+        {
+            var nhm = c.R24.Stavke.Select(s => Cifre(s.Sifra + s.Tekst)).Concat(new[] { Cifre(c.R24.Tekst) }).Where(x => x.Length >= 4).ToList();
+            var t = string.Join(" ", c.R21?.Tekst, c.R18?.Tekst);
+            var prazna = Regex.IsMatch(t, @"(?i)(?<!\p{L})(empty|prazn\w*|leer\w*|üres|ures|goale|vides?|празн\w*)(?!\p{L})");
+            var nhm992 = (nhm.Count > 0 && nhm.All(x => x.StartsWith("9921") || x.StartsWith("9922"))) || Regex.IsMatch(t, @"(?<!\d)992[12]");
+            return prazna && nhm992;
         }
 
         internal static bool PraznaKolaNhm9922(CimList c)
@@ -1328,6 +1377,26 @@ namespace Saobracaj.Agent.CimProvera.Pravila
             var nepotpuna = Prazno(r.Zemlja) || Prazno(r.Stanica) || Prazno(r.Preduzece) || Prazno(r.Broj);
             if (k.Ocr && (r.NepouzdanoCitanje || ((r.Status == StatusRubrike.Necitljivo || r.Pouzdanost < k.U.Prag || r.OcrSum) && nepotpuna))) yield break;
             if (!k.Citljivo(r, "62")) yield break;
+            // v3.3.7 (K-PRAZNO, pravilo 1.1.3 – korisnik 8.12.: „72 3212 → ispravno, 72 2155 je greška“): šifra države u r62 mora biti država preduzeća
+            // (prvi prevoznik u lancu ili pošiljalac, RICS); preduzeće van šifarnika ili nesigurno pročitane cifre sa skena → INTERNO, ne GREŠKA
+            if (R62DrzavaPreduzeca(r.Zemlja, r.Preduzece) is var (drz, drzP, nepoznato) && (drzP != null || nepoznato))
+            {
+                var nesigurno = k.Ocr && r.Pouzdanost > 0 && r.Pouzdanost < 0.90;
+                if (nepoznato || nesigurno)
+                    yield return new Pogodak("62", "r62-drzava-interno")
+                    {
+                        Tezina = Tezina.Info, SamoInterno = true,
+                        Poruka = nepoznato ? "r62: preduzeće " + Regex.Replace(r.Preduzece ?? "", @"\D", "") + " nije u šifarniku RICS – državu (" + Regex.Replace(r.Zemlja ?? "", @"\D", "") + ") proveriti ručno."
+                                           : "r62: država " + Regex.Replace(r.Zemlja ?? "", @"\D", "") + " ne odgovara preduzeću " + Regex.Replace(r.Preduzece ?? "", @"\D", "") + " (" + drzP + ") – cifre sa skena nisu sigurne, proveriti ručno.",
+                    };
+                else
+                    yield return new Pogodak("62", "r62-drzava")
+                    {
+                        Tezina = Tezina.Greska,
+                        Poruka = k.U.Engleski ? "Box 62: the country code does not match the company code." : "Rubrika 62: šifra države ne odgovara šifri preduzeća.",
+                    }.D((k.U.Engleski ? "r62: country " : "r62: država ") + Regex.Replace(r.Zemlja ?? "", @"\D", "") + (k.U.Engleski ? " does not match company " : " ne odgovara preduzeću ")
+                        + Regex.Replace(r.Preduzece ?? "", @"\D", "") + " (" + drzP + ").");
+            }
             var fali = new List<string>();
             if (Prazno(r.Zemlja)) fali.Add(k.U.Engleski ? "country" : "zemlja");
             if (Prazno(r.Stanica)) fali.Add(k.U.Engleski ? "station" : "stanica");
@@ -1346,6 +1415,21 @@ namespace Saobracaj.Agent.CimProvera.Pravila
             if (PredlogR62(r) is string predlog) pg.Pr(predlog);
             if (nepotpunaR62) pg.Tezina = Tezina.Greska;
             yield return pg;
+        }
+
+        /// <summary>
+        /// v3.3.7 (1.1.3): (ISO država iz šifre države r62, ISO država preduzeća iz RICS – samo kada se RAZLIKUJE, inače null, preduzeće nije u šifarniku).
+        /// Nepoznata šifra države ili nepotpuna r62 → (null, null, false) – bez nalaza (oblik proverava R62-OBLIK).
+        /// </summary>
+        internal static (string drzava, string drzavaPreduzeca, bool nepoznato) R62DrzavaPreduzeca(string zemlja, string preduzece)
+        {
+            var z = Regex.Replace(zemlja ?? "", @"\D", ""); var pr = Regex.Replace(preduzece ?? "", @"\D", "");
+            if (z.Length != 2 || pr.Length != 4) return (null, null, false);
+            var dz = RicsKodovi.DrzavaUic(z);
+            if (dz == null) return (null, null, false);
+            var dp = RicsKodovi.DrzavaPreduzeca(pr);
+            if (dp == null) return (dz, null, true);
+            return (dz, dp == dz ? null : dp, false);
         }
 
         /// <summary>
@@ -2161,6 +2245,26 @@ namespace Saobracaj.Agent.CimProvera.Pravila
             return a;
         }
 
+        /// <summary>v3.3.7 (K-R278): zapis platioca („Frachtzahler …“, „payer …“, „płatnik …“) sa KP (UIC 3212 / KP) u rečima drugih rubrika lista – r7 nije razložena.</summary>
+        internal static string ZapisPlatiocaVanR7(Kontekst k)
+        {
+            var uic = k.P.Kp.Uic ?? "3212";
+            foreach (var kv in k.C.ReciRubrika ?? new Dictionary<string, List<Citanje.Rec>>())
+            {
+                if (kv.Key == "7" || kv.Value == null) continue;
+                var t = string.Join(" ", kv.Value.Select(w => w.T));
+                if (ZapisPlatioca(t, uic) is string z) return z;
+            }
+            return null;
+        }
+
+        /// <summary>v3.3.7 (K-R278): „Frachtzahler für HU+RS Strecken ist Firma … KP RS 3212“ – oznaka platioca, pa najviše 200 znakova do šifre KP.</summary>
+        internal static string ZapisPlatioca(string tekst, string uic = "3212")
+        {
+            var m = Regex.Match(tekst ?? "", @"(?is)(frachtzahler|zahler|payer|p[łl]atnik|platilac|platitelj|pla[ćc]a)\b.{0,200}?(?<![\d])(" + Regex.Escape(uic) + @"(?!\d)|\bKP\b)");
+            return m.Success ? Regex.Replace(m.Value, @"\s+", " ").Trim() : null;
+        }
+
         /// <summary>KP7-PLATILAC (greška): u r7 nije naveden platilac za deonicu kroz Srbiju (ni platilac za ceo put).</summary>
         private static IEnumerable<Pogodak> KP7Platilac(Kontekst k)
         {
@@ -2185,6 +2289,20 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                                  + (ostali.Count > 0 ? (k.U.Engleski ? "; read: „" : "; pročitano: „") + string.Join("“; „", ostali) + "“" : "")
                                : (k.U.Engleski ? "r7 unreadable – manual check: box 7 contains the KP code " : "r7 nečitljiva – ručna provera: u r7 je šifra KP ") + (k.P.Kp.Uic ?? "3212"))
                            + (k.U.Engleski ? ", but the payer for the section through Serbia was not reliably read (KP7-PLATILAC is not reported to the sender)." : ", a platilac za deonicu kroz Srbiju nije pouzdano pročitan (KP7-PLATILAC se ne prijavljuje pošiljaocu).");
+                yield return i;
+                yield break;
+            }
+            // v3.3.7 (K-R278, UID 1805 – PKP tekst-PDF: „16 Frachtzahler für HU+RS Strecken ist Firma Rail&Sea … KP RS 3212“ van okvira r7): r7 prazna, a na listu
+            // postoji zapis platioca sa KP – agent rubriku nije umeo da razloži; ručna provera (INTERNO), ne GREŠKA
+            // (sken 1805: u okviru r7 je samo „e“ – tekst postoji, ali nije razložen; platilac „Rail&Sea“ je završio u r15)
+            var reci7 = k.C.ReciRubrika != null && k.C.ReciRubrika.TryGetValue("7", out var rr7) && rr7 != null ? rr7.Where(w => Regex.IsMatch(w.T ?? "", @"[\p{L}\d]")).ToList() : new List<Citanje.Rec>();
+            var zapis = !r.Popunjena ? ZapisPlatiocaVanR7(k) : null;
+            if (!r.Popunjena && !(k.C.ApiRubrike?.Contains("7") ?? false) && (zapis != null || reci7.Count > 0))
+            {
+                var i = P("7", "kp7-r7-nerazlozena");
+                i.Tezina = Tezina.Info; i.SamoInterno = true;
+                i.Poruka = "r7 nije razložena (" + (zapis != null ? "rubrika prazna, a na listu je zapis platioca: „" + zapis + "“" : "u okviru r7 ima teksta („" + string.Join(" ", reci7.Select(w => w.T)) + "“), a nije pročitan")
+                           + ") – ručna provera platioca za deonicu kroz Srbiju (KP7-PLATILAC se ne prijavljuje pošiljaocu).";
                 yield return i;
                 yield break;
             }

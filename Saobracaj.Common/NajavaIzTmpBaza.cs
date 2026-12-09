@@ -39,8 +39,18 @@ namespace Saobracaj.Common
         public static SifarnikNajave Sifarnik(SqlConnection c, SqlTransaction tx)
         {
             var s = new SifarnikNajave();
-            foreach (DataRow r in Tabela(c, tx, "SELECT ID, RTRIM(Opis) AS Opis, RTRIM(ISNULL(Drzava, '')) AS Drzava FROM dbo.stanice").Rows)
-                s.Stanice.Add(new StanicaNajave(Convert.ToInt32(r["ID"]), Convert.ToString(r["Opis"]), Convert.ToString(r["Drzava"])));
+            foreach (DataRow r in Tabela(c, tx, "SELECT ID, RTRIM(ISNULL(Opis, '')) AS Opis, RTRIM(ISNULL(Drzava, '')) AS Drzava, RTRIM(ISNULL(Kod, '')) AS Kod FROM dbo.stanice").Rows)
+                s.Stanice.Add(new StanicaNajave(Convert.ToInt32(r["ID"]), Convert.ToString(r["Opis"]), Convert.ToString(r["Drzava"]), Convert.ToString(r["Kod"])));
+            // Dopuna 1 – praksa: izbori stanica u poslednjih 650 najava i teretnica (samo čitanje)
+            const string ter = "SELECT StanicaOd AS S FROM (SELECT TOP 650 StanicaOd, StanicaDo FROM dbo.Teretnica ORDER BY ID DESC) t " +
+                "UNION ALL SELECT StanicaDo FROM (SELECT TOP 650 StanicaOd, StanicaDo FROM dbo.Teretnica ORDER BY ID DESC) t";
+            const string naj = "(SELECT TOP 650 Otpravna, Uputna, Otpravnagr, Uputnagr FROM dbo.Najava ORDER BY ID DESC) n";
+            foreach (DataRow r in Tabela(c, tx, "SELECT S, COUNT(*) AS Broj FROM (" + ter + " UNION ALL SELECT Otpravnagr FROM " + naj + " UNION ALL SELECT Uputnagr FROM " + naj +
+                ") x WHERE S IS NOT NULL GROUP BY S").Rows)
+                s.PraksaGranica[Convert.ToInt32(r["S"])] = Convert.ToInt32(r["Broj"]);
+            foreach (DataRow r in Tabela(c, tx, "SELECT S, COUNT(*) AS Broj FROM (" + ter + " UNION ALL SELECT Otpravna FROM " + naj + " UNION ALL SELECT Uputna FROM " + naj +
+                ") x WHERE S IS NOT NULL GROUP BY S").Rows)
+                s.PraksaStanica[Convert.ToInt32(r["S"])] = Convert.ToInt32(r["Broj"]);
             foreach (DataRow r in Tabela(c, tx, "SELECT ID, RTRIM(Naziv) AS Naziv, IzvorniID, RTRIM(ISNULL(Drzava, N'')) AS Drzava FROM planiranje.OP_Stanice").Rows)
                 s.OpStanice[Convert.ToInt32(r["ID"])] = new OpStanicaNajave { ID = Convert.ToInt32(r["ID"]), Naziv = Convert.ToString(r["Naziv"]), IzvorniID = Int(r, "IzvorniID"), Drzava = Convert.ToString(r["Drzava"]) };
             foreach (DataRow r in Tabela(c, tx, "SELECT ID, Kod8 FROM planiranje.tmpNHM").Rows)
@@ -100,6 +110,15 @@ namespace Saobracaj.Common
             };
             foreach (DataRow x in Tabela(c, tx, "SELECT TekstIzDokumenta FROM planiranje.tmpJobsPolje WHERE JobID = @id AND TeretnicaID IS NULL AND Kolona LIKE N'TL:%' ORDER BY ID", "@id", id).Rows)
                 p.Listovi.Add(ListIzJsona(x.IsNull(0) ? "" : Convert.ToString(x[0])));
+            // Dopuna 1: tekst sa dokumenta za stanice (šifra i naziv za dbo.Stanice); poslednji zapis po koloni
+            foreach (DataRow x in Tabela(c, tx, "SELECT Kolona, CAST(TekstIzDokumenta AS nvarchar(max)) AS Tekst, Rubrika, Pouzdanost, CAST(ISNULL(RucnoIzmenjeno, 0) AS int) AS Rucno " +
+                "FROM planiranje.tmpJobsPolje WHERE JobID = @id AND TeretnicaID IS NULL AND Kolona IN (N'OtpravnaID', N'UputnaID', N'Stanica1ID', N'Stanica2ID', N'Stanica3ID', N'KPTovarniList') ORDER BY ID",
+                "@id", id).Rows)
+                p.PoljaStanica[Str(x, "Kolona") ?? ""] = new PoljeStanice
+                {
+                    Kolona = Str(x, "Kolona") ?? "", Tekst = Str(x, "Tekst") ?? "", Rubrika = Str(x, "Rubrika") ?? "", Pouzdanost = Int(x, "Pouzdanost"),
+                    Rucno = Convert.ToInt32(x["Rucno"], CultureInfo.InvariantCulture) != 0,
+                };
             bool grupa = Convert.ToInt32(Tabela(c, tx, "SELECT CASE WHEN COL_LENGTH('planiranje.tmpJobsDogadjaj', 'Grupa') IS NULL THEN 0 ELSE 1 END AS d").Rows[0]["d"]) == 1;
             foreach (DataRow x in Tabela(c, tx, "SELECT ID, Tip, MestoID, Vreme, Vrednost, " + (grupa ? "Grupa" : "CAST(NULL AS tinyint) AS Grupa") +
                 " FROM planiranje.tmpJobsDogadjaj WHERE JobID = @id", "@id", id).Rows)

@@ -289,10 +289,18 @@ WHERE ID IS NOT NULL GROUP BY ID";
         public string DrzavaStanice(int id) => s.Stanice.FirstOrDefault(x => x.Id == id)?.Drzava ?? "";
 
         /// <summary>Granična stanica: „X gr.“ po nazivu ili oznaka Granicna.</summary>
-        public bool JeGranicna(int id) => s.Stanice.FirstOrDefault(x => x.Id == id) is StanicaZapis z && (z.Granicna || Regex.IsMatch(z.Norm ?? "", @" GR$")
-            // v3.3.6 (K2/Q2, UID 2105 / 2455 Niš – Prijepolje – Bijelo Polje – Bar): cilj sinonima GRANICA (odluka korisnika, „BIJELO POLJE“ / „MNE“ → 277
-            // Prijepolje teretna) je granična stanica i kada u OP_Stanice nema oznaku GranicniPrelaz; šifarnik se ne menja
-            || s.Sinonimi.Any(x => x.Tip == "GRANICA" && x.CiljniId == id));
+        public bool JeGranicna(int id) => s.Stanice.FirstOrDefault(x => x.Id == id) is StanicaZapis z && (z.Granicna || Regex.IsMatch(z.Norm ?? "", @" GR$"));
+        // v3.3.7 (K7, odluka 7.12.: „277 Prijepolje teretna nije granični prelaz“): cilj sinonima GRANICA više nije granična stanica sam po sebi (3.3.6 K2/Q2 povučeno)
+
+        /// <summary>
+        /// v3.3.7 (K7): prelazi prema Crnoj Gori i Severnoj Makedoniji po susednim mestima – „Vrbnica / Bijelo Polje / Prijepolje“ → Vrbnica gr. (802),
+        /// „Preševo / Tabanovce“ → Preševo gr. (274), u oba smera. Samo stanica sa GranicniPrelaz = 1 u OP_Stanice.
+        /// </summary>
+        private static readonly (string rec, string prelaz)[] SusedniPrelazi =
+        {
+            ("VRBNICA", "VRBNICA GR"), ("BIJELO POLJE", "VRBNICA GR"), ("PRIJEPOLJE", "VRBNICA GR"),
+            ("PRESEVO", "PRESEVO GR"), ("TABANOVCE", "PRESEVO GR"),
+        };
 
         /// <summary>
         /// Stanica po nazivu (tačka 2.1): najbliži naziv (prag 0,88); kod skoro jednakih (razlika &lt; 0,03) prednost ima država iz
@@ -658,7 +666,14 @@ WHERE ID IS NOT NULL GROUP BY ID";
         public Pogodak Granica(string tekst, string zemlja = null)
         {
             var p = new Pogodak { Tekst = ((tekst ?? "") + (string.IsNullOrEmpty(zemlja) ? "" : " [" + zemlja + "]")).Trim() };
-            var gr = s.Sinonimi.Where(x => x.Tip == "GRANICA" && s.Stanice.Any(z => z.Id == x.CiljniId)).ToList();
+            var t0 = " " + Slicnost.Osnovno(tekst) + " ";
+            // Prijepolje (i odredište u Srbiji) je prelaz samo uz znak Crne Gore u istom tekstu (Bar, Podgorica, MNE, ŽPCG)
+            var crnaGora = Regex.IsMatch(t0, @" (BAR|PODGORICA|MNE|ZPCG|CRNA GORA|MONTENEGRO|BIJELO POLJE) ");
+            foreach (var (rec, prelaz) in SusedniPrelazi)
+                if (t0.Contains(" " + rec + " ") && (rec != "PRIJEPOLJE" || crnaGora) && s.Stanice.FirstOrDefault(z => z.Norm == prelaz && z.Granicna) is StanicaZapis zp)
+                { p.Id = zp.Id; p.Pouzdanost = 90; p.Napomena = "granični prelaz „" + zp.Opis + "“ (" + rec.ToLowerInvariant() + ", v3.3.7 K7)"; return p; }
+            // v3.3.7 (K7): upisuje se samo stanica sa GranicniPrelaz = 1 – cilj sinonima koji nije prelaz (277 Prijepolje teretna) se ne uzima
+            var gr = s.Sinonimi.Where(x => x.Tip == "GRANICA" && s.Stanice.Any(z => z.Id == x.CiljniId && (z.Granicna || Regex.IsMatch(z.Norm ?? "", @" GR$")))).ToList();
             if (gr.Count == 0) { p.Napomena = "tabela prelaza (tmpSinonimi GRANICA) je prazna"; return p; }
             var t = " " + Slicnost.Osnovno(tekst) + " ";
             // naziv prelaza ili kod (duži tekstovi prvo: „STAMORA MORAVITA“ pre „HU“); oznake zemalja samo iz parametra zemlja

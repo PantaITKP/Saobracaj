@@ -1665,3 +1665,14 @@ Uzrok: tri greške kruga 3.2.1 su iste vrste – kasniji dokument je brisao ili 
 - **Otvorena pitanja J – rešeno konzervativno (do odluke korisnika):** J1 – bez promene (R62 GREŠKA po B7); J2 – KP7-INFO ostaje na listu koji izdaje KP; J3 – tip događaja se ne menja, samo vreme maila (D3); J4 – između 3 i 4 dana ne spajati, INTERNO (E7); J6 – teretnica bez posla kao sada (uz K6.1); J7 – upisuje se platilac iz r7 + INTERNO (K9.4); J8 – Vreoci 3480 + 3484 se ne spajaju; J11 – ručna napomena se ne prenosi u najavu (mesto bi bilo polje napomene na frmNajava); J9/J10 – za N (posao iz najave), koji je prebačen u 3.3.7.
 - **Napomena korisnika (O):** `NapomenaKorisnika1/2` piše samo korisnik (forma); agent ih ne piše ni pri ponovnoj obradi, a pri spajanju para ih prenosi (obe → spojen tekst sa oznakom izvora + INTERNO).
 - **Posle najave (M):** posao sa NajavaID se i dalje ažurira po istim pravilima (ručna polja se ne diraju); oznaka po grupi `IzmenjenoPosleNajave1/2` (zajednička polja – sve grupe sa najavom), briše je samo korisnik dugmetom „Najava usklađena“. dbo.Najava se nikad ne menja.
+### 17.24 v3.3.7 – pravilo para 1.1.1, pripojen posao, mase 0,5 %, RID bez OM, ETA po pravcu, jedan CUV u dva šablona (PROMPT_v3.3.7, noć 8.–9.12.)
+
+- **Pravilo para (1.1.1, korisnik 8.12.):** važi ispred svih ranijih pravila para – ista Stanica2 + ≥ 80 % istih kola + prvi sledeći = jedan posao; oznaka, referenca, ID najave i r15 su samo potvrda (B12 iz 2.12. ukinut). Dva posla samo uz evidenciju izlaska istih kola. Više kandidata na bilo kojoj strani – samo predlog + INTERNO.
+- **Tranzit (1.1.1):** „svaki tranzitni prevoz je jedan job“ – isti prolaz istih kola u suprotnom smeru je jedan posao (menja odluku 30.11. „tranzitni parovi ostaju dva posla“). U 3.3.7 agent tranzitni par samo predlaže (INTERNO); postojeći parovi su spojeni SQL-om (F14); automatsko spajanje tranzita – 3.3.8 (odluka Claude-a: prenos grupe 1 u grupu 2 drugog posla traži više provere nego što je noć dozvoljavala).
+- **Pripojen posao (A3):** ne briše se – stanje PRIPOJEN i `PripojenPoslu`.
+- **Mase (1.1.2):** prag razlike CIT 23 / r25 je 0,5 % (ranije 1 %), INTERNO sa obe vrednosti; upisuje se CIT 23.
+- **RID (1.1.6):** OMBroj unosi samo korisnik; RIDBroj „Kemler/UN“.
+- **R62 (1.1.3):** država mora odgovarati šifri preduzeća (RICS).
+- **Granica prema Crnoj Gori (7.12.):** Vrbnica gr. (802), ne 277 Prijepolje teretna (3.3.6 K2/Q2 povučeno).
+- **Isti list u dva šablona (K14):** isti CUV pročitan po dva šablona u istom PDF-u je jedan list; merodavno čitanje je ono sa više sidara šablona.
+

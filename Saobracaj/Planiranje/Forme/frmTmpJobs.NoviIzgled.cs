@@ -16,8 +16,12 @@ namespace Saobracaj.Planiranje.Forme
             var l = new System.Collections.Generic.List<string> { "NHM" + i, "Bruto" + i, "BrojKola" + i, "SerijaKola" + i, "Duzina" + i, "Neto" + i, "RIDBroj" + i, "OMBroj" + i };
             if (imaPartnere) { l.Add("PosiljalacID" + i); l.Add("PrimalacID" + i); }
             if (imaOp929) l.Add("NapomenaKorisnika" + i);
+            if (imaEta) l.Add("ETA" + i);
             return l.ToArray();
         }
+
+        // v3.3.7 (K2): OP_931 – ETA po pravcu (ETA1 / ETA2) umesto ETD na relaciji
+        private bool imaEta;
 
         private static void Zakljucaj(UredjivacReda u, params string[] kolone) => Otkljucaj(u, false, kolone);
 
@@ -27,7 +31,8 @@ namespace Saobracaj.Planiranje.Forme
             foreach (string k in kolone)
             {
                 if (k == "ID") continue;
-                Control c = u.Polje(k);
+                Control c;
+                try { c = u.Polje(k); } catch (System.Collections.Generic.KeyNotFoundException) { continue; }   // v3.3.7: ETD nije na formi kada postoje ETA1/ETA2
                 var t = c as TextBox;
                 if (t != null) { t.ReadOnly = !moze; continue; }
                 c.Enabled = moze;
@@ -99,8 +104,10 @@ namespace Saobracaj.Planiranje.Forme
                 .Izbor("PredajeOperateruID", "Predaje operateru", true)
                 .Izbor("Stanica1ID", "Stanica preuzimanja (1)", true)
                 .Izbor("Stanica2ID", "Stanica istovara (2) – drugi pravac", true)
-                .Izbor("Stanica3ID", "Stanica predaje (3)", true)
-                .Datum("ETD", "ETD", true, true);
+                .Izbor("Stanica3ID", "Stanica predaje (3)", true);
+            // v3.3.7 (K2): ETA po pravcu umesto ETD na relaciji (kolona ETD ostaje u bazi, forma je više ne prikazuje); bez OP_931 – ETD kao ranije
+            try { imaEta = Saobracaj.Planiranje.Podaci.TmpCimRepo.ImaOp931(); } catch (Exception) { imaEta = false; }
+            if (!imaEta) poljaRelacija.Datum("ETD", "ETD", true, true);
             poljaRoba1.Izbor("NHM1", "NHM 1").BrojPrazno("Bruto1", "Bruto 1 (t)").BrojPrazno("BrojKola1", "Broj kola 1").Izbor("SerijaKola1", "Serija kola 1")
                 .BrojPrazno("Duzina1", "Dužina 1 (m)").BrojPrazno("Neto1", "Neto težina 1 (t)").Tekst("RIDBroj1", "RID broj 1").Tekst("OMBroj1", "OM broj 1");
             poljaRoba2.Izbor("NHM2", "NHM 2").BrojPrazno("Bruto2", "Bruto 2 (t)").BrojPrazno("BrojKola2", "Broj kola 2").Izbor("SerijaKola2", "Serija kola 2")
@@ -110,6 +117,11 @@ namespace Saobracaj.Planiranje.Forme
             {
                 poljaRoba1.Izbor("PosiljalacID1", "Pošiljalac 1", true).Izbor("PrimalacID1", "Primalac 1", true);
                 poljaRoba2.Izbor("PosiljalacID2", "Pošiljalac 2", true).Izbor("PrimalacID2", "Primalac 2", true);
+            }
+            if (imaEta)
+            {
+                poljaRoba1.Datum("ETA1", "ETA – dolazak", true, true);
+                poljaRoba2.Datum("ETA2", "ETA – odlazak", true, true);
             }
             // v3.3.6 (O): napomena korisnika po pravcu – ručni unos (agent je nikad ne piše); bez OP_929 polja nema
             if (imaOp929)
@@ -138,10 +150,11 @@ namespace Saobracaj.Planiranje.Forme
                 EkranOP.Dugme("Otvori teretnicu", (s, e) => OtvoriTeretnicu()),
                 btnIzmeni, btnSacuvaj, btnOdustani,
                 EkranOP.Dugme("Otvori dokument", (s, e) => OtvoriDokument()),
-                btnNajava, btnOtvoriNajavu, btnUskladjena, lblNajava,
+                btnNajava, btnOtvoriNajavu, btnOtvoriTeretnicuNajave, btnUskladjena, lblNajava,
                 lblStanje);
             btnNajava.Click += (s, e) => PrebaciUNajavu();
             btnOtvoriNajavu.Click += (s, e) => { if (prebacenaNajava.HasValue) OtvoriNajavu(prebacenaNajava.Value); };
+            btnOtvoriTeretnicuNajave.Click += (s, e) => { if (prebacenaTeretnica.HasValue) OtvoriTeretnicuNajave(prebacenaTeretnica.Value); };
             btnIzmeni.Click += (s, e) => PocniIzmenu();
             btnUskladjena.Click += (s, e) => NajavaUskladjena();
             btnUskladjena.Visible = false;
@@ -158,7 +171,12 @@ namespace Saobracaj.Planiranje.Forme
             lblRucno.ForeColor = System.Drawing.Color.FromArgb(0x1F, 0x4E, 0x99);
             lblRucno.Font = Theme.Tekstualni(9f, true);
             lblRucno.Padding = new Padding(Theme.Dp(8), 0, 0, 0);
-            ((DateTimePicker)poljaRelacija.Polje("ETD")).ValueChanged += (s, e) => FormatETD();
+            foreach (var (u0, k0) in new[] { (poljaRelacija, "ETD"), (poljaRoba1, "ETA1"), (poljaRoba2, "ETA2") })
+            {
+                DateTimePicker dp = null;
+                try { dp = u0.Polje(k0) as DateTimePicker; } catch (System.Collections.Generic.KeyNotFoundException) { }
+                if (dp != null) dp.ValueChanged += (s, e) => FormatETD();
+            }
             lblNepronadjeno.Dock = DockStyle.Top;
             lblNepronadjeno.Height = Theme.Dp(20);
             lblNepronadjeno.ForeColor = BojaNepronadjenog;
@@ -171,7 +189,8 @@ namespace Saobracaj.Planiranje.Forme
             tabJobs.DataBindingComplete += (s, e) =>
             {
                 tabJobs.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
-                if (tabJobs.Columns.Contains("ETD")) tabJobs.Columns["ETD"].DefaultCellStyle.Format = "dd.MM.yyyy HH:mm";
+                if (tabJobs.Columns.Contains("ETD")) { tabJobs.Columns["ETD"].DefaultCellStyle.Format = "dd.MM.yyyy HH:mm"; tabJobs.Columns["ETD"].Visible = !imaEta; }
+                foreach (var ce in new[] { "ETA 1", "ETA 2" }) if (tabJobs.Columns.Contains(ce)) tabJobs.Columns[ce].DefaultCellStyle.Format = "dd.MM.yyyy HH:mm";
                 if (tabJobs.Columns.Contains("Kreirano")) tabJobs.Columns["Kreirano"].DefaultCellStyle.Format = "dd.MM.yyyy HH:mm";
             };
             foreach (DataGridView g in new[] { tabDokumenti, tabPoreklo, tabIstorija, tabAgent })

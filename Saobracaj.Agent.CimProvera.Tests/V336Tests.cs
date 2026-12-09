@@ -332,8 +332,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
             c.R21.Tekst = "Amonijak, bezvodni 268/1005, 2.3 (8)";
             var (rid, _, bezUn) = PosaoIzDokumenata.RidPodaci(c);
             Assert.IsFalse(bezUn);
-            StringAssert.Contains(rid, "UN 1005");
-            StringAssert.Contains(rid, "Kemler 268");
+            Assert.AreEqual("268/1005", rid);   // v3.3.7 (1.1.6, 3703)
         }
 
         [TestMethod]
@@ -378,10 +377,10 @@ namespace Saobracaj.Agent.CimProvera.Tests
         public void Q3_RID_i_OM_iz_Kemler_UN_zahteva_za_OM()
         {
             var (rid, om) = UpisUBazu.RidOmIzKemlerUn(new[] { "33/1203", "33 / 1203", null, "" });
-            Assert.AreEqual("UN 1203 Kemler 33", rid);
+            Assert.AreEqual("33/1203", rid);   // v3.3.7 (1.1.6): „Kemler/UN“
             Assert.AreEqual("33/1203", om);
             (rid, om) = UpisUBazu.RidOmIzKemlerUn(new[] { "33/1203", "268/1005" });
-            Assert.AreEqual("UN 1203 Kemler 33 (+1)", rid);
+            Assert.AreEqual("33/1203 (+1)", rid);
             Assert.AreEqual("33/1203, 268/1005", om);
             Assert.IsNull(UpisUBazu.RidOmIzKemlerUn(new string[0]).rid);
             Assert.IsTrue(UpisUBazu.JeZahtevZaOm("ZAHTEV ZA OM BROJ Prahovo"));
@@ -443,9 +442,10 @@ namespace Saobracaj.Agent.CimProvera.Tests
             s.Sinonimi.Add(new SinonimZapis { Tip = "GRANICA", Tekst = "MNE", CiljniId = 277 });
             s.Sinonimi.Add(new SinonimZapis { Tip = "GRANICA", Tekst = "TOVARNIK", CiljniId = 382 });
             var pk = new Poklapanje(s.Pripremi());
-            Assert.AreEqual(277, PosaoIzDokumenata.GranicaSrbijeIzPuta(pk, true, "Niš ranžirna – Prijepolje – Bijelo Polje – Bar")?.Id, "izlaz 2105");
-            Assert.AreEqual(277, PosaoIzDokumenata.GranicaSrbijeIzPuta(pk, false, "Bar – Bijelo Polje – Prijepolje – Niš ranžirna")?.Id, "ulaz 2455");
-            Assert.IsTrue(pk.JeGranicna(277));
+            // v3.3.7 (K7, odluka 7.12.): 277 Prijepolje teretna NIJE granični prelaz – prelaz prema Crnoj Gori je Vrbnica gr. (802), u oba smera
+            Assert.AreEqual(802, PosaoIzDokumenata.GranicaSrbijeIzPuta(pk, true, "Niš ranžirna – Prijepolje – Bijelo Polje – Bar")?.Id, "izlaz 2105");
+            Assert.AreEqual(802, PosaoIzDokumenata.GranicaSrbijeIzPuta(pk, false, "Bar – Bijelo Polje – Prijepolje – Niš ranžirna")?.Id, "ulaz 2455 / 3496");
+            Assert.IsFalse(pk.JeGranicna(277), "277 Prijepolje teretna nije granični prelaz (K7)");
             Assert.IsFalse(pk.JeGranicna(795), "Prijepolje (putnička) nije granična");
             Assert.AreEqual(382, PosaoIzDokumenata.GranicaSrbijeIzPuta(pk, true, "Šid gr. / Tovarnik")?.Id, "regresija Šid");
         }

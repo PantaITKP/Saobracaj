@@ -1,5 +1,22 @@
 ﻿# CimProvera – izmene programa
 
+## 2026-12-09 – 3.3.7: pravilo para 1.1.1, pripojen posao ostaje, mase 0,5 %, RID bez OM, ETA po pravcu, jedan CUV u dva šablona (ODLUKE 17.24)
+
+- **A (noćno spajanje):** par se spaja samo kada su oba posla jedan drugom jedini kandidat (A1, bez obzira na redosled); noćna provera ne spaja zaštićene poslove (A2); pripojen posao se ne briše – StanjeGrupe1/2 = PRIPOJEN, `PripojenPoslu` (OP_931), napomena i istorija na oba posla (A3); spajanje u tački čuvanja transakcije – ista kola ne smeju ostati aktivna u dva posla, inače ROLLBACK spajanja + INTERNO (A4/A5); spajanja i predlozi noćne provere u dnevnom sažetku (A7).
+- **K-PAR (1.1.1):** dolazak i prvi sledeći odlazak iste Stanica2 sa ≥ 80 % istih kola = jedan posao, u svim kombinacijama prazan/pun; dva posla samo uz evidenciju izlaska (dokument istih kola između); oznaka voza, referenca, ID najave i r15 su samo potvrda (B12 ukinut); bez brojeva kola – predlog para. Tranzit istih kola u suprotnom smeru – predlog para + INTERNO (automatsko spajanje tranzita: 3.3.8). Poruka para sa nazivom Stanica2 (V5).
+- **Mase (1.1.2, K-MASA):** CIT 23 merodavan kada je zatvoren; razlika prema r25 > 0,5 % → INTERNO sa obe vrednosti. Nedosledan red „Ukupno“ (zamenjene kolone) – zbir po kolima (K5). Spisak sa kontejnerima ispod kola: neto po kolima = roba + tara kontejnera (K23). Tara praznih iz r18/r21 kada r25 nema cifara (K26), bez R25-MASA (K30). Grupa STIGLA bez masa i spiska → bitan INTERNO „čeka CIT 23“ (V4).
+- **RID (1.1.6, K-RID):** agent nikad ne piše OMBroj; RIDBroj u obliku „Kemler/UN“ (85/2031), bez Kemlera samo UN; klasa i PG u napomeni; r23 bez UN broja i bez RID robe je samo info (K10).
+- **R62 (1.1.3, K-PRAZNO):** država r62 mora odgovarati šifri preduzeća (tabela RICS, `Pravila\RicsKodovi.cs`); prazna r62 = GREŠKA na svakom listu.
+- **Spiskovi:** oznaka voza presuđuje između spiskova; spisak ranijeg obrta (> 4 dana) se ne vezuje (V1, voz 288); broj kola iz r21 „28 SZ RIV“, „24 / WAGON“ (V2, K26); T1/T2/TAD/MRN/EAD fajl nikad nije spisak kola (V3); lokomotiva 9x nije stavka (K21); oznaka dokumenta nije broj kola (K3a); odbačena kola i razlika broja kola – bitan INTERNO (K29); uputna stavki po spisku teretnice (K24, GG060 Sindos / GG061 Thriasio).
+- **K14 (UID 2205 / 2279):** isti CUV u PDF-u pročitan po dva šablona (K-505 i CIT) – ista r57, r62 jednog je početak r62 drugog, bez drugih kola i masa – jedan list i jedan posao; merodavno je čitanje sa više sidara (čitač L43). Spisak voza (27 kola) se naknadno ne vezuje za posao jednih kola (spisak ≥ 3× veći, većina kola nije u poslu).
+- **Partneri i platilac:** znak para „primalac = pošiljalac“ samo sa stvarnim primaocem r4 (K28); „L Q A d.o.o.“ = LQA (K9); „KP SRB 8957“ uz deonicu SRB = broj ponude (K8); zapis platioca van r7 – INTERNO (K-R278); zemlja rečima u adresi – upozorenje (K16).
+- **Granice (K7, odluka 7.12.):** 277 Prijepolje teretna nije granični prelaz; prelaz prema Crnoj Gori je Vrbnica gr. (802).
+- **Posle najave (K4):** NajavaID ne zaustavlja ažuriranje broja kola – posao se ažurira i označava (M).
+- **ETA (K2, K17, OP_931):** ETA1 (dolazak) / ETA2 (odlazak) po srpskom vremenu; noviji mail važi; forma prikazuje ETA po pravcu umesto ETD.
+- **Ostalo:** nesigurna vrsta sa praznim kolima = CUV (K27); „neto:1309.300,00“ je smislen token (K11, čitač L42); događaj se ne vezuje za posao oznake voza suprotnog smera (K18); prekid sandučeta – zapis van maila `UPOZORENJE_yyyyMMdd.txt` (+ EventLog kada izvor postoji) i upozorenje o oporavku (K12).
+- **SQL:** `OP_931_tmp_Pripojen_ETA.sql`; `Ispravke\Ispravka_poslova_3.3.7.sql` (F6, F9, F11–F15, F17, F19–F23, F25–F28; bkp_337_*); `Ispravke\Sinonimi_3.3.7.sql` (K15: DP WORLD → 3366, BORSODCHEM → 1670).
+- **Prenosi se u 3.3.8:** N, K25 (fascikle priloga), automatsko spajanje tranzita, K6, K13, K19, K20, K22, K31, drugi deo K5, F10, F18, x64.
+
 ## 2026-12-07 – 3.3.6: pad procesa i memorija, dupli poslovi i tuđe teretnice, broj kola, platilac, RID, izmene posle najave, napomena korisnika (ODLUKE 17.23)
 
 - **A (UID 1973 – pad procesa):** uzrok je pad nativnog Tesseract-a (AccessViolation u `classify_word_and_language`, str. 11 skena CIM-KUMUR), ne memorija; .NET 4.x ga ne hvata pa proces nestaje. Svaki poziv OCR-a sada hvata pad nativne biblioteke, odbacuje Tesseract mašine i baca običnu grešku – strana ide drugim putem (PDFium / API) ili ostaje nepročitana, ostali prilozi se čitaju.

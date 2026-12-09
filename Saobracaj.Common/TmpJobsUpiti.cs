@@ -24,6 +24,12 @@ namespace Saobracaj.Common
         /// <summary>v3.3.6 (M, O – OP_929): kolone IzmenjenoPosleNajave1/2 i NapomenaKorisnika1/2 postoje (ne-NULL = postoje).</summary>
         public const string SqlImaOp929 = "SELECT COL_LENGTH('planiranje.tmpJobs', 'NapomenaKorisnika1') AS d";
 
+        /// <summary>v3.3.7 (A3, K2 – OP_931): kolone PripojenPoslu i ETA1/ETA2 postoje (ne-NULL = postoje).</summary>
+        public const string SqlImaOp931 = "SELECT COL_LENGTH('planiranje.tmpJobs', 'ETA1') AS d";
+
+        /// <summary>v3.3.7 (K2): ETA po pravcu – ETA1 (dolazak), ETA2 (odlazak); ETD na relaciji se više ne prikazuje na formi (kolona ostaje).</summary>
+        public static readonly string[] KoloneEta = { "ETA1", "ETA2" };
+
         /// <summary>v3.3.6 (O): napomena korisnika po pravcu – agent je nikad ne piše; korisnik je unosi na formi.</summary>
         public static readonly string[] KoloneNapomeneKorisnika = { "NapomenaKorisnika1", "NapomenaKorisnika2" };
         public const int NajduzaNapomenaKorisnika = 1000;
@@ -39,7 +45,10 @@ namespace Saobracaj.Common
         public static string[] RucneKolone(bool imaPartnere) => RucneKolone(imaPartnere, false);
 
         /// <summary>v3.3.6 (O): i napomena korisnika po pravcu (OP_929), kada kolone postoje.</summary>
-        public static string[] RucneKolone(bool imaPartnere, bool imaNapomenuKorisnika)
+        public static string[] RucneKolone(bool imaPartnere, bool imaNapomenuKorisnika) => RucneKolone(imaPartnere, imaNapomenuKorisnika, false);
+
+        /// <summary>v3.3.7 (K2): i ETA po pravcu (OP_931), kada kolone postoje.</summary>
+        public static string[] RucneKolone(bool imaPartnere, bool imaNapomenuKorisnika, bool imaEta)
         {
             var l = new List<string>
             {
@@ -50,6 +59,7 @@ namespace Saobracaj.Common
             };
             if (imaPartnere) l.AddRange(KolonePartneraGrupa);
             if (imaNapomenuKorisnika) l.AddRange(KoloneNapomeneKorisnika);
+            if (imaEta) l.AddRange(KoloneEta);
             return l.ToArray();
         }
 
@@ -68,7 +78,10 @@ namespace Saobracaj.Common
         public static string ListaJobs(bool imaIzvor, bool imaPartnere) => ListaJobs(imaIzvor, imaPartnere, false);
 
         /// <summary>v3.3.6 (M, O – OP_929): i kolone „Posle najave“ (grupa ažurirana posle prebacivanja u najavu) i „Napomena korisnika“ (da / prazno).</summary>
-        public static string ListaJobs(bool imaIzvor, bool imaPartnere, bool imaOp929)
+        public static string ListaJobs(bool imaIzvor, bool imaPartnere, bool imaOp929) => ListaJobs(imaIzvor, imaPartnere, imaOp929, false);
+
+        /// <summary>v3.3.7 (A3, K2 – OP_931): i kolone „Pripojen“ („pripojen poslu X“ – zatvoren posao) i „ETA 1“ / „ETA 2“.</summary>
+        public static string ListaJobs(bool imaIzvor, bool imaPartnere, bool imaOp929, bool imaOp931)
         {
             string partneri = "", spojevi = "";
             if (imaPartnere)
@@ -86,6 +99,8 @@ namespace Saobracaj.Common
                 "j.Referenca AS [Referenca], j.Verzija, " + (imaIzvor ? "j.Izvor" : "N'Agent'") + " AS Izvor, j.Kreirano " +
                 (imaOp929 ? ", CASE WHEN j.IzmenjenoPosleNajave1 IS NOT NULL OR j.IzmenjenoPosleNajave2 IS NOT NULL THEN N'da' ELSE N'' END AS [Posle najave], " +
                             "CASE WHEN ISNULL(j.NapomenaKorisnika1, N'') <> N'' OR ISNULL(j.NapomenaKorisnika2, N'') <> N'' THEN N'da' ELSE N'' END AS [Napomena korisnika] " : "") +
+                (imaOp931 ? ", j.ETA1 AS [ETA 1], j.ETA2 AS [ETA 2], CASE WHEN j.PripojenPoslu IS NOT NULL THEN N'pripojen poslu ' + CAST(j.PripojenPoslu AS nvarchar(12)) " +
+                            "WHEN j.StanjeGrupe1 = N'PRIPOJEN' OR j.StanjeGrupe2 = N'PRIPOJEN' THEN N'pripojen' ELSE N'' END AS [Pripojen] " : "") +
                 "FROM planiranje.tmpJobs j " +
                 "LEFT JOIN dbo.Partnerji pl ON pl.PaSifra = j.PlatilacID " +
                 "LEFT JOIN planiranje.OP_Stanice s1 ON s1.ID = j.Stanica1ID LEFT JOIN planiranje.OP_Stanice s2 ON s2.ID = j.Stanica2ID LEFT JOIN planiranje.OP_Stanice s3 ON s3.ID = j.Stanica3ID " +

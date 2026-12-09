@@ -347,7 +347,7 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
         // pre „Netto“, „Ukupna težina“ pre „Brutto“); CER „Súly (t) – Saját / Rakomány / Elegy“, PSP „Tara vg. / Masa inc. / Masa brută“
         private static readonly (string polje, Regex rx)[] PrednostKola =
         {
-            ("tara", new Regex(@"^(tara vagona|tara vg|tara kola|eigengewicht|sajat|v ?\.? ?dara|vagon dara|wagen ?tare|wagen ?tara)\b", RegexOptions.Compiled)),
+            ("tara", new Regex(@"^(tara vagona|tara vg|tara kola|eigengewicht|sajat|v ?\.? ?dara|vagon dara|wagen ?tare|wagen ?tara|wagon ?tare|wagon ?tara)\b", RegexOptions.Compiled)),
             ("neto", new Regex(@"^(wg ?\.? ?ladung|ladung|gewicht der ladung|rakomany|masa inc|ware ?gewicht|warengewicht|masa marfii)\b", RegexOptions.Compiled)),
             ("bruto", new Regex(@"^(ukupna tezina|gesamt ?-? ?gewicht|gesamt|elegy|masa bruta)\b", RegexOptions.Compiled)),
         };
@@ -356,7 +356,7 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
         {
             ("rb", new Regex(@"^(rbr|rb|r br|redni broj|red br|no|nr|pos|lfd nr|lfn|br|sira|#)\.?$", RegexOptions.Compiled)),
             ("tara", new Regex(@"^(tara|tare|dara|tara vg|tara kola|tara vagona|eigengewicht|sajat)\b", RegexOptions.Compiled)),
-            ("neto", new Regex(@"^(neto|netto|net|masa inc|masa incarcaturii|masa robe|masa tereta|weight of goods|ladegewicht|wg ?\.? ?ladung|ladung|gewicht der ladung|rakomany)\b", RegexOptions.Compiled)),
+            ("neto", new Regex(@"^(neto|netto|net|masa inc|masa incarcaturii|masa robe|masa tereta|weight of goods|goods weight|ladegewicht|wg ?\.? ?ladung|ladung|gewicht der ladung|rakomany)\b", RegexOptions.Compiled)),
             ("bruto", new Regex(@"^(bruto|brutto|btto|gross|masa bruta|bruttogewicht|ukupna masa|ukupna tezina|gesamt|elegy|brut|toplam)\b", RegexOptions.Compiled)),
             ("osovine", new Regex(@"^(bros|br os|br\. os|broj osovina|osovin\w*|axles?|achsen?|achsz\w*|nb essieux|os|nr osii|tsz|tengely\w*)\b", RegexOptions.Compiled)),
             ("duzina", new Regex(@"^(duzina|duz|length|lup|lange|laenge|luep|lange uber puffer|lungime|hossz)\b", RegexOptions.Compiled)),
@@ -366,6 +366,57 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
             // v3.3.2 (C1, KOL-65 „Težina“: kod PRA tara, kod TOV bruto po kolima)
             ("tezina", new Regex(@"^(tezina|masa|weight|gewicht)$", RegexOptions.Compiled)),
         };
+
+        /// <summary>
+        /// v3.3.7 (K23, 3699 UID 2619 „CIT23 008NISBAR26.xlsx“): spisak „red kola + redovi kontejnera ispod“ sa kolonama Wagon tare, Container tare i Goods weight.
+        /// Za svaka kola: tara = Wagon tare; neto = zbir Goods weight + zbir Container tare svih kontejnera na tim kolima (red kola i redovi ispod do sledećih kola);
+        /// bruto = tara + neto. Red zbira („Ukupno“) za neto dobija i taru kontejnera (kao r25: 1.309.300 = 1.209.300 + 100.000).
+        /// </summary>
+        internal static void KontejneriIspodKola(List<string[]> redovi, SpisakKola spisak, Dictionary<string, string[]> redKola, Dictionary<string, int> kol, int iZaglavlja,
+                                                 Func<string, double?> broj, double fN)
+        {
+            if (iZaglavlja < 0 || !kol.TryGetValue("neto", out var iN)) return;
+            var hdr = redovi[iZaglavlja];
+            var iCt = Enumerable.Range(0, hdr.Length).FirstOrDefault(i => Regex.IsMatch(TekstUtil.Kljuc(hdr[i] ?? "").Trim(), @"^(container ?tare|container ?tara|tara kontejnera|tara tj|tara jedinice)\b"));
+            if (iCt <= 0 && !(hdr.Length > 0 && Regex.IsMatch(TekstUtil.Kljuc(hdr[0] ?? "").Trim(), @"^(container ?tare|container ?tara|tara kontejnera)\b"))) return;
+            if (!Regex.IsMatch(TekstUtil.Kljuc(hdr[iN] ?? "").Trim(), @"^(goods weight|weight of goods|masa robe)\b")) return;
+            var indeks = new Dictionary<string[], int>();
+            for (int i = 0; i < redovi.Count; i++) if (!indeks.ContainsKey(redovi[i])) indeks[redovi[i]] = i;
+            var poKolima = new List<(KolaNaSpisku k, int red)>();
+            foreach (var x in spisak.Kola) if (redKola.TryGetValue(x.Broj, out var r) && indeks.TryGetValue(r, out var ri)) poKolima.Add((x, ri));
+            if (poKolima.Count == 0) return;
+            var pocetak = new HashSet<int>(poKolima.Select(p => p.red));
+            double ukupnoCt = 0;
+            foreach (var (k, ri) in poKolima)
+            {
+                double roba = 0, ct = 0; int jedinica = 0;
+                for (int j = ri; j < redovi.Count && (j == ri || !pocetak.Contains(j)); j++)
+                {
+                    var r = redovi[j];
+                    if (j > ri && r.Any(c => BrojKola(c) != null)) break;
+                    var g = iN < r.Length ? broj(r[iN]) : null; var t = iCt < r.Length ? broj(r[iCt]) : null;
+                    if (!g.HasValue && !t.HasValue) { if (j > ri) break; continue; }
+                    if (j > ri && r.Take(Math.Min(r.Length, iCt)).Any(c => Regex.IsMatch(TekstUtil.Kljuc(c ?? ""), @"^(ukupno|total|suma|summe|insgesamt)"))) break;
+                    roba += (g ?? 0) * fN; ct += t ?? 0; jedinica++;
+                }
+                if (jedinica == 0) continue;
+                k.NetoKg = Math.Round(roba + ct, 2);
+                ukupnoCt += ct;
+                if (k.TaraKg.HasValue) k.BrutoKg = Math.Round(k.TaraKg.Value + k.NetoKg.Value, 2);
+            }
+            // red zbira ispod poslednjih kola (bez broja kola): roba + tara kontejnera = zbir neta po kolima (± 0,5 %) – neto „Ukupno“ (red zbira kolone robe
+            // je ranije odbačen kao neverovatan jer se poredi samo sa redovima kola)
+            var zbirNeto = spisak.Kola.Sum(x => x.NetoKg ?? 0);
+            var posle = poKolima.Max(p => p.red);
+            spisak.UkupnoNetoKg = null;
+            for (int j = redovi.Count - 1; j > posle && zbirNeto > 0; j--)
+            {
+                var r = redovi[j];
+                if (r.Any(c => BrojKola(c) != null)) break;
+                var g = iN < r.Length ? broj(r[iN]) : null; var t = iCt < r.Length ? broj(r[iCt]) : null;
+                if (g.HasValue && t.HasValue && Math.Abs(g.Value * fN + t.Value - zbirNeto) <= 0.005 * zbirNeto) { spisak.UkupnoNetoKg = Math.Round(g.Value * fN + t.Value); break; }
+            }
+        }
 
         /// <summary>
         /// v2.9.0: vrednosti po kolima iz kolona spiska (red zaglavlja: bar dve prepoznate kolone): tara/neto/bruto (kg; kolona sa
@@ -519,6 +570,7 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
                     else if (x.Natovarena) x.BrutoKg = Math.Round(tz * f0, 2);
                 }
             }
+            KontejneriIspodKola(redovi, spisak, redKola, kol, iZaglavlja, Broj, fN);
             // provera smisla (OCR skena pomera kolone): tara kola 8–40 t, neto 0 ili 1–100 t, bruto ≥ tara; kolona koja za većinu
             // kola nema smisla se odbacuje (bolje bez mase nego pogrešna masa)
             bool Vecina(Func<KolaNaSpisku, double?> v, Func<double, bool> ok) { var l = spisak.Kola.Select(v).Where(x => x.HasValue).Select(x => x.Value).ToList(); return l.Count == 0 || l.Count(ok) >= 0.8 * l.Count; }

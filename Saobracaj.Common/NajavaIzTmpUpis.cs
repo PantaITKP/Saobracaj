@@ -166,8 +166,9 @@ namespace Saobracaj.Common
                         cmd.Parameters.AddWithValue("@n", id.ToString(CultureInfo.InvariantCulture));
                         cmd.Parameters.AddWithValue("@r", RazlogIstorije);
                         string bn = (n.BrojNajave ?? "").Trim();
-                        string nap = n.OpisGrupe + " → najava " + id + (bn.Length > 0 ? " (" + bn + ")" : "") + " – " + (izmenio ?? "").Trim();
-                        cmd.Parameters.AddWithValue("@nap", nap.Length > 800 ? nap.Substring(0, 800) : nap);
+                        string sta = n.OpisStanica();
+                        string nap = n.OpisGrupe + " → najava " + id + (bn.Length > 0 ? " (" + bn + ")" : "") + (sta.Length > 0 ? " – stanice: " + sta : "") + " – " + (izmenio ?? "").Trim();
+                        cmd.Parameters.AddWithValue("@nap", nap.Length > 400 ? nap.Substring(0, 400) : nap);
                         cmd.ExecuteNonQuery();
                     }
                 }

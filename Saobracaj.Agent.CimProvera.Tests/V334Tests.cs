@@ -54,10 +54,11 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.IsTrue(o.Spoji, "znaci: " + string.Join(", ", o.Znaci) + " | sukobi: " + string.Join(", ", o.Sukobi));
             Assert.IsTrue(o.Znaci.Any(z => z.Contains("10/10 kola")));
             Assert.IsTrue(o.Znaci.Any(z => z.Contains("primalac dolaska = pošiljalac odlaska")));
-            // isti ID je jak znak
+            // v3.3.7 (1.1.1, 1.2): isti ID najave je samo potvrda – bez istih kola predlog para, ne spajanje
             odl.Ids = new HashSet<string> { "313" }; odl.Kola = new List<string>(); odl.Partner = null;
             var o2 = UpisUBazu.OceniPar(dol, odl);
-            Assert.IsTrue(o2.Spoji && o2.Jak, string.Join(", ", o2.Znaci));
+            Assert.IsFalse(o2.Spoji || o2.Jak, string.Join(", ", o2.Znaci));
+            Assert.IsTrue(o2.SamoPotvrda && o2.Potvrde.Any(z => z.Contains("ID najave 313")), string.Join(", ", o2.Znaci));
         }
 
         [TestMethod]
@@ -69,8 +70,12 @@ namespace Saobracaj.Agent.CimProvera.Tests
             var odl = new StranaPara { Grupa = 2, Kola = kola, Vozovi = UpisUBazu.VozoviIzTeksta("279F"), Oznake = new HashSet<string>(UpisUBazu.KljuceviPara("279F")), Datum = new DateTime(2026, 11, 28) };
             var o = UpisUBazu.OceniPar(dol, odl);
             Assert.IsFalse(o.Spoji, string.Join(", ", o.Znaci));
-            Assert.IsTrue(o.Sukobi.Any(s => s.Contains("povratak praznog voza")), string.Join("; ", o.Sukobi));
-            Assert.IsTrue(o.Sukobi.Any(s => s.Contains("sledećeg obrta")));
+            // v3.3.7 (1.1.1): sa datumima odlučuje redosled u vremenu (dolazak posle odlaska = sledeći obrt); oznaka E/F sama samo bez datuma
+            Assert.IsTrue(o.Sukobi.Any(s => s.Contains("sledećeg obrta")), string.Join("; ", o.Sukobi));
+            dol.Datum = null; odl.Datum = null;
+            var oBez = UpisUBazu.OceniPar(dol, odl);
+            Assert.IsFalse(oBez.Spoji);
+            Assert.IsTrue(oBez.Sukobi.Any(s => s.Contains("povratak praznog voza")), string.Join("; ", oBez.Sukobi));
             // 279E i 279F nisu ista oznaka voza
             Assert.IsFalse(new HashSet<string>(UpisUBazu.KljuceviPara("Train no: 279E")).Overlaps(UpisUBazu.KljuceviPara("Train no: 279F")));
         }
@@ -103,9 +108,10 @@ namespace Saobracaj.Agent.CimProvera.Tests
             var d1853 = new StranaPara { Grupa = 1, BrojKola = 30, Partner = 2331, Vozovi = UpisUBazu.VozoviIzTeksta("CUV for train no. 269 Zrenjanin - Poggio Rusco.pdf") };
             var o288 = new StranaPara { Grupa = 2, Partner = 2331, VlakR15 = v, Vozovi = UpisUBazu.VozoviIzTeksta("288F") };
             var o = UpisUBazu.OceniPar(d1853, o288);
-            // v3.3.5 (B12, odluka 2.12.): broj voza X presuđuje – 281 ≠ 269 je sukob; N = 30 sam nije znak
+            // v3.3.7 (1.2): B12 ukinut – r15 nikad nije sukob; bez brojeva kola nema spajanja (partner je samo potvrda) → predlog para
             Assert.IsFalse(o.Spoji, string.Join(", ", o.Znaci) + " | " + string.Join(", ", o.Sukobi));
-            StringAssert.Contains(string.Join("; ", o.Sukobi), "r15 odlaska: vlak br. 281");
+            Assert.IsFalse(o.Sukobi.Any(s => s.StartsWith("r15", StringComparison.Ordinal)), string.Join("; ", o.Sukobi));
+            Assert.IsTrue(o.SamoPotvrda);
             // 2605 (279E, 27 kola, povratak praznih posle 279F – posao 2157) ↔ 2606: partner i prepiska nisu dovoljni, r15 (30 vagona / vlak 281) ne potvrđuje – sukob
             var d2605 = new StranaPara { Grupa = 1, BrojKola = 27, Partner = 2331, Vozovi = UpisUBazu.VozoviIzTeksta("Train no: 279E"), Oznake = new HashSet<string>(UpisUBazu.KljuceviPara("279E")), PovratakVoza = "279E" };
             var oo = UpisUBazu.OceniPar(d2605, o288, true);
@@ -113,30 +119,32 @@ namespace Saobracaj.Agent.CimProvera.Tests
             StringAssert.Contains(string.Join("; ", oo.Sukobi), "povratak praznih");
             // (različit broj vagona iz r15 sam nije sukob – 141F „vlak 202 / 30 vagona“ uz dolazak ex130 od 28 kola, zlatni skup 1633/1643)
             var dEx130 = new StranaPara { Grupa = 1, BrojKola = 28, Partner = 2391 };
-            Assert.IsTrue(UpisUBazu.OceniPar(dEx130, new StranaPara { Grupa = 2, Partner = 2391, VlakR15 = UpisUBazu.VlakIzR15("Vlak br. 202 / 30 vagona") }).Spoji);
-            // broj praznog voza iz r15 = voz dolaska – jak znak
+            var oEx = UpisUBazu.OceniPar(dEx130, new StranaPara { Grupa = 2, Partner = 2391, VlakR15 = UpisUBazu.VlakIzR15("Vlak br. 202 / 30 vagona") });
+            Assert.IsTrue(oEx.Sukobi.Count == 0 && oEx.SamoPotvrda, string.Join("; ", oEx.Sukobi));
+            // v3.3.7: broj praznog voza iz r15 = voz dolaska – potvrda (nije jak znak)
             var d281 = new StranaPara { Grupa = 1, Vozovi = UpisUBazu.VozoviIzTeksta("Train no: 281E") };
-            Assert.IsTrue(UpisUBazu.OceniPar(d281, o288).Jak);
+            var o281 = UpisUBazu.OceniPar(d281, o288);
+            Assert.IsTrue(!o281.Jak && o281.Potvrde.Any(z => z.StartsWith("r15", StringComparison.Ordinal)), string.Join(", ", o281.Znaci));
             // r15 objašnjava promenu broja voza (136 → 54F, 2608) – nije „različita oznaka voza“
             var d2608 = new StranaPara { Grupa = 1, BrojKola = 27, Oznake = new HashSet<string>(UpisUBazu.KljuceviPara("Vlak 136")) };
             var o2609 = new StranaPara { Grupa = 2, VlakR15 = v2, Oznake = new HashSet<string>(UpisUBazu.KljuceviPara("Train no: 54F, ref. 23G124")) };
             var o3 = UpisUBazu.OceniPar(d2608, o2609);
-            Assert.IsTrue(o3.Spoji, string.Join(", ", o3.Sukobi));
+            Assert.IsTrue(o3.Sukobi.Count == 0 && o3.SamoPotvrda, string.Join(", ", o3.Sukobi));
         }
 
         [TestMethod]
         public void B_imenovana_oznaka_voza_i_dalje_daje_sukob()
         {
-            // Coal 16 / Coal 17 (v3.2) – različita oznaka imenovanog voza ostaje sukob
+            // v3.3.7 (1.1.1, 1.2): oznaka voza nikad ne razdvaja par (Coal 16 / Coal 17 više nije sukob); bez istih kola nema spajanja – predlog
             var dol = new StranaPara { Grupa = 1, Partner = 5, Oznake = new HashSet<string>(UpisUBazu.KljuceviPara("Coal 16")) };
             var odl = new StranaPara { Grupa = 2, Partner = 5, Oznake = new HashSet<string>(UpisUBazu.KljuceviPara("Coal 17")) };
             var o = UpisUBazu.OceniPar(dol, odl);
             Assert.IsFalse(o.Spoji);
-            StringAssert.Contains(string.Join("; ", o.Sukobi), "različita oznaka voza");
-            // HER-SAD 82 ↔ SAD-HER 82 – ista uparena oznaka (jak znak)
+            Assert.IsFalse(string.Join("; ", o.Sukobi).Contains("različita oznaka voza"), string.Join("; ", o.Sukobi));
+            // HER-SAD 82 ↔ SAD-HER 82 – ista uparena oznaka je potvrda (sama ne spaja)
             var o2 = UpisUBazu.OceniPar(new StranaPara { Grupa = 1, Oznake = new HashSet<string>(UpisUBazu.KljuceviPara("HER-SAD 82")) },
                                         new StranaPara { Grupa = 2, Oznake = new HashSet<string>(UpisUBazu.KljuceviPara("SAD-HER 82")) });
-            Assert.IsTrue(o2.Spoji && o2.Jak);
+            Assert.IsTrue(!o2.Spoji && o2.SamoPotvrda && o2.Potvrde.Any(z => z.StartsWith("oznaka voza", StringComparison.Ordinal)));
         }
 
         // ------------------------------------------------------------------------------------------- D3) granica bruta po osovinama
@@ -161,7 +169,10 @@ namespace Saobracaj.Agent.CimProvera.Tests
             c.R23 = new TekstRubrika { Tekst = "X", Status = StatusRubrike.Popunjeno, Pouzdanost = 0.95 };
             c.R21 = new NaznacenjeRobe { Tekst = "80, UN 1830 SÜLFÜRİK ASİT, 8, PG II - EMPTY TANK CONTAINER, LAST PRODUCT 80 UN 1830", Status = StatusRubrike.Popunjeno, Pouzdanost = 0.9 };
             var (rid, odobrenje, bezUn) = PosaoIzDokumenata.RidPodaci(c);
-            Assert.AreEqual("UN 1830 kl. 8 Kemler 80 PG II", rid);
+            // v3.3.7 (1.1.6): RIDBroj „Kemler/UN“; klasa i PG u napomeni (RidOpis)
+            Assert.AreEqual("80/1830", rid);
+            StringAssert.Contains(PosaoIzDokumenata.RidOpis(c), "klasa 8");
+            StringAssert.Contains(PosaoIzDokumenata.RidOpis(c), "PG II");
             Assert.IsFalse(bezUn);
             Assert.IsNull(odobrenje);
             // r23 označen, a UN broja nema → INTERNO (bezUn), RIDBroj prazan
