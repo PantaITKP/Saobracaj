@@ -1692,5 +1692,5 @@ Uzrok: tri greške kruga 3.2.1 su iste vrste – kasniji dokument je brisao ili 
 - Spisak koji je drugi deo voza postojećeg posla dopunjuje njegovu teretnicu (zbir ≤ broj kola grupe); bez toga ostaje teretnica bez posla + INTERNO.
 - r25 drugog reda veličine ne odbacuje usklađen CIT 23 (CIT 23 merodavan, 2.12.).
 - Prekinuta obrada maila se javlja odmah (INTERNO), mail se ponavlja.
-- Ključ posla „ref:<r8>|otpravna|uputna“ (r62 nije sigurno pročitana) nije ključ istog lista: referenca je često broj ugovora/ponude zajednički za sve vozove relacije (KP 42/26 za ALRO vozove 06 i 07). Veza po njemu prolazi provere drugih stanica i drugog obrta (> 4 dana) kao ostale slabe veze (R-L363, UID 2863 → 2546).
+- Ključ posla „ref:<r8>|otpravna|uputna“ (r62 nije sigurno pročitana) nije ključ istog lista: referenca je često broj ugovora/ponude zajednički za sve vozove relacije (KP 42/26 za ALRO vozove 06 i 07). Veza po njemu prolazi provere drugih stanica i drugog obrta kao ostale slabe veze (R-L363, UID 2863 → 2546); referenca koja je broj voza (284F) ostaje jaka veza (3.3.6 K8).
 

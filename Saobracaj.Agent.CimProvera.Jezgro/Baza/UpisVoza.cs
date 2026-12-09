@@ -367,8 +367,15 @@ namespace Saobracaj.Agent.CimProvera.Baza
         // ------------------------------------------------------------------------------------------- posao voza
 
         /// <summary>Posao kome pripada tovarni list sa ključem: ključ posla, dokument sa tim ključem, ili zapis TL u poslu.</summary>
-        /// <summary>v3.3.8 (R-L363): ključ posla sastavljen od reference i relacije („ref:…“) nije ključ istog lista.</summary>
-        internal static bool VezaPoReferenci(string kljuc) => kljuc != null && kljuc.StartsWith("ref:", StringComparison.Ordinal);
+        /// <summary>v3.3.8 (R-L363): ključ posla sastavljen od reference i relacije („ref:…“) nije ključ istog lista kada referenca nije broj voza
+        /// (KP 42/26 = broj ugovora, zajednički za sve vozove relacije). Referenca koja je broj voza (284F) ostaje jaka veza (3.3.6 K8).</summary>
+        internal static bool VezaPoReferenci(string kljuc)
+        {
+            if (kljuc == null || !kljuc.StartsWith("ref:", StringComparison.Ordinal)) return false;
+            var kraj = kljuc.IndexOf('|');
+            var referenca = kraj > 4 ? kljuc.Substring(4, kraj - 4) : kljuc.Substring(4);
+            return ExcelCitac.BrojVozaIzReference(referenca).Length == 0;
+        }
 
         private int? PosaoPoKljucu(string kljuc)
         {

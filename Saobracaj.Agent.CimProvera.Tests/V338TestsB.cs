@@ -292,6 +292,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.IsTrue(UpisUBazu.VezaPoReferenci("ref:KP4226|391|1350"), "referenca KP 42/26 je ista za sve vozove ALRO");
             Assert.IsFalse(UpisUBazu.VezaPoReferenci("r62:72 0044 123456"));
             Assert.IsFalse(UpisUBazu.VezaPoReferenci(null));
+            Assert.IsFalse(UpisUBazu.VezaPoReferenci("ref:284F|231|480"), "referenca = broj voza 284F ostaje jaka veza (3.3.6 K8, UID 1617 + 2169)");
             var kod = Kod("Saobracaj.Agent.CimProvera.Jezgro", "Baza", "UpisVoza.cs");
             StringAssert.Contains(kod, "veza = (VezaPoReferenci(l.P.KljucPosiljke) ? \"referenca i relacija \" : \"ključ \") + l.P.KljucPosiljke;");
             StringAssert.Contains(kod, "!veza.StartsWith(\"ključ\", StringComparison.Ordinal) && !noviPosloviMaila.Contains(id.Value) && DrugiObrt(");
