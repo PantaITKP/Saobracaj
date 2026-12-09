@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <!--
     v3.0: jezgro CimProvera – klasifikacija, OCR, pravila, PRIMER, odgovor, dosije, upis poslova, tok obrade poruke.
@@ -14,7 +14,7 @@
     <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>
     <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
-    <Version>3.3.7</Version>
+    <Version>3.3.8</Version>
   </PropertyGroup>
 
   <ItemGroup>

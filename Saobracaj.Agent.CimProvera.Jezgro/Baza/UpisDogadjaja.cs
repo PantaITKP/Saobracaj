@@ -29,6 +29,15 @@ namespace Saobracaj.Agent.CimProvera.Baza
         /// (3) broj voza ili referenca; (4) relacija iz naslova + datum (± 5 dana). Veza je sigurna samo kada korak daje JEDAN posao;
         /// inače se nastavlja, a nađeni poslovi su kandidati.
         /// </summary>
+        /// <summary>v3.3.8 (C4): partner (naziv iz Partnerji) je naveden u tekstu maila – bar jedna značajna reč naziva (≥ 5 slova, nije pravna forma ni opšta reč) kao reč teksta.</summary>
+        internal static bool PartnerUTekstu(string naziv, string tekst)
+        {
+            if (string.IsNullOrWhiteSpace(naziv) || string.IsNullOrWhiteSpace(tekst)) return false;
+            var t = " " + Regex.Replace(Saobracaj.Common.Text.TekstUtil.Kljuc(tekst), @"[^a-z0-9]+", " ") + " ";
+            var opste = new HashSet<string> { "logistics", "logistik", "logistika", "transport", "trans", "cargo", "rail", "railway", "railways", "group", "holding", "trading", "spedition", "doo", "d.o.o", "gmbh", "kft", "s.r.o", "beograd", "srbija", "serbia", "international", "service", "services" };
+            return Regex.Split(Saobracaj.Common.Text.TekstUtil.Kljuc(naziv), @"[^a-z0-9]+").Where(w => w.Length >= 5 && !opste.Contains(w)).Any(w => t.Contains(" " + w + " "));
+        }
+
         internal (int? id, string veza, List<string> kandidati) PosaoZaDogadjaje(MailZaUpis m)
         {
             var kandidati = new List<string>();
@@ -146,6 +155,34 @@ namespace Saobracaj.Agent.CimProvera.Baza
                     if (r.id.HasValue) return r;
                 }
             }
+            // (5) v3.3.8 (C4 / K18 / W9: „telekomanda u kvaru Golubinci–Šid, postavka u Kukujevce“ → Eurolog, GP Rail „voz 45895 stigao u Šid“): stanica događaja +
+            // pošiljalac / primalac / platilac posla naveden u mailu – samo otvoren posao tekućeg obrta (grupa čeka, posao iz poslednjih 20 dana), tačno jedan
+            {
+                var staniceDog = new HashSet<int>(m.Dogadjaji.Where(d => d.MestoID.HasValue).Select(d => d.MestoID.Value));
+                if (pk != null)
+                    foreach (var d in m.Dogadjaji.Where(d => !d.MestoID.HasValue && (d.MestoTekst ?? "").Length >= 3))
+                        if (pk.Stanica(d.MestoTekst) is Pogodak ps && ps.Id.HasValue && ps.Pouzdanost >= 90) staniceDog.Add(ps.Id.Value);
+                if (staniceDog.Count > 0)
+                {
+                    var tekst = (m.Posiljalac ?? "") + " " + (m.Naslov ?? "") + " " + (m.Telo ?? "");
+                    var poStanici = new List<int>(); var poPartneru = new List<int>();
+                    var sp = string.Join(",", staniceDog);
+                    using (var cmd = Komanda(@"SELECT j.ID, ISNULL(p1.PaNaziv, '') + '|' + ISNULL(p2.PaNaziv, '') + '|' + ISNULL(p3.PaNaziv, '') + '|' + ISNULL(p4.PaNaziv, '') + '|' + ISNULL(p5.PaNaziv, '')
+FROM planiranje.tmpJobs j
+LEFT JOIN dbo.Partnerji p1 ON p1.PaSifra = j.PosiljalacID1 LEFT JOIN dbo.Partnerji p2 ON p2.PaSifra = j.PrimalacID1 LEFT JOIN dbo.Partnerji p3 ON p3.PaSifra = j.PosiljalacID2
+LEFT JOIN dbo.Partnerji p4 ON p4.PaSifra = j.PrimalacID2 LEFT JOIN dbo.Partnerji p5 ON p5.PaSifra = j.PlatilacID
+WHERE j.Kreirano >= DATEADD(day, -20, @t) AND j.Kreirano <= DATEADD(day, 1, @t) AND (ISNULL(j.StanjeGrupe1, '') = 'CEKA' OR ISNULL(j.StanjeGrupe2, '') = 'CEKA')
+  AND (j.Stanica1ID IN (" + sp + ") OR j.Stanica2ID IN (" + sp + ") OR j.Stanica3ID IN (" + sp + ") OR j.OtpravnaID IN (" + sp + ") OR j.UputnaID IN (" + sp + "))" + Iz("j") + Aktivan("j"), "@t", m.Primljeno))
+                    using (var rd = cmd.ExecuteReader())
+                        while (rd.Read())
+                        {
+                            poStanici.Add(rd.GetInt32(0));
+                            if (rd.GetString(1).Split('|').Any(n => PartnerUTekstu(n, tekst))) poPartneru.Add(rd.GetInt32(0));
+                        }
+                    if (poPartneru.Distinct().Count() == 1) return (poPartneru[0], "stanica događaja + partner posla u mailu (tekući obrt)", new List<string>());
+                    foreach (var j in poStanici.Distinct().Take(5)) kandidati.Add("posao " + j + ": stanica događaja" + (poPartneru.Contains(j) ? " + partner" : "") + " (tekući obrt)");
+                }
+            }
             return (null, null, kandidati.Distinct().Take(10).ToList());
         }
 
@@ -186,9 +223,17 @@ namespace Saobracaj.Agent.CimProvera.Baza
             {
                 if (TekuciObrt(ids, datumPosla, m.Primljeno) is int tek) return (tek, poOznaci.First(x => x.id == tek).opis + " (tekući obrt – posao iz poslednja 4 dana)", ids);
             }
+            // v3.3.8 (W9): broj voza (šatl vozi isti broj) ide samo na posao tekućeg obrta – jedini posao tog broja menjan pre više od 7 dana je kandidat, ne veza
+            if (ids.Count == 1 && poOznaci.First().opis.StartsWith("broj voza", StringComparison.Ordinal)
+                && !IstiObrt(datumPosla.TryGetValue(ids[0], out var dp1) ? dp1 : (DateTime?)null, m.Primljeno))
+                return ((int?)null, null, ids);
             return ids.Count == 1 ? (ids[0], poOznaci.First().opis, ids) : ((int?)null, null, ids);
 
         }
+
+        /// <summary>v3.3.8 (W9): posao je iz tekućeg obrta – menjan/otvoren u poslednjih 7 dana pre maila (ili do dan posle).</summary>
+        internal static bool IstiObrt(DateTime? datumPosla, DateTime primljeno) =>
+            datumPosla.HasValue && datumPosla.Value >= primljeno.AddDays(-7) && datumPosla.Value <= primljeno.AddDays(1);
 
         /// <summary>v3.3.5 (C10): od više poslova istog broja voza (šatl) – jedini posao menjan/otvoren u poslednja 4 dana pre maila; inače null.</summary>
         internal static int? TekuciObrt(IEnumerable<int> ids, IDictionary<int, DateTime> datumPosla, DateTime primljeno)

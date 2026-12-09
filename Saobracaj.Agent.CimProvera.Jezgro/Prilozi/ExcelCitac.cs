@@ -26,8 +26,20 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
         private static readonly string[] InterniKljucevi = { "k200", "k-200", "kol65", "kol-65", "teretnica", "propratnica" };
 
         /// <summary>Vrsta po imenu fajla (interni obrasci KP, najava) ili null.</summary>
+        /// <summary>
+        /// v3.3.8 (W1, UID 2885 / 2912 „CIM instrukci… Smederevo- Eperjeske KP.xlsx“): instrukcija / nalog KP-u za ispostavljanje tovarnog lista nije tovarni list –
+        /// ne proverava se po rubrikama, ništa ne ide pošiljaocu, ne otvara posao bez kola (INTERNO). Višejezično, po imenu fajla ili naslovu.
+        /// </summary>
+        internal static bool InstrukcijaZaCim(string tekst)
+        {
+            var t = " " + TekstUtil.Kljuc(tekst ?? "") + " ";
+            return Regex.IsMatch(t, @"(?<!\p{L})(?:(?:cim|cuv)\s*-?\s*(?:instrukc|instukc|intrukc|istrukc|instrukt|utasitas)\p{L}*|(?:instrukc|instukc|intrukc|istrukc)\p{L}*\s+(?:za\s+)?(?:cim|cuv|ispostavlj\p{L}*|izdavanj\p{L}*)|(?:cim|cuv)\s+instructions?|instructions?\s+(?:for\s+)?(?:the\s+)?(?:cim|cuv|consignment\s+note)|versandauftrag|frachtbriefdaten|frachtbrief\s*-?\s*(?:auftrag|anweisung)|cim\s*-?\s*(?:auftrag|anweisung)|uputstv\p{L}*\s+za\s+(?:cim|ispostavlj\p{L}*)|upute?\s+za\s+cim|instrukcje\s+(?:do\s+)?(?:listu\s+przewozowego\s+)?cim|pokyny\s+(?:k|pro)\s+cim)(?!\p{L})");
+        }
+
         internal static string TipPoImenu(string naziv)
         {
+            // v3.3.8 (W1): instrukcija za CIM po imenu fajla – uputstvo (pre najave: „Instrukcije … najava“ je i dalje instrukcija)
+            if (InstrukcijaZaCim(Path.GetFileNameWithoutExtension(naziv ?? ""))) return TipDokumenta.Uputstvo;
             var ime = TekstUtil.Kljuc(Path.GetFileNameWithoutExtension(naziv ?? "")).Replace(" ", "");
             if (InterniKljucevi.Any(k => ime.Contains(k.Replace("-", "")))) return TipDokumenta.Interni;
             var putanja = TekstUtil.Kljuc(naziv ?? "");
@@ -56,12 +68,17 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
                     return a;
                 }
             }
+            if (tip == TipDokumenta.Uputstvo)
+                return new List<Dokument> { new Dokument { Tip = tip, Strane = { 1 }, Opis = OpisInstrukcije, Fajl = p.Naziv, Izvor = "excel" } };
             if (tip != null)
                 return new List<Dokument> { new Dokument { Tip = tip, Strane = { 1 }, Opis = tip == TipDokumenta.Interni ? "interni obrazac KP (po imenu fajla)" : "najava (po imenu fajla)", Fajl = p.Naziv, Izvor = "excel",
                     // registar R-L217 (UID 1732 HŽ „Kopija Nova najava KP.xlsx“): i najava prepoznata po imenu nosi tekst (događaj predaje, dužina voza)
                     TekstNajave = tip == TipDokumenta.Najava && redovi != null ? TekstNajave(redovi) : "" } };
             return AnalizaRedova(redovi, kp, p.Naziv, "excel", "Excel");
         }
+
+        /// <summary>v3.3.8 (W1): opis dokumenta instrukcije za CIM (UpisUBazu ga prepoznaje za INTERNO).</summary>
+        internal const string OpisInstrukcije = "instrukcija za CIM (nalog za ispostavljanje tovarnog lista – nije tovarni list)";
 
         /// <summary>v3.3.2 (E2): tekst najave – redovi „natpis | vrednost“ (prvih 80 redova).</summary>
         private static string TekstNajave(List<string[]> redovi) =>

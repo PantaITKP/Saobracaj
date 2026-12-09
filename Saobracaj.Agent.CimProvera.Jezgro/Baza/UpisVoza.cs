@@ -367,6 +367,16 @@ namespace Saobracaj.Agent.CimProvera.Baza
         // ------------------------------------------------------------------------------------------- posao voza
 
         /// <summary>Posao kome pripada tovarni list sa ključem: ključ posla, dokument sa tim ključem, ili zapis TL u poslu.</summary>
+        /// <summary>v3.3.8 (R-L363): ključ posla sastavljen od reference i relacije („ref:…“) nije ključ istog lista kada referenca nije broj voza
+        /// (KP 42/26 = broj ugovora, zajednički za sve vozove relacije). Referenca koja je broj voza (284F) ostaje jaka veza (3.3.6 K8).</summary>
+        internal static bool VezaPoReferenci(string kljuc)
+        {
+            if (kljuc == null || !kljuc.StartsWith("ref:", StringComparison.Ordinal)) return false;
+            var kraj = kljuc.IndexOf('|');
+            var referenca = kraj > 4 ? kljuc.Substring(4, kraj - 4) : kljuc.Substring(4);
+            return ExcelCitac.BrojVozaIzReference(referenca).Length == 0;
+        }
+
         private int? PosaoPoKljucu(string kljuc)
         {
             if (string.IsNullOrEmpty(kljuc)) return null;
@@ -1091,7 +1101,9 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
                 cit18Bez = "CIT 18 – otkačena kola " + (kolaCit.Length > 0 ? kolaCit : "(broj kola nije pročitan)") + " (" + string.Join(", ", voz.Listovi.Select(x => x.Oznaka)) + ")";
             }
             int? id = null; var veza = "";
-            foreach (var l in voz.Listovi) { id = PosaoPoKljucu(l.P.KljucPosiljke); if (id != null) { veza = "ključ " + l.P.KljucPosiljke; break; } }
+            // v3.3.8 (R-L363, UID 2863 voz 7 → posao 2546 voz 6): ključ „ref:<r8>|otpravna|uputna“ nije isti list – referenca je često broj ugovora / ponude
+            // (KP 42/26) zajednički za sve vozove relacije; veza po njemu je slaba i prolazi proveru drugih stanica i drugog obrta kao ostale veze
+            foreach (var l in voz.Listovi) { id = PosaoPoKljucu(l.P.KljucPosiljke); if (id != null) { veza = (VezaPoReferenci(l.P.KljucPosiljke) ? "referenca i relacija " : "ključ ") + l.P.KljucPosiljke; break; } }
             // v3.0.1 (3.5, YU DIN UID 54): dosije je prepoznao isti tovarni list iz ranijeg maila – mail ide u posao tog maila i kada je r62 nesiguran
             if (id == null)
                 foreach (var l in voz.Listovi.Where(x => !string.IsNullOrEmpty(x.P.DosijeVeza)))
@@ -1543,7 +1555,8 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
                 Grupa = smer, Kola = kola0, BrojKola = voz.Listovi.Sum(x => x.BrojKola), Partner = partner0, Ponuda = ponuda0, Ids = ids0, Oznake = parovi0,
                 Vozovi = new HashSet<string>(voz.Listovi.SelectMany(x => VozoviIzTeksta((x.P.V.TryGetValue("Referenca", out var rv) ? rv as string : "") + " " + x.P.BrojVoza + " " + x.Oznaka))),
                 VlakR15 = voz.Listovi.SelectMany(x => x.P.VlakR15 ?? new List<(string broj, int kola)>()).Distinct().ToList(),
-                Datum = datumi0.Count > 0 ? (smer == 2 ? datumi0.Min() : datumi0.Max()) : (DateTime?)null,
+                // v3.3.8 (A1): ista hronologija kao noćna provera – bez datuma dokumenta datum prijema maila
+                Datum = datum0,
             };
             if (smer == 1) strana0.PovratakVoza = PovratakVoza(strana0.Vozovi, null);
             var pogodci = new List<(int id, string opis, bool jak)>();
@@ -1592,6 +1605,18 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
                 // v3.3.7 (1.1.1): oznaka voza, ID najave, r15 i prepiska su samo potvrda – bez istih kola (ili partnera/ponude) samo predlog + INTERNO
                 if (oc.SamoPotvrda) { potvrde.Add("posao " + k.id + ": " + string.Join(", ", oc.Znaci)); continue; }
                 if (!oc.Spoji) continue;
+                // v3.3.8 (A1): ista odluka para kao noćna provera – bez poznatog datuma kandidata nema spajanja; evidencija izlaska istih kola između
+                if (!pk0.Datum.HasValue)
+                {
+                    sukobi.Add("posao " + k.id + ": " + string.Join(", ", oc.Znaci) + ", ali datum posla nije poznat – hronologija se ne može proveriti");
+                    continue;
+                }
+                var sam = new PosaoZaPar { Id = -1, Grupa = smer, Datum = datum0, Kola = kola0.Where(x => x.Length == 12).Distinct().ToList() };
+                if (EvidencijaIzlaska(smer == 1 ? sam : pk0, smer == 1 ? pk0 : sam) is string evU)
+                {
+                    sukobi.Add("posao " + k.id + ": " + string.Join(", ", oc.Znaci) + ", ali " + evU);
+                    continue;
+                }
                 pogodci.Add((k.id, string.Join(", ", oc.Znaci) + (oc.Napomene.Count > 0 ? "; " + string.Join("; ", oc.Napomene) : "") + ", Stanica2 " + Ime(st2), oc.Jak));
             }
             foreach (var x in premestanje) ishod.Interno.Add("Grupa " + smer + ": ista kola kao " + x + " – moguće premeštanje kola, potreban poseban posao (nije spojeno).");
@@ -2178,6 +2203,22 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
                 : ("dužina sa spiska " + dn.ToString("N1", sr) + " m, upisano " + ds.ToString("N1", sr) + " m (razlika veća od 1 %) – upisan spisak; proveriti", false);
         }
 
+        /// <summary>v3.3.8 (E5 / AU7): spisak sa sve tri mase usklađen sam sa sobom (bruto = neto + tara ± 0,5 %).</summary>
+        internal static bool SpisakUskladjen(object neto, object tara, object bruto)
+        {
+            if (!(neto is decimal n && tara is decimal t && bruto is decimal b) || n <= 0 || t <= 0 || b <= 0) return false;
+            return Math.Abs(b - (n + t)) <= 0.005m * b;
+        }
+
+        /// <summary>v3.3.8 (E5 / AU7): r25 drugog reda veličine od spiska (van 1 %–300 %) – tekst za INTERNO (upisuje se spisak); null kada je u redu.</summary>
+        internal static string RedVelicineR25(double spisakKg, double r25Kg)
+        {
+            if (!(spisakKg > 0 && r25Kg > 0) || (spisakKg >= 0.01 * r25Kg && spisakKg <= 3 * r25Kg) && (r25Kg >= 0.01 * spisakKg && r25Kg <= 3 * spisakKg)) return null;
+            var sr = CultureInfo.GetCultureInfo("sr-Latn-RS");
+            return "r25 tovarnog lista " + (r25Kg / 1000).ToString("N3", sr) + " t i spisak kola (CIT 23) " + (spisakKg / 1000).ToString("N3", sr)
+                   + " t se razlikuju za red veličine – upisan spisak (CIT 23, usklađen: bruto = neto + tara); proveriti r25 (jedinica t / kg, OCR).";
+        }
+
         /// <summary>v3.3.7 (K-MASA, pravilo 1.1.2 – 8.12.): spisak (CIT 23) i r25 se razlikuju za više od 0,5 % → INTERNO sa obe vrednosti (upisuje se CIT 23).</summary>
         internal static bool RazlikaMaseInterno(double spisakKg, double r25Kg) => r25Kg > 0 && spisakKg > 0 && Math.Abs(spisakKg - r25Kg) > 0.005 * r25Kg;
 
@@ -2258,6 +2299,13 @@ WHERE t.ID IN (@a, @b) AND d.TipDokumenta IN ('cim', 'cuv', 'kopija_lista')", "@
         }
 
         /// <summary>v3.2.1 (17.10): izvor upisa spiska važi samo dok se upisuje ovaj spisak.</summary>
+        /// <summary>
+        /// v3.3.7.1 (Q1): neto grupe je upisan kao masa robe tovarnih jedinica (poreklo „… (v3.3.6 Q1)“), a novi spisak nema masu robe – mase grupe se ne menjaju.
+        /// Čista funkcija (test V3371: UID 2776 pa UID 2791).
+        /// </summary>
+        internal static bool ZadrziMasuRobe(double? netoRobeNovogKg, string porekloNeta) =>
+            !(netoRobeNovogKg > 0) && porekloNeta != null && (porekloNeta.Contains("neto posla je masa robe") || (porekloNeta.Contains("Q1)") && porekloNeta.IndexOf("masa robe", StringComparison.OrdinalIgnoreCase) >= 0));
+
         private void PosaoIzTeretnice(int jobId, int tid, int? dokId, string razlog, IshodUpisa ishod, SpisakKola izvorni = null)
         {
             try { PosaoIzTeretniceUpis(jobId, tid, dokId, razlog, ishod, izvorni); }
@@ -2437,6 +2485,16 @@ WHERE t.ID IN (@a, @b) AND d.TipDokumenta IN ('cim', 'cuv', 'kopija_lista')", "@
             else foreach (var k in KoloneGrupe) { p.V.Remove(k + "2"); p.Poreklo.RemoveAll(x => x.Kolona == k + "2"); }
             Izvrsi("UPDATE planiranje.tmpTeretnica SET Grupa = @g WHERE ID = @t", "@g", (byte)grupa, "@t", tid);
             var g0 = grupa.ToString();
+            // v3.3.7.1 (Q1, UID 2791 → posao 1794/3710: Neto1 624,392 → 858,614, Tara1 867,722 → 633,5): neto upisan kao masa robe tovarnih jedinica ostaje –
+            // kasniji spisak bez mase robe („Netto“ TJ = roba + tara TJ) ne menja neto, taru i bruto te grupe
+            if (ZadrziMasuRobe(s.NetoRobeKg, Skalar("SELECT TekstIzDokumenta FROM planiranje.tmpJobsPolje WHERE JobID = @j AND TeretnicaID IS NULL AND Kolona = @k", "@j", jobId, "@k", "Neto" + g0) as string)
+                && p.V.Keys.Any(k => k == "Neto" + g0 || k == "Tara" + g0 || k == "Bruto" + g0))
+            {
+                foreach (var k in new[] { "Neto" + g0, "Tara" + g0, "Bruto" + g0 }) { p.V.Remove(k); p.Poreklo.RemoveAll(x => x.Kolona == k); }
+                var tq = "Posao " + jobId + ", grupa " + g0 + ": neto je masa robe tovarnih jedinica (Q1) – spisak bez mase robe ne menja neto, taru i bruto (v3.3.7.1)";
+                ishod.Napomene.Add(tq);
+                Istorija(jobId, tid, null, null, null, dokId, razlog, tq);
+            }
 
             // NHM sa spiska samo kada ga spisak ima; iste 4 cifre kao NHM posla ne menjaju podgrupu iz tovarnog lista
             if (!s.Kola.Any(k => k.Nhm.Length > 0)) { p.V.Remove("NHM1"); p.V.Remove("NHM2"); }
@@ -2659,8 +2717,18 @@ WHERE t.ID IN (@a, @b) AND d.TipDokumenta IN ('cim', 'cuv', 'kopija_lista')", "@
             // usklađen sam sa sobom (bruto = neto + tara ± 0,5 %) ili nema sve tri mase – pogrešno pročitan r25 ne odbacuje ispravan spisak
             var r25Uskladjen = gr.Count < grupa || !(SaMasama(gr[grupa - 1]).All(z => z.Neto > 0 && z.Tara > 0 && z.Bruto > 0))
                                || Math.Abs(SaMasama(gr[grupa - 1]).Sum(z => z.Bruto.Value) - SaMasama(gr[grupa - 1]).Sum(z => z.Neto.Value + z.Tara.Value)) <= 0.005 * SaMasama(gr[grupa - 1]).Sum(z => z.Bruto.Value);
+            // v3.3.8 (E5 / AU7, UID 1258 / 1319: r25 „011100 tons“ pročitano 11,1 t, spisak zatvoren na 1.100 / 495 / 1.595 t): spisak (CIT 23) usklađen sam sa sobom
+            // (bruto sa spiska = neto + tara ± 0,5 %) je merodavan – r25 drugog reda veličine ga ne odbacuje; razlika ide u INTERNO (ne u upis)
+            var spisakUskladjen = brutoSaSpiska && SpisakUskladjen(p.V.TryGetValue("Neto" + g0, out var un0) ? un0 : null, p.V.TryGetValue("Tara" + g0, out var ut0) ? ut0 : null,
+                                                                   p.V.TryGetValue("Bruto" + g0, out var ub0) ? ub0 : null);
+            if (spisakUskladjen && p.V.TryGetValue("Neto" + g0, out var nspR) && nspR is decimal nsR && nsR > 0 && r25 > 0 && RedVelicineR25((double)nsR * 1000, r25) is string rv)
+            {
+                var tR = "Posao " + jobId + ", grupa " + g0 + ": " + rv;
+                ishod.Napomene.Add(tR); if (!ishod.Interno.Contains(tR)) ishod.Interno.Add(tR);
+                Istorija(jobId, tid, "Neto" + g0, null, null, dokId, razlog, PodaciPosla.Skrati(tR, 400));
+            }
             if (p.V.TryGetValue("Neto" + g0, out var nsp0) && nsp0 is decimal ns0 && ns0 > 0
-                && PosaoIzDokumenata.NesmislenNeto((double)ns0 * 1000, kolaSpisak, p.Grupe.Count > 0 && p.Grupe[Math.Min(grupa, p.Grupe.Count) - 1].prazna, r25 > 0 && r25Uskladjen ? r25 : (double?)null) is string bez)
+                && PosaoIzDokumenata.NesmislenNeto((double)ns0 * 1000, kolaSpisak, p.Grupe.Count > 0 && p.Grupe[Math.Min(grupa, p.Grupe.Count) - 1].prazna, r25 > 0 && r25Uskladjen && !spisakUskladjen ? r25 : (double?)null) is string bez)
             {
                 p.V.Remove("Neto" + g0); p.Poreklo.RemoveAll(x => x.Kolona == "Neto" + g0);
                 // v3.2.5 (D, 1734): bruto izračunat iz odbačenog neta (neto + tara) se takođe ne upisuje
