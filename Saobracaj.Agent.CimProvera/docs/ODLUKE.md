@@ -1676,3 +1676,10 @@ Uzrok: tri greške kruga 3.2.1 su iste vrste – kasniji dokument je brisao ili 
 - **Granica prema Crnoj Gori (7.12.):** Vrbnica gr. (802), ne 277 Prijepolje teretna (3.3.6 K2/Q2 povučeno).
 - **Isti list u dva šablona (K14):** isti CUV pročitan po dva šablona u istom PDF-u je jedan list; merodavno čitanje je ono sa više sidara šablona.
 
+
+### 17.25 v3.3.7.1 – noćna provera spaja samo ono što bi spojio upis (PROMPT_v3.3.8 A, 9.12.)
+
+- Jedna odluka para (OceniPar + datum grupe + evidencija izlaska) za upis pri obradi, proveru posle upisa i noćnu proveru. Datum grupe: datum dokumenta, inače datum prijema (teretnica, list posla, mail). Bez datuma nema spajanja (predlog).
+- Evidencija izlaska: list, teretnica ili posao sa ≥ 80 % istih kola, datum strogo između dolaska i odlaska. Posao bez zajedničkih kola nije evidencija.
+- Noćna provera dodatno ne spaja šatl sa istim kolima u drugom obrtu i zaštićene poslove (najava, ručne izmene, ručna provera, sumnjiva teretnica) – predlog + INTERNO.
+- Q1: neto = masa robe TJ ostaje i kada stigne spisak bez mase robe.

@@ -99,6 +99,8 @@ namespace Saobracaj.Agent.CimProvera
                 if (a.Count > 0 && a[0] == "validate") return Validate(cfg, log, a.Skip(1).ToList());
                 // v3.1 (tačka 3): provera ispravki na folderu .msg/.eml (bez GUI-ja, bez slanja; upis Izvor = 'Provera', posle izveštaja se briše)
                 if (a.Count > 0 && a[0] == "--proveri-folder") return ProveraFoldera.Pokreni(cfg, log, a);
+                // v3.3.7.1: noćna provera parova nad bazom (Izvor Agent) bez izmena – ROLLBACK na kraju, prilozi se ne premeštaju; ispisuje šta bi spojila
+                if (a.Count > 0 && a[0] == "--nocna-provera-suvo") return NocnaProveraSuvo(cfg, log, a);
                 if (a.Count >= 2 && a[0] == "--proveri-folder-radnik") return ProveraFoldera.Radnik(a[1]);
                 // v3.1 (tačka 4): paket za Claude iz analiza agenta – paket-claude --od yyyy-MM-dd [--do yyyy-MM-dd] [--izlaz folder]
                 if (a.Count > 0 && a[0] == "paket-claude") return PaketAgenta(cfg, a);
@@ -362,7 +364,7 @@ namespace Saobracaj.Agent.CimProvera
             // v3.1: provera foldera i paket za Claude nikad ne šalju mail
             || a[0] == "--proveri-folder" || a[0] == "--proveri-folder-radnik" || a[0] == "paket-claude"
             // v3.2: unos API ključa i probni poziv nikad ne šalju mail
-            || a[0] == "--postavi-api-kljuc" || a[0] == "--proba-api"
+            || a[0] == "--postavi-api-kljuc" || a[0] == "--proba-api" || a[0] == "--nocna-provera-suvo"
             // v3.2: provera sandučeta (samo čitanje)
             || a[0] == ProveraSanduceta.Komanda
             // v3.2.3 (B7): prilozi iz arhive u folder posla – nikad ne šalje mail
@@ -383,6 +385,22 @@ namespace Saobracaj.Agent.CimProvera
             ["--popuni-priloge"] = (c, l) => PopuniPriloge(c, l, false),
             ["--popuni-priloge-suvo"] = (c, l) => PopuniPriloge(c, l, true),
         };
+
+        /// <summary>v3.3.7.1: noćna provera parova na suvo – [--izvor Agent|Alat|Provera] (podrazumevano Agent); ROLLBACK, bez premeštanja priloga.</summary>
+        internal static int NocnaProveraSuvo(AgentConfig cfg, Log log, IList<string> a)
+        {
+            // v3.3.8: na laptopu i konekcija korisnika (%LOCALAPPDATA%\...\Konekcija.dpapi), kao --proveri-folder
+            var kon = ProveraFoldera.Konekcija(cfg);
+            if (string.IsNullOrEmpty(kon)) { Console.WriteLine("GREŠKA nema konekcije (Konekcija.dpapi) – ništa nije urađeno."); return 2; }
+            var i = a.IndexOf("--izvor");
+            var izvor = i >= 0 && i + 1 < a.Count ? a[i + 1] : "Agent";
+            var up = new Baza.UpisUBazu(kon, log, null) { Izvor = izvor, PriloziFolder = null };
+            var iu = up.ProveriSveParove(true);
+            Console.WriteLine("NOCNA PROVERA NA SUVO (Izvor " + izvor + ", ROLLBACK): spojilo bi " + iu.SpojenihParova + ", predloga para " + iu.PredloziPara);
+            foreach (var s in iu.SpajanjaParova) Console.WriteLine("SPOJILO BI: " + s);
+            foreach (var s in iu.Interno) Console.WriteLine("INTERNO: " + s);
+            return 0;
+        }
 
         /// <summary>
         /// v3.2.3 (B7): prilozi za poslove koje je agent već otvorio (Izvor = 'Agent') – iz arhive pošte (samo čitanje) u

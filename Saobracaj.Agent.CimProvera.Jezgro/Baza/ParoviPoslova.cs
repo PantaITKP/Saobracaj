@@ -85,8 +85,28 @@ namespace Saobracaj.Agent.CimProvera.Baza
                     if (dd.Length == 2 && int.TryParse(dd[1], out var nk) && !p.VlakR15.Any(v => v.broj == dd[0])) p.VlakR15.Add((dd[0], nk));
                 }
             var datumi = tlG.Select(z => DateTime.TryParseExact(z.Datum ?? "", "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : (DateTime?)null).Where(d => d.HasValue).Select(d => d.Value).ToList();
-            if (datumi.Count > 0) p.Datum = g == 1 ? datumi.Max() : datumi.Min();
+            // v3.3.7.1 (noćna provera 9.12.: 3710 + 1794, 2023 + 3495): zapisi TL odlaska iz Excel-CIM-a nemaju datum – datum grupe je tada datum prijema
+            // dokumenta teretnice te grupe (tmpDokument.Primljeno), da bi hronologija (dolazak posle odlaska = sledeći obrt) važila i bez datuma u listu
+            var prijem = datumi.Count > 0 ? new List<DateTime>() : Kolona("SELECT CONVERT(varchar(19), d.Primljeno, 126) FROM planiranje.tmpTeretnica t JOIN planiranje.tmpDokument d ON d.ID = t.DokumentID WHERE t.JobID = @j AND t.Grupa = @g AND d.Primljeno IS NOT NULL", "@j", id, "@g", (byte)g)
+                .Select(x => DateTime.TryParse(x, CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : (DateTime?)null).Where(d => d.HasValue).Select(d => d.Value).ToList();
+            // v3.3.8 (A1): bez teretnice – datum prijema dokumenata lista posla (posao ima samo jednu grupu)
+            if (datumi.Count == 0 && prijem.Count == 0)
+                prijem = Kolona("SELECT CONVERT(varchar(19), Primljeno, 126) FROM planiranje.tmpDokument WHERE JobID = @j AND Primljeno IS NOT NULL AND TipDokumenta IN ('CIM', 'CUV', 'kopija_lista', 'K501')", "@j", id)
+                    .Select(x => DateTime.TryParse(x, CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : (DateTime?)null).Where(d => d.HasValue).Select(d => d.Value).ToList();
+            p.Datum = DatumGrupe(g, datumi, prijem);
             return p;
+        }
+
+        /// <summary>
+        /// v3.3.7.1: datum grupe za pravila para – datum dokumenta iz zapisa TL (dolazak najkasniji, odlazak najraniji); bez njega datum prijema dokumenta
+        /// teretnice grupe (isto pravilo). Ni jedno – null. Čista funkcija (test V3371).
+        /// </summary>
+        internal static DateTime? DatumGrupe(int grupa, IEnumerable<DateTime> datumiTl, IEnumerable<DateTime> prijemTeretnice)
+        {
+            var l = (datumiTl ?? Enumerable.Empty<DateTime>()).ToList();
+            if (l.Count == 0) l = (prijemTeretnice ?? Enumerable.Empty<DateTime>()).Select(d => d.Date).ToList();
+            if (l.Count == 0) return null;
+            return grupa == 1 ? l.Max() : l.Min();
         }
 
         /// <summary>v3.3.7 (A3): stanje obe grupe posla koji je pripojen drugom poslu – posao se ne briše, ostaje u bazi sa svim poljima.</summary>
@@ -136,6 +156,12 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 }
                 if (oc.SamoPotvrda) { rez.Potvrde.Add((bid, string.Join(", ", znaci))); continue; }
                 if (!oc.Spoji) continue;
+                // v3.3.8 (A1): ista odluka u oba prolaza – bez poznatog datuma dolaska ili odlaska nema spajanja (hronologija se ne može proveriti)
+                if (!dol.Datum.HasValue || !odl.Datum.HasValue)
+                {
+                    rez.Poruke.Add((bid, "Predlog para " + dol.Id + " + " + odl.Id + " – " + string.Join(", ", znaci) + ", ali datum dolaska ili odlaska nije poznat – hronologija se ne može proveriti, nije spojeno (Stanica2 " + NazivStanice(pa.St2) + ")."));
+                    continue;
+                }
                 // 1.1.1: dva posla su samo kada postoji evidencija da su ista kola između dolaska i odlaska izašla (ili ponovo ušla)
                 if (EvidencijaIzlaska(dol, odl) is string ev)
                 {
@@ -176,7 +202,74 @@ namespace Saobracaj.Agent.CimProvera.Baza
                     return "evidencija: ista kola su " + (z.GrupaPosla == 1 ? "ponovo ušla" : "izašla") + " " + d.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture) + " (posao " + j + ") – između dolaska i odlaska, dva posla";
                 }
             }
+            // v3.3.7.1 (2023 + 3495, između njih 3481 HER-SAD 89): kola su često samo u teretnici (zapisi TL Excel-CIM-a nemaju kola) – evidencija i iz
+            // aktivnih teretnica drugih poslova; datum teretnice = datum prijema njenog dokumenta
+            var teretnice = new Dictionary<int, (int job, int grupa, DateTime datum, List<string> kola)>();
+            foreach (var red in Kolona("SELECT CAST(t.ID AS varchar(12)) + '|' + CAST(t.JobID AS varchar(12)) + '|' + CAST(ISNULL(t.Grupa, 0) AS varchar(3)) + '|' + CONVERT(varchar(19), d.Primljeno, 126) + '|' + s.BrojKola"
+                     + " FROM planiranje.tmpTeretnica t JOIN planiranje.tmpDokument d ON d.ID = t.DokumentID JOIN planiranje.tmpTeretnicaStavke s ON s.BrojTeretnice = t.ID JOIN planiranje.tmpJobs j ON j.ID = t.JobID"
+                     + " WHERE t.JobID NOT IN (@a, @b) AND ISNULL(t.Zamenjena, 0) = 0 AND d.Primljeno >= @od AND d.Primljeno < @do AND ISNULL(j.StanjeGrupe1, '') <> '" + StanjePripojen + "'" + Iz("j"),
+                     "@a", dol.Id, "@b", odl.Id, "@od", od.AddDays(1), "@do", doo))
+            {
+                var x = red.Split('|');
+                if (x.Length < 5 || !int.TryParse(x[0], out var tid) || !int.TryParse(x[1], out var jid) || !int.TryParse(x[2], out var gr)
+                    || !DateTime.TryParse(x[3], CultureInfo.InvariantCulture, DateTimeStyles.None, out var dt)) continue;
+                if (!teretnice.TryGetValue(tid, out var t)) teretnice[tid] = t = (jid, gr, dt, new List<string>());
+                var cf = BrojKolaUic.Cifre(x[4]);
+                if (cf.Length == 12) t.kola.Add(cf);
+            }
+            return EvidencijaIzTeretnica(od, doo, kola, teretnice.Values);
+        }
+
+        /// <summary>
+        /// v3.3.7.1: evidencija izlaska iz teretnica drugih poslova – teretnica sa ≥ 80 % istih kola (bar 2) i datumom strogo između dolaska i odlaska.
+        /// Čista funkcija (test V3371: 2023 + 3495, 3481 između). Nema – null.
+        /// </summary>
+        internal static string EvidencijaIzTeretnica(DateTime od, DateTime doo, ICollection<string> kola, IEnumerable<(int job, int grupa, DateTime datum, List<string> kola)> teretnice)
+        {
+            if (kola == null || kola.Count < 2) return null;
+            foreach (var t in (teretnice ?? Enumerable.Empty<(int, int, DateTime, List<string>)>()).OrderBy(x => x.datum))
+            {
+                if (t.datum.Date <= od.Date || t.datum.Date >= doo.Date) continue;
+                var kz = t.kola.Distinct().ToList();
+                var isti = kz.Count(kola.Contains);
+                if (kz.Count < 2 || isti < 2 || isti / (double)Math.Min(kz.Count, kola.Count) < 0.8) continue;
+                return "evidencija: ista kola (" + isti + ") su " + (t.grupa == 2 ? "izašla" : "ponovo ušla") + " " + t.datum.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture)
+                       + " (posao " + t.job + ", teretnica) – između dolaska i odlaska, dva posla";
+            }
             return null;
+        }
+
+        /// <summary>
+        /// v3.3.7.1 (šatl HER-SAD / SAD-HER, noćna provera 9.12.): ista kola para (≥ 80 %, bar 2) su na istoj Stanica2 i u drugom poslu (drugi obrt) – šatl sa
+        /// istim kolima; noćna provera ga nikad ne spaja sama (samo predlog + INTERNO). Čista funkcija (test V3371).
+        /// </summary>
+        internal static string SatlIstaKola(ICollection<string> kolaPara, IEnumerable<(int job, List<string> kola)> drugiPoslovi)
+        {
+            if (kolaPara == null || kolaPara.Count < 2) return null;
+            foreach (var (job, k) in drugiPoslovi ?? Enumerable.Empty<(int, List<string>)>())
+            {
+                var kz = k.Distinct().ToList();
+                var isti = kz.Count(kolaPara.Contains);
+                if (kz.Count >= 2 && isti >= 2 && isti / (double)Math.Min(kz.Count, kolaPara.Count) >= 0.8)
+                    return "šatl: ista kola (" + isti + ") su na istoj Stanica2 i u poslu " + job + " (drugi obrt) – noćna provera šatl ne spaja sama";
+            }
+            return null;
+        }
+
+        /// <summary>v3.3.7.1: drugi aktivni poslovi iste Stanica2 sa istim kolima kao par (šatl) – samo za noćnu proveru.</summary>
+        private string SatlNocna(PosaoZaPar a, PosaoZaPar b)
+        {
+            var kola = new HashSet<string>(a.Kola.Intersect(b.Kola));
+            if (kola.Count < 2 || !a.St2.HasValue) return null;
+            var drugi = new List<(int, List<string>)>();
+            foreach (var red in Kolona("SELECT CAST(ID AS varchar(12)) + '|' + CAST(ISNULL(Stanica2ID, 0) AS varchar(12)) FROM planiranje.tmpJobs WHERE ID NOT IN (@a, @b) AND Stanica2ID IS NOT NULL" + Aktivan() + Iz(), "@a", a.Id, "@b", b.Id))
+            {
+                var x = red.Split('|');
+                if (x.Length != 2 || !int.TryParse(x[0], out var j) || !int.TryParse(x[1], out var s2)) continue;
+                if (GlavnaStanica(s2) != a.St2) continue;
+                drugi.Add((j, KolaPosla(j)));
+            }
+            return SatlIstaKola(kola, drugi);
         }
 
         /// <summary>
@@ -273,7 +366,9 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 var pa = ka.P;
                 // A2: noćna provera ne spaja zaštićene poslove – samo predlog + INTERNO
                 string zastita = null;
-                if (nocna) zastita = ZastitaNocne(pa) ?? ZastitaNocne(b);
+                if (nocna) zastita = ZastitaNocne(pa) ?? ZastitaNocne(b)
+                    // v3.3.8 (A1/A2): šatl sa istim kolima u drugom obrtu – noćna provera ga ne spaja sama („noćna provera i upis se ne slažu“)
+                    ?? (SatlNocna(pa, b) is string satl ? "noćna provera i upis se ne slažu: " + satl : null);
                 // A2/A5: kola već aktivna u trećem poslu (isti obrt) – i za vreme upisa
                 zastita = zastita ?? KolaUTrecemPoslu(new[] { a, b.Id }, pa.Grupa, KolaGrupePosla(a, pa.Grupa).ToList()) ?? KolaUTrecemPoslu(new[] { a, b.Id }, b.Grupa, KolaGrupePosla(b.Id, b.Grupa).ToList());
                 if (zastita != null)
@@ -561,7 +656,10 @@ namespace Saobracaj.Agent.CimProvera.Baza
         /// <summary>
         /// v3.3.0 (C1): noćna provera – svi otvoreni poslovi (ovog izvora) koji imaju samo jednu grupu; jedna transakcija. Vraća ishod (spajanja, predlozi).
         /// </summary>
-        public IshodUpisa ProveriSveParove()
+        public IshodUpisa ProveriSveParove() => ProveriSveParove(false);
+
+        /// <summary>v3.3.7.1: <paramref name="suvo"/> – ista provera, na kraju ROLLBACK (ništa se ne menja; prilozi se ne premeštaju).</summary>
+        public IshodUpisa ProveriSveParove(bool suvo)
         {
             var ishod = new IshodUpisa();
             ishodUpisa = ishod;
@@ -577,7 +675,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
                     var ids = Kolona("SELECT ID FROM planiranje.tmpJobs WHERE ((StanjeGrupe1 = 'STIGLA' AND StanjeGrupe2 = 'CEKA') OR (StanjeGrupe2 = 'STIGLA' AND StanjeGrupe1 = 'CEKA'))" + Iz())
                         .Select(int.Parse).ToList();
                     ProveriParove(ids, ishod, "noćna provera");
-                    tx.Commit();
+                    if (suvo) tx.Rollback(); else tx.Commit();
                 }
                 catch { try { tx.Rollback(); } catch { } throw; }
             }

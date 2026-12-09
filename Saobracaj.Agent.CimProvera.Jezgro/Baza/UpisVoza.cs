@@ -1543,7 +1543,8 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
                 Grupa = smer, Kola = kola0, BrojKola = voz.Listovi.Sum(x => x.BrojKola), Partner = partner0, Ponuda = ponuda0, Ids = ids0, Oznake = parovi0,
                 Vozovi = new HashSet<string>(voz.Listovi.SelectMany(x => VozoviIzTeksta((x.P.V.TryGetValue("Referenca", out var rv) ? rv as string : "") + " " + x.P.BrojVoza + " " + x.Oznaka))),
                 VlakR15 = voz.Listovi.SelectMany(x => x.P.VlakR15 ?? new List<(string broj, int kola)>()).Distinct().ToList(),
-                Datum = datumi0.Count > 0 ? (smer == 2 ? datumi0.Min() : datumi0.Max()) : (DateTime?)null,
+                // v3.3.8 (A1): ista hronologija kao noćna provera – bez datuma dokumenta datum prijema maila
+                Datum = datum0,
             };
             if (smer == 1) strana0.PovratakVoza = PovratakVoza(strana0.Vozovi, null);
             var pogodci = new List<(int id, string opis, bool jak)>();
@@ -1592,6 +1593,18 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
                 // v3.3.7 (1.1.1): oznaka voza, ID najave, r15 i prepiska su samo potvrda – bez istih kola (ili partnera/ponude) samo predlog + INTERNO
                 if (oc.SamoPotvrda) { potvrde.Add("posao " + k.id + ": " + string.Join(", ", oc.Znaci)); continue; }
                 if (!oc.Spoji) continue;
+                // v3.3.8 (A1): ista odluka para kao noćna provera – bez poznatog datuma kandidata nema spajanja; evidencija izlaska istih kola između
+                if (!pk0.Datum.HasValue)
+                {
+                    sukobi.Add("posao " + k.id + ": " + string.Join(", ", oc.Znaci) + ", ali datum posla nije poznat – hronologija se ne može proveriti");
+                    continue;
+                }
+                var sam = new PosaoZaPar { Id = -1, Grupa = smer, Datum = datum0, Kola = kola0.Where(x => x.Length == 12).Distinct().ToList() };
+                if (EvidencijaIzlaska(smer == 1 ? sam : pk0, smer == 1 ? pk0 : sam) is string evU)
+                {
+                    sukobi.Add("posao " + k.id + ": " + string.Join(", ", oc.Znaci) + ", ali " + evU);
+                    continue;
+                }
                 pogodci.Add((k.id, string.Join(", ", oc.Znaci) + (oc.Napomene.Count > 0 ? "; " + string.Join("; ", oc.Napomene) : "") + ", Stanica2 " + Ime(st2), oc.Jak));
             }
             foreach (var x in premestanje) ishod.Interno.Add("Grupa " + smer + ": ista kola kao " + x + " – moguće premeštanje kola, potreban poseban posao (nije spojeno).");
@@ -2258,6 +2271,13 @@ WHERE t.ID IN (@a, @b) AND d.TipDokumenta IN ('cim', 'cuv', 'kopija_lista')", "@
         }
 
         /// <summary>v3.2.1 (17.10): izvor upisa spiska važi samo dok se upisuje ovaj spisak.</summary>
+        /// <summary>
+        /// v3.3.7.1 (Q1): neto grupe je upisan kao masa robe tovarnih jedinica (poreklo „… (v3.3.6 Q1)“), a novi spisak nema masu robe – mase grupe se ne menjaju.
+        /// Čista funkcija (test V3371: UID 2776 pa UID 2791).
+        /// </summary>
+        internal static bool ZadrziMasuRobe(double? netoRobeNovogKg, string porekloNeta) =>
+            !(netoRobeNovogKg > 0) && porekloNeta != null && (porekloNeta.Contains("neto posla je masa robe") || (porekloNeta.Contains("Q1)") && porekloNeta.IndexOf("masa robe", StringComparison.OrdinalIgnoreCase) >= 0));
+
         private void PosaoIzTeretnice(int jobId, int tid, int? dokId, string razlog, IshodUpisa ishod, SpisakKola izvorni = null)
         {
             try { PosaoIzTeretniceUpis(jobId, tid, dokId, razlog, ishod, izvorni); }
@@ -2437,6 +2457,16 @@ WHERE t.ID IN (@a, @b) AND d.TipDokumenta IN ('cim', 'cuv', 'kopija_lista')", "@
             else foreach (var k in KoloneGrupe) { p.V.Remove(k + "2"); p.Poreklo.RemoveAll(x => x.Kolona == k + "2"); }
             Izvrsi("UPDATE planiranje.tmpTeretnica SET Grupa = @g WHERE ID = @t", "@g", (byte)grupa, "@t", tid);
             var g0 = grupa.ToString();
+            // v3.3.7.1 (Q1, UID 2791 → posao 1794/3710: Neto1 624,392 → 858,614, Tara1 867,722 → 633,5): neto upisan kao masa robe tovarnih jedinica ostaje –
+            // kasniji spisak bez mase robe („Netto“ TJ = roba + tara TJ) ne menja neto, taru i bruto te grupe
+            if (ZadrziMasuRobe(s.NetoRobeKg, Skalar("SELECT TekstIzDokumenta FROM planiranje.tmpJobsPolje WHERE JobID = @j AND TeretnicaID IS NULL AND Kolona = @k", "@j", jobId, "@k", "Neto" + g0) as string)
+                && p.V.Keys.Any(k => k == "Neto" + g0 || k == "Tara" + g0 || k == "Bruto" + g0))
+            {
+                foreach (var k in new[] { "Neto" + g0, "Tara" + g0, "Bruto" + g0 }) { p.V.Remove(k); p.Poreklo.RemoveAll(x => x.Kolona == k); }
+                var tq = "Posao " + jobId + ", grupa " + g0 + ": neto je masa robe tovarnih jedinica (Q1) – spisak bez mase robe ne menja neto, taru i bruto (v3.3.7.1)";
+                ishod.Napomene.Add(tq);
+                Istorija(jobId, tid, null, null, null, dokId, razlog, tq);
+            }
 
             // NHM sa spiska samo kada ga spisak ima; iste 4 cifre kao NHM posla ne menjaju podgrupu iz tovarnog lista
             if (!s.Kola.Any(k => k.Nhm.Length > 0)) { p.V.Remove("NHM1"); p.V.Remove("NHM2"); }

@@ -1,5 +1,14 @@
 ﻿# CimProvera – izmene programa
 
+## 2026-12-09 – 3.3.7.1: noćna provera parova = upis pri obradi (ODLUKE 17.25)
+
+- **A1:** jedna odluka para za upis pri obradi i za proveru posle upisa / noćnu proveru – datum grupe je datum dokumenta, bez njega datum prijema (teretnica, pa list posla; pri upisu datum prijema maila); dolazak posle odlaska istih kola = sledeći obrt (3710 + 1794); bez poznatog datuma nema spajanja; evidencija izlaska i iz teretnica drugih poslova (≥ 80 % istih kola, datum između) i za vreme upisa; posao bez zajedničkih kola nije evidencija (3481 za 2023 + 3495).
+- **A2:** šatl sa istim kolima u drugom obrtu – noćna provera ga ne spaja sama: predlog + INTERNO „noćna provera i upis se ne slažu: …“.
+- **A3 (Q1):** neto upisan kao masa robe tovarnih jedinica ne menja kasniji spisak bez mase robe (UID 2791 → 3710: 624,392 / 867,722).
+- **A4:** komanda `--nocna-provera-suvo [--izvor Agent]` – noćna provera nad bazom sa ROLLBACK-om (9.12.: spojilo bi samo 2023 ← 3495; 3710 + 1794 i 3209 + 2157 odbijeni hronologijom).
+- **A5:** red „Noćna provera parova“ i dnevni sažetak nose ceo tekst svakog spajanja i predloga iz jednog spiska (bez odsecanja).
+- **A6:** prilozi ranijih mailova se premeštaju samo za poslove koje mail menja; spisak premeštanja u log/analizu, ne u INTERNO.
+
 ## 2026-12-09 – 3.3.7: pravilo para 1.1.1, pripojen posao ostaje, mase 0,5 %, RID bez OM, ETA po pravcu, jedan CUV u dva šablona (ODLUKE 17.24)
 
 - **A (noćno spajanje):** par se spaja samo kada su oba posla jedan drugom jedini kandidat (A1, bez obzira na redosled); noćna provera ne spaja zaštićene poslove (A2); pripojen posao se ne briše – StanjeGrupe1/2 = PRIPOJEN, `PripojenPoslu` (OP_931), napomena i istorija na oba posla (A3); spajanje u tački čuvanja transakcije – ista kola ne smeju ostati aktivna u dva posla, inače ROLLBACK spajanja + INTERNO (A4/A5); spajanja i predlozi noćne provere u dnevnom sažetku (A7).

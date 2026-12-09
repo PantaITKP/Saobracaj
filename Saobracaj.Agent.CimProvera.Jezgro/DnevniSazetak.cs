@@ -89,7 +89,7 @@ namespace Saobracaj.Agent.CimProvera
             var o = new JObject { ["tip"] = "parovi", ["vreme"] = vreme.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture), ["spojeno"] = spojeno, ["predlozi"] = predlozi };
             if (greska != null) o["greska"] = greska;
             // v3.3.7 (A4, A7): svako noćno spajanje i predlog ulaze u dnevni sažetak – isti izvor kao red loga
-            if (detalji != null) o["detalji"] = new JArray(detalji.Take(40).ToArray());
+            if (detalji != null) o["detalji"] = new JArray(detalji.ToArray()); // v3.3.8 (A5): bez odsecanja
             Dodaj(stanje, vreme, o);
         }
 

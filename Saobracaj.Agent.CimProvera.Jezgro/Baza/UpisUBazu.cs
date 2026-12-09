@@ -1201,8 +1201,11 @@ VALUES (@j, @d, @t, @mid, @m, @vr, @vt, @z, @v, @r, @jez, @p" + (saGrupom ? ", @
             if (kol)
                 Citaj("SELECT ID, JobID, HashFajla, ImeFajla, Primljeno, PutanjaFajla FROM planiranje.tmpDokument WHERE JobID IS NOT NULL AND PutanjaFajla IS NOT NULL"
                       + " AND PutanjaFajla NOT LIKE @k + CAST(JobID AS varchar(12)) + '\\%'" + Iz(), "@k", prilozi.Koren.TrimEnd('\\') + "\\");
-            if (redovi.Count == 0) return;
             var posloviMaila = redovi.Where(x => dokumentiMaila.Contains(x.id) && x.job.HasValue).Select(x => x.job.Value).Distinct().ToList();
+            // v3.3.8 (A6, UID 2785 / 2789): prilozi ranijih mailova se premeštaju samo za poslove koje ovaj mail menja (svoji poslovi, poslovi upisa i spajanja)
+            var menja = PosloviKojeMailMenja(posloviMaila, ishod);
+            redovi = redovi.Where(x => dokumentiMaila.Contains(x.id) || (x.job.HasValue && menja.Contains(x.job.Value))).ToList();
+            if (redovi.Count == 0) return;
             var uradjeno = new HashSet<int>();
             try
             {
@@ -1230,8 +1233,9 @@ VALUES (@j, @d, @t, @mid, @m, @vr, @vt, @z, @v, @r, @jez, @p" + (saGrupom ? ", @
                         }
                         else
                         {
+                            // v3.3.8 (A6): prilog ranijeg maila – spisak u log i analizu (Napomene), ne u INTERNO; prilog ovog maila ostaje bitan INTERNO (W5)
                             if (!string.IsNullOrEmpty(d.put) || d.job.HasValue)
-                                ishod.Interno.Add("Prilog „" + PriloziPosla.ImeFajla(d.ime) + "“ (dokument " + d.id + ") nije u folderu posla " + j + " – sadržaj nije dostupan u ovom mailu (ostaje u arhivi pošte).");
+                                (dokumentiMaila.Contains(d.id) ? ishod.Interno : ishod.Napomene).Add("Prilog „" + PriloziPosla.ImeFajla(d.ime) + "“ (dokument " + d.id + ") nije u folderu posla " + j + " – sadržaj nije dostupan u ovom mailu (ostaje u arhivi pošte).");
                             continue;
                         }
                         prva = prva ?? put;
@@ -1246,6 +1250,24 @@ VALUES (@j, @d, @t, @mid, @m, @vr, @vt, @z, @v, @r, @jez, @p" + (saGrupom ? ", @
                 ishod.Interno.Add("Prilozi posla: folder „" + prilozi.Koren + "“ nije dostupan (" + ex.Message + ") – prilozi ostaju u arhivi pošte; obrada se nastavlja.");
                 log?.Upozorenje("  prilozi posla: " + ex.Message);
             }
+        }
+
+        /// <summary>
+        /// v3.3.8 (A6): poslovi koje mail menja – poslovi dokumenata maila, poslovi iz ishoda upisa (kolona ID) i oba posla svakog spajanja („keep ← drop“).
+        /// Čista funkcija (test V338).
+        /// </summary>
+        internal static HashSet<int> PosloviKojeMailMenja(IEnumerable<int> posloviDokumenata, IshodUpisa ishod)
+        {
+            var h = new HashSet<int>(posloviDokumenata ?? Enumerable.Empty<int>());
+            if (ishod == null) return h;
+            foreach (var p in ishod.Poslovi)
+                if (p != null && p.TryGetValue("ID", out var v) && v != null && int.TryParse(Convert.ToString(v, System.Globalization.CultureInfo.InvariantCulture), out var id)) h.Add(id);
+            foreach (var s in ishod.SpajanjaParova)
+            {
+                var mm = System.Text.RegularExpressions.Regex.Match(s ?? "", @"^(\d+) ← (\d+)");
+                if (mm.Success) { h.Add(int.Parse(mm.Groups[1].Value)); h.Add(int.Parse(mm.Groups[2].Value)); }
+            }
+            return h;
         }
 
         private int UpisiDokument(MailZaUpis m, Prilog f, List<Dokument> docs)
