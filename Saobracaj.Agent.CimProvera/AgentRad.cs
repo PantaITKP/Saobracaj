@@ -298,6 +298,11 @@ namespace Saobracaj.Agent.CimProvera
             }
             var q = new RedPoruka(stanje, fs, cfg.MaxPokusaja, log, dryRun)
             {
+                // v3.3.8 (E4 / AU5): započet, a nezavršen mail – INTERNO odmah (jednom po pokušaju), sledeći krug ga ponavlja
+                PosleprekidaUToku = (s, ps) => Upozori(stanje, "prekid-" + s.Kljuc + "-" + ps.Pokusaja,
+                    "Obrada prekinuta: mail UID " + s.Uid + " (" + s.Folder + ") od " + s.Od + ", naslov „" + s.Naslov + "“" + Environment.NewLine
+                    + "Razlog: " + ps.PoslednjaGreska + Environment.NewLine
+                    + "Agent ga ponavlja u ovom krugu (pokušaj " + (ps.Pokusaja + 1) + " od " + cfg.MaxPokusaja + "). Pošiljaocu nije ništa poslato.", 24 * 365),
                 // jednom po poruci, interno (u test režimu agenti@), nikad pošiljaocu
                 PosleZadnjegPokusaja = (s, ps) =>
                 {

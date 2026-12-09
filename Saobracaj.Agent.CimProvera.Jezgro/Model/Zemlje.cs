@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
@@ -76,6 +76,8 @@ namespace Saobracaj.Agent.CimProvera.Model
             ["HRV"] = "HR", ["CRO"] = "HR", ["SLO"] = "SI", ["SVN"] = "SI", ["GER"] = "DE", ["DEU"] = "DE", ["BRD"] = "DE", ["AUT"] = "AT", ["CZE"] = "CZ",
             ["CR"] = "CZ", ["ČR"] = "CZ", ["SVK"] = "SK", ["POL"] = "PL", ["GRC"] = "GR", ["GRE"] = "GR", ["TUR"] = "TR", ["ITA"] = "IT", ["MKD"] = "MK",
             ["MNE"] = "ME", ["CG"] = "ME", ["BIH"] = "BA", ["ALB"] = "AL", ["UKR"] = "UA", ["MDA"] = "MD", ["SUI"] = "CH", ["CHE"] = "CH",
+            // v3.3.8 (W2, UID 2863 „75400 Zvornik, RS BiH“): BiH / B&H – Bosna i Hercegovina
+            ["BiH"] = "BA", ["B&H"] = "BA", ["BIH."] = "BA",
             ["BLR"] = "BY", ["RUS"] = "RU", ["LTU"] = "LT", ["LVA"] = "LV", ["EST"] = "EE", ["ESP"] = "ES", ["PRT"] = "PT", ["GBR"] = "GB", ["UK"] = "GB", ["KAZ"] = "KZ",
         };
 
@@ -108,8 +110,18 @@ namespace Saobracaj.Agent.CimProvera.Model
                 if (Skracenice.ContainsKey(m.Groups[1].Value) && !SlovackaSr(t, m.Groups[1].Value)) return m.Groups[1].Value;
             foreach (Match m in Regex.Matches(t, @"(?<![\p{L}])(\p{L}{7,20})\s*[.,]?\s*$", RegexOptions.Multiline))
                 if (Priblizno(m.Groups[1].Value) != null) return m.Groups[1].Value;
+            // v3.3.8 (W2, 1.1.5): država skraćenicom ili ISO šifrom među poslednje dve reči reda adrese („75400 Zvornik, RS BiH“, „… Beograd, SRB“)
+            foreach (var red in t.Split('\n'))
+            {
+                var tok = Regex.Matches(red, @"[\p{L}&]+").Cast<Match>().Select(x => x.Value).ToList();
+                foreach (var w in tok.Skip(Math.Max(0, tok.Count - 2)))
+                    if ((Skracenice.ContainsKey(w) && !SlovackaSr(t, w)) || (w.Length == 2 && w.All(char.IsUpper) && IsoSifre.Contains(w))) return w;
+            }
             return "";
         }
+
+        /// <summary>v3.3.8 (W2): ISO 3166 alpha-2 šifre zemalja iz rečnika (za „RS“, „BA“, „HU“ upisane same).</summary>
+        private static readonly HashSet<string> IsoSifre = new HashSet<string>(Nazivi.Values, StringComparer.Ordinal);
 
         /// <summary>ISO 3166 alpha-2 za oblik iz <see cref="Nadji"/> (ili bilo koji naziv/skraćenicu); null ako nije zemlja.</summary>
         public static string Iso(string oblik)
@@ -118,6 +130,7 @@ namespace Saobracaj.Agent.CimProvera.Model
             if (o.Length == 0) return null;
             if (Nazivi.TryGetValue(o, out var iso)) return iso;
             if (Skracenice.TryGetValue(o, out iso)) return iso;
+            if (o.Length == 2 && o.All(char.IsUpper) && IsoSifre.Contains(o)) return o;   // v3.3.8 (W2)
             return o.Length >= 7 ? Priblizno(o) : null;
         }
 

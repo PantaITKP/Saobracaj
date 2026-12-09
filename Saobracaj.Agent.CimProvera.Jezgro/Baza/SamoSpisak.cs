@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
@@ -57,6 +57,38 @@ namespace Saobracaj.Agent.CimProvera.Baza
         }
 
         /// <summary>
+        /// v3.3.8 (W5, odluka 1.12.): posao kojim su kola spiska ušla – po brojevima kola: otvoren posao (grupa 1 STIGLA, grupa 2 CEKA) čije aktivne teretnice
+        /// imaju ≥ 80 % kola spiska. Tačno jedan → ID; inače null i opis (i zatvoreni poslovi sa istim kolima, za INTERNO).
+        /// </summary>
+        private int? PosaoUlaskaPoKolima(SpisakKola s, out string opis)
+        {
+            opis = "po brojevima kola: nema posla sa tim kolima";
+            var kola = s.Kola.Select(k => BrojKolaUic.ZaTeretnicu(k.Broj)).Where(x => x.Length > 0).Distinct().ToList();
+            if (kola.Count == 0 || !ImaKolonu("tmpJobs", "StanjeGrupe1")) return null;
+            var poPoslu = new Dictionary<int, (int n, string stanje)>();
+            foreach (var deo in Enumerable.Range(0, (kola.Count + 49) / 50).Select(i => kola.Skip(i * 50).Take(50).ToList()))
+            {
+                var arg = new List<object>();
+                for (int i = 0; i < deo.Count; i++) { arg.Add("@k" + i); arg.Add(deo[i]); }
+                foreach (var red in Kolona("SELECT CAST(t.JobID AS varchar(12)) + '|' + ISNULL(j.StanjeGrupe1, '') + '/' + ISNULL(j.StanjeGrupe2, '') + '|' + s.BrojKola FROM planiranje.tmpTeretnicaStavke s"
+                         + " JOIN planiranje.tmpTeretnica t ON t.ID = s.BrojTeretnice JOIN planiranje.tmpJobs j ON j.ID = t.JobID WHERE ISNULL(t.Zamenjena, 0) = 0 AND s.BrojKola IN ("
+                         + string.Join(",", Enumerable.Range(0, deo.Count).Select(i => "@k" + i)) + ")" + Iz("j") + Aktivan("j"), arg.ToArray()).Distinct())
+                {
+                    var x = red.Split('|');
+                    if (x.Length < 3 || !int.TryParse(x[0], out var j)) continue;
+                    poPoslu.TryGetValue(j, out var v);
+                    poPoslu[j] = (v.n + 1, x[1]);
+                }
+            }
+            var otvoreni = poPoslu.Where(kv => kv.Value.stanje == "STIGLA/CEKA" && kv.Value.n >= 0.8 * kola.Count).Select(kv => kv.Key).ToList();
+            if (otvoreni.Count == 1) { opis = "po brojevima kola: " + poPoslu[otvoreni[0]].n + "/" + kola.Count + " kola su u poslu " + otvoreni[0] + " (dolazak)"; return otvoreni[0]; }
+            if (poPoslu.Count > 0)
+                opis = "po brojevima kola: " + string.Join(", ", poPoslu.OrderByDescending(kv => kv.Value.n).Take(4).Select(kv => "posao " + kv.Key + " " + kv.Value.n + "/" + kola.Count + " kola (" + kv.Value.stanje + ")"))
+                       + (otvoreni.Count > 1 ? " – više otvorenih poslova" : " – nijedan nije otvoren dolazak");
+            return null;
+        }
+
+        /// <summary>
         /// v3.3.4 (H1): posle upisa spiska kao grupe 2 posla (samo CIT 23, bez tovarnog lista u mailu) – uputna posla = uputna CIT 23 kada je uputna posla bila
         /// odredište dolaska (= Stanica2) ili prazna; ručno menjana polja se ne diraju. INTERNO obaveštenje.
         /// </summary>
@@ -81,8 +113,33 @@ namespace Saobracaj.Agent.CimProvera.Baza
                     promene.Add("uputna " + MestoStanice(up.Id));
                 }
             }
-            ishod.Interno.Add("Samo CIT 23 (" + s.Kola.Count + " kola" + (SvaKola31(s) ? ", kola 31 – CIM nije potreban" : "") + "): spisak upisan kao grupa 2 (odlazak) posla " + jobId
-                              + " – " + kako + (promene.Count > 0 ? "; " + string.Join(", ", promene) : "") + "." + (SvaKola31(s) ? "" : " Nedostaje CIM/CUV za odlazak – proveriti."));
+            // v3.3.8 (C3, UID 2785 – SŽ „Poročilo o prehodu … 47586“ opisano kao „Samo CIT 23 … nedostaje CIM/CUV“, a posao ima CIM): vrsta po naslovu/obrascu,
+            // „nedostaje CIM“ samo kada grupa 2 posla zaista nema tovarni list
+            var ime = dokId.HasValue ? Skalar("SELECT ISNULL(ImeFajla, '') + ' ' + ISNULL(Naslov, '') FROM planiranje.tmpDokument WHERE ID = @d", "@d", dokId.Value) as string ?? "" : "";
+            var vrsta = SpisakPredaje(ime) ? "Spisak predaje" : "Samo CIT 23";
+            var imaList = ZapisiTl(jobId).Values.Any(z => z.GrupaPosla == 2);
+            // v3.3.8 (C3): broj voza iz spiska predaje je događaj BROJ_VOZA posla (grupa 2)
+            if (SpisakPredaje(ime) && BrojVozaPredaje(ime) is string bv && Skalar("SELECT OBJECT_ID(N'planiranje.tmpJobsDogadjaj', N'U')") != null
+                && Skalar("SELECT TOP 1 ID FROM planiranje.tmpJobsDogadjaj WHERE JobID = @j AND Tip = 'BROJ_VOZA' AND Vrednost = @v", "@j", jobId, "@v", bv) == null)
+            {
+                var saGrupom = ImaKolonu("tmpJobsDogadjaj", "Grupa");
+                Izvrsi("INSERT planiranje.tmpJobsDogadjaj (JobID, DokumentID, Tip, Vrednost, Recenica, Pouzdanost" + (saGrupom ? ", Grupa" : "") + ") VALUES (@j, @d, 'BROJ_VOZA', @v, @r, 90"
+                       + (saGrupom ? ", 2" : "") + ")", "@j", jobId, "@d", (object)dokId ?? DBNull.Value, "@v", bv, "@r", N("spisak predaje: " + ime.Trim(), 1000));
+                promene.Add("broj voza " + bv + " (događaj)");
+            }
+            ishod.Interno.Add(vrsta + " (" + s.Kola.Count + " kola" + (SvaKola31(s) ? ", kola 31 – CIM nije potreban" : "") + "): spisak upisan kao grupa 2 (odlazak) posla " + jobId
+                              + " – " + kako + (promene.Count > 0 ? "; " + string.Join(", ", promene) : "") + "." + (SvaKola31(s) || imaList ? "" : " Nedostaje CIM/CUV za odlazak – proveriti."));
         }
+
+        /// <summary>v3.3.8 (C3): broj voza iz naslova / imena spiska predaje – poslednji samostalan broj od 5 cifara („Poročilo o prehodu … 47586“); null kada ga nema.</summary>
+        internal static string BrojVozaPredaje(string tekst)
+        {
+            var ms = Regex.Matches(tekst ?? "", @"(?<!\d|\d[.,/:-])\d{5}(?!\d|[.,/:-]\d)");
+            return ms.Count > 0 ? ms[ms.Count - 1].Value : null;
+        }
+
+        /// <summary>v3.3.8 (C3): spisak predaje / primopredaje kola na granici (SŽ „Poročilo o prehodu“, „Wagenübergabenachweis“, handover) – višejezično.</summary>
+        internal static bool SpisakPredaje(string tekst) =>
+            System.Text.RegularExpressions.Regex.IsMatch(Saobracaj.Common.Text.TekstUtil.Kljuc(tekst ?? ""), @"porocilo o prehodu|wagen ?ubergabe|ubergabenachweis|handover|hand over|take ?over|primopredaj|predaj\p{L}* kola|atadasi|predavan");
     }
 }

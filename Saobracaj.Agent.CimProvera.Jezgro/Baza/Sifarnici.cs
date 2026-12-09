@@ -202,6 +202,13 @@ WHERE ID IS NOT NULL GROUP BY ID";
     internal sealed class Poklapanje
     {
         public const double PragPartnera = 0.85;
+        /// <summary>
+        /// v3.3.8 (B2, korisnik 9.12. u 14:12): donja granica „najbližeg naziva“ – jedan kandidat ispod <see cref="PragPartnera"/>, a ≥ ove granice i bar
+        /// <see cref="RazlikaKandidata"/> ispred sledećeg, upisuje se (pouzdanost = ocena, napomena „najbliži naziv – proveriti“, INTERNO).
+        /// </summary>
+        public const double PragNajblizi = 0.70;
+        /// <summary>v3.3.8 (B2): partneri upisani po najbližem nazivu u ovom čitanju (za INTERNO „partner upisan po najbližem nazivu“).</summary>
+        public readonly List<string> NajbliziNazivi = new List<string>();
         public const double PragStanice = 0.88;
         /// <summary>Partner: kada je drugi kandidat bliži od ovoga prvom, ne upisuje se nijedan (NULL i kandidati).</summary>
         public const double RazlikaKandidata = 0.05;
@@ -597,7 +604,26 @@ WHERE ID IS NOT NULL GROUP BY ID";
                 p.Id = jz.PaSifra; p.Pouzdanost = 86; p.Napomena += "jedinstvena reč „" + rec + "“ u nazivu partnera (ocena naziva " + izbor.o.ToString("0.00", CultureInfo.InvariantCulture) + ")";
                 return p;
             }
-            if (izbor.o < PragPartnera) { p.Napomena += "najbliži naziv ispod praga " + PragPartnera.ToString("0.00", CultureInfo.InvariantCulture); p.Pouzdanost = (int)Math.Round(izbor.o * 100); return p; }
+            // v3.3.8 (B2): jedan najbliži kandidat (≥ 0,70, sledeći bar 0,05 niže) se upisuje – pouzdanost = ocena, INTERNO; ispod 0,70 prazno;
+            // dva bliska kandidata – izbor po pravnoj formi / zemlji / ulozi kao do sada (ispod), inače prazno
+            if (izbor.o < PragNajblizi)
+            {
+                p.Napomena += "nije pronađen u Partnerji (najbliži naziv " + izbor.o.ToString("0.00", CultureInfo.InvariantCulture) + " < " + PragNajblizi.ToString("0.00", CultureInfo.InvariantCulture) + ")";
+                p.Pouzdanost = (int)Math.Round(izbor.o * 100); return p;
+            }
+            // v3.3.8 (B2, regresija „Evro Trans doo“ → 2823 EVRO 0,80): u pojasu 0,70–0,85 naziv mora imati iste reči (isti broj značajnih reči, svaka bliska)
+            if (izbor.o < PragPartnera && !IsteReci(n, izbor.z))
+            {
+                p.Napomena += "nije pronađen u Partnerji (najbliži naziv " + izbor.o.ToString("0.00", CultureInfo.InvariantCulture) + ", reči naziva se razlikuju)";
+                p.Pouzdanost = (int)Math.Round(izbor.o * 100); return p;
+            }
+            if (izbor.o < PragPartnera && !(lista.Count > 1 && izbor.o - lista[1].o < RazlikaKandidata))
+            {
+                p.Id = izbor.z.PaSifra; p.Pouzdanost = (int)Math.Round(izbor.o * 100);
+                p.Napomena += "najbliži naziv (ocena " + izbor.o.ToString("0.00", CultureInfo.InvariantCulture) + ") – proveriti";
+                NajbliziNazivi.Add("„" + p.Tekst + "“ → " + Oznaka(izbor.z) + (uloga != null ? " (" + uloga + ")" : "") + ", ocena " + izbor.o.ToString("0.00", CultureInfo.InvariantCulture));
+                return p;
+            }
             // dva bliska kandidata (razlika < 0,05): NULL i kandidati – pogrešan partner je gori od praznog (odluka 14.11.; izuzetak su
             // nazivi iz tmpSinonimi); v2.9.1: ako samo jedan od bliskih odgovara zemlji iz dokumenta (ili ulozi), bira se on
             var bliski = lista.Where(x => izbor.o - x.o < RazlikaKandidata).ToList();
@@ -612,9 +638,14 @@ WHERE ID IS NOT NULL GROUP BY ID";
                 if (poZemlji.Count == 0) poZemlji = poObliku;
                 var poUlozi = poZemlji.Where(x => Uloga(x.z)).ToList();
                 var jedan = poZemlji.Count == 1 ? poZemlji[0] : poUlozi.Count == 1 && poZemlji.Count > 1 ? poUlozi[0] : ((PartnerZapis z, double o)?)null;
-                if (jedan != null && jedan.Value.o >= PragPartnera)
+                if (jedan != null && jedan.Value.o >= PragNajblizi && (jedan.Value.o >= PragPartnera || IsteReci(n, jedan.Value.z)))
                 {
                     p.Id = jedan.Value.z.PaSifra; p.Pouzdanost = (int)Math.Round(jedan.Value.o * 85);
+                    if (jedan.Value.o < PragPartnera)
+                    {
+                        p.Napomena += "najbliži naziv (ocena " + jedan.Value.o.ToString("0.00", CultureInfo.InvariantCulture) + ") – proveriti; ";
+                        NajbliziNazivi.Add("„" + p.Tekst + "“ → " + Oznaka(jedan.Value.z) + (uloga != null ? " (" + uloga + ")" : "") + ", ocena " + jedan.Value.o.ToString("0.00", CultureInfo.InvariantCulture));
+                    }
                     p.Napomena += "bliski kandidati – izabran po " + (poObliku.Count == 1 && drOblik.Count > 0 && poObliku.Count < bliski.Count ? "pravnoj formi (" + string.Join("/", drOblik) + ")"
                         : poZemlji.Count == 1 && drDok.Count > 0 ? "zemlji iz dokumenta (" + string.Join("/", drDok) + ")" : "oznaci uloge (" + uloga + ")");
                     p.Kandidati = string.Join("; ", bliski.Take(3).Select(x => Opis(x.z, x.o)));
@@ -629,6 +660,24 @@ WHERE ID IS NOT NULL GROUP BY ID";
             if (uloga == "prevoznik" && (!izbor.z.Prevoznik || (u.Length == 4 && izbor.z.Uic.Length == 0)))
                 ZaSifarnik.Add("partner postoji, ali nema " + (u.Length == 4 && izbor.z.Uic.Length == 0 ? "UIC " + u : "oznaku Prevoznik") + ": PaSifra " + Oznaka(izbor.z));
             return p;
+        }
+
+        /// <summary>
+        /// v3.3.8 (B2): najbliži naziv ispod 0,85 sme da se upiše samo kada naziv dokumenta i partnera imaju isti broj značajnih reči i svaka reč je bliska
+        /// (Jaro-Winkler ≥ 0,85, istim redom), ili su isti bez razmaka („LQA“ = „L Q A“). „Evro Trans“ ≠ „EVRO“ (reč viška).
+        /// </summary>
+        internal static bool IsteReci(string normDok, PartnerZapis z) =>
+            IsteReci(normDok, z.Norm1) || (!string.IsNullOrEmpty(z.Norm2) && IsteReci(normDok, z.Norm2));
+
+        internal static bool IsteReci(string a, string b)
+        {
+            a = (a ?? "").Trim(); b = (b ?? "").Trim();
+            if (a.Length == 0 || b.Length == 0) return false;
+            if (string.Equals(a.Replace(" ", ""), b.Replace(" ", ""), StringComparison.OrdinalIgnoreCase)) return true;
+            var ra = a.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries); var rb = b.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            if (ra.Length != rb.Length) return false;
+            for (int i = 0; i < ra.Length; i++) if (Slicnost.JaroWinkler(ra[i].ToUpperInvariant(), rb[i].ToUpperInvariant()) < 0.85) return false;
+            return true;
         }
 
         /// <summary>Država partnera iz šifarnika (PaSifDrzave), prazno ako nije upisana.</summary>

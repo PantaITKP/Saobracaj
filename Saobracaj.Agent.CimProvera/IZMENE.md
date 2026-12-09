@@ -1,5 +1,23 @@
 ﻿# CimProvera – izmene programa
 
+## 2026-12-10 – 3.3.8: početna teretnica iz r18/r21, partner po najbližem nazivu, instrukcija za CIM, spisak kao deo voza (ODLUKE 17.26)
+
+- **B1 (AU1):** početna teretnica iz r18/r21 svih listova grupe (prioritet 7, najniži) kada grupa nema spisak i pročitan je tačan broj kola; mase po kolima samo kada list ima jedna kola. CIT 23 je zamenjuje i potvrđuje; razlike (kola, mase) idu u INTERNO. Broj kola ≠ BrojKola grupe → INTERNO „nije upisana“.
+- **B2 (AU2):** partner po najbližem nazivu – opisni dodaci („Ker. és Term.“, „Kereskedelmi és Termelő“, Handels, Trading …) se uklanjaju; jedan kandidat 0,70–0,85 (sledeći bar 0,05 niže, iste reči naziva) se upisuje uz napomenu i INTERNO „Partner upisan po najbližem nazivu“; ispod 0,70 ili dva bliska kandidata – prazno.
+- **C1:** natovaren spisak bez lista u mailu, a kola su drugi deo voza postojećeg posla (list posla bez brojeva kola istog broja kola i neto ±0,5 %, ili ista kola u teretnici; iste stanice; zbir ≤ BrojKola grupe) – dopunjuje aktivnu teretnicu posla (3703: 11 + 10 = 21), ne pravi teretnicu bez posla.
+- **C3:** spisak predaje (SŽ „Poročilo o prehodu“, Übergabe, handover) – tekst INTERNO po vrsti; „nedostaje CIM“ samo kada grupa 2 nema list; broj voza iz predaje je događaj BROJ_VOZA.
+- **C4 / W9:** događaj bez posla – stanica događaja + partner posla naveden u mailu, samo otvoren posao tekućeg obrta (tačno jedan), inače kandidati u INTERNO.
+- **W1:** instrukcija / nalog za CIM (Instrukcije za CIM, Instructions for CIM, Versandauftrag, Frachtbriefdaten) je uputstvo – ne proverava se po rubrikama, ništa pošiljaocu, ne otvara posao; INTERNO „Instrukcija za CIM“. Prepoznaje se i po imenu fajla sa greškom u kucanju ili na mađarskom („CIM instukció“, utasítás) – pre čitanja tabelarnog CIM-a i K501 (UID 2885/2912); čitač L44.
+- **W2:** država skraćenicom ili ISO šifrom na kraju adrese („RS BiH“, B&H, HR, HU) je država – upozorenje, ne GREŠKA.
+- **W5:** spisak bez lista – posao kojim su kola ušla prvo po brojevima kola (≥ 80 % kola u otvorenom dolasku), pa po stanicama; teretnica bez posla i prilog van foldera posla su bitan INTERNO (šalje se).
+- **W6:** nesigurna r9 (OCR < 0,90, bez API-ja) uz priložen spisak ne daje G3/X9/X20 – samo INTERNO.
+- **W7:** posle upisa maila `Izmenio = CimProvera` za svaki posao koji je mail izmenio.
+- **E4 (AU5):** započet, a nezavršen mail (pad procesa) daje INTERNO „Obrada prekinuta: UID, naslov, razlog“ odmah, ne tek posle trećeg pokušaja; ponavlja se u sledećem krugu.
+- **E5 (AU7):** spisak usklađen sam sa sobom (bruto = neto + tara) ne odbacuje se zbog r25 drugog reda veličine („011100 tons“ → 11,1 t); upisuje se CIT 23, razlika ide u INTERNO.
+- **R-L363 (nađeno u zlatnom skupu 9.12.):** CIM voza 07 ALRO (UID 2863, r62 nečitljiva) upisan kao nova verzija posla 2546 voza 06 – veza po ključu „ref:KP4226|391|1350“ (referenca = broj ugovora) preskakala je proveru drugog obrta. Veza po referenci je sada slaba veza (provera drugih stanica i drugog obrta).
+- **Snimak kalibracije (namerno):** Lukavac02 – G3 samo INTERNO (W6); „koks za Bor“ i „predaja ID 1657“ – R4 sa ISO šifrom države je upozorenje R4-ISO (W2).
+- **Prenosi se u 3.3.9:** N (posao iz najave, AU3), E2 (pravac1/pravac2), E3 (automatsko spajanje tranzita), ostatak E7.
+
 ## 2026-12-09 – 3.3.7.1: noćna provera parova = upis pri obradi (ODLUKE 17.25)
 
 - **A1:** jedna odluka para za upis pri obradi i za proveru posle upisa / noćnu proveru – datum grupe je datum dokumenta, bez njega datum prijema (teretnica, pa list posla; pri upisu datum prijema maila); dolazak posle odlaska istih kola = sledeći obrt (3710 + 1794); bez poznatog datuma nema spajanja; evidencija izlaska i iz teretnica drugih poslova (≥ 80 % istih kola, datum između) i za vreme upisa; posao bez zajedničkih kola nije evidencija (3481 za 2023 + 3495).

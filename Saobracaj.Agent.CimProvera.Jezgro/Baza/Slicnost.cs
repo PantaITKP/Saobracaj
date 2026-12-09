@@ -38,6 +38,15 @@ namespace Saobracaj.Agent.CimProvera.Baza
             new[] { "L", "L", "C" }, new[] { "N", "V" }, new[] { "B", "V" }, new[] { "Z", "R", "T" }, new[] { "K", "F", "T" }, new[] { "E", "O", "O", "D" }, new[] { "O", "O", "D" },
             // v2.9.1: „Joint stock company“, „J.P.“ (javno preduzeće), „Public enterprise“
             new[] { "JOINT", "STOCK", "COMPANY" }, new[] { "J", "P" }, new[] { "PUBLIC", "ENTERPRISE" },
+            // v3.3.8 (B2, „BIGE HOLDING Ker.és Term.Kft“ = 3005 BIGE HOLDING Kft): opisni dodaci pravne forme / delatnosti nisu deo imena
+            new[] { "KERESKEDELMI", "ES", "TERMELO" }, new[] { "KERESKEDELMI", "ES", "SZOLGALTATO" }, new[] { "KER", "ES", "TERM" }, new[] { "KER", "ES", "SZOLG" },
+            new[] { "KER", "ESTERM" }, new[] { "KERES", "TERM" },
+        };
+
+        /// <summary>v3.3.8 (B2): opisne reči delatnosti uz naziv firme (višejezično) – nisu deo imena.</summary>
+        private static readonly HashSet<string> OpisneReci = new HashSet<string>
+        {
+            "HANDELS", "HANDEL", "TRADING", "SPEDITION", "LOGISTIK", "KERESKEDELMI", "KER", "TERMELO", "SZOLGALTATO", "SZOLG", "TERM",
         };
 
         private static readonly HashSet<string> PravneReci = new HashSet<string>
@@ -78,6 +87,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 }
             var g = Osnovno(grad);
             reci = reci.Where(x => !PravneReci.Contains(x) && !Gradovi.Contains(x) && x != g && x.Length >= 2).ToList();
+            // v3.3.8 (B2): opisne reči delatnosti („Handels-“, „Trading“, „Spedition“, „Logistik“) se uklanjaju kada posle njih ostaje bar jedna reč imena
+            if (reci.Count(x => !OpisneReci.Contains(x)) >= 1) reci = reci.Where(x => !OpisneReci.Contains(x)).ToList();
             if (reci.Count(x => !Zemlje.Contains(x)) >= 2) reci = reci.Where(x => !Zemlje.Contains(x)).ToList();
             return string.Join(" ", reci);
         }

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -53,6 +53,8 @@ namespace Saobracaj.Agent.CimProvera
 
         /// <summary>Posle poslednjeg neuspelog pokušaja (jednom po poruci): interno obaveštenje, nikad pošiljaocu.</summary>
         public Action<Stavka, Stanje.PorukaStanje> PosleZadnjegPokusaja;
+        /// <summary>v3.3.8 (E4 / AU5): mail čija je obrada započeta, a nije završena (pad procesa) – INTERNO odmah („obrada prekinuta: UID, naslov, razlog“), pa ponovni pokušaj u ovom krugu.</summary>
+        public Action<Stavka, Stanje.PorukaStanje> PosleprekidaUToku;
 
         public RedPoruka(Stanje stanje, Stanje.FolderStanje fs, int maxPokusaja, Log log, bool dryRun)
         {
@@ -105,6 +107,11 @@ namespace Saobracaj.Agent.CimProvera
                         ps.PrilogUToku = null;
                     }
                     log?.Upozorenje("  UID " + s.Uid + ": prethodna obrada nije završena (pokušaj " + ps.Pokusaja + "/" + max + ") – " + ps.PoslednjaGreska);
+                    if (ps.Pokusaja < max)
+                    {
+                        try { PosleprekidaUToku?.Invoke(s, ps); }
+                        catch (Exception ex) { log?.Greska("  UID " + s.Uid + ": interno obaveštenje o prekidu nije poslato: " + ex.Message); }
+                    }
                     if (ps.Pokusaja >= max)
                     {
                         ps.Status = StatusRucna;

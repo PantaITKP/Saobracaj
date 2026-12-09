@@ -580,7 +580,10 @@ namespace Saobracaj.Agent.CimProvera
         /// spiska i teretnice / posla, razlika masa CIT 23 ↔ r25 > 0,5 % (1.1.2) i nepotpun CIT 23 su bitni – interna poruka se šalje.
         internal static bool BitnoInterno(string x) =>
             x != null && System.Text.RegularExpressions.Regex.IsMatch(x, @"izmena nije upisana|nije upisan u posao|drugi tovarni list|pripojen|spojen|Predlog para|čeka tovarni list|čekajući CIT 7|nije sabran|nije primenjen|više kandidata"
-                + @"|kontrolna cifra UIC|nije broj kola|≠ stavki|invarijanta|razlikuju za više od 0,5 %|CIT 23 nepotpun|nepotpun spisak|nedostaju na spisku|čeka CIT 23|Ukupno na spisku ne odgovara");
+                + @"|kontrolna cifra UIC|nije broj kola|≠ stavki|invarijanta|razlikuju za više od 0,5 %|CIT 23 nepotpun|nepotpun spisak|nedostaju na spisku|čeka CIT 23|Ukupno na spisku ne odgovara"
+                // v3.3.8 (W5, W1, B1, B2): teretnica bez posla (odluka 1.12. – uvek uz INTERNO), prilog nije sačuvan u folder posla, instrukcija za CIM,
+                // partner po najbližem nazivu, početna teretnica nije upisana
+                + @"|spisak bez posla|upisan bez posla|nije u folderu posla|nije dostupan|Instrukcija za CIM|najbližem nazivu|početna teretnica iz r18/r21 nije upisana|zamenio je početnu teretnicu");
 
         /// <summary>v3.3.0 (J1): nov posao bez izmena i bez bitnog INTERNO („0 izmena“) – interni mail „Ažuriran posao“ se ne šalje.</summary>
         internal static bool NovBezIzmena(Baza.IshodUpisa iu) => iu != null && iu.Promene.Count == 0 && iu.IzmenjenihPoslova == 0 && !iu.Interno.Any(BitnoInterno);

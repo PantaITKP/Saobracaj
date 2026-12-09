@@ -125,10 +125,14 @@ namespace Saobracaj.Agent.CimProvera
                         List<List<Celija>> celije = null;
                         if (!word) celije = TabelarniCim.IzExcela(f.Sadrzaj);
                         else if (f.Sadrzaj.Length > 4 && f.Sadrzaj[0] == 'P' && f.Sadrzaj[1] == 'K') try { celije = TabelarniCim.IzWorda(f.Sadrzaj); } catch { celije = null; }
-                        var tovarni = celije == null ? null : lc?.TovarniIzTabele(f, celije, word ? "word" : "excel");
+                        // v3.3.8 (W1, UID 2885 / 2912 „CIM instukció Smederevo- Eperjeske KP.xlsx“ – Excel obrazac CIM-a): instrukcija / nalog za ispostavljanje CIM-a
+                        // nije tovarni list – ne čita se kao CIM (ne proverava se po rubrikama, ništa pošiljaocu, ne otvara posao)
+                        var instrukcija = ExcelCitac.InstrukcijaZaCim(System.IO.Path.GetFileNameWithoutExtension(f.Naziv ?? ""));
+                        var tovarni = celije == null || instrukcija ? null : lc?.TovarniIzTabele(f, celije, word ? "word" : "excel");
                         // v3.3.0 (G, UID 1650): Excel K501 – popunjen obrazac (podaci u tekstualnim okvirima preko slike obrasca), ne tabela
-                        if (tovarni == null && !word && K501IzExcela(f) is Dokument k501) tovarni = k501;
-                        if (tovarni != null) dokumenti.Add(tovarni);
+                        if (tovarni == null && !word && !instrukcija && K501IzExcela(f) is Dokument k501) tovarni = k501;
+                        if (instrukcija) dokumenti.Add(new Dokument { Tip = TipDokumenta.Uputstvo, Strane = { 1 }, Opis = ExcelCitac.OpisInstrukcije, Fajl = f.Naziv, Izvor = word ? "word" : "excel" });
+                        else if (tovarni != null) dokumenti.Add(tovarni);
                         else if (!word) dokumenti.AddRange(ExcelCitac.Procitaj(f, pravila.Kp));
                         else ProcitajWord(f, dokumenti, ishod);
                         if (tovarni != null || !word)

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -139,6 +139,35 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.AreEqual(RedPoruka.StatusRucna, p.Status);
             Assert.IsFalse(p.UToku);
             Assert.AreEqual(11, fs.PoslednjiUid, "poslednji UID prelazi poruku tek kada je predata na ručnu proveru");
+        }
+
+        [TestMethod]
+        public void V338_E4_prekinuta_obrada_daje_INTERNO_odmah_i_ponavlja_se()
+        {
+            // v3.3.8 (E4 / AU5): svaki započet, a nezavršen mail daje INTERNO „obrada prekinuta“ odmah (ne tek posle 3 pokušaja), sledeći krug ga ponavlja
+            var stanje = new Stanje();
+            var fs = new Stanje.FolderStanje { PoslednjiUid = 10 };
+            int zapoceto = 0, prekidi = 0, rucna = 0;
+            for (int krug = 1; krug <= 4; krug++)
+            {
+                string snimak = null; long uidPrePada = 0;
+                var q = new RedPoruka(stanje, fs, 3, null, false)
+                {
+                    PosleZadnjegPokusaja = (s, ps) => rucna++,
+                    PosleprekidaUToku = (s, ps) => { prekidi++; StringAssert.Contains(ps.PoslednjaGreska, "obrada prekinuta"); },
+                };
+                q.Obradi(new[] { S(11) }, (s, ps) =>
+                {
+                    zapoceto++;
+                    snimak = Newtonsoft.Json.JsonConvert.SerializeObject(stanje);
+                    uidPrePada = fs.PoslednjiUid;
+                    ps.Status = "Greske"; return Korak.Obradjena;
+                });
+                if (snimak != null) { stanje = Newtonsoft.Json.JsonConvert.DeserializeObject<Stanje>(snimak); fs.PoslednjiUid = uidPrePada; }
+            }
+            Assert.AreEqual(3, zapoceto, "ponavlja se do 3 pokušaja");
+            Assert.AreEqual(2, prekidi, "INTERNO o prekidu posle 1. i 2. prekinutog pokušaja");
+            Assert.AreEqual(1, rucna, "posle 3. – ručna provera");
         }
 
         [TestMethod]

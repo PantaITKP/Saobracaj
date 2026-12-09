@@ -276,9 +276,24 @@ namespace Saobracaj.Agent.CimProvera.Pravila
         private static List<Dokument> R9Potrebni(Kontekst k) =>
             k.Svi.Where(d => (TipDokumenta.JeCarinski(d.Tip) || d.Tip == TipDokumenta.SpisakKola || d.Tip == TipDokumenta.DodatniList) && !(k.ViseListova && k.DrugiVoz(d))).ToList();
 
+        /// <summary>
+        /// v3.3.8 (W6, UID 2889 / 4052 – r9 pročitana sa 0,3, spisak u istom PDF-u str. 3–7): spisak kola je priložen, a r9 sa skena nije pouzdano pročitana
+        /// (&lt; 0,90, bez API potvrde; OCR ili nečitljiv tekst PDF-a – UID 2889) – nalaz „spisak nije naveden u r9“ nije dokazan (1.1.3, R-L278): ručna provera, ne G3/X9/X20.
+        /// </summary>
+        internal static bool R9NesigurnaUzSpisak(Kontekst k) =>
+            k.Spiskovi.Count > 0 && !(k.C.ApiRubrike?.Contains("9") ?? false) && (!k.C.R9.Popunjena || k.C.R9.Pouzdanost < 0.90);
+
         private static IEnumerable<Pogodak> G3(Kontekst k)
         {
             if (!ViseKolaIliTriUti(k) || R9PraznaObuhvata(k)) yield break;
+            if (R9NesigurnaUzSpisak(k) && !SpisakNavedenR9IliR18(k))
+            {
+                var i = P("9", "spisak-r9-nesigurno");
+                i.Tezina = Tezina.Info; i.SamoInterno = true;
+                i.Poruka = "r9 nije pouzdano pročitana (" + Math.Round(k.C.R9.Pouzdanost * 100) + " %), a spisak kola je priložen (" + Fajlovi(k.Spiskovi.Select(x => x.dok)) + ") – ručna provera da li je spisak naveden u r9 (G3/X9/X20 se ne prijavljuju pošiljaocu).";
+                yield return i;
+                yield break;
+            }
             if (k.Spiskovi.Count > 0 && SpisakNavedenR9IliR18(k)) yield break;
             if (k.Spiskovi.Count == 0 && SpisakNaveden(k) == "18" && !k.C.R9.Popunjena)
             {
@@ -1675,7 +1690,7 @@ namespace Saobracaj.Agent.CimProvera.Pravila
 
         private static IEnumerable<Pogodak> X9(Kontekst k)
         {
-            if (!ViseKolaIliTriUti(k) || R9PraznaObuhvata(k)) yield break;
+            if (!ViseKolaIliTriUti(k) || R9PraznaObuhvata(k) || R9NesigurnaUzSpisak(k)) yield break;   // v3.3.8 (W6)
             if (k.Spiskovi.Count == 0 && SpisakNaveden(k) != null) yield break; // X26
             if (k.Spiskovi.Count == 0 || !SpisakNavedenR9IliR18(k)) yield return P("9", "spisak-r9");
         }
@@ -1782,7 +1797,7 @@ namespace Saobracaj.Agent.CimProvera.Pravila
 
         private static IEnumerable<Pogodak> X20(Kontekst k)
         {
-            if (!ViseKolaIliTriUti(k)) yield break;
+            if (!ViseKolaIliTriUti(k) || R9NesigurnaUzSpisak(k)) yield break;   // v3.3.8 (W6)
             if (k.Spiskovi.Count == 0 && SpisakNaveden(k) != null) yield break; // X26
             if (!R9PraznaObuhvata(k) && (k.Spiskovi.Count == 0 || !SpisakNavedenR9IliR18(k))) yield return P("9", "spisak-r9");
         }

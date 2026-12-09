@@ -1683,3 +1683,14 @@ Uzrok: tri greške kruga 3.2.1 su iste vrste – kasniji dokument je brisao ili 
 - Evidencija izlaska: list, teretnica ili posao sa ≥ 80 % istih kola, datum strogo između dolaska i odlaska. Posao bez zajedničkih kola nije evidencija.
 - Noćna provera dodatno ne spaja šatl sa istim kolima u drugom obrtu i zaštićene poslove (najava, ručne izmene, ručna provera, sumnjiva teretnica) – predlog + INTERNO.
 - Q1: neto = masa robe TJ ostaje i kada stigne spisak bez mase robe.
+
+### 17.26 v3.3.8 – početna teretnica iz r18/r21, partner po najbližem nazivu, instrukcija za CIM (PROMPT_v3.3.8, noć 9.–10.12.)
+
+- Početna teretnica iz r18/r21 (prioritet 7) postoji dok ne stigne spisak; CIT 23 je uvek zamenjuje, razlike idu u INTERNO. Upisuje se samo kada je pročitan tačan broj kola grupe.
+- Partner po najbližem nazivu: donja granica 0,70 uz uslov iste strukture naziva (isti broj značajnih reči, svaka reč bliska); 0,70–0,85 se upisuje uz INTERNO; dva bliska kandidata – prazno (pogrešan partner je gori od praznog). SQL ispravka F5 samo ≥ 0,80 u prazna polja.
+- Instrukcija za CIM je nalog KP-u, ne tovarni list: bez izveštaja pošiljaocu i bez posla (posao iz instrukcije/najave – N, 3.3.9).
+- Spisak koji je drugi deo voza postojećeg posla dopunjuje njegovu teretnicu (zbir ≤ broj kola grupe); bez toga ostaje teretnica bez posla + INTERNO.
+- r25 drugog reda veličine ne odbacuje usklađen CIT 23 (CIT 23 merodavan, 2.12.).
+- Prekinuta obrada maila se javlja odmah (INTERNO), mail se ponavlja.
+- Ključ posla „ref:<r8>|otpravna|uputna“ (r62 nije sigurno pročitana) nije ključ istog lista: referenca je često broj ugovora/ponude zajednički za sve vozove relacije (KP 42/26 za ALRO vozove 06 i 07). Veza po njemu prolazi provere drugih stanica i drugog obrta (> 4 dana) kao ostale slabe veze (R-L363, UID 2863 → 2546).
+
