@@ -103,6 +103,7 @@ namespace Saobracaj.Planiranje.Forme
                 EkranOP.Dugme("LOG", (s, e) => PrikaziLog()),
                 EkranOP.Dugme("Taskovi", (s, e) => OtvoriTaskove()),
                 EkranOP.Dugme("Prenesi najave u JOBS (privremeno)", (s, e) => { var _ = PrenesiNajave(); }),
+                EkranOP.Dugme("Test: 5 poslova iz najava", (s, e) => { var _ = TestOkruzenjeNapravi(); }),
                 lblStanje);
             chkSvi.CheckedChanged += (s, e) => { var _ = Osvezi(); };
             // Redosled stavki prati FilterJobsTaskova.

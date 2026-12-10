@@ -441,6 +441,37 @@ namespace Saobracaj.Planiranje.Forme
             });
         }
 
+        // Test okruženje (korak 2, posle SQL OP_990_Test_Brisanje.sql): 5 poslednjih popunjenih najava u JOBS sa današnjim ETD-om,
+        // pa automatski ruta, split, lokomotive, radna mesta i predlog radnika (PREDLOZEN, bez slanja mailova).
+        private async Task TestOkruzenjeNapravi()
+        {
+            int broj = TestOkruzenje.PodrazumevanoPoslova;
+            if (!EkranOP.Potvrdi(this, "TEST OKRUŽENJE\n\nPrenose se " + broj + " poslednjih popunjenih najava koje nisu u JOBS-u, sa ETD-om od "
+                + TestOkruzenje.PrviEtd(DateTime.Now).ToString("dd.MM.yyyy HH:mm") + " (svaki sledeći posao sat kasnije).\n"
+                + "Za svaki posao se automatski biraju ruta, split, lokomotive, radna mesta i radnici (zadatak PREDLOŽEN, mail se ne šalje).\n\n"
+                + "Pre toga treba pokrenuti OP_990_Test_Brisanje.sql. Nastaviti?")) return;
+            await EkranOP.Ucitaj(this, () => TestOkruzenje.Napravi(broj), iz =>
+            {
+                PrikaziTekst("Test okruženje – izveštaj", iz.Tekst());
+                var _ = Osvezi();
+            });
+        }
+
+        private void PrikaziTekst(string naslov, string tekst)
+        {
+            using (var f = new Form { Text = naslov, StartPosition = FormStartPosition.CenterParent, Width = 1100, Height = 750, ShowInTaskbar = false })
+            {
+                var txt = new TextBox
+                {
+                    Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false, Dock = DockStyle.Fill,
+                    Font = new System.Drawing.Font("Consolas", 9.5f), Text = tekst.Replace("\r\n", "\n").Replace("\n", "\r\n")
+                };
+                f.Controls.Add(txt);
+                f.Shown += (s, e) => { txt.SelectionStart = 0; txt.SelectionLength = 0; };
+                f.ShowDialog(this);
+            }
+        }
+
         private void OtvoriTaskove()
         {
             var f = new frmOPTaskovi();
