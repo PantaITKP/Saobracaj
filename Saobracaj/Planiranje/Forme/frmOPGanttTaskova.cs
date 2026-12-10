@@ -36,6 +36,13 @@ namespace Saobracaj.Planiranje.Forme
         private readonly CheckedListBox lstIzbor = new CheckedListBox { Dock = DockStyle.Fill, CheckOnClick = true, IntegralHeight = false, BorderStyle = BorderStyle.None };
         // Sakrivene lokomotive ostaju sakrivene do zatvaranja programa, i posle ponovnog otvaranja gantograma.
         private static readonly HashSet<int?> sakrivene = new HashSet<int?>();
+        // Samo za lokomotive: statusi taskova na gantogramu (podrazumevano nezatvoreni: otvoren i lansiran); važe do zatvaranja programa.
+        private static readonly HashSet<string> statusi = new HashSet<string> { StatusTaska.Otvoren, StatusTaska.Lansiran };
+        private readonly CheckBox[] cekStatusi =
+        {
+            new CheckBox { Text = "Otvoren", Tag = StatusTaska.Otvoren, AutoSize = true }, new CheckBox { Text = "Lansiran", Tag = StatusTaska.Lansiran, AutoSize = true },
+            new CheckBox { Text = "Završen", Tag = StatusTaska.Zavrsen, AutoSize = true }, new CheckBox { Text = "Storniran", Tag = StatusTaska.Storniran, AutoSize = true }
+        };
         private bool punimIzbor;
         private int skriveno;
         // Samo za osoblje: filter uloga kao na tabu Osobe (unija; bez čekiranja – sve). Tag je kolona u OP_OsobljePlan.
@@ -60,6 +67,8 @@ namespace Saobracaj.Planiranje.Forme
         private PlanKontekst kontekst;
         private List<TaskOP> taskovi;
         private OsobljeKontekst osoblje;
+        // Samo za lokomotive: NHM i RID broj po poslu (pravcu JOBS-a) taskova, za drugi red natpisa trake.
+        private Dictionary<int, Tuple<int?, string>> robaPoslova = new Dictionary<int, Tuple<int?, string>>();
 
         internal frmOPGanttTaskova(Vrsta v, DateTime od, DateTime doDatuma, PlanKontekst k, List<TaskOP> sviTaskovi, Action<int> izaberi)
         {
@@ -85,7 +94,23 @@ namespace Saobracaj.Planiranje.Forme
             dtDo.ValueChanged += (s, e) => Prikazi();
             var traka = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Padding = new Padding(Theme.Dp(8), Theme.Dp(6), Theme.Dp(8), Theme.Dp(4)) };
             var stavke = new List<Control> { new Label { Text = "Od", AutoSize = true }, dtOd, new Label { Text = "Do", AutoSize = true }, dtDo, osvezi, chkSve, chkSati };
-            if (v == Vrsta.Lokomotive) stavke.Add(chkIzbor);
+            if (v == Vrsta.Lokomotive)
+            {
+                stavke.Add(chkIzbor);
+                stavke.Add(new Label { Text = "Status taska:", AutoSize = true });
+                foreach (CheckBox c in cekStatusi)
+                {
+                    c.Checked = statusi.Contains((string)c.Tag);
+                    CheckBox cb = c;
+                    c.CheckedChanged += (s, e) =>
+                    {
+                        if (cb.Checked) statusi.Add((string)cb.Tag); else statusi.Remove((string)cb.Tag);
+                        // Stornirani se ne učitavaju dok nisu čekirani.
+                        if ((string)cb.Tag == StatusTaska.Storniran && cb.Checked) { var _ = Ucitaj(); } else Prikazi();
+                    };
+                    stavke.Add(c);
+                }
+            }
             stavke.Add(lblStanje);
             if (v == Vrsta.Osoblje)
             {
@@ -106,7 +131,7 @@ namespace Saobracaj.Planiranje.Forme
             lblLegenda.ForeColor = Theme.TekstSporedni;
             lblLegenda.Padding = new Padding(Theme.Dp(8), Theme.Dp(4), Theme.Dp(8), 0);
             lblLegenda.Text = v == Vrsta.Lokomotive
-                ? "Red lokomotive je zbir njenih traka, a trake su redovi ispod nje; klik na lokomotivu levo ili dvoklik na njen red je skuplja ili širi. „Izbor lokomotiva“: čekirane se vide na gantogramu. Puna traka: task (vučna), tamna: task (potisak), isprekidana: posao sa nedeljnog plana bez taska, šrafirana: servis ili namenska. Žut okvir: preklapanje. Dvoklik na task ga bira na ekranu Taskovi. Točkić pomera redove, srednji taster ceo prikaz."
+                ? "Prvi red: taskovi bez lokomotive (isprekidano). Status taska gore bira koji se taskovi vide (podrazumevano nezatvoreni). Red po lokomotivi; trake koje se preklapaju idu jedna ispod druge. Klik bira red. „Izbor lokomotiva“: čekirane se vide na gantogramu. Plava traka: task (vučna), tamna: task (potisak), narandžasta: rezi vožnja (lokomotiva bez tereta do polazne stanice taska), isprekidana: posao sa nedeljnog plana bez taska, šrafirana: servis ili namenska. Žut okvir: preklapanje, crvena linija: sada. Dvoklik na task ga bira na ekranu Taskovi. Točkić pomera redove, Shift + točkić vreme."
                 : "Klik na zaglavlje kolone levo: sortiranje i filter kao u Excelu; desni klik: kolone. Ispod imena: uloge (MŠ, PK, VZ, MN, PM, MM), A auto, Z lekarski, I periodični ispit (crveno: nema), Š školovanje. "
                   + "Zelena: smena (T turnus, R ručno), isprekidana siva: ukinuta zbog odsustva, puna: zadatak, šrafirana: odsustvo (crvena bolovanje, plava GO), svetla pozadina: premeštaj/teren, crvena isprekidana: nepopunjeno radno mesto (klik: predlog zamene). Žut okvir: preklapanje ili provera smene. "
                   + "Smena: vuci (vreme i drugi radnik), ivica menja trajanje, Ctrl pri puštanju kopija, prevlačenje po praznom ili dvoklik nova smena, Ctrl+klik izbor, strelice pomeraju, Delete ukida, desni klik meni; Alt bez lepljenja, Shift ceo dan. Ctrl+Z / Ctrl+Y.";
@@ -131,14 +156,20 @@ namespace Saobracaj.Planiranje.Forme
             Controls.Add(raspored ?? (Control)gantt);
             if (raspored != null)
             {
-                // Nazivi lokomotiva su levo od gantograma, a lista za izbor (kad je uključena) skroz levo.
-                Controls.Add(new NaziviLokomotiva(raspored) { Dock = DockStyle.Left });
+                // Nazivi lokomotiva su u samom gantogramu, a lista za izbor (kad je uključena) levo od njega.
                 NapraviIzbor();
                 Controls.Add(pnlIzbor);
             }
             Controls.Add(lblLegenda);
             Controls.Add(traka);
-            Shown += (s, e) => { if (v == Vrsta.Osoblje) { var _ = Ucitaj(); } else Prikazi(); };
+            Shown += (s, e) =>
+            {
+                if (v == Vrsta.Osoblje) { var _ = Ucitaj(); return; }
+                Prikazi();
+                // Taskovi sa ekrana Taskovi mogu biti filtrirani; posle prvog prikaza učitavaju se svi taskovi perioda
+                // (filter je status gore), sa NHM-om i RID-om.
+                var __ = Ucitaj();
+            };
         }
 
         private sealed class StavkaIzbora
@@ -219,11 +250,13 @@ namespace Saobracaj.Planiranje.Forme
             await EkranOP.Ucitaj(this, () =>
             {
                 PlanKontekst k = saKontekstom ? PlanRepo.Ucitaj(od, doDatuma) : stari;
+                // Task koji nije aktivan za planiranje (OP_045) ne ulazi u gantogram.
+                List<TaskOP> t = TaskRepo.ZaPeriod(od, doDatuma, vrsta == Vrsta.Lokomotive && statusi.Contains(StatusTaska.Storniran)).Where(x => x.AktivanPlan).ToList();
                 return new
                 {
                     K = k,
-                    // Task koji nije aktivan za planiranje (OP_045) ne ulazi u gantogram.
-                    T = TaskRepo.ZaPeriod(od, doDatuma, false).Where(t => t.AktivanPlan).ToList(),
+                    T = t,
+                    R = vrsta == Vrsta.Lokomotive ? TaskRepo.RobaPoslova(PosloviTaskova(t)) : null,
                     O = vrsta == Vrsta.Osoblje ? ZadatakRepo.Kontekst(k, od, doDatuma) : null,
                     D = vrsta == Vrsta.Osoblje ? UcitajDodatno(od, doDatuma) : null
                 };
@@ -231,6 +264,7 @@ namespace Saobracaj.Planiranje.Forme
             {
                 kontekst = d.K;
                 taskovi = d.T;
+                if (d.R != null) robaPoslova = d.R;
                 osoblje = d.O;
                 PrimeniDodatno(d.D);
                 Prikazi();
@@ -273,7 +307,13 @@ namespace Saobracaj.Planiranje.Forme
         private void Lokomotive(DateTime od, DateTime doDatuma, List<GanttRed> redovi, List<GanttTraka> trake)
         {
             var naTasku = new HashSet<Tuple<int, int>>();
-            foreach (TaskOP t in taskovi.Where(x => x.Status != StatusTaska.Storniran && x.Od.HasValue && x.Do.HasValue))
+            // Posao koji ima task sa lokomotivom nije „posao (plan)“, i kad je status tog taska isključen filterom.
+            foreach (TaskOP t in taskovi.Where(x => x.Status != StatusTaska.Storniran))
+                foreach (TaskLokomotiva l in t.Lokomotive)
+                    foreach (TaskNajavaDeo n in t.Najave.Where(n => n.PosaoID.HasValue)) naTasku.Add(Tuple.Create(l.LokomotivaID, n.PosaoID.Value));
+            // Taskovi čekiranih statusa (traka gore).
+            List<TaskOP> izabrani = taskovi.Where(x => statusi.Contains(x.Status) && x.Od.HasValue && x.Do.HasValue).ToList();
+            foreach (TaskOP t in izabrani)
                 foreach (TaskLokomotiva l in t.Lokomotive)
                 {
                     bool vucna = l.Uloga == TaskLokomotiva.Vucna;
@@ -282,9 +322,12 @@ namespace Saobracaj.Planiranje.Forme
                     {
                         RedKljuc = l.LokomotivaID, Od = t.Od.Value, Do = t.Do.Value, ZapisID = t.ID,
                         Vrsta = vucna ? VrstaTrake.Posao : VrstaTrake.DvostrukaVuca,
-                        Tekst = "T" + t.ID + " " + Naziv(t.OdID) + " – " + Naziv(t.DoID) + (vucna ? "" : " · potisak"),
-                        Opis = "Task " + t.ID + " · " + StatusTaska.Naziv(t.Status) + " · " + (vucna ? "vučna" : "potisak") + "\n" + Naziv(t.OdID) + " – " + Naziv(t.DoID)
-                            + "\nZauzeta " + Vreme(t.Od.Value) + " – " + Vreme(t.Do.Value) + "\nNajave: " + t.OznakaNajava
+                        // Dva reda: task / JOBS / RB – stanice, pa bruto, kola, NHM i RID. Rezi vožnja je posebna traka svoje boje.
+                        Boja = t.Rezija ? RasporedLokomotiva.ReziVoznja : (Color?)null,
+                        Tekst = t.Rezija ? "T" + t.ID + " Rezi vožnja – " + Naziv(t.OdID) + " – " + Naziv(t.DoID) + "\n" + ReziOpis(t)
+                            : NatpisTaska(t) + (vucna ? "" : " · potisak") + "\n" + RobaTaska(t),
+                        Opis = (t.Rezija ? "Rezi vožnja, task " : "Task ") + t.ID + " · " + StatusTaska.Naziv(t.Status) + " · " + (vucna ? "vučna" : "potisak") + "\n" + Naziv(t.OdID) + " – " + Naziv(t.DoID)
+                            + "\nZauzeta " + Vreme(t.Od.Value) + " – " + Vreme(t.Do.Value) + "\n" + (t.Rezija ? ReziOpis(t) : "JOBS: " + t.OznakaNajava + "\n" + RobaTaska(t))
                     });
                 }
             // Kalendar plana: posao bez taska te lokomotive (nedeljni plan), servis, namenska i ostalo.
@@ -309,8 +352,55 @@ namespace Saobracaj.Planiranje.Forme
                 string broj = z?.Broj ?? taskovi.SelectMany(t => t.Lokomotive).FirstOrDefault(x => x.LokomotivaID == id)?.Broj;
                 redovi.Add(new GanttRed { Kljuc = id, Naslov = broj ?? "#" + id, Podnaslov = z?.Vuca });
             }
+            // Taskovi bez lokomotive: prvi red, bez ključa (isprekidane trake; dvoklik bira task).
+            List<TaskOP> bez = izabrani.Where(t => t.Lokomotive.Count == 0 && t.Do > od && t.Od < doDatuma).ToList();
+            int bezEtd = taskovi.Count(x => statusi.Contains(x.Status) && !x.Od.HasValue);
+            if (bez.Count > 0 || bezEtd > 0)
+            {
+                redovi.Insert(0, new GanttRed { Kljuc = null, Naslov = "Bez lokomotive", Podnaslov = "taskova: " + bez.Count + (bezEtd > 0 ? " · bez ETD-a (nisu na gantogramu): " + bezEtd : "") });
+                foreach (TaskOP t in bez)
+                    trake.Add(new GanttTraka
+                    {
+                        RedKljuc = null, Od = t.Od.Value, Do = t.Do.Value, ZapisID = t.ID, Vrsta = VrstaTrake.BezLokomotive,
+                        Boja = t.Rezija ? RasporedLokomotiva.ReziVoznja : (Color?)null,
+                        Tekst = t.Rezija ? "T" + t.ID + " Rezi vožnja – " + Naziv(t.OdID) + " – " + Naziv(t.DoID) + "\n" + ReziOpis(t) : NatpisTaska(t) + "\n" + RobaTaska(t),
+                        Opis = (t.Rezija ? "Rezi vožnja, task " : "Task ") + t.ID + " · " + StatusTaska.Naziv(t.Status) + " · bez lokomotive\n" + Naziv(t.OdID) + " – " + Naziv(t.DoID)
+                            + "\n" + Vreme(t.Od.Value) + " – " + Vreme(t.Do.Value) + "\n" + (t.Rezija ? ReziOpis(t) : "JOBS: " + t.OznakaNajava + "\n" + RobaTaska(t))
+                    });
+            }
             PopuniIzbor(redovi);
             skriveno = redovi.RemoveAll(r => sakrivene.Contains(r.Kljuc));
+        }
+
+        private static List<int> PosloviTaskova(IEnumerable<TaskOP> t)
+        {
+            return t.SelectMany(x => x.Najave).Where(n => n.PosaoID.HasValue).Select(n => n.PosaoID.Value).Distinct().ToList();
+        }
+
+        // T20 / JOBS 1000003/1 / RB 2 – Šid gr. – Novi Sad ranžirna
+        private string NatpisTaska(TaskOP t)
+        {
+            string jobs = string.Join(", ", t.Najave.Select(n => n.BrojNajave).Distinct());
+            string rb = string.Join(", ", t.Najave.Select(n => TaskPravila.Redosled(n.DeoRute, n.DelovaBruto, n.RBDela)).Distinct());
+            return "T" + t.ID + (jobs.Length > 0 ? " / JOBS " + jobs : "") + (rb.Length > 0 ? " / RB " + rb : "") + " – " + Naziv(t.OdID) + " – " + Naziv(t.DoID);
+        }
+
+        // Rezi vožnja: lokomotiva prazna od svoje stanice do polazne stanice taska; samo pravac (prvi red) i vreme, bez bruta i NHM-a.
+        private static string ReziOpis(TaskOP t)
+        {
+            return (t.ATD.HasValue ? "ATD " : "ETD ") + t.Od.Value.ToString("dd.MM. HH:mm") + " → " + (t.ATA.HasValue ? "ATA " : "ETA ") + t.Do.Value.ToString("dd.MM. HH:mm")
+                + (t.RezijaZaTaskID.HasValue ? " · za T" + t.RezijaZaTaskID : "");
+        }
+
+        // Bruto 1.250 t · 22 kola Sgns · NHM 2601 · RID: da (1202)
+        private string RobaTaska(TaskOP t)
+        {
+            List<Tuple<int?, string>> roba = t.Najave.Where(n => n.PosaoID.HasValue && robaPoslova.ContainsKey(n.PosaoID.Value)).Select(n => robaPoslova[n.PosaoID.Value]).ToList();
+            string nhm = string.Join(", ", roba.Where(r => r.Item1.HasValue).Select(r => r.Item1.Value.ToString()).Distinct());
+            List<string> rid = roba.Where(r => !string.IsNullOrEmpty(r.Item2)).Select(r => r.Item2).Distinct().ToList();
+            return "Bruto " + t.BrutoT.ToString("N0") + " t · " + t.BrojKola + " kola" + (string.IsNullOrWhiteSpace(t.TipKola) ? "" : " " + t.TipKola.Trim())
+                + " · NHM " + (nhm.Length > 0 ? nhm : "–")
+                + " · RID: " + (rid.Count > 0 ? "da (" + string.Join(", ", rid) + ")" : roba.Count > 0 ? "ne" : "–");
         }
 
         private void Osoblje(DateTime od, DateTime doDatuma, List<GanttRed> redovi, List<GanttTraka> trake)

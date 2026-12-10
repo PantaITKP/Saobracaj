@@ -364,6 +364,18 @@ namespace Saobracaj.Planiranje.Podaci
         }
 
         // Poslovi (pravci) JOBS-a, da bi se za svaki napravio task.
+        // Pravac (RBDeonice) za svaki posao sa liste (gantogram taskova više JOBS-ova).
+        internal static Dictionary<int, int> PravciPoslova(IEnumerable<int> poslovi)
+        {
+            List<int> lista = poslovi.Distinct().ToList();
+            var rez = new Dictionary<int, int>();
+            if (lista.Count == 0) return rez;
+            using (var c = Db.Open())
+                foreach (DataRow r in Db.Table(c, null, "SELECT ID, RBDeonice FROM planiranje.OP_Posao WHERE ID IN (" + string.Join(",", lista) + ")").Rows)
+                    rez[Convert.ToInt32(r["ID"])] = Convert.ToInt32(r["RBDeonice"]);
+            return rez;
+        }
+
         internal static DataTable Pravci(int jobId)
         {
             using (var c = Db.Open())

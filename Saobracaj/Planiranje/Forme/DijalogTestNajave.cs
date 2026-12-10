@@ -15,6 +15,9 @@ namespace Saobracaj.Planiranje.Forme
     internal sealed class DijalogTestNajave : Form
     {
         private const string KolonaIzbor = "Izabrana";
+        // Kada je najava već puštena u JOBS (pamti se i posle brisanja JOBS-a, TestOkruzenje.PusteneNajave); prazno = nije.
+        private const string KolonaPustena = "Pustena";
+        private readonly CheckBox chkPustene = new CheckBox { Text = "Prikaži već puštene", AutoSize = true, Margin = new Padding(12, 6, 0, 0) };
         private readonly DateTimePicker dtOd = new DateTimePicker { Format = DateTimePickerFormat.Short, Width = 110 };
         private readonly DateTimePicker dtDo = new DateTimePicker { Format = DateTimePickerFormat.Short, Width = 110 };
         private readonly DataGridView tabela = new DataGridView
@@ -40,10 +43,18 @@ namespace Saobracaj.Planiranje.Forme
             dtOd.Value = DateTime.Today.AddDays(-30);
             dtDo.Value = DateTime.Today.AddDays(30);
 
-            var gore = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 40, Padding = new Padding(6) };
+            var gore = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Padding = new Padding(6) };
             var btnPrikazi = new Button { Text = "Prikaži", AutoSize = true };
             var btnSve = new Button { Text = "Označi sve popunjene", AutoSize = true };
             var btnNista = new Button { Text = "Poništi izbor", AutoSize = true };
+            var btnZaboravi = new Button { Text = "Zaboravi puštene", AutoSize = true };
+            btnZaboravi.Click += (s, e) =>
+            {
+                if (MessageBox.Show(this, "Zaboraviti sve najave puštene u JOBS? Ponovo će se videti kao nove.", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                TestOkruzenje.ZaboraviPustene();
+                Ucitaj();
+            };
+            chkPustene.CheckedChanged += (s, e) => Filtriraj();
             btnPrikazi.Click += (s, e) => Ucitaj();
             btnSve.Click += (s, e) => Oznaci(true);
             btnNista.Click += (s, e) => Oznaci(false);
@@ -54,6 +65,8 @@ namespace Saobracaj.Planiranje.Forme
             gore.Controls.Add(btnPrikazi);
             gore.Controls.Add(btnSve);
             gore.Controls.Add(btnNista);
+            gore.Controls.Add(chkPustene);
+            gore.Controls.Add(btnZaboravi);
             gore.Controls.Add(lblStanje);
 
             var dole = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 46, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(6) };
@@ -74,6 +87,7 @@ namespace Saobracaj.Planiranje.Forme
             tabela.CellFormatting += (s, e) =>
             {
                 if (e.RowIndex >= 0 && !MozeIzbor(e.RowIndex)) e.CellStyle.ForeColor = Color.Gray;
+                else if (e.RowIndex >= 0 && Pustena(e.RowIndex)) e.CellStyle.ForeColor = Color.DarkGoldenrod;
             };
             tabela.DataBindingComplete += (s, e) =>
             {
@@ -84,6 +98,7 @@ namespace Saobracaj.Planiranje.Forme
                 if (tabela.Columns.Contains("BrojNajave")) tabela.Columns["BrojNajave"].HeaderText = "Broj najave";
                 if (tabela.Columns.Contains("BrojKola")) tabela.Columns["BrojKola"].HeaderText = "Kola";
                 if (tabela.Columns.Contains(KolonaIzbor)) tabela.Columns[KolonaIzbor].HeaderText = "✓";
+                if (tabela.Columns.Contains(KolonaPustena)) { tabela.Columns[KolonaPustena].HeaderText = "Već puštena"; tabela.Columns[KolonaPustena].DefaultCellStyle.Format = "dd.MM.yyyy HH:mm"; }
             };
 
             Controls.Add(tabela);
@@ -99,6 +114,24 @@ namespace Saobracaj.Planiranje.Forme
             return v != null && string.IsNullOrEmpty(Convert.ToString(v["Nedostaje"]));
         }
 
+        private bool Pustena(int red)
+        {
+            var v = red >= 0 && red < tabela.Rows.Count ? tabela.Rows[red].DataBoundItem as DataRowView : null;
+            return v != null && v[KolonaPustena] != DBNull.Value;
+        }
+
+        // Već puštene su sakrivene dok se ne čekira „Prikaži već puštene“; sakrivena ne ostaje izabrana.
+        private void Filtriraj()
+        {
+            if (podaci == null) return;
+            tabela.EndEdit();
+            if (!chkPustene.Checked)
+                foreach (DataRow r in podaci.Rows)
+                    if (r[KolonaPustena] != DBNull.Value) r[KolonaIzbor] = false;
+            podaci.DefaultView.RowFilter = chkPustene.Checked ? "" : KolonaPustena + " IS NULL";
+            PrikaziStanje();
+        }
+
         private void Ucitaj()
         {
             if (dtDo.Value.Date < dtOd.Value.Date) { MessageBox.Show(this, "Datum do mora biti posle datuma od.", Text); return; }
@@ -109,10 +142,19 @@ namespace Saobracaj.Planiranje.Forme
                 var izbor = new DataColumn(KolonaIzbor, typeof(bool)) { DefaultValue = false };
                 t.Columns.Add(izbor);
                 izbor.SetOrdinal(0);
-                foreach (DataRow r in t.Rows) r[KolonaIzbor] = false;
+                var pustena = new DataColumn(KolonaPustena, typeof(DateTime));
+                t.Columns.Add(pustena);
+                pustena.SetOrdinal(1);
+                Dictionary<int, DateTime> pustene = TestOkruzenje.PusteneNajave();
+                foreach (DataRow r in t.Rows)
+                {
+                    r[KolonaIzbor] = false;
+                    DateTime kada;
+                    if (pustene.TryGetValue(Convert.ToInt32(r["ID"]), out kada)) r[KolonaPustena] = kada;
+                }
                 podaci = t;
-                tabela.DataSource = t;
-                PrikaziStanje();
+                tabela.DataSource = t.DefaultView;
+                Filtriraj();
             }
             catch (Exception ex) { MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
             finally { Cursor = Cursors.Default; }
@@ -123,7 +165,8 @@ namespace Saobracaj.Planiranje.Forme
             if (podaci == null) return;
             tabela.EndEdit();
             foreach (DataRow r in podaci.Rows)
-                r[KolonaIzbor] = da && string.IsNullOrEmpty(Convert.ToString(r["Nedostaje"]));
+                // Već puštena se ne označava sama, ni kad se vidi; može samo ručno.
+                r[KolonaIzbor] = da && string.IsNullOrEmpty(Convert.ToString(r["Nedostaje"])) && r[KolonaPustena] == DBNull.Value;
             PrikaziStanje();
         }
 
@@ -140,7 +183,8 @@ namespace Saobracaj.Planiranje.Forme
             if (podaci == null) return;
             int ukupno = podaci.Rows.Count, popunjenih = podaci.Rows.Cast<DataRow>().Count(r => string.IsNullOrEmpty(Convert.ToString(r["Nedostaje"])));
             int izabrano = Cekirane().Count;
-            lblStanje.Text = "Najava: " + ukupno + " · popunjenih: " + popunjenih + " · izabrano: " + izabrano;
+            int pusteno = podaci.Rows.Cast<DataRow>().Count(r => r[KolonaPustena] != DBNull.Value);
+            lblStanje.Text = "Najava: " + ukupno + " · popunjenih: " + popunjenih + " · već puštenih: " + pusteno + (chkPustene.Checked || pusteno == 0 ? "" : " (sakrivene)") + " · izabrano: " + izabrano;
             btnNapravi.Text = "Napravi taskove za izabrane (" + izabrano + ")";
             btnNapravi.Enabled = izabrano > 0;
         }

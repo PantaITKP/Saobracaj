@@ -5,7 +5,7 @@
    Posle nje se pravi 5 test poslova (JOBS, dugme "Test: 5 poslova iz najava").
 
    BRISE SE (sema planiranje):
-     OP_Zadatak, OP_TaskVeza, OP_PlanVerzijaStavka, OP_PlanVerzija,
+     OP_Zadatak, OP_TaskVeza, OP_RezijskaVoznja, OP_PlanVerzijaStavka, OP_PlanVerzija,
      OP_Task (+ OP_TaskNajava, OP_TaskStanica, OP_TaskLokomotiva, OP_TaskOsoblje, OP_TaskKasnjenje),
      OP_Posao (+ OP_PosaoLokomotiva, OP_PosaoRuta, OP_PosaoDogadjaj),
      OP_Jobs (+ OP_JobsDokument, OP_PonudaJob), OP_JobsLog.
@@ -40,22 +40,23 @@ DECLARE @Kopija  bit;  SET @Kopija  = 1;   -- 1 = kopija pre brisanja
 DECLARE @t TABLE (RB int, Tabela sysname, Brise bit, Pre int NULL, Posle int NULL);
 INSERT @t (RB, Tabela, Brise) VALUES ( 1, N'OP_Zadatak',           1);
 INSERT @t (RB, Tabela, Brise) VALUES ( 2, N'OP_TaskVeza',          1);
-INSERT @t (RB, Tabela, Brise) VALUES ( 3, N'OP_PlanVerzijaStavka', 1);
-INSERT @t (RB, Tabela, Brise) VALUES ( 4, N'OP_PlanVerzija',       1);
-INSERT @t (RB, Tabela, Brise) VALUES ( 5, N'OP_TaskOsoblje',       0);
-INSERT @t (RB, Tabela, Brise) VALUES ( 6, N'OP_TaskLokomotiva',    0);
-INSERT @t (RB, Tabela, Brise) VALUES ( 7, N'OP_TaskStanica',       0);
-INSERT @t (RB, Tabela, Brise) VALUES ( 8, N'OP_TaskNajava',        0);
-INSERT @t (RB, Tabela, Brise) VALUES ( 9, N'OP_TaskKasnjenje',     0);
-INSERT @t (RB, Tabela, Brise) VALUES (10, N'OP_Task',              1);
-INSERT @t (RB, Tabela, Brise) VALUES (11, N'OP_PosaoLokomotiva',   0);
-INSERT @t (RB, Tabela, Brise) VALUES (12, N'OP_PosaoRuta',         0);
-INSERT @t (RB, Tabela, Brise) VALUES (13, N'OP_PosaoDogadjaj',     0);
-INSERT @t (RB, Tabela, Brise) VALUES (14, N'OP_Posao',             1);
-INSERT @t (RB, Tabela, Brise) VALUES (15, N'OP_JobsDokument',      0);
-INSERT @t (RB, Tabela, Brise) VALUES (16, N'OP_PonudaJob',         0);
-INSERT @t (RB, Tabela, Brise) VALUES (17, N'OP_Jobs',              1);
-INSERT @t (RB, Tabela, Brise) VALUES (18, N'OP_JobsLog',           1);
+INSERT @t (RB, Tabela, Brise) VALUES ( 3, N'OP_RezijskaVoznja',    1);
+INSERT @t (RB, Tabela, Brise) VALUES ( 4, N'OP_PlanVerzijaStavka', 1);
+INSERT @t (RB, Tabela, Brise) VALUES ( 5, N'OP_PlanVerzija',       1);
+INSERT @t (RB, Tabela, Brise) VALUES ( 6, N'OP_TaskOsoblje',       0);
+INSERT @t (RB, Tabela, Brise) VALUES ( 7, N'OP_TaskLokomotiva',    0);
+INSERT @t (RB, Tabela, Brise) VALUES ( 8, N'OP_TaskStanica',       0);
+INSERT @t (RB, Tabela, Brise) VALUES ( 9, N'OP_TaskNajava',        0);
+INSERT @t (RB, Tabela, Brise) VALUES (10, N'OP_TaskKasnjenje',     0);
+INSERT @t (RB, Tabela, Brise) VALUES (11, N'OP_Task',              1);
+INSERT @t (RB, Tabela, Brise) VALUES (12, N'OP_PosaoLokomotiva',   0);
+INSERT @t (RB, Tabela, Brise) VALUES (13, N'OP_PosaoRuta',         0);
+INSERT @t (RB, Tabela, Brise) VALUES (14, N'OP_PosaoDogadjaj',     0);
+INSERT @t (RB, Tabela, Brise) VALUES (15, N'OP_Posao',             1);
+INSERT @t (RB, Tabela, Brise) VALUES (16, N'OP_JobsDokument',      0);
+INSERT @t (RB, Tabela, Brise) VALUES (17, N'OP_PonudaJob',         0);
+INSERT @t (RB, Tabela, Brise) VALUES (18, N'OP_Jobs',              1);
+INSERT @t (RB, Tabela, Brise) VALUES (19, N'OP_JobsLog',           1);
 
 -- Tabela koje nema na bazi (skripta OP_0xx nije pustena) se preskace.
 DELETE @t WHERE OBJECT_ID(N'planiranje.' + Tabela, N'U') IS NULL;

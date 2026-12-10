@@ -230,11 +230,22 @@ namespace Saobracaj.Planiranje.Forme
             string status = IzabranStatus;
             DateTime danas = DateTime.Today;
             List<TaskOP> vidljivi = taskovi.Where(t => KarticeTransporta.Prolazi(t, filter, danas) && (status == null || t.Status == status)).ToList();
-            var redovi = vidljivi.Where(t => t.Najave.Count > 0).Select(t => new { T = t, N = t.Najave.OrderBy(n => n.NajavaID).First() })
+            // Rezi vožnja nema najavu: stoji odmah ispred taska zbog koga se vozi, sa njegovim JOBS-om (pravilo 8.17).
+            Dictionary<int, TaskOP> poId = taskovi.ToDictionary(t => t.ID);
+            Func<TaskOP, TaskOP> nosilac = t =>
+            {
+                TaskOP z;
+                return t.RezijaZaTaskID.HasValue && poId.TryGetValue(t.RezijaZaTaskID.Value, out z) ? z : t;
+            };
+            var redovi = vidljivi.Where(t => nosilac(t).Najave.Count > 0).Select(t => new { T = t, Z = nosilac(t), N = nosilac(t).Najave.OrderBy(n => n.NajavaID).First() })
                 .OrderBy(x => x.N.NajavaID)
                 .ThenBy(x => x.N.PosaoID ?? 0)
-                .ThenBy(x => x.T.Status == StatusTaska.Storniran ? 1 : 0)
-                .ThenBy(x => x.N.KmOd).ThenBy(x => x.N.RBDela).ThenBy(x => x.T.ID).ToList();
+                .ThenBy(x => x.Z.Status == StatusTaska.Storniran ? 1 : 0)
+                .ThenBy(x => x.N.KmOd).ThenBy(x => x.N.RBDela).ThenBy(x => x.Z.ID)
+                .ThenBy(x => x.T.Rezija ? 0 : 1).ThenBy(x => x.T.ID).ToList();
+            // Rezi vožnja čiji task nije u periodu ekrana ide na kraj liste.
+            redovi.AddRange(vidljivi.Where(t => t.Rezija && nosilac(t).Najave.Count == 0)
+                .Select(t => new { T = t, Z = t, N = new TaskNajavaDeo() }));
 
             // Brojevi i vremena su pravog tipa: Excel filter nudi drvo datuma, a sortiranje ide po vrednosti.
             var tab = new DataTable();
@@ -252,9 +263,9 @@ namespace Saobracaj.Planiranje.Forme
             foreach (var x in redovi)
             {
                 TaskOP t = x.T;
-                tab.Rows.Add(TaskPravila.Redosled(x.N.DeoRute, x.N.DelovaBruto, x.N.RBDela), t.ID, t.AktivanPlan,
-                    t.OznakaNajava,
-                    Naziv(t.OdID), Naziv(t.DoID), t.Km, t.BrutoT, t.BrojKola, Prazno(t.DuzinaM), Prazno(t.ETD), Prazno(t.ATD), Prazno(t.ETA), Prazno(t.ATA),
+                tab.Rows.Add(t.Rezija ? "Rezi vožnja" : TaskPravila.Redosled(x.N.DeoRute, x.N.DelovaBruto, x.N.RBDela), t.ID, t.AktivanPlan,
+                    t.Rezija ? (x.Z != t ? x.Z.OznakaNajava + " · " : "") + "rezi vožnja za task " + t.RezijaZaTaskID : t.OznakaNajava,
+                    Naziv(t.OdID), Naziv(t.DoID), t.Km, t.Rezija ? (object)DBNull.Value : t.BrutoT, t.Rezija ? (object)DBNull.Value : t.BrojKola, t.Rezija ? DBNull.Value : Prazno(t.DuzinaM), Prazno(t.ETD), Prazno(t.ATD), Prazno(t.ETA), Prazno(t.ATA),
                     TaskPravila.TekstTrajanja(t.TrajanjeMin), Prazno(t.Do),
                     StatusTaska.Naziv(t.Status), TaskRepo.OpisLokomotiva(t.Lokomotive), NastanakTaska.Naziv(t.Nastanak), TaskPravila.UpozorenjeVremena(t, taskovi), t.OpisRute);
             }
@@ -393,7 +404,8 @@ namespace Saobracaj.Planiranje.Forme
                         Bro(v.MerodavniUspon), Bro(v.MerodavniPad));
                 }
                 lblTask.Text = "Task " + t.ID + " · " + StatusTaska.Naziv(t.Status) + " · " + Naziv(t.OdID) + " – " + Naziv(t.DoID) + " · " + Bro(t.Km, " km")
-                    + " · " + Bro(t.BrutoT, " t") + " · " + t.BrojKola + " EA · JOBS: " + t.OznakaNajava + OpisVrste(t);
+                    + (t.Rezija ? " · rezi vožnja (lokomotiva prazna) za task " + t.RezijaZaTaskID + " · ETD " + Vreme(t.ETD) + " → ETA " + Vreme(t.ETA)
+                        : " · " + Bro(t.BrutoT, " t") + " · " + t.BrojKola + " EA · JOBS: " + t.OznakaNajava) + OpisVrste(t);
             }
             else lblTask.Text = lista.Count > 1 ? "Izabrano taskova: " + lista.Count + " (za spajanje)." : "Izaberite task.";
             tabLokomotive.DataSource = lok;
@@ -462,8 +474,8 @@ namespace Saobracaj.Planiranje.Forme
                 TrasaZaRutu tr = Trasa(b.TrasaID);
                 decimal? masa = tr?.MaxMasaT, duzina = tr?.MaxDuzinaM;
                 tab.Rows.Add(++rb, BrojTrase(b.TrasaID), Naziv(a.StanicaID), Naziv(b.StanicaID), Bro(b.Km - a.Km), Bro(masa), Bro(duzina),
-                    !masa.HasValue ? "–" : t.BrutoT <= masa.Value ? "staje" : "PREKO (" + Bro(t.BrutoT - masa.Value, " t") + ")",
-                    !duzina.HasValue || !t.DuzinaM.HasValue ? "–" : t.DuzinaM.Value <= duzina.Value ? "staje" : "PREKO (" + Bro(t.DuzinaM.Value - duzina.Value, " m") + ")");
+                    !masa.HasValue || t.Rezija ? "–" : t.BrutoT <= masa.Value ? "staje" : "PREKO (" + Bro(t.BrutoT - masa.Value, " t") + ")",
+                    !duzina.HasValue || !t.DuzinaM.HasValue || t.Rezija ? "–" : t.DuzinaM.Value <= duzina.Value ? "staje" : "PREKO (" + Bro(t.DuzinaM.Value - duzina.Value, " m") + ")");
                 pocetak = i;
             }
             return tab;
@@ -553,6 +565,7 @@ namespace Saobracaj.Planiranje.Forme
             TaskOP t = JedanTask();
             if (t == null) return;
             if (!t.Otvoren) { EkranOP.Poruka(this, "Deli se samo otvoren task."); return; }
+            if (t.Rezija) { EkranOP.Poruka(this, "Rezi vožnja se ne deli."); return; }
             if (TaskPravila.BezRute(t) && t.Najave.Count != 1) { EkranOP.Poruka(this, "Task " + t.ID + " nema izabranu rutu. Prvo izaberite rutu (dugme Prikaži rutu)."); return; }
             UcitajTrase(t);
             List<TaskOP> delovi;
@@ -572,6 +585,7 @@ namespace Saobracaj.Planiranje.Forme
         private async Task Spoji()
         {
             List<TaskOP> lista = IzabraniTaskovi();
+            if (lista.Any(x => x.Rezija)) { EkranOP.Poruka(this, "Rezi vožnja se ne spaja."); return; }
             TaskOP spojen;
             try { spojen = TaskPravila.Spoji(lista); }
             catch (Exception ex) { EkranOP.Greska(this, ex); return; }
@@ -591,11 +605,13 @@ namespace Saobracaj.Planiranje.Forme
             if (!t.Od.HasValue) { EkranOP.Poruka(this, "Task nema ETD. Upišite vremena (dugme Vremena), pa dodelite lokomotivu."); return; }
             // Ponuda po udaljenosti, vremenu dolaska, vuči i zauzetosti na drugim taskovima.
             LokomotivaOP izabrana;
+            KandidatTaska kandidat;
             using (var dlg = new DijalogLokomotiveTaska(kontekst, t, taskovi, uloga, Naziv))
             {
                 if (dlg.ShowDialog(this) != DialogResult.OK || dlg.Izabrana == null) return;
                 izabrana = dlg.Izabrana;
                 uloga = dlg.Uloga;
+                kandidat = dlg.Kandidat;
             }
             List<TaskLokomotiva> nove = t.Lokomotive.Select(l => new TaskLokomotiva
             {
@@ -604,7 +620,8 @@ namespace Saobracaj.Planiranje.Forme
                 Uloga = uloga == TaskLokomotiva.Vucna ? TaskLokomotiva.Potisak : l.Uloga
             }).ToList();
             nove.Add(new TaskLokomotiva { LokomotivaID = izabrana.ID, Broj = izabrana.Broj, Uloga = uloga == TaskLokomotiva.Potisak && nove.Count == 0 ? TaskLokomotiva.Vucna : uloga });
-            await SacuvajLokomotive(t, nove);
+            // Pravilo 8.17: lokomotiva iz druge stanice dolazi rezi vožnjom (REZI task ispred ovog).
+            await SacuvajLokomotive(t, nove, !t.Rezija && RezijskaVoznja.Potrebna(t, kandidat) ? kandidat : null);
         }
 
         private int? IzabranaLokomotiva()
@@ -830,10 +847,25 @@ namespace Saobracaj.Planiranje.Forme
         }
 
         // Lokomotive taska; posle upisa poruka o mašinovođama dodatnih lokomotiva i pomoćniku (pravilo 8.15).
-        private async Task SacuvajLokomotive(TaskOP t, List<TaskLokomotiva> nove)
+        // Sa kandidatom iz druge stanice pravi se i rezi vožnja: ruta i trase do polazne stanice, upis u istoj transakciji,
+        // pa zahtev za ad hoc trasu za delove bez trase (kao kod izbora rute).
+        private async Task SacuvajLokomotive(TaskOP t, List<TaskLokomotiva> nove, KandidatTaska rezija = null)
         {
             List<string> upozorenja = null;
-            await Radnja(() => { upozorenja = TaskRepo.SacuvajLokomotive(t, nove); });
+            PlanKontekst k = kontekst;
+            await Radnja(() =>
+            {
+                var pre = new List<string>();
+                RezijskaVoznjaOP r = rezija != null && k != null ? TaskRepo.PripremiReziVoznju(k, t, rezija, pre) : null;
+                upozorenja = TaskRepo.SacuvajLokomotive(t, nove, r == null ? null : new[] { r });
+                upozorenja.InsertRange(0, pre);
+                if (r != null && r.Task.ID > 0)
+                {
+                    upozorenja.Insert(0, "Rezi vožnja lokomotive " + rezija.Lokomotiva.Broj + ": task " + r.Task.ID + ", " + Naziv(r.Task.OdID) + " → " + Naziv(r.Task.DoID)
+                        + " (" + Bro(r.Task.Km, " km") + "), ETD " + Vreme(r.Task.ETD) + ", ETA " + Vreme(r.Task.ETA) + ".");
+                    TaskRepo.ZatraziAdHocReziVoznje(t, r, Naziv, upozorenja);
+                }
+            });
             if (upozorenja != null && upozorenja.Count > 0 && !IsDisposed) EkranOP.Poruka(this, string.Join("\n", upozorenja));
         }
 

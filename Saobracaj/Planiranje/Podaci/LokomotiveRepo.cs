@@ -1,8 +1,11 @@
 using System;
 using System.Data;
+using System.Collections.Generic;
 using System.Data.SqlClient;
+using System.Linq;
 using Saobracaj.Agenti_jobs;
 using Saobracaj.Planiranje.Modeli;
+using Saobracaj.Planiranje.Pravila;
 
 namespace Saobracaj.Planiranje.Podaci
 {
@@ -12,16 +15,97 @@ namespace Saobracaj.Planiranje.Podaci
         internal static DataTable Lokomotive(bool samoAktivne, bool saLozinkom = false)
         {
             using (var c = Db.Open())
+            {
+                bool tren = ImaTrenutnu(c);
                 return Db.Table(c, null,
                     "SELECT l.ID, l.Broj, l.Naziv, l.SerijaID, s.Oznaka AS Serija, s.VrstaVuce, l.Vlasnistvo, l.Zakupodavac, " +
-                    "l.ImaGPS, l.TechnodisID, l.MaticnaStanicaID, m.Naziv AS MaticnaStanica, l.Aktivna, l.IzvorniSmSifra, " +
+                    "l.ImaGPS, l.TechnodisID, l.MaticnaStanicaID, m.Naziv AS MaticnaStanica, " +
+                    (tren ? "l.TrenutnaStanicaID, ts.Naziv AS TrenutnaStanica, " : "CAST(NULL AS int) AS TrenutnaStanicaID, CAST(NULL AS nvarchar(200)) AS TrenutnaStanica, ") +
+                    "l.Aktivna, l.IzvorniSmSifra, " +
                     (saLozinkom ? "(SELECT TOP 1 RTRIM(sm.Password) FROM dbo.Mesta sm WHERE sm.SmSifra = l.IzvorniSmSifra) AS Lozinka, " : "") +
                     "l.RowVer " +
                     "FROM planiranje.OP_Lokomotive l " +
                     "LEFT JOIN planiranje.OP_SerijeLokomotiva s ON s.ID = l.SerijaID " +
                     "LEFT JOIN planiranje.OP_Stanice m ON m.ID = l.MaticnaStanicaID " +
+                    (tren ? "LEFT JOIN planiranje.OP_Stanice ts ON ts.ID = l.TrenutnaStanicaID " : "") +
                     "WHERE (@sve = 1 OR l.Aktivna = 1) ORDER BY l.Broj",
                     "@sve", samoAktivne ? 0 : 1);
+            }
+        }
+
+        // OP_062: trenutna stanica lokomotive bez GPS-a (pravilo 8.19).
+        internal static bool ImaTrenutnu(SqlConnection c, SqlTransaction tx = null)
+        {
+            return !Db.Table(c, tx, "SELECT COL_LENGTH('planiranje.OP_Lokomotive', 'TrenutnaStanicaID') AS a").Rows[0].IsNull("a");
+        }
+
+        // Aktivne lokomotive u planiranju sa trenutnom stanicom, za prozor pre planiranja.
+        private static DataTable ZaTrenutnuStanicu(SqlConnection c)
+        {
+            bool plan = ImaPlaniranje(c), tren = ImaTrenutnu(c);
+            return Db.Table(c, null,
+                "SELECT l.ID, l.Broj, s.Oznaka AS Serija, s.VrstaVuce AS Vuca, m.Naziv AS MaticnaStanica, " +
+                (plan ? "CASE WHEN l.StatusPlana IS NULL THEN NULL ELSE l.StatusPlana + N' · ' + ISNULL(rl.Naziv, N'') END AS RucnaLokacija, "
+                      : "CAST(NULL AS nvarchar(250)) AS RucnaLokacija, ") +
+                (tren ? "l.TrenutnaStanicaID, l.TrenutnaVreme, l.TrenutnaIzmenio "
+                      : "CAST(NULL AS int) AS TrenutnaStanicaID, CAST(NULL AS datetime2) AS TrenutnaVreme, CAST(NULL AS nvarchar(128)) AS TrenutnaIzmenio ") +
+                "FROM planiranje.OP_Lokomotive l " +
+                "LEFT JOIN planiranje.OP_SerijeLokomotiva s ON s.ID = l.SerijaID " +
+                "LEFT JOIN planiranje.OP_Stanice m ON m.ID = l.MaticnaStanicaID " +
+                (plan ? "LEFT JOIN planiranje.OP_Stanice rl ON rl.ID = l.LokacijaStanicaID " : "") +
+                "WHERE l.Aktivna = 1" + (plan ? " AND l.UPlaniranju = 1" : "") + " ORDER BY l.Broj");
+        }
+
+        // Aktivne lokomotive u planiranju čija se GPS pozicija ne može pročitati (nije uparena ili nema poziciju).
+        // GPS koji se ne može pročitati: sve aktivne, uz napomenu. Skripta OP_062 nije puštena: ImaKolonu = false.
+        internal static DataTable BezGps(out string napomena, out bool imaKolonu)
+        {
+            DataTable t;
+            using (var c = Db.Open())
+            {
+                imaKolonu = ImaTrenutnu(c);
+                t = ZaTrenutnuStanicu(c);
+            }
+            napomena = null;
+            var lok = t.Rows.Cast<DataRow>().Select(r => new LokomotivaOP { ID = Convert.ToInt32(r["ID"]), Broj = Convert.ToString(r["Broj"]) }).ToList();
+            var saGps = new HashSet<int>();
+            try
+            {
+                foreach (PozicijaLokomotive p in GpsLokomotive.Ucitaj().Where(x => x.ImaPoziciju))
+                {
+                    LokomotivaOP l = GpsLokacije.Upari(lok, p.Oznaka);
+                    if (l != null) saGps.Add(l.ID);
+                }
+            }
+            catch (Exception ex) { napomena = "GPS se ne može pročitati (" + ex.Message + "), pa su na spisku sve aktivne lokomotive u planiranju."; }
+            foreach (DataRow r in t.Rows.Cast<DataRow>().Where(r => saGps.Contains(Convert.ToInt32(r["ID"]))).ToList()) r.Delete();
+            t.AcceptChanges();
+            return t;
+        }
+
+        // Trenutna stanica (null = briše se); vreme i korisnik se upisuju samo kad se stanica promeni.
+        internal static void SacuvajTrenutne(IEnumerable<KeyValuePair<int, int?>> izmene)
+        {
+            List<KeyValuePair<int, int?>> lista = izmene.ToList();
+            if (lista.Count == 0) return;
+            using (var c = Db.Open())
+            {
+                if (!ImaTrenutnu(c)) throw new InvalidOperationException("Trenutna stanica lokomotive traži skriptu OP_062_LokomotivaTrenutnaStanica.sql na bazi.");
+                using (var tx = c.BeginTransaction())
+                {
+                    try
+                    {
+                        foreach (KeyValuePair<int, int?> x in lista)
+                            using (var cmd = Db.Command(c, tx,
+                                "UPDATE planiranje.OP_Lokomotive SET TrenutnaStanicaID = @s, TrenutnaVreme = SYSDATETIME(), TrenutnaIzmenio = @k " +
+                                "WHERE ID = @id AND ISNULL(TrenutnaStanicaID, 0) <> ISNULL(@s, 0)",
+                                "@s", (object)x.Value, "@k", PlaniranjeDb.Korisnik, "@id", x.Key))
+                                cmd.ExecuteNonQuery();
+                        tx.Commit();
+                    }
+                    catch { tx.Rollback(); throw; }
+                }
+            }
         }
 
         // OP_047: Planiranje, status (u putu, rasformirana) i ručna lokacija; dok skripta nije puštena, sve aktivne se planiraju.

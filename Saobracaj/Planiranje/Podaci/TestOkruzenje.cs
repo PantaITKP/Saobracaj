@@ -74,12 +74,55 @@ namespace Saobracaj.Planiranje.Podaci
             return poslova > 12 ? 30 : 60;
         }
 
+        // ---------- Već puštene najave (pamte se i posle brisanja JOBS-a) ----------
+        // Lokalno, po korisniku Windowsa (%AppData%\Saobracaj\TestPusteneNajave.txt): red „ID najave;dd.MM.yyyy HH:mm“.
+
+        private static string FajlPustenih => System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Saobracaj", "TestPusteneNajave.txt");
+
+        // ID najave → kada je poslednji put puštena u JOBS.
+        internal static Dictionary<int, DateTime> PusteneNajave()
+        {
+            var rez = new Dictionary<int, DateTime>();
+            try
+            {
+                if (!System.IO.File.Exists(FajlPustenih)) return rez;
+                foreach (string red in System.IO.File.ReadAllLines(FajlPustenih))
+                {
+                    string[] d = red.Split(';');
+                    int id;
+                    DateTime kada;
+                    if (d.Length < 2 || !int.TryParse(d[0], out id)
+                        || !DateTime.TryParseExact(d[1], "dd.MM.yyyy HH:mm", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out kada)) continue;
+                    rez[id] = kada;
+                }
+            }
+            catch (Exception) { }
+            return rez;
+        }
+
+        internal static void ZapamtiPustene(IEnumerable<int> najave)
+        {
+            try
+            {
+                System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(FajlPustenih));
+                string sada = DateTime.Now.ToString("dd.MM.yyyy HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+                System.IO.File.AppendAllLines(FajlPustenih, najave.Select(id => id + ";" + sada));
+            }
+            catch (Exception) { }
+        }
+
+        internal static void ZaboraviPustene()
+        {
+            try { if (System.IO.File.Exists(FajlPustenih)) System.IO.File.Delete(FajlPustenih); }
+            catch (Exception) { }
+        }
+
         // ---------- Brisanje (isto kao OP_990_Test_Brisanje.sql, bez kopije) ----------
 
         // Redosled brisanja; Brise = false: briše se kaskadno sa roditeljem, ovde je samo zbog brojanja.
         private static readonly string[] TabeleBrisanja =
         {
-            "OP_Zadatak:1", "OP_TaskVeza:1", "OP_PlanVerzijaStavka:1", "OP_PlanVerzija:1",
+            "OP_Zadatak:1", "OP_TaskVeza:1", "OP_RezijskaVoznja:1", "OP_PlanVerzijaStavka:1", "OP_PlanVerzija:1",
             "OP_TaskOsoblje:0", "OP_TaskLokomotiva:0", "OP_TaskStanica:0", "OP_TaskNajava:0", "OP_TaskKasnjenje:0", "OP_Task:1",
             "OP_PosaoLokomotiva:0", "OP_PosaoRuta:0", "OP_PosaoDogadjaj:0", "OP_Posao:1",
             "OP_JobsDokument:0", "OP_PonudaJob:0", "OP_Jobs:1", "OP_JobsLog:1"
@@ -210,6 +253,7 @@ namespace Saobracaj.Planiranje.Podaci
             int korakMin = KorakMin(najave.Count);
             for (int i = 0; i < najave.Count; i++) etd[najave[i]] = prvi.AddMinutes(i * korakMin);
             int[] n = JobsRepo.PrenesiNajave(DateTime.Today, najave, etd);
+            ZapamtiPustene(najave);
             iz.Poslova = n[0];
             iz.Red("Najave prenete u JOBS: " + string.Join(", ", najave) + " (preneto " + n[0] + (n[1] > 0 ? ", preskočeno " + n[1] : "") + ").");
 
@@ -411,12 +455,23 @@ namespace Saobracaj.Planiranje.Podaci
             }
             if (c == null) throw new InvalidOperationException("nema slobodne lokomotive u terminu.");
             var nove = new List<TaskLokomotiva> { new TaskLokomotiva { LokomotivaID = c.Lokomotiva.ID, Broj = c.Lokomotiva.Broj, Uloga = TaskLokomotiva.Vucna } };
-            List<string> upozorenja = TaskRepo.SacuvajLokomotive(t, nove);
+            // Lokomotiva iz druge stanice dolazi rezi vožnjom (kao na ekranu Taskovi); kad stiže posle polaska, ETD taska se pomera na njen dolazak.
+            var pre = new List<string>();
+            RezijskaVoznjaOP r = !t.Rezija ? TaskRepo.PripremiReziVoznju(k, t, c, pre) : null;
+            List<string> upozorenja = TaskRepo.SacuvajLokomotive(t, nove, r == null ? null : new[] { r });
+            upozorenja.InsertRange(0, pre);
             iz.Lokomotiva++;
             iz.Red("   Task " + t.ID + " (" + k.Naziv(t.OdID) + " – " + k.Naziv(t.DoID) + ", ETD " + t.Od.Value.ToString("dd.MM. HH:mm") + "): vučna " + c.Lokomotiva.Broj
-                + " (" + (c.Lokomotiva.Vuca == "E" ? "EL" : c.Lokomotiva.Vuca == "D" ? "DZ" : "?") + ", " + c.Lokacija + ", " + (c.Km.HasValue ? c.Km.Value.ToString("N0") + " km" : "km ?") + ")");
+                + " (" + (c.Lokomotiva.Vuca == "E" ? "EL" : c.Lokomotiva.Vuca == "D" ? "DZ" : "?") + ", " + c.Lokacija + " [" + c.IzvorLokacije + "], "
+                + (c.Km.HasValue ? c.Km.Value.ToString("N0") + " km" : "km ?") + (c.KasniMin > 0 ? ", kasni " + c.KasniMin + " min" : "") + ")");
+            if (r != null && r.Task.ID > 0)
+            {
+                iz.Red("     Rezi vožnja: task " + r.Task.ID + ", " + k.Naziv(r.Task.OdID) + " → " + k.Naziv(r.Task.DoID) + " (" + r.Task.Km.ToString("N0") + " km), ETD "
+                    + (r.Task.ETD.HasValue ? r.Task.ETD.Value.ToString("dd.MM. HH:mm") : "–") + ", ETA " + (r.Task.ETA.HasValue ? r.Task.ETA.Value.ToString("dd.MM. HH:mm") : "–"));
+                TaskRepo.ZatraziAdHocReziVoznje(t, r, id => k.Naziv(id), upozorenja);
+            }
             if (napomena != null) iz.Problem("Task " + t.ID + ": lokomotiva " + c.Lokomotiva.Broj + " – " + napomena + ".");
-            foreach (string u in upozorenja ?? new List<string>()) iz.Red("     " + u);
+            foreach (string u in upozorenja) iz.Red("     " + u);
         }
 
         // ---------- 5. Radna mesta ----------
@@ -463,12 +518,17 @@ namespace Saobracaj.Planiranje.Podaci
 
         // Ista osoba može na više mesta samo ako između njih stigne (prazna vožnja, parametar BRZINA_PRAZNE_VOZNJE_KMH).
         // PREDLOZEN zadaci se u Ponudi osoblja ne računaju kao zauzetost, pa ovu proveru radi test okruženje.
-        private static bool Stize(PlanKontekst k, List<IzabranRadnik> izbor, int deSifra, int stanica, int kraj, DateTime od, DateTime doVreme)
+        private static bool Stize(PlanKontekst k, List<IzabranRadnik> izbor, int deSifra, string uloga, int stanica, int kraj, DateTime od, DateTime doVreme)
         {
             decimal brzina = k.Parametar("BRZINA_PRAZNE_VOZNJE_KMH", od, null, null, null, 50);
             foreach (IzabranRadnik z in izbor.Where(x => x.DeSifra == deSifra))
             {
-                if (z.Od < doVreme && z.Do > od) return false;
+                if (z.Od < doVreme && z.Do > od)
+                {
+                    // Pravilo 8.18: pregledač i vozovođa u istoj stanici mogu imati poslove koji se preklapaju (istu smenu proverava Ponuda osoblja).
+                    if (PonudaOsoblja.DeliSmenuUloga(uloga) && PonudaOsoblja.DeliSmenuUloga(z.Uloga) && z.StanicaID == stanica) continue;
+                    return false;
+                }
                 bool posle = z.Do <= od;
                 int a = posle ? z.KrajStanicaID : kraj, b = posle ? stanica : z.StanicaID;
                 double razmakMin = posle ? (od - z.Do).TotalMinutes : (z.Od - doVreme).TotalMinutes;
@@ -490,6 +550,10 @@ namespace Saobracaj.Planiranje.Podaci
             DateTime baza = (t.Od ?? DateTime.Today).Date;
             PlanKontekst k = PlanRepo.Ucitaj(baza.AddDays(-1), baza.AddDays(7));
             OsobljeKontekst o = ZadatakRepo.Kontekst(k, baza.AddDays(-1), baza.AddDays(7));
+            // Test: plan raspoloživosti (smene, turnusi) nije unet, pa je svaki radnik raspoloživ ceo period (smena samo u memoriji).
+            // Isključuju ga samo uneta odsustva (bolovanje, godišnji odmor i ostala iz OP_vOdsustvo), zadaci i kvalifikacije, kao u Ponudi osoblja.
+            foreach (OsobaPlan x in o.Osobe)
+                o.Smene.Add(new SmenaOsobe { DeSifra = x.DeSifra, Datum = baza.AddDays(-1), Vrsta = "TEST", Od = baza.AddDays(-2), Do = baza.AddDays(9), Izvor = "TEST" });
             // Ranije predlozi ovog pokretanja ulaze u ponudu kao zauzetost (samo u memoriji), da bi se videli lokacija i preklapanje.
             foreach (IzabranRadnik z in izbor.Where(x => x.TaskID != taskId))
                 o.Zadaci.Add(new ZadatakOsobe
@@ -551,7 +615,7 @@ namespace Saobracaj.Planiranje.Podaci
                     if (!x.Prolazi || PonudaOsoblja.JePrevoz(x.Uloga)) continue;
                     DateTime xOd = x.TerminOd.HasValue && x.TerminOd.Value < m.Od ? x.TerminOd.Value : m.Od;
                     // Ista osoba ne sme na dva mesta ako između njih ne stigne, ni dva puta u istoj ulozi istog posla (jedinstven indeks zadatka).
-                    if (!Stize(k, izbor, x.Osoba.DeSifra, m.StanicaID, kraj, xOd, doVreme)) continue;
+                    if (!Stize(k, izbor, x.Osoba.DeSifra, m.Uloga, m.StanicaID, kraj, xOd, doVreme)) continue;
                     if (izbor.Any(z => z.DeSifra == x.Osoba.DeSifra && z.PosaoID == posao.Value && z.Uloga == m.Uloga)) continue;
                     c = x;
                     od = xOd;

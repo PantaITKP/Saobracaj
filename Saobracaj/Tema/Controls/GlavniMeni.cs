@@ -86,7 +86,7 @@ namespace Saobracaj.Tema.Controls
             bool prikaziTekst = Width > Theme.Dp(190);
             if (prikaziTekst)
             {
-                TextRenderer.DrawText(g, "Saobraćaj", Theme.Naslovni(13.5f), new Point(Theme.Dp(62), Theme.Dp(17)), Color.White);
+                TextRenderer.DrawText(g, "Kepi", Theme.Naslovni(13.5f), new Point(Theme.Dp(62), Theme.Dp(17)), Color.White);
                 TextRenderer.DrawText(g, "KOMBINOVANI PREVOZ", Theme.Tekstualni(7f, true), new Point(Theme.Dp(64), Theme.Dp(42)), Theme.ObaveznoIvica);
             }
 
@@ -377,7 +377,7 @@ namespace Saobracaj.Tema.Controls
             }
         }
 
-        // Prostor između navigacije i pretrage: jezičci otvorenih formi ili putanja „Saobraćaj / modul“.
+        // Prostor između navigacije i pretrage: jezičci otvorenih formi ili putanja „Kepi / modul“.
         private Rectangle OkvirSredine
         {
             get
@@ -507,8 +507,8 @@ namespace Saobracaj.Tema.Controls
                     float y = sredina.Y + (sredina.Height - g.MeasureString("S", Theme.Tekstualni(9.5f)).Height) / 2;
                     float x = sredina.X;
                     using (var c = new SolidBrush(Theme.RozeNaBordo))
-                        g.DrawString("Saobraćaj  /", Theme.Tekstualni(9.5f), c, x, y);
-                    x += g.MeasureString("Saobraćaj  /", Theme.Tekstualni(9.5f)).Width;
+                        g.DrawString("Kepi  /", Theme.Tekstualni(9.5f), c, x, y);
+                    x += g.MeasureString("Kepi  /", Theme.Tekstualni(9.5f)).Width;
                     using (var f = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
                         g.DrawString(modul, Theme.Tekstualni(9.5f, true), Brushes.White, new RectangleF(x, y, Math.Max(0, sredina.Right - x), sredina.Height), f);
                 }

@@ -499,15 +499,22 @@ namespace Saobracaj.Planiranje.Forme
                 && !EkranOP.Potvrdi(this, "Task ima lokomotive (" + TaskRepo.OpisLokomotiva(stari.Lokomotive) + "). Nova ruta menja ETA na "
                     + (novi.ETA.HasValue ? novi.ETA.Value.ToString("dd.MM. HH:mm") : "–") + ". Sačuvati?")) return;
             btnSacuvaj.Enabled = false;
-            int jobId = stari.Najave[0].NajavaID;
+            // Rezi vožnja nema JOBS: ruta se upisuje bez zapisa u LOG JOBS-a i bez zahteva za ad hoc trasu.
+            int jobId = stari.Najave.Select(n => n.NajavaID).FirstOrDefault();
+            // Za delove bez trase zahtev za ad hoc trasu se pravi odmah, posle upisa rute.
             await EkranOP.Ucitaj(this, () =>
             {
                 TaskRepo.PromeniRutu(stari, novi);
+                if (stari.Najave.Count == 0) return new List<string>();
                 JobsRepo.Zapisi(jobId, "RUTA", "Task " + stari.ID + ": " + opis + ".");
-                return true;
-            }, _ =>
+                List<string> adHoc = TraseRepo.ZatraziAdHocZaTask(novi, x, Naziv);
+                if (adHoc.Count > 0) JobsRepo.Zapisi(jobId, "ADHOC", "Task " + stari.ID + ", ad hoc trasa: " + string.Join("; ", adHoc) + ".");
+                return adHoc;
+            }, adHoc =>
             {
-                if (x.KmBezTrase > 0) EkranOP.Poruka(this, "Ruta je upisana u task " + stari.ID + ".\n\nBez trase " + x.KmBezTrase.ToString("N1") + " km: zatražite trasu.");
+                if (adHoc.Count > 0)
+                    EkranOP.Poruka(this, "Ruta je upisana u task " + stari.ID + ".\n\nBez trase " + x.KmBezTrase.ToString("N1") + " km. Zahtev za ad hoc trasu:\n• "
+                        + string.Join("\n• ", adHoc) + "\n\nZahtevi su na listi Operativa → Zahtevi za ad hoc trasu.");
                 DialogResult = DialogResult.OK;
                 Close();
             });

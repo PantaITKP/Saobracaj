@@ -233,11 +233,28 @@ namespace Saobracaj.Planiranje.Podaci
             using (var c = Db.Open())
                 return Ucitaj(c, null,
                     "SELECT tn.TaskID FROM planiranje.OP_TaskNajava tn JOIN planiranje.OP_vPosao p ON p.ID = tn.PosaoID WHERE " + PlanRepo.UPeriodu +
+                    // Rezi vožnja ide uz task zbog koga se vozi (pravilo 8.17).
+                    (ImaRezija(c) ? "UNION SELECT r.TaskID FROM planiranje.OP_RezijskaVoznja r JOIN planiranje.OP_TaskNajava tn ON tn.TaskID = r.ZbogTaskID " +
+                        "JOIN planiranje.OP_vPosao p ON p.ID = tn.PosaoID WHERE " + PlanRepo.UPeriodu + " " : "") +
                     // I task koji je krenuo pre perioda, a još traje u njemu (kraj je ETA, a bez nje ETD).
                     "UNION SELECT t.ID FROM planiranje.OP_Task t WHERE t.ETD < @do AND COALESCE(t.ETA, t.ETD) >= @od " +
                     // Otvoren task bez ETD-a se vidi u svakom periodu, da ne nestane dok mu se ne upiše vreme.
                     "UNION SELECT t.ID FROM planiranje.OP_Task t WHERE t.ETD IS NULL AND t.Status = N'OTVOREN'",
                     saStorniranim, "@od", od, "@do", doDatuma);
+        }
+
+        // NHM i RID broj pravca JOBS-a po poslu (OP_Posao.RBDeonice = pravac), za natpis trake na gantogramu lokomotiva.
+        internal static Dictionary<int, Tuple<int?, string>> RobaPoslova(IEnumerable<int> posaoIds)
+        {
+            var roba = new Dictionary<int, Tuple<int?, string>>();
+            List<int> ids = posaoIds.Distinct().ToList();
+            if (ids.Count == 0) return roba;
+            using (var c = Db.Open())
+                foreach (DataRow r in Db.Table(c, null,
+                    "SELECT p.ID, jp.NHM, jp.RID FROM planiranje.OP_Posao p JOIN planiranje.OP_vJobPravac jp ON jp.NajavaID = p.NajavaID AND jp.Pravac = p.RBDeonice " +
+                    "WHERE p.ID IN (" + string.Join(",", ids) + ")").Rows)
+                    roba[Convert.ToInt32(r["ID"])] = Tuple.Create(PlanRepo.Ceo(r, "NHM"), r.IsNull("RID") ? null : Convert.ToString(r["RID"]).Trim());
+            return roba;
         }
 
         // Od najranijeg polaska do najkasnijeg kraja otvorenih taskova (ili samo onih koji kasne), po datumu.
@@ -341,12 +358,26 @@ namespace Saobracaj.Planiranje.Podaci
                         LokomotivaID = auto ? PlanRepo.Ceo(r, "LokomotivaID") : null
                     });
 
+            // Rezi vožnja: task zbog koga se vozi (OP_061).
+            if (ImaRezija(c, tx))
+                foreach (DataRow r in Db.Table(c, tx, "SELECT r.TaskID, r.ZbogTaskID FROM planiranje.OP_RezijskaVoznja r WHERE r.TaskID IN (" + idUpit + ")", args).Rows)
+                    if (poId.TryGetValue(Convert.ToInt32(r["TaskID"]), out t))
+                        t.RezijaZaTaskID = Convert.ToInt32(r["ZbogTaskID"]);
+
             // Redosled po najavi i ruti: deo rute (KmOd), pa redni broj bruto dela; broj taska ne određuje redosled.
+            // Rezi vožnja stoji odmah ispred taska zbog koga se vozi (kad je i on učitan).
+            Func<TaskOP, TaskOP> nosilac = x =>
+            {
+                TaskOP z;
+                return x.RezijaZaTaskID.HasValue && poId.TryGetValue(x.RezijaZaTaskID.Value, out z) ? z : x;
+            };
             return poId.Values.Where(x => x.Stanice.Count >= 2)
-                .OrderBy(x => x.Najave.Select(n => n.NajavaID).DefaultIfEmpty().Min())
-                .ThenBy(x => x.Najave.Select(n => n.KmOd).DefaultIfEmpty().Min())
-                .ThenBy(x => x.Najave.Select(n => n.RBDela).DefaultIfEmpty().Min())
-                .ThenBy(x => x.Status == StatusTaska.Storniran ? 1 : 0)
+                .OrderBy(x => nosilac(x).Najave.Select(n => n.NajavaID).DefaultIfEmpty().Min())
+                .ThenBy(x => nosilac(x).Najave.Select(n => n.KmOd).DefaultIfEmpty().Min())
+                .ThenBy(x => nosilac(x).Najave.Select(n => n.RBDela).DefaultIfEmpty().Min())
+                .ThenBy(x => nosilac(x).Status == StatusTaska.Storniran ? 1 : 0)
+                .ThenBy(x => nosilac(x).ID)
+                .ThenBy(x => x.Rezija ? 0 : 1)
                 .ThenBy(x => x.ID).ToList();
         }
 
@@ -377,6 +408,7 @@ namespace Saobracaj.Planiranje.Podaci
                         Db.Lock(c, tx, "OP_Task_" + p.ID);
                         Storniraj(c, tx, p, "RUCNO");
                     }
+                    StornirajRezije(c, tx, postojeci.Select(p => p.ID).ToList(), null, null);
                     int id = Upisi(c, tx, novi);
                     Prenumerisi(c, tx, najava);
                     Dogadjaj(c, tx, new[] { novi }, "TASK_NOV", "Task " + id + ": " + novi.OpisRute
@@ -431,6 +463,7 @@ namespace Saobracaj.Planiranje.Podaci
                     Dogadjaj(c, tx, new[] { stari }, "TASK_RUTA", "Task " + stari.ID + ": " + novi.OpisRute);
                     // Nova ruta menja trajanje: ETA ovog taska i polasci sledećih.
                     PreracunajNiz(c, tx, stari);
+                    UskladiRezije(c, tx, new[] { stari.ID });
                     // Početni task posle izbora rute; već popunjen task se ne dira.
                     PopuniAutomatski(c, tx, new[] { stari.ID });
                     tx.Commit();
@@ -447,6 +480,8 @@ namespace Saobracaj.Planiranje.Podaci
             {
                 try
                 {
+                    if (izvorni.Any(x => x.Rezija))
+                        throw new InvalidOperationException("Rezi vožnja se ne deli i ne spaja. Promenite lokomotivu taska zbog koga se vozi ili joj izaberite drugu rutu.");
                     foreach (TaskOP t in izvorni.OrderBy(x => x.ID))
                     {
                         Db.Lock(c, tx, "OP_Task_" + t.ID);
@@ -464,6 +499,7 @@ namespace Saobracaj.Planiranje.Podaci
                             using (var cmd = Db.Command(c, tx, "INSERT planiranje.OP_TaskVeza (TaskID, IzvorniTaskID, Vrsta) VALUES (@t, @i, @v)", "@t", id, "@i", t.ID, "@v", vrsta))
                                 cmd.ExecuteNonQuery();
                     }
+                    PrenesiRezije(c, tx, izvorni, novi);
                     foreach (TaskOP n in novi) ProveriLokomotive(c, tx, n);
                     foreach (int najava in izvorni.Concat(novi).SelectMany(x => x.Najave).Select(x => x.NajavaID).Distinct())
                         Prenumerisi(c, tx, najava);
@@ -497,6 +533,16 @@ namespace Saobracaj.Planiranje.Podaci
                     int broj;
                     using (var cmd = Db.Command(c, tx, "SELECT COUNT(*) FROM planiranje.OP_Task WHERE ID IN (" + taskovi + ")", "@n", najavaId))
                         broj = Convert.ToInt32(cmd.ExecuteScalar());
+                    // Rezi vožnje ovih taskova se brišu sa njima: prvo zadaci i red evidencije (veza na task zbog koga se vozi nije kaskadna).
+                    if (ImaRezija(c, tx))
+                        using (var cmd = Db.Command(c, tx,
+                            "DECLARE @r TABLE (ID int PRIMARY KEY); " +
+                            "INSERT @r SELECT DISTINCT r.TaskID FROM planiranje.OP_RezijskaVoznja r WHERE r.ZbogTaskID IN (" + taskovi + "); " +
+                            "DELETE planiranje.OP_Zadatak WHERE TaskID IN (SELECT ID FROM @r); " +
+                            "DELETE planiranje.OP_RezijskaVoznja WHERE ZbogTaskID IN (" + taskovi + ") OR TaskID IN (SELECT ID FROM @r); " +
+                            "DELETE planiranje.OP_TaskVeza WHERE TaskID IN (SELECT ID FROM @r) OR IzvorniTaskID IN (SELECT ID FROM @r); " +
+                            "DELETE planiranje.OP_Task WHERE ID IN (SELECT ID FROM @r);", "@n", najavaId))
+                            cmd.ExecuteNonQuery();
                     // OP_TaskVeza nema kaskadno brisanje (dve veze na OP_Task); ostale tabele taskova se brišu kaskadno.
                     using (var cmd = Db.Command(c, tx,
                         "DELETE planiranje.OP_Zadatak WHERE TaskID IN (" + taskovi + "); " +
@@ -522,6 +568,18 @@ namespace Saobracaj.Planiranje.Podaci
         internal static bool ImaKasnjenje(SqlConnection c, SqlTransaction tx = null)
         {
             return !Db.Table(c, tx, "SELECT COL_LENGTH('planiranje.OP_Task', 'KasnjenjeMin') AS a").Rows[0].IsNull("a");
+        }
+
+        // OP_061: tabela režijskih vožnji; dok skripta nije puštena, rezi vožnja se ne pravi (lokomotiva se samo dodeli).
+        internal static bool ImaRezija(SqlConnection c, SqlTransaction tx = null)
+        {
+            return !Db.Table(c, tx, "SELECT OBJECT_ID(N'planiranje.OP_RezijskaVoznja', N'U') AS a").Rows[0].IsNull("a");
+        }
+
+        internal static bool ImaRezija()
+        {
+            using (var c = Db.Open())
+                return ImaRezija(c);
         }
 
         internal const string KasnjenjePolazak = "POLAZAK", KasnjenjeVoznja = "VOZNJA";
@@ -571,6 +629,7 @@ namespace Saobracaj.Planiranje.Podaci
                     Dogadjaj(c, tx, new[] { t }, "TASK_KASNJENJE", opis);
                     if (vrsta == KasnjenjePolazak) ZapamtiCekanje(c, tx, t, etd);
                     PreracunajNiz(c, tx, t);
+                    UskladiRezije(c, tx, new[] { t.ID });
                     tx.Commit();
                 }
                 catch { tx.Rollback(); throw; }
@@ -691,8 +750,11 @@ namespace Saobracaj.Planiranje.Podaci
 
         // Jedna vučna, ostale potisak; preklapanje sa drugim taskom ili kalendarom lokomotive se ne može potvrditi.
         // Posle OP_054 svaka dodatna lokomotiva dobija mašinovođu (pravilo 8.15); vraća upozorenja za korisnika.
-        internal static List<string> SacuvajLokomotive(TaskOP t, List<TaskLokomotiva> lokomotive)
+        // Pravilo 8.17: nove rezi vožnje (REZI taskovi) se upisuju u istoj transakciji, a otvorena rezi vožnja
+        // lokomotive koja više nije na tasku (ili dobija novu) se stornira.
+        internal static List<string> SacuvajLokomotive(TaskOP t, List<TaskLokomotiva> lokomotive, IList<RezijskaVoznjaOP> rezije = null)
         {
+            if (t.Rezija && rezije != null && rezije.Count > 0) throw new InvalidOperationException("Rezi vožnja nema svoju rezi vožnju.");
             var upozorenja = new List<string>();
             // Neaktivnom tasku se lokomotive samo uklanjaju.
             if (!t.AktivanPlan && lokomotive.Count > 0) throw new InvalidOperationException("Task " + t.ID + ": " + UslovAktivan);
@@ -717,6 +779,20 @@ namespace Saobracaj.Planiranje.Podaci
                         "@k", PlaniranjeDb.Korisnik, "@id", t.ID, "@rv", t.RowVer);
                     Dogadjaj(c, tx, new[] { t }, "TASK_LOKOMOTIVE", "Task " + t.ID + ": " + (lokomotive.Count == 0 ? "bez lokomotiva" : OpisLokomotiva(lokomotive)) + ".");
                     if (TaskVrsteRepo.Ima(c, tx)) UskladiMasinovodje(c, tx, t, t.Lokomotive, lokomotive, upozorenja);
+                    if (ImaRezija(c, tx))
+                    {
+                        // Rezi vožnja lokomotive koja je skinuta sa taska, ili za koju se pravi nova.
+                        var ostaju = new HashSet<int>(lokomotive.Select(l => l.LokomotivaID));
+                        var nove = new HashSet<int>((rezije ?? new List<RezijskaVoznjaOP>()).Select(r => r.LokomotivaID));
+                        StornirajRezije(c, tx, new[] { t.ID }, lok => !ostaju.Contains(lok) || nove.Contains(lok), upozorenja);
+                    }
+                    else if (rezije != null && rezije.Count > 0)
+                    {
+                        upozorenja.Add("Rezi vožnja nije upisana: na bazi nema skripte OP_061_RezijskaVoznja.sql (lokomotiva je dodeljena).");
+                        rezije = null;
+                    }
+                    if (rezije != null)
+                        foreach (RezijskaVoznjaOP r in rezije) UpisiRezijskuVoznju(c, tx, t, r, upozorenja);
                     tx.Commit();
                 }
                 catch { tx.Rollback(); throw; }
@@ -749,6 +825,7 @@ namespace Saobracaj.Planiranje.Podaci
                     Dogadjaj(c, tx, new[] { t }, "TASK_VREMENA", "Task " + t.ID + ": ETD " + Vreme(etd) + ", ATD " + Vreme(atd) + ", ETA " + Vreme(eta) + ", ATA " + Vreme(ata) + ".");
                     if (t.Otvoren && !atd.HasValue) ZapamtiCekanje(c, tx, t, etd);
                     PreracunajNiz(c, tx, t);
+                    UskladiRezije(c, tx, new[] { t.ID });
                     tx.Commit();
                 }
                 catch { tx.Rollback(); throw; }
@@ -782,6 +859,185 @@ namespace Saobracaj.Planiranje.Podaci
             List<TaskOP> ostali = izmenjeni.Where(x => x != niz[pocetak]).ToList();
             if (ostali.Count > 0)
                 Dogadjaj(c, tx, ostali, "TASK_VREMENA", "Niz posle taska " + niz[pocetak].ID + ": " + string.Join("; ", ostali.Select(x => "task " + x.ID + " ETD " + Vreme(x.ETD) + ", ETA " + Vreme(x.ETA))) + ".");
+            // Rezi vožnje prate nove polaske taskova niza.
+            PomeriRezije(c, tx, niz.Skip(pocetak).Select(x => x.ID).ToList());
+        }
+
+        // ---------- Rezi vožnja (pravilo 8.17, OP_061) ----------
+
+        // REZI task, red evidencije i radna mesta po pravilu vrste REZI; lokomotiva se proverava kao na svakom tasku
+        // (preklapanje sa taskom zbog koga se vozi je dozvoljeno, jer lokomotiva koja kasni kasni i na taj task).
+        private static void UpisiRezijskuVoznju(SqlConnection c, SqlTransaction tx, TaskOP zbog, RezijskaVoznjaOP r, List<string> upozorenja)
+        {
+            TaskOP n = r.Task;
+            n.Nastanak = NastanakTaska.Rezija;
+            int id = Upisi(c, tx, n);
+            if (TaskVrsteRepo.Ima(c, tx))
+                using (var cmd = Db.Command(c, tx, "UPDATE planiranje.OP_Task SET VrstaTaska = @v WHERE ID = @id", "@v", RezijskaVoznja.Vrsta, "@id", id))
+                    cmd.ExecuteNonQuery();
+            if (!zbog.AktivanPlan && ImaAktivanPlan(c, tx))
+                using (var cmd = Db.Command(c, tx, "UPDATE planiranje.OP_Task SET AktivanPlan = 0 WHERE ID = @id", "@id", id))
+                    cmd.ExecuteNonQuery();
+            using (var cmd = Db.Command(c, tx,
+                "INSERT planiranje.OP_RezijskaVoznja (TaskID, ZbogTaskID, LokomotivaID, StanicaOdID, StanicaDoID, Km, Polazak, Dolazak, IzvorLokacije, Kreirao) " +
+                "VALUES (@t, @z, @l, @od, @do, @km, @p, @d, @iz, @k)",
+                "@t", id, "@z", zbog.ID, "@l", r.LokomotivaID, "@od", n.OdID, "@do", n.DoID, "@km", n.Km, "@p", (object)n.Od, "@d", (object)(n.ATA ?? n.ETA),
+                "@iz", string.IsNullOrEmpty(r.IzvorLokacije) ? (object)null : (r.IzvorLokacije.Length > 60 ? r.IzvorLokacije.Substring(0, 60) : r.IzvorLokacije), "@k", PlaniranjeDb.Korisnik))
+                cmd.ExecuteNonQuery();
+            ProveriLokomotive(c, tx, n);
+            PopuniAutomatski(c, tx, new[] { id });
+            string lok = n.Lokomotive.Select(l => l.Broj).FirstOrDefault();
+            Dogadjaj(c, tx, new[] { zbog }, "TASK_REZIJA", "Task " + zbog.ID + ": rezi vožnja lokomotive " + lok + " (task " + id + "), "
+                + n.Km.ToString("N1") + " km, ETD " + Vreme(n.ETD) + ", ETA " + Vreme(n.ETA) + ".");
+            PomeriNaDolazakRezi(c, tx, zbog.ID, n, upozorenja);
+        }
+
+        // Lokomotiva stiže rezi vožnjom posle polaska taska: ETD taska se pomera na dolazak rezi vožnje (otvoren task bez ATD-a),
+        // čekanje u stanici se pamti, a niz taskova pravca (i njihove rezi vožnje) se preračunava.
+        private static void PomeriNaDolazakRezi(SqlConnection c, SqlTransaction tx, int zbogId, TaskOP rezi, List<string> upozorenja)
+        {
+            DateTime? dolazak = rezi.ATA ?? rezi.ETA;
+            TaskOP z = Ucitaj(c, tx, zbogId.ToString(), false).FirstOrDefault();
+            if (z == null || !dolazak.HasValue || !z.Otvoren || z.ATD.HasValue || !z.ETD.HasValue || z.ETD.Value >= dolazak.Value) return;
+            DateTime? staro = z.ETD;
+            z.ETD = dolazak;
+            z.ETA = TaskPravila.RacunajEta(z.ETD, null, TrajanjeSaKasnjenjem(z), null);
+            Db.Lock(c, tx, "OP_Task_" + z.ID);
+            using (var cmd = Db.Command(c, tx, "UPDATE planiranje.OP_Task SET ETD=@etd, ETA=@eta, Izmenio=@k, Izmenjeno=SYSDATETIME() WHERE ID=@id AND Status = N'OTVOREN' AND ATD IS NULL",
+                "@etd", (object)z.ETD, "@eta", (object)z.ETA, "@k", PlaniranjeDb.Korisnik, "@id", z.ID))
+                cmd.ExecuteNonQuery();
+            ZapamtiCekanje(c, tx, z, z.ETD);
+            if (z.Lokomotive.Count > 0) ProveriLokomotive(c, tx, z);
+            string lok = rezi.Lokomotive.Select(l => l.Broj).FirstOrDefault();
+            string tekst = "Task " + z.ID + ": ETD pomeren sa " + Vreme(staro) + " na " + Vreme(z.ETD) + " (dolazak rezi vožnje lokomotive " + lok + ", task " + rezi.ID + ").";
+            Dogadjaj(c, tx, new[] { z }, "TASK_VREMENA", tekst);
+            if (upozorenja != null) upozorenja.Add(tekst);
+            PreracunajNiz(c, tx, z);
+        }
+
+        // Rezi vožnja za lokomotivu kandidata (van UI niti): ruta i trase od stanice lokomotive do polazne stanice taska, po mreži pruga.
+        // Bez rute ili bez skripte OP_061 vraća null i upozorenje (lokomotiva se dodeli bez rezi vožnje). Isto za ekran Taskovi i test.
+        internal static RezijskaVoznjaOP PripremiReziVoznju(PlanKontekst k, TaskOP t, KandidatTaska c, List<string> upozorenja)
+        {
+            if (!RezijskaVoznja.Potrebna(t, c) || !t.Od.HasValue) return null;
+            if (!ImaRezija())
+            {
+                upozorenja.Add("Rezi vožnja nije upisana: na bazi nema skripte OP_061_RezijskaVoznja.sql (lokomotiva je dodeljena).");
+                return null;
+            }
+            DateTime polazak = t.Od.Value;
+            List<TrasaZaRutu> trase = TraseRepo.IzRedaVoznje(polazak.Date);
+            KombinacijaTrasa x = RezijskaVoznja.Ruta(k, c.StanicaID.Value, t.OdID, polazak, c.Lokomotiva.Vuca == "E", trase);
+            if (x == null)
+            {
+                upozorenja.Add("Rezi vožnja nije upisana: nema rute od " + k.Naziv(c.StanicaID.Value) + " do " + k.Naziv(t.OdID) + " (lokomotiva je dodeljena).");
+                return null;
+            }
+            decimal brzina = k.Parametar("BRZINA_PRAZNE_VOZNJE_KMH", polazak, t.OdID, null, null, RezijskaVoznja.PodrazumevanaBrzinaKmh);
+            string opis = "Rezi vožnja " + c.Lokomotiva.Broj + " za task " + t.ID + " (" + x.Ruta.Km.ToString("N1") + " km): "
+                + string.Join(" → ", x.Delovi.Select(d => d.Trasa != null ? d.Trasa.Broj + " " + k.Naziv(d.OdID) + " – " + k.Naziv(d.DoID)
+                    : "BEZ TRASE " + k.Naziv(d.OdID) + " – " + k.Naziv(d.DoID) + " (" + d.Km.ToString("N1") + " km)"));
+            return RezijskaVoznja.Napravi(t, c, x, opis, brzina, DateTime.Now);
+        }
+
+        // Posle upisa rezi vožnje: zahtev za ad hoc trasu za njene delove bez trase ide na JOBS taska zbog koga se vozi.
+        internal static void ZatraziAdHocReziVoznje(TaskOP zbog, RezijskaVoznjaOP r, Func<int, string> naziv, List<string> upozorenja)
+        {
+            if (r == null || r.Task.ID <= 0 || zbog.Najave.Count == 0 || !r.Ruta.Delovi.Any(z => z.Trasa == null)) return;
+            var zaZahtev = new TaskOP { ID = r.Task.ID, ETD = r.Task.ETD, Najave = zbog.Najave };
+            List<string> adHoc = TraseRepo.ZatraziAdHocZaTask(zaZahtev, r.Ruta, naziv);
+            if (adHoc.Count > 0) upozorenja.Add("Bez trase " + r.Ruta.KmBezTrase.ToString("N1") + " km, zahtev za ad hoc trasu: " + string.Join("; ", adHoc) + ".");
+        }
+
+        // Aktivne rezi vožnje za taskove zbog kojih se voze (veza iz OP_RezijskaVoznja).
+        private static DataTable Rezije(SqlConnection c, SqlTransaction tx, ICollection<int> zbog)
+        {
+            return Db.Table(c, tx,
+                "SELECT r.TaskID, r.ZbogTaskID, r.LokomotivaID, r.StanicaDoID, t.Status, t.ATD, o.Broj FROM planiranje.OP_RezijskaVoznja r " +
+                "JOIN planiranje.OP_Task t ON t.ID = r.TaskID JOIN planiranje.OP_Lokomotive o ON o.ID = r.LokomotivaID " +
+                "WHERE r.ZbogTaskID IN (" + string.Join(",", zbog) + ") AND t.Status <> N'STORNIRAN'");
+        }
+
+        // Otvorena rezi vožnja bez ATD-a se stornira (lokomotiva = null: sve); krenula ili završena ostaje, uz upozorenje.
+        private static void StornirajRezije(SqlConnection c, SqlTransaction tx, ICollection<int> zbog, Func<int, bool> lokomotiva, List<string> upozorenja)
+        {
+            if (zbog.Count == 0 || !ImaRezija(c, tx)) return;
+            foreach (DataRow r in Rezije(c, tx, zbog).Rows)
+            {
+                if (lokomotiva != null && !lokomotiva(Convert.ToInt32(r["LokomotivaID"]))) continue;
+                int id = Convert.ToInt32(r["TaskID"]);
+                if (Convert.ToString(r["Status"]) == StatusTaska.Otvoren && r.IsNull("ATD"))
+                {
+                    Db.Lock(c, tx, "OP_Task_" + id);
+                    using (var cmd = Db.Command(c, tx,
+                        "UPDATE planiranje.OP_Task SET Status=N'STORNIRAN', RazlogStorna=N'RUCNO', Izmenio=@k, Izmenjeno=SYSDATETIME() WHERE ID=@id AND Status=N'OTVOREN'",
+                        "@k", PlaniranjeDb.Korisnik, "@id", id))
+                        cmd.ExecuteNonQuery();
+                }
+                else if (upozorenja != null)
+                    upozorenja.Add("Rezi vožnja lokomotive " + Convert.ToString(r["Broj"]).Trim() + " (task " + id + ") je " + StatusTaska.Naziv(Convert.ToString(r["Status"])).ToLowerInvariant()
+                        + (r.IsNull("ATD") ? "" : " i krenula") + ", pa ostaje. Završite je ili stornirajte ručno.");
+            }
+        }
+
+        // Split i spajanje: rezi vožnja prelazi na novi task koji polazi iz njene krajnje stanice sa istom lokomotivom;
+        // bez takvog taska otvorena se stornira.
+        private static void PrenesiRezije(SqlConnection c, SqlTransaction tx, IList<TaskOP> izvorni, IList<TaskOP> novi)
+        {
+            if (!ImaRezija(c, tx)) return;
+            foreach (DataRow r in Rezije(c, tx, izvorni.Select(x => x.ID).ToList()).Rows)
+            {
+                int lok = Convert.ToInt32(r["LokomotivaID"]), stanica = Convert.ToInt32(r["StanicaDoID"]);
+                TaskOP n = novi.Where(x => x.OdID == stanica && x.Lokomotive.Any(l => l.LokomotivaID == lok)).OrderBy(x => x.Od ?? DateTime.MaxValue).FirstOrDefault();
+                if (n != null)
+                    using (var cmd = Db.Command(c, tx, "UPDATE planiranje.OP_RezijskaVoznja SET ZbogTaskID = @n WHERE TaskID = @t", "@n", n.ID, "@t", Convert.ToInt32(r["TaskID"])))
+                        cmd.ExecuteNonQuery();
+                else StornirajRezije(c, tx, new[] { Convert.ToInt32(r["ZbogTaskID"]) }, x => x == lok, null);
+            }
+        }
+
+        // Otvorena rezi vožnja bez ATD-a stiže do novog polaska svog taska, ali ne kreće pre kraja prethodnog taska lokomotive
+        // ni pre sadašnjeg trenutka; kad zato stiže posle polaska, ETD taska se pomera na njen dolazak.
+        private static void PomeriRezije(SqlConnection c, SqlTransaction tx, ICollection<int> zbog)
+        {
+            if (zbog.Count == 0 || !ImaRezija(c, tx)) return;
+            string ids = string.Join(",", zbog);
+            List<TaskOP> rezije = Ucitaj(c, tx, "SELECT r.TaskID FROM planiranje.OP_RezijskaVoznja r WHERE r.ZbogTaskID IN (" + ids + ")", false)
+                .Where(x => x.Otvoren && !x.ATD.HasValue && x.RezijaZaTaskID.HasValue && x.Lokomotive.Count > 0).ToList();
+            foreach (TaskOP r in rezije)
+            {
+                // Task se čita za svaku rezi vožnju, jer ga pomeranje zbog prethodne rezi vožnje (iste lokomotive ili potiska) menja.
+                TaskOP z = Ucitaj(c, tx, r.RezijaZaTaskID.Value.ToString(), false).FirstOrDefault();
+                if (z == null || !z.Od.HasValue) continue;
+                int lok = r.Lokomotive[0].LokomotivaID;
+                DateTime? slobodna = PlanRepo.Dat(Db.Table(c, tx,
+                    "SELECT MAX(" + KrajTaska + ") AS Kraj FROM planiranje.OP_TaskLokomotiva l JOIN planiranje.OP_Task t ON t.ID = l.TaskID " +
+                    "WHERE l.LokomotivaID = @l AND t.ID NOT IN (@r, @z) AND t.Status <> N'STORNIRAN' AND COALESCE(t.ATD, t.ETD) < @p",
+                    "@l", lok, "@r", r.ID, "@z", z.ID, "@p", z.Od.Value).Rows[0], "Kraj");
+                DateTime? etd = r.ETD, eta = r.ETA;
+                RezijskaVoznja.Vremena(r, z.Od.Value, slobodna, DateTime.Now);
+                if (r.ETD != etd || r.ETA != eta)
+                {
+                    Db.Lock(c, tx, "OP_Task_" + r.ID);
+                    using (var cmd = Db.Command(c, tx, "UPDATE planiranje.OP_Task SET ETD=@etd, ETA=@eta, Izmenio=@k, Izmenjeno=SYSDATETIME() WHERE ID=@id AND Status = N'OTVOREN'",
+                        "@etd", (object)r.ETD, "@eta", (object)r.ETA, "@k", PlaniranjeDb.Korisnik, "@id", r.ID))
+                        cmd.ExecuteNonQuery();
+                    ProveriLokomotive(c, tx, r);
+                    UskladiRezije(c, tx, new[] { r.ID });
+                    Dogadjaj(c, tx, new[] { z }, "TASK_REZIJA", "Task " + z.ID + ": rezi vožnja (task " + r.ID + ") pomerena na ETD " + Vreme(r.ETD) + ", ETA " + Vreme(r.ETA) + ".");
+                }
+                PomeriNaDolazakRezi(c, tx, z.ID, r, null);
+            }
+        }
+
+        // Km i vremena u evidenciji režijskih vožnji prate REZI task (stvarna, a bez njih planirana vremena).
+        private static void UskladiRezije(SqlConnection c, SqlTransaction tx, ICollection<int> taskovi)
+        {
+            if (taskovi.Count == 0 || !ImaRezija(c, tx)) return;
+            using (var cmd = Db.Command(c, tx,
+                "UPDATE r SET Km = t.Km, Polazak = COALESCE(t.ATD, t.ETD), Dolazak = COALESCE(t.ATA, t.ETA) FROM planiranje.OP_RezijskaVoznja r " +
+                "JOIN planiranje.OP_Task t ON t.ID = r.TaskID WHERE r.TaskID IN (" + string.Join(",", taskovi) + ")"))
+                cmd.ExecuteNonQuery();
         }
 
         // Otvoren → Lansiran → Završen; Lansiran se može vratiti u Otvoren, a Otvoren i Lansiran stornirati.
@@ -815,9 +1071,14 @@ namespace Saobracaj.Planiranje.Podaci
                         "UPDATE planiranje.OP_Task SET Status=@s, ATD=COALESCE(@atd, ATD), ATA=COALESCE(@ata, ATA), RazlogStorna=@r, Izmenio=@k, Izmenjeno=SYSDATETIME() WHERE ID=@id AND RowVer=@rv",
                         "@s", novi, "@atd", (object)atd, "@ata", (object)ata, "@r", novi == StatusTaska.Storniran ? "RUCNO" : null, "@k", PlaniranjeDb.Korisnik, "@id", t.ID, "@rv", t.RowVer);
                     if (novi == StatusTaska.Storniran)
+                    {
                         foreach (int najava in t.Najave.Select(n => n.NajavaID).Distinct()) Prenumerisi(c, tx, najava);
+                        // Storniran task ne čeka lokomotivu: njegova otvorena rezi vožnja se stornira.
+                        StornirajRezije(c, tx, new[] { t.ID }, null, null);
+                    }
                     // ATD menja ETA, a ATA polazak sledećeg taska; niz se preračunava od ovog taska.
                     else PreracunajNiz(c, tx, t);
+                    UskladiRezije(c, tx, new[] { t.ID });
                     Dogadjaj(c, tx, new[] { t }, "TASK_STATUS", "Task " + t.ID + ": " + StatusTaska.Naziv(t.Status) + " → " + StatusTaska.Naziv(novi) + ".");
                     tx.Commit();
                 }
@@ -857,6 +1118,9 @@ namespace Saobracaj.Planiranje.Podaci
         internal static int Trajanje(TaskOP t)
         {
             DateTime datum = (t.ETD ?? DateTime.Today).Date;
+            // Rezi vožnja: samo vožnja lokomotive, brzinom prazne vožnje (kao u ponudi lokomotiva za task).
+            if (t.Rezija)
+                return RezijskaVoznja.TrajanjeMin(t.Km, ParametriRepo.Vrednost("BRZINA_PRAZNE_VOZNJE_KMH", datum, t.DoID, null, null, RezijskaVoznja.PodrazumevanaBrzinaKmh));
             decimal obrada = ParametriRepo.Vrednost("TASK_OBRADA_MIN", datum, t.OdID, t.DoID, null, TaskPravila.PodrazumevanaObradaMin);
             decimal brzina = ParametriRepo.Vrednost("BRZINA_VOZA_KMH", datum, t.OdID, t.DoID, null, TaskPravila.PodrazumevanaBrzinaKmh);
             return TaskPravila.TrajanjeMin(t.Km, obrada, brzina);
@@ -912,19 +1176,27 @@ namespace Saobracaj.Planiranje.Podaci
             if (!t.Od.HasValue || !t.Do.HasValue)
                 throw new InvalidOperationException("Task " + (t.ID > 0 ? t.ID.ToString() : "") + " nema ETD i ETA, a lokomotive se dodeljuju tasku sa vremenima.");
             if (t.Do.Value <= t.Od.Value) throw new InvalidOperationException("Dolazak taska mora biti posle polaska.");
+            // Rezi vožnja i task zbog koga se vozi se ne smatraju preklapanjem (lokomotiva koja kasni kasni i na task),
+            // a posao tog taska nije prepreka režijskoj vožnji.
+            bool rezija = ImaRezija(c, tx);
+            string bezRezije = rezija
+                ? "AND NOT EXISTS (SELECT 1 FROM planiranje.OP_RezijskaVoznja r WHERE (r.TaskID = t.ID AND r.ZbogTaskID = @id) OR (r.TaskID = @id AND r.ZbogTaskID = t.ID)) "
+                : "";
+            string posloviTaska = "SELECT tn.PosaoID FROM planiranje.OP_TaskNajava tn WHERE (tn.TaskID = @id"
+                + (rezija ? " OR tn.TaskID IN (SELECT r.ZbogTaskID FROM planiranje.OP_RezijskaVoznja r WHERE r.TaskID = @id)" : "") + ") AND tn.PosaoID IS NOT NULL";
             foreach (TaskLokomotiva l in t.Lokomotive.OrderBy(x => x.LokomotivaID))
             {
                 Db.Lock(c, tx, "OP_Lok_" + l.LokomotivaID);
                 DataTable drugi = Db.Table(c, tx,
                     "SELECT TOP 1 t.ID, COALESCE(t.ATD, t.ETD) AS Od, " + KrajTaska + " AS Do FROM planiranje.OP_TaskLokomotiva l JOIN planiranje.OP_Task t ON t.ID = l.TaskID " +
-                    "WHERE l.LokomotivaID = @l AND t.ID <> @id AND t.Status <> N'STORNIRAN' AND COALESCE(t.ATD, t.ETD) < @do AND " + KrajTaska + " > @od ORDER BY 2",
+                    "WHERE l.LokomotivaID = @l AND t.ID <> @id AND t.Status <> N'STORNIRAN' AND COALESCE(t.ATD, t.ETD) < @do AND " + KrajTaska + " > @od " + bezRezije + "ORDER BY 2",
                     "@l", l.LokomotivaID, "@id", t.ID, "@od", t.Od.Value, "@do", t.Do.Value);
                 if (drugi.Rows.Count > 0)
                     throw new InvalidOperationException("Lokomotiva " + l.Broj + " je na tasku " + drugi.Rows[0]["ID"] + " od " + Vreme(PlanRepo.Dat(drugi.Rows[0], "Od")) + " do " + Vreme(PlanRepo.Dat(drugi.Rows[0], "Do")) + ". Preklapanje se ne može potvrditi.");
                 DataTable kalendar = Db.Table(c, tx,
                     "SELECT TOP 1 k.Vrsta, k.PosaoID, k.Od, k.Do, k.Projekat, p.BrojNajave FROM planiranje.OP_vLokomotivaKalendar k LEFT JOIN planiranje.OP_vPosao p ON p.ID = k.PosaoID " +
                     "WHERE k.LokomotivaID = @l AND k.Od < @do AND k.Do > @od " +
-                    "AND (k.PosaoID IS NULL OR k.PosaoID NOT IN (SELECT tn.PosaoID FROM planiranje.OP_TaskNajava tn WHERE tn.TaskID = @id AND tn.PosaoID IS NOT NULL)) ORDER BY k.Od",
+                    "AND (k.PosaoID IS NULL OR k.PosaoID NOT IN (" + posloviTaska + ")) ORDER BY k.Od",
                     "@l", l.LokomotivaID, "@id", t.ID, "@od", t.Od.Value, "@do", t.Do.Value);
                 if (kalendar.Rows.Count > 0)
                 {

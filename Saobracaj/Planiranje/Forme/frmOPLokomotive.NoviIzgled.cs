@@ -15,6 +15,7 @@ namespace Saobracaj.Planiranje.Forme
                 .IzborVrednosti("Vlasnistvo", "Vlasništvo", "SOPSTVENA", "ZAKUP")
                 .Tekst("TechnodisID", "Technodis ID")
                 .Tekst("Lozinka", "Lozinka (stari šifarnik, do 10 znakova)")
+                .IzborSaPretragom("TrenutnaStanicaID", "Trenutna stanica (kad nema GPS-a)")
                 .Cekiranja("ImaGPS", "GPS", "Aktivna", "Aktivna")
                 .Podrazumevano("Aktivna", true)
                 .Podrazumevano("Vlasnistvo", "SOPSTVENA")

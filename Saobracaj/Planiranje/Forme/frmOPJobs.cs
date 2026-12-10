@@ -445,6 +445,8 @@ namespace Saobracaj.Planiranje.Forme
         // pa automatski ruta, split, lokomotive, radna mesta i predlog radnika (PREDLOZEN, bez slanja mailova). Najave se ne menjaju.
         private async Task TestOkruzenjeNapravi()
         {
+            // Pravilo 8.19: pre planiranja trenutna stanica aktivnih lokomotiva čiji se GPS ne može pročitati.
+            if (!await TrenutneStaniceLokomotiva()) return;
             List<int> izabrane;
             using (var dlg = new DijalogTestNajave())
             {
@@ -456,6 +458,34 @@ namespace Saobracaj.Planiranje.Forme
                 PrikaziTekst("Test okruženje – izveštaj", iz.Tekst());
                 var _ = Osvezi();
             });
+        }
+
+        // Spisak aktivnih lokomotiva u planiranju bez GPS pozicije; korisnik unosi ili menja trenutnu stanicu i potvrđuje.
+        // false: odustao ili greška (planiranje se ne pokreće). Kad sve imaju GPS, prozor se ne prikazuje.
+        private async Task<bool> TrenutneStaniceLokomotiva()
+        {
+            DataTable bez = null, stanice = null;
+            string napomena = null;
+            bool imaKolonu = false;
+            await EkranOP.Ucitaj(this, () =>
+            {
+                string n;
+                bool k;
+                DataTable t = LokomotiveRepo.BezGps(out n, out k);
+                return new { T = t, N = n, K = k, S = t.Rows.Count > 0 ? StaniceRepo.ZaRutu() : null };
+            }, d => { bez = d.T; napomena = d.N; imaKolonu = d.K; stanice = d.S; });
+            if (bez == null) return false;
+            if (bez.Rows.Count == 0) return true;
+            List<KeyValuePair<int, int?>> izmene;
+            using (var dlg = new DijalogTrenutnaStanica(bez, stanice, napomena, imaKolonu))
+            {
+                if (dlg.ShowDialog(this) != DialogResult.OK) return false;
+                izmene = dlg.Izmene();
+            }
+            if (!imaKolonu || izmene.Count == 0) return true;
+            bool upisano = false;
+            await EkranOP.Ucitaj(this, () => { LokomotiveRepo.SacuvajTrenutne(izmene); return true; }, _ => upisano = true);
+            return upisano;
         }
 
         // Test okruženje: briše SVE JOBS-ove i taskove sa vezama (lokomotive, radna mesta, zadaci, rute, događaji, LOG JOBS-a).
@@ -501,6 +531,13 @@ namespace Saobracaj.Planiranje.Forme
                 izmenjeno = f.Izmenjeno;
             }
             if (izmenjeno && id == poljaOpste.ID) { var _ = Prikazi(id.Value); }
+        }
+
+        // Gantogram zauzetosti lokomotiva ili osoblja, nedelju dana od danas (kao sa Osoblja); forma sama čita plan i taskove.
+        private void OtvoriGantogramZauzetosti(frmOPGanttTaskova.Vrsta v)
+        {
+            var f = new frmOPGanttTaskova(v, DateTime.Today, DateTime.Today.AddDays(7), null, null, null);
+            f.Show(this);
         }
 
         private void OtvoriTaskove()

@@ -13,7 +13,8 @@ using Saobracaj.Tema;
 
 namespace Saobracaj.Planiranje.Forme
 {
-    // JOBS, dugme i desni klik „Gantogram taskova“: taskovi posla po pravcu i redosledu, sa vremenima po pravilu vremena (8.16):
+    // JOBS, dugme i desni klik „Gantogram taskova“: taskovi otvorenog JOBS-a i nezatvoreni taskovi ostalih JOBS-ova perioda, grupisani
+    // po JOBS-u (filter „JOBS ▾“), u JOBS-u po pravcu i redosledu; rezi vožnja red iznad svog taska. Vremena po pravilu vremena (8.16):
     // ETA = (ATD, a bez njega ETD) + trajanje + kašnjenje u vožnji; sledeći otvoren task pravca bez ATD-a polazi kad prethodni stigne.
     // Prevučen otvoren task (bez ATD-a) dobija novi ETD, a niz pravca se preračunava (TaskRepo.SacuvajVremena).
     // Kašnjenje se unosi dugmetom ili desnim klikom (TaskRepo.UpisiKasnjenje, OP_060); šrafura na kraju trake je kašnjenje u vožnji.
@@ -28,8 +29,15 @@ namespace Saobracaj.Planiranje.Forme
         private readonly CheckBox chkPotvrda = new CheckBox { Text = "Potvrda pre upisa", Checked = true };
         private readonly Label lblStanje = new Label();
         private readonly Label lblKasnjenja = new Label { Text = "Uneta kašnjenja" };
+        // Taskovi otvorenog JOBS-a (svi statusi) i nezatvoreni taskovi (otvoren, lansiran) ostalih JOBS-ova perioda,
+        // poređani po JOBS-u (otvoreni prvi, ostali po prvom polasku), pa po pravcu i redosledu dela. Svaki se pomera i dobija kašnjenje.
         private List<TaskOP> taskovi = new List<TaskOP>();
-        // Pravac (RBDeonice posla) i deo JOBS-a za svaki task, redom kao na gantogramu.
+        // Rezi vožnje: samo prikaz, red iznad taska zbog koga se vozi (prate svoj task, pravilo 8.17).
+        private List<TaskOP> rezi = new List<TaskOP>();
+        // Filter: JOBS-ovi koji se ne prikazuju.
+        private readonly HashSet<int> skriveniJobs = new HashSet<int>();
+        private readonly Button btnJobs = new Button { Text = "JOBS: svi ▾" };
+        // Pravac (RBDeonice posla) i deo svog JOBS-a za svaki task.
         private readonly Dictionary<int, TaskNajavaDeo> deoTaska = new Dictionary<int, TaskNajavaDeo>();
         private Dictionary<int, int> pravacPosla = new Dictionary<int, int>();
         private Dictionary<int, string> nazivi;
@@ -91,8 +99,9 @@ namespace Saobracaj.Planiranje.Forme
                 EkranOP.Dugme("Vremena…", (s, e) => { var _ = Vremena(IzabranTask()); }),
                 EkranOP.Dugme("Osveži", (s, e) => { var _ = Ucitaj(); }),
                 EkranOP.Dugme("Zatvori", (s, e) => Close()),
-                chkSati, chkPotvrda, lblStanje);
+                btnJobs, chkSati, chkPotvrda, lblStanje);
             chkSati.CheckedChanged += (s, e) => { if (satiPostavljeni) PrikaziGantogram(); };
+            btnJobs.Click += (s, e) => FilterJobs();
 
             gantt.Kolone.Add(new GanttKolona { Naslov = "Status", Sirina = Theme.Dp(78) });
             gantt.Kolone.Add(new GanttKolona { Naslov = "ETD", Sirina = Theme.Dp(118) });
@@ -108,10 +117,11 @@ namespace Saobracaj.Planiranje.Forme
 
             var legenda = new Label
             {
-                Dock = DockStyle.Bottom, Height = Theme.Dp(56), Padding = new Padding(Theme.Dp(10), Theme.Dp(3), Theme.Dp(10), 0),
+                Dock = DockStyle.Bottom, Height = Theme.Dp(72), Padding = new Padding(Theme.Dp(10), Theme.Dp(3), Theme.Dp(10), 0),
                 Font = Theme.Tekstualni(8.5f), ForeColor = Theme.TekstSporedni,
-                Text = "Crveno: otvoren · tamno: lansiran · zeleno: završen · isprekidano: nije aktivan za planiranje · šrafura: kašnjenje u vožnji · žut okvir: polazi pre dolaska prethodnog dela.\n" +
-                       "Prevucite otvoren task (bez ATD) za novi ETD; strelice ←/→ pomeraju izabrane za 15 min (Shift: dan, Alt pri vučenju: minut). Sledeći taskovi pravca polaze kad prethodni stigne, uz zapamćeno čekanje; ETD postavljen posle dolaska prethodnog pamti se kao čekanje."
+                Text = "Plavo: otvoren · tamnoplavo: lansiran · zeleno: završen · narandžasto: rezi vožnja (red iznad taska zbog koga se vozi) · isprekidano: nije aktivan za planiranje · šrafura: kašnjenje u vožnji · žut okvir: polazi pre dolaska prethodnog dela. "
+                       + "Taskovi su po JOBS-u: otvoreni JOBS prvi (svi taskovi), pa nezatvoreni taskovi ostalih JOBS-ova perioda; „JOBS ▾“ bira koji se vide.\n" +
+                       "Svaki otvoren task (bez ATD) se prevlači za novi ETD; dvoklik: vremena, desni klik ili „Kašnjenje…“: kašnjenje. Strelice ←/→ pomeraju izabrane za 15 min (Shift: dan, Alt pri vučenju: minut). Sledeći taskovi pravca polaze kad prethodni stigne, uz zapamćeno čekanje; ETD postavljen posle dolaska prethodnog pamti se kao čekanje."
             };
 
             lblKasnjenja.Dock = DockStyle.Top;
@@ -152,24 +162,41 @@ namespace Saobracaj.Planiranje.Forme
         {
             int id = jobId;
             bool saNazivima = nazivi == null;
-            await EkranOP.Ucitaj(this, () => new
+            await EkranOP.Ucitaj(this, () =>
             {
-                Taskovi = TaskRepo.ZaNajavu(id, false),
-                Pravci = JobsRepo.Pravci(id),
-                Nazivi = saNazivima ? JobsRepo.NaziviStanica() : null,
-                Kasnjenja = TaskRepo.KasnjenjaZaJobs(id)
+                List<TaskOP> svoji = TaskRepo.ZaNajavu(id, false).Where(t => !t.Rezija).ToList();
+                // Ostali taskovi perioda ovog JOBS-a (sa danom pre i posle); rezi vožnje dolaze uz task zbog koga se voze.
+                Tuple<DateTime, DateTime> p = PeriodZa(svoji.Where(t => t.Najave.Any(n => n.NajavaID == id)));
+                var ids = new HashSet<int>(svoji.Select(t => t.ID));
+                List<TaskOP> drugi = TaskRepo.ZaPeriod(p.Item1.Date.AddDays(-1), p.Item2.Date.AddDays(1), false)
+                    .Where(t => !ids.Contains(t.ID) && (t.Status == StatusTaska.Otvoren || t.Status == StatusTaska.Lansiran)).ToList();
+                List<int> poslovi = svoji.Concat(drugi).SelectMany(t => t.Najave).Where(n => n.PosaoID.HasValue).Select(n => n.PosaoID.Value).ToList();
+                return new
+                {
+                    Svoji = svoji,
+                    Drugi = drugi,
+                    Pravci = JobsRepo.PravciPoslova(poslovi),
+                    Nazivi = saNazivima ? JobsRepo.NaziviStanica() : null,
+                    Kasnjenja = TaskRepo.KasnjenjaZaJobs(id)
+                };
             }, d =>
             {
                 if (d.Nazivi != null) nazivi = d.Nazivi;
-                pravacPosla = d.Pravci.Rows.Cast<DataRow>().ToDictionary(r => Convert.ToInt32(r["ID"]), r => Convert.ToInt32(r["RBDeonice"]));
+                pravacPosla = d.Pravci;
                 deoTaska.Clear();
-                foreach (TaskOP t in d.Taskovi)
+                foreach (TaskOP t in d.Svoji)
                 {
                     TaskNajavaDeo n = t.Najave.FirstOrDefault(x => x.NajavaID == id);
                     if (n != null) deoTaska[t.ID] = n;
                 }
-                taskovi = d.Taskovi.Where(t => deoTaska.ContainsKey(t.ID))
-                    .OrderBy(t => Pravac(t)).ThenBy(t => deoTaska[t.ID].KmOd).ThenBy(t => deoTaska[t.ID].RBDela).ThenBy(t => t.ID).ToList();
+                foreach (TaskOP t in d.Drugi.Where(x => !x.Rezija && x.Najave.Count > 0)) deoTaska[t.ID] = t.Najave[0];
+                rezi = d.Drugi.Where(x => x.Rezija).ToList();
+                // Po JOBS-u: otvoreni JOBS prvi, ostali po prvom polasku; u JOBS-u po pravcu i redosledu dela.
+                List<TaskOP> lista = d.Svoji.Concat(d.Drugi).Where(t => !t.Rezija && deoTaska.ContainsKey(t.ID)).ToList();
+                Dictionary<int, DateTime> prvi = lista.GroupBy(Job).ToDictionary(g => g.Key, g => g.Min(t => t.Od ?? DateTime.MaxValue));
+                taskovi = lista.OrderBy(t => Job(t) == id ? 0 : 1).ThenBy(t => prvi[Job(t)]).ThenBy(Job)
+                    .ThenBy(Pravac).ThenBy(t => deoTaska[t.ID].KmOd).ThenBy(t => deoTaska[t.ID].RBDela).ThenBy(t => t.ID).ToList();
+                skriveniJobs.RemoveWhere(j => !taskovi.Any(t => Job(t) == j));
                 if (!satiPostavljeni)
                 {
                     // Po satima kad taskovi staju u nekoliko dana; korisnik posle bira sam.
@@ -180,8 +207,15 @@ namespace Saobracaj.Planiranje.Forme
                 PrikaziGantogram();
                 tabKasnjenja.DataSource = d.Kasnjenja;
                 lblKasnjenja.Text = d.Kasnjenja == null ? "Uneta kašnjenja · na bazi nije puštena skripta OP_060_TaskKasnjenje.sql (unos kašnjenja nije moguć)"
-                    : "Uneta kašnjenja · " + d.Kasnjenja.Rows.Count;
+                    : "Uneta kašnjenja (JOBS " + jobId + ") · " + d.Kasnjenja.Rows.Count;
             });
+        }
+
+        // JOBS taska (deo svog JOBS-a; za task više najava prvi).
+        private int Job(TaskOP t)
+        {
+            TaskNajavaDeo n;
+            return deoTaska.TryGetValue(t.ID, out n) ? n.NajavaID : 0;
         }
 
         private int Pravac(TaskOP t)
@@ -189,6 +223,18 @@ namespace Saobracaj.Planiranje.Forme
             TaskNajavaDeo n;
             int p;
             return deoTaska.TryGetValue(t.ID, out n) && n.PosaoID.HasValue && pravacPosla.TryGetValue(n.PosaoID.Value, out p) ? p : 9;
+        }
+
+        // Taskovi JOBS-ova koji nisu sakriveni filterom, redom kao na gantogramu.
+        private List<TaskOP> Vidljivi()
+        {
+            return taskovi.Where(t => !skriveniJobs.Contains(Job(t))).ToList();
+        }
+
+        private List<TaskOP> ReziVidljivih(List<TaskOP> vidljivi)
+        {
+            var ids = new HashSet<int>(vidljivi.Select(t => t.ID));
+            return rezi.Where(r => r.RezijaZaTaskID.HasValue && ids.Contains(r.RezijaZaTaskID.Value)).ToList();
         }
 
         private string Naziv(int stanica)
@@ -202,10 +248,16 @@ namespace Saobracaj.Planiranje.Forme
             return v.HasValue ? v.Value.ToString("dd.MM. HH:mm") : "–";
         }
 
-        // Od sata pre prvog polaska do tri sata posle poslednjeg dolaska; bez vremena danas i sutra.
+        // Od sata pre prvog polaska do tri sata posle poslednjeg dolaska vidljivih taskova (i njihovih rezi vožnji); bez vremena danas i sutra.
         private Tuple<DateTime, DateTime> Period()
         {
-            List<TaskOP> sa = taskovi.Where(t => t.Od.HasValue).ToList();
+            List<TaskOP> v = Vidljivi();
+            return PeriodZa(v.Concat(ReziVidljivih(v)));
+        }
+
+        private static Tuple<DateTime, DateTime> PeriodZa(IEnumerable<TaskOP> lista)
+        {
+            List<TaskOP> sa = lista.Where(t => t.Od.HasValue).ToList();
             if (sa.Count == 0) return Tuple.Create(DateTime.Today, DateTime.Today.AddDays(2));
             DateTime od = sa.Min(t => t.Od.Value).AddHours(-1);
             DateTime doV = sa.Max(t => t.Do ?? t.Od.Value).AddHours(3);
@@ -223,59 +275,150 @@ namespace Saobracaj.Planiranje.Forme
             DateTime doV = satno ? period.Item2 : period.Item2.Date.AddDays(1);
             var redovi = new List<GanttRed>();
             var trake = new List<GanttTraka>();
-            foreach (TaskOP t in taskovi)
+            List<TaskOP> vidljivi = Vidljivi();
+            foreach (IGrouping<int, TaskOP> g in vidljivi.GroupBy(Job))
             {
-                TaskNajavaDeo n = deoTaska[t.ID];
+                // Zaglavlje JOBS-a: relacija od prvog do poslednjeg dela i broj taskova.
+                List<TaskOP> svoji = g.ToList();
                 redovi.Add(new GanttRed
                 {
-                    Kljuc = t.ID,
-                    Naslov = "Task " + t.ID + " · P" + Pravac(t) + " · " + TaskPravila.Redosled(n.DeoRute, n.DelovaBruto, n.RBDela),
-                    Podnaslov = Naziv(t.OdID) + " – " + Naziv(t.DoID),
-                    Vrednosti = new[]
-                    {
-                        StatusTaska.Naziv(t.Status) + (t.AktivanPlan ? "" : " (neakt.)"),
-                        t.ATD.HasValue ? "ATD " + t.ATD.Value.ToString("dd.MM. HH:mm") : Vreme(t.ETD),
-                        t.ATA.HasValue ? "ATA " + t.ATA.Value.ToString("dd.MM. HH:mm") : Vreme(t.ETA),
-                        (t.KasnjenjeMin > 0 ? "+" + t.KasnjenjeMin + " min" : "") + (t.CekanjeMin > 0 ? (t.KasnjenjeMin > 0 ? " · " : "") + "čeka " + t.CekanjeMin : "")
-                    }
+                    Kljuc = null, Zbirni = true,
+                    Naslov = "JOBS " + g.Key + (g.Key == jobId ? " (otvoren)" : "") + " · " + Naziv(svoji[0].OdID) + " – " + Naziv(svoji[svoji.Count - 1].DoID) + " · taskova: " + svoji.Count
                 });
-                if (!t.Od.HasValue) continue;
-                DateTime kraj = t.Do ?? t.Od.Value.AddMinutes(TrajanjeUkupno(t));
-                string upozorenje = TaskPravila.UpozorenjeVremena(t, taskovi);
+                foreach (TaskOP t in svoji)
+                {
+                    // Rezi vožnja lokomotive za ovaj task ide red iznad njega.
+                    foreach (TaskOP r in rezi.Where(x => x.RezijaZaTaskID == t.ID).OrderBy(x => x.Od ?? DateTime.MaxValue))
+                        DodajRezi(r, t, redovi, trake);
+                    DodajTask(t, redovi, trake);
+                }
+            }
+            gantt.Prikazi(od, doV, satno, redovi, trake);
+            int jobs = taskovi.Select(Job).Distinct().Count(), vidljivihJobs = vidljivi.Select(Job).Distinct().Count();
+            btnJobs.Text = "JOBS: " + (skriveniJobs.Count == 0 ? "svi (" + jobs + ")" : vidljivihJobs + " od " + jobs) + " ▾";
+            btnJobs.Width = TextRenderer.MeasureText(btnJobs.Text, Theme.Tekstualni(9f, true)).Width + Theme.Dp(24);
+            int kasne = vidljivi.Count(t => t.KasnjenjeMin > 0);
+            int upoz = trake.Count(t => t.Konflikt);
+            int reziVid = ReziVidljivih(vidljivi).Count;
+            lblStanje.Text = "Taskova: " + vidljivi.Count + (reziVid > 0 ? " · rezi: " + reziVid : "") + (kasne > 0 ? " · kasni: " + kasne : "") + (upoz > 0 ? " · upozorenja: " + upoz : "")
+                + (vidljivi.Any(t => !t.Od.HasValue) ? " · bez ETD: " + vidljivi.Count(t => !t.Od.HasValue) : "");
+        }
+
+        private string[] Vrednosti(TaskOP t)
+        {
+            return new[]
+            {
+                StatusTaska.Naziv(t.Status) + (t.AktivanPlan ? "" : " (neakt.)"),
+                t.ATD.HasValue ? "ATD " + t.ATD.Value.ToString("dd.MM. HH:mm") : Vreme(t.ETD),
+                t.ATA.HasValue ? "ATA " + t.ATA.Value.ToString("dd.MM. HH:mm") : Vreme(t.ETA),
+                (t.KasnjenjeMin > 0 ? "+" + t.KasnjenjeMin + " min" : "") + (t.CekanjeMin > 0 ? (t.KasnjenjeMin > 0 ? " · " : "") + "čeka " + t.CekanjeMin : "")
+            };
+        }
+
+        // Task bilo kog JOBS-a: pomera se (otvoren bez ATD-a), dvoklik vremena, desni klik kašnjenje.
+        private void DodajTask(TaskOP t, List<GanttRed> redovi, List<GanttTraka> trake)
+        {
+            TaskNajavaDeo n = deoTaska[t.ID];
+            redovi.Add(new GanttRed
+            {
+                Kljuc = t.ID,
+                Naslov = "Task " + t.ID + " · P" + Pravac(t) + " · " + TaskPravila.Redosled(n.DeoRute, n.DelovaBruto, n.RBDela),
+                Podnaslov = Naziv(t.OdID) + " – " + Naziv(t.DoID),
+                Vrednosti = Vrednosti(t)
+            });
+            if (!t.Od.HasValue) return;
+            DateTime kraj = t.Do ?? t.Od.Value.AddMinutes(TrajanjeUkupno(t));
+            string upozorenje = TaskPravila.UpozorenjeVremena(t, taskovi);
+            trake.Add(new GanttTraka
+            {
+                RedKljuc = t.ID,
+                ZapisID = t.ID,
+                Od = t.Od.Value,
+                Do = kraj,
+                Vrsta = !t.AktivanPlan ? VrstaTrake.Nacrt : t.Status == StatusTaska.Lansiran ? VrstaTrake.DvostrukaVuca
+                    : t.Status == StatusTaska.Zavrsen ? VrstaTrake.Dostupnost : VrstaTrake.Posao,
+                Boja = t.AktivanPlan ? (Color?)null : Theme.TekstSporedni,
+                Konflikt = upozorenje != null,
+                Pomerljiva = t.Otvoren && !t.ATD.HasValue,
+                Tekst = (t.ATD.HasValue ? "ATD " : "ETD ") + t.Od.Value.ToString("HH:mm") + " → " + (t.ATA.HasValue ? "ATA " : "ETA ") + kraj.ToString("HH:mm")
+                    + (t.KasnjenjeMin > 0 ? " (+" + t.KasnjenjeMin + ")" : "") + (t.Lokomotive.Count > 0 ? " · " + TaskRepo.OpisLokomotiva(t.Lokomotive) : ""),
+                Opis = "JOBS " + Job(t) + "\n" + OpisTaska(t, kraj, upozorenje)
+            });
+            // Kašnjenje u vožnji: kraj trake, ispod nje (preklapanje ga spušta u drugu traku reda).
+            if (t.KasnjenjeMin > 0 && !t.ATA.HasValue)
                 trake.Add(new GanttTraka
                 {
                     RedKljuc = t.ID,
                     ZapisID = t.ID,
-                    Od = t.Od.Value,
+                    Od = kraj.AddMinutes(-t.KasnjenjeMin),
                     Do = kraj,
-                    Vrsta = !t.AktivanPlan ? VrstaTrake.Nacrt : t.Status == StatusTaska.Lansiran ? VrstaTrake.DvostrukaVuca
-                        : t.Status == StatusTaska.Zavrsen ? VrstaTrake.Dostupnost : VrstaTrake.Posao,
-                    Boja = t.AktivanPlan ? (Color?)null : Theme.TekstSporedni,
-                    Konflikt = upozorenje != null,
-                    Pomerljiva = t.Otvoren && !t.ATD.HasValue,
-                    Tekst = (t.ATD.HasValue ? "ATD " : "ETD ") + t.Od.Value.ToString("HH:mm") + " → " + (t.ATA.HasValue ? "ATA " : "ETA ") + kraj.ToString("HH:mm")
-                        + (t.KasnjenjeMin > 0 ? " (+" + t.KasnjenjeMin + ")" : "") + (t.Lokomotive.Count > 0 ? " · " + TaskRepo.OpisLokomotiva(t.Lokomotive) : ""),
-                    Opis = OpisTaska(t, kraj, upozorenje)
+                    Vrsta = VrstaTrake.Zauzetost,
+                    Boja = BojaKasnjenja,
+                    Tekst = "+" + t.KasnjenjeMin + " min",
+                    Opis = "Task " + t.ID + ": kašnjenje u vožnji " + t.KasnjenjeMin + " min (ETA " + kraj.ToString("dd.MM. HH:mm") + ")."
                 });
-                // Kašnjenje u vožnji: kraj trake, ispod nje (preklapanje ga spušta u drugu traku reda).
-                if (t.KasnjenjeMin > 0 && !t.ATA.HasValue)
-                    trake.Add(new GanttTraka
-                    {
-                        RedKljuc = t.ID,
-                        ZapisID = t.ID,
-                        Od = kraj.AddMinutes(-t.KasnjenjeMin),
-                        Do = kraj,
-                        Vrsta = VrstaTrake.Zauzetost,
-                        Boja = BojaKasnjenja,
-                        Tekst = "+" + t.KasnjenjeMin + " min",
-                        Opis = "Task " + t.ID + ": kašnjenje u vožnji " + t.KasnjenjeMin + " min (ETA " + kraj.ToString("dd.MM. HH:mm") + ")."
-                    });
+        }
+
+        // Rezi vožnja: samo prikaz; prati polazak svog taska (pravilo 8.17), pa se pomera preko njega.
+        private void DodajRezi(TaskOP t, TaskOP zbog, List<GanttRed> redovi, List<GanttTraka> trake)
+        {
+            redovi.Add(new GanttRed
+            {
+                Kljuc = t.ID,
+                Naslov = "Task " + t.ID + " · Rezi vožnja za task " + zbog.ID,
+                Podnaslov = Naziv(t.OdID) + " – " + Naziv(t.DoID),
+                Vrednosti = Vrednosti(t)
+            });
+            if (!t.Od.HasValue) return;
+            DateTime kraj = t.Do ?? t.Od.Value.AddMinutes(TrajanjeUkupno(t));
+            trake.Add(new GanttTraka
+            {
+                RedKljuc = t.ID,
+                Od = t.Od.Value,
+                Do = kraj,
+                Vrsta = t.AktivanPlan ? VrstaTrake.Posao : VrstaTrake.Nacrt,
+                Boja = t.AktivanPlan ? RasporedLokomotiva.ReziVoznja : Theme.TekstSporedni,
+                Tekst = "Rezi · " + (t.ATD.HasValue ? "ATD " : "ETD ") + t.Od.Value.ToString("HH:mm") + " → " + (t.ATA.HasValue ? "ATA " : "ETA ") + kraj.ToString("HH:mm")
+                    + (t.Lokomotive.Count > 0 ? " · " + TaskRepo.OpisLokomotiva(t.Lokomotive) : ""),
+                Opis = "Rezi vožnja: lokomotiva bez tereta do polazne stanice taska " + zbog.ID + "\n"
+                    + OpisTaska(t, kraj, null).Replace("Prevucite za novi ETD; dvoklik: vremena; desni klik: kašnjenje.", "Pomera se sa taskom " + zbog.ID + ".")
+                        .Replace("Dvoklik: vremena; desni klik: kašnjenje.", "Pomera se sa taskom " + zbog.ID + ".")
+            });
+        }
+
+        // Filter JOBS-ova: meni sa čekiranjem (ostaje otvoren dok se biraju JOBS-ovi), „Svi“ i „Samo otvoreni“.
+        private void FilterJobs()
+        {
+            var meni = new ContextMenuStrip();
+            bool zadrzi = false;
+            meni.Items.Add("Svi JOBS-ovi", null, (s, e) => { skriveniJobs.Clear(); PrikaziGantogram(); });
+            meni.Items.Add("Samo JOBS " + jobId, null, (s, e) =>
+            {
+                skriveniJobs.Clear();
+                foreach (int j in taskovi.Select(Job).Distinct().Where(j => j != jobId)) skriveniJobs.Add(j);
+                PrikaziGantogram();
+            });
+            meni.Items.Add(new ToolStripSeparator());
+            foreach (IGrouping<int, TaskOP> g in taskovi.GroupBy(Job))
+            {
+                List<TaskOP> svoji = g.ToList();
+                int j = g.Key;
+                var stavka = new ToolStripMenuItem("JOBS " + j + " · " + Naziv(svoji[0].OdID) + " – " + Naziv(svoji[svoji.Count - 1].DoID) + " · taskova: " + svoji.Count
+                    + (svoji.Any(t => t.Od.HasValue) ? " · od " + svoji.Where(t => t.Od.HasValue).Min(t => t.Od.Value).ToString("dd.MM. HH:mm") : ""))
+                {
+                    Checked = !skriveniJobs.Contains(j), CheckOnClick = true, Tag = j
+                };
+                stavka.CheckedChanged += (s, e) =>
+                {
+                    if (stavka.Checked) skriveniJobs.Remove(j); else skriveniJobs.Add(j);
+                    PrikaziGantogram();
+                };
+                meni.Items.Add(stavka);
             }
-            gantt.Prikazi(od, doV, satno, redovi, trake);
-            int kasne = taskovi.Count(t => t.KasnjenjeMin > 0);
-            int upoz = trake.Count(t => t.Konflikt);
-            lblStanje.Text = "Taskova: " + taskovi.Count + (kasne > 0 ? " · kasni: " + kasne : "") + (upoz > 0 ? " · upozorenja: " + upoz : "")
-                + (taskovi.Any(t => !t.Od.HasValue) ? " · bez ETD: " + taskovi.Count(t => !t.Od.HasValue) : "");
+            meni.ItemClicked += (s, e) => zadrzi = e.ClickedItem.Tag is int;
+            meni.Closing += (s, e) => { if (e.CloseReason == ToolStripDropDownCloseReason.ItemClicked && zadrzi) e.Cancel = true; };
+            meni.Closed += (s, e) => BeginInvoke((Action)meni.Dispose);
+            meni.Show(btnJobs, new Point(0, btnJobs.Height));
         }
 
         private string OpisTaska(TaskOP t, DateTime kraj, string upozorenje)
@@ -310,11 +453,16 @@ namespace Saobracaj.Planiranje.Forme
             return (t.TrajanjeMin ?? 0) + t.KasnjenjeMin;
         }
 
-        // Prethodni task istog pravca (redosled gantograma).
+        // Prethodni task istog JOBS-a i pravca (redosled gantograma).
         private TaskOP Prethodni(TaskOP t)
         {
             int i = taskovi.IndexOf(t);
-            return i > 0 && Pravac(taskovi[i - 1]) == Pravac(t) ? taskovi[i - 1] : null;
+            return i > 0 && IstiNiz(taskovi[i - 1], t) ? taskovi[i - 1] : null;
+        }
+
+        private bool IstiNiz(TaskOP a, TaskOP b)
+        {
+            return Job(a) == Job(b) && Pravac(a) == Pravac(b);
         }
 
         private string ProveraVucenja(GanttTraka traka, int? red, DateTime od, DateTime doV)
@@ -326,7 +474,7 @@ namespace Saobracaj.Planiranje.Forme
             DateTime? dolazak = pre == null ? null : pre.ATA ?? pre.ETA;
             if (dolazak.HasValue && od < dolazak.Value) s.Add("Polazi pre dolaska taska " + pre.ID + " (" + dolazak.Value.ToString("dd.MM. HH:mm") + ")");
             else if (dolazak.HasValue && od > dolazak.Value) s.Add("Čeka " + TaskPravila.Cekanje(od, dolazak) + " min posle dolaska taska " + pre.ID + " (pamti se)");
-            int sledecih = taskovi.Skip(taskovi.IndexOf(t) + 1).TakeWhile(x => Pravac(x) == Pravac(t)).Count(x => x.Otvoren && !x.ATD.HasValue);
+            int sledecih = taskovi.Skip(taskovi.IndexOf(t) + 1).TakeWhile(x => IstiNiz(x, t)).Count(x => x.Otvoren && !x.ATD.HasValue);
             if (sledecih > 0) s.Add("Pomera se i " + sledecih + " sledećih taskova pravca");
             return string.Join("\n", s);
         }
@@ -430,16 +578,17 @@ namespace Saobracaj.Planiranje.Forme
 
         private async Task UnesiKasnjenje(TaskOP pocetni)
         {
-            List<TaskOP> moguci = taskovi.Where(t => t.Status == StatusTaska.Otvoren || t.Status == StatusTaska.Lansiran).ToList();
-            if (moguci.Count == 0) { EkranOP.Poruka(this, "Posao nema otvoren ni lansiran task."); return; }
+            // Svi otvoreni i lansirani taskovi prikazanih JOBS-ova.
+            List<TaskOP> moguci = Vidljivi().Where(t => t.Status == StatusTaska.Otvoren || t.Status == StatusTaska.Lansiran).ToList();
+            if (moguci.Count == 0) { EkranOP.Poruka(this, "Na gantogramu nema otvorenog ni lansiranog taska."); return; }
             if (pocetni == null || !moguci.Contains(pocetni)) pocetni = moguci.FirstOrDefault(t => t.Status == StatusTaska.Lansiran) ?? moguci[0];
             TaskOP task;
             string vrsta, razlog;
             int minuta;
             int? stanica;
-            using (var dlg = new MaliDijalog("Kašnjenje · JOBS " + jobId))
+            using (var dlg = new MaliDijalog("Kašnjenje taska"))
             {
-                ComboBox cboTask = dlg.Izbor("Task", moguci.Select(t => "Task " + t.ID + " · " + Naziv(t.OdID) + " – " + Naziv(t.DoID) + " · " + StatusTaska.Naziv(t.Status)).ToArray());
+                ComboBox cboTask = dlg.Izbor("Task", moguci.Select(t => "JOBS " + Job(t) + " · Task " + t.ID + " · " + Naziv(t.OdID) + " – " + Naziv(t.DoID) + " · " + StatusTaska.Naziv(t.Status)).ToArray());
                 ComboBox cboVrsta = dlg.Izbor("Vrsta", TekstPolazak, TekstVoznja);
                 TextBox txtMinuta = dlg.Tekst("Minuta (+ kasni, − ispravlja raniji unos)");
                 ComboBox cboStanica = dlg.Izbor("Stanica (nije obavezno)");

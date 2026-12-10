@@ -30,6 +30,8 @@ namespace Saobracaj.Planiranje.Modeli
         internal const string SplitRute = "SPLIT_RUTE";
         internal const string SplitBruto = "SPLIT_BRUTO";
         internal const string Spajanje = "SPAJANJE";
+        // OP_061: rezi vožnja lokomotive do polazne stanice taska (pravilo 8.17).
+        internal const string Rezija = "REZI";
 
         internal static string Naziv(string s)
         {
@@ -39,6 +41,7 @@ namespace Saobracaj.Planiranje.Modeli
                 case SplitRute: return "Split rute";
                 case SplitBruto: return "Split bruto";
                 case Spajanje: return "Spajanje";
+                case Rezija: return "Rezi vožnja";
                 default: return s;
             }
         }
@@ -183,5 +186,20 @@ namespace Saobracaj.Planiranje.Modeli
         }
 
         internal string OznakaNajava { get { return string.Join(", ", Najave.Select(n => n.BrojNajave)); } }
+
+        // OP_061: task zbog koga je ovaj task rezi vožnja (lokomotiva dolazi u njegovu polaznu stanicu).
+        internal int? RezijaZaTaskID;
+        internal bool Rezija { get { return Nastanak == NastanakTaska.Rezija; } }
+    }
+
+    // Rezi vožnja za upis: REZI task (sa lokomotivom, rutom i vremenima) i odakle je poznata stanica lokomotive.
+    internal sealed class RezijskaVoznjaOP
+    {
+        internal TaskOP Task;
+        internal int ZbogTaskID;
+        internal int LokomotivaID;
+        internal string IzvorLokacije;
+        // Ruta sa trasama, za zahtev za ad hoc trasu posle upisa.
+        internal Pravila.KombinacijaTrasa Ruta;
     }
 }
