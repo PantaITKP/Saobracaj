@@ -203,7 +203,7 @@ namespace Saobracaj.Planiranje.Forme
             var t = new DataTable();
             t.Columns.Add("Pravac", typeof(int));
             t.Columns.Add(KolonaAktivan, typeof(bool));
-            foreach (string k in new[] { "Redosled", "Task", "Od", "Do", "Km", "Bruto t", "ETD", "ETA", "Status", "Lokomotive" }) t.Columns.Add(k);
+            foreach (string k in new[] { "Redosled", "Task", "Od", "Do", "Km", "Bruto t", "ETD", "ETA", "Kašnjenje", "Status", "Lokomotive" }) t.Columns.Add(k);
             Func<int, string> naziv = s => { string n; return naziviStanica.TryGetValue(s, out n) ? n : s.ToString(); };
             prikazaniTaskovi = taskovi.ToDictionary(x => x.ID);
             foreach (var x in taskovi.SelectMany(tk => tk.Najave.Where(n => n.NajavaID == id).Select(n => new { T = tk, N = n }))
@@ -211,7 +211,7 @@ namespace Saobracaj.Planiranje.Forme
                 .ThenBy(x => x.N.KmOd).ThenBy(x => x.N.RBDela))
                 t.Rows.Add(x.N.PosaoID.HasValue && pravacPosla.ContainsKey(x.N.PosaoID.Value) ? (object)pravacPosla[x.N.PosaoID.Value] : DBNull.Value, x.T.AktivanPlan,
                     TaskPravila.Redosled(x.N.DeoRute, x.N.DelovaBruto, x.N.RBDela), x.T.ID, naziv(x.T.OdID), naziv(x.T.DoID),
-                    x.T.Km.ToString("#,##0.0"), x.T.BrutoT.ToString("#,##0.#"), Vreme(x.T.ETD), Vreme(x.T.ETA), StatusTaska.Naziv(x.T.Status), TaskRepo.OpisLokomotiva(x.T.Lokomotive));
+                    x.T.Km.ToString("#,##0.0"), x.T.BrutoT.ToString("#,##0.#"), Vreme(x.T.ETD), Vreme(x.T.ETA), x.T.KasnjenjeMin > 0 ? "+" + x.T.KasnjenjeMin + " min" : "", StatusTaska.Naziv(x.T.Status), TaskRepo.OpisLokomotiva(x.T.Lokomotive));
             tabTaskovi.DataSource = t;
             lblTaskovi.Text = "Posao " + id + " · pravaca: " + pravci.Rows.Count + " · taskova: " + taskovi.Count;
         }
@@ -487,6 +487,20 @@ namespace Saobracaj.Planiranje.Forme
                 f.Shown += (s, e) => { txt.SelectionStart = 0; txt.SelectionLength = 0; };
                 f.ShowDialog(this);
             }
+        }
+
+        // Gantogram taskova posla: pomeranje ETD-a prevlačenjem, vremena i unos kašnjenja; posle izmena posao se čita ponovo.
+        private void OtvoriGantogram()
+        {
+            int? id = tabelaJobs.Izabran ?? poljaOpste.ID;
+            if (!id.HasValue) { EkranOP.Poruka(this, "Izaberite posao u tabeli."); return; }
+            bool izmenjeno;
+            using (var f = new frmOPGantogramJobs(id.Value))
+            {
+                f.ShowDialog(this);
+                izmenjeno = f.Izmenjeno;
+            }
+            if (izmenjeno && id == poljaOpste.ID) { var _ = Prikazi(id.Value); }
         }
 
         private void OtvoriTaskove()

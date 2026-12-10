@@ -672,7 +672,15 @@ namespace Saobracaj.Planiranje.Forme
                 if (!dlg.Prikazi(this)) return;
             }
             DateTime? vEtd = Vrednost(etd), vAtd = Vrednost(atd), vAta = Vrednost(ata);
-            await Radnja(() => TaskRepo.SacuvajVremena(t, vEtd, vAtd, vAta));
+            List<TaskOP> pre = null, posle = null;
+            await Radnja(() => { pre = TaskRepo.TaskoviJobsa(t); TaskRepo.SacuvajVremena(t, vEtd, vAtd, vAta); posle = TaskRepo.TaskoviJobsa(t); });
+            await PonudiRadnaMesta(pre, posle);
+        }
+
+        // Pravilo 8.16: posle promene vremena javlja radna mesta koja više ne prate vremena taskova; korisnik bira šta se pomera.
+        private async Task PonudiRadnaMesta(List<TaskOP> pre, List<TaskOP> posle)
+        {
+            if (!IsDisposed && await DijalogRadnaMesta.Ponudi(this, pre, posle)) await OsveziTaskove();
         }
 
         private async Task Lansiraj()
@@ -695,7 +703,9 @@ namespace Saobracaj.Planiranje.Forme
                 if (!dlg.Prikazi(this)) return;
             }
             DateTime? vAtd = Vrednost(atd), vAta = Vrednost(ata);
-            await Radnja(() => TaskRepo.PromeniStatus(t, StatusTaska.Zavrsen, vAtd, vAta));
+            List<TaskOP> pre = null, posle = null;
+            await Radnja(() => { pre = TaskRepo.TaskoviJobsa(t); TaskRepo.PromeniStatus(t, StatusTaska.Zavrsen, vAtd, vAta); posle = TaskRepo.TaskoviJobsa(t); });
+            await PonudiRadnaMesta(pre, posle);
         }
 
         private async Task VratiUOtvoren()

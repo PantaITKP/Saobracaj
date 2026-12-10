@@ -538,7 +538,8 @@ namespace Saobracaj.Planiranje.Kontrole
             if (t != null) return;   // traka koja se ne pomera (odsustvo, zadatak): klik se obrađuje pri puštanju
             int? red = RedZaUpis(e.Location);
             if (!ctrl && izabrane.Count > 0) { izabrane.Clear(); Invalidate(); }
-            if (!red.HasValue) return;
+            // Bez slušaoca NovaTraka (gantogram taskova JOBS-a) prazan red se ne razvlači u novu traku.
+            if (!red.HasValue || NovaTraka == null) return;
             hvat = Hvat.Nova;
             hvatRed = red;
             hvatOd = hvatDo = Zalepi(Vreme(e.X), Korak);

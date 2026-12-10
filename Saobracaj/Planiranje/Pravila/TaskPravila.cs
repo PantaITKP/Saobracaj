@@ -173,7 +173,8 @@ namespace Saobracaj.Planiranje.Pravila
 
         // Vremena niza taskova jednog pravca (redosled kao na ekranu), od taska sa indeksom pocetak:
         // svakom tasku ETA = (ATD ili ETD) + trajanje, a svaki sledeći otvoren task bez ATD-a polazi (ETD) kad prethodni stigne
-        // (ATA, a bez nje ETA). Završen task se ne menja, ali njegov ATA važi za sledeći. Vraća taskove kojima su se vremena promenila.
+        // (ATA, a bez nje ETA) + svoje čekanje u stanici (CekanjeMin, pravilo 8.16). Završen task se ne menja, ali njegov ATA važi za sledeći.
+        // Vraća taskove kojima su se vremena promenila.
         internal static List<TaskOP> PreracunajNiz(IList<TaskOP> niz, int pocetak, Func<TaskOP, int> trajanje)
         {
             var izmenjeni = new List<TaskOP>();
@@ -186,7 +187,7 @@ namespace Saobracaj.Planiranje.Pravila
                 {
                     TaskOP pre = niz[i - 1];
                     DateTime? dolazak = pre.ATA ?? pre.ETA;
-                    if (dolazak.HasValue) etd = dolazak;
+                    if (dolazak.HasValue) etd = dolazak.Value.AddMinutes(t.CekanjeMin);
                 }
                 DateTime? eta = RacunajEta(etd, t.ATD, trajanje(t), t.ETA);
                 if (etd == t.ETD && eta == t.ETA) continue;
@@ -195,6 +196,24 @@ namespace Saobracaj.Planiranje.Pravila
                 izmenjeni.Add(t);
             }
             return izmenjeni;
+        }
+
+        // Čekanje u stanici (pravilo 8.16): koliko ručno postavljen ETD kasni za dolaskom prethodnog taska pravca; bez prethodnog
+        // ili kad polazi ranije, 0.
+        internal static int Cekanje(DateTime? etd, DateTime? dolazakPrethodnog)
+        {
+            if (!etd.HasValue || !dolazakPrethodnog.HasValue || etd.Value <= dolazakPrethodnog.Value) return 0;
+            return (int)Math.Round((etd.Value - dolazakPrethodnog.Value).TotalMinutes);
+        }
+
+        // Radno mesto prati promenu vremena taska: tačka pre polaska pomera se kao polazak, posle kraja kao kraj,
+        // a između njih srazmerno (vožnja od polaska do kraja ostaje od polaska do kraja).
+        internal static DateTime PomeriTacku(DateTime tacka, DateTime staroOd, DateTime staroDo, DateTime novoOd, DateTime novoDo)
+        {
+            if (tacka <= staroOd) return Minut(tacka + (novoOd - staroOd));
+            if (tacka >= staroDo) return Minut(tacka + (novoDo - staroDo));
+            double udeo = (tacka - staroOd).TotalMinutes / (staroDo - staroOd).TotalMinutes;
+            return Minut(novoOd.AddMinutes((novoDo - novoOd).TotalMinutes * udeo));
         }
 
         // Kraj vožnje za podelu vremena: ETA, a bez nje ETD + vožnja po podrazumevanoj brzini (bez obrade).

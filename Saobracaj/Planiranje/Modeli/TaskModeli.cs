@@ -163,6 +163,10 @@ namespace Saobracaj.Planiranje.Modeli
 
         // Vreme potrebno da se task izvrši: obrada (3 h) + vožnja po pruzi (OP_024).
         internal int? TrajanjeMin;
+        // OP_060: ukupno kašnjenje u vožnji (minuta); ETA = polazak + trajanje + kašnjenje (pravilo 8.16).
+        internal int KasnjenjeMin;
+        // OP_060: čekanje u stanici posle dolaska prethodnog taska pravca (minuta); ETD = dolazak prethodnog + čekanje (pravilo 8.16).
+        internal int CekanjeMin;
 
         // Zauzetost lokomotiva: od stvarnog polaska (inače planiranog) do stvarnog dolaska;
         // dok ga nema, do kasnijeg od ETA i polaska + trajanje taska.

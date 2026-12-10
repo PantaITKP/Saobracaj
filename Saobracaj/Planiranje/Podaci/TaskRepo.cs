@@ -257,10 +257,10 @@ namespace Saobracaj.Planiranje.Podaci
         private static List<TaskOP> Ucitaj(SqlConnection c, SqlTransaction tx, string idUpit, bool saStorniranim, params object[] args)
         {
             var poId = new Dictionary<int, TaskOP>();
-            bool aktivan = ImaAktivanPlan(c, tx), auto = TaskVrsteRepo.Ima(c, tx);
+            bool aktivan = ImaAktivanPlan(c, tx), auto = TaskVrsteRepo.Ima(c, tx), kasnjenje = ImaKasnjenje(c, tx);
             foreach (DataRow r in Db.Table(c, tx,
                 "SELECT t.ID, t.Km, t.BrutoT, t.BrojKola, t.DuzinaM, t.TipKola, t.ETD, t.ATD, t.ETA, t.ATA, t.Status, t.Nastanak, t.OpisRute, t.Napomena, t.TrajanjeMin, t.RowVer" +
-                (aktivan ? ", t.AktivanPlan" : "") + (auto ? ", t.VrstaTaska, t.OsobljePopunjeno " : " ") +
+                (aktivan ? ", t.AktivanPlan" : "") + (kasnjenje ? ", t.KasnjenjeMin, t.CekanjeMin" : "") + (auto ? ", t.VrstaTaska, t.OsobljePopunjeno " : " ") +
                 "FROM planiranje.OP_Task t WHERE t.ID IN (" + idUpit + ")" + (saStorniranim ? "" : " AND t.Status <> N'STORNIRAN'"), args).Rows)
                 poId[Convert.ToInt32(r["ID"])] = new TaskOP
                 {
@@ -280,6 +280,8 @@ namespace Saobracaj.Planiranje.Podaci
                     Napomena = r.IsNull("Napomena") ? null : Convert.ToString(r["Napomena"]),
                     RowVer = (byte[])r["RowVer"],
                     TrajanjeMin = PlanRepo.Ceo(r, "TrajanjeMin"),
+                    KasnjenjeMin = kasnjenje ? PlanRepo.Ceo(r, "KasnjenjeMin") ?? 0 : 0,
+                    CekanjeMin = kasnjenje ? PlanRepo.Ceo(r, "CekanjeMin") ?? 0 : 0,
                     AktivanPlan = !aktivan || r.IsNull("AktivanPlan") || Convert.ToBoolean(r["AktivanPlan"]),
                     VrstaTaska = !auto || r.IsNull("VrstaTaska") ? null : Convert.ToString(r["VrstaTaska"]),
                     OsobljePopunjeno = auto ? PlanRepo.Dat(r, "OsobljePopunjeno") : null
@@ -516,6 +518,153 @@ namespace Saobracaj.Planiranje.Podaci
             return !Db.Table(c, tx, "SELECT COL_LENGTH('planiranje.OP_Task', 'AktivanPlan') AS a").Rows[0].IsNull("a");
         }
 
+        // OP_060: kolona KasnjenjeMin na OP_Task i tabela OP_TaskKasnjenje; dok skripta nije puštena, kašnjenje je 0 i ne upisuje se.
+        internal static bool ImaKasnjenje(SqlConnection c, SqlTransaction tx = null)
+        {
+            return !Db.Table(c, tx, "SELECT COL_LENGTH('planiranje.OP_Task', 'KasnjenjeMin') AS a").Rows[0].IsNull("a");
+        }
+
+        internal const string KasnjenjePolazak = "POLAZAK", KasnjenjeVoznja = "VOZNJA";
+
+        // Pravilo 8.16: kašnjenje polaska pomera ETD otvorenog taska bez ATD-a; kašnjenje u vožnji se sabira u KasnjenjeMin i pomera ETA.
+        // Negativni minuti ispravljaju raniji unos. Posle upisa se niz taskova pravca preračunava kao posle izmene vremena.
+        internal static void UpisiKasnjenje(TaskOP t, string vrsta, int minuta, int? stanicaId, string razlog)
+        {
+            if (minuta == 0) throw new InvalidOperationException("Upišite broj minuta kašnjenja (negativan broj ispravlja raniji unos).");
+            if (t.Status == StatusTaska.Storniran || t.Status == StatusTaska.Zavrsen)
+                throw new InvalidOperationException("Task " + t.ID + " je " + StatusTaska.Naziv(t.Status).ToLowerInvariant() + ": kašnjenje se ne upisuje.");
+            DateTime? etd = t.ETD;
+            int kasnjenje = t.KasnjenjeMin;
+            if (vrsta == KasnjenjePolazak)
+            {
+                if (!t.Otvoren || t.ATD.HasValue)
+                    throw new InvalidOperationException("Task " + t.ID + " je krenuo: kašnjenje polaska se upisuje samo otvorenom tasku bez ATD-a. Upišite kašnjenje u vožnji.");
+                if (!t.ETD.HasValue) throw new InvalidOperationException("Task " + t.ID + " nema ETD. Upišite ga dugmetom „Vremena“.");
+                etd = t.ETD.Value.AddMinutes(minuta);
+            }
+            else if (vrsta == KasnjenjeVoznja)
+            {
+                if (!t.Od.HasValue) throw new InvalidOperationException("Task " + t.ID + " nema ETD ni ATD, pa nema ni ETA koja bi kasnila.");
+                kasnjenje += minuta;
+                if (kasnjenje < 0) throw new InvalidOperationException("Ukupno kašnjenje u vožnji ne može biti manje od 0 (task " + t.ID + " ima " + t.KasnjenjeMin + " min).");
+            }
+            else throw new ArgumentException("Nepoznata vrsta kašnjenja: " + vrsta);
+            DateTime? eta = TaskPravila.RacunajEta(etd, t.ATD, (t.TrajanjeMin ?? Trajanje(t)) + kasnjenje, t.ETA);
+            string opis = "Task " + t.ID + ": " + (vrsta == KasnjenjePolazak ? "kasni polazak " : "kašnjenje u vožnji ") + (minuta > 0 ? "+" : "") + minuta + " min"
+                + (string.IsNullOrWhiteSpace(razlog) ? "" : " (" + razlog.Trim() + ")") + " → ETD " + Vreme(etd) + ", ETA " + Vreme(eta) + ".";
+            using (var c = Db.Open())
+            using (var tx = c.BeginTransaction())
+            {
+                try
+                {
+                    if (!ImaKasnjenje(c, tx)) throw new InvalidOperationException("Kašnjenje traži skriptu OP_060_TaskKasnjenje.sql na bazi.");
+                    Db.Lock(c, tx, "OP_Task_" + t.ID);
+                    PlaniranjeDb.IzvrsiSaRowVer(c, tx,
+                        "UPDATE planiranje.OP_Task SET ETD=@etd, ETA=@eta, KasnjenjeMin=@kas, Izmenio=@k, Izmenjeno=SYSDATETIME() WHERE ID=@id AND RowVer=@rv AND Status <> N'STORNIRAN'",
+                        "@etd", (object)etd, "@eta", (object)eta, "@kas", kasnjenje, "@k", PlaniranjeDb.Korisnik, "@id", t.ID, "@rv", t.RowVer);
+                    using (var cmd = Db.Command(c, tx,
+                        "INSERT planiranje.OP_TaskKasnjenje (TaskID, Vrsta, Minuta, StanicaID, Razlog, ETD, ETA, Uneo) VALUES (@t, @v, @m, @s, @r, @etd, @eta, @k)",
+                        "@t", t.ID, "@v", vrsta, "@m", minuta, "@s", (object)stanicaId, "@r", string.IsNullOrWhiteSpace(razlog) ? (object)null : razlog.Trim(),
+                        "@etd", (object)etd, "@eta", (object)eta, "@k", PlaniranjeDb.Korisnik))
+                        cmd.ExecuteNonQuery();
+                    ProveriLokomotive(c, tx, new TaskOP { ID = t.ID, ETD = etd, ATD = t.ATD, ETA = eta, ATA = t.ATA, TrajanjeMin = t.TrajanjeMin, Lokomotive = t.Lokomotive });
+                    Dogadjaj(c, tx, new[] { t }, "TASK_KASNJENJE", opis);
+                    if (vrsta == KasnjenjePolazak) ZapamtiCekanje(c, tx, t, etd);
+                    PreracunajNiz(c, tx, t);
+                    tx.Commit();
+                }
+                catch { tx.Rollback(); throw; }
+            }
+        }
+
+        // Pravilo 8.16: ručno postavljen ETD otvorenog taska pamti se kao čekanje posle dolaska prethodnog taska pravca,
+        // da ga preračun niza od ranijeg taska ne vrati na dolazak prethodnog. Bez OP_060 ništa ne radi.
+        private static void ZapamtiCekanje(SqlConnection c, SqlTransaction tx, TaskOP t, DateTime? etd)
+        {
+            if (!ImaKasnjenje(c, tx)) return;
+            DateTime? dolazak = null;
+            foreach (TaskNajavaDeo n in t.Najave.GroupBy(x => new { x.NajavaID, P = x.PosaoID ?? 0 }).Select(g => g.First()))
+            {
+                List<TaskOP> niz = Ucitaj(c, tx, "SELECT TaskID FROM planiranje.OP_TaskNajava WHERE NajavaID = @n AND ISNULL(PosaoID, 0) = @p", false,
+                    "@n", n.NajavaID, "@p", n.PosaoID ?? 0);
+                int i = niz.FindIndex(x => x.ID == t.ID);
+                DateTime? d = i > 0 ? niz[i - 1].ATA ?? niz[i - 1].ETA : null;
+                if (d.HasValue && (!dolazak.HasValue || d.Value > dolazak.Value)) dolazak = d;
+            }
+            int cekanje = TaskPravila.Cekanje(etd, dolazak);
+            if (cekanje == t.CekanjeMin) return;
+            using (var cmd = Db.Command(c, tx, "UPDATE planiranje.OP_Task SET CekanjeMin=@c WHERE ID=@id", "@c", cekanje, "@id", t.ID))
+                cmd.ExecuteNonQuery();
+            t.CekanjeMin = cekanje;
+        }
+
+        // Svi taskovi JOBS-ova datog taska (pre i posle izmene vremena, za obaveštenje o radnim mestima); NajavaID u OP_TaskNajava je ID JOBS-a.
+        internal static List<TaskOP> TaskoviJobsa(TaskOP t)
+        {
+            var lista = new List<TaskOP>();
+            foreach (int jobs in t.Najave.Select(x => x.NajavaID).Distinct())
+                lista.AddRange(ZaNajavu(jobs, false).Where(x => lista.All(y => y.ID != x.ID)));
+            return lista;
+        }
+
+        // Radno mesto pomereno za novim vremenima taska (korisnik bira u DijalogRadnaMesta). Mesto sa poslatim ili prihvaćenim
+        // zadatkom pomera i vreme zadatka; događaj kaže da radniku treba javiti.
+        internal sealed class PomeranjeMesta
+        {
+            internal TaskOP Task;
+            internal TaskOsoba Mesto;
+            internal DateTime NovoOd;
+            internal DateTime NovoDo;
+        }
+
+        internal static void PomeriMesta(IList<PomeranjeMesta> lista)
+        {
+            using (var c = Db.Open())
+            using (var tx = c.BeginTransaction())
+            {
+                try
+                {
+                    foreach (var g in lista.GroupBy(p => p.Task.ID))
+                    {
+                        TaskOP t = g.First().Task;
+                        Db.Lock(c, tx, "OP_Task_" + t.ID);
+                        var opis = new List<string>();
+                        foreach (PomeranjeMesta p in g)
+                        {
+                            if (p.NovoDo <= p.NovoOd) throw new InvalidOperationException("Task " + t.ID + ", " + TaskOsoba.NazivUloge(p.Mesto.Uloga) + ": kraj mora biti posle početka.");
+                            PlaniranjeDb.IzvrsiSaRowVer(c, tx, "UPDATE planiranje.OP_TaskOsoblje SET Od=@od, Do=@do WHERE ID=@id AND RowVer=@rv",
+                                "@od", p.NovoOd, "@do", p.NovoDo, "@id", p.Mesto.ID, "@rv", p.Mesto.RowVer);
+                            bool zadatak = ImaPoslatZadatak(c, tx, p.Mesto.ID);
+                            if (zadatak)
+                                using (var cmd = Db.Command(c, tx, "UPDATE planiranje.OP_Zadatak SET Od=@od, Do=@do WHERE TaskOsobljeID=@id AND Status IN (N'POSLAT', N'PRIHVACEN')",
+                                    "@od", p.NovoOd, "@do", p.NovoDo, "@id", p.Mesto.ID))
+                                    cmd.ExecuteNonQuery();
+                            opis.Add(TaskOsoba.NazivUloge(p.Mesto.Uloga) + (string.IsNullOrEmpty(p.Mesto.Osoba) ? "" : " (" + p.Mesto.Osoba + ")") + " "
+                                + Vreme(p.Mesto.Od) + "–" + Vreme(p.Mesto.Do) + " → " + Vreme(p.NovoOd) + "–" + Vreme(p.NovoDo) + (zadatak ? ", zadatak poslat: javiti radniku" : ""));
+                        }
+                        Dogadjaj(c, tx, new[] { t }, "TASK_OSOBLJE", "Task " + t.ID + ", radna mesta prate vremena taska: " + string.Join("; ", opis) + ".");
+                    }
+                    tx.Commit();
+                }
+                catch { tx.Rollback(); throw; }
+            }
+        }
+
+        // Uneta kašnjenja taskova JOBS-a, najnovija prva; null dok OP_060 nije puštena.
+        internal static DataTable KasnjenjaZaJobs(int jobsId)
+        {
+            using (var c = Db.Open())
+            {
+                if (!ImaKasnjenje(c)) return null;
+                return Db.Table(c, null,
+                    "SELECT k.TaskID AS Task, CASE k.Vrsta WHEN N'POLAZAK' THEN N'Polazak (ETD)' ELSE N'Vožnja (ETA)' END AS Vrsta, k.Minuta, " +
+                    "s.Naziv AS Stanica, k.Razlog, k.ETD AS [ETD posle], k.ETA AS [ETA posle], k.Uneo, k.Uneto " +
+                    "FROM planiranje.OP_TaskKasnjenje k LEFT JOIN planiranje.OP_Stanice s ON s.ID = k.StanicaID " +
+                    "WHERE k.TaskID IN (SELECT tn.TaskID FROM planiranje.OP_TaskNajava tn WHERE tn.NajavaID = @j) ORDER BY k.Uneto DESC, k.ID DESC",
+                    "@j", jobsId);
+            }
+        }
+
         internal const string UslovAktivan = "Task nije aktivan za planiranje. Čekirajte „Aktivan za planiranje“ (ekran Taskovi ili JOBS).";
 
         // Aktivan za planiranje: isključuje se samo otvoren task, a uključuje svaki koji nije storniran ni završen.
@@ -585,7 +734,7 @@ namespace Saobracaj.Planiranje.Podaci
         {
             if (atd.HasValue && ata.HasValue && ata.Value <= atd.Value) throw new InvalidOperationException("ATA mora biti posle ATD.");
             if (t.Status == StatusTaska.Storniran) throw new InvalidOperationException("Storniran task se ne menja.");
-            DateTime? eta = TaskPravila.RacunajEta(etd, atd, t.TrajanjeMin ?? Trajanje(t), null);
+            DateTime? eta = TaskPravila.RacunajEta(etd, atd, TrajanjeSaKasnjenjem(t), null);
             using (var c = Db.Open())
             using (var tx = c.BeginTransaction())
             {
@@ -598,6 +747,7 @@ namespace Saobracaj.Planiranje.Podaci
                     if (t.Status != StatusTaska.Zavrsen)
                         ProveriLokomotive(c, tx, new TaskOP { ID = t.ID, ETD = etd, ATD = atd, ETA = eta, ATA = ata, TrajanjeMin = t.TrajanjeMin, Lokomotive = t.Lokomotive });
                     Dogadjaj(c, tx, new[] { t }, "TASK_VREMENA", "Task " + t.ID + ": ETD " + Vreme(etd) + ", ATD " + Vreme(atd) + ", ETA " + Vreme(eta) + ", ATA " + Vreme(ata) + ".");
+                    if (t.Otvoren && !atd.HasValue) ZapamtiCekanje(c, tx, t, etd);
                     PreracunajNiz(c, tx, t);
                     tx.Commit();
                 }
@@ -620,7 +770,7 @@ namespace Saobracaj.Planiranje.Podaci
             // Od prvog od datih taskova u redosledu pravca (posle splita: prvi novi deo).
             int pocetak = niz.FindIndex(x => odTaskova.Contains(x.ID));
             if (pocetak < 0) return;
-            List<TaskOP> izmenjeni = TaskPravila.PreracunajNiz(niz, pocetak, x => x.TrajanjeMin ?? Trajanje(x));
+            List<TaskOP> izmenjeni = TaskPravila.PreracunajNiz(niz, pocetak, TrajanjeSaKasnjenjem);
             foreach (TaskOP t in izmenjeni)
             {
                 Db.Lock(c, tx, "OP_Task_" + t.ID);
@@ -710,6 +860,12 @@ namespace Saobracaj.Planiranje.Podaci
             decimal obrada = ParametriRepo.Vrednost("TASK_OBRADA_MIN", datum, t.OdID, t.DoID, null, TaskPravila.PodrazumevanaObradaMin);
             decimal brzina = ParametriRepo.Vrednost("BRZINA_VOZA_KMH", datum, t.OdID, t.DoID, null, TaskPravila.PodrazumevanaBrzinaKmh);
             return TaskPravila.TrajanjeMin(t.Km, obrada, brzina);
+        }
+
+        // Pravilo 8.16: od polaska do ETA prolazi trajanje taska i uneto kašnjenje u vožnji.
+        internal static int TrajanjeSaKasnjenjem(TaskOP t)
+        {
+            return (t.TrajanjeMin ?? Trajanje(t)) + t.KasnjenjeMin;
         }
 
         private static int Upisi(SqlConnection c, SqlTransaction tx, TaskOP t)

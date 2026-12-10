@@ -80,7 +80,7 @@ namespace Saobracaj.Planiranje.Podaci
         private static readonly string[] TabeleBrisanja =
         {
             "OP_Zadatak:1", "OP_TaskVeza:1", "OP_PlanVerzijaStavka:1", "OP_PlanVerzija:1",
-            "OP_TaskOsoblje:0", "OP_TaskLokomotiva:0", "OP_TaskStanica:0", "OP_TaskNajava:0", "OP_Task:1",
+            "OP_TaskOsoblje:0", "OP_TaskLokomotiva:0", "OP_TaskStanica:0", "OP_TaskNajava:0", "OP_TaskKasnjenje:0", "OP_Task:1",
             "OP_PosaoLokomotiva:0", "OP_PosaoRuta:0", "OP_PosaoDogadjaj:0", "OP_Posao:1",
             "OP_JobsDokument:0", "OP_PonudaJob:0", "OP_Jobs:1", "OP_JobsLog:1"
         };
