@@ -432,6 +432,43 @@ namespace Saobracaj.Planiranje.Podaci
 
         private const string NijePreneta = "NOT EXISTS (SELECT 1 FROM planiranje.OP_Jobs j WHERE j.ID = n.ID OR j.IzvornaNajavaID = n.ID)";
 
+        // Test okruženje: aktuelne najave koje nisu u JOBS-u (uneta ili predviđena u periodu), sa merodavnim stanicama i oznakama
+        // šta nedostaje za prenos (Nedostaje prazno = najava je popunjena i može da se izabere).
+        internal static DataTable AktuelneNajave(DateTime od, DateTime doDatuma)
+        {
+            DataTable t;
+            using (var c = Db.Open())
+                t = Db.Table(c, null,
+                    "SELECT x.ID, n.BrojNajave, RTRIM(a.Opis) AS Otpravna, RTRIM(b.Opis) AS Uputna, " +
+                    "CASE WHEN n.PredvidjenoPrimanje < '19500101' THEN NULL ELSE n.PredvidjenoPrimanje END AS Predvidjeno, " +
+                    "n.Tezina AS Bruto, n.BrojKola, RTRIM(p.PaNaziv) AS Platilac, x.S1, x.S3, n.RobaNHM, n.Platilac AS PlatilacID, " +
+                    "CASE WHEN EXISTS (SELECT 1 FROM planiranje.OP_Stanice s WHERE s.IzvorniID = x.S1) THEN 1 ELSE 0 END AS ImaS1, " +
+                    "CASE WHEN EXISTS (SELECT 1 FROM planiranje.OP_Stanice s WHERE s.IzvorniID = x.S3) THEN 1 ELSE 0 END AS ImaS3 " +
+                    "FROM (" + MerodavneNajave + "WHERE ((n.PredvidjenoPrimanje >= @od AND n.PredvidjenoPrimanje < @do) OR (n.DatumUnosa >= @od AND n.DatumUnosa < @do)) AND " + NijePreneta + ") x " +
+                    "JOIN dbo.Najava n ON n.ID = x.ID " +
+                    "LEFT JOIN dbo.Partnerji p ON p.PaSifra = n.Platilac " +
+                    "LEFT JOIN dbo.stanice a ON a.ID = x.S1 LEFT JOIN dbo.stanice b ON b.ID = x.S3 " +
+                    "ORDER BY x.ID DESC",
+                    "@od", od.Date, "@do", doDatuma.Date.AddDays(1));
+            t.Columns.Add("Nedostaje", typeof(string));
+            foreach (DataRow r in t.Rows)
+            {
+                var fali = new List<string>();
+                int s1 = r.IsNull("S1") ? 0 : Convert.ToInt32(r["S1"]), s3 = r.IsNull("S3") ? 0 : Convert.ToInt32(r["S3"]);
+                if (s1 <= 0 || s3 <= 0) fali.Add("stanica");
+                else if (s1 == s3) fali.Add("ista otpravna i uputna");
+                else if (Convert.ToInt32(r["ImaS1"]) == 0 || Convert.ToInt32(r["ImaS3"]) == 0) fali.Add("stanica nije u planiranju");
+                if (r.IsNull("Predvidjeno")) fali.Add("predviđeno primanje");
+                if (r.IsNull("Bruto") || Convert.ToDecimal(r["Bruto"]) <= 0) fali.Add("bruto");
+                if (r.IsNull("BrojKola") || Convert.ToInt32(r["BrojKola"]) <= 0) fali.Add("broj kola");
+                if (r.IsNull("RobaNHM") || Convert.ToInt32(r["RobaNHM"]) == 0) fali.Add("NHM");
+                if (r.IsNull("PlatilacID") || Convert.ToInt32(r["PlatilacID"]) == 0) fali.Add("platilac");
+                r["Nedostaje"] = string.Join(", ", fali);
+            }
+            foreach (string k in new[] { "S1", "S3", "RobaNHM", "PlatilacID", "ImaS1", "ImaS3" }) t.Columns.Remove(k);
+            return t;
+        }
+
         // Test okruženje: poslednje (po broju) popunjene najave koje još nisu u JOBS-u – relacija sa dve različite stanice
         // koje postoje u planiranju, predviđeno primanje, bruto, broj kola, roba (NHM) i platilac.
         internal static List<int> PoslednjePopunjeneNajave(int broj)

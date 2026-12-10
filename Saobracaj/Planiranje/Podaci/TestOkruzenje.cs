@@ -15,6 +15,8 @@ namespace Saobracaj.Planiranje.Podaci
         internal readonly List<string> Redovi = new List<string>();
         internal readonly List<string> Problemi = new List<string>();
         internal int Poslova, Taskova, Splitova, Lokomotiva, Mesta, Radnika;
+        // Zašto radno mesto nije popunjeno (razlog prvog u ponudi) → broj mesta.
+        internal readonly Dictionary<string, int> RazloziRadnika = new Dictionary<string, int>();
 
         internal void Red(string s) { Redovi.Add(s); }
 
@@ -30,6 +32,8 @@ namespace Saobracaj.Planiranje.Podaci
             sb.AppendLine("TEST OKRUŽENJE · " + DateTime.Now.ToString("dd.MM.yyyy HH:mm"));
             sb.AppendLine("JOBS: " + Poslova + " · taskova: " + Taskova + " (split: " + Splitova + ") · lokomotiva dodeljeno: " + Lokomotiva
                 + " · radnih mesta dodato: " + Mesta + " · radnika predloženo: " + Radnika + " · problema: " + Problemi.Count);
+            if (RazloziRadnika.Count > 0)
+                sb.AppendLine("Nepopunjena radna mesta po razlogu: " + string.Join("; ", RazloziRadnika.OrderByDescending(x => x.Value).Select(x => x.Key + ": " + x.Value)));
             sb.AppendLine();
             foreach (string r in Redovi) sb.AppendLine(r);
             if (Problemi.Count > 0)
@@ -65,6 +69,120 @@ namespace Saobracaj.Planiranje.Podaci
             return p < jutro ? jutro : p;
         }
 
+        internal static int KorakMin(int poslova)
+        {
+            return poslova > 12 ? 30 : 60;
+        }
+
+        // ---------- Brisanje (isto kao OP_990_Test_Brisanje.sql, bez kopije) ----------
+
+        // Redosled brisanja; Brise = false: briše se kaskadno sa roditeljem, ovde je samo zbog brojanja.
+        private static readonly string[] TabeleBrisanja =
+        {
+            "OP_Zadatak:1", "OP_TaskVeza:1", "OP_PlanVerzijaStavka:1", "OP_PlanVerzija:1",
+            "OP_TaskOsoblje:0", "OP_TaskLokomotiva:0", "OP_TaskStanica:0", "OP_TaskNajava:0", "OP_Task:1",
+            "OP_PosaoLokomotiva:0", "OP_PosaoRuta:0", "OP_PosaoDogadjaj:0", "OP_Posao:1",
+            "OP_JobsDokument:0", "OP_PonudaJob:0", "OP_Jobs:1", "OP_JobsLog:1"
+        };
+
+        private static List<string> PostojeceTabele(SqlConnection c, SqlTransaction tx)
+        {
+            var lista = new List<string>();
+            foreach (string x in TabeleBrisanja)
+            {
+                string tab = x.Split(':')[0];
+                if (!Db.Table(c, tx, "SELECT OBJECT_ID(N'planiranje." + tab + "', N'U') AS id").Rows[0].IsNull("id")) lista.Add(tab);
+            }
+            return lista;
+        }
+
+        private static Dictionary<string, int> Brojevi(SqlConnection c, SqlTransaction tx, IEnumerable<string> tabele)
+        {
+            var rez = new Dictionary<string, int>();
+            foreach (string tab in tabele)
+                rez[tab] = Convert.ToInt32(Db.Table(c, tx, "SELECT COUNT(*) AS n FROM planiranje." + tab).Rows[0]["n"]);
+            return rez;
+        }
+
+        // Šta bi se obrisalo (za potvrdu pre brisanja).
+        internal static string StanjeZaBrisanje()
+        {
+            using (var c = Db.Open())
+            {
+                Dictionary<string, int> n = Brojevi(c, null, PostojeceTabele(c, null));
+                Func<string, int> b = k => n.ContainsKey(k) ? n[k] : 0;
+                return "JOBS: " + b("OP_Jobs") + ", poslova (pravaca): " + b("OP_Posao") + ", taskova: " + b("OP_Task")
+                    + ", lokomotiva na taskovima: " + b("OP_TaskLokomotiva") + ", radnih mesta: " + b("OP_TaskOsoblje")
+                    + ", zadataka radnika: " + b("OP_Zadatak") + ", LOG JOBS-a: " + b("OP_JobsLog") + ".";
+        }
+        }
+
+        // Briše sve JOBS-ove i taskove sa svim vezama (lokomotive, radna mesta, zadaci, rute, događaji, snimci plana);
+        // šifarnici, osoblje, lokomotive, ponude, tmp* i dbo ostaju. Sve u jednoj transakciji; brojači kreću ispočetka.
+        internal static string ObrisiSve()
+        {
+            using (var c = Db.Open())
+            {
+                List<string> tabele;
+                Dictionary<string, int> pre;
+                using (var tx = c.BeginTransaction())
+                {
+                    try
+                    {
+                        Db.Lock(c, tx, "OP_JobsPrenos");
+                        tabele = PostojeceTabele(c, tx);
+                        // Nova veza na ove tabele (iz tabele van liste) zaustavlja brisanje, kao u OP_990.
+                        DataTableProvera(c, tx, tabele);
+                        pre = Brojevi(c, tx, tabele);
+                        foreach (string x in TabeleBrisanja)
+                        {
+                            string tab = x.Split(':')[0];
+                            if (x.EndsWith(":1") && tabele.Contains(tab))
+                                using (var cmd = Db.Command(c, tx, "DELETE planiranje." + tab))
+                                {
+                                    cmd.CommandTimeout = 300;
+                                    cmd.ExecuteNonQuery();
+                                }
+                        }
+                        Dictionary<string, int> posle = Brojevi(c, tx, tabele);
+                        string ostalo = string.Join(", ", posle.Where(p => p.Value != 0).Select(p => p.Key + " " + p.Value));
+                        if (ostalo.Length > 0) throw new InvalidOperationException("Posle brisanja nisu prazne: " + ostalo + ". Ništa nije obrisano.");
+                        tx.Commit();
+                    }
+                    catch { tx.Rollback(); throw; }
+                }
+                // Brojači posle COMMIT-a, samo za tabele koje su imale redove (sledeći broj je RESEED + 1).
+                var napomene = new List<string>();
+                foreach (string[] r in new[] { new[] { "OP_Task", "0" }, new[] { "OP_Posao", "0" }, new[] { "OP_Jobs", "999999" }, new[] { "OP_Zadatak", "0" }, new[] { "OP_TaskOsoblje", "0" } })
+                {
+                    int n;
+                    if (!pre.TryGetValue(r[0], out n) || n == 0) continue;
+                    try
+                    {
+                        using (var cmd = Db.Command(c, null, "DBCC CHECKIDENT (N'planiranje." + r[0] + "', RESEED, " + r[1] + ") WITH NO_INFOMSGS"))
+                            cmd.ExecuteNonQuery();
+                    }
+                    catch (Exception ex) { napomene.Add("brojač " + r[0] + " nije vraćen (" + ex.Message + ")"); }
+                }
+                return "Obrisano: " + string.Join(", ", pre.Where(p => p.Value > 0).Select(p => p.Key + " " + p.Value))
+                    + (pre.All(p => p.Value == 0) ? "ništa (sve je već prazno)" : "") + "."
+                    + (napomene.Count > 0 ? "\n" + string.Join("\n", napomene) : "\nTaskovi kreću od 1.");
+            }
+        }
+
+        private static void DataTableProvera(SqlConnection c, SqlTransaction tx, List<string> tabele)
+        {
+            string lista = string.Join(",", tabele.Select(t => "N'" + t + "'"));
+            var strani = Db.Table(c, tx,
+                "SELECT SCHEMA_NAME(o.schema_id) + N'.' + o.name + N' -> ' + r.name AS Veza FROM sys.foreign_keys fk " +
+                "JOIN sys.objects o ON o.object_id = fk.parent_object_id JOIN sys.objects r ON r.object_id = fk.referenced_object_id " +
+                "WHERE SCHEMA_NAME(r.schema_id) = N'planiranje' AND r.name IN (" + lista + ") " +
+                "AND NOT (SCHEMA_NAME(o.schema_id) = N'planiranje' AND o.name IN (" + lista + "))").Rows;
+            if (strani.Count > 0)
+                throw new InvalidOperationException("Postoji veza koju brisanje ne poznaje: " + string.Join("; ", strani.Cast<System.Data.DataRow>().Select(r => Convert.ToString(r["Veza"])))
+                    + ". Ništa nije obrisano.");
+        }
+
         internal static TestIzvestaj Napravi(int broj)
         {
             var iz = new TestIzvestaj();
@@ -75,12 +193,22 @@ namespace Saobracaj.Planiranje.Podaci
                 return iz;
             }
             if (najave.Count < broj) iz.Problem("Nađeno je samo " + najave.Count + " popunjenih najava (traženo " + broj + ").");
+            return NapraviZa(najave, iz);
+        }
+
+        // Izabrane najave (dijalog „Test: izbor najava“) – broj nije ograničen.
+        internal static TestIzvestaj NapraviZa(IList<int> izabrane, TestIzvestaj iz = null)
+        {
+            if (iz == null) iz = new TestIzvestaj();
+            if (izabrane == null || izabrane.Count == 0) { iz.Problem("Nije izabrana nijedna najava."); return iz; }
 
             // Najstarija od izabranih kreće prva.
-            najave = najave.OrderBy(x => x).ToList();
+            List<int> najave = izabrane.Distinct().OrderBy(x => x).ToList();
             DateTime prvi = PrviEtd(DateTime.Now);
             var etd = new Dictionary<int, DateTime>();
-            for (int i = 0; i < najave.Count; i++) etd[najave[i]] = prvi.AddHours(i);
+            // Razmak sat vremena; za više od 12 poslova pola sata, da bi što više ostalo u istom danu.
+            int korakMin = KorakMin(najave.Count);
+            for (int i = 0; i < najave.Count; i++) etd[najave[i]] = prvi.AddMinutes(i * korakMin);
             int[] n = JobsRepo.PrenesiNajave(DateTime.Today, najave, etd);
             iz.Poslova = n[0];
             iz.Red("Najave prenete u JOBS: " + string.Join(", ", najave) + " (preneto " + n[0] + (n[1] > 0 ? ", preskočeno " + n[1] : "") + ").");
@@ -124,9 +252,22 @@ namespace Saobracaj.Planiranje.Podaci
             // 4: lokomotive, po vremenu polaska svih taskova (zauzetost prethodnih se vidi).
             iz.Red("");
             iz.Red("LOKOMOTIVE");
+            // GPS kao u dijalogu „Lokomotive za task“: pozicije se čitaju jednom, a vezuju za stanicu mreže po tasku.
+            List<GpsLokacija> gpsTacke = null;
+            Dictionary<int, double[]> koordinate = null;
+            try
+            {
+                gpsTacke = GpsLokomotive.Ucitaj().Where(x => x.ImaPoziciju).Select(x => new GpsLokacija
+                {
+                    Oznaka = x.Oznaka, Lat = x.Lat.Value, Lon = x.Lon.Value, Vreme = x.Vreme, Brzina = x.Brzina
+                }).ToList();
+                koordinate = StaniceRepo.Koordinate();
+                iz.Red("   GPS: pozicija za " + gpsTacke.Count + " lokomotiva.");
+            }
+            catch (Exception ex) { iz.Problem("GPS lokomotiva nije pročitan (" + ex.Message + "): lokacija je samo matična, ručna ili kraj prethodnog taska."); }
             foreach (TaskOP t in taskovi)
             {
-                try { Lokomotiva(iz, t.ID, plan); }
+                try { Lokomotiva(iz, t.ID, plan, gpsTacke, koordinate); }
                 catch (Exception ex) { iz.Problem("Task " + t.ID + ": lokomotiva – " + ex.Message); }
             }
 
@@ -245,7 +386,7 @@ namespace Saobracaj.Planiranje.Podaci
 
         // ---------- 4. Lokomotive ----------
 
-        private static void Lokomotiva(TestIzvestaj iz, int taskId, Func<DateTime, PlanKontekst> plan)
+        private static void Lokomotiva(TestIzvestaj iz, int taskId, Func<DateTime, PlanKontekst> plan, List<GpsLokacija> gpsTacke, Dictionary<int, double[]> koordinate)
         {
             TaskOP t = TaskRepo.Jedan(taskId);
             if (t == null || !t.Otvoren || !t.AktivanPlan) return;
@@ -253,7 +394,11 @@ namespace Saobracaj.Planiranje.Podaci
             if (!t.Od.HasValue) throw new InvalidOperationException("task nema ETD.");
             PlanKontekst k = plan(t.Od.Value.Date);
             List<TaskOP> svi = TaskRepo.ZaPeriod(t.Od.Value.Date.AddDays(-2), t.Od.Value.Date.AddDays(3), false);
-            List<KandidatTaska> ponuda = PonudaLokomotivaTaska.Izracunaj(k, t, svi, null, DateTime.Now);
+            IDictionary<int, GpsLokacija> gps = null;
+            if (gpsTacke != null && koordinate != null)
+                try { gps = GpsLokacije.Povezi(k.Lokomotive, gpsTacke, koordinate, k.Graf.Rastojanja(t.OdID).Keys); }
+                catch (Exception) { gps = null; }
+            List<KandidatTaska> ponuda = PonudaLokomotivaTaska.Izracunaj(k, t, svi, gps, DateTime.Now);
             KandidatTaska c = ponuda.FirstOrDefault(x => !x.Zauzeta && x.VucaOdgovara && x.Km.HasValue && x.KasniMin == 0);
             string napomena = null;
             if (c == null)
@@ -305,6 +450,35 @@ namespace Saobracaj.Planiranje.Podaci
             internal string Uloga;
             internal DateTime Od;
             internal DateTime Do;
+            internal int StanicaID;      // gde rad počinje
+            internal int KrajStanicaID;  // gde je osoba kad završi (posada voza: krajnja stanica taska)
+            internal int TaskID;
+        }
+
+        // Posada voza (vozi se sa taskom) završava u krajnjoj stanici; ostali ostaju u stanici radnog mesta.
+        private static bool VoziSaTaskom(string uloga)
+        {
+            return uloga == PonudaOsoblja.UlogaMasinovodja || uloga == PonudaOsoblja.UlogaPomocnik || uloga == PonudaOsoblja.UlogaVozovodja;
+        }
+
+        // Ista osoba može na više mesta samo ako između njih stigne (prazna vožnja, parametar BRZINA_PRAZNE_VOZNJE_KMH).
+        // PREDLOZEN zadaci se u Ponudi osoblja ne računaju kao zauzetost, pa ovu proveru radi test okruženje.
+        private static bool Stize(PlanKontekst k, List<IzabranRadnik> izbor, int deSifra, int stanica, int kraj, DateTime od, DateTime doVreme)
+        {
+            decimal brzina = k.Parametar("BRZINA_PRAZNE_VOZNJE_KMH", od, null, null, null, 50);
+            foreach (IzabranRadnik z in izbor.Where(x => x.DeSifra == deSifra))
+            {
+                if (z.Od < doVreme && z.Do > od) return false;
+                bool posle = z.Do <= od;
+                int a = posle ? z.KrajStanicaID : kraj, b = posle ? stanica : z.StanicaID;
+                double razmakMin = posle ? (od - z.Do).TotalMinutes : (z.Od - doVreme).TotalMinutes;
+                if (a == b) continue;
+                decimal km;
+                if (!k.Graf.Rastojanja(a).TryGetValue(b, out km)) return false;
+                double putMin = brzina > 0 ? (double)(km / brzina * 60) : 0;
+                if (putMin > razmakMin) return false;
+            }
+            return true;
         }
 
         private static void Radnici(TestIzvestaj iz, int taskId, List<IzabranRadnik> izbor)
@@ -316,6 +490,13 @@ namespace Saobracaj.Planiranje.Podaci
             DateTime baza = (t.Od ?? DateTime.Today).Date;
             PlanKontekst k = PlanRepo.Ucitaj(baza.AddDays(-1), baza.AddDays(7));
             OsobljeKontekst o = ZadatakRepo.Kontekst(k, baza.AddDays(-1), baza.AddDays(7));
+            // Ranije predlozi ovog pokretanja ulaze u ponudu kao zauzetost (samo u memoriji), da bi se videli lokacija i preklapanje.
+            foreach (IzabranRadnik z in izbor.Where(x => x.TaskID != taskId))
+                o.Zadaci.Add(new ZadatakOsobe
+                {
+                    DeSifra = z.DeSifra, PosaoID = z.PosaoID, TaskID = z.TaskID, Uloga = z.Uloga, Status = "POSLAT",
+                    StanicaID = z.StanicaID, PredajaStanicaID = z.KrajStanicaID, Od = z.Od, Do = z.Do
+                });
             List<ZadatakOsobe> postojeci = ZadatakRepo.ZaTask(taskId);
 
             // Termini kao u Ponudi osoblja za task (frmOPPonudaOsoblja.PripremiTask).
@@ -364,12 +545,13 @@ namespace Saobracaj.Planiranje.Podaci
 
                 KandidatOsoba c = null;
                 DateTime od = m.Od, doVreme = m.Do;
+                int kraj = VoziSaTaskom(m.Uloga) ? t.DoID : m.StanicaID;
                 foreach (KandidatOsoba x in lista)
                 {
                     if (!x.Prolazi || PonudaOsoblja.JePrevoz(x.Uloga)) continue;
                     DateTime xOd = x.TerminOd.HasValue && x.TerminOd.Value < m.Od ? x.TerminOd.Value : m.Od;
-                    // Ista osoba ne sme dva puta u isto vreme, ni dva puta u istoj ulozi istog posla (jedinstven indeks zadatka).
-                    if (izbor.Any(z => z.DeSifra == x.Osoba.DeSifra && z.Od < doVreme && z.Do > xOd)) continue;
+                    // Ista osoba ne sme na dva mesta ako između njih ne stigne, ni dva puta u istoj ulozi istog posla (jedinstven indeks zadatka).
+                    if (!Stize(k, izbor, x.Osoba.DeSifra, m.StanicaID, kraj, xOd, doVreme)) continue;
                     if (izbor.Any(z => z.DeSifra == x.Osoba.DeSifra && z.PosaoID == posao.Value && z.Uloga == m.Uloga)) continue;
                     c = x;
                     od = xOd;
@@ -378,6 +560,12 @@ namespace Saobracaj.Planiranje.Podaci
                 if (c == null)
                 {
                     KandidatOsoba prvi = lista.FirstOrDefault();
+                    string razlog = prvi == null ? "Ponuda prazna"
+                        : prvi.Ocena != null && prvi.Ocena.StartsWith("Nije na lokaciji") ? "Nije na lokaciji, nema AUTO ni prevoz"
+                        : string.IsNullOrEmpty(prvi.Zauzetost) || prvi.Zauzetost == "Slobodan" ? prvi.Ocena : prvi.Zauzetost;
+                    int n;
+                    iz.RazloziRadnika.TryGetValue(razlog ?? "?", out n);
+                    iz.RazloziRadnika[razlog ?? "?"] = n + 1;
                     iz.Problem("Task " + t.ID + ": " + TaskOsoba.NazivUloge(m.Uloga) + " (" + k.Naziv(m.StanicaID) + ", " + m.Od.ToString("dd.MM. HH:mm") + ") – nema kandidata koji prolazi"
                         + (prvi != null ? " (prvi u ponudi: " + prvi.Osoba.Naziv + " – " + prvi.Ocena + (string.IsNullOrEmpty(prvi.Zauzetost) ? "" : ", " + prvi.Zauzetost) + ")" : ", ponuda je prazna") + ".");
                     delovi.Add(TaskOsoba.NazivUloge(m.Uloga) + ": –");
@@ -385,7 +573,7 @@ namespace Saobracaj.Planiranje.Podaci
                 }
                 if (doVreme <= od) { iz.Problem("Task " + t.ID + ": " + TaskOsoba.NazivUloge(m.Uloga) + " – kraj mesta nije posle početka."); continue; }
                 UpisiPredlog(posao.Value, t.ID, m, c, od, doVreme);
-                izbor.Add(new IzabranRadnik { DeSifra = c.Osoba.DeSifra, PosaoID = posao.Value, Uloga = m.Uloga, Od = od, Do = doVreme });
+                izbor.Add(new IzabranRadnik { DeSifra = c.Osoba.DeSifra, PosaoID = posao.Value, Uloga = m.Uloga, Od = od, Do = doVreme, StanicaID = m.StanicaID, KrajStanicaID = kraj, TaskID = t.ID });
                 iz.Radnika++;
                 delovi.Add(TaskOsoba.NazivUloge(m.Uloga) + ": " + c.Osoba.Naziv + (c.NaPutu ? " (dolazi AUTO-m)" : ""));
             }

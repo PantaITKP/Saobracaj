@@ -441,18 +441,35 @@ namespace Saobracaj.Planiranje.Forme
             });
         }
 
-        // Test okruženje (korak 2, posle SQL OP_990_Test_Brisanje.sql): 5 poslednjih popunjenih najava u JOBS sa današnjim ETD-om,
-        // pa automatski ruta, split, lokomotive, radna mesta i predlog radnika (PREDLOZEN, bez slanja mailova).
+        // Test okruženje: korisnik bira aktuelne najave (bez ograničenja broja); izabrane idu u JOBS sa današnjim ETD-om,
+        // pa automatski ruta, split, lokomotive, radna mesta i predlog radnika (PREDLOZEN, bez slanja mailova). Najave se ne menjaju.
         private async Task TestOkruzenjeNapravi()
         {
-            int broj = TestOkruzenje.PodrazumevanoPoslova;
-            if (!EkranOP.Potvrdi(this, "TEST OKRUŽENJE\n\nPrenose se " + broj + " poslednjih popunjenih najava koje nisu u JOBS-u, sa ETD-om od "
-                + TestOkruzenje.PrviEtd(DateTime.Now).ToString("dd.MM.yyyy HH:mm") + " (svaki sledeći posao sat kasnije).\n"
-                + "Za svaki posao se automatski biraju ruta, split, lokomotive, radna mesta i radnici (zadatak PREDLOŽEN, mail se ne šalje).\n\n"
-                + "Pre toga treba pokrenuti OP_990_Test_Brisanje.sql. Nastaviti?")) return;
-            await EkranOP.Ucitaj(this, () => TestOkruzenje.Napravi(broj), iz =>
+            List<int> izabrane;
+            using (var dlg = new DijalogTestNajave())
+            {
+                if (dlg.ShowDialog(this) != DialogResult.OK || dlg.Izabrane == null) return;
+                izabrane = dlg.Izabrane;
+            }
+            await EkranOP.Ucitaj(this, () => TestOkruzenje.NapraviZa(izabrane), iz =>
             {
                 PrikaziTekst("Test okruženje – izveštaj", iz.Tekst());
+                var _ = Osvezi();
+            });
+        }
+
+        // Test okruženje: briše SVE JOBS-ove i taskove sa vezama (lokomotive, radna mesta, zadaci, rute, događaji, LOG JOBS-a).
+        // Najave (dbo.Najava), šifarnici, osoblje i lokomotive ostaju. Može da se pušta koliko god puta.
+        private async Task TestOkruzenjeObrisi()
+        {
+            string stanje;
+            try { stanje = TestOkruzenje.StanjeZaBrisanje(); }
+            catch (Exception ex) { EkranOP.Greska(this, ex); return; }
+            if (!EkranOP.Potvrdi(this, "TEST OKRUŽENJE – BRISANJE\n\nBrišu se SVI JOBS-ovi i taskovi sa vezama:\n" + stanje
+                + "\n\nNajave, šifarnici, osoblje i lokomotive ostaju. Brisanje se ne može vratiti (kopiju pravi samo skripta OP_990).\n\nObrisati?")) return;
+            await EkranOP.Ucitaj(this, () => TestOkruzenje.ObrisiSve(), poruka =>
+            {
+                EkranOP.Poruka(this, poruka);
                 var _ = Osvezi();
             });
         }
