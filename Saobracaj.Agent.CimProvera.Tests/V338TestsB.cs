@@ -297,5 +297,16 @@ namespace Saobracaj.Agent.CimProvera.Tests
             StringAssert.Contains(kod, "veza = (VezaPoReferenci(l.P.KljucPosiljke) ? \"referenca i relacija \" : \"ključ \") + l.P.KljucPosiljke;");
             StringAssert.Contains(kod, "!veza.StartsWith(\"ključ\", StringComparison.Ordinal) && !noviPosloviMaila.Contains(id.Value) && DrugiObrt(");
         }
+            [TestMethod]
+        public void R_L364_ime_Instrukcie_ne_cini_uputstvo_od_obrasca_CUV_arhiva_314()
+        {
+            const string ime = "CUV_Instrukcie_ Prahovo - Bratislava Pálenisko.pdf";
+            Assert.IsNull(Citanje.LokalniCitac.UputstvoZaPrevoz("Wagenbrief CUV / Lettre wagon CUV  1 Absender  4 Empfänger  Prahovo  Bratislava Pálenisko", "", ime),
+                          "popunjen obrazac CUV (K-505) sa „Instrukcie“ u imenu je tovarni list");
+            StringAssert.Contains(Citanje.LokalniCitac.UputstvoZaPrevoz("Pošiljalac UTVA, roba, stanica uputna Eperjeske", "", "CIM instrukcije Smederevo.pdf"), "instrukcija za CIM");
+            StringAssert.Contains(Citanje.LokalniCitac.UputstvoZaPrevoz("Wagenbrief CUV …", "INSTRUKCIJE ZA CIM", ime), "instrukcija za CIM", "natpis u zaglavlju i dalje važi");
+            Assert.IsTrue(Citanje.LokalniCitac.ObrazacTovarnogLista("FRACHTBRIEF CIM"));
+            StringAssert.Contains(Kod("Saobracaj.Agent.CimProvera.Jezgro", "Citanje", "LokalniCitac.cs"), "if (poImenu == TipDokumenta.Uputstvo && formaCim && sidara >= 8) poImenu = null;");
+        }
     }
 }
