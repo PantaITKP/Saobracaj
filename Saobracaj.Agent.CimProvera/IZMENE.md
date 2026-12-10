@@ -15,6 +15,7 @@
 - **E4 (AU5):** započet, a nezavršen mail (pad procesa) daje INTERNO „Obrada prekinuta: UID, naslov, razlog“ odmah, ne tek posle trećeg pokušaja; ponavlja se u sledećem krugu.
 - **E5 (AU7):** spisak usklađen sam sa sobom (bruto = neto + tara) ne odbacuje se zbog r25 drugog reda veličine („011100 tons“ → 11,1 t); upisuje se CIT 23, razlika ide u INTERNO.
 - **R-L363 (nađeno u zlatnom skupu 9.12.):** CIM voza 07 ALRO (UID 2863, r62 nečitljiva) upisan kao nova verzija posla 2546 voza 06 – veza po ključu „ref:KP4226|391|1350“ (referenca = broj ugovora) preskakala je proveru drugog obrta. Veza po referenci koja nije broj voza je sada slaba veza (provera drugih stanica i drugog obrta); referenca = broj voza (284F) ostaje jaka veza (3.3.6 K8).
+- **R-L364 (nađeno u celoj arhivi 10.12.):** „CUV_Instrukcie_ Prahovo - Bratislava Pálenisko.pdf“ (popunjen CUV K-505, 229 sidara) proglašen je instrukcijom zbog „Instrukcie“ u imenu – posao nije otvoren (3.3.7: posao 3979). Ime fajla više ne čini uputstvo od strane sa naslovom obrasca tovarnog lista (natpis u zaglavlju i Excel instrukcija važe kao do sada); čitač L45.
 - **Snimak kalibracije (namerno):** Lukavac02 – G3 samo INTERNO (W6); „koks za Bor“ i „predaja ID 1657“ – R4 sa ISO šifrom države je upozorenje R4-ISO (W2).
 - **Prenosi se u 3.3.9:** N (posao iz najave, AU3), E2 (pravac1/pravac2), E3 (automatsko spajanje tranzita), ostatak E7.
 
