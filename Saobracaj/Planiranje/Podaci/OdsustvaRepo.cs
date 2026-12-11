@@ -41,7 +41,7 @@ namespace Saobracaj.Planiranje.Podaci
         internal static DataTable Razlozi()
         {
             using (var c = Db.Open())
-                return Db.Table(c, null, "SELECT ID, Naziv FROM planiranje.OP_RazlogOdsustva WHERE Aktivan = 1 ORDER BY RB");
+                return Db.Table(c, null, "SELECT ID, Naziv, Vrsta FROM planiranje.OP_RazlogOdsustva WHERE Aktivan = 1 ORDER BY RB");
         }
 
         // Aktivni radnici, za izbor zaposlenog i onoga ko je odobrio.
@@ -51,15 +51,16 @@ namespace Saobracaj.Planiranje.Podaci
                 return Db.Table(c, null, "SELECT DeSifra, Naziv FROM planiranje.OP_vOsoblje WHERE Aktivan = 1 ORDER BY Naziv");
         }
 
-        internal static void DodajRucno(int deSifra, int razlogId, int odobrio, DateTime od, DateTime doDatuma, string napomena)
+        // Vrsta razloga (GODISNJI, BOLOVANJE, SLOBODAN, LEKARSKI, OSTALO). Ručni unos odsustva ide kroz TurnusPlanRepo.SacuvajOdsustvo (OP_064):
+        // provera preklapanja, istorija i preračun plana turnusa (raniji direktan INSERT je uklonjen).
+        internal static string VrstaRazloga(int razlogId)
         {
-            OsobljeRepo.ObezbediPlan(deSifra);
             using (var c = Db.Open())
-            using (var cmd = Db.Command(c, null,
-                "INSERT planiranje.OP_Odsustvo (DeSifra, Vrsta, [Od], [Do], Napomena, Kreirao, RazlogID, OdobrioDeSifra) " +
-                "SELECT @d, r.Vrsta, @od, @do, @n, @k, r.ID, @a FROM planiranje.OP_RazlogOdsustva r WHERE r.ID = @r",
-                "@d", deSifra, "@od", od, "@do", doDatuma, "@n", (object)napomena, "@k", PlaniranjeDb.Korisnik, "@a", odobrio, "@r", razlogId))
-                cmd.ExecuteNonQuery();
+            {
+                DataTable t = Db.Table(c, null, "SELECT Vrsta FROM planiranje.OP_RazlogOdsustva WHERE ID = @r", "@r", razlogId);
+                if (t.Rows.Count == 0) throw new InvalidOperationException("Razlog odsustva više ne postoji.");
+                return Convert.ToString(t.Rows[0]["Vrsta"]);
+            }
         }
     }
 }

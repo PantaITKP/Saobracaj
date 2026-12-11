@@ -19,6 +19,7 @@ namespace Saobracaj.Planiranje.Podaci
         internal int? LokacijaPosleID;
         internal string Razlog;
         internal int? UmestoDeSifra;
+        internal int? PlanDanID;        // smena iz plana turnusa (OP_062); vraća se pri poništavanju
     }
 
     // Stanje pogođenih redova pre izmene: po (osoba, dan) zapis ili null (reda nije bilo). Vrati ga vraća (Ctrl+Z / Ctrl+Y).
@@ -47,10 +48,20 @@ namespace Saobracaj.Planiranje.Podaci
             return od.Hour >= 17 || od.Hour < 5 ? "NOCNA" : "DNEVNA";
         }
 
+        // Kolona OP_Smena.PlanDanID (OP_062).
+        private static bool? imaPlanDan;
+        private static bool ImaPlanDan(SqlConnection c, SqlTransaction tx)
+        {
+            if (imaPlanDan == true) return true;
+            imaPlanDan = !Db.Table(c, tx, "SELECT COL_LENGTH('planiranje.OP_Smena', 'PlanDanID') AS x").Rows[0].IsNull("x");
+            return imaPlanDan.Value;
+        }
+
         private static SmenaZapis Zapis(SqlConnection c, SqlTransaction tx, int deSifra, DateTime datum)
         {
             DataTable t = Db.Table(c, tx,
-                "SELECT DeSifra, Datum, Vrsta, [Od], [Do], Izvor, LokacijaPosleStanicaID, Razlog, UmestoDeSifra FROM planiranje.OP_Smena WHERE DeSifra=@d AND Datum=@dat",
+                "SELECT DeSifra, Datum, Vrsta, [Od], [Do], Izvor, LokacijaPosleStanicaID, Razlog, UmestoDeSifra, " +
+                (ImaPlanDan(c, tx) ? "PlanDanID" : "CAST(NULL AS int) AS PlanDanID") + " FROM planiranje.OP_Smena WHERE DeSifra=@d AND Datum=@dat",
                 "@d", deSifra, "@dat", datum.Date);
             if (t.Rows.Count == 0) return null;
             DataRow r = t.Rows[0];
@@ -59,7 +70,8 @@ namespace Saobracaj.Planiranje.Podaci
                 DeSifra = deSifra, Datum = datum.Date, Vrsta = Convert.ToString(r["Vrsta"]),
                 Od = r.IsNull("Od") ? (DateTime?)null : Convert.ToDateTime(r["Od"]), Do = r.IsNull("Do") ? (DateTime?)null : Convert.ToDateTime(r["Do"]),
                 Izvor = Convert.ToString(r["Izvor"]), LokacijaPosleID = r.IsNull("LokacijaPosleStanicaID") ? (int?)null : Convert.ToInt32(r["LokacijaPosleStanicaID"]),
-                Razlog = r.IsNull("Razlog") ? null : Convert.ToString(r["Razlog"]), UmestoDeSifra = r.IsNull("UmestoDeSifra") ? (int?)null : Convert.ToInt32(r["UmestoDeSifra"])
+                Razlog = r.IsNull("Razlog") ? null : Convert.ToString(r["Razlog"]), UmestoDeSifra = r.IsNull("UmestoDeSifra") ? (int?)null : Convert.ToInt32(r["UmestoDeSifra"]),
+                PlanDanID = r.IsNull("PlanDanID") ? (int?)null : Convert.ToInt32(r["PlanDanID"])
             };
         }
 
@@ -175,7 +187,8 @@ namespace Saobracaj.Planiranje.Podaci
             }
         }
 
-        // Vrati na turnus: ručni zapis se briše, pa se taj dan ponovo generiše iz turnusa (ako ga osoba ima).
+        // Vrati na turnus: ručni zapis se briše, pa se taj dan ponovo piše iz plana turnusa (OP_TurnusPlanDan, ako dan ima plan),
+        // inače starim generatorom iz turnusa (OP_OsobljeTurnus, ako ga osoba ima).
         internal static StanjeSmena VratiNaTurnus(int deSifra, DateTime datum)
         {
             var stanje = new StanjeSmena { Opis = "Vraćanje na turnus" };
@@ -188,7 +201,8 @@ namespace Saobracaj.Planiranje.Podaci
                     Sacuvaj(c, tx, stanje, deSifra, datum);
                     using (var cmd = Db.Command(c, tx, "DELETE planiranje.OP_Smena WHERE DeSifra=@d AND Datum=@dat AND Izvor=N'RUCNO'", "@d", deSifra, "@dat", datum.Date))
                         cmd.ExecuteNonQuery();
-                    TurnusiRepo.GenerisiSmene(c, tx, datum.Date, datum.Date, new[] { deSifra });
+                    if (!TurnusPlanRepo.UpisiSmenuIzPlana(c, tx, deSifra, datum.Date))
+                        TurnusiRepo.GenerisiSmene(c, tx, datum.Date, datum.Date, new[] { deSifra });
                     tx.Commit();
                     return stanje;
                 }
@@ -213,10 +227,14 @@ namespace Saobracaj.Planiranje.Podaci
                             cmd.ExecuteNonQuery();
                         SmenaZapis z = r.Value;
                         if (z == null) continue;
+                        // PlanDanID se vraća samo ako red plana još postoji (inače smena ostaje bez veze).
+                        bool plan = ImaPlanDan(c, tx) && z.PlanDanID.HasValue;
                         using (var cmd = Db.Command(c, tx,
-                            "INSERT planiranje.OP_Smena (DeSifra, Datum, Vrsta, [Od], [Do], Izvor, LokacijaPosleStanicaID, Razlog, UmestoDeSifra, Izmenio) VALUES (@d, @dat, @v, @od, @do, @i, @l, @r, @u, @k)",
+                            "INSERT planiranje.OP_Smena (DeSifra, Datum, Vrsta, [Od], [Do], Izvor, LokacijaPosleStanicaID, Razlog, UmestoDeSifra, Izmenio" + (plan ? ", PlanDanID" : "") + ") " +
+                            "SELECT @d, @dat, @v, @od, @do, @i, @l, @r, @u, @k" +
+                            (plan ? ", (SELECT ID FROM planiranje.OP_TurnusPlanDan WHERE ID = @pd)" : ""),
                             "@d", z.DeSifra, "@dat", z.Datum, "@v", z.Vrsta, "@od", (object)z.Od, "@do", (object)z.Do, "@i", z.Izvor, "@l", (object)z.LokacijaPosleID,
-                            "@r", (object)z.Razlog, "@u", (object)z.UmestoDeSifra, "@k", PlaniranjeDb.Korisnik))
+                            "@r", (object)z.Razlog, "@u", (object)z.UmestoDeSifra, "@k", PlaniranjeDb.Korisnik, "@pd", (object)z.PlanDanID))
                             cmd.ExecuteNonQuery();
                     }
                     tx.Commit();

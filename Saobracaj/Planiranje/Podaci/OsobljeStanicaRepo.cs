@@ -156,6 +156,27 @@ namespace Saobracaj.Planiranje.Podaci
             }
         }
 
+        // Tab Osobe, panel u režimu TEREN: nov zapis TEREN ili izmena postojećeg (isti ID se zamenjuje, kao Izmeni), u transakciji pozivaoca.
+        internal static int SacuvajTeren(SqlConnection c, SqlTransaction tx, int deSifra, int? postojeciId, int stanicaId, DateTime od, DateTime? doDatuma, string napomena)
+        {
+            if (doDatuma.HasValue && doDatuma.Value.Date < od.Date) throw new InvalidOperationException("Kraj perioda ne može biti pre početka.");
+            if (postojeciId.HasValue)
+                Izvrsi(c, tx, "DELETE planiranje.OP_OsobljeStanica WHERE ID=@id AND DeSifra=@d AND Vrsta=N'TEREN'", "@id", postojeciId.Value, "@d", deSifra);
+            return Dodaj(c, tx, deSifra, stanicaId, od.Date, doDatuma?.Date, Teren, napomena);
+        }
+
+        // Teren odčekiran: zapis TEREN koji važi danas se zatvara (Do = juče, a ako je počeo danas Do = danas); ništa se ne briše.
+        // Vraća broj zatvorenih zapisa.
+        internal static int ZatvoriTeren(SqlConnection c, SqlTransaction tx, int deSifra)
+        {
+            DateTime danas = DateTime.Today;
+            using (var cmd = Db.Command(c, tx,
+                "UPDATE planiranje.OP_OsobljeStanica SET [Do] = CASE WHEN [Od] <= @juce THEN @juce ELSE [Od] END " +
+                "WHERE DeSifra=@d AND Vrsta=N'TEREN' AND [Od] <= @danas AND ([Do] IS NULL OR [Do] >= @danas)",
+                "@juce", danas.AddDays(-1), "@danas", danas, "@d", deSifra))
+                return cmd.ExecuteNonQuery();
+        }
+
         internal static void Obrisi(int id)
         {
             using (var c = Db.Open())

@@ -20,6 +20,10 @@ namespace Saobracaj.Planiranje.Podaci
         internal bool Auto, SamoDomicilna, Lekarski, PeriodicniIspit, Skolovanje;
         internal string Napomena;
         internal byte[] RowVer;
+        // Turnus radnika (OP_OsobljePlan.TurnusID, OP_060); datum početka se ne bira ovde, nego pri generisanju po mesecu.
+        internal int? TurnusID;
+        // Teren je odčekiran: zapis TEREN koji važi danas se zatvara (OsobljeStanicaRepo.ZatvoriTeren).
+        internal bool ZatvoriTeren;
 
         internal bool ImaUlogu => Masinovodja || PregledacKola || Vozovodja || Manevrista || PomocnikMasinovodje || MasinovodjaManevre;
     }
@@ -37,18 +41,131 @@ namespace Saobracaj.Planiranje.Podaci
         internal static readonly string[] KoloneUloga =
             { "Masinovodja", "PregledacKola", "Vozovodja", "Manevrista", "PomocnikMasinovodje", "MasinovodjaManevre" };
 
-        // Tab Osobe: radnici iz OP_OsobljePlan (svi ili samo aktivni).
+        // Kolona OP_OsobljePlan.TurnusID (OP_060); pre skripte kolona Turnus na tabu Osobe ostaje prazna i ne čuva se.
+        private static bool? imaTurnus;
+        internal static bool ImaTurnus
+        {
+            get
+            {
+                if (imaTurnus == true) return true;
+                using (var c = Db.Open())
+                    imaTurnus = !Db.Table(c, null, "SELECT COL_LENGTH('planiranje.OP_OsobljePlan', 'TurnusID') AS x").Rows[0].IsNull("x");
+                return imaTurnus.Value;
+            }
+        }
+
+        // Plan turnusa po danu (OP_062: OP_TurnusPlanDan i funkcija OP_fSmenaTekst); bez njega kolone Smena danas / sutra su prazne.
+        private static bool? imaPlanTurnusa;
+        internal static bool ImaPlanTurnusa
+        {
+            get
+            {
+                if (imaPlanTurnusa == true) return true;
+                using (var c = Db.Open())
+                    imaPlanTurnusa = !Db.Table(c, null, "SELECT OBJECT_ID(N'planiranje.OP_fSmenaTekst', N'FN') AS f, OBJECT_ID(N'planiranje.OP_TurnusPlanDan', N'U') AS p")
+                        .Rows.Cast<DataRow>().Any(r => r.IsNull("f") || r.IsNull("p"));
+                return imaPlanTurnusa.Value;
+            }
+        }
+
+        // OP_064: odsustva (pogled OP_vOdsustvoPlan, funkcije OP_fOdsustvoKod / OP_fSmenaOdsustvoTekst, OP_TurnusPlanDan.Odsustvo).
+        private static bool? imaOdsustvaPlana;
+        internal static bool ImaOdsustvaPlana
+        {
+            get
+            {
+                if (imaOdsustvaPlana == true) return true;
+                using (var c = Db.Open())
+                    imaOdsustvaPlana = !Db.Table(c, null, "SELECT OBJECT_ID(N'planiranje.OP_fSmenaOdsustvoTekst', N'FN') AS f, OBJECT_ID(N'planiranje.OP_fOdsustvoKod', N'FN') AS k, " +
+                                                          "COL_LENGTH('planiranje.OP_TurnusPlanDan', 'Odsustvo') AS o")
+                        .Rows.Cast<DataRow>().Any(r => r.IsNull("f") || r.IsNull("k") || r.IsNull("o"));
+                return imaOdsustvaPlana.Value;
+            }
+        }
+
+        // Smena danas i sutra (tekst kao pogled OP_vOsoblje) i oznaka za boju: tip D/N/S/K/O, I = dan ili noć bez izbora, X = otkazano.
+        // Od OP_064: odsustvo („Godišnji“, „Lekarski 09–11“, „Istekao lekarski“) i kod odsustva za boju (SmenaDanasOds / SmenaSutraOds);
+        // lekarski u delu dana uz smenu koja ostaje daje „D 07–19, Lekarski 14–15“ (boja smene).
+        private static string KoloneSmene(bool plan)
+        {
+            if (!plan)
+                return "CAST(NULL AS nvarchar(30)) AS SmenaDanas, CAST(NULL AS char(1)) AS SmenaDanasTip, CAST(NULL AS nvarchar(30)) AS SmenaSutra, CAST(NULL AS char(1)) AS SmenaSutraTip, " +
+                       "CAST(NULL AS char(2)) AS SmenaDanasOds, CAST(NULL AS char(2)) AS SmenaSutraOds, ";
+            bool ods = ImaOdsustvaPlana;
+            Func<string, string, string, string> kol = (d, r, dan) =>
+            {
+                string naziv = d == "d0" ? "Danas" : "Sutra";
+                string smena = "planiranje.OP_fSmenaTekst(" + d + ".Tip, " + r + ".Tip, " + d + ".Varijanta, " + d + ".Status, " + d + ".[Od], " + d + ".[Do])";
+                string radna = "CASE WHEN " + d + ".Tip IN ('D', 'N') AND " + d + ".Status <> 'X' AND " + d + ".[Od] IS NOT NULL THEN 1 ELSE 0 END";
+                string kod = "planiranje.OP_fOdsustvoKod(p.DeSifra, " + dan + ")";
+                return (ods ? "planiranje.OP_fSmenaOdsustvoTekst(p.DeSifra, " + dan + ", " + d + ".Odsustvo, " + smena + ", " + radna + ")" : smena) + " AS Smena" + naziv + ", " +
+                       "CASE WHEN " + d + ".ID IS NULL THEN NULL WHEN " + d + ".Status = 'X' THEN 'X' WHEN " + r + ".Tip = 'I' AND " + d + ".Varijanta IS NULL THEN 'I' ELSE " + d + ".Tip END AS Smena" + naziv + "Tip, " +
+                       (ods ? "CAST(CASE WHEN " + d + ".Odsustvo IS NOT NULL AND " + d + ".Status <> 'X' THEN " + d + ".Odsustvo " +
+                              "WHEN " + radna + " = 0 THEN " + kod + " END AS char(2))" : "CAST(NULL AS char(2))") + " AS Smena" + naziv + "Ods, ";
+            };
+            return kol("d0", "r0", "@danas") + kol("d1", "r1", "@sutra");
+        }
+
+        // Istek lekarskog pregleda (dbo.ZdravPreg, najnoviji pregled; bez roka NULL) za boju reda na tabu Osobe.
+        private static string KolonaIstekaLekarskog()
+        {
+            using (var c = Db.Open())
+                if (Db.Table(c, null, "SELECT OBJECT_ID(N'dbo.ZdravPreg', N'U') AS o").Rows[0].IsNull("o")) return "CAST(NULL AS datetime) AS LekarskiIstek, ";
+            return "(SELECT TOP 1 CASE WHEN z.ZpObdobjPreglM > 0 THEN DATEADD(month, z.ZpObdobjPreglM, z.ZpDatPregleda) END FROM dbo.ZdravPreg z " +
+                   "WHERE z.ZpSifDe = p.DeSifra ORDER BY z.ZpDatPregleda DESC, z.ZpStZapisa DESC) AS LekarskiIstek, ";
+        }
+
+        private const string JoinSmene =
+            "LEFT JOIN planiranje.OP_TurnusPlanDan d0 ON d0.DeSifra = p.DeSifra AND d0.Datum = @danas " +
+            "LEFT JOIN planiranje.OP_TurnusPraviloDan r0 ON r0.ID = d0.PraviloDanID " +
+            "LEFT JOIN planiranje.OP_TurnusPlanDan d1 ON d1.DeSifra = p.DeSifra AND d1.Datum = @sutra " +
+            "LEFT JOIN planiranje.OP_TurnusPraviloDan r1 ON r1.ID = d1.PraviloDanID ";
+
+        // Tab Osobe: radnici iz OP_OsobljePlan (svi ili samo aktivni), sa turnusom radnika (OP_OsobljePlan.TurnusID)
+        // i zapisom TEREN koji važi danas ili kasnije (OP_OsobljeStanica, ako tabela postoji).
+        // Nivo kompatibilnosti 80 nema APPLY, pa se red bira podupitom u ON.
         internal static DataTable Svi(bool samoAktivni)
         {
+            bool periodi = OsobljeStanicaRepo.Postoji, turnus = ImaTurnus, plan = turnus && ImaPlanTurnusa;
             using (var c = Db.Open())
                 return Db.Table(c, null,
                     "SELECT p.DeSifra, RTRIM(d.DePriimek) + N' ' + RTRIM(d.DeIme) AS Naziv, p.Aktivan, " +
                     "p.Masinovodja, p.PregledacKola, p.Vozovodja, p.Manevrista, p.PomocnikMasinovodje, p.MasinovodjaManevre, " +
                     "p.MaticnaStanicaID, p.Teren, p.TerenStanicaID, p.Auto, p.SamoDomicilna, p.Lekarski, p.PeriodicniIspit, p.Skolovanje, " +
-                    "p.Napomena, p.Izmenio, RTRIM(d.DeSifStat) AS StatusDelavci, p.RowVer " +
+                    "p.Napomena, p.Izmenio, RTRIM(d.DeSifStat) AS StatusDelavci, p.RowVer, " +
+                    (turnus ? "p.TurnusID, " : "CAST(NULL AS int) AS TurnusID, ") +
+                    KoloneSmene(plan) + KolonaIstekaLekarskog() +
+                    (periodi ? "tr.ID AS TerenID, tr.[Od] AS TerenOd, tr.[Do] AS TerenDo "
+                             : "CAST(NULL AS int) AS TerenID, CAST(NULL AS datetime) AS TerenOd, CAST(NULL AS datetime) AS TerenDo ") +
                     "FROM planiranje.OP_OsobljePlan p JOIN dbo.Delavci d ON d.DeSifra = p.DeSifra " +
+                    (periodi ? "LEFT JOIN planiranje.OP_OsobljeStanica tr ON tr.ID = (SELECT TOP 1 y.ID FROM planiranje.OP_OsobljeStanica y " +
+                               "WHERE y.DeSifra = p.DeSifra AND y.Vrsta = N'TEREN' AND (y.[Do] IS NULL OR y.[Do] >= @danas) ORDER BY y.[Od], y.ID) " : "") +
+                    (plan ? JoinSmene : "") +
                     "WHERE (@sve = 1 OR p.Aktivan = 1) ORDER BY Naziv",
-                    "@sve", samoAktivni ? 0 : 1);
+                    "@sve", samoAktivni ? 0 : 1, "@danas", DateTime.Today, "@sutra", DateTime.Today.AddDays(1));
+        }
+
+        // Panel „Premeštaj i teren“ u režimu TEREN (Potvrdi): u jednoj transakciji Teren = 1 i stanica na terenu u OP_OsobljePlan
+        // (uz proveru RowVer) i nov ili izmenjen zapis TEREN u OP_OsobljeStanica. Vraća nov RowVer reda i ID zapisa TEREN.
+        internal static byte[] PostaviTeren(int deSifra, byte[] rowVer, int? terenId, int stanicaId, DateTime od, DateTime? doDatuma, string napomena, out int noviTerenId)
+        {
+            using (var c = Db.Open())
+            using (var tx = c.BeginTransaction())
+            {
+                try
+                {
+                    using (var cmd = Db.Command(c, tx,
+                        "UPDATE planiranje.OP_OsobljePlan SET Teren = 1, TerenStanicaID = @s, Izmenio = @k WHERE DeSifra = @d AND RowVer = @rv",
+                        "@s", stanicaId, "@k", PlaniranjeDb.Korisnik, "@d", deSifra, "@rv", (object)rowVer))
+                        if (cmd.ExecuteNonQuery() == 0)
+                            throw new DBConcurrencyException("Podatke radnika je u međuvremenu promenio drugi korisnik, pa teren nije upisan. Osvežite prikaz.");
+                    noviTerenId = OsobljeStanicaRepo.SacuvajTeren(c, tx, deSifra, terenId, stanicaId, od, doDatuma, napomena);
+                    byte[] novi = (byte[])Db.Table(c, tx, "SELECT RowVer FROM planiranje.OP_OsobljePlan WHERE DeSifra = @d", "@d", deSifra).Rows[0]["RowVer"];
+                    tx.Commit();
+                    return novi;
+                }
+                catch { tx.Rollback(); throw; }
+            }
         }
 
         // Dodaj radnika: zaposleni iz dbo.Delavci kojih još nema u OP_OsobljePlan.
@@ -78,24 +195,33 @@ namespace Saobracaj.Planiranje.Podaci
         {
             if (radnici == null || radnici.Count == 0) return;
             var sukobi = new List<string>();
+            bool turnus = ImaTurnus;
             using (var c = Db.Open())
             using (var tx = c.BeginTransaction())
             {
                 try
                 {
+                    DateTime sada = DateTime.Now;
                     foreach (RadnikPlana r in radnici)
                     {
                         int? teren = r.Teren ? r.TerenStanicaID : null;   // CK_OP_OsobljePlan_TerenStanica
+                        // Stari turnus: promena upisuje red izmene od danas / sutra (OP_TurnusPomakPromena, OP_063), prošli dani se ne preračunavaju.
+                        object stari = turnus ? Db.Table(c, tx, "SELECT TurnusID FROM planiranje.OP_OsobljePlan WHERE DeSifra=@d", "@d", r.DeSifra).Rows.Cast<DataRow>()
+                                                      .Select(x => x["TurnusID"]).FirstOrDefault() : null;
+                        int? stariTurnus = stari == null || stari == DBNull.Value ? (int?)null : Convert.ToInt32(stari);
                         using (var cmd = Db.Command(c, tx,
                             "UPDATE planiranje.OP_OsobljePlan SET Aktivan=@akt, UPlaniranju=@akt, " +
                             "Masinovodja=@m, PregledacKola=@pk, Vozovodja=@v, Manevrista=@man, PomocnikMasinovodje=@pm, MasinovodjaManevre=@mm, " +
                             "MaticnaStanicaID=@ms, Teren=@t, TerenStanicaID=@ts, Auto=@a, SamoDomicilna=@sd, Lekarski=@l, PeriodicniIspit=@pi, Skolovanje=@sk, " +
-                            "Napomena=@n, Izmenio=@k WHERE DeSifra=@d AND RowVer=@rv",
+                            "Napomena=@n, " + (turnus ? "TurnusID=@tu, " : "") + "Izmenio=@k WHERE DeSifra=@d AND RowVer=@rv",
                             "@akt", r.Aktivan, "@m", r.Masinovodja, "@pk", r.PregledacKola, "@v", r.Vozovodja, "@man", r.Manevrista,
                             "@pm", r.PomocnikMasinovodje, "@mm", r.MasinovodjaManevre, "@ms", (object)r.MaticnaStanicaID, "@t", r.Teren, "@ts", (object)teren,
                             "@a", r.Auto, "@sd", r.SamoDomicilna, "@l", r.Lekarski, "@pi", r.PeriodicniIspit, "@sk", r.Skolovanje,
-                            "@n", (object)r.Napomena, "@k", PlaniranjeDb.Korisnik, "@d", r.DeSifra, "@rv", (object)r.RowVer))
-                            if (cmd.ExecuteNonQuery() == 0) sukobi.Add(r.Naziv ?? r.DeSifra.ToString());
+                            "@n", (object)r.Napomena, "@tu", (object)r.TurnusID, "@k", PlaniranjeDb.Korisnik, "@d", r.DeSifra, "@rv", (object)r.RowVer))
+                            if (cmd.ExecuteNonQuery() == 0) { sukobi.Add(r.Naziv ?? r.DeSifra.ToString()); continue; }
+                        if (turnus && r.TurnusID.HasValue && r.TurnusID != stariTurnus)
+                            TurnusPlanRepo.TurnusPromenjenNaOsoblju(c, tx, r.DeSifra, r.TurnusID.Value, sada);
+                        if (r.ZatvoriTeren && !r.Teren && OsobljeStanicaRepo.Postoji) OsobljeStanicaRepo.ZatvoriTeren(c, tx, r.DeSifra);
                     }
                     if (sukobi.Count > 0)
                     {

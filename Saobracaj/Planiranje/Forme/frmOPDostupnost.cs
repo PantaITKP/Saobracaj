@@ -203,12 +203,18 @@ namespace Saobracaj.Planiranje.Forme
                     int razlogId = Convert.ToInt32(p.Razlozi.Rows[razlog.SelectedIndex]["ID"]);
                     int odobrioId = Convert.ToInt32(p.Zaposleni.Rows[odobrio.SelectedIndex - 1]["DeSifra"]);
                     string n = string.IsNullOrWhiteSpace(nap.Text) ? null : nap.Text.Trim();
-                    if (EkranOP.Izvrsi(this, () => OdsustvaRepo.DodajRucno(sifra, razlogId, odobrioId, a, b, n)))
-                    {
-                        var _ = Osvezi();
-                    }
+                    // OP_064: kroz isti tok kao Osoblje i Turnusi (preklapanje, istorija, preračun plana turnusa, potvrda ručnih dana).
+                    var u = new OdsustvoTok.Unos { Kod = frmOPOsoblje.KodZaVrstu(Convert.ToString(p.Razlozi.Rows[razlog.SelectedIndex]["Vrsta"])), Od = a, Do = b, Napomena = n };
+                    string naziv = p.Zaposleni.Rows.Cast<DataRow>().Where(r => Convert.ToInt32(r["DeSifra"]) == sifra).Select(r => Convert.ToString(r["Naziv"])).FirstOrDefault() ?? "Radnik " + sifra;
+                    var _ = SacuvajOdsustvo(sifra, naziv, u, razlogId, odobrioId);
                 }
             });
+        }
+
+        private async Task SacuvajOdsustvo(int sifra, string naziv, OdsustvoTok.Unos u, int razlogId, int odobrioId)
+        {
+            if (await OdsustvoTok.Sacuvaj(this, null, sifra, naziv, u, razlogId, odobrioId, Saobracaj.Planiranje.Pravila.TurnusPlan.UlogaPlaner))
+                await Osvezi();
         }
 
         private async Task Generisi()
