@@ -386,6 +386,19 @@ datum, sat i broj vlaka / date, time and train number | 11.12.2026. 12:00";
         }
 
         [TestMethod, TestCategory("V339")]
+        public void R_L382_tabela_kola_ne_gubi_NHM_9922_spisak_praznih_ostaje_grupa_2_UID_1778()
+        {
+            // zlatni skup 11.12. (1772+1778): tabela sa tarom u tonama zamenila je kola spiska bez NHM – VRNP 7019 natovarenog posla, „isti spisak“ zamenio teretnicu grupe 1
+            var kod = System.IO.File.ReadAllText(System.IO.Path.Combine(KorenRepoa(), "Saobracaj.Agent.CimProvera.Jezgro", "Citanje", "LokalniCitac.cs"));
+            StringAssert.Contains(kod, "if (tk.Nhm.Length == 0) tk.Nhm = rk.Nhm;");
+            Assert.AreEqual("L47", LokalniCitac.VerzijaCitaca, "promena čitanja traži novu verziju čitača (keš priloga)");
+            // prazna kola sa NHM 9922 – VRNP 9922, ne NHM natovarenog posla
+            var s = new Model.SpisakKola();
+            s.Kola.Add(new Model.KolaNaSpisku { Broj = "317927722221", Nhm = "9922", Prazna = true, TaraKg = 26300 });
+            Assert.AreEqual("9922", UpisUBazu.Stavke(s, "7019")[0].Vrnp);
+        }
+
+        [TestMethod, TestCategory("V339")]
         public void R_L380_teretnica_bez_stavki_nije_stara_verzija_po_kljucu_GG058()
         {
             // zlatni skup 11.12.: teretnica 4649 (voz:46960) ispražnjena spajanjem dva spiska (#136) bila je „stara verzija“ spiska GG058 – GG058 i GG059 dva posla

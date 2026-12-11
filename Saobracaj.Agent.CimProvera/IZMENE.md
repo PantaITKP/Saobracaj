@@ -16,6 +16,7 @@
 - **V14 (4549 / UID 3102):** CIT 23 KP obrazac sa tarom u tonama („Tara kola 23,3“, Ukupno 675,70) – tara po kolima, kola prazna; tara iz kolone tone je jedina decimalna vrednost reda > 0, a tabela je zatvorena samo uz potvrdu reda zbira (inače API).
 - **R-L377 / R-L378 / R-L379 (zlatni skup 11.12.):** tara u tonama bez reda zbira ne zatvara tabelu (947 GG054: 13 od 15 kola – API); natovaren spisak u tonama (neto 84,21 + tara 34,8, UID 1766) nije spisak praznih kola; ključ po referenci koja je broj voza (ref:284F|231|480) ne odvaja drugi obrt u nesigurnoj zoni 3–4 dana (3.3.6 K8), a voz 291 (6 dana) ostaje drugi obrt.
 - **R-L380 / R-L381 (zlatni skup 11.12.):** teretnica bez stavki (ispražnjena spajanjem spiskova #136) nikad nije stara verzija po ključu (GG058 + GG059 = jedan posao, 30 kola); tara u tonama upisuje samo taru i oznaku praznih kola – neto 0 i bruto = tara računa spisak praznih kola, pa „samo CIT 23“ (UID 1778) ostaje grupa 2.
+- **R-L382 (zlatni skup 11.12., 1772+1778):** opšta tabela kola koja zameni kola spiska preuzima NHM, RID, seriju i oznaku praznih kola sa ranije pročitanih istih kola – spisak praznih kola zadržava VRNP 9922 i ne zamenjuje natovarenu teretnicu grupe 1. **Verzija čitača L47** (keš priloga ima verziju u ključu – stari rezultati se ne koriste).
 
 
 ## 2026-12-10 – 3.3.8: početna teretnica iz r18/r21, partner po najbližem nazivu, instrukcija za CIM, spisak kao deo voza (ODLUKE 17.26)
