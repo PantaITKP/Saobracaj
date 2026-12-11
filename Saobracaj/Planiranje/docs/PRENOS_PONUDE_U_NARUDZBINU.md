@@ -12,7 +12,7 @@ Zadatak: `ZADATAK_PONUDA_U_NARUDZBINU.md` (odluke korisnika 07.12.2026).
 | `Forme/frmOPPonudaUNarudzbinu.cs`, `.Designer.cs`, `.NoviIzgled.cs` | Forma „Prodaja / Ponude / Ponude u porudžbinu“ |
 | `MainP.NoviIzgled.cs` | Treće dugme u grupi „Ponude“, bez lozinke |
 | `Saobracaj.csproj` | Četiri nova fajla |
-| `SQL/OP_056_PonudaUNarudzbinu.sql` | Forma i prava (kao `frmOPPonude`), parametar `NARUDZBINA_IZ_PONUDE_UPIS = 0` |
+| `SQL/OP_073_PonudaUNarudzbinu.sql` | Forma i prava (kao `frmOPPonude`), parametar `NARUDZBINA_IZ_PONUDE_UPIS = 0` |
 | `SQL/OP_057_NarudzbinaAnaliza.sql` | Samo čitanje: identity, kolone, okidači, arhive, semafor, uzorak veze PON |
 
 ### Kako prenos radi
@@ -82,7 +82,7 @@ Testovi su u `scratchpad/narudzbina` ove sesije: `priprema.sql`, `identitet.sql`
 
 | # | Slučaj | Rezultat |
 |---|---|---|
-| – | `OP_056` dva puta | Prošlo: forma, pravo i parametar upisani jednom; drugi prolaz ne menja ništa |
+| – | `OP_073` dva puta | Prošlo: forma, pravo i parametar upisani jednom; drugi prolaz ne menja ništa |
 | 1 | Platilac bez porudžbine | Prošlo: „Platilac 1002 nema nijednu porudžbinu u Largu.“; forma ga odbija pre upisa |
 | 2 | EUR, 2 obične stavke | Prošlo: ključevi 9001 i 9002 (preko arhive 9000), redni brojevi 2 i 3, svaka stavka sama sebi roditelj, iznosi kao u ponudi, `PON 9001/101`, plan iz šablona; `NaZnes` 250 → 2.150; 2 reda u `Povezave`; veza `NAR 5002` na ponudi |
 | 3 | Pola količine | Prošlo: količina 0,5, Kol. 2 1.000, iznos 500, sa PDV 600, PDV 100; cena ostaje 1.000 |
@@ -138,6 +138,6 @@ Proba forme je našla dve greške, obe ispravljene:
 ## 6. Sledeći koraci (korisnik)
 
 1. Pustiti `OP_057_NarudzbinaAnaliza.sql` na radnoj bazi, po mogućstvu dok je jedna porudžbina otvorena na Popravi u Largu, i poslati izlaz.
-2. Pustiti `OP_056_PonudaUNarudzbinu.sql` (forma, prava, parametar 0).
+2. Pustiti `OP_073_PonudaUNarudzbinu.sql` (forma, prava, parametar 0).
 3. Na radnoj bazi uraditi probni upis sa formom; parametar je 0, pa se ništa ne upisuje.
 4. Posle pisane potvrde uključiti stvarni upis (`UPDATE planiranje.OP_Parametri SET Vrednost = 1 WHERE Kljuc = N'NARUDZBINA_IZ_PONUDE_UPIS'`). Zatim prvi pravi prenos otvoriti u Largu i uraditi Alati / Preračun (slučaj 12).

@@ -1,5 +1,5 @@
 ﻿/* =====================================================================
-   OP_061_RezijskaVoznja.sql
+   OP_071_RezijskaVoznja.sql
    Režijska vožnja (Taskovi / dodela lokomotive, 10.12.2026, pravilo 8.17).
 
    Kad se tasku dodeli lokomotiva koja nije u njegovoj polaznoj stanici, ispred taska se umeće task
@@ -14,7 +14,7 @@
      task zbog koga se vozi nema kaskadu (dve veze na OP_Task), pa ga OP_990 i program brišu prvo.
    - Program radi i bez ove skripte, ali tada ne pravi režijsku vožnju (samo dodeli lokomotivu).
    - #Cfg: 0 = proba (ROLLBACK), 1 = upis (COMMIT). Može da se pokrene više puta.
-     Pokretanje: Pokreni-OpSql.ps1 -Fajl OP_061_RezijskaVoznja.sql [-Potvrdi]  ili SSMS. Poništavanje je na dnu.
+     Pokretanje: Pokreni-OpSql.ps1 -Fajl OP_071_RezijskaVoznja.sql [-Potvrdi]  ili SSMS. Poništavanje je na dnu.
    ===================================================================== */
 SET NOCOUNT ON;
 SET XACT_ABORT ON;
@@ -24,7 +24,7 @@ SET NOEXEC OFF;
 GO
 IF @@TRANCOUNT > 0
 BEGIN
-    RAISERROR(N'OP_061: u ovoj konekciji je otvorena transakcija – uradite ROLLBACK ili otvorite novi prozor.', 16, 1);
+    RAISERROR(N'OP_071: u ovoj konekciji je otvorena transakcija – uradite ROLLBACK ili otvorite novi prozor.', 16, 1);
     SET NOEXEC ON;
 END
 IF OBJECT_ID(N'tempdb..#Cfg') IS NOT NULL DROP TABLE #Cfg;
@@ -35,7 +35,7 @@ GO
 IF OBJECT_ID(N'planiranje.OP_Task', N'U') IS NULL OR OBJECT_ID(N'planiranje.OP_TaskVrsta', N'U') IS NULL
    OR OBJECT_ID(N'planiranje.OP_TaskVrstaOsoblje', N'U') IS NULL OR OBJECT_ID(N'planiranje.OP_Lokomotive', N'U') IS NULL
 BEGIN
-    RAISERROR(N'OP_061: nema tabele OP_Task, OP_TaskVrsta, OP_TaskVrstaOsoblje ili OP_Lokomotive (prvo OP_022 i OP_054). Ništa nije upisano.', 16, 1);
+    RAISERROR(N'OP_071: nema tabele OP_Task, OP_TaskVrsta, OP_TaskVrstaOsoblje ili OP_Lokomotive (prvo OP_022 i OP_054). Ništa nije upisano.', 16, 1);
     SET NOEXEC ON;
 END
 GO
@@ -45,14 +45,14 @@ GO
 IF NOT EXISTS (SELECT 1 FROM planiranje.OP_TaskVrsta WHERE Sifra = N'REZI')
 BEGIN
     INSERT planiranje.OP_TaskVrsta (Sifra, Naziv, Grupa, RB) VALUES (N'REZI', N'Režijska vožnja', N'VUCA', 5);
-    PRINT N'OP_061: vrsta taska REZI upisana.';
+    PRINT N'OP_071: vrsta taska REZI upisana.';
 END
 GO
 IF NOT EXISTS (SELECT 1 FROM planiranje.OP_TaskVrstaOsoblje WHERE VrstaTaska = N'REZI')
 BEGIN
     INSERT planiranje.OP_TaskVrstaOsoblje (VrstaTaska, Uloga, Stanica, Termin, Pogon, RB, Napomena)
     VALUES (N'REZI', N'MASINOVODJA', N'POLAZNA', N'VOZNJA', NULL, 10, N'Režijska vožnja');
-    PRINT N'OP_061: pravilo radnog mesta za REZI upisano (mašinovođa, vožnja).';
+    PRINT N'OP_071: pravilo radnog mesta za REZI upisano (mašinovođa, vožnja).';
 END
 GO
 /* 2. Nastanak taska REZI ---------------------------------------------- */
@@ -62,7 +62,7 @@ BEGIN
         ALTER TABLE planiranje.OP_Task DROP CONSTRAINT CK_OP_Task_Nastanak;
     ALTER TABLE planiranje.OP_Task ADD CONSTRAINT CK_OP_Task_Nastanak
         CHECK (Nastanak IN (N'RUTA', N'SPLIT_RUTE', N'SPLIT_BRUTO', N'SPAJANJE', N'REZI'));
-    PRINT N'OP_061: CK_OP_Task_Nastanak dobio REZI.';
+    PRINT N'OP_071: CK_OP_Task_Nastanak dobio REZI.';
 END
 GO
 /* 3. Evidencija režijskih vožnji ---------------------------------------- */
@@ -92,7 +92,7 @@ BEGIN
     CREATE UNIQUE INDEX UX_OP_RezijskaVoznja_Task ON planiranje.OP_RezijskaVoznja(TaskID);
     CREATE INDEX IX_OP_RezijskaVoznja_Zbog ON planiranje.OP_RezijskaVoznja(ZbogTaskID);
     CREATE INDEX IX_OP_RezijskaVoznja_Lok ON planiranje.OP_RezijskaVoznja(LokomotivaID, Polazak);
-    PRINT N'OP_061: OP_RezijskaVoznja napravljena.';
+    PRINT N'OP_071: OP_RezijskaVoznja napravljena.';
 END
 GO
 -- Kaskadni ključ ide kroz EXEC jer Pokreni-OpSql.ps1 tekst „ON DELETE“ čita kao DELETE bez WHERE.
@@ -106,17 +106,17 @@ SELECT N'Provera' AS Provera,
        OBJECT_ID(N'planiranje.OP_RezijskaVoznja') AS TabelaRezije,
        OBJECT_ID(N'planiranje.FK_OP_RezijskaVoznja_Task') AS KljucTaska;
 GO
-IF @@TRANCOUNT = 0 BEGIN RAISERROR(N'OP_061: transakcija nije otvorena.', 16, 1); SET NOEXEC ON; END
+IF @@TRANCOUNT = 0 BEGIN RAISERROR(N'OP_071: transakcija nije otvorena.', 16, 1); SET NOEXEC ON; END
 GO
 IF (SELECT Potvrdi FROM #Cfg) = 1
 BEGIN
     COMMIT;
-    PRINT N'OP_061: COMMIT.';
+    PRINT N'OP_071: COMMIT.';
 END
 ELSE
 BEGIN
     ROLLBACK;
-    PRINT N'OP_061: PROBA – ROLLBACK.';
+    PRINT N'OP_071: PROBA – ROLLBACK.';
 END
 GO
 SET NOEXEC OFF;

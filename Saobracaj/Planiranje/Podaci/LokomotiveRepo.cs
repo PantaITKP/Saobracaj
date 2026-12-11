@@ -33,7 +33,7 @@ namespace Saobracaj.Planiranje.Podaci
             }
         }
 
-        // OP_062: trenutna stanica lokomotive bez GPS-a (pravilo 8.19).
+        // OP_072: trenutna stanica lokomotive bez GPS-a (pravilo 8.19).
         internal static bool ImaTrenutnu(SqlConnection c, SqlTransaction tx = null)
         {
             return !Db.Table(c, tx, "SELECT COL_LENGTH('planiranje.OP_Lokomotive', 'TrenutnaStanicaID') AS a").Rows[0].IsNull("a");
@@ -57,7 +57,7 @@ namespace Saobracaj.Planiranje.Podaci
         }
 
         // Aktivne lokomotive u planiranju čija se GPS pozicija ne može pročitati (nije uparena ili nema poziciju).
-        // GPS koji se ne može pročitati: sve aktivne, uz napomenu. Skripta OP_062 nije puštena: ImaKolonu = false.
+        // GPS koji se ne može pročitati: sve aktivne, uz napomenu. Skripta OP_072 nije puštena: ImaKolonu = false.
         internal static DataTable BezGps(out string napomena, out bool imaKolonu)
         {
             DataTable t;
@@ -90,7 +90,7 @@ namespace Saobracaj.Planiranje.Podaci
             if (lista.Count == 0) return;
             using (var c = Db.Open())
             {
-                if (!ImaTrenutnu(c)) throw new InvalidOperationException("Trenutna stanica lokomotive traži skriptu OP_062_LokomotivaTrenutnaStanica.sql na bazi.");
+                if (!ImaTrenutnu(c)) throw new InvalidOperationException("Trenutna stanica lokomotive traži skriptu OP_072_LokomotivaTrenutnaStanica.sql na bazi.");
                 using (var tx = c.BeginTransaction())
                 {
                     try

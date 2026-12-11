@@ -5,7 +5,7 @@ using Saobracaj.Planiranje.Modeli;
 
 namespace Saobracaj.Planiranje.Pravila
 {
-    // Pravilo 8.17 (OP_061): lokomotiva izabrana za task, a nije u njegovoj polaznoj stanici, dolazi sama (rezi vožnja).
+    // Pravilo 8.17 (OP_071): lokomotiva izabrana za task, a nije u njegovoj polaznoj stanici, dolazi sama (rezi vožnja).
     // Ispred taska se umeće task vrste REZI: od stanice lokomotive do polazne stanice taska, sa rutom i trasama, bez najave i tereta.
     // Stiže do polaska taska; kad ne može (lokomotiva se oslobađa kasnije ili je predaleko, a ne kreće pre sadašnjeg trenutka),
     // kreće čim može, a ETD taska se pomera na njen dolazak (TaskRepo.PomeriNaDolazakRezi).

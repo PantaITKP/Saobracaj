@@ -109,7 +109,7 @@ namespace Saobracaj.Planiranje.Modeli
         internal string StatusPlana;
         internal int? LokacijaStanicaID;
         internal DateTime? LokacijaVreme;
-        // OP_062 (pravilo 8.19): stanica gde je lokomotiva sada, kad se GPS ne može pročitati; posle GPS-a, pre matične stanice.
+        // OP_072 (pravilo 8.19): stanica gde je lokomotiva sada, kad se GPS ne može pročitati; posle GPS-a, pre matične stanice.
         internal int? TrenutnaStanicaID;
     }
 

@@ -17,7 +17,7 @@ namespace Saobracaj.Planiranje.Forme
     // po JOBS-u (filter „JOBS ▾“), u JOBS-u po pravcu i redosledu; rezi vožnja red iznad svog taska. Vremena po pravilu vremena (8.16):
     // ETA = (ATD, a bez njega ETD) + trajanje + kašnjenje u vožnji; sledeći otvoren task pravca bez ATD-a polazi kad prethodni stigne.
     // Prevučen otvoren task (bez ATD-a) dobija novi ETD, a niz pravca se preračunava (TaskRepo.SacuvajVremena).
-    // Kašnjenje se unosi dugmetom ili desnim klikom (TaskRepo.UpisiKasnjenje, OP_060); šrafura na kraju trake je kašnjenje u vožnji.
+    // Kašnjenje se unosi dugmetom ili desnim klikom (TaskRepo.UpisiKasnjenje, OP_070); šrafura na kraju trake je kašnjenje u vožnji.
     internal sealed class frmOPGantogramJobs : BaseForm
     {
         private static readonly Color BojaKasnjenja = ColorTranslator.FromHtml("#C62828");
@@ -206,7 +206,7 @@ namespace Saobracaj.Planiranje.Forme
                 }
                 PrikaziGantogram();
                 tabKasnjenja.DataSource = d.Kasnjenja;
-                lblKasnjenja.Text = d.Kasnjenja == null ? "Uneta kašnjenja · na bazi nije puštena skripta OP_060_TaskKasnjenje.sql (unos kašnjenja nije moguć)"
+                lblKasnjenja.Text = d.Kasnjenja == null ? "Uneta kašnjenja · na bazi nije puštena skripta OP_070_TaskKasnjenje.sql (unos kašnjenja nije moguć)"
                     : "Uneta kašnjenja (JOBS " + jobId + ") · " + d.Kasnjenja.Rows.Count;
             });
         }

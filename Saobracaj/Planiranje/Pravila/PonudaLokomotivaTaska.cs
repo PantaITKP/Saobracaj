@@ -124,7 +124,7 @@ namespace Saobracaj.Planiranje.Pravila
                 {
                     c.StanicaID = g.StanicaID; slobodnaOd = null; c.IzvorLokacije = "GPS";
                 }
-                // Pravilo 8.19: bez GPS-a stanica uneta pre planiranja (OP_062), pre matične stanice.
+                // Pravilo 8.19: bez GPS-a stanica uneta pre planiranja (OP_072), pre matične stanice.
                 else if (l.TrenutnaStanicaID.HasValue && bezKasnijegPlana)
                 {
                     c.StanicaID = l.TrenutnaStanicaID; slobodnaOd = null; c.IzvorLokacije = "Trenutna stanica (ručno)";

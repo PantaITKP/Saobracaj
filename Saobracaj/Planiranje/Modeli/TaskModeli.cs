@@ -30,7 +30,7 @@ namespace Saobracaj.Planiranje.Modeli
         internal const string SplitRute = "SPLIT_RUTE";
         internal const string SplitBruto = "SPLIT_BRUTO";
         internal const string Spajanje = "SPAJANJE";
-        // OP_061: rezi vožnja lokomotive do polazne stanice taska (pravilo 8.17).
+        // OP_071: rezi vožnja lokomotive do polazne stanice taska (pravilo 8.17).
         internal const string Rezija = "REZI";
 
         internal static string Naziv(string s)
@@ -166,9 +166,9 @@ namespace Saobracaj.Planiranje.Modeli
 
         // Vreme potrebno da se task izvrši: obrada (3 h) + vožnja po pruzi (OP_024).
         internal int? TrajanjeMin;
-        // OP_060: ukupno kašnjenje u vožnji (minuta); ETA = polazak + trajanje + kašnjenje (pravilo 8.16).
+        // OP_070: ukupno kašnjenje u vožnji (minuta); ETA = polazak + trajanje + kašnjenje (pravilo 8.16).
         internal int KasnjenjeMin;
-        // OP_060: čekanje u stanici posle dolaska prethodnog taska pravca (minuta); ETD = dolazak prethodnog + čekanje (pravilo 8.16).
+        // OP_070: čekanje u stanici posle dolaska prethodnog taska pravca (minuta); ETD = dolazak prethodnog + čekanje (pravilo 8.16).
         internal int CekanjeMin;
 
         // Zauzetost lokomotiva: od stvarnog polaska (inače planiranog) do stvarnog dolaska;
@@ -187,7 +187,7 @@ namespace Saobracaj.Planiranje.Modeli
 
         internal string OznakaNajava { get { return string.Join(", ", Najave.Select(n => n.BrojNajave)); } }
 
-        // OP_061: task zbog koga je ovaj task rezi vožnja (lokomotiva dolazi u njegovu polaznu stanicu).
+        // OP_071: task zbog koga je ovaj task rezi vožnja (lokomotiva dolazi u njegovu polaznu stanicu).
         internal int? RezijaZaTaskID;
         internal bool Rezija { get { return Nastanak == NastanakTaska.Rezija; } }
     }

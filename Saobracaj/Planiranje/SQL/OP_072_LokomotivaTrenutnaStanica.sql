@@ -1,4 +1,4 @@
-/* OP_062_LokomotivaTrenutnaStanica.sql: trenutna stanica lokomotive bez GPS-a (zahtev korisnika 10.12.2026, pravilo 8.19). Idempotentna.
+/* OP_072_LokomotivaTrenutnaStanica.sql: trenutna stanica lokomotive bez GPS-a (zahtev korisnika 10.12.2026, pravilo 8.19). Idempotentna.
    - OP_Lokomotive.TrenutnaStanicaID (NULL, FK OP_Stanice): stanica gde je lokomotiva sada, kad se GPS pozicija ne može pročitati.
      Unosi se na šifarniku lokomotiva ili u prozoru pre planiranja (JOBS, „Test: izbor najava“), koji nudi sve aktivne
      lokomotive u planiranju bez GPS pozicije. Ponuda lokomotiva je koristi posle GPS-a, a pre matične stanice.

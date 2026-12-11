@@ -358,7 +358,7 @@ namespace Saobracaj.Planiranje.Podaci
                         LokomotivaID = auto ? PlanRepo.Ceo(r, "LokomotivaID") : null
                     });
 
-            // Rezi vožnja: task zbog koga se vozi (OP_061).
+            // Rezi vožnja: task zbog koga se vozi (OP_071).
             if (ImaRezija(c, tx))
                 foreach (DataRow r in Db.Table(c, tx, "SELECT r.TaskID, r.ZbogTaskID FROM planiranje.OP_RezijskaVoznja r WHERE r.TaskID IN (" + idUpit + ")", args).Rows)
                     if (poId.TryGetValue(Convert.ToInt32(r["TaskID"]), out t))
@@ -564,13 +564,13 @@ namespace Saobracaj.Planiranje.Podaci
             return !Db.Table(c, tx, "SELECT COL_LENGTH('planiranje.OP_Task', 'AktivanPlan') AS a").Rows[0].IsNull("a");
         }
 
-        // OP_060: kolona KasnjenjeMin na OP_Task i tabela OP_TaskKasnjenje; dok skripta nije puštena, kašnjenje je 0 i ne upisuje se.
+        // OP_070: kolona KasnjenjeMin na OP_Task i tabela OP_TaskKasnjenje; dok skripta nije puštena, kašnjenje je 0 i ne upisuje se.
         internal static bool ImaKasnjenje(SqlConnection c, SqlTransaction tx = null)
         {
             return !Db.Table(c, tx, "SELECT COL_LENGTH('planiranje.OP_Task', 'KasnjenjeMin') AS a").Rows[0].IsNull("a");
         }
 
-        // OP_061: tabela režijskih vožnji; dok skripta nije puštena, rezi vožnja se ne pravi (lokomotiva se samo dodeli).
+        // OP_071: tabela režijskih vožnji; dok skripta nije puštena, rezi vožnja se ne pravi (lokomotiva se samo dodeli).
         internal static bool ImaRezija(SqlConnection c, SqlTransaction tx = null)
         {
             return !Db.Table(c, tx, "SELECT OBJECT_ID(N'planiranje.OP_RezijskaVoznja', N'U') AS a").Rows[0].IsNull("a");
@@ -615,7 +615,7 @@ namespace Saobracaj.Planiranje.Podaci
             {
                 try
                 {
-                    if (!ImaKasnjenje(c, tx)) throw new InvalidOperationException("Kašnjenje traži skriptu OP_060_TaskKasnjenje.sql na bazi.");
+                    if (!ImaKasnjenje(c, tx)) throw new InvalidOperationException("Kašnjenje traži skriptu OP_070_TaskKasnjenje.sql na bazi.");
                     Db.Lock(c, tx, "OP_Task_" + t.ID);
                     PlaniranjeDb.IzvrsiSaRowVer(c, tx,
                         "UPDATE planiranje.OP_Task SET ETD=@etd, ETA=@eta, KasnjenjeMin=@kas, Izmenio=@k, Izmenjeno=SYSDATETIME() WHERE ID=@id AND RowVer=@rv AND Status <> N'STORNIRAN'",
@@ -637,7 +637,7 @@ namespace Saobracaj.Planiranje.Podaci
         }
 
         // Pravilo 8.16: ručno postavljen ETD otvorenog taska pamti se kao čekanje posle dolaska prethodnog taska pravca,
-        // da ga preračun niza od ranijeg taska ne vrati na dolazak prethodnog. Bez OP_060 ništa ne radi.
+        // da ga preračun niza od ranijeg taska ne vrati na dolazak prethodnog. Bez OP_070 ništa ne radi.
         private static void ZapamtiCekanje(SqlConnection c, SqlTransaction tx, TaskOP t, DateTime? etd)
         {
             if (!ImaKasnjenje(c, tx)) return;
@@ -709,7 +709,7 @@ namespace Saobracaj.Planiranje.Podaci
             }
         }
 
-        // Uneta kašnjenja taskova JOBS-a, najnovija prva; null dok OP_060 nije puštena.
+        // Uneta kašnjenja taskova JOBS-a, najnovija prva; null dok OP_070 nije puštena.
         internal static DataTable KasnjenjaZaJobs(int jobsId)
         {
             using (var c = Db.Open())
@@ -788,7 +788,7 @@ namespace Saobracaj.Planiranje.Podaci
                     }
                     else if (rezije != null && rezije.Count > 0)
                     {
-                        upozorenja.Add("Rezi vožnja nije upisana: na bazi nema skripte OP_061_RezijskaVoznja.sql (lokomotiva je dodeljena).");
+                        upozorenja.Add("Rezi vožnja nije upisana: na bazi nema skripte OP_071_RezijskaVoznja.sql (lokomotiva je dodeljena).");
                         rezije = null;
                     }
                     if (rezije != null)
@@ -863,7 +863,7 @@ namespace Saobracaj.Planiranje.Podaci
             PomeriRezije(c, tx, niz.Skip(pocetak).Select(x => x.ID).ToList());
         }
 
-        // ---------- Rezi vožnja (pravilo 8.17, OP_061) ----------
+        // ---------- Rezi vožnja (pravilo 8.17, OP_071) ----------
 
         // REZI task, red evidencije i radna mesta po pravilu vrste REZI; lokomotiva se proverava kao na svakom tasku
         // (preklapanje sa taskom zbog koga se vozi je dozvoljeno, jer lokomotiva koja kasni kasni i na taj task).
@@ -916,13 +916,13 @@ namespace Saobracaj.Planiranje.Podaci
         }
 
         // Rezi vožnja za lokomotivu kandidata (van UI niti): ruta i trase od stanice lokomotive do polazne stanice taska, po mreži pruga.
-        // Bez rute ili bez skripte OP_061 vraća null i upozorenje (lokomotiva se dodeli bez rezi vožnje). Isto za ekran Taskovi i test.
+        // Bez rute ili bez skripte OP_071 vraća null i upozorenje (lokomotiva se dodeli bez rezi vožnje). Isto za ekran Taskovi i test.
         internal static RezijskaVoznjaOP PripremiReziVoznju(PlanKontekst k, TaskOP t, KandidatTaska c, List<string> upozorenja)
         {
             if (!RezijskaVoznja.Potrebna(t, c) || !t.Od.HasValue) return null;
             if (!ImaRezija())
             {
-                upozorenja.Add("Rezi vožnja nije upisana: na bazi nema skripte OP_061_RezijskaVoznja.sql (lokomotiva je dodeljena).");
+                upozorenja.Add("Rezi vožnja nije upisana: na bazi nema skripte OP_071_RezijskaVoznja.sql (lokomotiva je dodeljena).");
                 return null;
             }
             DateTime polazak = t.Od.Value;

@@ -63,7 +63,7 @@ namespace Saobracaj.Planiranje.Forme
             if (lozinka.Length > 10) { EkranOP.Poruka(this, "Lozinka može imati najviše 10 znakova."); return; }
             if (!poljaLok.ID.HasValue && lozinka.Length > 0) { EkranOP.Poruka(this, "Lozinka se unosi samo za lokomotive iz starog šifarnika (Mesta). Sačuvajte lokomotivu bez lozinke."); return; }
             string novaLozinka = lozinka == staraLozinka ? null : lozinka;
-            // Trenutna stanica (OP_062) se upisuje posebno, samo kad je promenjena.
+            // Trenutna stanica (OP_072) se upisuje posebno, samo kad je promenjena.
             int? trenutna = poljaLok.IzabranID("TrenutnaStanicaID");
             int? staraTrenutna = red == null || red["TrenutnaStanicaID"] == DBNull.Value ? (int?)null : Convert.ToInt32(red["TrenutnaStanicaID"]);
             bool uspeh = EkranOP.Izvrsi(this, () =>

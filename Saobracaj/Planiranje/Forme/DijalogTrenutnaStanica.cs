@@ -43,7 +43,7 @@ namespace Saobracaj.Planiranje.Forme
                     + "Unesite ili proverite stanicu gde se lokomotiva sada nalazi i potvrdite sa OK. Planiranje koristi ovu stanicu dok lokomotiva nema GPS "
                     + "(kraj prethodnog taska, ručna lokacija „u putu / rasformirana“ i GPS imaju prednost; bez stanice se uzima matična)."
                     + (napomena != null ? "\n" + napomena : "")
-                    + (imaKolonu ? "" : "\nNa bazi nije puštena skripta OP_062_LokomotivaTrenutnaStanica.sql – stanica se ne može sačuvati; OK nastavlja planiranje bez nje.")
+                    + (imaKolonu ? "" : "\nNa bazi nije puštena skripta OP_072_LokomotivaTrenutnaStanica.sql – stanica se ne može sačuvati; OK nastavlja planiranje bez nje.")
             };
             if (napomena != null || !imaKolonu) gore.ForeColor = Color.Firebrick;
 
