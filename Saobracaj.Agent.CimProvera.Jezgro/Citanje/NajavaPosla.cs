@@ -1,0 +1,221 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Text.RegularExpressions;
+using Saobracaj.Common.Text;
+
+namespace Saobracaj.Agent.CimProvera.Citanje
+{
+    /// <summary>
+    /// v3.3.9 (A, N1/N2, odluke 5.12. i 8.12.): podaci jedne najave voza za posao – relacija, broj voza, planirana predaja, broj kola, bruto, dužina, NHM,
+    /// primalac, prevozni put. Koristi se sve što piše, ništa se ne izmišlja (neto i tara se ne izvode).
+    /// </summary>
+    internal sealed class StavkaNajave
+    {
+        public string Voz = "", Od = "", OdDrzava = "", Do = "", DoDrzava = "", Primalac = "", Put = "", MestoPredaje = "", OdgovorSledeceg = "", Izvor = "";
+        public int? BrojKola;
+        public decimal? BrutoT, DuzinaM;
+        /// <summary>v3.3.9 (V13): datum je datum utovara (instrukcija za utovar), ne predaje; godina maila za „17/12“.</summary>
+        public bool DatumUtovara; public int GodinaMaila;
+        /// <summary>NHM kako piše (4–8 cifara); u posao ide najviše 6 cifara.</summary>
+        public string Nhm = "";
+        /// <summary>Planirana predaja / ETA (srpsko vreme); null kada nema datuma.</summary>
+        public DateTime? Predaja;
+        /// <summary>Datum bez sata (polovična najava) – za poređenje obrta, ne za ETA.</summary>
+        public bool PredajaBezSata;
+        public bool Otkaz, Izmena;
+
+        public bool ImaRelaciju => Od.Length > 0 || Do.Length > 0;
+
+        public string Opis()
+        {
+            var d = new List<string>();
+            if (ImaRelaciju) d.Add((Od.Length > 0 ? Od : "?") + " → " + (Do.Length > 0 ? Do : "?"));
+            if (Voz.Length > 0) d.Add("voz " + Voz);
+            if (Predaja.HasValue) d.Add(Predaja.Value.ToString(PredajaBezSata ? "dd.MM.yyyy" : "dd.MM.yyyy HH:mm", CultureInfo.InvariantCulture));
+            if (BrojKola.HasValue) d.Add(BrojKola + " kola");
+            if (BrutoT.HasValue) d.Add("bruto " + BrutoT.Value.ToString("0.###", CultureInfo.InvariantCulture) + " t");
+            if (Otkaz) d.Add("OTKAZ");
+            return string.Join(", ", d);
+        }
+    }
+
+    internal static class NajavaPosla
+    {
+        // natpisi obrasca KP/HŽ „NAJAVA VLAKA / train announcement“ i formulara „Najava voza / Train announcement / Zuganmeldung“ (ključ bez kvačica, mala slova)
+        private static readonly (string polje, Regex natpis)[] Natpisi =
+        {
+            ("voz", new Regex(@"^(?!datum)(broj (vlaka|voza)|train number|zugnummer|numar tren|vonatszam)\b")),
+            ("od_drz", new Regex(@"\b(otpremna drzava|otpravna drzava|source country|country of departure)\b")),
+            ("do_drz", new Regex(@"\b(uputna drzava|destination country|country of destination)\b")),
+            ("od", new Regex(@"\b(otpremni kolodvor|otpravna stanica|otpremna stanica|source station|forwarding station|station of departure|versandbahnhof|statie de expeditie|feladasi allomas|loading station|stazione di carico|verladebahnhof|statie de incarcare|utovarna stanica|stanica utovara)\b")),
+            ("do", new Regex(@"\b(uputni kolodvor|uputna stanica|destination station|station of destination|bestimmungsbahnhof|statie de destinatie|rendeltetesi allomas|unloading station|discharge station|stazione di scarico|entladebahnhof|istovarna stanica|stanica istovara)\b")),
+            ("primalac", new Regex(@"^(primatelj|primalac|consignee|empfanger)\b(?!.*(posiljatelj|sender))")),
+            ("put", new Regex(@"\b(prijevozni put|prevozni put|route|beforderungsweg)\b")),
+            ("bruto", new Regex(@"\b(bruto tezina vlaka|tezina voza|bruto tezina voza|gross train weight|train gross weight|train brutoweight|zug bruto gewicht|bruttogewicht|max gross weight|gross weight)\b")),
+            ("duzina", new Regex(@"\b(duzina vlaka|duzina voza|train len\w*|trainlength|zuglange)\b")),
+            ("kola", new Regex(@"\b(broj vagona|broj kola|number of wagons?|anzahl der wagen|numar de vagoane|kocsik szama)\b|^(wagons?|vagoni|vagons?|wagen)$")),
+            // v3.3.9 (V13, UID 3090 „AM03 LOADING INSTRUCTIONS“: „loading date: 17/12“) – datum utovara (dan/mesec, godina iz datuma maila)
+            ("utovar", new Regex(@"\b(loading date|date of loading|data di carico|verladedatum|datum utovara|datum ukrcaja)\b")),
+            ("nhm", new Regex(@"^(nhm|goods|roba)\b")),
+            ("predaja", new Regex(@"\b(predvideni datum i vrijeme predaje|predvideni datum i vreme predaje|planned handover|datum predaje|eta)\b")),
+            ("mesto", new Regex(@"\b(kolodvor primopredaje|stanica primopredaje|stanica predaje|handover station|ubergabebahnhof)\b")),
+            ("odgovor", new Regex(@"\b(datum sat i broj vlaka|date time and train number)\b")),
+        };
+
+        private static readonly Regex Datum = new Regex(@"(?<d>\d{1,2})\.\s?(?<mo>\d{1,2})\.\s?(?<g>\d{4})\.?(?:\s*(?:u\s*)?(?<h>\d{1,2})[:.](?<mi>\d{2}))?");
+
+        /// <summary>Otkaz najave („otkaz najave“, „train cancellation“, „Zugkündigung“, „storno“).</summary>
+        internal static bool JeOtkaz(string tekst) =>
+            Regex.IsMatch(TekstUtil.Kljuc(tekst ?? ""), @"\b(otkaz\w*|train cancell?ation|cancell?ation of (the )?train|zugkundigung|zugabsage|storno\w*|anulare tren)\b");
+
+        /// <summary>Izmena najave („PROMJENA PODATAKA / train data change“, „izmena najave“, „kašnjenje“).</summary>
+        internal static bool JeIzmena(string tekst) =>
+            Regex.IsMatch(TekstUtil.Kljuc(tekst ?? ""), @"\b(promjena podataka|promena podataka|train data change|izmjena najave|izmena najave|kasnjenje|delay)\b");
+
+        /// <summary>
+        /// v3.3.9 (V13, #108, UID 3090 „AM03 LOADING INSTRUCTIONS“ + Word obrazac CIM-a): instrukcija / specifikacija za utovar – nije tovarni list; po A je najava
+        /// (posao NAJAVLJENO iz teksta maila, bez provere rubrika). Višejezično.
+        /// </summary>
+        internal static bool JeInstrukcijaZaUtovar(string tekst) =>
+            Regex.IsMatch(TekstUtil.Kljuc(tekst ?? ""), @"\b(loading instructions?|loading specifications?|verladeanweisung\w*|beladeanweisung\w*|istruzion\w* di carico|instructiuni de incarcare|rakodasi utasitas\w*|instrukcij\w* za utovar|uputstv\w* za utovar|upute za utovar|instrukcje zaladunku|instrukcje zaladunkowe)\b");
+
+        /// <summary>Naslov ili tekst maila koji najavljuje prevoz (višejezično; „Status najave“ i „instrukcije“ nisu najava).</summary>
+        internal static bool MozdaNajava(string naslov)
+        {
+            var t = TekstUtil.Kljuc(naslov ?? "");
+            if (Regex.IsMatch(t, @"\b(status najave|instrukc\w*|instruction\w*)\b")) return false;
+            return Regex.IsMatch(t, @"\b(najava vlaka|najava voza|najava|train announcement|pre ?announcement|announcement|aviso|avizo|avizare|zugankundigung|zuganmeldung)\b")
+                   || t.Contains("наява") || t.Contains("најава");
+        }
+
+        /// <summary>
+        /// Stavka iz teksta najave: redovi „natpis | vrednost“ (Excel obrazac) ili „natpis: vrednost“ (tekst maila). Ćelija sa dva datuma u dva reda
+        /// („07.12.2026. 12:00 / 10.12.2026. 10:00“) – važi poslednji (izmena).
+        /// </summary>
+        internal static StavkaNajave IzTeksta(string tekst, string izvor, int godinaMaila = 0)
+        {
+            var s = new StavkaNajave { Izvor = izvor ?? "", GodinaMaila = godinaMaila };
+            var redovi = (tekst ?? "").Replace("\r", "").Split('\n');
+            string poslednje = null;
+            foreach (var red0 in redovi)
+            {
+                var red = red0.Trim();
+                if (red.Length == 0) continue;
+                string natpis, vrednost;
+                var i = red.IndexOf(" | ", StringComparison.Ordinal);
+                // nastavak ćelije u novom redu (drugi datum predaje – izmena)
+                if (i < 0 && poslednje == "predaja" && Regex.IsMatch(red, @"^\d{1,2}\.\s?\d{1,2}\.\s?\d{4}")) { Postavi(s, "predaja", red); continue; }
+                if (i > 0) { natpis = red.Substring(0, i); vrednost = red.Substring(i + 3).Split(new[] { " | " }, StringSplitOptions.None).Select(x => x.Trim()).LastOrDefault(x => x.Length > 0) ?? ""; }
+                else if (Regex.Match(red, @"^(?<n>[^:]{3,80}):\s*(?<v>.+)$") is Match mm && mm.Success) { natpis = mm.Groups["n"].Value; vrednost = mm.Groups["v"].Value.Trim(); }
+                else
+                {
+                    // nastavak ćelije u novom redu (drugi datum predaje)
+                    if (poslednje == "predaja" && Datum.IsMatch(red)) Postavi(s, "predaja", red);
+                    continue;
+                }
+                var k = TekstUtil.Kljuc(natpis).Trim();
+                poslednje = null;
+                foreach (var (polje, rx) in Natpisi)
+                {
+                    if (!rx.IsMatch(k)) continue;
+                    poslednje = polje;
+                    if (vrednost.Length > 0 && TekstUtil.Kljuc(vrednost) != k) Postavi(s, polje, vrednost);
+                    break;
+                }
+            }
+            s.Otkaz = JeOtkaz(PredmetObrasca(tekst));
+            s.Izmena = !s.Otkaz && JeIzmena(PredmetObrasca(tekst));
+            return s;
+        }
+
+        /// <summary>Predmet obrasca („Predmet / Subject:“ i red ispod) – izmena / otkaz.</summary>
+        private static string PredmetObrasca(string tekst)
+        {
+            var r = (tekst ?? "").Replace("\r", "").Split('\n');
+            for (int i = 0; i < r.Length; i++)
+                if (Regex.IsMatch(TekstUtil.Kljuc(r[i]), @"\b(predmet|subject)\b")) return r[i] + " " + (i + 1 < r.Length ? r[i + 1] : "");
+            return "";
+        }
+
+        /// <summary>Formular najave KP (Word/PDF) – iz opisa dokumenta „najava voza 48080: A → B, 5 kola, težina 156t, dužina 105 m, ETA 15.11.2026 02:40 (…)“.</summary>
+        internal static StavkaNajave IzOpisa(string opis, string izvor)
+        {
+            var s = new StavkaNajave { Izvor = izvor ?? "" };
+            var o = opis ?? "";
+            var m = Regex.Match(o, @"najava voza(?: (?<voz>[^:]+))?:\s*(?<od>[^→,]*?)\s*→\s*(?<do>[^,(]*)");
+            if (!m.Success) return s;
+            if (m.Groups["voz"].Success) s.Voz = Regex.Match(m.Groups["voz"].Value, @"\d{2,6}[A-Z]?").Value;
+            if (m.Groups["od"].Value.Trim() != "?") s.Od = m.Groups["od"].Value.Trim();
+            if (m.Groups["do"].Value.Trim() != "?") s.Do = m.Groups["do"].Value.Trim();
+            var k = Regex.Match(o, @"(\d{1,3}) kola"); if (k.Success) s.BrojKola = int.Parse(k.Groups[1].Value);
+            var t = Regex.Match(o, @"težina ([\d.,]+)\s*t"); if (t.Success) s.BrutoT = Broj(t.Groups[1].Value);
+            var du = Regex.Match(o, @"dužina ([\d.,]+)"); if (du.Success) s.DuzinaM = Broj(du.Groups[1].Value);
+            var e = Regex.Match(o, @"ETA[^,(]*"); if (e.Success) Postavi(s, "predaja", e.Value);
+            s.Otkaz = JeOtkaz(o);
+            return s;
+        }
+
+        private static void Postavi(StavkaNajave s, string polje, string v)
+        {
+            v = Regex.Replace(v ?? "", @"\s+", " ").Trim(' ', ':', '-', '–', '|', ';');
+            if (v.Length == 0) return;
+            switch (polje)
+            {
+                case "voz": var vz = Regex.Match(v, @"\b\d{2,6}\s?[A-Z]?\b"); if (vz.Success) s.Voz = vz.Value.Replace(" ", ""); break;
+                case "od": s.Od = v; break;
+                case "do": s.Do = v; break;
+                case "od_drz": s.OdDrzava = v; break;
+                case "do_drz": s.DoDrzava = v; break;
+                case "primalac": s.Primalac = v; break;
+                case "put": s.Put = v; break;
+                case "mesto": s.MestoPredaje = v; break;
+                case "odgovor": s.OdgovorSledeceg = v; break;
+                case "nhm": var n = Regex.Match(v, @"\b\d{4,8}\b"); if (n.Success) s.Nhm = n.Value; break;
+                case "kola": var k = Regex.Match(v, @"\b\d{1,3}\b"); if (k.Success && int.Parse(k.Value) > 0 && int.Parse(k.Value) <= 80) s.BrojKola = int.Parse(k.Value); break;
+                case "bruto": var b = Broj(Regex.Match(v, @"\d[\d.,]*").Value); if (b.HasValue && b.Value >= 10 && b.Value <= 6000) s.BrutoT = b; break;
+                case "duzina": var d = Broj(Regex.Match(v, @"\d[\d.,]*").Value); if (d.HasValue && d.Value >= 20 && d.Value <= 1500) s.DuzinaM = d; break;
+                case "utovar":
+                    if (s.Predaja.HasValue) break;
+                    var du = Regex.Match(v, @"(?<!\d)(?<d>\d{1,2})\s?[./]\s?(?<mo>\d{1,2})(?:\s?[./]\s?(?<g>\d{2,4}))?(?!\d)");
+                    if (!du.Success) break;
+                    try
+                    {
+                        var god = du.Groups["g"].Success ? int.Parse(du.Groups["g"].Value) : (s.GodinaMaila > 0 ? s.GodinaMaila : DateTime.Today.Year);
+                        if (god < 100) god += 2000;
+                        s.Predaja = new DateTime(god, int.Parse(du.Groups["mo"].Value), int.Parse(du.Groups["d"].Value));
+                        s.PredajaBezSata = true; s.DatumUtovara = true;
+                    }
+                    catch { }
+                    break;
+                case "predaja":
+                    var dm = Datum.Matches(v).Cast<Match>().LastOrDefault();
+                    if (dm == null) break;
+                    try
+                    {
+                        var sat = dm.Groups["h"].Success;
+                        s.Predaja = new DateTime(int.Parse(dm.Groups["g"].Value), int.Parse(dm.Groups["mo"].Value), int.Parse(dm.Groups["d"].Value),
+                            sat ? int.Parse(dm.Groups["h"].Value) : 0, sat ? int.Parse(dm.Groups["mi"].Value) : 0, 0);
+                        s.PredajaBezSata = !sat;
+                    }
+                    catch { }
+                    break;
+            }
+        }
+
+        /// <summary>„2.240“ → 2240, „2240,5“ → 2240,5, „415“ → 415.</summary>
+        internal static decimal? Broj(string v)
+        {
+            v = (v ?? "").Trim().TrimEnd('.', ',');
+            if (v.Length == 0) return null;
+            if (Regex.IsMatch(v, @"^\d{1,3}(\.\d{3})+$")) v = v.Replace(".", "");
+            else v = v.Replace(",", ".");
+            return decimal.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out var x) ? x : (decimal?)null;
+        }
+
+        /// <summary>Delovi prevoznog puta / mesta predaje („Bogojevo/Erdut“, „Šid / Tovarnik“, „Erdut GR./Bogojevo“).</summary>
+        internal static IEnumerable<string> DeloviPuta(string put) =>
+            (put ?? "").Split('/', ',', '-', '–').Select(x => x.Trim()).Where(x => x.Length > 1);
+    }
+}

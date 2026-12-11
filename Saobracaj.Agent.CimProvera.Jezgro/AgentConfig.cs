@@ -137,6 +137,8 @@ namespace Saobracaj.Agent.CimProvera
         public bool UpisUBazu;
         /// <summary>v3.0.3 (3.5, OP_919): izvor upisa u planiranje.tmp* – „Agent“ (podrazumevano) ili „Alat“ (CimRadionica).</summary>
         public string IzvorUpisa = "Agent";
+        /// <summary>v3.3.9 (A, N1–N6): najava voza otvara / menja posao „iz najave – mail“ (podrazumevano uključeno; isključiti sa PosaoIzNajave = false).</summary>
+        public bool PosaoIzNajave = true;
         /// <summary>Konekcija za upis: samo Konekcija.dpapi (DPAPI pod servisnim nalogom) ili CIMPROVERA_KONEKCIJA (ručni test).</summary>
         public string Konekcija;
 
@@ -251,6 +253,7 @@ namespace Saobracaj.Agent.CimProvera
             cfg.Lozinka = Tajna("Lozinka", "CIMPROVERA_LOZINKA");
             cfg.UpisUBazu = B("UpisUBazu", false);
             cfg.IzvorUpisa = Baza.UpisUBazu.NormIzvor(S("IzvorUpisa", "Agent"));
+            cfg.PosaoIzNajave = B("PosaoIzNajave", true);
             // v3.2.3 (B): prilozi po poslu – podrazumevano share na serveru; „-“ = isključeno. Provera i alat uvek zadaju svoj folder (RadniProstor.Konfiguracija).
             var pf = S("PriloziFolder", PodrazumevaniPriloziFolder);
             cfg.PriloziFolder = pf == "-" ? "" : pf;

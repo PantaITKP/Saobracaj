@@ -280,14 +280,15 @@ namespace Saobracaj.Agent.CimProvera
                 {
                     log.Info("  UID " + uid.Id + ": mail nema priloga – preskočeno (BezPriloga).");
                     // v3.0.1 (5): događaji iz teksta maila bez dokumenata se upisuju i vezuju za posao (nit, ID najave, voz, relacija)
-                    if (rez.Dogadjaji.Count > 0) UpisiUBazu(m, uid.Id, u.Folder, null, prilozi, null);
+                    // v3.3.9 (A, N1): i najava u tekstu maila (bez priloga) ide na upis – posao iz najave
+                    if (rez.Dogadjaji.Count > 0 || (cfg.PosaoIzNajave && Citanje.NajavaPosla.MozdaNajava(m.Subject))) UpisiUBazu(m, uid.Id, u.Folder, null, prilozi, null);
                     ps.Status = "BezPriloga"; return Korak.Gotova;
                 }
                 // v3.0.1 (4.1): mail sa samo slikama iz potpisa (logo, baner) nema dokumenata – bez odgovora; slike ne učestvuju u ponavljanju
                 if (prilozi.All(p => Raspakivanje.Ukras(p.ime, p.sadrzaj) != null))
                 {
                     log.Info("  UID " + uid.Id + ": samo slike iz potpisa (" + prilozi.Count + ") – nema dokumenata, bez odgovora.");
-                    if (rez.Dogadjaji.Count > 0) UpisiUBazu(m, uid.Id, u.Folder, null, new List<(string, byte[])>(), null);
+                    if (rez.Dogadjaji.Count > 0 || (cfg.PosaoIzNajave && Citanje.NajavaPosla.MozdaNajava(m.Subject))) UpisiUBazu(m, uid.Id, u.Folder, null, new List<(string, byte[])>(), null);
                     ps.Status = "SamoPotpis"; return Korak.Gotova;
                 }
                 ps.HesPriloga = Prilog.Sha256(prilozi.SelectMany(p => p.sadrzaj).ToArray()).Substring(0, 16);
@@ -360,7 +361,7 @@ namespace Saobracaj.Agent.CimProvera
                 var pocetakProvere = DateTime.Now;
                 // v3.0.3: grupe NHM iz tarife (tmpNHM) pre prve provere – vrsta dokumenta ne računa nepostojeću šifru (OCR šum) kao znak
                 if (Pravila.Provere.NhmGrupe == null && cfg.UpisUBazu && !dryRun && !string.IsNullOrEmpty(cfg.Konekcija))
-                    try { Upis = Upis ?? new Baza.UpisUBazu(cfg.Konekcija, log, pravila.Kp) { Izvor = cfg.IzvorUpisa, PriloziFolder = cfg.PriloziFolder }; Upis.UcitajSifarnike(); }
+                    try { Upis = Upis ?? new Baza.UpisUBazu(cfg.Konekcija, log, pravila.Kp) { Izvor = cfg.IzvorUpisa, PriloziFolder = cfg.PriloziFolder, PosaoIzNajave = cfg.PosaoIzNajave }; Upis.UcitajSifarnike(); }
                     catch (Exception ex) { log.Upozorenje("Šifarnici nisu učitani pre provere (NHM tarifa): " + ex.Message); }
                 // v3.3.6 (A3): bezbedni režim – prilog pri kom je proces pao u ranijem pokušaju se preskače; prilog koji se čita upisuje se u stanje pre OCR-a
                 obrada.PreskociPriloge = new HashSet<string>(ps?.PriloziPad ?? new List<string>());
@@ -529,7 +530,7 @@ namespace Saobracaj.Agent.CimProvera
             {
                 try
                 {
-                    Upis = Upis ?? new Baza.UpisUBazu(cfg.Konekcija, log, pravila.Kp) { Izvor = cfg.IzvorUpisa, PriloziFolder = cfg.PriloziFolder };
+                    Upis = Upis ?? new Baza.UpisUBazu(cfg.Konekcija, log, pravila.Kp) { Izvor = cfg.IzvorUpisa, PriloziFolder = cfg.PriloziFolder, PosaoIzNajave = cfg.PosaoIzNajave };
                     var ishod = Upis.Upisi(new Baza.MailZaUpis
                     {
                         MessageId = m.MessageId ?? "", Uid = uid, Sanduce = cfg.Nalog + "|" + folder, Posiljalac = m.From.Mailboxes.FirstOrDefault()?.Address ?? "",
@@ -578,15 +579,20 @@ namespace Saobracaj.Agent.CimProvera
         /// </summary>
         /// v3.3.7 (K29, UID 2656 Konzul: 2 kola odbačena zbog kontrolne cifre, „Ukupno“ 28, teretnica 26 – „bez bitnog INTERNO“): odbačena kola i razlika broja kola
         /// spiska i teretnice / posla, razlika masa CIT 23 ↔ r25 > 0,5 % (1.1.2) i nepotpun CIT 23 su bitni – interna poruka se šalje.
+        /// <summary>v3.3.9 (B4, UID 2955 / 2964 – 3703: „Par 3703 + 2610 nije spojen … 0/21 kola“ u svakom mailu): nespojen par / predlog para ide samo u noćnu proveru i dnevni sažetak.</summary>
+        internal static bool PorukaNespojenogPara(string x) =>
+            x != null && System.Text.RegularExpressions.Regex.IsMatch(x, @"^(Par poslova \d+ \+ \d+.*nije spojen|Predlog para \d+ \+ \d+|Posao \d+: više kandidata za par)");
+
         internal static bool BitnoInterno(string x) =>
-            x != null && System.Text.RegularExpressions.Regex.IsMatch(x, @"izmena nije upisana|nije upisan u posao|drugi tovarni list|pripojen|spojen|Predlog para|čeka tovarni list|čekajući CIT 7|nije sabran|nije primenjen|više kandidata"
+            x != null && !PorukaNespojenogPara(x) && System.Text.RegularExpressions.Regex.IsMatch(x, @"izmena nije upisana|nije upisan u posao|drugi tovarni list|pripojen|spojen|Predlog para|čeka tovarni list|čekajući CIT 7|nije sabran|nije primenjen|više kandidata"
                 + @"|kontrolna cifra UIC|nije broj kola|≠ stavki|invarijanta|razlikuju za više od 0,5 %|CIT 23 nepotpun|nepotpun spisak|nedostaju na spisku|čeka CIT 23|Ukupno na spisku ne odgovara"
                 // v3.3.8 (W5, W1, B1, B2): teretnica bez posla (odluka 1.12. – uvek uz INTERNO), prilog nije sačuvan u folder posla, instrukcija za CIM,
                 // partner po najbližem nazivu, početna teretnica nije upisana
                 + @"|spisak bez posla|upisan bez posla|nije u folderu posla|nije dostupan|Instrukcija za CIM|najbližem nazivu|početna teretnica iz r18/r21 nije upisana|zamenio je početnu teretnicu");
 
         /// <summary>v3.3.0 (J1): nov posao bez izmena i bez bitnog INTERNO („0 izmena“) – interni mail „Ažuriran posao“ se ne šalje.</summary>
-        internal static bool NovBezIzmena(Baza.IshodUpisa iu) => iu != null && iu.Promene.Count == 0 && iu.IzmenjenihPoslova == 0 && !iu.Interno.Any(BitnoInterno);
+        /// v3.3.9 (B4): i izmenjen posao bez ijedne upisane izmene („Ažuriran posao (0 izmena)“) – šalje se samo uz izmenu ili bitno INTERNO.
+        internal static bool NovBezIzmena(Baza.IshodUpisa iu) => iu != null && iu.Promene.Count == 0 && !iu.Interno.Any(BitnoInterno);
 
         private void PosaljiInternoAzurirano(MimeMessage m, Baza.IshodUpisa iu)
         {
@@ -599,7 +605,7 @@ namespace Saobracaj.Agent.CimProvera
                 var od = m.From.Mailboxes.FirstOrDefault()?.Address ?? "";
                 var telo = "INTERNO – " + (iu.Promene.Count > 0 ? "ažuriran posao" : "upis posla") + " (pošiljaocu ništa). Mail „" + m.Subject + "“ (" + od + ", " + m.Date.LocalDateTime.ToString("dd.MM. HH:mm") + ")"
                            + (iu.Promene.Count > 0 ? ": nova verzija priloga je ažurirala posao:" + Environment.NewLine + string.Join(Environment.NewLine, iu.Promene.Take(30).Select(x => "  - " + x)) : ".")
-                           + (iu.Interno.Count > 0 ? Environment.NewLine + Environment.NewLine + "INTERNO: " + string.Join("; ", iu.Interno.Distinct()) : "")
+                           + (iu.Interno.Any(x => !PorukaNespojenogPara(x)) ? Environment.NewLine + Environment.NewLine + "INTERNO: " + string.Join("; ", iu.Interno.Where(x => !PorukaNespojenogPara(x)).Distinct()) : "")
                            + (iu.Napomene.Count > 0 ? Environment.NewLine + Environment.NewLine + "Napomene: " + string.Join("; ", iu.Napomene.Distinct().Take(10)) : "");
                 Posalji("azurirano", Slanje.Nova(cfg, new[] { cfg.IzvestajAdresa }, null, "[INTERNO] Ažuriran posao – " + m.Subject, telo));
                 log.Info("  interna poruka o ažuriranom poslu poslata (" + iu.Promene.Count + " izmena).");
