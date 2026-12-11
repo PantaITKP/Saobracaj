@@ -1,4 +1,5 @@
-using System;
+﻿using System;
+using System.Data;
 using System.Drawing;
 using System.Linq;
 using System.Windows.Forms;
@@ -22,11 +23,13 @@ namespace Saobracaj.Planiranje.Forme
             kartOsobe.Polje(new Label { Text = "Pretraga po imenu" }, txtIme);
             kartOsobe.Polje(new Label { Text = "Stanica" }, cbStanica);
             kartOsobe.Cekiranja(cekUloge);
-            kartOsobe.Tekst(new Label { Text = "Uloge: prikazuje se radnik sa bilo kojom čekiranom ulogom; bez čekiranja – sve. Stanica: matična, stanica na terenu ili stanica premeštaja i terena po periodu (od danas). Klik na zaglavlje Šifra / Radnik: sortiranje i filter. Zaglavlja: plavo Uloge, zeleno Stanica, žuto Status. Uklanjanje radnika je odčekiranje „Aktivan“." });
+            kartOsobe.Tekst(new Label { Text = "Uloge: prikazuje se radnik sa bilo kojom čekiranom ulogom; bez čekiranja – sve. Stanica: matična, stanica na terenu ili stanica premeštaja i terena po periodu (od danas). Klik na zaglavlje: filter (Šifra, Radnik, Turnus i sortiranje). Turnus: prazno = bez turnusa; datum početka se određuje pri generisanju po mesecu. Teren: čekiranje otvara unos terena, dupli klik na „Stanica na terenu“ ga menja; narandžast red = Teren bez važećeg perioda. Desni klik: Prikaži turnus. Uklanjanje radnika je odčekiranje „Aktivan“. Odsustva: panel izabranog radnika (godišnji, slobodan, lekarski, bolovanje, ostalo); Smena danas / sutra prikazuje odsustvo. Radnik crveno = lekarski istekao (ne planira se), narandžasto = ističe za " + DanaDoIsteka + " dana ili manje." });
             kartOsobe.Dugmad(
                 EkranOP.Dugme("Sačuvaj", (s, e) => SacuvajOsobe()),
                 EkranOP.Dugme("Dodaj radnika", (s, e) => { var _ = DodajRadnika(); }),
                 EkranOP.Dugme("Osveži", (s, e) => { var _ = Osvezi(); }),
+                EkranOP.Dugme("Premeštaj", (s, e) => OtvoriPremestaj()),
+                EkranOP.Dugme("Odsustva", (s, e) => { var _ = OtvoriOdsustva(); }),
                 EkranOP.Dugme("Gantogram osoblja", (s, e) => OtvoriGantogram()));
             cbPrikaz.SelectedIndexChanged += (s, e) => PrimeniFilter();
             txtIme.TextChanged += (s, e) => PrimeniFilter();
@@ -36,19 +39,25 @@ namespace Saobracaj.Planiranje.Forme
             var filterZaglavlja = Saobracaj.Agenti_jobs.GridColumnFilters.Za(tabOsoblje);
             if (filterZaglavlja != null)
             {
-                filterZaglavlja.MozeSortiranje = c => c.Name == "DeSifra" || c.Name == "Naziv";
+                filterZaglavlja.MozeSortiranje = c => c.Name == "DeSifra" || c.Name == "Naziv" || c == cmbTurnus || c.Name == "SmenaDanas" || c.Name == "SmenaSutra";
                 filterZaglavlja.Sortiraj = SortirajOsobe;
+                filterZaglavlja.Prikaz = PrikazZaFilter;
             }
 
             // Kolone definiše forma, jednom, pre prvog učitavanja; grid ih ne pravi iz izvora podataka, pa se sirovi ID-jevi
             // (MaticnaStanicaID, TerenStanicaID), RowVer, StatusDelavci i Izmenio nikad ne prikazuju.
             DefinisiKoloneOsoba();
-            tabOsoblje.SelectionChanged += (s, e) => { if (tabOsoblje.SelectedRows.Count > 0) { var _ = PrikaziOsobu(); } };
+            tabOsoblje.SelectionChanged += (s, e) =>
+            {
+                if (panelPeriod != null && panelPeriod.Visible) BeginInvoke((Action)ProveriIzborPanela);
+                if (tabOsoblje.SelectedRows.Count > 0) { var _ = PrikaziOsobu(); }
+            };
             tabOsoblje.DataBindingComplete += (s, e) =>
             {
                 tabOsoblje.ReadOnly = false;
                 foreach (DataGridViewColumn c in tabOsoblje.Columns)
-                    c.ReadOnly = !(CekiranjaOsobe.Contains(c.Name) || c == cmbMaticna || c == cmbTeren || c.Name == "Napomena");
+                    c.ReadOnly = !(CekiranjaOsobe.Contains(c.Name) || c == cmbMaticna || (c == cmbTurnus && OsobljeRepo.ImaTurnus) || c.Name == "Napomena"
+                                   || (c == cmbTeren && !OsobljeStanicaRepo.Postoji));
                 if (e.ListChangedType == System.ComponentModel.ListChangedType.Reset) PrimeniFilter();
             };
             // Čekiranje i izbor iz combo-a moraju odmah da uđu u izvor podataka, da bi Sačuvaj video izmenu.
@@ -61,8 +70,41 @@ namespace Saobracaj.Planiranje.Forme
             {
                 if (e.RowIndex >= 0 && tabOsoblje.Columns[e.ColumnIndex] == cmbTeren && !TerenCekiran(e.RowIndex)) e.Cancel = true;
             };
+            // Stanica na terenu se menja kroz panel (usklađena sa zapisom TEREN): dupli klik kod radnika na terenu.
+            tabOsoblje.CellDoubleClick += (s, e) =>
+            {
+                if (e.RowIndex < 0 || e.ColumnIndex < 0 || tabOsoblje.Columns[e.ColumnIndex] != cmbTeren || !TerenCekiran(e.RowIndex)) return;
+                OtvoriTeren(RedGrida(tabOsoblje, e.RowIndex), false);
+            };
+            // Desni klik na red: Prikaži turnus.
+            var meni = new ContextMenuStrip();
+            ToolStripItem prikaziTurnus = meni.Items.Add("Prikaži turnus", null, (s, e) => PrikaziTurnus());
+            tabOsoblje.CellMouseDown += (s, e) =>
+            {
+                if (e.Button != MouseButtons.Right || e.RowIndex < 0 || e.ColumnIndex < 0 || !tabOsoblje.Rows[e.RowIndex].Visible) return;
+                if (!tabOsoblje.Rows[e.RowIndex].Selected) tabOsoblje.CurrentCell = tabOsoblje.Rows[e.RowIndex].Cells["Naziv"];
+                DataRow r = RedGrida(tabOsoblje, e.RowIndex);
+                prikaziTurnus.Enabled = r != null && !r.IsNull("TurnusID");
+                meni.Show(Cursor.Position);
+            };
             tabOsoblje.CellFormatting += (s, e) =>
             {
+                DataRow red = RedGrida(tabOsoblje, e.RowIndex);
+                if (red != null && e.ColumnIndex >= 0 && (tabOsoblje.Columns[e.ColumnIndex].Name == "SmenaDanas" || tabOsoblje.Columns[e.ColumnIndex].Name == "SmenaSutra"))
+                {
+                    BojaSmene(red, tabOsoblje.Columns[e.ColumnIndex].Name + "Tip", e.CellStyle);
+                    return;
+                }
+                if (red != null && e.ColumnIndex >= 0 && tabOsoblje.Columns[e.ColumnIndex].Name == "Naziv")
+                {
+                    BojaLekarskog(red, e.CellStyle);
+                    return;
+                }
+                if (red != null && TerenBezPerioda(red))
+                {
+                    e.CellStyle.BackColor = BojaTerenIstekao;
+                    e.CellStyle.SelectionBackColor = BojaTerenIstekaoIzabran;
+                }
                 // Red bez Terena: ćelija „Stanica na terenu“ je prazna, siva i ne može da se menja (CellBeginEdit).
                 if (e.RowIndex >= 0 && e.ColumnIndex >= 0 && tabOsoblje.Columns[e.ColumnIndex] == cmbTeren && !TerenCekiran(e.RowIndex))
                 {
@@ -152,24 +194,30 @@ namespace Saobracaj.Planiranje.Forme
             var s4 = new TabPage("Zdravstveni pregledi");
             var s5 = new TabPage("Smene");
             EkranOP.Strana(s0, kartOsobe, tabOsoblje);
-            // Ispod radnika: periodi premeštaja i terena izabranog radnika (pravilo 8.14), po uzoru na dodelu turnusa.
+            // Ispod radnika: periodi premeštaja i terena izabranog radnika (pravilo 8.14). Panel je sakriven; otvara ga dugme
+            // „Premeštaj“ (Vrsta = Premeštaj) ili čekiranje Terena / dupli klik na „Stanica na terenu“ (Vrsta = Teren).
             poljaPeriod.Izbor("StanicaID", "Stanica")
                 .Datum("Od", "Od")
                 .Datum("Do", "Do", moguPrazno: true)
                 .IzborVrednosti("Vrsta", "Vrsta", "Premeštaj", "Teren")
                 .Tekst("Napomena", "Napomena")
                 .Dugmad(
-                    EkranOP.Dugme("Dodaj period", (s, e) => DodajPeriod()),
+                    EkranOP.Dugme("Potvrdi", (s, e) => PotvrdiPeriod()),
+                    EkranOP.Dugme("Otkaži", (s, e) => OtkaziPeriod()),
                     EkranOP.Dugme("Obriši period", (s, e) => ObrisiPeriod()));
+            poljaPeriod.Kartica.Tekst(lblPeriod);
             poljaPeriod.Kartica.Tekst(new Label { Text = "Dok period traje, matična stanica radnika je stanica iz perioda (ponuda osoblja, „Samo domicilna“, gantogram). Prazno „Do“ = do daljeg. Preklopljeni periodi istog radnika se skraćuju." });
-            var periodi = new Panel { Dock = DockStyle.Bottom, Height = Theme.Dp(250) };
+            var periodi = new Panel { Dock = DockStyle.Bottom, Height = Theme.Dp(270), Visible = false };
+            panelPeriod = periodi;
             tabPeriodi.Dock = DockStyle.Fill;
             periodi.Controls.Add(tabPeriodi);
             poljaPeriod.Kartica.Dock = DockStyle.Top;
             periodi.Controls.Add(poljaPeriod.Kartica);
             periodi.Resize += (s, e) => { if (periodi.ClientSize.Width > 0) poljaPeriod.Kartica.Height = poljaPeriod.Kartica.Rasporedi(periodi.ClientSize.Width); };
-            s0.Controls.Add(new Splitter { Dock = DockStyle.Bottom, Height = Theme.Dp(4) });
+            splitPeriod = new Splitter { Dock = DockStyle.Bottom, Height = Theme.Dp(4), Visible = false };
+            s0.Controls.Add(splitPeriod);
             s0.Controls.Add(periodi);
+            NapraviPanelOdsustva(s0);
             s1.Controls.Add(unutra);
             s1.Controls.Add(kartKval);
             s1.Resize += (s, e) => { if (s1.ClientSize.Width > 0) kartKval.Height = kartKval.Rasporedi(s1.ClientSize.Width); };
@@ -177,7 +225,8 @@ namespace Saobracaj.Planiranje.Forme
             EkranOP.Strana(s3, poljaOdsustvo.Kartica, tabOdsustva);
             EkranOP.Strana(s4, kartPregledi, tabPregledi.Grid);
             EkranOP.Strana(s5, kartSmene, tabSmene.Grid);
-            tabovi.TabPages.AddRange(new[] { s0, s1, s2, s3, s4, s5 });
+            // Stari tab „Turnus“ (dodela sa datumima, OP_OsobljeTurnus) se ne prikazuje: turnus je kolona na tabu Osobe, a plan je na formi Turnusi.
+            tabovi.TabPages.AddRange(new[] { s0, s1, s3, s4, s5 });
             // Preostali dani i periodi smena zavise od današnjeg datuma, pa se tabela puni pri svakom otvaranju taba.
             tabovi.Selected += (s, e) =>
             {
@@ -189,7 +238,12 @@ namespace Saobracaj.Planiranje.Forme
             {
                 if (ImaNesacuvano() && !EkranOP.Potvrdi(this, "Imate nesačuvane izmene. Zatvoriti formu bez čuvanja?")) e.Cancel = true;
             };
-            Load += (s, e) => { var _ = Osvezi(); };
+            // OP_065: pri otvaranju se oznake odsustva u planu turnusa usklađuju sa evidencijom (tiho, greška u log), pa se prikaz učitava.
+            Load += async (s, e) =>
+            {
+                await System.Threading.Tasks.Task.Run(() => TurnusPlanRepo.UskladiOdsustvaTiho(DateTime.Now, Saobracaj.Agenti_jobs.OperationalDiagnostics.Write));
+                var _ = Osvezi();
+            };
             izgled.Zavrsi(tabovi, 1300, 820);
         }
 
@@ -197,7 +251,10 @@ namespace Saobracaj.Planiranje.Forme
         private static readonly Color BojaUloge = ColorTranslator.FromHtml("#D6E4F5");
         private static readonly Color BojaStanica = ColorTranslator.FromHtml("#D9EED9");
         private static readonly Color BojaStatus = ColorTranslator.FromHtml("#F5EBC9");
+        private static readonly Color BojaTurnus = ColorTranslator.FromHtml("#E6DDF3");
         private static readonly Color BojaNeaktivno = ColorTranslator.FromHtml("#ECECEC");
+        private static readonly Color BojaTerenIstekao = ColorTranslator.FromHtml("#FFD8A8");
+        private static readonly Color BojaTerenIstekaoIzabran = ColorTranslator.FromHtml("#F0A860");
 
         // Kolone taba Osobe, redom prikaza: Šifra, Radnik (zamrznute), Aktivan, Matična stanica, Teren, Stanica na terenu,
         // uloge, ostala čekiranja, Napomena. Ime kolone = ime polja u podacima (osim combo kolona cmbMaticna / cmbTeren).
@@ -212,6 +269,11 @@ namespace Saobracaj.Planiranje.Forme
 
             tabOsoblje.Columns.Add(tekst("DeSifra", "Šifra", 70));
             tabOsoblje.Columns.Add(tekst("Naziv", "Radnik", 210));
+            // Turnus odmah posle radnika (OP_OsobljePlan.TurnusID, čuva se dugmetom Sačuvaj).
+            tabOsoblje.Columns.Add(cmbTurnus);
+            // Smena danas i sutra iz plana turnusa (OP_TurnusPlanDan), samo za čitanje; boja kao na gantogramu plana.
+            tabOsoblje.Columns.Add(tekst("SmenaDanas", "Smena danas", 95));
+            tabOsoblje.Columns.Add(tekst("SmenaSutra", "Smena sutra", 95));
             tabOsoblje.Columns.Add(cek("Aktivan", "Aktivan"));
             tabOsoblje.Columns.Add(cmbMaticna);
             tabOsoblje.Columns.Add(cek("Teren", "Teren"));
@@ -232,11 +294,48 @@ namespace Saobracaj.Planiranje.Forme
             {
                 Color? b = OsobljeRepo.KoloneUloga.Contains(c.Name) ? BojaUloge
                     : c == cmbMaticna || c == cmbTeren || c.Name == "Teren" ? BojaStanica
+                    : c == cmbTurnus || c.Name == "SmenaDanas" || c.Name == "SmenaSutra" ? BojaTurnus
                     : new[] { "Aktivan", "Auto", "SamoDomicilna", "Lekarski", "PeriodicniIspit", "Skolovanje" }.Contains(c.Name) ? BojaStatus
                     : (Color?)null;
                 if (b.HasValue) c.HeaderCell.Style.BackColor = b.Value;
             }
             tabOsoblje.Columns["Naziv"].Frozen = true;   // zamrzava i Šifru levo od nje
+        }
+
+        // Smena danas / sutra: boja tipa kao na gantogramu plana turnusa; otkazano svetlo crveno, dan ili noć bez izbora svetlo žuto.
+        private static readonly Color BojaSmeneOtkazano = ColorTranslator.FromHtml("#F3B8C0");
+        private static readonly Color BojaSmeneIzbor = ColorTranslator.FromHtml("#FFF0B3");
+
+        private static void BojaSmene(DataRow red, string kolonaTipa, DataGridViewCellStyle stil)
+        {
+            // Odsustvo (OP_064): boja vrste odsustva kao na gantogramu plana.
+            string kolonaOds = kolonaTipa.Replace("Tip", "Ods");
+            if (red.Table.Columns.Contains(kolonaOds) && !red.IsNull(kolonaOds) && Convert.ToString(red[kolonaOds]).Trim().Length > 0)
+            {
+                Color a = BojaOdsustva(Convert.ToString(red[kolonaOds]).Trim());
+                stil.BackColor = stil.SelectionBackColor = a;
+                stil.ForeColor = stil.SelectionForeColor = a.GetBrightness() < 0.6f ? Color.White : Theme.Tekst;
+                return;
+            }
+            if (!red.Table.Columns.Contains(kolonaTipa) || red.IsNull(kolonaTipa)) return;
+            string t = Convert.ToString(red[kolonaTipa]).Trim();
+            if (t.Length == 0) return;
+            Color b = t[0] == 'X' ? BojaSmeneOtkazano : t[0] == 'I' ? BojaSmeneIzbor : Saobracaj.Planiranje.Kontrole.PrikazTurnusa.Boja(t[0]);
+            stil.BackColor = stil.SelectionBackColor = b;
+            stil.ForeColor = stil.SelectionForeColor = b.GetBrightness() < 0.45f ? Color.White : Theme.Tekst;
+        }
+
+        private static Color BojaOdsustva(string kod)
+        {
+            switch (kod)
+            {
+                case "GO": return Saobracaj.Planiranje.Kontrole.PlanTurnusaPanel.BojaGO;
+                case "SD": return Saobracaj.Planiranje.Kontrole.PlanTurnusaPanel.BojaSD;
+                case "LP": return ColorTranslator.FromHtml("#F6D5D5");
+                case "BO": return Saobracaj.Planiranje.Kontrole.PlanTurnusaPanel.BojaBO;
+                case "IL": case "IP": return Saobracaj.Planiranje.Kontrole.PlanTurnusaPanel.BojaIstek;
+                default: return Saobracaj.Planiranje.Kontrole.PlanTurnusaPanel.BojaOS;
+            }
         }
 
         // Boje kao kod rokova kvalifikacija u matrici: crveno je bez važećeg pregleda, žuto ističe uskoro.

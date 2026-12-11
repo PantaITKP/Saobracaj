@@ -1,0 +1,613 @@
+using System;
+using System.Collections.Generic;
+using System.Data;
+using System.Drawing;
+using System.Globalization;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using Saobracaj.Agenti_jobs;
+using Saobracaj.Planiranje.Kontrole;
+using Saobracaj.Planiranje.Podaci;
+using Saobracaj.Planiranje.Pravila;
+using Saobracaj.Tema;
+using Saobracaj.Tema.Controls;
+
+namespace Saobracaj.Planiranje.Forme
+{
+    // Tabovi Generisanje i Pregled (KP-26-12-09-Turnusi generisanje):
+    //  - Generisanje: matična stanica, datum početka (OP_TurnusStanica), „Generiši (tekući + sledeći mesec)“, gantogram plana sa izmenama
+    //    (desni klik: dan / noć, potvrdi, otkaži, vrati na plan, napomena; ± pomak radnika) i proverom ograničenja nad stvarnim planom;
+    //  - Pregled: prošli meseci po stanici u trenutku generisanja, samo čitanje.
+    public partial class frmOPTurnusi
+    {
+        private static readonly CultureInfo SrpskiPlan = CultureInfo.GetCultureInfo("sr-Latn-RS");
+
+        private readonly ComboBox cmbStanicaPlana = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 300 };
+        private readonly DateTimePicker dtPocetakPlana = new DateTimePicker { Format = DateTimePickerFormat.Custom, CustomFormat = "dd.MM.yyyy", Width = 110 };
+        private readonly ComboBox cmbUloga = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 110 };
+        private readonly Label lblStanjePlana = new Label { AutoSize = true };
+        private readonly PlanTurnusaPanel planGen = new PlanTurnusaPanel();
+        private readonly List<Control> dugmadPlana = new List<Control>();
+        private bool punimStanicePlana;
+        private bool imaPlan;
+        private TurnusPlanRepo.PodaciPrikaza podaciGen;
+
+        // Ručne izmene predloga (KP-26-12-10): pomeranje ◀ ▶, zamena prevlačenjem, poništavanje u sesiji forme.
+        private readonly Button btnPomeriLevo = EkranOP.Dugme("◀ Pomeri", null);
+        private readonly Button btnPomeriDesno = EkranOP.Dugme("Pomeri ▶", null);
+        private readonly Button btnPonisti = EkranOP.Dugme("Poništi (Ctrl+Z)", null);
+        private readonly Button btnPonovi = EkranOP.Dugme("Ponovi (Ctrl+Y)", null);
+        private readonly Label lblIzmena = new Label { AutoSize = true };
+        private readonly Stack<StanjePlana> ponistiPlan = new Stack<StanjePlana>();
+        private readonly Stack<StanjePlana> ponoviPlan = new Stack<StanjePlana>();
+        private Obim? obimPomeranja, obimZamene;     // „Ne pitaj ponovo u ovoj sesiji“
+        private bool radiIzmena;
+
+        private enum Obim { Odustao, OdOvogDana, SamoOvajDan }
+
+        private readonly ComboBox cmbMesecPregleda = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 160 };
+        private readonly ComboBox cmbStanicaPregleda = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 240 };
+        private readonly PlanTurnusaPanel planPregled = new PlanTurnusaPanel { PraznaPoruka = "Nema plana za izabrani mesec i stanicu." };
+        private bool punimPregled;
+
+        private static DateTime Danas { get { return DateTime.Today; } }
+        private static DateTime Sada { get { return DateTime.Now; } }
+
+        private sealed class StavkaMeseca
+        {
+            internal DateTime Mesec;
+            public override string ToString() { return SrpskiPlan.DateTimeFormat.GetMonthName(Mesec.Month) + " " + Mesec.Year; }
+        }
+
+        private sealed class StavkaStanice
+        {
+            internal int ID;
+            internal string Naziv;
+            public override string ToString() { return Naziv; }
+        }
+
+        // ---------- Izgled ----------
+
+        private Control NapraviTabGenerisanje()
+        {
+            var kart = new KarticaPolja("Generisanje plana po matičnoj stanici");
+            cmbUloga.Items.AddRange(new object[] { "Planer", "Radnik" });
+            cmbUloga.SelectedIndex = 0;
+            kart.Polje(new Label { Text = "Matična stanica" }, cmbStanicaPlana);
+            kart.Polje(new Label { Text = "Datum početka" }, dtPocetakPlana);
+            kart.Polje(new Label { Text = "Promenu traži" }, cmbUloga);
+            Control[] d =
+            {
+                EkranOP.Dugme("Generiši (tekući + sledeći mesec)", (s, e) => { var _ = GenerisiPlan(); }),
+                EkranOP.Dugme("Osveži", (s, e) => { var _ = OsveziStanicePlana(); }),
+                EkranOP.Dugme("Osveži odsustva", (s, e) => { var _ = OsveziOdsustva(); })
+            };
+            dugmadPlana.AddRange(d);
+            kart.Dugmad(d);
+            btnPomeriLevo.Click += (s, e) => PomeriIzabrano(-1);
+            btnPomeriDesno.Click += (s, e) => PomeriIzabrano(1);
+            btnPonisti.Click += (s, e) => { var _ = VratiIzmenu(ponistiPlan, ponoviPlan); };
+            btnPonovi.Click += (s, e) => { var _ = VratiIzmenu(ponoviPlan, ponistiPlan); };
+            kart.Dugmad(btnPomeriLevo, btnPomeriDesno, btnPonisti, btnPonovi);
+            kart.Tekst(lblStanjePlana);
+            kart.Tekst(lblIzmena);
+            kart.Tekst(new Label { Text = "Klik bira dan; ◀ ▶ ili Ctrl+← / Ctrl+→ pomeraju smenu, prevlačenje levo/desno pomera za više dana, prevlačenje na drugog radnika menja smene. " +
+                                         "Posle izmene: „od ovog dana nadalje“ (turnus radnika nastavlja od nove pozicije, i u dopuni narednih meseci) ili „samo ovaj dan“. " +
+                                         "Prošli dani i današnja smena koja je počela su zaključani. Ctrl+Z / Ctrl+Y poništavaju i ponavljaju izmene do zatvaranja forme. " +
+                                         "Desni klik: promeni u → (pravilo dana; Ctrl / Shift + klik bira više dana radnika), dan / noć, potvrdi, otkaži, vrati na plan, vrati na predlog od ovog dana, napomena, " +
+                                         "odsustvo (godišnji, slobodan, lekarski, bolovanje, ostalo). Ručno promenjen dan (tačka) ne prepisuju generisanje, dopuna, pomeranje ni odsustva. " +
+                                         "Šrafirano sa isprekidanim okvirom = odsustvo zahtevano, nije odobreno (smena ostaje); „Osveži odsustva“ usklađuje plan sa odobrenim odsustvima. " +
+                                         "Dan odsustva nema smenu (ciklus teče dalje), ne hvata se i na njega se ne prevlači; crven / narandžast radnik = lekarski istekao / ističe u 30 dana. " +
+                                         "Narandžast okvir = prekršaj ograničenja (upozorenje), ljubičast = ručna izmena koja se ne slaže sa predlogom; red D / N dole: crveno = dan bez dnevne ili noćne." });
+            cmbStanicaPlana.SelectedIndexChanged += (s, e) => { if (!punimStanicePlana) { PostaviDatumStanice(); var _ = OsveziPlan(); } };
+            planGen.Uredjivanje = true;
+            planGen.DesniKlik += MeniDana;
+            planGen.PomakKlik += (red, smer) => { var _ = PromeniPomak(red, smer); };
+            planGen.IzborPromenjen += AzurirajDugmadIzmene;
+            planGen.OpisCilja = OpisCilja;
+            planGen.ZabranaCilja = ZabranaCilja;
+            planGen.Prevuceno += (izRed, izDan, uRed, uDan) => { var _ = Prevuceno(izRed, izDan, uRed, uDan); };
+            planGen.Precica += k =>
+            {
+                if (k == Keys.Left) PomeriIzabrano(-1);
+                else if (k == Keys.Right) PomeriIzabrano(1);
+                else if (k == Keys.Z) { var _ = VratiIzmenu(ponistiPlan, ponoviPlan); }
+                else if (k == Keys.Y) { var _ = VratiIzmenu(ponoviPlan, ponistiPlan); }
+            };
+            AzurirajDugmadIzmene();
+            return Strana(kart, planGen);
+        }
+
+        private Control NapraviTabPregled()
+        {
+            var kart = new KarticaPolja("Pregled prošlih meseci");
+            kart.Polje(new Label { Text = "Mesec" }, cmbMesecPregleda);
+            kart.Polje(new Label { Text = "Matična stanica" }, cmbStanicaPregleda);
+            kart.Dugmad(EkranOP.Dugme("Osveži", (s, e) => { var _ = OtvorenPregled(); }));
+            kart.Tekst(new Label { Text = "Samo čitanje. Stanica je ona iz plana u trenutku generisanja (radnik koji je promenio matičnu ostaje u pregledu stare stanice). " +
+                                         "Na kraju reda: odrađene smene (bez otkazanih), otkazane i minimum mesečnog pravila." });
+            cmbMesecPregleda.SelectedIndexChanged += (s, e) => { if (!punimPregled) { var _ = OsveziStanicePregleda(); } };
+            cmbStanicaPregleda.SelectedIndexChanged += (s, e) => { if (!punimPregled) { var _ = OsveziPregled(); } };
+            return Strana(kart, planPregled);
+        }
+
+        // Kartica gore, gantogram u sredini, legenda dole.
+        private static Control Strana(KarticaPolja kart, Control sadrzaj)
+        {
+            var p = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Pozadina };
+            var legenda = new LegendaPlana { Dock = DockStyle.Bottom, Height = Theme.Dp(66) };
+            sadrzaj.Dock = DockStyle.Fill;
+            kart.Dock = DockStyle.Top;
+            p.Controls.Add(sadrzaj);
+            p.Controls.Add(legenda);
+            p.Controls.Add(kart);
+            p.Resize += (s, e) => { if (p.ClientSize.Width > 0) kart.Height = kart.Rasporedi(p.ClientSize.Width); };
+            return p;
+        }
+
+        // ---------- Automatska dopuna ----------
+
+        // Pri otvaranju forme: samo nedostajući dani tekućeg i sledećeg meseca za stanice sa planom; greška samo u log.
+        private async Task DopuniPlanTiho()
+        {
+            try
+            {
+                int n = await Task.Run(() => TurnusPlanRepo.DopuniSve(Danas, OperationalDiagnostics.Write));
+                if (n > 0) OperationalDiagnostics.Write("Turnus plan: forma Turnusi dopunila " + n + " dana.");
+            }
+            catch (Exception ex)
+            {
+                OperationalDiagnostics.Write("Turnus plan (forma Turnusi): " + ex.Message);
+            }
+        }
+
+        // ---------- Generisanje ----------
+
+        private async Task OtvorenGenerisanje()
+        {
+            if (cmbStanicaPlana.Items.Count == 0) await OsveziStanicePlana();
+        }
+
+        private async Task OsveziStanicePlana()
+        {
+            int? izabrana = (cmbStanicaPlana.SelectedItem as StanicaTurnusa)?.ID;
+            await EkranOP.Ucitaj(this, () =>
+            {
+                bool sema = TurnusPlanRepo.ImaPlan();
+                return new { Sema = sema, Stanice = sema ? TurnusPlanRepo.Stanice() : new List<StanicaTurnusa>() };
+            }, p =>
+            {
+                imaPlan = p.Sema;
+                foreach (Control b in dugmadPlana) b.Enabled = imaPlan;
+                if (!imaPlan) { lblStanjePlana.Text = TurnusPlanRepo.PorukaSema; return; }
+                punimStanicePlana = true;
+                try
+                {
+                    cmbStanicaPlana.Items.Clear();
+                    foreach (StanicaTurnusa s in p.Stanice) cmbStanicaPlana.Items.Add(s);
+                    // Izbor ostaje; inače prva stanica sa planom, pa prva sa turnusom.
+                    StanicaTurnusa st = p.Stanice.FirstOrDefault(x => x.ID == izabrana) ?? p.Stanice.FirstOrDefault(x => x.DatumPocetka.HasValue)
+                                        ?? p.Stanice.FirstOrDefault(x => x.SaTurnusom > 0) ?? p.Stanice.FirstOrDefault();
+                    if (st != null) cmbStanicaPlana.SelectedItem = st;
+                }
+                finally { punimStanicePlana = false; }
+                PostaviDatumStanice();
+                var _ = OsveziPlan();
+            });
+        }
+
+        private void PostaviDatumStanice()
+        {
+            var st = cmbStanicaPlana.SelectedItem as StanicaTurnusa;
+            dtPocetakPlana.Value = st != null && st.DatumPocetka.HasValue ? st.DatumPocetka.Value : Danas;
+            lblStanjePlana.Text = st == null ? "Nema stanice sa aktivnim radnicima."
+                : st.DatumPocetka.HasValue ? "Plan postoji od " + st.DatumPocetka.Value.ToString("dd.MM.yyyy.") + "; radnika sa turnusom: " + st.SaTurnusom + "."
+                : "Stanica još nema plan; radnika sa turnusom: " + st.SaTurnusom + ". Generiši upisuje datum početka i pomake.";
+        }
+
+        private async Task OsveziPlan()
+        {
+            var st = cmbStanicaPlana.SelectedItem as StanicaTurnusa;
+            if (st == null || !imaPlan) { planGen.Pokrivenost = null; planGen.Postavi(Danas, 1, Danas, null); return; }
+            DateTime od = TurnusPlanRepo.PrviTekuceg(Danas), @do = TurnusPlanRepo.KrajSledeceg(Danas);
+            await EkranOP.Ucitaj(this, () => TurnusPlanRepo.ZaGenerisanje(st.ID, od, @do), p =>
+            {
+                if (!(cmbStanicaPlana.SelectedItem is StanicaTurnusa) || ((StanicaTurnusa)cmbStanicaPlana.SelectedItem).ID != st.ID) return;
+                podaciGen = p;
+                List<RedPlanaTurnusa> redovi = Redovi(p, od, @do, true, Sada);
+                planGen.Pokrivenost = Pokrivenost(redovi, p, od, @do);
+                planGen.Postavi(od, (@do - od).Days, Danas, redovi);
+            });
+        }
+
+        private async Task GenerisiPlan()
+        {
+            var st = cmbStanicaPlana.SelectedItem as StanicaTurnusa;
+            if (st == null) { EkranOP.Poruka(this, "Izaberite matičnu stanicu."); return; }
+            if (st.SaTurnusom == 0) { EkranOP.Poruka(this, "Stanica nema radnika sa turnusom (Osoblje → kolona Turnus)."); return; }
+            DateTime pocetak = dtPocetakPlana.Value.Date;
+            if (st.DatumPocetka.HasValue && st.DatumPocetka.Value != pocetak &&
+                !EkranOP.Potvrdi(this, "Stanica već ima plan sa datumom početka " + st.DatumPocetka.Value.ToString("dd.MM.yyyy.") + ". Promeniti datum početka na " +
+                                       pocetak.ToString("dd.MM.yyyy.") + "? Budući dani koje je napravio generator biće ponovo izračunati; ručne izmene i prošli dani ostaju."))
+                return;
+            PromenePlana proba = null;
+            await EkranOP.Ucitaj(this, () => TurnusPlanRepo.Proba(st.ID, pocetak, Danas), p => proba = p);
+            if (proba == null) return;
+            if (proba.Promena == 0)
+            {
+                EkranOP.Poruka(this, "Plan je ažuran: nema novih ni izmenjenih dana.");
+                return;
+            }
+            string pitanje = proba.PrvoGenerisanje
+                ? "Prvo generisanje za stanicu „" + st.Naziv + "“ od " + pocetak.ToString("dd.MM.yyyy.") + ": " + proba.Radnika + " radnika, " + proba.Novi.Count + " dana plana do " +
+                  proba.DoIskljucivo.AddDays(-1).ToString("dd.MM.yyyy.") + ". Pomaci se dodeljuju redom po imenu. Nastaviti?"
+                : "Ponovno generisanje menja " + proba.Prepisuje + " " + TurnusStavke.Mnozina(proba.Prepisuje, "postojeći dan", "postojeća dana", "postojećih dana") +
+                  " (izmena " + proba.Izmene.Count + ", uklanjanje " + proba.Brisanje.Count + ") i dodaje " + proba.Novi.Count + " " +
+                  TurnusStavke.Mnozina(proba.Novi.Count, "nov dan", "nova dana", "novih dana") + ". Ručne izmene i prošli dani se ne diraju. Nastaviti?";
+            if (!EkranOP.Potvrdi(this, pitanje)) return;
+            await EkranOP.Ucitaj(this, () => TurnusPlanRepo.Generisi(st.ID, pocetak, Danas), p =>
+                EkranOP.Poruka(this, "Plan upisan: novih dana " + p.Novi.Count + ", izmenjenih " + p.Izmene.Count + ", uklonjenih " + p.Brisanje.Count + ". " +
+                                     "Smene (OP_Smena): upisano / izmenjeno " + p.SmenaUpisano + ", obrisano " + p.SmenaObrisano +
+                                     (p.SmenaPreskoceno > 0 ? ", preskočeno " + p.SmenaPreskoceno + " (na tom danu već postoji ručna ili stara smena)" : "") + "." +
+                                     (p.Odsutnih > 0 ? "\nDana sa odsustvom (bez smene): " + p.Odsutnih + "." : "") +
+                                     (p.RucnaNaOdsustvu.Count > 0 ? "\nRučnih smena na danima odsustva (nisu dirane): " + p.RucnaNaOdsustvu.Count + " – vidi OP_004, provera 42." : "")));
+            await OsveziStanicePlana();
+        }
+
+        // ± pomak: red izmene od danas (ili sutra, ako je današnja smena počela); prošli dani ostaju.
+        private async Task PromeniPomak(RedPlanaTurnusa red, int smer)
+        {
+            if (!red.Pomak.HasValue || red.Ciklus <= 0) { EkranOP.Poruka(this, "Radnik još nema pomak – prvo „Generiši“."); return; }
+            int novi = TurnusPlan.Mod(red.Pomak.Value + smer, red.Ciklus);
+            if (!EkranOP.Potvrdi(this, red.Naziv + ": dan ciklusa " + (red.Pomak.Value + 1) + " → " + (novi + 1) + " od " + red.Ciklus + ", od danas (ili od sutra, ako je današnja smena počela). " +
+                                       "Preračunavaju se samo dani koje je napravio generator; ručne izmene i prošli dani ostaju. Nastaviti?"))
+                return;
+            char uloga = UlogaIzmene;
+            await IzvrsiIzmenu(() => TurnusPlanRepo.PromeniPomakOd(red.DeSifra, smer, uloga, Sada));
+        }
+
+        // ---------- Desni klik na dan ----------
+
+        private char UlogaIzmene { get { return cmbUloga.SelectedIndex == 1 ? TurnusPlan.UlogaRadnik : TurnusPlan.UlogaPlaner; } }
+
+        private PraviloDana PraviloPlana(int id)
+        {
+            if (podaciGen == null) return null;
+            foreach (TurnusDef t in podaciGen.Turnusi.Values)
+                foreach (PraviloDana p in t.Stavke)
+                    if (p.ID == id) return p;
+            return null;
+        }
+
+        private void MeniDana(RedPlanaTurnusa red, DateTime dan, CelijaPlana c, Point gde)
+        {
+            if (c == null) return;
+            var meni = new ContextMenuStrip();
+            bool prosli = dan < Danas;
+            meni.Items.Add(new ToolStripLabel(red.Naziv + " · " + dan.ToString("ddd dd.MM.", SrpskiPlan) + (prosli ? " (prošao dan – samo pregled)" : "")) { Font = new Font(meni.Font, FontStyle.Bold) });
+            meni.Items.Add(new ToolStripLabel("Promenu traži: " + (UlogaIzmene == TurnusPlan.UlogaRadnik ? "radnik" : "planer") + " (izbor gore)"));
+            meni.Items.Add(new ToolStripSeparator());
+            if (c.Odsustvo != null)
+            {
+                meni.Items.Add(new ToolStripLabel("Odsustvo: " + TurnusPlan.NazivOdsustva(c.Odsustvo) + " – smena se ne planira") { ForeColor = PlanTurnusaPanel.BojaGO });
+                meni.Items.Add(new ToolStripSeparator());
+            }
+            if (c.Izbor)
+            {
+                PraviloDana p = PraviloPlana(PlanPravilo(c));
+                foreach (char tip in new[] { 'D', 'N' })
+                {
+                    char ab = TurnusPlan.OznakaZaTip(p, tip);
+                    var st = (ToolStripMenuItem)meni.Items.Add(tip == 'D' ? "Dnevna" : "Noćna", null, (s, e) => { var _ = IzmeniDan(c, TurnusPlanRepo.RadnjaIzbor, ab, null); });
+                    st.Enabled = !prosli && ab != '\0' && c.Odsustvo == null;
+                    st.Checked = !c.BezVarijante && c.Tip == tip;
+                }
+                meni.Items.Add(new ToolStripSeparator());
+            }
+            meni.Items.Add("Potvrdi", null, (s, e) => { var _ = IzmeniDan(c, TurnusPlanRepo.RadnjaPotvrda, null, null); }).Enabled = !prosli && c.Status != TurnusPlan.Potvrdjeno && c.Odsustvo == null;
+            meni.Items.Add("Otkaži…", null, (s, e) =>
+            {
+                string razlog = Unos("Otkaži dan", "Razlog (nije obavezan):", null);
+                if (razlog != null) { var _ = IzmeniDan(c, TurnusPlanRepo.RadnjaOtkaz, null, razlog); }
+            }).Enabled = !prosli && c.Status != TurnusPlan.Otkazano;
+            meni.Items.Add("Vrati na plan", null, (s, e) => { var _ = IzmeniDan(c, TurnusPlanRepo.RadnjaVrati, null, null); }).Enabled = !prosli;
+            DodajVratiNaPredlog(meni, red, dan, c);
+            meni.Items.Add(new ToolStripSeparator());
+            DodajPromeniU(meni, red, dan, c);
+            meni.Items.Add("Napomena…", null, (s, e) =>
+            {
+                string n = Unos("Napomena", "Napomena za dan:", NapomenaCelije(c));
+                if (n != null) { var _ = IzmeniDan(c, TurnusPlanRepo.RadnjaNapomena, null, n); }
+            }).Enabled = !prosli;
+            meni.Items.Add("Istorija…", null, (s, e) => { var _ = PrikaziIstoriju(c); });
+            DodajOdsustvo(meni, red, dan);
+            meni.Closed += (s, e) => BeginInvoke((Action)meni.Dispose);
+            meni.Show(gde);
+        }
+
+        // Odsustvo (OP_064): unos za dan (period se bira u dijalogu), izmena / brisanje ručnog odsustva koje pokriva dan; kadrovska evidencija samo piše.
+        private void DodajOdsustvo(ContextMenuStrip meni, RedPlanaTurnusa red, DateTime dan)
+        {
+            meni.Items.Add(new ToolStripSeparator());
+            List<OdsustvoRadnika> lo = null;
+            if (podaciGen != null) podaciGen.Odsustva.TryGetValue(red.DeSifra, out lo);
+            List<OdsustvoRadnika> naDan = (lo ?? new List<OdsustvoRadnika>()).Where(o => o.Pokriva(dan)).ToList();
+            OdsustvoRadnika rucno = naDan.FirstOrDefault(o => o.Izvor == "PLANIRANJE");
+            foreach (OdsustvoRadnika k in naDan.Where(o => o.Izvor != "PLANIRANJE"))
+                meni.Items.Add(new ToolStripLabel(TurnusPlan.NazivOdsustva(k.Kod) + " " + OdsustvoTok.Period(k) + " – kadrovska evidencija (" + k.Izvor.ToLowerInvariant() + "), samo čitanje"));
+            char uloga = UlogaIzmene;
+            if (rucno == null)
+                meni.Items.Add("Odsustvo…", null, async (s, e) =>
+                {
+                    OdsustvoTok.Unos u = OdsustvoTok.Dijalog(this, "Odsustvo – " + red.Naziv, new OdsustvoTok.Unos { Od = dan, Do = dan });
+                    if (u != null && await OdsustvoTok.Sacuvaj(this, null, red.DeSifra, red.Naziv, u, null, null, uloga)) await PosleOdsustva();
+                }).Enabled = imaPlan;
+            else
+            {
+                meni.Items.Add("Izmeni odsustvo (" + TurnusPlan.NazivOdsustva(rucno.Kod) + " " + OdsustvoTok.Period(rucno) + ")…", null, async (s, e) =>
+                {
+                    OdsustvoTok.Unos u = OdsustvoTok.Dijalog(this, "Izmena odsustva – " + red.Naziv, new OdsustvoTok.Unos
+                    {
+                        Kod = rucno.Kod, Od = rucno.Od, Do = rucno.Do, OdVreme = rucno.OdVreme, DoVreme = rucno.DoVreme, Napomena = rucno.Napomena
+                    });
+                    if (u != null && await OdsustvoTok.Sacuvaj(this, rucno.IzvorID, red.DeSifra, red.Naziv, u, null, null, uloga)) await PosleOdsustva();
+                });
+                meni.Items.Add("Obriši odsustvo…", null, async (s, e) =>
+                {
+                    if (await OdsustvoTok.Obrisi(this, rucno, red.Naziv, uloga)) await PosleOdsustva();
+                });
+            }
+        }
+
+        // Posle promene odsustva: stari snimci za poništavanje više ne važe (Ponisti ih ionako odbija), prikaz se osvežava.
+        private async Task PosleOdsustva()
+        {
+            ponistiPlan.Clear();
+            ponoviPlan.Clear();
+            await OsveziPlan();
+        }
+
+        // Pravilo dana ćelije (iz podataka prikaza).
+        private int PlanPravilo(CelijaPlana c)
+        {
+            DanPlana d = podaciGen == null ? null : podaciGen.Dani.FirstOrDefault(x => x.ID == c.PlanID);
+            return d == null ? 0 : d.PraviloDanID;
+        }
+
+        private string NapomenaCelije(CelijaPlana c)
+        {
+            DanPlana d = podaciGen == null ? null : podaciGen.Dani.FirstOrDefault(x => x.ID == c.PlanID);
+            return d == null ? null : d.Napomena;
+        }
+
+        private async Task IzmeniDan(CelijaPlana c, string radnja, char? varijanta, string napomena)
+        {
+            char uloga = UlogaIzmene;
+            bool uspeh = false;
+            await EkranOP.Ucitaj(this, () => TurnusPlanRepo.Izmeni(c.PlanID, radnja, uloga, varijanta, napomena, Danas), d => uspeh = true);
+            if (uspeh) await OsveziPlan();
+        }
+
+        private async Task PrikaziIstoriju(CelijaPlana c)
+        {
+            await EkranOP.Ucitaj(this, () => TurnusPlanRepo.IstorijaDana(c.PlanID), t =>
+            {
+                if (t.Rows.Count == 0) { EkranOP.Poruka(this, "Dan nije menjan."); return; }
+                EkranOP.Poruka(this, "Istorija (stanje pre izmene):\n" + string.Join("\n", t.Rows.Cast<DataRow>().Take(15).Select(r =>
+                    Convert.ToDateTime(r["Promenjeno"]).ToString("dd.MM.yyyy HH:mm") + " · " + r["Promenio"] + " (" + TurnusPlan.NazivUloge(Convert.ToString(r["Uloga"])[0]) + ") · " +
+                    r["Radnja"] + " · bilo: " + r["Tip"] + (r.IsNull("Varijanta") ? "" : "/" + r["Varijanta"]) + ", " + TurnusPlan.NazivStatusa(Convert.ToString(r["Status"])[0]) +
+                    (r.IsNull("Napomena") ? "" : ", „" + r["Napomena"] + "“")).ToArray()));
+            });
+        }
+
+        // Kratak unos teksta (razlog otkaza, napomena); null = odustao.
+        private string Unos(string naslov, string tekst, string pocetno)
+        {
+            using (var f = new Form { Text = naslov, FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent, MinimizeBox = false, MaximizeBox = false,
+                                      ClientSize = new Size(Theme.Dp(420), Theme.Dp(130)), Font = Font })
+            {
+                var l = new Label { Text = tekst, Left = Theme.Dp(10), Top = Theme.Dp(10), AutoSize = true };
+                var t = new TextBox { Left = Theme.Dp(10), Top = Theme.Dp(32), Width = Theme.Dp(400), MaxLength = 500, Text = pocetno ?? "" };
+                var ok = new Button { Text = "U redu", DialogResult = DialogResult.OK, Left = Theme.Dp(240), Top = Theme.Dp(80), Width = Theme.Dp(80) };
+                var ne = new Button { Text = "Odustani", DialogResult = DialogResult.Cancel, Left = Theme.Dp(330), Top = Theme.Dp(80), Width = Theme.Dp(80) };
+                f.Controls.AddRange(new Control[] { l, t, ok, ne });
+                f.AcceptButton = ok;
+                f.CancelButton = ne;
+                return f.ShowDialog(this) == DialogResult.OK ? t.Text : null;
+            }
+        }
+
+        // ---------- Pregled ----------
+
+        private async Task OtvorenPregled()
+        {
+            DateTime? izabran = (cmbMesecPregleda.SelectedItem as StavkaMeseca)?.Mesec;
+            await EkranOP.Ucitaj(this, () => TurnusPlanRepo.ImaPlan() ? TurnusPlanRepo.MeseciPregleda(Danas) : new List<DateTime>(), meseci =>
+            {
+                punimPregled = true;
+                try
+                {
+                    cmbMesecPregleda.Items.Clear();
+                    foreach (DateTime m in meseci) cmbMesecPregleda.Items.Add(new StavkaMeseca { Mesec = m });
+                    StavkaMeseca st = cmbMesecPregleda.Items.Cast<StavkaMeseca>().FirstOrDefault(x => x.Mesec == izabran) ?? cmbMesecPregleda.Items.Cast<StavkaMeseca>().FirstOrDefault();
+                    if (st != null) cmbMesecPregleda.SelectedItem = st;
+                }
+                finally { punimPregled = false; }
+                if (meseci.Count == 0) planPregled.PraznaPoruka = "Nema plana za prošle mesece.";
+                var _ = OsveziStanicePregleda();
+            });
+        }
+
+        private async Task OsveziStanicePregleda()
+        {
+            var m = cmbMesecPregleda.SelectedItem as StavkaMeseca;
+            int? izabrana = (cmbStanicaPregleda.SelectedItem as StavkaStanice)?.ID;
+            if (m == null) { cmbStanicaPregleda.Items.Clear(); planPregled.Postavi(Danas, 1, Danas, null); return; }
+            await EkranOP.Ucitaj(this, () => TurnusPlanRepo.StaniceMeseca(m.Mesec), t =>
+            {
+                punimPregled = true;
+                try
+                {
+                    cmbStanicaPregleda.Items.Clear();
+                    foreach (DataRow r in t.Rows) cmbStanicaPregleda.Items.Add(new StavkaStanice { ID = Convert.ToInt32(r["ID"]), Naziv = Convert.ToString(r["Naziv"]) });
+                    StavkaStanice st = cmbStanicaPregleda.Items.Cast<StavkaStanice>().FirstOrDefault(x => x.ID == izabrana) ?? cmbStanicaPregleda.Items.Cast<StavkaStanice>().FirstOrDefault();
+                    if (st != null) cmbStanicaPregleda.SelectedItem = st;
+                }
+                finally { punimPregled = false; }
+                var _ = OsveziPregled();
+            });
+        }
+
+        private async Task OsveziPregled()
+        {
+            var m = cmbMesecPregleda.SelectedItem as StavkaMeseca;
+            var st = cmbStanicaPregleda.SelectedItem as StavkaStanice;
+            if (m == null || st == null) { planPregled.Postavi(Danas, 1, Danas, null); return; }
+            DateTime od = m.Mesec, @do = m.Mesec.AddMonths(1);
+            await EkranOP.Ucitaj(this, () => TurnusPlanRepo.ZaPregled(st.ID, m.Mesec), p => planPregled.Postavi(od, (@do - od).Days, Danas, Redovi(p, od, @do, false)));
+        }
+
+        // ---------- Redovi gantograma ----------
+
+        // Redovi za prikaz: ćelije u [od, doIskljucivo), provera ograničenja nad stvarnim planom (otkazani dani se ne broje), broj smena po mesecu.
+        private static List<RedPlanaTurnusa> Redovi(TurnusPlanRepo.PodaciPrikaza p, DateTime od, DateTime doIskljucivo, bool generisanje)
+        {
+            return Redovi(p, od, doIskljucivo, generisanje, DateTime.Now);
+        }
+
+        private static List<RedPlanaTurnusa> Redovi(TurnusPlanRepo.PodaciPrikaza p, DateTime od, DateTime doIskljucivo, bool generisanje, DateTime sada)
+        {
+            var lista = new List<RedPlanaTurnusa>();
+            ILookup<int, DanPlana> dani = p.Dani.ToLookup(d => d.DeSifra);
+            var poredi = StringComparer.Create(SrpskiPlan, true);
+            foreach (RadnikTurnusa r in p.Radnici.OrderBy(x => x.Naziv, poredi))
+            {
+                TurnusDef t = null;
+                if (r.TurnusID.HasValue) p.Turnusi.TryGetValue(r.TurnusID.Value, out t);
+                var red = new RedPlanaTurnusa
+                {
+                    DeSifra = r.DeSifra, Naziv = r.Naziv, Turnus = t == null ? "(bez turnusa)" : t.Naziv, Pomak = generisanje ? r.Pomak : null,
+                    Ciklus = t == null ? 0 : t.Ciklus, PomakMoze = generisanje && r.Pomak.HasValue && p.DatumPocetka.HasValue
+                };
+                List<DanPlana> svi = dani[r.DeSifra].ToList();
+                if (generisanje) PostaviPoziciju(p, r, red, svi, sada);
+                List<OdsustvoRadnika> ods;
+                p.Odsustva.TryGetValue(r.DeSifra, out ods);
+                DateTime istekL;
+                DateTime? istek = p.IstekLekarskog.TryGetValue(r.DeSifra, out istekL) ? istekL : (DateTime?)null;
+                PostaviLekarski(red, istek, sada.Date);
+                // Ograničenja turnusa nad stvarnim planom (dani odsustva nemaju smenu).
+                Dictionary<DateTime, List<string>> prekrsaji = t == null ? new Dictionary<DateTime, List<string>>()
+                    : TurnusPlan.ProveriPlan(svi.Where(d => d.Status != TurnusPlan.Otkazano && d.Odsustvo == null && (d.Tip == 'D' || d.Tip == 'N') && d.Od.HasValue && d.Do.HasValue)
+                        .Select(d => new SmenaPlana { Datum = d.Datum, Od = d.Od.Value, Do = d.Do.Value, Broji = d.PraviloBroji }).ToList(), t.Ogranicenja);
+                foreach (DanPlana d in svi.Where(x => x.Datum >= od && x.Datum < doIskljucivo))
+                {
+                    var c = new CelijaPlana
+                    {
+                        PlanID = d.ID, Datum = d.Datum, Tip = d.Tip, Izbor = d.PraviloTip == 'I', BezVarijante = d.PraviloTip == 'I' && !d.Varijanta.HasValue,
+                        Status = d.Status, Tekst = TurnusPlan.Tekst(d.Tip, d.PraviloTip == 'I' ? 'X' : d.PraviloTip, d.Varijanta, TurnusPlan.Planirano, d.Od, d.Do),
+                        ImaNapomenu = !string.IsNullOrWhiteSpace(d.Napomena)
+                    };
+                    if (c.BezVarijante) c.Tekst = "Dan ili noć, bez izbora (" + c.Tekst + " = podrazumevana)";
+                    else if (c.Izbor) c.Tekst += " (izbor " + d.Varijanta + ")";
+                    c.Opis = "Promenio: " + TurnusPlan.NazivUloge(d.Uloga) + (d.Izmenio == null ? "" : " · " + d.Izmenio) +
+                             (d.DatumIzmene.HasValue ? " · " + d.DatumIzmene.Value.ToString("dd.MM.yyyy HH:mm") : "") +
+                             (string.IsNullOrWhiteSpace(d.Napomena) ? "" : "\nNapomena: " + d.Napomena);
+                    // OP_065: ručno menjan dan (planer / radnik) – tačka; ko je tražio ide na početak opisa.
+                    c.Rucno = d.Uloga == TurnusPlan.UlogaPlaner || d.Uloga == TurnusPlan.UlogaRadnik;
+                    if (c.Rucno) c.Opis = "Ručna izmena – tražio: " + TurnusPlan.NazivUloge(d.Uloga) + "\n" + c.Opis;
+                    List<string> u;
+                    if (d.Status != TurnusPlan.Otkazano && prekrsaji.TryGetValue(d.Datum, out u)) c.Upozorenja.AddRange(u);
+                    c.Od = d.Od;
+                    c.Odsustvo = d.Odsustvo;
+                    if (d.Odsustvo == null)
+                    {
+                        c.Lekarski = TurnusPlan.LekarskiUDeluDana(ods, d.Datum);
+                        // Odsustvo u evidenciji, a dan nije označen: ručni dan (čeka potvrdu) ili dopuna još nije prošla.
+                        string ev = d.Status == TurnusPlan.Otkazano ? null : TurnusPlan.Blokira(ods, istek, d.Datum, d.Od, d.Do);
+                        if (ev != null)
+                            c.Upozorenja.Add("Odsustvo u evidenciji (" + TurnusPlan.NazivOdsustva(ev) + "), a dan nije označen" +
+                                             (d.Uloga == TurnusPlan.UlogaGenerator && d.Status == TurnusPlan.Planirano ? " – „Osveži odsustva“." : " (ručna izmena) – potvrdite unosom odsustva."));
+                        // OP_065: zahtev koji nije odobren (status 1 / mobilni zahtev na čekanju) – vidi se, ne blokira.
+                        OdsustvoRadnika z = d.Status == TurnusPlan.Otkazano ? null : TurnusPlan.Zahtevano(ods, d.Datum);
+                        if (z != null)
+                        {
+                            c.Zahtevano = z.Kod;
+                            c.Opis = TurnusPlan.TekstZahteva(z) + " – ne blokira smenu (čeka odobrenje)\n" + c.Opis;
+                        }
+                    }
+                    else if (d.Odsustvo != TurnusPlan.IstekaoLekarski && d.Odsustvo != TurnusPlan.IstekaoPeriodicni)
+                    {
+                        OdsustvoRadnika o = TurnusPlan.NaDan(ods, d.Datum);
+                        if (o != null) c.Opis = "Odsustvo: " + TurnusPlan.NazivOdsustva(o.Kod) + " " + OdsustvoTok.Period(o) +
+                                               (o.Izvor == "PLANIRANJE" ? "" : " (kadrovska evidencija)") + (string.IsNullOrWhiteSpace(o.Napomena) ? "" : ", „" + o.Napomena + "“") + "\n" + c.Opis;
+                    }
+                    else if (istek.HasValue) c.Opis = "Lekarski pregled istekao " + istek.Value.ToString("dd.MM.yyyy.") + "\n" + c.Opis;
+                    c.Zakljucana = !generisanje || !TurnusPlan.Otkljucan(d.Datum, d.Od, sada);
+                    // Ručna, potvrđena ili otkazana izmena od danas koja se ne slaže sa predlogom turnusa (ljubičast okvir).
+                    if (generisanje && d.Datum >= sada.Date && !(d.Uloga == TurnusPlan.UlogaGenerator && d.Status == TurnusPlan.Planirano))
+                    {
+                        TurnusDef pt; GenerisanDan pg; int dc;
+                        TurnusPlanRepo.PredlogDana(p, r, d.Datum, out pt, out pg, out dc);
+                        if (TurnusPlanRepo.NeSlazeSe(d, pt, pg))
+                            c.Neslaganje = pg == null ? "predlog nema ovaj dan" : "predlog je " + TekstPredloga(pt, pg) + (pt.ID != d.TurnusID ? " (turnus " + pt.Naziv + ")" : "");
+                    }
+                    red.Dani[d.Datum] = c;
+                }
+                PostaviBroj(red, svi, t, od, doIskljucivo, generisanje);
+                lista.Add(red);
+            }
+            return lista;
+        }
+
+        // Lekarski pregled (dbo.ZdravPreg): istekao (crveno – od dana posle isteka se ne planira) ili ističe u 30 dana (narandžasto).
+        internal const int DanaDoIstekaLekarskog = 30;
+
+        private static void PostaviLekarski(RedPlanaTurnusa red, DateTime? istek, DateTime danas)
+        {
+            if (!istek.HasValue) return;
+            int dana = (istek.Value.Date - danas).Days;
+            if (dana < 0)
+            {
+                red.Lekarski = 2;
+                red.LekarskiOpis = "Lekarski pregled ISTEKAO " + istek.Value.ToString("dd.MM.yyyy.") + " – od " + istek.Value.AddDays(1).ToString("dd.MM.") + " se ne planira (oznaka IL).";
+            }
+            else if (dana <= DanaDoIstekaLekarskog)
+            {
+                red.Lekarski = 1;
+                red.LekarskiOpis = "Lekarski pregled ističe " + istek.Value.ToString("dd.MM.yyyy.") + " (za " + dana + " " + TurnusStavke.Mnozina(dana, "dan", "dana", "dana") +
+                                   ") – posle toga radnik se ne planira.";
+            }
+        }
+
+        // Kraj reda: po mesecu broj smena (bez otkazanih) prema minimumu mesečnog pravila, srazmerno danima plana u mesecu umanjenim za dane odsustva.
+        private static void PostaviBroj(RedPlanaTurnusa red, List<DanPlana> svi, TurnusDef t, DateTime od, DateTime doIskljucivo, bool generisanje)
+        {
+            var redovi = new List<string>();
+            var opis = new List<string>();
+            for (DateTime m = od; m < doIskljucivo; m = m.AddMonths(1))
+            {
+                List<DanPlana> uMesecu = svi.Where(d => d.Datum >= m && d.Datum < m.AddMonths(1)).ToList();
+                int smena = uMesecu.Count(d => d.JeSmena && d.Status != TurnusPlan.Otkazano);
+                int otkazano = uMesecu.Count(d => d.PraviloBroji && (d.Tip == 'D' || d.Tip == 'N') && d.Od.HasValue && d.Status == TurnusPlan.Otkazano);
+                int odsustvo = uMesecu.Count(d => d.Odsustvo != null);
+                int? min = t != null && t.MesecDana.HasValue && t.MesecSmena.HasValue && uMesecu.Count > 0
+                    ? TurnusPlan.MinimumSaOdsustvom(t.MesecSmena.Value, t.MesecDana.Value, uMesecu.Count, odsustvo) : (int?)null;
+                string mesec = SrpskiPlan.DateTimeFormat.GetAbbreviatedMonthName(m.Month);
+                string ods = odsustvo > 0 ? " (odsustvo " + odsustvo + " d)" : "";
+                if (min.HasValue && smena < min.Value) red.DesnoUpozorenje = true;
+                redovi.Add(generisanje
+                    ? mesec + " " + smena + (min.HasValue ? "/" + min.Value : "") + ods
+                    : "odr. " + smena + " · otk. " + otkazano + (min.HasValue ? " · min " + min.Value : "") + ods);
+                opis.Add(SrpskiPlan.DateTimeFormat.GetMonthName(m.Month) + ": " + smena + " " + TurnusStavke.Mnozina(smena, "smena", "smene", "smena") +
+                         (otkazano > 0 ? ", otkazano " + otkazano : "") +
+                         (min.HasValue ? ", minimum " + min.Value + " (" + t.MesecSmena + " u " + t.MesecDana + " dana, plan " + uMesecu.Count + " dana" +
+                                         (odsustvo > 0 ? " − odsustvo " + odsustvo + " = " + (uMesecu.Count - odsustvo) : "") + ")" : ", bez mesečnog pravila") +
+                         (min.HasValue && smena < min.Value ? " – ISPOD MINIMUMA" : ""));
+            }
+            red.Desno = string.Join("\n", redovi.ToArray());
+            red.DesnoOpis = string.Join("\n", opis.ToArray());
+        }
+    }
+}

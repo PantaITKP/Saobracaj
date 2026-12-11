@@ -60,6 +60,26 @@ namespace Saobracaj.Planiranje.Forme
         private readonly UredjivacReda poljaPeriod = new UredjivacReda("Premeštaj i teren po periodu (izabrani radnik)");
         // Periodi od danas pa nadalje, po radniku (filter „Stanica“).
         private ILookup<int, PeriodStanice> periodiOsoba = new PeriodStanice[0].ToLookup(p => p.DeSifra);
+        // Panel „Premeštaj i teren po periodu“ ispod grida: sakriven, otvara ga dugme „Premeštaj“ (režim PREMESTAJ),
+        // čekiranje Terena ili dupli klik na „Stanica na terenu“ (režim TEREN). Promena reda dok je panel otvoren = Otkaži.
+        private Panel panelPeriod;
+        private Splitter splitPeriod;
+        private readonly Label lblPeriod = new Label();
+        private bool rezimTeren;
+        private DataRow terenRed;          // radnik za koga je panel otvoren u režimu TEREN
+        private bool terenNovo;            // panel je otvorilo čekiranje Terena: Otkaži vraća Teren na 0
+        private int? terenPeriodId;        // izmena postojećeg zapisa TEREN
+        private int? panelOsoba;
+        // Radnici kojima je Teren odčekiran: pri čuvanju se zatvara zapis TEREN koji važi danas (ne briše se).
+        private readonly HashSet<int> zatvoriTeren = new HashSet<int>();
+        // Turnus radnika (OP_OsobljePlan.TurnusID): combo posle kolone Radnik; prazno = bez turnusa.
+        private readonly DataGridViewComboBoxColumn cmbTurnus = new DataGridViewComboBoxColumn
+        {
+            Name = "cmbTurnus", DataPropertyName = "TurnusID", HeaderText = "Turnus", DisplayMember = "Naziv", ValueMember = "ID",
+            DisplayStyle = DataGridViewComboBoxDisplayStyle.Nothing, FlatStyle = FlatStyle.Flat, Width = 190, SortMode = DataGridViewColumnSortMode.NotSortable
+        };
+        private Dictionary<int, string> naziviStanica = new Dictionary<int, string>();
+        private Dictionary<int, string> naziviTurnusa = new Dictionary<int, string>();
         private readonly UredjivacReda poljaOdsustvo = new UredjivacReda("Odsustva");
         private readonly CheckBox cekMasinovodje = new CheckBox { Text = "Mašinovođe" };
         private readonly CheckBox cekPregledaci = new CheckBox { Text = "Pregledači" };
@@ -89,6 +109,7 @@ namespace Saobracaj.Planiranje.Forme
 
         private async Task Osvezi()
         {
+            if (panelPeriod != null && panelPeriod.Visible) OtkaziPeriod();
             int? izabrana = IzabranaOsoba;
             await EkranOP.Ucitaj(this, () => new
             {
@@ -104,8 +125,10 @@ namespace Saobracaj.Planiranje.Forme
             }, p =>
             {
                 periodiOsoba = p.Periodi.ToLookup(x => x.DeSifra);
-                poljaPeriod.IzvorIzbora("StanicaID", p.Stanice, "Naziv", "ID", false);
+                poljaPeriod.IzvorIzbora("StanicaID", p.Stanice, "Naziv", "ID", true);
                 PostaviStanice(p.Stanice, p.Osobe);
+                PostaviTurnuse(p.Turnusi, p.Osobe);
+                zatvoriTeren.Clear();
                 PostaviMesta(p.Mesta);
                 poljaTurnus.IzvorIzbora("TurnusID", p.Turnusi, "Naziv", "ID", false);
                 poljaOdsustvo.IzvorIzbora("DeSifra", p.Zaposleni, "Naziv", "DeSifra", true);
@@ -147,21 +170,280 @@ namespace Saobracaj.Planiranje.Forme
             });
         }
 
-        // Premeštaj ili teren od–do za izabranog radnika; preklopljeni periodi se skraćuju (OsobljeStanicaRepo.Dodaj).
-        private void DodajPeriod()
+        // ---------- Panel „Premeštaj i teren po periodu“ ----------
+
+        private static DataRow RedGrida(DataGridView g, int red)
         {
-            int? d = IzabranaOsoba, s = poljaPeriod.IzabranID("StanicaID");
+            return red < 0 || red >= g.Rows.Count ? null : (g.Rows[red].DataBoundItem as DataRowView)?.Row;
+        }
+
+        private static bool Ziv(DataRow r)
+        {
+            return r != null && r.RowState != DataRowState.Detached && r.RowState != DataRowState.Deleted;
+        }
+
+        // Dugme „Premeštaj“: panel u režimu PREMESTAJ za izabranog radnika (upis odmah, kao do sada).
+        private void OtvoriPremestaj()
+        {
             if (!OsobljeStanicaRepo.Postoji) { EkranOP.Poruka(this, "U bazi nema tabele OP_OsobljeStanica. Pokrenite skriptu OP_053."); return; }
-            if (!d.HasValue || !s.HasValue) { EkranOP.Poruka(this, "Izaberite radnika u tabeli i stanicu."); return; }
+            DataRow r = EkranOP.Izabran(tabOsoblje);
+            if (r == null) { EkranOP.Poruka(this, "Izaberite radnika u tabeli."); return; }
+            if (panelPeriod.Visible) OtkaziPeriod();
+            rezimTeren = false;
+            terenRed = null;
+            terenNovo = false;
+            terenPeriodId = null;
+            panelOsoba = Convert.ToInt32(r["DeSifra"]);
+            PripremiPolja("Premeštaj", null, DateTime.Today, null, null);
+            lblPeriod.Text = "Premeštaj: " + Convert.ToString(r["Naziv"]) + ". Izaberite stanicu i period, pa Potvrdi (upisuje se odmah). Teren se unosi čekiranjem kolone Teren.";
+            PrikaziPanel();
+        }
+
+        // Čekiranje Terena (novo = true) ili dupli klik na „Stanica na terenu“: panel u režimu TEREN.
+        // Novo: stanica prazna, Od = danas, Do prazno; postojeći zapis TEREN (i posle ponovnog čekiranja) se menja.
+        private void OtvoriTeren(DataRow r, bool novo)
+        {
+            if (!Ziv(r)) return;
+            if (!OsobljeStanicaRepo.Postoji)
+            {
+                // Pre OP_053 teren nema period: stanica na terenu se bira u gridu kao do sada.
+                cmbTeren.ReadOnly = false;
+                return;
+            }
+            if (panelPeriod.Visible && !(rezimTeren && terenRed == r)) OtkaziPeriod();
+            int sifra = Convert.ToInt32(r["DeSifra"]);
+            int? postojeci = r.IsNull("TerenID") ? (int?)null : Convert.ToInt32(r["TerenID"]);
+            PeriodStanice p = postojeci.HasValue ? periodiOsoba[sifra].FirstOrDefault(x => x.ID == postojeci.Value) : null;
+            rezimTeren = true;
+            terenRed = r;
+            terenNovo = novo;
+            terenPeriodId = postojeci;
+            panelOsoba = sifra;
+            if (p != null)
+                PripremiPolja("Teren", p.StanicaID, p.Od, p.Do, p.Napomena);
+            else if (novo)
+                PripremiPolja("Teren", null, DateTime.Today, null, null);
+            else
+                PripremiPolja("Teren", IdIliNull(r, "TerenStanicaID"), DateTime.Today, null, null);
+            lblPeriod.Text = "Teren: " + Convert.ToString(r["Naziv"]) + (p != null ? " (izmena zapisa od " + p.Od.ToString("dd.MM.yyyy") + ")" : "") +
+                ". Izaberite stanicu na terenu i period, pa Potvrdi (upisuje se odmah). Otkaži" + (novo ? " vraća Teren na nečekirano." : " zatvara panel bez izmena.");
+            PrikaziPanel();
+            poljaPeriod.Polje("StanicaID").Focus();
+        }
+
+        private void PripremiPolja(string vrsta, int? stanica, DateTime od, DateTime? doDatuma, string napomena)
+        {
+            poljaPeriod.Popuni(null);
+            var v = (ComboBox)poljaPeriod.Polje("Vrsta");
+            v.SelectedItem = vrsta;
+            poljaPeriod.Omoguci("Vrsta", false);
+            var s = (ComboBox)poljaPeriod.Polje("StanicaID");
+            if (stanica.HasValue) s.SelectedValue = stanica.Value; else s.SelectedIndex = s.Items.Count > 0 ? 0 : -1;
+            ((DateTimePicker)poljaPeriod.Polje("Od")).Value = od;
+            var d = (DateTimePicker)poljaPeriod.Polje("Do");
+            if (doDatuma.HasValue) { d.Value = doDatuma.Value; d.Checked = true; } else d.Checked = false;
+            poljaPeriod.Polje("Napomena").Text = napomena ?? "";
+        }
+
+        private void PrikaziPanel()
+        {
+            if (panelOdsustva != null && panelOdsustva.Visible) SakrijOdsustva();
+            splitPeriod.Visible = panelPeriod.Visible = true;
+            if (panelPeriod.ClientSize.Width > 0) poljaPeriod.Kartica.Height = poljaPeriod.Kartica.Rasporedi(panelPeriod.ClientSize.Width);
+            var _ = PrikaziOsobu();
+        }
+
+        private void SakrijPanel()
+        {
+            splitPeriod.Visible = panelPeriod.Visible = false;
+            rezimTeren = false;
+            terenRed = null;
+            terenNovo = false;
+            terenPeriodId = null;
+            panelOsoba = null;
+            tabOsoblje.Invalidate();
+        }
+
+        // Promena reda dok je panel otvoren: posle obrade događaja (filter, sortiranje i osvežavanje vraćaju isti red) – Otkaži.
+        private void ProveriIzborPanela()
+        {
+            if (panelPeriod.Visible && !filtriram && IzabranaOsoba != panelOsoba) OtkaziPeriod();
+        }
+
+        // Redovi čije se kolone (osim navedenih) nisu menjale od učitavanja.
+        private static bool OstaloNeizmenjeno(DataRow r, params string[] osim)
+        {
+            if (r.RowState != DataRowState.Modified) return true;
+            foreach (DataColumn c in r.Table.Columns)
+            {
+                if (osim.Contains(c.ColumnName) || c.ColumnName.StartsWith("__filter_") || c.DataType == typeof(byte[])) continue;
+                if (!Equals(r[c, DataRowVersion.Original], r[c, DataRowVersion.Current])) return false;
+            }
+            return true;
+        }
+
+        private static readonly string[] KoloneTerena = { "Teren", "TerenStanicaID", "TerenID", "TerenOd", "TerenDo" };
+
+        private void OtkaziPeriod()
+        {
+            DataRow r = terenRed;
+            bool vrati = rezimTeren && terenNovo && Ziv(r);
+            SakrijPanel();
+            if (!vrati) return;
+            if (r.HasVersion(DataRowVersion.Proposed)) r.EndEdit();
+            // Red koji se menjao samo čekiranjem Terena vraća se u učitano stanje; inače se samo odčekira Teren.
+            if (OstaloNeizmenjeno(r, KoloneTerena) && !Bit(r, "Teren", DataRowVersion.Original) && r.IsNull(r.Table.Columns["TerenStanicaID"], DataRowVersion.Original))
+                r.RejectChanges();
+            else
+            {
+                r["Teren"] = false;
+                if (!r.IsNull("TerenStanicaID")) r["TerenStanicaID"] = DBNull.Value;
+            }
+            OsveziKolonuTerena();
+            tabOsoblje.Invalidate();
+        }
+
+        // Potvrdi: proverava stanicu i Do >= Od. Premeštaj se upisuje kao do sada; teren u jednoj transakciji sa Teren = 1
+        // i stanicom na terenu u OP_OsobljePlan (OsobljeRepo.PostaviTeren), pa se red grida usklađuje bez osvežavanja.
+        private void PotvrdiPeriod()
+        {
+            int? s = poljaPeriod.IzabranID("StanicaID");
+            if (!s.HasValue) { EkranOP.Poruka(this, "Izaberite stanicu."); return; }
             DateTime od = poljaPeriod.DatumVreme("Od").Date;
             DateTime? doDatuma = poljaPeriod.DatumIliNull("Do")?.Date;
             if (doDatuma < od) { EkranOP.Poruka(this, "Kraj perioda ne može biti pre početka. Za period bez kraja ostavite „Do“ prazno."); return; }
-            string vrsta = poljaPeriod.Tekst("Vrsta") == "Teren" ? OsobljeStanicaRepo.Teren : OsobljeStanicaRepo.Premestaj;
             string napomena = poljaPeriod.TekstIliNull("Napomena");
-            if (EkranOP.Izvrsi(this, () => OsobljeStanicaRepo.Dodaj(d.Value, s.Value, od, doDatuma, vrsta, napomena)))
+            if (!panelOsoba.HasValue) return;
+            int sifra = panelOsoba.Value;
+
+            if (!rezimTeren)
             {
-                var _ = Osvezi();
+                if (EkranOP.Izvrsi(this, () => OsobljeStanicaRepo.Dodaj(sifra, s.Value, od, doDatuma, OsobljeStanicaRepo.Premestaj, napomena)))
+                {
+                    SakrijPanel();
+                    var _ = OsveziPeriode();
+                }
+                return;
             }
+
+            DataRow r = terenRed;
+            if (!Ziv(r)) { SakrijPanel(); return; }
+            tabOsoblje.EndEdit();
+            if (r.HasVersion(DataRowVersion.Proposed)) r.EndEdit();
+            byte[] rv = r.IsNull("RowVer") ? null : (byte[])r["RowVer"];
+            int? tid = terenPeriodId;
+            byte[] novi = null;
+            int noviId = 0;
+            if (!EkranOP.Izvrsi(this, () => { novi = OsobljeRepo.PostaviTeren(sifra, rv, tid, s.Value, od, doDatuma, napomena, out noviId); })) return;
+            bool samoTeren = OstaloNeizmenjeno(r, KoloneTerena);
+            r["Teren"] = true;
+            r["TerenStanicaID"] = s.Value;
+            r["RowVer"] = novi;
+            r["TerenID"] = noviId;
+            r["TerenOd"] = od;
+            r["TerenDo"] = (object)doDatuma ?? DBNull.Value;
+            // Teren je upisan u bazu: red bez drugih izmena više nije „izmenjen“ (Sačuvaj ga ne šalje ponovo).
+            if (samoTeren) r.AcceptChanges();
+            zatvoriTeren.Remove(sifra);
+            SakrijPanel();
+            OsveziKolonuTerena();
+            var __ = OsveziPeriode();
+        }
+
+        // Posle upisa perioda: periodi (filter „Stanica“, tabela perioda) bez ponovnog učitavanja radnika – izmene u gridu ostaju.
+        private async Task OsveziPeriode()
+        {
+            await EkranOP.Ucitaj(this, () => OsobljeStanicaRepo.ZaPeriod(DateTime.Today, DateTime.Today.AddYears(50)), p =>
+            {
+                periodiOsoba = p.ToLookup(x => x.DeSifra);
+                var t = tabOsoblje.DataSource as DataTable;
+                if (t != null) PostaviFilterStanica(t);
+                tabOsoblje.Invalidate();
+            });
+            await PrikaziOsobu();
+        }
+
+        // Teren = 1 bez zapisa TEREN koji važi danas (nema ga ili počinje kasnije): red je narandžast (provera 25 u OP_004).
+        private bool TerenBezPerioda(DataRow r)
+        {
+            if (!OsobljeStanicaRepo.Postoji || !Bit(r, "Teren")) return false;
+            if (panelPeriod.Visible && rezimTeren && terenRed == r) return false;
+            return r.IsNull("TerenID") || (!r.IsNull("TerenOd") && Convert.ToDateTime(r["TerenOd"]).Date > DateTime.Today);
+        }
+
+        // ---------- Turnus u gridu Osoba ----------
+
+        // Izvor combo kolone Turnus: prazno, aktivni turnusi i neaktivni koji su nekome dodeljeni (sa oznakom).
+        // Uz to kolona TurnusNaziv (za sortiranje po nazivu) i nazivi za filter u zaglavlju.
+        private void PostaviTurnuse(DataTable turnusi, DataTable osobe)
+        {
+            var t = new DataTable();
+            t.Columns.Add("ID", typeof(int));
+            t.Columns.Add("Naziv", typeof(string));
+            t.Rows.Add(DBNull.Value, "");
+            var dodeljeni = new HashSet<int>(osobe.Rows.Cast<DataRow>().Where(o => !o.IsNull("TurnusID")).Select(o => Convert.ToInt32(o["TurnusID"])));
+            naziviTurnusa = new Dictionary<int, string>();
+            foreach (DataRow r in turnusi.Rows)
+            {
+                int id = Convert.ToInt32(r["ID"]);
+                bool aktivan = Convert.ToBoolean(r["Aktivan"]);
+                if (!aktivan && !dodeljeni.Contains(id)) continue;
+                string naziv = Convert.ToString(r["Naziv"]) + (aktivan ? "" : " (neaktivan)");
+                t.Rows.Add(id, naziv);
+                naziviTurnusa[id] = naziv;
+            }
+            foreach (int id in dodeljeni.Where(x => !naziviTurnusa.ContainsKey(x)).ToList())
+            {
+                naziviTurnusa[id] = "(turnus ID " + id + ")";
+                t.Rows.Add(id, naziviTurnusa[id]);
+            }
+            cmbTurnus.DataSource = t;
+            if (!osobe.Columns.Contains("TurnusNaziv")) osobe.Columns.Add("TurnusNaziv", typeof(string));
+            foreach (DataRow o in osobe.Rows)
+                o["TurnusNaziv"] = o.IsNull("TurnusID") ? (object)DBNull.Value : NazivTurnusa(Convert.ToInt32(o["TurnusID"]));
+            osobe.AcceptChanges();
+        }
+
+        private string NazivTurnusa(int id)
+        {
+            string n;
+            return naziviTurnusa.TryGetValue(id, out n) ? n : "(turnus ID " + id + ")";
+        }
+
+        // Izbor turnusa: naziv za sortiranje (datum početka se ne bira ovde, nego pri generisanju po mesecu).
+        private void TurnusIzabran(DataRow r)
+        {
+            int? novi = IdIliNull(r, "TurnusID");
+            object naziv = novi.HasValue ? (object)NazivTurnusa(novi.Value) : DBNull.Value;
+            if (!Equals(r["TurnusNaziv"], naziv)) r["TurnusNaziv"] = naziv;
+        }
+
+        // Filter u zaglavlju combo kolona traži po prikazanom nazivu (stanica, turnus).
+        private object PrikazZaFilter(string kolona, object v)
+        {
+            if (v == null || v == DBNull.Value) return v;
+            string n;
+            switch (kolona)
+            {
+                case "MaticnaStanicaID":
+                case "TerenStanicaID":
+                    return naziviStanica.TryGetValue(Convert.ToInt32(v), out n) ? n : v;
+                case "TurnusID":
+                    return naziviTurnusa.TryGetValue(Convert.ToInt32(v), out n) ? n : v;
+                default:
+                    return v;
+            }
+        }
+
+        // Desni klik → Prikaži turnus: forma Turnusi sa izabranim turnusom.
+        private void PrikaziTurnus()
+        {
+            DataRow r = EkranOP.Izabran(tabOsoblje);
+            int? t = r == null ? null : IdIliNull(r, "TurnusID");
+            if (!t.HasValue) { EkranOP.Poruka(this, "Radnik nema turnus."); return; }
+            var f = new frmOPTurnusi();
+            f.IzaberiTurnus(t.Value);
+            f.Show(this);
         }
 
         private void ObrisiPeriod()
@@ -172,7 +454,7 @@ namespace Saobracaj.Planiranje.Forme
             int id = Convert.ToInt32(r["ID"]);
             if (EkranOP.Izvrsi(this, () => OsobljeStanicaRepo.Obrisi(id)))
             {
-                var _ = Osvezi();
+                var _ = OsveziPeriode();
             }
         }
 
@@ -194,10 +476,19 @@ namespace Saobracaj.Planiranje.Forme
             return t.Rows.Cast<DataRow>().Where(r => r.RowState == DataRowState.Modified).ToList();
         }
 
-        private static RadnikPlana Radnik(DataRow r)
+        private static int? IdIliNull(DataRow r, string kolona, DataRowVersion verzija)
         {
+            object v = r[kolona, verzija];
+            return v == DBNull.Value ? (int?)null : Convert.ToInt32(v);
+        }
+
+        private RadnikPlana Radnik(DataRow r)
+        {
+            DataRowVersion o = r.HasVersion(DataRowVersion.Original) ? DataRowVersion.Original : DataRowVersion.Current;
             return new RadnikPlana
             {
+                TurnusID = IdIliNull(r, "TurnusID", DataRowVersion.Current),
+                ZatvoriTeren = zatvoriTeren.Contains(Convert.ToInt32(r["DeSifra"])),
                 DeSifra = Convert.ToInt32(r["DeSifra"]),
                 Naziv = Convert.ToString(r["Naziv"]),
                 Aktivan = Bit(r, "Aktivan"),
@@ -239,7 +530,7 @@ namespace Saobracaj.Planiranje.Forme
             List<string> terenBez = radnici.Where(r => r.Teren && !r.TerenStanicaID.HasValue).Select(r => r.Naziv).ToList();
             if (terenBez.Count > 0)
             {
-                EkranOP.Poruka(this, "Radnik na terenu mora imati stanicu na terenu. Izaberite stanicu u koloni „Stanica na terenu“ ili odčekirajte Teren:\n\n" + string.Join("\n", terenBez.Take(15)) +
+                EkranOP.Poruka(this, "Radnik na terenu mora imati stanicu na terenu. Dupli klik na „Stanica na terenu“ otvara unos terena, ili odčekirajte Teren:\n\n" + string.Join("\n", terenBez.Take(15)) +
                     (terenBez.Count > 15 ? "\n… i još " + (terenBez.Count - 15) : ""));
                 return;
             }
@@ -287,11 +578,12 @@ namespace Saobracaj.Planiranje.Forme
                         t.Rows.Add(Convert.ToInt32(o[k]), "(stanica ID " + Convert.ToInt32(o[k]) + " – nije na spisku)");
             cmbMaticna.DataSource = t;
             cmbTeren.DataSource = t.Copy();
+            naziviStanica = t.Rows.Cast<DataRow>().Where(x => !x.IsNull("ID")).ToDictionary(x => Convert.ToInt32(x["ID"]), x => Convert.ToString(x["Naziv"]));
         }
 
-        // Teren (ispravka 04.12.): matična stanica se nikad ne menja. Odčekiranje briše stanicu na terenu (NULL);
-        // čekiranje ne upisuje ništa – fokus prelazi na „Stanica na terenu“, koja je obavezna pri čuvanju.
-        // Stanica na terenu jednaka matičnoj: samo upozorenje.
+        // Teren (ispravka 04.12., OP_056): matična stanica se nikad ne menja. Čekiranje otvara panel „Premeštaj i teren“
+        // u režimu TEREN (Potvrdi upisuje zapis TEREN, Otkaži vraća Teren na 0). Odčekiranje briše stanicu na terenu (NULL),
+        // a pri čuvanju se zapis TEREN koji važi danas zatvara (Do = juče ili danas). Stanica na terenu jednaka matičnoj: upozorenje.
         private void TerenPromenjen(object sender, DataGridViewCellEventArgs e)
         {
             if (e.RowIndex < 0 || e.ColumnIndex < 0) return;
@@ -299,11 +591,19 @@ namespace Saobracaj.Planiranje.Forme
             var r = (tabOsoblje.Rows[e.RowIndex].DataBoundItem as DataRowView)?.Row;
             if (r == null) return;
             int red = e.RowIndex;
+            if (kolona == cmbTurnus)
+            {
+                TurnusIzabran(r);
+                tabOsoblje.InvalidateRow(red);
+                return;
+            }
             if (kolona.Name == "Teren")
             {
                 if (!Bit(r, "Teren"))
                 {
                     if (!r.IsNull("TerenStanicaID")) r["TerenStanicaID"] = DBNull.Value;
+                    zatvoriTeren.Add(Convert.ToInt32(r["DeSifra"]));
+                    if (panelPeriod.Visible && rezimTeren && terenRed == r) SakrijPanel();
                     tabOsoblje.InvalidateRow(red);
                     // Poslednji radnik na terenu: kolona „Stanica na terenu“ se skriva (posle obrade događaja).
                     BeginInvoke((Action)OsveziKolonuTerena);
@@ -314,9 +614,13 @@ namespace Saobracaj.Planiranje.Forme
                 BeginInvoke((Action)(() =>
                 {
                     OsveziKolonuTerena();
-                    if (red >= tabOsoblje.Rows.Count || !tabOsoblje.Rows[red].Visible || !TerenCekiran(red)) return;
-                    tabOsoblje.CurrentCell = tabOsoblje.Rows[red].Cells[cmbTeren.Index];
-                    tabOsoblje.BeginEdit(true);
+                    if (!Ziv(r) || !Bit(r, "Teren")) return;
+                    OtvoriTeren(r, true);
+                    if (!OsobljeStanicaRepo.Postoji && red < tabOsoblje.Rows.Count && tabOsoblje.Rows[red].Visible)
+                    {
+                        tabOsoblje.CurrentCell = tabOsoblje.Rows[red].Cells[cmbTeren.Index];
+                        tabOsoblje.BeginEdit(true);
+                    }
                 }));
             }
             else if (kolona == cmbTeren && Bit(r, "Teren") && !r.IsNull("TerenStanicaID") && Equals(r["TerenStanicaID"], r["MaticnaStanicaID"]))
@@ -362,7 +666,7 @@ namespace Saobracaj.Planiranje.Forme
             if (t == null) return;
             int? izabrana = IzabranaOsoba;
             tabOsoblje.EndEdit();
-            sortOsoba = "[" + kolona.DataPropertyName + "] " + (rastuce ? "ASC" : "DESC");
+            sortOsoba = "[" + (kolona == cmbTurnus ? "TurnusNaziv" : kolona.DataPropertyName) + "] " + (rastuce ? "ASC" : "DESC");
             t.Locale = Srpski;
             t.DefaultView.Sort = sortOsoba;
             PrimeniFilter();
@@ -603,6 +907,7 @@ namespace Saobracaj.Planiranje.Forme
             DateTime od = poljaTurnus.DatumVreme("Od").Date;
             DateTime? doDatuma = poljaTurnus.DatumIliNull("Do")?.Date;
             if (doDatuma < od) { EkranOP.Poruka(this, "„Važi do“ ne može biti pre prvog radnog dana. Za turnus bez kraja ostavite „Važi do“ prazno."); return; }
+            // Dodela sa datumima (OP_OsobljeTurnus) za postojeći generator smena; kolona „Turnus“ na tabu Osobe je OP_OsobljePlan.TurnusID.
             if (EkranOP.Izvrsi(this, () => TurnusiRepo.Dodeli(d.Value, t.Value, od, doDatuma)))
             {
                 var _ = PrikaziOsobu();
@@ -623,14 +928,20 @@ namespace Saobracaj.Planiranje.Forme
             await EkranOP.Ucitaj(this, () => OdsustvaRepo.Pregled(od, doDan, uloge), t => tabOdsustva.DataSource = t);
         }
 
-        private void DodajOdsustvo()
+        // Unos sa taba Odsustva ide kroz isti tok kao panel (OP_064): provera preklapanja, istorija i preračun plana turnusa.
+        private async void DodajOdsustvo()
         {
             int? d = poljaOdsustvo.IzabranID("DeSifra"), razlog = poljaOdsustvo.IzabranID("RazlogID"), odobrio = poljaOdsustvo.IzabranID("OdobrioDeSifra");
             DateTime od = poljaOdsustvo.DatumVreme("Od").Date, doDan = poljaOdsustvo.DatumVreme("Do").Date;
             if (!d.HasValue || !razlog.HasValue || !odobrio.HasValue) { EkranOP.Poruka(this, "Izaberite zaposlenog, razlog i ko je odobrio."); return; }
             if (doDan < od) { EkranOP.Poruka(this, "Kraj odsustva ne može biti pre početka."); return; }
             string napomena = poljaOdsustvo.TekstIliNull("Napomena");
-            if (EkranOP.Izvrsi(this, () => OdsustvaRepo.DodajRucno(d.Value, razlog.Value, odobrio.Value, od, doDan, napomena)))
+            string vrsta = null;
+            await EkranOP.Ucitaj(this, () => OdsustvaRepo.VrstaRazloga(razlog.Value), v => vrsta = v);
+            if (vrsta == null) return;
+            var u = new OdsustvoTok.Unos { Kod = KodZaVrstu(vrsta), Od = od, Do = doDan, Napomena = napomena };
+            string naziv = ((ComboBox)poljaOdsustvo.Polje("DeSifra")).Text;
+            if (await OdsustvoTok.Sacuvaj(this, null, d.Value, naziv, u, razlog.Value, odobrio.Value, Saobracaj.Planiranje.Pravila.TurnusPlan.UlogaPlaner))
             {
                 var _ = OsveziOdsustva();
             }

@@ -1,0 +1,821 @@
+using System;
+using System.Collections.Generic;
+using System.Data;
+using System.Data.SqlClient;
+using System.Linq;
+using Saobracaj.Agenti_jobs;
+using Saobracaj.Planiranje.Pravila;
+
+namespace Saobracaj.Planiranje.Podaci
+{
+    // Turnus sa stavkama (povezane varijante), mesečnim pravilom i ograničenjima.
+    internal sealed class TurnusDef
+    {
+        internal int ID;
+        internal string Naziv;
+        internal bool Aktivan;
+        // Stavke kako se koriste u planu: šablon perioda (OP_065; turnus bez stavke „jednom u periodu“ = osnovne stavke).
+        internal List<PraviloDana> Stavke = new List<PraviloDana>();
+        // Stavke turnusa redom (OP_TurnusStavka, Redni = 1…N, JednomUPeriodu).
+        internal List<PraviloDana> Osnovne = new List<PraviloDana>();
+        internal int? MesecDana;
+        internal int? MesecSmena;
+        internal List<OgranicenjeTurnusa> Ogranicenja = new List<OgranicenjeTurnusa>();
+        internal int Ciklus { get { return TurnusStavke.CiklusDana(Stavke); } }
+    }
+
+    // Aktivan radnik matične stanice (OP_OsobljePlan).
+    internal sealed class RadnikTurnusa
+    {
+        internal int DeSifra;
+        internal string Naziv;
+        internal int? TurnusID;
+        internal int? Pomak;
+    }
+
+    // Red planiranje.OP_TurnusPlanDan (uz tip i „broji se“ pravila dana).
+    internal sealed class DanPlana
+    {
+        internal int ID;
+        internal int DeSifra;
+        internal DateTime Datum;
+        internal int TurnusID;
+        internal int StavkaRB;
+        internal int PraviloDanID;
+        internal char? Varijanta;
+        internal char Tip;
+        internal DateTime? Od;
+        internal DateTime? Do;
+        internal char Status;
+        internal char Uloga;
+        internal string Izmenio;
+        internal DateTime? DatumIzmene;
+        internal string Napomena;
+        internal int? StanicaID;
+        internal char PraviloTip;       // tip pravila dana (I = smena po izboru)
+        internal bool PraviloBroji;     // pravilo se broji kao smena (Smena = 1 ili tip I)
+        internal string Odsustvo;       // OP_064: GO/SD/LP/BO/OS/IL/IP – radnik taj dan ne radi (sadržaj turnusa ostaje u redu)
+
+        // Odrađena / planirana smena: dnevna ili noćna sa vremenom (prvi dan stavke), pravilo se broji, radnik nije odsutan.
+        internal bool JeSmena { get { return PraviloBroji && (Tip == 'D' || Tip == 'N') && Od.HasValue && Do.HasValue && Odsustvo == null; } }
+        // Sadržaj dana ima smenu (bez obzira na odsustvo): dnevna / noćna sa vremenom.
+        internal bool ImaSmenu { get { return (Tip == 'D' || Tip == 'N') && Od.HasValue && Do.HasValue; } }
+        internal string Tekst { get { return Odsustvo != null && Status != TurnusPlan.Otkazano ? TurnusPlan.NazivOdsustva(Odsustvo) : TurnusPlan.Tekst(Tip, PraviloTip, Varijanta, Status, Od, Do); } }
+    }
+
+    // Stanica za combo na tabu Generisanje.
+    internal sealed class StanicaTurnusa
+    {
+        internal int ID;
+        internal string Naziv;
+        internal DateTime? DatumPocetka;
+        internal int Radnika;
+        internal int SaTurnusom;
+        public override string ToString() { return Naziv + " (" + SaTurnusom + " / " + Radnika + " sa turnusom)"; }
+    }
+
+    // Promene plana jedne stanice (proba pre potvrde i rezultat upisa).
+    internal sealed class PromenePlana
+    {
+        internal sealed class Stavka
+        {
+            internal DanPlana Postojeci;    // null = novi red
+            internal int DeSifra;
+            internal DateTime Datum;
+            internal int TurnusID;
+            internal GenerisanDan Gen;      // null = brisanje
+        }
+
+        internal readonly List<Stavka> Novi = new List<Stavka>();
+        internal readonly List<Stavka> Izmene = new List<Stavka>();
+        internal readonly List<Stavka> Brisanje = new List<Stavka>();
+        internal readonly Dictionary<int, int> NoviPomaci = new Dictionary<int, int>();   // DeSifra → pomak koji se upisuje
+        internal bool PrvoGenerisanje;
+        internal DateTime Od, DoIskljucivo;
+        internal int Radnika;
+        internal int SmenaUpisano, SmenaObrisano, SmenaPreskoceno;   // OP_Smena: RUCNO / stari TURNUS na istom danu se ne diraju
+        internal readonly List<string> RucnaNaOdsustvu = new List<string>();   // OP_064: ručna smena na dan odsustva (ne dira se – sukob)
+        internal int Odsutnih;          // novi / izmenjeni redovi sa oznakom odsustva
+
+        internal int Promena { get { return Novi.Count + Izmene.Count + Brisanje.Count; } }
+        internal int Prepisuje { get { return Izmene.Count + Brisanje.Count; } }
+    }
+
+    // Plan turnusa po radniku i danu (OP_062): generisanje po matičnoj stanici, izmene sa forme (istorija) i smene u OP_Smena.
+    //  - Generator piše samo nedostajuće dane i prepisuje samo redove Datum >= danas, PromenioUloga = G, Status = P.
+    //  - OP_Smena: iz redova sa Status <> X i tipom D/N sa vremenom (Izvor = TURNUS, PlanDanID); menja / briše se samo smena
+    //    Izvor = TURNUS sa tim PlanDanID. RUCNO i stari TURNUS bez PlanDanID na istom danu ostaju (UX_OP_Smena: jedna smena po danu).
+    internal static partial class TurnusPlanRepo
+    {
+        internal const string PorukaSema = "Generisanje plana turnusa traži skripte OP_062_Turnus_generisanje.sql (OP_TurnusStanica, OP_TurnusPlanDan) i OP_064_Turnus_odsustva.sql (odsustva).";
+        private const string Kolone =
+            "pd.ID, pd.DeSifra, pd.Datum, pd.TurnusID, pd.StavkaRB, pd.PraviloDanID, pd.Varijanta, pd.Tip, pd.[Od], pd.[Do], pd.Status, pd.PromenioUloga, " +
+            "pd.Izmenio, pd.DatumIzmene, pd.Napomena, pd.MaticnaStanicaID, pd.Odsustvo, r.Tip AS PraviloTip, CAST(CASE WHEN r.Smena = 1 OR r.Tip = 'I' THEN 1 ELSE 0 END AS bit) AS PraviloBroji ";
+
+        internal static bool ImaPlan(SqlConnection c, SqlTransaction tx)
+        {
+            DataRow r = Db.Table(c, tx,
+                "SELECT OBJECT_ID(N'planiranje.OP_TurnusPlanDan', N'U') AS p, OBJECT_ID(N'planiranje.OP_TurnusStanica', N'U') AS s, " +
+                "COL_LENGTH('planiranje.OP_OsobljePlan', 'TurnusPomak') AS o, COL_LENGTH('planiranje.OP_Smena', 'PlanDanID') AS m, " +
+                "COL_LENGTH('planiranje.OP_TurnusPlanDan', 'Odsustvo') AS a, OBJECT_ID(N'planiranje.OP_vOdsustvoPlan', N'V') AS v").Rows[0];
+            return !r.IsNull("p") && !r.IsNull("s") && !r.IsNull("o") && !r.IsNull("m") && !r.IsNull("a") && !r.IsNull("v");
+        }
+
+        internal static bool ImaPlan()
+        {
+            using (var c = Db.Open())
+                return ImaPlan(c, null);
+        }
+
+        // Prvi dan tekućeg meseca i prvi dan posle sledećeg meseca.
+        internal static DateTime PrviTekuceg(DateTime danas) { return new DateTime(danas.Year, danas.Month, 1); }
+        internal static DateTime KrajSledeceg(DateTime danas) { return PrviTekuceg(danas).AddMonths(2); }
+
+        // ---------- Čitanje ----------
+
+        // Stanice sa bar jednim aktivnim radnikom (OP_OsobljePlan.MaticnaStanicaID) i datum početka ako ga imaju.
+        internal static List<StanicaTurnusa> Stanice()
+        {
+            using (var c = Db.Open())
+                return Db.Table(c, null,
+                    "SELECT s.ID, s.Naziv, ts.DatumPocetka, COUNT(*) AS Radnika, SUM(CASE WHEN p.TurnusID IS NOT NULL THEN 1 ELSE 0 END) AS SaTurnusom " +
+                    "FROM planiranje.OP_OsobljePlan p JOIN planiranje.OP_Stanice s ON s.ID = p.MaticnaStanicaID " +
+                    "LEFT JOIN planiranje.OP_TurnusStanica ts ON ts.MaticnaStanicaID = s.ID " +
+                    "WHERE p.Aktivan = 1 GROUP BY s.ID, s.Naziv, ts.DatumPocetka ORDER BY s.Naziv").Rows.Cast<DataRow>()
+                    .Select(r => new StanicaTurnusa
+                    {
+                        ID = Convert.ToInt32(r["ID"]), Naziv = Convert.ToString(r["Naziv"]),
+                        DatumPocetka = r.IsNull("DatumPocetka") ? (DateTime?)null : Convert.ToDateTime(r["DatumPocetka"]),
+                        Radnika = Convert.ToInt32(r["Radnika"]), SaTurnusom = Convert.ToInt32(r["SaTurnusom"])
+                    }).ToList();
+        }
+
+        internal static DateTime? DatumPocetka(SqlConnection c, SqlTransaction tx, int stanicaId)
+        {
+            DataTable t = Db.Table(c, tx, "SELECT DatumPocetka FROM planiranje.OP_TurnusStanica WHERE MaticnaStanicaID = @s", "@s", stanicaId);
+            return t.Rows.Count == 0 ? (DateTime?)null : Convert.ToDateTime(t.Rows[0]["DatumPocetka"]);
+        }
+
+        // Svi turnusi sa stavkama, mesečnim pravilom i ograničenjima.
+        internal static Dictionary<int, TurnusDef> Turnusi(SqlConnection c, SqlTransaction tx)
+        {
+            Dictionary<int, PraviloDana> pravila = TurnusiRepo.PravilaDanaPoId(c, tx);
+            var d = new Dictionary<int, TurnusDef>();
+            foreach (DataRow r in Db.Table(c, tx,
+                "SELECT t.ID, t.Naziv, t.Aktivan, m.BrojDana, m.BrojSmena FROM planiranje.OP_Turnus t " +
+                "LEFT JOIN planiranje.OP_TurnusPraviloMesec m ON m.ID = t.MesecPraviloID").Rows)
+                d[Convert.ToInt32(r["ID"])] = new TurnusDef
+                {
+                    ID = Convert.ToInt32(r["ID"]), Naziv = Convert.ToString(r["Naziv"]), Aktivan = Convert.ToBoolean(r["Aktivan"]),
+                    MesecDana = r.IsNull("BrojDana") ? (int?)null : Convert.ToInt32(r["BrojDana"]),
+                    MesecSmena = r.IsNull("BrojSmena") ? (int?)null : Convert.ToInt32(r["BrojSmena"])
+                };
+            TurnusDef t;
+            bool jednom = TurnusiRepo.ImaJednomUPeriodu(c, tx);
+            foreach (DataRow r in Db.Table(c, tx, "SELECT TurnusID, PraviloDanID, " + (jednom ? "JednomUPeriodu" : "CAST(0 AS bit) AS JednomUPeriodu") +
+                                                  " FROM planiranje.OP_TurnusStavka ORDER BY TurnusID, RB").Rows)
+            {
+                PraviloDana p;
+                if (d.TryGetValue(Convert.ToInt32(r["TurnusID"]), out t) && pravila.TryGetValue(Convert.ToInt32(r["PraviloDanID"]), out p))
+                {
+                    PraviloDana k = p.Kopija();
+                    k.Redni = t.Osnovne.Count + 1;
+                    k.JednomUPeriodu = Convert.ToBoolean(r["JednomUPeriodu"]);
+                    t.Osnovne.Add(k);
+                }
+            }
+            foreach (TurnusDef x in d.Values) x.Stavke = TurnusStavke.SablonPerioda(x.Osnovne, x.MesecDana);
+            if (TurnusiRepo.ImaOgranicenja(c, tx))
+                foreach (DataRow r in Db.Table(c, tx,
+                    "SELECT v.TurnusID, o.ID, o.Naziv, RTRIM(o.Tip) AS Tip, o.BrojSmena, o.BrojDana, o.Sati, o.Aktivan FROM planiranje.OP_TurnusOgranicenjeVeza v " +
+                    "JOIN planiranje.OP_TurnusOgranicenje o ON o.ID = v.OgranicenjeID").Rows)
+                    if (d.TryGetValue(Convert.ToInt32(r["TurnusID"]), out t))
+                        t.Ogranicenja.Add(new OgranicenjeTurnusa
+                        {
+                            ID = Convert.ToInt32(r["ID"]), Naziv = Convert.ToString(r["Naziv"]), Tip = Convert.ToString(r["Tip"]),
+                            BrojSmena = r.IsNull("BrojSmena") ? (int?)null : Convert.ToInt32(r["BrojSmena"]),
+                            BrojDana = r.IsNull("BrojDana") ? (int?)null : Convert.ToInt32(r["BrojDana"]),
+                            Sati = r.IsNull("Sati") ? (decimal?)null : Convert.ToDecimal(r["Sati"]), Aktivan = Convert.ToBoolean(r["Aktivan"])
+                        });
+            return d;
+        }
+
+        // Aktivni radnici matične stanice (svi; turnus i pomak mogu biti prazni).
+        internal static List<RadnikTurnusa> Radnici(SqlConnection c, SqlTransaction tx, int stanicaId)
+        {
+            return Db.Table(c, tx,
+                "SELECT p.DeSifra, RTRIM(d.DePriimek) + N' ' + RTRIM(d.DeIme) AS Naziv, p.TurnusID, p.TurnusPomak FROM planiranje.OP_OsobljePlan p " +
+                "JOIN dbo.Delavci d ON d.DeSifra = p.DeSifra WHERE p.Aktivan = 1 AND p.MaticnaStanicaID = @s", "@s", stanicaId).Rows.Cast<DataRow>()
+                .Select(r => new RadnikTurnusa
+                {
+                    DeSifra = Convert.ToInt32(r["DeSifra"]), Naziv = Convert.ToString(r["Naziv"]),
+                    TurnusID = r.IsNull("TurnusID") ? (int?)null : Convert.ToInt32(r["TurnusID"]),
+                    Pomak = r.IsNull("TurnusPomak") ? (int?)null : Convert.ToInt32(r["TurnusPomak"])
+                }).ToList();
+        }
+
+        private static DanPlana Dan(DataRow r)
+        {
+            string v = r.IsNull("Varijanta") ? "" : Convert.ToString(r["Varijanta"]).Trim();
+            return new DanPlana
+            {
+                ID = Convert.ToInt32(r["ID"]), DeSifra = Convert.ToInt32(r["DeSifra"]), Datum = Convert.ToDateTime(r["Datum"]).Date,
+                TurnusID = Convert.ToInt32(r["TurnusID"]), StavkaRB = Convert.ToInt32(r["StavkaRB"]), PraviloDanID = Convert.ToInt32(r["PraviloDanID"]),
+                Varijanta = v.Length == 1 ? v[0] : (char?)null, Tip = Convert.ToString(r["Tip"]).Trim()[0],
+                Od = r.IsNull("Od") ? (DateTime?)null : Convert.ToDateTime(r["Od"]), Do = r.IsNull("Do") ? (DateTime?)null : Convert.ToDateTime(r["Do"]),
+                Status = Convert.ToString(r["Status"]).Trim()[0], Uloga = Convert.ToString(r["PromenioUloga"]).Trim()[0],
+                Izmenio = r.IsNull("Izmenio") ? null : Convert.ToString(r["Izmenio"]),
+                DatumIzmene = r.IsNull("DatumIzmene") ? (DateTime?)null : Convert.ToDateTime(r["DatumIzmene"]),
+                Napomena = r.IsNull("Napomena") ? null : Convert.ToString(r["Napomena"]),
+                StanicaID = r.IsNull("MaticnaStanicaID") ? (int?)null : Convert.ToInt32(r["MaticnaStanicaID"]),
+                PraviloTip = Convert.ToString(r["PraviloTip"]).Trim()[0], PraviloBroji = Convert.ToBoolean(r["PraviloBroji"]),
+                Odsustvo = r.IsNull("Odsustvo") ? null : Convert.ToString(r["Odsustvo"]).Trim()
+            };
+        }
+
+        // Redovi plana po uslovu (pd = OP_TurnusPlanDan, r = pravilo dana).
+        private static List<DanPlana> Dani(SqlConnection c, SqlTransaction tx, string uslov, params object[] args)
+        {
+            return Db.Table(c, tx, "SELECT " + Kolone + "FROM planiranje.OP_TurnusPlanDan pd JOIN planiranje.OP_TurnusPraviloDan r ON r.ID = pd.PraviloDanID WHERE " + uslov, args)
+                .Rows.Cast<DataRow>().Select(Dan).ToList();
+        }
+
+        // ---------- Generisanje ----------
+
+        // Šta bi generisanje promenilo u stanici, bez upisa. pocetak = datum početka (nov ili postojeći); samoNedostajuci = automatska dopuna
+        // (ništa se ne prepisuje); samoRadnik = samo jedan radnik (promena pomaka); pomakRadnika = nov pomak tog radnika.
+        internal static PromenePlana Planiraj(SqlConnection c, SqlTransaction tx, Dictionary<int, TurnusDef> turnusi, int stanicaId, DateTime pocetak,
+                                             DateTime danas, bool samoNedostajuci, int? samoRadnik = null, int? pomakRadnika = null, DateTime? odDatuma = null)
+        {
+            // danas sa vremenom je i „sada“: današnji dan čija je smena počela (Od <= sada) generator ne prepisuje (OP_063).
+            DateTime sada = danas;
+            DateTime granica = odDatuma.HasValue ? odDatuma.Value.Date : DateTime.MinValue;   // preračun samo od ovog dana (ručna izmena)
+            danas = danas.Date;
+            pocetak = pocetak.Date;
+            var p = new PromenePlana { PrvoGenerisanje = !DatumPocetka(c, tx, stanicaId).HasValue };
+            p.Od = pocetak > PrviTekuceg(danas) ? pocetak : PrviTekuceg(danas);
+            p.DoIskljucivo = KrajSledeceg(danas);
+            if (samoRadnik.HasValue)
+            {
+                // Preračun jednog radnika obuhvata i sve njegove već upisane buduće dane posle tog horizonta (OP_063).
+                object max = Db.Table(c, tx, "SELECT MAX(Datum) FROM planiranje.OP_TurnusPlanDan WHERE DeSifra = @d", "@d", samoRadnik.Value).Rows[0][0];
+                if (max != DBNull.Value && Convert.ToDateTime(max).AddDays(1) > p.DoIskljucivo) p.DoIskljucivo = Convert.ToDateTime(max).Date.AddDays(1);
+            }
+
+            // Radnici sa turnusom koji ima stavke.
+            TurnusDef def;
+            List<RadnikTurnusa> radnici = Radnici(c, tx, stanicaId)
+                .Where(r => r.TurnusID.HasValue && turnusi.TryGetValue(r.TurnusID.Value, out def) && def.Ciklus > 0).ToList();
+
+            // Pomaci: prvo generisanje – redom po imenu u okviru turnusa; kasnije – samo radnici bez pomaka dobijaju najmanje zauzet dan ciklusa.
+            var pomak = new Dictionary<int, int>();
+            if (p.PrvoGenerisanje)
+            {
+                Dictionary<int, int> pocetni = TurnusPlan.PocetniPomaci(radnici.Select(r => Tuple.Create(r.DeSifra, r.Naziv, r.TurnusID.Value)),
+                                                                        radnici.Select(r => r.TurnusID.Value).Distinct().ToDictionary(t => t, t => turnusi[t].Ciklus));
+                foreach (RadnikTurnusa r in radnici) { pomak[r.DeSifra] = pocetni[r.DeSifra]; p.NoviPomaci[r.DeSifra] = pocetni[r.DeSifra]; }
+            }
+            else
+            {
+                foreach (RadnikTurnusa r in radnici.Where(x => x.Pomak.HasValue)) pomak[r.DeSifra] = r.Pomak.Value;
+                foreach (RadnikTurnusa r in radnici.Where(x => !x.Pomak.HasValue).OrderBy(x => x.Naziv, StringComparer.CurrentCultureIgnoreCase))
+                {
+                    int c0 = turnusi[r.TurnusID.Value].Ciklus;
+                    int s = TurnusPlan.SlobodanPomak(radnici.Where(x => x.TurnusID == r.TurnusID && pomak.ContainsKey(x.DeSifra)).Select(x => pomak[x.DeSifra]), c0);
+                    pomak[r.DeSifra] = s;
+                    p.NoviPomaci[r.DeSifra] = s;
+                }
+            }
+            if (samoRadnik.HasValue && pomakRadnika.HasValue)
+            {
+                pomak[samoRadnik.Value] = pomakRadnika.Value;
+                p.NoviPomaci[samoRadnik.Value] = pomakRadnika.Value;
+            }
+            if (samoRadnik.HasValue)
+            {
+                radnici = radnici.Where(r => r.DeSifra == samoRadnik.Value).ToList();
+                // Preračun jednog radnika ne dodeljuje pomake drugima.
+                foreach (int k in p.NoviPomaci.Keys.Where(k => k != samoRadnik.Value).ToList()) p.NoviPomaci.Remove(k);
+            }
+            p.Radnika = radnici.Count;
+            // Izmene turnusa / pomaka od datuma (OP_TurnusPomakPromena): za dan važi poslednji red sa OdDatuma <= dan.
+            Dictionary<int, List<PromenaPomaka>> promene = Promene(c, tx, radnici.Select(r => r.DeSifra).ToList());
+            // Odsustva i istek lekarskog (OP_064): dan odsustva ostaje u ciklusu (StavkaRB / Tip), ali dobija oznaku i nema smenu.
+            Dictionary<int, List<OdsustvoRadnika>> odsustva = Odsustva(c, tx, radnici.Select(r => r.DeSifra).ToList(), p.Od.AddDays(-1), p.DoIskljucivo);
+            Dictionary<int, DateTime> istek = IstekLekarskih(c, tx, radnici.Select(r => r.DeSifra).ToList());
+
+            // Postojeći redovi: radnici stanice (bilo koja stanica u redu) i redovi upisani za ovu stanicu.
+            DateTime min = danas < p.Od ? danas : p.Od;
+            var postojeci = Dani(c, tx,
+                "pd.Datum >= @od AND pd.Datum < @do AND (pd.MaticnaStanicaID = @s OR pd.DeSifra IN (SELECT x.DeSifra FROM planiranje.OP_OsobljePlan x WHERE x.Aktivan = 1 AND x.MaticnaStanicaID = @s))",
+                "@od", min, "@do", p.DoIskljucivo, "@s", stanicaId)
+                .ToDictionary(d => Tuple.Create(d.DeSifra, d.Datum));
+
+            var planirani = new HashSet<Tuple<int, DateTime>>();
+            foreach (RadnikTurnusa r in radnici)
+            {
+                List<PromenaPomaka> lp;
+                promene.TryGetValue(r.DeSifra, out lp);
+                List<OdsustvoRadnika> lo;
+                odsustva.TryGetValue(r.DeSifra, out lo);
+                DateTime ist;
+                DateTime? istekR = istek.TryGetValue(r.DeSifra, out ist) ? ist : (DateTime?)null;
+                for (DateTime d = p.Od; d < p.DoIskljucivo; d = d.AddDays(1))
+                {
+                    var kljuc = Tuple.Create(r.DeSifra, d);
+                    if (d < granica) { planirani.Add(kljuc); continue; }
+                    TurnusDef t;
+                    GenerisanDan g;
+                    int danCiklusa;
+                    if (!PredlogDana(turnusi, lp, r.TurnusID, pomak[r.DeSifra], pocetak, d, out t, out g, out danCiklusa)) continue;
+                    g.Odsustvo = TurnusPlan.Blokira(lo, istekR, d, g.Od, g.Do);
+                    planirani.Add(kljuc);
+                    DanPlana e;
+                    var st = new PromenePlana.Stavka { DeSifra = r.DeSifra, Datum = d, TurnusID = t.ID, Gen = g };
+                    if (!postojeci.TryGetValue(kljuc, out e)) p.Novi.Add(st);
+                    else if (!samoNedostajuci && Prepisiv(e, danas, sada) && !TurnusPlan.SmenaPocela(d, g.Od, sada) && Razlikuje(e, g, t.ID, stanicaId))
+                    { st.Postojeci = e; p.Izmene.Add(st); }
+                    else if (samoNedostajuci && Prepisiv(e, danas, sada) && e.Odsustvo != TurnusPlan.Blokira(lo, istekR, d, e.Od, e.Do))
+                    {
+                        // Dopuna: odsustvo uneto (ili uklonjeno) u kadrovskoj posle generisanja – menja se samo oznaka, sadržaj reda ostaje.
+                        st.Postojeci = e;
+                        st.TurnusID = e.TurnusID;
+                        st.Gen = new GenerisanDan { StavkaRB = e.StavkaRB, PraviloDanID = e.PraviloDanID, Tip = e.Tip, Od = e.Od, Do = e.Do,
+                                                    Odsustvo = TurnusPlan.Blokira(lo, istekR, d, e.Od, e.Do) };
+                        p.Izmene.Add(st);
+                    }
+                }
+            }
+            if (!samoNedostajuci)
+                foreach (DanPlana e in postojeci.Values)
+                    // Budući dan generatora koji više nije u planu: radnik bez turnusa, neaktivan, premešten, ili dan pre (novog) datuma početka.
+                    if (Prepisiv(e, danas, sada) && e.Datum >= granica && !planirani.Contains(Tuple.Create(e.DeSifra, e.Datum)) && (!samoRadnik.HasValue || e.DeSifra == samoRadnik.Value))
+                        p.Brisanje.Add(new PromenePlana.Stavka { Postojeci = e, DeSifra = e.DeSifra, Datum = e.Datum, TurnusID = e.TurnusID });
+            return p;
+        }
+
+        // Generator sme da prepiše samo budući dan koji je sam napravio i koji je planiran; današnji samo dok smena nije počela.
+        private static bool Prepisiv(DanPlana e, DateTime danas, DateTime sada)
+        {
+            return e.Datum >= danas.Date && e.Uloga == TurnusPlan.UlogaGenerator && e.Status == TurnusPlan.Planirano && !TurnusPlan.SmenaPocela(e.Datum, e.Od, sada);
+        }
+
+        private static bool Razlikuje(DanPlana e, GenerisanDan g, int turnusId, int stanicaId)
+        {
+            return e.TurnusID != turnusId || e.StavkaRB != g.StavkaRB || e.PraviloDanID != g.PraviloDanID || e.Tip != g.Tip || e.Od != g.Od || e.Do != g.Do
+                || e.Varijanta.HasValue || e.StanicaID != stanicaId || e.Odsustvo != g.Odsustvo;
+        }
+
+        // Proba pre potvrde: šta bi „Generiši“ promenilo (ništa se ne upisuje).
+        internal static PromenePlana Proba(int stanicaId, DateTime pocetak, DateTime danas)
+        {
+            using (var c = Db.Open())
+                return Planiraj(c, null, Turnusi(c, null), stanicaId, pocetak, danas, false);
+        }
+
+        // Generisanje (tekući + sledeći mesec): datum početka stanice, pomaci radnika bez pomaka, plan i smene. Jedna transakcija.
+        internal static PromenePlana Generisi(int stanicaId, DateTime pocetak, DateTime danas)
+        {
+            using (var c = Db.Open())
+            using (var tx = c.BeginTransaction())
+            {
+                try
+                {
+                    PromenePlana p = Generisi(c, tx, stanicaId, pocetak, danas);
+                    tx.Commit();
+                    return p;
+                }
+                catch { tx.Rollback(); throw; }
+            }
+        }
+
+        internal static PromenePlana Generisi(SqlConnection c, SqlTransaction tx, int stanicaId, DateTime pocetak, DateTime danas)
+        {
+            if (!ImaPlan(c, tx)) throw new InvalidOperationException(PorukaSema);
+            Db.Lock(c, tx, "OP_TurnusPlan_" + stanicaId);
+            PromenePlana p = Planiraj(c, tx, Turnusi(c, tx), stanicaId, pocetak, danas, false);
+            Izvrsi(c, tx,
+                "IF EXISTS (SELECT 1 FROM planiranje.OP_TurnusStanica WHERE MaticnaStanicaID = @s) " +
+                "UPDATE planiranje.OP_TurnusStanica SET DatumPocetka = @d, Izmenio = @k, DatumIzmene = GETDATE() WHERE MaticnaStanicaID = @s AND DatumPocetka <> @d " +
+                "ELSE INSERT planiranje.OP_TurnusStanica (MaticnaStanicaID, DatumPocetka, Izmenio, DatumIzmene) VALUES (@s, @d, @k, GETDATE())",
+                "@s", stanicaId, "@d", pocetak.Date, "@k", PlaniranjeDb.Korisnik);
+            Primeni(c, tx, p, stanicaId, "GENERISANJE");
+            return p;
+        }
+
+        // Automatska dopuna (pokretanje aplikacije, otvaranje forme Turnusi): za svaku stanicu iz OP_TurnusStanica samo nedostajući dani
+        // tekućeg i sledećeg meseca; ništa se ne prepisuje. Greška jedne stanice ne prekida ostale; vraća broj upisanih dana.
+        internal static int DopuniSve(DateTime danas, Action<string> log)
+        {
+            int ukupno = 0;
+            using (var c = Db.Open())
+            {
+                if (!ImaPlan(c, null)) return 0;
+                DataTable stanice = Db.Table(c, null, "SELECT MaticnaStanicaID, DatumPocetka FROM planiranje.OP_TurnusStanica");
+                Dictionary<int, TurnusDef> turnusi = null;
+                foreach (DataRow r in stanice.Rows)
+                {
+                    int s = Convert.ToInt32(r["MaticnaStanicaID"]);
+                    try
+                    {
+                        if (turnusi == null) turnusi = Turnusi(c, null);
+                        // Brza provera bez zaključavanja: ako ništa ne nedostaje, transakcija se ne otvara.
+                        if (Planiraj(c, null, turnusi, s, Convert.ToDateTime(r["DatumPocetka"]), danas, true).Promena == 0) continue;
+                        using (var tx = c.BeginTransaction())
+                        {
+                            try
+                            {
+                                ukupno += Dopuni(c, tx, s, danas);
+                                tx.Commit();
+                            }
+                            catch { tx.Rollback(); throw; }
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        if (log != null) log("Turnus plan, stanica " + s + ": " + ex.Message);
+                    }
+                }
+            }
+            // OP_065: oznake odsustva od danas prema evidenciji (zahtev potvrđen / vraćen, kadrovska izmenjena) – i za stanice bez nedostajućih dana.
+            UskladiOdsustvaTiho(danas.Date == DateTime.Today ? DateTime.Now : danas, log);
+            return ukupno;
+        }
+
+        internal static int Dopuni(SqlConnection c, SqlTransaction tx, int stanicaId, DateTime danas)
+        {
+            Db.Lock(c, tx, "OP_TurnusPlan_" + stanicaId);
+            DateTime? pocetak = DatumPocetka(c, tx, stanicaId);
+            if (!pocetak.HasValue) return 0;
+            PromenePlana p = Planiraj(c, tx, Turnusi(c, tx), stanicaId, pocetak.Value, danas, true);
+            Primeni(c, tx, p, stanicaId, "GENERISANJE");
+            return p.Novi.Count + p.Izmene.Count;
+        }
+
+        // Upis promena: pomaci, novi / izmenjeni / obrisani redovi (istorija pre izmene i brisanja) i smene u OP_Smena.
+        private static void Primeni(SqlConnection c, SqlTransaction tx, PromenePlana p, int stanicaId, string radnja)
+        {
+            foreach (var x in p.NoviPomaci)
+                Izvrsi(c, tx, "UPDATE planiranje.OP_OsobljePlan SET TurnusPomak = @p, Izmenio = @k WHERE DeSifra = @d AND ISNULL(TurnusPomak, -1) <> @p",
+                    "@p", x.Value, "@k", PlaniranjeDb.Korisnik, "@d", x.Key);
+            List<PromenePlana.Stavka> sve = p.Novi.Concat(p.Izmene).Concat(p.Brisanje).ToList();
+            if (sve.Count == 0) return;
+            Dictionary<Tuple<int, DateTime>, SmenaRed> smene = SmenePlana(c, tx, sve.Select(x => x.DeSifra).Distinct().ToList(),
+                                                                         sve.Min(x => x.Datum), sve.Max(x => x.Datum).AddDays(1));
+
+            foreach (var x in p.Novi)
+            {
+                int id;
+                using (var cmd = Db.Command(c, tx,
+                    "INSERT planiranje.OP_TurnusPlanDan (DeSifra, Datum, TurnusID, StavkaRB, PraviloDanID, Varijanta, Tip, [Od], [Do], Status, PromenioUloga, Izmenio, DatumIzmene, MaticnaStanicaID, Odsustvo) " +
+                    "VALUES (@d, @dat, @t, @rb, @p, NULL, @tip, @od, @do, 'P', 'G', @k, GETDATE(), @s, @o); SELECT CAST(SCOPE_IDENTITY() AS int);",
+                    "@d", x.DeSifra, "@dat", x.Datum, "@t", x.TurnusID, "@rb", x.Gen.StavkaRB, "@p", x.Gen.PraviloDanID, "@tip", x.Gen.Tip.ToString(),
+                    "@od", (object)x.Gen.Od, "@do", (object)x.Gen.Do, "@k", PlaniranjeDb.Korisnik, "@s", stanicaId, "@o", (object)x.Gen.Odsustvo))
+                    id = Convert.ToInt32(cmd.ExecuteScalar());
+                if (x.Gen.Odsustvo != null) p.Odsutnih++;
+                UskladiSmenu(c, tx, p, smene, id, x.DeSifra, x.Datum, x.Gen.Tip, x.Gen.Od, x.Gen.Do, TurnusPlan.Planirano, x.Gen.Odsustvo);
+            }
+            foreach (var x in p.Izmene)
+            {
+                Istorija(c, tx, x.Postojeci.ID, radnja, TurnusPlan.UlogaGenerator);
+                // Uslov G / P i u UPDATE: ako je red u međuvremenu ručno menjan, ostaje kako jeste.
+                int n;
+                using (var cmd = Db.Command(c, tx,
+                    "UPDATE planiranje.OP_TurnusPlanDan SET TurnusID = @t, StavkaRB = @rb, PraviloDanID = @p, Varijanta = NULL, Tip = @tip, [Od] = @od, [Do] = @do, " +
+                    "Izmenio = @k, DatumIzmene = GETDATE(), MaticnaStanicaID = @s, Odsustvo = @o WHERE ID = @id AND PromenioUloga = 'G' AND Status = 'P'",
+                    "@t", x.TurnusID, "@rb", x.Gen.StavkaRB, "@p", x.Gen.PraviloDanID, "@tip", x.Gen.Tip.ToString(), "@od", (object)x.Gen.Od, "@do", (object)x.Gen.Do,
+                    "@k", PlaniranjeDb.Korisnik, "@s", stanicaId, "@o", (object)x.Gen.Odsustvo, "@id", x.Postojeci.ID))
+                    n = cmd.ExecuteNonQuery();
+                if (n == 1 && x.Gen.Odsustvo != null) p.Odsutnih++;
+                if (n == 1) UskladiSmenu(c, tx, p, smene, x.Postojeci.ID, x.DeSifra, x.Datum, x.Gen.Tip, x.Gen.Od, x.Gen.Do, TurnusPlan.Planirano, x.Gen.Odsustvo);
+            }
+            foreach (var x in p.Brisanje)
+            {
+                Istorija(c, tx, x.Postojeci.ID, "BRISANJE", TurnusPlan.UlogaGenerator);
+                UskladiSmenu(c, tx, p, smene, x.Postojeci.ID, x.DeSifra, x.Datum, 'S', null, null, TurnusPlan.Otkazano, null);
+                // Ručna smena koja pokazuje na ovaj red zadržava se, bez veze.
+                Izvrsi(c, tx, "UPDATE planiranje.OP_Smena SET PlanDanID = NULL WHERE PlanDanID = @id", "@id", x.Postojeci.ID);
+                Izvrsi(c, tx, "DELETE FROM planiranje.OP_TurnusPlanDan WHERE ID = @id AND PromenioUloga = 'G' AND Status = 'P'", "@id", x.Postojeci.ID);
+            }
+        }
+
+        // ---------- OP_Smena ----------
+
+        private sealed class SmenaRed
+        {
+            internal int ID;
+            internal string Izvor;
+            internal int? PlanDanID;
+        }
+
+        private static Dictionary<Tuple<int, DateTime>, SmenaRed> SmenePlana(SqlConnection c, SqlTransaction tx, IList<int> radnici, DateTime od, DateTime doIskljucivo)
+        {
+            var d = new Dictionary<Tuple<int, DateTime>, SmenaRed>();
+            foreach (var deo in radnici.Select((x, i) => new { x, i }).GroupBy(z => z.i / 200))
+                foreach (DataRow r in Db.Table(c, tx,
+                    "SELECT ID, DeSifra, Datum, Izvor, PlanDanID FROM planiranje.OP_Smena WHERE Datum >= @od AND Datum < @do AND DeSifra IN (" +
+                    string.Join(",", deo.Select(z => z.x.ToString(System.Globalization.CultureInfo.InvariantCulture)).ToArray()) + ")",
+                    "@od", od, "@do", doIskljucivo).Rows)
+                    d[Tuple.Create(Convert.ToInt32(r["DeSifra"]), Convert.ToDateTime(r["Datum"]).Date)] = new SmenaRed
+                    {
+                        ID = Convert.ToInt32(r["ID"]), Izvor = Convert.ToString(r["Izvor"]),
+                        PlanDanID = r.IsNull("PlanDanID") ? (int?)null : Convert.ToInt32(r["PlanDanID"])
+                    };
+            return d;
+        }
+
+        // Smena iz reda plana: postoji samo za Status <> X i D/N sa vremenom. Menja se / briše samo smena Izvor = TURNUS sa ovim PlanDanID;
+        // ručna (RUCNO) i stari TURNUS bez PlanDanID na istom danu se ne diraju (broji se kao preskočeno).
+        private static void UskladiSmenu(SqlConnection c, SqlTransaction tx, PromenePlana p, Dictionary<Tuple<int, DateTime>, SmenaRed> smene,
+                                         int planId, int deSifra, DateTime datum, char tip, DateTime? od, DateTime? @do, char status, string odsustvo)
+        {
+            var kljuc = Tuple.Create(deSifra, datum.Date);
+            SmenaRed s;
+            smene.TryGetValue(kljuc, out s);
+            int r = UskladiSmenu(c, tx, s, planId, deSifra, datum, tip, od, @do, status, odsustvo);
+            if (r == 1) { p.SmenaUpisano++; smene.Remove(kljuc); }
+            else if (r == -1) { p.SmenaObrisano++; smene.Remove(kljuc); }
+            else if (r == 2) p.SmenaPreskoceno++;
+            else if (r == 3) p.RucnaNaOdsustvu.Add(deSifra + "|" + datum.ToString("yyyy-MM-dd") + "|" + odsustvo);
+        }
+
+        // 1 = upisana / izmenjena, -1 = obrisana, 2 = preskočena (tuđa smena na tom danu), 3 = ručna smena na dan odsustva (sukob, ne dira se), 0 = ništa.
+        // Dan sa oznakom odsustva (OP_064) nema smenu: TURNUS smena tog reda se briše.
+        private static int UskladiSmenu(SqlConnection c, SqlTransaction tx, SmenaRed s, int planId, int deSifra, DateTime datum, char tip, DateTime? od, DateTime? @do, char status,
+                                        string odsustvo)
+        {
+            bool treba = status != TurnusPlan.Otkazano && (tip == 'D' || tip == 'N') && od.HasValue && @do.HasValue && odsustvo == null;
+            bool nasa = s != null && s.Izvor == "TURNUS" && s.PlanDanID == planId;
+            if (s != null && !nasa) return treba ? 2 : odsustvo != null && status != TurnusPlan.Otkazano && s.Izvor != "TURNUS" ? 3 : 0;
+            string vrsta = tip == 'N' ? "NOCNA" : "DNEVNA";
+            if (treba && s == null)
+            {
+                Izvrsi(c, tx, "INSERT planiranje.OP_Smena (DeSifra, Datum, Vrsta, [Od], [Do], Izvor, Izmenio, PlanDanID) VALUES (@d, @dat, @v, @od, @do, N'TURNUS', @k, @p)",
+                    "@d", deSifra, "@dat", datum.Date, "@v", vrsta, "@od", od.Value, "@do", @do.Value, "@k", PlaniranjeDb.Korisnik, "@p", planId);
+                return 1;
+            }
+            if (treba)
+            {
+                Izvrsi(c, tx, "UPDATE planiranje.OP_Smena SET Vrsta = @v, [Od] = @od, [Do] = @do, Izmenio = @k WHERE ID = @id AND Izvor = N'TURNUS' AND PlanDanID = @p",
+                    "@v", vrsta, "@od", od.Value, "@do", @do.Value, "@k", PlaniranjeDb.Korisnik, "@id", s.ID, "@p", planId);
+                return 1;
+            }
+            if (nasa)
+            {
+                Izvrsi(c, tx, "DELETE FROM planiranje.OP_Smena WHERE ID = @id AND Izvor = N'TURNUS' AND PlanDanID = @p", "@id", s.ID, "@p", planId);
+                return -1;
+            }
+            return 0;
+        }
+
+        // Smena za jedan dan iz plana (gantogram osoblja „Vrati na turnus“): true ako dan ima red plana.
+        internal static bool UpisiSmenuIzPlana(SqlConnection c, SqlTransaction tx, int deSifra, DateTime datum)
+        {
+            if (!ImaPlan(c, tx)) return false;
+            List<DanPlana> d = Dani(c, tx, "pd.DeSifra = @d AND pd.Datum = @dat", "@d", deSifra, "@dat", datum.Date);
+            if (d.Count == 0) return false;
+            DanPlana x = d[0];
+            DataTable t = Db.Table(c, tx, "SELECT ID, Izvor, PlanDanID FROM planiranje.OP_Smena WHERE DeSifra = @d AND Datum = @dat", "@d", deSifra, "@dat", datum.Date);
+            SmenaRed s = t.Rows.Count == 0 ? null : new SmenaRed
+            {
+                ID = Convert.ToInt32(t.Rows[0]["ID"]), Izvor = Convert.ToString(t.Rows[0]["Izvor"]),
+                PlanDanID = t.Rows[0].IsNull("PlanDanID") ? (int?)null : Convert.ToInt32(t.Rows[0]["PlanDanID"])
+            };
+            UskladiSmenu(c, tx, s, x.ID, x.DeSifra, x.Datum, x.Tip, x.Od, x.Do, x.Status, x.Odsustvo);
+            return true;
+        }
+
+        // ---------- Izmene sa gantograma ----------
+
+        internal const string RadnjaIzbor = "IZBOR", RadnjaPotvrda = "POTVRDA", RadnjaOtkaz = "OTKAZ", RadnjaVrati = "VRATI", RadnjaNapomena = "NAPOMENA";
+
+        // Izmena jednog dana (samo Datum >= danas): izbor varijante ('A'/'B'), potvrda, otkaz (uz napomenu), vraćanje na plan, napomena.
+        // Kopija reda ide u istoriju pre izmene; uloga P/R se upisuje u red (osim za samu napomenu). Smena se usklađuje.
+        internal static DanPlana Izmeni(int planId, string radnja, char uloga, char? varijanta, string napomena, DateTime danas)
+        {
+            using (var c = Db.Open())
+            using (var tx = c.BeginTransaction())
+            {
+                try
+                {
+                    DanPlana d = Izmeni(c, tx, planId, radnja, uloga, varijanta, napomena, danas);
+                    tx.Commit();
+                    return d;
+                }
+                catch { tx.Rollback(); throw; }
+            }
+        }
+
+        internal static DanPlana Izmeni(SqlConnection c, SqlTransaction tx, int planId, string radnja, char uloga, char? varijanta, string napomena, DateTime danas)
+        {
+            List<DanPlana> l = Dani(c, tx, "pd.ID = @id", "@id", planId);
+            if (l.Count == 0) throw new InvalidOperationException("Dan plana više ne postoji (osvežite prikaz).");
+            DanPlana e = l[0];
+            Db.Lock(c, tx, "OP_Osoba_" + e.DeSifra);
+            if (e.Datum < danas.Date) throw new InvalidOperationException("Prošli dani se ne menjaju.");
+            string nap = string.IsNullOrWhiteSpace(napomena) ? null : napomena.Trim();
+            if (nap != null && nap.Length > 500) nap = nap.Substring(0, 500);
+
+            GenerisanDan g = new GenerisanDan { StavkaRB = e.StavkaRB, PraviloDanID = e.PraviloDanID, Tip = e.Tip, Od = e.Od, Do = e.Do, Odsustvo = e.Odsustvo };
+            // Dan odsustva (OP_064): smena se ne bira i ne potvrđuje; otkaz, napomena i vraćanje na plan su dozvoljeni.
+            if (e.Odsustvo != null && (radnja == RadnjaIzbor || radnja == RadnjaPotvrda))
+                throw new InvalidOperationException("Radnik je " + e.Datum.ToString("dd.MM.") + " odsutan (" + TurnusPlan.NazivOdsustva(e.Odsustvo) + ") – smena se ne planira.");
+            List<OdsustvoRadnika> ods;
+            Odsustva(c, tx, new[] { e.DeSifra }, e.Datum.AddDays(-1), e.Datum.AddDays(2)).TryGetValue(e.DeSifra, out ods);
+            DateTime istekL;
+            DateTime? istek = IstekLekarskih(c, tx, new[] { e.DeSifra }).TryGetValue(e.DeSifra, out istekL) ? istekL : (DateTime?)null;
+            char? var = e.Varijanta;
+            char status = e.Status, ulogaReda = uloga;
+            int turnusId = e.TurnusID;
+            int? stanica = e.StanicaID;
+            string tekstNapomene = e.Napomena;
+            switch (radnja)
+            {
+                case RadnjaIzbor:
+                    {
+                        PraviloDana p;
+                        if (!TurnusiRepo.PravilaDanaPoId(c, tx).TryGetValue(e.PraviloDanID, out p) || !p.Izbor)
+                            throw new InvalidOperationException("Varijanta se bira samo za smenu po izboru (dan ili noć).");
+                        if (!varijanta.HasValue) throw new InvalidOperationException("Izaberite varijantu.");
+                        g = TurnusPlan.Varijanta(p, varijanta.Value, e.StavkaRB, e.Datum);
+                        string blok = TurnusPlan.Blokira(ods, istek, e.Datum, g.Od, g.Do);
+                        if (blok != null)
+                            throw new InvalidOperationException("Varijanta se preklapa sa odsustvom radnika (" + TurnusPlan.NazivOdsustva(blok) +
+                                                                (blok == "LP" ? ", ± " + TurnusPlan.LekarskiRezervaSati + " h" : "") + ").");
+                        var = varijanta.Value;
+                        break;
+                    }
+                case RadnjaPotvrda: status = TurnusPlan.Potvrdjeno; break;
+                case RadnjaOtkaz:
+                    status = TurnusPlan.Otkazano;
+                    if (nap != null) tekstNapomene = nap;
+                    break;
+                case RadnjaNapomena:
+                    tekstNapomene = nap;
+                    ulogaReda = e.Uloga;
+                    break;
+                case RadnjaVrati:
+                    {
+                        DataTable t = Db.Table(c, tx, "SELECT p.TurnusID, p.TurnusPomak, p.MaticnaStanicaID, ts.DatumPocetka FROM planiranje.OP_OsobljePlan p " +
+                                                      "LEFT JOIN planiranje.OP_TurnusStanica ts ON ts.MaticnaStanicaID = p.MaticnaStanicaID WHERE p.DeSifra = @d", "@d", e.DeSifra);
+                        DataRow r = t.Rows.Count == 0 ? null : t.Rows[0];
+                        if (r == null || r.IsNull("TurnusID") || r.IsNull("TurnusPomak") || r.IsNull("DatumPocetka"))
+                            throw new InvalidOperationException("Radnik nema turnus, pomak ili stanica nema plan – dan ne može da se vrati na plan.");
+                        // OP_065: sadržaj po predlogu (važeća izmena turnusa / pomaka od datuma i šablon perioda), isto kao generator.
+                        TurnusDef td;
+                        int dcV;
+                        List<PromenaPomaka> lpV;
+                        Promene(c, tx, new[] { e.DeSifra }).TryGetValue(e.DeSifra, out lpV);
+                        if (!PredlogDana(Turnusi(c, tx), lpV, Convert.ToInt32(r["TurnusID"]), Convert.ToInt32(r["TurnusPomak"]), Convert.ToDateTime(r["DatumPocetka"]), e.Datum,
+                                         out td, out g, out dcV))
+                            throw new InvalidOperationException("Turnus radnika nema stavke.");
+                        g.Odsustvo = TurnusPlan.Blokira(ods, istek, e.Datum, g.Od, g.Do);
+                        turnusId = td.ID;
+                        stanica = Convert.ToInt32(r["MaticnaStanicaID"]);
+                        var = null;
+                        status = TurnusPlan.Planirano;
+                        ulogaReda = TurnusPlan.UlogaGenerator;
+                        break;
+                    }
+                default: throw new ArgumentException("Nepoznata izmena: " + radnja);
+            }
+
+            Istorija(c, tx, e.ID, radnja, uloga);
+            Izvrsi(c, tx,
+                "UPDATE planiranje.OP_TurnusPlanDan SET TurnusID = @t, StavkaRB = @rb, PraviloDanID = @p, Varijanta = @v, Tip = @tip, [Od] = @od, [Do] = @do, Status = @st, " +
+                "PromenioUloga = @u, Izmenio = @k, DatumIzmene = GETDATE(), Napomena = @n, MaticnaStanicaID = @s, Odsustvo = @o WHERE ID = @id",
+                "@t", turnusId, "@rb", g.StavkaRB, "@p", g.PraviloDanID, "@v", var.HasValue ? (object)var.Value.ToString() : null, "@tip", g.Tip.ToString(),
+                "@od", (object)g.Od, "@do", (object)g.Do, "@st", status.ToString(), "@u", ulogaReda.ToString(), "@k", PlaniranjeDb.Korisnik,
+                "@n", (object)tekstNapomene, "@s", (object)stanica, "@o", (object)g.Odsustvo, "@id", e.ID);
+            UpisiSmenuIzPlana(c, tx, e.DeSifra, e.Datum);
+            return Dani(c, tx, "pd.ID = @id", "@id", planId)[0];
+        }
+
+        private static void Istorija(SqlConnection c, SqlTransaction tx, int planId, string radnja, char uloga)
+        {
+            Izvrsi(c, tx,
+                "INSERT planiranje.OP_TurnusPlanDanIstorija (PlanDanID, DeSifra, Datum, TurnusID, StavkaRB, PraviloDanID, Varijanta, Tip, [Od], [Do], Status, PromenioUloga, " +
+                "Izmenio, DatumIzmene, Napomena, MaticnaStanicaID, Radnja, Promenio, Promenjeno, Uloga, Odsustvo) " +
+                "SELECT ID, DeSifra, Datum, TurnusID, StavkaRB, PraviloDanID, Varijanta, Tip, [Od], [Do], Status, PromenioUloga, Izmenio, DatumIzmene, Napomena, MaticnaStanicaID, " +
+                "@r, @k, GETDATE(), @u, Odsustvo FROM planiranje.OP_TurnusPlanDan WHERE ID = @id",
+                "@r", radnja, "@k", PlaniranjeDb.Korisnik, "@u", uloga.ToString(), "@id", planId);
+        }
+
+        // Istorija jednog dana (tooltip / pregled), najnovije prvo.
+        internal static DataTable IstorijaDana(int planId)
+        {
+            using (var c = Db.Open())
+                return Db.Table(c, null,
+                    "SELECT Promenjeno, Promenio, Uloga, Radnja, Status, Tip, Varijanta, Napomena, Odsustvo FROM planiranje.OP_TurnusPlanDanIstorija WHERE PlanDanID = @id ORDER BY Promenjeno DESC, ID DESC",
+                    "@id", planId);
+        }
+
+        // ---------- Prikaz ----------
+
+        internal sealed class PodaciPrikaza
+        {
+            internal Dictionary<int, TurnusDef> Turnusi;
+            internal List<RadnikTurnusa> Radnici = new List<RadnikTurnusa>();
+            internal List<DanPlana> Dani = new List<DanPlana>();      // i dani oko perioda (provera ograničenja)
+            internal DateTime? DatumPocetka;
+            internal Dictionary<int, List<PromenaPomaka>> Promene = new Dictionary<int, List<PromenaPomaka>>();   // OP_TurnusPomakPromena po radniku
+            internal Dictionary<int, List<OdsustvoRadnika>> Odsustva = new Dictionary<int, List<OdsustvoRadnika>>();   // OP_vOdsustvoPlan po radniku
+            internal Dictionary<int, DateTime> IstekLekarskog = new Dictionary<int, DateTime>();                       // dbo.ZdravPreg po radniku
+            internal Dictionary<int, PraviloDana> Pravila = new Dictionary<int, PraviloDana>();                       // OP_065: šifarnik pravila dana („Promeni u →“)
+        }
+
+        // Tab Generisanje: radnici stanice sa turnusom i njihov plan u [od, doIskljucivo), uz 31 dan pre i posle za proveru ograničenja.
+        internal static PodaciPrikaza ZaGenerisanje(int stanicaId, DateTime od, DateTime doIskljucivo)
+        {
+            using (var c = Db.Open()) return ZaGenerisanje(c, null, stanicaId, od, doIskljucivo);
+        }
+
+        internal static PodaciPrikaza ZaGenerisanje(SqlConnection c, SqlTransaction tx, int stanicaId, DateTime od, DateTime doIskljucivo)
+        {
+            var p = new PodaciPrikaza { Turnusi = Turnusi(c, tx), DatumPocetka = DatumPocetka(c, tx, stanicaId) };
+            p.Radnici = Radnici(c, tx, stanicaId).Where(r => r.TurnusID.HasValue).ToList();
+            p.Promene = Promene(c, tx, p.Radnici.Select(r => r.DeSifra).ToList());
+            p.Dani = Dani(c, tx,
+                "pd.Datum >= @od AND pd.Datum < @do AND pd.DeSifra IN (SELECT x.DeSifra FROM planiranje.OP_OsobljePlan x WHERE x.Aktivan = 1 AND x.MaticnaStanicaID = @s AND x.TurnusID IS NOT NULL)",
+                "@od", od.AddDays(-31), "@do", doIskljucivo.AddDays(31), "@s", stanicaId);
+            p.Odsustva = Odsustva(c, tx, p.Radnici.Select(r => r.DeSifra).ToList(), od.AddDays(-31), doIskljucivo.AddDays(31));
+            p.IstekLekarskog = IstekLekarskih(c, tx, p.Radnici.Select(r => r.DeSifra).ToList());
+            p.Pravila = TurnusiRepo.PravilaDanaPoId(c, tx);
+            return p;
+        }
+
+        // Tab Pregled: radnici koji u mesecu imaju plan upisan za stanicu (OP_TurnusPlanDan.MaticnaStanicaID), i njihov plan ±31 dan.
+        internal static PodaciPrikaza ZaPregled(int stanicaId, DateTime mesec)
+        {
+            using (var c = Db.Open()) return ZaPregled(c, null, stanicaId, mesec);
+        }
+
+        internal static PodaciPrikaza ZaPregled(SqlConnection c, SqlTransaction tx, int stanicaId, DateTime mesec)
+        {
+            DateTime od = new DateTime(mesec.Year, mesec.Month, 1), @do = od.AddMonths(1);
+            var p = new PodaciPrikaza { Turnusi = Turnusi(c, tx), DatumPocetka = DatumPocetka(c, tx, stanicaId) };
+            p.Radnici = Db.Table(c, tx,
+                "SELECT p.DeSifra, RTRIM(d.DePriimek) + N' ' + RTRIM(d.DeIme) AS Naziv, " +
+                "(SELECT TOP 1 x.TurnusID FROM planiranje.OP_TurnusPlanDan x WHERE x.DeSifra = p.DeSifra AND x.MaticnaStanicaID = @s AND x.Datum >= @od AND x.Datum < @do ORDER BY x.Datum DESC) AS TurnusID " +
+                "FROM (SELECT DISTINCT DeSifra FROM planiranje.OP_TurnusPlanDan WHERE MaticnaStanicaID = @s AND Datum >= @od AND Datum < @do) p " +
+                "JOIN dbo.Delavci d ON d.DeSifra = p.DeSifra", "@s", stanicaId, "@od", od, "@do", @do).Rows.Cast<DataRow>()
+                .Select(r => new RadnikTurnusa { DeSifra = Convert.ToInt32(r["DeSifra"]), Naziv = Convert.ToString(r["Naziv"]), TurnusID = Convert.ToInt32(r["TurnusID"]) }).ToList();
+            p.Dani = Dani(c, tx,
+                "pd.Datum >= @od AND pd.Datum < @do AND pd.DeSifra IN (SELECT DISTINCT x.DeSifra FROM planiranje.OP_TurnusPlanDan x WHERE x.MaticnaStanicaID = @s AND x.Datum >= @mod AND x.Datum < @mdo)",
+                "@od", od.AddDays(-31), "@do", @do.AddDays(31), "@s", stanicaId, "@mod", od, "@mdo", @do);
+            // Pregled stare stanice: dani kada je radnik bio u drugoj stanici se ne prikazuju u ovom mesecu.
+            p.Dani.RemoveAll(d => d.Datum >= od && d.Datum < @do && d.StanicaID != stanicaId);
+            p.Odsustva = Odsustva(c, tx, p.Radnici.Select(r => r.DeSifra).ToList(), od.AddDays(-31), @do.AddDays(31));
+            p.IstekLekarskog = IstekLekarskih(c, tx, p.Radnici.Select(r => r.DeSifra).ToList());
+            return p;
+        }
+
+        // Prošli meseci (pre tekućeg) za koje postoji plan.
+        internal static List<DateTime> MeseciPregleda(DateTime danas)
+        {
+            using (var c = Db.Open()) return MeseciPregleda(c, null, danas);
+        }
+
+        internal static List<DateTime> MeseciPregleda(SqlConnection c, SqlTransaction tx, DateTime danas)
+        {
+            return Db.Table(c, tx,
+                "SELECT DISTINCT YEAR(Datum) AS G, MONTH(Datum) AS M FROM planiranje.OP_TurnusPlanDan WHERE Datum < @od",
+                "@od", PrviTekuceg(danas)).Rows.Cast<DataRow>()
+                .Select(r => new DateTime(Convert.ToInt32(r["G"]), Convert.ToInt32(r["M"]), 1)).OrderByDescending(x => x).ToList();
+        }
+
+        // Stanice sa planom u mesecu (po stanici u trenutku generisanja).
+        internal static DataTable StaniceMeseca(DateTime mesec)
+        {
+            DateTime od = new DateTime(mesec.Year, mesec.Month, 1);
+            using (var c = Db.Open())
+                return Db.Table(c, null,
+                    "SELECT s.ID, s.Naziv FROM planiranje.OP_Stanice s WHERE s.ID IN (SELECT DISTINCT MaticnaStanicaID FROM planiranje.OP_TurnusPlanDan WHERE Datum >= @od AND Datum < @do) ORDER BY s.Naziv",
+                    "@od", od, "@do", od.AddMonths(1));
+        }
+
+        // Smena danas i sutra po radniku (tab Osobe na Osoblju): DeSifra → (tekst, tip za boju) za oba dana.
+        internal static Dictionary<int, DanPlana[]> DanasSutra(DateTime danas)
+        {
+            using (var c = Db.Open()) return DanasSutra(c, null, danas);
+        }
+
+        internal static Dictionary<int, DanPlana[]> DanasSutra(SqlConnection c, SqlTransaction tx, DateTime danas)
+        {
+            var d = new Dictionary<int, DanPlana[]>();
+            if (!ImaPlan(c, tx)) return d;
+            foreach (DanPlana x in Dani(c, tx, "pd.Datum >= @od AND pd.Datum <= @do", "@od", danas.Date, "@do", danas.Date.AddDays(1)))
+            {
+                DanPlana[] a;
+                if (!d.TryGetValue(x.DeSifra, out a)) d[x.DeSifra] = a = new DanPlana[2];
+                a[x.Datum == danas.Date ? 0 : 1] = x;
+            }
+            return d;
+        }
+
+        private static void Izvrsi(SqlConnection c, SqlTransaction tx, string sql, params object[] args)
+        {
+            using (var cmd = Db.Command(c, tx, sql, args)) cmd.ExecuteNonQuery();
+        }
+    }
+}

@@ -23,6 +23,12 @@ namespace Saobracaj.Agenti_jobs
 
         public static void Prepare(DataTable data)
         {
+            Prepare(data, null);
+        }
+
+        // prikaz: vrednost kako je korisnik vidi (npr. naziv stanice za ID u combo koloni), po imenu kolone podataka.
+        public static void Prepare(DataTable data, Func<string, object, object> prikaz)
+        {
             object marker;
             if (data == null || Prepared.TryGetValue(data, out marker)) return;
             data.BeginLoadData();
@@ -37,7 +43,7 @@ namespace Saobracaj.Agenti_jobs
                 }
                 foreach (DataRow row in data.Rows)
                     foreach (var column in columns)
-                        row["__filter_" + column.ColumnName] = Normalize(row[column]);
+                        row["__filter_" + column.ColumnName] = Normalize(prikaz == null ? row[column] : prikaz(column.ColumnName, row[column]));
                 data.AcceptChanges();
                 Prepared.Add(data, new object());
             }
@@ -64,6 +70,8 @@ namespace Saobracaj.Agenti_jobs
         private DataGridViewColumn sortKolona;
         public Func<DataGridViewColumn, bool> MozeSortiranje;
         public Action<DataGridViewColumn, bool> Sortiraj;   // true = rastuće
+        // Filter combo kolona po prikazanom nazivu: forma vraća prikaz za (kolona podataka, vrednost); postavlja se pre vezivanja podataka.
+        public Func<string, object, object> Prikaz;
 
         public static GridColumnFilters Za(DataGridView grid)
         {
@@ -136,7 +144,7 @@ namespace Saobracaj.Agenti_jobs
         private void Setup()
         {
             filling = true;
-            try { Prepare(table); }
+            try { Prepare(table, Prikaz); }
             finally { filling = false; }
         }
 
@@ -150,7 +158,7 @@ namespace Saobracaj.Agenti_jobs
             filling = true;
             try
             {
-                e.Row[key] = Normalize(e.ProposedValue);
+                e.Row[key] = Normalize(Prikaz == null ? e.ProposedValue : Prikaz(e.Column.ColumnName, e.ProposedValue));
             }
             finally
             {
