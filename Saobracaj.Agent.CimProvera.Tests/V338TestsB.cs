@@ -295,7 +295,10 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.IsFalse(UpisUBazu.VezaPoReferenci("ref:284F|231|480"), "referenca = broj voza 284F ostaje jaka veza (3.3.6 K8, UID 1617 + 2169)");
             var kod = Kod("Saobracaj.Agent.CimProvera.Jezgro", "Baza", "UpisVoza.cs");
             StringAssert.Contains(kod, "veza = (VezaPoReferenci(l.P.KljucPosiljke) ? \"referenca i relacija \" : \"ključ \") + l.P.KljucPosiljke;");
-            StringAssert.Contains(kod, "!veza.StartsWith(\"ključ\", StringComparison.Ordinal) && !noviPosloviMaila.Contains(id.Value) && DrugiObrt(");
+            // v3.3.9 (#139): provera drugog obrta preskače se samo za jaku vezu (pun r62) – strože od 3.3.8 („ključ …“)
+            StringAssert.Contains(kod, "!JakaVeza(veza) && !noviPosloviMaila.Contains(id.Value) && DrugiObrt(");
+            Assert.IsFalse(UpisUBazu.JakaVeza("ključ ref:KP4226|391|1350"));
+            Assert.IsTrue(UpisUBazu.JakaVeza("ključ r62:72-233064-3212-175201"));
         }
             [TestMethod]
         public void R_L364_ime_Instrukcie_ne_cini_uputstvo_od_obrasca_CUV_arhiva_314()
