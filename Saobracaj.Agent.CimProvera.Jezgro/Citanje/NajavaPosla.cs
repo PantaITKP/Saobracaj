@@ -46,7 +46,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         // natpisi obrasca KP/HŽ „NAJAVA VLAKA / train announcement“ i formulara „Najava voza / Train announcement / Zuganmeldung“ (ključ bez kvačica, mala slova)
         private static readonly (string polje, Regex natpis)[] Natpisi =
         {
-            ("voz", new Regex(@"^(?!datum)(broj (vlaka|voza)|train number|zugnummer|numar tren|vonatszam)\b")),
+            ("voz", new Regex(@"^(?!datum)(broj (vlaka|voza)|train number|zugnummer|numar tren|vonatszam|tren numaras\w*|број воза|номер на влака|номер влак|nomer na vlaka|nomer vlak\w*)\b")),   // v3.3.11 (#134): tr, sr-Cyrl, bg
             ("od_drz", new Regex(@"\b(otpremna drzava|otpravna drzava|source country|country of departure)\b")),
             ("do_drz", new Regex(@"\b(uputna drzava|destination country|country of destination)\b")),
             ("od", new Regex(@"\b(otpremni kolodvor|otpravna stanica|otpremna stanica|source station|forwarding station|station of departure|versandbahnhof|statie de expeditie|feladasi allomas|loading station|stazione di carico|verladebahnhof|statie de incarcare|utovarna stanica|stanica utovara)\b")),
@@ -79,15 +79,34 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         /// (posao NAJAVLJENO iz teksta maila, bez provere rubrika). Višejezično.
         /// </summary>
         internal static bool JeInstrukcijaZaUtovar(string tekst) =>
-            Regex.IsMatch(TekstUtil.Kljuc(tekst ?? ""), @"\b(loading instructions?|loading specifications?|verladeanweisung\w*|beladeanweisung\w*|istruzion\w* di carico|instructiuni de incarcare|rakodasi utasitas\w*|instrukcij\w* za utovar|uputstv\w* za utovar|upute za utovar|instrukcje zaladunku|instrukcje zaladunkowe)\b");
+            Regex.IsMatch(TekstUtil.Kljuc(tekst ?? ""), @"\b(loading instructions?|loading specifications?|verladeanweisung\w*|beladeanweisung\w*|istruzion\w* di carico|instructiuni de incarcare|rakodasi utasitas\w*|instrukcij\w* za utovar|uputstv\w* za utovar|upute za utovar|instrukcje zaladunku|instrukcje zaladunkowe|yukleme talimat\w*)\b")
+            // v3.3.11 (#134): ćirilica (srpski / bugarski) na sirovom tekstu – Kljuc preslovljava
+            || Regex.IsMatch((tekst ?? "").ToLowerInvariant(), @"(инструкциј\w*|инструкци\w*|упутств\w*|указани\w*)\s+(за\s+)?(утовар|товарене|натоварване)");
 
         /// <summary>Naslov ili tekst maila koji najavljuje prevoz (višejezično; „Status najave“ i „instrukcije“ nisu najava).</summary>
         internal static bool MozdaNajava(string naslov)
         {
             var t = TekstUtil.Kljuc(naslov ?? "");
             if (Regex.IsMatch(t, @"\b(status najave|instrukc\w*|instruction\w*)\b")) return false;
-            return Regex.IsMatch(t, @"\b(najava vlaka|najava voza|najava|train announcement|pre ?announcement|announcement|aviso|avizo|avizare|zugankundigung|zuganmeldung)\b")
-                   || t.Contains("наява") || t.Contains("најава");
+            // v3.3.11 (#134): mađarski „Vonat előjelzés“, turski „Tren ihbarı“; ćirilica na sirovom tekstu (Kljuc preslovljava ćirilicu)
+            var sirov = (naslov ?? "").ToLowerInvariant();
+            return Regex.IsMatch(t, @"\b(najava vlaka|najava voza|najava|train announcement|pre ?announcement|announcement|aviso|avizo|avizare|zugankundigung|zuganmeldung|vonat elojelzes|elojelzes|tren ihbar\w*)\b")
+                   || t.Contains("наява") || t.Contains("најава") || sirov.Contains("наява") || sirov.Contains("најава") || sirov.Contains("предизвестие");
+        }
+
+        /// <summary>
+        /// v3.3.11 (#134): najava na jeziku koji agent ne čita (natpisi su srpski/hrvatski, engleski, nemački, mađarski, rumunski, italijanski, bugarski, turski):
+        /// grčko, arapsko, hebrejsko ili istočnoazijsko pismo – poruka za INTERNO; inače null.
+        /// </summary>
+        internal static string NepodrzanJezik(string tekst)
+        {
+            var t = tekst ?? "";
+            var slova = t.Count(char.IsLetter);
+            if (slova < 20) return null;
+            var tudja = t.Count(ch => (ch >= '\u0370' && ch <= '\u03FF') || (ch >= '\u0590' && ch <= '\u06FF') || (ch >= '\u3040' && ch <= '\u9FFF') || (ch >= '\uAC00' && ch <= '\uD7AF'));
+            if (tudja < 0.3 * slova) return null;
+            var pismo = t.Any(ch => ch >= '\u0370' && ch <= '\u03FF') ? "grčko" : t.Any(ch => ch >= '\u0590' && ch <= '\u06FF') ? "arapsko/hebrejsko" : "istočnoazijsko";
+            return "Najava je na jeziku koji agent ne čita (" + pismo + " pismo) – posao nije otvoren; proveriti ručno.";
         }
 
         /// <summary>

@@ -209,6 +209,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
             {
                 if (NedeljniPlan(m.Naslov + " " + m.Telo)) { ishod.Interno.Add("Nedeljni plan u tekstu maila – poslovi po vozu se iz plana još ne otvaraju (3.3.10); proveriti ručno."); return; }
                 var telo = Regex.Split(m.Telo ?? "", @"(?im)^\s*(from|od|von|šalje|salje|sent|-{3,}\s*original)\s*:").First();
+                // v3.3.11 (#134): najava na nepodržanom jeziku – INTERNO, posao se ne otvara
+                if (NajavaPosla.NepodrzanJezik(telo) is string nj) { ishod.Interno.Add(nj); return; }
                 var s = NajavaPosla.IzTeksta(telo, utovar ? "instrukcija za utovar (tekst maila)" : "tekst maila", m.Primljeno.Year);
                 if (!s.ImaRelaciju) { var (o0, d0) = RelacijaIzNaslova(m.Naslov); s.Od = o0; s.Do = d0; }
                 if (!s.Predaja.HasValue && Regex.Match(m.Naslov + " " + telo, @"\b(\d{1,2})\.(\d{1,2})\.(\d{4})") is Match dm && dm.Success)

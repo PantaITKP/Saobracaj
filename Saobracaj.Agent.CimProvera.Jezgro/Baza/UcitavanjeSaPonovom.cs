@@ -3,7 +3,7 @@ using System;
 namespace Saobracaj.Agent.CimProvera.Baza
 {
     /// <summary>
-    /// v3.3.11 (R-L383, zlatni skup 12.12. 14:21, voz 280): šifarnik iz baze se učitava jednom, kad zatreba – ali greška učitavanja se NE pamti.
+    /// v3.3.11 (R-L397, zlatni skup 12.12. 14:21, voz 280): šifarnik iz baze se učitava jednom, kad zatreba – ali greška učitavanja se NE pamti.
     /// Ranije Lazy&lt;T&gt; (podrazumevani režim) je zapamtio prvi SqlException (istek vremena dok je baza bila zauzeta), pa je ceo proces posle toga
     /// smatrao da nijedna stanica ne postoji (r62 iz API-ja odbijen bez potvrde „stanica postoji u OP_Stanice“, 46 puta). Sada: uspešno učitan
     /// šifarnik se pamti; posle greške sledeći pokušaj tek posle pauze (da se baza ne zatrpa), do tada se greška prosleđuje pozivaocu.

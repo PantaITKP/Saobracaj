@@ -65,6 +65,10 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             if (Regex.IsMatch(t, @" (nhm \d{4}|99 ?2[12]) ")) { z.Add("NHM"); bod++; }
             if (Regex.IsMatch(t, @" (kg|tara) ")) { z.Add("masa"); bod++; }
             if (Regex.IsMatch(t, @" (cim|cuv|lettre de voiture|frachtbrief|wagenbrief) ")) bod -= 3;
+            // v3.3.11 (V12, UID 3080 „CIT 23 prazno - Copy - Copy.pdf“ – Prilog 4 GLV-TC / 23 GTM-CIT, 19 praznih kola): spisak kola nije K501 – firma, kola,
+            // NHM 9922 i „tara“ daju 4 boda; bez naslova domaćeg lista (tovarni list / ZUTP) ni imena fajla K501 natpisi spiska oduzimaju 3
+            if (Regex.IsMatch(t, @" (spisak kola|wagenliste|wagenverzeichnis|cit ?23|23 gtm|glv ?tc|list of wagons) ") && !Regex.IsMatch(ime, @" k ?501 ")
+                && !(t.Contains(" tovarni list ") || t.Contains(" zutp ") || t.Contains(" unutrasnji prevoz "))) { z.Add("natpisi spiska kola (-3)"); bod -= 3; }
             return bod >= 4 ? string.Join(", ", z) : null;
         }
 
@@ -78,7 +82,9 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         internal static (int broj, string serija) BrojISerija(IEnumerable<K501Blok> blokovi)
         {
             var t = string.Join("\n", blokovi.Select(b => b.Tekst));
-            var m = Regex.Match(t, @"(?<![\d.,])(\d{1,3})\s+([A-Z][a-z]{2,6}s{0,2})\b");
+            // v3.3.11 (V12, UID 3080 „4 Podaci o pošiljci“ → 4 kola serije „Podaci“): serija je UIC oznaka vrste kola (prvo slovo E, F, G, H, I, K, L, O, R, S,
+            // T, U, Z), ne natpis polja
+            var m = Regex.Match(t, @"(?<![\d.,])(\d{1,3})\s+([EFGHIKLORSTUZ][a-z]{2,6}s{0,2})\b(?!\s+(?:o|od|za|i|und|der|des)\b)");
             if (m.Success && int.TryParse(m.Groups[1].Value, out var n) && n > 0 && n <= 60) return (n, m.Groups[2].Value);
             var kola = Radionica.IzvlacenjeDogadjaja.KolaIzTeksta(t);
             var s = Regex.Match(t, @"\b([A-Z][a-z]{3,6}s{0,2})\s+(?:\d[\s\-]?){11}\d");

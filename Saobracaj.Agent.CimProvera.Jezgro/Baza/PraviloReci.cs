@@ -54,7 +54,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
         private static readonly HashSet<string> SvetiSkraceno = new HashSet<string>(StringComparer.Ordinal) { "S", "ST", "SV", "STA", "STO" };
 
         private static List<string> ReciStanice(string tekst, bool saSkracenicama) =>
-            Slicnost.Osnovno(Regex.Replace(tekst ?? "", @"\([^)]*\)", " ")).Split(' ')
+            // inicijali sa tačkama su jedna reč („G.M.I.“ = GMI, #111: Venezia GMI 1386 ≠ Venezia Marghera 564)
+            Slicnost.Osnovno(Regex.Replace(Regex.Replace(tekst ?? "", @"\([^)]*\)", " "), @"(?<!\p{L})\p{L}\.(?:\p{L}\.)+\p{L}?(?!\p{L})", m => m.Value.Replace(".", ""))).Split(' ')
                 .Where(w => (w.Length >= 3 || (saSkracenicama && SvetiSkraceno.Contains(w))) && Regex.IsMatch(w, @"^\p{L}+$") && !PragoviSigurnosti.OpsteReci.Contains(w))
                 .Distinct().ToList();
 

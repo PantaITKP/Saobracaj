@@ -679,6 +679,19 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.IsFalse(Ima(r, "CITLJIVOST"));
         }
 
+        /// <summary>v3.3.11 (D5 / E7): prazna r29 na skenu koju API nije pročitao – samo INTERNO, ne GREŠKA pošiljaocu; pročitana preko API-ja – GREŠKA kao do sada.</summary>
+        [TestMethod]
+        public void D5_prazna_r29_na_nepouzdanom_skenu_samo_interno()
+        {
+            var s = new Scenario { IzvorCim = "ocr" }; s.C.R29 = new MestoDatum();
+            var r = Proveri(s);
+            var n = Svi(r).Where(x => x.Pravilo == "R29").ToList();
+            Assert.IsTrue(n.Count > 0, "nalaz postoji (INTERNO)");
+            Assert.IsTrue(n.All(x => x.SamoInterno && x.Tezina == Tezina.Info), string.Join(" | ", n.Select(x => x.Tezina + " " + x.Tekst)));
+            var a = new Scenario { IzvorCim = "ocr" }; a.C.R29 = new MestoDatum(); a.C.ApiRubrike.Add("29");
+            Assert.IsTrue(Svi(Proveri(a)).Any(x => x.Pravilo == "R29" && !x.SamoInterno), "API je pročitao praznu r29 – prijavljuje se pošiljaocu");
+        }
+
         [TestMethod]
         public void Engleska_poruka()
         {

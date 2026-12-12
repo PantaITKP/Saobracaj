@@ -1096,9 +1096,25 @@ namespace Saobracaj.Agent.CimProvera.Pravila
             }
         }
 
+        /// <summary>v3.3.11 (D5): rubrika skena (OCR) koju API nije pročitao – prazna nije sigurno prazna.</summary>
+        /// Strana ispod praga skena (0,75) ide u zbirni red „Nepouzdano pročitane rubrike“ (Motor) – tu ovo ne važi; Motor.E3 prazne rubrike ne dira.
+        internal static bool RubrikaSkenaNesigurna(Kontekst k, string broj) => k.Ocr && !(k.C.ApiRubrike?.Contains(broj) ?? false)
+            && !(k.C.PouzdanostStrane > 0 && k.C.PouzdanostStrane < Motor.PragSkena);
+
         private static IEnumerable<Pogodak> R29(Kontekst k)
         {
             var r = k.C.R29;
+            // v3.3.11 (D5 / E7, 3.3.4 „sken“): prazna r29 na skenu koju API nije pročitao nije sigurno prazna – GREŠKA pošiljaocu samo za rubriku pročitanu
+            // preko API-ja; inače samo INTERNO („proveriti ručno“)
+            if (!r.Popunjena && RubrikaSkenaNesigurna(k, "29"))
+            {
+                var i = P("29", "r29-sken");
+                i.Tezina = Tezina.Info; i.SamoInterno = true;
+                i.Poruka = k.U.Engleski ? "Box 29 looks empty on the scan (not read via API) – not reported to the sender; check manually."
+                                        : "r29 izgleda prazna na skenu (API je nije pročitao) – nije prijavljeno pošiljaocu; proveriti ručno.";
+                yield return i;
+                yield break;
+            }
             if (!r.Popunjena) { foreach (var x in PoOveri(k, P("29", "r29").D(k.U.Engleski ? "(box is empty)" : "(rubrika je prazna)"), praznaRubrika: r.Status != StatusRubrike.Necitljivo)) yield return x; yield break; }
             if (!k.Citljivo(r, "29")) yield break;
             var fali = new List<string>();

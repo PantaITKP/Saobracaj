@@ -468,6 +468,22 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.AreEqual(2000, n.Length); StringAssert.StartsWith(n, "NOVO"); StringAssert.EndsWith(n, "…");
         }
 
+        /// <summary>v3.3.11 (F9, GG061.xlsx UID 2674 – VRNP 1274): kolona „Kod“ je šifra otpravne stanice (127407); NHM je u koloni „NHM“ (2806/2815).</summary>
+        [TestMethod]
+        public void F9_GG061_Kod_stanice_nije_NHM()
+        {
+            var redovi = new List<string[]>
+            {
+                new[] { "SRB:Kombinovani Prevoz UIC 3212 / MZ-T 2190", "", "", "", "", "", "", "VTG Rail Logistics Ganzzug" },
+                new[] { "Ablauf Nr.: ", "", "", "GG061", "", "", "Zugnummer:", "", "", "Stückzahl", "15", "Sum NT. Gew.:", "", "803.06" },
+                new[] { "Nr", "Waggon Nr.", "Br. Gew.", "Nett. Gew. ", "Vers. Bahn", "Kod", "Versandbahnhof", "Versand Datum", "Versand Nummer", "Im Zulauf", "Best. Bahn", "Kod", "Bestimmungsbahnhof", "Fr. Gew ", "Firma", "NHM ", "", "PN", "Route" },
+                new[] { "1", "37847840550-9", "75500", "53220", "55", "127407", "Sajoszentpeter", "06.12.2026", "71404-8", "06.12.2026 11:00", "73", "02022-2", "Thriassio", "53300", "PG", "2806", "", "", "Gevgelija" },
+                new[] { "4", "37807931369-8", "75100", "53580", "55", "127407", "Sajoszentpeter", "06.12.2026", "71406-3", "06.12.2026 11:00", "73", "02022-2", "Thriassio", "53600", "PG", "2815", "", "", "Gevgelija" },
+            };
+            var s = ExcelCitac.AnalizaRedova(redovi, pravila.Kp, "GG061.xlsx", "excel", "Excel").First(x => x.Tip == TipDokumenta.SpisakKola).Spisak[0];
+            CollectionAssert.AreEqual(new[] { "2806", "2815" }, s.Kola.Select(k => k.Nhm.Substring(0, 4)).ToArray(), string.Join(",", s.Kola.Select(k => k.Nhm)));
+        }
+
         [TestMethod]
         public void Spisak_iz_Excela_vrednosti_po_kolima()
         {

@@ -116,7 +116,7 @@ namespace Saobracaj.Agent.CimProvera
             // provera online) – ranije samo offline, pa je MestoID bio NULL i kada stanica postoji. Šifarnik se učitava jednom, kad zatreba.
             if (!string.IsNullOrEmpty(cfg?.Konekcija))
             {
-                // v3.3.11 (R-L383): greška učitavanja se ne pamti za ceo proces – ponovni pokušaj posle 60 s
+                // v3.3.11 (R-L397): greška učitavanja se ne pamti za ceo proces – ponovni pokušaj posle 60 s
                 var pk = new Baza.UcitavanjeSaPonovom<Baza.Poklapanje>(() => { using (var c = Baza.UpisUBazu.Otvori(cfg.Konekcija)) return new Baza.Poklapanje(Baza.Sifarnici.Ucitaj(c, log)); }, TimeSpan.FromSeconds(60));
                 StanicaPoNazivu = naziv =>
                 {

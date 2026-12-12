@@ -168,10 +168,10 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.IsTrue(oc.Napomene.Any(n => n.Contains("razmak 334 dana")), string.Join("; ", oc.Napomene));
         }
 
-        /// <summary>R-L383 (zlatni skup 12.12. 14:21, voz 280 Otpravna 301 umesto 324): prvi pokušaj učitavanja šifarnika pao (SqlException – baza
+        /// <summary>R-L397 (zlatni skup 12.12. 14:21, voz 280 Otpravna 301 umesto 324): prvi pokušaj učitavanja šifarnika pao (SqlException – baza
         /// zauzeta), Lazy je zapamtio grešku za ceo proces i r62 iz API-ja je odbijen bez potvrde „stanica postoji“. Greška se ne sme pamtiti.</summary>
         [TestMethod]
-        public void RL383_greska_ucitavanja_sifarnika_se_ne_pamti()
+        public void RL397_greska_ucitavanja_sifarnika_se_ne_pamti()
         {
             var t = new DateTime(2026, 12, 12, 14, 23, 31);
             var pokusaj = 0;

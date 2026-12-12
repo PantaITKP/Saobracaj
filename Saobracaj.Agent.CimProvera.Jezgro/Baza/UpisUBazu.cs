@@ -2107,7 +2107,7 @@ FROM planiranje.tmpJobs j WHERE j.Kreirano >= DATEADD(day, -@dana, SYSDATETIME()
             }
             // (d) natovaren list posla istog broja voza (r8 / naslov spiska) iz maila u poslednja 3 dana
             if ((primljeno - poslednje).TotalDays <= 3)
-                foreach (var z in ZapisiTl(jobId).Values.Where(z => !z.Prazna && !string.IsNullOrEmpty(z.Ref)))
+                foreach (var z in ZapisiTl(jobId).Values.Where(z => !z.Prazna && !string.IsNullOrEmpty(z.Ref) && !ReferencaUgovora(z.Ref)))   // v3.3.11 (D2)
                     if (IstiVozOznake(z.Ref, s.BrojVoza) || IstiVozOznake(spisakNaslov ?? "", z.Ref)) return true;
             var kolaJ = KolaPosla(jobId).Select(BrojKolaUic.Cifre).Where(x => x.Length == 12).ToList();
             var prazanDolazak = j["BrojKola1"] is int k1 && k1 > 0 && (j["Neto1"] == null || Convert.ToDecimal(j["Neto1"]) == 0m) && j["Tara1"] != null && Convert.ToDecimal(j["Tara1"]) > 0m;
@@ -2187,6 +2187,8 @@ GROUP BY t.ID, t.JobID ORDER BY COUNT(*) DESC, t.ID DESC";
         {
             public int Rb; public string BrojKola = ""; public string Serija; public decimal Osovine; public decimal? Duzina; public decimal Tara; public decimal Neto;
             public string Vrnp; public string Rid; public string Primedba;
+            /// <summary>v3.3.11 (D1): list stavke (početna teretnica iz r18/r21) – nije kolona za poređenje.</summary>
+            public int? DokumentId;
             public Dictionary<string, object> Kolone() => new Dictionary<string, object>
             {
                 ["RB"] = Rb, ["Serija"] = Serija, ["BrojOsovina"] = Osovine, ["Duzina"] = Duzina, ["Tara"] = Tara, ["Neto"] = Neto, ["VRNP"] = Vrnp, ["RID"] = Rid, ["Primedba"] = Primedba,
@@ -2215,7 +2217,7 @@ GROUP BY t.ID, t.JobID ORDER BY COUNT(*) DESC, t.ID DESC";
                 // v3.3.2 (A5, 2452/1: VRNP 3001 umesto 7302): VRNP stavke = NHM robe posla (grupe); NHM sa spiska samo kada posao nema NHM ili su kola prazna
                 var nhmSp = k.Nhm.Length > 0 ? k.Nhm : s.NhmZaglavlje;
                 var praznaSp = k.Prazna || nhmSp.StartsWith("9921") || nhmSp.StartsWith("9922");
-                var nhm = Poklapanje.Nhm4(nhmPosla.Length > 0 && !(praznaSp && !nhmPosla.StartsWith("992")) ? nhmPosla : nhmSp.Length > 0 ? nhmSp : nhmPosla);
+                var nhm = Poklapanje.Nhm4(nhmPosla.Length > 0 && !(praznaSp && !nhmPosla.StartsWith("992")) ? nhmPosla : nhmSp.Length > 0 ? nhmSp : praznaSp ? "9922" : nhmPosla);   // v3.3.11 (B3, #151): prazna kola bez NHM-a – 9922, ne NHM natovarenog posla
                 var bruto = k.BrutoKg; var tara = k.TaraKg; var neto = k.NetoKg;
                 if (neto == null && bruto.HasValue && tara.HasValue) neto = bruto - tara;
                 // v2.9.1: prazna kola (9921/9922) sa jednom masom na spisku – to je tara kola
@@ -2227,7 +2229,7 @@ GROUP BY t.ID, t.JobID ORDER BY COUNT(*) DESC, t.ID DESC";
                     Rb = rb, BrojKola = BrojKolaUic.ZaTeretnicu(k.Broj), Serija = serija.Length == 0 ? null : serija,
                     Osovine = OsovineStavke(k.Osovine, k.Broj), Duzina = k.DuzinaM.HasValue ? Math.Round((decimal)k.DuzinaM.Value, 3) : (decimal?)null,
                     Tara = Math.Round((decimal)(tara ?? 0) / 1000m, 3), Neto = Math.Round((decimal)(neto ?? 0) / 1000m, 3), Vrnp = nhm.Length == 0 ? null : nhm,
-                    Rid = k.KemlerUn.Length > 0 ? k.KemlerUn : null, Primedba = k.Napomena.Length > 0 ? k.Napomena : null,
+                    Rid = k.KemlerUn.Length > 0 ? k.KemlerUn : null, Primedba = k.Napomena.Length > 0 ? k.Napomena : null, DokumentId = k.DokumentId,
                 });
             }
             return l;
@@ -2619,7 +2621,7 @@ OUTPUT INSERTED.ID VALUES (@j, @b, 1, 0, 0, 0, @kor, @nap, 0, @d, 1, @ks, @kp, @
                 foreach (var b in kola)
                 {
                     if (!vidjena.Add(b)) continue;
-                    var k = new KolaNaSpisku { Broj = b, Prazna = z.Prazna, Nhm = z.Nhm4 ?? "", Rb = s.Kola.Count + 1 };
+                    var k = new KolaNaSpisku { Broj = b, Prazna = z.Prazna, Nhm = z.Nhm4 ?? "", Rb = s.Kola.Count + 1, DokumentId = z.DokId };
                     if (jedna)
                     {
                         k.TaraKg = z.Tara; k.BrutoKg = z.Bruto; k.NetoKg = z.Prazna ? 0 : z.Neto;
@@ -3031,7 +3033,7 @@ WHERE t.JobID = @j AND ISNULL(t.Zamenjena, 0) = 0 AND s.Duzina > 0", "@j", jobId
             Izvrsi(@"INSERT planiranje.tmpTeretnicaStavke (RB, BrojTeretnice, BrojKola, Serija, BrojOsovina, Duzina, Tara, Neto, G, P, R, RR, RucKoc, VRNP, RID, Primedba, NamernaGreska, Popisana, DokumentID)
 VALUES (@rb, @t, @bk, @s, @o, @du, @ta, @ne, 0, 0, 0, 0, 0, @v, @rid, @pr, 0, 0, @d)",
                 "@rb", st.Rb, "@t", tid, "@bk", st.BrojKola, "@s", (object)st.Serija ?? DBNull.Value, "@o", st.Osovine, "@du", (object)st.Duzina ?? DBNull.Value, "@ta", st.Tara, "@ne", st.Neto,
-                "@v", (object)st.Vrnp ?? DBNull.Value, "@rid", (object)st.Rid ?? DBNull.Value, "@pr", (object)st.Primedba ?? DBNull.Value, "@d", (object)dokId ?? DBNull.Value);
+                "@v", (object)st.Vrnp ?? DBNull.Value, "@rid", (object)st.Rid ?? DBNull.Value, "@pr", (object)st.Primedba ?? DBNull.Value, "@d", (object)st.DokumentId ?? (object)dokId ?? DBNull.Value);   // v3.3.11 (D1): stavka nosi svoj list
         }
 
         private string NhmPosla(int jobId)
@@ -3178,6 +3180,24 @@ WHERE t.ID = @t;",
         /// v3.3.5 (C1/C2): oznaka voza iz reference teretnice („voz 280“, „Odjava natovarenih vagona - voz br. 26G742 …“) je isti voz kao broj voza / referenca lista
         /// („280F“, „280 F“, „26G742“): cela oznaka u tekstu, ili isti broj voza (cifre) kada se oznake razlikuju samo slovom E/F i razmakom.
         /// </summary>
+        /// <summary>v3.3.11 (D2, UID 2676 „7.xls“, R-L363): referenca koja je broj ugovora / ponude („KP 42/26“, „RC 10/2026“, normalizovano „KP4226“) –
+        /// nije oznaka voza; spisak se po njoj nikad ne vezuje sam.</summary>
+        internal static bool ReferencaUgovora(string referenca)
+        {
+            var r = (referenca ?? "").Trim();
+            if (r.Length == 0) return false;
+            if (Regex.IsMatch(r, @"^(?:\p{L}{1,5}\s*)?\d{1,5}\s*/\s*(?:\d{2}|\d{4})$")) return true;
+            return Regex.IsMatch(NormOznaka(r), @"^KP\d{3,8}$");
+        }
+
+        /// <summary>v3.3.11 (D2): razlog veze teretnice po oznaci voza (broj voza posla, referenca posla koja nije ugovor) ili null.</summary>
+        internal static string RazlogVezePoOznaci(string refTeretnice, string brojVoza, string ref8)
+        {
+            if (IstiVozOznake(refTeretnice, brojVoza)) return "broj voza " + brojVoza;
+            if (!ReferencaUgovora(ref8) && IstiVozOznake(refTeretnice, ref8)) return "broj voza " + ((brojVoza ?? "").Length > 0 ? brojVoza : ref8);
+            return null;
+        }
+
         internal static bool IstiVozOznake(string tekstTeretnice, string voz)
         {
             var v = NormOznaka(voz ?? "");
@@ -3264,7 +3284,7 @@ FROM planiranje.tmpTeretnica t WHERE t.JobID IS NULL AND t.Kreirano >= DATEADD(d
                 if (t.kp.Length > 0 && t.kp == p.KljucPosiljke) razlog = "r62";
                 else if (p.BrojVoza.Length > 0 && (ExcelCitac.BrojVoza(t.ref_) == p.BrojVoza || t.kljuc.StartsWith("voz:" + p.BrojVoza + "#"))) razlog = "broj voza " + p.BrojVoza;
                 // v3.3.5 (C1/C2: „voz 280“ ↔ CIM 280F, „Odjava … voz br. 26G742“ ↔ CIM 26G742): isti voz i kada se oznaka piše drugačije (280 = 280F = „280 F“)
-                else if (IstiVozOznake(t.ref_, p.BrojVoza) || IstiVozOznake(t.ref_, ref8)) razlog = "broj voza " + (p.BrojVoza.Length > 0 ? p.BrojVoza : ref8);
+                else if (RazlogVezePoOznaci(t.ref_, p.BrojVoza, ref8) is string rzV) razlog = rzV;   // v3.3.11 (D2): referenca ugovora nije oznaka voza
                 else if (p.Kola.Count > 0)
                 {
                     var kola = KolaT();
@@ -3273,7 +3293,7 @@ FROM planiranje.tmpTeretnica t WHERE t.JobID IS NULL AND t.Kreirano >= DATEADD(d
                     else if (kola.Count > 0 && kola.Intersect(p.Kola).Count() >= 0.6 * Math.Min(kola.Count, p.Kola.Count))
                     {
                         // v3.3.7 (V1, voz 288 / 3709 ← teretnica 2021 voza 279): ista kola šatla nisu dovoljna – spisak drugog broja voza ili iz ranijeg obrta se ne vezuje
-                        var vozP = p.BrojVoza.Length > 0 ? p.BrojVoza : ref8;
+                        var vozP = p.BrojVoza.Length > 0 ? p.BrojVoza : ReferencaUgovora(ref8) ? "" : ref8;   // v3.3.11 (D2)
                         if (DrugiVozSpiska(t.ref_ + " " + t.ime, vozP))
                             ishod.Napomene.Add("Teretnica " + t.id + " (ista kola) nije vezana za posao " + jobId + " – spisak voza " + VozSpiska(t.ref_ + " " + t.ime) + ", posao voza " + vozP + " (v3.3.7 V1)");
                         else if (SpisakRanijegObrta(t.prim, m.Primljeno))

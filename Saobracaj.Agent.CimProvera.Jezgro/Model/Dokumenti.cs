@@ -294,6 +294,8 @@ namespace Saobracaj.Agent.CimProvera.Model
         [Opis("Da li su kola prazna.")] public bool Prazna { get; set; }
         /// <summary>v3.3.2 (C1): K-200 / KOL-65 „TOV“ – kola su natovarena (masa „Težina“ je bruto).</summary>
         [Interni] public bool Natovarena { get; set; }
+        /// <summary>v3.3.11 (D1): tovarni list (tmpDokument) sa kog su kola početne teretnice; null = dokument spiska.</summary>
+        [Interni] public int? DokumentId { get; set; }
         // v2.9.0: vrednosti po kolima za upis teretnice (tmpTeretnicaStavke); null = kolona nije na spisku ili je prazna
         /// <summary>Redni broj sa spiska (0 = nije upisan).</summary>
         [Interni] public int Rb { get; set; }

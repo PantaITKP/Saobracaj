@@ -83,6 +83,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
 
         /// <summary>v3.2: grupa posla zapisa (1 ili 2).</summary>
         [JsonIgnore] public int GrupaPosla => Smer == 2 ? 2 : Smer == 1 ? 1 : (Prazna ? 2 : 1);
+        /// <summary>v3.3.11 (D1, 4048): tmpDokument lista (DokumentID reda „TL:…“) – ne ide u JSON, puni ga ZapisiTl.</summary>
+        [JsonIgnore] public int? DokId;
 
         public string Grupa => Prazna ? "9922" : Nhm4 ?? "";
 
@@ -546,10 +548,10 @@ namespace Saobracaj.Agent.CimProvera.Baza
         private Dictionary<string, ZapisTl> ZapisiTl(int jobId)
         {
             var d = new Dictionary<string, ZapisTl>(StringComparer.Ordinal);
-            using (var cmd = Komanda("SELECT Kolona, TekstIzDokumenta FROM planiranje.tmpJobsPolje WHERE JobID = @j AND TeretnicaID IS NULL AND Kolona LIKE 'TL:%'", "@j", jobId))
+            using (var cmd = Komanda("SELECT Kolona, TekstIzDokumenta, DokumentID FROM planiranje.tmpJobsPolje WHERE JobID = @j AND TeretnicaID IS NULL AND Kolona LIKE 'TL:%'", "@j", jobId))
             using (var r = cmd.ExecuteReader())
                 while (r.Read())
-                    try { var z = JsonConvert.DeserializeObject<ZapisTl>(r.IsDBNull(1) ? "" : r.GetString(1)); if (z != null) d[r.GetString(0)] = z; } catch { }
+                    try { var z = JsonConvert.DeserializeObject<ZapisTl>(r.IsDBNull(1) ? "" : r.GetString(1)); if (z != null) { z.DokId = r.IsDBNull(2) ? (int?)null : Convert.ToInt32(r.GetValue(2)); d[r.GetString(0)] = z; } } catch { }
             return d;
         }
 
@@ -2425,6 +2427,27 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
                    + " t (razlika " + (br.Value - ne.Value - ta.Value).ToString("N3", sr) + " t); proveriti.";
         }
 
+        /// <summary>v3.3.11 (D3): natovarena kola sa netom 0 uz druga natovarena kola sa netom > 0 – neto nije poznat (null). Vraća broj takvih kola.</summary>
+        internal static int NetoNulaNijePoznat(List<KolaNaSpisku> kola, bool nulaUpisana)
+        {
+            if (nulaUpisana || kola == null) return 0;
+            var pune = kola.Where(k => !k.Prazna).ToList();
+            if (!pune.Any(k => k.NetoKg > 0)) return 0;
+            var bez = pune.Where(k => k.NetoKg == 0).ToList();
+            foreach (var k in bez) k.NetoKg = null;
+            return bez.Count;
+        }
+
+        /// <summary>v3.3.11 (B3): poruka spiska koja protivreči upisu masa iz r25 („neto i bruto nisu upisani (NULL)“, „upisan „Ukupno““).</summary>
+        internal static bool ProtivrecnaPorukaMasa(string x) => x != null && (x.Contains("nisu upisani (NULL)") || x.Contains("– upisan „Ukupno“"));
+
+        /// <summary>v3.3.11 (B3, UID 3285 / 3472): pre poruke „upisane mase iz r25“ uklanjaju se poruke spiska istog posla koje kažu drugo (jedna poruka – šta je upisano i zašto).</summary>
+        internal static void UkloniProtivrecnePoruke(PodaciPosla p, IshodUpisa ishod, int jobId)
+        {
+            p.Napomene.RemoveAll(ProtivrecnaPorukaMasa);
+            ishod.Interno.RemoveAll(x => x.StartsWith("Posao " + jobId + " – ", StringComparison.Ordinal) && ProtivrecnaPorukaMasa(x));
+        }
+
         /// <summary>v3.2.5 (D, 1735/1736): INTERNO za nepotpun spisak opisuje šta je stvarno upisano – sa spiska, iz tovarnog lista, nije poznato.</summary>
         internal static string PorukaNepotpunogSpiska(string opis, IEnumerable<string> saSpiska, IEnumerable<string> izTl, IEnumerable<string> nema)
         {
@@ -2604,6 +2627,9 @@ WHERE t.ID IN (@a, @b) AND d.TipDokumenta IN ('cim', 'cuv', 'kopija_lista')", "@
             var nulaUpisana = izvorni != null && izvorni.Kola.Count > 0 && izvorni.Kola.All(k => k.NetoKg.HasValue && k.BrutoKg.HasValue);
             if (!nulaUpisana && s.Kola.All(k => (k.NetoKg ?? 0) == 0) && !s.Kola.All(k => k.Prazna)) foreach (var k in s.Kola) k.NetoKg = null;
             if (nulaUpisana) foreach (var k in s.Kola) if (!k.NetoKg.HasValue) k.NetoKg = 0;
+            // v3.3.11 (D3, 1.1.2): teretnica dopunjena delom voza bez mase – neto 0 natovarenih kola uz kola sa netom je „nije poznat“; spisak tada nije potpun
+            // i mase posla idu iz r25 ili reda „Ukupno“, ne zbir dela kola
+            NetoNulaNijePoznat(s.Kola, nulaUpisana);
             if (izvorni != null && drugiSpiskovi == 0) { s.UkupnoTaraKg = izvorni.UkupnoTaraKg; s.UkupnoNetoKg = izvorni.UkupnoNetoKg; s.UkupnoBrutoKg = izvorni.UkupnoBrutoKg; }
             if (izvorni != null) { s.NetoRobeKg = izvorni.NetoRobeKg; s.DuzinaVozaM = izvorni.DuzinaVozaM; s.PrelazniPut = izvorni.PrelazniPut; s.Prevoznici = izvorni.Prevoznici; s.NhmJedinica = izvorni.NhmJedinica; }
             var p = PosaoIzDokumenata.IzSpiska(s, pk, NhmZaKola(jobId, s.Kola.Select(k => k.Broj)), "");
@@ -2781,6 +2807,8 @@ WHERE t.ID IN (@a, @b) AND d.TipDokumenta IN ('cim', 'cuv', 'kopija_lista')", "@
                         p.Postavi(kol + g0, p.V[kol + g0], t, "r25/r21", 95, "", "");
                     }
                     if (kolaCim > kolaSpisak) { p.V["BrojKola" + g0] = kolaCim; p.Poreklo.RemoveAll(x => x.Kolona == "BrojKola" + g0); p.Postavi("BrojKola" + g0, kolaCim, t, "r18/r21", 95, "", ""); }
+                    // v3.3.11 (B3, UID 3285 / 3472, 2968 / 1933): upisan je r25 – poruke spiska koje kažu drugo se uklanjaju; jedna poruka kaže šta je upisano i zašto
+                    UkloniProtivrecnePoruke(p, ishod, jobId);
                     p.Napomene.Add(t); ishod.Interno.Add(t);
                     Istorija(jobId, tid, null, null, null, dokId, razlog, PodaciPosla.Skrati(t, 400));
                     p.SpisakNeuskladjen = false;
@@ -2806,6 +2834,7 @@ WHERE t.ID IN (@a, @b) AND d.TipDokumenta IN ('cim', 'cuv', 'kopija_lista')", "@
                         p.Postavi(kol + g0, p.V[kol + g0], t, "r25", 90, "", "");
                     }
                     if (!mase.Any(x => x.kol == "Bruto") && p.V.ContainsKey("Bruto" + g0)) { p.V.Remove("Bruto" + g0); p.Poreklo.RemoveAll(x => x.Kolona == "Bruto" + g0); }
+                    UkloniProtivrecnePoruke(p, ishod, jobId);   // v3.3.11 (B3)
                     p.Napomene.Add(t); ishod.Interno.Add(t);
                     Istorija(jobId, tid, null, null, null, dokId, razlog, PodaciPosla.Skrati(t, 400));
                     p.SpisakNeuskladjen = false;
