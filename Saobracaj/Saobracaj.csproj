@@ -2543,9 +2543,6 @@
     <Compile Include="Planiranje\Kontrole\KontrolaMape.cs">
       <SubType>Component</SubType>
     </Compile>
-    <Compile Include="Planiranje\Kontrole\ProzorAkcije.cs">
-      <SubType>Form</SubType>
-    </Compile>
     <Compile Include="Planiranje\Forme\Zajednicko.cs" />
     <Compile Include="Planiranje\Forme\frmOPNedeljniPlan.cs">
       <SubType>Form</SubType>
