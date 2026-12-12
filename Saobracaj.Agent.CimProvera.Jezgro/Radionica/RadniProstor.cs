@@ -276,6 +276,9 @@ namespace Saobracaj.Agent.CimProvera.Radionica
         public static void ObrisiTmpPodatke(string konekcija, string prefiks = null, string izvor = UpisUBazu.IzvorAlat)
         {
             var px = prefiks ?? UpisUBazu.PodrazumevaniPrefiks;
+            // v3.3.10 (S4, #150): brišu se samo probni redovi (Alat / Provera) – nepoznat naziv izvora („Provera “, „Test“) bi NormIzvor pretvorio u Agent
+            if (!SmeDaBriseIzvor(izvor))
+                throw new InvalidOperationException("Brisanje tmp podataka je dozvoljeno samo za Izvor Alat ili Provera (zadato: „" + izvor + "“) – podaci agenta se nikad ne brišu.");
             using (var c = UpisUBazu.Otvori(konekcija))
             {
                 using (var chk = new SqlCommand(Sifarnici.Tmp("SELECT COL_LENGTH('planiranje.tmpJobs', 'Izvor')", px), c))
@@ -290,6 +293,10 @@ namespace Saobracaj.Agent.CimProvera.Radionica
                 }
             }
         }
+
+        /// <summary>v3.3.10 (S4, #150): izvor čiji se redovi smeju brisati – tačno „Alat“ ili „Provera“ (bez obzira na velika slova), nikad Agent.</summary>
+        internal static bool SmeDaBriseIzvor(string izvor) =>
+            string.Equals(izvor, UpisUBazu.IzvorAlat, StringComparison.OrdinalIgnoreCase) || string.Equals(izvor, UpisUBazu.IzvorProvera, StringComparison.OrdinalIgnoreCase);
 
         /// <summary>v3.0.3: DELETE po izvoru (redosled zbog stranih ključeva; reference na dokumente i poslove istog izvora se prvo brišu).</summary>
         internal const string ObrisiSql = @"DELETE FROM planiranje.tmpJobsDogadjaj WHERE Izvor = @izvor;

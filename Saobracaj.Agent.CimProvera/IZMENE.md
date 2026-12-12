@@ -1,5 +1,27 @@
 ﻿# CimProvera – izmene programa
 
+## 2026-12-12 – 3.3.10: tranzit po 1.1.1, stanice premeštene teretnice, događaji (strana stanica, priloženi mail, tuđi voz), .odt, zaštita probnih podataka (ODLUKE 17.28)
+
+- **C1 (#16, 1.1.1):** tranzit istih kola u suprotnom smeru (≥ 80 %, uzajamno jedini kandidat, prvi prolaz pre povratka, ne istog dana, bez evidencije izlaska i bez zaštite NajavaID / ručno) spaja se u upisu i u noćnoj proveri istom funkcijom (SpojiTranzite): povratak postaje grupa 2 prvog posla (zapisi TL Smer 2, teretnice grupa 2 + stanice), drugi posao PRIPOJEN (ne briše se). Stanje grupe 2 tranzita sa povratkom = STIGLA i ostaje pri sledećem dokumentu (TranzitObaSmera, PovratakTranzitaOstaje). Inače predlog + INTERNO kao do sada.
+- **S2 (#148):** teretnica premeštena spajanjem (SpojiPoslove, PonovoParPosleCit7, tranzit) dobija stanice novog posla (StaniceTeretnicePosla; ručno menjana teretnica se ne dira); povratak tranzita – deo puta obrnut (Stanica3 → Stanica1).
+- **S10:** noćna provera navodi već spojene parove („VEC SPOJENO …“), bez ponavljanja spajanja istog prolaza.
+- **C3 (#14):** pri upisu teretnice – kola aktivna u drugom aktivnom poslu (≥ 80 % manjeg skupa, bar 2 kola) → INTERNO „ista kola u dva posla“ (KolaAktivnaUDrugomPoslu).
+- **S3 (#149):** najava nalazi posao iz dokumenta bez kola (radna verzija lista) i kada je dokument stigao od 3 dana pre maila najave do 3 dana posle predaje (4836 CIM 297F ↔ najava 4931).
+- **S4 (#150):** brisanje tmp podataka samo za Izvor tačno „Alat“ ili „Provera“ (nepoznat naziv bi NormIzvor pretvorio u Agent) – inače izuzetak.
+- **S5:** greška jednog priloga (Defender „file contains a virus“) navodi fajl, dokument, UID i posao (WARN + INTERNO); ostali prilozi se i dalje snimaju; Defender se ne dira.
+- **S6:** OpenDocument tekst (.odt) se čita – content.xml (pasusi, tabele, liste) → Word dokument (DocIO) → PDF; neuspeh → ručna provera sa razlogom. **Verzija čitača L48.**
+- **S7:** rečnik PDF primera – šifre carinskih dokumenata u r9 (820 T1 / T2 / T2L, tranzitna, EX1) i oblik MRN (26RS…, 26BA…, 26SK…) nisu nepoznate reči.
+- **E1 (#145):** ETA/ETD/predaja menja polje ETA posla samo za prepoznatu stanicu sa Drzava = SRB i pouzdanost ≥ 60; strana stanica / bez mesta → samo napomena u istoriji.
+- **E2 (#146):** priloženi mail (message/rfc822) – naslov i telo se čitaju kao mail (vremenski događaji iz njega pouzdanost ≤ 55); oštećena kola / slanje u radionicu (workshop, repairs, TVB, oštećena kola, isključena iz saobraćaja) → KOLA_ISKLJUCENA sa brojem kola, i kada je rečenica molba.
+- **E4 / E6 (#147):** rečenica o tuđem vozu („vlak drugog operatera“, „other operator's train“) se preskače; „spreman za polazak“ → OSTALO_VAZNO (nije POLAZAK); BROJ_VOZA se ne uzima iz rečenice sa datumom više od 2 dana pre maila.
+- **E5:** „confirm take over in Subotica, 13.12 at 02:00“ → ETA „predložena predaja – traži potvrdu“ (pouzdanost 50; ne menja polje ETA posla).
+- **B6 / E3:** „… train … is in Piatra Olt“ → POZICIJA; „ETA Vrsac: 12.12.2026 night“ → ETA kao datum + deo dana („12.12.2026 noć – bez sata“, bez izmišljenog sata, pouzdanost ≤ 50).
+- **C4 (#98, J2):** KP7-INFO (platilac za deonicu SRB nije KP) samo INTERNO – pošiljaocu ni kao informacija.
+- **V12 (#142):** domaći K501 je uvek KP pošiljka – NIJE-KP / KP-NESIGURNO se na K501 ne primenjuju.
+- **B5:** spisak koji samo dopunjuje teretnicu, a neto istih kola se razlikuje > 1 % → INTERNO sa obe vrednosti (zadržani spisak ostaje upisan).
+- **Testovi:** V3310Tests (S1–S7, S10, C1, C3, C4, E1–E6, B5, B6, V12, R2 #101/#114/#121/#132).
+- **SQL (COMMIT 12.12.):** Ispravka_poslova_3.3.10_F14_F15_F17.sql – teretnica 4515 stanice 276 → 52 (F14), 4931 pripojen 4836 (F15), ETA1 3473 = 10.12.2026 15:00 (F17); rezervne kopije planiranje.bkp_3310_*.
+
 ## 2026-12-11 – 3.3.9: posao iz najave, jedna teretnica grupe, voz 291 / 3697 / GG058+059, instrukcija za utovar (ODLUKE 17.27)
 
 - **V1 / V15 / V6 (#139, voz 291 u poslu 3488):** listovi sa različitom Stanicom2 nikad nisu isti voz u mailu; jaka veza po ključu je samo pun r62 – „ref:“, „sadrzaj:“, „list:“ i „r62x:“ prolaze proveru drugih stanica i drugog obrta; prazan i natovaren list sa različitom uputnom (otpravnom za dolazak) nisu isti voz (CUV „za dva vagona“ Sl. Brod ≠ CIM 291 Revere); isti natovaren list bez pouzdane r62 prepoznaje se po masama (neto ≥ 10 t, sve tri mase ± 0,05 %, isti obrazac/grupa/datum) – skenovi 3002 (r8 „7“) i 3027/3028 (291F) su jedan list; posle odbijene veze traži se sledeći kandidat verzije lista (ne isti).

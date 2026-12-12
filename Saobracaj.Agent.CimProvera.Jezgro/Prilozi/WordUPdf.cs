@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -14,10 +14,89 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
     /// privremenih fajlova), najviše 60 s po fajlu. Dobijeni PDF se dalje čita kao PDF prilog (šablon, tekstualni sloj, pravila).
     /// Licencni ključ se čita samo iz Syncfusion.dpapi (DPAPI pod nalogom agenta, upisuje ga Instaliraj.ps1); nikad iz koda, config-a
     /// ili loga. Bez ključa se ništa ne pretvara (Syncfusion bi u PDF upisao tekst probne licence) – prilog ide na ručnu proveru.
-    /// .odt DocIO 18.4 ne otvara → ručna provera.
+    /// .odt DocIO 18.4 ne otvara – od 3.3.10 se čita content.xml i pravi Word dokument (OdtUWord), pa PDF.
     /// </summary>
     internal static class WordUPdf
     {
+        private static readonly System.Xml.Linq.XNamespace NsOffice = "urn:oasis:names:tc:opendocument:xmlns:office:1.0",
+            NsText = "urn:oasis:names:tc:opendocument:xmlns:text:1.0", NsTable = "urn:oasis:names:tc:opendocument:xmlns:table:1.0";
+
+        /// <summary>
+        /// v3.3.10 (S6): blokovi OpenDocument teksta (.odt je zip, tekst u content.xml) redom: pasus (tekst) ili tabela (redovi → ćelije). Liste i sekcije
+        /// se razvijaju u pasuse. Čista funkcija (test V3310 S6).
+        /// </summary>
+        internal static List<(string tekst, List<List<string>> tabela)> OdtBlokovi(byte[] odt)
+        {
+            var rez = new List<(string, List<List<string>>)>();
+            System.Xml.Linq.XDocument x;
+            using (var z = new System.IO.Compression.ZipArchive(new MemoryStream(odt ?? new byte[0], false), System.IO.Compression.ZipArchiveMode.Read))
+            {
+                var e = z.GetEntry("content.xml") ?? throw new InvalidDataException("OpenDocument bez content.xml");
+                using (var s = e.Open()) x = System.Xml.Linq.XDocument.Load(s);
+            }
+            var telo = System.Linq.Enumerable.FirstOrDefault(System.Linq.Enumerable.Where(x.Descendants(NsOffice + "text"), el => el.Parent?.Name == NsOffice + "body"));
+            if (telo == null) return rez;
+            void Blok(System.Xml.Linq.XElement el)
+            {
+                if (el.Name == NsText + "p" || el.Name == NsText + "h") { var t = OdtTekst(el); if (t.Trim().Length > 0) rez.Add((t, null)); }
+                else if (el.Name == NsTable + "table")
+                {
+                    var redovi = new List<List<string>>();
+                    foreach (var r in el.Descendants(NsTable + "table-row"))
+                    {
+                        if (System.Linq.Enumerable.First(r.Ancestors(NsTable + "table")) != el) continue;   // red ugnježdene tabele
+                        var celije = new List<string>();
+                        foreach (var c in r.Elements(NsTable + "table-cell"))
+                            celije.Add(string.Join(" ", System.Linq.Enumerable.Select(c.Elements(NsText + "p"), OdtTekst)).Trim());
+                        if (celije.Exists(c => c.Length > 0)) redovi.Add(celije);
+                    }
+                    if (redovi.Count > 0) rez.Add((null, redovi));
+                }
+                else foreach (var c in el.Elements()) Blok(c);
+            }
+            foreach (var c in telo.Elements()) Blok(c);
+            return rez;
+        }
+
+        private static string OdtTekst(System.Xml.Linq.XElement el)
+        {
+            var sb = new System.Text.StringBuilder();
+            foreach (var n in el.Nodes())
+            {
+                if (n is System.Xml.Linq.XText t) sb.Append(t.Value);
+                else if (n is System.Xml.Linq.XElement e)
+                {
+                    if (e.Name == NsText + "s") sb.Append(' ', int.TryParse((string)e.Attribute(NsText + "c"), out var k) && k > 0 && k < 200 ? k : 1);
+                    else if (e.Name == NsText + "tab") sb.Append('\t');
+                    else if (e.Name == NsText + "line-break") sb.Append('\n');
+                    else if (e.Name.Namespace == NsOffice && e.Name.LocalName == "annotation") { }
+                    else sb.Append(OdtTekst(e));
+                }
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>v3.3.10 (S6): Word dokument (DocIO) sa pasusima i tabelama iz OpenDocument teksta – dalje isto kao Word → PDF.</summary>
+        internal static WordDocument OdtUWord(byte[] odt)
+        {
+            var doc = new WordDocument();
+            var sec = doc.AddSection();
+            foreach (var (tekst, tab) in OdtBlokovi(odt))
+            {
+                if (tab == null) { sec.AddParagraph().AppendText(tekst); continue; }
+                var kol = 1;
+                foreach (var r in tab) kol = Math.Max(kol, r.Count);
+                var w = sec.AddTable();
+                w.ResetCells(tab.Count, kol);
+                for (int i = 0; i < tab.Count; i++)
+                    for (int j = 0; j < tab[i].Count; j++)
+                        w[i, j].AddParagraph().AppendText(tab[i][j]);
+                sec.AddParagraph();
+            }
+            if (sec.Paragraphs.Count == 0 && sec.Tables.Count == 0) sec.AddParagraph();
+            return doc;
+        }
+
         public const string ImeFajlaKljuca = "Syncfusion.dpapi";
         public const int MaxSekundi = 60;
 
@@ -79,10 +158,13 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
         {
             razlog = null; trajanje = TimeSpan.Zero;
             var ext = (Path.GetExtension(p.Naziv) ?? "").ToLowerInvariant();
-            if (ext == ".odt" || ext == ".ott")
+            // v3.3.10 (S6, UID 3252 „najava prazne cisterne za MAV - odgovor.odt“): OpenDocument tekst – content.xml (tekst i tabele kao redovi) → Word
+            // dokument (DocIO) → PDF; ako ni to ne uspe – ručna provera sa imenom fajla (kao do sada)
+            var odt = ext == ".odt" || ext == ".ott";
+            if (odt)
             {
-                razlog = "OpenDocument (" + ext + ") se ne pretvara u PDF (Syncfusion DocIO ga ne čita) – potrebna je ručna provera";
-                return null;
+                try { if (OdtBlokovi(p.Sadrzaj).Count == 0) { razlog = "OpenDocument (" + ext + ") nema teksta – potrebna je ručna provera"; return null; } }
+                catch (Exception ex) { razlog = "OpenDocument (" + ext + ") nije pročitan (" + ex.GetType().Name + ": " + ex.Message + ") – potrebna je ručna provera"; return null; }
             }
             if (ZaTestBezKljuca || !KljucUcitan)
             {
@@ -97,7 +179,7 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
             var zadatak = Task.Run(() =>
             {
                 using (var ulaz = new MemoryStream(sadrzaj, false))
-                using (var doc = new WordDocument(ulaz, FormatType.Automatic))
+                using (var doc = odt ? OdtUWord(sadrzaj) : new WordDocument(ulaz, FormatType.Automatic))
                 using (var konv = new DocToPDFConverter())
                 using (var pdf = konv.ConvertToPDF(doc))
                 using (var izlaz = new MemoryStream())

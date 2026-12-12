@@ -1306,6 +1306,7 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
             foreach (var l in voz.Listovi)
             {
                 var z = ZapisTl.Iz(l); z.Povratak = povratak;
+                if (tl.TryGetValue(KolonaTl(z.Kljuc), out var tr0) && PovratakTranzitaOstaje(tr0, z)) z.Smer = 2;   // v3.3.10 (C1)
                 if (tl.TryGetValue(KolonaTl(z.Kljuc), out var isti0) && !noviKljucevi.Contains(KolonaTl(z.Kljuc)))
                 {
                     if (isti0.GrupaPosla == z.GrupaPosla) verzije.Add(z.Kljuc);
@@ -1474,9 +1475,11 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
                     zbir.Postavi("ImaGreske", greske.Count > 0, greske.Count == 0 ? "bez grešaka" : PodaciPosla.Skrati(string.Join("; ", greske), 900), "provera");
             }
             // vrednosti grupa: obe se računaju iz svih zapisa TL posla; grupa koja nije stigla ostaje prazna (osim grupe sa spiska – teretnica)
+            var tranzitOba = staroZaglavlje != null && TranzitObaSmera(staroZaglavlje.TryGetValue("VrstaPosla", out var vpo) ? vpo as string : null, staroZaglavlje.TryGetValue("StanjeGrupe2", out var sg2o) ? sg2o as string : null);
             for (int i = 0; i < 2; i++)
             {
                 if (grupe[i].Count > 0) VrednostiGrupe(zbir, i + 1, grupe[i], null);
+                else if (i == 1 && tranzitOba) { }   // v3.3.10 (C1): grupa 2 spojenog tranzita bez zapisa TL (3697) ostaje
                 else if (!(id.HasValue && Skalar("SELECT TOP 1 ID FROM planiranje.tmpTeretnica WHERE JobID = @j AND Grupa = @g", "@j", id.Value, "@g", (byte)(i + 1)) != null))
                 {
                     foreach (var k in new[] { "NHM", "Bruto", "BrojKola", "Duzina", "Neto", "RIDBroj", "OMBroj", "SerijaKola" }) zbir.V[k + (i + 1)] = null;
@@ -1488,6 +1491,7 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
                 if (grupe[i].Count > 0) MasePoKolima(zbir, staroZaglavlje, i + 1, grupe[i].All(z => z.Prazna), id, ishod, "tovarni list " + glavni.Oznaka);
             // v3.2 (2.2): vrsta posla i stanje grupa
             var (vrsta, st1, st2s) = VrstaPosla(grupe);
+            if (vrsta == "TRANZIT" && tranzitOba) st2s = "STIGLA";   // v3.3.10 (C1)
             // v3.2 (9.8): grupa bez tovarnog lista, a sa spiskom kola (Zmajevo: spisak praznih = grupa 2) je stigla
             if (id.HasValue && vrsta == "NEPOTPUN")
                 for (int i = 0; i < 2; i++)
@@ -1867,12 +1871,20 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
         /// v3.2 (tačka 2.2): VrstaPosla i stanje grupa iz zapisa TL. Tranzit i domaći: samo grupa 1, grupa 2 NIJE_POTREBNA.
         /// Obe grupe: „&lt;obrazac grupe 1&gt;-&lt;obrazac grupe 2&gt;“ (CIM ako grupa ima bar jedan CIM, inače CUV); jedna grupa: NEPOTPUN.
         /// </summary>
+        /// <summary>v3.3.10 (C1, 3697 posle F7 3.3.9): tranzit koji već drži oba smera (grupa 2 STIGLA) – sledeći dokument ne vraća NIJE_POTREBNA i ne briše grupu 2.</summary>
+        internal static bool TranzitObaSmera(string staraVrsta, string staroStanje2) => staraVrsta == "TRANZIT" && staroStanje2 == "STIGLA";
+
+        /// <summary>v3.3.10 (C1): nova verzija lista koji je u spojenom tranzitu povratak (smer 2) ostaje povratak – ne vraća se u grupu 1.</summary>
+        internal static bool PovratakTranzitaOstaje(ZapisTl stari, ZapisTl novi) =>
+            stari != null && novi != null && stari.Smer == 2 && stari.VrstaLista == "TRANZIT" && novi.VrstaLista == "TRANZIT" && novi.Smer != 2;
+
         internal static (string vrsta, string stanje1, string stanje2) VrstaPosla(List<List<ZapisTl>> grupe)
         {
             var g1 = grupe.Count > 0 ? grupe[0] : new List<ZapisTl>(); var g2 = grupe.Count > 1 ? grupe[1] : new List<ZapisTl>();
             // v3.2.1 (tačka 1, TIK): vrsta po VEĆINI listova grupe 1 – jedan loše pročitan list („tranzit“) ne menja dolazak u tranzit
             bool Vecina(string v) => g1.Count > 0 && g1.Count(z => z.VrstaLista == v) * 2 > g1.Count;
-            if (Vecina("TRANZIT")) return ("TRANZIT", "STIGLA", "NIJE_POTREBNA");
+            // v3.3.10 (C1, #16): spojen tranzit drži oba smera – povratak (zapisi smera 2) je grupa 2
+            if (Vecina("TRANZIT")) return ("TRANZIT", "STIGLA", g2.Count > 0 ? "STIGLA" : "NIJE_POTREBNA");
             if (Vecina("DOMACI")) return ("DOMACI", "STIGLA", "NIJE_POTREBNA");
             string Obr(List<ZapisTl> g) => g.Any(z => string.Equals(z.Obrazac, "CIM", StringComparison.OrdinalIgnoreCase)) ? "CIM" : g.Any(z => string.Equals(z.Obrazac, "CUV", StringComparison.OrdinalIgnoreCase)) ? "CUV" : g.All(z => z.Prazna) ? "CUV" : "CIM";
             var s1 = g1.Count > 0 ? "STIGLA" : "CEKA"; var s2 = g2.Count > 0 ? "STIGLA" : "CEKA";
