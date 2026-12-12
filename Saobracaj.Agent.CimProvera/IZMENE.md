@@ -19,7 +19,8 @@
 - **C4 (#98, J2):** KP7-INFO (platilac za deonicu SRB nije KP) samo INTERNO – pošiljaocu ni kao informacija.
 - **V12 (#142):** domaći K501 je uvek KP pošiljka – NIJE-KP / KP-NESIGURNO se na K501 ne primenjuju.
 - **B5:** spisak koji samo dopunjuje teretnicu, a neto istih kola se razlikuje > 1 % → INTERNO sa obe vrednosti (zadržani spisak ostaje upisan).
-- **Testovi:** V3310Tests (S1–S7, S10, C1, C3, C4, E1–E6, B5, B6, V12, R2 #101/#114/#121/#132).
+- **Posle /code-review (8a75e98):** spajanje tranzita proverava ista kola u trećem poslu (tačka čuvanja, ROLLBACK + INTERNO); ETA povratka → ETA2; grupa 2 tranzita STIGLA samo uz tranzitni list smera 2 (pogrešno pročitan odlazak nije povratak); nov list povratka (drugi ključ) ide u grupu 2 po zamenjenim granicama; stavke povratka čuvaju izvoznu/uputnu lista povratka; najava – posao bez kola samo uz poznatu i istu drugu stranu relacije; događaji priloženog maila bez BROJ_VOZA / ID_NAJAVE, svi ≤ 55, datum priloženog maila.
+- **Testovi:** V3310Tests (S1–S7, S10, C1, C3, C4, E1–E6, B5, B6, V12, R2 #101/#114/#121/#132, CR – ispravke posle pregleda). Snimci Kalibracija/Primeri ažurirani (7 mailova: KP7-INFO → INTERNO, C4). Zlatni skup: 1698 Vt 0033 je grupa 2 tranzita Vt 0072 (C1, hronologija dokumenata).
 - **SQL (COMMIT 12.12.):** Ispravka_poslova_3.3.10_F14_F15_F17.sql – teretnica 4515 stanice 276 → 52 (F14), 4931 pripojen 4836 (F15), ETA1 3473 = 10.12.2026 15:00 (F17); rezervne kopije planiranje.bkp_3310_*.
 
 ## 2026-12-11 – 3.3.9: posao iz najave, jedna teretnica grupe, voz 291 / 3697 / GG058+059, instrukcija za utovar (ODLUKE 17.27)
