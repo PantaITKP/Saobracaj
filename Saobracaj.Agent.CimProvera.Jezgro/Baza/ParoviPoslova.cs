@@ -441,7 +441,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
             bool poDokumentu = dokA.HasValue && dokB.HasValue && dokA.Value.Date != dokB.Value.Date;
             if (poPrijemu && poDokumentu && (primA < primB) != (dokA < dokB))
                 return (false, a, b, "redosled po prijemu (" + DatTr(primA) + " / " + DatTr(primB) + ") i po datumu dokumenta (" + DatTr(dokA) + " / " + DatTr(dokB) + ") se ne slaže", "");
-            DateTime? da = poPrijemu ? primA : dokA, db = poPrijemu ? primB : dokB;
+            var (da, db) = HronologijaTranzita(primA, dokA, primB, dokB);
             var izvor = poPrijemu ? "po prijemu" : primA.HasValue && primB.HasValue ? "po datumu dokumenta (isti dan prijema – isti mail)" : "po datumu dokumenta";
             if (!da.HasValue || !db.HasValue) return (false, a, b, "datum prolaza nije poznat – hronologija se ne može proveriti", "");
             if (da.Value.Date == db.Value.Date) return (false, a, b, "oba prolaza istog dana – redosled nije siguran", "");
@@ -454,6 +454,16 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 return (false, prvi, povratak, "razmak " + rz + " dana > " + Pravila.PragoviSigurnosti.MaxRazmakTranzitaDana + " (odluka 12.12.) – samo predlog", napomena);
             var o = OdlukaTranzita(a, da, b, db, evidencija, zastita);
             return (o.spoji, o.prvi, o.povratak, o.razlog, napomena);
+        }
+
+        /// <summary>
+        /// v3.3.11 (K1, code-review): datumi po kojima se određuje redosled prolaza tranzita – prijem kada je različitog dana, inače datum dokumenta.
+        /// Isti datumi služe i za traženje evidencije izlaska (inače bi evidencija bila tražena po drugom redosledu nego odluka).
+        /// </summary>
+        internal static (DateTime? a, DateTime? b) HronologijaTranzita(DateTime? primA, DateTime? dokA, DateTime? primB, DateTime? dokB)
+        {
+            bool poPrijemu = primA.HasValue && primB.HasValue && primA.Value.Date != primB.Value.Date;
+            return poPrijemu ? (primA, primB) : (dokA, dokB);
         }
 
         private static string DatTr(DateTime? d) => d?.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture) ?? "?";
@@ -532,14 +542,17 @@ namespace Saobracaj.Agent.CimProvera.Baza
                     ishod.Interno.Add(PorukaTranzitPar(a, b, udeo, "posao " + b + " ima više kandidata"));
                     continue;
                 }
-                var da = DatumTranzita(a); var db = DatumTranzita(b);
+                // v3.3.11 (K1, #154): hronologija po prijemu, pri istom mailu po datumu dokumenta; razmak > 60 dana → samo predlog; napomena o razmaku.
+                // code-review: evidencija izlaska se traži po istoj hronologiji kao odluka (ranije po datumu lista – isti datum lista = bez provere evidencije)
+                var primA = PrijemTranzita(a); var dokA = DatumListaTranzita(a); var primB = PrijemTranzita(b); var dokB = DatumListaTranzita(b);
+                var (da, db) = HronologijaTranzita(primA, dokA, primB, dokB);
+                da = da ?? DatumTranzita(a); db = db ?? DatumTranzita(b);
                 var pa = CitajZaTranzit(a, da); var pb = CitajZaTranzit(b, db);
                 string ev = null;
                 if (da.HasValue && db.HasValue && da.Value.Date != db.Value.Date)
                     ev = da < db ? EvidencijaIzlaska(pa, pb) : EvidencijaIzlaska(pb, pa);
                 var zastita = ZastitaNocne(pa) ?? ZastitaNocne(pb);
-                // v3.3.11 (K1, #154): hronologija po prijemu, pri istom mailu po datumu dokumenta; razmak > 60 dana → samo predlog; napomena o razmaku
-                var o = OdlukaTranzita(a, PrijemTranzita(a), DatumListaTranzita(a), b, PrijemTranzita(b), DatumListaTranzita(b), ev, zastita);
+                var o = OdlukaTranzita(a, primA, dokA, b, primB, dokB, ev, zastita);
                 if (!o.spoji)
                 {
                     ishod.PredloziPara++;

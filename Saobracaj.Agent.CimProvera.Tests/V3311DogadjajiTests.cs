@@ -41,6 +41,18 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.IsTrue(s.Any(x => x.Tip == "ETA" && x.Vreme.HasValue && x.Vreme.Value.Hour == 17), string.Join(" | ", s.Select(x => x.Tip + " " + x.Vreme)));
         }
 
+        /// <summary>code-review 3.3.11: rumunsko „este“ (= je), poljsko „jutro“ (= sutra), „rano“ u rečenici nisu deo dana – samo odmah iza datuma ili „/“.</summary>
+        [TestMethod]
+        public void X3_dvoznacne_reci_nisu_deo_dana_u_recenici()
+        {
+            var dm = new DateTimeOffset(2026, 12, 12, 7, 0, 0, TimeSpan.FromHours(1));
+            Assert.IsNull(IzvlacenjeDogadjaja.DatumIDeoDana("ETA Stamora Moravita: trenul este estimat 14.12.2026", dm));
+            Assert.IsNull(IzvlacenjeDogadjaja.DatumIDeoDana("Pociag bedzie jutro, ETA 14.12.2026", dm));
+            Assert.IsNull(IzvlacenjeDogadjaja.DatumIDeoDana("ETA rano 14.12.2026 uključujući proveru", dm));
+            StringAssert.Contains(IzvlacenjeDogadjaja.DatumIDeoDana("ETD Stamora M : 14.12.2026/este", dm), "veče");
+            StringAssert.Contains(IzvlacenjeDogadjaja.DatumIDeoDana("ETA Subotica: 14.12.2026 jutro", dm), "jutro");
+        }
+
         /// <summary>X4 (UID 3313, posao 3710): „informed late“ i „detached … previous HERSAD mid November“ nisu događaji voza 91 (najviše OSTALO_VAZNO).</summary>
         [TestMethod]
         public void X4_3313_informed_late_i_detached_previous_HERSAD_nisu_dogadjaji()

@@ -1661,9 +1661,13 @@ OUTPUT INSERTED.ID VALUES (@mid, @uid, @san, @pos, @nas, @pri, @ime, @h, @tip, @
             var sr = CultureInfo.GetCultureInfo("sr-Latn-RS");
             var bilo = string.Join(", ", kol.Select(k => k + " " + Convert.ToDecimal(stari[k], CultureInfo.InvariantCulture).ToString("N3", sr)));
             Izvrsi("UPDATE planiranje.tmpJobs SET " + string.Join(", ", kol.Select(k => k + " = NULL")) + " WHERE ID = @id", "@id", jid);
+            // code-review 3.3.11 (bezbednost 5 prompta 3.3.11): grupa već prebačena u najavu se ažurira, ali uz oznaku POSLE_NAJAVE i INTERNO „uskladiti najavu“
+            var najave = NajavePosla(jid);
             foreach (var k in kol)
             {
-                Istorija(jid, null, k, Tekst(stari[k]), null, dokId, razlog, "K5: ranije mase krše bruto = neto + tara – polje ispražnjeno");
+                var pn = NajavaZaKolonu(k, najave);
+                if (pn != null) ZabeleziPosleNajave(jid, pn.Value.grupe, k + " " + VrednostZaRazliku(k, stari[k]) + " → prazno (K5: ranije mase krše bruto = neto + tara)");
+                Istorija(jid, null, k, Tekst(stari[k]), null, dokId, razlog, "K5: ranije mase krše bruto = neto + tara – polje ispražnjeno" + (pn != null ? "; " + pn.Value.napomena : ""));
                 Izvrsi("DELETE FROM planiranje.tmpJobsPolje WHERE JobID = @j AND TeretnicaID IS NULL AND Kolona = @k AND ISNULL(RucnoIzmenjeno, 0) = 0", "@j", jid, "@k", k);
                 stari[k] = null;
                 if (p?.V != null) p.V.Remove(k);

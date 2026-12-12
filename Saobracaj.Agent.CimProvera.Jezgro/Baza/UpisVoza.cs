@@ -527,9 +527,13 @@ namespace Saobracaj.Agent.CimProvera.Baza
         internal static string DodatakKljucaDrugogLista(ZapisTl postojeci, ZapisTl novi)
         {
             if (postojeci == null || novi == null) return null;
+            // code-review 3.3.11: kopija istog lista sa pogrešno pročitanom masom (OCR) nije drugi list – oba zapisa moraju imati sve tri mase usklađene
+            // (bruto = neto + tara ± 0,1 %) i bar dve mase različite; inače isti zapis (mase se ne sabiraju), kao do sada
+            bool Uskladjen(ZapisTl z) => z.Neto > 0 && z.Tara > 0 && z.Bruto > 0 && Math.Abs(z.Neto.Value + z.Tara.Value - z.Bruto.Value) <= 0.001 * z.Bruto.Value;
+            if (!Uskladjen(postojeci) || !Uskladjen(novi)) return null;
             var razlicite = new[] { (postojeci.Neto, novi.Neto), (postojeci.Tara, novi.Tara), (postojeci.Bruto, novi.Bruto) }
-                .Any(x => x.Item1 > 0 && x.Item2 > 0 && Math.Abs(x.Item1.Value - x.Item2.Value) > 0.001 * Math.Max(x.Item1.Value, x.Item2.Value));
-            if (!razlicite) return null;
+                .Count(x => Math.Abs(x.Item1.Value - x.Item2.Value) > 0.001 * Math.Max(x.Item1.Value, x.Item2.Value));
+            if (razlicite < 2) return null;
             var m = novi.Bruto > 0 ? novi.Bruto : novi.Neto > 0 ? novi.Neto : novi.Tara;
             return "|m:" + ((long)Math.Round(m ?? 0)).ToString(CultureInfo.InvariantCulture);
         }

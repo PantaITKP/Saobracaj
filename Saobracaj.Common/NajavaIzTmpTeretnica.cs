@@ -341,6 +341,7 @@ namespace Saobracaj.Common
                 int? sDo = Stanica(stg.Slot(slotDo), "Do", pr, opis, out nDo);
                 int? izv = Stanica(izIzv, "Izvozna", pr, opis, out nX);
                 int? uvz = Stanica(izUvz, "Uvozna", pr, opis, out nX);
+                bool uvoznaTeretnice = stg.UvoznaTeretnice.ContainsKey(t.ID);
                 pr.OpisStanica = string.Join(", ", opis);
                 if (!praznaStanica.HasValue) pr.Greske.Add("u šifarniku stanica nema stanice bez naziva (Uvrštena / Otkačena kada se ne izaberu)");
                 pr.StanicaOd = sOd ?? 0; pr.StanicaDo = sDo ?? 0; pr.StanicaPopisa = pr.StanicaOd;
@@ -365,8 +366,9 @@ namespace Saobracaj.Common
                         Uvozna = uvz ?? 0, Izvozna = izv ?? 0,
                         RID = Skrati(RidStavke(st.RID, ridGrupe), MaxRid, "RID", pr.Napomene), Dokument = Skrati(st.Dokument, MaxDokument, "Dokument", pr.Napomene),
                     };
-                    // v3.3.11 (K3, #136): uputna sa spiska ovih kola (drugi deo voza ide drugoj uputnoj) → Uvozna stavke; nije nađena u dbo.Stanice → uputna grupe + napomena
-                    if (st.Uvozna.HasValue && st.Uvozna != uptGrupe)
+                    // v3.3.11 (K3, #136): uputna sa spiska ovih kola (drugi deo voza ide drugoj uputnoj) → Uvozna stavke; nije nađena u dbo.Stanice → uputna grupe + napomena.
+                    // code-review: samo kada teretnica nema svoju Uvoznu (predlog ili izbor korisnika u potvrdi) – izbor korisnika se nikad ne menja po stavci
+                    if (st.Uvozna.HasValue && st.Uvozna != uptGrupe && !uvoznaTeretnice)
                     {
                         IzborStanice izSt;
                         if (!uputnaStavke.TryGetValue(st.Uvozna.Value, out izSt))

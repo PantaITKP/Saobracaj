@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Saobracaj.Agent.CimProvera.Baza;
@@ -11,7 +12,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
     [TestClass]
     public class V3311PragoviTests
     {
-        private static Poklapanje Pk()
+        private static Poklapanje Pk(Action<Sifarnici> dodaj = null)
         {
             var s = new Sifarnici();
             void Pa(int sif, string naziv, string drz, string doNaziv = "") => s.Partneri.Add(new PartnerZapis { PaSifra = sif, PaNaziv = naziv, PaDoNaziv = doNaziv, Drzava = drz });
@@ -36,6 +37,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
             St(415, "San Giovani In Persiceto", "IT"); St(427, "Skopje", "MK"); St(460, "Linz Voestalpine", "AU"); St(465, "Varna", "BG");
             St(564, "Venezia Marghera Scalo", "IT"); St(608, "Rijeka", "HR"); St(1195, "Hněvice", "CZ"); St(1350, "Slatina RO", "RO");
             St(1372, "STAMBOLIYSKI", "BG"); St(1386, "Venezia GMI", ""); St(1450, "Strazske", "SK"); St(1657, "Margita", "SRB"); St(812, "Milatovac", "SRB");
+            dodaj?.Invoke(s);
             return new Poklapanje(s.Pripremi());
         }
 
@@ -121,6 +123,30 @@ namespace Saobracaj.Agent.CimProvera.Tests
             // sito „samo približno ime“ propušta stanicu po pravilu reči
             var pp = new PodaciPosla();
             Assert.AreEqual(564, PosaoIzDokumenata.BezPribliznogImena(b, "", "Uputna", "Venezia Marghera Venezia Marghera, IT", pp).Id);
+        }
+
+        /// <summary>code-review 3.3.11: PartnerSiguran / StanicaSigurna iz config-a stvarno menjaju prag (ranije konstante 0,85 / 0,88).</summary>
+        [TestMethod]
+        public void T_pragovi_iz_konfiguracije_vaze()
+        {
+            var (p0, s0) = (Saobracaj.Agent.CimProvera.Pravila.PragoviSigurnosti.PartnerSiguran, Saobracaj.Agent.CimProvera.Pravila.PragoviSigurnosti.StanicaSigurna);
+            try
+            {
+                Saobracaj.Agent.CimProvera.Pravila.PragoviSigurnosti.PartnerSiguran = 0.9; Saobracaj.Agent.CimProvera.Pravila.PragoviSigurnosti.StanicaSigurna = 0.91;
+                Assert.AreEqual(0.9, Poklapanje.PragPartnera); Assert.AreEqual(0.91, Poklapanje.PragStanice);
+            }
+            finally { Saobracaj.Agent.CimProvera.Pravila.PragoviSigurnosti.PartnerSiguran = p0; Saobracaj.Agent.CimProvera.Pravila.PragoviSigurnosti.StanicaSigurna = s0; }
+            Assert.AreEqual(0.85, Poklapanje.PragPartnera); Assert.AreEqual(0.88, Poklapanje.PragStanice);
+        }
+
+        /// <summary>code-review 3.3.11: stanica po pravilu reči (0,80–0,88) prolazi i graničnu varijantu („X gr.“) – ranije je izbor po pravilu reči vraćao osnovnu stanicu.</summary>
+        [TestMethod]
+        public void T2_stanica_po_pravilu_reci_dobija_granicnu_varijantu()
+        {
+            var pk = Pk(s => s.Stanice.Add(new StanicaZapis { Id = 9564, Opis = "Venezia Marghera Scalo gr.", Drzava = "IT" }));
+            var b = pk.Stanica("Venezia Marghera Venezia Marghera, IT", granicna: true);
+            Assert.AreEqual(9564, b.Id, b + " | " + b.Kandidati + " | " + b.Napomena);
+            Assert.AreEqual(Pogodak.OsnovPraviloReci, b.Osnov);
         }
 
         [DataTestMethod]

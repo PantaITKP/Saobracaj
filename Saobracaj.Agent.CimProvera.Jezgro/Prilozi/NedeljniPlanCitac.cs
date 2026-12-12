@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -60,9 +60,11 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
             s = (s ?? "").Trim();
             if (s.Length == 0) return null;
             DateTime d;
-            if (DateTime.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.None, out d)) return d;
-            if (DateTime.TryParseExact(s, new[] { "dd.MM.yyyy", "d.M.yyyy", "dd.MM.yyyy HH:mm", "d.M.yyyy H:mm", "dd.MM.yyyy HH:mm:ss", "yyyy-MM-dd", "yyyy-MM-dd HH:mm:ss" },
+            // code-review 3.3.11: prvo evropski oblik (dd.MM.yyyy) – „05.12.2026“ je 5. decembar, ne 12. maj; invarijantni oblik samo za vrednosti ćelija datuma
+            if (DateTime.TryParseExact(s, new[] { "dd.MM.yyyy", "d.M.yyyy", "dd.MM.yyyy HH:mm", "d.M.yyyy H:mm", "dd.MM.yyyy HH:mm:ss", "d.M.yyyy H:mm:ss", "dd.MM.yyyy.", "d.M.yyyy.", "yyyy-MM-dd", "yyyy-MM-dd HH:mm:ss" },
                     CultureInfo.InvariantCulture, DateTimeStyles.None, out d)) return d;
+            if (Regex.IsMatch(s, @"^\d{1,2}\.\d{1,2}\.")) return null;
+            if (DateTime.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.None, out d)) return d;
             return null;
         }
 

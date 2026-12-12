@@ -19,6 +19,16 @@ namespace Saobracaj.Agent.CimProvera.Tests
             return NedeljniPlanCitac.Procitaj(ExcelCitac.VidljiviRedovi(File.ReadAllBytes(put)));
         }
 
+        /// <summary>code-review 3.3.11: datum plana kao tekst „05.12.2026 14:30“ je 5. decembar (dd.MM), ne 12. maj; ćelija datuma (invarijantni oblik) i dalje radi.</summary>
+        [TestMethod]
+        public void A5_datum_plana_dd_MM_pre_invarijantnog()
+        {
+            Assert.AreEqual(new DateTime(2026, 12, 5, 14, 30, 0), NedeljniPlanCitac.Datum("05.12.2026 14:30"));
+            Assert.AreEqual(new DateTime(2026, 12, 5), NedeljniPlanCitac.Datum("5.12.2026"));
+            Assert.AreEqual(new DateTime(2026, 12, 5, 14, 30, 0), NedeljniPlanCitac.Datum("12/05/2026 14:30:00"));
+            Assert.IsNull(NedeljniPlanCitac.Datum("31.31.2026"));
+        }
+
         [TestMethod]
         public void A5_oznaka_satla_normalizacija()
         {

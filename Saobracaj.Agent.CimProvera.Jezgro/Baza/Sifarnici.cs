@@ -204,7 +204,8 @@ WHERE ID IS NOT NULL GROUP BY ID";
     /// <summary>v2.9.0: prevod stanica, partnera i NHM-a iz dokumenta u šifre šifarnika (tačka 2 zahteva).</summary>
     internal sealed class Poklapanje
     {
-        public const double PragPartnera = 0.85;
+        // code-review 3.3.11: pragovi iz konfiguracije (PragoviSigurnosti, appSettings PartnerSiguran / StanicaSigurna), podrazumevano 0,85 / 0,88
+        public static double PragPartnera => Pravila.PragoviSigurnosti.PartnerSiguran;
         /// <summary>
         /// v3.3.8 (B2, korisnik 9.12. u 14:12): donja granica „najbližeg naziva“ – jedan kandidat ispod <see cref="PragPartnera"/>, a ≥ ove granice i bar
         /// <see cref="RazlikaKandidata"/> ispred sledećeg, upisuje se (pouzdanost = ocena, napomena „najbliži naziv – proveriti“, INTERNO).
@@ -212,7 +213,7 @@ WHERE ID IS NOT NULL GROUP BY ID";
         public const double PragNajblizi = 0.70;
         /// <summary>v3.3.8 (B2): partneri upisani po najbližem nazivu u ovom čitanju (za INTERNO „partner upisan po najbližem nazivu“).</summary>
         public readonly List<string> NajbliziNazivi = new List<string>();
-        public const double PragStanice = 0.88;
+        public static double PragStanice => Pravila.PragoviSigurnosti.StanicaSigurna;
         /// <summary>Partner: kada je drugi kandidat bliži od ovoga prvom, ne upisuje se nijedan (NULL i kandidati).</summary>
         public const double RazlikaKandidata = 0.05;
         private const double Blizu = 0.03;
@@ -454,16 +455,22 @@ WHERE ID IS NOT NULL GROUP BY ID";
                         .Select(x => (x.st, x.o, pr: PraviloReci.ProveriStanicu(tekst, x.st.Opis)))
                         .Where(x => x.pr.reci > 0).OrderByDescending(x => x.pr.reci).ThenByDescending(x => x.o).ThenByDescending(x => Upotreba(x.st)).ThenBy(x => x.st.Id).ToList();
                 var vrhS = poRec.Where(x => poRec.Count > 0 && x.pr.reci == poRec[0].pr.reci).ToList();
-                if (poRec.Count > 0 && vrhS.All(x => x.st.Norm == vrhS[0].st.Norm))
+                // code-review 3.3.11: stanica i njena granična varijanta („X“ / „X gr.“) su ista stanica – bira se osnovna, granična ide ispod (granicna)
+                string Osn(string norm) => Regex.Replace(norm ?? "", @" GR$", "");
+                if (poRec.Count > 0 && vrhS.All(x => Osn(x.st.Norm) == Osn(vrhS[0].st.Norm)))
                 {
-                    var iz = vrhS[0];
+                    var iz = vrhS.OrderBy(x => Regex.IsMatch(x.st.Norm, @" GR$") ? 1 : 0).First();
                     p.Id = iz.st.Id; p.Pouzdanost = (int)Math.Round(iz.o * 100); p.Osnov = Pogodak.OsnovPraviloReci;
                     p.Napomena = "upisano po pravilu reči (ocena " + iz.o.ToString("0.00", CultureInfo.InvariantCulture) + ", " + iz.st.Id + " " + iz.st.Opis + " (" + iz.st.Drzava + "); " + iz.pr.zasto + ") – proveriti";
                     NajbliziNazivi.Add("Stanica „" + p.Tekst + "“ → " + iz.st.Id + " " + iz.st.Opis + " (" + iz.st.Drzava + "), " + p.Napomena);
-                    return;
+                    // code-review 3.3.11: stanica po pravilu reči prolazi i sinonim (tmpSinonimi) i graničnu varijantu („X gr.“) kao i stanica iznad praga
+                    izbor = (iz.st, iz.o);
                 }
-                p.Napomena = "najbliži naziv ispod praga " + PragStanice.ToString("0.00", CultureInfo.InvariantCulture) + (poRec.Count > 0 ? " (više stanica prolazi pravilo reči – ručno)" : "");
-                p.Pouzdanost = (int)Math.Round(izbor.o * 100); return;
+                else
+                {
+                    p.Napomena = "najbliži naziv ispod praga " + PragStanice.ToString("0.00", CultureInfo.InvariantCulture) + (poRec.Count > 0 ? " (više stanica prolazi pravilo reči – ručno)" : "");
+                    p.Pouzdanost = (int)Math.Round(izbor.o * 100); return;
+                }
             }
             var dup = bliski.Where(x => x.st.Norm == izbor.st.Norm && x.st.Id != izbor.st.Id).ToList();
             if (dup.Count > 0) p.Napomena = (p.Napomena.Length > 0 ? p.Napomena + "; " : "") + "duplikat u šifarniku: izabran " + izbor.st.Id + " (upotreba " + Upotreba(izbor.st) + "), ostali: " + string.Join(", ", dup.Select(x => x.st.Id + " (upotreba " + Upotreba(x.st) + ")"));

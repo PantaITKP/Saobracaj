@@ -783,6 +783,19 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.IsTrue(t.Napomene.Any(n => n.Contains("uputna po kolima")), string.Join("; ", t.Napomene));
         }
 
+        /// <summary>code-review 3.3.11: kada teretnica ima svoju Uvoznu (izbor korisnika u potvrdi), uputna sa spiska po stavci je ne menja.</summary>
+        [TestMethod]
+        public void K3_izbor_korisnika_za_teretnicu_ima_prednost_nad_uputnom_stavke()
+        {
+            var p = Posao3699(out var ter);
+            ter[0].Stavke[0].Uvozna = 1051;   // Thriasio (OP) sa spiska
+            var stg = NajavaIzTmpStanice.Predlozi(p, 2, SifarnikTeretnica(), ter);
+            stg.UvoznaTeretnice[ter[0].ID] = new IzborStanice { Slot = NajavaIzTmpStanice.PrefiksUvozne + ter[0].ID, ID = 26, Opis = "Bar (izbor korisnika)" };
+            var tg = NajavaIzTmpTeretnica.Pripremi(p, 2, ter, SifarnikTeretnica(), new Dictionary<string, RanijaKola>(), PraznaStanica, "test", Sada, stg);
+            var t = tg.Predlozi.Single();
+            Assert.AreEqual(26, t.Stavke[0].Uvozna, "izbor korisnika za teretnicu, ne uputna sa spiska");
+        }
+
         [TestMethod]
         public void Teretnica_mapiranje_dolazak_3701_kao_rucni_unos()
         {

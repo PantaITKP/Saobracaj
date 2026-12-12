@@ -24,8 +24,10 @@
 - **D7 (#135):** prilozi spojenog posla (dokumenti obe grupe) idu u `<ID>\pravac1` (dolazak) i `<ID>\pravac2` (odlazak); komanda `--pravci-priloga [--suvo]` premešta postojeće priloge (pokreće korisnik; prvo `-suvo`).
 - **R-L414:** isti CUV u dva obrasca (K14) – OCR šum ispred r62 („[@2)“) se ne računa, kopija strane drugog obrasca je primerak (PRAHOVO08 neto 1.089,3 t, ne dvostruko).
 - **R-L415:** CIT 23 sken u kg – mase u redu ispod broja kola i bez razmaka za hiljade („51950“); PRAHOVO tara stavki 474,7 t (ranije 186 t).
+- **R2 #34:** CIT 7 koji 30 dana čeka svoj list uklanja se uz INTERNO (ranije tiho).
+- **/code-review (lokalno, 10 nalaza, R-L417–R-L426):** evidencija izlaska tranzita po istoj hronologiji kao odluka; pražnjenje masa na poslu u najavi uz POSLE_NAJAVE; stanica po pravilu reči prolazi sinonim i graničnu varijantu; dvoznačne reči dela dana samo iza datuma; težina najave u kg nije tona; drugi list istog ključa samo uz usklađene mase i bar dve različite; izbor Uvozne korisnika ima prednost nad uputnom stavke; KOL-65 zemlja samo poznata šifra; datum plana dd.MM pre invarijantnog; PartnerSiguran/StanicaSigurna iz config-a.
 - **Zlatni skup:** nova vrsta stavke `dogadjaj` (polja događaja, `uz_dokument`, `nema`).
-- **Čitač L49 → L53** (keš rezultata se osvežava). SQL ispravke 3.3.11: F1, F2, F3, F9, F10b, F12, F19, F20, F21 (`Saobracaj\Planiranje\SQL\Ispravke\Ispravka_poslova_3.3.11_F*.sql`); F16 samo predlog.
+- **Čitač L49 → L54** (keš rezultata se osvežava). SQL ispravke 3.3.11: F1, F2, F3, F9, F10b, F12, F19, F20, F21 (`Saobracaj\Planiranje\SQL\Ispravke\Ispravka_poslova_3.3.11_F*.sql`); F16 samo predlog.
 
 ## 2026-12-12 – 3.3.10: tranzit po 1.1.1, stanice premeštene teretnice, događaji (strana stanica, priloženi mail, tuđi voz), .odt, zaštita probnih podataka (ODLUKE 17.28)
 

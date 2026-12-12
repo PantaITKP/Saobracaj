@@ -106,6 +106,11 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.AreEqual(("", ""), LokalniCitac.Kol65Stanice("1 31755379408-0 PRA SRB Crveni Krst TR Luleburgaz 179000 25.000"));
             // jedan red – nedovoljno
             Assert.AreEqual(("", ""), LokalniCitac.Kol65Stanice("KOL-65\nizvozna stanica uvozna stanica\n1 31755379408-0 PRA SRB Crveni Krst TR Luleburgaz 179000 25.000"));
+            // code-review 3.3.11: reč od tri slova u nazivu stanice („NOVI SAD“) nije šifra zemlje
+            var t2 = "KOL-65\nizvozna stanica uvozna stanica\n"
+                   + "1 31755379408-0 TOV RS NOVI SAD RS BEOGRAD RANZIRNA 1234567 22,500\n"
+                   + "2 31755380041-6 TOV RS NOVI SAD RS BEOGRAD RANZIRNA 1234568 22,600\n";
+            Assert.AreEqual(("NOVI SAD", "BEOGRAD RANZIRNA"), LokalniCitac.Kol65Stanice(t2));
         }
 
         /// <summary>#138: prazne neočišćene cisterne nose RID poslednjeg tereta – „LEER, letzte Ladung …“, „VUOTO, ultimo carico …“, „prazno, posljednji teret …“ (r23 nije označen).</summary>

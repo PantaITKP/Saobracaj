@@ -236,12 +236,13 @@ namespace Saobracaj.Agent.CimProvera.Radionica
             return datum.ToString("dd.MM.yyyy", System.Globalization.CultureInfo.InvariantCulture) + " " + naziv;
         }
 
-        /// <summary>v3.3.11 (#153): deo dana bez sata – en, sr, de, hu, ro, it, bg, ru, uk, sk, cs, pl, tr („evening“, „uveče“, „abends“, „este“, „seara“, „sera“, „вечером“, „akşam“…).</summary>
+        /// <summary>v3.3.11 (#153): deo dana bez sata – en, sr, de, hu, ro, it, bg, ru, uk, sk, cs, pl, tr („evening“, „uveče“, „abends“, „este“, „seara“, „sera“, „вечером“, „akşam“…).
+        /// code-review: dvoznačne reči (rum. „este“ = je, it. „sera“, pol. „jutro“ = sutra, „rano“/„früh“ = rano) važe samo odmah iza datuma ili „/“ („14.12.2026/este“).</summary>
         internal static readonly Regex DeoDanaRx = new Regex(@"(?i)(?<![\p{L}])(?:"
             + @"(?<noc>night|no[ćc]\w*|noc[iu]|nachts|[ée]jjel|noaptea|notte|нощта|ночью|вночі|v\s+noci|w\s+nocy|gece)"
-            + @"|(?<vece>evening|uve[čc]e|ve[čc]e|ve[čc]er|abends|este|seara|sera|вечерта|вечером|увечері|wieczorem|ak[şs]am)"
+            + @"|(?<vece>evening|uve[čc]e|ve[čc]e|ve[čc]er|abends|seara|вечерта|вечером|увечері|wieczorem|ak[şs]am|(?<=[/\d.][ \t]?)(?:este|sera))"
             + @"|(?<pop>afternoon|popodne|nachmittags|d[ée]lut[áa]n|dup[ăa]-?amiaza|pomeriggio|следобед|днём|днем|вдень|odpoledne|po\s+po[łl]udniu|[öo][ğg]leden\s+sonra)"
-            + @"|(?<jut>morning|ujutr[ou]|jutro|morgens|fr[üu]h|vormittags|reggel|diminea[țt]a|mattina|сутринта|утром|вранці|r[áa]no|dopoledne|sabah))(?![\p{L}])", RegexOptions.Compiled);
+            + @"|(?<jut>morning|ujutr[ou]|morgens|vormittags|reggel|diminea[țt]a|mattina|сутринта|утром|вранці|dopoledne|sabah|(?<=[/\d.][ \t]?)(?:jutro|fr[üu]h|r[áa]no)))(?![\p{L}])", RegexOptions.Compiled);
 
         /// <summary>
         /// v3.3.11 (X3, #153, UID 3322 „ETD Vrsac : 13.12.2026 ;“): ETA/ETD sa tačno jednim datumom, bez sata i bez dela dana → „13.12.2026“ (datum bez sata);

@@ -110,6 +110,33 @@ namespace Saobracaj.Agent.CimProvera.Tests
             StringAssert.Contains(o.razlog, "ne slaže");
         }
 
+        /// <summary>
+        /// code-review 3.3.11: evidencija izlaska se traži po istoj hronologiji po kojoj odluka spaja – isti datum lista, a prijem različitih dana
+        /// (ranije: datum lista isti → evidencija se nije ni tražila, a odluka po prijemu je spajala).
+        /// </summary>
+        [TestMethod]
+        public void K1_hronologija_za_evidenciju_ista_kao_za_odluku()
+        {
+            var h = UpisUBazu.HronologijaTranzita(new DateTime(2026, 12, 1), new DateTime(2026, 11, 30), new DateTime(2026, 12, 6), new DateTime(2026, 11, 30));
+            Assert.AreEqual(new DateTime(2026, 12, 1), h.a, "različit prijem – hronologija po prijemu");
+            Assert.AreEqual(new DateTime(2026, 12, 6), h.b);
+            var h2 = UpisUBazu.HronologijaTranzita(new DateTime(2026, 12, 1, 8, 0, 0), new DateTime(2026, 11, 20), new DateTime(2026, 12, 1, 9, 0, 0), new DateTime(2026, 11, 25));
+            Assert.AreEqual(new DateTime(2026, 11, 20), h2.a, "isti dan prijema – po datumu dokumenta");
+            Assert.AreEqual(new DateTime(2026, 11, 25), h2.b);
+            // evidencija izlaska (ev) mora da blokira spajanje i kada su datumi listova isti
+            var o = UpisUBazu.OdlukaTranzita(1, new DateTime(2026, 12, 1), new DateTime(2026, 11, 30), 2, new DateTime(2026, 12, 6), new DateTime(2026, 11, 30), "kola su izašla 3.12. (dokument)", null);
+            Assert.IsFalse(o.spoji);
+        }
+
+        /// <summary>code-review 3.3.11 (X2): težina iz opisa najave – tone sa „t“ ili bez jedinice, nikad kilogrami.</summary>
+        [TestMethod]
+        public void X2_tezina_najave_kg_nije_tona()
+        {
+            Assert.AreEqual(950m, Citanje.NajavaPosla.IzOpisa("najava voza 48008: Povelyanovo → Šabac, 12 kola, težina 950, dužina 200 m", "doc").BrutoT);
+            Assert.AreEqual(156m, Citanje.NajavaPosla.IzOpisa("najava voza 48080: A → B, 5 kola, težina 156t, dužina 105 m", "doc").BrutoT);
+            Assert.IsNull(Citanje.NajavaPosla.IzOpisa("najava voza 48080: A → B, 5 kola, težina 1.250.000 kg, dužina 105 m", "doc").BrutoT);
+        }
+
         // ------------------------------------------------------------------------------------------- X1 / #151 / #152 – 4812 Lukavac#3 → Chop
 
         [TestMethod]
@@ -155,7 +182,8 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.IsNull(UpisUBazu.DodatakKljucaDrugogLista(a, c));
             // bez masa – ne može se reći da je drugi list
             Assert.IsNull(UpisUBazu.DodatakKljucaDrugogLista(a, new ZapisTl { Kljuc = a.Kljuc, BrojKola = 13 }));
-        }
+            // code-review 3.3.11: kopija sa pogrešno pročitanim bruto (OCR) – invarijanta ne važi ili se razlikuje samo jedna masa → isti list (mase se ne sabiraju)
+            Assert.IsNull(UpisUBazu.DodatakKljucaDrugogLista(a, new ZapisTl { Kljuc = a.Kljuc, Neto = 686370, Tara = 302280, Bruto = 989650, BrojKola = 13 }));        }
 
         [TestMethod]
         public void K1_razmak_veci_od_granice_ne_vazi_za_par_dolazak_odlazak()
