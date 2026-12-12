@@ -6,6 +6,21 @@
 - **X1 (#151):** kola su prazna samo uz NHM 9921/9922, ili CUV / „prazna“ u r21 kada list ne nosi robu (NHM) ni smislen neto (≥ 1 t po kolima) – vrsta lista (CUV, „X u kućici“) sama ne uključuje logiku praznih kola; CUV sa robom → INTERNO (UID 3180, 4812).
 - **X1 (#152):** broj kola se poredi sa zbirom svih listova istog voza (grupe); drugi list istog voza sa istim ključem zapisa u istom mailu (bez r62 i kola, druge mase) dobija poseban zapis („|m:<bruto>“), pa se mase sabiraju (EXA 23628 + EXA 23629: 26 kola, 1.375,245 / 602,890 / 1.978,135 t).
 - **Pragovi sigurnosti** (`Pravila\PragoviSigurnosti.cs`): vrednosti i liste reči iz appSettings (MaxRazmakTranzitaDana, PartnerSiguran/PartnerDonji, StanicaSigurna/StanicaDonji, MaseApiDonji, PravneForme, OpsteReci, PosredniciOznake …).
+- **T1/T2 (#155, #156):** partner i stanica po najbližem nazivu od 0,80 uz proveru reči (pravne forme, opšte reči i posrednici se ne broje; stanica i po državi); ispod 0,80 samo predlog + INTERNO. **T3 (#157):** r25 sa API-ja od 0,60 samo uz tačnu invarijantu bruto = neto + tara. **T4:** Bar – samo približno ime stanice nije dovoljno (šifra/država).
+- **A5 (#125):** nedeljni plan šatla Novi Sad – Herne (`NedeljniPlanCitac`); oznaka „SAD-HER 89“ / „HER-SAD89“ / „SAD HER-89“ normalizovana u ključ voza u `BrojVozaIzReference` i A2; posao NAJAVLJENO po vozu iz plana samo uz prekidač `PosaoIzPlana` (podrazumevano **isključen** – vidi IZVESTAJ_v3.3.11, A8).
+- **X2:** Bulmarket najava (bugarski natpisi „номер на влака“, predaja operateru). **X3/X4/X6:** događaj sa delom dana bez sata nije ETA sa satom (#153), „informed late“, avizo „56535 010“, događaj bez posla → INTERNO.
+- **K3 (aplikacija):** frmTmpJobs – stanje NAJAVLJENO, filter „čeka dokumentaciju“, pripojen posao, uputna po stavci u koloni Uvozna.
+- **R-L397 (u commitu ec54d0d pogrešno R-L383):** šifarnik (Lazy) se posle greške konekcije ponovo učitava – ranije je ostajao prazan do restarta.
+- **V4:** italijanski FS CIT 23 „distinta“ (NUM.SPEDIZIONE, mase u tonama sa tačkom, COD.ONU) – posao 4052.
+- **V10:** CIT 23 sa kg i razmakom hiljada (3049; tara nije RB), red „Ukupno“ u Excelu bez masa kola završava tabelu; K14 – r57 i broj otpravljanja kao početak drugog = isti list (PRAHOVO08, 3288).
+- **V12:** CIT 23 sa „GTM“/natpisom spiska nije K501 kada ime fajla nije K501; KOL-65 – izvozna/uvozna stanica iz redova spiska (UID 3080).
+- **#138:** RID poslednjeg tereta praznih neočišćenih cisterni („letzte Ladung 30 1202“, „last product“, „poslednji teret“) – Kemler/UN i sa razmakom; sam četvorocifreni broj nije RID.
+- **B3:** zbir stavki ≠ red „Ukupno“ – jedna INTERNO poruka sa oba broja (ranije dve protivrečne), prazna kola bez NHM → VRNP 9922.
+- **D1:** stavka početne teretnice nosi DokumentID svog lista (4048). **D2:** referenca ugovora („KP 42/26“, „KP3212“) nije oznaka voza za vezu spiska (UID 2676). **D3:** dopunjena teretnica u kojoj deo natovarenih kola nema neto nije potpuna (neto 0 → nepoznat).
+- **D5 (E7):** prazna r29 na nepouzdanom skenu (API je nije pročitao) samo INTERNO; r25 „tara 0“ = tara nije upisana (K5c); stanica u Srbiji iz naslova maila kada list ne daje drugi kraj (K6); citat naše poruke nije događaj (K20).
+- **R2 (16 pravila iz registra):** testovi #29, #34, #51, #80, #84, #86, #111 (inicijali „G.M.I.“), #112, #119, #120, #126, #131, #133, #134 (najava na bugarskom/turskom/ćirilici; grčki/arapski/CJK → INTERNO „nepodržan jezik“).
+- **F9 / R-L398:** kolona „Kod“ (šifra stanice) nije NHM kada postoji kolona NHM (VRNP 1274).
+- **Čitač L49 → L51** (keš rezultata se osvežava). SQL ispravke 3.3.11: F1, F2, F3, F9, F10b, F12, F19, F20, F21 (`Saobracaj\Planiranje\SQL\Ispravke\Ispravka_poslova_3.3.11_F*.sql`); F16 samo predlog.
 
 ## 2026-12-12 – 3.3.10: tranzit po 1.1.1, stanice premeštene teretnice, događaji (strana stanica, priloženi mail, tuđi voz), .odt, zaštita probnih podataka (ODLUKE 17.28)
 
