@@ -391,7 +391,7 @@ datum, sat i broj vlaka / date, time and train number | 11.12.2026. 12:00";
             // zlatni skup 11.12. (1772+1778): tabela sa tarom u tonama zamenila je kola spiska bez NHM – VRNP 7019 natovarenog posla, „isti spisak“ zamenio teretnicu grupe 1
             var kod = System.IO.File.ReadAllText(System.IO.Path.Combine(KorenRepoa(), "Saobracaj.Agent.CimProvera.Jezgro", "Citanje", "LokalniCitac.cs"));
             StringAssert.Contains(kod, "if (tk.Nhm.Length == 0) tk.Nhm = rk.Nhm;");
-            Assert.AreEqual("L47", LokalniCitac.VerzijaCitaca, "promena čitanja traži novu verziju čitača (keš priloga)");
+            Assert.AreEqual("L48", LokalniCitac.VerzijaCitaca, "promena čitanja traži novu verziju čitača (keš priloga)");
             // prazna kola sa NHM 9922 – VRNP 9922, ne NHM natovarenog posla
             var s = new Model.SpisakKola();
             s.Kola.Add(new Model.KolaNaSpisku { Broj = "317927722221", Nhm = "9922", Prazna = true, TaraKg = 26300 });

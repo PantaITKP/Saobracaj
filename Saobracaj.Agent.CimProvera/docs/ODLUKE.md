@@ -1708,3 +1708,16 @@ Uzrok: tri greške kruga 3.2.1 su iste vrste – kasniji dokument je brisao ili 
 - **Tara u tonama (V14):** KP CIT 23 sa kolonom tare i jednom vrednošću 8–45 po kolima je tara u tonama.
 - **R1 (V16):** r1 bez ikakve države ostaje GREŠKA (J12); država rečima / skraćenicom je upozorenje – 10 slučajeva od 10.12. su bez države.
 - **SQL ispravke 3.3.9 (COMMIT):** F6 (voz 291: 3488 → 4543, CUV 17670-1 → 4051), F7 (3697 28 kola, 4542 pripojen), F8 (GG058+059: 4541 pripojen 4540, jedna teretnica 30 stavki), F10 (4549 tara 675,700), F13 (4547 NAJAVLJENO).
+
+### 17.28 v3.3.10 – tranzit po 1.1.1 u upisu i noćnoj proveri, strana stanica nije ETA posla, priloženi mail, probni podaci (PROMPT_v3.3.10, noć 11.–12.12.)
+
+- **Tranzit (C1, #16):** povratak istih kola u suprotnom smeru se automatski pripaja prvom prolazu kao grupa 2 – samo uzajamno jedini kandidat, prvi prolaz pre povratka (ne istog dana), bez evidencije izlaska i bez zaštite (NajavaID, ručne izmene) na obe strane; zaštita važi u oba prolaza. Stari primeri (2450+2451, 2025) spajaju se po istom pravilu.
+- **Strana stanica (E1, #145):** polje ETA posla menja samo događaj na prepoznatoj srpskoj stanici sa pouzdanošću ≥ 60; ostalo samo u istoriji.
+- **Predložena predaja (E5):** ETA „traži potvrdu“ (pouzdanost 50) ostaje događaj, ne menja posao.
+- **Priloženi mail (E2, #146):** čita se kao mail; vremenski događaji iz njega su niže pouzdanosti (≤ 55).
+- **Najava ↔ dokument (S3, #149):** posao iz dokumenta bez kola je kandidat najave od 3 dana pre maila najave do 3 dana posle predaje.
+- **Probni podaci (S4, #150):** brisanje samo Izvor Alat / Provera, tačan naziv.
+- **KP7-INFO (C4):** samo INTERNO. **K501 (V12):** uvek KP pošiljka.
+- **Nedeljni plan (A5), A8, D7 (pravac1/pravac2), V4, V8–V11:** nisu urađeni u 3.3.10 – IZVESTAJ_v3.3.10.
+- **SQL ispravke 3.3.10 (COMMIT):** F14 (4515 stanice posla 1931), F15 (4931 → PRIPOJEN 4836), F17 (ETA1 3473 → 10.12. 15:00). F16 – bez izmene (spisak u izveštaju), F18 – nema probnih redova.
+

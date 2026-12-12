@@ -121,6 +121,11 @@ namespace Saobracaj.Agent.CimProvera.Radionica
             ("KOLA_ISKLJUCENA", "sr", @"\bisklju[čc]i(?:ti|te|mo)\b.{0,30}\b(?:kola|vagon\w*)\b"), ("KOLA_ISKLJUCENA", "sr", @"\bodbijen[aio]?\b.{0,20}\b(?:kola|vagon\w*)\b"),
             ("KOLA_ISKLJUCENA", "de", @"\b(?:nicht|kein\w*)\b.{0,20}\b(?:übernehmen|ubernehmen|annehmen)\b"), ("KOLA_ISKLJUCENA", "de", @"\baussetzen\b"),
             ("KOLA_ISKLJUCENA", "hu", @"\bnem tudjuk [áa]tvenni\b"), ("KOLA_ISKLJUCENA", "hu", @"\bki kell sorozni\b"),
+            // v3.3.10 (E2, #146, UID 3120 „Please send wagon number 35804956988-4 to TVB for repairs.“ + priloženi GATX „damage to wagons“): oštećena kola /
+            // slanje u radionicu = kola isključena (sa brojem kola); molba je ovde dozvoljena (Radionica)
+            ("KOLA_ISKLJUCENA", "en", @"\bsend\b.{0,60}\bto\b.{0,30}\b(?:workshop|repairs?)\b|\bdamaged?\s+(?:to\s+)?(?:the\s+)?wagons?\b"),
+            ("KOLA_ISKLJUCENA", "sr", @"\bo[šs]te[ćc]en\w*\s+(?:kola|vagon\w*)\b|\buputiti\b.{0,40}\bradionic\w*|\bisklju[čc]en\w*\s+iz\s+saobra[ćc]aja\b"),
+            ("KOLA_ISKLJUCENA", "de", @"\bin die Werkstatt\b|\bbesch[äa]digt\w*\s+Wagen\b"),
             // v3.3.4 (registar R-L130, UID 1475 „HER-SAD 87 train - actually is cancelled, train will be replanned.“): otkaz voza je poseban tip (uz OSTALO_VAZNO
             // iste rečenice); u bazi bez proširenog ograničenja tipa se upisuje kao OSTALO_VAZNO „otkaz voza“ (UpisUBazu.TipZaBazu)
             ("OTKAZ_VOZA", "en", @"\b(?:train|block ?train)\b.{0,40}\bcancel(?:l?ed)\b|\bcancel(?:l?ed|lation of)\b.{0,20}\btrain\b"),
@@ -192,6 +197,57 @@ namespace Saobracaj.Agent.CimProvera.Radionica
 
         /// <summary>v3.2.7 (B4): spreman za polazak (nije krenuo).</summary>
         private static readonly Regex SpremanZaPolazak = new Regex(@"(?i)\bready (?:for|to) (?:departure|depart|leave|go)\b|\bspreman\w* za (?:polazak|otpremu|odlazak)\b|\babfahrbereit\b|\bindul[áa]sra k[ée]sz\b", RegexOptions.Compiled);
+
+        /// <summary>v3.3.10 (E4, #147, UID 3117 „Vlak drugog operatera koji je stigao u Tovarnik …“): rečenica o tuđem vozu nije događaj našeg posla.</summary>
+        internal static readonly Regex TudjiVoz = new Regex(@"(?i)\b(?:vlak|voz)\w*\s+(?:drugog|drugih|drugi|drugoga)\s+operater\w*|\b(?:other|another)\s+operator'?s?\s+train\b|\btrain\s+of\s+(?:an)?other\s+operator\b|\b(?:anderer|fremder)\s+Zug\b|\bZug\s+eines\s+anderen\b", RegexOptions.Compiled);
+
+        /// <summary>v3.3.10 (E2): rečenica o oštećenju / radionici – molba („please send … to the workshop“) je ovde vest, ne pitanje.</summary>
+        private static readonly Regex RadionicaRec = new Regex(@"(?i)\b(?:workshop|repairs?|radionic\w*|Werkstatt|TVB|damage\w*|o[šs]te[ćc]en\w*|besch[äa]digt\w*)\b", RegexOptions.Compiled);
+
+        /// <summary>v3.3.10 (E5, UID 3123 „can you please confirm take over in Subotica, 13.12 at 02:00 AM“): predložena predaja – ETA koja traži potvrdu.</summary>
+        private static readonly Regex PredlozenaPredaja = new Regex(@"(?i)\bconfirm\s+(?:the\s+)?take\s?-?over\b|\bconfirm\s+(?:the\s+)?hand\s?-?over\b|\bpotvrdi\w*\s+(?:preuzimanje|primopredaj\w*|prijem)\b|\bbest[äa]tig\w*\b.{0,30}\b[ÜU]bernahme\b", RegexOptions.Compiled);
+        internal const string OpisPredlozenePredaje = "predložena predaja – traži potvrdu";
+        internal const string BezSata = "bez sata";
+
+        /// <summary>v3.3.10 (B6, UID 3114 „56535 010 empty train … is in Piatra Olt“): trenutna pozicija voza („is in X“, „je u X“, „se află în X“).</summary>
+        private static readonly Regex PozicijaVoza = new Regex(@"\b(?i:train|vlak|voz|Zug|wagons?|tren(?:ul)?)\b[^.?!\r\n]{0,80}?\b(?i:(?:is|are)\s+(?:now\s+|currently\s+|still\s+)?(?:in|at)|je\s+(?:trenutno\s+|sada\s+|jo[šs]\s+)?u|se\s+afl[ăa]\s+[îi]n|befindet\s+sich\s+in)\s+(?<m>\p{Lu}[\p{L}\-]+(?:\s+\p{Lu}[\p{L}\-]+)?)", RegexOptions.Compiled);
+
+        /// <summary>
+        /// v3.3.10 (B6, „ETA Vrsac: 12.12.2026 night“): ETA/ETD sa jednim datumom (ne raspon „19/20.11.“) i delom dana bez sata → „12.12.2026 noć“ (bez
+        /// izmišljenog sata); null kada nije takav ili je datum pre dana maila.
+        /// </summary>
+        internal static string DatumIDeoDana(string rec, DateTimeOffset datumMaila)
+        {
+            var t = rec ?? "";
+            var dat = Regex.Matches(t, @"(?<![\d/.])(\d{1,2})\.(\d{1,2})\.(\d{4})?(?![\d/])").Cast<Match>().ToList();
+            if (dat.Count != 1) return null;
+            var deo = Regex.Matches(t, @"(?i)\b(night|noć\w*|noc[iu]|evening|uve[čc]e|ve[čc]e|morning|ujutr[ou]|jutro|afternoon|popodne)\b").Cast<Match>().ToList();
+            if (deo.Count != 1 || Regex.IsMatch(t, @"(?i)\b(?:night|evening|morning|afternoon)\s*/|/\s*(?:night|evening|morning|afternoon)\b")) return null;
+            int d = int.Parse(dat[0].Groups[1].Value), m = int.Parse(dat[0].Groups[2].Value);
+            var g = dat[0].Groups[3].Success ? int.Parse(dat[0].Groups[3].Value) : (datumMaila == DateTimeOffset.MinValue ? DateTime.Today.Year : datumMaila.Year);
+            if (d < 1 || d > 31 || m < 1 || m > 12 || d > DateTime.DaysInMonth(g, m)) return null;
+            var datum = new DateTime(g, m, d);
+            if (datumMaila != DateTimeOffset.MinValue && datum < datumMaila.Date) return null;
+            var w = deo[0].Value.ToLowerInvariant();
+            var naziv = w.StartsWith("n") ? "noć" : w.Contains("ve") || w.StartsWith("ev") ? "veče" : w.StartsWith("af") || w.StartsWith("pop") ? "popodne" : "jutro";
+            return datum.ToString("dd.MM.yyyy", System.Globalization.CultureInfo.InvariantCulture) + " " + naziv;
+        }
+
+        /// <summary>v3.3.10 (E6, #147, UID 3124 „29 vg završilo vožnju 27.11. u 12:20 kao voz 45660“ u tabeli od 11.12.): rečenica sa datumom više od 2 dana
+        /// pre maila je istorija – nije izvor broja voza.</summary>
+        internal static bool StarDatumURecenici(string rec, DateTimeOffset datumMaila)
+        {
+            if (datumMaila == DateTimeOffset.MinValue) return false;
+            foreach (Match k in Regex.Matches(rec ?? "", @"(?<![\d/.])(\d{1,2})\.(\d{1,2})\.(\d{4})?(?![\d/])"))
+            {
+                int d = int.Parse(k.Groups[1].Value), m = int.Parse(k.Groups[2].Value);
+                if (d < 1 || d > 31 || m < 1 || m > 12) continue;
+                var g = k.Groups[3].Success ? int.Parse(k.Groups[3].Value) : (m > datumMaila.Month + 1 ? datumMaila.Year - 1 : datumMaila.Year);
+                if (d > DateTime.DaysInMonth(g, m)) continue;
+                if (new DateTime(g, m, d) < datumMaila.Date.AddDays(-2)) return true;
+            }
+            return false;
+        }
 
         /// <summary>v3.2.7 (B5): rečenica je adresa, telefon ili e-pošta (potpis) – nije izvor broja voza.</summary>
         internal static bool AdresaIliTelefon(string rec) =>
@@ -389,6 +445,8 @@ namespace Saobracaj.Agent.CimProvera.Radionica
             foreach (var rec in Recenice(nov))
             {
                 if (Disclaimer.IsMatch(rec)) continue;
+                // v3.3.10 (E4, #147): tuđi voz („vlak drugog operatera“, „other operator's train“) nije događaj našeg posla
+                if (TudjiVoz.IsMatch(rec)) continue;
                 var pitanje = PitanjeIliMolba(rec);
                 var izNaslova = naslovCist.Length > 0 && naslovCist.IndexOf(Regex.Replace(rec, @"\s+", " ").Trim(), StringComparison.OrdinalIgnoreCase) >= 0;
                 // v3.2.7 (B3, UID 1388 „The expected arrival time … at Subotica“): očekivani dolazak/polazak je ETA/ETD, nikad DOLAZAK/POLAZAK
@@ -424,7 +482,8 @@ namespace Saobracaj.Agent.CimProvera.Radionica
                     if (tip == "OSTALO_VAZNO" && izNaslova && vremeTekst.Length == 0 && mesto.Length == 0) continue;
                     // v3.2.6 (D, UID 1281 „Can they shunting out the train at 12:00?“): isključenje kola samo iz rečenice sa brojem kola (UIC, ispravna kontrolna
                     // cifra) koja nije pitanje
-                    if (tip == "KOLA_ISKLJUCENA" && (pitanje || rec.Contains("?") || KolaIzTeksta(rec).Count == 0)) continue;
+                    // v3.3.10 (E2): molba za slanje kola u radionicu / oštećena kola je vest (nije pitanje za podatak)
+                    if (tip == "KOLA_ISKLJUCENA" && ((pitanje && !RadionicaRec.IsMatch(rec)) || rec.Contains("?") || KolaIzTeksta(rec).Count == 0)) continue;
                     // v3.2.5 (A1): predaja voza („hand over … at Subotica … at around 10 pm“) je ETA samo uz vreme ili mesto
                     if (tip == "ETA" && !Regex.IsMatch(m.Value, @"(?i)\bETA\b|arriv|Ankunft|[ée]rkez|dolaz|sti[žz]|sosi|varı|varacak|пристиг") && vremeTekst.Length == 0 && mesto.Length == 0) continue;
                     nadjeni.Add(tip);
@@ -445,6 +504,23 @@ namespace Saobracaj.Agent.CimProvera.Radionica
                         Pouzdanost = Pouzdanost(tip, jez == jezik, vremeTekst.Length > 0, mesto.Length > 0),
                     });
                 }
+                // v3.3.10 (E4, UID 3115 „Vlak je spreman za polazak od 20:40h iz Tovarnika.“): spreman za polazak = OSTALO_VAZNO (status), nije POLAZAK
+                if (spreman && !pitanje && !rez.Any(x => x.Tip == "OSTALO_VAZNO" && x.Recenica == Skrati(rec, 500)))
+                    rez.Add(new Dogadjaj { Tip = "OSTALO_VAZNO", Vrednost = "spreman za polazak" + (vremeTekst.Length > 0 ? " od " + vremeTekst : "") + (mesto.Length > 0 ? " (" + mesto + ")" : ""),
+                        Jezik = jezik, Izraz = SpremanZaPolazak.Match(rec).Value, Recenica = Skrati(rec, 500), MestoTekst = mesto, MestoID = mestoId, VremeTekst = vremeTekst, Pouzdanost = 70 });
+                // v3.3.10 (E5, UID 3123): „can you please confirm take over in Subotica, 13.12 at 02:00 AM“ – predložena predaja (ETA, pouzdanost 50, traži
+                // potvrdu; ne menja polje ETA posla – UpisUBazu.EtaMenjaPosao), i kada je rečenica molba
+                if (PredlozenaPredaja.IsMatch(rec) && vremeTekst.Length > 0 && !rez.Any(x => x.Tip == "ETA" && x.Recenica == Skrati(rec, 500)))
+                    rez.Add(new Dogadjaj { Tip = "ETA", Vrednost = OpisPredlozenePredaje, Jezik = jezik, Izraz = PredlozenaPredaja.Match(rec).Value, Recenica = Skrati(rec, 500),
+                        MestoTekst = mesto, MestoID = mestoId, Vreme = vreme, VremeTekst = vremeTekst, VremenskaZona = zona, Pouzdanost = 50 });
+                // v3.3.10 (B6, UID 3114/3116 „… empty train … is in Piatra Olt / Craiova“): pozicija voza (strana stanica nije ETA – #145)
+                if (!pitanje && PozicijaVoza.Match(rec) is var pz && pz.Success && !rez.Any(x => x.Tip == "POZICIJA" && x.Recenica == Skrati(rec, 500)))
+                {
+                    var mp = pz.Groups["m"].Value.Trim();
+                    int? mpId = null;
+                    if (stanica != null) try { mpId = stanica(mp); } catch { }
+                    rez.Add(new Dogadjaj { Tip = "POZICIJA", Vrednost = mp, Jezik = jezik, Izraz = pz.Value, Recenica = Skrati(rec, 500), MestoTekst = mp, MestoID = mpId, Pouzdanost = 70 });
+                }
                 foreach (Match m in BrojKola.Matches(rec))
                 {
                     var izrazKola = Regex.Replace(m.Value, @"[\d,.\-–]+\s*", "").Trim();
@@ -461,7 +537,8 @@ namespace Saobracaj.Agent.CimProvera.Radionica
                         rez.Add(new Dogadjaj { Tip = "BROJ_AVIZE", Vrednost = a, Jezik = jezik, Izraz = "Aviso", Recenica = Skrati(rec, 500), Pouzdanost = 90 });
                 // v3.2.7 (B5, UID 1422 potpis „M: +421 918 500 357 / E: krizov@…“ → „357E“): broj voza se ne uzima iz adrese, telefona ni e-pošte
                 // registar R-L131 (UID 1473 „Could you please let me know the number of the locomotive on the HER-SAD 87 train?“): broj voza iz pitanja/molbe se ne upisuje
-                foreach (var (v, izraz, p) in AdresaIliTelefon(rec) || pitanje ? new List<(string, string, int)>() : BrojeviVoza(rec))
+                // v3.3.10 (E6, #147): ni iz istorijskog reda (datum > 2 dana pre maila: „završilo vožnju 27.11. … kao voz 45660“ u mailu od 11.12.)
+                foreach (var (v, izraz, p) in AdresaIliTelefon(rec) || pitanje || StarDatumURecenici(rec, datumMaila) ? new List<(string, string, int)>() : BrojeviVoza(rec))
                     if (!rez.Any(x => x.Tip == "BROJ_VOZA" && x.Vrednost == v))
                         rez.Add(new Dogadjaj { Tip = "BROJ_VOZA", Vrednost = v, Jezik = jezik, Izraz = izraz, Recenica = Skrati(rec, 500), Pouzdanost = p });
                 foreach (Match m in Mrn.Matches(rec.ToUpperInvariant()))
@@ -508,6 +585,11 @@ namespace Saobracaj.Agent.CimProvera.Radionica
             }
             // v3.3.0 (I): vremenski događaji bez sata nisu događaj (ETA/ETD; DOLAZAK/POLAZAK samo sa „danas/today“), neizvestan ili otkazan polazak
             // („train driver … sick leave … revise the plan“) nije POLAZAK ni ETA, a ETA u prošlosti (pre vremena maila) se ne upisuje
+            // v3.3.10 (B6, „ETA Vrsac: 12.12.2026 night“): ETA/ETD sa jednim datumom i delom dana bez sata ostaje kao datum + deo dana (bez vremena, pouzdanost
+            // ≤ 50 – ne menja polje ETA posla)
+            foreach (var d in rez.Where(x => (x.Tip == "ETA" || x.Tip == "ETD") && string.IsNullOrEmpty(x.Vrednost) && !ImaSat(x.VremeTekst) && !Neizvesno.IsMatch(x.Recenica ?? "")))
+                if (DatumIDeoDana(d.Recenica, datumMaila) is string dd)
+                { d.Vreme = null; d.Vrednost = dd + " – " + BezSata; d.Pouzdanost = Math.Min(d.Pouzdanost, 50); }
             rez.RemoveAll(d => BezVremenaIliNeizvesno(d, datumMaila));
             // v3.3.5 (nacrt t. 11, UID 1848 „Arrived Alesd 17:10 / 17.11.2026“ u mailu od 2.12.): stari događaj (više od 10 dana pre maila) se ne beleži
             rez.RemoveAll(d => StarDogadjaj(d, datumMaila));
@@ -551,7 +633,7 @@ namespace Saobracaj.Agent.CimProvera.Radionica
             if (!vremenski) return false;
             if ((d.Tip == "POLAZAK" || d.Tip == "ETA" || d.Tip == "ETD") && Neizvesno.IsMatch(d.Recenica ?? "")) return true;
             var sat = ImaSat(d.VremeTekst);
-            if ((d.Tip == "ETA" || d.Tip == "ETD") && !sat) return true;
+            if ((d.Tip == "ETA" || d.Tip == "ETD") && !sat) return !(d.Vreme == null && (d.Vrednost ?? "").EndsWith(BezSata, StringComparison.Ordinal));
             if ((d.Tip == "DOLAZAK" || d.Tip == "POLAZAK") && !sat && Regex.IsMatch(d.VremeTekst ?? "", @"(?i)\b(today|danas|tonight|ve[čc]eras|heute|ma|azi|bugün|tomorrow|sutra|morgen)\b")) return true;
             if (d.Tip == "ETA" && d.Vreme.HasValue && datumMaila != DateTimeOffset.MinValue && d.Vreme.Value < datumMaila.AddHours(-1)) return true;
             return false;

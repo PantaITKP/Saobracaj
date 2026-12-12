@@ -316,7 +316,12 @@ namespace Saobracaj.Agent.CimProvera.Pravila
             "carinski", "dokument", "customs", "document", "uverenje", "o", "poreklu", "certificate", "of", "origin", "sertifikat", "dodatni", "additional", "sheet",
             "eur", "x", "cim", "cuv", "cit", "nhm", "un", "rid", "adr", "svi", "prevoznici", "all", "carriers", "franko", "nefranko", "dap", "ddp", "fca", "exw", "cpt", "cip",
             "kombinovani", "prevoz", "d.o.o",
+            // v3.3.10 (S7, 11.12. 15 WARN-ova „820 T1“): šifre carinskih dokumenata u r9 (820 T1 / T2 / T2L tranzitna deklaracija, 830 izvozna deklaracija)
+            "t1", "t2", "t2l", "t2f", "tranzitna", "transit", "tranzit", "ex1",
         };
+
+        /// <summary>v3.3.10 (S7): MRN (26RS…, 26BA…, 26SK…: dve cifre godine, oznaka države, 14 znakova) – poznat oblik, proverava ga pravilo r9.</summary>
+        internal static bool OblikMrn(string w) => System.Text.RegularExpressions.Regex.IsMatch(w ?? "", @"^\d{2}[A-Z]{2}[A-Z0-9]{12,16}$");
 
         /// <summary>v2.9.2 (3.5): reči dopune (sa slovima) koje nisu iz dokumenata maila, X šablon ni iz rečnika primera; prazno = dopuna je ispravna.</summary>
         internal static List<string> NepoznateReci(Nalaz n, Kontekst k)
@@ -334,7 +339,7 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                 if (!Regex.IsMatch(w, @"\p{L}")) continue;                       // brojevi (mase, datumi, šifre) – oblik proverava pravilo
                 if (Regex.IsMatch(w, @"^(?:\d*[A-Z]{0,2}\d*X+\d*|X+)$")) continue;    // šablon sa X („XXXXX“, „26RSXXXX…“, „XX“)
                 var nw = Norm(w);
-                if (nw.Length == 0 || RecnikPrimera.Contains(nw) || Regex.IsMatch(w, @"^[A-Z]{2}$") || dok.Contains(nw)) continue;
+                if (nw.Length == 0 || RecnikPrimera.Contains(nw) || Regex.IsMatch(w, @"^[A-Z]{2}$") || OblikMrn(w) || dok.Contains(nw)) continue;
                 rez.Add(w);
             }
             return rez.Distinct().ToList();

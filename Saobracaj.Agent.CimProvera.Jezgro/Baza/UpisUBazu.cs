@@ -45,6 +45,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
         public int InvarijantiZaustavilo, Cit7Ceka, Cit7Primenjen, PredloziPara, SpojenihParova;
         /// <summary>v3.3.7 (A4): spajanja parova („keep ← drop (grupa g): znaci“) – INTERNO i dnevni sažetak.</summary>
         public List<string> SpajanjaParova = new List<string>();
+        /// <summary>v3.3.10 (S10): parovi koji su već spojeni (pripojen posao) – samo informacija noćne provere, nije predlog.</summary>
+        public List<string> VecSpojeni = new List<string>();
         /// <summary>v3.3.6 (M): poslovi ažurirani posle prebacivanja u najavu (ID) – dnevni sažetak.</summary>
         public List<int> PosleNajave = new List<int>();
         public List<string> Napomene = new List<string>();
@@ -651,14 +653,17 @@ AND Kreirano >= DATEADD(day, -@dana, SYSDATETIME())" + Iz(), "@j", id, "@v", p.B
                     .Concat(r.Cit7.Where(x => x.PrimenjenNaPosao.HasValue).Select(x => x.PrimenjenNaPosao.Value))
                     .Where(x => Skalar("SELECT ID FROM planiranje.tmpJobs WHERE ID = @j", "@j", x) != null).Distinct().ToList();
                 ProveriParove(promenjeni, ishod, "posle upisa maila");
-                // v3.3.7 (1.1.1): tranzit istih kola u suprotnom smeru – predlog para (spajanje tranzita ručno do 3.3.8)
-                PredloziTranzita(promenjeni, ishod);
+                // v3.3.7 (1.1.1) predlog → v3.3.10 (C1, #16): tranzit istih kola u suprotnom smeru – automatsko spajanje (ista odluka kao noćna provera)
+                SpojiTranzite(promenjeni, ishod, "posle upisa maila");
                 // v3.3.0 (L3): broj kola grupe = broj stavki aktivnih teretnica te grupe, ili INTERNO
                 foreach (var j in promenjeni.Where(x => Skalar("SELECT ID FROM planiranje.tmpJobs WHERE ID = @j", "@j", x) != null))
                     for (int g = 1; g <= 2; g++)
                     {
                         var bk = Skalar("SELECT BrojKola" + g + " FROM planiranje.tmpJobs WHERE ID = @j", "@j", j);
                         var stavki = Skalar("SELECT COUNT(*) FROM planiranje.tmpTeretnicaStavke s JOIN planiranje.tmpTeretnica t ON t.ID = s.BrojTeretnice WHERE t.JobID = @j AND ISNULL(t.Zamenjena, 0) = 0 AND ISNULL(t.Grupa, @g) = @g AND ISNULL(s.Otkacena, 0) = 0", "@j", j, "@g", (byte)g);
+                        // v3.3.10 (C3, #14): pri upisu teretnice – ista kola aktivna i u drugom otvorenom poslu iste grupe → INTERNO (upis se ne briše; #144 premešta kada list nosi kola)
+                        if (stavki is int nc && nc >= 2 && KolaUTrecemPoslu(new[] { j }, g, KolaGrupePosla(j, g).ToList()) is string dva)
+                            ishod.Interno.Add(PorukaKolaUDvaPosla(j, g, dva));
                         // v3.3.7 (V4, 3476 / 2611 UID 2688): grupa je STIGLA, a nema ni masa ni spiska kola – INTERNO (čeka CIT 23)
                         if (stavki is int n0 && n0 == 0
                             && Skalar("SELECT COUNT(*) FROM planiranje.tmpJobs WHERE ID = @j AND StanjeGrupe" + g + " = 'STIGLA' AND Bruto" + g + " IS NULL AND Neto" + g + " IS NULL AND Tara" + g + " IS NULL", "@j", j) is int bm && bm > 0)
@@ -792,6 +797,14 @@ VALUES (@j, @d, @t, @mid, @m, @vr, @vt, @z, @v, @r, @jez, @p" + (saGrupom ? ", @
             if (upisano > 0) ishod.Napomene.Add("događaja iz teksta maila: " + upisano);
         }
 
+        /// <summary>
+        /// v3.3.10 (E1, #145): ETA/ETD/predaja menja polja posla samo za prepoznatu stanicu na mreži Srbije (OP_Stanice.Drzava = SRB). Strana stanica
+        /// (Dobova, Štúrovo, Tovarnik, Piatra Olt, Craiova …) ili događaj bez mesta – ne. Čista funkcija (test V3310 E1).
+        /// </summary>
+        // v3.3.10 (E5, UID 3123 „confirm take over in Subotica, 13.12 at 02:00“): predložena predaja / događaj niske pouzdanosti (< 60) ne menja polje.
+        internal static bool EtaMenjaPosao(int? mestoId, Func<int, string> drzava, int pouzdanost) =>
+            pouzdanost >= 60 && mestoId.HasValue &&string.Equals((drzava?.Invoke(mestoId.Value) ?? "").Trim(), "SRB", StringComparison.OrdinalIgnoreCase);
+
         /// <summary>v3.3.7 (K2, 1.1.7): vreme po srpskom vremenu (Europe/Belgrade) iz vremena sa zonom.</summary>
         internal static DateTime SrpskoVreme(DateTimeOffset v)
         {
@@ -806,6 +819,14 @@ VALUES (@j, @d, @t, @mid, @m, @vr, @vt, @z, @v, @r, @jez, @p" + (saGrupom ? ", @
         private void EtaPravca(int jobId, int? grupa, Radionica.Dogadjaj d, int? dokId, IshodUpisa ishod)
         {
             if (!ImaKolonu("tmpJobs", "ETA1") || !d.Vreme.HasValue) return;
+            // v3.3.10 (E1, #145, UID 3118 „Dobova handover is today at 12:00“ → ETA1 posla 3473): ETA na stanici van mreže Srbije ili bez prepoznatog mesta
+            // ne menja polja posla – ostaje samo događaj u istoriji (napomena)
+            if (!EtaMenjaPosao(d.MestoID, id => sif?.Stanice.FirstOrDefault(x => x.Id == id)?.Drzava, d.Pouzdanost))
+            {
+                ishod.Napomene.Add("Posao " + jobId + ": ETA " + (d.Pouzdanost < 60 ? "niske pouzdanosti (" + d.Pouzdanost + (string.IsNullOrEmpty(d.Vrednost) ? "" : ", " + d.Vrednost) + ")"
+                    : string.IsNullOrEmpty(d.MestoTekst) ? "bez prepoznatog mesta" : "„" + d.MestoTekst + "“ (stanica van mreže Srbije ili nepoznata)") + " – polje ETA posla nije menjano (#145)");
+                return;
+            }
             var j = Red("SELECT ETA1, ETA2, Stanica3ID FROM planiranje.tmpJobs WHERE ID = @j", "@j", jobId);
             if (j == null || j.Count == 0) return;
             var g = grupa ?? (d.MestoID.HasValue && j["Stanica3ID"] is int s3 && s3 == d.MestoID.Value ? 2 : 1);
@@ -937,8 +958,10 @@ VALUES (@j, @d, @t, @mid, @m, @vr, @vt, @z, @v, @r, @jez, @p" + (saGrupom ? ", @
                 if (l0.P.VrstaLista != "DOLAZAK" && l0.P.VrstaLista != "ODLAZAK") continue;
                 var (par, opis) = ParGrupa(voz, m, ishod);
                 if (par != a) continue;
-                foreach (var t in Kolona("SELECT ID FROM planiranje.tmpTeretnica WHERE JobID = @b", "@b", b).Select(int.Parse).ToList())
+                var premestene = Kolona("SELECT ID FROM planiranje.tmpTeretnica WHERE JobID = @b", "@b", b).Select(int.Parse).ToList();
+                foreach (var t in premestene)
                     Izvrsi("UPDATE planiranje.tmpTeretnica SET JobID = @a WHERE ID = @t", "@a", a, "@t", t);
+                StaniceTeretnicePosla(a, premestene);   // v3.3.10 (S2, #148)
                 Izvrsi("UPDATE planiranje.tmpDokument SET JobID = NULL WHERE JobID = @b", "@b", b);
                 if (Skalar("SELECT OBJECT_ID(N'planiranje.tmpJobsDogadjaj', N'U')") != null) Izvrsi("UPDATE planiranje.tmpJobsDogadjaj SET JobID = @a WHERE JobID = @b", "@a", a, "@b", b);
                 Izvrsi("DELETE FROM planiranje.tmpJobsPolje WHERE JobID = @b; DELETE FROM planiranje.tmpJobsIstorija WHERE JobID = @b; DELETE FROM planiranje.tmpJobs WHERE ID = @b", "@b", b);
@@ -1258,15 +1281,18 @@ VALUES (@j, @d, @t, @mid, @m, @vr, @vt, @z, @v, @r, @jez, @p" + (saGrupom ? ", @
             redovi = redovi.Where(x => dokumentiMaila.Contains(x.id) || (x.job.HasValue && menja.Contains(x.job.Value))).ToList();
             if (redovi.Count == 0) return;
             var uradjeno = new HashSet<int>();
-            try
+            // v3.3.10 (S5): greška jednog priloga (Defender „file contains a virus“) navodi fajl, UID i posao; ostali prilozi se i dalje snimaju
+            foreach (var d in redovi)
             {
-                foreach (var d in redovi)
+                int? tekuciPosao = d.job;
+                try
                 {
                     if (!uradjeno.Add(d.id) || !PriloziPosla.JeDokument(d.ime)) continue;
                     var ciljevi = d.job.HasValue ? new List<int?> { d.job } : posloviMaila.Count > 0 ? posloviMaila.Select(x => (int?)x).ToList() : new List<int?> { null };
                     string prva = null;
                     foreach (var j in ciljevi)
                     {
+                        tekuciPosao = j;
                         if (prilozi.UFolderuPosla(d.put, j) && System.IO.File.Exists(d.put)) { prva = prva ?? d.put; continue; }
                         string put;
                         if (priloziMaila.TryGetValue(d.hes, out var f) && f.Sadrzaj != null)
@@ -1294,13 +1320,28 @@ VALUES (@j, @d, @t, @mid, @m, @vr, @vt, @z, @v, @r, @jez, @p" + (saGrupom ? ", @
                     if (kol && prva != null && !string.Equals(prva, d.put, StringComparison.OrdinalIgnoreCase))
                         Izvrsi("UPDATE planiranje.tmpDokument SET PutanjaFajla = @p WHERE ID = @id", "@p", N(prva, 500), "@id", d.id);
                 }
+                catch (Exception ex) when (ex is System.IO.IOException || ex is UnauthorizedAccessException || ex is System.Security.SecurityException || ex is NotSupportedException || ex is ArgumentException)
+                {
+                    var (interno, upoz) = PorukaGreskePriloga(PriloziPosla.ImeFajla(d.ime), d.id, m.Uid, tekuciPosao, prilozi.Koren, ex);
+                    ishod.PriloziGreska = ex.GetType().Name + ": " + ex.Message;
+                    if (!ishod.Interno.Contains(interno)) ishod.Interno.Add(interno);
+                    log?.Upozorenje(upoz);
+                }
             }
-            catch (Exception ex) when (ex is System.IO.IOException || ex is UnauthorizedAccessException || ex is System.Security.SecurityException || ex is NotSupportedException || ex is ArgumentException)
-            {
-                ishod.PriloziGreska = ex.GetType().Name + ": " + ex.Message;
-                ishod.Interno.Add("Prilozi posla: folder „" + prilozi.Koren + "“ nije dostupan (" + ex.Message + ") – prilozi ostaju u arhivi pošte; obrada se nastavlja.");
-                log?.Upozorenje("  prilozi posla: " + ex.Message);
-            }
+        }
+
+        /// <summary>
+        /// v3.3.10 (S5, 11.12. 13:01 / 13:35 „prilozi posla: Operation did not complete successfully because the file contains a virus…“): poruka greške
+        /// priloga navodi fajl, dokument, UID i posao – korisnik zna šta fali u folderu posla. Bez zaobilaženja (Defender se ne dira, fajl se ne preimenuje).
+        /// </summary>
+        internal static (string interno, string upozorenje) PorukaGreskePriloga(string ime, int dokId, long uid, int? posao, string koren, Exception ex)
+        {
+            var virus = (ex?.Message ?? "").IndexOf("virus", StringComparison.OrdinalIgnoreCase) >= 0;
+            var gde = "„" + ime + "“ (dokument " + dokId + ", UID " + uid + ", posao " + (posao.HasValue ? posao.Value.ToString(CultureInfo.InvariantCulture) : "bez posla") + ")";
+            var interno = virus
+                ? "Prilog " + gde + " nije snimljen u folder posla – Windows Defender ga je blokirao (" + ex.Message + "). Fajl ostaje u arhivi pošte; javiti IT-u (bez izuzetaka u Defender-u)."
+                : "Prilog " + gde + " nije snimljen u folder posla „" + koren + "“ (" + ex?.Message + ") – ostaje u arhivi pošte; obrada se nastavlja.";
+            return (interno, "  prilozi posla: " + gde + (virus ? " – blokirao Defender: " : ": ") + ex?.Message);
         }
 
         /// <summary>
@@ -2413,6 +2454,10 @@ OUTPUT INSERTED.ID VALUES (@j, @b, 1, 0, 0, 0, @kor, @nap, 0, @d, 1, @ks, @kp, @
                 string zasto = samoDopuna;
                 if (samoDopuna != null || !NovaVerzijaBolja(prNovi, prStari, nove.Count, stare.Count, istiIzvor, r25Nova, r25Stara, out zasto))
                 {
+                    // v3.3.10 (B5, 3703: „reexport docs_11 wagons.pdf“ 599,90 t ↔ „OM 4608“ 492,55 t za ista 11 kola): razlika neta istih kola > 1 % → INTERNO sa obe vrednosti
+                    var stariNeto = stare.GroupBy(kv => BrojKolaUic.Cifre(kv.Key)).ToDictionary(g => g.Key, g => g.First().Value.TryGetValue("Neto", out var nv) && nv is decimal dn ? dn : 0m);
+                    if (RazlikaNetaSpiskova(nove.Select(x => (BrojKolaUic.Cifre(x.BrojKola), x.Neto)), stariNeto, System.IO.Path.GetFileName(d?.Fajl ?? ""), opisStarog) is string razNeto)
+                        ishod.Interno.Add((jobId.HasValue ? "Posao " + jobId + ": " : "") + razNeto);
                     var (dopunjeno, ispravljeno) = DopuniPostojecuTeretnicu(tid.Value, jobId, nove, stare, dokId, System.IO.Path.GetFileName(d?.Fajl ?? ""));
                     var ukupnoKola = stare.Count + ispravljeno;
                     ishod.Interno.Add("Spisak „" + System.IO.Path.GetFileName(d?.Fajl ?? "") + "“ " + zasto + (nove.Count < ukupnoKola ? " (" + nove.Count + " od " + ukupnoKola + " kola)" : "")
@@ -2813,6 +2858,22 @@ OUTPUT INSERTED.ID VALUES (@j, @b, 1, 0, 0, 0, @kor, @nap, 0, @d, 1, @ks, @kp, @
         /// v3.3.3 (A2, A3): nova verzija nije bar jednako dobra – postojeće stavke ostaju; novi spisak popunjava samo prazna polja po broju kola, a broj kola
         /// koji postojeći izvor nije mogao da upiše (neispravna kontrolna cifra, zapis u istoriji) dobija ispravan broj iz novog spiska na istom mestu.
         /// </summary>
+        /// <summary>
+        /// v3.3.10 (B5, 3703): neto istih kola (oba spiska imaju neto) se razlikuje za više od 1 % – poruka sa obe vrednosti (upisan ostaje zadržani spisak); null kada
+        /// nema zajedničkih kola sa netom ili je razlika ≤ 1 %. Zahtev za OM nije izvor masa (#67) – zato se samo javlja. Čista funkcija (test V3310 B5).
+        /// </summary>
+        internal static string RazlikaNetaSpiskova(IEnumerable<(string kola, decimal neto)> novi, IDictionary<string, decimal> stari, string imeNovog, string imeStarog)
+        {
+            var zaj = novi.Where(n => n.neto > 0 && !string.IsNullOrEmpty(n.kola) && stari.TryGetValue(n.kola, out var sn) && sn > 0).GroupBy(n => n.kola).Select(g => g.First()).ToList();
+            if (zaj.Count == 0) return null;
+            var a = zaj.Sum(n => n.neto);
+            var b = zaj.Sum(n => stari[n.kola]);
+            if (Math.Abs(a - b) <= 0.01m * Math.Max(a, b)) return null;
+            return "neto istih " + zaj.Count + " kola se razlikuje između spiskova: „" + imeStarog + "“ " + b.ToString("0.###", CultureInfo.InvariantCulture) + " t, „" + imeNovog + "“ "
+                   + a.ToString("0.###", CultureInfo.InvariantCulture) + " t (razlika " + (Math.Abs(a - b) / Math.Max(a, b) * 100m).ToString("0.0", CultureInfo.InvariantCulture)
+                   + " % > 1 %) – upisan ostaje „" + imeStarog + "“; proveriti ručno.";
+        }
+
         private (int dopunjeno, int ispravljeno) DopuniPostojecuTeretnicu(int tid, int? jobId, List<StavkaVrednosti> nove, Dictionary<string, Dictionary<string, object>> stare, int? dokId, string izvor)
         {
             int dopunjeno = 0, ispravljeno = 0;
@@ -3063,6 +3124,8 @@ WHERE t.ID = @t;",
         {
             var g = grupa ?? (stanje2 == "STIGLA" && stanje1 != "STIGLA" ? 2 : 1);
             var tranzit = vrsta == "TRANZIT" || vrsta == "DOMACI";
+            // v3.3.10 (C1): povratak spojenog tranzita (grupa 2) ide u suprotnom smeru – Stanica3 → Stanica1
+            if (g == 2 && tranzit && !s2.HasValue && grupa.HasValue) return (s3, s1);
             if (g == 2) return (s2 ?? s1, s3);
             if (!tranzit && s2.HasValue) return (s1, s2);
             return (s1, s3);

@@ -255,7 +255,9 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                 // v3.1 (3.0.6 tačka 2.3): pošiljka bez Srbije u prevoznom putu – nije KP pošiljka: pravila se ne primenjuju, samo INTERNO napomena
                 // v3.3.3 (H, Lukavac02 str. 1: r7 „SRB: KP 3212 … KP 044/2026“ i r13 „Kelebia Gr./Subotica-Brasina Gr.“ na originalu, a OCR ih nije pročitao):
                 // sken kome OCR nije pročitao Srbiju u putu nije „nije KP“ kada je drugi list istog fajla KP pošiljka – proverava se kao KP, uz INTERNO i ručnu proveru
-                var kpDrugiList = dok.Izvor == "ocr" && (cim.KpUPrimerku || listovi.Any(x => !ReferenceEquals(x.c, cim) && x.d.Fajl == dok.Fajl && !kopijaOd.ContainsKey(x.c) && Provere.KpPosiljka(x.c, u.Dokumenti)));
+                // v3.3.10 (V12, #142, UID 3080): domaći tovarni list K501 je uvek KP pošiljka – NIJE-KP / KP-NESIGURNO se na njega ne primenjuju
+                var k501List = K501Provera.JeK501(cim);
+                var kpDrugiList = !k501List && dok.Izvor == "ocr" && (cim.KpUPrimerku || listovi.Any(x => !ReferenceEquals(x.c, cim) && x.d.Fajl == dok.Fajl && !kopijaOd.ContainsKey(x.c) && Provere.KpPosiljka(x.c, u.Dokumenti)));
                 if (kpDrugiList && !Provere.KpPosiljka(cim, u.Dokumenti))
                 {
                     var tk = u.Engleski ? "Uncertain: OCR did not read Serbia (72 / SRB / KP) in the route of this list, but another list or copy in the same file is a KP consignment – checked as a KP consignment; manual check."
@@ -263,7 +265,7 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                     rl.Nalazi.Add(new Nalaz { Pravilo = "KP-NESIGURNO", Rubrika = "–", Tezina = Tezina.Info, TezinaPravila = Tezina.Info, Tekst = tk, Uputstvo = tk, SamoInterno = true, Kljuc = "kp-nesigurno" });
                     rl.ZaRucnuProveru = true;
                 }
-                else if (!Provere.KpPosiljka(cim, u.Dokumenti))
+                else if (!k501List && !Provere.KpPosiljka(cim, u.Dokumenti))
                 {
                     var tn = u.Engleski ? "Not a KP consignment: the route (boxes 13, 57, 62, stations, wagon list) does not include Serbia (72 / SRB / KP) – no check, no job."
                                         : "Nije KP pošiljka: prevozni put (r13, r57, r62, stanice, spisak) nema Srbiju (72 / SRB / KP) – bez provere, bez posla.";

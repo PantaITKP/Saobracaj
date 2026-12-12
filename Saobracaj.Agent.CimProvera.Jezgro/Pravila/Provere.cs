@@ -2390,7 +2390,10 @@ namespace Saobracaj.Agent.CimProvera.Pravila
             var za = za0;
             if (za.Count == 0 || za.Any(p => p.Kp)) yield break;
             var p0 = za.FirstOrDefault(p => p.Srbija) ?? za[0];
-            yield return P("7", "kp7-info").S("payer", p0.Naziv);
+            // v3.3.10 (C4, #98, J2 7.12.): pošiljaocu se o platiocu SRB ne javlja ni kao informacija (GREŠKA samo kada je KP platilac) – samo INTERNO
+            var info = P("7", "kp7-info").S("payer", p0.Naziv);
+            info.SamoInterno = true;
+            yield return info;
         }
 
         // ------------------------------------------------------------------ v2.9.2 (1): platilac deonice KP preko broja ponude

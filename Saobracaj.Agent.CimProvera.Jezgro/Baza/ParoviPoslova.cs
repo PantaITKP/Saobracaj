@@ -299,16 +299,30 @@ namespace Saobracaj.Agent.CimProvera.Baza
         {
             if (kola == null || kola.Count < 2) return null;
             var isk = new HashSet<int>(osim);
-            foreach (var j in Kolona("SELECT ID FROM planiranje.tmpJobs WHERE StanjeGrupe" + grupa + " = 'STIGLA' AND StanjeGrupe" + (3 - grupa) + " = 'CEKA'" + Iz()).Select(int.Parse))
+            var drugi = Kolona("SELECT ID FROM planiranje.tmpJobs WHERE StanjeGrupe" + grupa + " = 'STIGLA' AND StanjeGrupe" + (3 - grupa) + " = 'CEKA'" + Iz()).Select(int.Parse)
+                .Where(j => !isk.Contains(j)).Select(j => (j, KolaGrupePosla(j, grupa).ToList()));
+            return KolaAktivnaUDrugomPoslu(kola, grupa, drugi);
+        }
+
+        /// <summary>
+        /// v3.3.10 (C3, #14): čista odluka „ista kola su aktivna u drugom poslu iste grupe“ – ≥ 80 % (od manjeg skupa, bar 2 kola) istih kola u otvorenom poslu
+        /// iste grupe. Test V3310 (3488/4543 – voz 291, 3697/4542 – Busca/Ortisoara).
+        /// </summary>
+        internal static string KolaAktivnaUDrugomPoslu(ICollection<string> kola, int grupa, IEnumerable<(int job, List<string> kola)> drugiPoslovi)
+        {
+            if (kola == null || kola.Count < 2) return null;
+            foreach (var (j, k) in drugiPoslovi ?? Enumerable.Empty<(int, List<string>)>())
             {
-                if (isk.Contains(j)) continue;
-                var k = KolaGrupePosla(j, grupa);
-                if (k.Count < 2) continue;
+                if (k == null || k.Count < 2) continue;
                 var isti = kola.Count(k.Contains);
-                if (isti / (double)Math.Min(kola.Count, k.Count) >= 0.8) return "ista kola (" + isti + ") su aktivna i u poslu " + j + " (grupa " + grupa + ")";
+                if (isti >= 2 && isti / (double)Math.Min(kola.Count, k.Count) >= 0.8) return "ista kola (" + isti + ") su aktivna i u poslu " + j + " (grupa " + grupa + ")";
             }
             return null;
         }
+
+        /// <summary>v3.3.10 (C3, #14): INTERNO posle upisa teretnice – ista kola aktivna u dva posla iste grupe (spisak / F16).</summary>
+        internal static string PorukaKolaUDvaPosla(int job, int grupa, string opis) =>
+            "Posao " + job + ", grupa " + grupa + ": " + opis + " – ista kola ne smeju biti aktivna u dva posla; teretnica pripada poslu čiji tovarni list nosi kola (#144), proveriti ručno (invarijanta #14).";
 
         /// <summary>
         /// v3.3.0 (C1), v3.3.7 (A, 1.1.1): za svaki od zadatih poslova (promenjen u ovom mailu ili noćna provera) traži par druge grupe i spaja.
@@ -405,41 +419,222 @@ namespace Saobracaj.Agent.CimProvera.Baza
         internal static bool TranzitSuprotanSmer(int? s1a, int? s3a, int? s1b, int? s3b) =>
             s1a.HasValue && s3a.HasValue && s1b.HasValue && s3b.HasValue && s1a != s3a && s1a == s3b && s3a == s1b;
 
-        /// <summary>Poruka INTERNO za tranzitni par istih kola (1.1.1) – spajanje tranzita je ručno do 3.3.8.</summary>
-        internal static string PorukaTranzitPar(int a, int b, int udeo) =>
+        /// <summary>Poruka INTERNO za tranzitni par istih kola (1.1.1) koji nije spojen automatski (razlog u zagradi).</summary>
+        internal static string PorukaTranzitPar(int a, int b, int udeo, string razlog = null) =>
             "Predlog para tranzita " + Math.Min(a, b) + " + " + Math.Max(a, b) + " – ista kola (" + udeo + " %) u suprotnom smeru; po pravilu 1.1.1 jedan posao "
-            + "(prvi prolaz grupa 1, povratak grupa 2) – automatsko spajanje tranzita nije uključeno (3.3.8), spojiti ručno.";
+            + "(prvi prolaz grupa 1, povratak grupa 2) – nije spojeno automatski" + (string.IsNullOrEmpty(razlog) ? "" : " (" + razlog + ")") + ", proveriti i spojiti ručno.";
 
         /// <summary>
-        /// v3.3.7 (1.1.1): tranzitni posao ovog maila i aktivan tranzitni posao u suprotnom smeru sa ≥ 80 % istih kola (tačno jedan) – predlog + INTERNO.
-        /// Bez poznatih kola na bilo kojoj strani nema predloga (oznaka i referenca su samo potvrda).
+        /// v3.3.10 (C1, #16): odluka para tranzita (ista kola ≥ 80 % u suprotnom smeru, uzajamno jedini kandidati) – čista funkcija, ista u upisu i noćnoj proveri.
+        /// Raniji prolaz je grupa 1 (posao ostaje), kasniji je povratak (grupa 2). Ne spaja se: datum nepoznat ili isti dan (hronologija), evidencija izlaska istih
+        /// kola između prolaza (dva obrta), zaštita (najava, ručne izmene, ručna provera, sumnjiva teretnica).
         /// </summary>
-        internal void PredloziTranzita(IEnumerable<int> poslovi, IshodUpisa ishod)
+        internal static (bool spoji, int prvi, int povratak, string razlog) OdlukaTranzita(int a, DateTime? datumA, int b, DateTime? datumB, string evidencija, string zastita)
         {
-            if (!ImaKolonu("tmpJobs", "StanjeGrupe1")) return;
-            var navedeno = new HashSet<string>();
-            foreach (var a in poslovi.Distinct().ToList())
+            if (!datumA.HasValue || !datumB.HasValue) return (false, a, b, "datum prolaza nije poznat – hronologija se ne može proveriti");
+            if (datumA.Value.Date == datumB.Value.Date) return (false, a, b, "oba prolaza istog dana – redosled nije siguran");
+            var prvi = datumA < datumB ? a : b; var povratak = prvi == a ? b : a;
+            if (!string.IsNullOrEmpty(evidencija)) return (false, prvi, povratak, evidencija);
+            if (!string.IsNullOrEmpty(zastita)) return (false, prvi, povratak, zastita);
+            return (true, prvi, povratak, null);
+        }
+
+        /// <summary>v3.3.10 (C1): datum prolaza tranzita – najraniji datum lista iz zapisa TL, inače najraniji prijem dokumenta posla.</summary>
+        private DateTime? DatumTranzita(int id)
+        {
+            var d = ZapisiTl(id).Values.Where(z => z.GrupaPosla == 1).Select(z => DateTime.TryParseExact(z.Datum ?? "", "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var x) ? x : (DateTime?)null)
+                .Where(x => x.HasValue).Select(x => x.Value).ToList();
+            if (d.Count > 0) return d.Min();
+            var p = Kolona("SELECT CONVERT(varchar(19), Primljeno, 126) FROM planiranje.tmpDokument WHERE JobID = @j AND Primljeno IS NOT NULL", "@j", id)
+                .Select(x => DateTime.TryParse(x, CultureInfo.InvariantCulture, DateTimeStyles.None, out var y) ? y : (DateTime?)null).Where(x => x.HasValue).Select(x => x.Value.Date).ToList();
+            return p.Count > 0 ? p.Min() : (DateTime?)null;
+        }
+
+        /// <summary>v3.3.10 (C1): tranzitni kandidati posla – aktivni tranzit u suprotnom smeru (granice zamenjene) sa ≥ 80 % istih kola, bez obe grupe.</summary>
+        private List<(int id, int udeo)> KandidatiTranzita(int a)
+        {
+            var rez = new List<(int, int)>();
+            var r = Red("SELECT VrstaPosla, Stanica1ID, Stanica3ID, StanjeGrupe1, StanjeGrupe2 FROM planiranje.tmpJobs WHERE ID = @id", "@id", a);
+            if (r == null || r["VrstaPosla"] as string != "TRANZIT" || r["StanjeGrupe1"] as string != "STIGLA" || r["StanjeGrupe2"] as string == "STIGLA") return rez;
+            int? I(string k) => r.TryGetValue(k, out var v) && v is int i ? i : (int?)null;
+            var s1 = I("Stanica1ID"); var s3 = I("Stanica3ID");
+            if (!s1.HasValue || !s3.HasValue || s1 == s3) return rez;
+            var kolaA = KolaPosla(a);
+            if (kolaA.Count < 2) return rez;
+            foreach (var b in Kolona("SELECT ID FROM planiranje.tmpJobs WHERE VrstaPosla = 'TRANZIT' AND ID <> @a AND Stanica1ID = @s3 AND Stanica3ID = @s1 AND StanjeGrupe1 = 'STIGLA' AND ISNULL(StanjeGrupe2, '') <> 'STIGLA'" + Aktivan() + Iz(),
+                         "@a", a, "@s3", s3.Value, "@s1", s1.Value).Select(int.Parse))
             {
-                var r = Red("SELECT VrstaPosla, Stanica1ID, Stanica3ID, StanjeGrupe1 FROM planiranje.tmpJobs WHERE ID = @id", "@id", a);
-                if (r == null || r["VrstaPosla"] as string != "TRANZIT" || r["StanjeGrupe1"] as string == StanjePripojen) continue;
-                int? I(IDictionary<string, object> x, string k) => x.TryGetValue(k, out var v) && v is int i ? i : (int?)null;
-                var s1 = I(r, "Stanica1ID"); var s3 = I(r, "Stanica3ID");
-                if (!s1.HasValue || !s3.HasValue || s1 == s3) continue;
-                var kolaA = KolaPosla(a);
-                if (kolaA.Count < 2) continue;
-                var pogodci = new List<(int id, int udeo)>();
-                foreach (var b in Kolona("SELECT ID FROM planiranje.tmpJobs WHERE VrstaPosla = 'TRANZIT' AND ID <> @a AND Stanica1ID = @s3 AND Stanica3ID = @s1" + Aktivan() + Iz(), "@a", a, "@s3", s3.Value, "@s1", s1.Value).Select(int.Parse))
+                var kolaB = KolaPosla(b);
+                if (kolaB.Count < 2) continue;
+                var u = UdeoIstihKola(kolaA, kolaB);
+                if (u >= 0.8) rez.Add((b, (int)Math.Round(u * 100)));
+            }
+            return rez;
+        }
+
+        /// <summary>
+        /// v3.3.7 (1.1.1) predlog → v3.3.10 (C1, #16): tranzitni posao i aktivan tranzitni posao u suprotnom smeru sa ≥ 80 % istih kola, uzajamno jedini kandidati,
+        /// hronologija poznata i bez evidencije izlaska – jedan posao: raniji prolaz ostaje (grupa 1), kasniji se pripaja kao grupa 2 (PRIPOJEN, ne briše se).
+        /// Inače predlog + INTERNO (razlog). Isto u upisu i noćnoj proveri. Vraća broj spajanja.
+        /// </summary>
+        internal int SpojiTranzite(IEnumerable<int> poslovi, IshodUpisa ishod, string povod)
+        {
+            if (!ImaKolonu("tmpJobs", "StanjeGrupe1")) return 0;
+            var navedeno = new HashSet<string>();
+            var spojeno = 0;
+            foreach (var a in poslovi.Distinct().OrderBy(x => x).ToList())
+            {
+                var ka = KandidatiTranzita(a);
+                if (ka.Count != 1) continue;
+                var (b, udeo) = ka[0];
+                if (!navedeno.Add(Math.Min(a, b) + "+" + Math.Max(a, b))) continue;
+                var kb = KandidatiTranzita(b);
+                if (!Uzajamni(a, ka.Select(x => x.id).ToList(), b, kb.Select(x => x.id).ToList()))
                 {
-                    var kolaB = KolaPosla(b);
-                    if (kolaB.Count < 2) continue;
-                    var u = UdeoIstihKola(kolaA, kolaB);
-                    if (u >= 0.8) pogodci.Add((b, (int)Math.Round(u * 100)));
+                    ishod.PredloziPara++;
+                    ishod.Interno.Add(PorukaTranzitPar(a, b, udeo, "posao " + b + " ima više kandidata"));
+                    continue;
                 }
-                if (pogodci.Count != 1) continue;
-                var p = pogodci[0];
-                if (!navedeno.Add(Math.Min(a, p.id) + "+" + Math.Max(a, p.id))) continue;
-                ishod.PredloziPara++;
-                ishod.Interno.Add(PorukaTranzitPar(a, p.id, p.udeo));
+                var da = DatumTranzita(a); var db = DatumTranzita(b);
+                var pa = CitajZaTranzit(a, da); var pb = CitajZaTranzit(b, db);
+                string ev = null;
+                if (da.HasValue && db.HasValue && da.Value.Date != db.Value.Date)
+                    ev = da < db ? EvidencijaIzlaska(pa, pb) : EvidencijaIzlaska(pb, pa);
+                var zastita = ZastitaNocne(pa) ?? ZastitaNocne(pb);
+                var o = OdlukaTranzita(a, da, b, db, ev, zastita);
+                if (!o.spoji)
+                {
+                    ishod.PredloziPara++;
+                    ishod.Interno.Add(PorukaTranzitPar(a, b, udeo, o.razlog));
+                    continue;
+                }
+                if (SpojiTranzitSaProverom(o.prvi, o.povratak, "tranzit istih kola u suprotnom smeru (" + udeo + " %), prvi prolaz " + (o.prvi == a ? da : db)?.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture)
+                                           + ", povratak " + (o.prvi == a ? db : da)?.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture) + " (" + povod + ")", ishod)) spojeno++;
+            }
+            ishod.SpojenihParova += spojeno;
+            return spojeno;
+        }
+
+        private PosaoZaPar CitajZaTranzit(int id, DateTime? datum)
+        {
+            var r = Red("SELECT * FROM planiranje.tmpJobs WHERE ID = @id", "@id", id);
+            int? I(string k) => r != null && r.TryGetValue(k, out var v) && v is int i ? i : (int?)null;
+            return new PosaoZaPar
+            {
+                Id = id, Grupa = 1, Datum = datum, Kola = KolaPosla(id), BrojKola = I("BrojKola1") ?? 0,
+                Najava = I("NajavaID1").HasValue || I("NajavaID2").HasValue,
+                Rucno = Skalar("SELECT TOP 1 1 FROM planiranje.tmpJobsPolje WHERE JobID = @j AND RucnoIzmenjeno = 1", "@j", id) != null,
+            };
+        }
+
+        /// <summary>v3.3.10 (C1): spajanje tranzita – uzajamno jedini kandidati (KandidatiTranzita) garantuju da ista kola ne ostaju u drugom aktivnom tranzitu.</summary>
+        private bool SpojiTranzitSaProverom(int keep, int drop, string opis, IshodUpisa ishod)
+        {
+            SpojiTranzit(keep, drop, opis, ishod);
+            return true;
+        }
+
+        /// <summary>
+        /// v3.3.10 (C1): plan spajanja tranzita – grupa 1 povratka (<paramref name="d"/>) postaje grupa 2 posla koji ostaje (<paramref name="k"/>): kolone grupe,
+        /// pošiljalac/primalac, ručna napomena; zajedničke kolone samo kada su prazne; stanice i otpravna/uputna posla ostaju (prvi prolaz). Ručna polja se ne diraju.
+        /// Čista funkcija (test V3310 C1).
+        /// </summary>
+        internal static Dictionary<string, object> PlanSpajanjaTranzita(IDictionary<string, object> k, IDictionary<string, object> d, ISet<string> rucno)
+        {
+            bool Prazno(object v) => v == null || v is DBNull || (v is string s0 && s0.Trim().Length == 0);
+            object V(IDictionary<string, object> r, string c) => r.TryGetValue(c, out var v) ? v : null;
+            var ruc = new HashSet<string>(rucno ?? new HashSet<string>(), StringComparer.OrdinalIgnoreCase);
+            var postavi = new Dictionary<string, object>();
+            foreach (var c in KoloneGrupeSpoj.Concat(new[] { "PosiljalacID", "PrimalacID", "NapomenaKorisnika" }))
+            {
+                var cilj = c + "2";
+                if (!k.ContainsKey(cilj) || ruc.Contains(cilj)) continue;
+                var v = V(d, c + "1");
+                if (Prazno(v)) continue;
+                if (c == "NapomenaKorisnika" && !Prazno(V(k, cilj))) continue;
+                postavi[cilj] = v;
+            }
+            foreach (var c in ZajednickeKolone.Where(c => k.ContainsKey(c) && d.ContainsKey(c) && !ruc.Contains(c)))
+                if (Prazno(k[c]) && !Prazno(d[c])) postavi[c] = d[c];
+            if (k.ContainsKey("KPTovarniList") && V(d, "KPTovarniList") is bool kpd && kpd && !(V(k, "KPTovarniList") is bool kpk && kpk)) postavi["KPTovarniList"] = true;
+            if (V(d, "ImaGreske") is bool gd && gd && !(V(k, "ImaGreske") is bool gk && gk)) postavi["ImaGreske"] = true;
+            postavi["StanjeGrupe2"] = "STIGLA";
+            return postavi;
+        }
+
+        /// <summary>
+        /// v3.3.10 (C1): tranzit <paramref name="drop"/> (povratak) se pripaja tranzitu <paramref name="keep"/> (prvi prolaz) kao grupa 2: kolone (PlanSpajanjaTranzita),
+        /// zapisi TL sa smerom 2 (grupa 2 ostaje i pri sledećem dokumentu), teretnice u grupu 2 sa stanicama povratka, dokumenti, događaji; drop → PRIPOJEN.
+        /// </summary>
+        private void SpojiTranzit(int keep, int drop, string opis, IshodUpisa ishod)
+        {
+            var k = Red("SELECT * FROM planiranje.tmpJobs WHERE ID = @id", "@id", keep);
+            var d = Red("SELECT * FROM planiranje.tmpJobs WHERE ID = @id", "@id", drop);
+            var rucno = new HashSet<string>(Kolona("SELECT Kolona FROM planiranje.tmpJobsPolje WHERE JobID = @id AND TeretnicaID IS NULL AND RucnoIzmenjeno = 1", "@id", keep), StringComparer.OrdinalIgnoreCase);
+            var postavi = PlanSpajanjaTranzita(k, d, rucno);
+            // zapisi TL povratka → posao koji ostaje, smer 2 (grupa 2)
+            var keepTl = ZapisiTl(keep);
+            foreach (var kv in ZapisiTl(drop))
+            {
+                if (keepTl.ContainsKey(kv.Key)) continue;
+                kv.Value.Smer = 2;
+                Izvrsi("UPDATE planiranje.tmpJobsPolje SET JobID = @k, TekstIzDokumenta = @t WHERE JobID = @d AND TeretnicaID IS NULL AND Kolona = @c", "@k", keep, "@d", drop, "@c", kv.Key, "@t", kv.Value.Json());
+            }
+            var set = string.Join(", ", postavi.Keys.Select((c, i) => c + " = @p" + i));
+            var arg = new List<object> { "@id", keep };
+            var ii = 0; foreach (var c in postavi.Keys) { arg.Add("@p" + ii++); arg.Add(postavi[c] ?? DBNull.Value); }
+            Izvrsi("UPDATE planiranje.tmpJobs SET " + set + ", Izmenjeno = SYSDATETIME(), Izmenio = @kor WHERE ID = @id", arg.Concat(new object[] { "@kor", Korisnik }).ToArray());
+            foreach (var c in postavi.Keys.Where(x => x != "StanjeGrupe2"))
+                Istorija(keep, null, c, Tekst(k.TryGetValue(c, out var st) ? st : null), Tekst(postavi[c]), null, "PAR_GRUPA", PodaciPosla.Skrati("iz tranzita " + drop + " (povratak → grupa 2)", 400));
+            var premestene = Kolona("SELECT ID FROM planiranje.tmpTeretnica WHERE JobID = @d", "@d", drop).Select(int.Parse).ToList();
+            Izvrsi("UPDATE planiranje.tmpTeretnica SET JobID = @k, Grupa = 2 WHERE JobID = @d", "@k", keep, "@d", drop);
+            StaniceTeretnicePosla(keep, premestene);
+            Izvrsi("UPDATE planiranje.tmpDokument SET JobID = @k WHERE JobID = @d", "@k", keep, "@d", drop);
+            if (Skalar("SELECT OBJECT_ID(N'planiranje.tmpJobsDogadjaj', N'U')") != null) Izvrsi("UPDATE planiranje.tmpJobsDogadjaj SET JobID = @k WHERE JobID = @d", "@k", keep, "@d", drop);
+            var vreme = DateTime.Now.ToString("dd.MM.yyyy HH:mm", CultureInfo.InvariantCulture);
+            Izvrsi("DELETE FROM planiranje.tmpJobsPolje WHERE JobID = @d AND TeretnicaID IS NULL AND Kolona LIKE 'TL:%'", "@d", drop);
+            Izvrsi("UPDATE planiranje.tmpJobs SET StanjeGrupe1 = @s, StanjeGrupe2 = @s, KljucPosiljke = CASE WHEN KljucPosiljke IS NULL THEN NULL ELSE LEFT(N'PRIPOJEN ' + CAST(@k AS nvarchar(12)) + N': ' + KljucPosiljke, 200) END,"
+                   + " Napomena = LEFT(@n + CASE WHEN ISNULL(Napomena, N'') = N'' THEN N'' ELSE NCHAR(10) + Napomena END, 2000)"
+                   + (ImaKolonu("tmpJobs", "PripojenPoslu") ? ", PripojenPoslu = @k" : "") + ", Izmenjeno = SYSDATETIME(), Izmenio = @kor WHERE ID = @d",
+                "@s", StanjePripojen, "@k", keep, "@d", drop, "@n", "Pripojen poslu " + keep + ", " + vreme + " (povratak tranzita → grupa 2): " + PodaciPosla.Skrati(opis, 300), "@kor", Korisnik);
+            var nap = NapomenaRedovi(k["Napomena"] as string, new[] { "Spojen sa tranzitom " + drop + " (povratak, grupa 2): " + opis });
+            if (nap != null) Izvrsi("UPDATE planiranje.tmpJobs SET Napomena = @n WHERE ID = @id", "@n", nap, "@id", keep);
+            Istorija(keep, null, null, null, null, null, "PAR_GRUPA", PodaciPosla.Skrati("tranzit " + drop + " (povratak) pripojen poslu " + keep + " kao grupa 2: " + opis + "; posao " + drop + " je zatvoren (" + StanjePripojen + "), nije obrisan", 400));
+            Istorija(drop, null, null, null, null, null, "PAR_GRUPA", PodaciPosla.Skrati("pripojen poslu " + keep + " (" + vreme + "): " + opis, 400));
+            noviPosloviMaila.Remove(drop); grupaDokumenata.Remove(drop);
+            ishod.Interno.Add("Tranzit " + drop + " (povratak) pripojen poslu " + keep + " kao grupa 2 – " + opis + "; posao " + drop + " je zatvoren (pripojen), nije obrisan.");
+            ishod.SpajanjaParova.Add(keep + " ← " + drop + " (tranzit, grupa 2): " + opis);
+            ishod.Promene.Add("posao " + keep + ": spojen sa tranzitom " + drop + " (povratak, grupa 2)");
+            ishod.IzmenjenihPoslova++;
+        }
+
+        /// <summary>v3.3.10 (S2, #148): stanice stavki teretnica premeštenih na posao (spajanje, CIT 7) – deo puta grupe posla; teretnica sa ručnom izmenom se ne dira.</summary>
+        private void StaniceTeretnicePosla(int jobId, IEnumerable<int> teretnice)
+        {
+            foreach (var t in teretnice.Distinct())
+            {
+                if (Skalar("SELECT TOP 1 1 FROM planiranje.tmpJobsPolje WHERE TeretnicaID = @t AND RucnoIzmenjeno = 1", "@t", t) != null) continue;
+                StaniceTeretnice(jobId, t);
+            }
+        }
+
+        /// <summary>v3.3.10 (S10): poruka za par koji je već spojen – nije predlog i nije „ne spaja se“.</summary>
+        internal static string PorukaVecSpojen(int keep, int drop, DateTime? kada, string ko) =>
+            "Par " + keep + " ← " + drop + " – već spojen " + (kada.HasValue ? kada.Value.ToString("dd.MM.yyyy HH:mm", CultureInfo.InvariantCulture) : "(vreme nepoznato)")
+            + (string.IsNullOrEmpty(ko) ? "" : " (" + ko + ")") + ": posao " + drop + " je pripojen poslu " + keep + ".";
+
+        /// <summary>v3.3.10 (S10): poslovi pripojeni drugom poslu u poslednjih <paramref name="dana"/> dana – „već spojen“ u ishodu (ne broji se u predloge).</summary>
+        private void VecSpojeniParovi(IshodUpisa ishod, int dana)
+        {
+            if (!ImaKolonu("tmpJobs", "PripojenPoslu")) return;
+            foreach (var red in Kolona("SELECT CAST(PripojenPoslu AS varchar(12)) + '|' + CAST(ID AS varchar(12)) + '|' + ISNULL(CONVERT(varchar(19), Izmenjeno, 126), '') + '|' + ISNULL(Izmenio, '') FROM planiranje.tmpJobs"
+                                       + " WHERE PripojenPoslu IS NOT NULL AND Izmenjeno >= DATEADD(day, -@n, SYSDATETIME())" + Iz() + " ORDER BY Izmenjeno", "@n", dana))
+            {
+                var x = red.Split('|');
+                if (x.Length < 4 || !int.TryParse(x[0], out var k) || !int.TryParse(x[1], out var d)) continue;
+                if (ishod.SpajanjaParova.Any(s => s.StartsWith(k + " ← " + d + " ", StringComparison.Ordinal))) continue;   // spojen u ovom prolazu – već je u „SPOJENO“
+                var kada = DateTime.TryParse(x[2], CultureInfo.InvariantCulture, DateTimeStyles.None, out var t) ? t : (DateTime?)null;
+                ishod.VecSpojeni.Add(PorukaVecSpojen(k, d, kada, x[3]));
             }
         }
 
@@ -630,7 +825,10 @@ namespace Saobracaj.Agent.CimProvera.Baza
                     PodaciPosla.Skrati("iz posla " + drop + " (grupa " + g + ")" + (napomeneKolona.TryGetValue(c, out var nk) ? ": " + nk : "") + (pn != null ? "; " + pn.Value.napomena : ""), 400));
             }
             // teretnice, dokumenti, događaji, istorija
+            var premestene = Kolona("SELECT ID FROM planiranje.tmpTeretnica WHERE JobID = @d", "@d", drop).Select(int.Parse).ToList();
             Izvrsi("UPDATE planiranje.tmpTeretnica SET JobID = @k WHERE JobID = @d", "@k", keep, "@d", drop);
+            // v3.3.10 (S2, #148): teretnica premeštena na drugi posao dobija stanice tog posla (deo puta grupe) – 4515 (Vrbas 88) na 1931 grupa 2 (Prigrevica 276)
+            StaniceTeretnicePosla(keep, premestene);
             Izvrsi("UPDATE planiranje.tmpDokument SET JobID = @k WHERE JobID = @d", "@k", keep, "@d", drop);
             if (Skalar("SELECT OBJECT_ID(N'planiranje.tmpJobsDogadjaj', N'U')") != null) Izvrsi("UPDATE planiranje.tmpJobsDogadjaj SET JobID = @k WHERE JobID = @d", "@k", keep, "@d", drop);
             // v3.3.7 (A3): istorija pripojenog posla ostaje uz njega (svi stari redovi), novi red na oba posla
@@ -675,6 +873,12 @@ namespace Saobracaj.Agent.CimProvera.Baza
                     var ids = Kolona("SELECT ID FROM planiranje.tmpJobs WHERE ((StanjeGrupe1 = 'STIGLA' AND StanjeGrupe2 = 'CEKA') OR (StanjeGrupe2 = 'STIGLA' AND StanjeGrupe1 = 'CEKA'))" + Iz())
                         .Select(int.Parse).ToList();
                     ProveriParove(ids, ishod, "noćna provera");
+                    // v3.3.10 (C1, #16): tranzit istih kola u suprotnom smeru – ista odluka kao posle upisa maila
+                    var tranzit = Kolona("SELECT ID FROM planiranje.tmpJobs WHERE VrstaPosla = 'TRANZIT' AND StanjeGrupe1 = 'STIGLA' AND ISNULL(StanjeGrupe2, '') <> 'STIGLA'" + Iz())
+                        .Select(int.Parse).ToList();
+                    SpojiTranzite(tranzit, ishod, "noćna provera");
+                    // v3.3.10 (S10): parovi koji su već spojeni (pripojen posao) se navode kao „već spojen“, ne kao predlog ni „ne spaja se“
+                    VecSpojeniParovi(ishod, 7);
                     if (suvo) tx.Rollback(); else tx.Commit();
                 }
                 catch { try { tx.Rollback(); } catch { } throw; }

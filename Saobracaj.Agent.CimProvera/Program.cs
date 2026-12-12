@@ -399,6 +399,8 @@ namespace Saobracaj.Agent.CimProvera
             Console.WriteLine("NOCNA PROVERA NA SUVO (Izvor " + izvor + ", ROLLBACK): spojilo bi " + iu.SpojenihParova + ", predloga para " + iu.PredloziPara);
             foreach (var s in iu.SpajanjaParova) Console.WriteLine("SPOJILO BI: " + s);
             foreach (var s in iu.Interno) Console.WriteLine("INTERNO: " + s);
+            // v3.3.10 (S10): već spojeni parovi (poslednjih 7 dana) – nisu predlog ni „ne spaja se“
+            foreach (var s in iu.VecSpojeni) Console.WriteLine("VEC SPOJENO: " + s);
             return 0;
         }
 

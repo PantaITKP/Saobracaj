@@ -197,6 +197,19 @@ namespace Saobracaj.Agent.CimProvera
             return Radionica.IzvlacenjeDogadjaja.SumnjivMail(m.Subject, telo, lazni, znaci);
         }
 
+        /// <summary>v3.3.10 (E2, #146): priloženi mailovi (message/rfc822) – naslov i telo (prvi nivo).</summary>
+        internal static IEnumerable<(string naslov, string telo)> PrilozeniMailovi(MimeMessage m)
+        {
+            var vidjeni = new HashSet<MimeMessage>();
+            foreach (var mp in m.Attachments.OfType<MessagePart>().Concat(m.BodyParts.OfType<MessagePart>()))
+                if (mp.Message != null && vidjeni.Add(mp.Message))
+                {
+                    string telo;
+                    try { telo = TeloMaila(mp.Message); } catch { continue; }
+                    yield return (mp.Message.Subject ?? "", telo ?? "");
+                }
+        }
+
         internal static string TeloMaila(MimeMessage m)
         {
             // v3.2.7 (B5, UID 1422): text/plain koji je klijent pokvario (redovi slepljeni, ostale oznake „<div>“, „<br>“) – čita se HTML deo
@@ -233,7 +246,19 @@ namespace Saobracaj.Agent.CimProvera
             try
             {
                 var od1 = m.From.Mailboxes.FirstOrDefault()?.Address ?? "";
-                rez.Dogadjaji = Radionica.IzvlacenjeDogadjaja.Izvuci(m.Subject, TeloMaila(m), m.Date, od1.Contains("@") ? od1.Substring(od1.LastIndexOf('@') + 1) : "", StanicaPoNazivu);
+                var domen1 = od1.Contains("@") ? od1.Substring(od1.LastIndexOf('@') + 1) : "";
+                var dog = Radionica.IzvlacenjeDogadjaja.Izvuci(m.Subject, TeloMaila(m), m.Date, domen1, StanicaPoNazivu);
+                // v3.3.10 (E2, #146, UID 3120): priloženi mail (message/rfc822) se čita kao mail – naslov i telo; vremenski događaji iz njega imaju pouzdanost
+                // najviše 55 (ne menjaju polje ETA posla – priloženi mail je obično stariji)
+                foreach (var (pn, pt) in PrilozeniMailovi(m))
+                    foreach (var d in Radionica.IzvlacenjeDogadjaja.Izvuci(pn, pt, m.Date, "", StanicaPoNazivu))
+                        if (!dog.Any(x => x.Tip == d.Tip && x.Vrednost == d.Vrednost && x.VremeTekst == d.VremeTekst))
+                        {
+                            if (d.Tip == "ETA" || d.Tip == "ETD" || d.Tip == "DOLAZAK" || d.Tip == "POLAZAK") d.Pouzdanost = Math.Min(d.Pouzdanost, 55);
+                            d.Recenica = "[priloženi mail] " + d.Recenica;
+                            dog.Add(d);
+                        }
+                rez.Dogadjaji = dog;
             }
             catch (Exception ex) { log?.Upozorenje("  događaji iz teksta maila nisu izdvojeni: " + ex.Message); }
             {
