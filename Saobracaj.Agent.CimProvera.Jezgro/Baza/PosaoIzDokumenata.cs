@@ -864,7 +864,9 @@ namespace Saobracaj.Agent.CimProvera.Baza
                            : BrojKolaIzOpisa(T(c.R21)) is int no21 && no21 > 0 ? no21 : BrojKolaIzOpisa(T(c.R18));
             p.Postavi("BrojKola1", brojKola, PodaciPosla.Skrati(T(c.R18) + " / " + T(c.R21), 300), "r18/r21", brojKola > 0 ? 80 : 0, "", fajl);
             // v3.0.1 (3.8): provera smisla – natovarena kola sa neto < 1 t po kolima (Lukavac02: 4,945 t za 26 kola) → neto se ne upisuje (0) + napomena
-            var prazna0 = string.Equals(c.Obrazac, "CUV", StringComparison.OrdinalIgnoreCase) || Regex.IsMatch(p.Nhm4, "^992[12]$");
+            // v3.3.11 (X1, #151): prazna samo uz NHM 9921/9922 ili CUV / „prazna“ u r21 bez robe i bez smislenog neta – vrsta lista sama ne odlučuje
+            var (prazna0, praznaInterno) = PraznaKolaLista(c.Obrazac, p.Nhm4, neto, brojKola, T(c.R21));
+            if (praznaInterno != null) p.Interno.Add(praznaInterno);
             if (NesmislenNeto(neto, brojKola, prazna0, null) is string bezSmisla)
             {
                 p.Postavi("Neto1", 0m, opisMasa + " – " + bezSmisla, "r25/r21", 0, "neto nije upisan: " + bezSmisla, fajl);
@@ -895,8 +897,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 if (rid.Contains("(+")) p.Interno.Add("Više UN brojeva u vozu – RIDBroj „" + rid + "“, svi: " + ridOpis + "; proveriti.");
             }
             p.V["RIDBroj2"] = null;
-            // prazna kola: CUV ili NHM 9921/9922
-            p.Prazna = string.Equals(c.Obrazac, "CUV", StringComparison.OrdinalIgnoreCase) || Regex.IsMatch(p.Nhm4, "^992[12]$");
+            // prazna kola: NHM 9921/9922, ili CUV / „prazna“ u r21 bez robe i bez neta (v3.3.11 X1, #151)
+            p.Prazna = prazna0;
 
             // ključ (v2.9.1, tačka 5.8): r62; kada r62 nije potpuna – ref:<r8>|<OtpravnaID>|<UputnaID>; inače dosadašnji ključ lista
             p.KljucPosiljke = Kljuc(c, ref8, otp.Id, up.Id);
@@ -1087,6 +1089,30 @@ namespace Saobracaj.Agent.CimProvera.Baza
         /// <summary>
         /// v3.0.1 (3.8): provera smisla neta – natovarena kola sa neto &lt; 1 t po kolima, ili zbir &lt; 1 % ili &gt; 300 % od r25 → razlog (vrednost se ne upisuje); null ako je u redu.
         /// </summary>
+        /// <summary>v3.3.11 (X1, #151): r21 izričito kaže da su kola prazna (sr lat/ćir, hr, sl, bs, en, de, hu, ro, bg, ru/uk, sk/cs, pl, it, tr, fr).</summary>
+        internal static readonly Regex PraznaR21Rx = new Regex(@"(?i)\b(?:prazn\w*|празн\w*|порожн\w*|пуст\w*|empty|leer\w*|üres\w*|ures|goal[eă]\w*|vuot[oi]|vide|vides|prázdn\w*|prazdn\w*|pust[eay]\w*|boş)\b", RegexOptions.Compiled);
+
+        /// <summary>
+        /// v3.3.11 (X1, #151 – izvedeno iz odluke 3.12. 20:24 „samo i isključivo ako je NHM 9922“): kola su prazna kada je NHM 9921/9922, ili kada r21 izričito
+        /// kaže „prazna“ / lista je CUV – ali samo ako list ne nosi robu (NHM robe) ni smislen neto (≥ 1 t po kolima; Lukavac02 4,945 t za 26 kola nije neto).
+        /// Vrsta lista (CUV, „X u kućici“) sama nikad ne uključuje logiku praznih kola: CUV sa robom → nisu prazna + INTERNO.
+        /// </summary>
+        internal static (bool prazna, string interno) PraznaKolaLista(string obrazac, string nhm4, double? netoKg, int brojKola, string r21)
+        {
+            nhm4 = nhm4 ?? "";
+            if (Regex.IsMatch(nhm4, "^992[12]$")) return (true, null);
+            var nhmRobe = Regex.IsMatch(nhm4, @"^\d{4}$");
+            var netoIma = netoKg > Math.Max(1, brojKola) * 1000.0;
+            var cuv = string.Equals(obrazac, "CUV", StringComparison.OrdinalIgnoreCase);
+            var r21Prazna = PraznaR21Rx.IsMatch(r21 ?? "");
+            if (nhmRobe || netoIma)
+                return (false, cuv || r21Prazna
+                    ? "Vrsta lista " + (cuv ? "CUV" : "„prazna“ u r21") + ", a list nosi robu (" + (nhmRobe ? "NHM " + nhm4 : "") + (nhmRobe && netoIma ? ", " : "") + (netoIma ? "neto " + Tone(netoKg.Value).ToString("N3", CultureInfo.GetCultureInfo("sr-Latn-RS")) + " t" : "")
+                      + ") – kola nisu prazna (#151), mase i NHM iz lista; vrstu lista proveriti."
+                    : null);
+            return (cuv || r21Prazna, null);
+        }
+
         internal static string NesmislenNeto(double? netoKg, int brojKola, bool prazna, double? r25NetoKg)
         {
             if (prazna || !(netoKg > 0)) return null;

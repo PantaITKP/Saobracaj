@@ -26,8 +26,10 @@ namespace Saobracaj.Agent.CimProvera.Baza
         public int? Uputna => P.V.TryGetValue("UputnaID", out var v) ? v as int? : null;
         public int BrojKola => P.V.TryGetValue("BrojKola1", out var v) && v is int i ? i : 0;
         /// <summary>Ključ zapisa TL: ključ lista; bez pouzdane r62 dopunjen brojevima kola (listovi istog voza dele ključ „ref:“).</summary>
-        public string KljucTl => (P.KljucPosiljke ?? "").StartsWith("r62:", StringComparison.Ordinal) || P.Kola.Count == 0 ? P.KljucPosiljke ?? ""
-            : P.KljucPosiljke + "|kola:" + string.Join(",", P.Kola.OrderBy(x => x, StringComparer.Ordinal).Take(3)) + (P.Kola.Count > 3 ? ",+" + (P.Kola.Count - 3) : "");
+        public string KljucTl => ((P.KljucPosiljke ?? "").StartsWith("r62:", StringComparison.Ordinal) || P.Kola.Count == 0 ? P.KljucPosiljke ?? ""
+            : P.KljucPosiljke + "|kola:" + string.Join(",", P.Kola.OrderBy(x => x, StringComparer.Ordinal).Take(3)) + (P.Kola.Count > 3 ? ",+" + (P.Kola.Count - 3) : "")) + KljucDodatak;
+        /// <summary>v3.3.11 (X1, #152): dodatak ključa za drugi list istog voza sa istim ključem u istom mailu (bez r62 i kola, druge mase) – „|m:&lt;bruto kg&gt;“.</summary>
+        public string KljucDodatak = "";
         public override string ToString() => Oznaka + " [" + P.KljucPosiljke + "]";
     }
 
@@ -515,6 +517,30 @@ namespace Saobracaj.Agent.CimProvera.Baza
         /// <summary>v3.3.6 (E7): vremenski prozori obrta šatla na jednom mestu – do <see cref="ObrtIstiDana"/> dana isti obrt, preko <see cref="ObrtDrugiDana"/> drugi obrt,
         /// između njih nesigurno (ne spaja se, INTERNO). Uveo Code u 3.3.5 – nije odluka korisnika (pitanje P20).</summary>
         internal static int ObrtIstiDana = 3, ObrtDrugiDana = 4;
+
+        /// <summary>
+        /// v3.3.11 (X1, #152): dodatak ključa („|m:&lt;bruto kg&gt;“) za list koji ima isti ključ zapisa kao list već upisan u ovom mailu, a bar jednu masu različitu
+        /// (± 0,1 %) – drugi list istog voza. Iste mase ili bez masa → null (isti list / kopija).
+        /// </summary>
+        internal static string DodatakKljucaDrugogLista(ZapisTl postojeci, ZapisTl novi)
+        {
+            if (postojeci == null || novi == null) return null;
+            var razlicite = new[] { (postojeci.Neto, novi.Neto), (postojeci.Tara, novi.Tara), (postojeci.Bruto, novi.Bruto) }
+                .Any(x => x.Item1 > 0 && x.Item2 > 0 && Math.Abs(x.Item1.Value - x.Item2.Value) > 0.001 * Math.Max(x.Item1.Value, x.Item2.Value));
+            if (!razlicite) return null;
+            var m = novi.Bruto > 0 ? novi.Bruto : novi.Neto > 0 ? novi.Neto : novi.Tara;
+            return "|m:" + ((long)Math.Round(m ?? 0)).ToString(CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>v3.3.11 (X1, #152): napomena o broju kola – zbir kola svih listova istog voza (grupe) prema spisku; null kada se slažu ili nije poznato.</summary>
+        internal static string NapomenaBrojaKola(IEnumerable<int> poListu, int kolaSpisak)
+        {
+            var l = (poListu ?? Enumerable.Empty<int>()).Where(x => x > 0).ToList();
+            if (l.Count == 0 || kolaSpisak <= 0 || l.Sum() == kolaSpisak) return null;
+            return l.Count > 1
+                ? "Broj kola u tovarnim listovima voza (zbir " + l.Count + " lista: " + string.Join(" + ", l) + " = " + l.Sum() + ") ne odgovara spisku kola (" + kolaSpisak + ")"
+                : "Broj kola u tovarnom listu (" + l[0] + ") ne odgovara spisku kola (" + kolaSpisak + ")";
+        }
 
         /// <summary>Zapisi TL posla.</summary>
         private Dictionary<string, ZapisTl> ZapisiTl(int jobId)
@@ -1310,6 +1336,14 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
             foreach (var l in voz.Listovi)
             {
                 var z = ZapisTl.Iz(l); z.Povratak = povratak;
+                // v3.3.11 (X1, #152, UID 3180 EXA 23628 + EXA 23629): drugi list istog voza sa istim ključem u ovom mailu (bez r62 i kola, druge mase) je poseban
+                // zapis – inače prepisuje prvi i mase se ne sabiraju (jedan voz, više listova = mase se sabiraju, #3)
+                if (noviKljucevi.Contains(KolonaTl(z.Kljuc)) && DodatakKljucaDrugogLista(tl[KolonaTl(z.Kljuc)], z) is string dod)
+                {
+                    l.KljucDodatak = dod;
+                    z = ZapisTl.Iz(l); z.Povratak = povratak;
+                    ishod.Napomene.Add("tovarni list " + l.Oznaka + " ima isti ključ kao drugi list ovog maila, a druge mase – drugi list istog voza (mase se sabiraju)");
+                }
                 if (tl.TryGetValue(KolonaTl(z.Kljuc), out var tr0) && PovratakTranzitaOstaje(tr0, z)) z.Smer = 2;   // v3.3.10 (C1)
                 else if (z.VrstaLista == "TRANZIT" && z.Smer != 2 && PovratakPoGranicama(ztOba, ZtI("Stanica1ID"), ZtI("Stanica3ID"), l.Stanica1, l.Stanica3)) z.Smer = 2;
                 if (tl.TryGetValue(KolonaTl(z.Kljuc), out var isti0) && !noviKljucevi.Contains(KolonaTl(z.Kljuc)))
@@ -2703,7 +2737,12 @@ WHERE t.ID IN (@a, @b) AND d.TipDokumenta IN ('cim', 'cuv', 'kopija_lista')", "@
                 Izvrsi("UPDATE planiranje.tmpTeretnica SET Napomena = LEFT(ISNULL(Napomena + ' | ', '') + @n, 1000) WHERE ID = @t", "@n", t, "@t", tid);
                 return;
             }
-            var nap = kolaCim > 0 && kolaCim != kolaSpisak ? "Broj kola u tovarnom listu (" + kolaCim + ") ne odgovara spisku kola (" + kolaSpisak + ")" : null;
+            // v3.3.11 (X1, #152): broj kola se poredi sa zbirom svih listova istog voza (grupe), ne sa jednim listom (4812: 2 × 13 = 26)
+            var poListu = tlGrupe.Count == 0 ? new List<int> { kolaCim }
+                : tlGrupe.All(z => z.Kola.Count > 0) && kolaTl.Count < tlGrupe.Sum(z => z.Kola.Count) ? new List<int> { kolaTl.Count }
+                : tlGrupe.Select(z => z.Kola.Count > 0 ? z.Kola.Count : z.BrojKola).ToList();
+            if (poListu.Sum() < kolaCim) poListu = new List<int> { kolaCim };
+            var nap = NapomenaBrojaKola(poListu, kolaSpisak);
             if (nap != null)
             {
                 ishod.Napomene.Add(nap);

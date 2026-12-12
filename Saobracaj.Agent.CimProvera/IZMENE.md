@@ -1,5 +1,12 @@
 ﻿# CimProvera – izmene programa
 
+## 2026-12-12 – 3.3.11: razmak tranzita, prazna kola samo uz NHM 9922, zbir listova istog voza, pragovi sigurnosti (ODLUKE 17.29)
+
+- **K1 (#154, odluka 12.12. 11:12):** tranzit – hronologija po prijemu (tmpDokument.Primljeno), pri istom mailu po datumu dokumenta; prijem i datum dokumenta u suprotnom redosledu → predlog. Razmak > 60 dana (`MaxRazmakTranzitaDana` u exe.config) → samo predlog + INTERNO; razmak veći od prozora obrta → napomena „razmak N dana – proveriti“ u istoriji, INTERNO i sažetku. Par dolazak/odlazak: razmak ostaje samo napomena (#26 ukinut).
+- **X1 (#151):** kola su prazna samo uz NHM 9921/9922, ili CUV / „prazna“ u r21 kada list ne nosi robu (NHM) ni smislen neto (≥ 1 t po kolima) – vrsta lista (CUV, „X u kućici“) sama ne uključuje logiku praznih kola; CUV sa robom → INTERNO (UID 3180, 4812).
+- **X1 (#152):** broj kola se poredi sa zbirom svih listova istog voza (grupe); drugi list istog voza sa istim ključem zapisa u istom mailu (bez r62 i kola, druge mase) dobija poseban zapis („|m:<bruto>“), pa se mase sabiraju (EXA 23628 + EXA 23629: 26 kola, 1.375,245 / 602,890 / 1.978,135 t).
+- **Pragovi sigurnosti** (`Pravila\PragoviSigurnosti.cs`): vrednosti i liste reči iz appSettings (MaxRazmakTranzitaDana, PartnerSiguran/PartnerDonji, StanicaSigurna/StanicaDonji, MaseApiDonji, PravneForme, OpsteReci, PosredniciOznake …).
+
 ## 2026-12-12 – 3.3.10: tranzit po 1.1.1, stanice premeštene teretnice, događaji (strana stanica, priloženi mail, tuđi voz), .odt, zaštita probnih podataka (ODLUKE 17.28)
 
 - **C1 (#16, 1.1.1):** tranzit istih kola u suprotnom smeru (≥ 80 %, uzajamno jedini kandidat, prvi prolaz pre povratka, ne istog dana, bez evidencije izlaska i bez zaštite NajavaID / ručno) spaja se u upisu i u noćnoj proveri istom funkcijom (SpojiTranzite): povratak postaje grupa 2 prvog posla (zapisi TL Smer 2, teretnice grupa 2 + stanice), drugi posao PRIPOJEN (ne briše se). Stanje grupe 2 tranzita sa povratkom = STIGLA i ostaje pri sledećem dokumentu (TranzitObaSmera, PovratakTranzitaOstaje). Inače predlog + INTERNO kao do sada.

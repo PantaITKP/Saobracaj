@@ -258,6 +258,8 @@ namespace Saobracaj.Agent.CimProvera
             var pf = S("PriloziFolder", PodrazumevaniPriloziFolder);
             cfg.PriloziFolder = pf == "-" ? "" : pf;
             cfg.Konekcija = KonekcijaIz(Tajna("Konekcija", "CIMPROVERA_KONEKCIJA"), S("Konekcija", ""));
+            // v3.3.11 (K1, T): pragovi sigurnosti i liste reči iz konfiguracije (podrazumevano odluke korisnika 12.12.)
+            Pravila.PragoviSigurnosti.Ucitaj(a);
             return cfg;
         }
 
