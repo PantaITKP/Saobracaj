@@ -105,5 +105,21 @@ namespace Saobracaj.Agent.CimProvera.Tests
             var s5 = S(); foreach (var x in s5.Kola) x.NetoKg = 0;
             Assert.AreEqual(0, UpisUBazu.NetoNulaNijePoznat(s5.Kola, false), "nijedno kolo sa netom – ostaje postojeće pravilo");
         }
+
+        /// <summary>D5 / K5b (3.3.7, 3701): izmena masa koja krši bruto = neto + tara se ne upisuje; kada ni ranije mase grupe ne zadovoljavaju
+        /// invarijantu, one se ne zadržavaju („ostaju ranije vrednosti“) nego se brišu (prazno + INTERNO). Dosledne ranije mase ostaju.</summary>
+        [TestMethod, TestCategory("V3311")]
+        public void D5_K5b_mase_koje_krse_invarijantu_ne_ostaju()
+        {
+            var zastita = new List<(string, string)> { ("Tara1", "grupa 1: mase se ne slažu") };
+            var losi = new Dictionary<string, object> { { "Neto1", 1000.0m }, { "Tara1", 400.0m }, { "Bruto1", 1600.0m }, { "Neto2", 10m }, { "Tara2", 5m }, { "Bruto2", 99m } };
+            CollectionAssert.AreEquivalent(new[] { "Neto1", "Tara1", "Bruto1" }, UpisUBazu.MaseZaPraznjenje(losi, zastita).ToList(), "samo grupa sa odbijenom izmenom");
+            var dobri = new Dictionary<string, object> { { "Neto1", 1000.0m }, { "Tara1", 400.0m }, { "Bruto1", 1400.0m } };
+            Assert.AreEqual(0, UpisUBazu.MaseZaPraznjenje(dobri, zastita).Count, "dosledne ranije mase ostaju");
+            var nepotpuni = new Dictionary<string, object> { { "Neto1", 1000.0m }, { "Tara1", null }, { "Bruto1", 1600.0m } };
+            Assert.AreEqual(0, UpisUBazu.MaseZaPraznjenje(nepotpuni, zastita).Count, "bez sve tri mase nema provere");
+            var kola = new List<(string, string)> { ("BrojKola1", "isti list sabran dvaput") };
+            Assert.AreEqual(0, UpisUBazu.MaseZaPraznjenje(losi, kola).Count, "zaštita samo broja kola ne briše mase");
+        }
     }
 }

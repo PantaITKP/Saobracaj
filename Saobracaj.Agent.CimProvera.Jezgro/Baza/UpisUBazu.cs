@@ -1265,25 +1265,41 @@ VALUES (@j, @d, @t, @mid, @m, @vr, @vt, @z, @v, @r, @jez, @p" + (saGrupom ? ", @
             if (string.IsNullOrWhiteSpace(PriloziFolder)) return;
             prilozi = prilozi != null && prilozi.Koren == PriloziFolder ? prilozi : new PriloziPosla(PriloziFolder);
             var kol = ImaKolonu("tmpDokument", "PutanjaFajla");
-            var redovi = new List<(int id, int? job, string hes, string ime, DateTime prim, string put)>();
+            // v3.3.11 D7 (#135): grupa dokumenta za podfolder pravac1/pravac2 spojenog posla
+            var kolGr = kol && ImaKolonu("tmpDokument", "Grupa");
+            var redovi = new List<(int id, int? job, string hes, string ime, DateTime prim, string put, int? grupa)>();
             void Citaj(string sql, params object[] arg)
             {
                 using (var cmd = Komanda(sql, arg))
                 using (var r = cmd.ExecuteReader())
                     while (r.Read())
                         redovi.Add((r.GetInt32(0), r.IsDBNull(1) ? (int?)null : r.GetInt32(1), r.IsDBNull(2) ? "" : r.GetString(2), r.IsDBNull(3) ? "" : r.GetString(3),
-                                    r.IsDBNull(4) ? m.Primljeno : r.GetDateTime(4), kol && !r.IsDBNull(5) ? r.GetString(5) : null));
+                                    r.IsDBNull(4) ? m.Primljeno : r.GetDateTime(4), kol && !r.IsDBNull(5) ? r.GetString(5) : null,
+                                    kolGr && !r.IsDBNull(6) ? Convert.ToInt32(r.GetValue(6)) : (int?)null));
             }
             var kolPut = kol ? "PutanjaFajla" : "CAST(NULL AS nvarchar(1))";
+            var kolGrupa = kolGr ? "Grupa" : "CAST(NULL AS int)";
             if (dokumentiMaila.Count > 0)
-                Citaj("SELECT ID, JobID, HashFajla, ImeFajla, Primljeno, " + kolPut + " FROM planiranje.tmpDokument WHERE ID IN (" + string.Join(",", dokumentiMaila.Distinct()) + ")");
+                Citaj("SELECT ID, JobID, HashFajla, ImeFajla, Primljeno, " + kolPut + ", " + kolGrupa + " FROM planiranje.tmpDokument WHERE ID IN (" + string.Join(",", dokumentiMaila.Distinct()) + ")");
             // dokumenti ranijih mailova čiji folder više nije folder njihovog posla (spajanje poslova, spisak vezan naknadno)
             if (kol)
-                Citaj("SELECT ID, JobID, HashFajla, ImeFajla, Primljeno, PutanjaFajla FROM planiranje.tmpDokument WHERE JobID IS NOT NULL AND PutanjaFajla IS NOT NULL"
+                Citaj("SELECT ID, JobID, HashFajla, ImeFajla, Primljeno, PutanjaFajla, " + kolGrupa + " FROM planiranje.tmpDokument WHERE JobID IS NOT NULL AND PutanjaFajla IS NOT NULL"
                       + " AND PutanjaFajla NOT LIKE @k + CAST(JobID AS varchar(12)) + '\\%'" + Iz(), "@k", prilozi.Koren.TrimEnd('\\') + "\\");
             var posloviMaila = redovi.Where(x => dokumentiMaila.Contains(x.id) && x.job.HasValue).Select(x => x.job.Value).Distinct().ToList();
             // v3.3.8 (A6, UID 2785 / 2789): prilozi ranijih mailova se premeštaju samo za poslove koje ovaj mail menja (svoji poslovi, poslovi upisa i spajanja)
             var menja = PosloviKojeMailMenja(posloviMaila, ishod);
+            // v3.3.11 D7 (#135): posao sa dokumentima obe grupe (spojen) – prilozi u pravac1/pravac2; prilozi ranijih mailova iz korena foldera spojenog posla
+            // koji ovaj mail menja premeštaju se u svoj pravac (kopija, provera heša, pa uklanjanje – Prebaci)
+            var spojeni = new HashSet<int>();
+            if (kolGr)
+                foreach (var j in menja.Concat(posloviMaila).Distinct())
+                    if (Skalar("SELECT COUNT(DISTINCT Grupa) FROM planiranje.tmpDokument WHERE JobID = @j AND Grupa IN (1, 2)" + Iz(), "@j", j) is object sg && !(sg is DBNull) && Convert.ToInt32(sg) == 2)
+                    {
+                        spojeni.Add(j);
+                        Citaj("SELECT ID, JobID, HashFajla, ImeFajla, Primljeno, PutanjaFajla, Grupa FROM planiranje.tmpDokument WHERE JobID = @j AND Grupa IN (1, 2) AND PutanjaFajla IS NOT NULL"
+                              + " AND PutanjaFajla LIKE @k + CAST(JobID AS varchar(12)) + '\\%' AND PutanjaFajla NOT LIKE @k + CAST(JobID AS varchar(12)) + '\\pravac%'" + Iz(),
+                              "@j", j, "@k", prilozi.Koren.TrimEnd('\\') + "\\");
+                    }
             redovi = redovi.Where(x => dokumentiMaila.Contains(x.id) || (x.job.HasValue && menja.Contains(x.job.Value))).ToList();
             if (redovi.Count == 0) return;
             var uradjeno = new HashSet<int>();
@@ -1299,20 +1315,22 @@ VALUES (@j, @d, @t, @mid, @m, @vr, @vt, @z, @v, @r, @jez, @p" + (saGrupom ? ", @
                     foreach (var j in ciljevi)
                     {
                         tekuciPosao = j;
-                        if (prilozi.UFolderuPosla(d.put, j) && System.IO.File.Exists(d.put)) { prva = prva ?? d.put; continue; }
+                        var pr = PriloziPosla.PravacPriloga(d.grupa, j.HasValue && spojeni.Contains(j.Value));
+                        if (prilozi.UFolderuPosla(d.put, j, pr) && System.IO.File.Exists(d.put)) { prva = prva ?? d.put; continue; }
                         string put;
                         if (priloziMaila.TryGetValue(d.hes, out var f) && f.Sadrzaj != null)
                         {
-                            var (p, nov) = prilozi.Smesti(prilozi.FolderPosla(j), d.ime, f.Sadrzaj, m.Primljeno);
+                            var (p, nov) = prilozi.Smesti(prilozi.FolderPosla(j, pr), d.ime, f.Sadrzaj, m.Primljeno);
                             put = p; if (nov) ishod.PrilogaSnimljeno++;
                             // isti dokument je ranije bio u drugom folderu (_bez_posla ili ranijeg posla) – ostaje samo u folderu posla
-                            if (j.HasValue && !string.IsNullOrEmpty(d.put) && System.IO.File.Exists(d.put) && !prilozi.UFolderuPosla(d.put, j) && ciljevi.Count == 1)
-                                prilozi.Prebaci(d.put, j.Value, d.prim, d.ime);
+                            if (j.HasValue && !string.IsNullOrEmpty(d.put) && System.IO.File.Exists(d.put) && !prilozi.UFolderuPosla(d.put, j, pr) && ciljevi.Count == 1
+                                && !string.Equals(System.IO.Path.GetFullPath(d.put), System.IO.Path.GetFullPath(p), StringComparison.OrdinalIgnoreCase))
+                                prilozi.Prebaci(d.put, j.Value, d.prim, d.ime, pr);
                         }
                         else if (j.HasValue && !string.IsNullOrEmpty(d.put) && System.IO.File.Exists(d.put))
                         {
-                            put = prilozi.Prebaci(d.put, j.Value, d.prim, d.ime);
-                            ishod.Napomene.Add("prilog „" + PriloziPosla.ImeFajla(d.ime) + "“ prebačen u folder posla " + j);
+                            put = prilozi.Prebaci(d.put, j.Value, d.prim, d.ime, pr);
+                            ishod.Napomene.Add("prilog „" + PriloziPosla.ImeFajla(d.ime) + "“ prebačen u folder posla " + j + (pr.HasValue ? "\\pravac" + pr : ""));
                         }
                         else
                         {
@@ -1557,13 +1575,15 @@ OUTPUT INSERTED.ID VALUES (@mid, @uid, @san, @pos, @nas, @pri, @ime, @h, @tip, @
                 }
             }
             // v3.2.7 (A, posao 1963: 27 → 54 kola, neto 1.526,82 → 3.053,64, bruto 2.109,187): zaštita pre upisa izmena kola i masa
-            foreach (var (kol, zasto) in ZastitaKolaIMasa(stari, p.V, promene, g => KolaAktivneTeretnice(jid, g)))
+            var zastitaP = ZastitaKolaIMasa(stari, p.V, promene, g => KolaAktivneTeretnice(jid, g));
+            foreach (var (kol, zasto) in zastitaP)
             {
                 if (!promene.Remove(kol)) continue;
                 Istorija(jid, null, kol, Tekst(stari.TryGetValue(kol, out var s0) ? s0 : null), Tekst(p.V[kol]), dokId, razlog, PodaciPosla.Skrati("nije upisano: " + zasto, 400));
                 var poruka = "Posao " + jid + ": " + zasto + " – izmena nije upisana, ostaje ranija vrednost; proveriti.";
                 if (!ishod.Interno.Contains(poruka)) ishod.Interno.Add(poruka);
             }
+            IsprazniLoseMase(jid, stari, p, zastitaP, rucno, dokId, razlog, ishod);
             var napomena = NapomenaRedovi(stari["Napomena"] as string, p.Napomene);
             MailUIstoriju(jid, m, dokId, razlog);
             if (promene.Count == 0)
@@ -1612,6 +1632,44 @@ OUTPUT INSERTED.ID VALUES (@mid, @uid, @san, @pos, @nas, @pri, @ime, @h, @tip, @
                 }
             }
             return rez;
+        }
+
+        /// <summary>
+        /// v3.3.11 (D5 / K5b iz 3.3.7, 3701): mase grupe u kojoj je izmena odbijena zbog bruto ≠ neto + tara, a ni ranije (upisane) mase te grupe
+        /// ne zadovoljavaju invarijantu – takve mase ne ostaju („ostaju ranije vrednosti“), nego se brišu (prazno + INTERNO). Dosledne ranije mase ostaju.
+        /// </summary>
+        internal static List<string> MaseZaPraznjenje(IDictionary<string, object> stari, IEnumerable<(string kolona, string zasto)> zastita)
+        {
+            var rez = new List<string>();
+            decimal? D(string k) => stari.TryGetValue(k, out var v) && v != null && !(v is DBNull) ? Convert.ToDecimal(v, CultureInfo.InvariantCulture) : (decimal?)null;
+            foreach (var g in zastita.Select(z => z.kolona).Where(k => Regex.IsMatch(k ?? "", "^(Neto|Tara|Bruto)[12]$")).Select(k => k.Substring(k.Length - 1)).Distinct())
+            {
+                var n = D("Neto" + g); var t = D("Tara" + g); var b = D("Bruto" + g);
+                if (n == null || t == null || b == null || b <= 0) continue;
+                var razlika = b.Value - (n.Value + t.Value);
+                if (Math.Abs(razlika) > 0.5m && Math.Abs(razlika) > 0.005m * b.Value)
+                    rez.AddRange(new[] { "Neto" + g, "Tara" + g, "Bruto" + g });
+            }
+            return rez;
+        }
+
+        /// <summary>v3.3.11 (K5b): briše (NULL) mase iz <see cref="MaseZaPraznjenje"/> koje nisu ručno menjane, uz istoriju i INTERNO.</summary>
+        private void IsprazniLoseMase(int jid, IDictionary<string, object> stari, PodaciPosla p, IEnumerable<(string kolona, string zasto)> zastita, IList<string> rucno, int? dokId, string razlog, IshodUpisa ishod)
+        {
+            var kol = MaseZaPraznjenje(stari, zastita).Where(k => rucno == null || !rucno.Contains(k, StringComparer.OrdinalIgnoreCase)).ToList();
+            if (kol.Count == 0) return;
+            var sr = CultureInfo.GetCultureInfo("sr-Latn-RS");
+            var bilo = string.Join(", ", kol.Select(k => k + " " + Convert.ToDecimal(stari[k], CultureInfo.InvariantCulture).ToString("N3", sr)));
+            Izvrsi("UPDATE planiranje.tmpJobs SET " + string.Join(", ", kol.Select(k => k + " = NULL")) + " WHERE ID = @id", "@id", jid);
+            foreach (var k in kol)
+            {
+                Istorija(jid, null, k, Tekst(stari[k]), null, dokId, razlog, "K5: ranije mase krše bruto = neto + tara – polje ispražnjeno");
+                Izvrsi("DELETE FROM planiranje.tmpJobsPolje WHERE JobID = @j AND TeretnicaID IS NULL AND Kolona = @k AND ISNULL(RucnoIzmenjeno, 0) = 0", "@j", jid, "@k", k);
+                stari[k] = null;
+                if (p?.V != null) p.V.Remove(k);
+            }
+            var poruka = "Posao " + jid + ": ranije mase ne zadovoljavaju bruto = neto + tara (" + bilo + " t) – nisu zadržane, polja su prazna; upisati ručno.";
+            if (!ishod.Interno.Contains(poruka)) ishod.Interno.Add(poruka);
         }
 
         /// <summary>v3.2.7 (A): broj stavki aktivne (nezamenjene) teretnice grupe posla; null = grupa nema teretnicu.</summary>

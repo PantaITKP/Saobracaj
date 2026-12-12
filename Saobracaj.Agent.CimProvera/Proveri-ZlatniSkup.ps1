@@ -35,8 +35,8 @@ if ($LASTEXITCODE -ne 0) { Write-Host "GRESKA  obrada nije uspela (izlazni kod $
 $posloviF = Join-Path $izlaz 'poslovi_provera.json'
 if (-not (Test-Path $posloviF)) { Write-Host "GRESKA  nema $posloviF" -ForegroundColor Red; exit 2 }
 $poslovi = @((Get-Content $posloviF -Raw -Encoding UTF8 | ConvertFrom-Json))
-$dokumenti = @()
-if ($poslovi.Count -eq 1 -and $poslovi[0].poslovi) { $dokumenti = @($poslovi[0].dokumenti); $poslovi = @($poslovi[0].poslovi) }
+$dokumenti = @(); $dogadjaji = @()
+if ($poslovi.Count -eq 1 -and $poslovi[0].poslovi) { $dokumenti = @($poslovi[0].dokumenti); $dogadjaji = @($poslovi[0].dogadjaji); $poslovi = @($poslovi[0].poslovi) }
 $cfg = Get-Content $ocekivanoF -Raw -Encoding UTF8 | ConvertFrom-Json
 # v3.3.3 (I): rezultati provere po mailu (nalazi, pecat) iz <izlaz>\_Analiza\<verzija>\rezultati.jsonl
 $rezultati = @(Get-ChildItem (Join-Path $izlaz '_Analiza') -Recurse -Filter rezultati.jsonl -ErrorAction SilentlyContinue | ForEach-Object { Get-Content $_.FullName -Encoding UTF8 } | Where-Object { $_.Trim().Length -gt 0 } | ForEach-Object { $_ | ConvertFrom-Json })
@@ -54,6 +54,17 @@ function Jednako($a, $b) {
 
 $rez = @(); $palo = 0
 foreach ($s in $stavke) {
+    # v3.3.11: "dogadjaj": { "Tip": "ETD", "MestoTekst": "Vrsac", "Vreme": null } - dogadjaj sa tim poljima (null = polje prazno) mora da postoji,
+    #   "nema": true - ne sme da postoji; "uz_dokument": "048eee02*" - samo dogadjaji dokumenta tog imena (tmpDokument.ImeFajla, -like)
+    if ($s.dogadjaj) {
+        $ids = if ($s.uz_dokument) { @($dokumenti | Where-Object { $_.ImeFajla -like $s.uz_dokument } | ForEach-Object { $_.ID }) } else { $null }
+        $d = @($dogadjaji | Where-Object { $g = $_; $ok = $true; foreach ($t in $s.dogadjaj.PSObject.Properties) { if (-not (Jednako (Vrednost $g $t.Name) $t.Value)) { $ok = $false } }
+                                           if ($null -ne $ids -and -not ($ids -contains (Vrednost $g 'DokumentID'))) { $ok = $false }; $ok })
+        $st = if (($d.Count -gt 0) -ne [bool]$s.nema -and ($null -eq $ids -or $ids.Count -gt 0)) { 'OK' } else { 'PALO' }
+        if ($st -eq 'PALO') { $palo++ }
+        $rez += [pscustomobject]@{ Stavka = $s.naziv; Polje = "dogadjaj $(($s.dogadjaj.PSObject.Properties | ForEach-Object { $_.Name + '=' + $_.Value }) -join ', ')"; Ocekivano = $(if ($s.nema) { 'nema' } else { 'postoji' }); Dobijeno = "$($d.Count)"; Ishod = $st }
+        continue
+    }
     $nadjeni = @($poslovi | Where-Object { $p = $_; $ok = $true; foreach ($t in $s.trazi.PSObject.Properties) { if (-not (Jednako (Vrednost $p $t.Name) $t.Value)) { $ok = $false } }; $ok })
     if ($s.nema -and -not $s.message_id) {
         $st = if ($nadjeni.Count -eq 0) { 'OK' } else { 'PALO' }

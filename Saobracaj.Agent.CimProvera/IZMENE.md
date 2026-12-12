@@ -17,10 +17,15 @@
 - **#138:** RID poslednjeg tereta praznih neočišćenih cisterni („letzte Ladung 30 1202“, „last product“, „poslednji teret“) – Kemler/UN i sa razmakom; sam četvorocifreni broj nije RID.
 - **B3:** zbir stavki ≠ red „Ukupno“ – jedna INTERNO poruka sa oba broja (ranije dve protivrečne), prazna kola bez NHM → VRNP 9922.
 - **D1:** stavka početne teretnice nosi DokumentID svog lista (4048). **D2:** referenca ugovora („KP 42/26“, „KP3212“) nije oznaka voza za vezu spiska (UID 2676). **D3:** dopunjena teretnica u kojoj deo natovarenih kola nema neto nije potpuna (neto 0 → nepoznat).
-- **D5 (E7):** prazna r29 na nepouzdanom skenu (API je nije pročitao) samo INTERNO; r25 „tara 0“ = tara nije upisana (K5c); stanica u Srbiji iz naslova maila kada list ne daje drugi kraj (K6); citat naše poruke nije događaj (K20).
+- **D5 (E7):** prazna r29 na nepouzdanom skenu – široko pravilo povučeno (kršilo 1.1.3), važi T11: strana ispod PragSkena → NEPOUZDANO-OCR INTERNO, iznad praga GREŠKA; r25 „tara 0“ = tara nije upisana (K5c); stanica u Srbiji iz naslova maila kada list ne daje drugi kraj (K6); citat naše poruke nije događaj (K20).
 - **R2 (16 pravila iz registra):** testovi #29, #34, #51, #80, #84, #86, #111 (inicijali „G.M.I.“), #112, #119, #120, #126, #131, #133, #134 (najava na bugarskom/turskom/ćirilici; grčki/arapski/CJK → INTERNO „nepodržan jezik“).
 - **F9 / R-L398:** kolona „Kod“ (šifra stanice) nije NHM kada postoji kolona NHM (VRNP 1274).
-- **Čitač L49 → L51** (keš rezultata se osvežava). SQL ispravke 3.3.11: F1, F2, F3, F9, F10b, F12, F19, F20, F21 (`Saobracaj\Planiranje\SQL\Ispravke\Ispravka_poslova_3.3.11_F*.sql`); F16 samo predlog.
+- **K5b / R-L416:** kada je izmena Neto/Tara/Bruto odbijena (zaštita kola i masa), a ranije mase krše bruto = neto + tara (> 0,5 t i > 0,5 %), polja se prazne (osim ručno menjanih) uz istoriju i INTERNO – loše mase ne ostaju.
+- **D7 (#135):** prilozi spojenog posla (dokumenti obe grupe) idu u `<ID>\pravac1` (dolazak) i `<ID>\pravac2` (odlazak); komanda `--pravci-priloga [--suvo]` premešta postojeće priloge (pokreće korisnik; prvo `-suvo`).
+- **R-L414:** isti CUV u dva obrasca (K14) – OCR šum ispred r62 („[@2)“) se ne računa, kopija strane drugog obrasca je primerak (PRAHOVO08 neto 1.089,3 t, ne dvostruko).
+- **R-L415:** CIT 23 sken u kg – mase u redu ispod broja kola i bez razmaka za hiljade („51950“); PRAHOVO tara stavki 474,7 t (ranije 186 t).
+- **Zlatni skup:** nova vrsta stavke `dogadjaj` (polja događaja, `uz_dokument`, `nema`).
+- **Čitač L49 → L53** (keš rezultata se osvežava). SQL ispravke 3.3.11: F1, F2, F3, F9, F10b, F12, F19, F20, F21 (`Saobracaj\Planiranje\SQL\Ispravke\Ispravka_poslova_3.3.11_F*.sql`); F16 samo predlog.
 
 ## 2026-12-12 – 3.3.10: tranzit po 1.1.1, stanice premeštene teretnice, događaji (strana stanica, priloženi mail, tuđi voz), .odt, zaštita probnih podataka (ODLUKE 17.28)
 

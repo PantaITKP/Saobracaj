@@ -33,5 +33,18 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.AreEqual("pripojen", Saobracaj.Common.TmpJobsUpiti.OpisStanja("PRIPOJEN", "PRIPOJEN"));
             Assert.AreEqual("STIGLA / CEKA", Saobracaj.Common.TmpJobsUpiti.OpisStanja("STIGLA", "CEKA"));
         }
+
+        /// <summary>K3 / #119 (ETA pravac 1 i 2): sa OP_931 staro ETD (relacija) nije ni polje forme ni vidljiva kolona liste – samo ETA 1 / ETA 2.</summary>
+        [TestMethod]
+        public void K3_119_staro_ETD_nije_na_formi_ni_u_listi_kada_postoje_ETA1_ETA2()
+        {
+            var sql = Saobracaj.Common.TmpJobsUpiti.ListaJobs(true, true, true, true, true);
+            StringAssert.Contains(sql, "j.ETA1 AS [ETA 1], j.ETA2 AS [ETA 2]");
+            var forma = V3310Tests.Kod("Saobracaj", "Planiranje", "Forme", "frmTmpJobs.NoviIzgled.cs");
+            StringAssert.Contains(forma, "if (!imaEta) poljaRelacija.Datum(\"ETD\"", "polje ETD samo bez OP_931");
+            StringAssert.Contains(forma, "tabJobs.Columns[\"ETD\"].Visible = !imaEta", "kolona ETD liste sakrivena uz ETA 1 / ETA 2");
+            StringAssert.Contains(forma, "poljaRoba1.Datum(\"ETA1\"");
+            StringAssert.Contains(forma, "poljaRoba2.Datum(\"ETA2\"");
+        }
     }
 }

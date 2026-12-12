@@ -82,6 +82,13 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.IsTrue(LokalniCitac.IstiListDrugiObrazac(k505, cit));
             // druga r57 (drugi put) – i dalje drugi list
             Assert.IsFalse(LokalniCitac.IstiListDrugiObrazac(L("K-505", "3212 KP   Subotica - Kelebia", "72 14305 3212 06903"), cit));
+            // R-L414 (ponovna obrada 3.3.11, UID 3288 „NL CIM -PRAHOVO08.pdf“ str. 1 i 5): stvarne vrednosti – OCR šum „[@2)“ ispred r62 K-505
+            var cit2 = L("CIT", "ŽSR - LOKORAIL 3080\nHU Retrack Hungaria 5059\nIŽS: Kombinovani Prevoz 3212\nBratislava Pálenisko - Rusovce\nRajka - Kelebia\nSubotica - Prahovo", "56 120063\n3080 069035");
+            var k5052 = L("K-505", "ŽSR - LOKORAIL 3080\nHU Retrack Hungaria 5059\nIŽS: Kombinovani Prevoz 3212", "[@2)\n56 120063\n3080 06903");
+            Assert.IsTrue(LokalniCitac.IstiListDrugiObrazac(k5052, cit2), "šum ispred r62 nije deo identifikacije pošiljke");
+            Assert.IsTrue(LokalniCitac.IstiListDrugiObrazac(cit2, k5052));
+            Assert.IsFalse(LokalniCitac.IstiListDrugiObrazac(L("K-505", k5052.R57.Tekst, "[@2)\n56 120063\n3080 07111"), cit2), "drugi broj otpravljanja – drugi list");
+            Assert.IsFalse(LokalniCitac.IstiListDrugiObrazac(L("K-505", k5052.R57.Tekst, "56 130013\n3080 06903"), cit2), "druga stanica – drugi list");
         }
 
         /// <summary>V12 (UID 3080, Kol65.pdf): KOL-65 „izvozna stanica / uvozna stanica“ – stanice spiska iz kolona redova kola.</summary>

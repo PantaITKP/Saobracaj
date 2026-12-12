@@ -3051,13 +3051,16 @@ WHERE t.ID IN (@a, @b) AND d.TipDokumenta IN ('cim', 'cuv', 'kopija_lista')", "@
                     promene.Remove(mk);
             // v3.3.2 (C2, 2451: Tara1 571,45 sa spiska uz neto 752,6 i bruto 1.036,18): stroga invarijanta mase i za mase sa spiska – kada posle izmene
             // bruto ≠ neto + tara, nijedna masa grupe se ne upisuje (ni samo tara), uz INTERNO
-            foreach (var (kol, zasto) in ZastitaKolaIMasa(stari, p.V, promene, gx => KolaAktivneTeretnice(jobId, gx)).ToList())
+            var zastitaS = ZastitaKolaIMasa(stari, p.V, promene, gx => KolaAktivneTeretnice(jobId, gx)).ToList();
+            foreach (var (kol, zasto) in zastitaS)
             {
                 if (!promene.Remove(kol)) continue;
                 Istorija(jobId, tid, kol, Tekst(stari.TryGetValue(kol, out var s0) ? s0 : null), Tekst(p.V[kol]), dokId, razlog, PodaciPosla.Skrati("nije upisano: " + zasto, 400));
                 var poruka = "Posao " + jobId + ": " + zasto + " – mase sa spiska nisu upisane, ostaju ranije vrednosti; proveriti.";
                 if (!ishod.Interno.Contains(poruka)) ishod.Interno.Add(poruka);
             }
+            // v3.3.11 (K5b): „ostaju ranije vrednosti“ samo kada su ranije mase dosledne – inače polja prazna + INTERNO
+            IsprazniLoseMase(jobId, stari, p, zastitaS, rucno, dokId, razlog, ishod);
             if (promene.Count == 0) return;
             foreach (var po in p.Poreklo) if (po.Rubrika != "istorija") po.Rubrika = "spisak";
             PrimeniPromene(jobId, stari, p, promene, rucno, dokId, razlog, null);

@@ -683,13 +683,18 @@ namespace Saobracaj.Agent.CimProvera.Tests
         [TestMethod]
         public void D5_prazna_r29_na_nepouzdanom_skenu_samo_interno()
         {
-            var s = new Scenario { IzvorCim = "ocr" }; s.C.R29 = new MestoDatum();
+            // D5 / E7 (3.3.7: UID 423, 668): prazna r29 na NEPOUZDANOM skenu (strana ispod Motor.PragSkena) – ne GREŠKA pošiljaocu, nego INTERNO red
+            // „Nepouzdano pročitane rubrike … 29 – proveriti ručno“
+            var s = new Scenario { IzvorCim = "ocr" }; s.C.PouzdanostStrane = 0.70; s.C.R29 = new MestoDatum();
             var r = Proveri(s);
-            var n = Svi(r).Where(x => x.Pravilo == "R29").ToList();
-            Assert.IsTrue(n.Count > 0, "nalaz postoji (INTERNO)");
-            Assert.IsTrue(n.All(x => x.SamoInterno && x.Tezina == Tezina.Info), string.Join(" | ", n.Select(x => x.Tezina + " " + x.Tekst)));
-            var a = new Scenario { IzvorCim = "ocr" }; a.C.R29 = new MestoDatum(); a.C.ApiRubrike.Add("29");
-            Assert.IsTrue(Svi(Proveri(a)).Any(x => x.Pravilo == "R29" && !x.SamoInterno), "API je pročitao praznu r29 – prijavljuje se pošiljaocu");
+            Assert.IsFalse(Svi(r).Any(x => x.Pravilo == "R29" && !x.SamoInterno), "nema GREŠKE R29 pošiljaocu");
+            var n = Svi(r).Where(x => x.Pravilo == "NEPOUZDANO-OCR").ToList();
+            Assert.AreEqual(1, n.Count);
+            Assert.IsTrue(n[0].SamoInterno);
+            StringAssert.Contains(n[0].Tekst, "29");
+            // pouzdan sken: prazna obavezna rubrika je GREŠKA (1.1.3, 8.12.) – Holcim_opet, Cim_vo1621
+            var a = new Scenario { IzvorCim = "ocr" }; a.C.PouzdanostStrane = 0.86; a.C.R29 = new MestoDatum();
+            Assert.IsTrue(Svi(Proveri(a)).Any(x => x.Pravilo == "R29" && x.Tezina == Tezina.Greska && !x.SamoInterno), "prazna r29 na pouzdanom skenu – GREŠKA");
         }
 
         [TestMethod]
