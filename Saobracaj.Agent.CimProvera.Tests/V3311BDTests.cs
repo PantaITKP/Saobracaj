@@ -121,5 +121,20 @@ namespace Saobracaj.Agent.CimProvera.Tests
             var kola = new List<(string, string)> { ("BrojKola1", "isti list sabran dvaput") };
             Assert.AreEqual(0, UpisUBazu.MaseZaPraznjenje(losi, kola).Count, "zaštita samo broja kola ne briše mase");
         }
+
+        /// <summary>D5 / K6 (3.3.7, posao 3700 „Šid (Kukujevci)“): jedna srpska stanica koja nije granična iz naslova maila; dve srpske stanice ili samo granična → ništa.</summary>
+        [TestMethod]
+        public void D5_K6_srpska_stanica_iz_naslova()
+        {
+            var s = new Sifarnici();
+            s.Stanice.Add(new StanicaZapis { Id = 320, Opis = "Šid", Drzava = "SRB", Granicna = true });
+            s.Stanice.Add(new StanicaZapis { Id = 340, Opis = "Kukujevci", Drzava = "SRB" });
+            s.Stanice.Add(new StanicaZapis { Id = 230, Opis = "Novi Sad", Drzava = "SRB" });
+            s.Stanice.Add(new StanicaZapis { Id = 1560, Opis = "Casarsa", Drzava = "IT" });
+            var pk = new Poklapanje(s.Pripremi());
+            Assert.AreEqual(340, PosaoIzDokumenata.SrpskaStanicaIzNaslova(pk, "RE: Najava voza Šid (Kukujevci) - Casarsa")?.Id);
+            Assert.IsNull(PosaoIzDokumenata.SrpskaStanicaIzNaslova(pk, "Novi Sad - Kukujevci"), "dve srpske stanice – ništa");
+            Assert.IsNull(PosaoIzDokumenata.SrpskaStanicaIzNaslova(pk, "Najava voza Šid - Casarsa"), "samo granična – ništa");
+        }
     }
 }
