@@ -2855,10 +2855,6 @@ OUTPUT INSERTED.ID VALUES (@j, @b, 1, 0, 0, 0, @kor, @nap, 0, @d, 1, @ks, @kp, @
         }
 
         /// <summary>
-        /// v3.3.3 (A2, A3): nova verzija nije bar jednako dobra – postojeće stavke ostaju; novi spisak popunjava samo prazna polja po broju kola, a broj kola
-        /// koji postojeći izvor nije mogao da upiše (neispravna kontrolna cifra, zapis u istoriji) dobija ispravan broj iz novog spiska na istom mestu.
-        /// </summary>
-        /// <summary>
         /// v3.3.10 (B5, 3703): neto istih kola (oba spiska imaju neto) se razlikuje za više od 1 % – poruka sa obe vrednosti (upisan ostaje zadržani spisak); null kada
         /// nema zajedničkih kola sa netom ili je razlika ≤ 1 %. Zahtev za OM nije izvor masa (#67) – zato se samo javlja. Čista funkcija (test V3310 B5).
         /// </summary>
@@ -2874,6 +2870,10 @@ OUTPUT INSERTED.ID VALUES (@j, @b, 1, 0, 0, 0, @kor, @nap, 0, @d, 1, @ks, @kp, @
                    + " % > 1 %) – upisan ostaje „" + imeStarog + "“; proveriti ručno.";
         }
 
+        /// <summary>
+        /// v3.3.3 (A2, A3): nova verzija nije bar jednako dobra – postojeće stavke ostaju; novi spisak popunjava samo prazna polja po broju kola, a broj kola
+        /// koji postojeći izvor nije mogao da upiše (neispravna kontrolna cifra, zapis u istoriji) dobija ispravan broj iz novog spiska na istom mestu.
+        /// </summary>
         private (int dopunjeno, int ispravljeno) DopuniPostojecuTeretnicu(int tid, int? jobId, List<StavkaVrednosti> nove, Dictionary<string, Dictionary<string, object>> stare, int? dokId, string izvor)
         {
             int dopunjeno = 0, ispravljeno = 0;
@@ -3030,6 +3030,9 @@ VALUES (@rb, @t, @bk, @s, @o, @du, @ta, @ne, 0, 0, 0, 0, 0, @v, @rid, @pr, 0, 0,
         /// <summary>v3.3.7 (K24): uputna stanica pročitana sa spiska teretnice (ID teretnice → ID stanice) – ima prednost nad uputnom posla za stavke te teretnice.</summary>
         private readonly Dictionary<int, int> uputnaSpiska = new Dictionary<int, int>();
 
+        /// <summary>v3.3.10 (C1, code-review): stavke teretnice grupe 2 tranzita su povratak (suprotan smer) – stanice lista povratka se ne prepisuju stanicama posla.</summary>
+        internal static bool PovratakTranzitaStavke(int? grupa, string vrsta) => grupa == 2 && vrsta == "TRANZIT";
+
         private void StaniceTeretnice(int jobId, int tid)
         {
             var kljuc = Skalar("SELECT KljucPosiljke FROM planiranje.tmpJobs WHERE ID = @j", "@j", jobId) as string ?? "";
@@ -3043,6 +3046,18 @@ VALUES (@rb, @t, @bk, @s, @o, @du, @ta, @ne, 0, 0, 0, 0, 0, @v, @rid, @pr, 0, 0,
             var g0 = Skalar("SELECT Grupa FROM planiranje.tmpTeretnica WHERE ID = @t", "@t", tid);
             var (od, @do) = DeoPutaTeretnice(g0 == null || g0 is DBNull ? (int?)null : Convert.ToInt32(g0), j.TryGetValue("VrstaPosla", out var vp) ? vp as string : null,
                 j.TryGetValue("StanjeGrupe1", out var sg1) ? sg1 as string : null, j.TryGetValue("StanjeGrupe2", out var sg2) ? sg2 as string : null, I("Stanica1ID"), I("Stanica2ID"), I("Stanica3ID"));
+            // code-review 3.3.10 (C1): grupa 2 spojenog tranzita je povratak – izvozna/uputna/uvozna stavki su stanice lista povratka (upisane pre spajanja);
+            // prazne se popunjavaju obrnuto od posla (otpravna povratka = uputna prvog prolaza)
+            var povratakTranzita = PovratakTranzitaStavke(g0 == null || g0 is DBNull ? (int?)null : Convert.ToInt32(g0), j.TryGetValue("VrstaPosla", out var vp2) ? vp2 as string : null);
+            if (povratakTranzita)
+            {
+                Izvrsi(@"UPDATE planiranje.tmpTeretnica SET StanicaOd = @od, StanicaDo = @do WHERE ID = @t;
+UPDATE s SET Otpravna = @od, Izvozna = ISNULL(s.Izvozna, j.UputnaID), Uputna = ISNULL(s.Uputna, COALESCE(j.OtpravnaID, @do)), Uvozna = ISNULL(s.Uvozna, j.OtpravnaID),
+    Dokument = ISNULL(s.Dokument, @dok), VRNP = ISNULL(s.VRNP, @nhm)
+FROM planiranje.tmpTeretnicaStavke s JOIN planiranje.tmpTeretnica t ON t.ID = s.BrojTeretnice JOIN planiranje.tmpJobs j ON j.ID = t.JobID
+WHERE t.ID = @t;", "@t", tid, "@od", (object)od ?? DBNull.Value, "@do", (object)@do ?? DBNull.Value, "@dok", otp.Success ? (object)otp.Groups[1].Value : DBNull.Value, "@nhm", nhm.Length > 0 ? (object)nhm : DBNull.Value);
+            }
+            else
             Izvrsi(@"UPDATE planiranje.tmpTeretnica SET StanicaOd = @od, StanicaDo = @do WHERE ID = @t;
 UPDATE s SET Otpravna = @od, Uputna = CASE WHEN up.BrojKola IS NOT NULL AND s.Uputna IS NOT NULL THEN s.Uputna ELSE COALESCE(@upSp, j.UputnaID, @do) END, Izvozna = j.OtpravnaID,
     Uvozna = CASE WHEN up.BrojKola IS NOT NULL AND s.Uputna IS NOT NULL THEN s.Uputna ELSE COALESCE(@upSp, j.UputnaID) END, Dokument = ISNULL(s.Dokument, @dok), VRNP = ISNULL(s.VRNP, @nhm)

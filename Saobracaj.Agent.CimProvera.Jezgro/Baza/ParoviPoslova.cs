@@ -527,12 +527,12 @@ namespace Saobracaj.Agent.CimProvera.Baza
             };
         }
 
-        /// <summary>v3.3.10 (C1): spajanje tranzita – uzajamno jedini kandidati (KandidatiTranzita) garantuju da ista kola ne ostaju u drugom aktivnom tranzitu.</summary>
-        private bool SpojiTranzitSaProverom(int keep, int drop, string opis, IshodUpisa ishod)
-        {
-            SpojiTranzit(keep, drop, opis, ishod);
-            return true;
-        }
+        /// <summary>
+        /// v3.3.10 (C1): spajanje tranzita – uzajamno jedini kandidati (KandidatiTranzita) isključuju drugi tranzit; posle spajanja (code-review) ista kola ne smeju
+        /// ostati aktivna u trećem poslu bilo koje vrste (dolazak/odlazak/nepotpun) – inače ROLLBACK do tačke čuvanja i INTERNO (isto kao SpojiSaProverom).
+        /// </summary>
+        private bool SpojiTranzitSaProverom(int keep, int drop, string opis, IshodUpisa ishod) =>
+            SaProveromKola(keep, drop, opis, ishod, () => SpojiTranzit(keep, drop, opis, ishod));
 
         /// <summary>
         /// v3.3.10 (C1): plan spajanja tranzita – grupa 1 povratka (<paramref name="d"/>) postaje grupa 2 posla koji ostaje (<paramref name="k"/>): kolone grupe,
@@ -545,13 +545,14 @@ namespace Saobracaj.Agent.CimProvera.Baza
             object V(IDictionary<string, object> r, string c) => r.TryGetValue(c, out var v) ? v : null;
             var ruc = new HashSet<string>(rucno ?? new HashSet<string>(), StringComparer.OrdinalIgnoreCase);
             var postavi = new Dictionary<string, object>();
-            foreach (var c in KoloneGrupeSpoj.Concat(new[] { "PosiljalacID", "PrimalacID", "NapomenaKorisnika" }))
+            // code-review 3.3.10: i ETA povratka (ETA1 → ETA2, 1.1.7) – posao povratka postaje PRIPOJEN, pa bi se ETA izgubila
+            foreach (var c in KoloneGrupeSpoj.Concat(new[] { "PosiljalacID", "PrimalacID", "NapomenaKorisnika", "ETA" }))
             {
                 var cilj = c + "2";
                 if (!k.ContainsKey(cilj) || ruc.Contains(cilj)) continue;
                 var v = V(d, c + "1");
                 if (Prazno(v)) continue;
-                if (c == "NapomenaKorisnika" && !Prazno(V(k, cilj))) continue;
+                if ((c == "NapomenaKorisnika" || c == "ETA") && !Prazno(V(k, cilj))) continue;
                 postavi[cilj] = v;
             }
             foreach (var c in ZajednickeKolone.Where(c => k.ContainsKey(c) && d.ContainsKey(c) && !ruc.Contains(c)))
@@ -664,17 +665,21 @@ namespace Saobracaj.Agent.CimProvera.Baza
         /// v3.3.7 (A4, A5): spajanje u tački čuvanja transakcije – posle spajanja ista kola ne smeju biti aktivna u dve grupe dva posla; ako jesu, spajanje se
         /// vraća (ROLLBACK do tačke čuvanja) i šalje se INTERNO. Svako noćno spajanje ide u INTERNO (SpojiPoslove).
         /// </summary>
-        private bool SpojiSaProverom(int keep, int drop, int g, string opis, IshodUpisa ishod, bool nocna)
+        private bool SpojiSaProverom(int keep, int drop, int g, string opis, IshodUpisa ishod, bool nocna) =>
+            SaProveromKola(keep, drop, opis, ishod, () => SpojiPoslove(keep, drop, g, opis, ishod));
+
+        private bool SaProveromKola(int keep, int drop, string opis, IshodUpisa ishod, Action spoji)
         {
-            var nInt = ishod.Interno.Count; var nPro = ishod.Promene.Count; var nIzm = ishod.IzmenjenihPoslova;
+            var nInt = ishod.Interno.Count; var nPro = ishod.Promene.Count; var nIzm = ishod.IzmenjenihPoslova; var nSp = ishod.SpajanjaParova.Count;
             var biloNovi = noviPosloviMaila.Contains(drop); int? grDok = grupaDokumenata.TryGetValue(drop, out var gd) ? gd : (int?)null;
             Izvrsi("SAVE TRANSACTION par_spajanje");
-            SpojiPoslove(keep, drop, g, opis, ishod);
+            spoji();
             var inv = KolaUTrecemPoslu(new[] { keep, drop }, 1, KolaGrupePosla(keep, 1).ToList()) ?? KolaUTrecemPoslu(new[] { keep, drop }, 2, KolaGrupePosla(keep, 2).ToList());
             if (inv == null) return true;
             Izvrsi("ROLLBACK TRANSACTION par_spajanje");
             ishod.Interno.RemoveRange(nInt, ishod.Interno.Count - nInt);
             ishod.Promene.RemoveRange(nPro, ishod.Promene.Count - nPro);
+            ishod.SpajanjaParova.RemoveRange(nSp, ishod.SpajanjaParova.Count - nSp);
             ishod.IzmenjenihPoslova = nIzm;
             if (biloNovi) noviPosloviMaila.Add(drop);
             if (grDok.HasValue) grupaDokumenata[drop] = grDok.Value;

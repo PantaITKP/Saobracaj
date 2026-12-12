@@ -72,16 +72,18 @@ namespace Saobracaj.Agent.CimProvera.Baza
         {
             var kand = sviKandidati.Where(k =>
             {
-                if (o.Vrsta == "TRANZIT") { if (k.Otpravna != o.Otpravna || k.Uputna != o.Uputna) return false; }
+                bool relacijaPotvrdjena;   // code-review 3.3.10: posao bez kola (široki prozor) samo kada je i druga strana relacije poznata i ista
+                if (o.Vrsta == "TRANZIT") { if (k.Otpravna != o.Otpravna || k.Uputna != o.Uputna) return false; relacijaPotvrdjena = k.Otpravna.HasValue && k.Uputna.HasValue; }
                 else
                 {
                     if (!o.Stanica2.HasValue || cvor(k.Stanica2) != cvor(o.Stanica2)) return false;
                     var druga = o.Grupa == 2 ? o.Uputna : o.Otpravna; var drugaK = o.Grupa == 2 ? k.Uputna : k.Otpravna;
                     if (druga.HasValue && drugaK.HasValue && druga != drugaK) return false;
+                    relacijaPotvrdjena = druga.HasValue && drugaK.HasValue;
                 }
                 if (s.Voz.Length > 0 && k.Voz.Length > 0 && !string.Equals(s.Voz.TrimEnd('E', 'F'), k.Voz.TrimEnd('E', 'F'), StringComparison.OrdinalIgnoreCase)) return false;
                 return k.Prepiska || (k.Datum.HasValue && Math.Abs((k.Datum.Value - datum).TotalDays) <= 3)
-                       || (k.BezKola && !k.IzNajave && k.Datum.HasValue && primljeno.HasValue && k.Datum.Value >= primljeno.Value.AddDays(-3) && k.Datum.Value <= datum.AddDays(3));
+                       || (k.BezKola && relacijaPotvrdjena && !k.IzNajave && k.Datum.HasValue && primljeno.HasValue && k.Datum.Value >= primljeno.Value.AddDays(-3) && k.Datum.Value <= datum.AddDays(3));
             }).ToList();
             if (kand.Count == 0) return (null, "", false);
             foreach (var grupa in new[] { kand.Where(k => k.Prepiska).ToList(), kand.Where(k => k.IzNajave).ToList(), kand.Where(k => !k.IzNajave).ToList() })

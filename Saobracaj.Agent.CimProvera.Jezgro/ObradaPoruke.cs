@@ -198,7 +198,7 @@ namespace Saobracaj.Agent.CimProvera
         }
 
         /// <summary>v3.3.10 (E2, #146): priloženi mailovi (message/rfc822) – naslov i telo (prvi nivo).</summary>
-        internal static IEnumerable<(string naslov, string telo)> PrilozeniMailovi(MimeMessage m)
+        internal static IEnumerable<(string naslov, string telo, DateTimeOffset? datum)> PrilozeniMailovi(MimeMessage m)
         {
             var vidjeni = new HashSet<MimeMessage>();
             foreach (var mp in m.Attachments.OfType<MessagePart>().Concat(m.BodyParts.OfType<MessagePart>()))
@@ -206,8 +206,20 @@ namespace Saobracaj.Agent.CimProvera
                 {
                     string telo;
                     try { telo = TeloMaila(mp.Message); } catch { continue; }
-                    yield return (mp.Message.Subject ?? "", telo ?? "");
+                    yield return (mp.Message.Subject ?? "", telo ?? "", mp.Message.Date == DateTimeOffset.MinValue ? (DateTimeOffset?)null : mp.Message.Date);
                 }
+        }
+
+        /// <summary>
+        /// v3.3.10 (E2, code-review): događaj iz priloženog (obično starijeg) maila – broj voza i ID najave se ne uzimaju (drugi obrt), svi ostali imaju
+        /// pouzdanost najviše 55 (ne menjaju posao, samo se beleže). Vraća null kada se događaj ne uzima.
+        /// </summary>
+        internal static Radionica.Dogadjaj DogadjajPrilozenog(Radionica.Dogadjaj d)
+        {
+            if (d == null || d.Tip == "BROJ_VOZA" || d.Tip == "ID_NAJAVE") return null;
+            d.Pouzdanost = Math.Min(d.Pouzdanost, 55);
+            d.Recenica = "[priloženi mail] " + d.Recenica;
+            return d;
         }
 
         internal static string TeloMaila(MimeMessage m)
@@ -250,14 +262,10 @@ namespace Saobracaj.Agent.CimProvera
                 var dog = Radionica.IzvlacenjeDogadjaja.Izvuci(m.Subject, TeloMaila(m), m.Date, domen1, StanicaPoNazivu);
                 // v3.3.10 (E2, #146, UID 3120): priloženi mail (message/rfc822) se čita kao mail – naslov i telo; vremenski događaji iz njega imaju pouzdanost
                 // najviše 55 (ne menjaju polje ETA posla – priloženi mail je obično stariji)
-                foreach (var (pn, pt) in PrilozeniMailovi(m))
-                    foreach (var d in Radionica.IzvlacenjeDogadjaja.Izvuci(pn, pt, m.Date, "", StanicaPoNazivu))
-                        if (!dog.Any(x => x.Tip == d.Tip && x.Vrednost == d.Vrednost && x.VremeTekst == d.VremeTekst))
-                        {
-                            if (d.Tip == "ETA" || d.Tip == "ETD" || d.Tip == "DOLAZAK" || d.Tip == "POLAZAK") d.Pouzdanost = Math.Min(d.Pouzdanost, 55);
-                            d.Recenica = "[priloženi mail] " + d.Recenica;
+                foreach (var (pn, pt, pd) in PrilozeniMailovi(m))
+                    foreach (var d0 in Radionica.IzvlacenjeDogadjaja.Izvuci(pn, pt, pd ?? m.Date, "", StanicaPoNazivu))
+                        if (!dog.Any(x => x.Tip == d0.Tip && x.Vrednost == d0.Vrednost && x.VremeTekst == d0.VremeTekst) && DogadjajPrilozenog(d0) is Radionica.Dogadjaj d)
                             dog.Add(d);
-                        }
                 rez.Dogadjaji = dog;
             }
             catch (Exception ex) { log?.Upozorenje("  događaji iz teksta maila nisu izdvojeni: " + ex.Message); }

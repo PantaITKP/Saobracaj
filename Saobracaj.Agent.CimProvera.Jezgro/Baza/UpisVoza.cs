@@ -1303,10 +1303,15 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
             {
                 if (stari0.VrstaLista.Length > 0 && novi0.VrstaLista.Length > 0 && stari0.VrstaLista != novi0.VrstaLista) promeneVrste.Add((stari0.VrstaLista, novi0.VrstaLista, DokZapisa(kolonaTl)));
             }
+            // v3.3.10 (C1, code-review): posao koji je spojen tranzit (oba smera) – granice posla za nov list povratka
+            var zt = id.HasValue ? Red("SELECT VrstaPosla, StanjeGrupe2, Stanica1ID, Stanica3ID FROM planiranje.tmpJobs WHERE ID = @id", "@id", id.Value) : null;
+            int? ZtI(string k) => zt != null && zt.TryGetValue(k, out var v) && v is int i ? i : (int?)null;
+            var ztOba = zt != null && TranzitObaSmera(zt.TryGetValue("VrstaPosla", out var ztv) ? ztv as string : null, zt.TryGetValue("StanjeGrupe2", out var zts) ? zts as string : null);
             foreach (var l in voz.Listovi)
             {
                 var z = ZapisTl.Iz(l); z.Povratak = povratak;
                 if (tl.TryGetValue(KolonaTl(z.Kljuc), out var tr0) && PovratakTranzitaOstaje(tr0, z)) z.Smer = 2;   // v3.3.10 (C1)
+                else if (z.VrstaLista == "TRANZIT" && z.Smer != 2 && PovratakPoGranicama(ztOba, ZtI("Stanica1ID"), ZtI("Stanica3ID"), l.Stanica1, l.Stanica3)) z.Smer = 2;
                 if (tl.TryGetValue(KolonaTl(z.Kljuc), out var isti0) && !noviKljucevi.Contains(KolonaTl(z.Kljuc)))
                 {
                     if (isti0.GrupaPosla == z.GrupaPosla) verzije.Add(z.Kljuc);
@@ -1867,10 +1872,6 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
         /// <summary>v3.2: grupa (1/2) poslednjeg voza upisanog u posao u ovom mailu – za Grupa u tmpJobsDogadjaj.</summary>
         internal readonly Dictionary<int, int> grupaDokumenata = new Dictionary<int, int>();
 
-        /// <summary>
-        /// v3.2 (tačka 2.2): VrstaPosla i stanje grupa iz zapisa TL. Tranzit i domaći: samo grupa 1, grupa 2 NIJE_POTREBNA.
-        /// Obe grupe: „&lt;obrazac grupe 1&gt;-&lt;obrazac grupe 2&gt;“ (CIM ako grupa ima bar jedan CIM, inače CUV); jedna grupa: NEPOTPUN.
-        /// </summary>
         /// <summary>v3.3.10 (C1, 3697 posle F7 3.3.9): tranzit koji već drži oba smera (grupa 2 STIGLA) – sledeći dokument ne vraća NIJE_POTREBNA i ne briše grupu 2.</summary>
         internal static bool TranzitObaSmera(string staraVrsta, string staroStanje2) => staraVrsta == "TRANZIT" && staroStanje2 == "STIGLA";
 
@@ -1878,13 +1879,25 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
         internal static bool PovratakTranzitaOstaje(ZapisTl stari, ZapisTl novi) =>
             stari != null && novi != null && stari.Smer == 2 && stari.VrstaLista == "TRANZIT" && novi.VrstaLista == "TRANZIT" && novi.Smer != 2;
 
+        /// <summary>
+        /// v3.3.10 (C1, code-review): nov tranzitni list (drugi ključ) u posao spojenog tranzita – granice zamenjene u odnosu na posao (ulaz = Stanica3 posla,
+        /// izlaz = Stanica1 posla) znače povratak (smer 2, grupa 2), ne prvi prolaz.
+        /// </summary>
+        internal static bool PovratakPoGranicama(bool tranzitObaSmera, int? s1Posla, int? s3Posla, int? s1Lista, int? s3Lista) =>
+            tranzitObaSmera && TranzitSuprotanSmer(s1Posla, s3Posla, s1Lista, s3Lista);
+
+        /// <summary>
+        /// v3.2 (tačka 2.2): VrstaPosla i stanje grupa iz zapisa TL. Tranzit i domaći: samo grupa 1, grupa 2 NIJE_POTREBNA (spojen tranzit: grupa 2 = povratak).
+        /// Obe grupe: „&lt;obrazac grupe 1&gt;-&lt;obrazac grupe 2&gt;“ (CIM ako grupa ima bar jedan CIM, inače CUV); jedna grupa: NEPOTPUN.
+        /// </summary>
         internal static (string vrsta, string stanje1, string stanje2) VrstaPosla(List<List<ZapisTl>> grupe)
         {
             var g1 = grupe.Count > 0 ? grupe[0] : new List<ZapisTl>(); var g2 = grupe.Count > 1 ? grupe[1] : new List<ZapisTl>();
             // v3.2.1 (tačka 1, TIK): vrsta po VEĆINI listova grupe 1 – jedan loše pročitan list („tranzit“) ne menja dolazak u tranzit
             bool Vecina(string v) => g1.Count > 0 && g1.Count(z => z.VrstaLista == v) * 2 > g1.Count;
-            // v3.3.10 (C1, #16): spojen tranzit drži oba smera – povratak (zapisi smera 2) je grupa 2
-            if (Vecina("TRANZIT")) return ("TRANZIT", "STIGLA", g2.Count > 0 ? "STIGLA" : "NIJE_POTREBNA");
+            // v3.3.10 (C1, #16): spojen tranzit drži oba smera – povratak (tranzitni list smera 2) je grupa 2; pogrešno pročitan list odlaska u tranzitu
+            // nije povratak (code-review) – grupa 2 ostaje NIJE_POTREBNA
+            if (Vecina("TRANZIT")) return ("TRANZIT", "STIGLA", g2.Any(z => z.VrstaLista == "TRANZIT" && z.Smer == 2) ? "STIGLA" : "NIJE_POTREBNA");
             if (Vecina("DOMACI")) return ("DOMACI", "STIGLA", "NIJE_POTREBNA");
             string Obr(List<ZapisTl> g) => g.Any(z => string.Equals(z.Obrazac, "CIM", StringComparison.OrdinalIgnoreCase)) ? "CIM" : g.Any(z => string.Equals(z.Obrazac, "CUV", StringComparison.OrdinalIgnoreCase)) ? "CUV" : g.All(z => z.Prazna) ? "CUV" : "CIM";
             var s1 = g1.Count > 0 ? "STIGLA" : "CEKA"; var s2 = g2.Count > 0 ? "STIGLA" : "CEKA";
