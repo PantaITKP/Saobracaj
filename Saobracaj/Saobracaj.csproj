@@ -1296,6 +1296,19 @@
     <Compile Include="Dokumenta\frmZarade.Designer.cs">
       <DependentUpon>frmZarade.cs</DependentUpon>
     </Compile>
+    <Compile Include="Dokumenta\frmPregledUcinka.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Dokumenta\frmUcinakGantogram.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Dokumenta\frmUcinakDashboard.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Dokumenta\UcinakDashboard.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="Dokumenta\UcinakPodaci.cs" />
     <Compile Include="Dokumenta\Insert1ReportGO.cs" />
     <Compile Include="Dokumenta\InsertAktivnostiArhiva.cs" />
     <Compile Include="Dokumenta\InsertAutomobiliDokumenta.cs" />

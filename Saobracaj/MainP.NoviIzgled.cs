@@ -44,6 +44,7 @@ namespace Saobracaj
             DodajTaskove();
             DodajJobs();
             DodajPonude();
+            DodajPregledUcinka();
             UrediTransport();
             UrediAdministraciju();
             UcitajStavkeIzRibona();
@@ -117,6 +118,23 @@ namespace Saobracaj
                 if (forma.Pravo) OtvoriUnutar(forma); else forma.Dispose();
             };
             toolStripEx10.Items.Insert(toolStripEx10.Items.IndexOf(toolStripButton139) + 1, dugme);
+        }
+
+        // Evidencija rada: pregled ucinka stoji odmah posle "Izvestaj zarade", sa istim pravom pristupa.
+        private void DodajPregledUcinka()
+        {
+            foreach (ToolStripButton posle in new[] { toolStripButton68, toolStripButton76 })
+            {
+                ToolStrip grupa = posle.Owner;
+                if (grupa == null) continue;
+                var dugme = new ToolStripButton("Pregled ucinka") { DisplayStyle = ToolStripItemDisplayStyle.Text };
+                dugme.Click += (s, e) =>
+                {
+                    if (Korisnik != "admin") { MessageBox.Show("Nemate prava za pristup ovoj formi"); return; }
+                    OtvoriUnutar(new Dokumenta.frmPregledUcinka());
+                };
+                grupa.Items.Insert(grupa.Items.IndexOf(posle) + 1, dugme);
+            }
         }
 
         // Transport / Planiranje, prvo dugme: JOBS (posao koji zamenjuje najavu u planiranju).
