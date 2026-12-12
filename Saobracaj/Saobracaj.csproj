@@ -2388,6 +2388,10 @@
     <Compile Include="Planiranje\Podaci\PonudeFaktureRepo.cs" />
     <Compile Include="Planiranje\Podaci\PonudeLargoRepo.cs" />
     <Compile Include="Planiranje\Podaci\PonudaUNarudzbinuRepo.cs" />
+    <Compile Include="Planiranje\Podaci\FaktureLargoRepo.cs" />
+    <Compile Include="Planiranje\Podaci\LargoUpis.cs" />
+    <Compile Include="Planiranje\Pravila\FakturaObracun.cs" />
+    <Compile Include="Planiranje\Modeli\FakturaPredlog.cs" />
     <Compile Include="Planiranje\Podaci\LargoDokumentiRepo.cs" />
     <Compile Include="Planiranje\Podaci\VazecePorudzbineRepo.cs" />
     <Compile Include="Planiranje\Podaci\MaticniPodaciRepo.cs" />
@@ -2700,6 +2704,16 @@
     </Compile>
     <Compile Include="Planiranje\Forme\frmOPPonudaUNarudzbinu.NoviIzgled.cs">
       <DependentUpon>frmOPPonudaUNarudzbinu.cs</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Planiranje\Forme\frmOPFakture.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Planiranje\Forme\frmOPFakture.Designer.cs">
+      <DependentUpon>frmOPFakture.cs</DependentUpon>
+    </Compile>
+    <Compile Include="Planiranje\Forme\frmOPFakture.NoviIzgled.cs">
+      <DependentUpon>frmOPFakture.cs</DependentUpon>
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="Planiranje\Forme\frmOPLargoDokumenti.cs">
