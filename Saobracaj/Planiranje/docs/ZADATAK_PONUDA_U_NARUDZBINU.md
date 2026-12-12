@@ -91,7 +91,7 @@ Izvor pravila Larga su ekrani `ponudba.bdf` i `narocilo.bdf` (korisnik ih ima; a
 
 ## 4. SQL
 
-### 4.1 `SQL/OP_056_PonudaUNarudzbinu.sql` (menja bazu, idempotentna)
+### 4.1 `SQL/OP_073_PonudaUNarudzbinu.sql` (menja bazu, idempotentna)
 - Upis forme `frmOPPonudaUNarudzbinu` (naziv „Prodaja - Ponude u porudžbinu“) u `dbo.Forme`, sa istim pravima grupa kao `frmOPPonude` – isti obrazac kao `OP_035` (zaključavanje `TABLOCKX`, samo dodavanje, poništavanje u komentaru na dnu).
 - Parametar `NARUDZBINA_IZ_PONUDE_UPIS = 0` u `planiranje.OP_Parametri` (isti oblik kao `OP_042`): 0 = samo probni upis, 1 = stvarni upis posle potvrde.
 

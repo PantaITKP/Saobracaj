@@ -223,7 +223,7 @@ namespace Saobracaj.Agenti_jobs
 
     // Upis centralnog pregleda: tabele se pune sadržajem fajla. Red koji je postojao i pre uvoza (isto mesto i isti ID voza,
     // ili isto mesto, uputna i vagoni) zadržava vreme unosa, a vreme izmene samo ako se nije promenio; inače je to vreme uvoza.
-    // Tako „Potrebna akcija“ na mapi i dalje računa koliko dugo stavka stoji.
+    // Tako oblačić na mapi i dalje pokazuje kada je stavka uneta.
     public static class CentralniPregledUvoz
     {
         private static readonly string[] KoloneMreze = OperationsRepository.EditableTables["OperativniPlanMreza"];

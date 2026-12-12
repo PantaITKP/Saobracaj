@@ -17,6 +17,8 @@ namespace Saobracaj.Planiranje.Pravila
         internal decimal? Km;
         internal int? DolazakMin;
         internal DateTime? Stize;
+        // Kraj prethodnog taska ili posla lokomotive; prazno kad je slobodna odmah (ručna lokacija, GPS, matična stanica).
+        internal DateTime? SlobodnaOd;
         internal int KasniMin;
         internal bool Zauzeta;
         internal string Zauzetost;
@@ -98,7 +100,7 @@ namespace Saobracaj.Planiranje.Pravila
                 else { c.VucaOdgovara = true; c.NapomenaVuce = ""; }
 
                 // Lokacija u vreme polaska: kraj poslednjeg taska ili posla pre polaska, inače ručno uneta stanica (u putu, rasformirana),
-                // inače GPS, inače matična stanica.
+                // inače GPS, inače trenutna stanica uneta pre planiranja (bez GPS-a), inače matična stanica.
                 TaskOP preTask = drugi.Where(x => x.Lokomotive.Any(y => y.LokomotivaID == l.ID) && x.Do.HasValue && x.Do.Value <= polazak)
                     .OrderByDescending(x => x.Do.Value).FirstOrDefault();
                 ZauzetostLok prePosao = k.Kalendar.Where(z => z.LokomotivaID == l.ID && z.Vrsta == "POSAO" && z.Do <= polazak && !(z.PosaoID.HasValue && posloviTaska.Contains(z.PosaoID.Value)))
@@ -122,9 +124,15 @@ namespace Saobracaj.Planiranje.Pravila
                 {
                     c.StanicaID = g.StanicaID; slobodnaOd = null; c.IzvorLokacije = "GPS";
                 }
+                // Pravilo 8.19: bez GPS-a stanica uneta pre planiranja (OP_072), pre matične stanice.
+                else if (l.TrenutnaStanicaID.HasValue && bezKasnijegPlana)
+                {
+                    c.StanicaID = l.TrenutnaStanicaID; slobodnaOd = null; c.IzvorLokacije = "Trenutna stanica (ručno)";
+                }
                 if (!c.StanicaID.HasValue && l.MaticnaStanicaID.HasValue) { c.StanicaID = l.MaticnaStanicaID; c.IzvorLokacije = "Matična stanica"; }
                 if (!c.StanicaID.HasValue) c.IzvorLokacije = "Nepoznato";
                 c.Lokacija = c.StanicaID.HasValue ? k.Naziv(c.StanicaID) : "Nepoznata";
+                c.SlobodnaOd = slobodnaOd;
 
                 decimal km;
                 if (c.StanicaID.HasValue && dist.TryGetValue(c.StanicaID.Value, out km))

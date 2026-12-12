@@ -237,7 +237,7 @@ namespace Saobracaj.Planiranje.Forme
                 }, r =>
                 {
                     if (!r.Omoguceno)
-                        EkranOP.Poruka(this, r.Rez.Tekst + "\n\nStvarni upis je isključen (parametar " + PonudaUNarudzbinuRepo.KljucUpis + " = 0, OP_056): ništa nije upisano.");
+                        EkranOP.Poruka(this, r.Rez.Tekst + "\n\nStvarni upis je isključen (parametar " + PonudaUNarudzbinuRepo.KljucUpis + " = 0, OP_073): ništa nije upisano.");
                     else
                         potvrdjeno = EkranOP.Potvrdi(this, r.Rez.Tekst + "\n\nUpisati stvarno u porudžbinu " + nar.Broj + "?");
                 });

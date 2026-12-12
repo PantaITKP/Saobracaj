@@ -203,7 +203,7 @@ namespace Saobracaj.Planiranje.Forme
             var t = new DataTable();
             t.Columns.Add("Pravac", typeof(int));
             t.Columns.Add(KolonaAktivan, typeof(bool));
-            foreach (string k in new[] { "Redosled", "Task", "Od", "Do", "Km", "Bruto t", "ETD", "ETA", "Status", "Lokomotive" }) t.Columns.Add(k);
+            foreach (string k in new[] { "Redosled", "Task", "Od", "Do", "Km", "Bruto t", "ETD", "ETA", "Kašnjenje", "Status", "Lokomotive" }) t.Columns.Add(k);
             Func<int, string> naziv = s => { string n; return naziviStanica.TryGetValue(s, out n) ? n : s.ToString(); };
             prikazaniTaskovi = taskovi.ToDictionary(x => x.ID);
             foreach (var x in taskovi.SelectMany(tk => tk.Najave.Where(n => n.NajavaID == id).Select(n => new { T = tk, N = n }))
@@ -211,7 +211,7 @@ namespace Saobracaj.Planiranje.Forme
                 .ThenBy(x => x.N.KmOd).ThenBy(x => x.N.RBDela))
                 t.Rows.Add(x.N.PosaoID.HasValue && pravacPosla.ContainsKey(x.N.PosaoID.Value) ? (object)pravacPosla[x.N.PosaoID.Value] : DBNull.Value, x.T.AktivanPlan,
                     TaskPravila.Redosled(x.N.DeoRute, x.N.DelovaBruto, x.N.RBDela), x.T.ID, naziv(x.T.OdID), naziv(x.T.DoID),
-                    x.T.Km.ToString("#,##0.0"), x.T.BrutoT.ToString("#,##0.#"), Vreme(x.T.ETD), Vreme(x.T.ETA), StatusTaska.Naziv(x.T.Status), TaskRepo.OpisLokomotiva(x.T.Lokomotive));
+                    x.T.Km.ToString("#,##0.0"), x.T.BrutoT.ToString("#,##0.#"), Vreme(x.T.ETD), Vreme(x.T.ETA), x.T.KasnjenjeMin > 0 ? "+" + x.T.KasnjenjeMin + " min" : "", StatusTaska.Naziv(x.T.Status), TaskRepo.OpisLokomotiva(x.T.Lokomotive));
             tabTaskovi.DataSource = t;
             lblTaskovi.Text = "Posao " + id + " · pravaca: " + pravci.Rows.Count + " · taskova: " + taskovi.Count;
         }
@@ -439,6 +439,105 @@ namespace Saobracaj.Planiranje.Forme
                     "\n\nPočetni taskovi prenete najave: desni klik na posao → Izaberi rutu.");
                 var _ = Osvezi();
             });
+        }
+
+        // Test okruženje: korisnik bira aktuelne najave (bez ograničenja broja); izabrane idu u JOBS sa današnjim ETD-om,
+        // pa automatski ruta, split, lokomotive, radna mesta i predlog radnika (PREDLOZEN, bez slanja mailova). Najave se ne menjaju.
+        private async Task TestOkruzenjeNapravi()
+        {
+            // Pravilo 8.19: pre planiranja trenutna stanica aktivnih lokomotiva čiji se GPS ne može pročitati.
+            if (!await TrenutneStaniceLokomotiva()) return;
+            List<int> izabrane;
+            using (var dlg = new DijalogTestNajave())
+            {
+                if (dlg.ShowDialog(this) != DialogResult.OK || dlg.Izabrane == null) return;
+                izabrane = dlg.Izabrane;
+            }
+            await EkranOP.Ucitaj(this, () => TestOkruzenje.NapraviZa(izabrane), iz =>
+            {
+                PrikaziTekst("Test okruženje – izveštaj", iz.Tekst());
+                var _ = Osvezi();
+            });
+        }
+
+        // Spisak aktivnih lokomotiva u planiranju bez GPS pozicije; korisnik unosi ili menja trenutnu stanicu i potvrđuje.
+        // false: odustao ili greška (planiranje se ne pokreće). Kad sve imaju GPS, prozor se ne prikazuje.
+        private async Task<bool> TrenutneStaniceLokomotiva()
+        {
+            DataTable bez = null, stanice = null;
+            string napomena = null;
+            bool imaKolonu = false;
+            await EkranOP.Ucitaj(this, () =>
+            {
+                string n;
+                bool k;
+                DataTable t = LokomotiveRepo.BezGps(out n, out k);
+                return new { T = t, N = n, K = k, S = t.Rows.Count > 0 ? StaniceRepo.ZaRutu() : null };
+            }, d => { bez = d.T; napomena = d.N; imaKolonu = d.K; stanice = d.S; });
+            if (bez == null) return false;
+            if (bez.Rows.Count == 0) return true;
+            List<KeyValuePair<int, int?>> izmene;
+            using (var dlg = new DijalogTrenutnaStanica(bez, stanice, napomena, imaKolonu))
+            {
+                if (dlg.ShowDialog(this) != DialogResult.OK) return false;
+                izmene = dlg.Izmene();
+            }
+            if (!imaKolonu || izmene.Count == 0) return true;
+            bool upisano = false;
+            await EkranOP.Ucitaj(this, () => { LokomotiveRepo.SacuvajTrenutne(izmene); return true; }, _ => upisano = true);
+            return upisano;
+        }
+
+        // Test okruženje: briše SVE JOBS-ove i taskove sa vezama (lokomotive, radna mesta, zadaci, rute, događaji, LOG JOBS-a).
+        // Najave (dbo.Najava), šifarnici, osoblje i lokomotive ostaju. Može da se pušta koliko god puta.
+        private async Task TestOkruzenjeObrisi()
+        {
+            string stanje;
+            try { stanje = TestOkruzenje.StanjeZaBrisanje(); }
+            catch (Exception ex) { EkranOP.Greska(this, ex); return; }
+            if (!EkranOP.Potvrdi(this, "TEST OKRUŽENJE – BRISANJE\n\nBrišu se SVI JOBS-ovi i taskovi sa vezama:\n" + stanje
+                + "\n\nNajave, šifarnici, osoblje i lokomotive ostaju. Brisanje se ne može vratiti (kopiju pravi samo skripta OP_990).\n\nObrisati?")) return;
+            await EkranOP.Ucitaj(this, () => TestOkruzenje.ObrisiSve(), poruka =>
+            {
+                EkranOP.Poruka(this, poruka);
+                var _ = Osvezi();
+            });
+        }
+
+        private void PrikaziTekst(string naslov, string tekst)
+        {
+            using (var f = new Form { Text = naslov, StartPosition = FormStartPosition.CenterParent, Width = 1100, Height = 750, ShowInTaskbar = false })
+            {
+                var txt = new TextBox
+                {
+                    Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false, Dock = DockStyle.Fill,
+                    Font = new System.Drawing.Font("Consolas", 9.5f), Text = tekst.Replace("\r\n", "\n").Replace("\n", "\r\n")
+                };
+                f.Controls.Add(txt);
+                f.Shown += (s, e) => { txt.SelectionStart = 0; txt.SelectionLength = 0; };
+                f.ShowDialog(this);
+            }
+        }
+
+        // Gantogram taskova posla: pomeranje ETD-a prevlačenjem, vremena i unos kašnjenja; posle izmena posao se čita ponovo.
+        private void OtvoriGantogram()
+        {
+            int? id = tabelaJobs.Izabran ?? poljaOpste.ID;
+            if (!id.HasValue) { EkranOP.Poruka(this, "Izaberite posao u tabeli."); return; }
+            bool izmenjeno;
+            using (var f = new frmOPGantogramJobs(id.Value))
+            {
+                f.ShowDialog(this);
+                izmenjeno = f.Izmenjeno;
+            }
+            if (izmenjeno && id == poljaOpste.ID) { var _ = Prikazi(id.Value); }
+        }
+
+        // Gantogram zauzetosti lokomotiva ili osoblja, nedelju dana od danas (kao sa Osoblja); forma sama čita plan i taskove.
+        private void OtvoriGantogramZauzetosti(frmOPGanttTaskova.Vrsta v)
+        {
+            var f = new frmOPGanttTaskova(v, DateTime.Today, DateTime.Today.AddDays(7), null, null, null);
+            f.Show(this);
         }
 
         private void OtvoriTaskove()

@@ -1,5 +1,5 @@
 ﻿/* =====================================================================
-   OP_056_PonudaUNarudzbinu.sql
+   OP_073_PonudaUNarudzbinu.sql
    Prenos stavki ponude u zadnju porudžbinu platioca (docs/ZADATAK_PONUDA_U_NARUDZBINU.md, 07.12.2026).
 
    - Upisuje formu frmOPPonudaUNarudzbinu (Prodaja / Ponude / Ponude u porudžbinu) u dbo.Forme

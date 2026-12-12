@@ -156,9 +156,11 @@ namespace Saobracaj.Planiranje.Podaci
                     });
 
                 bool planiranje = LokomotiveRepo.ImaPlaniranje(c);
+                bool trenutna = LokomotiveRepo.ImaTrenutnu(c);
                 foreach (DataRow r in Db.Table(c, null,
                     "SELECT l.ID, l.Broj, l.SerijaID, s.Oznaka, s.VrstaVuce, s.MasaT, l.ImaGPS, l.Vlasnistvo, l.MaticnaStanicaID" +
-                    (planiranje ? ", l.UPlaniranju, l.StatusPlana, l.LokacijaStanicaID, l.LokacijaVreme " : " ") +
+                    (planiranje ? ", l.UPlaniranju, l.StatusPlana, l.LokacijaStanicaID, l.LokacijaVreme" : "") +
+                    (trenutna ? ", l.TrenutnaStanicaID " : " ") +
                     "FROM planiranje.OP_Lokomotive l LEFT JOIN planiranje.OP_SerijeLokomotiva s ON s.ID = l.SerijaID WHERE l.Aktivna = 1 ORDER BY l.Broj").Rows)
                     k.Lokomotive.Add(new LokomotivaOP
                     {
@@ -174,7 +176,8 @@ namespace Saobracaj.Planiranje.Podaci
                         UPlaniranju = !planiranje || Convert.ToBoolean(r["UPlaniranju"]),
                         StatusPlana = planiranje ? Txt(r, "StatusPlana") : null,
                         LokacijaStanicaID = planiranje ? Ceo(r, "LokacijaStanicaID") : null,
-                        LokacijaVreme = planiranje ? Dat(r, "LokacijaVreme") : null
+                        LokacijaVreme = planiranje ? Dat(r, "LokacijaVreme") : null,
+                        TrenutnaStanicaID = trenutna ? Ceo(r, "TrenutnaStanicaID") : null
                     });
 
                 k.Kalendar = Kalendar(c, null, od.AddDays(-DanaUnazadKalendar), doDatuma.AddDays(14), null);

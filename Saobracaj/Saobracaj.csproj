@@ -46,7 +46,7 @@
     <WarningLevel>4</WarningLevel>
     <Prefer32Bit>false</Prefer32Bit>
     <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
-    <GenerateSerializationAssemblies>On</GenerateSerializationAssemblies>
+    <GenerateSerializationAssemblies>Off</GenerateSerializationAssemblies>
   </PropertyGroup>
   <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Release|AnyCPU' ">
     <PlatformTarget>AnyCPU</PlatformTarget>
@@ -58,6 +58,7 @@
     <WarningLevel>4</WarningLevel>
     <Prefer32Bit>false</Prefer32Bit>
     <DebugSymbols>true</DebugSymbols>
+    <GenerateSerializationAssemblies>Off</GenerateSerializationAssemblies>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Debug|x86'">
     <DebugSymbols>true</DebugSymbols>
@@ -69,6 +70,7 @@
     <ErrorReport>prompt</ErrorReport>
     <CodeAnalysisRuleSet>MinimumRecommendedRules.ruleset</CodeAnalysisRuleSet>
     <Prefer32Bit>false</Prefer32Bit>
+    <GenerateSerializationAssemblies>Off</GenerateSerializationAssemblies>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Release|x86'">
     <OutputPath>bin\x86\Release\</OutputPath>
@@ -79,6 +81,7 @@
     <ErrorReport>prompt</ErrorReport>
     <CodeAnalysisRuleSet>MinimumRecommendedRules.ruleset</CodeAnalysisRuleSet>
     <Prefer32Bit>false</Prefer32Bit>
+    <GenerateSerializationAssemblies>Off</GenerateSerializationAssemblies>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Debug|x64'">
     <DebugSymbols>true</DebugSymbols>
@@ -86,7 +89,7 @@
     <DefineConstants>DEBUG;TRACE</DefineConstants>
     <DebugType>full</DebugType>
     <PlatformTarget>x64</PlatformTarget>
-    <GenerateSerializationAssemblies>On</GenerateSerializationAssemblies>
+    <GenerateSerializationAssemblies>Off</GenerateSerializationAssemblies>
     <LangVersion>7.3</LangVersion>
     <ErrorReport>prompt</ErrorReport>
   </PropertyGroup>
@@ -98,6 +101,7 @@
     <PlatformTarget>x64</PlatformTarget>
     <LangVersion>7.3</LangVersion>
     <ErrorReport>prompt</ErrorReport>
+    <GenerateSerializationAssemblies>Off</GenerateSerializationAssemblies>
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="AjaxMin">
@@ -2384,6 +2388,10 @@
     <Compile Include="Planiranje\Podaci\PonudeFaktureRepo.cs" />
     <Compile Include="Planiranje\Podaci\PonudeLargoRepo.cs" />
     <Compile Include="Planiranje\Podaci\PonudaUNarudzbinuRepo.cs" />
+    <Compile Include="Planiranje\Podaci\FaktureLargoRepo.cs" />
+    <Compile Include="Planiranje\Podaci\LargoUpis.cs" />
+    <Compile Include="Planiranje\Pravila\FakturaObracun.cs" />
+    <Compile Include="Planiranje\Modeli\FakturaPredlog.cs" />
     <Compile Include="Planiranje\Podaci\LargoDokumentiRepo.cs" />
     <Compile Include="Planiranje\Podaci\VazecePorudzbineRepo.cs" />
     <Compile Include="Planiranje\Podaci\MaticniPodaciRepo.cs" />
@@ -2458,6 +2466,12 @@
     <Compile Include="Planiranje\Forme\frmOPJobsDokumenta.cs">
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="Planiranje\Forme\frmOPGantogramJobs.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Planiranje\Forme\DijalogRadnaMesta.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="Planiranje\Podaci\JobsDokumentaRepo.cs" />
     <Compile Include="Planiranje\Forme\TabelaSaFilterom.cs" />
     <Compile Include="Planiranje\Modeli\TaskModeli.cs" />
@@ -2467,6 +2481,13 @@
     <Compile Include="Planiranje\Modeli\Ponuda.cs" />
     <Compile Include="Planiranje\Modeli\PonudaStavka.cs" />
     <Compile Include="Planiranje\Podaci\JobsRepo.cs" />
+    <Compile Include="Planiranje\Podaci\TestOkruzenje.cs" />
+    <Compile Include="Planiranje\Forme\DijalogTrenutnaStanica.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Planiranje\Forme\DijalogTestNajave.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="Planiranje\Forme\frmOPJobs.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -2480,6 +2501,7 @@
     <Compile Include="Planiranje\Pravila\TaskPravila.cs" />
     <Compile Include="Planiranje\Pravila\PredlogSplita.cs" />
     <Compile Include="Planiranje\Pravila\PonudaLokomotivaTaska.cs" />
+    <Compile Include="Planiranje\Pravila\RezijskaVoznja.cs" />
     <Compile Include="Planiranje\Forme\DijalogLokomotiveTaska.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -2524,9 +2546,6 @@
     </Compile>
     <Compile Include="Planiranje\Kontrole\KontrolaMape.cs">
       <SubType>Component</SubType>
-    </Compile>
-    <Compile Include="Planiranje\Kontrole\ProzorAkcije.cs">
-      <SubType>Form</SubType>
     </Compile>
     <Compile Include="Planiranje\Forme\Zajednicko.cs" />
     <Compile Include="Planiranje\Forme\frmOPNedeljniPlan.cs">
@@ -2685,6 +2704,16 @@
     </Compile>
     <Compile Include="Planiranje\Forme\frmOPPonudaUNarudzbinu.NoviIzgled.cs">
       <DependentUpon>frmOPPonudaUNarudzbinu.cs</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Planiranje\Forme\frmOPFakture.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Planiranje\Forme\frmOPFakture.Designer.cs">
+      <DependentUpon>frmOPFakture.cs</DependentUpon>
+    </Compile>
+    <Compile Include="Planiranje\Forme\frmOPFakture.NoviIzgled.cs">
+      <DependentUpon>frmOPFakture.cs</DependentUpon>
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="Planiranje\Forme\frmOPLargoDokumenti.cs">

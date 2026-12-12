@@ -149,6 +149,9 @@ namespace Saobracaj.Planiranje.Podaci
                 // Ručna lokacija lokomotive postoji tek posle OP_047.
                 "IF COL_LENGTH('planiranje.OP_Lokomotive', 'LokacijaStanicaID') IS NOT NULL " +
                 "EXEC sys.sp_executesql N'UPDATE planiranje.OP_Lokomotive SET LokacijaStanicaID=@p WHERE LokacijaStanicaID=@d', N'@p int, @d int', @p, @d",
+                // Trenutna stanica lokomotive postoji tek posle OP_072.
+                "IF COL_LENGTH('planiranje.OP_Lokomotive', 'TrenutnaStanicaID') IS NOT NULL " +
+                "EXEC sys.sp_executesql N'UPDATE planiranje.OP_Lokomotive SET TrenutnaStanicaID=@p WHERE TrenutnaStanicaID=@d', N'@p int, @d int', @p, @d",
                 "UPDATE planiranje.OP_OsobljePlan SET MaticnaStanicaID=@p WHERE MaticnaStanicaID=@d",
                 "UPDATE planiranje.OP_PrugaMesto SET StanicaID=@p WHERE StanicaID=@d",
                 "UPDATE planiranje.OP_Trase SET PocetnaStanicaID=@p WHERE PocetnaStanicaID=@d",

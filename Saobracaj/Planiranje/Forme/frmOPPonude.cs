@@ -22,7 +22,7 @@ namespace Saobracaj.Planiranje.Forme
 
         private static readonly string[] PoljaStanica = { "Stanica1ID", "Stanica2ID", "Stanica3ID" };
 
-        private readonly KontrolaMape mapa = new KontrolaMape { Dock = DockStyle.Fill, PrikaziAkciju = false };
+        private readonly KontrolaMape mapa = new KontrolaMape { Dock = DockStyle.Fill };
         private readonly Label lblKm = new Label { Dock = DockStyle.Bottom, AutoSize = false, Padding = new Padding(8, 4, 8, 4) };
         private readonly UredjivacReda polja = new UredjivacReda("Lead");
         // Objašnjenje cene je u oblačiću reda (odeljak 8.1), pa kolona nije prikazana.

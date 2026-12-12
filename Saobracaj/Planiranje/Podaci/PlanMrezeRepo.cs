@@ -19,10 +19,6 @@ namespace Saobracaj.Planiranje.Podaci
         internal DateTime? Ocekivano;
         // Koliko dana kasni: stanje na mreži od unosa, najava od očekivanog vremena.
         internal int DanaKasni;
-        // Stanje na mreži stoji, ili je očekivano vreme najave prošlo, bar PlanMrezeRepo.DanaUpozorenja dana.
-        internal bool ZaAkciju;
-        internal string Akcija;
-        internal string KratkoUpozorenje;
     }
 
     // Jedno mesto sa mape iz operativnog plana: stanica iz „Stanje na mreži“ ili granični prelaz iz „Najave vozova“.
@@ -35,7 +31,6 @@ namespace Saobracaj.Planiranje.Podaci
         // Mesto nije nađeno među stanicama, nego približno iz Geography.json (industrijski kolosek, luka...).
         internal bool Priblizno;
         internal List<StavkaPlana> Stavke = new List<StavkaPlana>();
-        internal bool ZaAkciju { get { return Stavke.Any(s => s.ZaAkciju); } }
     }
 
     internal sealed class PlanNaMapi
@@ -43,22 +38,12 @@ namespace Saobracaj.Planiranje.Podaci
         internal List<MestoPlana> Mreza = new List<MestoPlana>();
         internal List<MestoPlana> Najave = new List<MestoPlana>();
         internal List<string> NisuNadjena = new List<string>();
-
-        // Sve stavke za proveru: sloj (Stanje na mreži / Najave), mesto i stavka, najduže prvo.
-        internal List<Tuple<string, MestoPlana, StavkaPlana>> ZaAkciju()
-        {
-            return Mreza.SelectMany(m => m.Stavke.Where(s => s.ZaAkciju).Select(s => Tuple.Create("Stanje na mreži", m, s)))
-                .Concat(Najave.SelectMany(m => m.Stavke.Where(s => s.ZaAkciju).Select(s => Tuple.Create("Najave", m, s))))
-                .OrderByDescending(x => x.Item3.DanaKasni).ToList();
-        }
     }
 
     // Tabele dbo.OperativniPlanMreza i dbo.OperativniPlanNajave (tabovi u Planeru i dispMain-u) se ovde samo čitaju.
     // Naziv mesta je slobodan tekst („NIŠ RANŽIRNA:“, „RUMA - GUMA:“), pa se vezuje za stanicu po nazivu.
     internal static class PlanMrezeRepo
     {
-        // Od koliko dana stajanja (od unosa reda) stavka traži akciju.
-        internal const int DanaUpozorenja = 5;
         private const string LokalnoVreme = "DATEADD(minute, DATEDIFF(minute, GETUTCDATE(), GETDATE()), {0}) AS {1}";
         private static readonly string[] KoloneMreze = { "Vagoni", "IDVoza", "UputnaStanica", "Klijent", "BrojVoza", "Kolosek", "Planiranje", "Carina", "TPU", "Napomena" };
         private static readonly string[] KoloneNajava = { "Vagoni", "IDVoza", "UputnaStanica", "OcekivanoVreme", "BrojVoza", "PRP", "Operater", "StatusNajave", "Klijent", "Napomena" };
@@ -92,26 +77,11 @@ namespace Saobracaj.Planiranje.Podaci
             s.DanaBezIzmene = s.Izmenjeno.HasValue ? (int)Math.Floor((sada - s.Izmenjeno.Value).TotalDays) : 0;
             if (najava)
             {
-                // Najava sme da stoji duže; upozorenje je tek kad je očekivano vreme prošlo, a ne starost reda.
+                // Najava kasni od očekivanog vremena, a ne od starosti reda.
                 s.Ocekivano = OcekivanoVreme(Convert.ToString(r["OcekivanoVreme"]), s.Uneto ?? sada);
                 s.DanaKasni = s.Ocekivano.HasValue ? (int)Math.Floor((sada - s.Ocekivano.Value).TotalDays) : 0;
-                s.ZaAkciju = s.Ocekivano.HasValue && s.DanaKasni >= DanaUpozorenja;
-                if (s.ZaAkciju)
-                {
-                    s.KratkoUpozorenje = "očekivano " + s.Ocekivano.Value.ToString("dd.MM.") + ", kasni " + s.DanaKasni + " dana";
-                    s.Akcija = "Očekivano vreme (" + s.Ocekivano.Value.ToString("dd.MM.yyyy") + ") je prošlo pre " + s.DanaKasni + " dana: proveriti da li je voz ušao, ažurirati očekivano vreme ili ukloniti najavu.";
-                }
             }
-            else
-            {
-                s.DanaKasni = s.DanaStoji;
-                s.ZaAkciju = s.DanaStoji >= DanaUpozorenja;
-                if (s.ZaAkciju)
-                {
-                    s.KratkoUpozorenje = "stoji " + s.DanaStoji + " dana";
-                    s.Akcija = "Stoji " + s.DanaStoji + " dana: organizovati prevoz pri sledećem planu ili ažurirati stanje.";
-                }
-            }
+            else s.DanaKasni = s.DanaStoji;
             return s;
         }
 

@@ -170,12 +170,20 @@ namespace Saobracaj
                 var forma = new Saobracaj.Planiranje.Forme.frmOPVazecePorudzbine();
                 if (forma.Pravo) OtvoriUnutar(forma); else forma.Dispose();
             };
+            // Largo faktura iz stavke porudžbenice ili iz Joba (docs/FAKTURA_IZ_PORUDZBINE.md, OP_074); bez lozinke, kao ostali Largo dokumenti.
+            var fakture = new ToolStripButton("Fakture") { DisplayStyle = ToolStripItemDisplayStyle.Text, Name = "tsbOPFakture" };
+            fakture.Click += (s, e) =>
+            {
+                var forma = new Saobracaj.Planiranje.Forme.frmOPFakture();
+                if (forma.Pravo) OtvoriUnutar(forma); else forma.Dispose();
+            };
             var grupa = new ToolStrip { Text = "Ponude", Name = "toolStripOPPonude", Dock = DockStyle.None, GripStyle = ToolStripGripStyle.Hidden };
             grupa.Items.Add(ponude);
             grupa.Items.Add(cenovnik);
             grupa.Items.Add(uNarudzbinu);
             grupa.Items.Add(dokumenti);
             grupa.Items.Add(vazece);
+            grupa.Items.Add(fakture);
             toolStripTabItem3.Panel.Controls.Add(grupa);
             grupa.Left = toolStripExOPPlaniranje.Left + 1;
         }
