@@ -150,6 +150,22 @@ namespace Saobracaj.Agent.CimProvera
             if (File.Exists(f)) File.Replace(tmp, f, null); else File.Move(tmp, f);
         }
 
+        /// <summary>
+        /// v3.3.11 (R2 #34): CIT 7 koji 30 dana nije našao svoj tovarni list se uklanja iz čekajućih – uz INTERNO poruku (ranije je tiho ispadao pri čuvanju).
+        /// </summary>
+        public static List<string> UkloniIstekle(string folder, DateTime sada)
+        {
+            var l = Ucitaj(folder);
+            var granica = sada.AddDays(-30);
+            var istekli = l.Where(x => x.Vreme < granica).ToList();
+            if (istekli.Count == 0) return new List<string>();
+            var f = Path.Combine(folder, ImeFajla);
+            var tmp = f + ".tmp";
+            File.WriteAllText(tmp, JsonConvert.SerializeObject(l.Where(x => x.Vreme >= granica).ToList(), Formatting.Indented), new UTF8Encoding(false));
+            if (File.Exists(f)) File.Replace(tmp, f, null); else File.Move(tmp, f);
+            return istekli.Select(x => "CIT 7 „" + x.Fajl + "“ (" + x.IzMaila + ", " + x.Vreme.ToString("dd.MM.yyyy") + ") ni posle 30 dana nije našao svoj tovarni list – uklonjen iz čekajućih; ručna provera.").ToList();
+        }
+
         /// <summary>Posle upisa: novi nepovezani CIT 7 se dodaju, primenjeni čekajući se uklanjaju.</summary>
         public static (int dodato, int uklonjeno) Azuriraj(string folder, IEnumerable<Cit7Rezultat> cit7, RezultatProvere r, string oznakaMaila, DateTime vreme)
         {

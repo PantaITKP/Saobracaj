@@ -152,6 +152,31 @@ namespace Saobracaj.Agent.CimProvera.Tests
             finally { try { Directory.Delete(folder, true); } catch { } }
         }
 
+        /// <summary>#34 (PROMPT 3.3.11 R2): CIT 7 koji 30 dana nije našao svoj list ne nestaje tiho – uklanja se iz čekajućih uz INTERNO poruku.</summary>
+        [TestMethod, TestCategory("V3311")]
+        public void R2_34_CIT7_posle_30_dana_bez_lista_daje_INTERNO()
+        {
+            var folder = Path.Combine(Path.GetTempPath(), "cit7_istekli_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Directory.CreateDirectory(folder);
+                var sada = new DateTime(2026, 12, 12, 16, 0, 0);
+                var z = new Cit7Zahtev();
+                File.WriteAllText(Path.Combine(folder, CekajuciCit7.ImeFajla), Newtonsoft.Json.JsonConvert.SerializeObject(new List<CekajuciCit7>
+                {
+                    new CekajuciCit7 { Fajl = "star.pdf", IzMaila = "UID 1", Vreme = sada.AddDays(-31), Z = z },
+                    new CekajuciCit7 { Fajl = "nov.pdf", IzMaila = "UID 2", Vreme = sada.AddDays(-29), Z = z },
+                }));
+                var poruke = CekajuciCit7.UkloniIstekle(folder, sada);
+                Assert.AreEqual(1, poruke.Count, string.Join(" | ", poruke));
+                StringAssert.Contains(poruke[0], "star.pdf");
+                StringAssert.Contains(poruke[0], "30 dana");
+                CollectionAssert.AreEqual(new[] { "nov.pdf" }, CekajuciCit7.Ucitaj(folder).Select(x => x.Fajl).ToArray());
+                Assert.AreEqual(0, CekajuciCit7.UkloniIstekle(folder, sada).Count, "drugi put nema poruke");
+            }
+            finally { try { Directory.Delete(folder, true); } catch { } }
+        }
+
         // ------------------------------------------------------------------------------------------- #51 r25 u tonama
 
         /// <summary>#51 (Word 8.12., AU7): r25 u tonama („Netto: 1.098,500 t“, „1627,580 t“) se prepoznaje (kg) i poredi sa CIT 23 (0,5 % / red veličine).</summary>

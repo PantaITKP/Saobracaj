@@ -345,6 +345,10 @@ namespace Saobracaj.Agent.CimProvera
                     }
                     catch (Exception ex) { log.Upozorenje("  UID " + uid.Id + ": " + Ponavljanja.Ime + " nije upisan: " + ex.Message); }
                     // v2.9.0: upis u privremene tabele – posle provere i izveštaja; greška ne menja ni jedno ni drugo (v3.3.5: upis je na početku)
+                    // v3.3.11 (R2 #34): CIT 7 koji 30 dana čeka svoj list – INTERNO (ranije je tiho ispadao) – pre dopune čekajućih, koja bi ih uklonila bez poruke
+                    if (iu != null)
+                        try { iu.Interno.AddRange(CekajuciCit7.UkloniIstekle(cfg.StanjeFolder, DateTime.Now)); }
+                        catch (Exception ex) { log.Upozorenje("  UID " + uid.Id + ": " + CekajuciCit7.ImeFajla + " (istekli) – " + ex.Message); }
                     // v3.3.0 (B3): CIT 7 bez posla čeka svoj list; primenjeni čekajući se uklanjaju
                     if (iu != null && rr != null && rr.Cit7.Count > 0)
                         try

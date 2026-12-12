@@ -114,7 +114,9 @@ namespace Saobracaj.Agent.CimProvera.Tests
         {
             Assert.IsTrue(Program.BezSlanja(new[] { "--proveri-sanduce" }));
             // v3.2.3 (B7): i popunjavanje priloga iz arhive pošte (piše samo u folder priloga i tmpDokument.PutanjaFajla, ne šalje)
-            CollectionAssert.AreEquivalent(new[] { "--proveri-sanduce", "--test-veze", "--proba-api", "--popuni-priloge", "--popuni-priloge-suvo" }, Program.KomandeKaoServis.Keys.ToList());
+            // v3.3.11 (D7, #135): i premeštanje priloga spojenih poslova u pravac1/pravac2 (samo folder priloga i tmpDokument.PutanjaFajla, ne šalje)
+            CollectionAssert.AreEquivalent(new[] { "--proveri-sanduce", "--test-veze", "--proba-api", "--popuni-priloge", "--popuni-priloge-suvo", "--pravci-priloga", "--pravci-priloga-suvo" }, Program.KomandeKaoServis.Keys.ToList());
+            Assert.IsTrue(Program.BezSlanja(new[] { "--pravci-priloga" }), "premeštanje priloga po pravcu ne šalje mail");
             Assert.IsTrue(Program.BezSlanja(new[] { "--proba-api" }), "probni poziv API-ja ne šalje mail");
             Assert.IsTrue(Program.BezSlanja(new[] { "--popuni-priloge" }), "popunjavanje priloga ne šalje mail");
             foreach (var k in new[] { "", "--once", "arhiviraj", "ponovna-obrada", "--petlja", "reset-potpun" }) Assert.IsFalse(Program.KomandeKaoServis.ContainsKey(k), k);

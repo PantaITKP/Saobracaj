@@ -1732,4 +1732,7 @@ Uzrok: tri greške kruga 3.2.1 su iste vrste – kasniji dokument je brisao ili 
 - **Referenca ugovora nije oznaka voza (D2, izvedeno iz R-L363):** „KP 42/26“, „RC 10/2026“, „KP3212“ ne vezuju spisak za posao; referenca koja je broj voza (284F) ostaje jaka veza.
 - **Tara 0 u r25 (D5 K5c):** znači „tara nije upisana“ – tara i bruto ostaju prazni, INTERNO.
 - **Kod stanice nije NHM (F9):** kada spisak ima kolonu NHM, kolona „Kod“ se ne čita kao roba.
+- **Loše ranije mase (K5b, izvedeno iz invarijante bruto = neto + tara):** kada je nova vrednost odbijena, a stara krši invarijantu, polje se prazni (ručno menjano ostaje) – bolje prazno nego pogrešno.
+- **r29 na skenu (D5, povučeno):** prazna obavezna rubrika ostaje GREŠKA (1.1.3); samo strana ispod PragSkena 0,75 ide u jedan NEPOUZDANO-OCR INTERNO red (T11).
+- **Prilozi po pravcu (D7, #135):** spojen posao (dokumenti obe grupe) – `<ID>\pravac1` i `<ID>\pravac2`; premeštanje postojećih priloga komandom `--pravci-priloga` pokreće korisnik (prvo `--suvo`).
 - **Nepodržan jezik (#134):** najava na grčkom, arapskom/hebrejskom ili CJK pismu se ne tumači – INTERNO „nepodržan jezik“.
