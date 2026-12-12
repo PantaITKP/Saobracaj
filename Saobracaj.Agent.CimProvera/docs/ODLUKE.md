@@ -1695,3 +1695,16 @@ Uzrok: tri greške kruga 3.2.1 su iste vrste – kasniji dokument je brisao ili 
 - Instrukcija za CIM po imenu fajla važi samo kada strana nije obrazac tovarnog lista (R-L364: „CUV_Instrukcie_…pdf“ je popunjen CUV).
 - Ključ posla „ref:<r8>|otpravna|uputna“ (r62 nije sigurno pročitana) nije ključ istog lista: referenca je često broj ugovora/ponude zajednički za sve vozove relacije (KP 42/26 za ALRO vozove 06 i 07). Veza po njemu prolazi provere drugih stanica i drugog obrta kao ostale slabe veze (R-L363, UID 2863 → 2546); referenca koja je broj voza (284F) ostaje jaka veza (3.3.6 K8).
 
+
+### 17.27 v3.3.9 – posao iz najave, jedna teretnica grupe, isti voz / isti list, instrukcija za utovar (PROMPT_v3.3.9, noć 10.–11.12.)
+
+- **Najava otvara posao (A, N1–N5):** najava (prilog, Excel obrazac HŽ, tekst maila bez priloga, instrukcija za utovar) otvara posao NAJAVLJENO sa napomenom „iz najave – mail“; polja najave imaju pouzdanost 50 – dokument ih uvek prepisuje. Izmena najave menja posao iz najave; posao iz dokumenta dobija samo prazna polja. Otkaz → OTKAZANO (posao se ne briše). Prvi dokument istog voza (ista Stanica2, druga strana, broj voza, ±3 dana) dopunjuje posao NAJAVLJENO; više kandidata → INTERNO, bez izbora. Nedeljni plan se ne razlaže na vozove (3.3.10). Stare najave se ne obrađuju unazad (F5).
+- **Isti voz u mailu (#139, #141):** različita Stanica2 nikad; prazan i pun list različite druge strane relacije nikad; isti broj voza (i sa spiska istih kola) – uvek, i za dva CUV-a različitog ključa. Jaka veza na postojeći posao je samo pun r62.
+- **Isti list (#140, V1):** bez pouzdane r62 – kopija bez kola (obrazac, roba, broj kola, stranke) ili isti natovaren list po sve tri mase (± 0,05 %); reference se tada ne porede (r8 sa skena).
+- **Jedna teretnica grupe (#136):** drugi spisak istog voza i grupe (druga kola, zbir ≤ broj kola grupe) dopunjuje aktivnu teretnicu – i kada je spisak stigao ranijim mailom; stari spisak ostaje kao zamenjena teretnica. Uputna po stavci.
+- **Grupa spiska (B2):** po znacima; bez znaka teretnica bez grupe + INTERNO (nikad grupa 1 po podrazumevanju).
+- **Poruke o nespojenom paru (B4)** nisu razlog za mail „Ažuriran posao“.
+- **Teretnica:** r62 lista po kolima → Dokument stavke; RID lista na kola tog lista, RID grupe na sva kola samo uz jedan NHM.
+- **Tara u tonama (V14):** KP CIT 23 sa kolonom tare i jednom vrednošću 8–45 po kolima je tara u tonama.
+- **R1 (V16):** r1 bez ikakve države ostaje GREŠKA (J12); država rečima / skraćenicom je upozorenje – 10 slučajeva od 10.12. su bez države.
+- **SQL ispravke 3.3.9 (COMMIT):** F6 (voz 291: 3488 → 4543, CUV 17670-1 → 4051), F7 (3697 28 kola, 4542 pripojen), F8 (GG058+059: 4541 pripojen 4540, jedna teretnica 30 stavki), F10 (4549 tara 675,700), F13 (4547 NAJAVLJENO).

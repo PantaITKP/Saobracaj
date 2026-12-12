@@ -149,6 +149,30 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                 if (izr) rez.Izracunatih++;
                 if (!rez.Kola.Any(x => x.Broj == k.Broj)) rez.Kola.Add(k);
             }
+            // v3.3.9 (V14, 4549 / UID 3102 „CIT 23.xls 29 vagona.pdf“, KP obrazac: kolona „Tara kola“ 23,3 po kolima, Ukupno 675,70): tara upisana u tonama –
+            // nijedna kola nemaju masu u kg, zaglavlje ima kolonu tare, a (skoro) svaki red ima tačno jednu vrednost 8–45 sa decimalnim zarezom/tačkom
+            var toneBezZbira = false;
+            if (pT >= 0 && rez.Kola.Count >= 2 && rez.Kola.All(k => !k.TaraKg.HasValue && !k.NetoKg.HasValue && !k.BrutoKg.HasValue))
+            {
+                toneBezZbira = true;
+                // od decimalnih vrednosti reda većih od 0 tara mora biti JEDINA (natovaren spisak u tonama, „2.TRAIN CAPACITY“ UID 1766: neto 84,21 + tara 34,8 – nije ovaj slučaj)
+                var tone = red.Select(r => Regex.Matches(r.posle, @"(?<![\d.,])\d{1,3}[,.]\d{1,3}(?![\d.,])").Cast<Match>()
+                    .Select(x => double.TryParse(x.Value.Replace(",", "."), NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : 0).Where(v => v > 0).ToList()).ToList();
+                for (int j = 0; j < tone.Count; j++) if (!(tone[j].Count == 1 && tone[j][0] >= 8 && tone[j][0] <= 45)) tone[j].Clear();
+                if (tone.Count(t => t.Count == 1) * 10 >= red.Count * 9)
+                    for (int j = 0; j < red.Count && j < rez.Kola.Count; j++)
+                        if (tone[j].Count == 1 && rez.Kola.FirstOrDefault(k => k.Broj == red[j].broj) is KolaNaSpisku kt && !kt.TaraKg.HasValue)
+                        { kt.TaraKg = Math.Round(tone[j][0] * 1000); kt.Prazna = true; }   // neto/bruto praznih kola računa spisak (neto 0, bruto = tara) – ne E5b (R-L381, UID 1778)
+                // red zbira u tonama („Ukupno 0,00 675,70 0,00“)
+                if (rez.Kola.Any(k => k.TaraKg.HasValue) && krajTabele >= 0)
+                {
+                    var zt = Regex.Matches(linije[krajTabele], @"(?<![\d.,])\d{1,4}[,.]\d{1,3}(?![\d.,])").Cast<Match>()
+                        .Select(x => double.TryParse(x.Value.Replace(".", "").Replace(",", "."), NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v * 1000 : 0).ToList();
+                    var zbir = rez.Kola.Sum(k => k.TaraKg ?? 0);
+                    var uk = zt.FirstOrDefault(v => v > 0 && Math.Abs(v - zbir) <= 0.01 * zbir);
+                    if (uk > 0) { rez.UkupnoTara = uk; toneBezZbira = false; }
+                }
+            }
             // red zbira: posle natpisa (Ukupno / Skupaj vagoni …) ili poslednji red sa 2–3 velike mase posle kola
             var poslednji = red.Last().i;
             var maxRed = rez.Kola.Select(k => Math.Max(k.BrutoKg ?? 0, k.TaraKg ?? 0)).DefaultIfEmpty(0).Max();
@@ -179,7 +203,8 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             }
             var st = rez.Kola.Sum(x => x.TaraKg ?? 0); var sn = rez.Kola.Sum(x => x.NetoKg ?? 0);
             bool Isto(double a, double b) => Math.Abs(a - b) <= 0.005 * Math.Max(a, b);
-            rez.Zatvorena = rez.Kola.All(x => x.TaraKg.HasValue) && (rez.UkupnoTara == null || Isto(st, rez.UkupnoTara.Value)) && (rez.UkupnoNeto == null || rez.UkupnoNeto == 0 || Isto(sn, rez.UkupnoNeto.Value));
+            // tara u tonama bez potvrde reda zbira (OCR je mogao da preskoči kola – GG054: 13 od 15) nikad ne zatvara tabelu – ide na API
+            rez.Zatvorena = !toneBezZbira && rez.Kola.All(x => x.TaraKg.HasValue) && (rez.UkupnoTara == null || Isto(st, rez.UkupnoTara.Value)) && (rez.UkupnoNeto == null || rez.UkupnoNeto == 0 || Isto(sn, rez.UkupnoNeto.Value));
             rez.Opis = rez.Kola.Count + " kola" + (rez.Izracunatih > 0 ? " (" + rez.Izracunatih + " bez kontrolne cifre – izračunata)" : "") + ", tara za " + rez.Kola.Count(x => x.TaraKg.HasValue)
                        + (rez.UkupnoTara.HasValue ? ", red zbira tara " + (rez.UkupnoTara.Value / 1000).ToString("0.000", CultureInfo.InvariantCulture) + " t" : "") + (rez.Zatvorena ? ", tabela zatvorena" : ", tabela NIJE zatvorena");
             return rez;

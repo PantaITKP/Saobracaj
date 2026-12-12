@@ -89,6 +89,38 @@ namespace Saobracaj.Agent.CimProvera.Baza
             return false;
         }
 
+        /// <summary>
+        /// v3.3.9 (B1, #136, V5 – GG058 / GG059: oba Excel spiska voza 46960 stigla su uz najavu, a CIM-ovi kasnije): naknadno povezan spisak koji je drugi deo voza
+        /// (druga kola, zbir ≤ broj kola grupe, prva teretnica nije početna iz r18/r21) dopisuje se u jedinu drugu aktivnu teretnicu iste grupe posla – stavke se
+        /// premeštaju (RB se nastavlja, uputna po kolima ostaje), a spisak ostaje kao zamenjena teretnica (Zamenjena, ZamenjenaTeretnicaID). Vraća true kada je spojen.
+        /// </summary>
+        private bool SpojiNaknadnoPovezan(int jobId, int tid, IshodUpisa ishod)
+        {
+            var gT = Skalar("SELECT Grupa FROM planiranje.tmpTeretnica WHERE ID = @t", "@t", tid);
+            int? g = gT is byte b ? b : gT is int i ? i : (int?)null;
+            var druge = Kolona("SELECT CAST(ID AS varchar(12)) FROM planiranje.tmpTeretnica WHERE JobID = @j AND ID <> @t AND ISNULL(Zamenjena, 0) = 0 AND (Grupa IS NULL OR @g = 0 OR Grupa = @g)",
+                "@j", jobId, "@t", tid, "@g", g ?? 0).Select(int.Parse).ToList();
+            if (druge.Count != 1) return false;
+            var cilj = druge[0];
+            var gC = Skalar("SELECT Grupa FROM planiranje.tmpTeretnica WHERE ID = @t", "@t", cilj);
+            var grupa = g ?? (gC is byte bc ? bc : gC is int ic ? ic : 1);
+            var kolaC = Kolona("SELECT BrojKola FROM planiranje.tmpTeretnicaStavke WHERE BrojTeretnice = @t", "@t", cilj).Select(BrojKolaUic.Cifre).ToList();
+            var kolaT = Kolona("SELECT BrojKola FROM planiranje.tmpTeretnicaStavke WHERE BrojTeretnice = @t", "@t", tid).Select(BrojKolaUic.Cifre).ToList();
+            var bk = Skalar("SELECT BrojKola" + grupa + " FROM planiranje.tmpJobs WHERE ID = @j", "@j", jobId) is int bkg ? bkg : (int?)null;
+            var r18 = Skalar("SELECT TOP 1 1 FROM planiranje.tmpJobsIstorija WHERE TeretnicaID = @t AND Napomena LIKE N'%r18%'", "@t", cilj) != null;
+            var odluka = OdlukaDrugogSpiska(kolaC, kolaT, bk, r18);
+            if (odluka == null) return false;
+            var rb = Convert.ToInt32(Skalar("SELECT ISNULL(MAX(RB), 0) FROM planiranje.tmpTeretnicaStavke WHERE BrojTeretnice = @t", "@t", cilj));
+            Izvrsi("UPDATE planiranje.tmpTeretnicaStavke SET BrojTeretnice = @c, RB = RB + @rb WHERE BrojTeretnice = @t", "@c", cilj, "@rb", rb, "@t", tid);
+            Izvrsi("UPDATE planiranje.tmpTeretnica SET Zamenjena = 1, ZamenjenaTeretnicaID = @c, Izmenjeno = SYSDATETIME() WHERE ID = @t", "@c", cilj, "@t", tid);
+            Izvrsi("UPDATE planiranje.tmpTeretnica SET Verzija = Verzija + 1, Izmenjeno = SYSDATETIME() WHERE ID = @c", "@c", cilj);
+            Izvrsi("UPDATE planiranje.tmpDokument SET TeretnicaID = @c WHERE TeretnicaID = @t", "@c", cilj, "@t", tid);
+            Istorija(jobId, cilj, "BrojKola", kolaC.Count.ToString(CultureInfo.InvariantCulture), (kolaC.Count + kolaT.Count).ToString(CultureInfo.InvariantCulture), null, "SPISAK_KOLA",
+                PodaciPosla.Skrati("teretnica " + tid + " (" + kolaT.Count + " kola) dopisana u teretnicu " + cilj + " – " + odluka + " (v3.3.9 B1)", 400));
+            ishod.Napomene.Add("Teretnica " + tid + " (" + kolaT.Count + " kola) dopisana je u teretnicu " + cilj + " posla " + jobId + ", grupa " + grupa + " – sada " + (kolaC.Count + kolaT.Count) + " kola (" + odluka + ").");
+            return true;
+        }
+
         /// <summary>v3.3.8 (C1): dopuna aktivne teretnice posla kolima spiska (redom spiska, posle postojećih); dokumenti spiska dobijaju teretnicu i posao.</summary>
         private void DopuniTeretnicuDelom(int jobId, int grupa, int tid, SpisakKola s, IList<int?> dokIds, string fajl, string zasto, IshodUpisa ishod)
         {

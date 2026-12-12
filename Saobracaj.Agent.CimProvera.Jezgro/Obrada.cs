@@ -127,7 +127,10 @@ namespace Saobracaj.Agent.CimProvera
                         else if (f.Sadrzaj.Length > 4 && f.Sadrzaj[0] == 'P' && f.Sadrzaj[1] == 'K') try { celije = TabelarniCim.IzWorda(f.Sadrzaj); } catch { celije = null; }
                         // v3.3.8 (W1, UID 2885 / 2912 „CIM instukció Smederevo- Eperjeske KP.xlsx“ – Excel obrazac CIM-a): instrukcija / nalog za ispostavljanje CIM-a
                         // nije tovarni list – ne čita se kao CIM (ne proverava se po rubrikama, ništa pošiljaocu, ne otvara posao)
-                        var instrukcija = ExcelCitac.InstrukcijaZaCim(System.IO.Path.GetFileNameWithoutExtension(f.Naziv ?? ""));
+                        // v3.3.9 (V13, #108, UID 3090 „AM03 LOADING INSTRUCTIONS“ – AM03.docx obrazac CIM-a sa r62 bez broja otpravljanja): instrukcija za utovar po
+                        // imenu fajla ili naslovu maila – nije tovarni list (po A je najava iz teksta maila)
+                        var instrukcija = ExcelCitac.InstrukcijaZaCim(System.IO.Path.GetFileNameWithoutExtension(f.Naziv ?? ""))
+                                          || Citanje.NajavaPosla.JeInstrukcijaZaUtovar(System.IO.Path.GetFileNameWithoutExtension(f.Naziv ?? "") + " " + NaslovMaila);
                         var tovarni = celije == null || instrukcija ? null : lc?.TovarniIzTabele(f, celije, word ? "word" : "excel");
                         // v3.3.0 (G, UID 1650): Excel K501 – popunjen obrazac (podaci u tekstualnim okvirima preko slike obrasca), ne tabela
                         if (tovarni == null && !word && !instrukcija && K501IzExcela(f) is Dokument k501) tovarni = k501;
