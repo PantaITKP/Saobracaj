@@ -52,6 +52,9 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
             var tip = TipPoImenu(p.Naziv);
             List<string[]> redovi = null;
             try { redovi = VidljiviRedovi(p.Sadrzaj).Select(SpojeniBrojKola).ToList(); } catch when (tip != null) { }
+            // v3.3.11 (A5, UID 2278 / 3263 / 3326 „Novi Sad - Herne plan week 50 UPD 3.xlsx“): nedeljni plan šatla je najava više vozova (ranije „ostalo“)
+            if (redovi != null && tip != TipDokumenta.Uputstvo && NedeljniPlanCitac.Procitaj(redovi) is PlanNedelje plan)
+                return new List<Dokument> { new Dokument { Tip = TipDokumenta.Najava, Strane = { 1 }, Opis = plan.Opis, Fajl = p.Naziv, Izvor = "excel", Plan = plan } };
             // v3.3.2 (E2, UID 1698 „Copy of LOGRAIL KP.xlsx“: „NAJAVA VLAKA / train announcement“): najava voza po sadržaju
             if (redovi != null && tip == null && NajavaPoSadrzaju(redovi))
                 return new List<Dokument> { new Dokument { Tip = TipDokumenta.Najava, Strane = { 1 }, Opis = "najava voza (po sadržaju: " + NajavaOpis(redovi) + ")", Fajl = p.Naziv, Izvor = "excel",

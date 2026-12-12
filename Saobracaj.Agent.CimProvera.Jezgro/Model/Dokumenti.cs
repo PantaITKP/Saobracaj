@@ -527,6 +527,8 @@ namespace Saobracaj.Agent.CimProvera.Model
         [Interni] public string Izvor { get; set; } = "claude"; // claude | excel
         /// <summary>v3.3.2 (E2): tekst najave voza partnera (Excel, redovi „natpis | vrednost“) – događaj predaje i dužina voza.</summary>
         [Interni] public string TekstNajave { get; set; } = "";
+        /// <summary>v3.3.11 (A5): nedeljni plan šatla (Excel „WEEK PLAN … Week 50/2026“) – vozovi po danu.</summary>
+        [Interni] public Prilozi.PlanNedelje Plan { get; set; }
         /// <summary>Za cit7: pročitan naknadni zahtev (v2.8.1).</summary>
         [Interni] public Cit7Zahtev Cit7 { get; set; }
     }

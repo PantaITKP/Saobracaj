@@ -11,6 +11,55 @@ namespace Saobracaj.Agent.CimProvera.Tests
     [TestClass]
     public partial class V3311Tests
     {
+        /// <summary>T4 (UID 3291, posao 4934): „Industrijski kolosek luke Bar … MONTENEGRO“ → 27 Bar (MNE) 0,92 po pravilu tačne reči od 3 slova uz državu –
+        /// sito „samo približno ime“ (0,95, B2) ga ne sme odbaciti; „GORNJI MILANOVAC“ → Milatovac (približno ime) se i dalje odbacuje.</summary>
+        [TestMethod]
+        public void T4_Bar_tacna_rec_uz_drzavu_prolazi_sito_priblizno_imena()
+        {
+            var s = new Baza.Sifarnici();
+            s.Stanice.Add(new Baza.StanicaZapis { Id = 27, Opis = "Bar", Drzava = "MNE" });
+            s.Stanice.Add(new Baza.StanicaZapis { Id = 225, Opis = "Niš", Drzava = "SRB" });
+            s.Stanice.Add(new Baza.StanicaZapis { Id = 812, Opis = "Milatovac", Drzava = "SRB" });
+            var pk = new Baza.Poklapanje(s.Pripremi());
+            var st = pk.Stanica("Industrijski kolosek luke Bar BAR - MONTENEGRO - 5", zemlja: "MONTENEGRO");
+            Assert.AreEqual(27, st.Id, st.ToString());
+            Assert.AreEqual(Baza.Pogodak.OsnovTacnaRec, st.Osnov);
+            var p = new PodaciPosla();
+            Assert.AreEqual(27, PosaoIzDokumenata.BezPribliznogImena(st, "", "Uputna", "Industrijski kolosek luke Bar BAR - MONTENEGRO - 5", p).Id, string.Join(" | ", p.Interno));
+            Assert.AreEqual(0, p.Interno.Count, string.Join(" | ", p.Interno));
+            // približno ime (bez osnova tačne reči) – i dalje odbijeno
+            var m = pk.Stanica("32300 GORNJI MILANOVAC SERBIA", zemlja: "SERBIA");
+            Assert.AreNotEqual(Baza.Pogodak.OsnovTacnaRec, m.Osnov);
+            Assert.IsNull(PosaoIzDokumenata.BezPribliznogImena(new Baza.Pogodak { Id = 812, Pouzdanost = 89 }, "", "Uputna", "32300 GORNJI MILANOVAC SERBIA", new PodaciPosla()).Id);
+        }
+
+        /// <summary>X2 (UID 3137 / 3366 Bulmarket PREDAVIZO .doc, srpsko-bugarski formular): natpisi na bugarskom ne smeju ostati u vrednosti
+        /// („ОТПРАВНА ГАРА Povelyanovo“, „БРУТО ТОНА НА ВЛАКА 950“); težina bez „t“ i predaja „Voz će biti primljen dana: 13.12.2026. 00:40“ se čitaju.</summary>
+        [TestMethod]
+        public void X2_Bulmarket_najava_bugarski_natpisi()
+        {
+            string tekst = string.Join("\n",
+                "Заявка за влак/Najava voza",
+                "BROJ VOZA | НОМЕР  ВЛАК | 48008",
+                "POŠILJALAC | ИЗПРАЩАЧ | AGROPOLYCHIM AD Povelyano BULGARIA",
+                "OTPRAVNA STANICA | ОТПРАВНА ГАРА | PovelyanovoBULGARIA/52",
+                "UPUTNA STANICA | ПОЛУЧАВАЩА ГАРА | Šabac",
+                "TEŽINA VOZA | БРУТО ТОНА НА ВЛАКА | 950",
+                "BROJ KOLA | БРОЙ ВАГОНИ | 12",
+                "PREDVIĐENA PREDAJA DANA . U SATI | ПРЕДВИДЕНО ПРЕДАВАНЕ ДАТА | 13.12.2026",
+                "1.Влака ще бъде приет на дата /Voz će biti primljen dana: 13.12.2026. 00:40");
+            var opis = Citanje.NajavaVoza.Opis(tekst);
+            Assert.IsFalse(System.Text.RegularExpressions.Regex.IsMatch(opis, @"\p{IsCyrillic}"), opis);
+            var s = Citanje.NajavaPosla.IzOpisa(opis, "PREDAVIZO.doc");
+            Assert.AreEqual("48008", s.Voz, opis);
+            StringAssert.StartsWith(s.Od, "Povelyanovo", opis);
+            Assert.AreEqual("Šabac", s.Do, opis);
+            Assert.AreEqual(12, s.BrojKola, opis);
+            Assert.AreEqual(950m, s.BrutoT, opis);
+            Assert.AreEqual(new DateTime(2026, 12, 13, 0, 40, 0), s.Predaja, opis);
+            Assert.IsFalse(s.PredajaBezSata, opis);
+        }
+
         // ------------------------------------------------------------------------------------------- K1 / #154 – razmak tranzita
 
         [TestMethod]
@@ -117,6 +166,27 @@ namespace Saobracaj.Agent.CimProvera.Tests
             var oc = UpisUBazu.OceniPar(dol, odl);
             Assert.IsFalse(oc.Sukobi.Any(s => s.Contains("razmak")), string.Join("; ", oc.Sukobi));
             Assert.IsTrue(oc.Napomene.Any(n => n.Contains("razmak 334 dana")), string.Join("; ", oc.Napomene));
+        }
+
+        /// <summary>R-L383 (zlatni skup 12.12. 14:21, voz 280 Otpravna 301 umesto 324): prvi pokušaj učitavanja šifarnika pao (SqlException – baza
+        /// zauzeta), Lazy je zapamtio grešku za ceo proces i r62 iz API-ja je odbijen bez potvrde „stanica postoji“. Greška se ne sme pamtiti.</summary>
+        [TestMethod]
+        public void RL383_greska_ucitavanja_sifarnika_se_ne_pamti()
+        {
+            var t = new DateTime(2026, 12, 12, 14, 23, 31);
+            var pokusaj = 0;
+            var u = new UcitavanjeSaPonovom<string>(() => { pokusaj++; if (pokusaj == 1) throw new TimeoutException("baza zauzeta"); return "sifarnik"; },
+                TimeSpan.FromSeconds(60), () => t);
+            Assert.ThrowsException<TimeoutException>(() => u.Value);
+            // u pauzi se baza ne zatrpava – nema novog pokušaja
+            t = t.AddSeconds(20);
+            Assert.ThrowsException<InvalidOperationException>(() => u.Value);
+            Assert.AreEqual(1, u.Pokusaja);
+            // posle pauze – novi pokušaj uspeva i pamti se
+            t = t.AddSeconds(41);
+            Assert.AreEqual("sifarnik", u.Value);
+            Assert.AreEqual("sifarnik", u.Value);
+            Assert.AreEqual(2, u.Pokusaja);
         }
     }
 }

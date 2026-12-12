@@ -784,7 +784,7 @@ UPDATE planiranje.tmpDokument SET JobID = NULL, TeretnicaID = NULL; DELETE FROM 
                     if (!upisArg || (rr == null && !ponovljeni)) return;
                     try
                     {
-                        upis = upis ?? new Baza.UpisUBazu(cfg.Konekcija, log, pravila.Kp) { Prefiks = prefiks, PriloziFolder = cfg.PriloziFolder, PosaoIzNajave = cfg.PosaoIzNajave };
+                        upis = upis ?? new Baza.UpisUBazu(cfg.Konekcija, log, pravila.Kp) { Prefiks = prefiks, PriloziFolder = cfg.PriloziFolder, PosaoIzNajave = cfg.PosaoIzNajave, PosaoIzPlana = cfg.PosaoIzPlana };
                         var teloU = ulazniMail != null ? ObradaPoruke.TeloMaila(ulazniMail) : teloMaila ?? (string)mt?["telo"] ?? "";
                         var domen = (posiljalac ?? "").Contains("@") ? posiljalac.Substring(posiljalac.LastIndexOf('@') + 1) : "";
                         var iu = upis.Upisi(new Baza.MailZaUpis

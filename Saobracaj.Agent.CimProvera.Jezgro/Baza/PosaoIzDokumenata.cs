@@ -359,6 +359,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
         internal static Pogodak BezPribliznogImena(Pogodak st, string sifra, string naziv, string tekst, PodaciPosla p)
         {
             if (st == null || !st.Id.HasValue || st.Pouzdanost >= PragImenaBezSifre || Regex.Replace(sifra ?? "", @"\D", "").Length >= 5) return st;
+            // v3.3.11 (T4, UID 3291 „Industrijski kolosek luke Bar … MONTENEGRO“ → 27 Bar 0,92): tačna reč uz državu iz dokumenta nije približno ime
+            if (st.Osnov == Pogodak.OsnovTacnaRec || st.Osnov == Pogodak.OsnovPraviloReci) return st;
             var kand = st.Kandidati.Length > 0 ? st.Kandidati : st.Id.ToString();
             p?.Interno.Add(naziv + " stanica „" + PodaciPosla.Skrati(Regex.Replace(tekst ?? "", @"\s+", " ").Trim(), 80) + "“ nađena samo po približnom imenu ("
                            + (st.Pouzdanost / 100.0).ToString("0.00", CultureInfo.InvariantCulture) + ", bez šifre stanice) – nije upisana; kandidati: " + kand + " – proveriti.");

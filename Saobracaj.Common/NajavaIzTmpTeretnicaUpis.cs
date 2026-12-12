@@ -72,7 +72,7 @@ namespace Saobracaj.Common
                 if (po.TryGetValue(Convert.ToInt32(r["TeretnicaID"]), out t)) t.Fajlovi.Add(Convert.ToString(r["ImeFajla"]));
             }
             foreach (DataRow r in Tabela(c, tx, "SELECT s.ID, s.BrojTeretnice, s.RB, s.BrojKola, s.Serija, s.BrojOsovina, s.Duzina, s.Tara, s.Neto, s.G, s.P, s.R, s.RR, s.RucKoc, " +
-                "s.VRNP, s.Reon, s.Primedba, s.RID, s.Dokument, s.Otkacena FROM planiranje.tmpTeretnicaStavke s JOIN planiranje.tmpTeretnica t ON t.ID = s.BrojTeretnice WHERE " + uslov +
+                "s.VRNP, s.Reon, s.Primedba, s.RID, s.Dokument, s.Otkacena, s.Uvozna FROM planiranje.tmpTeretnicaStavke s JOIN planiranje.tmpTeretnica t ON t.ID = s.BrojTeretnice WHERE " + uslov +
                 " ORDER BY s.BrojTeretnice, s.RB, s.ID", arg).Rows)
             {
                 TmpTeretnicaZaNajavu t;
@@ -82,7 +82,7 @@ namespace Saobracaj.Common
                     ID = Convert.ToInt32(r["ID"]), RB = Int(r, "RB"), BrojKola = Str(r, "BrojKola") ?? "", Serija = Str(r, "Serija"), BrojOsovina = Dec(r, "BrojOsovina"),
                     Duzina = Dec(r, "Duzina"), Tara = Dec(r, "Tara"), Neto = Dec(r, "Neto"), G = Dec(r, "G"), P = Dec(r, "P"), R = Dec(r, "R"), RR = Dec(r, "RR"),
                     RucKoc = Dec(r, "RucKoc"), VRNP = Str(r, "VRNP"), Reon = Str(r, "Reon"), Primedba = Str(r, "Primedba"), RID = Str(r, "RID"), Dokument = Str(r, "Dokument"),
-                    Otkacena = Int(r, "Otkacena"),
+                    Otkacena = Int(r, "Otkacena"), Uvozna = Int(r, "Uvozna"),
                 });
             }
             return l;

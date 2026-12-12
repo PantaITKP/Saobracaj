@@ -150,7 +150,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             if (m.Groups["od"].Value.Trim() != "?") s.Od = m.Groups["od"].Value.Trim();
             if (m.Groups["do"].Value.Trim() != "?") s.Do = m.Groups["do"].Value.Trim();
             var k = Regex.Match(o, @"(\d{1,3}) kola"); if (k.Success) s.BrojKola = int.Parse(k.Groups[1].Value);
-            var t = Regex.Match(o, @"težina ([\d.,]+)\s*t"); if (t.Success) s.BrutoT = Broj(t.Groups[1].Value);
+            var t = Regex.Match(o, @"težina ([\d.,]+)\s*t?(?![\p{L}\d])"); if (t.Success) s.BrutoT = Broj(t.Groups[1].Value);   // X2: „težina 950“ (tone bez „t“)
             var du = Regex.Match(o, @"dužina ([\d.,]+)"); if (du.Success) s.DuzinaM = Broj(du.Groups[1].Value);
             var e = Regex.Match(o, @"ETA[^,(]*"); if (e.Success) Postavi(s, "predaja", e.Value);
             s.Otkaz = JeOtkaz(o);

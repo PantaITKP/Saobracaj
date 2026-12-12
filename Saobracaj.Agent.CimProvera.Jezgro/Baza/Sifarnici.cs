@@ -195,6 +195,9 @@ WHERE ID IS NOT NULL GROUP BY ID";
         public string Tekst = "";
         public string Kandidati = "";
         public string Napomena = "";
+        /// <summary>v3.3.11 (T4): osnov pogotka stanice – „TacnaRec“ = kratak naziv (3 slova) kao posebna reč uz državu iz dokumenta (0,92; nije približno ime).</summary>
+        public string Osnov = "";
+        public const string OsnovTacnaRec = "TacnaRec", OsnovPraviloReci = "PraviloReci";
         public override string ToString() => (Id?.ToString() ?? "NULL") + " (" + Pouzdanost + ") " + Napomena;
     }
 
@@ -337,10 +340,14 @@ WHERE ID IS NOT NULL GROUP BY ID";
                     }
                 }
             // v3.1 (1040): kratak naziv stanice (3 slova, „BAR“) kao posebna reč – samo uz državu iz dokumenta (inače „BAR“ u nazivu firme)
+            var tacnaRec = new HashSet<int>();
             if ((ocene.Count == 0 || ocene.Values.Max() < PragStanice) && drzave.Count > 0)
                 foreach (var w in normalizovani.SelectMany(n => n.Split(' ')).Where(w => w.Length == 3).Distinct())
                     foreach (var st in s.Stanice.Where(x => x.Norm == w && drzave.Contains(x.Drzava) && Dozvoljena(x)))
+                    {
                         ocene[st.Id] = Math.Max(ocene.TryGetValue(st.Id, out var b0) ? b0 : 0, 0.92);
+                        tacnaRec.Add(st.Id);
+                    }
             // OCR šum oko naziva („P PRE PANCEVO GLAVNA“, „} PORTOGRUARO CAORLE ITALY“): nizovi od 1–4 uzastopne reči
             if (ocene.Count == 0 || ocene.Values.Max() < PragStanice)
             {
@@ -358,6 +365,8 @@ WHERE ID IS NOT NULL GROUP BY ID";
                 OceniVarijante(prozori.Distinct().ToList(), ocene, Dozvoljena);
             }
             ZavrsiStanicu(p, tekst, sifra, drzave, ocene, granicna, Dozvoljena);
+            // v3.3.11 (T4): pogodak po tačnoj reči uz državu nije „približno ime“ (sito B2 ga propušta)
+            if (p.Id.HasValue && tacnaRec.Contains(p.Id.Value) && ocene.TryGetValue(p.Id.Value, out var oT) && oT <= 0.92 + 1e-9 && oT >= 0.92 - 1e-9) p.Osnov = Pogodak.OsnovTacnaRec;
             return p;
         }
 
@@ -435,7 +444,27 @@ WHERE ID IS NOT NULL GROUP BY ID";
                     p.Napomena = "šifra " + sifra + " pripada stanicama " + string.Join(", ", svi.Select(x => x.st.Id)) + " – izabrana najviše korišćena (pravilo 6)";
                 }
             }
-            if (izbor.o < PragStanice) { p.Napomena = "najbliži naziv ispod praga " + PragStanice.ToString("0.00", CultureInfo.InvariantCulture); p.Pouzdanost = (int)Math.Round(izbor.o * 100); return; }
+            if (izbor.o < PragStanice)
+            {
+                // v3.3.11 (T2, #156 – odluka 12.12.): opšti prag ostaje 0,88; od 0,80 samo uz pravilo reči i istu državu (iz dokumenta ili teksta); više stanica
+                // različitih naziva prolazi → prazno; upis uz INTERNO
+                var drT = drzave.Concat(Drzave(tekst)).Distinct().ToList();
+                var poRec = drT.Count == 0 ? new List<(StanicaZapis st, double o, (int reci, string zasto) pr)>()
+                    : lista.Where(x => x.o >= Pravila.PragoviSigurnosti.StanicaDonji && x.st.Drzava.Length > 0 && drT.Contains(x.st.Drzava) && dozvoljena(x.st))
+                        .Select(x => (x.st, x.o, pr: PraviloReci.ProveriStanicu(tekst, x.st.Opis)))
+                        .Where(x => x.pr.reci > 0).OrderByDescending(x => x.pr.reci).ThenByDescending(x => x.o).ThenByDescending(x => Upotreba(x.st)).ThenBy(x => x.st.Id).ToList();
+                var vrhS = poRec.Where(x => poRec.Count > 0 && x.pr.reci == poRec[0].pr.reci).ToList();
+                if (poRec.Count > 0 && vrhS.All(x => x.st.Norm == vrhS[0].st.Norm))
+                {
+                    var iz = vrhS[0];
+                    p.Id = iz.st.Id; p.Pouzdanost = (int)Math.Round(iz.o * 100); p.Osnov = Pogodak.OsnovPraviloReci;
+                    p.Napomena = "upisano po pravilu reči (ocena " + iz.o.ToString("0.00", CultureInfo.InvariantCulture) + ", " + iz.st.Id + " " + iz.st.Opis + " (" + iz.st.Drzava + "); " + iz.pr.zasto + ") – proveriti";
+                    NajbliziNazivi.Add("Stanica „" + p.Tekst + "“ → " + iz.st.Id + " " + iz.st.Opis + " (" + iz.st.Drzava + "), " + p.Napomena);
+                    return;
+                }
+                p.Napomena = "najbliži naziv ispod praga " + PragStanice.ToString("0.00", CultureInfo.InvariantCulture) + (poRec.Count > 0 ? " (više stanica prolazi pravilo reči – ručno)" : "");
+                p.Pouzdanost = (int)Math.Round(izbor.o * 100); return;
+            }
             var dup = bliski.Where(x => x.st.Norm == izbor.st.Norm && x.st.Id != izbor.st.Id).ToList();
             if (dup.Count > 0) p.Napomena = (p.Napomena.Length > 0 ? p.Napomena + "; " : "") + "duplikat u šifarniku: izabran " + izbor.st.Id + " (upotreba " + Upotreba(izbor.st) + "), ostali: " + string.Join(", ", dup.Select(x => x.st.Id + " (upotreba " + Upotreba(x.st) + ")"));
             var st0 = izbor.st;
@@ -496,7 +525,9 @@ WHERE ID IS NOT NULL GROUP BY ID";
         /// <summary>v3.2: reč naziva (5+ slova, nije opšta) koja je cela reč u nazivu tačno jednog partnera; null ako nema takve.</summary>
         private (PartnerZapis, string)? JedinstvenaRec(string normalizovanNaziv)
         {
-            foreach (var w in (normalizovanNaziv ?? "").Split(' ').Where(x => x.Length >= 5 && Regex.IsMatch(x, @"^\p{L}+$") && !OpsteReci.Contains(x)).Distinct())
+            // v3.3.11 (T1, „Italy 3 p.A.“ → 2681 CHS ITALY): i opšte reči / pravne forme iz pragova sigurnosti (države, delatnost) nisu jedinstvena reč
+            foreach (var w in (normalizovanNaziv ?? "").Split(' ').Where(x => x.Length >= 5 && Regex.IsMatch(x, @"^\p{L}+$") && !OpsteReci.Contains(x)
+                                                                               && !Pravila.PragoviSigurnosti.OpsteReci.Contains(x) && !Pravila.PragoviSigurnosti.PravneForme.Contains(x)).Distinct())
             {
                 var sa = s.Partneri.Where(z => (" " + z.Norm1 + " ").Contains(" " + w + " ") || (" " + z.Norm2 + " ").Contains(" " + w + " ")).Take(2).ToList();
                 if (sa.Count == 1) return (sa[0], w);
@@ -586,6 +617,13 @@ WHERE ID IS NOT NULL GROUP BY ID";
                 if (uloga == "prevoznik" && u.Length == 4) ZaSifarnik.Add("nije nađen u Partnerji: UIC " + u + ", naziv " + (p.Tekst.Length > 0 ? p.Tekst : "–"));
                 return p;
             }
+            // v3.3.11 (T1, pravilo 4): „c/o“, „obo“, „on behalf of“ u nazivu pošiljaoca/primaoca – dva preduzeća u jednom tekstu (Milšped c/o Tetra Pak,
+            // Borsari obo Ameropa) – ne upisuje se, ručno
+            if ((uloga == null || uloga == "posiljalac" || uloga == "primalac") && PraviloReci.Posrednik(naziv))
+            {
+                p.Napomena += "u nazivu je posrednik (c/o, obo, on behalf of) – partner se ne upisuje, ručno";
+                p.Pouzdanost = 0; return p;
+            }
             var lista = s.Partneri.Select(z => (z, o: Ocena(z))).Where(x => x.o > 0.5)
                 .OrderByDescending(x => x.o).ThenByDescending(x => Uloga(x.z)).ThenByDescending(x => dr.Contains(x.z.Drzava)).ToList();
             if ((lista.Count == 0 || lista[0].o < PragPartnera) && !samoSkracenica && PoSkracenici() is Pogodak ps2) return ps2;
@@ -604,24 +642,58 @@ WHERE ID IS NOT NULL GROUP BY ID";
                 p.Id = jz.PaSifra; p.Pouzdanost = 86; p.Napomena += "jedinstvena reč „" + rec + "“ u nazivu partnera (ocena naziva " + izbor.o.ToString("0.00", CultureInfo.InvariantCulture) + ")";
                 return p;
             }
-            // v3.3.8 (B2): jedan najbliži kandidat (≥ 0,70, sledeći bar 0,05 niže) se upisuje – pouzdanost = ocena, INTERNO; ispod 0,70 prazno;
-            // dva bliska kandidata – izbor po pravnoj formi / zemlji / ulozi kao do sada (ispod), inače prazno
-            if (izbor.o < PragNajblizi)
+            // v3.3.11 (T1, #155 menja #81 – odluka 12.12.): ispod sigurnog praga (0,85) upis samo od 0,80 i samo uz proveru reči (PraviloReci); više
+            // kandidata prolazi → više poklopljenih reči; izjednačeno, a isto preduzeće upisano dva puta (iste razlikovne reči, ista država) → manji ID;
+            // različita preduzeća → prazno; država iz teksta ne sme da se kosi sa državom kandidata; svaki upis uz INTERNO
+            if (izbor.o < PragPartnera)
             {
-                p.Napomena += "nije pronađen u Partnerji (najbliži naziv " + izbor.o.ToString("0.00", CultureInfo.InvariantCulture) + " < " + PragNajblizi.ToString("0.00", CultureInfo.InvariantCulture) + ")";
-                p.Pouzdanost = (int)Math.Round(izbor.o * 100); return p;
-            }
-            // v3.3.8 (B2, regresija „Evro Trans doo“ → 2823 EVRO 0,80): u pojasu 0,70–0,85 naziv mora imati iste reči (isti broj značajnih reči, svaka bliska)
-            if (izbor.o < PragPartnera && !IsteReci(n, izbor.z))
-            {
-                p.Napomena += "nije pronađen u Partnerji (najbliži naziv " + izbor.o.ToString("0.00", CultureInfo.InvariantCulture) + ", reči naziva se razlikuju)";
-                p.Pouzdanost = (int)Math.Round(izbor.o * 100); return p;
-            }
-            if (izbor.o < PragPartnera && !(lista.Count > 1 && izbor.o - lista[1].o < RazlikaKandidata))
-            {
-                p.Id = izbor.z.PaSifra; p.Pouzdanost = (int)Math.Round(izbor.o * 100);
-                p.Napomena += "najbliži naziv (ocena " + izbor.o.ToString("0.00", CultureInfo.InvariantCulture) + ") – proveriti";
-                NajbliziNazivi.Add("„" + p.Tekst + "“ → " + Oznaka(izbor.z) + (uloga != null ? " (" + uloga + ")" : "") + ", ocena " + izbor.o.ToString("0.00", CultureInfo.InvariantCulture));
+                string O2(double x) => x.ToString("0.00", CultureInfo.InvariantCulture);
+                if (izbor.o < Pravila.PragoviSigurnosti.PartnerDonji)
+                {
+                    p.Napomena += "nije pronađen u Partnerji (najbliži naziv " + O2(izbor.o) + " < " + O2(Pravila.PragoviSigurnosti.PartnerDonji) + ")";
+                    p.Pouzdanost = (int)Math.Round(izbor.o * 100); return p;
+                }
+                var drTeksta = dr.Concat(Drzave(naziv)).Distinct().ToList();
+                bool DrzavaSeKosi(PartnerZapis z) => drTeksta.Count > 0 && z.Drzava.Length > 0 && !drTeksta.Contains(z.Drzava) && !(z.Drzava == "AU" && drTeksta.Contains("AT"));
+                var poRecima = lista.Where(x => x.o >= Pravila.PragoviSigurnosti.PartnerDonji && !DrzavaSeKosi(x.z))
+                    .Select(x =>
+                    {
+                        var a1 = PraviloReci.Proveri(naziv, x.z.PaNaziv);
+                        var a2 = string.IsNullOrEmpty(x.z.PaDoNaziv) ? (reci: 0, zasto: "") : PraviloReci.Proveri(naziv, x.z.PaDoNaziv);
+                        return (x.z, x.o, pr: a1.reci >= a2.reci ? a1 : a2);
+                    })
+                    .Where(x => x.pr.reci > 0)
+                    .OrderByDescending(x => x.pr.reci).ThenByDescending(x => x.o).ThenBy(x => x.z.PaSifra).ToList();
+                if (poRecima.Count == 0)
+                {
+                    p.Napomena += "nije pronađen u Partnerji (najbliži naziv " + O2(izbor.o) + ", reči naziva se ne poklapaju – pravilo reči #155)";
+                    p.Pouzdanost = (int)Math.Round(izbor.o * 100); return p;
+                }
+                var vrh = poRecima.Where(x => x.pr.reci == poRecima[0].pr.reci).ToList();
+                if (vrh.Count > 1 && !vrh.Skip(1).All(x => PraviloReci.Duplikat(vrh[0].z.PaNaziv, vrh[0].z.Drzava, x.z.PaNaziv, x.z.Drzava)))
+                {
+                    p.Kandidati = string.Join("; ", vrh.Take(3).Select(x => Opis(x.z, x.o)));
+                    p.Napomena += "više različitih partnera prolazi pravilo reči (" + string.Join(", ", vrh.Take(3).Select(x => x.z.PaSifra)) + ") – nije upisano, ručno";
+                    p.Pouzdanost = (int)Math.Round(izbor.o * 50); return p;
+                }
+                var iz = vrh.OrderBy(x => x.z.PaSifra).First();
+                // izjednačena različita preduzeća (VTG AT/DE/CH): drugi partner slične ocene čiji naziv takođe sadrži sve razlikovne reči teksta, a nije
+                // duplikat izabranog – tekst ih ne razlikuje → prazno, ručno
+                var reciTeksta = PraviloReci.RazlikovneReci(naziv);
+                var suparnici = lista.Where(x => x.z.PaSifra != iz.z.PaSifra && x.o >= Pravila.PragoviSigurnosti.PartnerDonji && Math.Abs(x.o - iz.o) < RazlikaKandidata
+                        && !PraviloReci.Duplikat(iz.z.PaNaziv, iz.z.Drzava, x.z.PaNaziv, x.z.Drzava)
+                        && reciTeksta.Count > 0 && reciTeksta.All(w => PraviloReci.RazlikovneReci(x.z.PaNaziv + " " + x.z.PaDoNaziv).Any(r => PraviloReci.IstaRec(r, w))))
+                    .ToList();
+                if (suparnici.Count > 0)
+                {
+                    p.Kandidati = string.Join("; ", new[] { (iz.z, iz.o) }.Concat(suparnici.Select(x => (x.z, x.o))).Take(3).Select(x => Opis(x.Item1, x.Item2)));
+                    p.Napomena += "izjednačeni različiti partneri istih reči (" + iz.z.PaSifra + ", " + string.Join(", ", suparnici.Take(3).Select(x => x.z.PaSifra)) + ") – nije upisano, ručno";
+                    p.Pouzdanost = (int)Math.Round(izbor.o * 50); return p;
+                }
+                p.Id = iz.z.PaSifra; p.Pouzdanost = (int)Math.Round(iz.o * 100);
+                var opisPr = "upisano po pravilu reči (ocena " + O2(iz.o) + ", kandidat " + Oznaka(iz.z) + "; " + iz.pr.zasto + (vrh.Count > 1 ? "; duplikat u Partnerji – izabran manji ID od " + string.Join("/", vrh.Select(x => x.z.PaSifra)) : "") + ")";
+                p.Napomena += opisPr + " – proveriti";
+                NajbliziNazivi.Add("„" + p.Tekst + "“ → " + Oznaka(iz.z) + (uloga != null ? " (" + uloga + ")" : "") + ", " + opisPr);
                 return p;
             }
             // dva bliska kandidata (razlika < 0,05): NULL i kandidati – pogrešan partner je gori od praznog (odluka 14.11.; izuzetak su
@@ -649,6 +721,17 @@ WHERE ID IS NOT NULL GROUP BY ID";
                     p.Napomena += "bliski kandidati – izabran po " + (poObliku.Count == 1 && drOblik.Count > 0 && poObliku.Count < bliski.Count ? "pravnoj formi (" + string.Join("/", drOblik) + ")"
                         : poZemlji.Count == 1 && drDok.Count > 0 ? "zemlji iz dokumenta (" + string.Join("/", drDok) + ")" : "oznaci uloge (" + uloga + ")");
                     p.Kandidati = string.Join("; ", bliski.Take(3).Select(x => Opis(x.z, x.o)));
+                    return p;
+                }
+                // v3.3.11 (T1, pravilo 2): isto preduzeće upisano dva puta (BorsodChem 1670/1743 – ista ocena) → manji ID, uz INTERNO
+                if (bliski.Skip(1).All(x => PraviloReci.Duplikat(bliski[0].z.PaNaziv, bliski[0].z.Drzava, x.z.PaNaziv, x.z.Drzava)))
+                {
+                    var mn = bliski.OrderBy(x => x.z.PaSifra).First();
+                    p.Id = mn.z.PaSifra; p.Pouzdanost = (int)Math.Round(Math.Min(1, mn.o) * 90);
+                    p.Kandidati = string.Join("; ", bliski.Take(3).Select(x => Opis(x.z, x.o)));
+                    var opisD = "duplikat u Partnerji (" + string.Join("/", bliski.Select(x => x.z.PaSifra)) + ", isti naziv i država) – izabran manji ID";
+                    p.Napomena += opisD + " – proveriti";
+                    NajbliziNazivi.Add("„" + p.Tekst + "“ → " + Oznaka(mn.z) + (uloga != null ? " (" + uloga + ")" : "") + ", " + opisD);
                     return p;
                 }
                 p.Napomena += "dva bliska kandidata (" + bliski[0].z.PaSifra + " " + bliski[0].o.ToString("0.00", CultureInfo.InvariantCulture) + ", " + bliski[1].z.PaSifra + " "

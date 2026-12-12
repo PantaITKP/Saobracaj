@@ -618,7 +618,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
             // v3.3.8 (B2): partneri upisani po najbližem nazivu (ocena 0,70–0,85) – INTERNO za proveru
             if (pk != null && pk.NajbliziNazivi.Count > 0)
             {
-                foreach (var x in pk.NajbliziNazivi.Distinct()) ishod.Interno.Add("Partner upisan po najbližem nazivu: " + x + " – proveriti.");
+                // v3.3.11 (T1/T2): i stanica upisana po pravilu reči (#156) – zapis počinje sa „Stanica“
+                foreach (var x in pk.NajbliziNazivi.Distinct()) ishod.Interno.Add((x.StartsWith("Stanica ", StringComparison.Ordinal) ? x : "Partner upisan po najbližem nazivu: " + x) + " – proveriti.");
                 pk.NajbliziNazivi.Clear();
             }
             // v3.3.8 (B1, odluka 2.12. / 9.12.): početna teretnica iz r18/r21 svih listova grupe (4048: 4 CIM-a po jedna kola) – posle svih spiskova maila
@@ -744,7 +745,12 @@ AND Kreirano >= DATEADD(day, -@dana, SYSDATETIME())" + Iz(), "@j", id, "@v", p.B
             {
                 var (jd, vz, kand) = PosaoZaDogadjaje(m);
                 if (jd.HasValue) { poslovi.Add(jd); veza = vz; ishod.Napomene.Add("događaji vezani za posao " + jd + " (" + vz + ")"); }
-                else { kandidati = kand ?? new List<string>(); if (kandidati.Count > 0) ishod.Interno.Add("događaji bez posla – kandidati: " + string.Join("; ", kandidati)); }
+                else
+                {
+                    kandidati = kand ?? new List<string>(); if (kandidati.Count > 0) ishod.Interno.Add("događaji bez posla – kandidati: " + string.Join("; ", kandidati));
+                    // v3.3.11 (X6, UID 3315 / 3317 DB aviso „56535 010 empty train …“): voz bez posla – INTERNO (ranije se događaji tiho nisu vezivali)
+                    else if (NapomenaBezPosla(m.Dogadjaji) is string bez) ishod.Interno.Add(bez);
+                }
             }
             // v3.3.7 (K18, UID 2496: BROJ_VOZA „006BARNIS26 // Bar – Nis“ vezan za 3477 „007NISBAR26“): oznaka voza maila ima prednost – posao čija je referenca
             // oznaka voza suprotnog smera se nikad ne vezuje; događaj ostaje nevezan sa kandidatom (INTERNO)
@@ -2309,6 +2315,17 @@ GROUP BY t.ID, t.JobID ORDER BY COUNT(*) DESC, t.ID DESC";
         }
 
         internal const string UputnaSaSpiska = "uputna sa spiska: ";
+
+        /// <summary>v3.3.11 (X6): INTERNO za događaje maila koji nisu vezani ni za jedan posao (bez kandidata): broj voza, pozicija ili ETA/ETD; null kada ih nema.</summary>
+        internal static string NapomenaBezPosla(IEnumerable<Radionica.Dogadjaj> dogadjaji)
+        {
+            var l = (dogadjaji ?? Enumerable.Empty<Radionica.Dogadjaj>()).ToList();
+            var vozovi = l.Where(d => d.Tip == "BROJ_VOZA" && !string.IsNullOrEmpty(d.Vrednost)).Select(d => d.Vrednost).Distinct().ToList();
+            if (vozovi.Count == 0 && !l.Any(d => d.Tip == "POZICIJA" || d.Tip == "ETA" || d.Tip == "ETD")) return null;
+            var mesta = l.Where(d => !string.IsNullOrEmpty(d.MestoTekst)).Select(d => d.MestoTekst).Distinct().Take(3).ToList();
+            return "nema posla za " + (vozovi.Count > 0 ? "voz " + string.Join(", ", vozovi) : "događaje maila") + (mesta.Count > 0 ? " (" + string.Join(", ", mesta) + ")" : "")
+                   + " – događaji nisu vezani ni za jedan posao; proveriti ručno.";
+        }
 
         /// <summary>v3.3.9 (#144): razlog premeštanja teretnice sa starog na novi posao, ili null (ostaje).</summary>
         private string TeretnicaPripadaNovom(int stariJob, int noviJob, int tid)

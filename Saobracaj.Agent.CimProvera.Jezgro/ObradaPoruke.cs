@@ -116,7 +116,8 @@ namespace Saobracaj.Agent.CimProvera
             // provera online) – ranije samo offline, pa je MestoID bio NULL i kada stanica postoji. Šifarnik se učitava jednom, kad zatreba.
             if (!string.IsNullOrEmpty(cfg?.Konekcija))
             {
-                var pk = new Lazy<Baza.Poklapanje>(() => { using (var c = Baza.UpisUBazu.Otvori(cfg.Konekcija)) return new Baza.Poklapanje(Baza.Sifarnici.Ucitaj(c, log)); });
+                // v3.3.11 (R-L383): greška učitavanja se ne pamti za ceo proces – ponovni pokušaj posle 60 s
+                var pk = new Baza.UcitavanjeSaPonovom<Baza.Poklapanje>(() => { using (var c = Baza.UpisUBazu.Otvori(cfg.Konekcija)) return new Baza.Poklapanje(Baza.Sifarnici.Ucitaj(c, log)); }, TimeSpan.FromSeconds(60));
                 StanicaPoNazivu = naziv =>
                 {
                     try { var p = pk.Value.Stanica(naziv); return p.Pouzdanost >= 85 ? p.Id : null; }
@@ -394,7 +395,7 @@ namespace Saobracaj.Agent.CimProvera
                 var pocetakProvere = DateTime.Now;
                 // v3.0.3: grupe NHM iz tarife (tmpNHM) pre prve provere – vrsta dokumenta ne računa nepostojeću šifru (OCR šum) kao znak
                 if (Pravila.Provere.NhmGrupe == null && cfg.UpisUBazu && !dryRun && !string.IsNullOrEmpty(cfg.Konekcija))
-                    try { Upis = Upis ?? new Baza.UpisUBazu(cfg.Konekcija, log, pravila.Kp) { Izvor = cfg.IzvorUpisa, PriloziFolder = cfg.PriloziFolder, PosaoIzNajave = cfg.PosaoIzNajave }; Upis.UcitajSifarnike(); }
+                    try { Upis = Upis ?? new Baza.UpisUBazu(cfg.Konekcija, log, pravila.Kp) { Izvor = cfg.IzvorUpisa, PriloziFolder = cfg.PriloziFolder, PosaoIzNajave = cfg.PosaoIzNajave, PosaoIzPlana = cfg.PosaoIzPlana }; Upis.UcitajSifarnike(); }
                     catch (Exception ex) { log.Upozorenje("Šifarnici nisu učitani pre provere (NHM tarifa): " + ex.Message); }
                 // v3.3.6 (A3): bezbedni režim – prilog pri kom je proces pao u ranijem pokušaju se preskače; prilog koji se čita upisuje se u stanje pre OCR-a
                 obrada.PreskociPriloge = new HashSet<string>(ps?.PriloziPad ?? new List<string>());
@@ -563,7 +564,7 @@ namespace Saobracaj.Agent.CimProvera
             {
                 try
                 {
-                    Upis = Upis ?? new Baza.UpisUBazu(cfg.Konekcija, log, pravila.Kp) { Izvor = cfg.IzvorUpisa, PriloziFolder = cfg.PriloziFolder, PosaoIzNajave = cfg.PosaoIzNajave };
+                    Upis = Upis ?? new Baza.UpisUBazu(cfg.Konekcija, log, pravila.Kp) { Izvor = cfg.IzvorUpisa, PriloziFolder = cfg.PriloziFolder, PosaoIzNajave = cfg.PosaoIzNajave, PosaoIzPlana = cfg.PosaoIzPlana };
                     var ishod = Upis.Upisi(new Baza.MailZaUpis
                     {
                         MessageId = m.MessageId ?? "", Uid = uid, Sanduce = cfg.Nalog + "|" + folder, Posiljalac = m.From.Mailboxes.FirstOrDefault()?.Address ?? "",

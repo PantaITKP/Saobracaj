@@ -81,8 +81,26 @@ namespace Saobracaj.Common
         public static string ListaJobs(bool imaIzvor, bool imaPartnere, bool imaOp929) => ListaJobs(imaIzvor, imaPartnere, imaOp929, false);
 
         /// <summary>v3.3.7 (A3, K2 – OP_931): i kolone „Pripojen“ („pripojen poslu X“ – zatvoren posao) i „ETA 1“ / „ETA 2“.</summary>
-        public static string ListaJobs(bool imaIzvor, bool imaPartnere, bool imaOp929, bool imaOp931)
+        public static string ListaJobs(bool imaIzvor, bool imaPartnere, bool imaOp929, bool imaOp931) => ListaJobs(imaIzvor, imaPartnere, imaOp929, imaOp931, false);
+
+        /// <summary>v3.3.11 (K3 – N, A3): opis stanja posla u listi: NAJAVLJENO = „iz najave – mail (čeka dokumentaciju)“, PRIPOJEN = „pripojen“, inače „grupa 1 / grupa 2“ (isto kao kolona [Stanje]).</summary>
+        public static string OpisStanja(string grupa1, string grupa2)
         {
+            if (grupa1 == "NAJAVLJENO" || grupa2 == "NAJAVLJENO") return "iz najave – mail (čeka dokumentaciju)";
+            if (grupa1 == "PRIPOJEN" || grupa2 == "PRIPOJEN") return "pripojen";
+            return (grupa1 ?? "") + " / " + (grupa2 ?? "");
+        }
+
+        /// <summary>v3.3.11 (K3): sa OP_922 (StanjeGrupe1/2) i kolona [Stanje] (vidi <see cref="OpisStanja"/>), filter @ceka (1 = samo poslovi iz najave koji čekaju dokumentaciju)
+        /// i skrivena kolona [PripojenSifra] (posao kome je pripojen – forma otvara taj posao).</summary>
+        public static string ListaJobs(bool imaIzvor, bool imaPartnere, bool imaOp929, bool imaOp931, bool imaGrupe)
+        {
+            string stanje = !imaGrupe ? "" :
+                ", CASE WHEN j.StanjeGrupe1 = N'NAJAVLJENO' OR j.StanjeGrupe2 = N'NAJAVLJENO' THEN N'iz najave – mail (čeka dokumentaciju)' " +
+                "WHEN j.StanjeGrupe1 = N'PRIPOJEN' OR j.StanjeGrupe2 = N'PRIPOJEN' THEN N'pripojen' " +
+                "ELSE ISNULL(j.StanjeGrupe1, N'') + N' / ' + ISNULL(j.StanjeGrupe2, N'') END AS [Stanje]" +
+                (imaOp931 ? ", j.PripojenPoslu AS [PripojenSifra] " : " ");
+            string ceka = !imaGrupe ? "" : "AND (@ceka = 0 OR j.StanjeGrupe1 = N'NAJAVLJENO' OR j.StanjeGrupe2 = N'NAJAVLJENO') ";
             string partneri = "", spojevi = "";
             if (imaPartnere)
                 for (int g = 1; g <= 2; g++)
@@ -101,6 +119,7 @@ namespace Saobracaj.Common
                             "CASE WHEN ISNULL(j.NapomenaKorisnika1, N'') <> N'' OR ISNULL(j.NapomenaKorisnika2, N'') <> N'' THEN N'da' ELSE N'' END AS [Napomena korisnika] " : "") +
                 (imaOp931 ? ", j.ETA1 AS [ETA 1], j.ETA2 AS [ETA 2], CASE WHEN j.PripojenPoslu IS NOT NULL THEN N'pripojen poslu ' + CAST(j.PripojenPoslu AS nvarchar(12)) " +
                             "WHEN j.StanjeGrupe1 = N'PRIPOJEN' OR j.StanjeGrupe2 = N'PRIPOJEN' THEN N'pripojen' ELSE N'' END AS [Pripojen] " : "") +
+                stanje +
                 "FROM planiranje.tmpJobs j " +
                 "LEFT JOIN dbo.Partnerji pl ON pl.PaSifra = j.PlatilacID " +
                 "LEFT JOIN planiranje.OP_Stanice s1 ON s1.ID = j.Stanica1ID LEFT JOIN planiranje.OP_Stanice s2 ON s2.ID = j.Stanica2ID LEFT JOIN planiranje.OP_Stanice s3 ON s3.ID = j.Stanica3ID " +
@@ -112,6 +131,7 @@ namespace Saobracaj.Common
                 (imaIzvor ? "AND (@iz IS NULL OR j.Izvor = @iz) " : "") +
                 "AND (@t IS NULL OR j.Referenca LIKE @t OR pl.PaNaziv LIKE @t OR fpl.TekstIzDokumenta LIKE @t OR so.Naziv LIKE @t OR su.Naziv LIKE @t OR s1.Naziv LIKE @t OR s3.Naziv LIKE @t OR CAST(j.ID AS nvarchar(12)) = @t0) " +
                 "AND (@prazni = 0 OR j.PlatilacID IS NULL OR j.PreuzimaOdID IS NULL OR j.PredajeOperateruID IS NULL OR j.OtpravnaID IS NULL OR j.UputnaID IS NULL OR j.Stanica1ID IS NULL OR j.Stanica3ID IS NULL) " +
+                ceka +
                 "ORDER BY j.ID DESC";
         }
 

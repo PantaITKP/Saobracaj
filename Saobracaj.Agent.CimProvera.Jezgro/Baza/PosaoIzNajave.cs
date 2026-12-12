@@ -18,6 +18,44 @@ namespace Saobracaj.Agent.CimProvera.Baza
     {
         /// <summary>v3.3.9 (A): posao iz najave uključen (AgentConfig.PosaoIzNajave).</summary>
         public bool PosaoIzNajave { get; set; }
+        /// <summary>v3.3.11 (A5/A8): nedeljni plan šatla otvara / menja poslove po vozu (podrazumevano isključeno – AgentConfig.PosaoIzPlana).</summary>
+        public bool PosaoIzPlana { get; set; }
+
+        /// <summary>v3.3.11 (A5): broj voza iz Reference posla, a kada ga nema – oznaka šatla („HER-SAD91“ → „HERSAD91“), da se najava / plan istog šatla poredi.</summary>
+        internal static bool IstiVoz(string a, string b)
+        {
+            a = (a ?? "").Trim().TrimEnd('E', 'F'); b = (b ?? "").Trim().TrimEnd('E', 'F');
+            if (string.Equals(a, b, StringComparison.OrdinalIgnoreCase)) return true;
+            // oznaka šatla („HERSAD92“) i broj voza sa lista („92“): isti voz kada se oznaka završava tim brojem
+            var sa = Regex.Match(a, @"^[A-Z]{6}(\d{2,3})$"); var sb = Regex.Match(b, @"^[A-Z]{6}(\d{2,3})$");
+            if (sa.Success && !sb.Success && Regex.IsMatch(b, @"^\d{2,3}$")) return sa.Groups[1].Value == b;
+            if (sb.Success && !sa.Success && Regex.IsMatch(a, @"^\d{2,3}$")) return sb.Groups[1].Value == a;
+            return false;
+        }
+
+        internal static string VozIzReference(string referenca)
+        {
+            var b = Prilozi.ExcelCitac.BrojVozaIzReference(referenca) ?? "";
+            return b.Length > 0 ? b : Prilozi.NedeljniPlanCitac.OznakaSatla(referenca);
+        }
+
+        /// <summary>
+        /// v3.3.11 (A5): stavke najave iz nedeljnog plana. Samo dolazak u Srbiju (do = stanica u Srbiji) i voz koji nije prošao (dan ≥ dan maila − 1) –
+        /// odlazak istih kola je grupa 2 posla dolaska (pravilo 1.1.1), pa se iz plana NE otvara poseban posao (samo izmena postojećeg ili INTERNO).
+        /// </summary>
+        internal static List<(StavkaNajave s, bool samoIzmena, string zasto)> StavkePlana(Prilozi.PlanNedelje plan, string fajl, DateTime primljeno, Func<string, bool> uSrbiji)
+        {
+            var rez = new List<(StavkaNajave, bool, string)>();
+            foreach (var x in plan.Stavke)
+            {
+                var s = new StavkaNajave { Voz = x.OznakaNorm, Od = x.Od, Do = x.Do, Izvor = System.IO.Path.GetFileName(fajl ?? "") + " (W" + plan.Nedelja + ", " + x.Oznaka + ")", Otkaz = x.Otkazan,
+                    Predaja = x.Vreme ?? x.Datum, PredajaBezSata = !x.Vreme.HasValue };
+                if (x.Datum < primljeno.Date.AddDays(-1)) { rez.Add((s, true, "voz " + x.Oznaka + " " + x.Datum.ToString("dd.MM.", CultureInfo.InvariantCulture) + " je prošao")); continue; }
+                bool dolazak = uSrbiji(x.Do) && !uSrbiji(x.Od);
+                rez.Add((s, !dolazak, dolazak ? "" : "odlazak " + x.Oznaka + " " + x.Datum.ToString("dd.MM.", CultureInfo.InvariantCulture) + " – grupa 2 posla dolaska istih kola (1.1.1), iz plana se ne otvara"));
+            }
+            return rez;
+        }
 
         /// <summary>Tačna napomena posla iz najave (Word 8.12.) – ne meša se sa NajavaID / „Prebaci u najavu“.</summary>
         internal const string NapomenaIzNajave = "iz najave – mail";
@@ -81,7 +119,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
                     if (druga.HasValue && drugaK.HasValue && druga != drugaK) return false;
                     relacijaPotvrdjena = druga.HasValue && drugaK.HasValue;
                 }
-                if (s.Voz.Length > 0 && k.Voz.Length > 0 && !string.Equals(s.Voz.TrimEnd('E', 'F'), k.Voz.TrimEnd('E', 'F'), StringComparison.OrdinalIgnoreCase)) return false;
+                if (s.Voz.Length > 0 && k.Voz.Length > 0 && !IstiVoz(s.Voz, k.Voz)) return false;
                 return k.Prepiska || (k.Datum.HasValue && Math.Abs((k.Datum.Value - datum).TotalDays) <= 3)
                        || (k.BezKola && relacijaPotvrdjena && !k.IzNajave && k.Datum.HasValue && primljeno.HasValue && k.Datum.Value >= primljeno.Value.AddDays(-3) && k.Datum.Value <= datum.AddDays(3));
             }).ToList();
@@ -130,9 +168,20 @@ namespace Saobracaj.Agent.CimProvera.Baza
         {
             if (!PosaoIzNajave || pk == null) return;
             var stavke = new List<(StavkaNajave s, string fajl)>();
+            var planSamoIzmena = new List<(StavkaNajave s, string fajl, string zasto)>();
             foreach (var d in dokumenti.Where(x => x.Tip == TipDokumenta.Najava))
             {
                 var s = !string.IsNullOrEmpty(d.TekstNajave) ? NajavaPosla.IzTeksta(d.TekstNajave, System.IO.Path.GetFileName(d.Fajl ?? "")) : NajavaPosla.IzOpisa(d.Opis, System.IO.Path.GetFileName(d.Fajl ?? ""));
+                if (d.Plan != null)
+                {
+                    if (!PosaoIzPlana) { ishod.Interno.Add("Nedeljni plan „" + System.IO.Path.GetFileName(d.Fajl ?? "") + "“ (" + d.Plan.Opis + ") – poslovi po vozu se iz plana ne otvaraju (prekidač PosaoIzPlana isključen, 3.3.11); proveriti ručno."); continue; }
+                    foreach (var (sp, samoIzmena, zasto) in StavkePlana(d.Plan, d.Fajl, m.Primljeno, t => { var id = StanicaNajave(t, ""); return id.HasValue && pk.DrzavaStanice(id.Value) == "SRB"; }))
+                    {
+                        if (samoIzmena) { planSamoIzmena.Add((sp, d.Fajl, zasto)); continue; }
+                        stavke.Add((sp, d.Fajl));
+                    }
+                    continue;
+                }
                 if (NedeljniPlan(d.TekstNajave + " " + d.Fajl + " " + m.Naslov)) { ishod.Interno.Add("Nedeljni plan „" + System.IO.Path.GetFileName(d.Fajl ?? "") + "“ – poslovi po vozu se iz plana još ne otvaraju (3.3.10); proveriti ručno."); continue; }
                 if (!s.ImaRelaciju) { var (o0, d0) = RelacijaIzNaslova(System.IO.Path.GetFileName(d.Fajl ?? "")); if (o0.Length == 0) (o0, d0) = RelacijaIzNaslova(m.Naslov); s.Od = o0; s.Do = d0; }
                 if (!s.Otkaz && NajavaPosla.JeOtkaz(System.IO.Path.GetFileName(d.Fajl ?? "") + " " + m.Naslov)) s.Otkaz = true;
@@ -167,6 +216,10 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 s.Otkaz = NajavaPosla.JeOtkaz(m.Naslov);
                 stavke.Add((s, null));
             }
+            // v3.3.11 (A5): voz iz plana koji ne otvara posao (odlazak, prošao) – samo izmena postojećeg posla istog voza, inače INTERNO
+            foreach (var (s, fajl, zasto) in planSamoIzmena)
+                try { UpisiNajavu(m, s, fajl, fajl != null ? dokId(fajl) : null, ishod, samoIzmena: zasto); }
+                catch (Exception ex) when (!(ex is System.Data.SqlClient.SqlException)) { ishod.Interno.Add("Plan „" + s.Izvor + "“ nije obrađen: " + ex.Message); }
             foreach (var (s, fajl) in stavke)
                 try { UpisiNajavu(m, s, fajl, fajl != null ? dokId(fajl) : null, ishod); }
                 catch (Exception ex) when (!(ex is System.Data.SqlClient.SqlException)) { ishod.Interno.Add("Najava „" + (s.Izvor.Length > 0 ? s.Izvor : "mail") + "“ nije upisana: " + ex.Message); }
@@ -189,7 +242,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
             return null;
         }
 
-        private void UpisiNajavu(MailZaUpis m, StavkaNajave s, string fajl, int? dokId, IshodUpisa ishod)
+        private void UpisiNajavu(MailZaUpis m, StavkaNajave s, string fajl, int? dokId, IshodUpisa ishod, string samoIzmena = null)
         {
             var izvor = s.Izvor.Length > 0 ? s.Izvor : "tekst maila";
             var od = StanicaNajave(s.Od, s.OdDrzava); var doS = StanicaNajave(s.Do, s.DoDrzava);
@@ -211,6 +264,11 @@ namespace Saobracaj.Agent.CimProvera.Baza
             }
             if (dokId.HasValue && id.HasValue) Izvrsi("UPDATE planiranje.tmpDokument SET JobID = ISNULL(JobID, @j) WHERE ID = @d", "@j", id.Value, "@d", dokId.Value);
             if (id.HasValue) { IzmeniPosaoNajave(id.Value, izNajave, o, s, izvor, opis, dokId, m, ishod); return; }
+            if (samoIzmena != null)
+            {
+                ishod.Interno.Add("Nedeljni plan „" + izvor + "“: " + samoIzmena + "; posao istog voza nije nađen – ništa nije otvoreno ni menjano.");
+                return;
+            }
             if (s.Otkaz)
             {
                 ishod.Interno.Add("Otkaz najave „" + izvor + "“ (" + s.Opis() + ") – posao iz najave nije nađen; ništa nije menjano.");
@@ -226,7 +284,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
             P("Duzina" + g, s.DuzinaM, s.DuzinaM?.ToString(CultureInfo.InvariantCulture) + " m");
             // NHM u poslu je ID šifarnika (ne kod) – samo kada ga šifarnik prepozna
             if (s.Nhm.Length >= 4 && pk.Nhm(s.Nhm) is var pn && pn.Id.HasValue) P("NHM" + g, pn.Id.Value, "NHM " + s.Nhm);
-            if (s.Voz.Length > 0) P("Referenca", s.Voz, "broj voza iz najave");
+            // v3.3.11 (A5): oznaka šatla iz plana se upisuje kao „HER-SAD92“ (kao Referenca listova istog šatla)
+            if (s.Voz.Length > 0) P("Referenca", Regex.IsMatch(s.Voz, @"^[A-Z]{6}\d{2,3}$") ? s.Voz.Substring(0, 3) + "-" + s.Voz.Substring(3) : s.Voz, "broj voza iz najave");
             p.V["VrstaPosla"] = o.Vrsta;
             p.V["StanjeGrupe" + g] = StanjeNajavljeno;
             p.V["StanjeGrupe" + (3 - g)] = o.Vrsta == "NEPOTPUN" ? "CEKA" : "NIJE_POTREBNA";
@@ -269,7 +328,7 @@ WHERE ISNULL(j.StanjeGrupe1, '') <> '" + StanjePripojen + "' AND ISNULL(j.Stanje
                             rez.Add(new KandidatNajave
                             {
                                 Id = (int)r["ID"], BezKola = (I("BrojKola" + grupa) ?? 0) == 0, Stanica2 = I("Stanica2ID"), Otpravna = I("OtpravnaID"), Uputna = I("UputnaID"), Stanje = stanje, IzNajave = izNaj,
-                                Voz = Prilozi.ExcelCitac.BrojVozaIzReference(S("Referenca")) ?? "", Prepiska = Convert.ToInt32(r["Nit"]) == 1,
+                                Voz = VozIzReference(S("Referenca")), Prepiska = Convert.ToInt32(r["Nit"]) == 1,
                                 Datum = (izNaj ? D("ETA" + grupa) : null) ?? D("Prim") ?? D("ETA" + grupa),
                             });
                         }
@@ -345,8 +404,8 @@ WHERE ISNULL(j.StanjeGrupe1, '') <> '" + StanjePripojen + "' AND ISNULL(j.Stanje
                     var druga = smer == 2 ? glavni.Uputna : glavni.Otpravna; var drugaJ = smer == 2 ? I("UputnaID") : I("OtpravnaID");
                     if (druga.HasValue && drugaJ.HasValue && druga != drugaJ) continue;
                 }
-                var voz = Prilozi.ExcelCitac.BrojVozaIzReference(j.TryGetValue("Referenca", out var rf) ? rf as string : null) ?? "";
-                if (voz.Length > 0 && glavni.P.BrojVoza.Length > 0 && !string.Equals(voz.TrimEnd('E', 'F'), glavni.P.BrojVoza.TrimEnd('E', 'F'), StringComparison.OrdinalIgnoreCase)) continue;
+                var voz = VozIzReference(j.TryGetValue("Referenca", out var rf) ? rf as string : null);
+                if (voz.Length > 0 && glavni.P.BrojVoza.Length > 0 && !IstiVoz(voz, glavni.P.BrojVoza)) continue;
                 var eta = j.TryGetValue("ETA" + smer, out var e) && e is DateTime ed ? ed : (DateTime?)null;
                 var kr = j.TryGetValue("Kreirano", out var k0) && k0 is DateTime kd ? kd : m.Primljeno;
                 if (Math.Abs(((eta ?? kr) - m.Primljeno).TotalDays) > 3) continue;
