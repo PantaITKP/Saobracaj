@@ -53,6 +53,8 @@ namespace Saobracaj.Common
         public string BrojKola = "", Serija, VRNP, Reon, Primedba, RID, Dokument;
         public decimal? BrojOsovina, Duzina, Tara, Neto, G, P, R, RR, RucKoc;
         public int? Otkacena;
+        /// <summary>v3.3.11 (K3, #136): uputna sa spiska za ova kola (tmpTeretnicaStavke.Uvozna, OP_Stanice); null = uputna grupe.</summary>
+        public int? Uvozna;
         public bool JeOtkacena => Otkacena.HasValue && Otkacena.Value != 0;
     }
 
@@ -320,6 +322,9 @@ namespace Saobracaj.Common
             var izUvzGrupe = stg.Slot(NajavaIzTmpStanice.SlotUputne(p, g));
             string slotOd, slotDo;
             NajavaIzTmpStanice.DeoPutaSlotovi(p, g, aktivne.FirstOrDefault(x => !x.TeretnicaID.HasValue), out slotOd, out slotDo);
+            int? otpGrupe, uptGrupe;
+            StaniceLista(p, g, out otpGrupe, out uptGrupe);
+            var uputnaStavke = new Dictionary<int, IzborStanice>();
 
             foreach (var t in aktivne.Where(x => !x.TeretnicaID.HasValue))
             {
@@ -336,12 +341,14 @@ namespace Saobracaj.Common
                 int? sDo = Stanica(stg.Slot(slotDo), "Do", pr, opis, out nDo);
                 int? izv = Stanica(izIzv, "Izvozna", pr, opis, out nX);
                 int? uvz = Stanica(izUvz, "Uvozna", pr, opis, out nX);
+                bool uvoznaTeretnice = stg.UvoznaTeretnice.ContainsKey(t.ID);
                 pr.OpisStanica = string.Join(", ", opis);
                 if (!praznaStanica.HasValue) pr.Greske.Add("u šifarniku stanica nema stanice bez naziva (Uvrštena / Otkačena kada se ne izaberu)");
                 pr.StanicaOd = sOd ?? 0; pr.StanicaDo = sDo ?? 0; pr.StanicaPopisa = pr.StanicaOd;
                 pr.NazivOd = nOd; pr.NazivDo = nDo;
 
                 var vidjena = new HashSet<string>(StringComparer.Ordinal);
+                var uputnaPoKolima = new List<string>();
                 foreach (var st in t.Stavke.OrderBy(x => x.RB ?? int.MaxValue).ThenBy(x => x.ID))
                 {
                     string broj = ZaTeretnicu(st.BrojKola);
@@ -359,6 +366,17 @@ namespace Saobracaj.Common
                         Uvozna = uvz ?? 0, Izvozna = izv ?? 0,
                         RID = Skrati(RidStavke(st.RID, ridGrupe), MaxRid, "RID", pr.Napomene), Dokument = Skrati(st.Dokument, MaxDokument, "Dokument", pr.Napomene),
                     };
+                    // v3.3.11 (K3, #136): uputna sa spiska ovih kola (drugi deo voza ide drugoj uputnoj) → Uvozna stavke; nije nađena u dbo.Stanice → uputna grupe + napomena.
+                    // code-review: samo kada teretnica nema svoju Uvoznu (predlog ili izbor korisnika u potvrdi) – izbor korisnika se nikad ne menja po stavci
+                    if (st.Uvozna.HasValue && st.Uvozna != uptGrupe && !uvoznaTeretnice)
+                    {
+                        IzborStanice izSt;
+                        if (!uputnaStavke.TryGetValue(st.Uvozna.Value, out izSt))
+                            uputnaStavke[st.Uvozna.Value] = izSt = NajavaIzTmpStanice.Izaberi(NajavaIzTmpStanice.Uputna, st.Uvozna,
+                                new TmpPosaoZaNajavu { ID = p.ID, VrstaPosla = p.VrstaPosla, UputnaID = st.Uvozna, PoljaStanica = null }, s);
+                        if (izSt != null && izSt.ID.HasValue) { x.Uvozna = izSt.ID.Value; uputnaPoKolima.Add(broj + " → " + izSt.Opis); }
+                        else pr.Napomene.Add("kola „" + broj + "“: uputna sa spiska (OP " + st.Uvozna.Value + ") nije nađena u šifarniku stanica – upisana uputna grupe, proveriti");
+                    }
                     // frmTeretnica.VratiPodatkeKola: pri unosu broja kola forma uzima Seriju, osovine, dužinu, taru, P i ručnu kočnicu iz poslednje stavke istih kola –
                     // ovde samo za polja koja tmp teretnica nema (podatak iz dokumenta ima prednost)
                     RanijaKola rk;
@@ -386,6 +404,7 @@ namespace Saobracaj.Common
                     pr.Stavke.Add(x);
                 }
                 if (pr.Stavke.Count == 0) pr.Greske.Add("teretnica nema nijedna kola za prenos");
+                if (uputnaPoKolima.Count > 0) pr.Napomene.Add("uputna po kolima sa spiska (#136): " + string.Join(", ", uputnaPoKolima) + " – Uvozna tih stavki, proveriti");
                 var izRanije = pr.Stavke.Where(x => x.IzRanije.Count > 0).ToList();
                 if (izRanije.Count > 0)
                     pr.Napomene.Add(izRanije.Count + " kola: " + string.Join(", ", izRanije.SelectMany(x => x.IzRanije).Distinct()) + " iz ranije teretnice istih kola (kao frmTeretnica pri unosu broja kola) – proveriti");

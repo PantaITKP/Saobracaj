@@ -429,6 +429,45 @@ namespace Saobracaj.Agent.CimProvera.Baza
         /// Raniji prolaz je grupa 1 (posao ostaje), kasniji je povratak (grupa 2). Ne spaja se: datum nepoznat ili isti dan (hronologija), evidencija izlaska istih
         /// kola između prolaza (dva obrta), zaštita (najava, ručne izmene, ručna provera, sumnjiva teretnica).
         /// </summary>
+        /// <summary>
+        /// v3.3.11 (K1, #154, odluka korisnika 12.12. 11:12): hronologija tranzita po prijemu (<c>tmpDokument.Primljeno</c>); kada je prijem istog dana (isti mail) –
+        /// po datumu dokumenta (navodi se u napomeni). Prijem i datum dokumenta u suprotnom redosledu → predlog. Razmak (veći od dva izvora) veći od
+        /// <see cref="Pravila.PragoviSigurnosti.MaxRazmakTranzitaDana"/> (60) → samo predlog + INTERNO; razmak veći od prozora obrta → napomena „razmak N dana – proveriti“
+        /// (isti tekst kao par dolazak/odlazak; za par razmak ostaje samo napomena – #26 ukinut 8.12.).
+        /// </summary>
+        internal static (bool spoji, int prvi, int povratak, string razlog, string napomena) OdlukaTranzita(int a, DateTime? primA, DateTime? dokA, int b, DateTime? primB, DateTime? dokB, string evidencija, string zastita)
+        {
+            bool poPrijemu = primA.HasValue && primB.HasValue && primA.Value.Date != primB.Value.Date;
+            bool poDokumentu = dokA.HasValue && dokB.HasValue && dokA.Value.Date != dokB.Value.Date;
+            if (poPrijemu && poDokumentu && (primA < primB) != (dokA < dokB))
+                return (false, a, b, "redosled po prijemu (" + DatTr(primA) + " / " + DatTr(primB) + ") i po datumu dokumenta (" + DatTr(dokA) + " / " + DatTr(dokB) + ") se ne slaže", "");
+            var (da, db) = HronologijaTranzita(primA, dokA, primB, dokB);
+            var izvor = poPrijemu ? "po prijemu" : primA.HasValue && primB.HasValue ? "po datumu dokumenta (isti dan prijema – isti mail)" : "po datumu dokumenta";
+            if (!da.HasValue || !db.HasValue) return (false, a, b, "datum prolaza nije poznat – hronologija se ne može proveriti", "");
+            if (da.Value.Date == db.Value.Date) return (false, a, b, "oba prolaza istog dana – redosled nije siguran", "");
+            var prvi = da < db ? a : b; var povratak = prvi == a ? b : a;
+            double Raz(DateTime? x, DateTime? y) => x.HasValue && y.HasValue ? Math.Abs((y.Value.Date - x.Value.Date).TotalDays) : 0;
+            var razmak = Math.Max(Raz(primA, primB), Raz(dokA, dokB));
+            var rz = razmak.ToString("0", CultureInfo.InvariantCulture);
+            var napomena = razmak > ObrtDrugiDana ? "razmak " + rz + " dana – proveriti (hronologija " + izvor + ")" : "hronologija " + izvor;
+            if (razmak > Pravila.PragoviSigurnosti.MaxRazmakTranzitaDana)
+                return (false, prvi, povratak, "razmak " + rz + " dana > " + Pravila.PragoviSigurnosti.MaxRazmakTranzitaDana + " (odluka 12.12.) – samo predlog", napomena);
+            var o = OdlukaTranzita(a, da, b, db, evidencija, zastita);
+            return (o.spoji, o.prvi, o.povratak, o.razlog, napomena);
+        }
+
+        /// <summary>
+        /// v3.3.11 (K1, code-review): datumi po kojima se određuje redosled prolaza tranzita – prijem kada je različitog dana, inače datum dokumenta.
+        /// Isti datumi služe i za traženje evidencije izlaska (inače bi evidencija bila tražena po drugom redosledu nego odluka).
+        /// </summary>
+        internal static (DateTime? a, DateTime? b) HronologijaTranzita(DateTime? primA, DateTime? dokA, DateTime? primB, DateTime? dokB)
+        {
+            bool poPrijemu = primA.HasValue && primB.HasValue && primA.Value.Date != primB.Value.Date;
+            return poPrijemu ? (primA, primB) : (dokA, dokB);
+        }
+
+        private static string DatTr(DateTime? d) => d?.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture) ?? "?";
+
         internal static (bool spoji, int prvi, int povratak, string razlog) OdlukaTranzita(int a, DateTime? datumA, int b, DateTime? datumB, string evidencija, string zastita)
         {
             if (!datumA.HasValue || !datumB.HasValue) return (false, a, b, "datum prolaza nije poznat – hronologija se ne može proveriti");
@@ -440,13 +479,21 @@ namespace Saobracaj.Agent.CimProvera.Baza
         }
 
         /// <summary>v3.3.10 (C1): datum prolaza tranzita – najraniji datum lista iz zapisa TL, inače najraniji prijem dokumenta posla.</summary>
-        private DateTime? DatumTranzita(int id)
+        private DateTime? DatumTranzita(int id) => DatumListaTranzita(id) ?? PrijemTranzita(id);
+
+        /// <summary>v3.3.11 (K1): najraniji datum lista (zapis TL grupe 1) – null kada nije poznat.</summary>
+        private DateTime? DatumListaTranzita(int id)
         {
             var d = ZapisiTl(id).Values.Where(z => z.GrupaPosla == 1).Select(z => DateTime.TryParseExact(z.Datum ?? "", "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var x) ? x : (DateTime?)null)
                 .Where(x => x.HasValue).Select(x => x.Value).ToList();
-            if (d.Count > 0) return d.Min();
+            return d.Count > 0 ? d.Min() : (DateTime?)null;
+        }
+
+        /// <summary>v3.3.11 (K1): najraniji prijem dokumenta posla (<c>tmpDokument.Primljeno</c>) – null kada nije poznat.</summary>
+        private DateTime? PrijemTranzita(int id)
+        {
             var p = Kolona("SELECT CONVERT(varchar(19), Primljeno, 126) FROM planiranje.tmpDokument WHERE JobID = @j AND Primljeno IS NOT NULL", "@j", id)
-                .Select(x => DateTime.TryParse(x, CultureInfo.InvariantCulture, DateTimeStyles.None, out var y) ? y : (DateTime?)null).Where(x => x.HasValue).Select(x => x.Value.Date).ToList();
+                .Select(x => DateTime.TryParse(x, CultureInfo.InvariantCulture, DateTimeStyles.None, out var y) ? y : (DateTime?)null).Where(x => x.HasValue).Select(x => x.Value).ToList();
             return p.Count > 0 ? p.Min() : (DateTime?)null;
         }
 
@@ -495,21 +542,30 @@ namespace Saobracaj.Agent.CimProvera.Baza
                     ishod.Interno.Add(PorukaTranzitPar(a, b, udeo, "posao " + b + " ima više kandidata"));
                     continue;
                 }
-                var da = DatumTranzita(a); var db = DatumTranzita(b);
+                // v3.3.11 (K1, #154): hronologija po prijemu, pri istom mailu po datumu dokumenta; razmak > 60 dana → samo predlog; napomena o razmaku.
+                // code-review: evidencija izlaska se traži po istoj hronologiji kao odluka (ranije po datumu lista – isti datum lista = bez provere evidencije)
+                var primA = PrijemTranzita(a); var dokA = DatumListaTranzita(a); var primB = PrijemTranzita(b); var dokB = DatumListaTranzita(b);
+                var (da, db) = HronologijaTranzita(primA, dokA, primB, dokB);
+                da = da ?? DatumTranzita(a); db = db ?? DatumTranzita(b);
                 var pa = CitajZaTranzit(a, da); var pb = CitajZaTranzit(b, db);
                 string ev = null;
                 if (da.HasValue && db.HasValue && da.Value.Date != db.Value.Date)
                     ev = da < db ? EvidencijaIzlaska(pa, pb) : EvidencijaIzlaska(pb, pa);
                 var zastita = ZastitaNocne(pa) ?? ZastitaNocne(pb);
-                var o = OdlukaTranzita(a, da, b, db, ev, zastita);
+                var o = OdlukaTranzita(a, primA, dokA, b, primB, dokB, ev, zastita);
                 if (!o.spoji)
                 {
                     ishod.PredloziPara++;
-                    ishod.Interno.Add(PorukaTranzitPar(a, b, udeo, o.razlog));
+                    ishod.Interno.Add(PorukaTranzitPar(a, b, udeo, o.razlog + (string.IsNullOrEmpty(o.napomena) ? "" : "; " + o.napomena)));
                     continue;
                 }
+                var razmakNap = o.napomena.StartsWith("razmak", StringComparison.Ordinal) ? "; " + o.napomena : "";
                 if (SpojiTranzitSaProverom(o.prvi, o.povratak, "tranzit istih kola u suprotnom smeru (" + udeo + " %), prvi prolaz " + (o.prvi == a ? da : db)?.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture)
-                                           + ", povratak " + (o.prvi == a ? db : da)?.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture) + " (" + povod + ")", ishod)) spojeno++;
+                                           + ", povratak " + (o.prvi == a ? db : da)?.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture) + razmakNap + " (" + povod + ")", ishod))
+                {
+                    spojeno++;
+                    if (razmakNap.Length > 0) ishod.Interno.Add("Posao " + o.prvi + " (tranzit sa " + o.povratak + "): " + o.napomena + ".");
+                }
             }
             ishod.SpojenihParova += spojeno;
             return spojeno;

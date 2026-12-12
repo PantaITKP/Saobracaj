@@ -159,16 +159,23 @@ namespace Saobracaj.Planiranje.Podaci
 
         // Lista sa istim kolonama kao lista JOBS (Šifra, Platilac, Stanica 1–3, ETD, Status) + podaci agenta (referenca, izvor, kreirano).
         // Naziv koji agent nije pronašao (ID NULL) je tekst iz dokumenta sa „? “ ispred (forma ga boji).
-        internal static DataTable ListaJobs(DateTime od, DateTime doDana, string tekst, bool samoPrazni, string izvor)
+        internal static DataTable ListaJobs(DateTime od, DateTime doDana, string tekst, bool samoPrazni, string izvor) => ListaJobs(od, doDana, tekst, samoPrazni, izvor, false);
+
+        // v3.3.11 (K3): kolona „Stanje“ (NAJAVLJENO = „iz najave – mail“) i filter „čeka dokumentaciju“ (samo kada kolone stanja grupa postoje – OP_922)
+        internal static DataTable ListaJobs(DateTime od, DateTime doDana, string tekst, bool samoPrazni, string izvor, bool cekaDokumentaciju)
         {
-            bool imaIzvor;
-            using (var c0 = Db.Open()) imaIzvor = Db.Table(c0, null, "SELECT COL_LENGTH('planiranje.tmpJobs', 'Izvor') AS d").Rows[0]["d"] != DBNull.Value;
+            bool imaIzvor, imaGrupe;
+            using (var c0 = Db.Open())
+            {
+                imaIzvor = Db.Table(c0, null, "SELECT COL_LENGTH('planiranje.tmpJobs', 'Izvor') AS d").Rows[0]["d"] != DBNull.Value;
+                imaGrupe = Db.Table(c0, null, "SELECT COL_LENGTH('planiranje.tmpJobs', 'StanjeGrupe1') AS d").Rows[0]["d"] != DBNull.Value;
+            }
             // v3.3.1 (F3): kolone Pošiljalac 1, Primalac 1, Pošiljalac 2, Primalac 2 (kada postoje); upit u Saobracaj.Common.TmpJobsUpiti (testira se bez baze)
             bool op931; try { op931 = ImaOp931(); } catch (Exception) { op931 = false; }
-            string sql = Saobracaj.Common.TmpJobsUpiti.ListaJobs(imaIzvor, ImaPartnereGrupa(), ImaOp929(), op931);
+            string sql = Saobracaj.Common.TmpJobsUpiti.ListaJobs(imaIzvor, ImaPartnereGrupa(), ImaOp929(), op931, imaGrupe);
             string t = string.IsNullOrWhiteSpace(tekst) ? null : "%" + tekst.Trim() + "%";
             using (var c = Db.Open())
-                return Db.Table(c, null, sql, "@od", od.Date, "@do", doDana.Date.AddDays(1), "@t", t, "@t0", (object)(tekst ?? "").Trim(), "@prazni", samoPrazni ? 1 : 0,
+                return Db.Table(c, null, sql, "@od", od.Date, "@do", doDana.Date.AddDays(1), "@t", t, "@t0", (object)(tekst ?? "").Trim(), "@prazni", samoPrazni ? 1 : 0, "@ceka", cekaDokumentaciju ? 1 : 0,
                     "@iz", string.IsNullOrEmpty(izvor) ? (object)null : izvor);
         }
 

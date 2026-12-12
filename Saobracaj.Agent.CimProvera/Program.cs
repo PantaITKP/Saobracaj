@@ -106,6 +106,8 @@ namespace Saobracaj.Agent.CimProvera
                 if (a.Count > 0 && a[0] == "paket-claude") return PaketAgenta(cfg, a);
                 // v3.2.3 (B7): prilozi poslova iz arhive pošte u folder posla – --popuni-priloge [--suvo] (na serveru preko Pokreni-KaoServis.ps1)
                 if (a.Count > 0 && a[0] == "--popuni-priloge") return PopuniPriloge(cfg, log, a.Contains("--suvo"));
+                // v3.3.11 D7 (#135): prilozi spojenih poslova u pravac1/pravac2 – --pravci-priloga [--suvo]
+                if (a.Count > 0 && a[0] == "--pravci-priloga") return PravciPriloga(cfg, log, a.Contains("--suvo"));
                 if (a.Count > 2 && a[0] == "iz-kesa")
                 {
                     // iz-kesa <..._strane_....json> <ime fajla> [<json> <ime>…] [--interni] [--datum yyyy-MM-dd] [--izvestaj]:
@@ -368,7 +370,9 @@ namespace Saobracaj.Agent.CimProvera
             // v3.2: provera sandučeta (samo čitanje)
             || a[0] == ProveraSanduceta.Komanda
             // v3.2.3 (B7): prilozi iz arhive u folder posla – nikad ne šalje mail
-            || a[0] == "--popuni-priloge");
+            || a[0] == "--popuni-priloge"
+            // v3.3.11 D7: pravci priloga – nikad ne šalje mail
+            || a[0] == "--pravci-priloga");
 
         /// <summary>
         /// v3.2 (tačka 7): komande koje zadatak arhiviranja (pod servisnim nalogom) sme da izvrši iz fajla komanda.zahtev – samo one koje ništa ne
@@ -384,6 +388,9 @@ namespace Saobracaj.Agent.CimProvera
             // v3.2.3 (B7): prilozi poslova iz arhive pošte u folder posla – ne šalje ništa; piše samo u folder priloga i tmpDokument.PutanjaFajla
             ["--popuni-priloge"] = (c, l) => PopuniPriloge(c, l, false),
             ["--popuni-priloge-suvo"] = (c, l) => PopuniPriloge(c, l, true),
+            // v3.3.11 D7 (#135): prilozi spojenih poslova u pravac1/pravac2 – piše samo u folder priloga i tmpDokument.PutanjaFajla
+            ["--pravci-priloga"] = (c, l) => PravciPriloga(c, l, false),
+            ["--pravci-priloga-suvo"] = (c, l) => PravciPriloga(c, l, true),
         };
 
         /// <summary>v3.3.7.1: noćna provera parova na suvo – [--izvor Agent|Alat|Provera] (podrazumevano Agent); ROLLBACK, bez premeštanja priloga.</summary>
@@ -408,6 +415,25 @@ namespace Saobracaj.Agent.CimProvera
         /// v3.2.3 (B7): prilozi za poslove koje je agent već otvorio (Izvor = 'Agent') – iz arhive pošte (samo čitanje) u
         /// &lt;PriloziFolder&gt;\&lt;ID posla&gt;\ po pravilima foldera posla. Suvo: samo spisak, ništa se ne upisuje.
         /// </summary>
+        /// <summary>v3.3.11 D7 (#135): prilozi spojenih poslova iz korena foldera posla u pravac1/pravac2 (suvo: samo spisak).</summary>
+        internal static int PravciPriloga(AgentConfig cfg, Log log, bool suvo)
+        {
+            if (string.IsNullOrEmpty(cfg.Konekcija)) { Console.WriteLine("GREŠKA nema konekcije (Konekcija.dpapi) – ništa nije urađeno."); return 2; }
+            if (string.IsNullOrEmpty(cfg.PriloziFolder)) { Console.WriteLine("GREŠKA PriloziFolder je isključen – ništa nije urađeno."); return 2; }
+            try
+            {
+                var ish = Baza.PopunjavanjePriloga.Pravci(cfg.Konekcija, cfg.PriloziFolder, suvo, Console.Out, cfg.IzvorUpisa);
+                log?.Info("Pravci priloga" + (suvo ? " (suvo)" : "") + ": fajlova " + ish.Dokumenata + ", premešteno " + ish.Snimljeno + ", grešaka " + ish.Greske.Count + ".");
+                return ish.Greske.Count > 0 ? 1 : 0;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("GREŠKA " + ex.GetType().Name + ": " + ex.Message);
+                log?.Greska("Pravci priloga nisu uspeli", ex);
+                return 1;
+            }
+        }
+
         internal static int PopuniPriloge(AgentConfig cfg, Log log, bool suvo)
         {
             if (string.IsNullOrEmpty(cfg.Konekcija)) { Console.WriteLine("GREŠKA nema konekcije (Konekcija.dpapi) – ništa nije urađeno."); return 2; }
@@ -784,7 +810,7 @@ UPDATE planiranje.tmpDokument SET JobID = NULL, TeretnicaID = NULL; DELETE FROM 
                     if (!upisArg || (rr == null && !ponovljeni)) return;
                     try
                     {
-                        upis = upis ?? new Baza.UpisUBazu(cfg.Konekcija, log, pravila.Kp) { Prefiks = prefiks, PriloziFolder = cfg.PriloziFolder, PosaoIzNajave = cfg.PosaoIzNajave };
+                        upis = upis ?? new Baza.UpisUBazu(cfg.Konekcija, log, pravila.Kp) { Prefiks = prefiks, PriloziFolder = cfg.PriloziFolder, PosaoIzNajave = cfg.PosaoIzNajave, PosaoIzPlana = cfg.PosaoIzPlana };
                         var teloU = ulazniMail != null ? ObradaPoruke.TeloMaila(ulazniMail) : teloMaila ?? (string)mt?["telo"] ?? "";
                         var domen = (posiljalac ?? "").Contains("@") ? posiljalac.Substring(posiljalac.LastIndexOf('@') + 1) : "";
                         var iu = upis.Upisi(new Baza.MailZaUpis

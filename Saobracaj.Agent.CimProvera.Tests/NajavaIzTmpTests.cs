@@ -768,6 +768,34 @@ namespace Saobracaj.Agent.CimProvera.Tests
         private static TeretniceGrupe Pripremi(TmpPosaoZaNajavu p, int g, List<TmpTeretnicaZaNajavu> ter, IDictionary<string, RanijaKola> ranija = null)
             => NajavaIzTmpTeretnica.Pripremi(p, g, ter, SifarnikTeretnica(), ranija ?? new Dictionary<string, RanijaKola>(), PraznaStanica, "test", Sada);
 
+        /// <summary>v3.3.11 K3 (#136): uputna sa spiska po stavci (tmpTeretnicaStavke.Uvozna, OP_Stanice) prenosi se u Uvozna te stavke (dbo.Stanice); ostale stavke – uputna grupe.</summary>
+        [TestMethod]
+        public void K3_uputna_po_stavci_ide_u_uvoznu_te_stavke()
+        {
+            var p = Posao3699(out var ter);
+            ter[0].Stavke[0].Uvozna = 1051;   // Thriasio (OP) – drugi deo voza ide drugoj uputnoj
+            ter[0].Stavke[1].Uvozna = 27;     // isto kao uputna grupe
+            var tg = Pripremi(p, 2, ter);
+            var t = tg.Predlozi.Single();
+            Assert.AreEqual(1059, t.Stavke[0].Uvozna, "Thriasio OP 1051 → dbo 1059");
+            Assert.AreEqual(26, t.Stavke[1].Uvozna, "Bar – uputna grupe");
+            Assert.AreEqual(26, t.Stavke[2].Uvozna, "stavka bez svoje uputne – uputna grupe");
+            Assert.IsTrue(t.Napomene.Any(n => n.Contains("uputna po kolima")), string.Join("; ", t.Napomene));
+        }
+
+        /// <summary>code-review 3.3.11: kada teretnica ima svoju Uvoznu (izbor korisnika u potvrdi), uputna sa spiska po stavci je ne menja.</summary>
+        [TestMethod]
+        public void K3_izbor_korisnika_za_teretnicu_ima_prednost_nad_uputnom_stavke()
+        {
+            var p = Posao3699(out var ter);
+            ter[0].Stavke[0].Uvozna = 1051;   // Thriasio (OP) sa spiska
+            var stg = NajavaIzTmpStanice.Predlozi(p, 2, SifarnikTeretnica(), ter);
+            stg.UvoznaTeretnice[ter[0].ID] = new IzborStanice { Slot = NajavaIzTmpStanice.PrefiksUvozne + ter[0].ID, ID = 26, Opis = "Bar (izbor korisnika)" };
+            var tg = NajavaIzTmpTeretnica.Pripremi(p, 2, ter, SifarnikTeretnica(), new Dictionary<string, RanijaKola>(), PraznaStanica, "test", Sada, stg);
+            var t = tg.Predlozi.Single();
+            Assert.AreEqual(26, t.Stavke[0].Uvozna, "izbor korisnika za teretnicu, ne uputna sa spiska");
+        }
+
         [TestMethod]
         public void Teretnica_mapiranje_dolazak_3701_kao_rucni_unos()
         {

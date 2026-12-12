@@ -275,13 +275,43 @@ namespace Saobracaj.Agent.CimProvera
                 var sp = spiskovi.FirstOrDefault(x => Blizu(x.n, n) && (Blizu(x.t, t) || Blizu(x.b, b)));
                 if (sp.n == null)
                 {
-                    c.ApiNapomene.Add("API r25 „" + k.Vrednost.Replace("\n", " / ") + "“ (pouzdanost " + k.Pouzdanost.ToString("0.00", CultureInfo.InvariantCulture) + ") nije prihvaćen: nema potvrde spiskom kola – zadržan OCR.");
+                    // v3.3.11 (T3, #157, UID 1375 / 1556): bez spiska – API od 0,60 uz tačnu invarijantu (±1 kg) i mase po kolima u granicama
+                    int brojKola = Baza.PosaoIzDokumenata.KolaIzLista(c).Count;
+                    if (brojKola == 0) brojKola = Baza.PosaoIzDokumenata.BrojKolaIzOpisa(c.R21?.Tekst ?? "") is int b21 && b21 > 0 ? b21 : Baza.PosaoIzDokumenata.BrojKolaIzOpisa(c.R18?.Tekst ?? "");
+                    var (ok, razlog) = MaseApiPoInvarijanti(t, n, b, brojKola, k.Pouzdanost);
+                    if (ok)
+                    {
+                        c.R25 = Citanje.CimParser.MasaIzTeksta(k.Vrednost, k.Pouzdanost);
+                        c.ApiRubrike.Add("25");
+                        c.ApiNapomene.Add("API r25 prihvaćen po pravilu invarijante (#157, str. " + k.Strana + ", pouzdanost " + k.Pouzdanost.ToString("0.00", CultureInfo.InvariantCulture) + "): " + razlog + " – proveriti.");
+                        continue;
+                    }
+                    c.ApiNapomene.Add("API r25 „" + k.Vrednost.Replace("\n", " / ") + "“ (pouzdanost " + k.Pouzdanost.ToString("0.00", CultureInfo.InvariantCulture) + ") nije prihvaćen: nema potvrde spiskom kola (" + razlog + ") – zadržan OCR.");
                     continue;
                 }
                 c.R25 = Citanje.CimParser.MasaIzTeksta(k.Vrednost, k.Pouzdanost);
                 c.ApiRubrike.Add("25");
                 c.ApiNapomene.Add("API potvrđen (r25, str. " + k.Strana + ", pouzdanost " + k.Pouzdanost.ToString("0.00", CultureInfo.InvariantCulture) + "): bruto = neto + tara i spisak kola (neto " + (sp.n / 1000.0)?.ToString("0.000", CultureInfo.InvariantCulture) + " t).");
             }
+        }
+
+        /// <summary>
+        /// v3.3.11 (T3, #157, odluka 12.12. – pragovi sigurnosti): mase r25 iz API-ja bez potvrde spiskom prihvataju se od pouzdanosti 0,60 kada je bruto = neto + tara
+        /// tačno (±1 kg) i mase po kolima su u granicama (neto ≤ 92 t, tara 8–45 t; tara 0 samo za vozila na sopstvenim točkovima – #53 posle). Mase u kg.
+        /// </summary>
+        internal static (bool ok, string razlog) MaseApiPoInvarijanti(double? t, double? n, double? b, int brojKola, double pouzdanost)
+        {
+            if (pouzdanost < PragoviSigurnosti.MaseApiDonji) return (false, "pouzdanost " + pouzdanost.ToString("0.00", CultureInfo.InvariantCulture) + " < " + PragoviSigurnosti.MaseApiDonji.ToString("0.00", CultureInfo.InvariantCulture));
+            if (!(n > 0) || !(b > 0) || !t.HasValue || t < 0) return (false, "nisu pročitane sve tri mase");
+            var raz = Math.Abs(b.Value - (n.Value + t.Value));
+            if (raz > PragoviSigurnosti.MaseInvarijantaKg) return (false, "bruto ≠ neto + tara (razlika " + raz.ToString("0.###", CultureInfo.InvariantCulture) + " kg)");
+            if (brojKola <= 0) return (false, "broj kola nepoznat – mase po kolima se ne mogu proveriti");
+            double netoPoKolima = n.Value / 1000.0 / brojKola, taraPoKolima = t.Value / 1000.0 / brojKola;
+            if (netoPoKolima > PragoviSigurnosti.MaxNetoPoKolimaT) return (false, "neto po kolima " + netoPoKolima.ToString("0.0", CultureInfo.InvariantCulture) + " t > " + PragoviSigurnosti.MaxNetoPoKolimaT + " t");
+            if (t.Value > 0 && (taraPoKolima < PragoviSigurnosti.MinTaraPoKolimaT || taraPoKolima > PragoviSigurnosti.MaxTaraPoKolimaT))
+                return (false, "tara po kolima " + taraPoKolima.ToString("0.0", CultureInfo.InvariantCulture) + " t van " + PragoviSigurnosti.MinTaraPoKolimaT + "–" + PragoviSigurnosti.MaxTaraPoKolimaT + " t");
+            return (true, "bruto = neto + tara (±" + PragoviSigurnosti.MaseInvarijantaKg + " kg), " + brojKola + " kola, neto " + netoPoKolima.ToString("0.0", CultureInfo.InvariantCulture) + " t / tara "
+                          + taraPoKolima.ToString("0.0", CultureInfo.InvariantCulture) + " t po kolima");
         }
 
         /// <summary>v3.2: interne napomene čitanja preko API-ja po listu (INFO-API) – nikad pošiljaocu.</summary>

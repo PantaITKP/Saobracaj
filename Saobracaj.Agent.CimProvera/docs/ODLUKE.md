@@ -1721,3 +1721,18 @@ Uzrok: tri greške kruga 3.2.1 su iste vrste – kasniji dokument je brisao ili 
 - **Nedeljni plan (A5), A8, D7 (pravac1/pravac2), V4, V8–V11:** nisu urađeni u 3.3.10 – IZVESTAJ_v3.3.10.
 - **SQL ispravke 3.3.10 (COMMIT):** F14 (4515 stanice posla 1931), F15 (4931 → PRIPOJEN 4836), F17 (ETA1 3473 → 10.12. 15:00). F16 – bez izmene (spisak u izveštaju), F18 – nema probnih redova.
 
+
+### 17.29 v3.3.11 – razmak tranzita, prazna kola, zbir listova istog voza, pragovi sigurnosti (PROMPT_v3.3.11, subota 12.12.)
+
+- **Razmak tranzita (K1, #154 – odluka korisnika 12.12. u 11:12):** „nema granice za tranzit ali za sada neka ostane razmak od 60 dana“ – tranzit sa razmakom > 60 dana se ne spaja automatski (predlog + INTERNO); granica u exe.config (`MaxRazmakTranzitaDana`). Hronologija po prijemu, pri istom mailu po datumu dokumenta. Za par dolazak/odlazak razmak ostaje samo napomena.
+- **Prazna kola (X1, #151, izvedeno iz odluke 3.12. 20:24):** prazna samo uz NHM 9921/9922 (ili CUV / „prazna“ u r21 bez robe i bez neta); nesigurna vrsta lista daje samo INTERNO.
+- **Zbir listova istog voza (X1, #152, izvedeno iz #3):** broj kola i mase grupe porede se sa zbirom svih listova istog voza.
+- **Pragovi sigurnosti (T, odluka korisnika 12.12. u 12:28 „Sve je DA“):** partner 0,80 uz proveru reči (#155, menja #81), stanica 0,80 uz reči i državu (#156), r25 sa API-ja 0,60 uz tačnu invarijantu (#157); vrednosti i liste u exe.config.
+- **Nedeljni plan (A5/A8, odluka iz prompta 3.3.11):** posao iz plana se uključuje u produkciji tek kada ponovna obrada planova WEEK 50 / WEEK 49-50 pokaže 0 duplikata; do tada prekidač `PosaoIzPlana` ostaje isključen. Važi samo za nove mailove (bez obrade unazad).
+- **Referenca ugovora nije oznaka voza (D2, izvedeno iz R-L363):** „KP 42/26“, „RC 10/2026“, „KP3212“ ne vezuju spisak za posao; referenca koja je broj voza (284F) ostaje jaka veza.
+- **Tara 0 u r25 (D5 K5c):** znači „tara nije upisana“ – tara i bruto ostaju prazni, INTERNO.
+- **Kod stanice nije NHM (F9):** kada spisak ima kolonu NHM, kolona „Kod“ se ne čita kao roba.
+- **Loše ranije mase (K5b, izvedeno iz invarijante bruto = neto + tara):** kada je nova vrednost odbijena, a stara krši invarijantu, polje se prazni (ručno menjano ostaje) – bolje prazno nego pogrešno.
+- **r29 na skenu (D5, povučeno):** prazna obavezna rubrika ostaje GREŠKA (1.1.3); samo strana ispod PragSkena 0,75 ide u jedan NEPOUZDANO-OCR INTERNO red (T11).
+- **Prilozi po pravcu (D7, #135):** spojen posao (dokumenti obe grupe) – `<ID>\pravac1` i `<ID>\pravac2`; premeštanje postojećih priloga komandom `--pravci-priloga` pokreće korisnik (prvo `--suvo`).
+- **Nepodržan jezik (#134):** najava na grčkom, arapskom/hebrejskom ili CJK pismu se ne tumači – INTERNO „nepodržan jezik“.

@@ -96,12 +96,14 @@ namespace Saobracaj.Agent.CimProvera.Citanje
 
         private static readonly (string polje, string[] natpisi)[] Polja =
         {
-            ("voz", new[] { "zugnummer", "train number", "broj voza" }),
-            ("od", new[] { "versandbahnhof", "forwarding station", "otpravna stanica" }),
-            ("do", new[] { "bestimmungsbahnhof", "station of destination", "uputna stanica" }),
-            ("kola", new[] { "anzahl der wagen", "number of wagon", "number of wagons", "broj kola" }),
-            ("tezina", new[] { "zug bruto gewicht", "train brutoweight", "train gross weight", "težina voza", "tezina voza" }),
-            ("duzina", new[] { "zuglänge", "zuglange", "trainlength", "train length", "dužina voza", "duzina voza" }),
+            // v3.3.11 (X2, UID 3137/3366 Bulmarket PREDAVIZO): i bugarski natpisi srpsko-bugarskog formulara (vrednost je posle poslednjeg natpisa u redu)
+            ("voz", new[] { "zugnummer", "train number", "broj voza", "номер влак", "номер  влак" }),
+            ("od", new[] { "versandbahnhof", "forwarding station", "otpravna stanica", "отправна гара" }),
+            ("do", new[] { "bestimmungsbahnhof", "station of destination", "uputna stanica", "получаваща гара" }),
+            ("kola", new[] { "anzahl der wagen", "number of wagon", "number of wagons", "broj kola", "брой вагони" }),
+            ("tezina", new[] { "zug bruto gewicht", "train brutoweight", "train gross weight", "težina voza", "tezina voza", "бруто тона на влака" }),
+            ("duzina", new[] { "zuglänge", "zuglange", "trainlength", "train length", "dužina voza", "duzina voza", "дължина" }),
+            ("predaja", new[] { "predviđena predaja", "predvidjena predaja", "предвидено предаване", "voz će biti primljen dana", "voz ce biti primljen dana" }),
         };
 
         /// <summary>Vrednost posle poslednjeg natpisa polja u redu („BROJ VOZA   TRAIN NUMBER   ZUGNUMMER   48080“ → „48080“).</summary>
@@ -114,7 +116,8 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                 var red = redovi[i];
                 foreach (var (polje, natpisi) in Polja)
                 {
-                    if (rez.ContainsKey(polje)) continue;
+                    // X2: predaja sa satom (odgovor susedne uprave „Voz će biti primljen dana: 13.12.2026. 00:40“) ima prednost nad datumom bez sata
+                    if (rez.ContainsKey(polje) && !(polje == "predaja" && !rez[polje].Contains(":"))) continue;
                     int kraj = -1;
                     foreach (var n in natpisi)
                     {
@@ -122,7 +125,9 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                         if (j >= 0) kraj = System.Math.Max(kraj, j + n.Length);
                     }
                     if (kraj < 0) continue;
-                    var v = Regex.Replace(red.Substring(kraj), @"\s+", " ").Trim(' ', ':', '-', '–');
+                    var v = Regex.Replace(red.Substring(kraj), @"\s+", " ").Trim(' ', ':', '-', '–', '|');
+                    // X2: ostatak natpisa („ДАТА | 13.12.2026“, „DANA . U SATI“) – vrednost počinje od prve cifre ili slova koje nije deo natpisa
+                    if (polje == "predaja") { var dm = Regex.Match(v, @"\d{1,2}\.\s?\d{1,2}\.\s?\d{4}\.?(?:\s+\d{1,2}[:.]\d{2})?"); v = dm.Success ? dm.Value : ""; }
                     if (v.Length > 0 && v.Length <= 80) rez[polje] = v;
                 }
                 if (!rez.ContainsKey("eta") && Regex.IsMatch(red, @"\bETA\b", RegexOptions.IgnoreCase))
@@ -151,6 +156,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             if (V("tezina") != null) delovi.Add("težina " + V("tezina"));
             if (V("duzina") != null) delovi.Add("dužina " + V("duzina"));
             if (V("eta") != null) delovi.Add("ETA " + (V("eta_mesto") != null ? V("eta_mesto") + " " : "") + V("eta"));
+            else if (V("predaja") != null) delovi.Add("ETA " + V("predaja"));
             return "najava voza" + (V("voz") != null ? " " + V("voz") : "") + (delovi.Count > 0 ? ": " + string.Join(", ", delovi) : "") + " (ne proverava se)";
         }
     }

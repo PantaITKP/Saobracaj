@@ -139,6 +139,9 @@ namespace Saobracaj.Agent.CimProvera
         public string IzvorUpisa = "Agent";
         /// <summary>v3.3.9 (A, N1–N6): najava voza otvara / menja posao „iz najave – mail“ (podrazumevano uključeno; isključiti sa PosaoIzNajave = false).</summary>
         public bool PosaoIzNajave = true;
+        /// <summary>v3.3.11 (A5/A8): nedeljni plan šatla otvara / menja poslove iz najave po vozu – PODRAZUMEVANO ISKLJUČENO (uključuje korisnik: PosaoIzPlana = true;
+        /// za probu na laptopu i CIMPROVERA_POSAO_IZ_PLANA=1). Isključeno: plan ide u INTERNO „proveriti ručno“.</summary>
+        public bool PosaoIzPlana;
         /// <summary>Konekcija za upis: samo Konekcija.dpapi (DPAPI pod servisnim nalogom) ili CIMPROVERA_KONEKCIJA (ručni test).</summary>
         public string Konekcija;
 
@@ -254,10 +257,13 @@ namespace Saobracaj.Agent.CimProvera
             cfg.UpisUBazu = B("UpisUBazu", false);
             cfg.IzvorUpisa = Baza.UpisUBazu.NormIzvor(S("IzvorUpisa", "Agent"));
             cfg.PosaoIzNajave = B("PosaoIzNajave", true);
+            cfg.PosaoIzPlana = B("PosaoIzPlana", false) || Environment.GetEnvironmentVariable("CIMPROVERA_POSAO_IZ_PLANA") == "1";
             // v3.2.3 (B): prilozi po poslu – podrazumevano share na serveru; „-“ = isključeno. Provera i alat uvek zadaju svoj folder (RadniProstor.Konfiguracija).
             var pf = S("PriloziFolder", PodrazumevaniPriloziFolder);
             cfg.PriloziFolder = pf == "-" ? "" : pf;
             cfg.Konekcija = KonekcijaIz(Tajna("Konekcija", "CIMPROVERA_KONEKCIJA"), S("Konekcija", ""));
+            // v3.3.11 (K1, T): pragovi sigurnosti i liste reči iz konfiguracije (podrazumevano odluke korisnika 12.12.)
+            Pravila.PragoviSigurnosti.Ucitaj(a);
             return cfg;
         }
 

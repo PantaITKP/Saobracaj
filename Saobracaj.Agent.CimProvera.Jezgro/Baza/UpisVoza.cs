@@ -26,8 +26,10 @@ namespace Saobracaj.Agent.CimProvera.Baza
         public int? Uputna => P.V.TryGetValue("UputnaID", out var v) ? v as int? : null;
         public int BrojKola => P.V.TryGetValue("BrojKola1", out var v) && v is int i ? i : 0;
         /// <summary>Ključ zapisa TL: ključ lista; bez pouzdane r62 dopunjen brojevima kola (listovi istog voza dele ključ „ref:“).</summary>
-        public string KljucTl => (P.KljucPosiljke ?? "").StartsWith("r62:", StringComparison.Ordinal) || P.Kola.Count == 0 ? P.KljucPosiljke ?? ""
-            : P.KljucPosiljke + "|kola:" + string.Join(",", P.Kola.OrderBy(x => x, StringComparer.Ordinal).Take(3)) + (P.Kola.Count > 3 ? ",+" + (P.Kola.Count - 3) : "");
+        public string KljucTl => ((P.KljucPosiljke ?? "").StartsWith("r62:", StringComparison.Ordinal) || P.Kola.Count == 0 ? P.KljucPosiljke ?? ""
+            : P.KljucPosiljke + "|kola:" + string.Join(",", P.Kola.OrderBy(x => x, StringComparer.Ordinal).Take(3)) + (P.Kola.Count > 3 ? ",+" + (P.Kola.Count - 3) : "")) + KljucDodatak;
+        /// <summary>v3.3.11 (X1, #152): dodatak ključa za drugi list istog voza sa istim ključem u istom mailu (bez r62 i kola, druge mase) – „|m:&lt;bruto kg&gt;“.</summary>
+        public string KljucDodatak = "";
         public override string ToString() => Oznaka + " [" + P.KljucPosiljke + "]";
     }
 
@@ -81,6 +83,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
 
         /// <summary>v3.2: grupa posla zapisa (1 ili 2).</summary>
         [JsonIgnore] public int GrupaPosla => Smer == 2 ? 2 : Smer == 1 ? 1 : (Prazna ? 2 : 1);
+        /// <summary>v3.3.11 (D1, 4048): tmpDokument lista (DokumentID reda „TL:…“) – ne ide u JSON, puni ga ZapisiTl.</summary>
+        [JsonIgnore] public int? DokId;
 
         public string Grupa => Prazna ? "9922" : Nhm4 ?? "";
 
@@ -516,14 +520,42 @@ namespace Saobracaj.Agent.CimProvera.Baza
         /// između njih nesigurno (ne spaja se, INTERNO). Uveo Code u 3.3.5 – nije odluka korisnika (pitanje P20).</summary>
         internal static int ObrtIstiDana = 3, ObrtDrugiDana = 4;
 
+        /// <summary>
+        /// v3.3.11 (X1, #152): dodatak ključa („|m:&lt;bruto kg&gt;“) za list koji ima isti ključ zapisa kao list već upisan u ovom mailu, a bar jednu masu različitu
+        /// (± 0,1 %) – drugi list istog voza. Iste mase ili bez masa → null (isti list / kopija).
+        /// </summary>
+        internal static string DodatakKljucaDrugogLista(ZapisTl postojeci, ZapisTl novi)
+        {
+            if (postojeci == null || novi == null) return null;
+            // code-review 3.3.11: kopija istog lista sa pogrešno pročitanom masom (OCR) nije drugi list – oba zapisa moraju imati sve tri mase usklađene
+            // (bruto = neto + tara ± 0,1 %) i bar dve mase različite; inače isti zapis (mase se ne sabiraju), kao do sada
+            bool Uskladjen(ZapisTl z) => z.Neto > 0 && z.Tara > 0 && z.Bruto > 0 && Math.Abs(z.Neto.Value + z.Tara.Value - z.Bruto.Value) <= 0.001 * z.Bruto.Value;
+            if (!Uskladjen(postojeci) || !Uskladjen(novi)) return null;
+            var razlicite = new[] { (postojeci.Neto, novi.Neto), (postojeci.Tara, novi.Tara), (postojeci.Bruto, novi.Bruto) }
+                .Count(x => Math.Abs(x.Item1.Value - x.Item2.Value) > 0.001 * Math.Max(x.Item1.Value, x.Item2.Value));
+            if (razlicite < 2) return null;
+            var m = novi.Bruto > 0 ? novi.Bruto : novi.Neto > 0 ? novi.Neto : novi.Tara;
+            return "|m:" + ((long)Math.Round(m ?? 0)).ToString(CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>v3.3.11 (X1, #152): napomena o broju kola – zbir kola svih listova istog voza (grupe) prema spisku; null kada se slažu ili nije poznato.</summary>
+        internal static string NapomenaBrojaKola(IEnumerable<int> poListu, int kolaSpisak)
+        {
+            var l = (poListu ?? Enumerable.Empty<int>()).Where(x => x > 0).ToList();
+            if (l.Count == 0 || kolaSpisak <= 0 || l.Sum() == kolaSpisak) return null;
+            return l.Count > 1
+                ? "Broj kola u tovarnim listovima voza (zbir " + l.Count + " lista: " + string.Join(" + ", l) + " = " + l.Sum() + ") ne odgovara spisku kola (" + kolaSpisak + ")"
+                : "Broj kola u tovarnom listu (" + l[0] + ") ne odgovara spisku kola (" + kolaSpisak + ")";
+        }
+
         /// <summary>Zapisi TL posla.</summary>
         private Dictionary<string, ZapisTl> ZapisiTl(int jobId)
         {
             var d = new Dictionary<string, ZapisTl>(StringComparer.Ordinal);
-            using (var cmd = Komanda("SELECT Kolona, TekstIzDokumenta FROM planiranje.tmpJobsPolje WHERE JobID = @j AND TeretnicaID IS NULL AND Kolona LIKE 'TL:%'", "@j", jobId))
+            using (var cmd = Komanda("SELECT Kolona, TekstIzDokumenta, DokumentID FROM planiranje.tmpJobsPolje WHERE JobID = @j AND TeretnicaID IS NULL AND Kolona LIKE 'TL:%'", "@j", jobId))
             using (var r = cmd.ExecuteReader())
                 while (r.Read())
-                    try { var z = JsonConvert.DeserializeObject<ZapisTl>(r.IsDBNull(1) ? "" : r.GetString(1)); if (z != null) d[r.GetString(0)] = z; } catch { }
+                    try { var z = JsonConvert.DeserializeObject<ZapisTl>(r.IsDBNull(1) ? "" : r.GetString(1)); if (z != null) { z.DokId = r.IsDBNull(2) ? (int?)null : Convert.ToInt32(r.GetValue(2)); d[r.GetString(0)] = z; } } catch { }
             return d;
         }
 
@@ -1310,6 +1342,14 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
             foreach (var l in voz.Listovi)
             {
                 var z = ZapisTl.Iz(l); z.Povratak = povratak;
+                // v3.3.11 (X1, #152, UID 3180 EXA 23628 + EXA 23629): drugi list istog voza sa istim ključem u ovom mailu (bez r62 i kola, druge mase) je poseban
+                // zapis – inače prepisuje prvi i mase se ne sabiraju (jedan voz, više listova = mase se sabiraju, #3)
+                if (noviKljucevi.Contains(KolonaTl(z.Kljuc)) && DodatakKljucaDrugogLista(tl[KolonaTl(z.Kljuc)], z) is string dod)
+                {
+                    l.KljucDodatak = dod;
+                    z = ZapisTl.Iz(l); z.Povratak = povratak;
+                    ishod.Napomene.Add("tovarni list " + l.Oznaka + " ima isti ključ kao drugi list ovog maila, a druge mase – drugi list istog voza (mase se sabiraju)");
+                }
                 if (tl.TryGetValue(KolonaTl(z.Kljuc), out var tr0) && PovratakTranzitaOstaje(tr0, z)) z.Smer = 2;   // v3.3.10 (C1)
                 else if (z.VrstaLista == "TRANZIT" && z.Smer != 2 && PovratakPoGranicama(ztOba, ZtI("Stanica1ID"), ZtI("Stanica3ID"), l.Stanica1, l.Stanica3)) z.Smer = 2;
                 if (tl.TryGetValue(KolonaTl(z.Kljuc), out var isti0) && !noviKljucevi.Contains(KolonaTl(z.Kljuc)))
@@ -2391,6 +2431,27 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
                    + " t (razlika " + (br.Value - ne.Value - ta.Value).ToString("N3", sr) + " t); proveriti.";
         }
 
+        /// <summary>v3.3.11 (D3): natovarena kola sa netom 0 uz druga natovarena kola sa netom > 0 – neto nije poznat (null). Vraća broj takvih kola.</summary>
+        internal static int NetoNulaNijePoznat(List<KolaNaSpisku> kola, bool nulaUpisana)
+        {
+            if (nulaUpisana || kola == null) return 0;
+            var pune = kola.Where(k => !k.Prazna).ToList();
+            if (!pune.Any(k => k.NetoKg > 0)) return 0;
+            var bez = pune.Where(k => k.NetoKg == 0).ToList();
+            foreach (var k in bez) k.NetoKg = null;
+            return bez.Count;
+        }
+
+        /// <summary>v3.3.11 (B3): poruka spiska koja protivreči upisu masa iz r25 („neto i bruto nisu upisani (NULL)“, „upisan „Ukupno““).</summary>
+        internal static bool ProtivrecnaPorukaMasa(string x) => x != null && (x.Contains("nisu upisani (NULL)") || x.Contains("– upisan „Ukupno“"));
+
+        /// <summary>v3.3.11 (B3, UID 3285 / 3472): pre poruke „upisane mase iz r25“ uklanjaju se poruke spiska istog posla koje kažu drugo (jedna poruka – šta je upisano i zašto).</summary>
+        internal static void UkloniProtivrecnePoruke(PodaciPosla p, IshodUpisa ishod, int jobId)
+        {
+            p.Napomene.RemoveAll(ProtivrecnaPorukaMasa);
+            ishod.Interno.RemoveAll(x => x.StartsWith("Posao " + jobId + " – ", StringComparison.Ordinal) && ProtivrecnaPorukaMasa(x));
+        }
+
         /// <summary>v3.2.5 (D, 1735/1736): INTERNO za nepotpun spisak opisuje šta je stvarno upisano – sa spiska, iz tovarnog lista, nije poznato.</summary>
         internal static string PorukaNepotpunogSpiska(string opis, IEnumerable<string> saSpiska, IEnumerable<string> izTl, IEnumerable<string> nema)
         {
@@ -2570,6 +2631,9 @@ WHERE t.ID IN (@a, @b) AND d.TipDokumenta IN ('cim', 'cuv', 'kopija_lista')", "@
             var nulaUpisana = izvorni != null && izvorni.Kola.Count > 0 && izvorni.Kola.All(k => k.NetoKg.HasValue && k.BrutoKg.HasValue);
             if (!nulaUpisana && s.Kola.All(k => (k.NetoKg ?? 0) == 0) && !s.Kola.All(k => k.Prazna)) foreach (var k in s.Kola) k.NetoKg = null;
             if (nulaUpisana) foreach (var k in s.Kola) if (!k.NetoKg.HasValue) k.NetoKg = 0;
+            // v3.3.11 (D3, 1.1.2): teretnica dopunjena delom voza bez mase – neto 0 natovarenih kola uz kola sa netom je „nije poznat“; spisak tada nije potpun
+            // i mase posla idu iz r25 ili reda „Ukupno“, ne zbir dela kola
+            NetoNulaNijePoznat(s.Kola, nulaUpisana);
             if (izvorni != null && drugiSpiskovi == 0) { s.UkupnoTaraKg = izvorni.UkupnoTaraKg; s.UkupnoNetoKg = izvorni.UkupnoNetoKg; s.UkupnoBrutoKg = izvorni.UkupnoBrutoKg; }
             if (izvorni != null) { s.NetoRobeKg = izvorni.NetoRobeKg; s.DuzinaVozaM = izvorni.DuzinaVozaM; s.PrelazniPut = izvorni.PrelazniPut; s.Prevoznici = izvorni.Prevoznici; s.NhmJedinica = izvorni.NhmJedinica; }
             var p = PosaoIzDokumenata.IzSpiska(s, pk, NhmZaKola(jobId, s.Kola.Select(k => k.Broj)), "");
@@ -2703,7 +2767,12 @@ WHERE t.ID IN (@a, @b) AND d.TipDokumenta IN ('cim', 'cuv', 'kopija_lista')", "@
                 Izvrsi("UPDATE planiranje.tmpTeretnica SET Napomena = LEFT(ISNULL(Napomena + ' | ', '') + @n, 1000) WHERE ID = @t", "@n", t, "@t", tid);
                 return;
             }
-            var nap = kolaCim > 0 && kolaCim != kolaSpisak ? "Broj kola u tovarnom listu (" + kolaCim + ") ne odgovara spisku kola (" + kolaSpisak + ")" : null;
+            // v3.3.11 (X1, #152): broj kola se poredi sa zbirom svih listova istog voza (grupe), ne sa jednim listom (4812: 2 × 13 = 26)
+            var poListu = tlGrupe.Count == 0 ? new List<int> { kolaCim }
+                : tlGrupe.All(z => z.Kola.Count > 0) && kolaTl.Count < tlGrupe.Sum(z => z.Kola.Count) ? new List<int> { kolaTl.Count }
+                : tlGrupe.Select(z => z.Kola.Count > 0 ? z.Kola.Count : z.BrojKola).ToList();
+            if (poListu.Sum() < kolaCim) poListu = new List<int> { kolaCim };
+            var nap = NapomenaBrojaKola(poListu, kolaSpisak);
             if (nap != null)
             {
                 ishod.Napomene.Add(nap);
@@ -2742,6 +2811,8 @@ WHERE t.ID IN (@a, @b) AND d.TipDokumenta IN ('cim', 'cuv', 'kopija_lista')", "@
                         p.Postavi(kol + g0, p.V[kol + g0], t, "r25/r21", 95, "", "");
                     }
                     if (kolaCim > kolaSpisak) { p.V["BrojKola" + g0] = kolaCim; p.Poreklo.RemoveAll(x => x.Kolona == "BrojKola" + g0); p.Postavi("BrojKola" + g0, kolaCim, t, "r18/r21", 95, "", ""); }
+                    // v3.3.11 (B3, UID 3285 / 3472, 2968 / 1933): upisan je r25 – poruke spiska koje kažu drugo se uklanjaju; jedna poruka kaže šta je upisano i zašto
+                    UkloniProtivrecnePoruke(p, ishod, jobId);
                     p.Napomene.Add(t); ishod.Interno.Add(t);
                     Istorija(jobId, tid, null, null, null, dokId, razlog, PodaciPosla.Skrati(t, 400));
                     p.SpisakNeuskladjen = false;
@@ -2767,6 +2838,7 @@ WHERE t.ID IN (@a, @b) AND d.TipDokumenta IN ('cim', 'cuv', 'kopija_lista')", "@
                         p.Postavi(kol + g0, p.V[kol + g0], t, "r25", 90, "", "");
                     }
                     if (!mase.Any(x => x.kol == "Bruto") && p.V.ContainsKey("Bruto" + g0)) { p.V.Remove("Bruto" + g0); p.Poreklo.RemoveAll(x => x.Kolona == "Bruto" + g0); }
+                    UkloniProtivrecnePoruke(p, ishod, jobId);   // v3.3.11 (B3)
                     p.Napomene.Add(t); ishod.Interno.Add(t);
                     Istorija(jobId, tid, null, null, null, dokId, razlog, PodaciPosla.Skrati(t, 400));
                     p.SpisakNeuskladjen = false;
@@ -2983,13 +3055,16 @@ WHERE t.ID IN (@a, @b) AND d.TipDokumenta IN ('cim', 'cuv', 'kopija_lista')", "@
                     promene.Remove(mk);
             // v3.3.2 (C2, 2451: Tara1 571,45 sa spiska uz neto 752,6 i bruto 1.036,18): stroga invarijanta mase i za mase sa spiska – kada posle izmene
             // bruto ≠ neto + tara, nijedna masa grupe se ne upisuje (ni samo tara), uz INTERNO
-            foreach (var (kol, zasto) in ZastitaKolaIMasa(stari, p.V, promene, gx => KolaAktivneTeretnice(jobId, gx)).ToList())
+            var zastitaS = ZastitaKolaIMasa(stari, p.V, promene, gx => KolaAktivneTeretnice(jobId, gx)).ToList();
+            foreach (var (kol, zasto) in zastitaS)
             {
                 if (!promene.Remove(kol)) continue;
                 Istorija(jobId, tid, kol, Tekst(stari.TryGetValue(kol, out var s0) ? s0 : null), Tekst(p.V[kol]), dokId, razlog, PodaciPosla.Skrati("nije upisano: " + zasto, 400));
                 var poruka = "Posao " + jobId + ": " + zasto + " – mase sa spiska nisu upisane, ostaju ranije vrednosti; proveriti.";
                 if (!ishod.Interno.Contains(poruka)) ishod.Interno.Add(poruka);
             }
+            // v3.3.11 (K5b): „ostaju ranije vrednosti“ samo kada su ranije mase dosledne – inače polja prazna + INTERNO
+            IsprazniLoseMase(jobId, stari, p, zastitaS, rucno, dokId, razlog, ishod);
             if (promene.Count == 0) return;
             foreach (var po in p.Poreklo) if (po.Rubrika != "istorija") po.Rubrika = "spisak";
             PrimeniPromene(jobId, stari, p, promene, rucno, dokId, razlog, null);

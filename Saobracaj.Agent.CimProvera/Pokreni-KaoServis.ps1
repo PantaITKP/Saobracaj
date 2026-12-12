@@ -15,11 +15,13 @@
 #   proba-api        probni poziv Claude API-ja sa sacuvanim kljucem (samo kada je komanda ugradjena u program; inace agent odgovara
 #                    da nije dozvoljena i nista ne pokrece)
 #   popuni-priloge-suvo  v3.2.3: spisak priloga poslova (Izvor = 'Agent') koji bi isli u \\192.168.1.6\ai\Agent CIM\<ID posla> - nista se ne upisuje
+#   pravci-priloga-suvo  v3.3.11 D7: spisak priloga spojenih poslova koji bi isli u <ID posla>\pravac1 / pravac2 - nista se ne menja
+#   pravci-priloga       v3.3.11 D7: premestanje (kopija, provera hesa, pa uklanjanje izvora) i nova tmpDokument.PutanjaFajla
 #   popuni-priloge       v3.2.3: prilozi iz arhive poste (samo citanje) u folder posla; pise SAMO fajlove u folder priloga i
 #                        tmpDokument.PutanjaFajla (postojeci fajl se ne menja; isti hes se ne snima dvaput); nista se ne salje
 # Zadatak obrade poste 'Saobracaj\Agent CimProvera' se NE dira. Iz sanduceta se nista ne brise.
 # Skripta je namerno bez slova sa kvacicama (PowerShell 5.1 cita .ps1 bez BOM-a kao ANSI).
-param([Parameter(Mandatory = $true)][ValidateSet('test-veze', 'proveri-sanduce', 'proba-api', 'popuni-priloge-suvo', 'popuni-priloge')][string]$Komanda, [switch]$BezPauze)
+param([Parameter(Mandatory = $true)][ValidateSet('test-veze', 'proveri-sanduce', 'proba-api', 'popuni-priloge-suvo', 'popuni-priloge', 'pravci-priloga-suvo', 'pravci-priloga')][string]$Komanda, [switch]$BezPauze)
 
 $ErrorActionPreference = 'Stop'
 $ZadArh = 'Arhiva CimProvera'
