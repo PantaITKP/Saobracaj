@@ -38,8 +38,9 @@ namespace Saobracaj.Planiranje.Modeli
         internal int NaPNarZap, NaStNar, NaPStPos;
         internal string NaStKupNar = "";
         internal int Sifra;
-        internal string Naziv = "", JM = "";
+        internal string Naziv = "", JM = "", JM2 = "";
         internal decimal Kolicina;
+        internal decimal? KolicinaJM2;          // naručeno u JM2 (NaPKolNar2), samo za prikaz
         internal decimal CenaPorudzbenice;      // u valuti porudžbenice (sa ekrana)
         internal decimal Cena;                  // u valuti fakture
         internal decimal Rabat;                 // procenat

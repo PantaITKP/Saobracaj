@@ -491,7 +491,7 @@ Ako voza nema, koriste se `Najava.StvarnoPrimanje` i `StvarnaPredaja`. Svaka pro
 
 **8.18 Preklapanje poslova osoblja** (10.12.2026; `PonudaOsoblja.Preklapanje`, `DeliSmenu`, `IstaSmena`; test okruženje `TestOkruzenje.Stize`).
 - **Mašinovođa ne vozi dve lokomotive u isto vreme.** Zauzetost mašinovođe je svaki njegov zadatak mašinovođe koji se preklapa sa terminom (uz odmor posle smene), i kad je zadatak tek predložen (PREDLOZEN), ne samo poslat ili prihvaćen; važi i za vučnu i dodatnu lokomotivu istog taska.
-- **Pregledač kola (prijem, predaja) i vozovođa:** kad je u istoj stanici i u okviru iste smene potreban isti posao, bira se ista osoba. Kod njih je preklapanje poslova u istoj smeni dozvoljeno: zadatak druge od ovih uloga u istoj stanici, kad jedna smena osobe pokriva oba termina, nije zauzetost. U ponudi je takva osoba prva među onima koji prolaze („Preporučen · ista smena i stanica“).
+- **Pregledač kola (prijem, predaja) i vozovođa:** kad je u istoj ili susednoj stanici (mrežom do 15 km, `SusednaStanicaKm`) i u okviru iste smene potreban isti posao, bira se ista osoba. Kod njih je preklapanje poslova u istoj smeni dozvoljeno: zadatak druge od ovih uloga u istoj ili susednoj stanici, kad jedna smena osobe pokriva oba termina, nije zauzetost. U ponudi je takva osoba prva među onima koji prolaze („Preporučen · ista smena, ista / susedna stanica“), i kad je u susednoj stanici ne traži AUTO ni prevoz (11.12.2026).
 - Ostale uloge (manevrista, pomoćnik, mašinovođa manevre…) i dalje ne mogu imati poslove koji se preklapaju.
 
 **8.19 Trenutna stanica lokomotive bez GPS-a** (OP_072, 10.12.2026; `OP_Lokomotive.TrenutnaStanicaID`, `LokomotiveRepo.BezGps` / `SacuvajTrenutne`, `DijalogTrenutnaStanica`, `PonudaLokomotivaTaska`).
@@ -499,6 +499,11 @@ Ako voza nema, koriste se `Najava.StvarnoPrimanje` i `StvarnaPredaja`. Svaka pro
 - Pre planiranja (JOBS, „Test: izbor najava“) program čita GPS i prikazuje sve aktivne lokomotive u planiranju (`UPlaniranju`) čija se GPS pozicija ne može pročitati (oznaka nije uparena ili nema pozicije). Korisnik unosi ili menja stanicu i potvrđuje sa OK; Odustani prekida planiranje. Kad GPS ne odgovara, na spisku su sve aktivne lokomotive. Kad sve imaju GPS, prozor se ne prikazuje.
 - Lokacija lokomotive u ponudi za task: kraj prethodnog taska ili posla → ručna lokacija (u putu, rasformirana, OP_047) → **GPS** → **trenutna stanica** → matična stanica. GPS ima prednost nad unetom stanicom.
 - Bez OP_072 prozor se prikazuje, ali se stanica ne čuva, a planiranje ide bez nje.
+
+**8.20 Jedan manevrista po stanici** (11.12.2026; `RadnaMestaTaska.Predlog`, `TaskRepo.Manevristi`).
+- U stanici je potreban samo jedan manevrista. Pravila vrste taska koja traže više manevrista u istoj stanici daju jedno mesto (najraniji početak, najkasniji kraj).
+- Kad je manevrista potreban u krajnjoj stanici jednog taska, a sledeća lokomotiva kreće iz te stanice, potreban je samo jedan: manevrista drugog (nestorniranog) taska u istoj stanici, u istoj smeni (oba posla od najranijeg početka do najkasnijeg kraja staju u 12 h, `SmenaManevristeH`), pokriva i ovaj task, pa se novo mesto ne dodaje (u predlogu „manevrista je na tasku N“, može se ručno čekirati).
+- Važi za automatsko popunjavanje pri nastanku taska, dugme „Popuni radna mesta“ (manevristi se čitaju iz baze, ne samo sa ekrana) i test okruženje. Postojeća mesta se ne brišu.
 
 ## 9. Faze rada i prihvatanje
 

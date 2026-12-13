@@ -240,15 +240,16 @@ namespace Saobracaj.Planiranje.Forme
         {
             var t = new DataTable();
             t.Columns.Add("RB", typeof(int)); t.Columns.Add("Vrsta"); t.Columns.Add("Porudžbenica"); t.Columns.Add("Job");
-            t.Columns.Add("Naziv"); t.Columns.Add("JM"); t.Columns.Add("Količina", typeof(decimal)); t.Columns.Add("Cena", typeof(decimal));
+            t.Columns.Add("Naziv"); t.Columns.Add("JM"); t.Columns.Add("Količina", typeof(decimal));
+            t.Columns.Add("JM2"); t.Columns.Add("Količina JM2", typeof(decimal)); t.Columns.Add("Cena", typeof(decimal));
             t.Columns.Add("Osnovica", typeof(decimal)); t.Columns.Add("PDV šifra", typeof(int)); t.Columns.Add("PDV", typeof(decimal)); t.Columns.Add("Ukupno", typeof(decimal));
             t.Columns.Add("Napomena");
             int rb = 0;
             foreach (FakturaStavka s in p.Stavke)
-                t.Rows.Add(++rb, "usluga", s.NaStNar + "/" + s.NaPStPos, s.JobID.HasValue ? s.JobID + "/" + s.Pravac : "", s.Naziv, s.JM, s.Kolicina, s.Cena,
-                    s.Osnovica, s.DavZapSt, s.Pdv, s.Ukupno, s.JobID.HasValue ? s.Relacija + "; " + s.Napomena : s.Napomena);
+                t.Rows.Add(++rb, "usluga", s.NaStNar + "/" + s.NaPStPos, s.JobID.HasValue ? s.JobID + "/" + s.Pravac : "", s.Naziv, s.JM, s.Kolicina,
+                    s.JM2, s.KolicinaJM2.HasValue ? (object)s.KolicinaJM2.Value : DBNull.Value, s.Cena, s.Osnovica, s.DavZapSt, s.Pdv, s.Ukupno, s.JobID.HasValue ? s.Relacija + "; " + s.Napomena : s.Napomena);
             foreach (FakturaPorez d in p.Porezi)
-                t.Rows.Add(++rb, "porez", "", "", d.Naziv, "", 1m, d.Iznos, d.Osnovica, d.DavZapSt, d.Iznos, d.Iznos, "");
+                t.Rows.Add(++rb, "porez", "", "", d.Naziv, "", 1m, "", DBNull.Value, d.Iznos, d.Osnovica, d.DavZapSt, d.Iznos, d.Iznos, "");
             tabPredlog.DataSource = ZaFiltere(t);
 
             zaglavlje.Polje("Napomena1").Text = p.Napomena1;

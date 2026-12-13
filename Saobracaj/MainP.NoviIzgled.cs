@@ -253,7 +253,7 @@ namespace Saobracaj
         // a dugmad ostaju u formi jer ih MainP.cs i dalje koristi.
         private void UrediTransport()
         {
-            foreach (ToolStripButton dugme in new[] { toolStripButton26, toolStripButton27, toolStripButton88, toolStripButton94 })
+            foreach (ToolStripButton dugme in new[] { toolStripButton26, toolStripButton88, toolStripButton94 })
                 toolStripEx10.Items.Remove(dugme);
             foreach (ToolStripButton dugme in new[] { toolStripButton32, toolStripButton33, toolStripButton34 })
                 toolStripEx11.Items.Remove(dugme);

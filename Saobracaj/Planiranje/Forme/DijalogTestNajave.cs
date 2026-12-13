@@ -15,7 +15,7 @@ namespace Saobracaj.Planiranje.Forme
     internal sealed class DijalogTestNajave : Form
     {
         private const string KolonaIzbor = "Izabrana";
-        // Kada je najava već puštena u JOBS (pamti se i posle brisanja JOBS-a, TestOkruzenje.PusteneNajave); prazno = nije.
+        // Kada je najava već puštena u JOBS (do brisanja JOBS-a i taskova, TestOkruzenje.PusteneNajave); prazno = nije.
         private const string KolonaPustena = "Pustena";
         private readonly CheckBox chkPustene = new CheckBox { Text = "Prikaži već puštene", AutoSize = true, Margin = new Padding(12, 6, 0, 0) };
         private readonly DateTimePicker dtOd = new DateTimePicker { Format = DateTimePickerFormat.Short, Width = 110 };

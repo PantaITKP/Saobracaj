@@ -28,7 +28,6 @@
         /// </summary>
         private void InitializeComponent()
         {
-            this.sqLiteCommand1 = new System.Data.SQLite.SQLiteCommand();
             this.txtSifra = new System.Windows.Forms.TextBox();
             this.label1 = new System.Windows.Forms.Label();
             this.label6 = new System.Windows.Forms.Label();
@@ -62,10 +61,6 @@
             ((System.ComponentModel.ISupportInitialize)(this.dataGridView1)).BeginInit();
             ((System.ComponentModel.ISupportInitialize)(this.valBruto)).BeginInit();
             this.SuspendLayout();
-            // 
-            // sqLiteCommand1
-            // 
-            this.sqLiteCommand1.CommandText = null;
             // 
             // txtSifra
             // 
@@ -358,7 +353,6 @@
 
         #endregion
 
-        private System.Data.SQLite.SQLiteCommand sqLiteCommand1;
         private System.Windows.Forms.TextBox txtSifra;
         private System.Windows.Forms.Label label1;
         private System.Windows.Forms.Label label6;

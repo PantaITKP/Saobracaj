@@ -125,7 +125,17 @@ namespace Saobracaj.Planiranje.Forme
                     if (c.ValueType == typeof(DateTime)) c.DefaultCellStyle.Format = "dd.MM.yyyy";
                     if (!c.ReadOnly) c.DefaultCellStyle.BackColor = Color.LightYellow;
                 }
-                if (g.Columns.Contains("Naziv")) g.Columns["Naziv"].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
+                // Artikal se prikazuje nazivom: šifra je skrivena, naziv stoji na njenom mestu pod imenom „Artikal“.
+                if (g.Columns.Contains("Artikal") && g.Columns.Contains("Naziv"))
+                {
+                    DataGridViewColumn naziv = g.Columns["Naziv"];
+                    naziv.HeaderText = "Artikal";
+                    naziv.DisplayIndex = g.Columns["Artikal"].DisplayIndex;
+                    naziv.AutoSizeMode = DataGridViewAutoSizeColumnMode.None;
+                    naziv.Width = Theme.Dp(240);
+                    g.Columns["Artikal"].Visible = false;
+                }
+                else if (g.Columns.Contains("Naziv")) g.Columns["Naziv"].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
                 if (g.Columns.Contains("Razlog")) g.Columns["Razlog"].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
                 if (izmenljiva && g.Columns.Contains("PDV") && porezi != null && !g.Columns.Contains(KolonaPdvIzbor))
                 {

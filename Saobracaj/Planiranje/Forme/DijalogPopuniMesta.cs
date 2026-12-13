@@ -34,8 +34,12 @@ namespace Saobracaj.Planiranje.Forme
         // Po tasku: vrsta koja se upisuje i izabrana mesta.
         internal List<Tuple<TaskOP, string, List<TaskOsoba>>> Izbor { get; private set; }
 
-        internal DijalogPopuniMesta(List<TaskOP> taskovi, PravilaOsoblja pravila, Func<int, string> naziv)
+        // Pravilo 8.20: manevristi drugih taskova (jedan manevrista po stanici); svako popunjavanje kreće od ove liste.
+        private readonly List<RadnaMestaTaska.ManevristaUStanici> manevristi;
+
+        internal DijalogPopuniMesta(List<TaskOP> taskovi, PravilaOsoblja pravila, Func<int, string> naziv, List<RadnaMestaTaska.ManevristaUStanici> manevristi = null)
         {
+            this.manevristi = manevristi ?? new List<RadnaMestaTaska.ManevristaUStanici>();
             this.taskovi = taskovi;
             this.pravila = pravila;
             this.naziv = naziv;
@@ -113,11 +117,12 @@ namespace Saobracaj.Planiranje.Forme
             tabela.Rows.Clear();
             var preskoceno = new List<string>();
             string izabrana = IzabranaVrsta;
+            var man = new List<RadnaMestaTaska.ManevristaUStanici>(manevristi);
             foreach (TaskOP t in taskovi)
             {
                 string vrsta = izabrana ?? RadnaMestaTaska.Vrsta(t, pravila);
                 if (vrsta == null) { preskoceno.Add("Task " + t.ID + ": vrsta nije poznata. Izaberite vrstu."); continue; }
-                foreach (PredlogMesta p in RadnaMestaTaska.Predlog(t, vrsta, pravila, preskoceno))
+                foreach (PredlogMesta p in RadnaMestaTaska.Predlog(t, vrsta, pravila, preskoceno, man))
                 {
                     redovi.Add(Tuple.Create(t, vrsta, p));
                     TaskOsoba m = p.Mesto;

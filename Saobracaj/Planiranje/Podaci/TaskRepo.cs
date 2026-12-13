@@ -141,12 +141,33 @@ namespace Saobracaj.Planiranje.Podaci
                 if (pravila == null) pravila = TaskVrsteRepo.Ucitaj(c, tx);
                 string vrsta = RadnaMestaTaska.Vrsta(t, pravila);
                 if (vrsta == null) continue;
-                List<TaskOsoba> nova = RadnaMestaTaska.Predlog(t, vrsta, pravila, new List<string>()).Where(x => x.Ukljuceno).Select(x => x.Mesto).ToList();
+                // Pravilo 8.20: manevrista drugog taska u istoj stanici (i ranije dodat u ovoj seriji – ista transakcija) pokriva i ovaj task.
+                List<RadnaMestaTaska.ManevristaUStanici> man = Manevristi(c, tx, t.Od.Value.AddDays(-1), t.Od.Value.AddDays(2));
+                List<TaskOsoba> nova = RadnaMestaTaska.Predlog(t, vrsta, pravila, new List<string>(), man).Where(x => x.Ukljuceno).Select(x => x.Mesto).ToList();
                 foreach (TaskOsoba m in nova) UpisiMesto(c, tx, t.ID, m, true);
                 OznaciPopunjen(c, tx, t.ID, vrsta);
                 if (nova.Count > 0)
                     Dogadjaj(c, tx, new[] { t }, "TASK_OSOBLJE", "Task " + t.ID + " (" + pravila.NazivVrste(vrsta) + "): automatski dodato radnih mesta: " + nova.Count + ".");
             }
+        }
+
+        // Manevristi taskova (osim storniranih) čije se mesto preklapa sa periodom, za pravilo 8.20 (jedan manevrista po stanici).
+        internal static List<RadnaMestaTaska.ManevristaUStanici> Manevristi(DateTime od, DateTime doVreme)
+        {
+            using (var c = Db.Open())
+                return Manevristi(c, null, od, doVreme);
+        }
+
+        private static List<RadnaMestaTaska.ManevristaUStanici> Manevristi(SqlConnection c, SqlTransaction tx, DateTime od, DateTime doVreme)
+        {
+            return Db.Table(c, tx,
+                "SELECT o.TaskID, o.StanicaID, o.Od, o.Do FROM planiranje.OP_TaskOsoblje o JOIN planiranje.OP_Task t ON t.ID = o.TaskID " +
+                "WHERE o.Uloga = N'MANEVRISTA' AND t.Status <> N'STORNIRAN' AND o.Od < @do AND o.Do > @od",
+                "@od", od, "@do", doVreme).Rows.Cast<DataRow>()
+                .Select(r => new RadnaMestaTaska.ManevristaUStanici
+                {
+                    TaskID = Convert.ToInt32(r["TaskID"]), StanicaID = Convert.ToInt32(r["StanicaID"]), Od = Convert.ToDateTime(r["Od"]), Do = Convert.ToDateTime(r["Do"])
+                }).ToList();
         }
 
         // Dugme „Popuni radna mesta“: vrsta koju je korisnik potvrdio i izabrana mesta; postojeća se ne menjaju.

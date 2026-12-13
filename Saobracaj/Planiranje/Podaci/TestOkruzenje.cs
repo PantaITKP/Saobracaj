@@ -74,7 +74,7 @@ namespace Saobracaj.Planiranje.Podaci
             return poslova > 12 ? 30 : 60;
         }
 
-        // ---------- Već puštene najave (pamte se i posle brisanja JOBS-a) ----------
+        // ---------- Već puštene najave (brisanje JOBS-a i taskova ih zaboravlja) ----------
         // Lokalno, po korisniku Windowsa (%AppData%\Saobracaj\TestPusteneNajave.txt): red „ID najave;dd.MM.yyyy HH:mm“.
 
         private static string FajlPustenih => System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Saobracaj", "TestPusteneNajave.txt");
@@ -483,7 +483,9 @@ namespace Saobracaj.Planiranje.Podaci
             string vrsta = RadnaMestaTaska.Vrsta(t, pravila);
             if (vrsta == null) { iz.Problem("Task " + t.ID + ": vrsta taska se ne može predložiti."); return; }
             var preskoceno = new List<string>();
-            List<TaskOsoba> nova = RadnaMestaTaska.Predlog(t, vrsta, pravila, preskoceno).Where(x => x.Ukljuceno).Select(x => x.Mesto).ToList();
+            // Pravilo 8.20: manevrista drugog taska u istoj stanici (i ranije upisan u ovom testu) pokriva i ovaj task.
+            List<RadnaMestaTaska.ManevristaUStanici> man = t.Od.HasValue ? TaskRepo.Manevristi(t.Od.Value.AddDays(-1), t.Od.Value.AddDays(2)) : null;
+            List<TaskOsoba> nova = RadnaMestaTaska.Predlog(t, vrsta, pravila, preskoceno, man).Where(x => x.Ukljuceno).Select(x => x.Mesto).ToList();
             if (nova.Count > 0)
             {
                 TaskRepo.PopuniOsoblje(t, vrsta, nova);
@@ -525,8 +527,8 @@ namespace Saobracaj.Planiranje.Podaci
             {
                 if (z.Od < doVreme && z.Do > od)
                 {
-                    // Pravilo 8.18: pregledač i vozovođa u istoj stanici mogu imati poslove koji se preklapaju (istu smenu proverava Ponuda osoblja).
-                    if (PonudaOsoblja.DeliSmenuUloga(uloga) && PonudaOsoblja.DeliSmenuUloga(z.Uloga) && z.StanicaID == stanica) continue;
+                    // Pravilo 8.18: pregledač i vozovođa u istoj ili susednoj stanici mogu imati poslove koji se preklapaju (istu smenu proverava Ponuda osoblja).
+                    if (PonudaOsoblja.DeliSmenuUloga(uloga) && PonudaOsoblja.DeliSmenuUloga(z.Uloga) && PonudaOsoblja.IstaIliSusedna(k, z.StanicaID, stanica)) continue;
                     return false;
                 }
                 bool posle = z.Do <= od;

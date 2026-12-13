@@ -496,9 +496,11 @@ namespace Saobracaj.Planiranje.Forme
             try { stanje = TestOkruzenje.StanjeZaBrisanje(); }
             catch (Exception ex) { EkranOP.Greska(this, ex); return; }
             if (!EkranOP.Potvrdi(this, "TEST OKRUŽENJE – BRISANJE\n\nBrišu se SVI JOBS-ovi i taskovi sa vezama:\n" + stanje
-                + "\n\nNajave, šifarnici, osoblje i lokomotive ostaju. Brisanje se ne može vratiti (kopiju pravi samo skripta OP_990).\n\nObrisati?")) return;
+                + "\n\nNajave, šifarnici, osoblje i lokomotive ostaju. Puštene najave se zaboravljaju, pa se sve mogu ponovo pustiti. Brisanje se ne može vratiti (kopiju pravi samo skripta OP_990).\n\nObrisati?")) return;
             await EkranOP.Ucitaj(this, () => TestOkruzenje.ObrisiSve(), poruka =>
             {
+                TestOkruzenje.ZaboraviPustene();
+                Novi();
                 EkranOP.Poruka(this, poruka);
                 var _ = Osvezi();
             });

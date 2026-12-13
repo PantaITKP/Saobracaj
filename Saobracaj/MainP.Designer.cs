@@ -78,7 +78,6 @@ namespace Saobracaj
             this.toolStripTabItem3 = new Syncfusion.Windows.Forms.Tools.ToolStripTabItem();
             this.toolStripEx10 = new Syncfusion.Windows.Forms.Tools.ToolStripEx();
             this.toolStripButton26 = new System.Windows.Forms.ToolStripButton();
-            this.toolStripButton27 = new System.Windows.Forms.ToolStripButton();
             this.toolStripButton88 = new System.Windows.Forms.ToolStripButton();
             this.toolStripButton94 = new System.Windows.Forms.ToolStripButton();
             this.toolStripButton137 = new System.Windows.Forms.ToolStripButton();
@@ -929,7 +928,6 @@ namespace Saobracaj
             this.toolStripEx10.ImageScalingSize = new System.Drawing.Size(20, 20);
             this.toolStripEx10.Items.AddRange(new System.Windows.Forms.ToolStripItem[] {
             this.toolStripButton26,
-            this.toolStripButton27,
             this.toolStripButton88,
             this.toolStripButton94,
             this.toolStripButton137,
@@ -954,15 +952,6 @@ namespace Saobracaj
             this.toolStripButton26.Size = new System.Drawing.Size(138, 17);
             this.toolStripButton26.Text = "Centralna tabla";
             this.toolStripButton26.Click += new System.EventHandler(this.toolStripButton26_Click);
-            // 
-            // toolStripButton27
-            // 
-            this.toolStripButton27.DisplayStyle = System.Windows.Forms.ToolStripItemDisplayStyle.Text;
-            this.toolStripButton27.ImageTransparentColor = System.Drawing.Color.Magenta;
-            this.toolStripButton27.Name = "toolStripButton27";
-            this.toolStripButton27.Size = new System.Drawing.Size(138, 17);
-            this.toolStripButton27.Text = "Markeri";
-            this.toolStripButton27.Click += new System.EventHandler(this.toolStripButton27_Click);
             // 
             // toolStripButton88
             // 
@@ -3008,7 +2997,6 @@ namespace Saobracaj
         private System.Windows.Forms.ToolStripButton toolStripButton25;
         private Syncfusion.Windows.Forms.Tools.ToolStripEx toolStripEx10;
         private System.Windows.Forms.ToolStripButton toolStripButton26;
-        private System.Windows.Forms.ToolStripButton toolStripButton27;
         private Syncfusion.Windows.Forms.Tools.ToolStripEx toolStripEx11;
         private System.Windows.Forms.ToolStripButton toolStripButton28;
         private System.Windows.Forms.ToolStripButton toolStripButton29;

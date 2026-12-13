@@ -114,7 +114,7 @@ namespace Saobracaj.Planiranje.Podaci
             using (var c = Db.Open())
                 t = Db.Table(c, null,
                     "SELECT CAST(0 AS bit) AS Izaberi, s.NaPNarZap AS Zap, s.NaPStPos AS RB, s.NaPSifra AS Artikal, RTRIM(s.NaPNaziv) AS Naziv, RTRIM(s.NaPEM) AS JM, " +
-                    "CAST(1 AS decimal(15,4)) AS Količina, s.NaPCenaEM AS Cena, s.NaPCenaEM AS [Cena por.], RTRIM(n.NaValutaCene) AS Valuta, " +
+                    "CAST(1 AS decimal(15,4)) AS Količina, RTRIM(ISNULL(s.NaPEM2, '')) AS JM2, s.NaPKolNar2 AS [Količina JM2], s.NaPCenaEM AS Cena, s.NaPCenaEM AS [Cena por.], RTRIM(n.NaValutaCene) AS Valuta, " +
                     "s.NaPKolNar AS Naručeno, s.NaPKolOdpr AS Fakturisano, " + PdvPredlogSql + " AS PDV, RTRIM(ISNULL(s.NaPOpomba, '')) AS Napomena " +
                     "FROM dbo.NarociloPostav s JOIN dbo.Narocilo n ON n.NaStNar = s.NaPStNar " +
                     "WHERE s.NaPStNar = @n AND RTRIM(ISNULL(s.NaPStatus, '')) <> 'ST' ORDER BY s.NaPStPos, s.NaPNarZap", "@n", porudzbenica, "@p", platilac);
@@ -160,7 +160,9 @@ namespace Saobracaj.Planiranje.Podaci
             "(SELECT MAX(t.ATA) FROM planiranje.OP_TaskNajava tn JOIN planiranje.OP_Task t ON t.ID = tn.TaskID " +
             " WHERE tn.NajavaID = v.JobID AND t.Status <> N'STORNIRAN') AS Kraj, " +
             "fp.PDV, " +
-            "(SELECT TOP 1 RTRIM(CAST(nj.BrojNajave AS nvarchar(50))) FROM dbo.Najava nj WHERE nj.ID = v.JobID) AS BrojNajave " +
+            "(SELECT TOP 1 RTRIM(CAST(nj.BrojNajave AS nvarchar(50))) FROM dbo.Najava nj WHERE nj.ID = v.JobID) AS BrojNajave, " +
+            "(SELECT RTRIM(ISNULL(x.NaPEM2, '')) FROM dbo.NarociloPostav x WHERE x.NaPNarZap = v.NaPNarZap) AS NaPEM2, " +
+            "(SELECT x.NaPKolNar2 FROM dbo.NarociloPostav x WHERE x.NaPNarZap = v.NaPNarZap) AS NaPKolNar2 " +
             "FROM " + Pogled + " v " +
             "LEFT JOIN dbo.stanice so ON so.ID = v.StanicaOdID LEFT JOIN dbo.stanice sd ON sd.ID = v.StanicaDoID " +
             "LEFT JOIN dbo.StatusVoza st ON st.ID = v.Status " +
@@ -206,7 +208,7 @@ namespace Saobracaj.Planiranje.Podaci
         {
             var spremni = new DataTable();
             foreach (string k in new[] { "Izaberi:bool", "Job:int", "Pravac:int", "ETD:date", "Relacija", "NHM:int", "Bruto t:dec", "Kola:int", "Status",
-                "Porudžbenica", "Zap:int", "Artikal:int", "Naziv", "JM", "Količina:dec", "Cena:dec", "Cena por.:dec", "Valuta", "PDV:int", "Fakturisano:dec", "Napomena" })
+                "Porudžbenica", "Zap:int", "Artikal:int", "Naziv", "JM", "Količina:dec", "JM2", "Količina JM2:dec", "Cena:dec", "Cena por.:dec", "Valuta", "PDV:int", "Fakturisano:dec", "Napomena" })
             {
                 string[] d = k.Split(':');
                 Type tip = d.Length == 1 ? typeof(string) : d[1] == "int" ? typeof(int) : d[1] == "dec" ? typeof(decimal) : d[1] == "bool" ? typeof(bool) : typeof(DateTime);
@@ -240,7 +242,7 @@ namespace Saobracaj.Planiranje.Podaci
                 spremni.Rows.Add(false, grupa.Key.Job, grupa.Key.Pravac, etd, relacija + (ceoPosao ? " (oba pravca)" : ""),
                     r.IsNull("NHM") ? (object)DBNull.Value : Convert.ToInt32(r["NHM"]), LargoUpis.Broj(r, "BrutoT"), LargoUpis.Ceo(r, "BrojKola"), LargoUpis.Tekst(r, "StatusNaziv"),
                     r["NaPStNar"] + "/" + r["NaPStPos"], Convert.ToInt32(r["NaPNarZap"]), Convert.ToInt32(r["NaPSifra"]), LargoUpis.Tekst(r, "NaPNaziv"), jm,
-                    kol, LargoUpis.Broj(r, "NaPCenaEM"), LargoUpis.Broj(r, "NaPCenaEM"), LargoUpis.Tekst(r, "NaValutaCene"),
+                    kol, LargoUpis.Tekst(r, "NaPEM2"), r.IsNull("NaPKolNar2") ? (object)DBNull.Value : Convert.ToDecimal(r["NaPKolNar2"]), LargoUpis.Broj(r, "NaPCenaEM"), LargoUpis.Broj(r, "NaPCenaEM"), LargoUpis.Tekst(r, "NaValutaCene"),
                     r.IsNull("PDV") ? (object)DBNull.Value : Convert.ToInt32(r["PDV"]), LargoUpis.Broj(r, "NaPKolOdpr"),
                     kol == 0m ? "količina 0 (" + nacin + "): upišite količinu" : "");
             }
@@ -361,6 +363,7 @@ namespace Saobracaj.Planiranje.Podaci
                 {
                     NaPNarZap = i.NaPNarZap, NaStNar = LargoUpis.Ceo(r, "NaPStNar"), NaPStPos = LargoUpis.Ceo(r, "NaPStPos"), NaStKupNar = LargoUpis.Tekst(r, "NaStKupNar"),
                     Sifra = LargoUpis.Ceo(r, "NaPSifra"), Naziv = LargoUpis.Tekst(r, "NaPNaziv"), JM = LargoUpis.Tekst(r, "NaPEM"),
+                    JM2 = LargoUpis.Tekst(r, "NaPEM2"), KolicinaJM2 = r.IsNull("NaPKolNar2") ? (decimal?)null : Convert.ToDecimal(r["NaPKolNar2"]),
                     Kolicina = i.Kolicina, CenaPorudzbenice = i.Cena, Rabat = LargoUpis.Broj(r, "NaPProcPopusta"),
                     DavZapSt = i.DavZapSt.Value, Stopa = stope[i.DavZapSt.Value],
                     Naruceno = LargoUpis.Broj(r, "NaPKolNar"), Fakturisano = LargoUpis.Broj(r, "NaPKolOdpr"), Napomena = LargoUpis.Tekst(r, "NaPOpomba")

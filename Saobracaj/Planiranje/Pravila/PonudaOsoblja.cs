@@ -313,7 +313,7 @@ namespace Saobracaj.Planiranje.Pravila
                 else if (drugi != null) { c.Ocena = "Zauzet"; c.Zauzetost = Termin(drugi); }
                 else if (!k.Smene.Any(s => s.DeSifra == o.DeSifra && Pokriva(s, slobodanOd, doVreme))) { c.Ocena = "Nedostupan"; c.Zauzetost = "Nema smenu u terminu"; }
                 else if (!lok.HasValue) c.Ocena = "Lokacija nije poznata";
-                else if (lok == stanica) { c.Ocena = c.IstaSmena ? "Preporučen · ista smena i stanica" : "Preporučen"; c.Prolazi = true; }
+                else if (lok == stanica || (c.IstaSmena && IstaIliSusedna(k.Plan, lok, stanica))) { c.Ocena = c.IstaSmena ? "Preporučen · ista smena, " + (lok == stanica ? "ista" : "susedna") + " stanica" : "Preporučen"; c.Prolazi = true; }
                 else if (o.Auto) { c.Ocena = Dolazi(minuta); c.Prolazi = true; c.TerminOd = slobodanOd; c.NaPutu = true; }
                 else c.Ocena = Dolazi(minuta) + ", nema AUTO";
                 lista.Add(c);
@@ -509,10 +509,22 @@ namespace Saobracaj.Planiranje.Pravila
             return uloga == UlogaPrijem || uloga == UlogaPredaja || uloga == UlogaVozovodja;
         }
 
-        // Zadatak z iste osobe je u istoj stanici i istoj smeni kao novo mesto (uloga, stanica, od–do), a obe uloge dele smenu.
+        // Susedna stanica (pravilo 8.18): do ovoliko km mrežom; tu pregledača i vozovođu radi ista osoba kao u istoj stanici.
+        internal const decimal SusednaStanicaKm = 15;
+
+        // Ista ili susedna stanica (mrežom do SusednaStanicaKm).
+        internal static bool IstaIliSusedna(PlanKontekst plan, int? a, int? b)
+        {
+            if (!a.HasValue || !b.HasValue) return false;
+            if (a == b) return true;
+            decimal km;
+            return plan != null && plan.Graf.Rastojanja(a.Value).TryGetValue(b.Value, out km) && km <= SusednaStanicaKm;
+        }
+
+        // Zadatak z iste osobe je u istoj ili susednoj stanici i istoj smeni kao novo mesto (uloga, stanica, od–do), a obe uloge dele smenu.
         private static bool DeliSmenu(OsobljeKontekst k, ZadatakOsobe z, string uloga, int? stanica, DateTime od, DateTime doVreme)
         {
-            if (!DeliSmenuUloga(uloga) || !DeliSmenuUloga(z.Uloga) || !stanica.HasValue || z.StanicaID != stanica) return false;
+            if (!DeliSmenuUloga(uloga) || !DeliSmenuUloga(z.Uloga) || !IstaIliSusedna(k.Plan, z.StanicaID, stanica)) return false;
             DateTime a = z.Od < od ? z.Od : od, b = z.Do > doVreme ? z.Do : doVreme;
             return k.Smene.Any(s => s.DeSifra == z.DeSifra && Pokriva(s, a, b));
         }
@@ -695,7 +707,7 @@ namespace Saobracaj.Planiranje.Pravila
                 else if (drugi != null) { c.Ocena = "Zauzet"; c.Zauzetost = Termin(drugi); }
                 else if (!k.Smene.Any(s => s.DeSifra == o.DeSifra && Pokriva(s, od < slobodanOd ? od : slobodanOd, doVreme))) { c.Ocena = "Nedostupan"; c.Zauzetost = "Nema smenu u terminu"; }
                 else if (!lok.HasValue) c.Ocena = "Lokacija nije poznata";
-                else if (lok == stanica) { c.Ocena = c.IstaSmena ? "Preporučen · ista smena i stanica" : "Preporučen"; c.Prolazi = true; }
+                else if (lok == stanica || (c.IstaSmena && IstaIliSusedna(k.Plan, lok, stanica))) { c.Ocena = c.IstaSmena ? "Preporučen · ista smena, " + (lok == stanica ? "ista" : "susedna") + " stanica" : "Preporučen"; c.Prolazi = true; }
                 else OceniPut(k, c, lok, stanica, vreme, t.Kljuc, brzina, minuta);
                 lista.Add(c);
             }

@@ -834,8 +834,14 @@ namespace Saobracaj.Planiranje.Forme
             if (pravilaOsoblja == null) { EkranOP.Poruka(this, "Popunjavanje radnih mesta traži skriptu OP_054_TaskOsobljeAuto.sql na bazi."); return; }
             List<TaskOP> zaPopunu = lista.Where(t => (t.Status == StatusTaska.Otvoren || t.Status == StatusTaska.Lansiran) && t.AktivanPlan).ToList();
             if (zaPopunu.Count == 0) { EkranOP.Poruka(this, "Radna mesta se dodaju otvorenom ili lansiranom tasku aktivnom za planiranje."); return; }
+            // Pravilo 8.20: manevristi svih taskova oko perioda izabranih (ekran može biti filtriran), da se u stanici ne doda drugi.
+            List<DateTime> polasci = zaPopunu.Where(t => t.Od.HasValue).Select(t => t.Od.Value).ToList();
+            DateTime odM = polasci.Count > 0 ? polasci.Min().AddDays(-1) : DateTime.Today.AddDays(-1), doM = polasci.Count > 0 ? polasci.Max().AddDays(2) : DateTime.Today.AddDays(2);
+            List<RadnaMestaTaska.ManevristaUStanici> manevristi = null;
+            await EkranOP.Ucitaj(this, () => TaskRepo.Manevristi(odM, doM), r => manevristi = r);
+            if (manevristi == null) return;
             List<Tuple<TaskOP, string, List<TaskOsoba>>> izbor;
-            using (var dlg = new DijalogPopuniMesta(zaPopunu, pravilaOsoblja, Naziv))
+            using (var dlg = new DijalogPopuniMesta(zaPopunu, pravilaOsoblja, Naziv, manevristi))
             {
                 if (dlg.ShowDialog(this) != DialogResult.OK) return;
                 izbor = dlg.Izbor;

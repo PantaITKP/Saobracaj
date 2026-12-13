@@ -124,9 +124,31 @@ namespace Saobracaj.Planiranje.Pravila
             return m;
         }
 
+        // Pravilo 8.20: u stanici je potreban samo jedan manevrista. Manevrista drugog taska u istoj stanici pokriva i ovaj task
+        // kad oba posla staju u jednu smenu (od najranijeg početka do najkasnijeg kraja najviše SmenaManevristeH sati),
+        // npr. kraj jednog taska i polazak sledeće lokomotive iz te stanice.
+        internal const int SmenaManevristeH = 12;
+
+        internal sealed class ManevristaUStanici
+        {
+            internal int TaskID;
+            internal int StanicaID;
+            internal DateTime Od;
+            internal DateTime Do;
+        }
+
+        // Manevristi koje taskovi već imaju (storniran task se ne računa).
+        internal static List<ManevristaUStanici> Manevristi(IEnumerable<TaskOP> taskovi)
+        {
+            return taskovi.Where(t => t.Status != StatusTaska.Storniran)
+                .SelectMany(t => t.Osoblje.Where(o => o.Uloga == PonudaOsoblja.UlogaManevrista)
+                    .Select(o => new ManevristaUStanici { TaskID = t.ID, StanicaID = o.StanicaID, Od = o.Od, Do = o.Do })).ToList();
+        }
+
         // Lista radnih mesta za task po pravilima vrste, sa oznakom šta task već ima; mesta koja task nema su uključena,
         // osim kad je task već popunjen po istoj vrsti (tada su ranije uklonjena). preskoceno: zašto neko mesto nije predloženo.
-        internal static List<PredlogMesta> Predlog(TaskOP t, string vrsta, PravilaOsoblja p, List<string> preskoceno)
+        // manevristi: manevristi drugih taskova (pravilo 8.20); uključeni manevristi ovog taska se dodaju u listu, za sledeći task iste serije.
+        internal static List<PredlogMesta> Predlog(TaskOP t, string vrsta, PravilaOsoblja p, List<string> preskoceno, List<ManevristaUStanici> manevristi = null)
         {
             var lista = new List<PredlogMesta>();
             if (!t.Od.HasValue) { preskoceno.Add("Task " + t.ID + " nema ETD, pa nema ni vremena radnih mesta."); return lista; }
@@ -151,6 +173,16 @@ namespace Saobracaj.Planiranje.Pravila
             foreach (TaskLokomotiva l in t.Lokomotive.Where(x => x.Uloga != TaskLokomotiva.Vucna))
                 lista.Add(new PredlogMesta { Mesto = MasinovodjaLokomotive(t, l) });
 
+            // Pravilo 8.20: jedan manevrista po stanici – mesta iste stanice se spajaju (najraniji početak, najkasniji kraj).
+            foreach (IGrouping<int, PredlogMesta> g in lista.Where(x => x.Mesto.Uloga == PonudaOsoblja.UlogaManevrista).GroupBy(x => x.Mesto.StanicaID).Where(g => g.Count() > 1).ToList())
+            {
+                PredlogMesta prvi = g.First();
+                prvi.Mesto.Od = g.Min(x => x.Mesto.Od);
+                prvi.Mesto.Do = g.Max(x => x.Mesto.Do);
+                prvi.Uslovno = g.All(x => x.Uslovno);
+                foreach (PredlogMesta x in g.Skip(1)) lista.Remove(x);
+            }
+
             OznaciPostojeca(t, lista);
             bool popunjenIsto = t.OsobljePopunjeno.HasValue && t.VrstaTaska == vrsta;
             foreach (PredlogMesta x in lista)
@@ -158,6 +190,23 @@ namespace Saobracaj.Planiranje.Pravila
                 bool uklonjeno = popunjenIsto && !x.Uslovno;
                 x.Ukljuceno = !x.Postoji && !uklonjeno;
                 x.Stanje = x.Postoji ? "već postoji" : uklonjeno ? "uklonjeno ranije" : "novo";
+            }
+
+            // Manevrista drugog taska u istoj stanici i istoj smeni pokriva i ovaj task.
+            if (manevristi != null)
+            {
+                foreach (PredlogMesta x in lista.Where(x => x.Ukljuceno && x.Mesto.Uloga == PonudaOsoblja.UlogaManevrista))
+                {
+                    TaskOsoba m = x.Mesto;
+                    ManevristaUStanici d = manevristi.FirstOrDefault(z => z.TaskID != t.ID && z.StanicaID == m.StanicaID
+                        && ((z.Do > m.Do ? z.Do : m.Do) - (z.Od < m.Od ? z.Od : m.Od)).TotalHours <= SmenaManevristeH);
+                    if (d == null) continue;
+                    x.Ukljuceno = false;
+                    x.Stanje = "manevrista je na tasku " + d.TaskID;
+                    preskoceno.Add("Task " + t.ID + ": manevrista u toj stanici je već na tasku " + d.TaskID + " (jedan manevrista po stanici).");
+                }
+                foreach (PredlogMesta x in lista.Where(x => (x.Ukljuceno || x.Postoji) && x.Mesto.Uloga == PonudaOsoblja.UlogaManevrista))
+                    manevristi.Add(new ManevristaUStanici { TaskID = t.ID, StanicaID = x.Mesto.StanicaID, Od = x.Mesto.Od, Do = x.Mesto.Do });
             }
             return lista;
         }

@@ -188,14 +188,6 @@ namespace Saobracaj
             PravoP = zdok.Pravo;
             if (PravoP == true) { OtvoriUnutar(zdok); } else { return; }
         }
-        private void toolStripButton27_Click(object sender, EventArgs e)
-        {
-            Dokumenta.frmMapa mapa = new Dokumenta.frmMapa();
-           // PravoP = mapa.Pravo;
-           // if (PravoP == true) { 
-                OtvoriUnutar(mapa);
-        //} else { return; }
-        }
         private void toolStripButton28_Click(object sender, EventArgs e)
         {
             Dokumenta.frmPregledRN prn = new Dokumenta.frmPregledRN();

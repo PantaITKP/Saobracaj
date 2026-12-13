@@ -20,11 +20,6 @@ namespace Saobracaj.Tema
             foreach (Control c in koren.Controls)
             {
                 if (c is OkvirPolja) continue;
-                if (c.GetType().Name == "BunifuFlatButton")
-                {
-                    StilBunifu(c);
-                    continue;
-                }
                 Stilizuj(c);
                 PrevediIsticanje(c);
                 if (!(c is DataGridView || c is GridGroupingControl || c is MultiColumnComboBox || c is NumericUpDown || c is MetroTextBox)) Apply(c);
@@ -38,22 +33,6 @@ namespace Saobracaj.Tema
             Color b = c.BackColor;
             if (b.R == 255 && b.G == 255 && b.B < 255 && !(c is Label))
                 c.BackColor = Theme.ObaveznoPodloga;
-        }
-
-        // Bunifu nije direktna zavisnost ovog sloja, pa se boje postavljaju po nazivu svojstva.
-        private static void StilBunifu(Control c)
-        {
-            Action<string, Color> postavi = (ime, boja) =>
-            {
-                var svojstvo = c.GetType().GetProperty(ime);
-                if (svojstvo != null && svojstvo.PropertyType == typeof(Color)) svojstvo.SetValue(c, boja);
-            };
-            postavi("Normalcolor", Theme.Primarna);
-            postavi("OnHovercolor", Theme.Akcent);
-            postavi("Activecolor", Theme.Tamna);
-            postavi("Textcolor", Color.White);
-            postavi("OnHoverTextColor", Color.White);
-            c.BackColor = Theme.Primarna;
         }
 
         private static bool JePrimarno(string tekst)
