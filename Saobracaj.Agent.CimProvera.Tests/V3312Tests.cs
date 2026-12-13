@@ -11,6 +11,26 @@ namespace Saobracaj.Agent.CimProvera.Tests
     [TestClass]
     public partial class V3312Tests
     {
+        // ------------------------------------------------------------------------------------------- Y6 / K5e – broj voza već vezan za posao (UID 2122, 26G742 → 1731)
+
+        [TestMethod]
+        public void K5e_broj_voza_vec_vezan_za_jedan_posao_tekuceg_obrta_vezuje_dogadjaj()
+        {
+            // 1731 ima referencu 26X621; događaji „voz br. 26G742“ su vezani za 1731 03.12. u 13:15 (nit / ID najave). Mail „26G742 KP/LTE“ 03.12. u 16:57.
+            var prim = new DateTime(2026, 12, 3, 16, 57, 0);
+            var vezani = new List<(int job, DateTime kreirano)> { (1731, new DateTime(2026, 12, 3, 13, 15, 0)), (1731, new DateTime(2026, 12, 2, 15, 57, 0)) };
+            Assert.AreEqual(1731, UpisUBazu.PosaoPoVezanomBrojuVoza(vezani, prim));
+        }
+
+        [TestMethod]
+        public void K5e_broj_voza_dva_posla_ili_stari_obrt_ne_vezuje()
+        {
+            var prim = new DateTime(2026, 12, 3, 16, 57, 0);
+            Assert.IsNull(UpisUBazu.PosaoPoVezanomBrojuVoza(new List<(int, DateTime)> { (1731, prim.AddHours(-3)), (1800, prim.AddDays(-1)) }, prim), "dva posla – šatl, nije jedan");
+            Assert.IsNull(UpisUBazu.PosaoPoVezanomBrojuVoza(new List<(int, DateTime)> { (1731, prim.AddDays(-9)) }, prim), "poslednja veza starija od 7 dana – drugi obrt istog broja");
+            Assert.IsNull(UpisUBazu.PosaoPoVezanomBrojuVoza(new List<(int, DateTime)>(), prim));
+        }
+
         // ------------------------------------------------------------------------------------------- Y3 / #154 – razlog predloga 2450 + 2451
 
         [TestMethod]

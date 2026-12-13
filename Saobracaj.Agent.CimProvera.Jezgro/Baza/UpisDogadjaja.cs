@@ -127,6 +127,19 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 var (oid, opis, oids) = PoOznaci(m);
                 if (oid.HasValue) return (oid, opis, new List<string>());
                 foreach (var j in oids) kandidati.Add("posao " + j + ": broj voza / referenca");
+                // (3a) v3.3.12 (K5e, UID 2122 „Re: 26G742 KP/LTE“ → 1731 sa referencom 26X621): broj voza je već vezan za posao (događaj BROJ_VOZA istog broja
+                // vezan nit-om / ID-om najave) – veza samo kada je to tačno jedan posao i poslednja veza je iz tekućeg obrta (≤ 7 dana, W9)
+                var brojevi = m.Dogadjaji.Where(d => d.Tip == "BROJ_VOZA" && NormOznaka(d.Vrednost).Length >= 3).Select(d => d.Vrednost.Trim()).Distinct().ToList();
+                if (oids.Count == 0 && brojevi.Count > 0 && Skalar("SELECT OBJECT_ID(N'planiranje.tmpJobsDogadjaj', N'U')") != null)
+                {
+                    var vezani = new List<(int job, DateTime kreirano)>();
+                    foreach (var bv in brojevi)
+                        using (var cmd = Komanda("SELECT JobID, Kreirano FROM planiranje.tmpJobsDogadjaj WHERE JobID IS NOT NULL AND Tip = 'BROJ_VOZA' AND Vrednost = @v AND Kreirano >= DATEADD(day, -30, @t) AND Kreirano <= DATEADD(day, 1, @t)" + Iz(), "@v", bv, "@t", m.Primljeno))
+                        using (var rd = cmd.ExecuteReader())
+                            while (rd.Read()) vezani.Add((rd.GetInt32(0), rd.GetDateTime(1)));
+                    if (PosaoPoVezanomBrojuVoza(vezani, m.Primljeno) is int vj && Skalar("SELECT ID FROM planiranje.tmpJobs WHERE ID = @j" + Aktivan(), "@j", vj) != null)
+                        return (vj, "broj voza " + string.Join("/", brojevi) + " već vezan za posao (tekući obrt)", new List<string>());
+                }
             }
 
             // (4) relacija iz naslova („Surčin – Alesd“, „Bor teretna - Subotica gr“) + datum ± 5 dana
@@ -229,6 +242,18 @@ WHERE j.Kreirano >= DATEADD(day, -20, @t) AND j.Kreirano <= DATEADD(day, 1, @t) 
                 return ((int?)null, null, ids);
             return ids.Count == 1 ? (ids[0], poOznaci.First().opis, ids) : ((int?)null, null, ids);
 
+        }
+
+        /// <summary>
+        /// v3.3.12 (K5e): od ranijih veza istog broja voza (posao, vreme događaja) – posao kada su sve veze u tačno jednom poslu i poslednja je iz tekućeg
+        /// obrta (<see cref="IstiObrt"/>); šatl sa istim brojem u dva posla ili stara veza → null (samo kandidat).
+        /// </summary>
+        internal static int? PosaoPoVezanomBrojuVoza(IEnumerable<(int job, DateTime kreirano)> vezani, DateTime primljeno)
+        {
+            var l = (vezani ?? Enumerable.Empty<(int, DateTime)>()).ToList();
+            var poslovi = l.Select(x => x.job).Distinct().ToList();
+            if (poslovi.Count != 1) return null;
+            return IstiObrt(l.Max(x => x.kreirano), primljeno) ? poslovi[0] : (int?)null;
         }
 
         /// <summary>v3.3.8 (W9): posao je iz tekućeg obrta – menjan/otvoren u poslednjih 7 dana pre maila (ili do dan posle).</summary>

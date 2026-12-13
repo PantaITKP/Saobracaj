@@ -5,7 +5,8 @@
 - **Y1/Y2 (R-L427, UID 3451 / posao 3702):** `UpisUBazu.IstaReferencaOcr` – referenca OCR-a („SBGT26_SRBOS“) i teksta („SBGT26_SRB05“) iste posle O/0, I/1, S/5; `IstaVerzijaLista` ih poredi tako. Nova verzija zamenjuje zapis TL (nema lažnog „spisak (27) ≠ tovarni list (54)“) i osvežava referencu, ključ i mase. SQL Y2 za posao 3702 (COMMIT, `bkp_3312_y2_*`).
 - **Y3 (R-L428, #154):** `OdlukaTranzita` – list bez datuma uz prijem istog dana: razlog predloga je razmak (2450 + 2451: „razmak 418 dana > 60“), ne „datum prolaza nije poznat“.
 - **Code-review (R-L429–R-L431):** cifra i slovo u obe reference (simetrično), razdvajači ostaju granice („KP 1/26“ ≠ „KP 12/6“), SQL Y2b (m25 zapisa TL 3702).
-- Testovi `V3312Tests` (5). Čitač nije menjan (L54).
+- **K5e (R-L432, K31 iz 3.3.6):** događaj sa brojem voza koji je već vezan za tačno jedan posao tekućeg obrta (≤ 7 dana) vezuje se za taj posao i kada referenca posla nije taj broj (2122 „26G742 KP/LTE“ → 1731, referenca 26X621).
+- Testovi `V3312Tests` (7). Čitač nije menjan (L54).
 
 ## 2026-12-12 – 3.3.11: razmak tranzita, prazna kola samo uz NHM 9922, zbir listova istog voza, pragovi sigurnosti (ODLUKE 17.29)
 
