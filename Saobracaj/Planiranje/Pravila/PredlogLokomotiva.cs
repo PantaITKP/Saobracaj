@@ -87,6 +87,7 @@ namespace Saobracaj.Planiranje.Pravila
             foreach (LokomotivaOP l in aktivne)
             {
                 if (!l.SerijaID.HasValue) { iskljuceni.Add(l.Broj + ": nema seriju."); continue; }
+                if (l.BezMasinovodje) { iskljuceni.Add(l.Broj + ": nijedan mašinovođa ne zna seriju " + l.Serija + "."); continue; }
                 if (samoDizel && l.Vuca != "D") { iskljuceni.Add(l.Broj + ": ruta nije elektrificirana."); continue; }
                 ZauzetostLok prepreka = Prepreka(kalendar, l.ID, p, p.Prijem, r.Predaja);
                 if (prepreka != null) { iskljuceni.Add(l.Broj + ": " + OpisPrepreke(prepreka)); continue; }

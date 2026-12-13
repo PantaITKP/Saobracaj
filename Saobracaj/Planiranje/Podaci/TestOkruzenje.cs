@@ -371,6 +371,17 @@ namespace Saobracaj.Planiranje.Podaci
             var obradjena = new HashSet<int>();
             List<TaskOP> taskovi = ids.Select(TaskRepo.Jedan).Where(t => t != null && t.AktivanPlan && t.Od.HasValue).ToList();
             if (taskovi.Count == 0) return obradjena;
+            // Bez OP_075 isti radnik ne može na dva taska istog posla u istoj ulozi (stari indeks UX_OP_Zadatak_Aktivan), a parametri i
+            // oznaka „samo pregled“ ne postoje: raspored radi, ali deo predloga se ne upiše.
+            using (var c = Db.Open())
+            {
+                bool novIndeks = Convert.ToInt32(Db.Table(c, null,
+                    "SELECT COUNT(*) AS n FROM sys.index_columns ic JOIN sys.indexes i ON i.object_id = ic.object_id AND i.index_id = ic.index_id " +
+                    "JOIN sys.columns k ON k.object_id = ic.object_id AND k.column_id = ic.column_id " +
+                    "WHERE i.name = N'UX_OP_Zadatak_Aktivan' AND i.object_id = OBJECT_ID(N'planiranje.OP_Zadatak') AND k.name = N'TaskID'").Rows[0]["n"]) > 0;
+                if (!novIndeks)
+                    iz.Problem("Skripta OP_075_Ispravke_TestOkruzenja.sql nije puštena (upis): isti radnik ne može na dva taska istog posla, nema parametara smena ni oznake „samo pregled“. Pustiti OP_075 sa -Potvrdi.");
+            }
             DateTime baza = taskovi.Min(t => t.Od.Value).Date;
             var skup = new HashSet<int>(taskovi.Select(t => t.ID));
             // Rezi vožnje taskova testa: mašinovođa vozi lokomotivu do voza, pa voz.

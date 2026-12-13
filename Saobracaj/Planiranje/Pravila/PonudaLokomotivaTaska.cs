@@ -160,6 +160,15 @@ namespace Saobracaj.Planiranje.Pravila
                 c.IzvorLokacije = izvor;
                 c.Lokacija = c.StanicaID.HasValue ? k.Naziv(c.StanicaID) : "Nepoznata";
                 c.SlobodnaOd = slobodnaOd;
+                if (l.BezMasinovodje)
+                {
+                    // Seriju ne zna nijedan mašinovođa: ne nudi se (kao zauzeta, na kraju liste).
+                    c.Zauzeta = true;
+                    c.Zauzetost = "Nedostupna: nijedan mašinovođa ne zna seriju " + l.Serija;
+                    c.Sledeci = "";
+                    lista.Add(c);
+                    continue;
+                }
 
                 decimal? km = c.StanicaID.HasValue ? KmDo(k, l, c.StanicaID.Value, t.OdID, dist, distElektro) : null;
                 bool bezMreze = !km.HasValue && l.Vuca == "E" && c.StanicaID.HasValue && dist.ContainsKey(c.StanicaID.Value);

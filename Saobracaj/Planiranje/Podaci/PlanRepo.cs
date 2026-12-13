@@ -161,7 +161,10 @@ namespace Saobracaj.Planiranje.Podaci
                     "SELECT l.ID, l.Broj, l.SerijaID, s.Oznaka, s.VrstaVuce, s.MasaT, l.ImaGPS, l.Vlasnistvo, l.MaticnaStanicaID" +
                     (planiranje ? ", l.UPlaniranju, l.StatusPlana, l.LokacijaStanicaID, l.LokacijaVreme" : "") +
                     (trenutna ? ", l.TrenutnaStanicaID " : " ") +
-                    "FROM planiranje.OP_Lokomotive l LEFT JOIN planiranje.OP_SerijeLokomotiva s ON s.ID = l.SerijaID WHERE l.Aktivna = 1 ORDER BY l.Broj").Rows)
+                    // Seriju zna bar jedan aktivni mašinovođa sa važećom kvalifikacijom (isti izvor kao Ponuda osoblja).
+                    ", CASE WHEN l.SerijaID IS NOT NULL AND NOT EXISTS (SELECT 1 FROM planiranje.OP_OsobljeLokomotiva q JOIN planiranje.OP_OsobljePlan p ON p.DeSifra = q.DeSifra " +
+                    "WHERE q.LokomotivaID = l.SerijaID AND p.Aktivan = 1 AND p.Masinovodja = 1 AND (q.VaziDo IS NULL OR q.VaziDo >= @danas)) THEN 1 ELSE 0 END AS BezMasinovodje " +
+                    "FROM planiranje.OP_Lokomotive l LEFT JOIN planiranje.OP_SerijeLokomotiva s ON s.ID = l.SerijaID WHERE l.Aktivna = 1 ORDER BY l.Broj", "@danas", od.Date).Rows)
                     k.Lokomotive.Add(new LokomotivaOP
                     {
                         ID = Convert.ToInt32(r["ID"]),
@@ -177,7 +180,8 @@ namespace Saobracaj.Planiranje.Podaci
                         StatusPlana = planiranje ? Txt(r, "StatusPlana") : null,
                         LokacijaStanicaID = planiranje ? Ceo(r, "LokacijaStanicaID") : null,
                         LokacijaVreme = planiranje ? Dat(r, "LokacijaVreme") : null,
-                        TrenutnaStanicaID = trenutna ? Ceo(r, "TrenutnaStanicaID") : null
+                        TrenutnaStanicaID = trenutna ? Ceo(r, "TrenutnaStanicaID") : null,
+                        BezMasinovodje = Convert.ToInt32(r["BezMasinovodje"]) == 1
                     });
 
                 k.Kalendar = Kalendar(c, null, od.AddDays(-DanaUnazadKalendar), doDatuma.AddDays(14), null);

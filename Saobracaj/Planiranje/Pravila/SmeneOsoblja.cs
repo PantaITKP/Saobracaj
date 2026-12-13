@@ -216,44 +216,85 @@ namespace Saobracaj.Planiranje.Pravila
                 }
             }
 
-            // Raspored: smene bez stalnog čoveka × ljudi.
-            List<Smena> zaRaspored = rez.Smene.Where(s => s.Osoba == null).ToList();
+            // Raspored: smene bez stalnog čoveka × ljudi. Smena bez čoveka se deli na manje delove (rezi vožnja ostaje uz svoj voz)
+            // i raspoređuje ponovo sa ljudima koji su ostali slobodni – duga smena retko ima čoveka koji zna sve pruge i serije.
             var taskIds = new HashSet<int>(taskovi.Select(t => t.ID));
-            var cena = new double[zaRaspored.Count, osobe.Count];
-            var put = new int[zaRaspored.Count, osobe.Count];
-            for (int i = 0; i < zaRaspored.Count; i++)
+            // Zašto osoba ne može na smenu (null = može); put do početka smene.
+            Func<Smena, OsobaPlan, Tuple<string, int>> provera = (s, x) =>
             {
-                Smena s = zaRaspored[i];
-                List<Mesto> m = s.Mesta.ToList();
-                for (int j = 0; j < osobe.Count; j++)
+                if (!Ume(x, s.Struka)) return Tuple.Create("kvalifikacija", 0);
+                if (samoPregled.Contains(x.DeSifra) && s.Struka != Pregledac) return Tuple.Create("samo pregled", 0);
+                int? polazna = x.PolaznaNa(s.Od);
+                if (!polazna.HasValue) return Tuple.Create("bez matične", 0);
+                // Samo domicilna: pregledač radi samo na svom čvoru.
+                if (x.SamoDomicilna && s.Blokovi.Any(b => cvor(b.StanicaID) != cvor(polazna.Value))) return Tuple.Create("samo domicilna", 0);
+                int? doPocetka = putMin(polazna.Value, s.PocetakID);
+                if (!doPocetka.HasValue || doPocetka.Value > maxPut) return Tuple.Create("daleko", 0);
+                if (PonudaOsoblja.Neraspoloziv(o, x.DeSifra, s.Od.AddMinutes(-doPocetka.Value), s.Do) != null) return Tuple.Create("odsutan", doPocetka.Value);
+                if (s.Blokovi.Any(b => PonudaOsoblja.ZauzetDrugim(o, x.DeSifra, taskIds, b.Mesta[0].RadnoMesto.Uloga, b.StanicaID, b.Od, b.Do) != null))
+                    return Tuple.Create("zauzet drugim poslom", doPocetka.Value);
+                if (s.Struka == Masinovodja && NeznaVozove(o, x.DeSifra, s.Mesta.ToList()) != null) return Tuple.Create("ne zna prugu/seriju", doPocetka.Value);
+                return Tuple.Create((string)null, doPocetka.Value);
+            };
+            var slobodni = new List<OsobaPlan>(osobe);
+            List<Smena> zaRaspored = rez.Smene.Where(s => s.Osoba == null).ToList();
+            for (int krug = 0; krug < 3 && zaRaspored.Count > 0 && slobodni.Count > 0; krug++)
+            {
+                var cena = new double[zaRaspored.Count, slobodni.Count];
+                var put = new int[zaRaspored.Count, slobodni.Count];
+                for (int i = 0; i < zaRaspored.Count; i++)
+                    for (int j = 0; j < slobodni.Count; j++)
+                    {
+                        Tuple<string, int> p = provera(zaRaspored[i], slobodni[j]);
+                        cena[i, j] = p.Item1 != null ? Madjarski.Nemoguce
+                            : p.Item2 + (putMin(zaRaspored[i].KrajID, slobodni[j].PolaznaNa(zaRaspored[i].Od).Value) ?? 0) + 60 * (BrojKvalifikacija(slobodni[j]) - 1);
+                        put[i, j] = p.Item2;
+                    }
+                int[] izbor = Madjarski.Resi(cena);
+                var dodeljeni = new List<OsobaPlan>();
+                var nove = new List<Smena>();
+                for (int i = 0; i < zaRaspored.Count; i++)
                 {
-                    cena[i, j] = Madjarski.Nemoguce;
-                    OsobaPlan x = osobe[j];
-                    if (!Ume(x, s.Struka) || (samoPregled.Contains(x.DeSifra) && s.Struka != Pregledac)) continue;
-                    int? polazna = x.PolaznaNa(s.Od);
-                    if (!polazna.HasValue) continue;
-                    // Samo domicilna: pregledač radi samo na svom čvoru.
-                    if (x.SamoDomicilna && s.Blokovi.Any(b => cvor(b.StanicaID) != cvor(polazna.Value))) continue;
-                    int? doPocetka = putMin(polazna.Value, s.PocetakID);
-                    if (!doPocetka.HasValue || doPocetka.Value > maxPut) continue;
-                    int nazad = putMin(s.KrajID, polazna.Value) ?? 0;
-                    if (PonudaOsoblja.Neraspoloziv(o, x.DeSifra, s.Od.AddMinutes(-doPocetka.Value), s.Do) != null) continue;
-                    if (s.Blokovi.Any(b => PonudaOsoblja.ZauzetDrugim(o, x.DeSifra, taskIds, b.Mesta[0].RadnoMesto.Uloga, b.StanicaID, b.Od, b.Do) != null)) continue;
-                    if (s.Struka == Masinovodja && NeznaVozove(o, x.DeSifra, m) != null) continue;
-                    cena[i, j] = doPocetka.Value + nazad + 60 * (BrojKvalifikacija(x) - 1);
-                    put[i, j] = doPocetka.Value;
+                    Smena s = zaRaspored[i];
+                    if (izbor[i] >= 0) { s.Osoba = slobodni[izbor[i]]; s.PutMin = put[i, izbor[i]]; dodeljeni.Add(s.Osoba); continue; }
+                    List<Smena> delovi = Podeli(s);
+                    if (delovi.Count < 2) continue;
+                    rez.Smene.Remove(s);
+                    rez.Smene.AddRange(delovi);
+                    nove.AddRange(delovi);
                 }
+                slobodni.RemoveAll(dodeljeni.Contains);
+                zaRaspored = nove;
             }
-            int[] izbor = Madjarski.Resi(cena);
-            for (int i = 0; i < zaRaspored.Count; i++)
+            // Razlog za smene bez čoveka: koliko kvalifikovanih je u dometu i zašto nijedan ne može.
+            foreach (Smena s in rez.Smene.Where(x => x.Osoba == null))
             {
-                Smena s = zaRaspored[i];
-                if (izbor[i] >= 0) { s.Osoba = osobe[izbor[i]]; s.PutMin = put[i, izbor[i]]; continue; }
-                bool iko = osobe.Any(x => Ume(x, s.Struka) && x.PolaznaNa(s.Od).HasValue && (putMin(x.PolaznaNa(s.Od).Value, s.PocetakID) ?? int.MaxValue) <= maxPut);
-                s.Razlog = iko ? "svi kvalifikovani u dometu su raspoređeni, nedostupni ili ne znaju prugu/seriju"
-                    : "niko kvalifikovan ne stiže od matične stanice za " + (maxPut / 60.0).ToString("0.#") + " h";
+                List<OsobaPlan> kvalifikovani = osobe.Where(x => Ume(x, s.Struka) && !(samoPregled.Contains(x.DeSifra) && s.Struka != Pregledac)).ToList();
+                List<string> razlozi = kvalifikovani.Select(x => slobodni.Contains(x) ? provera(s, x).Item1 ?? "slobodan" : "raspoređen u drugu smenu")
+                    .Where(r => r != "daleko" && r != "bez matične").ToList();
+                s.Razlog = razlozi.Count == 0
+                    ? "niko kvalifikovan ne stiže od matične stanice za " + (maxPut / 60.0).ToString("0.#") + " h"
+                    : "u dometu " + razlozi.Count + ": " + string.Join(", ", razlozi.GroupBy(r => r).OrderByDescending(g => g.Count()).Select(g => g.Key + " " + g.Count()));
             }
             return rez;
+        }
+
+        // Smena bez čoveka se deli: mašinovođa – rezi vožnja sa vozom zbog koga se vozi, ostalo po bloku; ostale struke – po bloku.
+        private static List<Smena> Podeli(Smena s)
+        {
+            var delovi = new List<Smena>();
+            if (s.Blokovi.Count < 2) return delovi;
+            Smena tekuca = null;
+            foreach (Blok b in s.Blokovi)
+            {
+                bool nastavakRezija = tekuca != null && s.Struka == Masinovodja && tekuca.Blokovi.Count == 1
+                    && tekuca.Blokovi[0].Mesta.All(m => m.Task.Rezija && m.Task.RezijaZaTaskID.HasValue && b.Mesta.Any(x => x.Task.ID == m.Task.RezijaZaTaskID.Value));
+                if (nastavakRezija) { tekuca.Blokovi.Add(b); continue; }
+                tekuca = new Smena { Struka = s.Struka };
+                tekuca.Blokovi.Add(b);
+                delovi.Add(tekuca);
+            }
+            return delovi;
         }
 
         // Mašinovođa zna serije i deonice svih vozova smene (kao u Ponudi osoblja).

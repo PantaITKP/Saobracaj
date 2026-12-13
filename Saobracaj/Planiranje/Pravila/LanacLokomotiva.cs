@@ -57,7 +57,7 @@ namespace Saobracaj.Planiranje.Pravila
 
             // Početne pozicije: lokomotiva u planiranju sa poznatom stanicom, kao u ponudi u trenutku prvog polaska.
             var lokomotive = new List<Tuple<LokomotivaOP, int, DateTime>>();
-            foreach (LokomotivaOP l in k.Lokomotive.Where(x => x.UPlaniranju))
+            foreach (LokomotivaOP l in k.Lokomotive.Where(x => x.UPlaniranju && !x.BezMasinovodje))
             {
                 DateTime? slobodna;
                 string izvor;

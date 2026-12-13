@@ -584,6 +584,7 @@ namespace Saobracaj.Planiranje.Pravila
         // tada je pokriva samo znanje cele pruge (Od–Do od prvog do poslednjeg mesta).
         internal static bool PoznajeDeonicu(PlanKontekst plan, IEnumerable<KvalifikacijaOsobe> znanja, DeonicaTermina d, DateTime datum)
         {
+            if (plan.PrugeBezZnanja.Contains(d.PrugaID)) return true;
             int x1, x2;
             bool rbDeonice = ParDeonice(plan.RBoviNaPruzi(d.PrugaID, d.OdID), plan.RBoviNaPruzi(d.PrugaID, d.DoID), out x1, out x2);
             foreach (KvalifikacijaOsobe q in znanja.Where(x => x.Vrsta == "PRUGA" && x.PrugaID == d.PrugaID && Vazi(x, datum)))

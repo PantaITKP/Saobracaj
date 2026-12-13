@@ -71,6 +71,15 @@ namespace Saobracaj.Planiranje.Podaci
                     });
                 foreach (DataRow r in Db.Table(c, null, "SELECT ID, ISNULL(NULLIF(RTRIM(Sifra), N''), Naziv) AS Oznaka FROM planiranje.OP_Pruga").Rows)
                     k.NaziviPruga[Convert.ToInt32(r["ID"])] = Txt(r, "Oznaka");
+                // Spojni, vezni i obilazni koloseci uvek, a veze preko rasputnica do PRUGA_BEZ_ZNANJA_MAX_KM (5 km):
+                // za njih mašinovođa ne mora imati upisano poznavanje pruge. Rasputnica bez stacionaže se i dalje proverava.
+                plan.PrugeBezZnanja.Clear();
+                decimal maxKm = ParametriRepo.Vrednost("PRUGA_BEZ_ZNANJA_MAX_KM", od, null, null, null, 5m);
+                foreach (DataRow r in Db.Table(c, null,
+                    "SELECT p.ID FROM planiranje.OP_Pruga p WHERE p.Naziv LIKE N'%kolosek%' OR (p.Naziv LIKE N'%rasputnic%' AND " +
+                    "(SELECT MAX(m.StacionazaKM) - MIN(m.StacionazaKM) FROM planiranje.OP_PrugaMesto m WHERE m.PrugaID = p.ID AND m.Aktivno = 1) <= @km)",
+                    "@km", maxKm).Rows)
+                    plan.PrugeBezZnanja.Add(Convert.ToInt32(r["ID"]));
                 // Dorada 2: poznavanje serija je OP_OsobljeLokomotiva (LokomotivaID = ID serije, posle OP_042); OP_OsobljeSerija se više ne čita.
                 foreach (DataRow r in Db.Table(c, null, "SELECT DeSifra, LokomotivaID AS SerijaID, VaziDo FROM planiranje.OP_OsobljeLokomotiva").Rows)
                     k.Kvalifikacije.Add(new KvalifikacijaOsobe { DeSifra = Convert.ToInt32(r["DeSifra"]), Vrsta = "SERIJA", SerijaID = PlanRepo.Ceo(r, "SerijaID"), VaziDo = PlanRepo.Dat(r, "VaziDo") });

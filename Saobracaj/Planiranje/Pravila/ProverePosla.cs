@@ -29,6 +29,9 @@ namespace Saobracaj.Planiranje.Pravila
         internal Dictionary<string, List<ParametarRed>> Parametri = new Dictionary<string, List<ParametarRed>>();
         internal Dictionary<int, string> NaziviStanica = new Dictionary<int, string>();
         internal List<MestoPruge> MestaPruga = new List<MestoPruge>();
+        // Spojni, vezni i obilazni koloseci i kratke veze preko rasputnica: za njih se ne traži poznavanje pruge
+        // (puni ih ZadatakRepo.Kontekst, prag PRUGA_BEZ_ZNANJA_MAX_KM).
+        internal HashSet<int> PrugeBezZnanja = new HashSet<int>();
         internal DateTime Sada = DateTime.Now;
 
         private Dictionary<string, MestoPruge> indeksMesta;
