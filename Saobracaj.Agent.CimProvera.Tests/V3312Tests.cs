@@ -42,6 +42,18 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.IsTrue(UpisUBazu.IstaReferencaOcr("KP1I0", "KP110"));
             Assert.IsFalse(UpisUBazu.IstaReferencaOcr("SBGT26SRB05", "SBGT26SRB06"), "različita cifra nije OCR zamena");
             Assert.IsFalse(UpisUBazu.IstaReferencaOcr("284F", "288F"));
+            // code-review 3.3.12: razdvajači ostaju granice („KP 1/26“ ≠ „KP 12/6“), a „_“ / razmak / „-“ su isti razdvajač
+            Assert.IsFalse(UpisUBazu.IstaReferencaOcr("KP 1/26", "KP 12/6"));
+            Assert.IsTrue(UpisUBazu.IstaReferencaOcr("SBGT26_SRBOS", "SBGT26 SRB05"));
+        }
+
+        [TestMethod]
+        public void Y1_ista_verzija_je_simetricna_i_trazi_cifru_i_slovo_u_obe_reference()
+        {
+            ZapisTl Z(string r) => new ZapisTl { Kljuc = "ref:" + r, Ref = r, BrojKola = 20, Neto = 1000000 };
+            Assert.AreEqual(UpisUBazu.IstaVerzijaLista(Z("S0I7"), Z("SOI7")), UpisUBazu.IstaVerzijaLista(Z("SOI7"), Z("S0I7")), "redosled argumenata ne sme da menja odluku");
+            Assert.IsFalse(UpisUBazu.IstaVerzijaLista(Z("S0I"), Z("SOI")), "„SOI“ nema cifru – nije oznaka koja sme da veže verzije");
+            Assert.IsFalse(UpisUBazu.IstaVerzijaLista(Z("SOI"), Z("S0I")));
         }
 
         [TestMethod]
