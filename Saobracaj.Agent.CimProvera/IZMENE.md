@@ -1,5 +1,11 @@
 ﻿# CimProvera – izmene programa
 
+## 2026-12-14 – 3.3.12: nova verzija lista sa OCR referencom, razlog predloga tranzita (ODLUKE 17.30)
+
+- **Y1/Y2 (R-L427, UID 3451 / posao 3702):** `UpisUBazu.IstaReferencaOcr` – referenca OCR-a („SBGT26_SRBOS“) i teksta („SBGT26_SRB05“) iste posle O/0, I/1, S/5; `IstaVerzijaLista` ih poredi tako. Nova verzija zamenjuje zapis TL (nema lažnog „spisak (27) ≠ tovarni list (54)“) i osvežava referencu, ključ i mase. SQL Y2 za posao 3702 (COMMIT, `bkp_3312_y2_*`).
+- **Y3 (R-L428, #154):** `OdlukaTranzita` – list bez datuma uz prijem istog dana: razlog predloga je razmak (2450 + 2451: „razmak 418 dana > 60“), ne „datum prolaza nije poznat“.
+- Testovi `V3312Tests` (4). Čitač nije menjan (L54).
+
 ## 2026-12-12 – 3.3.11: razmak tranzita, prazna kola samo uz NHM 9922, zbir listova istog voza, pragovi sigurnosti (ODLUKE 17.29)
 
 - **K1 (#154, odluka 12.12. 11:12):** tranzit – hronologija po prijemu (tmpDokument.Primljeno), pri istom mailu po datumu dokumenta; prijem i datum dokumenta u suprotnom redosledu → predlog. Razmak > 60 dana (`MaxRazmakTranzitaDana` u exe.config) → samo predlog + INTERNO; razmak veći od prozora obrta → napomena „razmak N dana – proveriti“ u istoriji, INTERNO i sažetku. Par dolazak/odlazak: razmak ostaje samo napomena (#26 ukinut).
