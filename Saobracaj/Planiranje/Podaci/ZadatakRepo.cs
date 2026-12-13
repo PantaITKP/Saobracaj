@@ -23,9 +23,12 @@ namespace Saobracaj.Planiranje.Podaci
             DateTime sireOd = od.AddDays(-14), sireDo = doDatuma.AddDays(14);
             using (var c = Db.Open())
             {
+                // OP_075: oznaka „samo pregled“; dok skripta nije puštena, niko je nema.
+                bool imaSamoPregled = !Db.Table(c, null, "SELECT COL_LENGTH(N'planiranje.OP_OsobljePlan', N'SamoPregled') AS d").Rows[0].IsNull("d");
                 foreach (DataRow r in Db.Table(c, null,
                     "SELECT o.DeSifra, o.Naziv, o.Telefon, o.Email, p.Masinovodja, p.PregledacKola, p.Manevrista, p.Vozovodja, p.MasinovodjaManevre, p.Aktivan, p.MaticnaStanicaID, " +
                     "p.Teren, p.TerenStanicaID, p.Auto, p.SamoDomicilna, p.PomocnikMasinovodje, p.Lekarski, p.PeriodicniIspit, p.Skolovanje, " +
+                    (imaSamoPregled ? "p.SamoPregled, " : "CAST(0 AS bit) AS SamoPregled, ") +
                     // Turnus radnika: OP_OsobljePlan.TurnusID (OP_060); stara dodela (OP_OsobljeTurnus) samo kad nema novog.
                     (OsobljeRepo.ImaTurnus
                         ? "ISNULL((SELECT t.Naziv FROM planiranje.OP_Turnus t WHERE t.ID = p.TurnusID), " +
@@ -50,6 +53,7 @@ namespace Saobracaj.Planiranje.Podaci
                         Turnus = Txt(r, "Turnus"),
                         Auto = !r.IsNull("Auto") && Convert.ToBoolean(r["Auto"]),
                         SamoDomicilna = !r.IsNull("SamoDomicilna") && Convert.ToBoolean(r["SamoDomicilna"]),
+                        SamoPregled = !r.IsNull("SamoPregled") && Convert.ToBoolean(r["SamoPregled"]),
                         Pomocnik = !r.IsNull("PomocnikMasinovodje") && Convert.ToBoolean(r["PomocnikMasinovodje"]),
                         Lekarski = !r.IsNull("Lekarski") && Convert.ToBoolean(r["Lekarski"]),
                         PeriodicniIspit = !r.IsNull("PeriodicniIspit") && Convert.ToBoolean(r["PeriodicniIspit"]),

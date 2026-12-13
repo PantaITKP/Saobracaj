@@ -52,6 +52,8 @@ namespace Saobracaj.Planiranje.Pravila
         internal string Turnus;
         internal bool Auto;
         internal bool SamoDomicilna;
+        // OP_075 (odluka 11.12.2026): raspored po smenama ga raspoređuje samo kao pregledača kola.
+        internal bool SamoPregled;
         // Za oznaku na gantogramu osoblja (MŠ-A-Z-I-Š); ponuda ih ne proverava.
         internal bool Pomocnik;
         internal bool Lekarski;
@@ -340,6 +342,35 @@ namespace Saobracaj.Planiranje.Pravila
         private static int MinutaZaKm(decimal km, decimal brzina)
         {
             return brzina > 0 ? (int)Math.Ceiling(km / brzina * 60) : 0;
+        }
+
+        // Za raspored po smenama (SmeneOsoblja): osoba ima smenu u terminu i nema odsustvo; razlog kad nije raspoloživa.
+        internal static string Neraspoloziv(OsobljeKontekst k, int osoba, DateTime od, DateTime doVreme)
+        {
+            string odsustvo = Odsustvo(k, osoba, od, doVreme);
+            if (odsustvo != null) return odsustvo;
+            return k.Smene.Any(s => s.DeSifra == osoba && Pokriva(s, od, doVreme)) ? null : "Nema smenu u terminu";
+        }
+
+        // Za raspored po smenama: aktivan zadatak druge najave u terminu (osim pregleda i vozovođe u istoj ili susednoj stanici, pravilo 8.18).
+        internal static string ZauzetDrugim(OsobljeKontekst k, int osoba, ICollection<int> taskovi, string uloga, int stanica, DateTime od, DateTime doVreme)
+        {
+            ZadatakOsobe z = k.Zadaci.FirstOrDefault(x => x.DeSifra == osoba && x.Aktivan && !(x.TaskID.HasValue && taskovi.Contains(x.TaskID.Value))
+                && x.Od < doVreme && x.Do > od && !DeliSmenu(k, x, uloga, stanica, od, doVreme));
+            return z == null ? null : Termin(z);
+        }
+
+        // Za raspored po smenama: mašinovođa zna seriju svake lokomotive i deonice svih vozova smene. Null kad zna sve, inače razlog.
+        internal static string NeznaVoz(OsobljeKontekst k, int osoba, IEnumerable<int> lokomotive, TerminPosla t, DateTime datum)
+        {
+            foreach (int l in lokomotive.Distinct())
+            {
+                int? serija = SerijaLokomotive(k, l);
+                if (!serija.HasValue) return "Lokomotiva bez serije: " + BrojLokomotive(k, l);
+                if (!Kvalifikovan(k, osoba, "SERIJA", serija.Value, datum)) return "Bez serije " + OznakaSerije(k, serija.Value);
+            }
+            List<string> bezPruge = BezPruge(k, osoba, t, datum);
+            return bezPruge.Count > 0 ? "Bez pruge " + string.Join(", ", bezPruge) : null;
         }
 
         private static bool Slobodan(OsobljeKontekst k, int osoba, int posao, DateTime od, DateTime doVreme)

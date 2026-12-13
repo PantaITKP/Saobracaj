@@ -697,6 +697,45 @@ namespace Saobracaj.Planiranje.Podaci
             internal DateTime NovoDo;
         }
 
+        // Odluka korisnika 13.12.2026: kad se task pomeri automatski (niz taskova pravca, dolazak rezi vožnje), automatska radna mesta
+        // (Izvor AUTO) i predlozi radnika (zadatak PREDLOZEN) prate task istim računom kao dijalog Radna mesta (TaskPravila.PomeriTacku).
+        // Ručna mesta i već poslati zadaci se ne diraju; ostaju u događaju da bi ih korisnik pomerio ručno (dijalog Radna mesta).
+        private static void PratiRadnaMesta(SqlConnection c, SqlTransaction tx, TaskOP t, DateTime? staroOd, DateTime? staroDo)
+        {
+            DateTime? novoOd = t.Od, novoDo = t.Do;
+            if (!staroOd.HasValue || !staroDo.HasValue || !novoOd.HasValue || !novoDo.HasValue) return;
+            if (staroOd == novoOd && staroDo == novoDo) return;
+            if (staroDo.Value <= staroOd.Value || novoDo.Value <= novoOd.Value) return;
+            bool imaIzvor = TaskVrsteRepo.Ima(c, tx);
+            DataTable mesta = Db.Table(c, tx, "SELECT ID, Uloga, Od, Do" + (imaIzvor ? ", Izvor" : "") + " FROM planiranje.OP_TaskOsoblje WHERE TaskID = @t", "@t", t.ID);
+            var pomerena = new List<string>();
+            var rucna = new List<string>();
+            foreach (DataRow r in mesta.Rows)
+            {
+                DateTime od = Convert.ToDateTime(r["Od"]), doV = Convert.ToDateTime(r["Do"]);
+                DateTime nOd = TaskPravila.PomeriTacku(od, staroOd.Value, staroDo.Value, novoOd.Value, novoDo.Value);
+                DateTime nDo = TaskPravila.PomeriTacku(doV, staroOd.Value, staroDo.Value, novoOd.Value, novoDo.Value);
+                if (nOd == od && nDo == doV) continue;
+                string uloga = TaskOsoba.NazivUloge(Convert.ToString(r["Uloga"]));
+                string izvor = imaIzvor ? Convert.ToString(r["Izvor"]) : TaskOsoba.IzvorRucno;
+                if (izvor != TaskOsoba.IzvorAuto || nDo <= nOd)
+                {
+                    rucna.Add(uloga);
+                    continue;
+                }
+                int id = Convert.ToInt32(r["ID"]);
+                using (var cmd = Db.Command(c, tx, "UPDATE planiranje.OP_TaskOsoblje SET Od=@od, Do=@do WHERE ID=@id", "@od", nOd, "@do", nDo, "@id", id))
+                    cmd.ExecuteNonQuery();
+                using (var cmd = Db.Command(c, tx, "UPDATE planiranje.OP_Zadatak SET Od=@od, Do=@do WHERE TaskOsobljeID=@id AND Status = N'PREDLOZEN'", "@od", nOd, "@do", nDo, "@id", id))
+                    cmd.ExecuteNonQuery();
+                pomerena.Add(uloga + " " + Vreme(od) + "–" + Vreme(doV) + " → " + Vreme(nOd) + "–" + Vreme(nDo));
+            }
+            if (pomerena.Count == 0 && rucna.Count == 0) return;
+            Dogadjaj(c, tx, new[] { t }, "TASK_OSOBLJE", "Task " + t.ID + ", radna mesta prate pomeren task"
+                + (pomerena.Count > 0 ? ": " + string.Join("; ", pomerena) : "")
+                + (rucna.Count > 0 ? (pomerena.Count > 0 ? ". " : ". ") + "Ručna mesta nisu pomerena (pomeriti u dijalogu Radna mesta): " + string.Join(", ", rucna) : "") + ".");
+        }
+
         internal static void PomeriMesta(IList<PomeranjeMesta> lista)
         {
             using (var c = Db.Open())
@@ -868,6 +907,7 @@ namespace Saobracaj.Planiranje.Podaci
             // Od prvog od datih taskova u redosledu pravca (posle splita: prvi novi deo).
             int pocetak = niz.FindIndex(x => odTaskova.Contains(x.ID));
             if (pocetak < 0) return;
+            var staro = niz.ToDictionary(x => x.ID, x => Tuple.Create(x.Od, x.Do));
             List<TaskOP> izmenjeni = TaskPravila.PreracunajNiz(niz, pocetak, TrajanjeSaKasnjenjem);
             foreach (TaskOP t in izmenjeni)
             {
@@ -876,6 +916,7 @@ namespace Saobracaj.Planiranje.Podaci
                     "@etd", (object)t.ETD, "@eta", (object)t.ETA, "@k", PlaniranjeDb.Korisnik, "@id", t.ID))
                     cmd.ExecuteNonQuery();
                 if (t.Lokomotive.Count > 0) ProveriLokomotive(c, tx, t);
+                PratiRadnaMesta(c, tx, t, staro[t.ID].Item1, staro[t.ID].Item2);
             }
             List<TaskOP> ostali = izmenjeni.Where(x => x != niz[pocetak]).ToList();
             if (ostali.Count > 0)
@@ -921,12 +962,14 @@ namespace Saobracaj.Planiranje.Podaci
             TaskOP z = Ucitaj(c, tx, zbogId.ToString(), false).FirstOrDefault();
             if (z == null || !dolazak.HasValue || !z.Otvoren || z.ATD.HasValue || !z.ETD.HasValue || z.ETD.Value >= dolazak.Value) return;
             DateTime? staro = z.ETD;
+            DateTime? staroOd = z.Od, staroDo = z.Do;
             z.ETD = dolazak;
             z.ETA = TaskPravila.RacunajEta(z.ETD, null, TrajanjeSaKasnjenjem(z), null);
             Db.Lock(c, tx, "OP_Task_" + z.ID);
             using (var cmd = Db.Command(c, tx, "UPDATE planiranje.OP_Task SET ETD=@etd, ETA=@eta, Izmenio=@k, Izmenjeno=SYSDATETIME() WHERE ID=@id AND Status = N'OTVOREN' AND ATD IS NULL",
                 "@etd", (object)z.ETD, "@eta", (object)z.ETA, "@k", PlaniranjeDb.Korisnik, "@id", z.ID))
                 cmd.ExecuteNonQuery();
+            PratiRadnaMesta(c, tx, z, staroOd, staroDo);
             ZapamtiCekanje(c, tx, z, z.ETD);
             if (z.Lokomotive.Count > 0) ProveriLokomotive(c, tx, z);
             string lok = rezi.Lokomotive.Select(l => l.Broj).FirstOrDefault();
@@ -1036,6 +1079,7 @@ namespace Saobracaj.Planiranje.Podaci
                     "WHERE l.LokomotivaID = @l AND t.ID NOT IN (@r, @z) AND t.Status <> N'STORNIRAN' AND COALESCE(t.ATD, t.ETD) < @p",
                     "@l", lok, "@r", r.ID, "@z", z.ID, "@p", z.Od.Value).Rows[0], "Kraj");
                 DateTime? etd = r.ETD, eta = r.ETA;
+                DateTime? reziOd = r.Od, reziDo = r.Do;
                 RezijskaVoznja.Vremena(r, z.Od.Value, slobodna, DateTime.Now);
                 if (r.ETD != etd || r.ETA != eta)
                 {
@@ -1043,6 +1087,7 @@ namespace Saobracaj.Planiranje.Podaci
                     using (var cmd = Db.Command(c, tx, "UPDATE planiranje.OP_Task SET ETD=@etd, ETA=@eta, Izmenio=@k, Izmenjeno=SYSDATETIME() WHERE ID=@id AND Status = N'OTVOREN'",
                         "@etd", (object)r.ETD, "@eta", (object)r.ETA, "@k", PlaniranjeDb.Korisnik, "@id", r.ID))
                         cmd.ExecuteNonQuery();
+                    PratiRadnaMesta(c, tx, r, reziOd, reziDo);
                     ProveriLokomotive(c, tx, r);
                     UskladiRezije(c, tx, new[] { r.ID });
                     Dogadjaj(c, tx, new[] { z }, "TASK_REZIJA", "Task " + z.ID + ": rezi vožnja (task " + r.ID + ") pomerena na ETD " + Vreme(r.ETD) + ", ETA " + Vreme(r.ETA) + ".");

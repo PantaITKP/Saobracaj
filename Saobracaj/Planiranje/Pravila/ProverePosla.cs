@@ -10,6 +10,16 @@ namespace Saobracaj.Planiranje.Pravila
     internal sealed class PlanKontekst
     {
         internal Graf Graf;
+        private Graf grafElektro;
+        // Samo elektrificirane deonice (bez KiM): kuda električna lokomotiva sme da ide sama (ponuda i lanac lokomotiva).
+        internal Graf GrafElektro
+        {
+            get
+            {
+                if (grafElektro == null) grafElektro = new Graf(Veze.Where(v => !v.KiM && v.Elektrificirana == true));
+                return grafElektro;
+            }
+        }
         internal List<VezaMreze> Veze = new List<VezaMreze>();
         internal List<TrasaOP> Trase = new List<TrasaOP>();
         internal List<TelegramOP> Telegrami = new List<TelegramOP>();

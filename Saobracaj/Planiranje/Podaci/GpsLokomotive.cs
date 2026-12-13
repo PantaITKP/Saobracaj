@@ -121,9 +121,33 @@ namespace Saobracaj.Planiranje.Podaci
 
         private static async Task<List<PozicijaLokomotive>> UcitajAsync()
         {
-            string t = await Token().ConfigureAwait(false);
-            List<PozicijaLokomotive> vozila = await Vozila(t).ConfigureAwait(false);
-            await Task.WhenAll(vozila.Select(v => PoslednjiZapis(t, v))).ConfigureAwait(false);
+            List<PozicijaLokomotive> vozila;
+            try
+            {
+                string t = await Token().ConfigureAwait(false);
+                vozila = await Vozila(t).ConfigureAwait(false);
+                await Task.WhenAll(vozila.Select(v => PoslednjiZapis(t, v))).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is HttpRequestException || ex is TaskCanceledException)
+            {
+                // GPS servis ne odgovara: poslednje pozicije sačuvane u bazi (OP_LokomotivaGps); bez njih greška ide dalje.
+                List<PozicijaLokomotive> sacuvane = GpsBaza.Poslednje();
+                if (sacuvane.Count == 0) throw;
+                return sacuvane.OrderBy(v => v.Oznaka, StringComparer.OrdinalIgnoreCase).ToList();
+            }
+            // Odluka 13.12.2026: poslednja pozicija se čuva u bazi; vozilo bez zapisa u servisu dobija poslednju sačuvanu.
+            GpsBaza.Sacuvaj(vozila);
+            List<PozicijaLokomotive> bezPozicije = vozila.Where(v => !v.ImaPoziciju).ToList();
+            if (bezPozicije.Count > 0)
+            {
+                Dictionary<int, PozicijaLokomotive> sacuvane = GpsBaza.Poslednje().GroupBy(p => p.IdVozila).ToDictionary(g => g.Key, g => g.First());
+                foreach (PozicijaLokomotive v in bezPozicije)
+                {
+                    PozicijaLokomotive s;
+                    if (!sacuvane.TryGetValue(v.IdVozila, out s)) continue;
+                    v.Lat = s.Lat; v.Lon = s.Lon; v.Vreme = s.Vreme; v.Brzina = s.Brzina; v.Smer = s.Smer;
+                }
+            }
             return vozila.OrderBy(v => v.Oznaka, StringComparer.OrdinalIgnoreCase).ToList();
         }
 
