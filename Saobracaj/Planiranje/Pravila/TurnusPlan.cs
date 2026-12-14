@@ -13,16 +13,16 @@ namespace Saobracaj.Planiranje.Pravila
         internal char Tip;              // D/N/S/K/O posle izbora (podrazumevane) varijante
         internal DateTime? Od;
         internal DateTime? Do;
-        internal string Odsustvo;       // OP_064: GO/SD/LP/BO/OS/IL/IP – radnik taj dan ne radi (pozicija u ciklusu ostaje)
+        internal string Odsustvo;       // OP_064: GO/SD/LP/BO/OS/IL/IP, OP_068: SL (krsna slava) – radnik taj dan ne radi (pozicija u ciklusu ostaje)
     }
 
     // Odsustvo radnika (planiranje.OP_vOdsustvoPlan, OP_064): ručni unos (PLANIRANJE) ili kadrovska evidencija (BOLOVANJE, DOPUST).
     internal sealed class OdsustvoRadnika
     {
-        internal string Izvor;          // PLANIRANJE / BOLOVANJE / DOPUST
+        internal string Izvor;          // PLANIRANJE / BOLOVANJE / DOPUST / ZAHTEV / SLAVA (OP_068)
         internal int IzvorID;
         internal int DeSifra;
-        internal string Kod;            // GO, SD, LP, BO, OS
+        internal string Kod;            // GO, SD, LP, BO, OS, SL
         internal DateTime Od;
         internal DateTime Do;
         internal TimeSpan? OdVreme;     // samo lekarski pregled jednog dana
@@ -36,6 +36,29 @@ namespace Saobracaj.Planiranje.Pravila
 
         internal bool CeoDan { get { return !OdVreme.HasValue || !DoVreme.HasValue; } }
         internal bool Pokriva(DateTime dan) { return dan.Date >= Od.Date && dan.Date <= Do.Date; }
+    }
+
+    // Mesečni minimum smena za jedan kalendarski mesec (TurnusPlan.MinimumZaMesec).
+    internal sealed class MinimumMeseca
+    {
+        internal int Minimum;           // posle srazmernog smanjenja
+        internal int PraviloSmena;      // BrojSmena mesečnog pravila = minimum za ceo mesec
+        internal int DanaUMesecu;
+        internal int DanaPlana;         // dani plana radnika u mesecu (i kod kuće)
+        internal int DanaOdsustva;      // dani odsustva koji smanjuju minimum (u planu)
+        internal bool Umanjen { get { return DanaPlana - DanaOdsustva < DanaUMesecu; } }
+
+        // „15 za ceo mesec“ / „15 × 17/31 dana plana = 8“ / „15 × (31 − 5 odsustvo)/31 = 12“ / „15 × (17 − 2 odsustvo)/31 = 7“.
+        internal string Obrazlozenje
+        {
+            get
+            {
+                if (!Umanjen) return PraviloSmena + " za ceo mesec";
+                string deo = DanaOdsustva == 0 ? DanaPlana + "/" + DanaUMesecu + " dana plana"
+                    : "(" + DanaPlana + " − " + DanaOdsustva + " odsustvo)/" + DanaUMesecu;
+                return PraviloSmena + " × " + deo + " = " + Minimum;
+            }
+        }
     }
 
     // Jedna smena u stvarnom planu radnika (provera ograničenja nad planom).
@@ -202,16 +225,63 @@ namespace Saobracaj.Planiranje.Pravila
             return naj;
         }
 
-        // Mesečni minimum srazmerno danima plana u mesecu (zaokruženo naniže): „30 dana – 15 smena“ za 31 dan = 15, za 28 dana = 14.
-        internal static int Minimum(int brojSmena, int brojDana, int danaPlana)
+        // ---------- Mesečni minimum smena (KP-26-12-14) – JEDINO mesto gde se računa ----------
+        // BrojSmena mesečnog pravila je minimum smena za CEO kalendarski mesec, bez obzira na BrojDana pravila i broj dana u mesecu
+        // („20/15“ = najmanje 15 smena u mesecu, „30/15“ isto). BrojDana se za minimum ne koristi. Minimum se srazmerno smanjuje samo:
+        //  (a) kada plan radnika ne pokriva ceo mesec (počeo / završio usred meseca): × dani plana u mesecu / dani u mesecu;
+        //  (b) za dane odsustva (GO, SD, BO, LP celog dana, OS, SL krsna slava – OdsustvoUmanjujeMinimum): × (dani u mesecu − dani odsustva) / dani u mesecu.
+        // Oba zajedno: minimum × (dani plana − dani odsustva u planu) / dani u mesecu, zaokruženo naniže. Dani „kod kuće“ iz turnusa su
+        // dani plana i NE smanjuju minimum. Koriste ga gantogram (Generisanje, Pregled), prozor Turnus radnika i tab Pravila (ceo mesec);
+        // OP_004 (provere 24 i 57) računa isto u SQL-u.
+        internal static int MesecniMinimum(int brojSmena, int danaUMesecu, int danaPlana, int danaOdsustva)
         {
-            if (brojDana <= 0 || danaPlana <= 0) return 0;
-            return (int)Math.Floor(brojSmena * (double)danaPlana / brojDana);
+            if (brojSmena <= 0 || danaUMesecu <= 0) return 0;
+            int plan = Math.Max(0, Math.Min(danaPlana, danaUMesecu));
+            int odsustvo = Math.Max(0, Math.Min(danaOdsustva, plan));
+            return brojSmena * (plan - odsustvo) / danaUMesecu;     // celobrojno deljenje nenegativnih = naniže
+        }
+
+        // Minimum za kalendarski mesec (prvi dan meseca) sa obrazloženjem za opis.
+        internal static MinimumMeseca MinimumZaMesec(int brojSmena, DateTime mesec, int danaPlana, int danaOdsustva)
+        {
+            int dana = DateTime.DaysInMonth(mesec.Year, mesec.Month);
+            var m = new MinimumMeseca
+            {
+                PraviloSmena = brojSmena, DanaUMesecu = dana,
+                DanaPlana = Math.Max(0, Math.Min(danaPlana, dana)), DanaOdsustva = Math.Max(0, danaOdsustva)
+            };
+            m.DanaOdsustva = Math.Min(m.DanaOdsustva, m.DanaPlana);
+            m.Minimum = MesecniMinimum(brojSmena, dana, m.DanaPlana, m.DanaOdsustva);
+            return m;
+        }
+
+        // Odsustvo koje smanjuje mesečni minimum: GO, SD, BO, OS, SL (krsna slava, OP_068) i lekarski CELOG dana. Lekarski u delu dana (smena se preklapa ± 1 h),
+        // istekao lekarski / periodični (IL, IP) i „kod kuće“ iz turnusa ne smanjuju minimum. odsustva = evidencija radnika (za LP).
+        internal static bool OdsustvoUmanjujeMinimum(string kod, DateTime dan, IEnumerable<OdsustvoRadnika> odsustva)
+        {
+            switch (kod)
+            {
+                case "GO": case "SD": case "BO": case "OS": case Slava: return true;
+                case "LP":
+                    if (odsustva == null) return true;
+                    List<OdsustvoRadnika> lp = odsustva.Where(o => o.Potvrdjeno && o.Kod == "LP" && o.Pokriva(dan)).ToList();
+                    return lp.Count == 0 || lp.Any(o => o.CeoDan);
+                default: return false;
+            }
         }
 
         // ---------- Odsustva (KP-26-12-10-Turnusi odsustva, OP_064) ----------
 
         internal const string IstekaoLekarski = "IL", IstekaoPeriodicni = "IP";
+        // Krsna slava radnika (OP_068): izvor SLAVA u OP_vOdsustvoPlan, jedan potvrđen dan; ne unosi se kao odsustvo (forma Krsne slave).
+        internal const string Slava = "SL", IzvorSlave = "SLAVA";
+
+        // Opis dana slave: „Krsna slava: Nikoljdan“ (Napomena izvora SLAVA = naziv slave).
+        internal static string TekstSlave(OdsustvoRadnika o)
+        {
+            if (o == null || o.Kod != Slava) return null;
+            return "Krsna slava" + (string.IsNullOrWhiteSpace(o.Napomena) ? "" : ": " + o.Napomena.Trim());
+        }
         // Lekarski pregled u delu dana blokira smenu koja se preklapa sa njim uz ovoliko sati pre i posle (put do lekara i nazad).
         internal const int LekarskiRezervaSati = 1;
 
@@ -277,6 +347,7 @@ namespace Saobracaj.Planiranje.Pravila
                 case "LP": return "Lekarski";
                 case "BO": return "Bolovanje";
                 case "OS": return "Ostalo";
+                case Slava: return "Slava";
                 case IstekaoLekarski: return "Istekao lekarski";
                 case IstekaoPeriodicni: return "Istekao periodični";
                 default: return null;
@@ -301,7 +372,7 @@ namespace Saobracaj.Planiranje.Pravila
         internal static string ProveriOdsustvo(string kod, DateTime od, DateTime @do, TimeSpan? odVreme, TimeSpan? doVreme,
                                                IEnumerable<OdsustvoRadnika> postojeca, int? izuzmiID)
         {
-            if (NazivOdsustva(kod) == null || kod == IstekaoLekarski || kod == IstekaoPeriodicni) return "Nepoznata vrsta odsustva.";
+            if (NazivOdsustva(kod) == null || kod == IstekaoLekarski || kod == IstekaoPeriodicni || kod == Slava) return "Nepoznata vrsta odsustva.";
             if (@do.Date < od.Date) return "Kraj odsustva je pre početka.";
             if (odVreme.HasValue != doVreme.HasValue) return "Za lekarski pregled u delu dana unesite i početak i kraj.";
             if (odVreme.HasValue)
@@ -315,6 +386,7 @@ namespace Saobracaj.Planiranje.Pravila
                 {
                     if (izuzmiID.HasValue && o.Izvor == "PLANIRANJE" && o.IzvorID == izuzmiID.Value) continue;
                     if (!o.Potvrdjeno) continue;   // zahtevano (nepotvrđeno) ne smeta unosu
+                    if (o.Izvor == IzvorSlave) continue;   // dan slave unutar godišnjeg / bolovanja ne smeta (ostaje neradni dan)
 
                     if (o.Od.Date <= @do.Date && o.Do.Date >= od.Date)
                         return "Preklapa se sa odsustvom " + (NazivOdsustva(o.Kod) ?? o.Kod).ToLowerInvariant() + " " + o.Od.ToString("dd.MM.yyyy.", Srpski) +
@@ -322,12 +394,6 @@ namespace Saobracaj.Planiranje.Pravila
                                (o.Izvor == "PLANIRANJE" ? "" : " (kadrovska evidencija)") + ".";
                 }
             return null;
-        }
-
-        // Mesečni minimum umanjen za dane odsustva (srazmerno, naniže): dani plana bez dana odsustva.
-        internal static int MinimumSaOdsustvom(int brojSmena, int brojDana, int danaPlana, int danaOdsustva)
-        {
-            return Minimum(brojSmena, brojDana, Math.Max(0, danaPlana - Math.Max(0, danaOdsustva)));
         }
 
         // Tekst ćelije / kolone na Osoblju (isti kao planiranje.OP_fSmenaTekst): „D 07–19“, „N 19–07“, „D/N“, „Slobodan“, „Kod kuće“, „Otkazano“.

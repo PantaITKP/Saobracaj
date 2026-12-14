@@ -77,6 +77,9 @@ namespace Saobracaj.Planiranje.Kontrole
         internal static readonly Color BojaLP = ColorTranslator.FromHtml("#D0302F");
         internal static readonly Color BojaBO = ColorTranslator.FromHtml("#D0302F");
         internal static readonly Color BojaOS = ColorTranslator.FromHtml("#9E9E9E");
+        // Krsna slava (OP_068): zlatno-žuto sa tamnim zlatnim okvirom i oznakom „SL“.
+        internal static readonly Color BojaSL = ColorTranslator.FromHtml("#F2C14E");
+        internal static readonly Color BojaSLLinija = ColorTranslator.FromHtml("#9A6B00");
         internal static readonly Color BojaIstek = ColorTranslator.FromHtml("#8B1A1A");
         internal static readonly Color BojaIstekao = ColorTranslator.FromHtml("#F3B8C0");   // isto kao Osoblje (lekarski istekao)
         internal static readonly Color BojaIstice = ColorTranslator.FromHtml("#F7E8C4");    // isto kao Osoblje (ističe u 30 dana)
@@ -460,6 +463,11 @@ namespace Saobracaj.Planiranje.Kontrole
                 case "BO":
                     using (var b = new SolidBrush(a(BojaBO))) g.FillRectangle(b, r);
                     break;
+                case TurnusPlan.Slava:
+                    using (var b = new SolidBrush(a(BojaSL))) g.FillRectangle(b, r);
+                    using (var p = new Pen(a(BojaSLLinija))) g.DrawRectangle(p, r);
+                    tekst = BojaSLLinija;
+                    break;
                 case "IL":
                 case "IP":
                     using (var b = new SolidBrush(a(BojaIstek))) g.FillRectangle(b, r);
@@ -482,6 +490,7 @@ namespace Saobracaj.Planiranje.Kontrole
                 case "SD": return BojaSDLinija;
                 case "LP": return BojaLP;
                 case "BO": return BojaBO;
+                case TurnusPlan.Slava: return BojaSLLinija;
                 default: return BojaOS;
             }
         }
@@ -820,7 +829,8 @@ namespace Saobracaj.Planiranje.Kontrole
         {
             string t;
             t = dan.ToString("dddd dd.MM.yyyy.", Srpski) + "\n";
-            if (c.Odsustvo != null) t += "ODSUSTVO: " + (TurnusPlan.NazivOdsustva(c.Odsustvo) ?? c.Odsustvo) + " – radnik ne radi\nTurnus bi bio: ";
+            if (c.Odsustvo == TurnusPlan.Slava) t += "KRSNA SLAVA – radnik ne radi\nTurnus bi bio: ";
+            else if (c.Odsustvo != null) t += "ODSUSTVO: " + (TurnusPlan.NazivOdsustva(c.Odsustvo) ?? c.Odsustvo) + " – radnik ne radi\nTurnus bi bio: ";
             t += c.Tekst + (c.Status == TurnusPlan.Planirano ? "" : " (" + TurnusPlan.NazivStatusa(c.Status) + ")");
             if (c.Lekarski != null) t += "\n" + c.Lekarski + " (smena ostaje – ne preklapa se ± " + TurnusPlan.LekarskiRezervaSati + " h)";
             if (!string.IsNullOrEmpty(c.KodKuce)) t += "\n" + c.KodKuce;
@@ -917,10 +927,10 @@ namespace Saobracaj.Planiranje.Kontrole
             // Odsustva (OP_064).
             using (var mali = new Font(Font.FontFamily, 6f))
             {
-                foreach (string kod in new[] { "GO", "SD", "LP", "BO", "OS", "IL" })
+                foreach (string kod in new[] { "GO", "SD", "LP", "BO", "OS", TurnusPlan.Slava, "IL" })
                 {
                     string k = kod;
-                    stavka(TurnusPlan.NazivOdsustva(k), r => PlanTurnusaPanel.NacrtajOdsustvo(g, new Rectangle(r.X, r.Y - 2, r.Width + 4, r.Height + 4), k, mali, 255));
+                    stavka(k == TurnusPlan.Slava ? "Krsna slava" : TurnusPlan.NazivOdsustva(k), r => PlanTurnusaPanel.NacrtajOdsustvo(g, new Rectangle(r.X, r.Y - 2, r.Width + 4, r.Height + 4), k, mali, 255));
                 }
                 stavka("Lekarski u delu dana (smena ostaje)", r =>
                 {

@@ -621,17 +621,16 @@ namespace Saobracaj.Planiranje.Forme
                 List<string> greskePerioda = TurnusStavke.ProveriPeriod(osnovne, grupaDana == null ? (int?)null : grupaDana.Item1);
                 if (greskePerioda.Count > 0) { upozorenje = true; linije.AddRange(greskePerioda.Select(x => "Period: " + x + " (turnus se ne može sačuvati)")); }
                 else if (jednom)
-                    linije.Add(TurnusStavke.OpisPerioda(osnovne, grupaDana.Item1, grupaDana.Item2) +
+                    linije.Add(TurnusStavke.OpisPerioda(osnovne, grupaDana.Item1, null) +
                                " Stavke „jednom u periodu“ samo u prvom prolazu; ostale se ponavljaju do kraja perioda, pa period kreće od RB 1.");
                 if (grupaDana == null)
                     tekst += "  Izaberite grupu (mesečno pravilo) za proveru broja smena.";
                 else
                 {
-                    int brojDana = grupaDana.Item1, minimum = grupaDana.Item2;
-                    int smena = TurnusStavke.BrojSmena(lista, brojDana);
-                    tekst += "  U " + brojDana + " " + TurnusStavke.Mnozina(brojDana, "dan", "dana", "dana") + ": " + smena + " " + TurnusStavke.Mnozina(smena, "smena", "smene", "smena") +
-                             " (minimum " + minimum + ") " + (smena >= minimum ? "✓" : "– manje od minimuma.");
-                    if (smena < minimum) upozorenje = true;
+                    // KP-26-12-14: minimum (BrojSmena grupe) važi za ceo kalendarski mesec – broj smena za mesec od 30 i od 31 dan.
+                    bool ispod;
+                    tekst += "  " + TurnusStavke.OpisMeseca(osnovne, grupaDana.Item2, out ispod);
+                    if (ispod) upozorenje = true;
                 }
                 linije.Add(tekst);
                 List<string> preklapanja = TurnusStavke.Preklapanja(lista);

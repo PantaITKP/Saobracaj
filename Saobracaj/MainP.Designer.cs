@@ -108,6 +108,7 @@ namespace Saobracaj
             this.tsbOPOsoblje = new System.Windows.Forms.ToolStripButton();
             this.tsbOPTurnusi = new System.Windows.Forms.ToolStripButton();
             this.tsbOPTablicaMasa = new System.Windows.Forms.ToolStripButton();
+            this.tsbOPKrsneSlave = new System.Windows.Forms.ToolStripButton();
             this.tsbOPParametri = new System.Windows.Forms.ToolStripButton();
             this.toolStripButton85 = new System.Windows.Forms.ToolStripButton();
             this.toolStripButton86 = new System.Windows.Forms.ToolStripButton();
@@ -1136,6 +1137,7 @@ namespace Saobracaj
             this.tsbOPLokomotive,
             this.tsbOPOsoblje,
             this.tsbOPTurnusi,
+            this.tsbOPKrsneSlave,
             this.tsbOPTablicaMasa,
             this.tsbOPParametri});
             this.toolStripExOPSifarnici.LayoutStyle = System.Windows.Forms.ToolStripLayoutStyle.VerticalStackWithOverflow;
@@ -1251,6 +1253,14 @@ namespace Saobracaj
             this.tsbOPTurnusi.Size = new System.Drawing.Size(163, 17);
             this.tsbOPTurnusi.Text = "Turnusi";
             this.tsbOPTurnusi.Click += new System.EventHandler(this.tsbOPTurnusi_Click);
+            // 
+            // tsbOPKrsneSlave
+            // 
+            this.tsbOPKrsneSlave.DisplayStyle = System.Windows.Forms.ToolStripItemDisplayStyle.Text;
+            this.tsbOPKrsneSlave.Name = "tsbOPKrsneSlave";
+            this.tsbOPKrsneSlave.Size = new System.Drawing.Size(163, 17);
+            this.tsbOPKrsneSlave.Text = "Krsne slave";
+            this.tsbOPKrsneSlave.Click += new System.EventHandler(this.tsbOPKrsneSlave_Click);
             // 
             // tsbOPTablicaMasa
             // 
@@ -3086,6 +3096,7 @@ namespace Saobracaj
         private System.Windows.Forms.ToolStripButton tsbOPOsoblje;
         private System.Windows.Forms.ToolStripButton tsbOPTurnusi;
         private System.Windows.Forms.ToolStripButton tsbOPTablicaMasa;
+        private System.Windows.Forms.ToolStripButton tsbOPKrsneSlave;
         private System.Windows.Forms.ToolStripButton tsbOPParametri;
         private System.Windows.Forms.ToolStripButton tsbTmpJobs;
         private System.Windows.Forms.ToolStripButton tsbTmpTeretnica;

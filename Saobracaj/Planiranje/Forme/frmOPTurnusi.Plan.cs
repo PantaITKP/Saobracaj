@@ -326,7 +326,8 @@ namespace Saobracaj.Planiranje.Forme
             meni.Items.Add(new ToolStripSeparator());
             if (c.Odsustvo != null)
             {
-                meni.Items.Add(new ToolStripLabel("Odsustvo: " + TurnusPlan.NazivOdsustva(c.Odsustvo) + " – smena se ne planira") { ForeColor = PlanTurnusaPanel.BojaGO });
+                meni.Items.Add(new ToolStripLabel((c.Odsustvo == TurnusPlan.Slava ? "Krsna slava" : "Odsustvo: " + TurnusPlan.NazivOdsustva(c.Odsustvo)) + " – smena se ne planira")
+                               { ForeColor = c.Odsustvo == TurnusPlan.Slava ? PlanTurnusaPanel.BojaSLLinija : PlanTurnusaPanel.BojaGO });
                 meni.Items.Add(new ToolStripSeparator());
             }
             if (c.Izbor)
@@ -375,7 +376,9 @@ namespace Saobracaj.Planiranje.Forme
             List<OdsustvoRadnika> naDan = (lo ?? new List<OdsustvoRadnika>()).Where(o => o.Pokriva(dan)).ToList();
             OdsustvoRadnika rucno = naDan.FirstOrDefault(o => o.Izvor == "PLANIRANJE");
             foreach (OdsustvoRadnika k in naDan.Where(o => o.Izvor != "PLANIRANJE"))
-                meni.Items.Add(new ToolStripLabel(TurnusPlan.NazivOdsustva(k.Kod) + " " + OdsustvoTok.Period(k) + " – kadrovska evidencija (" + k.Izvor.ToLowerInvariant() + "), samo čitanje"));
+                if (k.Izvor == TurnusPlan.IzvorSlave)
+                    meni.Items.Add(new ToolStripLabel(TurnusPlan.TekstSlave(k) + " – menja se na formi Krsne slave"));
+                else meni.Items.Add(new ToolStripLabel(TurnusPlan.NazivOdsustva(k.Kod) + " " + OdsustvoTok.Period(k) + " – kadrovska evidencija (" + k.Izvor.ToLowerInvariant() + "), samo čitanje"));
             char uloga = UlogaIzmene;
             if (rucno == null)
                 meni.Items.Add("Odsustvo…", null, async (s, e) =>
@@ -624,7 +627,9 @@ namespace Saobracaj.Planiranje.Forme
                     else if (d.Odsustvo != TurnusPlan.IstekaoLekarski && d.Odsustvo != TurnusPlan.IstekaoPeriodicni)
                     {
                         OdsustvoRadnika o = TurnusPlan.NaDan(ods, d.Datum);
-                        if (o != null) c.Opis = "Odsustvo: " + TurnusPlan.NazivOdsustva(o.Kod) + " " + OdsustvoTok.Period(o) +
+                        // OP_068: dan slave – „Krsna slava: Nikoljdan“ (šifarnik Krsne slave, ne menja se iz plana).
+                        if (o != null && o.Kod == TurnusPlan.Slava) c.Opis = TurnusPlan.TekstSlave(o) + " (forma Krsne slave)\n" + c.Opis;
+                        else if (o != null) c.Opis = "Odsustvo: " + TurnusPlan.NazivOdsustva(o.Kod) + " " + OdsustvoTok.Period(o) +
                                                (o.Izvor == "PLANIRANJE" ? "" : " (kadrovska evidencija)") + (string.IsNullOrWhiteSpace(o.Napomena) ? "" : ", „" + o.Napomena + "“") + "\n" + c.Opis;
                     }
                     else if (istek.HasValue) c.Opis = "Lekarski pregled istekao " + istek.Value.ToString("dd.MM.yyyy.") + "\n" + c.Opis;
@@ -642,7 +647,7 @@ namespace Saobracaj.Planiranje.Forme
                 }
                 List<BlokKodKuce> blokovi = BlokoviPlana(t, svi);
                 OznaciKodKuce(red, blokovi);
-                PostaviBroj(red, svi, t, od, doIskljucivo, generisanje, blokovi);
+                PostaviBroj(red, svi, t, od, doIskljucivo, generisanje, blokovi, ods);
                 lista.Add(red);
             }
             return lista;
@@ -668,8 +673,10 @@ namespace Saobracaj.Planiranje.Forme
             }
         }
 
-        // Kraj reda: po mesecu broj smena (bez otkazanih) prema minimumu mesečnog pravila, srazmerno danima plana u mesecu umanjenim za dane odsustva.
-        private static void PostaviBroj(RedPlanaTurnusa red, List<DanPlana> svi, TurnusDef t, DateTime od, DateTime doIskljucivo, bool generisanje, List<BlokKodKuce> blokovi)
+        // Kraj reda: po mesecu broj smena (bez otkazanih) prema mesečnom minimumu (KP-26-12-14: BrojSmena pravila za ceo kalendarski mesec,
+        // srazmerno manje samo za deo meseca bez plana i za dane odsustva – TurnusPlanRepo.MinimumMeseca).
+        private static void PostaviBroj(RedPlanaTurnusa red, List<DanPlana> svi, TurnusDef t, DateTime od, DateTime doIskljucivo, bool generisanje, List<BlokKodKuce> blokovi,
+                                        List<OdsustvoRadnika> odsustva)
         {
             var redovi = new List<string>();
             var opis = new List<string>();
@@ -678,9 +685,9 @@ namespace Saobracaj.Planiranje.Forme
                 List<DanPlana> uMesecu = svi.Where(d => d.Datum >= m && d.Datum < m.AddMonths(1)).ToList();
                 int smena = uMesecu.Count(d => d.JeSmena && d.Status != TurnusPlan.Otkazano);
                 int otkazano = uMesecu.Count(d => d.PraviloBroji && (d.Tip == 'D' || d.Tip == 'N') && d.Od.HasValue && d.Status == TurnusPlan.Otkazano);
-                int odsustvo = uMesecu.Count(d => d.Odsustvo != null);
-                int? min = t != null && t.MesecDana.HasValue && t.MesecSmena.HasValue && uMesecu.Count > 0
-                    ? TurnusPlan.MinimumSaOdsustvom(t.MesecSmena.Value, t.MesecDana.Value, uMesecu.Count, odsustvo) : (int?)null;
+                MinimumMeseca mm = TurnusPlanRepo.MinimumMeseca(t, m, uMesecu, odsustva);
+                int? min = mm == null ? (int?)null : mm.Minimum;
+                int odsustvo = mm == null ? 0 : mm.DanaOdsustva;
                 string mesec = SrpskiPlan.DateTimeFormat.GetAbbreviatedMonthName(m.Month);
                 string ods = odsustvo > 0 ? " (odsustvo " + odsustvo + " d)" : "";
                 if (min.HasValue && smena < min.Value) red.DesnoUpozorenje = true;
@@ -692,8 +699,7 @@ namespace Saobracaj.Planiranje.Forme
                     : "odr. " + smena + " · otk. " + otkazano + (min.HasValue ? " · min " + min.Value : "") + ods + kk);
                 opis.Add(SrpskiPlan.DateTimeFormat.GetMonthName(m.Month) + ": " + smena + " " + TurnusStavke.Mnozina(smena, "smena", "smene", "smena") +
                          (otkazano > 0 ? ", otkazano " + otkazano : "") +
-                         (min.HasValue ? ", minimum " + min.Value + " (" + t.MesecSmena + " u " + t.MesecDana + " dana, plan " + uMesecu.Count + " dana" +
-                                         (odsustvo > 0 ? " − odsustvo " + odsustvo + " = " + (uMesecu.Count - odsustvo) : "") + ")" : ", bez mesečnog pravila") +
+                         (mm != null ? ", minimum " + mm.Minimum + " (" + mm.Obrazlozenje + ")" : ", bez mesečnog pravila") +
                          (min.HasValue && smena < min.Value ? " – ISPOD MINIMUMA" : "") + (kkOpis == null ? "" : "; " + kkOpis));
             }
             red.Desno = string.Join("\n", redovi.ToArray());

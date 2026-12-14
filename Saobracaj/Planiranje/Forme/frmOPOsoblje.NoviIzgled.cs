@@ -130,6 +130,19 @@ namespace Saobracaj.Planiranje.Forme
                     e.FormattingApplied = true;
                 }
             };
+            // OP_068: dan slave u „Smena danas / sutra“ – opis „Krsna slava: Nikoljdan“ (tekst kolone je „Slava – Nikoljdan“).
+            tabOsoblje.CellToolTipTextNeeded += (s, e) =>
+            {
+                if (e.RowIndex < 0 || e.ColumnIndex < 0) return;
+                string ime = tabOsoblje.Columns[e.ColumnIndex].Name;
+                if (ime != "SmenaDanas" && ime != "SmenaSutra") return;
+                DataRow red = RedGrida(tabOsoblje, e.RowIndex);
+                string ods = red == null || !red.Table.Columns.Contains(ime + "Ods") || red.IsNull(ime + "Ods") ? null : Convert.ToString(red[ime + "Ods"]).Trim();
+                if (ods != Saobracaj.Planiranje.Pravila.TurnusPlan.Slava) return;
+                string tekst = Convert.ToString(red[ime]).Trim();
+                int crta = tekst.IndexOf('–');
+                e.ToolTipText = "Krsna slava" + (crta >= 0 ? ": " + tekst.Substring(crta + 1).Trim() : "") + " – radnik ne radi";
+            };
             // Vrednost koja nije u spisku stanica ne sme da sruši grid (PostaviStanice ih dodaje, ovo je samo zaštita).
             tabOsoblje.DataError += (s, e) => { e.ThrowException = false; };
 
@@ -355,6 +368,7 @@ namespace Saobracaj.Planiranje.Forme
                 case "LP": return ColorTranslator.FromHtml("#F6D5D5");
                 case "BO": return Saobracaj.Planiranje.Kontrole.PlanTurnusaPanel.BojaBO;
                 case "IL": case "IP": return Saobracaj.Planiranje.Kontrole.PlanTurnusaPanel.BojaIstek;
+                case Saobracaj.Planiranje.Pravila.TurnusPlan.Slava: return Saobracaj.Planiranje.Kontrole.PlanTurnusaPanel.BojaSL;   // krsna slava (OP_068)
                 default: return Saobracaj.Planiranje.Kontrole.PlanTurnusaPanel.BojaOS;
             }
         }

@@ -150,34 +150,36 @@ IF COL_LENGTH(N'planiranje.OP_Turnus', N'MesecPraviloID') IS NOT NULL
     EXEC (N'SELECT N''23. Turnus bez mesečnog pravila'' AS Provera, t.ID, t.Naziv FROM planiranje.OP_Turnus t
             WHERE t.Aktivan = 1 AND t.MesecPraviloID IS NULL ORDER BY t.Naziv;');
 
--- 24. Aktivan turnus koji u BrojDana mesečnog pravila daje manje smena od minimuma.
---     Od OP_065: dani se čitaju iz šablona perioda (planiranje.OP_vTurnusSablon; stavka „jednom u periodu“ samo u prvom prolazu);
---     smena se broji prvog dana pojave stavke sa Smena = 1 ili tipa I (isto kao forma Turnusi, TurnusStavke.BrojSmena).
-IF OBJECT_ID(N'planiranje.OP_vTurnusSablon', N'V') IS NOT NULL
-    EXEC (N'SELECT N''24. Manje smena od minimuma'' AS Provera, t.ID, t.Naziv, m.Naziv AS MesecnoPravilo, m.BrojDana, m.BrojSmena AS Minimum,
-                   SUM(CASE WHEN v.Prvi = 1 AND v.Broji = 1 THEN 1 ELSE 0 END) AS Smena
-            FROM planiranje.OP_Turnus t
+-- 24. Aktivan turnus koji u kalendarskom mesecu od 30 ili 31 dan daje manje smena od minimuma.
+--     KP-26-12-14: BrojSmena mesečnog pravila je minimum za CEO kalendarski mesec („20/15“ i „30/15“ = najmanje 15 smena u mesecu);
+--     BrojDana se za minimum ne koristi. Mesec počinje prvom stavkom; turnus sa stavkom „jednom u periodu“ (blok kod kuće, jedan po
+--     kalendarskom mesecu): te stavke jednom, ostali dani su osnovni ciklus (stavke koje se ponavljaju). Smena se broji prvog dana stavke
+--     sa Smena = 1 ili tipa I. Isto kao forma Turnusi, tab Pravila (TurnusStavke.SmenaUMesecu).
+IF OBJECT_ID(N'planiranje.OP_TurnusStavka', N'U') IS NOT NULL AND COL_LENGTH(N'planiranje.OP_Turnus', N'MesecPraviloID') IS NOT NULL
+   AND COL_LENGTH(N'planiranje.OP_TurnusStavka', N'JednomUPeriodu') IS NOT NULL
+    EXEC (N'SELECT N''24. Manje smena od minimuma u mesecu'' AS Provera, t.ID, t.Naziv, m.Naziv AS MesecnoPravilo, m.BrojSmena AS Minimum,
+                   x.Smena30 AS SmenaMesec30, x.Smena31 AS SmenaMesec31
+            FROM (SELECT z.TurnusID,
+                         SUM(CASE WHEN z.Jednom = 1 THEN z.Broji
+                                  WHEN z.Broji = 1 AND z.R > 0 AND z.PocR < 30 - z.Blok THEN (30 - z.Blok - 1 - z.PocR) / z.R + 1 ELSE 0 END) AS Smena30,
+                         SUM(CASE WHEN z.Jednom = 1 THEN z.Broji
+                                  WHEN z.Broji = 1 AND z.R > 0 AND z.PocR < 31 - z.Blok THEN (31 - z.Blok - 1 - z.PocR) / z.R + 1 ELSE 0 END) AS Smena31
+                  FROM (SELECT s.TurnusID, CASE WHEN s.JednomUPeriodu = 1 THEN 1 ELSE 0 END AS Jednom,
+                               CASE WHEN d.Smena = 1 OR d.Tip = ''I'' THEN 1 ELSE 0 END AS Broji,
+                               ISNULL((SELECT SUM(CASE WHEN d2.BrojDana > 1 THEN d2.BrojDana ELSE 1 END) FROM planiranje.OP_TurnusStavka s2
+                                       JOIN planiranje.OP_TurnusPraviloDan d2 ON d2.ID = s2.PraviloDanID
+                                       WHERE s2.TurnusID = s.TurnusID AND s2.RB < s.RB AND s2.JednomUPeriodu = 0), 0) AS PocR,
+                               ISNULL((SELECT SUM(CASE WHEN d2.BrojDana > 1 THEN d2.BrojDana ELSE 1 END) FROM planiranje.OP_TurnusStavka s2
+                                       JOIN planiranje.OP_TurnusPraviloDan d2 ON d2.ID = s2.PraviloDanID
+                                       WHERE s2.TurnusID = s.TurnusID AND s2.JednomUPeriodu = 0), 0) AS R,
+                               ISNULL((SELECT SUM(CASE WHEN d2.BrojDana > 1 THEN d2.BrojDana ELSE 1 END) FROM planiranje.OP_TurnusStavka s2
+                                       JOIN planiranje.OP_TurnusPraviloDan d2 ON d2.ID = s2.PraviloDanID
+                                       WHERE s2.TurnusID = s.TurnusID AND s2.JednomUPeriodu = 1), 0) AS Blok
+                        FROM planiranje.OP_TurnusStavka s JOIN planiranje.OP_TurnusPraviloDan d ON d.ID = s.PraviloDanID) z
+                  GROUP BY z.TurnusID) x
+            JOIN planiranje.OP_Turnus t ON t.ID = x.TurnusID
             JOIN planiranje.OP_TurnusPraviloMesec m ON m.ID = t.MesecPraviloID
-            JOIN planiranje.OP_vTurnusSablon v ON v.TurnusID = t.ID
-            JOIN master.dbo.spt_values n ON n.type = ''P'' AND n.number < m.BrojDana AND n.number % v.Ciklus = v.Dan
-            WHERE t.Aktivan = 1
-            GROUP BY t.ID, t.Naziv, m.Naziv, m.BrojDana, m.BrojSmena
-            HAVING SUM(CASE WHEN v.Prvi = 1 AND v.Broji = 1 THEN 1 ELSE 0 END) < m.BrojSmena
-            ORDER BY t.Naziv;');
-ELSE IF OBJECT_ID(N'planiranje.OP_TurnusStavka', N'U') IS NOT NULL AND COL_LENGTH(N'planiranje.OP_Turnus', N'MesecPraviloID') IS NOT NULL
-    EXEC (N'SELECT N''24. Manje smena od minimuma'' AS Provera, t.ID, t.Naziv, m.Naziv AS MesecnoPravilo, m.BrojDana, m.BrojSmena AS Minimum,
-                   SUM(CASE WHEN z.Smena = 1 AND z.Pomak < m.BrojDana THEN (m.BrojDana - 1 - z.Pomak) / z.Ciklus + 1 ELSE 0 END) AS Smena
-            FROM (SELECT s.TurnusID, CAST(d.Smena AS int) AS Smena,
-                         (SELECT ISNULL(SUM(d2.BrojDana), 0) FROM planiranje.OP_TurnusStavka s2 JOIN planiranje.OP_TurnusPraviloDan d2 ON d2.ID = s2.PraviloDanID
-                          WHERE s2.TurnusID = s.TurnusID AND s2.RB < s.RB) AS Pomak,
-                         (SELECT SUM(d3.BrojDana) FROM planiranje.OP_TurnusStavka s3 JOIN planiranje.OP_TurnusPraviloDan d3 ON d3.ID = s3.PraviloDanID
-                          WHERE s3.TurnusID = s.TurnusID) AS Ciklus
-                  FROM planiranje.OP_TurnusStavka s JOIN planiranje.OP_TurnusPraviloDan d ON d.ID = s.PraviloDanID) z
-            JOIN planiranje.OP_Turnus t ON t.ID = z.TurnusID
-            JOIN planiranje.OP_TurnusPraviloMesec m ON m.ID = t.MesecPraviloID
-            WHERE t.Aktivan = 1
-            GROUP BY t.ID, t.Naziv, m.Naziv, m.BrojDana, m.BrojSmena
-            HAVING SUM(CASE WHEN z.Smena = 1 AND z.Pomak < m.BrojDana THEN (m.BrojDana - 1 - z.Pomak) / z.Ciklus + 1 ELSE 0 END) < m.BrojSmena
+            WHERE t.Aktivan = 1 AND (x.Smena30 < m.BrojSmena OR x.Smena31 < m.BrojSmena)
             ORDER BY t.Naziv;');
 
 -- 25. Radnik sa turnusom koji nije aktivan (OP_OsobljePlan.TurnusID)
@@ -484,7 +486,7 @@ BEGIN
             ORDER BY x.Istek, o.Naziv;');
 END
 
--- 45. Dan plana sa oznakom odsustva (GO/SD/LP/BO/OS) za koji više nema potvrđenog odsustva u evidenciji (brisano, skraćeno ili
+-- 45. Dan plana sa oznakom odsustva (GO/SD/LP/BO/OS/SL) za koji više nema potvrđenog odsustva u evidenciji (brisano, skraćeno ili
 --     vraćeno u zahtevano u kadrovskoj, a plan nije usklađen). Rešenje: Turnusi, Generisanje – Osveži odsustva.
 -- 46. Budući dan plana bez oznake (nije otkazan), a radnik ima potvrđeno odsustvo celog dana (uneto posle generisanja).
 --     Red generatora (G) usklađivanje ispravlja samo; ručno menjan red (P / R) se samo navodi.
@@ -493,7 +495,7 @@ BEGIN
     EXEC (N'SELECT N''45. Oznaka odsustva bez odsustva'' AS Provera, pd.ID AS PlanDanID, pd.DeSifra, o.Naziv, pd.Datum, pd.Odsustvo, pd.Status, pd.PromenioUloga
             FROM planiranje.OP_TurnusPlanDan pd
             LEFT JOIN planiranje.OP_vOsoblje o ON o.DeSifra = pd.DeSifra
-            WHERE pd.Odsustvo IN (''GO'', ''SD'', ''LP'', ''BO'', ''OS'')
+            WHERE pd.Odsustvo IN (''GO'', ''SD'', ''LP'', ''BO'', ''OS'', ''SL'')
               AND NOT EXISTS (SELECT 1 FROM planiranje.OP_vOdsustvoPlan a WHERE a.DeSifra = pd.DeSifra AND pd.Datum >= a.[Od] AND pd.Datum <= a.[Do]' + @potvrdjeno + N')
             ORDER BY o.Naziv, pd.Datum;');
     EXEC (N'SELECT N''46. Odsustvo nije u planu'' AS Provera, pd.ID AS PlanDanID, pd.DeSifra, o.Naziv, pd.Datum, pd.Tip, pd.PromenioUloga,
@@ -652,4 +654,69 @@ IF COL_LENGTH(N'planiranje.OP_OsobljePlan', N'OJStanicaID') IS NOT NULL
             FROM planiranje.OP_OsobljePlan p
             WHERE p.Aktivan = 1 AND p.OJStanicaID IS NULL
             HAVING COUNT(*) > 0;');
+
+-- 57. Radnik i kalendarski mesec sa manje smena od mesečnog minimuma u planu (KP-26-12-14; isto kao kraj reda gantograma i prozor
+--     Turnus radnika – TurnusPlan.MesecniMinimum): minimum = BrojSmena × (dani plana u mesecu − dani odsustva) / dani u mesecu, naniže.
+--     Odsustvo koje smanjuje minimum: GO, SD, BO, OS, SL (krsna slava, OP_068) i lekarski celog dana (LP bez vremena u OP_vOdsustvoPlan); kod kuće, IL i IP ne.
+--     Smena = D / N sa vremenom, pravilo se broji (Smena = 1 ili tip I), nije otkazana, bez odsustva. Turnus meseca = turnus poslednjeg dana plana.
+IF OBJECT_ID(N'planiranje.OP_TurnusPlanDan', N'U') IS NOT NULL AND COL_LENGTH(N'planiranje.OP_TurnusPlanDan', N'Odsustvo') IS NOT NULL
+   AND OBJECT_ID(N'planiranje.OP_vOdsustvoPlan', N'V') IS NOT NULL AND COL_LENGTH(N'planiranje.OP_vOdsustvoPlan', N'Potvrdjeno') IS NOT NULL
+    EXEC (N'SELECT N''57. Ispod mesečnog minimuma (plan)'' AS Provera, x.DeSifra, o.Naziv, x.Godina, x.Mesec, t.Naziv AS Turnus, m.BrojSmena AS MinimumPravila,
+                   x.DanaPlana, x.DanaOdsustva, x.Smena, m.BrojSmena * (x.DanaPlana - x.DanaOdsustva) / x.DanaUMesecu AS Minimum
+            FROM (SELECT y.DeSifra, y.Godina, y.Mesec, MAX(y.Datum) AS Poslednji, COUNT(*) AS DanaPlana,
+                         DAY(DATEADD(day, -1, DATEADD(month, DATEDIFF(month, 0, MIN(y.Datum)) + 1, 0))) AS DanaUMesecu,
+                         SUM(y.Odsutan) AS DanaOdsustva, SUM(y.Smena) AS Smena
+                  FROM (SELECT pd.DeSifra, YEAR(pd.Datum) AS Godina, MONTH(pd.Datum) AS Mesec, CAST(pd.Datum AS datetime) AS Datum,
+                               CASE WHEN pd.Odsustvo IN (''GO'', ''SD'', ''BO'', ''OS'', ''SL'') THEN 1
+                                    WHEN pd.Odsustvo = ''LP''
+                                         AND (EXISTS (SELECT 1 FROM planiranje.OP_vOdsustvoPlan a WHERE a.DeSifra = pd.DeSifra AND a.Kod = ''LP'' AND a.Potvrdjeno = 1
+                                                      AND a.[Od] <= pd.Datum AND a.[Do] >= pd.Datum AND (a.OdVreme IS NULL OR a.DoVreme IS NULL))
+                                              OR NOT EXISTS (SELECT 1 FROM planiranje.OP_vOdsustvoPlan a WHERE a.DeSifra = pd.DeSifra AND a.Kod = ''LP'' AND a.Potvrdjeno = 1
+                                                      AND a.[Od] <= pd.Datum AND a.[Do] >= pd.Datum)) THEN 1
+                                    ELSE 0 END AS Odsutan,
+                               CASE WHEN pd.Tip IN (''D'', ''N'') AND pd.[Od] IS NOT NULL AND pd.[Do] IS NOT NULL AND pd.Status <> ''X'' AND pd.Odsustvo IS NULL
+                                         AND (r.Smena = 1 OR r.Tip = ''I'') THEN 1 ELSE 0 END AS Smena
+                        FROM planiranje.OP_TurnusPlanDan pd
+                        JOIN planiranje.OP_TurnusPraviloDan r ON r.ID = pd.PraviloDanID) y
+                  GROUP BY y.DeSifra, y.Godina, y.Mesec) x
+            JOIN planiranje.OP_TurnusPlanDan p ON p.DeSifra = x.DeSifra AND p.Datum = x.Poslednji
+            JOIN planiranje.OP_Turnus t ON t.ID = p.TurnusID
+            JOIN planiranje.OP_TurnusPraviloMesec m ON m.ID = t.MesecPraviloID
+            LEFT JOIN planiranje.OP_vOsoblje o ON o.DeSifra = x.DeSifra
+            WHERE x.Smena < m.BrojSmena * (x.DanaPlana - x.DanaOdsustva) / x.DanaUMesecu
+            ORDER BY x.Godina, x.Mesec, o.Naziv;');
+
+-- 58. Samo informacija: aktivan radnik u planiranju sa turnusom bez krsne slave (OP_068, forma Krsne slave).
+IF OBJECT_ID(N'planiranje.OP_OsobljeSlava', N'U') IS NOT NULL
+    EXEC (N'SELECT N''58. Info: radnik sa turnusom bez slave'' AS Provera, p.DeSifra, o.Naziv, p.TurnusID
+            FROM planiranje.OP_OsobljePlan p
+            LEFT JOIN planiranje.OP_vOsoblje o ON o.DeSifra = p.DeSifra
+            WHERE p.Aktivan = 1 AND p.TurnusID IS NOT NULL
+              AND NOT EXISTS (SELECT 1 FROM planiranje.OP_OsobljeSlava s WHERE s.DeSifra = p.DeSifra)
+            ORDER BY o.Naziv;');
+
+-- 59. Slava sa neispravnim datumom ili bez datuma i bez pokretnog praznika (CHECK CK_OP_Slava_Datum to ne dozvoljava; provera i
+--     za pokretni praznik bez reda u OP_SlavaPokretna i za datum koji funkcija ne može da izračuna ove godine).
+IF OBJECT_ID(N'planiranje.OP_Slava', N'U') IS NOT NULL AND OBJECT_ID(N'planiranje.OP_fDatumSlave', N'FN') IS NOT NULL
+    EXEC (N'SELECT N''59. Slava bez ispravnog datuma'' AS Provera, s.ID, s.Naziv, s.Dan, s.Mesec, s.Pokretna, s.Aktivna,
+                   (SELECT COUNT(*) FROM planiranje.OP_OsobljeSlava os WHERE os.SlavaID = s.ID) AS Radnika
+            FROM planiranje.OP_Slava s
+            WHERE (s.Pokretna IS NULL AND (s.Dan IS NULL OR s.Mesec IS NULL OR s.Mesec NOT BETWEEN 1 AND 12
+                     OR s.Dan NOT BETWEEN 1 AND CASE WHEN s.Mesec = 2 THEN 28 WHEN s.Mesec IN (4, 6, 9, 11) THEN 30 ELSE 31 END))
+               OR (s.Pokretna IS NOT NULL AND (s.Dan IS NOT NULL OR s.Mesec IS NOT NULL
+                     OR NOT EXISTS (SELECT 1 FROM planiranje.OP_SlavaPokretna p WHERE p.Kod = s.Pokretna)))
+               OR planiranje.OP_fDatumSlave(s.ID, YEAR(GETDATE())) IS NULL
+            ORDER BY s.Naziv;');
+
+-- 60. Smena u planu na dan slave radnika (dan slave je neradni dan, Kod SL; OP_068). Rešenje: Turnusi, Generisanje – Osveži odsustva
+--     (red generatora se usklađuje sam; ručno menjan ili potvrđen dan se samo navodi).
+IF OBJECT_ID(N'planiranje.OP_OsobljeSlava', N'U') IS NOT NULL AND OBJECT_ID(N'planiranje.OP_TurnusPlanDan', N'U') IS NOT NULL
+   AND COL_LENGTH(N'planiranje.OP_TurnusPlanDan', N'Odsustvo') IS NOT NULL
+    EXEC (N'SELECT N''60. Smena na dan slave'' AS Provera, pd.ID AS PlanDanID, pd.DeSifra, o.Naziv, pd.Datum, pd.Tip, pd.Status, pd.PromenioUloga,
+                   pd.Odsustvo, a.Napomena AS Slava
+            FROM planiranje.OP_TurnusPlanDan pd
+            JOIN planiranje.OP_vOdsustvoPlan a ON a.Izvor = N''SLAVA'' AND a.DeSifra = pd.DeSifra AND a.[Od] = pd.Datum
+            LEFT JOIN planiranje.OP_vOsoblje o ON o.DeSifra = pd.DeSifra
+            WHERE pd.Tip IN (''D'', ''N'') AND pd.[Od] IS NOT NULL AND pd.Status <> ''X'' AND pd.Odsustvo IS NULL
+            ORDER BY o.Naziv, pd.Datum;');
 GO
