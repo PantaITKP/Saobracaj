@@ -105,6 +105,7 @@ namespace Saobracaj
             this.tsbOPRegistar = new System.Windows.Forms.ToolStripButton();
             this.tsbOPStanice = new System.Windows.Forms.ToolStripButton();
             this.tsbOPLokomotive = new System.Windows.Forms.ToolStripButton();
+            this.tsbOPTabliceOpterecenja = new System.Windows.Forms.ToolStripButton();
             this.tsbOPOsoblje = new System.Windows.Forms.ToolStripButton();
             this.tsbOPTurnusi = new System.Windows.Forms.ToolStripButton();
             this.tsbOPTablicaMasa = new System.Windows.Forms.ToolStripButton();
@@ -1135,6 +1136,7 @@ namespace Saobracaj
             this.tsbOPRegistar,
             this.tsbOPStanice,
             this.tsbOPLokomotive,
+            this.tsbOPTabliceOpterecenja,
             this.tsbOPOsoblje,
             this.tsbOPTurnusi,
             this.tsbOPKrsneSlave,
@@ -1237,6 +1239,14 @@ namespace Saobracaj
             this.tsbOPLokomotive.Size = new System.Drawing.Size(163, 17);
             this.tsbOPLokomotive.Text = "Lokomotive i serije";
             this.tsbOPLokomotive.Click += new System.EventHandler(this.tsbOPLokomotive_Click);
+            //
+            // tsbOPTabliceOpterecenja
+            //
+            this.tsbOPTabliceOpterecenja.DisplayStyle = System.Windows.Forms.ToolStripItemDisplayStyle.Text;
+            this.tsbOPTabliceOpterecenja.Name = "tsbOPTabliceOpterecenja";
+            this.tsbOPTabliceOpterecenja.Size = new System.Drawing.Size(163, 17);
+            this.tsbOPTabliceOpterecenja.Text = "Tablice opterećenja";
+            this.tsbOPTabliceOpterecenja.Click += new System.EventHandler(this.tsbOPTabliceOpterecenja_Click);
             // 
             // tsbOPOsoblje
             // 
@@ -3093,6 +3103,7 @@ namespace Saobracaj
         private System.Windows.Forms.ToolStripButton tsbOPRegistar;
         private System.Windows.Forms.ToolStripButton tsbOPStanice;
         private System.Windows.Forms.ToolStripButton tsbOPLokomotive;
+        private System.Windows.Forms.ToolStripButton tsbOPTabliceOpterecenja;
         private System.Windows.Forms.ToolStripButton tsbOPOsoblje;
         private System.Windows.Forms.ToolStripButton tsbOPTurnusi;
         private System.Windows.Forms.ToolStripButton tsbOPTablicaMasa;

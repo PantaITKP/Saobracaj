@@ -1059,6 +1059,13 @@ namespace Saobracaj
             if (forma.Pravo) OtvoriUnutar(forma); else forma.Dispose();
         }
 
+        // Tablice opterećenja lokomotiva po seriji (OP_076): pregled, samo čitanje.
+        private void tsbOPTabliceOpterecenja_Click(object sender, EventArgs e)
+        {
+            var forma = new Saobracaj.Planiranje.Forme.frmOPTabliceOpterecenja();
+            if (forma.Pravo) OtvoriUnutar(forma); else forma.Dispose();
+        }
+
         private void tsbOPOsoblje_Click(object sender, EventArgs e)
         {
             var forma = new Saobracaj.Planiranje.Forme.frmOPOsoblje();

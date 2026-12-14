@@ -146,6 +146,14 @@ namespace Saobracaj.Planiranje.Forme
             }
         }
 
+        // Tablica opterećenja izabrane serije (OP_076); serija bez tablice – forma prikaže prvu.
+        private void OtvoriTablicuOpterecenja()
+        {
+            DataRow red = tabSerije.SelectedRows.Count > 0 ? EkranOP.Izabran(tabSerije) : null;
+            var f = new frmOPTabliceOpterecenja(red == null ? null : Convert.ToString(red["Oznaka"]).Trim());
+            if (f.Pravo) f.Show(this); else f.Dispose();
+        }
+
         private void SacuvajZauzetost()
         {
             int? lok = poljaZau.IzabranID("LokomotivaID");

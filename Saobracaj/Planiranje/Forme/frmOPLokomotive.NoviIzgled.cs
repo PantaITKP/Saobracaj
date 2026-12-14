@@ -40,6 +40,7 @@ namespace Saobracaj.Planiranje.Forme
                 .Dugmad(
                     EkranOP.Dugme("Nova", (s, e) => { tabSerije.ClearSelection(); poljaSer.Popuni(null); }),
                     EkranOP.Dugme("Sačuvaj", (s, e) => SacuvajSeriju()),
+                    EkranOP.Dugme("Tablica opterećenja", (s, e) => OtvoriTablicuOpterecenja()),
                     EkranOP.Dugme("Osveži", (s, e) => { var _ = Osvezi(); }));
             tabSerije.SelectionChanged += (s, e) => { if (tabSerije.SelectedRows.Count > 0) poljaSer.Popuni(EkranOP.Izabran(tabSerije)); };
             // Dužina teksta prema koloni u bazi (Oznaka nvarchar(20), Opis nvarchar(100)).
