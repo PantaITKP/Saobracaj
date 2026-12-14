@@ -755,6 +755,15 @@ namespace Saobracaj.Planiranje.Podaci
             internal Dictionary<int, SimulacijaKodKuce> KodKuce = new Dictionary<int, SimulacijaKodKuce>();          // OP_066: predlog „kod kuće“ po radniku
         }
 
+        // Mesečni minimum radnika (KP-26-12-14; formula samo u TurnusPlan.MesecniMinimum): dani plana u kalendarskom mesecu i dani odsustva
+        // koji ga smanjuju. uMesecu = redovi plana radnika u tom mesecu. null = turnus bez mesečnog pravila ili mesec bez plana.
+        internal static MinimumMeseca MinimumMeseca(TurnusDef t, DateTime mesec, IList<DanPlana> uMesecu, IEnumerable<OdsustvoRadnika> odsustva)
+        {
+            if (t == null || !t.MesecSmena.HasValue || uMesecu == null || uMesecu.Count == 0) return null;
+            int odsustvo = uMesecu.Count(d => d.Odsustvo != null && TurnusPlan.OdsustvoUmanjujeMinimum(d.Odsustvo, d.Datum, odsustva));
+            return TurnusPlan.MinimumZaMesec(t.MesecSmena.Value, new DateTime(mesec.Year, mesec.Month, 1), uMesecu.Count, odsustvo);
+        }
+
         // Tab Generisanje: radnici stanice sa turnusom i njihov plan u [od, doIskljucivo), uz 31 dan pre i posle za proveru ograničenja.
         internal static PodaciPrikaza ZaGenerisanje(int stanicaId, DateTime od, DateTime doIskljucivo)
         {

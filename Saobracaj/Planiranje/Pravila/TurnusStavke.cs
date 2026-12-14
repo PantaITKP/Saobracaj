@@ -306,6 +306,31 @@ namespace Saobracaj.Planiranje.Pravila
             return broj;
         }
 
+        // Broj smena turnusa u kalendarskom mesecu od danaUMesecu dana (KP-26-12-14), mesec počinje prvom stavkom. Turnus sa stavkom
+        // „jednom u periodu“ (blok kod kuće, jedan po kalendarskom mesecu – KodKuce): stavke jednom jednom u mesecu, ostali dani su osnovni
+        // ciklus (stavke koje se ponavljaju); inače ciklus svih stavki. Isto računa OP_004, provera 24.
+        internal static int SmenaUMesecu(IList<PraviloDana> osnovne, int danaUMesecu)
+        {
+            if (osnovne == null || osnovne.Count == 0 || danaUMesecu <= 0) return 0;
+            if (!ImaJednom(osnovne)) return BrojSmena(osnovne, danaUMesecu);
+            List<PraviloDana> jednom = osnovne.Where(s => s.JednomUPeriodu).ToList();
+            List<PraviloDana> ciklus = osnovne.Where(s => !s.JednomUPeriodu).ToList();
+            int blok = jednom.Sum(s => Math.Max(1, s.BrojDana));
+            return jednom.Count(s => s.BrojiSe) + BrojSmena(ciklus, Math.Max(0, danaUMesecu - blok));
+        }
+
+        // Tab Pravila: „U mesecu: 30 dana – 13 smena, 31 dan – 14 smena (minimum 15) – manje od minimuma.“ (jedan broj kada su isti).
+        // Minimum = BrojSmena mesečnog pravila za ceo mesec (TurnusPlan.MesecniMinimum bez umanjenja). ispod = bar jedan mesec ispod minimuma.
+        internal static string OpisMeseca(IList<PraviloDana> osnovne, int brojSmenaPravila, out bool ispod)
+        {
+            int s30 = SmenaUMesecu(osnovne, 30), s31 = SmenaUMesecu(osnovne, 31);
+            int min30 = TurnusPlan.MesecniMinimum(brojSmenaPravila, 30, 30, 0), min31 = TurnusPlan.MesecniMinimum(brojSmenaPravila, 31, 31, 0);
+            ispod = s30 < min30 || s31 < min31;
+            string broj = s30 == s31 ? s30 + " " + Mnozina(s30, "smena", "smene", "smena")
+                : "30 dana – " + s30 + " " + Mnozina(s30, "smena", "smene", "smena") + ", 31 dan – " + s31 + " " + Mnozina(s31, "smena", "smene", "smena");
+            return "U mesecu: " + broj + " (minimum " + min31 + ") " + (ispod ? "– manje od minimuma." : "✓");
+        }
+
         // ---------- Dijagram ----------
 
         // Stavke postavljene u vreme od dana pocetak (ciklus se ponavlja unapred, pre početka nema ništa),

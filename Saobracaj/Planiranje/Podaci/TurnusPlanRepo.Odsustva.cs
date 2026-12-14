@@ -193,15 +193,41 @@ namespace Saobracaj.Planiranje.Podaci
             }
         }
 
-        internal static RezultatUskladjivanja UskladiOdsustva(SqlConnection c, SqlTransaction tx, DateTime sada, int? stanicaId, bool upisi)
+        // OP_068: posle promene slave radnika (forma Krsne slave) – samo ti radnici i samo dani od sutra; ostalo kao UskladiOdsustva.
+        internal static RezultatUskladjivanja UskladiPosleSlave(IList<int> radnici, DateTime sada)
+        {
+            if (radnici == null || radnici.Count == 0) return new RezultatUskladjivanja();
+            using (var c = Db.Open())
+            {
+                if (!ImaPlan(c, null)) return new RezultatUskladjivanja();
+                RezultatUskladjivanja proba = UskladiOdsustva(c, null, sada, null, false, radnici, sada.Date.AddDays(1));
+                if (proba.Promenjeno.Count == 0) return proba;
+                using (var tx = c.BeginTransaction())
+                {
+                    try
+                    {
+                        RezultatUskladjivanja r = UskladiOdsustva(c, tx, sada, null, true, radnici, sada.Date.AddDays(1));
+                        tx.Commit();
+                        return r;
+                    }
+                    catch { tx.Rollback(); throw; }
+                }
+            }
+        }
+
+        // samoRadnici / odDana (OP_068): ograničenje na radnike i dane od datuma (slava: od sutra); null = svi radnici, od danas.
+        internal static RezultatUskladjivanja UskladiOdsustva(SqlConnection c, SqlTransaction tx, DateTime sada, int? stanicaId, bool upisi,
+                                                             IList<int> samoRadnici = null, DateTime? odDana = null)
         {
             var rez = new RezultatUskladjivanja();
             DateTime danas = sada.Date;
+            DateTime pocetak = odDana.HasValue && odDana.Value.Date > danas ? odDana.Value.Date : danas;
+            string filterRadnika = samoRadnici == null ? "" : samoRadnici.Count == 0 ? " AND 1 = 0" : " AND pd.DeSifra IN (" + Lista(samoRadnici) + ")";
             if (upisi)
                 foreach (DataRow s in Db.Table(c, tx, "SELECT MaticnaStanicaID FROM planiranje.OP_TurnusStanica" + (stanicaId.HasValue ? " WHERE MaticnaStanicaID = @s" : ""),
                                                "@s", (object)stanicaId ?? DBNull.Value).Rows)
                     Db.Lock(c, tx, "OP_TurnusPlan_" + Convert.ToInt32(s["MaticnaStanicaID"]));
-            List<DanPlana> dani = Dani(c, tx, "pd.Datum >= @od" + (stanicaId.HasValue ? " AND pd.MaticnaStanicaID = @s" : ""), "@od", danas, "@s", (object)stanicaId ?? DBNull.Value);
+            List<DanPlana> dani = Dani(c, tx, "pd.Datum >= @od" + (stanicaId.HasValue ? " AND pd.MaticnaStanicaID = @s" : "") + filterRadnika, "@od", pocetak, "@s", (object)stanicaId ?? DBNull.Value);
             if (dani.Count == 0) return rez;
             List<int> radnici = dani.Select(x => x.DeSifra).Distinct().ToList();
             Dictionary<int, List<OdsustvoRadnika>> odsustva = Odsustva(c, tx, radnici, danas.AddDays(-1), dani.Max(x => x.Datum).AddDays(2));
@@ -218,11 +244,14 @@ namespace Saobracaj.Planiranje.Podaci
                 DateTime ist;
                 string nova = TurnusPlan.Blokira(lo, istek.TryGetValue(e.DeSifra, out ist) ? ist : (DateTime?)null, e.Datum, e.Od, e.Do);
                 if (nova == e.Odsustvo) continue;
+                // OP_068: dan slave se u planu menja samo od sutra (današnji dan ostaje kakav je, navodi se kao ručni).
+                bool slavaDanas = e.Datum == danas && (nova == TurnusPlan.Slava || e.Odsustvo == TurnusPlan.Slava);
                 string ime;
                 string opis = (imena.TryGetValue(e.DeSifra, out ime) ? ime : e.DeSifra.ToString()) + " " + e.Datum.ToString("ddd dd.MM.", SrpskiIzmena) + ": " +
                               (nova == null ? "bez odsustva (" + TurnusPlan.Tekst(e.Tip, e.PraviloTip, e.Varijanta, e.Status, e.Od, e.Do) + ")" : TurnusPlan.NazivOdsustva(nova)) +
                               (e.Odsustvo == null ? "" : ", bilo " + TurnusPlan.NazivOdsustva(e.Odsustvo));
                 // Oznaka odsustva iz evidencije sme i na današnji dan (dok smena nije počela i nije potvrđen); razlog u istoriji je odsustvo.
+                if (slavaDanas) { rez.Rucni.Add(opis + " – danas (slava se usklađuje od sutra)"); continue; }
                 if (!Prepisiv(e, danas, sada, true)) { rez.Rucni.Add(opis + " – " + (e.Status != TurnusPlan.Planirano ? TurnusPlan.NazivStatusa(e.Status) : TurnusPlan.NazivUloge(e.Uloga))); continue; }
                 rez.Promenjeno.Add(opis);
                 zaUpis.Add(new PromenePlana.Stavka { Postojeci = e, DeSifra = e.DeSifra, Datum = e.Datum, TurnusID = e.TurnusID,

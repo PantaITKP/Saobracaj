@@ -1071,6 +1071,13 @@ namespace Saobracaj
             if (forma.Pravo) OtvoriUnutar(forma); else forma.Dispose();
         }
 
+        // Krsne slave zaposlenih (OP_068): šifarnik slava i slava radnika; dan slave je neradni dan u turnusu.
+        private void tsbOPKrsneSlave_Click(object sender, EventArgs e)
+        {
+            var forma = new Saobracaj.Planiranje.Forme.frmOPKrsneSlave();
+            if (forma.Pravo) OtvoriUnutar(forma); else forma.Dispose();
+        }
+
         private void tsbOPTablicaMasa_Click(object sender, EventArgs e)
         {
             var forma = new Saobracaj.Planiranje.Forme.frmOPTablicaMasa();

@@ -2259,6 +2259,7 @@
     <Compile Include="Planiranje\Podaci\OsobljeStanicaRepo.cs" />
     <Compile Include="Planiranje\Podaci\SmeneRepo.cs" />
     <Compile Include="Planiranje\Podaci\TablicaMasaRepo.cs" />
+    <Compile Include="Planiranje\Podaci\SlaveRepo.cs" />
     <Compile Include="Planiranje\Podaci\CenovnikRepo.cs" />
     <Compile Include="Planiranje\Podaci\PonudeRepo.cs" />
     <Compile Include="Planiranje\Podaci\PonudeSlicneRepo.cs" />
@@ -2299,6 +2300,7 @@
     <Compile Include="Planiranje\Pravila\Turnusi.cs" />
     <Compile Include="Planiranje\Pravila\TurnusStavke.cs" />
     <Compile Include="Planiranje\Pravila\TurnusPlan.cs" />
+    <Compile Include="Planiranje\Pravila\KrsnaSlava.cs" />
     <Compile Include="Planiranje\Podaci\TurnusPlanRepo.cs" />
     <Compile Include="Planiranje\Podaci\TurnusPlanRepo.Izmena.cs" />
     <Compile Include="Planiranje\Podaci\TurnusPlanRepo.Odsustva.cs" />
@@ -2579,6 +2581,16 @@
     </Compile>
     <Compile Include="Planiranje\Forme\frmOPTurnusi.Plan.cs">
       <DependentUpon>frmOPTurnusi.cs</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Planiranje\Forme\frmOPKrsneSlave.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Planiranje\Forme\frmOPKrsneSlave.Designer.cs">
+      <DependentUpon>frmOPKrsneSlave.cs</DependentUpon>
+    </Compile>
+    <Compile Include="Planiranje\Forme\frmOPKrsneSlave.NoviIzgled.cs">
+      <DependentUpon>frmOPKrsneSlave.cs</DependentUpon>
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="Planiranje\Forme\frmOPTablicaMasa.cs">

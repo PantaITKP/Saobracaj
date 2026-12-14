@@ -264,9 +264,9 @@ namespace Saobracaj.Planiranje.Forme
             lblRadnik.Text = p.Naziv + " · šifra " + p.DeSifra + " · matična stanica: " + (p.Maticna ?? "–") + " · OJ: " + (p.OJ ?? "–") +
                              (p.Aktivan ? "" : " · NEAKTIVAN") + (p.Teren == null ? "" : " · " + p.Teren);
             lblTurnus.Text = "Turnus: " + (tekuci == null ? "bez turnusa" : tekuci.Naziv) +
-                             (tekuci != null && tekuci.MesecSmena.HasValue && tekuci.MesecDana.HasValue
+                             (tekuci != null && tekuci.MesecSmena.HasValue
                                  ? " · mesečno pravilo: najmanje " + tekuci.MesecSmena + " " + TurnusStavke.Mnozina(tekuci.MesecSmena.Value, "smena", "smene", "smena") +
-                                   " u " + tekuci.MesecDana + " dana" : tekuci != null ? " · bez mesečnog pravila" : "") +
+                                   " u mesecu" : tekuci != null ? " · bez mesečnog pravila" : "") +
                              (tekuci != null && tekuci.JeKodKuce ? " · kod kuće jednom mesečno" : "");
             string promena = PromenaUMesecu(p);
             lblNapomena.Text = promena ?? Uputstvo;
@@ -409,6 +409,13 @@ namespace Saobracaj.Planiranje.Forme
                 r["Od–Do"] = dp.Od.HasValue && dp.Do.HasValue ? dp.Od.Value.ToString("HH:mm") + "–" + dp.Do.Value.ToString("HH:mm") + (dp.Do.Value.Date > dp.Od.Value.Date ? " (+1)" : "") : "";
                 r["Status"] = dp.Status == TurnusPlan.Potvrdjeno ? "Potvrđeno" : dp.Status == TurnusPlan.Otkazano ? "Otkazano" : "Planirano";
                 string ods = dp.Odsustvo != null ? TurnusPlan.NazivOdsustva(dp.Odsustvo) ?? dp.Odsustvo : null;
+                if (dp.Odsustvo == TurnusPlan.Slava)
+                {
+                    // OP_068: „Krsna slava: Nikoljdan“ (naziv iz evidencije odsustava, izvor SLAVA).
+                    List<OdsustvoRadnika> evd = null;
+                    if (p.Podaci != null) p.Podaci.Odsustva.TryGetValue(p.DeSifra, out evd);
+                    ods = TurnusPlan.TekstSlave((evd ?? new List<OdsustvoRadnika>()).FirstOrDefault(o => o.Kod == TurnusPlan.Slava && o.Pokriva(d))) ?? "Krsna slava";
+                }
                 if (ods == null && c.Zahtevano != null) ods = (TurnusPlan.NazivOdsustva(c.Zahtevano) ?? c.Zahtevano) + " – zahtevano";
                 if (c.Lekarski != null) ods = (ods == null ? "" : ods + "; ") + c.Lekarski;
                 if (c.KodKuce != null && dp.Odsustvo == null) ods = (ods == null ? "" : ods + "; ") + "kod kuće";
@@ -449,7 +456,7 @@ namespace Saobracaj.Planiranje.Forme
             {
                 string ods = r.IsNull("Ods") ? null : Convert.ToString(r["Ods"]).Trim();
                 char tip = Convert.ToString(r["Tip"])[0];
-                Color b = ods != null ? PlanTurnusaPanel.BojaOdsustva(ods) : tip == 'X' ? ColorTranslator.FromHtml("#F6C9C9") : tip == 'I' ? ColorTranslator.FromHtml("#FFF3C4") : PrikazTurnusa.Boja(tip);
+                Color b = ods == TurnusPlan.Slava ? PlanTurnusaPanel.BojaSL : ods != null ? PlanTurnusaPanel.BojaOdsustva(ods) : tip == 'X' ? ColorTranslator.FromHtml("#F6C9C9") : tip == 'I' ? ColorTranslator.FromHtml("#FFF3C4") : PrikazTurnusa.Boja(tip);
                 e.CellStyle.BackColor = e.CellStyle.SelectionBackColor = b;
                 e.CellStyle.ForeColor = e.CellStyle.SelectionForeColor = b.GetBrightness() < 0.45f ? Color.White : Theme.Tekst;
             }
@@ -473,11 +480,13 @@ namespace Saobracaj.Planiranje.Forme
             int dnevnih = smene.Count(d => d.Tip == 'D'), nocnih = smene.Count(d => d.Tip == 'N');
             double sati = smene.Sum(d => (d.Do.Value - d.Od.Value).TotalHours);
             int otkazano = uMesecu.Count(d => d.PraviloBroji && (d.Tip == 'D' || d.Tip == 'N') && d.Od.HasValue && d.Status == TurnusPlan.Otkazano);
-            int odsustvo = uMesecu.Count(d => d.Odsustvo != null);
-            int? min = t != null && t.MesecDana.HasValue && t.MesecSmena.HasValue
-                ? TurnusPlan.MinimumSaOdsustvom(t.MesecSmena.Value, t.MesecDana.Value, uMesecu.Count, odsustvo) : (int?)null;
+            List<OdsustvoRadnika> evidencija = null;
+            if (p.Podaci != null) p.Podaci.Odsustva.TryGetValue(p.DeSifra, out evidencija);
+            MinimumMeseca mm = TurnusPlanRepo.MinimumMeseca(t, od, uMesecu, evidencija);
+            int? min = mm == null ? (int?)null : mm.Minimum;
             bool ispod = min.HasValue && smene.Count < min.Value;
-            Red(naziv + ": smena " + smene.Count + (min.HasValue ? " / minimum " + min.Value : " (bez mesečnog pravila)") + (ispod ? " – ISPOD MINIMUMA" : "") +
+            Red(naziv + ": smena " + smene.Count + (mm != null ? " / minimum " + mm.Minimum + (mm.Umanjen ? " (" + mm.Obrazlozenje + ")" : "") : " (bez mesečnog pravila)") +
+                (ispod ? " – ISPOD MINIMUMA" : "") +
                 " · dnevnih " + dnevnih + ", noćnih " + nocnih + " · sati rada " + sati.ToString("0.#", Srpski) +
                 (uMesecu.Count < DateTime.DaysInMonth(od.Year, od.Month) ? " · plan ima " + uMesecu.Count + " od " + DateTime.DaysInMonth(od.Year, od.Month) + " dana" : ""),
                 ispod ? BojaUpozorenja : Theme.Tekst, true);
