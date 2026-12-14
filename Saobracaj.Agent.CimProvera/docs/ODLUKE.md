@@ -1736,3 +1736,10 @@ Uzrok: tri greške kruga 3.2.1 su iste vrste – kasniji dokument je brisao ili 
 - **r29 na skenu (D5, povučeno):** prazna obavezna rubrika ostaje GREŠKA (1.1.3); samo strana ispod PragSkena 0,75 ide u jedan NEPOUZDANO-OCR INTERNO red (T11).
 - **Prilozi po pravcu (D7, #135):** spojen posao (dokumenti obe grupe) – `<ID>\pravac1` i `<ID>\pravac2`; premeštanje postojećih priloga komandom `--pravci-priloga` pokreće korisnik (prvo `--suvo`).
 - **Nepodržan jezik (#134):** najava na grčkom, arapskom/hebrejskom ili CJK pismu se ne tumači – INTERNO „nepodržan jezik“.
+
+### 17.30 v3.3.12 – ispravke iz dnevne analize 13.12. (PROMPT_v3.3.12, noć 13.–14.12.)
+
+- **Nova verzija lista sa OCR referencom (Y1/Y2, R-L427):** referenca pročitana OCR-om i referenca iz teksta istog lista su iste posle zamene znakova koje OCR meša (O↔0, I↔1, S↔5; razmaci, „_“ i „-“ se ne gledaju). Tada je novi list verzija starog (zapis TL se zamenjuje, kola i mase se ne sabiraju), a nova verzija sme da osveži polja koja korisnik nije menjao (referenca, ključ, mase). Prava razlika cifre (SRB05 / SRB06, 284F / 288F) ostaje drugi list.
+- **Razlog predloga tranzita (Y3, R-L428, #154):** kada list nema datum, a prijem je istog dana, razmak se računa od datuma lista ili prijema; razmak > 60 dana je razlog predloga („razmak N dana > 60“). Hronologija i dalje nije sigurna – tranzit se ne spaja automatski.
+- **Pravilo reči i tačan naziv druge stanice (R-L433):** ako je tekst tačan naziv stanice koja za to polje nije dozvoljena (druga država), pravilo reči (0,80–0,88) ne bira drugu stanicu sličnog naziva – polje ostaje prazno, korisnik bira.
+- **R62-OBLIK 3659 (Y4):** tabela RICS agenta = izvor `CIT_RICS_kodovi_2021.xlsx` (3659 = Orion Kolej, PL); nalaz ostaje dok korisnik ne potvrdi novi izvor.
