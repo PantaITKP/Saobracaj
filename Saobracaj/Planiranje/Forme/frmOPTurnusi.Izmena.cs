@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
@@ -165,6 +165,8 @@ namespace Saobracaj.Planiranje.Forme
 
         private async Task Prevuceno(RedPlanaTurnusa izRed, DateTime izDan, RedPlanaTurnusa uRed, DateTime uDan)
         {
+            // OP_066: prevučen dan bloka kod kuće pomera ceo blok (samo u istom mesecu, na dan posle noćne).
+            if (izRed.DeSifra == uRed.DeSifra && PrevuceniBlok(izRed, izDan, (uDan - izDan).Days)) return;
             if (izRed.DeSifra == uRed.DeSifra) await Pomeri(izRed, izDan, (uDan - izDan).Days);
             else await Zameni(izRed, izDan, uRed, uDan);
         }
@@ -277,7 +279,7 @@ namespace Saobracaj.Planiranje.Forme
             radiIzmena = true;
             AzurirajDugmadIzmene();
             RezultatIzmenePlana r = null;
-            try { await EkranOP.Ucitaj(this, radnja, x => r = x); }
+            try { await Upisi(radnja, x => r = x); }
             finally { radiIzmena = false; }
             if (r != null)
             {
@@ -310,7 +312,7 @@ namespace Saobracaj.Planiranje.Forme
             StanjePlana suprotno = null;
             radiIzmena = true;
             AzurirajDugmadIzmene();
-            try { await EkranOP.Ucitaj(this, () => TurnusPlanRepo.Ponisti(s, uloga, Sada), x => suprotno = x); }
+            try { await Upisi(() => TurnusPlanRepo.Ponisti(s, uloga, Sada), x => suprotno = x); }
             finally { radiIzmena = false; }
             if (suprotno != null)
             {
@@ -447,7 +449,7 @@ namespace Saobracaj.Planiranje.Forme
             TurnusPlanRepo.RezultatUskladjivanja r = null;
             await EkranOP.Ucitaj(this, () => TurnusPlanRepo.UskladiOdsustva(Sada, stanica), x => r = x);
             if (r == null) return;
-            if (r.Promenjeno.Count > 0) { ponistiPlan.Clear(); ponoviPlan.Clear(); AzurirajDugmadIzmene(); }
+            if (r.Promenjeno.Count > 0) { ponistiPlan.Clear(); ponoviPlan.Clear(); AzurirajDugmadIzmene(); ObavestenjePlana.Javi(null); }
             await OsveziPlan();
             EkranOP.Poruka(this, (st == null ? "" : st.Naziv + ": ") + r.Opis);
         }

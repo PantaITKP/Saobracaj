@@ -99,6 +99,7 @@ namespace Saobracaj.Planiranje.Forme
                                                                                  true, uloga, DateTime.Now), x => r = x);
                 if (r == null) return false;
             }
+            ObavestenjePlana.Javi(deSifra);
             EkranOP.Poruka(forma, naziv + ": " + Izvestaj(r));
             return true;
         }
@@ -116,6 +117,7 @@ namespace Saobracaj.Planiranje.Forme
             RezultatOdsustva r = null;
             await EkranOP.Ucitaj(forma, () => TurnusPlanRepo.ObrisiOdsustvo(o.IzvorID, uloga, DateTime.Now), x => r = x);
             if (r == null) return false;
+            ObavestenjePlana.Javi(null);
             EkranOP.Poruka(forma, naziv + ": " + Izvestaj(r));
             return true;
         }

@@ -92,6 +92,18 @@ namespace Saobracaj.Planiranje.Podaci
 
         // Predlog generatora za radnika i dan: važeći red izmene (OdDatuma, Pomak) ili OP_OsobljePlan (datum početka stanice, TurnusPomak).
         // false = dan nema predlog (nema turnusa, pomaka ili stavki).
+        // OP_066: turnus sa blokom „kod kuće“ – sadržaj dana iz simulacije po mesecu (sim), ako je ima za taj dan; inače osnovni ciklus.
+        internal static bool PredlogDana(Dictionary<int, TurnusDef> turnusi, IList<PromenaPomaka> promene, int? turnusId, int? pomak, DateTime? pocetak, DateTime dan,
+                                         out TurnusDef t, out GenerisanDan g, out int danCiklusa, SimulacijaKodKuce sim)
+        {
+            bool ok = PredlogDana(turnusi, promene, turnusId, pomak, pocetak, dan, out t, out g, out danCiklusa);
+            DanKodKuce x;
+            if (!ok || t == null || !t.JeKodKuce || sim == null || !sim.Dani.TryGetValue(dan.Date, out x) || x.Gen == null) return ok;
+            g = new GenerisanDan { StavkaRB = x.Gen.StavkaRB, PraviloDanID = x.Gen.PraviloDanID, Tip = x.Gen.Tip, Od = x.Gen.Od, Do = x.Gen.Do };
+            danCiklusa = x.DanCiklusa;
+            return true;
+        }
+
         internal static bool PredlogDana(Dictionary<int, TurnusDef> turnusi, IList<PromenaPomaka> promene, int? turnusId, int? pomak, DateTime? pocetak, DateTime dan,
                                          out TurnusDef t, out GenerisanDan g, out int danCiklusa)
         {
@@ -120,7 +132,9 @@ namespace Saobracaj.Planiranje.Podaci
         {
             List<PromenaPomaka> l;
             p.Promene.TryGetValue(r.DeSifra, out l);
-            return PredlogDana(p.Turnusi, l, r.TurnusID, r.Pomak, p.DatumPocetka, dan, out t, out g, out danCiklusa);
+            SimulacijaKodKuce sim;
+            p.KodKuce.TryGetValue(r.DeSifra, out sim);
+            return PredlogDana(p.Turnusi, l, r.TurnusID, r.Pomak, p.DatumPocetka, dan, out t, out g, out danCiklusa, sim);
         }
 
         // Ručna izmena se ne slaže sa predlogom: drugi turnus, stavka ili pravilo dana (izbor varijante i status nisu neslaganje).
@@ -165,8 +179,11 @@ namespace Saobracaj.Planiranje.Podaci
             GenerisanDan g;
             List<PromenaPomaka> l;
             Promene(c, tx, new[] { r.DeSifra }).TryGetValue(r.DeSifra, out l);
-            if (!PredlogDana(turnusi, l, r.TurnusID, r.Pomak, r.DatumPocetka, dan, out t, out g, out danCiklusa))
+            SimulacijaKodKuce sim = SimulacijaRadnika(c, tx, turnusi, r.DeSifra, DateTime.Now);
+            if (!PredlogDana(turnusi, l, r.TurnusID, r.Pomak, r.DatumPocetka, dan, out t, out g, out danCiklusa, sim))
                 throw new InvalidOperationException(r.Naziv + ": nema turnus sa stavkama ili pomak (prvo „Generiši“) – izmena nije moguća.");
+            if (danCiklusa < 0)
+                throw new InvalidOperationException(r.Naziv + ": " + Dat(dan) + " je u bloku kod kuće – blok se pomera desnim klikom „Pomeri kod kuće na…“ ili prevlačenjem bloka.");
         }
 
         private static DanPlana DanRadnika(SqlConnection c, SqlTransaction tx, int deSifra, DateTime dan)
@@ -232,6 +249,9 @@ namespace Saobracaj.Planiranje.Podaci
         {
             if (!ImaPromene(c, tx)) throw new InvalidOperationException(PorukaSemaIzmene);
             foreach (int d in staro.Radnici) Db.Lock(c, tx, "OP_Osoba_" + d);
+            // OP_066: prošli dani su zaključani – izmena napravljena pre današnjeg dana se više ne poništava.
+            if (staro.Od < sada.Date)
+                throw new InvalidOperationException("Izmena („" + staro.Opis + "“) ne može da se poništi: obuhvata dan pre današnjeg (" + Dat(staro.Od) + "), a prošli dani su zaključani.");
             StanjePlana sad = Snimi(c, tx, staro.Radnici, staro.Od);
             sad.Opis = staro.Opis;
             // Odsustvo uneto, izmenjeno ili obrisano posle izmene: stari plan ne sme da vrati smenu na dan odsustva (OP_064).
@@ -246,6 +266,8 @@ namespace Saobracaj.Planiranje.Podaci
                 if (bilo.TryGetValue(x.ID, out b) && IstiRed(x, b)) continue;
                 if (!TurnusPlan.Otkljucan(x.Datum, x.Od, sada) || (b != null && TurnusPlan.SmenaPocela(b.Datum, b.Od, sada)))
                     throw new InvalidOperationException("Izmena („" + staro.Opis + "“) ne može da se poništi: dan " + Dat(x.Datum) + " je u međuvremenu zaključan.");
+                if (x.Status == TurnusPlan.Potvrdjeno)
+                    throw new InvalidOperationException("Izmena („" + staro.Opis + "“) ne može da se poništi: dan " + Dat(x.Datum) + " je potvrđen – " + PotvrdaSmene.PorukaZakljucano);
             }
             foreach (DanPlana b in staro.Dani.Where(x => !jeste.ContainsKey(x.ID)))
                 if (!TurnusPlan.Otkljucan(b.Datum, b.Od, sada))
@@ -370,6 +392,7 @@ namespace Saobracaj.Planiranje.Podaci
             Dictionary<int, TurnusDef> turnusi = Turnusi(c, tx);
             PromenePlana p = Planiraj(c, tx, turnusi, r.StanicaID.Value, r.DatumPocetka.Value, sada, false, deSifra, null, od);
             Primeni(c, tx, p, r.StanicaID.Value, RadnjaPreracun);
+            rez.Neslaganja.AddRange(p.Potvrdjeni);
             rez.Preracunato += p.Promena;
             rez.SmenaPreskoceno += p.SmenaPreskoceno;
             rez.Neslaganja.AddRange(Neslaganja(c, tx, turnusi, deSifra, od));
@@ -382,11 +405,12 @@ namespace Saobracaj.Planiranje.Podaci
             RadnikIzmene r = Radnik(c, tx, deSifra);
             List<PromenaPomaka> pr;
             Promene(c, tx, new[] { deSifra }).TryGetValue(deSifra, out pr);
+            SimulacijaKodKuce sim = SimulacijaRadnika(c, tx, turnusi, deSifra, DateTime.Now);
             foreach (DanPlana e in Dani(c, tx, "pd.DeSifra = @d AND pd.Datum >= @od", "@d", deSifra, "@od", od.Date).OrderBy(x => x.Datum))
             {
                 if (e.Uloga == TurnusPlan.UlogaGenerator && e.Status == TurnusPlan.Planirano) continue;
                 TurnusDef t; GenerisanDan g; int dc;
-                PredlogDana(turnusi, pr, r.TurnusID, r.Pomak, r.DatumPocetka, e.Datum, out t, out g, out dc);
+                PredlogDana(turnusi, pr, r.TurnusID, r.Pomak, r.DatumPocetka, e.Datum, out t, out g, out dc, sim);
                 if (!NeSlazeSe(e, t, g)) continue;
                 PraviloDana pd = t == null ? null : t.Stavke.FirstOrDefault(s => g != null && s.ID == g.PraviloDanID);
                 string predlog = g == null ? "nema" : TurnusPlan.Tekst(g.Tip, pd == null ? g.Tip : pd.Tip, null, TurnusPlan.Planirano, g.Od, g.Do);
@@ -435,6 +459,7 @@ namespace Saobracaj.Planiranje.Podaci
             DateTime x = n > 0 ? dan : dan.AddDays(n);
             Pripremi(c, tx, deSifra);
             var rez = new RezultatIzmenePlana { Pre = Snimi(c, tx, new[] { deSifra }, x) };
+            KodKucePre kk = KodKuceSnimak(c, tx, sada.Date, deSifra);
             RadnikIzmene r = Radnik(c, tx, deSifra);
             string smer = (n > 0 ? "+" : "−") + Math.Abs(n) + " " + TurnusStavke.Mnozina(Math.Abs(n), "dan", "dana", "dana");
             if (!odOvogDana)
@@ -454,6 +479,7 @@ namespace Saobracaj.Planiranje.Podaci
                 Preracunaj(c, tx, deSifra, x, sada, rez);
                 rez.Opis = r.Naziv + ": turnus pomeren " + smer + " od " + Dat(x) + " (dan ciklusa " + (dc + 1) + " → " + (novi + 1) + " od " + t.Ciklus + ")";
             }
+            ProveriKodKuce(c, tx, kk, sada.Date);
             rez.Pre.Opis = rez.Opis;
             return rez;
         }
@@ -476,7 +502,7 @@ namespace Saobracaj.Planiranje.Podaci
             if (x.ID == y.ID) throw new InvalidOperationException("Isti dan – nema zamene.");
             foreach (DanPlana z in new[] { x, y })
             {
-                ProveriOtkljucan(z.Datum, z, sada, null);
+                ProveriMenjiv(z.Datum, z, sada, null);
                 if (z.Status != TurnusPlan.Planirano)
                     throw new InvalidOperationException("Dan " + Dat(z.Datum) + " je " + TurnusPlan.NazivStatusa(z.Status) + " – prvo „Vrati na plan“.");
                 // Dan odsustva (OP_064): smena se sa njega ne pomera i na njega ne prevlači; oznaka ostaje na danu.
@@ -545,6 +571,7 @@ namespace Saobracaj.Planiranje.Podaci
             DateTime od = da < db ? da : db;
             Pripremi(c, tx, a, b);
             var rez = new RezultatIzmenePlana { Pre = Snimi(c, tx, new[] { a, b }, od) };
+            KodKucePre kk = KodKuceSnimak(c, tx, sada.Date, a, b);
             RadnikIzmene ra = Radnik(c, tx, a), rb = Radnik(c, tx, b);
             if (!odOvogDana)
             {
@@ -569,6 +596,7 @@ namespace Saobracaj.Planiranje.Podaci
                 rez.Opis = ra.Naziv + " ↔ " + rb.Naziv + ": zamena pozicije u ciklusu od " + Dat(da) +
                            (ta.ID != tb.ID ? " (i turnusa: " + ra.Naziv + " → " + tb.Naziv + ", " + rb.Naziv + " → " + ta.Naziv + ")" : "");
             }
+            ProveriKodKuce(c, tx, kk, sada.Date);
             rez.Pre.Opis = rez.Opis;
             return rez;
         }
@@ -582,6 +610,7 @@ namespace Saobracaj.Planiranje.Podaci
         internal static RezultatIzmenePlana PromeniPomakOd(SqlConnection c, SqlTransaction tx, int deSifra, int smer, char uloga, DateTime sada)
         {
             Pripremi(c, tx, deSifra);
+            KodKucePre kk = KodKuceSnimak(c, tx, sada.Date, deSifra);
             DanPlana danas = DanRadnika(c, tx, deSifra, sada.Date);
             DateTime x = TurnusPlan.PrviMenjiv(danas == null ? null : danas.Od, sada);
             var rez = new RezultatIzmenePlana { Pre = Snimi(c, tx, new[] { deSifra }, x) };
@@ -601,6 +630,7 @@ namespace Saobracaj.Planiranje.Podaci
             UpisiPromenu(c, tx, deSifra, x, t.ID, novi, "Pomak " + (smer > 0 ? "+" : "−") + Math.Abs(smer) + " od " + Dat(x), uloga, RadnjaPomak);
             Preracunaj(c, tx, deSifra, x, sada, rez);
             rez.Opis = r.Naziv + ": pomak od " + Dat(x) + " – dan ciklusa " + (dc + 1) + " → " + (novi + 1) + " od " + t.Ciklus;
+            ProveriKodKuce(c, tx, kk, sada.Date);
             rez.Pre.Opis = rez.Opis;
             return rez;
         }
@@ -623,8 +653,10 @@ namespace Saobracaj.Planiranje.Podaci
             if (brisu.Count == 0)
                 throw new InvalidOperationException(r.Naziv + ": nema izmene turnusa " + (sveOdDana ? "od " : "na ") + Dat(dan) + " – plan već prati predlog.");
             var rez = new RezultatIzmenePlana { Pre = Snimi(c, tx, new[] { deSifra }, dan) };
+            KodKucePre kk = KodKuceSnimak(c, tx, sada.Date, deSifra);
             foreach (PromenaPomaka p in brisu) ObrisiPromenu(c, tx, deSifra, p.OdDatuma, RadnjaPredlog, uloga);
             Preracunaj(c, tx, deSifra, dan, sada, rez);
+            ProveriKodKuce(c, tx, kk, sada.Date);
             rez.Opis = r.Naziv + ": vraćeno na predlog od " + Dat(dan) + " (uklonjeno izmena: " + brisu.Count + ")";
             rez.Pre.Opis = rez.Opis;
             return rez;
@@ -654,6 +686,15 @@ namespace Saobracaj.Planiranje.Podaci
                 throw new InvalidOperationException("Pravilo dana ne postoji ili nije aktivno (osvežite prikaz).");
             if (p.Izbor && !varijanta.HasValue) throw new InvalidOperationException("Za „" + p.Naziv + "“ izaberite dnevnu ili noćnu.");
             List<DateTime> lista = dani.Select(d => d.Date).Distinct().OrderBy(d => d).ToList();
+            // OP_066: turnus sa blokom „kod kuće“ – „Promeni u → Kod kuće“ postavlja pun blok meseca od izabranog dana (ne drugi blok u mesecu).
+            {
+                RadnikIzmene rk = Radnik(c, tx, deSifra);
+                TurnusDef tk;
+                if (p.Tip == 'K' && rk.TurnusID.HasValue && Turnusi(c, tx).TryGetValue(rk.TurnusID.Value, out tk) && tk.JeKodKuce)
+                    using (IzmenaPlana.Podrazumevani(napomena))
+                        return PomeriKodKuce(c, tx, deSifra, lista[0], true, uloga, sada);
+            }
+            KodKucePre kk = KodKuceSnimak(c, tx, sada.Date, deSifra);
             if (blok && lista.Where((d, i) => i > 0 && d != lista[i - 1].AddDays(1)).Any())
                 throw new InvalidOperationException("Pravilo od više dana se upisuje na uzastopne dane.");
             var rez = new RezultatIzmenePlana { Pre = Snimi(c, tx, new[] { deSifra }, lista[0]) };
@@ -670,7 +711,7 @@ namespace Saobracaj.Planiranje.Podaci
                 DateTime dan = lista[i];
                 DanPlana e = DanRadnika(c, tx, deSifra, dan);
                 if (e == null) throw new InvalidOperationException(r.Naziv + ": dan " + Dat(dan) + " nema plan – prvo „Generiši“ ili izaberite kraći period.");
-                ProveriOtkljucan(dan, e, sada, r.Naziv);
+                ProveriMenjiv(dan, e, sada, r.Naziv);
                 GenerisanDan g = p.Izbor ? TurnusPlan.Varijanta(p, varijanta.Value, e.StavkaRB, dan)
                                          : new GenerisanDan { StavkaRB = e.StavkaRB, PraviloDanID = p.ID, Tip = p.Tip };
                 if (!p.Izbor && (!blok || i == 0)) TurnusPlan.PostaviVreme(g, p, dan);
@@ -692,6 +733,7 @@ namespace Saobracaj.Planiranje.Podaci
                                        : niz ? Dat(lista[0]) + "–" + Dat(lista[lista.Count - 1]) + " (" + lista.Count + " dana)"
                                        : string.Join(", ", lista.Take(6).Select(Dat).ToArray()) + (lista.Count > 6 ? " … (" + lista.Count + " dana)" : "")) +
                        " → " + tip + " (traži " + TurnusPlan.NazivUloge(uloga) + ")" + (odsutnih > 0 ? "; dana sa odsustvom: " + odsutnih : "");
+            ProveriKodKuce(c, tx, kk, sada.Date);
             rez.Pre.Opis = rez.Opis;
             return rez;
         }
@@ -706,14 +748,9 @@ namespace Saobracaj.Planiranje.Podaci
             TurnusDef t;
             if (!Turnusi(c, tx).TryGetValue(turnusId, out t) || t.Ciklus <= 0) return;
             Db.Lock(c, tx, "OP_Osoba_" + deSifra);
-            DanPlana danas = DanRadnika(c, tx, deSifra, sada.Date);
-            DateTime x = TurnusPlan.PrviMenjiv(danas == null ? null : danas.Od, sada);
+            // OP_066: promena turnusa na Osoblju važi od sutra – današnji dan se menja samo uz razlog (forma Turnusi), a prošli nikad.
+            DateTime x = sada.Date.AddDays(1);
             int pomak = TurnusPlan.DanCiklusa(r.DatumPocetka.Value, r.Pomak.Value, x, t.Ciklus);
-            if (x == sada.Date && TurnusPlan.SmenaPocela(x, TurnusPlan.Dan(t.Stavke, x, pomak, x).Od, sada))
-            {
-                x = x.AddDays(1);
-                pomak = TurnusPlan.DanCiklusa(r.DatumPocetka.Value, r.Pomak.Value, x, t.Ciklus);
-            }
             UpisiPromenu(c, tx, deSifra, x, t.ID, pomak, "Promena turnusa na Osoblju: " + t.Naziv, TurnusPlan.UlogaPlaner, RadnjaTurnus);
             Preracunaj(c, tx, deSifra, x, sada, new RezultatIzmenePlana());
         }

@@ -1,10 +1,11 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Globalization;
 using System.Linq;
 using System.Windows.Forms;
+using Saobracaj.Planiranje.Podaci;
 using Saobracaj.Planiranje.Pravila;
 using Saobracaj.Tema;
 
@@ -30,6 +31,8 @@ namespace Saobracaj.Planiranje.Kontrole
         internal string Lekarski;               // lekarski u delu dana koji ne blokira smenu („Lekarski 09–11“, mala oznaka LP)
         internal string Zahtevano;              // OP_065: odsustvo zahtevano, nije odobreno (GO/SD/OS) – šrafirano preko sadržaja, isprekidan okvir; ne blokira
         internal bool Rucno;                    // OP_065: dan je ručno menjao planer ili radnik (mala tačka); ko i napomena u opisu
+        internal string Promene;                // OP_066: poslednje promene dana (vreme, ko, forma, radnja, razlog) – tooltip
+        internal string KodKuce;                // OP_066: dan bloka „kod kuće“ – kom mesecu blok pripada (tooltip)
     }
 
     // Red gantograma: radnik sa turnusom.
@@ -189,6 +192,35 @@ namespace Saobracaj.Planiranje.Kontrole
             }
             Invalidate();
             if (IzborPromenjen != null) IzborPromenjen();
+        }
+
+        // Izbor radnika i dana iz koda (Osoblje → Turnus radnika → „Otvori na Turnusima“): red se bira i skroluje u vidno polje, dan takođe.
+        internal bool IzaberiRadnika(int deSifra, DateTime dan)
+        {
+            int ri = redovi.FindIndex(r => r.DeSifra == deSifra);
+            if (ri < 0) return false;
+            DateTime d = dan.Date < prviDan ? prviDan : dan.Date > PoslednjiDan ? PoslednjiDan : dan.Date;
+            OdustaniOdVucenja();
+            izabraniRed = ri;
+            izabraniDan = d;
+            izbor.Clear();
+            izbor.Add(d);
+            PodesiKlizace();
+            if (vKlizac.Visible)
+            {
+                int y = ri * VisinaReda, najvise = Math.Max(0, vKlizac.Maximum - vKlizac.LargeChange + 1);
+                if (y < vKlizac.Value || y + VisinaReda > vKlizac.Value + VisinaVidljivihRedova)
+                    vKlizac.Value = Math.Min(najvise, Math.Max(0, y - VisinaReda));
+            }
+            if (hKlizac.Enabled)
+            {
+                int x = (d - prviDan).Days * SirinaDana, najvise = Math.Max(0, hKlizac.Maximum - hKlizac.LargeChange + 1);
+                if (x < hKlizac.Value || x + SirinaDana > hKlizac.Value + SirinaVidljivihDana)
+                    hKlizac.Value = Math.Min(najvise, Math.Max(0, x - SirinaDana * 2));
+            }
+            Invalidate();
+            if (IzborPromenjen != null) IzborPromenjen();
+            return true;
         }
 
         protected override void OnResize(EventArgs e)
@@ -476,13 +508,23 @@ namespace Saobracaj.Planiranje.Kontrole
 
         private void CrtajCeliju(Graphics g, CelijaPlana c, Rectangle celija, int alfa)
         {
-            Rectangle r = Rectangle.Inflate(celija, -Theme.Dp(2), -Theme.Dp(4));
+            NacrtajCeliju(g, c, celija, alfa, Font, Podebljan, Mali, Theme.Dp(4));
+        }
+
+        // Ćelija plana (boja tipa, odsustvo, otkazano, potvrđeno, napomena, ručno, zahtev, prekršaj) – i za kalendar radnika (Osoblje → Turnus radnika).
+        // uvlakaY = vertikalni razmak od ivice ćelije.
+        internal static void NacrtajCeliju(Graphics g, CelijaPlana c, Rectangle celija, int alfa, Font font, Font podebljanF, Font maliF, int uvlakaY)
+        {
+            Rectangle r = Rectangle.Inflate(celija, -Theme.Dp(2), -uvlakaY);
             if (c.Odsustvo != null && c.Status != TurnusPlan.Otkazano)
             {
-                NacrtajOdsustvo(g, r, c.Odsustvo, Mali, alfa);
+                NacrtajOdsustvo(g, r, c.Odsustvo, maliF, alfa);
                 if (c.Status == TurnusPlan.Potvrdjeno)
-                    TextRenderer.DrawText(g, "✓", Podebljan, new Rectangle(celija.Right - Theme.Dp(13), celija.Top - Theme.Dp(1), Theme.Dp(13), Theme.Dp(14)), BojaPotvrdjeno,
+                {
+                    using (var p = new Pen(BojaPotvrdjeno, Theme.Dp(3))) g.DrawRectangle(p, Rectangle.Inflate(r, -Theme.Dp(1), -Theme.Dp(1)));
+                    TextRenderer.DrawText(g, "✓", podebljanF, new Rectangle(celija.Right - Theme.Dp(13), celija.Top - Theme.Dp(1), Theme.Dp(13), Theme.Dp(14)), BojaPotvrdjeno,
                         TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix);
+                }
                 if (c.ImaNapomenu)
                     using (var b = new SolidBrush(BojaNapomene))
                         g.FillPolygon(b, new[] { new Point(r.Left, r.Top), new Point(r.Left + Theme.Dp(7), r.Top), new Point(r.Left, r.Top + Theme.Dp(7)) });
@@ -508,7 +550,7 @@ namespace Saobracaj.Planiranje.Kontrole
             else
                 using (var o = new Pen(Theme.LinijaHover)) g.DrawRectangle(o, r);
             string oznaka = c.BezVarijante ? "D/N" : c.Tip.ToString();
-            TextRenderer.DrawText(g, oznaka, c.BezVarijante ? Mali : Font, r, tekst, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            TextRenderer.DrawText(g, oznaka, c.BezVarijante ? maliF : font, r, tekst, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
             if (otkazano)
                 using (var p = new Pen(BojaOtkazano, Theme.Dp(2)))
                 {
@@ -517,8 +559,12 @@ namespace Saobracaj.Planiranje.Kontrole
                     g.DrawRectangle(p, r);
                 }
             if (c.Status == TurnusPlan.Potvrdjeno)
-                TextRenderer.DrawText(g, "✓", Podebljan, new Rectangle(celija.Right - Theme.Dp(13), celija.Top - Theme.Dp(1), Theme.Dp(13), Theme.Dp(14)), BojaPotvrdjeno,
+            {
+                // OP_066: potvrđen dan – kvačica i deblji okvir (posle skidanja potvrde izgleda kao običan planirani dan).
+                using (var p = new Pen(BojaPotvrdjeno, Theme.Dp(3))) g.DrawRectangle(p, Rectangle.Inflate(r, -Theme.Dp(1), -Theme.Dp(1)));
+                TextRenderer.DrawText(g, "✓", podebljanF, new Rectangle(celija.Right - Theme.Dp(13), celija.Top - Theme.Dp(1), Theme.Dp(13), Theme.Dp(14)), BojaPotvrdjeno,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix);
+            }
             if (c.ImaNapomenu)
                 using (var b = new SolidBrush(BojaNapomene))
                     g.FillPolygon(b, new[] { new Point(r.Left, r.Top), new Point(r.Left + Theme.Dp(7), r.Top), new Point(r.Left, r.Top + Theme.Dp(7)) });
@@ -534,7 +580,7 @@ namespace Saobracaj.Planiranje.Kontrole
                 var m = new Rectangle(r.Right - Theme.Dp(14), r.Bottom - Theme.Dp(10), Theme.Dp(14), Theme.Dp(10));
                 using (var b = new SolidBrush(Color.White)) g.FillRectangle(b, m);
                 using (var p = new Pen(BojaLP)) g.DrawRectangle(p, m);
-                TextRenderer.DrawText(g, "LP", Mali, m, BojaLP, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+                TextRenderer.DrawText(g, "LP", maliF, m, BojaLP, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
             }
         }
 
@@ -756,20 +802,7 @@ namespace Saobracaj.Planiranje.Kontrole
             {
                 if (dugme >= 0) t = dugme == 0 ? "Pomak −1 od danas / sutra (dan ciklusa ranije)" : "Pomak +1 od danas / sutra (dan ciklusa kasnije)";
                 else if (desno) t = red.DesnoOpis;
-                else if (c != null)
-                {
-                    t = dan.ToString("dddd dd.MM.yyyy.", Srpski) + "\n";
-                    if (c.Odsustvo != null) t += "ODSUSTVO: " + (TurnusPlan.NazivOdsustva(c.Odsustvo) ?? c.Odsustvo) + " – radnik ne radi\nTurnus bi bio: ";
-                    t += c.Tekst + (c.Status == TurnusPlan.Planirano ? "" : " (" + TurnusPlan.NazivStatusa(c.Status) + ")");
-                    if (c.Lekarski != null) t += "\n" + c.Lekarski + " (smena ostaje – ne preklapa se ± " + TurnusPlan.LekarskiRezervaSati + " h)";
-                    if (!string.IsNullOrEmpty(c.Opis)) t += "\n" + c.Opis;
-                    if (c.Neslaganje != null) t += "\n\nRučna izmena se ne slaže sa predlogom turnusa:\n" + c.Neslaganje;
-                    if (c.Upozorenja.Count > 0) t += "\n\nUpozorenje:\n" + string.Join("\n", c.Upozorenja.ToArray());
-                    if (Uredjivanje && c.Zakljucana) t += "\n\nZaključano (prošao dan ili je smena počela).";
-                    else if (Uredjivanje && c.Odsustvo != null) t += "\n\nDan odsustva: smena se ne hvata i ne prevlači na ovaj dan.";
-                    else if (Uredjivanje && c.Status == TurnusPlan.Planirano) t += "\n\nPrevuci: levo/desno – pomeranje; na drugog radnika – zamena.";
-                    if (Uredjivanje && !c.Zakljucana) t += "\nCtrl / Shift + klik – više dana radnika; desni klik – „Promeni u →“.";
-                }
+                else if (c != null) t = OpisCelije(dan, c, Uredjivanje);
                 else if (dan != DateTime.MinValue) t = dan.ToString("dddd dd.MM.yyyy.", Srpski) + "\nNema plana.";
                 else if (red != null)
                 {
@@ -780,6 +813,27 @@ namespace Saobracaj.Planiranje.Kontrole
             if (t == poslednjiOpis) return;
             poslednjiOpis = t;
             opis.SetToolTip(this, t ?? "");
+        }
+
+        // Tooltip ćelije (isti tekst na Turnusima i u prozoru „Turnus radnika“): smena, status, odsustvo, kod kuće, ko i kada, upozorenja, poslednje promene.
+        internal static string OpisCelije(DateTime dan, CelijaPlana c, bool uredjivanje)
+        {
+            string t;
+            t = dan.ToString("dddd dd.MM.yyyy.", Srpski) + "\n";
+            if (c.Odsustvo != null) t += "ODSUSTVO: " + (TurnusPlan.NazivOdsustva(c.Odsustvo) ?? c.Odsustvo) + " – radnik ne radi\nTurnus bi bio: ";
+            t += c.Tekst + (c.Status == TurnusPlan.Planirano ? "" : " (" + TurnusPlan.NazivStatusa(c.Status) + ")");
+            if (c.Lekarski != null) t += "\n" + c.Lekarski + " (smena ostaje – ne preklapa se ± " + TurnusPlan.LekarskiRezervaSati + " h)";
+            if (!string.IsNullOrEmpty(c.KodKuce)) t += "\n" + c.KodKuce;
+            if (!string.IsNullOrEmpty(c.Opis)) t += "\n" + c.Opis;
+            if (c.Neslaganje != null) t += "\n\nRučna izmena se ne slaže sa predlogom turnusa:\n" + c.Neslaganje;
+            if (c.Upozorenja.Count > 0) t += "\n\nUpozorenje:\n" + string.Join("\n", c.Upozorenja.ToArray());
+            if (uredjivanje && c.Status == TurnusPlan.Potvrdjeno) t += "\n\n" + PotvrdaSmene.PorukaZakljucano;
+            else if (uredjivanje && c.Zakljucana) t += "\n\nZaključano (prošao dan ili je smena počela).";
+            else if (uredjivanje && c.Odsustvo != null) t += "\n\nDan odsustva: smena se ne hvata i ne prevlači na ovaj dan.";
+            else if (uredjivanje && c.Status == TurnusPlan.Planirano) t += "\n\nPrevuci: levo/desno – pomeranje; na drugog radnika – zamena.";
+            if (uredjivanje && !c.Zakljucana) t += "\nCtrl / Shift + klik – više dana radnika; desni klik – „Promeni u →“.";
+            if (!string.IsNullOrEmpty(c.Promene)) t += "\n\n" + c.Promene;
+            return t;
         }
 
         protected override void Dispose(bool disposing)

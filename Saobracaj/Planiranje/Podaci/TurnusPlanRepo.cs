@@ -21,6 +21,9 @@ namespace Saobracaj.Planiranje.Podaci
         internal int? MesecDana;
         internal int? MesecSmena;
         internal List<OgranicenjeTurnusa> Ogranicenja = new List<OgranicenjeTurnusa>();
+        // OP_066: turnus sa blokom „kod kuće“ (stavka jednom + stavke koje se ponavljaju): Stavke = osnovni ciklus (bez bloka), a plan daje
+        // simulacija po kalendarskom mesecu (Pravila\KodKuce.cs) – jedan pun blok po mesecu, početak dan posle noćne.
+        internal bool JeKodKuce;
         internal int Ciklus { get { return TurnusStavke.CiklusDana(Stavke); } }
     }
 
@@ -96,6 +99,8 @@ namespace Saobracaj.Planiranje.Podaci
         internal int SmenaUpisano, SmenaObrisano, SmenaPreskoceno;   // OP_Smena: RUCNO / stari TURNUS na istom danu se ne diraju
         internal readonly List<string> RucnaNaOdsustvu = new List<string>();   // OP_064: ručna smena na dan odsustva (ne dira se – sukob)
         internal int Odsutnih;          // novi / izmenjeni redovi sa oznakom odsustva
+        internal readonly List<string> UpozorenjaKodKuce = new List<string>();   // OP_066: radnik i mesec bez dozvoljenog početka bloka kod kuće
+        internal readonly List<string> Potvrdjeni = new List<string>();          // OP_066: potvrđeni (V) dani koje preračun preskače
 
         internal int Promena { get { return Novi.Count + Izmene.Count + Brisanje.Count; } }
         internal int Prepisuje { get { return Izmene.Count + Brisanje.Count; } }
@@ -184,7 +189,11 @@ namespace Saobracaj.Planiranje.Podaci
                     t.Osnovne.Add(k);
                 }
             }
-            foreach (TurnusDef x in d.Values) x.Stavke = TurnusStavke.SablonPerioda(x.Osnovne, x.MesecDana);
+            foreach (TurnusDef x in d.Values)
+            {
+                x.JeKodKuce = KodKuce.Vazi(x.Osnovne);
+                x.Stavke = x.JeKodKuce ? KodKuce.Ciklus(x.Osnovne) : TurnusStavke.SablonPerioda(x.Osnovne, x.MesecDana);
+            }
             if (TurnusiRepo.ImaOgranicenja(c, tx))
                 foreach (DataRow r in Db.Table(c, tx,
                     "SELECT v.TurnusID, o.ID, o.Naziv, RTRIM(o.Tip) AS Tip, o.BrojSmena, o.BrojDana, o.Sati, o.Aktivan FROM planiranje.OP_TurnusOgranicenjeVeza v " +
@@ -251,6 +260,8 @@ namespace Saobracaj.Planiranje.Podaci
             DateTime sada = danas;
             DateTime granica = odDatuma.HasValue ? odDatuma.Value.Date : DateTime.MinValue;   // preračun samo od ovog dana (ručna izmena)
             danas = danas.Date;
+            // OP_066: današnji red menja samo ručna izmena od danas (preračun uz razlog); generisanje i dopuna menjaju od sutra.
+            bool danasMoze = odDatuma.HasValue && odDatuma.Value.Date <= danas;
             pocetak = pocetak.Date;
             var p = new PromenePlana { PrvoGenerisanje = !DatumPocetka(c, tx, stanicaId).HasValue };
             p.Od = pocetak > PrviTekuceg(danas) ? pocetak : PrviTekuceg(danas);
@@ -291,6 +302,7 @@ namespace Saobracaj.Planiranje.Podaci
                 pomak[samoRadnik.Value] = pomakRadnika.Value;
                 p.NoviPomaci[samoRadnik.Value] = pomakRadnika.Value;
             }
+            List<RadnikTurnusa> sviStanice = radnici.ToList();
             if (samoRadnik.HasValue)
             {
                 radnici = radnici.Where(r => r.DeSifra == samoRadnik.Value).ToList();
@@ -311,9 +323,21 @@ namespace Saobracaj.Planiranje.Podaci
                 "@od", min, "@do", p.DoIskljucivo, "@s", stanicaId)
                 .ToDictionary(d => Tuple.Create(d.DeSifra, d.Datum));
 
+            // OP_066: turnus sa blokom „kod kuće“ – simulacija po kalendarskom mesecu; dani koje generator ne menja su činjenice.
+            Dictionary<int, SimulacijaKodKuce> kodKuce = SimulacijeKodKuce(c, tx, turnusi, sviStanice, pomak, pocetak, radnici.Select(r => r.DeSifra).ToList(),
+                e => samoNedostajuci || e.Datum < granica || !Prepisiv(e, danas, sada, danasMoze), danas, p.DoIskljucivo.AddDays(31));
+            foreach (var x in kodKuce)
+            {
+                string naziv = radnici.First(r => r.DeSifra == x.Key).Naziv;
+                foreach (var u in x.Value.Upozorenja.Where(u => u.Key >= KodKuce.Kljuc(p.Od) && u.Key < KodKuce.Kljuc(p.DoIskljucivo)).OrderBy(u => u.Key))
+                    p.UpozorenjaKodKuce.Add(naziv + " – " + u.Value);
+            }
+
             var planirani = new HashSet<Tuple<int, DateTime>>();
             foreach (RadnikTurnusa r in radnici)
             {
+                SimulacijaKodKuce sk;
+                kodKuce.TryGetValue(r.DeSifra, out sk);
                 List<PromenaPomaka> lp;
                 promene.TryGetValue(r.DeSifra, out lp);
                 List<OdsustvoRadnika> lo;
@@ -323,19 +347,22 @@ namespace Saobracaj.Planiranje.Podaci
                 for (DateTime d = p.Od; d < p.DoIskljucivo; d = d.AddDays(1))
                 {
                     var kljuc = Tuple.Create(r.DeSifra, d);
-                    if (d < granica) { planirani.Add(kljuc); continue; }
+                    // Prošli dan se nikad ne piše (OP_066): ni nov red, ni izmena.
+                    if (d < granica || d < danas) { planirani.Add(kljuc); continue; }
                     TurnusDef t;
                     GenerisanDan g;
                     int danCiklusa;
-                    if (!PredlogDana(turnusi, lp, r.TurnusID, pomak[r.DeSifra], pocetak, d, out t, out g, out danCiklusa)) continue;
+                    if (!PredlogDana(turnusi, lp, r.TurnusID, pomak[r.DeSifra], pocetak, d, out t, out g, out danCiklusa, sk)) continue;
                     g.Odsustvo = TurnusPlan.Blokira(lo, istekR, d, g.Od, g.Do);
                     planirani.Add(kljuc);
                     DanPlana e;
                     var st = new PromenePlana.Stavka { DeSifra = r.DeSifra, Datum = d, TurnusID = t.ID, Gen = g };
                     if (!postojeci.TryGetValue(kljuc, out e)) p.Novi.Add(st);
-                    else if (!samoNedostajuci && Prepisiv(e, danas, sada) && !TurnusPlan.SmenaPocela(d, g.Od, sada) && Razlikuje(e, g, t.ID, stanicaId))
+                    else if (!samoNedostajuci && Prepisiv(e, danas, sada, danasMoze) && !TurnusPlan.SmenaPocela(d, g.Od, sada) && Razlikuje(e, g, t.ID, stanicaId))
                     { st.Postojeci = e; p.Izmene.Add(st); }
-                    else if (samoNedostajuci && Prepisiv(e, danas, sada) && e.Odsustvo != TurnusPlan.Blokira(lo, istekR, d, e.Od, e.Do))
+                    else if (!samoNedostajuci && e.Status == TurnusPlan.Potvrdjeno && NeSlazeSe(e, t, g))
+                        p.Potvrdjeni.Add(r.Naziv + " " + d.ToString("dd.MM.") + " (potvrđen – preskočen; skini potvrdu da bi menjao)");
+                    else if (samoNedostajuci && Prepisiv(e, danas, sada, danasMoze) && e.Odsustvo != TurnusPlan.Blokira(lo, istekR, d, e.Od, e.Do))
                     {
                         // Dopuna: odsustvo uneto (ili uklonjeno) u kadrovskoj posle generisanja – menja se samo oznaka, sadržaj reda ostaje.
                         st.Postojeci = e;
@@ -349,15 +376,17 @@ namespace Saobracaj.Planiranje.Podaci
             if (!samoNedostajuci)
                 foreach (DanPlana e in postojeci.Values)
                     // Budući dan generatora koji više nije u planu: radnik bez turnusa, neaktivan, premešten, ili dan pre (novog) datuma početka.
-                    if (Prepisiv(e, danas, sada) && e.Datum >= granica && !planirani.Contains(Tuple.Create(e.DeSifra, e.Datum)) && (!samoRadnik.HasValue || e.DeSifra == samoRadnik.Value))
+                    if (Prepisiv(e, danas, sada, danasMoze) && e.Datum >= granica && !planirani.Contains(Tuple.Create(e.DeSifra, e.Datum)) && (!samoRadnik.HasValue || e.DeSifra == samoRadnik.Value))
                         p.Brisanje.Add(new PromenePlana.Stavka { Postojeci = e, DeSifra = e.DeSifra, Datum = e.Datum, TurnusID = e.TurnusID });
             return p;
         }
 
-        // Generator sme da prepiše samo budući dan koji je sam napravio i koji je planiran; današnji samo dok smena nije počela.
-        private static bool Prepisiv(DanPlana e, DateTime danas, DateTime sada)
+        // Generator sme da prepiše samo budući dan koji je sam napravio i koji je planiran (nije potvrđen ni otkazan). Prošli dan nikad;
+        // današnji samo pri ručnoj izmeni od danas (danasMoze, uz razlog u istoriji) i dok smena nije počela (OP_066).
+        private static bool Prepisiv(DanPlana e, DateTime danas, DateTime sada, bool danasMoze)
         {
-            return e.Datum >= danas.Date && e.Uloga == TurnusPlan.UlogaGenerator && e.Status == TurnusPlan.Planirano && !TurnusPlan.SmenaPocela(e.Datum, e.Od, sada);
+            if (e.Datum < danas.Date || (e.Datum == danas.Date && !danasMoze)) return false;
+            return e.Uloga == TurnusPlan.UlogaGenerator && e.Status == TurnusPlan.Planirano && !TurnusPlan.SmenaPocela(e.Datum, e.Od, sada);
         }
 
         private static bool Razlikuje(DanPlana e, GenerisanDan g, int turnusId, int stanicaId)
@@ -613,6 +642,15 @@ namespace Saobracaj.Planiranje.Podaci
             DanPlana e = l[0];
             Db.Lock(c, tx, "OP_Osoba_" + e.DeSifra);
             if (e.Datum < danas.Date) throw new InvalidOperationException("Prošli dani se ne menjaju.");
+            // OP_066: potvrda samo za današnji dan (servis potvrde); potvrđen dan se menja tek posle „Skini potvrdu“ (napomena je dozvoljena).
+            if (radnja == RadnjaPotvrda)
+            {
+                if (e.Datum != danas.Date) throw new InvalidOperationException("Potvrđuje se samo današnja smena.");
+                PotvrdiDanas(c, tx, e.DeSifra, IzmenaPlana.TekucaForma, danas);
+                return Dani(c, tx, "pd.ID = @id", "@id", planId)[0];
+            }
+            if (e.Status == TurnusPlan.Potvrdjeno && radnja != RadnjaNapomena)
+                throw new InvalidOperationException(e.Datum.ToString("dd.MM.") + ": " + PotvrdaSmene.PorukaZakljucano);
             string nap = string.IsNullOrWhiteSpace(napomena) ? null : napomena.Trim();
             if (nap != null && nap.Length > 500) nap = nap.Substring(0, 500);
 
@@ -645,7 +683,6 @@ namespace Saobracaj.Planiranje.Podaci
                         var = varijanta.Value;
                         break;
                     }
-                case RadnjaPotvrda: status = TurnusPlan.Potvrdjeno; break;
                 case RadnjaOtkaz:
                     status = TurnusPlan.Otkazano;
                     if (nap != null) tekstNapomene = nap;
@@ -666,8 +703,9 @@ namespace Saobracaj.Planiranje.Podaci
                         int dcV;
                         List<PromenaPomaka> lpV;
                         Promene(c, tx, new[] { e.DeSifra }).TryGetValue(e.DeSifra, out lpV);
-                        if (!PredlogDana(Turnusi(c, tx), lpV, Convert.ToInt32(r["TurnusID"]), Convert.ToInt32(r["TurnusPomak"]), Convert.ToDateTime(r["DatumPocetka"]), e.Datum,
-                                         out td, out g, out dcV))
+                        Dictionary<int, TurnusDef> tv = Turnusi(c, tx);
+                        if (!PredlogDana(tv, lpV, Convert.ToInt32(r["TurnusID"]), Convert.ToInt32(r["TurnusPomak"]), Convert.ToDateTime(r["DatumPocetka"]), e.Datum,
+                                         out td, out g, out dcV, SimulacijaRadnika(c, tx, tv, e.DeSifra, DateTime.Now)))
                             throw new InvalidOperationException("Turnus radnika nema stavke.");
                         g.Odsustvo = TurnusPlan.Blokira(ods, istek, e.Datum, g.Od, g.Do);
                         turnusId = td.ID;
@@ -691,22 +729,14 @@ namespace Saobracaj.Planiranje.Podaci
             return Dani(c, tx, "pd.ID = @id", "@id", planId)[0];
         }
 
-        private static void Istorija(SqlConnection c, SqlTransaction tx, int planId, string radnja, char uloga)
-        {
-            Izvrsi(c, tx,
-                "INSERT planiranje.OP_TurnusPlanDanIstorija (PlanDanID, DeSifra, Datum, TurnusID, StavkaRB, PraviloDanID, Varijanta, Tip, [Od], [Do], Status, PromenioUloga, " +
-                "Izmenio, DatumIzmene, Napomena, MaticnaStanicaID, Radnja, Promenio, Promenjeno, Uloga, Odsustvo) " +
-                "SELECT ID, DeSifra, Datum, TurnusID, StavkaRB, PraviloDanID, Varijanta, Tip, [Od], [Do], Status, PromenioUloga, Izmenio, DatumIzmene, Napomena, MaticnaStanicaID, " +
-                "@r, @k, GETDATE(), @u, Odsustvo FROM planiranje.OP_TurnusPlanDan WHERE ID = @id",
-                "@r", radnja, "@k", PlaniranjeDb.Korisnik, "@u", uloga.ToString(), "@id", planId);
-        }
-
         // Istorija jednog dana (tooltip / pregled), najnovije prvo.
         internal static DataTable IstorijaDana(int planId)
         {
             using (var c = Db.Open())
                 return Db.Table(c, null,
-                    "SELECT Promenjeno, Promenio, Uloga, Radnja, Status, Tip, Varijanta, Napomena, Odsustvo FROM planiranje.OP_TurnusPlanDanIstorija WHERE PlanDanID = @id ORDER BY Promenjeno DESC, ID DESC",
+                    "SELECT Promenjeno, Promenio, Uloga, Radnja, Status, Tip, Varijanta, Napomena, Odsustvo, " +
+                    (ImaRazlogIstorije(c, null) ? "Razlog, Forma" : "CAST(NULL AS nvarchar(300)) AS Razlog, CAST(NULL AS nvarchar(30)) AS Forma") +
+                    " FROM planiranje.OP_TurnusPlanDanIstorija WHERE PlanDanID = @id ORDER BY Promenjeno DESC, ID DESC",
                     "@id", planId);
         }
 
@@ -722,6 +752,7 @@ namespace Saobracaj.Planiranje.Podaci
             internal Dictionary<int, List<OdsustvoRadnika>> Odsustva = new Dictionary<int, List<OdsustvoRadnika>>();   // OP_vOdsustvoPlan po radniku
             internal Dictionary<int, DateTime> IstekLekarskog = new Dictionary<int, DateTime>();                       // dbo.ZdravPreg po radniku
             internal Dictionary<int, PraviloDana> Pravila = new Dictionary<int, PraviloDana>();                       // OP_065: šifarnik pravila dana („Promeni u →“)
+            internal Dictionary<int, SimulacijaKodKuce> KodKuce = new Dictionary<int, SimulacijaKodKuce>();          // OP_066: predlog „kod kuće“ po radniku
         }
 
         // Tab Generisanje: radnici stanice sa turnusom i njihov plan u [od, doIskljucivo), uz 31 dan pre i posle za proveru ograničenja.
@@ -741,6 +772,12 @@ namespace Saobracaj.Planiranje.Podaci
             p.Odsustva = Odsustva(c, tx, p.Radnici.Select(r => r.DeSifra).ToList(), od.AddDays(-31), doIskljucivo.AddDays(31));
             p.IstekLekarskog = IstekLekarskih(c, tx, p.Radnici.Select(r => r.DeSifra).ToList());
             p.Pravila = TurnusiRepo.PravilaDanaPoId(c, tx);
+            // OP_066: predlog „kod kuće“ (simulacija po mesecu; dani koje generator ne menja su činjenice).
+            DateTime sada = DateTime.Now;
+            List<RadnikTurnusa> svi = Radnici(c, tx, stanicaId);
+            var pomaci = svi.Where(r => r.Pomak.HasValue).ToDictionary(r => r.DeSifra, r => r.Pomak.Value);
+            p.KodKuce = SimulacijeKodKuce(c, tx, p.Turnusi, svi, pomaci, p.DatumPocetka, p.Radnici.Select(r => r.DeSifra).ToList(),
+                                          e => !Prepisiv(e, sada.Date, sada, false), sada.Date, doIskljucivo.AddDays(31));
             return p;
         }
 

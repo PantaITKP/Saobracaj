@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Data.SqlClient;
@@ -15,6 +15,8 @@ namespace Saobracaj.Planiranje.Podaci
         internal bool Aktivan;
         internal bool Masinovodja, PregledacKola, Vozovodja, Manevrista, PomocnikMasinovodje, MasinovodjaManevre;
         internal int? MaticnaStanicaID;
+        // Organizaciona jedinica radnika (OP_OsobljePlan.OJStanicaID, OP_066) – stanica iz OP_Stanice; prazno = bez OJ.
+        internal int? OJStanicaID;
         internal bool Teren;
         internal int? TerenStanicaID;
         internal bool Auto, SamoDomicilna, Lekarski, PeriodicniIspit, Skolovanje;
@@ -54,6 +56,19 @@ namespace Saobracaj.Planiranje.Podaci
             }
         }
 
+        // Kolona OP_OsobljePlan.OJStanicaID (OP_066); pre skripte kolona OJ ostaje prazna i ne čuva se.
+        private static bool? imaOJ;
+        internal static bool ImaOJ
+        {
+            get
+            {
+                if (imaOJ == true) return true;
+                using (var c = Db.Open())
+                    imaOJ = !Db.Table(c, null, "SELECT COL_LENGTH('planiranje.OP_OsobljePlan', 'OJStanicaID') AS x").Rows[0].IsNull("x");
+                return imaOJ.Value;
+            }
+        }
+
         // Plan turnusa po danu (OP_062: OP_TurnusPlanDan i funkcija OP_fSmenaTekst); bez njega kolone Smena danas / sutra su prazne.
         private static bool? imaPlanTurnusa;
         internal static bool ImaPlanTurnusa
@@ -90,7 +105,7 @@ namespace Saobracaj.Planiranje.Podaci
         {
             if (!plan)
                 return "CAST(NULL AS nvarchar(30)) AS SmenaDanas, CAST(NULL AS char(1)) AS SmenaDanasTip, CAST(NULL AS nvarchar(30)) AS SmenaSutra, CAST(NULL AS char(1)) AS SmenaSutraTip, " +
-                       "CAST(NULL AS char(2)) AS SmenaDanasOds, CAST(NULL AS char(2)) AS SmenaSutraOds, ";
+                       "CAST(NULL AS char(2)) AS SmenaDanasOds, CAST(NULL AS char(2)) AS SmenaSutraOds, " + KolonePotvrde(false);
             bool ods = ImaOdsustvaPlana;
             Func<string, string, string, string> kol = (d, r, dan) =>
             {
@@ -103,7 +118,16 @@ namespace Saobracaj.Planiranje.Podaci
                        (ods ? "CAST(CASE WHEN " + d + ".Odsustvo IS NOT NULL AND " + d + ".Status <> 'X' THEN " + d + ".Odsustvo " +
                               "WHEN " + radna + " = 0 THEN " + kod + " END AS char(2))" : "CAST(NULL AS char(2))") + " AS Smena" + naziv + "Ods, ";
             };
-            return kol("d0", "r0", "@danas") + kol("d1", "r1", "@sutra");
+            return kol("d0", "r0", "@danas") + kol("d1", "r1", "@sutra") + KolonePotvrde(true);
+        }
+
+        // Potvrda današnje smene (OP_066): Potvrdjena = Status V, PotvrdaMoguca = radna smena danas (isto što i PotvrdaSmene.ZastoNeMoze), ID reda plana danas.
+        private static string KolonePotvrde(bool plan)
+        {
+            if (!plan || !ImaOdsustvaPlana)
+                return "CAST(0 AS bit) AS Potvrdjena, CAST(0 AS bit) AS PotvrdaMoguca, CAST(NULL AS int) AS PlanDanasID, ";
+            return "CAST(CASE WHEN d0.Status = 'V' THEN 1 ELSE 0 END AS bit) AS Potvrdjena, CAST(" + PotvrdaSmene.SqlMoguca("d0", "r0") + " AS bit) AS PotvrdaMoguca, " +
+                   "d0.ID AS PlanDanasID, ";
         }
 
         // Istek lekarskog pregleda (dbo.ZdravPreg, najnoviji pregled; bez roka NULL) za boju reda na tabu Osobe.
@@ -124,9 +148,18 @@ namespace Saobracaj.Planiranje.Podaci
         // Tab Osobe: radnici iz OP_OsobljePlan (svi ili samo aktivni), sa turnusom radnika (OP_OsobljePlan.TurnusID)
         // i zapisom TEREN koji važi danas ili kasnije (OP_OsobljeStanica, ako tabela postoji).
         // Nivo kompatibilnosti 80 nema APPLY, pa se red bira podupitom u ON.
-        internal static DataTable Svi(bool samoAktivni)
+        internal static DataTable Svi(bool samoAktivni) { return Svi(samoAktivni, null); }
+
+        // Jedan radnik (osvežavanje reda posle potvrde ili skidanja potvrde, PotvrdaSmene.Promenjeno) – iste kolone kao Svi.
+        internal static DataRow Radnik(int deSifra)
         {
-            bool periodi = OsobljeStanicaRepo.Postoji, turnus = ImaTurnus, plan = turnus && ImaPlanTurnusa;
+            DataTable t = Svi(false, deSifra);
+            return t.Rows.Count == 0 ? null : t.Rows[0];
+        }
+
+        private static DataTable Svi(bool samoAktivni, int? samo)
+        {
+            bool periodi = OsobljeStanicaRepo.Postoji, turnus = ImaTurnus, plan = turnus && ImaPlanTurnusa, oj = ImaOJ;
             using (var c = Db.Open())
                 return Db.Table(c, null,
                     "SELECT p.DeSifra, RTRIM(d.DePriimek) + N' ' + RTRIM(d.DeIme) AS Naziv, p.Aktivan, " +
@@ -134,6 +167,7 @@ namespace Saobracaj.Planiranje.Podaci
                     "p.MaticnaStanicaID, p.Teren, p.TerenStanicaID, p.Auto, p.SamoDomicilna, p.Lekarski, p.PeriodicniIspit, p.Skolovanje, " +
                     "p.Napomena, p.Izmenio, RTRIM(d.DeSifStat) AS StatusDelavci, p.RowVer, " +
                     (turnus ? "p.TurnusID, " : "CAST(NULL AS int) AS TurnusID, ") +
+                    (oj ? "p.OJStanicaID, " : "CAST(NULL AS int) AS OJStanicaID, ") +
                     KoloneSmene(plan) + KolonaIstekaLekarskog() +
                     (periodi ? "tr.ID AS TerenID, tr.[Od] AS TerenOd, tr.[Do] AS TerenDo "
                              : "CAST(NULL AS int) AS TerenID, CAST(NULL AS datetime) AS TerenOd, CAST(NULL AS datetime) AS TerenDo ") +
@@ -141,8 +175,8 @@ namespace Saobracaj.Planiranje.Podaci
                     (periodi ? "LEFT JOIN planiranje.OP_OsobljeStanica tr ON tr.ID = (SELECT TOP 1 y.ID FROM planiranje.OP_OsobljeStanica y " +
                                "WHERE y.DeSifra = p.DeSifra AND y.Vrsta = N'TEREN' AND (y.[Do] IS NULL OR y.[Do] >= @danas) ORDER BY y.[Od], y.ID) " : "") +
                     (plan ? JoinSmene : "") +
-                    "WHERE (@sve = 1 OR p.Aktivan = 1) ORDER BY Naziv",
-                    "@sve", samoAktivni ? 0 : 1, "@danas", DateTime.Today, "@sutra", DateTime.Today.AddDays(1));
+                    "WHERE (@sve = 1 OR p.Aktivan = 1) AND (@samo IS NULL OR p.DeSifra = @samo) ORDER BY Naziv",
+                    "@sve", samoAktivni ? 0 : 1, "@samo", (object)samo, "@danas", DateTime.Today, "@sutra", DateTime.Today.AddDays(1));
         }
 
         // Panel „Premeštaj i teren“ u režimu TEREN (Potvrdi): u jednoj transakciji Teren = 1 i stanica na terenu u OP_OsobljePlan
@@ -195,7 +229,7 @@ namespace Saobracaj.Planiranje.Podaci
         {
             if (radnici == null || radnici.Count == 0) return;
             var sukobi = new List<string>();
-            bool turnus = ImaTurnus;
+            bool turnus = ImaTurnus, oj = ImaOJ;
             using (var c = Db.Open())
             using (var tx = c.BeginTransaction())
             {
@@ -213,11 +247,11 @@ namespace Saobracaj.Planiranje.Podaci
                             "UPDATE planiranje.OP_OsobljePlan SET Aktivan=@akt, UPlaniranju=@akt, " +
                             "Masinovodja=@m, PregledacKola=@pk, Vozovodja=@v, Manevrista=@man, PomocnikMasinovodje=@pm, MasinovodjaManevre=@mm, " +
                             "MaticnaStanicaID=@ms, Teren=@t, TerenStanicaID=@ts, Auto=@a, SamoDomicilna=@sd, Lekarski=@l, PeriodicniIspit=@pi, Skolovanje=@sk, " +
-                            "Napomena=@n, " + (turnus ? "TurnusID=@tu, " : "") + "Izmenio=@k WHERE DeSifra=@d AND RowVer=@rv",
+                            "Napomena=@n, " + (turnus ? "TurnusID=@tu, " : "") + (oj ? "OJStanicaID=@oj, " : "") + "Izmenio=@k WHERE DeSifra=@d AND RowVer=@rv",
                             "@akt", r.Aktivan, "@m", r.Masinovodja, "@pk", r.PregledacKola, "@v", r.Vozovodja, "@man", r.Manevrista,
                             "@pm", r.PomocnikMasinovodje, "@mm", r.MasinovodjaManevre, "@ms", (object)r.MaticnaStanicaID, "@t", r.Teren, "@ts", (object)teren,
                             "@a", r.Auto, "@sd", r.SamoDomicilna, "@l", r.Lekarski, "@pi", r.PeriodicniIspit, "@sk", r.Skolovanje,
-                            "@n", (object)r.Napomena, "@tu", (object)r.TurnusID, "@k", PlaniranjeDb.Korisnik, "@d", r.DeSifra, "@rv", (object)r.RowVer))
+                            "@n", (object)r.Napomena, "@tu", (object)r.TurnusID, "@oj", (object)r.OJStanicaID, "@k", PlaniranjeDb.Korisnik, "@d", r.DeSifra, "@rv", (object)r.RowVer))
                             if (cmd.ExecuteNonQuery() == 0) { sukobi.Add(r.Naziv ?? r.DeSifra.ToString()); continue; }
                         if (turnus && r.TurnusID.HasValue && r.TurnusID != stariTurnus)
                             TurnusPlanRepo.TurnusPromenjenNaOsoblju(c, tx, r.DeSifra, r.TurnusID.Value, sada);

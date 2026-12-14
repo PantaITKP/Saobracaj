@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Drawing;
@@ -662,14 +662,24 @@ namespace Saobracaj.Planiranje.Forme
             }
             lblProvera.ForeColor = upozorenje ? Color.DarkOrange : Color.DarkGreen;
             lblProvera.Text = string.Join("\n", linije.ToArray());
-            OsveziDijagram(lista);
+            if (KodKuce.Vazi(osnovne))
+                linije.Add("Kod kuće: jedan pun blok od " + KodKuce.Dana(KodKuce.Blok(osnovne)) + " dana po kalendarskom mesecu, počinje dan posle noćne; između dva bloka bar jedan ceo osnovni ciklus (" +
+                           KodKuce.Dana(KodKuce.Ciklus(osnovne)) + " dana), posle povratka ciklus kreće od RB 1. " + KodKuce.Objasnjenje);
+            OsveziDijagram(lista, osnovne);
         }
 
         // Dijagram: N izmišljenih osoba, osoba k počinje ciklus (k−1) dan posle danas; ništa se ne čuva.
-        private void OsveziDijagram(List<PraviloDana> lista)
+        private void OsveziDijagram(List<PraviloDana> lista, List<PraviloDana> osnovne = null)
         {
             DateTime prvi = DateTime.Today, kraj = prvi.AddDays(DanaDijagrama);
             int n = cmbOsoba.SelectedIndex == 0 ? 3 : 4;
+            // OP_066: turnus sa blokom kod kuće – isto pravilo kao generator (jedan blok po kalendarskom mesecu, posle noćne), Osoba 1…N.
+            if (osnovne != null && KodKuce.Vazi(osnovne))
+            {
+                prikaz.Postavi(prvi, DanaDijagrama, DijagramKodKuce(osnovne, prvi, kraj, n));
+                lblPeriod.Text = prvi.ToString("dd.MM.yyyy") + " – " + kraj.AddDays(-1).ToString("dd.MM.yyyy");
+                return;
+            }
             var redovi = new List<RedGantograma>();
             for (int k = 1; k <= n; k++)
             {
