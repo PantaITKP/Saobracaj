@@ -128,17 +128,22 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 if (oid.HasValue) return (oid, opis, new List<string>());
                 foreach (var j in oids) kandidati.Add("posao " + j + ": broj voza / referenca");
                 // (3a) v3.3.12 (K5e, UID 2122 „Re: 26G742 KP/LTE“ → 1731 sa referencom 26X621): broj voza je već vezan za posao (događaj BROJ_VOZA istog broja
-                // vezan nit-om / ID-om najave) – veza samo kada je to tačno jedan posao i poslednja veza je iz tekućeg obrta (≤ 7 dana, W9)
-                var brojevi = m.Dogadjaji.Where(d => d.Tip == "BROJ_VOZA" && NormOznaka(d.Vrednost).Length >= 3).Select(d => d.Vrednost.Trim()).Distinct().ToList();
+                // vezan nit-om / ID-om najave) – veza samo kada je to tačno jedan aktivan posao i poslednja veza je iz tekućeg obrta (≤ 4 dana, šatl B11)
+                // code-review 3.3.12: vreme veze = prijem maila događaja (tmpDokument.Primljeno, ne vreme obrade), broj voza poređen normalizovan
+                var brojevi = m.Dogadjaji.Where(d => d.Tip == "BROJ_VOZA" && NormOznaka(d.Vrednost).Length >= 3).Select(d => NormOznaka(d.Vrednost)).Distinct().ToList();
                 if (oids.Count == 0 && brojevi.Count > 0 && Skalar("SELECT OBJECT_ID(N'planiranje.tmpJobsDogadjaj', N'U')") != null)
                 {
                     var vezani = new List<(int job, DateTime kreirano)>();
-                    foreach (var bv in brojevi)
-                        using (var cmd = Komanda("SELECT JobID, Kreirano FROM planiranje.tmpJobsDogadjaj WHERE JobID IS NOT NULL AND Tip = 'BROJ_VOZA' AND Vrednost = @v AND Kreirano >= DATEADD(day, -30, @t) AND Kreirano <= DATEADD(day, 1, @t)" + Iz(), "@v", bv, "@t", m.Primljeno))
-                        using (var rd = cmd.ExecuteReader())
-                            while (rd.Read()) vezani.Add((rd.GetInt32(0), rd.GetDateTime(1)));
-                    if (PosaoPoVezanomBrojuVoza(vezani, m.Primljeno) is int vj && Skalar("SELECT ID FROM planiranje.tmpJobs WHERE ID = @j" + Aktivan(), "@j", vj) != null)
+                    using (var cmd = Komanda("SELECT e.JobID, COALESCE(d.Primljeno, e.Kreirano), ISNULL(e.Vrednost, '') FROM planiranje.tmpJobsDogadjaj e"
+                        + " JOIN planiranje.tmpJobs j ON j.ID = e.JobID LEFT JOIN planiranje.tmpDokument d ON d.ID = e.DokumentID"
+                        + " WHERE e.Tip = 'BROJ_VOZA' AND COALESCE(d.Primljeno, e.Kreirano) >= DATEADD(day, -30, @t) AND COALESCE(d.Primljeno, e.Kreirano) <= DATEADD(day, 1, @t)"
+                        + Iz("j") + Aktivan("j"), "@t", m.Primljeno))
+                    using (var rd = cmd.ExecuteReader())
+                        while (rd.Read())
+                            if (brojevi.Contains(NormOznaka(rd.GetString(2)))) vezani.Add((rd.GetInt32(0), rd.GetDateTime(1)));
+                    if (PosaoPoVezanomBrojuVoza(vezani, m.Primljeno) is int vj)
                         return (vj, "broj voza " + string.Join("/", brojevi) + " već vezan za posao (tekući obrt)", new List<string>());
+                    foreach (var j in vezani.Select(x => x.job).Distinct().Take(5)) kandidati.Add("posao " + j + ": broj voza već vezan (događaj)");
                 }
             }
 
@@ -253,7 +258,9 @@ WHERE j.Kreirano >= DATEADD(day, -20, @t) AND j.Kreirano <= DATEADD(day, 1, @t) 
             var l = (vezani ?? Enumerable.Empty<(int, DateTime)>()).ToList();
             var poslovi = l.Select(x => x.job).Distinct().ToList();
             if (poslovi.Count != 1) return null;
-            return IstiObrt(l.Max(x => x.kreirano), primljeno) ? poslovi[0] : (int?)null;
+            // code-review 3.3.12: šatl (B11) – isti broj voza posle 4 dana je drugi obrt
+            var posl = l.Max(x => x.kreirano);
+            return posl >= primljeno.AddDays(-4) && posl <= primljeno.AddDays(1) ? poslovi[0] : (int?)null;
         }
 
         /// <summary>v3.3.8 (W9): posao je iz tekućeg obrta – menjan/otvoren u poslednjih 7 dana pre maila (ili do dan posle).</summary>

@@ -459,9 +459,10 @@ WHERE ID IS NOT NULL GROUP BY ID";
                 string Osn(string norm) => Regex.Replace(norm ?? "", @" GR$", "");
                 // v3.3.12 (R-L433, arhiva „Lukavac“ 26.11.): tekst je tačan naziv druge stanice (463 Lukavac, BiH) koju je isključio filter države –
                 // pravilo reči tada ne bira drugu stanicu sličnog naziva (762 Lukavac Kolubarski), polje ostaje prazno uz napomenu
-                var tekstNorm = Varijante(tekst).Select(Slicnost.Stanica).Where(n => n.Length >= 2).ToList();
-                var tacnaDruga = poRec.Count == 0 ? null
-                    : s.Stanice.FirstOrDefault(x => tekstNorm.Contains(x.Norm) && Osn(x.Norm) != Osn(vrhS[0].st.Norm));
+                // code-review 3.3.12: samo ceo tekst (ne deo „X / Y“) i samo stanica koja ovde nije dozvoljena (filter ili druga država)
+                var tekstNorm = Slicnost.Stanica(tekst ?? "");
+                var tacnaDruga = poRec.Count == 0 || tekstNorm.Length < 2 ? null
+                    : s.Stanice.FirstOrDefault(x => x.Norm == tekstNorm && Osn(x.Norm) != Osn(vrhS[0].st.Norm) && (!dozvoljena(x) || !drT.Contains(x.Drzava)));
                 if (tacnaDruga != null)
                 {
                     p.Napomena = "najbliži naziv ispod praga " + PragStanice.ToString("0.00", CultureInfo.InvariantCulture) + " – tekst je tačan naziv stanice "

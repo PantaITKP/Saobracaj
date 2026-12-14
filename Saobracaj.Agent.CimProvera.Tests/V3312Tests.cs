@@ -29,6 +29,9 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.IsNull(UpisUBazu.PosaoPoVezanomBrojuVoza(new List<(int, DateTime)> { (1731, prim.AddHours(-3)), (1800, prim.AddDays(-1)) }, prim), "dva posla – šatl, nije jedan");
             Assert.IsNull(UpisUBazu.PosaoPoVezanomBrojuVoza(new List<(int, DateTime)> { (1731, prim.AddDays(-9)) }, prim), "poslednja veza starija od 7 dana – drugi obrt istog broja");
             Assert.IsNull(UpisUBazu.PosaoPoVezanomBrojuVoza(new List<(int, DateTime)>(), prim));
+            // code-review 3.3.12 (R-L434): šatl B11 – isti broj voza posle 4 dana je drugi obrt (ranije 7 dana)
+            Assert.IsNull(UpisUBazu.PosaoPoVezanomBrojuVoza(new List<(int, DateTime)> { (1731, prim.AddDays(-5)) }, prim), "5 dana – drugi obrt šatla");
+            Assert.AreEqual(1731, UpisUBazu.PosaoPoVezanomBrojuVoza(new List<(int, DateTime)> { (1731, prim.AddDays(-3.5)) }, prim));
         }
 
         // ------------------------------------------------------------------------------------------- Y3 / #154 – razlog predloga 2450 + 2451
