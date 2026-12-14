@@ -10,6 +10,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using Saobracaj.Tema;
+using Saobracaj.Lokalizacija;
 using Saobracaj.Tema.Controls;
 
 namespace Saobracaj.Sifarnici
@@ -269,7 +270,7 @@ namespace Saobracaj.Sifarnici
                 float y = brend.Y + 30 + 22;
                 float visina = Linija(podnaslov);
                 g.FillRectangle(crta, brend.X, y + visina / 2 - .5f, 44, 1);
-                Pisi(g, "ŽELEZNIČKI PREVOZ TERETA · SRBIJA", podnaslov, bela, brend.X + 44 + 12, Osnova(podnaslov, y, visina), 12 * .06f);
+                Pisi(g, Jezik.T("ŽELEZNIČKI PREVOZ TERETA · SRBIJA"), podnaslov, bela, brend.X + 44 + 12, Osnova(podnaslov, y, visina), 12 * .06f);
 
                 // FreightMind: 64px, line-height 1.05, letter-spacing -.02em.
                 y += visina + 22;
@@ -303,15 +304,15 @@ namespace Saobracaj.Sifarnici
                 float x = kartica.X + 1 + 36;
                 float y = kartica.Y + 1 + 32;
                 Font naslov = Naslovna(28);
-                Pisi(g, "Logovanje", naslov, bela, x, Osnova(naslov, y, Linija(naslov)));
+                Pisi(g, Jezik.T("Logovanje"), naslov, bela, x, Osnova(naslov, y, Linija(naslov)));
                 y += Linija(naslov) + 8;
                 Font pozdrav = Tekstualna(14);
-                Pisi(g, Pozdrav() + " — šta prevozimo danas?", pozdrav, bleda, x, Osnova(pozdrav, y, Linija(pozdrav)));
+                Pisi(g, Jezik.F("{0} — šta prevozimo danas?", Jezik.T(Pozdrav())), pozdrav, bleda, x, Osnova(pozdrav, y, Linija(pozdrav)));
 
                 Font oznaka = Tekstualna(12, FontStyle.Bold);
                 float visinaOznake = Linija(oznaka);
-                Pisi(g, "KORISNIK", oznaka, bela, x, Osnova(oznaka, okvirKorisnik.Y - 8 - visinaOznake, visinaOznake), 12 * .06f);
-                Pisi(g, "LOZINKA", oznaka, bela, x, Osnova(oznaka, okvirLozinka.Y - 8 - visinaOznake, visinaOznake), 12 * .06f);
+                Pisi(g, Jezik.T("KORISNIK"), oznaka, bela, x, Osnova(oznaka, okvirKorisnik.Y - 8 - visinaOznake, visinaOznake), 12 * .06f);
+                Pisi(g, Jezik.T("LOZINKA"), oznaka, bela, x, Osnova(oznaka, okvirLozinka.Y - 8 - visinaOznake, visinaOznake), 12 * .06f);
 
                 CrtajPolje(g, okvirKorisnik, Ikona.Korisnik);
                 CrtajPolje(g, okvirLozinka, Ikona.Brava);
@@ -383,18 +384,18 @@ namespace Saobracaj.Sifarnici
             txtPassword.SetBounds(lozinka.X + levoUnosa, lozinka.Y + (lozinka.Height - txtPassword.Height) / 2,
                 lozinka.Width - levoUnosa - oko - (int)Math.Round(8 * k), txtPassword.Height);
 
-            okoLozinke = new IkonaDugme(Ikona.Oko, "Prikaži lozinku") { Parent = this, Podloga = podlogaLozinka, BojaIkone = Color.White };
+            okoLozinke = new IkonaDugme(Ikona.Oko, Jezik.T("Prikaži lozinku")) { Parent = this, Podloga = podlogaLozinka, BojaIkone = Color.White };
             okoLozinke.Bounds = new Rectangle(lozinka.Right - (int)Math.Round(4 * k) - oko, lozinka.Y + (int)Math.Round(2 * k), oko, oko);
             okoLozinke.Click += (s, e) =>
             {
                 txtPassword.UseSystemPasswordChar = !txtPassword.UseSystemPasswordChar;
-                okoLozinke.AccessibleName = txtPassword.UseSystemPasswordChar ? "Prikaži lozinku" : "Sakrij lozinku";
+                okoLozinke.AccessibleName = Jezik.T(txtPassword.UseSystemPasswordChar ? "Prikaži lozinku" : "Sakrij lozinku");
             };
 
             // PRIJAVA: papir, tekst KP duboka, na hover belo i strelica 3 px udesno.
             int mera = (int)Math.Round(16 * k), pomak = (int)Math.Round(3 * k);
             button1.Parent = this;
-            button1.Text = "PRIJAVA";
+            button1.Text = Jezik.T("PRIJAVA");
             button1.Font = Tekstualna(15 * k, FontStyle.Bold);
             button1.Style.BackColor = Papir;
             button1.Style.ForeColor = KpDuboka;
@@ -415,10 +416,10 @@ namespace Saobracaj.Sifarnici
             button1.Bounds = UPikselima(new RectangleF(okvirLozinka.X, okvirLozinka.Bottom + 20 + 8, okvirLozinka.Width, 50));
 
             // Dugmad prozora: 36 × 28, gore 12, desno 16, razmak 4.
-            var zatvori = new IkonaDugme(Ikona.Zatvori, "Zatvori") { Parent = this };
+            var zatvori = new IkonaDugme(Ikona.Zatvori, Jezik.T("Zatvori")) { Parent = this };
             zatvori.Bounds = UPikselima(new RectangleF(SirinaDizajna - 16 - 36, 12, 36, 28));
             zatvori.Click += (s, e) => Close();
-            var umanji = new IkonaDugme(Ikona.Minus, "Umanji prozor") { Parent = this };
+            var umanji = new IkonaDugme(Ikona.Minus, Jezik.T("Umanji prozor")) { Parent = this };
             umanji.Bounds = UPikselima(new RectangleF(SirinaDizajna - 16 - 36 - 4 - 36, 12, 36, 28));
             umanji.Click += (s, e) => WindowState = FormWindowState.Minimized;
             foreach (var dugme in new[] { zatvori, umanji })
@@ -432,8 +433,61 @@ namespace Saobracaj.Sifarnici
             txtPassword.Enter += (s, e) => PostaviFokus(2);
             txtPassword.Leave += (s, e) => PostaviFokus(0);
 
+            PostaviIzborJezika();
+
             // Kontrole kartice se pojavljuju tek kad kartica završi ulazak.
             PrikaziKontrole(!animacije);
+        }
+
+        // Izbor jezika (SR / EN / SK) u gornjem levom uglu; pamti se za sledeće pokretanje.
+        private void PostaviIzborJezika()
+        {
+            var dugmad = new List<Button>();
+            Action oznaci = () =>
+            {
+                foreach (Button b in dugmad)
+                {
+                    bool izabran = (Jezici)b.Tag == Jezik.Trenutni;
+                    b.BackColor = izabran ? Papir : KpDuboka;
+                    b.ForeColor = izabran ? KpDuboka : Color.White;
+                }
+            };
+            float x = 16;
+            foreach (Jezici jezik in new[] { Jezici.Srpski, Jezici.Engleski, Jezici.Slovacki })
+            {
+                var b = new Button
+                {
+                    Parent = this,
+                    Text = Jezik.Kod(jezik),
+                    Tag = jezik,
+                    FlatStyle = FlatStyle.Flat,
+                    UseVisualStyleBackColor = false,
+                    Font = Tekstualna(12 * k, FontStyle.Bold),
+                    Cursor = Cursors.Hand,
+                    AccessibleName = "Jezik " + Jezik.Kod(jezik),
+                    Bounds = UPikselima(new RectangleF(x, 12, 40, 28))
+                };
+                b.FlatAppearance.BorderColor = Papir;
+                b.Click += (s, e) =>
+                {
+                    Jezik.Postavi((Jezici)((Button)s).Tag);
+                    oznaci();
+                    PrimeniJezik();
+                };
+                dugmad.Add(b);
+                x += 44;
+            }
+            oznaci();
+        }
+
+        private void PrimeniJezik()
+        {
+            slojBrenda.Dispose();
+            slojKartice.Dispose();
+            NapraviSlojBrenda();
+            NapraviSlojKartice();
+            button1.Text = Jezik.T("PRIJAVA");
+            Invalidate();
         }
 
         private Bitmap Strelica(int mera, int rezerva, int pomak)

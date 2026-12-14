@@ -427,6 +427,7 @@ namespace Saobracaj.Planiranje.Kontrole
         // Zaglavlje kolone levo: naslov, strelica sortiranja i oznaka filtera (▼ je istaknut kad je kolona filtrirana).
         private void NacrtajZaglavljeKolone(Graphics g, int kolona, string tekst, int x, int sirina, Font naslov, Brush sporedni)
         {
+            tekst = Saobracaj.Lokalizacija.Jezik.T(tekst);
             if (KlikZaglavlja == null)
             {
                 g.DrawString(tekst, naslov, sporedni, x + Theme.Dp(6), VrhNaslovaKolone);

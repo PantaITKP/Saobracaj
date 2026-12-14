@@ -253,9 +253,9 @@ namespace Saobracaj.Planiranje.Kontrole
             using (var danas = new SolidBrush(Theme.RozeNaBordo))
             using (var linija = new Pen(Theme.Linija))
             {
-                TextRenderer.DrawText(g, "Osoba", Podebljan, new Rectangle(Theme.Dp(6), 0, SirinaNaziva, VisinaZaglavlja), Theme.TekstSporedni,
+                TextRenderer.DrawText(g, Saobracaj.Lokalizacija.Jezik.T("Osoba"), Podebljan, new Rectangle(Theme.Dp(6), 0, SirinaNaziva, VisinaZaglavlja), Theme.TekstSporedni,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
-                TextRenderer.DrawText(g, "Radni h", Font, new Rectangle(SirinaNaziva - SirinaDesno - Theme.Dp(4), 0, SirinaDesno, VisinaZaglavlja), Theme.TekstSporedni,
+                TextRenderer.DrawText(g, Saobracaj.Lokalizacija.Jezik.T("Radni h"), Font, new Rectangle(SirinaNaziva - SirinaDesno - Theme.Dp(4), 0, SirinaDesno, VisinaZaglavlja), Theme.TekstSporedni,
                     TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
 
                 float sirinaDana = poSatu * 24;

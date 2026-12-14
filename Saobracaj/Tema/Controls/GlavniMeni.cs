@@ -4,6 +4,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Linq;
 using System.Windows.Forms;
+using Saobracaj.Lokalizacija;
 
 namespace Saobracaj.Tema.Controls
 {
@@ -29,7 +30,7 @@ namespace Saobracaj.Tema.Controls
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.UserPaint, true);
             Width = Siroko;
             Dock = DockStyle.Left;
-            skupi = new ModulDugme("Skupi meni", Ikona.Levo) { Parent = this, Tiho = true };
+            skupi = new ModulDugme(Jezik.T("Skupi meni"), Ikona.Levo) { Parent = this, Tiho = true };
             skupi.Click += (s, e) => Prebaci();
         }
 
@@ -52,7 +53,7 @@ namespace Saobracaj.Tema.Controls
         {
             skupljen = !skupljen;
             skupi.Ikona = skupljen ? Ikona.Desno : Ikona.Levo;
-            skupi.Text = skupljen ? "Proširi meni" : "Skupi meni";
+            skupi.Text = Jezik.T(skupljen ? "Proširi meni" : "Skupi meni");
             animacija?.Dispose();
             int od = Width;
             int cilj = skupljen ? Usko : Siroko;
@@ -221,23 +222,23 @@ namespace Saobracaj.Tema.Controls
             Height = Theme.Dp(306);
 
             isecakPretrage.Parent = this;
-            pretraga = new TextBox { Parent = isecakPretrage, BorderStyle = BorderStyle.None, Font = Theme.Tekstualni(10.5f), ForeColor = Color.White, AccessibleName = "Pretraga formi" };
-            nagovestaj = new Label { Parent = isecakPretrage, Text = "Pretraži forme…", Font = Theme.Tekstualni(10.5f), ForeColor = Theme.RozeNaBordo, AutoSize = true, BackColor = Color.Transparent };
+            pretraga = new TextBox { Parent = isecakPretrage, BorderStyle = BorderStyle.None, Font = Theme.Tekstualni(10.5f), ForeColor = Color.White, AccessibleName = Jezik.T("Pretraga formi") };
+            nagovestaj = new Label { Parent = isecakPretrage, Text = Jezik.T("Pretraži forme…"), Font = Theme.Tekstualni(10.5f), ForeColor = Theme.RozeNaBordo, AutoSize = true, BackColor = Color.Transparent };
             nagovestaj.BringToFront();
             nagovestaj.Click += (s, e) => pretraga.Focus();
             pretraga.TextChanged += (s, e) => nagovestaj.Visible = pretraga.TextLength == 0;
             osvezavanje.Parent = this;
 
-            nazad = new NavDugme(Ikona.StrelicaLevo, "Nazad") { Parent = this, Enabled = false };
-            napred = new NavDugme(Ikona.StrelicaDesno, "Napred") { Parent = this, Enabled = false };
-            meni = new NavDugme(Ikona.Kuca, "Povratak na meni") { Parent = this, Enabled = false };
-            ostale = new NavDugme(Ikona.Dole, "Ostale otvorene forme") { Parent = this, Visible = false };
+            nazad = new NavDugme(Ikona.StrelicaLevo, Jezik.T("Nazad")) { Parent = this, Enabled = false };
+            napred = new NavDugme(Ikona.StrelicaDesno, Jezik.T("Napred")) { Parent = this, Enabled = false };
+            meni = new NavDugme(Ikona.Kuca, Jezik.T("Povratak na meni")) { Parent = this, Enabled = false };
+            ostale = new NavDugme(Ikona.Dole, Jezik.T("Ostale otvorene forme")) { Parent = this, Visible = false };
             nazad.Click += (s, e) => Nazad?.Invoke(this, EventArgs.Empty);
             napred.Click += (s, e) => Napred?.Invoke(this, EventArgs.Empty);
             meni.Click += (s, e) => NaMeni?.Invoke(this, EventArgs.Empty);
             ostale.Click += (s, e) => PrikaziOstale();
-            savet.SetToolTip(meni, "Povratak na meni (Alt+Home)");
-            savet.SetToolTip(ostale, "Ostale otvorene forme");
+            savet.SetToolTip(meni, Jezik.T("Povratak na meni (Alt+Home)"));
+            savet.SetToolTip(ostale, Jezik.T("Ostale otvorene forme"));
             korisnikSat = new KorisnikSat(korisnik) { Parent = this };
         }
 
@@ -259,8 +260,8 @@ namespace Saobracaj.Tema.Controls
             nazad.Enabled = opisNazad != null;
             napred.Enabled = opisNapred != null;
             meni.Enabled = meniDostupan;
-            savet.SetToolTip(nazad, opisNazad == null ? "Nazad (Alt+←)" : "Nazad: " + opisNazad + " (Alt+←)");
-            savet.SetToolTip(napred, opisNapred == null ? "Napred (Alt+→)" : "Napred: " + opisNapred + " (Alt+→)");
+            savet.SetToolTip(nazad, opisNazad == null ? Jezik.T("Nazad (Alt+←)") : Jezik.T("Nazad") + ": " + opisNazad + " (Alt+←)");
+            savet.SetToolTip(napred, opisNapred == null ? Jezik.T("Napred (Alt+→)") : Jezik.T("Napred") + ": " + opisNapred + " (Alt+→)");
         }
 
         public void PostaviForme(IEnumerable<KeyValuePair<Form, string>> forme, Form aktivna)
@@ -279,7 +280,7 @@ namespace Saobracaj.Tema.Controls
                 var tab = new TabForme(f.Key, f.Value) { Parent = this, Aktivna = f.Key == aktivna };
                 tab.Izabrana += (s, e) => FormaIzabrana?.Invoke(this, tab.Forma);
                 tab.Zatvori += (s, e) => FormaZatvori?.Invoke(this, tab.Forma);
-                savet.SetToolTip(tab, f.Value + " (srednji taster ili Ctrl+F4 zatvara)");
+                savet.SetToolTip(tab, Jezik.F("{0} (srednji taster ili Ctrl+F4 zatvara)", f.Value));
                 tabovi.Add(tab);
             }
             // Bez jezičaka traka prikazuje putanju, pa se pozadina crta ponovo.
@@ -349,7 +350,7 @@ namespace Saobracaj.Tema.Controls
 
         public void PostaviAzurirano(string tekst)
         {
-            osvezavanje.Text = tekst;
+            osvezavanje.Text = Jezik.T(tekst);
             Rasporedi();
         }
 
@@ -520,7 +521,7 @@ namespace Saobracaj.Tema.Controls
                         g.DrawString(modul.ToUpper(), Theme.Tekstualni(8.5f, true), c, LevoDesno + Theme.Dp(54), Theme.Dp(91));
                     g.DrawString(modul, Theme.Naslovni(26f), Brushes.White, LevoDesno - Theme.Dp(6), Theme.Dp(108));
                     using (var c = new SolidBrush(Theme.SvetloNaBordo))
-                        g.DrawString("Izaberite formu iz grupa ispod ili pokrenite neku od čestih radnji.", Theme.Tekstualni(11f), c, LevoDesno - Theme.Dp(2), Theme.Dp(160));
+                        g.DrawString(Jezik.T("Izaberite formu iz grupa ispod ili pokrenite neku od čestih radnji."), Theme.Tekstualni(11f), c, LevoDesno - Theme.Dp(2), Theme.Dp(160));
                 }
             }
             isecakPretrage.BackColor = boja;

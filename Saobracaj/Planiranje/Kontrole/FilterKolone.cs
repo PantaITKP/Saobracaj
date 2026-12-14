@@ -24,7 +24,7 @@ namespace Saobracaj.Planiranje.Kontrole
             var panel = new Panel { Size = new Size(Theme.Dp(250), Theme.Dp(380)), BackColor = Color.White, Padding = new Padding(Theme.Dp(8)), Font = Theme.Tekstualni(9f) };
             Func<string, Button> dugme = t =>
             {
-                var b = new Button { Text = t, Dock = DockStyle.Top, Height = Theme.Dp(28), TextAlign = ContentAlignment.MiddleLeft };
+                var b = new Button { Text = Saobracaj.Lokalizacija.Jezik.T(t), Dock = DockStyle.Top, Height = Theme.Dp(28), TextAlign = ContentAlignment.MiddleLeft };
                 ThemeApplier.StilDugmeta(b, false);
                 return b;
             };
@@ -33,8 +33,8 @@ namespace Saobracaj.Planiranje.Kontrole
             var pretraga = new TextBox { Dock = DockStyle.Top };
             var lista = new CheckedListBox { Dock = DockStyle.Fill, CheckOnClick = true, IntegralHeight = false, BorderStyle = BorderStyle.FixedSingle };
             var dno = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = Theme.Dp(38), FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(0, Theme.Dp(6), 0, 0) };
-            var otkazi = new Button { Text = "Otkaži", AutoSize = true };
-            var uRedu = new Button { Text = "U redu", AutoSize = true };
+            var otkazi = new Button { Text = Saobracaj.Lokalizacija.Jezik.T("Otkaži"), AutoSize = true };
+            var uRedu = new Button { Text = Saobracaj.Lokalizacija.Jezik.T("U redu"), AutoSize = true };
             ThemeApplier.StilDugmeta(otkazi, false);
             ThemeApplier.StilDugmeta(uRedu, true);
             dno.Controls.Add(otkazi);
@@ -95,7 +95,7 @@ namespace Saobracaj.Planiranje.Kontrole
             panel.Controls.Add(lista);
             panel.Controls.Add(new Panel { Dock = DockStyle.Top, Height = Theme.Dp(6) });
             panel.Controls.Add(pretraga);
-            panel.Controls.Add(new Label { Text = "Pretraga", Dock = DockStyle.Top, Height = Theme.Dp(20), ForeColor = Theme.TekstSporedni });
+            panel.Controls.Add(new Label { Text = Saobracaj.Lokalizacija.Jezik.T("Pretraga"), Dock = DockStyle.Top, Height = Theme.Dp(20), ForeColor = Theme.TekstSporedni });
             if (sakrijKolonu != null) panel.Controls.Add(sakrijKolonu);
             panel.Controls.Add(opadajuce);
             panel.Controls.Add(rastuce);

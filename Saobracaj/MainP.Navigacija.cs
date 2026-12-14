@@ -5,6 +5,7 @@ using System.Linq;
 using System.Windows.Forms;
 using Saobracaj.Tema;
 using Saobracaj.Tema.Controls;
+using Saobracaj.Lokalizacija;
 
 namespace Saobracaj
 {
@@ -99,6 +100,8 @@ namespace Saobracaj
             SaziZaglavlje(forma);
             forma.Load += (s, e) => SaziZaglavlje(forma);
             domacinForme.Controls.Add(forma);
+            // Naziv je vec odredjen, pa prevod ne menja identitet forme.
+            Prevodilac.Primeni(forma);
             forma.FormClosed += (s, e) => FormaZatvorena(forma);
             forma.Disposed += (s, e) => FormaZatvorena(forma);
             otvorene.Add(o2);
@@ -116,8 +119,8 @@ namespace Saobracaj
         private static string NaslovProzora(OtvorenaForma o)
         {
             GlavaForme glava = o.Forma.Controls.OfType<GlavaForme>().FirstOrDefault();
-            if (glava == null) return o.Naziv;
-            return string.IsNullOrWhiteSpace(glava.Putanja) ? glava.Naslov : glava.Naslov + "  —  " + glava.Putanja;
+            if (glava == null) return Jezik.T(o.Naziv);
+            return string.IsNullOrWhiteSpace(glava.Putanja) ? Jezik.T(glava.Naslov) : Jezik.T(glava.Naslov) + "  —  " + Jezik.T(glava.Putanja);
         }
 
         // Naslov bez prefiksa programa („Kombinovani prevoz - Stanice“ → „Stanice“), za forme otvorene van kartica.
@@ -191,7 +194,7 @@ namespace Saobracaj
             o.Forma.BringToFront();
             dashboard.Visible = false;
             grupeMenija.Visible = false;
-            hero.PostaviModul(moduliMenija[o.Modul].Naziv);
+            hero.PostaviModul(Jezik.T(moduliMenija[o.Modul].Naziv));
             hero.Sazet = true;
             hero.Visible = true;
             Text = NaslovProzora(o);
@@ -201,8 +204,8 @@ namespace Saobracaj
 
         private string NazivStranice(Stranica s)
         {
-            if (s.Forma == null) return moduliMenija[s.Modul].Naziv;
-            return otvorene.Find(o => o.Forma == s.Forma)?.Naziv ?? s.Forma.Text;
+            if (s.Forma == null) return Jezik.T(moduliMenija[s.Modul].Naziv);
+            return Jezik.T(otvorene.Find(o => o.Forma == s.Forma)?.Naziv ?? s.Forma.Text);
         }
 
         private void OsveziNavigaciju()
@@ -211,7 +214,7 @@ namespace Saobracaj
                 pozicija > 0 ? NazivStranice(istorija[pozicija - 1]) : null,
                 pozicija < istorija.Count - 1 ? NazivStranice(istorija[pozicija + 1]) : null,
                 prikazanaForma != null);
-            hero.PostaviForme(otvorene.Select(o => new KeyValuePair<Form, string>(o.Forma, o.Naziv)), prikazanaForma);
+            hero.PostaviForme(otvorene.Select(o => new KeyValuePair<Form, string>(o.Forma, Jezik.T(o.Naziv))), prikazanaForma);
         }
 
         // Zatvorena forma nestaje iz istorije; ako se ona videla, prikazuje se prethodna stranica.

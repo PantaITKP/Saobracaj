@@ -8,6 +8,7 @@ using System.Windows.Forms;
 using Saobracaj.Planiranje.Modeli;
 using Saobracaj.Planiranje.Pravila;
 using Saobracaj.Tema;
+using MessageBox = Saobracaj.Lokalizacija.Poruka;
 
 namespace Saobracaj.Planiranje.Forme
 {

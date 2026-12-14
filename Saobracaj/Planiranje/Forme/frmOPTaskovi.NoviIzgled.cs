@@ -120,6 +120,7 @@ namespace Saobracaj.Planiranje.Forme
             dtDo.Width = Theme.Dp(110);
             // Redosled stavki prati FilterTaskova.
             cboFilter.Items.AddRange(new object[] { "Svi", "Otvoreni", "Otvoreni danas", "Kasne" });
+            Saobracaj.Lokalizacija.Prevodilac.Lista(cboFilter, cboStatus);
             cboFilter.SelectedIndex = 0;
             cboFilter.Width = Theme.Dp(130);
             cboStatus.Items.Add("Svi statusi");

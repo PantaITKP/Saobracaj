@@ -21,6 +21,7 @@ namespace Saobracaj
             EnsureIe11Emulation();
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            Saobracaj.Lokalizacija.Prevodilac.Ukljuci();
             Application.Run(new Sifarnici.frmLogovanje());
         }
 

@@ -1539,6 +1539,9 @@
       <DesignTime>True</DesignTime>
       <DependentUpon>Perftech_BeogradDataSet9.xsd</DependentUpon>
     </Compile>
+    <Compile Include="Lokalizacija\Jezik.cs" />
+    <Compile Include="Lokalizacija\Poruka.cs" />
+    <Compile Include="Lokalizacija\Prevodilac.cs" />
     <Compile Include="Program.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
     <Compile Include="PropertyGridForm.cs">
@@ -3490,6 +3493,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Tema\Fontovi\DMSans-Italic.ttf">
       <LogicalName>Saobracaj.Tema.Fontovi.DMSans-Italic.ttf</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Lokalizacija\prevodi.tsv">
+      <LogicalName>Saobracaj.Lokalizacija.prevodi.tsv</LogicalName>
     </EmbeddedResource>
     <EmbeddedResource Include="Tema\Slike\lokomotiva-480.png">
       <LogicalName>Saobracaj.Tema.Slike.lokomotiva-480.png</LogicalName>

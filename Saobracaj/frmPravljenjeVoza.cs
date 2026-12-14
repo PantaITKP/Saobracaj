@@ -12,6 +12,7 @@ using System.Data.SqlClient;
 using System.Configuration;
 
 using Microsoft.Reporting.WinForms;
+using MessageBox = Saobracaj.Lokalizacija.Poruka;
 
 namespace Saobracaj
 {

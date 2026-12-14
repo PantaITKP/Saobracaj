@@ -3,6 +3,7 @@ using System.Data;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using MessageBox = Saobracaj.Lokalizacija.Poruka;
 
 namespace Saobracaj.Agenti_jobs
 {

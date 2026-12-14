@@ -132,6 +132,7 @@ namespace Saobracaj.Planiranje.Forme
             // ---------- 3. Dole: dijagram (samo primer, ništa se ne čuva) ----------
             var kartDijagram = new KarticaPolja("Dijagram – primer za narednih 7 ili 30 dana");
             cmbDana.Items.AddRange(new object[] { "7 dana", "30 dana" });
+            Saobracaj.Lokalizacija.Prevodilac.Lista(cmbDana);
             cmbDana.SelectedIndex = 0;
             cmbDana.SelectedIndexChanged += (s, e) => Preracunaj();
             kartDijagram.Polje(new Label { Text = "Dana" }, cmbDana);
@@ -500,7 +501,7 @@ namespace Saobracaj.Planiranje.Forme
             PrikazTurnusa.NacrtajKvadrat(e.Graphics, kvadrat, tip, Theme.LinijaHover);
             bool izabrana = (e.State & DataGridViewElementStates.Selected) != 0;
             var tekst = new Rectangle(kvadrat.Right + Theme.Dp(5), e.CellBounds.Top, Math.Max(0, e.CellBounds.Width - k - Theme.Dp(30)), e.CellBounds.Height);
-            TextRenderer.DrawText(e.Graphics, naziv, e.CellStyle.Font, tekst,
+            TextRenderer.DrawText(e.Graphics, Saobracaj.Lokalizacija.Jezik.T(naziv), e.CellStyle.Font, tekst,
                 izabrana ? e.CellStyle.SelectionForeColor : e.CellStyle.ForeColor,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
             e.Handled = true;
@@ -522,7 +523,7 @@ namespace Saobracaj.Planiranje.Forme
                 foreach (char t in TurnusStavke.Tipovi)
                 {
                     // Smena po izboru: šrafirano, isprekidan okvir (na dijagramu u boji izabrane varijante).
-                    string naziv = t == 'I' ? "Smena po izboru (D/N)" : TurnusStavke.NazivTipa(t);
+                    string naziv = Saobracaj.Lokalizacija.Jezik.T(t == 'I' ? "Smena po izboru (D/N)" : TurnusStavke.NazivTipa(t));
                     PrikazTurnusa.NacrtajKvadrat(e.Graphics, new Rectangle(x, 5, 14, 12), t, Theme.LinijaHover);
                     TextRenderer.DrawText(e.Graphics, naziv, Font, new Point(x + 18, 3), ForeColor);
                     x += 18 + TextRenderer.MeasureText(naziv, Font).Width + 14;

@@ -12,6 +12,7 @@ using System.Data.SqlClient;
 using System.Configuration;
 using System.Globalization;
 using System.IO;
+using MessageBox = Saobracaj.Lokalizacija.Poruka;
 
 namespace Saobracaj.Sifarnici
 {

@@ -266,7 +266,7 @@ namespace Saobracaj.Planiranje.Forme
             if (rel.Count < 2) lblKm.Text = "Km: izaberite stanice 1 i 3 (jedan pravac) ili 1, 2 i 3 (dva pravca), klikom na mapi ili u poljima.";
             else lblKm.Text = "Km: " + km.OpisOba + "  ·  " + PonudeArtikal.Relacija(rel) + OpisIzboraRute(km)
                 + (PonudeArtikal.Upozorenje(rel) is string u ? Environment.NewLine + u : "");
-            oblacic.SetToolTip(lblKm, km == null ? "" : OpisKomercijalnog(km));
+            oblacic.SetToolTip(lblKm, km == null ? "" : Saobracaj.Lokalizacija.Jezik.T(OpisKomercijalnog(km)));
         }
 
         private KmPonude Km(List<StanicaPonude> rel, bool dvaPravca)

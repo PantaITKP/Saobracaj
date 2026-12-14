@@ -28,6 +28,7 @@ namespace Saobracaj.Planiranje.Forme
             izgled.Mreza.MaxKolona = 1;
 
             cboVrsta.Items.AddRange(new object[] { "Nedeljni", "Operativni" });
+            Saobracaj.Lokalizacija.Prevodilac.Lista(cboVrsta);
             cboVrsta.SelectedIndex = Vrsta == VrstaPlana.Operativni ? 1 : 0;
             cboVrsta.SelectedIndexChanged += (s, e) =>
             {
@@ -110,8 +111,8 @@ namespace Saobracaj.Planiranje.Forme
             using (var s = new SolidBrush(izabran ? e.ForeColor : Theme.TekstSporedni))
             using (var f = new StringFormat { Trimming = StringTrimming.EllipsisCharacter })
             {
-                e.Graphics.DrawString(n.Naslov, Theme.Tekstualni(9f, true), t, e.Bounds.X + Theme.Dp(18), e.Bounds.Y + Theme.Dp(3));
-                e.Graphics.DrawString(n.Opis, Theme.Tekstualni(8.5f), s, new RectangleF(e.Bounds.X + Theme.Dp(18), e.Bounds.Y + Theme.Dp(20), e.Bounds.Width - Theme.Dp(22), Theme.Dp(26)), f);
+                e.Graphics.DrawString(Saobracaj.Lokalizacija.Jezik.T(n.Naslov), Theme.Tekstualni(9f, true), t, e.Bounds.X + Theme.Dp(18), e.Bounds.Y + Theme.Dp(3));
+                e.Graphics.DrawString(Saobracaj.Lokalizacija.Jezik.T(n.Opis), Theme.Tekstualni(8.5f), s, new RectangleF(e.Bounds.X + Theme.Dp(18), e.Bounds.Y + Theme.Dp(20), e.Bounds.Width - Theme.Dp(22), Theme.Dp(26)), f);
             }
         }
     }

@@ -8,6 +8,7 @@ using Saobracaj.Planiranje.Kontrole;
 using Saobracaj.Planiranje.Podaci;
 using Saobracaj.Planiranje.Pravila;
 using Saobracaj.Tema;
+using MessageBox = Saobracaj.Lokalizacija.Poruka;
 
 namespace Saobracaj.Planiranje.Forme
 {

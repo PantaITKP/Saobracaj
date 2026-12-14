@@ -5,6 +5,7 @@ using System.Linq;
 using System.Windows.Forms;
 using Saobracaj.Tema;
 using Saobracaj.Tema.Controls;
+using Saobracaj.Lokalizacija;
 
 namespace Saobracaj
 {
@@ -64,12 +65,13 @@ namespace Saobracaj
 
             bocniMeni = new SideMenu(Korisnik);
             foreach (ModulMenija m in moduliMenija)
-                bocniMeni.DodajModul(m.Naziv, m.Ikona);
+                bocniMeni.DodajModul(Jezik.T(m.Naziv), m.Ikona);
             bocniMeni.ModulIzabran += (s, i) => PrikaziModul(i);
 
             hero = new HeroMeni(Korisnik);
             // Stare prečice (Novi radni nalog, Centralna tabla, Najavljeni vozovi, Pronađi vagon) ostaju u grupama i pretrazi.
             DodajKarticeStanja();
+            DodajIzborJezika();
             PripremiNavigaciju();
             hero.Pretraga.TextChanged += (s, e) =>
             {
@@ -106,6 +108,36 @@ namespace Saobracaj
 
             PrikaziModul(DashboardModul);
             ResumeLayout(true);
+        }
+
+        // Grupa „Jezik“ u Administraciji: izbor vazi odmah za nove forme, a meni posle ponovnog pokretanja.
+        private void DodajIzborJezika()
+        {
+            ModulMenija modul = moduliMenija.Find(m => m.Naziv == toolStripTabItem7.Text);
+            if (modul == null) return;
+            var stavke = new List<ToolStripButton>();
+            foreach (var izbor in new[]
+            {
+                new { Naziv = "Srpski", Jezik = Jezici.Srpski },
+                new { Naziv = "English", Jezik = Jezici.Engleski },
+                new { Naziv = "Slovenčina", Jezik = Jezici.Slovacki }
+            })
+            {
+                var dugme = new ToolStripButton(izbor.Naziv) { DisplayStyle = ToolStripItemDisplayStyle.Text };
+                Jezici jezik = izbor.Jezik;
+                dugme.Click += (s, e) => PromeniJezik(jezik);
+                stavke.Add(dugme);
+            }
+            modul.Grupe.Add(new GrupaMenija { Naziv = "Jezik", Stavke = stavke });
+        }
+
+        private void PromeniJezik(Jezici jezik)
+        {
+            if (jezik == Jezik.Trenutni) return;
+            Jezik.Postavi(jezik);
+            if (MessageBox.Show(this, Jezik.T("Jezik je promenjen. Meni se menja posle ponovnog pokretanja programa. Pokrenuti ponovo sada?"),
+                    Jezik.T("Jezik"), MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                Application.Restart();
         }
 
         // Transport / Tabla, odmah posle Planera i DispMain-a; meni stavke čita iz ribbon-a.
@@ -213,7 +245,7 @@ namespace Saobracaj
         {
             using (var dijalog = new Form
             {
-                Text = naslov + " · lozinka",
+                Text = Jezik.T(naslov + " · lozinka"),
                 FormBorderStyle = FormBorderStyle.FixedDialog,
                 StartPosition = FormStartPosition.CenterParent,
                 MinimizeBox = false,
@@ -223,16 +255,16 @@ namespace Saobracaj
                 BackColor = Theme.Pozadina
             })
             {
-                var oznaka = new Label { Text = "Unesite lozinku:", AutoSize = true, Location = new Point(Theme.Dp(14), Theme.Dp(14)) };
+                var oznaka = new Label { Text = Jezik.T("Unesite lozinku:"), AutoSize = true, Location = new Point(Theme.Dp(14), Theme.Dp(14)) };
                 var unos = new TextBox { UseSystemPasswordChar = true, Location = new Point(Theme.Dp(14), Theme.Dp(36)), Width = Theme.Dp(292) };
-                var uRedu = new Button { Text = "U redu", DialogResult = DialogResult.OK, Location = new Point(Theme.Dp(144), Theme.Dp(76)), Size = new Size(Theme.Dp(78), Theme.Dp(28)) };
-                var odustani = new Button { Text = "Odustani", DialogResult = DialogResult.Cancel, Location = new Point(Theme.Dp(228), Theme.Dp(76)), Size = new Size(Theme.Dp(78), Theme.Dp(28)) };
+                var uRedu = new Button { Text = Jezik.T("U redu"), DialogResult = DialogResult.OK, Location = new Point(Theme.Dp(144), Theme.Dp(76)), Size = new Size(Theme.Dp(78), Theme.Dp(28)) };
+                var odustani = new Button { Text = Jezik.T("Odustani"), DialogResult = DialogResult.Cancel, Location = new Point(Theme.Dp(228), Theme.Dp(76)), Size = new Size(Theme.Dp(78), Theme.Dp(28)) };
                 dijalog.Controls.AddRange(new Control[] { oznaka, unos, uRedu, odustani });
                 dijalog.AcceptButton = uRedu;
                 dijalog.CancelButton = odustani;
                 if (dijalog.ShowDialog(this) != DialogResult.OK) return false;
                 if (unos.Text == LozinkaPonudaVrednost) return true;
-                MessageBox.Show(this, "Pogrešna lozinka.", naslov, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(this, Jezik.T("Pogrešna lozinka."), Jezik.T(naslov), MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return false;
             }
         }
@@ -341,11 +373,11 @@ namespace Saobracaj
             bocniMeni.Izaberi(indeks);
             hero.Sazet = false;
             hero.Visible = !NaDashboardu;
-            Text = "Glavni meni";
+            Text = Jezik.T("Glavni meni");
             grupeMenija.Visible = !NaDashboardu;
             dashboard.Visible = NaDashboardu;
             domacinForme.Visible = false;
-            hero.PostaviModul(moduliMenija[indeks].Naziv);
+            hero.PostaviModul(Jezik.T(moduliMenija[indeks].Naziv));
             PrikaziKarticeZaModul();
             if (hero.Pretraga.TextLength > 0 && !zadrziPretragu)
                 hero.Pretraga.Clear();
@@ -369,7 +401,7 @@ namespace Saobracaj
                 for (int i = 0; i < moduliMenija.Count; i++)
                     foreach (GrupaMenija g in moduliMenija[i].Grupe)
                     {
-                        var pogodak = g.Stavke.Where(b => BezKvacica(b.Text).Contains(trazi)).ToList();
+                        var pogodak = g.Stavke.Where(b => BezKvacica(b.Text).Contains(trazi) || BezKvacica(Jezik.T(b.Text)).Contains(trazi)).ToList();
                         if (pogodak.Count > 0)
                             grupeMenija.Dodaj(NapraviKarticu(i, moduliMenija[i].Naziv + " / " + g.Naziv, pogodak));
                     }
@@ -380,9 +412,9 @@ namespace Saobracaj
 
         private KarticaGrupe NapraviKarticu(int modul, string naziv, IEnumerable<ToolStripButton> stavke)
         {
-            var kartica = new KarticaGrupe(naziv);
+            var kartica = new KarticaGrupe(Jezik.T(naziv));
             foreach (ToolStripButton dugme in stavke)
-                kartica.Dodaj(dugme.Text, () => PokreniStavku(modul, dugme));
+                kartica.Dodaj(Jezik.T(dugme.Text), () => PokreniStavku(modul, dugme));
             return kartica;
         }
 

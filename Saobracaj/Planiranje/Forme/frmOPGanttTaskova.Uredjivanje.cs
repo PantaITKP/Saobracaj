@@ -8,6 +8,7 @@ using System.Windows.Forms;
 using Saobracaj.Planiranje.Kontrole;
 using Saobracaj.Planiranje.Podaci;
 using Saobracaj.Planiranje.Pravila;
+using ContextMenuStrip = Saobracaj.Lokalizacija.PrevedeniMeni;
 
 namespace Saobracaj.Planiranje.Forme
 {

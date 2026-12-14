@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Windows.Forms;
+using MessageBox = Saobracaj.Lokalizacija.Poruka;
 
 namespace Saobracaj.Agenti_jobs
 {

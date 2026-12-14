@@ -22,10 +22,12 @@ namespace Saobracaj.Planiranje.Forme
             izgled.Mreza.MaxKolona = 1;
 
             cboFilter.Items.AddRange(new object[] { "Svi", "Mašinovođe", "Pregledači" });
+            Saobracaj.Lokalizacija.Prevodilac.Lista(cboFilter);
             cboFilter.SelectedIndex = 0;
             cboFilter.SelectedIndexChanged += (s, e) => PrikaziKalendar();
             // Posle „Svi“ redosled prati StatusOsobe.
             cboStatus.Items.AddRange(new object[] { "Svi", "Odsutni", "Raspoređeni", "Slobodni" });
+            Saobracaj.Lokalizacija.Prevodilac.Lista(cboStatus);
             cboStatus.SelectedIndex = 0;
             cboStatus.SelectedIndexChanged += (s, e) => PrikaziKalendar();
             dtNedelja.ValueChanged += (s, e) => { var _ = Osvezi(); };

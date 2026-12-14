@@ -18,6 +18,7 @@ using Microsoft.Office.Interop.Excel;
 using GMap.NET.MapProviders;
 using System.Web.UI.WebControls;
 using System.Windows.Controls.Primitives;
+using MessageBox = Saobracaj.Lokalizacija.Poruka;
 
 namespace Saobracaj.Dokumenta
 {

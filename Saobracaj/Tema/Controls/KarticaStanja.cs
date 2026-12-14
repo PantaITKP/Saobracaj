@@ -112,7 +112,7 @@ namespace Saobracaj.Tema.Controls
             if (s == aktivniSavet) return;
             aktivniSavet = s;
             if (s == null) savet.Hide(this);
-            else savet.Show(s, this, e.X + Theme.Dp(12), e.Y + Theme.Dp(18), 6000);
+            else savet.Show(Saobracaj.Lokalizacija.Jezik.T(s), this, e.X + Theme.Dp(12), e.Y + Theme.Dp(18), 6000);
         }
 
         protected override void OnMouseUp(MouseEventArgs e)
@@ -164,15 +164,16 @@ namespace Saobracaj.Tema.Controls
 
             // Napomena (C) gore desno, pa naslov do nje.
             zonaC = Rectangle.Empty;
-            if (omogucena && !string.IsNullOrEmpty(tekstC))
+            string napomena = Saobracaj.Lokalizacija.Jezik.T(tekstC);
+            if (omogucena && !string.IsNullOrEmpty(napomena))
             {
                 Font fc = Theme.Tekstualni(8.5f, istakniC);
-                Size v = TextRenderer.MeasureText(g, tekstC, fc, Size.Empty, TextFormatFlags.NoPadding);
+                Size v = TextRenderer.MeasureText(g, napomena, fc, Size.Empty, TextFormatFlags.NoPadding);
                 zonaC = new Rectangle(Width - Theme.Dp(14) - v.Width, naslov.Y, v.Width, naslov.Height);
-                TextRenderer.DrawText(g, tekstC, fc, zonaC, istakniC ? BojaIsticanja : Theme.RozeNaBordo, zastavice);
+                TextRenderer.DrawText(g, napomena, fc, zonaC, istakniC ? BojaIsticanja : Theme.RozeNaBordo, zastavice);
                 naslov.Width = Math.Max(0, zonaC.X - Theme.Dp(8) - naslov.X);
             }
-            TextRenderer.DrawText(g, Text, Theme.Tekstualni(10f, true), naslov, bela, zastavice);
+            TextRenderer.DrawText(g, Saobracaj.Lokalizacija.Jezik.T(Text), Theme.Tekstualni(10f, true), naslov, bela, zastavice);
 
             zonaA = zonaB = Rectangle.Empty;
             if (omogucena)
@@ -193,6 +194,7 @@ namespace Saobracaj.Tema.Controls
         {
             Font fb = Theme.Naslovni(istakni ? 17f : 16f);
             Font fo = Theme.Tekstualni(8.5f, istakni);
+            opis = Saobracaj.Lokalizacija.Jezik.T(opis);
             Size vb = TextRenderer.MeasureText(g, broj, fb, Size.Empty, TextFormatFlags.NoPadding);
             Size vo = TextRenderer.MeasureText(g, opis ?? "", fo, Size.Empty, TextFormatFlags.NoPadding);
             Color boja = istakni ? BojaIsticanja : Color.White;

@@ -133,16 +133,17 @@ namespace Saobracaj.Tema.Controls
             int sredina = Height / 2;
             if (!ugradjena)
             {
-                TextRenderer.DrawText(g, putanja, Theme.Tekstualni(8.5f, true), new Point(levo, Theme.Dp(10)), Theme.RozeNaBordo);
+                TextRenderer.DrawText(g, Lokalizacija.Jezik.T(putanja), Theme.Tekstualni(8.5f, true), new Point(levo, Theme.Dp(10)), Theme.RozeNaBordo);
 
                 Font fontNaslova = Theme.Naslovni(20f);
                 Point mesto = new Point(levo - Theme.Dp(2), Theme.Dp(30));
-                TextRenderer.DrawText(g, naslov, fontNaslova, mesto, Color.White);
-                x = mesto.X + TextRenderer.MeasureText(g, naslov, fontNaslova).Width + Theme.Dp(8);
-                sredina = mesto.Y + TextRenderer.MeasureText(g, naslov, fontNaslova).Height / 2;
+                string prevedenNaslov = Lokalizacija.Jezik.T(naslov);
+                TextRenderer.DrawText(g, prevedenNaslov, fontNaslova, mesto, Color.White);
+                x = mesto.X + TextRenderer.MeasureText(g, prevedenNaslov, fontNaslova).Width + Theme.Dp(8);
+                sredina = mesto.Y + TextRenderer.MeasureText(g, prevedenNaslov, fontNaslova).Height / 2;
             }
 
-            string zapis = oznakaZapisa();
+            string zapis = Lokalizacija.Jezik.T(oznakaZapisa());
             if (!string.IsNullOrWhiteSpace(zapis))
             {
                 Font f = Theme.Tekstualni(9f, true);
@@ -161,7 +162,7 @@ namespace Saobracaj.Tema.Controls
                 x = r.Right + Theme.Dp(14);
             }
 
-            string tekstStatusa = status();
+            string tekstStatusa = Lokalizacija.Jezik.T(status());
             if (!string.IsNullOrWhiteSpace(tekstStatusa))
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;

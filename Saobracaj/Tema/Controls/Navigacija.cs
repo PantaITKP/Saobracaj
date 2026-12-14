@@ -167,7 +167,7 @@ namespace Saobracaj.Tema.Controls
             int sredina = Height / 2;
             int sirinaImena = Width - x - KolonaSata - Theme.Dp(12);
             TextRenderer.DrawText(g, korisnik, Theme.Tekstualni(9.5f, true), new Rectangle(x, 0, sirinaImena, sredina), Color.White, levo);
-            TextRenderer.DrawText(g, "Prijavljen", Theme.Tekstualni(7.5f), new Rectangle(x, sredina + Theme.Dp(2), sirinaImena, sredina), Theme.RozeNaBordo, levo & ~TextFormatFlags.Bottom);
+            TextRenderer.DrawText(g, Lokalizacija.Jezik.T("Prijavljen"), Theme.Tekstualni(7.5f), new Rectangle(x, sredina + Theme.Dp(2), sirinaImena, sredina), Theme.RozeNaBordo, levo & ~TextFormatFlags.Bottom);
 
             int linija = Width - KolonaSata - Theme.Dp(6);
             using (var p = new Pen(Color.FromArgb(52, Color.White)))
@@ -176,7 +176,7 @@ namespace Saobracaj.Tema.Controls
             const TextFormatFlags desno = TextFormatFlags.Right | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix;
             var kolona = new Rectangle(Width - KolonaSata, 0, KolonaSata, sredina);
             TextRenderer.DrawText(g, prikazano, Theme.Naslovni(12.5f), kolona, Color.White, desno | TextFormatFlags.Bottom);
-            string datum = Dani[(int)sada.DayOfWeek] + " " + sada.ToString("dd.MM.yyyy");
+            string datum = Lokalizacija.Jezik.T(Dani[(int)sada.DayOfWeek]) + " " + sada.ToString("dd.MM.yyyy");
             TextRenderer.DrawText(g, datum, Theme.Tekstualni(7.5f), new Rectangle(kolona.X - Theme.Dp(10), sredina + Theme.Dp(2), KolonaSata + Theme.Dp(10), sredina), Theme.RozeNaBordo, desno);
         }
 

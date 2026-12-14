@@ -108,8 +108,8 @@ namespace Saobracaj.Planiranje.Forme
             trakaKm.Controls.Add(rbKomercijalni);
             trakaKm.Controls.Add(rbMrezni);
             trakaKm.Controls.Add(new Label { Text = "Predlog cene (važi za sve stavke; Km u oblačiću kolone)", AutoSize = true, Margin = new Padding(Theme.Dp(16), Theme.Dp(5), 0, 0) });
-            oblacic.SetToolTip(rbKomercijalni, "Tarifna rastojanja DIUM (stanica – granična tačka). Za dve stanice u unutrašnjosti komercijalnog km nema.");
-            oblacic.SetToolTip(rbMrezni, "Km po mreži pruga (registar), kao u ostalom planiranju.");
+            oblacic.SetToolTip(rbKomercijalni, Saobracaj.Lokalizacija.Jezik.T("Tarifna rastojanja DIUM (stanica – granična tačka). Za dve stanice u unutrašnjosti komercijalnog km nema."));
+            oblacic.SetToolTip(rbMrezni, Saobracaj.Lokalizacija.Jezik.T("Km po mreži pruga (registar), kao u ostalom planiranju."));
 
             lblKm.Height = Theme.Dp(46);
             var levo = new Panel { Dock = DockStyle.Fill };

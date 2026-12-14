@@ -13,6 +13,7 @@ using System.Configuration;
 
 using System.Net;
 using System.Net.Mail; 
+using MessageBox = Saobracaj.Lokalizacija.Poruka;
 
 namespace Saobracaj.Dokumenta
 {

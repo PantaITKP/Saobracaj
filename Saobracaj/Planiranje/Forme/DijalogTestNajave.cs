@@ -6,6 +6,7 @@ using System.Linq;
 using System.Windows.Forms;
 using Saobracaj.Planiranje.Podaci;
 using Saobracaj.Planiranje.Pravila;
+using MessageBox = Saobracaj.Lokalizacija.Poruka;
 
 namespace Saobracaj.Planiranje.Forme
 {

@@ -255,20 +255,20 @@ namespace Saobracaj.Planiranje.Kontrole
                     }
                     var r = new Rectangle(x, VisinaMeseca, SirinaDana, VisinaZaglavlja - VisinaMeseca);
                     bool jeDanas = d == danas;
-                    TextRenderer.DrawText(g, d.Day + "\n" + DaniNedelje[(int)d.DayOfWeek], jeDanas ? Podebljan : Font, r, jeDanas ? BojaDanas : Theme.Tekst,
+                    TextRenderer.DrawText(g, d.Day + "\n" + Saobracaj.Lokalizacija.Jezik.T(DaniNedelje[(int)d.DayOfWeek]), jeDanas ? Podebljan : Font, r, jeDanas ? BojaDanas : Theme.Tekst,
                         TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
                     g.DrawLine(linija, x, VisinaMeseca, x, ClientSize.Height);
                 }
                 g.ResetClip();
                 g.DrawLine(linija, 0, VisinaZaglavlja - 1, ClientSize.Width, VisinaZaglavlja - 1);
-                TextRenderer.DrawText(g, "Radnik / turnus / dan ciklusa", Podebljan, new Rectangle(Theme.Dp(6), VisinaMeseca, x0 - Theme.Dp(6), VisinaZaglavlja - VisinaMeseca),
+                TextRenderer.DrawText(g, Saobracaj.Lokalizacija.Jezik.T("Radnik / turnus / dan ciklusa"), Podebljan, new Rectangle(Theme.Dp(6), VisinaMeseca, x0 - Theme.Dp(6), VisinaZaglavlja - VisinaMeseca),
                     Theme.Tekst, TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
-                TextRenderer.DrawText(g, "Smena / minimum", Podebljan, new Rectangle(desnoX + Theme.Dp(4), VisinaMeseca, Desno - Theme.Dp(4), VisinaZaglavlja - VisinaMeseca),
+                TextRenderer.DrawText(g, Saobracaj.Lokalizacija.Jezik.T("Smena / minimum"), Podebljan, new Rectangle(desnoX + Theme.Dp(4), VisinaMeseca, Desno - Theme.Dp(4), VisinaZaglavlja - VisinaMeseca),
                     Theme.Tekst, TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
 
                 if (redovi.Count == 0)
                 {
-                    TextRenderer.DrawText(g, PraznaPoruka, Font, new Rectangle(Theme.Dp(8), y0 + Theme.Dp(8), ClientSize.Width, VisinaReda), Theme.Tekst, TextFormatFlags.NoPrefix);
+                    TextRenderer.DrawText(g, Saobracaj.Lokalizacija.Jezik.T(PraznaPoruka), Font, new Rectangle(Theme.Dp(8), y0 + Theme.Dp(8), ClientSize.Width, VisinaReda), Theme.Tekst, TextFormatFlags.NoPrefix);
                     return;
                 }
 
@@ -331,7 +331,7 @@ namespace Saobracaj.Planiranje.Kontrole
             int y = ClientSize.Height - hKlizac.Height - VisinaPokrivenosti;
             using (var b = new SolidBrush(Theme.Pozadina)) g.FillRectangle(b, 0, y, ClientSize.Width, VisinaPokrivenosti);
             g.DrawLine(linija, 0, y, ClientSize.Width, y);
-            TextRenderer.DrawText(g, "Pokrivenost D / N", Podebljan, new Rectangle(Theme.Dp(6), y, x0 - Theme.Dp(6), VisinaPokrivenosti), Theme.Tekst,
+            TextRenderer.DrawText(g, Saobracaj.Lokalizacija.Jezik.T("Pokrivenost D / N"), Podebljan, new Rectangle(Theme.Dp(6), y, x0 - Theme.Dp(6), VisinaPokrivenosti), Theme.Tekst,
                 TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
             g.SetClip(new Rectangle(x0, y, w, VisinaPokrivenosti));
             for (int i = 0; i < brojDana; i++)

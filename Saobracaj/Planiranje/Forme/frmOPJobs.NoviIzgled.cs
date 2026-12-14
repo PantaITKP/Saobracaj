@@ -112,6 +112,7 @@ namespace Saobracaj.Planiranje.Forme
             chkSvi.CheckedChanged += (s, e) => { var _ = Osvezi(); };
             // Redosled stavki prati FilterJobsTaskova.
             cboTaskovi.Items.AddRange(new object[] { "Svi", "Bez taskova", "Sa taskovima" });
+            Saobracaj.Lokalizacija.Prevodilac.Lista(cboTaskovi);
             cboTaskovi.SelectedIndex = 0;
             cboTaskovi.Width = Theme.Dp(130);
             cboTaskovi.Font = Theme.Tekstualni(9.5f);

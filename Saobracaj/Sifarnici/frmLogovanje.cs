@@ -18,6 +18,7 @@ using MetroFramework.Forms;
 using Saobracaj.Dokumenta;
 using Saobracaj.MLProd;
 using Saobracaj.Servis;
+using MessageBox = Saobracaj.Lokalizacija.Poruka;
 
 namespace Saobracaj.Sifarnici
 {

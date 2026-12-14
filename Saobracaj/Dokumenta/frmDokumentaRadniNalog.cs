@@ -16,6 +16,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.Data.OleDb;
 using System.Data.SqlClient;
+using MessageBox = Saobracaj.Lokalizacija.Poruka;
 
 namespace Saobracaj.Dokumenta
 {

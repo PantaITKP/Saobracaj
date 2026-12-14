@@ -6,6 +6,7 @@ using System.Windows.Forms;
 using Saobracaj.Planiranje.Podaci;
 using Saobracaj.Tema;
 using Saobracaj.Tema.Controls;
+using ContextMenuStrip = Saobracaj.Lokalizacija.PrevedeniMeni;
 
 namespace Saobracaj.Planiranje.Forme
 {
@@ -18,6 +19,7 @@ namespace Saobracaj.Planiranje.Forme
             // Dorada 2, faza 2: grid je jedini unos podataka radnika (OP_OsobljePlan) i čuva se dugmetom Sačuvaj.
             // Ime i status se samo prikazuju (dbo.Delavci). Iznad grida su filteri i dugmad.
             cbPrikaz.Items.AddRange(new object[] { "Aktivni", "Svi" });
+            Saobracaj.Lokalizacija.Prevodilac.Lista(cbPrikaz);
             cbPrikaz.SelectedIndex = 0;
             kartOsobe.Polje(new Label { Text = "Prikaz" }, cbPrikaz);
             kartOsobe.Polje(new Label { Text = "Pretraga po imenu" }, txtIme);

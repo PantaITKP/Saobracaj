@@ -9,6 +9,7 @@ using Saobracaj.Planiranje.Modeli;
 using Saobracaj.Planiranje.Podaci;
 using Saobracaj.Planiranje.Pravila;
 using Saobracaj.Tema;
+using ContextMenuStrip = Saobracaj.Lokalizacija.PrevedeniMeni;
 
 namespace Saobracaj.Planiranje.Forme
 {

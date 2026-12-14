@@ -87,8 +87,8 @@ namespace Saobracaj.Planiranje.Forme
                 }
                 using (var t = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
                     g.DrawString(rb.ToString(), naslov, Brushes.White, new RectangleF(x + Theme.Dp(12), Theme.Dp(2), Theme.Dp(22), Theme.Dp(22)), t);
-                using (var tb = new SolidBrush(Theme.Tekst)) g.DrawString(Koraci[i], naslov, tb, x + Theme.Dp(6), Theme.Dp(28));
-                using (var sb = new SolidBrush(Theme.TekstSporedni)) g.DrawString(Uloge[i], obican, sb, x + Theme.Dp(6), Theme.Dp(44));
+                using (var tb = new SolidBrush(Theme.Tekst)) g.DrawString(Saobracaj.Lokalizacija.Jezik.T(Koraci[i]), naslov, tb, x + Theme.Dp(6), Theme.Dp(28));
+                using (var sb = new SolidBrush(Theme.TekstSporedni)) g.DrawString(Saobracaj.Lokalizacija.Jezik.T(Uloge[i]), obican, sb, x + Theme.Dp(6), Theme.Dp(44));
             }
         }
     }

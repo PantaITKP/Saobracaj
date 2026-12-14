@@ -12,6 +12,7 @@ using Saobracaj.Planiranje.Podaci;
 using Saobracaj.Planiranje.Pravila;
 using Saobracaj.Tema;
 using Saobracaj.Tema.Controls;
+using ContextMenuStrip = Saobracaj.Lokalizacija.PrevedeniMeni;
 
 namespace Saobracaj.Planiranje.Forme
 {
@@ -73,6 +74,7 @@ namespace Saobracaj.Planiranje.Forme
         {
             var kart = new KarticaPolja("Generisanje plana po matičnoj stanici");
             cmbUloga.Items.AddRange(new object[] { "Planer", "Radnik" });
+            Saobracaj.Lokalizacija.Prevodilac.Lista(cmbUloga);
             cmbUloga.SelectedIndex = 0;
             kart.Polje(new Label { Text = "Matična stanica" }, cmbStanicaPlana);
             kart.Polje(new Label { Text = "Datum početka" }, dtPocetakPlana);

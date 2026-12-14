@@ -14,6 +14,7 @@ using System.Net;
 using System.Net.Mail;
 
 using Microsoft.Reporting.WinForms;
+using MessageBox = Saobracaj.Lokalizacija.Poruka;
 
 namespace Saobracaj.Dokumenta
 {
