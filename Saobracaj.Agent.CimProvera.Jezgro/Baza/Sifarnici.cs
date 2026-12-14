@@ -457,6 +457,17 @@ WHERE ID IS NOT NULL GROUP BY ID";
                 var vrhS = poRec.Where(x => poRec.Count > 0 && x.pr.reci == poRec[0].pr.reci).ToList();
                 // code-review 3.3.11: stanica i njena granična varijanta („X“ / „X gr.“) su ista stanica – bira se osnovna, granična ide ispod (granicna)
                 string Osn(string norm) => Regex.Replace(norm ?? "", @" GR$", "");
+                // v3.3.12 (R-L433, arhiva „Lukavac“ 26.11.): tekst je tačan naziv druge stanice (463 Lukavac, BiH) koju je isključio filter države –
+                // pravilo reči tada ne bira drugu stanicu sličnog naziva (762 Lukavac Kolubarski), polje ostaje prazno uz napomenu
+                var tekstNorm = Varijante(tekst).Select(Slicnost.Stanica).Where(n => n.Length >= 2).ToList();
+                var tacnaDruga = poRec.Count == 0 ? null
+                    : s.Stanice.FirstOrDefault(x => tekstNorm.Contains(x.Norm) && Osn(x.Norm) != Osn(vrhS[0].st.Norm));
+                if (tacnaDruga != null)
+                {
+                    p.Napomena = "najbliži naziv ispod praga " + PragStanice.ToString("0.00", CultureInfo.InvariantCulture) + " – tekst je tačan naziv stanice "
+                        + tacnaDruga.Id + " " + tacnaDruga.Opis + (tacnaDruga.Drzava.Length > 0 ? " (" + tacnaDruga.Drzava + ")" : "") + ", koja ovde nije dozvoljena; pravilo reči ne bira drugu stanicu – ručno";
+                    p.Pouzdanost = (int)Math.Round(izbor.o * 100); return;
+                }
                 if (poRec.Count > 0 && vrhS.All(x => Osn(x.st.Norm) == Osn(vrhS[0].st.Norm)))
                 {
                     var iz = vrhS.OrderBy(x => Regex.IsMatch(x.st.Norm, @" GR$") ? 1 : 0).First();
