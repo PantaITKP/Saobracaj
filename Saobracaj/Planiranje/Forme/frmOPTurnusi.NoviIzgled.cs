@@ -184,10 +184,10 @@ namespace Saobracaj.Planiranje.Forme
             Load += (s, e) => { var _ = Osvezi(); };
 
             // Tri taba: Pravila (sve gore), Generisanje (plan po matičnoj stanici) i Pregled (prošli meseci).
-            var tabovi = new TabControl { Dock = DockStyle.Fill };
+            var tabovi = tabPlana;
             var sPravila = new TabPage("Pravila");
-            var sGen = new TabPage("Generisanje");
-            var sPregled = new TabPage("Pregled");
+            var sGen = stranaGenerisanje;
+            var sPregled = stranaPregled;
             sPravila.Controls.Add(spolja);
             sGen.Controls.Add(NapraviTabGenerisanje());
             sPregled.Controls.Add(NapraviTabPregled());

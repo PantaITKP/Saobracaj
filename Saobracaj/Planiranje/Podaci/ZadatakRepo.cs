@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Data.SqlClient;
@@ -276,12 +276,15 @@ namespace Saobracaj.Planiranje.Podaci
         {
             OsobljeRepo.ObezbediPlan(deSifra);
             using (var c = Db.Open())
+            {
+            SmeneRepo.ProveriProsluSmenuPlana(c, null, deSifra, datum);
             using (var cmd = Db.Command(c, null,
                 "IF EXISTS (SELECT 1 FROM planiranje.OP_Smena WHERE DeSifra=@d AND Datum=@dan) " +
                 "UPDATE planiranje.OP_Smena SET Vrsta=@v, Od=@od, Do=@do, Izvor=N'RUCNO', Izmenio=@k WHERE DeSifra=@d AND Datum=@dan " +
                 "ELSE INSERT planiranje.OP_Smena (DeSifra, Datum, Vrsta, Od, Do, Izvor, Izmenio) VALUES (@d, @dan, @v, @od, @do, N'RUCNO', @k)",
                 "@d", deSifra, "@dan", datum.Date, "@v", vrsta, "@od", (object)od, "@do", (object)doVreme, "@k", PlaniranjeDb.Korisnik))
                 cmd.ExecuteNonQuery();
+            }
         }
     }
 }

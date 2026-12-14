@@ -81,8 +81,18 @@ namespace Saobracaj.Planiranje.Podaci
             stanje.Redovi.Add(new KeyValuePair<(int DeSifra, DateTime Datum), SmenaZapis>((deSifra, datum.Date), Zapis(c, tx, deSifra, datum)));
         }
 
+        // OP_066: smena iz plana turnusa (PlanDanID) za prošli dan je zaključana – i okidačem TR_OP_Smena_ProsliDani; ovde se odbija
+        // pre upisa, sa jasnom porukom (okidač prekida transakciju i njegova poruka bi se izgubila).
+        internal static void ProveriProsluSmenuPlana(SqlConnection c, SqlTransaction tx, int deSifra, DateTime datum)
+        {
+            if (datum.Date >= DateTime.Today) return;
+            if (Db.Table(c, tx, "SELECT TOP 1 ID FROM planiranje.OP_Smena WHERE DeSifra=@d AND Datum=@dat AND PlanDanID IS NOT NULL", "@d", deSifra, "@dat", datum.Date).Rows.Count > 0)
+                throw new InvalidOperationException("Smena " + datum.ToString("dd.MM.yyyy.") + " je iz plana turnusa i dan je prošao – prošli dani se ne menjaju.");
+        }
+
         private static void Upisi(SqlConnection c, SqlTransaction tx, int deSifra, DateTime datum, string vrsta, DateTime? od, DateTime? doVreme, string razlog, int? umesto)
         {
+            ProveriProsluSmenuPlana(c, tx, deSifra, datum);
             using (var cmd = Db.Command(c, tx,
                 "IF EXISTS (SELECT 1 FROM planiranje.OP_Smena WHERE DeSifra=@d AND Datum=@dat) " +
                 "UPDATE planiranje.OP_Smena SET Vrsta=@v, [Od]=@od, [Do]=@do, Izvor=N'RUCNO', Razlog=@r, UmestoDeSifra=@u, Izmenio=@k WHERE DeSifra=@d AND Datum=@dat " +
@@ -198,6 +208,10 @@ namespace Saobracaj.Planiranje.Podaci
                 try
                 {
                     Db.Lock(c, tx, "OP_Osoba_" + deSifra);
+                    // OP_066: prošli dan sa planom turnusa se ne vraća na turnus (plan prošlih dana je zaključan).
+                    if (datum.Date < DateTime.Today && TurnusPlanRepo.ImaPlan(c, tx) &&
+                        Db.Table(c, tx, "SELECT TOP 1 ID FROM planiranje.OP_TurnusPlanDan WHERE DeSifra=@d AND Datum=@dat", "@d", deSifra, "@dat", datum.Date).Rows.Count > 0)
+                        throw new InvalidOperationException("Dan " + datum.ToString("dd.MM.yyyy.") + " je prošao – plan turnusa prošlih dana se ne menja (ni „Vrati na turnus“).");
                     Sacuvaj(c, tx, stanje, deSifra, datum);
                     using (var cmd = Db.Command(c, tx, "DELETE planiranje.OP_Smena WHERE DeSifra=@d AND Datum=@dat AND Izvor=N'RUCNO'", "@d", deSifra, "@dat", datum.Date))
                         cmd.ExecuteNonQuery();
@@ -222,6 +236,7 @@ namespace Saobracaj.Planiranje.Podaci
                     foreach (int d in staro.Redovi.Select(x => x.Key.DeSifra).Distinct().OrderBy(x => x)) Db.Lock(c, tx, "OP_Osoba_" + d);
                     foreach (var r in staro.Redovi)
                     {
+                        ProveriProsluSmenuPlana(c, tx, r.Key.DeSifra, r.Key.Datum);
                         Sacuvaj(c, tx, sada, r.Key.DeSifra, r.Key.Datum);
                         using (var cmd = Db.Command(c, tx, "DELETE planiranje.OP_Smena WHERE DeSifra=@d AND Datum=@dat", "@d", r.Key.DeSifra, "@dat", r.Key.Datum))
                             cmd.ExecuteNonQuery();

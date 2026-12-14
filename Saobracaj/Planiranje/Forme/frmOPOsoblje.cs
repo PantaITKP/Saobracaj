@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Linq;
@@ -26,7 +26,7 @@ namespace Saobracaj.Planiranje.Forme
         // Faza 2: svi podaci radnika se menjaju u gridu. Stanice su combo kolone (cmbMaticna, cmbTeren) vezane na ID kolone,
         // a same ID kolone se ne prikazuju.
         // Status iz Delavci i Izmenio ostaju u podacima (DodajRadnika, Sačuvaj), ali se ne prikazuju.
-        private readonly DataGridView tabOsoblje = EkranOP.NovaTabela("RowVer", "MaticnaStanicaID", "TerenStanicaID", "StatusDelavci", "Izmenio");
+        private readonly DataGridView tabOsoblje = EkranOP.NovaTabela("RowVer", "MaticnaStanicaID", "TerenStanicaID", "OJStanicaID", "StatusDelavci", "Izmenio", "PotvrdaMoguca", "PlanDanasID", "MaticnaNaziv", "OJNaziv");
         // Filter po stanici: matična ili stanica na terenu (Teren = 1).
         private readonly ComboBox cbStanica = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220 };
         private bool punimStanice;
@@ -138,6 +138,7 @@ namespace Saobracaj.Planiranje.Forme
                 p.Osobe.Locale = Srpski;
                 if (sortOsoba != null) p.Osobe.DefaultView.Sort = sortOsoba;
                 tabOsoblje.DataSource = p.Osobe;
+                var __ = UcitajPromeneDanas();
                 IzaberiOsobu(izabrana);
                 // Neupisane izmene u matrici se ne gaze osvežavanjem drugog taba.
                 if (!matricaPruga.ImaIzmena) matricaPruga.Postavi(p.Pruge.Radnici, p.Pruge.Redovi, p.Pruge.Stavke);
@@ -427,6 +428,7 @@ namespace Saobracaj.Planiranje.Forme
             {
                 case "MaticnaStanicaID":
                 case "TerenStanicaID":
+                case "OJStanicaID":
                     return naziviStanica.TryGetValue(Convert.ToInt32(v), out n) ? n : v;
                 case "TurnusID":
                     return naziviTurnusa.TryGetValue(Convert.ToInt32(v), out n) ? n : v;
@@ -436,6 +438,14 @@ namespace Saobracaj.Planiranje.Forme
         }
 
         // Desni klik → Prikaži turnus: forma Turnusi sa izabranim turnusom.
+        // Turnus radnika (generisani plan): jedan nemodalni prozor po radniku; bez plana – poruka i ponuda Turnusi → Generisanje.
+        private void OtvoriTurnusRadnika(DateTime? dan)
+        {
+            DataRow r = EkranOP.Izabran(tabOsoblje);
+            if (r == null) { EkranOP.Poruka(this, "Izaberite radnika."); return; }
+            var _ = frmTurnusRadnika.Otvori(this, Convert.ToInt32(r["DeSifra"]), dan);
+        }
+
         private void PrikaziTurnus()
         {
             DataRow r = EkranOP.Izabran(tabOsoblje);
@@ -499,6 +509,7 @@ namespace Saobracaj.Planiranje.Forme
                 PomocnikMasinovodje = Bit(r, "PomocnikMasinovodje"),
                 MasinovodjaManevre = Bit(r, "MasinovodjaManevre"),
                 MaticnaStanicaID = r.IsNull("MaticnaStanicaID") ? (int?)null : Convert.ToInt32(r["MaticnaStanicaID"]),
+                OJStanicaID = !r.Table.Columns.Contains("OJStanicaID") || r.IsNull("OJStanicaID") ? (int?)null : Convert.ToInt32(r["OJStanicaID"]),
                 Teren = Bit(r, "Teren"),
                 // Bez Terena stanica na terenu ne postoji (CK_OP_OsobljePlan_TerenStanica).
                 TerenStanicaID = !Bit(r, "Teren") || r.IsNull("TerenStanicaID") ? (int?)null : Convert.ToInt32(r["TerenStanicaID"]),
@@ -536,6 +547,8 @@ namespace Saobracaj.Planiranje.Forme
             }
             if (EkranOP.Izvrsi(this, () => OsobljeRepo.Sacuvaj(radnici)))
             {
+                // Promena turnusa / matične stanice preračunava plan od sutra: otvoreni prozori „Turnus radnika“ se osvežavaju.
+                foreach (RadnikPlana r in radnici) ObavestenjePlana.Javi(r.DeSifra);
                 var _ = Osvezi();
             }
         }
@@ -573,12 +586,14 @@ namespace Saobracaj.Planiranje.Forme
                 if (ima.Add(id)) t.Rows.Add(id, Convert.ToString(s["Naziv"]));
             }
             foreach (DataRow o in osobe.Rows)
-                foreach (string k in new[] { "MaticnaStanicaID", "TerenStanicaID" })
-                    if (!o.IsNull(k) && ima.Add(Convert.ToInt32(o[k])))
+                foreach (string k in new[] { "MaticnaStanicaID", "TerenStanicaID", "OJStanicaID" })
+                    if (osobe.Columns.Contains(k) && !o.IsNull(k) && ima.Add(Convert.ToInt32(o[k])))
                         t.Rows.Add(Convert.ToInt32(o[k]), "(stanica ID " + Convert.ToInt32(o[k]) + " – nije na spisku)");
             cmbMaticna.DataSource = t;
             cmbTeren.DataSource = t.Copy();
+            cmbOJ.DataSource = t.Copy();
             naziviStanica = t.Rows.Cast<DataRow>().Where(x => !x.IsNull("ID")).ToDictionary(x => Convert.ToInt32(x["ID"]), x => Convert.ToString(x["Naziv"]));
+            PostaviNaziveStanica(osobe);
         }
 
         // Teren (ispravka 04.12., OP_056): matična stanica se nikad ne menja. Čekiranje otvara panel „Premeštaj i teren“
@@ -591,6 +606,11 @@ namespace Saobracaj.Planiranje.Forme
             var r = (tabOsoblje.Rows[e.RowIndex].DataBoundItem as DataRowView)?.Row;
             if (r == null) return;
             int red = e.RowIndex;
+            if (kolona == cmbMaticna || kolona == cmbOJ)
+            {
+                StanicaIzabrana(r, kolona);
+                return;
+            }
             if (kolona == cmbTurnus)
             {
                 TurnusIzabran(r);
@@ -666,7 +686,7 @@ namespace Saobracaj.Planiranje.Forme
             if (t == null) return;
             int? izabrana = IzabranaOsoba;
             tabOsoblje.EndEdit();
-            sortOsoba = "[" + (kolona == cmbTurnus ? "TurnusNaziv" : kolona.DataPropertyName) + "] " + (rastuce ? "ASC" : "DESC");
+            sortOsoba = "[" + KolonaSortiranja(kolona) + "] " + (rastuce ? "ASC" : "DESC");
             t.Locale = Srpski;
             t.DefaultView.Sort = sortOsoba;
             PrimeniFilter();

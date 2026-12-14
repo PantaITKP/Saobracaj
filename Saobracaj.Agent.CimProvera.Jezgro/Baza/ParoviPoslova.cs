@@ -443,7 +443,23 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 return (false, a, b, "redosled po prijemu (" + DatTr(primA) + " / " + DatTr(primB) + ") i po datumu dokumenta (" + DatTr(dokA) + " / " + DatTr(dokB) + ") se ne slaže", "");
             var (da, db) = HronologijaTranzita(primA, dokA, primB, dokB);
             var izvor = poPrijemu ? "po prijemu" : primA.HasValue && primB.HasValue ? "po datumu dokumenta (isti dan prijema – isti mail)" : "po datumu dokumenta";
-            if (!da.HasValue || !db.HasValue) return (false, a, b, "datum prolaza nije poznat – hronologija se ne može proveriti", "");
+            if (!da.HasValue || !db.HasValue)
+            {
+                // v3.3.12 (Y3, #154): list bez datuma (2451, "dt":"") – za razmak važi datum dokumenta ili prijem; razmak > 60 je razlog predloga
+                // (hronologija i dalje nije sigurna, pa se nikad ne spaja automatski).
+                var xa = dokA ?? primA; var xb = dokB ?? primB;
+                if (xa.HasValue && xb.HasValue)
+                {
+                    var rzm = Math.Abs((xb.Value.Date - xa.Value.Date).TotalDays);
+                    if (rzm > Pravila.PragoviSigurnosti.MaxRazmakTranzitaDana)
+                    {
+                        var rs = rzm.ToString("0", CultureInfo.InvariantCulture);
+                        return (false, xa <= xb ? a : b, xa <= xb ? b : a, "razmak " + rs + " dana > " + Pravila.PragoviSigurnosti.MaxRazmakTranzitaDana
+                            + " (odluka 12.12., #154; list " + (dokA.HasValue ? b : a) + " bez datuma – uzet prijem) – samo predlog, proveriti ručno", "razmak " + rs + " dana – proveriti");
+                    }
+                }
+                return (false, a, b, "datum prolaza nije poznat – hronologija se ne može proveriti", "");
+            }
             if (da.Value.Date == db.Value.Date) return (false, a, b, "oba prolaza istog dana – redosled nije siguran", "");
             var prvi = da < db ? a : b; var povratak = prvi == a ? b : a;
             double Raz(DateTime? x, DateTime? y) => x.HasValue && y.HasValue ? Math.Abs((y.Value.Date - x.Value.Date).TotalDays) : 0;

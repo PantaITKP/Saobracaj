@@ -222,7 +222,8 @@ namespace Saobracaj.Planiranje.Podaci
                 string opis = (imena.TryGetValue(e.DeSifra, out ime) ? ime : e.DeSifra.ToString()) + " " + e.Datum.ToString("ddd dd.MM.", SrpskiIzmena) + ": " +
                               (nova == null ? "bez odsustva (" + TurnusPlan.Tekst(e.Tip, e.PraviloTip, e.Varijanta, e.Status, e.Od, e.Do) + ")" : TurnusPlan.NazivOdsustva(nova)) +
                               (e.Odsustvo == null ? "" : ", bilo " + TurnusPlan.NazivOdsustva(e.Odsustvo));
-                if (!Prepisiv(e, danas, sada)) { rez.Rucni.Add(opis + " – " + (e.Status != TurnusPlan.Planirano ? TurnusPlan.NazivStatusa(e.Status) : TurnusPlan.NazivUloge(e.Uloga))); continue; }
+                // Oznaka odsustva iz evidencije sme i na današnji dan (dok smena nije počela i nije potvrđen); razlog u istoriji je odsustvo.
+                if (!Prepisiv(e, danas, sada, true)) { rez.Rucni.Add(opis + " – " + (e.Status != TurnusPlan.Planirano ? TurnusPlan.NazivStatusa(e.Status) : TurnusPlan.NazivUloge(e.Uloga))); continue; }
                 rez.Promenjeno.Add(opis);
                 zaUpis.Add(new PromenePlana.Stavka { Postojeci = e, DeSifra = e.DeSifra, Datum = e.Datum, TurnusID = e.TurnusID,
                     Gen = new GenerisanDan { StavkaRB = e.StavkaRB, PraviloDanID = e.PraviloDanID, Tip = e.Tip, Od = e.Od, Do = e.Do, Odsustvo = nova } });
@@ -232,7 +233,8 @@ namespace Saobracaj.Planiranje.Podaci
                                                                          zaUpis.Min(x => x.Datum), zaUpis.Max(x => x.Datum).AddDays(1));
             foreach (var x in zaUpis)
             {
-                Istorija(c, tx, x.Postojeci.ID, RadnjaOdsustvo, TurnusPlan.UlogaGenerator);
+                using (IzmenaPlana.Podrazumevani("Odsustvo iz evidencije: " + (x.Gen.Odsustvo == null ? "uklonjeno" : TurnusPlan.NazivOdsustva(x.Gen.Odsustvo))))
+                    Istorija(c, tx, x.Postojeci.ID, RadnjaOdsustvo, TurnusPlan.UlogaGenerator);
                 int n;
                 using (var cmd = Db.Command(c, tx,
                     "UPDATE planiranje.OP_TurnusPlanDan SET Odsustvo = @o, Izmenio = @k, DatumIzmene = GETDATE() WHERE ID = @id AND PromenioUloga = 'G' AND Status = 'P'",
@@ -296,6 +298,14 @@ namespace Saobracaj.Planiranje.Podaci
             if (!ImaOdsustva(c, tx)) throw new InvalidOperationException(PorukaSemaOdsustva);
             Db.Lock(c, tx, "OP_Osoba_" + deSifra);
             od = od.Date; @do = @do.Date;
+            using (IzmenaPlana.Podrazumevani("Odsustvo: " + TurnusPlan.NazivOdsustva(kod) + " " + od.ToString("dd.MM.") + (@do != od ? "–" + @do.ToString("dd.MM.") : "")))
+                return SacuvajOdsustvoU(c, tx, id, deSifra, kod, od, @do, odVreme, doVreme, napomena, razlogId, odobrio, potvrdjeno, uloga, sada);
+        }
+
+        private static RezultatOdsustva SacuvajOdsustvoU(SqlConnection c, SqlTransaction tx, int? id, int deSifra, string kod, DateTime od, DateTime @do,
+                                                         TimeSpan? odVreme, TimeSpan? doVreme, string napomena, int? razlogId, int? odobrio, bool potvrdjeno,
+                                                         char uloga, DateTime sada)
+        {
             if (odVreme.HasValue) odVreme = new TimeSpan(odVreme.Value.Hours, odVreme.Value.Minutes, 0);
             if (doVreme.HasValue) doVreme = new TimeSpan(doVreme.Value.Hours, doVreme.Value.Minutes, 0);
             string nap = string.IsNullOrWhiteSpace(napomena) ? null : napomena.Trim();
@@ -370,6 +380,12 @@ namespace Saobracaj.Planiranje.Podaci
             int deSifra = Convert.ToInt32(t.Rows[0]["DeSifra"]);
             DateTime od = Convert.ToDateTime(t.Rows[0]["Od"]).Date, @do = Convert.ToDateTime(t.Rows[0]["Do"]).Date;
             Db.Lock(c, tx, "OP_Osoba_" + deSifra);
+            using (IzmenaPlana.Podrazumevani("Obrisano odsustvo " + od.ToString("dd.MM.") + (@do != od ? "–" + @do.ToString("dd.MM.") : "")))
+                return ObrisiOdsustvoU(c, tx, id, deSifra, od, @do, uloga, sada);
+        }
+
+        private static RezultatOdsustva ObrisiOdsustvoU(SqlConnection c, SqlTransaction tx, int id, int deSifra, DateTime od, DateTime @do, char uloga, DateTime sada)
+        {
             List<OdsustvoRadnika> sva;
             Odsustva(c, tx, new[] { deSifra }, new DateTime(1900, 1, 1), DateTime.MaxValue.Date).TryGetValue(deSifra, out sva);
             List<OdsustvoRadnika> posle = (sva ?? new List<OdsustvoRadnika>()).Where(o => !(o.Izvor == "PLANIRANJE" && o.IzvorID == id)).ToList();
@@ -406,6 +422,9 @@ namespace Saobracaj.Planiranje.Podaci
                 if (e.Uloga == TurnusPlan.UlogaGenerator && e.Status == TurnusPlan.Planirano) continue;
                 if (!TurnusPlan.Otkljucan(e.Datum, e.Od, sada)) continue;
                 string nova = TurnusPlan.Blokira(odsustva, istek, e.Datum, e.Od, e.Do);
+                // OP_066: potvrđen dan se ne menja ni odsustvom – prvo „Skini potvrdu“ (Osoblje ili Turnusi).
+                if (nova != e.Odsustvo && e.Status == TurnusPlan.Potvrdjeno)
+                    throw new InvalidOperationException("Odsustvo obuhvata potvrđen dan " + e.Datum.ToString("dd.MM.yyyy.") + " – " + PotvrdaSmene.PorukaZakljucano);
                 if (nova != e.Odsustvo) l.Add(Tuple.Create(e, nova));
             }
             return l;

@@ -1125,6 +1125,19 @@ FROM planiranje.tmpJobs j WHERE j.Kreirano >= DATEADD(day, -@dana, SYSDATETIME()
         /// </summary>
         internal static bool IstaVerzijaLista(ZapisTl a, ZapisTl b) => IstaVerzijaLista(a, b, true);
 
+        /// <summary>
+        /// v3.3.12 (Y1/Y2, UID 3451, posao 3702): referenca pročitana OCR-om („SBGT26_SRBOS“) i ista referenca iz teksta PDF-a („SBGT26_SRB05“) – iste posle
+        /// zamene znakova koje OCR meša (O↔0, I↔1, S↔5); razmaci, „_“ i „-“ se ne gledaju. Prava razlika cifre (SRB05 / SRB06, 284F / 288F) nije ista.
+        /// </summary>
+        internal static bool IstaReferencaOcr(string a, string b)
+        {
+            // code-review 3.3.12: razdvajači ostaju granice (niz razmaka / „_“ / „-“ = jedan razdvajač, „/“ i „.“ ostaju) – „KP 1/26“ ≠ „KP 12/6“
+            string N(string s) => Regex.Replace(Regex.Replace((s ?? "").Trim().ToUpperInvariant(), @"[\s_\-]+", "-"), @"[^A-Z0-9/.\-]", "")
+                .Replace('O', '0').Replace('I', '1').Replace('S', '5');
+            var x = N(a); var y = N(b);
+            return x.Count(char.IsLetterOrDigit) >= 3 && x == y;
+        }
+
         /// <summary><paramref name="iIstiZapis"/> = false: samo po referenci (traženje posla među svim poslovima – ista kola se vraćaju u sledećem obrtu).</summary>
         internal static bool IstaVerzijaLista(ZapisTl a, ZapisTl b, bool iIstiZapis)
         {
@@ -1134,7 +1147,10 @@ FROM planiranje.tmpJobs j WHERE j.Kreirano >= DATEADD(day, -@dana, SYSDATETIME()
             if (iIstiZapis && IstiZapis(a, b)) return true;
             if (a.Neto > 0 && b.Neto > 0 && Math.Abs(a.Neto.Value - b.Neto.Value) > 0.1 * Math.Max(a.Neto.Value, b.Neto.Value)) return false;
             var r = a.Ref ?? "";
-            if (r.Length < 3 || r != (b.Ref ?? "") || !Regex.IsMatch(r, @"\d") || !Regex.IsMatch(r, "[A-Z]")) return false;
+            // v3.3.12 (Y1, UID 3451): referenca OCR-a i teksta iste posle O/0, I/1, S/5 (SBGT26SRBOS = SBGT26SRB05) – ista verzija, ne drugi list (27, ne 54)
+            // code-review 3.3.12: cifra i slovo se traže u OBE reference (odluka ne zavisi od redosleda argumenata)
+            bool Oznaka(string x) => Regex.IsMatch(x ?? "", @"\d") && Regex.IsMatch(x ?? "", "[A-Z]");
+            if (r.Length < 3 || !(r == (b.Ref ?? "") || IstaReferencaOcr(r, b.Ref)) || !Oznaka(r) || !Oznaka(b.Ref)) return false;
             if (a.Grupa.Length > 0 && b.Grupa.Length > 0 && a.Grupa != b.Grupa) return false;
             if (a.BrojKola == 1 || b.BrojKola == 1) return false;
             return a.BrojKola == 0 || b.BrojKola == 0 || a.BrojKola == b.BrojKola;

@@ -41,7 +41,8 @@ namespace Saobracaj.Planiranje.Forme
             var filterZaglavlja = Saobracaj.Agenti_jobs.GridColumnFilters.Za(tabOsoblje);
             if (filterZaglavlja != null)
             {
-                filterZaglavlja.MozeSortiranje = c => c.Name == "DeSifra" || c.Name == "Naziv" || c == cmbTurnus || c.Name == "SmenaDanas" || c.Name == "SmenaSutra";
+                filterZaglavlja.MozeSortiranje = c => c.Name == "DeSifra" || c.Name == "Naziv" || c == cmbTurnus || c.Name == "SmenaDanas" || c.Name == "SmenaSutra"
+                                                  || c == cmbMaticna || c == cmbOJ || c.Name == KolonaPotvrde;
                 filterZaglavlja.Sortiraj = SortirajOsobe;
                 filterZaglavlja.Prikaz = PrikazZaFilter;
             }
@@ -49,6 +50,7 @@ namespace Saobracaj.Planiranje.Forme
             // Kolone definiše forma, jednom, pre prvog učitavanja; grid ih ne pravi iz izvora podataka, pa se sirovi ID-jevi
             // (MaticnaStanicaID, TerenStanicaID), RowVer, StatusDelavci i Izmenio nikad ne prikazuju.
             DefinisiKoloneOsoba();
+            PostaviPotvrduOsoblja();
             tabOsoblje.SelectionChanged += (s, e) =>
             {
                 if (panelPeriod != null && panelPeriod.Visible) BeginInvoke((Action)ProveriIzborPanela);
@@ -58,7 +60,7 @@ namespace Saobracaj.Planiranje.Forme
             {
                 tabOsoblje.ReadOnly = false;
                 foreach (DataGridViewColumn c in tabOsoblje.Columns)
-                    c.ReadOnly = !(CekiranjaOsobe.Contains(c.Name) || c == cmbMaticna || (c == cmbTurnus && OsobljeRepo.ImaTurnus) || c.Name == "Napomena"
+                    c.ReadOnly = !(CekiranjaOsobe.Contains(c.Name) || c == cmbMaticna || (c == cmbOJ && OsobljeRepo.ImaOJ) || (c == cmbTurnus && OsobljeRepo.ImaTurnus) || c.Name == "Napomena"
                                    || (c == cmbTeren && !OsobljeStanicaRepo.Postoji));
                 if (e.ListChangedType == System.ComponentModel.ListChangedType.Reset) PrimeniFilter();
             };
@@ -78,16 +80,31 @@ namespace Saobracaj.Planiranje.Forme
                 if (e.RowIndex < 0 || e.ColumnIndex < 0 || tabOsoblje.Columns[e.ColumnIndex] != cmbTeren || !TerenCekiran(e.RowIndex)) return;
                 OtvoriTeren(RedGrida(tabOsoblje, e.RowIndex), false);
             };
-            // Desni klik na red: Prikaži turnus.
+            // Desni klik na red: „Turnus radnika…“ (generisani plan radnika – glavna stavka) i „Pravila turnusa…“ (pravila turnusa radnika).
             var meni = new ContextMenuStrip();
-            ToolStripItem prikaziTurnus = meni.Items.Add("Prikaži turnus", null, (s, e) => PrikaziTurnus());
+            var turnusRadnika = new ToolStripMenuItem("Turnus radnika…", null, (s, e) => OtvoriTurnusRadnika(null));
+            turnusRadnika.Font = new Font(turnusRadnika.Font, FontStyle.Bold);
+            turnusRadnika.ToolTipText = "Generisani plan radnika po mesecima (smene, odsustva, potvrde, kod kuće). Isto: dupli klik na „Smena danas“ / „Smena sutra“.";
+            meni.Items.Add(turnusRadnika);
+            ToolStripItem prikaziTurnus = meni.Items.Add("Pravila turnusa…", null, (s, e) => PrikaziTurnus());
+            prikaziTurnus.ToolTipText = "Pravila turnusa radnika (forma Turnusi, tab Pravila).";
             tabOsoblje.CellMouseDown += (s, e) =>
             {
                 if (e.Button != MouseButtons.Right || e.RowIndex < 0 || e.ColumnIndex < 0 || !tabOsoblje.Rows[e.RowIndex].Visible) return;
                 if (!tabOsoblje.Rows[e.RowIndex].Selected) tabOsoblje.CurrentCell = tabOsoblje.Rows[e.RowIndex].Cells["Naziv"];
                 DataRow r = RedGrida(tabOsoblje, e.RowIndex);
+                turnusRadnika.Enabled = r != null;
                 prikaziTurnus.Enabled = r != null && !r.IsNull("TurnusID");
                 meni.Show(Cursor.Position);
+            };
+            // Dupli klik na „Smena danas“ / „Smena sutra“: Turnus radnika (izabran taj dan).
+            tabOsoblje.CellDoubleClick += (s, e) =>
+            {
+                if (e.RowIndex < 0 || e.ColumnIndex < 0) return;
+                string ime = tabOsoblje.Columns[e.ColumnIndex].Name;
+                if (ime != "SmenaDanas" && ime != "SmenaSutra") return;
+                if (!tabOsoblje.Rows[e.RowIndex].Selected) tabOsoblje.CurrentCell = tabOsoblje.Rows[e.RowIndex].Cells["Naziv"];
+                OtvoriTurnusRadnika(ime == "SmenaSutra" ? DateTime.Today.AddDays(1) : DateTime.Today);
             };
             tabOsoblje.CellFormatting += (s, e) =>
             {
@@ -275,9 +292,13 @@ namespace Saobracaj.Planiranje.Forme
             tabOsoblje.Columns.Add(cmbTurnus);
             // Smena danas i sutra iz plana turnusa (OP_TurnusPlanDan), samo za čitanje; boja kao na gantogramu plana.
             tabOsoblje.Columns.Add(tekst("SmenaDanas", "Smena danas", 95));
+            // Potvrda današnje smene (OP_066): klik potvrđuje / skida potvrdu, sivo = potvrda nije moguća.
+            tabOsoblje.Columns.Add(NapraviKolonuPotvrde());
             tabOsoblje.Columns.Add(tekst("SmenaSutra", "Smena sutra", 95));
             tabOsoblje.Columns.Add(cek("Aktivan", "Aktivan"));
             tabOsoblje.Columns.Add(cmbMaticna);
+            // OJ (organizaciona jedinica, OP_066) odmah posle matične stanice; nije obavezna, prazno = bez OJ.
+            tabOsoblje.Columns.Add(cmbOJ);
             tabOsoblje.Columns.Add(cek("Teren", "Teren"));
             tabOsoblje.Columns.Add(cmbTeren);
             foreach (var n in new[] { new[] { "Masinovodja", "Mašinovođa" }, new[] { "PregledacKola", "Pregledač kola" }, new[] { "Vozovodja", "Vozovođa" },
@@ -295,8 +316,8 @@ namespace Saobracaj.Planiranje.Forme
             foreach (DataGridViewColumn c in tabOsoblje.Columns)
             {
                 Color? b = OsobljeRepo.KoloneUloga.Contains(c.Name) ? BojaUloge
-                    : c == cmbMaticna || c == cmbTeren || c.Name == "Teren" ? BojaStanica
-                    : c == cmbTurnus || c.Name == "SmenaDanas" || c.Name == "SmenaSutra" ? BojaTurnus
+                    : c == cmbMaticna || c == cmbOJ || c == cmbTeren || c.Name == "Teren" ? BojaStanica
+                    : c == cmbTurnus || c.Name == "SmenaDanas" || c.Name == "SmenaSutra" || c.Name == KolonaPotvrde ? BojaTurnus
                     : new[] { "Aktivan", "Auto", "SamoDomicilna", "Lekarski", "PeriodicniIspit", "Skolovanje" }.Contains(c.Name) ? BojaStatus
                     : (Color?)null;
                 if (b.HasValue) c.HeaderCell.Style.BackColor = b.Value;
