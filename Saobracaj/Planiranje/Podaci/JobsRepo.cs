@@ -364,6 +364,18 @@ namespace Saobracaj.Planiranje.Podaci
         }
 
         // Poslovi (pravci) JOBS-a, da bi se za svaki napravio task.
+        // Pravac (RBDeonice) za svaki posao sa liste (gantogram taskova više JOBS-ova).
+        internal static Dictionary<int, int> PravciPoslova(IEnumerable<int> poslovi)
+        {
+            List<int> lista = poslovi.Distinct().ToList();
+            var rez = new Dictionary<int, int>();
+            if (lista.Count == 0) return rez;
+            using (var c = Db.Open())
+                foreach (DataRow r in Db.Table(c, null, "SELECT ID, RBDeonice FROM planiranje.OP_Posao WHERE ID IN (" + string.Join(",", lista) + ")").Rows)
+                    rez[Convert.ToInt32(r["ID"])] = Convert.ToInt32(r["RBDeonice"]);
+            return rez;
+        }
+
         internal static DataTable Pravci(int jobId)
         {
             using (var c = Db.Open())
@@ -419,11 +431,8 @@ namespace Saobracaj.Planiranje.Podaci
                 return Db.Table(c, null, "SELECT Vreme, Korisnik, Akcija, Opis FROM planiranje.OP_JobsLog WHERE JobID = @j ORDER BY Vreme DESC, ID DESC", "@j", id);
         }
 
-        // Privremeno: najave unete ili predviđene od datuma prelaze u JOBS sa istim brojem (jedan pravac: merodavna otpravna → uputna,
-        // kao u ranijem pogledu najave). Prenosi se samo najava koja još nije preneta i ima dve različite stanice. Vraća broj prenetih i preskočenih.
-        internal static int[] PrenesiNajave(DateTime od)
-        {
-            const string merodavne =
+        // Merodavne stanice najave (S1 = otpravna ili granica ulaza, S3 = uputna ili granica izlaza); uslov WHERE dodaje pozivalac.
+        private const string MerodavneNajave =
                 "SELECT n.ID, " +
                 "CASE WHEN m1.Drzava = N'SRB' OR s1.Drzava IN (N'SRB', N'RS') OR NULLIF(n.OtpravnaGr, 0) IS NULL OR RTRIM(g1.Opis) = N'Nema' THEN n.Otpravna ELSE n.OtpravnaGr END AS S1, " +
                 "CASE WHEN m2.Drzava = N'SRB' OR s2.Drzava IN (N'SRB', N'RS') OR NULLIF(n.Uputnagr, 0) IS NULL OR RTRIM(g2.Opis) = N'Nema' THEN n.Uputna ELSE n.Uputnagr END AS S3 " +
@@ -431,9 +440,71 @@ namespace Saobracaj.Planiranje.Podaci
                 "LEFT JOIN dbo.stanice s1 ON s1.ID = n.Otpravna LEFT JOIN dbo.stanice s2 ON s2.ID = n.Uputna " +
                 "LEFT JOIN dbo.stanice g1 ON g1.ID = n.OtpravnaGr LEFT JOIN dbo.stanice g2 ON g2.ID = n.Uputnagr " +
                 "LEFT JOIN planiranje.OP_Stanice o1 ON o1.IzvorniID = n.Otpravna LEFT JOIN planiranje.OP_Stanice m1 ON m1.ID = COALESCE(o1.DuplikatOd, o1.ID) " +
-                "LEFT JOIN planiranje.OP_Stanice o2 ON o2.IzvorniID = n.Uputna LEFT JOIN planiranje.OP_Stanice m2 ON m2.ID = COALESCE(o2.DuplikatOd, o2.ID) " +
-                "WHERE (n.PredvidjenoPrimanje >= @od OR n.DatumUnosa >= @od) " +
-                "AND NOT EXISTS (SELECT 1 FROM planiranje.OP_Jobs j WHERE j.ID = n.ID OR j.IzvornaNajavaID = n.ID)";
+                "LEFT JOIN planiranje.OP_Stanice o2 ON o2.IzvorniID = n.Uputna LEFT JOIN planiranje.OP_Stanice m2 ON m2.ID = COALESCE(o2.DuplikatOd, o2.ID) ";
+
+        private const string NijePreneta = "NOT EXISTS (SELECT 1 FROM planiranje.OP_Jobs j WHERE j.ID = n.ID OR j.IzvornaNajavaID = n.ID)";
+
+        // Test okruženje: aktuelne najave koje nisu u JOBS-u (uneta ili predviđena u periodu), sa merodavnim stanicama i oznakama
+        // šta nedostaje za prenos (Nedostaje prazno = najava je popunjena i može da se izabere).
+        internal static DataTable AktuelneNajave(DateTime od, DateTime doDatuma)
+        {
+            DataTable t;
+            using (var c = Db.Open())
+                t = Db.Table(c, null,
+                    "SELECT x.ID, n.BrojNajave, RTRIM(a.Opis) AS Otpravna, RTRIM(b.Opis) AS Uputna, " +
+                    "CASE WHEN n.PredvidjenoPrimanje < '19500101' THEN NULL ELSE n.PredvidjenoPrimanje END AS Predvidjeno, " +
+                    "n.Tezina AS Bruto, n.BrojKola, RTRIM(p.PaNaziv) AS Platilac, x.S1, x.S3, n.RobaNHM, n.Platilac AS PlatilacID, " +
+                    "CASE WHEN EXISTS (SELECT 1 FROM planiranje.OP_Stanice s WHERE s.IzvorniID = x.S1) THEN 1 ELSE 0 END AS ImaS1, " +
+                    "CASE WHEN EXISTS (SELECT 1 FROM planiranje.OP_Stanice s WHERE s.IzvorniID = x.S3) THEN 1 ELSE 0 END AS ImaS3 " +
+                    "FROM (" + MerodavneNajave + "WHERE ((n.PredvidjenoPrimanje >= @od AND n.PredvidjenoPrimanje < @do) OR (n.DatumUnosa >= @od AND n.DatumUnosa < @do)) AND " + NijePreneta + ") x " +
+                    "JOIN dbo.Najava n ON n.ID = x.ID " +
+                    "LEFT JOIN dbo.Partnerji p ON p.PaSifra = n.Platilac " +
+                    "LEFT JOIN dbo.stanice a ON a.ID = x.S1 LEFT JOIN dbo.stanice b ON b.ID = x.S3 " +
+                    "ORDER BY x.ID DESC",
+                    "@od", od.Date, "@do", doDatuma.Date.AddDays(1));
+            t.Columns.Add("Nedostaje", typeof(string));
+            foreach (DataRow r in t.Rows)
+            {
+                var fali = new List<string>();
+                int s1 = r.IsNull("S1") ? 0 : Convert.ToInt32(r["S1"]), s3 = r.IsNull("S3") ? 0 : Convert.ToInt32(r["S3"]);
+                if (s1 <= 0 || s3 <= 0) fali.Add("stanica");
+                else if (s1 == s3) fali.Add("ista otpravna i uputna");
+                else if (Convert.ToInt32(r["ImaS1"]) == 0 || Convert.ToInt32(r["ImaS3"]) == 0) fali.Add("stanica nije u planiranju");
+                if (r.IsNull("Predvidjeno")) fali.Add("predviđeno primanje");
+                if (r.IsNull("Bruto") || Convert.ToDecimal(r["Bruto"]) <= 0) fali.Add("bruto");
+                if (r.IsNull("BrojKola") || Convert.ToInt32(r["BrojKola"]) <= 0) fali.Add("broj kola");
+                if (r.IsNull("RobaNHM") || Convert.ToInt32(r["RobaNHM"]) == 0) fali.Add("NHM");
+                if (r.IsNull("PlatilacID") || Convert.ToInt32(r["PlatilacID"]) == 0) fali.Add("platilac");
+                r["Nedostaje"] = string.Join(", ", fali);
+            }
+            foreach (string k in new[] { "S1", "S3", "RobaNHM", "PlatilacID", "ImaS1", "ImaS3" }) t.Columns.Remove(k);
+            return t;
+        }
+
+        // Test okruženje: poslednje (po broju) popunjene najave koje još nisu u JOBS-u – relacija sa dve različite stanice
+        // koje postoje u planiranju, predviđeno primanje, bruto, broj kola, roba (NHM) i platilac.
+        internal static List<int> PoslednjePopunjeneNajave(int broj)
+        {
+            using (var c = Db.Open())
+                return Db.Table(c, null,
+                    "SELECT TOP " + Math.Max(1, broj) + " x.ID FROM (" + MerodavneNajave +
+                    "WHERE n.Otpravna > 0 AND n.Uputna > 0 AND n.Tezina > 0 AND n.BrojKola > 0 AND NULLIF(n.RobaNHM, 0) IS NOT NULL " +
+                    "AND NULLIF(n.Platilac, 0) IS NOT NULL AND n.PredvidjenoPrimanje >= '19500101' AND " + NijePreneta + ") x " +
+                    "WHERE x.S1 > 0 AND x.S3 > 0 AND x.S1 <> x.S3 " +
+                    "AND EXISTS (SELECT 1 FROM planiranje.OP_Stanice s WHERE s.IzvorniID = x.S1) AND EXISTS (SELECT 1 FROM planiranje.OP_Stanice s WHERE s.IzvorniID = x.S3) " +
+                    "ORDER BY x.ID DESC").Rows.Cast<DataRow>().Select(r => Convert.ToInt32(r["ID"])).ToList();
+        }
+
+        // Privremeno: najave unete ili predviđene od datuma prelaze u JOBS sa istim brojem (jedan pravac: merodavna otpravna → uputna,
+        // kao u ranijem pogledu najave). Prenosi se samo najava koja još nije preneta i ima dve različite stanice. Vraća broj prenetih i preskočenih.
+        // samo: prenose se samo te najave (test okruženje), bez uslova datuma. etd: ETD posla po najavi umesto predviđenog primanja.
+        internal static int[] PrenesiNajave(DateTime od, IList<int> samo = null, IDictionary<int, DateTime> etd = null)
+        {
+            if (samo != null && samo.Count == 0) return new[] { 0, 0 };
+            string merodavne = MerodavneNajave +
+                (samo != null ? "WHERE n.ID IN (" + string.Join(",", samo.Select(x => x.ToString(System.Globalization.CultureInfo.InvariantCulture))) + ") "
+                              : "WHERE (n.PredvidjenoPrimanje >= @od OR n.DatumUnosa >= @od) ") +
+                "AND " + NijePreneta;
             using (var c = Db.Open())
             using (var tx = c.BeginTransaction())
             {
@@ -460,11 +531,19 @@ namespace Saobracaj.Planiranje.Podaci
                             "SET IDENTITY_INSERT planiranje.OP_Jobs OFF;",
                             "@n", najava, "@s1", s["S1"], "@s3", s["S3"], "@k", PlaniranjeDb.Korisnik))
                             cmd.ExecuteNonQuery();
-                        Log(c, tx, najava, "PRENOS", "Preneto iz najave " + najava + ".");
+                        DateTime noviEtd;
+                        if (etd != null && etd.TryGetValue(najava, out noviEtd))
+                        {
+                            using (var cmd = Db.Command(c, tx, "UPDATE planiranje.OP_Jobs SET ETD = @e WHERE ID = @id", "@e", noviEtd, "@id", najava))
+                                cmd.ExecuteNonQuery();
+                            Log(c, tx, najava, "PRENOS", "Preneto iz najave " + najava + " (test okruženje, ETD " + noviEtd.ToString("dd.MM.yyyy HH:mm") + ").");
+                        }
+                        else
+                            Log(c, tx, najava, "PRENOS", "Preneto iz najave " + najava + ".");
                         // Postojeći posao najave (pravac 1) ostaje; nov se pravi samo ako ga nema.
                         var j = new JobOP { ID = najava, Stanica1ID = Convert.ToInt32(s["S1"]), Stanica3ID = Convert.ToInt32(s["S3"]) };
-                        DataTable etd = Db.Table(c, tx, "SELECT ETD FROM planiranje.OP_Jobs WHERE ID = @id", "@id", najava);
-                        j.ETD = etd.Rows[0].IsNull("ETD") ? (DateTime?)null : Convert.ToDateTime(etd.Rows[0]["ETD"]);
+                        DataTable etdRed = Db.Table(c, tx, "SELECT ETD FROM planiranje.OP_Jobs WHERE ID = @id", "@id", najava);
+                        j.ETD = etdRed.Rows[0].IsNull("ETD") ? (DateTime?)null : Convert.ToDateTime(etdRed.Rows[0]["ETD"]);
                         if (Db.Table(c, tx, "SELECT 1 FROM planiranje.OP_Posao WHERE NajavaID = @j AND Status <> N'OTKAZAN'", "@j", najava).Rows.Count == 0)
                             UskladiPoslove(c, tx, j, new List<string>(), true, new HashSet<int>());
                     }

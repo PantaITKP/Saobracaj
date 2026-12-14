@@ -6,7 +6,7 @@
      ključ je PlatilacID, pa baza sama ne dozvoljava dve važeće. Obeležavanje druge porudžbine istog
      platioca zamenjuje prethodnu (radi program, u jednoj transakciji).
    - planiranje.OP_VazecaPorudzbinaIstorija: ko je i kada obeležio ili skinuo važeću porudžbinu.
-   - Forma frmOPVazecePorudzbine u dbo.Forme, sa istim pravima grupa kao frmOPPonude (Leadovi), kao OP_056.
+   - Forma frmOPVazecePorudzbine u dbo.Forme, sa istim pravima grupa kao frmOPPonude (Leadovi), kao OP_073.
    - Largo tabele (dbo.Narocilo…) se ne menjaju. Važeće porudžbine se ne popunjavaju same: obeležava ih korisnik.
    - Ponude u porudžbinu (frmOPPonudaUNarudzbinu) od ove verzije prenosi stavke samo u važeću porudžbinu.
    - #Cfg: 0 = proba (ROLLBACK), 1 = upis (COMMIT). Može da se pokrene više puta.

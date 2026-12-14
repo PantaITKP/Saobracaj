@@ -44,6 +44,7 @@ namespace Saobracaj
             DodajTaskove();
             DodajJobs();
             DodajPonude();
+            DodajPregledUcinka();
             UrediTransport();
             UrediAdministraciju();
             UcitajStavkeIzRibona();
@@ -119,6 +120,23 @@ namespace Saobracaj
             toolStripEx10.Items.Insert(toolStripEx10.Items.IndexOf(toolStripButton139) + 1, dugme);
         }
 
+        // Evidencija rada: pregled ucinka stoji odmah posle "Izvestaj zarade", sa istim pravom pristupa.
+        private void DodajPregledUcinka()
+        {
+            foreach (ToolStripButton posle in new[] { toolStripButton68, toolStripButton76 })
+            {
+                ToolStrip grupa = posle.Owner;
+                if (grupa == null) continue;
+                var dugme = new ToolStripButton("Pregled ucinka") { DisplayStyle = ToolStripItemDisplayStyle.Text };
+                dugme.Click += (s, e) =>
+                {
+                    if (Korisnik != "admin") { MessageBox.Show("Nemate prava za pristup ovoj formi"); return; }
+                    OtvoriUnutar(new Dokumenta.frmPregledUcinka());
+                };
+                grupa.Items.Insert(grupa.Items.IndexOf(posle) + 1, dugme);
+            }
+        }
+
         // Transport / Planiranje, prvo dugme: JOBS (posao koji zamenjuje najavu u planiranju).
         private void DodajJobs()
         {
@@ -170,12 +188,20 @@ namespace Saobracaj
                 var forma = new Saobracaj.Planiranje.Forme.frmOPVazecePorudzbine();
                 if (forma.Pravo) OtvoriUnutar(forma); else forma.Dispose();
             };
+            // Largo faktura iz stavke porudžbenice ili iz Joba (docs/FAKTURA_IZ_PORUDZBINE.md, OP_074); bez lozinke, kao ostali Largo dokumenti.
+            var fakture = new ToolStripButton("Fakture") { DisplayStyle = ToolStripItemDisplayStyle.Text, Name = "tsbOPFakture" };
+            fakture.Click += (s, e) =>
+            {
+                var forma = new Saobracaj.Planiranje.Forme.frmOPFakture();
+                if (forma.Pravo) OtvoriUnutar(forma); else forma.Dispose();
+            };
             var grupa = new ToolStrip { Text = "Ponude", Name = "toolStripOPPonude", Dock = DockStyle.None, GripStyle = ToolStripGripStyle.Hidden };
             grupa.Items.Add(ponude);
             grupa.Items.Add(cenovnik);
             grupa.Items.Add(uNarudzbinu);
             grupa.Items.Add(dokumenti);
             grupa.Items.Add(vazece);
+            grupa.Items.Add(fakture);
             toolStripTabItem3.Panel.Controls.Add(grupa);
             grupa.Left = toolStripExOPPlaniranje.Left + 1;
         }
@@ -227,7 +253,7 @@ namespace Saobracaj
         // a dugmad ostaju u formi jer ih MainP.cs i dalje koristi.
         private void UrediTransport()
         {
-            foreach (ToolStripButton dugme in new[] { toolStripButton26, toolStripButton27, toolStripButton88, toolStripButton94 })
+            foreach (ToolStripButton dugme in new[] { toolStripButton26, toolStripButton88, toolStripButton94 })
                 toolStripEx10.Items.Remove(dugme);
             foreach (ToolStripButton dugme in new[] { toolStripButton32, toolStripButton33, toolStripButton34 })
                 toolStripEx11.Items.Remove(dugme);

@@ -116,7 +116,8 @@ namespace Saobracaj.Agent.CimProvera
             // provera online) – ranije samo offline, pa je MestoID bio NULL i kada stanica postoji. Šifarnik se učitava jednom, kad zatreba.
             if (!string.IsNullOrEmpty(cfg?.Konekcija))
             {
-                var pk = new Lazy<Baza.Poklapanje>(() => { using (var c = Baza.UpisUBazu.Otvori(cfg.Konekcija)) return new Baza.Poklapanje(Baza.Sifarnici.Ucitaj(c, log)); });
+                // v3.3.11 (R-L397): greška učitavanja se ne pamti za ceo proces – ponovni pokušaj posle 60 s
+                var pk = new Baza.UcitavanjeSaPonovom<Baza.Poklapanje>(() => { using (var c = Baza.UpisUBazu.Otvori(cfg.Konekcija)) return new Baza.Poklapanje(Baza.Sifarnici.Ucitaj(c, log)); }, TimeSpan.FromSeconds(60));
                 StanicaPoNazivu = naziv =>
                 {
                     try { var p = pk.Value.Stanica(naziv); return p.Pouzdanost >= 85 ? p.Id : null; }
@@ -344,6 +345,10 @@ namespace Saobracaj.Agent.CimProvera
                     }
                     catch (Exception ex) { log.Upozorenje("  UID " + uid.Id + ": " + Ponavljanja.Ime + " nije upisan: " + ex.Message); }
                     // v2.9.0: upis u privremene tabele – posle provere i izveštaja; greška ne menja ni jedno ni drugo (v3.3.5: upis je na početku)
+                    // v3.3.11 (R2 #34): CIT 7 koji 30 dana čeka svoj list – INTERNO (ranije je tiho ispadao) – pre dopune čekajućih, koja bi ih uklonila bez poruke
+                    if (iu != null)
+                        try { iu.Interno.AddRange(CekajuciCit7.UkloniIstekle(cfg.StanjeFolder, DateTime.Now)); }
+                        catch (Exception ex) { log.Upozorenje("  UID " + uid.Id + ": " + CekajuciCit7.ImeFajla + " (istekli) – " + ex.Message); }
                     // v3.3.0 (B3): CIT 7 bez posla čeka svoj list; primenjeni čekajući se uklanjaju
                     if (iu != null && rr != null && rr.Cit7.Count > 0)
                         try
@@ -394,7 +399,7 @@ namespace Saobracaj.Agent.CimProvera
                 var pocetakProvere = DateTime.Now;
                 // v3.0.3: grupe NHM iz tarife (tmpNHM) pre prve provere – vrsta dokumenta ne računa nepostojeću šifru (OCR šum) kao znak
                 if (Pravila.Provere.NhmGrupe == null && cfg.UpisUBazu && !dryRun && !string.IsNullOrEmpty(cfg.Konekcija))
-                    try { Upis = Upis ?? new Baza.UpisUBazu(cfg.Konekcija, log, pravila.Kp) { Izvor = cfg.IzvorUpisa, PriloziFolder = cfg.PriloziFolder, PosaoIzNajave = cfg.PosaoIzNajave }; Upis.UcitajSifarnike(); }
+                    try { Upis = Upis ?? new Baza.UpisUBazu(cfg.Konekcija, log, pravila.Kp) { Izvor = cfg.IzvorUpisa, PriloziFolder = cfg.PriloziFolder, PosaoIzNajave = cfg.PosaoIzNajave, PosaoIzPlana = cfg.PosaoIzPlana }; Upis.UcitajSifarnike(); }
                     catch (Exception ex) { log.Upozorenje("Šifarnici nisu učitani pre provere (NHM tarifa): " + ex.Message); }
                 // v3.3.6 (A3): bezbedni režim – prilog pri kom je proces pao u ranijem pokušaju se preskače; prilog koji se čita upisuje se u stanje pre OCR-a
                 obrada.PreskociPriloge = new HashSet<string>(ps?.PriloziPad ?? new List<string>());
@@ -563,7 +568,7 @@ namespace Saobracaj.Agent.CimProvera
             {
                 try
                 {
-                    Upis = Upis ?? new Baza.UpisUBazu(cfg.Konekcija, log, pravila.Kp) { Izvor = cfg.IzvorUpisa, PriloziFolder = cfg.PriloziFolder, PosaoIzNajave = cfg.PosaoIzNajave };
+                    Upis = Upis ?? new Baza.UpisUBazu(cfg.Konekcija, log, pravila.Kp) { Izvor = cfg.IzvorUpisa, PriloziFolder = cfg.PriloziFolder, PosaoIzNajave = cfg.PosaoIzNajave, PosaoIzPlana = cfg.PosaoIzPlana };
                     var ishod = Upis.Upisi(new Baza.MailZaUpis
                     {
                         MessageId = m.MessageId ?? "", Uid = uid, Sanduce = cfg.Nalog + "|" + folder, Posiljalac = m.From.Mailboxes.FirstOrDefault()?.Address ?? "",

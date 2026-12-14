@@ -630,8 +630,8 @@ namespace Saobracaj.Dashboard
             string pozdrav = d.Hour < 11 ? "Dobro jutro" : d.Hour < 18 ? "Dobar dan" : "Dobro veče";
 
             float x = r.X + m;
-            Pisi(g, "Saobraćaj  /", FTekst, Theme.RozeNaBordo, new RectangleF(x, D(18), D(90), D(20)), SfLevo);
-            float sirina = g.MeasureString("Saobraćaj  /", FTekst).Width;
+            Pisi(g, "Kepi  /", FTekst, Theme.RozeNaBordo, new RectangleF(x, D(18), D(90), D(20)), SfLevo);
+            float sirina = g.MeasureString("Kepi  /", FTekst).Width;
             Pisi(g, "Dashboard", Theme.Tekstualni(9.5f, true), Color.White, new RectangleF(x + sirina, D(18), D(120), D(20)), SfLevo);
             Pisi(g, pozdrav + (korisnik.Length > 0 ? ", " + korisnik : ""), FPozdrav, Color.White, new RectangleF(x - D(2), D(40), D(560), D(40)), SfLevo);
             Pisi(g, dani[(int)d.DayOfWeek] + ", " + d.ToString("dd.MM.yyyy") + " · aktivne najave iz " + d.Year + ". godine, bez arhive", Theme.Tekstualni(10f), Theme.SvetloNaBordo,

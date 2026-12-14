@@ -39,6 +39,11 @@ namespace Saobracaj.Planiranje.Forme
         private readonly TextBox txtTrazi = new TextBox();
         private readonly ComboBox cboIzvor = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
         private readonly CheckBox chkPrazni = new CheckBox { Text = "Samo sa praznim partnerom ili stanicom" };
+        // v3.3.11 (K3): poslovi iz najave koji čekaju dokumentaciju (NAJAVLJENO) i prelaz na posao kome je izabrani posao pripojen
+        private readonly CheckBox chkCeka = new CheckBox { Text = "Čeka dokumentaciju (iz najave)", AutoSize = true };
+        private readonly Button btnPripojenPoslu = new Button { Text = "Otvori posao kome je pripojen", Visible = false, AutoSize = true };
+        private int? pripojenPoslu;
+        private static readonly Color BojaNajavljenog = Color.FromArgb(0xE3, 0xF0, 0xFF);
         private readonly Label lblStanje = new Label();
         private bool punjenje;
         private int? prikazanPosao;
@@ -127,9 +132,9 @@ namespace Saobracaj.Planiranje.Forme
         {
             DateTime od = dtOd.Value, doDana = dtDo.Value;
             string tekst = txtTrazi.Text, izvor = Izvor;
-            bool prazni = chkPrazni.Checked;
+            bool prazni = chkPrazni.Checked, ceka = chkCeka.Checked;
             int? bio = prikazanPosao;
-            await EkranOP.Ucitaj(this, () => TmpCimRepo.ListaJobs(od, doDana, tekst, prazni, izvor), t =>
+            await EkranOP.Ucitaj(this, () => TmpCimRepo.ListaJobs(od, doDana, tekst, prazni, izvor, ceka), t =>
             {
                 punjenje = true;
                 tabJobs.DataSource = t;
@@ -147,7 +152,25 @@ namespace Saobracaj.Planiranje.Forme
             if (punjenje) return;
             DataRow r = EkranOP.Izabran(tabJobs);
             if (r == null) return;
+            // v3.3.11 (K3): pripojen posao – dugme vodi na posao kome je pripojen (PripojenPoslu)
+            pripojenPoslu = r.Table.Columns.Contains("PripojenSifra") && r["PripojenSifra"] != DBNull.Value ? Convert.ToInt32(r["PripojenSifra"]) : (int?)null;
+            btnPripojenPoslu.Visible = pripojenPoslu.HasValue;
+            if (pripojenPoslu.HasValue) btnPripojenPoslu.Text = "Otvori posao " + pripojenPoslu.Value + " (pripojen mu je)";
             Prikazi(Convert.ToInt32(r["Sifra"]));
+        }
+
+        // v3.3.11 (K3): izabere posao kome je izabrani posao pripojen; ako nije u listi (drugi period ili filter), traži ga po šifri
+        private void OtvoriPripojenPosao()
+        {
+            if (!pripojenPoslu.HasValue) return;
+            int cilj = pripojenPoslu.Value;
+            foreach (DataGridViewRow r in tabJobs.Rows)
+                if (Convert.ToInt32(r.Cells["Sifra"].Value) == cilj) { tabJobs.CurrentCell = r.Cells["Sifra"]; r.Selected = true; return; }
+            dtOd.Value = new DateTime(2020, 1, 1);
+            chkPrazni.Checked = false; chkCeka.Checked = false;
+            prikazanPosao = cilj;
+            txtTrazi.Text = cilj.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var _ = Osvezi();
         }
 
         private void Prikazi(int? id)
@@ -727,6 +750,9 @@ namespace Saobracaj.Planiranje.Forme
             // v3.3.6 (M): red posla ažuriranog posle prebacivanja u najavu – svetlo žuta pozadina
             if (e.RowIndex >= 0 && tabJobs.Columns.Contains("Posle najave") && Convert.ToString(tabJobs.Rows[e.RowIndex].Cells["Posle najave"].Value) == "da")
                 e.CellStyle.BackColor = BojaPosleNajave;
+            // v3.3.11 (K3): posao iz najave koji čeka dokumentaciju (NAJAVLJENO) – svetlo plava pozadina
+            else if (e.RowIndex >= 0 && tabJobs.Columns.Contains("Stanje") && Convert.ToString(tabJobs.Rows[e.RowIndex].Cells["Stanje"].Value).StartsWith("iz najave", StringComparison.Ordinal))
+                e.CellStyle.BackColor = BojaNajavljenog;
             if (e.RowIndex < 0 || e.ColumnIndex < 0 || !(e.Value is string s) || !s.StartsWith("? ", StringComparison.Ordinal)) return;
             e.CellStyle.ForeColor = BojaNepronadjenog;
             e.CellStyle.Font = kurziv ?? (kurziv = new Font(tabJobs.Font, FontStyle.Italic));

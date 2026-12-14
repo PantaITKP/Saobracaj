@@ -1,5 +1,46 @@
 ﻿# CimProvera – izmene programa
 
+## 2026-12-14 – 3.3.12: nova verzija lista sa OCR referencom, razlog predloga tranzita (ODLUKE 17.30)
+
+- **Y1/Y2 (R-L427, UID 3451 / posao 3702):** `UpisUBazu.IstaReferencaOcr` – referenca OCR-a („SBGT26_SRBOS“) i teksta („SBGT26_SRB05“) iste posle O/0, I/1, S/5; `IstaVerzijaLista` ih poredi tako. Nova verzija zamenjuje zapis TL (nema lažnog „spisak (27) ≠ tovarni list (54)“) i osvežava referencu, ključ i mase. SQL Y2 za posao 3702 (COMMIT, `bkp_3312_y2_*`).
+- **Y3 (R-L428, #154):** `OdlukaTranzita` – list bez datuma uz prijem istog dana: razlog predloga je razmak (2450 + 2451: „razmak 418 dana > 60“), ne „datum prolaza nije poznat“.
+- **Code-review (R-L429–R-L431):** cifra i slovo u obe reference (simetrično), razdvajači ostaju granice („KP 1/26“ ≠ „KP 12/6“), SQL Y2b (m25 zapisa TL 3702).
+- **K5e (R-L432, K31 iz 3.3.6):** događaj sa brojem voza koji je već vezan za tačno jedan aktivan posao tekućeg obrta (≤ 4 dana, R-L434) vezuje se za taj posao i kada referenca posla nije taj broj (2122 „26G742 KP/LTE“ → 1731, referenca 26X621).
+- **R-L433 (arhiva na suvo, „posle T“):** stanica po pravilu reči se ne bira kada je tekst tačan naziv druge stanice koju je isključio filter države („Lukavac“ = 463 Lukavac BiH, ne 762 Lukavac Kolubarski) – polje ostaje prazno uz napomenu.
+- **Drugi code-review (R-L434, R-L435):** K5e – vreme veze iz tmpDokument.Primljeno (ne vreme obrade), normalizovan broj voza, samo aktivni poslovi, šatl 4 dana, poslovi kao kandidati; pravilo reči – tačan naziv druge stanice samo za ceo tekst i stanicu van filtera. R-L430 deluje samo u funkciji (ZapisTl.Ref je već bez razdvajača – kao pre 3.3.12).
+- **R-L437:** V284Tests T6/T8 – fiksni datum 13./14.11.2026 ispao je 14.12. iz roka od 30 dana (padali i na 3.3.11); vreme u testu relativno.
+- **Otvoreno (R-L436, 3.3.13):** nova verzija lista osvežava kola i mase, ali ne i Referencu (3451 / 3702 – produkcija ispravljena SQL-om Y2).
+- Testovi `V3312Tests` (7), `V3312ArhivaTests` (2). Čitač nije menjan (L54).
+
+## 2026-12-12 – 3.3.11: razmak tranzita, prazna kola samo uz NHM 9922, zbir listova istog voza, pragovi sigurnosti (ODLUKE 17.29)
+
+- **K1 (#154, odluka 12.12. 11:12):** tranzit – hronologija po prijemu (tmpDokument.Primljeno), pri istom mailu po datumu dokumenta; prijem i datum dokumenta u suprotnom redosledu → predlog. Razmak > 60 dana (`MaxRazmakTranzitaDana` u exe.config) → samo predlog + INTERNO; razmak veći od prozora obrta → napomena „razmak N dana – proveriti“ u istoriji, INTERNO i sažetku. Par dolazak/odlazak: razmak ostaje samo napomena (#26 ukinut).
+- **X1 (#151):** kola su prazna samo uz NHM 9921/9922, ili CUV / „prazna“ u r21 kada list ne nosi robu (NHM) ni smislen neto (≥ 1 t po kolima) – vrsta lista (CUV, „X u kućici“) sama ne uključuje logiku praznih kola; CUV sa robom → INTERNO (UID 3180, 4812).
+- **X1 (#152):** broj kola se poredi sa zbirom svih listova istog voza (grupe); drugi list istog voza sa istim ključem zapisa u istom mailu (bez r62 i kola, druge mase) dobija poseban zapis („|m:<bruto>“), pa se mase sabiraju (EXA 23628 + EXA 23629: 26 kola, 1.375,245 / 602,890 / 1.978,135 t).
+- **Pragovi sigurnosti** (`Pravila\PragoviSigurnosti.cs`): vrednosti i liste reči iz appSettings (MaxRazmakTranzitaDana, PartnerSiguran/PartnerDonji, StanicaSigurna/StanicaDonji, MaseApiDonji, PravneForme, OpsteReci, PosredniciOznake …).
+- **T1/T2 (#155, #156):** partner i stanica po najbližem nazivu od 0,80 uz proveru reči (pravne forme, opšte reči i posrednici se ne broje; stanica i po državi); ispod 0,80 samo predlog + INTERNO. **T3 (#157):** r25 sa API-ja od 0,60 samo uz tačnu invarijantu bruto = neto + tara. **T4:** Bar – samo približno ime stanice nije dovoljno (šifra/država).
+- **A5 (#125):** nedeljni plan šatla Novi Sad – Herne (`NedeljniPlanCitac`); oznaka „SAD-HER 89“ / „HER-SAD89“ / „SAD HER-89“ normalizovana u ključ voza u `BrojVozaIzReference` i A2; posao NAJAVLJENO po vozu iz plana samo uz prekidač `PosaoIzPlana` (podrazumevano **isključen** – vidi IZVESTAJ_v3.3.11, A8).
+- **X2:** Bulmarket najava (bugarski natpisi „номер на влака“, predaja operateru). **X3/X4/X6:** događaj sa delom dana bez sata nije ETA sa satom (#153), „informed late“, avizo „56535 010“, događaj bez posla → INTERNO.
+- **K3 (aplikacija):** frmTmpJobs – stanje NAJAVLJENO, filter „čeka dokumentaciju“, pripojen posao, uputna po stavci u koloni Uvozna.
+- **R-L397 (u commitu ec54d0d pogrešno R-L383):** šifarnik (Lazy) se posle greške konekcije ponovo učitava – ranije je ostajao prazan do restarta.
+- **V4:** italijanski FS CIT 23 „distinta“ (NUM.SPEDIZIONE, mase u tonama sa tačkom, COD.ONU) – posao 4052.
+- **V10:** CIT 23 sa kg i razmakom hiljada (3049; tara nije RB), red „Ukupno“ u Excelu bez masa kola završava tabelu; K14 – r57 i broj otpravljanja kao početak drugog = isti list (PRAHOVO08, 3288).
+- **V12:** CIT 23 sa „GTM“/natpisom spiska nije K501 kada ime fajla nije K501; KOL-65 – izvozna/uvozna stanica iz redova spiska (UID 3080).
+- **#138:** RID poslednjeg tereta praznih neočišćenih cisterni („letzte Ladung 30 1202“, „last product“, „poslednji teret“) – Kemler/UN i sa razmakom; sam četvorocifreni broj nije RID.
+- **B3:** zbir stavki ≠ red „Ukupno“ – jedna INTERNO poruka sa oba broja (ranije dve protivrečne), prazna kola bez NHM → VRNP 9922.
+- **D1:** stavka početne teretnice nosi DokumentID svog lista (4048). **D2:** referenca ugovora („KP 42/26“, „KP3212“) nije oznaka voza za vezu spiska (UID 2676). **D3:** dopunjena teretnica u kojoj deo natovarenih kola nema neto nije potpuna (neto 0 → nepoznat).
+- **D5 (E7):** prazna r29 na nepouzdanom skenu – široko pravilo povučeno (kršilo 1.1.3), važi T11: strana ispod PragSkena → NEPOUZDANO-OCR INTERNO, iznad praga GREŠKA; r25 „tara 0“ = tara nije upisana (K5c); stanica u Srbiji iz naslova maila kada list ne daje drugi kraj (K6); citat naše poruke nije događaj (K20).
+- **R2 (16 pravila iz registra):** testovi #29, #34, #51, #80, #84, #86, #111 (inicijali „G.M.I.“), #112, #119, #120, #126, #131, #133, #134 (najava na bugarskom/turskom/ćirilici; grčki/arapski/CJK → INTERNO „nepodržan jezik“).
+- **F9 / R-L398:** kolona „Kod“ (šifra stanice) nije NHM kada postoji kolona NHM (VRNP 1274).
+- **K5b / R-L416:** kada je izmena Neto/Tara/Bruto odbijena (zaštita kola i masa), a ranije mase krše bruto = neto + tara (> 0,5 t i > 0,5 %), polja se prazne (osim ručno menjanih) uz istoriju i INTERNO – loše mase ne ostaju.
+- **D7 (#135):** prilozi spojenog posla (dokumenti obe grupe) idu u `<ID>\pravac1` (dolazak) i `<ID>\pravac2` (odlazak); komanda `--pravci-priloga [--suvo]` premešta postojeće priloge (pokreće korisnik; prvo `-suvo`).
+- **R-L414:** isti CUV u dva obrasca (K14) – OCR šum ispred r62 („[@2)“) se ne računa, kopija strane drugog obrasca je primerak (PRAHOVO08 neto 1.089,3 t, ne dvostruko).
+- **R-L415:** CIT 23 sken u kg – mase u redu ispod broja kola i bez razmaka za hiljade („51950“); PRAHOVO tara stavki 474,7 t (ranije 186 t).
+- **R2 #34:** CIT 7 koji 30 dana čeka svoj list uklanja se uz INTERNO (ranije tiho).
+- **/code-review (lokalno, 10 nalaza, R-L417–R-L426):** evidencija izlaska tranzita po istoj hronologiji kao odluka; pražnjenje masa na poslu u najavi uz POSLE_NAJAVE; stanica po pravilu reči prolazi sinonim i graničnu varijantu; dvoznačne reči dela dana samo iza datuma; težina najave u kg nije tona; drugi list istog ključa samo uz usklađene mase i bar dve različite; izbor Uvozne korisnika ima prednost nad uputnom stavke; KOL-65 zemlja samo poznata šifra; datum plana dd.MM pre invarijantnog; PartnerSiguran/StanicaSigurna iz config-a.
+- **Zlatni skup:** nova vrsta stavke `dogadjaj` (polja događaja, `uz_dokument`, `nema`).
+- **Čitač L49 → L54** (keš rezultata se osvežava). SQL ispravke 3.3.11: F1, F2, F3, F9, F10b, F12, F19, F20, F21 (`Saobracaj\Planiranje\SQL\Ispravke\Ispravka_poslova_3.3.11_F*.sql`); F16 samo predlog.
+
 ## 2026-12-12 – 3.3.10: tranzit po 1.1.1, stanice premeštene teretnice, događaji (strana stanica, priloženi mail, tuđi voz), .odt, zaštita probnih podataka (ODLUKE 17.28)
 
 - **C1 (#16, 1.1.1):** tranzit istih kola u suprotnom smeru (≥ 80 %, uzajamno jedini kandidat, prvi prolaz pre povratka, ne istog dana, bez evidencije izlaska i bez zaštite NajavaID / ručno) spaja se u upisu i u noćnoj proveri istom funkcijom (SpojiTranzite): povratak postaje grupa 2 prvog posla (zapisi TL Smer 2, teretnice grupa 2 + stanice), drugi posao PRIPOJEN (ne briše se). Stanje grupe 2 tranzita sa povratkom = STIGLA i ostaje pri sledećem dokumentu (TranzitObaSmera, PovratakTranzitaOstaje). Inače predlog + INTERNO kao do sada.

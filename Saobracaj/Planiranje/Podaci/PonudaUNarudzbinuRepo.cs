@@ -45,7 +45,7 @@ namespace Saobracaj.Planiranje.Podaci
     //  - Nova stavka nosi vezu na izvornu stavku ponude kao kad Largo uvozi ponudu (NaPVrstDokRef = 'PON', NaPStDokRef, NaPDokZap).
     //  - Iznosi se prepisuju iz ponude, srazmerno količini i preračunati u EUR ručno unetim kursom; PDV i popust se ne računaju iznova
     //    (Largo ih daje posle Alati / Preračun).
-    //  - Svaki prenos ide prvo kao PROBNI (transakcija se poništava). Stvarni upis važi kad je NARUDZBINA_IZ_PONUDE_UPIS = 1 (OP_056).
+    //  - Svaki prenos ide prvo kao PROBNI (transakcija se poništava). Stvarni upis važi kad je NARUDZBINA_IZ_PONUDE_UPIS = 1 (OP_073).
     internal static class PonudaUNarudzbinuRepo
     {
         internal const string KljucUpis = "NARUDZBINA_IZ_PONUDE_UPIS";

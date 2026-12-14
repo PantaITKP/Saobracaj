@@ -29,7 +29,11 @@ namespace Saobracaj.Agent.CimProvera.Pravila
             @"(?<![\p{L}\d/.,])(?:(?<k>X?\d{2,3})\s*[,/\-]?\s*)?(?:N[°ºo]\.?\s*)?" + RecUn + @"(?![\p{L}])\s*(?:-?\s*(?:Nr|No|N°|Nº|br|broj|number|nummer|num)\.?)?\s*[-:]?\s*(?<u>\d{4})(?!\d)",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
         private static readonly Regex BezUn = new Regex(@"(?<![\p{L}\d/.,\-])(?<k>X?\d{2,3})\s*[/\-]\s*(?<u>\d{4})(?![\d/.\-])", RegexOptions.IgnoreCase | RegexOptions.Compiled);
-        private static readonly Regex Kontekst = new Regex(@"(?i)\b(RID|ADR|kemler|klasa|class|klasse|opasn\w*|gefahr\w*|danger\w*|hazard\w*|PG|VG|GE)\b|ООН|УН\b|опасн", RegexOptions.Compiled);
+        private static readonly Regex Kontekst = new Regex(@"(?i)\b(RID|ADR|kemler|klasa|class|klasse|opasn\w*|gefahr\w*|danger\w*|hazard\w*|PG|VG|GE)\b|ООН|УН\b|опасн|" + PoslednjiTeret, RegexOptions.Compiled);
+        /// <summary>v3.3.11 (#138): prazna neočišćena cisterna nosi RID poslednjeg tereta – „LEER, letzte Ladung …“, „VUOTO, ultimo carico …“, „prazno, posljednji teret …“.</summary>
+        private const string PoslednjiTeret = @"\b(?:letzte[rsn]?\s+Ladung|letzte[sr]?\s+Ladegut|ungereinigt|last\s+(?:product|cargo|load(?:ing)?|contents?)|uncleaned|ultimo\s+carico|non\s+bonificat\w*|posl(?:j)?ednji\s+(?:teret|tovar)|neo[čc]i[šs][ćc]en\w*)\b";
+        /// <summary>v3.3.11 (#138): „letzte Ladung 30 1202“ – Kemler i UN razdvojeni samo razmakom, odmah posle reči o poslednjem teretu.</summary>
+        private static readonly Regex PosleTeretaRazmak = new Regex(PoslednjiTeret + @"\W{0,5}(?<k>X?\d{2,3})\s+(?<u>\d{4})(?![\d/.,\-])", RegexOptions.IgnoreCase | RegexOptions.Compiled);
         private static readonly Regex IspredNijeRid = new Regex(@"(?i)(\b(KP|RC|ponud\w*|ponudb\w*|offer|angebot|br|no|nr|voz|vlak|train|zug|ID|ref\w*|CIM\d?|faktur\w*|invoice|račun)\s*[.:_]?\s*)$", RegexOptions.Compiled);
 
         /// <summary>Tekst ima RID kontekst (reč RID/ADR/klasa/Kemler/opasn/PG…).</summary>
@@ -58,6 +62,12 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                 var k = m.Groups["k"].Value.ToUpperInvariant(); var u = m.Groups["u"].Value;
                 if (!KemlerIspravan(k) || NijeRid(tekst, m, k, u)) continue;
                 if (!kontekst) { sumnjivi?.Add(m.Value.Trim()); continue; }
+                Dodaj(rez, new Nalaz { Kemler = k, Un = u, Tekst = m.Value.Trim() });
+            }
+            foreach (Match m in PosleTeretaRazmak.Matches(tekst))
+            {
+                var k = m.Groups["k"].Value.ToUpperInvariant(); var u = m.Groups["u"].Value;
+                if (!KemlerIspravan(k) || Regex.IsMatch(u, @"^(19|20)\d\d$")) continue;
                 Dodaj(rez, new Nalaz { Kemler = k, Un = u, Tekst = m.Value.Trim() });
             }
             return rez;

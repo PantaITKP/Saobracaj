@@ -132,9 +132,6 @@ namespace Saobracaj.Planiranje.Kontrole
         private readonly CheckBox chkTelegrami = Sloj("Telegrami");
         private readonly CheckBox chkMreza = Sloj("Stanje na mreži");
         private readonly CheckBox chkNajave = Sloj("Najave");
-        // Stavke iz „Stanje na mreži“ i „Najave“ koje dugo stoje; dugme otvara spisak.
-        private readonly Button btnAkcija = new Button { Text = "Potrebna akcija", AutoSize = true, Enabled = false, Margin = new Padding(10, 0, 4, 0) };
-        private ProzorAkcije prozorAkcije;
         // Stanje sloja (koliko je na mapi, kada je osveženo, greška) je u opisu checkbox-a, a ne u tekstu ispod trake.
         private readonly ToolTip opisi = new ToolTip { AutoPopDelay = 20000, InitialDelay = 300 };
         // Dok se mapa i lokomotive ne učitaju, ceo ekran je pokriven i ništa se ne može kliknuti.
@@ -159,8 +156,6 @@ namespace Saobracaj.Planiranje.Kontrole
         internal List<PozicijaLokomotive> Pozicije { get; private set; }
         // Stanice se prevlače samo na ekranu Mreža i stanice.
         internal bool DozvoliPomeranje { get; set; }
-        // Dugme „Potrebna akcija“ (podsetnik za dispečere); na Leadovima je sakriveno (odluka korisnika 08.12.2026).
-        internal bool PrikaziAkciju { get { return btnAkcija.Visible; } set { btnAkcija.Visible = value; } }
         internal Func<DataRow, bool> ZaProveru { get; set; }
         internal string DodatakLegende { get; set; } = "";
 
@@ -177,8 +172,7 @@ namespace Saobracaj.Planiranje.Kontrole
 
         internal KontrolaMape()
         {
-            traka.Controls.AddRange(new Control[] { chkLokomotive, chkVozila, chkStanice, chkTelegrami, chkMreza, chkNajave, btnAkcija });
-            btnAkcija.Click += (s, e) => OtvoriAkcije();
+            traka.Controls.AddRange(new Control[] { chkLokomotive, chkVozila, chkStanice, chkTelegrami, chkMreza, chkNajave });
             // Redosled dodavanja određuje dokovanje: traka je na vrhu, status ispod nje, legenda u dnu, mapa popunjava ostatak.
             Controls.Add(web);
             Controls.Add(legenda);
@@ -255,7 +249,6 @@ namespace Saobracaj.Planiranje.Kontrole
             if (chkLokomotive.Checked) { tajmerGps.Start(); var _ = OsveziLokomotive(); }
             if (chkVozila.Checked) { tajmerGps.Start(); var _v = OsveziVozila(); }
             if (chkTelegrami.Checked) { tajmerZatvora.Start(); var __ = OsveziZatvore(); }
-            // Plan se učitava i kad su oba sloja isključena, jer ga koristi i dugme „Potrebna akcija“.
             tajmerPlana.Start();
             var ___ = OsveziPlan();
         }
@@ -368,7 +361,6 @@ namespace Saobracaj.Planiranje.Kontrole
             grupa("Plan:");
             stavka(UzorakLegende.Oznaka(BojaMreze, "3"), "stanje na mreži (broj stavki)");
             stavka(UzorakLegende.Oznaka(BojaNajava, "2"), "najave na graničnom prelazu");
-            stavka(UzorakLegende.Oznaka("#D7261E", "!"), "za proveru: stanje stoji " + PlanMrezeRepo.DanaUpozorenja + "+ dana od unosa, najava kasni " + PlanMrezeRepo.DanaUpozorenja + "+ dana od očekivanog vremena");
             if (DozvoliPomeranje)
             {
                 grupa("Stanice:");
@@ -620,13 +612,6 @@ namespace Saobracaj.Planiranje.Kontrole
                 planOsvezen = DateTime.Now;
                 CrtajPlan();
                 OpisiPlan();
-                var zaAkciju = p.ZaAkciju();
-                btnAkcija.Enabled = true;
-                btnAkcija.Text = zaAkciju.Count == 0 ? "Potrebna akcija" : "Potrebna akcija (" + zaAkciju.Count + ")";
-                btnAkcija.ForeColor = zaAkciju.Count == 0 ? System.Drawing.SystemColors.ControlText : System.Drawing.Color.FromArgb(0xD7, 0x26, 0x1E);
-                string pravilo = "Stanje na mreži: stoji " + PlanMrezeRepo.DanaUpozorenja + "+ dana od unosa. Najave: očekivano vreme je prošlo pre " + PlanMrezeRepo.DanaUpozorenja + "+ dana.";
-                opisi.SetToolTip(btnAkcija, (zaAkciju.Count == 0 ? "Nema stavki za proveru. " : zaAkciju.Count + " stavki za proveru: otvorite spisak. ") + pravilo);
-                if (prozorAkcije != null && !prozorAkcije.IsDisposed) prozorAkcije.Prikazi(zaAkciju, planOsvezen);
             }
             catch (Exception ex)
             {
@@ -644,22 +629,15 @@ namespace Saobracaj.Planiranje.Kontrole
         {
             string vreme = " Osveženo u " + planOsvezen.ToString("HH:mm") + ".";
             string nisu = plan.NisuNadjena.Count > 0 ? " Nije nađeno na mapi: " + string.Join(", ", plan.NisuNadjena) + "." : "";
-            Func<List<MestoPlana>, string, string> zaProveru = (mesta, opis) =>
-            {
-                int n = mesta.Sum(m => m.Stavke.Count(s => s.ZaAkciju));
-                return n == 0 ? "" : " " + opis + ": " + n + " (dugme Potrebna akcija).";
-            };
-            if (chkMreza.Checked) Status(chkMreza, plan.Mreza.Sum(m => m.Stavke.Count) + " stavki u " + plan.Mreza.Count + " stanica."
-                + zaProveru(plan.Mreza, "Stoji " + PlanMrezeRepo.DanaUpozorenja + "+ dana od unosa") + vreme + nisu);
-            if (chkNajave.Checked) Status(chkNajave, plan.Najave.Sum(m => m.Stavke.Count) + " najava na " + plan.Najave.Count + " graničnih prelaza."
-                + zaProveru(plan.Najave, "Očekivano vreme prošlo pre " + PlanMrezeRepo.DanaUpozorenja + "+ dana") + vreme);
+            if (chkMreza.Checked) Status(chkMreza, plan.Mreza.Sum(m => m.Stavke.Count) + " stavki u " + plan.Mreza.Count + " stanica." + vreme + nisu);
+            if (chkNajave.Checked) Status(chkNajave, plan.Najave.Sum(m => m.Stavke.Count) + " najava na " + plan.Najave.Count + " graničnih prelaza." + vreme);
         }
 
         private static string OpisStavke(StavkaPlana s)
         {
             string kada = s.Uneto.HasValue ? " (uneto " + s.Uneto.Value.ToString("dd.MM.") + (s.Izmenjeno.HasValue && s.DanaBezIzmene < s.DanaStoji ? ", izmena " + s.Izmenjeno.Value.ToString("dd.MM.") : "") + ")" : "";
             string tekst = System.Net.WebUtility.HtmlEncode(s.Opis + kada);
-            return s.ZaAkciju ? "<b style=\"color:#D7261E\">⚠ " + System.Net.WebUtility.HtmlEncode(s.KratkoUpozorenje) + "</b> " + tekst : "• " + tekst;
+            return "• " + tekst;
         }
 
         private void CrtajPlan()
@@ -670,24 +648,10 @@ namespace Saobracaj.Planiranje.Kontrole
                 a = m.Lat,
                 o = m.Lon,
                 k = m.Stavke.Count,
-                w = m.ZaAkciju ? 1 : 0,
                 t = "<b>" + System.Net.WebUtility.HtmlEncode(m.Naziv) + "</b>" + (m.Priblizno ? " (približno)" : "") + "<br>"
-                    + string.Join("<br>", m.Stavke.OrderByDescending(s => s.ZaAkciju).ThenByDescending(s => s.DanaKasni).Select(OpisStavke))
+                    + string.Join("<br>", m.Stavke.OrderByDescending(s => s.DanaKasni).Select(OpisStavke))
             }));
             Pozovi("crtajPlan", json(plan?.Mreza, chkMreza.Checked), json(plan?.Najave, chkNajave.Checked));
-        }
-
-        private void OtvoriAkcije()
-        {
-            if (plan == null) return;
-            if (prozorAkcije == null || prozorAkcije.IsDisposed)
-            {
-                prozorAkcije = new ProzorAkcije();
-                prozorAkcije.MestoIzabrano += (lat, lon) => Pozovi("centriraj", lat, lon);
-                prozorAkcije.Show(FindForm());
-            }
-            prozorAkcije.Prikazi(plan.ZaAkciju(), planOsvezen);
-            prozorAkcije.Activate();
         }
 
         private bool Pozovi(string funkcija, params object[] argumenti)
@@ -750,7 +714,7 @@ namespace Saobracaj.Planiranje.Kontrole
                 "<link rel='stylesheet' href='https://unpkg.com/leaflet@1.7.1/dist/leaflet.css'><script src='https://unpkg.com/leaflet@1.7.1/dist/leaflet.js'></script>" +
                 "<style>html,body,#m{height:100%;margin:0}.lokt{font:bold 11px sans-serif;padding:1px 4px}.tackat{font:bold 12px sans-serif;padding:2px 6px}.zt{white-space:normal;width:380px}" +
                 ".pm,.pn{display:inline-block;color:#fff;font:bold 11px sans-serif;border:2px solid #fff;border-radius:3px;padding:0 5px;box-shadow:0 0 2px #333;white-space:nowrap}" +
-                ".pm{background:" + BojaMreze + "}.pn{background:" + BojaNajava + "}.upoz{border:2px solid #FFD400;box-shadow:0 0 0 2px #D7261E}.leaflet-div-icon.ikona{background:none;border:none}" +
+                ".pm{background:" + BojaMreze + "}.pn{background:" + BojaNajava + "}.leaflet-div-icon.ikona{background:none;border:none}" +
                 ".rb{display:inline-block;background:#fff;color:#333;font:bold 11px sans-serif;border:1px solid #7C8DB5;border-radius:4px;padding:2px 6px;box-shadow:0 1px 3px rgba(0,0,0,.4);white-space:nowrap;cursor:pointer}" +
                 ".rbi{background:" + BojaPuta + ";color:#fff;border-color:#fff}" +
                 "</style></head><body><div id='m'></div><script>" +
@@ -794,7 +758,7 @@ namespace Saobracaj.Planiranje.Kontrole
                 // Stanje na mreži i najave: oznaka sa brojem stavki; klik otvara spisak.
                 "var pla=L.layerGroup().addTo(m);" +
                 // Mesto sa stavkom koja dugo stoji: oznaka sa „!“ i crvenom ivicom.
-                "function oznakaPlana(t,klasa,pomak){return L.marker([t.a,t.o],{icon:L.divIcon({className:'ikona',html:'<span class=\"'+klasa+(t.w?' upoz':'')+'\">'+t.k+(t.w?' !':'')+'</span>',iconSize:null,iconAnchor:pomak}),zIndexOffset:t.w?700:500}).bindTooltip(t.t,{className:'zt',direction:'top'}).bindPopup(t.t,{maxWidth:420});}" +
+                "function oznakaPlana(t,klasa,pomak){return L.marker([t.a,t.o],{icon:L.divIcon({className:'ikona',html:'<span class=\"'+klasa+'\">'+t.k+'</span>',iconSize:null,iconAnchor:pomak}),zIndexOffset:500}).bindTooltip(t.t,{className:'zt',direction:'top'}).bindPopup(t.t,{maxWidth:420});}" +
                 "function centriraj(a,o){m.setView([a,o],11);return 1;}" +
                 "function crtajPlan(js1,js2){pla.clearLayers();var a=JSON.parse(js1),b=JSON.parse(js2);for(var i=0;i<a.length;i++)oznakaPlana(a[i],'pm',[-6,8]).addTo(pla);" +
                 "for(var j=0;j<b.length;j++)oznakaPlana(b[j],'pn',[-6,-10]).addTo(pla);return 1;}" +

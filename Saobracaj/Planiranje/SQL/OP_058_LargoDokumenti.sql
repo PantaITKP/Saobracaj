@@ -3,8 +3,8 @@
    Ponude i porudžbine Larga: unos i izmena (docs/LARGO_DOKUMENTI.md, 07.12.2026).
 
    - Upisuje formu frmOPLargoDokumenti (Prodaja / Ponude / Ponude i porudžbine) u dbo.Forme
-     i daje joj ista prava koja grupe imaju na frmOPPonude (Leadovi), isto kao OP_035 i OP_056.
-   - Parametar LARGO_DOKUMENTI_UPIS u planiranje.OP_Parametri (isti oblik kao OP_042 i OP_056):
+     i daje joj ista prava koja grupe imaju na frmOPPonude (Leadovi), isto kao OP_035 i OP_073.
+   - Parametar LARGO_DOKUMENTI_UPIS u planiranje.OP_Parametri (isti oblik kao OP_042 i OP_073):
      0 = samo probni upis (transakcija se poništava), 1 = stvarni upis posle probe i potvrde.
    - Menja samo dbo.Forme, dbo.GrupeForme i planiranje.OP_Parametri, i samo dodaje redove.
    - Može da se pokrene više puta: ono što već postoji se ne menja.

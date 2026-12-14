@@ -102,7 +102,12 @@ namespace Saobracaj.Planiranje.Forme
                 EkranOP.Dugme("Dokumentacija", (s, e) => OtvoriDokumentaciju()),
                 EkranOP.Dugme("LOG", (s, e) => PrikaziLog()),
                 EkranOP.Dugme("Taskovi", (s, e) => OtvoriTaskove()),
+                EkranOP.Dugme("Gantogram taskova", (s, e) => OtvoriGantogram()),
+                EkranOP.Dugme("Gantogram lokomotiva", (s, e) => OtvoriGantogramZauzetosti(frmOPGanttTaskova.Vrsta.Lokomotive)),
+                EkranOP.Dugme("Gantogram osoblja", (s, e) => OtvoriGantogramZauzetosti(frmOPGanttTaskova.Vrsta.Osoblje)),
                 EkranOP.Dugme("Prenesi najave u JOBS (privremeno)", (s, e) => { var _ = PrenesiNajave(); }),
+                EkranOP.Dugme("Test: izbor najava", (s, e) => { var _ = TestOkruzenjeNapravi(); }),
+                EkranOP.Dugme("Test: obriši JOBS i taskove", (s, e) => { var _ = TestOkruzenjeObrisi(); }),
                 lblStanje);
             chkSvi.CheckedChanged += (s, e) => { var _ = Osvezi(); };
             // Redosled stavki prati FilterJobsTaskova.
@@ -119,6 +124,9 @@ namespace Saobracaj.Planiranje.Forme
             // Dvoklik na task bira njegovu rutu i trase.
             tabTaskovi.CellDoubleClick += (s, e) => { if (e.RowIndex >= 0 && !EkranOP.UcitavaSe(this)) { var _ = IzaberiRutu(true); } };
             tabelaJobs.DodajUMeni("Dokumentacija…", OtvoriDokumentaciju);
+            tabelaJobs.DodajUMeni("Gantogram taskova i kašnjenja…", OtvoriGantogram);
+            tabelaJobs.DodajUMeni("Gantogram lokomotiva…", () => OtvoriGantogramZauzetosti(frmOPGanttTaskova.Vrsta.Lokomotive));
+            tabelaJobs.DodajUMeni("Gantogram osoblja…", () => OtvoriGantogramZauzetosti(frmOPGanttTaskova.Vrsta.Osoblje));
             tabTaskovi.DataBindingComplete += (s, e) =>
             {
                 tabTaskovi.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;

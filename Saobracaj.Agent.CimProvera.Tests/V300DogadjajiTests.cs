@@ -28,6 +28,17 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.IsFalse(d.Any(x => x.Tip == "ETA"), "ETA je u citiranom delu");
         }
 
+        /// <summary>v3.3.11 (D5 / K20 iz 3.3.7, UID 2490 „Re: exPOWERLOG01“): odgovor koji samo citira našu poruku („The train arrived in Subotica.“) nije događaj.</summary>
+        [TestMethod]
+        public void K20_UID_2490_citat_nase_poruke_nije_dogadjaj()
+        {
+            var telo = "Hello,\n\nThank you very much.\n\n\nTisztelettel / Best regards / Mit freundlichen Grüßen / S pozdravom:\n\nDósáné Kiss Ilona\n\nTervező Diszpécser / Planner Dispatcher\n\n"
+                     + "________________________________\nFeladó: Dispecer KP <disp@kprevoz.co.rs>\nElküldve: 2026. december 6., vasárnap, 23:51\nCímzett: Dispo <dispo@fortrack.hu>\nTárgy: RE: exPOWERLOG01\n\n\nHello,\n\n\n\nThe train arrived in Subotica.\n\n\n\nBest regards,\n\nOperations department\n\nKombinovani Prevoz doo\n\n"
+                     + "From: Dispo <dispo@fortrack.hu>\nSent: Sunday, December 6, 2026 9:13 PM\nSubject: Re: exPOWERLOG01\n\nHello,\n\nYes, the train driver will be there.\n\nOur representative was wrong. There will be a train driver. Please let me know when the train arrives in Subotica.\n";
+            var d = IzvlacenjeDogadjaja.Izvuci("Re: exPOWERLOG01", telo, new DateTimeOffset(2026, 12, 6, 22, 58, 45, TimeSpan.Zero), "fortrack.hu");
+            Assert.AreEqual(0, d.Count(x => x.Tip != "OSTALO_VAZNO"), string.Join(" | ", d));
+        }
+
         [TestMethod]
         public void Rumunski_posiljalac_EET_i_kasnjenje()
         {

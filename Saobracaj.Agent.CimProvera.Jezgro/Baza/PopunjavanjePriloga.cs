@@ -93,5 +93,57 @@ namespace Saobracaj.Agent.CimProvera.Baza
                              + ". Folder: " + priloziKoren + (kol ? "" : " (tmpDokument nema kolonu PutanjaFajla – OP_925 nije pokrenut; fajlovi su snimljeni, putanje nisu upisane)"));
             return ish;
         }
+
+        /// <summary>
+        /// v3.3.11 D7 (#135): <c>--pravci-priloga [--suvo]</c> – prilozi spojenih poslova (dokumenti obe grupe) iz korena foldera posla u pravac1/pravac2
+        /// po tmpDokument.Grupa. Suvo: samo spisak. Inače za svaki fajl kopija, provera heša, uklanjanje izvora (PriloziPosla.Prebaci) i nova
+        /// tmpDokument.PutanjaFajla. Dokument bez grupe ostaje u korenu posla. Ništa ne šalje, arhivu pošte ne čita.
+        /// </summary>
+        public static Ishod Pravci(string konekcija, string priloziKoren, bool suvo, TextWriter izlaz, string izvor = UpisUBazu.IzvorAgent)
+        {
+            var ish = new Ishod();
+            var prilozi = new PriloziPosla(priloziKoren);
+            using (var c = UpisUBazu.Otvori(konekcija))
+            {
+                using (var cmd = new SqlCommand("SELECT COL_LENGTH('planiranje.tmpDokument', 'PutanjaFajla'), COL_LENGTH('planiranje.tmpDokument', 'Grupa')", c))
+                using (var r = cmd.ExecuteReader())
+                    if (!r.Read() || r.IsDBNull(0) || r.IsDBNull(1)) { izlaz?.WriteLine("tmpDokument nema kolone PutanjaFajla / Grupa – ništa nije urađeno."); return ish; }
+                var dok = new List<(int id, int job, int? grupa, string put)>();
+                using (var cmd = new SqlCommand("SELECT d.ID, d.JobID, d.Grupa, d.PutanjaFajla FROM planiranje.tmpDokument d WHERE d.Izvor = @iz AND d.JobID IS NOT NULL AND d.Grupa IN (1, 2) AND d.PutanjaFajla IS NOT NULL ORDER BY d.JobID, d.ID", c))
+                {
+                    cmd.Parameters.AddWithValue("@iz", UpisUBazu.NormIzvor(izvor));
+                    using (var r = cmd.ExecuteReader())
+                        while (r.Read()) dok.Add((r.GetInt32(0), r.GetInt32(1), Convert.ToInt32(r.GetValue(2)), r.GetString(3)));
+                }
+                var spojeni = new HashSet<int>(dok.GroupBy(x => x.job).Where(g => g.Select(x => x.grupa).Distinct().Count() == 2).Select(g => g.Key));
+                var grupa = dok.ToDictionary(x => x.id, x => x.grupa);
+                var plan = PriloziPosla.PlanPravaca(prilozi, dok, spojeni);
+                izlaz?.WriteLine("Pravci priloga" + (suvo ? " (SUVO)" : "") + ": spojenih poslova " + spojeni.Count + ", fajlova za premeštanje " + plan.Count + ", folder " + priloziKoren);
+                foreach (var x in plan)
+                {
+                    ish.Dokumenata++;
+                    if (!File.Exists(x.izvor)) { ish.NemaSadrzaja++; izlaz?.WriteLine("  dokument " + x.id + " (posao " + x.job + "): fajla nema – " + x.izvor); continue; }
+                    if (suvo) { izlaz?.WriteLine("  [suvo] posao " + x.job + ", dokument " + x.id + ": " + x.izvor + " → " + x.cilj); continue; }
+                    try
+                    {
+                        var novi = prilozi.Prebaci(x.izvor, x.job, File.GetLastWriteTime(x.izvor), null, PriloziPosla.PravacPriloga(grupa[x.id], true));
+                        using (var cmd = new SqlCommand("UPDATE planiranje.tmpDokument SET PutanjaFajla = @p WHERE ID = @id", c))
+                        {
+                            cmd.Parameters.AddWithValue("@p", novi); cmd.Parameters.AddWithValue("@id", x.id);
+                            cmd.ExecuteNonQuery();
+                        }
+                        ish.Snimljeno++;
+                        izlaz?.WriteLine("  posao " + x.job + ", dokument " + x.id + ": → " + novi);
+                    }
+                    catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                    {
+                        ish.Greske.Add(x.izvor + ": " + ex.Message);
+                        izlaz?.WriteLine("  GREŠKA dokument " + x.id + ": " + ex.Message + " – izvor nije uklonjen");
+                    }
+                }
+            }
+            izlaz?.WriteLine((suvo ? "SUVO – ništa nije premešteno. " : "") + "Fajlova: " + ish.Dokumenata + ", premešteno: " + ish.Snimljeno + ", fajla nema: " + ish.NemaSadrzaja + ", grešaka: " + ish.Greske.Count + ".");
+            return ish;
+        }
     }
 }

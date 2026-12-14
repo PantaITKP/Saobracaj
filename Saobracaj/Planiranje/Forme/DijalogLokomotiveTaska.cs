@@ -31,6 +31,8 @@ namespace Saobracaj.Planiranje.Forme
 
         internal LokomotivaOP Izabrana { get; private set; }
         internal string Uloga { get; private set; }
+        // Izabrana lokomotiva iz ponude: stanica, izvor lokacije i kada se oslobađa (za rezi vožnju, pravilo 8.17).
+        internal KandidatTaska Kandidat { get; private set; }
 
         internal DijalogLokomotiveTaska(PlanKontekst k, TaskOP t, IList<TaskOP> sviTaskovi, string uloga, Func<int, string> naziv)
         {
@@ -48,7 +50,8 @@ namespace Saobracaj.Planiranje.Forme
             lblOpis.Padding = new Padding(Theme.Dp(8), Theme.Dp(6), Theme.Dp(8), 0);
             lblOpis.Text = "Task " + t.ID + " · " + naziv(t.OdID) + " – " + naziv(t.DoID) + " · " + t.Km.ToString("#,##0.0", Kultura) + " km · polazak " + Vreme(t.Od)
                 + " · trajanje " + TaskPravila.TekstTrajanja(t.TrajanjeMin) + " (zauzetost do " + Vreme(t.Do) + ")\n" + el.Tekst
-                + " Redosled: slobodne, vuča prema ruti, stiže na vreme, vreme dolaska, km.";
+                + " Redosled: slobodne, vuča prema ruti, stiže na vreme, vreme dolaska, km."
+                + (t.Rezija ? "" : " Lokomotiva iz druge stanice dolazi rezi vožnjom (task ispred ovog).");
             lblGps.Height = Theme.Dp(22);
             lblGps.Padding = new Padding(Theme.Dp(8), 0, Theme.Dp(8), 0);
             lblGps.ForeColor = Theme.TekstSporedni;
@@ -173,6 +176,7 @@ namespace Saobracaj.Planiranje.Forme
             if (!c.Km.HasValue) upozorenja.Add("Lokacija lokomotive ili veza do polazne stanice nije poznata.");
             if (upozorenja.Count > 0 && MessageBox.Show(this, string.Join("\n", upozorenja) + "\n\nDodati ipak?", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             Izabrana = c.Lokomotiva;
+            Kandidat = c;
             Uloga = uloga;
             DialogResult = DialogResult.OK;
         }

@@ -4,12 +4,18 @@ using System.Windows.Forms;
 namespace Saobracaj.Tema
 {
     // Osnovna forma novog izgleda: animacija otvaranja (500 ms, fade + pomak 12 px).
+    // Samostalni prozor (Show) se otvara maksimizovan; dijalog (ShowDialog) i forma ugrađena u glavni prozor ne.
     public class BaseForm : Form
     {
         private bool cekaOtvaranje;
 
+        // Mali prozori (npr. prijava) ostaju u normalnoj veličini.
+        protected virtual bool OtvoriMaksimizovano => true;
+
         protected override void OnLoad(EventArgs e)
         {
+            if (!DesignMode && TopLevel && !Modal && !IsMdiChild && OtvoriMaksimizovano)
+                WindowState = FormWindowState.Maximized;
             if (!DesignMode && TopLevel && !IsMdiChild && Theme.AnimacijeUkljucene)
             {
                 Opacity = 0;

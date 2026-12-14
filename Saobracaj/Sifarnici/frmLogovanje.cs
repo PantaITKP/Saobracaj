@@ -24,6 +24,8 @@ namespace Saobracaj.Sifarnici
     public partial class frmLogovanje : Saobracaj.Tema.BaseForm
     {
         public static string user = "";
+        protected override bool OtvoriMaksimizovano => false;
+
         public frmLogovanje()
         {
             Syncfusion.Licensing.SyncfusionLicenseProvider.RegisterLicense("MzcwMDg5QDMxMzgyZTM0MmUzMFhQSmlDM0M2bGpxcXVtT1VScTg1a0dtVTFLcUZiK0tLRnpvRTYyRFpMc3M9");

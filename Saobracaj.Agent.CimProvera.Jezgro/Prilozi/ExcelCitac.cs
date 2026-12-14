@@ -52,6 +52,9 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
             var tip = TipPoImenu(p.Naziv);
             List<string[]> redovi = null;
             try { redovi = VidljiviRedovi(p.Sadrzaj).Select(SpojeniBrojKola).ToList(); } catch when (tip != null) { }
+            // v3.3.11 (A5, UID 2278 / 3263 / 3326 „Novi Sad - Herne plan week 50 UPD 3.xlsx“): nedeljni plan šatla je najava više vozova (ranije „ostalo“)
+            if (redovi != null && tip != TipDokumenta.Uputstvo && NedeljniPlanCitac.Procitaj(redovi) is PlanNedelje plan)
+                return new List<Dokument> { new Dokument { Tip = TipDokumenta.Najava, Strane = { 1 }, Opis = plan.Opis, Fajl = p.Naziv, Izvor = "excel", Plan = plan } };
             // v3.3.2 (E2, UID 1698 „Copy of LOGRAIL KP.xlsx“: „NAJAVA VLAKA / train announcement“): najava voza po sadržaju
             if (redovi != null && tip == null && NajavaPoSadrzaju(redovi))
                 return new List<Dokument> { new Dokument { Tip = TipDokumenta.Najava, Strane = { 1 }, Opis = "najava voza (po sadržaju: " + NajavaOpis(redovi) + ")", Fajl = p.Naziv, Izvor = "excel",
@@ -277,7 +280,9 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
                     var stavka = new KolaNaSpisku { Broj = k, Uti = uti, Mrn = mrn };
                     if (ridKolona >= 0 && ridKolona < celije.Length)
                         stavka.Rid = Regex.IsMatch(celije[ridKolona], @"^(x|х|da|yes|ja|oui)$", RegexOptions.IgnoreCase);
-                    var nhm = codKolona >= 0 && codKolona < celije.Length && Regex.IsMatch((celije[codKolona] ?? "").Trim(), @"^\d{4}(\d{2}){0,2}$") && !celije[codKolona].Trim().StartsWith("0") ? celije[codKolona].Trim()
+                    // v3.3.11 (F9, GG060/GG061 – VRNP 1274 na 3616/3966/2248/2249): spisak sa izričitom kolonom „NHM“ – „Kod“ je šifra stanice (127407), a ni
+                    // prvi šestocifreni broj reda nije NHM; NHM samo iz kolone NHM (ili oznake „NHM …“ u ćeliji)
+                    var nhm = nhmKolona >= 0 ? null : codKolona >= 0 && codKolona < celije.Length && Regex.IsMatch((celije[codKolona] ?? "").Trim(), @"^\d{4}(\d{2}){0,2}$") && !celije[codKolona].Trim().StartsWith("0") ? celije[codKolona].Trim()
                         : celije.Where((c, ci) => ci != dokKolona).FirstOrDefault(c => Regex.IsMatch(c, @"^\d{6}$") && !c.StartsWith("0") && BrojKola(c) == null);
                     // "Fly ashes, NHM 2620" / "NHM: 2620 00": šifra uz oznaku NHM (i kada nema 6 cifara – proverava X29)
                     if (nhm == null)
@@ -556,6 +561,12 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
                     bool Zbir(double? u, string polje, double f0) => u.HasValue && u >= 1.5 * (MaxKola(polje, f0) ?? 0) && (MaxKola(polje, f0) ?? 0) > 0 && spisak.Kola.Count >= 2;
                     var oznacen = r.Any(c => Regex.IsMatch(TekstUtil.Kljuc(c ?? ""), @"^(ukupno|insgesamt|total|zbir|summe|osszesen|totaluri?)\b"));
                     if (!(oznacen || Zbir(ut, "tara", fT) || Zbir(un, "neto", fN) || Zbir(ub, "bruto", fB))) continue;
+                    // v3.3.11 (V10, UID 3049 „Prahovo br.2.pdf“: TOTAL WEIGHT 1 089 300 | 474 700 | 1 564 000, kola bez masa jer je red kola kraći od zaglavlja):
+                    // kada nijedna kolona masa nema vrednosti po kolima, a red zbira ima više brojeva nego što je dodeljeno kolonama, kolone su pomerene – zbir
+                    // se ne dodeljuje (474 700 = tara upisana kao bruto)
+                    var bezMasaKola = (MaxKola("tara", fT) ?? 0) == 0 && (MaxKola("neto", fN) ?? 0) == 0 && (MaxKola("bruto", fB) ?? 0) == 0;
+                    var brojevaURedu = r.Count(c => Broj(c) is double vb && vb >= 100);
+                    if (oznacen && bezMasaKola && brojevaURedu > new[] { ut, un, ub }.Count(x => x.HasValue)) break;
                     if (Zbir(ut, "tara", fT) || (oznacen && ut > 0)) spisak.UkupnoTaraKg = Math.Round(ut.Value);
                     if (Zbir(un, "neto", fN) || (oznacen && un > 0)) spisak.UkupnoNetoKg = Math.Round(un.Value);
                     if (Zbir(ub, "bruto", fB) || (oznacen && ub > 0)) spisak.UkupnoBrutoKg = Math.Round(ub.Value);

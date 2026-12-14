@@ -145,12 +145,12 @@ namespace Saobracaj.Planiranje.Forme
             cboIzvor.Width = Theme.Dp(110);
             FlowLayoutPanel traka = Traka(
                 new Label { Text = "Upisano od" }, dtOd, new Label { Text = "do" }, dtDo,
-                new Label { Text = "Traži" }, txtTrazi, new Label { Text = "Izvor" }, cboIzvor, chkPrazni,
+                new Label { Text = "Traži" }, txtTrazi, new Label { Text = "Izvor" }, cboIzvor, chkPrazni, chkCeka,
                 EkranOP.Dugme("Osveži", (s, e) => { var _ = Osvezi(); }),
                 EkranOP.Dugme("Otvori teretnicu", (s, e) => OtvoriTeretnicu()),
                 btnIzmeni, btnSacuvaj, btnOdustani,
                 EkranOP.Dugme("Otvori dokument", (s, e) => OtvoriDokument()),
-                btnNajava, btnOtvoriNajavu, btnOtvoriTeretnicuNajave, btnUskladjena, lblNajava,
+                btnPripojenPoslu, btnNajava, btnOtvoriNajavu, btnOtvoriTeretnicuNajave, btnUskladjena, lblNajava,
                 lblStanje);
             btnNajava.Click += (s, e) => PrebaciUNajavu();
             btnOtvoriNajavu.Click += (s, e) => { if (prebacenaNajava.HasValue) OtvoriNajavu(prebacenaNajava.Value); };
@@ -163,6 +163,8 @@ namespace Saobracaj.Planiranje.Forme
             btnSacuvaj.Visible = btnOdustani.Visible = false;
             txtTrazi.KeyDown += (s, e) => { if (e.KeyCode != Keys.Enter) return; e.SuppressKeyPress = true; var _ = Osvezi(); };
             chkPrazni.CheckedChanged += (s, e) => { var _ = Osvezi(); };
+            chkCeka.CheckedChanged += (s, e) => { var _ = Osvezi(); };
+            btnPripojenPoslu.Click += (s, e) => OtvoriPripojenPosao();
             cboIzvor.SelectedIndexChanged += (s, e) => { if (Visible) { var _ = Osvezi(); } };
 
             // v3.2.3 (C2): red sa ručno unetim poljima; ETD bez vrednosti je prazan i posle čekiranja dobija format
@@ -192,6 +194,7 @@ namespace Saobracaj.Planiranje.Forme
                 if (tabJobs.Columns.Contains("ETD")) { tabJobs.Columns["ETD"].DefaultCellStyle.Format = "dd.MM.yyyy HH:mm"; tabJobs.Columns["ETD"].Visible = !imaEta; }
                 foreach (var ce in new[] { "ETA 1", "ETA 2" }) if (tabJobs.Columns.Contains(ce)) tabJobs.Columns[ce].DefaultCellStyle.Format = "dd.MM.yyyy HH:mm";
                 if (tabJobs.Columns.Contains("Kreirano")) tabJobs.Columns["Kreirano"].DefaultCellStyle.Format = "dd.MM.yyyy HH:mm";
+                if (tabJobs.Columns.Contains("PripojenSifra")) tabJobs.Columns["PripojenSifra"].Visible = false;
             };
             foreach (DataGridView g in new[] { tabDokumenti, tabPoreklo, tabIstorija, tabAgent })
             {

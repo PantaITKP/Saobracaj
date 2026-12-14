@@ -359,6 +359,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
         internal static Pogodak BezPribliznogImena(Pogodak st, string sifra, string naziv, string tekst, PodaciPosla p)
         {
             if (st == null || !st.Id.HasValue || st.Pouzdanost >= PragImenaBezSifre || Regex.Replace(sifra ?? "", @"\D", "").Length >= 5) return st;
+            // v3.3.11 (T4, UID 3291 „Industrijski kolosek luke Bar … MONTENEGRO“ → 27 Bar 0,92): tačna reč uz državu iz dokumenta nije približno ime
+            if (st.Osnov == Pogodak.OsnovTacnaRec || st.Osnov == Pogodak.OsnovPraviloReci) return st;
             var kand = st.Kandidati.Length > 0 ? st.Kandidati : st.Id.ToString();
             p?.Interno.Add(naziv + " stanica „" + PodaciPosla.Skrati(Regex.Replace(tekst ?? "", @"\s+", " ").Trim(), 80) + "“ nađena samo po približnom imenu ("
                            + (st.Pouzdanost / 100.0).ToString("0.00", CultureInfo.InvariantCulture) + ", bez šifre stanice) – nije upisana; kandidati: " + kand + " – proveriti.");
@@ -573,6 +575,15 @@ namespace Saobracaj.Agent.CimProvera.Baza
             }
             var polazi = USrbiji(otp, otpSifra.Length > 0 ? otpSifra : r62Stanica, c.R16?.Zemlja);
             var zavrsava = USrbiji(up, upSifra, c.R10?.Zemlja);
+            // v3.3.11 (D5 / K6 iz 3.3.7, 3700 „Šid (Kukujevci)“): nijedan kraj nije u Srbiji, a jedan kraj nije pročitan – srpska stanica koja nije granična iz naslova
+            // maila znači da posao nije TRANZIT (nepročitani kraj je u Srbiji); uz INTERNO
+            if (!polazi && !zavrsava && (!up.Id.HasValue || !otp.Id.HasValue) && SrpskaStanicaIzNaslova(pk, naslovMaila) is Pogodak sn)
+            {
+                var kraj = !up.Id.HasValue ? "uputna" : "otpravna";
+                if (!up.Id.HasValue) zavrsava = true; else polazi = true;
+                p.Interno.Add("Vrsta posla po stanici iz naslova maila („" + PodaciPosla.Skrati(naslovMaila, 80) + "“ → stanica " + sn.Id + "): stanica u Srbiji koja nije granična – posao nije TRANZIT; "
+                              + kraj + " nije pročitana – proveriti.");
+            }
             p.Polazi = polazi; p.Zavrsava = zavrsava;
 
             // prevoznici i deonica KP
@@ -864,7 +875,9 @@ namespace Saobracaj.Agent.CimProvera.Baza
                            : BrojKolaIzOpisa(T(c.R21)) is int no21 && no21 > 0 ? no21 : BrojKolaIzOpisa(T(c.R18));
             p.Postavi("BrojKola1", brojKola, PodaciPosla.Skrati(T(c.R18) + " / " + T(c.R21), 300), "r18/r21", brojKola > 0 ? 80 : 0, "", fajl);
             // v3.0.1 (3.8): provera smisla – natovarena kola sa neto < 1 t po kolima (Lukavac02: 4,945 t za 26 kola) → neto se ne upisuje (0) + napomena
-            var prazna0 = string.Equals(c.Obrazac, "CUV", StringComparison.OrdinalIgnoreCase) || Regex.IsMatch(p.Nhm4, "^992[12]$");
+            // v3.3.11 (X1, #151): prazna samo uz NHM 9921/9922 ili CUV / „prazna“ u r21 bez robe i bez smislenog neta – vrsta lista sama ne odlučuje
+            var (prazna0, praznaInterno) = PraznaKolaLista(c.Obrazac, p.Nhm4, neto, brojKola, T(c.R21));
+            if (praznaInterno != null) p.Interno.Add(praznaInterno);
             if (NesmislenNeto(neto, brojKola, prazna0, null) is string bezSmisla)
             {
                 p.Postavi("Neto1", 0m, opisMasa + " – " + bezSmisla, "r25/r21", 0, "neto nije upisan: " + bezSmisla, fajl);
@@ -895,8 +908,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 if (rid.Contains("(+")) p.Interno.Add("Više UN brojeva u vozu – RIDBroj „" + rid + "“, svi: " + ridOpis + "; proveriti.");
             }
             p.V["RIDBroj2"] = null;
-            // prazna kola: CUV ili NHM 9921/9922
-            p.Prazna = string.Equals(c.Obrazac, "CUV", StringComparison.OrdinalIgnoreCase) || Regex.IsMatch(p.Nhm4, "^992[12]$");
+            // prazna kola: NHM 9921/9922, ili CUV / „prazna“ u r21 bez robe i bez neta (v3.3.11 X1, #151)
+            p.Prazna = prazna0;
 
             // ključ (v2.9.1, tačka 5.8): r62; kada r62 nije potpuna – ref:<r8>|<OtpravnaID>|<UputnaID>; inače dosadašnji ključ lista
             p.KljucPosiljke = Kljuc(c, ref8, otp.Id, up.Id);
@@ -1000,6 +1013,24 @@ namespace Saobracaj.Agent.CimProvera.Baza
             return Regex.Replace(t, @"(?<=\d)[OoО](?=\d)", "0");
         }
 
+        /// <summary>
+        /// v3.3.11 (D5 / K6): jedna srpska stanica koja nije granična u naslovu maila („Šid (Kukujevci)“ → Kukujevci) – delovi naslova po zagradama, zarezima i crticama;
+        /// više različitih stanica ili nijedna → null.
+        /// </summary>
+        internal static Pogodak SrpskaStanicaIzNaslova(Poklapanje pk, string naslov)
+        {
+            if (pk == null || string.IsNullOrWhiteSpace(naslov)) return null;
+            var delovi = Regex.Split(naslov, @"[(),;/–]|\s-\s|^\s*(?:re|fw|fwd|aw|wg)\s*:", RegexOptions.IgnoreCase).Select(x => x.Trim())
+                .Where(x => x.Length >= 3 && Regex.IsMatch(x, @"\p{L}{3}")).Distinct().ToList();
+            var nadjene = new List<Pogodak>();
+            foreach (var d in delovi)
+            {
+                var st = pk.Stanica(d, samoDrzave: new[] { "SRB" });
+                if (st?.Id is int id && pk.DrzavaStanice(id) == "SRB" && !pk.JeGranicna(id) && nadjene.All(x => x.Id != id)) nadjene.Add(st);
+            }
+            return nadjene.Count == 1 ? nadjene[0] : null;
+        }
+
         /// <summary>v3.1 (3.0.6 tačka 4.10): oznaka voza iz naslova maila – „HER-SAD 82“, „SAD-HER 81“, „HER-SAD83“ (dve grupe slova sa crticom + broj).</summary>
         internal static string OznakaVozaIzNaslova(string naslov)
         {
@@ -1087,6 +1118,30 @@ namespace Saobracaj.Agent.CimProvera.Baza
         /// <summary>
         /// v3.0.1 (3.8): provera smisla neta – natovarena kola sa neto &lt; 1 t po kolima, ili zbir &lt; 1 % ili &gt; 300 % od r25 → razlog (vrednost se ne upisuje); null ako je u redu.
         /// </summary>
+        /// <summary>v3.3.11 (X1, #151): r21 izričito kaže da su kola prazna (sr lat/ćir, hr, sl, bs, en, de, hu, ro, bg, ru/uk, sk/cs, pl, it, tr, fr).</summary>
+        internal static readonly Regex PraznaR21Rx = new Regex(@"(?i)\b(?:prazn\w*|празн\w*|порожн\w*|пуст\w*|empty|leer\w*|üres\w*|ures|goal[eă]\w*|vuot[oi]|vide|vides|prázdn\w*|prazdn\w*|pust[eay]\w*|boş)\b", RegexOptions.Compiled);
+
+        /// <summary>
+        /// v3.3.11 (X1, #151 – izvedeno iz odluke 3.12. 20:24 „samo i isključivo ako je NHM 9922“): kola su prazna kada je NHM 9921/9922, ili kada r21 izričito
+        /// kaže „prazna“ / lista je CUV – ali samo ako list ne nosi robu (NHM robe) ni smislen neto (≥ 1 t po kolima; Lukavac02 4,945 t za 26 kola nije neto).
+        /// Vrsta lista (CUV, „X u kućici“) sama nikad ne uključuje logiku praznih kola: CUV sa robom → nisu prazna + INTERNO.
+        /// </summary>
+        internal static (bool prazna, string interno) PraznaKolaLista(string obrazac, string nhm4, double? netoKg, int brojKola, string r21)
+        {
+            nhm4 = nhm4 ?? "";
+            if (Regex.IsMatch(nhm4, "^992[12]$")) return (true, null);
+            var nhmRobe = Regex.IsMatch(nhm4, @"^\d{4}$");
+            var netoIma = netoKg > Math.Max(1, brojKola) * 1000.0;
+            var cuv = string.Equals(obrazac, "CUV", StringComparison.OrdinalIgnoreCase);
+            var r21Prazna = PraznaR21Rx.IsMatch(r21 ?? "");
+            if (nhmRobe || netoIma)
+                return (false, cuv || r21Prazna
+                    ? "Vrsta lista " + (cuv ? "CUV" : "„prazna“ u r21") + ", a list nosi robu (" + (nhmRobe ? "NHM " + nhm4 : "") + (nhmRobe && netoIma ? ", " : "") + (netoIma ? "neto " + Tone(netoKg.Value).ToString("N3", CultureInfo.GetCultureInfo("sr-Latn-RS")) + " t" : "")
+                      + ") – kola nisu prazna (#151), mase i NHM iz lista; vrstu lista proveriti."
+                    : null);
+            return (cuv || r21Prazna, null);
+        }
+
         internal static string NesmislenNeto(double? netoKg, int brojKola, bool prazna, double? r25NetoKg)
         {
             if (prazna || !(netoKg > 0)) return null;
@@ -1624,6 +1679,15 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 }
             }
             if (tara == null && Kg(c.R25?.Tara) is double tt) tara = tt;
+            // v3.3.11 (D5 / K5c iz 3.3.7, 3701): r25 „T 0 TON“ uz neto (bruto = neto) znači da tara NIJE upisana – tara i bruto nisu poznati (ne „tara 0“);
+            // vozilo na sopstvenim točkovima (NHM 8601–8606, tara 0) rešava pozivalac posebno (MasaVozila)
+            var taraNula = "";
+            if (neto > 0 && (tara == 0 || (tara == null && bruto.HasValue && Math.Abs(bruto.Value - neto.Value) <= 0.001 * neto.Value && Regex.IsMatch(tekst, @"(?i)\b(?:T|tara|tare)\b\W{0,3}0(?:[.,]0+)?\s*(?:kg|t|ton\w*)?\b"))))
+            {
+                tara = null;
+                if (bruto.HasValue && Math.Abs(bruto.Value - neto.Value) <= 0.001 * neto.Value) bruto = null;
+                taraNula = "tara 0 u r25 – tara nije upisana";
+            }
             // provera bruto = tara + neto: pogrešna jedinica bruto mase (×1000) se ispravlja zbirom
             if (bruto.HasValue && tara.HasValue && neto.HasValue && Math.Abs(bruto.Value - (tara.Value + neto.Value)) > 0.01 * (tara.Value + neto.Value)
                 && (Math.Abs(bruto.Value * 1000 - (tara.Value + neto.Value)) < 0.01 * (tara.Value + neto.Value) || Math.Abs(bruto.Value / 1000 - (tara.Value + neto.Value)) < 0.01 * (tara.Value + neto.Value)))
@@ -1640,6 +1704,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
             else if (bruto == null && tara.HasValue && neto.HasValue) { bruto = tara + neto; izr = "bruto izračunat (neto + tara)"; }
             else if (neto == null && tara.HasValue && bruto.HasValue && bruto >= tara) { neto = bruto - tara; izr = "neto izračunat (bruto − tara)"; }
             else if (tara == null && neto.HasValue && bruto.HasValue && bruto >= neto) { tara = bruto - neto; izr = "tara izračunata (bruto − neto)"; }
+            if (taraNula.Length > 0) izr = izr.Length > 0 ? taraNula + "; " + izr : taraNula;
             var opis = PodaciPosla.Skrati(tekst, 300) + (tara.HasValue || neto.HasValue || bruto.HasValue ? (izr.Length > 0 ? " [" + izr + "]" : "") : " – mase nisu navedene (0)");
             return (tara, neto, bruto, opis);
         }
@@ -1866,7 +1931,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
                         {
                             opis.Add(ime + ": zbir stavki " + (zbir.Value / 1000).ToString("N3", sr) + " t ≠ red „Ukupno“ " + (ukupno.Value / 1000).ToString("N3", sr) + " t – upisan „Ukupno“, stavke za ručnu proveru");
                             p.Napomene.Add("Spisak kola: " + opis.Last());
-                            p.SpisakNepotpun = true; p.OpisNepotpunog = (p.OpisNepotpunog.Length > 0 ? p.OpisNepotpunog + "; " : "") + ime + ": zbir stavki ≠ red „Ukupno“";
+                            p.SpisakNepotpun = true; p.OpisNepotpunog = (p.OpisNepotpunog.Length > 0 ? p.OpisNepotpunog + "; " : "") + ime + ": zbir stavki " + (zbir.Value / 1000).ToString("N3", sr) + " t ≠ red „Ukupno“ " + (ukupno.Value / 1000).ToString("N3", sr) + " t";   // v3.3.11 (B3): brojevi u jednoj poruci
                             return ukupno;
                         }
                         return zbir;

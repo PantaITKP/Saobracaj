@@ -5,6 +5,7 @@ using System.Data.SqlClient;
 using System.Linq;
 using System.Security.Cryptography;
 using Saobracaj.Agenti_jobs;
+using Saobracaj.Planiranje.Modeli;
 using Saobracaj.Planiranje.Pravila;
 
 namespace Saobracaj.Planiranje.Podaci
@@ -277,6 +278,45 @@ namespace Saobracaj.Planiranje.Podaci
                 "VALUES (N'ADHOC', @ps, @ks, @pn, @kn, 1, @n, N'ZAHTEV', @na, @k)",
                 "@ps", (object)pocetna, "@ks", (object)krajnja, "@pn", Skrati(pocetnaNaziv, 100), "@kn", Skrati(krajnjaNaziv, 100), "@n", najavaId, "@na", (object)napomena, "@k", PlaniranjeDb.Korisnik))
                 cmd.ExecuteNonQuery();
+        }
+
+        // Izbor rute na tasku: za svaki deo bez trase odmah zahtev za ad hoc trasu (lista „Zahtevi za ad hoc trasu“).
+        // AdHocNajavaID je JOBS (kao OP_Posao.NajavaID); deo za koji već postoji otvoren zahtev istog JOBS-a se preskače.
+        // Vraća opis svakog dela: zatražena ili već zatražena.
+        internal static List<string> ZatraziAdHocZaTask(TaskOP t, KombinacijaTrasa x, Func<int, string> naziv)
+        {
+            var rez = new List<string>();
+            List<DeoKombinacije> bez = x.Delovi.Where(z => z.Trasa == null).ToList();
+            if (bez.Count == 0) return rez;
+            int jobId = t.Najave[0].NajavaID;
+            int? posaoId = t.Najave.Select(n => n.PosaoID).FirstOrDefault(p => p.HasValue);
+            using (var c = Db.Open())
+            using (var tx = c.BeginTransaction())
+            {
+                try
+                {
+                    Db.Lock(c, tx, "OP_AdHoc_" + jobId);
+                    foreach (DeoKombinacije z in bez)
+                    {
+                        string relacija = naziv(z.OdID) + " – " + naziv(z.DoID);
+                        object postoji = Db.Table(c, tx,
+                            "SELECT TOP 1 ID FROM planiranje.OP_Trase WHERE AdHoc = 1 AND AdHocStatus = N'ZAHTEV' AND AdHocNajavaID = @n AND PocetnaStanicaID = @p AND KrajnjaStanicaID = @k",
+                            "@n", jobId, "@p", z.OdID, "@k", z.DoID).Rows.Cast<DataRow>().Select(r => r["ID"]).FirstOrDefault();
+                        if (postoji != null) { rez.Add(relacija + ": zahtev već postoji (" + postoji + ")"); continue; }
+                        string napomena = "Zahtev iz izbora rute: task " + t.ID + ", JOBS " + jobId
+                            + (t.ETD.HasValue ? ", ETD " + t.ETD.Value.ToString("dd.MM.yyyy HH:mm") : "")
+                            + ", bruto " + t.BrutoT.ToString("#,##0.#") + " t"
+                            + (t.DuzinaM > 0 ? ", dužina " + t.DuzinaM.Value.ToString("#,##0.#") + " m" : "")
+                            + ", deo " + z.Km.ToString("N1") + " km.";
+                        ZatraziAdHoc(c, tx, jobId, naziv(z.OdID), naziv(z.DoID), z.OdID, z.DoID, napomena);
+                        if (posaoId.HasValue) DogadjajRepo.Upisi(c, tx, posaoId.Value, "ZAHTEV_ADHOC", "Task " + t.ID + ": zatražena ad hoc trasa " + relacija + ".");
+                        rez.Add(relacija + ": zatražena");
+                    }
+                    tx.Commit();
+                }
+                catch { tx.Rollback(); throw; }
+            }
+            return rez;
         }
 
         internal static void OdobriAdHoc(int id, byte[] rowVer, string broj, int? pocetna, int? krajnja, TimeSpan? polazak, TimeSpan? dolazak, decimal? maxMasa, DateTime vaziOd, DateTime vaziDo, string napomena)

@@ -141,7 +141,7 @@ namespace Saobracaj.Dokumenta
 
         }
 
-        private void button1_Click_1(object sender, EventArgs e)
+        private void btnAzuriraj_Click(object sender, EventArgs e)
         {
             try
             {
@@ -203,7 +203,7 @@ namespace Saobracaj.Dokumenta
 
         }
 
-        private void bunifuFlatButton1_Click(object sender, EventArgs e)
+        private void btnPozovi_Click(object sender, EventArgs e)
         {
 
             var select = "select (Rtrim(Delavci.DePriimek) + ' ' + Rtrim(Delavci.DeIme)) as Zaposleni, CONVERT(char(10), VremeOd,104) as VremeOd," +
@@ -239,7 +239,7 @@ namespace Saobracaj.Dokumenta
                 cboZ.Items.Add(dc.ColumnName);
         }
 
-        private void bunifuFlatButton2_Click(object sender, EventArgs e)
+        private void btnSkloniKolone_Click(object sender, EventArgs e)
         {
             for (int j = 0; j < dataGridView2.ColumnCount - 1; ++j)
             {
@@ -251,7 +251,7 @@ namespace Saobracaj.Dokumenta
             }
         }
 
-        private void bunifuFlatButton3_Click(object sender, EventArgs e)
+        private void btnPrikaziKolone_Click(object sender, EventArgs e)
         {
             for (int j = 0; j < dataGridView2.ColumnCount - 1; ++j)
             {

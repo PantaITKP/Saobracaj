@@ -29,7 +29,6 @@ namespace Saobracaj.Dokumenta
         /// </summary>
         private void InitializeComponent()
         {
-            System.ComponentModel.ComponentResourceManager resources = new System.ComponentModel.ComponentResourceManager(typeof(frmBrojSmena));
             this.splitContainer1 = new System.Windows.Forms.SplitContainer();
             this.label5 = new System.Windows.Forms.Label();
             this.dataGridView1 = new System.Windows.Forms.DataGridView();
@@ -49,10 +48,10 @@ namespace Saobracaj.Dokumenta
             this.dtpVremeDo = new System.Windows.Forms.DateTimePicker();
             this.dtpVremeOd = new System.Windows.Forms.DateTimePicker();
             this.label9 = new System.Windows.Forms.Label();
-            this.bunifuFlatButton1 = new ns1.BunifuFlatButton();
-            this.bunifuFlatButton2 = new ns1.BunifuFlatButton();
-            this.bunifuFlatButton3 = new ns1.BunifuFlatButton();
-            this.Button1 = new ns1.BunifuFlatButton();
+            this.btnPozovi = new Syncfusion.WinForms.Controls.SfButton();
+            this.btnSkloniKolone = new Syncfusion.WinForms.Controls.SfButton();
+            this.btnPrikaziKolone = new Syncfusion.WinForms.Controls.SfButton();
+            this.btnAzuriraj = new Syncfusion.WinForms.Controls.SfButton();
             this.cboRadnaMesta = new System.Windows.Forms.ComboBox();
             ((System.ComponentModel.ISupportInitialize)(this.splitContainer1)).BeginInit();
             this.splitContainer1.Panel1.SuspendLayout();
@@ -77,9 +76,9 @@ namespace Saobracaj.Dokumenta
             // 
             // splitContainer1.Panel2
             // 
-            this.splitContainer1.Panel2.Controls.Add(this.Button1);
-            this.splitContainer1.Panel2.Controls.Add(this.bunifuFlatButton3);
-            this.splitContainer1.Panel2.Controls.Add(this.bunifuFlatButton2);
+            this.splitContainer1.Panel2.Controls.Add(this.btnAzuriraj);
+            this.splitContainer1.Panel2.Controls.Add(this.btnPrikaziKolone);
+            this.splitContainer1.Panel2.Controls.Add(this.btnSkloniKolone);
             this.splitContainer1.Panel2.Controls.Add(this.label6);
             this.splitContainer1.Panel2.Controls.Add(this.chkSumValues);
             this.splitContainer1.Panel2.Controls.Add(this.label4);
@@ -265,145 +264,49 @@ namespace Saobracaj.Dokumenta
             this.label9.TabIndex = 203;
             this.label9.Text = "Radno mesto:";
             // 
-            // bunifuFlatButton1
+            // btnPozovi
             // 
-            this.bunifuFlatButton1.Activecolor = System.Drawing.Color.FromArgb(((int)(((byte)(46)))), ((int)(((byte)(139)))), ((int)(((byte)(87)))));
-            this.bunifuFlatButton1.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(46)))), ((int)(((byte)(139)))), ((int)(((byte)(87)))));
-            this.bunifuFlatButton1.BackgroundImageLayout = System.Windows.Forms.ImageLayout.Stretch;
-            this.bunifuFlatButton1.BorderRadius = 0;
-            this.bunifuFlatButton1.ButtonText = "Pozovi";
-            this.bunifuFlatButton1.Cursor = System.Windows.Forms.Cursors.Hand;
-            this.bunifuFlatButton1.DisabledColor = System.Drawing.Color.Gray;
-            this.bunifuFlatButton1.Iconcolor = System.Drawing.Color.Transparent;
-            this.bunifuFlatButton1.Iconimage = ((System.Drawing.Image)(resources.GetObject("bunifuFlatButton1.Iconimage")));
-            this.bunifuFlatButton1.Iconimage_right = null;
-            this.bunifuFlatButton1.Iconimage_right_Selected = null;
-            this.bunifuFlatButton1.Iconimage_Selected = null;
-            this.bunifuFlatButton1.IconMarginLeft = 0;
-            this.bunifuFlatButton1.IconMarginRight = 0;
-            this.bunifuFlatButton1.IconRightVisible = true;
-            this.bunifuFlatButton1.IconRightZoom = 0D;
-            this.bunifuFlatButton1.IconVisible = true;
-            this.bunifuFlatButton1.IconZoom = 90D;
-            this.bunifuFlatButton1.IsTab = false;
-            this.bunifuFlatButton1.Location = new System.Drawing.Point(659, 12);
-            this.bunifuFlatButton1.Name = "bunifuFlatButton1";
-            this.bunifuFlatButton1.Normalcolor = System.Drawing.Color.FromArgb(((int)(((byte)(46)))), ((int)(((byte)(139)))), ((int)(((byte)(87)))));
-            this.bunifuFlatButton1.OnHovercolor = System.Drawing.Color.FromArgb(((int)(((byte)(36)))), ((int)(((byte)(129)))), ((int)(((byte)(77)))));
-            this.bunifuFlatButton1.OnHoverTextColor = System.Drawing.Color.White;
-            this.bunifuFlatButton1.selected = false;
-            this.bunifuFlatButton1.Size = new System.Drawing.Size(162, 48);
-            this.bunifuFlatButton1.TabIndex = 204;
-            this.bunifuFlatButton1.Text = "Pozovi";
-            this.bunifuFlatButton1.TextAlign = System.Drawing.ContentAlignment.MiddleLeft;
-            this.bunifuFlatButton1.Textcolor = System.Drawing.Color.White;
-            this.bunifuFlatButton1.TextFont = new System.Drawing.Font("Microsoft Sans Serif", 9.75F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
-            this.bunifuFlatButton1.Click += new System.EventHandler(this.bunifuFlatButton1_Click);
+            this.btnPozovi.AccessibleName = "Button";
+            this.btnPozovi.Font = new System.Drawing.Font("Segoe UI Semibold", 9F);
+            this.btnPozovi.Location = new System.Drawing.Point(659, 17);
+            this.btnPozovi.Name = "btnPozovi";
+            this.btnPozovi.Size = new System.Drawing.Size(107, 28);
+            this.btnPozovi.TabIndex = 204;
+            this.btnPozovi.Text = "Pozovi";
+            this.btnPozovi.Click += new System.EventHandler(this.btnPozovi_Click);
             // 
-            // bunifuFlatButton2
+            // btnSkloniKolone
             // 
-            this.bunifuFlatButton2.Activecolor = System.Drawing.Color.FromArgb(((int)(((byte)(46)))), ((int)(((byte)(139)))), ((int)(((byte)(87)))));
-            this.bunifuFlatButton2.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(46)))), ((int)(((byte)(139)))), ((int)(((byte)(87)))));
-            this.bunifuFlatButton2.BackgroundImageLayout = System.Windows.Forms.ImageLayout.Stretch;
-            this.bunifuFlatButton2.BorderRadius = 0;
-            this.bunifuFlatButton2.ButtonText = "Skloni kolone";
-            this.bunifuFlatButton2.Cursor = System.Windows.Forms.Cursors.Hand;
-            this.bunifuFlatButton2.DisabledColor = System.Drawing.Color.Gray;
-            this.bunifuFlatButton2.Iconcolor = System.Drawing.Color.Transparent;
-            this.bunifuFlatButton2.Iconimage = ((System.Drawing.Image)(resources.GetObject("bunifuFlatButton2.Iconimage")));
-            this.bunifuFlatButton2.Iconimage_right = null;
-            this.bunifuFlatButton2.Iconimage_right_Selected = null;
-            this.bunifuFlatButton2.Iconimage_Selected = null;
-            this.bunifuFlatButton2.IconMarginLeft = 0;
-            this.bunifuFlatButton2.IconMarginRight = 0;
-            this.bunifuFlatButton2.IconRightVisible = true;
-            this.bunifuFlatButton2.IconRightZoom = 0D;
-            this.bunifuFlatButton2.IconVisible = true;
-            this.bunifuFlatButton2.IconZoom = 90D;
-            this.bunifuFlatButton2.IsTab = false;
-            this.bunifuFlatButton2.Location = new System.Drawing.Point(626, 10);
-            this.bunifuFlatButton2.Name = "bunifuFlatButton2";
-            this.bunifuFlatButton2.Normalcolor = System.Drawing.Color.FromArgb(((int)(((byte)(46)))), ((int)(((byte)(139)))), ((int)(((byte)(87)))));
-            this.bunifuFlatButton2.OnHovercolor = System.Drawing.Color.FromArgb(((int)(((byte)(36)))), ((int)(((byte)(129)))), ((int)(((byte)(77)))));
-            this.bunifuFlatButton2.OnHoverTextColor = System.Drawing.Color.White;
-            this.bunifuFlatButton2.selected = false;
-            this.bunifuFlatButton2.Size = new System.Drawing.Size(135, 32);
-            this.bunifuFlatButton2.TabIndex = 205;
-            this.bunifuFlatButton2.Text = "Skloni kolone";
-            this.bunifuFlatButton2.TextAlign = System.Drawing.ContentAlignment.MiddleLeft;
-            this.bunifuFlatButton2.Textcolor = System.Drawing.Color.White;
-            this.bunifuFlatButton2.TextFont = new System.Drawing.Font("Microsoft Sans Serif", 9.75F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
-            this.bunifuFlatButton2.Click += new System.EventHandler(this.bunifuFlatButton2_Click);
+            this.btnSkloniKolone.AccessibleName = "Button";
+            this.btnSkloniKolone.Font = new System.Drawing.Font("Segoe UI Semibold", 9F);
+            this.btnSkloniKolone.Location = new System.Drawing.Point(626, 11);
+            this.btnSkloniKolone.Name = "btnSkloniKolone";
+            this.btnSkloniKolone.Size = new System.Drawing.Size(135, 28);
+            this.btnSkloniKolone.TabIndex = 205;
+            this.btnSkloniKolone.Text = "Skloni kolone";
+            this.btnSkloniKolone.Click += new System.EventHandler(this.btnSkloniKolone_Click);
             // 
-            // bunifuFlatButton3
+            // btnPrikaziKolone
             // 
-            this.bunifuFlatButton3.Activecolor = System.Drawing.Color.FromArgb(((int)(((byte)(46)))), ((int)(((byte)(139)))), ((int)(((byte)(87)))));
-            this.bunifuFlatButton3.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(46)))), ((int)(((byte)(139)))), ((int)(((byte)(87)))));
-            this.bunifuFlatButton3.BackgroundImageLayout = System.Windows.Forms.ImageLayout.Stretch;
-            this.bunifuFlatButton3.BorderRadius = 0;
-            this.bunifuFlatButton3.ButtonText = "Prikaži kolone";
-            this.bunifuFlatButton3.Cursor = System.Windows.Forms.Cursors.Hand;
-            this.bunifuFlatButton3.DisabledColor = System.Drawing.Color.Gray;
-            this.bunifuFlatButton3.Iconcolor = System.Drawing.Color.Transparent;
-            this.bunifuFlatButton3.Iconimage = ((System.Drawing.Image)(resources.GetObject("bunifuFlatButton3.Iconimage")));
-            this.bunifuFlatButton3.Iconimage_right = null;
-            this.bunifuFlatButton3.Iconimage_right_Selected = null;
-            this.bunifuFlatButton3.Iconimage_Selected = null;
-            this.bunifuFlatButton3.IconMarginLeft = 0;
-            this.bunifuFlatButton3.IconMarginRight = 0;
-            this.bunifuFlatButton3.IconRightVisible = true;
-            this.bunifuFlatButton3.IconRightZoom = 0D;
-            this.bunifuFlatButton3.IconVisible = true;
-            this.bunifuFlatButton3.IconZoom = 90D;
-            this.bunifuFlatButton3.IsTab = false;
-            this.bunifuFlatButton3.Location = new System.Drawing.Point(626, 48);
-            this.bunifuFlatButton3.Name = "bunifuFlatButton3";
-            this.bunifuFlatButton3.Normalcolor = System.Drawing.Color.FromArgb(((int)(((byte)(46)))), ((int)(((byte)(139)))), ((int)(((byte)(87)))));
-            this.bunifuFlatButton3.OnHovercolor = System.Drawing.Color.FromArgb(((int)(((byte)(36)))), ((int)(((byte)(129)))), ((int)(((byte)(77)))));
-            this.bunifuFlatButton3.OnHoverTextColor = System.Drawing.Color.White;
-            this.bunifuFlatButton3.selected = false;
-            this.bunifuFlatButton3.Size = new System.Drawing.Size(135, 32);
-            this.bunifuFlatButton3.TabIndex = 206;
-            this.bunifuFlatButton3.Text = "Prikaži kolone";
-            this.bunifuFlatButton3.TextAlign = System.Drawing.ContentAlignment.MiddleLeft;
-            this.bunifuFlatButton3.Textcolor = System.Drawing.Color.White;
-            this.bunifuFlatButton3.TextFont = new System.Drawing.Font("Microsoft Sans Serif", 9.75F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
-            this.bunifuFlatButton3.Click += new System.EventHandler(this.bunifuFlatButton3_Click);
+            this.btnPrikaziKolone.AccessibleName = "Button";
+            this.btnPrikaziKolone.Font = new System.Drawing.Font("Segoe UI Semibold", 9F);
+            this.btnPrikaziKolone.Location = new System.Drawing.Point(626, 45);
+            this.btnPrikaziKolone.Name = "btnPrikaziKolone";
+            this.btnPrikaziKolone.Size = new System.Drawing.Size(135, 28);
+            this.btnPrikaziKolone.TabIndex = 206;
+            this.btnPrikaziKolone.Text = "Prikaži kolone";
+            this.btnPrikaziKolone.Click += new System.EventHandler(this.btnPrikaziKolone_Click);
             // 
-            // Button1
+            // btnAzuriraj
             // 
-            this.Button1.Activecolor = System.Drawing.Color.FromArgb(((int)(((byte)(46)))), ((int)(((byte)(139)))), ((int)(((byte)(87)))));
-            this.Button1.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(46)))), ((int)(((byte)(139)))), ((int)(((byte)(87)))));
-            this.Button1.BackgroundImageLayout = System.Windows.Forms.ImageLayout.Stretch;
-            this.Button1.BorderRadius = 0;
-            this.Button1.ButtonText = "Ažuriraj";
-            this.Button1.Cursor = System.Windows.Forms.Cursors.Hand;
-            this.Button1.DisabledColor = System.Drawing.Color.Gray;
-            this.Button1.Iconcolor = System.Drawing.Color.Transparent;
-            this.Button1.Iconimage = ((System.Drawing.Image)(resources.GetObject("Button1.Iconimage")));
-            this.Button1.Iconimage_right = null;
-            this.Button1.Iconimage_right_Selected = null;
-            this.Button1.Iconimage_Selected = null;
-            this.Button1.IconMarginLeft = 0;
-            this.Button1.IconMarginRight = 0;
-            this.Button1.IconRightVisible = true;
-            this.Button1.IconRightZoom = 0D;
-            this.Button1.IconVisible = true;
-            this.Button1.IconZoom = 90D;
-            this.Button1.IsTab = false;
-            this.Button1.Location = new System.Drawing.Point(478, 11);
-            this.Button1.Name = "Button1";
-            this.Button1.Normalcolor = System.Drawing.Color.FromArgb(((int)(((byte)(46)))), ((int)(((byte)(139)))), ((int)(((byte)(87)))));
-            this.Button1.OnHovercolor = System.Drawing.Color.FromArgb(((int)(((byte)(36)))), ((int)(((byte)(129)))), ((int)(((byte)(77)))));
-            this.Button1.OnHoverTextColor = System.Drawing.Color.White;
-            this.Button1.selected = false;
-            this.Button1.Size = new System.Drawing.Size(129, 48);
-            this.Button1.TabIndex = 205;
-            this.Button1.Text = "Ažuriraj";
-            this.Button1.TextAlign = System.Drawing.ContentAlignment.MiddleLeft;
-            this.Button1.Textcolor = System.Drawing.Color.White;
-            this.Button1.TextFont = new System.Drawing.Font("Microsoft Sans Serif", 9.75F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
-            this.Button1.Click += new System.EventHandler(this.button1_Click_1);
+            this.btnAzuriraj.AccessibleName = "Button";
+            this.btnAzuriraj.Font = new System.Drawing.Font("Segoe UI Semibold", 9F);
+            this.btnAzuriraj.Location = new System.Drawing.Point(478, 11);
+            this.btnAzuriraj.Name = "btnAzuriraj";
+            this.btnAzuriraj.Size = new System.Drawing.Size(129, 28);
+            this.btnAzuriraj.TabIndex = 205;
+            this.btnAzuriraj.Text = "Ažuriraj";
+            this.btnAzuriraj.Click += new System.EventHandler(this.btnAzuriraj_Click);
             // 
             // cboRadnaMesta
             // 
@@ -418,7 +321,7 @@ namespace Saobracaj.Dokumenta
             this.AutoScaleDimensions = new System.Drawing.SizeF(6F, 13F);
             this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
             this.ClientSize = new System.Drawing.Size(1141, 640);
-            this.Controls.Add(this.bunifuFlatButton1);
+            this.Controls.Add(this.btnPozovi);
             this.Controls.Add(this.label9);
             this.Controls.Add(this.cboRadnaMesta);
             this.Controls.Add(this.label7);
@@ -463,10 +366,10 @@ namespace Saobracaj.Dokumenta
         private System.Windows.Forms.DateTimePicker dtpVremeDo;
         private System.Windows.Forms.DateTimePicker dtpVremeOd;
         private System.Windows.Forms.Label label9;
-       private ns1.BunifuFlatButton bunifuFlatButton1;
-        private ns1.BunifuFlatButton bunifuFlatButton2;
-       private ns1.BunifuFlatButton bunifuFlatButton3;
-        private ns1.BunifuFlatButton Button1;
+        private Syncfusion.WinForms.Controls.SfButton btnPozovi;
+        private Syncfusion.WinForms.Controls.SfButton btnSkloniKolone;
+        private Syncfusion.WinForms.Controls.SfButton btnPrikaziKolone;
+        private Syncfusion.WinForms.Controls.SfButton btnAzuriraj;
         private System.Windows.Forms.ComboBox cboRadnaMesta;
     }
 }

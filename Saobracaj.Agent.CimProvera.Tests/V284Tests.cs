@@ -294,7 +294,8 @@ namespace Saobracaj.Agent.CimProvera.Tests
             var c = MotorTests.IspravanCim();
             Assert.AreEqual("r62:72-723456-3212-123456", Ponavljanja.KljucLista(c));
             Assert.IsNull(p.IstiListovi(RezultatSaListom(c)));
-            p.ZapamtiListove(RezultatSaListom(c), "UID 201", new DateTime(2026, 11, 14, 0, 7, 0));
+            // 3.3.12: vreme relativno (Ponavljanja čuva 30 dana – fiksni 14.11.2026 je 14.12. ispao iz roka)
+            p.ZapamtiListove(RezultatSaListom(c), "UID 201", DateTime.Now.AddDays(-1));
             p.Sacuvaj();
             // isti list (HER-SAD 79 u „ARR – Aviso“): isti sadržaj → već prijavljeno
             var z = Ponavljanja.Ucitaj(folder).IstiListovi(RezultatSaListom(MotorTests.IspravanCim(), "CIM Novi Sad via Kelebia (NEU).xlsx"));
@@ -456,7 +457,8 @@ namespace Saobracaj.Agent.CimProvera.Tests
             var folder = NovFolder();
             var d = Dosije.Ucitaj(folder);
             var docs = new List<Dokument> { new Dokument { Tip = TipDokumenta.IzvoznaDeklaracija, Fajl = "EX.pdf", Strane = { 1 } }, new Dokument { Tip = TipDokumenta.Faktura, Fajl = "Faktura.pdf", Strane = { 1 } } };
-            d.Zapamti(null, Mail8("UID 100", "IZVOZ GIPS", new DateTime(2026, 11, 13, 10, 0, 0)), docs, null);
+            // 3.3.12: vreme relativno (dosije čuva 30 dana – fiksni 13.11.2026 je 13.12. ispao iz roka)
+            d.Zapamti(null, Mail8("UID 100", "IZVOZ GIPS", DateTime.Now.AddDays(-1)), docs, null);
             d.Sacuvaj();
             var p = Dosije.Ucitaj(folder).Posiljke.Single();
             var iz = Dosije.DokumentiIzDosijea(p);

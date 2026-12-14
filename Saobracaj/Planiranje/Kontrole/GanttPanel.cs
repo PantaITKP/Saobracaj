@@ -132,7 +132,8 @@ namespace Saobracaj.Planiranje.Kontrole
         internal bool SortOpadajuce;
         // Klik na zaglavlje kolone levo: kolona (-1 = ime), taster i tačka ekrana ispod zaglavlja kolone.
         internal event Action<int, MouseButtons, Point> KlikZaglavlja;
-        private int VisinaZaglavlja => Theme.Dp(30);
+        private int VisinaZaglavlja => Theme.Dp(52);
+        private int VrhNaslovaKolone => (VisinaZaglavlja - Theme.Dp(18)) / 2;
 
         internal GanttPanel()
         {
@@ -194,9 +195,15 @@ namespace Saobracaj.Planiranje.Kontrole
 
         private int VisinaReda(GanttRed r)
         {
-            int h = r.Traka * (VisinaTrake + RazmakTrake) + Theme.Dp(6);
-            // Podnaslov je ispod naslova, pa red mora biti dovoljno visok za oba.
-            return string.IsNullOrEmpty(r.Podnaslov) ? h : Math.Max(h, Theme.Dp(40));
+            int h = r.Traka * (VisinaTrake + RazmakTrake) + Theme.Dp(10);
+            // Podnaslov je ispod naslova, pa red mora biti dovoljno visok za oba (kao red u gantogramu Pepela).
+            return string.IsNullOrEmpty(r.Podnaslov) && r.PodnaslovDelovi == null ? Math.Max(h, Theme.Dp(30)) : Math.Max(h, Theme.Dp(44));
+        }
+
+        // Trake reda su vertikalno na sredini reda.
+        private int PomakTraka(GanttRed r)
+        {
+            return (VisinaReda(r) - r.Traka * (VisinaTrake + RazmakTrake) + RazmakTrake) / 2;
         }
 
         private void PodesiVisinu()
@@ -211,45 +218,58 @@ namespace Saobracaj.Planiranje.Kontrole
             return SirinaNaslova + (float)(Math.Max(0, Math.Min(1, deo)) * sirina);
         }
 
+        // Izgled kao gantogram Pepela (PepeoGanttChart): dani sa satima u zaglavlju, vikend, naizmenični redovi, mreža iza traka.
+        private static readonly Color Plava = Color.FromArgb(65, 126, 180);
+        private static readonly Color PlavaTamna = Color.FromArgb(38, 62, 92);
+        private static readonly Color NacrtPodloga = Color.FromArgb(232, 241, 251);
+        private static readonly Color Vikend = Color.FromArgb(249, 239, 239);
+        private static readonly Color Naizmenicno = Color.FromArgb(250, 250, 251);
+        private static readonly Color PozadinaZaglavlja = Color.FromArgb(246, 247, 249);
+        private static readonly Color LinijaZaglavlja = Color.FromArgb(218, 222, 228);
+        private static readonly Color LinijaDana = Color.FromArgb(197, 202, 209);
+        private static readonly Color LinijaSata = Color.FromArgb(235, 237, 240);
+        private static readonly Color LinijaReda = Color.FromArgb(225, 228, 232);
+        private static readonly Color Sada = Color.FromArgb(194, 42, 48);
+        private static readonly Color Naslov = Color.FromArgb(35, 38, 42);
+
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
             Graphics g = e.Graphics;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.SmoothingMode = SmoothingMode.None;
             int sirina = Math.Max(1, ClientSize.Width - SirinaNaslova);
             int pomak = AutoScrollPosition.Y;
             int y = VisinaZaglavlja + pomak;
+            NacrtajPozadinu(g, sirina, pomak);
 
-            using (var linija = new Pen(Theme.Linija))
             using (var sporedni = new SolidBrush(Theme.TekstSporedni))
-            using (var tekst = new SolidBrush(Theme.Tekst))
+            using (var tekst = new SolidBrush(Naslov))
             {
                 Font naslov = Theme.Tekstualni(9f, true);
                 foreach (GanttRed r in redovi)
                 {
                     int h = VisinaReda(r);
-                    if (r.Zbirni)
-                        using (var pozadina = new SolidBrush(Theme.ZaglavljeTabele)) g.FillRectangle(pozadina, 0, y, ClientSize.Width, h);
-                    g.DrawLine(linija, 0, y + h, ClientSize.Width, y + h);
-                    g.DrawString(r.Naslov, naslov, r.Zbirni ? sporedni : tekst, new RectangleF(Theme.Dp(8), y + Theme.Dp(4), SirinaImena - Theme.Dp(12), h - Theme.Dp(4)));
-                    if (r.PodnaslovDelovi != null) NacrtajDelove(g, r.PodnaslovDelovi, Theme.Dp(8), y + Theme.Dp(22), sporedni);
+                    bool dvaReda = r.PodnaslovDelovi != null || !string.IsNullOrEmpty(r.Podnaslov);
+                    int vrh = y + (dvaReda ? Math.Max(Theme.Dp(3), (h - Theme.Dp(38)) / 2) : (h - Theme.Dp(18)) / 2);
+                    g.DrawString(r.Naslov, naslov, r.Zbirni ? sporedni : tekst, new RectangleF(Theme.Dp(10), vrh + Theme.Dp(1), SirinaImena - Theme.Dp(14), Theme.Dp(18)));
+                    if (r.PodnaslovDelovi != null) NacrtajDelove(g, r.PodnaslovDelovi, Theme.Dp(10), vrh + Theme.Dp(20), sporedni);
                     else if (!string.IsNullOrEmpty(r.Podnaslov))
-                        g.DrawString(r.Podnaslov, Font, sporedni, new RectangleF(Theme.Dp(8), y + Theme.Dp(22), SirinaImena - Theme.Dp(12), Theme.Dp(16)));
+                        g.DrawString(r.Podnaslov, Font, sporedni, new RectangleF(Theme.Dp(10), vrh + Theme.Dp(20), SirinaImena - Theme.Dp(14), Theme.Dp(16)));
                     int x = SirinaImena;
                     for (int i = 0; i < Kolone.Count; i++)
                     {
                         if (!Kolone[i].Vidljiva) continue;
                         string v = r.Vrednosti != null && i < r.Vrednosti.Length ? r.Vrednosti[i] : null;
                         if (!string.IsNullOrEmpty(v))
-                            g.DrawString(v, Font, tekst, new RectangleF(x + Theme.Dp(6), y + Theme.Dp(6), Kolone[i].Sirina - Theme.Dp(10), h - Theme.Dp(6)));
+                            g.DrawString(v, Font, tekst, new RectangleF(x + Theme.Dp(6), vrh + Theme.Dp(2), Kolone[i].Sirina - Theme.Dp(10), h - (vrh - y) - Theme.Dp(2)));
                         x += Kolone[i].Sirina;
                     }
                     // Pozadinski periodi prvi, da ostale trake budu iznad njih.
                     foreach (GanttTraka t in trake.Where(tr => tr.RedKljuc == r.Kljuc).OrderBy(tr => tr.Vrsta == VrstaTrake.Period ? 0 : 1))
-                        NacrtajTraku(g, t, y, sirina, h);
+                        NacrtajTraku(g, t, y, sirina, h, PomakTraka(r));
                     y += h;
                 }
-                NacrtajMrezu(g, linija, sporedni, naslov, sirina, pomak);
+                NacrtajZaglavlje(g, sporedni, naslov, sirina);
             }
 
             if (prevlacenje && vucena != null)
@@ -264,7 +284,7 @@ namespace Saobracaj.Planiranje.Kontrole
             int? yReda = VrhReda(senkaRed);
             if (!yReda.HasValue) return;
             float x1 = X(senkaOd, sirina), x2 = X(senkaDo, sirina);
-            var r = new RectangleF(x1, yReda.Value + Theme.Dp(5), Math.Max(Theme.Dp(4), x2 - x1), VisinaTrake);
+            var r = new RectangleF(x1, yReda.Value, Math.Max(Theme.Dp(4), x2 - x1), VisinaTrake);
             using (var b = new SolidBrush(Color.FromArgb(90, Theme.Primarna)))
             using (var okvir = new Pen(Theme.Primarna, 1.5f) { DashStyle = DashStyle.Dash })
             {
@@ -273,12 +293,13 @@ namespace Saobracaj.Planiranje.Kontrole
             }
         }
 
+        // Vrh prve trake reda (senka vučenja).
         private int? VrhReda(int? kljuc)
         {
             int y = VisinaZaglavlja + AutoScrollPosition.Y;
             foreach (GanttRed r in redovi)
             {
-                if (r.Kljuc == kljuc && !r.Zbirni) return y;
+                if (r.Kljuc == kljuc && !r.Zbirni) return y + PomakTraka(r);
                 y += VisinaReda(r);
             }
             return null;
@@ -301,28 +322,105 @@ namespace Saobracaj.Planiranje.Kontrole
         private Font podebljan;
         private Font Podebljan => podebljan ?? (podebljan = new Font(Font, FontStyle.Bold));
 
-        private void NacrtajMrezu(Graphics g, Pen linija, Brush sporedni, Font naslov, int sirina, int pomak)
+        // Razmak oznaka i linija sati, da se oznake ne preklapaju (po danima obično 6 h, kao u Pepelu); 24 = bez sati.
+        private int KorakSati(int sirina)
         {
-            using (var pozadina = new SolidBrush(Theme.ZaglavljeTabele))
+            double poSatu = sirina / Math.Max(1, (doVreme - od).TotalHours);
+            foreach (int k in new[] { 1, 2, 3, 6, 12 })
+                if (k * poSatu >= Theme.Dp(36)) return k;
+            return 24;
+        }
+
+        // Pozadina ispod traka: naizmenični redovi, zbirni redovi, vikend, linije dana i sati, sadašnje vreme.
+        private void NacrtajPozadinu(Graphics g, int sirina, int pomak)
+        {
+            int y = VisinaZaglavlja + pomak, i = 0;
+            using (var naizmenicno = new SolidBrush(Naizmenicno))
+            using (var zbirni = new SolidBrush(Theme.ZaglavljeTabele))
+            using (var red = new Pen(LinijaReda))
+                foreach (GanttRed r in redovi)
+                {
+                    int h = VisinaReda(r);
+                    if (r.Zbirni) g.FillRectangle(zbirni, 0, y, ClientSize.Width, h);
+                    else if (i % 2 == 1) g.FillRectangle(naizmenicno, 0, y, ClientSize.Width, h);
+                    g.DrawLine(red, 0, y + h - 1, ClientSize.Width, y + h - 1);
+                    y += h;
+                    i++;
+                }
+            int vrh = VisinaZaglavlja, dno = Math.Min(y, ClientSize.Height);
+            if (dno <= vrh) return;
+            GraphicsState st = g.Save();
+            g.SetClip(new Rectangle(SirinaNaslova, vrh, sirina, dno - vrh), CombineMode.Intersect);
+            int korak = KorakSati(sirina);
+            using (var vikend = new SolidBrush(Color.FromArgb(120, Vikend)))
+            using (var dan = new Pen(LinijaDana))
+            using (var sat = new Pen(LinijaSata))
+                for (DateTime d = od.Date; d < doVreme; d = d.AddDays(1))
+                {
+                    float x = X(d, sirina), x2 = X(d.AddDays(1), sirina);
+                    if (d.DayOfWeek == DayOfWeek.Saturday || d.DayOfWeek == DayOfWeek.Sunday) g.FillRectangle(vikend, x, vrh, x2 - x, dno - vrh);
+                    for (int h = korak; h < 24; h += korak)
+                    {
+                        float hx = X(d.AddHours(h), sirina);
+                        g.DrawLine(sat, hx, vrh, hx, dno);
+                    }
+                    g.DrawLine(dan, x, vrh, x, dno);
+                }
+            if (DateTime.Now > od && DateTime.Now < doVreme)
+                using (var p = new Pen(Color.FromArgb(170, Sada), 1.5f) { DashStyle = DashStyle.Dash })
+                {
+                    float x = X(DateTime.Now, sirina);
+                    g.DrawLine(p, x, vrh, x, dno);
+                }
+            g.Restore(st);
+        }
+
+        // Zaglavlje: kolone levo (sortiranje i filter) i vremenska osa – dan gore, sati ispod; vikend obojen.
+        private void NacrtajZaglavlje(Graphics g, Brush sporedni, Font naslov, int sirina)
+        {
+            using (var pozadina = new SolidBrush(PozadinaZaglavlja))
+            using (var vikend = new SolidBrush(Vikend))
+            using (var linija = new Pen(LinijaZaglavlja))
+            using (var levo = new Pen(LinijaReda))
+            using (var dan = new SolidBrush(Color.FromArgb(55, 58, 63)))
+            using (var sat = new SolidBrush(Color.Gray))
+            using (var centar = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
+            {
                 g.FillRectangle(pozadina, 0, 0, ClientSize.Width, VisinaZaglavlja);
-            g.DrawLine(linija, 0, VisinaZaglavlja, ClientSize.Width, VisinaZaglavlja);
-            g.DrawLine(linija, SirinaNaslova, 0, SirinaNaslova, ClientSize.Height);
-            if (!string.IsNullOrEmpty(NaslovImena)) NacrtajZaglavljeKolone(g, -1, NaslovImena, 0, SirinaImena, naslov, sporedni);
-            int xk = SirinaImena;
-            for (int i = 0; i < Kolone.Count; i++)
-            {
-                if (!Kolone[i].Vidljiva) continue;
-                g.DrawLine(linija, xk, 0, xk, ClientSize.Height);
-                NacrtajZaglavljeKolone(g, i, Kolone[i].Naslov, xk, Kolone[i].Sirina, naslov, sporedni);
-                xk += Kolone[i].Sirina;
-            }
-            TimeSpan korak = poSatima ? TimeSpan.FromHours(3) : TimeSpan.FromDays(1);
-            for (DateTime t = od; t < doVreme; t += korak)
-            {
-                float x = X(t, sirina);
-                g.DrawLine(linija, x, poSatima && t.Hour != 0 ? VisinaZaglavlja - Theme.Dp(6) : 0, x, ClientSize.Height);
-                string s = poSatima ? t.ToString(t.Hour == 0 ? "dd.MM." : "HH:mm") : Skraceno(t) + " " + t.ToString("dd.MM.");
-                g.DrawString(s, naslov, sporedni, x + Theme.Dp(3), Theme.Dp(7));
+                int polovina = VisinaZaglavlja / 2, korak = KorakSati(sirina);
+                for (DateTime d = od.Date; d < doVreme; d = d.AddDays(1))
+                {
+                    float x = Math.Max(SirinaNaslova, X(d, sirina)), x2 = X(d.AddDays(1), sirina);
+                    if (x2 - x < 1) continue;
+                    if (d.DayOfWeek == DayOfWeek.Saturday || d.DayOfWeek == DayOfWeek.Sunday) g.FillRectangle(vikend, x, 0, x2 - x, VisinaZaglavlja);
+                    g.DrawLine(linija, x2, 0, x2, VisinaZaglavlja);
+                    string s = x2 - x >= Theme.Dp(70) ? Skraceno(d) + " " + d.ToString("dd.MM.") : x2 - x >= Theme.Dp(26) ? d.ToString("dd.") : "";
+                    // Po danima bez sati natpis dana je na sredini visine.
+                    var r = korak < 24 ? new RectangleF(x, Theme.Dp(4), x2 - x, polovina - Theme.Dp(4)) : new RectangleF(x, 0, x2 - x, VisinaZaglavlja);
+                    g.DrawString(s, naslov, dan, r, centar);
+                    for (int h = korak; h < 24; h += korak)
+                    {
+                        float hx = X(d.AddHours(h), sirina);
+                        g.DrawString(h.ToString("00") + (korak < 3 ? "" : ":00"), Font, sat, new RectangleF(hx - Theme.Dp(23), polovina, Theme.Dp(46), polovina - Theme.Dp(2)), centar);
+                    }
+                }
+                if (DateTime.Now > od && DateTime.Now < doVreme)
+                    using (var p = new Pen(Sada, 2f))
+                    {
+                        float x = X(DateTime.Now, sirina);
+                        g.DrawLine(p, x, VisinaZaglavlja - Theme.Dp(8), x, VisinaZaglavlja);
+                    }
+                g.DrawLine(linija, 0, VisinaZaglavlja - 1, ClientSize.Width, VisinaZaglavlja - 1);
+                if (!string.IsNullOrEmpty(NaslovImena)) NacrtajZaglavljeKolone(g, -1, NaslovImena, 0, SirinaImena, naslov, sporedni);
+                int xk = SirinaImena;
+                for (int i = 0; i < Kolone.Count; i++)
+                {
+                    if (!Kolone[i].Vidljiva) continue;
+                    g.DrawLine(levo, xk, 0, xk, ClientSize.Height);
+                    NacrtajZaglavljeKolone(g, i, Kolone[i].Naslov, xk, Kolone[i].Sirina, naslov, sporedni);
+                    xk += Kolone[i].Sirina;
+                }
+                g.DrawLine(linija, SirinaNaslova, 0, SirinaNaslova, ClientSize.Height);
             }
         }
 
@@ -331,7 +429,7 @@ namespace Saobracaj.Planiranje.Kontrole
         {
             if (KlikZaglavlja == null)
             {
-                g.DrawString(tekst, naslov, sporedni, x + Theme.Dp(6), Theme.Dp(7));
+                g.DrawString(tekst, naslov, sporedni, x + Theme.Dp(6), VrhNaslovaKolone);
                 return;
             }
             bool filtrirana = Filtrirana != null && Filtrirana(kolona);
@@ -341,8 +439,8 @@ namespace Saobracaj.Planiranje.Kontrole
             {
                 int strelica = Theme.Dp(16);
                 g.DrawString(tekst + sort, naslov, filtrirana || sort.Length > 0 ? istaknut : sporedni,
-                    new RectangleF(x + Theme.Dp(6), Theme.Dp(7), Math.Max(0, sirina - strelica - Theme.Dp(8)), Theme.Dp(18)), f);
-                g.DrawString(filtrirana ? "▼" : "▾", naslov, filtrirana ? istaknut : sporedni, x + sirina - strelica, Theme.Dp(7));
+                    new RectangleF(x + Theme.Dp(6), VrhNaslovaKolone, Math.Max(0, sirina - strelica - Theme.Dp(8)), Theme.Dp(18)), f);
+                g.DrawString(filtrirana ? "▼" : "▾", naslov, filtrirana ? istaknut : sporedni, x + sirina - strelica, VrhNaslovaKolone);
             }
         }
 
@@ -382,10 +480,10 @@ namespace Saobracaj.Planiranje.Kontrole
             return dani[(int)t.DayOfWeek];
         }
 
-        private void NacrtajTraku(Graphics g, GanttTraka t, int yReda, int sirina, int visinaReda)
+        private void NacrtajTraku(Graphics g, GanttTraka t, int yReda, int sirina, int visinaReda, int pomakTraka)
         {
             float x1 = X(t.Od, sirina), x2 = X(t.Do, sirina);
-            int y = yReda + Theme.Dp(5) + t.Traka * (VisinaTrake + RazmakTrake);
+            int y = yReda + pomakTraka + t.Traka * (VisinaTrake + RazmakTrake);
             var r = new Rectangle((int)x1, y, Math.Max(Theme.Dp(4), (int)(x2 - x1)), VisinaTrake);
             // Pozadinski period zauzima ceo red; natpis je pri dnu, ispod traka.
             if (t.Vrsta == VrstaTrake.Period) r = new Rectangle((int)x1, yReda + 1, Math.Max(Theme.Dp(4), (int)(x2 - x1)), visinaReda - 1);
@@ -410,29 +508,32 @@ namespace Saobracaj.Planiranje.Kontrole
                     tekst = Theme.TekstSporedni;
                     break;
                 case VrstaTrake.Zauzetost:
-                    using (var srafura = new HatchBrush(HatchStyle.WideUpwardDiagonal, t.Boja ?? Servis,Theme.Pozadina2))
+                    using (var srafura = new HatchBrush(HatchStyle.WideUpwardDiagonal, t.Boja ?? Servis, Color.FromArgb(242, 240, 237)))
                         g.FillRectangle(srafura, r);
+                    using (var okvir = new Pen(Color.FromArgb(160, t.Boja ?? Servis))) g.DrawRectangle(okvir, r.X, r.Y, r.Width - 1, r.Height - 1);
                     tekst = Theme.Tekst;
                     break;
                 case VrstaTrake.BezLokomotive:
                 case VrstaTrake.Nacrt:
-                    using (var b = new SolidBrush(Theme.ObaveznoPodloga)) g.FillRectangle(b, r);
-                    using (var okvir = new Pen(t.Boja ?? Theme.Akcent, 1.5f) { DashStyle = DashStyle.Dash }) g.DrawRectangle(okvir, r);
-                    tekst = t.Boja ?? Theme.Primarna;
+                    using (var b = new SolidBrush(t.Boja.HasValue ? Theme.ObaveznoPodloga : NacrtPodloga)) g.FillRectangle(b, r);
+                    using (var okvir = new Pen(t.Boja ?? Plava, 1.5f) { DashStyle = DashStyle.Dash }) g.DrawRectangle(okvir, r.X, r.Y, r.Width - 1, r.Height - 1);
+                    tekst = t.Boja ?? PlavaTamna;
                     break;
                 case VrstaTrake.Dostupnost:
                     using (var b = new SolidBrush(Dostupna)) g.FillRectangle(b, r);
+                    using (var okvir = new Pen(Color.FromArgb(150, 196, 166))) g.DrawRectangle(okvir, r.X, r.Y, r.Width - 1, r.Height - 1);
                     tekst = Theme.Tekst;
                     break;
                 case VrstaTrake.DvostrukaVuca:
-                    using (var b = new SolidBrush(Theme.Tamna)) g.FillRectangle(b, r);
+                    using (var b = new SolidBrush(PlavaTamna)) g.FillRectangle(b, r);
                     break;
                 default:
-                    using (var b = new SolidBrush(Theme.Akcent)) g.FillRectangle(b, r);
+                    // Boja obične trake samo kad je zadata (npr. rezi vožnja na gantogramu taskova JOBS-a).
+                    using (var b = new SolidBrush(t.Boja ?? Plava)) g.FillRectangle(b, r);
                     break;
             }
             if (t.Konflikt)
-                using (var okvir = new Pen(Zuta, 3)) g.DrawRectangle(okvir, r);
+                using (var okvir = new Pen(Zuta, 2)) g.DrawRectangle(okvir, r.X - 1, r.Y - 1, r.Width + 1, r.Height + 1);
             if (izabrane.Contains(t))
                 using (var okvir = new Pen(Theme.Primarna, 2)) g.DrawRectangle(okvir, r.X - 1, r.Y - 1, r.Width + 2, r.Height + 2);
             // Oznaka izvora (T turnus, R ručno) u desnom uglu; tekst trake se skraćuje da je ne prekrije.
@@ -448,9 +549,12 @@ namespace Saobracaj.Planiranje.Kontrole
                     g.DrawString(t.Izvor, Font, Brushes.White, oznaka, f);
                 }
             }
+            // Uska traka ostaje bez natpisa (širina 0 bi u GDI+ značila natpis bez granice); natpis je u opisu na prelazu mišem.
+            float sirinaNatpisa = r.Width - Theme.Dp(6) - izvor;
+            if (sirinaNatpisa < Theme.Dp(12)) return;
             using (var b = new SolidBrush(tekst))
             using (var f = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap })
-                g.DrawString(t.Tekst, Font, b, new RectangleF(r.X + Theme.Dp(4), r.Y, Math.Max(0, r.Width - Theme.Dp(6) - izvor), r.Height), f);
+                g.DrawString(t.Tekst, Font, b, new RectangleF(r.X + Theme.Dp(4), r.Y, sirinaNatpisa, r.Height), f);
         }
 
         // Pozadinski period ima najmanju prednost: traka iznad njega se hvata prva.
@@ -538,7 +642,8 @@ namespace Saobracaj.Planiranje.Kontrole
             if (t != null) return;   // traka koja se ne pomera (odsustvo, zadatak): klik se obrađuje pri puštanju
             int? red = RedZaUpis(e.Location);
             if (!ctrl && izabrane.Count > 0) { izabrane.Clear(); Invalidate(); }
-            if (!red.HasValue) return;
+            // Bez slušaoca NovaTraka (gantogram taskova JOBS-a) prazan red se ne razvlači u novu traku.
+            if (!red.HasValue || NovaTraka == null) return;
             hvat = Hvat.Nova;
             hvatRed = red;
             hvatOd = hvatDo = Zalepi(Vreme(e.X), Korak);

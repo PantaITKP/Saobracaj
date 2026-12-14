@@ -206,6 +206,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
                           > UpisUBazu.PrioritetSpiska(new Dokument { Fajl = "K200.pdf", Izvor = "tekst" }));
             // prazna vrednost nikad ne briše taru
             Assert.IsTrue(UpisUBazu.NeBriseSe.Contains("Tara"));
+            Assert.IsTrue(UpisUBazu.NeBriseSe.Contains("RID"), "R-L412 (1711, 27.11.): spisak bez RID-a ne briše RID stavke");
             Assert.IsTrue(UpisUBazu.PraznaVrednost(0m) && UpisUBazu.PraznaVrednost(DBNull.Value) && !UpisUBazu.PraznaVrednost(35.05m));
         }
 
@@ -331,7 +332,10 @@ namespace Saobracaj.Agent.CimProvera.Tests
             var t1 = Radionica.IzvlacenjeDogadjaja.Izvuci("RE: Operational update", "Please perform the shunting without delay.", new DateTimeOffset(2026, 12, 2, 9, 0, 0, TimeSpan.FromHours(1)));
             Assert.IsFalse(t1.Any(x => x.Tip == "KASNJENJE"), string.Join("; ", t1.Select(x => x.Tip)));
             var t2 = Radionica.IzvlacenjeDogadjaja.Izvuci("RE: Pozicije kola sa RID materijom", "29 vg završilo vožnju 27.11. u 12:20 kao voz 45660.", new DateTimeOffset(2026, 12, 2, 9, 0, 0, TimeSpan.FromHours(1)));
-            Assert.IsTrue(t2.Any(x => x.Tip == "DOLAZAK"), string.Join("; ", t2.Select(x => x.Tip)));
+            // v3.3.11 (K19 iz 3.3.7 / X4): red „završilo vožnju“ stariji od 2 dana od maila (27.11. u mailu od 2.12.) ne daje nov DOLAZAK
+            Assert.IsFalse(t2.Any(x => x.Tip == "DOLAZAK"), string.Join("; ", t2.Select(x => x.Tip)));
+            var t3 = Radionica.IzvlacenjeDogadjaja.Izvuci("RE: Pozicije kola sa RID materijom", "29 vg završilo vožnju 27.11. u 12:20 kao voz 45660.", new DateTimeOffset(2026, 11, 28, 9, 0, 0, TimeSpan.FromHours(1)));
+            Assert.IsTrue(t3.Any(x => x.Tip == "DOLAZAK"), "dan posle – DOLAZAK: " + string.Join("; ", t3.Select(x => x.Tip)));
             var star = new Radionica.Dogadjaj { Tip = "DOLAZAK", Vreme = new DateTimeOffset(2026, 11, 17, 17, 10, 0, TimeSpan.FromHours(1)) };
             Assert.IsTrue(Radionica.IzvlacenjeDogadjaja.StarDogadjaj(star, new DateTimeOffset(2026, 12, 2, 8, 19, 0, TimeSpan.FromHours(1))));
             Assert.IsFalse(Radionica.IzvlacenjeDogadjaja.StarDogadjaj(star, new DateTimeOffset(2026, 11, 20, 8, 0, 0, TimeSpan.FromHours(1))));

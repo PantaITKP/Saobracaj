@@ -52,6 +52,8 @@ namespace Saobracaj.Planiranje.Pravila
         internal string Turnus;
         internal bool Auto;
         internal bool SamoDomicilna;
+        // OP_075 (odluka 11.12.2026): raspored po smenama ga raspoređuje samo kao pregledača kola.
+        internal bool SamoPregled;
         // Za oznaku na gantogramu osoblja (MŠ-A-Z-I-Š); ponuda ih ne proverava.
         internal bool Pomocnik;
         internal bool Lekarski;
@@ -211,6 +213,8 @@ namespace Saobracaj.Planiranje.Pravila
         internal string Napomena;
         // Ostalo radno mesto taska za koje je osoba ponuđena (OP_TaskOsoblje.ID).
         internal int? MestoID;
+        // Pravilo 8.18: pregledač ili vozovođa već ima posao u toj stanici i smeni – bira se pre ostalih.
+        internal bool IstaSmena;
     }
 
     // Pravilo 8.9.
@@ -300,21 +304,23 @@ namespace Saobracaj.Planiranje.Pravila
                 DateTime slobodanOd = od.AddMinutes(-minuta);
                 string odsustvo = Odsustvo(k, o.DeSifra, slobodanOd, doVreme);
                 // Drugo radno mesto istog taska u isto vreme je takođe zauzetost.
-                ZadatakOsobe drugi = Preklapanje(k, o.DeSifra, t.Kljuc, slobodanOd, doVreme, 0)
-                    ?? k.Zadaci.FirstOrDefault(z => z.DeSifra == o.DeSifra && z.Kljuc == t.Kljuc && z.Aktivan && z.Od < doVreme && z.Do > slobodanOd && (!mestoId.HasValue || z.TaskOsobljeID != mestoId));
+                ZadatakOsobe drugi = Preklapanje(k, o.DeSifra, t.Kljuc, slobodanOd, doVreme, 0, uloga, stanica)
+                    ?? k.Zadaci.FirstOrDefault(z => z.DeSifra == o.DeSifra && z.Kljuc == t.Kljuc && Zauzima(z, uloga) && z.Od < doVreme && z.Do > slobodanOd && (!mestoId.HasValue || z.TaskOsobljeID != mestoId)
+                        && !DeliSmenu(k, z, uloga, stanica, slobodanOd, doVreme));
                 bool odbio = k.Zadaci.Any(z => z.DeSifra == o.DeSifra && z.Kljuc == t.Kljuc && z.Uloga == uloga && z.Status == "ODBIJEN");
                 c.MinutaDoLokacije = minuta;
+                c.IstaSmena = IstaSmena(k, o.DeSifra, uloga, stanica, od, doVreme, t.Kljuc);
                 if (odbio) c.Ocena = "Odbio zadatak";
                 else if (odsustvo != null) { c.Ocena = "Nedostupan"; c.Zauzetost = odsustvo; }
                 else if (drugi != null) { c.Ocena = "Zauzet"; c.Zauzetost = Termin(drugi); }
                 else if (!k.Smene.Any(s => s.DeSifra == o.DeSifra && Pokriva(s, slobodanOd, doVreme))) { c.Ocena = "Nedostupan"; c.Zauzetost = "Nema smenu u terminu"; }
                 else if (!lok.HasValue) c.Ocena = "Lokacija nije poznata";
-                else if (lok == stanica) { c.Ocena = "Preporučen"; c.Prolazi = true; }
+                else if (lok == stanica || (c.IstaSmena && IstaIliSusedna(k.Plan, lok, stanica))) { c.Ocena = c.IstaSmena ? "Preporučen · ista smena, " + (lok == stanica ? "ista" : "susedna") + " stanica" : "Preporučen"; c.Prolazi = true; }
                 else if (o.Auto) { c.Ocena = Dolazi(minuta); c.Prolazi = true; c.TerminOd = slobodanOd; c.NaPutu = true; }
                 else c.Ocena = Dolazi(minuta) + ", nema AUTO";
                 lista.Add(c);
             }
-            return lista.OrderBy(x => x.Prolazi ? 0 : 1).ThenBy(x => x.MinutaDoLokacije).ThenBy(x => x.Osoba.Naziv).ToList();
+            return lista.OrderBy(x => x.Prolazi ? 0 : 1).ThenBy(x => x.IstaSmena && x.Prolazi ? 0 : 1).ThenBy(x => x.MinutaDoLokacije).ThenBy(x => x.Osoba.Naziv).ToList();
         }
 
         // Svaka uloga ima svoju ulogu prevoza, jer na jednom poslu može da se vozi više osoba.
@@ -336,6 +342,35 @@ namespace Saobracaj.Planiranje.Pravila
         private static int MinutaZaKm(decimal km, decimal brzina)
         {
             return brzina > 0 ? (int)Math.Ceiling(km / brzina * 60) : 0;
+        }
+
+        // Za raspored po smenama (SmeneOsoblja): osoba ima smenu u terminu i nema odsustvo; razlog kad nije raspoloživa.
+        internal static string Neraspoloziv(OsobljeKontekst k, int osoba, DateTime od, DateTime doVreme)
+        {
+            string odsustvo = Odsustvo(k, osoba, od, doVreme);
+            if (odsustvo != null) return odsustvo;
+            return k.Smene.Any(s => s.DeSifra == osoba && Pokriva(s, od, doVreme)) ? null : "Nema smenu u terminu";
+        }
+
+        // Za raspored po smenama: aktivan zadatak druge najave u terminu (osim pregleda i vozovođe u istoj ili susednoj stanici, pravilo 8.18).
+        internal static string ZauzetDrugim(OsobljeKontekst k, int osoba, ICollection<int> taskovi, string uloga, int stanica, DateTime od, DateTime doVreme)
+        {
+            ZadatakOsobe z = k.Zadaci.FirstOrDefault(x => x.DeSifra == osoba && x.Aktivan && !(x.TaskID.HasValue && taskovi.Contains(x.TaskID.Value))
+                && x.Od < doVreme && x.Do > od && !DeliSmenu(k, x, uloga, stanica, od, doVreme));
+            return z == null ? null : Termin(z);
+        }
+
+        // Za raspored po smenama: mašinovođa zna seriju svake lokomotive i deonice svih vozova smene. Null kad zna sve, inače razlog.
+        internal static string NeznaVoz(OsobljeKontekst k, int osoba, IEnumerable<int> lokomotive, TerminPosla t, DateTime datum)
+        {
+            foreach (int l in lokomotive.Distinct())
+            {
+                int? serija = SerijaLokomotive(k, l);
+                if (!serija.HasValue) return "Lokomotiva bez serije: " + BrojLokomotive(k, l);
+                if (!Kvalifikovan(k, osoba, "SERIJA", serija.Value, datum)) return "Bez serije " + OznakaSerije(k, serija.Value);
+            }
+            List<string> bezPruge = BezPruge(k, osoba, t, datum);
+            return bezPruge.Count > 0 ? "Bez pruge " + string.Join(", ", bezPruge) : null;
         }
 
         private static bool Slobodan(OsobljeKontekst k, int osoba, int posao, DateTime od, DateTime doVreme)
@@ -486,9 +521,49 @@ namespace Saobracaj.Planiranje.Pravila
             }
         }
 
-        private static ZadatakOsobe Preklapanje(OsobljeKontekst k, int osoba, int posao, DateTime od, DateTime doVreme, decimal odmorH)
+        // Pravilo 8.18: mašinovođa ne vozi dve lokomotive u isto vreme, pa mu i predlog (PREDLOZEN) mašinovođe zauzima termin.
+        // Pregledač i vozovođa u istoj stanici i istoj smeni mogu imati poslove koji se preklapaju (DeliSmenu).
+        private static ZadatakOsobe Preklapanje(OsobljeKontekst k, int osoba, int posao, DateTime od, DateTime doVreme, decimal odmorH, string uloga = null, int? stanica = null)
         {
-            return k.Zadaci.FirstOrDefault(z => z.DeSifra == osoba && z.Kljuc != posao && z.Aktivan && z.Od < doVreme.AddHours((double)odmorH) && z.Do > od.AddHours(-(double)odmorH));
+            return k.Zadaci.FirstOrDefault(z => z.DeSifra == osoba && z.Kljuc != posao && Zauzima(z, uloga) && z.Od < doVreme.AddHours((double)odmorH) && z.Do > od.AddHours(-(double)odmorH)
+                && !DeliSmenu(k, z, uloga, stanica, od, doVreme));
+        }
+
+        private static bool Zauzima(ZadatakOsobe z, string uloga)
+        {
+            return z.Aktivan || (uloga == UlogaMasinovodja && z.Uloga == UlogaMasinovodja && z.Status == "PREDLOZEN");
+        }
+
+        // Uloge koje u istoj stanici i smeni mogu raditi više poslova odjednom (pregled kola, vozovođa).
+        internal static bool DeliSmenuUloga(string uloga)
+        {
+            return uloga == UlogaPrijem || uloga == UlogaPredaja || uloga == UlogaVozovodja;
+        }
+
+        // Susedna stanica (pravilo 8.18): do ovoliko km mrežom; tu pregledača i vozovođu radi ista osoba kao u istoj stanici.
+        internal const decimal SusednaStanicaKm = 15;
+
+        // Ista ili susedna stanica (mrežom do SusednaStanicaKm).
+        internal static bool IstaIliSusedna(PlanKontekst plan, int? a, int? b)
+        {
+            if (!a.HasValue || !b.HasValue) return false;
+            if (a == b) return true;
+            decimal km;
+            return plan != null && plan.Graf.Rastojanja(a.Value).TryGetValue(b.Value, out km) && km <= SusednaStanicaKm;
+        }
+
+        // Zadatak z iste osobe je u istoj ili susednoj stanici i istoj smeni kao novo mesto (uloga, stanica, od–do), a obe uloge dele smenu.
+        private static bool DeliSmenu(OsobljeKontekst k, ZadatakOsobe z, string uloga, int? stanica, DateTime od, DateTime doVreme)
+        {
+            if (!DeliSmenuUloga(uloga) || !DeliSmenuUloga(z.Uloga) || !IstaIliSusedna(k.Plan, z.StanicaID, stanica)) return false;
+            DateTime a = z.Od < od ? z.Od : od, b = z.Do > doVreme ? z.Do : doVreme;
+            return k.Smene.Any(s => s.DeSifra == z.DeSifra && Pokriva(s, a, b));
+        }
+
+        // Osoba već ima (ili joj je predložen) posao iste vrste u toj stanici i smeni: bira se ona, pre ostalih.
+        private static bool IstaSmena(OsobljeKontekst k, int osoba, string uloga, int? stanica, DateTime od, DateTime doVreme, int posao)
+        {
+            return k.Zadaci.Any(z => z.DeSifra == osoba && z.Kljuc != posao && (z.Aktivan || z.Status == "PREDLOZEN") && DeliSmenu(k, z, uloga, stanica, od, doVreme));
         }
 
         // Istekao VaziDo se ne računa (važi i na sam dan isteka).
@@ -509,6 +584,7 @@ namespace Saobracaj.Planiranje.Pravila
         // tada je pokriva samo znanje cele pruge (Od–Do od prvog do poslednjeg mesta).
         internal static bool PoznajeDeonicu(PlanKontekst plan, IEnumerable<KvalifikacijaOsobe> znanja, DeonicaTermina d, DateTime datum)
         {
+            if (plan.PrugeBezZnanja.Contains(d.PrugaID)) return true;
             int x1, x2;
             bool rbDeonice = ParDeonice(plan.RBoviNaPruzi(d.PrugaID, d.OdID), plan.RBoviNaPruzi(d.PrugaID, d.DoID), out x1, out x2);
             foreach (KvalifikacijaOsobe q in znanja.Where(x => x.Vrsta == "PRUGA" && x.PrugaID == d.PrugaID && Vazi(x, datum)))
@@ -606,7 +682,7 @@ namespace Saobracaj.Planiranje.Pravila
                 c.ImaPrugu = bezPruge.Count == 0;
 
                 string odsustvo = Odsustvo(k, o.DeSifra, t.Polazak, t.Predaja);
-                ZadatakOsobe drugi = Preklapanje(k, o.DeSifra, t.Kljuc, t.Polazak, t.Predaja, odmor);
+                ZadatakOsobe drugi = Preklapanje(k, o.DeSifra, t.Kljuc, t.Polazak, t.Predaja, odmor, UlogaMasinovodja, t.PrijemID);
                 bool odbio = k.Zadaci.Any(z => z.DeSifra == o.DeSifra && z.Kljuc == t.Kljuc && z.Uloga == UlogaMasinovodja && z.Status == "ODBIJEN");
                 bool smena = k.Smene.Any(s => s.DeSifra == o.DeSifra && Pokriva(s, t.Polazak, t.Predaja));
                 bool predugo = (decimal)(t.Predaja - t.Polazak).TotalHours > maxRad;
@@ -655,18 +731,19 @@ namespace Saobracaj.Planiranje.Pravila
                 int minuta = lok.HasValue && lok != stanica && dist.TryGetValue(lok.Value, out km) ? MinutaZaKm(km, brzina) : 0;
                 DateTime slobodanOd = vreme.AddMinutes(-minuta);
                 string odsustvo = Odsustvo(k, o.DeSifra, od < slobodanOd ? od : slobodanOd, doVreme);
-                ZadatakOsobe drugi = Preklapanje(k, o.DeSifra, t.Kljuc, slobodanOd, vreme.AddMinutes(obrada), 0);
+                ZadatakOsobe drugi = Preklapanje(k, o.DeSifra, t.Kljuc, slobodanOd, vreme.AddMinutes(obrada), 0, uloga, stanica);
                 bool odbio = k.Zadaci.Any(z => z.DeSifra == o.DeSifra && z.Kljuc == t.Kljuc && z.Uloga == uloga && z.Status == "ODBIJEN");
+                c.IstaSmena = IstaSmena(k, o.DeSifra, uloga, stanica, od, doVreme, t.Kljuc);
                 if (odbio) c.Ocena = "Odbio zadatak";
                 else if (odsustvo != null) { c.Ocena = "Nedostupan"; c.Zauzetost = odsustvo; }
                 else if (drugi != null) { c.Ocena = "Zauzet"; c.Zauzetost = Termin(drugi); }
                 else if (!k.Smene.Any(s => s.DeSifra == o.DeSifra && Pokriva(s, od < slobodanOd ? od : slobodanOd, doVreme))) { c.Ocena = "Nedostupan"; c.Zauzetost = "Nema smenu u terminu"; }
                 else if (!lok.HasValue) c.Ocena = "Lokacija nije poznata";
-                else if (lok == stanica) { c.Ocena = "Preporučen"; c.Prolazi = true; }
+                else if (lok == stanica || (c.IstaSmena && IstaIliSusedna(k.Plan, lok, stanica))) { c.Ocena = c.IstaSmena ? "Preporučen · ista smena, " + (lok == stanica ? "ista" : "susedna") + " stanica" : "Preporučen"; c.Prolazi = true; }
                 else OceniPut(k, c, lok, stanica, vreme, t.Kljuc, brzina, minuta);
                 lista.Add(c);
             }
-            return lista.OrderBy(x => x.Prolazi ? 0 : 1).ThenBy(x => x.MinutaDoLokacije).ThenBy(x => x.Osoba.Naziv).ToList();
+            return lista.OrderBy(x => x.Prolazi ? 0 : 1).ThenBy(x => x.IstaSmena && x.Prolazi ? 0 : 1).ThenBy(x => x.MinutaDoLokacije).ThenBy(x => x.Osoba.Naziv).ToList();
         }
 
         private static int? SerijaLokomotive(OsobljeKontekst k, int lokomotiva)

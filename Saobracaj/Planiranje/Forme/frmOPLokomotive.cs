@@ -12,7 +12,7 @@ namespace Saobracaj.Planiranje.Forme
         public static string code = "frmOPLokomotive";
         public bool Pravo { get; }
 
-        private readonly DataGridView tabLokomotive = EkranOP.NovaTabela("ID", "SerijaID", "MaticnaStanicaID", "MaticnaStanica", "Zakupodavac");
+        private readonly DataGridView tabLokomotive = EkranOP.NovaTabela("ID", "SerijaID", "MaticnaStanicaID", "MaticnaStanica", "Zakupodavac", "TrenutnaStanicaID");
         // IzvorniID (veza sa starim šifarnikom) se samo prikazuje u tabeli.
         private readonly DataGridView tabSerije = EkranOP.NovaTabela("ID");
         private readonly DataGridView tabZauzetost = EkranOP.NovaTabela("ID", "LokomotivaID");
@@ -33,10 +33,12 @@ namespace Saobracaj.Planiranje.Forme
             {
                 Lok = LokomotiveRepo.Lokomotive(false, saLozinkom: true),
                 Ser = LokomotiveRepo.Serije(),
-                Zau = LokomotiveRepo.Zauzetosti()
+                Zau = LokomotiveRepo.Zauzetosti(),
+                Stanice = StaniceRepo.ZaRutu()
             }, p =>
             {
                 poljaLok.IzvorIzbora("SerijaID", p.Ser, "Oznaka", "ID", true);
+                poljaLok.IzvorIzbora("TrenutnaStanicaID", p.Stanice, "Naziv", "ID", true);
                 poljaZau.IzvorIzbora("LokomotivaID", p.Lok, "Broj", "ID", false);
                 tabLokomotive.DataSource = p.Lok;
                 tabSerije.DataSource = p.Ser;
@@ -61,10 +63,17 @@ namespace Saobracaj.Planiranje.Forme
             if (lozinka.Length > 10) { EkranOP.Poruka(this, "Lozinka može imati najviše 10 znakova."); return; }
             if (!poljaLok.ID.HasValue && lozinka.Length > 0) { EkranOP.Poruka(this, "Lozinka se unosi samo za lokomotive iz starog šifarnika (Mesta). Sačuvajte lokomotivu bez lozinke."); return; }
             string novaLozinka = lozinka == staraLozinka ? null : lozinka;
+            // Trenutna stanica (OP_072) se upisuje posebno, samo kad je promenjena.
+            int? trenutna = poljaLok.IzabranID("TrenutnaStanicaID");
+            int? staraTrenutna = red == null || red["TrenutnaStanicaID"] == DBNull.Value ? (int?)null : Convert.ToInt32(red["TrenutnaStanicaID"]);
             bool uspeh = EkranOP.Izvrsi(this, () =>
             {
                 if (poljaLok.ID.HasValue)
+                {
                     LokomotiveRepo.SacuvajLokomotivu(poljaLok.ID.Value, poljaLok.RowVer, broj, poljaLok.TekstIliNull("Naziv"), poljaLok.IzabranID("SerijaID"), vlasnistvo, zakupodavac, poljaLok.Cek("ImaGPS"), poljaLok.TekstIliNull("TechnodisID"), maticna, poljaLok.Cek("Aktivna"), novaLozinka);
+                    if (trenutna != staraTrenutna)
+                        LokomotiveRepo.SacuvajTrenutne(new[] { new System.Collections.Generic.KeyValuePair<int, int?>(poljaLok.ID.Value, trenutna) });
+                }
                 else
                     LokomotiveRepo.DodajLokomotivu(broj, poljaLok.TekstIliNull("Naziv"), poljaLok.IzabranID("SerijaID"), vlasnistvo, null, poljaLok.Cek("ImaGPS"), poljaLok.TekstIliNull("TechnodisID"), null, poljaLok.Cek("Aktivna"));
             });

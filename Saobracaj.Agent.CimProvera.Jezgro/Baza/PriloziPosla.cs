@@ -68,6 +68,29 @@ namespace Saobracaj.Agent.CimProvera.Baza
 
         public string FolderPosla(int? jobId) => Path.Combine(Koren, jobId.HasValue ? jobId.Value.ToString(CultureInfo.InvariantCulture) : BezPosla);
 
+        /// <summary>v3.3.11 D7 (#135): podfolder pravca spojenog posla – <c>&lt;koren&gt;\&lt;ID&gt;\pravac1|pravac2</c>; bez pravca (ili bez posla) koren posla.</summary>
+        public string FolderPosla(int? jobId, int? pravac) =>
+            jobId.HasValue && (pravac == 1 || pravac == 2) ? Path.Combine(FolderPosla(jobId), "pravac" + pravac.Value.ToString(CultureInfo.InvariantCulture)) : FolderPosla(jobId);
+
+        /// <summary>v3.3.11 D7 (#135): pravac priloga – grupa dokumenta (1 dolazak, 2 odlazak) samo kada posao ima dokumente obe grupe (spojen posao); inače null (koren posla).</summary>
+        internal static int? PravacPriloga(int? grupaDokumenta, bool posaoSpojen) => posaoSpojen && (grupaDokumenta == 1 || grupaDokumenta == 2) ? grupaDokumenta : null;
+
+        /// <summary>
+        /// v3.3.11 D7 (#135): plan premeštanja postojećih priloga spojenih poslova u pravac1/pravac2 (suva provera – samo spisak). Dokument bez grupe,
+        /// dokument koji je već u svom pravcu i poslovi koji nisu spojeni se ne diraju.
+        /// </summary>
+        internal static List<(int id, int job, string izvor, string cilj)> PlanPravaca(PriloziPosla p, IEnumerable<(int id, int job, int? grupa, string put)> dokumenti, ISet<int> spojeni)
+        {
+            var rez = new List<(int, int, string, string)>();
+            foreach (var d in dokumenti)
+            {
+                var pr = PravacPriloga(d.grupa, spojeni.Contains(d.job));
+                if (pr == null || string.IsNullOrEmpty(d.put) || !p.UFolderuPosla(d.put, d.job) || p.UFolderuPosla(d.put, d.job, pr)) continue;
+                rez.Add((d.id, d.job, d.put, Path.Combine(p.FolderPosla(d.job, pr), Path.GetFileName(d.put))));
+            }
+            return rez;
+        }
+
         private Dictionary<string, string> HeseviFoldera(string folder)
         {
             if (hesevi.TryGetValue(folder, out var d)) return d;
@@ -106,9 +129,9 @@ namespace Saobracaj.Agent.CimProvera.Baza
         /// Prebacuje prilog iz drugog foldera (spajanje poslova, naknadno vezivanje) u folder posla po pravilu imena; izvor se briše tek kada je
         /// kopija proverena (isti heš). Iz foldera ranijeg posla (ne <c>_bez_posla</c>) u stari folder se dopisuje <c>PREBACENO_U_&lt;ID&gt;.txt</c>.
         /// </summary>
-        public string Prebaci(string izvor, int jobId, DateTime primljeno, string ime = null)
+        public string Prebaci(string izvor, int jobId, DateTime primljeno, string ime = null, int? pravac = null)
         {
-            var folder = FolderPosla(jobId);
+            var folder = FolderPosla(jobId, pravac);
             var sadrzaj = File.ReadAllBytes(izvor);
             // originalno ime priloga (tmpDokument.ImeFajla) – ne ime sa vremenom koje je fajl možda dobio u _bez_posla zbog drugog fajla istog imena
             var (cilj, _) = Smesti(folder, string.IsNullOrWhiteSpace(ime) ? Path.GetFileName(izvor) : ime, sadrzaj, primljeno);
@@ -117,14 +140,24 @@ namespace Saobracaj.Agent.CimProvera.Baza
             var stari = Path.GetDirectoryName(izvor);
             File.Delete(izvor);
             if (hesevi.TryGetValue(stari, out var hs)) foreach (var k in hs.Where(x => string.Equals(x.Value, izvor, StringComparison.OrdinalIgnoreCase)).Select(x => x.Key).ToList()) hs.Remove(k);
-            if (!string.Equals(Path.GetFileName(stari), BezPosla, StringComparison.OrdinalIgnoreCase))
+            // v3.3.11 D7: premeštanje u pravac istog posla nije prebacivanje u drugi posao – bez beleške
+            if (!string.Equals(Path.GetFileName(stari), BezPosla, StringComparison.OrdinalIgnoreCase) && !UFolderuPosla(izvor, jobId))
                 File.AppendAllText(Path.Combine(stari, "PREBACENO_U_" + jobId.ToString(CultureInfo.InvariantCulture) + ".txt"),
                     DateTime.Now.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) + "  " + Path.GetFileName(izvor) + " → " + cilj + Environment.NewLine, new UTF8Encoding(false));
             return cilj;
         }
 
-        /// <summary>Folder priloga je u folderu posla <paramref name="jobId"/>.</summary>
-        public bool UFolderuPosla(string putanja, int? jobId) =>
-            !string.IsNullOrEmpty(putanja) && string.Equals(Path.GetFullPath(Path.GetDirectoryName(putanja) ?? ""), Path.GetFullPath(FolderPosla(jobId)), StringComparison.OrdinalIgnoreCase);
+        /// <summary>
+        /// Folder priloga je u folderu posla <paramref name="jobId"/> (v3.3.11 D7: i u podfolderu pravac1/pravac2). Sa <paramref name="pravac"/> – tačno taj podfolder
+        /// (null: koren posla ili bilo koji pravac).
+        /// </summary>
+        public bool UFolderuPosla(string putanja, int? jobId, int? pravac = null)
+        {
+            if (string.IsNullOrEmpty(putanja)) return false;
+            var dir = Path.GetFullPath(Path.GetDirectoryName(putanja) ?? "");
+            bool Isti(string f) => string.Equals(dir, Path.GetFullPath(f), StringComparison.OrdinalIgnoreCase);
+            if (pravac == 1 || pravac == 2) return Isti(FolderPosla(jobId, pravac));
+            return Isti(FolderPosla(jobId)) || (jobId.HasValue && (Isti(FolderPosla(jobId, 1)) || Isti(FolderPosla(jobId, 2))));
+        }
     }
 }

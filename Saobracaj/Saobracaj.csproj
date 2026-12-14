@@ -46,7 +46,7 @@
     <WarningLevel>4</WarningLevel>
     <Prefer32Bit>false</Prefer32Bit>
     <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
-    <GenerateSerializationAssemblies>On</GenerateSerializationAssemblies>
+    <GenerateSerializationAssemblies>Off</GenerateSerializationAssemblies>
   </PropertyGroup>
   <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Release|AnyCPU' ">
     <PlatformTarget>AnyCPU</PlatformTarget>
@@ -58,6 +58,7 @@
     <WarningLevel>4</WarningLevel>
     <Prefer32Bit>false</Prefer32Bit>
     <DebugSymbols>true</DebugSymbols>
+    <GenerateSerializationAssemblies>Off</GenerateSerializationAssemblies>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Debug|x86'">
     <DebugSymbols>true</DebugSymbols>
@@ -69,6 +70,7 @@
     <ErrorReport>prompt</ErrorReport>
     <CodeAnalysisRuleSet>MinimumRecommendedRules.ruleset</CodeAnalysisRuleSet>
     <Prefer32Bit>false</Prefer32Bit>
+    <GenerateSerializationAssemblies>Off</GenerateSerializationAssemblies>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Release|x86'">
     <OutputPath>bin\x86\Release\</OutputPath>
@@ -79,6 +81,7 @@
     <ErrorReport>prompt</ErrorReport>
     <CodeAnalysisRuleSet>MinimumRecommendedRules.ruleset</CodeAnalysisRuleSet>
     <Prefer32Bit>false</Prefer32Bit>
+    <GenerateSerializationAssemblies>Off</GenerateSerializationAssemblies>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Debug|x64'">
     <DebugSymbols>true</DebugSymbols>
@@ -86,7 +89,7 @@
     <DefineConstants>DEBUG;TRACE</DefineConstants>
     <DebugType>full</DebugType>
     <PlatformTarget>x64</PlatformTarget>
-    <GenerateSerializationAssemblies>On</GenerateSerializationAssemblies>
+    <GenerateSerializationAssemblies>Off</GenerateSerializationAssemblies>
     <LangVersion>7.3</LangVersion>
     <ErrorReport>prompt</ErrorReport>
   </PropertyGroup>
@@ -98,14 +101,9 @@
     <PlatformTarget>x64</PlatformTarget>
     <LangVersion>7.3</LangVersion>
     <ErrorReport>prompt</ErrorReport>
+    <GenerateSerializationAssemblies>Off</GenerateSerializationAssemblies>
   </PropertyGroup>
   <ItemGroup>
-    <Reference Include="AjaxMin">
-      <HintPath>..\packages\AjaxMin.5.14.5506.26202\lib\net40\AjaxMin.dll</HintPath>
-    </Reference>
-    <Reference Include="Bunifu_UI_v1.52">
-      <HintPath>Bunifu_UI_v1.52.dll</HintPath>
-    </Reference>
     <Reference Include="EntityFramework, Version=6.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089, processorArchitecture=MSIL">
       <HintPath>..\packages\EntityFramework.6.4.4\lib\net45\EntityFramework.dll</HintPath>
       <EmbedInteropTypes>False</EmbedInteropTypes>
@@ -414,18 +412,6 @@
     <Reference Include="System.Data.OracleClient" />
     <Reference Include="System.Data.SqlClient, Version=4.6.1.3, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a, processorArchitecture=MSIL">
       <HintPath>..\packages\System.Data.SqlClient.4.8.3\lib\net461\System.Data.SqlClient.dll</HintPath>
-      <Private>True</Private>
-    </Reference>
-    <Reference Include="System.Data.SQLite, Version=1.0.115.5, Culture=neutral, PublicKeyToken=db937bc2d44ff139, processorArchitecture=MSIL">
-      <HintPath>..\packages\Stub.System.Data.SQLite.Core.NetFramework.1.0.115.5\lib\net46\System.Data.SQLite.dll</HintPath>
-      <Private>True</Private>
-    </Reference>
-    <Reference Include="System.Data.SQLite.EF6, Version=1.0.115.5, Culture=neutral, PublicKeyToken=db937bc2d44ff139, processorArchitecture=MSIL">
-      <HintPath>..\packages\System.Data.SQLite.EF6.1.0.115.5\lib\net46\System.Data.SQLite.EF6.dll</HintPath>
-      <Private>True</Private>
-    </Reference>
-    <Reference Include="System.Data.SQLite.Linq, Version=1.0.115.5, Culture=neutral, PublicKeyToken=db937bc2d44ff139, processorArchitecture=MSIL">
-      <HintPath>..\packages\System.Data.SQLite.Linq.1.0.115.5\lib\net46\System.Data.SQLite.Linq.dll</HintPath>
       <Private>True</Private>
     </Reference>
     <Reference Include="System.Diagnostics.DiagnosticSource, Version=6.0.0.0, Culture=neutral, PublicKeyToken=cc7b13ffcd2ddd51, processorArchitecture=MSIL">
@@ -788,12 +774,6 @@
     <Compile Include="Dokumenta\frmEvidencijaRadaKragujevac.Designer.cs">
       <DependentUpon>frmEvidencijaRadaKragujevac.cs</DependentUpon>
     </Compile>
-    <Compile Include="Dokumenta\frmEvidencijaRadaMilsped.cs">
-      <SubType>Form</SubType>
-    </Compile>
-    <Compile Include="Dokumenta\frmEvidencijaRadaMilsped.Designer.cs">
-      <DependentUpon>frmEvidencijaRadaMilsped.cs</DependentUpon>
-    </Compile>
     <Compile Include="Dokumenta\frmEvidencijaRAdaNeplaceno.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -871,18 +851,6 @@
     </Compile>
     <Compile Include="Dokumenta\frmMailNajava.Designer.cs">
       <DependentUpon>frmMailNajava.cs</DependentUpon>
-    </Compile>
-    <Compile Include="Dokumenta\frmMapa.cs">
-      <SubType>Form</SubType>
-    </Compile>
-    <Compile Include="Dokumenta\frmMapa.Designer.cs">
-      <DependentUpon>frmMapa.cs</DependentUpon>
-    </Compile>
-    <Compile Include="Dokumenta\frmMapaOpis.cs">
-      <SubType>Form</SubType>
-    </Compile>
-    <Compile Include="Dokumenta\frmMapaOpis.Designer.cs">
-      <DependentUpon>frmMapaOpis.cs</DependentUpon>
     </Compile>
     <Compile Include="Dokumenta\frmMUPDozvola.cs">
       <SubType>Form</SubType>
@@ -992,18 +960,6 @@
     <Compile Include="Dokumenta\frmPregledRN.Designer.cs">
       <DependentUpon>frmPregledRN.cs</DependentUpon>
     </Compile>
-    <Compile Include="Dokumenta\frmPregledSmena.cs">
-      <SubType>Form</SubType>
-    </Compile>
-    <Compile Include="Dokumenta\frmPregledSmena.Designer.cs">
-      <DependentUpon>frmPregledSmena.cs</DependentUpon>
-    </Compile>
-    <Compile Include="Dokumenta\frmPregledZaliha.cs">
-      <SubType>Form</SubType>
-    </Compile>
-    <Compile Include="Dokumenta\frmPregledZaliha.Designer.cs">
-      <DependentUpon>frmPregledZaliha.cs</DependentUpon>
-    </Compile>
     <Compile Include="Dokumenta\frmDokumentaNajava.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -1021,12 +977,6 @@
     </Compile>
     <Compile Include="Dokumenta\frmEvidencijaRada.Designer.cs">
       <DependentUpon>frmEvidencijaRada.cs</DependentUpon>
-    </Compile>
-    <Compile Include="Dokumenta\frmEvidencijaRadaPregled.cs">
-      <SubType>Form</SubType>
-    </Compile>
-    <Compile Include="Dokumenta\frmEvidencijaRadaPregled.Designer.cs">
-      <DependentUpon>frmEvidencijaRadaPregled.cs</DependentUpon>
     </Compile>
     <Compile Include="Dokumenta\frmEvidencijaRadaZaglavlje.cs">
       <SubType>Form</SubType>
@@ -1093,18 +1043,6 @@
     </Compile>
     <Compile Include="Dokumenta\frmPreostaliOdmor.Designer.cs">
       <DependentUpon>frmPreostaliOdmor.cs</DependentUpon>
-    </Compile>
-    <Compile Include="Dokumenta\frmPrijavaOdjava.cs">
-      <SubType>Form</SubType>
-    </Compile>
-    <Compile Include="Dokumenta\frmPrijavaOdjava.Designer.cs">
-      <DependentUpon>frmPrijavaOdjava.cs</DependentUpon>
-    </Compile>
-    <Compile Include="Dokumenta\frmPrijemnica.cs">
-      <SubType>Form</SubType>
-    </Compile>
-    <Compile Include="Dokumenta\frmPrijemnica.Designer.cs">
-      <DependentUpon>frmPrijemnica.cs</DependentUpon>
     </Compile>
     <Compile Include="Dokumenta\frmPredatiVozovi.cs">
       <SubType>Form</SubType>
@@ -1178,23 +1116,11 @@
     <Compile Include="Dokumenta\frmRadniNalogZaposleni.Designer.cs">
       <DependentUpon>frmRadniNalogZaposleni.cs</DependentUpon>
     </Compile>
-    <Compile Include="Dokumenta\frmRadniNaloziPregled2.cs">
-      <SubType>Form</SubType>
-    </Compile>
-    <Compile Include="Dokumenta\frmRadniNaloziPregled2.Designer.cs">
-      <DependentUpon>frmRadniNaloziPregled2.cs</DependentUpon>
-    </Compile>
     <Compile Include="Dokumenta\frmRaspustiVagone.cs">
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="Dokumenta\frmRaspustiVagone.Designer.cs">
       <DependentUpon>frmRaspustiVagone.cs</DependentUpon>
-    </Compile>
-    <Compile Include="Dokumenta\frmReceiveMail.cs">
-      <SubType>Form</SubType>
-    </Compile>
-    <Compile Include="Dokumenta\frmReceiveMail.Designer.cs">
-      <DependentUpon>frmReceiveMail.cs</DependentUpon>
     </Compile>
     <Compile Include="Dokumenta\frmRegistator.cs">
       <SubType>Form</SubType>
@@ -1226,12 +1152,6 @@
     <Compile Include="Dokumenta\frmRIDTeretnice.Designer.cs">
       <DependentUpon>frmRIDTeretnice.cs</DependentUpon>
     </Compile>
-    <Compile Include="Dokumenta\frmStampaPoAktivnostimaStavke.cs">
-      <SubType>Form</SubType>
-    </Compile>
-    <Compile Include="Dokumenta\frmStampaPoAktivnostimaStavke.Designer.cs">
-      <DependentUpon>frmStampaPoAktivnostimaStavke.cs</DependentUpon>
-    </Compile>
     <Compile Include="Dokumenta\frmStampaRadnogNaloga.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -1256,12 +1176,6 @@
     <Compile Include="Dokumenta\frmTeretnicePregled.Designer.cs">
       <DependentUpon>frmTeretnicePregled.cs</DependentUpon>
     </Compile>
-    <Compile Include="Dokumenta\frmTest.cs">
-      <SubType>Form</SubType>
-    </Compile>
-    <Compile Include="Dokumenta\frmTest.Designer.cs">
-      <DependentUpon>frmTest.cs</DependentUpon>
-    </Compile>
     <Compile Include="Dokumenta\frmTimerPom.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -1280,18 +1194,25 @@
     <Compile Include="Dokumenta\frmTraseRadniNalog.Designer.cs">
       <DependentUpon>frmTraseRadniNalog.cs</DependentUpon>
     </Compile>
-    <Compile Include="Dokumenta\frmZaradaMasinovodja.cs">
-      <SubType>Form</SubType>
-    </Compile>
-    <Compile Include="Dokumenta\frmZaradaMasinovodja.Designer.cs">
-      <DependentUpon>frmZaradaMasinovodja.cs</DependentUpon>
-    </Compile>
     <Compile Include="Dokumenta\frmZarade.cs">
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="Dokumenta\frmZarade.Designer.cs">
       <DependentUpon>frmZarade.cs</DependentUpon>
     </Compile>
+    <Compile Include="Dokumenta\frmPregledUcinka.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Dokumenta\frmUcinakGantogram.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Dokumenta\frmUcinakDashboard.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Dokumenta\UcinakDashboard.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="Dokumenta\UcinakPodaci.cs" />
     <Compile Include="Dokumenta\Insert1ReportGO.cs" />
     <Compile Include="Dokumenta\InsertAktivnostiArhiva.cs" />
     <Compile Include="Dokumenta\InsertAutomobiliDokumenta.cs" />
@@ -1325,7 +1246,6 @@
     <Compile Include="Dokumenta\InsertPravoAktivnosti.cs" />
     <Compile Include="Dokumenta\InsertPraznici.cs" />
     <Compile Include="Dokumenta\InsertPrekovremeniRad.cs" />
-    <Compile Include="Dokumenta\InsertPrijemnica.cs" />
     <Compile Include="Dokumenta\InsertPropratnica.cs" />
     <Compile Include="Dokumenta\InsertProracunKM.cs" />
     <Compile Include="Dokumenta\InsertRadnikTipDokumenta.cs" />
@@ -1335,7 +1255,6 @@
     <Compile Include="Dokumenta\InsertRadniNalogTraseLok.cs" />
     <Compile Include="Dokumenta\InsertRadniNalogZaposleni.cs" />
     <Compile Include="Dokumenta\InsertRadniNalogZaposleniEvid.cs" />
-    <Compile Include="Dokumenta\InsertReceiveMail.cs" />
     <Compile Include="Dokumenta\InsertRegistrator.cs" />
     <Compile Include="Dokumenta\InsertRegistratorDokumenta.cs" />
     <Compile Include="Dokumenta\InsertTeretnica.cs" />
@@ -1361,18 +1280,6 @@
     <Compile Include="Dokumenta\frmPrimljeniVozovi.Designer.cs">
       <DependentUpon>frmPrimljeniVozovi.cs</DependentUpon>
     </Compile>
-    <Compile Include="Dokumenta\WebMapa.cs">
-      <SubType>Form</SubType>
-    </Compile>
-    <Compile Include="Dokumenta\WebMapa.Designer.cs">
-      <DependentUpon>WebMapa.cs</DependentUpon>
-    </Compile>
-    <Compile Include="frmMergePDF.cs">
-      <SubType>Form</SubType>
-    </Compile>
-    <Compile Include="frmMergePDF.Designer.cs">
-      <DependentUpon>frmMergePDF.cs</DependentUpon>
-    </Compile>
     <Compile Include="frmPravljenjeVoza.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -1397,7 +1304,6 @@
     <Compile Include="GMap.Designer.cs">
       <DependentUpon>GMap.cs</DependentUpon>
     </Compile>
-    <Compile Include="IMailRepository.cs" />
     <Compile Include="InsertLokomotiveNaTrasi.cs" />
     <Compile Include="InsertTeretnicaStavke.cs" />
     <Compile Include="LokomotiveTechnodis.cs">
@@ -1411,19 +1317,6 @@
     </Compile>
     <Compile Include="LokomotiveTechnodisArhiva.Designer.cs">
       <DependentUpon>LokomotiveTechnodisArhiva.cs</DependentUpon>
-    </Compile>
-    <Compile Include="MailRepository.cs" />
-    <Compile Include="Main.cs">
-      <SubType>Form</SubType>
-    </Compile>
-    <Compile Include="Main.Designer.cs">
-      <DependentUpon>Main.cs</DependentUpon>
-    </Compile>
-    <Compile Include="Main2.cs">
-      <SubType>Form</SubType>
-    </Compile>
-    <Compile Include="Main2.Designer.cs">
-      <DependentUpon>Main2.cs</DependentUpon>
     </Compile>
     <Compile Include="MainP.cs">
       <SubType>Form</SubType>
@@ -1782,12 +1675,6 @@
     <Compile Include="Sifarnici\frmCenovniciVrsteAktivnosti.Designer.cs">
       <DependentUpon>frmCenovniciVrsteAktivnosti.cs</DependentUpon>
     </Compile>
-    <Compile Include="Sifarnici\frmDodelaLokomotive.cs">
-      <SubType>Form</SubType>
-    </Compile>
-    <Compile Include="Sifarnici\frmDodelaLokomotive.Designer.cs">
-      <DependentUpon>frmDodelaLokomotive.cs</DependentUpon>
-    </Compile>
     <Compile Include="Sifarnici\frmKoeficijentDelavci.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -1935,10 +1822,6 @@
     </Compile>
     <Compile Include="Mobile\frmZavrsnaDokumentacija.NoviIzgled.cs">
       <DependentUpon>frmZavrsnaDokumentacija.cs</DependentUpon>
-      <SubType>Form</SubType>
-    </Compile>
-    <Compile Include="Dokumenta\frmMapa.NoviIzgled.cs">
-      <DependentUpon>frmMapa.cs</DependentUpon>
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="Dokumenta\frmPregledRN.NoviIzgled.cs">
@@ -2384,6 +2267,10 @@
     <Compile Include="Planiranje\Podaci\PonudeFaktureRepo.cs" />
     <Compile Include="Planiranje\Podaci\PonudeLargoRepo.cs" />
     <Compile Include="Planiranje\Podaci\PonudaUNarudzbinuRepo.cs" />
+    <Compile Include="Planiranje\Podaci\FaktureLargoRepo.cs" />
+    <Compile Include="Planiranje\Podaci\LargoUpis.cs" />
+    <Compile Include="Planiranje\Pravila\FakturaObracun.cs" />
+    <Compile Include="Planiranje\Modeli\FakturaPredlog.cs" />
     <Compile Include="Planiranje\Podaci\LargoDokumentiRepo.cs" />
     <Compile Include="Planiranje\Podaci\VazecePorudzbineRepo.cs" />
     <Compile Include="Planiranje\Podaci\MaticniPodaciRepo.cs" />
@@ -2469,6 +2356,12 @@
     <Compile Include="Planiranje\Forme\frmOPJobsDokumenta.cs">
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="Planiranje\Forme\frmOPGantogramJobs.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Planiranje\Forme\DijalogRadnaMesta.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="Planiranje\Podaci\JobsDokumentaRepo.cs" />
     <Compile Include="Planiranje\Forme\TabelaSaFilterom.cs" />
     <Compile Include="Planiranje\Modeli\TaskModeli.cs" />
@@ -2478,6 +2371,13 @@
     <Compile Include="Planiranje\Modeli\Ponuda.cs" />
     <Compile Include="Planiranje\Modeli\PonudaStavka.cs" />
     <Compile Include="Planiranje\Podaci\JobsRepo.cs" />
+    <Compile Include="Planiranje\Podaci\TestOkruzenje.cs" />
+    <Compile Include="Planiranje\Forme\DijalogTrenutnaStanica.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Planiranje\Forme\DijalogTestNajave.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="Planiranje\Forme\frmOPJobs.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -2491,6 +2391,10 @@
     <Compile Include="Planiranje\Pravila\TaskPravila.cs" />
     <Compile Include="Planiranje\Pravila\PredlogSplita.cs" />
     <Compile Include="Planiranje\Pravila\PonudaLokomotivaTaska.cs" />
+    <Compile Include="Planiranje\Pravila\Madjarski.cs" />
+    <Compile Include="Planiranje\Pravila\LanacLokomotiva.cs" />
+    <Compile Include="Planiranje\Pravila\SmeneOsoblja.cs" />
+    <Compile Include="Planiranje\Pravila\RezijskaVoznja.cs" />
     <Compile Include="Planiranje\Forme\DijalogLokomotiveTaska.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -2527,6 +2431,7 @@
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="Planiranje\Podaci\GpsLokomotive.cs" />
+    <Compile Include="Planiranje\Podaci\GpsBaza.cs" />
     <Compile Include="Planiranje\Podaci\PlanMrezeRepo.cs" />
     <Compile Include="Planiranje\Podaci\OptimizatorKlijent.cs" />
     <Compile Include="Planiranje\Podaci\KvalifikacijeRepo.cs" />
@@ -2535,9 +2440,6 @@
     </Compile>
     <Compile Include="Planiranje\Kontrole\KontrolaMape.cs">
       <SubType>Component</SubType>
-    </Compile>
-    <Compile Include="Planiranje\Kontrole\ProzorAkcije.cs">
-      <SubType>Form</SubType>
     </Compile>
     <Compile Include="Planiranje\Forme\Zajednicko.cs" />
     <Compile Include="Planiranje\Forme\frmOPNedeljniPlan.cs">
@@ -2704,6 +2606,16 @@
     </Compile>
     <Compile Include="Planiranje\Forme\frmOPPonudaUNarudzbinu.NoviIzgled.cs">
       <DependentUpon>frmOPPonudaUNarudzbinu.cs</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Planiranje\Forme\frmOPFakture.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Planiranje\Forme\frmOPFakture.Designer.cs">
+      <DependentUpon>frmOPFakture.cs</DependentUpon>
+    </Compile>
+    <Compile Include="Planiranje\Forme\frmOPFakture.NoviIzgled.cs">
+      <DependentUpon>frmOPFakture.cs</DependentUpon>
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="Planiranje\Forme\frmOPLargoDokumenti.cs">
@@ -2881,12 +2793,6 @@
     <Compile Include="Sifarnici\frmTelegramiPrikazi.designer.cs">
       <DependentUpon>frmTelegramiPrikazi.cs</DependentUpon>
     </Compile>
-    <Compile Include="Sifarnici\frmTimovi.cs">
-      <SubType>Form</SubType>
-    </Compile>
-    <Compile Include="Sifarnici\frmTimovi.Designer.cs">
-      <DependentUpon>frmTimovi.cs</DependentUpon>
-    </Compile>
     <Compile Include="Sifarnici\frmTipPrevoza.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -2950,12 +2856,10 @@
     <Compile Include="Sifarnici\InsertPartnerji.cs" />
     <Compile Include="Sifarnici\InsertPruga.cs" />
     <Compile Include="Sifarnici\InsertPrugaStavke.cs" />
-    <Compile Include="Sifarnici\InsertRadnikLokomotiva.cs" />
     <Compile Include="Sifarnici\InsertRazlozi.cs" />
     <Compile Include="Sifarnici\InsertStanice.cs" />
     <Compile Include="Sifarnici\InsertStatusVoza.cs" />
     <Compile Include="Sifarnici\InsertTelegrami.cs" />
-    <Compile Include="Sifarnici\InsertTimovi.cs" />
     <Compile Include="Sifarnici\InsertTipPrevoza.cs" />
     <Compile Include="Sifarnici\InsertTipTelegrama.cs" />
     <Compile Include="Sifarnici\InsertTrasaStanice.cs" />
@@ -3193,9 +3097,6 @@
     <EmbeddedResource Include="Dokumenta\frmEvidencijaRadaKragujevac.resx">
       <DependentUpon>frmEvidencijaRadaKragujevac.cs</DependentUpon>
     </EmbeddedResource>
-    <EmbeddedResource Include="Dokumenta\frmEvidencijaRadaMilsped.resx">
-      <DependentUpon>frmEvidencijaRadaMilsped.cs</DependentUpon>
-    </EmbeddedResource>
     <EmbeddedResource Include="Dokumenta\frmEvidencijaRAdaNeplaceno.resx">
       <DependentUpon>frmEvidencijaRAdaNeplaceno.cs</DependentUpon>
     </EmbeddedResource>
@@ -3234,12 +3135,6 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Dokumenta\frmMailNajava.resx">
       <DependentUpon>frmMailNajava.cs</DependentUpon>
-    </EmbeddedResource>
-    <EmbeddedResource Include="Dokumenta\frmMapa.resx">
-      <DependentUpon>frmMapa.cs</DependentUpon>
-    </EmbeddedResource>
-    <EmbeddedResource Include="Dokumenta\frmMapaOpis.resx">
-      <DependentUpon>frmMapaOpis.cs</DependentUpon>
     </EmbeddedResource>
     <EmbeddedResource Include="Dokumenta\frmMUPDozvola.resx">
       <DependentUpon>frmMUPDozvola.cs</DependentUpon>
@@ -3295,12 +3190,6 @@
     <EmbeddedResource Include="Dokumenta\frmPregledRN.resx">
       <DependentUpon>frmPregledRN.cs</DependentUpon>
     </EmbeddedResource>
-    <EmbeddedResource Include="Dokumenta\frmPregledSmena.resx">
-      <DependentUpon>frmPregledSmena.cs</DependentUpon>
-    </EmbeddedResource>
-    <EmbeddedResource Include="Dokumenta\frmPregledZaliha.resx">
-      <DependentUpon>frmPregledZaliha.cs</DependentUpon>
-    </EmbeddedResource>
     <EmbeddedResource Include="Dokumenta\frmDokumentaNajava.resx">
       <DependentUpon>frmDokumentaNajava.cs</DependentUpon>
     </EmbeddedResource>
@@ -3309,9 +3198,6 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Dokumenta\frmEvidencijaRada.resx">
       <DependentUpon>frmEvidencijaRada.cs</DependentUpon>
-    </EmbeddedResource>
-    <EmbeddedResource Include="Dokumenta\frmEvidencijaRadaPregled.resx">
-      <DependentUpon>frmEvidencijaRadaPregled.cs</DependentUpon>
     </EmbeddedResource>
     <EmbeddedResource Include="Dokumenta\frmEvidencijaRadaZaglavlje.resx">
       <DependentUpon>frmEvidencijaRadaZaglavlje.cs</DependentUpon>
@@ -3346,12 +3232,6 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Dokumenta\frmPreostaliOdmor.resx">
       <DependentUpon>frmPreostaliOdmor.cs</DependentUpon>
-    </EmbeddedResource>
-    <EmbeddedResource Include="Dokumenta\frmPrijavaOdjava.resx">
-      <DependentUpon>frmPrijavaOdjava.cs</DependentUpon>
-    </EmbeddedResource>
-    <EmbeddedResource Include="Dokumenta\frmPrijemnica.resx">
-      <DependentUpon>frmPrijemnica.cs</DependentUpon>
     </EmbeddedResource>
     <EmbeddedResource Include="Dokumenta\frmPredatiVozovi.resx">
       <DependentUpon>frmPredatiVozovi.cs</DependentUpon>
@@ -3391,14 +3271,8 @@
     <EmbeddedResource Include="Dokumenta\frmRadniNalogZaposleni.resx">
       <DependentUpon>frmRadniNalogZaposleni.cs</DependentUpon>
     </EmbeddedResource>
-    <EmbeddedResource Include="Dokumenta\frmRadniNaloziPregled2.resx">
-      <DependentUpon>frmRadniNaloziPregled2.cs</DependentUpon>
-    </EmbeddedResource>
     <EmbeddedResource Include="Dokumenta\frmRaspustiVagone.resx">
       <DependentUpon>frmRaspustiVagone.cs</DependentUpon>
-    </EmbeddedResource>
-    <EmbeddedResource Include="Dokumenta\frmReceiveMail.resx">
-      <DependentUpon>frmReceiveMail.cs</DependentUpon>
     </EmbeddedResource>
     <EmbeddedResource Include="Dokumenta\frmRegistator.resx">
       <DependentUpon>frmRegistator.cs</DependentUpon>
@@ -3415,9 +3289,6 @@
     <EmbeddedResource Include="Dokumenta\frmRIDTeretnice.resx">
       <DependentUpon>frmRIDTeretnice.cs</DependentUpon>
     </EmbeddedResource>
-    <EmbeddedResource Include="Dokumenta\frmStampaPoAktivnostimaStavke.resx">
-      <DependentUpon>frmStampaPoAktivnostimaStavke.cs</DependentUpon>
-    </EmbeddedResource>
     <EmbeddedResource Include="Dokumenta\frmStampaRadniNalogLokomotive.rdlc" />
     <EmbeddedResource Include="Dokumenta\frmStampaRadnogNaloga.rdlc" />
     <EmbeddedResource Include="Dokumenta\frmStampaRadnogNaloga.resx">
@@ -3432,9 +3303,6 @@
     <EmbeddedResource Include="Dokumenta\frmTeretnicePregled.resx">
       <DependentUpon>frmTeretnicePregled.cs</DependentUpon>
     </EmbeddedResource>
-    <EmbeddedResource Include="Dokumenta\frmTest.resx">
-      <DependentUpon>frmTest.cs</DependentUpon>
-    </EmbeddedResource>
     <EmbeddedResource Include="Dokumenta\frmTimerPom.resx">
       <DependentUpon>frmTimerPom.cs</DependentUpon>
     </EmbeddedResource>
@@ -3443,9 +3311,6 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Dokumenta\frmTraseRadniNalog.resx">
       <DependentUpon>frmTraseRadniNalog.cs</DependentUpon>
-    </EmbeddedResource>
-    <EmbeddedResource Include="Dokumenta\frmZaradaMasinovodja.resx">
-      <DependentUpon>frmZaradaMasinovodja.cs</DependentUpon>
     </EmbeddedResource>
     <EmbeddedResource Include="Dokumenta\frmZarade.resx">
       <DependentUpon>frmZarade.cs</DependentUpon>
@@ -3468,13 +3333,7 @@
     <EmbeddedResource Include="Dokumenta\map.html" />
     <EmbeddedResource Include="Dokumenta\rptRegistrator2019.rdlc" />
     <EmbeddedResource Include="Dokumenta\Troskovi.rdlc" />
-    <EmbeddedResource Include="Dokumenta\WebMapa.resx">
-      <DependentUpon>WebMapa.cs</DependentUpon>
-    </EmbeddedResource>
     <EmbeddedResource Include="Dokumenta\Zarada.rdlc" />
-    <EmbeddedResource Include="frmMergePDF.resx">
-      <DependentUpon>frmMergePDF.cs</DependentUpon>
-    </EmbeddedResource>
     <EmbeddedResource Include="frmPravljenjeVoza.resx">
       <DependentUpon>frmPravljenjeVoza.cs</DependentUpon>
     </EmbeddedResource>
@@ -3507,9 +3366,6 @@
     </EmbeddedResource>
     <EmbeddedResource Include="LokomotiveTechnodisArhiva.resx">
       <DependentUpon>LokomotiveTechnodisArhiva.cs</DependentUpon>
-    </EmbeddedResource>
-    <EmbeddedResource Include="Main.resx">
-      <DependentUpon>Main.cs</DependentUpon>
     </EmbeddedResource>
     <EmbeddedResource Include="MainP.resx">
       <DependentUpon>MainP.cs</DependentUpon>
@@ -3633,9 +3489,6 @@
     <EmbeddedResource Include="Sifarnici\frmCenovniciVrsteAktivnosti.resx">
       <DependentUpon>frmCenovniciVrsteAktivnosti.cs</DependentUpon>
     </EmbeddedResource>
-    <EmbeddedResource Include="Sifarnici\frmDodelaLokomotive.resx">
-      <DependentUpon>frmDodelaLokomotive.cs</DependentUpon>
-    </EmbeddedResource>
     <EmbeddedResource Include="Sifarnici\frmKoeficijentDelavci.resx">
       <DependentUpon>frmKoeficijentDelavci.cs</DependentUpon>
     </EmbeddedResource>
@@ -3721,9 +3574,6 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Sifarnici\frmTelegramiPrikazi.resx">
       <DependentUpon>frmTelegramiPrikazi.cs</DependentUpon>
-    </EmbeddedResource>
-    <EmbeddedResource Include="Sifarnici\frmTimovi.resx">
-      <DependentUpon>frmTimovi.cs</DependentUpon>
     </EmbeddedResource>
     <EmbeddedResource Include="Sifarnici\frmTipPrevoza.resx">
       <DependentUpon>frmTipPrevoza.cs</DependentUpon>
@@ -4103,7 +3953,6 @@
     </PropertyGroup>
     <Error Condition="!Exists('..\packages\EntityFramework.6.4.4\build\EntityFramework.props')" Text="$([System.String]::Format('$(ErrorText)', '..\packages\EntityFramework.6.4.4\build\EntityFramework.props'))" />
     <Error Condition="!Exists('..\packages\EntityFramework.6.4.4\build\EntityFramework.targets')" Text="$([System.String]::Format('$(ErrorText)', '..\packages\EntityFramework.6.4.4\build\EntityFramework.targets'))" />
-    <Error Condition="!Exists('..\packages\Stub.System.Data.SQLite.Core.NetFramework.1.0.115.5\build\net46\Stub.System.Data.SQLite.Core.NetFramework.targets')" Text="$([System.String]::Format('$(ErrorText)', '..\packages\Stub.System.Data.SQLite.Core.NetFramework.1.0.115.5\build\net46\Stub.System.Data.SQLite.Core.NetFramework.targets'))" />
     <Error Condition="!Exists('..\packages\Microsoft.Data.SqlClient.SNI.4.0.0\build\net46\Microsoft.Data.SqlClient.SNI.targets')" Text="$([System.String]::Format('$(ErrorText)', '..\packages\Microsoft.Data.SqlClient.SNI.4.0.0\build\net46\Microsoft.Data.SqlClient.SNI.targets'))" />
     <Error Condition="!Exists('..\packages\System.Text.Json.6.0.2\build\System.Text.Json.targets')" Text="$([System.String]::Format('$(ErrorText)', '..\packages\System.Text.Json.6.0.2\build\System.Text.Json.targets'))" />
     <Error Condition="!Exists('..\packages\Microsoft.ML.CpuMath.4.0.2\build\netstandard2.0\Microsoft.ML.CpuMath.props')" Text="$([System.String]::Format('$(ErrorText)', '..\packages\Microsoft.ML.CpuMath.4.0.2\build\netstandard2.0\Microsoft.ML.CpuMath.props'))" />
@@ -4112,7 +3961,6 @@
     <Error Condition="!Exists('..\packages\Microsoft.ML.FastTree.4.0.2\build\netstandard2.0\Microsoft.ML.FastTree.props')" Text="$([System.String]::Format('$(ErrorText)', '..\packages\Microsoft.ML.FastTree.4.0.2\build\netstandard2.0\Microsoft.ML.FastTree.props'))" />
   </Target>
   <Import Project="..\packages\EntityFramework.6.4.4\build\EntityFramework.targets" Condition="Exists('..\packages\EntityFramework.6.4.4\build\EntityFramework.targets')" />
-  <Import Project="..\packages\Stub.System.Data.SQLite.Core.NetFramework.1.0.115.5\build\net46\Stub.System.Data.SQLite.Core.NetFramework.targets" Condition="Exists('..\packages\Stub.System.Data.SQLite.Core.NetFramework.1.0.115.5\build\net46\Stub.System.Data.SQLite.Core.NetFramework.targets')" />
   <Import Project="..\packages\Microsoft.Data.SqlClient.SNI.4.0.0\build\net46\Microsoft.Data.SqlClient.SNI.targets" Condition="Exists('..\packages\Microsoft.Data.SqlClient.SNI.4.0.0\build\net46\Microsoft.Data.SqlClient.SNI.targets')" />
   <Import Project="..\packages\System.Text.Json.6.0.2\build\System.Text.Json.targets" Condition="Exists('..\packages\System.Text.Json.6.0.2\build\System.Text.Json.targets')" />
   <Import Project="..\packages\Microsoft.ML.4.0.2\build\netstandard2.0\Microsoft.ML.targets" Condition="Exists('..\packages\Microsoft.ML.4.0.2\build\netstandard2.0\Microsoft.ML.targets')" />
