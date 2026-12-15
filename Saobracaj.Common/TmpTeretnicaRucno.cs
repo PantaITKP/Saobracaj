@@ -1,0 +1,230 @@
+using System;
+using System.Collections.Generic;
+using System.Data;
+using System.Data.SqlClient;
+using System.Globalization;
+using System.Linq;
+using System.Text.RegularExpressions;
+
+namespace Saobracaj.Common
+{
+    /// <summary>
+    /// v3.3.13 (APP1–APP3, zahtev korisnika 14.12. 12:46): ručne izmene teretnice koju je upisao agent CimProvera – brisanje stavke (vagon viška),
+    /// dodavanje stavke (preskočen vagon, uvek kao poslednji RB) i dodela teretnice postojećem poslu. Sve u jednoj transakciji: stavke, RB 1…N bez praznog mesta,
+    /// zbir grupe posla (broj kola, tara, neto, bruto, dužina) i istorija „RUCNO“ sa korisnikom. Zbirna polja posla dobijaju RucnoIzmenjeno = 1 – agent ih
+    /// kasnijim dokumentom ne vraća (samo INTERNO). Brisanje kola se pamti u istoriji („ručno obrisana kola X“) – agent ta kola ne vraća u teretnicu.
+    /// Upis samo u planiranje.tmp*; dbo se ne dira.
+    /// </summary>
+    public static class TmpTeretnicaRucno
+    {
+        /// <summary>Oznaka u istoriji po kojoj agent prepoznaje kola koja je korisnik obrisao.</summary>
+        public const string OznakaObrisana = "ručno obrisana kola ";
+
+        /// <summary>Broj kola sa ispravnom UIC kontrolnom cifrom (12 cifara, Luhn) – „37807819979-1“ → „378078199791“; null ako nije ispravan.</summary>
+        public static string IspravanBrojKola(string unos)
+        {
+            var c = Regex.Replace(unos ?? "", @"\D", "");
+            if (c.Length != 12) return null;
+            int zbir = 0;
+            for (int i = 0; i < 11; i++)
+            {
+                int d = c[i] - '0';
+                int p = i % 2 == 0 ? d * 2 : d;
+                zbir += p / 10 + p % 10;
+            }
+            int kontrolna = (10 - zbir % 10) % 10;
+            return kontrolna == c[11] - '0' ? c : null;
+        }
+
+        /// <summary>Zapis broja kola kao u stavkama agenta: 11 cifara, crtica, kontrolna cifra.</summary>
+        public static string ZapisKola(string cifre) => cifre.Substring(0, 11) + "-" + cifre.Substring(11);
+
+        /// <summary>Podaci nove stavke (APP2).</summary>
+        public sealed class NovaStavka
+        {
+            public string BrojKola = "";
+            public string Serija;
+            public decimal? Tara, Neto;
+            public string Nhm;
+            public int? Uputna;
+            public string Rid;
+        }
+
+        private static DataTable Tabela(SqlConnection c, SqlTransaction tx, string sql, params object[] arg)
+        {
+            using (var cmd = new SqlCommand(sql, c, tx))
+            {
+                for (int i = 0; i + 1 < arg.Length; i += 2) cmd.Parameters.AddWithValue((string)arg[i], arg[i + 1] ?? DBNull.Value);
+                var t = new DataTable();
+                using (var da = new SqlDataAdapter(cmd)) da.Fill(t);
+                return t;
+            }
+        }
+
+        private static int Izvrsi(SqlConnection c, SqlTransaction tx, string sql, params object[] arg)
+        {
+            using (var cmd = new SqlCommand(sql, c, tx))
+            {
+                for (int i = 0; i + 1 < arg.Length; i += 2) cmd.Parameters.AddWithValue((string)arg[i], arg[i + 1] ?? DBNull.Value);
+                return cmd.ExecuteNonQuery();
+            }
+        }
+
+        private static object Skalar(SqlConnection c, SqlTransaction tx, string sql, params object[] arg)
+        {
+            using (var cmd = new SqlCommand(sql, c, tx))
+            {
+                for (int i = 0; i + 1 < arg.Length; i += 2) cmd.Parameters.AddWithValue((string)arg[i], arg[i + 1] ?? DBNull.Value);
+                var v = cmd.ExecuteScalar();
+                return v == DBNull.Value ? null : v;
+            }
+        }
+
+        /// <summary>SQL: RB 1…N po postojećem redosledu (bez praznog mesta).</summary>
+        public const string SqlPrenumerisi =
+            ";WITH r AS (SELECT ID, ROW_NUMBER() OVER (ORDER BY RB, ID) n FROM planiranje.tmpTeretnicaStavke WHERE BrojTeretnice = @t) " +
+            "UPDATE s SET RB = r.n FROM planiranje.tmpTeretnicaStavke s JOIN r ON r.ID = s.ID";
+
+        private static void Istorija(SqlConnection c, SqlTransaction tx, int? jobId, int? teretnicaId, string kolona, string stara, string nova, string napomena, string korisnik)
+        {
+            Izvrsi(c, tx, "INSERT planiranje.tmpJobsIstorija (JobID, TeretnicaID, Kolona, StaraVrednost, NovaVrednost, Razlog, Napomena) VALUES (@j, @t, @k, @s, @n, 'RUCNO', @nap)",
+                "@j", (object)jobId, "@t", (object)teretnicaId, "@k", kolona, "@s", stara, "@n", nova, "@nap", Skrati(napomena + " – " + korisnik, 400));
+        }
+
+        private static string Skrati(string s, int n) => s == null || s.Length <= n ? s : s.Substring(0, n - 1) + "…";
+
+        private static string Broj(object v) => v == null || v == DBNull.Value ? null : Convert.ToDecimal(v, CultureInfo.InvariantCulture).ToString("0.###", CultureInfo.InvariantCulture);
+
+        /// <summary>
+        /// Zbir grupe posla iz aktivnih teretnica (Zamenjena = 0, stavke koje nisu otkačene): broj kola, tara, neto, bruto (t), dužina (m) – u tmpJobs,
+        /// istorija za svaku promenu, polja ručno (agent ih ne menja). Mase se upisuju samo kada su poznate za sva kola (inače ostaju).
+        /// </summary>
+        public static void PreracunajGrupu(SqlConnection c, SqlTransaction tx, int jobId, int grupa, string korisnik, string razlog)
+        {
+            if (grupa != 1 && grupa != 2) return;
+            var z = Tabela(c, tx, "SELECT COUNT(*) Kola, SUM(CASE WHEN s.Tara > 0 THEN 1 ELSE 0 END) SaTarom, SUM(s.Tara) Tara, " +
+                                  "SUM(CASE WHEN s.Neto IS NOT NULL THEN 1 ELSE 0 END) SaNetom, SUM(s.Neto) Neto, SUM(CASE WHEN s.Duzina > 0 THEN 1 ELSE 0 END) SaDuzinom, SUM(s.Duzina) Duzina " +
+                                  "FROM planiranje.tmpTeretnicaStavke s JOIN planiranje.tmpTeretnica t ON t.ID = s.BrojTeretnice " +
+                                  "WHERE t.JobID = @j AND t.Grupa = @g AND ISNULL(t.Zamenjena, 0) = 0 AND ISNULL(s.Otkacena, 0) <> 1", "@j", jobId, "@g", grupa).Rows[0];
+            int kola = Convert.ToInt32(z["Kola"]);
+            var novo = new Dictionary<string, object> { ["BrojKola" + grupa] = kola };
+            if (kola > 0 && Convert.ToInt32(z["SaTarom"]) == kola && Convert.ToInt32(z["SaNetom"]) == kola)
+            {
+                decimal tara = Convert.ToDecimal(z["Tara"]), neto = Convert.ToDecimal(z["Neto"]);
+                novo["Tara" + grupa] = tara; novo["Neto" + grupa] = neto; novo["Bruto" + grupa] = tara + neto;
+            }
+            if (kola > 0 && Convert.ToInt32(z["SaDuzinom"]) == kola) novo["Duzina" + grupa] = Convert.ToDecimal(z["Duzina"]);
+            var staro = Tabela(c, tx, "SELECT " + string.Join(", ", novo.Keys) + " FROM planiranje.tmpJobs WHERE ID = @j", "@j", jobId);
+            if (staro.Rows.Count == 0) return;
+            foreach (var kv in novo)
+            {
+                var s = Broj(staro.Rows[0][kv.Key]); var n = Broj(kv.Value);
+                if (s == n) continue;
+                Izvrsi(c, tx, "UPDATE planiranje.tmpJobs SET " + kv.Key + " = @v, Izmenio = @izm, Izmenjeno = SYSDATETIME() WHERE ID = @j", "@v", kv.Value, "@izm", korisnik, "@j", jobId);
+                Izvrsi(c, tx, TmpJobsUpiti.RucnoPoreklo, "@id", jobId, "@k", kv.Key, "@v", n, "@t", "zbir teretnice posle ručne izmene (" + razlog + ")", "@izm", korisnik);
+                Istorija(c, tx, jobId, null, kv.Key, s, n, "zbir grupe " + grupa + " posle ručne izmene teretnice (" + razlog + ")", korisnik);
+            }
+        }
+
+        /// <summary>APP1: briše stavku, RB 1…N, zbir grupe posla, istorija „ručno obrisana kola X“. Vraća poruku za korisnika.</summary>
+        public static string ObrisiStavku(SqlConnection c, int stavkaId, string korisnik)
+        {
+            using (var tx = c.BeginTransaction())
+            {
+                var r = Tabela(c, tx, "SELECT s.BrojTeretnice, s.BrojKola, s.RB, t.JobID, t.Grupa FROM planiranje.tmpTeretnicaStavke s JOIN planiranje.tmpTeretnica t ON t.ID = s.BrojTeretnice WHERE s.ID = @id", "@id", stavkaId);
+                if (r.Rows.Count == 0) { tx.Rollback(); return "Stavka više ne postoji."; }
+                var red = r.Rows[0];
+                int ter = Convert.ToInt32(red["BrojTeretnice"]);
+                int? job = red["JobID"] == DBNull.Value ? (int?)null : Convert.ToInt32(red["JobID"]);
+                int grupa = red["Grupa"] == DBNull.Value ? 0 : Convert.ToInt32(red["Grupa"]);
+                string kola = Convert.ToString(red["BrojKola"]);
+                Izvrsi(c, tx, "DELETE FROM planiranje.tmpTeretnicaStavke WHERE ID = @id", "@id", stavkaId);
+                Izvrsi(c, tx, SqlPrenumerisi, "@t", ter);
+                Istorija(c, tx, job, ter, "BrojKola", kola, null, OznakaObrisana + kola + " (RB " + Convert.ToString(red["RB"]) + ")", korisnik);
+                if (job.HasValue) PreracunajGrupu(c, tx, job.Value, grupa, korisnik, "obrisana kola " + kola);
+                tx.Commit();
+                return "Obrisana kola " + kola + "; redni brojevi su pomereni" + (job.HasValue ? ", zbir grupe " + grupa + " posla " + job + " je preračunat." : ".");
+            }
+        }
+
+        /// <summary>APP2: dodaje stavku kao poslednji RB (N + 1). Broj kola mora proći UIC kontrolnu cifru. Vraća poruku (i upozorenje: ista kola aktivna u drugom poslu).</summary>
+        public static string DodajStavku(SqlConnection c, int teretnicaId, NovaStavka n, string korisnik)
+        {
+            var cifre = IspravanBrojKola(n?.BrojKola);
+            if (cifre == null) throw new ArgumentException("Broj kola „" + n?.BrojKola + "“ nije ispravan UIC broj (12 cifara, kontrolna cifra).");
+            var zapis = ZapisKola(cifre);
+            using (var tx = c.BeginTransaction())
+            {
+                var t = Tabela(c, tx, "SELECT JobID, Grupa FROM planiranje.tmpTeretnica WHERE ID = @t", "@t", teretnicaId);
+                if (t.Rows.Count == 0) { tx.Rollback(); return "Teretnica više ne postoji."; }
+                int? job = t.Rows[0]["JobID"] == DBNull.Value ? (int?)null : Convert.ToInt32(t.Rows[0]["JobID"]);
+                int grupa = t.Rows[0]["Grupa"] == DBNull.Value ? 0 : Convert.ToInt32(t.Rows[0]["Grupa"]);
+                if (Skalar(c, tx, "SELECT TOP 1 1 FROM planiranje.tmpTeretnicaStavke WHERE BrojTeretnice = @t AND REPLACE(BrojKola, '-', '') = @k", "@t", teretnicaId, "@k", cifre) != null)
+                { tx.Rollback(); return "Kola " + zapis + " su već na ovoj teretnici."; }
+                var drugi = Tabela(c, tx, "SELECT DISTINCT t.JobID FROM planiranje.tmpTeretnicaStavke s JOIN planiranje.tmpTeretnica t ON t.ID = s.BrojTeretnice " +
+                                          "WHERE REPLACE(s.BrojKola, '-', '') = @k AND ISNULL(t.Zamenjena, 0) = 0 AND t.JobID IS NOT NULL AND (@j IS NULL OR t.JobID <> @j)", "@k", cifre, "@j", (object)job)
+                    .Rows.Cast<DataRow>().Select(x => Convert.ToString(x[0])).ToList();
+                var izvor = Skalar(c, tx, "SELECT TOP 1 Izvor FROM planiranje.tmpTeretnicaStavke WHERE BrojTeretnice = @t", "@t", teretnicaId)
+                            ?? Skalar(c, tx, "SELECT Izvor FROM planiranje.tmpJobs WHERE ID = @j", "@j", (object)job) ?? "Agent";
+                Izvrsi(c, tx, "INSERT planiranje.tmpTeretnicaStavke (RB, BrojTeretnice, BrojKola, Serija, Tara, Neto, VRNP, Uputna, RID, NamernaGreska, Popisana, Izvor) " +
+                              "SELECT ISNULL(MAX(RB), 0) + 1, @t, @k, @se, @ta, @ne, @nhm, @up, @rid, 0, 0, @iz FROM planiranje.tmpTeretnicaStavke WHERE BrojTeretnice = @t",
+                    "@t", teretnicaId, "@k", zapis, "@se", n.Serija, "@ta", (object)n.Tara, "@ne", (object)n.Neto, "@nhm", n.Nhm, "@up", (object)n.Uputna, "@rid", n.Rid, "@iz", izvor);
+                Izvrsi(c, tx, SqlPrenumerisi, "@t", teretnicaId);
+                Istorija(c, tx, job, teretnicaId, "BrojKola", null, zapis, "ručno dodata kola " + zapis + " (poslednji RB)", korisnik);
+                if (job.HasValue) PreracunajGrupu(c, tx, job.Value, grupa, korisnik, "dodata kola " + zapis);
+                tx.Commit();
+                return "Dodata kola " + zapis + " kao poslednja stavka." + (drugi.Count > 0 ? " UPOZORENJE: ista kola su aktivna i u poslu " + string.Join(", ", drugi) + "." : "");
+            }
+        }
+
+        /// <summary>APP3: predlog grupe za teretnicu – prazna kola (sva sa neto 0) → 2, inače 1; teretnica koja već ima grupu je zadržava.</summary>
+        public static int PredlogGrupe(int? grupaTeretnice, int stavki, int praznih) => grupaTeretnice == 1 || grupaTeretnice == 2 ? grupaTeretnice.Value : stavki > 0 && praznih == stavki ? 2 : 1;
+
+        /// <summary>APP3: lista aktivnih poslova za combo (ID, referenca, relacija, stanje, kola po grupi), najnoviji prvi; kandidat agenta (C12) prvi.</summary>
+        public const string SqlPosloviZaDodelu =
+            "SELECT TOP 500 j.ID, ISNULL(j.Referenca, N'') AS Referenca, " +
+            "ISNULL(so.Naziv, CAST(j.OtpravnaID AS nvarchar(10))) + N' → ' + ISNULL(su.Naziv, CAST(j.UputnaID AS nvarchar(10))) AS Relacija, " +
+            "ISNULL(j.StanjeGrupe1, N'') + N' / ' + ISNULL(j.StanjeGrupe2, N'') AS Stanje, j.BrojKola1, j.BrojKola2, " +
+            "CAST(j.ID AS nvarchar(10)) + N' · ' + ISNULL(j.Referenca, N'') + N' · ' + ISNULL(so.Naziv, N'?') + N' → ' + ISNULL(su.Naziv, N'?') + N' · ' + ISNULL(j.StanjeGrupe1, N'') + N'/' + ISNULL(j.StanjeGrupe2, N'') " +
+            "+ N' · kola ' + ISNULL(CAST(j.BrojKola1 AS nvarchar(10)), N'-') + N'/' + ISNULL(CAST(j.BrojKola2 AS nvarchar(10)), N'-') AS Naziv " +
+            "FROM planiranje.tmpJobs j LEFT JOIN planiranje.OP_Stanice so ON so.ID = j.OtpravnaID LEFT JOIN planiranje.OP_Stanice su ON su.ID = j.UputnaID " +
+            "WHERE ISNULL(j.StanjeGrupe1, N'') <> N'PRIPOJEN' AND ISNULL(j.StanjeGrupe2, N'') <> N'PRIPOJEN' AND ISNULL(j.Izvor, N'Agent') = N'Agent' " +
+            "AND (@q = N'' OR CAST(j.ID AS nvarchar(10)) = @q OR j.Referenca LIKE N'%' + @q + N'%') " +
+            "ORDER BY CASE WHEN j.ID = @kand THEN 0 ELSE 1 END, j.ID DESC";
+
+        /// <summary>APP3 / C12: posao koji agent predlaže za teretnicu (napomena teretnice „verovatno posao X“), null ako nema predloga.</summary>
+        public static int? KandidatAgenta(string napomenaTeretnice)
+        {
+            var m = Regex.Match(napomenaTeretnice ?? "", @"verovatno posao (\d+)");
+            return m.Success ? int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) : (int?)null;
+        }
+
+        /// <summary>
+        /// APP3: dodeljuje teretnicu poslu i grupi; <paramref name="zameni"/> = true – dosadašnje aktivne teretnice te grupe dobijaju Zamenjena = 1, false – dodaje se uz njih.
+        /// tmpTeretnica.JobID/Grupa, tmpDokument.JobID dokumenta teretnice, zbir grupe, istorija. Vraća poruku.
+        /// </summary>
+        public static string DodeliPoslu(SqlConnection c, int teretnicaId, int jobId, int grupa, bool zameni, string korisnik)
+        {
+            if (grupa != 1 && grupa != 2) throw new ArgumentException("Grupa mora biti 1 ili 2.");
+            using (var tx = c.BeginTransaction())
+            {
+                var t = Tabela(c, tx, "SELECT JobID, Grupa, DokumentID FROM planiranje.tmpTeretnica WHERE ID = @t", "@t", teretnicaId);
+                if (t.Rows.Count == 0) { tx.Rollback(); return "Teretnica više ne postoji."; }
+                if (Skalar(c, tx, "SELECT TOP 1 1 FROM planiranje.tmpJobs WHERE ID = @j", "@j", jobId) == null) { tx.Rollback(); return "Posao " + jobId + " ne postoji."; }
+                var bio = t.Rows[0]["JobID"] == DBNull.Value ? (int?)null : Convert.ToInt32(t.Rows[0]["JobID"]);
+                var bilaGrupa = t.Rows[0]["Grupa"] == DBNull.Value ? 0 : Convert.ToInt32(t.Rows[0]["Grupa"]);
+                int zamenjenih = 0;
+                if (zameni)
+                    zamenjenih = Izvrsi(c, tx, "UPDATE planiranje.tmpTeretnica SET Zamenjena = 1 WHERE JobID = @j AND Grupa = @g AND ID <> @t AND ISNULL(Zamenjena, 0) = 0", "@j", jobId, "@g", grupa, "@t", teretnicaId);
+                Izvrsi(c, tx, "UPDATE planiranje.tmpTeretnica SET JobID = @j, Grupa = @g, Zamenjena = 0 WHERE ID = @t", "@j", jobId, "@g", grupa, "@t", teretnicaId);
+                Izvrsi(c, tx, "UPDATE planiranje.tmpDokument SET JobID = @j WHERE (ID = @d OR TeretnicaID = @t) AND (JobID IS NULL OR JobID = @bio)", "@j", jobId, "@d", t.Rows[0]["DokumentID"], "@t", teretnicaId, "@bio", (object)bio ?? -1);
+                Istorija(c, tx, jobId, teretnicaId, "JobID", bio?.ToString(CultureInfo.InvariantCulture), jobId.ToString(CultureInfo.InvariantCulture),
+                    "ručno dodeljena teretnica " + teretnicaId + " poslu " + jobId + ", grupa " + grupa + (zameni ? " (zamenjuje " + zamenjenih + " ranijih teretnica grupe)" : " (dodata uz postojeće)"), korisnik);
+                PreracunajGrupu(c, tx, jobId, grupa, korisnik, "dodeljena teretnica " + teretnicaId);
+                if (bio.HasValue && bio.Value != jobId) PreracunajGrupu(c, tx, bio.Value, bilaGrupa, korisnik, "teretnica " + teretnicaId + " premeštena u posao " + jobId);
+                tx.Commit();
+                return "Teretnica " + teretnicaId + " je dodeljena poslu " + jobId + " (grupa " + grupa + ")" + (zameni && zamenjenih > 0 ? "; zamenjeno ranijih teretnica: " + zamenjenih : "") + ".";
+            }
+        }
+    }
+}

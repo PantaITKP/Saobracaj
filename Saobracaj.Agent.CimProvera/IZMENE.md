@@ -1,5 +1,25 @@
 ﻿# CimProvera – izmene programa
 
+## 2026-12-15 – 3.3.13: Z1 (2546), spisak i tovarni list, nacrt i konačni list, odgovori 14.12. (O1–O12), ručne izmene teretnice (ODLUKE 17.31)
+
+- **A / Z1 (R-L442, 2546):** `UpisVoza.SamoGrupa1Spiska` – spisak tranzita ide samo u grupu 1 dok grupa 2 ne postoji (pripojen povratak 5181 je grupa 2); `ZastitaKolaIMasa` zaustavlja mase/BrojKola/NHM kada aktivne teretnice imaju više stavki od različitih kola (ista kola dvaput) i kada prazna kola (neto 0) idu preko natovarene grupe; „posao se ne menja“ samo kada se zaista ništa nije menjalo (`IshodUpisa.OznaciIzmenjen`); D4 – svaka zaustavljena invarijanta u logu i SAMOPROVERI (UID, posao, grupa, polje). SQL A (2546) COMMIT.
+- **B1 (R-L443, 2231):** Excel – list bez ijednog natpisa (pomoćni list sa 31 drugim kolom) se ne sabira sa listom CIT 23 (`ExcelCitac.IzaberiListove`, L55); spisak sa ≥ 3 i > 25 % više kola od tovarnih listova grupe ne menja broj kola i mase (`SpisakPrelaziTovarniList`) – INTERNO. SQL B1 COMMIT.
+- **B2 (R-L438, R-L444, voz 300):** opseg plombi sa crticom („162783-162785“) nije broj kola (L56); stanica iz rezervnog izvora (grad primaoca r4, r57) ne obara vezu sa postojećim poslom (`RezervniIzvorStanice`). SQL B2: 5814 → PRIPOJEN 4932, lažno kolo obrisano, 4932 = 31 kola / 1.848,84 t (CIT 23) COMMIT.
+- **B3 (R-L439, UID 3617):** dve kopije istog lista bez pročitanih kola sa istim masama su jedan list (`IstiUIstomMailu`) – r25 se ne udvostručuje.
+- **B4 (R-L445, R-L446, voz 287):** radna verzija lista bez kola i masa nije dokaz drugog obrta (`NacrtBezSadrzaja`); zaglavlje „Dokument Neto“ (K200/KOL-65) je kolona dokumenta, ne NHM. SQL B4: 3489 → PRIPOJEN 1852, VRNP 5743 1782 → 1001 COMMIT.
+- **B5 (R-L440, UID 3603 Euro Gas):** CIM po grupi kola (r18 prvo kolo, r25 zbir grupe) – spisak grupe nije „tuđ“ (`ListPoGrupiKola`). SQL B5: 5813 = 24 kola, teretnice 5745–5747 u 5748 COMMIT.
+- **B6:** razlog predloga tranzita bez ponovljenog „proveriti“.
+- **C1 (R-L413, O1 = A):** konačni CUV/CIM sa r62 iste vrste (prazna/puna), istog obrasca i istog dana zamenjuje nacrt bez r62 i kada je broj kola drugačiji – INTERNO „nacrt zamenjen konačnim listom (21 → 12 kola)“ (`NacrtIKonacni`). SQL C1: 1932 = 12 kola / 271,2 t COMMIT.
+- **C2 (O2 = B):** `Pravila\rics_2021.csv` (RICS lista UIC 2021, 1457 šifri, zamenljiv fajl) – tabela agenta se slaže sa PDF-om šifru po šifru (0 razlika); partner prepoznat po UIC broju nosi tekst „upisano po UIC broju XXXX (RICS 2021: naziv, država)“. Excel `Partnerji_UIC_ispravke_3.3.13.xlsx` (3 sigurne, 17 za proveru) – ispravlja korisnik.
+- **C3 (O3):** razmak tranzita 60 → **45 dana**; odbijeni parovi (`OdbijeniParovi`, podrazumevano 2450-2451) se ne predlažu ponovo.
+- **C4 (O4):** događaji iz teksta maila pošiljaoca @kprevoz.co.rs se ne upisuju (dokumenti, spiskovi i najave se obrađuju).
+- **C6 (O6 = A):** polje partnera/stanice ostavljeno prazno uz kandidate → red istorije PRAZNO_KANDIDAT (do 3 kandidata, izvor); do `OP_925_PRAZNO_KANDIDAT.sql` (pokreće korisnik) razlog IZRACUNATO.
+- **C7 (O7 = B):** RIV narudžbenica D248 se obrađuje kao spisak uz obavezno INTERNO „RUČNA PROVERA“.
+- **C12 (O13, konzervativno):** spisak bez posla sa istim brojem voza (287 = 287F) i jednim kandidatom → samo predlog „verovatno posao X“ (INTERNO i napomena teretnice), bez automatskog vezivanja.
+- **D3 (R-L441, UID 3518):** phishing po zaglavlju – ime pošiljaoca ≠ adresa, prazno To/Cc, zahtev za ponudu (RFQ) sa .xls/.xlsm/.html – dva znaka = SUMNJIV, prilog se ne otvara.
+- **APP1–APP3 (aplikacija, `Saobracaj.Common\TmpTeretnicaRucno.cs`, `frmTmpTeretnica`):** brisanje stavke (RB 1…N), dodavanje stavke (poslednja, UIC kontrolna cifra, upozorenje za ista kola u drugom poslu), dodela teretnice poslu (combo, pretraga, grupa, zameni/dodaj) – zbir grupe i istorija RUCNO u istoj transakciji. Agent ne vraća kola koja je korisnik obrisao (INTERNO).
+- SQL D2 (4589: dodato kolo 37807819979-1 u teretnicu 4556) COMMIT. Testovi `V3313Tests`. Čitač L56.
+
 ## 2026-12-14 – 3.3.12: nova verzija lista sa OCR referencom, razlog predloga tranzita (ODLUKE 17.30)
 
 - **Y1/Y2 (R-L427, UID 3451 / posao 3702):** `UpisUBazu.IstaReferencaOcr` – referenca OCR-a („SBGT26_SRBOS“) i teksta („SBGT26_SRB05“) iste posle O/0, I/1, S/5; `IstaVerzijaLista` ih poredi tako. Nova verzija zamenjuje zapis TL (nema lažnog „spisak (27) ≠ tovarni list (54)“) i osvežava referencu, ključ i mase. SQL Y2 za posao 3702 (COMMIT, `bkp_3312_y2_*`).

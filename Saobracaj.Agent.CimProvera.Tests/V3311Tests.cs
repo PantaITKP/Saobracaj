@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -68,10 +68,10 @@ namespace Saobracaj.Agent.CimProvera.Tests
             // 2450 (Vt 0033, dok. 08.10.2025) i 2451 (Vt 0072, dok. 30.11.2026) – oba iz istog maila 30.11.2026 (test starih primera, UID ~1698)
             var prim = new DateTime(2026, 11, 30, 10, 15, 0);
             var o = UpisUBazu.OdlukaTranzita(2450, prim, new DateTime(2025, 10, 8), 2451, prim, new DateTime(2026, 11, 30), null, null);
-            Assert.IsFalse(o.spoji, "razmak 418 dana > 60 – samo predlog (odluka 12.12. 11:12)");
+            Assert.IsFalse(o.spoji, "razmak 418 dana > 45 – samo predlog (odluka 12.12. 11:12; 14.12. 45 dana)");
             Assert.AreEqual(2450, o.prvi); Assert.AreEqual(2451, o.povratak);
             StringAssert.Contains(o.razlog, "418 dana");
-            StringAssert.Contains(o.razlog, "60");
+            StringAssert.Contains(o.razlog, "45");
             StringAssert.Contains(o.napomena, "razmak 418 dana");
             StringAssert.Contains(o.napomena, "datumu dokumenta");
         }
@@ -88,9 +88,10 @@ namespace Saobracaj.Agent.CimProvera.Tests
         [TestMethod]
         public void K1_granica_60_dana_iz_konfiguracije()
         {
-            var a = new DateTime(2026, 9, 1); var b60 = a.AddDays(60); var b61 = a.AddDays(61);
-            Assert.IsTrue(UpisUBazu.OdlukaTranzita(1, a, a, 2, b60, b60, null, null).spoji, "60 dana – spaja");
-            Assert.IsFalse(UpisUBazu.OdlukaTranzita(1, a, a, 2, b61, b61, null, null).spoji, "61 dan – predlog");
+            // v3.3.13 (C3, odluka 14.12.): granica 45 dana (ranije 60)
+            var a = new DateTime(2026, 9, 1); var b60 = a.AddDays(45); var b61 = a.AddDays(46);
+            Assert.IsTrue(UpisUBazu.OdlukaTranzita(1, a, a, 2, b60, b60, null, null).spoji, "45 dana – spaja");
+            Assert.IsFalse(UpisUBazu.OdlukaTranzita(1, a, a, 2, b61, b61, null, null).spoji, "46 dana – predlog");
             var staro = PragoviSigurnosti.MaxRazmakTranzitaDana;
             try
             {

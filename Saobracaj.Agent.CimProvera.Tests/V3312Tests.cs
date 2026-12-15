@@ -45,7 +45,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
                                              2451, new DateTime(2026, 11, 30, 21, 52, 34), null, null, null);
             Assert.IsFalse(o.spoji, "nikad automatsko spajanje kada hronologija nije sigurna");
             StringAssert.Contains(o.razlog, "418 dana");
-            StringAssert.Contains(o.razlog, "> 60");
+            StringAssert.Contains(o.razlog, "> 45");
             Assert.IsFalse(o.razlog.Contains("nije poznat"), "razlog mora biti #154 (razmak), ne „datum prolaza nije poznat“: " + o.razlog);
         }
 

@@ -595,7 +595,8 @@ WHERE ID IS NOT NULL GROUP BY ID";
                     }
                     p.Id = z0.z.PaSifra; p.Pouzdanost = poUic.Count == 1 ? 95 : (int)Math.Round(80 + 15 * z0.o);
                     p.Kandidati = string.Join("; ", ocene.Take(3).Select(x => Opis(x.z, x.o)));
-                    p.Napomena = "UIC " + u + (poUic.Count > 1 ? " (" + poUic.Count + " partnera sa istom šifrom, izbor po nazivu)" : "") + (n.Length > 0 && z0.o < 0.5 ? "; naziv iz dokumenta se ne poklapa (" + z0.o.ToString("0.00", CultureInfo.InvariantCulture) + ")" : "")
+                    // v3.3.13 (C2b, odluka 14.12. O2 = B): uvek naglasiti da je partner upisan zbog UIC broja
+                    p.Napomena = Saobracaj.Agent.CimProvera.Pravila.RicsKodovi.TekstPoUic(u) + (poUic.Count > 1 ? " (" + poUic.Count + " partnera sa istom šifrom, izbor po nazivu)" : "") + (n.Length > 0 && z0.o < 0.5 ? "; naziv iz dokumenta se ne poklapa (" + z0.o.ToString("0.00", CultureInfo.InvariantCulture) + ")" : "")
                                  + (bezOznake ? "; oznaka Prevoznik nije postavljena" : "");
                     if (bezOznake) ZaSifarnik.Add("partner postoji, ali nema oznaku Prevoznik: PaSifra " + Oznaka(z0.z) + " (UIC " + u + ")");
                     return p;

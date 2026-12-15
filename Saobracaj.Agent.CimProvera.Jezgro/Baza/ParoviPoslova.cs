@@ -344,7 +344,9 @@ namespace Saobracaj.Agent.CimProvera.Baza
             var navedeno = new HashSet<string>(StringComparer.Ordinal);
             string KljucPara(int x, int y) => Math.Min(x, y) + "+" + Math.Max(x, y);
             void Javi(string kljuc, string poruka) { if (navedeno.Add(kljuc)) ishod.Interno.Add(poruka); }
-            void Predlog(string kljuc, string poruka) { if (navedeno.Add(kljuc)) { ishod.PredloziPara++; ishod.Interno.Add(poruka); } }
+            void Predlog(string kljuc, string poruka) { if (OdbijenKljuc(kljuc)) return; if (navedeno.Add(kljuc)) { ishod.PredloziPara++; ishod.Interno.Add(poruka); } }
+            // v3.3.13 (C3): odbijen par (odluka korisnika) se ne predlaže
+            bool OdbijenKljuc(string kljuc) { var d = kljuc.Split('+'); return d.Length == 2 && int.TryParse(d[0], out var x) && int.TryParse(d[1], out var y) && Pravila.PragoviSigurnosti.OdbijenPar(x, y); }
             string Opis(KandidatiPara k) => string.Join("; ", k.Pogodci.Select(x => x.b.Id + ": " + x.opis));
 
             foreach (var a in poslovi.Distinct().OrderBy(x => x).ToList())
@@ -421,6 +423,11 @@ namespace Saobracaj.Agent.CimProvera.Baza
 
         /// <summary>Poruka INTERNO za tranzitni par istih kola (1.1.1) koji nije spojen automatski (razlog u zagradi).</summary>
         internal static string PorukaTranzitPar(int a, int b, int udeo, string razlog = null) =>
+            PorukaTranzitParTekst(a, b, udeo, string.IsNullOrEmpty(razlog) ? razlog
+                // v3.3.13 (B6): razlog ne ponavlja „proveriti … ručno“ – poruka se završava sa „proveriti i spojiti ručno“
+                : Regex.Replace(razlog, @"\s*[–-]\s*(samo predlog,\s*)?proveriti( ručno)?\s*(?=$|;)", m => m.Value.Contains("samo predlog") ? " – samo predlog" : ""));
+
+        private static string PorukaTranzitParTekst(int a, int b, int udeo, string razlog) =>
             "Predlog para tranzita " + Math.Min(a, b) + " + " + Math.Max(a, b) + " – ista kola (" + udeo + " %) u suprotnom smeru; po pravilu 1.1.1 jedan posao "
             + "(prvi prolaz grupa 1, povratak grupa 2) – nije spojeno automatski" + (string.IsNullOrEmpty(razlog) ? "" : " (" + razlog + ")") + ", proveriti i spojiti ručno.";
 
@@ -455,7 +462,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
                     {
                         var rs = rzm.ToString("0", CultureInfo.InvariantCulture);
                         return (false, xa <= xb ? a : b, xa <= xb ? b : a, "razmak " + rs + " dana > " + Pravila.PragoviSigurnosti.MaxRazmakTranzitaDana
-                            + " (odluka 12.12., #154; list " + (dokA.HasValue ? b : a) + " bez datuma – uzet prijem) – samo predlog, proveriti ručno", "razmak " + rs + " dana – proveriti");
+                            + " (odluka 14.12., #154; list " + (dokA.HasValue ? b : a) + " bez datuma – uzet prijem) – samo predlog", "razmak " + rs + " dana – proveriti");
                     }
                 }
                 return (false, a, b, "datum prolaza nije poznat – hronologija se ne može proveriti", "");
@@ -467,7 +474,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
             var rz = razmak.ToString("0", CultureInfo.InvariantCulture);
             var napomena = razmak > ObrtDrugiDana ? "razmak " + rz + " dana – proveriti (hronologija " + izvor + ")" : "hronologija " + izvor;
             if (razmak > Pravila.PragoviSigurnosti.MaxRazmakTranzitaDana)
-                return (false, prvi, povratak, "razmak " + rz + " dana > " + Pravila.PragoviSigurnosti.MaxRazmakTranzitaDana + " (odluka 12.12.) – samo predlog", napomena);
+                return (false, prvi, povratak, "razmak " + rz + " dana > " + Pravila.PragoviSigurnosti.MaxRazmakTranzitaDana + " (odluka 14.12., #154) – samo predlog", napomena);
             var o = OdlukaTranzita(a, da, b, db, evidencija, zastita);
             return (o.spoji, o.prvi, o.povratak, o.razlog, napomena);
         }
@@ -551,6 +558,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 if (ka.Count != 1) continue;
                 var (b, udeo) = ka[0];
                 if (!navedeno.Add(Math.Min(a, b) + "+" + Math.Max(a, b))) continue;
+                // v3.3.13 (C3, O3): par koji je korisnik odbio se ne spaja i ne predlaže ponovo
+                if (Pravila.PragoviSigurnosti.OdbijenPar(a, b)) { ishod.Napomene.Add("par " + Math.Min(a, b) + " + " + Math.Max(a, b) + " odbijen odlukom korisnika – ne predlaže se"); continue; }
                 var kb = KandidatiTranzita(b);
                 if (!Uzajamni(a, ka.Select(x => x.id).ToList(), b, kb.Select(x => x.id).ToList()))
                 {

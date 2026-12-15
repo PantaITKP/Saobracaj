@@ -441,6 +441,24 @@ namespace Saobracaj.Agent.CimProvera.Radionica
             return z;
         }
 
+        /// <summary>
+        /// v3.3.13 (D3 / Z5, UID 3518): znaci phishing-a iz zaglavlja – ime pošiljaoca bez ijedne reči iz adrese (ime „Barbara Brkić“, adresa varga.zoltan1@faferi.hu),
+        /// prazno To/Cc (samo BCC), zahtev za ponudu (RFQ / „zahtjev za ponudu“ / „request for quotation“) sa prilogom .xls/.xlsm/.html/.htm/.shtml/.svg.
+        /// </summary>
+        internal static List<string> ZnaciZaglavljaPhishing(string ime, string adresa, int primalaca, string naslov, IEnumerable<string> prilozi)
+        {
+            var z = new List<string>();
+            string N(string x) => Saobracaj.Common.Text.TekstUtil.Kljuc(x ?? "");
+            var reciImena = Regex.Matches(N(ime), @"[a-z]{3,}").Cast<Match>().Select(x => x.Value).Where(x => x != "info" && x != "office").ToList();
+            var adr = N(adresa);
+            if (reciImena.Count >= 2 && !reciImena.Any(r => adr.Contains(r) || adr.Contains(r.Substring(0, Math.Min(4, r.Length))))) z.Add("ime pošiljaoca („" + ime + "“) ne odgovara adresi " + adresa);
+            if (primalaca == 0) z.Add("prazno To/Cc (samo skriveni primaoci)");
+            var p = (prilozi ?? Enumerable.Empty<string>()).Where(x => !string.IsNullOrEmpty(x)).ToList();
+            if (Regex.IsMatch(naslov ?? "", @"(?i)\bRFQ\w*|zahtj?ev\w* za ponud\w*|request for (?:quotation|quote|offer)|anfrage|aj[áa]nlatk[ée]r") && p.Any(x => Regex.IsMatch(x, @"(?i)\.(xls|xlsm|html?|shtml|svg)$")))
+                z.Add("zahtev za ponudu sa prilogom " + string.Join(", ", p.Where(x => Regex.IsMatch(x, @"(?i)\.(xls|xlsm|html?|shtml|svg)$"))));
+            return z;
+        }
+
         /// <summary>v3.2.6 (C): adresa iz zaglavlja Return-Path (envelope pošiljalac) – prvo zaglavlje; prazno kada ga nema (poslate poruke, lokalni fajl).</summary>
         internal static string ReturnPath(MimeKit.MimeMessage m)
         {

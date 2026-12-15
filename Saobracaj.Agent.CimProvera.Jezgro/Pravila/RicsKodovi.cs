@@ -1,4 +1,5 @@
 ﻿using System.Collections.Generic;
+using System.Linq;
 
 namespace Saobracaj.Agent.CimProvera.Pravila
 {
@@ -81,17 +82,57 @@ namespace Saobracaj.Agent.CimProvera.Pravila
             + "7587ES,7881HR,7981SI,8987LU,8999NL,9901NL,9902NL,9974SE,";
 
         private static Dictionary<string, string> drzave;
+        private static Dictionary<string, string> nazivi;
+
+        /// <summary>v3.3.13 (C2, odluka 14.12. O2 = B): zamenljiv fajl RICS liste UIC 2021 (pravila\rics_2021.csv: Sifra;Naziv;Drzava;VaziDo) – kada postoji,
+        /// ima prednost nad ugrađenom tabelom (država) i daje naziv preduzeća za tekst „upisano po UIC broju“.</summary>
+        internal static string FajlRics = System.IO.Path.Combine(System.AppDomain.CurrentDomain.BaseDirectory ?? "", "pravila", "rics_2021.csv");
+
+        private static void Ucitaj()
+        {
+            if (drzave != null) return;
+            var d = new Dictionary<string, string>(); var n = new Dictionary<string, string>();
+            foreach (var x in Podaci.Split(',')) if (x.Length >= 6) d[x.Substring(0, 4)] = x.Substring(4);
+            try
+            {
+                if (System.IO.File.Exists(FajlRics))
+                    foreach (var red in System.IO.File.ReadAllLines(FajlRics, System.Text.Encoding.UTF8))
+                    {
+                        var c = red.Split(';');
+                        if (c.Length < 3 || !System.Text.RegularExpressions.Regex.IsMatch(c[0].Trim(), @"^\d{4}$")) continue;
+                        var k = c[0].Trim();
+                        if (c[2].Trim().Length == 2) d[k] = c[2].Trim().ToUpperInvariant();
+                        if (c[1].Trim().Length > 0) n[k] = c[1].Trim();
+                    }
+            }
+            catch (System.Exception) { /* ugrađena tabela ostaje */ }
+            nazivi = n; drzave = d;
+        }
+
+        /// <summary>v3.3.13: ponovno čitanje (testovi).</summary>
+        internal static void Osvezi() { drzave = null; nazivi = null; }
 
         /// <summary>ISO država preduzeća po RICS šifri (4 cifre), null ako šifra nije u šifarniku.</summary>
         internal static string DrzavaPreduzeca(string rics)
         {
-            if (drzave == null)
-            {
-                var d = new Dictionary<string, string>();
-                foreach (var x in Podaci.Split(',')) if (x.Length >= 6) d[x.Substring(0, 4)] = x.Substring(4);
-                drzave = d;
-            }
+            Ucitaj();
             return rics != null && drzave.TryGetValue(rics, out var v) ? v : null;
+        }
+
+        /// <summary>v3.3.13 (C2): naziv preduzeća po RICS 2021 (iz fajla), null ako nije poznat.</summary>
+        internal static string NazivPreduzeca(string rics)
+        {
+            Ucitaj();
+            return rics != null && nazivi.TryGetValue(rics, out var v) ? v : null;
+        }
+
+        /// <summary>v3.3.13 (C2b, O2 = B): „upisano po UIC broju 3659 (RICS 2021: FHU Orion Kolej, PL)“.</summary>
+        internal static string TekstPoUic(string uic)
+        {
+            var u = (uic ?? "").Trim().PadLeft(4, '0');
+            var naziv = NazivPreduzeca(u); var dr = DrzavaPreduzeca(u);
+            var rics = naziv != null || dr != null ? " (RICS 2021: " + string.Join(", ", new[] { naziv, dr }.Where(x => !string.IsNullOrEmpty(x))) + ")" : " (nije u RICS 2021)";
+            return "upisano po UIC broju " + u + rics;
         }
 
         /// <summary>UIC šifra države (r62, prve dve cifre) → ISO; null ako nije poznata.</summary>

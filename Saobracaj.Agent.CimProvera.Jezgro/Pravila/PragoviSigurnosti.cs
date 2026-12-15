@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.Globalization;
@@ -12,8 +12,23 @@ namespace Saobracaj.Agent.CimProvera.Pravila
     /// </summary>
     public static class PragoviSigurnosti
     {
-        /// <summary>#154 (12.12. 11:12): tranzit sa razmakom većim od ovoga se ne spaja automatski – samo predlog + INTERNO. Važi samo za tranzit.</summary>
-        public static int MaxRazmakTranzitaDana = 60;
+        /// <summary>#154 (12.12. 11:12, 60 dana; odluka korisnika 14.12. (O3): 45 dana): tranzit sa razmakom većim od ovoga se ne spaja automatski –
+        /// samo predlog + INTERNO. Važi samo za tranzit.</summary>
+        public static int MaxRazmakTranzitaDana = 45;
+
+        /// <summary>
+        /// v3.3.13 (C3, O3 14.12.: „U ovom slucaju ostaviti dva posla“): parovi poslova koje je korisnik odbio – ne spajaju se i ne predlažu ponovo
+        /// (ni pri upisu ni u noćnoj proveri). appSettings „OdbijeniParovi“: „2450-2451;1234-5678“.
+        /// </summary>
+        public static HashSet<string> OdbijeniParovi = Parovi("2450-2451");
+
+        /// <summary>v3.3.13 (C3): par je odbijen odlukom korisnika (redosled ID-jeva nije bitan).</summary>
+        public static bool OdbijenPar(int a, int b) => OdbijeniParovi.Contains(Math.Min(a, b) + "-" + Math.Max(a, b));
+
+        private static HashSet<string> Parovi(string t) =>
+            new HashSet<string>((t ?? "").Split(new[] { ';', ',' }, StringSplitOptions.RemoveEmptyEntries).Select(x => x.Split('-', '+'))
+                .Where(x => x.Length == 2 && int.TryParse(x[0].Trim(), out _) && int.TryParse(x[1].Trim(), out _))
+                .Select(x => { var p = int.Parse(x[0].Trim()); var q = int.Parse(x[1].Trim()); return Math.Min(p, q) + "-" + Math.Max(p, q); }), StringComparer.Ordinal);
 
         /// <summary>#155 (T1): partner – ocena od koje se upisuje bez dodatnih uslova.</summary>
         public static double PartnerSiguran = 0.85;
@@ -58,6 +73,7 @@ namespace Saobracaj.Agent.CimProvera.Pravila
             int I(string k, int d) => int.TryParse(a[k], NumberStyles.Integer, CultureInfo.InvariantCulture, out var v) && v > 0 ? v : d;
             double D(string k, double d) => double.TryParse(a[k], NumberStyles.Float, CultureInfo.InvariantCulture, out var v) && v > 0 ? v : d;
             MaxRazmakTranzitaDana = I(nameof(MaxRazmakTranzitaDana), MaxRazmakTranzitaDana);
+            if (!string.IsNullOrWhiteSpace(a[nameof(OdbijeniParovi)])) OdbijeniParovi = Parovi(a[nameof(OdbijeniParovi)]);
             PartnerSiguran = D(nameof(PartnerSiguran), PartnerSiguran);
             PartnerDonji = D(nameof(PartnerDonji), PartnerDonji);
             StanicaSigurna = D(nameof(StanicaSigurna), StanicaSigurna);

@@ -14,12 +14,14 @@
     <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>
     <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
-    <Version>3.3.12</Version>
+    <Version>3.3.13</Version>
   </PropertyGroup>
 
   <ItemGroup>
     <!-- Samo JSON: na Windows-u "pravila" i izvorni folder "Pravila" su isti folder. Kopira se i u izlaz agenta, alata i testova. -->
     <None Include="pravila\*.json" CopyToOutputDirectory="PreserveNewest" />
+    <!-- v3.3.13 (C2): RICS 2021 (sifra;naziv;drzava;vazi do) – zamenljiv fajl -->
+    <None Include="pravila\*.csv" CopyToOutputDirectory="PreserveNewest" />
     <None Include="sablon\*.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="sablon\obrasci\*.json" CopyToOutputDirectory="PreserveNewest" />
     <!-- Tesseract jezici (tessdata_fast, Apache 2.0); preuzimanje: tessdata\Preuzmi.ps1. -->

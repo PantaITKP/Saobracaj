@@ -42,7 +42,9 @@ namespace Saobracaj.Planiranje.Forme
             var izbor = new KarticaPolja(jobId.HasValue ? "Teretnice posla" : "Teretnice poslednjih 30 dana");
             izbor.Polje(new Label { Text = "Teretnica" }, cboTeretnica, siroko: true);
             // v3.2.3 (C3): dokument iz kog je teretnica nastala (ili izabran na kartici „Dokumenti“) – iz foldera posla
-            izbor.Dugmad(EkranOP.Dugme("Osveži", (s, e) => { var _ = Osvezi(); }), EkranOP.Dugme("Otvori dokument", (s, e) => OtvoriDokument()));
+            izbor.Dugmad(EkranOP.Dugme("Osveži", (s, e) => { var _ = Osvezi(); }), EkranOP.Dugme("Otvori dokument", (s, e) => OtvoriDokument()),
+                // v3.3.13 (APP1–APP3): ručne izmene teretnice agenta
+                EkranOP.Dugme("Obriši stavku", (s, e) => ObrisiStavku()), EkranOP.Dugme("Dodaj stavku", (s, e) => DodajStavku()), EkranOP.Dugme("Dodeli posao", (s, e) => DodeliPoslu()));
             tabDokumenti.CellDoubleClick += (s, e) => { if (e.RowIndex >= 0) OtvoriDokument(); };
             cboTeretnica.SelectedIndexChanged += (s, e) =>
             {

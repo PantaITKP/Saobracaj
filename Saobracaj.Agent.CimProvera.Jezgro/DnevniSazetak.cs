@@ -71,6 +71,8 @@ namespace Saobracaj.Agent.CimProvera
                     ["predlozi_para"] = r.Upis.PredloziPara, ["spojeno_parova"] = r.Upis.SpojenihParova,
                     // v3.3.6 (M): poslovi ažurirani posle prebacivanja u najavu
                     ["posle_najave"] = new JArray(r.Upis.PosleNajave.Distinct()),
+                    // v3.3.13 (D4 / Z4): koji upis je invarijanta zaustavila (posao, grupa, polja)
+                    ["zaustavljeno"] = new JArray(r.Upis.Zaustavljeno),
                 };
             // v3.2.3 (B9): folder priloga po poslu nije dostupan – prilog ostaje u arhivi pošte
             if (!string.IsNullOrEmpty(r?.Upis?.PriloziGreska)) o["prilozi_greska"] = r.Upis.PriloziGreska;
@@ -213,6 +215,9 @@ namespace Saobracaj.Agent.CimProvera
                 + "; spojenih parova – pri upisu " + Zbir("spojeno_parova") + (nocna.Count > 0 ? ", noćna provera " + nocna.Sum(x => (int?)x["spojeno"] ?? 0) : "")
                 + ", CIT 7 čeka list " + Zbir("cit7_ceka") + " (primenjeno čekajućih " + Zbir("cit7_primenjen") + ")"
                 + ", invarijanti zaustavilo upis " + Zbir("invarijante") + (nocna.Count > 0 ? "; noćna provera parova: " + nocna.Count + "×" : ""));
+            // v3.3.13 (D4 / Z4): UID, posao, grupa i polja svakog zaustavljenog upisa
+            foreach (var x in mailovi.Where(x => x["upis"]?["zaustavljeno"] is JArray za && za.Count > 0))
+                foreach (var z in (JArray)x["upis"]["zaustavljeno"]) sb.AppendLine("  – invarijanta: UID " + (long)x["uid"] + " – " + (string)z);
             // v3.3.7 (A4, A7): spajanja i predlozi poslednje noćne provere (isti tekst kao red loga „Noćna provera parova“)
             if (poslednjaNocna?["detalji"] is JArray det && det.Count > 0)
             {

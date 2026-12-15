@@ -192,6 +192,14 @@ namespace Saobracaj.Agent.CimProvera
             lazniRp = lazni;
             if (izuzet) return null;
             var odZnaci = System.Text.RegularExpressions.Regex.IsMatch(od, @"^[\w.+\-]+@[\w\-]+(?:\.[\w\-]+)+$") ? od : (rp.Length > 0 ? rp : od);
+            // v3.3.13 (D3 / Z5, UID 3518 „RFQ81746963 ZAHTJEV ZA PONUDU“, From „Barbara Brkić“ <varga.zoltan1@faferi.hu>, bez To, prilog RFQ-….xls): znaci zaglavlja
+            // spoljnog pošiljaoca – bar dva znaka = sumnjiv (prilog se ne otvara), i kada tekst pominje prevoz
+            if (!jeInterni(od))
+            {
+                var ime = m.From.Mailboxes.FirstOrDefault()?.Name ?? "";
+                var zz = Radionica.IzvlacenjeDogadjaja.ZnaciZaglavljaPhishing(ime, od, m.To.Count + m.Cc.Count, m.Subject, m.Attachments.Select(a => a.ContentDisposition?.FileName ?? a.ContentType?.Name ?? ""));
+                if (zz.Count >= 2) return string.Join(", ", zz);
+            }
             var telo = TeloMaila(m);
             var znaci = Radionica.IzvlacenjeDogadjaja.ZnaciPoruke(m.Subject, telo, odZnaci,
                 !string.IsNullOrEmpty(m.InReplyTo) || m.References.Count > 0, m.Attachments.Count(), jeInterni);

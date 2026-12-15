@@ -1743,3 +1743,16 @@ Uzrok: tri greške kruga 3.2.1 su iste vrste – kasniji dokument je brisao ili 
 - **Razlog predloga tranzita (Y3, R-L428, #154):** kada list nema datum, a prijem je istog dana, razmak se računa od datuma lista ili prijema; razmak > 60 dana je razlog predloga („razmak N dana > 60“). Hronologija i dalje nije sigurna – tranzit se ne spaja automatski.
 - **Pravilo reči i tačan naziv druge stanice (R-L433):** ako je tekst tačan naziv stanice koja za to polje nije dozvoljena (druga država), pravilo reči (0,80–0,88) ne bira drugu stanicu sličnog naziva – polje ostaje prazno, korisnik bira.
 - **R62-OBLIK 3659 (Y4):** tabela RICS agenta = izvor `CIT_RICS_kodovi_2021.xlsx` (3659 = Orion Kolej, PL); nalaz ostaje dok korisnik ne potvrdi novi izvor.
+
+### 17.31 v3.3.13 – odgovori korisnika 14.12. (O1–O12), Z1, ručne izmene teretnice (PROMPT_v3.3.13, noć 14.–15.12.)
+
+- **Nacrt i konačni list (O1 = A, R-L413):** konačni CUV/CIM sa r62 iste relacije (isti posao i grupa), istog dana (datum lista ili prijem) i iste vrste (prazna/puna) uvek zamenjuje raniji list bez r62, i kada je broj kola drugačiji; INTERNO „nacrt zamenjen konačnim listom (N → M kola)“.
+- **UIC broj (O2 = B):** RICS lista UIC 2021 je izvor (fajl `pravila\rics_2021.csv`, zamenljiv); kad god je partner prepoznat po UIC broju, pregled kaže „upisano po UIC broju XXXX (RICS 2021: naziv, država)“. Šifre u Partnerji ispravlja korisnik (Excel 3.3.13).
+- **Tranzit (O3):** 2450 i 2451 ostaju dva posla (testiranje dokumenata prethodne godine) i ne predlažu se ponovo; razmak tranzita 45 dana (umesto 60).
+- **Interni pošiljalac (O4):** mail sa domena @kprevoz.co.rs se ne uzima u obzir za događaje (tekst maila); dokumenti se obrađuju.
+- **x86 + LAA (O5 = A):** ostaje dok se ne pojavi pad zbog memorije (K13 zatvoren odlukom 14.12.).
+- **PRAZNO_KANDIDAT (O6 = A):** prazno polje partnera/stanice uz kandidate se beleži u istoriji (razlog PRAZNO_KANDIDAT posle OP_925 korisnika).
+- **RIV D248 (O7 = B):** obrađuje se, uz obavezan INTERNO mail za ručnu proveru.
+- **Nedeljni plan (O8):** ostaje isključen (#125 „delimično – isključeno odlukom korisnika 14.12.“); kod ostaje.
+- **Ručne izmene teretnice (APP, 14.12. 12:46):** brisanje stavke (RB bez praznog mesta), dodavanje stavke (poslednja), dodela teretnice postojećem poslu – ručne izmene; agent ih kasnijim dokumentom ne vraća, samo INTERNO.
+- **Spisak sa istim brojem voza bez sufiksa (O13 – otvoreno, konzervativno):** samo predlog „verovatno posao X“, bez automatskog vezivanja.

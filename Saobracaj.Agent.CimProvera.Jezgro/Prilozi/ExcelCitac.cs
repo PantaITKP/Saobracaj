@@ -107,7 +107,7 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
         /// </summary>
         internal static List<string[]> VidljiviRedovi(byte[] sadrzaj)
         {
-            var rez = new List<string[]>();
+            var listovi = new List<List<string[]>>();
             using (var reader = ExcelReaderFactory.CreateReader(new MemoryStream(sadrzaj)))
                 do
                 {
@@ -138,9 +138,28 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
                         list.Add((red, skriven));
                     }
                     var filtriraj = list.Any(x => !x.skriven);
-                    rez.AddRange(list.Where(x => !filtriraj || !x.skriven).Select(x => x.red));
+                    listovi.Add(list.Where(x => !filtriraj || !x.skriven).Select(x => x.red).ToList());
                 } while (reader.NextResult());
-            return rez;
+            return IzaberiListove(listovi).SelectMany(x => x).ToList();
+        }
+
+        /// <summary>
+        /// v3.3.13 (B1, UID 3645 „CIT 23.xls“ → posao 2231: 64 kola = list „CIT 23“ (34 kola, Ukupno 719,06) + pomoćni list bez ijednog natpisa
+        /// (30 drugih kola, samo broj i tara)): kada bar jedan list ima zaglavlje spiska (CIT 23 / Spisak kola / Wagenliste…) i kola, list koji nema
+        /// nijedan natpis (samo brojevi) se ne čita – nije deo spiska. Listovi sa natpisima se čitaju kao i ranije (svi).
+        /// </summary>
+        internal static List<List<string[]>> IzaberiListove(List<List<string[]>> listovi)
+        {
+            if (listovi.Count < 2) return listovi;
+            bool ImaKola(List<string[]> l) => l.Any(r => r.Any(c => Regex.IsMatch(c ?? "", @"^\s*\d{2}\s?\d{2}\s?\d{4}\s?\d{3}\s?-?\s?\d\s*$")));
+            bool ImaNatpis(List<string[]> l) => l.Any(r => r.Any(c => Regex.IsMatch(c ?? "", @"\p{L}{3,}")));
+            bool ImaZaglavljeSpiska(List<string[]> l)
+            {
+                var t = TekstUtil.Kljuc(string.Join(" ", l.Take(40).SelectMany(r => r)));
+                return SpisakKljucevi.Any(k => t.Contains(TekstUtil.Kljuc(k)));
+            }
+            if (!listovi.Any(l => ImaKola(l) && ImaZaglavljeSpiska(l))) return listovi;
+            return listovi.Where(l => !(ImaKola(l) && !ImaNatpis(l))).ToList();
         }
 
         /// <summary>
@@ -248,7 +267,7 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
                     for (int i = 0; i < celije.Length; i++)
                     {
                         var hk = TekstUtil.Kljuc(celije[i] ?? "").Trim();
-                        if (dokKolona < 0 && Regex.IsMatch(hk, @"^(dokument|document|dok|broj dokumenta|br\.? dok\w*)$")) dokKolona = i;
+                        if (dokKolona < 0 && Regex.IsMatch(hk, @"^(dokument|document)\b|^(dok|broj dokumenta|br\.? dok\w*)$")) dokKolona = i;   // v3.3.13 (B4, K200 „Dokument Neto“)
                         if (codKolona < 0 && Regex.IsMatch(hk, @"^(cod|kod|code|nhm kod|sifra robe)$")) codKolona = i;
                     }
 
@@ -740,6 +759,8 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
             // redni broj reda ispred broja kola: „1.) 37 80 7846 137 3“, „12) 31 78 …“
             celija = Regex.Replace(celija ?? "", @"^\s*\d{1,3}\s*(?:\.\)|\)|\.)\s+(?=\d{2}\s?\d{2})", "");
             if (string.IsNullOrEmpty(celija) || !Regex.IsMatch(celija, @"^[\d\s\-\.]+$")) return null;
+            // v3.3.13 (B2, UID 3539 voz 300: plombe „162783-162785“ dale lažno kolo 16278316278-5 sa kontrolnom cifrom): opseg plombi i sa crticom ili kosom crtom
+            if (Regex.IsMatch(celija.Trim(), @"^\d{6}\s*[-\u2013/]\s*\d{6}$")) return null;
             if (Regex.IsMatch(celija.Trim(), @"^\d{6}\s+\d{6}$")) return null; // opseg plombi „209012 209014“ (crtica u drugom redu PDF-a)
             // v3.3.4 (registar R-E293, posao 1030 Rimski Šančevi – Rovigo: kolona plombi „007965-75-68-69“ dala 4 lažna kola, 31 umesto 27): niz plombi
             // „broj-nastavak-nastavak…“ (6 cifara pa grupe od 2) nije broj kola
