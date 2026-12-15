@@ -265,7 +265,8 @@ namespace Saobracaj.Agent.CimProvera.Tests
             var p = Ponavljanja.Ucitaj(folder);
             var prvi = new List<(string, byte[])> { ("1849_261114093806_001.pdf", pdf), ("image001.jpg", logo) };
             Assert.IsNull(p.IstiPrilozi(prvi));
-            p.ZapamtiPriloge(prvi, "UID 284", "interni izveštaj poslat", new DateTime(2026, 11, 14, 9, 57, 0));
+            // 3.3.13 (D7, R-L437): vreme relativno – Ponavljanja.Sacuvaj briše zapise starije od 30 dana
+            p.ZapamtiPriloge(prvi, "UID 284", "interni izveštaj poslat", DateTime.Now.AddDays(-1));
             p.Sacuvaj();
             // drugi mail (rss.sk): isti PDF pod istim imenom, drugi logo → isti prilog, već obrađeno
             var drugi = new List<(string, byte[])> { ("1849_261114093806_001.pdf", (byte[])pdf.Clone()), ("image002.png", new byte[3000]) };

@@ -1756,3 +1756,5 @@ Uzrok: tri greške kruga 3.2.1 su iste vrste – kasniji dokument je brisao ili 
 - **Nedeljni plan (O8):** ostaje isključen (#125 „delimično – isključeno odlukom korisnika 14.12.“); kod ostaje.
 - **Ručne izmene teretnice (APP, 14.12. 12:46):** brisanje stavke (RB bez praznog mesta), dodavanje stavke (poslednja), dodela teretnice postojećem poslu – ručne izmene; agent ih kasnijim dokumentom ne vraća, samo INTERNO.
 - **Spisak sa istim brojem voza bez sufiksa (O13 – otvoreno, konzervativno):** samo predlog „verovatno posao X“, bez automatskog vezivanja.
+- **OCR varijanta (D5, moja odluka):** „tačan tekst“ je vrednost pouzdanijeg izvora – nova verzija iz teksta PDF-a menja OCR varijantu upisane vrednosti; OCR ne menja tekst.
+- **Lokomotiva (D8, po #117/#145):** rečenica o lokomotivi (tuđa vuča, dolazak po voz) nije ETA voza; dolazak lokomotive sa vremenom je samo vest (OSTALO_VAZNO).

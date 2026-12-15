@@ -1531,6 +1531,13 @@ OUTPUT INSERTED.ID VALUES (@mid, @uid, @san, @pos, @nas, @pri, @ime, @h, @tip, @
 
         /// <summary>Novi blok na početak, stari ostaju (najnoviji gore); preko 2000 znakova skraćuju se najstariji blokovi („…“).</summary>
         /// <summary>v3.0.2 (5.4): dve vrednosti iste dužine koje se razlikuju samo po znakovima koje OCR meša (0/O, 1/I/l, 5/S, 8/B, 2/Z).</summary>
+        /// <summary>v3.3.13 (D5, R-L436): OCR varijanta upisane vrednosti se zadržava samo kada nova nije pouzdanija (nepoznata pouzdanost = zadržava, kao do 3.3.12).</summary>
+        internal static bool OcrVarijantaZadrzava(string stara, string nova, int? pouzdanostStare, int? pouzdanostNove) =>
+            OcrVarijanta(stara, nova) && !(pouzdanostStare.HasValue && pouzdanostNove.HasValue && pouzdanostNove.Value > pouzdanostStare.Value);
+
+        private int? PouzdanostPolja(int jid, string kolona) =>
+            Skalar("SELECT TOP 1 Pouzdanost FROM planiranje.tmpJobsPolje WHERE JobID = @j AND TeretnicaID IS NULL AND Kolona = @k", "@j", jid, "@k", kolona) is object o && !(o is DBNull) ? Convert.ToInt32(o) : (int?)null;
+
         internal static bool OcrVarijanta(string a, string b)
         {
             if (a == null || b == null || a == b || a.Length != b.Length) return false;
@@ -1645,7 +1652,9 @@ OUTPUT INSERTED.ID VALUES (@mid, @uid, @san, @pos, @nas, @pri, @ime, @h, @tip, @
                 }
                 // v3.0.2 (5.4, Zmajevo SBGT26_SRB04 → SBGT26_SRBO4): nova vrednost koja se razlikuje samo po znakovima koje OCR meša
                 // (0/O, 1/I/l, 5/S, 8/B, 2/Z) ne menja tačan tekst
-                else if (stara is string ss && nova is string ns && OcrVarijanta(ss, ns))
+                // v3.3.13 (D5, R-L436, posao 3702 SBGT26_SRBOS → SBGT26_SRB05): „tačan tekst“ je pouzdaniji izvor – nova verzija iz teksta PDF-a (pouzdanija od
+                // ranijeg OCR-a) menja OCR varijantu; zadržava se samo kada nova vrednost nije pouzdanija od upisane
+                else if (stara is string ss && nova is string ns && OcrVarijantaZadrzava(ss, ns, PouzdanostPolja(jid, k), p.Poreklo.FirstOrDefault(x => x.Kolona == k)?.Pouzdanost))
                 {
                     promene.Remove(k);
                     Istorija(jid, null, k, ss, ns, dokId, razlog, "OCR varijanta iste vrednosti – zadržan tačan tekst");

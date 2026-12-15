@@ -518,7 +518,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
             if (!Directory.Exists(dir)) Assert.Inconclusive("nema zlatnog skupa");
             var lazni = new List<string>();
             var n = 0;
-            var poznatiPhishing = new[] { "UID_663.eml", "UID_1124.eml", "UID_1269.eml", "UID_1710.eml", "UID_1976.eml", "UID_2005.eml" };
+            var poznatiPhishing = new[] { "UID_663.eml", "UID_1124.eml", "UID_1269.eml", "UID_1710.eml", "UID_1976.eml", "UID_2005.eml", "UID_3518.eml" };   // 3.3.13 (D3, R-L441): 3518 je phishing (RFQ .xls) – mora biti SUMNJIV
             foreach (var f in Directory.GetFiles(dir, "*.eml").Where(x => !poznatiPhishing.Contains(Path.GetFileName(x), StringComparer.OrdinalIgnoreCase)))
             {
                 var m = MimeKit.MimeMessage.Load(f); n++;

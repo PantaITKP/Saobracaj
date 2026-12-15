@@ -82,7 +82,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
             var pon = Ponavljanja.Ucitaj(st);
             var pdf = Enumerable.Range(0, 20000).Select(i => (byte)(i % 251)).ToArray();   // značajan prilog (≥ 10 KB)
             var prilozi = new List<(string, byte[])> { ("CIM.pdf", pdf) };
-            pon.ZapamtiPriloge(prilozi, "UID 191", "izveštaj poslat", new DateTime(2026, 11, 17));
+            pon.ZapamtiPriloge(prilozi, "UID 191", "izveštaj poslat", DateTime.Now.AddDays(-1));   // 3.3.13 (D7, R-L437): fiksni 17.11. bi 17.12. ispao iz 30 dana
             pon.Sacuvaj();
             // raniji mail je obrisan iz sandučeta (i UIDVALIDITY promenjen) – ponavljanja su u stanju agenta, ne u sandučetu
             var posle = Ponavljanja.Ucitaj(st);

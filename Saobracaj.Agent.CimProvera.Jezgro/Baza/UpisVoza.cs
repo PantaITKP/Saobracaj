@@ -62,6 +62,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
         [JsonProperty("kola")] public List<string> Kola = new List<string>();
         /// <summary>v3.0: referenca lista (r8, normalizovana) – draft i konačni CIM istog voza su ista lista (LDC8).</summary>
         [JsonProperty("r8")] public string Ref = "";
+        /// <summary>v3.3.13 (D6, R-L430): sirova r8 (sa razdvajačima) – „KP 1/26“ i „KP 12/6“ imaju isti <see cref="Ref"/>, a nisu ista referenca.</summary>
+        [JsonProperty("r8s", NullValueHandling = NullValueHandling.Ignore)] public string RefSirova;
         /// <summary>v3.2 (tačka 2): grupa po smeru – 1 dolazak (i tranzit/domaći), 2 odlazak; 0 = stari zapis (prazna → 2, inače 1).</summary>
         [JsonProperty("sm")] public int Smer;
         /// <summary>v3.2: DOLAZAK, ODLAZAK, TRANZIT, DOMACI.</summary>
@@ -97,6 +99,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 Kljuc = l.KljucTl, Obrazac = p.Obrazac, Prazna = p.Prazna, Nhm4 = p.Nhm4, NhmId = p.V.TryGetValue("NHM1", out var n) ? n as int? : null, OstaliNhm = p.OstaliNhm,
                 BrojKola = l.BrojKola, Neto = p.NetoKg, Tara = p.TaraKg, Bruto = p.BrutoKg, Om = S("OMBroj1"), Rid = S("RIDBroj1"), Kola = p.Kola.ToList(),
                 Ref = UpisUBazu.NormOznaka(S("Referenca")),
+                RefSirova = S("Referenca").Trim().Length == 0 ? null : PodaciPosla.Skrati(S("Referenca").Trim(), 40),
                 Smer = p.Smer, VrstaLista = p.VrstaLista ?? "", Serija = S("SerijaKola1"), Datum = p.Datum?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "",
                 Posiljalac = p.V.TryGetValue("PosiljalacID", out var pz) ? pz as int? : null, Primalac = p.V.TryGetValue("PrimalacID", out var pr) ? pr as int? : null,
                 R1Znaci = string.IsNullOrEmpty(p.R1Znaci) ? null : PodaciPosla.Skrati(p.R1Znaci, 80), R4Znaci = string.IsNullOrEmpty(p.R4Znaci) ? null : PodaciPosla.Skrati(p.R4Znaci, 80),
@@ -1170,6 +1173,16 @@ FROM planiranje.tmpJobs j WHERE j.Kreirano >= DATEADD(day, -@dana, SYSDATETIME()
             return x.Count(char.IsLetterOrDigit) >= 3 && x == y;
         }
 
+        /// <summary>
+        /// v3.3.13 (D6, R-L430): grupe cifara sirove r8 posle OCR zamena (O→0, I→1, S→5) – razdvajači su granice. Bez obe sirove r8 (zapis pre 3.3.13) – true.
+        /// </summary>
+        internal static bool IsteGrupeCifara(string a, string b)
+        {
+            if (string.IsNullOrWhiteSpace(a) || string.IsNullOrWhiteSpace(b)) return true;
+            List<string> G(string s) => Regex.Matches(s.ToUpperInvariant().Replace('O', '0').Replace('I', '1').Replace('S', '5'), @"\d+").Cast<Match>().Select(m => m.Value).ToList();
+            return G(a).SequenceEqual(G(b));
+        }
+
         /// <summary><paramref name="iIstiZapis"/> = false: samo po referenci (traženje posla među svim poslovima – ista kola se vraćaju u sledećem obrtu).</summary>
         internal static bool IstaVerzijaLista(ZapisTl a, ZapisTl b, bool iIstiZapis)
         {
@@ -1183,6 +1196,8 @@ FROM planiranje.tmpJobs j WHERE j.Kreirano >= DATEADD(day, -@dana, SYSDATETIME()
             // code-review 3.3.12: cifra i slovo se traže u OBE reference (odluka ne zavisi od redosleda argumenata)
             bool Oznaka(string x) => Regex.IsMatch(x ?? "", @"\d") && Regex.IsMatch(x ?? "", "[A-Z]");
             if (r.Length < 3 || !(r == (b.Ref ?? "") || IstaReferencaOcr(r, b.Ref)) || !Oznaka(r) || !Oznaka(b.Ref)) return false;
+            // v3.3.13 (D6, R-L430): kada oba zapisa imaju sirovu r8, grupe cifara moraju biti iste („KP 1/26“ = [1, 26] ≠ „KP 12/6“ = [12, 6])
+            if (!IsteGrupeCifara(a.RefSirova, b.RefSirova)) return false;
             if (a.Grupa.Length > 0 && b.Grupa.Length > 0 && a.Grupa != b.Grupa) return false;
             if (a.BrojKola == 1 || b.BrojKola == 1) return false;
             return a.BrojKola == 0 || b.BrojKola == 0 || a.BrojKola == b.BrojKola;
