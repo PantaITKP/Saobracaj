@@ -197,8 +197,10 @@ namespace Saobracaj.Agent.CimProvera
             if (!jeInterni(od))
             {
                 var ime = m.From.Mailboxes.FirstOrDefault()?.Name ?? "";
-                var zz = Radionica.IzvlacenjeDogadjaja.ZnaciZaglavljaPhishing(ime, od, m.To.Count + m.Cc.Count, m.Subject, m.Attachments.Select(a => a.ContentDisposition?.FileName ?? a.ContentType?.Name ?? ""));
-                if (zz.Count >= 2) return string.Join(", ", zz);
+                // code-review 3.3.13: „undisclosed-recipients:;“ je grupa bez članova (broje se stvarni primaoci); zahtev za ponudu sa prilogom je obavezan znak –
+                // ime ≠ adresa i BCC sami (odeljenje, distribucija) nikad ne zaustavljaju CIM partnera
+                var zz = Radionica.IzvlacenjeDogadjaja.ZnaciZaglavljaPhishing(ime, od, m.To.Mailboxes.Count() + m.Cc.Mailboxes.Count(), m.Subject, m.Attachments.Select(a => a.ContentDisposition?.FileName ?? a.ContentType?.Name ?? ""));
+                if (zz.Count >= 2 && zz.Any(x => x.StartsWith("zahtev za ponudu", StringComparison.Ordinal))) return string.Join(", ", zz);
             }
             var telo = TeloMaila(m);
             var znaci = Radionica.IzvlacenjeDogadjaja.ZnaciPoruke(m.Subject, telo, odZnaci,

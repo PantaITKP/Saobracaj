@@ -580,7 +580,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 var tid = UpisiTeretnicu(spisak, glavni, jobId, g.Select(x => DokId(x.Fajl)).FirstOrDefault(x => x.HasValue), m, ishod);
                 // v3.3.13 (C12): predlog posla teretnice bez posla ide u napomenu teretnice (forma – „Dodeli posao“ ga stavlja prvog)
                 if (!jobId.HasValue && verovatno != null)
-                    Izvrsi("UPDATE planiranje.tmpTeretnica SET Napomena = LEFT(ISNULL(Napomena + N'; ', N'') + @n, 400) WHERE ID = @t AND JobID IS NULL", "@n", verovatno.Value.tekst, "@t", tid);
+                    Izvrsi("UPDATE planiranje.tmpTeretnica SET Napomena = LEFT(@n + ISNULL(N'; ' + Napomena, N''), 512) WHERE ID = @t AND JobID IS NULL", "@n", verovatno.Value.tekst, "@t", tid);
                 // v3.3.13 (C7, odluka korisnika 14.12. O7 = B: „obradjuje ali obavezno salje I mail za rucnu proveru“): RIV narudžbenica D248 se obrađuje kao
                 // spisak, uz obavezno INTERNO za ručnu proveru
                 if (RivNarudzbenica(m.Naslov, glavni.Fajl))
@@ -1719,6 +1719,10 @@ OUTPUT INSERTED.ID VALUES (@mid, @uid, @san, @pos, @nas, @pri, @ime, @h, @tip, @
                     continue;
                 }
                 var kStaro = D(stari.TryGetValue("BrojKola" + g, out var ks) ? ks : null); var kNovo = D(Posle("BrojKola" + g));
+                // v3.3.13 (zlatni skup 15.12., UID 3617 – sken lista sa jednim pročitanim kolom r18): tovarni list ne smanjuje broj kola ispod spiska grupe
+                // (CIT 23 je merodavan) kada bruto po kolima nije moguć (> 135 t) – broj kola lista je pogrešno pročitan; mase proverava pravilo ispod
+                if (promene.Contains("BrojKola" + g) && kNovo > 0 && kolaSpiska(g) is int nsp && nsp > kNovo && D(Posle("Bruto" + g)) is decimal bp && bp / kNovo.Value > 135m)
+                    rez.Add(("BrojKola" + g, "grupa " + g + ": tovarni list nosi " + kNovo.Value.ToString("0", sr) + " kola uz bruto " + bp.ToString("N3", sr) + " t (više od 135 t po kolima), a spisak grupe ima " + nsp + " kola – broj kola lista nije pročitan; ostaje spisak"));
                 if (promene.Contains("BrojKola" + g) && kStaro > 0 && kNovo == 2 * kStaro && kolaSpiska(g) is int ns && ns == (int)kStaro.Value)
                 {
                     var z = "grupa " + g + ": broj kola " + kStaro.Value.ToString("0", sr) + " → " + kNovo.Value.ToString("0", sr) + " (tačno dvostruko), a spisak kola ima " + ns + " – isti list sabran dvaput";
@@ -1783,7 +1787,7 @@ OUTPUT INSERTED.ID VALUES (@mid, @uid, @san, @pos, @nas, @pri, @ime, @h, @tip, @
         /// <summary>v3.3.13 (A / Z1): broj SVIH stavki (ne različitih kola) aktivnih teretnica grupe – veći od broja različitih kola = ista kola dva puta.</summary>
         private int? StavkiAktivnihTeretnica(int jobId, int grupa)
         {
-            var x = Skalar("SELECT NULLIF(COUNT(*), 0) FROM planiranje.tmpTeretnicaStavke s JOIN planiranje.tmpTeretnica t ON t.ID = s.BrojTeretnice WHERE t.JobID = @j AND ISNULL(t.Grupa, 1) = @g AND ISNULL(s.Otkacena, 0) = 0"
+            var x = Skalar("SELECT NULLIF(COUNT(s.BrojKola), 0) FROM planiranje.tmpTeretnicaStavke s JOIN planiranje.tmpTeretnica t ON t.ID = s.BrojTeretnice WHERE t.JobID = @j AND ISNULL(t.Grupa, 1) = @g AND ISNULL(s.Otkacena, 0) = 0"
                            + (ImaZamenjena() ? " AND ISNULL(t.Zamenjena, 0) = 0" : ""), "@j", jobId, "@g", (byte)grupa);
             return x == null || x is DBNull ? (int?)null : Convert.ToInt32(x);
         }
@@ -2564,6 +2568,10 @@ GROUP BY t.ID, t.JobID ORDER BY COUNT(*) DESC, t.ID DESC";
             {
                 var obrisana = new HashSet<string>(Kolona("SELECT Napomena FROM planiranje.tmpJobsIstorija WHERE JobID = @j AND Razlog = 'RUCNO' AND Napomena LIKE @n", "@j", jobId.Value, "@n", Saobracaj.Common.TmpTeretnicaRucno.OznakaObrisana + "%")
                     .Select(KoloRucnoObrisano).Where(x => x != null));
+                // code-review 3.3.13: kolo koje je i dalje u aktivnoj teretnici posla nije obrisano (korisnik je obrisao samo dupli red) – ostaje na spisku
+                if (obrisana.Count > 0)
+                    obrisana.ExceptWith(Kolona("SELECT s.BrojKola FROM planiranje.tmpTeretnicaStavke s JOIN planiranje.tmpTeretnica t ON t.ID = s.BrojTeretnice WHERE t.JobID = @j AND s.BrojKola IS NOT NULL"
+                                               + (ImaZamenjena() ? " AND ISNULL(t.Zamenjena, 0) = 0" : ""), "@j", jobId.Value).Select(BrojKolaUic.Cifre));
                 var vracena = s.Kola.Where(k => obrisana.Contains(BrojKolaUic.Cifre(k.Broj))).ToList();
                 if (vracena.Count > 0 && vracena.Count < s.Kola.Count)
                 {

@@ -568,7 +568,8 @@ namespace Saobracaj.Agent.CimProvera.Radionica
                     if (tip == "ETA" || tip == "ETD")
                     {
                         var deo = DeoRecenice(rec, m.Index);
-                        if (deo.Length < rec.Length && Vreme(deo, datumMaila, zona) is var vd && vd.Item2.Length > 0) (vremeD, vremeTekstD) = vd;
+                        // v3.3.13 (D8): deo bez sata ne preuzima vreme rečenice koja ima sat („… Szabadka 2026.11.20.-án / 10:00“ – „ / “ deli datum i sat)
+                        if (deo.Length < rec.Length && Vreme(deo, datumMaila, zona) is var vd && vd.Item2.Length > 0 && (ImaSat(vd.Item2) || !ImaSat(vremeTekst))) (vremeD, vremeTekstD) = vd;
                         // v3.3.13 (D8, UID 3519 „ETD Herne 14.12. 15:00 / ETA Decin 15.12. 05:00“): mesto iz istog dela rečenice – ETA ne preuzima mesto ETD-a
                         if (deo.Length < rec.Length && Mesto(deo) is var md && md.Length > 0 && md != mesto)
                         {

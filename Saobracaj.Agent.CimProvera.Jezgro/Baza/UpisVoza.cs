@@ -1466,9 +1466,10 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
                     {
                         ishod.Interno.Add("Posao " + (id?.ToString() ?? "nov") + ": nacrt zamenjen konačnim listom (" + tl[stari].BrojKola + " → " + z.BrojKola + " kola) – " + l.Oznaka
                                           + " (r62) zamenjuje raniji list bez r62 iste vrste i istog dana (odluka 14.12., O1).");
-                        // kola i mase nacrta se ne prenose u konačni list
-                        if (z.Kola.Count == 0 && tl[stari].Kola.Count > 0 && z.BrojKola != tl[stari].BrojKola) tl[stari].Kola = new List<string>();
-                        if (z.BrojKola > 0) tl[stari].BrojKola = z.BrojKola;
+                        // kola i mase nacrta se ne prenose u konačni list (code-review 3.3.13: ni mase ni broj kola kada ih konačni list nema)
+                        tl[stari].Kola = new List<string>();
+                        tl[stari].BrojKola = z.BrojKola;
+                        tl[stari].Neto = null; tl[stari].Tara = null; tl[stari].Bruto = null; tl[stari].R25 = null;
                     }
                     // v3.0: ono što nova kopija nema (mase, broj kola, kola, referenca) ostaje iz ranijeg zapisa
                     if (tl[stari].GrupaPosla == z.GrupaPosla) verzije.Add(z.Kljuc);

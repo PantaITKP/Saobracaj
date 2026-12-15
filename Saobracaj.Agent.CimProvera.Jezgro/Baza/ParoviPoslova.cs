@@ -751,6 +751,12 @@ namespace Saobracaj.Agent.CimProvera.Baza
 
         private bool SaProveromKola(int keep, int drop, string opis, IshodUpisa ishod, Action spoji)
         {
+            // code-review 3.3.13 (C3): par koji je korisnik odbio (OdbijeniParovi) se ne spaja ni po pravilu 1.1.1 ni kao tranzit
+            if (Pravila.PragoviSigurnosti.OdbijenPar(keep, drop))
+            {
+                ishod.Napomene.Add("par " + Math.Min(keep, drop) + " + " + Math.Max(keep, drop) + " odbijen odlukom korisnika – nije spojen");
+                return false;
+            }
             var nInt = ishod.Interno.Count; var nPro = ishod.Promene.Count; var nIzm = ishod.IzmenjenihPoslova; var nSp = ishod.SpajanjaParova.Count;
             var biloNovi = noviPosloviMaila.Contains(drop); int? grDok = grupaDokumenata.TryGetValue(drop, out var gd) ? gd : (int?)null;
             Izvrsi("SAVE TRANSACTION par_spajanje");
