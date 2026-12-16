@@ -711,8 +711,9 @@ namespace Saobracaj.Agent.CimProvera.Pravila
             }
             // v3.3.14 (A2, UID 3784 / 3807 – nacrt CIM 26G750): list pre overe (r62 prazna) na kome je KP prvi prevoznik u Srbiji je KP tovarni list
             // izričit režim („spoljni“ / „kp“) ima prednost: KP prvi prevoznik se računa samo u režimu auto
-            KpPrvi = (u.RezimKp ?? "auto").ToLowerInvariant() == "auto" && Provere.KpPrviPrevoznik(c, p.Kp);
-            if (KpPrvi) Kp = true;
+            // v3.4.0 (A1 – O1, odluka korisnika 16.12.): A2 vraćen – list pre overe sa KP kao prvim prevoznikom NIJE KP tovarni list;
+            // izveštaj ide pošiljaocu (UID 3784 – R62 GREŠKA), a interno ostaje samo list sa r62 KP-a (UID 3807). Provere.KpPrviPrevoznik ostaje za kasniju odluku.
+            KpPrvi = false;
         }
 
         /// <summary>

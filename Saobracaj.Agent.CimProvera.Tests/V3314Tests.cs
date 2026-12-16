@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -74,17 +74,15 @@ namespace Saobracaj.Agent.CimProvera.Tests
         // ------------------------------------------------------------------------------------------- A2 – N10: KP prvi prevoznik = KP list i pre overe
 
         [TestMethod, TestCategory("V3314")]
-        public void A2_UID_3784_nacrt_gde_je_KP_prvi_prevoznik_je_KP_list_interno()
+        public void A2_UID_3784_vracen_u_340_list_pre_overe_ide_posiljaocu_sa_R62_greskom()
         {
+            // v3.4.0 (A1 – O1): A2 iz 3.3.14 vraćen – KP prvi prevoznik ne čini list KP-ovim; izveštaj pošiljaocu, prazna r62 = GREŠKA (B7)
             var i = Procitaj(3784, posiljalac: "stefan.janjic@eurologsystem.rs");
             Assert.AreEqual(1, i.Provera.Listovi.Count);
             var l = i.Provera.Listovi[0];
-            Assert.IsTrue(l.KpPrvi, "KP je prvi prevoznik (Subotica, Transport in SRB: 3212)");
-            Assert.AreEqual(Izvestaj.RazlogKp, Izvestaj.RazlogInternog(i.Provera, null), "kao UID 3807 – interni izveštaj, ne pošiljaocu");
-            var kp7 = l.Nalazi.Where(n => n.Pravilo == "KP7-PLATILAC").ToList();
-            Assert.IsTrue(kp7.All(n => n.Tezina != Tezina.Greska), "KP7-PLATILAC na KP listu je info (kao 3807): " + string.Join("; ", kp7.Select(n => n.Tezina)));
-            var r62 = l.Nalazi.Where(n => n.Pravilo == "R62").ToList();
-            Assert.IsTrue(r62.All(n => n.Tezina != Tezina.Greska), "prazna r62 na listu pre overe – napomena „posle overe“");
+            Assert.IsFalse(l.KpPrvi);
+            Assert.AreNotEqual(Izvestaj.RazlogKp, Izvestaj.RazlogInternog(i.Provera, null), "3784 ide pošiljaocu");
+            Assert.IsTrue(l.Nalazi.Any(n => n.Pravilo == "R62" && n.Tezina == Tezina.Greska), "prazna r62 je GREŠKA: " + string.Join("; ", l.Nalazi.Select(n => n.Pravilo + ":" + n.Tezina)));
         }
 
         // ------------------------------------------------------------------------------------------- A5 – N1/N9: oznaka voza grupe 2

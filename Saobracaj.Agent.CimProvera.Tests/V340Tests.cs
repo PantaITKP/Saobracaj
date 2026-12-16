@@ -10,7 +10,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
     [TestClass]
     public partial class V340Tests
     {
-        // ------------------------------------------------------------------ P1 (R-L498): teretnica ranijeg obrta se ne premešta (UID 3876 → 6705)
+        // ------------------------------------------------------------------ P1 (R-L499): teretnica ranijeg obrta se ne premešta (UID 3876 → 6705)
 
         [TestMethod, TestCategory("V340")]
         public void P1_teretnica_odlaska_ne_prelazi_na_dolazak_sledeceg_obrta()
@@ -41,7 +41,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
                 "nepoznat broj kola starog lista nije dokaz da teretnica pripada novom poslu");
         }
 
-        // ------------------------------------------------------------------ P2 (R-L499 / R-L500): VDD nije spisak kola; prateći dokumenti pošiljke idu u posao
+        // ------------------------------------------------------------------ P2 (R-L500 / R-L501): VDD nije spisak kola; prateći dokumenti pošiljke idu u posao
 
         [TestMethod, TestCategory("V340")]
         public void P2_VDD_UID_3882_je_izvozna_deklaracija_a_ne_spisak_kola()
@@ -52,7 +52,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.IsFalse(docs.Any(d => d.Tip == Model.TipDokumenta.SpisakKola), "VDD (vývozní doprovodný doklad) nije spisak kola: " + string.Join(" | ", i.OpisPriloga));
         }
 
-        // ------------------------------------------------------------------ F0.6 (R-L502): transakcija vraćena na serveru bez uzroka se ponavlja (UID 3841)
+        // ------------------------------------------------------------------ F0.6 (R-L503): transakcija vraćena na serveru bez uzroka se ponavlja (UID 3841)
 
         [TestMethod, TestCategory("V340")]
         public void F06_vracena_transakcija_bez_uzroka_je_privremena_greska()
@@ -75,7 +75,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.IsFalse(ProveraFoldera.ServerObradjuje(new List<string>()));
         }
 
-        // ------------------------------------------------------------------ P3 (R-L501): CIT 7 po broju voza iz imena fajla (UID 3906)
+        // ------------------------------------------------------------------ P3 (R-L502): CIT 7 po broju voza iz imena fajla (UID 3906)
 
         [TestMethod, TestCategory("V340")]
         public void P3_broj_voza_iz_imena_CIT7()
@@ -99,6 +99,16 @@ namespace Saobracaj.Agent.CimProvera.Tests
         public void P2_prateci_dokumenti_su_ostalo_T1_i_carinski_ne_spisak_ni_CIT7()
         {
             CollectionAssert.AreEquivalent(new[] { "OSTALO", "T1", "JCI" }, UpisUBazu.TipoviPratecih);
+        }
+
+        // ------------------------------------------------------------------------------------------- A1 – O1: vraćen A2 iz 3.3.14
+
+        [TestMethod, TestCategory("V340")]
+        public void A1_UID_3807_list_sa_r62_KP_ostaje_interni()
+        {
+            var i = V3314Tests.Procitaj(3807, posiljalac: "office@evroline.rs");
+            Assert.IsTrue(i.Provera.Listovi.Count >= 1);
+            Assert.AreEqual(Izvestaj.RazlogKp, Izvestaj.RazlogInternog(i.Provera, null), "r62 72 … 3212 – KP tovarni list, interno");
         }
     }
 }
