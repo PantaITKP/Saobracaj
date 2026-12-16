@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -234,6 +234,10 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.IsFalse(Baza.UpisUBazu.ProlazVanSrbije(new Radionica.Dogadjaj { Tip = "ETA", MestoTekst = "X", MestoID = 999 }, drz), "država nepoznata – ne menja se");
             Assert.IsFalse(Baza.UpisUBazu.ProlazVanSrbije(new Radionica.Dogadjaj { Tip = "ETA" }, drz), "bez mesta");
             Assert.IsFalse(Baza.UpisUBazu.ProlazVanSrbije(new Radionica.Dogadjaj { Tip = "DOLAZAK", MestoTekst = "Rajka" }, drz));
+            // zlatni skup 3322 (UID 130): odredište pošiljke nije prolaz – ETA ostaje ETA
+            Assert.IsTrue(Baza.UpisUBazu.OdredisteMaila("Ghergani", "RE: ROT/026/26 - NHM 7302 - 26° train of rails 108 mt - EXCEPTIONAL TRANSPORT - destination Ghergani"));
+            Assert.IsFalse(Baza.UpisUBazu.OdredisteMaila("Rajka", "expected arrival of the train at Rajka station 15:00, destination Novi Sad"));
+            Assert.IsFalse(Baza.UpisUBazu.OdredisteMaila("", "destination Ghergani"));
         }
     
         // ------------------------------------------------------------------------------------------- D8 – dozvola nije tovarni list (UID 3711 / 3726, R-L465)

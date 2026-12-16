@@ -880,7 +880,7 @@ AND Kreirano >= DATEADD(day, -@dana, SYSDATETIME())" + Iz(), "@j", id, "@v", p.B
             {
                 // v3.3.14 (D1, N2 – UID 3684 „expected arrival … at Rajka station 15:00“): ETA na stanici van mreže Srbije (ili mesta koje nije u šifarniku)
                 // je prolaz voza, ne ETA posla – OSTALO_VAZNO „prolaz: Rajka – ETA …“ (#145)
-                if (ProlazVanSrbije(d, id => sif?.Stanice.FirstOrDefault(x => x.Id == id)?.Drzava))
+                if (ProlazVanSrbije(d, id => sif?.Stanice.FirstOrDefault(x => x.Id == id)?.Drzava) && !OdredisteMaila(d.MestoTekst, m.Naslov + "\n" + m.Telo))
                 {
                     d.Vrednost = PodaciPosla.Skrati(("prolaz: " + d.MestoTekst + " – ETA " + (d.VremeTekst ?? "") + (string.IsNullOrEmpty(d.Vrednost) ? "" : "; " + d.Vrednost)).Trim(), 200);
                     d.Tip = "OSTALO_VAZNO";
@@ -927,6 +927,17 @@ VALUES (@j, @d, @t, @mid, @m, @vr, @vt, @z, @v, @r, @jez, @p" + (saGrupom ? ", @
         /// </summary>
         // v3.3.10 (E5, UID 3123 „confirm take over in Subotica, 13.12 at 02:00“): predložena predaja / događaj niske pouzdanosti (< 60) ne menja polje.
         /// <summary>v3.3.14 (D1, R-L464): ETA sa imenovanim mestom koje nije stanica mreže Srbije (strana ili nepoznata stanica) – prolaz, ne ETA posla. Čista funkcija.</summary>
+        /// <summary>
+        /// v3.3.14 (zlatni skup 3322, UID 130 „destination Ghergani“ – ETA Ghergani 17.12. veče): mesto koje mail navodi kao odredište pošiljke
+        /// („destination X“, „Bestimmung X“, „odredište X“, „uputna X“) nije prolaz na putu (D1 važi za granice na putu, Rajka) – ETA ostaje ETA. Čista funkcija.
+        /// </summary>
+        internal static bool OdredisteMaila(string mesto, string tekst)
+        {
+            var m = Provere.N(mesto ?? "").Trim();
+            if (m.Length < 3) return false;
+            return Regex.IsMatch(" " + Provere.N(tekst ?? "") + " ", @"(?:destination|destinatie|destinatia|bestimmung\w*|odrediste|uputna(?: stanica)?|do stanice)\s*:?\s*(?:station\s+|statia\s+)?" + Regex.Escape(m) + @"\b");
+        }
+
         internal static bool ProlazVanSrbije(Radionica.Dogadjaj d, Func<int, string> drzava) =>
             d != null && d.Tip == "ETA" && !string.IsNullOrWhiteSpace(d.MestoTekst)
             && (!d.MestoID.HasValue ? StranoMestoUTekstu(d.MestoTekst)
