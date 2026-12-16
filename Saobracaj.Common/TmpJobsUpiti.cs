@@ -30,6 +30,12 @@ namespace Saobracaj.Common
         /// <summary>v3.3.7 (K2): ETA po pravcu – ETA1 (dolazak), ETA2 (odlazak); ETD na relaciji se više ne prikazuje na formi (kolona ostaje).</summary>
         public static readonly string[] KoloneEta = { "ETA1", "ETA2" };
 
+        /// <summary>v3.3.14.1 (B1/B3 – OP_932): utovarno mesto po pravcu – „X (u.m. Y)“ → stanica X, utovarno mesto Y (šifra iz OP_Stanice ili tekst kada ga nema u šifarniku).</summary>
+        public static readonly string[] KoloneUtovarnogMesta = { "UtovarnoMesto1ID", "UtovarnoMesto1Tekst", "UtovarnoMesto2ID", "UtovarnoMesto2Tekst" };
+
+        /// <summary>v3.3.14.1: kolone OP_932 postoje (ne-NULL = postoje).</summary>
+        public const string SqlImaOp932 = "SELECT COL_LENGTH('planiranje.tmpJobs', 'UtovarnoMesto1ID') AS d";
+
         /// <summary>v3.3.6 (O): napomena korisnika po pravcu – agent je nikad ne piše; korisnik je unosi na formi.</summary>
         public static readonly string[] KoloneNapomeneKorisnika = { "NapomenaKorisnika1", "NapomenaKorisnika2" };
         public const int NajduzaNapomenaKorisnika = 1000;
@@ -48,7 +54,10 @@ namespace Saobracaj.Common
         public static string[] RucneKolone(bool imaPartnere, bool imaNapomenuKorisnika) => RucneKolone(imaPartnere, imaNapomenuKorisnika, false);
 
         /// <summary>v3.3.7 (K2): i ETA po pravcu (OP_931), kada kolone postoje.</summary>
-        public static string[] RucneKolone(bool imaPartnere, bool imaNapomenuKorisnika, bool imaEta)
+        public static string[] RucneKolone(bool imaPartnere, bool imaNapomenuKorisnika, bool imaEta) => RucneKolone(imaPartnere, imaNapomenuKorisnika, imaEta, false);
+
+        /// <summary>v3.3.14.1 (B3): i utovarno mesto po pravcu (OP_932), kada kolone postoje – ručna izmena se beleži kao ostala ručna polja.</summary>
+        public static string[] RucneKolone(bool imaPartnere, bool imaNapomenuKorisnika, bool imaEta, bool imaUtovarnoMesto)
         {
             var l = new List<string>
             {
@@ -60,6 +69,7 @@ namespace Saobracaj.Common
             if (imaPartnere) l.AddRange(KolonePartneraGrupa);
             if (imaNapomenuKorisnika) l.AddRange(KoloneNapomeneKorisnika);
             if (imaEta) l.AddRange(KoloneEta);
+            if (imaUtovarnoMesto) l.AddRange(KoloneUtovarnogMesta);
             return l.ToArray();
         }
 
@@ -93,8 +103,15 @@ namespace Saobracaj.Common
 
         /// <summary>v3.3.11 (K3): sa OP_922 (StanjeGrupe1/2) i kolona [Stanje] (vidi <see cref="OpisStanja"/>), filter @ceka (1 = samo poslovi iz najave koji čekaju dokumentaciju)
         /// i skrivena kolona [PripojenSifra] (posao kome je pripojen – forma otvara taj posao).</summary>
-        public static string ListaJobs(bool imaIzvor, bool imaPartnere, bool imaOp929, bool imaOp931, bool imaGrupe)
+        public static string ListaJobs(bool imaIzvor, bool imaPartnere, bool imaOp929, bool imaOp931, bool imaGrupe) => ListaJobs(imaIzvor, imaPartnere, imaOp929, imaOp931, imaGrupe, false);
+
+        /// <summary>v3.3.14.1 (B3 – OP_932): i kolone „Utovarno mesto 1“ / „Utovarno mesto 2“ (naziv iz OP_Stanice, inače tekst) posle stanica.</summary>
+        public static string ListaJobs(bool imaIzvor, bool imaPartnere, bool imaOp929, bool imaOp931, bool imaGrupe, bool imaUtovarnoMesto)
         {
+            string um = !imaUtovarnoMesto ? "" :
+                "ISNULL(RTRIM(um1.Naziv), j.UtovarnoMesto1Tekst) AS [Utovarno mesto 1], ISNULL(RTRIM(um2.Naziv), j.UtovarnoMesto2Tekst) AS [Utovarno mesto 2], ";
+            string umSpoj = !imaUtovarnoMesto ? "" :
+                "LEFT JOIN planiranje.OP_Stanice um1 ON um1.ID = j.UtovarnoMesto1ID LEFT JOIN planiranje.OP_Stanice um2 ON um2.ID = j.UtovarnoMesto2ID ";
             string stanje = !imaGrupe ? "" :
                 ", CASE WHEN j.StanjeGrupe1 = N'NAJAVLJENO' OR j.StanjeGrupe2 = N'NAJAVLJENO' THEN N'iz najave – mail (čeka dokumentaciju)' " +
                 "WHEN j.StanjeGrupe1 = N'PRIPOJEN' OR j.StanjeGrupe2 = N'PRIPOJEN' THEN N'pripojen' " +
@@ -112,7 +129,7 @@ namespace Saobracaj.Common
             return
                 "SELECT j.ID AS Sifra, " +
                 "ISNULL(RTRIM(pl.PaNaziv), N'? ' + NULLIF(fpl.TekstIzDokumenta, N'')) AS Platilac, ISNULL(RTRIM(s1.Naziv), N'? ' + NULLIF(fs1.TekstIzDokumenta, N'')) AS [Stanica 1], " +
-                "RTRIM(s2.Naziv) AS [Stanica 2], ISNULL(RTRIM(s3.Naziv), N'? ' + NULLIF(fs3.TekstIzDokumenta, N'')) AS [Stanica 3], j.ETD, RTRIM(st.Opis) AS Status, " +
+                "RTRIM(s2.Naziv) AS [Stanica 2], ISNULL(RTRIM(s3.Naziv), N'? ' + NULLIF(fs3.TekstIzDokumenta, N'')) AS [Stanica 3], " + um + "j.ETD, RTRIM(st.Opis) AS Status, " +
                 partneri +
                 "j.Referenca AS [Referenca], j.Verzija, " + (imaIzvor ? "j.Izvor" : "N'Agent'") + " AS Izvor, j.Kreirano " +
                 (imaOp929 ? ", CASE WHEN j.IzmenjenoPosleNajave1 IS NOT NULL OR j.IzmenjenoPosleNajave2 IS NOT NULL THEN N'da' ELSE N'' END AS [Posle najave], " +
@@ -124,7 +141,7 @@ namespace Saobracaj.Common
                 "LEFT JOIN dbo.Partnerji pl ON pl.PaSifra = j.PlatilacID " +
                 "LEFT JOIN planiranje.OP_Stanice s1 ON s1.ID = j.Stanica1ID LEFT JOIN planiranje.OP_Stanice s2 ON s2.ID = j.Stanica2ID LEFT JOIN planiranje.OP_Stanice s3 ON s3.ID = j.Stanica3ID " +
                 "LEFT JOIN planiranje.OP_Stanice so ON so.ID = j.OtpravnaID LEFT JOIN planiranje.OP_Stanice su ON su.ID = j.UputnaID " +
-                "LEFT JOIN dbo.StatusVoza st ON st.ID = j.Status " +
+                "LEFT JOIN dbo.StatusVoza st ON st.ID = j.Status " + umSpoj +
                 Poreklo("fpl", "PlatilacID") + Poreklo("fs1", "Stanica1ID") + Poreklo("fs3", "Stanica3ID") +
                 spojevi +
                 "WHERE j.Kreirano >= @od AND j.Kreirano < @do " +

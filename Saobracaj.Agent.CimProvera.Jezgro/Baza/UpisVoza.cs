@@ -1613,6 +1613,24 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
                         zbir.Poreklo.Add(new PoljePorekla { Kolona = kol, Vrednost = null, Tekst = pn.Tekst, Rubrika = pn.Rubrika, Pouzdanost = 0, Kandidati = pn.Kandidati, Fajl = pn.Fajl });
                     }
                 }
+            // v3.3.14.1 (B2, OP_932): utovarno mesto lista → kolona pravca (UtovarnoMesto1/2 ID ili Tekst); upisano se ne menja (kasniji dokument popunjava prazno),
+            // ručno uneto štiti PrimeniPromene
+            if (ImaKolonu("tmpJobs", "UtovarnoMesto1ID"))
+            {
+                var gUm = smer == 2 ? 2 : 1;
+                string kUmId = "UtovarnoMesto" + gUm + "ID", kUmT = "UtovarnoMesto" + gUm + "Tekst";
+                var biloUm = staroZaglavlje != null && ((staroZaglavlje.TryGetValue(kUmId, out var um0) && um0 is int) || (staroZaglavlje.TryGetValue(kUmT, out var um1) && um1 is string ums && ums.Trim().Length > 0));
+                if (!biloUm)
+                    foreach (var lUm in voz.Listovi.Where(x => !odstupaju.Contains(x) && kljuceviGrupe.Contains(x.KljucTl)).OrderByDescending(x => x == glavni))
+                    {
+                        var poUm = lUm.P.Poreklo.FirstOrDefault(x => x.Kolona == "UtovarnoMestoID" && x.Vrednost != null) ?? lUm.P.Poreklo.FirstOrDefault(x => x.Kolona == "UtovarnoMestoTekst" && x.Vrednost != null);
+                        if (poUm == null) continue;
+                        var kolUm = poUm.Kolona == "UtovarnoMestoID" ? kUmId : kUmT;
+                        zbir.V[kolUm] = poUm.Vrednost;
+                        zbir.Poreklo.Add(new PoljePorekla { Kolona = kolUm, Vrednost = poUm.Vrednost, Tekst = poUm.Tekst, Rubrika = poUm.Rubrika, Pouzdanost = poUm.Pouzdanost, Kandidati = poUm.Kandidati, Fajl = poUm.Fajl });
+                        break;
+                    }
+            }
             // Stanica2 iz bilo kog lista voza
             if ((!zbir.V.ContainsKey("Stanica2ID") || zbir.V["Stanica2ID"] == null) && !(staroZaglavlje != null && staroZaglavlje.TryGetValue("Stanica2ID", out var s2s) && s2s is int)
                 && voz.Listovi.Where(x => !odstupaju.Contains(x)).Select(x => x.P.Poreklo.FirstOrDefault(po => po.Kolona == "Stanica2ID" && po.Vrednost != null)).FirstOrDefault(x => x != null) is PoljePorekla s2)
@@ -2311,7 +2329,14 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
                     var dolazak = grupaC7 == 1 && (zapisC7 == null ? stari["VrstaPosla"] as string != "TRANZIT" : zapisC7.VrstaLista == "DOLAZAK");
                     if (dolazak && kraj)
                     {
-                        var s2 = PosaoIzDokumenata.Stanica2(pk, st.Id, ("CIT 7 r10", tekst)) ?? st;
+                        // v3.3.14.1 (B2): „X (u.m. Y)“ u Box 10 – Stanica2 = nova uputna X, Y ide u utovarno mesto pravca 1 (samo kada je prazno)
+                        var s2 = st;
+                        if (ImaKolonu("tmpJobs", "UtovarnoMesto1ID") && !(stari["UtovarnoMesto1ID"] is int) && string.IsNullOrWhiteSpace(stari["UtovarnoMesto1Tekst"] as string)
+                            && PosaoIzDokumenata.UtovarnoMestoPravca(pk, ("CIT 7 r10", tekst)) is PosaoIzDokumenata.UtovarnoMestoNalaz umC7)
+                        {
+                            if (umC7.Mesto != null) { p.Postavi("UtovarnoMesto1ID", umC7.Mesto, "CIT 7 " + umC7.Rubrika, c7.Fajl); samoKolone.Add("UtovarnoMesto1ID"); }
+                            else { p.Postavi("UtovarnoMesto1Tekst", umC7.Y, umC7.Izvorni, "CIT 7 " + umC7.Rubrika, 70, "", c7.Fajl); samoKolone.Add("UtovarnoMesto1Tekst"); }
+                        }
                         if (s2.Id.HasValue && !(stari["Stanica2ID"] is int s2s && s2s == s2.Id.Value))
                         {
                             p.Postavi("Stanica2ID", s2, "CIT 7 r10/r12 (dolazak: nova uputna = Stanica2)", c7.Fajl);

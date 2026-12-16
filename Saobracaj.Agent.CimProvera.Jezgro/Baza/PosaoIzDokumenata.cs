@@ -164,7 +164,12 @@ namespace Saobracaj.Agent.CimProvera.Baza
             "VrstaPosla", "StanjeGrupe1", "StanjeGrupe2",
             // v3.3.0 (H3, OP_928): pošiljalac (r1) i primalac (r4) po grupi – Partnerji.PaSifra
             "PosiljalacID1", "PosiljalacID2", "PrimalacID1", "PrimalacID2",
+            // v3.3.14.1 (B1/B2, OP_932): utovarno mesto po pravcu
+            "UtovarnoMesto1ID", "UtovarnoMesto2ID", "UtovarnoMesto1Tekst", "UtovarnoMesto2Tekst",
         };
+
+        /// <summary>v3.3.14.1 (OP_932): kolone utovarnog mesta po pravcu – bez njih u bazi se ne upisuju.</summary>
+        public static readonly string[] KoloneUtovarnogMesta = { "UtovarnoMesto1ID", "UtovarnoMesto2ID", "UtovarnoMesto1Tekst", "UtovarnoMesto2Tekst" };
 
         /// <summary>v3.3.0 (H3): kolone pošiljaoca i primaoca po grupi (OP_928) – bez njih u bazi se ne upisuju.</summary>
         public static readonly string[] KolonePartnera = { "PosiljalacID1", "PosiljalacID2", "PrimalacID1", "PrimalacID2" };
@@ -682,9 +687,16 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 if (!ulaz.Id.HasValue || !pk.JeGranicna(ulaz.Id.Value)) ulaz = Granica(pk, tekstovi, Zemlja(pre ?? (iKp < 0 && put.Count > 0 ? put[put.Count - 1] : null)), ulaz);
                 p.Postavi("Stanica1ID", NesigurnaTackaPredaje(pk, ulaz), "r57/r13 (preuzimanje od prethodnog prevoznika)", fajl);
             }
-            // Stanica2: utovarno mesto („u.m. Kukujevci“, „Beograd Ranžirna (Ostružnica)“) kada nije otpravna stanica
-            var st2 = Stanica2(pk, otp.Id, ("r16", T(c.R16)), ("r16", c.R16?.Mesto), ("naslov maila", naslovMaila), ("ime fajla", System.IO.Path.GetFileNameWithoutExtension(fajl)));
-            if (st2 != null) p.Postavi("Stanica2ID", st2, "utovarno mesto", fajl);
+            // v3.3.14.1 (B2, korisnik 16.12.): „X (u.m. Y)“ – stanica pravca je X (otpravna / uputna), Y je utovarno mesto pravca (posebno polje, ne Stanica2).
+            // Dolazak: r10 (uputna), odlazak: r16 (otpravna), domaći: r16 pa r10; uz to naslov maila i ime fajla.
+            Pogodak st2 = null;
+            {
+                var izvUm = new List<(string, string)>();
+                if (polazi) { izvUm.Add(("r16", T(c.R16))); izvUm.Add(("r16", c.R16?.Mesto)); }
+                if (zavrsava) { izvUm.Add(("r10", T(c.R10))); izvUm.Add(("r10", c.R10?.Stanica)); }
+                izvUm.Add(("naslov maila", naslovMaila)); izvUm.Add(("ime fajla", System.IO.Path.GetFileNameWithoutExtension(fajl)));
+                if ((polazi || zavrsava) && UtovarnoMestoPravca(pk, izvUm.ToArray()) is UtovarnoMestoNalaz um) PostaviUtovarnoMesto(p, um, fajl);
+            }
             if (zavrsava && kodDo != null && (!up.Id.HasValue || up.Id == kodDo.Id)) p.Postavi("Stanica3ID", kodDo, "r57 (šifra kraja deonice KP)", fajl);
             else if (zavrsava) p.Postavi("Stanica3ID", up, "r10/r12 (voz se završava u Srbiji)", fajl);
             else if (kodDo != null) p.Postavi("Stanica3ID", kodDo, "r57 (šifra kraja deonice KP)", fajl);
@@ -1372,6 +1384,97 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 return (st, um.tekst);
             }
             return null;
+        }
+
+        /// <summary>v3.3.14.1 (B2): nalaz utovarnog mesta – Mesto (OP_Stanice) ili samo tekst Y; X = stanica ispred „u.m.“ (prazno = „samo u.m. bez stanice“).</summary>
+        internal sealed class UtovarnoMestoNalaz
+        {
+            public Pogodak Mesto; public string Y = ""; public string X = ""; public string Izvorni = ""; public string Rubrika = ""; public bool BezStanice; public bool SaUm;
+        }
+
+        private const string RecUm = @"[\p{L}][\p{L}\.\-]*";
+        // „X (u.m. Y)“, „X (U M Y)“, „X (um Y)“, „X (utovarno mesto Y)“, „X (Y)“ – zagrada (OCR: „}“ umesto „)“)
+        private static readonly Regex UmZagradaRx = new Regex(@"(?i)(?<x>" + RecUm + @"(?:[ \t]+" + RecUm + @"){0,3})[ \t]*\([ \t]*(?<um>(?:(?<![\p{L}])u[ \t]?\.?[ \t]?m\b\.?|у[ \t]?\.?[ \t]?м\.?|utovarn\p{L}*(?:[ \t]+mest\p{L}*)?)[ \t]*:?)?[ \t]*(?<y>[\p{L}][\p{L} \t\.\-]{1,40}?)[ \t]*[\)\}]", RegexOptions.Compiled);
+        // „X u.m. Y“, „X um Y“ bez zagrade (u tekstu maila samo sa tačkom – „um“ je i nemačka reč)
+        private static readonly Regex UmBezZagradeRx = new Regex(@"(?i)(?:(?<x>" + RecUm + @"(?:[ \t]+" + RecUm + @"){0,3}?)[ \t,]+)?(?<![\p{L}])(?<!\([ \t]*)(?<um>u[ \t]?\.[ \t]?m\b\.?|u[ \t]?m\.|um\b|у[ \t]?\.[ \t]?м\.?|utovarno[ \t]+mesto)[ \t]*:?[ \t]*(?<y>" + RecUm + @"(?:[ \t]+" + RecUm + @"){0,3}?)(?=[ \t]*(?:$|[\r\n\-–,;/\d\)]))", RegexOptions.Compiled | RegexOptions.Multiline);
+
+        /// <summary>v3.3.14.1 (B2): parovi (X, Y, sa „u.m.“) iz teksta; <paramref name="strogo"/> (tekst maila) – „um“ bez tačke se ne prihvata.</summary>
+        internal static List<(string x, string y, bool um)> ParoviUtovarnogMesta(string t, bool strogo)
+        {
+            var l = new List<(string x, string y, bool um)>();
+            t = t ?? "";
+            foreach (Match m in UmZagradaRx.Matches(t))
+            {
+                var um = m.Groups["um"].Success && m.Groups["um"].Value.Trim().Length > 0;
+                if (strogo && um && Regex.IsMatch(m.Groups["um"].Value.Trim(), @"(?i)^um$")) um = true;   // u zagradi „(um Y)“ je jasno
+                l.Add((m.Groups["x"].Value.Trim(), OcistiMesto(m.Groups["y"].Value), um));
+            }
+            foreach (Match m in UmBezZagradeRx.Matches(t))
+            {
+                if (strogo && Regex.IsMatch(m.Groups["um"].Value.Trim(), @"(?i)^um$")) continue;
+                var y = OcistiMesto(m.Groups["y"].Value);
+                if (l.Any(z => string.Equals(z.y, y, StringComparison.OrdinalIgnoreCase))) continue;
+                l.Add((m.Groups["x"].Success ? m.Groups["x"].Value.Trim() : "", y, true));
+            }
+            return l.Where(z => z.y.Length >= 3).ToList();
+        }
+
+        private static string OcistiMesto(string y) => Regex.Replace(y ?? "", @"\s+", " ").Trim(' ', '.', '-', ',', ':');
+
+        /// <summary>v3.3.14.1 (B2): stanica X („Sombor“, „Šid“) iz reči ispred „u.m.“ – najduži pouzdan završetak u Srbiji.</summary>
+        private static Pogodak StanicaIspred(Poklapanje pk, string x)
+        {
+            var reci = Regex.Split((x ?? "").Trim(), @"[ \t]+").Where(r => r.Length > 0).ToArray();
+            for (int i = 0; i < reci.Length; i++)
+            {
+                var deo = string.Join(" ", reci.Skip(i));
+                if (deo.Length < 3) continue;
+                var s = pk.Stanica(deo, null, null, false, new[] { "SRB" }, samoDrzave: new[] { "SRB" });
+                if (s != null && s.Id.HasValue && s.Pouzdanost >= 90) return s;
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// v3.3.14.1 (B2, korisnik 16.12. 09:14): „X (u.m. Y)“ i slični oblici → utovarno mesto Y (OP_Stanice u Srbiji ili tekst); „Beograd Ranžirna (Ostružnica)“ – mesto u
+        /// zagradi bez „u.m.“ samo kada je stanica u Srbiji (granični prelaz nikad: „Kraljevo-Valjevo (Dimitrovgrad gr.)“); samo „Kukujevci“ → nema utovarnog mesta;
+        /// samo „u.m. Y“ bez stanice ispred → Y uz oznaku BezStanice (INTERNO „proveriti“). Prvi izvor koji daje mesto.
+        /// </summary>
+        internal static UtovarnoMestoNalaz UtovarnoMestoPravca(Poklapanje pk, params (string rubrika, string tekst)[] izvori)
+        {
+            foreach (var (rub, t) in izvori)
+            {
+                if (string.IsNullOrWhiteSpace(t)) continue;
+                foreach (var (x, y, um) in ParoviUtovarnogMesta(t, rub == "tekst maila"))
+                {
+                    var st = pk?.Stanica(y, null, null, false, new[] { "SRB" }, samoDrzave: new[] { "SRB" });
+                    var nadjen = st != null && st.Id.HasValue && st.Pouzdanost >= (um ? 90 : PragImenaBezSifre);
+                    if (nadjen && pk.JeGranicna(st.Id.Value)) continue;
+                    if (!um && !nadjen) continue;
+                    var stX = StanicaIspred(pk, x);
+                    if (!um && stX == null) continue;
+                    if (nadjen && stX != null && stX.Id == st.Id) continue;
+                    if (!nadjen && !Regex.IsMatch(y, @"^[\p{L}][\p{L} \.\-]{2,60}$")) continue;
+                    if (nadjen) { st.Tekst = Skrati(t.Trim(), 300); st.Napomena = (st.Napomena.Length > 0 ? st.Napomena + "; " : "") + rub + (um ? " (utovarno mesto)" : " (utovarno mesto u zagradi)"); }
+                    return new UtovarnoMestoNalaz
+                    {
+                        Mesto = nadjen ? st : null, Y = y, X = stX != null ? x : "", Izvorni = Skrati(t.Trim(), 300),
+                        Rubrika = rub + (um ? " (utovarno mesto)" : " (utovarno mesto u zagradi)"), BezStanice = stX == null, SaUm = um,
+                    };
+                }
+            }
+            return null;
+        }
+
+        private static string Skrati(string s, int n) => PodaciPosla.Skrati(s, n);
+
+        /// <summary>v3.3.14.1 (B2): utovarno mesto lista → p.V („UtovarnoMestoID“ / „UtovarnoMestoTekst“, bez broja pravca – upis ga stavlja u kolonu grupe lista).</summary>
+        internal static void PostaviUtovarnoMesto(PodaciPosla p, UtovarnoMestoNalaz um, string fajl)
+        {
+            if (um.Mesto != null) p.Postavi("UtovarnoMestoID", um.Mesto, um.Rubrika, fajl);
+            else p.Postavi("UtovarnoMestoTekst", um.Y, "utovarno mesto „" + um.Y + "“ (nije u šifarniku OP_Stanice) iz: " + um.Izvorni, um.Rubrika, 70, "", fajl);
+            if (um.BezStanice)
+                p.Interno.Add("Samo „u.m. " + um.Y + "“ bez stanice ispred – stanica je upisana kako je agent odredio, utovarno mesto „" + um.Y + "“; proveriti (3.3.14.1).");
         }
 
         private static readonly Regex StanicaSaUmRx = new Regex(@"(?i)^\s*(?<g>[\p{L}][\p{L}\s\.\-]{1,40}?)\s*\(\s*u\s?\.?\s?m\.?\s*(?<u>[\p{L}][\p{L}\s\.\-]{2,40}?)\s*\)", RegexOptions.Compiled);

@@ -8,7 +8,12 @@ namespace Saobracaj.Planiranje.Forme
     {
         // Iste kartice i polja kao frmOPJobs.PrimeniNoviIzgled (isti redosled i nazivi); polja su zaključana.
         private static readonly string[] KoloneOpste = { "ID", "PlatilacID", "OrganizatorID", "TipPrevozaID", "OtpravnaID", "UputnaID", "Status", "Napomena" };
-        private static readonly string[] KoloneRelacija = { "PreuzimaOdID", "PredajeOperateruID", "Stanica1ID", "Stanica2ID", "Stanica3ID", "ETD" };
+        // v3.3.14.1 (B3): i utovarno mesto po pravcu (OP_932) – pored stanica; polja kojih nema (baza bez OP_932) Otkljucaj preskače
+        private static readonly string[] KoloneRelacija = { "PreuzimaOdID", "PredajeOperateruID", "Stanica1ID", "Stanica2ID", "Stanica3ID", "ETD",
+            "UtovarnoMesto1ID", "UtovarnoMesto1Tekst", "UtovarnoMesto2ID", "UtovarnoMesto2Tekst" };
+
+        // v3.3.14.1 (B3): OP_932 – utovarno mesto po pravcu
+        private bool imaUm;
         // v3.3.1 (F1): i pošiljalac/primalac grupe (OP_928) – zaključavaju se i otključavaju dugmetom „Izmeni“ kao ostala polja
         // v3.3.6 (O): i napomena korisnika po pravcu (OP_929)
         private string[] KoloneRobe(int i)
@@ -108,6 +113,13 @@ namespace Saobracaj.Planiranje.Forme
             // v3.3.7 (K2): ETA po pravcu umesto ETD na relaciji (kolona ETD ostaje u bazi, forma je više ne prikazuje); bez OP_931 – ETD kao ranije
             try { imaEta = Saobracaj.Planiranje.Podaci.TmpCimRepo.ImaOp931(); } catch (Exception) { imaEta = false; }
             if (!imaEta) poljaRelacija.Datum("ETD", "ETD", true, true);
+            // v3.3.14.1 (B3): „X (u.m. Y)“ – stanica X, utovarno mesto Y po pravcu: izbor iz šifarnika stanica ili tekst (mesto koga nema u šifarniku)
+            try { imaUm = Saobracaj.Planiranje.Podaci.TmpCimRepo.ImaOp932(); } catch (Exception) { imaUm = false; }
+            if (imaUm)
+                poljaRelacija.Izbor("UtovarnoMesto1ID", "Utovarno mesto – dolazak (1)", true)
+                    .Tekst("UtovarnoMesto1Tekst", "Utovarno mesto 1 – van šifarnika")
+                    .Izbor("UtovarnoMesto2ID", "Utovarno mesto – odlazak (2)", true)
+                    .Tekst("UtovarnoMesto2Tekst", "Utovarno mesto 2 – van šifarnika");
             poljaRoba1.Izbor("NHM1", "NHM 1").BrojPrazno("Bruto1", "Bruto 1 (t)").BrojPrazno("BrojKola1", "Broj kola 1").Izbor("SerijaKola1", "Serija kola 1")
                 .BrojPrazno("Duzina1", "Dužina 1 (m)").BrojPrazno("Neto1", "Neto težina 1 (t)").Tekst("RIDBroj1", "RID broj 1").Tekst("OMBroj1", "OM broj 1");
             poljaRoba2.Izbor("NHM2", "NHM 2").BrojPrazno("Bruto2", "Bruto 2 (t)").BrojPrazno("BrojKola2", "Broj kola 2").Izbor("SerijaKola2", "Serija kola 2")

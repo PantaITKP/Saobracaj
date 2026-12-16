@@ -112,6 +112,12 @@ namespace Saobracaj.Planiranje.Forme
                 poljaRelacija.IzvorIzbora("Stanica1ID", d.Stanice, "Naziv", "ID", true);
                 poljaRelacija.IzvorIzbora("Stanica2ID", d.Stanice, "Naziv", "ID", true);
                 poljaRelacija.IzvorIzbora("Stanica3ID", d.Stanice, "Naziv", "ID", true);
+                // v3.3.14.1 (B3): utovarno mesto po pravcu – isti šifarnik stanica (zasebna kopija liste, da izbor ne pomera druga polja)
+                if (imaUm)
+                {
+                    poljaRelacija.IzvorIzbora("UtovarnoMesto1ID", d.Stanice.Copy(), "Naziv", "ID", true);
+                    poljaRelacija.IzvorIzbora("UtovarnoMesto2ID", d.Stanice.Copy(), "Naziv", "ID", true);
+                }
                 poljaRoba1.IzvorIzbora("NHM1", d.NHM, "Naziv", "ID", true);
                 poljaRoba2.IzvorIzbora("NHM2", d.NHM, "Naziv", "ID", true);
                 poljaRoba1.IzvorIzbora("SerijaKola1", d.SerijeKola, "Naziv", "ID", true);
@@ -542,6 +548,9 @@ namespace Saobracaj.Planiranje.Forme
             ["NapomenaKorisnika1"] = "Napomena – dolazak (1)", ["NapomenaKorisnika2"] = "Napomena – odlazak (2)",
             // v3.3.7 (K2): ETA po pravcu (OP_931)
             ["ETA1"] = "ETA – dolazak", ["ETA2"] = "ETA – odlazak",
+            // v3.3.14.1 (B3): utovarno mesto po pravcu (OP_932)
+            ["UtovarnoMesto1ID"] = "Utovarno mesto – dolazak (1)", ["UtovarnoMesto2ID"] = "Utovarno mesto – odlazak (2)",
+            ["UtovarnoMesto1Tekst"] = "Utovarno mesto 1 – van šifarnika", ["UtovarnoMesto2Tekst"] = "Utovarno mesto 2 – van šifarnika",
         };
 
         // Prazno polje (agent nije pronašao šifru) ostaje prazno; tekst iz dokumenta se prikazuje u boji ispod kartica i polje dobija istu boju okvira.

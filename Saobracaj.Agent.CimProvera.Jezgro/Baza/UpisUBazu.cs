@@ -356,22 +356,10 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 {
                     var dokIst = DokId(sviListovi.FirstOrDefault()?.Dokument?.Fajl);
                     MailUIstoriju(jid, m, dokIst, "PONOVLJEN_MAIL");
-                    // v3.2.7 (odluka korisnika 29.11., 264F): jedini izuzetak – Stanica2 iz „u.m. Y“ u naslovu ili tekstu maila (Y u OP_Stanice), osim kada je ručno
-                    var stari = Red("SELECT OtpravnaID, Stanica2ID FROM planiranje.tmpJobs WHERE ID = @j", "@j", jid);
-                    var otp = stari != null && stari["OtpravnaID"] is int o ? o : (int?)null;
-                    var st2Staro = stari != null && stari["Stanica2ID"] is int s0 ? s0 : (int?)null;
-                    var rucnoS2 = Skalar("SELECT TOP 1 1 FROM planiranje.tmpJobsPolje WHERE JobID = @j AND TeretnicaID IS NULL AND Kolona = 'Stanica2ID' AND RucnoIzmenjeno = 1", "@j", jid) != null;
-                    if (!rucnoS2 && PosaoIzDokumenata.Stanica2IzUm(pk, otp, m.Naslov, m.Telo) is var um && um.HasValue && um.Value.st.Id != st2Staro)
-                    {
-                        var s2 = um.Value.st.Id.Value;
-                        Izvrsi("UPDATE planiranje.tmpJobs SET Stanica2ID = @s, Izmenjeno = SYSDATETIME() WHERE ID = @j", "@s", s2, "@j", jid);
-                        UpisiPoreklo(jid, null, new PoljePorekla { Kolona = "Stanica2ID", Vrednost = s2, Tekst = PodaciPosla.Skrati(um.Value.st.Tekst, 1000), Rubrika = "naslov maila (u.m.)", Pouzdanost = um.Value.st.Pouzdanost }, dokIst);
-                        var t = "Stanica2 iz naslova: u.m. " + um.Value.mesto;
-                        Istorija(jid, null, "Stanica2ID", st2Staro?.ToString(), s2.ToString(), dokIst, "NOVA_VERZIJA_CIM", t);
-                        ishod.Interno.Add("Posao " + jid + ": " + t + " (" + (st2Staro.HasValue ? MestoStanice(st2Staro.Value) + " → " : "") + MestoStanice(s2) + ")");
-                        ishod.Promene.Add("posao " + jid + ": Stanica2ID " + (st2Staro?.ToString() ?? "NULL") + " → " + s2 + " (u.m. iz naslova)");
+                    // v3.2.7 (odluka korisnika 29.11., 264F): jedini izuzetak – „u.m. Y“ u naslovu ili tekstu maila. v3.3.14.1 (B2, 16.12.): Y više nije Stanica2 –
+                    // upisuje se u utovarno mesto pravca (samo prazno i ne ručno), stanica ostaje X
+                    if (UpisiUtovarnoMesto(jid, PosaoIzDokumenata.UtovarnoMestoPravca(pk, ("naslov maila", m.Naslov), ("tekst maila", m.Telo)), dokIst, "NOVA_VERZIJA_CIM", ishod))
                         ishod.IzmenjenihPoslova++;
-                    }
                     else { ishod.IstihPoslova++; ishod.IstiBezIzmene.Add(jid); }
                 }
                 ishod.Napomene.Add("isti tovarni list kao " + m.IstiListKao + ", sadržaj rubrika nepromenjen – posao " + string.Join(", ", poslovIstog) + " se ne menja");
@@ -1697,6 +1685,9 @@ OUTPUT INSERTED.ID VALUES (@mid, @uid, @san, @pos, @nas, @pri, @ime, @h, @tip, @
             // v3.3.0 (H3): baza bez OP_928 – pošiljalac i primalac se ne upisuju
             if (!ImaKolonu("tmpJobs", "PosiljalacID1")) foreach (var k in PosaoIzDokumenata.KolonePartnera) p.V.Remove(k);
             p.V.Remove("PosiljalacID"); p.V.Remove("PrimalacID");
+            // v3.3.14.1 (OP_932): baza bez kolona utovarnog mesta – ne upisuje se; ključevi lista bez pravca nisu kolone
+            if (!ImaKolonu("tmpJobs", "UtovarnoMesto1ID")) foreach (var k in PosaoIzDokumenata.KoloneUtovarnogMesta) p.V.Remove(k);
+            p.V.Remove("UtovarnoMestoID"); p.V.Remove("UtovarnoMestoTekst");
             // v3.2 (tačka 13): u Napomenu samo kratke napomene agenta; tekst maila ide u istoriju (Mail)
             if (id == null)
             {
@@ -3516,12 +3507,33 @@ WHERE t.ID = @t;",
         /// <summary>Stanica2 (utovarno mesto, „u.m. Pančevo Varoš“) iz zaglavlja spiska, imena fajla i naslova maila – kada posao još nema Stanica2.</summary>
         private void Stanica2IzSpiska(int jobId, List<string> tekstovi, int? dokId)
         {
+            // v3.3.14.1 (B2, 16.12.): „X (u.m. Y)“ iz spiska / maila – Y ide u utovarno mesto pravca, Stanica2 se ne menja
+            UpisiUtovarnoMesto(jobId, PosaoIzDokumenata.UtovarnoMestoPravca(pk, tekstovi.Select(x => ("spisak / mail", x)).ToArray()), dokId, "SPISAK_KOLA", null);
+        }
+
+        /// <summary>
+        /// v3.3.14.1 (B2, OP_932): utovarno mesto u postojeći posao – pravac 2 kada je otpravna u Srbiji, a uputna nije (odlazak), inače pravac 1; samo kada je polje pravca
+        /// prazno i nije ručno menjano (kasniji dokument popunjava prazno). Vraća true kada je upisano.
+        /// </summary>
+        private bool UpisiUtovarnoMesto(int jobId, PosaoIzDokumenata.UtovarnoMestoNalaz um, int? dokId, string razlog, IshodUpisa ishod)
+        {
+            if (um == null || !ImaKolonu("tmpJobs", "UtovarnoMesto1ID")) return false;
             var stari = Red("SELECT * FROM planiranje.tmpJobs WHERE ID = @id", "@id", jobId);
-            if (stari["Stanica2ID"] != null) return;
-            var st = PosaoIzDokumenata.Stanica2(pk, stari["OtpravnaID"] as int?, tekstovi.Select(x => ("spisak / mail", x)).ToArray());
-            if (st == null) return;
-            var p = new PodaciPosla(); p.Postavi("Stanica2ID", st, "utovarno mesto", "");
-            PrimeniPromene(jobId, stari, p, new List<string> { "Stanica2ID" }, new List<string>(), dokId, "SPISAK_KOLA", null);
+            if (stari == null) return false;
+            var otp = stari["OtpravnaID"] as int?; var up = stari["UputnaID"] as int?;
+            var g = otp.HasValue && pk.DrzavaStanice(otp.Value) == "SRB" && !(up.HasValue && pk.DrzavaStanice(up.Value) == "SRB") ? 2 : 1;
+            string kId = "UtovarnoMesto" + g + "ID", kT = "UtovarnoMesto" + g + "Tekst";
+            if (stari[kId] is int || (stari[kT] is string s0 && s0.Trim().Length > 0)) return false;
+            var rucno = Kolona("SELECT Kolona FROM planiranje.tmpJobsPolje WHERE JobID = @id AND TeretnicaID IS NULL AND RucnoIzmenjeno = 1", "@id", jobId);
+            if (rucno.Any(x => string.Equals(x, kId, StringComparison.OrdinalIgnoreCase) || string.Equals(x, kT, StringComparison.OrdinalIgnoreCase))) return false;
+            var p = new PodaciPosla();
+            string kol;
+            if (um.Mesto != null) { p.Postavi(kId, um.Mesto, um.Rubrika, ""); kol = kId; }
+            else { p.Postavi(kT, um.Y, "utovarno mesto „" + um.Y + "“ (nije u šifarniku) iz: " + um.Izvorni, um.Rubrika, 70, "", ""); kol = kT; }
+            PrimeniPromene(jobId, stari, p, new List<string> { kol }, rucno, dokId, razlog, null);
+            ishod?.Promene.Add("posao " + jobId + ": utovarno mesto " + g + " = " + (um.Mesto?.Id?.ToString() ?? um.Y) + " (" + um.Rubrika + ")");
+            if (um.BezStanice) ishod?.Interno.Add("Posao " + jobId + ": samo „u.m. " + um.Y + "“ bez stanice ispred – upisano utovarno mesto pravca " + g + ", stanica nije menjana; proveriti (3.3.14.1).");
+            return true;
         }
 
         /// <summary>
