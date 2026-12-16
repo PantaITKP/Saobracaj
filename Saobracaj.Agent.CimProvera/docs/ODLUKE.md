@@ -1785,3 +1785,14 @@ Uzrok: tri greške kruga 3.2.1 su iste vrste – kasniji dokument je brisao ili 
 - Samo „Kukujevci“ → stanica Kukujevci, utovarno mesto prazno. Samo „u.m. Y“ bez stanice → stanica kako je agent odredio, utovarno mesto Y, INTERNO „proveriti“.
 - Mesto u zagradi bez „u.m.“ je utovarno mesto samo kada je stanica u Srbiji i nije granični prelaz („Kraljevo-Valjevo (Dimitrovgrad gr.)“ nije).
 - Prepisivanje: kasniji dokument popunjava prazno, ručno se ne dira. Agent ne prebacuje u najavu; dbo.Najava nema polje za utovarno mesto (B4 – predlog u izveštaju).
+
+## 17.34 v3.4.0 – ispravke iz rada 16.12. (P), ostatak 3.3.15, Faza 0 (PROMPT_v3.4.0, noć 16.–17.12.)
+
+- **P1 (provera na originalima):** dolazak posle odlaska istih kola je sledeći obrt – teretnica odlaska (4918) ostaje na poslu odlaska (4934).
+- **P2:** faktura, carinska faktura i EUR.1 maila sa jednim poslom pripadaju tom poslu; VDD nije spisak kola.
+- **P3:** 6714 i 6715 nisu par; CIT 7 285.1E → 3471, 281.1E → 4835; par 4835 + 6715 samo predlog.
+- **P3a:** 6713 je duplikat 6315 (PRIPOJEN).
+- **O1 = vraćen A2 (3.3.14):** list pre overe sa KP kao prvim prevoznikom nije KP list.
+- **O4 = B:** 2231 ima 33 kola. **O5 = B:** 4050 i 5816 su dva posla, 5816 svoja teretnica grupe 2. **O7:** kola ranijeg obrta ne blokiraju par (4052 + 6315 spaja noćna provera). **O9:** duplikat iz nečitljivog OCR-a – veza samo uz ≥ 80 % kola. **O10 = B:** ETA/ETD iz odgovora KP-a u niti prevoznika.
+- **Odluke 16.12. t. 7–11:** tabela graničnih prelaza (popuniti i koristiti), utovarno mesto u paru, samo „u.m. Y“ = stanica, platilac samo predlog, F = pun / E ili bez oznake = prazan voz.
+- **Samostalno (Claude):** carinsko pravilo P2 suženo posle regresija (R-L506, R-L507); A2 i kod (teretnica drugog posla ne menja posao maila), ne samo SQL; razlog istorije ispravki IZRACUNATO dok OP_933 ne doda ISPRAVKA.

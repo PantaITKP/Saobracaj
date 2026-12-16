@@ -1,5 +1,31 @@
 ﻿# CimProvera – izmene programa
 
+## 2026-12-16/17 – 3.4.0: ispravke iz rada (P), ostatak 3.3.15 (A), Faza 0 (merenje, izolacija testova)
+
+- **P1 (R-L499, UID 3876 → 6705/4934):** teretnica istog spiska se ne premešta na drugi posao kada je teretnica druge grupe od listova maila, spisak iz ranijeg obrta (> 4 dana) ili druga Stanica2 (Bor 55 = 56) (`OdlukaDrugogObrtaTeretnice`); list bez pročitanih kola nije dokaz za premeštanje. SQL P: 4918 → 4934.
+- **P2 (R-L500, R-L501, UID 3882):** carinski obrazac (VDD/EAD/EX-A/ECS po imenu, natpis izvozne/tranzitne deklaracije, EUR.1) bez masa po kolima nije spisak kola (L59); prateći dokumenti (OSTALO/T1/JCI) maila sa jednim poslom dobijaju JobID posla (`PriloziPosiljkeUPosao`, ISNULL). SQL P: VDD → JCI, 220 dokumenata u 47 poslova.
+- **R-L506 / R-L507:** ime „MRN.pdf“/T1 ostaje na ranijim pravilima; sam MRN bez natpisa čini carinski obrazac samo na strani sa brojevima kola (UID 1254, UID 1305) – L60.
+- **P3 (R-L502, UID 3906):** CIT 7 se vezuje za posao istog voza iz imena fajla („285.1E“, „281.1E“) – ≤ 45 dana, tačno jedan kandidat, inače INTERNO; čekajući CIT 7 isto. SQL P: 42954 → 3471 (Odžaci), 42953/40113 → 4835, ETA 6714.
+- **P3a:** 6713 = duplikat 6315 (voz 296) – SQL P: 6713 PRIPOJEN poslu 6315.
+- **P4 (aplikacija):** forma tmpJobs – „Opšti podaci“ desno (platilac, organizator, tip, otpravna, uputna, stanice 1/2/3, status, napomena), pravac 1 i 2 levo (preuzima od / predaje, ETA, utovarno mesto, pošiljalac/primalac …), kartica „Relacija“ ukinuta (`KarticePoljaLevoDesno`).
+- **F0.6 (R-L503, UID 3841):** transakcija vraćena na serveru bez uzroka = privremena greška (ponavljanje); `--cekaj-server` – ponovna obrada i zlatni skup čekaju kraj prolaza servera.
+- **F0.1:** komanda `--merenje` (M1–M11, samo SELECT i čitanje logova) → `Merenje\MERENJE_<datum>.md/.json`; blok TAČNOST u dnevnom sažetku; `Pokreni-KaoServis.ps1 -Komanda merenje`.
+- **A1 (O1):** vraćen A2 iz 3.3.14 – list pre overe sa KP kao prvim prevoznikom ide pošiljaocu (R62 GREŠKA); interno samo list sa r62 KP-a.
+- **A2 (R-L504, O5):** teretnica drugog posla ne menja grupu ni zaglavlje posla maila. SQL A: 3969 → grupa 1 (4050), 5816 nova teretnica grupe 2.
+- **A3 (R-L530, O7):** kola trećeg posla iz ranijeg obrta (odlazak pre dolaska para) ne blokiraju par – upis, noćna provera, provera posle spajanja.
+- **A4 (R-L505, O4):** SQL A – 2231: kolo 31785300693-8 otkačeno, 33 kola.
+- **A5 (R-L532, O9):** CIM sa nečitljivom stanicom ide na posao istog voza samo uz ≥ 80 % istih kola, inače nov posao + INTERNO sa kandidatom.
+- **A6 (R-L510–R-L513, O10):** ETA/ETD sa satom iz odgovora KP-a u niti prevoznika se upisuje (posao po niti); ostali tekst KP-a ne.
+- **A7 (R-L520 = R-L492):** spisak sa tačno brojem kola grupe prima se i kada r18 navodi samo prva kola.
+- **A8 (R-L521 = R-L447):** OCR spisak sa manje kola od broja u imenu fajla („12wagons“) je nepotpun (API); broj kola „wagonów/Waggons/vagónov/вагони“ – L61.
+- **A10:** N21 pravna napomena (disclaimer) nije događaj (R-L514); N22 broj voza iz mail-pitanja se ne upisuje, INTERNO navodi kandidata povratka šatla (R-L516, R-L517); N23 keš OCR-a po hešu slike (R-L522); N24 „Kraj: obrađeno N poruka (izveštaj za M)“ (R-L523).
+- **A11 (R-L544):** prazan platilac → PRAZNO_KANDIDAT sa kandidatima (referenca/serija, isti pošiljalac i primalac, najave, relacija) – bez upisa PlatilacID.
+- **A12 (R-L543):** `pravila\granicni_prelazi.csv`; granica iz relacije samo uz jednog kandidata + INTERNO.
+- **A13 (R-L531):** isto mesto para i preko utovarnog mesta (Stanica2 jednog = u.m. drugog, isto u.m.).
+- **A14 (R-L541, R-L542):** samo „u.m. Y“ → Y je stanica pravca, utovarno mesto prazno; „}“ iz OCR-a zatvara zagradu. SQL A: 3211 otpravna → Ruma.
+- **A15 (R-L533):** F = pun, E/bez oznake = prazan voz; protivrečnost sa dokumentom → INTERNO; C12 287 ↔ 287F samo kada spisak kaže pun voz.
+- **A16 (R-L540):** testovi utovarnog mesta (16 primera).
+
 ## 2026-12-16 – 3.3.14.1: utovarno mesto po pravcu (HITNO, ODLUKE 17.33)
 
 - **B1 (OP_932):** `planiranje.tmpJobs.UtovarnoMesto1ID/2ID` (OP_Stanice) i `UtovarnoMesto1Tekst/2Tekst` (mesto van šifarnika). Ime OP_932 jer OP_930 već postoji (TeretnicaVeza).
