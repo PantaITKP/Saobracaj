@@ -106,6 +106,7 @@ namespace Saobracaj.Common
                 SerijaKola1 = Str(r, "SerijaKola1"), SerijaKola2 = Str(r, "SerijaKola2"), RIDBroj1 = Str(r, "RIDBroj1"), RIDBroj2 = Str(r, "RIDBroj2"),
                 OMBroj1 = Str(r, "OMBroj1"), OMBroj2 = Str(r, "OMBroj2"),
                 NajavaID1 = Int(r, "NajavaID1"), NajavaID2 = Int(r, "NajavaID2"),
+                UtovarnoMesto1ID = Int(r, "UtovarnoMesto1ID"), UtovarnoMesto2ID = Int(r, "UtovarnoMesto2ID"), UtovarnoMesto1Tekst = Str(r, "UtovarnoMesto1Tekst"), UtovarnoMesto2Tekst = Str(r, "UtovarnoMesto2Tekst"),
                 PosiljalacID1 = Int(r, "PosiljalacID1"), PosiljalacID2 = Int(r, "PosiljalacID2"), PrimalacID1 = Int(r, "PrimalacID1"), PrimalacID2 = Int(r, "PrimalacID2"),
             };
             foreach (DataRow x in Tabela(c, tx, "SELECT TekstIzDokumenta FROM planiranje.tmpJobsPolje WHERE JobID = @id AND TeretnicaID IS NULL AND Kolona LIKE N'TL:%' ORDER BY ID", "@id", id).Rows)

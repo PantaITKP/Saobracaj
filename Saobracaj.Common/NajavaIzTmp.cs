@@ -56,6 +56,9 @@ namespace Saobracaj.Common
         public decimal? Bruto1, Neto1, Tara1, Duzina1, Bruto2, Neto2, Tara2, Duzina2;
         public string SerijaKola1, SerijaKola2, RIDBroj1, RIDBroj2, OMBroj1, OMBroj2;
         public int? NajavaID1, NajavaID2;
+        /// <summary>CimProvera 3.4.0 (P2/A14, OP_932): utovarno mesto po pravcu – planiranje.OP_Stanice.ID ili tekst sa dokumenta; NULL kada kolone ne postoje.</summary>
+        public int? UtovarnoMesto1ID, UtovarnoMesto2ID;
+        public string UtovarnoMesto1Tekst, UtovarnoMesto2Tekst;
         /// <summary>CimProvera 3.3.0 (H3, OP_928): pošiljalac i primalac po grupi (Partnerji.PaSifra); NULL kada ih agent nije upisao ili kolona ne postoji.</summary>
         public int? PosiljalacID1, PosiljalacID2, PrimalacID1, PrimalacID2;
         /// <summary>Pošiljalac grupe: kolona posla, pa zapis TL te grupe.</summary>
@@ -224,6 +227,15 @@ namespace Saobracaj.Common
         /// <summary>TipSaobPrevoza: 1 unutrašnji prazan, 2 unutrašnji pun, 3 uvoz/izvoz/tranzit prazno, 4 uvoz/tranzit tovareno, 5 izvoz tovareno.</summary>
         public const int TipUnutrasnjiPrazan = 1, TipUnutrasnjiPun = 2, TipPrazno = 3, TipUvozTranzitTovareno = 4, TipIzvozTovareno = 5;
         /// <summary>Najduže vrednosti koje dbo.Najava / InsertNajava primaju (duže se odseca u pregledu, da upis ne padne).</summary>
+        /// <summary>CimProvera 3.4.0 (P2/A14): naziv utovarnog mesta grupe za komentar najave („u.m. Y“) – naziv iz planiranje.OP_Stanice, inače tekst sa dokumenta; prazno kada ga nema. dbo se ne menja.</summary>
+        public static string UtovarnoMestoNajave(TmpPosaoZaNajavu p, int g, SifarnikNajave s)
+        {
+            if (p == null) return "";
+            int? id = g == 1 ? p.UtovarnoMesto1ID : p.UtovarnoMesto2ID;
+            if (id.HasValue && s != null && s.OpStanice.TryGetValue(id.Value, out var op) && (op.Naziv ?? "").Trim().Length > 0) return op.Naziv.Trim();
+            return ((g == 1 ? p.UtovarnoMesto1Tekst : p.UtovarnoMesto2Tekst) ?? "").Trim();
+        }
+
         public const int MaxBrojNajave = 50, MaxPrevozniPut = 50, MaxKomentar = 500, MaxNapomenaPriprema = 300, MaxSerija = 10, MaxRid = 50, MaxZadatak = 90;
         public const string PrefiksKomentara = "Iz agenta CimProvera: tmp posao ";
 
@@ -609,7 +621,8 @@ namespace Saobracaj.Common
             else if (s1.Length > 0) rel += " (" + s1 + " →)";
             else if (s3.Length > 0) rel += " (→ " + s3 + ")";
             n.PrevozniPut = Skrati(rel, MaxPrevozniPut);
-            n.Komentar = Skrati(PrefiksKomentara + p.ID + ", grupa " + g + ((p.Referenca ?? "").Trim().Length > 0 ? ", ref. " + p.Referenca.Trim() : ""), MaxKomentar);
+            string um = UtovarnoMestoNajave(p, g, s);
+            n.Komentar = Skrati(PrefiksKomentara + p.ID + ", grupa " + g + ((p.Referenca ?? "").Trim().Length > 0 ? ", ref. " + p.Referenca.Trim() : "") + (um.Length > 0 ? ", u.m. " + um : ""), MaxKomentar);
 
             n.AdHoc = false; n.Faktura = ""; n.Zadatak = ""; n.DispecerRID = ""; n.PorudzbinaID = 0; n.TehnologijaID = 1;   // TehnologijaID 1 – kao u ručnim najavama n.DodatnoPorudzbina = ""; n.NapomenaPriprema = "";
 
