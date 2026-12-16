@@ -300,6 +300,22 @@ WHERE ID IS NOT NULL GROUP BY ID";
         public string DrzavaStanice(int id) => s.Stanice.FirstOrDefault(x => x.Id == id)?.Drzava ?? "";
 
         /// <summary>Granična stanica: „X gr.“ po nazivu ili oznaka Granicna.</summary>
+        /// <summary>
+        /// v3.3.14 (D1, UID 3684 „arrival … at Rajka station“ → 286 Rajac – R-L464): mesto događaja iz slobodnog teksta maila vezuje se za stanicu samo kada
+        /// je naziv siguran – ista prva reč naziva (bez kvačica; „Sid“ = „Šid“, „Subotica“ = „Subotica teretna“) ili pouzdanost ≥ 95. Slično ime druge
+        /// stanice („Rajka“ ↔ „Rajac“) nije mesto događaja – MestoID ostaje prazan (strana stanica nije ETA posla, #145).
+        /// </summary>
+        public static bool SigurnoMestoDogadjaja(string tekst, string nazivStanice, int pouzdanost)
+        {
+            if (pouzdanost >= 95) return true;
+            string Prva(string x) => (Slicnost.Stanica(x ?? "").Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "");
+            var a = Prva(tekst); var b = Prva(nazivStanice);
+            return a.Length >= 3 && a == b;
+        }
+
+        /// <summary>v3.3.14 (D1): normalizovan naziv stanice iz šifarnika (za proveru mesta događaja), null ako nema.</summary>
+        public string NazivStanice(int id) => s.Stanice.FirstOrDefault(x => x.Id == id)?.Opis;
+
         public bool JeGranicna(int id) => s.Stanice.FirstOrDefault(x => x.Id == id) is StanicaZapis z && (z.Granicna || Regex.IsMatch(z.Norm ?? "", @" GR$"));
         // v3.3.7 (K7, odluka 7.12.: „277 Prijepolje teretna nije granični prelaz“): cilj sinonima GRANICA više nije granična stanica sam po sebi (3.3.6 K2/Q2 povučeno)
 

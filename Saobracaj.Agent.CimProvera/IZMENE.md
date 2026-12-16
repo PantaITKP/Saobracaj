@@ -1,5 +1,32 @@
 ﻿# CimProvera – izmene programa
 
+## 2026-12-16 – 3.3.14: pogrešni izveštaji i podaci (A1–A6), odgovori 15.12. (O1, O4), nalazi 15.12. (D), K-200/KOL-65 iz teretnice agenta (ODLUKE 17.32)
+
+- **A1 (R-L469, UID 3760):** tekst ugovora (naslov člana, ugovorne strane, numerisani stavovi – višejezično) bez kola i šifre stanice nije tovarni list (`LokalniCitac.UgovorZnaci`, L57). SQL A: posao 6312 obrisan (DELETE, bkp), dokument → OSTALO.
+- **A2 (R-L470, UID 3784 / 3807):** KP prvi prevoznik (r16 u Srbiji, KP u r57/r7, r62 bez preduzeća i broja) = KP tovarni list i pre overe – interni izveštaj; prazna r62 = napomena „posle overe“, KP7-PLATILAC = info (`Provere.KpPrviPrevoznik`, `Motor.Kontekst.KpPrvi`).
+- **A3 (R-L471, UID 3735):** vozila kao roba (NHM 8601–8606 na spisku ili u r24, broj vozila u r21, „+1 waggon“) ostaju u teretnici (`UpisUBazu.VozilaKaoRoba`). SQL A: 6311 = 7 stavki, BrojKola1 7, Duzina1 219,5.
+- **A4 (R-L472, UID 3704):** red veličine mase sa skena (bruto < tara/neto, tara po kolima van 7–45 t, bruto > 140 t ili neto > 110 t po kolima) – mase se ne upisuju + INTERNO (`PosaoIzDokumenata.RedVelicineMasa`).
+- **A5 (R-L473, UID 3684 / 3834 / 3837):** oznaka voza maila jednaka oznaci teretnice druge grupe istog posla nije suprotan smer (`OznakeGrupePosla`, `OznakeRelacije` – „SAD-HER 92“ = „Novi Sad-Herne 92“); ista kola u više poslova – prednost oznaci voza, pa najnovijem poslu (`IzaberiPosaoKola`).
+- **A6 (R-L474):** zamena teretnice istom ili već zamenjenom teretnicom se odbija (krug 4788); dužina grupe = zbir aktivnih stavki (`OsveziDuzinuGrupe`); grupa sa brojem kola bez aktivne teretnice → INTERNO. SQL A: 1932 Duzina2, 4788, 2298 COMMIT; 1854 / 3481 / 4544 bez duplikata (izveštaj).
+- **B1 (R-L475, odluka O1 15.12.):** „Šid (u.m. Kukujevci)“ = Šid; samo „Kukujevci“ = Kukujevci (`StanicaSaUm`, `GlavnaStanicaPreUm`). SQL B1: 1852 / 3489 Stanica2 → 381, teretnica 5743 StanicaOd → 381 COMMIT.
+- **B2 (R-L460, odluka O4 15.12.):** spisak upisan na teretnicu posla postaje poslednji dokument posla; noćna provera računa razmak od poslednjeg dokumenta dolaska (`DatumPoslednji`), hronologija para ostaje po datumu lista (konzervativno).
+- **B4 / O9 (R-L461):** šifra preduzeća van RICS 2021 – samo INTERNO „šifra nije u RICS 2021“.
+- **D1 (R-L464):** mesto događaja iz teksta maila samo uz siguran naziv („Rajka“ ≠ „Rajac“); ETA na stanici van Srbije ili van šifarnika = OSTALO_VAZNO „prolaz: … – ETA …“.
+- **D3 (R-L467):** dnevni sažetak – noćna provera u blokovima „spojeno“, „predlozi“, „nije spojen“; isti red iz ranijih dana = „ponovo (N dana, prvi put dd.MM.)“.
+- **D5 (R-L466, UID 3836):** „ETA … 08:00 ?“ je izjava (pouzdanost −15), mesto iz prethodne rečenice („arrival … in Vrsac“); tekst maila bez ijedne stanice nije najava (napomena, bez INTERNO).
+- **D6 (R-L463):** upisan ISO kod („CZ“) – bez napomene R1-ISO / R4-ISO.
+- **D7 (R-L468, UID 3805):** zamenjene kolone neta i tare u redu „Ukupno“ OCR spiska prepoznate i uz razliku OCR cifara do 2 % kada je tara po kolima nemoguća.
+- **D8 (R-L465):** dozvola (permission, Genehmigung, povolení, dozvola …, API ≥ 0,90) nije tovarni list ni uz „CIM“ u naslovu – bez ručne provere.
+- **D10 (R-L462):** INTERNO poruke maila bez ponavljanja (`ListaInterno` – poređenje bez razmaka i „⏎“).
+- **D9 (R-L476):** SQL D9 – tranzit 6316 (povratak istih 28 kola) pripojen poslu 3697 kao grupa 2 COMMIT.
+- **E (aplikacija):** `frmTmpTeretnica` – dugmad „Kreiraj K-200“ i „Kreiraj KOL-65“ (Izvestaji\K200.rdlc / Kol65.rdlc, DataSet2, parametar ID; `Saobracaj.Common.TmpTeretnicaObrazac` sa kolonama dbo.SelectTeretnica); bez stavki „Teretnica nema stavki“; samo prikaz u ReportViewer-u.
+- **A2 – suženje posle punog skupa testova:** „preuzeto u Srbiji“ samo po zemlji r16 (72/RS/SRB/Srbija), šifri stanice 72xxxx ili unutrašnjoj srpskoj stanici (`Provere.PreuzimanjeUSrbiji`) – granične stanice suseda (Kelebia, Tovarnik, Erdut, Dimitrovgrad, Stamora, Tabanovce, Zvornik) nisu dovoljne; izričit režim („spoljni“/„kp“) ima prednost (KP prvi samo u režimu auto). Testovi B7, T9, R62 (Pad_pravilo) i vo1621 – B7 važi za tuđi list; snimci CIM_258_1, CIM_263_1, CIM i kalibracija (Bor Teretna → Zabrze CUV, Status najave 16.11.) ažurirani namerno: R62 je napomena, odluka „interni izveštaj (KP tovarni list)“.
+- **A4 – broj kola za proveru reda veličine (R-E214):** najveći broj iz r18 / r21 / spiska i reči („30 cisterni“, „24 tanks“, „Kesselwagen“) – r18 često navodi samo prva kola (`BrojVozilaURecima`).
+- **B1 – stari testovi utovarnog mesta:** „X (u.m. Y)“ = X po odluci 15.12. i za Pančevo glavna (u.m. Pančevo Varoš) i Sombor (u.m. Bukovački salaši, odluka 29.11.) – potvrda za 264F je pitanje O1a; samostalno „u.m. Y“ i dalje daje utovarno mesto.
+- **C3 (R-L446, O5 = A):** kolona „Dokument“ K-200 / KOL-65 (178200) nije NHM ni kada je red „T O V“ sa razmacima (`LokalniCitac.Kol65DokumentNijeNhm`, L58).
+- **D4 (R-L477, UID 3780):** najava iz teksta maila uz nepročitan prilog (.doc) – svaki voz iz teksta („За 17.12.2026 г в 03:00 … 48068“) je stavka najave sa relacijom prve najave + INTERNO (`PosaoIzNajave.VoziIzTekstaMaila`).
+- Testovi `V3314Tests`. Čitač L58.
+
 ## 2026-12-15 – 3.3.13: Z1 (2546), spisak i tovarni list, nacrt i konačni list, odgovori 14.12. (O1–O12), ručne izmene teretnice (ODLUKE 17.31)
 
 - **A / Z1 (R-L442, 2546):** `UpisVoza.SamoGrupa1Spiska` – spisak tranzita ide samo u grupu 1 dok grupa 2 ne postoji (pripojen povratak 5181 je grupa 2); `ZastitaKolaIMasa` zaustavlja mase/BrojKola/NHM kada aktivne teretnice imaju više stavki od različitih kola (ista kola dvaput) i kada prazna kola (neto 0) idu preko natovarene grupe; „posao se ne menja“ samo kada se zaista ništa nije menjalo (`IshodUpisa.OznaciIzmenjen`); D4 – svaka zaustavljena invarijanta u logu i SAMOPROVERI (UID, posao, grupa, polje). SQL A (2546) COMMIT.

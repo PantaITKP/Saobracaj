@@ -319,6 +319,24 @@ namespace Saobracaj.Agent.CimProvera.Radionica
             && d.Vreme.Value < datumMaila.AddDays(-10);
 
         /// <summary>v3.2.5 (A4, UID 1144 „please send us an ETA Subotica.“): pitanje ili molba za podatak nije događaj (ETA, ETD, dolazak, polazak).</summary>
+        /// <summary>v3.3.14 (D5, R-L466): rečenica koja počinje sa ETA/ETD, ima sat i završava se upitnikom, a bez upitnika nije molba – izjava sa nesigurnošću.</summary>
+        internal static bool UpitnikIzjave(string rec)
+        {
+            var t = (rec ?? "").Trim();
+            if (!t.EndsWith("?", StringComparison.Ordinal) || !Regex.IsMatch(t, @"(?i)^\s*ET[AD]\b")) return false;
+            var bez = t.TrimEnd('?', ' ', '\t') + ".";
+            return Regex.IsMatch(bez, @"\b\d{1,2}[:.]\d{2}\b") && !PitanjeIliMolba(bez) && !Regex.IsMatch(bez, @"(?i)\b(?:when|what|kada|wann|mikor|c[âa]nd)\b");
+        }
+
+        /// <summary>v3.3.14 (D5): mesto dolaska iz rečenice („… your arrival with loaded train from Zvornik Novi in Vrsac“), null ako ga nema.</summary>
+        internal static string MestoDolaska(string rec)
+        {
+            var m = Regex.Match(rec ?? "", @"(?i:\b(?:arrival|arrive|dolazak|dolaska|Ankunft|[ée]rkez\w*)\b)[^.?!]{0,80}?\b(?i:in|at|to|u|na|nach)\s+(?<m>\p{Lu}[\p{L}\-]+)");
+            if (!m.Success || Regex.IsMatch(m.Groups["m"].Value, @"^(?:The|We|I|KP|ETA|ETD)$")) return null;
+            var x = m.Groups["m"].Value;
+            return NaziviMesta.TryGetValue(x, out var n) ? n : x;
+        }
+
         internal static bool PitanjeIliMolba(string rec)
         {
             var t = (rec ?? "").Trim();
@@ -511,12 +529,18 @@ namespace Saobracaj.Agent.CimProvera.Radionica
             var jezikMaila = Jezik(nov, domen);
             // v3.2.7 (B4, UID 1392 „Arrival schedule in Constanta“): naslov maila sam po sebi ne daje DOLAZAK ni POLAZAK
             var naslovCist = Regex.Replace(Regex.Replace(naslov ?? "", @"^\s*((re|fw|fwd|aw|wg|tr|odg|sv)\s*:\s*)+", "", RegexOptions.IgnoreCase), @"\s+", " ").Trim();
+            var prethodna = "";
             foreach (var rec in Recenice(nov))
             {
+                var prethodnaRec = prethodna; prethodna = rec;
                 if (Disclaimer.IsMatch(rec)) continue;
                 // v3.3.10 (E4, #147): tuđi voz („vlak drugog operatera“, „other operator's train“) nije događaj našeg posla
                 if (TudjiVoz.IsMatch(rec)) continue;
                 var pitanje = PitanjeIliMolba(rec);
+                // v3.3.14 (D5, N8 – UID 3836 „ETA remain 16.12.2026 08:00 ?“): izjava sa ETA i satom koja se završava upitnikom nije pitanje za podatak –
+                // upitnik samo smanjuje pouzdanost (R-L466)
+                var upitnik = pitanje && UpitnikIzjave(rec);
+                if (upitnik) pitanje = false;
                 var lokomotiva = LokomotivaSubjekat.IsMatch(rec);
                 var izNaslova = naslovCist.Length > 0 && naslovCist.IndexOf(Regex.Replace(rec, @"\s+", " ").Trim(), StringComparison.OrdinalIgnoreCase) >= 0;
                 // v3.2.7 (B3, UID 1388 „The expected arrival time … at Subotica“): očekivani dolazak/polazak je ETA/ETD, nikad DOLAZAK/POLAZAK
@@ -576,6 +600,13 @@ namespace Saobracaj.Agent.CimProvera.Radionica
                             mestoD = md; mestoIdD = null;
                             if (stanica != null) try { mestoIdD = stanica(md); } catch { }
                         }
+                        // v3.3.14 (D5, UID 3836 „… wait for your arrival with loaded train from Zvornik Novi in Vrsac. ETA remain 16.12.2026 08:00 ?“): ETA bez
+                        // mesta preuzima mesto dolaska iz prethodne rečenice („arrival … in Vrsac“)
+                        if (mestoD.Length == 0 && MestoDolaska(prethodnaRec) is string mpr)
+                        {
+                            mestoD = mpr; mestoIdD = null;
+                            if (stanica != null) try { mestoIdD = stanica(mpr); } catch { }
+                        }
                     }
                     rez.Add(new Dogadjaj
                     {
@@ -583,7 +614,7 @@ namespace Saobracaj.Agent.CimProvera.Radionica
                         Vreme = vremenski ? vremeD : null, VremeTekst = vremenski || tip == "KASNJENJE" ? vremeTekstD : "", VremenskaZona = vremenski && vremeTekstD.Length > 0 ? zona : "",
                         // v3.3.4 (registar R-L130/R-L136): opis novih tipova u vrednosti (u bazi bez proširenog ograničenja tipa idu kao OSTALO_VAZNO)
                         Vrednost = tip == "KASNJENJE" ? Kasnjenje(rec) : tip == "OTKAZ_VOZA" ? OpisOtkaza : tip == "PRIJEM_PLAN" ? OpisPrijema : "",
-                        Pouzdanost = Pouzdanost(tip, jez == jezik, vremeTekst.Length > 0, mestoD.Length > 0),
+                        Pouzdanost = Math.Max(0, Pouzdanost(tip, jez == jezik, vremeTekst.Length > 0, mestoD.Length > 0) - (upitnik ? 15 : 0)),
                     });
                 }
                 // v3.3.10 (E4, UID 3115 „Vlak je spreman za polazak od 20:40h iz Tovarnika.“): spreman za polazak = OSTALO_VAZNO (status), nije POLAZAK

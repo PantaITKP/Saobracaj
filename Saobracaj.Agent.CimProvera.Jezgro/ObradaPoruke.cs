@@ -120,7 +120,8 @@ namespace Saobracaj.Agent.CimProvera
                 var pk = new Baza.UcitavanjeSaPonovom<Baza.Poklapanje>(() => { using (var c = Baza.UpisUBazu.Otvori(cfg.Konekcija)) return new Baza.Poklapanje(Baza.Sifarnici.Ucitaj(c, log)); }, TimeSpan.FromSeconds(60));
                 StanicaPoNazivu = naziv =>
                 {
-                    try { var p = pk.Value.Stanica(naziv); return p.Pouzdanost >= 85 ? p.Id : null; }
+                    // v3.3.14 (D1, R-L464): mesto iz slobodnog teksta samo uz siguran naziv („Rajka“ nije „Rajac“)
+                    try { var p = pk.Value.Stanica(naziv); return p.Pouzdanost >= 85 && p.Id.HasValue && Baza.Poklapanje.SigurnoMestoDogadjaja(naziv, pk.Value.NazivStanice(p.Id.Value), p.Pouzdanost) ? p.Id : null; }
                     catch (Exception ex) { log?.Upozorenje("  šifarnik stanica za događaje nije učitan (" + ex.GetType().Name + ")"); return null; }
                 };
             }

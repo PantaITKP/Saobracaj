@@ -44,6 +44,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
             /// <summary>v3.3.4 (B): broj kola grupe, brojevi vozova (E/F), r15 odlaska, datum dokumenata grupe.</summary>
             public int BrojKola; public HashSet<string> Vozovi = new HashSet<string>(); public List<(string broj, int kola)> VlakR15 = new List<(string broj, int kola)>();
             public DateTime? Datum;
+            /// <summary>v3.3.14 (B2, O4): datum dolaska po poslednjem dokumentu grupe – za razmak i prikaz; hronologija para (1.1.1) ostaje po <see cref="Datum"/>.</summary>
+            public DateTime? DatumPoslednji;
         }
 
         private PosaoZaPar CitajZaPar(int id)
@@ -93,7 +95,14 @@ namespace Saobracaj.Agent.CimProvera.Baza
             if (datumi.Count == 0 && prijem.Count == 0)
                 prijem = Kolona("SELECT CONVERT(varchar(19), Primljeno, 126) FROM planiranje.tmpDokument WHERE JobID = @j AND Primljeno IS NOT NULL AND TipDokumenta IN ('CIM', 'CUV', 'kopija_lista', 'K501')", "@j", id)
                     .Select(x => DateTime.TryParse(x, CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : (DateTime?)null).Where(d => d.HasValue).Select(d => d.Value).ToList();
+            // v3.3.14 (B2, O4 15.12.): poslednji dokument grupe (i spisak drugog dela voza – 4589: listovi 11.12., spisak 13.12.) ažurira datum dolaska
+            var poslednji = g == 1 ? Kolona(@"SELECT CONVERT(varchar(19), MAX(d.Primljeno), 126) FROM planiranje.tmpDokument d
+WHERE d.Primljeno IS NOT NULL AND (d.ID IN (SELECT t.DokumentID FROM planiranje.tmpTeretnica t WHERE t.JobID = @j AND t.Grupa = 1)
+   OR d.ID IN (SELECT s.DokumentID FROM planiranje.tmpTeretnicaStavke s JOIN planiranje.tmpTeretnica t ON t.ID = s.BrojTeretnice WHERE t.JobID = @j AND t.Grupa = 1)
+   OR (d.JobID = @j AND d.TipDokumenta IN ('CIM', 'CUV', 'kopija_lista', 'K501')))", "@j", id)
+                .Select(x => DateTime.TryParse(x, CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : (DateTime?)null).FirstOrDefault(d => d.HasValue) : null;
             p.Datum = DatumGrupe(g, datumi, prijem);
+            p.DatumPoslednji = DatumGrupe(g, datumi, prijem, poslednji);
             return p;
         }
 
@@ -101,10 +110,13 @@ namespace Saobracaj.Agent.CimProvera.Baza
         /// v3.3.7.1: datum grupe za pravila para – datum dokumenta iz zapisa TL (dolazak najkasniji, odlazak najraniji); bez njega datum prijema dokumenta
         /// teretnice grupe (isto pravilo). Ni jedno – null. Čista funkcija (test V3371).
         /// </summary>
-        internal static DateTime? DatumGrupe(int grupa, IEnumerable<DateTime> datumiTl, IEnumerable<DateTime> prijemTeretnice)
+        internal static DateTime? DatumGrupe(int grupa, IEnumerable<DateTime> datumiTl, IEnumerable<DateTime> prijemTeretnice, DateTime? poslednjiDokument = null)
         {
             var l = (datumiTl ?? Enumerable.Empty<DateTime>()).ToList();
             if (l.Count == 0) l = (prijemTeretnice ?? Enumerable.Empty<DateTime>()).Select(d => d.Date).ToList();
+            // v3.3.14 (B2, O4): dolazak – prijem poslednjeg dokumenta grupe kada je kasniji (voz u više delova); odlazak ostaje najraniji.
+            // Koristi se samo za razmak dana i prikaz (DatumPoslednji) – hronologija para ostaje po datumu lista (konzervativno, pitanje O4a)
+            if (grupa == 1 && poslednjiDokument.HasValue) l.Add(poslednjiDokument.Value.Date);
             if (l.Count == 0) return null;
             return grupa == 1 ? l.Max() : l.Min();
         }

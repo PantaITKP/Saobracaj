@@ -164,17 +164,18 @@ namespace Saobracaj.Agent.CimProvera.Tests
             c.R62.Stanica = "16516-7";
             var p = PosaoIzDokumenata.Napravi(c, null, null, Pk(), pravila.Kp);
             Assert.AreEqual(380, p.V["OtpravnaID"]); Assert.IsNull(p.V["Stanica1ID"], "v3.2 (17.2) odlazak: Stanica1 = –");
-            Assert.AreEqual(383, p.V["Stanica2ID"], "u.m. Kukujevci");
-            StringAssert.Contains(p.Poreklo.First(x => x.Kolona == "Stanica2ID").Tekst, "KUKUJEVCI");
+            // v3.3.14 (B1, odluka korisnika 15.12. – menja 29.11.): „Šid (u.m. Kukujevci)“ je stanica Šid, utovarno mesto u zagradi nije Stanica2
+            Assert.AreNotEqual(383, p.V["Stanica2ID"], "u.m. Kukujevci");
             // iz naslova maila
             var c2 = List("Šid", "", "San Giovanni", "", "13.3 3212 KP", new[] { "3212 KP ŠID-ŠID" });
-            Assert.AreEqual(383, PosaoIzDokumenata.Napravi(c2, null, null, Pk(), pravila.Kp, "CIT23 za voz 258 Šid (u.m. Kukujevci) - San Giovanni In Persiceto").V["Stanica2ID"]);
+            Assert.AreNotEqual(383, PosaoIzDokumenata.Napravi(c2, null, null, Pk(), pravila.Kp, "CIT23 za voz 258 Šid (u.m. Kukujevci) - San Giovanni In Persiceto").V["Stanica2ID"]);
             // v3.2 (17.2) odlazak bez utovarnog mesta: Stanica2 = otpravna (ranije NULL)
             var p2 = PosaoIzDokumenata.Napravi(c2, null, null, Pk(), pravila.Kp, "CIM");
             Assert.IsNotNull(p2.V["OtpravnaID"]); Assert.AreEqual(p2.V["OtpravnaID"], p2.V["Stanica2ID"]);
             // Pančevo → 246 (sinonim, i kao utovarno mesto jednako otpravnoj nije Stanica2)
             Assert.AreEqual(246, Pk().Stanica("PANČEVO").Id);
-            Assert.AreEqual(404, PosaoIzDokumenata.Stanica2(Pk(), 246, ("spisak", "PANČEVO GLAVNA (U.M. PANČEVO VAROŠ) 72 21001-3")).Id);
+            // v3.3.14 (B1, odluka 15.12.): „PANČEVO GLAVNA (U.M. PANČEVO VAROŠ)“ je stanica Pančevo glavna (= otpravna) – utovarno mesto u zagradi nije Stanica2
+            Assert.IsNull(PosaoIzDokumenata.Stanica2(Pk(), 246, ("spisak", "PANČEVO GLAVNA (U.M. PANČEVO VAROŠ) 72 21001-3")));
             // OCR šum posle naziva („(U M PANČEVO jr“): Pančevo (1464) se preusmerava sinonimom na 246 = otpravna → nije Stanica2
             Assert.IsNull(PosaoIzDokumenata.Stanica2(Pk(), 246, ("r16", "P Пре зимањен PANČEVO GLAVNA (U M PANČEVO jr")));
             Assert.AreEqual(246, Pk().Stanica("PANČEVO jr").Id);

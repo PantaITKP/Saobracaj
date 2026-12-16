@@ -125,6 +125,41 @@ namespace Saobracaj.Agent.CimProvera
             Dodaj(stanje, kraj.LocalDateTime, o);
         }
 
+        /// <summary>v3.3.14 (D3): redovi noćne provere po vrsti – spojeno, predlozi, nije spojen (ostalo uz predloge). Čista funkcija.</summary>
+        internal static List<(string naslov, List<string> redovi)> PodeliNocnu(IEnumerable<string> det)
+        {
+            var spojeno = new List<string>(); var predlozi = new List<string>(); var nije = new List<string>();
+            foreach (var d in det ?? Enumerable.Empty<string>())
+            {
+                if (string.IsNullOrWhiteSpace(d)) continue;
+                if (System.Text.RegularExpressions.Regex.IsMatch(d, @"(?i)\bpredlo[gz]\w*")) predlozi.Add(d);
+                else if (System.Text.RegularExpressions.Regex.IsMatch(d, @"(?i)\bnije spojen")) nije.Add(d);
+                else if (System.Text.RegularExpressions.Regex.IsMatch(d, @"(?i)\bpripojen\b|\bspojen[oa]?\b|←")) spojeno.Add(d);
+                else predlozi.Add(d);
+            }
+            return new List<(string, List<string>)> { ("spojeno", spojeno), ("predlozi (ručna odluka)", predlozi), ("nije spojen (po pravilu)", nije) };
+        }
+
+        /// <summary>v3.3.14 (D3): ključ reda noćne provere bez datuma i brojeva u zagradama vremena – isti par sa istim razlogom je isti red.</summary>
+        internal static string KljucRedaNocne(string d) =>
+            System.Text.RegularExpressions.Regex.Replace(System.Text.RegularExpressions.Regex.Replace(d ?? "", @"\(\d{1,2}:\d{2}\)|\d{1,2}:\d{2}", ""), @"\s+", " ").Trim();
+
+        /// <summary>v3.3.14 (D3): prvi dan (u poslednjih <paramref name="dana"/> dana, bez današnjeg) kada se isti red noćne provere pojavio.</summary>
+        private static Dictionary<string, DateTime> RanijiRedoviNocne(string stanje, DateTime dan, int dana)
+        {
+            var rez = new Dictionary<string, DateTime>();
+            for (int i = dana; i >= 1; i--)
+            {
+                var d0 = dan.Date.AddDays(-i);
+                List<JObject> r;
+                try { r = Redovi(stanje, d0); } catch { continue; }
+                foreach (var x in r.Where(x => (string)x["tip"] == "parovi"))
+                    if (x["detalji"] is JArray a)
+                        foreach (var d in a) { var k = KljucRedaNocne((string)d); if (!rez.ContainsKey(k)) rez[k] = d0; }
+            }
+            return rez;
+        }
+
         private static List<JObject> Redovi(string stanje, DateTime dan)
         {
             var f = Fajl(stanje, dan);
@@ -222,7 +257,16 @@ namespace Saobracaj.Agent.CimProvera
             if (poslednjaNocna?["detalji"] is JArray det && det.Count > 0)
             {
                 sb.AppendLine("NOĆNA PROVERA PAROVA (" + (string)poslednjaNocna["vreme"] + "): spojeno " + ((int?)poslednjaNocna["spojeno"] ?? 0) + ", predloga " + ((int?)poslednjaNocna["predlozi"] ?? 0));
-                foreach (var d in det) sb.AppendLine("  – " + (string)d);
+                // v3.3.14 (D3, N4 – R-L467): spajanja, predlozi i „nije spojen“ odvojeno; isti nepromenjen red iz ranijih noćnih provera samo „ponovo (N dana)“
+                var raniji = RanijiRedoviNocne(stanje, dan, 30);
+                foreach (var (naslovBloka, redoviBloka) in PodeliNocnu(det.Select(x => (string)x)))
+                {
+                    if (redoviBloka.Count == 0) continue;
+                    sb.AppendLine("  " + naslovBloka + " (" + redoviBloka.Count + "):");
+                    foreach (var d in redoviBloka)
+                        sb.AppendLine("  – " + (raniji.TryGetValue(KljucRedaNocne(d), out var prvi) && (dan.Date - prvi.Date).TotalDays >= 1
+                            ? "ponovo (" + (dan.Date - prvi.Date).TotalDays.ToString("0", CultureInfo.InvariantCulture) + " dana, prvi put " + prvi.ToString("dd.MM.", CultureInfo.InvariantCulture) + "): " + d : d));
+                }
             }
             // v3.3.6 (M): poslovi ažurirani posle prebacivanja u najavu (uskladiti najavu ručno)
             var posleNajave = mailovi.Where(x => x["upis"]?["posle_najave"] is JArray).SelectMany(x => ((JArray)x["upis"]["posle_najave"]).Select(v => (int)v)).Distinct().OrderBy(x => x).ToList();

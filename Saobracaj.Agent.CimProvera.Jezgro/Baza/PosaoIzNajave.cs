@@ -187,6 +187,23 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 if (!s.Otkaz && NajavaPosla.JeOtkaz(System.IO.Path.GetFileName(d.Fajl ?? "") + " " + m.Naslov)) s.Otkaz = true;
                 stavke.Add((s, d.Fajl));
             }
+            // v3.3.14 (D4, N7 – UID 3780 Bulmarket: „… 1 част.doc“ pročitan, „… 2 част.doc“ nije – „Complex format is not supported“; tekst maila navodi oba voza):
+            // voz iz teksta maila koji nije u pročitanoj najavi, uz nepročitan prilog istog maila, dobija relaciju pročitane najave (R-L477)
+            if (stavke.Count == 1 && stavke[0].s.ImaRelaciju && stavke[0].s.Voz.Length > 0)
+            {
+                var procitani = new HashSet<string>(dokumenti.Select(x => System.IO.Path.GetFileName(x.Fajl ?? "")), StringComparer.OrdinalIgnoreCase);
+                var neprocitan = m.Prilozi.Select(x => x.ime).FirstOrDefault(x => !procitani.Contains(System.IO.Path.GetFileName(x ?? "")) && Regex.IsMatch(x ?? "", @"(?i)\.(docx?|xlsx?|pdf|odt|rtf)$"));
+                if (neprocitan != null)
+                    foreach (var (voz, predaja) in VoziIzTekstaMaila(m.Telo, m.Primljeno.Year).Where(v => v.voz != stavke[0].s.Voz))
+                    {
+                        var b = stavke[0].s;
+                        var n = new StavkaNajave { Voz = voz, Od = b.Od, OdDrzava = b.OdDrzava, Do = b.Do, DoDrzava = b.DoDrzava, Primalac = b.Primalac, Put = b.Put, Nhm = b.Nhm,
+                                                   Predaja = predaja, PredajaBezSata = predaja.HasValue && predaja.Value.TimeOfDay == TimeSpan.Zero, Izvor = "tekst maila (prilog „" + System.IO.Path.GetFileName(neprocitan) + "“ nije pročitan; relacija iz „" + System.IO.Path.GetFileName(stavke[0].fajl ?? "") + "“)" };
+                        stavke.Add((n, null));
+                        ishod.Interno.Add("Najava voza " + voz + " otvorena iz teksta maila uz relaciju najave „" + System.IO.Path.GetFileName(stavke[0].fajl ?? "") + "“ (" + b.Od + " → " + b.Do + ") – prilog „"
+                                          + System.IO.Path.GetFileName(neprocitan) + "“ nije pročitan; broj kola i masu proveriti ručno.");
+                    }
+            }
             // izmena / otkaz najave u Excel obrascu bez reči „najava“ (UID 2915 HŽ „KP  Prigrevica - Revere  13.00.xlsx“ – „PROMJENA PODATAKA / train data change“):
             // čitač ga ne prepoznaje kao najavu (OSTALO) – prepoznaje se ovde po natpisima obrasca
             foreach (var d in dokumenti.Where(x => x.Tip != TipDokumenta.Najava && x.Tip != TipDokumenta.SpisakKola && Regex.IsMatch(x.Fajl ?? "", @"\.xlsx?$", RegexOptions.IgnoreCase)))
@@ -227,6 +244,31 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 catch (Exception ex) when (!(ex is System.Data.SqlClient.SqlException)) { ishod.Interno.Add("Najava „" + (s.Izvor.Length > 0 ? s.Izvor : "mail") + "“ nije upisana: " + ex.Message); }
         }
 
+        /// <summary>v3.3.14 (D4): vozovi iz redova teksta maila „17.12.2026 … 03:00 … 48068“ (datum, sat i petocifreni broj voza u istom redu). Čista funkcija.</summary>
+        internal static List<(string voz, DateTime? predaja)> VoziIzTekstaMaila(string telo, int godina)
+        {
+            var rez = new List<(string, DateTime?)>();
+            var novo = Regex.Split(telo ?? "", @"(?im)^\s*(from|od|von|šalje|salje|sent|-{3,}\s*original)\s*:").First();
+            foreach (var red in novo.Split('\n'))
+            {
+                var d = Regex.Match(red, @"\b(\d{1,2})\.(\d{1,2})\.(\d{4})?");
+                if (!d.Success) continue;
+                var bezDatuma = red.Remove(d.Index, d.Length);
+                var sat = Regex.Match(bezDatuma, @"(?<!\d)([01]?\d|2[0-3])[:.]([0-5]\d)(?!\d)");
+                var vozovi = Regex.Matches(sat.Success ? bezDatuma.Remove(sat.Index, sat.Length) : bezDatuma, @"(?<![\d.,])\d{5}(?![\d.,])").Cast<Match>().Select(x => x.Value).Distinct().ToList();
+                if (vozovi.Count != 1) continue;
+                DateTime? kada = null;
+                try
+                {
+                    var g = d.Groups[3].Success ? int.Parse(d.Groups[3].Value) : godina;
+                    kada = new DateTime(g, int.Parse(d.Groups[2].Value), int.Parse(d.Groups[1].Value), sat.Success ? int.Parse(sat.Groups[1].Value) : 0, sat.Success ? int.Parse(sat.Groups[2].Value) : 0, 0);
+                }
+                catch { }
+                if (!rez.Any(x => x.Item1 == vozovi[0])) rez.Add((vozovi[0], kada));
+            }
+            return rez;
+        }
+
         private int? StanicaNajave(string tekst, string drzava)
         {
             if (string.IsNullOrWhiteSpace(tekst)) return null;
@@ -251,7 +293,11 @@ namespace Saobracaj.Agent.CimProvera.Baza
             var o = SmerNajave(s, od, doS, GranicaNajave(s), id => pk.DrzavaStanice(id));
             if (o.Zasto.Length > 0)
             {
-                ishod.Interno.Add("Najava „" + izvor + "“ (" + s.Opis() + ") – posao nije otvoren: " + o.Zasto + ".");
+                // v3.3.14 (D5, N8 – UID 3836 „ETA remain 16.12.2026 08:00 ?“): tekst maila bez ijedne stanice (ni otpravne ni uputne) nije najava – samo
+                // napomena u analizi, bez INTERNO „nema stanice ni granice“ (događaj iz istog teksta se vezuje za posao)
+                var poruka = "Najava „" + izvor + "“ (" + s.Opis() + ") – posao nije otvoren: " + o.Zasto + ".";
+                if (s.Izvor.Length == 0 && s.Od.Length == 0 && s.Do.Length == 0) ishod.Napomene.Add(poruka);
+                else ishod.Interno.Add(poruka);
                 return;
             }
             var g = o.Grupa;

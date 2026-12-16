@@ -182,6 +182,8 @@ namespace Saobracaj.Agent.CimProvera
         {
             // v2.8.4: nepouzdano pročitana r62 (rukom upisana na skenu) ne određuje KP tovarni list
             if (r.Listovi.Any(l => l.Cim != null && !l.Cim.R62.NepouzdanaZaOdluke && (p == null ? l.KpRezim : p.Kp.JeKpSifra(l.Cim.R62.Preduzece)))) return RazlogKp;
+            // v3.3.14 (A2, UID 3784): list pre overe na kome je KP prvi prevoznik u Srbiji – isto kao list sa r62 KP-a (UID 3807)
+            if (r.Listovi.Any(l => l.Cim != null && l.KpPrvi)) return RazlogKp;
             if (r.Listovi.Any(l => l.ZaRucnuProveru || !string.IsNullOrEmpty(l.Cim?.NeprepoznatObrazac))) return RazlogRucna;
             // v3.0.2 (4): CIT 18 (prateći dokument prevoznika) nikad ne ide pošiljaocu – samo INTERNO
             if (r.Listovi.Count > 0 && r.Listovi.All(l => l.Cit18)) return RazlogRucna;
@@ -207,7 +209,9 @@ namespace Saobracaj.Agent.CimProvera
                 sb.Append(" Mail (" + string.Join(", ", o) + ").");
             if (razlog == RazlogKp)
             {
-                sb.Append(" Tovarni list je izdao KP (r62, preduzeće 3212) – nalazi su naši i ne šalju se pošiljaocu.");
+                sb.Append(r.Listovi.Any(l => l.KpPrvi) && !r.Listovi.Any(l => l.Cim != null && !string.IsNullOrWhiteSpace(l.Cim.R62.Preduzece))
+                    ? " Tovarni list pre overe na kome je KP prvi prevoznik u Srbiji (r62 popunjava KP pri preuzimanju) – nalazi su naši i ne šalju se pošiljaocu."
+                    : " Tovarni list je izdao KP (r62, preduzeće 3212) – nalazi su naši i ne šalju se pošiljaocu.");
                 return sb.ToString();
             }
             if (razlog == RazlogNas)

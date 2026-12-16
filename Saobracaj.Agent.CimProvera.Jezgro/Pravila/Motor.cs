@@ -84,6 +84,8 @@ namespace Saobracaj.Agent.CimProvera.Pravila
         public CimList Cim;
         public string Oznaka;
         public bool KpRezim;
+        /// <summary>v3.3.14 (A2): KP je prvi prevoznik u Srbiji, list pre overe (r62 prazna) – KP tovarni list (interno).</summary>
+        public bool KpPrvi;
         public List<Nalaz> Nalazi = new List<Nalaz>();
         public bool ZaRucnuProveru;
         /// <summary>v3.1 (3.0.6 tačka 3.8): broj primeraka istog lista u mailu (1 = samo ovaj); nalazi se prijavljuju jednom.</summary>
@@ -132,7 +134,7 @@ namespace Saobracaj.Agent.CimProvera.Pravila
         public RezultatProvere BezInternih() => new RezultatProvere
         {
             Dokumenti = Dokumenti, NijeImplementirano = NijeImplementirano, GreskePravila = GreskePravila, OpisPriloga = OpisPriloga, UvodDosijea = UvodDosijea, InterniPosiljalac = InterniPosiljalac,
-            Listovi = Listovi.Select(l => new RezultatLista { Dokument = l.Dokument, Cim = l.Cim, Oznaka = l.Oznaka, KpRezim = l.KpRezim, ZaRucnuProveru = l.ZaRucnuProveru, Nalazi = l.Nalazi.Where(n => !n.SamoInterno).ToList() }).ToList(),
+            Listovi = Listovi.Select(l => new RezultatLista { Dokument = l.Dokument, Cim = l.Cim, Oznaka = l.Oznaka, KpRezim = l.KpRezim, KpPrvi = l.KpPrvi, ZaRucnuProveru = l.ZaRucnuProveru, Nalazi = l.Nalazi.Where(n => !n.SamoInterno).ToList() }).ToList(),
         };
     }
 
@@ -232,7 +234,7 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                 var k = new Kontekst(cim, dok, u, p);
                 var rl = new RezultatLista
                 {
-                    Dokument = dok, Cim = cim, KpRezim = k.Kp,
+                    Dokument = dok, Cim = cim, KpRezim = k.Kp, KpPrvi = k.KpPrvi,
                     Oznaka = listovi.Count - kopijaOd.Count == 1 ? dok.Fajl : dok.Fajl + (dok.Cim.Count > 1 || listovi.Count(x => x.d.Fajl == dok.Fajl) > 1 ? " – list " + cim.RedniBroj : "") ,
                 };
                 var brKopija = kopijaOd.Count(x => ReferenceEquals(x.Value, cim));
@@ -673,6 +675,8 @@ namespace Saobracaj.Agent.CimProvera.Pravila
         public readonly UlazProvere U;
         public readonly PravilaSkup P;
         public readonly bool Kp;
+        /// <summary>v3.3.14 (A2): list pre overe (bez r62) gde je KP prvi prevoznik u Srbiji – KP tovarni list.</summary>
+        public readonly bool KpPrvi;
         public readonly List<Dokument> Svi;
         public readonly List<(Dokument dok, SpisakKola s)> Spiskovi;
         /// <summary>v2.8.4 (8): i prateći dokumenti iz dosijea pošiljke – SAMO za priloženost (X26/X27 „naveden u r9, a nije priložen“, X22, R18-SPISAK).</summary>
@@ -705,6 +709,10 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                 // v2.8.4: nečitljiva r62 (rukom upisana na skenu) ne određuje KP tovarni list
                 default: Kp = u.InterniPosiljalac || (!c.R62.NepouzdanaZaOdluke && p.Kp.JeKpSifra(c.R62.Preduzece)); break;
             }
+            // v3.3.14 (A2, UID 3784 / 3807 – nacrt CIM 26G750): list pre overe (r62 prazna) na kome je KP prvi prevoznik u Srbiji je KP tovarni list
+            // izričit režim („spoljni“ / „kp“) ima prednost: KP prvi prevoznik se računa samo u režimu auto
+            KpPrvi = (u.RezimKp ?? "auto").ToLowerInvariant() == "auto" && Provere.KpPrviPrevoznik(c, p.Kp);
+            if (KpPrvi) Kp = true;
         }
 
         /// <summary>

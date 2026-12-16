@@ -60,6 +60,10 @@ namespace Saobracaj.Agent.CimProvera.Baza
                     ids.AddRange(Kolona("SELECT DISTINCT t.JobID FROM planiranje.tmpTeretnicaStavke s JOIN planiranje.tmpTeretnica t ON t.ID = s.BrojTeretnice AND t.JobID IS NOT NULL"
                         + (ImaZamenjena() ? " AND ISNULL(t.Zamenjena, 0) = 0" : "") + " JOIN planiranje.tmpJobs j ON j.ID = t.JobID AND j.Kreirano >= DATEADD(day, -30, @t)" + Iz("j") + Aktivan("j")
                         + " WHERE REPLACE(REPLACE(s.BrojKola, '-', ''), ' ', '') = @k", "@t", m.Primljeno, "@k", BrojKolaUic.Cifre(k)).Select(Broj).Where(x => x > 0));
+                // v3.3.14 (A5, N9 – UID 3837 Lokorail: kola za isključenje u 4 posla 1794, 3710, 2023, 3481): ista kola u više poslova – prednost ima posao čija
+                // oznaka voza (referenca ili teretnica grupe) odgovara oznaci maila (SAD-HER 92 → 3710 grupa 2), zatim najnoviji aktivni posao
+                if (ids.Distinct().Count() > 1 && IzaberiPosaoKola(m, ids.Distinct().ToList()) is var izbor && izbor.id.HasValue)
+                    return (izbor.id, "broj kola = " + string.Join(", ", kolaDog) + "; " + izbor.veza, new List<string>());
                 var r = Jedan(ids, "broj kola = " + string.Join(", ", kolaDog));
                 if (r.id.HasValue) return r;
             }
@@ -202,6 +206,65 @@ WHERE j.Kreirano >= DATEADD(day, -20, @t) AND j.Kreirano <= DATEADD(day, 1, @t) 
                 }
             }
             return (null, null, kandidati.Distinct().Take(10).ToList());
+        }
+
+        /// <summary>
+        /// v3.3.14 (A5): oznake voza po grupi posla – referenca posla (grupa 1) i oznake aktivnih teretnica grupe (Referenca, ime fajla u Napomeni):
+        /// „Specification and CIM Novi Sad-Herne 92“ → SADHER92 (grupa 2). Ključ = normalizovana oznaka, vrednost = grupa.
+        /// </summary>
+        internal Dictionary<string, int> OznakeGrupePosla(int j)
+        {
+            var r = new Dictionary<string, int>(StringComparer.Ordinal);
+            var sql = "SELECT ISNULL(t.Grupa, 1), ISNULL(t.Referenca, '') + ' | ' + ISNULL(t.Napomena, '') FROM planiranje.tmpTeretnica t WHERE t.JobID = @j"
+                      + (ImaZamenjena() ? " AND ISNULL(t.Zamenjena, 0) = 0" : "");
+            try
+            {
+                using (var cmd = Komanda(sql, "@j", j))
+                using (var rd = cmd.ExecuteReader())
+                    while (rd.Read())
+                    {
+                        var g = Convert.ToInt32(rd.GetValue(0));
+                        foreach (var o in OznakeRelacije(rd.GetString(1))) if (!r.ContainsKey(o)) r[o] = g;
+                    }
+            }
+            catch (System.Data.SqlClient.SqlException) { }
+            return r;
+        }
+
+        /// <summary>
+        /// v3.3.14 (A5): oznaka šatla iz teksta – „SAD-HER 92“, „HER-SAD91“ i relacija „Novi Sad-Herne 92“ (prva tri slova poslednje reči svake stanice + broj).
+        /// </summary>
+        internal static HashSet<string> OznakeRelacije(string tekst)
+        {
+            var s = new HashSet<string>(StringComparer.Ordinal);
+            foreach (Match m in Regex.Matches(tekst ?? "", @"(?<![A-Za-z])([A-Za-z]{3})\s*[-–]\s*([A-Za-z]{3})\s*(\d{2,3})(?!\d)"))
+                s.Add(NormOznaka(m.Groups[1].Value + m.Groups[2].Value + m.Groups[3].Value));
+            foreach (Match m in Regex.Matches(tekst ?? "", @"(\p{L}{3,})\s*[-–]\s*(\p{L}{3,})\s+(\d{2,3})(?!\d)"))
+            {
+                string Kod(string x) => NormOznaka(Saobracaj.Common.Text.TekstUtil.Kljuc(x)).Length >= 3 ? NormOznaka(Saobracaj.Common.Text.TekstUtil.Kljuc(x)).Substring(0, 3) : "";
+                var a = Kod(m.Groups[1].Value); var b = Kod(m.Groups[2].Value);
+                if (a.Length == 3 && b.Length == 3 && a != b) s.Add(a + b + m.Groups[3].Value);
+            }
+            return s;
+        }
+
+        /// <summary>v3.3.14 (A5): ista kola u više poslova – posao čija oznaka (referenca ili teretnica grupe) odgovara oznaci maila, inače najnoviji aktivni.</summary>
+        internal (int? id, string veza) IzaberiPosaoKola(MailZaUpis m, List<int> ids)
+        {
+            var oznakeMaila = new HashSet<string>(m.Dogadjaji.Where(d => d.Tip == "BROJ_VOZA").Select(d => NormOznaka(d.Vrednost)).Where(x => x.Length >= 4), StringComparer.Ordinal);
+            foreach (var o in OznakeRelacije(m.Naslov)) oznakeMaila.Add(o);
+            var poOznaci = new List<(int id, string opis)>();
+            foreach (var j in ids)
+            {
+                var refP = NormOznaka(Skalar("SELECT ISNULL(Referenca, '') FROM planiranje.tmpJobs WHERE ID = @j", "@j", j) as string);
+                if (refP.Length >= 4 && oznakeMaila.Contains(refP)) { poOznaci.Add((j, "oznaka voza = referenca posla " + refP)); continue; }
+                var og = OznakeGrupePosla(j).Where(kv => oznakeMaila.Contains(kv.Key)).ToList();
+                if (og.Count > 0) poOznaci.Add((j, "oznaka voza " + og[0].Key + " = teretnica grupe " + og[0].Value + " posla"));
+            }
+            if (poOznaci.Select(x => x.id).Distinct().Count() == 1) return (poOznaci[0].id, poOznaci[0].opis + " (ista kola u poslovima " + string.Join(", ", ids) + ")");
+            if (poOznaci.Count > 1) return (null, null);
+            var najnoviji = Skalar("SELECT TOP 1 ID FROM planiranje.tmpJobs WHERE ID IN (" + string.Join(",", ids) + ") ORDER BY ISNULL(Izmenjeno, Kreirano) DESC, ID DESC");
+            return najnoviji == null ? ((int?)null, (string)null) : (Convert.ToInt32(najnoviji), "najnoviji aktivni posao sa istim kolima (poslovi " + string.Join(", ", ids) + ")");
         }
 
         /// <summary>

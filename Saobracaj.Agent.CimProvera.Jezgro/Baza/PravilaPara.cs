@@ -30,6 +30,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
         public List<(string broj, int kola)> VlakR15 = new List<(string, int)>();
         /// <summary>Datum dokumenta grupe (dolazak: najkasniji, odlazak: najraniji).</summary>
         public DateTime? Datum;
+        /// <summary>v3.3.14 (B2, O4 15.12.): datum dolaska po poslednjem dokumentu grupe (spisak drugog dela voza) – za razmak dana; null = isto kao Datum.</summary>
+        public DateTime? DatumPoslednji;
         /// <summary>v3.3.4 (B3): dolazak „NNNE“ za koji već postoji posao sa odlaskom „NNNF“ – povratak praznih (sledeći obrt); null = nije.</summary>
         public string PovratakVoza;
     }
@@ -125,8 +127,10 @@ namespace Saobracaj.Agent.CimProvera.Baza
             if (oba && dol.Datum.Value.Date > odl.Datum.Value.Date && (o.Udeo >= 0.8 || o.Udeo < 0))
                 o.Sukobi.Add("dolazak (" + dol.Datum.Value.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture) + ") je posle odlaska (" + odl.Datum.Value.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture) + ") – početak sledećeg obrta");
             // 1.2: prozori šatla više ne razdvajaju par – samo napomena
-            if (oba && (odl.Datum.Value.Date - dol.Datum.Value.Date).TotalDays > ObrtDrugiDana)
-                o.Napomene.Add("razmak " + (odl.Datum.Value.Date - dol.Datum.Value.Date).TotalDays.ToString("0", CultureInfo.InvariantCulture) + " dana između dolaska i odlaska – proveriti");
+            // v3.3.14 (B2, O4): razmak se računa od poslednjeg dokumenta dolaska (voz u više delova)
+            var dolRaz = (dol.DatumPoslednji ?? dol.Datum)?.Date;
+            if (oba && dolRaz.HasValue && (odl.Datum.Value.Date - dolRaz.Value).TotalDays > ObrtDrugiDana)
+                o.Napomene.Add("razmak " + (odl.Datum.Value.Date - dolRaz.Value).TotalDays.ToString("0", CultureInfo.InvariantCulture) + " dana između dolaska i odlaska – proveriti");
             if (o.OdlukaKola == "razliciti" && o.Znaci.Count > 0) o.Sukobi.Add("kola " + o.OpisKola + " – kola odlučuju (različiti poslovi)");
             return o;
         }

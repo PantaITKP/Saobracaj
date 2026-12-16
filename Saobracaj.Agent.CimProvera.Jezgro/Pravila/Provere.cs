@@ -504,6 +504,8 @@ namespace Saobracaj.Agent.CimProvera.Pravila
             var skr = Zemlje.Skracenice.ContainsKey(s.NazivZemlje.Trim());
             var upisano = Regex.Match(s.Tekst ?? "", @"(?<!\p{L})" + Regex.Escape(s.NazivZemlje) + @"(?!\p{L})", skr ? RegexOptions.None : RegexOptions.IgnoreCase).Value;
             if (upisano.Length == 0) upisano = s.NazivZemlje;
+            // v3.3.14 (D6, UID 3791 – R-L463): upisano je već ISO 3166 („CZ“) – nema napomene „upisano ‚CZ‘ – upisati CZ“
+            if (iso.Length == 2 && string.Equals(upisano.Trim().TrimEnd('.'), iso, StringComparison.OrdinalIgnoreCase)) yield break;
             // predlog: ISO šifra sa nazivom zemlje („RS (Srbija)“) – adresa sa lista se ne prepisuje (OCR može biti nepouzdan)
             var naziv = !skr && upisano == upisano.ToUpperInvariant() ? CultureInfo.GetCultureInfo("sr-Latn-RS").TextInfo.ToTitleCase(upisano.ToLowerInvariant()) : upisano;
             string predlog = iso.Length > 0 ? (skr ? iso : iso + " (" + naziv + ")") : null;
@@ -1363,6 +1365,13 @@ namespace Saobracaj.Agent.CimProvera.Pravila
         {
             var r = k.C.R62;
             // v3.3.5 (B7, odluka korisnika 2.12.): r62 je uvek GREŠKA – i na radnoj verziji bez pečata (pravilo pečata više ne važi za R62)
+            // v3.3.14 (A2, UID 3784): KP je prvi prevoznik – r62 upisuje KP pri preuzimanju; na listu pre overe samo napomena (kao UID 3791)
+            if (!r.Popunjena && k.KpPrvi)
+            {
+                yield return new Pogodak("62", "r62") { Tezina = Tezina.Upozorenje, SamoInterno = true,
+                    Poruka = k.U.Engleski ? "Box 62 is empty – KP fills it in at acceptance (draft before stamping)." : "r62 je prazna – popunjava je KP pri preuzimanju (list pre overe); posle overe prazna r62 je greška." };
+                yield break;
+            }
             if (!r.Popunjena) { yield return P("62", "r62").D(k.U.Engleski ? "(box is empty)" : "(rubrika je prazna)"); yield break; }
             // v2.8.1: sken na kome cifre r62 nisu pouzdano pročitane – interna napomena „r62 nečitljiva – proveriti ručno“, ne greška
             var nepotpuna = Prazno(r.Zemlja) || Prazno(r.Stanica) || Prazno(r.Preduzece) || Prazno(r.Broj);
@@ -1401,7 +1410,7 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                     yield return new Pogodak("62", "r62-drzava-interno")
                     {
                         Tezina = Tezina.Info, SamoInterno = true,
-                        Poruka = nepoznato ? "r62: preduzeće " + Regex.Replace(r.Preduzece ?? "", @"\D", "") + " nije u šifarniku RICS – državu (" + Regex.Replace(r.Zemlja ?? "", @"\D", "") + ") proveriti ručno."
+                        Poruka = nepoznato ? "r62: preduzeće " + Regex.Replace(r.Preduzece ?? "", @"\D", "") + " – šifra nije u RICS 2021 (odluka 14.12., O9) – državu (" + Regex.Replace(r.Zemlja ?? "", @"\D", "") + ") proveriti ručno."
                                            : "r62: država " + Regex.Replace(r.Zemlja ?? "", @"\D", "") + " ne odgovara preduzeću " + Regex.Replace(r.Preduzece ?? "", @"\D", "") + " (" + drzP + ") – cifre sa skena nisu sigurne, proveriti ručno.",
                     };
                 else
@@ -2321,6 +2330,16 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                 yield return i;
                 yield break;
             }
+            // v3.3.14 (A2, UID 3784 / 3807): na KP listu pre overe (KP prvi prevoznik) nalaz je naš – info (INTERNO), isto kao na skenu istog lista
+            if (k.KpPrvi)
+            {
+                var i = P("7", "kp7-platilac-nejasno");
+                i.Tezina = Tezina.Info; i.SamoInterno = true;
+                i.Poruka = (k.U.Engleski ? "KP draft before stamping: no payer for the section through Serbia in box 7" : "KP list pre overe: u r7 nije naveden platilac za deonicu kroz Srbiju")
+                           + (ostali.Count > 0 ? " („" + string.Join("“; „", ostali) + "“)" : "") + (k.U.Engleski ? " – check before stamping." : " – proveriti pre overe.");
+                yield return i;
+                yield break;
+            }
             yield return P("7", "kp7-platilac").D((!r.Popunjena ? (k.U.Engleski ? "(box is empty)" : "(rubrika je prazna)")
                 : ostali.Count > 0 ? (k.U.Engleski ? "No payer is stated for the section through Serbia; entered only: „" : "Nije naveden platilac za deonicu kroz Srbiju; upisano je samo: „") + string.Join("“; „", ostali) + "“."
                 : (k.U.Engleski ? "No payer for the section through Serbia is stated in box 7." : "U rubrici 7 nije naveden platilac za deonicu kroz Srbiju.")) + PonudaNijeNadjena(pon, k.U.Engleski));
@@ -2616,6 +2635,40 @@ namespace Saobracaj.Agent.CimProvera.Pravila
         }
 
         /// <summary>v2.9.2 (2): da li r57 sadrži naziv KP (KP, Kombinovani prevoz…) i UIC šifru 3212 – bilo gde u rubrici, bilo kojim redom.</summary>
+        /// <summary>
+        /// v3.3.14 (A2, UID 3784 – nacrt CIM 26G750 Subotica → S. Ilario, r7/r57 „Transport in SRB: 3212 Kombinovani prevoz“): list pre overe
+        /// (r62 bez preduzeća i broja) čije je mesto preuzimanja (r16) u Srbiji, a KP je naveden kao prevoznik (r57 ili r7). KP je tada prvi prevoznik
+        /// i ispostavlja list (r62) pri preuzimanju – KP tovarni list, i pre overe.
+        /// </summary>
+        internal static bool KpPrviPrevoznik(CimList c, PraviloKp kp)
+        {
+            if (c == null || kp == null || c.R16 == null) return false;
+            if (c.R62 != null && (!Prazno(c.R62.Preduzece) || !Prazno(c.R62.Broj))) return false;
+            if (!PreuzimanjeUSrbiji(c.R16)) return false;
+            var (n57, u57) = c.R57 != null ? KpUR57(c.R57, kp) : (false, false);
+            if (n57 || u57) return true;
+            var r7 = kp.OcrIspravka(c.R7?.Tekst ?? "");
+            return Regex.IsMatch(r7, @"(?<![\d.,/\-])" + Regex.Escape(kp.Uic) + @"(?![\d.,/\-])") || kp.PominjeNaziv(r7);
+        }
+
+        /// <summary>
+        /// v3.3.14 (A2): mesto preuzimanja (r16) je sigurno u Srbiji – zemlja 72 / RS / SRB / Srbija, šifra stanice 72xxxx, ili (bez zemlje i
+        /// šifre) unutrašnja srpska stanica. Granične stanice suseda (Kelebia, Tovarnik, Erdut, Dimitrovgrad, Stamora, Tabanovce, Zvornik,
+        /// Bijelo Polje) i opšta lista SrbijaUTekstu nisu dovoljne – tada KP nije prvi prevoznik.
+        /// </summary>
+        internal static bool PreuzimanjeUSrbiji(Preuzimanje r16)
+        {
+            if (r16 == null) return false;
+            var zemlja = N(r16.Zemlja ?? "").Trim();
+            var sifra = Regex.Replace(r16.SifraStanice ?? "", @"\D", "");
+            if (zemlja.Length > 0)
+                return Regex.IsMatch(zemlja, @"^(72|rs|srb|srbija|serbia|serbien|srbsko|szerbia)$");
+            if (sifra.Length >= 5) return sifra.StartsWith("72");
+            var mesto = " " + N(string.Join(" ", r16.Mesto, r16.Tekst)) + " ";
+            if (Regex.IsMatch(mesto, @" (kelebi\w*|tovarnik|erdut|dimitrovgrad|stamora\w*|tabanovc\w*|zvornik|bijelo polje|vrbnica|dobova|curtici|jimbolia|vidin|kulata|gyekenyes|hegyeshalom) ")) return false;
+            return Regex.IsMatch(mesto, @" (srbij\w*|serbi\w*|subotica|sid|vrsac|presevo|bogojevo|horgos|beograd|novi sad|nis|pancevo|ruma|sombor|smederevo|prahovo|vreoci|zrenjanin|kraljevo|cacak|valjevo|sabac|lazarevac|ostruznica|kikinda|senta|kragujevac|jagodina|pozarevac|bor|zajecar|uzice|kosjeric|lapovo|krusevac|leskovac|vranje|batajnica|futog|surcin|zmajevo|majdanpek|rimski sancevi|elemir) ");
+        }
+
         internal static (bool naziv, bool uic) KpUR57(PrevozniciRubrika r, PraviloKp kp)
         {
             var tekst = kp.OcrIspravka(string.Join(Environment.NewLine, new[] { r.Tekst ?? "" }.Concat(r.Prevoznici.Select(x => (x.Sifra + " " + x.Naziv).Trim()))));

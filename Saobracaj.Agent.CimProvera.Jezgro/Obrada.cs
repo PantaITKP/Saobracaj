@@ -338,6 +338,16 @@ namespace Saobracaj.Agent.CimProvera
         internal static void ApiOdbaceneStrane(List<(string fajl, bool fajlImaList, ApiOdbacenaStrana s)> odbacene, List<Dokument> dokumenti, Ishod ishod, string naslov, string telo, Log log)
         {
             if (odbacene.Count == 0) return;
+            // v3.3.14 (D8, N14 – UID 3711 / 3726 CD Cargo „Permission No 054/26“, API 0,97 „permission letter“): dozvola (prevoza, za vanredne pošiljke,
+            // za blok voz) nije tovarni list ni kada naslov maila pominje CIM – tip „dozvola“, bez ručne provere (R-L465)
+            foreach (var x in odbacene.Where(x => JeDozvola(x.s)).ToList())
+            {
+                var t = System.IO.Path.GetFileName(x.fajl.Split('/').Last()) + " str. " + x.s.Strana + ": dozvola – " + x.s.Opis();
+                ishod.ApiOdbacene.Add(t);
+                log?.Info("  " + t + " – dozvola, ne računa se kao nepročitana strana (bez ručne provere)");
+                odbacene.Remove(x);
+            }
+            if (odbacene.Count == 0) return;
             var imaList = dokumenti.Any(d => TipDokumenta.JeTovarniList(d.Tip));
             var pominje = PominjeCim.IsMatch((naslov ?? "") + " " + (telo ?? ""));
             if (imaList || pominje)
@@ -355,6 +365,12 @@ namespace Saobracaj.Agent.CimProvera
                 log?.Info("  " + t + " – ne računa se kao nepročitana strana");
             }
         }
+
+        /// <summary>v3.3.14 (D8, R-L465): API (≥ 0,90) opisuje stranu kao dozvolu (višejezično: permission, permit, authorisation, Genehmigung, Bewilligung,
+        /// povolení, zezwolenie, engedély, autorizzazione, dozvola, odobrenje) – nije tovarni list.</summary>
+        internal static bool JeDozvola(ApiOdbacenaStrana s) =>
+            s != null && s.Pouzdanost >= 0.90 && Regex.IsMatch((s.Vrsta ?? "") + " " + (s.Citat ?? ""),
+                @"(?i)\b(?:permission|permit|authori[sz]ation|genehmigung|bewilligung|erlaubnis|povolen[íi]|zezwoleni[ea]|enged[ée]ly|autorizzazione|autorisation|dozvol[aeui]|odobrenj[ea])\b");
 
         internal static bool MozdaCim(Ishod ishod, string naslov, string telo)
         {

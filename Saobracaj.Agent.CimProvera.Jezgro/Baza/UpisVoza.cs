@@ -1917,7 +1917,7 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
         private StranaPara StranaIzPosla(PosaoZaPar p) => new StranaPara
         {
             Id = p.Id, Grupa = p.Grupa, Kola = p.Kola, BrojKola = p.BrojKola, Partner = p.Grupa == 1 ? p.Primalac1 : p.Posiljalac2, Ponuda = p.Ponuda,
-            Ids = p.Ids, Oznake = p.Oznake, Vozovi = p.Vozovi, VlakR15 = p.VlakR15, Datum = p.Datum,
+            Ids = p.Ids, Oznake = p.Oznake, Vozovi = p.Vozovi, VlakR15 = p.VlakR15, Datum = p.Datum, DatumPoslednji = p.DatumPoslednji,
             PovratakVoza = p.Grupa == 1 ? PovratakVoza(p.Vozovi, p.Id) : null,
         };
 
@@ -2445,6 +2445,13 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
         private void OznaciZamenjenu(int stara, int nova, string razlog, IshodUpisa ishod)
         {
             if (!ImaZamenjena()) return;
+            // v3.3.14 (A6, posao 4788 – teretnice 3375 → 4917 → 4766 → 3375 u krugu, 0 aktivnih stavki od 82): teretnica se nikad ne zamenjuje teretnicom
+            // koja i sama nije aktivna (zamenjena) – inače grupa ostaje bez aktivne teretnice; INTERNO
+            if (stara == nova || Skalar("SELECT ISNULL(Zamenjena, 0) FROM planiranje.tmpTeretnica WHERE ID = @n", "@n", nova) is bool novaZam && novaZam)
+            {
+                ishod?.Interno.Add("teretnica " + stara + " nije zamenjena teretnicom " + nova + " – " + (stara == nova ? "ista teretnica" : "teretnica " + nova + " je i sama zamenjena (nije aktivna)") + "; " + razlog + " – proveriti.");
+                return;
+            }
             Izvrsi("UPDATE planiranje.tmpTeretnica SET Zamenjena = 1, ZamenjenaTeretnicaID = @n, Izmenjeno = SYSDATETIME() WHERE ID = @s AND Zamenjena = 0", "@n", nova, "@s", stara);
             var job = Skalar("SELECT JobID FROM planiranje.tmpTeretnica WHERE ID = @s", "@s", stara) as int?;
             Istorija(job, stara, "Zamenjena", "0", "1", null, "SPISAK_KOLA", PodaciPosla.Skrati("teretnica " + stara + " zamenjena teretnicom " + nova + " – " + razlog, 400));

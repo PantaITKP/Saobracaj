@@ -2690,6 +2690,10 @@
       <DependentUpon>frmTmpTeretnica.cs</DependentUpon>
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="Planiranje\Forme\frmTmpTeretnica.Obrasci.cs">
+      <DependentUpon>frmTmpTeretnica.cs</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="Planiranje\Forme\frmTmpTeretnica.NoviIzgled.cs">
       <DependentUpon>frmTmpTeretnica.cs</DependentUpon>
       <SubType>Form</SubType>

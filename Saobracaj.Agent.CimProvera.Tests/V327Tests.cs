@@ -221,10 +221,14 @@ namespace Saobracaj.Agent.CimProvera.Tests
             s.Stanice.Add(new StanicaZapis { Id = 311, Opis = "Sombor", Drzava = "SRB" });
             s.Stanice.Add(new StanicaZapis { Id = 67, Opis = "Bukovački salaši", Drzava = "SRB" });
             var pk = new Poklapanje(s.Pripremi());
+            // v3.3.14 (B1, odluka korisnika 15.12. „Sid (U.M Kukujevci) → stanica je Sid“ – menja odluku 29.11.; potvrda za 264F je pitanje O1a):
+            // utovarno mesto u zagradi iza naziva stanice nije Stanica2
             var r = PosaoIzDokumenata.Stanica2IzUm(pk, 311, "JCI i CIM  za voz 264 Sombor (u.m. Bukovački Salaši) - San Martin", "");
-            Assert.IsTrue(r.HasValue);
-            Assert.AreEqual(67, r.Value.st.Id);
-            StringAssert.StartsWith(r.Value.mesto, "Bukovački Salaši");
+            Assert.IsFalse(r.HasValue);
+            // samostalno „u.m. Bukovački Salaši“ (bez stanice ispred) i dalje daje utovarno mesto
+            var r2 = PosaoIzDokumenata.Stanica2IzUm(pk, 311, "JCI i CIM za voz 264, u.m. Bukovački Salaši - San Martin", "");
+            Assert.IsTrue(r2.HasValue);
+            Assert.AreEqual(67, r2.Value.st.Id);
             // bez „u.m.“ (mesto u zagradi) – izuzetak ne važi; ni kada je u.m. ista stanica kao otpravna
             Assert.IsNull(PosaoIzDokumenata.Stanica2IzUm(pk, 311, "Dokumentacija za voz 264 Sombor (Bukovački Salaši)", ""));
             Assert.IsNull(PosaoIzDokumenata.Stanica2IzUm(pk, 67, "voz 264 (u.m. Bukovački Salaši)", ""));

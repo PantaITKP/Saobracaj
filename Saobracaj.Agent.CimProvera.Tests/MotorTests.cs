@@ -228,7 +228,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
             ["R50"] = s => s.C.R50 = new TekstRubrika(),
             ["R58A"] = s => { s.C.R58a = F(new UgovorniPrevoznik(), "- / -"); s.C.R62.Preduzece = "2154"; },   // r62 = 3212 → KP2
             // v3.1 (odluka 1.1): R62 (greška) samo za PRAZNU rubriku na overenom listu; nepotpuna rubrika je R62-OBLIK (upozorenje)
-            ["R62"] = s => { s.C.R62 = new Identifikacija(); s.C.ElektronskiIspis = true; s.C.NapomenaIspisa = true; },
+            ["R62"] = s => { s.C.R62 = new Identifikacija(); s.C.ElektronskiIspis = true; s.C.NapomenaIspisa = true; s.C.R16 = F(new Preuzimanje { Mesto = "Herne", SifraStanice = "801234", Zemlja = "80", Datum = "2026-11-05", Cas = "14" }); },   // v3.3.14 (A2): tuđi list (preuzet van Srbije) – na listu preuzetom u Srbiji uz KP u r57 r62 popunjava KP
             // v3.3.5 (B7): nepotpuna r62 je GREŠKA (R62-OBLIK sa težinom „error“); upozorenje iz JSON-a ostaje samo za oblik broja (bez crtice pred kontrolnom cifrom)
             ["R62-OBLIK"] = s => { s.C.R62.Broj = "161400"; },
             ["R21-DESC"] = s => { s.C.R21.ZaostaliTekstSablona = true; s.C.R21.ZaostaliTekst = "XXXX naziv robe"; },

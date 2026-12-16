@@ -112,7 +112,9 @@ namespace Saobracaj.Agent.CimProvera.Tests
         [TestMethod]
         public void B7_R62_prazna_je_GRESKA_i_bez_pecata()
         {
-            var r = SaCim(c => { c.R62 = new Identifikacija(); c.R58a = new UgovorniPrevoznik(); });
+            // v3.3.14 (A2): list čije je mesto preuzimanja u Srbiji, a KP je u r57, je KP tovarni list i pre overe (r62 popunjava KP) – zato je
+            // pravilo B7 (tuđi list) ovde provereno na listu preuzetom van Srbije
+            var r = SaCim(c => { c.R62 = new Identifikacija(); c.R58a = new UgovorniPrevoznik(); c.R16.Mesto = "Herne"; c.R16.SifraStanice = "801234"; c.R16.Zemlja = "80"; });
             var r62 = Svi(r).Where(n => n.Pravilo == "R62").ToList();
             Assert.IsTrue(r62.Any(n => n.Tezina == Tezina.Greska), string.Join(" | ", Svi(r)));
         }
