@@ -2444,7 +2444,9 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
                         if (ImaKolonu("tmpJobs", "UtovarnoMesto1ID") && !(stari["UtovarnoMesto1ID"] is int) && string.IsNullOrWhiteSpace(stari["UtovarnoMesto1Tekst"] as string)
                             && PosaoIzDokumenata.UtovarnoMestoPravca(pk, new List<int?> { st.Id }, ("CIT 7 r10", tekst)) is PosaoIzDokumenata.UtovarnoMestoNalaz umC7)
                         {
-                            if (umC7.Mesto != null) { p.Postavi("UtovarnoMesto1ID", umC7.Mesto, "CIT 7 " + umC7.Rubrika, c7.Fajl); samoKolone.Add("UtovarnoMesto1ID"); }
+                            // v3.4.0 (A14, R-L541): samo „u.m. Y“ u Box 10 – Y je stanica pravca (Stanica2), utovarno mesto se ne upisuje
+                            if (umC7.BezStanice) { if (umC7.Mesto?.Id != null) s2 = umC7.Mesto; }
+                            else if (umC7.Mesto != null) { p.Postavi("UtovarnoMesto1ID", umC7.Mesto, "CIT 7 " + umC7.Rubrika, c7.Fajl); samoKolone.Add("UtovarnoMesto1ID"); }
                             else { p.Postavi("UtovarnoMesto1Tekst", umC7.Y, umC7.Izvorni, "CIT 7 " + umC7.Rubrika, 70, "", c7.Fajl); samoKolone.Add("UtovarnoMesto1Tekst"); }
                         }
                         if (s2.Id.HasValue && !(stari["Stanica2ID"] is int s2s && s2s == s2.Id.Value))

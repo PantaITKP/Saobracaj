@@ -1,0 +1,12 @@
+StanicaID;Naziv;Zemlja;Pravac;PrevoznikSuseda;Poslova;Napomena
+329;Subotica gr.;HU;Kelebia;MAV / Rail Cargo Hungaria;11;v3.4.0 (A12): iz OP_Stanice (GranicniPrelaz=1) i tmpJobs 16.12. (Stanica1/Stanica3 uz otpravnu/uputnu u HU)
+365;Horgos gr.;HU;Roszke;MAV / Rail Cargo Hungaria;0;u poslovima samo za CZ (2), ne za relacije sa HU
+94;Vrsac gr.;RO;Stamora Moravita;CFR Marfa;17;
+163;Banatsko Veliko Selo gr.;RO;Jimbolia;CFR Marfa;0;
+52;Bogojevo gr.;HR;Erdut;HZ Cargo;3;
+382;Sid gr.;HR;Tovarnik;HZ Cargo;0;najcesci prelaz za IT/SI (preko HR), ali ne za relacije sa HR
+119;Dimitrovgrad gr.;BG;Dragoman;BDZ Tovarni prevozi;8;
+274;Presevo gr.;MK;Tabanovce;MZ Transport;0;jedini prelaz prema MK (GR preko MK: 5 poslova)
+802;Vrbnica gr.;MNE;Bijelo Polje;Montecargo;5;granica prema Crnoj Gori (Prijepolje teretna nije prelaz, 7.12.)
+1623;Brasina gr.;BA;Zvornik Novi;ZRS;7;
+1648;Sremska Raca Nova gr.;BA;Bijeljina;ZRS;0;
