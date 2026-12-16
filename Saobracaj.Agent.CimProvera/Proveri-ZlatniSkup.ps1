@@ -14,7 +14,7 @@
 #   v3.3.1: <Skup>\rucno.json - simulirane rucne izmene pre zadatog maila (A): [ { "Pre": "UID_1628", "Trazi": {...}, "Kolone": {...} } ] -> --rucno.
 # Skripta je namerno bez slova sa kvacicama (PowerShell 5.1 cita .ps1 bez BOM-a kao ANSI).
 # v3.3.4: -Izvor Alat - provera sa redovima Izvor = 'Alat' (moze istovremeno sa ponovnom obradom arhive, koja koristi 'Provera')
-param([Parameter(Mandatory = $true)][string]$Build, [string]$Skup = 'C:\Users\Stefan\Desktop\Testiranje\_ZlatniSkup', [switch]$BezApi, [string]$Izvor = 'Provera')
+param([Parameter(Mandatory = $true)][string]$Build, [string]$Skup = 'C:\Users\Stefan\Desktop\Testiranje\_ZlatniSkup', [switch]$BezApi, [string]$Izvor = 'Provera', [string]$CekajServer = '\\192.168.1.6\Cloude\Agenti\CimProvera\logs')
 
 $ErrorActionPreference = 'Stop'
 $exe = Join-Path $Build 'Saobracaj.Agent.CimProvera.exe'
@@ -26,6 +26,8 @@ $izlaz = Join-Path $Skup ('izlaz_' + (Get-Date).ToString('yyyyMMdd_HHmm'))
 $arg = @('--proveri-folder', $ulaz, '--izlaz', $izlaz)
 if (-not $BezApi) { $arg += '--api' }
 if ($Izvor -eq 'Alat') { $arg += @('--izvor', 'Alat') }
+# v3.4.0 (F0.6): pre svakog maila ceka kraj prolaza servera (log servera); -CekajServer '' iskljucuje
+if ($CekajServer) { $arg += @('--cekaj-server', $CekajServer) }
 $rucnoF = Join-Path $Skup 'rucno.json'
 if (Test-Path $rucnoF) { $arg += @('--rucno', $rucnoF) }
 Write-Host "=== Obrada zlatnog skupa (Provera, bez slanja): $ulaz" -ForegroundColor Cyan

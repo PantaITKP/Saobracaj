@@ -62,6 +62,19 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.IsFalse(UpisPrekinutException.JePrivremena(new InvalidOperationException("nešto drugo")));
         }
 
+        [TestMethod, TestCategory("V340")]
+        public void F06_provera_ceka_dok_server_obradjuje_mail()
+        {
+            var radi = new[] {
+                "2026-12-16 02:03:02 +01:00 INFO  INBOX: novih poruka 1",
+                "2026-12-16 02:03:02 +01:00 INFO    UID 3841 – obrada: Message-ID x, od dispo@crw.sk",
+                "2026-12-16 02:03:03 +01:00 INFO  obrađujem: UID 3841 „Aviso: 45699/16 / HER-SAD 93“ (dispo@crw.sk)" };
+            Assert.IsTrue(ProveraFoldera.ServerObradjuje(radi));
+            var gotovo = radi.Concat(new[] { "2026-12-16 02:04:10 +01:00 INFO    UID 3841: trajanje obrade 68 s", "2026-12-16 02:04:11 +01:00 INFO  Kraj: obrađeno 1 poruka; OCR strana 0." }).ToList();
+            Assert.IsFalse(ProveraFoldera.ServerObradjuje(gotovo));
+            Assert.IsFalse(ProveraFoldera.ServerObradjuje(new List<string>()));
+        }
+
         // ------------------------------------------------------------------ P3 (R-L501): CIT 7 po broju voza iz imena fajla (UID 3906)
 
         [TestMethod, TestCategory("V340")]

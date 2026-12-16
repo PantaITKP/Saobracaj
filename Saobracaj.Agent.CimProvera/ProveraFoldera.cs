@@ -153,6 +153,9 @@ namespace Saobracaj.Agent.CimProvera
             var velicina = int.TryParse(Op("--deo"), out var vd) && vd > 0 ? vd : 20;
             var radnika = int.TryParse(Op("--radnika"), out var rn) && rn > 0 ? Math.Min(rn, 4) : 2;
             var zadrzi = a.Remove("--zadrzi");
+            // v3.4.0 (F0.6, UID 3841): --cekaj-server <folder logova servera> – pre svakog maila čeka kraj prolaza servera (danju testovi ne pišu dok server obrađuje mail)
+            var cekaj = Op("--cekaj-server");
+            if (!string.IsNullOrEmpty(cekaj)) Environment.SetEnvironmentVariable(CekajServerVar, cekaj);
             // v3.2.5 (G4 test): --nastavi – redovi Provera ranije provere se NE brišu na početku (nastavak na postojeće poslove Provera)
             var nastavi = a.Remove("--nastavi");
             var online = !a.Remove("--offline");
@@ -269,6 +272,50 @@ namespace Saobracaj.Agent.CimProvera
             return rp.Neuspeli(verzija).Count > 0 || neuvezeni.Count > 0 ? 2 : 0;
         }
 
+        internal const string CekajServerVar = "CIMPROVERA_CEKAJ_SERVER";
+
+        /// <summary>
+        /// v3.4.0 (F0.6): server obrađuje mail kada je u poslednjim redovima loga „obrađujem: UID“ (ili „– obrada:“) posle poslednjeg „Kraj: obrađeno“,
+        /// ili kada je prolaz počeo („INBOX“ / „početak“) a nije završen. Čista funkcija (test V340).
+        /// </summary>
+        internal static bool ServerObradjuje(IList<string> poslednjiRedovi)
+        {
+            if (poslednjiRedovi == null || poslednjiRedovi.Count == 0) return false;
+            for (int i = poslednjiRedovi.Count - 1; i >= 0; i--)
+            {
+                var l = poslednjiRedovi[i] ?? "";
+                if (l.IndexOf("Kraj: obra", StringComparison.Ordinal) >= 0) return false;
+                if (l.IndexOf("obrađujem: UID", StringComparison.Ordinal) >= 0 || l.IndexOf("– obrada: Message-ID", StringComparison.Ordinal) >= 0 || l.IndexOf("upis u bazu", StringComparison.Ordinal) >= 0) return true;
+            }
+            return false;
+        }
+
+        /// <summary>v3.4.0 (F0.6): čeka (najviše 15 min) da server završi tekući mail; log servera {folder}\CimProvera-yyyyMMdd.log.</summary>
+        internal static void CekajServer(string folder)
+        {
+            if (string.IsNullOrEmpty(folder)) return;
+            var kraj = DateTime.Now.AddMinutes(15);
+            while (DateTime.Now < kraj)
+            {
+                List<string> redovi;
+                try
+                {
+                    var f = Path.Combine(folder, "CimProvera-" + DateTime.Now.ToString("yyyyMMdd", CultureInfo.InvariantCulture) + ".log");
+                    if (!File.Exists(f)) return;
+                    using (var fs = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                    {
+                        fs.Seek(Math.Max(0, fs.Length - 16384), SeekOrigin.Begin);
+                        using (var sr = new StreamReader(fs, Encoding.UTF8)) redovi = sr.ReadToEnd().Split('\n').Select(x => x.TrimEnd('\r')).Where(x => x.Length > 0).ToList();
+                    }
+                }
+                catch (IOException) { return; }
+                catch (UnauthorizedAccessException) { return; }
+                if (!ServerObradjuje(redovi.Skip(Math.Max(0, redovi.Count - 60)).ToList())) return;
+                Console.WriteLine("CEKAM server obrađuje mail – pauza 10 s");
+                System.Threading.Thread.Sleep(10000);
+            }
+        }
+
         /// <summary>Radnik provere (poseban proces): obrađuje zadate poruke hronološki; javlja „OBRADJUJEM“, „OK“, „GRESKA“ na izlaz.</summary>
         public static int Radnik(string posaoFajl)
         {
@@ -303,6 +350,7 @@ namespace Saobracaj.Agent.CimProvera
                         catch (Exception ex) { Console.WriteLine("CITANJE-GRESKA " + s.Kljuc + " | " + ex.Message.Replace('\n', ' ')); }
                         continue;
                     }
+                    CekajServer(Environment.GetEnvironmentVariable(CekajServerVar));   // v3.4.0 (F0.6): upis samo dok server ne obrađuje mail
                     Console.WriteLine("OBRADJUJEM " + s.Kljuc + " | " + rp.Rb(s).ToString("000") + " " + s.Naslov);
                     try
                     {
