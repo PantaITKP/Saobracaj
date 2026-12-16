@@ -33,6 +33,11 @@ namespace Saobracaj.Planiranje.Kontrole
         internal bool Rucno;                    // OP_065: dan je ručno menjao planer ili radnik (mala tačka); ko i napomena u opisu
         internal string Promene;                // OP_066: poslednje promene dana (vreme, ko, forma, radnja, razlog) – tooltip
         internal string KodKuce;                // OP_066: dan bloka „kod kuće“ – kom mesecu blok pripada (tooltip)
+        // OP_077: noćna na oba dana (kao u evidenciji): na danu početka „19–24“ (NocDanas), a na sledećem danu „00–07“ u gornjem delu ćelije
+        // (NocOdJuce), uz R ili ono što sledi; u tooltipu celo vreme (NocCela, npr. „N 19–07“).
+        internal string NocDanas;
+        internal string NocOdJuce;
+        internal string NocCela;
     }
 
     // Red gantograma: radnik sa turnusom.
@@ -542,6 +547,7 @@ namespace Saobracaj.Planiranje.Kontrole
                 if (c.Upozorenja.Count > 0)
                     using (var p = new Pen(BojaUpozorenja, Theme.Dp(2))) g.DrawRectangle(p, Rectangle.Inflate(r, Theme.Dp(1), Theme.Dp(1)));
                 if (c.Rucno) NacrtajRucno(g, r);
+                NacrtajNastavakNoci(g, c, r, maliF, alfa);
                 return;
             }
             Color boja = PrikazTurnusa.Boja(c.Tip);
@@ -558,8 +564,18 @@ namespace Saobracaj.Planiranje.Kontrole
             }
             else
                 using (var o = new Pen(Theme.LinijaHover)) g.DrawRectangle(o, r);
-            string oznaka = c.BezVarijante ? "D/N" : c.Tip.ToString();
-            TextRenderer.DrawText(g, oznaka, c.BezVarijante ? maliF : font, r, tekst, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            string oznaka = c.BezVarijante ? "D/N" : TurnusStavke.Oznaka(c.Tip);
+            // OP_077: oznaka ispod gornje trake nastavka noćne; noćna dobija i deo vremena ovog dana („19–24“) ispod slova.
+            Rectangle tr = c.NocOdJuce != null && !otkazano ? new Rectangle(r.Left, r.Top + VisinaTrakeNoci(r), r.Width, r.Height - VisinaTrakeNoci(r)) : r;
+            if (c.NocDanas != null && !otkazano && !c.BezVarijante)
+            {
+                int h = tr.Height / 2;
+                TextRenderer.DrawText(g, oznaka, font, new Rectangle(tr.Left, tr.Top, tr.Width, h + Theme.Dp(2)), tekst, TextFormatFlags.HorizontalCenter | TextFormatFlags.Bottom | TextFormatFlags.NoPrefix);
+                TextRenderer.DrawText(g, c.NocDanas, maliF, new Rectangle(tr.Left, tr.Top + h, tr.Width, tr.Height - h), tekst,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.Top | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+            }
+            else
+                TextRenderer.DrawText(g, oznaka, c.BezVarijante || oznaka.Length > 1 ? maliF : font, tr, tekst, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
             if (otkazano)
                 using (var p = new Pen(BojaOtkazano, Theme.Dp(2)))
                 {
@@ -591,6 +607,19 @@ namespace Saobracaj.Planiranje.Kontrole
                 using (var p = new Pen(BojaLP)) g.DrawRectangle(p, m);
                 TextRenderer.DrawText(g, "LP", maliF, m, BojaLP, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
             }
+            if (!otkazano) NacrtajNastavakNoci(g, c, r, maliF, alfa);
+        }
+
+        private static int VisinaTrakeNoci(Rectangle r) { return Math.Max(Theme.Dp(10), r.Height * 2 / 5); }
+
+        // OP_077: nastavak noćne od juče – traka u boji noćne u gornjem delu ćelije sa vremenom („00–07“).
+        internal static void NacrtajNastavakNoci(Graphics g, CelijaPlana c, Rectangle r, Font maliF, int alfa)
+        {
+            if (c.NocOdJuce == null) return;
+            var t = new Rectangle(r.Left, r.Top, r.Width, VisinaTrakeNoci(r));
+            Color boja = alfa < 255 ? Color.FromArgb(alfa, PrikazTurnusa.BojaN) : PrikazTurnusa.BojaN;
+            using (var b = new SolidBrush(boja)) g.FillRectangle(b, t);
+            TextRenderer.DrawText(g, c.NocOdJuce, maliF, t, Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
         }
 
         // ---------- Miš ----------
@@ -832,6 +861,8 @@ namespace Saobracaj.Planiranje.Kontrole
             if (c.Odsustvo == TurnusPlan.Slava) t += "KRSNA SLAVA – radnik ne radi\nTurnus bi bio: ";
             else if (c.Odsustvo != null) t += "ODSUSTVO: " + (TurnusPlan.NazivOdsustva(c.Odsustvo) ?? c.Odsustvo) + " – radnik ne radi\nTurnus bi bio: ";
             t += c.Tekst + (c.Status == TurnusPlan.Planirano ? "" : " (" + TurnusPlan.NazivStatusa(c.Status) + ")");
+            if (c.NocDanas != null) t += "\nNoćna " + c.NocCela + ": ovog dana " + c.NocDanas + ", nastavak sutra (u mesečnom zbiru 0,5 + 0,5)";
+            if (c.NocOdJuce != null) t += "\nNastavak noćne od juče: " + c.NocOdJuce + " (cela smena " + c.NocCela + ")";
             if (c.Lekarski != null) t += "\n" + c.Lekarski + " (smena ostaje – ne preklapa se ± " + TurnusPlan.LekarskiRezervaSati + " h)";
             if (!string.IsNullOrEmpty(c.KodKuce)) t += "\n" + c.KodKuce;
             if (!string.IsNullOrEmpty(c.Opis)) t += "\n" + c.Opis;
@@ -877,11 +908,16 @@ namespace Saobracaj.Planiranje.Kontrole
                 TextRenderer.DrawText(g, naziv, Font, new Point(x + 20, y + 3), ForeColor);
                 x += sirina;
             };
-            foreach (char t in "DNSKO")
+            foreach (char t in "DNSKRO")
             {
                 char tip = t;
-                stavka(TurnusStavke.NazivTipa(tip), r => PrikazTurnusa.NacrtajKvadrat(g, r, tip, Theme.LinijaHover));
+                stavka(TurnusStavke.NazivTipa(tip) + (tip == TurnusStavke.OdmorIzNocne ? " (ON)" : ""), r => PrikazTurnusa.NacrtajKvadrat(g, r, tip, Theme.LinijaHover));
             }
+            stavka("Nastavak noćne 00–07 (gore u ćeliji)", r =>
+            {
+                using (var b = new SolidBrush(PrikazTurnusa.BojaR)) g.FillRectangle(b, r);
+                using (var b = new SolidBrush(PrikazTurnusa.BojaN)) g.FillRectangle(b, r.Left, r.Top, r.Width, r.Height / 2);
+            });
             stavka("Dan ili noć (bez izbora)", r => PrikazTurnusa.NacrtajKvadrat(g, r, 'I', Theme.LinijaHover));
             stavka("Otkazano", r =>
             {

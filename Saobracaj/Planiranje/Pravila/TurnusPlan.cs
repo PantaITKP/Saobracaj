@@ -241,6 +241,23 @@ namespace Saobracaj.Planiranje.Pravila
             return brojSmena * (plan - odsustvo) / danaUMesecu;     // celobrojno deljenje nenegativnih = naniže
         }
 
+        // OP_077 – zbir smena u mesecu kao u evidenciji: dnevna se broji 1 u danu početka, a noćna 0,5 u danu početka i 0,5 u sledećem
+        // danu (noćna 31. u mesecu deli se između dva meseca: 15,5 + 0,5). Udeo jedne smene (datum početka, tip D/N) u mesecu (prvi dan meseca).
+        // Zbir se poredi sa MesecniMinimum (celobrojni minimum, npr. 15,5 ≥ 15). Koriste ga gantogram, Turnus radnika i OP_004 (57).
+        internal static decimal UdeoUMesecu(DateTime datum, char tip, DateTime mesec)
+        {
+            DateTime od = new DateTime(mesec.Year, mesec.Month, 1), @do = od.AddMonths(1);
+            Func<DateTime, bool> u = d => d.Date >= od && d.Date < @do;
+            if (tip != 'N') return u(datum) ? 1m : 0m;
+            return (u(datum) ? 0.5m : 0m) + (u(datum.AddDays(1)) ? 0.5m : 0m);
+        }
+
+        // „15“, „15,5“ (zbir smena).
+        internal static string Broj(decimal n)
+        {
+            return n.ToString("0.#", Srpski);
+        }
+
         // Minimum za kalendarski mesec (prvi dan meseca) sa obrazloženjem za opis.
         internal static MinimumMeseca MinimumZaMesec(int brojSmena, DateTime mesec, int danaPlana, int danaOdsustva)
         {
@@ -288,8 +305,11 @@ namespace Saobracaj.Planiranje.Pravila
         // Kod odsustva koji isključuje smenu dana: istekao lekarski (dan posle isteka, na dan isteka još važi), odsustvo celog dana,
         // pa lekarski sa vremenom koji se preklapa sa smenom ± 1 h (proverava se svaki lekarski radnika, i sutrašnji za noćnu).
         // Dan bez smene (slobodan, kod kuće) dobija oznaku samo za odsustvo celog dana i istek. null = radnik radi.
-        internal static string Blokira(IEnumerable<OdsustvoRadnika> odsustva, DateTime? istekLekarskog, DateTime dan, DateTime? od, DateTime? @do)
+        // OP_077: dan „Odmor iz noćne“ (tip R) je neradni dan koji odsustva ne troše – ostaje R (vidi se u planu); samo bolovanje ga označava.
+        internal static string Blokira(IEnumerable<OdsustvoRadnika> odsustva, DateTime? istekLekarskog, DateTime dan, DateTime? od, DateTime? @do, char tip = '\0')
         {
+            if (tip == TurnusStavke.OdmorIzNocne)
+                return odsustva != null && odsustva.Any(o => o.Potvrdjeno && o.CeoDan && o.Kod == "BO" && o.Pokriva(dan)) ? "BO" : null;
             if (istekLekarskog.HasValue && dan.Date > istekLekarskog.Value.Date) return IstekaoLekarski;
             if (odsustva == null) return null;
             // Samo potvrđena odsustva blokiraju (OP_065); zahtevano se samo prikazuje (Zahtevano).
@@ -408,13 +428,27 @@ namespace Saobracaj.Planiranje.Pravila
                 case 'N': return "Noćna";
                 case 'S': return "Slobodan";
                 case 'K': return "Kod kuće";
+                case TurnusStavke.OdmorIzNocne: return "Odm. noć";
                 default: return "Ostalo";
             }
         }
 
-        private static string Sat(DateTime t)
+        internal static string Sat(DateTime t)
         {
             return t.Minute == 0 ? t.ToString("HH", CultureInfo.InvariantCulture) : t.ToString("HH:mm", CultureInfo.InvariantCulture);
+        }
+
+        // OP_077: noćna se prikazuje na oba dana. Deo na danu početka („19–24“) ili null; nastavak na sledećem danu („00–07“) ili null.
+        internal static string NocDanas(char tip, char status, string odsustvo, DateTime datum, DateTime? od, DateTime? @do)
+        {
+            if (tip != 'N' || status == Otkazano || odsustvo != null || !od.HasValue || !@do.HasValue || @do.Value.Date <= datum.Date) return null;
+            return Sat(od.Value) + "–24";
+        }
+
+        internal static string NocOdJuce(char tip, char status, string odsustvo, DateTime datumJuce, DateTime? od, DateTime? @do)
+        {
+            if (tip != 'N' || status == Otkazano || odsustvo != null || !od.HasValue || !@do.HasValue || @do.Value.Date != datumJuce.Date.AddDays(1) || @do.Value <= @do.Value.Date) return null;
+            return "00–" + Sat(@do.Value);
         }
 
         internal static string NazivStatusa(char s)

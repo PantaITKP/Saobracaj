@@ -484,8 +484,10 @@ namespace Saobracaj.Planiranje.Forme
             if (p.Podaci != null) p.Podaci.Odsustva.TryGetValue(p.DeSifra, out evidencija);
             MinimumMeseca mm = TurnusPlanRepo.MinimumMeseca(t, od, uMesecu, evidencija);
             int? min = mm == null ? (int?)null : mm.Minimum;
-            bool ispod = min.HasValue && smene.Count < min.Value;
-            Red(naziv + ": smena " + smene.Count + (mm != null ? " / minimum " + mm.Minimum + (mm.Umanjen ? " (" + mm.Obrazlozenje + ")" : "") : " (bez mesečnog pravila)") +
+            // OP_077: zbir kao u evidenciji – noćna 0,5 u danu početka i 0,5 u sledećem danu (i noćna poslednjeg dana prethodnog meseca).
+            decimal zbir = TurnusPlanRepo.SmenaMeseca(p.Podaci.Dani, od);
+            bool ispod = min.HasValue && zbir < min.Value;
+            Red(naziv + ": smena " + TurnusPlan.Broj(zbir) + (mm != null ? " / minimum " + mm.Minimum + (mm.Umanjen ? " (" + mm.Obrazlozenje + ")" : "") : " (bez mesečnog pravila)") +
                 (ispod ? " – ISPOD MINIMUMA" : "") +
                 " · dnevnih " + dnevnih + ", noćnih " + nocnih + " · sati rada " + sati.ToString("0.#", Srpski) +
                 (uMesecu.Count < DateTime.DaysInMonth(od.Year, od.Month) ? " · plan ima " + uMesecu.Count + " od " + DateTime.DaysInMonth(od.Year, od.Month) + " dana" : ""),

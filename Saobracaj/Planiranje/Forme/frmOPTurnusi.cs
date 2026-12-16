@@ -510,6 +510,35 @@ namespace Saobracaj.Planiranje.Forme
             punim = true;
             try { r["Jednom"] = k; }
             finally { punim = bio; }
+            // OP_077: iza noćne se sam doda „Odmor iz noćne“ (R) – korisnik može da ga ukloni. Posle završetka izmene ćelije (BeginInvoke).
+            PraviloDana pn;
+            if (!r.IsNull("PraviloDanID") && PravilaPoId().TryGetValue(Convert.ToInt32(r["PraviloDanID"]), out pn) && pn.Tip == 'N')
+                BeginInvoke(new Action(() => DodajOdmorIza(r)));
+        }
+
+        // Odmah iza stavke (noćne) dodaje stavku „Odmor iz noćne“, ako tamo već nije; bez aktivnog pravila R samo poruka.
+        private void DodajOdmorIza(DataRow r)
+        {
+            int i = stavke.Rows.IndexOf(r);
+            if (i < 0) return;
+            PraviloDana sled;
+            if (i + 1 < stavke.Rows.Count && !stavke.Rows[i + 1].IsNull("PraviloDanID") &&
+                PravilaPoId().TryGetValue(Convert.ToInt32(stavke.Rows[i + 1]["PraviloDanID"]), out sled) && sled.Tip == TurnusStavke.OdmorIzNocne) return;
+            int? odmor = PrvoPravilo(TurnusStavke.OdmorIzNocne);
+            if (!odmor.HasValue)
+            {
+                EkranOP.Poruka(this, "Iza noćne treba „Odmor iz noćne“, ali nema aktivnog pravila tipa „Odmor iz noćne“ (R). Dodajte ga u pravilima dana (desno gore) ili sačuvajte novu noćnu – tada se pravi samo.");
+                return;
+            }
+            tabStavke.EndEdit();
+            DataRow n = stavke.NewRow();
+            n["PraviloDanID"] = odmor.Value;
+            n["Jednom"] = false;
+            bool bio = punim;
+            punim = true;
+            try { stavke.Rows.InsertAt(n, i + 1); }
+            finally { punim = bio; }
+            Izmena();
         }
 
         // Mesečno pravilo izabrano na formi: (broj dana, minimum) ili null.
@@ -633,6 +662,12 @@ namespace Saobracaj.Planiranje.Forme
                     if (ispod) upozorenje = true;
                 }
                 linije.Add(tekst);
+                List<int> bezOdmora = TurnusStavke.NocneBezOdmora(osnovne);
+                if (bezOdmora.Count > 0)
+                {
+                    upozorenje = true;
+                    linije.Add("Iza noćne (stavka " + string.Join(", ", bezOdmora.Select(x => x.ToString()).ToArray()) + ") nema „Odmor iz noćne“ (R) – upozorenje, čuvanje je dozvoljeno.");
+                }
                 List<string> preklapanja = TurnusStavke.Preklapanja(lista);
                 if (preklapanja.Count > 0) { upozorenje = true; linije.AddRange(preklapanja.Select(x => "Preklapanje: " + x)); }
                 // Čekirana ograničenja (sa trenutnim vrednostima iz šifarnika): ✓ ili šta je prekršeno i za koju kombinaciju varijanti.
@@ -719,6 +754,10 @@ namespace Saobracaj.Planiranje.Forme
             Tuple<int, int> grupaDana = IzabranaGrupa();
             List<string> greskePerioda = TurnusStavke.ProveriPeriod(lista, grupaDana == null ? (int?)null : grupaDana.Item1);
             if (greskePerioda.Count > 0) { EkranOP.Poruka(this, string.Join("\n", greskePerioda.ToArray())); return; }
+            // OP_077: upozorenje (ne zabrana) – noćna bez „Odmor iz noćne“ iza nje.
+            List<int> bezOdmora = TurnusStavke.NocneBezOdmora(lista);
+            if (bezOdmora.Count > 0 && !EkranOP.Potvrdi(this, "Iza noćne (stavka " + string.Join(", ", bezOdmora.Select(x => x.ToString()).ToArray()) +
+                                                               ") nema stavke „Odmor iz noćne“ (R). U evidenciji dan posle noćne (07–24) je odmor iz noćne.\n\nSačuvati turnus ipak?")) return;
             ObrazacIzStavki ob = TurnusStavke.Obrazac(lista);
             int? id = polja.ID, grupa = polja.IzabranID("MesecPraviloID");
             string opis = polja.TekstIliNull("Opis");
@@ -855,6 +894,8 @@ namespace Saobracaj.Planiranje.Forme
                 if (poc.Length > 0 && !p.Pocetak.HasValue && !p.Izbor) greske.Add(p.Naziv + ": početak unesite kao vreme, npr. 07:00.");
                 // Slobodan i kod kuće zauzimaju cele dane: vreme se ne čuva.
                 if (p.Tip == 'S' || p.Tip == 'K') { p.Pocetak = null; p.TrajanjeH = null; }
+                // Odmor iz noćne (OP_077): ceo dan, jedan dan, nije smena.
+                if (p.Tip == TurnusStavke.OdmorIzNocne) { p.Pocetak = null; p.TrajanjeH = null; p.BrojDana = 1; p.Smena = false; }
                 // Smena po izboru: vreme iz varijanti, jedan dan, uvek smena; ostali tipovi nemaju varijante.
                 if (p.Izbor)
                 {
@@ -877,8 +918,13 @@ namespace Saobracaj.Planiranje.Forme
                 greske.Add("Naziv „" + g.Key + "“ je unet više puta.");
             if (greske.Count > 0) { EkranOP.Poruka(this, string.Join("\n", greske.Distinct().ToArray())); return; }
             int turnusa = 0;
-            if (EkranOP.Izvrsi(this, () => { turnusa = TurnusiRepo.SacuvajPravilaDana(lista); }))
+            string odmor = null;
+            if (EkranOP.Izvrsi(this, () => { turnusa = TurnusiRepo.SacuvajPravilaDana(lista, out odmor); }))
             {
+                // OP_077: uz novu noćnu napravljeno je pravilo „Odmor iz noćne“ (R) jer ga nije bilo.
+                if (odmor != null)
+                    EkranOP.Poruka(this, "Sačuvano je novo pravilo noćne smene, a pravila tipa „Odmor iz noćne“ nije bilo, pa je napravljeno: „" + odmor +
+                                         "“ (tip R, ceo dan, nije smena).\n\nKada u turnus dodate noćnu, iza nje se sam doda odmor iz noćne (može da se ukloni).");
                 if (turnusa > 0) EkranOP.Poruka(this, "Pravila su sačuvana. Obrazac dana (za generator smena) je ponovo izračunat za turnuse koji ih koriste: " + turnusa + ".");
                 var _ = OsveziPravila();
             }
@@ -1112,7 +1158,14 @@ namespace Saobracaj.Planiranje.Forme
                 punimPravila = true;
                 try
                 {
-                    if (tip == 'S' || tip == 'K')
+                    if (tip == TurnusStavke.OdmorIzNocne)
+                    {
+                        r["Pocetak"] = DBNull.Value;
+                        r["TrajanjeH"] = DBNull.Value;
+                        r["BrojDana"] = 1;
+                        r["Smena"] = false;
+                    }
+                    else if (tip == 'S' || tip == 'K')
                     {
                         r["Pocetak"] = DBNull.Value;
                         r["TrajanjeH"] = DBNull.Value;

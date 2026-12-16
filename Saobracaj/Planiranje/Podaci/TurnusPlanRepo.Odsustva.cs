@@ -224,10 +224,18 @@ namespace Saobracaj.Planiranje.Podaci
             DateTime pocetak = odDana.HasValue && odDana.Value.Date > danas ? odDana.Value.Date : danas;
             string filterRadnika = samoRadnici == null ? "" : samoRadnici.Count == 0 ? " AND 1 = 0" : " AND pd.DeSifra IN (" + Lista(samoRadnici) + ")";
             if (upisi)
-                foreach (DataRow s in Db.Table(c, tx, "SELECT MaticnaStanicaID FROM planiranje.OP_TurnusStanica" + (stanicaId.HasValue ? " WHERE MaticnaStanicaID = @s" : ""),
-                                               "@s", (object)stanicaId ?? DBNull.Value).Rows)
-                    Db.Lock(c, tx, "OP_TurnusPlan_" + Convert.ToInt32(s["MaticnaStanicaID"]));
-            List<DanPlana> dani = Dani(c, tx, "pd.Datum >= @od" + (stanicaId.HasValue ? " AND pd.MaticnaStanicaID = @s" : "") + filterRadnika, "@od", pocetak, "@s", (object)stanicaId ?? DBNull.Value);
+                // OP_077: stanicaId = ključ grupe (−OJ za grupu po OJ); zaključavaju se sve grupe (ili ta jedna) istim ključem kao generisanje.
+                foreach (DataRow s in Db.Table(c, tx, "SELECT Vrsta, MaticnaStanicaID FROM planiranje.OP_TurnusStanica" +
+                                                      (stanicaId.HasValue ? " WHERE MaticnaStanicaID = @s AND Vrsta = @v" : ""),
+                                               "@s", stanicaId.HasValue ? (object)GrupaTurnusa.Stanica(stanicaId.Value) : DBNull.Value,
+                                               "@v", stanicaId.HasValue ? GrupaTurnusa.Vrsta(stanicaId.Value).ToString() : "M").Rows)
+                    Db.Lock(c, tx, "OP_TurnusPlan_" + GrupaTurnusa.Kljuc(Convert.ToString(s["Vrsta"]).Trim() == "O" ? GrupaTurnusa.OJ : GrupaTurnusa.Maticna,
+                                                                         Convert.ToInt32(s["MaticnaStanicaID"])));
+            string uslovSt = !stanicaId.HasValue ? "" : GrupaTurnusa.Vrsta(stanicaId.Value) == GrupaTurnusa.OJ
+                ? " AND ISNULL(pd.OJStanicaID, (SELECT oj.OJStanicaID FROM planiranje.OP_OsobljePlan oj WHERE oj.DeSifra = pd.DeSifra)) = @s"
+                : " AND pd.MaticnaStanicaID = @s";
+            List<DanPlana> dani = Dani(c, tx, "pd.Datum >= @od" + uslovSt + filterRadnika, "@od", pocetak,
+                                       "@s", stanicaId.HasValue ? (object)GrupaTurnusa.Stanica(stanicaId.Value) : DBNull.Value);
             if (dani.Count == 0) return rez;
             List<int> radnici = dani.Select(x => x.DeSifra).Distinct().ToList();
             Dictionary<int, List<OdsustvoRadnika>> odsustva = Odsustva(c, tx, radnici, danas.AddDays(-1), dani.Max(x => x.Datum).AddDays(2));
@@ -242,7 +250,7 @@ namespace Saobracaj.Planiranje.Podaci
                 List<OdsustvoRadnika> lo;
                 odsustva.TryGetValue(e.DeSifra, out lo);
                 DateTime ist;
-                string nova = TurnusPlan.Blokira(lo, istek.TryGetValue(e.DeSifra, out ist) ? ist : (DateTime?)null, e.Datum, e.Od, e.Do);
+                string nova = TurnusPlan.Blokira(lo, istek.TryGetValue(e.DeSifra, out ist) ? ist : (DateTime?)null, e.Datum, e.Od, e.Do, e.Tip);
                 if (nova == e.Odsustvo) continue;
                 // OP_068: dan slave se u planu menja samo od sutra (današnji dan ostaje kakav je, navodi se kao ručni).
                 bool slavaDanas = e.Datum == danas && (nova == TurnusPlan.Slava || e.Odsustvo == TurnusPlan.Slava);
@@ -450,7 +458,7 @@ namespace Saobracaj.Planiranje.Podaci
             {
                 if (e.Uloga == TurnusPlan.UlogaGenerator && e.Status == TurnusPlan.Planirano) continue;
                 if (!TurnusPlan.Otkljucan(e.Datum, e.Od, sada)) continue;
-                string nova = TurnusPlan.Blokira(odsustva, istek, e.Datum, e.Od, e.Do);
+                string nova = TurnusPlan.Blokira(odsustva, istek, e.Datum, e.Od, e.Do, e.Tip);
                 // OP_066: potvrđen dan se ne menja ni odsustvom – prvo „Skini potvrdu“ (Osoblje ili Turnusi).
                 if (nova != e.Odsustvo && e.Status == TurnusPlan.Potvrdjeno)
                     throw new InvalidOperationException("Odsustvo obuhvata potvrđen dan " + e.Datum.ToString("dd.MM.yyyy.") + " – " + PotvrdaSmene.PorukaZakljucano);

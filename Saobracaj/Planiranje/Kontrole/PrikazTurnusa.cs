@@ -27,6 +27,7 @@ namespace Saobracaj.Planiranje.Kontrole
         internal static readonly Color BojaS = ColorTranslator.FromHtml("#A9D18E");     // slobodan – zelena
         internal static readonly Color BojaK = ColorTranslator.FromHtml("#BDD7EE");     // kod kuće – svetloplava
         internal static readonly Color BojaO = ColorTranslator.FromHtml("#BFBFBF");     // ostalo – siva
+        internal static readonly Color BojaR = ColorTranslator.FromHtml("#F4B183");     // odmor iz noćne (OP_077) – svetlo narandžasta
         private static readonly Color BojaVikenda = ColorTranslator.FromHtml("#F4F1EE");
         private static readonly Color BojaSesti = ColorTranslator.FromHtml("#ECE7E5");
         private static readonly string[] Dani = { "ned", "pon", "uto", "sre", "čet", "pet", "sub" };
@@ -95,6 +96,7 @@ namespace Saobracaj.Planiranje.Kontrole
                 case 'N': return BojaN;
                 case 'S': return BojaS;
                 case 'K': return BojaK;
+                case TurnusStavke.OdmorIzNocne: return BojaR;
                 default: return BojaO;
             }
         }
@@ -238,6 +240,8 @@ namespace Saobracaj.Planiranje.Kontrole
                 }
                 // U bloku vreme (07–19); ceo dan: tip („Slobodan“, „Kod kuće“).
                 string tekst = i.CeoDan ? TurnusStavke.NazivTipa(i.Tip) : Sat(i.Od) + "–" + Sat(i.Do);
+                // Uzak blok: kratka oznaka (odmor iz noćne = „ON“).
+                if (i.CeoDan && !i.Izbor && blok.Width < TextRenderer.MeasureText(tekst, Font).Width + Theme.Dp(2)) tekst = TurnusStavke.Oznaka(i.Tip);
                 if (i.Izbor && TextRenderer.MeasureText("D/N " + tekst, Font).Width + Theme.Dp(2) <= blok.Width) tekst = "D/N " + tekst;
                 else if (i.Izbor) tekst = "D/N";
                 if (blok.Width >= TextRenderer.MeasureText(tekst, Font).Width + Theme.Dp(2))

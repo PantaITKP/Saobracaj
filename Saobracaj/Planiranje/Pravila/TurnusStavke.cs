@@ -6,6 +6,7 @@ using System.Linq;
 namespace Saobracaj.Planiranje.Pravila
 {
     // Pravilo na nivou dana (OP_TurnusPraviloDan): stavka turnusa. Tip D dnevna, N noćna, S slobodan, K kod kuće, O ostalo,
+    // R odmor iz noćne (OP_077: dan posle noćne 07–24, neradni ceo dan, nije smena, BrojDana 1),
     // I smena po izboru (dan ili noć: VarijantaA / VarijantaB su pravila tipa D ili N, Podrazumevana 'A' ili 'B').
     // Stavka zauzima BrojDana kalendarskih dana; dnevna i noćna počinju u svoje vreme prvog dana (noćna se završava sutradan).
     internal sealed class PraviloDana
@@ -86,7 +87,8 @@ namespace Saobracaj.Planiranje.Pravila
     // koriste isto pravilo brojanja smena.
     internal static class TurnusStavke
     {
-        internal const string Tipovi = "DNISKO";
+        internal const string Tipovi = "DNISKOR";
+        internal const char OdmorIzNocne = 'R';
         internal static readonly string[] TipoviOgranicenja = { "MS", "OP", "MO", "MD" };
         internal const int NajviseDanaStavke = 31;
         private const int NajvisePoruka = 8;
@@ -103,6 +105,7 @@ namespace Saobracaj.Planiranje.Pravila
                 case 'S': return "Slobodan";
                 case 'K': return "Kod kuće";
                 case 'O': return "Ostalo";
+                case OdmorIzNocne: return "Odmor iz noćne";
                 default: return tip.ToString();
             }
         }
@@ -117,6 +120,35 @@ namespace Saobracaj.Planiranje.Pravila
                 case "MD": return "Najviše sati rada u 24 h";
                 default: return tip ?? "";
             }
+        }
+
+        // Kratka oznaka tipa u ćeliji (gantogram, kalendar, dijagram): R = „ON“ (odmor iz noćne), ostali tip slovom.
+        internal static string Oznaka(char tip)
+        {
+            return tip == OdmorIzNocne ? "ON" : tip.ToString();
+        }
+
+        // Tip smene stavke (izbor: podrazumevana varijanta), za brojanje noćne po pola.
+        private static char TipSmene(PraviloDana p)
+        {
+            if (!p.Izbor) return p.Tip;
+            PraviloDana v = Varijanta(p, PodrazumevanaOznaka(p));
+            return v != null && v.Radna ? v.Tip : 'O';
+        }
+
+        // OP_077: noćne stavke (N, i izbor sa podrazumevanom noćnom) iza kojih (u krug) ne stoji „Odmor iz noćne“ (R) – redni brojevi.
+        // Upozorenje pri čuvanju turnusa i OP_004 (provera 61); nije zabrana.
+        internal static List<int> NocneBezOdmora(IList<PraviloDana> stavke)
+        {
+            var l = new List<int>();
+            if (stavke == null || stavke.Count == 0) return l;
+            for (int i = 0; i < stavke.Count; i++)
+            {
+                if (TipSmene(stavke[i]) != 'N' || stavke[i].JednomUPeriodu) continue;
+                PraviloDana sled = stavke[(i + 1) % stavke.Count];
+                if (sled.Tip != OdmorIzNocne) l.Add(RB(stavke, i));
+            }
+            return l;
         }
 
         // ---------- Smena po izboru ----------
@@ -309,25 +341,55 @@ namespace Saobracaj.Planiranje.Pravila
         // Broj smena turnusa u kalendarskom mesecu od danaUMesecu dana (KP-26-12-14), mesec počinje prvom stavkom. Turnus sa stavkom
         // „jednom u periodu“ (blok kod kuće, jedan po kalendarskom mesecu – KodKuce): stavke jednom jednom u mesecu, ostali dani su osnovni
         // ciklus (stavke koje se ponavljaju); inače ciklus svih stavki. Isto računa OP_004, provera 24.
-        internal static int SmenaUMesecu(IList<PraviloDana> osnovne, int danaUMesecu)
+        // OP_077: noćna se broji kao 0,5 u danu početka i 0,5 u sledećem danu (kao u evidenciji). Mesec usred ponavljanja: noćna poslednjeg
+        // dana prethodnog ciklusa (saPrethodnim) ulazi sa 0,5 u 1. dan, a noćna poslednjeg dana meseca sa 0,5.
+        internal static decimal BrojSmenaPoDanima(IList<PraviloDana> stavke, int brojDana, bool saPrethodnim)
+        {
+            int ciklus = CiklusDana(stavke);
+            if (ciklus <= 0 || brojDana <= 0) return 0;
+            int[] pocetak = PocetniDani(stavke);
+            decimal broj = 0;
+            for (int i = 0; i < stavke.Count; i++)
+            {
+                if (!stavke[i].BrojiSe) continue;
+                bool noc = TipSmene(stavke[i]) == 'N';
+                for (int d = pocetak[i] - (saPrethodnim ? ciklus : 0); d < brojDana; d += ciklus)
+                {
+                    if (!noc) { if (d >= 0) broj += 1; continue; }
+                    if (d >= 0) broj += 0.5m;
+                    if (d + 1 >= 0 && d + 1 < brojDana) broj += 0.5m;
+                }
+            }
+            return broj;
+        }
+
+        internal static decimal SmenaUMesecu(IList<PraviloDana> osnovne, int danaUMesecu)
         {
             if (osnovne == null || osnovne.Count == 0 || danaUMesecu <= 0) return 0;
-            if (!ImaJednom(osnovne)) return BrojSmena(osnovne, danaUMesecu);
+            if (!ImaJednom(osnovne)) return BrojSmenaPoDanima(osnovne, danaUMesecu, true);
             List<PraviloDana> jednom = osnovne.Where(s => s.JednomUPeriodu).ToList();
             List<PraviloDana> ciklus = osnovne.Where(s => !s.JednomUPeriodu).ToList();
             int blok = jednom.Sum(s => Math.Max(1, s.BrojDana));
-            return jednom.Count(s => s.BrojiSe) + BrojSmena(ciklus, Math.Max(0, danaUMesecu - blok));
+            return jednom.Count(s => s.BrojiSe) + BrojSmenaPoDanima(ciklus, Math.Max(0, danaUMesecu - blok), false);
+        }
+
+        // „15“, „15,5“ i reč: „15,5 smena“, „2 smene“.
+        internal static string BrojSmenaTekst(decimal n)
+        {
+            string broj = n.ToString("0.#", Srpski);
+            if (n != Math.Floor(n)) return broj + " smena";
+            return broj + " " + Mnozina((int)n, "smena", "smene", "smena");
         }
 
         // Tab Pravila: „U mesecu: 30 dana – 13 smena, 31 dan – 14 smena (minimum 15) – manje od minimuma.“ (jedan broj kada su isti).
         // Minimum = BrojSmena mesečnog pravila za ceo mesec (TurnusPlan.MesecniMinimum bez umanjenja). ispod = bar jedan mesec ispod minimuma.
         internal static string OpisMeseca(IList<PraviloDana> osnovne, int brojSmenaPravila, out bool ispod)
         {
-            int s30 = SmenaUMesecu(osnovne, 30), s31 = SmenaUMesecu(osnovne, 31);
+            decimal s30 = SmenaUMesecu(osnovne, 30), s31 = SmenaUMesecu(osnovne, 31);
             int min30 = TurnusPlan.MesecniMinimum(brojSmenaPravila, 30, 30, 0), min31 = TurnusPlan.MesecniMinimum(brojSmenaPravila, 31, 31, 0);
             ispod = s30 < min30 || s31 < min31;
-            string broj = s30 == s31 ? s30 + " " + Mnozina(s30, "smena", "smene", "smena")
-                : "30 dana – " + s30 + " " + Mnozina(s30, "smena", "smene", "smena") + ", 31 dan – " + s31 + " " + Mnozina(s31, "smena", "smene", "smena");
+            string broj = s30 == s31 ? BrojSmenaTekst(s30)
+                : "30 dana – " + BrojSmenaTekst(s30) + ", 31 dan – " + BrojSmenaTekst(s31);
             return "U mesecu: " + broj + " (minimum " + min31 + ") " + (ispod ? "– manje od minimuma." : "✓");
         }
 
@@ -780,7 +842,7 @@ namespace Saobracaj.Planiranje.Pravila
             var g = new List<string>();
             string ime = string.IsNullOrWhiteSpace(p.Naziv) ? "(bez naziva)" : p.Naziv.Trim();
             if (string.IsNullOrWhiteSpace(p.Naziv)) g.Add("Pravilo dana nema naziv.");
-            if (Tipovi.IndexOf(p.Tip) < 0) g.Add(ime + ": izaberite tip (dnevna, noćna, dan ili noć, slobodan, kod kuće, ostalo).");
+            if (Tipovi.IndexOf(p.Tip) < 0) g.Add(ime + ": izaberite tip (dnevna, noćna, dan ili noć, slobodan, kod kuće, ostalo, odmor iz noćne).");
             if (p.Radna && !p.Pocetak.HasValue) g.Add(ime + ": dnevna i noćna moraju imati početak (npr. 07:00).");
             if (p.Radna && !p.TrajanjeH.HasValue) g.Add(ime + ": dnevna i noćna moraju imati trajanje u satima (npr. 12).");
             if (p.TrajanjeH.HasValue && (p.TrajanjeH.Value <= 0 || p.TrajanjeH.Value > 24)) g.Add(ime + ": trajanje mora biti veće od 0 i najviše 24 h.");
@@ -800,6 +862,12 @@ namespace Saobracaj.Planiranje.Pravila
             }
             else if (p.VarijantaAID.HasValue || p.VarijantaBID.HasValue || p.Podrazumevana.HasValue)
                 g.Add(ime + ": varijante ima samo tip „dan ili noć“.");
+            if (p.Tip == OdmorIzNocne)
+            {
+                if (p.Pocetak.HasValue || p.TrajanjeH.HasValue) g.Add(ime + ": odmor iz noćne je ceo dan (bez početka i trajanja).");
+                if (p.BrojDana != 1) g.Add(ime + ": odmor iz noćne traje jedan dan.");
+                if (p.Smena) g.Add(ime + ": odmor iz noćne nije smena (odčekirajte Smena).");
+            }
             return g;
         }
 
@@ -848,6 +916,7 @@ namespace Saobracaj.Planiranje.Pravila
                 case 'S': return brojDana <= 1 ? "Slobodan dan" : dana + " slobodno";
                 case 'K': return dana + " kod kuće";
                 case 'O': return "Ostalo" + (brojDana > 1 ? " (" + dana + ")" : "");
+                case OdmorIzNocne: return "Odmor iz noćne";
                 case 'I': return "Dan ili noć";
                 default: return "";
             }

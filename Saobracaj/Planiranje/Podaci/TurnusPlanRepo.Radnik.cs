@@ -98,7 +98,14 @@ namespace Saobracaj.Planiranje.Podaci
             var lista = new List<int> { deSifra };
             pp.Odsustva = Odsustva(c, tx, lista, od.AddDays(-31), @do.AddDays(31));
             pp.IstekLekarskog = IstekLekarskih(c, tx, lista);
-            if (posl != null) pp.DatumPocetka = DatumPocetka(c, tx, posl.StanicaID ?? 0);
+            if (posl != null)
+            {
+                // OP_077: datum početka grupe u kojoj je radnik generisan (matična ili OJ).
+                DataRow g = Db.Table(c, tx, "SELECT TurnusGrupa, MaticnaStanicaID, OJStanicaID FROM planiranje.OP_OsobljePlan WHERE DeSifra = @d", "@d", deSifra)
+                    .Rows.Cast<DataRow>().FirstOrDefault();
+                int? kljuc = g == null ? null : GrupaTurnusa.KljucRadnika(g);
+                pp.DatumPocetka = DatumPocetka(c, tx, kljuc ?? posl.StanicaID ?? 0);
+            }
             p.Podaci = pp;
             p.Danas = Dani(c, tx, "pd.DeSifra = @d AND pd.Datum = @dan", "@d", deSifra, "@dan", danas).FirstOrDefault();
 

@@ -107,10 +107,16 @@ namespace Saobracaj.Planiranje.Podaci
                 return "CAST(NULL AS nvarchar(30)) AS SmenaDanas, CAST(NULL AS char(1)) AS SmenaDanasTip, CAST(NULL AS nvarchar(30)) AS SmenaSutra, CAST(NULL AS char(1)) AS SmenaSutraTip, " +
                        "CAST(NULL AS char(2)) AS SmenaDanasOds, CAST(NULL AS char(2)) AS SmenaSutraOds, " + KolonePotvrde(false);
             bool ods = ImaOdsustvaPlana;
+            // OP_077: noćna se vidi na oba dana – na sledećem danu ispred sadržaja „N 00–07 · “ (npr. „N 00–07 · Odm. noć“).
+            Func<string, string, string> nastavak = (pre, dan) => !ods ? "" :
+                "CASE WHEN " + pre + ".Tip = 'N' AND " + pre + ".Status <> 'X' AND " + pre + ".Odsustvo IS NULL AND " + pre + ".[Do] > " + dan + " " +
+                "THEN N'N 00' + NCHAR(8211) + CASE WHEN DATEPART(minute, " + pre + ".[Do]) = 0 THEN LEFT(CONVERT(nvarchar(5), " + pre + ".[Do], 108), 2) " +
+                "ELSE CONVERT(nvarchar(5), " + pre + ".[Do], 108) END + N' · ' ELSE N'' END + ";
             Func<string, string, string, string> kol = (d, r, dan) =>
             {
                 string naziv = d == "d0" ? "Danas" : "Sutra";
                 string smena = "planiranje.OP_fSmenaTekst(" + d + ".Tip, " + r + ".Tip, " + d + ".Varijanta, " + d + ".Status, " + d + ".[Od], " + d + ".[Do])";
+                smena = "(" + nastavak(d == "d0" ? "dj" : "d0", dan) + smena + ")";
                 string radna = "CASE WHEN " + d + ".Tip IN ('D', 'N') AND " + d + ".Status <> 'X' AND " + d + ".[Od] IS NOT NULL THEN 1 ELSE 0 END";
                 string kod = "planiranje.OP_fOdsustvoKod(p.DeSifra, " + dan + ")";
                 return (ods ? "planiranje.OP_fSmenaOdsustvoTekst(p.DeSifra, " + dan + ", " + d + ".Odsustvo, " + smena + ", " + radna + ")" : smena) + " AS Smena" + naziv + ", " +
@@ -140,6 +146,7 @@ namespace Saobracaj.Planiranje.Podaci
         }
 
         private const string JoinSmene =
+            "LEFT JOIN planiranje.OP_TurnusPlanDan dj ON dj.DeSifra = p.DeSifra AND dj.Datum = DATEADD(day, -1, @danas) " +
             "LEFT JOIN planiranje.OP_TurnusPlanDan d0 ON d0.DeSifra = p.DeSifra AND d0.Datum = @danas " +
             "LEFT JOIN planiranje.OP_TurnusPraviloDan r0 ON r0.ID = d0.PraviloDanID " +
             "LEFT JOIN planiranje.OP_TurnusPlanDan d1 ON d1.DeSifra = p.DeSifra AND d1.Datum = @sutra " +

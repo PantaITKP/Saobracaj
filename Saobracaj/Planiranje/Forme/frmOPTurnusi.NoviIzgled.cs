@@ -342,9 +342,9 @@ namespace Saobracaj.Planiranje.Forme
             switch (kolona)
             {
                 case "Pocetak":
-                case "TrajanjeH": return tip != 'S' && tip != 'K' && tip != 'I';
+                case "TrajanjeH": return tip != 'S' && tip != 'K' && tip != 'I' && tip != TurnusStavke.OdmorIzNocne;
                 case "BrojDana":
-                case "Smena": return tip != 'I';
+                case "Smena": return tip != 'I' && tip != TurnusStavke.OdmorIzNocne;
                 case "VarijantaAID":
                 case "VarijantaBID":
                 case "Podrazumevana": return tip == 'I';

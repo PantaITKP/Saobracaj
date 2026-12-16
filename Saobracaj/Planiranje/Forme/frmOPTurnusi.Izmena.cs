@@ -446,7 +446,7 @@ namespace Saobracaj.Planiranje.Forme
         {
             if (radiIzmena || !imaPlan) return;
             var st = cmbStanicaPlana.SelectedItem as StanicaTurnusa;
-            int? stanica = st == null ? (int?)null : st.ID;
+            int? stanica = st == null ? (int?)null : st.Kljuc;
             TurnusPlanRepo.RezultatUskladjivanja r = null;
             await EkranOP.Ucitaj(this, () => TurnusPlanRepo.UskladiOdsustva(Sada, stanica), x => r = x);
             if (r == null) return;

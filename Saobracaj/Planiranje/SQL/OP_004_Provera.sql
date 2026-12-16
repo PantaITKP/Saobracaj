@@ -560,7 +560,7 @@ IF OBJECT_ID(N'planiranje.OP_vTurnusSablon', N'V') IS NOT NULL AND OBJECT_ID(N'p
 -- 50. Mesec koji plan radnika pokriva ceo, a u njemu ne počinje blok.
 -- 51. Blok čija dužina nije L (samo blok sa planom i pre i posle – inače je odsečen krajem plana).
 -- 52. Dva bloka bez celog osnovnog ciklusa rada između (manje od C dana između kraja jednog i početka sledećeg; 0 = zaredom).
--- 53. Blok koji ne počinje dan posle noćne (dan pre bloka postoji i nije N).
+-- 53. Blok koji ne počinje dan posle noćne (dan pre bloka postoji i nije N; OP_077: ni R – odmor iz noćne – posle N).
 IF COL_LENGTH(N'planiranje.OP_TurnusStavka', N'JednomUPeriodu') IS NOT NULL AND OBJECT_ID(N'planiranje.OP_TurnusPlanDan', N'U') IS NOT NULL
     EXEC (N'SET NOCOUNT ON;
             SELECT t.TurnusID,
@@ -624,6 +624,7 @@ IF COL_LENGTH(N'planiranje.OP_TurnusStavka', N'JednomUPeriodu') IS NOT NULL AND 
             JOIN planiranje.OP_TurnusPlanDan x ON x.DeSifra = b.DeSifra AND x.Datum = DATEADD(day, -1, b.Pocetak)
             LEFT JOIN planiranje.OP_vOsoblje o ON o.DeSifra = b.DeSifra
             WHERE x.Tip <> ''N''
+              AND NOT (x.Tip = ''R'' AND EXISTS (SELECT 1 FROM planiranje.OP_TurnusPlanDan y WHERE y.DeSifra = b.DeSifra AND y.Datum = DATEADD(day, -2, b.Pocetak) AND y.Tip = ''N''))
             ORDER BY o.Naziv, b.Pocetak;
 
             DROP TABLE #kkBlok; DROP TABLE #kkDan; DROP TABLE #kkTurnus;');
@@ -659,10 +660,11 @@ IF COL_LENGTH(N'planiranje.OP_OsobljePlan', N'OJStanicaID') IS NOT NULL
 --     Turnus radnika – TurnusPlan.MesecniMinimum): minimum = BrojSmena × (dani plana u mesecu − dani odsustva) / dani u mesecu, naniže.
 --     Odsustvo koje smanjuje minimum: GO, SD, BO, OS, SL (krsna slava, OP_068) i lekarski celog dana (LP bez vremena u OP_vOdsustvoPlan); kod kuće, IL i IP ne.
 --     Smena = D / N sa vremenom, pravilo se broji (Smena = 1 ili tip I), nije otkazana, bez odsustva. Turnus meseca = turnus poslednjeg dana plana.
+--     OP_077: noćna se broji 0,5 dana početka i 0,5 sledećeg dana (i u sledećem mesecu) – isto kao TurnusPlan.UdeoUMesecu; zbir može biti npr. 15,5.
 IF OBJECT_ID(N'planiranje.OP_TurnusPlanDan', N'U') IS NOT NULL AND COL_LENGTH(N'planiranje.OP_TurnusPlanDan', N'Odsustvo') IS NOT NULL
    AND OBJECT_ID(N'planiranje.OP_vOdsustvoPlan', N'V') IS NOT NULL AND COL_LENGTH(N'planiranje.OP_vOdsustvoPlan', N'Potvrdjeno') IS NOT NULL
     EXEC (N'SELECT N''57. Ispod mesečnog minimuma (plan)'' AS Provera, x.DeSifra, o.Naziv, x.Godina, x.Mesec, t.Naziv AS Turnus, m.BrojSmena AS MinimumPravila,
-                   x.DanaPlana, x.DanaOdsustva, x.Smena, m.BrojSmena * (x.DanaPlana - x.DanaOdsustva) / x.DanaUMesecu AS Minimum
+                   x.DanaPlana, x.DanaOdsustva, ISNULL(s.Smena, 0) AS Smena, m.BrojSmena * (x.DanaPlana - x.DanaOdsustva) / x.DanaUMesecu AS Minimum
             FROM (SELECT y.DeSifra, y.Godina, y.Mesec, MAX(y.Datum) AS Poslednji, COUNT(*) AS DanaPlana,
                          DAY(DATEADD(day, -1, DATEADD(month, DATEDIFF(month, 0, MIN(y.Datum)) + 1, 0))) AS DanaUMesecu,
                          SUM(y.Odsutan) AS DanaOdsustva, SUM(y.Smena) AS Smena
@@ -683,7 +685,16 @@ IF OBJECT_ID(N'planiranje.OP_TurnusPlanDan', N'U') IS NOT NULL AND COL_LENGTH(N'
             JOIN planiranje.OP_Turnus t ON t.ID = p.TurnusID
             JOIN planiranje.OP_TurnusPraviloMesec m ON m.ID = t.MesecPraviloID
             LEFT JOIN planiranje.OP_vOsoblje o ON o.DeSifra = x.DeSifra
-            WHERE x.Smena < m.BrojSmena * (x.DanaPlana - x.DanaOdsustva) / x.DanaUMesecu
+            LEFT JOIN (SELECT u.DeSifra, u.Godina, u.Mesec, SUM(u.Udeo) AS Smena
+                       FROM (SELECT pd.DeSifra, YEAR(pd.Datum) AS Godina, MONTH(pd.Datum) AS Mesec, CASE WHEN pd.Tip = ''N'' THEN 0.5 ELSE 1.0 END AS Udeo
+                             FROM planiranje.OP_TurnusPlanDan pd JOIN planiranje.OP_TurnusPraviloDan r ON r.ID = pd.PraviloDanID
+                             WHERE pd.Tip IN (''D'', ''N'') AND pd.[Od] IS NOT NULL AND pd.[Do] IS NOT NULL AND pd.Status <> ''X'' AND pd.Odsustvo IS NULL AND (r.Smena = 1 OR r.Tip = ''I'')
+                             UNION ALL
+                             SELECT pd.DeSifra, YEAR(DATEADD(day, 1, pd.Datum)), MONTH(DATEADD(day, 1, pd.Datum)), 0.5
+                             FROM planiranje.OP_TurnusPlanDan pd JOIN planiranje.OP_TurnusPraviloDan r ON r.ID = pd.PraviloDanID
+                             WHERE pd.Tip = ''N'' AND pd.[Od] IS NOT NULL AND pd.[Do] IS NOT NULL AND pd.Status <> ''X'' AND pd.Odsustvo IS NULL AND (r.Smena = 1 OR r.Tip = ''I'')) u
+                       GROUP BY u.DeSifra, u.Godina, u.Mesec) s ON s.DeSifra = x.DeSifra AND s.Godina = x.Godina AND s.Mesec = x.Mesec
+            WHERE ISNULL(s.Smena, 0) < m.BrojSmena * (x.DanaPlana - x.DanaOdsustva) / x.DanaUMesecu
             ORDER BY x.Godina, x.Mesec, o.Naziv;');
 
 -- 58. Samo informacija: aktivan radnik u planiranju sa turnusom bez krsne slave (OP_068, forma Krsne slave).
@@ -719,4 +730,21 @@ IF OBJECT_ID(N'planiranje.OP_OsobljeSlava', N'U') IS NOT NULL AND OBJECT_ID(N'pl
             LEFT JOIN planiranje.OP_vOsoblje o ON o.DeSifra = pd.DeSifra
             WHERE pd.Tip IN (''D'', ''N'') AND pd.[Od] IS NOT NULL AND pd.Status <> ''X'' AND pd.Odsustvo IS NULL
             ORDER BY o.Naziv, pd.Datum;');
+
+-- 61. Samo informacija (OP_077): stavka turnusa sa noćnom (tip N, ne „jednom u periodu“) posle koje (ciklično) ne sledi odmor iz noćne
+--     (tip R). Forma Turnusi pri čuvanju samo upozorava; dan posle noćne je tada sledeća stavka turnusa.
+IF COL_LENGTH(N'planiranje.OP_TurnusStavka', N'JednomUPeriodu') IS NOT NULL
+    EXEC (N'SELECT N''61. Info: noćna bez odmora iz noćne posle'' AS Provera, t.ID AS TurnusID, t.Naziv AS Turnus, t.Aktivan, s.RB, p.Naziv AS Pravilo,
+                   (SELECT p2.Naziv FROM planiranje.OP_TurnusStavka s2 JOIN planiranje.OP_TurnusPraviloDan p2 ON p2.ID = s2.PraviloDanID
+                    WHERE s2.TurnusID = s.TurnusID AND s2.RB = CASE WHEN s.RB = (SELECT MAX(x.RB) FROM planiranje.OP_TurnusStavka x WHERE x.TurnusID = s.TurnusID)
+                                                                   THEN (SELECT MIN(x.RB) FROM planiranje.OP_TurnusStavka x WHERE x.TurnusID = s.TurnusID)
+                                                                   ELSE (SELECT MIN(x.RB) FROM planiranje.OP_TurnusStavka x WHERE x.TurnusID = s.TurnusID AND x.RB > s.RB) END) AS Sledeca
+            FROM planiranje.OP_TurnusStavka s JOIN planiranje.OP_Turnus t ON t.ID = s.TurnusID JOIN planiranje.OP_TurnusPraviloDan p ON p.ID = s.PraviloDanID
+            WHERE p.Tip = ''N'' AND s.JednomUPeriodu = 0
+              AND NOT EXISTS (SELECT 1 FROM planiranje.OP_TurnusStavka s2 JOIN planiranje.OP_TurnusPraviloDan p2 ON p2.ID = s2.PraviloDanID
+                              WHERE s2.TurnusID = s.TurnusID AND p2.Tip = ''R''
+                                AND s2.RB = CASE WHEN s.RB = (SELECT MAX(x.RB) FROM planiranje.OP_TurnusStavka x WHERE x.TurnusID = s.TurnusID)
+                                                 THEN (SELECT MIN(x.RB) FROM planiranje.OP_TurnusStavka x WHERE x.TurnusID = s.TurnusID)
+                                                 ELSE (SELECT MIN(x.RB) FROM planiranje.OP_TurnusStavka x WHERE x.TurnusID = s.TurnusID AND x.RB > s.RB) END)
+            ORDER BY t.Naziv, s.RB;');
 GO

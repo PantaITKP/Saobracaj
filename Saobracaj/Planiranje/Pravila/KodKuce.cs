@@ -69,6 +69,8 @@ namespace Saobracaj.Planiranje.Pravila
     //  - stavke koje se ponavljaju (npr. D, N, S) čine osnovni ciklus; stavke „jednom“ redom čine blok od BrojDana dana;
     //  - u mesecu počinje tačno jedan blok; blok pripada mesecu u kome počinje i sme da pređe u sledeći;
     //  - blok počinje dan posle noćne i zamenjuje ono što bi sledilo; posle povratka ciklus kreće od prve stavke;
+    //  - OP_077: kada iza noćne stoji „Odmor iz noćne“ (R), R ostaje u planu (kao u evidenciji: noćna, pa odmor iz noćne), a blok počinje
+    //    dan posle R;
     //  - između dva bloka bar jedan ceo osnovni ciklus rada (nikad dva bloka zaredom);
     //  - radnici iste stanice i istog turnusa: željeni početak ≈ 1 + i × (dani u mesecu − 1) / n, pa prvi dozvoljen dan na tom datumu
     //    ili posle njega, inače najbliži raniji; planer može da pomeri početak (OP_TurnusPeriodRadnik).
@@ -245,7 +247,7 @@ namespace Saobracaj.Planiranje.Pravila
                 int dc = k.PocC[s.Poz] + s.Off;
                 // Sadržaj koji bi generator dao na toj poziciji (za oznaku „ne slaže se sa predlogom“).
                 var fd = new DanKodKuce { Gen = Gen(k.C[s.Poz], s.Off, d), DanCiklusa = dc, Fiksni = true };
-                s.PosleNoci = f.Tip == 'N';
+                s.PosleNoci = f.Tip == 'N' || (f.Tip == TurnusStavke.OdmorIzNocne && s.PosleNoci);
                 s.FiksniRb = f.StavkaRB;
                 Napred(k, s);
                 return fd;
@@ -258,7 +260,7 @@ namespace Saobracaj.Planiranje.Pravila
                 s.BlokOff++;
                 return b;
             }
-            if (s.PosleNoci && pocni(d, s))
+            if (s.PosleNoci && !OdmorNaRedu(k, s) && pocni(d, s))
             {
                 s.UBloku = true; s.BlokOff = 0; s.BlokFiksni = false;
                 s.Meseci.Add(Kljuc(d));
@@ -270,9 +272,16 @@ namespace Saobracaj.Planiranje.Pravila
             }
             PraviloDana it = k.C[s.Poz];
             var dan = new DanKodKuce { Gen = Gen(it, s.Off, d), DanCiklusa = k.PocC[s.Poz] + s.Off };
-            s.PosleNoci = s.Off == Math.Max(1, it.BrojDana) - 1 && TipStavke(it) == 'N';
+            // Odmor iz noćne posle noćne: „posle noćne“ traje i kroz R (blok počinje dan posle R).
+            s.PosleNoci = (s.Off == Math.Max(1, it.BrojDana) - 1 && TipStavke(it) == 'N') || (TipStavke(it) == TurnusStavke.OdmorIzNocne && s.PosleNoci);
             Napred(k, s);
             return dan;
+        }
+
+        // Sledeći dan osnovnog ciklusa je „Odmor iz noćne“ (R): blok kod kuće ne počinje na njemu, nego dan posle.
+        private static bool OdmorNaRedu(Kontekst k, Stanje s)
+        {
+            return TipStavke(k.C[s.Poz]) == TurnusStavke.OdmorIzNocne;
         }
 
         private static void Napred(Kontekst k, Stanje s)
@@ -296,7 +305,7 @@ namespace Saobracaj.Planiranje.Pravila
             Stanje s = pocetno.Kopija();
             for (DateTime x = d; Kljuc(x) == mesec && x < k.U.DoIskljucivo.AddDays(62); x = x.AddDays(1))
             {
-                if (!s.UBloku && s.PosleNoci && (!s.PosleBloka.HasValue || s.PosleBloka.Value >= k.DanaC) && Slobodan(k, x))
+                if (!s.UBloku && s.PosleNoci && !OdmorNaRedu(k, s) && (!s.PosleBloka.HasValue || s.PosleBloka.Value >= k.DanaC) && Slobodan(k, x))
                 {
                     bool ceo = true;
                     for (int i = 0; i < k.L && ceo; i++) if (!Slobodan(k, x.AddDays(i))) ceo = false;
@@ -382,6 +391,7 @@ namespace Saobracaj.Planiranje.Pravila
             if (!Slobodan(k, dan)) return dan.ToString("dd.MM.") + " je zaključan, potvrđen ili ručno menjan";
             if (s.UBloku) return "tada traje prethodni blok";
             if (!s.PosleNoci) return "blok počinje samo dan posle noćne";
+            if (OdmorNaRedu(k, s)) return "posle noćne sledi odmor iz noćne – blok počinje dan posle njega";
             if (s.PosleBloka.HasValue && s.PosleBloka.Value < k.DanaC) return "između dva bloka mora biti bar jedan ceo osnovni ciklus rada (" + k.DanaC + " dana)";
             for (int i = 0; i < k.L; i++)
                 if (!Slobodan(k, dan.AddDays(i))) return dan.AddDays(i).ToString("dd.MM.") + " u bloku je zaključan, potvrđen ili ručno menjan";
@@ -442,7 +452,7 @@ namespace Saobracaj.Planiranje.Pravila
                     l.Add(new PrekrsajKodKuce { Kljuc = "DUZINA|" + a.ToString("yyyyMMdd") + "|" + dana, Datum = a,
                                                 Poruka = "blok kod kuće " + a.ToString("dd.MM.") + "–" + dat(z) + " traje " + dana + " dana, a mora tačno " + L + " (najduže neprekidno kod kuće je " + L + " dana)" });
                 FiksniDan juce;
-                if (poDanu.TryGetValue(a.AddDays(-1), out juce) && juce.Tip != 'N')
+                if (poDanu.TryGetValue(a.AddDays(-1), out juce) && !PosleNoci(poDanu, a))
                     l.Add(new PrekrsajKodKuce { Kljuc = "NOC|" + a.ToString("yyyyMMdd"), Datum = a,
                                                 Poruka = "blok kod kuće od " + dat(a) + " ne počinje dan posle noćne (" + a.AddDays(-1).ToString("dd.MM.") + " je " + juce.Tip + ")" });
                 if (i > 0)
@@ -475,14 +485,23 @@ namespace Saobracaj.Planiranje.Pravila
             return l;
         }
 
+        // Dan je „posle noćne“: juče noćna, ili juče odmor iz noćne (R) a prekjuče noćna (OP_077).
+        private static bool PosleNoci(Dictionary<DateTime, FiksniDan> poDanu, DateTime dan)
+        {
+            FiksniDan juce, prekjuce;
+            if (!poDanu.TryGetValue(dan.AddDays(-1), out juce)) return false;
+            if (juce.Tip == 'N') return true;
+            return juce.Tip == TurnusStavke.OdmorIzNocne && poDanu.TryGetValue(dan.AddDays(-2), out prekjuce) && prekjuce.Tip == 'N';
+        }
+
         // Prvi dan posle noćne kada je posle bloka (do krajPre) prošao bar ceo osnovni ciklus rada.
         private static DateTime DozvoljenPosle(Dictionary<DateTime, FiksniDan> poDanu, DateTime krajPre, int c)
         {
             DateTime x = krajPre.AddDays(c + 1);
             for (int i = 0; i < 62; i++, x = x.AddDays(1))
             {
-                FiksniDan juce;
-                if (poDanu.TryGetValue(x.AddDays(-1), out juce) && juce.Tip == 'N') return x;
+                FiksniDan danas;
+                if (PosleNoci(poDanu, x) && !(poDanu.TryGetValue(x, out danas) && danas.Tip == TurnusStavke.OdmorIzNocne)) return x;
             }
             return krajPre.AddDays(c + 1);
         }

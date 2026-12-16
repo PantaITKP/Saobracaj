@@ -142,49 +142,77 @@ namespace Saobracaj.Planiranje.Podaci
         // Vraća broj turnusa kojima je obrazac dana ponovo izračunat (koriste izmenjeno pravilo).
         internal static int SacuvajPravilaDana(IList<PraviloDana> lista)
         {
-            int turnusa = 0;
+            string napravljeno;
+            return SacuvajPravilaDana(lista, out napravljeno);
+        }
+
+        // OP_077: novo pravilo tipa N (noćna), a nema aktivnog pravila tipa R – u istoj transakciji se pravi „Odmor iz noćne“ (R, ceo dan,
+        // nije smena, 1 dan). napravljeno = naziv napravljenog pravila ili null.
+        internal const string NazivOdmora = "Odmor iz noćne";
+
+        internal static int SacuvajPravilaDana(IList<PraviloDana> lista, out string napravljeno)
+        {
             using (var c = Db.Open())
             using (var tx = c.BeginTransaction())
             {
                 try
                 {
-                    bool izbor = ImaOgranicenja(c, tx);
-                    if (!izbor && lista.Any(x => x.Izbor)) throw new InvalidOperationException(PorukaSemaOgranicenja);
-                    string varijante = izbor ? ", VarijantaAID=@va, VarijantaBID=@vb, Podrazumevana=@pz" : "";
-                    foreach (PraviloDana p in lista)
-                    {
-                        int? id = p.ID > 0 ? p.ID : (int?)null;
-                        ProveriNaziv(c, tx, "OP_TurnusPraviloDan", p.Naziv, id, "Pravilo dana");
-                        object[] a = { "@n", p.Naziv, "@t", p.Tip.ToString(), "@p", (object)p.Pocetak, "@h", (object)p.TrajanjeH, "@d", p.BrojDana, "@s", p.Smena,
-                                       "@op", (object)p.Opis, "@a", p.Aktivan, "@k", PlaniranjeDb.Korisnik, "@id", (object)id,
-                                       "@va", (object)p.VarijantaAID, "@vb", (object)p.VarijantaBID, "@pz", p.Podrazumevana.HasValue ? (object)p.Podrazumevana.Value.ToString() : null };
-                        if (id.HasValue)
-                        {
-                            using (var cmd = Db.Command(c, tx, "UPDATE planiranje.OP_TurnusPraviloDan SET Naziv=@n, Tip=@t, Pocetak=@p, TrajanjeH=@h, BrojDana=@d, Smena=@s, " +
-                                                               "Opis=@op, Aktivan=@a, Izmenio=@k, DatumIzmene=GETDATE()" + varijante + " WHERE ID=@id", a))
-                                if (cmd.ExecuteNonQuery() != 1) throw new InvalidOperationException("Pravilo dana „" + p.Naziv + "“ više ne postoji (osvežite listu).");
-                        }
-                        else
-                            Izvrsi(c, tx, "INSERT planiranje.OP_TurnusPraviloDan (Naziv, Tip, Pocetak, TrajanjeH, BrojDana, Smena, Opis, Aktivan, Izmenio, DatumIzmene" +
-                                          (izbor ? ", VarijantaAID, VarijantaBID, Podrazumevana" : "") + ") " +
-                                          "VALUES (@n, @t, @p, @h, @d, @s, @op, @a, @k, GETDATE()" + (izbor ? ", @va, @vb, @pz" : "") + ")", a);
-                    }
-                    // Varijante su pravila tipa D ili N (CHECK ne vidi drugi red): i kada se izmeni tip pravila koje je nečija varijanta.
-                    if (izbor)
-                    {
-                        DataTable lose = Db.Table(c, tx,
-                            "SELECT i.Naziv, v.Naziv AS Varijanta FROM planiranje.OP_TurnusPraviloDan i " +
-                            "JOIN planiranje.OP_TurnusPraviloDan v ON v.ID IN (i.VarijantaAID, i.VarijantaBID) WHERE i.Tip = 'I' AND v.Tip NOT IN ('D', 'N')");
-                        if (lose.Rows.Count > 0)
-                            throw new InvalidOperationException("Varijanta smene po izboru mora biti dnevna ili noćna: " +
-                                string.Join(", ", lose.Rows.Cast<DataRow>().Select(r => "„" + r["Naziv"] + "“ → „" + r["Varijanta"] + "“").ToArray()) + ".");
-                    }
-                    turnusa = PreracunajObrasce(c, tx, lista.Where(x => x.ID > 0).Select(x => x.ID).ToList());
+                    int turnusa = SacuvajPravilaDana(c, tx, lista, out napravljeno);
                     tx.Commit();
                     return turnusa;
                 }
                 catch { tx.Rollback(); throw; }
             }
+        }
+
+        // U pozivaočevoj transakciji (bez COMMIT-a).
+        internal static int SacuvajPravilaDana(SqlConnection c, SqlTransaction tx, IList<PraviloDana> lista, out string napravljeno)
+        {
+            napravljeno = null;
+            bool izbor = ImaOgranicenja(c, tx);
+            if (!izbor && lista.Any(x => x.Izbor)) throw new InvalidOperationException(PorukaSemaOgranicenja);
+            string varijante = izbor ? ", VarijantaAID=@va, VarijantaBID=@vb, Podrazumevana=@pz" : "";
+            lista = lista.ToList();
+            if (lista.Any(x => x.ID <= 0 && x.Tip == 'N') && !lista.Any(x => x.Tip == TurnusStavke.OdmorIzNocne && x.Aktivan) &&
+                Convert.ToInt32(Db.Table(c, tx, "SELECT COUNT(*) FROM planiranje.OP_TurnusPraviloDan WHERE Tip = 'R' AND Aktivan = 1").Rows[0][0]) == 0)
+            {
+                string naziv = NazivOdmora;
+                if (Convert.ToInt32(Db.Table(c, tx, "SELECT COUNT(*) FROM planiranje.OP_TurnusPraviloDan WHERE Naziv = @n", "@n", naziv).Rows[0][0]) > 0 ||
+                    lista.Any(x => string.Equals(x.Naziv, naziv, StringComparison.CurrentCultureIgnoreCase)))
+                    naziv = NazivOdmora + " (R)";
+                lista.Add(new PraviloDana { Naziv = naziv, Tip = TurnusStavke.OdmorIzNocne, BrojDana = 1, Smena = false, Aktivan = true,
+                                            Opis = "Dan posle noćne (07–24), neradni; napravljeno uz noćnu" });
+                napravljeno = naziv;
+            }
+            foreach (PraviloDana p in lista)
+            {
+                int? id = p.ID > 0 ? p.ID : (int?)null;
+                ProveriNaziv(c, tx, "OP_TurnusPraviloDan", p.Naziv, id, "Pravilo dana");
+                object[] a = { "@n", p.Naziv, "@t", p.Tip.ToString(), "@p", (object)p.Pocetak, "@h", (object)p.TrajanjeH, "@d", p.BrojDana, "@s", p.Smena,
+                               "@op", (object)p.Opis, "@a", p.Aktivan, "@k", PlaniranjeDb.Korisnik, "@id", (object)id,
+                               "@va", (object)p.VarijantaAID, "@vb", (object)p.VarijantaBID, "@pz", p.Podrazumevana.HasValue ? (object)p.Podrazumevana.Value.ToString() : null };
+                if (id.HasValue)
+                {
+                    using (var cmd = Db.Command(c, tx, "UPDATE planiranje.OP_TurnusPraviloDan SET Naziv=@n, Tip=@t, Pocetak=@p, TrajanjeH=@h, BrojDana=@d, Smena=@s, " +
+                                                       "Opis=@op, Aktivan=@a, Izmenio=@k, DatumIzmene=GETDATE()" + varijante + " WHERE ID=@id", a))
+                        if (cmd.ExecuteNonQuery() != 1) throw new InvalidOperationException("Pravilo dana „" + p.Naziv + "“ više ne postoji (osvežite listu).");
+                }
+                else
+                    Izvrsi(c, tx, "INSERT planiranje.OP_TurnusPraviloDan (Naziv, Tip, Pocetak, TrajanjeH, BrojDana, Smena, Opis, Aktivan, Izmenio, DatumIzmene" +
+                                  (izbor ? ", VarijantaAID, VarijantaBID, Podrazumevana" : "") + ") " +
+                                  "VALUES (@n, @t, @p, @h, @d, @s, @op, @a, @k, GETDATE()" + (izbor ? ", @va, @vb, @pz" : "") + ")", a);
+            }
+            // Varijante su pravila tipa D ili N (CHECK ne vidi drugi red): i kada se izmeni tip pravila koje je nečija varijanta.
+            if (izbor)
+            {
+                DataTable lose = Db.Table(c, tx,
+                    "SELECT i.Naziv, v.Naziv AS Varijanta FROM planiranje.OP_TurnusPraviloDan i " +
+                    "JOIN planiranje.OP_TurnusPraviloDan v ON v.ID IN (i.VarijantaAID, i.VarijantaBID) WHERE i.Tip = 'I' AND v.Tip NOT IN ('D', 'N')");
+                if (lose.Rows.Count > 0)
+                    throw new InvalidOperationException("Varijanta smene po izboru mora biti dnevna ili noćna: " +
+                        string.Join(", ", lose.Rows.Cast<DataRow>().Select(r => "„" + r["Naziv"] + "“ → „" + r["Varijanta"] + "“").ToArray()) + ".");
+            }
+            return PreracunajObrasce(c, tx, lista.Where(x => x.ID > 0).Select(x => x.ID).ToList());
         }
 
         // Turnusi koji koriste neko od pravila: obrazac dana i ostala polja starog modela ponovo iz stavki (TurnusStavke.Obrazac).

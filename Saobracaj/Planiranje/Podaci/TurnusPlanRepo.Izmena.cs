@@ -155,12 +155,16 @@ namespace Saobracaj.Planiranje.Podaci
             internal DateTime? DatumPocetka;
         }
 
+        // OP_077: StanicaID = ključ grupe u kojoj je radnik generisan (matična ili −OJ, GrupaTurnusa), datum početka te grupe.
         private static RadnikIzmene Radnik(SqlConnection c, SqlTransaction tx, int deSifra)
         {
+            bool grupe = ImaPlan(c, tx);
             DataTable t = Db.Table(c, tx,
-                "SELECT p.DeSifra, RTRIM(d.DePriimek) + N' ' + RTRIM(d.DeIme) AS Naziv, p.TurnusID, p.TurnusPomak, p.MaticnaStanicaID, ts.DatumPocetka " +
+                "SELECT p.DeSifra, RTRIM(d.DePriimek) + N' ' + RTRIM(d.DeIme) AS Naziv, p.TurnusID, p.TurnusPomak, p.MaticnaStanicaID, " +
+                (grupe ? "p.OJStanicaID, p.TurnusGrupa, " : "CAST(NULL AS int) AS OJStanicaID, CAST(NULL AS char(1)) AS TurnusGrupa, ") + "ts.DatumPocetka " +
                 "FROM planiranje.OP_OsobljePlan p LEFT JOIN dbo.Delavci d ON d.DeSifra = p.DeSifra " +
-                "LEFT JOIN planiranje.OP_TurnusStanica ts ON ts.MaticnaStanicaID = p.MaticnaStanicaID WHERE p.DeSifra = @d", "@d", deSifra);
+                (grupe ? GrupaTurnusa.SqlJoin : "LEFT JOIN planiranje.OP_TurnusStanica ts ON ts.MaticnaStanicaID = p.MaticnaStanicaID ") +
+                "WHERE p.DeSifra = @d", "@d", deSifra);
             if (t.Rows.Count == 0) throw new InvalidOperationException("Radnik " + deSifra + " nije u planiranju (OP_OsobljePlan).");
             DataRow r = t.Rows[0];
             return new RadnikIzmene
@@ -168,7 +172,7 @@ namespace Saobracaj.Planiranje.Podaci
                 DeSifra = deSifra, Naziv = r.IsNull("Naziv") ? deSifra.ToString(CultureInfo.InvariantCulture) : Convert.ToString(r["Naziv"]),
                 TurnusID = r.IsNull("TurnusID") ? (int?)null : Convert.ToInt32(r["TurnusID"]),
                 Pomak = r.IsNull("TurnusPomak") ? (int?)null : Convert.ToInt32(r["TurnusPomak"]),
-                StanicaID = r.IsNull("MaticnaStanicaID") ? (int?)null : Convert.ToInt32(r["MaticnaStanicaID"]),
+                StanicaID = GrupaTurnusa.KljucRadnika(r),
                 DatumPocetka = r.IsNull("DatumPocetka") ? (DateTime?)null : Convert.ToDateTime(r["DatumPocetka"]).Date
             };
         }
@@ -717,7 +721,7 @@ namespace Saobracaj.Planiranje.Podaci
                 if (!p.Izbor && (!blok || i == 0)) TurnusPlan.PostaviVreme(g, p, dan);
                 if (TurnusPlan.SmenaPocela(dan, g.Od, sada))
                     throw new InvalidOperationException(r.Naziv + ": smena " + Dat(dan) + " " + g.Od.Value.ToString("HH:mm") + " bi već počela – izaberite drugi dan ili pravilo.");
-                g.Odsustvo = TurnusPlan.Blokira(ods, istek, dan, g.Od, g.Do);
+                g.Odsustvo = TurnusPlan.Blokira(ods, istek, dan, g.Od, g.Do, g.Tip);
                 if (g.Odsustvo != null) odsutnih++;
                 Istorija(c, tx, e.ID, RadnjaPromena, uloga);
                 Izvrsi(c, tx,
