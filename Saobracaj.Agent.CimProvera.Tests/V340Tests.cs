@@ -110,5 +110,18 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.IsTrue(i.Provera.Listovi.Count >= 1);
             Assert.AreEqual(Izvestaj.RazlogKp, Izvestaj.RazlogInternog(i.Provera, null), "r62 72 … 3212 – KP tovarni list, interno");
         }
+
+        // ------------------------------------------------------------------------------------------- A2 – O5 (R-L504): 4050 / 5816
+
+        [TestMethod, TestCategory("V340")]
+        public void A2_spisak_izvoza_ne_menja_grupu_teretnice_domaceg_posla()
+        {
+            // UID 3636: teretnica 3969 je posla 4050 (DOMACI, grupa 1); spisak izvoza 5816 je nije smeo prebaciti u grupu 2
+            Assert.IsTrue(UpisUBazu.TeretnicaDrugogPosla(4050, 5816));
+            Assert.IsFalse(UpisUBazu.TeretnicaDrugogPosla(5816, 5816));
+            Assert.IsFalse(UpisUBazu.TeretnicaDrugogPosla(null, 5816), "teretnica bez posla – posao maila je preuzima");
+            // listovi maila su grupa 2 (izvoz), teretnica grupa 1, druga Stanica2 (119 / 69) – ne premešta se, nova teretnica
+            Assert.IsNotNull(UpisUBazu.OdlukaDrugogObrtaTeretnice(1, 2, new DateTime(2026, 12, 9, 14, 4, 0), new DateTime(2026, 12, 14, 15, 18, 0), 119, 69));
+        }
     }
 }

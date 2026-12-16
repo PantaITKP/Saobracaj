@@ -2806,6 +2806,9 @@ WHERE t.ID IN (@a, @b) AND d.TipDokumenta IN ('cim', 'cuv', 'kopija_lista')", "@
             return z1 == z2 ? 0 : z1 > z2 ? 1 : 2;
         }
 
+        /// <summary>v3.4.0 (A2, R-L504): teretnica pripada drugom poslu (JobID poznat i različit) – posao maila iz nje ne preuzima grupu ni mase.</summary>
+        internal static bool TeretnicaDrugogPosla(int? jobTeretnice, int jobId) => jobTeretnice.HasValue && jobTeretnice.Value != jobId;
+
         private void PosaoIzTeretnice(int jobId, int tid, int? dokId, string razlog, IshodUpisa ishod, SpisakKola izvorni = null)
         {
             try { PosaoIzTeretniceUpis(jobId, tid, dokId, razlog, ishod, izvorni); }
@@ -2814,6 +2817,13 @@ WHERE t.ID IN (@a, @b) AND d.TipDokumenta IN ('cim', 'cuv', 'kopija_lista')", "@
 
         private void PosaoIzTeretniceUpis(int jobId, int tid, int? dokId, string razlog, IshodUpisa ishod, SpisakKola izvorni)
         {
+            // v3.4.0 (A2 / O5, R-L504, UID 3636: spisak izvoza 5816 dopunio teretnicu 3969 DOMAĆEG posla 4050, pa je 5816 prebacio 3969 u grupu 2 i preuzeo mase,
+            // a teretnica je ostala na 4050): teretnica drugog posla nikad ne menja grupu ni zaglavlje posla maila
+            if (TeretnicaDrugogPosla(Skalar("SELECT JobID FROM planiranje.tmpTeretnica WHERE ID = @t", "@t", tid) is int jt ? jt : (int?)null, jobId))
+            {
+                ishod.Interno.Add("Spisak kola posla " + jobId + " je vezan za teretnicu " + tid + " drugog posla – grupa i mase posla " + jobId + " nisu menjane; proveriti da li posao " + jobId + " treba svoju teretnicu.");
+                return;
+            }
             var s = new SpisakKola();
             var izvorDuzine = Skalar("SELECT Rubrika FROM planiranje.tmpJobsPolje WHERE TeretnicaID = @t AND Kolona = 'Duzina'", "@t", tid) as string == "istorija" ? "istorija" : "spisak";
             List<KolaNaSpisku> Stavke(int t)
