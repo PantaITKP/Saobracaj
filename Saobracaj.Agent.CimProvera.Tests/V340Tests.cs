@@ -100,5 +100,15 @@ namespace Saobracaj.Agent.CimProvera.Tests
         {
             CollectionAssert.AreEquivalent(new[] { "OSTALO", "T1", "JCI" }, UpisUBazu.TipoviPratecih);
         }
+
+        // ------------------------------------------------------------------------------------------- A1 – O1: vraćen A2 iz 3.3.14
+
+        [TestMethod, TestCategory("V340")]
+        public void A1_UID_3807_list_sa_r62_KP_ostaje_interni()
+        {
+            var i = V3314Tests.Procitaj(3807, posiljalac: "office@evroline.rs");
+            Assert.IsTrue(i.Provera.Listovi.Count >= 1);
+            Assert.AreEqual(Izvestaj.RazlogKp, Izvestaj.RazlogInternog(i.Provera, null), "r62 72 … 3212 – KP tovarni list, interno");
+        }
     }
 }
