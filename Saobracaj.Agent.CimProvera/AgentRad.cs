@@ -434,6 +434,13 @@ namespace Saobracaj.Agent.CimProvera
                 {
                     var rezim = Prekidac.Vazeci(cfg, out _)?.ToString() ?? cfg.RezimTekst;
                     var tekst = DnevniSazetak.Sastavi(cfg.StanjeFolder, dan, rezim, Environment.MachineName, VerzijaPrograma);
+                    // v3.4.0 (F0.1): blok TAČNOST (M1–M6, M10; dan sažetka / od početka) – samo čitanje; greška merenja ne sprečava slanje sažetka
+                    try { tekst += Environment.NewLine + Merenje.BlokTacnost(cfg.Konekcija, cfg.LogFolder, dan, VerzijaPrograma); }
+                    catch (Exception ex)
+                    {
+                        tekst += Environment.NewLine + "TAČNOST: merenje nije urađeno (" + ex.GetType().Name + ": " + ex.Message + ")." + Environment.NewLine;
+                        log.Upozorenje("Blok TAČNOST nije izračunat: " + ex.Message);
+                    }
                     var m = Slanje.Nova(cfg, new[] { Slanje.TestnaAdresa }, null, "[CimProvera] Dnevni sažetak " + dan.ToString("dd.MM.yyyy."), tekst);
                     m.Headers.Replace(Slanje.ZaglavljeVrste, "dnevni-sazetak");
                     if (!Slanje.Posalji(cfg, m)) { stanje.ZapisiUpozorenje("dnevni-sazetak-pokusaj", false, 1); return; }

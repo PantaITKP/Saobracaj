@@ -19,9 +19,10 @@
 #   pravci-priloga       v3.3.11 D7: premestanje (kopija, provera hesa, pa uklanjanje izvora) i nova tmpDokument.PutanjaFajla
 #   popuni-priloge       v3.2.3: prilozi iz arhive poste (samo citanje) u folder posla; pise SAMO fajlove u folder priloga i
 #                        tmpDokument.PutanjaFajla (postojeci fajl se ne menja; isti hes se ne snima dvaput); nista se ne salje
+#   merenje              v3.4.0 F0.1: merenje tacnosti M1-M11 (samo citanje baze, logova i Analiza) -> Merenje\MERENJE_<datum>.md i .json
 # Zadatak obrade poste 'Saobracaj\Agent CimProvera' se NE dira. Iz sanduceta se nista ne brise.
 # Skripta je namerno bez slova sa kvacicama (PowerShell 5.1 cita .ps1 bez BOM-a kao ANSI).
-param([Parameter(Mandatory = $true)][ValidateSet('test-veze', 'proveri-sanduce', 'proba-api', 'popuni-priloge-suvo', 'popuni-priloge', 'pravci-priloga-suvo', 'pravci-priloga')][string]$Komanda, [switch]$BezPauze)
+param([Parameter(Mandatory = $true)][ValidateSet('test-veze', 'proveri-sanduce', 'proba-api', 'popuni-priloge-suvo', 'popuni-priloge', 'pravci-priloga-suvo', 'pravci-priloga', 'merenje')][string]$Komanda, [switch]$BezPauze)
 
 $ErrorActionPreference = 'Stop'
 $ZadArh = 'Arhiva CimProvera'
