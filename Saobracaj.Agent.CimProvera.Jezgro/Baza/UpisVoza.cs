@@ -1353,6 +1353,14 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
                 }
             var glavni0 = voz.Listovi.Where(x => !odstupaju.Contains(x)).OrderByDescending(x => !x.P.Prazna).ThenByDescending(x => x.BrojKola).First();
             DopuniPraznoIzVoza(glavni0, voz.Listovi.Where(x => x != glavni0 && !odstupaju.Contains(x) && x.P.Smer == glavni0.P.Smer));
+            // v3.4.0 (A15, odluka 16.12. t. 11): oznaka voza (F = pun, E ili bez oznake = prazan) protivreči dokumentu (prazna kola / NHM 9921-9922 ili neto) → INTERNO
+            {
+                var ozn = OznakaVozaIzTeksta(voz.Listovi.Select(x => x.P.V.TryGetValue("Referenca", out var rv) ? rv as string : "")
+                    .Concat(voz.Listovi.Select(x => System.IO.Path.GetFileNameWithoutExtension(x.Fajl ?? ""))));
+                bool? pun = voz.SvaPrazna ? false : voz.Listovi.All(x => !x.P.Prazna) && voz.Listovi.Any(x => x.P.NetoKg > 0) ? true : (bool?)null;
+                var osnov = pun == false ? "prazna kola" : pun == true ? "neto " + (voz.Listovi.Sum(x => x.P.NetoKg ?? 0) / 1000).ToString("0.###", CultureInfo.InvariantCulture) + " t" : null;
+                if (ProtivrecnostOznakeVoza(ozn, pun, osnov) is string pro) ishod.Interno.Add("Tovarni list " + glavni0.Oznaka + ": " + pro);
+            }
             // v3.2 (provera 24.11., 9.1 / 9.4): nova verzija lista koji je već u nekoj grupi posla (GK30 nacrt → konačni CIM u grupi 2 posla 1146;
             // 270F ispravljen nacrt sa drugom uputnom) – isti posao, zapis se zamenjuje
             if (id == null && PosaoPoVerzijiLista(voz) is var pv && pv.id.HasValue) { id = pv.id; veza = pv.opis; }
@@ -1404,6 +1412,15 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
             }
             // v3.3.9 (A, N5): prvi tovarni list istog voza dopunjuje posao iz najave (NAJAVLJENO) – ne otvara drugi posao
             if (id == null && PosaoIzNajaveZaVoz(glavni0, smer, m, ishod) is int idNaj) { id = idNaj; veza = "posao iz najave " + idNaj; }
+            // v3.4.0 (A5, O9, R-L459 – UID 3561/3621 „JCI i CIM za voz 300“: uputna „анца - )Кмбри о ITALY“ otvorila 6011/6661 pored posla najave): CIM sa
+            // nečitljivom stanicom ide u posao istog voza i iste druge stanice samo uz ≥ 80 % istih kola (1.1.1); inače nov posao + INTERNO sa kandidatom
+            if (id == null && PosaoIstogVozaNecitljivaStanica(voz, glavni0, m, ishod) is int idNs)
+            {
+                // šatl: isti broj voza i ista kola nedelju kasnije je drugi obrt (B11) – nov posao
+                if (DrugiObrt(idNs, glavni0, smer, m.Primljeno) is string doNs)
+                    ishod.Interno.Add("Tovarni list " + glavni0.Oznaka + ": nečitljiva stanica, isti voz i ista kola kao posao " + idNs + ", ali drugi obrt (" + doNs + ") – nov posao, proveriti (O9).");
+                else { id = idNs; veza = "isti voz, nečitljiva stanica, ista kola (A5) – posao " + idNs; }
+            }
             else if (id.HasValue && PosaoIzNajave && !parGrupa && Skalar("SELECT COUNT(*) FROM planiranje.tmpJobs WHERE ID = @j AND StanjeGrupe" + smer + " = @s AND Napomena LIKE @n", "@j", id.Value, "@s", StanjeNajavljeno, "@n", "%" + NapomenaIzNajave + "%") is int nNaj && nNaj > 0)
                 Istorija(id.Value, null, "StanjeGrupe" + smer, StanjeNajavljeno, "STIGLA", glavni0.DokId, "DOGADJAJ", PodaciPosla.Skrati("NAJAVA → dokument " + glavni0.Oznaka + " (UID " + m.Uid + ", " + veza + ")", 400));
             var povratak = false;   // v3.2: povratak praznih je grupa 2 (odlazak) – zaglavlje se ne gazi kroz parGrupa
@@ -1799,6 +1816,70 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
             return (izbor.id, "nova verzija grupe " + smer + " posla " + izbor.id + ": " + izbor.opis + " (v3.3.6 K8/L2/L3)");
         }
 
+        /// <summary>
+        /// v3.4.0 (A5, O9, R-L459): list čija je jedna stanica (otpravna ili uputna) nečitljiva – nije nađena ili pouzdanost ispod
+        /// <see cref="Pravila.PragoviSigurnosti.StanicaSigurna"/> – a druga pročitana: kandidati su aktivni poslovi istog broja voza (naslov, ime fajla, r8 /
+        /// dokumenti posla) sa istom pročitanom stanicom. Odluka <see cref="OdlukaNecitljiveStanice"/>; INTERNO kada nije vezan.
+        /// </summary>
+        private int? PosaoIstogVozaNecitljivaStanica(VozListova voz, ListPosla glavni, MailZaUpis m, IshodUpisa ishod)
+        {
+            if (glavni.P.VrstaLista == "TRANZIT") return null;
+            int Pouzd(string kol) => glavni.P.Poreklo.FirstOrDefault(po => po.Kolona == kol && po.Vrednost != null)?.Pouzdanost ?? 0;
+            var o = glavni.Otpravna; var u = glavni.Uputna;
+            var vozovi0 = new HashSet<string>(voz.Listovi.SelectMany(x => VozoviIzTeksta((x.P.V.TryGetValue("Referenca", out var rv) ? rv as string : "") + " " + x.P.BrojVoza + " "
+                                                                                      + System.IO.Path.GetFileNameWithoutExtension(x.Fajl ?? "")))
+                .Concat(VozoviIzTeksta(m.Naslov)).Select(OsnovaVoza).Where(x => x.Length > 0));
+            var stanje = NecitljivaStanica(o, Pouzd("OtpravnaID"), u, Pouzd("UputnaID"));
+            if (stanje.kolona == null || vozovi0.Count == 0) return null;
+            var kola0 = KolaVozaZaPar(voz, m).Where(x => x.Length == 12).Distinct().ToList();
+            var kand = new List<(int id, HashSet<string> vozovi, List<string> kola)>();
+            foreach (var idS in Kolona("SELECT ID FROM planiranje.tmpJobs WHERE " + stanje.kolona + " = @s AND Kreirano >= DATEADD(day, -@dana, SYSDATETIME())" + Iz() + Aktivan(), "@s", stanje.procitana.Value, "@dana", DanaZaVezu))
+            {
+                var j = int.Parse(idS);
+                if (noviPosloviMaila.Contains(j)) continue;
+                var tekst = Kolona("SELECT ISNULL(Referenca, '') FROM planiranje.tmpJobs WHERE ID = @j UNION ALL SELECT ISNULL(ImeFajla, '') + ' ' + ISNULL(Naslov, '') FROM planiranje.tmpDokument WHERE JobID = @j", "@j", j);
+                var vz = new HashSet<string>(tekst.SelectMany(t => VozoviIzTeksta(t)).Select(OsnovaVoza).Where(x => x.Length > 0));
+                if (!vz.Overlaps(vozovi0)) continue;
+                kand.Add((j, vz, KolaPosla(j)));
+            }
+            var (izbor, poruka) = OdlukaNecitljiveStanice(stanje.opis, string.Join("/", vozovi0), kola0, kand.Select(k => (k.id, k.kola)).ToList());
+            if (poruka != null) ishod.Interno.Add("Tovarni list " + glavni.Oznaka + ": " + poruka);
+            return izbor;
+        }
+
+        /// <summary>v3.4.0 (A5): koja stanica lista je nečitljiva – (kolona posla za pročitanu stanicu, pročitana stanica, opis); kolona null = pravilo ne važi
+        /// (obe pročitane ili obe nečitljive). Pouzdanost u procentima (0–100). Čista funkcija.</summary>
+        internal static (string kolona, int? procitana, string opis) NecitljivaStanica(int? otpravna, int pouzdO, int? uputna, int pouzdU)
+        {
+            var prag = (int)Math.Round(Pravila.PragoviSigurnosti.StanicaSigurna * 100);
+            var necO = !otpravna.HasValue || pouzdO < prag; var necU = !uputna.HasValue || pouzdU < prag;
+            if (necO == necU) return (null, null, null);
+            return necU ? ("OtpravnaID", otpravna, "uputna nečitljiva (" + (uputna.HasValue ? "pouzdanost " + pouzdU + " %" : "nije u šifarniku") + ")")
+                        : ("UputnaID", uputna, "otpravna nečitljiva (" + (otpravna.HasValue ? "pouzdanost " + pouzdO + " %" : "nije u šifarniku") + ")");
+        }
+
+        /// <summary>
+        /// v3.4.0 (A5, O9 → A uz uslov 1.1.1, korisnik 15.12.): kandidati istog voza i iste pročitane stanice – tačno jedan sa ≥ 80 % istih kola (bar 2) → taj
+        /// posao; inače (kola nepoznata, ispod 80 %, više kandidata) nov posao se ne spaja – INTERNO sa kandidatima. Bez kandidata – null, null. Čista funkcija.
+        /// </summary>
+        internal static (int? id, string poruka) OdlukaNecitljiveStanice(string opisStanice, string voz, ICollection<string> kola0, IList<(int id, List<string> kola)> kandidati)
+        {
+            if (kandidati == null || kandidati.Count == 0) return (null, null);
+            var ocene = kandidati.Select(k =>
+            {
+                var kk = (k.kola ?? new List<string>()).Distinct().ToList();
+                var isti = kola0 == null ? 0 : kola0.Count(kk.Contains);
+                var udeo = kola0 != null && kola0.Count >= 2 && kk.Count >= 2 ? isti / (double)Math.Max(kola0.Count, kk.Count) : -1;
+                return (k.id, udeo, opis: udeo < 0 ? "kola nisu poznata" : isti + "/" + Math.Max(kola0.Count, kk.Count) + " kola");
+            }).ToList();
+            var jaki = ocene.Where(x => x.udeo >= 0.8).ToList();
+            if (jaki.Count == 1)
+                return (jaki[0].id, null);
+            var sp = string.Join("; ", ocene.Select(x => "posao " + x.id + " (" + x.opis + ")"));
+            return (null, opisStanice + ", voz " + voz + " – kandidat" + (ocene.Count > 1 ? "i" : "") + " istog voza i iste druge stanice: " + sp
+                          + (jaki.Count > 1 ? " – više poslova sa istim kolima" : " – ispod 80 % istih kola (1.1.1)") + "; nov posao nije spojen – moguć duplikat, proveriti i spojiti ručno (O9).");
+        }
+
         private (int? id, string opis) ParGrupa(VozListova voz, MailZaUpis m, IshodUpisa ishod)
         {
             var l0 = voz.Listovi.OrderByDescending(x => !x.P.Prazna).ThenByDescending(x => x.BrojKola).First();
@@ -1847,6 +1928,8 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
                 }
             if (kand.Count == 0) return (null, null);
             st2 = GlavnaStanica(st2);
+            // v3.4.0 (A13, odluka 16.12. t. 8): utovarno mesto ovog voza (3.3.14.1 „X (u.m. Y)“) – za „isto mesto“ para
+            var um0 = GlavnaStanica(voz.Listovi.Select(x => x.P.V.TryGetValue("UtovarnoMestoID", out var v) ? v as int? : null).FirstOrDefault(x => x.HasValue));
             // partner ovog voza: odlazak → pošiljalac (r1), dolazak → primalac (r4)
             // v3.3.7 (K28): partner dolaska je samo primalac (r4) – PredajePartneruID nije primalac i ne daje znak para
             var partner0 = voz.Listovi.Select(x => x.P.V.TryGetValue(smer == 2 ? "PosiljalacID" : "PrimalacID", out var v) ? v as int? : null).FirstOrDefault(x => x.HasValue);
@@ -1875,7 +1958,8 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
                 var opisKola = oc.OpisKola;
                 // v3.2.3 (A2, Bor 1657 ↔ 1636: ista ponuda 8957, Stanica2 „Bor teretna“ / „Bor“): pravilo Stanice2 se ne menja, ali se par koji bi
                 // bio spojen da nije različite Stanice2 beleži u INTERNO sa obe stanice (korisnik odlučuje da li su iste – OP_Stanice.DuplikatOd)
-                var drugaSt2 = !st2.HasValue || k.st2 != st2;
+                // v3.4.0 (A13): isto mesto i preko utovarnog mesta (Stanica2 jednog = u.m. drugog, isto u.m.); kola i dalje odlučuju
+                var drugaSt2 = !st2.HasValue || !IstoMestoPara(st2, um0, k.st2, pk0.Um);
                 if (drugaSt2 && udeo >= 0.8)
                 {
                     premestanje.Add("posao " + k.id + " (" + opisKola + ", Stanica2 " + Ime(k.st2) + " ≠ " + Ime(st2) + ")");
@@ -1933,7 +2017,9 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
             // v3.3.7 (A2/A5): kola ovog voza već aktivna u drugom otvorenom poslu iste grupe – nema para (isti obrt ne može imati ista kola u dva posla)
             if (pogodci.Count > 0 && kola0.Count >= 2)
             {
-                var treci = KolaUTrecemPoslu(pogodci.Select(x => x.id).Concat(noviPosloviMaila), smer, kola0.Where(x => x.Length == 12).ToList());
+                // v3.4.0 (A3, O7): dolazak para – ovaj voz (dolazak) ili jedini kandidat (odlazak); odlazak trećeg posla pre njega je raniji obrt
+                var dolPara = smer == 1 ? datum0 : pogodci.Count == 1 ? CitajZaPar(pogodci[0].id)?.Datum : null;
+                var treci = KolaUTrecemPoslu(pogodci.Select(x => x.id).Concat(noviPosloviMaila), smer, kola0.Where(x => x.Length == 12).ToList(), dolPara, ishod);
                 if (treci != null)
                 {
                     ishod.PredloziPara++;
