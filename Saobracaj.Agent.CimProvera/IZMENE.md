@@ -25,6 +25,13 @@
 - **A14 (R-L541, R-L542):** samo „u.m. Y“ → Y je stanica pravca, utovarno mesto prazno; „}“ iz OCR-a zatvara zagradu. SQL A: 3211 otpravna → Ruma.
 - **A15 (R-L533):** F = pun, E/bez oznake = prazan voz; protivrečnost sa dokumentom → INTERNO; C12 287 ↔ 287F samo kada spisak kaže pun voz.
 - **A16 (R-L540):** testovi utovarnog mesta (16 primera).
+- **P2 najava (R-L545):** „Prebaci u najavu“ – utovarno mesto grupe ide u komentar najave („…, u.m. Y“; naziv iz OP_Stanice ili tekst), bez izmene dbo.
+- **A9 (UID 3841):** sadržaj je već u bazi preko UID 3910 (isti prilozi); SQL A: VTK Rajka (42955) → 5105. Ponovna obrada 3841 na 3.4.0 prolazi bez greške.
+- **A10 (SQL A):** lažan događaj 13823 (pravna napomena) obrisan (bkp_340_A_tmpJobsDogadjaj).
+- **F0.3:** zlatni skup po segmentima `_ZlatniSkup\segmenti\S1…S9` (285 stavki, 271 potvrđeno); `Proveri-ZlatniSkup.ps1` ocenjuje i segmente, nove provere `tip_dokumenta` (S1) i `rubrika` (S2), `-SamoOceni <izlaz>`; M11 dobija tabelu po segmentima.
+- **F0.4:** registar grešaka – kolone Segment (S1–S10) i Izvor (Č/M/R) za 857 zapisa, ponovljene klase na vrhu.
+- **OP_933 (predlog, pokreće korisnik):** razlog istorije ISPRAVKA, `tmpJobs.PreuzimaOdID2` i `PredajeOperateruID1`.
+- **Pregled koda (/code-review lokalno, 9 nalaza):** istorija NAJAVLJENO → STIGLA bez duplog reda (A5 je presekao `else if`); progutane SQL greške (kandidati šatla, nit, predlog platioca) se beleže kao prva greška transakcije – prekid posle njih nije „privremen“ (F0.6); samo „u.m. Y“ ne upisuje Stanica2 tranzitu ni iz ponovljenog maila; „druga Stanica2“ (P1) važi samo kada teretnica nije dokazano posao maila (#144); čekajući CIT 7 ne ponavlja INTERNO „više poslova“; pravna napomena bez dvosmislenih naslova („Avvertenza:“, „Nyilatkozat:“); ključ OCR keša slike uključuje `VerzijaTeksta`; A15 ne uzima goli broj iz r8 / imena fajla kao oznaku voza.
 
 ## 2026-12-16 – 3.3.14.1: utovarno mesto po pravcu (HITNO, ODLUKE 17.33)
 
