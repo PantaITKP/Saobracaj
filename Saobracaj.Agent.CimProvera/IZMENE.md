@@ -1,5 +1,14 @@
 ﻿# CimProvera – izmene programa
 
+## 2026-12-16 – 3.3.14.1: utovarno mesto po pravcu (HITNO, ODLUKE 17.33)
+
+- **B1 (OP_932):** `planiranje.tmpJobs.UtovarnoMesto1ID/2ID` (OP_Stanice) i `UtovarnoMesto1Tekst/2Tekst` (mesto van šifarnika). Ime OP_932 jer OP_930 već postoji (TeretnicaVeza).
+- **B2 (agent):** „X (u.m. Y)“, „X u.m. Y“, „X um Y“, „X (U M Y)“, „X (Y)“ → stanica pravca = X, utovarno mesto pravca = Y (`PosaoIzDokumenata.ParoviUtovarnogMesta`, `UtovarnoMestoPravca`). Y više nikad nije Stanica2. Dolazak iz r10, odlazak iz r16, domaći r16 pa r10, uz naslov maila i ime fajla; CIT 7 Box 10, spisak i ponovljen mail popunjavaju samo prazno polje pravca (ručno se ne dira). Mesto u zagradi bez „u.m.“ samo kada je stanica u Srbiji i nije granični prelaz; „u.m. Y“ bez stanice → INTERNO „proveriti“; „um“ bez tačke u tekstu maila se ne prihvata (nemačka reč).
+- **B3 (forma tmpJobs):** polja „Utovarno mesto – dolazak (1) / odlazak (2)“ (šifarnik) i „… – van šifarnika“ (tekst) pored stanica, kolone „Utovarno mesto 1/2“ u listi, ručna izmena kao ostala ručna polja (`TmpJobsUpiti.KoloneUtovarnogMesta`).
+- **B5 (SQL):** poslovi 1729, 1730, 1852, 2295, 3211, 6309 – stanica X, utovarno mesto Y (bkp_33141_tmpJobs, bkp_33141_tmpJobsPolje).
+- **R-L497:** SQL A 3.3.14 (6311) je kopirao stavke iz probne obrade sa DokumentID probnog dokumenta (40173) – brisanje Provera redova padalo na FK; prevezano na 40100 (bkp_33141_tmpTeretnicaStavke).
+- Testovi preskočeni po odluci korisnika (16.12. 09:27); parser proveren na 16 primera (refleksija), upis probnom obradom UID 1077 i 1856.
+
 ## 2026-12-16 – 3.3.14: pogrešni izveštaji i podaci (A1–A6), odgovori 15.12. (O1, O4), nalazi 15.12. (D), K-200/KOL-65 iz teretnice agenta (ODLUKE 17.32)
 
 - **A1 (R-L469, UID 3760):** tekst ugovora (naslov člana, ugovorne strane, numerisani stavovi – višejezično) bez kola i šifre stanice nije tovarni list (`LokalniCitac.UgovorZnaci`, L57). SQL A: posao 6312 obrisan (DELETE, bkp), dokument → OSTALO.

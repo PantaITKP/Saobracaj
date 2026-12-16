@@ -1777,3 +1777,11 @@ Uzrok: tri greške kruga 3.2.1 su iste vrste – kasniji dokument je brisao ili 
 - **„Preuzeto u Srbiji“ za A2 (Claude, konzervativno):** samo po zemlji/šifri r16 ili unutrašnjoj srpskoj stanici; granična stanica suseda nije dovoljna. Posledica A2 za izvoz iz Srbije (KP u r57, r62 prazna): interni izveštaj umesto izveštaja pošiljaocu – pitanje O-A2 u OTVORENA_PITANJA_v3.3.14.
 - **Kolona „Dokument“ K-200 / KOL-65 (O5 = A):** broj dokumenta nije NHM; spisak nižeg prioriteta samo popunjava prazno.
 - **Najava iz teksta maila (D4):** kada prilog najave nije pročitan, svaki voz iz teksta maila (datum, sat, petocifreni broj voza) je stavka najave sa relacijom pročitane najave + INTERNO.
+
+## 17.33 Utovarno mesto po pravcu (3.3.14.1, korisnik 16.12. 09:14 i 09:27)
+
+- „X (u.m. Y)“ i slični oblici („X u.m. Y“, „X um Y“, „X (U.M Y)“, „X (Y)“) na svim jezicima → **stanica = X, utovarno mesto = Y**, za sve stanice (menja O1 od 15.12. koji je važio samo za Šid i O2 iz 3.3.14).
+- Utovarno mesto je **po pravcu** (OP_932: UtovarnoMesto1/2 ID ili tekst): pravac 1 dolazak, pravac 2 odlazak; tranzit i domaći – pravac 1.
+- Samo „Kukujevci“ → stanica Kukujevci, utovarno mesto prazno. Samo „u.m. Y“ bez stanice → stanica kako je agent odredio, utovarno mesto Y, INTERNO „proveriti“.
+- Mesto u zagradi bez „u.m.“ je utovarno mesto samo kada je stanica u Srbiji i nije granični prelaz („Kraljevo-Valjevo (Dimitrovgrad gr.)“ nije).
+- Prepisivanje: kasniji dokument popunjava prazno, ručno se ne dira. Agent ne prebacuje u najavu; dbo.Najava nema polje za utovarno mesto (B4 – predlog u izveštaju).

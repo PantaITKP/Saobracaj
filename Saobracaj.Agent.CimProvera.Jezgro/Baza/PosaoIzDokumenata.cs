@@ -695,7 +695,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 if (polazi) { izvUm.Add(("r16", T(c.R16))); izvUm.Add(("r16", c.R16?.Mesto)); }
                 if (zavrsava) { izvUm.Add(("r10", T(c.R10))); izvUm.Add(("r10", c.R10?.Stanica)); }
                 izvUm.Add(("naslov maila", naslovMaila)); izvUm.Add(("ime fajla", System.IO.Path.GetFileNameWithoutExtension(fajl)));
-                if ((polazi || zavrsava) && UtovarnoMestoPravca(pk, izvUm.ToArray()) is UtovarnoMestoNalaz um) PostaviUtovarnoMesto(p, um, fajl);
+                if ((polazi || zavrsava) && UtovarnoMestoPravca(pk, new List<int?> { otp?.Id, up?.Id }, izvUm.ToArray()) is UtovarnoMestoNalaz um) PostaviUtovarnoMesto(p, um, fajl);
             }
             if (zavrsava && kodDo != null && (!up.Id.HasValue || up.Id == kodDo.Id)) p.Postavi("Stanica3ID", kodDo, "r57 (šifra kraja deonice KP)", fajl);
             else if (zavrsava) p.Postavi("Stanica3ID", up, "r10/r12 (voz se završava u Srbiji)", fajl);
@@ -1389,7 +1389,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
         /// <summary>v3.3.14.1 (B2): nalaz utovarnog mesta – Mesto (OP_Stanice) ili samo tekst Y; X = stanica ispred „u.m.“ (prazno = „samo u.m. bez stanice“).</summary>
         internal sealed class UtovarnoMestoNalaz
         {
-            public Pogodak Mesto; public string Y = ""; public string X = ""; public string Izvorni = ""; public string Rubrika = ""; public bool BezStanice; public bool SaUm;
+            public Pogodak Mesto; public string Y = ""; public string X = ""; public string Izvorni = ""; public string Rubrika = ""; public bool BezStanice; public bool SaUm; public int? XId;
         }
 
         private const string RecUm = @"[\p{L}][\p{L}\.\-]*";
@@ -1440,7 +1440,11 @@ namespace Saobracaj.Agent.CimProvera.Baza
         /// zagradi bez „u.m.“ samo kada je stanica u Srbiji (granični prelaz nikad: „Kraljevo-Valjevo (Dimitrovgrad gr.)“); samo „Kukujevci“ → nema utovarnog mesta;
         /// samo „u.m. Y“ bez stanice ispred → Y uz oznaku BezStanice (INTERNO „proveriti“). Prvi izvor koji daje mesto.
         /// </summary>
-        internal static UtovarnoMestoNalaz UtovarnoMestoPravca(Poklapanje pk, params (string rubrika, string tekst)[] izvori)
+        internal static UtovarnoMestoNalaz UtovarnoMestoPravca(Poklapanje pk, params (string rubrika, string tekst)[] izvori) => UtovarnoMestoPravca(pk, null, izvori);
+
+        /// <summary>v3.3.14.1: <paramref name="staniceX"/> – stanice posla / pravca; prepoznata stanica X ispred „u.m.“ mora biti jedna od njih (spisak drugog voza
+        /// „Rovigo-Sid (um Kukujevci)“ vezan za posao Prigrevice ne daje utovarno mesto). Null = bez provere.</summary>
+        internal static UtovarnoMestoNalaz UtovarnoMestoPravca(Poklapanje pk, ICollection<int?> staniceX, params (string rubrika, string tekst)[] izvori)
         {
             foreach (var (rub, t) in izvori)
             {
@@ -1454,12 +1458,13 @@ namespace Saobracaj.Agent.CimProvera.Baza
                     var stX = StanicaIspred(pk, x);
                     if (!um && stX == null) continue;
                     if (nadjen && stX != null && stX.Id == st.Id) continue;
+                    if (stX != null && staniceX != null && staniceX.Any(z => z.HasValue) && !staniceX.Contains(stX.Id) && !(stX.Id == UpisUBazu.BorStanica && staniceX.Contains(UpisUBazu.BorTeretna))) continue;
                     if (!nadjen && !Regex.IsMatch(y, @"^[\p{L}][\p{L} \.\-]{2,60}$")) continue;
                     if (nadjen) { st.Tekst = Skrati(t.Trim(), 300); st.Napomena = (st.Napomena.Length > 0 ? st.Napomena + "; " : "") + rub + (um ? " (utovarno mesto)" : " (utovarno mesto u zagradi)"); }
                     return new UtovarnoMestoNalaz
                     {
                         Mesto = nadjen ? st : null, Y = y, X = stX != null ? x : "", Izvorni = Skrati(t.Trim(), 300),
-                        Rubrika = rub + (um ? " (utovarno mesto)" : " (utovarno mesto u zagradi)"), BezStanice = stX == null, SaUm = um,
+                        Rubrika = rub + (um ? " (utovarno mesto)" : " (utovarno mesto u zagradi)"), BezStanice = stX == null, SaUm = um, XId = stX?.Id,
                     };
                 }
             }

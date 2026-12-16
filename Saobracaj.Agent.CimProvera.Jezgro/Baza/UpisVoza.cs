@@ -2332,7 +2332,7 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
                         // v3.3.14.1 (B2): „X (u.m. Y)“ u Box 10 – Stanica2 = nova uputna X, Y ide u utovarno mesto pravca 1 (samo kada je prazno)
                         var s2 = st;
                         if (ImaKolonu("tmpJobs", "UtovarnoMesto1ID") && !(stari["UtovarnoMesto1ID"] is int) && string.IsNullOrWhiteSpace(stari["UtovarnoMesto1Tekst"] as string)
-                            && PosaoIzDokumenata.UtovarnoMestoPravca(pk, ("CIT 7 r10", tekst)) is PosaoIzDokumenata.UtovarnoMestoNalaz umC7)
+                            && PosaoIzDokumenata.UtovarnoMestoPravca(pk, new List<int?> { st.Id }, ("CIT 7 r10", tekst)) is PosaoIzDokumenata.UtovarnoMestoNalaz umC7)
                         {
                             if (umC7.Mesto != null) { p.Postavi("UtovarnoMesto1ID", umC7.Mesto, "CIT 7 " + umC7.Rubrika, c7.Fajl); samoKolone.Add("UtovarnoMesto1ID"); }
                             else { p.Postavi("UtovarnoMesto1Tekst", umC7.Y, umC7.Izvorni, "CIT 7 " + umC7.Rubrika, 70, "", c7.Fajl); samoKolone.Add("UtovarnoMesto1Tekst"); }

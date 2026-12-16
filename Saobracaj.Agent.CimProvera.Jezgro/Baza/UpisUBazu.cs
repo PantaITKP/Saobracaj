@@ -3521,6 +3521,8 @@ WHERE t.ID = @t;",
             var stari = Red("SELECT * FROM planiranje.tmpJobs WHERE ID = @id", "@id", jobId);
             if (stari == null) return false;
             var otp = stari["OtpravnaID"] as int?; var up = stari["UputnaID"] as int?;
+            // stanica X ispred „u.m.“ mora biti stanica ovog posla (spisak / mail drugog voza ne daje utovarno mesto)
+            if (um.XId.HasValue && !new[] { otp, up, stari["Stanica1ID"] as int?, stari["Stanica2ID"] as int?, stari["Stanica3ID"] as int? }.Contains(um.XId)) return false;
             var g = otp.HasValue && pk.DrzavaStanice(otp.Value) == "SRB" && !(up.HasValue && pk.DrzavaStanice(up.Value) == "SRB") ? 2 : 1;
             string kId = "UtovarnoMesto" + g + "ID", kT = "UtovarnoMesto" + g + "Tekst";
             if (stari[kId] is int || (stari[kT] is string s0 && s0.Trim().Length > 0)) return false;
