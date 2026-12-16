@@ -38,7 +38,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
             return Regex.Split(Saobracaj.Common.Text.TekstUtil.Kljuc(naziv), @"[^a-z0-9]+").Where(w => w.Length >= 5 && !opste.Contains(w)).Any(w => t.Contains(" " + w + " "));
         }
 
-        internal (int? id, string veza, List<string> kandidati) PosaoZaDogadjaje(MailZaUpis m)
+        /// v3.4.0 (A6, O10): <paramref name="samoNit"/> – odgovor KP-a u niti prevoznika: posao samo po niti (korak 1), bez ostalih koraka.
+        internal (int? id, string veza, List<string> kandidati) PosaoZaDogadjaje(MailZaUpis m, bool samoNit = false)
         {
             var kandidati = new List<string>();
             (int? id, string veza, List<string> kandidati) Jedan(IEnumerable<int> ids, string opis)
@@ -97,6 +98,9 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 if (r.id.HasValue && PrednostOznake(m, new[] { r.id.Value }, "posla iz niti") is var bolji && bolji.HasValue) return (bolji.Value.id, bolji.Value.veza, new List<string>());
                 if (r.id.HasValue) return r;
             }
+
+            // v3.4.0 (A6, O10): odgovor KP-a u niti prevoznika – posao samo po niti; bez jednog posla događaji ostaju nevezani (kandidati iz niti)
+            if (samoNit) return (null, null, kandidati.Distinct().Take(10).ToList());
 
             // (2) ID najave: „ID 1657“ u naslovu, telu ili događaju ID_NAJAVE
             var idNajave = new HashSet<string>(IdIzNaslova(m.Naslov));
@@ -372,6 +376,120 @@ WHERE j.Kreirano >= DATEADD(day, -20, @t) AND j.Kreirano <= DATEADD(day, 1, @t) 
                 for (int k = 0; k < 3 && i + k < reci.Count; k++) { t += reci[i + k]; s.Add(t); }
             }
             return s;
+        }
+    
+        // ------------------------------------------------------------------------------------------- v3.4.0 (A6, O10)
+
+        private static readonly Regex AdresaMaila = new Regex(@"[A-Za-z0-9._%+\-']+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}", RegexOptions.Compiled);
+        private static readonly Regex NapisaoJe = new Regex(@"(?im)^[ \t>]*(?:On|Am|Le|Il|Dana|Dne|El)\b[^\n]{0,200}?\b(?:wrote|schrieb|a écrit|ha scritto|je napisa[ol]a?|napisal|escribió)\s*:[ \t]*$", RegexOptions.Compiled);
+
+        /// <summary>
+        /// v3.4.0 (A6, O10 – UID 3525, 3858): adresa pošiljaoca prve citirane poruke (poruke na koju se odgovara) iz zaglavlja citata („From: X [mailto:x@y]“,
+        /// „Von: X &lt;x@y&gt;“, „Od: …“, i adresa u sledećem redu – „From: Catalin-Alexandru Ivascu\n[mailto:…]“, ili „On … X &lt;x@y&gt; wrote:“). Prazno kada citata
+        /// nema ili zaglavlje nema adresu. Čista funkcija.
+        /// </summary>
+        internal static string PrviCitiraniPosiljalac(string telo)
+        {
+            var t = (telo ?? "").Replace("\r\n", "\n");
+            var z = Radionica.IzvlacenjeDogadjaja.ZaglavljeCitata.Match(t);
+            var napisao = NapisaoJe.Match(t);
+            string zaglavlje = null;
+            // zaglavlje citata: red „From:“ i najviše jedan red ispod njega (prelomljena adresa), bez reda „Sent:/Gesendet:/Poslato:…“
+            if (z.Success && (!napisao.Success || z.Index <= napisao.Index)) zaglavlje = z.Value;
+            else if (napisao.Success) zaglavlje = napisao.Value;
+            if (zaglavlje == null) return "";
+            var a = AdresaMaila.Match(zaglavlje);
+            return a.Success ? a.Value : "";
+        }
+
+        /// <summary>v3.4.0 (A6, O10): ETA/ETD sa satom (ne datum + deo dana, ne predložena predaja) – jedini događaji iz odgovora KP-a u niti prevoznika.</summary>
+        internal static bool EtaEtdSaSatom(Radionica.Dogadjaj d) =>
+            d != null && (d.Tip == "ETA" || d.Tip == "ETD") && d.Vreme.HasValue && Radionica.IzvlacenjeDogadjaja.ImaSat(d.VremeTekst) && string.IsNullOrEmpty(d.Vrednost);
+
+        /// <summary>
+        /// v3.4.0 (A6, O10 – odluka korisnika 16.12.: „Izuzetak: ETA/ETD iz odgovora sa @kprevoz.co.rs u niti prevoznika (In-Reply-To/References ka mailu
+        /// prevoznika) se upisuje; ostali tekst KP-a ne“). null = pošiljalac nije KP (svi događaji kao do sada); prazna lista = ništa se ne upisuje (odluka
+        /// 14.12. – O4); inače samo ETA/ETD sa satom. Nit prevoznika: mail iz References/In-Reply-To u bazi (tmpDokument) od pošiljaoca van @kprevoz.co.rs,
+        /// ili citirana poruka (na koju se odgovara) od pošiljaoca van @kprevoz.co.rs. Čista funkcija.
+        /// </summary>
+        internal static List<Radionica.Dogadjaj> DogadjajiKpOdgovora(string posiljalac, IEnumerable<string> prethodni, string telo, IEnumerable<string> posiljaociNiti,
+            List<Radionica.Dogadjaj> dogadjaji, out string razlog)
+        {
+            razlog = "";
+            if (!InterniPosiljalacDogadjaja(posiljalac)) return null;
+            var sve = dogadjaji ?? new List<Radionica.Dogadjaj>();
+            const string osnova = "pošiljalac je sa @kprevoz.co.rs (odluka 14.12., O4)";
+            if (!(prethodni ?? Enumerable.Empty<string>()).Any(x => (x ?? "").Trim().Trim('<', '>').Length > 3)) { razlog = osnova + " – mail nije odgovor u niti"; return new List<Radionica.Dogadjaj>(); }
+            var prevoznik = (posiljaociNiti ?? Enumerable.Empty<string>()).FirstOrDefault(a => !string.IsNullOrWhiteSpace(a) && a.Contains("@") && !InterniPosiljalacDogadjaja(a));
+            if (prevoznik == null)
+            {
+                var c = PrviCitiraniPosiljalac(telo);
+                if (c.Length > 0 && !InterniPosiljalacDogadjaja(c)) prevoznik = c;
+                else { razlog = osnova + " – nit nije sa mailom prevoznika (citirani pošiljalac: " + (c.Length > 0 ? c : "nepoznat") + ")"; return new List<Radionica.Dogadjaj>(); }
+            }
+            var ok = sve.Where(EtaEtdSaSatom).ToList();
+            razlog = ok.Count > 0
+                ? "odgovor KP u niti prevoznika (" + prevoznik + ", O10 16.12.): upisuje se samo ETA/ETD sa satom (" + ok.Count + ")" + (sve.Count > ok.Count ? ", ostali događaji (" + (sve.Count - ok.Count) + ") ne" : "") + "; posao samo po niti"
+                : osnova + " – odgovor u niti prevoznika (" + prevoznik + "), ali bez ETA/ETD sa satom (ETA bez sata se ne upisuje, O10)";
+            return ok;
+        }
+
+        /// <summary>v3.4.0 (A6): pošiljaoci mailova iz niti (In-Reply-To/References) koji su u bazi (tmpDokument.MessageID) – za proveru „nit prevoznika“.</summary>
+        private List<string> PosiljaociNiti(MailZaUpis m)
+        {
+            var r = new List<string>();
+            var prethodni = (m.Prethodni ?? new List<string>()).Select(x => (x ?? "").Trim().Trim('<', '>')).Where(x => x.Length > 3).Distinct().Take(50).ToList();
+            if (prethodni.Count == 0) return r;
+            var arg = new List<object>(); var imena = new List<string>();
+            for (var i = 0; i < prethodni.Count; i++) { imena.Add("@p" + i); arg.Add("@p" + i); arg.Add(N(prethodni[i], 400)); arg.Add("@p" + i + "b"); arg.Add(N("<" + prethodni[i] + ">", 400)); }
+            try
+            {
+                r.AddRange(Kolona("SELECT DISTINCT ISNULL(Posiljalac, '') FROM planiranje.tmpDokument WHERE (MessageID IN (" + string.Join(", ", imena) + ") OR MessageID IN ("
+                    + string.Join(", ", imena.Select(x => x + "b")) + "))" + Iz(), arg.ToArray()).Select(x => Convert.ToString(x)).Where(x => x.Length > 0));
+            }
+            catch (System.Data.SqlClient.SqlException) { }
+            return r;
+        }
+
+        // ------------------------------------------------------------------------------------------- v3.4.0 (A10, N22)
+
+        /// <summary>v3.4.0 (A10, N22): oznaka povratka istog šatla – „SAD-HER93“ → „HERSAD93“ (tri + tri slova + broj obrta); null za druge oznake. Čista funkcija.</summary>
+        internal static string OznakaPovratka(string oznaka)
+        {
+            var m = Regex.Match(NormOznaka(oznaka), @"^([A-Z]{3})([A-Z]{3})(\d{2,3})$");
+            return m.Success && m.Groups[1].Value != m.Groups[2].Value ? m.Groups[2].Value + m.Groups[1].Value + m.Groups[3].Value : null;
+        }
+
+        /// <summary>v3.4.0 (A10, N22): opis kandidata povratka za INTERNO – „posao 5105 (HER-SAD93, grupa 2 još ne postoji)“.</summary>
+        internal static string OpisKandidataPovratka(int id, string referenca) => "posao " + id + " (" + (referenca ?? "").Trim() + ", grupa 2 još ne postoji)";
+
+        /// <summary>
+        /// v3.4.0 (A10, N22 – UID 3855/3856 „CIM za SAD-HER 93“, posao 5105 HER-SAD93): voz šatla bez posla – aktivni poslovi (poslednjih 30 dana) čija je
+        /// referenca oznaka povratka istog šatla i kojima grupa 2 još ne postoji (nema aktivne teretnice grupe 2, StanjeGrupe2 nije STIGLA/PRIPOJEN).
+        /// Samo predlog za INTERNO – ništa se ne vezuje.
+        /// </summary>
+        internal List<string> KandidatiPovratkaSatla(MailZaUpis m)
+        {
+            var r = new List<string>();
+            var oznake = new HashSet<string>(m.Dogadjaji.Where(d => d.Tip == "BROJ_VOZA").Select(d => OznakaPovratka(d.Vrednost)).Where(x => x != null), StringComparer.Ordinal);
+            if (oznake.Count == 0) return r;
+            try
+            {
+                var nadjeni = new List<(int id, string refT, string stanje2)>();
+                var st2 = ImaKolonu("tmpJobs", "StanjeGrupe2") ? "ISNULL(StanjeGrupe2, '')" : "''";
+                using (var cmd = Komanda("SELECT ID, ISNULL(Referenca, ''), " + st2 + " FROM planiranje.tmpJobs WHERE Kreirano >= DATEADD(day, -30, @t)" + Iz() + Aktivan() + " ORDER BY ID DESC", "@t", m.Primljeno))
+                using (var rd = cmd.ExecuteReader())
+                    while (rd.Read()) if (oznake.Contains(NormOznaka(rd.GetString(1)))) nadjeni.Add((rd.GetInt32(0), rd.GetString(1), rd.GetString(2)));
+                foreach (var (id, refT, stanje2) in nadjeni)
+                {
+                    if (stanje2 == "STIGLA" || stanje2 == StanjePripojen) continue;
+                    if (Skalar("SELECT TOP 1 1 FROM planiranje.tmpTeretnica WHERE JobID = @j AND Grupa = 2" + (ImaZamenjena() ? " AND ISNULL(Zamenjena, 0) = 0" : ""), "@j", id) != null) continue;
+                    r.Add(OpisKandidataPovratka(id, refT));
+                    if (r.Count >= 3) break;
+                }
+            }
+            catch (System.Data.SqlClient.SqlException) { }
+            return r;
         }
     }
 }

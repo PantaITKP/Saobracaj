@@ -29,6 +29,8 @@ namespace Saobracaj.Agent.CimProvera.Radionica
         public string Izraz = "";
         /// <summary>v3.0: BROJ_KOLA je raspon ili razlomak („4,5 vagona“, „3-4 wagons“) – vrednost je tekst, nije broj kola posla.</summary>
         public bool Raspon;
+        /// <summary>v3.4.0 (A10, N22 – UID 3855/3856): BROJ_VOZA iz mail-pitanja („Moze li CIM za danasnji SAD-HER 93?“) – služi za vezu i INTERNO, ne upisuje se kao događaj voza.</summary>
+        public bool IzPitanja;
         /// <summary>v3.0.1 (5): posao za koji je događaj vezan („512“; više poslova maila – „512, 517“); prazno = nevezan.</summary>
         public string Posao = "";
         /// <summary>v3.0.1 (5): kako je vezan („posao maila“, „nit (In-Reply-To/References)“, „ID najave 1657“, „broj voza 268F“, „relacija + datum“).</summary>
@@ -509,6 +511,33 @@ namespace Saobracaj.Agent.CimProvera.Radionica
         /// Registar R-L219 (UID 1727 ferestrail: citat ispod „Da: … / Inviato: …“ dao POLAZAK i KAŠNJENJE): citat prethodne poruke sa zaglavljem na drugim
         /// jezicima (it, de, fr, sr, hu, nl, sv/da/no, es) se odseca pre čitanja događaja.
         /// </summary>
+        /// <summary>
+        /// v3.4.0 (A10, N21 – UID 3855 dpworld „DISCLAIMER: This email and any files transmitted … The sender shall not be liable …“ → OSTALO_VAZNO 65, R-L514):
+        /// početak pravne napomene / disclaimer bloka potpisa (više jezika). Blok počinje oznakom („DISCLAIMER:“, „CONFIDENTIALITY NOTICE:“) ili rečenicom
+        /// „Ova poruka / This e-mail / Diese E-Mail …“ koja u istom pasusu govori o poverljivosti ili primaocu.
+        /// </summary>
+        private static readonly Regex PravnaNapomena = new Regex(
+            @"(?im)^[ \t>*_]*(?:legal\s+)?(?:disclaimer|confidentiality(?:\s+notice)?|confidential(?:ity)?\s+(?:notice|note|warning)|haftungsausschluss|vertraulichkeitshinweis|izjava\s+o\s+odricanju(?:\s+odgovornosti)?|odricanje\s+od\s+odgovornosti|napomena\s+o\s+poverljivosti|jogi\s+nyilatkozat|nyilatkozat|aviz\s+de\s+confiden[tț]ialitate|avvertenza|avviso\s+di\s+riservatezza)\b[ \t*_]*[:\-–]"
+            + @"|(?:^|(?<=[.!?]\s))(?:This|The\s+information\s+(?:contained\s+)?in\s+this|Diese|Die\s+in\s+dieser|Ova|Ovaj|Ez\s+az?|Acest|Aceast[aă]|Questo|Questa|Tato|Táto|Ta|Niniejsza)\s+(?:e-?mail(?:-?nachricht)?|message|communication|transmission|nachricht|poruka|e-?po[šs]ta|elektronska\s+poruka|mejl|üzenet|levél|mesaj(?:ul)?|messaggio|zpráva|správa|wiadomo[śs][ćc])\b"
+            + @"(?:(?!\n[ \t]*\n)[\s\S]){0,250}?\b(?:confidential|privileged|intended\s+(?:solely\s+|only\s+)?(?:for|recipient)|addressee|vertraulich\w*|Empf[äa]nger|Adressat|poverljiv\w*|povjerljiv\w*|namenjen\w*\s+isklju[čc]ivo|namijenjen\w*\s+isklju[čc]ivo|bizalmas|c[íi]mzett|confiden[țt]ial\w*|destinatar\w*|riservat\w*|destinatari\w*|d[ůu]v[ěe]rn\w*|d[ôo]vern\w*|poufn\w*)"
+            + @"|^[ \t]*All\s+business\s+is\s+conducted\s+subject\s+to\b", RegexOptions.Compiled);
+
+        /// <summary>
+        /// v3.4.0 (A6/N22): zaglavlje citirane poruke – „From:/Von:/Od:/De:/Da:/Feladó: …“ (i jedan red ispod – prelomljena adresa), pa „Sent:/Gesendet:/
+        /// Poslato:/Date: …“. Za razliku od <see cref="BezCitata"/> uključuje i engleski „From:“ (BezCitata se ne menja – čitanje događaja ostaje isto).
+        /// </summary>
+        internal static readonly Regex ZaglavljeCitata = new Regex(
+            @"(?im)^[ \t>]*\*?(?:From|Da|De|Von|Od|Feladó|Felado|Från|Fra|Van|Mittente|Expéditeur|Expediteur|Remitente|Šalje|Salje)\*?[ \t]*:[^\n]*\n(?:[^\n]*\n)?[ \t>]*\*?(?:Inviato|Gesendet|Envoyé|Envoye|Poslano|Poslato|Elküldve|Elkuldve|Skickat|Sendt|Verzonden|Enviado|Data|Datum|Dátum|Sent|Date)\*?[ \t]*:",
+            RegexOptions.Compiled);
+
+        /// <summary>v3.4.0 (A10, N21): tekst bez pravne napomene / disclaimer bloka (od početka bloka do kraja). Čista funkcija.</summary>
+        internal static string BezPravneNapomene(string t)
+        {
+            t = t ?? "";
+            var m = PravnaNapomena.Match(t);
+            return m.Success ? t.Substring(0, m.Index).TrimEnd() + (m.Index > 0 ? "\n" : "") : t;
+        }
+
         internal static string BezCitata(string telo)
         {
             var t = telo ?? "";
@@ -522,7 +551,8 @@ namespace Saobracaj.Agent.CimProvera.Radionica
         /// </summary>
         public static List<Dogadjaj> Izvuci(string naslov, string telo, DateTimeOffset datumMaila, string domen = "", Func<string, int?> stanica = null)
         {
-            var nov = Slike.Replace(Obrada.TekstPosiljaoca(naslov ?? "", BezCitata(telo)), " ");
+            // v3.4.0 (A10, N21): pravna napomena potpisa se odseca pre čitanja događaja (OSTALO_VAZNO nikad iz disclaimera)
+            var nov = Slike.Replace(Obrada.TekstPosiljaoca(naslov ?? "", BezPravneNapomene(BezCitata(telo))), " ");
             var rez = new List<Dogadjaj>();
             // v3.2.5 (A2): KP obrazac „Status najave“ – polja se čitaju po polju, a redovi obrasca se ne čitaju kao rečenice (IZ/DO nije POLAZAK/DOLAZAK)
             if (KpObrazac(nov, datumMaila, stanica) is var kpo && kpo.HasValue) { rez.AddRange(kpo.Value.dog); nov = kpo.Value.ostatak; }
@@ -721,7 +751,51 @@ namespace Saobracaj.Agent.CimProvera.Radionica
             var spojeni = SpojiIsteVesti(rez.GroupBy(d => d.Tip + "|" + d.Vrednost + "|" + d.VremeTekst + "|" + d.MestoTekst).Select(g => g.First()).ToList());
             // v3.3.6 (D3, UID 1981 „naša lokomotiva je stigla u Tovarnik“): DOLAZAK u prošlom vremenu bez vremena u rečenici → vreme maila
             foreach (var d in spojeni) DolazakUVremeMaila(d, datumMaila);
+            OznaciBrojVozaIzPitanja(spojeni, naslovCist, nov, telo);
             return spojeni;
+        }
+
+        /// <summary>
+        /// v3.4.0 (A10, N22 – UID 3855 „CIM za SAD-HER 93“ / „Moze li CIM za danasnji SAD-HER 93?“, 3856 „Re: …“ + „Dodajem koleginicu“, R-L516): BROJ_VOZA
+        /// iz naslova je pitanje kada isti broj voza nosi rečenica-pitanje novog dela poruke ili poruke na koju se odgovara (prvi citat), a nijedna izjava
+        /// novog dela ga ne pominje – označava se <see cref="Dogadjaj.IzPitanja"/> (veza i INTERNO da, upis događaja ne).
+        /// </summary>
+        internal static void OznaciBrojVozaIzPitanja(List<Dogadjaj> dog, string naslovCist, string nov, string telo)
+        {
+            var vozovi = dog.Where(d => d.Tip == "BROJ_VOZA" && !string.IsNullOrEmpty(d.Vrednost)).ToList();
+            if (vozovi.Count == 0) return;
+            // samo mail-pitanje (nema drugih vesti): odgovor prevoznika sa ETA na pitanje KP-a zadržava broj voza (veza sledećih mailova – K5e)
+            if (dog.Any(d => d.Tip != "BROJ_VOZA")) return;
+            string Nz(string x) => Regex.Replace((x ?? "").ToUpperInvariant(), "[^A-Z0-9]", "");
+            var pitanja = new HashSet<string>(StringComparer.Ordinal); var izjave = new HashSet<string>(StringComparer.Ordinal);
+            void Dodaj(IEnumerable<string> recenice, bool samoPitanja)
+            {
+                foreach (var rec in recenice)
+                {
+                    if (naslovCist.Length > 0 && naslovCist.IndexOf(Regex.Replace(rec, @"\s+", " ").Trim(), StringComparison.OrdinalIgnoreCase) >= 0) continue;
+                    var pit = PitanjeIliMolba(rec);
+                    if (samoPitanja && !pit) continue;
+                    // pitanje: oznaka iz rečenice bez upitnika (BrojeviVoza ne čita pitanja); izjava: kao pri čitanju
+                    foreach (var (v, _, _) in BrojeviVoza(pit ? rec.TrimEnd('?', ' ') : rec)) (pit ? pitanja : izjave).Add(Nz(v));
+                }
+            }
+            Dodaj(Recenice(nov), false);
+            // prva citirana poruka (odgovor na pitanje: „Re: CIM za SAD-HER 93“ + „Dodajem koleginicu“): telo ispod zaglavlja citata do sledećeg citata
+            var t = (telo ?? "").Replace("\r\n", "\n");
+            var z = ZaglavljeCitata.Match(t);
+            if (z.Success)
+            {
+                var citat = t.Substring(z.Index);
+                var prazan = Regex.Match(citat, @"\n[ \t>]*\n");
+                if (prazan.Success)
+                {
+                    var telo1 = citat.Substring(prazan.Index + 1);
+                    var dalje = ZaglavljeCitata.Match(telo1);
+                    Dodaj(Recenice(BezPravneNapomene(dalje.Success ? telo1.Substring(0, dalje.Index) : telo1)).Take(40), true);
+                }
+            }
+            foreach (var d in vozovi)
+                if (pitanja.Contains(Nz(d.Vrednost)) && !izjave.Contains(Nz(d.Vrednost))) d.IzPitanja = true;
         }
 
         /// <summary>
