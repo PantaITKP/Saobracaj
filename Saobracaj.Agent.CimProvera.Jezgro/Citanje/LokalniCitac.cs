@@ -62,6 +62,8 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             else log?.Upozorenje("OCR nije dostupan (" + razlog + ") – skenovi i fotografije se ne čitaju.");
             // v3.0: CimRadionica deli jedan keš za sve radne prostore (KesFolder); agent – stanje\kes kao ranije
             kesFolder = string.IsNullOrEmpty(cfg.KesFolder) ? Path.Combine(cfg.StanjeFolder, "kes") : cfg.KesFolder;
+            // v3.4.0 (A10/N23, UID 3853): keš OCR-a po hešu slike strane – isti sken u drugom PDF-u (drugo ime fajla) se ne čita ponovo
+            if (ocr != null) ocr.KesFolder = Path.Combine(kesFolder, "ocr");
             // v3.2 (tačka 0a/3): čitanje slabo čitljivih strana preko Claude API-ja – samo kad je uključeno (CitanjeApi) i ključ učitan
             if (cfg.CitanjeApi && (cfg.ApiSamoKes || !string.IsNullOrEmpty(cfg.ApiKljuc)))
             {
@@ -2301,9 +2303,36 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         /// kontrolnom cifrom UIC (nezavisna potvrda) i pouzdanošću ≥ 0,50; mase samo uz pouzdanost ≥ 0,80. Kola koja OCR nije pročitao se
         /// dodaju, mase koje OCR nema se dopunjuju; OCR broj sa neispravnom kontrolnom cifrom koji je OCR varijanta API broja se zamenjuje.
         /// </summary>
+        /// <summary>
+        /// v3.4.0 (A8, R-L447): očekivan broj kola spiska iz imena fajla („reexport docs_12wagons.pdf“, „CIT 23 za 28 vagona.xls“, „33 empty wagons“) kada je
+        /// pročitano manje ispravnih kola, a razlika je mala (najviše 2 ili 10 %) – veća razlika znači da fajl nosi više spiskova / deo voza; 0 = nema.
+        /// </summary>
+        internal static int OcekivanoKolaIzImena(string naziv, int ispravnih)
+        {
+            var ime = Path.GetFileNameWithoutExtension((naziv ?? "").Split('/', '\\').Last());
+            var n = Provere.BrojKolaUTekstu(ime);
+            if (n <= 0 || ispravnih <= 0 || n <= ispravnih) return 0;
+            return n - ispravnih <= Math.Max(2, n / 10) ? n : 0;
+        }
+
         private void ApiSpisak(Prilog p, Strana s, Dokument dok)
         {
-            if (Api == null || dok?.Spisak == null || dok.Spisak.Count == 0) return;
+            if (dok?.Spisak == null || dok.Spisak.Count == 0) return;
+            // v3.4.0 (A8, R-L447 – UID 3131 „reexport docs_12wagons.pdf“, teretnica 4556: OCR spiska pročitao 11 od 12 kola, tabela bez RB-a i bez reda
+            // zbira se „zatvorila“): broj kola iz imena fajla je očekivan broj kola spiska sa skena – manje pročitanih ispravnih kola = spisak nije potpun (API za stranu)
+            if (s.Izvor == IzvorTeksta.Ocr)
+            {
+                var spIme = dok.Spisak[0];
+                var ispravnih = spIme.Kola.Select(k => Baza.BrojKolaUic.Cifre(k.Broj)).Where(b => Baza.BrojKolaUic.KontrolnaIspravna(b)).Distinct().Count();
+                var izImena = OcekivanoKolaIzImena(p.Naziv, ispravnih);
+                if (izImena > spIme.OcekivanoKola)
+                {
+                    spIme.OcekivanoKola = izImena;
+                    spIme.Nepotpun = true;
+                    spIme.OpisNepotpunog = ((spIme.OpisNepotpunog ?? "").Length > 0 ? spIme.OpisNepotpunog + ", " : "") + "pročitano " + ispravnih + " kola, ime fajla navodi " + izImena;
+                }
+            }
+            if (Api == null) return;
             if (!apiKolaSpiska.TryGetValue(dok, out var sva)) apiKolaSpiska[dok] = sva = new List<CitanjeApi.ApiKola>();
             // v3.3.3 (B4): i spisak sa skena koji nije potpun (manje kola od poslednjeg RB, red zbira ≠ zbir kolona) – API za tu stranu
             var nepotpun = dok.Spisak[0].Nepotpun;

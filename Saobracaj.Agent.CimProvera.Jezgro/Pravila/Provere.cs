@@ -241,7 +241,8 @@ namespace Saobracaj.Agent.CimProvera.Pravila
         {
             // v3.3.6 (K1, UID 2105 / posao 3477: r18 „CIT-23 wagon list“ → BrojKola 23, a voz ima 18 kola): broj iz oznake obrasca (CIT 23, CIM 23, K-200, KOL-65) nije broj kola
             // v3.3.7 (K26, UID 2652 r21 „24 / WAGON“): kosa crta između broja i reči kola je dozvoljena
-            var m = Regex.Match(t ?? "", @"(?<![\d.,/])(?<!\b(?:CIT|CIM|CUV|K|KOL|ЦИТ)\s?[-–.]?\s?)(\d{1,3})\s*(?:/\s*)?(?:\p{L}+[\s\-]+){0,3}?(?:kola|vagona|vagon[ai]?|wagons?|wgs?\.?|wagen|kocsi|carri|wagons|vozů|vozu|vagoane|вагона|кола)\b", RegexOptions.IgnoreCase);
+            // v3.4.0 (A8, R-L447 – „reexport docs_12wagons.pdf“): broj zalepljen za reč (bez razmaka) i oblici wagonów / wagony / Waggons / vagónov / вагони
+            var m = Regex.Match(t ?? "", @"(?<![\d.,/])(?<!\b(?:CIT|CIM|CUV|K|KOL|ЦИТ)\s?[-–.]?\s?)(\d{1,3})\s*(?:/\s*)?(?:\p{L}+[\s\-]+){0,3}?(?:kola|vagona|vagon[aiey]?|vag[oó]nov|vag[oó]n[ůy]|wagon(?:s|y|ów|ow)?|waggons?|wgs?\.?|wagen|kocsi|carri|vozů|vozu|vagoane|вагона|вагони|кола)\b", RegexOptions.IgnoreCase);
             return m.Success && int.TryParse(m.Groups[1].Value, out var n) && n > 0 && n < 200 ? n : 0;
         }
 

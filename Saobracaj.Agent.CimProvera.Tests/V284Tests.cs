@@ -116,7 +116,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
 
         // ------------------------------------------------------------------------------------------- 2. položeni i crno-beli skenovi
 
-        private static byte[] SlikaTeksta(int w, int h, System.Drawing.RotateFlipType okret, bool crnoBela = false)
+        internal static byte[] SlikaTeksta(int w, int h, System.Drawing.RotateFlipType okret, bool crnoBela = false)
         {
             using (var bmp = new System.Drawing.Bitmap(w, h))
             {

@@ -153,6 +153,71 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             }
         }
 
+        /// <summary>
+        /// v3.4.0 (A10/N23, UID 3853: 5 min 8 s OCR-a 14 strana da bi se utvrdilo „isti list kao 3807“ – isti JPEG strana, a PDF ponovo sačuvan pod drugim
+        /// imenom, pa keš priloga (heš celog fajla) nije pomogao): keš OCR-a po hešu slike (bajtovi koji idu u Tesseract), dpi-ju, jezicima, pragu reči i
+        /// tessdata fajlovima. Keš samo ubrzava (R6): isti ulaz u isti OCR daje isti rezultat – reči, napomena i ugao se vraćaju kao pri čitanju.
+        /// null = bez keša (podrazumevano).
+        /// </summary>
+        public string KesFolder { get; set; }
+
+        /// <summary>v3.4.0 (A10/N23): broj slika pročitanih iz keša OCR-a u ovom procesu.</summary>
+        public int KesPogodaka { get; private set; }
+
+        private const string VerzijaKesaOcr = "o1";
+        private string podesavanjaKesa;
+
+        private string PodesavanjaKesa()
+        {
+            if (podesavanjaKesa != null) return podesavanjaKesa;
+            var tess = string.Join(",", jezici.Split('+').Concat(dodatni).Concat(new[] { "osd" }).Distinct().Select(j =>
+            {
+                var f = new FileInfo(Path.Combine(tessdata, j + ".traineddata"));
+                return j + ":" + (f.Exists ? f.Length.ToString() : "-");
+            }));
+            var t = string.Join("|", VerzijaKesaOcr, jezici, string.Join("+", dodatni), minPouzdanostReci.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                typeof(TesseractEngine).Assembly.GetName().Version, tess);
+            return podesavanjaKesa = Prilozi.Prilog.Sha256(System.Text.Encoding.UTF8.GetBytes(t)).Substring(0, 12);
+        }
+
+        /// <summary>v3.4.0 (A10/N23): fajl keša za sliku (null = keš isključen ili prazna slika).</summary>
+        internal string FajlKesa(byte[] slika, int dpi)
+        {
+            if (string.IsNullOrEmpty(KesFolder) || slika == null || slika.Length == 0) return null;
+            return Path.Combine(KesFolder, "ocr_" + Prilozi.Prilog.Sha256(slika).Substring(0, 32) + "_" + dpi + "_" + PodesavanjaKesa() + ".json");
+        }
+
+        private sealed class ZapisKesa { public List<Rec> Reci; public string Napomena; public int Ugao; }
+
+        private static bool IzKesa(string fajl, out List<Rec> reci, out string napomena, out int ugao)
+        {
+            reci = null; napomena = ""; ugao = 0;
+            try
+            {
+                if (!File.Exists(fajl)) return false;
+                var z = Newtonsoft.Json.JsonConvert.DeserializeObject<ZapisKesa>(File.ReadAllText(fajl, System.Text.Encoding.UTF8));
+                if (z?.Reci == null) return false;
+                reci = z.Reci; napomena = z.Napomena ?? ""; ugao = z.Ugao;
+                return true;
+            }
+            catch { return false; }
+        }
+
+        private static void UKes(string fajl, List<Rec> reci, string napomena, int ugao)
+        {
+            try
+            {
+                // upis pre nego što pozivalac promeni koordinate reči (pretvaranje u koordinate strane)
+                var json = Newtonsoft.Json.JsonConvert.SerializeObject(new ZapisKesa { Reci = reci, Napomena = napomena ?? "", Ugao = ugao });
+                Directory.CreateDirectory(Path.GetDirectoryName(fajl));
+                var tmp = fajl + "." + Guid.NewGuid().ToString("N").Substring(0, 8) + ".tmp";
+                File.WriteAllText(tmp, json, new System.Text.UTF8Encoding(false));
+                try { if (!File.Exists(fajl)) File.Move(tmp, fajl); }
+                finally { if (File.Exists(tmp)) File.Delete(tmp); }
+            }
+            catch { }
+        }
+
         /// <summary>Ugao (u smeru kazaljke, 0/90/180/270) za koji je okrenuta slika poslednjeg čitanja (<see cref="Prepoznaj"/>); koordinate reči su posle okretanja.</summary>
         public int PoslednjiUgao { get; private set; }
 
@@ -362,7 +427,10 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         public List<Rec> Prepoznaj(byte[] slika, out string napomena, int dpi = 300)
         {
             Exception pad; napomena = "";
-            try { return Prepoznaj0(slika, out napomena, dpi); }
+            // v3.4.0 (A10/N23, UID 3853 posle 3807 – 26G750): isti sken u drugom PDF-u (drugo ime i drugi bajtovi fajla, iste slike strana) – keš po hešu slike
+            var kes = FajlKesa(slika, dpi);
+            if (kes != null && IzKesa(kes, out var izKesa, out var napKesa, out var ugaoKesa)) { napomena = napKesa; PoslednjiUgao = ugaoKesa; KesPogodaka++; return izKesa; }
+            try { var r = Prepoznaj0(slika, out napomena, dpi); if (kes != null) UKes(kes, r, napomena, PoslednjiUgao); return r; }
             catch (AccessViolationException ex) { pad = ex; }
             catch (System.Runtime.InteropServices.SEHException ex) { pad = ex; }
             throw Pad(pad);   // posle catch bloka: izuzetak bacen IZ catch-a pada procesa nasledjuje ozbiljnost (CSE) i obican catch ga ne hvata

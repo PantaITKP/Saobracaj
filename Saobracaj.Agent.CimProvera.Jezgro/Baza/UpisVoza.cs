@@ -2567,7 +2567,9 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
             // pročitana 4 lista) – spisak ima prednost; inače (druga kola) ne menja posao
             // v3.3.6 (L4, UID 2279: CUV jednih kola 338407643380 + K200 voza 293 sa 27 kola → BrojKola2 1 → 27): kola listova moraju biti bar
             // polovina spiska – spisak drugog voza koji slučajno sadrži kola lista nije spisak tog lista
-            return sp.Count > broj && tl.All(sp.Contains) && broj * 2 >= sp.Count;
+            // v3.4.0 (A7, UID 3603 Euro Gas / posao 5813, R-L492): r18 navodi samo prva kola listova (5 od 24), a broj kola grupe je zbir listova (r21,
+            // #152) – spisak sa TAČNO tim brojem kola koji sadrži sva kola navedena u listovima je spisak tih listova (ranije: samo spisak sa VIŠE kola)
+            return sp.Count >= broj && tl.All(sp.Contains) && broj * 2 >= sp.Count;
         }
 
         /// <summary>
