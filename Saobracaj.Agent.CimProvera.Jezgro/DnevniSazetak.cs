@@ -142,7 +142,7 @@ namespace Saobracaj.Agent.CimProvera
 
         /// <summary>v3.3.14 (D3): ključ reda noćne provere bez datuma i brojeva u zagradama vremena – isti par sa istim razlogom je isti red.</summary>
         internal static string KljucRedaNocne(string d) =>
-            System.Text.RegularExpressions.Regex.Replace(System.Text.RegularExpressions.Regex.Replace(d ?? "", @"\(\d{1,2}:\d{2}\)|\d{1,2}:\d{2}", ""), @"\s+", " ").Trim();
+            System.Text.RegularExpressions.Regex.Replace(System.Text.RegularExpressions.Regex.Replace(d ?? "", @"\(\d{1,2}:\d{2}\)|\d{1,2}:\d{2}|\d{1,2}\.\d{1,2}\.\d{4}\.?|razmak \d+ dana|\d+ dana", ""), @"\s+", " ").Trim();
 
         /// <summary>v3.3.14 (D3): prvi dan (u poslednjih <paramref name="dana"/> dana, bez današnjeg) kada se isti red noćne provere pojavio.</summary>
         private static Dictionary<string, DateTime> RanijiRedoviNocne(string stanje, DateTime dan, int dana)

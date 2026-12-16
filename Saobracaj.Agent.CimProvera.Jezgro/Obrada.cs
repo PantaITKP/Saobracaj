@@ -369,7 +369,8 @@ namespace Saobracaj.Agent.CimProvera
         /// <summary>v3.3.14 (D8, R-L465): API (≥ 0,90) opisuje stranu kao dozvolu (višejezično: permission, permit, authorisation, Genehmigung, Bewilligung,
         /// povolení, zezwolenie, engedély, autorizzazione, dozvola, odobrenje) – nije tovarni list.</summary>
         internal static bool JeDozvola(ApiOdbacenaStrana s) =>
-            s != null && s.Pouzdanost >= 0.90 && Regex.IsMatch((s.Vrsta ?? "") + " " + (s.Citat ?? ""),
+            s != null && s.Pouzdanost >= 0.90 && Regex.IsMatch(s.Vrsta ?? "",   // code-review 3.3.14: samo vrsta strane – citat (broj odobrenja na poleđini CIM-a) nije dozvola
+               
                 @"(?i)\b(?:permission|permit|authori[sz]ation|genehmigung|bewilligung|erlaubnis|povolen[íi]|zezwoleni[ea]|enged[ée]ly|autorizzazione|autorisation|dozvol[aeui]|odobrenj[ea])\b");
 
         internal static bool MozdaCim(Ishod ishod, string naslov, string telo)

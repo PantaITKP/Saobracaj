@@ -528,9 +528,13 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 // v3.3.14 (A3, N6 – UID 3735 EMU CRRC Koper–Zemun, posao 6311): vozila koja su predmet prevoza (NHM 8601–8606 u r24 lista ili na spisku,
                 // ili broj vozila naveden u r21 kao pošiljka) su roba na sopstvenim točkovima – upisuju se u teretnicu; lokomotiva koja vuče voz ostaje izvan
                 var vozilaRoba = VozilaKaoRoba(spisak, dokumenti);
-                var vucna = vozilaRoba ? new List<KolaNaSpisku>() : spisak.Kola.Where(k => JeVucnoVozilo(k.Broj)).ToList();
-                if (vozilaRoba && spisak.Kola.Any(k => JeVucnoVozilo(k.Broj)))
-                    ishod.Napomene.Add("Spisak „" + System.IO.Path.GetFileName(glavni.Fajl ?? "") + "“: vozila " + string.Join(", ", spisak.Kola.Where(k => JeVucnoVozilo(k.Broj)).Select(k => BrojKolaUic.ZaTeretnicu(k.Broj)))
+                // code-review 3.3.14: kada redovi spiska nose NHM vozila (8601–8606), vozilo 9x bez tog NHM-a je lokomotiva koja vuče voz – ne upisuje se
+                bool Nhm86(KolaNaSpisku k) => System.Text.RegularExpressions.Regex.IsMatch(k.Nhm ?? "", @"^\s*860[1-6]");
+                var nhmPoRedu = spisak.Kola.Any(Nhm86);
+                var vucna = !vozilaRoba ? spisak.Kola.Where(k => JeVucnoVozilo(k.Broj)).ToList()
+                    : nhmPoRedu ? spisak.Kola.Where(k => JeVucnoVozilo(k.Broj) && !Nhm86(k)).ToList() : new List<KolaNaSpisku>();
+                if (vozilaRoba && spisak.Kola.Any(k => JeVucnoVozilo(k.Broj) && !vucna.Contains(k)))
+                    ishod.Napomene.Add("Spisak „" + System.IO.Path.GetFileName(glavni.Fajl ?? "") + "“: vozila " + string.Join(", ", spisak.Kola.Where(k => JeVucnoVozilo(k.Broj) && !vucna.Contains(k)).Select(k => BrojKolaUic.ZaTeretnicu(k.Broj)))
                                        + " su roba na sopstvenim točkovima (NHM 8601–8606 / r21) – upisana u teretnicu (v3.3.14 A3)");
                 foreach (var v in vucna) spisak.Kola.Remove(v);
                 if (vucna.Count > 0)
@@ -776,7 +780,7 @@ AND Kreirano >= DATEADD(day, -@dana, SYSDATETIME())" + Iz(), "@j", id, "@v", p.B
         /// <summary>v3.3.14 (A6): dužina grupe = zbir dužina aktivnih stavki (kada je imaju sve); ručno menjana dužina se ne dira – razlika ide u INTERNO.</summary>
         private void OsveziDuzinuGrupe(int j, int g, int stavki, IshodUpisa ishod)
         {
-            const string aktivne = " FROM planiranje.tmpTeretnicaStavke s JOIN planiranje.tmpTeretnica t ON t.ID = s.BrojTeretnice WHERE t.JobID = @j AND ISNULL(t.Zamenjena, 0) = 0 AND ISNULL(t.Grupa, @g) = @g AND ISNULL(s.Otkacena, 0) = 0";
+            const string aktivne = " FROM planiranje.tmpTeretnicaStavke s JOIN planiranje.tmpTeretnica t ON t.ID = s.BrojTeretnice WHERE t.JobID = @j AND ISNULL(t.Zamenjena, 0) = 0 AND t.Grupa = @g AND ISNULL(s.Otkacena, 0) = 0";   // code-review 3.3.14: teretnica bez grupe ne menja dužinu grupe
             var saDuzinom = Skalar("SELECT COUNT(*)" + aktivne + " AND s.Duzina > 0", "@j", j, "@g", (byte)g) is int sd ? sd : 0;
             if (saDuzinom != stavki) return;
             var zbir = Skalar("SELECT SUM(CAST(s.Duzina AS decimal(18,3)))" + aktivne, "@j", j, "@g", (byte)g);
@@ -925,7 +929,15 @@ VALUES (@j, @d, @t, @mid, @m, @vr, @vt, @z, @v, @r, @jez, @p" + (saGrupom ? ", @
         /// <summary>v3.3.14 (D1, R-L464): ETA sa imenovanim mestom koje nije stanica mreže Srbije (strana ili nepoznata stanica) – prolaz, ne ETA posla. Čista funkcija.</summary>
         internal static bool ProlazVanSrbije(Radionica.Dogadjaj d, Func<int, string> drzava) =>
             d != null && d.Tip == "ETA" && !string.IsNullOrWhiteSpace(d.MestoTekst)
-            && (!d.MestoID.HasValue || (drzava?.Invoke(d.MestoID.Value) is string dr && dr.Trim().Length > 0 && !string.Equals(dr.Trim(), "SRB", StringComparison.OrdinalIgnoreCase)));
+            && (!d.MestoID.HasValue ? StranoMestoUTekstu(d.MestoTekst)
+                : drzava?.Invoke(d.MestoID.Value) is string dr && dr.Trim().Length > 0 && !string.Equals(dr.Trim(), "SRB", StringComparison.OrdinalIgnoreCase));
+
+        /// <summary>
+        /// code-review 3.3.14: mesto bez šifre je prolaz samo kada je poznato strano mesto ili država (srpsko ime u padežu – „u Šidu“ – ili neučitan šifarnik
+        /// ne pretvaraju ETA u prolaz).
+        /// </summary>
+        internal static bool StranoMestoUTekstu(string t) =>
+            Regex.IsMatch(" " + Provere.N(t ?? "") + " ", @" (rajka|hegyeshalom|kelebia|szeged|budapest\w*|gyor|sopron|komarom|dobova|zidani most|ljubljana|tovarnik|vinkovci|zagreb\w*|stamora\w*|moravita|timisoara\w*|curtici|arad|jimbolia|craiova|vidin|kulata|sofia|dragoman|tabanovc\w*|skopje|bratislava|sturovo|wien\w*|villach|tarvisio|hungary|ungarn|madjarsk\w*|romania|rumunij\w*|croatia|hrvatsk\w*|bulgaria|bugarsk\w*|slovenia|slovenij\w*|austria|austrij\w*|italy|italia|germany|deutschland) ");
 
         internal static bool EtaMenjaPosao(int? mestoId, Func<int, string> drzava, int pouzdanost) =>
             pouzdanost >= 60 && mestoId.HasValue &&string.Equals((drzava?.Invoke(mestoId.Value) ?? "").Trim(), "SRB", StringComparison.OrdinalIgnoreCase);
@@ -1476,7 +1488,7 @@ VALUES (@j, @d, @t, @mid, @m, @vr, @vt, @z, @v, @r, @jez, @p" + (saGrupom ? ", @
                         {
                             // v3.3.8 (A6): prilog ranijeg maila – spisak u log i analizu (Napomene), ne u INTERNO; prilog ovog maila ostaje bitan INTERNO (W5)
                             if (!string.IsNullOrEmpty(d.put) || d.job.HasValue)
-                                (dokumentiMaila.Contains(d.id) ? ishod.Interno : ishod.Napomene).Add("Prilog „" + PriloziPosla.ImeFajla(d.ime) + "“ (dokument " + d.id + ") nije u folderu posla " + j + " – sadržaj nije dostupan u ovom mailu (ostaje u arhivi pošte).");
+                                (dokumentiMaila.Contains(d.id) ? (Action<string>)ishod.Interno.Add : ishod.Napomene.Add)("Prilog „" + PriloziPosla.ImeFajla(d.ime) + "“ (dokument " + d.id + ") nije u folderu posla " + j + " – sadržaj nije dostupan u ovom mailu (ostaje u arhivi pošte).");
                             continue;
                         }
                         prva = prva ?? put;

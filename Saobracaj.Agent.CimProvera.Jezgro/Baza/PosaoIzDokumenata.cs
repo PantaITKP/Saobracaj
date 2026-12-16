@@ -887,10 +887,12 @@ namespace Saobracaj.Agent.CimProvera.Baza
             // kolima nema smisla (tara po kolima van 7–45 t, bruto > 140 t ili neto > 110 t po kolima, bruto manji od tare ili neta) se ne upisuje – INTERNO
             // broj kola za proveru: najveći iz r18 / r21 / spiska (r18 često navodi samo prva kola, a r21 „30 cisterni“ – R-E214)
             var brojZaRed = new[] { brojKola, Provere.BrojKolaUTekstu(T(c.R21)), Provere.BrojKolaUTekstu(T(c.R18)), BrojKolaIzOpisa(T(c.R21)), BrojVozilaURecima(T(c.R21) + "\n" + T(c.R18)) }.Max();
+            // jedno poznato kolo (r18 – CIM po grupi kola navodi samo prvo kolo, Euro Gas R-L440) nije pouzdan broj za proveru po kolima – samo odnosi masa
+            if (brojZaRed <= 1) brojZaRed = 0;
             if (!(tara == 0 && VoziloKaoRoba(p.Nhm4, T(c.R21))) && RedVelicineMasa(tara, neto, bruto, brojZaRed) is string redVel)
             {
                 foreach (var kol in new[] { "Neto1", "Tara1", "Bruto1" }) p.Postavi(kol, 0m, opisMasa + " – " + redVel, "r25/r21", 0, "nije upisano: " + redVel, fajl);
-                p.NetoKg = p.TaraKg = p.BrutoKg = null;
+                p.NetoKg = p.TaraKg = p.BrutoKg = null; tara = neto = bruto = null;   // code-review 3.3.14: odbijene mase ne ulaze u dalje provere
                 p.Interno.Add("Mase iz tovarnog lista nisu upisane: " + redVel + " (pročitano: " + PodaciPosla.Skrati(opisMasa, 160) + ") – proveriti, merodavan je spisak kola (CIT 23).");
             }
             // v3.0.1 (3.8): provera smisla – natovarena kola sa neto < 1 t po kolima (Lukavac02: 4,945 t za 26 kola) → neto se ne upisuje (0) + napomena
@@ -1715,7 +1717,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
         /// <summary>v3.3.14 (A4): „30 cisterni“, „24 tanks“, „20 Kesselwagen“, „28 wagons“ – broj kola rečima (samo za proveru reda veličine mase); 0 = nije nađeno.</summary>
         internal static int BrojVozilaURecima(string t)
         {
-            var m = Regex.Match(t ?? "", @"(?i)(?<![\d.,/])(\d{1,3})\s*(?:x\s*)?(?:cistern\p{L}*|tank\p{L}*|kesselwag\p{L}*|wag+on\p{L}*|vagon\p{L}*|kola\b|wagen\b|wagony?\b)");
+            var m = Regex.Match(t ?? "", @"(?i)(?<![\d.,/])(\d{1,3})\s*(?:x\s*)?(?:cistern\p{L}*|tank\p{L}*(?!\s*-?\s*contain)|kesselwag\p{L}*|wag+on\p{L}*|vagon\p{L}*|kola\b|wagen\b|wagony?\b)");
             return m.Success && int.TryParse(m.Groups[1].Value, out var n) && n > 0 && n <= 120 ? n : 0;
         }
 

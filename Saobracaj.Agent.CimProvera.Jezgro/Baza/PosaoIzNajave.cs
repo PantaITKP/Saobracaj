@@ -296,7 +296,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 // v3.3.14 (D5, N8 – UID 3836 „ETA remain 16.12.2026 08:00 ?“): tekst maila bez ijedne stanice (ni otpravne ni uputne) nije najava – samo
                 // napomena u analizi, bez INTERNO „nema stanice ni granice“ (događaj iz istog teksta se vezuje za posao)
                 var poruka = "Najava „" + izvor + "“ (" + s.Opis() + ") – posao nije otvoren: " + o.Zasto + ".";
-                if (s.Izvor.Length == 0 && s.Od.Length == 0 && s.Do.Length == 0) ishod.Napomene.Add(poruka);
+                if (izvor.IndexOf("tekst maila", StringComparison.OrdinalIgnoreCase) >= 0 && s.Od.Length == 0 && s.Do.Length == 0) ishod.Napomene.Add(poruka);
                 else ishod.Interno.Add(poruka);
                 return;
             }

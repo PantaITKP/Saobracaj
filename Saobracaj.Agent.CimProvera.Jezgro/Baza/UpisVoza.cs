@@ -573,6 +573,26 @@ namespace Saobracaj.Agent.CimProvera.Baza
         internal static bool SpisakPrelaziTovarniList(int kolaSpisak, int kolaListova) =>
             kolaListova > 0 && kolaSpisak >= kolaListova + 3 && kolaSpisak > 1.25 * kolaListova;
 
+        /// <summary>
+        /// v3.3.11 (X1, #152) / v3.3.14 (C1, R-L440 – Euro Gas UID 3603: CIM po grupi kola, r18 samo prvo kolo, r21/r25 grupa od 2/7/2/5/8 kola): broj kola
+        /// tovarnih listova grupe. List čija su sva kola pročitana broji se po različitim kolima (kopije istog lista se ne sabiraju); list sa manje pročitanih
+        /// kola od svog broja kola (r18 samo prvo kolo) broji se po broju kola lista – ranije je takav list brojao jedno kolo, pa je spisak „prelazio“ listove.
+        /// Vraća (ukupno, po listu).
+        /// </summary>
+        internal static (int ukupno, List<int> poListu) KolaListovaGrupe(IList<ZapisTl> tlGrupe, int kolaCim)
+        {
+            var lista = tlGrupe ?? new List<ZapisTl>();
+            if (lista.Count == 0) return (kolaCim, new List<int> { kolaCim });
+            var kolaTl = new HashSet<string>(lista.SelectMany(z => z.Kola).Select(BrojKolaUic.Cifre).Where(x => x.Length > 0));
+            var svaKola = lista.All(z => z.Kola.Count > 0 && z.Kola.Count >= z.BrojKola);
+            List<int> poListu;
+            if (svaKola && kolaTl.Count < lista.Sum(z => z.Kola.Count)) poListu = new List<int> { kolaTl.Count };
+            else poListu = lista.Select(z => Math.Max(z.Kola.Count, z.BrojKola)).ToList();
+            var ukupno = svaKola ? kolaTl.Count : poListu.Sum();
+            if (poListu.Sum() < kolaCim) poListu = new List<int> { kolaCim };
+            return (Math.Max(kolaCim, ukupno), poListu);
+        }
+
         /// <summary>v3.3.11 (X1, #152): napomena o broju kola – zbir kola svih listova istog voza (grupe) prema spisku; null kada se slažu ili nije poznato.</summary>
         internal static string NapomenaBrojaKola(IEnumerable<int> poListu, int kolaSpisak)
         {
@@ -2863,7 +2883,7 @@ WHERE t.ID IN (@a, @b) AND d.TipDokumenta IN ('cim', 'cuv', 'kopija_lista')", "@
             // ni mase posla – stavke ostaju kao posebna verzija (teretnica), uz INTERNO napomenu
             var tlGrupe = gr.Count >= grupa ? gr[grupa - 1] : new List<ZapisTl>();
             var kolaTl = new HashSet<string>(tlGrupe.SelectMany(z => z.Kola).Select(BrojKolaUic.Cifre).Where(x => x.Length > 0));
-            var brojTl = Math.Max(kolaCim, tlGrupe.Count > 0 && tlGrupe.All(z => z.Kola.Count > 0) ? kolaTl.Count : tlGrupe.Sum(z => z.BrojKola));
+            var (brojTl, poListu) = KolaListovaGrupe(tlGrupe, kolaCim);
             var tudjih = kolaTl.Count > 0 ? s.Kola.Count(k => !kolaTl.Contains(BrojKolaUic.Cifre(k.Broj))) : 0;
             // spisak sa više grupa (LDC8 „louis dreyfus“: 28 kola robe + 1 sa drugim NHM-om) – poredi se grupa kojoj spisak pripada
             var kolaZaProveru = p.Grupe.Count > 1 && p.Grupe.Count >= grupa ? p.Grupe[grupa - 1].kola.ToList() : s.Kola.Select(k => k.Broj).ToList();
@@ -2876,10 +2896,6 @@ WHERE t.ID IN (@a, @b) AND d.TipDokumenta IN ('cim', 'cuv', 'kopija_lista')", "@
                 return;
             }
             // v3.3.11 (X1, #152): broj kola se poredi sa zbirom svih listova istog voza (grupe), ne sa jednim listom (4812: 2 × 13 = 26)
-            var poListu = tlGrupe.Count == 0 ? new List<int> { kolaCim }
-                : tlGrupe.All(z => z.Kola.Count > 0) && kolaTl.Count < tlGrupe.Sum(z => z.Kola.Count) ? new List<int> { kolaTl.Count }
-                : tlGrupe.Select(z => z.Kola.Count > 0 ? z.Kola.Count : z.BrojKola).ToList();
-            if (poListu.Sum() < kolaCim) poListu = new List<int> { kolaCim };
             var nap = NapomenaBrojaKola(poListu, kolaSpisak);
             // v3.3.13 (B1, 2231 / UID 3645: BrojKola2 33 → 64, spisak dva lista Excel-a sabran): spisak sa znatno više kola od tovarnih listova grupe
             // ne menja broj kola ni mase posla – teretnica ostaje, invarijanta zaustavlja upis uz INTERNO

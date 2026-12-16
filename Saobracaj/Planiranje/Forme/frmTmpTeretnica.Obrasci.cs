@@ -29,13 +29,22 @@ namespace Saobracaj.Planiranje.Forme
             if (dt.Rows.Count == 0) { MessageBox.Show(this, "Teretnica nema stavki", "Teretnica", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
 
             var rv = new ReportViewer { Dock = DockStyle.Fill, ProcessingMode = ProcessingMode.Local };
-            rv.LocalReport.DataSources.Clear();
-            // ugrađen izveštaj aplikacije; bez njega fajl u folderu programa (kao forma Teretnica)
-            var resurs = Saobracaj.Common.TmpTeretnicaObrazac.Resurs(kol65);
-            if (typeof(frmTmpTeretnica).Assembly.GetManifestResourceNames().Contains(resurs)) rv.LocalReport.ReportEmbeddedResource = resurs;
-            else rv.LocalReport.ReportPath = Saobracaj.Common.TmpTeretnicaObrazac.Fajl(kol65);
-            rv.LocalReport.SetParameters(new[] { new ReportParameter("ID", id.ToString()) });
-            rv.LocalReport.DataSources.Add(new ReportDataSource("DataSet2", dt));
+            try
+            {
+                rv.LocalReport.DataSources.Clear();
+                // ugrađen izveštaj aplikacije; bez njega fajl u folderu programa (kao forma Teretnica) – putanja od foldera programa, ne tekućeg foldera
+                var resurs = Saobracaj.Common.TmpTeretnicaObrazac.Resurs(kol65);
+                if (typeof(frmTmpTeretnica).Assembly.GetManifestResourceNames().Contains(resurs)) rv.LocalReport.ReportEmbeddedResource = resurs;
+                else rv.LocalReport.ReportPath = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, Saobracaj.Common.TmpTeretnicaObrazac.Fajl(kol65));
+                rv.LocalReport.SetParameters(new[] { new ReportParameter("ID", id.ToString()) });
+                rv.LocalReport.DataSources.Add(new ReportDataSource("DataSet2", dt));
+            }
+            catch (Exception ex)
+            {
+                rv.Dispose();
+                MessageBox.Show(this, "Obrazac " + (kol65 ? "KOL-65" : "K-200") + " nije pripremljen: " + ex.Message, "Teretnica", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
             var f = new Form
             {
                 Text = (kol65 ? "KOL-65" : "K-200") + " – teretnica agenta " + id + (jobId.HasValue ? " (posao " + jobId.Value + ")" : ""),

@@ -324,5 +324,23 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.AreEqual(new DateTime(2026, 12, 17, 3, 0, 0), v[1].predaja);
             Assert.AreEqual(0, Baza.UpisUBazu.VoziIzTekstaMaila("Faktura 12345 od 17.12.2026, iznos 12.345,00 i 67890", 2026).Count, "dva broja u redu – nije voz");
         }
+    
+        // ------------------------------------------------------------------------------------------- C1 – R-L440: CIM po grupi kola (Euro Gas, UID 3603)
+
+        [TestMethod, TestCategory("V3314")]
+        public void C1_R_L440_CIM_po_grupi_kola_broji_kola_lista_a_ne_jedno_kolo()
+        {
+            // 5 listova, svaki sa prvim kolom u r18, a r21 / r25 za grupu od 2, 7, 2, 5 i 8 kola – grupa ima 24 kola
+            var tl = new[] { 2, 7, 2, 5, 8 }.Select((n, i) => new Baza.ZapisTl { BrojKola = n, Kola = new List<string> { "3381" + (7300000 + i).ToString() + "0" } }).ToList();
+            var (uk, po) = Baza.UpisUBazu.KolaListovaGrupe(tl, 0);
+            Assert.AreEqual(24, uk);
+            CollectionAssert.AreEqual(new[] { 2, 7, 2, 5, 8 }, po);
+            Assert.IsFalse(Baza.UpisUBazu.SpisakPrelaziTovarniList(24, uk), "spisak od 24 kola ne prelazi listove grupe");
+            Assert.IsNull(Baza.UpisUBazu.NapomenaBrojaKola(po, 24));
+            // dva primerka istog lista sa svim kolima – kola se ne sabiraju
+            var a = new Baza.ZapisTl { BrojKola = 3, Kola = new List<string> { "1", "2", "3" } };
+            var b = new Baza.ZapisTl { BrojKola = 3, Kola = new List<string> { "1", "2", "3" } };
+            Assert.AreEqual(3, Baza.UpisUBazu.KolaListovaGrupe(new List<Baza.ZapisTl> { a, b }, 0).ukupno);
+        }
     }
 }

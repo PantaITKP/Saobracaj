@@ -25,7 +25,11 @@
 - **B1 – stari testovi utovarnog mesta:** „X (u.m. Y)“ = X po odluci 15.12. i za Pančevo glavna (u.m. Pančevo Varoš) i Sombor (u.m. Bukovački salaši, odluka 29.11.) – potvrda za 264F je pitanje O1a; samostalno „u.m. Y“ i dalje daje utovarno mesto.
 - **C3 (R-L446, O5 = A):** kolona „Dokument“ K-200 / KOL-65 (178200) nije NHM ni kada je red „T O V“ sa razmacima (`LokalniCitac.Kol65DokumentNijeNhm`, L58).
 - **D4 (R-L477, UID 3780):** najava iz teksta maila uz nepročitan prilog (.doc) – svaki voz iz teksta („За 17.12.2026 г в 03:00 … 48068“) je stavka najave sa relacijom prve najave + INTERNO (`PosaoIzNajave.VoziIzTekstaMaila`).
-- Testovi `V3314Tests`. Čitač L58.
+- **C1 (R-L440, Euro Gas UID 3603):** broj kola listova grupe – list sa manje pročitanih kola od svog broja kola (r18 samo prvo kolo) broji se po broju kola lista (`UpisUBazu.KolaListovaGrupe`); A4 sa jednim poznatim kolom proverava samo odnose masa (arhiva na suvo: UID 221 bez masa posle prve verzije A4).
+- **Code-review 3.3.14 (R-L480–R-L489):** NHM na K-200/KOL-65 iz `planiranje.tmpNHM` (ne dbo.NHM); `OsveziDuzinuGrupe` samo teretnice te grupe (bez Grupa NULL); D5 uslov po izvoru „tekst maila“; ETA bez šifre mesta je prolaz samo uz poznato strano mesto (`StranoMestoUTekstu` – „u Šidu“ ostaje ETA); lokomotiva 9x bez NHM vozila ostaje izvan teretnice i kada spisak nosi vozila kao robu; INTERNO kroz uslovni izraz bez ponavljanja; dozvola samo po vrsti strane; „tank container“ nije broj kola; odbijene mase ne ulaze u dalje provere; ključ reda noćne provere bez datuma i „razmak N dana“; obrazac u formi u try/catch (putanja od foldera programa).
+- **C6:** test sa bazom `V3314BazaTests.C6_*` (APP1–APP3: brisanje, dodavanje, premeštanje u drugu grupu – R-L455, R-L456; probni redovi Izvor = Provera, obrisani, SELECT = 0).
+- **D5 i test 3.3.13 D8_3516:** isti tekst („loaded train … in Vrsac. ETA remain … ?“) – po D5 ETA Vršac niže pouzdanosti (test prilagođen).
+- Testovi `V3314Tests`, `V3314BazaTests`. Čitač L58.
 
 ## 2026-12-15 – 3.3.13: Z1 (2546), spisak i tovarni list, nacrt i konačni list, odgovori 14.12. (O1–O12), ručne izmene teretnice (ODLUKE 17.31)
 

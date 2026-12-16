@@ -20,7 +20,9 @@ namespace Saobracaj.Agent.CimProvera.Tests
             var d = IzvlacenjeDogadjaja.Izvuci("RE: Aviso DBCRo - KP 14.12.2026",
                 "Hello,\nOur loco is in Stamora Moravita and wait for your arrival with loaded train from Zvornik Novi in Vrsac.\nETA remain 14.12.2026 20:00 ?\n\nKind regards,",
                 Dan1412, "deutschebahn.com");
-            Assert.IsFalse(d.Any(x => Vremenski.Contains(x.Tip)), string.Join("; ", d.Select(x => x.Tip + " " + x.MestoTekst)));
+            // v3.3.14 (D5, N8 – isti tekst kao UID 3836): „ETA remain … ?“ posle „loaded train … in Vrsac“ je ETA Vršac niže pouzdanosti (upitnik samo smanjuje
+            // pouzdanost) – ranije (3.3.13) nije bio događaj; jedini vremenski događaj je ETA, i to sa pouzdanošću < 85
+            Assert.IsTrue(d.Where(x => Vremenski.Contains(x.Tip)).All(x => x.Tip == "ETA" && x.Pouzdanost < 85), string.Join("; ", d.Select(x => x.Tip + " " + x.MestoTekst + " " + x.Pouzdanost)));
             Assert.IsFalse(d.Any(x => x.Tip == "POZICIJA"), "pozicija tuđe lokomotive nije pozicija voza");
         }
 
