@@ -346,5 +346,27 @@ namespace Saobracaj.Agent.CimProvera.Tests
             var b = new Baza.ZapisTl { BrojKola = 3, Kola = new List<string> { "1", "2", "3" } };
             Assert.AreEqual(3, Baza.UpisUBazu.KolaListovaGrupe(new List<Baza.ZapisTl> { a, b }, 0).ukupno);
         }
+
+        [TestMethod, TestCategory("V3314")]
+        public void CR2_ispravke_posle_drugog_pregleda_R_L493_R_L496()
+        {
+            // R-L493: kopija sa jednim pročitanim kolom (podskup drugog primerka) se ne sabira – 3 kola, ne 6
+            var a = new Baza.ZapisTl { BrojKola = 3, Kola = new List<string> { "1", "2", "3" } };
+            var b = new Baza.ZapisTl { BrojKola = 3, Kola = new List<string> { "1" } };
+            Assert.AreEqual(3, Baza.UpisUBazu.KolaListovaGrupe(new List<Baza.ZapisTl> { a, b }, 0).ukupno);
+            Assert.AreEqual(3, Baza.UpisUBazu.KolaListovaGrupe(new List<Baza.ZapisTl> { b, a }, 0).ukupno);
+            // dva ista nepotpuna primerka (isto prvo kolo) – jedan list
+            var c1 = new Baza.ZapisTl { BrojKola = 7, Kola = new List<string> { "9" } };
+            var c2 = new Baza.ZapisTl { BrojKola = 7, Kola = new List<string> { "9" } };
+            Assert.AreEqual(7, Baza.UpisUBazu.KolaListovaGrupe(new List<Baza.ZapisTl> { c1, c2 }, 0).ukupno);
+            // R-L495: jedna kola – tara 0,526 t je i dalje sumnjiva (donja granica), a 218 t za „1 kola“ iz r18 nije osnova za odbijanje
+            StringAssert.Contains(Baza.PosaoIzDokumenata.RedVelicineMasa(526, 59474, 60000, 1, true), "tara");
+            Assert.IsNull(Baza.PosaoIzDokumenata.RedVelicineMasa(218750, 279950, 498700, 1, true));
+            // R-L496: „Tankcontainer“ i „tanks container“ nisu broj kola
+            Assert.AreEqual(0, Baza.PosaoIzDokumenata.BrojVozilaURecima("20 Tankcontainer"));
+            Assert.AreEqual(0, Baza.PosaoIzDokumenata.BrojVozilaURecima("24 tanks container"));
+            Assert.AreEqual(24, Baza.PosaoIzDokumenata.BrojVozilaURecima("24 tanks"));
+            Assert.AreEqual(20, Baza.PosaoIzDokumenata.BrojVozilaURecima("20 Kesselwagen"));
+        }
     }
 }

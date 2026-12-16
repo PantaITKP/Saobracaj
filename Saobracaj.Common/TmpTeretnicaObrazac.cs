@@ -22,7 +22,7 @@ SELECT t.ID, t.BrojTeretnice, t.StanicaOd, t.StanicaDo, t.StanicaPopisa, t.Vreme
        CASE WHEN s.Otkacena = 1 THEN N'da' ELSE sk.Naziv END AS Otkacena,
        sot.Naziv AS Otpravna, sup.Naziv AS Uputna, CAST(NULL AS int) AS IDNajave,
        s.BrojKola, s.Serija, s.BrojOsovina, s.Duzina, s.Tara, s.Neto, s.G, s.P, s.R, s.RR, s.VRNP, s.Reon, s.Primedba, s.RucKoc,
-       CAST(NULL AS nvarchar(50)) AS Dokument, LEFT(n.Kod8, 6) + N' ' + n.NazivLat AS NHM,
+       CAST(NULL AS nvarchar(50)) AS Dokument, LEFT(n.Kod8, 6) + ISNULL(N' ' + n.NazivLat, N'') AS NHM,
        suv.Drzava AS DrzavaOd, siz.Drzava AS DrzavaDo, suv.Naziv AS Uvozna, siz.Naziv AS Izvozna,
        s.Dokument AS Dokument2, sot.Drzava AS ZemljaOd, sup.Drzava AS ZemljaDo
 FROM planiranje.tmpTeretnica t

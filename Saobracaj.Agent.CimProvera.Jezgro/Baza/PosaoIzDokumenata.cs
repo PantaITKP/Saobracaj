@@ -887,9 +887,9 @@ namespace Saobracaj.Agent.CimProvera.Baza
             // kolima nema smisla (tara po kolima van 7–45 t, bruto > 140 t ili neto > 110 t po kolima, bruto manji od tare ili neta) se ne upisuje – INTERNO
             // broj kola za proveru: najveći iz r18 / r21 / spiska (r18 često navodi samo prva kola, a r21 „30 cisterni“ – R-E214)
             var brojZaRed = new[] { brojKola, Provere.BrojKolaUTekstu(T(c.R21)), Provere.BrojKolaUTekstu(T(c.R18)), BrojKolaIzOpisa(T(c.R21)), BrojVozilaURecima(T(c.R21) + "\n" + T(c.R18)) }.Max();
-            // jedno poznato kolo (r18 – CIM po grupi kola navodi samo prvo kolo, Euro Gas R-L440) nije pouzdan broj za proveru po kolima – samo odnosi masa
-            if (brojZaRed <= 1) brojZaRed = 0;
-            if (!(tara == 0 && VoziloKaoRoba(p.Nhm4, T(c.R21))) && RedVelicineMasa(tara, neto, bruto, brojZaRed) is string redVel)
+            // jedno poznato kolo (r18 – CIM po grupi kola navodi samo prvo kolo, Euro Gas R-L440) nije pouzdan broj za gornju granicu po kolima;
+            // donja granica (tara < 7 t za jedna kola) i odnosi masa i dalje važe (code-review 3.3.14, R-L495)
+            if (!(tara == 0 && VoziloKaoRoba(p.Nhm4, T(c.R21))) && RedVelicineMasa(tara, neto, bruto, brojZaRed, brojZaRed <= 1) is string redVel)
             {
                 foreach (var kol in new[] { "Neto1", "Tara1", "Bruto1" }) p.Postavi(kol, 0m, opisMasa + " – " + redVel, "r25/r21", 0, "nije upisano: " + redVel, fajl);
                 p.NetoKg = p.TaraKg = p.BrutoKg = null; tara = neto = bruto = null;   // code-review 3.3.14: odbijene mase ne ulaze u dalje provere
@@ -1699,14 +1699,15 @@ namespace Saobracaj.Agent.CimProvera.Baza
         /// v3.3.14 (A4, UID 3704): provera reda veličine masa lista (kg) prema broju kola – tara po kolima 7–45 t, bruto ≤ 140 t i neto ≤ 110 t po kolima,
         /// bruto ne manji od tare ni neta. Vraća razlog (sumnjiva masa – hiljade/separator) ili null. Bez broja kola proverava se samo odnos bruto/tara/neto.
         /// </summary>
-        internal static string RedVelicineMasa(double? taraKg, double? netoKg, double? brutoKg, int brojKola)
+        internal static string RedVelicineMasa(double? taraKg, double? netoKg, double? brutoKg, int brojKola, bool samoDonjaGranica = false)
         {
             var ci = CultureInfo.InvariantCulture;
             if (brutoKg > 0 && taraKg > 0 && brutoKg < taraKg - 1) return "bruto " + Tone(brutoKg.Value).ToString(ci) + " t manji od tare " + Tone(taraKg.Value).ToString(ci) + " t";
             if (brutoKg > 0 && netoKg > 0 && brutoKg < netoKg - 1) return "bruto " + Tone(brutoKg.Value).ToString(ci) + " t manji od neta " + Tone(netoKg.Value).ToString(ci) + " t";
             if (brojKola <= 0) return null;
-            if (taraKg > 0 && (taraKg / brojKola < 7000 || taraKg / brojKola > 45000))
+            if (taraKg > 0 && (taraKg / brojKola < 7000 || (!samoDonjaGranica && taraKg / brojKola > 45000)))
                 return "tara " + Tone(taraKg.Value).ToString(ci) + " t za " + brojKola + " kola (" + Math.Round(taraKg.Value / brojKola / 1000, 3).ToString(ci) + " t po kolima, očekivano 7–45 t) – sumnjiv red veličine";
+            if (samoDonjaGranica) return null;
             if (brutoKg > 0 && brutoKg / brojKola > 140000)
                 return "bruto " + Tone(brutoKg.Value).ToString(ci) + " t za " + brojKola + " kola (> 140 t po kolima) – sumnjiv red veličine";
             if (netoKg > 0 && netoKg / brojKola > 110000)
@@ -1717,7 +1718,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
         /// <summary>v3.3.14 (A4): „30 cisterni“, „24 tanks“, „20 Kesselwagen“, „28 wagons“ – broj kola rečima (samo za proveru reda veličine mase); 0 = nije nađeno.</summary>
         internal static int BrojVozilaURecima(string t)
         {
-            var m = Regex.Match(t ?? "", @"(?i)(?<![\d.,/])(\d{1,3})\s*(?:x\s*)?(?:cistern\p{L}*|tank\p{L}*(?!\s*-?\s*contain)|kesselwag\p{L}*|wag+on\p{L}*|vagon\p{L}*|kola\b|wagen\b|wagony?\b)");
+            var m = Regex.Match(t ?? "", @"(?i)(?<![\d.,/])(\d{1,3})\s*(?:x\s*)?(?:cistern\p{L}*|tank(?!\p{L}*\s*-?\s*contain)\p{L}*|kesselwag\p{L}*|wag+on\p{L}*|vagon\p{L}*|kola\b|wagen\b|wagony?\b)");
             return m.Success && int.TryParse(m.Groups[1].Value, out var n) && n > 0 && n <= 120 ? n : 0;
         }
 

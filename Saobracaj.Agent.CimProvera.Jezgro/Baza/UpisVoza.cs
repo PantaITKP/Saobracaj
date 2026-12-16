@@ -581,8 +581,12 @@ namespace Saobracaj.Agent.CimProvera.Baza
         /// </summary>
         internal static (int ukupno, List<int> poListu) KolaListovaGrupe(IList<ZapisTl> tlGrupe, int kolaCim)
         {
-            var lista = tlGrupe ?? new List<ZapisTl>();
-            if (lista.Count == 0) return (kolaCim, new List<int> { kolaCim });
+            var sve = tlGrupe ?? new List<ZapisTl>();
+            if (sve.Count == 0) return (kolaCim, new List<int> { kolaCim });
+            // code-review 3.3.14 (R-L493): kopija lista čija su pročitana kola podskup kola drugog lista (ili isti skup, raniji list) se ne broji posebno
+            var skupovi = sve.Select(z => new HashSet<string>(z.Kola.Select(BrojKolaUic.Cifre).Where(x => x.Length > 0))).ToList();
+            var lista = sve.Where((z, i) => !(skupovi[i].Count > 0 && Enumerable.Range(0, sve.Count).Any(j => j != i && skupovi[j].Count > 0
+                && skupovi[i].IsSubsetOf(skupovi[j]) && (skupovi[j].Count > skupovi[i].Count || j < i)))).ToList();
             var kolaTl = new HashSet<string>(lista.SelectMany(z => z.Kola).Select(BrojKolaUic.Cifre).Where(x => x.Length > 0));
             var svaKola = lista.All(z => z.Kola.Count > 0 && z.Kola.Count >= z.BrojKola);
             List<int> poListu;
