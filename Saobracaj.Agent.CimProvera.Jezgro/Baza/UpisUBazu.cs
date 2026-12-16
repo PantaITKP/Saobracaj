@@ -1432,7 +1432,7 @@ VALUES (@j, @d, @t, @mid, @m, @vr, @vt, @z, @v, @r, @jez, @p" + (saGrupom ? ", @
             if (poslovi.Count != 1) return 0;
             var uslov = " WHERE ID IN (" + ids + ") AND JobID IS NULL AND TipDokumenta IN ('" + string.Join("','", TipoviPratecih) + "')";
             var n = Skalar("SELECT COUNT(*) FROM planiranje.tmpDokument" + uslov) is int c0 ? c0 : 0;
-            if (n > 0) Izvrsi("UPDATE planiranje.tmpDokument SET JobID = @j" + uslov, "@j", poslovi[0]);
+            if (n > 0) Izvrsi("UPDATE planiranje.tmpDokument SET JobID = ISNULL(JobID, @j)" + uslov, "@j", poslovi[0]);   // R-E220: postojeći posao dokumenta se nikad ne prepisuje
             if (n > 0) ishod.Napomene.Add(n + " pratećih dokumenata maila (faktura, carinski, T1 …) vezano za posao " + poslovi[0]);
             return n;
         }

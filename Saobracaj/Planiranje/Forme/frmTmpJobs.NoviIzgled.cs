@@ -1,16 +1,18 @@
 ﻿using System;
 using System.Windows.Forms;
 using Saobracaj.Tema;
+using Saobracaj.Tema.Controls;
 
 namespace Saobracaj.Planiranje.Forme
 {
     public partial class frmTmpJobs
     {
         // Iste kartice i polja kao frmOPJobs.PrimeniNoviIzgled (isti redosled i nazivi); polja su zaključana.
-        private static readonly string[] KoloneOpste = { "ID", "PlatilacID", "OrganizatorID", "TipPrevozaID", "OtpravnaID", "UputnaID", "Status", "Napomena" };
-        // v3.3.14.1 (B3): i utovarno mesto po pravcu (OP_932) – pored stanica; polja kojih nema (baza bez OP_932) Otkljucaj preskače
-        private static readonly string[] KoloneRelacija = { "PreuzimaOdID", "PredajeOperateruID", "Stanica1ID", "Stanica2ID", "Stanica3ID", "ETD",
-            "UtovarnoMesto1ID", "UtovarnoMesto1Tekst", "UtovarnoMesto2ID", "UtovarnoMesto2Tekst" };
+        // v3.4.0 (P4): kartica „Relacija“ je ukinuta – stanice 1/2/3 (i ETD bez OP_931) su u „Opšti podaci“, a „Preuzima od operatera“,
+        // „Predaje operateru“ i utovarno mesto po pravcu u karticama pravca 1 / 2. Kolone baze, učitavanje, snimanje i ručne izmene su isti
+        // (sve ide po imenu kolone preko SvaPolja); polja kojih nema (baza bez OP_931/OP_932) Otkljucaj preskače.
+        private static readonly string[] KoloneOpste = { "ID", "PlatilacID", "OrganizatorID", "TipPrevozaID", "OtpravnaID", "UputnaID",
+            "Stanica1ID", "Stanica2ID", "Stanica3ID", "Status", "ETD", "Napomena" };
 
         // v3.3.14.1 (B3): OP_932 – utovarno mesto po pravcu
         private bool imaUm;
@@ -18,7 +20,9 @@ namespace Saobracaj.Planiranje.Forme
         // v3.3.6 (O): i napomena korisnika po pravcu (OP_929)
         private string[] KoloneRobe(int i)
         {
-            var l = new System.Collections.Generic.List<string> { "NHM" + i, "Bruto" + i, "BrojKola" + i, "SerijaKola" + i, "Duzina" + i, "Neto" + i, "RIDBroj" + i, "OMBroj" + i };
+            // v3.4.0 (P4): i preuzima od (pravac 1) / predaje operateru (pravac 2) i utovarno mesto pravca
+            var l = new System.Collections.Generic.List<string> { i == 1 ? "PreuzimaOdID" : "PredajeOperateruID",
+                "UtovarnoMesto" + i + "ID", "UtovarnoMesto" + i + "Tekst", "NHM" + i, "Bruto" + i, "BrojKola" + i, "SerijaKola" + i, "Duzina" + i, "Neto" + i, "RIDBroj" + i, "OMBroj" + i };
             if (imaPartnere) { l.Add("PosiljalacID" + i); l.Add("PrimalacID" + i); }
             if (imaOp929) l.Add("NapomenaKorisnika" + i);
             if (imaEta) l.Add("ETA" + i);
@@ -80,6 +84,16 @@ namespace Saobracaj.Planiranje.Forme
             return t;
         }
 
+        private static void SiraLista(Control roditelj)
+        {
+            foreach (Control c in roditelj.Controls)
+            {
+                var k = c as ComboBox;
+                if (k != null) k.DropDownWidth = Theme.Dp(380);
+                else SiraLista(c);
+            }
+        }
+
         private static Control Odeljak(string naslov, Control vrh, Control sadrzaj)
         {
             var p = new Panel { Dock = DockStyle.Fill, Padding = new Padding(Theme.Dp(6), Theme.Dp(2), Theme.Dp(6), Theme.Dp(4)) };
@@ -94,47 +108,51 @@ namespace Saobracaj.Planiranje.Forme
         {
             var izgled = new IzgledForme(this, "Priprema / Porudžbine", "JOBS – agent CimProvera (test; ručni unos samo u privremene tabele)", null,
                 () => prikazanPosao.HasValue ? "#" + prikazanPosao.Value : "");
-            izgled.Mreza.MaxKolona = 4;
+            // v3.4.0 (P4): jedna kartica rasporeda – pravac 1 i pravac 2 (vodoravno) jedan ispod drugog levo, „Opšti podaci“ uspravno desno
+            izgled.Mreza.MaxKolona = 1;
 
-            // ista polja, istim redom i sa istim nazivima kao forma JOBS
+            // v3.3.7 (K2): ETA po pravcu umesto ETD na relaciji (kolona ETD ostaje u bazi, forma je više ne prikazuje); bez OP_931 – ETD kao ranije
+            try { imaEta = Saobracaj.Planiranje.Podaci.TmpCimRepo.ImaOp931(); } catch (Exception) { imaEta = false; }
+            // v3.3.14.1 (B3): „X (u.m. Y)“ – stanica X, utovarno mesto Y po pravcu: izbor iz šifarnika stanica ili tekst (mesto koga nema u šifarniku)
+            try { imaUm = Saobracaj.Planiranje.Podaci.TmpCimRepo.ImaOp932(); } catch (Exception) { imaUm = false; }
+
+            // ista polja i nazivi kao forma JOBS; v3.4.0 (P4): i stanice 1/2/3 (i ETD bez OP_931) iz ukinute kartice „Relacija“
             poljaOpste.Prikaz("ID", "Šifra")
                 .Izbor("PlatilacID", "Platilac", true)
                 .Izbor("OrganizatorID", "Organizator", true)
                 .Izbor("TipPrevozaID", "Tip prevoza", true)
                 .Izbor("OtpravnaID", "Otpravna")
                 .Izbor("UputnaID", "Uputna")
-                .Izbor("Status", "Status JOBS")
-                .Tekst("Napomena", "Napomena", true, Theme.Dp(40));
-            poljaRelacija.Izbor("PreuzimaOdID", "Preuzima od operatera", true)
-                .Izbor("PredajeOperateruID", "Predaje operateru", true)
                 .Izbor("Stanica1ID", "Stanica preuzimanja (1)", true)
-                .Izbor("Stanica2ID", "Stanica istovara (2) – drugi pravac", true)
-                .Izbor("Stanica3ID", "Stanica predaje (3)", true);
-            // v3.3.7 (K2): ETA po pravcu umesto ETD na relaciji (kolona ETD ostaje u bazi, forma je više ne prikazuje); bez OP_931 – ETD kao ranije
-            try { imaEta = Saobracaj.Planiranje.Podaci.TmpCimRepo.ImaOp931(); } catch (Exception) { imaEta = false; }
-            if (!imaEta) poljaRelacija.Datum("ETD", "ETD", true, true);
-            // v3.3.14.1 (B3): „X (u.m. Y)“ – stanica X, utovarno mesto Y po pravcu: izbor iz šifarnika stanica ili tekst (mesto koga nema u šifarniku)
-            try { imaUm = Saobracaj.Planiranje.Podaci.TmpCimRepo.ImaOp932(); } catch (Exception) { imaUm = false; }
-            if (imaUm)
-                poljaRelacija.Izbor("UtovarnoMesto1ID", "Utovarno mesto – dolazak (1)", true)
-                    .Tekst("UtovarnoMesto1Tekst", "Utovarno mesto 1 – van šifarnika")
-                    .Izbor("UtovarnoMesto2ID", "Utovarno mesto – odlazak (2)", true)
-                    .Tekst("UtovarnoMesto2Tekst", "Utovarno mesto 2 – van šifarnika");
-            poljaRoba1.Izbor("NHM1", "NHM 1").BrojPrazno("Bruto1", "Bruto 1 (t)").BrojPrazno("BrojKola1", "Broj kola 1").Izbor("SerijaKola1", "Serija kola 1")
-                .BrojPrazno("Duzina1", "Dužina 1 (m)").BrojPrazno("Neto1", "Neto težina 1 (t)").Tekst("RIDBroj1", "RID broj 1").Tekst("OMBroj1", "OM broj 1");
-            poljaRoba2.Izbor("NHM2", "NHM 2").BrojPrazno("Bruto2", "Bruto 2 (t)").BrojPrazno("BrojKola2", "Broj kola 2").Izbor("SerijaKola2", "Serija kola 2")
-                .BrojPrazno("Duzina2", "Dužina 2 (m)").BrojPrazno("Neto2", "Neto težina 2 (t)").Tekst("RIDBroj2", "RID broj 2").Tekst("OMBroj2", "OM broj 2");
-            // v3.3.1 (F1): pošiljalac i primalac grupe – izbor iz dbo.Partnerji (sa praznom vrednošću), kao Platilac; bez OP_928 polja nema
-            if (imaPartnere)
-            {
-                poljaRoba1.Izbor("PosiljalacID1", "Pošiljalac 1", true).Izbor("PrimalacID1", "Primalac 1", true);
-                poljaRoba2.Izbor("PosiljalacID2", "Pošiljalac 2", true).Izbor("PrimalacID2", "Primalac 2", true);
-            }
+                .Izbor("Stanica2ID", "Stanica utovara/istovara (2)", true)
+                .Izbor("Stanica3ID", "Stanica predaje (3)", true)
+                .Izbor("Status", "Status JOBS");
+            if (!imaEta) poljaOpste.Datum("ETD", "ETD", true, true);
+            poljaOpste.Tekst("Napomena", "Napomena", true, Theme.Dp(40));
+
+            // v3.4.0 (P4): po pravcu prvo operater (pravac 1: preuzima od, pravac 2: predaje), ETA pravca i utovarno mesto, pa roba
+            poljaRoba1.Izbor("PreuzimaOdID", "Preuzima od operatera");
+            poljaRoba2.Izbor("PredajeOperateruID", "Predaje operateru");
             if (imaEta)
             {
                 poljaRoba1.Datum("ETA1", "ETA – dolazak", true, true);
                 poljaRoba2.Datum("ETA2", "ETA – odlazak", true, true);
             }
+            if (imaUm)
+            {
+                poljaRoba1.Izbor("UtovarnoMesto1ID", "Utovarno mesto (1)").Tekst("UtovarnoMesto1Tekst", "Utovarno mesto 1 – tekst");
+                poljaRoba2.Izbor("UtovarnoMesto2ID", "Utovarno mesto (2)").Tekst("UtovarnoMesto2Tekst", "Utovarno mesto 2 – tekst");
+            }
+            // v3.3.1 (F1): pošiljalac i primalac grupe – izbor iz dbo.Partnerji (sa praznom vrednošću), kao Platilac; bez OP_928 polja nema
+            if (imaPartnere)
+            {
+                poljaRoba1.Izbor("PosiljalacID1", "Pošiljalac 1").Izbor("PrimalacID1", "Primalac 1");
+                poljaRoba2.Izbor("PosiljalacID2", "Pošiljalac 2").Izbor("PrimalacID2", "Primalac 2");
+            }
+            poljaRoba1.Izbor("NHM1", "NHM 1").Izbor("SerijaKola1", "Serija kola 1").BrojPrazno("BrojKola1", "Broj kola 1").BrojPrazno("Duzina1", "Dužina 1 (m)")
+                .BrojPrazno("Bruto1", "Bruto 1 (t)").BrojPrazno("Neto1", "Neto težina 1 (t)").Tekst("RIDBroj1", "RID broj 1").Tekst("OMBroj1", "OM broj 1");
+            poljaRoba2.Izbor("NHM2", "NHM 2").Izbor("SerijaKola2", "Serija kola 2").BrojPrazno("BrojKola2", "Broj kola 2").BrojPrazno("Duzina2", "Dužina 2 (m)")
+                .BrojPrazno("Bruto2", "Bruto 2 (t)").BrojPrazno("Neto2", "Neto težina 2 (t)").Tekst("RIDBroj2", "RID broj 2").Tekst("OMBroj2", "OM broj 2");
             // v3.3.6 (O): napomena korisnika po pravcu – ručni unos (agent je nikad ne piše); bez OP_929 polja nema
             if (imaOp929)
             {
@@ -143,10 +161,13 @@ namespace Saobracaj.Planiranje.Forme
             }
             Zakljucaj(poljaOpste, KoloneOpste);
             ((TextBox)poljaOpste.Polje("ID")).ReadOnly = true;
-            Zakljucaj(poljaRelacija, KoloneRelacija);
             Zakljucaj(poljaRoba1, KoloneRobe(1));
             Zakljucaj(poljaRoba2, KoloneRobe(2));
-            foreach (UredjivacReda u in SvaPolja) izgled.Mreza.Dodaj(u.Kartica);
+            // v3.4.0 (P4): kartice pravca su vodoravne – do 4 kolone polja (najmanje 180 px po koloni, uže → manje kolona)
+            poljaRoba1.Kartica.BrojKolona = poljaRoba2.Kartica.BrojKolona = 4;
+            // uža kolona ne sme da seče naziv u padajućoj listi: lista je šira od polja
+            foreach (UredjivacReda u in SvaPolja) SiraLista(u.Kartica);
+            izgled.Mreza.Dodaj(new KarticeLevoDesno(poljaRoba1.Kartica, poljaRoba2.Kartica, poljaOpste.Kartica));
 
             // filteri koje tmp tabela podržava (period upisa, tekst, izvor, prazna polja) i dugmad „Osveži“ i „Otvori teretnicu“
             dtOd.Value = DateTime.Today.AddDays(-7); dtDo.Value = DateTime.Today;
@@ -185,7 +206,7 @@ namespace Saobracaj.Planiranje.Forme
             lblRucno.ForeColor = System.Drawing.Color.FromArgb(0x1F, 0x4E, 0x99);
             lblRucno.Font = Theme.Tekstualni(9f, true);
             lblRucno.Padding = new Padding(Theme.Dp(8), 0, 0, 0);
-            foreach (var (u0, k0) in new[] { (poljaRelacija, "ETD"), (poljaRoba1, "ETA1"), (poljaRoba2, "ETA2") })
+            foreach (var (u0, k0) in new[] { (poljaOpste, "ETD"), (poljaRoba1, "ETA1"), (poljaRoba2, "ETA2") })
             {
                 DateTimePicker dp = null;
                 try { dp = u0.Polje(k0) as DateTimePicker; } catch (System.Collections.Generic.KeyNotFoundException) { }

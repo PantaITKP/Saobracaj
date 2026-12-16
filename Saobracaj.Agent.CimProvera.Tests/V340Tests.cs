@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -10,7 +10,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
     [TestClass]
     public partial class V340Tests
     {
-        // ------------------------------------------------------------------ P1 (R-L498): teretnica ranijeg obrta se ne premešta (UID 3876 → 6705)
+        // ------------------------------------------------------------------ P1 (R-L499): teretnica ranijeg obrta se ne premešta (UID 3876 → 6705)
 
         [TestMethod, TestCategory("V340")]
         public void P1_teretnica_odlaska_ne_prelazi_na_dolazak_sledeceg_obrta()
@@ -41,7 +41,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
                 "nepoznat broj kola starog lista nije dokaz da teretnica pripada novom poslu");
         }
 
-        // ------------------------------------------------------------------ P2 (R-L499 / R-L500): VDD nije spisak kola; prateći dokumenti pošiljke idu u posao
+        // ------------------------------------------------------------------ P2 (R-L500 / R-L501): VDD nije spisak kola; prateći dokumenti pošiljke idu u posao
 
         [TestMethod, TestCategory("V340")]
         public void P2_VDD_UID_3882_je_izvozna_deklaracija_a_ne_spisak_kola()
@@ -52,7 +52,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.IsFalse(docs.Any(d => d.Tip == Model.TipDokumenta.SpisakKola), "VDD (vývozní doprovodný doklad) nije spisak kola: " + string.Join(" | ", i.OpisPriloga));
         }
 
-        // ------------------------------------------------------------------ F0.6 (R-L502): transakcija vraćena na serveru bez uzroka se ponavlja (UID 3841)
+        // ------------------------------------------------------------------ F0.6 (R-L503): transakcija vraćena na serveru bez uzroka se ponavlja (UID 3841)
 
         [TestMethod, TestCategory("V340")]
         public void F06_vracena_transakcija_bez_uzroka_je_privremena_greska()
@@ -75,7 +75,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.IsFalse(ProveraFoldera.ServerObradjuje(new List<string>()));
         }
 
-        // ------------------------------------------------------------------ P3 (R-L501): CIT 7 po broju voza iz imena fajla (UID 3906)
+        // ------------------------------------------------------------------ P3 (R-L502): CIT 7 po broju voza iz imena fajla (UID 3906)
 
         [TestMethod, TestCategory("V340")]
         public void P3_broj_voza_iz_imena_CIT7()

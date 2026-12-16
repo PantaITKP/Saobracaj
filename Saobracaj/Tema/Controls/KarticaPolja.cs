@@ -142,16 +142,23 @@ namespace Saobracaj.Tema.Controls
         }
 
         // Raspoređuje polja za zadatu širinu i vraća potrebnu visinu kartice.
+        // Najviše kolona polja (podrazumevano 2, kao do sada). Više od 2 (široka „horizontalna“ kartica): broj kolona
+        // se smanjuje prema širini, da nijedna kolona ne bude uža od MinSirinaKolone.
+        public int BrojKolona { get; set; } = 2;
+        public int MinSirinaKolone { get; set; } = Theme.Dp(180);
+
         public int Rasporedi(int sirina)
         {
-            int kolona = (sirina - 2 * Unutra - RazmakKolona) / 2;
+            int n = BrojKolona <= 2 ? 2
+                : Math.Max(1, Math.Min(BrojKolona, (sirina - 2 * Unutra + RazmakKolona) / (MinSirinaKolone + RazmakKolona)));
+            int kolona = (sirina - 2 * Unutra - (n - 1) * RazmakKolona) / n;
             int y = VisinaZaglavlja + Theme.Dp(8);
             int x = 0;
             int visinaReda = 0;
 
             foreach (Stavka s in stavke)
             {
-                if (s.Siroko || x == 2)
+                if (s.Siroko || x == n)
                 {
                     if (x > 0) { y += visinaReda + RazmakRedova; x = 0; visinaReda = 0; }
                 }
@@ -254,6 +261,54 @@ namespace Saobracaj.Tema.Controls
             using (var traka = new SolidBrush(Theme.Primarna))
                 g.FillRectangle(traka, Unutra, Theme.Dp(11), 3, Theme.Dp(16));
             TextRenderer.DrawText(g, naslov, Theme.Naslovni(10.5f), new Point(Unutra + Theme.Dp(10), Theme.Dp(10)), Theme.Primarna);
+        }
+    }
+
+    // Dve kartice jedna ispod druge levo (npr. pravac 1 i pravac 2) i jedna uspravna kartica desno (npr. opšti podaci).
+    // Desna kartica uzima UdeoDesne širine (između MinDesne i MaxDesne); ispod MinSirinaUporedo sve tri idu jedna ispod druge.
+    // Ide u MrezaKartica kao jedna kartica (MaxKolona = 1), pa skrol i visina donjeg dela forme rade kao do sada.
+    public class KarticeLevoDesno : Panel, IKartica
+    {
+        private readonly Control gornja, donja, desna;
+        private static int Razmak => Theme.Dp(14);
+
+        public double UdeoDesne { get; set; } = 0.32;
+        public int MinDesne { get; set; } = Theme.Dp(340);
+        public int MaxDesne { get; set; } = Theme.Dp(560);
+        public int MinSirinaUporedo { get; set; } = Theme.Dp(900);
+
+        public KarticeLevoDesno(Control gornja, Control donja, Control desna)
+        {
+            if (!(gornja is IKartica) || !(donja is IKartica) || !(desna is IKartica)) throw new ArgumentException("Kartice moraju biti IKartica.");
+            this.gornja = gornja; this.donja = donja; this.desna = desna;
+            DoubleBuffered = true;
+            BackColor = Theme.Pozadina;
+            // Redosled za Tab: desna (opšti podaci), pa gornja i donja.
+            foreach (Control k in new[] { desna, gornja, donja }) k.Parent = this;
+        }
+
+        public int Rasporedi(int sirina)
+        {
+            if (sirina < MinSirinaUporedo)
+            {
+                int y = 0;
+                foreach (Control k in new[] { desna, gornja, donja })
+                {
+                    int h = ((IKartica)k).Rasporedi(sirina);
+                    k.SetBounds(0, y, sirina, h);
+                    y += h + Razmak;
+                }
+                return y - Razmak;
+            }
+            int desno = Math.Max(MinDesne, Math.Min(MaxDesne, (int)(sirina * UdeoDesne)));
+            int levo = sirina - desno - Razmak;
+            int h1 = ((IKartica)gornja).Rasporedi(levo);
+            gornja.SetBounds(0, 0, levo, h1);
+            int h2 = ((IKartica)donja).Rasporedi(levo);
+            donja.SetBounds(0, h1 + Razmak, levo, h2);
+            int h3 = ((IKartica)desna).Rasporedi(desno);
+            desna.SetBounds(levo + Razmak, 0, desno, h3);
+            return Math.Max(h1 + Razmak + h2, h3);
         }
     }
 

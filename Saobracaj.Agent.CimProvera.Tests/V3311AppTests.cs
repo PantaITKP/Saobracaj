@@ -41,7 +41,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
             var sql = Saobracaj.Common.TmpJobsUpiti.ListaJobs(true, true, true, true, true);
             StringAssert.Contains(sql, "j.ETA1 AS [ETA 1], j.ETA2 AS [ETA 2]");
             var forma = V3310Tests.Kod("Saobracaj", "Planiranje", "Forme", "frmTmpJobs.NoviIzgled.cs");
-            StringAssert.Contains(forma, "if (!imaEta) poljaRelacija.Datum(\"ETD\"", "polje ETD samo bez OP_931");
+            StringAssert.Contains(forma, "if (!imaEta) poljaOpste.Datum(\"ETD\"", "polje ETD samo bez OP_931");
             StringAssert.Contains(forma, "tabJobs.Columns[\"ETD\"].Visible = !imaEta", "kolona ETD liste sakrivena uz ETA 1 / ETA 2");
             StringAssert.Contains(forma, "poljaRoba1.Datum(\"ETA1\"");
             StringAssert.Contains(forma, "poljaRoba2.Datum(\"ETA2\"");

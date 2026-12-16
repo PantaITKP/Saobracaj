@@ -1,9 +1,9 @@
 -- Ispravka 3.4.0, odeljak P (ispravke uočene u radu 16.12.; provera Claude-a na originalima 16.12. 16:30). Menja samo šemu planiranje.
--- P1  (UID 3876, R-L498): teretnica 4918 (CIT23 009NISBAR26, odlazak iz Niša 11.12.) i njena 3 dokumenta vraćaju se sa 6705 na 4934 – dolazak 009BARNIS26 16.12.
+-- P1  (UID 3876, R-L499): teretnica 4918 (CIT23 009NISBAR26, odlazak iz Niša 11.12.) i njena 3 dokumenta vraćaju se sa 6705 na 4934 – dolazak 009BARNIS26 16.12.
 --      je početak sledećeg obrta (1.12. 12:50, #11). Kolone tmpJobs nisu bile menjane premeštanjem (istorija 118629) – ne vraćaju se.
--- P2  (UID 3882/3942, R-L499/R-L500): VDD.pdf (42940) nije spisak kola – TipDokumenta JCI, bez teretnice (stavke 6622 su iz vykaz-a 42936, ne diraju se);
+-- P2  (UID 3882/3942, R-L500/R-L501): VDD.pdf (42940) nije spisak kola – TipDokumenta JCI, bez teretnice (stavke 6622 su iz vykaz-a 42936, ne diraju se);
 --      prateći dokumenti (OSTALO/T1/JCI) maila sa tačno jednim poslom dobijaju JobID tog posla – isto pravilo kao kod 3.4.0 (PriloziPosiljkeUPosao), za celu bazu.
--- P3  (UID 3906, 3763, R-L501): CIT 7 „285.1E-KP“ (42954) → posao 3471: uputna i Stanica2 Vrbas (88) → Odžaci (233, 72 25003-5); CIT 7 „281.1E-HŽC“ (42953)
+-- P3  (UID 3906, 3763, R-L502): CIT 7 „285.1E-KP“ (42954) → posao 3471: uputna i Stanica2 Vrbas (88) → Odžaci (233, 72 25003-5); CIT 7 „281.1E-HŽC“ (42953)
 --      i raniji „281.1E-KP“ (40113) → posao 4835 (polja 4835 je korisnik već ručno ispravio 16.12. 13:43 – ne diraju se). 6714/6715 se ne spajaju.
 --      Najava Grampet (UID 3880, Polesella – Sremska Mitrovica, prijem na Šidu 20.12. u 23:00) → događaj ETA za 6714 i ETA1 (samo jer je prazno).
 -- P3a (UID 3900/3937/3947): posao 6713 iz najave HŽ (Rimski Šančevi → Portogruaro Caorle 1001, 17.12. 08:00, 28 kola) je isti voz 296 kao 6315

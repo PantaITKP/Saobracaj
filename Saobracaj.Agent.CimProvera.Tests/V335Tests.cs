@@ -69,7 +69,8 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.IsTrue(UpisPrekinutException.PrivremeniBrojevi.Contains(1205));
             Assert.IsTrue(UpisPrekinutException.PrivremeniBrojevi.Contains(1222));
             Assert.IsFalse(UpisPrekinutException.PrivremeniBrojevi.Contains(547));   // CHECK – nije privremena
-            Assert.IsFalse(UpisPrekinutException.JePrivremena(new InvalidOperationException("This SqlTransaction has completed; it is no longer usable.")));
+            // v3.4.0 (F0.6, UID 3841 – R-L503): transakcija vraćena na serveru bez zabeleženog uzroka je privremena greška (ponavlja se), ranije IsFalse
+            Assert.IsTrue(UpisPrekinutException.JePrivremena(new InvalidOperationException("This SqlTransaction has completed; it is no longer usable.")));
             StringAssert.Contains(UpisPrekinutException.PraviUzrok(new UpisPrekinutException(null)), "transakcija je već vraćena");
             Assert.AreEqual(3, ObradaPoruke.MaxPokusajaUpisa);
             Assert.IsTrue(ObradaPoruke.PauzaUpisa(1) >= 1 && ObradaPoruke.PauzaUpisa(2) >= ObradaPoruke.PauzaUpisa(1));
