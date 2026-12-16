@@ -225,6 +225,26 @@ namespace Saobracaj.Agent.CimProvera.Tests
         }
 
         [TestMethod, TestCategory("V340")]
+        public void M11_segmenti_F03_tabela_po_segmentu()
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "v340seg_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                var json = Path.Combine(dir, "zlatni.json");
+                File.WriteAllText(json, "{ \"vreme\": \"2026-12-16 20:00:00\", \"build\": \"3.4.0+x\", \"stavki\": 10, \"palo\": 0, \"prosao\": true, \"izlaz\": \"\", \"segmenti\": ["
+                    + "{ \"segment\": \"S1\", \"stavki\": 20, \"potvrdjeno\": 15, \"provera\": 20, \"palo\": 2, \"palo_potvrdjeno\": 1, \"prolaz_procenat\": 90.0 },"
+                    + "{ \"segment\": \"S7\", \"stavki\": 21, \"potvrdjeno\": 21, \"provera\": 30, \"palo\": 0, \"palo_potvrdjeno\": 0, \"prolaz_procenat\": 100.0 } ] }");
+                var m = Merenje.IzZlatnog(json);
+                Assert.AreEqual(2, m.Tabela.Count);
+                CollectionAssert.AreEqual(new[] { "S1", "20", "15", "20", "2", "1", "90.0" }, m.Tabela[0].ToArray());
+                Assert.AreEqual(96.0, m.Vrednosti.Single(x => x.Naziv == "segmenti: prošlo (%)").OdPocetka);
+                StringAssert.Contains(m.Napomena, "F0.3");
+            }
+            finally { try { Directory.Delete(dir, true); } catch { } }
+        }
+
+        [TestMethod, TestCategory("V340")]
         public void Merenje_sme_samo_da_cita()
         {
             foreach (var u in Merenje.Upiti) Assert.IsTrue(Merenje.SamoCitanje(u), u);

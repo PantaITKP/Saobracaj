@@ -443,7 +443,18 @@ namespace Saobracaj.Agent.CimProvera
             var o = JObject.Parse(File.ReadAllText(json, Encoding.UTF8).TrimStart('﻿'));
             double? Br(string k) => o[k] == null || o[k].Type == JTokenType.Null ? (double?)null : (double)o[k];
             var stavki = Br("stavki"); var palo = Br("palo");
-            m11.Napomena = "zlatni skup " + (string)o["vreme"] + ", build " + (string)o["build"] + "; segmenti S1–S9 još ne postoje – zbir celog skupa";
+            var seg = (o["segmenti"] as JArray ?? new JArray()).OfType<JObject>().ToList();
+            m11.Napomena = "zlatni skup " + (string)o["vreme"] + ", build " + (string)o["build"] + (seg.Count == 0 ? "; segmenti S1–S9 još ne postoje – zbir celog skupa"
+                : "; segmenti S1–S9 (F0.3) u tabeli – „palo potvrđeno“ su greške na slučajevima proverenim na originalu, ostalo čeka potvrdu korisnika");
+            if (seg.Count > 0)
+            {
+                m11.Kolone.AddRange(new[] { "segment", "stavki", "potvrđeno", "provera", "palo", "palo potvrđeno", "prošlo %" });
+                foreach (var x in seg)
+                    m11.Tabela.Add(new List<string> { (string)x["segment"], (string)x["stavki"], (string)x["potvrdjeno"], (string)x["provera"], (string)x["palo"], (string)x["palo_potvrdjeno"],
+                        x["prolaz_procenat"] == null || x["prolaz_procenat"].Type == JTokenType.Null ? "" : ((double)x["prolaz_procenat"]).ToString("0.0", Ci) });
+                double sp = seg.Sum(x => (double?)x["provera"] ?? 0), pp = seg.Sum(x => (double?)x["palo"] ?? 0);
+                m11.V("segmenti: provera", sp, null).V("segmenti: palo", pp, null).V("segmenti: prošlo (%)", sp > 0 ? Pct(sp - pp, sp) : (double?)null, null, "%");
+            }
             m11.V("provera zlatnog skupa", stavki, null).V("palo", palo, null).V("prošlo (%)", stavki > 0 ? Pct(stavki.Value - (palo ?? 0), stavki.Value) : (double?)null, null, "%");
             // nalazi pravila iz tabele zlatnog skupa (Polje „nalaz X“): Očekivano „nema“ = lažna greška ako je PALO; ostalo = očekivana greška
             var csv = (string)o["izlaz"] is string iz && iz.Length > 0 ? Path.Combine(iz, "zlatni_skup_tabela.csv") : null;
