@@ -117,6 +117,8 @@ namespace Saobracaj.Agent.CimProvera
         public int? PrimenjenNaPosao;
         /// <summary>v3.3.0 (B3): CIT 7 nije vezan ni za jedan posao – čuva se kao čekajući (stanje\cit7_cekaju.json).</summary>
         public bool Ceka;
+        /// <summary>v3.4.0 (P3): čekajući CIT 7 bez lista u ovom mailu – pokušaj samo po broju voza iz imena fajla (bez INTERNO kada posao nije nađen).</summary>
+        public bool SamoPoVozu;
     }
 
     /// <summary>v3.3.0 (B3): CIT 7 koji čeka svoj tovarni list (stanje\cit7_cekaju.json, 30 dana).</summary>
@@ -211,9 +213,21 @@ namespace Saobracaj.Agent.CimProvera
                 .GroupBy(x => x.Fajl + "|" + x.Identifikacija + "|" + x.R1 + "|" + x.R10).Select(g => g.First()).ToList();
             foreach (var ck in cekaju ?? new List<CekajuciCit7>())
             {
-                if (ck?.Z == null || uMailu.Count == 0) continue;
-                var (v, os, bod) = Najbolji(ck.Z, uMailu, ck.Fajl);
-                if (v == null || bod < 60) continue;
+                if (ck?.Z == null) continue;
+                var (v, os, bod) = uMailu.Count == 0 ? (null, new List<string>(), 0) : Najbolji(ck.Z, uMailu, ck.Fajl);
+                if (v == null || bod < 60)
+                {
+                    // v3.4.0 (P3, UID 3906 – „281.1E-HŽC…CIT7.2.pdf“, „285.1E-KP…CIT7.1.pdf“ čekaju): čekajući CIT 7 sa brojem voza u imenu fajla pokušava se
+                    // po broju voza (posao tog voza ≤ 45 dana, jedan kandidat) i kada u mailu nema njegovog lista
+                    if (Baza.UpisUBazu.VozIzImenaCit7(ck.Fajl) != null && (datum - ck.Vreme).TotalDays <= Baza.UpisUBazu.DanaCit7PoVozu)
+                    {
+                        var cv = new Cit7Rezultat { Fajl = ck.Fajl, Z = ck.Z, CekajuciDokId = ck.DokId, CekajuciIzMaila = ck.IzMaila, Ocr = ck.Ocr, SamoPoVozu = true };
+                        foreach (var iz in ck.Z.Izmene) cv.Izmene.Add((iz.Rubrika, null, iz.Vrednost));
+                        cv.Napomene.Add("Čekajući CIT 7 iz " + ck.IzMaila + " (" + ck.Vreme.ToString("dd.MM.yyyy HH:mm") + ") – pokušaj po broju voza iz imena fajla.");
+                        rez.Add(cv);
+                    }
+                    continue;
+                }
                 var c0 = new Cit7Rezultat { Fajl = ck.Fajl, Z = ck.Z, Veza = v, Osnov = os, CekajuciDokId = ck.DokId, CekajuciIzMaila = ck.IzMaila, Ocr = ck.Ocr };
                 c0.Razlike = Razlike(ck.Z, v);
                 foreach (var iz in ck.Z.Izmene) c0.Izmene.Add((iz.Rubrika, StaraVrednost(iz.Rubrika, ck.Z, v), iz.Vrednost));

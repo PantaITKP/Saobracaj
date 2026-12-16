@@ -125,6 +125,10 @@ namespace Saobracaj.Agent.CimProvera.Baza
             {
                 var s = e as SqlException ?? (e as UpisPrekinutException)?.Uzrok;
                 if (s != null && PrivremeniBrojevi.Contains(s.Number)) return true;
+                // v3.4.0 (F0.6, UID 3841 16.12. 02:03 – „transakcija je već vraćena na serveru (uzrok nije zabeležen)“, zastoj sa probnom obradom na laptopu):
+                // transakcija koju je server vratio bez zabeležene greške (žrtva zastoja čija greška nije stigla do čitača) je privremena – cela se ponavlja
+                if (e is UpisPrekinutException up && up.Uzrok == null) return true;
+                if (e is InvalidOperationException && (e.Message ?? "").IndexOf("SqlTransaction has completed", StringComparison.OrdinalIgnoreCase) >= 0) return true;
             }
             return false;
         }
@@ -259,6 +263,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
                     // v3.3.8 (W7, 3698 / 3699: Izmenjeno 9.12., a Izmenio „Ispravka 3.3.7“): svaki posao koji agent menja u ovom mailu dobija Izmenio = CimProvera
                     var t0 = Skalar("SELECT SYSDATETIME()");
                     UpisiMail(m, ishod);
+                    PriloziPosiljkeUPosao(ishod);
                     SinhronizujPriloge(m, ishod);
                     if (t0 is DateTime t0d) Izvrsi("UPDATE planiranje.tmpJobs SET Izmenio = @kor WHERE Izmenjeno >= @t0 AND ISNULL(Izmenio, N'') <> @kor" + Iz(), "@kor", Korisnik, "@t0", t0d);
                     PosloviMaila(m, ishod);
@@ -1411,6 +1416,27 @@ VALUES (@j, @d, @t, @mid, @m, @vr, @vt, @z, @v, @r, @jez, @p" + (saGrupom ? ", @
         /// (prilozi „mailova vezanih za posao“), inače u _bez_posla; dokumenti ranijih mailova čiji se posao promenio (spajanje, naknadno vezivanje
         /// spiska) se prebacuju. Folder nedostupan: obrada se ne prekida – INTERNO i greška za dnevni sažetak (prilog ostaje u arhivi pošte).
         /// </summary>
+        /// <summary>Tipovi pratećih dokumenata pošiljke (faktura, EUR.1, carinski, T1/TAD …) koji se vezuju za jedini posao maila (v3.4.0 P2).</summary>
+        internal static readonly string[] TipoviPratecih = { "OSTALO", "T1", "JCI" };
+
+        /// <summary>
+        /// v3.4.0 (P2, UID 3882 / 3942 → 6712: faktura, carinska faktura .xls, EUR.1, T1/TAD bili u folderu posla, ali sa JobID NULL – forma ih nije prikazivala):
+        /// prateći dokument maila (OSTALO, T1, JCI) dobija JobID kada mail ima tačno jedan posao. Spiskovi, CIM/CUV, CIT 7 i najave se vezuju svojim pravilima;
+        /// mail sa više poslova – dokument ostaje bez posla (kopija u folderima, kao do sada). Vraća broj vezanih dokumenata.
+        /// </summary>
+        private int PriloziPosiljkeUPosao(IshodUpisa ishod)
+        {
+            if (dokumentiMaila.Count == 0) return 0;
+            var ids = string.Join(",", dokumentiMaila.Distinct());
+            var poslovi = Kolona("SELECT DISTINCT CAST(JobID AS varchar(12)) FROM planiranje.tmpDokument WHERE ID IN (" + ids + ") AND JobID IS NOT NULL").Select(int.Parse).ToList();
+            if (poslovi.Count != 1) return 0;
+            var uslov = " WHERE ID IN (" + ids + ") AND JobID IS NULL AND TipDokumenta IN ('" + string.Join("','", TipoviPratecih) + "')";
+            var n = Skalar("SELECT COUNT(*) FROM planiranje.tmpDokument" + uslov) is int c0 ? c0 : 0;
+            if (n > 0) Izvrsi("UPDATE planiranje.tmpDokument SET JobID = @j" + uslov, "@j", poslovi[0]);
+            if (n > 0) ishod.Napomene.Add(n + " pratećih dokumenata maila (faktura, carinski, T1 …) vezano za posao " + poslovi[0]);
+            return n;
+        }
+
         private void SinhronizujPriloge(MailZaUpis m, IshodUpisa ishod)
         {
             if (string.IsNullOrWhiteSpace(PriloziFolder)) return;
@@ -2606,6 +2632,35 @@ GROUP BY t.ID, t.JobID ORDER BY COUNT(*) DESC, t.ID DESC";
                    + " – događaji nisu vezani ni za jedan posao; proveriti ručno.";
         }
 
+        /// <summary>v3.4.0 (P1): razlog zašto teretnica drugog posla NIJE ranija verzija spiska ovog maila (drugi obrt / drugi smer / druga Stanica2), ili null.</summary>
+        private string RazlogDrugogObrtaTeretnice(int tid, int stariJob, int noviJob, MailZaUpis m)
+        {
+            var grupa = Skalar("SELECT Grupa FROM planiranje.tmpTeretnica WHERE ID = @t", "@t", tid) is byte g ? (int?)g : null;
+            int? smer = smerMaila.TryGetValue(noviJob, out var sm) && sm > 0 ? sm : (int?)null;
+            DateTime? Dt(object v) => v is DateTime dt ? dt : (DateTime?)null;
+            var prim = Dt(Skalar("SELECT MIN(d.Primljeno) FROM planiranje.tmpDokument d JOIN planiranje.tmpTeretnica t ON t.ID = @t WHERE d.TeretnicaID = t.ID OR d.ID = t.DokumentID", "@t", tid));
+            var s2s = Skalar("SELECT Stanica2ID FROM planiranje.tmpJobs WHERE ID = @j", "@j", stariJob) is int a ? (int?)a : null;
+            var s2n = Skalar("SELECT Stanica2ID FROM planiranje.tmpJobs WHERE ID = @j", "@j", noviJob) is int b ? (int?)b : null;
+            return OdlukaDrugogObrtaTeretnice(grupa, smer, prim, m?.Primljeno ?? DateTime.Now, s2s, s2n);
+        }
+
+        /// <summary>
+        /// v3.4.0 (P1, čista odluka): teretnica sa drugog posla se ne premešta na posao maila kada je (a) druge grupe nego smer maila, (b) iz ranijeg obrta
+        /// (spisak primljen više od 4 dana pre ovog maila – dolazak posle odlaska je sledeći obrt, 1.12. 12:50 / #11) ili (c) poslovi imaju različitu Stanica2
+        /// (Bor 55 = Bor teretna 56). null = nema prepreke.
+        /// </summary>
+        internal static string OdlukaDrugogObrtaTeretnice(int? grupaTeretnice, int? smerMaila, DateTime? primljenSpisak, DateTime primljeno, int? stanica2Stari, int? stanica2Novi)
+        {
+            if (grupaTeretnice.HasValue && grupaTeretnice > 0 && smerMaila.HasValue && grupaTeretnice != smerMaila)
+                return "teretnica je grupa " + grupaTeretnice + ", a listovi ovog maila su grupa " + smerMaila;
+            if (SpisakRanijegObrta(primljenSpisak, primljeno))
+                return "spisak je iz ranijeg obrta (primljen " + primljenSpisak.Value.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture) + ")";
+            Func<int?, int?> cvor = x => x == 55 ? 56 : x;
+            if (stanica2Stari.HasValue && stanica2Novi.HasValue && cvor(stanica2Stari) != cvor(stanica2Novi))
+                return "druga Stanica2 (" + stanica2Stari + " ≠ " + stanica2Novi + ")";
+            return null;
+        }
+
         /// <summary>v3.3.9 (#144): razlog premeštanja teretnice sa starog na novi posao, ili null (ostaje).</summary>
         private string TeretnicaPripadaNovom(int stariJob, int noviJob, int tid)
         {
@@ -2627,6 +2682,8 @@ GROUP BY t.ID, t.JobID ORDER BY COUNT(*) DESC, t.ID DESC";
             var kolaNovi = new HashSet<string>(novi.SelectMany(z => z.Kola));
             var bkNovi = novi.Count == 0 ? 0 : novi.Max(z => Math.Max(z.BrojKola, z.Kola.Count));
             if (kolaT.Count(kolaNovi.Contains) >= 0.8 * kolaT.Count) return "listovi posla " + "nose " + kolaT.Count(kolaNovi.Contains) + " od " + kolaT.Count + " kola teretnice, a listovi starog posla " + bkStari + " kola i nijedno od njih";
+            // v3.4.0 (P1, 4934: CIM bez pročitanih brojeva kola = „0 kola“): nepoznat broj kola starog lista nije dokaz da teretnica nije njegova
+            if (bkStari == 0) return null;
             if (bkNovi > 1 && Math.Abs(bkNovi - kolaT.Count) <= Math.Max(1, 0.1 * kolaT.Count)) return "list novog posla navodi " + bkNovi + " kola (teretnica " + kolaT.Count + "), a listovi starog posla " + bkStari + " kola i nijedno od kola teretnice";
             var vozT = kljucSpiska.StartsWith("voz:", StringComparison.Ordinal) ? NormOznaka(kljucSpiska.Substring(4).Split('#')[0]) : "";
             var vozN = NormOznaka(ExcelCitac.BrojVozaIzReference(referencaNovog ?? ""));
@@ -2684,6 +2741,16 @@ GROUP BY t.ID, t.JobID ORDER BY COUNT(*) DESC, t.ID DESC";
                 }
             }
             // v2.9.2: teretnica istog spiska vezana za drugi posao, a u ovom mailu je tovarni list tog voza – teretnica prelazi na posao maila
+            if (tid != null && jobId.HasValue && (posloviMailaZaSpisak?.Contains(jobId.Value) ?? false)
+                && Skalar("SELECT JobID FROM planiranje.tmpTeretnica WHERE ID = @t", "@t", tid.Value) is int stariJob0 && stariJob0 != jobId.Value
+                && RazlogDrugogObrtaTeretnice(tid.Value, stariJob0, jobId.Value, m) is string drugiObrtT)
+            {
+                // v3.4.0 (P1, UID 3876 → 6705: teretnica 4918 voza 009NISBAR26 (odlazak iz Niša 11.12., posao 4934) prebačena kao grupa 2 na dolazak 009BARNIS26
+                // 16.12.): dolazak istih kola posle odlaska je početak sledećeg obrta (1.12. 12:50, #11) – teretnica ranijeg obrta ostaje na svom poslu, spisak ovog
+                // maila je nova teretnica
+                ishod.Napomene.Add("spisak „" + System.IO.Path.GetFileName(d?.Fajl ?? "") + "“: teretnica " + tid + " istih kola pripada poslu " + stariJob0 + " – " + drugiObrtT + "; ne premešta se, nova teretnica");
+                tid = null;
+            }
             if (tid != null && jobId.HasValue && (posloviMailaZaSpisak?.Contains(jobId.Value) ?? false)
                 && Skalar("SELECT JobID FROM planiranje.tmpTeretnica WHERE ID = @t", "@t", tid.Value) is int stariJob && stariJob != jobId.Value)
             {

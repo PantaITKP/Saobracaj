@@ -462,6 +462,7 @@ namespace Saobracaj.Agent.CimProvera
                 }
                 catch (Exception ex) { log.Upozorenje("  događaj iz najave nije izdvojen: " + ex.Message); }
                 // v2.8.1: CIT 7 – interni izveštaj (veza sa listom, izmene, upozorenja); pošiljaocu ništa
+                r.Cit7.RemoveAll(c => c.SamoPoVozu && !c.PrimenjenNaPosao.HasValue);   // v3.4.0 (P3): pokušaj čekajućeg CIT 7 po broju voza bez posla – bez izveštaja
                 if (r.Cit7.Count > 0 && !ps.Cit7Poslat)
                     try { PosaljiCit7(m, r); if (!dryRun) ps.Cit7Poslat = true; }
                     catch (Exception ex) { log.Greska("  UID " + uid.Id + ": interni izveštaj o CIT 7 nije poslat: " + ex.Message); }

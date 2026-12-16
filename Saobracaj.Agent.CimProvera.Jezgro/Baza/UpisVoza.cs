@@ -2176,6 +2176,17 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
         /// Box 4 / 10 / 12 → primalac / uputna (i PredajePartneru kada je KP poslednji). Svaka izmena u istoriju (izvor CIT 7, datum) i
         /// jedan red u Napomeni.
         /// </summary>
+        /// <summary>v3.4.0 (P3): rok za posao po broju voza iz imena CIT 7 (dana, isto kao C3 3.3.13).</summary>
+        internal const int DanaCit7PoVozu = 45;
+
+        /// <summary>v3.4.0 (P3): oznaka voza iz imena fajla CIT 7 – „281.1E-HŽC-12-26-CIT7.2.pdf“ → „281E“, „CIT7 285E.pdf“ → „285E“; null kada je nema.</summary>
+        internal static string VozIzImenaCit7(string fajl)
+        {
+            var ime = System.IO.Path.GetFileNameWithoutExtension((fajl ?? "").Replace('\\', '/').Split('/').Last());
+            var mv = Regex.Match(ime, @"(?i)(?<![\p{L}\d.])(\d{3,4})(?:[._]\d)?[._]?([EF])(?![\p{L}])");
+            return mv.Success ? mv.Groups[1].Value + mv.Groups[2].Value.ToUpperInvariant() : null;
+        }
+
         /// <summary>v3.2.4 (B4): vraća posao kome je CIT 7 promenio Stanicu2 (nova uputna dolaska) – za ponovno traženje para; inače null.</summary>
         private int? PrimeniCit7(Cit7Rezultat c7, int? dokId, MailZaUpis m, IshodUpisa ishod)
         {
@@ -2197,6 +2208,18 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
                 var r62 = R62Kljuc(new Identifikacija { Zemlja = z.Zemlja, Stanica = z.Stanica, Preduzece = z.Preduzece, Broj = z.Broj });
                 if (r62 != null) jobId = PosaoPoKljucu(r62);
             }
+            // v3.4.0 (P3, UID 3906: „285.1E-KP-12-26-CIT7.1.pdf“ → 3471, „281.1E-HŽC-12-26-CIT7.2.pdf“ → 4835 – ista identifikacija CUV, bez kola): broj voza iz
+            // imena fajla CIT 7 (281.1E = voz 281E) – posao tog voza (Referenca / ključ ref:) ne stariji od 45 dana; jedan kandidat → primena, više → INTERNO
+            if (jobId == null && VozIzImenaCit7(c7.Fajl) is string vozC7)
+            {
+                var kand = Kolona("SELECT CAST(ID AS varchar(12)) FROM planiranje.tmpJobs WHERE (Referenca = @v OR KljucPosiljke LIKE @k)"
+                                  + (ImaKolonu("tmpJobs", "PripojenPoslu") ? " AND PripojenPoslu IS NULL" : "")
+                                  + " AND Kreirano >= DATEADD(day, -@dana, @t)" + Iz(), "@v", vozC7, "@k", "ref:" + vozC7 + "|%", "@dana", DanaCit7PoVozu, "@t", m.Primljeno)
+                           .Select(int.Parse).Distinct().ToList();
+                if (kand.Count == 1) { jobId = kand[0]; c7.Osnov.Add("broj voza " + vozC7 + " iz imena fajla"); }
+                else if (kand.Count > 1)
+                    ishod.Interno.Add("CIT 7 " + System.IO.Path.GetFileName(c7.Fajl) + ": voz " + vozC7 + " iz imena fajla ima više poslova (" + string.Join(", ", kand) + ") – nije primenjen; proveriti ručno.");
+            }
             var kola = z.BrojeviKola.Concat(c7.Veza?.Kola ?? new List<string>()).Distinct().ToList();
             if (jobId == null && kola.Count > 0 && TeretnicaIstihKola(kola, true) is var tk && tk?.jobId != null) jobId = tk.Value.jobId;
             if (jobId == null && kola.Count > 0)
@@ -2207,6 +2230,7 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
             }
             // v3.3.0 (B2, UID 1624 → 2157): CIT 7 se nikad ne vezuje samo po dosijeu ili stanici – bez znaka iz sadržaja (r62, list, kola) nema upisa;
             // CIT 7 se čuva kao čekajući i primenjuje kada stigne njegov list (B3)
+            if (jobId == null && c7.SamoPoVozu) return null;   // v3.4.0 (P3): čekajući CIT 7 i dalje čeka, bez ponovljenog INTERNO
             if (jobId == null)
             {
                 c7.Ceka = c7.CekajuciIzMaila == null; c7.CekajuciDokId = c7.CekajuciDokId ?? dokId;

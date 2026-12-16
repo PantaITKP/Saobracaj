@@ -183,7 +183,7 @@ namespace Saobracaj.Agent.CimProvera
             {
                 var t = Regex.Replace(t0, @"\d{1,2}[./]\d{1,2}[./]\d{2,4}", " ");   // datumi
                 foreach (Match m in Regex.Matches(t, @"(?i)(?<![\p{L}\d])ex\s?(\d{3,4})(?!\d)")) s.Add(m.Groups[1].Value);
-                foreach (Match m in Regex.Matches(t, @"(?i)(?<![\p{L}\d.])(\d{3})(?:\s?|[._]1[._])([EF])(?![\p{L}])")) s.Add(m.Groups[1].Value);
+                foreach (Match m in Regex.Matches(t, @"(?i)(?<![\p{L}\d.])(\d{3})(?:\s?|[._]1[._]?)([EF])(?![\p{L}])")) s.Add(m.Groups[1].Value);
                 foreach (Match m in Regex.Matches(t, @"(?i)(?<![\p{L}])(?:voz|voza|vlak|train|zug|vonat)\s*(?:br\.?|no\.?|nr\.?|broj|number)?\s*[:#]?\s*(\d{3,4})(?![\d.,/])")) s.Add(m.Groups[1].Value);
                 foreach (Match m in Regex.Matches(t, @"(?i)(?<![\p{L}])(?:cim|cuv|cit\s?7)[\s_.]*(?:1[._])?(\d{3})(?!\d)")) s.Add(m.Groups[1].Value);
             }
