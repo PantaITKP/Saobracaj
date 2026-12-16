@@ -720,7 +720,8 @@ AND Kreirano >= DATEADD(day, -@dana, SYSDATETIME())" + Iz(), "@j", id, "@v", p.B
                         var bk = Skalar("SELECT BrojKola" + g + " FROM planiranje.tmpJobs WHERE ID = @j", "@j", j);
                         var stavki = Skalar("SELECT COUNT(*) FROM planiranje.tmpTeretnicaStavke s JOIN planiranje.tmpTeretnica t ON t.ID = s.BrojTeretnice WHERE t.JobID = @j AND ISNULL(t.Zamenjena, 0) = 0 AND ISNULL(t.Grupa, @g) = @g AND ISNULL(s.Otkacena, 0) = 0", "@j", j, "@g", (byte)g);
                         // v3.3.10 (C3, #14): pri upisu teretnice – ista kola aktivna i u drugom otvorenom poslu iste grupe → INTERNO (upis se ne briše; #144 premešta kada list nosi kola)
-                        if (stavki is int nc && nc >= 2 && KolaUTrecemPoslu(new[] { j }, g, KolaGrupePosla(j, g).ToList()) is string dva)
+                        // v3.4.0 (A3, O7): odlazak drugog posla pre dolaska ovog posla je raniji obrt (6315 / 3211) – nije „ista kola u dva posla“
+                        if (stavki is int nc && nc >= 2 && KolaUTrecemPoslu(new[] { j }, g, KolaGrupePosla(j, g).ToList(), g == 2 ? DatumGrupePosla(j, 1) : null) is string dva)
                             ishod.Interno.Add(PorukaKolaUDvaPosla(j, g, dva));
                         // v3.3.7 (V4, 3476 / 2611 UID 2688): grupa je STIGLA, a nema ni masa ni spiska kola – INTERNO (čeka CIT 23)
                         if (stavki is int n0 && n0 == 0
@@ -3410,6 +3411,10 @@ WHERE t.JobID = @j AND ISNULL(t.Zamenjena, 0) = 0 AND s.Duzina > 0", "@j", jobId
             var voz = BrojVozaBezSufiksa(new[] { s.BrojVoza, ExcelCitac.BrojVoza(naslov), ExcelCitac.BrojVoza(System.IO.Path.GetFileNameWithoutExtension(fajl ?? "")) }.FirstOrDefault(x => !string.IsNullOrEmpty(x)));
             if (voz == null) return null;
             var kand = NedavniPoslovi().Where(j => BrojVozaBezSufiksa(ExcelCitac.BrojVozaIzReference(j.Referenca)) == voz).ToList();
+            // v3.4.0 (A15, odluka 16.12. t. 11): „287“ (bez oznake = prazan) i „287F“ (pun) su različiti statusi – predlog samo kada spisak kaže pun voz
+            var oznS = OznakaVozaIzTeksta(new[] { s.BrojVoza, naslov, System.IO.Path.GetFileNameWithoutExtension(fajl ?? "") });
+            bool? spisakPun = s.Kola.Count == 0 ? (bool?)null : s.Kola.All(k => k.Prazna) ? false : s.Kola.All(k => !k.Prazna) && s.Kola.Any(k => k.NetoKg > 0) ? true : (bool?)null;
+            kand = kand.Where(j => PredlogPoOznaciDozvoljen(oznS, OznakaVozaIzTeksta(new[] { j.Referenca }), spisakPun)).ToList();
             var otp = (s.OtpravnaTekst ?? "").Length > 0 && pk?.Stanica(s.OtpravnaTekst) is Pogodak po0 && po0.Pouzdanost >= 85 ? po0.Id : null;
             var up = (s.UputnaTekst ?? "").Length > 0 && pk?.Stanica(s.UputnaTekst) is Pogodak pu0 && pu0.Pouzdanost >= 85 ? pu0.Id : null;
             if (otp.HasValue) kand = kand.Where(j => j.Otpravna == otp.Value || j.Otpravna == 0).ToList();

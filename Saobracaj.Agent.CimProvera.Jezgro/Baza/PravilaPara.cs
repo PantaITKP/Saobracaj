@@ -156,6 +156,53 @@ namespace Saobracaj.Agent.CimProvera.Baza
             return !Regex.IsMatch(d[1], @"^\d+[EF]$");
         }
 
+        /// <summary>
+        /// v3.4.0 (A15, odluka korisnika 16.12. t. 11: „f oznaka punog, a e ili bez oznake prazan voz … izuzeci mogući“): status voza po oznaci – „pun“ (F),
+        /// „prazan“ (E ili broj bez oznake), null kada tekst nije broj voza („SAD-HER 89“, „Coal 16“). Čista funkcija.
+        /// </summary>
+        internal static string StatusOznakeVoza(string oznaka)
+        {
+            var m = Regex.Match(NormOznaka(oznaka), @"^0*(\d{2,5})([EF])?$");
+            if (!m.Success) return null;
+            return m.Groups[2].Value == "F" ? "pun" : "prazan";
+        }
+
+        /// <summary>v3.4.0 (A15): oznaka voza iz tekstova (r8 / referenca, ime fajla) – prva sa oznakom E/F, inače prvi broj voza bez oznake; „“ kada je nema.</summary>
+        internal static string OznakaVozaIzTeksta(IEnumerable<string> tekstovi)
+        {
+            // tekst koji je samo broj voza („287“, „287F“ – referenca posla, broj sa spiska) i brojevi iz teksta („Train no. 300F“)
+            var sve = (tekstovi ?? Enumerable.Empty<string>()).SelectMany(t => Regex.IsMatch(t ?? "", @"^\s*\d{2,5}\s?[EFef]?\s*$")
+                ? new[] { NormOznaka(t).TrimStart('0') } : VozoviIzTeksta(t).AsEnumerable()).ToList();
+            return sve.FirstOrDefault(x => x.EndsWith("E", StringComparison.Ordinal) || x.EndsWith("F", StringComparison.Ordinal)) ?? sve.FirstOrDefault() ?? "";
+        }
+
+        /// <summary>
+        /// v3.4.0 (A15): INTERNO kada status iz dokumenta (NHM 9921/9922 / prazna kola ili neto) protivreči oznaci voza; null kada se slažu ili nije poznato.
+        /// Upis se ne menja. Čista funkcija.
+        /// </summary>
+        internal static string ProtivrecnostOznakeVoza(string oznaka, bool? dokumentPun, string osnov = null)
+        {
+            var st = StatusOznakeVoza(oznaka);
+            if (st == null || !dokumentPun.HasValue) return null;
+            var dok = dokumentPun.Value ? "pun" : "prazan";
+            if (st == dok) return null;
+            var n = NormOznaka(oznaka).TrimStart('0');
+            var pravilo = n.EndsWith("F", StringComparison.Ordinal) ? "F = pun voz" : n.EndsWith("E", StringComparison.Ordinal) ? "E = prazan voz" : "bez oznake = prazan voz";
+            return "oznaka voza " + n + " (" + pravilo + "), a dokument kaže " + dok + " voz" + (string.IsNullOrEmpty(osnov) ? "" : " (" + osnov + ")")
+                   + " – upis nije menjan, proveriti (odluka 16.12. t. 11, A15).";
+        }
+
+        /// <summary>
+        /// v3.4.0 (A15): C12 predlog „287“ ↔ „287F“ – različiti statusi po oznaci (bez oznake = prazan, F = pun) daju predlog samo kada dokument (spisak) kaže
+        /// pun voz, a posao je F. Isti status ili oznaka koja nije broj voza – predlog ostaje kao do sada. Čista funkcija.
+        /// </summary>
+        internal static bool PredlogPoOznaciDozvoljen(string oznakaDokumenta, string oznakaPosla, bool? dokumentPun)
+        {
+            var a = StatusOznakeVoza(oznakaDokumenta); var b = StatusOznakeVoza(oznakaPosla);
+            if (a == null || b == null || a == b) return true;
+            return dokumentPun == true && b == "pun";
+        }
+
         /// <summary>„279E“ → „279“, „0288F“ → „288“, „ex279“ → „279“.</summary>
         internal static string OsnovaVoza(string v)
         {

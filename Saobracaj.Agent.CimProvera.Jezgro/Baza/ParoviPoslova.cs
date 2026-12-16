@@ -46,6 +46,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
             public DateTime? Datum;
             /// <summary>v3.3.14 (B2, O4): datum dolaska po poslednjem dokumentu grupe – za razmak i prikaz; hronologija para (1.1.1) ostaje po <see cref="Datum"/>.</summary>
             public DateTime? DatumPoslednji;
+            /// <summary>v3.4.0 (A13, odluka 16.12. t. 8): utovarno mesto pravca ove grupe (UtovarnoMesto1ID / 2ID, OP_932) – glavna stanica; null kada nije upisano.</summary>
+            public int? Um;
         }
 
         private PosaoZaPar CitajZaPar(int id)
@@ -72,6 +74,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
             foreach (var n in naslovi) foreach (var x in IdIzNaslova(n)) p.Ids.Add(x);
             foreach (var x in new[] { p.Ref }.Concat(naslovi).Where(t => !string.IsNullOrWhiteSpace(t) && !Dosije.OpstiNaslov(Dosije.Naslov(t))).SelectMany(t => KljuceviPara(t))) p.Oznake.Add(x);
             p.Kola = KolaPosla(id);
+            // v3.4.0 (A13): utovarno mesto pravca grupe (kolona postoji od OP_932)
+            p.Um = GlavnaStanica(I("UtovarnoMesto" + g + "ID"));
             // v3.3.4 (B): podaci za ista pravila para u oba prolaza (OceniPar)
             var tlG = tl.Where(z => z.GrupaPosla == g).ToList();
             // broj kola grupe: kolona posla, inače zbir broja kola iz zapisa listova (spisak se upisuje posle listova istog maila)
@@ -121,6 +125,14 @@ WHERE d.Primljeno IS NOT NULL AND (d.ID IN (SELECT t.DokumentID FROM planiranje.
             return grupa == 1 ? l.Max() : l.Min();
         }
 
+        /// <summary>
+        /// v3.4.0 (A13, odluka korisnika 16.12. t. 8 „utovarno mesto pri spajanju pravaca – u ovoj verziji“): dva pravca su na istom mestu kada je Stanica2 ista,
+        /// ili je Stanica2 jednog = utovarno mesto drugog („Šid (u.m. Kukujevci)“ 381/1572 + „Kukujevci“ 1572), ili je utovarno mesto isto. Kola ≥ 80 % i
+        /// dalje odlučuju (OceniPar). Vrednosti su već glavne stanice (<see cref="GlavnaStanica"/>). Čista funkcija.
+        /// </summary>
+        internal static bool IstoMestoPara(int? st2A, int? umA, int? st2B, int? umB) =>
+            (st2A.HasValue && st2A == st2B) || (st2A.HasValue && st2A == umB) || (st2B.HasValue && st2B == umA) || (umA.HasValue && umA == umB);
+
         /// <summary>v3.3.7 (A3): stanje obe grupe posla koji je pripojen drugom poslu – posao se ne briše, ostaje u bazi sa svim poljima.</summary>
         internal const string StanjePripojen = "PRIPOJEN";
 
@@ -149,7 +161,8 @@ WHERE d.Primljeno IS NOT NULL AND (d.ID IN (SELECT t.DokumentID FROM planiranje.
             {
                 var pb = citaj(bid);
                 if (pb == null || pb.Grupa != potrebna) continue;
-                if (!pa.St2.HasValue || pa.St2 != pb.St2) continue;
+                // v3.4.0 (A13, odluka 16.12. t. 8): isto mesto = ista Stanica2, Stanica2 jednog = utovarno mesto drugog, ili isto utovarno mesto
+                if (!IstoMestoPara(pa.St2, pa.Um, pb.St2, pb.Um)) continue;
                 // v3.3.4 (B2), v3.3.7 (1.1.1): ista pravila u oba prolaza – OceniPar
                 var dol = pa.Grupa == 1 ? pa : pb; var odl = pa.Grupa == 1 ? pb : pa;
                 var oc = OceniPar(StranaIzPosla(dol), StranaIzPosla(odl), false, NazivPartnera);
@@ -274,11 +287,18 @@ WHERE d.Primljeno IS NOT NULL AND (d.ID IN (SELECT t.DokumentID FROM planiranje.
             var kola = new HashSet<string>(a.Kola.Intersect(b.Kola));
             if (kola.Count < 2 || !a.St2.HasValue) return null;
             var drugi = new List<(int, List<string>)>();
-            foreach (var red in Kolona("SELECT CAST(ID AS varchar(12)) + '|' + CAST(ISNULL(Stanica2ID, 0) AS varchar(12)) FROM planiranje.tmpJobs WHERE ID NOT IN (@a, @b) AND Stanica2ID IS NOT NULL" + Aktivan() + Iz(), "@a", a.Id, "@b", b.Id))
+            // v3.4.0 (A13): „ista Stanica2“ i preko utovarnog mesta (oba pravca drugog posla)
+            var saUm = ImaKolonu("tmpJobs", "UtovarnoMesto1ID");
+            foreach (var red in Kolona("SELECT CAST(ID AS varchar(12)) + '|' + CAST(ISNULL(Stanica2ID, 0) AS varchar(12))"
+                         + (saUm ? " + '|' + CAST(ISNULL(UtovarnoMesto1ID, 0) AS varchar(12)) + '|' + CAST(ISNULL(UtovarnoMesto2ID, 0) AS varchar(12))" : "")
+                         + " FROM planiranje.tmpJobs WHERE ID NOT IN (@a, @b) AND Stanica2ID IS NOT NULL" + Aktivan() + Iz(), "@a", a.Id, "@b", b.Id))
             {
                 var x = red.Split('|');
-                if (x.Length != 2 || !int.TryParse(x[0], out var j) || !int.TryParse(x[1], out var s2)) continue;
-                if (GlavnaStanica(s2) != a.St2) continue;
+                if (x.Length < 2 || !int.TryParse(x[0], out var j) || !int.TryParse(x[1], out var s2)) continue;
+                int? Um(int i) => x.Length > i && int.TryParse(x[i], out var u) && u > 0 ? GlavnaStanica(u) : null;
+                var g2 = GlavnaStanica(s2);
+                if (!IstoMestoPara(a.St2, a.Um, g2, Um(2)) && !IstoMestoPara(a.St2, a.Um, g2, Um(3))
+                    && !IstoMestoPara(b.St2, b.Um, g2, Um(2)) && !IstoMestoPara(b.St2, b.Um, g2, Um(3))) continue;
                 drugi.Add((j, KolaPosla(j)));
             }
             return SatlIstaKola(kola, drugi);
@@ -307,27 +327,69 @@ WHERE d.Primljeno IS NOT NULL AND (d.ID IN (SELECT t.DokumentID FROM planiranje.
         /// v3.3.7 (A2, A5): treći posao u kome su ista kola aktivna – otvoren posao (jedna grupa stigla) koji nije ni jedan od dva posla para, a ima ≥ 80 % istih
         /// kola u istoj grupi. Isti obrt ne može imati ista kola u dva posla; prethodni obrti (zatvoreni poslovi sa obe grupe) se ne broje.
         /// </summary>
-        private string KolaUTrecemPoslu(IEnumerable<int> osim, int grupa, ICollection<string> kola)
+        private string KolaUTrecemPoslu(IEnumerable<int> osim, int grupa, ICollection<string> kola, DateTime? dolazakPara = null, IshodUpisa ishod = null)
         {
             if (kola == null || kola.Count < 2) return null;
             var isk = new HashSet<int>(osim);
             var drugi = Kolona("SELECT ID FROM planiranje.tmpJobs WHERE StanjeGrupe" + grupa + " = 'STIGLA' AND StanjeGrupe" + (3 - grupa) + " = 'CEKA'" + Iz()).Select(int.Parse)
                 .Where(j => !isk.Contains(j)).Select(j => (j, KolaGrupePosla(j, grupa).ToList()));
-            return KolaAktivnaUDrugomPoslu(kola, grupa, drugi);
+            // v3.4.0 (A3, O7 – noćna 16.12.: 4052 + 6315 blokiran poslom 3211 grupa 2 od 02.12.): odlazak trećeg posla PRE dolaska para je raniji obrt
+            var nap = new List<string>();
+            var rez = KolaAktivnaUDrugomPoslu(kola, grupa, drugi, dolazakPara, j => DatumGrupePosla(j, grupa), nap);
+            if (ishod != null) foreach (var n in nap) if (!ishod.Napomene.Contains(n)) ishod.Napomene.Add(n);
+            return rez;
         }
+
+        /// <summary>
+        /// v3.4.0 (A3, O7): datum grupe posla po istim izvorima kao <see cref="CitajZaPar"/> (zapisi TL grupe, inače prijem dokumenta teretnice grupe, inače
+        /// prijem dokumenata lista posla) – i za posao sa obe grupe. Null kada nije poznat.
+        /// </summary>
+        private DateTime? DatumGrupePosla(int id, int g)
+        {
+            var datumi = ZapisiTl(id).Values.Where(z => z.GrupaPosla == g)
+                .Select(z => DateTime.TryParseExact(z.Datum ?? "", "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : (DateTime?)null).Where(d => d.HasValue).Select(d => d.Value).ToList();
+            List<DateTime> Prijem(string sql, params object[] p) => Kolona(sql, p).Select(x => DateTime.TryParse(x, CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : (DateTime?)null).Where(d => d.HasValue).Select(d => d.Value).ToList();
+            var prijem = datumi.Count > 0 ? new List<DateTime>() : Prijem("SELECT CONVERT(varchar(19), d.Primljeno, 126) FROM planiranje.tmpTeretnica t JOIN planiranje.tmpDokument d ON d.ID = t.DokumentID WHERE t.JobID = @j AND t.Grupa = @g AND d.Primljeno IS NOT NULL", "@j", id, "@g", (byte)g);
+            // posao samo sa ovom grupom: prijem dokumenata lista posla (kao CitajZaPar, v3.3.8 A1)
+            if (datumi.Count == 0 && prijem.Count == 0 && Skalar("SELECT ISNULL(StanjeGrupe" + (3 - g) + ", '') FROM planiranje.tmpJobs WHERE ID = @j", "@j", id) as string == "CEKA")
+                prijem = Prijem("SELECT CONVERT(varchar(19), Primljeno, 126) FROM planiranje.tmpDokument WHERE JobID = @j AND Primljeno IS NOT NULL AND TipDokumenta IN ('CIM', 'CUV', 'kopija_lista', 'K501')", "@j", id);
+            return DatumGrupe(g, datumi, prijem);
+        }
+
+        /// <summary>
+        /// v3.4.0 (A3, O7, odluka 16.12.: „3211 je raniji obrt“, pravilo 1.12. 12:50 / #11): treći posao čiji je ODLAZAK (grupa 2) istih kola pre dolaska para
+        /// je raniji obrt – ne blokira par. Isti dan, nepoznat datum, grupa 1 trećeg posla ili odlazak posle dolaska para → zaštita ostaje. Čista funkcija.
+        /// </summary>
+        internal static bool RanijiObrt(int grupaTreceg, DateTime? odlazakTreceg, DateTime? dolazakPara) =>
+            grupaTreceg == 2 && odlazakTreceg.HasValue && dolazakPara.HasValue && odlazakTreceg.Value.Date < dolazakPara.Value.Date;
 
         /// <summary>
         /// v3.3.10 (C3, #14): čista odluka „ista kola su aktivna u drugom poslu iste grupe“ – ≥ 80 % (od manjeg skupa, bar 2 kola) istih kola u otvorenom poslu
         /// iste grupe. Test V3310 (3488/4543 – voz 291, 3697/4542 – Busca/Ortisoara).
         /// </summary>
-        internal static string KolaAktivnaUDrugomPoslu(ICollection<string> kola, int grupa, IEnumerable<(int job, List<string> kola)> drugiPoslovi)
+        internal static string KolaAktivnaUDrugomPoslu(ICollection<string> kola, int grupa, IEnumerable<(int job, List<string> kola)> drugiPoslovi) =>
+            KolaAktivnaUDrugomPoslu(kola, grupa, drugiPoslovi, null, null, null);
+
+        /// <summary>
+        /// v3.4.0 (A3, O7): isto, uz hronologiju – treći posao čiji je odlazak (grupa 2) pre dolaska para (<paramref name="dolazakPara"/>) je raniji obrt
+        /// (<see cref="RanijiObrt"/>) i ne blokira par; navodi se u <paramref name="napomene"/>. Datum trećeg posla se traži samo kada ima ista kola.
+        /// </summary>
+        internal static string KolaAktivnaUDrugomPoslu(ICollection<string> kola, int grupa, IEnumerable<(int job, List<string> kola)> drugiPoslovi,
+            DateTime? dolazakPara, Func<int, DateTime?> datumTreceg, List<string> napomene)
         {
             if (kola == null || kola.Count < 2) return null;
             foreach (var (j, k) in drugiPoslovi ?? Enumerable.Empty<(int, List<string>)>())
             {
                 if (k == null || k.Count < 2) continue;
                 var isti = kola.Count(k.Contains);
-                if (isti >= 2 && isti / (double)Math.Min(kola.Count, k.Count) >= 0.8) return "ista kola (" + isti + ") su aktivna i u poslu " + j + " (grupa " + grupa + ")";
+                if (isti < 2 || isti / (double)Math.Min(kola.Count, k.Count) < 0.8) continue;
+                if (grupa == 2 && dolazakPara.HasValue && datumTreceg != null && datumTreceg(j) is DateTime dt && RanijiObrt(grupa, dt, dolazakPara))
+                {
+                    napomene?.Add("ista kola (" + isti + ") u poslu " + j + " (odlazak " + dt.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture) + ") su raniji obrt – dolazak para "
+                                  + dolazakPara.Value.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture) + " je posle tog odlaska (O7, 1.12. #11), ne blokiraju par");
+                    continue;
+                }
+                return "ista kola (" + isti + ") su aktivna i u poslu " + j + " (grupa " + grupa + ")";
             }
             return null;
         }
@@ -398,7 +460,9 @@ WHERE d.Primljeno IS NOT NULL AND (d.ID IN (SELECT t.DokumentID FROM planiranje.
                     // v3.3.8 (A1/A2): šatl sa istim kolima u drugom obrtu – noćna provera ga ne spaja sama („noćna provera i upis se ne slažu“)
                     ?? (SatlNocna(pa, b) is string satl ? "noćna provera i upis se ne slažu: " + satl : null);
                 // A2/A5: kola već aktivna u trećem poslu (isti obrt) – i za vreme upisa
-                zastita = zastita ?? KolaUTrecemPoslu(new[] { a, b.Id }, pa.Grupa, KolaGrupePosla(a, pa.Grupa).ToList()) ?? KolaUTrecemPoslu(new[] { a, b.Id }, b.Grupa, KolaGrupePosla(b.Id, b.Grupa).ToList());
+                // v3.4.0 (A3, O7): odlazak trećeg posla pre dolaska para je raniji obrt – ne blokira (4052 + 6315, 3211 od 02.12.)
+                var dolPara = (pa.Grupa == 1 ? pa : b).Datum;
+                zastita = zastita ?? KolaUTrecemPoslu(new[] { a, b.Id }, pa.Grupa, KolaGrupePosla(a, pa.Grupa).ToList(), dolPara, ishod) ?? KolaUTrecemPoslu(new[] { a, b.Id }, b.Grupa, KolaGrupePosla(b.Id, b.Grupa).ToList(), dolPara, ishod);
                 if (zastita != null)
                 {
                     Predlog(KljucPara(a, b.Id), "Predlog para " + a + " + " + b.Id + " (" + opis + ") – nije spojeno (" + povod + "): " + zastita + "; spojiti ručno posle provere.");
@@ -415,7 +479,7 @@ WHERE d.Primljeno IS NOT NULL AND (d.ID IN (SELECT t.DokumentID FROM planiranje.
                 var ostaje = aZasticen ? pa : bZasticen ? b : (pa.Id < b.Id ? pa : b);
                 var pripaja = ostaje == pa ? b : pa;
                 navedeno.Add(KljucPara(a, b.Id));
-                if (SpojiSaProverom(ostaje.Id, pripaja.Id, pripaja.Grupa, opis + (oc.Napomene.Count > 0 ? "; " + string.Join("; ", oc.Napomene) : "") + " (" + povod + ")", ishod, nocna))
+                if (SpojiSaProverom(ostaje.Id, pripaja.Id, pripaja.Grupa, opis + (oc.Napomene.Count > 0 ? "; " + string.Join("; ", oc.Napomene) : "") + " (" + povod + ")", ishod, nocna, dolPara))
                 {
                     foreach (var n in oc.Napomene) ishod.Interno.Add("Posao " + ostaje.Id + " (par sa " + pripaja.Id + "): " + n + ".");
                     spojeno++;
@@ -758,10 +822,10 @@ WHERE d.Primljeno IS NOT NULL AND (d.ID IN (SELECT t.DokumentID FROM planiranje.
         /// v3.3.7 (A4, A5): spajanje u tački čuvanja transakcije – posle spajanja ista kola ne smeju biti aktivna u dve grupe dva posla; ako jesu, spajanje se
         /// vraća (ROLLBACK do tačke čuvanja) i šalje se INTERNO. Svako noćno spajanje ide u INTERNO (SpojiPoslove).
         /// </summary>
-        private bool SpojiSaProverom(int keep, int drop, int g, string opis, IshodUpisa ishod, bool nocna) =>
-            SaProveromKola(keep, drop, opis, ishod, () => SpojiPoslove(keep, drop, g, opis, ishod));
+        private bool SpojiSaProverom(int keep, int drop, int g, string opis, IshodUpisa ishod, bool nocna, DateTime? dolazakPara = null) =>
+            SaProveromKola(keep, drop, opis, ishod, () => SpojiPoslove(keep, drop, g, opis, ishod), dolazakPara);
 
-        private bool SaProveromKola(int keep, int drop, string opis, IshodUpisa ishod, Action spoji)
+        private bool SaProveromKola(int keep, int drop, string opis, IshodUpisa ishod, Action spoji, DateTime? dolazakPara = null)
         {
             // code-review 3.3.13 (C3): par koji je korisnik odbio (OdbijeniParovi) se ne spaja ni po pravilu 1.1.1 ni kao tranzit
             if (Pravila.PragoviSigurnosti.OdbijenPar(keep, drop))
@@ -773,7 +837,8 @@ WHERE d.Primljeno IS NOT NULL AND (d.ID IN (SELECT t.DokumentID FROM planiranje.
             var biloNovi = noviPosloviMaila.Contains(drop); int? grDok = grupaDokumenata.TryGetValue(drop, out var gd) ? gd : (int?)null;
             Izvrsi("SAVE TRANSACTION par_spajanje");
             spoji();
-            var inv = KolaUTrecemPoslu(new[] { keep, drop }, 1, KolaGrupePosla(keep, 1).ToList()) ?? KolaUTrecemPoslu(new[] { keep, drop }, 2, KolaGrupePosla(keep, 2).ToList());
+            // v3.4.0 (A3, O7): odlazak trećeg posla pre dolaska para (raniji obrt) ne vraća spajanje
+            var inv = KolaUTrecemPoslu(new[] { keep, drop }, 1, KolaGrupePosla(keep, 1).ToList()) ?? KolaUTrecemPoslu(new[] { keep, drop }, 2, KolaGrupePosla(keep, 2).ToList(), dolazakPara);
             if (inv == null) return true;
             Izvrsi("ROLLBACK TRANSACTION par_spajanje");
             ishod.Interno.RemoveRange(nInt, ishod.Interno.Count - nInt);
