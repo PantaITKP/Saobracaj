@@ -127,7 +127,8 @@ namespace Saobracaj.Agent.CimProvera
             DnevnaListaSifarnika(stanje);
             DnevniSazetakAkoTreba(stanje);
             if (!dryRun) stanje.Sacuvaj();
-            log.Info("Kraj: obrađeno " + obradjeno + " poruka; OCR strana " + citac.BrojOcrStrana + ".");
+            // v3.4.0 (A10/N24): obrađeno = svi završeni mailovi (i bez izveštaja); posebno broj poslatih izveštaja
+            log.Info(KrajProlaza(obradjeno, izvestajaUKrugu, citac.BrojOcrStrana));
             return 0;
         }
 
@@ -199,6 +200,13 @@ namespace Saobracaj.Agent.CimProvera
             }
         }
 
+
+        /// <summary>v3.4.0 (A10/N24): broj izveštaja poslatih u ovom prolazu (svi folderi).</summary>
+        private int izvestajaUKrugu;
+
+        /// <summary>v3.4.0 (A10/N24): red loga na kraju prolaza – „Kraj: obrađeno N poruka (izveštaj za M); OCR strana K.“ (početak reda čitaju skripte i F0.6).</summary>
+        internal static string KrajProlaza(int obradjeno, int izvestaja, int ocrStrana) =>
+            "Kraj: obrađeno " + obradjeno + " poruka" + (obradjeno > 0 ? " (izveštaj za " + izvestaja + ")" : "") + "; OCR strana " + ocrStrana + ".";
 
         private int ObradiFolder(IMailFolder f, bool odlazni, Obrada obrada, PravilaSkup pravila, Stanje stanje, Sanduce sanduce, IndeksPrvih indeks)
         {
@@ -315,7 +323,9 @@ namespace Saobracaj.Agent.CimProvera
                     + "Greška: " + ps.PoslednjaGreska, 24 * 365);
                 },
             };
-            return q.Obradi(red, (s, ps) => ObradiPoruku(f, s, ps, odlazni, pravila, sanduce, indeks));
+            var n = q.Obradi(red, (s, ps) => ObradiPoruku(f, s, ps, odlazni, pravila, sanduce, indeks));
+            izvestajaUKrugu += q.Izvestaja;
+            return n;
         }
 
         /// <summary>v3.3.6 (B): neobrađen mail posle poslednjeg pokušaja (pad procesa ili greška) → red u INDEKS-u („nije obrađeno – pad procesa /

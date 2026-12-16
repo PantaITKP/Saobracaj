@@ -62,9 +62,12 @@ namespace Saobracaj.Agent.CimProvera
         }
 
         /// <summary>Obrađuje red; vraća broj poruka za koje je poslat izveštaj.</summary>
+        /// <summary>v3.4.0 (A10/N24): broj poruka za koje je u poslednjem <see cref="Obradi"/> poslat izveštaj (Korak.Obradjena); povratna vrednost broji sve završene.</summary>
+        public int Izvestaja { get; private set; }
+
         public int Obradi(IEnumerable<Stavka> red, Func<Stavka, Stanje.PorukaStanje, Korak> obradi)
         {
-            int n = 0;
+            int n = 0; Izvestaja = 0;
             var lista = red.ToList();
             // v2.8.3: poslednji UID se pomera samo preko neprekinutog niza ZAVRŠENIH poruka (po UID-u): teški mail koji se obrađuje
             // posle ostalih, ili poruka koja čeka ponovni pokušaj, nikad se ne preskače u sledećem krugu.
@@ -162,7 +165,9 @@ namespace Saobracaj.Agent.CimProvera
                     try { PosleZadnjegPokusaja?.Invoke(s, ps); }
                     catch (Exception ex) { log?.Greska("  UID " + s.Uid + ": interno obaveštenje nije poslato: " + ex.Message); }
                 }
-                else if (k == Korak.Obradjena) n++;
+                // v3.4.0 (A10/N24, log 16.12. 07:45 UID 3848, 08:16 UID 3853: „Kraj: obrađeno 0 poruka“ u svih 255 prolaza): brojač je rastao samo za mail sa
+                // izveštajem (Obradjena); završen mail bez izveštaja (Gotova – isti list, samo događaji, bez priloga…) je takođe obrađen
+                else { n++; if (k == Korak.Obradjena) Izvestaja++; }
 
                 stanje.Poruke[s.Kljuc] = ps;
                 zavrsene.Add(s.Uid); Pomeri();
