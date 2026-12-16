@@ -62,6 +62,9 @@ namespace Saobracaj.Agent.CimProvera
   komanda.zahtev                   v3.2: fajl pored exe-a sa jednom komandom (--proveri-sanduce, --test-veze) – izvršava je zadatak
                                    arhiviranja pod servisnim nalogom umesto arhiviranja; izlaz u komanda.izlaz.txt (Pokreni-KaoServis.ps1)
   --test-veze                     proverava pravila, šablon, OCR (tessdata), IMAP i SMTP, bez obrade
+  --merenje [--izlaz f] [--koren f] [--zlatni json]
+                                   v3.4.0 (F0.1): merenje tačnosti M1–M11 (samo čitanje: baza planiranje, logs, Analiza) →
+                                   MERENJE_yyyy-MM-dd.md i .json (podrazumevano <koren agenta>\Merenje)
   --zastiti <vrednost>             DPAPI šifrovanje za config (pokrenuti pod servisnim nalogom)
   Word prilozi (.docx/.doc/.rtf) se pretvaraju u PDF preko Syncfusion DocIO; ključ je u Syncfusion.dpapi (Instaliraj.ps1)";
 
@@ -101,6 +104,8 @@ namespace Saobracaj.Agent.CimProvera
                 if (a.Count > 0 && a[0] == "--proveri-folder") return ProveraFoldera.Pokreni(cfg, log, a);
                 // v3.3.7.1: noćna provera parova nad bazom (Izvor Agent) bez izmena – ROLLBACK na kraju, prilozi se ne premeštaju; ispisuje šta bi spojila
                 if (a.Count > 0 && a[0] == "--nocna-provera-suvo") return NocnaProveraSuvo(cfg, log, a);
+                // v3.4.0 (F0.1): merenje tačnosti M1–M11 – samo čitanje (SELECT, logovi, Analiza); piše samo MERENJE_*.md/.json
+                if (a.Count > 0 && a[0] == "--merenje") return MerenjeKomanda(cfg, log, a);
                 if (a.Count >= 2 && a[0] == "--proveri-folder-radnik") return ProveraFoldera.Radnik(a[1]);
                 // v3.1 (tačka 4): paket za Claude iz analiza agenta – paket-claude --od yyyy-MM-dd [--do yyyy-MM-dd] [--izlaz folder]
                 if (a.Count > 0 && a[0] == "paket-claude") return PaketAgenta(cfg, a);
@@ -372,7 +377,9 @@ namespace Saobracaj.Agent.CimProvera
             // v3.2.3 (B7): prilozi iz arhive u folder posla – nikad ne šalje mail
             || a[0] == "--popuni-priloge"
             // v3.3.11 D7: pravci priloga – nikad ne šalje mail
-            || a[0] == "--pravci-priloga");
+            || a[0] == "--pravci-priloga"
+            // v3.4.0 (F0.1): merenje – samo čitanje, nikad ne šalje mail
+            || a[0] == "--merenje");
 
         /// <summary>
         /// v3.2 (tačka 7): komande koje zadatak arhiviranja (pod servisnim nalogom) sme da izvrši iz fajla komanda.zahtev – samo one koje ništa ne
@@ -391,7 +398,41 @@ namespace Saobracaj.Agent.CimProvera
             // v3.3.11 D7 (#135): prilozi spojenih poslova u pravac1/pravac2 – piše samo u folder priloga i tmpDokument.PutanjaFajla
             ["--pravci-priloga"] = (c, l) => PravciPriloga(c, l, false),
             ["--pravci-priloga-suvo"] = (c, l) => PravciPriloga(c, l, true),
+            // v3.4.0 (F0.1): merenje tačnosti – samo čitanje; piše samo <koren>\Merenje\MERENJE_*.md/.json
+            ["--merenje"] = (c, l) => MerenjeKomanda(c, l, new List<string> { "--merenje" }),
         };
+
+        /// <summary>
+        /// v3.4.0 (F0.1): --merenje [--izlaz folder] [--koren folder agenta] [--zlatni json] – M1–M11 (samo čitanje). Bez --koren: logs i Analiza
+        /// iz config-a, izlaz &lt;koren agenta&gt;\Merenje (koren = roditelj foldera stanja). Sa --koren: &lt;koren&gt;\logs, \Analiza, \Merenje.
+        /// </summary>
+        internal static int MerenjeKomanda(AgentConfig cfg, Log log, IList<string> a)
+        {
+            string Op(string k) { var i = a.IndexOf(k); return i >= 0 && i + 1 < a.Count ? a[i + 1] : null; }
+            var koren = Op("--koren");
+            var korenAgenta = koren ?? Path.GetDirectoryName((cfg.StanjeFolder ?? "stanje").TrimEnd('\\', '/')) ?? AppDomain.CurrentDomain.BaseDirectory;
+            var logFolder = koren != null ? Path.Combine(koren, "logs") : cfg.LogFolder;
+            var analiza = koren != null ? Path.Combine(koren, "Analiza") : cfg.AnalizaFolder;
+            var izlaz = Op("--izlaz") ?? Path.Combine(korenAgenta, "Merenje");
+            var kon = ProveraFoldera.Konekcija(cfg);
+            var danas = DateTime.Today;
+            try
+            {
+                var r = Merenje.Izmeri(kon, logFolder, analiza, Op("--zlatni"), danas.AddDays(-1), korenAgenta, AgentRad.VerzijaPrograma);
+                var md = Merenje.Snimi(r, izlaz, danas);
+                Console.WriteLine("MERENJE: " + md + " (i .json); pokazatelja " + r.Pokazatelji.Count + ", bez podataka " + r.Pokazatelji.Count(x => x.NemaPodataka) + ", grešaka " + r.Greske.Count);
+                foreach (var g in r.Greske) Console.WriteLine("GREŠKA MERENJA: " + g);
+                Console.Write(Merenje.TekstTacnost(r));
+                log?.Info("Merenje: " + md + " (grešaka " + r.Greske.Count + ").");
+                return r.Greske.Count > 0 ? 1 : 0;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("GREŠKA " + ex.GetType().Name + ": " + ex.Message);
+                log?.Greska("Merenje nije uspelo", ex);
+                return 1;
+            }
+        }
 
         /// <summary>v3.3.7.1: noćna provera parova na suvo – [--izvor Agent|Alat|Provera] (podrazumevano Agent); ROLLBACK, bez premeštanja priloga.</summary>
         internal static int NocnaProveraSuvo(AgentConfig cfg, Log log, IList<string> a)
