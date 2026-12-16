@@ -2252,6 +2252,18 @@ OUTPUT INSERTED.ID VALUES (@mid, @uid, @san, @pos, @nas, @pri, @ime, @h, @tip, @
 
         private void UpisiPoreklo(int? jobId, int? teretnicaId, PoljePorekla po, int? dokId)
         {
+            // v3.4.0 (A11, odluka 16.12. „samo predlog“, R-L544): prazan platilac (nije KP-greška) dobija kandidate iz referenca/serije, ranijih poslova, najava i relacije –
+            // samo u Kandidati (tmpJobsPolje) i red PRAZNO_KANDIDAT; PlatilacID se ne upisuje
+            if (jobId.HasValue && teretnicaId == null && PlatilacZaPredlog(po))
+            {
+                string predlog = null;
+                try { predlog = KandidatiPlatioca(jobId.Value); }
+                catch (UpisPrekinutException) { throw; }
+                catch (Exception ex) { log?.Upozorenje("  predlog platioca nije izračunat: " + ex.Message); }
+                if (predlog != null)
+                    po = new PoljePorekla { Kolona = po.Kolona, Vrednost = null, Tekst = po.Tekst, Rubrika = po.Rubrika, Pouzdanost = po.Pouzdanost, Fajl = po.Fajl,
+                                            Kandidati = PodaciPosla.Skrati(predlog + (string.IsNullOrWhiteSpace(po.Kandidati) ? "" : "; " + po.Kandidati), 1000) };
+            }
             const string sql = @"IF EXISTS (SELECT 1 FROM planiranje.tmpJobsPolje WHERE ((@t IS NULL AND JobID = @j AND TeretnicaID IS NULL) OR (TeretnicaID = @t)) AND Kolona = @k)
     UPDATE planiranje.tmpJobsPolje SET Vrednost = @v, TekstIzDokumenta = @tekst, Rubrika = @r, DokumentID = @d, Pouzdanost = @p, Kandidati = @kan, Izmenjeno = SYSDATETIME()
     WHERE ((@t IS NULL AND JobID = @j AND TeretnicaID IS NULL) OR (TeretnicaID = @t)) AND Kolona = @k AND RucnoIzmenjeno = 0
@@ -2268,6 +2280,88 @@ ELSE
                 try { Istorija(jobId, null, po.Kolona, null, null, dokId, RazlogIstorije("PRAZNO_KANDIDAT", "IZRACUNATO"), pk); }
                 catch (Exception ex) { log?.Upozorenje("  PRAZNO_KANDIDAT nije upisan (" + po.Kolona + "): " + ex.Message); }
             }
+        }
+
+        /// <summary>v3.4.0 (A11, R-L544): platilac je prazan, a nije KP-greška (KP7-NIJE-PLATILAC – platilac se bira ručno, odluka 1.12.) → traži se predlog.</summary>
+        internal static bool PlatilacZaPredlog(PoljePorekla po)
+            => po != null && string.Equals(po.Kolona, "PlatilacID", StringComparison.OrdinalIgnoreCase) && po.Vrednost == null
+               && (po.Kandidati ?? "").IndexOf("KP7-NIJE-PLATILAC", StringComparison.Ordinal) < 0 && (po.Kandidati ?? "").IndexOf("(predlog:", StringComparison.Ordinal) < 0;
+
+        /// <summary>v3.4.0 (A11): serija reference („Budamar Coal 15“ → „Budamar Coal“) – tekst bez završnog broja, bar dve reči / 6 slova; inače null (broj voza, ugovor).</summary>
+        internal static string SerijaReference(string referenca)
+        {
+            var m = Regex.Match((referenca ?? "").Trim(), @"^(?<s>\p{L}[\p{L}\.\-&]*(?:\s+\p{L}[\p{L}\.\-&]*)+)\s*[\-#/]?\s*\d{1,4}$");
+            if (!m.Success) return null;
+            var s = m.Groups["s"].Value.Trim();
+            return Regex.Matches(s, @"\p{L}").Count >= 6 ? s : null;
+        }
+
+        /// <summary>
+        /// v3.4.0 (A11, odluka 16.12. „samo predlog“, R-L544): kandidati za platioca (do 3, bez KP = PaSifra 1) iz (prioritet, izvor, platilac, naziv, broj): jači izvor
+        /// ima prednost, pa češći. Oblik „2251 PANSPED CG (predlog: izvor N×) 0.70“ – isti kao Kandidati partnera, pa ga PRAZNO_KANDIDAT (C6) i forma vide kao kandidata.
+        /// </summary>
+        internal static string PredlogPlatioca(IEnumerable<(int prioritet, string izvor, int platilac, string naziv, int n)> izvori)
+        {
+            var kan = (izvori ?? Enumerable.Empty<(int, string, int, string, int)>())
+                .Where(x => x.platilac > 1)
+                .OrderBy(x => x.prioritet).ThenByDescending(x => x.n)
+                .GroupBy(x => x.platilac).Select(g => g.First()).Take(3)
+                .Select(x => x.platilac + " " + Regex.Replace((x.naziv ?? "").Trim(), @"[;|\r\n]+", " ") + " (predlog: " + x.izvor + " " + x.n + "×) "
+                             + (x.prioritet <= 1 ? "0.80" : x.prioritet == 2 ? "0.75" : x.prioritet == 3 ? "0.70" : x.prioritet == 4 ? "0.65" : "0.60"))
+                .ToList();
+            return kan.Count == 0 ? null : string.Join("; ", kan);
+        }
+
+        /// <summary>
+        /// v3.4.0 (A11): izvori predloga platioca za posao (samo čitanje; planiranje.tmpJobs Izvor Agent i dbo.Najava): 1 ista referenca ili serija, 2 raniji posao istog
+        /// pošiljaoca i primaoca, 3 najave istog pošiljaoca i primaoca, 4 ista relacija (otpravna i uputna), 5 posao istog pošiljaoca, 6 najave istog pošiljaoca.
+        /// Najave vezane za sam posao (NajavaID1/2) se ne broje. Ponuda (BrojPonude → platilac ponude) je već pravilo upisa (v2.9.2).
+        /// </summary>
+        private bool? citaNajave;
+
+        private string KandidatiPlatioca(int jobId)
+        {
+            var j = Red("SELECT Referenca, ISNULL(PosiljalacID1, PosiljalacID2) Pos, ISNULL(PrimalacID1, PrimalacID2) Prim, OtpravnaID, UputnaID, NajavaID1, NajavaID2, PlatilacID FROM planiranje.tmpJobs WHERE ID = @j", "@j", jobId);
+            if (j.Count == 0 || j["PlatilacID"] != null) return null;
+            var refe = (j["Referenca"] as string ?? "").Trim();
+            var serija = SerijaReference(refe);
+            const string posao = " FROM planiranje.tmpJobs o JOIN dbo.Partnerji p ON p.PaSifra = o.PlatilacID WHERE o.ID <> @j AND o.Izvor = N'Agent' AND o.PlatilacID IS NOT NULL AND ";
+            const string najava = " FROM dbo.Najava n JOIN dbo.Partnerji p ON p.PaSifra = n.Platilac WHERE n.Platilac IS NOT NULL AND n.ID <> ISNULL(@n1, -1) AND n.ID <> ISNULL(@n2, -1) AND ";
+            const string sel = "SELECT CAST(@pr AS varchar(2)) + '|' + CAST(PlatilacID AS varchar(12)) + '|' + RTRIM(PaNaziv) + '|' + CAST(N AS varchar(12)) FROM (SELECT ";
+            string Upit(int pr, string izvor, string iz, string uslov, string plat)
+                => sel.Replace("@pr", pr.ToString(CultureInfo.InvariantCulture)) + plat + " PlatilacID, p.PaNaziv, COUNT(*) N" + iz + uslov + " GROUP BY " + plat + ", p.PaNaziv) x";
+            var delovi = new List<(int, string, string)>();
+            if (refe.Length > 0) delovi.Add((1, "ista referenca", Upit(1, "", posao, "(o.Referenca = @ref" + (serija != null ? " OR o.Referenca LIKE @ser" : "") + ")", "o.PlatilacID")));
+            // dbo.Najava samo kada nalog sme da je čita (XACT_ABORT ON: greška prava bi vratila ceo upis maila)
+            if (!citaNajave.HasValue) citaNajave = Convert.ToInt32(Skalar("SELECT ISNULL(HAS_PERMS_BY_NAME('dbo.Najava', 'OBJECT', 'SELECT'), 0)") ?? 0) == 1;
+            if (j["Pos"] != null && j["Prim"] != null)
+            {
+                delovi.Add((2, "posao pošiljalac+primalac", Upit(2, "", posao, "ISNULL(o.PosiljalacID1, o.PosiljalacID2) = @pos AND ISNULL(o.PrimalacID1, o.PrimalacID2) = @prim", "o.PlatilacID")));
+                if (citaNajave == true) delovi.Add((3, "najave pošiljalac+primalac", Upit(3, "", najava, "n.Posiljalac = @pos AND n.Primalac = @prim", "n.Platilac")));
+            }
+            if (j["OtpravnaID"] != null && j["UputnaID"] != null) delovi.Add((4, "relacija", Upit(4, "", posao, "o.OtpravnaID = @otp AND o.UputnaID = @up", "o.PlatilacID")));
+            if (j["Pos"] != null)
+            {
+                delovi.Add((5, "posao pošiljalac", Upit(5, "", posao, "ISNULL(o.PosiljalacID1, o.PosiljalacID2) = @pos", "o.PlatilacID")));
+                if (citaNajave == true) delovi.Add((6, "najave pošiljalac", Upit(6, "", najava, "n.Posiljalac = @pos", "n.Platilac")));
+            }
+            var izvori = new List<(int, string, int, string, int)>();
+            foreach (var (pr, opis, sql) in delovi)
+            {
+                List<string> redovi;
+                try
+                {
+                    redovi = Kolona(sql, "@j", jobId, "@ref", N(refe, 200), "@ser", serija != null ? (object)(serija + "%") : DBNull.Value, "@pos", j["Pos"] ?? DBNull.Value, "@prim", j["Prim"] ?? DBNull.Value,
+                                    "@otp", j["OtpravnaID"] ?? DBNull.Value, "@up", j["UputnaID"] ?? DBNull.Value, "@n1", j["NajavaID1"] ?? DBNull.Value, "@n2", j["NajavaID2"] ?? DBNull.Value);
+                }
+                catch (Exception ex) { log?.Upozorenje("  predlog platioca (" + opis + ") nije pročitan: " + ex.Message); continue; }
+                foreach (var r in redovi)
+                {
+                    var d = r.Split('|');
+                    if (d.Length == 4 && int.TryParse(d[1], out var pl) && int.TryParse(d[3], out var n)) izvori.Add((pr, opis, pl, d[2], n));
+                }
+            }
+            return PredlogPlatioca(izvori);
         }
 
         /// <summary>v3.3.13 (C6): tekst „PRAZNO_KANDIDAT: …“ za polje partnera/stanice koje je ostalo prazno, a ima kandidate; inače null.</summary>
@@ -3590,6 +3684,26 @@ WHERE t.ID = @t;",
             var otp = stari["OtpravnaID"] as int?; var up = stari["UputnaID"] as int?;
             // stanica X ispred „u.m.“ mora biti stanica ovog posla (spisak / mail drugog voza ne daje utovarno mesto)
             if (um.XId.HasValue && !new[] { otp, up, stari["Stanica1ID"] as int?, stari["Stanica2ID"] as int?, stari["Stanica3ID"] as int? }.Contains(um.XId)) return false;
+            // v3.4.0 (A14, odluka 16.12. t. 9, R-L541): samo „u.m. Y“ bez stanice ispred – Y je stanica pravca, utovarno mesto se ne upisuje. Postojeći posao:
+            // Stanica2 se popunjava samo kada je prazna (i nije ručno menjana); druga Stanica2 → samo INTERNO (kasniji dokument ne menja stanicu posla).
+            if (um.BezStanice)
+            {
+                var s2 = stari["Stanica2ID"] as int?;
+                var yId = um.Mesto?.Id;
+                if (yId.HasValue && s2.HasValue && (GlavnaStanica(s2) == GlavnaStanica(yId))) return false;
+                var rucnoS2 = Kolona("SELECT Kolona FROM planiranje.tmpJobsPolje WHERE JobID = @id AND TeretnicaID IS NULL AND RucnoIzmenjeno = 1", "@id", jobId);
+                if (yId.HasValue && !s2.HasValue && !rucnoS2.Any(x => string.Equals(x, "Stanica2ID", StringComparison.OrdinalIgnoreCase)))
+                {
+                    var p2 = new PodaciPosla();
+                    p2.Postavi("Stanica2ID", um.Mesto, um.Rubrika + " – samo „u.m. " + um.Y + "“ = stanica pravca (odluka 16.12. t. 9)", "");
+                    PrimeniPromene(jobId, stari, p2, new List<string> { "Stanica2ID" }, rucnoS2, dokId, razlog, null);
+                    ishod?.Promene.Add("posao " + jobId + ": Stanica2 = " + yId + " (samo „u.m. " + um.Y + "“, " + um.Rubrika + ")");
+                    return true;
+                }
+                ishod?.Interno.Add("Posao " + jobId + ": samo „u.m. " + um.Y + "“ bez stanice ispred (" + um.Rubrika + ") – po odluci 16.12. Y je stanica pravca, "
+                    + (yId.HasValue ? "a posao ima Stanica2 " + s2 + "; stanica nije menjana" : "ali „" + um.Y + "“ nije u šifarniku OP_Stanice") + ", utovarno mesto nije upisano; proveriti.");
+                return false;
+            }
             var g = otp.HasValue && pk.DrzavaStanice(otp.Value) == "SRB" && !(up.HasValue && pk.DrzavaStanice(up.Value) == "SRB") ? 2 : 1;
             string kId = "UtovarnoMesto" + g + "ID", kT = "UtovarnoMesto" + g + "Tekst";
             if (stari[kId] is int || (stari[kT] is string s0 && s0.Trim().Length > 0)) return false;
@@ -3601,7 +3715,6 @@ WHERE t.ID = @t;",
             else { p.Postavi(kT, um.Y, "utovarno mesto „" + um.Y + "“ (nije u šifarniku) iz: " + um.Izvorni, um.Rubrika, 70, "", ""); kol = kT; }
             PrimeniPromene(jobId, stari, p, new List<string> { kol }, rucno, dokId, razlog, null);
             ishod?.Promene.Add("posao " + jobId + ": utovarno mesto " + g + " = " + (um.Mesto?.Id?.ToString() ?? um.Y) + " (" + um.Rubrika + ")");
-            if (um.BezStanice) ishod?.Interno.Add("Posao " + jobId + ": samo „u.m. " + um.Y + "“ bez stanice ispred – upisano utovarno mesto pravca " + g + ", stanica nije menjana; proveriti (3.3.14.1).");
             return true;
         }
 

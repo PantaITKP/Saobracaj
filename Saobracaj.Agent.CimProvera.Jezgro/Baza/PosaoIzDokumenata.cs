@@ -191,7 +191,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
             if (!polazi && zavrsava)
             {
                 p.Smer = 1; p.VrstaLista = "DOLAZAK";
-                if (up?.Id != null) p.Postavi("Stanica2ID", up, "r10/r12 (dolazak: uputna stanica = Stanica2)", fajl);
+                if (st2 != null && st2.Id.HasValue) { /* v3.4.0 (A14): samo „u.m. Y“ – Stanica2 = Y već upisana */ }
+                else if (up?.Id != null) p.Postavi("Stanica2ID", up, "r10/r12 (dolazak: uputna stanica = Stanica2)", fajl);
                 Prazno("Stanica3ID", "dolazak (grupa 1) – Stanica3 je iz grupe 2 (odlazak)");
             }
             else if (polazi && !zavrsava)
@@ -695,7 +696,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 if (polazi) { izvUm.Add(("r16", T(c.R16))); izvUm.Add(("r16", c.R16?.Mesto)); }
                 if (zavrsava) { izvUm.Add(("r10", T(c.R10))); izvUm.Add(("r10", c.R10?.Stanica)); }
                 izvUm.Add(("naslov maila", naslovMaila)); izvUm.Add(("ime fajla", System.IO.Path.GetFileNameWithoutExtension(fajl)));
-                if ((polazi || zavrsava) && UtovarnoMestoPravca(pk, new List<int?> { otp?.Id, up?.Id }, izvUm.ToArray()) is UtovarnoMestoNalaz um) PostaviUtovarnoMesto(p, um, fajl);
+                if ((polazi || zavrsava) && UtovarnoMestoPravca(pk, new List<int?> { otp?.Id, up?.Id }, izvUm.ToArray()) is UtovarnoMestoNalaz um) st2 = PostaviUtovarnoMesto(p, um, fajl);   // v3.4.0 (A14): samo „u.m. Y“ → st2 = Y
             }
             if (zavrsava && kodDo != null && (!up.Id.HasValue || up.Id == kodDo.Id)) p.Postavi("Stanica3ID", kodDo, "r57 (šifra kraja deonice KP)", fajl);
             else if (zavrsava) p.Postavi("Stanica3ID", up, "r10/r12 (voz se završava u Srbiji)", fajl);
@@ -1474,15 +1475,28 @@ namespace Saobracaj.Agent.CimProvera.Baza
         private static string Skrati(string s, int n) => PodaciPosla.Skrati(s, n);
 
         /// <summary>v3.3.14.1 (B2): utovarno mesto lista → p.V („UtovarnoMestoID“ / „UtovarnoMestoTekst“, bez broja pravca – upis ga stavlja u kolonu grupe lista).</summary>
-        internal static void PostaviUtovarnoMesto(PodaciPosla p, UtovarnoMestoNalaz um, string fajl)
+        /// <returns>v3.4.0 (A14): stanica pravca (Stanica2) kada je nalaz samo „u.m. Y“ bez stanice ispred, inače null.</returns>
+        internal static Pogodak PostaviUtovarnoMesto(PodaciPosla p, UtovarnoMestoNalaz um, string fajl)
         {
+            // v3.4.0 (A14, odluka korisnika 16.12. t. 9, R-L541 – menja 3.3.14.1 P5): samo „u.m. Y“ bez stanice ispred → Y je STANICA pravca (Stanica2),
+            // utovarno mesto ostaje prazno; otpravna/uputna ostaju sa lista (r16/r10). Y van šifarnika → ništa + INTERNO.
+            if (um.BezStanice)
+            {
+                if (um.Mesto == null || !um.Mesto.Id.HasValue)
+                {
+                    p.Interno.Add("Samo „u.m. " + um.Y + "“ bez stanice ispred – Y je stanica pravca (odluka 16.12.), ali „" + um.Y + "“ nije u šifarniku OP_Stanice; stanica i utovarno mesto nisu upisani, proveriti.");
+                    return null;
+                }
+                p.Postavi("Stanica2ID", um.Mesto, um.Rubrika + " – samo „u.m. " + um.Y + "“ = stanica pravca (odluka 16.12. t. 9)", fajl);
+                p.Napomene.Add("Samo „u.m. " + um.Y + "“ bez stanice ispred – Stanica2 = " + um.Y + " (odluka 16.12. t. 9), utovarno mesto prazno.");
+                return um.Mesto;
+            }
             if (um.Mesto != null) p.Postavi("UtovarnoMestoID", um.Mesto, um.Rubrika, fajl);
             else p.Postavi("UtovarnoMestoTekst", um.Y, "utovarno mesto „" + um.Y + "“ (nije u šifarniku OP_Stanice) iz: " + um.Izvorni, um.Rubrika, 70, "", fajl);
-            if (um.BezStanice)
-                p.Interno.Add("Samo „u.m. " + um.Y + "“ bez stanice ispred – stanica je upisana kako je agent odredio, utovarno mesto „" + um.Y + "“; proveriti (3.3.14.1).");
+            return null;
         }
 
-        private static readonly Regex StanicaSaUmRx = new Regex(@"(?i)^\s*(?<g>[\p{L}][\p{L}\s\.\-]{1,40}?)\s*\(\s*u\s?\.?\s?m\.?\s*(?<u>[\p{L}][\p{L}\s\.\-]{2,40}?)\s*\)", RegexOptions.Compiled);
+        private static readonly Regex StanicaSaUmRx = new Regex(@"(?i)^\s*(?<g>[\p{L}][\p{L}\s\.\-]{1,40}?)\s*\(\s*u\s?\.?\s?m\.?\s*(?<u>[\p{L}][\p{L}\s\.\-]{2,40}?)\s*[\)\}]", RegexOptions.Compiled);   // v3.4.0 (R-L542, 3211): OCR „}“ umesto „)“
 
         /// <summary>v3.3.14 (B1): „Šid (u.m. Kukujevci)“ → („Šid“, „Kukujevci“); null kada tekst nije „stanica (u.m. mesto)“.</summary>
         internal static (string glavna, string um)? StanicaSaUm(string tekst)
@@ -1501,6 +1515,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
         {
             if (pk == null || !(StanicaSaUm(tekst) is var su) || !su.HasValue) return st;
             var g = pk.Stanica(su.Value.glavna, null, zemlja);
+            // v3.4.0 (R-L542, 3211 „j RUMA (U M STARA PAZOVA}“): OCR šum ispred naziva – najduži pouzdan završetak (kao StanicaIspred), samo u Srbiji
+            if ((g == null || !g.Id.HasValue || g.Pouzdanost < 90) && (string.IsNullOrEmpty(zemlja) || zemlja == "SRB") && StanicaIspred(pk, su.Value.glavna) is Pogodak gi) g = gi;
             if (g == null || !g.Id.HasValue || g.Pouzdanost < 90 || g.Id == st?.Id) return st;
             if (st?.Id is int stari && pk.DrzavaStanice(stari) is string d1 && pk.DrzavaStanice(g.Id.Value) is string d2 && d1 != d2) return st;
             g.Tekst = st?.Tekst ?? tekst;
@@ -1647,6 +1663,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 var g = granice.Count == 0 ? null : ulaz ? granice[0] : granice[granice.Count - 1];
                 var bilo = sad.HasValue ? " (bila bi " + sad + " – van Srbije)" : "";
                 if (g != null) { p.Postavi(kol, g, "r13/r57 (" + (ulaz ? "ulazna" : "izlazna") + " granica iz prevoznog puta)" + bilo, fajl); continue; }
+                if (GranicaIzRelacije(p, pk, kol, ulaz, bilo, fajl)) continue;   // v3.4.0 (A12, R-L543)
                 p.Postavi(kol, null, (ulaz ? "ulazna" : "izlazna") + " granica nije određena" + bilo, "r13/r57", 0, "", fajl);
                 p.Interno.Add((ulaz ? "Ulazna" : "Izlazna") + " granica (" + kol.Replace("ID", "") + ") nije određena iz prevoznog puta (r13/r50/r57)" + bilo
                               + " – u OP_Stanice nema graničnog prelaza za taj put (GranicniPrelaz = 1) ili nije pročitan; proveriti.");
@@ -1654,6 +1671,33 @@ namespace Saobracaj.Agent.CimProvera.Baza
             // v3.3.5 (B5): r13/r57 ↔ r50 se razlikuju – INTERNO
             try { if ((p.VrstaLista == "DOLAZAK" || p.VrstaLista == "ODLAZAK" || p.VrstaLista == "TRANZIT") && RazlikaGranicaR50(pk, c) is string raz) p.Interno.Add("Granica: " + raz + "."); }
             catch { }
+        }
+
+        /// <summary>
+        /// v3.4.0 (A12, odluka 16.12. t. 7, R-L543): r13/r57/r50 ne daju granicu – granica iz relacije: zemlja otpravne (ulaz) / uputne (izlaz) je susedna zemlja i u tabeli
+        /// pravila\granicni_prelazi.csv ima tačno jedan prelaz (ili jedan sa poslovima) → upis uz INTERNO „granica izvedena iz relacije“; više kandidata → ništa + INTERNO.
+        /// Vraća true kada je granica upisana.
+        /// </summary>
+        internal static bool GranicaIzRelacije(PodaciPosla p, Poklapanje pk, string kol, bool ulaz, string bilo, string fajl)
+        {
+            var kraj = p.V.TryGetValue(ulaz ? "OtpravnaID" : "UputnaID", out var kv) ? kv as int? : null;
+            if (!kraj.HasValue) return false;
+            var zemlja = pk.DrzavaStanice(kraj.Value);
+            var (prelaz, kandidati) = Pravila.GranicniPrelazi.ZaZemlju(zemlja);
+            var smer = ulaz ? "Ulazna" : "Izlazna";
+            if (prelaz == null)
+            {
+                if (kandidati != null)
+                    p.Interno.Add(smer + " granica (" + kol.Replace("ID", "") + ") nije u r13/r50/r57; " + (ulaz ? "otpravna" : "uputna") + " je u zemlji " + Pravila.GranicniPrelazi.NormZemlja(zemlja)
+                                  + ", a tabela graničnih prelaza ima više kandidata (" + kandidati + ") – nije upisano, proveriti.");
+                return false;
+            }
+            if (pk.DrzavaStanice(prelaz.StanicaId) != "SRB") return false;   // ID iz tabele nije granica u Srbiji (ili nije u OP_Stanice)
+            p.Postavi(kol, prelaz.StanicaId, "granica izvedena iz relacije: " + (ulaz ? "otpravna" : "uputna") + " " + kraj + " u zemlji " + prelaz.Zemlja + " → " + prelaz.Naziv
+                      + (prelaz.Pravac.Length > 0 ? " (" + prelaz.Pravac + ")" : "") + bilo, "relacija (granicni_prelazi.csv)", 70, "", fajl);
+            p.Interno.Add(smer + " granica (" + kol.Replace("ID", "") + ") nije u r13/r50/r57 – granica izvedena iz relacije: " + prelaz.Naziv + " (jedini prelaz prema " + prelaz.Zemlja
+                          + " u tabeli graničnih prelaza); proveriti.");
+            return true;
         }
 
         /// <summary>Granični prelazi iz r13 („13.4 VIA ŠID/TOVARNIK DOBOVA/SAVSKI MAROF-…“) redom.</summary>
