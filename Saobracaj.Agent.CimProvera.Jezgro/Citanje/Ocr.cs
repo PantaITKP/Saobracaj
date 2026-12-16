@@ -164,6 +164,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         /// <summary>v3.4.0 (A10/N23): broj slika pročitanih iz keša OCR-a u ovom procesu.</summary>
         public int KesPogodaka { get; private set; }
 
+        // v3.4.0 (code-review): ključ uključuje i LokalniCitac.VerzijaTeksta – promena čitanja teksta strana ponavlja OCR i za slike iz ovog keša
         private const string VerzijaKesaOcr = "o1";
         private string podesavanjaKesa;
 
@@ -175,7 +176,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                 var f = new FileInfo(Path.Combine(tessdata, j + ".traineddata"));
                 return j + ":" + (f.Exists ? f.Length.ToString() : "-");
             }));
-            var t = string.Join("|", VerzijaKesaOcr, jezici, string.Join("+", dodatni), minPouzdanostReci.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            var t = string.Join("|", VerzijaKesaOcr, LokalniCitac.VerzijaTeksta, jezici, string.Join("+", dodatni), minPouzdanostReci.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 typeof(TesseractEngine).Assembly.GetName().Version, tess);
             return podesavanjaKesa = Prilozi.Prilog.Sha256(System.Text.Encoding.UTF8.GetBytes(t)).Substring(0, 12);
         }

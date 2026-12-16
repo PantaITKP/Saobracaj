@@ -2285,7 +2285,7 @@ OUTPUT INSERTED.ID VALUES (@mid, @uid, @san, @pos, @nas, @pri, @ime, @h, @tip, @
                 string predlog = null;
                 try { predlog = KandidatiPlatioca(jobId.Value); }
                 catch (UpisPrekinutException) { throw; }
-                catch (Exception ex) { log?.Upozorenje("  predlog platioca nije izračunat: " + ex.Message); }
+                catch (Exception ex) { ZabeleziSqlGresku(ex as SqlException); log?.Upozorenje("  predlog platioca nije izračunat: " + ex.Message); }
                 if (predlog != null)
                     po = new PoljePorekla { Kolona = po.Kolona, Vrednost = null, Tekst = po.Tekst, Rubrika = po.Rubrika, Pouzdanost = po.Pouzdanost, Fajl = po.Fajl,
                                             Kandidati = PodaciPosla.Skrati(predlog + (string.IsNullOrWhiteSpace(po.Kandidati) ? "" : "; " + po.Kandidati), 1000) };
@@ -2380,7 +2380,7 @@ ELSE
                     redovi = Kolona(sql, "@j", jobId, "@ref", N(refe, 200), "@ser", serija != null ? (object)(serija + "%") : DBNull.Value, "@pos", j["Pos"] ?? DBNull.Value, "@prim", j["Prim"] ?? DBNull.Value,
                                     "@otp", j["OtpravnaID"] ?? DBNull.Value, "@up", j["UputnaID"] ?? DBNull.Value, "@n1", j["NajavaID1"] ?? DBNull.Value, "@n2", j["NajavaID2"] ?? DBNull.Value);
                 }
-                catch (Exception ex) { log?.Upozorenje("  predlog platioca (" + opis + ") nije pročitan: " + ex.Message); continue; }
+                catch (Exception ex) { ZabeleziSqlGresku(ex as SqlException); log?.Upozorenje("  predlog platioca (" + opis + ") nije pročitan: " + ex.Message); continue; }
                 foreach (var r in redovi)
                 {
                     var d = r.Split('|');
@@ -2763,7 +2763,10 @@ GROUP BY t.ID, t.JobID ORDER BY COUNT(*) DESC, t.ID DESC";
             var prim = Dt(Skalar("SELECT MIN(d.Primljeno) FROM planiranje.tmpDokument d JOIN planiranje.tmpTeretnica t ON t.ID = @t WHERE d.TeretnicaID = t.ID OR d.ID = t.DokumentID", "@t", tid));
             var s2s = Skalar("SELECT Stanica2ID FROM planiranje.tmpJobs WHERE ID = @j", "@j", stariJob) is int a ? (int?)a : null;
             var s2n = Skalar("SELECT Stanica2ID FROM planiranje.tmpJobs WHERE ID = @j", "@j", noviJob) is int b ? (int?)b : null;
-            return OdlukaDrugogObrtaTeretnice(grupa, smer, prim, m?.Primljeno ?? DateTime.Now, s2s, s2n);
+            // v3.4.0 (code-review): „druga Stanica2“ važi samo kada teretnica nije dokazano posao maila (#144: listovi novog posla nose njena kola, a stari ne) –
+            // spisak ranije vezan za pogrešan posao (v2.9.2) i dalje prelazi na posao svog CIM-a; grupa i raniji obrt važe uvek
+            var pripadaNovom = TeretnicaPripadaNovom(stariJob, noviJob, tid) != null;
+            return OdlukaDrugogObrtaTeretnice(grupa, smer, prim, m?.Primljeno ?? DateTime.Now, pripadaNovom ? null : s2s, s2n);
         }
 
         /// <summary>
@@ -3724,7 +3727,9 @@ WHERE t.ID = @t;",
                 var yId = um.Mesto?.Id;
                 if (yId.HasValue && s2.HasValue && (GlavnaStanica(s2) == GlavnaStanica(yId))) return false;
                 var rucnoS2 = Kolona("SELECT Kolona FROM planiranje.tmpJobsPolje WHERE JobID = @id AND TeretnicaID IS NULL AND RucnoIzmenjeno = 1", "@id", jobId);
-                if (yId.HasValue && !s2.HasValue && !rucnoS2.Any(x => string.Equals(x, "Stanica2ID", StringComparison.OrdinalIgnoreCase)))
+                // v3.4.0 (code-review): tranzit nema Stanica2, a ponovljen mail / nova verzija (NOVA_VERZIJA_CIM) nikad ne menja stanice posla – tada samo INTERNO
+                var tranzitUm = string.Equals((stari["VrstaPosla"] as string ?? "").Trim(), "TRANZIT", StringComparison.OrdinalIgnoreCase);
+                if (yId.HasValue && !s2.HasValue && !tranzitUm && razlog != "NOVA_VERZIJA_CIM" && !rucnoS2.Any(x => string.Equals(x, "Stanica2ID", StringComparison.OrdinalIgnoreCase)))
                 {
                     var p2 = new PodaciPosla();
                     p2.Postavi("Stanica2ID", um.Mesto, um.Rubrika + " – samo „u.m. " + um.Y + "“ = stanica pravca (odluka 16.12. t. 9)", "");
@@ -3733,7 +3738,9 @@ WHERE t.ID = @t;",
                     return true;
                 }
                 ishod?.Interno.Add("Posao " + jobId + ": samo „u.m. " + um.Y + "“ bez stanice ispred (" + um.Rubrika + ") – po odluci 16.12. Y je stanica pravca, "
-                    + (yId.HasValue ? "a posao ima Stanica2 " + s2 + "; stanica nije menjana" : "ali „" + um.Y + "“ nije u šifarniku OP_Stanice") + ", utovarno mesto nije upisano; proveriti.");
+                    + (!yId.HasValue ? "ali „" + um.Y + "“ nije u šifarniku OP_Stanice" : s2.HasValue ? "a posao ima Stanica2 " + s2 + "; stanica nije menjana"
+                        : tranzitUm ? "a posao je tranzit (bez Stanica2); stanica nije menjana" : "a stanica posla se ne menja iz ponovljenog maila / ručno menjane Stanica2")
+                    + ", utovarno mesto nije upisano; proveriti.");
                 return false;
             }
             var g = otp.HasValue && pk.DrzavaStanice(otp.Value) == "SRB" && !(up.HasValue && pk.DrzavaStanice(up.Value) == "SRB") ? 2 : 1;
@@ -3942,6 +3949,10 @@ WHERE e.JobID IS NULL AND e.DokumentID IN (SELECT d2.ID FROM planiranje.tmpDokum
 
         /// <summary>v3.3.5 (A2): prva SQL greška u tekućoj transakciji (deadlock 1205 i sl.) – pravi uzrok kada kasnije padne „SqlTransaction has completed“.</summary>
         internal SqlException PrvaSqlGreska;
+
+        /// <summary>v3.4.0 (code-review): SQL greška koju kod svesno guta (predlozi, kandidati) ostaje zabeležena kao prva greška transakcije – kasniji prekid
+        /// („SqlTransaction has completed“) tada nije „bez uzroka“ i ne ponavlja se kao privremen (F0.6), osim kada je sama greška privremena (deadlock).</summary>
+        internal void ZabeleziSqlGresku(SqlException ex) { if (ex != null && PrvaSqlGreska == null) PrvaSqlGreska = ex; }
 
         private T Sql<T>(Func<T> f)
         {

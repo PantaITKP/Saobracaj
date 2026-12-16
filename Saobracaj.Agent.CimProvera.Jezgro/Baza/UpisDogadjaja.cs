@@ -231,7 +231,7 @@ WHERE j.Kreirano >= DATEADD(day, -20, @t) AND j.Kreirano <= DATEADD(day, 1, @t) 
                         foreach (var o in OznakeRelacije(rd.GetString(1))) if (!r.ContainsKey(o)) r[o] = g;
                     }
             }
-            catch (System.Data.SqlClient.SqlException) { }
+            catch (System.Data.SqlClient.SqlException ex) { ZabeleziSqlGresku(ex); }
             return r;
         }
 
@@ -447,7 +447,7 @@ WHERE j.Kreirano >= DATEADD(day, -20, @t) AND j.Kreirano <= DATEADD(day, 1, @t) 
                 r.AddRange(Kolona("SELECT DISTINCT ISNULL(Posiljalac, '') FROM planiranje.tmpDokument WHERE (MessageID IN (" + string.Join(", ", imena) + ") OR MessageID IN ("
                     + string.Join(", ", imena.Select(x => x + "b")) + "))" + Iz(), arg.ToArray()).Select(x => Convert.ToString(x)).Where(x => x.Length > 0));
             }
-            catch (System.Data.SqlClient.SqlException) { }
+            catch (System.Data.SqlClient.SqlException ex) { ZabeleziSqlGresku(ex); }
             return r;
         }
 
@@ -488,7 +488,7 @@ WHERE j.Kreirano >= DATEADD(day, -20, @t) AND j.Kreirano <= DATEADD(day, 1, @t) 
                     if (r.Count >= 3) break;
                 }
             }
-            catch (System.Data.SqlClient.SqlException) { }
+            catch (System.Data.SqlClient.SqlException ex) { ZabeleziSqlGresku(ex); }
             return r;
         }
     }

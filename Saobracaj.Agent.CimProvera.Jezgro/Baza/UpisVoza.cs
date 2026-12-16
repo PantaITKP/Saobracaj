@@ -1356,7 +1356,9 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
             // v3.4.0 (A15, odluka 16.12. t. 11): oznaka voza (F = pun, E ili bez oznake = prazan) protivreči dokumentu (prazna kola / NHM 9921-9922 ili neto) → INTERNO
             {
                 var ozn = OznakaVozaIzTeksta(voz.Listovi.Select(x => x.P.V.TryGetValue("Referenca", out var rv) ? rv as string : "")
-                    .Concat(voz.Listovi.Select(x => System.IO.Path.GetFileNameWithoutExtension(x.Fajl ?? ""))));
+                    .Concat(voz.Listovi.Select(x => System.IO.Path.GetFileNameWithoutExtension(x.Fajl ?? "")))
+                    // code-review 3.4.0: goli broj bez E/F (r8 = broj narudžbine „70123“, fajl „2603.pdf“) nije oznaka voza – samo uz E/F ili „voz/train/Zug N“
+                    .Where(t => !System.Text.RegularExpressions.Regex.IsMatch(t ?? "", @"^\s*\d+\s*$")));
                 bool? pun = voz.SvaPrazna ? false : voz.Listovi.All(x => !x.P.Prazna) && voz.Listovi.Any(x => x.P.NetoKg > 0) ? true : (bool?)null;
                 var osnov = pun == false ? "prazna kola" : pun == true ? "neto " + (voz.Listovi.Sum(x => x.P.NetoKg ?? 0) / 1000).ToString("0.###", CultureInfo.InvariantCulture) + " t" : null;
                 if (ProtivrecnostOznakeVoza(ozn, pun, osnov) is string pro) ishod.Interno.Add("Tovarni list " + glavni0.Oznaka + ": " + pro);
@@ -1411,7 +1413,8 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
                     if (ParGrupa(voz, m, ishod) is var par3 && par3.id.HasValue) { id = par3.id; parGrupa = true; opisPara = par3.opis; veza = "grupa " + smer + " vezana uz posao " + par3.id + ": " + par3.opis; }
             }
             // v3.3.9 (A, N5): prvi tovarni list istog voza dopunjuje posao iz najave (NAJAVLJENO) – ne otvara drugi posao
-            if (id == null && PosaoIzNajaveZaVoz(glavni0, smer, m, ishod) is int idNaj) { id = idNaj; veza = "posao iz najave " + idNaj; }
+            var izNajave = false;   // v3.4.0 (code-review): PosaoIzNajaveZaVoz sam piše istoriju NAJAVLJENO → STIGLA
+            if (id == null && PosaoIzNajaveZaVoz(glavni0, smer, m, ishod) is int idNaj) { id = idNaj; veza = "posao iz najave " + idNaj; izNajave = true; }
             // v3.4.0 (A5, O9, R-L459 – UID 3561/3621 „JCI i CIM za voz 300“: uputna „анца - )Кмбри о ITALY“ otvorila 6011/6661 pored posla najave): CIM sa
             // nečitljivom stanicom ide u posao istog voza i iste druge stanice samo uz ≥ 80 % istih kola (1.1.1); inače nov posao + INTERNO sa kandidatom
             if (id == null && PosaoIstogVozaNecitljivaStanica(voz, glavni0, m, ishod) is int idNs)
@@ -1421,7 +1424,7 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
                     ishod.Interno.Add("Tovarni list " + glavni0.Oznaka + ": nečitljiva stanica, isti voz i ista kola kao posao " + idNs + ", ali drugi obrt (" + doNs + ") – nov posao, proveriti (O9).");
                 else { id = idNs; veza = "isti voz, nečitljiva stanica, ista kola (A5) – posao " + idNs; }
             }
-            else if (id.HasValue && PosaoIzNajave && !parGrupa && Skalar("SELECT COUNT(*) FROM planiranje.tmpJobs WHERE ID = @j AND StanjeGrupe" + smer + " = @s AND Napomena LIKE @n", "@j", id.Value, "@s", StanjeNajavljeno, "@n", "%" + NapomenaIzNajave + "%") is int nNaj && nNaj > 0)
+            if (!izNajave && id.HasValue && PosaoIzNajave && !parGrupa && Skalar("SELECT COUNT(*) FROM planiranje.tmpJobs WHERE ID = @j AND StanjeGrupe" + smer + " = @s AND Napomena LIKE @n", "@j", id.Value, "@s", StanjeNajavljeno, "@n", "%" + NapomenaIzNajave + "%") is int nNaj && nNaj > 0)
                 Istorija(id.Value, null, "StanjeGrupe" + smer, StanjeNajavljeno, "STIGLA", glavni0.DokId, "DOGADJAJ", PodaciPosla.Skrati("NAJAVA → dokument " + glavni0.Oznaka + " (UID " + m.Uid + ", " + veza + ")", 400));
             var povratak = false;   // v3.2: povratak praznih je grupa 2 (odlazak) – zaglavlje se ne gazi kroz parGrupa
             if (veza.Length > 0 && !veza.StartsWith("ključ", StringComparison.Ordinal)) ishod.Napomene.Add(voz.Listovi.Count + " tovarnih listova → posao " + id + " (" + veza + ")");
@@ -2303,7 +2306,8 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
                                   + " AND Kreirano >= DATEADD(day, -@dana, @t)" + Iz(), "@v", vozC7, "@k", "ref:" + vozC7 + "|%", "@dana", DanaCit7PoVozu, "@t", m.Primljeno)
                            .Select(int.Parse).Distinct().ToList();
                 if (kand.Count == 1) { jobId = kand[0]; c7.Osnov.Add("broj voza " + vozC7 + " iz imena fajla"); }
-                else if (kand.Count > 1)
+                // v3.4.0 (code-review): čekajući CIT 7 (SamoPoVozu, pokušaj uz svaki mail) ne ponavlja INTERNO – javljen je kada je prvi put sačuvan
+                else if (kand.Count > 1 && !c7.SamoPoVozu)
                     ishod.Interno.Add("CIT 7 " + System.IO.Path.GetFileName(c7.Fajl) + ": voz " + vozC7 + " iz imena fajla ima više poslova (" + string.Join(", ", kand) + ") – nije primenjen; proveriti ručno.");
             }
             var kola = z.BrojeviKola.Concat(c7.Veza?.Kola ?? new List<string>()).Distinct().ToList();

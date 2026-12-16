@@ -515,9 +515,10 @@ namespace Saobracaj.Agent.CimProvera.Radionica
         /// v3.4.0 (A10, N21 – UID 3855 dpworld „DISCLAIMER: This email and any files transmitted … The sender shall not be liable …“ → OSTALO_VAZNO 65, R-L514):
         /// početak pravne napomene / disclaimer bloka potpisa (više jezika). Blok počinje oznakom („DISCLAIMER:“, „CONFIDENTIALITY NOTICE:“) ili rečenicom
         /// „Ova poruka / This e-mail / Diese E-Mail …“ koja u istom pasusu govori o poverljivosti ili primaocu.
+        /// Code-review 3.4.0: obične reči kao naslov reda („Avvertenza:“, „Nyilatkozat:“) nisu oznaka napomene – inače bi odsekle događaje ispod.
         /// </summary>
         private static readonly Regex PravnaNapomena = new Regex(
-            @"(?im)^[ \t>*_]*(?:legal\s+)?(?:disclaimer|confidentiality(?:\s+notice)?|confidential(?:ity)?\s+(?:notice|note|warning)|haftungsausschluss|vertraulichkeitshinweis|izjava\s+o\s+odricanju(?:\s+odgovornosti)?|odricanje\s+od\s+odgovornosti|napomena\s+o\s+poverljivosti|jogi\s+nyilatkozat|nyilatkozat|aviz\s+de\s+confiden[tț]ialitate|avvertenza|avviso\s+di\s+riservatezza)\b[ \t*_]*[:\-–]"
+            @"(?im)^[ \t>*_]*(?:legal\s+)?(?:disclaimer|confidentiality(?:\s+notice)?|confidential(?:ity)?\s+(?:notice|note|warning)|haftungsausschluss|vertraulichkeitshinweis|izjava\s+o\s+odricanju(?:\s+odgovornosti)?|odricanje\s+od\s+odgovornosti|napomena\s+o\s+poverljivosti|jogi\s+nyilatkozat|aviz\s+de\s+confiden[tț]ialitate|avviso\s+di\s+riservatezza)\b[ \t*_]*[:\-–]"
             + @"|(?:^|(?<=[.!?]\s))(?:This|The\s+information\s+(?:contained\s+)?in\s+this|Diese|Die\s+in\s+dieser|Ova|Ovaj|Ez\s+az?|Acest|Aceast[aă]|Questo|Questa|Tato|Táto|Ta|Niniejsza)\s+(?:e-?mail(?:-?nachricht)?|message|communication|transmission|nachricht|poruka|e-?po[šs]ta|elektronska\s+poruka|mejl|üzenet|levél|mesaj(?:ul)?|messaggio|zpráva|správa|wiadomo[śs][ćc])\b"
             + @"(?:(?!\n[ \t]*\n)[\s\S]){0,250}?\b(?:confidential|privileged|intended\s+(?:solely\s+|only\s+)?(?:for|recipient)|addressee|vertraulich\w*|Empf[äa]nger|Adressat|poverljiv\w*|povjerljiv\w*|namenjen\w*\s+isklju[čc]ivo|namijenjen\w*\s+isklju[čc]ivo|bizalmas|c[íi]mzett|confiden[țt]ial\w*|destinatar\w*|riservat\w*|destinatari\w*|d[ůu]v[ěe]rn\w*|d[ôo]vern\w*|poufn\w*)"
             + @"|^[ \t]*All\s+business\s+is\s+conducted\s+subject\s+to\b", RegexOptions.Compiled);

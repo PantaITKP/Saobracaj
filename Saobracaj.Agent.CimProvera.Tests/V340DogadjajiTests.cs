@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -145,7 +145,8 @@ namespace Saobracaj.Agent.CimProvera.Tests
                 Assert.IsTrue(dog.Any(d => d.Tip == "ETA"), n);
             }
             // poslovni tekst koji počinje sa „This message …“ / „Ova poruka …“ bez pravne napomene se ne seče
-            foreach (var ok in new[] { "This message contains the CIM for train 284. The train is delayed 2 hours.", "Ova poruka sadrži CIM za voz 284. Voz kasni 2 sata." })
+            foreach (var ok in new[] { "This message contains the CIM for train 284. The train is delayed 2 hours.", "Ova poruka sadrži CIM za voz 284. Voz kasni 2 sata.",
+                                       "Buongiorno,\nAvvertenza: il treno 284F arriverà a Šid alle 15:00.", "Jó napot,\nNyilatkozat: a vonat 15:00-kor érkezik." })   // code-review 3.4.0
                 Assert.AreEqual(ok, IzvlacenjeDogadjaja.BezPravneNapomene(ok), ok);
         }
 
