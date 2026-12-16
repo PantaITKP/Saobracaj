@@ -46,7 +46,7 @@ $cfg = Get-Content $ocekivanoF -Raw -Encoding UTF8 | ConvertFrom-Json
 # v3.3.3 (I): rezultati provere po mailu (nalazi, pecat) iz <izlaz>\_Analiza\<verzija>\rezultati.jsonl
 $rezultati = @(Get-ChildItem (Join-Path $izlaz '_Analiza') -Recurse -Filter rezultati.jsonl -ErrorAction SilentlyContinue | ForEach-Object { Get-Content $_.FullName -Encoding UTF8 } | Where-Object { $_.Trim().Length -gt 0 } | ForEach-Object { $_ | ConvertFrom-Json })
 
-function Vrednost($o, $k) { $p = $o.PSObject.Properties[$k]; if ($p) { $p.Value } else { $null } }
+function Vrednost($o, $k) { if ($null -eq $o) { return $null }; $p = $o.PSObject.Properties[$k]; if ($p) { $p.Value } else { $null } }
 function Jednako($a, $b) {
     if ($null -eq $a -and $null -eq $b) { return $true }
     if ($null -eq $a -or $null -eq $b) { return $false }
@@ -106,6 +106,15 @@ foreach ($s in $stavke) {
             $st = if (($n.Count -gt 0) -ne [bool]$s.nema -and $r.Count -gt 0) { 'OK' } else { 'PALO' }
             if ($st -eq 'PALO') { $palo++ }
             $rez += [pscustomobject]@{ Stavka = $s.naziv; Polje = "nalaz $($s.nalaz)"; Ocekivano = $(if ($s.nema) { 'nema' } else { "$($s.tezina)$(if ($null -ne $s.samo_interno) { ', interno=' + $s.samo_interno })" }); Dobijeno = "$($n.Count) nalaza (mail $($r.Count), listova $($listovi.Count))"; Ishod = $st; Status = $s.status }
+        }
+        # v3.4.0 (F0.3, S2): "rubrika": "r4", "sadrzi": "United Minerals" - tekst rubrike bar jednog lista sadrzi vrednost (velika slova, bez razmaka i . , - /); "nema": true - nijedan
+        if ($s.rubrika) {
+            function Norm($t) { ([string]$t).ToUpperInvariant() -replace '[\s\.,\-/]', '' }
+            $tekstovi = @($listovi | ForEach-Object { $l = $_; $t = [string](Vrednost (Vrednost (Vrednost $l 'rubrike') $s.rubrika) 'tekst'); if ($s.rubrika -eq 'r62') { $t += ' ' + [string](Vrednost $l 'r62') }; $t })
+            $ima = @($tekstovi | Where-Object { (Norm $_).Contains((Norm $s.sadrzi)) }).Count -gt 0
+            $st = if ($r.Count -gt 0 -and $ima -ne [bool]$s.nema) { 'OK' } else { 'PALO' }
+            if ($st -eq 'PALO') { $palo++ }
+            $rez += [pscustomobject]@{ Stavka = $s.naziv; Polje = "rubrika $($s.rubrika)"; Ocekivano = $(if ($s.nema) { "nema $($s.sadrzi)" } else { $s.sadrzi }); Dobijeno = (($tekstovi | ForEach-Object { ([string]$_).Trim() }) -join ' | '); Ishod = $st; Status = $s.status }
         }
         if ($s.pecat) {
             $p = @($listovi | Where-Object { ([string]$_.pecat).StartsWith($s.pecat) })
