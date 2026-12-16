@@ -811,7 +811,23 @@ AND Kreirano >= DATEADD(day, -@dana, SYSDATETIME())" + Iz(), "@j", id, "@v", p.B
             if (m.Provera != null && m.Provera.SamoNijeKp) { ishod.Napomene.Add("događaji iz teksta (" + m.Dogadjaji.Count + ") nisu upisani – nije KP pošiljka"); return; }
             // v3.3.13 (C4, odluka korisnika 14.12. O4: „Kada je posiljalac sa domena @kprevoz.co.rs ne uzima u obzir.“): događaji iz mailova KP-a se ne upisuju
             // (tekst maila ostaje u tmpDokument). Dokumenti, spiskovi i najave iz istih mailova se obrađuju kao i ranije.
-            if (InterniPosiljalacDogadjaja(m.Posiljalac)) { ishod.Napomene.Add("događaji iz teksta (" + m.Dogadjaji.Count + ") nisu upisani – pošiljalac je sa @kprevoz.co.rs (odluka 14.12., O4)"); return; }
+            // v3.4.0 (A6, O10 – odluka 16.12., UID 3525 „ETA Vrsac: 15.12.2026. at 11:00“, R-L510–R-L513): izuzetak – ETA/ETD SA SATOM iz odgovora KP-a u
+            // niti prevoznika (In-Reply-To/References ka mailu čiji pošiljalac nije @kprevoz.co.rs) se upisuje, a posao se određuje samo po niti; ostali
+            // tekst KP-a (i ETA bez sata – UID 3858 „in the morning“) ne
+            var kpUpis = DogadjajiKpOdgovora(m.Posiljalac, m.Prethodni, m.Telo, InterniPosiljalacDogadjaja(m.Posiljalac) ? PosiljaociNiti(m) : null, m.Dogadjaji, out var kpRazlog);
+            if (kpUpis != null && kpUpis.Count == 0) { ishod.Napomene.Add("događaji iz teksta (" + m.Dogadjaji.Count + ") nisu upisani – " + kpRazlog); return; }
+            if (kpUpis == null) { UpisiDogadjajeMaila(m, ishod, false); return; }
+            ishod.Napomene.Add(kpRazlog);
+            var svi = m.Dogadjaji;
+            m.Dogadjaji = kpUpis;
+            try { UpisiDogadjajeMaila(m, ishod, true); }
+            finally { m.Dogadjaji = svi; }
+        }
+
+        /// <summary>v3.4.0 (A6): upis događaja maila; <paramref name="poNiti"/> – odgovor KP-a u niti prevoznika: posao samo iz niti (In-Reply-To/References,
+        /// naslov niti), bez posla iz dokumenata maila, oznake voza, relacije…</summary>
+        private void UpisiDogadjajeMaila(MailZaUpis m, IshodUpisa ishod, bool poNiti)
+        {
             if (Skalar("SELECT OBJECT_ID(N'planiranje.tmpJobsDogadjaj', N'U')") == null)
             {
                 ishod.Napomene.Add("događaji iz teksta (" + m.Dogadjaji.Count + ") nisu upisani – tabela planiranje.tmpJobsDogadjaj ne postoji (OP_918)");
@@ -819,11 +835,11 @@ AND Kreirano >= DATEADD(day, -@dana, SYSDATETIME())" + Iz(), "@j", id, "@v", p.B
             }
             var dokument = Skalar("SELECT MIN(ID) FROM planiranje.tmpDokument WHERE UID = @u AND Sanduce = @s" + Iz(), "@u", m.Uid, "@s", N(m.Sanduce, 200));
             var dokId = dokument == null ? (int?)null : Convert.ToInt32(dokument);
-            var poslovi = Kolona("SELECT DISTINCT JobID FROM planiranje.tmpDokument WHERE UID = @u AND Sanduce = @s AND JobID IS NOT NULL" + Iz(), "@u", m.Uid, "@s", N(m.Sanduce, 200))
+            var poslovi = poNiti ? new List<int?>() : Kolona("SELECT DISTINCT JobID FROM planiranje.tmpDokument WHERE UID = @u AND Sanduce = @s AND JobID IS NOT NULL" + Iz(), "@u", m.Uid, "@s", N(m.Sanduce, 200))
                 .Select(x => (int?)Convert.ToInt32(x)).ToList();
             // v3.1 (3.0.6 tačka 5.5, UID 018/029/045 – ID najave uz isti list kao ranije): posao maila i preko dokumenata ovog maila koji su već primljeni
             // (isti heš – red tmpDokument nosi UID ranijeg maila)
-            if (poslovi.Count == 0 && dokumentiMaila.Count > 0)
+            if (!poNiti && poslovi.Count == 0 && dokumentiMaila.Count > 0)
                 poslovi = Kolona("SELECT DISTINCT JobID FROM planiranje.tmpDokument WHERE ID IN (" + string.Join(",", dokumentiMaila.Distinct()) + ") AND JobID IS NOT NULL" + Iz())
                     .Select(x => (int?)Convert.ToInt32(x)).ToList();
             // v3.0.1 (5): mail bez svog posla (bez dokumenata) – veza redom: nit, ID najave, broj voza / referenca, relacija + datum;
@@ -839,13 +855,17 @@ AND Kreirano >= DATEADD(day, -@dana, SYSDATETIME())" + Iz(), "@j", id, "@v", p.B
             var kandidati = new List<string>();
             if (poslovi.Count == 0)
             {
-                var (jd, vz, kand) = PosaoZaDogadjaje(m);
+                var (jd, vz, kand) = PosaoZaDogadjaje(m, poNiti);
                 if (jd.HasValue) { poslovi.Add(jd); veza = vz; ishod.Napomene.Add("događaji vezani za posao " + jd + " (" + vz + ")"); }
                 else
                 {
-                    kandidati = kand ?? new List<string>(); if (kandidati.Count > 0) ishod.Interno.Add("događaji bez posla – kandidati: " + string.Join("; ", kandidati));
+                    // v3.4.0 (A10, N22 – UID 3855 „Moze li CIM za danasnji SAD-HER 93?“): voz šatla bez posla – kandidat je posao povratka istog šatla
+                    // (HER-SAD93 = 5105) kome grupa 2 još ne postoji; samo predlog u INTERNO, bez vezivanja
+                    var povratak = KandidatiPovratkaSatla(m);
+                    kandidati = kand ?? new List<string>(); if (kandidati.Count > 0) ishod.Interno.Add("događaji bez posla – kandidati: " + string.Join("; ", kandidati.Concat(povratak.Select(x => "povratak istog šatla: " + x + "?"))));
                     // v3.3.11 (X6, UID 3315 / 3317 DB aviso „56535 010 empty train …“): voz bez posla – INTERNO (ranije se događaji tiho nisu vezivali)
-                    else if (NapomenaBezPosla(m.Dogadjaji) is string bez) ishod.Interno.Add(bez);
+                    else if (NapomenaBezPosla(m.Dogadjaji, povratak) is string bez) ishod.Interno.Add(bez);
+                    kandidati.AddRange(povratak.Select(x => x + " – povratak istog šatla"));
                 }
             }
             // v3.3.7 (K18, UID 2496: BROJ_VOZA „006BARNIS26 // Bar – Nis“ vezan za 3477 „007NISBAR26“): oznaka voza maila ima prednost – posao čija je referenca
@@ -883,11 +903,16 @@ AND Kreirano >= DATEADD(day, -@dana, SYSDATETIME())" + Iz(), "@j", id, "@v", p.B
                 d.Kandidati = d.Posao.Length > 0 ? new List<string>() : kandidati;
             }
             if (poslovi.Count == 0) poslovi.Add(null);
-            var red = "Događaji (" + ZaglavljeNapomene(m) + "): " + string.Join("; ", m.Dogadjaji.Select(d => d.Tip + " " + string.Join(" ", new[] { d.MestoTekst, d.VremeTekst, d.VremenskaZona, d.Vrednost }.Where(x => !string.IsNullOrEmpty(x)))));
+            // v3.4.0 (A10, N22 – UID 3855/3856, R-L516): broj voza iz mail-pitanja („Moze li CIM za danasnji SAD-HER 93?“) služi samo za vezu i INTERNO –
+            // ne upisuje se kao događaj voza
+            var zaUpis = m.Dogadjaji.Where(d => !d.IzPitanja).ToList();
+            if (zaUpis.Count < m.Dogadjaji.Count) ishod.Napomene.Add("broj voza iz pitanja (" + string.Join(", ", m.Dogadjaji.Where(d => d.IzPitanja).Select(d => d.Vrednost).Distinct()) + ") se ne upisuje kao događaj (N22)");
+            if (zaUpis.Count == 0) return;
+            var red = "Događaji (" + ZaglavljeNapomene(m) + "): " + string.Join("; ", zaUpis.Select(d => d.Tip + " " + string.Join(" ", new[] { d.MestoTekst, d.VremeTekst, d.VremenskaZona, d.Vrednost }.Where(x => !string.IsNullOrEmpty(x)))));
             var upisano = 0;
             foreach (var jobId in poslovi)
             {
-                foreach (var d in m.Dogadjaji)
+                foreach (var d in zaUpis)
                 {
                     var (tip0, vr0) = TipZaBazu(d);
                     var isti = Skalar(@"SELECT TOP 1 ID FROM planiranje.tmpJobsDogadjaj WHERE ISNULL(JobID, 0) = ISNULL(@j, 0) AND Tip = @t AND ISNULL(Vrednost, '') = @v
@@ -2622,14 +2647,16 @@ GROUP BY t.ID, t.JobID ORDER BY COUNT(*) DESC, t.ID DESC";
         internal const string UputnaSaSpiska = "uputna sa spiska: ";
 
         /// <summary>v3.3.11 (X6): INTERNO za događaje maila koji nisu vezani ni za jedan posao (bez kandidata): broj voza, pozicija ili ETA/ETD; null kada ih nema.</summary>
-        internal static string NapomenaBezPosla(IEnumerable<Radionica.Dogadjaj> dogadjaji)
+        /// v3.4.0 (A10, N22 – UID 3855): <paramref name="kandidatiPovratka"/> – predlog posla povratka istog šatla („posao 5105 (HER-SAD93, grupa 2 još ne postoji)“).
+        internal static string NapomenaBezPosla(IEnumerable<Radionica.Dogadjaj> dogadjaji, IEnumerable<string> kandidatiPovratka = null)
         {
             var l = (dogadjaji ?? Enumerable.Empty<Radionica.Dogadjaj>()).ToList();
             var vozovi = l.Where(d => d.Tip == "BROJ_VOZA" && !string.IsNullOrEmpty(d.Vrednost)).Select(d => d.Vrednost).Distinct().ToList();
             if (vozovi.Count == 0 && !l.Any(d => d.Tip == "POZICIJA" || d.Tip == "ETA" || d.Tip == "ETD")) return null;
             var mesta = l.Where(d => !string.IsNullOrEmpty(d.MestoTekst)).Select(d => d.MestoTekst).Distinct().Take(3).ToList();
+            var kp = (kandidatiPovratka ?? Enumerable.Empty<string>()).Where(x => !string.IsNullOrWhiteSpace(x)).Distinct().ToList();
             return "nema posla za " + (vozovi.Count > 0 ? "voz " + string.Join(", ", vozovi) : "događaje maila") + (mesta.Count > 0 ? " (" + string.Join(", ", mesta) + ")" : "")
-                   + " – događaji nisu vezani ni za jedan posao; proveriti ručno.";
+                   + " – događaji nisu vezani ni za jedan posao" + (kp.Count > 0 ? "; kandidat: " + string.Join("; ", kp) + "? Proveriti ručno." : "; proveriti ručno.");
         }
 
         /// <summary>v3.4.0 (P1): razlog zašto teretnica drugog posla NIJE ranija verzija spiska ovog maila (drugi obrt / drugi smer / druga Stanica2), ili null.</summary>
