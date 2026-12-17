@@ -19,6 +19,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "GanttChart", "GanttChart\Ga
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Saobracaj.Agent.CimProvera.Jezgro", "Saobracaj.Agent.CimProvera.Jezgro\Saobracaj.Agent.CimProvera.Jezgro.csproj", "{6882E672-429D-4CBC-8EE5-0F5C3CE6307C}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Saobracaj.KpKlijent", "Saobracaj.KpKlijent\Saobracaj.KpKlijent.csproj", "{7DACCACE-2DFC-4567-B80A-E8B55AA3B655}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -125,6 +127,18 @@ Global
 		{6882E672-429D-4CBC-8EE5-0F5C3CE6307C}.Release|x64.Build.0 = Release|Any CPU
 		{6882E672-429D-4CBC-8EE5-0F5C3CE6307C}.Release|x86.ActiveCfg = Release|Any CPU
 		{6882E672-429D-4CBC-8EE5-0F5C3CE6307C}.Release|x86.Build.0 = Release|Any CPU
+		{7DACCACE-2DFC-4567-B80A-E8B55AA3B655}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{7DACCACE-2DFC-4567-B80A-E8B55AA3B655}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{7DACCACE-2DFC-4567-B80A-E8B55AA3B655}.Debug|x64.ActiveCfg = Debug|x64
+		{7DACCACE-2DFC-4567-B80A-E8B55AA3B655}.Debug|x64.Build.0 = Debug|x64
+		{7DACCACE-2DFC-4567-B80A-E8B55AA3B655}.Debug|x86.ActiveCfg = Debug|x86
+		{7DACCACE-2DFC-4567-B80A-E8B55AA3B655}.Debug|x86.Build.0 = Debug|x86
+		{7DACCACE-2DFC-4567-B80A-E8B55AA3B655}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{7DACCACE-2DFC-4567-B80A-E8B55AA3B655}.Release|Any CPU.Build.0 = Release|Any CPU
+		{7DACCACE-2DFC-4567-B80A-E8B55AA3B655}.Release|x64.ActiveCfg = Release|x64
+		{7DACCACE-2DFC-4567-B80A-E8B55AA3B655}.Release|x64.Build.0 = Release|x64
+		{7DACCACE-2DFC-4567-B80A-E8B55AA3B655}.Release|x86.ActiveCfg = Release|x86
+		{7DACCACE-2DFC-4567-B80A-E8B55AA3B655}.Release|x86.Build.0 = Release|x86
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

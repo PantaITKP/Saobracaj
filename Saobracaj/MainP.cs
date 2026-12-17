@@ -34,6 +34,7 @@ namespace Saobracaj
             InitializeComponent();
             Korisnik = Logovan;
             PrimeniNoviIzgled();
+            PoveziKpServer();
         }
 
         private void toolStripButton1_Click(object sender, EventArgs e)

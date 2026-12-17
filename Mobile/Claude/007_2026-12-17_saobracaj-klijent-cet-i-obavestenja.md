@@ -149,6 +149,18 @@ Saobracaj **ne šalje push i ne piše logiku četa**. To radi server; Saobracaj 
 **Razvoj na drugom računaru:** Visual Studio 2022/2026 sa komponentom „.NET Framework 4.8 targeting pack” (u VS 2026 je podrazumevano). Bez Visual Studio-a: „.NET Framework 4.8 Developer Pack”. Korisnicima treba samo .NET Framework 4.8 runtime (Windows 10 1903+ i Windows 11 ga već imaju).
 Napomena za novi worktree: `packages\` nije u git-u – `MSBuild Saobracaj.sln -t:restore -p:RestorePackagesConfig=true`, i kopija `Saobracaj\SqlServerTypes\x86|x64`.
 
+### Faza 2: prijava na server
+
+- Nova biblioteka **`Saobracaj.KpKlijent`** (SDK-stil, `net48`, PackageReference): sav kod za server je ovde, a glavna aplikacija je referencira (`ProjectReference`). Agenti i `Saobracaj.Common` je ne vide.
+  - `KpPodesavanja` – `KpServer:Enabled/BaseUrl/TimeoutSeconds` iz `App.config`; `Lozinke.config` pored exe-a ima prednost (tu se lokalno uključuje, van git-a). Neispravan `BaseUrl` = isključeno.
+  - `KpApi` – `login`, `refresh`, `logout`, `counts`, `web-session`, `chat/users/{u}`; timeout iz podešavanja; mrežna greška = „server nedostupan” bez izuzetka.
+  - `KpTokenSkladiste` – refresh token samo kroz DPAPI (`CurrentUser`, uz entropiju) u `%LOCALAPPDATA%\Saobracaj\kp-token.bin`; access token samo u memoriji; lozinka se ne čuva nigde (samo u memoriji tekuće sesije, za ponovni login kad refresh vrati 401, ugovor 2.2).
+  - `KpSesija` – pozadinska petlja (30 s kad server ne odgovara, 60 s kad radi), obnova tokena 2 min pre isteka ili posle 401, samo jedna nit istovremeno (`SemaphoreSlim`); 401/403 pri prijavi = bez novih pokušaja do sledeće prijave u Saobracaj; token iz ranijeg pokretanja (npr. posle pada) se pri pokretanju opoziva (`logout`).
+  - `KpLog` – `%LOCALAPPDATA%\Saobracaj\Logs\KpServer-yyyyMMdd.log`: samo opis, HTTP status i poruka servera, naziv izuzetka; nikad lozinka ni token.
+- `Sifarnici\frmLogovanje.cs`: posle uspešne prijave (oba postojeća puta, `Click` i `Enter`) `PrijaviNaKpServer` → `KpSesija.Pokreni(korisnik, lozinka, glavniProzor)`; ponovni poziv za istog korisnika ništa ne radi (forma prijave ume da otvori dva glavna prozora).
+- `MainP.KpServer.cs` (novi deo `MainP`): kad se zatvori poslednji glavni prozor, `logout` (najviše 3 s čekanja), brisanje tokena; isto pri `Application.ApplicationExit`.
+- Paketi glavne aplikacije podignuti na verzije koje traži SignalR 10.0.16 (inače bi u bin ostale stare i SignalR ne bi radio): System.Text.Json 6.0.2 → 10.0.16, Microsoft.Bcl.AsyncInterfaces 6.0.0 → 10.0.16, System.Text.Encodings.Web 6.0.0 → 10.0.16, System.Diagnostics.DiagnosticSource 6.0.0 → 10.0.16, System.Threading.Channels 8.0.0 → 10.0.16, System.Memory 4.6.0 → 4.6.3, System.Buffers 4.6.0 → 4.6.1, System.Numerics.Vectors 4.6.0 → 4.6.1, System.Runtime.CompilerServices.Unsafe 6.1.0 → 6.1.2, System.Threading.Tasks.Extensions 4.5.4 → 4.6.3, System.ValueTuple 4.5.0 → 4.6.2, novi System.IO.Pipelines 10.0.16; binding redirect-i u `App.config` prema tim verzijama (redirect za System.Text.Encodings.Web je ranije pokazivao na 4.0.5.1, a u bin je bila 6.0 – sada je tačan).
+
 ## Testiranje
 
 _(popunjava Claude Code)_

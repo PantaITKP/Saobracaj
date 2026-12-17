@@ -74,6 +74,7 @@ namespace Saobracaj.Sifarnici
                     user = myString;
                     MainP mainf = new MainP(cboKorisnik.Text, 1);
                     mainf.Show();
+                    PrijaviNaKpServer(mainf);
                 }
                 else
                 {
@@ -108,13 +109,27 @@ namespace Saobracaj.Sifarnici
                     user = myString;
                     MainP mainf = new MainP(cboKorisnik.Text, 1);
                     mainf.Show();
-                    
+                    PrijaviNaKpServer(mainf);
                 }
                 else
                 {
                     MessageBox.Show("Nije ispravno uneta lozinka");
                     return;
                 }
+            }
+        }
+
+        // Čet i obaveštenja (dorada mobile 007): istim imenom i lozinkom, u pozadini, samo kad je KpServer:Enabled = true.
+        // Neuspeh servera ne utiče na rad u Saobracaju; lozinka ostaje samo u memoriji (za obnovu sesije).
+        private void PrijaviNaKpServer(MainP glavni)
+        {
+            try
+            {
+                Saobracaj.KpKlijent.KpSesija.Instanca.Pokreni(cboKorisnik.Text, txtPassword.Text, glavni);
+            }
+            catch (Exception ex)
+            {
+                Saobracaj.KpKlijent.KpLog.Zapisi("Pokretanje veze sa serverom: " + Saobracaj.KpKlijent.KpLog.Opis(ex));
             }
         }
 
