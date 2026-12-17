@@ -303,5 +303,22 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.IsFalse(Saobracaj.Agent.CimProvera.Pravila.Motor.SlabaR62ZaKopiju(puna));
             Assert.IsFalse(Saobracaj.Agent.CimProvera.Pravila.Motor.SlabaR62ZaKopiju(digitalna), "tekst PDF-a: r62 je pročitana kako piše");
         }
+
+        [TestMethod, TestCategory("V350")]
+        public void RL563_slika_iz_tela_maila_i_sigurna_ne_lista_nisu_sken_niske_pouzdanosti()
+        {
+            // arhiva: „image004.png“ (1,7 MB, 1 reč), „png-img-bab67d03-….png“ – mail na ručnu proveru samo zbog slike iz potpisa
+            var slika = new KlasaStrane { Klasa = Klasifikator.Slika, Sigurna = true, Ocena = 0.75 };
+            var velika = new Saobracaj.Agent.CimProvera.Prilozi.Prilog { Naziv = "RE_ x.eml/image004.png", Sadrzaj = new byte[1700 * 1024] };
+            var foto = new Saobracaj.Agent.CimProvera.Prilozi.Prilog { Naziv = "76287.jpg", Sadrzaj = new byte[383 * 1024] };
+            var mala = new Saobracaj.Agent.CimProvera.Prilozi.Prilog { Naziv = "76287.jpg", Sadrzaj = new byte[20 * 1024] };
+            Assert.IsTrue(LokalniCitac.NiskaBezZnacajaZaList(slika, velika));
+            Assert.IsTrue(LokalniCitac.SlikaIzTelaMaila("png-img-bab67d03-6618-4f60-8164-bd077e63696e.png"));
+            Assert.IsFalse(LokalniCitac.NiskaBezZnacajaZaList(slika, foto), "priložena fotografija (može biti CIM) ostaje znak");
+            Assert.IsTrue(LokalniCitac.NiskaBezZnacajaZaList(slika, mala));
+            Assert.IsFalse(LokalniCitac.NiskaBezZnacajaZaList(new KlasaStrane { Klasa = Klasifikator.Ostalo, Sigurna = false }, velika), "OSTALO bez znakova ostaje");
+            Assert.IsTrue(LokalniCitac.NiskaBezZnacajaZaList(new KlasaStrane { Klasa = Klasifikator.Faktura, Sigurna = true }, foto));
+            Assert.IsFalse(LokalniCitac.NiskaBezZnacajaZaList(new KlasaStrane { Klasa = Klasifikator.Faktura, Sigurna = false }, foto));
+        }
     }
 }
