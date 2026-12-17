@@ -112,6 +112,37 @@ namespace Saobracaj.Agent.CimProvera.Baza
         internal const string StaniceSql = @"SELECT ID, Naziv, ISNULL(CAST(GranicniPrelaz AS int), 0), ISNULL(Kod, ''), ISNULL(UIC, ''), ISNULL(Drzava, ''), DuplikatOd, IzvorniID, CAST(Aktivna AS int), ISNULL(CAST(Granicna AS int), 0)
 FROM planiranje.OP_Stanice";
 
+        /// <summary>v3.5.0 (Q2): zamenljiv fajl pravila\stanice_kanonske.csv (OdID;DoID;Napomena) – stanica OdID se upisuje kao DoID.</summary>
+        internal static string FajlKanonskih = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory ?? "", "pravila", "stanice_kanonske.csv");
+
+        /// <summary>v3.5.0 (Q2): parovi OdID → DoID iz fajla; bez fajla ili sa neispravnim redom – prazno / red se preskače (upozorenje u logu).</summary>
+        internal static Dictionary<int, int> KanonskeStanice(string fajl, Log log = null)
+        {
+            var d = new Dictionary<int, int>();
+            try
+            {
+                if (string.IsNullOrEmpty(fajl) || !System.IO.File.Exists(fajl)) return d;
+                foreach (var red in System.IO.File.ReadAllLines(fajl))
+                {
+                    var p = red.Split(';');
+                    if (p.Length < 2 || !int.TryParse(p[0].Trim(), out var od) || !int.TryParse(p[1].Trim(), out var dok) || od == dok) continue;
+                    d[od] = dok;
+                }
+            }
+            catch (Exception ex) { log?.Upozorenje("  kanonske stanice (" + fajl + ") nisu pročitane: " + ex.Message); }
+            return d;
+        }
+
+        /// <summary>v3.5.0 (Q2): naziv, šifra i UIC stanice OdID vode na DoID (isti zapis dobija ID DoID); OdID je duplikat DoID za par poslova; sinonimi na OdID vode na DoID.</summary>
+        internal static void PrimeniKanonske(Sifarnici s, Dictionary<int, int> kan)
+        {
+            foreach (var st in s.Stanice) if (kan.TryGetValue(st.Id, out var g)) st.Id = g;
+            foreach (var sn in s.Sinonimi) if (sn.Tip == "STANICA" && kan.TryGetValue(sn.CiljniId, out var g)) sn.CiljniId = g;
+            foreach (var k in s.Duplikati.Keys.ToList()) if (kan.TryGetValue(s.Duplikati[k], out var g)) s.Duplikati[k] = g;
+            foreach (var k in s.StaroUNovo.Keys.ToList()) if (kan.TryGetValue(s.StaroUNovo[k], out var g)) s.StaroUNovo[k] = g;
+            foreach (var kv in kan) s.Duplikati[kv.Key] = kv.Value;
+        }
+
         public static Sifarnici Ucitaj(SqlConnection c, Log log, SqlTransaction tx = null, string prefiks = null)
         {
             var s = new Sifarnici();
@@ -164,6 +195,9 @@ FROM planiranje.OP_Stanice";
             foreach (var (naziv, cilj) in duplikati)
                 if (!s.Sinonimi.Any(x => x.Tip == "STANICA" && x.Tekst == Slicnost.Stanica(naziv)))
                     s.Sinonimi.Add(new SinonimZapis { Tip = "STANICA", Tekst = Slicnost.Stanica(naziv), CiljniId = cilj });
+            // v3.5.0 (Q2, odluka 17.12. 08:18): kanonske stanice iz zamenljivog fajla (384, 1525 → 1572 Kukujevci - Erdevik); dbo.stanice se ne menja
+            var kan = KanonskeStanice(FajlKanonskih, log);
+            if (kan.Count > 0) PrimeniKanonske(s, kan);
             // učestalost: samo čitanje postojećih tabela; bez prava (OP_913) se preskače – duplikati se tada biraju po šifri i ID-u
             try
             {

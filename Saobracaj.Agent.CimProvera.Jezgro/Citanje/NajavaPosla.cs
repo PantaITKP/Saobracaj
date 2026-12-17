@@ -59,7 +59,8 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             // v3.3.9 (V13, UID 3090 „AM03 LOADING INSTRUCTIONS“: „loading date: 17/12“) – datum utovara (dan/mesec, godina iz datuma maila)
             ("utovar", new Regex(@"\b(loading date|date of loading|data di carico|verladedatum|datum utovara|datum ukrcaja)\b")),
             ("nhm", new Regex(@"^(nhm|goods|roba)\b")),
-            ("predaja", new Regex(@"\b(predvideni datum i vrijeme predaje|predvideni datum i vreme predaje|planned handover|datum predaje|eta)\b")),
+            // v3.5.0 (A4.1, UID 3880 GP Rail: „PLANNED HANDOVER OF / PREDVIĐENA PREDAJA / TRAIN ON …….AT | 20.12.2026. 23:00“)
+            ("predaja", new Regex(@"\b(predvideni datum i vrijeme predaje|predvideni datum i vreme predaje|planned handover|datum predaje|eta|predvidena predaja|train on( at)?|dana u sati)\b")),
             ("mesto", new Regex(@"\b(kolodvor primopredaje|stanica primopredaje|stanica predaje|handover station|ubergabebahnhof)\b")),
             ("odgovor", new Regex(@"\b(datum sat i broj vlaka|date time and train number)\b")),
         };
@@ -149,6 +150,39 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             return s;
         }
 
+        /// <summary>
+        /// v3.5.0 (A4.1, UID 3880): tekst Word/PDF formulara sa kolonama razdvojenim sa 3+ razmaka ili tabom („OTPREMNI KOLODVOR   STATION OF DESPATCH   Polesella“)
+        /// → redovi „natpis | … | vrednost“ kao kod Excel obrasca; tačkice za popunjavanje („…….“) se uklanjaju.
+        /// </summary>
+        internal static string KoloneUTabelu(string tekst)
+        {
+            var redovi = new List<string>();
+            foreach (var r0 in (tekst ?? "").Replace("\r", "").Split('\n'))
+            {
+                var r = Regex.Replace(r0, @"[.…]{2,}", " ").Trim();
+                if (r.Length == 0) continue;
+                var delovi = Regex.Split(r, @"\t+|\s{3,}").Select(x => x.Trim()).Where(x => x.Length > 0).ToList();
+                redovi.Add(delovi.Count > 1 ? string.Join(" | ", delovi) : r);
+            }
+            return string.Join("\n", redovi);
+        }
+
+        /// <summary>v3.5.0 (A4.1): prazna polja stavke se popunjavaju iz druge stavke istog dokumenta (ništa se ne prepisuje).</summary>
+        internal static void Dopuni(StavkaNajave s, StavkaNajave iz)
+        {
+            if (s == null || iz == null) return;
+            if (s.Od.Length == 0 && s.Do.Length == 0 && iz.ImaRelaciju) { s.Od = iz.Od; s.Do = iz.Do; s.OdDrzava = iz.OdDrzava; s.DoDrzava = iz.DoDrzava; }
+            if (!s.Predaja.HasValue && iz.Predaja.HasValue) { s.Predaja = iz.Predaja; s.PredajaBezSata = iz.PredajaBezSata; }
+            if (s.Voz.Length == 0) s.Voz = iz.Voz;
+            if (!s.BrojKola.HasValue) s.BrojKola = iz.BrojKola;
+            if (!s.BrutoT.HasValue) s.BrutoT = iz.BrutoT;
+            if (!s.DuzinaM.HasValue) s.DuzinaM = iz.DuzinaM;
+            if (s.Primalac.Length == 0) s.Primalac = iz.Primalac;
+            if (s.Put.Length == 0) s.Put = iz.Put;
+            if (s.Nhm.Length == 0) s.Nhm = iz.Nhm;
+            if (s.MestoPredaje.Length == 0) s.MestoPredaje = iz.MestoPredaje;
+        }
+
         /// <summary>Predmet obrasca („Predmet / Subject:“ i red ispod) – izmena / otkaz.</summary>
         private static string PredmetObrasca(string tekst)
         {
@@ -231,6 +265,34 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             if (Regex.IsMatch(v, @"^\d{1,3}(\.\d{3})+$")) v = v.Replace(".", "");
             else v = v.Replace(",", ".");
             return decimal.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out var x) ? x : (decimal?)null;
+        }
+
+        /// <summary>
+        /// v3.5.0 (A4.2, N26 – UID 3916 „Aviso next Surcin Train (SURC017)“: „Next week we will have the next train to Surcin … ETA Sturovo / ETA Subotica /
+        /// ETA Surcin“ → „nema stanice ni granice u Srbiji (? → ?)“): mesta iz teksta najave bez natpisa „od/do“ – redovi „ETA X“ redom puta i izričito odredište
+        /// („train to X“, „next X train“, „vlak za X“). Vraća (mesta redom, odredište ili ""). Čista funkcija – stanicu i državu proverava pozivalac.
+        /// </summary>
+        internal static (List<string> mesta, string odrediste) MestaIzTeksta(string telo, string naslov)
+        {
+            var mesta = new List<string>();
+            void Dodaj(string m0)
+            {
+                var m = Regex.Replace(m0 ?? "", @"\s+", " ").Trim(' ', '.', ',', ':', '-', '–', '(', ')');
+                m = Regex.Replace(m, @"(?i)\s+(KP|CER|HU|RS|SRB|gr\.?|train|vlak|voz)$", "").Trim();
+                if (m.Length < 3 || Regex.IsMatch(m, @"(?i)^(the|next|week|train|wagons?|kp|cer|to|at|on|in|and|please|time)$")) return;
+                if (!mesta.Any(x => string.Equals(TekstUtil.Kljuc(x), TekstUtil.Kljuc(m), StringComparison.Ordinal))) mesta.Add(m);
+            }
+            var novo = Regex.Split(telo ?? "", @"(?im)^\s*(from|od|von|šalje|salje|sent|-{3,}\s*original)\s*:").First();
+            foreach (Match x in Regex.Matches(novo, @"(?im)^\s*ETA\s*(?:[:\-]\s*)?(?:in\s+|at\s+|u\s+)?(?<m>\p{L}[\p{L}\-]+(?:[ \t]+\p{L}[\p{L}\-]+)?)[ \t]*(?=\r?$|[:,(]|[ \t]+\d)"))
+                Dodaj(x.Groups["m"].Value);
+            var odr = "";
+            foreach (var t in new[] { novo, naslov ?? "" })
+            {
+                var o = Regex.Match(t, @"(?i)\b(?:train|vlak|voz|zug)\s+(?:to|za|nach|do)\s+(?<m>\p{L}[\p{L}\-]+)");
+                if (!o.Success) o = Regex.Match(t, @"(?i)\bnext\s+(?<m>\p{L}[\p{L}\-]+)\s+train\b");
+                if (o.Success && odr.Length == 0) { odr = o.Groups["m"].Value; Dodaj(odr); }
+            }
+            return (mesta, odr);
         }
 
         /// <summary>Delovi prevoznog puta / mesta predaje („Bogojevo/Erdut“, „Šid / Tovarnik“, „Erdut GR./Bogojevo“).</summary>

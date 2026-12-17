@@ -755,6 +755,8 @@ WHERE d.Primljeno IS NOT NULL AND (d.ID IN (SELECT t.DokumentID FROM planiranje.
                    + " Napomena = LEFT(@n + CASE WHEN ISNULL(Napomena, N'') = N'' THEN N'' ELSE NCHAR(10) + Napomena END, 2000)"
                    + (ImaKolonu("tmpJobs", "PripojenPoslu") ? ", PripojenPoslu = @k" : "") + ", Izmenjeno = SYSDATETIME(), Izmenio = @kor WHERE ID = @d",
                 "@s", StanjePripojen, "@k", keep, "@d", drop, "@n", "Pripojen poslu " + keep + ", " + vreme + " (povratak tranzita → grupa 2): " + PodaciPosla.Skrati(opis, 300), "@kor", Korisnik);
+            // v3.5.0 (A4.6, N31 - 6713 -> 6315 -> 4052): poslovi ranije pripojeni poslu koji se sada pripaja idu na krajnji posao
+            PreusmeriPripojene(drop, keep);
             var nap = NapomenaRedovi(k["Napomena"] as string, new[] { "Spojen sa tranzitom " + drop + " (povratak, grupa 2): " + opis });
             if (nap != null) Izvrsi("UPDATE planiranje.tmpJobs SET Napomena = @n WHERE ID = @id", "@n", nap, "@id", keep);
             Istorija(keep, null, null, null, null, null, "PAR_GRUPA", PodaciPosla.Skrati("tranzit " + drop + " (povratak) pripojen poslu " + keep + " kao grupa 2: " + opis + "; posao " + drop + " je zatvoren (" + StanjePripojen + "), nije obrisan", 400));
@@ -1009,6 +1011,8 @@ WHERE d.Primljeno IS NOT NULL AND (d.ID IN (SELECT t.DokumentID FROM planiranje.
                    + " Napomena = LEFT(@n + CASE WHEN ISNULL(Napomena, N'') = N'' THEN N'' ELSE NCHAR(10) + Napomena END, 2000)"
                    + (ImaKolonu("tmpJobs", "PripojenPoslu") ? ", PripojenPoslu = @k" : "") + ", Izmenjeno = SYSDATETIME(), Izmenio = @kor WHERE ID = @d",
                 "@s", StanjePripojen, "@k", keep, "@d", drop, "@n", "Pripojen poslu " + keep + ", " + vreme + " (grupa " + g + "): " + PodaciPosla.Skrati(opis, 300), "@kor", Korisnik);
+            // v3.5.0 (A4.6, N31 - 6713 -> 6315 -> 4052): poslovi ranije pripojeni poslu koji se sada pripaja idu na krajnji posao
+            PreusmeriPripojene(drop, keep);
             var nap = NapomenaRedovi(k["Napomena"] as string, new[] { "Spojen sa poslom " + drop + " (grupa " + g + "): " + opis });
             if (nap != null) Izvrsi("UPDATE planiranje.tmpJobs SET Napomena = @n WHERE ID = @id", "@n", nap, "@id", keep);
             Istorija(keep, null, null, null, null, null, "PAR_GRUPA", PodaciPosla.Skrati("posao " + drop + " (grupa " + g + ") pripojen poslu " + keep + ": " + opis + "; posao " + drop + " je zatvoren (" + StanjePripojen + "), nije obrisan", 400));

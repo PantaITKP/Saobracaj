@@ -57,6 +57,11 @@ namespace Saobracaj.Agent.CimProvera.Radionica
                 {
                     ["prilozi"] = new JArray(ishod.OpisPriloga), ["preskoceno"] = new JArray(ishod.Preskoceno), ["nisu_procitani"] = new JArray(ishod.NisuProcitani), ["api_odbacene"] = new JArray(ishod.ApiOdbacene),
                     ["neprepoznati"] = new JArray(ishod.Neprepoznati), ["niska_pouzdanost"] = new JArray(ishod.NisaPouzdanost),
+                    // v3.5.0 (D3.1): jedinstveni klasifikator – klasa, ocena i razlozi po strani
+                    ["klase"] = new JArray(ishod.Klase.Select(k => new JObject
+                    {
+                        ["fajl"] = System.IO.Path.GetFileName((k.Fajl ?? "").Split('/').Last()), ["strana"] = k.Strana, ["klasa"] = k.Klasa, ["ocena"] = k.Ocena, ["sigurna"] = k.Sigurna, ["razlozi"] = new JArray(k.Razlozi),
+                    })),
                     ["dokumenti"] = new JArray((ishod.Provera?.Dokumenti ?? new List<Dokument>()).Select(d => new JObject
                     {
                         ["fajl"] = d.Fajl, ["tip"] = d.Tip, ["strane"] = new JArray(d.Strane), ["opis"] = d.Opis ?? "", ["izvor"] = d.Izvor ?? "", ["iz_dosijea"] = d.IzDosijea,

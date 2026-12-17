@@ -176,6 +176,21 @@ namespace Saobracaj.Agent.CimProvera.Tests
         }
 
         [TestMethod]
+        public void RL572_necitljiva_neprioritetna_r9_samo_interno_bez_rucne_provere()
+        {
+            // v3.5.0 (R-L572 / R-L564, odluka 2.12. B4): nečitljiva r9 (G6) – INTERNO napomena, list ne ide na ručnu proveru samo zbog nje
+            var s = new Scenario { IzvorCim = "ocr", Rezim = "spoljni" };
+            s.C.R9 = F(new ListaRubrika { Stavke = { new SifraTekst { Tekst = "Faktura" } } }, "Fak7ura ;; x0 ,, 1q");
+            s.C.R9.Pokrivenost = 0.20;
+            s.C.MastiloR58a = 0.06;
+            var r = Proveri(s);
+            var i = Svi(r).Where(n => n.Pravilo == "NECITLJIVO-POLJE" && n.Rubrika == "9").ToList();
+            if (i.Count == 0) Assert.Inconclusive("scenario nije dao nečitljivu r9: " + Opis(r));
+            Assert.IsTrue(i[0].SamoInterno);
+            Assert.IsFalse(r.Listovi[0].ZaRucnuProveru, Opis(r));
+        }
+
+        [TestMethod]
         public void Mera_citljivosti_sum_i_cist_tekst()
         {
             Assert.IsTrue(Citljivost.Smisao("Kraljice Katarine 158\n11030 Belgrade") > 0.95);

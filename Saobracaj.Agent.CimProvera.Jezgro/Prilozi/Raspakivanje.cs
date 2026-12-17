@@ -116,9 +116,14 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
                 return rez;
             }
 
-            preskoceno.Add(naziv + " (tip fajla se ne proverava)");
+            // v3.5.0 (D3.2): video se ne čita – izričit razlog u ANALIZA.md (ranije samo „tip fajla se ne proverava“)
+            preskoceno.Add(naziv + (JeVideo(naziv) ? " (video – ne čita se, D3.2)" : " (tip fajla se ne proverava)"));
             return rez;
         }
+
+        /// <summary>v3.5.0 (D3.2): video prilog po ekstenziji (.mp4, .mov, .avi, .mkv, .wmv, .3gp, .m4v, .webm).</summary>
+        internal static bool JeVideo(string naziv) =>
+            System.Text.RegularExpressions.Regex.IsMatch(naziv ?? "", @"(?i)\.(mp4|mov|avi|mkv|wmv|3gp|m4v|webm|mpe?g)$");
 
         /// <summary>
         /// Registar R-L215 (UID 1719: priložena poruka „35 80 4956 470-3 Novi Sad --> …“ – „Illegal characters in path“ u obradi): ime priloga iz maila
