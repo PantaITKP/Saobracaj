@@ -17,7 +17,7 @@ namespace Saobracaj.KpKlijent
 
     // Jedna sesija prema serveru kPrevozKP po pokretanju Saobracaja. Sve radi u pozadini: nijedna greška servera
     // ne prikazuje prozor i ne blokira rad (integracija-saobracaj.md, poglavlje 6).
-    public sealed class KpSesija
+    public sealed partial class KpSesija
     {
         public static readonly KpSesija Instanca = new KpSesija();
 
@@ -98,6 +98,10 @@ namespace Saobracaj.KpKlijent
                 drugiKorisnik = prekid != null;
             }
             if (drugiKorisnik) OdjaviSinhrono();
+
+            // Windows obaveštenja: klik otvara ugrađeni prozor; obaveštenja ranije sesije se uklanjaju.
+            KpWindowsObavestenja.Pripremi();
+            KpWindowsObavestenja.UkloniSve();
 
             lock (brava)
             {
@@ -313,7 +317,9 @@ namespace Saobracaj.KpKlijent
             if (o.Uspeh && o.Podaci != null)
             {
                 PostaviBrojeve(o.Podaci.ChatUnread, o.Podaci.NotificationsUnread);
-                PostaviStanje(KpStanje.Povezano, "");
+                // Kružići su u boji samo dok radi i veza sa hubom (ugovor 4.3: dok nema veze, ikonice su sive).
+                if (HubPovezan) PostaviStanje(KpStanje.Povezano, "");
+                else PostaviStanje(KpStanje.Nedostupno, "Povezivanje sa serverom…");
             }
             else if (o.Nedostupan)
             {
@@ -381,17 +387,6 @@ namespace Saobracaj.KpKlijent
             lock (brava) kontekst = ui;
             SendOrPostCallback c = _ => { try { akcija(); } catch (Exception ex) { KpLog.Zapisi("UI: " + KpLog.Opis(ex)); } };
             if (kontekst != null) kontekst.Post(c, null); else c(null);
-        }
-
-        // Faza 4 (SignalR): u Fazi 2 nema događaja, brojevi se osvežavaju na 60 s.
-        private Task<bool> PoveziDogadjajeAsync(CancellationToken ct)
-        {
-            return Task.FromResult(false);
-        }
-
-        private Task ZaustaviDogadjajeAsync()
-        {
-            return Task.FromResult(0);
         }
     }
 }

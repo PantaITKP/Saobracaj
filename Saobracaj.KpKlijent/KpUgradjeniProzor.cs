@@ -64,6 +64,17 @@ namespace Saobracaj.KpKlijent
             Controls.Add(poruka);
             Controls.Add(ponovo);
             Controls.Add(link);
+            // Stranica označava pročitano tek kad ima fokus (document.hasFocus), pa fokus ide u WebView2 čim je prozor aktivan.
+            Activated += (s, e) => FokusUStranicu();
+        }
+
+        private void FokusUStranicu()
+        {
+            try
+            {
+                if (pregledac != null && pregledac.Visible && !pregledac.IsDisposed) pregledac.Focus();
+            }
+            catch { }
         }
 
         public static string ReturnUrl(KpVrstaProzora vrsta, string upit)
@@ -95,6 +106,13 @@ namespace Saobracaj.KpKlijent
         {
             KpUgradjeniProzor p;
             return Otvoreni.TryGetValue(vrsta, out p) && !p.IsDisposed && p.Visible;
+        }
+
+        public static bool JeAktivan(KpVrstaProzora vrsta)
+        {
+            KpUgradjeniProzor p;
+            return Otvoreni.TryGetValue(vrsta, out p) && !p.IsDisposed && p.Visible && Form.ActiveForm == p
+                && p.WindowState != FormWindowState.Minimized;
         }
 
         // Posle odjave: brisanje kolačića (3.5) i zatvaranje svih ugrađenih prozora.
@@ -165,6 +183,7 @@ namespace Saobracaj.KpKlijent
                 w.WebMessageReceived += PorukaStranice;
                 w.NavigationCompleted += (s, e) =>
                 {
+                    if (e.IsSuccess && Form.ActiveForm == this) FokusUStranicu();
                     if (!e.IsSuccess && e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled)
                     {
                         KpLog.Zapisi("Ugradjena stranica nije ucitana: " + e.WebErrorStatus);

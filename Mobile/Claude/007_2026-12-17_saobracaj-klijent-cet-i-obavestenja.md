@@ -168,6 +168,18 @@ Napomena za novi worktree: `packages\` nije u git-u – `MSBuild Saobracaj.sln -
 - `Saobracaj.KpKlijent\KpUgradjeniProzor.cs`: WebView2 prozor `/embed/chat` i `/embed/obavestenja` preko jednokratnog koda (`web-session` neposredno pre `Navigate`), jedan prozor po vrsti (ponovni klik ga aktivira), 900×600, promenljive veličine. Folder podataka `%LOCALAPPDATA%\Saobracaj\WebView2`; kolačići se brišu pri svakom otvaranju (ulaz je uvek preko novog koda) i pri odjavi. Navigacija samo na `BaseUrl`, ostalo i `target=_blank` u podrazumevani browser. Poruke stranice: `kp-chat-unread`, `kp-notifications-unread` (kružići), `kp-auth-expired` (nov kod, najviše jednom u 30 s), `kp-ready`; Saobracaj šalje `kp-open-chat` / `kp-open-notification` kad je prozor već otvoren.
 - Bez WebView2 Runtime-a: poruka u prozoru i link na Evergreen instalaciju, bez pada; bez servera: „Server nije dostupan.” i dugme „Pokušaj ponovo”.
 - `WebView2Loader.dll` (x86 i x64) ide u `runtimes\win-*\native` pored exe-a (stavke biblioteke sa `CopyToOutputDirectory`).
+- Stranica četa označava pročitano tek kad ima fokus (`document.hasFocus()`), pa prozor pri aktiviranju i posle učitavanja prebacuje fokus u WebView2.
+
+### Faza 4: SignalR i Windows obaveštenja
+
+- `Microsoft.AspNetCore.SignalR.Client` **10.0.16** (cilj `net462`, radi na 4.8; isti paket i verzija kao u ugovoru). Sve zavisnosti (Microsoft.Extensions.*, System.Net.ServerSentEvents, Microsoft.Bcl.TimeProvider …) RAR kopira iz bin-a biblioteke u bin aplikacije.
+- `KpSesija.Dogadjaji.cs`: hub `BaseUrl/hubs/chat?fg=0`, token iz `AccessTokenProvider` (obnova pre isteka), `WithAutomaticReconnect(0, 2, 10, 30 s)`; posle `Reconnected` i posle `StartAsync` ponovo `GET /api/desktop/counts`; `Closed` (i istek tokena) → petlja na 30 s ponovo zove `StartAsync`; `StartAsync` sa 401 → obnova tokena. Ikonice su u boji samo dok je hub povezan.
+  - `message`: Windows obaveštenje samo kad `from` ≠ prijavljeni korisnik; naslov „Nova poruka od <displayName>” (`GET /api/chat/users/{u}`, pamti se), ispod prvih 100 znakova; ne prikazuje se dok je prozor četa aktivan.
+  - `unread` → kružić četa; `notifications` → kružić zvonceta, a za `added` (nepročitano) Windows obaveštenje sa `added.title` / `added.preview`; Naredba i Turnus ostaju na ekranu dok se ne zatvore (scenarij „Reminder”, dugmad Otvori/Zatvori).
+- `KpWindowsObavestenja.cs`: prava Windows 10/11 obaveštenja preko `Microsoft.Toolkit.Uwp.Notifications` 7.1.3 (`ToastNotificationManagerCompat`), ostaju u Centru obaveštenja. Za nepakovanu WinForms aplikaciju biblioteka sama upisuje AUMID i COM aktivator u `HKCU` (bez administratorskih prava, bez prečice u Start meniju); u zaglavlju obaveštenja piše „Saobracaj”.
+  - Oznake po ugovoru 4.4: `chat:<pošiljalac malim slovima>` (nova poruka istog pošiljaoca zamenjuje prethodnu) i `obav:<ID>`, grupa `kp`.
+  - Klik na obaveštenje otvara ugrađeni prozor: `/embed/chat?chat=<pošiljalac>` ili `/embed/obavestenja?notification=<id>`; ako je prozor već otvoren, šalje `kp-open-chat` / `kp-open-notification`.
+  - Pri pokretanju sesije uklanjaju se obaveštenja ranije sesije (drugi korisnik ne vidi tuđa).
 
 ## Testiranje
 

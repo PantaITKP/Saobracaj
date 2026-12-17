@@ -1,0 +1,140 @@
+using System;
+using System.Windows.Forms;
+using Microsoft.Toolkit.Uwp.Notifications;
+
+namespace Saobracaj.KpKlijent
+{
+    // Prava Windows 10/11 obaveštenja (toast, ostaju u Centru obaveštenja). Saobracaj je nepakovana WinForms aplikacija:
+    // ToastNotificationManagerCompat sam upisuje AUMID i COM aktivator u HKCU (bez administratorskih prava i bez prečice).
+    // Svako obaveštenje ima oznaku (tag) i grupu, da bi moglo da se ukloni kad se pročita na drugom uređaju.
+    public static class KpWindowsObavestenja
+    {
+        // Jedna grupa za sve, kao u primeru ugovora (4.4); vrsta se raspoznaje po prefiksu oznake.
+        public const string Grupa = "kp";
+        public const string PrefiksCet = "chat:";
+        public const string PrefiksObavestenja = "obav:";
+
+        private static bool pripremljeno;
+        private static bool radi = true;
+
+        // Oznaka po ugovoru (4.4): chat:<pošiljalac malim slovima, bez razmaka na krajevima> i obav:<ID>. Windows dozvoljava 64 znaka.
+        public static string OznakaCeta(string posiljalac) { return Skrati(PrefiksCet + (posiljalac ?? "").Trim().ToLowerInvariant()); }
+        public static string OznakaObavestenja(int id) { return Skrati(PrefiksObavestenja + id); }
+
+        private static string Skrati(string s) { return s.Length <= 64 ? s : s.Substring(0, 64); }
+
+        // Poziva se jednom, na UI niti, pre prvog obaveštenja: klik na obaveštenje otvara ugrađeni prozor.
+        public static void Pripremi()
+        {
+            if (pripremljeno) return;
+            pripremljeno = true;
+            try
+            {
+                ToastNotificationManagerCompat.OnActivated += e =>
+                {
+                    ToastArguments a;
+                    try { a = ToastArguments.Parse(e.Argument); }
+                    catch { return; }
+                    KpSesija.Instanca.NaUi(() => Aktiviran(a));
+                };
+            }
+            catch (Exception ex)
+            {
+                radi = false;
+                KpLog.Zapisi("Windows obavestenja nisu dostupna: " + KpLog.Opis(ex));
+            }
+        }
+
+        private static void Aktiviran(ToastArguments a)
+        {
+            string vrsta;
+            if (!a.TryGetValue("vrsta", out vrsta)) return;
+            if (!KpSesija.Instanca.Aktivna) return;
+            string vrednost;
+            if (vrsta == "chat" && a.TryGetValue("user", out vrednost))
+                KpUgradjeniProzor.Otvori(KpVrstaProzora.Cet, "chat=" + Uri.EscapeDataString(vrednost), null);
+            else if (vrsta == "obav" && a.TryGetValue("id", out vrednost))
+                KpUgradjeniProzor.Otvori(KpVrstaProzora.Obavestenja, "notification=" + vrednost, null);
+        }
+
+        // Nova poruka u četu: „Nova poruka od Ime Prezime”, ispod početak poruke; klik otvara konverzaciju.
+        public static void Poruka(string sagovornik, string naslov, string tekst)
+        {
+            if (!radi) return;
+            // Dok je prozor četa aktivan, korisnik već vidi poruku.
+            if (KpUgradjeniProzor.JeAktivan(KpVrstaProzora.Cet)) return;
+            Prikazi(new ToastContentBuilder()
+                    .AddArgument("vrsta", "chat")
+                    .AddArgument("user", sagovornik)
+                    .AddText(naslov)
+                    .AddText(tekst),
+                OznakaCeta(sagovornik), Grupa);
+        }
+
+        // Novo obaveštenje: naslov po vrsti („Novo saopštenje”, „Nova naredba”, „Novi turnus”), ispod početak teksta.
+        // Naredba i Turnus ostaju na ekranu dok ih korisnik ne zatvori (predlog ugovora 4.1).
+        public static void Obavestenje(int id, string naslov, string tekst, bool vazno)
+        {
+            if (!radi) return;
+            var b = new ToastContentBuilder()
+                .AddArgument("vrsta", "obav")
+                .AddArgument("id", id)
+                .AddText(naslov)
+                .AddText(tekst);
+            if (vazno)
+            {
+                b.SetToastScenario(ToastScenario.Reminder);
+                b.AddButton(new ToastButton().SetContent("Otvori").AddArgument("vrsta", "obav").AddArgument("id", id));
+                b.AddButton(new ToastButtonDismiss("Zatvori"));
+            }
+            Prikazi(b, OznakaObavestenja(id), Grupa);
+        }
+
+        private static void Prikazi(ToastContentBuilder b, string oznaka, string grupa)
+        {
+            try
+            {
+                Pripremi();
+                b.Show(t =>
+                {
+                    t.Tag = oznaka;
+                    t.Group = grupa;
+                });
+            }
+            catch (Exception ex)
+            {
+                KpLog.Zapisi("Windows obavestenje nije prikazano: " + KpLog.Opis(ex));
+            }
+        }
+
+        // Pročitano na drugom uređaju (ugovor 4.4): ukloni obaveštenje sa tom oznakom, i iz Centra obaveštenja.
+        // Bezbedno za ponavljanje: ako takvog obaveštenja nema, ništa se ne dešava.
+        public static void Ukloni(string oznaka)
+        {
+            if (!radi || string.IsNullOrEmpty(oznaka)) return;
+            try { ToastNotificationManagerCompat.History.Remove(Skrati(oznaka.Trim()), Grupa); }
+            catch (Exception ex) { KpLog.Zapisi("Uklanjanje Windows obavestenja: " + KpLog.Opis(ex)); }
+        }
+
+        // Posle ponovnog povezivanja (4.3): kad je broj 0, uklanjaju se sva obaveštenja te vrste (chat: ili obav:).
+        public static void UkloniVrstu(string prefiks)
+        {
+            if (!radi) return;
+            try
+            {
+                foreach (var t in ToastNotificationManagerCompat.History.GetHistory())
+                    if (t.Tag != null && t.Tag.StartsWith(prefiks, StringComparison.Ordinal))
+                        ToastNotificationManagerCompat.History.Remove(t.Tag, string.IsNullOrEmpty(t.Group) ? Grupa : t.Group);
+            }
+            catch (Exception ex) { KpLog.Zapisi("Uklanjanje obavestenja vrste " + prefiks + ": " + KpLog.Opis(ex)); }
+        }
+
+        // Nova sesija (drugi korisnik ili novo pokretanje): obaveštenja ranije sesije se uklanjaju.
+        public static void UkloniSve()
+        {
+            if (!radi) return;
+            try { ToastNotificationManagerCompat.History.Clear(); }
+            catch (Exception ex) { KpLog.Zapisi("Brisanje Windows obavestenja: " + KpLog.Opis(ex)); }
+        }
+    }
+}
