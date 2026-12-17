@@ -290,5 +290,18 @@ namespace Saobracaj.Agent.CimProvera.Tests
             StringAssert.Contains(razlozi, "str.3 CIT23");
             Assert.IsNull(Saobracaj.Agent.CimProvera.Baza.UpisUBazu.KlasaFajla(k, "nema.pdf").klasa);
         }
+
+        [TestMethod, TestCategory("V350")]
+        public void RL562_nepotpuna_r62_sa_skena_ne_razlikuje_kopiju_istih_masa()
+        {
+            // UID 3291/3371 (009NISBAR): „CIM … overen.pdf“ r62 „12 126019“ (0,85) i ZIJIN str. 3 „72 12601-1 3212 180800“ – isti list, iste mase r25
+            var nepotpuna = new CimList { PouzdanostStrane = 0.81, R62 = new Identifikacija { Zemlja = "12", Stanica = "126019", Status = StatusRubrike.Popunjeno, Tekst = "12 126019" } };
+            var puna = new CimList { PouzdanostStrane = 0.82, R62 = new Identifikacija { Zemlja = "72", Stanica = "12601", Preduzece = "3212", Broj = "180800", Status = StatusRubrike.Popunjeno, Tekst = "72 12601-1 3212 180800" } };
+            var digitalna = new CimList { PouzdanostStrane = 0, R62 = new Identifikacija { Zemlja = "12", Stanica = "126019", Status = StatusRubrike.Popunjeno } };
+            Assert.IsFalse(Saobracaj.Agent.CimProvera.Pravila.Motor.R62Nepouzdana(nepotpuna));
+            Assert.IsTrue(Saobracaj.Agent.CimProvera.Pravila.Motor.SlabaR62ZaKopiju(nepotpuna));
+            Assert.IsFalse(Saobracaj.Agent.CimProvera.Pravila.Motor.SlabaR62ZaKopiju(puna));
+            Assert.IsFalse(Saobracaj.Agent.CimProvera.Pravila.Motor.SlabaR62ZaKopiju(digitalna), "tekst PDF-a: r62 je pročitana kako piše");
+        }
     }
 }

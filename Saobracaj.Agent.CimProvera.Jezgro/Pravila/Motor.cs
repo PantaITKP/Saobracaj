@@ -205,13 +205,14 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                 for (int j = i + 1; j < bezKljuca.Count; j++)
                 {
                     if (kopijaOd.ContainsKey(bezKljuca[j].c)) continue;
-                    if (!R62Nepouzdana(bezKljuca[i].c) && !R62Nepouzdana(bezKljuca[j].c)) continue;   // dve pouzdane r62 – samo grupa iznad
+                    // dve pouzdane r62 – samo grupa iznad; v3.5.0 (R-L562, UID 3291/3371 009NISBAR: „12 126019“ 0,85 – nepotpuna r62 bez ključa nije pouzdana za razlikovanje)
+                    if (!SlabaR62ZaKopiju(bezKljuca[i].c) && !SlabaR62ZaKopiju(bezKljuca[j].c)) continue;
                     if (!string.Equals(bezKljuca[i].c.Obrazac, bezKljuca[j].c.Obrazac, StringComparison.OrdinalIgnoreCase)) continue;
                     var mj = Baza.PosaoIzDokumenata.Mase(bezKljuca[j].c);
                     bool Ista(double? x, double? y) => x > 0 && y > 0 && Math.Abs(x.Value - y.Value) <= 0.001 * Math.Max(x.Value, y.Value);
                     if (!(Ista(mi.neto, mj.neto) && Ista(mi.tara, mj.tara) && Ista(mi.bruto, mj.bruto))) continue;
                     // glavni: bolje pročitana (pouzdana r62, pa veća pouzdanost strane)
-                    var (gl, ko) = R62Nepouzdana(bezKljuca[i].c) && !R62Nepouzdana(bezKljuca[j].c) || bezKljuca[j].c.PouzdanostStrane > bezKljuca[i].c.PouzdanostStrane + 0.02
+                    var (gl, ko) = SlabaR62ZaKopiju(bezKljuca[i].c) && !SlabaR62ZaKopiju(bezKljuca[j].c) || bezKljuca[j].c.PouzdanostStrane > bezKljuca[i].c.PouzdanostStrane + 0.02
                         ? (bezKljuca[j].c, bezKljuca[i].c) : (bezKljuca[i].c, bezKljuca[j].c);
                     foreach (var kv in kopijaOd.Where(kv => ReferenceEquals(kv.Value, ko)).ToList()) kopijaOd[kv.Key] = gl;
                     kopijaOd[ko] = gl;
@@ -549,6 +550,12 @@ namespace Saobracaj.Agent.CimProvera.Pravila
         /// v2.8.4: r62 na skenu čije cifre nisu pouzdano pročitane (najmanja pouzdanost grupe cifara ispod <see cref="PragR62"/>,
         /// sporno čitanje, ili već nečitljiva) – ne koristi se za odluke. Šum oko cifara („+ gs“) ne čini r62 nepouzdanom.
         /// </summary>
+        /// <summary>v3.5.0 (R-L562): r62 daje pun ključ lista (zemlja, stanica, preduzeće, broj).</summary>
+        internal static bool PunaR62(CimList c) => Ponavljanja.KljucLista(c)?.StartsWith("r62:", StringComparison.Ordinal) == true;
+
+        /// <summary>v3.5.0 (R-L562): r62 ne može da razlikuje dva lista iste mase – nepouzdana, ili pročitana sa skena, a nepotpuna (bez punog ključa).</summary>
+        internal static bool SlabaR62ZaKopiju(CimList c) => R62Nepouzdana(c) || (c != null && c.PouzdanostStrane > 0 && c.R62 != null && c.R62.Popunjena && !PunaR62(c));
+
         internal static bool R62Nepouzdana(CimList c) =>
             c != null && c.PouzdanostStrane > 0 && c.R62 != null && c.R62.Popunjena
             && (c.R62.Status == StatusRubrike.Necitljivo || c.R62.NepouzdanoCitanje || c.R62.PouzdanostCifara < PragR62 || (c.R62.NesigurniDelovi?.Count ?? 0) > 0);
