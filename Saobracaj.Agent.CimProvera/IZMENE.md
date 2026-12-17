@@ -14,6 +14,8 @@
 - **R-L561 (regresija D3.4, UID 3288 PRAHOVO08):** posle D3.4 API menja vrednosti prve strane, pa OCR primerak (str. 9, K-504) nije prepoznat kao primerak i postao je „CIM list 2“ (ručna provera). Primerak se sada poredi i sa OCR otiskom lista pre API-ja (čitač L65); zlatni skup: vrsta stavke `listova`.
 - **R-L562 (009NISBAR, UID 3291/3371):** isti list u dva PDF-a sa istim masama r25 je kopija i kada je r62 sa skena nepotpuna („12 126019“); glavni je list sa punom r62 (kao 3.4.0).
 - **R-L563 (M8):** strana sigurno svrstana u dokument koji nije list (faktura, carinski, EUR.1…) i slika iz tela maila („image004.png“, „png-img-…“, ili < 100 KB, < 15 reči) nisu „sken niske pouzdanosti“ – mail ne ide na ručnu proveru samo zbog njih (čitač L66).
+- **R-L564 (M8):** list ide na ručnu proveru samo zbog nečitljive prioritetne rubrike (r1, r4, r7, r10, r13, r16, r18, r21, r23, r24, r57, r62, r58a – odluka 2.12., B4); nečitljiva r9/r20/r29… ostaje INTERNO napomena.
+- **D3.6 (R-L565):** OCR zamene O↔0, I↔1, S↔5 i B↔8 samo za poređenje oznaka voza i r8, i u dosijeu; tekst se čuva sirov.
 - **Zlatni skup:** vrsta stavke `klasa` (S1 iz klasifikatora).
 - **OP_934** (`Saobracaj\Planiranje\SQL\OP_934_tmp_Dokument_Klasa.sql`) – pokreće korisnik; agent radi i bez njega.
 
