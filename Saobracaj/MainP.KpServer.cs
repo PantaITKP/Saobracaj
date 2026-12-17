@@ -1,6 +1,10 @@
 using System;
 using System.Drawing;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows.Forms;
 using Saobracaj.KpKlijent;
+using Saobracaj.Planiranje.Podaci;
 using Saobracaj.KpServer;
 using Saobracaj.Tema;
 
@@ -20,11 +24,61 @@ namespace Saobracaj
             kpIkonice = new KpIkonice(bocniMeni);
             bocniMeni.Rasporedjen += (s, e) => RasporediKpIkonice();
             RasporediKpIkonice();
+            // 009: klik na obaveštenje TurnusZahtev / OdsustvoZahtev otvara formu u Saobracaju (odluka se donosi ovde).
+            KpWindowsObavestenja.OtvoriUSaobracaju = OtvoriObavestenjeUSaobracaju;
             FormClosed += (s, e) =>
             {
+                KpWindowsObavestenja.OtvoriUSaobracaju = null;
                 kpIkonice.Dispose();
                 KpSesija.Instanca.Zatvoren(this);
             };
+        }
+
+        // 009: Planiranje → „Zahtevi zaposlenih” (samo uz KpServer:Enabled); stavka mora da postoji pre UcitajStavkeIzRibona.
+        private void DodajZahteveZaposlenih()
+        {
+            if (!MobilniTurnus.Ukljuceno) return;
+            var dugme = new ToolStripButton("Zahtevi zaposlenih") { DisplayStyle = ToolStripItemDisplayStyle.Text, Name = "tsbOPZahteviZaposlenih" };
+            dugme.Click += (s, e) => OtvoriZahtevSmene(null);
+            toolStripExOPPlaniranje.Items.Add(dugme);
+        }
+
+        private void OtvoriZahtevSmene(int? zahtevId)
+        {
+            var nova = new Saobracaj.Planiranje.Forme.frmZahteviZaposlenih(zahtevId);
+            if (!nova.Pravo) { nova.Dispose(); return; }
+            var forma = OtvoriUnutar(nova) as Saobracaj.Planiranje.Forme.frmZahteviZaposlenih;
+            if (forma != null && forma != nova && zahtevId.HasValue) forma.Izaberi(zahtevId.Value);
+        }
+
+        private void OtvoriZahtevOdsustva(int zahtevId)
+        {
+            var nova = new Mobile.frmSlobodniDani(Korisnik, zahtevId);
+            if (!nova.Pravo) { nova.Dispose(); return; }
+            var forma = OtvoriUnutar(nova) as Mobile.frmSlobodniDani;
+            if (forma != null && forma != nova) forma.IzaberiZahtev(zahtevId);
+        }
+
+        // Putanja obaveštenja se čita iz dbo.Notifikacije (događaj notifications je ne nosi, ugovor 4.1); nepoznata putanja → ugrađeni prozor.
+        private bool OtvoriObavestenjeUSaobracaju(int notifikacijaId, string vrsta)
+        {
+            if (vrsta != "turnuszahtev" && vrsta != "odsustvozahtev") return false;
+            var _ = OtvoriObavestenjeAsync(notifikacijaId);
+            return true;
+        }
+
+        private async Task OtvoriObavestenjeAsync(int notifikacijaId)
+        {
+            string putanja = null;
+            try { putanja = await Task.Run(() => MobilniTurnus.PutanjaObavestenja(notifikacijaId)); }
+            catch (Exception ex) { KpLog.Zapisi("Putanja obavestenja " + notifikacijaId + ": " + KpLog.Opis(ex)); }
+            if (IsDisposed) return;
+            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+            Activate();
+            int? turnus = MobilniTurnus.IdIzPutanje(putanja, "turnus-zahtev"), odsustvo = MobilniTurnus.IdIzPutanje(putanja, "odsustvo-zahtev");
+            if (turnus.HasValue) OtvoriZahtevSmene(turnus);
+            else if (odsustvo.HasValue) OtvoriZahtevOdsustva(odsustvo.Value);
+            else KpUgradjeniProzor.Otvori(KpVrstaProzora.Obavestenja, "notification=" + notifikacijaId, this);
         }
 
         private void RasporediKpIkonice()

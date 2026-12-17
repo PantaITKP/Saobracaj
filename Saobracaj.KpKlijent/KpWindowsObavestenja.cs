@@ -17,6 +17,21 @@ namespace Saobracaj.KpKlijent
         private static bool pripremljeno;
         private static bool radi = true;
 
+        // 009: Saobracaj sam obrađuje klik na obaveštenja čija se odluka donosi u njemu (TurnusZahtev, OdsustvoZahtev):
+        // (ID obaveštenja, vrsta malim slovima) → true = obrađeno, ugrađeni prozor obaveštenja se ne otvara.
+        public static Func<int, string, bool> OtvoriUSaobracaju;
+
+        // 009: stiglo je novo obaveštenje (ID, vrsta malim slovima), na UI niti – npr. forma zahteva osvežava spisak.
+        public static event Action<int, string> ObavestenjeStiglo;
+
+        internal static void JaviStiglo(int id, string vrsta)
+        {
+            Action<int, string> h = ObavestenjeStiglo;
+            if (h == null) return;
+            try { h(id, vrsta ?? ""); }
+            catch (Exception ex) { KpLog.Zapisi("Obrada novog obavestenja: " + KpLog.Opis(ex)); }
+        }
+
         // Oznaka po ugovoru (4.4): chat:<pošiljalac malim slovima, bez razmaka na krajevima> i obav:<ID>. Windows dozvoljava 64 znaka.
         public static string OznakaCeta(string posiljalac) { return Skrati(PrefiksCet + (posiljalac ?? "").Trim().ToLowerInvariant()); }
         public static string OznakaObavestenja(int id) { return Skrati(PrefiksObavestenja + id); }
@@ -54,7 +69,18 @@ namespace Saobracaj.KpKlijent
             if (vrsta == "chat" && a.TryGetValue("user", out vrednost))
                 KpUgradjeniProzor.Otvori(KpVrstaProzora.Cet, "chat=" + Uri.EscapeDataString(vrednost), null);
             else if (vrsta == "obav" && a.TryGetValue("id", out vrednost))
+            {
+                string kind;
+                int id;
+                if (!a.TryGetValue("kind", out kind)) kind = "";
+                Func<int, string, bool> saobracaj = OtvoriUSaobracaju;
+                if (saobracaj != null && int.TryParse(vrednost, out id))
+                {
+                    try { if (saobracaj(id, kind)) return; }
+                    catch (Exception ex) { KpLog.Zapisi("Otvaranje obavestenja u Saobracaju: " + KpLog.Opis(ex)); }
+                }
                 KpUgradjeniProzor.Otvori(KpVrstaProzora.Obavestenja, "notification=" + vrednost, null);
+            }
         }
 
         // Nova poruka u četu: „Nova poruka od Ime Prezime”, ispod početak poruke; klik otvara konverzaciju.
@@ -78,18 +104,19 @@ namespace Saobracaj.KpKlijent
 
         // Novo obaveštenje: naslov po vrsti („Novo saopštenje”, „Nova naredba”, „Novi turnus”), ispod početak teksta.
         // Naredba i Turnus ostaju na ekranu dok ih korisnik ne zatvori (predlog ugovora 4.1).
-        public static void Obavestenje(int id, string naslov, string tekst, bool vazno)
+        public static void Obavestenje(int id, string naslov, string tekst, bool vazno, string kind = null)
         {
             if (!radi) return;
             var b = new ToastContentBuilder()
                 .AddArgument("vrsta", "obav")
                 .AddArgument("id", id)
+                .AddArgument("kind", kind ?? "")
                 .AddText(naslov)
                 .AddText(tekst);
             if (vazno)
             {
                 b.SetToastScenario(ToastScenario.Reminder);
-                b.AddButton(new ToastButton().SetContent("Otvori").AddArgument("vrsta", "obav").AddArgument("id", id));
+                b.AddButton(new ToastButton().SetContent("Otvori").AddArgument("vrsta", "obav").AddArgument("id", id).AddArgument("kind", kind ?? ""));
                 b.AddButton(new ToastButtonDismiss("Zatvori"));
             }
             Prikazi(b, OznakaObavestenja(id), Grupa, KpZvuk.Obavestenje);

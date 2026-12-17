@@ -1998,6 +1998,10 @@
       <DependentUpon>frmSlobodniDani.cs</DependentUpon>
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="Mobile\frmSlobodniDani.Mobilni.cs">
+      <DependentUpon>frmSlobodniDani.cs</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="Dokumenta\frmPutniNaloziPregled.NoviIzgled.cs">
       <DependentUpon>frmPutniNaloziPregled.cs</DependentUpon>
       <SubType>Form</SubType>
@@ -2323,6 +2327,11 @@
     <Compile Include="Planiranje\Podaci\TurnusPlanRepo.Radnik.cs" />
     <Compile Include="Planiranje\Podaci\MobilniTurnusRepo.cs" />
     <Compile Include="Planiranje\Podaci\MobilniTurnusRepo.Objava.cs" />
+    <Compile Include="Planiranje\Podaci\MobilniTurnusRepo.Zahtevi.cs" />
+    <Compile Include="Planiranje\Podaci\TurnusPlanRepo.Zahtevi.cs" />
+    <Compile Include="Planiranje\Forme\frmZahteviZaposlenih.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="Planiranje\Pravila\KodKuce.cs" />
     <Compile Include="Planiranje\Forme\DijalogRazloga.cs" />
     <Compile Include="Planiranje\Forme\frmTurnusRadnika.cs">

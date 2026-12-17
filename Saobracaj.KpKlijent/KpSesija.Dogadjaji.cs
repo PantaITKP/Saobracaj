@@ -133,9 +133,14 @@ namespace Saobracaj.KpKlijent
             string pregled = Tekst(a, "preview");
             if (string.IsNullOrWhiteSpace(pregled)) pregled = Pocetak(Tekst(a, "text") ?? "", 100);
             string vrsta = (Tekst(a, "kind") ?? "").ToLowerInvariant();
-            bool vazno = vrsta == "naredba" || vrsta == "turnus";
+            // 009 (ugovor 10.5): turnus i zahtevi (turnuspromena, turnuszahtev, turnusodgovor, odsustvozahtev, odsustvoodgovor) su visokog prioriteta.
+            bool vazno = vrsta == "naredba" || vrsta.StartsWith("turnus") || vrsta.StartsWith("odsustvo");
             int broj = id.Value;
-            NaUi(() => KpWindowsObavestenja.Obavestenje(broj, naslov, pregled, vazno));
+            NaUi(() =>
+            {
+                KpWindowsObavestenja.Obavestenje(broj, naslov, pregled, vazno, vrsta);
+                KpWindowsObavestenja.JaviStiglo(broj, vrsta);
+            });
         }
 
         // „procitano” (ugovor 4.4): pročitano na jednom uređaju → Windows obaveštenje sa istom oznakom nestaje (i iz Centra obaveštenja).

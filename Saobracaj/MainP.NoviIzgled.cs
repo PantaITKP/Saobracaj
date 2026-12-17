@@ -43,6 +43,7 @@ namespace Saobracaj
             SuspendLayout();
             DodajMapuLokomotiva();
             DodajTaskove();
+            DodajZahteveZaposlenih();   // 009, samo uz KpServer:Enabled
             DodajJobs();
             DodajPonude();
             DodajPregledUcinka();

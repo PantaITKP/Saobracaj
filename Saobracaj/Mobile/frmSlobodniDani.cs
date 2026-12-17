@@ -151,7 +151,7 @@ namespace Saobracaj.Mobile
             var commandBuilder = new SqlCommandBuilder(dataAdapter);
             var ds = new DataSet();
             dataAdapter.Fill(ds);
-            tabela.Prikazi(ds.Tables[0], tabela.Izabran);
+            tabela.Prikazi(ds.Tables[0], RedZaIzbor());
         }
 
         private void frmSlobodniDani_Load(object sender, EventArgs e)

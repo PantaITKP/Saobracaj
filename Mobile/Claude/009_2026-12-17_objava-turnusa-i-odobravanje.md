@@ -1,7 +1,7 @@
 # 009 – Saobracaj: objava turnusa zaposlenima, odobravanje zahteva za izmenu smene i odsustvo sa obaveštenjima
 
 Datum: 17.12.2026.
-Status: **u radu** (Faza 3)
+Status: **u radu** (Faza 4)
 Repo: **Saobracaj**, folder **`C:\Users\Stefan\source\repos\Saobracaj_mobile`**, grana **`mobile`**.
 Par sa: **kPrevozKP 009** (drugi Claude Code). On pravi tabele `planiranje.Mobile_*`, API i mobilni modul, i dopunjuje ugovor.
 
@@ -193,6 +193,32 @@ Ugovor (odeljak 10) je pročitan pre ove faze; tabele `planiranje.Mobile_TurnusO
 - `Planiranje\Forme\frmOPTurnusi.Objava.cs` (novo) i 5 redova u `frmOPTurnusi.Plan.cs`, tab **Generisanje**:
   - polje **„Mesec za objavu”** (tekući / sledeći, kao plan na tabu), dugme **„Objavi zaposlenima…”**, oznaka **„Objava zaposlenima, januar 2027: Nije objavljeno / Objavljeno dd.MM. HH:mm / Ima neobjavljenih izmena (N)”** (uz „nije objavljeno za K od M zaposlenih” kad je grupa delimično objavljena). Oznaka se osvežava posle svakog učitavanja plana i promene meseca.
   - Pregled pre objave: grupa, mesec, broj zaposlenih sa planom, broj prvih objava i promena (i dana), spisak zaposlenih sa opisom („prva objava (31 dan plana)”, „promenjeno 2: 5.1, 12.1”, „bez promena … – bez obaveštenja”). Podrazumevano su čekirani oni koji dobijaju obaveštenje; u test režimu ostali se ne mogu čekirati.
+
+### Faza 3: zahtevi za izmenu smene
+
+- `Planiranje\Forme\frmZahteviZaposlenih.cs` (nova forma **„Zahtevi zaposlenih”**, pristup kao forma Turnusi, jer kod nove forme nije upisan u `dbo.Forme`):
+  - tabela zahteva koji čekaju (`Status = 'C'`): zahtev, zaposleni, datum, **trenutna → tražena smena**, „sada u planu” (uz „promenjeno posle zahteva”), razlog, kada je poslat, primalac (i izvor: objava / nadređeni);
+  - filter **„Moji (primalac sam ja)” / „Svi koji čekaju”**; spisak se sam osvežava kad stigne obaveštenje `TurnusZahtev`;
+  - **Odobri…** (i dvoklik):
+    1. zahtev se ponovo čita, i ako više ne čeka (povučen `P`, ili je odlučeno), odluka nije moguća;
+    2. dan bez reda u planu, zaključan dan (`TurnusPlan.Otkljucan`) i potvrđen dan se ne odobravaju;
+    3. snimak iz zahteva (`Trenutni*`) se poredi sa trenutnim redom; razlika se prikaže i traži se potvrda (vidi Otvorena pitanja 2);
+    4. izbor pravila dana za traženi tip: isto pravilo „dan ili noć” sa traženom varijantom, pa pravila iz turnusa radnika, pa šifarnik (samo jednodnevna); ako ih je više, bira planer;
+    5. **kratak odmor**: odmor do prethodne i sledeće smene u planu kraći od `TURNUS_MIN_ODMOR_H` (ili preklapanje) traži potvrdu;
+    6. završna potvrda, pa `MobilniTurnus.Odluci`;
+  - **Odbij…**: obavezna napomena za zaposlenog (`DijalogRazloga`, najmanje 3 znaka).
+- `Planiranje\Podaci\MobilniTurnusRepo.Zahtevi.cs` (novo), `Odluci` u **jednoj transakciji** (ugovor 10.3):
+  - `UPDATE … SET Status = 'O' / 'N', Odlucio, OdlucioKorisnik, Odluceno, NapomenaOdluke WHERE ID = @id AND Status = 'C'`, a ako nije promenjen tačno jedan red, sve se vraća;
+  - odobrenje: `TurnusPlanRepo.PromeniTip(… [dan], pravilo, varijanta, blok: false, uloga R …)` u okviru `IzmenaPlana.Postavi("Mobilna – zahtev", "Zahtev zaposlenog #<id>: <razlog>")`, isti put kao ručna izmena „samo ovaj dan” (istorija, `OP_Smena`, provera zaključanog i potvrđenog dana; današnji dan ima razlog);
+  - `TurnusOdgovor` „Zahtev za 05.01. (noćna → dnevna) je odobren.” / „… je odbijen: <napomena>”, `Putanja kp://turnus-zahtev/<id>`, pa `OdgovorJavljen`.
+- `Planiranje\Podaci\TurnusPlanRepo.Zahtevi.cs` (novo): samo pristup za čitanje dana radnika (privatne metode repoa); postojeće radnje repoa nisu menjane.
+- `MainP.KpServer.cs`, `MainP.NoviIzgled.cs`: stavka **Planiranje → „Zahtevi zaposlenih”** (samo uz `KpServer:Enabled`) i obrada klika na Windows obaveštenje.
+- `Saobracaj.KpKlijent`:
+  - toast nosi vrstu (`kind`), a Saobracaj prijavljuje `OtvoriUSaobracaju`;
+  - klik na `turnuszahtev` / `odsustvozahtev` čita `dbo.Notifikacije.Putanja` po ID-ju obaveštenja (Otvorena pitanja 4) i otvara „Zahtevi zaposlenih” na `#id`, odnosno `frmSlobodniDani` na zahtevu; nepoznata putanja otvara ugrađeni prozor obaveštenja kao ranije;
+  - novi događaj `ObavestenjeStiglo`;
+  - vrste turnusa i zahteva su „važne” (ostaju na ekranu, ugovor 10.5).
+- `Mobile\frmSlobodniDani.Mobilni.cs` (novo): otvaranje na zahtevu (`frmSlobodniDani(korisnik, zahtevId)`, `IzaberiZahtev`).
 
 ## Testiranje
 
