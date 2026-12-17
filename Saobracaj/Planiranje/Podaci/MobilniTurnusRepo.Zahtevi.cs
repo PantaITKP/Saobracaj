@@ -30,6 +30,9 @@ namespace Saobracaj.Planiranje.Podaci
         internal DateTime Kreirano;
         internal DanPlana Sada;                  // trenutni red plana (null = dana nema u planu)
 
+        // 011 A: traži slobodan dan – ne odobrava se (samo zahtev za odsustvo).
+        internal bool TraziSlobodan { get { return TrazeniTip == 'S'; } }
+
         internal string TrenutnaTekst { get { return TrenutniTip.HasValue ? MobilniTurnus.OpisSmene(TrenutniTip.Value, TrenutnoOd, TrenutnoDo) : "(nema plana)"; } }
         internal string TrazenaTekst { get { return MobilniTurnus.OpisSmene(TrazeniTip, TrazenoOd, TrazenoDo) + (TrazenaVarijanta.HasValue ? " (varijanta " + TrazenaVarijanta + ")" : ""); } }
 
@@ -79,6 +82,10 @@ namespace Saobracaj.Planiranje.Podaci
     internal static partial class MobilniTurnus
     {
         internal const string Ceka = "C", Odobreno = "O", Odbijeno = "N", Povuceno = "P";
+
+        // 011 A: slobodan dan (i godišnji) se traži i odobrava samo kroz zahtev za odsustvo (EvidencijaZahteva → OP_Odsustvo);
+        // zahtev za izmenu smene sa TrazeniTip 'S' može samo da se odbije.
+        internal const string PorukaSlobodanDan = "Slobodan dan se traži kroz zahtev za odsustvo.";
 
         internal static string OpisSmene(char tip, DateTime? od, DateTime? @do)
         {
@@ -242,6 +249,7 @@ namespace Saobracaj.Planiranje.Podaci
                     ZahtevSmene z = ZahtevPoId(c, tx, zahtevId);
                     if (z == null) throw new InvalidOperationException("Zahtev #" + zahtevId + " ne postoji.");
                     ProveriDozvoljen(z.DeSifra);
+                    if (odobri && z.TraziSlobodan) throw new InvalidOperationException("Zahtev #" + zahtevId + ": " + PorukaSlobodanDan + " Zahtev može samo da se odbije.");
                     int n;
                     using (var cmd = Db.Command(c, tx,
                         "UPDATE planiranje.Mobile_TurnusZahtev SET Status = @s, Odlucio = @ja, OdlucioKorisnik = @k, Odluceno = SYSDATETIME(), NapomenaOdluke = @n " +

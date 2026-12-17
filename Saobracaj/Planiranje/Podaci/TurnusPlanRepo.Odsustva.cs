@@ -359,7 +359,26 @@ namespace Saobracaj.Planiranje.Podaci
                 staro = sva.FirstOrDefault(o => o.Izvor == "PLANIRANJE" && o.IzvorID == id.Value);
                 if (staro == null) throw new InvalidOperationException("Odsustvo više ne postoji ili nije iz planiranja (kadrovska evidencija se ovde ne menja).");
             }
-            string greska = TurnusPlan.ProveriOdsustvo(kod, od, @do, odVreme, doVreme, sva, id);
+            // 011: veza sa zahtevom („Zahtev #N“ u napomeni). Mimo odluke o zahtevu (zahtevId = null) vezanom redu se ne menjaju vrsta ni datumi,
+            // a napomena mora da zadrži „Zahtev #N“ na početku (planer sme samo da dopiše tekst iza); nov red ne sme da glumi vezu.
+            int? vezaStara = staro == null ? null : ZahtevIzNapomene(staro.Napomena);
+            if (!zahtevId.HasValue)
+            {
+                if (vezaStara.HasValue)
+                {
+                    if (kod != staro.Kod || od != staro.Od || @do != staro.Do || odVreme != staro.OdVreme || doVreme != staro.DoVreme)
+                        throw new InvalidOperationException(PorukaVezanogOdsustva(vezaStara.Value));
+                    if (!NapomenaCuvaVezu(vezaStara.Value, nap))
+                        throw new InvalidOperationException("Napomena mora da počinje sa „" + NapomenaZahteva(vezaStara.Value) + "“ (veza sa zahtevom). Tekst se može dopisati iza, " +
+                                                            "a „" + NapomenaZahteva(vezaStara.Value) + "“ se ne menja i ne briše.");
+                }
+                else if (ZahtevIzNapomene(nap).HasValue)
+                    throw new InvalidOperationException("Napomena „" + NapomenaZahteva(ZahtevIzNapomene(nap).Value) + "“ je rezervisana za odsustvo iz odobrenog zahteva (veza sa zahtevom). " +
+                                                        "Izmenite početak napomene.");
+            }
+            // Vezan red sme da se preklapa sa DOPUST-om (pogled ga sakriva tek kad ga DOPUST pokrije ceo, OP_079).
+            bool vezan = zahtevId.HasValue || vezaStara.HasValue;
+            string greska = TurnusPlan.ProveriOdsustvo(kod, od, @do, odVreme, doVreme, vezan ? sva.Where(o => o.Izvor != "DOPUST").ToList() : sva, id);
             if (greska != null) throw new InvalidOperationException(greska);
 
             var novo = new OdsustvoRadnika { Izvor = "PLANIRANJE", IzvorID = id ?? int.MaxValue, DeSifra = deSifra, Kod = kod, Od = od, Do = @do, OdVreme = odVreme, DoVreme = doVreme };
@@ -414,8 +433,11 @@ namespace Saobracaj.Planiranje.Podaci
         internal static RezultatOdsustva ObrisiOdsustvo(SqlConnection c, SqlTransaction tx, int id, char uloga, DateTime sada)
         {
             if (!ImaOdsustva(c, tx)) throw new InvalidOperationException(PorukaSemaOdsustva);
-            DataTable t = Db.Table(c, tx, "SELECT DeSifra, [Od], [Do], Vrsta FROM planiranje.OP_Odsustvo WHERE ID = @id", "@id", id);
+            DataTable t = Db.Table(c, tx, "SELECT DeSifra, [Od], [Do], Vrsta, Napomena FROM planiranje.OP_Odsustvo WHERE ID = @id", "@id", id);
             if (t.Rows.Count == 0) throw new InvalidOperationException("Odsustvo više ne postoji (osvežite prikaz).");
+            // 011: red vezan za zahtev briše samo odluka o zahtevu (UkloniOdobrenZahtev → ObrisiOdsustvoU).
+            int? veza = t.Rows[0].IsNull("Napomena") ? null : ZahtevIzNapomene(Convert.ToString(t.Rows[0]["Napomena"]));
+            if (veza.HasValue) throw new InvalidOperationException(PorukaVezanogOdsustva(veza.Value));
             int deSifra = Convert.ToInt32(t.Rows[0]["DeSifra"]);
             DateTime od = Convert.ToDateTime(t.Rows[0]["Od"]).Date, @do = Convert.ToDateTime(t.Rows[0]["Do"]).Date;
             Db.Lock(c, tx, "OP_Osoba_" + deSifra);

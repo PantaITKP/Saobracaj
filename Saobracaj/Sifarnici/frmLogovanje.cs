@@ -52,6 +52,7 @@ namespace Saobracaj.Sifarnici
 
         private void button1_Click(object sender, EventArgs e)
         {
+            if (GlavniOtvoren()) return;
             // var select = " Select Distinct DatumUtovara From RkShipping where Stanje = 1 and Vozilo = '" + cboVozila.Text + "'";
             var s_connection = ConfigurationManager.ConnectionStrings["WindowsFormsApplication1.Properties.Settings.NedraConnectionString"].ConnectionString;
             SqlConnection myConnection = new SqlConnection(s_connection);
@@ -72,9 +73,7 @@ namespace Saobracaj.Sifarnici
                 if (myString.TrimEnd() == cboKorisnik.Text)
                 {
                     user = myString;
-                    MainP mainf = new MainP(cboKorisnik.Text, 1);
-                    mainf.Show();
-                    PrijaviNaKpServer(mainf);
+                    OtvoriGlavni();
                 }
                 else
                 {
@@ -86,6 +85,7 @@ namespace Saobracaj.Sifarnici
 
         private void button1_Enter(object sender, EventArgs e)
         {
+            if (GlavniOtvoren()) return;
             user = cboKorisnik.Text.ToString();
             // var select = " Select Distinct DatumUtovara From RkShipping where Stanje = 1 and Vozilo = '" + cboVozila.Text + "'";
             var s_connection = ConfigurationManager.ConnectionStrings["WindowsFormsApplication1.Properties.Settings.NedraConnectionString"].ConnectionString;
@@ -107,9 +107,7 @@ namespace Saobracaj.Sifarnici
                 if (myString.TrimEnd() == cboKorisnik.Text)
                 {
                     user = myString;
-                    MainP mainf = new MainP(cboKorisnik.Text, 1);
-                    mainf.Show();
-                    PrijaviNaKpServer(mainf);
+                    OtvoriGlavni();
                 }
                 else
                 {
@@ -117,6 +115,28 @@ namespace Saobracaj.Sifarnici
                     return;
                 }
             }
+        }
+
+        // Mobile 011: dugme „Prijava“ ima i Click i Enter (fokus) – klik mišem pokreće oba. Ranije su se otvarala dva glavna menija jedan preko
+        // drugog (i dve prijave na KpServer), pa su klikovi išli u gornji prozor, a ne u onaj sa otvorenom formom („kartice ne reaguju“).
+        // Jedna prijava = jedan glavni meni; posle zatvaranja glavnog menija prijava ponovo radi.
+        private MainP glavni;
+
+        private bool GlavniOtvoren()
+        {
+            if (glavni == null || glavni.IsDisposed) return false;
+            glavni.Activate();
+            return true;
+        }
+
+        private void OtvoriGlavni()
+        {
+            if (GlavniOtvoren()) return;
+            MainP mainf = new MainP(cboKorisnik.Text, 1);
+            glavni = mainf;
+            mainf.FormClosed += (s, e) => { if (glavni == mainf) glavni = null; };
+            mainf.Show();
+            PrijaviNaKpServer(mainf);
         }
 
         // Čet i obaveštenja (dorada mobile 007): istim imenom i lozinkom, u pozadini, samo kad je KpServer:Enabled = true.

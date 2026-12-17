@@ -24,12 +24,52 @@ namespace Saobracaj.Planiranje.Podaci
         // Odobren zahtev za slobodan dan / godišnji (dbo.EvidencijaZahteva, Status 2). Mobile 010: odsustvo se upisuje standardnim putem –
         // red u OP_Odsustvo (SacuvajOdsustvo, istorija UNOS) sa Napomena „Zahtev #<ID>“ (veza sa zahtevom). Tako ga vide generator, preračun,
         // OP_vOdsustvo (telefon, web, izveštaji) i gantogram. Pogledi (OP_078) ne ponavljaju isto odsustvo: izvor ZAHTEV se ne prikazuje kada
-        // postoji vezan red, a vezan red se ne prikazuje kada isti dani već postoje kao DOPUST (kadrovska) ili kada zahtev više nije odobren.
+        // postoji vezan red, a vezan red se ne prikazuje kada DOPUST (kadrovska) pokriva SVE njegove dane (OP_079; delimično pokriven ostaje)
+        // ili kada zahtev više nije odobren.
         //  Proba: ništa se ne upisuje; vraća ručne dane (lista za potvrdu) i preklapanje sa drugim potvrđenim odsustvom (upozorenje kao OdsustvoTok).
         //  Pri probi zahtev još nije odobren, pa se odsustvo dodaje u spisak (izvor ZAHTEV, potvrđeno).
         internal static string NapomenaZahteva(int zahtevId)
         {
             return "Zahtev #" + zahtevId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        // 011: „Zahtev #N“ ili „Zahtev #N <dopisani tekst>“ → N; inače null (red nije vezan za zahtev).
+        internal static int? ZahtevIzNapomene(string napomena)
+        {
+            if (string.IsNullOrEmpty(napomena)) return null;
+            System.Text.RegularExpressions.Match m = System.Text.RegularExpressions.Regex.Match(napomena.Trim(), @"^Zahtev #([0-9]{1,9})(?: |$)");
+            return m.Success ? int.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) : (int?)null;
+        }
+
+        // 011 (pitanje 4): veza ostaje kada napomena počinje sa „Zahtev #N“ i iza je ništa ili razmak + tekst planera.
+        internal static bool NapomenaCuvaVezu(int zahtevId, string napomena)
+        {
+            string p = NapomenaZahteva(zahtevId), n = (napomena ?? "").Trim();
+            return n == p || n.StartsWith(p + " ", StringComparison.Ordinal);
+        }
+
+        // 011 (pitanje 5): red vezan za zahtev se na Osoblju ne briše i ne menjaju mu se datumi ni vrsta.
+        internal static string PorukaVezanogOdsustva(int zahtevId)
+        {
+            return "Odsustvo je iz zahteva #" + zahtevId + ". Menja se odlukom o zahtevu (odbij naknadno).";
+        }
+
+        // 011 (pitanje 3): vezan red čije dane DOPUST istog radnika pokriva samo delimično (pogled tada prikazuje i red zahteva i DOPUST).
+        // null = nije vezan ili nije delimično pokriven; inače tekst upozorenja za Osoblje.
+        internal static string UpozorenjeDelimicnogGodisnjeg(OdsustvoRadnika o, IEnumerable<OdsustvoRadnika> svaRadnika)
+        {
+            if (o == null || o.Izvor != "PLANIRANJE") return null;
+            int? z = ZahtevIzNapomene(o.Napomena);
+            if (!z.HasValue) return null;
+            List<OdsustvoRadnika> dopust = svaRadnika.Where(x => x.Izvor == "DOPUST" && x.DeSifra == o.DeSifra).ToList();
+            int pokriveno = 0, ukupno = 0;
+            for (DateTime d = o.Od.Date; d <= o.Do.Date; d = d.AddDays(1))
+            {
+                ukupno++;
+                DateTime dan = d;
+                if (dopust.Any(x => x.Od.Date <= dan && x.Do.Date >= dan)) pokriveno++;
+            }
+            return pokriveno > 0 && pokriveno < ukupno ? NapomenaZahteva(z.Value) + " delimično pokriven godišnjim iz kadrovske" : null;
         }
 
         // ID-jevi redova OP_Odsustvo vezanih za zahtev (Napomena „Zahtev #<ID>“ ili „Zahtev #<ID> …“), isti radnik.
@@ -46,8 +86,8 @@ namespace Saobracaj.Planiranje.Podaci
         }
 
         // Posle odobrenja (zahtev je već Status 2): red u OP_Odsustvo + preračun plana, sopstvena transakcija (ako ne uspe, odobrenje ostaje).
-        // Postojeći vezan red se menja (ne pravi se drugi). Ako se odsustvo preklapa sa drugim potvrđenim odsustvom (npr. DOPUST koji je
-        // kadrovska već unela), red se ne pravi – plan se samo preračuna (pogled tada ima to drugo odsustvo), a razlog je u rez.Opis.
+        // Postojeći vezan red se menja (ne pravi se drugi). Ako se odsustvo preklapa sa drugim potvrđenim odsustvom iz planiranja ili bolovanjem,
+        // red se ne pravi – plan se samo preračuna, a razlog je u rez.Opis. DOPUST (kadrovska) nije prepreka (011, OP_079).
         //  potvrdjeno = korisnik je već potvrdio ručne dane (Proba).
         internal static RezultatOdsustva UpisiOdobrenZahtev(int zahtevId, int deSifra, string kod, DateTime od, DateTime @do, int? odobrio,
                                                            string opis, char uloga, DateTime sada)
@@ -60,7 +100,8 @@ namespace Saobracaj.Planiranje.Podaci
                 int? id = vezani.Count > 0 ? vezani[0] : (int?)null;
                 List<OdsustvoRadnika> sva;
                 Odsustva(c, tx, new[] { deSifra }, new DateTime(1900, 1, 1), DateTime.MaxValue.Date).TryGetValue(deSifra, out sva);
-                List<OdsustvoRadnika> ostala = (sva ?? new List<OdsustvoRadnika>()).Where(o => !(o.Izvor == "ZAHTEV" && o.IzvorID == zahtevId)).ToList();
+                // 011: DOPUST (kadrovska) nije prepreka – vezan red se pravi i uz delimičan godišnji, pogled ga sakriva tek kad ga DOPUST pokrije ceo (OP_079).
+                List<OdsustvoRadnika> ostala = (sva ?? new List<OdsustvoRadnika>()).Where(o => !(o.Izvor == "ZAHTEV" && o.IzvorID == zahtevId) && o.Izvor != "DOPUST").ToList();
                 string preklapanje = TurnusPlan.ProveriOdsustvo(kod, od.Date, @do.Date, null, null, ostala, id);
                 if (preklapanje != null)
                 {
@@ -75,7 +116,14 @@ namespace Saobracaj.Planiranje.Podaci
                 }
                 using (IzmenaPlana.Podrazumevani(opis))
                 {
-                    RezultatOdsustva rez = SacuvajOdsustvoU(c, tx, id, deSifra, kod, od.Date, @do.Date, null, null, NapomenaZahteva(zahtevId), null, odobrio, true, uloga, sada, zahtevId);
+                    // Tekst koji je planer dopisao iza „Zahtev #N“ ostaje.
+                    string nap = NapomenaZahteva(zahtevId);
+                    if (id.HasValue)
+                    {
+                        object stara = Db.Table(c, tx, "SELECT Napomena FROM planiranje.OP_Odsustvo WHERE ID = @id", "@id", id.Value).Rows[0]["Napomena"];
+                        if (stara != DBNull.Value && NapomenaCuvaVezu(zahtevId, Convert.ToString(stara))) nap = Convert.ToString(stara).Trim();
+                    }
+                    RezultatOdsustva rez = SacuvajOdsustvoU(c, tx, id, deSifra, kod, od.Date, @do.Date, null, null, nap, null, odobrio, true, uloga, sada, zahtevId);
                     rez.Opis = opis + " (odsustvo ID " + rez.ID + ")";
                     return rez;
                 }
@@ -132,7 +180,7 @@ namespace Saobracaj.Planiranje.Podaci
                 List<int> vezani = OdsustvaZahteva(c, null, zahtevId, deSifra);
                 List<OdsustvoRadnika> ostala = (sva ?? new List<OdsustvoRadnika>())
                     .Where(o => !(o.Izvor == "ZAHTEV" && o.IzvorID == zahtevId) && !(o.Izvor == "PLANIRANJE" && vezani.Contains(o.IzvorID))).ToList();
-                p.Preklapanje = TurnusPlan.ProveriOdsustvo(kod, od.Date, @do.Date, null, null, ostala, null);
+                p.Preklapanje = TurnusPlan.ProveriOdsustvo(kod, od.Date, @do.Date, null, null, ostala.Where(o => o.Izvor != "DOPUST").ToList(), null);
                 var novo = new OdsustvoRadnika { Izvor = "ZAHTEV", IzvorID = zahtevId, DeSifra = deSifra, Kod = kod, Od = od.Date, Do = @do.Date, Potvrdjeno = true };
                 List<OdsustvoRadnika> posle = ostala.Concat(new[] { novo }).ToList();
                 foreach (var x in RucniDani(c, null, deSifra, od, @do, posle, sada).Where(z => z.Item2 != null))

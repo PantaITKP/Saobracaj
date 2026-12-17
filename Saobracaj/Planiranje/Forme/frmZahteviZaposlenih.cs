@@ -25,6 +25,8 @@ namespace Saobracaj.Planiranje.Forme
         private readonly DataGridView tabela = EkranOP.NovaTabela("ID_", "DeSifra");
         private readonly ComboBox cbPrikaz = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 200 };
         private readonly Label lblStanje = new Label { AutoSize = true };
+        private readonly Label lblIzbor = new Label { AutoSize = true, ForeColor = Color.DarkRed };
+        private Button btnOdobri;
         private List<ZahtevSmene> zahtevi = new List<ZahtevSmene>();
         private int? trazeni;
         private bool radi;
@@ -53,21 +55,25 @@ namespace Saobracaj.Planiranje.Forme
             cbPrikaz.SelectedIndexChanged += (s, e) => { var _ = Osvezi(); };
             var kart = new KarticaPolja("Zahtevi za izmenu smene");
             kart.Polje(new Label { Text = "Prikaz" }, cbPrikaz);
+            btnOdobri = EkranOP.Dugme("Odobri…", (s, e) => { var _ = Odobri(); });
             kart.Dugmad(
-                EkranOP.Dugme("Odobri…", (s, e) => { var _ = Odobri(); }),
+                btnOdobri,
                 EkranOP.Dugme("Odbij…", (s, e) => { var _ = Odbij(); }),
                 EkranOP.Dugme("Osveži", (s, e) => { var _ = Osvezi(); }));
             kart.Tekst(lblStanje);
+            kart.Tekst(lblIzbor);
             kart.Tekst(new Label
             {
                 Text = "Zahteve šalju zaposleni iz mobilne aplikacije i sa weba („Moj turnus”). Odobri menja dan kao ručna izmena „samo ovaj dan” na formi Turnusi " +
                        "(uloga radnik, istorija sa razlogom „Zahtev zaposlenog #id”, forma „Mobilna – zahtev”). Zaključan ili potvrđen dan se ne odobrava; ako se dan " +
                        "promenio posle zahteva ili je odmor kraći od TURNUS_MIN_ODMOR_H, traži se potvrda. Odbij traži kratku napomenu za zaposlenog. " +
-                       "Posle odluke zaposleni dobija obaveštenje. Zahtev koji je zaposleni povukao više se ne vidi."
+                       "Posle odluke zaposleni dobija obaveštenje. Zahtev koji je zaposleni povukao više se ne vidi. " +
+                       "Zahtev za slobodan dan se ne odobrava (slobodan dan i godišnji samo kroz zahtev za odsustvo) – može samo da se odbije."
             });
             izgled.Mreza.Dodaj(kart);
             izgled.Mreza.MaxKolona = 1;
-            tabela.CellDoubleClick += (s, e) => { if (e.RowIndex >= 0) { var _ = Odobri(); } };
+            tabela.CellDoubleClick += (s, e) => { if (e.RowIndex >= 0 && !IzabranSlobodan()) { var _ = Odobri(); } };
+            tabela.SelectionChanged += (s, e) => PrikaziIzbor();
             var okvir = new Panel();
             tabela.Dock = DockStyle.Fill;
             okvir.Controls.Add(tabela);
@@ -130,7 +136,22 @@ namespace Saobracaj.Planiranje.Forme
                     var __ = JaviZaNepostojeci(id);
                 }
                 trazeni = null;
+                PrikaziIzbor();
             });
+        }
+
+        // 011 A: izabran zahtev za slobodan dan – „Odobri” onemogućeno, uz objašnjenje.
+        private bool IzabranSlobodan()
+        {
+            int? id = IzabranID();
+            return id.HasValue && zahtevi.Any(z => z.ID == id.Value && z.TraziSlobodan);
+        }
+
+        private void PrikaziIzbor()
+        {
+            bool s = IzabranSlobodan();
+            if (btnOdobri != null) btnOdobri.Enabled = !s;
+            lblIzbor.Text = s ? MobilniTurnus.PorukaSlobodanDan + " Zahtev može samo da se odbije („Odbij…”)." : "";
         }
 
         private async Task JaviZaNepostojeci(int id)
@@ -183,6 +204,7 @@ namespace Saobracaj.Planiranje.Forme
             {
                 ZahtevSmene z = await IzabranSvez();
                 if (z == null) return;
+                if (z.TraziSlobodan) { EkranOP.Poruka(this, "Zahtev #" + z.ID + ": " + MobilniTurnus.PorukaSlobodanDan + " Zahtev može samo da se odbije."); return; }
                 DateTime sada = DateTime.Now;
                 string naslov = "Zahtev #" + z.ID + " – " + z.Zaposleni + ", " + z.Datum.ToString("ddd dd.MM.yyyy.", MobilniTurnus.Srpski);
                 if (z.Sada == null) { EkranOP.Poruka(this, naslov + "\n\nDan nema red u planu turnusa – zahtev se ne može odobriti (odbijte ga uz napomenu)."); return; }
@@ -226,7 +248,8 @@ namespace Saobracaj.Planiranje.Forme
                 ZahtevSmene z = await IzabranSvez();
                 if (z == null) return;
                 string napomena = DijalogRazloga.Pitaj(this, Font, "Odbij zahtev #" + z.ID,
-                    z.Zaposleni + ", " + z.Datum.ToString("dd.MM.") + " (" + z.TrenutnaTekst + " → " + z.TrazenaTekst + ").\nNapomena za zaposlenog (obavezno, ide u obaveštenje):");
+                    z.Zaposleni + ", " + z.Datum.ToString("dd.MM.") + " (" + z.TrenutnaTekst + " → " + z.TrazenaTekst + ").\nNapomena za zaposlenog (obavezno, ide u obaveštenje):",
+                    z.TraziSlobodan ? MobilniTurnus.PorukaSlobodanDan : null);
                 if (napomena == null) return;
                 RezultatOdluke rez = null;
                 await EkranOP.Ucitaj(this, () => MobilniTurnus.Odluci(z.ID, false, null, napomena, DateTime.Now), x => rez = x);

@@ -12,7 +12,7 @@ namespace Saobracaj.Planiranje.Forme
     // null = odustao.
     internal static class DijalogRazloga
     {
-        internal static string Pitaj(IWin32Window vlasnik, Font font, string naslov, string pitanje)
+        internal static string Pitaj(IWin32Window vlasnik, Font font, string naslov, string pitanje, string pocetni = null)
         {
             List<string> raniji;
             try { raniji = TurnusPlanRepo.RanijiRazlozi(); }
@@ -34,6 +34,7 @@ namespace Saobracaj.Planiranje.Forme
                 var ok = new Button { Text = "U redu", DialogResult = DialogResult.OK, Width = Theme.Dp(90), Height = Theme.Dp(28), Top = y, Left = w - x - Theme.Dp(190), Enabled = false };
                 var ne = new Button { Text = "Odustani", DialogResult = DialogResult.Cancel, Width = Theme.Dp(90), Height = Theme.Dp(28), Top = y, Left = w - x - Theme.Dp(90) };
                 cb.TextChanged += (s, e) => ok.Enabled = cb.Text.Trim().Length >= PotvrdaSmene.NajmanjeZnakovaRazloga;
+                if (!string.IsNullOrEmpty(pocetni)) cb.Text = pocetni;
                 f.Controls.AddRange(new Control[] { l, cb, info, ok, ne });
                 f.AcceptButton = ok;
                 f.CancelButton = ne;

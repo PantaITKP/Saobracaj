@@ -36,6 +36,7 @@ namespace Saobracaj.Planiranje.Forme
         private List<OdsustvoRadnika> odsustvaLista = new List<OdsustvoRadnika>();
         private OdsustvoRadnika izabranoOdsustvo;      // null = novo
         private bool punimOdsustva;
+        private string napomenaVeze;                  // 011: poslednja ispravna napomena vezanog reda („Zahtev #N …“)
 
         private void NapraviPanelOdsustva(TabPage strana)
         {
@@ -67,6 +68,7 @@ namespace Saobracaj.Planiranje.Forme
             dtOdsustvoOd.ValueChanged += (s, e) => { if (dtOdsustvoDo.Value.Date < dtOdsustvoOd.Value.Date) dtOdsustvoDo.Value = dtOdsustvoOd.Value.Date; OsveziPoljaOdsustva(); };
             dtOdsustvoDo.ValueChanged += (s, e) => OsveziPoljaOdsustva();
             cekDeoDana.CheckedChanged += (s, e) => OsveziPoljaOdsustva();
+            txtOdsustvoNapomena.TextChanged += (s, e) => CuvajPrefiksVeze();
 
             var p = new Panel { Dock = DockStyle.Bottom, Height = Theme.Dp(300), Visible = false };
             panelOdsustva = p;
@@ -122,10 +124,18 @@ namespace Saobracaj.Planiranje.Forme
                 t.Columns.Add("Izvor", typeof(string));
                 foreach (OdsustvoRadnika o in l)
                     // OP_065: zahtev koji nije odobren se vidi („Zahtevano: …“), ali ne blokira smenu.
+                {
+                    // 011: red vezan za zahtev („Zahtev #N“) – menja se samo odlukom o zahtevu; upozorenje kada ga godišnji iz kadrovske pokriva delimično.
+                    int? veza = o.Izvor == "PLANIRANJE" ? TurnusPlanRepo.ZahtevIzNapomene(o.Napomena) : null;
+                    string upozorenje = TurnusPlanRepo.UpozorenjeDelimicnogGodisnjeg(o, l);
                     t.Rows.Add(o.Izvor == "PLANIRANJE" ? o.IzvorID : -1 - t.Rows.Count,
                                o.Potvrdjeno ? TurnusPlan.NazivOdsustva(o.Kod) : TurnusPlan.TekstZahteva(o) + " – ne blokira (čeka odobrenje)", o.Od, o.Do,
                                o.OdVreme.HasValue ? o.OdVreme.Value.ToString(@"hh\:mm") + "–" + o.DoVreme.Value.ToString(@"hh\:mm") : "",
-                               o.Napomena, o.Izvor == "PLANIRANJE" ? "planiranje" : o.Izvor == "ZAHTEV" ? "mobilni zahtev – samo čitanje" : "kadrovska (" + o.Izvor.ToLowerInvariant() + ") – samo čitanje");
+                               o.Napomena,
+                               (veza.HasValue ? "zahtev #" + veza + " – menja se odlukom o zahtevu"
+                                : o.Izvor == "PLANIRANJE" ? "planiranje" : o.Izvor == "ZAHTEV" ? "mobilni zahtev – samo čitanje" : "kadrovska (" + o.Izvor.ToLowerInvariant() + ") – samo čitanje") +
+                               (upozorenje == null ? "" : " · UPOZORENJE: " + upozorenje));
+                }
                 punimOdsustva = true;
                 try
                 {
@@ -133,7 +143,10 @@ namespace Saobracaj.Planiranje.Forme
                     foreach (string k in new[] { "Od", "Do" }) if (tabOdsustvaRadnika.Columns.Contains(k)) tabOdsustvaRadnika.Columns[k].DefaultCellStyle.Format = "dd.MM.yyyy";
                     tabOdsustvaRadnika.ClearSelection();
                     for (int i = 0; i < l.Count && i < tabOdsustvaRadnika.Rows.Count; i++)
+                    {
                         if (!l[i].Potvrdjeno) tabOdsustvaRadnika.Rows[i].DefaultCellStyle.ForeColor = Color.FromArgb(120, 120, 120);
+                        if (TurnusPlanRepo.UpozorenjeDelimicnogGodisnjeg(l[i], l) != null) tabOdsustvaRadnika.Rows[i].DefaultCellStyle.BackColor = PlanTurnusaPanel.BojaIstice;
+                    }
                     if (izaberiId.HasValue)
                         foreach (DataGridViewRow g in tabOdsustvaRadnika.Rows)
                             if (Convert.ToInt32(g.Cells["IzvorID"].Value) == izaberiId.Value) { g.Selected = true; tabOdsustvaRadnika.CurrentCell = g.Cells["Vrsta"]; }
@@ -156,13 +169,42 @@ namespace Saobracaj.Planiranje.Forme
             dtOdsustvoDo.Value = o.Do;
             cekDeoDana.Checked = o.OdVreme.HasValue;
             if (o.OdVreme.HasValue) { dtOdsustvoOdSat.Value = DateTime.Today + o.OdVreme.Value; dtOdsustvoDoSat.Value = DateTime.Today + o.DoVreme.Value; }
+            napomenaVeze = null;
             txtOdsustvoNapomena.Text = o.Napomena ?? "";
+            napomenaVeze = VezaIzabranog().HasValue ? txtOdsustvoNapomena.Text : null;
             OsveziPoljaOdsustva();
+        }
+
+        // 011: zahtev za koji je izabran red vezan (null = nije vezan ili nije izabran).
+        private int? VezaIzabranog()
+        {
+            return izabranoOdsustvo != null && izabranoOdsustvo.Izvor == "PLANIRANJE" ? TurnusPlanRepo.ZahtevIzNapomene(izabranoOdsustvo.Napomena) : null;
+        }
+
+        // 011 (pitanje 4): „Zahtev #N“ na početku napomene vezanog reda je zaključan – planer dopisuje tekst iza (razmak se dodaje sam);
+        // izmena koja kvari početak se vraća.
+        private void CuvajPrefiksVeze()
+        {
+            int? veza = VezaIzabranog();
+            if (!veza.HasValue || napomenaVeze == null) return;
+            string p = TurnusPlanRepo.NapomenaZahteva(veza.Value), t = txtOdsustvoNapomena.Text;
+            if (t.StartsWith(p, StringComparison.Ordinal) && t.Length > p.Length && t[p.Length] != ' ')
+            {
+                int k = txtOdsustvoNapomena.SelectionStart;
+                txtOdsustvoNapomena.Text = p + " " + t.Substring(p.Length);
+                txtOdsustvoNapomena.SelectionStart = k + 1;
+                return;
+            }
+            if (t == p || t.StartsWith(p + " ", StringComparison.Ordinal)) { napomenaVeze = t; return; }
+            int poz = Math.Min(txtOdsustvoNapomena.SelectionStart, napomenaVeze.Length);
+            txtOdsustvoNapomena.Text = napomenaVeze;
+            txtOdsustvoNapomena.SelectionStart = Math.Max(poz, p.Length);
         }
 
         private void NovoOdsustvo()
         {
             izabranoOdsustvo = null;
+            napomenaVeze = null;
             punimOdsustva = true;
             try { tabOdsustvaRadnika.ClearSelection(); } finally { punimOdsustva = false; }
             cbVrstaOdsustva.SelectedIndex = 0;
@@ -176,17 +218,22 @@ namespace Saobracaj.Planiranje.Forme
         private void OsveziPoljaOdsustva()
         {
             bool menja = izabranoOdsustvo == null || izabranoOdsustvo.Izvor == "PLANIRANJE";
-            foreach (Control c in new Control[] { cbVrstaOdsustva, dtOdsustvoOd, dtOdsustvoDo, txtOdsustvoNapomena }) c.Enabled = menja;
+            int? veza = VezaIzabranog();       // 011: vezan za zahtev – samo napomena (iza „Zahtev #N“)
+            foreach (Control c in new Control[] { cbVrstaOdsustva, dtOdsustvoOd, dtOdsustvoDo }) c.Enabled = menja && !veza.HasValue;
+            txtOdsustvoNapomena.Enabled = menja;
             bool lp = OdsustvoTok.Kodovi[Math.Max(0, cbVrstaOdsustva.SelectedIndex)] == "LP" && dtOdsustvoOd.Value.Date == dtOdsustvoDo.Value.Date;
-            if (!lp && cekDeoDana.Checked) cekDeoDana.Checked = false;
-            cekDeoDana.Enabled = menja && lp;
-            dtOdsustvoOdSat.Enabled = dtOdsustvoDoSat.Enabled = menja && cekDeoDana.Checked;
+            if (!lp && cekDeoDana.Checked && !veza.HasValue) cekDeoDana.Checked = false;
+            cekDeoDana.Enabled = menja && lp && !veza.HasValue;
+            dtOdsustvoOdSat.Enabled = dtOdsustvoDoSat.Enabled = menja && cekDeoDana.Checked && !veza.HasValue;
             if (btnSacuvajOdsustvo != null) btnSacuvajOdsustvo.Enabled = menja;
-            if (btnObrisiOdsustvo != null) btnObrisiOdsustvo.Enabled = izabranoOdsustvo != null && izabranoOdsustvo.Izvor == "PLANIRANJE";
+            if (btnObrisiOdsustvo != null) btnObrisiOdsustvo.Enabled = izabranoOdsustvo != null && izabranoOdsustvo.Izvor == "PLANIRANJE" && !veza.HasValue;
+            string upozorenja = string.Join("; ", odsustvaLista.Select(o => TurnusPlanRepo.UpozorenjeDelimicnogGodisnjeg(o, odsustvaLista)).Where(x => x != null).ToArray());
             lblOdsustva.Text = (odsustvaNaziv ?? "") + ": " +
                 (izabranoOdsustvo == null ? "novo odsustvo (unesite vrstu i period, pa Sačuvaj)."
+                 : veza.HasValue ? TurnusPlanRepo.PorukaVezanogOdsustva(veza.Value) + " Napomena se može dopuniti iza „" + TurnusPlanRepo.NapomenaZahteva(veza.Value) + "“."
                  : izabranoOdsustvo.Izvor == "PLANIRANJE" ? "izmena odsustva " + OdsustvoTok.Period(izabranoOdsustvo) + "."
-                 : "odsustvo iz kadrovske evidencije – samo čitanje (menja se u kadrovskoj).");
+                 : "odsustvo iz kadrovske evidencije – samo čitanje (menja se u kadrovskoj).") +
+                (upozorenja.Length > 0 ? "\nUPOZORENJE: " + upozorenja + " (prikazuju se i zahtev i godišnji; nijedan odobren dan se ne gubi)." : "");
         }
 
         private async Task SacuvajOdsustvoRadnika()

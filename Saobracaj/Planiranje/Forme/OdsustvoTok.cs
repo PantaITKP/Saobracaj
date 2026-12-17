@@ -111,6 +111,8 @@ namespace Saobracaj.Planiranje.Forme
                 EkranOP.Poruka(forma, "Odsustvo iz kadrovske evidencije (bolovanje, godišnji) se ovde ne briše.");
                 return false;
             }
+            int? veza = TurnusPlanRepo.ZahtevIzNapomene(o.Napomena);
+            if (veza.HasValue) { EkranOP.Poruka(forma, naziv + ": " + TurnusPlanRepo.PorukaVezanogOdsustva(veza.Value)); return false; }
             if (!EkranOP.Potvrdi(forma, naziv + ": obrisati odsustvo " + TurnusPlan.NazivOdsustva(o.Kod) + " " + Period(o) + "?\n\n" +
                                         "Dani od danas se vraćaju na predlog turnusa; ručno menjani dani zadržavaju svoj sadržaj. Zapis ostaje u istoriji odsustava."))
                 return false;
