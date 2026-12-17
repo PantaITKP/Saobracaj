@@ -135,6 +135,49 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.IsTrue(ok6);
         }
 
+        // ------------------------------------------------------------------ D3.2 (R-L556): .doc rezervni put
+
+        private static byte[] PrilogIzArhive(int uid, string kraj)
+        {
+            var eml = @"S:\Agenti\CimProvera\arhiva\INBOX\" + uid + ".eml";
+            if (!File.Exists(eml)) return null;
+            var m = MimeKit.MimeMessage.Load(eml);
+            foreach (var a in m.Attachments.OfType<MimeKit.MimePart>())
+                if ((a.FileName ?? "").EndsWith(kraj, StringComparison.OrdinalIgnoreCase))
+                    using (var ms = new MemoryStream()) { a.Content.DecodeTo(ms); return ms.ToArray(); }
+            return null;
+        }
+
+        [TestMethod, TestCategory("V350")]
+        public void D32_tekst_iz_binarnog_doc_3880()
+        {
+            var b = PrilogIzArhive(3880, ".doc");
+            if (b == null) Assert.Inconclusive("nema arhive UID 3880 (S:)");
+            var t = Prilozi.WordUPdf.TekstIzBinarnogDoc(b);
+            Assert.IsNotNull(t, "rezervni put mora dati tekst");
+            StringAssert.Contains(t.ToLowerInvariant(), "polesella", t.Length > 400 ? t.Substring(0, 400) : t);
+            Assert.IsNull(Prilozi.WordUPdf.TekstIzBinarnogDoc(new byte[600]), "nije OLE");
+        }
+
+        [TestMethod, TestCategory("V350")]
+        public void A41_word_najava_GP_Rail_kolone_razmacima_3880()
+        {
+            // tekst strane Word najave iz 3880 (DocIO → PDF), kolone razdvojene razmacima
+            var tekst = "Najava vlaka / Train announcement\nBROJ VLAKA   TRAINNUMBER   naknadno\nPOŠILJATELJ   SENDER   Eurolog\nOTPREMNI KOLODVOR   STATION OF DESPATCH   Polesella\nSTATION OF\n"
+                      + "UPUTNI KOLODVOR   Sremska Mitrovica\nDESTINATION\nPRIMATELJ   CONSIGNEE   Graneexport\nROBA   GOODS-NHM   992200\nPREVOZNI PUT   TRAVELINGROUTE   S. Marof Gr/Tovanik Gr/Šid\n"
+                      + "BRUTO MASA VLAKA   TRAIN BRUTOWEIGHT   500\nBROJ VAGONA   NUMBER OF WAGONS   31\nDUŽINA   TRAINLENGTH   470\nPLANNED HANDOVER OF\nPREDVIĐENA PREDAJA\nTRAIN ON …….AT   20.12.2026. 23:00\n"
+                      + "DANA….. U SATI   …..\nVlak će biti primljen dana………..u sati……….kao";
+            var s = NajavaPosla.IzTeksta(NajavaPosla.KoloneUTabelu(tekst), "najava.doc", 2026);
+            Assert.AreEqual("Polesella", s.Od, s.Opis());
+            Assert.AreEqual("Sremska Mitrovica", s.Do, s.Opis());
+            Assert.AreEqual(new DateTime(2026, 12, 20, 23, 0, 0), s.Predaja, s.Opis());
+            Assert.AreEqual(31, s.BrojKola);
+            var opis = new StavkaNajave { BrojKola = 31 };
+            NajavaPosla.Dopuni(opis, s);
+            Assert.AreEqual("Polesella", opis.Od);
+            Assert.AreEqual(31, opis.BrojKola, "postojeće polje se ne prepisuje");
+        }
+
         // ------------------------------------------------------------------ M7 (A3.2)
 
         [TestMethod, TestCategory("V350")]

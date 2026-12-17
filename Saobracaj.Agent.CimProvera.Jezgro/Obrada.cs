@@ -507,6 +507,8 @@ namespace Saobracaj.Agent.CimProvera
                 ishod.NisuProcitani.Add(f.Naziv + ": " + razlog);
                 return;
             }
+            // v3.5.0 (D3.2): .doc koji DocIO ne otvara – pročitan rezervnim putem (tekst iz binarnog fajla)
+            if (WordUPdf.RezervniPut is string rp) log?.Upozorenje("  prilog " + f.Naziv + " (Word): " + rp);
             var pp = new Prilog { Naziv = f.Naziv, Sadrzaj = pdf, Vrsta = VrstaPriloga.Pdf, MediaType = "application/pdf", IzWorda = true };
             var r = citac.Procitaj(pp);
             foreach (var d in r.Dokumenti) { d.Fajl = f.Naziv; d.Izvor = "word"; }

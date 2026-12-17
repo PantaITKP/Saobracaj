@@ -1414,6 +1414,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                     case TipDokumenta.Najava:
                         // v2.8.3: najava voza se ne proverava; u log samo broj voza, stanice, broj kola, težina, dužina i ETA
                         dok.Opis = NajavaVoza.Opis(s.Tekst);
+                        dok.TekstStrane = s.Tekst ?? "";   // v3.5.0 (A4.1): dopuna polja koja opis nema (Word najava sa kolonama razdvojenim razmacima)
                         if (rez.StraneOpis.Count > 0) rez.StraneOpis[rez.StraneOpis.Count - 1] += " – " + dok.Opis;
                         break;
                     case TipDokumenta.Cit7:

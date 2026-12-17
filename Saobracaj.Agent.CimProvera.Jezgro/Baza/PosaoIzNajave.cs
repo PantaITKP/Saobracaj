@@ -175,6 +175,9 @@ namespace Saobracaj.Agent.CimProvera.Baza
             foreach (var d in dokumenti.Where(x => x.Tip == TipDokumenta.Najava))
             {
                 var s = !string.IsNullOrEmpty(d.TekstNajave) ? NajavaPosla.IzTeksta(d.TekstNajave, System.IO.Path.GetFileName(d.Fajl ?? "")) : NajavaPosla.IzOpisa(d.Opis, System.IO.Path.GetFileName(d.Fajl ?? ""));
+                // v3.5.0 (A4.1, UID 3880): Word/PDF formular „OTPREMNI KOLODVOR   STATION OF DESPATCH   Polesella“ – polja koja opis nema, iz teksta strane (kolone)
+                if (string.IsNullOrEmpty(d.TekstNajave) && !string.IsNullOrEmpty(d.TekstStrane))
+                    NajavaPosla.Dopuni(s, NajavaPosla.IzTeksta(NajavaPosla.KoloneUTabelu(d.TekstStrane), System.IO.Path.GetFileName(d.Fajl ?? ""), m.Primljeno.Year));
                 if (d.Plan != null)
                 {
                     if (!PosaoIzPlana) { ishod.Interno.Add("Nedeljni plan „" + System.IO.Path.GetFileName(d.Fajl ?? "") + "“ (" + d.Plan.Opis + ") – poslovi po vozu se iz plana ne otvaraju (prekidač PosaoIzPlana isključen, 3.3.11); proveriti ručno."); continue; }
@@ -186,7 +189,17 @@ namespace Saobracaj.Agent.CimProvera.Baza
                     continue;
                 }
                 if (NedeljniPlan(d.TekstNajave + " " + d.Fajl + " " + m.Naslov)) { ishod.Interno.Add("Nedeljni plan „" + System.IO.Path.GetFileName(d.Fajl ?? "") + "“ – poslovi po vozu se iz plana još ne otvaraju (3.3.10); proveriti ručno."); continue; }
-                if (!s.ImaRelaciju) { var (o0, d0) = RelacijaIzNaslova(System.IO.Path.GetFileName(d.Fajl ?? "")); if (o0.Length == 0) (o0, d0) = RelacijaIzNaslova(m.Naslov); s.Od = o0; s.Do = d0; }
+                if (!s.ImaRelaciju) { var (o0, d0) = RelacijaIzNaslova(System.IO.Path.GetFileNameWithoutExtension(d.Fajl ?? "")); if (o0.Length == 0) (o0, d0) = RelacijaIzNaslova(m.Naslov); s.Od = o0; s.Do = d0; }
+                // v3.5.0 (A4.1, UID 3880): najava pročitana bez vremena (Word „najava voza …………“) – datum i sat iz imena fajla („… 20.12.2026. 23.00.doc“), slab znak + INTERNO
+                if (!s.Predaja.HasValue && System.IO.Path.GetFileNameWithoutExtension(d.Fajl ?? "") is string imeN && Regex.IsMatch(imeN, @"\d{1,2}\.\s?\d{1,2}\.\s?\d{4}"))
+                {
+                    var sf = NajavaPosla.IzTeksta("ETA: " + imeN, "ime fajla", m.Primljeno.Year);
+                    if (sf.Predaja.HasValue)
+                    {
+                        s.Predaja = sf.Predaja; s.PredajaBezSata = sf.PredajaBezSata;
+                        ishod.Interno.Add("Najava „" + System.IO.Path.GetFileName(d.Fajl ?? "") + "“: vreme predaje nije u sadržaju – uzeto iz imena fajla (" + sf.Predaja.Value.ToString("dd.MM.yyyy HH:mm", System.Globalization.CultureInfo.InvariantCulture) + "); proveriti (v3.5.0 A4.1).");
+                    }
+                }
                 if (!s.Otkaz && NajavaPosla.JeOtkaz(System.IO.Path.GetFileName(d.Fajl ?? "") + " " + m.Naslov)) s.Otkaz = true;
                 stavke.Add((s, d.Fajl));
             }

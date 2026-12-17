@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
 using Syncfusion.DocIO;
 using Syncfusion.DocIO.DLS;
@@ -97,6 +98,99 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
             return doc;
         }
 
+        /// <summary>v3.5.0 (D3.2): poslednje pretvaranje u ovoj niti je išlo rezervnim putem (tekst iz binarnog .doc) – opis za log, inače null.</summary>
+        [ThreadStatic] public static string RezervniPut;
+
+        private static readonly string[] SmeceDoc =
+        {
+            "root entry", "summaryinformation", "documentsummaryinformation", "worddocument", "compobj", "1table", "0table", "objectpool", "normal.dot", "normal",
+            "default paragraph font", "times new roman", "arial", "calibri", "cambria", "symbol", "wingdings", "courier new", "microsoft office word", "microsoft word",
+            "table normal", "no list", "heading", "title", "header", "footer", "page number", "msworddoc", "word.document", "body text", "list paragraph",
+        };
+
+        /// <summary>
+        /// v3.5.0 (D3.2, A4.1 – UID 3880 „NAJAVA - KP Polesella - Sremska Mitrovica 20.12.2026. 23.00.doc“, R-L477 „Complex format is not supported“): rezervni put
+        /// za stari Word (.doc, OLE) koji DocIO ne otvara – tekst se izvlači iz binarnog fajla: nizovi znakova u UTF-16LE (Word 97+ unicode delovi) i u 8-bitnom
+        /// kodu (cp1250, „brzo sačuvani“ delovi), bez naziva tokova, fontova i stilova. null kada fajl nije OLE ili nema dovoljno teksta.
+        /// </summary>
+        internal static string TekstIzBinarnogDoc(byte[] b)
+        {
+            if (b == null || b.Length < 512 || b[0] != 0xD0 || b[1] != 0xCF || b[2] != 0x11 || b[3] != 0xE0) return null;
+            var redovi = new List<string>();
+            bool Znak(char c) => char.IsLetterOrDigit(c) || c == ' ' || c == '\t' || ".,:;-–/()'\"!?%&+°@#*=_".IndexOf(c) >= 0;
+            // UTF-16LE
+            var sb = new System.Text.StringBuilder();
+            void Zatvori(int min) { var t = sb.ToString().Trim(); sb.Clear(); if (t.Length >= min) redovi.Add(t); }
+            for (int i = 0; i + 1 < b.Length; i += 2)
+            {
+                var c = (char)(b[i] | (b[i + 1] << 8));
+                if (Znak(c) && c < 0x0530) sb.Append(c);
+                else if (c == '\r' || c == '\n' || c == 0x0B) Zatvori(4);
+                else Zatvori(6);
+            }
+            Zatvori(6);
+            // 8-bitni deo (cp1250) – samo kada unicode deo ne daje tekst
+            var slova16 = redovi.Sum(r => r.Count(char.IsLetter));
+            if (slova16 < 40)
+            {
+                var cp = System.Text.Encoding.GetEncoding(1250);
+                var s = cp.GetString(b);
+                foreach (var deo in System.Text.RegularExpressions.Regex.Split(s, @"[\x00-\x08\x0E-\x1F\x7F]+"))
+                    foreach (var red in deo.Split(new[] { '\r', '\n', '\x0B' }, StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        var t = red.Trim();
+                        if (t.Length >= 8 && t.Count(char.IsLetter) >= 4 && t.All(Znak)) redovi.Add(t);
+                    }
+            }
+            var cisto = new List<string>();
+            foreach (var r in redovi)
+            {
+                var k = r.ToLowerInvariant().Trim();
+                if (Array.IndexOf(SmeceDoc, k) >= 0 || k.StartsWith("microsoft", StringComparison.Ordinal) || k.StartsWith("_", StringComparison.Ordinal)) continue;
+                if (r.Count(char.IsLetterOrDigit) < 3) continue;
+                if (cisto.Count > 0 && cisto[cisto.Count - 1] == r) continue;
+                cisto.Add(r);
+            }
+            var tekst = string.Join("\n", cisto);
+            return tekst.Count(char.IsLetter) >= 20 ? tekst : null;
+        }
+
+        /// <summary>v3.5.0 (D3.2): Word dokument (DocIO) od izvučenog teksta – svaki red je pasus; dalje isto kao Word → PDF.</summary>
+        internal static WordDocument TekstUWord(string tekst)
+        {
+            var doc = new WordDocument();
+            var sec = doc.AddSection();
+            foreach (var red in (tekst ?? "").Split('\n')) sec.AddParagraph().AppendText(red);
+            if (sec.Paragraphs.Count == 0) sec.AddParagraph();
+            return doc;
+        }
+
+        /// <summary>v3.5.0 (D3.2): PDF od teksta izvučenog iz binarnog .doc kada DocIO ne otvori fajl; null + razlog kada ni to ne uspe.</summary>
+        private static byte[] RezervniDoc(Prilog p, string razlog0, out string razlog)
+        {
+            razlog = razlog0;
+            var ext = (Path.GetExtension(p.Naziv) ?? "").ToLowerInvariant();
+            if (ext != ".doc" && ext != ".dot") return null;
+            var tekst = TekstIzBinarnogDoc(p.Sadrzaj);
+            if (tekst == null) { razlog = razlog0 + "; rezervni put (tekst iz binarnog .doc) nije dao tekst"; return null; }
+            try
+            {
+                using (var doc = TekstUWord(tekst))
+                using (var konv = new DocToPDFConverter())
+                using (var pdf = konv.ConvertToPDF(doc))
+                using (var izlaz = new MemoryStream())
+                {
+                    pdf.Save(izlaz);
+                    var r = izlaz.ToArray();
+                    if (r.Length < 100) { razlog = razlog0 + "; rezervni put nije dao PDF"; return null; }
+                    RezervniPut = "DocIO ne otvara fajl (" + razlog0.Split('(').Skip(1).FirstOrDefault()?.Split(')')[0] + ") – tekst izvučen iz binarnog .doc (" + tekst.Split('\n').Length + " redova), bez rasporeda";
+                    lock (zakljucano) kes[p.Hes] = r;
+                    return r;
+                }
+            }
+            catch (Exception ex) { razlog = razlog0 + "; rezervni put nije uspeo (" + ex.GetType().Name + ")"; return null; }
+        }
+
         public const string ImeFajlaKljuca = "Syncfusion.dpapi";
         public const int MaxSekundi = 60;
 
@@ -156,7 +250,7 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
         /// </summary>
         public static byte[] Pretvori(Prilog p, out string razlog, out TimeSpan trajanje, int maxSekundi = MaxSekundi)
         {
-            razlog = null; trajanje = TimeSpan.Zero;
+            razlog = null; trajanje = TimeSpan.Zero; RezervniPut = null;
             var ext = (Path.GetExtension(p.Naziv) ?? "").ToLowerInvariant();
             // v3.3.10 (S6, UID 3252 „najava prazne cisterne za MAV - odgovor.odt“): OpenDocument tekst – content.xml (tekst i tabele kao redovi) → Word
             // dokument (DocIO) → PDF; ako ni to ne uspe – ručna provera sa imenom fajla (kao do sada)
@@ -193,18 +287,18 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
                 if (!zadatak.Wait(TimeSpan.FromSeconds(maxSekundi)))
                 {
                     razlog = "pretvaranje Word → PDF je trajalo duže od " + maxSekundi + " s – potrebna je ručna provera";
-                    return null;
+                    return RezervniDoc(p, razlog, out razlog);
                 }
             }
             catch (AggregateException ex)
             {
                 var e = ex.InnerException ?? ex;
                 razlog = "Word prilog ne može da se pretvori u PDF (" + e.GetType().Name + ": " + e.Message + ") – potrebna je ručna provera";
-                return null;
+                return RezervniDoc(p, razlog, out razlog);
             }
             finally { trajanje = sw.Elapsed; }
             var rez = zadatak.Result;
-            if (rez == null || rez.Length < 100) { razlog = "pretvaranje Word → PDF nije dalo PDF – potrebna je ručna provera"; return null; }
+            if (rez == null || rez.Length < 100) { razlog = "pretvaranje Word → PDF nije dalo PDF – potrebna je ručna provera"; return RezervniDoc(p, razlog, out razlog); }
             lock (zakljucano) kes[p.Hes] = rez;
             return rez;
         }
