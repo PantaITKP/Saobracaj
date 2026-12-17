@@ -8,7 +8,7 @@ namespace Saobracaj.Tema
     {
         Korisnik, Brava, Oko, StrelicaDesno, Dole, Levo, Desno, Prva, Poslednja, Osvezi, Cekiraj, Plus, Kanta,
         Filter, Lista, Dokument, Mejl, Stampa, Pretraga, Preuzmi, Sat, Zatvori, Minus, Strelice,
-        Knjiga, Klipbord, Voz, Alat, Aktovka, Stit, Kalkulator, Tabla, Pin, StrelicaLevo, Kuca
+        Knjiga, Klipbord, Voz, Alat, Aktovka, Stit, Kalkulator, Tabla, Pin, StrelicaLevo, Kuca, Cet, Zvono
     }
 
     // Linijske ikone iz dizajn predloga, crtane u mreži 24 x 24.
@@ -208,6 +208,26 @@ namespace Saobracaj.Tema
                     Linija(g, p, 3, 11, 12, 3, 21, 11);
                     Linija(g, p, 6, 9, 6, 20, 18, 20, 18, 9);
                     Linija(g, p, 10, 20, 10, 14, 14, 14, 14, 20);
+                    break;
+                case Ikona.Cet:
+                    // Oblačić poruke sa repom dole levo i tri tačke.
+                    Linija(g, p, 7, 17, 5, 21, 10, 18);
+                    g.DrawBezier(p, 10, 18, 17, 18, 21, 15, 21, 11);
+                    g.DrawBezier(p, 21, 11, 21, 6.5f, 17, 4, 12, 4);
+                    g.DrawBezier(p, 12, 4, 7, 4, 3, 6.5f, 3, 11);
+                    g.DrawBezier(p, 3, 11, 3, 13.5f, 4.5f, 15.5f, 7, 17);
+                    g.DrawEllipse(p, 7.6f, 10.6f, .8f, .8f);
+                    g.DrawEllipse(p, 11.6f, 10.6f, .8f, .8f);
+                    g.DrawEllipse(p, 15.6f, 10.6f, .8f, .8f);
+                    break;
+                case Ikona.Zvono:
+                    // Zvonce: telo, ivica i klatno.
+                    g.DrawBezier(p, 6, 16, 6, 12, 6, 6, 12, 5);
+                    g.DrawBezier(p, 12, 5, 18, 6, 18, 12, 18, 16);
+                    Linija(g, p, 4, 18, 6, 16);
+                    Linija(g, p, 18, 16, 20, 18, 4, 18);
+                    Linija(g, p, 12, 3, 12, 5);
+                    g.DrawArc(p, 10, 18.5f, 4, 3, 0, 180);
                     break;
                 default:
                     throw new ArgumentOutOfRangeException(nameof(ikona));

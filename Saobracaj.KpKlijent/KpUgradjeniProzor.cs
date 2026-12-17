@@ -1,0 +1,325 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Text.Json;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+
+namespace Saobracaj.KpKlijent
+{
+    public enum KpVrstaProzora
+    {
+        Cet,
+        Obavestenja
+    }
+
+    // Ugrađeni čet ili obaveštenja (WebView2, ugovor poglavlje 3). Jedan prozor po vrsti: ponovni klik ga samo aktivira.
+    // Stranica se otvara preko jednokratnog koda koji se traži neposredno pre otvaranja (3.1).
+    public sealed class KpUgradjeniProzor : Form
+    {
+        private static readonly Dictionary<KpVrstaProzora, KpUgradjeniProzor> Otvoreni = new Dictionary<KpVrstaProzora, KpUgradjeniProzor>();
+        private static readonly TimeSpan RazmakObnove = TimeSpan.FromSeconds(30);
+        private const string LinkWebView2 = "https://developer.microsoft.com/microsoft-edge/webview2/";
+
+        private readonly KpVrstaProzora vrsta;
+        private readonly Label poruka;
+        private readonly LinkLabel link;
+        private readonly Button ponovo;
+        private WebView2 pregledac;
+        private bool spreman;
+        private bool ucitavanje;
+        private string sledeciUpit;
+        private DateTime poslednjaObnova = DateTime.MinValue;
+
+        public static Icon IkonaProzora { get; set; }
+
+        private KpUgradjeniProzor(KpVrstaProzora vrsta)
+        {
+            this.vrsta = vrsta;
+            Text = vrsta == KpVrstaProzora.Cet ? "Čet" : "Obaveštenja";
+            StartPosition = FormStartPosition.CenterScreen;
+            Size = new Size(900, 600);
+            MinimumSize = new Size(420, 360);
+            FormBorderStyle = FormBorderStyle.Sizable;
+            ShowInTaskbar = true;
+            BackColor = Color.White;
+            if (IkonaProzora != null) Icon = IkonaProzora;
+
+            poruka = new Label
+            {
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleCenter,
+                Font = new Font("Segoe UI", 11f),
+                ForeColor = Color.FromArgb(0x79, 0x1a, 0x28),
+                Text = "Učitavanje…"
+            };
+            link = new LinkLabel { Dock = DockStyle.Bottom, Height = 40, TextAlign = ContentAlignment.MiddleCenter, Visible = false, Text = LinkWebView2 };
+            link.LinkClicked += (s, e) => OtvoriUBrowseru(LinkWebView2);
+            ponovo = new Button { Text = "Pokušaj ponovo", Dock = DockStyle.Bottom, Height = 36, Visible = false };
+            ponovo.Click += (s, e) => { _ = UcitajAsync(sledeciUpit); };
+            Controls.Add(poruka);
+            Controls.Add(ponovo);
+            Controls.Add(link);
+        }
+
+        public static string ReturnUrl(KpVrstaProzora vrsta, string upit)
+        {
+            string strana = vrsta == KpVrstaProzora.Cet ? "/embed/chat" : "/embed/obavestenja";
+            return string.IsNullOrEmpty(upit) ? strana : strana + "?" + upit;
+        }
+
+        // Otvara (ili aktivira) prozor. upit: npr. "chat=pera.peric" ili "notification=72".
+        public static void Otvori(KpVrstaProzora vrsta, string upit, IWin32Window vlasnik)
+        {
+            KpUgradjeniProzor p;
+            if (Otvoreni.TryGetValue(vrsta, out p) && !p.IsDisposed)
+            {
+                if (p.WindowState == FormWindowState.Minimized) p.WindowState = FormWindowState.Normal;
+                p.Show();
+                p.Activate();
+                if (!string.IsNullOrEmpty(upit)) p.OtvoriStavku(upit);
+                return;
+            }
+            p = new KpUgradjeniProzor(vrsta);
+            Otvoreni[vrsta] = p;
+            p.FormClosed += (s, e) => { KpUgradjeniProzor x; if (Otvoreni.TryGetValue(vrsta, out x) && x == p) Otvoreni.Remove(vrsta); };
+            p.Show();
+            _ = p.PokreniAsync(upit);
+        }
+
+        public static bool JeOtvoren(KpVrstaProzora vrsta)
+        {
+            KpUgradjeniProzor p;
+            return Otvoreni.TryGetValue(vrsta, out p) && !p.IsDisposed && p.Visible;
+        }
+
+        // Posle odjave: brisanje kolačića (3.5) i zatvaranje svih ugrađenih prozora.
+        public static void ZatvoriSve()
+        {
+            foreach (KpUgradjeniProzor p in new List<KpUgradjeniProzor>(Otvoreni.Values))
+            {
+                try
+                {
+                    if (p.spreman && p.pregledac != null && p.pregledac.CoreWebView2 != null)
+                        p.pregledac.CoreWebView2.CookieManager.DeleteAllCookies();
+                }
+                catch (Exception ex) { KpLog.Zapisi("Brisanje kolacica: " + KpLog.Opis(ex)); }
+                p.Close();
+            }
+            Otvoreni.Clear();
+        }
+
+        // Klik na Windows obaveštenje dok je prozor otvoren: poruka stranici (3.2), bez novog koda.
+        private void OtvoriStavku(string upit)
+        {
+            if (!spreman || pregledac == null || pregledac.CoreWebView2 == null) { sledeciUpit = upit; return; }
+            string json = null;
+            if (vrsta == KpVrstaProzora.Cet && upit.StartsWith("chat=", StringComparison.Ordinal))
+                json = JsonSerializer.Serialize(new { type = "kp-open-chat", user = Uri.UnescapeDataString(upit.Substring(5)) });
+            else if (vrsta == KpVrstaProzora.Obavestenja && upit.StartsWith("notification=", StringComparison.Ordinal))
+            {
+                int id;
+                if (int.TryParse(upit.Substring(13), out id)) json = JsonSerializer.Serialize(new { type = "kp-open-notification", id = id });
+            }
+            if (json == null) return;
+            try { pregledac.CoreWebView2.PostWebMessageAsJson(json); }
+            catch (Exception ex) { KpLog.Zapisi("Poruka stranici: " + KpLog.Opis(ex)); }
+        }
+
+        private async Task PokreniAsync(string upit)
+        {
+            sledeciUpit = upit;
+            string verzija = null;
+            try { verzija = CoreWebView2Environment.GetAvailableBrowserVersionString(); }
+            catch (WebView2RuntimeNotFoundException) { }
+            catch (Exception ex) { KpLog.Zapisi("WebView2: " + KpLog.Opis(ex)); }
+            if (string.IsNullOrEmpty(verzija))
+            {
+                KpLog.Zapisi("WebView2 Runtime nije instaliran.");
+                PrikaziPoruku("Za čet i obaveštenja potreban je Microsoft Edge WebView2 Runtime.\r\nInstalirajte ga sa adrese ispod (bez administratorskih prava), pa ponovo otvorite prozor.", false);
+                link.Visible = true;
+                return;
+            }
+
+            try
+            {
+                string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Saobracaj", "WebView2");
+                CoreWebView2Environment okruzenje = await CoreWebView2Environment.CreateAsync(null, folder);
+                pregledac = new WebView2 { Dock = DockStyle.Fill, Visible = false };
+                Controls.Add(pregledac);
+                pregledac.BringToFront();
+                await pregledac.EnsureCoreWebView2Async(okruzenje);
+                if (IsDisposed) return;
+                CoreWebView2 w = pregledac.CoreWebView2;
+                // Ulaz je uvek preko novog jednokratnog koda, pa stari kolačić ne treba (i ne sme da pripadne drugom korisniku).
+                w.CookieManager.DeleteAllCookies();
+                w.Settings.AreDevToolsEnabled = false;
+                w.Settings.IsStatusBarEnabled = false;
+                w.Settings.AreDefaultContextMenusEnabled = true;
+                w.NavigationStarting += NavigacijaPocinje;
+                w.NewWindowRequested += NoviProzor;
+                w.WebMessageReceived += PorukaStranice;
+                w.NavigationCompleted += (s, e) =>
+                {
+                    if (!e.IsSuccess && e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled)
+                    {
+                        KpLog.Zapisi("Ugradjena stranica nije ucitana: " + e.WebErrorStatus);
+                        PrikaziPoruku("Server nije dostupan.", true);
+                        KpSesija.Instanca.PostaviStanje(KpStanje.Nedostupno, "Server nije dostupan");
+                    }
+                };
+                spreman = true;
+            }
+            catch (Exception ex)
+            {
+                KpLog.Zapisi("WebView2 nije pokrenut: " + KpLog.Opis(ex));
+                PrikaziPoruku("Ugrađeni prikaz nije pokrenut (WebView2).", true);
+                return;
+            }
+            await UcitajAsync(upit);
+        }
+
+        private async Task UcitajAsync(string upit)
+        {
+            if (!spreman || ucitavanje || IsDisposed) return;
+            ucitavanje = true;
+            try
+            {
+                PrikaziPoruku("Učitavanje…", false);
+                string adresa = await KpSesija.Instanca.AdresaUgradjeneAsync(ReturnUrl(vrsta, upit));
+                if (IsDisposed) return;
+                if (adresa == null)
+                {
+                    PrikaziPoruku(KpSesija.Instanca.Aktivna ? "Server nije dostupan." : "Niste prijavljeni na server.", KpSesija.Instanca.Aktivna);
+                    return;
+                }
+                sledeciUpit = null;
+                pregledac.Visible = true;
+                pregledac.BringToFront();
+                pregledac.CoreWebView2.Navigate(adresa);
+            }
+            catch (Exception ex)
+            {
+                KpLog.Zapisi("Otvaranje ugradjene stranice: " + KpLog.Opis(ex));
+                PrikaziPoruku("Server nije dostupan.", true);
+            }
+            finally
+            {
+                ucitavanje = false;
+            }
+        }
+
+        private void PrikaziPoruku(string tekst, bool dugme)
+        {
+            if (IsDisposed) return;
+            poruka.Text = tekst;
+            ponovo.Visible = dugme;
+            if (pregledac != null) pregledac.Visible = false;
+            poruka.BringToFront();
+        }
+
+        private bool NasaAdresa(string uri)
+        {
+            Uri a, baza;
+            return Uri.TryCreate(uri, UriKind.Absolute, out a) && Uri.TryCreate(KpSesija.Instanca.Podesavanja.BaseUrl, UriKind.Absolute, out baza)
+                && string.Equals(a.Scheme, baza.Scheme, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(a.Host, baza.Host, StringComparison.OrdinalIgnoreCase) && a.Port == baza.Port;
+        }
+
+        // Samo adrese servera (BaseUrl); ostale se otvaraju u podrazumevanom browseru (ugovor 6).
+        private void NavigacijaPocinje(object sender, CoreWebView2NavigationStartingEventArgs e)
+        {
+            if (NasaAdresa(e.Uri)) return;
+            e.Cancel = true;
+            OtvoriUBrowseru(e.Uri);
+        }
+
+        // target=_blank („Otvori stranicu”) ide u podrazumevani browser (3.4).
+        private void NoviProzor(object sender, CoreWebView2NewWindowRequestedEventArgs e)
+        {
+            e.Handled = true;
+            OtvoriUBrowseru(e.Uri);
+        }
+
+        private static void OtvoriUBrowseru(string uri)
+        {
+            Uri a;
+            if (!Uri.TryCreate(uri, UriKind.Absolute, out a) || (a.Scheme != Uri.UriSchemeHttp && a.Scheme != Uri.UriSchemeHttps)) return;
+            try { Process.Start(new ProcessStartInfo(a.AbsoluteUri) { UseShellExecute = true }); }
+            catch (Exception ex) { KpLog.Zapisi("Otvaranje u browseru: " + KpLog.Opis(ex)); }
+        }
+
+        private void PorukaStranice(object sender, CoreWebView2WebMessageReceivedEventArgs e)
+        {
+            try
+            {
+                using (JsonDocument d = JsonDocument.Parse(e.WebMessageAsJson))
+                {
+                    JsonElement r = d.RootElement;
+                    if (r.ValueKind != JsonValueKind.Object) return;
+                    string tip = Tekst(r, "type");
+                    switch (tip)
+                    {
+                        case "kp-ready":
+                            if (!string.IsNullOrEmpty(sledeciUpit)) { string u = sledeciUpit; sledeciUpit = null; OtvoriStavku(u); }
+                            break;
+                        case "kp-chat-unread":
+                            KpSesija.Instanca.PostaviBrojeve(Broj(r, "total"), null);
+                            break;
+                        case "kp-notifications-unread":
+                            KpSesija.Instanca.PostaviBrojeve(null, Broj(r, "unread"));
+                            break;
+                        case "kp-auth-expired":
+                            // Najviše jednom u 30 s (zaštita od petlje, 3.3); inače ostaje stranica „Sesija je istekla”.
+                            if (DateTime.UtcNow - poslednjaObnova < RazmakObnove)
+                            {
+                                KpSesija.Instanca.PostaviStanje(KpStanje.Nedostupno, "Sesija je istekla");
+                                break;
+                            }
+                            poslednjaObnova = DateTime.UtcNow;
+                            string povratak = Tekst(r, "returnUrl");
+                            _ = UcitajPonovoAsync(povratak);
+                            break;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                KpLog.Zapisi("Poruka sa stranice: " + KpLog.Opis(ex));
+            }
+        }
+
+        private async Task UcitajPonovoAsync(string returnUrl)
+        {
+            if (string.IsNullOrEmpty(returnUrl) || !returnUrl.StartsWith("/embed/", StringComparison.Ordinal))
+                returnUrl = ReturnUrl(vrsta, null);
+            string adresa = await KpSesija.Instanca.AdresaUgradjeneAsync(returnUrl);
+            if (IsDisposed || pregledac == null || pregledac.CoreWebView2 == null) return;
+            if (adresa != null) pregledac.CoreWebView2.Navigate(adresa);
+        }
+
+        private static string Tekst(JsonElement r, string ime)
+        {
+            JsonElement v;
+            return r.TryGetProperty(ime, out v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+        }
+
+        private static int? Broj(JsonElement r, string ime)
+        {
+            JsonElement v;
+            int n;
+            return r.TryGetProperty(ime, out v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out n) ? n : (int?)null;
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            base.OnFormClosed(e);
+            try { if (pregledac != null) pregledac.Dispose(); }
+            catch { }
+        }
+    }
+}

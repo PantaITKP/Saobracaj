@@ -24,6 +24,22 @@ namespace Saobracaj.Tema.Controls
 
         public event EventHandler<int> ModulIzabran;
 
+        // Posle svakog rasporeda (i tokom animacije skupljanja): mesto za dodatke uz korisnika (ikonice čet i zvonce).
+        public event EventHandler Rasporedjen;
+
+        private int rezervaKorisnika;
+
+        // Širina desno od imena korisnika koju zauzimaju dodaci; ime se skraćuje ranije.
+        public int RezervaKorisnika
+        {
+            get { return rezervaKorisnika; }
+            set { if (rezervaKorisnika == value) return; rezervaKorisnika = value; Invalidate(); }
+        }
+
+        public int VrhKorisnika { get { return Height - Theme.Dp(110); } }
+
+        public bool PrikazujeTekst { get { return Width > Theme.Dp(190); } }
+
         public SideMenu(string korisnik)
         {
             this.korisnik = korisnik ?? "";
@@ -67,6 +83,7 @@ namespace Saobracaj.Tema.Controls
             for (int i = 0; i < moduli.Count; i++)
                 moduli[i].SetBounds(Theme.Dp(12), VrhModula + i * VisinaModula, s, VisinaModula - Theme.Dp(2));
             skupi.SetBounds(Theme.Dp(12), Height - Theme.Dp(52), s, Theme.Dp(42));
+            Rasporedjen?.Invoke(this, EventArgs.Empty);
         }
 
         protected override void OnResize(EventArgs e)
@@ -104,7 +121,7 @@ namespace Saobracaj.Tema.Controls
             TextRenderer.DrawText(g, slovo, Theme.Naslovni(10.5f), krug, Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             if (prikaziTekst)
             {
-                var mesto = new Rectangle(krug.Right + Theme.Dp(12), krug.Y, Width - krug.Right - Theme.Dp(24), d);
+                var mesto = new Rectangle(krug.Right + Theme.Dp(12), krug.Y, Math.Max(0, Width - krug.Right - Theme.Dp(24) - rezervaKorisnika), d);
                 TextRenderer.DrawText(g, korisnik.Trim(), Theme.Tekstualni(10f, true), mesto, Color.White, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
             }
         }

@@ -161,6 +161,14 @@ Napomena za novi worktree: `packages\` nije u git-u – `MSBuild Saobracaj.sln -
 - `MainP.KpServer.cs` (novi deo `MainP`): kad se zatvori poslednji glavni prozor, `logout` (najviše 3 s čekanja), brisanje tokena; isto pri `Application.ApplicationExit`.
 - Paketi glavne aplikacije podignuti na verzije koje traži SignalR 10.0.16 (inače bi u bin ostale stare i SignalR ne bi radio): System.Text.Json 6.0.2 → 10.0.16, Microsoft.Bcl.AsyncInterfaces 6.0.0 → 10.0.16, System.Text.Encodings.Web 6.0.0 → 10.0.16, System.Diagnostics.DiagnosticSource 6.0.0 → 10.0.16, System.Threading.Channels 8.0.0 → 10.0.16, System.Memory 4.6.0 → 4.6.3, System.Buffers 4.6.0 → 4.6.1, System.Numerics.Vectors 4.6.0 → 4.6.1, System.Runtime.CompilerServices.Unsafe 6.1.0 → 6.1.2, System.Threading.Tasks.Extensions 4.5.4 → 4.6.3, System.ValueTuple 4.5.0 → 4.6.2, novi System.IO.Pipelines 10.0.16; binding redirect-i u `App.config` prema tim verzijama (redirect za System.Text.Encodings.Web je ranije pokazivao na 4.0.5.1, a u bin je bila 6.0 – sada je tačan).
 
+### Faza 3: ikonice i ugrađeni prozori
+
+- `Saobracaj\KpServer\KpIkonice.cs`: ikonice **čet** i **zvonce** u bočnom meniju, u redu korisnika (vide se na Dashboard-u i dok je otvorena forma; u skupljenom meniju jedna ispod druge iznad korisnika). Žuti kružić `#f2c200` sa crvenim brojem `#791a28` (99+), bez kružića kad je broj 0; sive ikonice i opis „Server nije dostupan” kad veza ne radi. Napravljene se samo kad je `KpServer:Enabled = true`.
+- `Tema\Ikone.cs`: nove linijske ikone `Cet` i `Zvono` (isti stil 24×24); `Tema\Controls\GlavniMeni.cs` (`SideMenu`): događaj `Rasporedjen`, `RezervaKorisnika` (ime korisnika se skraćuje ranije), `VrhKorisnika`, `PrikazujeTekst` – bez promene izgleda kad nema ikonica.
+- `Saobracaj.KpKlijent\KpUgradjeniProzor.cs`: WebView2 prozor `/embed/chat` i `/embed/obavestenja` preko jednokratnog koda (`web-session` neposredno pre `Navigate`), jedan prozor po vrsti (ponovni klik ga aktivira), 900×600, promenljive veličine. Folder podataka `%LOCALAPPDATA%\Saobracaj\WebView2`; kolačići se brišu pri svakom otvaranju (ulaz je uvek preko novog koda) i pri odjavi. Navigacija samo na `BaseUrl`, ostalo i `target=_blank` u podrazumevani browser. Poruke stranice: `kp-chat-unread`, `kp-notifications-unread` (kružići), `kp-auth-expired` (nov kod, najviše jednom u 30 s), `kp-ready`; Saobracaj šalje `kp-open-chat` / `kp-open-notification` kad je prozor već otvoren.
+- Bez WebView2 Runtime-a: poruka u prozoru i link na Evergreen instalaciju, bez pada; bez servera: „Server nije dostupan.” i dugme „Pokušaj ponovo”.
+- `WebView2Loader.dll` (x86 i x64) ide u `runtimes\win-*\native` pored exe-a (stavke biblioteke sa `CopyToOutputDirectory`).
+
 ## Testiranje
 
 _(popunjava Claude Code)_

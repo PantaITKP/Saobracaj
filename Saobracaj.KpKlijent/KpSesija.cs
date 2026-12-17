@@ -164,6 +164,7 @@ namespace Saobracaj.KpKlijent
             }
             KpTokenSkladiste.Obrisi();
             PostaviStanje(KpStanje.Iskljuceno, "");
+            NaUi(KpUgradjeniProzor.ZatvoriSve);
             Javi(Odjavljeno);
         }
 

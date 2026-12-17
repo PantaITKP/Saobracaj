@@ -1739,6 +1739,9 @@
       <DependentUpon>MainP.cs</DependentUpon>
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="KpServer\KpIkonice.cs">
+      <SubType>Component</SubType>
+    </Compile>
     <Compile Include="Tema\Controls\Navigacija.cs">
       <SubType>Component</SubType>
     </Compile>
