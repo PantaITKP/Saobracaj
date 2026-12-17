@@ -215,3 +215,9 @@ Dodatno: filter dozvola alata se nikad ne zaobilazi drugim putem (C#, PowerShell
 - **Snimak kalibracije je zajednički za sve worktree-e** (`_Sacuvano_iz_radionice\Kalibracija\_regresija`): ažuriranje na novom build-u (3.4.0 A1) obara isti test na starom build-u (P) – dokaz testova za stari build zabeležiti pre ažuriranja.
 - **Zlatni skup `-SamoOceni <izlaz>` (3.4.0):** ponovna ocena postojećeg izlaza bez obrade (ključ stavke, segmenti) – piše `zlatni_skup_ocena.json`, dokaz za postavljanje (`zlatni_skup_poslednji.json`) ostaje.
 - **Segmenti S1–S9 (`_ZlatniSkup\segmenti`)** ne odlučuju o postavljanju (merenje M11); „čeka potvrdu“ stavke potvrđuje korisnik.
+- **PowerShell izmena izvornog fajla preko liste redova (3.5.0):** `RemoveAt`/`Insert` nad `Get-Content` listom ispraznio je Klasifikator.cs (vraćeno `git checkout`) – izmene koda samo alatom Edit.
+- **„manufacturer“ sadrži „factur“ (3.5.0, R-L560):** reči za fakturu traže granicu (`(?<!manu)factur`); izjava proizvođača je SERTIFIKAT.
+- **D3.4 menja vrednosti prve strane (R-L561):** svako poređenje primeraka i kopija (Primerak, `IstiListDrugiObrazac`, kopija po masama) mora da uzme u obzir da je OCR vrednost zamenjena API vrednošću – čuva se OCR otisak pre API-ja.
+- **Arhiva na suvo je offline:** nalaz „ponuda-baza“ (baza nedostupna) stavlja list na ručnu proveru i status „privremena greška“ – isto u osnovi i u novoj verziji; M8 iz arhive je zato viši nego na serveru.
+- **Pokreni-Arhivu.ps1 sa `-Osnova` dok osnova još radi:** kopija eml-a iz foldera osnove može biti zaključana (3.5.0: UID 2863, 3089 nedostaju u v350) – osnovu pustiti do kraja ili kopirati iz arhive.
+- **Alati arhive 3.5.0:** `_Arhiva_350\alati\uporedi_arhive.py` (osnova ↔ nova), `m7m8_arhiva.py` (M7/M8 po pravilu `Merenje.RazlogRucne`), `razlike_nalaza.py` (nalazi po mailu), `spoji_segmente.py`.

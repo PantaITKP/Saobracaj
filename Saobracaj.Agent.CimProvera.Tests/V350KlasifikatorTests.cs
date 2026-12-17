@@ -316,6 +316,23 @@ namespace Saobracaj.Agent.CimProvera.Tests
         }
 
         [TestMethod, TestCategory("V350")]
+        public void RL566_izjava_proizvodjaca_uz_CIM_u_mailu_nije_rucna_provera()
+        {
+            // UID 3289 „POZ 020 - Piroska-Gyártelep - Pozega“: CIM listovi + „50.500 KG GYÁRTÓMŰVI.pdf“ (okvir sličan CIT-u, API 0,98 „manufacturer's declaration“)
+            var dok = new List<Dokument> { new Dokument { Tip = TipDokumenta.Cim, Fajl = "CIM.pdf", Cim = { new CimList() } } };
+            var od = new List<(string, bool, ApiOdbacenaStrana)> { ("50.500 KG GYÁRTÓMŰVI.pdf", false, new ApiOdbacenaStrana { Strana = 1, Vrsta = "manufacturer's declaration (origin of goods)", Pouzdanost = 0.98, Napomena = "liči na obrazac CIM/CUV" }) };
+            var ishod = new Ishod();
+            Obrada.ApiOdbaceneStrane(od, dok, ishod, "POZ 020 - Piroska-Gyártelep - Pozega", "", null);
+            Assert.AreEqual(0, ishod.NisuProcitani.Count, string.Join(" | ", ishod.NisuProcitani));
+            // nesiguran API (0,92) bez sigurne klase – ručna provera ostaje (strana može biti kopija lista)
+            var od2 = new List<(string, bool, ApiOdbacenaStrana)> { ("x.pdf", false, new ApiOdbacenaStrana { Strana = 1, Vrsta = "manufacturer's declaration", Pouzdanost = 0.92, Napomena = "liči na obrazac CIM/CUV" }) };
+            var ishod2 = new Ishod();
+            Obrada.ApiOdbaceneStrane(od2, dok, ishod2, "POZ 020", "", null);
+            Assert.AreEqual(1, ishod2.NisuProcitani.Count);
+            Assert.AreEqual(Klasifikator.Dozvola, Klasifikator.KlasaApiVrste("consent letter for dispatching closed wagon groups on one consignment note"));
+        }
+
+        [TestMethod, TestCategory("V350")]
         public void D36_oznaka_voza_OCR_zamene_samo_za_poredjenje()
         {
             Assert.IsTrue(Saobracaj.Agent.CimProvera.Baza.UpisUBazu.IstaReferencaOcr("SBGT26SRBOS", "SBGT26SRB05"));

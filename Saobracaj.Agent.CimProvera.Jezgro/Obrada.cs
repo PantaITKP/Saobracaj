@@ -367,8 +367,15 @@ namespace Saobracaj.Agent.CimProvera
             var pominje = PominjeCim.IsMatch((naslov ?? "") + " " + (telo ?? ""));
             // v3.5.0 (D3.1): ručna provera nikad samo zbog naslova – kada u mailu nema tovarnog lista, a klasifikator (sadržaj + API ≥ 0,90) je siguran
             // da strana nije tovarni list (faktura, carinski, dozvola, ugovor…), strana se ne vraća na ručnu proveru samo zato što naslov pominje CIM
-            if (!imaList && pominje)
-                foreach (var x in odbacene.Where(x => x.s.KlasaSigurna && x.s.Pouzdanost >= 0.90).ToList())
+            // v3.5.0 (R-L566, M8 – „50.500 KG GYÁRTÓMŰVI.pdf“ uz CIM u mailu): i kada je u mailu tovarni list – strana koju API (≥ 0,90) opisuje kao drugi
+            // dokument (izjava proizvođača, sertifikat, faktura…), a klasifikator je siguran, nije kopija ni poleđina lista
+            //   (i bez sigurne klase: API ≥ 0,95 opisuje vrstu koja nije list – izjava proizvođača štampana na obrascu sličnom CIT-u)
+            if (imaList || pominje)
+                foreach (var x in odbacene.Where(x => ((x.s.KlasaSigurna && x.s.Pouzdanost >= 0.90)
+                                                       || (x.s.Pouzdanost >= 0.95 && Citanje.Klasifikator.KlasaApiVrste(x.s.Vrsta) != Citanje.Klasifikator.Carinski
+                                                           && Citanje.Klasifikator.NisuList.Contains(Citanje.Klasifikator.KlasaApiVrste(x.s.Vrsta))))
+                                                      // uz list u mailu carinska/tranzitna strana ostaje ručna provera (CIM kao tranzitni dokument – 3.2.4 F)
+                                                      && !(imaList && (x.s.Klasa == Citanje.Klasifikator.Carinski || Citanje.Klasifikator.KlasaApiVrste(x.s.Vrsta) == Citanje.Klasifikator.Carinski))).ToList())
                 {
                     var t = System.IO.Path.GetFileName(x.fajl.Split('/').Last()) + " str. " + x.s.Strana + ": " + x.s.Opis() + "; klasifikator: " + x.s.Klasa;
                     ishod.ApiOdbacene.Add(t);
@@ -397,7 +404,7 @@ namespace Saobracaj.Agent.CimProvera
         internal static bool JeDozvola(ApiOdbacenaStrana s) =>
             s != null && s.Pouzdanost >= 0.90 && Regex.IsMatch(s.Vrsta ?? "",   // code-review 3.3.14: samo vrsta strane – citat (broj odobrenja na poleđini CIM-a) nije dozvola
                
-                @"(?i)\b(?:permission|permit|authori[sz]ation|genehmigung|bewilligung|erlaubnis|povolen[íi]|zezwoleni[ea]|enged[ée]ly|autorizzazione|autorisation|dozvol[aeui]|odobrenj[ea])\b");
+                @"(?i)\b(?:permission|permit|authori[sz]ation|genehmigung|bewilligung|erlaubnis|povolen[íi]|zezwoleni[ea]|enged[ée]ly|autorizzazione|autorisation|dozvol[aeui]|odobrenj[ea]|consent|zustimmung|souhlas|saglasnost)\b");
 
         internal static bool MozdaCim(Ishod ishod, string naslov, string telo)
         {
