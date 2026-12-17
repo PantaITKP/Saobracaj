@@ -112,8 +112,24 @@ namespace Saobracaj.KpKlijent
         public static void Ukloni(string oznaka)
         {
             if (!radi || string.IsNullOrEmpty(oznaka)) return;
-            try { ToastNotificationManagerCompat.History.Remove(Skrati(oznaka.Trim()), Grupa); }
+            oznaka = Skrati(oznaka.Trim());
+            try
+            {
+                int pre = Broj(oznaka);
+                if (pre == 0) return;
+                ToastNotificationManagerCompat.History.Remove(oznaka, Grupa);
+                KpLog.Zapisi("Procitano na drugom uredjaju: " + oznaka + " uklonjeno (bilo " + pre + ", ostalo " + Broj(oznaka) + ").");
+            }
             catch (Exception ex) { KpLog.Zapisi("Uklanjanje Windows obavestenja: " + KpLog.Opis(ex)); }
+        }
+
+        // Broj prikazanih obaveštenja ove aplikacije sa datom oznakom (u Centru obaveštenja).
+        public static int Broj(string oznaka)
+        {
+            int n = 0;
+            foreach (var t in ToastNotificationManagerCompat.History.GetHistory())
+                if (string.Equals(t.Tag, oznaka, StringComparison.Ordinal)) n++;
+            return n;
         }
 
         // Posle ponovnog povezivanja (4.3): kad je broj 0, uklanjaju se sva obaveštenja te vrste (chat: ili obav:).

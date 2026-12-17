@@ -317,6 +317,7 @@ namespace Saobracaj.KpKlijent
             if (o.Uspeh && o.Podaci != null)
             {
                 PostaviBrojeve(o.Podaci.ChatUnread, o.Podaci.NotificationsUnread);
+                UskladiObavestenjaSaBrojevima(o.Podaci.ChatUnread, o.Podaci.NotificationsUnread);
                 // Kružići su u boji samo dok radi i veza sa hubom (ugovor 4.3: dok nema veze, ikonice su sive).
                 if (HubPovezan) PostaviStanje(KpStanje.Povezano, "");
                 else PostaviStanje(KpStanje.Nedostupno, "Povezivanje sa serverom…");

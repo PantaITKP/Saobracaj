@@ -181,6 +181,14 @@ Napomena za novi worktree: `packages\` nije u git-u – `MSBuild Saobracaj.sln -
   - Klik na obaveštenje otvara ugrađeni prozor: `/embed/chat?chat=<pošiljalac>` ili `/embed/obavestenja?notification=<id>`; ako je prozor već otvoren, šalje `kp-open-chat` / `kp-open-notification`.
   - Pri pokretanju sesije uklanjaju se obaveštenja ranije sesije (drugi korisnik ne vidi tuđa).
 
+### Faza 5: pročitano na drugom uređaju
+
+- Ugovor ponovo pročitan (4.4, dopuna 007): događaj `procitano` `{tag, type, user|id}` stiže posle `unread` / `notifications`, ponavlja se bez štete.
+- `KpSesija.Dogadjaji.cs`: `procitano` → `ToastNotificationManagerCompat.History.Remove(tag, "kp")`; bez `tag` oznaka se slaže iz `type` + `user` / `id`. Kružići se ažuriraju iz `unread` / `notifications` koji stižu pre njega.
+- Posle ponovnog povezivanja (i svakog `GET /api/desktop/counts`): `chatUnread = 0` → uklanjaju se sva `chat:` obaveštenja, `notificationsUnread = 0` → sva `obav:` (za `procitano` propušten dok veza nije radila).
+- `SetActive` se ne poziva (ugovor); pročitano se označava samo kroz ugrađene stranice.
+- Log beleži samo oznaku i broj obaveštenja pre i posle uklanjanja.
+
 ## Testiranje
 
 _(popunjava Claude Code)_

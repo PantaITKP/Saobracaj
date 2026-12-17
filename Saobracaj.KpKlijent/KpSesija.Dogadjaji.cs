@@ -64,6 +64,7 @@ namespace Saobracaj.KpKlijent
             h.On<JsonElement>("message", m => Bezbedno("message", () => NaPoruku(m)));
             h.On<JsonElement>("unread", u => Bezbedno("unread", () => PostaviBrojeve(Broj(u, "total"), null)));
             h.On<JsonElement>("notifications", n => Bezbedno("notifications", () => NaObavestenje(n)));
+            h.On<JsonElement>("procitano", p => Bezbedno("procitano", () => NaProcitano(p)));
 
             h.Reconnecting += ex =>
             {
@@ -135,6 +136,42 @@ namespace Saobracaj.KpKlijent
             bool vazno = vrsta == "naredba" || vrsta == "turnus";
             int broj = id.Value;
             NaUi(() => KpWindowsObavestenja.Obavestenje(broj, naslov, pregled, vazno));
+        }
+
+        // „procitano” (ugovor 4.4): pročitano na jednom uređaju → Windows obaveštenje sa istom oznakom nestaje (i iz Centra obaveštenja).
+        // Kružiće ne računa (unread / notifications su već stigli). Isti tag može da stigne više puta: uklanjanje nepostojećeg ne radi ništa.
+        private void NaProcitano(JsonElement p)
+        {
+            string oznaka = OznakaProcitanog(p);
+            if (string.IsNullOrEmpty(oznaka)) return;
+            KpWindowsObavestenja.Ukloni(oznaka);
+        }
+
+        internal static string OznakaProcitanog(JsonElement p)
+        {
+            string oznaka = Tekst(p, "tag");
+            if (!string.IsNullOrWhiteSpace(oznaka)) return oznaka.Trim();
+            // Rezerva ako tag izostane: oznaka iz type + user / id (ista šema).
+            string tip = Tekst(p, "type");
+            if (tip == "chat")
+            {
+                string korisnik = Tekst(p, "user");
+                return string.IsNullOrWhiteSpace(korisnik) ? null : KpWindowsObavestenja.OznakaCeta(korisnik);
+            }
+            if (tip == "obav")
+            {
+                int? id = Broj(p, "id");
+                return id.HasValue ? KpWindowsObavestenja.OznakaObavestenja(id.Value) : null;
+            }
+            return null;
+        }
+
+        // Posle (ponovnog) povezivanja događaji iz vremena prekida nisu stigli (4.3): kad je broj 0, nema nepročitanih,
+        // pa se uklanjaju sva obaveštenja te vrste.
+        internal void UskladiObavestenjaSaBrojevima(int chat, int obavestenja)
+        {
+            if (chat == 0) KpWindowsObavestenja.UkloniVrstu(KpWindowsObavestenja.PrefiksCet);
+            if (obavestenja == 0) KpWindowsObavestenja.UkloniVrstu(KpWindowsObavestenja.PrefiksObavestenja);
         }
 
         // Ime pošiljaoca: GET /api/chat/users/{username} (displayName), pamti se; bez odgovora korisničko ime.
