@@ -64,7 +64,8 @@ namespace Saobracaj.Planiranje.Podaci
 
         // Odluka nadređenog u jednoj transakciji: dbo.UpdateEvidencijaZahteva (kao frmSlobodniDani do sada), pa – ako je zahtev javljen
         // nadređenom preko servera i odluka još nije javljena – Mobile_ZahtevOdsustvaObavestenje i OdsustvoOdgovor zaposlenom.
-        // Plan turnusa se menja posle, u posebnoj transakciji (TurnusPlanRepo.PrimeniOdobrenZahtev): ako ne uspe, odluka ostaje.
+        // Plan turnusa se menja posle, u posebnoj transakciji (TurnusPlanRepo.UpisiOdobrenZahtev / UkloniOdobrenZahtev): ako ne uspe, odluka ostaje.
+        // Mobile 010: promenjena odluka (odobreno → odbijeno ili obrnuto) se javlja ponovo (OdlukaStatus <> nova); ista odluka nikad dvaput.
         internal static RezultatOdlukeOdsustva OdluciOdsustvo(int zahtevId, int status, string napomenaZahteva, int odobrio, string napomenaZaposlenom)
         {
             if (status != 1 && status != 2) throw new ArgumentOutOfRangeException("status");
@@ -90,12 +91,14 @@ namespace Saobracaj.Planiranje.Podaci
                     int n;
                     using (var cmd = Db.Command(c, tx,
                         "UPDATE planiranje.Mobile_ZahtevOdsustvaObavestenje SET OdlukaStatus = @s, OdlukaJavljena = SYSDATETIME(), OdlukuJavio = @k " +
-                        "WHERE ZahtevID = @id AND OdlukaJavljena IS NULL",
+                        "WHERE ZahtevID = @id AND (OdlukaJavljena IS NULL OR ISNULL(OdlukaStatus, 0) <> @s)",
                         "@s", status, "@k", PlaniranjeDb.Korisnik, "@id", zahtevId))
                         n = cmd.ExecuteNonQuery();
                     if (n == 1)
                     {
-                        string poruka = "Zahtev za " + z.Opis + (status == 2 ? " je odobren." : " je odbijen" + (string.IsNullOrWhiteSpace(napomenaZaposlenom) ? "." : ": " + napomenaZaposlenom.Trim()));
+                        string poruka = (z.Status == 2 && status == 1 ? "Odobreni zahtev za " : "Zahtev za ") + z.Opis +
+                                        (status == 2 ? " je odobren." : (z.Status == 2 ? " je naknadno odbijen" : " je odbijen") +
+                                                                        (string.IsNullOrWhiteSpace(napomenaZaposlenom) ? "." : ": " + napomenaZaposlenom.Trim()));
                         rez.NotifikacijaID = Obavesti(c, tx, odobrio, z.Zaposleni, "OdsustvoOdgovor", poruka, "kp://odsustvo-zahtev/" + zahtevId);
                         if (rez.NotifikacijaID > 0)
                             using (var cmd = Db.Command(c, tx, "UPDATE planiranje.Mobile_ZahtevOdsustvaObavestenje SET OdlukaNotifikacijaID = @n WHERE ZahtevID = @id",

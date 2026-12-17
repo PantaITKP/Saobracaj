@@ -57,7 +57,7 @@ namespace Saobracaj.Mobile
         // transakciji, pa odsustvo u turnus u drugoj. true = odobreno (posle toga ide dosadašnja evidencija GO).
         private async Task<bool> OdobriMobilno(ZahtevOdsustva z, string napomena, int odobrio)
         {
-            if (z.Status == 2) { EkranOP.Poruka(this, "Zahtev #" + z.ID + " je već odobren."); return false; }
+            if (z.Status == 2) return await DopuniOdobren(z, odobrio);
             string naziv = NazivZahteva(z);
             TurnusPlanRepo.ProbaOdsustvaZahteva p = null;
             await EkranOP.Ucitaj(this, () => TurnusPlanRepo.ProbaOdobrenogZahteva(z.ID, z.Zaposleni, z.Kod, z.Od, z.Do, DateTime.Now), x => p = x);
@@ -85,7 +85,7 @@ namespace Saobracaj.Mobile
             if (odluka == null) return false;
 
             string opis = "Odobren zahtev #" + z.ID + ": " + TurnusPlan.NazivOdsustva(z.Kod) + " " + Period(z);
-            await UpisiUTurnus(z, opis, "je ODOBREN", odluka);
+            await UpisiUTurnus(z, opis, "je ODOBREN", odluka, true, odobrio);
             RefreshDataGrid();
             return true;
         }
@@ -109,8 +109,8 @@ namespace Saobracaj.Mobile
             RezultatOdlukeOdsustva odluka = null;
             await EkranOP.Ucitaj(this, () => MobilniTurnus.OdluciOdsustvo(z.ID, 1, razlog, odobrio, razlog), x => odluka = x);
             if (odluka == null) return false;
-            if (z.Status == 2)   // ranije odobren: pogled ga više ne vidi, pa se plan perioda vraća na turnus
-                await UpisiUTurnus(z, "Odbijen ranije odobren zahtev #" + z.ID + ": " + TurnusPlan.NazivOdsustva(z.Kod) + " " + Period(z), "je ODBIJEN", odluka);
+            if (z.Status == 2)   // ranije odobren: odsustvo zahteva se briše iz evidencije (OP_Odsustvo), plan perioda se vraća na turnus
+                await UpisiUTurnus(z, "Odbijen ranije odobren zahtev #" + z.ID + ": " + TurnusPlan.NazivOdsustva(z.Kod) + " " + Period(z), "je ODBIJEN", odluka, false, odobrio);
             else
                 EkranOP.Poruka(this, "Zahtev #" + z.ID + " je odbijen. " + odluka.Javljeno);
             RefreshDataGrid();
@@ -122,22 +122,50 @@ namespace Saobracaj.Mobile
             return z.Od.ToString("dd.MM.") + (z.Do.Date != z.Od.Date ? "–" + z.Do.ToString("dd.MM.") : "");
         }
 
-        // Plan turnusa posle odluke, u sopstvenoj transakciji (TurnusPlanRepo.PrimeniOdobrenZahtev, uloga planer, istorija sa opisom).
+        // Odobren pre 010 (bez reda u OP_Odsustvo): ponovno „Odobri“ samo dopisuje odsustvo u evidenciju – bez nove odluke i bez obaveštenja.
+        private async Task<bool> DopuniOdobren(ZahtevOdsustva z, int odobrio)
+        {
+            System.Collections.Generic.List<int> vezani = null;
+            await EkranOP.Ucitaj(this, () => TurnusPlanRepo.OdsustvaZahteva(z.ID, z.Zaposleni), x => vezani = x);
+            if (vezani == null) return false;
+            if (vezani.Count > 0)
+            {
+                EkranOP.Poruka(this, "Zahtev #" + z.ID + " je već odobren i upisan u odsustva (ID " + string.Join(", ", vezani.Select(x => x.ToString()).ToArray()) + ").");
+                return false;
+            }
+            if (!EkranOP.Potvrdi(this, NazivZahteva(z) + " je već odobren, ali odsustvo nije upisano u evidenciju odsustava (Osoblje → Odsustva).\n\n" +
+                                       "Upisati ga sada? Zaposleni ne dobija novo obaveštenje."))
+                return false;
+            var odluka = new RezultatOdlukeOdsustva { Javljeno = "Odluka je zaposlenom javljena ranije – novo obaveštenje se ne šalje." };
+            await UpisiUTurnus(z, "Odobren zahtev #" + z.ID + ": " + TurnusPlan.NazivOdsustva(z.Kod) + " " + Period(z), "je odobren", odluka, true, odobrio);
+            RefreshDataGrid();
+            return false;   // bez dosadašnje evidencije GO (već je ponuđena pri prvom odobrenju)
+        }
+
+        // Plan turnusa posle odluke, u sopstvenoj transakciji (uloga planer, istorija sa opisom):
+        //  odobreno → TurnusPlanRepo.UpisiOdobrenZahtev (red u OP_Odsustvo „Zahtev #ID“ + preračun),
+        //  odbijeno posle odobrenja → TurnusPlanRepo.UkloniOdobrenZahtev (brisanje tog reda uz istoriju + preračun).
         // Ako ne uspe, odluka ostaje upisana i javljena – korisnik dobija jasnu poruku da odsustvo unese ručno.
-        private async Task UpisiUTurnus(ZahtevOdsustva z, string opis, string stanje, RezultatOdlukeOdsustva odluka)
+        private async Task UpisiUTurnus(ZahtevOdsustva z, string opis, string stanje, RezultatOdlukeOdsustva odluka, bool odobren, int odobrio)
         {
             RezultatOdsustva plan = null;
             Exception greska = null;
             UseWaitCursor = true;
-            try { plan = await Task.Run(() => IzmenaPlana.U(FormaIstorije, opis, () => TurnusPlanRepo.PrimeniOdobrenZahtev(z.Zaposleni, z.Od, z.Do, opis, TurnusPlan.UlogaPlaner, DateTime.Now))); }
+            try
+            {
+                plan = await Task.Run(() => IzmenaPlana.U(FormaIstorije, opis, () => odobren
+                    ? TurnusPlanRepo.UpisiOdobrenZahtev(z.ID, z.Zaposleni, z.Kod, z.Od, z.Do, odobrio, opis, TurnusPlan.UlogaPlaner, DateTime.Now)
+                    : TurnusPlanRepo.UkloniOdobrenZahtev(z.ID, z.Zaposleni, z.Od, z.Do, opis, TurnusPlan.UlogaPlaner, DateTime.Now)));
+            }
             catch (Exception ex) { greska = ex; }
             finally { UseWaitCursor = false; }
             if (IsDisposed) return;
             if (greska != null)
             {
                 OperationalDiagnostics.Write("Mobilni turnus: zahtev odsustva " + z.ID + " – turnus nije izmenjen: " + greska.Message);
-                EkranOP.Poruka(this, "Zahtev #" + z.ID + " " + stanje + ". " + odluka.Javljeno + "\n\nTurnus NIJE izmenjen: " + greska.Message +
-                                     "\n\nIzmenite odsustvo ručno (Turnusi → Odsustva) ili pokušajte ponovo kasnije.");
+                EkranOP.Poruka(this, "Zahtev #" + z.ID + " " + stanje + ". " + odluka.Javljeno + "\n\nTurnus i evidencija odsustava NISU izmenjeni: " + greska.Message +
+                                     (odobren ? "\n\nPonovite „Odobri“ na ovom zahtevu (upisuje samo odsustvo, bez novog obaveštenja) ili unesite odsustvo ručno (Osoblje → Odsustva)."
+                                              : "\n\nObrišite odsustvo „Zahtev #" + z.ID + "“ ručno (Osoblje → Odsustva)."));
                 return;
             }
             ObavestenjePlana.Javi(z.Zaposleni);

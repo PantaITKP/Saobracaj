@@ -330,18 +330,18 @@ namespace Saobracaj.Planiranje.Podaci
 
         internal static RezultatOdsustva SacuvajOdsustvo(SqlConnection c, SqlTransaction tx, int? id, int deSifra, string kod, DateTime od, DateTime @do,
                                                          TimeSpan? odVreme, TimeSpan? doVreme, string napomena, int? razlogId, int? odobrio, bool potvrdjeno,
-                                                         char uloga, DateTime sada)
+                                                         char uloga, DateTime sada, int? zahtevId = null)
         {
             if (!ImaOdsustva(c, tx)) throw new InvalidOperationException(PorukaSemaOdsustva);
             Db.Lock(c, tx, "OP_Osoba_" + deSifra);
             od = od.Date; @do = @do.Date;
             using (IzmenaPlana.Podrazumevani("Odsustvo: " + TurnusPlan.NazivOdsustva(kod) + " " + od.ToString("dd.MM.") + (@do != od ? "–" + @do.ToString("dd.MM.") : "")))
-                return SacuvajOdsustvoU(c, tx, id, deSifra, kod, od, @do, odVreme, doVreme, napomena, razlogId, odobrio, potvrdjeno, uloga, sada);
+                return SacuvajOdsustvoU(c, tx, id, deSifra, kod, od, @do, odVreme, doVreme, napomena, razlogId, odobrio, potvrdjeno, uloga, sada, zahtevId);
         }
 
         private static RezultatOdsustva SacuvajOdsustvoU(SqlConnection c, SqlTransaction tx, int? id, int deSifra, string kod, DateTime od, DateTime @do,
                                                          TimeSpan? odVreme, TimeSpan? doVreme, string napomena, int? razlogId, int? odobrio, bool potvrdjeno,
-                                                         char uloga, DateTime sada)
+                                                         char uloga, DateTime sada, int? zahtevId)
         {
             if (odVreme.HasValue) odVreme = new TimeSpan(odVreme.Value.Hours, odVreme.Value.Minutes, 0);
             if (doVreme.HasValue) doVreme = new TimeSpan(doVreme.Value.Hours, doVreme.Value.Minutes, 0);
@@ -351,6 +351,8 @@ namespace Saobracaj.Planiranje.Podaci
             List<OdsustvoRadnika> sva;
             Odsustva(c, tx, new[] { deSifra }, new DateTime(1900, 1, 1), DateTime.MaxValue.Date).TryGetValue(deSifra, out sva);
             sva = sva ?? new List<OdsustvoRadnika>();
+            // Mobile 010: odobren zahtev koji se upisuje kao ručno odsustvo nije preklapanje sam sa sobom (pogled ga skriva čim red postoji).
+            if (zahtevId.HasValue) sva = sva.Where(o => !(o.Izvor == "ZAHTEV" && o.IzvorID == zahtevId.Value)).ToList();
             OdsustvoRadnika staro = null;
             if (id.HasValue)
             {
