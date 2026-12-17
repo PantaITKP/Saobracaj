@@ -1,7 +1,7 @@
 # 009 – Saobracaj: objava turnusa zaposlenima, odobravanje zahteva za izmenu smene i odsustvo sa obaveštenjima
 
 Datum: 17.12.2026.
-Status: **u radu** (Faza 2)
+Status: **u radu** (Faza 3)
 Repo: **Saobracaj**, folder **`C:\Users\Stefan\source\repos\Saobracaj_mobile`**, grana **`mobile`**.
 Par sa: **kPrevozKP 009** (drugi Claude Code). On pravi tabele `planiranje.Mobile_*`, API i mobilni modul, i dopunjuje ugovor.
 
@@ -177,6 +177,22 @@ Zaključak: `ES_PASSWORD` je već bio postavljen, ali Windows ne odbija `WM_GETT
 - `dbo.InsertNotifikacije` ne vraća ID (`MAX(ID) + 1` u proceduri).
 
 **Test nalozi:** `stefan.o` = 298 (`DeOdobrava` = 131), `panta` = 131 (`DeOdobrava` = 2). 298 ima turnus 29, matična stanica 41, plan od 16.12.2026. do 31.01.2027. (47 dana). Tabele iz ugovora (odeljak 10) postoje u bazi i prazne su.
+
+### Faza 2: „Objavi zaposlenima”
+
+Ugovor (odeljak 10) je pročitan pre ove faze; tabele `planiranje.Mobile_TurnusObjava`, `Mobile_TurnusZahtev`, `Mobile_ZahtevOdsustvaObavestenje` postoje u bazi (napravio ih je kPrevozKP).
+
+- `Planiranje\Podaci\MobilniTurnusRepo.cs` (novo), zajedničko za Faze 2–4:
+  - `Ukljuceno` = `KpServer:Enabled`; isključeno = forme rade kao ranije (nema dugmeta, oznake ni obaveštenja).
+  - **Zaštita za test:** lokalni ključ `KpServer:TestSamoZaposleni` (npr. `298,131`, samo u `Lozinke.config` pored exe-a, van git-a) dozvoljava upis i obaveštenje samo tim zaposlenima i dodaje „[TEST] ” na početak teksta. Bez ključa (produkcija) nema ograničenja; pogrešno upisan ključ znači „nikome”.
+  - `Obavesti`: samo `dbo.InsertNotifikacije`, u transakciji pozivaoca; ID obaveštenja se čita posle `EXEC` (procedura ga ne vraća) i ide u log i izveštaj.
+- `Planiranje\Podaci\MobilniTurnusRepo.Objava.cs` (novo):
+  - `Pregled(radnici, mesec)`: po zaposlenom dani plana u mesecu, poslednja objava i promenjeni dani.
+  - **Promenjen dan:** istorija čuva red *pre* izmene, pa je prvi snimak posle poslednje objave stanje koje zaposleni zna. Ako se ono razlikuje od trenutnog reda (tip, vreme, odsustvo, otkazano), dan je promenjen. Generator koji je dan vratio na isto, potvrda smene i izmene iz odobrenog zahteva (`Forma = "Mobilna – zahtev"`, za njih je već poslat `TurnusOdgovor`) se ne broje.
+  - `Objavi(mesec, izabrani)`: **jedna transakcija za sve izabrane** (zaključavanje `Mobile_TurnusObjava_<yyyyMM>`, promene se ponovo računaju u transakciji). Po zaposlenom: `INSERT` (prva objava, `Turnus`, „Turnus za januar 2027. je objavljen.”), odnosno `UPDATE` `PoslednjaObjava`/`BrojObjava`/`ObjavioKorisnik`/`ObjavioDeSifra` i `TurnusPromena` „Promenjeni dani: 5.1, 12.1.” samo ako ima promena. `Putanja` = `kp://turnus/GGGG-MM`. `ObjavioKorisnik` = `Korisnici.Korisnik`, `ObjavioDeSifra` i `@Kreirao` = njegov `DeSifra` (bez njega objava se odbija, jer zahtevi ne bi imali primaoca).
+- `Planiranje\Forme\frmOPTurnusi.Objava.cs` (novo) i 5 redova u `frmOPTurnusi.Plan.cs`, tab **Generisanje**:
+  - polje **„Mesec za objavu”** (tekući / sledeći, kao plan na tabu), dugme **„Objavi zaposlenima…”**, oznaka **„Objava zaposlenima, januar 2027: Nije objavljeno / Objavljeno dd.MM. HH:mm / Ima neobjavljenih izmena (N)”** (uz „nije objavljeno za K od M zaposlenih” kad je grupa delimično objavljena). Oznaka se osvežava posle svakog učitavanja plana i promene meseca.
+  - Pregled pre objave: grupa, mesec, broj zaposlenih sa planom, broj prvih objava i promena (i dana), spisak zaposlenih sa opisom („prva objava (31 dan plana)”, „promenjeno 2: 5.1, 12.1”, „bez promena … – bez obaveštenja”). Podrazumevano su čekirani oni koji dobijaju obaveštenje; u test režimu ostali se ne mogu čekirati.
 
 ## Testiranje
 

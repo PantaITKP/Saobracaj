@@ -113,6 +113,9 @@ namespace Saobracaj.Planiranje.Forme
                 EkranOP.Dugme("Osveži", (s, e) => { var _ = OsveziStanicePlana(); }),
                 EkranOP.Dugme("Osveži odsustva", (s, e) => { var _ = OsveziOdsustva(); })
             };
+            var dl = d.ToList();
+            DodajObjavu(kart, dl);   // 009: „Objavi zaposlenima” (samo uz KpServer:Enabled)
+            d = dl.ToArray();
             dugmadPlana.AddRange(d);
             kart.Dugmad(d);
             btnPomeriLevo.Click += (s, e) => PomeriIzabrano(-1);
@@ -122,6 +125,7 @@ namespace Saobracaj.Planiranje.Forme
             kart.Dugmad(btnPomeriLevo, btnPomeriDesno, btnPonisti, btnPonovi);
             kart.Tekst(lblStanjePlana);
             kart.Tekst(lblIzmena);
+            if (objavaUkljucena) kart.Tekst(lblObjava);
             kart.Tekst(new Label { Text = "Klik bira dan; ◀ ▶ ili Ctrl+← / Ctrl+→ pomeraju smenu, prevlačenje levo/desno pomera za više dana, prevlačenje na drugog radnika menja smene. " +
                                          "Posle izmene: „od ovog dana nadalje“ (turnus radnika nastavlja od nove pozicije, i u dopuni narednih meseci) ili „samo ovaj dan“. " +
                                          "Prošli dani i današnja smena koja je počela su zaključani. Ctrl+Z / Ctrl+Y poništavaju i ponavljaju izmene do zatvaranja forme. " +
@@ -305,6 +309,7 @@ namespace Saobracaj.Planiranje.Forme
                 planGen.Pokrivenost = Pokrivenost(redovi, p, od, @do);
                 planGen.Postavi(od, (@do - od).Days, Danas, redovi);
                 IzaberiTrazenog(planGen);
+                var __ = OsveziObjavu();
             });
         }
 
