@@ -10,6 +10,9 @@ namespace Saobracaj.Agent.CimProvera.Tests
     [TestClass]
     public class V350BrojeviTests
     {
+        private static Saobracaj.Agent.CimProvera.Pravila.PravilaSkup pravila;
+        private static Saobracaj.Agent.CimProvera.Pravila.PravilaSkup Pravila() { if (pravila == null) { var put = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "pravila", "cim_validation_rules.json"); pravila = Saobracaj.Agent.CimProvera.Pravila.PravilaSkup.IzTeksta(System.IO.File.ReadAllText(put), put); } return pravila; }
+
         // ------------------------------------------------------------------ separatori i jedinice (#50, #51)
 
         [DataTestMethod, TestCategory("V350")]
@@ -74,6 +77,37 @@ namespace Saobracaj.Agent.CimProvera.Tests
         {
             Assert.IsTrue(PosaoIzDokumenata.UkupnoNedosledno(850020, 345700, 183045));
             Assert.IsFalse(PosaoIzDokumenata.UkupnoNedosledno(850020, 345700, 1195720));
+        }
+
+        [TestMethod, TestCategory("V350")]
+        public void D35_red_velicine_mase_po_broju_kola()
+        {
+            // 3704 (posao 6309): tara 526,75 t pročitana kao 0,526 t (526,75 kg) za 24 kola – sumnjivo; 526 750 kg je u redu
+            Assert.IsNotNull(PosaoIzDokumenata.RedVelicineMasa(526.75, 1903000, 2430750, 24));
+            Assert.IsNull(PosaoIzDokumenata.RedVelicineMasa(526750, 1904000, 2430750, 24));
+            // bruto > 140 t po kolima
+            Assert.IsNotNull(PosaoIzDokumenata.RedVelicineMasa(300000, null, 24307500, 12));
+        }
+
+        // ------------------------------------------------------------------ D3.2 Excel: plombe, NHM, „Dokument“ i RB nisu masa ni broj kola
+
+        [TestMethod, TestCategory("V350")]
+        public void D32_Excel_plombe_dokument_rb_nhm_nisu_masa_ni_kola()
+        {
+            var redovi = new System.Collections.Generic.List<string[]>
+            {
+                new[] { "CIT 23 – Spisak kola / Wagenliste" },
+                new[] { "RB", "Broj kola", "Dokument", "NHM", "Plombe", "Tara", "Neto", "Bruto" },
+                new[] { "1", "31 80 4720 064-3", "250110", "260112", "162783-162785", "23500", "56500", "80000" },
+                new[] { "2", "33 80 3938 011-5", "250111", "260112", "209012 209014", "24000", "56000", "80000" },
+                new[] { "Ukupno", "", "", "", "", "47500", "112500", "160000" },
+            };
+            var docs = Saobracaj.Agent.CimProvera.Prilozi.ExcelCitac.AnalizaRedova(redovi, Pravila().Kp, "CIT23.xlsx", "excel", "Excel");
+            var sp = System.Linq.Enumerable.Single(System.Linq.Enumerable.SelectMany(docs, d => d.Spisak));
+            Assert.AreEqual(2, sp.Kola.Count, string.Join(", ", System.Linq.Enumerable.Select(sp.Kola, k => k.Broj)));
+            Assert.AreEqual(23500d, sp.Kola[0].TaraKg.Value, 0.5);
+            Assert.AreEqual(56500d, sp.Kola[0].NetoKg.Value, 0.5);
+            Assert.AreEqual(80000d, sp.Kola[1].BrutoKg.Value, 0.5);
         }
 
         // ------------------------------------------------------------------ brojevi kola – UIC je sudija
