@@ -1808,3 +1808,5 @@ Uzrok: tri greške kruga 3.2.1 su iste vrste – kasniji dokument je brisao ili 
 - **Arhiva na suvo** je rađena offline (bez upisa u bazu) – posledice na nivou posla se ne mere (odstupanje od potvrde „Izvor Alat“, razlog u izveštaju).
 - **Izjava proizvođača je sertifikat (R-L560, odluka moja):** „manufacturer's / supplier's declaration“, „gyártói nyilatkozat“ = SERTIFIKAT (ne FAKTURA); strana sa ≥ 85 % znakova dokumenata koji nisu list je sigurno „nije list“.
 - **Primerak posle D3.4 (R-L561, odluka moja):** OCR primerak lista se poredi i sa OCR otiskom prve strane pre API-ja – zamena OCR vrednosti API vrednostima ne sme da napravi drugi list od primerka.
+- **Nepotpuna r62 i kopija (R-L562, odluka moja):** r62 sa skena bez punog ključa (zemlja, stanica, preduzeće, broj) ne razlikuje dva lista sa istim neto/tara/bruto (± 0,1 %) – to je kopija.
+- **Slika iz tela maila (R-L563, odluka moja):** slika gotovo bez teksta koja je ugrađena u telo maila (Outlook ime imageNNN, png-img-) ili manja od 100 KB nije znak tovarnog lista; priložena fotografija (veća, drugo ime) i dalje jeste.

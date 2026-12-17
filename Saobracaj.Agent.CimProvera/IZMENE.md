@@ -12,6 +12,8 @@
 - **M7 / M2 (A3.2, A3.3, R-L559):** M7 „izveštaj na dokumentu koji nije tovarni list“ iz klasifikatora; M2 po vrsti SQL ispravke (podaci posla / vezivanje dokumenata / ostalo).
 - **R-L560 (M8, „50.500 KG GYÁRTÓMŰVI.pdf“):** izjava proizvođača / izjava o poreklu („manufacturer“, „supplier's declaration“, „gyártói nyilatkozat“) je SERTIFIKAT, ne FAKTURA („manufacturer“ sadrži „factur“); strana sa znacima samo dokumenata koji nisu list (≥ 85 % zbira) je sigurno „nije list“ i kada klasa nije sigurna – bez ručne provere „liči na obrazac“ (čitač L64).
 - **R-L561 (regresija D3.4, UID 3288 PRAHOVO08):** posle D3.4 API menja vrednosti prve strane, pa OCR primerak (str. 9, K-504) nije prepoznat kao primerak i postao je „CIM list 2“ (ručna provera). Primerak se sada poredi i sa OCR otiskom lista pre API-ja (čitač L65); zlatni skup: vrsta stavke `listova`.
+- **R-L562 (009NISBAR, UID 3291/3371):** isti list u dva PDF-a sa istim masama r25 je kopija i kada je r62 sa skena nepotpuna („12 126019“); glavni je list sa punom r62 (kao 3.4.0).
+- **R-L563 (M8):** strana sigurno svrstana u dokument koji nije list (faktura, carinski, EUR.1…) i slika iz tela maila („image004.png“, „png-img-…“, ili < 100 KB, < 15 reči) nisu „sken niske pouzdanosti“ – mail ne ide na ručnu proveru samo zbog njih (čitač L66).
 - **Zlatni skup:** vrsta stavke `klasa` (S1 iz klasifikatora).
 - **OP_934** (`Saobracaj\Planiranje\SQL\OP_934_tmp_Dokument_Klasa.sql`) – pokreće korisnik; agent radi i bez njega.
 
