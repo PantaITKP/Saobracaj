@@ -82,6 +82,9 @@ namespace Saobracaj.Agent.CimProvera.Baza
         [JsonProperty("m25", NullValueHandling = NullValueHandling.Ignore)] public List<long> R25;
         /// <summary>v3.3.4 (B4): r15 „Vlak br. 281 / 30 vagona“ – „281/30“ (više: „;“) – jak znak para u oba prolaza.</summary>
         [JsonProperty("r15v", NullValueHandling = NullValueHandling.Ignore)] public string VlakR15;
+        /// <summary>v3.5.0 (A4.3, N28 – 3941 → 5813: TRANZIT iz strana pouzdanosti 0,71–0,73 sa nečitljivim uputnim): vrsta lista je izvedena iz nesigurno
+        /// pročitane otpravne ili uputne (&lt; 85) – ne odlučuje o vrsti posla.</summary>
+        [JsonProperty("vns", NullValueHandling = NullValueHandling.Ignore)] public bool? VrstaNesigurna;
 
         /// <summary>v3.2: grupa posla zapisa (1 ili 2).</summary>
         [JsonIgnore] public int GrupaPosla => Smer == 2 ? 2 : Smer == 1 ? 1 : (Prazna ? 2 : 1);
@@ -106,6 +109,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 Mrn = p.Mrn != null && p.Mrn.Count > 0 ? p.Mrn.ToList() : null,
                 R25 = p.R25Brojevi != null && p.R25Brojevi.Count > 0 ? p.R25Brojevi.ToList() : null,
                 VlakR15 = p.VlakR15 != null && p.VlakR15.Count > 0 ? string.Join(";", p.VlakR15.Select(x => x.broj + "/" + x.kola)) : null,
+                VrstaNesigurna = UpisUBazu.StaniceNesigurne(p) ? true : (bool?)null,
             };
             // prazna kola: neto 0; bruto = tara kada je navedena samo jedna
             // v3.3.0 (H2, 1856 g2 „WAGON 21 CUV“: tara 27,6 t upisana kao neto): masa praznih kola je tara – neto bez tare i bruta postaje tara (neto 0)
@@ -1414,7 +1418,11 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
             }
             // v3.3.9 (A, N5): prvi tovarni list istog voza dopunjuje posao iz najave (NAJAVLJENO) – ne otvara drugi posao
             var izNajave = false;   // v3.4.0 (code-review): PosaoIzNajaveZaVoz sam piše istoriju NAJAVLJENO → STIGLA
-            if (id == null && PosaoIzNajaveZaVoz(glavni0, smer, m, ishod) is int idNaj) { id = idNaj; veza = "posao iz najave " + idNaj; izNajave = true; }
+            // v3.5.0 (A4.7): broj kola i bruto celog voza (svi listovi maila istog voza) – zbir najava (6313 + 6703 = list 6704)
+            var kolaVozaN = voz.Listovi.Sum(x => x.BrojKola);
+            var brutoVozaN = voz.Listovi.All(x => x.P.BrutoKg.HasValue) ? (decimal?)Math.Round((decimal)voz.Listovi.Sum(x => x.P.BrutoKg.Value) / 1000m, 3) : null;
+            if (id == null && PosaoIzNajaveZaVoz(glavni0, smer, m, ishod, kolaVozaN, brutoVozaN) is int idNaj) { id = idNaj; veza = "posao iz najave " + idNaj; izNajave = true; }
+            var najaveZbir = id == null ? najaveZaPripajanje : null;
             // v3.4.0 (A5, O9, R-L459 – UID 3561/3621 „JCI i CIM za voz 300“: uputna „анца - )Кмбри о ITALY“ otvorila 6011/6661 pored posla najave): CIM sa
             // nečitljivom stanicom ide u posao istog voza i iste druge stanice samo uz ≥ 80 % istih kola (1.1.1); inače nov posao + INTERNO sa kandidatom
             if (id == null && PosaoIstogVozaNecitljivaStanica(voz, glavni0, m, ishod) is int idNs)
@@ -1680,6 +1688,18 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
             // v3.2 (2.2): vrsta posla i stanje grupa
             var (vrsta, st1, st2s) = VrstaPosla(grupe);
             if (vrsta == "TRANZIT" && tranzitOba) st2s = "STIGLA";   // v3.3.10 (C1)
+            // v3.5.0 (A4.3, N28 – 5813 NEPOTPUN → TRANZIT iz OCR 0,71–0,73): svi listovi grupe 1 su nesigurno pročitani (otpravna/uputna < 85) – vrsta i
+            // stanje grupa posla se ne menjaju, samo INTERNO
+            if (id.HasValue && grupe[0].Count > 0 && grupe[0].All(z => z.VrstaNesigurna == true)
+                && Red("SELECT VrstaPosla, StanjeGrupe1, StanjeGrupe2 FROM planiranje.tmpJobs WHERE ID = @j", "@j", id.Value) is Dictionary<string, object> svA43
+                && svA43.TryGetValue("VrstaPosla", out var vso) && vso is string vStara && ZadrzatiVrstuPosla(vStara, vrsta))
+            {
+                ishod.Interno.Add("Posao " + id + ": vrsta posla nije promenjena (" + vStara + ", a nesigurno pročitani listovi daju " + vrsta
+                                  + ") – otpravna/uputna listova nisu pouzdano pročitane; proveriti relaciju (v3.5.0 A4.3).");
+                vrsta = vStara;
+                if (svA43.TryGetValue("StanjeGrupe1", out var s1o) && s1o is string s1a && s1a.Length > 0) st1 = s1a;
+                if (svA43.TryGetValue("StanjeGrupe2", out var s2o) && s2o is string s2a && s2a.Length > 0) st2s = s2a;
+            }
             // v3.2 (9.8): grupa bez tovarnog lista, a sa spiskom kola (Zmajevo: spisak praznih = grupa 2) je stigla
             if (id.HasValue && vrsta == "NEPOTPUN")
                 for (int i = 0; i < 2; i++)
@@ -1703,6 +1723,8 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
             izvorUpisa = izvor;
             try { jid = UpisiPosao(zbir, id, dokId, m, "NOVA_VERZIJA_CIM", ishod); }
             finally { izvorUpisa = null; }
+            // v3.5.0 (A4.7): zbir najava istog prevoza → PRIPOJEN poslu ovog lista
+            if (id == null && najaveZbir != null) PripojiNajaveListu(jid, najaveZbir, smer, m, ishod);
             // v3.2 (provera 24.11., 9.3): mail sa listovima obe grupe istog posla – grupa maila nije određena (0)
             grupaDokumenata[jid] = grupaDokumenata.TryGetValue(jid, out var g0m) && g0m != smer ? 0 : smer;
             if (ImaKolonu("tmpDokument", "Grupa")) foreach (var l in voz.Listovi) foreach (var d in l.SviDokumenti.Concat(l.DokId.HasValue ? new[] { l.DokId.Value } : new int[0]).Distinct())
@@ -2151,7 +2173,9 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
         {
             var g1 = grupe.Count > 0 ? grupe[0] : new List<ZapisTl>(); var g2 = grupe.Count > 1 ? grupe[1] : new List<ZapisTl>();
             // v3.2.1 (tačka 1, TIK): vrsta po VEĆINI listova grupe 1 – jedan loše pročitan list („tranzit“) ne menja dolazak u tranzit
-            bool Vecina(string v) => g1.Count > 0 && g1.Count(z => z.VrstaLista == v) * 2 > g1.Count;
+            // v3.5.0 (A4.3, N28): većina samo iz listova sa pouzdano pročitanom otpravnom i uputnom; kada takvih nema – svi listovi
+            var g1s = g1.Where(z => z.VrstaNesigurna != true).ToList(); if (g1s.Count == 0) g1s = g1;
+            bool Vecina(string v) => g1s.Count > 0 && g1s.Count(z => z.VrstaLista == v) * 2 > g1s.Count;
             // v3.3.10 (C1, #16): spojen tranzit drži oba smera – povratak (tranzitni list smera 2) je grupa 2; pogrešno pročitan list odlaska u tranzitu
             // nije povratak (code-review) – grupa 2 ostaje NIJE_POTREBNA
             if (Vecina("TRANZIT")) return ("TRANZIT", "STIGLA", g2.Any(z => z.VrstaLista == "TRANZIT" && z.Smer == 2) ? "STIGLA" : "NIJE_POTREBNA");

@@ -233,6 +233,34 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             return decimal.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out var x) ? x : (decimal?)null;
         }
 
+        /// <summary>
+        /// v3.5.0 (A4.2, N26 – UID 3916 „Aviso next Surcin Train (SURC017)“: „Next week we will have the next train to Surcin … ETA Sturovo / ETA Subotica /
+        /// ETA Surcin“ → „nema stanice ni granice u Srbiji (? → ?)“): mesta iz teksta najave bez natpisa „od/do“ – redovi „ETA X“ redom puta i izričito odredište
+        /// („train to X“, „next X train“, „vlak za X“). Vraća (mesta redom, odredište ili ""). Čista funkcija – stanicu i državu proverava pozivalac.
+        /// </summary>
+        internal static (List<string> mesta, string odrediste) MestaIzTeksta(string telo, string naslov)
+        {
+            var mesta = new List<string>();
+            void Dodaj(string m0)
+            {
+                var m = Regex.Replace(m0 ?? "", @"\s+", " ").Trim(' ', '.', ',', ':', '-', '–', '(', ')');
+                m = Regex.Replace(m, @"(?i)\s+(KP|CER|HU|RS|SRB|gr\.?|train|vlak|voz)$", "").Trim();
+                if (m.Length < 3 || Regex.IsMatch(m, @"(?i)^(the|next|week|train|wagons?|kp|cer|to|at|on|in|and|please|time)$")) return;
+                if (!mesta.Any(x => string.Equals(TekstUtil.Kljuc(x), TekstUtil.Kljuc(m), StringComparison.Ordinal))) mesta.Add(m);
+            }
+            var novo = Regex.Split(telo ?? "", @"(?im)^\s*(from|od|von|šalje|salje|sent|-{3,}\s*original)\s*:").First();
+            foreach (Match x in Regex.Matches(novo, @"(?im)^\s*ETA\s*(?:[:\-]\s*)?(?:in\s+|at\s+|u\s+)?(?<m>\p{L}[\p{L}\-]+(?:[ \t]+\p{L}[\p{L}\-]+)?)[ \t]*(?=\r?$|[:,(]|[ \t]+\d)"))
+                Dodaj(x.Groups["m"].Value);
+            var odr = "";
+            foreach (var t in new[] { novo, naslov ?? "" })
+            {
+                var o = Regex.Match(t, @"(?i)\b(?:train|vlak|voz|zug)\s+(?:to|za|nach|do)\s+(?<m>\p{L}[\p{L}\-]+)");
+                if (!o.Success) o = Regex.Match(t, @"(?i)\bnext\s+(?<m>\p{L}[\p{L}\-]+)\s+train\b");
+                if (o.Success && odr.Length == 0) { odr = o.Groups["m"].Value; Dodaj(odr); }
+            }
+            return (mesta, odr);
+        }
+
         /// <summary>Delovi prevoznog puta / mesta predaje („Bogojevo/Erdut“, „Šid / Tovarnik“, „Erdut GR./Bogojevo“).</summary>
         internal static IEnumerable<string> DeloviPuta(string put) =>
             (put ?? "").Split('/', ',', '-', '–').Select(x => x.Trim()).Where(x => x.Length > 1);
