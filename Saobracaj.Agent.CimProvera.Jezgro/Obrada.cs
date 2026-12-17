@@ -20,6 +20,8 @@ namespace Saobracaj.Agent.CimProvera
         public List<string> Neprepoznati = new List<string>();
         /// <summary>Svaki prilog i njegova klasifikacija („ime – tovarni list CIM“).</summary>
         public List<string> OpisPriloga = new List<string>();
+        /// <summary>v3.5.0 (D3.1): klasa svake strane / dokumenta po jedinstvenom klasifikatoru.</summary>
+        public List<KlasaStrane> Klase = new List<KlasaStrane>();
         /// <summary>Prilozi sa stranama skena niske pouzdanosti (ispod 0,75) koje nisu prepoznate kao tovarni list (v2.8).</summary>
         public List<string> NisaPouzdanost = new List<string>();
         public bool PrivremenaGreska;
@@ -176,6 +178,7 @@ namespace Saobracaj.Agent.CimProvera
                             ishod.NisuProcitani.Add(f.Naziv + ": obrada prekinuta posle " + MaxMinutaPoMailu + " min – " + n + " str. nije pročitano, ručna provera");
                         }
                         dokumenti.AddRange(r.Dokumenti);
+                        foreach (var k in r.Klase ?? new List<KlasaStrane>()) { k.Fajl = f.Naziv; ishod.Klase.Add(k); }
                         foreach (var o in r.ApiOdbacene ?? new List<ApiOdbacenaStrana>()) odbacene.Add((f.Naziv, r.Dokumenti.Any(d => TipDokumenta.JeTovarniList(d.Tip)), o));
                         log?.Info("  prilog " + f.Naziv + " (" + f.Vrsta + "): " + VrstePoStranama(r.Dokumenti) + (r.NeprocitaneStrane > 0 ? ", nepročitano str.: " + r.NeprocitaneStrane : ""));
                         if (r.StraneOpis.Count > 0) log?.Info("    strane: " + string.Join(" | ", r.StraneOpis));
@@ -199,6 +202,29 @@ namespace Saobracaj.Agent.CimProvera
                 var novi = dokumenti.Skip(pre).ToList();
                 if (novi.Count == 0 && ishod.NisuProcitani.Any(x => x.StartsWith(f.Naziv + ":"))) ishod.Neprepoznati.Add(f.Naziv);
                 ishod.OpisPriloga.Add(System.IO.Path.GetFileName(f.Naziv.Split('/').Last()) + " – " + OpisPriloga(f, novi, ishod.Neprepoznati.Contains(f.Naziv)));
+                // v3.5.0 (D3.1): Excel, Word i dokumenti bez strana iz čitača PDF-a – klasa po dokumentu (odluka čitača + opis), isti klasifikator
+                if (!ishod.Klase.Any(k => k.Fajl == f.Naziv))
+                    foreach (var d in novi)
+                    {
+                        var k = Citanje.Klasifikator.Oceni(new Citanje.Klasifikator.Ulaz
+                        {
+                            Tekst = d.Opis ?? "", Fajl = f.Naziv ?? "", TipPravila = d.Tip, RazlogPravila = d.Opis ?? "",
+                            Format = f.Vrsta == VrstaPriloga.Excel ? "excel" : f.Vrsta == VrstaPriloga.Word ? "word" : f.Vrsta == VrstaPriloga.Pdf ? "pdf-tekst" : "slika",
+                        });
+                        k.Fajl = f.Naziv; k.Strana = d.Strane.FirstOrDefault();
+                        ishod.Klase.Add(k);
+                    }
+                // v3.5.0 (S1, „K-200 S-2078.jpg“): prilog bez pročitanog dokumenta (fotografija koja se ne čita) – klasa po imenu fajla i vrsti
+                if (!ishod.Klase.Any(k => k.Fajl == f.Naziv) && novi.Count == 0)
+                {
+                    var k = Citanje.Klasifikator.Oceni(new Citanje.Klasifikator.Ulaz
+                    {
+                        Fajl = f.Naziv ?? "",
+                        Format = f.Vrsta == VrstaPriloga.Excel ? "excel" : f.Vrsta == VrstaPriloga.Word ? "word" : f.Vrsta == VrstaPriloga.Pdf ? "pdf-tekst" : "slika",
+                    });
+                    k.Fajl = f.Naziv; k.Strana = 1;
+                    ishod.Klase.Add(k);
+                }
             }
             foreach (var n in ishod.Neprepoznati.Where(n => !fajlovi.Any(f => f.Naziv == n))) ishod.OpisPriloga.Add(System.IO.Path.GetFileName(n) + " – nije prepoznat");
             } finally { PdfStrane.Rok = null; }
@@ -350,6 +376,24 @@ namespace Saobracaj.Agent.CimProvera
             if (odbacene.Count == 0) return;
             var imaList = dokumenti.Any(d => TipDokumenta.JeTovarniList(d.Tip));
             var pominje = PominjeCim.IsMatch((naslov ?? "") + " " + (telo ?? ""));
+            // v3.5.0 (D3.1): ručna provera nikad samo zbog naslova – kada u mailu nema tovarnog lista, a klasifikator (sadržaj + API ≥ 0,90) je siguran
+            // da strana nije tovarni list (faktura, carinski, dozvola, ugovor…), strana se ne vraća na ručnu proveru samo zato što naslov pominje CIM
+            // v3.5.0 (R-L566, M8 – „50.500 KG GYÁRTÓMŰVI.pdf“ uz CIM u mailu): i kada je u mailu tovarni list – strana koju API (≥ 0,90) opisuje kao drugi
+            // dokument (izjava proizvođača, sertifikat, faktura…), a klasifikator je siguran, nije kopija ni poleđina lista
+            //   (i bez sigurne klase: API ≥ 0,95 opisuje vrstu koja nije list – izjava proizvođača štampana na obrascu sličnom CIT-u)
+            if (imaList || pominje)
+                foreach (var x in odbacene.Where(x => ((x.s.KlasaSigurna && x.s.Pouzdanost >= 0.90)
+                                                       || (x.s.Pouzdanost >= 0.95 && Citanje.Klasifikator.KlasaApiVrste(x.s.Vrsta) != Citanje.Klasifikator.Carinski
+                                                           && Citanje.Klasifikator.NisuList.Contains(Citanje.Klasifikator.KlasaApiVrste(x.s.Vrsta))))
+                                                      // uz list u mailu carinska/tranzitna strana ostaje ručna provera (CIM kao tranzitni dokument – 3.2.4 F)
+                                                      && !(imaList && (x.s.Klasa == Citanje.Klasifikator.Carinski || Citanje.Klasifikator.KlasaApiVrste(x.s.Vrsta) == Citanje.Klasifikator.Carinski))).ToList())
+                {
+                    var t = System.IO.Path.GetFileName(x.fajl.Split('/').Last()) + " str. " + x.s.Strana + ": " + x.s.Opis() + "; klasifikator: " + x.s.Klasa;
+                    ishod.ApiOdbacene.Add(t);
+                    log?.Info("  " + t + " – klasifikator siguran (nije tovarni list), naslov maila sam ne traži ručnu proveru");
+                    odbacene.Remove(x);
+                }
+            if (odbacene.Count == 0) return;
             if (imaList || pominje)
             {
                 var razlog = pominje ? "naslov ili tekst maila pominje CIM/CUV/tovarni list" : "u mailu je tovarni list – strana može biti njegova kopija ili poleđina";
@@ -371,7 +415,7 @@ namespace Saobracaj.Agent.CimProvera
         internal static bool JeDozvola(ApiOdbacenaStrana s) =>
             s != null && s.Pouzdanost >= 0.90 && Regex.IsMatch(s.Vrsta ?? "",   // code-review 3.3.14: samo vrsta strane – citat (broj odobrenja na poleđini CIM-a) nije dozvola
                
-                @"(?i)\b(?:permission|permit|authori[sz]ation|genehmigung|bewilligung|erlaubnis|povolen[íi]|zezwoleni[ea]|enged[ée]ly|autorizzazione|autorisation|dozvol[aeui]|odobrenj[ea])\b");
+                @"(?i)\b(?:permission|permit|authori[sz]ation|genehmigung|bewilligung|erlaubnis|povolen[íi]|zezwoleni[ea]|enged[ée]ly|autorizzazione|autorisation|dozvol[aeui]|odobrenj[ea]|consent|zustimmung|souhlas|saglasnost)\b");
 
         internal static bool MozdaCim(Ishod ishod, string naslov, string telo)
         {
@@ -481,6 +525,8 @@ namespace Saobracaj.Agent.CimProvera
                 ishod.NisuProcitani.Add(f.Naziv + ": " + razlog);
                 return;
             }
+            // v3.5.0 (D3.2): .doc koji DocIO ne otvara – pročitan rezervnim putem (tekst iz binarnog fajla)
+            if (WordUPdf.RezervniPut is string rp) log?.Upozorenje("  prilog " + f.Naziv + " (Word): " + rp);
             var pp = new Prilog { Naziv = f.Naziv, Sadrzaj = pdf, Vrsta = VrstaPriloga.Pdf, MediaType = "application/pdf", IzWorda = true };
             var r = citac.Procitaj(pp);
             foreach (var d in r.Dokumenti) { d.Fajl = f.Naziv; d.Izvor = "word"; }

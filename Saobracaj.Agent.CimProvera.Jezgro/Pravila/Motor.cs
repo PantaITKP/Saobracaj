@@ -205,13 +205,16 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                 for (int j = i + 1; j < bezKljuca.Count; j++)
                 {
                     if (kopijaOd.ContainsKey(bezKljuca[j].c)) continue;
-                    if (!R62Nepouzdana(bezKljuca[i].c) && !R62Nepouzdana(bezKljuca[j].c)) continue;   // dve pouzdane r62 – samo grupa iznad
+                    // dve pouzdane r62 – samo grupa iznad; v3.5.0 (R-L562, UID 3291/3371 009NISBAR: „12 126019“ 0,85 – nepotpuna r62 bez ključa nije pouzdana za razlikovanje)
+                    if (!SlabaR62ZaKopiju(bezKljuca[i].c) && !SlabaR62ZaKopiju(bezKljuca[j].c)) continue;
                     if (!string.Equals(bezKljuca[i].c.Obrazac, bezKljuca[j].c.Obrazac, StringComparison.OrdinalIgnoreCase)) continue;
                     var mj = Baza.PosaoIzDokumenata.Mase(bezKljuca[j].c);
                     bool Ista(double? x, double? y) => x > 0 && y > 0 && Math.Abs(x.Value - y.Value) <= 0.001 * Math.Max(x.Value, y.Value);
                     if (!(Ista(mi.neto, mj.neto) && Ista(mi.tara, mj.tara) && Ista(mi.bruto, mj.bruto))) continue;
                     // glavni: bolje pročitana (pouzdana r62, pa veća pouzdanost strane)
-                    var (gl, ko) = R62Nepouzdana(bezKljuca[i].c) && !R62Nepouzdana(bezKljuca[j].c) || bezKljuca[j].c.PouzdanostStrane > bezKljuca[i].c.PouzdanostStrane + 0.02
+                    //   v3.5.0 (R-L567, zlatni 2199 COFCO 284): redosled – puna r62, pa pouzdano pročitana r62 (nepotpuna 0,76 pobeđuje nepouzdanu 0,55), pa pouzdanost strane
+                    int ri = RangGlavnogLista(bezKljuca[i].c), rj = RangGlavnogLista(bezKljuca[j].c);
+                    var (gl, ko) = rj > ri || (rj == ri && bezKljuca[j].c.PouzdanostStrane > bezKljuca[i].c.PouzdanostStrane + 0.02)
                         ? (bezKljuca[j].c, bezKljuca[i].c) : (bezKljuca[i].c, bezKljuca[j].c);
                     foreach (var kv in kopijaOd.Where(kv => ReferenceEquals(kv.Value, ko)).ToList()) kopijaOd[kv.Key] = gl;
                     kopijaOd[ko] = gl;
@@ -364,7 +367,8 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                 // v3.0.1 (2.2): „nema dokaza – nema tvrdnje“. Nalaz (greška ili upozorenje) u rubrici čiji je tekst nečitljiv po meri polja
                 // (niska pouzdanost OCR-a, malo prepoznatih reči, većina znakova bez smisla) ne ide pošiljaocu – samo INTERNO „rubrika N nečitljiva – ručna provera“.
                 NecitljivaPolja(rl, k, u.Engleski);
-                if (rl.Nalazi.Any(n => n.SamoInterno && System.Text.RegularExpressions.Regex.IsMatch(n.Tekst ?? "", @"^(r\d+[a-z]? nečitljiva – ručna provera|(r|Box )\d+[a-z]? unreadable – manual check)"))) rl.ZaRucnuProveru = true;
+                // v3.5.0 (M8, R-L564): ručna provera samo zbog nečitljive PRIORITETNE rubrike (odluka 2.12., B4); neprioritetna (r9, r20, r29…) ostaje INTERNO napomena
+                if (rl.Nalazi.Any(n => n.SamoInterno && NecitljivaPrioritetna(n.Tekst))) rl.ZaRucnuProveru = true;
 
                 // (bez duplikata: pravilo R62 je već dalo internu napomenu „r62 nečitljiva – proveriti ručno“)
                 if (r62Procitano != null && !rl.Nalazi.Any(n => n.Rubrika == "62" && (n.Tekst ?? "").StartsWith("r62 nečitljiva")))
@@ -442,16 +446,21 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                     foreach (var n in rl.Nalazi.Concat(rl.Nalazi.SelectMany(x => x.Takodje ?? new List<Nalaz>())).Where(n => n.Tezina == Tezina.Greska && !n.SamoInterno).ToList())
                     {
                         var rid = Regex.Match(n.Rubrika ?? "", @"^\d+[a-z]?").Value;
-                        if (rid.Length == 0 || cim.ApiRubrike.Contains(rid)) continue;
+                        // v3.5.0 (D3.4): sporna rubrika (OCR i API se razlikuju, oba prolaze proveru – ili nijedan) – GREŠKA pošiljaocu samo uz pravilo 1 ili 2
+                        var sporna = cim.SporneRubrike.Contains(rid);
+                        if (rid.Length == 0 || (cim.ApiRubrike.Contains(rid) && !sporna)) continue;
                         var rub = RubrikaLista(cim, rid);
-                        if (rub == null || rub.Status == StatusRubrike.Prazno || rub.Pouzdanost >= 0.90) continue;
-                        if (string.Equals(n.Pravilo, "KP7-NIJE-PLATILAC", StringComparison.OrdinalIgnoreCase) && rub.Pouzdanost >= 0.80) continue;
+                        if (rub == null || (rub.Status == StatusRubrike.Prazno && !sporna) || (rub.Pouzdanost >= 0.90 && !sporna)) continue;
+                        if (string.Equals(n.Pravilo, "KP7-NIJE-PLATILAC", StringComparison.OrdinalIgnoreCase) && rub.Pouzdanost >= 0.80 && !sporna) continue;
                         var procitano = !string.IsNullOrEmpty(n.Detalj) ? n.Detalj : n.Tekst;
-                        n.Tekst = (u.Engleski ? "Box " + rid + " is not reliably read on the scan (" : "Rubrika " + rid + " nije pouzdano pročitana na skenu (")
+                        n.Tekst = sporna
+                            ? (u.Engleski ? "Box " + rid + ": OCR and API readings differ – check manually. Agent read: " : "Rubrika " + rid + ": OCR i API se razlikuju – proveriti ručno. Agent je pročitao: ") + procitano
+                            : (u.Engleski ? "Box " + rid + " is not reliably read on the scan (" : "Rubrika " + rid + " nije pouzdano pročitana na skenu (")
                                   + rub.Pouzdanost.ToString("0.00") + (u.Engleski ? ", not confirmed by API) – check manually. Agent read: " : ", API je nije potvrdio) – proveriti ručno. Agent je pročitao: ") + procitano;
                         n.Uputstvo = n.Tekst; n.Detalj = ""; n.Primer = ""; n.Dopuna = ""; n.Pogresno = ""; n.DopunaRedovi = null;
                         n.Tezina = Tezina.Info; n.SamoInterno = true;
-                        rl.ZaRucnuProveru = true;
+                        // v3.5.0 (R-L572): GREŠKA na nepouzdanoj neprioritetnoj rubrici ostaje INTERNO, bez ručne provere lista (B4); sporna (D3.4) i prioritetna – ručna provera
+                        if (sporna || Citanje.LokalniCitac.PrioritetneRubrike.Contains(rid)) rl.ZaRucnuProveru = true;
                     }
                 }
                 E3();
@@ -518,7 +527,8 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                     : "r" + g.Key + " nečitljiva – ručna provera: " + pravila + " se ne prijavljuje pošiljaocu (" + m.Razlog() + "; " + m.Opis() + "). Agent je pročitao: " + TekstRubrike(rl.Cim, g.Key);
                 Dodaj(rl.Nalazi, new Nalaz { Pravilo = "NECITLJIVO-POLJE", Rubrika = g.Key, Tezina = Tezina.Info, TezinaPravila = Tezina.Info, Tekst = tekst, Uputstvo = tekst, SamoInterno = true,
                                              Vrednost = TekstRubrike(rl.Cim, g.Key), Kljuc = "necitljivo-polje|" + g.Key });
-                rl.ZaRucnuProveru = true;
+                // v3.5.0 (R-L572 – R-L564 nije delovala jer se ručna provera postavljala ovde): samo prioritetna rubrika (B4) šalje list na ručnu proveru
+                if (Citanje.LokalniCitac.PrioritetneRubrike.Contains(g.Key ?? "")) rl.ZaRucnuProveru = true;
             }
         }
 
@@ -545,6 +555,24 @@ namespace Saobracaj.Agent.CimProvera.Pravila
         /// v2.8.4: r62 na skenu čije cifre nisu pouzdano pročitane (najmanja pouzdanost grupe cifara ispod <see cref="PragR62"/>,
         /// sporno čitanje, ili već nečitljiva) – ne koristi se za odluke. Šum oko cifara („+ gs“) ne čini r62 nepouzdanom.
         /// </summary>
+        /// <summary>v3.5.0 (R-L564): interna napomena „rN nečitljiva – ručna provera“ za prioritetnu rubriku (r1, r4, r7, r10, r13, r16, r18, r21, r23, r24, r57, r62, r58a).</summary>
+        internal static bool NecitljivaPrioritetna(string tekst)
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(tekst ?? "", @"^(?:r(\d+[a-z]?) nečitljiva – ručna provera|(?:r|Box )(\d+[a-z]?) unreadable – manual check)");
+            if (!m.Success) return false;
+            var id = m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value;
+            return Citanje.LokalniCitac.PrioritetneRubrike.Contains(id);
+        }
+
+        /// <summary>v3.5.0 (R-L562): r62 daje pun ključ lista (zemlja, stanica, preduzeće, broj).</summary>
+        internal static bool PunaR62(CimList c) => Ponavljanja.KljucLista(c)?.StartsWith("r62:", StringComparison.Ordinal) == true;
+
+        /// <summary>v3.5.0 (R-L562): r62 ne može da razlikuje dva lista iste mase – nepouzdana, ili pročitana sa skena, a nepotpuna (bez punog ključa).</summary>
+        internal static bool SlabaR62ZaKopiju(CimList c) => R62Nepouzdana(c) || (c != null && c.PouzdanostStrane > 0 && c.R62 != null && c.R62.Popunjena && !PunaR62(c));
+
+        /// <summary>v3.5.0 (R-L567): rang lista pri izboru glavnog među kopijama istih masa – 3 puna r62, 1 nepotpuna pouzdana, 0 nepouzdana.</summary>
+        internal static int RangGlavnogLista(CimList c) => (SlabaR62ZaKopiju(c) ? 0 : 2) + (R62Nepouzdana(c) ? 0 : 1);
+
         internal static bool R62Nepouzdana(CimList c) =>
             c != null && c.PouzdanostStrane > 0 && c.R62 != null && c.R62.Popunjena
             && (c.R62.Status == StatusRubrike.Necitljivo || c.R62.NepouzdanoCitanje || c.R62.PouzdanostCifara < PragR62 || (c.R62.NesigurniDelovi?.Count ?? 0) > 0);

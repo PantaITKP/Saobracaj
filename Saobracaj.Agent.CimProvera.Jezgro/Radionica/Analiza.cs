@@ -206,6 +206,16 @@ namespace Saobracaj.Agent.CimProvera.Radionica
                 foreach (var p in (JArray)kl["nisu_procitani"]) sb.AppendLine("- **nije pročitano**: " + M((string)p));
                 foreach (var p in kl["api_odbacene"] as JArray ?? new JArray()) sb.AppendLine("- **API: nije tovarni list** (bez ručne provere): " + M((string)p));
                 sb.AppendLine();
+                // v3.5.0 (D3.1): klasifikator po stranama (klasa, ocena, razlozi)
+                if (kl["klase"] is JArray kla && kla.Count > 0)
+                {
+                    sb.AppendLine("**Klasifikator (D3.1)** – prag " + Citanje.Klasifikator.Prag.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + ":").AppendLine();
+                    sb.AppendLine("| Fajl | Str. | Klasa | Ocena | Razlozi |").AppendLine("|---|---|---|---|---|");
+                    foreach (var k in kla.OfType<JObject>())
+                        sb.AppendLine("| " + M((string)k["fajl"]) + " | " + (int?)k["strana"] + " | " + k["klasa"] + ((bool?)k["sigurna"] == true ? "" : " (nesigurno)") + " | "
+                                      + ((double?)k["ocena"] ?? 0).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + " | " + M(string.Join("; ", (k["razlozi"] as JArray ?? new JArray()).Select(x => (string)x))) + " |");
+                    sb.AppendLine();
+                }
                 sb.AppendLine("| Fajl | Strane | Tip | Opis | Izvor |").AppendLine("|---|---|---|---|---|");
                 foreach (var d in (JArray)kl["dokumenti"]) sb.AppendLine("| " + M(Path.GetFileName(((string)d["fajl"] ?? "").Split('/').Last())) + " | " + string.Join(",", ((JArray)d["strane"]).Select(x => (int)x)) + " | " + d["tip"] + " | " + M((string)d["opis"]) + " | " + d["izvor"] + ((bool?)d["iz_dosijea"] == true ? " (dosije)" : "") + " |");
                 sb.AppendLine();

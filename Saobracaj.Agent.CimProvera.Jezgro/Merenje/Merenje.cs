@@ -156,6 +156,18 @@ namespace Saobracaj.Agent.CimProvera
             return isti >= 2 && isti / (double)Math.Min(a.Count, b.Count) >= Prag;
         }
 
+        internal const string IspravkaPodataka = "podaci", IspravkaDokumenata = "dokumenti", IspravkaOstalo = "ostalo";
+        private static readonly Regex DokumentIspravke = new Regex(@"(?i)dokument|prilog|tmpDokument|teretnic|spisak|vezan|veza\b|preslikan|CIT ?7|CIT ?23|folder", RegexOptions.Compiled);
+
+        /// <summary>v3.5.0 (A3.3): vrsta SQL ispravke posla – polje posla menjano ispravkom = podaci; inače istorija o dokumentu / prilogu / teretnici = dokumenti; inače ostalo.</summary>
+        internal static string VrstaIspravke(int jobId, IEnumerable<Polje> ispPolja, IEnumerable<Istorija> ispIst)
+        {
+            if (ispPolja.Any(x => x.JobId == jobId)) return IspravkaPodataka;
+            var ist = ispIst.Where(x => x.JobId == jobId).ToList();
+            if (ist.Count > 0 && ist.All(x => DokumentIspravke.IsMatch((x.Napomena ?? "") + " " + (x.Razlog ?? "")))) return IspravkaDokumenata;
+            return IspravkaOstalo;
+        }
+
         internal static List<MerenjePokazatelj> IzBaze(Podaci p, DateTime juce)
         {
             var rez = new List<MerenjePokazatelj>();
@@ -194,9 +206,21 @@ namespace Saobracaj.Agent.CimProvera
             m2.V("poslova ukupno", p.Poslovi.Count, novi.Count).V("poslednja izmena = SQL ispravka", isp.Count, isp.Count(x => Dan(x.Izmenjeno, juce)))
               .V("poslednja izmena = SQL ispravka (%)", Pct(isp.Count, p.Poslovi.Count), null, "%")
               .V("redova istorije sa ispravkom", ispIst.Count, ispIst.Count(x => Dan(x.Vreme, juce))).V("polja koja je menjala ispravka", ispPolja.Count, null);
-            m2.Kolone = new List<string> { "verzija ispravke", "poslova (poslednja izmena)", "redova istorije", "polja" };
+            // v3.5.0 (A3.3): poslovi sa poslednjom izmenom = SQL ispravka po vrsti – ispravka podataka posla / vezivanje dokumenata / ostalo
+            var vrste = isp.ToDictionary(x => x.Id, x => VrstaIspravke(x.Id, ispPolja, ispIst));
+            int Vr(string v, bool samoJuce = false) => isp.Count(x => vrste[x.Id] == v && (!samoJuce || Dan(x.Izmenjeno, juce)));
+            m2.V("… ispravka podataka posla", Vr(IspravkaPodataka), Vr(IspravkaPodataka, true))
+              .V("… vezivanje dokumenata", Vr(IspravkaDokumenata), Vr(IspravkaDokumenata, true))
+              .V("… ostalo (stanje, spajanje, bez polja)", Vr(IspravkaOstalo), Vr(IspravkaOstalo, true))
+              .V("ispravka podataka posla (% poslova)", Pct(Vr(IspravkaPodataka), p.Poslovi.Count), null, "%");
+            m2.Napomena += "; vrsta (A3.3): podaci = ispravka je menjala polje posla (tmpJobsPolje.Izmenio), dokumenti = istorija ispravke govori o dokumentu/prilogu/teretnici bez promene polja, ostalo = ostalo";
+            m2.Kolone = new List<string> { "verzija ispravke", "poslova (poslednja izmena)", "podaci", "dokumenti", "ostalo", "redova istorije", "polja" };
             foreach (var v in isp.Select(x => Ver(x.Izmenio)).Concat(ispIst.Select(x => Ver(x.Izvor + " " + x.Napomena))).Concat(ispPolja.Select(x => Ver(x.Izmenio))).Distinct().OrderBy(x => x, StringComparer.Ordinal))
-                m2.Tabela.Add(new List<string> { v, isp.Count(x => Ver(x.Izmenio) == v).ToString(Ci), ispIst.Count(x => Ver(x.Izvor + " " + x.Napomena) == v).ToString(Ci), ispPolja.Count(x => Ver(x.Izmenio) == v).ToString(Ci) });
+            {
+                var pv = isp.Where(x => Ver(x.Izmenio) == v).ToList();
+                m2.Tabela.Add(new List<string> { v, pv.Count.ToString(Ci), pv.Count(x => vrste[x.Id] == IspravkaPodataka).ToString(Ci), pv.Count(x => vrste[x.Id] == IspravkaDokumenata).ToString(Ci),
+                    pv.Count(x => vrste[x.Id] == IspravkaOstalo).ToString(Ci), ispIst.Count(x => Ver(x.Izvor + " " + x.Napomena) == v).ToString(Ci), ispPolja.Count(x => Ver(x.Izmenio) == v).ToString(Ci) });
+            }
             rez.Add(m2);
 
             // M3 – NEPOTPUN i kandidati za drugi pravac
@@ -336,6 +360,15 @@ namespace Saobracaj.Agent.CimProvera
             return "ostalo";
         }
 
+        private static bool ImaIzvestaj(Mail m) => (m.O["odgovor"] as JArray ?? new JArray()).Any(x => (string)x["vrsta"] == "izvestaj" || (string)x["vrsta"] == "azurirano");
+        private static JArray KlaseMaila(Mail m) => m.O["klasifikacija"]?["klase"] as JArray;
+
+        /// <summary>v3.5.0 (A3.2, M7): mailovi sa izveštajem pošiljaocu u kojima nijedna strana nije sigurno tovarni list po klasifikatoru.</summary>
+        internal static List<Mail> NijeListM7(IEnumerable<Mail> l) => l.Where(m => ImaIzvestaj(m) && KlaseMaila(m) is JArray k && k.Count > 0
+            && !k.OfType<JObject>().Any(x => Citanje.Klasifikator.Listovi.Contains((string)x["klasa"] ?? "") && (bool?)x["sigurna"] == true)).ToList();
+
+        private static int BezKlasa(IEnumerable<Mail> l) => l.Count(m => ImaIzvestaj(m) && !(KlaseMaila(m) is JArray k && k.Count > 0));
+
         internal static List<MerenjePokazatelj> IzRezultata(IEnumerable<Mail> sviRedovi, DateTime juce)
         {
             // poslednji zapis po mailu (ponovljeni pokušaji se ne broje dvaput)
@@ -352,7 +385,10 @@ namespace Saobracaj.Agent.CimProvera
               .V("interni izveštaj", Odg(mailovi, "interni"), Odg(mj, "interni"))
               .V("interna ručna provera", Odg(mailovi, "interna-rucna"), Odg(mj, "interna-rucna"))
               .V("CIT 7", Odg(mailovi, "cit7"), Odg(mj, "cit7"))
-              .V("izveštaj na dokumentu koji nije tovarni list", null, null);
+              .V("izveštaj na dokumentu koji nije tovarni list", NijeListM7(mailovi).Count, NijeListM7(mj).Count)
+              .V("izveštaj bez podataka klasifikatora (pre 3.5.0)", BezKlasa(mailovi), BezKlasa(mj));
+            m7.Napomena = "„izveštaj na dokumentu koji nije tovarni list“ (v3.5.0, D3.1): mail sa izveštajem pošiljaocu, a nijedna strana nije sigurno klasifikovana kao CIM/CUV/K501; mailovi bez klasifikatora (pre 3.5.0) se ne broje – red ispod";
+            m7.Primeri.AddRange(NijeListM7(mj.Count > 0 ? mj : mailovi).Take(10).Select(m => "UID " + (string)m.O["poruka"]?["uid"] + " „" + (string)m.O["poruka"]?["naslov"] + "“"));
             m7.Kolone = new List<string> { "status maila", "od početka", "juče" };
             foreach (var g in mailovi.GroupBy(m => (string)m.O["status"] ?? "").OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal))
                 m7.Tabela.Add(new List<string> { g.Key, g.Count().ToString(Ci), g.Count(m => m.Dan == jd).ToString(Ci) });

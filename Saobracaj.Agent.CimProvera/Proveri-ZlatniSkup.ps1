@@ -116,8 +116,24 @@ foreach ($s in $stavke) {
             if ($st -eq 'PALO') { $palo++ }
             $rez += [pscustomobject]@{ Stavka = $s.naziv; Polje = "rubrika $($s.rubrika)"; Ocekivano = $(if ($s.nema) { "nema $($s.sadrzi)" } else { $s.sadrzi }); Dobijeno = (($tekstovi | ForEach-Object { ([string]$_).Trim() }) -join ' | '); Ishod = $st; Status = $s.status }
         }
+        # v3.5.0 (D3.1, S1): "klasa": "FAKTURA", "fajl": "Invoice*.pdf", "strana": 2 (neobavezno) - klasifikator (klasifikacija.klase) daje tu klasu
+        #   svim stranama tog fajla (ili toj strani); "nema": true - nijedna strana nema tu klasu
+        if ($s.klasa) {
+            $kl = @($r | ForEach-Object { @(Vrednost (Vrednost $_ 'klasifikacija') 'klase') } | Where-Object { $null -ne $_ -and (-not $s.fajl -or ([string]$_.fajl) -like $s.fajl) -and (-not $s.strana -or [int]$_.strana -eq [int]$s.strana) })
+            $dobre = @($kl | Where-Object { $_.klasa -eq $s.klasa })
+            $ok = if ($s.nema) { $kl.Count -gt 0 -and $dobre.Count -eq 0 } else { $kl.Count -gt 0 -and $dobre.Count -eq $kl.Count }
+            $st = if ($r.Count -gt 0 -and $ok) { 'OK' } else { 'PALO' }
+            if ($st -eq 'PALO') { $palo++ }
+            $rez += [pscustomobject]@{ Stavka = $s.naziv; Polje = "klasa $($s.fajl)$(if ($s.strana) { ' str.' + $s.strana })"; Ocekivano = $(if ($s.nema) { "nije $($s.klasa)" } else { $s.klasa }); Dobijeno = (($kl | ForEach-Object { "$($_.strana):$($_.klasa)" }) -join ', '); Ishod = $st; Status = $s.status }
+        }
+        # v3.5.0 (R-L561): "listova": 1, "fajl": "NL CIM*" - tacan broj tovarnih listova procitanih iz fajla (primerci nisu novi list)
+        if ($null -ne $s.listova) {
+            $st = if ($r.Count -gt 0 -and $listovi.Count -eq [int]$s.listova) { 'OK' } else { 'PALO' }
+            if ($st -eq 'PALO') { $palo++ }
+            $rez += [pscustomobject]@{ Stavka = $s.naziv; Polje = "listova $($s.fajl)"; Ocekivano = "$($s.listova)"; Dobijeno = "$($listovi.Count)"; Ishod = $st; Status = $s.status }
+        }
         if ($s.pecat) {
-            $p = @($listovi | Where-Object { ([string]$_.pecat).StartsWith($s.pecat) })
+            $p =@($listovi | Where-Object { ([string]$_.pecat).StartsWith($s.pecat) })
             $st = if ($p.Count -gt 0) { 'OK' } else { 'PALO' }
             if ($st -eq 'PALO') { $palo++ }
             $rez += [pscustomobject]@{ Stavka = $s.naziv; Polje = 'pecat'; Ocekivano = $s.pecat; Dobijeno = (($listovi | ForEach-Object { $_.pecat }) -join ' | '); Ishod = $st; Status = $s.status }
