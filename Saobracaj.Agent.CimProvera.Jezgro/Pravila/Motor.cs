@@ -365,7 +365,8 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                 // v3.0.1 (2.2): „nema dokaza – nema tvrdnje“. Nalaz (greška ili upozorenje) u rubrici čiji je tekst nečitljiv po meri polja
                 // (niska pouzdanost OCR-a, malo prepoznatih reči, većina znakova bez smisla) ne ide pošiljaocu – samo INTERNO „rubrika N nečitljiva – ručna provera“.
                 NecitljivaPolja(rl, k, u.Engleski);
-                if (rl.Nalazi.Any(n => n.SamoInterno && System.Text.RegularExpressions.Regex.IsMatch(n.Tekst ?? "", @"^(r\d+[a-z]? nečitljiva – ručna provera|(r|Box )\d+[a-z]? unreadable – manual check)"))) rl.ZaRucnuProveru = true;
+                // v3.5.0 (M8, R-L564): ručna provera samo zbog nečitljive PRIORITETNE rubrike (odluka 2.12., B4); neprioritetna (r9, r20, r29…) ostaje INTERNO napomena
+                if (rl.Nalazi.Any(n => n.SamoInterno && NecitljivaPrioritetna(n.Tekst))) rl.ZaRucnuProveru = true;
 
                 // (bez duplikata: pravilo R62 je već dalo internu napomenu „r62 nečitljiva – proveriti ručno“)
                 if (r62Procitano != null && !rl.Nalazi.Any(n => n.Rubrika == "62" && (n.Tekst ?? "").StartsWith("r62 nečitljiva")))
@@ -550,6 +551,15 @@ namespace Saobracaj.Agent.CimProvera.Pravila
         /// v2.8.4: r62 na skenu čije cifre nisu pouzdano pročitane (najmanja pouzdanost grupe cifara ispod <see cref="PragR62"/>,
         /// sporno čitanje, ili već nečitljiva) – ne koristi se za odluke. Šum oko cifara („+ gs“) ne čini r62 nepouzdanom.
         /// </summary>
+        /// <summary>v3.5.0 (R-L564): interna napomena „rN nečitljiva – ručna provera“ za prioritetnu rubriku (r1, r4, r7, r10, r13, r16, r18, r21, r23, r24, r57, r62, r58a).</summary>
+        internal static bool NecitljivaPrioritetna(string tekst)
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(tekst ?? "", @"^(?:r(\d+[a-z]?) nečitljiva – ručna provera|(?:r|Box )(\d+[a-z]?) unreadable – manual check)");
+            if (!m.Success) return false;
+            var id = m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value;
+            return Citanje.LokalniCitac.PrioritetneRubrike.Contains(id);
+        }
+
         /// <summary>v3.5.0 (R-L562): r62 daje pun ključ lista (zemlja, stanica, preduzeće, broj).</summary>
         internal static bool PunaR62(CimList c) => Ponavljanja.KljucLista(c)?.StartsWith("r62:", StringComparison.Ordinal) == true;
 
