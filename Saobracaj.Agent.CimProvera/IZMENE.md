@@ -17,6 +17,13 @@
 - **R-L564 (M8):** list ide na ručnu proveru samo zbog nečitljive prioritetne rubrike (r1, r4, r7, r10, r13, r16, r18, r21, r23, r24, r57, r62, r58a – odluka 2.12., B4); nečitljiva r9/r20/r29… ostaje INTERNO napomena.
 - **D3.6 (R-L565):** OCR zamene O↔0, I↔1, S↔5 i B↔8 samo za poređenje oznaka voza i r8, i u dosijeu; tekst se čuva sirov.
 - **R-L566 (M8):** strana koju API ≥ 0,95 opisuje kao dokument koji nije list (izjava proizvođača „50.500 KG GYÁRTÓMŰVI.pdf“, consent/Zustimmung = dozvola) nije ručna provera ni kada je u mailu tovarni list ili naslov pominje CIM; carinska/tranzitna strana ostaje ručna provera (CIM kao tranzitni dokument, 3.2.4 F). Čitač L67.
+- **R-L567 (zlatni 2199/1617 COFCO 284, regresija R-L562):** među kopijama istih masa glavni je list sa punom r62, pa sa pouzdano pročitanom (i nepotpunom) r62, pa veća pouzdanost strane – nepouzdana r62 sa slabijeg skena (str. 6) više ne postaje glavni list (pogrešne r7/r16 i dve GREŠKE pošiljaocu).
+- **R-L568 (zlatni 3780, posledica D3.2):** .doc najava pročitana iz binarnog teksta bez ijednog voza je isto što i nepročitan prilog – voz iz teksta maila (48068) se otvara kao u 3.3.14 D4.
+- **R-L569 (zlatni 3366, posledica A4.1):** predviđena predaja iz najave više od 60 dana pre datuma maila („13.12.2025“ u mailu od 12.12.2026) se ne upisuje – INTERNO „proveriti godinu“.
+- **R-L570 (zlatni 1556/1566 CRRC, D3.4):** rubrika bez invarijante (r1, r4, r7 …) – „oba prolaze proveru“ ne važi; API zamenjuje OCR samo uz prag API-ja na skenu (B4: prioritetne ≥ 0,70), inače ostaje OCR uz INTERNO (r4 API „67696“ 0,60 više ne zamenjuje OCR „Nemanjina 11000“ 0,96). Čitač L68.
+- **R-L571 (stara greška, do sada samo u ponovnoj obradi – zlatni UID 149/152, i u 3.4.0):** napomena teretnice `LEFT(…, 1000)` u koloni nvarchar(512) → SQL 8152 i rollback celog maila; sada 512.
+- **R-L572 (arhiva v350d, M8 „sken niske pouzdanosti“):** nečitljivo polje i E3 neprioritetne rubrike (r9, r20, r26, r27 …) – samo INTERNO, bez ručne provere celog lista (R-L564 nije delovao jer je NecitljivaPolja oznaku postavljao uvek); prioritetne rubrike (B4) i sporne ostaju ručna provera.
+- **V324ApiStrane (namerna promena D3.1):** UID 909 str. 1–2 su fakture (natpis i iznos u zaglavlju; pravi API „commercial invoice“ 0,98) – sigurna klasa koja nije list skida ručnu proveru i kada API kaže „ostalo“.
 - **Zlatni skup:** vrsta stavke `klasa` (S1 iz klasifikatora).
 - **OP_934** (`Saobracaj\Planiranje\SQL\OP_934_tmp_Dokument_Klasa.sql`) – pokreće korisnik; agent radi i bez njega.
 

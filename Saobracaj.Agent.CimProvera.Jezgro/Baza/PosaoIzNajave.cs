@@ -206,20 +206,22 @@ namespace Saobracaj.Agent.CimProvera.Baza
             }
             // v3.3.14 (D4, N7 – UID 3780 Bulmarket: „… 1 част.doc“ pročitan, „… 2 част.doc“ nije – „Complex format is not supported“; tekst maila navodi oba voza):
             // voz iz teksta maila koji nije u pročitanoj najavi, uz nepročitan prilog istog maila, dobija relaciju pročitane najave (R-L477)
-            if (stavke.Count == 1 && stavke[0].s.ImaRelaciju && stavke[0].s.Voz.Length > 0)
+            // v3.5.0 (R-L568): broje se samo stavke sa brojem voza – stavka iz imena fajla bez voza („PREDAVIZO BULMARKET → Pov“, A4.1) nije pročitana najava
+            var saVozom = stavke.Where(x => x.s.Voz.Length > 0).ToList();
+            if (saVozom.Count == 1 && saVozom[0].s.ImaRelaciju)
             {
                 // v3.5.0 (R-L568, zlatni 3780): .doc pročitan iz binarnog OLE teksta (D3.2) kao najava bez ijednog voza je isto što i nepročitan prilog
-                var procitani = new HashSet<string>(dokumenti.Where(x => !(x.Tip == TipDokumenta.Najava && !stavke.Any(st => string.Equals(st.fajl, x.Fajl, StringComparison.OrdinalIgnoreCase))))
+                var procitani = new HashSet<string>(dokumenti.Where(x => !(x.Tip == TipDokumenta.Najava && !saVozom.Any(st => string.Equals(st.fajl, x.Fajl, StringComparison.OrdinalIgnoreCase))))
                                                               .Select(x => System.IO.Path.GetFileName(x.Fajl ?? "")), StringComparer.OrdinalIgnoreCase);
                 var neprocitan = m.Prilozi.Select(x => x.ime).FirstOrDefault(x => !procitani.Contains(System.IO.Path.GetFileName(x ?? "")) && Regex.IsMatch(x ?? "", @"(?i)\.(docx?|xlsx?|pdf|odt|rtf)$"));
                 if (neprocitan != null)
-                    foreach (var (voz, predaja) in VoziIzTekstaMaila(m.Telo, m.Primljeno.Year).Where(v => v.voz != stavke[0].s.Voz))
+                    foreach (var (voz, predaja) in VoziIzTekstaMaila(m.Telo, m.Primljeno.Year).Where(v => v.voz != saVozom[0].s.Voz))
                     {
-                        var b = stavke[0].s;
+                        var b = saVozom[0].s;
                         var n = new StavkaNajave { Voz = voz, Od = b.Od, OdDrzava = b.OdDrzava, Do = b.Do, DoDrzava = b.DoDrzava, Primalac = b.Primalac, Put = b.Put, Nhm = b.Nhm,
-                                                   Predaja = predaja, PredajaBezSata = predaja.HasValue && predaja.Value.TimeOfDay == TimeSpan.Zero, Izvor = "tekst maila (prilog „" + System.IO.Path.GetFileName(neprocitan) + "“ nije pročitan; relacija iz „" + System.IO.Path.GetFileName(stavke[0].fajl ?? "") + "“)" };
+                                                   Predaja = predaja, PredajaBezSata = predaja.HasValue && predaja.Value.TimeOfDay == TimeSpan.Zero, Izvor = "tekst maila (prilog „" + System.IO.Path.GetFileName(neprocitan) + "“ nije pročitan; relacija iz „" + System.IO.Path.GetFileName(saVozom[0].fajl ?? "") + "“)" };
                         stavke.Add((n, null));
-                        ishod.Interno.Add("Najava voza " + voz + " otvorena iz teksta maila uz relaciju najave „" + System.IO.Path.GetFileName(stavke[0].fajl ?? "") + "“ (" + b.Od + " → " + b.Do + ") – prilog „"
+                        ishod.Interno.Add("Najava voza " + voz + " otvorena iz teksta maila uz relaciju najave „" + System.IO.Path.GetFileName(saVozom[0].fajl ?? "") + "“ (" + b.Od + " → " + b.Do + ") – prilog „"
                                           + System.IO.Path.GetFileName(neprocitan) + "“ nije pročitan; broj kola i masu proveriti ručno.");
                     }
             }

@@ -361,6 +361,19 @@ namespace Saobracaj.Agent.CimProvera.Tests
         }
 
         [TestMethod, TestCategory("V350")]
+        public void RL571_napomena_teretnice_najvise_512_znakova()
+        {
+            // UID 149/152 zlatnog skupa (i u 3.4.0; na serveru do sada nije): „String or binary data would be truncated“ (8152) – LEFT(…, 1000) u koloni nvarchar(512) → rollback maila
+            var d = new System.IO.DirectoryInfo(AppDomain.CurrentDomain.BaseDirectory);
+            while (d != null && !System.IO.Directory.Exists(System.IO.Path.Combine(d.FullName, "Saobracaj.Agent.CimProvera.Jezgro"))) d = d.Parent;
+            if (d == null) Assert.Inconclusive("nema izvornog koda Jezgra");
+            var losi = System.IO.Directory.GetFiles(System.IO.Path.Combine(d.FullName, "Saobracaj.Agent.CimProvera.Jezgro"), "*.cs", System.IO.SearchOption.AllDirectories)
+                .SelectMany(f => System.Text.RegularExpressions.Regex.Matches(System.IO.File.ReadAllText(f), @"tmpTeretnica SET[^""]*?Napomena = LEFT\([^""]*?, (\d+)\)").Cast<System.Text.RegularExpressions.Match>()
+                    .Where(m => int.Parse(m.Groups[1].Value) > 512).Select(m => System.IO.Path.GetFileName(f) + ": " + m.Value)).ToList();
+            Assert.AreEqual(0, losi.Count, string.Join(" | ", losi));
+        }
+
+        [TestMethod, TestCategory("V350")]
         public void D36_oznaka_voza_OCR_zamene_samo_za_poredjenje()
         {
             Assert.IsTrue(Saobracaj.Agent.CimProvera.Baza.UpisUBazu.IstaReferencaOcr("SBGT26SRBOS", "SBGT26SRB05"));

@@ -3073,7 +3073,7 @@ WHERE t.ID IN (@a, @b) AND d.TipDokumenta IN ('cim', 'cuv', 'kopija_lista')", "@
                 var t = SpisakNijeTovarniList(kolaZaProveru.Count, brojTl, tudjih);
                 ishod.Napomene.Add(t); ishod.Interno.Add(t);
                 Istorija(jobId, tid, null, null, null, dokId, razlog, t);
-                Izvrsi("UPDATE planiranje.tmpTeretnica SET Napomena = LEFT(ISNULL(Napomena + ' | ', '') + @n, 1000) WHERE ID = @t", "@n", t, "@t", tid);
+                Izvrsi("UPDATE planiranje.tmpTeretnica SET Napomena = LEFT(ISNULL(Napomena + ' | ', '') + @n, 512) WHERE ID = @t", "@n", t, "@t", tid);   // v3.5.0 (R-L571): kolona je nvarchar(512) – greška 8152 i rollback maila
                 return;
             }
             // v3.3.11 (X1, #152): broj kola se poredi sa zbirom svih listova istog voza (grupe), ne sa jednim listom (4812: 2 × 13 = 26)
@@ -3087,7 +3087,7 @@ WHERE t.ID IN (@a, @b) AND d.TipDokumenta IN ('cim', 'cuv', 'kopija_lista')", "@
                 ishod.Napomene.Add(t); ishod.Interno.Add(t);
                 ishod.ZabeleziZaustavljeno(jobId, new[] { ("BrojKola" + g0, "spisak " + kolaSpisak + " kola > tovarni list " + poListu.Sum()) }, "spisak kola, teretnica " + tid);
                 Istorija(jobId, tid, null, null, null, dokId, razlog, PodaciPosla.Skrati(t, 400));
-                Izvrsi("UPDATE planiranje.tmpTeretnica SET Napomena = LEFT(ISNULL(Napomena + ' | ', '') + @n, 1000) WHERE ID = @t", "@n", t, "@t", tid);
+                Izvrsi("UPDATE planiranje.tmpTeretnica SET Napomena = LEFT(ISNULL(Napomena + ' | ', '') + @n, 512) WHERE ID = @t", "@n", t, "@t", tid);   // v3.5.0 (R-L571): kolona je nvarchar(512) – greška 8152 i rollback maila
                 return;
             }
             if (nap != null)

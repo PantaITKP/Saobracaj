@@ -459,7 +459,8 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                                   + rub.Pouzdanost.ToString("0.00") + (u.Engleski ? ", not confirmed by API) – check manually. Agent read: " : ", API je nije potvrdio) – proveriti ručno. Agent je pročitao: ") + procitano;
                         n.Uputstvo = n.Tekst; n.Detalj = ""; n.Primer = ""; n.Dopuna = ""; n.Pogresno = ""; n.DopunaRedovi = null;
                         n.Tezina = Tezina.Info; n.SamoInterno = true;
-                        rl.ZaRucnuProveru = true;
+                        // v3.5.0 (R-L572): GREŠKA na nepouzdanoj neprioritetnoj rubrici ostaje INTERNO, bez ručne provere lista (B4); sporna (D3.4) i prioritetna – ručna provera
+                        if (sporna || Citanje.LokalniCitac.PrioritetneRubrike.Contains(rid)) rl.ZaRucnuProveru = true;
                     }
                 }
                 E3();
@@ -526,7 +527,8 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                     : "r" + g.Key + " nečitljiva – ručna provera: " + pravila + " se ne prijavljuje pošiljaocu (" + m.Razlog() + "; " + m.Opis() + "). Agent je pročitao: " + TekstRubrike(rl.Cim, g.Key);
                 Dodaj(rl.Nalazi, new Nalaz { Pravilo = "NECITLJIVO-POLJE", Rubrika = g.Key, Tezina = Tezina.Info, TezinaPravila = Tezina.Info, Tekst = tekst, Uputstvo = tekst, SamoInterno = true,
                                              Vrednost = TekstRubrike(rl.Cim, g.Key), Kljuc = "necitljivo-polje|" + g.Key });
-                rl.ZaRucnuProveru = true;
+                // v3.5.0 (R-L572 – R-L564 nije delovala jer se ručna provera postavljala ovde): samo prioritetna rubrika (B4) šalje list na ručnu proveru
+                if (Citanje.LokalniCitac.PrioritetneRubrike.Contains(g.Key ?? "")) rl.ZaRucnuProveru = true;
             }
         }
 
