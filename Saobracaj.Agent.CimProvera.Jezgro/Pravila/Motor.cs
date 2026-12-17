@@ -212,7 +212,9 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                     bool Ista(double? x, double? y) => x > 0 && y > 0 && Math.Abs(x.Value - y.Value) <= 0.001 * Math.Max(x.Value, y.Value);
                     if (!(Ista(mi.neto, mj.neto) && Ista(mi.tara, mj.tara) && Ista(mi.bruto, mj.bruto))) continue;
                     // glavni: bolje pročitana (pouzdana r62, pa veća pouzdanost strane)
-                    var (gl, ko) = SlabaR62ZaKopiju(bezKljuca[i].c) && !SlabaR62ZaKopiju(bezKljuca[j].c) || bezKljuca[j].c.PouzdanostStrane > bezKljuca[i].c.PouzdanostStrane + 0.02
+                    //   v3.5.0 (R-L567, zlatni 2199 COFCO 284): redosled – puna r62, pa pouzdano pročitana r62 (nepotpuna 0,76 pobeđuje nepouzdanu 0,55), pa pouzdanost strane
+                    int ri = RangGlavnogLista(bezKljuca[i].c), rj = RangGlavnogLista(bezKljuca[j].c);
+                    var (gl, ko) = rj > ri || (rj == ri && bezKljuca[j].c.PouzdanostStrane > bezKljuca[i].c.PouzdanostStrane + 0.02)
                         ? (bezKljuca[j].c, bezKljuca[i].c) : (bezKljuca[i].c, bezKljuca[j].c);
                     foreach (var kv in kopijaOd.Where(kv => ReferenceEquals(kv.Value, ko)).ToList()) kopijaOd[kv.Key] = gl;
                     kopijaOd[ko] = gl;
@@ -565,6 +567,9 @@ namespace Saobracaj.Agent.CimProvera.Pravila
 
         /// <summary>v3.5.0 (R-L562): r62 ne može da razlikuje dva lista iste mase – nepouzdana, ili pročitana sa skena, a nepotpuna (bez punog ključa).</summary>
         internal static bool SlabaR62ZaKopiju(CimList c) => R62Nepouzdana(c) || (c != null && c.PouzdanostStrane > 0 && c.R62 != null && c.R62.Popunjena && !PunaR62(c));
+
+        /// <summary>v3.5.0 (R-L567): rang lista pri izboru glavnog među kopijama istih masa – 3 puna r62, 1 nepotpuna pouzdana, 0 nepouzdana.</summary>
+        internal static int RangGlavnogLista(CimList c) => (SlabaR62ZaKopiju(c) ? 0 : 2) + (R62Nepouzdana(c) ? 0 : 1);
 
         internal static bool R62Nepouzdana(CimList c) =>
             c != null && c.PouzdanostStrane > 0 && c.R62 != null && c.R62.Popunjena

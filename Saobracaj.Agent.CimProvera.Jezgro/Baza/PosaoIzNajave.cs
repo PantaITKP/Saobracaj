@@ -201,13 +201,16 @@ namespace Saobracaj.Agent.CimProvera.Baza
                     }
                 }
                 if (!s.Otkaz && NajavaPosla.JeOtkaz(System.IO.Path.GetFileName(d.Fajl ?? "") + " " + m.Naslov)) s.Otkaz = true;
+                ProveriGodinuPredaje(s, d.Fajl, m.Primljeno, ishod);
                 stavke.Add((s, d.Fajl));
             }
             // v3.3.14 (D4, N7 – UID 3780 Bulmarket: „… 1 част.doc“ pročitan, „… 2 част.doc“ nije – „Complex format is not supported“; tekst maila navodi oba voza):
             // voz iz teksta maila koji nije u pročitanoj najavi, uz nepročitan prilog istog maila, dobija relaciju pročitane najave (R-L477)
             if (stavke.Count == 1 && stavke[0].s.ImaRelaciju && stavke[0].s.Voz.Length > 0)
             {
-                var procitani = new HashSet<string>(dokumenti.Select(x => System.IO.Path.GetFileName(x.Fajl ?? "")), StringComparer.OrdinalIgnoreCase);
+                // v3.5.0 (R-L568, zlatni 3780): .doc pročitan iz binarnog OLE teksta (D3.2) kao najava bez ijednog voza je isto što i nepročitan prilog
+                var procitani = new HashSet<string>(dokumenti.Where(x => !(x.Tip == TipDokumenta.Najava && !stavke.Any(st => string.Equals(st.fajl, x.Fajl, StringComparison.OrdinalIgnoreCase))))
+                                                              .Select(x => System.IO.Path.GetFileName(x.Fajl ?? "")), StringComparer.OrdinalIgnoreCase);
                 var neprocitan = m.Prilozi.Select(x => x.ime).FirstOrDefault(x => !procitani.Contains(System.IO.Path.GetFileName(x ?? "")) && Regex.IsMatch(x ?? "", @"(?i)\.(docx?|xlsx?|pdf|odt|rtf)$"));
                 if (neprocitan != null)
                     foreach (var (voz, predaja) in VoziIzTekstaMaila(m.Telo, m.Primljeno.Year).Where(v => v.voz != stavke[0].s.Voz))
@@ -233,6 +236,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 var s = NajavaPosla.IzTeksta(tekst, System.IO.Path.GetFileName(d.Fajl ?? ""));
                 if (!s.ImaRelaciju) continue;
                 if (!s.Otkaz && NajavaPosla.JeOtkaz(System.IO.Path.GetFileName(d.Fajl ?? "") + " " + m.Naslov)) s.Otkaz = true;
+                ProveriGodinuPredaje(s, d.Fajl, m.Primljeno, ishod);
                 stavke.Add((s, d.Fajl));
             }
             // najava u tekstu maila (bez priloga): redovi „natpis: vrednost“ do prvog citata ranije poruke
@@ -275,6 +279,22 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 try { UpisiNajavu(m, s, fajl, fajl != null ? dokId(fajl) : null, ishod); }
                 catch (Exception ex) when (!(ex is System.Data.SqlClient.SqlException)) { ishod.Interno.Add("Najava „" + (s.Izvor.Length > 0 ? s.Izvor : "mail") + "“ nije upisana: " + ex.Message); }
         }
+
+        /// <summary>
+        /// v3.5.0 (R-L569, zlatni 3366 Bulmarket: „PREDVIĐENA PREDAJA 13.12.2025 г R=01:30“ u mailu od 12.12.2026 – pošiljalac nije promenio godinu): predviđena
+        /// predaja više od 60 dana pre datuma samog maila se ne upisuje, INTERNO (stari primeri nisu pogođeni – poredi se sa datumom maila).
+        /// </summary>
+        private static void ProveriGodinuPredaje(StavkaNajave s, string fajl, DateTime primljeno, IshodUpisa ishod)
+        {
+            if (!PredajaPreMaila(s.Predaja, primljeno)) return;
+            ishod.Interno.Add("Najava „" + System.IO.Path.GetFileName(fajl ?? "") + "“: predviđena predaja " + s.Predaja.Value.ToString("dd.MM.yyyy HH:mm", CultureInfo.InvariantCulture)
+                              + " je pre datuma maila – nije upisana; proveriti godinu.");
+            s.Predaja = null; s.PredajaBezSata = false;
+        }
+
+        /// <summary>v3.5.0 (R-L569): predviđena predaja više od 60 dana pre datuma maila (pogrešna godina u obrascu).</summary>
+        internal static bool PredajaPreMaila(DateTime? predaja, DateTime primljeno) =>
+            predaja.HasValue && primljeno.Year > 2000 && predaja.Value < primljeno.Date.AddDays(-60);
 
         /// <summary>v3.3.14 (D4): vozovi iz redova teksta maila „17.12.2026 … 03:00 … 48068“ (datum, sat i petocifreni broj voza u istom redu). Čista funkcija.</summary>
         internal static List<(string voz, DateTime? predaja)> VoziIzTekstaMaila(string telo, int godina)

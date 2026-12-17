@@ -1,5 +1,6 @@
-using System;
+﻿using System;
 using System.IO;
+using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Saobracaj.Agent.CimProvera.Citanje;
 using Saobracaj.Agent.CimProvera.Pravila;
@@ -38,8 +39,10 @@ namespace Saobracaj.Agent.CimProvera.Tests
                     c.Api = new CitanjeApi(cfg, null, k);
                     var r = c.Procitaj(new Prilog { Naziv = "IMG_20261117_0026.pdf", Sadrzaj = File.ReadAllBytes(f), Vrsta = VrstaPriloga.Pdf });
                     Assert.AreEqual(2, k.Poziva, string.Join(" | ", r.StraneOpis));
-                    // API „ostalo“ – strana ostaje za ručnu proveru (kao do sada)
-                    StringAssert.Contains(r.Napomena, "liči na obrazac CIM/CUV");
+                    // v3.5.0 (D3.1): strane 1–2 su fakture („INVOICE“ i iznos/PDV u zaglavlju; pravi API: „commercial invoice“ 0,98) – sigurna klasa koja nije list
+                    // skida ručnu proveru „liči na obrazac“ i kada lažni API kaže „ostalo“ (do 3.4.0: ručna provera)
+                    Assert.IsFalse((r.Napomena ?? "").Contains("liči na obrazac CIM/CUV"), r.Napomena);
+                    Assert.IsTrue(r.Klase.Where(x => x.Strana <= 2).All(x => x.Klasa == Klasifikator.Faktura && x.Sigurna), string.Join(" | ", r.Klase.Select(x => x.Strana + " " + x.Klasa)));
                 }
             }
             finally { try { if (Directory.Exists(st)) Directory.Delete(st, true); } catch { } }

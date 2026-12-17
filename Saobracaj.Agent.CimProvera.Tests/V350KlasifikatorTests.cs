@@ -302,6 +302,10 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.IsTrue(Saobracaj.Agent.CimProvera.Pravila.Motor.SlabaR62ZaKopiju(nepotpuna));
             Assert.IsFalse(Saobracaj.Agent.CimProvera.Pravila.Motor.SlabaR62ZaKopiju(puna));
             Assert.IsFalse(Saobracaj.Agent.CimProvera.Pravila.Motor.SlabaR62ZaKopiju(digitalna), "tekst PDF-a: r62 je pročitana kako piše");
+            // R-L567 (zlatni 2199 COFCO 284): nepotpuna pouzdana r62 „45500“ (str. 7-8, 0,76) ostaje glavni ispred nepouzdane „155100)“ (str. 6, 0,55)
+            var nepouzdana = new CimList { PouzdanostStrane = 0.80, R62 = new Identifikacija { Broj = "155100", Status = StatusRubrike.Necitljivo, Tekst = "Cris LL] 155100)" } };
+            Assert.IsTrue(Saobracaj.Agent.CimProvera.Pravila.Motor.RangGlavnogLista(puna) > Saobracaj.Agent.CimProvera.Pravila.Motor.RangGlavnogLista(nepotpuna));
+            Assert.IsTrue(Saobracaj.Agent.CimProvera.Pravila.Motor.RangGlavnogLista(nepotpuna) > Saobracaj.Agent.CimProvera.Pravila.Motor.RangGlavnogLista(nepouzdana));
         }
 
         [TestMethod, TestCategory("V350")]
@@ -330,6 +334,30 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Obrada.ApiOdbaceneStrane(od2, dok, ishod2, "POZ 020", "", null);
             Assert.AreEqual(1, ishod2.NisuProcitani.Count);
             Assert.AreEqual(Klasifikator.Dozvola, Klasifikator.KlasaApiVrste("consent letter for dispatching closed wagon groups on one consignment note"));
+        }
+
+        [TestMethod, TestCategory("V350")]
+        public void RL569_predvidjena_predaja_godinu_pre_maila_se_ne_upisuje()
+        {
+            // zlatni 3366 (Bulmarket „амоняк2.doc“): „PREDVIĐENA PREDAJA 13.12.2025 г R=01:30“ u mailu od 12.12.2026
+            Assert.IsTrue(Saobracaj.Agent.CimProvera.Baza.UpisUBazu.PredajaPreMaila(new DateTime(2025, 12, 13, 1, 30, 0), new DateTime(2026, 12, 12, 11, 56, 0)));
+            Assert.IsFalse(Saobracaj.Agent.CimProvera.Baza.UpisUBazu.PredajaPreMaila(new DateTime(2026, 12, 13, 1, 30, 0), new DateTime(2026, 12, 12, 11, 56, 0)));
+            // stari primer (mail iz 2025, predaja iz 2025) nije pogođen; kašnjenje najave do 60 dana je dozvoljeno
+            Assert.IsFalse(Saobracaj.Agent.CimProvera.Baza.UpisUBazu.PredajaPreMaila(new DateTime(2025, 3, 10), new DateTime(2025, 3, 8)));
+            Assert.IsFalse(Saobracaj.Agent.CimProvera.Baza.UpisUBazu.PredajaPreMaila(new DateTime(2026, 11, 1), new DateTime(2026, 12, 12)));
+            Assert.IsFalse(Saobracaj.Agent.CimProvera.Baza.UpisUBazu.PredajaPreMaila(null, new DateTime(2026, 12, 12)));
+        }
+
+        [TestMethod, TestCategory("V350")]
+        public void RL570_rubrika_bez_invarijante_API_samo_uz_prag()
+        {
+            // zlatni 1556/1566 CRRC (4631_001.pdf): r4 OCR „Nemanjina 11000“ 0,96, API „67696“ 0,60 – ostaje OCR
+            var (po, _, _) = CitanjeApi.Invarijanta("4", "Nemanjina   11000", null, null);
+            var (pa, _, _) = CitanjeApi.Invarijanta("4", "67696", null, null);
+            var prag = LokalniCitac.PragBezInvarijante("4", po, pa, 0.96);
+            Assert.IsTrue(prag.HasValue && 0.60 < prag.Value && prag.Value <= 0.75, "prag " + prag);
+            // rubrika sa invarijantom (r25) – važi pravilo 3 (#107), bez dodatnog praga
+            Assert.IsNull(LokalniCitac.PragBezInvarijante("25", true, true, 0.96));
         }
 
         [TestMethod, TestCategory("V350")]
