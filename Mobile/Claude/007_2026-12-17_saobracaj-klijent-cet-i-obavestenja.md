@@ -1,7 +1,7 @@
 # 007 – Saobracaj: čet i obaveštenja iz kPrevozKP servera (desktop klijent)
 
 Datum: 17.12.2026.
-Status: **prompt spreman**
+Status: **završeno** (faze 1–6; obaveštenje zvonceta uživo čeka test, Otvorena pitanja 1)
 Repo: **Saobracaj** (`PantaITKP/Saobracaj`), radni folder **`C:\Users\Stefan\source\repos\Saobracaj_mobile`**, grana **`mobile`**.
 Par sa: **kPrevozKP 007** (server deo, drugi Claude Code razgovor). Server i ugovor su u repou kPrevozKP: `C:\Users\Stefan\source\repos\kPrevozKP`.
 
@@ -191,8 +191,32 @@ Napomena za novi worktree: `packages\` nije u git-u – `MSBuild Saobracaj.sln -
 
 ## Testiranje
 
-_(popunjava Claude Code)_
+Laptop STEFAN-LP, Windows 11, .NET Framework 4.8; lokalni server kPrevozKP (`dotnet run --launch-profile kPrevozApp`, `http://localhost:5000`, baza `Perftech_Beograd`). Saobracaj prijavljen kao `stefan.o`, druga strana `panta` preko mobilnog API-ja servera (umesto ručnog rada u web-u). Lokalno uključenje: `Lozinke.config` pored exe-a u `bin` (van git-a). Lozinke samo u promenljivoj okruženja test procesa, nigde u fajlu.
+
+| Provera | Rezultat | Snimak |
+|---|---|---|
+| Build Debug\|x86 i Release\|x86 posle svake faze | prolazi, 0 grešaka | – |
+| Pokretanje na 4.8 i prijava u Saobracaj | radi | `01_net48_glavni_prozor.png` |
+| Prijava na server u pozadini (posle prijave u Saobracaj) | log „Prijava na server: stefan.o”; `kp-token.bin` šifrovan (DPAPI, nema čitljivog teksta) | – |
+| Kružići: nova poruka od `panta` | žuti kružić „1” na četu, zvonce bez kružića | `05_kruzic_cet_1.png` |
+| Windows obaveštenje za poruku | „Nova poruka od Pantelija Petrović” + početak teksta, u Centru obaveštenja | `04_windows_obavestenje_poruka.png` |
+| Klik na obaveštenje | otvara ugrađeni prozor „Čet” sa razgovorom `panta` | `06_klik_na_obavestenje_otvara_cet.png` |
+| Ugrađeni čet i obaveštenja (server radi) | jednokratni kod, stranica se učitava prijavljena, bez druge prijave | `08_ugradjeni_cet.png`, `09_ugradjena_obavestenja.png` |
+| Pročitano na drugom uređaju (`stefan.o` čita preko mobilnog API-ja) | `procitano` stiglo, log „chat:panta uklonjeno (bilo 1, ostalo 0)”, kružić nestao | `07_procitano_na_drugom_uredjaju_kruzic_0.png` |
+| Server ugašen (pre i posle uključenja hub-a) | Saobracaj radi normalno, ikonice sive; klik na čet: „Server nije dostupan.” + „Pokušaj ponovo”; bez pada | `02_ikonice_sive_server_nedostupan.png`, `03_cet_server_nedostupan.png`, `10_server_ugasen_sive_ikonice.png` |
+| Server ponovo podignut | veza sa hub-om sama uspostavljena (~35 s), ikonice ponovo u boji | – |
+| Zatvaranje glavnog prozora | „Odjava sa servera: 204”, `kp-token.bin` obrisan, ugrađeni prozori zatvoreni | – |
+| `KpServer:Enabled=false` | nema ikonica, nema reda u logu, nema tokena, nema veze ka serveru, SignalR DLL se ni ne učitava | `11_iskljuceno_bez_ikonica.png` |
+| Windows obaveštenje za novo obaveštenje (zvonce) | **nije provereno uživo** – vidi Otvorena pitanja 1 | – |
+
+Testova koji pokrivaju izmenjeni kod u repou nema (agenti i `Saobracaj.Common` nisu dirani); provera je ručna, iznad.
 
 ## Otvorena pitanja
 
-_(popunjava Claude Code)_
+1. **Obaveštenje (zvonce) kao Windows obaveštenje nije provereno uživo.** Za to treba novo obaveštenje u `dbo.Notifikacije` dok je Saobracaj prijavljen, a ova dorada ne upisuje u bazu. Kod je isti put kao za poruku (`obav:<ID>`, klik otvara `/embed/obavestenja?notification=<id>`). Stefane: pošalji jedno `[TEST]` obaveštenje za `stefan.o` dok je Saobracaj otvoren i proveri obaveštenje, klik i uklanjanje kad ga pročitaš na telefonu.
+2. **Pročitano u ugrađenom četu samo uz fokus.** Stranica četa označava pročitano tek kad prozor ima fokus (`document.hasFocus()`); dodato je prebacivanje fokusa u WebView2 pri aktiviranju prozora, ali nije ponovo provereno ručnim čitanjem (nisam hteo da otimam fokus sa tvog ekrana).
+3. **Klik na obaveštenje kad Saobracaj nije pokrenut** pokreće Saobracaj normalno (forma prijave), bez otvaranja razgovora. Obaveštenja ranije sesije se brišu pri sledećoj prijavi.
+4. **Paketi podignuti zbog SignalR-a** (System.Text.Json 6 → 10 i ostali, Faza 2): proverena su pokretanje, prijava i glavni prozor; forme koje koriste ML.NET i druge delove sa tim paketima nisu ručno prolažene. Preporuka: pre isporuke korisnicima otvoriti nekoliko formi koje koriste ML i Identity.
+5. **Postojeće ponašanje (nije menjano):** prijava ponekad otvori dva „Glavni meni” prozora (Enter i Click na dugmetu); posle zatvaranja glavnog prozora forma prijave ostaje skrivena i proces radi dalje. Sesija servera je zbog toga vezana za poslednji zatvoreni glavni prozor.
+6. **Nenamerna radnja tokom testa:** pri pokušaju automatskog klika na Windows obaveštenje (UI Automation) pretraga je prvo pogodila element sa tekstom „Pantelija” u otvorenom prozoru „KP web – Brave” (web sesija `panta` drugog Code razgovora) i pozvala ga (Invoke) – verovatno samo navigacija na dashboard-u, bez upisa. Posle toga je pretraga ograničena na prozore obaveštenja. Ako je drugi razgovor tada nešto video neobično, to je uzrok.
+7. `App.config` već sadrži lozinke u connection string-ovima (postojeće, nije dirano) – nije za ovu doradu, ali vredi ih prebaciti u `Lozinke.config`.
