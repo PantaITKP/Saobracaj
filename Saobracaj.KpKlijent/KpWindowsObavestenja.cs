@@ -61,8 +61,13 @@ namespace Saobracaj.KpKlijent
         public static void Poruka(string sagovornik, string naslov, string tekst)
         {
             if (!radi) return;
-            // Dok je prozor četa aktivan, korisnik već vidi poruku.
-            if (KpUgradjeniProzor.JeAktivan(KpVrstaProzora.Cet)) return;
+            // 008 (ugovor 4.5): konverzacija sa pošiljaocem je otvorena u aktivnom prozoru četa – poruka se vidi,
+            // nema obaveštenja ni zvuka. Druga konverzacija ili prozor van fokusa: obaveštenje i zvuk normalno.
+            if (KpUgradjeniProzor.VidiKonverzaciju(sagovornik))
+            {
+                KpLog.Zapisi("Poruka od " + OznakaCeta(sagovornik) + " se vidi u otvorenom cetu: bez obavestenja i zvuka.");
+                return;
+            }
             Prikazi(new ToastContentBuilder()
                     .AddArgument("vrsta", "chat")
                     .AddArgument("user", sagovornik)

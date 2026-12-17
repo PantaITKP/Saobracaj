@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -35,6 +35,13 @@ namespace Saobracaj.KpKlijent
         private string sledeciUpit;
         private DateTime poslednjaObnova = DateTime.MinValue;
 
+        // 008 (ugovor 4.5): poslednji kp-chat-view stranice četa – otvorena konverzacija (malim slovima, null = lista)
+        // i da li je stranica aktivna. Pamti se samo dok je prozor otvoren.
+        private bool imaPogled;
+        private string pogledKorisnik;
+        private bool pogledAktivan;
+        private bool? poslataAktivnost;
+
         public static Icon IkonaProzora { get; set; }
 
         private KpUgradjeniProzor(KpVrstaProzora vrsta)
@@ -65,7 +72,45 @@ namespace Saobracaj.KpKlijent
             Controls.Add(ponovo);
             Controls.Add(link);
             // Stranica označava pročitano tek kad ima fokus (document.hasFocus), pa fokus ide u WebView2 čim je prozor aktivan.
-            Activated += (s, e) => FokusUStranicu();
+            Activated += (s, e) => { FokusUStranicu(); JaviAktivnost(); };
+            // 008 (4.5): stranica za „aktivno” koristi kp-host-active, pa server (tihi push) i Saobracaj isto ocenjuju.
+            Deactivate += (s, e) => JaviAktivnost(false, false);
+            Resize += (s, e) => JaviAktivnost();
+        }
+
+        private bool AktivanProzor()
+        {
+            return !IsDisposed && Visible && WindowState != FormWindowState.Minimized && Form.ActiveForm == this
+                && GetForegroundWindow() == Handle;
+        }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
+
+        // kp-host-active (3.2, 4.5): samo za čet, samo kad se vrednost promeni (i uvek posle kp-ready).
+        private void JaviAktivnost(bool uvek = false, bool? vrednost = null)
+        {
+            if (vrsta != KpVrstaProzora.Cet || !spreman || pregledac == null || pregledac.CoreWebView2 == null) return;
+            bool aktivan = vrednost ?? AktivanProzor();
+            if (!uvek && poslataAktivnost == aktivan) return;
+            try
+            {
+                pregledac.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new { type = "kp-host-active", active = aktivan }));
+                poslataAktivnost = aktivan;
+            }
+            catch (Exception ex) { KpLog.Zapisi("kp-host-active: " + KpLog.Opis(ex)); }
+        }
+
+        // 008 (4.5): da li korisnik upravo gleda konverzaciju sa pošiljaocem – prozor četa je otvoren i aktivan, a poslednji
+        // kp-chat-view ima user = pošiljalac i active = true. Tada nema Windows obaveštenja ni zvuka.
+        // Stranica bez kp-chat-view (server pre 008): kao u 007, aktivan prozor četa = poruka se vidi.
+        public static bool VidiKonverzaciju(string posiljalac)
+        {
+            KpUgradjeniProzor p;
+            if (!Otvoreni.TryGetValue(KpVrstaProzora.Cet, out p) || !p.AktivanProzor()) return false;
+            if (!p.imaPogled) return true;
+            return p.pogledAktivan && !string.IsNullOrEmpty(p.pogledKorisnik)
+                && string.Equals(p.pogledKorisnik.Trim(), (posiljalac ?? "").Trim(), StringComparison.OrdinalIgnoreCase);
         }
 
         private void FokusUStranicu()
@@ -285,6 +330,13 @@ namespace Saobracaj.KpKlijent
                     {
                         case "kp-ready":
                             if (!string.IsNullOrEmpty(sledeciUpit)) { string u = sledeciUpit; sledeciUpit = null; OtvoriStavku(u); }
+                            JaviAktivnost(true);
+                            break;
+                        case "kp-chat-view":
+                            imaPogled = true;
+                            pogledKorisnik = Tekst(r, "user");
+                            JsonElement a;
+                            pogledAktivan = r.TryGetProperty("active", out a) && a.ValueKind == JsonValueKind.True;
                             break;
                         case "kp-chat-unread":
                             KpSesija.Instanca.PostaviBrojeve(Broj(r, "total"), null);
