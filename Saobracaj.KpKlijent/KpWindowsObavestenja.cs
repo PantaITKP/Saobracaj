@@ -68,7 +68,7 @@ namespace Saobracaj.KpKlijent
                     .AddArgument("user", sagovornik)
                     .AddText(naslov)
                     .AddText(tekst),
-                OznakaCeta(sagovornik), Grupa);
+                OznakaCeta(sagovornik), Grupa, KpZvuk.Cet);
         }
 
         // Novo obaveštenje: naslov po vrsti („Novo saopštenje”, „Nova naredba”, „Novi turnus”), ispod početak teksta.
@@ -87,24 +87,35 @@ namespace Saobracaj.KpKlijent
                 b.AddButton(new ToastButton().SetContent("Otvori").AddArgument("vrsta", "obav").AddArgument("id", id));
                 b.AddButton(new ToastButtonDismiss("Zatvori"));
             }
-            Prikazi(b, OznakaObavestenja(id), Grupa);
+            Prikazi(b, OznakaObavestenja(id), Grupa, KpZvuk.Obavestenje);
         }
 
-        private static void Prikazi(ToastContentBuilder b, string oznaka, string grupa)
+        // 008: toast uvek bez sistemskog zvuka (i „važni” Naredba/Turnus); zvuk pušta Saobracaj sam (KpZvuci),
+        // najviše jedan u 2 s. Uz „Ne uznemiravaj” (igra/prezentacija preko celog ekrana) nema zvuka, a toast ide tiho
+        // u Centar obaveštenja (SuppressPopup).
+        private static void Prikazi(ToastContentBuilder b, string oznaka, string grupa, KpZvuk zvuk)
         {
+            bool tiho = KpZvuci.Tiho();
             try
             {
                 Pripremi();
+                b.AddAudio(new ToastAudio { Silent = true });
                 b.Show(t =>
                 {
                     t.Tag = oznaka;
                     t.Group = grupa;
+                    if (tiho) t.SuppressPopup = true;
                 });
             }
             catch (Exception ex)
             {
                 KpLog.Zapisi("Windows obavestenje nije prikazano: " + KpLog.Opis(ex));
+                return;
             }
+            bool pusten = !tiho && KpZvuci.Pusti(zvuk);
+            KpLog.Zapisi("Windows obavestenje " + oznaka + (tiho ? " tiho (" + KpZvuci.RazlogTisine() + ")"
+                : pusten ? ", zvuk " + (zvuk == KpZvuk.Cet ? KpZvuci.FajlCet : KpZvuci.FajlObavestenje)
+                : ", bez zvuka (" + KpZvuci.PoslednjiRazlog + ")") + ".");
         }
 
         // Pročitano na drugom uređaju (ugovor 4.4): ukloni obaveštenje sa tom oznakom, i iz Centra obaveštenja.

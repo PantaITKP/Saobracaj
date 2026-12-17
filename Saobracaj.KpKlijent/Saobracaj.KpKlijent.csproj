@@ -21,6 +21,15 @@
     <Reference Include="System.Security" />
     <Reference Include="System.Windows.Forms" />
     <Reference Include="System.Drawing" />
+    <!-- 008: MediaPlayer za KP zvuke (WPF sklopovi su deo .NET Framework-a, nema novih paketa). -->
+    <Reference Include="PresentationCore" />
+    <Reference Include="WindowsBase" />
+  </ItemGroup>
+
+  <!-- 008: KP zvuci (isti fajlovi kao web i mobilna aplikacija), pored exe-a u folderu Zvuci. -->
+  <ItemGroup>
+    <None Update="Zvuci\app-cet.mp3" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Zvuci\app-notifikacija.mp3" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
