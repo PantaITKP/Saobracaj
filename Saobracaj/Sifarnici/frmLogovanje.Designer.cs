@@ -29,7 +29,7 @@
         private void InitializeComponent()
         {
             System.ComponentModel.ComponentResourceManager resources = new System.ComponentModel.ComponentResourceManager(typeof(frmLogovanje));
-            this.txtPassword = new Syncfusion.Windows.Forms.Tools.TextBoxExt();
+            this.txtPassword = new Saobracaj.Tema.Controls.PoljeLozinke();
             this.autoLabel1 = new Syncfusion.Windows.Forms.Tools.AutoLabel();
             this.autoLabel2 = new Syncfusion.Windows.Forms.Tools.AutoLabel();
             this.button1 = new Syncfusion.WinForms.Controls.SfButton();
@@ -43,6 +43,7 @@
             // 
             // txtPassword
             // 
+            this.txtPassword.AccessibleName = "Lozinka";
             this.txtPassword.BeforeTouchSize = new System.Drawing.Size(282, 20);
             this.txtPassword.Location = new System.Drawing.Point(98, 76);
             this.txtPassword.Name = "txtPassword";
@@ -135,7 +136,7 @@
         }
 
         #endregion
-        private Syncfusion.Windows.Forms.Tools.TextBoxExt txtPassword;
+        private Saobracaj.Tema.Controls.PoljeLozinke txtPassword;
         private Syncfusion.Windows.Forms.Tools.AutoLabel autoLabel1;
         private Syncfusion.Windows.Forms.Tools.AutoLabel autoLabel2;
         private Syncfusion.WinForms.Controls.SfButton button1;

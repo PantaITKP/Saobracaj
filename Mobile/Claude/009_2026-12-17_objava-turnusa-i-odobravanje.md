@@ -1,0 +1,157 @@
+# 009 – Saobracaj: objava turnusa zaposlenima, odobravanje zahteva za izmenu smene i odsustvo sa obaveštenjima
+
+Datum: 17.12.2026.
+Status: **u radu** (Faza 0)
+Repo: **Saobracaj**, folder **`C:\Users\Stefan\source\repos\Saobracaj_mobile`**, grana **`mobile`**.
+Par sa: **kPrevozKP 009** (drugi Claude Code). On pravi tabele `planiranje.Mobile_*`, API i mobilni modul, i dopunjuje ugovor.
+
+> **Jezik:** sve na srpskom (latinica), osim naziva iz koda i komandi.
+
+---
+
+## Prompt / zahtev (za Claude Code)
+
+Radiš na repozitorijumu **Saobracaj**, folder `Saobracaj_mobile`, grana `mobile`. Važe pravila iz `CLAUDE.md` i iz fajlova `Mobile/Claude/007` i `008`:
+- posle svakog završenog commita `[mobile]` prebaci na `master` (fetch, merge `origin/master`, build, `git push origin mobile:master` bez `--force`, `git push origin mobile`);
+- tajne samo kroz DPAPI;
+- ne diraš agente ni `Saobracaj.Common`;
+- **klik, kucanje i slike ekrana samo u prozorima koje si ti pokrenuo.**
+
+### Odluke Stefana (17.12.2026)
+
+1. Zaposleni vidi turnus na telefonu tek kad planer u Saobracaju klikne **„Objavi zaposlenima”** za mesec. Tada zaposleni dobija obaveštenje **„Novi turnus”**. Izmene već objavljenog meseca idu zaposlenom tek ponovnom objavom, kao **„Promena turnusa”** sa spiskom promenjenih dana.
+2. **Zahtev za izmenu smene** sa telefona (nova smena i obavezan razlog) stiže **planeru koji je objavio** turnus. Planer odobrava ili odbija **samo u Saobracaju**, a zaposleni dobija obaveštenje sa odlukom.
+3. **Slobodan dan i godišnji odmor:** nadređeni je `dbo.Delavci.DeOdobrava`. Odobrava ili odbija **samo u Saobracaju** (postojeća forma `Mobile\frmSlobodniDani`). Zaposleni dobija obaveštenje sa odlukom, a **odobreno se automatski upisuje u turnus kao odsustvo** (smene u tim danima se ukidaju).
+
+### Ugovor: obavezno pre Faze 2
+
+Pročitaj `C:\Users\Stefan\source\repos\kPrevozKP\Docs\integracija-saobracaj.md`, odeljak „Turnus i zahtevi”: tabele `planiranje.Mobile_TurnusObjava`, `planiranje.Mobile_TurnusZahtev` i za odsustva, vrste obaveštenja i format `Putanja`.
+- Drugi Code ih pravi u svojim Fazama 1–2.
+- Ako odeljak još ne postoji, uradi Fazu 1 (analiza) i sačekaj ga tako što ćeš ponovo proveriti fajl. **Ne izmišljaj tabele.** Ako ga ni posle toga nema, zapiši u „Otvorena pitanja” i stani.
+
+### Baza (`Perftech_Beograd`): pravila za ovu doradu
+
+- **Saobracaj, kao aplikacija, u ovoj doradi upisuje:**
+  - `planiranje.Mobile_TurnusObjava`, `planiranje.Mobile_TurnusZahtev` i tabelu za odsustva iz ugovora;
+  - plan turnusa i odsustva **isključivo kroz postojeće repozitorijume** (`TurnusPlanRepo`, `SacuvajOdsustvo` / `OdsustvoTok`), sa istorijom;
+  - `dbo.Notifikacije` **samo preko `dbo.InsertNotifikacije`**;
+  - `dbo.EvidencijaZahteva` **samo preko postojećeg `UpdateEvidencijaZahteva`**.
+- **Tokom testiranja:** svi upisi samo za test naloge `stefan.o` (DeSifra 298) i `panta` (131). Test obaveštenja sa „[TEST]”. Ništa se ne briše. Svaki upis zapiši (tabela, ID).
+  - Ako je za test potreban turnus za 298 ili 131, smeš da im dodeliš turnus i generišeš ga **samo za njih**, kroz postojeće forme ili repozitorijume, uz napomenu „[TEST]”. Nikad za druge radnike.
+- **Prekidač:** nove funkcije (Objavi, obaveštenja iz Saobracaja, forma zahteva) rade samo kad je `KpServer:Enabled = true`. Isključeno znači da Saobracaj radi kao danas.
+
+### Server kPrevozKP (port 5000): zajednički, vlasnik je drugi Code
+
+- Server pokreće i restartuje **Code u kPrevozKP**, jer ga u ovoj doradi menja. **Ti ga ne gasiš i ne pokrećeš drugi.**
+  Online status i događaji su u memoriji jednog procesa: dva servera bi slala događaje pogrešnim klijentima.
+- Ako port 5000 ne odgovara, sačekaj par minuta (restart posle izmene) i pokušaj ponovo.
+  Tek ako server i posle 10 minuta ne radi, a u `C:\Users\Stefan\source\repos\kPrevozKP` nema drugog `dotnet` procesa za taj projekat, pokreni ga sam (`dotnet run --launch-profile kPrevozApp`). Zapiši to i na kraju ugasi **samo taj proces**.
+- Restart servera tokom tvog testa je normalan: Saobracaj se sam ponovo povezuje (007).
+
+### Faze
+
+**Faza 0: polje lozinke u prijavi (ispravka iz 008)**
+- U formi za prijavu u Saobracaj, polje lozinke vraća upisani tekst čitljivo čitaču ekrana i alatima za automatizaciju.
+- Podesi ga kao pravo polje za lozinku (`UseSystemPasswordChar = true` ili `PasswordChar` uz `ES_PASSWORD`), tako da Windows ne daje tekst drugim procesima. Proveri i ostala polja za lozinku u formama koje menjaš (npr. lozinka lokomotive, ako postoji).
+- Commit `[mobile]` i prebacivanje na `master`.
+
+**Faza 1: analiza (samo čitanje)**
+- U `Planiranje\` pronađi:
+  - kako se generiše i čuva plan (`TurnusPlanRepo`, `OP_TurnusPlanDan`);
+  - šta znače tipovi dana (`D`, `N`, `S`, `R`, `K`…) i statusi (`P`, `V`, `X`);
+  - pravilo zaključanih dana (`TurnusPlan.Otkljucan`);
+  - kako izgleda ručna izmena „samo ovaj dan” (uloga, istorija, razlog, `Forma`);
+  - kako ide unos odsustva (`OdsustvoTok`, `SacuvajOdsustvo`, preračun plana).
+- U `Mobile\frmSlobodniDani` pronađi kako se odobrava i šta znače statusi 0 / 1 / 2 u `dbo.EvidencijaZahteva`, i mapiraj `VrstaZahtevaID` na vrstu odsustva u `OP_Odsustvo` (GODISNJI, SLOBODAN…).
+- Zapiši nalaze u „Izmene”. **Pošalji ih i drugom Code-u preko ugovora:** ako nešto u ugovoru nije tačno (npr. značenje tipa dana), zapiši to u „Otvorena pitanja” ovde, jer ugovor menja kPrevozKP.
+
+**Faza 2: „Objavi zaposlenima”**
+- U formi **Turnusi**, za izabrani mesec i grupu ili stanicu koja se prikazuje, dodaj dugme **„Objavi zaposlenima”**.
+  - Pregled pre objave: koliko zaposlenih, koji mesec, koliko dana je promenjeno od poslednje objave.
+  - U **jednoj transakciji:**
+    - upis ili dopuna `Mobile_TurnusObjava` po zaposlenom;
+    - `dbo.InsertNotifikacije` po zaposlenom:
+      - prva objava meseca: vrsta `Turnus`, tekst „Turnus za januar 2027. je objavljen.”;
+      - ponovna objava: vrsta `TurnusPromena`, tekst „Promenjeni dani: 5.1, 12.1, 13.1.”, a promene se čitaju iz `OP_TurnusPlanDanIstorija` posle poslednje objave;
+    - `Putanja` po ugovoru (`kp://turnus/2027-01`).
+  - Zaposleni bez promena od poslednje objave ne dobija novo obaveštenje.
+- U formi Turnusi dodaj oznaku stanja meseca za grupu: **„Nije objavljeno” / „Objavljeno dd.MM. HH:mm” / „Ima neobjavljenih izmena (N)”**.
+- Ko je objavio: korisnik Saobracaja (`Korisnici.Korisnik`) i njegov DeSifra.
+
+**Faza 3: zahtevi za izmenu smene**
+- Nova forma ili panel **„Zahtevi zaposlenih”**, dostupan iz menija Planiranja i iz Windows obaveštenja `TurnusZahtev` (`Putanja kp://turnus-zahtev/<id>`):
+  - zahtevi koji čekaju: zaposleni, datum, **trenutna smena → tražena smena**, razlog, kada je poslat; filter „Moji” (primalac = ja) / „Svi”;
+  - **Odobri:**
+    - menja dan kroz postojeću ručnu izmenu „samo ovaj dan” u `TurnusPlanRepo`, sa razlogom „Zahtev zaposlenog #id: <razlog>” i `Forma = "Mobilna – zahtev"`, uz istoriju i usklađivanje `OP_Smena`, kao kod ručne izmene;
+    - poštuj ista pravila kao ručna izmena: zaključan dan se ne može odobriti; kratak odmor između smena (`TURNUS_MIN_ODMOR_H`) traži potvrdu planera;
+    - pre upisa proveri da se dan nije promenio od trenutka zahteva (snimak u zahtevu). Ako jeste, prikaži razliku i traži potvrdu;
+    - status zahteva `O`, ko je i kada odlučio;
+  - **Odbij:** obavezna kratka napomena za zaposlenog, status `N`;
+  - posle odluke `dbo.InsertNotifikacije` zaposlenom: vrsta `TurnusOdgovor`, tekst „Zahtev za dd.MM. (noćna → dnevna) je odobren.” ili „... je odbijen: <napomena>”.
+- Zahtev koji je zaposleni povukao (`P`) više se ne može odlučiti.
+
+**Faza 4: slobodan dan i godišnji odmor**
+- **Obaveštenje nadređenom** šalje server (kPrevozKP) kad zaposleni pošalje zahtev. Klik na Windows obaveštenje `OdsustvoZahtev` otvara formu `frmSlobodniDani` na tom zahtevu.
+- U `frmSlobodniDani` posle uspešnog `UpdateEvidencijaZahteva`:
+  - **Odobreno:** u istoj radnji upiši odsustvo u turnus kroz `SacuvajOdsustvo` / `OdsustvoTok`. Vrsta je po `VrstaZahtevaID` (GODISNJI, SLOBODAN…), period `DatumOd`–`DatumDo`, a `OdobrioDeSifra` je odobravalac. Plan se preračunava kao kod ručnog unosa odsustva.
+    - Ako se preklapa sa postojećim odsustvom ili ima ručnih dana, prikaži isto upozorenje kao `OdsustvoTok` i traži potvrdu.
+    - Prikaži koje su smene ukinute.
+  - **Obaveštenje zaposlenom** (`OdsustvoOdgovor`): „Godišnji odmor od dd.MM. do dd.MM. je odobren.” ili „... je odbijen: <napomena>”.
+  - Upiši u tabelu za odsustva iz ugovora da je odluka javljena (da server ne šalje dvaput).
+- Ako je odobravalac odobrio, a upis u turnus nije uspeo, zahtev ostaje odobren, korisnik dobija jasnu poruku, a u turnus se upisuje ručno. Ništa se ne vraća tiho.
+
+**Faza 5: provera (samo test nalozi)**
+- Koristi server kPrevozKP na portu 5000 po pravilu iz odeljka „Server kPrevozKP”. Ne pokreći drugi i ne gasi tuđi.
+- **Saobracaj** koji si sam pokrenuo, prijava kao `panta` (planer i nadređeni za 298):
+  1. Test turnus za `stefan.o` (298), samo za njega, za januar 2027. → **Objavi** → obaveštenje „Novi turnus” za 298 (proveri kroz API ili na emulatoru preko drugog Code-a).
+  2. Promeni jedan dan → ponovo **Objavi** → „Promena turnusa” sa tim danom.
+  3. Zahtev za izmenu: napravi ga kroz API kPrevozKP kao `stefan.o` (test skripta, ne klik u tuđ prozor) → Windows obaveštenje `TurnusZahtev` kod `panta` → **Odobri** → dan je promenjen, istorija ima razlog → zaposleni dobija `TurnusOdgovor`. Ponovi sa **Odbij**.
+  4. Zahtev za godišnji: napravi ga kao `stefan.o` kroz web API ili stranicu koju si sam otvorio → obaveštenje `OdsustvoZahtev` kod `panta` → **Odobri** u `frmSlobodniDani` → odsustvo je u turnusu, a smene u tim danima su ukinute → `stefan.o` dobija `OdsustvoOdgovor`.
+- Slike ekrana u `Mobile\Claude\009_screens\`. Popuni „Izmene”, „Testiranje” (svi upisi sa ID-jevima) i „Otvorena pitanja”, promeni Status, commit `[mobile]` i prebaci na `master`. Na kraju ugasi sve što si ti pokrenuo (svoj Saobracaj, test skripte, a server samo ako si ga ti pokrenuo).
+
+### Pravila
+
+- Bez izmena `dbo` strukture i bez novih `dbo` procedura. Nove tabele pravi samo kPrevozKP (zbirna skripta), a ti ih ne praviš.
+- Plan i odsustva menjaš samo kroz postojeće repozitorijume, sa istorijom.
+- Upisi tokom testa samo za 298 i 131. Tajne nikad u git, log ili izveštaj.
+- Stani i pitaj Stefana:
+  - ako odobravanje traži izmenu `dbo` strukture;
+  - ako ugovor ne odgovara onome što Saobracaj radi;
+  - ako je za test potrebno dirati druge radnike.
+
+---
+
+## Cilj
+
+- Planer objavljuje turnus zaposlenima jednim dugmetom, a zaposleni dobijaju obaveštenje o novom ili promenjenom turnusu.
+- Zahtevi za izmenu smene i za odsustvo se odobravaju ili odbijaju u Saobracaju, uz pravila turnusa, istoriju i obaveštenje zaposlenom.
+- Odobreno odsustvo se automatski upisuje u turnus.
+
+## Izmene
+
+### Faza 0: polje lozinke
+
+Proba u sopstvenom malom programu (isti Syncfusion 18.4, x86, sa i bez `EnableVisualStyles`), čitanje iz **drugog** procesa:
+
+| Polje | UIA `Name` | UIA `Value` | `WM_GETTEXT` iz drugog procesa |
+|---|---|---|---|
+| `TextBoxExt` kao u prijavi (`PasswordChar` + `UseSystemPasswordChar`) | naziv kontrole | odbijeno (`IsPassword = true`) | **lozinka** |
+| običan `TextBox`, `UseSystemPasswordChar = true` | **lozinka** | odbijeno | **lozinka** |
+| `PoljeLozinke` (novo) | „Lozinka” | odbijeno | prazno |
+
+Zaključak: `ES_PASSWORD` je već bio postavljen, ali Windows ne odbija `WM_GETTEXT` koji stigne iz drugog procesa, a običan WinForms `TextBox` daje tekst i kao UIA `Name`. Samo podešavanje `UseSystemPasswordChar` zato nije dovoljno.
+
+- `Saobracaj\Tema\Controls\PoljeLozinke.cs` (novo): nasleđuje `TextBoxExt`, pa izgled nove prijave ostaje isti.
+  - `WM_GETTEXT`, `WM_GETTEXTLENGTH`, `EM_GETLINE` i `EM_SETPASSWORDCHAR` (skidanje maske) koji stignu iz druge niti (`InSendMessageEx` = `ISMEX_SEND`) dobijaju prazan odgovor. Sopstveni kod čita `Text` na UI niti i radi kao do sada.
+  - UIA/MSAA: `Name` = „Lozinka”, `Value` prazan; `UseSystemPasswordChar = true` podrazumevano.
+- `frmLogovanje`: `txtPassword` je `PoljeLozinke`, `AccessibleName = "Lozinka"`.
+- `MainP.NoviIzgled.cs`: dijalog lozinke za Ponude i Cenovnik koristi `PoljeLozinke` (menjam `MainP` u Fazi 3). Ostala polja sa `UseSystemPasswordChar` su u formama koje ova dorada ne dira (Dokumenta: zarade, finansije); forme Turnusi i `frmSlobodniDani` nemaju polja za lozinku.
+- Provera na pravoj formi prijave (moj Saobracaj, PID proveren): upisan probni tekst `WM_SETTEXT`-om, pa iz drugog procesa: `Name = 'Lozinka'`, `Value` odbijen, `WM_GETTEXT = ''`. Da prijava i dalje čita lozinku, potvrđuje prijava u Fazi 5.
+
+## Testiranje
+
+_(popunjava Claude Code)_
+
+## Otvorena pitanja
+
+_(popunjava Claude Code)_

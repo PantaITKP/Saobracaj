@@ -256,7 +256,7 @@ namespace Saobracaj
             })
             {
                 var oznaka = new Label { Text = Jezik.T("Unesite lozinku:"), AutoSize = true, Location = new Point(Theme.Dp(14), Theme.Dp(14)) };
-                var unos = new TextBox { UseSystemPasswordChar = true, Location = new Point(Theme.Dp(14), Theme.Dp(36)), Width = Theme.Dp(292) };
+                var unos = new Saobracaj.Tema.Controls.PoljeLozinke { Location = new Point(Theme.Dp(14), Theme.Dp(36)), Width = Theme.Dp(292) };
                 var uRedu = new Button { Text = Jezik.T("U redu"), DialogResult = DialogResult.OK, Location = new Point(Theme.Dp(144), Theme.Dp(76)), Size = new Size(Theme.Dp(78), Theme.Dp(28)) };
                 var odustani = new Button { Text = Jezik.T("Odustani"), DialogResult = DialogResult.Cancel, Location = new Point(Theme.Dp(228), Theme.Dp(76)), Size = new Size(Theme.Dp(78), Theme.Dp(28)) };
                 dijalog.Controls.AddRange(new Control[] { oznaka, unos, uRedu, odustani });

@@ -1698,6 +1698,9 @@
     <Compile Include="Tema\Ikone.cs" />
     <Compile Include="Tema\ThemeApplier.cs" />
     <Compile Include="Tema\Controls\NativneKuke.cs" />
+    <Compile Include="Tema\Controls\PoljeLozinke.cs">
+      <SubType>Component</SubType>
+    </Compile>
     <Compile Include="Tema\BaseForm.cs">
       <SubType>Form</SubType>
     </Compile>
