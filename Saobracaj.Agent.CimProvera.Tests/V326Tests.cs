@@ -63,7 +63,8 @@ namespace Saobracaj.Agent.CimProvera.Tests
             var i = ProveriLokalno(prilozi, "devic@lkw-walter.com");
             Assert.IsFalse(i.Provera.Listovi.Any(x => x.Cim != null), string.Join(" | ", i.Provera.Dokumenti.Select(d => d.Fajl + ":" + d.Tip)));
             Assert.IsTrue(i.Provera.Dokumenti.Any(d => d.Tip == TipDokumenta.Cmr && d.Fajl.Contains("4255_001")), string.Join(" | ", i.Provera.Dokumenti.Select(d => d.Fajl + ":" + d.Tip)));
-            Assert.AreEqual("OSTALO", UpisUBazu.TipZaBazu(i.Provera.Dokumenti.Where(d => d.Fajl.Contains("4255_001")), "4255_001.pdf"));
+            // v3.5.0 (R-L574, namerna promena): str. 5 je izvozni prateći dokument EX A (MRN 26DE72020015589280) – fajl je JCI kao VDD/EAD (3.4.0 P2), ne OSTALO
+            Assert.AreEqual("JCI", UpisUBazu.TipZaBazu(i.Provera.Dokumenti.Where(d => d.Fajl.Contains("4255_001")), "4255_001.pdf"));
         }
 
         private static Ishod ProveriLokalno(IEnumerable<(string, byte[])> prilozi, string od)
