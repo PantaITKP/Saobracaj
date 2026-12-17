@@ -33,7 +33,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         /// strane koja liči na obrazac (pominjanje fakture ili MRN-a u r9 tovarnog lista nije naslov).
         /// </summary>
         public static bool SigurnoNijeList(KlasaStrane k, int sidara) =>
-            k != null && k.Sigurna && NisuList.Contains(k.Klasa) && sidara < 40 && k.Razlozi.Any(r => r.EndsWith(UZaglavlju, StringComparison.Ordinal) || r.StartsWith("API:", StringComparison.Ordinal));
+            k != null && (k.Sigurna || k.NijeListSigurno) && NisuList.Contains(k.Klasa) && sidara < 40 && k.Razlozi.Any(r => r.EndsWith(UZaglavlju, StringComparison.Ordinal) || r.StartsWith("API:", StringComparison.Ordinal));
 
         /// <summary>Prag sigurne klase (ocena 0–1).</summary>
         public const double Prag = 0.60;
@@ -181,6 +181,12 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             var cir = Regex.Matches(tekst, @"[Ѐ-ӿ]").Count; var lat = Regex.Matches(tekst, @"[A-Za-z]").Count;
             if (cir + lat > 20) rez.Razlozi.Add("pismo: " + (cir > lat ? "ćirilica" : "latinica"));
             rez.Sigurna = rez.Ocena >= Prag;
+            // v3.5.0 (D3.1, M8 – „50.500 KG GYÁRTÓMŰVI.pdf“: FAKTURA 0,58 uz EUR1/SERTIFIKAT, API „manufacturer's declaration“): kada su znaci skoro
+            // samo za klase koje nisu list (≥ 85 % zbira, bar jedan pun znak), strana sigurno nije tovarni list i kada nije jasno koja je to klasa
+            var nijeList = zbir.Where(x => NisuList.Contains(x.Key)).Sum(x => x.Value);
+            var ukupno = zbir.Sum(x => x.Value);
+            rez.NijeListSigurno = NisuList.Contains(rez.Klasa) && nijeList >= PunZbir && ukupno > 0 && nijeList / ukupno >= 0.85;
+            if (rez.NijeListSigurno && !rez.Sigurna) rez.Razlozi.Add("nije tovarni list (" + Math.Round(100 * nijeList / ukupno) + " % znakova za dokumente koji nisu list)");
             return rez;
         }
 
@@ -189,7 +195,9 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         {
             v = (v ?? "").ToLowerInvariant();
             if (Regex.IsMatch(v, @"permission|permit|authori[sz]ation|genehmigung|bewilligung|povolen|zezwolen|enged[ée]ly|dozvol|odobrenj")) return Dozvola;
-            if (Regex.IsMatch(v, @"invoice|faktur|rechnung|sz[áa]mla|factur|ra[čc]un")) return Faktura;
+            // v3.5.0: izjava proizvođača / dobavljača o poreklu robe je sertifikat (ni EUR.1 ni faktura – „manufacturer“ sadrži „factur“)
+            if (Regex.IsMatch(v, @"manufacturer|supplier.?s declaration|declaration of origin|origin of goods|ursprungserkl|gy[áa]rt[óo]i|nyilatkozat")) return Sertifikat;
+            if (Regex.IsMatch(v, @"invoice|faktur|rechnung|sz[áa]mla|(?<!manu)factur|ra[čc]un")) return Faktura;
             if (Regex.IsMatch(v, @"eur\.?\s?1|origin|poreklu")) return Eur1;
             if (Regex.IsMatch(v, @"customs|declaration|mrn|transit|t1|t2|export|vdd|tad|ead|carin|jci|zoll")) return Carinski;
             if (Regex.IsMatch(v, @"certificat|sertifikat|zertifikat|analysis|attest")) return Sertifikat;

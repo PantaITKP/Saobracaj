@@ -255,6 +255,22 @@ namespace Saobracaj.Agent.CimProvera.Tests
             }
         }
 
+        [TestMethod, TestCategory("V350")]
+        public void D31_izjava_proizvodjaca_nije_list_i_kada_klasa_nije_sigurna()
+        {
+            // 3802 „50.500 KG GYÁRTÓMŰVI.pdf“: izjava proizvođača sa brojem fakture – FAKTURA/SERTIFIKAT se takmiče, ali tovarni list sigurno nije
+            Assert.AreEqual(Klasifikator.Sertifikat, Klasifikator.KlasaApiVrste("manufacturer's declaration (origin of goods)"));
+            var k = O("Invoice No. 2026/118  Rechnung  Gyártói nyilatkozat – manufacturer's declaration", zaglavlje: "Invoice No. 2026/118 manufacturer's declaration",
+                      apiVrsta: "manufacturer's declaration (origin of goods)", apiSig: 0.98, format: "sken");
+            Assert.IsTrue(Klasifikator.NisuList.Contains(k.Klasa), k.Opis());
+            Assert.IsTrue(k.NijeListSigurno, k.Opis());
+            Assert.IsTrue(Klasifikator.SigurnoNijeList(k, 5), k.Opis());
+            Assert.IsFalse(Klasifikator.SigurnoNijeList(k, 60), "sa sidrima obrasca CIM ostaje ručna provera");
+            // tovarni list sa pomenom fakture u r9 – znaci lista prevladavaju
+            var cim = O("FRACHTBRIEF / LETTRE DE VOITURE CIM 62 Identifikation 9 Invoice 2026/118", zaglavlje: "LETTRE DE VOITURE CIM", tip: "cim", razlog: "40 naziva rubrika", sidara: 45);
+            Assert.IsFalse(cim.NijeListSigurno, cim.Opis());
+        }
+
         // ------------------------------------------------------------------ OP_934: klasa fajla u tmpDokument
 
         [TestMethod, TestCategory("V350")]

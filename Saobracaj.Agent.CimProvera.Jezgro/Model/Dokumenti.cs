@@ -571,6 +571,8 @@ namespace Saobracaj.Agent.CimProvera.Model
         public string Klasa { get; set; } = "";
         public double Ocena { get; set; }
         public bool Sigurna { get; set; }
+        /// <summary>v3.5.0: znaci su skoro samo za dokumente koji nisu list (i kada klasa među njima nije sigurna).</summary>
+        public bool NijeListSigurno { get; set; }
         public List<string> Razlozi { get; set; } = new List<string>();
         public string Opis() => "str. " + Strana + " " + Klasa + " (" + Ocena.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + (Sigurna ? "" : ", nesigurno") + ": " + string.Join(", ", Razlozi) + ")";
     }
