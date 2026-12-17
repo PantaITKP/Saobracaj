@@ -16,6 +16,7 @@
 - **R-L563 (M8):** strana sigurno svrstana u dokument koji nije list (faktura, carinski, EUR.1…) i slika iz tela maila („image004.png“, „png-img-…“, ili < 100 KB, < 15 reči) nisu „sken niske pouzdanosti“ – mail ne ide na ručnu proveru samo zbog njih (čitač L66).
 - **R-L564 (M8):** list ide na ručnu proveru samo zbog nečitljive prioritetne rubrike (r1, r4, r7, r10, r13, r16, r18, r21, r23, r24, r57, r62, r58a – odluka 2.12., B4); nečitljiva r9/r20/r29… ostaje INTERNO napomena.
 - **D3.6 (R-L565):** OCR zamene O↔0, I↔1, S↔5 i B↔8 samo za poređenje oznaka voza i r8, i u dosijeu; tekst se čuva sirov.
+- **R-L566 (M8):** strana koju API ≥ 0,95 opisuje kao dokument koji nije list (izjava proizvođača „50.500 KG GYÁRTÓMŰVI.pdf“, consent/Zustimmung = dozvola) nije ručna provera ni kada je u mailu tovarni list ili naslov pominje CIM; carinska/tranzitna strana ostaje ručna provera (CIM kao tranzitni dokument, 3.2.4 F). Čitač L67.
 - **Zlatni skup:** vrsta stavke `klasa` (S1 iz klasifikatora).
 - **OP_934** (`Saobracaj\Planiranje\SQL\OP_934_tmp_Dokument_Klasa.sql`) – pokreće korisnik; agent radi i bez njega.
 
