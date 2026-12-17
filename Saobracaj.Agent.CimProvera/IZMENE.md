@@ -10,6 +10,8 @@
 - **D3.5 (R-L557) brojevi i mase:** masa spiska „21,80“ je nejasna (ranije 21 kg) – čitač L63; testovi separatora, kg/t, red veličine po broju kola, red „Ukupno“, UIC kontrolna cifra, UIC kod prevoznika u r13 nije ponuda (#89).
 - **Q2 (R-L558, odluka 17.12. 08:18):** `pravila\stanice_kanonske.csv` – Kukujevci 384 i 1525 se upisuju kao 1572 „Kukujevci - Erdevik“ (naziv, šifra, sinonim, par poslova); tmpSinonimi u SQL A; dbo.stanice se ne menja.
 - **M7 / M2 (A3.2, A3.3, R-L559):** M7 „izveštaj na dokumentu koji nije tovarni list“ iz klasifikatora; M2 po vrsti SQL ispravke (podaci posla / vezivanje dokumenata / ostalo).
+- **R-L560 (M8, „50.500 KG GYÁRTÓMŰVI.pdf“):** izjava proizvođača / izjava o poreklu („manufacturer“, „supplier's declaration“, „gyártói nyilatkozat“) je SERTIFIKAT, ne FAKTURA („manufacturer“ sadrži „factur“); strana sa znacima samo dokumenata koji nisu list (≥ 85 % zbira) je sigurno „nije list“ i kada klasa nije sigurna – bez ručne provere „liči na obrazac“ (čitač L64).
+- **R-L561 (regresija D3.4, UID 3288 PRAHOVO08):** posle D3.4 API menja vrednosti prve strane, pa OCR primerak (str. 9, K-504) nije prepoznat kao primerak i postao je „CIM list 2“ (ručna provera). Primerak se sada poredi i sa OCR otiskom lista pre API-ja (čitač L65); zlatni skup: vrsta stavke `listova`.
 - **Zlatni skup:** vrsta stavke `klasa` (S1 iz klasifikatora).
 - **OP_934** (`Saobracaj\Planiranje\SQL\OP_934_tmp_Dokument_Klasa.sql`) – pokreće korisnik; agent radi i bez njega.
 

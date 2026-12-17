@@ -1806,3 +1806,5 @@ Uzrok: tri greške kruga 3.2.1 su iste vrste – kasniji dokument je brisao ili 
 - **OP_933:** razlog ISPRAVKA u istoriji važi za sve SQL ispravke (bkp_350_*).
 - **Sigurna klasa koja nije list** (naslov dokumenta u zaglavlju strane ili API), bez sidara obrasca CIM (< 40) → bez ručne provere „liči na obrazac“ i bez izveštaja pošiljaocu; sukob sa pročitanim listom ostaje list (razlog „SUKOB“ u klasi strane).
 - **Arhiva na suvo** je rađena offline (bez upisa u bazu) – posledice na nivou posla se ne mere (odstupanje od potvrde „Izvor Alat“, razlog u izveštaju).
+- **Izjava proizvođača je sertifikat (R-L560, odluka moja):** „manufacturer's / supplier's declaration“, „gyártói nyilatkozat“ = SERTIFIKAT (ne FAKTURA); strana sa ≥ 85 % znakova dokumenata koji nisu list je sigurno „nije list“.
+- **Primerak posle D3.4 (R-L561, odluka moja):** OCR primerak lista se poredi i sa OCR otiskom prve strane pre API-ja – zamena OCR vrednosti API vrednostima ne sme da napravi drugi list od primerka.
