@@ -177,3 +177,17 @@ Zaključak: `ES_PASSWORD` je već bio postavljen, ali Windows ne odbija `WM_GETT
 - `dbo.InsertNotifikacije` ne vraća ID (`MAX(ID) + 1` u proceduri).
 
 **Test nalozi:** `stefan.o` = 298 (`DeOdobrava` = 131), `panta` = 131 (`DeOdobrava` = 2). 298 ima turnus 29, matična stanica 41, plan od 16.12.2026. do 31.01.2027. (47 dana). Tabele iz ugovora (odeljak 10) postoje u bazi i prazne su.
+
+## Testiranje
+
+_(popunjava Claude Code)_
+
+## Otvorena pitanja
+
+Neslaganja ugovora (`kPrevozKP\Docs\integracija-saobracaj.md`, odeljak 10) i Saobracaja; ugovor menja kPrevozKP.
+
+1. **Tip `O`** (10.3, „Nazivi tipova”): ugovor kaže `O` = slobodan, a u Saobracaju je `O` = **ostalo** (`TurnusStavke.NazivTipa`, `TurnusPlan.Tekst`). Predlog za ugovor: `O` ostalo. Slobodan je `S`.
+2. **Dan promenjen posle zahteva** (10.3, tačka 2): ugovor kaže „ne menjati plan, planer zahtev odbija”, a prompt 009 kaže „prikaži razliku i traži potvrdu”. Uradio sam po promptu: planer vidi razliku i odobrava samo uz izričitu potvrdu. Zaključan dan se nikad ne odobrava.
+3. **Odobren slobodan dan / godišnji i `SacuvajOdsustvo`** (10.4 i prompt, Faza 4): odobren zahtev (`EvidencijaZahteva.Status = 2`) je **već** odsustvo u planu kroz pogled `OP_vOdsustvoPlan` (izvor `ZAHTEV`, OP_065). Novi red u `OP_Odsustvo` kroz `SacuvajOdsustvo` bi bio drugi zapis istog odsustva: provera preklapanja ga odbija („Preklapa se sa odsustvom … (kadrovska evidencija)”), a i kad ne bi, isto odsustvo bi se na Osoblju videlo dvaput, i brisanje jednog ne bi vratilo smene. Odluka koju sam doneo sam (vidi Fazu 4): plan se menja istim putem repozitorijuma kao `SacuvajOdsustvo` (preračun dana generatora, ručni dani uz istu potvrdu i listu kao `OdsustvoTok`, istorija), ali bez drugog zapisa u `OP_Odsustvo`. Izvor odsustva ostaje `EvidencijaZahteva` (`Odobrio` = odobravalac). **Stefane:** potvrdi ili javi ako ipak želiš red u `OP_Odsustvo`.
+4. **`url` u događaju `notifications`:** server za `kp://…` šalje `url = null` (`NotificationService.WebUrl` prihvata samo http(s) i `/…`), pa Saobracaj iz događaja ne zna ID zahteva. Klik na Windows obaveštenje `TurnusZahtev` / `OdsustvoZahtev` zato čita `dbo.Notifikacije.Putanja` po ID-ju obaveštenja (samo čitanje). Predlog za ugovor: polje sa `kp://…` u `added`.
+5. **Kratak odmor:** ručna izmena turnusa danas ne proverava `TURNUS_MIN_ODMOR_H` (samo gantogram taskova). Za odobravanje zahteva proveru dodajem kao potvrdu planera; ručna izmena na formi Turnusi ostaje kakva je.
