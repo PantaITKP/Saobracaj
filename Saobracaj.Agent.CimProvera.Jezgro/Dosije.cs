@@ -265,7 +265,8 @@ namespace Saobracaj.Agent.CimProvera
                 // različit broj voza je suprotan znak – nit i r8 tada ne spajaju (prepiska „Status najave“ nosi više vozova)
                 // v3.3.2 (D2): suprotan smer (tranzit istih kola nazad) je suprotan znak kao drugi voz
                 var drugiVoz = (vozovi.Count > 0 && p.Vozovi.Count > 0 && !vozovi.Overlaps(p.Vozovi)) || !KolaUIstomSmeru(zapisiMaila, p.Listovi);
-                var istiR8 = r8.FirstOrDefault(x => p.R8.Contains(x) && Regex.IsMatch(x, @"\d"));
+                // v3.5.0 (D3.6, R-L427): r8 posle OCR zamena (O↔0, I↔1, S↔5, B↔8) – samo za poređenje, tekst ostaje sirov
+                var istiR8 = r8.FirstOrDefault(x => (p.R8.Contains(x) || p.R8.Any(y => Baza.UpisUBazu.IstaReferencaOcr(x, y))) && Regex.IsMatch(x, @"\d"));
                 if (istiR8 != null && !drugiVoz && istiDan) { razlog = "r8 „" + istiR8 + "“"; return p; }
             }
             foreach (var p in aktivne)

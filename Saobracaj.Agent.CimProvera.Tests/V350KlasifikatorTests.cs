@@ -305,6 +305,15 @@ namespace Saobracaj.Agent.CimProvera.Tests
         }
 
         [TestMethod, TestCategory("V350")]
+        public void D36_oznaka_voza_OCR_zamene_samo_za_poredjenje()
+        {
+            Assert.IsTrue(Saobracaj.Agent.CimProvera.Baza.UpisUBazu.IstaReferencaOcr("SBGT26SRBOS", "SBGT26SRB05"));
+            Assert.IsTrue(Saobracaj.Agent.CimProvera.Baza.UpisUBazu.IstaReferencaOcr("009NISBAR26", "009NIS8AR26"), "B↔8 (D3.6)");
+            Assert.IsFalse(Saobracaj.Agent.CimProvera.Baza.UpisUBazu.IstaReferencaOcr("284F", "288F"), "prava razlika cifre");
+            Assert.IsFalse(Saobracaj.Agent.CimProvera.Baza.UpisUBazu.IstaReferencaOcr("KP 1/26", "KP 12/6"), "razdvajači su granice");
+        }
+
+        [TestMethod, TestCategory("V350")]
         public void RL563_slika_iz_tela_maila_i_sigurna_ne_lista_nisu_sken_niske_pouzdanosti()
         {
             // arhiva: „image004.png“ (1,7 MB, 1 reč), „png-img-bab67d03-….png“ – mail na ručnu proveru samo zbog slike iz potpisa

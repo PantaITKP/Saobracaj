@@ -1196,7 +1196,7 @@ FROM planiranje.tmpJobs j WHERE j.Kreirano >= DATEADD(day, -@dana, SYSDATETIME()
         {
             // code-review 3.3.12: razdvajači ostaju granice (niz razmaka / „_“ / „-“ = jedan razdvajač, „/“ i „.“ ostaju) – „KP 1/26“ ≠ „KP 12/6“
             string N(string s) => Regex.Replace(Regex.Replace((s ?? "").Trim().ToUpperInvariant(), @"[\s_\-]+", "-"), @"[^A-Z0-9/.\-]", "")
-                .Replace('O', '0').Replace('I', '1').Replace('S', '5');
+                .Replace('O', '0').Replace('I', '1').Replace('S', '5').Replace('B', '8');   // v3.5.0 (D3.6): i B↔8 – samo za poređenje
             var x = N(a); var y = N(b);
             return x.Count(char.IsLetterOrDigit) >= 3 && x == y;
         }
