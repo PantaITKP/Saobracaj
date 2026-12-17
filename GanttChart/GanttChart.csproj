@@ -10,8 +10,8 @@
     <AppDesignerFolder>Properties</AppDesignerFolder>
     <RootNamespace>Braincase.GanttChart</RootNamespace>
     <AssemblyName>GanttChart</AssemblyName>
-    <!-- Upstream cilja v4.8; Saobracaj je na v4.6.1 (vidi README.md). -->
-    <TargetFrameworkVersion>v4.6.1</TargetFrameworkVersion>
+    <!-- Upstream cilja v4.8; Saobracaj je od dorade mobile 007 takođe na v4.8. -->
+    <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
     <FileAlignment>512</FileAlignment>
     <TargetFrameworkProfile />
   </PropertyGroup>
