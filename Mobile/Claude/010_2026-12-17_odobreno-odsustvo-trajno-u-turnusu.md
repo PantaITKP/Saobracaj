@@ -1,7 +1,7 @@
 # 010 – Saobracaj: odobreno odsustvo mora trajno da ostane u turnusu i da se vidi svuda
 
 Datum: 17.12.2026.
-Status: **u radu**: kod, skripta i proba gotovi; COMMIT `OP_078` čeka dozvolu (filter dozvola), pa Faza 3
+Status: **završeno** (Faze 1–3, `OP_078` COMMIT 17.12.2026 19:34, testirano na 298 / 131); otvorena pitanja 2–6 čekaju odluku
 Repo: **Saobracaj**, folder `C:\Users\Stefan\source\repos\Saobracaj_mobile`, grana `mobile`.
 Par sa: **kPrevozKP 010** (kalendar na telefonu i webu čita odsustvo i iz plana).
 
@@ -128,18 +128,37 @@ Odobreno odsustvo je pravo odsustvo u turnusu:
 | Faza 1: preračun 298 sa starim pogledima | GO na 12.–14.01. ostaje; stanje vraćeno (istorija 8414–8437) |
 | `OP_078` proba (`@Potvrdi = 0`, ROLLBACK) | **prošla**: `OP_vOdsustvo` 4468 = 4468 redova i isti kontrolni zbir; DOPUST 3918 = 3918; `OP_vOdsustvoPlan` bez ZAHTEV 4679 = 4679; ZAHTEV 2803 = 2803; broj redova po radniku isti (272 radnika `OP_vOdsustvo`, 277 `OP_vOdsustvoPlan`) |
 | `OP_078` proba veze (tačka čuvanja, samo 298, vraćeno) | T1 „Zahtev #6382” 12.–14.01.: `OP_vOdsustvo` 1, `OP_vOdsustvoPlan` PLANIRANJE 1, ZAHTEV 0; T2 vezan red na DOPUST-u 18.–27.09.2026: 0 / 0, DOPUST 25 = 25; T3 „Zahtev #6384” (odbijen): 0 / 0 |
-| `OP_078` COMMIT | **čeka**: pokretanje skripte sa `-Potvrdi` je odbio filter dozvola alata. Pokreće je Stefan (`Pokreni-OpSql.ps1 -Fajl OP_078_Odsustvo_iz_zahteva.sql -Potvrdi`) ili dozvoli meni. |
-| Faza 3 (6382 novim putem, novi zahtev, preračun, API, odbijanje) | čeka COMMIT `OP_078`: bez nove definicije pogleda red „Zahtev #…” bi u `OP_vOdsustvoPlan` stajao pored izvora ZAHTEV (duplo) |
+| `OP_078` COMMIT (`-Potvrdi`, 17.12. 19:34) | **prošao**: iste provere kao proba (4468 / 3918 / 4679 / 2803, isti kontrolni zbir, broj redova po radniku isti; T1–T3 ispravni), „COMMIT – OP_078 upisana”. Rezervna kopija `planiranje.bkp_OP078_Pogledi` ID 1 (`OP_vOdsustvo`), 2 (`OP_vOdsustvoPlan`). Log: `Saobracaj\Planiranje\SQL\OP_078_Odsustvo_iz_zahteva.log` (nije u git-u) |
 
-Upisi u bazu do sada:
-- `OP_TurnusPlanDanIstorija` 8414–8437 (PRERACUN, 298);
-- `OP_TurnusPomakPromena` 90 za 298: upisan pomeranjem i obrisan kroz „Vrati na predlog” (`OP_TurnusPomakPromenaIstorija` 155 POMERANJE, 156 PREDLOG).
+### Faza 3 (Saobracaj prijavljen kao panta, zahtevi kao stefan.o)
 
-Probni redovi `OP_078` vraćeni su ROLLBACK-om. `planiranje.bkp_OP078_Pogledi` nastaje tek pri COMMIT-u (proba ga je vratila).
+| # | Korak | Očekivano | Rezultat | Slika |
+|---|---|---|---|---|
+| 1 | 6382 (odobren u 009, bez reda) → „Odobri” na Mobilni obrada | ponuda da se odsustvo upiše, bez nove odluke i obaveštenja | `OP_Odsustvo` **23** „Zahtev #6382” (GODISNJI 12.–14.01., Odobrio 131, Kreirao panta), `OP_OdsustvoIstorija` 17 UNOS; oba pogleda ga prikazuju **jednom** (PLANIRANJE), ZAHTEV 6382 se više ne vidi; plan nepromenjen (GO 8986–8988); novo obaveštenje nije poslato | 01, 02 |
+| 2 | Novi zahtev GO 22.–25.01.2027 (stefan.o, web `employeefreedays/save`) | `EvidencijaZahteva` + javljanje nadređenom | **6385**, server: `Mobile_ZahtevOdsustvaObavestenje` 4, obaveštenje 97 pantiji (`OdsustvoZahtev`) | – |
+| 3 | Odobri 6385 | potvrda sa smenama koje se ukidaju; red u `OP_Odsustvo`; obaveštenje | potvrda (22.01. N, 24.01. D, 25.01. N); `OP_Odsustvo` **24** „Zahtev #6385”, istorija 18 UNOS; `OP_vOdsustvo` i `OP_vOdsustvoPlan` po jedan red; plan 8996–8999 GO, `OP_Smena` 0 redova; istorija plana 8438–8441 PRERACUN, Razlog „Odobren zahtev #6385…”, **Forma „Mobilni obrada”** (ispravka iz 009 potvrđena); obaveštenje **98** „[TEST] Zahtev za godišnji odmor od 22.01. do 25.01. je odobren.”; staro pitanje „evidentirati GO” → Ne | 03, 04, 05 |
+| 4 | Preračun za 298: „Pomeri ▶” od 31.12. | GO ostaje, smene se ne vraćaju | 12 dana generatora preračunato (istorija 8442–8453), sadržaj pomeren, **GO ostao** na 12.–14. i 22.–25.01., `OP_Smena` tih dana 0 | 06, 07 |
+| 5 | „Vrati na predlog od ovog dana” na 31.12. | plan kao pre | istorija 8454–8465, `OP_TurnusPomakPromena` 91 obrisan (istorija promene 157 POMERANJE, 158 PREDLOG); plan isti kao pre koraka 4, GO ostaje | – |
+| 6 | `GET /api/mobile/turnus?godina=2027&mesec=1` (stefan.o) | kalendar prikazuje odsustvo | 12.–14. i 22.–25.01.: `vrsta` „odsustvo”, `oznaka` GO, „Godišnji odmor”, `mozeZahtev` false; ostali dani smene | – |
+| 7 | Odbij 6385 posle odobrenja (razlog „[TEST] 010: posle odobrenja - potreban na smeni”) | odsustvo nestaje, smene se vraćaju, obaveštenje | `OP_Odsustvo` 24 obrisan, istorija 19 BRISANJE; pogledi bez 22.–25.01.; plan 8996–8999 bez odsustva, `OP_Smena` 22.01. noćna, 24.01. dnevna, 25.01. noćna (TURNUS); istorija 8466–8469 „Odbijen ranije odobren zahtev #6385…”, Forma „Mobilni obrada”; `EvidencijaZahteva` 6385 Status 1; `Mobile_ZahtevOdsustvaObavestenje` OdlukaStatus 1, OdlukaNotifikacijaID **99**: „[TEST] Odobreni zahtev za godišnji odmor od 22.01. do 25.01. je naknadno odbijen: …” | 08, 09 |
+| 8 | API posle odbijanja | 22.–25.01. smene | 22. N, 23. S, 24. D, 25. N; GO samo 12.–14.01. | – |
+
+**Upisi u bazu (sve za 298, odluke 131):**
+- **Turnus, Faza 1:** `OP_TurnusPlanDanIstorija` 8414–8437; `OP_TurnusPomakPromena` 90 (upisan i obrisan; istorija promene 155, 156).
+- **Turnus, Faza 3:** `OP_TurnusPlanDanIstorija` 8438–8469; `OP_TurnusPomakPromena` 91 (upisan i obrisan; istorija promene 157, 158).
+- **Odsustva:**
+  - `OP_Odsustvo` 23 (ostaje, 6382) i 24 (obrisan);
+  - `OP_OdsustvoIstorija` 17, 18, 19.
+- **Zahtev i obaveštenja:**
+  - `dbo.EvidencijaZahteva` 6385 (web API kao stefan.o, „[TEST] 010…”, odbijen);
+  - `dbo.Notifikacije` 98 i 99 (moje), 97 (server).
+- **Rezervna kopija:** `planiranje.bkp_OP078_Pogledi` 1, 2.
+
+Saobracaj sam pokretao dva puta (PID 22068 i 13828). U prvoj instanci, posle preračuna, kartice gornje trake nisu reagovale na klik iz alata (aplikacija je odgovarala), pa je drugo pokretanje samo nastavak testa. Obe instance su ugašene, server na portu 5000 nisam dirao.
 
 ## Otvorena pitanja
 
-1. **COMMIT `OP_078`** (pogledi): filter dozvola alata je odbio pokretanje sa `-Potvrdi`. Proba je prošla (gore). Posle COMMIT-a nastavljam Fazu 3: 6382 novim putem, novi test zahtev, preračun, `GET /api/mobile/turnus` i odbijanje.
+1. ~~COMMIT `OP_078`~~: urađen 17.12. 19:34, uz dozvolu korisnika. Zahtev 6363 (298, slobodan dan 11.12.2026, „TEST Turnus”, nije moj) je odobren pre 010 i nema red u `OP_Odsustvo`; dan je prošao, pa ga nisam dirao.
 2. **Promenjena odluka i ugovor 10.4 (kPrevozKP `Docs/integracija-saobracaj.md`):**
    - Ugovor kaže `UPDATE … WHERE OdlukaJavljena IS NULL`. Da bi zaposleni dobio obaveštenje kad se odobren zahtev odbije (zahtev 010), Saobracaj sada javlja i **promenjenu** odluku (`OdlukaStatus <> nova`).
    - `OdlukaJavljena` i `OdlukaNotifikacijaID` tada pokazuju poslednju odluku.
