@@ -110,6 +110,15 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.AreEqual(80000d, sp.Kola[1].BrutoKg.Value, 0.5);
         }
 
+        [TestMethod, TestCategory("V350")]
+        public void D32_video_se_ne_cita_uz_razlog()
+        {
+            var preskoceno = new System.Collections.Generic.List<string>();
+            var p = Saobracaj.Agent.CimProvera.Prilozi.Raspakivanje.Raspakuj("VID_20261216.mp4", new byte[] { 0, 0, 0, 24, 102, 116, 121, 112, 109, 112, 52, 50 }, preskoceno);
+            Assert.AreEqual(0, p.Count);
+            StringAssert.Contains(string.Join(" | ", preskoceno), "video – ne čita se");
+        }
+
         // ------------------------------------------------------------------ brojevi kola – UIC je sudija
 
         [DataTestMethod, TestCategory("V350")]
