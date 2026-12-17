@@ -10,7 +10,7 @@ U programu je koristi `Saobracaj/Planiranje/Kontrole/RasporedLokomotiva.cs`
 
 ## Izmene u odnosu na izvor
 
-1. `GanttChart.csproj`: cilja .NET Framework 4.6.1 umesto 4.8, kao Saobracaj.
+1. `GanttChart.csproj`: cilja .NET Framework 4.8, kao Saobracaj (do dorade mobile 007 oba su bila na 4.6.1).
    Debug i Release važe za svaku platformu, da prođe i direktan build `Saobracaj.csproj` za x64/x86.
 2. `Chart.cs`, `TimelinePaintEventArgs`: `Minor`, `Major` i `Handled` su javni i mogu da se menjaju,
    a `Chart` crta oznake koje je postavio `PaintTimeline`. U izvoru su bili privatni, pa se oznake ose
