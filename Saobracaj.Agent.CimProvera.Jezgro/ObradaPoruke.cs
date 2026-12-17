@@ -588,6 +588,7 @@ namespace Saobracaj.Agent.CimProvera
                         Prethodni = new[] { m.InReplyTo }.Concat(m.References ?? Enumerable.Empty<string>()).Where(x => !string.IsNullOrWhiteSpace(x)).ToList(),
                         Naslov = m.Subject ?? "", Primljeno = m.Date == DateTimeOffset.MinValue ? DateTime.Now : m.Date.LocalDateTime, Telo = TeloMaila(m),
                         Prilozi = prilozi, Provera = r, Dosije = dosije, Dogadjaji = rez.Dogadjaji, IstiListKao = istiListZaUpis,
+                        Klase = rez.Ishod?.Klase ?? new List<KlasaStrane>(),
                     });
                     log.Info("  UID " + uid + ": upis u bazu – " + ishod + (pokusaj > 1 ? " (uspeo u " + pokusaj + ". pokušaju)" : ""));
                     rez.Upis = ishod;

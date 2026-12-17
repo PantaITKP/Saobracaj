@@ -254,5 +254,25 @@ namespace Saobracaj.Agent.CimProvera.Tests
                 try { Directory.Delete(kes, true); } catch { }
             }
         }
+
+        // ------------------------------------------------------------------ OP_934: klasa fajla u tmpDokument
+
+        [TestMethod, TestCategory("V350")]
+        public void D31_klasa_fajla_za_tmpDokument()
+        {
+            var k = new List<KlasaStrane>
+            {
+                new KlasaStrane { Fajl = "CIM.pdf", Strana = 1, Klasa = Klasifikator.Cim, Ocena = 0.92, Sigurna = true, Razlozi = { "obrazac CIM 45 sidara" } },
+                new KlasaStrane { Fajl = "CIM.pdf", Strana = 2, Klasa = Klasifikator.Cim, Ocena = 0.81, Sigurna = true },
+                new KlasaStrane { Fajl = "CIM.pdf", Strana = 3, Klasa = Klasifikator.Cit23, Ocena = 0.7 },
+                new KlasaStrane { Fajl = "Faktura.pdf", Strana = 1, Klasa = Klasifikator.Faktura, Ocena = 0.9, Sigurna = true },
+            };
+            var (klasa, ocena, razlozi) = Saobracaj.Agent.CimProvera.Baza.UpisUBazu.KlasaFajla(k, "cim.pdf");
+            Assert.AreEqual(Klasifikator.Cim, klasa);
+            Assert.AreEqual(0.81, ocena, 0.001);
+            StringAssert.Contains(razlozi, "str.1 CIM 0.92: obrazac CIM 45 sidara");
+            StringAssert.Contains(razlozi, "str.3 CIT23");
+            Assert.IsNull(Saobracaj.Agent.CimProvera.Baza.UpisUBazu.KlasaFajla(k, "nema.pdf").klasa);
+        }
     }
 }
