@@ -1797,3 +1797,12 @@ Uzrok: tri greške kruga 3.2.1 su iste vrste – kasniji dokument je brisao ili 
 - **Odluke 16.12. t. 7–11:** tabela graničnih prelaza (popuniti i koristiti), utovarno mesto u paru, samo „u.m. Y“ = stanica, platilac samo predlog, F = pun / E ili bez oznake = prazan voz.
 - **Samostalno (Claude):** carinsko pravilo P2 suženo posle regresija (R-L506, R-L507); A2 i kod (teretnica drugog posla ne menja posao maila), ne samo SQL; razlog istorije ispravki IZRACUNATO dok OP_933 ne doda ISPRAVKA.
 - **Samostalno (Claude, posle pregleda koda):** (1) samo „u.m. Y“ popunjava praznu Stanica2 postojećeg posla samo iz spiska kola, nikad tranzitu ni iz ponovljenog maila (NOVA_VERZIJA ne menja stanice); (2) kriterijum „druga Stanica2“ iz P1 se ne primenjuje kada listovi posla maila nose kola teretnice, a listovi starog posla ne (#144) – pogrešno vezan spisak i dalje prelazi na svoj CIM; grupa i raniji obrt važe uvek; (3) A15 – oznaka voza samo sa E/F ili iz „voz/train/Zug N“, ne goli broj; (4) A9 – 3841 se ne upisuje ponovo (isti sadržaj već stigao kao 3910), samo VTK 42955 → 5105; (5) F0.2 ponovljivost na 150 najnovijih mailova arhive (UID 3817–3967), ne na celoj arhivi (7–10 h po prolazu).
+
+## 17.35 v3.5.0 – Faza 1: klasifikacija dokumenata i čitanje (PROMPT_v3.5.0 + potvrda, 17.–18.12.)
+
+- **Klase dokumenata (potvrda t. 2):** TipDokumenta i CK_tmpDokument_Tip ostaju; nova klasa je posebna kolona (OP_934 – Klasa, KlasaOcena, KlasaRazlozi, pokreće korisnik). EUR.1, faktura, ugovor, dozvola, sertifikat, ponuda → TipDokumenta OSTALO; EX/VDD/TAD → JCI; T2 → T1; plan → NAJAVA.
+- **D3.4 pravilo 3 (ispravljeno u potvrdi, #107 ostaje):** OCR i API oba prolaze proveru, a razlikuju se → upisuje se API + INTERNO, bez GREŠKE pošiljaocu; prazno samo kada nijedna vrednost ne prolazi.
+- **Q2 (korisnik 17.12. 08:18 „ostaje tako kako si rekao“):** Kukujevci 384 i 1525 = 1572 „Kukujevci - Erdevik“ – tmpSinonimi, `pravila\stanice_kanonske.csv`; dbo.stanice se ne menja.
+- **OP_933:** razlog ISPRAVKA u istoriji važi za sve SQL ispravke (bkp_350_*).
+- **Sigurna klasa koja nije list** (naslov dokumenta u zaglavlju strane ili API), bez sidara obrasca CIM (< 40) → bez ručne provere „liči na obrazac“ i bez izveštaja pošiljaocu; sukob sa pročitanim listom ostaje list (razlog „SUKOB“ u klasi strane).
+- **Arhiva na suvo** je rađena offline (bez upisa u bazu) – posledice na nivou posla se ne mere (odstupanje od potvrde „Izvor Alat“, razlog u izveštaju).

@@ -1,5 +1,18 @@
 ﻿# CimProvera – izmene programa
 
+## 2026-12-17/18 – 3.5.0: Faza 1 – klasifikacija dokumenata i čitanje (A3, A4, D3.1–D3.5)
+
+- **A3/A4 (dnevna analiza 17.12., SQL A COMMIT 16:22):** duple teretnice grupe (3697), lanac pripajanja na krajnji posao (6713 → 4052, A4.6), vrsta posla i stanje grupe se ne menjaju iz nesigurno pročitanih listova (5813, A4.3), teretnica bez stavki se ne pravi (A4.4), zbir najava za list (6704 ← 6313 + 6703, A4.7), relacija najave iz ETA redova (SURC017, A4.2), najava iz imena nepročitanog fajla (3880).
+- **D3.1 (R-L553) jedinstveni klasifikator strane** (`Citanje\Klasifikator.cs`): klase CIM, CUV, K501, CIT23, CIT7, K200, NAJAVA, UGOVOR, DOZVOLA, FAKTURA, CARINSKI, EUR1, SERTIFIKAT, PONUDA, PLAN, SLIKA, OSTALO; ocena 0–1 i razlozi; sigurna klasa koja nije list (naslov u zaglavlju strane ili API) skida ručnu proveru „liči na obrazac“; klase u `rezultati.jsonl` i ANALIZA.md; `tmpDokument.Klasa/KlasaOcena/KlasaRazlozi` kada postoji OP_934 (pokreće korisnik). TipDokumenta se ne menja.
+- **D3.3 (R-L554) heš strane posle normalizacije slike:** keš OCR-a i po normalizovanom hešu (256 px, sive nijanse) – ista strana iz drugog PDF-a/rasporeda ne ide ponovo na OCR; napomena „isti kao UID …“. A4.5 (3941 < 60 s) nije postignut: strane 3941 nisu iste slike kao 3919 (drugi sken), vidi izveštaj.
+- **D3.4 (R-L555) izbor OCR/API po invarijanti:** r62 (oblik, Luhn, šifarnik), r18/r21 (UIC kontrolna cifra), r25 (bruto = neto + tara); prolazi samo jedan → on + napomena; oba prolaze i razlikuju se → API + INTERNO, bez GREŠKE pošiljaocu (#107); nijedan → INTERNO.
+- **D3.2 (R-L556) formati:** .doc koji DocIO ne otvori – tekst iz binarnog OLE (UTF-16/cp1250) → PDF; najava u Word-u sa kolonama razmacima i „TRAIN ON … AT 20.12.2026. 23:00“ (3880, A4.1); predaja iz imena fajla uz INTERNO; video prilog se ne čita uz izričit razlog.
+- **D3.5 (R-L557) brojevi i mase:** masa spiska „21,80“ je nejasna (ranije 21 kg) – čitač L63; testovi separatora, kg/t, red veličine po broju kola, red „Ukupno“, UIC kontrolna cifra, UIC kod prevoznika u r13 nije ponuda (#89).
+- **Q2 (R-L558, odluka 17.12. 08:18):** `pravila\stanice_kanonske.csv` – Kukujevci 384 i 1525 se upisuju kao 1572 „Kukujevci - Erdevik“ (naziv, šifra, sinonim, par poslova); tmpSinonimi u SQL A; dbo.stanice se ne menja.
+- **M7 / M2 (A3.2, A3.3, R-L559):** M7 „izveštaj na dokumentu koji nije tovarni list“ iz klasifikatora; M2 po vrsti SQL ispravke (podaci posla / vezivanje dokumenata / ostalo).
+- **Zlatni skup:** vrsta stavke `klasa` (S1 iz klasifikatora).
+- **OP_934** (`Saobracaj\Planiranje\SQL\OP_934_tmp_Dokument_Klasa.sql`) – pokreće korisnik; agent radi i bez njega.
+
 ## 2026-12-16/17 – 3.4.0: ispravke iz rada (P), ostatak 3.3.15 (A), Faza 0 (merenje, izolacija testova)
 
 - **P1 (R-L499, UID 3876 → 6705/4934):** teretnica istog spiska se ne premešta na drugi posao kada je teretnica druge grupe od listova maila, spisak iz ranijeg obrta (> 4 dana) ili druga Stanica2 (Bor 55 = 56) (`OdlukaDrugogObrtaTeretnice`); list bez pročitanih kola nije dokaz za premeštanje. SQL P: 4918 → 4934.
