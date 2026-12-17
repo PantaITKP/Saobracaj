@@ -188,17 +188,89 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             return Path.Combine(KesFolder, "ocr_" + Prilozi.Prilog.Sha256(slika).Substring(0, 32) + "_" + dpi + "_" + PodesavanjaKesa() + ".json");
         }
 
-        private sealed class ZapisKesa { public List<Rec> Reci; public string Napomena; public int Ugao; }
+        private sealed class ZapisKesa { public List<Rec> Reci; public string Napomena; public int Ugao; public string Poreklo; }
 
-        private static bool IzKesa(string fajl, out List<Rec> reci, out string napomena, out int ugao)
+        /// <summary>v3.5.0 (D3.3): mail i prilog koji se trenutno čitaju (po niti) – upisuje se u keš kao poreklo strane („isti kao UID …“).</summary>
+        [ThreadStatic] public static string TrenutnaPoruka;
+        [ThreadStatic] public static string TrenutniFajl;
+        /// <summary>v3.5.0 (D3.3): poreklo strana pročitanih iz keša u ovoj niti od poslednjeg <see cref="UzmiIstiKao"/> (UID i fajl prvog čitanja).</summary>
+        [ThreadStatic] private static List<string> istiKao;
+
+        /// <summary>v3.5.0 (D3.3): poreklo strana koje su preuzete iz keša (drugi mail ili drugi prilog), pa se spisak prazni.</summary>
+        internal static List<string> UzmiIstiKao() { var l = istiKao ?? new List<string>(); istiKao = null; return l; }
+
+        private static string Poreklo() => ((TrenutnaPoruka ?? "") + " " + (TrenutniFajl ?? "")).Trim();
+
+        private static void ZabeleziPoreklo(string poreklo)
         {
-            reci = null; napomena = ""; ugao = 0;
+            if (string.IsNullOrEmpty(poreklo) || poreklo == Poreklo()) return;
+            (istiKao ?? (istiKao = new List<string>())).Add(poreklo);
+        }
+
+        /// <summary>v3.5.0 (D3.3): broj strana pročitanih iz keša po normalizovanoj slici (isti sadržaj, drugi bajtovi slike).</summary>
+        public int KesPogodakaNormalizovano { get; private set; }
+
+        /// <summary>
+        /// v3.5.0 (D3.3, A4.5): heš slike posle normalizacije – piksele (ne bajtove fajla) u sivoj skali, umanjene na 256 tačaka širine i 16 nivoa,
+        /// uz tačne dimenzije slike (koordinate reči u kešu su u tačkama slike). Isti sken u drugom PDF-u (druga kompresija, metapodaci,
+        /// drugi redosled strana) daje isti heš. null = slika se ne može dekodirati.
+        /// </summary>
+        internal static string NormalizovanHes(byte[] slika)
+        {
+            try
+            {
+                using (var ms = new MemoryStream(slika))
+                using (var bmp = new System.Drawing.Bitmap(ms))
+                {
+                    int w = bmp.Width, h = bmp.Height;
+                    if (w < 8 || h < 8) return null;
+                    int nw = 256, nh = Math.Max(1, (int)Math.Round(256.0 * h / w));
+                    using (var mala = new System.Drawing.Bitmap(nw, nh, System.Drawing.Imaging.PixelFormat.Format24bppRgb))
+                    {
+                        using (var g = System.Drawing.Graphics.FromImage(mala))
+                        {
+                            g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBilinear;
+                            g.DrawImage(bmp, 0, 0, nw, nh);
+                        }
+                        var podaci = mala.LockBits(new System.Drawing.Rectangle(0, 0, nw, nh), System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format24bppRgb);
+                        var bajtovi = new byte[podaci.Stride * nh];
+                        System.Runtime.InteropServices.Marshal.Copy(podaci.Scan0, bajtovi, 0, bajtovi.Length);
+                        mala.UnlockBits(podaci);
+                        var siva = new byte[nw * nh + 16];
+                        for (int y = 0; y < nh; y++)
+                            for (int x = 0; x < nw; x++)
+                            {
+                                int i = y * podaci.Stride + x * 3;
+                                siva[y * nw + x] = (byte)(((bajtovi[i] * 114 + bajtovi[i + 1] * 587 + bajtovi[i + 2] * 299) / 1000) >> 4);
+                            }
+                        var dim = BitConverter.GetBytes(w); Array.Copy(dim, 0, siva, nw * nh, 4);
+                        dim = BitConverter.GetBytes(h); Array.Copy(dim, 0, siva, nw * nh + 4, 4);
+                        return Prilozi.Prilog.Sha256(siva).Substring(0, 32) + "_" + w + "x" + h;
+                    }
+                }
+            }
+            catch { return null; }
+        }
+
+        /// <summary>v3.5.0 (D3.3): fajl keša po normalizovanoj slici (null = keš isključen ili slika se ne dekodira).</summary>
+        internal string FajlKesaNormalizovano(byte[] slika, int dpi)
+        {
+            if (string.IsNullOrEmpty(KesFolder) || slika == null || slika.Length == 0) return null;
+            var h = NormalizovanHes(slika);
+            return h == null ? null : Path.Combine(KesFolder, "ocrn_" + h + "_" + dpi + "_" + PodesavanjaKesa() + ".json");
+        }
+
+        private static bool IzKesa(string fajl, out List<Rec> reci, out string napomena, out int ugao) => IzKesa(fajl, out reci, out napomena, out ugao, out _);
+
+        private static bool IzKesa(string fajl, out List<Rec> reci, out string napomena, out int ugao, out string poreklo)
+        {
+            reci = null; napomena = ""; ugao = 0; poreklo = null;
             try
             {
                 if (!File.Exists(fajl)) return false;
                 var z = Newtonsoft.Json.JsonConvert.DeserializeObject<ZapisKesa>(File.ReadAllText(fajl, System.Text.Encoding.UTF8));
                 if (z?.Reci == null) return false;
-                reci = z.Reci; napomena = z.Napomena ?? ""; ugao = z.Ugao;
+                reci = z.Reci; napomena = z.Napomena ?? ""; ugao = z.Ugao; poreklo = z.Poreklo;
                 return true;
             }
             catch { return false; }
@@ -209,7 +281,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             try
             {
                 // upis pre nego što pozivalac promeni koordinate reči (pretvaranje u koordinate strane)
-                var json = Newtonsoft.Json.JsonConvert.SerializeObject(new ZapisKesa { Reci = reci, Napomena = napomena ?? "", Ugao = ugao });
+                var json = Newtonsoft.Json.JsonConvert.SerializeObject(new ZapisKesa { Reci = reci, Napomena = napomena ?? "", Ugao = ugao, Poreklo = Poreklo() });
                 Directory.CreateDirectory(Path.GetDirectoryName(fajl));
                 var tmp = fajl + "." + Guid.NewGuid().ToString("N").Substring(0, 8) + ".tmp";
                 File.WriteAllText(tmp, json, new System.Text.UTF8Encoding(false));
@@ -430,8 +502,16 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             Exception pad; napomena = "";
             // v3.4.0 (A10/N23, UID 3853 posle 3807 – 26G750): isti sken u drugom PDF-u (drugo ime i drugi bajtovi fajla, iste slike strana) – keš po hešu slike
             var kes = FajlKesa(slika, dpi);
-            if (kes != null && IzKesa(kes, out var izKesa, out var napKesa, out var ugaoKesa)) { napomena = napKesa; PoslednjiUgao = ugaoKesa; KesPogodaka++; return izKesa; }
-            try { var r = Prepoznaj0(slika, out napomena, dpi); if (kes != null) UKes(kes, r, napomena, PoslednjiUgao); return r; }
+            if (kes != null && IzKesa(kes, out var izKesa, out var napKesa, out var ugaoKesa, out var porKesa)) { napomena = napKesa; PoslednjiUgao = ugaoKesa; KesPogodaka++; ZabeleziPoreklo(porKesa); return izKesa; }
+            // v3.5.0 (D3.3, A4.5): ista strana sa drugim bajtovima slike (drugi PDF, druga kompresija) – keš po normalizovanoj slici (iste dimenzije)
+            var kesN = kes == null ? null : FajlKesaNormalizovano(slika, dpi);
+            if (kesN != null && IzKesa(kesN, out var izKesaN, out var napKesaN, out var ugaoKesaN, out var porKesaN))
+            {
+                napomena = napKesaN; PoslednjiUgao = ugaoKesaN; KesPogodaka++; KesPogodakaNormalizovano++; ZabeleziPoreklo(porKesaN);
+                UKes(kes, izKesaN, napKesaN, ugaoKesaN);
+                return izKesaN;
+            }
+            try { var r = Prepoznaj0(slika, out napomena, dpi); if (kes != null) UKes(kes, r, napomena, PoslednjiUgao); if (kesN != null) UKes(kesN, r, napomena, PoslednjiUgao); return r; }
             catch (AccessViolationException ex) { pad = ex; }
             catch (System.Runtime.InteropServices.SEHException ex) { pad = ex; }
             throw Pad(pad);   // posle catch bloka: izuzetak bacen IZ catch-a pada procesa nasledjuje ozbiljnost (CSE) i obican catch ga ne hvata

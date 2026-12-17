@@ -1,0 +1,215 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Linq;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Saobracaj.Agent.CimProvera.Citanje;
+using Saobracaj.Agent.CimProvera.Model;
+
+namespace Saobracaj.Agent.CimProvera.Tests
+{
+    /// <summary>v3.5.0 – D3.1 jedinstveni klasifikator (R-L553), D3.3 heš strane posle normalizacije slike (R-L554), M7 (A3.2).</summary>
+    [TestClass]
+    public class V350KlasifikatorTests
+    {
+        private static KlasaStrane O(string tekst, string zaglavlje = "", string tip = "ostalo", string razlog = "", int sidara = 0, string fajl = "", string apiVrsta = "", double apiSig = 0, string naslov = "", string format = "pdf-tekst") =>
+            Klasifikator.Oceni(new Klasifikator.Ulaz { Tekst = tekst, Zaglavlje = zaglavlje, TipPravila = tip, RazlogPravila = razlog, Sidara = sidara, Fajl = fajl, ApiVrsta = apiVrsta, ApiSigurnost = apiSig, NaslovMaila = naslov, Format = format });
+
+        // ------------------------------------------------------------------ D3.1 klase i ocena
+
+        [TestMethod, TestCategory("V350")]
+        public void D31_dozvola_CD_Cargo_je_dozvola_sigurno_i_nije_list()
+        {
+            // R-L465 / UID 3711, 3726: „Permission No 054/26“ – dozvola, ne ručna provera zbog naslova
+            var k = O("ČD Cargo, a.s.\nPermission No 054/26\nfor the carriage of exceptional consignment\nvalid until 31.12.2026", "ČD Cargo Permission No 054/26");
+            Assert.AreEqual(Klasifikator.Dozvola, k.Klasa, k.Opis());
+            Assert.IsTrue(k.Sigurna, k.Opis());
+            Assert.IsTrue(Klasifikator.SigurnoNijeList(k, 5), k.Opis());
+        }
+
+        [TestMethod, TestCategory("V350")]
+        public void D31_cim_sa_fakturom_i_MRN_u_r9_ostaje_cim()
+        {
+            // r9 tovarnog lista navodi priloge („Rechnung Nr 123“, „MRN 26RO…“) – to nije naslov fakture ni carinskog obrasca
+            var tekst = "FRACHTBRIEF CIM / LETTRE DE VOITURE CIM\n9 Rechnung Nr 2026/118, MRN 26RO1234567890ABCD\n62 53 30225 1283 209597";
+            var k = O(tekst, "FRACHTBRIEF CIM", TipDokumenta.Cim, "frachtbrief cim", 45);
+            Assert.AreEqual(Klasifikator.Cim, k.Klasa, k.Opis());
+            Assert.IsTrue(k.Sigurna);
+            Assert.IsFalse(Klasifikator.SigurnoNijeList(k, 45));
+        }
+
+        [TestMethod, TestCategory("V350")]
+        public void D31_faktura_samo_u_sredini_strane_ne_skida_rucnu_proveru()
+        {
+            // naslov klase nije u zaglavlju – klasifikator ne sme da skine ručnu proveru strane koja liči na obrazac
+            var k = O("razni natpisi rubrika\n9 Commercial invoice no 55\nIBAN RS35…", "", sidara: 8);
+            Assert.AreEqual(Klasifikator.Faktura, k.Klasa, k.Opis());
+            Assert.IsFalse(Klasifikator.SigurnoNijeList(k, 8), "bez naslova u zaglavlju nema skidanja ručne provere");
+        }
+
+        [TestMethod, TestCategory("V350")]
+        public void D31_ime_fajla_i_naslov_maila_nisu_presudni()
+        {
+            // UID 3760 „KP - TMK-TRAIN Kft..docx“ / naslov „CIM“ – samo slab znak
+            var k = O("", fajl: "CIM tovarni list.pdf", naslov: "FW: CIM 26G750");
+            Assert.IsFalse(k.Sigurna, k.Opis());
+            var k2 = O("Lorem ipsum dolor sit amet", fajl: "Frachtbrief CIM.pdf");
+            Assert.IsTrue(k2.Ocena < Klasifikator.Prag, k2.Opis());
+        }
+
+        [TestMethod, TestCategory("V350")]
+        public void D31_ugovor_Train_Handover_Agreement_je_ugovor()
+        {
+            var tekst = "TRAIN HANDOVER AGREEMENT\nArticle 1\nContractual parties\n1.1 The parties to this agreement\n2.3 Contractual obligations\n3.1 Handover of the train";
+            var k = O(tekst, "TRAIN HANDOVER AGREEMENT", TipDokumenta.Ostalo, "", 0, "KP - TMK-TRAIN Kft..docx", format: "word");
+            Assert.AreEqual(Klasifikator.Ugovor, k.Klasa, k.Opis());
+            Assert.IsTrue(k.Sigurna, k.Opis());
+        }
+
+        [TestMethod, TestCategory("V350")]
+        public void D31_carinski_VDD_nije_spisak_kola()
+        {
+            // P2 iz 3.4.0 / UID 3882: VDD (češki izvozni dokument) sa brojevima kola nije spisak
+            var tekst = "VÝVOZNÍ DOPROVODNÝ DOKLAD\nMRN 26CZ59000012345678\n31 54 7920 001-2\n31 54 7920 002-0\n31 54 7920 003-8";
+            var k = O(tekst, "VÝVOZNÍ DOPROVODNÝ DOKLAD MRN 26CZ59000012345678", TipDokumenta.IzvoznaDeklaracija, "vdd, mrn");
+            Assert.AreEqual(Klasifikator.Carinski, k.Klasa, k.Opis());
+            Assert.IsTrue(k.Sigurna);
+        }
+
+        [TestMethod, TestCategory("V350")]
+        public void D31_API_sigurnost_je_znak()
+        {
+            var k = O("nečitljiv sken", "", apiVrsta: "commercial invoice", apiSig: 0.97, format: "sken");
+            Assert.AreEqual(Klasifikator.Faktura, k.Klasa, k.Opis());
+            Assert.IsTrue(Klasifikator.SigurnoNijeList(k, 3), k.Opis());
+            Assert.AreEqual(Klasifikator.Dozvola, Klasifikator.KlasaApiVrste("permission letter"));
+            Assert.AreEqual(Klasifikator.Cim, Klasifikator.KlasaApiVrste("CIM consignment note"));
+        }
+
+        [TestMethod, TestCategory("V350")]
+        public void D31_tipovi_citaca_u_klase_prema_potvrdi()
+        {
+            // potvrda 3.5.0: EX/VDD/TAD → carinski, T2 → carinski, plan → PLAN (TipDokumenta ostaje NAJAVA), K-200 → K200
+            Assert.AreEqual(Klasifikator.Carinski, Klasifikator.KlasaTipa(TipDokumenta.TranzitnaDeklaracija));
+            Assert.AreEqual(Klasifikator.Plan, Klasifikator.KlasaTipa(TipDokumenta.Najava, "nedeljni plan SAD-HER"));
+            Assert.AreEqual(Klasifikator.Najava, Klasifikator.KlasaTipa(TipDokumenta.Najava, "najava voza"));
+            Assert.AreEqual(Klasifikator.K200, Klasifikator.KlasaTipa(TipDokumenta.Interni));
+            Assert.AreEqual(Klasifikator.K501, Klasifikator.KlasaTipa(TipDokumenta.Cim, "K501 – domaći tovarni list"));
+            Assert.AreEqual(Klasifikator.Cit23, Klasifikator.KlasaTipa(TipDokumenta.SpisakKola));
+        }
+
+        [TestMethod, TestCategory("V350")]
+        public void D31_uskladjivanje_strana_lista_i_sukob()
+        {
+            var rez = new RezultatPriloga();
+            rez.Dokumenti.Add(new Dokument { Tip = TipDokumenta.Cim, Strane = { 1, 2 } });
+            rez.Klase.Add(new KlasaStrane { Strana = 1, Klasa = Klasifikator.Ostalo, Ocena = 0.3 });
+            rez.Klase.Add(new KlasaStrane { Strana = 2, Klasa = Klasifikator.Faktura, Ocena = 0.8, Sigurna = true });
+            LokalniCitac.UskladiKlase(rez);
+            Assert.AreEqual(Klasifikator.Cim, rez.Klase[0].Klasa, "nesigurna strana lista dobija klasu dokumenta");
+            Assert.AreEqual(Klasifikator.Faktura, rez.Klase[1].Klasa, "sigurna druga klasa ostaje – sukob");
+            Assert.IsTrue(rez.Klase[1].Razlozi.Any(r => r.StartsWith("SUKOB")));
+        }
+
+        // ------------------------------------------------------------------ D3.4 (R-L555): invarijanta rubrike za izbor OCR / API
+
+        [TestMethod, TestCategory("V350")]
+        public void D34_invarijanta_broja_kola_mase_i_r62()
+        {
+            var dobro = "33 87 393 8011 5";
+            Assert.IsTrue(Baza.BrojKolaUic.KontrolnaIspravna(dobro), "test pretpostavlja ispravnu kontrolnu cifru");
+            var (p1, ok1, _) = CitanjeApi.Invarijanta("21", "Kola " + dobro, null, null);
+            Assert.IsTrue(p1 && ok1);
+            var (p2, ok2, r2) = CitanjeApi.Invarijanta("21", "Kola 33 87 393 8011 4", null, null);
+            Assert.IsTrue(p2 && !ok2, r2);
+            var (p3, ok3, _) = CitanjeApi.Invarijanta("25", "Netto 21500 Tara 23000 Brutto 44500", null, null);
+            Assert.IsTrue(p3 && ok3);
+            var (p4, ok4, r4) = CitanjeApi.Invarijanta("25", "Netto 21500 Tara 23000 Brutto 54500", null, null);
+            Assert.IsTrue(p4 && !ok4, r4);
+            var (p5, ok5, r5) = CitanjeApi.Invarijanta("62", "53 30225 / 1283", null, null);
+            Assert.IsTrue(p5 && !ok5, "nepotpuna r62: " + r5);
+            var (p6, ok6, _) = CitanjeApi.Invarijanta("1", "Nova Alumina d.o.o.", null, null);
+            Assert.IsFalse(p6, "naziv nema invarijantu");
+            Assert.IsTrue(ok6);
+        }
+
+        // ------------------------------------------------------------------ M7 (A3.2)
+
+        [TestMethod, TestCategory("V350")]
+        public void A32_M7_izvestaj_bez_sigurnog_lista_se_broji()
+        {
+            var redovi = new[]
+            {
+                "{\"status\":\"Poslato\",\"poruka\":{\"uid\":\"1\",\"folder\":\"INBOX\"},\"odgovor\":[{\"vrsta\":\"izvestaj\"}],\"klasifikacija\":{\"klase\":[{\"klasa\":\"UGOVOR\",\"sigurna\":true}]}}",
+                "{\"status\":\"Poslato\",\"poruka\":{\"uid\":\"2\",\"folder\":\"INBOX\"},\"odgovor\":[{\"vrsta\":\"izvestaj\"}],\"klasifikacija\":{\"klase\":[{\"klasa\":\"CIM\",\"sigurna\":true}]}}",
+                "{\"status\":\"Poslato\",\"poruka\":{\"uid\":\"3\",\"folder\":\"INBOX\"},\"odgovor\":[{\"vrsta\":\"izvestaj\"}],\"klasifikacija\":{}}",
+            };
+            var mailovi = Saobracaj.Agent.CimProvera.Merenje.ParsirajRezultate("2026-12-17", redovi).ToList();
+            Assert.AreEqual(1, Saobracaj.Agent.CimProvera.Merenje.NijeListM7(mailovi).Count);
+            var m7 = Saobracaj.Agent.CimProvera.Merenje.IzRezultata(mailovi, new DateTime(2026, 12, 17)).First(x => x.Oznaka == "M7");
+            Assert.IsTrue(m7.Primeri.Any(p => p.Contains("UID 1")), string.Join("; ", m7.Primeri));
+        }
+
+        // ------------------------------------------------------------------ D3.3 (R-L554): heš strane posle normalizacije slike
+
+        private static byte[] Slika(int seme, ImageFormat f, int w = 400, int h = 560)
+        {
+            using (var b = new Bitmap(w, h))
+            {
+                using (var g = Graphics.FromImage(b))
+                {
+                    g.Clear(Color.White);
+                    var r = new Random(seme);
+                    for (int i = 0; i < 60; i++) g.FillRectangle(Brushes.Black, r.Next(w - 40), r.Next(h - 10), r.Next(5, 40), r.Next(2, 10));
+                }
+                using (var ms = new MemoryStream()) { b.Save(ms, f); return ms.ToArray(); }
+            }
+        }
+
+        [TestMethod, TestCategory("V350")]
+        public void D33_ista_slika_u_drugom_formatu_ima_isti_normalizovan_hes()
+        {
+            var png = Slika(7, ImageFormat.Png); var bmp = Slika(7, ImageFormat.Bmp); var druga = Slika(8, ImageFormat.Png);
+            CollectionAssert.AreNotEqual(png, bmp, "bajtovi fajla se razlikuju");
+            Assert.IsNotNull(Ocr.NormalizovanHes(png));
+            Assert.AreEqual(Ocr.NormalizovanHes(png), Ocr.NormalizovanHes(bmp), "isti pikseli – isti heš");
+            Assert.AreNotEqual(Ocr.NormalizovanHes(png), Ocr.NormalizovanHes(druga), "druga strana – drugi heš");
+            Assert.AreNotEqual(Ocr.NormalizovanHes(Slika(7, ImageFormat.Png, 800, 1120)), Ocr.NormalizovanHes(png), "druge dimenzije – drugi ključ (koordinate reči)");
+            Assert.IsNull(Ocr.NormalizovanHes(new byte[] { 1, 2, 3 }));
+        }
+
+        [TestMethod, TestCategory("V350")]
+        public void D33_strana_iz_normalizovanog_kesa_bez_OCR_a_i_isti_kao_UID()
+        {
+            var kes = Path.Combine(Path.GetTempPath(), "CimProveraTest_D33_" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            try
+            {
+                var png = Slika(11, ImageFormat.Png); var bmp = Slika(11, ImageFormat.Bmp);
+                // tessdata ne postoji: OCR bi pao – pogodak keša se vidi po tome što nema OCR-a
+                var o = new Ocr(Path.GetTempPath(), "eng") { KesFolder = kes };
+                var fajlN = o.FajlKesaNormalizovano(png, 300);
+                Directory.CreateDirectory(kes);
+                File.WriteAllText(fajlN, "{\"Reci\":[{\"T\":\"CIM\",\"X0\":1,\"Y0\":2,\"X1\":3,\"Y1\":4,\"Pouzdanost\":0.9}],\"Napomena\":\"\",\"Ugao\":0,\"Poreklo\":\"UID 3919 S22BW-826121612480.pdf\"}");
+                Ocr.TrenutnaPoruka = "UID 3941"; Ocr.TrenutniFajl = "Propilen.pdf";
+                Ocr.UzmiIstiKao();
+                var reci = o.Prepoznaj(bmp, out _, 300);
+                Assert.AreEqual(1, reci.Count);
+                Assert.AreEqual("CIM", reci[0].T);
+                Assert.AreEqual(1, o.KesPogodakaNormalizovano);
+                var isti = Ocr.UzmiIstiKao();
+                Assert.AreEqual(1, isti.Count);
+                Assert.AreEqual("UID 3919 S22BW-826121612480.pdf", isti[0]);
+                // drugi put – tačan ključ (bajtovi BMP-a) je upisan
+                Assert.AreEqual(1, o.Prepoznaj(bmp, out _, 300).Count);
+                Assert.AreEqual(1, o.KesPogodakaNormalizovano);
+            }
+            finally
+            {
+                Ocr.TrenutnaPoruka = null; Ocr.TrenutniFajl = null;
+                try { Directory.Delete(kes, true); } catch { }
+            }
+        }
+    }
+}

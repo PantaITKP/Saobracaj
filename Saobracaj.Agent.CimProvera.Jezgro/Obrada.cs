@@ -20,6 +20,8 @@ namespace Saobracaj.Agent.CimProvera
         public List<string> Neprepoznati = new List<string>();
         /// <summary>Svaki prilog i njegova klasifikacija („ime – tovarni list CIM“).</summary>
         public List<string> OpisPriloga = new List<string>();
+        /// <summary>v3.5.0 (D3.1): klasa svake strane / dokumenta po jedinstvenom klasifikatoru.</summary>
+        public List<KlasaStrane> Klase = new List<KlasaStrane>();
         /// <summary>Prilozi sa stranama skena niske pouzdanosti (ispod 0,75) koje nisu prepoznate kao tovarni list (v2.8).</summary>
         public List<string> NisaPouzdanost = new List<string>();
         public bool PrivremenaGreska;
@@ -176,6 +178,7 @@ namespace Saobracaj.Agent.CimProvera
                             ishod.NisuProcitani.Add(f.Naziv + ": obrada prekinuta posle " + MaxMinutaPoMailu + " min – " + n + " str. nije pročitano, ručna provera");
                         }
                         dokumenti.AddRange(r.Dokumenti);
+                        foreach (var k in r.Klase ?? new List<KlasaStrane>()) { k.Fajl = f.Naziv; ishod.Klase.Add(k); }
                         foreach (var o in r.ApiOdbacene ?? new List<ApiOdbacenaStrana>()) odbacene.Add((f.Naziv, r.Dokumenti.Any(d => TipDokumenta.JeTovarniList(d.Tip)), o));
                         log?.Info("  prilog " + f.Naziv + " (" + f.Vrsta + "): " + VrstePoStranama(r.Dokumenti) + (r.NeprocitaneStrane > 0 ? ", nepročitano str.: " + r.NeprocitaneStrane : ""));
                         if (r.StraneOpis.Count > 0) log?.Info("    strane: " + string.Join(" | ", r.StraneOpis));
@@ -199,6 +202,18 @@ namespace Saobracaj.Agent.CimProvera
                 var novi = dokumenti.Skip(pre).ToList();
                 if (novi.Count == 0 && ishod.NisuProcitani.Any(x => x.StartsWith(f.Naziv + ":"))) ishod.Neprepoznati.Add(f.Naziv);
                 ishod.OpisPriloga.Add(System.IO.Path.GetFileName(f.Naziv.Split('/').Last()) + " – " + OpisPriloga(f, novi, ishod.Neprepoznati.Contains(f.Naziv)));
+                // v3.5.0 (D3.1): Excel, Word i dokumenti bez strana iz čitača PDF-a – klasa po dokumentu (odluka čitača + opis), isti klasifikator
+                if (!ishod.Klase.Any(k => k.Fajl == f.Naziv))
+                    foreach (var d in novi)
+                    {
+                        var k = Citanje.Klasifikator.Oceni(new Citanje.Klasifikator.Ulaz
+                        {
+                            Tekst = d.Opis ?? "", Fajl = f.Naziv ?? "", TipPravila = d.Tip, RazlogPravila = d.Opis ?? "",
+                            Format = f.Vrsta == VrstaPriloga.Excel ? "excel" : f.Vrsta == VrstaPriloga.Word ? "word" : f.Vrsta == VrstaPriloga.Pdf ? "pdf-tekst" : "slika",
+                        });
+                        k.Fajl = f.Naziv; k.Strana = d.Strane.FirstOrDefault();
+                        ishod.Klase.Add(k);
+                    }
             }
             foreach (var n in ishod.Neprepoznati.Where(n => !fajlovi.Any(f => f.Naziv == n))) ishod.OpisPriloga.Add(System.IO.Path.GetFileName(n) + " – nije prepoznat");
             } finally { PdfStrane.Rok = null; }
@@ -350,6 +365,17 @@ namespace Saobracaj.Agent.CimProvera
             if (odbacene.Count == 0) return;
             var imaList = dokumenti.Any(d => TipDokumenta.JeTovarniList(d.Tip));
             var pominje = PominjeCim.IsMatch((naslov ?? "") + " " + (telo ?? ""));
+            // v3.5.0 (D3.1): ručna provera nikad samo zbog naslova – kada u mailu nema tovarnog lista, a klasifikator (sadržaj + API ≥ 0,90) je siguran
+            // da strana nije tovarni list (faktura, carinski, dozvola, ugovor…), strana se ne vraća na ručnu proveru samo zato što naslov pominje CIM
+            if (!imaList && pominje)
+                foreach (var x in odbacene.Where(x => x.s.KlasaSigurna && x.s.Pouzdanost >= 0.90).ToList())
+                {
+                    var t = System.IO.Path.GetFileName(x.fajl.Split('/').Last()) + " str. " + x.s.Strana + ": " + x.s.Opis() + "; klasifikator: " + x.s.Klasa;
+                    ishod.ApiOdbacene.Add(t);
+                    log?.Info("  " + t + " – klasifikator siguran (nije tovarni list), naslov maila sam ne traži ručnu proveru");
+                    odbacene.Remove(x);
+                }
+            if (odbacene.Count == 0) return;
             if (imaList || pominje)
             {
                 var razlog = pominje ? "naslov ili tekst maila pominje CIM/CUV/tovarni list" : "u mailu je tovarni list – strana može biti njegova kopija ili poleđina";

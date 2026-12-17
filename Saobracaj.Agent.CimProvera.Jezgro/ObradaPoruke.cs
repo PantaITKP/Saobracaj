@@ -400,6 +400,7 @@ namespace Saobracaj.Agent.CimProvera
                 Ishod ishod;
                 obrada.NaslovMaila = m.Subject;
                 obrada.TeloMaila = TeloMaila(m);
+                Citanje.Ocr.TrenutnaPoruka = "UID " + uid.Id;   // v3.5.0 (D3.3): poreklo strane u kešu OCR-a
                 // v2.8.4 (8): dosije pošiljke (stanje\posiljke.json): nit, naslov, ključ lista, r8, kola
                 obrada.Dosije = Dosije.Ucitaj(cfg.StanjeFolder);
                 obrada.MailDosijea = new MailZaDosije

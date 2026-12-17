@@ -442,12 +442,16 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                     foreach (var n in rl.Nalazi.Concat(rl.Nalazi.SelectMany(x => x.Takodje ?? new List<Nalaz>())).Where(n => n.Tezina == Tezina.Greska && !n.SamoInterno).ToList())
                     {
                         var rid = Regex.Match(n.Rubrika ?? "", @"^\d+[a-z]?").Value;
-                        if (rid.Length == 0 || cim.ApiRubrike.Contains(rid)) continue;
+                        // v3.5.0 (D3.4): sporna rubrika (OCR i API se razlikuju, oba prolaze proveru – ili nijedan) – GREŠKA pošiljaocu samo uz pravilo 1 ili 2
+                        var sporna = cim.SporneRubrike.Contains(rid);
+                        if (rid.Length == 0 || (cim.ApiRubrike.Contains(rid) && !sporna)) continue;
                         var rub = RubrikaLista(cim, rid);
-                        if (rub == null || rub.Status == StatusRubrike.Prazno || rub.Pouzdanost >= 0.90) continue;
-                        if (string.Equals(n.Pravilo, "KP7-NIJE-PLATILAC", StringComparison.OrdinalIgnoreCase) && rub.Pouzdanost >= 0.80) continue;
+                        if (rub == null || (rub.Status == StatusRubrike.Prazno && !sporna) || (rub.Pouzdanost >= 0.90 && !sporna)) continue;
+                        if (string.Equals(n.Pravilo, "KP7-NIJE-PLATILAC", StringComparison.OrdinalIgnoreCase) && rub.Pouzdanost >= 0.80 && !sporna) continue;
                         var procitano = !string.IsNullOrEmpty(n.Detalj) ? n.Detalj : n.Tekst;
-                        n.Tekst = (u.Engleski ? "Box " + rid + " is not reliably read on the scan (" : "Rubrika " + rid + " nije pouzdano pročitana na skenu (")
+                        n.Tekst = sporna
+                            ? (u.Engleski ? "Box " + rid + ": OCR and API readings differ – check manually. Agent read: " : "Rubrika " + rid + ": OCR i API se razlikuju – proveriti ručno. Agent je pročitao: ") + procitano
+                            : (u.Engleski ? "Box " + rid + " is not reliably read on the scan (" : "Rubrika " + rid + " nije pouzdano pročitana na skenu (")
                                   + rub.Pouzdanost.ToString("0.00") + (u.Engleski ? ", not confirmed by API) – check manually. Agent read: " : ", API je nije potvrdio) – proveriti ručno. Agent je pročitao: ") + procitano;
                         n.Uputstvo = n.Tekst; n.Detalj = ""; n.Primer = ""; n.Dopuna = ""; n.Pogresno = ""; n.DopunaRedovi = null;
                         n.Tezina = Tezina.Info; n.SamoInterno = true;

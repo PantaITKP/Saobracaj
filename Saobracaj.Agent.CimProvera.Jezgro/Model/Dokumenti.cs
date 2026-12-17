@@ -228,6 +228,8 @@ namespace Saobracaj.Agent.CimProvera.Model
         [Interni] public List<string> ApiRubrike { get; set; } = new List<string>();
         /// <summary>v3.2: interne napomene čitanja preko API-ja (neslaganje sa OCR-om, odbijeno čitanje) – INFO-API u izveštaju.</summary>
         [Interni] public List<string> ApiNapomene { get; set; } = new List<string>();
+        /// <summary>v3.5.0 (D3.4): rubrike u kojima se OCR i API razlikuju, a oba prolaze proveru (upisan API), ili nijedan ne prolazi – nalazi samo INTERNO.</summary>
+        [Interni] public List<string> SporneRubrike { get; set; } = new List<string>();
         /// <summary>v3.2 (odluka 24.11., tačka 3): r25 iz API-ja sa pouzdanošću 0,50–0,80 i bruto = neto + tara – prihvata se tek uz slaganje sa spiskom kola.</summary>
         [Interni] public List<ApiKandidat> ApiKandidati { get; set; } = new List<ApiKandidat>();
         /// <summary>v2.8.1: upisane reči po rubrikama (koordinate na strani, 0–1) – PDF primer precrtava pogrešan deo upisa. v3.0 (0a.5): čuva se u kešu rezultata.</summary>
@@ -555,6 +557,20 @@ namespace Saobracaj.Agent.CimProvera.Model
         /// <summary>v3.2.4 (F, odluka 26.11.): strane koje liče na obrazac CIM/CUV, a API ih sa ≥ 0,90 i citatom sa strane prepoznaje kao drugi dokument –
         /// ne računaju se kao nepročitane; mail ih vraća na ručnu proveru kada naslov/tekst pominje CIM/CUV ili u mailu postoji tovarni list.</summary>
         [Interni] public List<ApiOdbacenaStrana> ApiOdbacene { get; set; } = new List<ApiOdbacenaStrana>();
+        /// <summary>v3.5.0 (D3.1): klasa svake pročitane strane po jedinstvenom klasifikatoru (klasa, ocena, razlozi).</summary>
+        [Interni] public List<KlasaStrane> Klase { get; set; } = new List<KlasaStrane>();
+    }
+
+    /// <summary>v3.5.0 (D3.1): izlaz jedinstvenog klasifikatora za jednu stranu.</summary>
+    internal sealed class KlasaStrane
+    {
+        public string Fajl { get; set; } = "";
+        public int Strana { get; set; }
+        public string Klasa { get; set; } = "";
+        public double Ocena { get; set; }
+        public bool Sigurna { get; set; }
+        public List<string> Razlozi { get; set; } = new List<string>();
+        public string Opis() => "str. " + Strana + " " + Klasa + " (" + Ocena.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + (Sigurna ? "" : ", nesigurno") + ": " + string.Join(", ", Razlozi) + ")";
     }
 
     /// <summary>v3.2.4 (F): strana koju je API odbacio kao ne-tovarni list.</summary>
@@ -566,6 +582,9 @@ namespace Saobracaj.Agent.CimProvera.Model
         public double Pouzdanost { get; set; }
         /// <summary>Napomena „liči na obrazac … ručna provera“ koja se vraća kada uslov ručne provere važi.</summary>
         public string Napomena { get; set; } = "";
+        /// <summary>v3.5.0 (D3.1): klasifikator strane (sadržaj + API) – sigurna klasa koja nije tovarni list skida ručnu proveru i kada naslov pominje CIM.</summary>
+        public string Klasa { get; set; } = "";
+        public bool KlasaSigurna { get; set; }
         /// <summary>„API: nije tovarni list – commercial invoice (0,97), „INVOICE““</summary>
         public string Opis() => "API: nije tovarni list – " + Vrsta + " (" + Pouzdanost.ToString("0.00", System.Globalization.CultureInfo.GetCultureInfo("sr-Latn-RS")) + ")"
                                 + (Citat.Length > 0 ? ", „" + (Citat.Length > 80 ? Citat.Substring(0, 79) + "…" : Citat).Replace("\n", " ").Replace("\r", "") + "“" : "");

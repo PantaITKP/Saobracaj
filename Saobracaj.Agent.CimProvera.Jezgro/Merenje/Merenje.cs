@@ -336,6 +336,15 @@ namespace Saobracaj.Agent.CimProvera
             return "ostalo";
         }
 
+        private static bool ImaIzvestaj(Mail m) => (m.O["odgovor"] as JArray ?? new JArray()).Any(x => (string)x["vrsta"] == "izvestaj" || (string)x["vrsta"] == "azurirano");
+        private static JArray KlaseMaila(Mail m) => m.O["klasifikacija"]?["klase"] as JArray;
+
+        /// <summary>v3.5.0 (A3.2, M7): mailovi sa izveštajem pošiljaocu u kojima nijedna strana nije sigurno tovarni list po klasifikatoru.</summary>
+        internal static List<Mail> NijeListM7(IEnumerable<Mail> l) => l.Where(m => ImaIzvestaj(m) && KlaseMaila(m) is JArray k && k.Count > 0
+            && !k.OfType<JObject>().Any(x => Citanje.Klasifikator.Listovi.Contains((string)x["klasa"] ?? "") && (bool?)x["sigurna"] == true)).ToList();
+
+        private static int BezKlasa(IEnumerable<Mail> l) => l.Count(m => ImaIzvestaj(m) && !(KlaseMaila(m) is JArray k && k.Count > 0));
+
         internal static List<MerenjePokazatelj> IzRezultata(IEnumerable<Mail> sviRedovi, DateTime juce)
         {
             // poslednji zapis po mailu (ponovljeni pokušaji se ne broje dvaput)
@@ -352,7 +361,10 @@ namespace Saobracaj.Agent.CimProvera
               .V("interni izveštaj", Odg(mailovi, "interni"), Odg(mj, "interni"))
               .V("interna ručna provera", Odg(mailovi, "interna-rucna"), Odg(mj, "interna-rucna"))
               .V("CIT 7", Odg(mailovi, "cit7"), Odg(mj, "cit7"))
-              .V("izveštaj na dokumentu koji nije tovarni list", null, null);
+              .V("izveštaj na dokumentu koji nije tovarni list", NijeListM7(mailovi).Count, NijeListM7(mj).Count)
+              .V("izveštaj bez podataka klasifikatora (pre 3.5.0)", BezKlasa(mailovi), BezKlasa(mj));
+            m7.Napomena = "„izveštaj na dokumentu koji nije tovarni list“ (v3.5.0, D3.1): mail sa izveštajem pošiljaocu, a nijedna strana nije sigurno klasifikovana kao CIM/CUV/K501; mailovi bez klasifikatora (pre 3.5.0) se ne broje – red ispod";
+            m7.Primeri.AddRange(NijeListM7(mj.Count > 0 ? mj : mailovi).Take(10).Select(m => "UID " + (string)m.O["poruka"]?["uid"] + " „" + (string)m.O["poruka"]?["naslov"] + "“"));
             m7.Kolone = new List<string> { "status maila", "od početka", "juče" };
             foreach (var g in mailovi.GroupBy(m => (string)m.O["status"] ?? "").OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal))
                 m7.Tabela.Add(new List<string> { g.Key, g.Count().ToString(Ci), g.Count(m => m.Dan == jd).ToString(Ci) });
