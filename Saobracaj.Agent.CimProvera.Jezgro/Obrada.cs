@@ -101,6 +101,10 @@ namespace Saobracaj.Agent.CimProvera
                     log?.Info("  prilog " + f.Naziv + " – fotografija, nije čitana OCR-om: u mailu postoje tovarni list i tekstualni spisak kola (v3.3.2 H3)");
                     dokumenti.Add(new Dokument { Tip = TipDokumenta.Ostalo, Strane = { 1 }, Fajl = f.Naziv, Izvor = "ocr", Opis = "fotografija – nije čitana (tekstualni izvor istog sadržaja postoji)" });
                     ishod.OpisPriloga.Add(System.IO.Path.GetFileName(f.Naziv.Split('/').Last()) + " – fotografija, nije čitana (tekstualni spisak i tovarni list postoje)");
+                    // v3.5.0 (R-L574, „K-200 S-2078.jpg“): i fotografija koja se ne čita dobija klasu (po imenu fajla; inače SLIKA)
+                    var kf = Citanje.Klasifikator.Oceni(new Citanje.Klasifikator.Ulaz { Fajl = f.Naziv ?? "", Format = "slika" });
+                    kf.Fajl = f.Naziv; kf.Strana = 1;
+                    ishod.Klase.Add(kf);
                     continue;
                 }
                 // Logo, slika iz potpisa, ikona: ne čita se (nema OCR-a) i nije razlog za ručnu proveru

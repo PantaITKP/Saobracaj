@@ -486,6 +486,18 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.AreEqual(TipDokumenta.SastavVoza, citac.TipStrane(s, "48080.pdf"));
         }
 
+        /// <summary>R-L574: novi EU izvozni prateći dokument (UID 1305 „4255_001.pdf“ str. 5, „In Rechnung gestellter Gesamtbetrag“) nije faktura.</summary>
+        [TestMethod, TestCategory("Registar"), TestCategory("V350")]
+        public void R_L574_izvozni_prateci_dokument_sa_Rechnung_nije_faktura()
+        {
+            var s = StranaIzTeksta("EUROPAISCHE UNION\nART DER ANMELDUNG   BKP MRN\nVersender [13 02] / Ausführer [13 01 I]   26DE720200155892B0\nINEOS   EX   A\n"
+                                   + "AUSFUHRZOLLSTELLE [17 02} DE007202\nLRN [12 09]\nReferenznummer/UCR [12 08]\nIn Rechnung gestellter Gesamtbetrag [14 06]\nRechnungswährung [14 05]");
+            Assert.AreEqual(TipDokumenta.IzvoznaDeklaracija, citac.TipStrane(s, "4255_001.pdf"));
+            var f = StranaIzTeksta("COMMERCIAL INVOICE\nInvoice No 1214343709\nRechnung\nTotal amount EUR 12.500,00\nPayment terms 30 days");
+            Assert.AreEqual(TipDokumenta.Faktura, citac.TipStrane(f, "Invoice.pdf"), "faktura bez carinarnice i MRN ostaje faktura");
+            Assert.AreEqual(Saobracaj.Agent.CimProvera.Citanje.Klasifikator.Dozvola, Saobracaj.Agent.CimProvera.Citanje.Klasifikator.KlasaApiVrste("InRail approval for simplified consignment note"));
+        }
+
         /// <summary>R-E134: TCDD str. 3 – lažno r29 „nedostaje datum“ („Lüleburgaz … 10.11.2026“). r29 sa datumom, bez R29.</summary>
         [TestMethod, TestCategory("Registar"), TestCategory("Otvoreno")]
         public void R_E134_TCDD_str3_r29_ima_datum_i_nema_R29()
