@@ -14,6 +14,7 @@ namespace Saobracaj.Mobile
     public partial class frmSlobodniDani
     {
         private int? trazeniZahtev;
+        private const string FormaIstorije = "Mobilni obrada";   // OP_TurnusPlanDanIstorija.Forma (nvarchar 30)
 
         public frmSlobodniDani(string Korisnik, int zahtevId) : this(Korisnik)
         {
@@ -93,8 +94,9 @@ namespace Saobracaj.Mobile
         private async Task<bool> OdbijMobilno(ZahtevOdsustva z, string napomena, int odobrio)
         {
             if (z.Status == 1) { EkranOP.Poruka(this, "Zahtev #" + z.ID + " je već odbijen."); return false; }
+            // Pri izboru reda forma upisuje napomenu zaposlenog u polje Napomena – ona nije razlog odbijanja.
             string razlog = (napomena ?? "").Trim();
-            if (razlog.Length < 3)
+            if (razlog.Length < 3 || string.Equals(razlog, z.Napomena, StringComparison.Ordinal))
                 razlog = DijalogRazloga.Pitaj(this, Font, "Odbij zahtev #" + z.ID, "Razlog odbijanja (vidi ga zaposleni):");
             if (razlog == null || razlog.Trim().Length < 3)
             {
@@ -127,7 +129,7 @@ namespace Saobracaj.Mobile
             RezultatOdsustva plan = null;
             Exception greska = null;
             UseWaitCursor = true;
-            try { plan = await Task.Run(() => TurnusPlanRepo.PrimeniOdobrenZahtev(z.Zaposleni, z.Od, z.Do, opis, TurnusPlan.UlogaPlaner, DateTime.Now)); }
+            try { plan = await Task.Run(() => IzmenaPlana.U(FormaIstorije, opis, () => TurnusPlanRepo.PrimeniOdobrenZahtev(z.Zaposleni, z.Od, z.Do, opis, TurnusPlan.UlogaPlaner, DateTime.Now))); }
             catch (Exception ex) { greska = ex; }
             finally { UseWaitCursor = false; }
             if (IsDisposed) return;
@@ -139,6 +141,7 @@ namespace Saobracaj.Mobile
                 return;
             }
             ObavestenjePlana.Javi(z.Zaposleni);
+            plan.Opis = (plan.Opis ?? "").TrimEnd('.');
             EkranOP.Poruka(this, "Zahtev #" + z.ID + " " + stanje + ". " + odluka.Javljeno + "\n\n" + OdsustvoTok.Izvestaj(plan));
         }
     }

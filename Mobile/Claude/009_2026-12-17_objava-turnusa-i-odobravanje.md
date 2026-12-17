@@ -1,7 +1,7 @@
 # 009 – Saobracaj: objava turnusa zaposlenima, odobravanje zahteva za izmenu smene i odsustvo sa obaveštenjima
 
 Datum: 17.12.2026.
-Status: **u radu** (Faza 4)
+Status: **završeno** (Faze 0–5, testirano na 298 / 131); čeka Stefanov odgovor na Otvorena pitanja 3
 Repo: **Saobracaj**, folder **`C:\Users\Stefan\source\repos\Saobracaj_mobile`**, grana **`mobile`**.
 Par sa: **kPrevozKP 009** (drugi Claude Code). On pravi tabele `planiranje.Mobile_*`, API i mobilni modul, i dopunjuje ugovor.
 
@@ -233,10 +233,40 @@ Novi tok važi samo uz `KpServer:Enabled = true` (u test režimu samo za zaposle
 - **Odbij:** razlog je obavezan (napomena sa forme ili `DijalogRazloga`, najmanje 3 znaka); isti tok bez provere plana, poruka „… je odbijen: <razlog>”. Ako je zahtev ranije bio odobren, plan perioda se vraća na turnus istim putem (`PrimeniOdobrenZahtev`).
 - `Planiranje\Podaci\MobilniTurnusRepo.Odsustva.cs` (novo): `ZahtevOdsustvaPoId`, `OdluciOdsustvo`; tekst „slobodan dan 05.01.” / „slobodne dane od … do …” / „godišnji odmor od … do …” po `VrstaZahtevaID`.
 - `OdsustvoTok.Izvestaj` je postao `internal` (isti izveštaj o preračunu posle odobrenja).
+- Ispravke posle testa (Faza 5):
+  - pri izboru reda `frmSlobodniDani` upisuje napomenu **zaposlenog** u polje Napomena; ona se više ne uzima kao razlog odbijanja (ako je polje jednako napomeni iz zahteva, traži se razlog kroz `DijalogRazloga`);
+  - istorija preračuna dobija `Forma = 'Mobilni obrada'` (`IzmenaPlana.U`), ranije je bila prazna;
+  - dvostruka tačka u poruci („14.01..”);
+  - „Zahtevi zaposlenih”: dan u nedelji u koloni Datum je bio ćirilicom („ср.”), sada `sr-Latn-RS` („sre”).
 
 ## Testiranje
 
-_(popunjava Claude Code)_
+Okruženje: moj Saobracaj (Debug x86, `Saobracaj_mobile\Saobracaj\bin\x86\Debug`, PID 36708, pa posle ispravki PID 30392), prijava **panta (131)**; zaposleni **stefan.o (298)** preko servera na portu 5000 (server drugog Code-a, nisam ga pokretao ni gasio). U lokalnom `Lozinke.config` (van git-a) dodat `KpServer:TestSamoZaposleni = 298,131`. Klikovi, unos i slike samo u mojim prozorima (alat `Vodi.exe` u scratchpad-u: UIA, `WM_SETTEXT`, `PostMessage`, `PrintWindow`, uvek uz PID). Lozinke samo u promenljivoj okruženja test procesa. Slike: `Mobile\Claude\009_screens\01`–`25`.
+
+Stanje pre testa: `Mobile_TurnusObjava` 1 (298, 2027-01) i 2 (298, 2026-12) i `Mobile_TurnusZahtev` 1 je napravio drugi Code (17:32–17:41); zahtevi 1, 4 i `EvidencijaZahteva` 6383 su njegovi, nisam ih dirao.
+
+| # | Korak | Rezultat | Upisi (tabela: ID) |
+|---|---|---|---|
+| F0 | Prijava kroz `PoljeLozinke` (`WM_SETTEXT` u moj prozor) | prijava uspela; čitanje polja spolja ranije provereno (Faza 0) | – |
+| 1 | Turnusi → Generisanje, OJ Inđija (298), januar 2027 | oznaka „Objavljeno 17.12. 17:32”; dijalog: 298 „bez promena – bez obaveštenja”, test režim naveden (slika 06) | – |
+| 2 | Ručna izmena 21.01. D → S („traži planer”, napomena „[TEST] …”) | oznaka „Ima neobjavljenih izmena (1)” | `OP_TurnusPlanDan` 8995; `OP_TurnusPlanDanIstorija` 8409 (Turnusi, P) |
+| 3 | Objavi zaposlenima → 298 | „promena turnusa 1” (slika 10) | `Mobile_TurnusObjava` 1 (BrojObjava 1 → 2, ObjavioKorisnik panta); `Notifikacije` **84** `TurnusPromena` „[TEST] Promenjeni dani: 21.1.” `kp://turnus/2027-01` |
+| 4 | Zahtev #2 preko API-ja (stefan.o): 27.01. D → S | server: `TurnusZahtev` 85 za 131; red se vidi u „Zahtevi zaposlenih” (slika 11) | `Mobile_TurnusZahtev` 2, `Notifikacije` 85 (server) |
+| 5 | Odobri #2 | plan 27.01. = S, uloga R; istorija sa razlogom „Zahtev zaposlenog #2: …”, forma „Mobilna – zahtev” | `OP_TurnusPlanDan` 9001; `OP_TurnusPlanDanIstorija` 8410; `Mobile_TurnusZahtev` 2 → O, OdgovorJavljen; `Notifikacije` **86** `TurnusOdgovor` „[TEST] Zahtev za 27.01. (dnevna → slobodan) je odobren.” |
+| 6 | Zahtev #3: 30.01. D → N; spisak se **sam osvežio** na obaveštenje (slika 14) | | `Mobile_TurnusZahtev` 3, `Notifikacije` 87 (server) |
+| 7 | Odbij #3 sa razlogom | plan 30.01. nedirnut (bez istorije) | `Mobile_TurnusZahtev` 3 → N; `Notifikacije` **88** `TurnusOdgovor` „… je odbijen: [TEST] 009: nocne su popunjene” |
+| 8 | GO 12.–14.01. kao stefan.o (web `EmployeeFreeDays`, kroz `mobile-sso`) | server: red 1 „javljeno”, `OdsustvoZahtev` 89 | `EvidencijaZahteva` 6382 (web); `Mobile_ZahtevOdsustvaObavestenje` 1, `Notifikacije` 89 (server) |
+| 9 | „Mobilni obrada” → 6382 → Odobri | potvrda sa smenama koje se ukidaju (uto 12.01. D, sre 13.01. N), pa „ODOBREN … Notifikacije ID 92; preračunato dana generatora 3” (slike 18, 19); na pitanje o evidenciji GO odgovoreno „Ne” | `EvidencijaZahteva` 6382 → Status 2, Odobrio 131 (`UpdateEvidencijaZahteva`); `Mobile_ZahtevOdsustvaObavestenje` 1 → OdlukaStatus 2, OdlukaNotifikacijaID 92, OdlukuJavio panta; `Notifikacije` **92** `OdsustvoOdgovor` „[TEST] Zahtev za godišnji odmor od 12.01. do 14.01. je odobren.”; `OP_TurnusPlanDan` 8986–8988 → Odsustvo GO; `OP_TurnusPlanDanIstorija` 8411–8413 (PRERACUN, „Odobren zahtev #6382: …”); `OP_Smena` za 12.–14.01.: 0 redova |
+| 10 | Slobodan dan 26.01. kao stefan.o, pa Odbi (posle ispravke napomene: traži razlog) | dijalog razloga, potvrda, „odbijen … Notifikacije ID 94” (slike 20–23); plan 26.01. nedirnut | `EvidencijaZahteva` 6384 (web) → Status 1, Odobrio 131, Napomena = razlog; `Mobile_ZahtevOdsustvaObavestenje` 3 → OdlukaStatus 1, OdlukaNotifikacijaID 94; `Notifikacije` 93 (server), **94** `OdsustvoOdgovor` „[TEST] Zahtev za slobodan dan 26.01. je odbijen: [TEST] 009: tog dana je popis kola” |
+| 11 | Zahtev #5 (29.01. S → D) samo za proveru prikaza, pa povučen preko API-ja | Datum „pet 29.01.2027” latinicom (slika 25) | `Mobile_TurnusZahtev` 5 → P; `Notifikacije` 95 (server) |
+
+Moji upisi u `dbo.Notifikacije`: 84, 86, 88, 92, 94 (svi za 298, svi sa „[TEST]”). Ništa nije obrisano. Build Debug x86 posle ispravki prošao; oba moja procesa Saobracaj su ugašena (36708, 30392).
+
+**Nije testirano:**
+- prva objava meseca (`Turnus`, „Turnus za januar 2027. je objavljen.”): redove za decembar i januar je već napravio drugi Code, a forma nudi samo tekući i sledeći mesec;
+- klik na Windows obaveštenje (toast pripada ljusci Windows-a, nije moj prozor); proveren je samo put kroz `ObavestenjeStiglo` (automatsko osvežavanje spiska);
+- „Forma = Mobilni obrada” u istoriji preračuna: ispravka je posle testa 9 (isti mehanizam `IzmenaPlana.U` kao u Fazi 3, gde je forma upisana, 8410);
+- odbijanje ranije odobrenog zahteva (vraćanje plana) i put kad preračun ne uspe.
 
 ## Otvorena pitanja
 
@@ -247,3 +277,7 @@ Neslaganja ugovora (`kPrevozKP\Docs\integracija-saobracaj.md`, odeljak 10) i Sao
 3. **Odobren slobodan dan / godišnji i `SacuvajOdsustvo`** (10.4 i prompt, Faza 4): odobren zahtev (`EvidencijaZahteva.Status = 2`) je **već** odsustvo u planu kroz pogled `OP_vOdsustvoPlan` (izvor `ZAHTEV`, OP_065). Novi red u `OP_Odsustvo` kroz `SacuvajOdsustvo` bi bio drugi zapis istog odsustva: provera preklapanja ga odbija („Preklapa se sa odsustvom … (kadrovska evidencija)”), a i kad ne bi, isto odsustvo bi se na Osoblju videlo dvaput, i brisanje jednog ne bi vratilo smene. Odluka koju sam doneo sam (vidi Fazu 4): plan se menja istim putem repozitorijuma kao `SacuvajOdsustvo` (preračun dana generatora, ručni dani uz istu potvrdu i listu kao `OdsustvoTok`, istorija), ali bez drugog zapisa u `OP_Odsustvo`. Izvor odsustva ostaje `EvidencijaZahteva` (`Odobrio` = odobravalac). **Stefane:** potvrdi ili javi ako ipak želiš red u `OP_Odsustvo`.
 4. **`url` u događaju `notifications`:** server za `kp://…` šalje `url = null` (`NotificationService.WebUrl` prihvata samo http(s) i `/…`), pa Saobracaj iz događaja ne zna ID zahteva. Klik na Windows obaveštenje `TurnusZahtev` / `OdsustvoZahtev` zato čita `dbo.Notifikacije.Putanja` po ID-ju obaveštenja (samo čitanje). Predlog za ugovor: polje sa `kp://…` u `added`.
 5. **Kratak odmor:** ručna izmena turnusa danas ne proverava `TURNUS_MIN_ODMOR_H` (samo gantogram taskova). Za odobravanje zahteva proveru dodajem kao potvrdu planera; ručna izmena na formi Turnusi ostaje kakva je.
+6. **Obaveštenja koja šalje server nemaju „[TEST]”** (85, 87, 89, 93, 95 – `TurnusZahtev` / `OdsustvoZahtev`): za drugi Code, ako test obaveštenja treba da se razlikuju i na serveru.
+7. **Test režim i drugi zaposleni u „Mobilni obrada”:** uz `KpServer:TestSamoZaposleni` zahtevi ostalih zaposlenih idu starim putem (bez obaveštenja i bez upisa u turnus), da bi forma ostala upotrebljiva. U produkciji (bez ključa) novi put važi za sve.
+8. **Napomena na formi „Mobilni obrada”:** dosadašnje dugme upisuje polje Napomena preko napomene zaposlenog (`UpdateEvidencijaZahteva`), i pri odobrenju i pri odbijanju. Zadržao sam to ponašanje; pri odbijanju u napomenu ide razlog. Ako napomena zaposlenog treba da ostane, to traži izmenu forme (ne dbo).
+9. **Tekst `DijalogRazloga`** („Razlog ide u istoriju dana”) je opšti; pri odbijanju zahteva razlog ide u obaveštenje i u napomenu zahteva, ne u istoriju dana. Sitnica, nisam menjao zajednički dijalog.

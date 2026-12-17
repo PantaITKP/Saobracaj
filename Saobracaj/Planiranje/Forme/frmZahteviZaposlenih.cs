@@ -114,7 +114,7 @@ namespace Saobracaj.Planiranje.Forme
                 tabela.DataSource = t;
                 foreach (DataGridViewColumn c in tabela.Columns)
                 {
-                    if (c.Name == "Datum") c.DefaultCellStyle.Format = "ddd dd.MM.yyyy";
+                    if (c.Name == "Datum") { c.DefaultCellStyle.Format = "ddd dd.MM.yyyy"; c.DefaultCellStyle.FormatProvider = MobilniTurnus.Srpski; }
                     if (c.Name == "Poslat") c.DefaultCellStyle.Format = "dd.MM. HH:mm";
                     if (c.Name == "Razlog") c.AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
                 }

@@ -15,6 +15,7 @@ namespace Saobracaj.Planiranje.Podaci
         internal int VrstaZahtevaID;
         internal DateTime Od, Do;
         internal int Status;            // 0 novo, 1 odbijeno, 2 odobreno
+        internal string Napomena;       // napomena zaposlenog iz zahteva
 
         // VrstaZahtevaID 1 = slobodni dani (SD), 2 = godišnji odmor (GO), ostalo OS – isto kao pogled OP_vOdsustvoPlan (OP_065).
         internal string Kod { get { return VrstaZahtevaID == 1 ? "SD" : VrstaZahtevaID == 2 ? "GO" : "OS"; } }
@@ -48,7 +49,7 @@ namespace Saobracaj.Planiranje.Podaci
         private static ZahtevOdsustva ZahtevOdsustvaPoId(SqlConnection c, SqlTransaction tx, int id)
         {
             DataTable t = Db.Table(c, tx,
-                "SELECT z.ID, z.Zaposleni, RTRIM(d.DePriimek) + N' ' + RTRIM(d.DeIme) AS Radnik, z.VrstaZahtevaID, z.DatumOd, z.DatumDo, ISNULL(z.Status, 0) AS Status " +
+                "SELECT z.ID, z.Zaposleni, RTRIM(d.DePriimek) + N' ' + RTRIM(d.DeIme) AS Radnik, z.VrstaZahtevaID, z.DatumOd, z.DatumDo, ISNULL(z.Status, 0) AS Status, z.Napomena " +
                 "FROM dbo.EvidencijaZahteva z LEFT JOIN dbo.Delavci d ON d.DeSifra = z.Zaposleni WHERE z.ID = @id", "@id", id);
             if (t.Rows.Count == 0) return null;
             DataRow r = t.Rows[0];
@@ -56,7 +57,8 @@ namespace Saobracaj.Planiranje.Podaci
             {
                 ID = id, Zaposleni = Convert.ToInt32(r["Zaposleni"]), Radnik = r.IsNull("Radnik") ? "" : Convert.ToString(r["Radnik"]),
                 VrstaZahtevaID = r.IsNull("VrstaZahtevaID") ? 0 : Convert.ToInt32(r["VrstaZahtevaID"]),
-                Od = Convert.ToDateTime(r["DatumOd"]).Date, Do = Convert.ToDateTime(r["DatumDo"]).Date, Status = Convert.ToInt32(r["Status"])
+                Od = Convert.ToDateTime(r["DatumOd"]).Date, Do = Convert.ToDateTime(r["DatumDo"]).Date, Status = Convert.ToInt32(r["Status"]),
+                Napomena = r.IsNull("Napomena") ? "" : Convert.ToString(r["Napomena"]).Trim()
             };
         }
 
