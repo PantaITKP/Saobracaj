@@ -1,7 +1,7 @@
 # 012 – Saobracaj: otvaranje zahteva iz zvonceta i odluke na pitanja iz 011
 
 Datum: 17.12.2026.
-Status: **završeno** (A, B; kPrevozKP 012 je radio na serveru od 23:05 – „Otvori zahtev” provereno uživo)
+Status: **završeno** (A, B, dopuna: zvonce se zatvara posle otvaranja zahteva; kPrevozKP 012 spojen u njihov master `325cd65`)
 Repo: **Saobracaj**, folder `C:\Users\Stefan\source\repos\Saobracaj_mobile`, grana `mobile`.
 Par sa: **kPrevozKP 012** (obaveštenja iz novih tokova se ne potvrđuju; zahtev ostaje u zvoncetu dok se ne odluči).
 
@@ -119,6 +119,12 @@ Server i embed radi kPrevozKP 012. Tvoj deo:
   - zahtev na čekanju čiji je primalac drugi planer: prikaz se sam prebacuje na „Svi koji čekaju” i bira ga;
   - posle odluke: `OsveziObavestenja()`.
 
+### Dopuna (odluka Stefana na pitanje 2): zvonce se zatvara posle otvaranja zahteva
+
+- `KpUgradjeniProzor.Zatvori(vrsta)`: zatvara ugrađeni prozor kroz `BeginInvoke` (poziv dolazi iz `WebMessageReceived` tog prozora); u log „Prozor obavestenja zatvoren posle otvaranja zahteva.”.
+- `MainP.ZatvoriZvonceZaZahtev()`: posle otvaranja forme za odluku zatvara prozor zvonceta i ponovo aktivira glavni prozor, da forma ostane u prvom planu.
+  Poziva se iz „Otvori zahtev” (`kp-open-request`) i iz klika na Windows obaveštenje `OdsustvoZahtev` / `TurnusZahtev` (samo kada je putanja zahteva prepoznata; nepoznata putanja i dalje otvara zvonce).
+
 ### B. Odluke na pitanja iz 011
 
 - **Ponuda „Potrebno je da evidentirate GO i izdate rešenje?”** (`frmSlobodniDani.metroButton2_Click`): za `VrstaZahtevaID = 1` (slobodan dan) se ne prikazuje (`JeSlobodanDan`, čita `dbo.EvidencijaZahteva`).
@@ -148,6 +154,18 @@ pre kPrevozKP 012 – `window.chrome.webview.postMessage({ type: "kp-open-reques
 | 9 | Neispravne poruke (`vrsta: "nesto"`; bez `id`) | samo log „kp-open-request bez ispravne vrste ili ID-ja.”, bez prozora | – |
 | 10 | Završni build: `kp-open-request` odsustvo **6385** (odbijen) | poruka „Zahtev je već rešen.”, „Zahtev ID” = 6385 (pročitano iz prozora) | – |
 
+### Dopuna: zatvaranje zvonceta (17.12.2026, 23:52–23:54)
+
+Moja instanca PID 24256 (build posle izmene, 0 grešaka), prijava panta; ugašena uredno („Odjava sa servera: 204”). Zahtevi **6383** i **6388** su samo otvoreni, **ne odlučivani** (posle testa oba Status 0, obaveštenja 91 i 108 nepročitana).
+
+| # | Korak | Rezultat | Snimak |
+|---|---|---|---|
+| 11 | Zvonce: dva zahteva sa „Otvori zahtev” (6388 GO 22.–24.02.2027, 6383 SD 15.02.2027); pravi klik na „Otvori zahtev” za **6388** | log „kp-open-request: odsustvo #6388” (23:53:15), pa „Prozor obavestenja zatvoren posle otvaranja zahteva.” (23:53:21); prozor „Obaveštenja” više ne postoji; **prvi plan: „Mobilni obrada” (moj PID)**; „Zahtev ID” = 6388 | 09, 10 |
+| 12 | Zvonce ponovo otvoreno, pa klik na Windows obaveštenje za **6383** (obaveštenje 91) | zvonce zatvoreno (23:54:02), „Mobilni obrada” na 6383, „Zahtev ID” = 6383 | 11 |
+
+Kako je „kliknut” toast u koraku 12: Centar obaveštenja nije moj prozor, pa sam pozvao isto što Windows poziva pri kliku – `INotificationActivationCallback.Activate` na COM aktivatoru moje instance (CLSID iz `HKCU\Software\Classes\AppUserModelId\<putanja Saobracaj_mobile exe>`, bez `LocalServer32`, pa se veže samo za pokrenut proces), sa argumentima toasta `vrsta=obav;id=91;kind=odsustvozahtev`.
+U tom koraku forma **nije** preuzela prvi plan od VS Code-a drugog razgovora: Windows procesu bez korisnikovog unosa ne daje prvi plan, a moj COM poziv tu dozvolu ne prenosi. Pri pravom kliku na toast dozvolu daje shell. Prvi plan je zato potvrđen samo u koraku 11.
+
 **Upisi u bazu (sve za 298, odluka 131):** `dbo.EvidencijaZahteva` **6387** (odobren); `dbo.Notifikacije` **105** (moje, odluka), **103** zatvorio server; `planiranje.Mobile_ZahtevOdsustvaObavestenje` red za 6387 (odluka); `OP_Odsustvo` **44**; `OP_OdsustvoIstorija` **22**; `OP_TurnusPlanDanIstorija` **8490** (plan 9002).
 Ostali koraci su samo otvaranje formi i čitanje. Dan 8992 nije diran.
 
@@ -156,7 +174,7 @@ Testova u repou za ovaj kod nema; provera je ručna, iznad.
 
 ## Otvorena pitanja
 
-1. **Usklađivanje sa kPrevozKP 012:** oblik `kp-open-request` je proveren u njihovom `kp-embed-notifications.js` (na serveru od 23:05) i u **radnoj kopiji** `Docs/integracija-saobracaj.md` (3.2, 10.8) – isti je kao moj prijem. Njihov 012 u trenutku pisanja nije commit-ovan; ako se oblik promeni pre spajanja, prijem treba uskladiti (rezerva za ugnježden objekat već postoji).
-2. **Ugrađeni prozor obaveštenja ostaje otvoren** posle „Otvori zahtev” (glavni prozor ide ispred njega). Ako je zgodnije da se zvonce samo skloni (minimizuje) posle klika, to je mala izmena – reci.
+1. ~~Usklađivanje sa kPrevozKP 012~~ – **zatvoreno:** kPrevozKP 012 je spojen u njihov master (`325cd65`), oblik `kp-open-request` je usklađen (Stefan, 17.12.2026).
+2. ~~Ugrađeni prozor obaveštenja ostaje otvoren~~ – **zatvoreno:** odluka Stefana – zvonce se zatvara posle „Otvori zahtev” i posle klika na Windows obaveštenje zahteva (Dopuna, koraci 11–12). Prvi plan posle pravog klika na toast nisam mogao da potvrdim (vidi korak 12).
 3. **Greška iz 009 (prazan „Zahtev ID” pri otvaranju na zahtevu)** je ispravljena ovde. Odluke iz 009/010 su donošene posle ručnog klika na red, pa nisu pogođene.
 4. **Pantino „Nepotvrđenih: 1”** posle testa je obaveštenje **91** za zahtev **6383** (298, slobodan dan 15.02.2027, iz 009), koji još čeka odluku – zato ostaje otvoren, kako i treba. Nisam ga odlučivao; ide u test podatke za brisanje (README, tačka 3).

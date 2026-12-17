@@ -73,7 +73,21 @@ namespace Saobracaj
             Activate();
             if (vrsta == "turnus") OtvoriZahtevSmene(zahtevId);
             else OtvoriZahtevOdsustva(zahtevId);
+            ZatvoriZvonceZaZahtev();
             return true;
+        }
+
+        // 012 (pitanje 2): prozor zvonceta se zatvara, a glavni prozor sa formom za odluku ostaje u prvom planu
+        // (ponovno Activate posle zatvaranja, da fokus ne ode drugoj aplikaciji).
+        private void ZatvoriZvonceZaZahtev()
+        {
+            KpUgradjeniProzor.Zatvori(KpVrstaProzora.Obavestenja);
+            BeginInvoke(new Action(() =>
+            {
+                if (IsDisposed) return;
+                if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+                Activate();
+            }));
         }
 
         // Putanja obaveštenja se čita iz dbo.Notifikacije (događaj notifications je ne nosi, ugovor 4.1); nepoznata putanja → ugrađeni prozor.
@@ -93,8 +107,8 @@ namespace Saobracaj
             if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
             Activate();
             int? turnus = MobilniTurnus.IdIzPutanje(putanja, "turnus-zahtev"), odsustvo = MobilniTurnus.IdIzPutanje(putanja, "odsustvo-zahtev");
-            if (turnus.HasValue) OtvoriZahtevSmene(turnus);
-            else if (odsustvo.HasValue) OtvoriZahtevOdsustva(odsustvo.Value);
+            if (turnus.HasValue) { OtvoriZahtevSmene(turnus); ZatvoriZvonceZaZahtev(); }
+            else if (odsustvo.HasValue) { OtvoriZahtevOdsustva(odsustvo.Value); ZatvoriZvonceZaZahtev(); }
             else KpUgradjeniProzor.Otvori(KpVrstaProzora.Obavestenja, "notification=" + notifikacijaId, this);
         }
 

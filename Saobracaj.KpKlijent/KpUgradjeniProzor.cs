@@ -180,6 +180,20 @@ namespace Saobracaj.KpKlijent
             Otvoreni.Clear();
         }
 
+        // 012 (pitanje 2): posle „Otvori zahtev” ili klika na Windows obaveštenje zahteva prozor zvonceta se zatvara sam,
+        // a forma za odluku ostaje u prvom planu. Zatvaranje ide kroz BeginInvoke (poziv može doći iz WebMessageReceived tog prozora).
+        public static void Zatvori(KpVrstaProzora vrsta)
+        {
+            KpUgradjeniProzor p;
+            if (!Otvoreni.TryGetValue(vrsta, out p) || p.IsDisposed || !p.IsHandleCreated) return;
+            p.BeginInvoke(new Action(() =>
+            {
+                if (p.IsDisposed) return;
+                KpLog.Zapisi("Prozor " + (vrsta == KpVrstaProzora.Cet ? "ceta" : "obavestenja") + " zatvoren posle otvaranja zahteva.");
+                p.Close();
+            }));
+        }
+
         // 012: posle odluke o zahtevu u Saobracaju – otvoren /embed/obavestenja osvežava listu (kp-refresh, 3.2).
         // Server pri učitavanju liste sam zatvara obaveštenje rešenog zahteva; Saobracaj ništa ne označava kao pročitano.
         public static void OsveziObavestenja()
