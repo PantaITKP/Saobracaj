@@ -36,9 +36,10 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         internal static double? MasaKg(string t)
         {
             var s = t.Trim();
+            // v3.5.0 (D3.5, R-L557): „21,80“ – nejasno (tone ili kg); ranije je provera stajala iza decimala i nikad nije važila („21,80“ → 21 kg)
+            if (Regex.IsMatch(s, @"^\d{1,2},\d{2}$")) return null;
             var dec = Regex.Match(s, @",(\d{2})$");
             string celo = dec.Success ? s.Substring(0, s.Length - 3) : s;
-            if (!dec.Success && Regex.IsMatch(s, @"^\d{1,2},\d{2}$")) return null;   // „21,80“ – nejasno
             celo = Regex.Replace(celo, @"[.,]", "");
             if (!double.TryParse(celo, NumberStyles.Integer, CultureInfo.InvariantCulture, out var v)) return null;
             return v;
