@@ -112,7 +112,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
             if (odluka == null) return false;
             var rb = Convert.ToInt32(Skalar("SELECT ISNULL(MAX(RB), 0) FROM planiranje.tmpTeretnicaStavke WHERE BrojTeretnice = @t", "@t", cilj));
             Izvrsi("UPDATE planiranje.tmpTeretnicaStavke SET BrojTeretnice = @c, RB = RB + @rb WHERE BrojTeretnice = @t", "@c", cilj, "@rb", rb, "@t", tid);
-            Izvrsi("UPDATE planiranje.tmpTeretnica SET Zamenjena = 1, ZamenjenaTeretnicaID = @c, Izmenjeno = SYSDATETIME() WHERE ID = @t", "@c", cilj, "@t", tid);
+            // v3.5.0 (A4.4, N29 – 5813: 4 teretnice, stavke samo u 5748): spisak čije su stavke premeštene ostaje prazan – odvezuje se od posla (posao nema praznih teretnica)
+            Izvrsi("UPDATE planiranje.tmpTeretnica SET Zamenjena = 1, ZamenjenaTeretnicaID = @c, Izmenjeno = SYSDATETIME(), JobID = CASE WHEN EXISTS (SELECT 1 FROM planiranje.tmpTeretnicaStavke s WHERE s.BrojTeretnice = @t) THEN JobID ELSE NULL END WHERE ID = @t", "@c", cilj, "@t", tid);
             Izvrsi("UPDATE planiranje.tmpTeretnica SET Verzija = Verzija + 1, Izmenjeno = SYSDATETIME() WHERE ID = @c", "@c", cilj);
             Izvrsi("UPDATE planiranje.tmpDokument SET TeretnicaID = @c WHERE TeretnicaID = @t", "@c", cilj, "@t", tid);
             Istorija(jobId, cilj, "BrojKola", kolaC.Count.ToString(CultureInfo.InvariantCulture), (kolaC.Count + kolaT.Count).ToString(CultureInfo.InvariantCulture), null, "SPISAK_KOLA",

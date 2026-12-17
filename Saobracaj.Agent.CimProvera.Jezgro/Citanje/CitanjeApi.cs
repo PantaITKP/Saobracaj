@@ -443,6 +443,47 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             return (null, potvrde);
         }
 
+        /// <summary>
+        /// v3.5.0 (D3.4): invarijanta vrednosti rubrike po tipu – ista provera za vrednost OCR-a i vrednost API-ja. primenjiva = rubrika ima proveru
+        /// (r62: oblik, kontrolna cifra stanice i stanica u šifarniku; r18/r21: kontrolna cifra UIC svih brojeva kola; r25: bruto = neto + tara).
+        /// Rubrike bez provere (nazivi, adrese) su „prolazi“ – o njima odlučuje pravilo izbora (API ima prednost na skenu, #107).
+        /// </summary>
+        internal static (bool primenjiva, bool prolazi, string razlog) Invarijanta(string id, string vrednost, ICollection<string> luhnZemlje, Func<string, bool> stanicaPostoji)
+        {
+            string Cif(string x) => Regex.Replace(x ?? "", @"\D", "");
+            var v = vrednost ?? "";
+            if (string.IsNullOrWhiteSpace(v)) return (true, false, "prazno");
+            switch (id)
+            {
+                case "62":
+                    {
+                        var a = R62IzTeksta(v);
+                        var z = Cif(a.Zemlja); var st = Cif(a.Stanica); var pr = Cif(a.Preduzece); var br = Cif(a.Broj);
+                        if (z.Length != 2 || st.Length < 5 || pr.Length != 4 || br.Length < 4) return (true, false, "r62 nije potpuna (zemlja, stanica, preduzeće, broj)");
+                        if (st.Length == 6 && (luhnZemlje?.Contains(z) ?? false) && !Baza.PosaoIzDokumenata.KontrolnaStanice(st.Substring(0, 5), st[5]))
+                            return (true, false, "kontrolna cifra stanice " + z + " " + st.Substring(0, 5) + "-" + st[5] + " nije ispravna");
+                        if (stanicaPostoji != null && !stanicaPostoji(z + st)) return (true, false, "stanica " + z + " " + st + " nije u šifarniku");
+                        return (true, true, "r62 " + z + " " + st + " " + pr + " " + br);
+                    }
+                case "18": case "21":
+                    {
+                        // 12 cifara u bilo kom rasporedu razmaka i crtica („33 87 3938 011-5“, „33 87 393 8011 5“); opseg plombi „162783-162785“ nije broj kola
+                        var kola = Regex.Matches(v, @"(?<![\d\-])(?:\d[ \-]?){11}\d(?![\d\-])").Cast<Match>().Select(m => m.Value.Trim())
+                            .Where(m => !Regex.IsMatch(m, @"^\d{6}-\d{6}$")).ToList();
+                        if (kola.Count == 0) return (false, true, "");
+                        var los = kola.FirstOrDefault(k => !Baza.BrojKolaUic.KontrolnaIspravna(k));
+                        return los != null ? (true, false, "broj kola „" + los + "“ ima neispravnu kontrolnu cifru") : (true, true, kola.Count + " kola sa ispravnom kontrolnom cifrom");
+                    }
+                case "25":
+                    {
+                        var (t, n, b, _) = MaseApi(v);
+                        if (!(t > 0 && n >= 0 && b > 0) || n == null) return (false, true, "");
+                        return Math.Abs(b.Value - (t.Value + n.Value)) > 0.005 * b.Value ? (true, false, "bruto ≠ neto + tara") : (true, true, "bruto = neto + tara");
+                    }
+                default: return (false, true, "");
+            }
+        }
+
         /// <summary>Mase (kg) iz teksta r25 koji je vratio API – isto pravilo kao za OCR (oznake Netto/Tara/Brutto, N:/T:/B:).</summary>
         internal static (double? t, double? n, double? b, string opis) MaseApi(string tekst) =>
             Baza.PosaoIzDokumenata.Mase(new CimList { R25 = new Masa { Tekst = tekst, Status = StatusRubrike.Popunjeno } });

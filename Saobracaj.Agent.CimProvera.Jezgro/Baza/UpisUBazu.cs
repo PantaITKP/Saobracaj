@@ -35,6 +35,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
         /// upis beleži samo prijem (dokumenti, spisak, događaji); posao ranijeg maila se ne menja. null = obična obrada.
         /// </summary>
         public string IstiListKao;
+        /// <summary>v3.5.0 (D3.1, OP_934): klase strana iz klasifikatora – u tmpDokument.Klasa / KlasaOcena / KlasaRazlozi kada kolone postoje.</summary>
+        public List<KlasaStrane> Klase = new List<KlasaStrane>();
     }
 
     /// <summary>Rezultat upisa jednog maila (za log).</summary>
@@ -717,6 +719,8 @@ AND Kreirano >= DATEADD(day, -@dana, SYSDATETIME())" + Iz(), "@j", id, "@v", p.B
                 foreach (var j in promenjeni.Where(x => Skalar("SELECT ID FROM planiranje.tmpJobs WHERE ID = @j", "@j", x) != null))
                     for (int g = 1; g <= 2; g++)
                     {
+                        // v3.5.0 (A3.1, 3697: 56 stavki za 28 kola): dve aktivne teretnice iste grupe sa istim kolima – zadržava se bolji izvor
+                        DupleTeretniceGrupe(j, g, ishod);
                         var bk = Skalar("SELECT BrojKola" + g + " FROM planiranje.tmpJobs WHERE ID = @j", "@j", j);
                         var stavki = Skalar("SELECT COUNT(*) FROM planiranje.tmpTeretnicaStavke s JOIN planiranje.tmpTeretnica t ON t.ID = s.BrojTeretnice WHERE t.JobID = @j AND ISNULL(t.Zamenjena, 0) = 0 AND ISNULL(t.Grupa, @g) = @g AND ISNULL(s.Otkacena, 0) = 0", "@j", j, "@g", (byte)g);
                         // v3.3.10 (C3, #14): pri upisu teretnice – ista kola aktivna i u drugom otvorenom poslu iste grupe → INTERNO (upis se ne briše; #144 premešta kada list nosi kola)
@@ -1606,10 +1610,26 @@ VALUES (@j, @d, @t, @mid, @m, @vr, @vt, @z, @v, @r, @jez, @p" + (saGrupom ? ", @
                 return Convert.ToInt32(postoji);
             }
             var strane = string.Join(", ", docs.Where(d => d.Strane.Count > 0).Select(d => "str." + (d.Strane.Count == 1 ? d.Strane[0].ToString() : d.Strane.Min() + "–" + d.Strane.Max()) + " " + d.Tip));
-            return Convert.ToInt32(Skalar(@"INSERT planiranje.tmpDokument (MessageID, UID, Sanduce, Posiljalac, Naslov, Primljeno, ImeFajla, HashFajla, TipDokumenta, Strane, TekstMaila, PoslednjePrimljeno)
+            var novi = Convert.ToInt32(Skalar(@"INSERT planiranje.tmpDokument (MessageID, UID, Sanduce, Posiljalac, Naslov, Primljeno, ImeFajla, HashFajla, TipDokumenta, Strane, TekstMaila, PoslednjePrimljeno)
 OUTPUT INSERTED.ID VALUES (@mid, @uid, @san, @pos, @nas, @pri, @ime, @h, @tip, @str, @tekst, @pri)",
                 "@mid", N(m.MessageId, 400), "@uid", m.Uid > 0 ? (object)m.Uid : DBNull.Value, "@san", N(m.Sanduce, 200), "@pos", N(m.Posiljalac, 320), "@nas", N(m.Naslov, 500),
                 "@pri", m.Primljeno, "@ime", N(f.Naziv, 400), "@h", hes, "@tip", TipZaBazu(docs, f.Naziv), "@str", N(strane, 100), "@tekst", (object)m.Telo ?? DBNull.Value));
+            // v3.5.0 (D3.1, OP_934 – pokreće korisnik): klasa fajla iz klasifikatora; bez kolona (pre OP_934) se ništa ne menja
+            if (KlasaFajla(m.Klase, f.Naziv) is var kf && kf.klasa != null && ImaKolonu("tmpDokument", "Klasa"))
+                Izvrsi("UPDATE planiranje.tmpDokument SET Klasa = @k, KlasaOcena = @o, KlasaRazlozi = @r WHERE ID = @id",
+                    "@k", N(kf.klasa, 20), "@o", (decimal)Math.Round(kf.ocena, 2), "@r", N(kf.razlozi, 1000), "@id", novi);
+            return novi;
+        }
+
+        /// <summary>v3.5.0 (D3.1): klasa fajla = klasa sa najviše strana (pri istom broju – sigurnija i bolje ocenjena); ocena = najniža ocena strana te klase; razlozi po stranama.</summary>
+        internal static (string klasa, double ocena, string razlozi) KlasaFajla(List<KlasaStrane> klase, string fajl)
+        {
+            var ks = (klase ?? new List<KlasaStrane>()).Where(k => k != null && !string.IsNullOrEmpty(k.Klasa) && string.Equals(k.Fajl ?? "", fajl ?? "", StringComparison.OrdinalIgnoreCase)).ToList();
+            if (ks.Count == 0) return (null, 0, "");
+            var g = ks.GroupBy(k => k.Klasa).OrderByDescending(x => x.Count()).ThenByDescending(x => x.Count(k => k.Sigurna)).ThenByDescending(x => x.Max(k => k.Ocena)).First();
+            var razlozi = string.Join(" | ", ks.OrderBy(k => k.Strana).Select(k => "str." + k.Strana + " " + k.Klasa + " " + k.Ocena.ToString("0.00", CultureInfo.InvariantCulture)
+                                                                                    + (k.Razlozi.Count > 0 ? ": " + string.Join("; ", k.Razlozi.Take(4)) : "")));
+            return (g.Key, g.Min(k => k.Ocena), razlozi.Length > 1000 ? razlozi.Substring(0, 997) + "…" : razlozi);
         }
 
         // ------------------------------------------------------------------------------------------- posao

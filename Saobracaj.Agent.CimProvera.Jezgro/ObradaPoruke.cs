@@ -400,6 +400,7 @@ namespace Saobracaj.Agent.CimProvera
                 Ishod ishod;
                 obrada.NaslovMaila = m.Subject;
                 obrada.TeloMaila = TeloMaila(m);
+                Citanje.Ocr.TrenutnaPoruka = "UID " + uid.Id;   // v3.5.0 (D3.3): poreklo strane u kešu OCR-a
                 // v2.8.4 (8): dosije pošiljke (stanje\posiljke.json): nit, naslov, ključ lista, r8, kola
                 obrada.Dosije = Dosije.Ucitaj(cfg.StanjeFolder);
                 obrada.MailDosijea = new MailZaDosije
@@ -587,6 +588,7 @@ namespace Saobracaj.Agent.CimProvera
                         Prethodni = new[] { m.InReplyTo }.Concat(m.References ?? Enumerable.Empty<string>()).Where(x => !string.IsNullOrWhiteSpace(x)).ToList(),
                         Naslov = m.Subject ?? "", Primljeno = m.Date == DateTimeOffset.MinValue ? DateTime.Now : m.Date.LocalDateTime, Telo = TeloMaila(m),
                         Prilozi = prilozi, Provera = r, Dosije = dosije, Dogadjaji = rez.Dogadjaji, IstiListKao = istiListZaUpis,
+                        Klase = rez.Ishod?.Klase ?? new List<KlasaStrane>(),
                     });
                     log.Info("  UID " + uid + ": upis u bazu – " + ishod + (pokusaj > 1 ? " (uspeo u " + pokusaj + ". pokušaju)" : ""));
                     rez.Upis = ishod;
