@@ -143,9 +143,26 @@ Odobreno odsustvo je pravo odsustvo u turnusu:
 | 7 | Odbij 6385 posle odobrenja (razlog „[TEST] 010: posle odobrenja - potreban na smeni”) | odsustvo nestaje, smene se vraćaju, obaveštenje | `OP_Odsustvo` 24 obrisan, istorija 19 BRISANJE; pogledi bez 22.–25.01.; plan 8996–8999 bez odsustva, `OP_Smena` 22.01. noćna, 24.01. dnevna, 25.01. noćna (TURNUS); istorija 8466–8469 „Odbijen ranije odobren zahtev #6385…”, Forma „Mobilni obrada”; `EvidencijaZahteva` 6385 Status 1; `Mobile_ZahtevOdsustvaObavestenje` OdlukaStatus 1, OdlukaNotifikacijaID **99**: „[TEST] Odobreni zahtev za godišnji odmor od 22.01. do 25.01. je naknadno odbijen: …” | 08, 09 |
 | 8 | API posle odbijanja | 22.–25.01. smene | 22. N, 23. S, 24. D, 25. N; GO samo 12.–14.01. | – |
 
+### Dan sa izborom varijante za kPrevozKP (17.12.2026 19:58)
+
+Ovaj dan služi kPrevozKP Code-u za ručnu proveru forme zahteva sa varijantama (A/B).
+
+| Šta | Vrednost |
+|---|---|
+| Radnik | 298 (`stefan.o`) |
+| Dan plana | `planiranje.OP_TurnusPlanDan` **ID 8992**, 18.01.2027 (ponedeljak), turnus 29 „20/15”, StavkaRB 1 |
+| Pre | pravilo 5 „12h dan” (D 07–19), red generatora |
+| Posle | **PraviloDanID 15 „12h dan ili noć” (tip I)**, Varijanta **A**, Tip D 07:00–19:00, Status P, PromenioUloga P, Izmenio panta, napomena „[TEST] 010: dan sa izborom varijante (tip I) za proveru kPrevozKP” |
+| Kako | Turnusi → Generisanje, OJ Inđija, desni klik na 18.01. → Promeni u → „12h dan ili noć” → Dnevna → traži planer → napomena → U redu |
+| Istorija | `OP_TurnusPlanDanIstorija` **8470** (PROMENA, Forma „Turnusi”, staro stanje: pravilo 5) |
+| API (`GET /api/mobile/turnus?godina=2027&mesec=1`, stefan.o) | 18.01.: `tip` D, `varijanta` A, `mozeZahtev` true, `varijante`: A „Dnevna 07:00–19:00” (`trenutna` true), B „Noćna 19:00–07:00” |
+
+Planer u meniju bira podrazumevanu varijantu (Dnevna ili Noćna); izabrao sam Dnevnu. Zaposleni na telefonu bi za taj dan tražio B. Dan sam ostavio tako da kPrevozKP Code može da ga proveri. Vraćanje: desni klik → „Vrati na plan”.
+
 **Upisi u bazu (sve za 298, odluke 131):**
 - **Turnus, Faza 1:** `OP_TurnusPlanDanIstorija` 8414–8437; `OP_TurnusPomakPromena` 90 (upisan i obrisan; istorija promene 155, 156).
 - **Turnus, Faza 3:** `OP_TurnusPlanDanIstorija` 8438–8469; `OP_TurnusPomakPromena` 91 (upisan i obrisan; istorija promene 157, 158).
+- **Turnus, dan za kPrevozKP:** `OP_TurnusPlanDan` 8992 (pravilo 15, ostaje), istorija 8470.
 - **Odsustva:**
   - `OP_Odsustvo` 23 (ostaje, 6382) i 24 (obrisan);
   - `OP_OdsustvoIstorija` 17, 18, 19.
@@ -154,7 +171,7 @@ Odobreno odsustvo je pravo odsustvo u turnusu:
   - `dbo.Notifikacije` 98 i 99 (moje), 97 (server).
 - **Rezervna kopija:** `planiranje.bkp_OP078_Pogledi` 1, 2.
 
-Saobracaj sam pokretao dva puta (PID 22068 i 13828). U prvoj instanci, posle preračuna, kartice gornje trake nisu reagovale na klik iz alata (aplikacija je odgovarala), pa je drugo pokretanje samo nastavak testa. Obe instance su ugašene, server na portu 5000 nisam dirao.
+Saobracaj sam pokretao dva puta (PID 22068 i 13828), a za dan kPrevozKP još jednom (PID 30904, ugašen). U prvoj instanci, posle preračuna, kartice gornje trake nisu reagovale na klik iz alata (aplikacija je odgovarala), pa je drugo pokretanje samo nastavak testa. Obe instance su ugašene, server na portu 5000 nisam dirao.
 
 ## Otvorena pitanja
 
