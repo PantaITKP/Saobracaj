@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -102,7 +102,9 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.AreEqual(1, V(m7, "izveštaj pošiljaocu (vrsta izvestaj)"));
             Assert.AreEqual(1, V(m7, "izveštaj pošiljaocu (vrsta izvestaj)", true), "UID 1 je poslednji put zapisan juče");
             Assert.AreEqual(1, V(m7, "ažurirani izveštaj (vrsta azurirano)"));
-            Assert.IsNull(V(m7, "izveštaj na dokumentu koji nije tovarni list"));
+            // v3.5.0 (D3.1/M7): meri se iz klasifikatora; zapisi bez klasa (pre 3.5.0) se ne broje, nego se navode posebno
+            Assert.AreEqual(0, V(m7, "izveštaj na dokumentu koji nije tovarni list"));
+            Assert.AreEqual(2, V(m7, "izveštaj bez podataka klasifikatora (pre 3.5.0)"), "UID 1 (izvestaj) i UID 6 (azurirano)");
             Assert.AreEqual(3, V(m8, "mailova sa ručnom proverom"));
             Assert.AreEqual(2, V(m8, "mailova sa ručnom proverom", true));
             var razlozi = m8.Tabela.ToDictionary(x => x[0], x => x[1]);
