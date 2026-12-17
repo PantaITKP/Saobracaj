@@ -1817,3 +1817,4 @@ Uzrok: tri greške kruga 3.2.1 su iste vrste – kasniji dokument je brisao ili 
 - **Godina predaje (R-L569, odluka moja):** predaja više od 60 dana pre datuma samog maila se ne upisuje (INTERNO); stari primeri nisu pogođeni jer se poredi sa datumom maila.
 - **D3.4 i rubrike bez invarijante (R-L570, odluka moja – tumačenje potvrde #107):** pravilo 3 („oba prolaze → API + INTERNO“) važi za rubrike sa proverom (r62, r18, r21, r25); za ostale API mora preći prag API-ja na skenu (B4), inače ostaje OCR + INTERNO.
 - **Ručna provera samo za prioritetne rubrike (R-L572, odluka moja – B4 2.12.):** nečitljiva neprioritetna rubrika je INTERNO bez ručne provere lista; niska pouzdanost cele strane (< prag skena) i dalje znači ručnu proveru.
+- **Klasa K200 po imenu fajla (R-L573, odluka moja):** „K200“, „Kol65“, „K-200“ u imenu fajla (ne „SK200“, ne „K2000“) daje klasu K200 i kada je sadržaj spisak kola; tovarni list sa takvim imenom ostaje list.

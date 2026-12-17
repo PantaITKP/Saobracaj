@@ -214,6 +214,17 @@ namespace Saobracaj.Agent.CimProvera
                         k.Fajl = f.Naziv; k.Strana = d.Strane.FirstOrDefault();
                         ishod.Klase.Add(k);
                     }
+                // v3.5.0 (S1, „K-200 S-2078.jpg“): prilog bez pročitanog dokumenta (fotografija koja se ne čita) – klasa po imenu fajla i vrsti
+                if (!ishod.Klase.Any(k => k.Fajl == f.Naziv) && novi.Count == 0)
+                {
+                    var k = Citanje.Klasifikator.Oceni(new Citanje.Klasifikator.Ulaz
+                    {
+                        Fajl = f.Naziv ?? "",
+                        Format = f.Vrsta == VrstaPriloga.Excel ? "excel" : f.Vrsta == VrstaPriloga.Word ? "word" : f.Vrsta == VrstaPriloga.Pdf ? "pdf-tekst" : "slika",
+                    });
+                    k.Fajl = f.Naziv; k.Strana = 1;
+                    ishod.Klase.Add(k);
+                }
             }
             foreach (var n in ishod.Neprepoznati.Where(n => !fajlovi.Any(f => f.Naziv == n))) ishod.OpisPriloga.Add(System.IO.Path.GetFileName(n) + " – nije prepoznat");
             } finally { PdfStrane.Rok = null; }

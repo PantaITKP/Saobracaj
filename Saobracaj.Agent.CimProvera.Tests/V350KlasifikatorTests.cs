@@ -398,5 +398,34 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.IsTrue(LokalniCitac.NiskaBezZnacajaZaList(new KlasaStrane { Klasa = Klasifikator.Faktura, Sigurna = true }, foto));
             Assert.IsFalse(LokalniCitac.NiskaBezZnacajaZaList(new KlasaStrane { Klasa = Klasifikator.Faktura, Sigurna = false }, foto));
         }
+            [TestMethod, TestCategory("V350")]
+        public void RL573_klasifikator_S1_K200_plan_API_CMR_i_prva_odluka_citaca()
+        {
+            // K-200/KOL-65 po imenu fajla (1608 „Kol65.pdf“, „K200.xlsx“, 3102 „K200Bosna.pdf“, „K65Bosna.pdf“, 1700 „K-200 S-2078.jpg“)
+            Assert.AreEqual(Klasifikator.K200, O("wagon 31 80 6656 001-2 31 80 6656 002-0 31 80 6656 003-8", tip: TipDokumenta.SpisakKola, razlog: "wagon, 25 brojeva kola na strani – spisak kola", fajl: "K200Bosna.pdf").Klasa);
+            Assert.AreEqual(Klasifikator.K200, O("spisak kola (Excel, 22 kola)", tip: TipDokumenta.SpisakKola, razlog: "spisak kola (Excel, 22 kola)", fajl: "K200.xlsx", format: "excel").Klasa);
+            Assert.AreEqual(Klasifikator.K200, O("", fajl: "K-200 S-2078.jpg", format: "slika").Klasa);
+            foreach (var ime in new[] { "Kol65.pdf", "K65Bosna.pdf", "KOL-65.xlsx" }) Assert.IsTrue(Klasifikator.ImeK200.IsMatch(ime), ime);
+            foreach (var ime in new[] { "SK200.pdf", "K2000.pdf", "CIT 23 -32.pdf", "Track 65.pdf" }) Assert.IsFalse(Klasifikator.ImeK200.IsMatch(System.IO.Path.GetFileNameWithoutExtension(ime)), ime);
+            Assert.AreEqual(Klasifikator.Cim, O("Frachtbrief CIM", tip: TipDokumenta.Cim, razlog: "naslov", sidara: 60, fajl: "K200 CIM.pdf").Klasa, "list ostaje list i kada ime pominje K200");
+            // nedeljni plan po imenu (3326 „Novi Sad - Herne plan week 51 UPD.pdf“ – PDF bez natpisa plana)
+            Assert.AreEqual(Klasifikator.Plan, O("", fajl: "Novi Sad - Herne plan week 51 UPD.pdf").Klasa);
+            // sigurna vrsta API-ja jača od „kopija lista bez naslova“ (1703 „DAE .pdf“)
+            Assert.AreEqual(Klasifikator.Carinski, O("", tip: TipDokumenta.KopijaLista, razlog: "9 naziva rubrika bez naslova – kopija ili poleđina lista", apiVrsta: "export declaration (EU export accompanying document, Italian)", apiSig: 0.97).Klasa);
+            // usklađivanje: klasa samo iz prve odluke čitača (strana 4 lista „faktura (ime: cim, invoice)“) → dokument čitača; CMR → OSTALO; K200 ostaje
+            var rez = new RezultatPriloga();
+            rez.Dokumenti.Add(new Dokument { Tip = TipDokumenta.Cim, Strane = { 4 } });
+            rez.Dokumenti.Add(new Dokument { Tip = TipDokumenta.Cmr, Strane = { 7, 8 } });
+            rez.Dokumenti.Add(new Dokument { Tip = TipDokumenta.SpisakKola, Strane = { 9 } });
+            rez.Klase.Add(new KlasaStrane { Strana = 4, Klasa = Klasifikator.Faktura, Ocena = 1, Sigurna = true, Razlozi = { "pravila čitača: faktura (ime: cim, invoice)", "pismo: latinica" } });
+            rez.Klase.Add(new KlasaStrane { Strana = 7, Klasa = Klasifikator.Dozvola, Ocena = 0.57, Razlozi = { "natpis dozvole" } });
+            rez.Klase.Add(new KlasaStrane { Strana = 8, Klasa = Klasifikator.Carinski, Ocena = 0.86, Sigurna = true, Razlozi = { "carinski obrazac" } });
+            rez.Klase.Add(new KlasaStrane { Strana = 9, Klasa = Klasifikator.K200, Ocena = 0.52, Razlozi = { "interni obrazac KP" } });
+            LokalniCitac.UskladiKlase(rez);
+            Assert.AreEqual(Klasifikator.Cim, rez.Klase[0].Klasa);
+            Assert.AreEqual(Klasifikator.Ostalo, rez.Klase[1].Klasa, "nesigurna strana CMR-a");
+            Assert.AreEqual(Klasifikator.Carinski, rez.Klase[2].Klasa, "sigurna klasa u CMR-u ostaje");
+            Assert.AreEqual(Klasifikator.K200, rez.Klase[3].Klasa);
+        }
     }
 }

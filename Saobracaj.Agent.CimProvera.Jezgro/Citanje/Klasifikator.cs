@@ -93,7 +93,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             (Eur1, 2.5, "EUR.1 / uverenje o poreklu", new Regex(@"(?i)(?:\beur\.?\s?1\b|movement\s+certificate|uverenje\s+o\s+(?:poreklu|kretanju)|certificate\s+of\s+origin|ursprungszeugnis|warenverkehrsbescheinigung)")),
             (Sertifikat, 1.5, "sertifikat / running certificate", new Regex(@"(?i)\b(?:running\s+certificates?|certificate\s+of\s+(?:analysis|quality|conformity|inspection)|zertifikat|sertifikat|phytosanitary|fitosanitarn\w*|veterinary\s+certificate|attest)\b")),
             (Ponuda, 1.5, "ponuda / offer", new Regex(@"(?i)\b(?:price\s+offer|our\s+offer|ponuda\s+(?:br|broj|za)|angebot\s+(?:nr|für)|aj[áa]nlat|oferta\s+(?:nr|de\s+pret)|quotation)\b")),
-            (Plan, 2.0, "nedeljni plan vozova", new Regex(@"(?i)\b(?:weekly\s+plan|wochenplan|nedeljni\s+plan|plan\s+(?:vozova|za\s+nedelju|for\s+week)|train\s+plan\s+week|kw\s?\d{1,2}\s+plan)\b")),
+            (Plan, 2.0, "nedeljni plan vozova", new Regex(@"(?i)\b(?:weekly\s+plan|wochenplan|nedeljni\s+plan|plan\s+(?:vozova|za\s+nedelju|for\s+week)|train\s+plan\s+week|kw\s?\d{1,2}\s+plan|plan\s+week\s*\d{1,2}|week\s*\d{1,2}(?:\s*-\s*\d{1,2})?\s*-?\s*plan)\b")),
             (Najava, 1.5, "najava / instrukcija za utovar", new Regex(@"(?i)\b(?:najava\s+voza|train\s+announcement|zuganmeldung|loading\s+instructions?|instrukcij\w+\s+za\s+utovar|eta\s*[:\-]?\s*\d{1,2}[.:]\d{2})\b")),
             (Cit7, 2.0, "CIT 7 (naknadni nalog)", new Regex(@"(?i)\b(?:cit\s?7\b|nachtr[äa]gliche\s+verf[üu]gung|ordre\s+ult[ée]rieur|subsequent\s+order|naknadn\w+\s+nalog)")),
             (K200, 2.0, "interni obrazac KP (K-200/KOL-65)", new Regex(@"(?i)\b(?:k-?200|kol-?65|kombinovani\s+prevoz\s+d\.?o\.?o\.?\s+teretnica)\b")),
@@ -101,6 +101,9 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             (Cim, 2.0, "naslov obrasca tovarnog lista", new Regex(@"(?i)(?:frachtbrief\s+cim|lettre\s+de\s+voiture\s+cim|consignment\s+note\s+cim|tovarni\s+list\s+cim|cim\s+ta[sş][iı]ma|list\s+przewozowy|fuvarlev[ée]l|scrisoare\s+de\s+tr[aă]sur[aă])")),
             (Cuv, 2.0, "naslov kolskog lista (CUV)", new Regex(@"(?i)(?:wagenbrief\s+cuv|wagon\s+note|lettre\s+wagon\s+cuv|kolski\s+list|колски\s+лист)")),
         };
+
+        /// <summary>Ime fajla obrasca KP: „K200“, „K-200 S-2078“, „Kol65“, „K65Bosna“, „KOL-65“ (ne „K2000“, ne „SK200“).</summary>
+        internal static readonly Regex ImeK200 = new Regex(@"(?i)(?<![a-z\d])k(?:ol)?\s?-?\s?(?:200|65)(?!\d)", RegexOptions.Compiled);
 
         private static readonly Regex R62 = new Regex(@"(?<!\d)\d{2}\s?\d{5}(?:\s?-\s?\d)?\s+\d{4}\s+\d{4,8}(?!\d)", RegexOptions.Compiled);
 
@@ -148,13 +151,19 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             if (!string.IsNullOrEmpty(u.ApiVrsta) && u.ApiSigurnost > 0)
             {
                 var ka = KlasaApiVrste(u.ApiVrsta);
-                if (ka != Ostalo) Dodaj(ka, 2.0 * Math.Min(1, u.ApiSigurnost), "API: " + Skrati(u.ApiVrsta, 40) + " (" + u.ApiSigurnost.ToString("0.00", CultureInfo.InvariantCulture) + ")");
+                // v3.5.0 (S1, 1703 „DAE .pdf“): sigurna vrsta API-ja (≥ 0,95, citat sa strane) je jača od pretpostavke čitača „kopija lista bez naslova“
+                if (ka != Ostalo) Dodaj(ka, (u.ApiSigurnost >= 0.95 ? 2.5 : 2.0) * Math.Min(1, u.ApiSigurnost), "API: " + Skrati(u.ApiVrsta, 40) + " (" + u.ApiSigurnost.ToString("0.00", CultureInfo.InvariantCulture) + ")");
             }
 
             // 5) slika bez teksta (potpis, fotografija bez sadržaja dokumenta)
             var reci = Regex.Matches(tekst, @"\p{L}{3,}").Count;
             // (samo fotografija/slika – sken PDF-a sa malo pročitanog teksta je nepročitan dokument, ne „slika“)
             if (u.Format == "slika" && reci < 15 && zbir.Count == 0) Dodaj(Slika, 1.5, "slika sa " + reci + " reči");
+
+            // 5a) v3.5.0 (S1, 1608/3102 „Kol65.pdf“, „K200Bosna.pdf“, „K200.xlsx“): obrazac KP K-200/KOL-65 se prepoznaje po imenu fajla – sadržaj je
+            // spisak kola (CIT 23 znaci), a klasa je uža (interni obrazac KP); utiče samo na klasu (SigurnoNijeList traži razlog u zaglavlju ili API)
+            if (ImeK200.IsMatch(System.IO.Path.GetFileNameWithoutExtension(u.Fajl ?? "")) && !Listovi.Contains(KlasaTipa(u.TipPravila, razlogPr)))
+                Dodaj(K200, 4.0, "ime fajla: obrazac KP K-200/KOL-65");
 
             // 6) slabi znaci: ime fajla i naslov maila (najviše SlabZnak, nikad presudni)
             foreach (var (izvor, s) in new[] { ("ime fajla", u.Fajl ?? ""), ("naslov maila", u.NaslovMaila ?? "") })
