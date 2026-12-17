@@ -113,6 +113,7 @@ Dodatno: filter dozvola alata se nikad ne zaobilazi drugim putem (C#, PowerShell
 - Pre ponovne obrade koja nije deo zadatka – obrazloži; u zadacima sa punom kontrolom pokreći sam.
 - Kada nešto nije jasno: izaberi rešenje najbliže pravilima, zapiši ga u izveštaj („Odluke koje sam doneo sam“) i nastavi.
 - PowerShell skripte u repou su bez slova sa kvačicama (PS 5.1 čita .ps1 bez BOM-a kao ANSI).
+- **Pravilo o prozorima (17.12., bez izuzetka):** automatski klik, kucanje i slike ekrana samo u prozorima koje je Claude pokrenuo u tom razgovoru; pre svake radnje proveriti ID procesa (i da prozor pripada tom procesu). Nikad u drugim prozorima: browseri koje nije otvorio, Saobracaj koji nije pokrenuo, prozori drugog Claude Code razgovora. Pretraga UI Automation-om uvek počinje od prozora sopstvenog procesa, nikad od korena radne površine. (Razlog: 17.12. je jedan klik greškom pogodio prozor „KP web – Brave” drugog razgovora.)
 
 ## 5. Odluke korisnika (hronološki, najvažnije)
 
