@@ -1,7 +1,7 @@
 # 009 – Saobracaj: objava turnusa zaposlenima, odobravanje zahteva za izmenu smene i odsustvo sa obaveštenjima
 
 Datum: 17.12.2026.
-Status: **u radu** (Faza 0)
+Status: **u radu** (Faza 2)
 Repo: **Saobracaj**, folder **`C:\Users\Stefan\source\repos\Saobracaj_mobile`**, grana **`mobile`**.
 Par sa: **kPrevozKP 009** (drugi Claude Code). On pravi tabele `planiranje.Mobile_*`, API i mobilni modul, i dopunjuje ugovor.
 
@@ -148,10 +148,32 @@ Zaključak: `ES_PASSWORD` je već bio postavljen, ali Windows ne odbija `WM_GETT
 - `MainP.NoviIzgled.cs`: dijalog lozinke za Ponude i Cenovnik koristi `PoljeLozinke` (menjam `MainP` u Fazi 3). Ostala polja sa `UseSystemPasswordChar` su u formama koje ova dorada ne dira (Dokumenta: zarade, finansije); forme Turnusi i `frmSlobodniDani` nemaju polja za lozinku.
 - Provera na pravoj formi prijave (moj Saobracaj, PID proveren): upisan probni tekst `WM_SETTEXT`-om, pa iz drugog procesa: `Name = 'Lozinka'`, `Value` odbijen, `WM_GETTEXT = ''`. Da prijava i dalje čita lozinku, potvrđuje prijava u Fazi 5.
 
-## Testiranje
+### Faza 1: analiza (samo čitanje)
 
-_(popunjava Claude Code)_
+**Plan turnusa** (`planiranje.OP_TurnusPlanDan`, jedan red po radniku i danu; `Planiranje\Podaci\TurnusPlanRepo*.cs`, `Pravila\TurnusPlan.cs`):
+- Generator (`TurnusPlanRepo.Generisi` / `Dopuni`, forma Turnusi → Generisanje) računa dan ciklusa iz datuma početka grupe (`OP_TurnusStanica`) i pomaka radnika (`OP_OsobljePlan.TurnusPomak`, izmene u `OP_TurnusPomakPromena`) i pravi redove za **tekući i sledeći mesec**. Generator piše samo redove sa `PromenioUloga = 'G'` i `Status = 'P'`; ručne ne dira.
+- Svaka izmena reda prvo kopira stari red u `OP_TurnusPlanDanIstorija` (`Radnja`, `Promenio`, `Promenjeno`, `Uloga`, `Razlog`, `Forma`). Istoriju pišu i generator (preračun, brisanje) i potvrda smene, pa „promenjen dan” za objavu nije svaki red istorije (vidi Fazu 2).
+- Smene u `OP_Smena` (izvor `TURNUS`) se usklađuju posle svake izmene (`UpisiSmenuIzPlana`).
 
-## Otvorena pitanja
+**Tipovi dana** (`OP_TurnusPlanDan.Tip`, `TurnusStavke.NazivTipa`): `D` dnevna, `N` noćna, `S` slobodan, `K` kod kuće, `R` odmor iz noćne, `O` ostalo (i dan „dan ili noć” čija podrazumevana varijanta nije radna). `I` („dan ili noć”) je tip **pravila dana**, ne dana: dan dobija `D` ili `N` po varijanti `A`/`B` (`Varijanta`). Smena = `D`/`N` sa `Od`/`Do` i bez `Odsustvo`.
+**Statusi:** `P` planirano, `V` potvrđeno (zaključan dan dok se potvrda ne skine), `X` otkazano. **Uloga** (`PromenioUloga`): `G` generator, `P` planer, `R` radnik (ručna izmena „traži radnik”).
+**Odsustvo u danu** (`OP_TurnusPlanDan.Odsustvo`): `GO`, `SD`, `LP`, `BO`, `OS`, `SL` (slava), `IL`/`IP` (istekao lekarski / periodični). Dan zadržava sadržaj turnusa (ciklus teče), ali nema smenu.
 
-_(popunjava Claude Code)_
+**Zaključani dani** (`TurnusPlan.Otkljucan`, `TurnusPlanRepo.ProveriOtkljucan` / `ProveriMenjiv`): prošli dan nikad (i okidač `TR_OP_TurnusPlanDan_ProsliDani` u bazi); današnji dan samo dok smena nije počela i **uz razlog** (≥ 3 znaka, inače `RazlogPotrebanException`); potvrđen dan (`V`) ne dok se potvrda ne skine.
+
+**Ručna izmena „samo ovaj dan”** = `TurnusPlanRepo.PromeniTip(deSifra, [dan], praviloDanID, varijanta, blok: false, uloga, napomena, sada)` (forma Turnusi, desni klik „Promeni u →” → pravilo → „traži planer” / „traži radnik”):
+- dan dobija pravilo dana (tip i vreme), `Status = 'P'`, ulogu `P` ili `R`; pozicija u ciklusu ostaje; odsustvo se ponovo računa; smena u `OP_Smena` se usklađuje;
+- istorija sa razlogom i formom iz okvira `IzmenaPlana.U(forma, razlog, …)` (`Forma` je `nvarchar(30)`).
+- **Kratak odmor (`TURNUS_MIN_ODMOR_H`, 12 h) ručna izmena turnusa ne proverava**; proverava ga samo gantogram taskova (`frmOPGanttTaskova.KratakOdmor`, meko pravilo uz potvrdu). Za odobravanje zahteva ću istu proveru (odmor do prethodne i sledeće smene u planu) dodati kao potvrdu planera.
+
+**Odsustva** (`OP_064`, `TurnusPlanRepo.Odsustva.cs`, `Forme\OdsustvoTok.cs`):
+- `SacuvajOdsustvo` upisuje `planiranje.OP_Odsustvo` (`Vrsta` GODISNJI/SLOBODAN/LEKARSKI/BOLOVANJE/OSTALO, `OdobrioDeSifra`) + istoriju, pa `PrimeniNaPlan`: preračun redova generatora od danas, a ručni dani dobijaju oznaku samo posle potvrde (`CekaPotvrdu` + lista; `OdsustvoTok.Sacuvaj` pita „Označiti ih kao odsustvo?”); ručne smene (`OP_Smena` ≠ TURNUS) se samo navode.
+- Provera preklapanja (`TurnusPlan.ProveriOdsustvo`) odbija unos koji se preklapa sa **potvrđenim** odsustvom iz bilo kog izvora pogleda.
+- **Pogled `planiranje.OP_vOdsustvoPlan` (OP_065) već sadrži izvor `ZAHTEV` = `dbo.EvidencijaZahteva`**: `Status 2` → potvrđeno (blokira smenu), `0` → zahtevano (vidi se šrafirano, ne blokira), `1` se ne vidi; zahtev koji se preklapa sa godišnjim iz kadrovske (`DopustStavke`) se ne ponavlja. „Osveži odsustva” (`UskladiOdsustva`) ga primenjuje na redove generatora; ručne dane samo navodi.
+
+**`frmSlobodniDani` i `dbo.EvidencijaZahteva`:**
+- Status: **0 = novo (čeka), 1 = odbijeno, 2 = odobreno**. `VrstaZahtevaID` (`EvidencujaZahtevaVrsta`): **1 = slobodni dani → `SD` (SLOBODAN), 2 = godišnji odmor → `GO` (GODISNJI)**, ostalo → `OS` (isto mapiranje kao pogled OP_065).
+- „Odobri” / „Odbij”: provera da je prijavljeni korisnik (`Korisnici.DeSifra`) `Delavci.DeOdobrava` zaposlenog, pa `InsertSlobodniDani.UpdSlobodniDani` → `dbo.UpdateEvidencijaZahteva(@ID, @Napomena, @Odobrio, @Status)` (samo `UPDATE` napomene, odobravaoca i statusa) u sopstvenoj vezi i transakciji. Posle odobrenja pita „Potrebno je da evidentirate GO i izdate rešenje?” i otvara `frmEvidencijaGodišnjihOdmora` (kadrovska evidencija).
+- `dbo.InsertNotifikacije` ne vraća ID (`MAX(ID) + 1` u proceduri).
+
+**Test nalozi:** `stefan.o` = 298 (`DeOdobrava` = 131), `panta` = 131 (`DeOdobrava` = 2). 298 ima turnus 29, matična stanica 41, plan od 16.12.2026. do 31.01.2027. (47 dana). Tabele iz ugovora (odeljak 10) postoje u bazi i prazne su.
