@@ -122,7 +122,7 @@ namespace Saobracaj.Planiranje.Forme
             return true;
         }
 
-        private static string Izvestaj(RezultatOdsustva r)
+        internal static string Izvestaj(RezultatOdsustva r)
         {
             var l = new List<string> { r.Opis + "." };
             l.Add("Plan od danas: preračunato dana generatora " + r.Preracunato +

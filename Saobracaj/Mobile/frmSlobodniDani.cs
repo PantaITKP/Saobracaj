@@ -1,4 +1,5 @@
 ﻿using System;
+using Saobracaj.Planiranje.Podaci;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Data;
@@ -230,7 +231,7 @@ namespace Saobracaj.Mobile
             }
         }
 
-        private void metroButton2_Click(object sender, EventArgs e)
+        private async void metroButton2_Click(object sender, EventArgs e)
         {
             int RegistrovaniKorisnik = Convert.ToInt32(cboZaposleni.SelectedValue);
 
@@ -245,8 +246,17 @@ namespace Saobracaj.Mobile
             
             }
 
-            InsertSlobodniDani ins = new InsertSlobodniDani();
-            ins.UpdSlobodniDani(Convert.ToInt32(txtID.Text), txtNapomena.Text, Convert.ToInt32(cboZaposleni.SelectedValue), 2);
+            ZahtevOdsustva mobilni = MobilniZahtev(Convert.ToInt32(txtID.Text));
+            if (mobilni != null)
+            {
+                // Mobile 009 Faza 4: odluka + obaveštenje zaposlenom + odsustvo u turnusu.
+                if (!await OdobriMobilno(mobilni, txtNapomena.Text, RegistrovaniKorisnik)) return;
+            }
+            else
+            {
+                InsertSlobodniDani ins = new InsertSlobodniDani();
+                ins.UpdSlobodniDani(Convert.ToInt32(txtID.Text), txtNapomena.Text, Convert.ToInt32(cboZaposleni.SelectedValue), 2);
+            }
 
             DialogResult dialogResult = MessageBox.Show("Potrebno je da evidentirate GO i izdate rеšenje?", "Unos godisnjeg odmora", MessageBoxButtons.YesNo);
             if (dialogResult == DialogResult.Yes)
@@ -288,7 +298,7 @@ namespace Saobracaj.Mobile
             }
         }
 
-        private void metroButton3_Click(object sender, EventArgs e)
+        private async void metroButton3_Click(object sender, EventArgs e)
         {
             InsertSlobodniDani ins = new InsertSlobodniDani();
 
@@ -304,6 +314,13 @@ namespace Saobracaj.Mobile
                 MessageBox.Show("Niste nadredjeni i ne možete odbiti odmor");
                 return;
 
+            }
+            ZahtevOdsustva mobilni = MobilniZahtev(Convert.ToInt32(txtID.Text));
+            if (mobilni != null)
+            {
+                // Mobile 009 Faza 4: odbijanje sa razlogom + obaveštenje zaposlenom.
+                await OdbijMobilno(mobilni, txtNapomena.Text, RegistrovaniKorisnik);
+                return;
             }
             ins.UpdSlobodniDani(Convert.ToInt32(txtID.Text), txtNapomena.Text, Convert.ToInt32(cboZaposleni.SelectedValue), 1);
         }

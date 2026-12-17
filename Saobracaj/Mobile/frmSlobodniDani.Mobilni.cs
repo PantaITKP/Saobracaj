@@ -1,9 +1,16 @@
 using System;
 using System.Data;
+using System.Linq;
+using System.Threading.Tasks;
+using Saobracaj.Agenti_jobs;
+using Saobracaj.Planiranje.Forme;
+using Saobracaj.Planiranje.Podaci;
+using Saobracaj.Planiranje.Pravila;
 
 namespace Saobracaj.Mobile
 {
-    // Dorada mobile 009: otvaranje na zahtevu iz Windows obaveštenja OdsustvoZahtev (kp://odsustvo-zahtev/<ID>).
+    // Dorada mobile 009: otvaranje na zahtevu iz Windows obaveštenja OdsustvoZahtev (kp://odsustvo-zahtev/<ID>)
+    // i Faza 4 – odluka o zahtevu upisuje odsustvo u turnus i javlja je zaposlenom (OdsustvoOdgovor). Samo kad je KpServer uključen.
     public partial class frmSlobodniDani
     {
         private int? trazeniZahtev;
@@ -30,6 +37,109 @@ namespace Saobracaj.Mobile
                 tabela.PonistiFiltere();
                 tabela.Izaberi(zahtevId);
             }
+        }
+
+        // Novi tok važi kada je server uključen; u test režimu (KpServer:TestSamoZaposleni) samo za navedene zaposlene, ostali idu starim putem.
+        private ZahtevOdsustva MobilniZahtev(int zahtevId)
+        {
+            if (!MobilniTurnus.Ukljuceno) return null;
+            ZahtevOdsustva z = MobilniTurnus.ZahtevOdsustvaPoId(zahtevId);
+            return z != null && MobilniTurnus.Dozvoljen(z.Zaposleni) ? z : null;
+        }
+
+        private static string NazivZahteva(ZahtevOdsustva z)
+        {
+            return (string.IsNullOrWhiteSpace(z.Radnik) ? "Zaposleni " + z.Zaposleni : z.Radnik) + ", " + z.Opis + " (zahtev #" + z.ID + ")";
+        }
+
+        // Odobri: provera plana (preklapanje, ručni dani, smene koje se ukidaju) pre bilo kakvog upisa, pa odluka + obaveštenje u jednoj
+        // transakciji, pa odsustvo u turnus u drugoj. true = odobreno (posle toga ide dosadašnja evidencija GO).
+        private async Task<bool> OdobriMobilno(ZahtevOdsustva z, string napomena, int odobrio)
+        {
+            if (z.Status == 2) { EkranOP.Poruka(this, "Zahtev #" + z.ID + " je već odobren."); return false; }
+            string naziv = NazivZahteva(z);
+            TurnusPlanRepo.ProbaOdsustvaZahteva p = null;
+            await EkranOP.Ucitaj(this, () => TurnusPlanRepo.ProbaOdobrenogZahteva(z.ID, z.Zaposleni, z.Kod, z.Od, z.Do, DateTime.Now), x => p = x);
+            if (p == null) return false;
+            if (!string.IsNullOrEmpty(p.Preklapanje) &&
+                !EkranOP.Potvrdi(this, naziv + ":\n\n" + p.Preklapanje + "\n\nIpak odobriti?"))
+                return false;
+            if (p.Rucni.Count > 0)
+            {
+                string lista = string.Join("\n", p.Rucni.Take(25).Select(x => "  " + x.Datum.ToString("ddd dd.MM.", MobilniTurnus.Srpski) + "  " + x.Tekst + " (" + x.Opis + ") → " +
+                                                                              (x.NovaOznaka == null ? "bez odsustva" : TurnusPlan.NazivOdsustva(x.NovaOznaka))).ToArray()) +
+                               (p.Rucni.Count > 25 ? "\n  … još " + (p.Rucni.Count - 25) : "");
+                if (!EkranOP.Potvrdi(this, naziv + ": odsustvo pada na ručno menjane dane plana (planer / radnik / potvrđeno):\n\n" + lista +
+                                           "\n\nOznačiti ih kao odsustvo? Smena tog dana se uklanja (ručna smena u OP_Smena se ne dira), a sadržaj dana ostaje u istoriji. " +
+                                           "„Ne“ = zahtev se ne odobrava."))
+                    return false;
+            }
+            string smene = p.Smene.Count == 0 ? "U planu nema smena koje se ukidaju." :
+                           "Smene koje se ukidaju:\n  " + string.Join("\n  ", p.Smene.Take(25).ToArray()) + (p.Smene.Count > 25 ? "\n  … još " + (p.Smene.Count - 25) : "");
+            if (!EkranOP.Potvrdi(this, "Odobriti: " + naziv + "?\n\n" + smene + "\n\nZaposleni dobija obaveštenje na telefonu."))
+                return false;
+
+            RezultatOdlukeOdsustva odluka = null;
+            await EkranOP.Ucitaj(this, () => MobilniTurnus.OdluciOdsustvo(z.ID, 2, napomena, odobrio, null), x => odluka = x);
+            if (odluka == null) return false;
+
+            string opis = "Odobren zahtev #" + z.ID + ": " + TurnusPlan.NazivOdsustva(z.Kod) + " " + Period(z);
+            await UpisiUTurnus(z, opis, "je ODOBREN", odluka);
+            RefreshDataGrid();
+            return true;
+        }
+
+        // Odbij: obavezna napomena za zaposlenog (ide u obaveštenje i u napomenu zahteva).
+        private async Task<bool> OdbijMobilno(ZahtevOdsustva z, string napomena, int odobrio)
+        {
+            if (z.Status == 1) { EkranOP.Poruka(this, "Zahtev #" + z.ID + " je već odbijen."); return false; }
+            string razlog = (napomena ?? "").Trim();
+            if (razlog.Length < 3)
+                razlog = DijalogRazloga.Pitaj(this, Font, "Odbij zahtev #" + z.ID, "Razlog odbijanja (vidi ga zaposleni):");
+            if (razlog == null || razlog.Trim().Length < 3)
+            {
+                if (razlog != null) EkranOP.Poruka(this, "Razlog odbijanja je obavezan (najmanje 3 znaka).");
+                return false;
+            }
+            razlog = razlog.Trim();
+            if (!EkranOP.Potvrdi(this, "Odbiti: " + NazivZahteva(z) + "?\n\nRazlog: " + razlog + "\n\nZaposleni dobija obaveštenje na telefonu."))
+                return false;
+            RezultatOdlukeOdsustva odluka = null;
+            await EkranOP.Ucitaj(this, () => MobilniTurnus.OdluciOdsustvo(z.ID, 1, razlog, odobrio, razlog), x => odluka = x);
+            if (odluka == null) return false;
+            if (z.Status == 2)   // ranije odobren: pogled ga više ne vidi, pa se plan perioda vraća na turnus
+                await UpisiUTurnus(z, "Odbijen ranije odobren zahtev #" + z.ID + ": " + TurnusPlan.NazivOdsustva(z.Kod) + " " + Period(z), "je ODBIJEN", odluka);
+            else
+                EkranOP.Poruka(this, "Zahtev #" + z.ID + " je odbijen. " + odluka.Javljeno);
+            RefreshDataGrid();
+            return true;
+        }
+
+        private static string Period(ZahtevOdsustva z)
+        {
+            return z.Od.ToString("dd.MM.") + (z.Do.Date != z.Od.Date ? "–" + z.Do.ToString("dd.MM.") : "");
+        }
+
+        // Plan turnusa posle odluke, u sopstvenoj transakciji (TurnusPlanRepo.PrimeniOdobrenZahtev, uloga planer, istorija sa opisom).
+        // Ako ne uspe, odluka ostaje upisana i javljena – korisnik dobija jasnu poruku da odsustvo unese ručno.
+        private async Task UpisiUTurnus(ZahtevOdsustva z, string opis, string stanje, RezultatOdlukeOdsustva odluka)
+        {
+            RezultatOdsustva plan = null;
+            Exception greska = null;
+            UseWaitCursor = true;
+            try { plan = await Task.Run(() => TurnusPlanRepo.PrimeniOdobrenZahtev(z.Zaposleni, z.Od, z.Do, opis, TurnusPlan.UlogaPlaner, DateTime.Now)); }
+            catch (Exception ex) { greska = ex; }
+            finally { UseWaitCursor = false; }
+            if (IsDisposed) return;
+            if (greska != null)
+            {
+                OperationalDiagnostics.Write("Mobilni turnus: zahtev odsustva " + z.ID + " – turnus nije izmenjen: " + greska.Message);
+                EkranOP.Poruka(this, "Zahtev #" + z.ID + " " + stanje + ". " + odluka.Javljeno + "\n\nTurnus NIJE izmenjen: " + greska.Message +
+                                     "\n\nIzmenite odsustvo ručno (Turnusi → Odsustva) ili pokušajte ponovo kasnije.");
+                return;
+            }
+            ObavestenjePlana.Javi(z.Zaposleni);
+            EkranOP.Poruka(this, "Zahtev #" + z.ID + " " + stanje + ". " + odluka.Javljeno + "\n\n" + OdsustvoTok.Izvestaj(plan));
         }
     }
 }

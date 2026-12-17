@@ -220,6 +220,20 @@ Ugovor (odeljak 10) je pročitan pre ove faze; tabele `planiranje.Mobile_TurnusO
   - vrste turnusa i zahteva su „važne” (ostaju na ekranu, ugovor 10.5).
 - `Mobile\frmSlobodniDani.Mobilni.cs` (novo): otvaranje na zahtevu (`frmSlobodniDani(korisnik, zahtevId)`, `IzaberiZahtev`).
 
+### Faza 4: slobodni dani / godišnji (frmSlobodniDani)
+
+Novi tok važi samo uz `KpServer:Enabled = true` (u test režimu samo za zaposlene iz `KpServer:TestSamoZaposleni`); inače dugmad rade kao do sada. Provera nadređenog (`Delavci.DeOdobrava`) je ostala ista.
+
+- **Odobri:**
+  1. pre bilo kakvog upisa `TurnusPlanRepo.ProbaOdobrenogZahteva` (samo čitanje): preklapanje sa drugim odsustvom (upozorenje i potvrda), ručno menjani dani (ista lista i ista potvrda kao `OdsustvoTok`; „Ne” = zahtev se ne odobrava) i spisak smena koje se ukidaju;
+  2. završna potvrda;
+  3. `MobilniTurnus.OdluciOdsustvo` u **jednoj transakciji**: `dbo.UpdateEvidencijaZahteva` (status 2, `Odobrio` = odobravalac, napomena sa forme), `UPDATE planiranje.Mobile_ZahtevOdsustvaObavestenje … WHERE ZahtevID = @id AND OdlukaJavljena IS NULL`, i samo ako je promenjen tačno jedan red `OdsustvoOdgovor` kroz `dbo.InsertNotifikacije` („Zahtev za godišnji odmor od 05.01. do 09.01. je odobren.”, `kp://odsustvo-zahtev/<ID>`), pa `OdlukaNotifikacijaID`. Zahtev bez reda u toj tabeli (stari, nije stigao preko servera) se odobri bez obaveštenja, uz poruku;
+  4. posle toga, u **posebnoj transakciji**, `TurnusPlanRepo.PrimeniOdobrenZahtev` (uloga planer, istorija sa opisom „Odobren zahtev #<ID>: Godišnji odmor 05.01.–09.01.”): dani generatora se preračunavaju, ručni dani dobijaju oznaku, smene tih dana se uklanjaju (vidi Otvorena pitanja 3). Ako ovo ne uspe, odobrenje ostaje i javljeno je, a planer dobija poruku da odsustvo unese ručno;
+  5. zatim, kao do sada, pitanje za evidenciju GO i rešenje.
+- **Odbij:** razlog je obavezan (napomena sa forme ili `DijalogRazloga`, najmanje 3 znaka); isti tok bez provere plana, poruka „… je odbijen: <razlog>”. Ako je zahtev ranije bio odobren, plan perioda se vraća na turnus istim putem (`PrimeniOdobrenZahtev`).
+- `Planiranje\Podaci\MobilniTurnusRepo.Odsustva.cs` (novo): `ZahtevOdsustvaPoId`, `OdluciOdsustvo`; tekst „slobodan dan 05.01.” / „slobodne dane od … do …” / „godišnji odmor od … do …” po `VrstaZahtevaID`.
+- `OdsustvoTok.Izvestaj` je postao `internal` (isti izveštaj o preračunu posle odobrenja).
+
 ## Testiranje
 
 _(popunjava Claude Code)_
