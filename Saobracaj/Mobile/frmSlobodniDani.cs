@@ -153,6 +153,7 @@ namespace Saobracaj.Mobile
             var ds = new DataSet();
             dataAdapter.Fill(ds);
             tabela.Prikazi(ds.Tables[0], RedZaIzbor());
+            PosleOsvezavanja();   // 012: otvaranje na zahtevu – polja i poruka „Zahtev je već rešen.”
         }
 
         private void frmSlobodniDani_Load(object sender, EventArgs e)
@@ -257,6 +258,9 @@ namespace Saobracaj.Mobile
                 InsertSlobodniDani ins = new InsertSlobodniDani();
                 ins.UpdSlobodniDani(Convert.ToInt32(txtID.Text), txtNapomena.Text, Convert.ToInt32(cboZaposleni.SelectedValue), 2);
             }
+
+            // 012 B: za slobodan dan (VrstaZahtevaID = 1) nema ponude za GO i rešenje o godišnjem; ostalo kao do sada.
+            if (JeSlobodanDan(Convert.ToInt32(txtID.Text))) return;
 
             DialogResult dialogResult = MessageBox.Show("Potrebno je da evidentirate GO i izdate rеšenje?", "Unos godisnjeg odmora", MessageBoxButtons.YesNo);
             if (dialogResult == DialogResult.Yes)

@@ -3,6 +3,7 @@ using System.Data;
 using System.Linq;
 using System.Threading.Tasks;
 using Saobracaj.Agenti_jobs;
+using Saobracaj.KpKlijent;
 using Saobracaj.Planiranje.Forme;
 using Saobracaj.Planiranje.Podaci;
 using Saobracaj.Planiranje.Pravila;
@@ -21,12 +22,74 @@ namespace Saobracaj.Mobile
             trazeniZahtev = zahtevId;
         }
 
+        private int? otvorenNaZahtevu;   // 012: zahtev na kom je forma upravo otvorena (posle tabela.Prikazi → PosleIzboraZahteva)
+
         // Red za izbor posle osvežavanja: traženi zahtev (jednom), inače dosadašnji izbor.
         private int? RedZaIzbor()
         {
             int? r = trazeniZahtev ?? tabela.Izabran;
+            otvorenNaZahtevu = trazeniZahtev;
             trazeniZahtev = null;
             return r;
+        }
+
+        // Poziva RefreshDataGrid posle tabela.Prikazi.
+        private void PosleOsvezavanja()
+        {
+            if (!otvorenNaZahtevu.HasValue) return;
+            int id = otvorenNaZahtevu.Value;
+            otvorenNaZahtevu = null;
+            var _ = PosleIzboraZahteva(id);
+        }
+
+        // 012: forma otvorena na zahtevu (zvonce „Otvori zahtev” ili Windows obaveštenje).
+        //  - Izbor reda iz koda ne javlja RedIzabran (samo izbor korisnika), pa se „Zahtev ID” i napomena pune ovde – inače bi
+        //    „Odobri” / „Odbij” radili bez ID-ja (greška iz 009).
+        //  - Zahtev koji je već rešen: red je izabran (lista prikazuje i status), uz poruku „Zahtev je već rešen.”.
+        private async Task PosleIzboraZahteva(int zahtevId)
+        {
+            if (IsDisposed) return;
+            PopuniPolja(zahtevId);
+            ZahtevOdsustva z = null;
+            try { z = await Task.Run(() => MobilniTurnus.ZahtevOdsustvaPoId(zahtevId)); }
+            catch (Exception ex) { OperationalDiagnostics.Write("Zahtev odsustva " + zahtevId + ": " + ex.Message); return; }
+            if (IsDisposed) return;
+            if (z == null) { EkranOP.Poruka(this, "Zahtev #" + zahtevId + " ne postoji."); return; }
+            if (z.Status == 0) return;
+            EkranOP.Poruka(this, "Zahtev je već rešen.\n\n" + NazivZahteva(z) + ": " + (z.Status == 2 ? "odobren" : z.Status == 1 ? "odbijen" : "status " + z.Status) + ".");
+        }
+
+        // Syncfusion tabela pri prvom prikazu forme gubi izbor napravljen iz koda (SelectedRecords prazan, iako je red tekući),
+        // pa se polja pune iz podataka, a izbor se ponavlja kada je forma prikazana (Odobri / Odbij čitaju izabran red).
+        private void PopuniPolja(int zahtevId)
+        {
+            DataRow red = tabela.IzabranRed;
+            if (red == null || red.IsNull("ID") || Convert.ToInt32(red["ID"]) != zahtevId)
+                red = tabela.Tabela == null ? null : tabela.Tabela.AsEnumerable().FirstOrDefault(r => !r.IsNull("ID") && Convert.ToInt32(r["ID"]) == zahtevId);
+            if (red == null) return;
+            txtID.Text = red["ID"].ToString();
+            txtNapomena.Text = red["Napomena"].ToString();
+            if (tabela.IzabranRed == null && IsHandleCreated)
+                BeginInvoke(new Action(() =>
+                {
+                    if (IsDisposed || tabela.IzabranRed != null) return;
+                    tabela.Izaberi(zahtevId);
+                }));
+        }
+
+        // 012 B: ponuda „Potrebno je da evidentirate GO i izdate rešenje?” ne važi za slobodan dan (VrstaZahtevaID = 1).
+        private static bool JeSlobodanDan(int zahtevId)
+        {
+            try
+            {
+                ZahtevOdsustva z = MobilniTurnus.ZahtevOdsustvaPoId(zahtevId);
+                return z != null && z.VrstaZahtevaID == 1;
+            }
+            catch (Exception ex)
+            {
+                OperationalDiagnostics.Write("Vrsta zahteva " + zahtevId + ": " + ex.Message);
+                return false;   // ne zna se vrsta – ponuda ostaje kao do sada
+            }
         }
 
         internal void IzaberiZahtev(int zahtevId)
@@ -36,7 +99,7 @@ namespace Saobracaj.Mobile
             if (tabela.Izabran != zahtevId)
             {
                 tabela.PonistiFiltere();
-                tabela.Izaberi(zahtevId);
+                if (tabela.Izaberi(zahtevId)) PopuniPolja(zahtevId);
             }
         }
 
@@ -87,6 +150,7 @@ namespace Saobracaj.Mobile
             string opis = "Odobren zahtev #" + z.ID + ": " + TurnusPlan.NazivOdsustva(z.Kod) + " " + Period(z);
             await UpisiUTurnus(z, opis, "je ODOBREN", odluka, true, odobrio);
             RefreshDataGrid();
+            KpUgradjeniProzor.OsveziObavestenja();   // 012: server zatvara obaveštenje rešenog zahteva pri učitavanju liste
             return true;
         }
 
@@ -114,6 +178,7 @@ namespace Saobracaj.Mobile
             else
                 EkranOP.Poruka(this, "Zahtev #" + z.ID + " je odbijen. " + odluka.Javljeno);
             RefreshDataGrid();
+            KpUgradjeniProzor.OsveziObavestenja();   // 012
             return true;
         }
 

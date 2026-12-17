@@ -44,6 +44,10 @@ namespace Saobracaj.KpKlijent
 
         public static Icon IkonaProzora { get; set; }
 
+        // 012: „Otvori zahtev” na /embed/obavestenja (kp-open-request { vrsta: "odsustvo" | "turnus", id }).
+        // Saobracaj otvara svoju formu za odlučivanje na tom zahtevu: (vrsta malim slovima, ID zahteva) → true = obrađeno.
+        public static Func<string, int, bool> OtvoriZahtev;
+
         private KpUgradjeniProzor(KpVrstaProzora vrsta)
         {
             this.vrsta = vrsta;
@@ -174,6 +178,48 @@ namespace Saobracaj.KpKlijent
                 p.Close();
             }
             Otvoreni.Clear();
+        }
+
+        // 012: posle odluke o zahtevu u Saobracaju – otvoren /embed/obavestenja osvežava listu (kp-refresh, 3.2).
+        // Server pri učitavanju liste sam zatvara obaveštenje rešenog zahteva; Saobracaj ništa ne označava kao pročitano.
+        public static void OsveziObavestenja()
+        {
+            KpUgradjeniProzor p;
+            if (!Otvoreni.TryGetValue(KpVrstaProzora.Obavestenja, out p) || p.IsDisposed) return;
+            if (!p.spreman || p.pregledac == null || p.pregledac.CoreWebView2 == null) return;
+            try
+            {
+                p.pregledac.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new { type = "kp-refresh" }));
+                KpLog.Zapisi("Obavestenja osvezena posle odluke (kp-refresh).");
+            }
+            catch (Exception ex) { KpLog.Zapisi("kp-refresh: " + KpLog.Opis(ex)); }
+        }
+
+        // 012: kp-open-request { type, vrsta, id, notificationId } – vrsta i id na vrhu poruke (kPrevozKP 012, kp-embed-notifications.js).
+        // Rezerva: ugnježden objekat (data / payload / zahtev / request), ako se oblik u ugovoru promeni. id može biti broj ili tekst sa brojem.
+        internal static bool CitajZahtev(JsonElement r, out string vrsta, out int id)
+        {
+            vrsta = null;
+            id = 0;
+            if (r.ValueKind != JsonValueKind.Object) return false;
+            if (CitajZahtevIz(r, out vrsta, out id)) return true;
+            foreach (string ime in new[] { "data", "payload", "zahtev", "request" })
+            {
+                JsonElement u;
+                if (r.TryGetProperty(ime, out u) && u.ValueKind == JsonValueKind.Object && CitajZahtevIz(u, out vrsta, out id)) return true;
+            }
+            return false;
+        }
+
+        private static bool CitajZahtevIz(JsonElement r, out string vrsta, out int id)
+        {
+            id = 0;
+            vrsta = (Tekst(r, "vrsta") ?? "").Trim().ToLowerInvariant();
+            if (vrsta != "odsustvo" && vrsta != "turnus") return false;
+            JsonElement v;
+            if (!r.TryGetProperty("id", out v)) return false;
+            if (v.ValueKind == JsonValueKind.Number) return v.TryGetInt32(out id) && id > 0;
+            return v.ValueKind == JsonValueKind.String && int.TryParse(v.GetString().Trim(), out id) && id > 0;
         }
 
         // Klik na Windows obaveštenje dok je prozor otvoren: poruka stranici (3.2), bez novog koda.
@@ -344,6 +390,16 @@ namespace Saobracaj.KpKlijent
                         case "kp-notifications-unread":
                             KpSesija.Instanca.PostaviBrojeve(null, Broj(r, "unread"));
                             break;
+                        case "kp-open-request":
+                            {
+                                string zv;
+                                int zid;
+                                if (!CitajZahtev(r, out zv, out zid)) { KpLog.Zapisi("kp-open-request bez ispravne vrste ili ID-ja."); break; }
+                                KpLog.Zapisi("kp-open-request: " + zv + " #" + zid);
+                                Func<string, int, bool> otvori = OtvoriZahtev;
+                                if (otvori == null || !otvori(zv, zid)) KpLog.Zapisi("kp-open-request: forma nije otvorena (Saobracaj bez glavnog prozora).");
+                                break;
+                            }
                         case "kp-auth-expired":
                             // Najviše jednom u 30 s (zaštita od petlje, 3.3); inače ostaje stranica „Sesija je istekla”.
                             if (DateTime.UtcNow - poslednjaObnova < RazmakObnove)

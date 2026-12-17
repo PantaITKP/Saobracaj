@@ -154,12 +154,27 @@ namespace Saobracaj.Planiranje.Forme
             lblIzbor.Text = s ? MobilniTurnus.PorukaSlobodanDan + " Zahtev može samo da se odbije („Odbij…”)." : "";
         }
 
+        // 012: zahtev otvoren iz zvonceta („Otvori zahtev”) ili Windows obaveštenja koji više ne čeka – lista ima samo zahteve na čekanju,
+        // pa se rešen zahtev prikazuje ispod spiska (zaposleni, dan, promena, status) uz poruku „Zahtev je već rešen.”.
         private async Task JaviZaNepostojeci(int id)
         {
             ZahtevSmene z = null;
             await EkranOP.Ucitaj(this, () => MobilniTurnus.ZahtevPoId(id), x => z = x);
+            if (IsDisposed) return;
             if (z == null) EkranOP.Poruka(this, "Zahtev #" + id + " ne postoji.");
-            else if (z.Status != 'C') EkranOP.Poruka(this, "Zahtev #" + id + " (" + z.Zaposleni + ", " + z.Datum.ToString("dd.MM.") + ") više ne čeka: " + NazivStatusa(z.Status) + ".");
+            else if (z.Status == 'C' && cbPrikaz.SelectedIndex != 1)
+            {
+                // Čeka, ali primalac je drugi planer: prikaz „Svi koji čekaju” i izbor tog zahteva.
+                trazeni = id;
+                cbPrikaz.SelectedIndex = 1;
+            }
+            else if (z.Status != 'C')
+            {
+                string opis = "Zahtev #" + id + ": " + z.Zaposleni + ", " + z.Datum.ToString("ddd dd.MM.yyyy.", MobilniTurnus.Srpski) + ", " +
+                              z.TrenutnaTekst + " → " + z.TrazenaTekst + " – " + NazivStatusa(z.Status) + ".";
+                lblIzbor.Text = "Zahtev je već rešen. " + opis;
+                EkranOP.Poruka(this, "Zahtev je već rešen.\n\n" + opis);
+            }
         }
 
         private static string NazivStatusa(char s)
@@ -234,6 +249,7 @@ namespace Saobracaj.Planiranje.Forme
                 await EkranOP.Ucitaj(this, () => MobilniTurnus.Odluci(z.ID, true, izbor, null, sada), x => rez = x);
                 ObavestenjePlana.Javi(z.DeSifra);
                 await Osvezi();
+                KpUgradjeniProzor.OsveziObavestenja();   // 012: server zatvara obaveštenje rešenog zahteva pri učitavanju liste
                 if (rez != null) EkranOP.Poruka(this, rez.Opis);
             }
             finally { radi = false; }
@@ -254,6 +270,7 @@ namespace Saobracaj.Planiranje.Forme
                 RezultatOdluke rez = null;
                 await EkranOP.Ucitaj(this, () => MobilniTurnus.Odluci(z.ID, false, null, napomena, DateTime.Now), x => rez = x);
                 await Osvezi();
+                KpUgradjeniProzor.OsveziObavestenja();   // 012
                 if (rez != null) EkranOP.Poruka(this, rez.Opis);
             }
             finally { radi = false; }

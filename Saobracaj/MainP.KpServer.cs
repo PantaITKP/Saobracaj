@@ -26,9 +26,14 @@ namespace Saobracaj
             RasporediKpIkonice();
             // 009: klik na obaveštenje TurnusZahtev / OdsustvoZahtev otvara formu u Saobracaju (odluka se donosi ovde).
             KpWindowsObavestenja.OtvoriUSaobracaju = OtvoriObavestenjeUSaobracaju;
+            // 012: „Otvori zahtev” u ugrađenim obaveštenjima (kp-open-request) otvara istu formu kao klik na Windows obaveštenje.
+            KpUgradjeniProzor.OtvoriZahtev = OtvoriZahtevIzZvonceta;
             FormClosed += (s, e) =>
             {
-                KpWindowsObavestenja.OtvoriUSaobracaju = null;
+                if (KpWindowsObavestenja.OtvoriUSaobracaju == (Func<int, string, bool>)OtvoriObavestenjeUSaobracaju)
+                    KpWindowsObavestenja.OtvoriUSaobracaju = null;
+                if (KpUgradjeniProzor.OtvoriZahtev == (Func<string, int, bool>)OtvoriZahtevIzZvonceta)
+                    KpUgradjeniProzor.OtvoriZahtev = null;
                 kpIkonice.Dispose();
                 KpSesija.Instanca.Zatvoren(this);
             };
@@ -57,6 +62,18 @@ namespace Saobracaj
             if (!nova.Pravo) { nova.Dispose(); return; }
             var forma = OtvoriUnutar(nova) as Mobile.frmSlobodniDani;
             if (forma != null && forma != nova) forma.IzaberiZahtev(zahtevId);
+        }
+
+        // 012: kp-open-request { vrsta: "odsustvo" | "turnus", id } – forma za odlučivanje na tom zahtevu, ispred ugrađenog prozora.
+        private bool OtvoriZahtevIzZvonceta(string vrsta, int zahtevId)
+        {
+            if (IsDisposed) return false;
+            if (vrsta != "turnus" && vrsta != "odsustvo") return false;
+            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+            Activate();
+            if (vrsta == "turnus") OtvoriZahtevSmene(zahtevId);
+            else OtvoriZahtevOdsustva(zahtevId);
+            return true;
         }
 
         // Putanja obaveštenja se čita iz dbo.Notifikacije (događaj notifications je ne nosi, ugovor 4.1); nepoznata putanja → ugrađeni prozor.

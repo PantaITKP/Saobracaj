@@ -17,10 +17,10 @@ Dorade su u `Mobile/Claude/0nn_*.md` (zadatak, izmene, testiranje, otvorena pita
 2. Pokrenuti SQL skripte planiranja koje dorade traže, redom, ako već nisu: `OP_078_Odsustvo_iz_zahteva.sql` (010),
    `OP_079_Odsustvo_iz_zahteva_pun_DOPUST.sql` (011).
 3. Test obaveštenja (`dbo.Notifikacije` sa „[TEST]”) i test zahteve (napomena „[TEST]”) ukloniti po spisku iz odeljaka
-   „Testiranje” dorada 009, 010 i 011 – to radi korisnik, ne Claude. Posebno:
+   „Testiranje” dorada 009, 010, 011 i 012 – to radi korisnik, ne Claude. Posebno:
    - zahtevi za izmenu smene sa slobodnim danom (`planiranje.Mobile_TurnusZahtev` #1 – povučen, #2 – odobren, dan 27.01.2027
      u planu je „Slobodan” bez reda u `OP_Odsustvo`) – od 011 se slobodan dan traži samo kroz zahtev za odsustvo;
-   - test odsustva iz zahteva (`planiranje.OP_Odsustvo` sa napomenom „Zahtev #6382 …” i „Zahtev #6386”, 298) brišu se
+   - test odsustva iz zahteva (`planiranje.OP_Odsustvo` sa napomenom „Zahtev #6382 …”, „Zahtev #6386” i „Zahtev #6387” (012), 298) brišu se
      odlukom o zahtevu („Odbij” naknadno u „Mobilni obrada”), ne na Osoblju;
    - dan plana 8992 (298, 18.01.2027, pravilo 15 „12h dan ili noć”): na Turnusima desni klik → „Vrati na plan”,
      kada kPrevozKP završi ručnu proveru forme sa varijantama.
