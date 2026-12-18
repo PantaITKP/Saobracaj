@@ -496,6 +496,10 @@ namespace Saobracaj.Agent.CimProvera.Tests
             var f = StranaIzTeksta("COMMERCIAL INVOICE\nInvoice No 1214343709\nRechnung\nTotal amount EUR 12.500,00\nPayment terms 30 days");
             Assert.AreEqual(TipDokumenta.Faktura, citac.TipStrane(f, "Invoice.pdf"), "faktura bez carinarnice i MRN ostaje faktura");
             Assert.AreEqual(Saobracaj.Agent.CimProvera.Citanje.Klasifikator.Dozvola, Saobracaj.Agent.CimProvera.Citanje.Klasifikator.KlasaApiVrste("InRail approval for simplified consignment note"));
+            // R-L575: r9 „MRN : 26SK526402637204B7“ navodi carinski dokument (X22 bez lažne GREŠKE)
+            Assert.IsTrue(Saobracaj.Agent.CimProvera.Pravila.Provere.R9MrnBroj("Prílohy - Beilagen / výkaz vozňov / EUR 1 : D 383873 / MRN : 26SK526402637204B7"));
+            Assert.IsFalse(Saobracaj.Agent.CimProvera.Pravila.Provere.R9MrnBroj("MRN / Faktura 2412000001"), "natpis MRN bez broja nije navod");
+            Assert.IsFalse(Saobracaj.Agent.CimProvera.Pravila.Provere.R9MrnBroj("Spisak kola CIT 23"));
         }
 
         /// <summary>R-E134: TCDD str. 3 – lažno r29 „nedostaje datum“ („Lüleburgaz … 10.11.2026“). r29 sa datumom, bez R29.</summary>
