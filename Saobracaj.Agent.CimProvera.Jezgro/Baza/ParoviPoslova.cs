@@ -26,7 +26,20 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 .Select(BrojKolaUic.Cifre).Where(x => x.Length == 12).Distinct().ToList();
 
         /// <summary>Glavna stanica (OP_Stanice.DuplikatOd) – duplikat i glavna stanica su ista Stanica2.</summary>
-        private int? GlavnaStanica(int? id) => Cvor(id.HasValue && sif != null && sif.Duplikati.TryGetValue(id.Value, out var g) ? g : id);
+        private int? GlavnaStanica(int? id)
+        {
+            var c = Cvor(id.HasValue && sif != null && sif.Duplikati.TryGetValue(id.Value, out var g) ? g : id);
+            return sif != null ? Cvor(sif.CvorZaPoredjenje(c)) : c;   // v3.6.0 (A6a, C2.3): Niš = Niš ranžirna, dupli red istog naziva i države
+        }
+
+        /// <summary>v3.6.0 (A6a): dve različite stanice istog čvora (Niš / Niš ranžirna) – tekst za INTERNO uz par; inače null.</summary>
+        private string RazliciteStaniceIstogCvora(int? a, int? b)
+        {
+            if (!a.HasValue || !b.HasValue || a == b || Cvor(a) == Cvor(b) || GlavnaStanica(a) != GlavnaStanica(b)) return null;
+            if (sif != null && sif.Duplikati.TryGetValue(a.Value, out var da) && da == b) return null;
+            string Ime(int x) => sif?.Stanice.FirstOrDefault(s => s.Id == x)?.Opis ?? x.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return "Stanica2 dolaska " + Ime(a.Value) + " (" + a + ") i odlaska " + Ime(b.Value) + " (" + b + ") su isti čvor za par (v3.6.0 A6a) – stanice posla nisu menjane, proveriti";
+        }
 
         /// <summary>v3.3.5 (B10, odluka 2.12., R-L228): Bor (OP_Stanice 55) i Bor teretna (56) su isti čvor za Stanica2 i spajanje – upisuje se 56.</summary>
         internal const int BorStanica = 55, BorTeretna = 56;
@@ -48,6 +61,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
             public DateTime? DatumPoslednji;
             /// <summary>v3.4.0 (A13, odluka 16.12. t. 8): utovarno mesto pravca ove grupe (UtovarnoMesto1ID / 2ID, OP_932) – glavna stanica; null kada nije upisano.</summary>
             public int? Um;
+            /// <summary>v3.6.0 (A16 N43): „ex &lt;voz&gt;“ odlaska iz napomene posla („ex voza: Budamar Coal 21“).</summary>
+            public List<string> Ex = new List<string>();
         }
 
         private PosaoZaPar CitajZaPar(int id)
@@ -61,7 +76,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
             var p = new PosaoZaPar
             {
                 Id = id, Grupa = g, St2 = GlavnaStanica(I("Stanica2ID")), Ponuda = Convert.ToString(r["BrojPonude"] is DBNull ? "" : r["BrojPonude"] ?? "").Trim(),
-                Ref = r["Referenca"] as string ?? "", Najava = I("NajavaID1").HasValue || I("NajavaID2").HasValue,
+                Ref = r["Referenca"] as string ?? "", Najava = I("NajavaID1").HasValue || I("NajavaID2").HasValue, Ex = ExIzNapomene(r.TryGetValue("Napomena", out var nap0) ? nap0 as string : null),
                 // v3.3.7 (K28, 1933): znak para „primalac dolaska = pošiljalac odlaska“ samo sa stvarnim primaocem (r4) – PredajePartneruID nije primalac
                 Primalac1 = I("PrimalacID1"), Posiljalac2 = I("PosiljalacID2"),
             };
@@ -752,7 +767,7 @@ WHERE d.Primljeno IS NOT NULL AND (d.ID IN (SELECT t.DokumentID FROM planiranje.
             var vreme = DateTime.Now.ToString("dd.MM.yyyy HH:mm", CultureInfo.InvariantCulture);
             Izvrsi("DELETE FROM planiranje.tmpJobsPolje WHERE JobID = @d AND TeretnicaID IS NULL AND Kolona LIKE 'TL:%'", "@d", drop);
             Izvrsi("UPDATE planiranje.tmpJobs SET StanjeGrupe1 = @s, StanjeGrupe2 = @s, KljucPosiljke = CASE WHEN KljucPosiljke IS NULL THEN NULL ELSE LEFT(N'PRIPOJEN ' + CAST(@k AS nvarchar(12)) + N': ' + KljucPosiljke, 200) END,"
-                   + " Napomena = LEFT(@n + CASE WHEN ISNULL(Napomena, N'') = N'' THEN N'' ELSE NCHAR(10) + Napomena END, 2000)"
+                   + " Napomena = LEFT(@n + CASE WHEN ISNULL(Napomena, N'') = N'' THEN N'' ELSE NCHAR(10) + Napomena END, " + duz.Max("tmpJobs", "Napomena") + ")"
                    + (ImaKolonu("tmpJobs", "PripojenPoslu") ? ", PripojenPoslu = @k" : "") + ", Izmenjeno = SYSDATETIME(), Izmenio = @kor WHERE ID = @d",
                 "@s", StanjePripojen, "@k", keep, "@d", drop, "@n", "Pripojen poslu " + keep + ", " + vreme + " (povratak tranzita → grupa 2): " + PodaciPosla.Skrati(opis, 300), "@kor", Korisnik);
             // v3.5.0 (A4.6, N31 - 6713 -> 6315 -> 4052): poslovi ranije pripojeni poslu koji se sada pripaja idu na krajnji posao
@@ -961,6 +976,8 @@ WHERE d.Primljeno IS NOT NULL AND (d.ID IN (SELECT t.DokumentID FROM planiranje.
             var poruke = new List<string>();
             var postavi = PlanSpajanja(k, d, g, rucno, VrednostZaRazliku, poruke, napomeneKolona);
             foreach (var t in poruke) ishod.Interno.Add("Posao " + keep + " – " + t + ".");
+            if (RazliciteStaniceIstogCvora(k.TryGetValue("Stanica2ID", out var s2k) ? s2k as int? : null, d.TryGetValue("Stanica2ID", out var s2d) ? s2d as int? : null) is string ic)
+                ishod.Interno.Add("Posao " + keep + " ← " + drop + ": " + ic + ".");
             // zapisi TL i poreklo prelaze na posao koji ostaje (poreklo kolona koje se upisuju zamenjuje staro)
             foreach (var c in postavi.Keys.ToList())
                 Izvrsi("DELETE FROM planiranje.tmpJobsPolje WHERE JobID = @k AND TeretnicaID IS NULL AND Kolona = @c; UPDATE planiranje.tmpJobsPolje SET JobID = @k WHERE JobID = @d AND TeretnicaID IS NULL AND Kolona = @c",
@@ -1008,7 +1025,7 @@ WHERE d.Primljeno IS NOT NULL AND (d.ID IN (SELECT t.DokumentID FROM planiranje.
             var vreme = DateTime.Now.ToString("dd.MM.yyyy HH:mm", CultureInfo.InvariantCulture);
             Izvrsi("DELETE FROM planiranje.tmpJobsPolje WHERE JobID = @d AND TeretnicaID IS NULL AND Kolona LIKE 'TL:%'", "@d", drop);
             Izvrsi("UPDATE planiranje.tmpJobs SET StanjeGrupe1 = @s, StanjeGrupe2 = @s, KljucPosiljke = CASE WHEN KljucPosiljke IS NULL THEN NULL ELSE LEFT(N'PRIPOJEN ' + CAST(@k AS nvarchar(12)) + N': ' + KljucPosiljke, 200) END,"
-                   + " Napomena = LEFT(@n + CASE WHEN ISNULL(Napomena, N'') = N'' THEN N'' ELSE NCHAR(10) + Napomena END, 2000)"
+                   + " Napomena = LEFT(@n + CASE WHEN ISNULL(Napomena, N'') = N'' THEN N'' ELSE NCHAR(10) + Napomena END, " + duz.Max("tmpJobs", "Napomena") + ")"
                    + (ImaKolonu("tmpJobs", "PripojenPoslu") ? ", PripojenPoslu = @k" : "") + ", Izmenjeno = SYSDATETIME(), Izmenio = @kor WHERE ID = @d",
                 "@s", StanjePripojen, "@k", keep, "@d", drop, "@n", "Pripojen poslu " + keep + ", " + vreme + " (grupa " + g + "): " + PodaciPosla.Skrati(opis, 300), "@kor", Korisnik);
             // v3.5.0 (A4.6, N31 - 6713 -> 6315 -> 4052): poslovi ranije pripojeni poslu koji se sada pripaja idu na krajnji posao

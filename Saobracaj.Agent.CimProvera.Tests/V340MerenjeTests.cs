@@ -177,7 +177,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
             StringAssert.Contains(md, "| # | pokazatelj | od početka | juče |");
             StringAssert.Contains(md, "| M1 | ručno izmenjeno (% upisanih) | 50.0 % |");
             StringAssert.Contains(md, "## M1 – polja upisana / prazna / ručno izmenjena");
-            StringAssert.Contains(md, "| polje | ukupno | upisano | prazno | ručno | % ručno |");
+            StringAssert.Contains(md, "| polje | ukupno | upisano | prazno | prazno po pravilu | prazno bez razloga (%) | ručno | % ručno |");
             StringAssert.Contains(md, "| M11 | uslov za Live");
             StringAssert.Contains(md, "nema podataka (zlatni skup segmenata)");
             Assert.AreEqual("–", Merenje.Broj(null, "broj")); Assert.AreEqual("12.5 s", Merenje.Broj(12.5, "s")); Assert.AreEqual("3", Merenje.Broj(3, "broj"));

@@ -195,6 +195,7 @@ namespace Saobracaj.Common
                     P(cmd, "@Prevozna", SqlDbType.TinyInt, t.Prevozna);
                     P(cmd, "@RN", SqlDbType.Int, t.RN);
                     P(cmd, "@Carinska", SqlDbType.Int, t.Carinska);
+                    DuzineDbo.Prilagodi(cmd, "Teretnica");   // v3.6.0 (T1): tekst na dužinu kolone dbo
                     cmd.ExecuteNonQuery();
                 }
                 int id;
@@ -250,6 +251,7 @@ namespace Saobracaj.Common
                         P(cmd, "@Izvozna", SqlDbType.Int, s.Izvozna);
                         P(cmd, "@RID", SqlDbType.NVarChar, s.RID ?? "", 30);
                         P(cmd, "@Dokument", SqlDbType.NVarChar, s.Dokument ?? "", 20);
+                        DuzineDbo.Prilagodi(cmd, "TeretnicaStavke");   // v3.6.0 (T1)
                         cmd.ExecuteNonQuery();
                     }
 

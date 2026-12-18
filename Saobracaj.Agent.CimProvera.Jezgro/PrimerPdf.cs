@@ -161,10 +161,16 @@ namespace Saobracaj.Agent.CimProvera
                                 strane.Add(Oznaci(bmp, en, null));
                             }
                         }
-                    foreach (var s in strane) rez.Strane.Add(Png(s));
-                    rez.Pdf = Pdf(strane, 85);
-                    if (rez.Pdf.Length > MaxBajtova) rez.Pdf = Pdf(strane, 60);
-                    if (rez.Pdf.Length > MaxBajtova) { rez.Pdf = null; rez.Razlog = "greska"; rez.Greska = "PDF primer je veći od 5 MB"; }
+                    // v3.6.0 A15: strane sa nalazima (strane lista bez ispravki i napomena se izostavljaju samo kada PDF ne staje u 5 MB)
+                    var saNalazima = new List<bool>();
+                    for (int i = 0; i < strane.Count; i++) saNalazima.Add(i >= rez.PoListu.Count || rez.PoListu[i].ispravki + rez.PoListu[i].napomena > 0);
+                    rez.Pdf = PdfUGranici(strane, saNalazima, out var izostavljeno, out var opisKoraka);
+                    if (rez.Pdf == null) { rez.Razlog = "prevelik"; rez.Greska = "PDF primer je veći od 5 MB i posle smanjenja slika (" + opisKoraka + ")"; }
+                    else
+                    {
+                        for (int i = 0; i < strane.Count; i++) if (!izostavljeno.Contains(i)) rez.Strane.Add(Png(strane[i]));
+                        if (opisKoraka != null) rez.Interno.Add("PDF primer smanjen da stane u 5 MB (" + opisKoraka + ")");
+                    }
                 }
                 finally { foreach (var s in strane) s.Dispose(); }
             }
@@ -866,8 +872,33 @@ namespace Saobracaj.Agent.CimProvera
             }
         }
 
-        /// <summary>Strane kao slike (JPEG) u PDF, širina A4 (595 pt), visina po razmeri strane.</summary>
-        private static byte[] Pdf(List<Bitmap> strane, long kvalitet)
+        /// <summary>
+        /// v3.6.0 A15: PDF primera do <see cref="MaxBajtova"/>: kvalitet 85 → 60 → slike umanjene na 1240 px (≈150 dpi A4) →
+        /// 1000 px kvalitet 50 → samo strane sa nalazima. null kada ni poslednji korak ne staje (mail ide bez priloga, WARN).
+        /// </summary>
+        internal static byte[] PdfUGranici(List<Bitmap> strane, IList<bool> saNalazima, out HashSet<int> izostavljeno, out string opis, long max = MaxBajtova)
+        {
+            izostavljeno = new HashSet<int>(); opis = null;
+            var pdf = Pdf(strane, 85);
+            if (pdf.Length <= max) return pdf;
+            pdf = Pdf(strane, 60); opis = "JPEG 60";
+            if (pdf.Length <= max) return pdf;
+            pdf = Pdf(strane, 60, 1240); opis = "JPEG 60, širina 1240 px";
+            if (pdf.Length <= max) return pdf;
+            pdf = Pdf(strane, 50, 1000); opis = "JPEG 50, širina 1000 px";
+            if (pdf.Length <= max) return pdf;
+            var samo = Enumerable.Range(0, strane.Count).Where(i => saNalazima == null || i >= saNalazima.Count || saNalazima[i]).ToList();
+            if (samo.Count > 0 && samo.Count < strane.Count)
+            {
+                pdf = Pdf(samo.Select(i => strane[i]).ToList(), 50, 1000);
+                opis = "JPEG 50, širina 1000 px, samo strane sa nalazima (" + samo.Count + " od " + strane.Count + ")";
+                if (pdf.Length <= max) { foreach (var i in Enumerable.Range(0, strane.Count).Except(samo)) izostavljeno.Add(i); return pdf; }
+            }
+            return null;
+        }
+
+        /// <summary>Strane kao slike (JPEG) u PDF, širina A4 (595 pt), visina po razmeri strane. v3.6.0 A15: maxSirina umanjuje sliku.</summary>
+        private static byte[] Pdf(List<Bitmap> strane, long kvalitet, int maxSirina = 0)
         {
             using (var b = new UglyToad.PdfPig.Writer.PdfDocumentBuilder())
             {
@@ -875,7 +906,10 @@ namespace Saobracaj.Agent.CimProvera
                 {
                     double w = 595, h = 595.0 * s.Height / s.Width;
                     var str = b.AddPage(w, h);
-                    str.AddJpeg(Jpeg(s, kvalitet), new UglyToad.PdfPig.Core.PdfRectangle(0, 0, w, h));
+                    if (maxSirina > 0 && s.Width > maxSirina)
+                        using (var m = new Bitmap(s, maxSirina, Math.Max(1, (int)Math.Round((double)s.Height * maxSirina / s.Width))))
+                            str.AddJpeg(Jpeg(m, kvalitet), new UglyToad.PdfPig.Core.PdfRectangle(0, 0, w, h));
+                    else str.AddJpeg(Jpeg(s, kvalitet), new UglyToad.PdfPig.Core.PdfRectangle(0, 0, w, h));
                 }
                 b.DocumentInformation.Title = "Primer ispravnog tovarnog lista";
                 b.DocumentInformation.Producer = "CimProvera – Kombinovani prevoz d.o.o.";

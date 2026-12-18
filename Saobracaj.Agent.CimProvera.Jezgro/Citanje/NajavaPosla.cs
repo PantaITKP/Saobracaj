@@ -65,7 +65,8 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             ("odgovor", new Regex(@"\b(datum sat i broj vlaka|date time and train number)\b")),
         };
 
-        private static readonly Regex Datum = new Regex(@"(?<d>\d{1,2})\.\s?(?<mo>\d{1,2})\.\s?(?<g>\d{4})\.?(?:\s*(?:u\s*)?(?<h>\d{1,2})[:.](?<mi>\d{2}))?");
+        // v3.6.0 (A17 N46, UID 4136 SŽ „22. 12. 26 10:00“): dvocifrena godina samo uz sat posle nje
+        private static readonly Regex Datum = new Regex(@"(?<d>\d{1,2})\.\s?(?<mo>\d{1,2})\.\s?(?<g>\d{4}|\d{2}(?=\s+\d{1,2}[:.]\d{2}(?!\d)))\.?(?:\s*(?:u\s*)?(?<h>\d{1,2})[:.](?<mi>\d{2}))?");
 
         /// <summary>Otkaz najave („otkaz najave“, „train cancellation“, „Zugkündigung“, „storno“).</summary>
         internal static bool JeOtkaz(string tekst) =>
@@ -154,14 +155,16 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         /// v3.5.0 (A4.1, UID 3880): tekst Word/PDF formulara sa kolonama razdvojenim sa 3+ razmaka ili tabom („OTPREMNI KOLODVOR   STATION OF DESPATCH   Polesella“)
         /// → redovi „natpis | … | vrednost“ kao kod Excel obrasca; tačkice za popunjavanje („…….“) se uklanjaju.
         /// </summary>
-        internal static string KoloneUTabelu(string tekst)
+        // v3.6.0 (A17 N46, UID 4136 SŽ: „destination station  Novi Sad ranžirna“, „handover station \u2009Šid“): dvaRazmaka – kolone razdvojene i sa 2 razmaka
+        // (tanki i tvrdi razmak su razmak); koristi se samo kada obično čitanje ne nađe relaciju
+        internal static string KoloneUTabelu(string tekst, bool dvaRazmaka = false)
         {
             var redovi = new List<string>();
             foreach (var r0 in (tekst ?? "").Replace("\r", "").Split('\n'))
             {
-                var r = Regex.Replace(r0, @"[.…]{2,}", " ").Trim();
+                var r = Regex.Replace(dvaRazmaka ? r0.Replace('\u2009', ' ').Replace('\u00A0', ' ').Replace('\u202F', ' ') : r0, @"[.…]{2,}", " ").Trim();
                 if (r.Length == 0) continue;
-                var delovi = Regex.Split(r, @"\t+|\s{3,}").Select(x => x.Trim()).Where(x => x.Length > 0).ToList();
+                var delovi = Regex.Split(r, dvaRazmaka ? @"\t+|\s{2,}" : @"\t+|\s{3,}").Select(x => x.Trim()).Where(x => x.Length > 0).ToList();
                 redovi.Add(delovi.Count > 1 ? string.Join(" | ", delovi) : r);
             }
             return string.Join("\n", redovi);
@@ -248,7 +251,8 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                     try
                     {
                         var sat = dm.Groups["h"].Success;
-                        s.Predaja = new DateTime(int.Parse(dm.Groups["g"].Value), int.Parse(dm.Groups["mo"].Value), int.Parse(dm.Groups["d"].Value),
+                        var god = int.Parse(dm.Groups["g"].Value); if (god < 100) god += 2000;
+                        s.Predaja = new DateTime(god, int.Parse(dm.Groups["mo"].Value), int.Parse(dm.Groups["d"].Value),
                             sat ? int.Parse(dm.Groups["h"].Value) : 0, sat ? int.Parse(dm.Groups["mi"].Value) : 0, 0);
                         s.PredajaBezSata = !sat;
                     }

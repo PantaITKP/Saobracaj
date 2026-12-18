@@ -233,7 +233,10 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                 PoznatiPodaciKp(cim, p.Kp);
                 // v2.8.4: r62 na skenu niske pouzdanosti (rukom upisana: YU DIN COMMERCE „72 / 165092 / 3212 / 162600“ pročitano kao
                 // „72 10502-2 3242 62600“) ne koristi se za odluke (KP tovarni list, ponavljanje, dosije) – „r62 nečitljiva – ručna provera“
-                var r62Procitano = R62Nepouzdana(cim) ? OznaciR62Necitljivu(cim) : null;
+                // v3.6.0 (A1, odluka korisnika): r62 sa skena koju je API pročitao i koja prolazi proveru (oblik, kontrolna cifra stanice, RICS ↔ država) je pouzdana
+                // (D3.4 pravilo 2) – samo INTERNO napomena, bez ručne provere i bez oznake „nepouzdana za odluke“
+                var r62ApiProverena = R62Nepouzdana(cim) && R62ApiProlaziProveru(cim);
+                var r62Procitano = R62Nepouzdana(cim) && !r62ApiProverena ? OznaciR62Necitljivu(cim) : null;
                 var k = new Kontekst(cim, dok, u, p);
                 var rl = new RezultatLista
                 {
@@ -379,11 +382,26 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                     Dodaj(rl.Nalazi, new Nalaz { Pravilo = "R62-NECITLJIVA", Rubrika = "62", Tezina = Tezina.Info, TezinaPravila = Tezina.Info, Tekst = tekst, Uputstvo = tekst, SamoInterno = true, Vrednost = r62Procitano, Kljuc = "r62-necitljiva" });
                     rl.ZaRucnuProveru = true;
                 }
+                if (r62ApiProverena)
+                {
+                    var t62 = u.Engleski ? "Box 62 read by API and verified (form, check digit, RICS ↔ country) – OCR was unreliable; no manual check (A1)."
+                                         : "r62 pročitana preko API-ja i prošla proveru (oblik, kontrolna cifra, RICS ↔ država) – OCR nije bio pouzdan; bez ručne provere (v3.6.0 A1).";
+                    Dodaj(rl.Nalazi, new Nalaz { Pravilo = "R62-API", Rubrika = "62", Tezina = Tezina.Info, TezinaPravila = Tezina.Info, Tekst = t62, Uputstvo = t62, SamoInterno = true, Kljuc = "r62-api" });
+                }
                 // Nečitljive rubrike: upozorenje, ne greška pošiljaoca; dokument ide na ručnu proveru.
                 foreach (var r in k.Necitljive.OrderBy(x => x, StringComparer.Ordinal))
                 {
                     // v3.0.3 (R30): kućica CIM/CUV koja nije pouzdano pročitana (bled sken, kvačica preko ivice, odsečen vrh strane) nije
                     // razlog da pošiljalac šalje novi dokument – samo INTERNO, bez ručne provere lista
+                    // v3.6.0 (A2, odluka korisnika 18.12. 08:24): r58a (pečat ugovornog prevoznika) nepouzdano pročitana na skenu – pečat neutvrđen; nalazi koji zavise
+                    // od pečata ostaju upozorenja (Overa.Nesigurno), samo INTERNO, bez ručne provere lista
+                    if (r == "58a")
+                    {
+                        var t58 = u.Engleski ? "Box 58a (carrier's stamp) not reliably readable on the scan – stamp undetermined, stamp-dependent findings stay warnings (A2)."
+                                             : "r58a (pečat prevoznika) nije pouzdano pročitana na skenu – pečat neutvrđen, nalazi koji zavise od pečata ostaju upozorenja (v3.6.0 A2).";
+                        Dodaj(rl.Nalazi, new Nalaz { Pravilo = "CITLJIVOST", Rubrika = r, Tezina = Tezina.Info, TezinaPravila = Tezina.Info, Tekst = t58, Uputstvo = t58, SamoInterno = true, Vrednost = TekstRubrike(cim, r), Kljuc = "citljivost|" + r });
+                        continue;
+                    }
                     if (r == "30")
                     {
                         var t30 = u.Engleski ? "Box 30: the CIM/CUV box is not reliably readable on the scan – not used for findings."
@@ -460,7 +478,7 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                         n.Uputstvo = n.Tekst; n.Detalj = ""; n.Primer = ""; n.Dopuna = ""; n.Pogresno = ""; n.DopunaRedovi = null;
                         n.Tezina = Tezina.Info; n.SamoInterno = true;
                         // v3.5.0 (R-L572): GREŠKA na nepouzdanoj neprioritetnoj rubrici ostaje INTERNO, bez ručne provere lista (B4); sporna (D3.4) i prioritetna – ručna provera
-                        if (sporna || Citanje.LokalniCitac.PrioritetneRubrike.Contains(rid)) rl.ZaRucnuProveru = true;
+                        if (sporna || (Citanje.LokalniCitac.PrioritetneRubrike.Contains(rid) && !BezRucneProvere.Contains(rid))) rl.ZaRucnuProveru = true;
                     }
                 }
                 E3();
@@ -528,7 +546,7 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                 Dodaj(rl.Nalazi, new Nalaz { Pravilo = "NECITLJIVO-POLJE", Rubrika = g.Key, Tezina = Tezina.Info, TezinaPravila = Tezina.Info, Tekst = tekst, Uputstvo = tekst, SamoInterno = true,
                                              Vrednost = TekstRubrike(rl.Cim, g.Key), Kljuc = "necitljivo-polje|" + g.Key });
                 // v3.5.0 (R-L572 – R-L564 nije delovala jer se ručna provera postavljala ovde): samo prioritetna rubrika (B4) šalje list na ručnu proveru
-                if (Citanje.LokalniCitac.PrioritetneRubrike.Contains(g.Key ?? "")) rl.ZaRucnuProveru = true;
+                if (Citanje.LokalniCitac.PrioritetneRubrike.Contains(g.Key ?? "") && !BezRucneProvere.Contains(g.Key ?? "")) rl.ZaRucnuProveru = true;
             }
         }
 
@@ -561,8 +579,11 @@ namespace Saobracaj.Agent.CimProvera.Pravila
             var m = System.Text.RegularExpressions.Regex.Match(tekst ?? "", @"^(?:r(\d+[a-z]?) nečitljiva – ručna provera|(?:r|Box )(\d+[a-z]?) unreadable – manual check)");
             if (!m.Success) return false;
             var id = m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value;
-            return Citanje.LokalniCitac.PrioritetneRubrike.Contains(id);
+            return Citanje.LokalniCitac.PrioritetneRubrike.Contains(id) && !BezRucneProvere.Contains(id);
         }
+
+        /// <summary>v3.6.0 (A2): prioritetne rubrike čija nečitljivost ne šalje list na ručnu proveru (r58a – pečat neutvrđen, samo INTERNO).</summary>
+        internal static readonly HashSet<string> BezRucneProvere = new HashSet<string>(StringComparer.Ordinal) { "58a" };
 
         /// <summary>v3.5.0 (R-L562): r62 daje pun ključ lista (zemlja, stanica, preduzeće, broj).</summary>
         internal static bool PunaR62(CimList c) => Ponavljanja.KljucLista(c)?.StartsWith("r62:", StringComparison.Ordinal) == true;
@@ -576,6 +597,22 @@ namespace Saobracaj.Agent.CimProvera.Pravila
         internal static bool R62Nepouzdana(CimList c) =>
             c != null && c.PouzdanostStrane > 0 && c.R62 != null && c.R62.Popunjena
             && (c.R62.Status == StatusRubrike.Necitljivo || c.R62.NepouzdanoCitanje || c.R62.PouzdanostCifara < PragR62 || (c.R62.NesigurniDelovi?.Count ?? 0) > 0);
+
+        /// <summary>
+        /// v3.6.0 (A1): r62 je pročitana preko API-ja i prolazi proveru – zemlja (UIC), stanica 5 + kontrolna cifra (Luhn), preduzeće 4 cifre čija RICS država
+        /// odgovara zemlji (1.1.3), broj otpravljanja 5–6 cifara; bez nesigurnih delova i bez spora OCR/API (D3.4).
+        /// </summary>
+        internal static bool R62ApiProlaziProveru(CimList c)
+        {
+            var r = c?.R62;
+            if (r == null || !c.ApiRubrike.Contains("62") || c.SporneRubrike.Contains("62") || (r.NesigurniDelovi?.Count ?? 0) > 0) return false;
+            string D(string x) => Regex.Replace(x ?? "", @"\D", "");
+            var z = D(r.Zemlja); var st = D(r.Stanica); var pr = D(r.Preduzece); var br = D(r.Broj);
+            if (z.Length != 2 || st.Length != 6 || pr.Length != 4 || br.Length < 5 || br.Length > 6) return false;
+            if (!Baza.PosaoIzDokumenata.R62Ispravna(r)) return false;
+            var drP = RicsKodovi.DrzavaPreduzeca(pr); var drZ = RicsKodovi.DrzavaUic(z);
+            return drP != null && drZ != null && string.Equals(drP, drZ, StringComparison.OrdinalIgnoreCase);
+        }
 
         /// <summary>Označava r62 kao nečitljivu (status; tekst ostaje za internu napomenu) i vraća ono što je agent pročitao.</summary>
         internal static string OznaciR62Necitljivu(CimList c)

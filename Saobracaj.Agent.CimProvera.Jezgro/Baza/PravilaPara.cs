@@ -34,6 +34,10 @@ namespace Saobracaj.Agent.CimProvera.Baza
         public DateTime? DatumPoslednji;
         /// <summary>v3.3.4 (B3): dolazak „NNNE“ za koji već postoji posao sa odlaskom „NNNF“ – povratak praznih (sledeći obrt); null = nije.</summary>
         public string PovratakVoza;
+        /// <summary>v3.6.0 (A16 N43): referenca posla / lista (dolazak – „Budamar Coal 15“).</summary>
+        public string Referenca = "";
+        /// <summary>v3.6.0 (A16 N43): odlazak – oznake „ex &lt;voz&gt;“ iz r8 („ex Budamar Coal 21“): imenuju dolazak kome povratak pripada.</summary>
+        public List<string> Ex = new List<string>();
     }
 
     /// <summary>v3.3.4 (B): ocena para – znaci i sukobi po istim pravilima u oba prolaza (za vreme upisa i posle upisa maila).
@@ -132,7 +136,63 @@ namespace Saobracaj.Agent.CimProvera.Baza
             if (oba && dolRaz.HasValue && (odl.Datum.Value.Date - dolRaz.Value).TotalDays > ObrtDrugiDana)
                 o.Napomene.Add("razmak " + (odl.Datum.Value.Date - dolRaz.Value).TotalDays.ToString("0", CultureInfo.InvariantCulture) + " dana između dolaska i odlaska – proveriti");
             if (o.OdlukaKola == "razliciti" && o.Znaci.Count > 0) o.Sukobi.Add("kola " + o.OpisKola + " – kola odlučuju (različiti poslovi)");
+            // v3.6.0 (A16 N43 – 4217 „ex Budamar Coal 21“ → grupa 2 posla 3480 „Budamar Coal 15“, razmak 13 dana): oznaka „ex <voz>“ odlaska imenuje dolazak;
+            // kada se ne slaže sa referencom dolaska, par se ne pravi automatski
+            if (ExNeSlaze(odl.Ex, dol.Referenca) is string ex) o.Sukobi.Add(ex);
+            // v3.6.0 (A16 N43): razmak veći od 7 dana – automatski par samo uz skoro sva ista kola (≥ 95 %); inače predlog + INTERNO.
+            // Odluka 8.12. (#26 ukinut, K1) i potvrđeni parovi 1851 (8 dana) i 1931/4543 (13 dana) ostaju: tada je razmak napomena + INTERNO pri spajanju.
+            if (oba && dolRaz.HasValue && (odl.Datum.Value.Date - dolRaz.Value).TotalDays > MaxRazmakParaDana && o.Udeo >= 0 && o.Udeo < MinUdeoKolaZaRazmak)
+                o.Sukobi.Add("razmak " + (odl.Datum.Value.Date - dolRaz.Value).TotalDays.ToString("0", CultureInfo.InvariantCulture) + " dana > " + MaxRazmakParaDana
+                    + " između dolaska i odlaska, a ista kola " + o.OpisKola + " (< 95 %) – nema automatskog para (v3.6.0 N43), proveriti");
             return o;
+        }
+
+        /// <summary>v3.6.0 (A16 N43): napomena posla sa oznakom „ex &lt;voz&gt;“ lista (čita je noćna provera para).</summary>
+        internal const string PrefiksExVoza = "ex voza: ";
+
+        /// <summary>v3.6.0 (A16 N43): oznake „ex voza: X“ iz napomene posla.</summary>
+        internal static List<string> ExIzNapomene(string napomena) =>
+            Regex.Matches(napomena ?? "", Regex.Escape(PrefiksExVoza) + @"(?<v>[^;\r\n]{1,40})").Cast<Match>().Select(x => x.Groups["v"].Value.Trim()).Distinct().ToList();
+
+        /// <summary>v3.6.0 (A16 N43): najveći razmak dolaska i odlaska za automatski par (dana).</summary>
+        internal const int MaxRazmakParaDana = 7;
+
+        /// <summary>v3.6.0 (A16 N43): udeo istih kola uz koji razmak veći od <see cref="MaxRazmakParaDana"/> ostaje napomena (odluka 8.12., K1).</summary>
+        internal const double MinUdeoKolaZaRazmak = 0.95;
+
+        /// <summary>v3.6.0 (A16 N43): „ex Budamar Coal 21“ iz r8 → „Budamar Coal 21“; null kada r8 nema „ex“. Čista funkcija.</summary>
+        internal static string ExIzR8(string r8)
+        {
+            var m = Regex.Match(r8 ?? "", @"(?i)(?<![\p{L}\d])ex\.?\s*(?<v>[\p{L}][\p{L}\- ]{0,30}?\s*\d{1,5}[EF]?|\d{2,5}[EF]?)(?![\d])");
+            return m.Success ? Regex.Replace(m.Groups["v"].Value, @"\s+", " ").Trim() : null;
+        }
+
+        /// <summary>(reč, broj) oznake: „Budamar Coal 15“ → („COAL“, „15“), „279E“ → („“, „279“). Broj null kada ga nema.</summary>
+        private static (string rec, string broj) DeloviOznake(string t)
+        {
+            var u = Slicnost.Osnovno(t ?? "").ToUpperInvariant();
+            var m = Regex.Match(u, @"(?:(?<rec>[A-Z]{2,})[\s\-]*)?0*(?<b>\d{1,5})[EF]?\s*\.?\s*$");
+            if (!m.Success) return ("", null);
+            return (m.Groups["rec"].Value, m.Groups["b"].Value);
+        }
+
+        /// <summary>
+        /// v3.6.0 (A16 N43): sukob kada oznaka „ex X“ odlaska i referenca dolaska imaju broj (i istu reč, ako je obe imaju), a brojevi se razlikuju; null = nema sukoba
+        /// ili nije poznato. Čista funkcija.
+        /// </summary>
+        internal static string ExNeSlaze(IEnumerable<string> ex, string referencaDolaska)
+        {
+            var (rr, rb) = DeloviOznake(referencaDolaska);
+            if (rb == null) return null;
+            foreach (var e in (ex ?? Enumerable.Empty<string>()).Where(x => !string.IsNullOrWhiteSpace(x)))
+            {
+                var (er, eb) = DeloviOznake(e);
+                if (eb == null) continue;
+                if (er.Length > 0 && rr.Length > 0 && er != rr) continue;
+                if (eb == rb) return null;
+                return "odlazak „ex " + e + "“ imenuje drugi dolazak (referenca dolaska „" + referencaDolaska + "“) – nema automatskog para (v3.6.0 N43)";
+            }
+            return null;
         }
 
         /// <summary>v3.3.4 (B3): voz „NNNE“ iz zadatih brojeva za koji postoji drugi posao čija referenca je „NNNF“ (odlazak istog voza) – povratak praznih.</summary>

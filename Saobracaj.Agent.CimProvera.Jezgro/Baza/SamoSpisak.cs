@@ -89,6 +89,36 @@ namespace Saobracaj.Agent.CimProvera.Baza
         }
 
         /// <summary>
+        /// v3.6.0 (A16 N35, C1): posao (aktivan, ne pripojen) čije aktivne teretnice imaju ≥ 80 % kola spiska, kada kola spiska nisu u poslu <paramref name="osim"/>
+        /// (manje od 20 %); tačno jedan → ID, inače null.
+        /// </summary>
+        private int? PosaoAktivnihKolaSpiska(SpisakKola s, int? osim)
+        {
+            var kola = s.Kola.Select(k => BrojKolaUic.ZaTeretnicu(k.Broj)).Where(x => x.Length > 0).Distinct().ToList();
+            if (kola.Count < 2) return null;
+            var poPoslu = new Dictionary<int, HashSet<string>>();
+            foreach (var deo in Enumerable.Range(0, (kola.Count + 49) / 50).Select(i => kola.Skip(i * 50).Take(50).ToList()))
+            {
+                var arg = new List<object>();
+                for (int i = 0; i < deo.Count; i++) { arg.Add("@k" + i); arg.Add(deo[i]); }
+                foreach (var red in Kolona("SELECT CAST(t.JobID AS varchar(12)) + '|' + s.BrojKola FROM planiranje.tmpTeretnicaStavke s JOIN planiranje.tmpTeretnica t ON t.ID = s.BrojTeretnice"
+                         + " JOIN planiranje.tmpJobs j ON j.ID = t.JobID WHERE ISNULL(t.Zamenjena, 0) = 0 AND s.BrojKola IN (" + string.Join(",", Enumerable.Range(0, deo.Count).Select(i => "@k" + i)) + ")"
+                         + Iz("j") + Aktivan("j"), arg.ToArray()))
+                {
+                    var x = red.Split('|');
+                    if (x.Length < 2 || !int.TryParse(x[0], out var j)) continue;
+                    if (!poPoslu.TryGetValue(j, out var hs)) poPoslu[j] = hs = new HashSet<string>();
+                    hs.Add(x[1]);
+                }
+            }
+            // samo preusmeravanje: posao po niti / dosijeu već ima svoja (druga) kola – inače (nema posla ili posao bez kola) važi postojeće pravilo (šatl, raniji obrt)
+            if (!osim.HasValue || KolaPosla(osim.Value).Count < 2) return null;
+            if (poPoslu.TryGetValue(osim.Value, out var uOsim) && uOsim.Count >= 0.2 * kola.Count) return null;
+            var kand = poPoslu.Where(kv => kv.Key != osim && kv.Value.Count >= 0.8 * kola.Count).Select(kv => kv.Key).ToList();
+            return kand.Count == 1 ? kand[0] : (int?)null;
+        }
+
+        /// <summary>
         /// v3.3.4 (H1): posle upisa spiska kao grupe 2 posla (samo CIT 23, bez tovarnog lista u mailu) – uputna posla = uputna CIT 23 kada je uputna posla bila
         /// odredište dolaska (= Stanica2) ili prazna; ručno menjana polja se ne diraju. INTERNO obaveštenje.
         /// </summary>

@@ -122,6 +122,7 @@ namespace Saobracaj.Common
                     P(cmd, "@UputnaGr", SqlDbType.Int, n.UputnaGr);
                     P(cmd, "@Tovareno", SqlDbType.Int, n.Tovareno);
                     P(cmd, "@NapomenaPriprema", SqlDbType.NVarChar, n.NapomenaPriprema ?? "", 300);
+                    DuzineDbo.Prilagodi(cmd, "Najava");   // v3.6.0 (T1): tekst na dužinu kolone dbo
                     cmd.ExecuteNonQuery();
                 }
 
@@ -246,6 +247,7 @@ namespace Saobracaj.Common
                 P(cmd, "@DodatnoPorudzbina", SqlDbType.NVarChar, S("DodatnoPorudznina"), 500);
                 P(cmd, "@PomocniDatum", SqlDbType.DateTime, prazan);
                 P(cmd, "@PoslatMail", SqlDbType.Bit, false);
+                DuzineDbo.Prilagodi(cmd, "NajavaLog");   // v3.6.0 (T1)
                 cmd.ExecuteNonQuery();
             }
         }

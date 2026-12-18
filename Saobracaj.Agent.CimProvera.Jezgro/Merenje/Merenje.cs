@@ -72,8 +72,12 @@ namespace Saobracaj.Agent.CimProvera
             public int?[] BrojKola = new int?[3]; public decimal?[] Neto = new decimal?[3]; public decimal?[] Tara = new decimal?[3];
             public bool JePripojen => Stanje1 == Pripojen || Stanje2 == Pripojen || PripojenPoslu != null;
         }
-        internal sealed class Stavka { public int JobId; public int Grupa; public string Kola; public decimal? Neto; public decimal? Tara; public DateTime? Datum; }
-        internal sealed class Polje { public int JobId; public string Kolona; public bool Prazno; public bool Rucno; public string Izmenio; }
+        internal sealed class Stavka { public int JobId; public int Grupa; public string Kola; public decimal? Neto; public decimal? Tara; public DateTime? Datum; public int Teretnica; }
+        internal sealed class Polje { public int JobId; public string Kolona; public bool Prazno; public bool Rucno; public string Izmenio;
+            /// <summary>v3.6.0 (C2/C3): prazno po pravilu – agent je polje izričito ostavio prazno sa pouzdanošću 100 (npr. „odlazak – Stanica1 je iz grupe 1“, KP kao platilac).</summary>
+            public bool PoPravilu;
+            /// <summary>v3.6.0 (C3): prazno polje sa kandidatom (predlog platioca, partner ispod praga).</summary>
+            public bool Kandidat; }
         internal sealed class Istorija { public int? JobId; public string Razlog; public string Napomena; public string Izvor; public DateTime? Vreme; }
         internal sealed class Dogadjaj { public int? JobId; public string Tip; public DateTime? Kreirano; }
 
@@ -93,10 +97,15 @@ namespace Saobracaj.Agent.CimProvera
         {
             "SELECT j.ID, j.Kreirano, j.Izmenio, j.Izmenjeno, j.VrstaPosla, j.StanjeGrupe1, j.StanjeGrupe2, j.Stanica2ID, j.PripojenPoslu, j.BrojKola1, j.BrojKola2, j.Neto1, j.Neto2, j.Tara1, j.Tara2"
                 + " FROM planiranje.tmpJobs j WHERE " + string.Format(Probni, "j"),
-            "SELECT t.JobID, ISNULL(t.Grupa, 1), s.BrojKola, s.Neto, s.Tara, COALESCE(d.Primljeno, t.Kreirano) FROM planiranje.tmpTeretnicaStavke s"
+            "SELECT t.JobID, ISNULL(t.Grupa, 1), s.BrojKola, s.Neto, s.Tara, COALESCE(d.Primljeno, t.Kreirano), t.ID FROM planiranje.tmpTeretnicaStavke s"
                 + " JOIN planiranje.tmpTeretnica t ON t.ID = s.BrojTeretnice LEFT JOIN planiranje.tmpDokument d ON d.ID = t.DokumentID"
                 + " WHERE t.JobID IS NOT NULL AND ISNULL(t.Zamenjena, 0) = 0 AND ISNULL(s.Otkacena, 0) = 0 AND " + string.Format(Probni, "t"),
-            "SELECT p.JobID, p.Kolona, CASE WHEN p.Vrednost IS NULL OR LTRIM(RTRIM(p.Vrednost)) = '' THEN 1 ELSE 0 END, ISNULL(p.RucnoIzmenjeno, 0), p.Izmenio"
+            "SELECT p.JobID, p.Kolona, CASE WHEN p.Vrednost IS NULL OR LTRIM(RTRIM(p.Vrednost)) = '' THEN 1 ELSE 0 END, ISNULL(p.RucnoIzmenjeno, 0), p.Izmenio,"
+                // po pravilu: pouzdanost 100 / grupa; platilac – KP kao platilac (KP7-NIJE-PLATILAC), platilac druge deonice, r7 ne navodi platioca za KP deonicu
+                + " CASE WHEN ISNULL(p.Pouzdanost, 0) >= 100 OR p.Rubrika = 'grupa' OR p.Kandidati LIKE N'%KP7-NIJE-PLATILAC%' OR p.Kandidati LIKE N'%platilac druge deonice%'"
+                + " OR p.Kandidati LIKE N'%nije pronađen u r7%' OR p.Kandidati LIKE N'%naveden kao platilac%' OR p.Kandidati LIKE N'%nije naveden u r27%'"
+                + " OR p.Kandidati LIKE N'%za naplatu, ne platilac%' THEN 1 ELSE 0 END,"
+                + " CASE WHEN p.Kandidati LIKE N'%predlog platioca%' OR p.Kandidati LIKE N'%kandidat%' OR p.Kandidati LIKE N'%(0.%' OR p.Kandidati LIKE N'% [01].[0-9][0-9];%' OR p.Kandidati LIKE N'% [01].[0-9][0-9]' THEN 1 ELSE 0 END"
                 + " FROM planiranje.tmpJobsPolje p WHERE p.JobID IS NOT NULL",
             "SELECT i.JobID, i.Razlog, LEFT(i.Napomena, 200), i.Izvor, i.Vreme FROM planiranje.tmpJobsIstorija i"
                 + " WHERE i.Razlog = 'RUCNO' OR i.Napomena LIKE N'%Ispravka%' OR i.Izvor LIKE 'Ispravka%'",
@@ -131,8 +140,9 @@ namespace Saobracaj.Agent.CimProvera
                     j.BrojKola[1] = I(r, 9); j.BrojKola[2] = I(r, 10); j.Neto[1] = D(r, 11); j.Neto[2] = D(r, 12); j.Tara[1] = D(r, 13); j.Tara[2] = D(r, 14);
                     p.Poslovi.Add(j);
                 });
-                Citaj(1, r => p.Stavke.Add(new Stavka { JobId = r.GetInt32(0), Grupa = Convert.ToInt32(r.GetValue(1), Ci), Kola = NormalizujKola(S(r, 2)), Neto = D(r, 3), Tara = D(r, 4), Datum = T(r, 5) }));
-                Citaj(2, r => p.Polja.Add(new Polje { JobId = r.GetInt32(0), Kolona = S(r, 1) ?? "", Prazno = Convert.ToInt32(r.GetValue(2), Ci) == 1, Rucno = Convert.ToBoolean(r.GetValue(3), Ci), Izmenio = S(r, 4) }));
+                Citaj(1, r => p.Stavke.Add(new Stavka { JobId = r.GetInt32(0), Grupa = Convert.ToInt32(r.GetValue(1), Ci), Kola = NormalizujKola(S(r, 2)), Neto = D(r, 3), Tara = D(r, 4), Datum = T(r, 5), Teretnica = r.FieldCount > 6 && !r.IsDBNull(6) ? Convert.ToInt32(r.GetValue(6), Ci) : 0 }));
+                Citaj(2, r => p.Polja.Add(new Polje { JobId = r.GetInt32(0), Kolona = S(r, 1) ?? "", Prazno = Convert.ToInt32(r.GetValue(2), Ci) == 1, Rucno = Convert.ToBoolean(r.GetValue(3), Ci), Izmenio = S(r, 4),
+                    PoPravilu = r.FieldCount > 5 && Convert.ToInt32(r.GetValue(5), Ci) == 1, Kandidat = r.FieldCount > 6 && Convert.ToInt32(r.GetValue(6), Ci) == 1 }));
                 Citaj(3, r => p.Istorija.Add(new Istorija { JobId = I(r, 0), Razlog = S(r, 1), Napomena = S(r, 2), Izvor = S(r, 3), Vreme = T(r, 4) }));
                 Citaj(4, r => p.Dogadjaji.Add(new Dogadjaj { JobId = I(r, 0), Tip = S(r, 1), Kreirano = T(r, 2) }));
             }
@@ -190,9 +200,21 @@ namespace Saobracaj.Agent.CimProvera
               .V("ručno izmenjeno (% upisanih)", Pct(polja.Count(x => x.Rucno), Up(polja)), Pct(pJ.Count(x => x.Rucno), Up(pJ)), "%");
             var rucnoIst = p.Istorija.Where(x => x.Razlog == "RUCNO" && (x.JobId == null || poslovi.ContainsKey(x.JobId.Value))).ToList();
             m1.V("ručne izmene u istoriji (RUCNO)", rucnoIst.Count, rucnoIst.Count(x => Dan(x.Vreme, juce)));
-            m1.Kolone = new List<string> { "polje", "ukupno", "upisano", "prazno", "ručno", "% ručno" };
+            // v3.6.0 (C2/C3, tabela D): prazno po pravilu (agent izričito, pouzdanost 100) i prazno bez razloga; % bez razloga = od polja koja nisu prazna po pravilu
+            int BezRazloga(IEnumerable<Polje> l) => l.Count(x => x.Prazno && !x.PoPravilu);
+            int Merodavno(IEnumerable<Polje> l) => l.Count(x => !(x.Prazno && x.PoPravilu));
+            m1.V("prazno po pravilu", polja.Count(x => x.Prazno && x.PoPravilu), pJ.Count(x => x.Prazno && x.PoPravilu)).V("prazno bez razloga", BezRazloga(polja), BezRazloga(pJ));
+            foreach (var k in new[] { "Stanica1ID", "Stanica3ID", "PlatilacID", "Referenca", "PreuzimaOdID", "PredajeOperateruID" })
+            {
+                var pk = polja.Where(x => x.Kolona == k).ToList(); var pkJ = pJ.Where(x => x.Kolona == k).ToList();
+                m1.V(k + " prazno bez razloga (%)", Pct(BezRazloga(pk), Merodavno(pk)), pkJ.Count > 0 ? Pct(BezRazloga(pkJ), Merodavno(pkJ)) : (double?)null, "%");
+            }
+            var plBez = polja.Where(x => x.Kolona == "PlatilacID" && x.Prazno && !x.PoPravilu).ToList();
+            m1.V("PlatilacID prazno (bez pravila) sa kandidatom (%)", plBez.Count > 0 ? Pct(plBez.Count(x => x.Kandidat), plBez.Count) : (double?)null, null, "%");
+            m1.Kolone = new List<string> { "polje", "ukupno", "upisano", "prazno", "prazno po pravilu", "prazno bez razloga (%)", "ručno", "% ručno" };
             foreach (var g in polja.GroupBy(x => x.Kolona).OrderByDescending(g => g.Count(x => x.Rucno)).ThenByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal))
-                m1.Tabela.Add(new List<string> { g.Key, g.Count().ToString(Ci), Up(g).ToString(Ci), g.Count(x => x.Prazno).ToString(Ci), g.Count(x => x.Rucno).ToString(Ci), Pct(g.Count(x => x.Rucno), Up(g)).ToString("0.0", Ci) });
+                m1.Tabela.Add(new List<string> { g.Key, g.Count().ToString(Ci), Up(g).ToString(Ci), g.Count(x => x.Prazno).ToString(Ci), g.Count(x => x.Prazno && x.PoPravilu).ToString(Ci),
+                    Pct(BezRazloga(g), Merodavno(g)).ToString("0.0", Ci), g.Count(x => x.Rucno).ToString(Ci), Pct(g.Count(x => x.Rucno), Up(g)).ToString("0.0", Ci) });
             rez.Add(m1);
 
             // M2 – SQL ispravke
@@ -280,6 +302,15 @@ namespace Saobracaj.Agent.CimProvera
                 Napomena = "aktivni poslovi (nije PRIPOJEN), aktivne stavke; uključuje i kola u dva različita obrta (dva posla mogu biti ispravna) – pokazatelj trenda; „juče“ = bar jedan posao para otvoren juče" };
             m5.V("kola u 2+ aktivna posla", kolaPoslova.Count, kolaPoslova.Count(x => x.poslovi.Any(novi.Contains)))
               .V("parova poslova sa istim kolima", parovi5.Count, parovi5.Count(x => novi.Contains(x.a) || novi.Contains(x.b)));
+            // v3.6.0 (C1, D „M5 istog obrta“; N40): par teretnica dva posla, ista grupa, ista kola, a između njihovih datuma nema teretnice suprotnog smera
+            // sa tim kolima (kola nisu izašla/ušla – #11, O7) = ista kola aktivna u dva posla istog obrta (greška). „Juče“ = par u kome je bar jedna teretnica od juče.
+            var obrt = ParoviIstogObrta(stavke.Where(s => aktivni.ContainsKey(s.JobId)).ToList(), 1);
+            var obrtKola = obrt.SelectMany(x => x.kola).Distinct().ToList();
+            var obrtJ = obrt.Where(x => Dan(x.datumA, juce) || Dan(x.datumB, juce) || novi.Contains(x.a) || novi.Contains(x.b)).ToList();
+            m5.V("kola u 2 posla istog obrta", obrtKola.Count, obrtJ.SelectMany(x => x.kola).Distinct().Count())
+              .V("parova poslova istog obrta", obrt.Select(x => (x.a, x.b)).Distinct().Count(), obrtJ.Select(x => (x.a, x.b)).Distinct().Count());
+            m5.Napomena += "; istog obrta (v3.6.0): ista grupa, između datuma dve teretnice nema teretnice suprotnog smera sa tim kolima – cilj 0";
+            m5.Primeri.AddRange(obrt.Select(x => (x.a, x.b, x.g, n: x.kola.Count)).Distinct().Take(10).Select(x => "istog obrta: poslovi " + x.a + " i " + x.b + " (grupa " + x.g + ", " + x.n + " kola)"));
             m5.Primeri.AddRange(kolaPoslova.OrderByDescending(x => x.poslovi.Count).ThenBy(x => x.kola, StringComparer.Ordinal).Take(10).Select(x => "kola " + x.kola + ": poslovi " + string.Join(", ", x.poslovi)));
             rez.Add(m5);
 
@@ -315,8 +346,47 @@ namespace Saobracaj.Agent.CimProvera
             m9.V("parova duplikata", dupl.Count, dupl.Count(x => novi.Contains(x.a) || novi.Contains(x.b))).V("poslova u duplikatima", poslDupl.Count, poslDupl.Count(novi.Contains))
               .V("poslova u duplikatima (% aktivnih)", Pct(poslDupl.Count, aktivni.Count), null, "%");
             m9.Primeri.AddRange(dupl.Take(15).Select(x => "poslovi " + x.a + " i " + x.b + " (grupa " + x.g + ", " + x.isti + " istih kola, razmak " + x.dana + " dana)"));
+            // v3.6.0 (A13): duplikat istog obrta – par iz M9 (≥ 80 % istih kola) bez teretnice suprotnog smera tih kola između (šatl sa novim obrtom nije duplikat)
+            var obrt80 = ParoviIstogObrta(stavke.Where(s => aktivni.ContainsKey(s.JobId)).ToList(), 2, Prag).Select(x => (x.a, x.b)).Distinct().ToList();
+            var dupObrt = dupl.Where(x => obrt80.Contains((x.a, x.b)) || obrt80.Contains((x.b, x.a))).ToList();
+            m9.V("parova duplikata istog obrta", dupObrt.Count, dupObrt.Count(x => novi.Contains(x.a) || novi.Contains(x.b)));
+            m9.Napomena += "; istog obrta (v3.6.0): između dve grupe nema teretnice suprotnog smera sa istim kolima";
+            m9.Primeri.AddRange(dupl.Where(x => !dupObrt.Contains(x)).Take(15).Select(x => "različit obrt (nije duplikat istog obrta): " + x.a + " i " + x.b));
             rez.Add(m9);
             return rez;
+        }
+
+        /// <summary>v3.6.0 (C1/A13): parovi aktivnih teretnica dva različita posla u istoj grupi sa najmanje <paramref name="minKola"/> istih kola
+        /// (i udelom ≥ <paramref name="prag"/> manjeg skupa), kada između njihovih datuma (uključivo) nema teretnice suprotne grupe (bilo kog posla) sa većinom tih kola.
+        /// Teretnica bez datuma se smatra istim obrtom (konzervativno – bolje prijaviti nego sakriti).</summary>
+        internal static List<(int a, int b, int g, List<string> kola, DateTime? datumA, DateTime? datumB)> ParoviIstogObrta(List<Stavka> stavke, int minKola, double prag = 0)
+        {
+            var ter = stavke.Where(s => s.Kola.Length > 0 && s.Teretnica > 0 && s.Grupa >= 1 && s.Grupa <= 2).GroupBy(s => s.Teretnica)
+                .Select(g => (id: g.Key, job: g.First().JobId, grupa: g.First().Grupa, datum: g.Min(s => s.Datum), kola: new HashSet<string>(g.Select(s => s.Kola)))).ToList();
+            var poKolima = new Dictionary<string, List<int>>(StringComparer.Ordinal);
+            for (int i = 0; i < ter.Count; i++) foreach (var k in ter[i].kola) { if (!poKolima.TryGetValue(k, out var l)) poKolima[k] = l = new List<int>(); l.Add(i); }
+            var rez = new List<(int, int, int, List<string>, DateTime?, DateTime?)>();
+            var vidjeno = new HashSet<(int, int)>();
+            foreach (var l in poKolima.Values)
+                for (int x = 0; x < l.Count; x++)
+                    for (int y = x + 1; y < l.Count; y++)
+                    {
+                        var A = ter[l[x]]; var B = ter[l[y]];
+                        if (A.job == B.job || A.grupa != B.grupa) continue;
+                        if (!vidjeno.Add((Math.Min(A.id, B.id), Math.Max(A.id, B.id)))) continue;
+                        var isti = A.kola.Where(B.kola.Contains).ToList();
+                        if (isti.Count < minKola || isti.Count / (double)Math.Min(A.kola.Count, B.kola.Count) < prag) continue;
+                        bool razdvojeni = false;
+                        if (A.datum.HasValue && B.datum.HasValue)
+                        {
+                            var od = A.datum.Value < B.datum.Value ? A.datum.Value : B.datum.Value; var @do = A.datum.Value < B.datum.Value ? B.datum.Value : A.datum.Value;
+                            razdvojeni = ter.Any(t => t.grupa == 3 - A.grupa && t.datum.HasValue && t.datum.Value >= od && t.datum.Value <= @do && isti.Count(t.kola.Contains) * 2 > isti.Count);
+                        }
+                        if (razdvojeni) continue;
+                        var (a, b) = A.job < B.job ? (A, B) : (B, A);
+                        rez.Add((a.job, b.job, a.grupa, isti, a.datum, b.datum));
+                    }
+            return rez.OrderBy(r => r.Item1).ThenBy(r => r.Item2).ToList();
         }
 
         private static int BrojIz(string opis) { var m = Regex.Match(opis, @"posao (\d+)"); return m.Success ? int.Parse(m.Groups[1].Value, Ci) : 0; }
@@ -467,6 +537,27 @@ namespace Saobracaj.Agent.CimProvera
         }
 
         // ------------------------------------------------------------------------------------------------ zlatni skup (M11)
+
+        /// <summary>
+        /// v3.6.0 (A14): poslednji izlaz zlatnog skupa – među zadatim fajlovima i folderima (u folderu: zlatni_skup_*.json, i jedan nivo ispod) najnoviji po vremenu
+        /// izmene; null kada ga nema (M11 tada daje poruku „nema podataka“).
+        /// </summary>
+        internal static string PoslednjiZlatni(IEnumerable<string> mesta)
+        {
+            var kand = new List<FileInfo>();
+            foreach (var m in (mesta ?? Enumerable.Empty<string>()).Where(x => !string.IsNullOrWhiteSpace(x)))
+                try
+                {
+                    if (File.Exists(m)) kand.Add(new FileInfo(m));
+                    else if (Directory.Exists(m))
+                    {
+                        kand.AddRange(Directory.GetFiles(m, "zlatni_skup_*.json").Select(f => new FileInfo(f)));
+                        foreach (var d in Directory.GetDirectories(m)) kand.AddRange(Directory.GetFiles(d, "zlatni_skup_*.json").Select(f => new FileInfo(f)));
+                    }
+                }
+                catch (IOException) { } catch (UnauthorizedAccessException) { }
+            return kand.Where(f => !f.Name.EndsWith("_tabela.json", StringComparison.OrdinalIgnoreCase)).OrderByDescending(f => f.LastWriteTimeUtc).Select(f => f.FullName).FirstOrDefault();
+        }
 
         internal static MerenjePokazatelj IzZlatnog(string json)
         {

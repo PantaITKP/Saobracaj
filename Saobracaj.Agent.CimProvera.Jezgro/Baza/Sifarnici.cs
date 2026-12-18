@@ -105,6 +105,49 @@ namespace Saobracaj.Agent.CimProvera.Baza
         /// <summary>v3.3.0 (C2): duplikat stanice → glavna stanica (OP_Stanice.DuplikatOd) – ista Stanica2 za par poslova.</summary>
         public Dictionary<int, int> Duplikati = new Dictionary<int, int>();
 
+        /// <summary>v3.6.0 (A6a, C2.3, N34): isti čvor SAMO za poređenje (par, najava, noćna provera) – upisana stanica se ne menja.
+        /// Izvori: pravila\isti_cvor.csv (Niš 225 = Niš ranžirna 226, odluka 18.12. 08:24) i isti naziv + država u OP_Stanice (dupli red, npr. 960/1001 Portogruaro Caorle).
+        /// Vrednost = najmanji ID grupe.</summary>
+        public Dictionary<int, int> IstiCvor = new Dictionary<int, int>();
+
+        internal static string FajlIstogCvora = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory ?? "", "pravila", "isti_cvor.csv");
+
+        /// <summary>v3.6.0: čvor stanice za poređenje (null ostaje null).</summary>
+        public int? CvorZaPoredjenje(int? id) => id.HasValue && IstiCvor.TryGetValue(id.Value, out var g) ? g : id;
+
+        /// <summary>v3.6.0: grupe istog čvora – parovi iz fajla i stanice istog naziva i države; svaka grupa vodi na najmanji ID.</summary>
+        internal static Dictionary<int, int> GrupeIstogCvora(IEnumerable<(int id, string naziv, string drzava)> stanice, IEnumerable<(int a, int b)> parovi)
+        {
+            var roditelj = new Dictionary<int, int>();
+            int Koren(int x) { while (roditelj.TryGetValue(x, out var r) && r != x) x = r; return x; }
+            void Spoji(int a, int b) { var ka = Koren(a); var kb = Koren(b); if (ka == kb) return; if (ka < kb) roditelj[kb] = ka; else roditelj[ka] = kb; if (!roditelj.ContainsKey(ka)) roditelj[ka] = ka; if (!roditelj.ContainsKey(kb)) roditelj[kb] = kb; }
+            foreach (var g in stanice.Where(s => !string.IsNullOrWhiteSpace(s.naziv)).GroupBy(s => (Slicnost.Stanica(s.naziv), (s.drzava ?? "").Trim().ToUpperInvariant())))
+            {
+                var l = g.Select(s => s.id).Distinct().OrderBy(x => x).ToList();
+                for (int i = 1; i < l.Count; i++) Spoji(l[0], l[i]);
+            }
+            foreach (var (a, b) in parovi) if (a != b) Spoji(a, b);
+            var rez = new Dictionary<int, int>();
+            foreach (var k in roditelj.Keys.ToList()) rez[k] = Koren(k);   // i koren grupe (sam sebi)
+            return rez;
+        }
+
+        internal static List<(int a, int b)> ParoviIstogCvora(string fajl, Log log = null)
+        {
+            var l = new List<(int, int)>();
+            try
+            {
+                if (string.IsNullOrEmpty(fajl) || !System.IO.File.Exists(fajl)) return l;
+                foreach (var red in System.IO.File.ReadAllLines(fajl))
+                {
+                    var p = red.Split(';');
+                    if (p.Length >= 2 && int.TryParse(p[0].Trim(), out var a) && int.TryParse(p[1].Trim(), out var b) && a != b) l.Add((a, b));
+                }
+            }
+            catch (Exception ex) { log?.Upozorenje("  isti čvor (" + fajl + ") nije pročitan: " + ex.Message); }
+            return l;
+        }
+
         /// <summary>
         /// v3.1: stanice iz planiranje.OP_Stanice (samo čitanje). Duplikati (DuplikatOd) se ne nude kao poseban pogodak – njihov naziv vodi na glavnu
         /// stanicu. Granična stanica = GranicniPrelaz ili „X gr.“ (u OP_Stanice „Granicna“ znači stanicu na granici, npr. „Subotica“, ne prelaz).
@@ -198,6 +241,8 @@ FROM planiranje.OP_Stanice";
             // v3.5.0 (Q2, odluka 17.12. 08:18): kanonske stanice iz zamenljivog fajla (384, 1525 → 1572 Kukujevci - Erdevik); dbo.stanice se ne menja
             var kan = KanonskeStanice(FajlKanonskih, log);
             if (kan.Count > 0) PrimeniKanonske(s, kan);
+            // v3.6.0 (A6a, C2.3): isti čvor za poređenje – fajl + isti naziv i država
+            s.IstiCvor = GrupeIstogCvora(s.Stanice.Select(x => (x.Id, x.Opis, x.Drzava)), ParoviIstogCvora(FajlIstogCvora, log));
             // učestalost: samo čitanje postojećih tabela; bez prava (OP_913) se preskače – duplikati se tada biraju po šifri i ID-u
             try
             {

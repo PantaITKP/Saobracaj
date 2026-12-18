@@ -61,7 +61,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 if (j["E"] is DateTime eta && ImaKolonu("tmpJobs", "ETA" + smer))
                     Izvrsi("UPDATE planiranje.tmpJobs SET ETA" + smer + " = @e WHERE ID = @k AND (ETA" + smer + " IS NULL OR ETA" + smer + " > @e)", "@e", eta, "@k", jid);
                 Izvrsi("UPDATE planiranje.tmpJobs SET StanjeGrupe1 = @s, StanjeGrupe2 = @s, KljucPosiljke = CASE WHEN KljucPosiljke IS NULL THEN NULL ELSE LEFT(N'PRIPOJEN ' + CAST(@k AS nvarchar(12)) + N': ' + KljucPosiljke, 200) END,"
-                       + " Napomena = LEFT(@nap + CASE WHEN ISNULL(Napomena, N'') = N'' THEN N'' ELSE NCHAR(10) + Napomena END, 2000)"
+                       + " Napomena = LEFT(@nap + CASE WHEN ISNULL(Napomena, N'') = N'' THEN N'' ELSE NCHAR(10) + Napomena END, " + duz.Max("tmpJobs", "Napomena") + ")"
                        + (ImaKolonu("tmpJobs", "PripojenPoslu") ? ", PripojenPoslu = @k" : "") + ", Izmenjeno = SYSDATETIME(), Izmenio = @kor WHERE ID = @d",
                     "@s", StanjePripojen, "@k", jid, "@d", n, "@nap", "Pripojen poslu " + jid + ", " + vreme + ": jedan tovarni list = jedan posao (odluka 17.12. „A“, v3.5.0 A4.7)", "@kor", Korisnik);
                 PreusmeriPripojene(n, jid);
@@ -70,7 +70,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
             }
             if (opisi.Count == 0) return;
             var nap = PodaciPosla.Skrati("Pripojene najave: " + string.Join("; ", opisi) + " (v3.5.0 A4.7)", 600);
-            Izvrsi("UPDATE planiranje.tmpJobs SET Napomena = LEFT(@n + CASE WHEN ISNULL(Napomena, N'') = N'' THEN N'' ELSE NCHAR(10) + Napomena END, 2000) WHERE ID = @k", "@n", nap, "@k", jid);
+            Izvrsi("UPDATE planiranje.tmpJobs SET Napomena = LEFT(@n + CASE WHEN ISNULL(Napomena, N'') = N'' THEN N'' ELSE NCHAR(10) + Napomena END, " + duz.Max("tmpJobs", "Napomena") + ") WHERE ID = @k", "@n", nap, "@k", jid);
             Istorija(jid, null, null, null, null, null, "PAR_GRUPA", PodaciPosla.Skrati(nap, 400));
             ishod.Interno.Add("Posao " + jid + ": " + nap + " – najave su zatvorene (PRIPOJEN), nisu obrisane; proveriti.");
             ishod.SpajanjaParova.Add(jid + " ← " + string.Join(", ", najave) + " (najave, zbir)");

@@ -1,5 +1,29 @@
 ﻿# CimProvera – izmene programa
 
+## 2026-12-18/19 – 3.6.0: T1 (dužina teksta), A16/A17 (duplikati i pogrešni parovi), Faza 2 (teretnica, stanice, platilac)
+
+- **T1 (R-L576, B):** svaki upis teksta u šemu `planiranje` ide kroz `Baza\DuzineKolona` – stvarna dužina kolone iz baze (keš po koloni), skraćivanje sa „…“ i INTERNO „tekst skraćen: kolona, dužina“; dužina teksta više nikad ne poništava upis maila (8152). Radi pre i posle `OP_935_tmp_Tekst_Max.sql` (nvarchar(max), pokreće korisnik). „Prebaci u najavu“ (`Saobracaj.Common\DuzineDbo`) skraćuje tekst na dužinu dbo kolone (samo čitanje dužine).
+- **N33 (R-L577):** najava bez posla dopunjuje posao iz dokumenata iste relacije (±7 dana, isti broj kola, bruto ±2 %; tranzit – grupa 2 obrnute relacije) – upisuje se samo ETA; više kandidata → INTERNO.
+- **N34 (R-L578):** najava u niti posla nikad ne otvara nov posao (INTERNO); stanice najave i posla se porede po čvoru (Portogruaro Caorle 960 = 1001); ETA pre vremena maila → INTERNO; kasnija ETA najave zamenjuje raniju.
+- **N45 (R-L579):** najava sa jednim poznatim mestom vezuje se samo po niti ili istoj oznaci voza; inače INTERNO sa kandidatima.
+- **N43 (R-L580):** „ex <voz>“ (r8 / napomena „ex voza: …“) je sukob para kada se ne slaže sa referencom dolaska; razmak > 7 dana između dolaska i odlaska je sukob (nikad automatski par, INTERNO). Referenca iz imena fajla kada r8 nema oznaku voza.
+- **N46 (R-L582):** najava u tekstu sa kolonama razdvojenim sa dva razmaka (SŽ „Napoved vlaka“) i godinom sa dve cifre uz sat.
+- **A6a (R-L581, odluka 18.12.):** `pravila\isti_cvor.csv` (Niš 225 = Niš ranžirna 226) i isti naziv + država = isti čvor za par; Stanica2 se ne menja, INTERNO navodi obe stanice.
+- **N35 / N36 (R-L586, C1):** spisak čija su kola aktivna u teretnici drugog posla (≥ 80 %), a posao niti / lista ima svoja druga kola, ide tom poslu (INTERNO) – kola nisu aktivna u dva posla, grupa nema dve aktivne teretnice.
+- **N38 / N39 (R-L583, R-L584, čitač L71):** bugarski spisak „Опис на вагоните / Relevé des wagons“ je spisak kola (ne poleđina); Frachtbrief bez natpisa obrasca, sa platiocem i r62, a bez kola na strani je tovarni list (ne spisak).
+- **N47 (R-L585):** K-200 / KOL-65 uz listove u mailu – kola listova idu u posao lista, ostala su „deo voza bez lista“ (INTERNO), bez teretnice bez posla.
+- **N48 / N41 / N49 (R-L587):** spisak koji samo dopunjuje prazna polja je primerak (bez nove verzije teretnice); brojač teretnica u logu samo za stvarnu izmenu.
+- **C1 (invarijante):** posle upisa – aktivna teretnica bez stavki i bruto grupe ≠ zbir (tara + neto) stavki (> 0,5 % i > 0,1 t) → INTERNO sa brojkama.
+- **C3:** platilac – predlog iz ranijih poslova iste relacije (≥ 2 i ≥ 2/3, 120 dana) u `tmpJobsPolje.Kandidati` + INTERNO; PlatilacID se ne upisuje (odluka 16.12.).
+- **A1 (R-L589):** r62 sa skena koju je pročitao API i koja prolazi proveru (zemlja, stanica, preduzeće, broj, kontrolna cifra, RICS država) → samo INTERNO „R62-API“, bez ručne provere.
+- **A2 (R-L590, odluka korisnika):** pečat r58a ispod 0,75 → samo INTERNO „pečat neutvrđen“; nalazi zavisni od pečata ostaju upozorenja; r58a ne stavlja list na ručnu proveru.
+- **A4 (R-L591):** carinska strana pročitana API-jem ≥ 0,95 ne ide na ručnu proveru.
+- **A13 (R-L594):** tovarni list natovarenih kola sa drugim ključem pošiljke, a istom relacijom, brojem kola i sve tri mase (±0,01 t) kao jedan aktivan posao = nova verzija tog posla (INTERNO), nov posao se ne otvara (5815 = 1735; SQL A).
+- **C2 (R-L592):** granica iz susedne granične stanice u prevoznom putu (r50 / r13 / r57, `granicni_prelazi.csv`, cela reč) kada nijedno drugo pravilo ne da granicu – pouzdanost 80 + INTERNO.
+- **C3 referenca (R-L593):** oznaka voza iz naslova maila i imena fajla u više oblika (HER-SAD 82, SBGT26_SRB05, 26G750, „X Coal 19“, ex…, 296F).
+- **A15 (R-L588):** PDF primer – JPEG 85 → 60 → 1240 px → 1000 px/50 → samo strane sa nalazima; ne staje ni tada → WARN „prevelik“, mail bez priloga (ranije ERROR).
+- **A14 / M5 / M9 / M1:** `--merenje` čita poslednji `zlatni_skup_*.json` (M11); M5 i M9 „istog obrta“; M1 deli prazna polja na „po pravilu“ i „bez razloga“ (Stanica1/3, platilac, referenca, operateri) i broji predloge platioca.
+
 ## 2026-12-17/18 – 3.5.0: Faza 1 – klasifikacija dokumenata i čitanje (A3, A4, D3.1–D3.5)
 
 - **A3/A4 (dnevna analiza 17.12., SQL A COMMIT 16:22):** duple teretnice grupe (3697), lanac pripajanja na krajnji posao (6713 → 4052, A4.6), vrsta posla i stanje grupe se ne menjaju iz nesigurno pročitanih listova (5813, A4.3), teretnica bez stavki se ne pravi (A4.4), zbir najava za list (6704 ← 6313 + 6703, A4.7), relacija najave iz ETA redova (SURC017, A4.2), najava iz imena nepročitanog fajla (3880).

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -1432,6 +1432,13 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
                     ishod.Interno.Add("Tovarni list " + glavni0.Oznaka + ": nečitljiva stanica, isti voz i ista kola kao posao " + idNs + ", ali drugi obrt (" + doNs + ") – nov posao, proveriti (O9).");
                 else { id = idNs; veza = "isti voz, nečitljiva stanica, ista kola (A5) – posao " + idNs; }
             }
+            // v3.6.0 (A13 – M9 1735/5815: „FW: Dokumentacija za predaju ID 1705“ 14.12. sa istim listovima kao 26.11. otvorio 5815, jer je ključ drugačiji –
+            // „list:…“ iz 3.3.x, „ref:KP04826“ sada): ista relacija, isti broj kola i iste tri mase (bruto, neto, tara ±0,01 t) kao aktivan posao = ista pošiljka
+            if (id == null && IstaPosiljkaPoMasama(glavni0, smer, kolaVozaN, voz) is int idM)
+            {
+                id = idM; veza = "ista relacija, broj kola i mase (bruto/neto/tara) kao posao " + idM + " – ista pošiljka (v3.6.0 A13)";
+                ishod.Interno.Add("Tovarni list " + glavni0.Oznaka + ": ključ pošiljke se razlikuje, a relacija, broj kola i sve tri mase su iste kao kod posla " + idM + " – nova verzija tog posla, nov posao nije otvoren (v3.6.0 A13).");
+            }
             if (!izNajave && id.HasValue && PosaoIzNajave && !parGrupa && Skalar("SELECT COUNT(*) FROM planiranje.tmpJobs WHERE ID = @j AND StanjeGrupe" + smer + " = @s AND Napomena LIKE @n", "@j", id.Value, "@s", StanjeNajavljeno, "@n", "%" + NapomenaIzNajave + "%") is int nNaj && nNaj > 0)
                 Istorija(id.Value, null, "StanjeGrupe" + smer, StanjeNajavljeno, "STIGLA", glavni0.DokId, "DOGADJAJ", PodaciPosla.Skrati("NAJAVA → dokument " + glavni0.Oznaka + " (UID " + m.Uid + ", " + veza + ")", 400));
             var povratak = false;   // v3.2: povratak praznih je grupa 2 (odlazak) – zaglavlje se ne gazi kroz parGrupa
@@ -1842,6 +1849,32 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
         }
 
         /// <summary>
+        /// v3.6.0 (A13, M9 1735/5815): aktivan posao (ne pripojen) iste otpravne i uputne čija grupa <paramref name="smer"/> ima isti broj kola i iste bruto, neto i
+        /// taru (±0,01 t) kao listovi voza – tačno jedan → ID. Sve tri mase moraju biti poznate, neto &gt; 0 i bruto = neto + tara.
+        /// </summary>
+        private int? IstaPosiljkaPoMasama(ListPosla glavni, int smer, int kola, VozListova voz)
+        {
+            if (kola <= 0 || voz.Listovi.Any(x => !x.P.BrutoKg.HasValue || !x.P.NetoKg.HasValue || !x.P.TaraKg.HasValue)) return null;
+            var b = Math.Round((decimal)voz.Listovi.Sum(x => x.P.BrutoKg.Value) / 1000m, 3);
+            var n = Math.Round((decimal)voz.Listovi.Sum(x => x.P.NetoKg.Value) / 1000m, 3);
+            var t = Math.Round((decimal)voz.Listovi.Sum(x => x.P.TaraKg.Value) / 1000m, 3);
+            if (!MaseZaIstuPosiljku(b, n, t)) return null;
+            var o = glavni.P.V.TryGetValue("OtpravnaID", out var ov) ? ov as int? : null;
+            var u = glavni.P.V.TryGetValue("UputnaID", out var uv) ? uv as int? : null;
+            if (!o.HasValue || !u.HasValue) return null;
+            var g = smer == 2 ? 2 : 1;
+            var ids = Kolona("SELECT CAST(j.ID AS varchar(12)) FROM planiranje.tmpJobs j WHERE j.OtpravnaID = @o AND j.UputnaID = @u AND j.PripojenPoslu IS NULL AND j.BrojKola" + g + " = @k"
+                             + " AND ABS(j.Bruto" + g + " - @b) <= 0.01 AND ABS(ISNULL(j.Neto" + g + ", 0) - @n) <= 0.01 AND ABS(j.Tara" + g + " - @t) <= 0.01" + Iz("j") + Aktivan("j"),
+                             "@o", o.Value, "@u", u.Value, "@k", kola, "@b", b, "@n", n, "@t", t);
+            return ids.Count == 1 && int.TryParse(ids[0], out var id) ? id : (int?)null;
+        }
+
+        /// <summary>A13: mase se porede samo za natovarena kola (neto &gt; 0) i kada važi bruto = neto + tara (±0,01 t) –
+        /// prazan povratak šatla ima istu taru svake nedelje (drugi obrt, B11).</summary>
+        internal static bool MaseZaIstuPosiljku(decimal bruto, decimal neto, decimal tara)
+            => bruto > 0 && neto > 0 && tara >= 0 && Math.Abs(bruto - neto - tara) <= 0.01m;
+
+        /// <summary>
         /// v3.4.0 (A5, O9, R-L459): list čija je jedna stanica (otpravna ili uputna) nečitljiva – nije nađena ili pouzdanost ispod
         /// <see cref="Pravila.PragoviSigurnosti.StanicaSigurna"/> – a druga pročitana: kandidati su aktivni poslovi istog broja voza (naslov, ime fajla, r8 /
         /// dokumenti posla) sa istom pročitanom stanicom. Odluka <see cref="OdlukaNecitljiveStanice"/>; INTERNO kada nije vezan.
@@ -1968,6 +2001,8 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
                 VlakR15 = voz.Listovi.SelectMany(x => x.P.VlakR15 ?? new List<(string broj, int kola)>()).Distinct().ToList(),
                 // v3.3.8 (A1): ista hronologija kao noćna provera – bez datuma dokumenta datum prijema maila
                 Datum = datum0,
+                Referenca = voz.Listovi.Select(x => x.P.V.TryGetValue("Referenca", out var rv2) ? rv2 as string : null).FirstOrDefault(x => !string.IsNullOrWhiteSpace(x)) ?? "",
+                Ex = voz.Listovi.Select(x => x.P.ExVoza).Where(x => !string.IsNullOrEmpty(x)).Distinct().ToList(),
             };
             if (smer == 1) strana0.PovratakVoza = PovratakVoza(strana0.Vozovi, null);
             var pogodci = new List<(int id, string opis, bool jak)>();
@@ -2072,6 +2107,7 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
             Id = p.Id, Grupa = p.Grupa, Kola = p.Kola, BrojKola = p.BrojKola, Partner = p.Grupa == 1 ? p.Primalac1 : p.Posiljalac2, Ponuda = p.Ponuda,
             Ids = p.Ids, Oznake = p.Oznake, Vozovi = p.Vozovi, VlakR15 = p.VlakR15, Datum = p.Datum, DatumPoslednji = p.DatumPoslednji,
             PovratakVoza = p.Grupa == 1 ? PovratakVoza(p.Vozovi, p.Id) : null,
+            Referenca = p.Ref, Ex = p.Ex,
         };
 
         /// <summary>Broj vozova (grupa listova) u mailu koji se upisuje – v3.3.4 (B5).</summary>
@@ -3073,7 +3109,7 @@ WHERE t.ID IN (@a, @b) AND d.TipDokumenta IN ('cim', 'cuv', 'kopija_lista')", "@
                 var t = SpisakNijeTovarniList(kolaZaProveru.Count, brojTl, tudjih);
                 ishod.Napomene.Add(t); ishod.Interno.Add(t);
                 Istorija(jobId, tid, null, null, null, dokId, razlog, t);
-                Izvrsi("UPDATE planiranje.tmpTeretnica SET Napomena = LEFT(ISNULL(Napomena + ' | ', '') + @n, 512) WHERE ID = @t", "@n", t, "@t", tid);   // v3.5.0 (R-L571): kolona je nvarchar(512) – greška 8152 i rollback maila
+                Izvrsi("UPDATE planiranje.tmpTeretnica SET Napomena = LEFT(ISNULL(Napomena + ' | ', '') + @n, " + duz.Max("tmpTeretnica", "Napomena") + ") WHERE ID = @t", "@n", t, "@t", tid);   // v3.5.0 (R-L571): kolona je nvarchar(512) – greška 8152 i rollback maila
                 return;
             }
             // v3.3.11 (X1, #152): broj kola se poredi sa zbirom svih listova istog voza (grupe), ne sa jednim listom (4812: 2 × 13 = 26)
@@ -3087,7 +3123,7 @@ WHERE t.ID IN (@a, @b) AND d.TipDokumenta IN ('cim', 'cuv', 'kopija_lista')", "@
                 ishod.Napomene.Add(t); ishod.Interno.Add(t);
                 ishod.ZabeleziZaustavljeno(jobId, new[] { ("BrojKola" + g0, "spisak " + kolaSpisak + " kola > tovarni list " + poListu.Sum()) }, "spisak kola, teretnica " + tid);
                 Istorija(jobId, tid, null, null, null, dokId, razlog, PodaciPosla.Skrati(t, 400));
-                Izvrsi("UPDATE planiranje.tmpTeretnica SET Napomena = LEFT(ISNULL(Napomena + ' | ', '') + @n, 512) WHERE ID = @t", "@n", t, "@t", tid);   // v3.5.0 (R-L571): kolona je nvarchar(512) – greška 8152 i rollback maila
+                Izvrsi("UPDATE planiranje.tmpTeretnica SET Napomena = LEFT(ISNULL(Napomena + ' | ', '') + @n, " + duz.Max("tmpTeretnica", "Napomena") + ") WHERE ID = @t", "@n", t, "@t", tid);   // v3.5.0 (R-L571): kolona je nvarchar(512) – greška 8152 i rollback maila
                 return;
             }
             if (nap != null)

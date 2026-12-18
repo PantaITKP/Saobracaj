@@ -1818,3 +1818,16 @@ Uzrok: tri greške kruga 3.2.1 su iste vrste – kasniji dokument je brisao ili 
 - **D3.4 i rubrike bez invarijante (R-L570, odluka moja – tumačenje potvrde #107):** pravilo 3 („oba prolaze → API + INTERNO“) važi za rubrike sa proverom (r62, r18, r21, r25); za ostale API mora preći prag API-ja na skenu (B4), inače ostaje OCR + INTERNO.
 - **Ručna provera samo za prioritetne rubrike (R-L572, odluka moja – B4 2.12.):** nečitljiva neprioritetna rubrika je INTERNO bez ručne provere lista; niska pouzdanost cele strane (< prag skena) i dalje znači ručnu proveru.
 - **Klasa K200 po imenu fajla (R-L573, odluka moja):** „K200“, „Kol65“, „K-200“ u imenu fajla (ne „SK200“, ne „K2000“) daje klasu K200 i kada je sadržaj spisak kola; tovarni list sa takvim imenom ostaje list.
+
+## 17.36 v3.6.0 – T1, A16/A17, Faza 2 (PROMPT_v3.6.0, 18.–21.12.)
+
+- **A1 (korisnik):** r62 sa skena koju API pročita i koja prođe proveru (oblik, Luhn, RICS/država) – samo INTERNO, bez ručne provere.
+- **A2 (korisnik 18.12. 08:24):** pečat r58a sa skena ispod 0,75 – samo INTERNO, pečat neutvrđen; nalazi koji zavise od pečata ostaju upozorenja.
+- **A6 (korisnik 18.12. 08:24):** Dependabot – samo System.Text.Json i System.Data.SqlClient; obe su već na verziji ≥ tražene (SqlClient 4.8.3, Text.Json 10.0.16 iz [mobile] 8b5ad87) – bez izmene.
+- **A6a (korisnik 18.12. 08:24):** Niš i Niš ranžirna su isti čvor za par (kao Bor / Bor teretna); Stanica2 posla se ne menja, INTERNO navodi obe. Isti naziv i država u OP_Stanice (dupli red) = isti čvor (odluka moja).
+- **N33 / N34 / N45 (odluke moje po pravilima prompta):** najava dopunjuje postojeći posao (kola i bruto ±2 %, ±7 dana); najava u niti nikad nov posao; jedno mesto → samo nit / oznaka voza.
+- **N36 (otvoreno – čeka korisnika):** 5812 Kragujevac i 6310 Beograd – jedan ili dva posla; do odgovora samo C1 (druga teretnica 7223 Zamenjena, kola nisu u dva posla) i INTERNO.
+- **N43 (odluka moja):** „ex <voz>“ koji se ne slaže sa referencom dolaska je sukob para (INTERNO); bez posla dolaska teretnica ostaje bez posla. Razmak > 7 dana je sukob samo kada ista kola nisu ≥ 95 % – odluka 8.12. (#26 ukinut, K1) i potvrđeni parovi 1851 (8 dana) i 1931/4543 (13 dana) se ne menjaju; automatski par sa razmakom uvek ide uz INTERNO „razmak N dana – proveriti“ (pitanje korisniku u izveštaju).
+- **A13 (odluka moja):** tovarni list natovarenih kola sa drugim ključem, a istom relacijom, brojem kola i sve tri mase (±0,01 t) kao tačno jedan aktivan posao = nova verzija tog posla (INTERNO); prazna kola se ne porede (šatl – svaki obrt ista tara).
+- **N47 (odluka moja):** KP izveštaj teretnice (K-200/KOL-65) ne pravi teretnicu bez posla kada su u mailu listovi; ostala kola voza – INTERNO.
+- **T1:** DDL OP_935 pokreće korisnik; kod radi pre i posle (dužine se čitaju iz baze).

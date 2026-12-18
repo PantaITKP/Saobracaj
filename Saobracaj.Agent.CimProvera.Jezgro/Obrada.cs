@@ -387,10 +387,10 @@ namespace Saobracaj.Agent.CimProvera
             //   (i bez sigurne klase: API ≥ 0,95 opisuje vrstu koja nije list – izjava proizvođača štampana na obrascu sličnom CIT-u)
             if (imaList || pominje)
                 foreach (var x in odbacene.Where(x => ((x.s.KlasaSigurna && x.s.Pouzdanost >= 0.90)
-                                                       || (x.s.Pouzdanost >= 0.95 && Citanje.Klasifikator.KlasaApiVrste(x.s.Vrsta) != Citanje.Klasifikator.Carinski
-                                                           && Citanje.Klasifikator.NisuList.Contains(Citanje.Klasifikator.KlasaApiVrste(x.s.Vrsta))))
-                                                      // uz list u mailu carinska/tranzitna strana ostaje ručna provera (CIM kao tranzitni dokument – 3.2.4 F)
-                                                      && !(imaList && (x.s.Klasa == Citanje.Klasifikator.Carinski || Citanje.Klasifikator.KlasaApiVrste(x.s.Vrsta) == Citanje.Klasifikator.Carinski))).ToList())
+                                                       || (x.s.Pouzdanost >= 0.95 && Citanje.Klasifikator.NisuList.Contains(Citanje.Klasifikator.KlasaApiVrste(x.s.Vrsta))))
+                                                      // uz list u mailu carinska/tranzitna strana ostaje ručna provera (CIM kao tranzitni dokument – 3.2.4 F) – osim kada je API siguran
+                                                      // (v3.6.0 A4, odluka korisnika: carinska strana uz CIM – EX A, T1 – sa API ≥ 0,95 ne ide na ručnu proveru; klasa JCI/T1 je pouzdana)
+                                                      && !(imaList && x.s.Pouzdanost < 0.95 && (x.s.Klasa == Citanje.Klasifikator.Carinski || Citanje.Klasifikator.KlasaApiVrste(x.s.Vrsta) == Citanje.Klasifikator.Carinski))).ToList())
                 {
                     var t = System.IO.Path.GetFileName(x.fajl.Split('/').Last()) + " str. " + x.s.Strana + ": " + x.s.Opis() + "; klasifikator: " + x.s.Klasa;
                     ishod.ApiOdbacene.Add(t);

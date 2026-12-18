@@ -756,6 +756,8 @@ namespace Saobracaj.Agent.CimProvera
                     }
                     catch (Exception ex) { log.Upozorenje("    kopija PDF primera nije sačuvana: " + ex.Message); }
             }
+            // v3.6.0 A15: prevelik primer (> 5 MB i posle smanjenja) nije greška programa – WARN, mail ide bez priloga
+            else if (pr.Razlog == "prevelik") log.Upozorenje("    PDF primer nije priložen (prevelik): " + pr.Greska + " – mail ide bez priloga.");
             else if (pr.Razlog == "greska" || pr.Razlog == "bez_podloge") log.Greska("    PDF primer nije napravljen (" + pr.Razlog + "): " + pr.Greska + " – mail ide bez priloga.");
             else log.Info("    PDF primer se ne prilaže: " + pr.Razlog);
             rez.Primer = pr;

@@ -31,6 +31,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
         public readonly List<string> Napomene = new List<string>();
         public string KljucPosiljke;
         public string BrojVoza = "";
+        /// <summary>v3.6.0 (A16 N43): „ex &lt;voz&gt;“ iz r8 lista povratka („ex Budamar Coal 21“) – imenuje dolazak; upisuje se i u napomenu posla („ex voza: …“).</summary>
+        public string ExVoza = "";
         /// <summary>v3.3.4 (B4): r15 „Vlak br. 281 / 30 vagona“ – prazan voz od kog je nastao natovaren (broj, broj kola).</summary>
         public List<(string broj, int kola)> VlakR15 = new List<(string, int)>();
         /// <summary>12-cifreni brojevi kola iz tovarnog lista (r18/r21) – za povezivanje spiska.</summary>
@@ -409,6 +411,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
             // r8, r14 (i „KP Ponuda 8957“ u r7), r62 – samo vrednosti koje liče na oznaku (v2.9.1, tačka 5.8)
             var r8 = T(c.R8);
             var ref8 = BezNatpisaVoza(Oznaka(r8));
+            if (UpisUBazu.ExIzR8(r8) is string exV) { p.ExVoza = exV; p.Napomene.Add(UpisUBazu.PrefiksExVoza + exV); }
             // v3.0.1 (3.8/3.9): referenca nije PIB / matični broj stranke (r1–r6), natpis obrasca („Рефернним“) ni OCR šum
             var razlogRef = ref8 == null ? null : NijeReferenca(ref8, r8, c);
             // v3.2.5 (B, 1734 „empty“, 1735/1736 tekst izjave iz r7): referenca mora imati cifru, ne sme biti obična reč ni rečenica – INTERNO
@@ -445,7 +448,9 @@ namespace Saobracaj.Agent.CimProvera.Baza
             // v3.1 (3.0.6 tačka 4.10, UID 036 HER-SAD 82): bez reference u r8 – broj otpravljanja sa slovima iz r62 („HER-SAD82“), pa oznaka voza iz naslova maila
             if (ref8 == null && Regex.IsMatch(c.R62?.Broj ?? "", @"\p{L}") && Regex.IsMatch(c.R62.Broj, @"\d") && Oznaka(c.R62.Broj) is string r62Ref)
             { ref8 = r62Ref; r8 = "r62: " + c.R62.Broj; }
-            if (ref8 == null && OznakaVozaIzNaslova(naslovMaila) is string izNaslova) { ref8 = izNaslova; r8 = "naslov maila: " + naslovMaila; }
+            if (ref8 == null && OznakaVozaIzTeksta(naslovMaila) is string izNaslova) { ref8 = izNaslova; r8 = "naslov maila: " + naslovMaila; }
+            // v3.6.0 (C3): pa oznaka voza iz imena fajla lista („CIM_SAD-HER 94.pdf“, „CUV 288F.pdf“) – isto pravilo kao naslov maila
+            if (ref8 == null && OznakaVozaIzTeksta(System.IO.Path.GetFileNameWithoutExtension(fajl ?? "")) is string izFajla) { ref8 = izFajla; r8 = "ime fajla: " + System.IO.Path.GetFileName(fajl ?? ""); }
             // v3.3.5 (C1): „280 F“ i „280F“ su ista oznaka voza – upisuje se bez razmaka
             if (ref8 != null && Regex.IsMatch(ref8.Trim(), @"^\d{2,5}\s+[EF]$")) ref8 = Regex.Replace(ref8.Trim(), @"\s+", "");
             p.Postavi("Referenca", ref8, r8, "r8", ref8 == null ? 0 : (int)Math.Round(100 * Math.Min(1, c.R8.Pouzdanost)), r8.Length > 0 && ref8 == null ? (razlogRef ?? "ne liči na oznaku") + " – nije upisano" : "", fajl);
@@ -1072,6 +1077,27 @@ namespace Saobracaj.Agent.CimProvera.Baza
             return m.Success ? m.Groups["o"].Value + " " + m.Groups["b"].Value : null;
         }
 
+        /// <summary>
+        /// v3.6.0 (C3, Referenca prazna 45 %): oznaka voza / serije iz naslova maila ili imena fajla – „HER-SAD 82“, „296F“, „26G750“, „009BARNIS26“,
+        /// „Budamar Coal 19“, „SBGT26_SRB05“, „voz 284“ / „Train 18“, „exSDEE17“. Samo čist tekst (naslov, ime fajla) – nikad OCR.
+        /// </summary>
+        internal static string OznakaVozaIzTeksta(string tekst)
+        {
+            if (string.IsNullOrWhiteSpace(tekst)) return null;
+            if (OznakaVozaIzNaslova(tekst) is string a) return a;
+            var t = tekst.Replace('_', ' ');
+            Match m;
+            if ((m = Regex.Match(tekst, @"(?<![\p{L}\d])(?<v>\p{Lu}{3,5}\d{2}_\p{Lu}{2,4}\d{1,3})(?![\p{L}\d])")).Success) return m.Groups["v"].Value;   // SBGT26_SRB05
+            if ((m = Regex.Match(t, @"(?<![\p{L}\d])(?<v>\d{3}\p{Lu}{6}\d{2})(?![\p{L}\d])")).Success) return m.Groups["v"].Value;                  // 009BARNIS26
+            if ((m = Regex.Match(t, @"(?<![\p{L}\d])(?<v>\d{2}\p{Lu}\d{3,4})(?![\p{L}\d])")).Success) return m.Groups["v"].Value;                    // 26G750
+            if ((m = Regex.Match(t, @"(?<![\p{L}\d])(?<v>\p{Lu}\p{Ll}+\s+(?:Coal|Coke|Ore)\s+\d{1,3})(?![\p{L}\d])")).Success) return m.Groups["v"].Value;   // Budamar Coal 19
+            if ((m = Regex.Match(t, @"(?<![\p{L}\d])(?:ex\s?)?(?<v>\p{Lu}{4,5}\d{2})(?![\p{L}\d])")).Success && Regex.IsMatch(t, @"(?i)(?<![\p{L}])ex\s?" + m.Groups["v"].Value)) return m.Groups["v"].Value;   // exSDEE17
+            if ((m = Regex.Match(t, @"(?i)(?<![\p{L}\d])(?:voz|vlak|vonat|train|zug|tren)\s*(?:br\.?|broj|no\.?|nr\.?|n°)?\s*:?\s*(?<v>\d{2,5}\s?[EF]?)(?![\p{L}\d])")).Success)
+                return Regex.Replace(m.Groups["v"].Value.Trim(), @"\s+", "");
+            if ((m = Regex.Match(t, @"(?<![\p{L}\d./-])(?<v>\d{2,5}\s?[EF])(?![\p{L}\d])")).Success) return Regex.Replace(m.Groups["v"].Value, @"\s+", "");   // 296F
+            return null;
+        }
+
         internal static string BezNatpisaVoza(string oznaka)
         {
             if (string.IsNullOrWhiteSpace(oznaka)) return oznaka;
@@ -1663,6 +1689,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 var g = granice.Count == 0 ? null : ulaz ? granice[0] : granice[granice.Count - 1];
                 var bilo = sad.HasValue ? " (bila bi " + sad + " – van Srbije)" : "";
                 if (g != null) { p.Postavi(kol, g, "r13/r57 (" + (ulaz ? "ulazna" : "izlazna") + " granica iz prevoznog puta)" + bilo, fajl); continue; }
+                if (GranicaIzSusedneStanice(p, pk, c, kol, ulaz, bilo, fajl)) continue;   // v3.6.0 (C2)
                 if (GranicaIzRelacije(p, pk, kol, ulaz, bilo, fajl)) continue;   // v3.4.0 (A12, R-L543)
                 p.Postavi(kol, null, (ulaz ? "ulazna" : "izlazna") + " granica nije određena" + bilo, "r13/r57", 0, "", fajl);
                 p.Interno.Add((ulaz ? "Ulazna" : "Izlazna") + " granica (" + kol.Replace("ID", "") + ") nije određena iz prevoznog puta (r13/r50/r57)" + bilo
@@ -1698,6 +1725,36 @@ namespace Saobracaj.Agent.CimProvera.Baza
             p.Interno.Add(smer + " granica (" + kol.Replace("ID", "") + ") nije u r13/r50/r57 – granica izvedena iz relacije: " + prelaz.Naziv + " (jedini prelaz prema " + prelaz.Zemlja
                           + " u tabeli graničnih prelaza); proveriti.");
             return true;
+        }
+
+        /// <summary>
+        /// v3.6.0 (C2, UID 4070 „…Passau-Hegyshalom-Kelebia-Pancevo“): prevozni put (r50, r13, r57) navodi samo susednu graničnu stanicu (Kelebia, Tovarnik, Dragoman …) –
+        /// granica u Srbiji iz tabele pravila\granicni_prelazi.csv (kolona Pravac). Ulaz = prva pomenuta, izlaz = poslednja; uz INTERNO „granica izvedena iz …“.
+        /// </summary>
+        internal static bool GranicaIzSusedneStanice(PodaciPosla p, Poklapanje pk, CimList c, string kol, bool ulaz, string bilo, string fajl)
+        {
+            var tekst = string.Join(" | ", new[] { T(c.R50), T(c.R13) + " " + string.Join(" ", (c.R13?.Stavke ?? new List<SifraTekst>()).Select(x => x.Tekst)), T(c.R57) });
+            var pomenuti = SusedneGranicneUTekstu(tekst);
+            if (pomenuti.Count == 0) return false;
+            var prelaz = ulaz ? pomenuti[0] : pomenuti[pomenuti.Count - 1];
+            if (pk.DrzavaStanice(prelaz.StanicaId) != "SRB") return false;
+            p.Postavi(kol, prelaz.StanicaId, "granica izvedena iz prevoznog puta: " + prelaz.Pravac + " → " + prelaz.Naziv + bilo, "r50/r13/r57 (granicni_prelazi.csv)", 80, "", fajl);
+            p.Interno.Add((ulaz ? "Ulazna" : "Izlazna") + " granica (" + kol.Replace("ID", "") + ") izvedena iz prevoznog puta: susedna granična stanica „" + prelaz.Pravac + "“ → " + prelaz.Naziv + " (v3.6.0 C2); proveriti.");
+            return true;
+        }
+
+        /// <summary>v3.6.0 (C2): prelazi iz tabele čija je susedna granična stanica (Pravac) pomenuta u tekstu, redom pojavljivanja (bez dijakritika, cela reč).</summary>
+        internal static List<Pravila.GranicniPrelazi.Prelaz> SusedneGranicneUTekstu(string tekst)
+        {
+            var t = " " + Saobracaj.Common.Text.TekstUtil.Kljuc(tekst ?? "") + " ";
+            var nadjeno = new List<(int poz, Pravila.GranicniPrelazi.Prelaz pr)>();
+            foreach (var pr in Pravila.GranicniPrelazi.Svi().Where(x => !string.IsNullOrWhiteSpace(x.Pravac)))
+            {
+                var k = Saobracaj.Common.Text.TekstUtil.Kljuc(pr.Pravac);
+                var m = Regex.Match(t, @"(?<![\p{L}\d])" + Regex.Escape(k) + @"(?![\p{L}\d])");
+                if (m.Success) nadjeno.Add((m.Index, pr));
+            }
+            return nadjeno.OrderBy(x => x.poz).Select(x => x.pr).GroupBy(x => x.StanicaId).Select(g => g.First()).ToList();
         }
 
         /// <summary>Granični prelazi iz r13 („13.4 VIA ŠID/TOVARNIK DOBOVA/SAVSKI MAROF-…“) redom.</summary>
