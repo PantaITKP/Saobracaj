@@ -1843,9 +1843,20 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                 var docs = k.TipSaDosijeom(tip).ToList();   // v2.8.4: carinski dokumenti iz celog dosijea
                 if (docs.Count == 0) continue;
                 if (R9Pominje(k, tip) || R710Pominje(k, tip)) continue;
+                // v3.5.0 (R-L575, „Prahovo br.2.pdf“): r9 „MRN : 26SK526402637204B7“ navodi carinski dokument i bez reči „export“/„E MRN“
+                // (prefiks MRN u r21 proverava R21-MRN, upozorenje)
+                if (R9MrnBroj(Tekst(k.C.R9))) continue;
                 if (tip == TipDokumenta.DrugaCarinska && (R9Pominje(k, TipDokumenta.IzvoznaDeklaracija) || R9Pominje(k, TipDokumenta.TranzitnaDeklaracija))) continue;
                 yield return P("9", "r9-" + tip).S("doc", NazivTipa(tip, k.U.Engleski) + " – " + Fajlovi(docs));
             }
+        }
+
+        /// <summary>v3.5.0 (R-L575): r9 navodi MRN – natpis „MRN“ i broj oblika MRN (godina, država, 14 znakova, bar 6 cifara).</summary>
+        internal static bool R9MrnBroj(string r9)
+        {
+            foreach (Match m in Regex.Matches((r9 ?? "").ToUpperInvariant(), @"\bMRN\b[^A-Z0-9]{0,6}(\d{2}[A-Z]{2}[A-Z0-9]{14})(?![A-Z0-9])"))
+                if (m.Groups[1].Value.Count(char.IsDigit) >= 6) return true;
+            return false;
         }
 
         private static IEnumerable<Pogodak> X23(Kontekst k)

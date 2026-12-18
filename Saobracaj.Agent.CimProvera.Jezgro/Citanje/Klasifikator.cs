@@ -203,7 +203,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         internal static string KlasaApiVrste(string v)
         {
             v = (v ?? "").ToLowerInvariant();
-            if (Regex.IsMatch(v, @"permission|permit|authori[sz]ation|genehmigung|bewilligung|povolen|zezwolen|enged[ée]ly|dozvol|odobrenj|consent|zustimmung|souhlas|hozz[áa]j[áa]rul|saglasnost")) return Dozvola;   // v3.5.0 (R-L566): i saglasnost (CDC „consent letter“, Zustimmung)
+            if (Regex.IsMatch(v, @"permission|permit|authori[sz]ation|approval|autorizzazion|genehmigung|bewilligung|povolen|zezwolen|enged[ée]ly|dozvol|odobrenj|consent|zustimmung|souhlas|hozz[áa]j[áa]rul|saglasnost")) return Dozvola;   // v3.5.0 (R-L566): i saglasnost (CDC „consent letter“, Zustimmung)
             // v3.5.0: izjava proizvođača / dobavljača o poreklu robe je sertifikat (ni EUR.1 ni faktura – „manufacturer“ sadrži „factur“)
             if (Regex.IsMatch(v, @"manufacturer|supplier.?s declaration|declaration of origin|origin of goods|ursprungserkl|gy[áa]rt[óo]i|nyilatkozat")) return Sertifikat;
             if (Regex.IsMatch(v, @"invoice|faktur|rechnung|sz[áa]mla|(?<!manu)factur|ra[čc]un")) return Faktura;
