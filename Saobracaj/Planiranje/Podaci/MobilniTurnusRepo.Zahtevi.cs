@@ -28,10 +28,16 @@ namespace Saobracaj.Planiranje.Podaci
         internal int? Primalac;
         internal string PrimalacNaziv, PrimalacIzvor;
         internal DateTime Kreirano;
+        internal int? Nadredjeni;                // dbo.Delavci.DeOdobrava zaposlenog – jedini koji odlučuje (015)
+        internal string NadredjeniNaziv;         // „Ime Prezime“
+        internal bool MogaOdluka;                // prijavljeni korisnik je nadređeni (inače samo za čitanje)
         internal DanPlana Sada;                  // trenutni red plana (null = dana nema u planu)
 
         // 011 A: traži slobodan dan – ne odobrava se (samo zahtev za odsustvo).
         internal bool TraziSlobodan { get { return TrazeniTip == 'S'; } }
+
+        // 015 tačka 4: napomena za zahtev o kome ne odlučuje prijavljeni korisnik.
+        internal string KoOdlucuje { get { return MogaOdluka ? "ja" : "Odlučuje nadređeni: " + (NadredjeniNaziv ?? "nije upisan (Delavci.DeOdobrava)"); } }
 
         internal string TrenutnaTekst { get { return TrenutniTip.HasValue ? MobilniTurnus.OpisSmene(TrenutniTip.Value, TrenutnoOd, TrenutnoDo) : "(nema plana)"; } }
         internal string TrazenaTekst { get { return MobilniTurnus.OpisSmene(TrazeniTip, TrazenoOd, TrazenoDo) + (TrazenaVarijanta.HasValue ? " (varijanta " + TrazenaVarijanta + ")" : ""); } }
@@ -105,8 +111,10 @@ namespace Saobracaj.Planiranje.Podaci
         private const string UpitZahteva =
             "SELECT z.ID, z.DeSifra, RTRIM(d.DePriimek) + N' ' + RTRIM(d.DeIme) AS Zaposleni, z.Datum, z.TrenutniPlanDanID, z.TrenutniTip, z.TrenutnaVarijanta, " +
             "z.TrenutnoOd, z.TrenutnoDo, z.TrenutniTurnusID, z.TrenutniStatus, z.TrazeniTip, z.TrazenaVarijanta, z.TrazenoOd, z.TrazenoDo, z.Razlog, z.Status, " +
-            "z.Primalac, RTRIM(p.DePriimek) + N' ' + RTRIM(p.DeIme) AS PrimalacNaziv, z.PrimalacIzvor, z.Kreirano " +
-            "FROM planiranje.Mobile_TurnusZahtev z JOIN dbo.Delavci d ON d.DeSifra = z.DeSifra LEFT JOIN dbo.Delavci p ON p.DeSifra = z.Primalac ";
+            "z.Primalac, RTRIM(p.DePriimek) + N' ' + RTRIM(p.DeIme) AS PrimalacNaziv, z.PrimalacIzvor, z.Kreirano, " +
+            "d.DeOdobrava AS Nadredjeni, RTRIM(n.DeIme) + N' ' + RTRIM(n.DePriimek) AS NadredjeniNaziv " +
+            "FROM planiranje.Mobile_TurnusZahtev z JOIN dbo.Delavci d ON d.DeSifra = z.DeSifra LEFT JOIN dbo.Delavci p ON p.DeSifra = z.Primalac " +
+            "LEFT JOIN dbo.Delavci n ON n.DeSifra = d.DeOdobrava ";
 
         private static ZahtevSmene Zahtev(DataRow r)
         {
@@ -122,17 +130,25 @@ namespace Saobracaj.Planiranje.Podaci
                 Primalac = r.IsNull("Primalac") ? (int?)null : Convert.ToInt32(r["Primalac"]),
                 PrimalacNaziv = r.IsNull("PrimalacNaziv") ? null : Convert.ToString(r["PrimalacNaziv"]),
                 PrimalacIzvor = r.IsNull("PrimalacIzvor") ? null : Convert.ToString(r["PrimalacIzvor"]).Trim(),
-                Kreirano = Convert.ToDateTime(r["Kreirano"])
+                Kreirano = Convert.ToDateTime(r["Kreirano"]),
+                Nadredjeni = r.IsNull("Nadredjeni") ? (int?)null : Convert.ToInt32(r["Nadredjeni"]),
+                NadredjeniNaziv = r.IsNull("NadredjeniNaziv") ? null : Convert.ToString(r["NadredjeniNaziv"]).Trim()
             };
         }
 
         private static void PostaviSada(SqlConnection c, SqlTransaction tx, IEnumerable<ZahtevSmene> zahtevi)
         {
-            foreach (ZahtevSmene z in zahtevi) z.Sada = TurnusPlanRepo.DanRadnikaZaZahtev(c, tx, z.DeSifra, z.Datum);
+            int? ja = MojDeSifra(c, tx);
+            foreach (ZahtevSmene z in zahtevi)
+            {
+                z.Sada = TurnusPlanRepo.DanRadnikaZaZahtev(c, tx, z.DeSifra, z.Datum);
+                z.MogaOdluka = ja.HasValue && z.Nadredjeni == ja;
+            }
         }
 
-        // Zahtevi koji čekaju (Status C), najnoviji prvi (015 A); samoMoji = prijavljeni korisnik je primalac ili nadređeni zaposlenog
-        // (odlučuje samo nadređeni – Delavci.DeOdobrava, provera u proceduri OP_080).
+        // Zahtevi koji čekaju (Status C), najnoviji prvi (015 A). samoMoji (015 tačka 4) = zaposleni kojima sam nadređeni (Delavci.DeOdobrava),
+        // plus stari zahtevi gde sam samo primalac (planer koji je objavio turnus) – oni su samo za čitanje (MogaOdluka = false),
+        // jer odlučuje samo nadređeni (provera i u proceduri OP_080).
         internal static List<ZahtevSmene> ZahteviKojiCekaju(bool samoMoji)
         {
             using (var c = Db.Open())
@@ -252,7 +268,7 @@ namespace Saobracaj.Planiranje.Podaci
             return new RezultatOdluke { ZahtevID = zahtevId, Odobren = odobri, NotifikacijaID = r.NotifikacijaID ?? 0, Opis = z.Zaposleni + ": " + r.Poruka };
         }
 
-        // 015: odobreni zahtevi čiji dan još nije prošao – za naknadno odbijanje (samoMoji = ja sam nadređeni zaposlenog ili primalac).
+        // 015: odobreni zahtevi čiji dan još nije prošao – za naknadno odbijanje (samoMoji kao u ZahteviKojiCekaju; odbija samo nadređeni).
         internal static List<ZahtevSmene> OdobreniZahtevi(bool samoMoji)
         {
             using (var c = Db.Open())

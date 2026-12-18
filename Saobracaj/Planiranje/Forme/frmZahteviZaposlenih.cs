@@ -27,7 +27,7 @@ namespace Saobracaj.Planiranje.Forme
         private readonly ComboBox cbPrikaz = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 200 };
         private readonly Label lblStanje = new Label { AutoSize = true };
         private readonly Label lblIzbor = new Label { AutoSize = true, ForeColor = Color.DarkRed };
-        private Button btnOdobri;
+        private Button btnOdobri, btnOdbij;
         private List<ZahtevSmene> zahtevi = new List<ZahtevSmene>();
         private int? trazeni;
         private bool radi;
@@ -51,21 +51,24 @@ namespace Saobracaj.Planiranje.Forme
         private void NapraviIzgled()
         {
             var izgled = new IzgledForme(this, "Transport / Planiranje", "Zahtevi zaposlenih", null);
-            cbPrikaz.Items.AddRange(new object[] { "Moji (nadređeni ili primalac sam ja)", "Svi koji čekaju", "Odobreni – naknadno odbijanje" });
+            cbPrikaz.Items.AddRange(new object[] { "Moji (zaposleni kojima sam nadređeni)", "Svi koji čekaju", "Odobreni – naknadno odbijanje" });
             cbPrikaz.SelectedIndex = 0;
             cbPrikaz.SelectedIndexChanged += (s, e) => { var _ = Osvezi(); };
             var kart = new KarticaPolja("Zahtevi za izmenu smene");
             kart.Polje(new Label { Text = "Prikaz" }, cbPrikaz);
             btnOdobri = EkranOP.Dugme("Odobri…", (s, e) => { var _ = Odobri(); });
+            btnOdbij = EkranOP.Dugme("Odbij…", (s, e) => { var _ = Odbij(); });
             kart.Dugmad(
                 btnOdobri,
-                EkranOP.Dugme("Odbij…", (s, e) => { var _ = Odbij(); }),
+                btnOdbij,
                 EkranOP.Dugme("Osveži", (s, e) => { var _ = Osvezi(); }));
             kart.Tekst(lblStanje);
             kart.Tekst(lblIzbor);
             kart.Tekst(new Label
             {
-                Text = "Zahteve šalju zaposleni iz mobilne aplikacije i sa weba („Moj turnus”), najnoviji su prvi. Odlučuje samo nadređeni zaposlenog. " +
+                Text = "Zahteve šalju zaposleni iz mobilne aplikacije i sa weba („Moj turnus”), najnoviji su prvi. Odlučuje samo nadređeni zaposlenog (Delavci.DeOdobrava): " +
+                       "„Moji” su zahtevi zaposlenih kojima ste nadređeni; stari zahtevi gde ste samo primalac (objavili ste turnus) i tuđi zahtevi su samo za čitanje, " +
+                       "uz napomenu „Odlučuje nadređeni: Ime Prezime”. " +
                        "Odobri menja dan kao ručna izmena „samo ovaj dan” na formi Turnusi (uloga radnik, istorija sa razlogom „Zahtev zaposlenog #id”) " +
                        "i ZAKLJUČAVA dan: posle toga ga ne menjaju ni preračun ni ručne izmene, samo naknadno odbijanje zahteva (prikaz „Odobreni – naknadno odbijanje”). " +
                        "Prošao, potvrđen ili drugim zahtevom zaključan dan se ne odobrava; ako se dan promenio posle zahteva ili je odmor kraći od TURNUS_MIN_ODMOR_H, " +
@@ -74,7 +77,7 @@ namespace Saobracaj.Planiranje.Forme
             });
             izgled.Mreza.Dodaj(kart);
             izgled.Mreza.MaxKolona = 1;
-            tabela.CellDoubleClick += (s, e) => { if (e.RowIndex >= 0 && !IzabranSlobodan()) { var _ = Odobri(); } };
+            tabela.CellDoubleClick += (s, e) => { if (e.RowIndex >= 0 && !IzabranSlobodan() && IzabranMojaOdluka() && cbPrikaz.SelectedIndex != 2) { var _ = Odobri(); } };
             tabela.SelectionChanged += (s, e) => PrikaziIzbor();
             var okvir = new Panel();
             tabela.Dock = DockStyle.Fill;
@@ -115,19 +118,29 @@ namespace Saobracaj.Planiranje.Forme
                 t.Columns.Add("Sada u planu", typeof(string));
                 t.Columns.Add("Razlog", typeof(string));
                 t.Columns.Add("Poslat", typeof(DateTime));
+                t.Columns.Add("Odlučuje", typeof(string));
                 t.Columns.Add("Primalac", typeof(string));
                 foreach (ZahtevSmene z in l)
                     t.Rows.Add(z.ID, z.DeSifra, "#" + z.ID, z.Zaposleni, z.Datum, z.TrenutnaTekst + " → " + z.TrazenaTekst,
                                z.Sada == null ? "(nema plana)" : z.Sada.Tekst + (z.RazlikaSnimka().Count > 0 ? " (promenjeno posle zahteva)" : ""),
-                               z.Razlog, z.Kreirano, (z.PrimalacNaziv ?? "–") + (z.PrimalacIzvor == null ? "" : " (" + z.PrimalacIzvor + ")"));
+                               z.Razlog, z.Kreirano, z.KoOdlucuje, (z.PrimalacNaziv ?? "–") + (z.PrimalacIzvor == null ? "" : " (" + z.PrimalacIzvor + ")"));
                 tabela.DataSource = t;
+                // 015 tačka 4: zahtev o kome ne odlučujem je samo za čitanje (siva slova).
+                foreach (DataGridViewRow r in tabela.Rows)
+                {
+                    int id = Convert.ToInt32(r.Cells["ID_"].Value);
+                    if (l.Any(z => z.ID == id && !z.MogaOdluka)) { r.DefaultCellStyle.ForeColor = Color.Gray; r.DefaultCellStyle.SelectionForeColor = Color.Gray; }
+                }
                 foreach (DataGridViewColumn c in tabela.Columns)
                 {
                     if (c.Name == "Datum") { c.DefaultCellStyle.Format = "ddd dd.MM.yyyy"; c.DefaultCellStyle.FormatProvider = MobilniTurnus.Srpski; }
                     if (c.Name == "Poslat") c.DefaultCellStyle.Format = "dd.MM. HH:mm";
                     if (c.Name == "Razlog") c.AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
+                    if (c.Name == "Odlučuje") c.AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells;
                 }
+                int samoCitanje = l.Count(z => !z.MogaOdluka);
                 lblStanje.Text = (odobreni ? "Odobrenih zahteva (dan nije prošao, dan je zaključan): " : moji ? "Mojih zahteva koji čekaju: " : "Zahteva koji čekaju: ") + l.Count +
+                                 (samoCitanje > 0 ? " (samo za čitanje – odlučuje drugi nadređeni: " + samoCitanje + ")" : "") +
                                  (moji && l.Count == 0 && MobilniTurnus.MojDeSifra() == null ? " (korisnik nije povezan sa zaposlenim – Korisnici.DeSifra)" : "");
                 if (izabran.HasValue)
                     foreach (DataGridViewRow r in tabela.Rows)
@@ -150,12 +163,29 @@ namespace Saobracaj.Planiranje.Forme
             return id.HasValue && zahtevi.Any(z => z.ID == id.Value && z.TraziSlobodan);
         }
 
+        // 015 tačka 4: izabran zahtev o kome odlučuje prijavljeni korisnik (nadređeni zaposlenog). Bez izbora = true (dugmad javljaju „Izaberite zahtev.”).
+        private bool IzabranMojaOdluka()
+        {
+            ZahtevSmene z = Izabran();
+            return z == null || z.MogaOdluka;
+        }
+
+        private ZahtevSmene Izabran()
+        {
+            int? id = IzabranID();
+            return id.HasValue ? zahtevi.FirstOrDefault(z => z.ID == id.Value) : null;
+        }
+
         private void PrikaziIzbor()
         {
             bool odobreni = cbPrikaz.SelectedIndex == 2;
             bool s = IzabranSlobodan();
-            if (btnOdobri != null) btnOdobri.Enabled = !s && !odobreni;
-            lblIzbor.Text = odobreni ? "Odobren zahtev se može samo naknadno odbiti („Odbij…”): dan se otključava i vraća na stanje pre odobrenja, zaposleni dobija obaveštenje."
+            ZahtevSmene iz = Izabran();
+            bool moja = iz == null || iz.MogaOdluka;
+            if (btnOdobri != null) btnOdobri.Enabled = !s && !odobreni && moja;
+            if (btnOdbij != null) btnOdbij.Enabled = moja;
+            lblIzbor.Text = !moja ? "Zahtev #" + iz.ID + " je samo za čitanje. " + iz.KoOdlucuje + "."
+                          : odobreni ? "Odobren zahtev se može samo naknadno odbiti („Odbij…”): dan se otključava i vraća na stanje pre odobrenja, zaposleni dobija obaveštenje."
                           : s ? MobilniTurnus.PorukaSlobodanDan + " Zahtev može samo da se odbije („Odbij…”)." : "";
         }
 
@@ -211,6 +241,11 @@ namespace Saobracaj.Planiranje.Forme
             {
                 EkranOP.Poruka(this, "Zahtev #" + z.ID + " više ne čeka: " + NazivStatusa(z.Status) + ". Odluka nije moguća.");
                 var _ = Osvezi();
+                return null;
+            }
+            if (!z.MogaOdluka)
+            {
+                EkranOP.Poruka(this, "Zahtev #" + z.ID + " je samo za čitanje. " + z.KoOdlucuje + ".");
                 return null;
             }
             return z;

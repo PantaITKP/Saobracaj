@@ -1,7 +1,7 @@
 # 015 – Saobracaj: jedna logika odluke (procedure), zaključavanje odobrenih dana, redosled zahteva
 
 Datum: 18.12.2026.
-Status: **urađeno** (18.12.2026, Claude Code) – procedure i zaključavanje u bazi (OP_080 COMMIT 20:20), Saobracaj na procedurama, ugovor `Mobile/UGOVOR_odluke.md`
+Status: **urađeno** (18.12.2026, Claude Code) – procedure i zaključavanje u bazi (OP_080 COMMIT 20:20), Saobracaj na procedurama, ugovor `Mobile/UGOVOR_odluke.md`; odgovori na otvorena pitanja (18.12. uveče) i tačka 4 urađeni
 Repo: **Saobracaj**, folder `C:\Users\Stefan\source\repos\Saobracaj_mobile`, grana `mobile`.
 Par sa: **kPrevozKP 015** (odobravanje na telefonu i webu poziva procedure iz ovog zadatka). **Ti radiš prvi**: kPrevozKP čeka tvoj ugovor.
 
@@ -152,13 +152,25 @@ Server kPrevozKP ne sme da ponavlja logiku Saobracaja. Zato logiku odluke premes
 - **B – procedure:** nov `Planiranje/Podaci/MobilniTurnusRepo.Odluke.cs` (`OdluciOdsustvoProcedurom`, `OdluciTurnusProcedurom`, `@Izvor = 'Saobracaj'`,
   `@TestOznaka` iz `TestRezim`). `frmSlobodniDani.Mobilni.cs` (Odobri, Odbij, naknadno Odbij, dopuna) i `MobilniTurnusRepo.Zahtevi.Odluci` pozivaju samo procedure;
   stari C# upis odluke je uklonjen (`MobilniTurnus.OdluciOdsustvo`, `TurnusPlanRepo.UpisiOdobrenZahtev`/`UkloniOdobrenZahtev`). Pregled promena i ponuda GO/rešenja ostali su u formi (samo godišnji).
-- **„Zahtevi zaposlenih”:** spisak „Moji” = zahtevi gde sam nadređeni (`DeOdobrava`) ili primalac; nov izbor „Odobreni – naknadno odbijanje” (od danas nadalje) sa dugmetom „Odbij” kao naknadnim odbijanjem.
+- **„Zahtevi zaposlenih”:** nov izbor „Odobreni – naknadno odbijanje” (od danas nadalje) sa dugmetom „Odbij” kao naknadnim odbijanjem. „Moji” – vidi Dopunu (tačka 4).
 - **C – zaključavanje u svim putevima plana** (`TurnusPlanRepo*`): `DanPlana.Zakljucan*` iz pogleda; `Prepisiv` = false za zaključan dan (generator, preračun, pomak, usklađivanje ga preskaču);
   ručne radnje dobijaju poruku zaključavanja: „Promeni u”, pomeranje smene (dan i „od dana”), „Vrati na plan”, gantogram (`Izmeni`, osim napomene),
   Ctrl+Z (`Ponisti`), unos/izmena/brisanje odsustva na Osoblju (`SacuvajOdsustvo` – poruka zaključavanja ide ispred poruke o preklapanju, `RucniDani`), usklađivanje (zaključan dan je na spisku ručnih).
 - **Turnusi:** zaključan dan ima tamnoplavu tačkastu ivicu i katanac u uglu; tooltip „🔒 Dan je zaključan: …” i „Zaključano odobrenim zahtevom – ne menja se ni ručno ni preračunom.”
 - **Objava:** dani promenjeni odlukom o zahtevu (Razlog „Zahtev zaposlenog #”/„Naknadno odbijen zahtev zaposlenog #”) ne traže novu objavu, kao i pre.
 - **Dokumenti:** `Mobile/UGOVOR_odluke.md` (ugovor za kPrevozKP), `Mobile/README.md` (OP_080 u spisku za produkciju, zaključani test dani).
+
+### Dopuna 18.12. uveče – odgovori na otvorena pitanja
+
+Stefan je odgovorio: 1. okidač se ne dodaje; 2. ručnu proveru katanca i spiska „Odobreni” radi Stefan; 3. prava za server proverava kPrevozKP Code;
+4. „Moji” = zaposleni kojima sam nadređeni; stari zahtevi gde je planer samo primalac su samo za čitanje, uz „Odlučuje nadređeni: Ime Prezime”.
+
+Tačka 4 (`MobilniTurnusRepo.Zahtevi.cs`, `frmZahteviZaposlenih.cs`):
+- `ZahtevSmene` nosi `Nadredjeni` (`Delavci.DeOdobrava`), `NadredjeniNaziv` („Ime Prezime”) i `MogaOdluka` (prijavljeni korisnik je nadređeni); `KoOdlucuje` = „ja” ili „Odlučuje nadređeni: Ime Prezime”.
+- „Moji (zaposleni kojima sam nadređeni)”: zahtevi mojih zaposlenih, plus stari zahtevi na čekanju gde sam samo primalac – oni su samo za čitanje.
+  U „Svi koji čekaju” i „Odobreni – naknadno odbijanje” je takođe samo za čitanje svaki zahtev o kome ne odlučujem.
+- Zahtev samo za čitanje: siv red, kolona „Odlučuje”, napomena ispod dugmadi („Zahtev #N je samo za čitanje. Odlučuje nadređeni: …”), „Odobri” i „Odbij” onemogućeni,
+  dvoklik ne otvara odobrenje, a i provera pre odluke (`IzabranSvez`) odbija. Planer više ne odlučuje; procedura i dalje odbija svakoga ko nije nadređeni.
 
 ## Testiranje
 
@@ -197,7 +209,18 @@ Forme nisu klikane u ovom zadatku (nisam pokretao Saobracaj); katanac i tooltip 
 **Test podaci koji ostaju** (za čišćenje pre produkcije, radi korisnik): obaveštenja 118–123; zahtevi 6399 (odbijen) i #19 (odbijen); zaključavanja 3–9 (aktivna) i 10–11 (otključana);
 istorija plana 298 (8506, 8507, 8520, 8521 i redovi preračuna/vraćanja 16.–23.01. od 20:34–20:38).
 
+**Dopuna – tačka 4** (18.12. 21:00–21:04; build Debug x86 bez grešaka):
+- Spiskovi kroz C# metode forme: `panta` – Moji 1 (#15 „ja”), Svi koji čekaju 1 (#15 „ja”), Odobreni 2 (#14, #2 „ja”); `stefan.o` – Moji 0, Svi koji čekaju 1
+  (#15, „Odlučuje nadređeni: PANTELIJA PETROVIĆ”, samo za čitanje), Odobreni 2 (#14, #2 isto); odbijanje #15 kao 298 kroz proceduru → „Niste nadređeni ovom zaposlenom.” (ništa upisano).
+- Forma u mom primerku Saobracaja (pokrenut iz `bin\x86\Debug`, prijava `stefan.o`, pa `panta`; klik i slike samo u tom procesu): kao `stefan.o` „Svi koji čekaju” i „Odobreni” –
+  sivi redovi, kolona „Odlučuje”, napomena, dugmad „Odobri…” i „Odbij…” onemogućena (proveren `IsWindowEnabled`); kao `panta` „Moji” – #15 „ja”, dugmad omogućena.
+  Nijedna odluka nije donesena (#15 je test drugog Code-a). Primerci su zatvoreni.
+- Slučaj „samo primalac, a nadređeni je drugi” nema podatke u bazi (svi zahtevi 298 imaju primaoca i nadređenog 131); novi nisam pravio, jer bi obaveštenje otišlo
+  stvarnom nadređenom 131 (DeSifra 2). Pravo se računa samo iz `DeOdobrava`, pa je takav zahtev samo za čitanje isto kao kod `stefan.o`.
+
 ## Otvorena pitanja
+
+_Odgovoreno 18.12. (vidi Dopunu): 1 – okidač ne; 2 – Stefan; 3 – kPrevozKP Code; 4 – urađeno; 5 = 4._
 
 1. **Zaključavanje važi samo kroz Saobracaj i procedure.** Na `OP_TurnusPlanDan` nema okidača: neki treći program (ili ručni SQL) bi mogao da promeni zaključan dan.
    Predlog: okidač INSTEAD OF / AFTER UPDATE koji odbija izmenu zaključanog dana osim iz procedura (npr. `CONTEXT_INFO`) – posebna skripta, ako želiš jaču garanciju.
