@@ -113,6 +113,9 @@ namespace Saobracaj.Agent.CimProvera.Baza
             }
             // samo preusmeravanje: posao po niti / dosijeu već ima svoja (druga) kola – inače (nema posla ili posao bez kola) važi postojeće pravilo (šatl, raniji obrt)
             if (!osim.HasValue || KolaPosla(osim.Value).Count < 2) return null;
+            // zlatni 3735 (EMU 04/05: ista vozila kao aktivna teretnica posla EMU train 03): posao lista bez sopstvene aktivne teretnice dobija spisak svog lista –
+            // preusmerava se samo kada bi spisak postao DRUGA aktivna teretnica posla (N36: 5812 već ima teretnicu 6189 sa 18 drugih kola)
+            if (Convert.ToInt32(Skalar("SELECT COUNT(*) FROM planiranje.tmpTeretnicaStavke s JOIN planiranje.tmpTeretnica t ON t.ID = s.BrojTeretnice WHERE t.JobID = @j AND ISNULL(t.Zamenjena, 0) = 0 AND ISNULL(s.Otkacena, 0) = 0", "@j", osim.Value)) < 2) return null;
             if (poPoslu.TryGetValue(osim.Value, out var uOsim) && uOsim.Count >= 0.2 * kola.Count) return null;
             var kand = poPoslu.Where(kv => kv.Key != osim && kv.Value.Count >= 0.8 * kola.Count).Select(kv => kv.Key).ToList();
             return kand.Count == 1 ? kand[0] : (int?)null;

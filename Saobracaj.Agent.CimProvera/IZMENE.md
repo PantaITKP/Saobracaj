@@ -13,6 +13,8 @@
 - **N38 / N39 (R-L583, R-L584, čitač L71):** bugarski spisak „Опис на вагоните / Relevé des wagons“ je spisak kola (ne poleđina); Frachtbrief bez natpisa obrasca, sa platiocem i r62, a bez kola na strani je tovarni list (ne spisak).
 - **N47 (R-L585):** K-200 / KOL-65 uz listove u mailu – kola listova idu u posao lista, ostala su „deo voza bez lista“ (INTERNO), bez teretnice bez posla.
 - **N48 / N41 / N49 (R-L587):** spisak koji samo dopunjuje prazna polja je primerak (bez nove verzije teretnice); brojač teretnica u logu samo za stvarnu izmenu.
+- **C1 „deo voza“ (R-L595):** spisak koji je podskup kola tovarnih listova grupe dopunjuje se kolima iz r18/r21 do BrojKola (INTERNO), jedna teretnica po grupi; SQL B: 4589 – dve teretnice istog voza spojene (4556 → 4555).
+- **N36 suženo (zlatni 3735):** spisak se preusmerava drugom poslu samo kada bi postao druga aktivna teretnica posla lista (posao lista bez teretnice dobija spisak svog lista).
 - **C1 (invarijante):** posle upisa – aktivna teretnica bez stavki i bruto grupe ≠ zbir (tara + neto) stavki (> 0,5 % i > 0,1 t) → INTERNO sa brojkama.
 - **C3:** platilac – predlog iz ranijih poslova iste relacije (≥ 2 i ≥ 2/3, 120 dana) u `tmpJobsPolje.Kandidati` + INTERNO; PlatilacID se ne upisuje (odluka 16.12.).
 - **A1 (R-L589):** r62 sa skena koju je pročitao API i koja prolazi proveru (zemlja, stanica, preduzeće, broj, kontrolna cifra, RICS država) → samo INTERNO „R62-API“, bez ručne provere.

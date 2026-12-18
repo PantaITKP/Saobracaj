@@ -322,5 +322,17 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.IsFalse(UpisUBazu.MaseZaIstuPosiljku(2051.56m, 1432.86m, 600m), "bruto ≠ neto + tara");
             Assert.IsFalse(UpisUBazu.MaseZaIstuPosiljku(0m, 0m, 0m));
         }
+
+        /// <summary>C1 „deo voza“ (6704: spisak 12 od 24 kola dva lista): dopisuju se samo kola listova kojih nema na spisku, kada je spisak podskup i zbir = BrojKola.</summary>
+        [TestMethod, TestCategory("V360")]
+        public void C1_deo_voza_dopuna_samo_kada_je_spisak_podskup_listova()
+        {
+            var listovi = Kola(24); var spisak = listovi.Take(12).ToList();
+            Assert.AreEqual(12, UpisUBazu.DopunaDelaVoza(spisak, listovi, 24).Count);
+            Assert.AreEqual(0, UpisUBazu.DopunaDelaVoza(spisak, listovi, 25).Count, "zbir ≠ BrojKola");
+            Assert.AreEqual(0, UpisUBazu.DopunaDelaVoza(spisak.Concat(new[] { "999999999999" }).ToList(), listovi, 24).Count, "kola spiska van listova – spisak merodavan");
+            Assert.AreEqual(0, UpisUBazu.DopunaDelaVoza(listovi, listovi, 24).Count, "spisak ima sva kola");
+            Assert.AreEqual(0, UpisUBazu.DopunaDelaVoza(new List<string>(), listovi, 24).Count);
+        }
     }
 }

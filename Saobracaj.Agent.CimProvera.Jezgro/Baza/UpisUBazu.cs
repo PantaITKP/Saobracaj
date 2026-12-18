@@ -3320,6 +3320,27 @@ WHERE j.ID = @j AND n.Primljeno IS NOT NULL AND (s.ID IS NULL OR s.Primljeno IS 
                 var bk = j.TryGetValue("BrojKola" + g, out var bko) && bko is int bki ? bki : (int?)null;
                 var aktivne = Kolona("SELECT CAST(t.ID AS varchar(12)) + '|' + ISNULL(t.Napomena, '') FROM planiranje.tmpTeretnica t WHERE t.JobID = @j AND ISNULL(t.Zamenjena, 0) = 0 AND ISNULL(t.Grupa, @g) = @g", "@j", jobId, "@g", (byte)g);
                 var pocetna = aktivne.Select(x => x.Split(new[] { '|' }, 2)).Where(x => x.Length == 2 && x[1].Contains(OznakaR18)).Select(x => int.Parse(x[0])).FirstOrDefault();
+                if (aktivne.Count == 1 && pocetna == 0 && bk.HasValue && bk.Value == s.Kola.Count)
+                {
+                    // v3.6.0 (C1 „deo voza“ – 6704: spisak „reexport docs_1.pdf“ 12 kola, a dva lista grupe nose 24 kola u r18/r21): spisak je podskup kola listova –
+                    // nedostajuća kola listova se dopisuju u istu teretnicu (dopuna, nikad zamena), jedna teretnica po grupi
+                    var tSp = int.Parse(aktivne[0].Split('|')[0], CultureInfo.InvariantCulture);
+                    var naSpisku = new HashSet<string>(Kolona("SELECT BrojKola FROM planiranje.tmpTeretnicaStavke WHERE BrojTeretnice = @t AND ISNULL(Otkacena, 0) = 0", "@t", tSp).Select(BrojKolaUic.Cifre));
+                    var izListova = new HashSet<string>(s.Kola.Select(k => BrojKolaUic.Cifre(k.Broj)));
+                    var dodati = DopunaDelaVoza(naSpisku, izListova, bk.Value);
+                    if (dodati.Count > 0)
+                    {
+                        var dokD = Skalar("SELECT TOP 1 ID FROM planiranje.tmpDokument WHERE JobID = @j AND TipDokumenta IN ('CIM', 'CUV', 'kopija_lista', 'K501') ORDER BY ID DESC", "@j", jobId) is int dd ? dd : (int?)null;
+                        var noveSt = Stavke(s, NhmZaKola(jobId, s.Kola.Select(k => k.Broj))).Where(x => dodati.Contains(BrojKolaUic.Cifre(x.BrojKola))).ToList();
+                        var rbD = Convert.ToInt32(Skalar("SELECT ISNULL(MAX(RB), 0) FROM planiranje.tmpTeretnicaStavke WHERE BrojTeretnice = @t", "@t", tSp));
+                        foreach (var st in noveSt) { st.Rb = ++rbD; DodajStavku(tSp, st, dokD); Istorija(jobId, tSp, "BrojKola", null, st.BrojKola, dokD, "SPISAK_KOLA", "deo voza: kola iz r18/r21 lista grupe, nema ih na spisku (v3.6.0 C1)"); }
+                        Izvrsi("UPDATE planiranje.tmpTeretnica SET Verzija = Verzija + 1, Izmenjeno = SYSDATETIME() WHERE ID = @t", "@t", tSp);
+                        ishod.Teretnica++; ishod.Stavki += noveSt.Count;
+                        ishod.Interno.Add("Posao " + jobId + ", grupa " + g + ": spisak (teretnica " + tSp + ", " + naSpisku.Count + " kola) je deo voza – dopisano " + noveSt.Count
+                                          + " kola iz r18/r21 tovarnih listova grupe (ukupno " + bk.Value + "), bez masa sa spiska; proveriti (v3.6.0 C1).");
+                    }
+                    continue;
+                }
                 if (aktivne.Count > 0 && pocetna == 0) continue;   // grupa ima spisak – on je merodavan (CIT 23 potvrđuje)
                 if (!bk.HasValue || bk.Value != s.Kola.Count)
                 {
@@ -3350,6 +3371,16 @@ WHERE j.ID = @j AND n.Primljeno IS NOT NULL AND (s.ID IS NULL OR s.Primljeno IS 
                 StaniceTeretnice(jobId, tid);
                 ishod.Napomene.Add((nova0 ? "početna teretnica " + tid + " iz r18/r21 (" + s.Kola.Count + " kola)" : "teretnica " + tid + " istih kola vezana") + " – posao " + jobId + ", grupa " + g);
             }
+        }
+
+        /// <summary>v3.6.0 (C1 „deo voza“): kola listova grupe kojih nema na jedinom spisku grupe – samo kada su sva kola spiska među kolima listova,
+        /// spisak ima manje kola od grupe, a spisak + dodata kola = BrojKola. Inače prazno (spisak je merodavan). Čista funkcija.</summary>
+        internal static HashSet<string> DopunaDelaVoza(ICollection<string> naSpisku, ICollection<string> izListova, int brojKola)
+        {
+            var dodati = new HashSet<string>(izListova.Where(k => k.Length > 0 && !naSpisku.Contains(k)));
+            if (naSpisku.Count == 0 || naSpisku.Count >= brojKola || dodati.Count == 0 || !naSpisku.All(izListova.Contains) || naSpisku.Count + dodati.Count != brojKola)
+                return new HashSet<string>();
+            return dodati;
         }
 
         private static string OznakaPrioriteta(Dokument d) => d == null ? "" : " – prioritet spiska " + PrioritetSpiska(d) + " (" + (d.Izvor ?? "") + ")";
