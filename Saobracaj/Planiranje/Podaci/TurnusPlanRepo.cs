@@ -87,6 +87,12 @@ namespace Saobracaj.Planiranje.Podaci
         internal bool PraviloBroji;     // pravilo se broji kao smena (Smena = 1 ili tip I)
         internal string Odsustvo;       // OP_064: GO/SD/LP/BO/OS/IL/IP – radnik taj dan ne radi (sadržaj turnusa ostaje u redu)
         internal int? OJStanicaID;      // OP_077: OJ radnika u trenutku generisanja (pregled po OJ)
+        // 015 (OP_080): dan zaključan odobrenim zahtevom (planiranje.OP_vTurnusPlanDanZakljucan). Menja ga samo naknadno odbijanje zahteva
+        // (procedura); generator i preračun ga preskaču, ručne izmene se odbijaju porukom ZakljucanPoruka.
+        internal string ZakljucanVrsta;     // 'odsustvo' | 'turnus'
+        internal int? ZakljucanZahtevID;
+        internal string ZakljucanPoruka;    // „Dan je zaključan: odobren zahtev #N (nadređeni Ime Prezime). Menja se samo naknadnim odbijanjem zahteva.“
+        internal bool Zakljucan { get { return ZakljucanPoruka != null; } }
 
         // Odrađena / planirana smena: dnevna ili noćna sa vremenom (prvi dan stavke), pravilo se broji, radnik nije odsutan.
         internal bool JeSmena { get { return PraviloBroji && (Tip == 'D' || Tip == 'N') && Od.HasValue && Do.HasValue && Odsustvo == null; } }
@@ -286,15 +292,41 @@ namespace Saobracaj.Planiranje.Podaci
                 StanicaID = r.IsNull("MaticnaStanicaID") ? (int?)null : Convert.ToInt32(r["MaticnaStanicaID"]),
                 PraviloTip = Convert.ToString(r["PraviloTip"]).Trim()[0], PraviloBroji = Convert.ToBoolean(r["PraviloBroji"]),
                 Odsustvo = r.IsNull("Odsustvo") ? null : Convert.ToString(r["Odsustvo"]).Trim(),
-                OJStanicaID = r.IsNull("OJStanicaID") ? (int?)null : Convert.ToInt32(r["OJStanicaID"])
+                OJStanicaID = r.IsNull("OJStanicaID") ? (int?)null : Convert.ToInt32(r["OJStanicaID"]),
+                ZakljucanVrsta = !r.Table.Columns.Contains("ZkPoruka") || r.IsNull("ZkPoruka") ? null : Convert.ToString(r["ZkVrsta"]),
+                ZakljucanZahtevID = !r.Table.Columns.Contains("ZkPoruka") || r.IsNull("ZkPoruka") ? (int?)null : Convert.ToInt32(r["ZkZahtevID"]),
+                ZakljucanPoruka = !r.Table.Columns.Contains("ZkPoruka") || r.IsNull("ZkPoruka") ? null : Convert.ToString(r["ZkPoruka"])
             };
         }
 
-        // Redovi plana po uslovu (pd = OP_TurnusPlanDan, r = pravilo dana).
+        // Redovi plana po uslovu (pd = OP_TurnusPlanDan, r = pravilo dana). 015: uz aktivno zaključavanje dana (OP_080), ako postoji.
         private static List<DanPlana> Dani(SqlConnection c, SqlTransaction tx, string uslov, params object[] args)
         {
-            return Db.Table(c, tx, "SELECT " + Kolone + "FROM planiranje.OP_TurnusPlanDan pd JOIN planiranje.OP_TurnusPraviloDan r ON r.ID = pd.PraviloDanID WHERE " + uslov, args)
+            bool zk = ImaZakljucavanje(c, tx);
+            return Db.Table(c, tx, "SELECT " + Kolone +
+                                   (zk ? ", zk.ZahtevVrsta AS ZkVrsta, zk.ZahtevID AS ZkZahtevID, zk.Poruka AS ZkPoruka " : "") +
+                                   "FROM planiranje.OP_TurnusPlanDan pd JOIN planiranje.OP_TurnusPraviloDan r ON r.ID = pd.PraviloDanID " +
+                                   (zk ? "LEFT JOIN planiranje.OP_vTurnusPlanDanZakljucan zk ON zk.DeSifra = pd.DeSifra AND zk.Datum = pd.Datum " : "") +
+                                   "WHERE " + uslov, args)
                 .Rows.Cast<DataRow>().Select(Dan).ToList();
+        }
+
+        private static volatile bool imaZakljucavanje;
+
+        // 015: postoji li zaključavanje dana (OP_080). Pamti se samo „postoji“ (skripta se ne vraća).
+        internal static bool ImaZakljucavanje(SqlConnection c, SqlTransaction tx)
+        {
+            if (imaZakljucavanje) return true;
+            imaZakljucavanje = !Db.Table(c, tx, "SELECT OBJECT_ID(N'planiranje.OP_vTurnusPlanDanZakljucan', N'V') AS v").Rows[0].IsNull("v");
+            return imaZakljucavanje;
+        }
+
+        // 015: poruka zaključanog dana radnika (null = dan nije zaključan).
+        internal static string PorukaZakljucanog(SqlConnection c, SqlTransaction tx, int deSifra, DateTime dan)
+        {
+            if (!ImaZakljucavanje(c, tx)) return null;
+            DataTable t = Db.Table(c, tx, "SELECT TOP 1 Poruka FROM planiranje.OP_vTurnusPlanDanZakljucan WHERE DeSifra = @d AND Datum = @dat", "@d", deSifra, "@dat", dan.Date);
+            return t.Rows.Count == 0 ? null : Convert.ToString(t.Rows[0]["Poruka"]);
         }
 
         // ---------- Generisanje ----------
@@ -473,8 +505,10 @@ namespace Saobracaj.Planiranje.Podaci
 
         // Generator sme da prepiše samo budući dan koji je sam napravio i koji je planiran (nije potvrđen ni otkazan). Prošli dan nikad;
         // današnji samo pri ručnoj izmeni od danas (danasMoze, uz razlog u istoriji) i dok smena nije počela (OP_066).
+        // 015: dan zaključan odobrenim zahtevom nikad (menja ga samo naknadno odbijanje zahteva).
         private static bool Prepisiv(DanPlana e, DateTime danas, DateTime sada, bool danasMoze)
         {
+            if (e.Zakljucan) return false;
             if (e.Datum < danas.Date || (e.Datum == danas.Date && !danasMoze)) return false;
             return e.Uloga == TurnusPlan.UlogaGenerator && e.Status == TurnusPlan.Planirano && !TurnusPlan.SmenaPocela(e.Datum, e.Od, sada);
         }
@@ -778,6 +812,9 @@ namespace Saobracaj.Planiranje.Podaci
             }
             if (e.Status == TurnusPlan.Potvrdjeno && radnja != RadnjaNapomena)
                 throw new InvalidOperationException(e.Datum.ToString("dd.MM.") + ": " + PotvrdaSmene.PorukaZakljucano);
+            // 015: dan zaključan odobrenim zahtevom – izbor, otkaz i vraćanje na plan se odbijaju (napomena je dozvoljena).
+            if (e.Zakljucan && radnja != RadnjaNapomena)
+                throw new InvalidOperationException(e.Datum.ToString("dd.MM.") + ": " + e.ZakljucanPoruka);
             string nap = string.IsNullOrWhiteSpace(napomena) ? null : napomena.Trim();
             if (nap != null && nap.Length > 500) nap = nap.Substring(0, 500);
 

@@ -142,7 +142,7 @@ namespace Saobracaj.Mobile
             " inner " +
             " join Delavci on Delavci.DeSifra = Zaposleni " +
             " left " +
-            " join Delavci o on o.DeSifra = Odobrio order by EvidencijaZahteva.ID desc";
+            " join Delavci o on o.DeSifra = Odobrio order by EvidencijaZahteva.DatumZahteva desc, EvidencijaZahteva.ID desc";   // 015 A: najnoviji prvi
           
             var s_connection = ConfigurationManager.ConnectionStrings["WindowsFormsApplication1.Properties.Settings.NedraConnectionString"].ConnectionString;
             SqlConnection myConnection = new SqlConnection(s_connection);

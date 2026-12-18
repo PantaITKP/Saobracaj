@@ -38,6 +38,8 @@ namespace Saobracaj.Planiranje.Kontrole
         internal string NocDanas;
         internal string NocOdJuce;
         internal string NocCela;
+        // 015 (OP_080): dan zaključan odobrenim zahtevom – katanac u ćeliji, poruka u opisu; menja se samo naknadnim odbijanjem zahteva.
+        internal string ZakljucanZahtevom;
     }
 
     // Red gantograma: radnik sa turnusom.
@@ -508,6 +510,23 @@ namespace Saobracaj.Planiranje.Kontrole
             using (var p = new Pen(Color.FromArgb(Math.Min(alfa, 255), boja), 2) { DashStyle = DashStyle.Dash }) g.DrawRectangle(p, Rectangle.Inflate(r, -1, -1));
         }
 
+        // 015: dan zaključan odobrenim zahtevom – mali katanac gore levo (ispod oznake napomene) i tamnoplava tačkasta ivica.
+        internal static readonly Color BojaZakljucanog = ColorTranslator.FromHtml("#1F3A93");
+
+        internal static void NacrtajKatanac(Graphics g, Rectangle r)
+        {
+            using (var p = new Pen(BojaZakljucanog, Math.Max(1, Theme.Dp(1))) { DashStyle = DashStyle.Dot }) g.DrawRectangle(p, Rectangle.Inflate(r, -Theme.Dp(2), -Theme.Dp(2)));
+            int s = Math.Max(7, Theme.Dp(8));
+            int x = r.Left + Theme.Dp(2), y = r.Top + Theme.Dp(8);
+            var telo = new Rectangle(x, y + s / 2, s, s - s / 2 + 1);
+            var stari = g.SmoothingMode;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var b = new SolidBrush(Color.White)) g.FillRectangle(b, Rectangle.Inflate(new Rectangle(x, y, s, s + 1), 1, 1));
+            using (var p = new Pen(BojaZakljucanog, Math.Max(1, Theme.Dp(1)) + 0.5f)) g.DrawArc(p, x + s / 5, y, s - 2 * (s / 5), s, 180, 180);
+            using (var b = new SolidBrush(BojaZakljucanog)) g.FillRectangle(b, telo);
+            g.SmoothingMode = stari;
+        }
+
         // OP_065: ručno menjan dan (planer / radnik) – mala tamna tačka dole levo.
         internal static void NacrtajRucno(Graphics g, Rectangle r)
         {
@@ -547,6 +566,7 @@ namespace Saobracaj.Planiranje.Kontrole
                 if (c.Upozorenja.Count > 0)
                     using (var p = new Pen(BojaUpozorenja, Theme.Dp(2))) g.DrawRectangle(p, Rectangle.Inflate(r, Theme.Dp(1), Theme.Dp(1)));
                 if (c.Rucno) NacrtajRucno(g, r);
+                if (c.ZakljucanZahtevom != null) NacrtajKatanac(g, r);
                 NacrtajNastavakNoci(g, c, r, maliF, alfa);
                 return;
             }
@@ -599,6 +619,7 @@ namespace Saobracaj.Planiranje.Kontrole
             if (c.Upozorenja.Count > 0)
                 using (var p = new Pen(BojaUpozorenja, Theme.Dp(2))) g.DrawRectangle(p, Rectangle.Inflate(r, Theme.Dp(1), Theme.Dp(1)));
             if (c.Rucno) NacrtajRucno(g, r);
+            if (c.ZakljucanZahtevom != null) NacrtajKatanac(g, r);
             // Lekarski u delu dana koji ne blokira smenu: mala crvena oznaka „LP“ dole desno.
             if (c.Lekarski != null && !otkazano)
             {
@@ -858,6 +879,7 @@ namespace Saobracaj.Planiranje.Kontrole
         {
             string t;
             t = dan.ToString("dddd dd.MM.yyyy.", Srpski) + "\n";
+            if (c.ZakljucanZahtevom != null) t += "🔒 " + c.ZakljucanZahtevom + "\n";   // 015
             if (c.Odsustvo == TurnusPlan.Slava) t += "KRSNA SLAVA – radnik ne radi\nTurnus bi bio: ";
             else if (c.Odsustvo != null) t += "ODSUSTVO: " + (TurnusPlan.NazivOdsustva(c.Odsustvo) ?? c.Odsustvo) + " – radnik ne radi\nTurnus bi bio: ";
             t += c.Tekst + (c.Status == TurnusPlan.Planirano ? "" : " (" + TurnusPlan.NazivStatusa(c.Status) + ")");
@@ -869,6 +891,7 @@ namespace Saobracaj.Planiranje.Kontrole
             if (c.Neslaganje != null) t += "\n\nRučna izmena se ne slaže sa predlogom turnusa:\n" + c.Neslaganje;
             if (c.Upozorenja.Count > 0) t += "\n\nUpozorenje:\n" + string.Join("\n", c.Upozorenja.ToArray());
             if (uredjivanje && c.Status == TurnusPlan.Potvrdjeno) t += "\n\n" + PotvrdaSmene.PorukaZakljucano;
+            else if (uredjivanje && c.ZakljucanZahtevom != null) t += "\n\nZaključano odobrenim zahtevom – ne menja se ni ručno ni preračunom.";
             else if (uredjivanje && c.Zakljucana) t += "\n\nZaključano (prošao dan ili je smena počela).";
             else if (uredjivanje && c.Odsustvo != null) t += "\n\nDan odsustva: smena se ne hvata i ne prevlači na ovaj dan.";
             else if (uredjivanje && c.Status == TurnusPlan.Planirano) t += "\n\nPrevuci: levo/desno – pomeranje; na drugog radnika – zamena.";

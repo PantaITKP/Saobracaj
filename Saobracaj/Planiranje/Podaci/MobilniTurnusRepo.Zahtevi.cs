@@ -131,14 +131,15 @@ namespace Saobracaj.Planiranje.Podaci
             foreach (ZahtevSmene z in zahtevi) z.Sada = TurnusPlanRepo.DanRadnikaZaZahtev(c, tx, z.DeSifra, z.Datum);
         }
 
-        // Zahtevi koji čekaju (Status C); samoMoji = primalac je prijavljeni korisnik.
+        // Zahtevi koji čekaju (Status C), najnoviji prvi (015 A); samoMoji = prijavljeni korisnik je primalac ili nadređeni zaposlenog
+        // (odlučuje samo nadređeni – Delavci.DeOdobrava, provera u proceduri OP_080).
         internal static List<ZahtevSmene> ZahteviKojiCekaju(bool samoMoji)
         {
             using (var c = Db.Open())
             {
                 int? ja = MojDeSifra(c, null);
                 if (samoMoji && !ja.HasValue) return new List<ZahtevSmene>();
-                List<ZahtevSmene> l = Db.Table(c, null, UpitZahteva + "WHERE z.Status = 'C'" + (samoMoji ? " AND z.Primalac = @ja" : "") + " ORDER BY z.Datum, z.ID",
+                List<ZahtevSmene> l = Db.Table(c, null, UpitZahteva + "WHERE z.Status = 'C'" + (samoMoji ? " AND (z.Primalac = @ja OR d.DeOdobrava = @ja)" : "") + " ORDER BY z.Kreirano DESC, z.ID DESC",
                                                "@ja", (object)ja).Rows.Cast<DataRow>().Select(Zahtev).ToList();
                 PostaviSada(c, null, l);
                 return l;
@@ -231,54 +232,38 @@ namespace Saobracaj.Planiranje.Podaci
             return l.Count == 0 ? null : "Kratak odmor (najmanje " + min.ToString("0.#") + " h): " + string.Join(", ", l.ToArray()) + ".";
         }
 
-        // Odluka planera u jednoj transakciji (ugovor 10.3): status samo ako zahtev još čeka, izmena dana kroz TurnusPlanRepo.PromeniTip
-        // („samo ovaj dan”, uloga radnik, istorija sa razlogom i formom „Mobilna – zahtev”), obaveštenje TurnusOdgovor i OdgovorJavljen.
+        // Odluka planera (015): sve radi procedura planiranje.OP_OdluciZahtevTurnusa u jednoj transakciji – provera nadređenog i stanja,
+        // izmena dana (uloga radnik, istorija PROMENA sa razlogom „Zahtev zaposlenog #N: …“, Forma „Saobracaj“), zaključavanje dana,
+        // obaveštenje TurnusOdgovor. Zahtev koji je već odobren + odbij = naknadno odbijanje (dan se otključava i vraća na stanje pre odobrenja).
+        // Poslovno odbijanje procedure (npr. „Niste nadređeni ovom zaposlenom.“) dolazi kao InvalidOperationException sa porukom procedure.
         internal static RezultatOdluke Odluci(int zahtevId, bool odobri, IzborPravila izbor, string napomena, DateTime sada)
         {
             if (!Ukljuceno) throw new InvalidOperationException("Odlučivanje o zahtevima radi samo kad je KpServer:Enabled = true.");
             napomena = string.IsNullOrWhiteSpace(napomena) ? null : napomena.Trim();
             if (!odobri && (napomena == null || napomena.Length < 3)) throw new InvalidOperationException("Za odbijanje je obavezna kratka napomena za zaposlenog.");
             if (odobri && izbor == null) throw new InvalidOperationException("Izaberite smenu kojom se zahtev odobrava.");
+            int? ja = MojDeSifra();
+            if (!ja.HasValue) throw new InvalidOperationException("Korisnik " + PlaniranjeDb.Korisnik + " nije povezan sa zaposlenim (Korisnici.DeSifra).");
+            ZahtevSmene z = ZahtevPoId(zahtevId);
+            if (z == null) throw new InvalidOperationException("Zahtev #" + zahtevId + " ne postoji.");
+            if (odobri && z.TraziSlobodan) throw new InvalidOperationException("Zahtev #" + zahtevId + ": " + PorukaSlobodanDan + " Zahtev može samo da se odbije.");
+            RezultatProcedure r = OdluciTurnusProcedurom(z, odobri, ja.Value, napomena, odobri ? izbor.Pravilo.ID : (int?)null, odobri ? izbor.Varijanta : null);
+            if (!r.Uspeh) throw new InvalidOperationException(r.Poruka);
+            return new RezultatOdluke { ZahtevID = zahtevId, Odobren = odobri, NotifikacijaID = r.NotifikacijaID ?? 0, Opis = z.Zaposleni + ": " + r.Poruka };
+        }
+
+        // 015: odobreni zahtevi čiji dan još nije prošao – za naknadno odbijanje (samoMoji = ja sam nadređeni zaposlenog ili primalac).
+        internal static List<ZahtevSmene> OdobreniZahtevi(bool samoMoji)
+        {
             using (var c = Db.Open())
-            using (var tx = c.BeginTransaction())
             {
-                try
-                {
-                    int? ja = MojDeSifra(c, tx);
-                    if (!ja.HasValue) throw new InvalidOperationException("Korisnik " + PlaniranjeDb.Korisnik + " nije povezan sa zaposlenim (Korisnici.DeSifra).");
-                    ZahtevSmene z = ZahtevPoId(c, tx, zahtevId);
-                    if (z == null) throw new InvalidOperationException("Zahtev #" + zahtevId + " ne postoji.");
-                    ProveriDozvoljen(z.DeSifra);
-                    if (odobri && z.TraziSlobodan) throw new InvalidOperationException("Zahtev #" + zahtevId + ": " + PorukaSlobodanDan + " Zahtev može samo da se odbije.");
-                    int n;
-                    using (var cmd = Db.Command(c, tx,
-                        "UPDATE planiranje.Mobile_TurnusZahtev SET Status = @s, Odlucio = @ja, OdlucioKorisnik = @k, Odluceno = SYSDATETIME(), NapomenaOdluke = @n " +
-                        "WHERE ID = @id AND Status = 'C'",
-                        "@s", odobri ? Odobreno : Odbijeno, "@ja", ja.Value, "@k", PlaniranjeDb.Korisnik, "@n", (object)napomena, "@id", zahtevId))
-                        n = cmd.ExecuteNonQuery();
-                    if (n != 1)
-                        throw new InvalidOperationException("Zahtev #" + zahtevId + " više ne čeka (" + (z.Status == 'P' ? "zaposleni ga je povukao" : z.Status == 'O' ? "već je odobren" : z.Status == 'N' ? "već je odbijen" : "status " + z.Status) + "). Osvežite spisak.");
-                    string opis = "Zahtev za " + z.Datum.ToString("dd.MM.") + " (" + z.Promena + ")";
-                    if (odobri)
-                    {
-                        string razlog = "Zahtev zaposlenog #" + z.ID + ": " + z.Razlog;
-                        using (IzmenaPlana.Postavi(FormaZahteva, razlog.Length > 300 ? razlog.Substring(0, 300) : razlog))
-                            TurnusPlanRepo.PromeniTip(c, tx, z.DeSifra, new[] { z.Datum }, izbor.Pravilo.ID, izbor.Varijanta, false, TurnusPlan.UlogaRadnik, null, sada);
-                    }
-                    string poruka = opis + (odobri ? " je odobren." : " je odbijen: " + napomena);
-                    int notId = Obavesti(c, tx, ja.Value, z.DeSifra, "TurnusOdgovor", poruka, "kp://turnus-zahtev/" + z.ID);
-                    using (var cmd = Db.Command(c, tx, "UPDATE planiranje.Mobile_TurnusZahtev SET OdgovorJavljen = SYSDATETIME() WHERE ID = @id", "@id", zahtevId))
-                        cmd.ExecuteNonQuery();
-                    tx.Commit();
-                    var rez = new RezultatOdluke
-                    {
-                        ZahtevID = zahtevId, Odobren = odobri, NotifikacijaID = notId,
-                        Opis = z.Zaposleni + ": " + opis + (odobri ? " je odobren → " + izbor.Opis + "." : " je odbijen.") + " Zaposleni je obavešten (Notifikacije ID " + notId + ")."
-                    };
-                    OperationalDiagnostics.Write("Mobilni turnus, zahtev #" + zahtevId + " " + (odobri ? "odobren" : "odbijen") + " (" + PlaniranjeDb.Korisnik + "), Notifikacije ID " + notId + ".");
-                    return rez;
-                }
-                catch { tx.Rollback(); throw; }
+                int? ja = MojDeSifra(c, null);
+                if (samoMoji && !ja.HasValue) return new List<ZahtevSmene>();
+                List<ZahtevSmene> l = Db.Table(c, null, UpitZahteva + "WHERE z.Status = 'O' AND z.Datum >= CAST(GETDATE() AS date)" +
+                                               (samoMoji ? " AND (z.Primalac = @ja OR d.DeOdobrava = @ja)" : "") + " ORDER BY z.Kreirano DESC, z.ID DESC",
+                                               "@ja", (object)ja).Rows.Cast<DataRow>().Select(Zahtev).ToList();
+                PostaviSada(c, null, l);
+                return l;
             }
         }
 

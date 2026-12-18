@@ -108,11 +108,13 @@ namespace Saobracaj.Planiranje.Podaci
         // Dani zaposlenog u mesecu koji se posle objave razlikuju od onoga što zaposleni zna.
         // Istorija čuva red PRE svake izmene: prvi snimak posle objave = stanje objave. Izmena iz odobrenog zahteva (Forma „Mobilna – zahtev”)
         // je zaposlenom već javljena (TurnusOdgovor), pa posle nje „zna” stanje posle te izmene. Generator i potvrda bez promene sadržaja se ne broje.
+        // 015: odluku upisuje procedura OP_OdluciZahtevTurnusa (Forma = izvor odluke), pa se izmena iz zahteva prepoznaje i po razlogu
+        // („Zahtev zaposlenog #N: …“ pri odobrenju, „Naknadno odbijen zahtev zaposlenog #N: …“ pri naknadnom odbijanju – oba javljena zaposlenom).
         private static List<DateTime> PromenjeniDani(SqlConnection c, SqlTransaction tx, int deSifra, DateTime mesec, DateTime posle, bool imaFormu)
         {
             DateTime od = mesec, @do = mesec.AddMonths(1);
             DataTable ist = Db.Table(c, tx,
-                "SELECT ID, Datum, Tip, [Od], [Do], Odsustvo, Status, " + (imaFormu ? "Forma" : "CAST(NULL AS nvarchar(30)) AS Forma") + " " +
+                "SELECT ID, Datum, Tip, [Od], [Do], Odsustvo, Status, Razlog, " + (imaFormu ? "Forma" : "CAST(NULL AS nvarchar(30)) AS Forma") + " " +
                 "FROM planiranje.OP_TurnusPlanDanIstorija WHERE DeSifra = @d AND Datum >= @od AND Datum < @do AND Promenjeno > @p ORDER BY Datum, ID",
                 "@d", deSifra, "@od", od, "@do", @do, "@p", posle);
             if (ist.Rows.Count == 0) return new List<DateTime>();
@@ -128,11 +130,18 @@ namespace Saobracaj.Planiranje.Podaci
                 sada.TryGetValue(dan.Key, out trenutno);
                 SadrzajDana zna = SadrzajDana.Iz(snimci[0]);
                 for (int i = 0; i < snimci.Count; i++)
-                    if (Convert.ToString(snimci[i]["Forma"]).Trim() == FormaZahteva)
+                    if (IzZahteva(snimci[i]))
                         zna = i + 1 < snimci.Count ? SadrzajDana.Iz(snimci[i + 1]) : trenutno;
                 if (zna == null ? trenutno != null : !zna.Isto(trenutno)) l.Add(dan.Key);
             }
             return l;
+        }
+
+        private static bool IzZahteva(DataRow r)
+        {
+            if (Convert.ToString(r["Forma"]).Trim() == FormaZahteva) return true;
+            string razlog = r.IsNull("Razlog") ? "" : Convert.ToString(r["Razlog"]);
+            return razlog.StartsWith("Zahtev zaposlenog #", StringComparison.Ordinal) || razlog.StartsWith("Naknadno odbijen zahtev zaposlenog #", StringComparison.Ordinal);
         }
 
         private static bool ImaFormuIstorije(SqlConnection c, SqlTransaction tx)

@@ -85,83 +85,8 @@ namespace Saobracaj.Planiranje.Podaci
             using (var c = Db.Open()) return OdsustvaZahteva(c, null, zahtevId, deSifra);
         }
 
-        // Posle odobrenja (zahtev je već Status 2): red u OP_Odsustvo + preračun plana, sopstvena transakcija (ako ne uspe, odobrenje ostaje).
-        // Postojeći vezan red se menja (ne pravi se drugi). Ako se odsustvo preklapa sa drugim potvrđenim odsustvom iz planiranja ili bolovanjem,
-        // red se ne pravi – plan se samo preračuna, a razlog je u rez.Opis. DOPUST (kadrovska) nije prepreka (011, OP_079).
-        //  potvrdjeno = korisnik je već potvrdio ručne dane (Proba).
-        internal static RezultatOdsustva UpisiOdobrenZahtev(int zahtevId, int deSifra, string kod, DateTime od, DateTime @do, int? odobrio,
-                                                           string opis, char uloga, DateTime sada)
-        {
-            return UTransakcijiOdsustva((c, tx) =>
-            {
-                if (!ImaOdsustva(c, tx)) throw new InvalidOperationException(PorukaSemaOdsustva);
-                Db.Lock(c, tx, "OP_Osoba_" + deSifra);
-                List<int> vezani = OdsustvaZahteva(c, tx, zahtevId, deSifra);
-                int? id = vezani.Count > 0 ? vezani[0] : (int?)null;
-                List<OdsustvoRadnika> sva;
-                Odsustva(c, tx, new[] { deSifra }, new DateTime(1900, 1, 1), DateTime.MaxValue.Date).TryGetValue(deSifra, out sva);
-                // 011: DOPUST (kadrovska) nije prepreka – vezan red se pravi i uz delimičan godišnji, pogled ga sakriva tek kad ga DOPUST pokrije ceo (OP_079).
-                List<OdsustvoRadnika> ostala = (sva ?? new List<OdsustvoRadnika>()).Where(o => !(o.Izvor == "ZAHTEV" && o.IzvorID == zahtevId) && o.Izvor != "DOPUST").ToList();
-                string preklapanje = TurnusPlan.ProveriOdsustvo(kod, od.Date, @do.Date, null, null, ostala, id);
-                if (preklapanje != null)
-                {
-                    var rez = new RezultatOdsustva();
-                    using (IzmenaPlana.Podrazumevani(opis))
-                    {
-                        List<Tuple<DanPlana, string>> rucni = RucniDani(c, tx, deSifra, od, @do, sva ?? new List<OdsustvoRadnika>(), sada);
-                        PrimeniNaPlan(c, tx, deSifra, od.Date, @do.Date, rucni, uloga, sada, rez);
-                    }
-                    rez.Opis = opis + ". Red u evidenciji odsustava nije napravljen: " + preklapanje.TrimEnd('.');
-                    return rez;
-                }
-                using (IzmenaPlana.Podrazumevani(opis))
-                {
-                    // Tekst koji je planer dopisao iza „Zahtev #N“ ostaje.
-                    string nap = NapomenaZahteva(zahtevId);
-                    if (id.HasValue)
-                    {
-                        object stara = Db.Table(c, tx, "SELECT Napomena FROM planiranje.OP_Odsustvo WHERE ID = @id", "@id", id.Value).Rows[0]["Napomena"];
-                        if (stara != DBNull.Value && NapomenaCuvaVezu(zahtevId, Convert.ToString(stara))) nap = Convert.ToString(stara).Trim();
-                    }
-                    RezultatOdsustva rez = SacuvajOdsustvoU(c, tx, id, deSifra, kod, od.Date, @do.Date, null, null, nap, null, odobrio, true, uloga, sada, zahtevId);
-                    rez.Opis = opis + " (odsustvo ID " + rez.ID + ")";
-                    return rez;
-                }
-            });
-        }
-
-        // Odluka promenjena sa „odobreno“ (zahtev je već Status 1): vezani red(ovi) OP_Odsustvo se brišu kroz ObrisiOdsustvo (istorija BRISANJE,
-        // preračun plana). Bez vezanog reda (odobren pre 010) plan se samo preračuna – pogled zahtev više ne vidi.
-        internal static RezultatOdsustva UkloniOdobrenZahtev(int zahtevId, int deSifra, DateTime od, DateTime @do, string opis, char uloga, DateTime sada)
-        {
-            return UTransakcijiOdsustva((c, tx) =>
-            {
-                if (!ImaOdsustva(c, tx)) throw new InvalidOperationException(PorukaSemaOdsustva);
-                Db.Lock(c, tx, "OP_Osoba_" + deSifra);
-                var rez = new RezultatOdsustva();
-                using (IzmenaPlana.Podrazumevani(opis))
-                {
-                    List<int> vezani = OdsustvaZahteva(c, tx, zahtevId, deSifra);
-                    foreach (int id in vezani)
-                    {
-                        // Period iz samog reda (planer ga je mogao menjati na Osoblju).
-                        System.Data.DataRow red = Db.Table(c, tx, "SELECT [Od], [Do] FROM planiranje.OP_Odsustvo WHERE ID = @id", "@id", id).Rows[0];
-                        RezultatOdsustva r = ObrisiOdsustvoU(c, tx, id, deSifra, Convert.ToDateTime(red["Od"]).Date, Convert.ToDateTime(red["Do"]).Date, uloga, sada);
-                        rez.Preracunato += r.Preracunato; rez.OznacenoRucnih += r.OznacenoRucnih; rez.SkinutoRucnih += r.SkinutoRucnih;
-                        rez.RucneSmene.AddRange(r.RucneSmene);
-                    }
-                    if (vezani.Count == 0)
-                    {
-                        List<OdsustvoRadnika> sva;
-                        Odsustva(c, tx, new[] { deSifra }, new DateTime(1900, 1, 1), DateTime.MaxValue.Date).TryGetValue(deSifra, out sva);
-                        List<Tuple<DanPlana, string>> rucni = RucniDani(c, tx, deSifra, od, @do, sva ?? new List<OdsustvoRadnika>(), sada);
-                        PrimeniNaPlan(c, tx, deSifra, od.Date, @do.Date, rucni, uloga, sada, rez);
-                    }
-                    rez.Opis = opis + (vezani.Count == 0 ? "" : " (obrisano odsustvo ID " + string.Join(", ", vezani.Select(x => x.ToString()).ToArray()) + ")");
-                }
-                return rez;
-            });
-        }
+        // 015: upis odobrenog zahteva u evidenciju i plan (i brisanje pri naknadnom odbijanju) radi procedura planiranje.OP_OdluciZahtevOdsustva
+        // (OP_080) u istoj transakciji sa odlukom i zaključavanjem dana. Ovde ostaje samo proba pre odobrenja (šta bi se promenilo).
         internal sealed class ProbaOdsustvaZahteva
         {
             internal string Preklapanje;

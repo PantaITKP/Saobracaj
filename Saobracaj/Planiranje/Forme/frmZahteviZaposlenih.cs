@@ -14,8 +14,9 @@ using Saobracaj.Tema.Controls;
 namespace Saobracaj.Planiranje.Forme
 {
     // Dorada mobile 009, Faza 3: zahtevi zaposlenih za izmenu smene (planiranje.Mobile_TurnusZahtev, ugovor 10.3).
-    // Otvara se iz menija Planiranja i klikom na Windows obaveštenje TurnusZahtev. Odluka ide kroz MobilniTurnus.Odluci:
-    // izmena dana istim putem kao ručna izmena „samo ovaj dan” na formi Turnusi (TurnusPlanRepo.PromeniTip), uz istoriju i obaveštenje zaposlenom.
+    // Otvara se iz menija Planiranja i klikom na Windows obaveštenje TurnusZahtev. Odluka ide kroz MobilniTurnus.Odluci → procedura
+    // planiranje.OP_OdluciZahtevTurnusa (015, OP_080): izmena dana, istorija, zaključavanje dana i obaveštenje zaposlenom u jednoj transakciji.
+    // Prikaz „Odobreni – naknadno odbijanje” (015): odobren zahtev se odbija naknadno – dan se otključava i vraća na stanje pre odobrenja.
     // Pristup kao forma Turnusi (kod ove forme nije upisan u dbo.Forme).
     public class frmZahteviZaposlenih : BaseForm
     {
@@ -50,7 +51,7 @@ namespace Saobracaj.Planiranje.Forme
         private void NapraviIzgled()
         {
             var izgled = new IzgledForme(this, "Transport / Planiranje", "Zahtevi zaposlenih", null);
-            cbPrikaz.Items.AddRange(new object[] { "Moji (primalac sam ja)", "Svi koji čekaju" });
+            cbPrikaz.Items.AddRange(new object[] { "Moji (nadređeni ili primalac sam ja)", "Svi koji čekaju", "Odobreni – naknadno odbijanje" });
             cbPrikaz.SelectedIndex = 0;
             cbPrikaz.SelectedIndexChanged += (s, e) => { var _ = Osvezi(); };
             var kart = new KarticaPolja("Zahtevi za izmenu smene");
@@ -64,10 +65,11 @@ namespace Saobracaj.Planiranje.Forme
             kart.Tekst(lblIzbor);
             kart.Tekst(new Label
             {
-                Text = "Zahteve šalju zaposleni iz mobilne aplikacije i sa weba („Moj turnus”). Odobri menja dan kao ručna izmena „samo ovaj dan” na formi Turnusi " +
-                       "(uloga radnik, istorija sa razlogom „Zahtev zaposlenog #id”, forma „Mobilna – zahtev”). Zaključan ili potvrđen dan se ne odobrava; ako se dan " +
-                       "promenio posle zahteva ili je odmor kraći od TURNUS_MIN_ODMOR_H, traži se potvrda. Odbij traži kratku napomenu za zaposlenog. " +
-                       "Posle odluke zaposleni dobija obaveštenje. Zahtev koji je zaposleni povukao više se ne vidi. " +
+                Text = "Zahteve šalju zaposleni iz mobilne aplikacije i sa weba („Moj turnus”), najnoviji su prvi. Odlučuje samo nadređeni zaposlenog. " +
+                       "Odobri menja dan kao ručna izmena „samo ovaj dan” na formi Turnusi (uloga radnik, istorija sa razlogom „Zahtev zaposlenog #id”) " +
+                       "i ZAKLJUČAVA dan: posle toga ga ne menjaju ni preračun ni ručne izmene, samo naknadno odbijanje zahteva (prikaz „Odobreni – naknadno odbijanje”). " +
+                       "Prošao, potvrđen ili drugim zahtevom zaključan dan se ne odobrava; ako se dan promenio posle zahteva ili je odmor kraći od TURNUS_MIN_ODMOR_H, " +
+                       "traži se potvrda. Odbij traži kratku napomenu za zaposlenog. Posle odluke zaposleni dobija obaveštenje. Zahtev koji je zaposleni povukao više se ne vidi. " +
                        "Zahtev za slobodan dan se ne odobrava (slobodan dan i godišnji samo kroz zahtev za odsustvo) – može samo da se odbije."
             });
             izgled.Mreza.Dodaj(kart);
@@ -98,8 +100,9 @@ namespace Saobracaj.Planiranje.Forme
         private async Task Osvezi()
         {
             bool moji = cbPrikaz.SelectedIndex == 0;
+            bool odobreni = cbPrikaz.SelectedIndex == 2;
             int? izabran = trazeni ?? IzabranID();
-            await EkranOP.Ucitaj(this, () => MobilniTurnus.ZahteviKojiCekaju(moji), l =>
+            await EkranOP.Ucitaj(this, () => odobreni ? MobilniTurnus.OdobreniZahtevi(false) : MobilniTurnus.ZahteviKojiCekaju(moji), l =>
             {
                 zahtevi = l;
                 var t = new DataTable();
@@ -124,7 +127,7 @@ namespace Saobracaj.Planiranje.Forme
                     if (c.Name == "Poslat") c.DefaultCellStyle.Format = "dd.MM. HH:mm";
                     if (c.Name == "Razlog") c.AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
                 }
-                lblStanje.Text = (moji ? "Mojih zahteva koji čekaju: " : "Zahteva koji čekaju: ") + l.Count +
+                lblStanje.Text = (odobreni ? "Odobrenih zahteva (dan nije prošao, dan je zaključan): " : moji ? "Mojih zahteva koji čekaju: " : "Zahteva koji čekaju: ") + l.Count +
                                  (moji && l.Count == 0 && MobilniTurnus.MojDeSifra() == null ? " (korisnik nije povezan sa zaposlenim – Korisnici.DeSifra)" : "");
                 if (izabran.HasValue)
                     foreach (DataGridViewRow r in tabela.Rows)
@@ -149,9 +152,11 @@ namespace Saobracaj.Planiranje.Forme
 
         private void PrikaziIzbor()
         {
+            bool odobreni = cbPrikaz.SelectedIndex == 2;
             bool s = IzabranSlobodan();
-            if (btnOdobri != null) btnOdobri.Enabled = !s;
-            lblIzbor.Text = s ? MobilniTurnus.PorukaSlobodanDan + " Zahtev može samo da se odbije („Odbij…”)." : "";
+            if (btnOdobri != null) btnOdobri.Enabled = !s && !odobreni;
+            lblIzbor.Text = odobreni ? "Odobren zahtev se može samo naknadno odbiti („Odbij…”): dan se otključava i vraća na stanje pre odobrenja, zaposleni dobija obaveštenje."
+                          : s ? MobilniTurnus.PorukaSlobodanDan + " Zahtev može samo da se odbije („Odbij…”)." : "";
         }
 
         // 012: zahtev otvoren iz zvonceta („Otvori zahtev”) ili Windows obaveštenja koji više ne čeka – lista ima samo zahteve na čekanju,
@@ -194,15 +199,15 @@ namespace Saobracaj.Planiranje.Forme
             return r == null ? (int?)null : Convert.ToInt32(r["ID_"]);
         }
 
-        // Sveže stanje izabranog zahteva (mogao je da bude povučen ili rešen u međuvremenu).
-        private async Task<ZahtevSmene> IzabranSvez()
+        // Sveže stanje izabranog zahteva (mogao je da bude povučen ili rešen u međuvremenu). iOdobren = dozvoljen i odobren zahtev (naknadno odbijanje).
+        private async Task<ZahtevSmene> IzabranSvez(bool iOdobren = false)
         {
             int? id = IzabranID();
             if (!id.HasValue) { EkranOP.Poruka(this, "Izaberite zahtev."); return null; }
             ZahtevSmene z = null;
             await EkranOP.Ucitaj(this, () => MobilniTurnus.ZahtevPoId(id.Value), x => z = x);
             if (z == null) return null;
-            if (z.Status != 'C')
+            if (z.Status != 'C' && !(iOdobren && z.Status == 'O'))
             {
                 EkranOP.Poruka(this, "Zahtev #" + z.ID + " više ne čeka: " + NazivStatusa(z.Status) + ". Odluka nije moguća.");
                 var _ = Osvezi();
@@ -243,7 +248,8 @@ namespace Saobracaj.Planiranje.Forme
                 if (odmor == null) return;
                 if (odmor.Length > 0 && !EkranOP.Potvrdi(this, naslov + "\n\n" + odmor + "\n\nOdobriti ipak?")) return;
                 if (!EkranOP.Potvrdi(this, naslov + "\n\nOdobriti: " + z.TrenutnaTekst + " → " + izbor.Opis + "?\nRazlog zaposlenog: " + z.Razlog +
-                                           "\n\nDan se menja kao ručna izmena „samo ovaj dan” (istorija: „Zahtev zaposlenog #" + z.ID + "”), a zaposleni dobija obaveštenje."))
+                                           "\n\nDan se menja kao ručna izmena „samo ovaj dan” (istorija: „Zahtev zaposlenog #" + z.ID + "”) i zaključava se " +
+                                           "(menja se posle samo naknadnim odbijanjem zahteva), a zaposleni dobija obaveštenje."))
                     return;
                 RezultatOdluke rez = null;
                 await EkranOP.Ucitaj(this, () => MobilniTurnus.Odluci(z.ID, true, izbor, null, sada), x => rez = x);
@@ -261,14 +267,17 @@ namespace Saobracaj.Planiranje.Forme
             radi = true;
             try
             {
-                ZahtevSmene z = await IzabranSvez();
+                ZahtevSmene z = await IzabranSvez(cbPrikaz.SelectedIndex == 2);
                 if (z == null) return;
-                string napomena = DijalogRazloga.Pitaj(this, Font, "Odbij zahtev #" + z.ID,
-                    z.Zaposleni + ", " + z.Datum.ToString("dd.MM.") + " (" + z.TrenutnaTekst + " → " + z.TrazenaTekst + ").\nNapomena za zaposlenog (obavezno, ide u obaveštenje):",
+                bool naknadno = z.Status == 'O';
+                string napomena = DijalogRazloga.Pitaj(this, Font, (naknadno ? "Naknadno odbij odobren zahtev #" : "Odbij zahtev #") + z.ID,
+                    z.Zaposleni + ", " + z.Datum.ToString("dd.MM.") + " (" + z.TrenutnaTekst + " → " + z.TrazenaTekst + ")." +
+                    (naknadno ? "\nDan se otključava i vraća na stanje pre odobrenja." : "") + "\nNapomena za zaposlenog (obavezno, ide u obaveštenje):",
                     z.TraziSlobodan ? MobilniTurnus.PorukaSlobodanDan : null);
                 if (napomena == null) return;
                 RezultatOdluke rez = null;
                 await EkranOP.Ucitaj(this, () => MobilniTurnus.Odluci(z.ID, false, null, napomena, DateTime.Now), x => rez = x);
+                if (rez != null && naknadno) ObavestenjePlana.Javi(z.DeSifra);
                 await Osvezi();
                 KpUgradjeniProzor.OsveziObavestenja();   // 012
                 if (rez != null) EkranOP.Poruka(this, rez.Opis);
