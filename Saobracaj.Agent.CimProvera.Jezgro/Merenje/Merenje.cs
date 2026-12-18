@@ -104,7 +104,9 @@ namespace Saobracaj.Agent.CimProvera
                 // po pravilu: pouzdanost 100 / grupa; platilac – KP kao platilac (KP7-NIJE-PLATILAC), platilac druge deonice, r7 ne navodi platioca za KP deonicu
                 + " CASE WHEN ISNULL(p.Pouzdanost, 0) >= 100 OR p.Rubrika = 'grupa' OR p.Kandidati LIKE N'%KP7-NIJE-PLATILAC%' OR p.Kandidati LIKE N'%platilac druge deonice%'"
                 + " OR p.Kandidati LIKE N'%nije pronađen u r7%' OR p.Kandidati LIKE N'%naveden kao platilac%' OR p.Kandidati LIKE N'%nije naveden u r27%'"
-                + " OR p.Kandidati LIKE N'%za naplatu, ne platilac%' THEN 1 ELSE 0 END,"
+                + " OR p.Kandidati LIKE N'%za naplatu, ne platilac%'"
+                // v3.6.0 (C3): referenca – agent je izričito zapisao zašto nije upisana („… – nije upisano“: OCR šum, broj bez slova, r8 prazna i nigde oznake voza)
+                + " OR (p.Kolona = 'Referenca' AND p.Kandidati LIKE N'% nije upisano%') THEN 1 ELSE 0 END,"
                 + " CASE WHEN p.Kandidati LIKE N'%predlog platioca%' OR p.Kandidati LIKE N'%kandidat%' OR p.Kandidati LIKE N'%(0.%' OR p.Kandidati LIKE N'% [01].[0-9][0-9];%' OR p.Kandidati LIKE N'% [01].[0-9][0-9]' THEN 1 ELSE 0 END"
                 + " FROM planiranje.tmpJobsPolje p WHERE p.JobID IS NOT NULL",
             "SELECT i.JobID, i.Razlog, LEFT(i.Napomena, 200), i.Izvor, i.Vreme FROM planiranje.tmpJobsIstorija i"
@@ -272,6 +274,9 @@ namespace Saobracaj.Agent.CimProvera
             var grupe = stavke.Where(s => aktivni.ContainsKey(s.JobId)).GroupBy(s => (s.JobId, s.Grupa)).Where(g => g.Key.Grupa >= 1 && g.Key.Grupa <= 2).ToList();
             var losBroj = new List<string>(); var losaMasa = new List<string>();
             var losBrojJ = new HashSet<int>(); var losaMasaJ = new HashSet<int>();
+            // v3.6.0 (C1): stavke bez masa (sve 0 / prazno – KOL-65, spisak bez masa) se ne porede; podela neto/tara po tovarnim jedinicama (Q1 3.3.6:
+            // neto = masa robe, tara = bruto − masa robe) kada je bruto isti – posebno, nije kršenje invarijante
+            var bezMase = new List<string>(); var podelaTj = new List<string>();
             bool Razlika(decimal? posao, decimal? zbir) =>
                 posao.HasValue && zbir.HasValue && Math.Max(Math.Abs(posao.Value), Math.Abs(zbir.Value)) > 0 && Math.Abs(posao.Value - zbir.Value) / Math.Max(Math.Abs(posao.Value), Math.Abs(zbir.Value)) > (decimal)PragMase;
             foreach (var g in grupe.OrderBy(g => g.Key.JobId))
@@ -279,8 +284,13 @@ namespace Saobracaj.Agent.CimProvera
                 var j = poslovi[g.Key.JobId]; var n = g.Count();
                 var bk = j.BrojKola[g.Key.Grupa];
                 if (bk != n) { losBroj.Add("posao " + j.Id + " gr. " + g.Key.Grupa + ": stavki " + n + ", BrojKola " + (bk?.ToString(Ci) ?? "prazno")); losBrojJ.Add(j.Id); }
-                decimal? zN = g.Any(s => s.Neto.HasValue) ? g.Sum(s => s.Neto ?? 0) : (decimal?)null, zT = g.Any(s => s.Tara.HasValue) ? g.Sum(s => s.Tara ?? 0) : (decimal?)null;
+                decimal? zN = g.Any(s => (s.Neto ?? 0) != 0) ? g.Sum(s => s.Neto ?? 0) : (decimal?)null, zT = g.Any(s => (s.Tara ?? 0) != 0) ? g.Sum(s => s.Tara ?? 0) : (decimal?)null;
+                var imaMasu = (j.Neto[g.Key.Grupa] ?? 0) != 0 || (j.Tara[g.Key.Grupa] ?? 0) != 0;
+                if (zN == null && zT == null) { if (imaMasu) bezMase.Add("posao " + j.Id + " gr. " + g.Key.Grupa); continue; }
                 var rn = Razlika(j.Neto[g.Key.Grupa], zN); var rt = Razlika(j.Tara[g.Key.Grupa], zT);
+                if ((rn || rt) && zN.HasValue && zT.HasValue && j.Neto[g.Key.Grupa].HasValue && j.Tara[g.Key.Grupa].HasValue
+                    && !Razlika(j.Neto[g.Key.Grupa] + j.Tara[g.Key.Grupa], zN + zT))
+                { podelaTj.Add("posao " + j.Id + " gr. " + g.Key.Grupa + ": bruto " + F(j.Neto[g.Key.Grupa] + j.Tara[g.Key.Grupa]) + " = stavke " + F(zN + zT) + ", neto " + F(j.Neto[g.Key.Grupa]) + " / stavke " + F(zN)); continue; }
                 if (rn || rt)
                 {
                     losaMasa.Add("posao " + j.Id + " gr. " + g.Key.Grupa + ":" + (rn ? " neto " + F(j.Neto[g.Key.Grupa]) + " / stavke " + F(zN) : "") + (rn && rt ? ";" : "") + (rt ? " tara " + F(j.Tara[g.Key.Grupa]) + " / stavke " + F(zT) : ""));
@@ -290,8 +300,10 @@ namespace Saobracaj.Agent.CimProvera
             var grupeJ = grupe.Count(g => novi.Contains(g.Key.JobId));
             m4.V("grupa sa stavkama", grupe.Count, grupeJ).V("broj stavki ≠ BrojKola", losBroj.Count, losBroj.Count(x => novi.Contains(BrojIz(x))))
               .V("masa ≠ zbir stavki (> 0,5 %)", losaMasa.Count, losaMasa.Count(x => novi.Contains(BrojIz(x))))
-              .V("grupa sa razlikom (%)", Pct(losBroj.Concat(losaMasa).Select(x => x.Substring(0, x.IndexOf(':'))).Distinct().Count(), grupe.Count), null, "%");
-            m4.Primeri.AddRange(losBroj.Take(10)); m4.Primeri.AddRange(losaMasa.Take(10));
+              .V("grupa sa razlikom (%)", Pct(losBroj.Concat(losaMasa).Select(x => x.Substring(0, x.IndexOf(':'))).Distinct().Count(), grupe.Count), null, "%")
+              .V("stavke bez masa (grupa ima masu – ne porede se)", bezMase.Count, bezMase.Count(x => novi.Contains(BrojIz(x + ":"))))
+              .V("podela neto/tara po tovarnim jedinicama (bruto isti)", podelaTj.Count, podelaTj.Count(x => novi.Contains(BrojIz(x))));
+            m4.Primeri.AddRange(losBroj.Take(10)); m4.Primeri.AddRange(losaMasa.Take(40)); m4.Primeri.AddRange(podelaTj.Take(10)); m4.Primeri.AddRange(bezMase.Take(20).Select(x => x + ": stavke bez masa"));
             rez.Add(m4);
 
             // M5 – ista kola aktivna u dva aktivna posla
@@ -304,11 +316,16 @@ namespace Saobracaj.Agent.CimProvera
               .V("parova poslova sa istim kolima", parovi5.Count, parovi5.Count(x => novi.Contains(x.a) || novi.Contains(x.b)));
             // v3.6.0 (C1, D „M5 istog obrta“; N40): par teretnica dva posla, ista grupa, ista kola, a između njihovih datuma nema teretnice suprotnog smera
             // sa tim kolima (kola nisu izašla/ušla – #11, O7) = ista kola aktivna u dva posla istog obrta (greška). „Juče“ = par u kome je bar jedna teretnica od juče.
-            var obrt = ParoviIstogObrta(stavke.Where(s => aktivni.ContainsKey(s.JobId)).ToList(), 1);
+            var obrtSvi = ParoviIstogObrta(stavke.Where(s => aktivni.ContainsKey(s.JobId)).ToList(), 1);
+            // parovi koje je korisnik razdvojio (OdbijeniParovi – 2450/2451, F19 3.3.11) nisu greška; navode se posebno
+            var obrt = obrtSvi.Where(x => !Pravila.PragoviSigurnosti.OdbijenPar(x.a, x.b)).ToList();
+            var odbijeni5 = obrtSvi.Where(x => Pravila.PragoviSigurnosti.OdbijenPar(x.a, x.b)).Select(x => (x.a, x.b)).Distinct().ToList();
             var obrtKola = obrt.SelectMany(x => x.kola).Distinct().ToList();
             var obrtJ = obrt.Where(x => Dan(x.datumA, juce) || Dan(x.datumB, juce) || novi.Contains(x.a) || novi.Contains(x.b)).ToList();
             m5.V("kola u 2 posla istog obrta", obrtKola.Count, obrtJ.SelectMany(x => x.kola).Distinct().Count())
-              .V("parova poslova istog obrta", obrt.Select(x => (x.a, x.b)).Distinct().Count(), obrtJ.Select(x => (x.a, x.b)).Distinct().Count());
+              .V("parova poslova istog obrta", obrt.Select(x => (x.a, x.b)).Distinct().Count(), obrtJ.Select(x => (x.a, x.b)).Distinct().Count())
+              .V("parova istog obrta koje je korisnik razdvojio (OdbijeniParovi)", odbijeni5.Count, null);
+            m5.Primeri.AddRange(odbijeni5.Select(x => "razdvojio korisnik (OdbijeniParovi): poslovi " + x.a + " i " + x.b));
             m5.Napomena += "; istog obrta (v3.6.0): ista grupa, između datuma dve teretnice nema teretnice suprotnog smera sa tim kolima – cilj 0";
             m5.Primeri.AddRange(obrt.Select(x => (x.a, x.b, x.g, n: x.kola.Count)).Distinct().Take(10).Select(x => "istog obrta: poslovi " + x.a + " i " + x.b + " (grupa " + x.g + ", " + x.n + " kola)"));
             m5.Primeri.AddRange(kolaPoslova.OrderByDescending(x => x.poslovi.Count).ThenBy(x => x.kola, StringComparer.Ordinal).Take(10).Select(x => "kola " + x.kola + ": poslovi " + string.Join(", ", x.poslovi)));
@@ -349,7 +366,8 @@ namespace Saobracaj.Agent.CimProvera
             // v3.6.0 (A13): duplikat istog obrta – par iz M9 (≥ 80 % istih kola) bez teretnice suprotnog smera tih kola između (šatl sa novim obrtom nije duplikat)
             var obrt80 = ParoviIstogObrta(stavke.Where(s => aktivni.ContainsKey(s.JobId)).ToList(), 2, Prag).Select(x => (x.a, x.b)).Distinct().ToList();
             var dupObrt = dupl.Where(x => obrt80.Contains((x.a, x.b)) || obrt80.Contains((x.b, x.a))).ToList();
-            m9.V("parova duplikata istog obrta", dupObrt.Count, dupObrt.Count(x => novi.Contains(x.a) || novi.Contains(x.b)));
+            m9.V("parova duplikata istog obrta", dupObrt.Count, dupObrt.Count(x => novi.Contains(x.a) || novi.Contains(x.b)))
+              .V("od toga razdvojio korisnik (OdbijeniParovi)", dupl.Count(x => Pravila.PragoviSigurnosti.OdbijenPar(x.a, x.b)), null);
             m9.Napomena += "; istog obrta (v3.6.0): između dve grupe nema teretnice suprotnog smera sa istim kolima";
             m9.Primeri.AddRange(dupl.Where(x => !dupObrt.Contains(x)).Take(15).Select(x => "različit obrt (nije duplikat istog obrta): " + x.a + " i " + x.b));
             rez.Add(m9);

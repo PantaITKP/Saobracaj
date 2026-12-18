@@ -312,7 +312,8 @@ namespace Saobracaj.Agent.CimProvera.Tests
         public void RL564_rucna_provera_samo_za_necitljivu_prioritetnu_rubriku()
         {
             Assert.IsTrue(Saobracaj.Agent.CimProvera.Pravila.Motor.NecitljivaPrioritetna("r7 nečitljiva – ručna provera: KP7 se ne prijavljuje pošiljaocu"));
-            Assert.IsTrue(Saobracaj.Agent.CimProvera.Pravila.Motor.NecitljivaPrioritetna("r58a nečitljiva – ručna provera: KP2 …"));
+            // v3.6.0 A2 (odluka korisnika 18.12.): nečitljiva r58a (pečat) je samo INTERNO, bez ručne provere – namerna promena
+            Assert.IsFalse(Saobracaj.Agent.CimProvera.Pravila.Motor.NecitljivaPrioritetna("r58a nečitljiva – ručna provera: KP2 …"));
             Assert.IsTrue(Saobracaj.Agent.CimProvera.Pravila.Motor.NecitljivaPrioritetna("Box 62 unreadable – manual check"));
             Assert.IsFalse(Saobracaj.Agent.CimProvera.Pravila.Motor.NecitljivaPrioritetna("r20 nečitljiva – ručna provera: X28 …"));
             Assert.IsFalse(Saobracaj.Agent.CimProvera.Pravila.Motor.NecitljivaPrioritetna("r9 nečitljiva – ručna provera"));

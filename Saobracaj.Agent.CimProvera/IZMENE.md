@@ -17,7 +17,8 @@
 - **C3:** platilac – predlog iz ranijih poslova iste relacije (≥ 2 i ≥ 2/3, 120 dana) u `tmpJobsPolje.Kandidati` + INTERNO; PlatilacID se ne upisuje (odluka 16.12.).
 - **A1 (R-L589):** r62 sa skena koju je pročitao API i koja prolazi proveru (zemlja, stanica, preduzeće, broj, kontrolna cifra, RICS država) → samo INTERNO „R62-API“, bez ručne provere.
 - **A2 (R-L590, odluka korisnika):** pečat r58a ispod 0,75 → samo INTERNO „pečat neutvrđen“; nalazi zavisni od pečata ostaju upozorenja; r58a ne stavlja list na ručnu proveru.
-- **A4 (R-L591):** carinska strana pročitana API-jem ≥ 0,95 ne ide na ručnu proveru.
+- **A4 (R-L591):** carinska strana pročitana API-jem ≥ 0,95 uz tovarni list u mailu ne ide na ručnu proveru (bez lista u mailu, kada samo naslov pominje CIM, ostaje ručna – strana može biti sam CIM kao tranzitni dokument).
+- **Merenje (C1/C3):** M1 – izričit razlog agenta za praznu referencu i platioca („… – nije upisano“, „KP naveden kao platilac“, K501 r27) je „po pravilu“; nov razlog „nema reference: r8 prazna, r7, r62, naslov maila i ime fajla bez oznake voza“. M4 – stavke bez masa i podela neto/tara po tovarnim jedinicama (bruto isti) se navode posebno. M5/M9 – parovi koje je korisnik razdvojio (OdbijeniParovi) se navode posebno.
 - **A13 (R-L594):** tovarni list natovarenih kola sa drugim ključem pošiljke, a istom relacijom, brojem kola i sve tri mase (±0,01 t) kao jedan aktivan posao = nova verzija tog posla (INTERNO), nov posao se ne otvara (5815 = 1735; SQL A).
 - **C2 (R-L592):** granica iz susedne granične stanice u prevoznom putu (r50 / r13 / r57, `granicni_prelazi.csv`, cela reč) kada nijedno drugo pravilo ne da granicu – pouzdanost 80 + INTERNO.
 - **C3 referenca (R-L593):** oznaka voza iz naslova maila i imena fajla u više oblika (HER-SAD 82, SBGT26_SRB05, 26G750, „X Coal 19“, ex…, 296F).

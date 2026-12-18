@@ -274,11 +274,17 @@ namespace Saobracaj.Agent.CimProvera.Tests
             StringAssert.Contains(i2.NisuProcitani[0], "API: nije tovarni list");
             Assert.AreEqual(0, i2.ApiOdbacene.Count);
             Assert.IsTrue(Obrada.MozdaCim(i2, "CIM za voz 264", ""));
-            // u mailu je tovarni list → strana može biti kopija/poleđina – ručna provera ostaje
+            // v3.6.0 A4 (odluka korisnika, namerna promena): u mailu je tovarni list, a carinska strana (T1) ima API ≥ 0,95 → ne ide na ručnu proveru
             var i3 = new Ishod();
             Obrada.ApiOdbaceneStrane(L(), new List<Dokument> { new Dokument { Tip = TipDokumenta.Cim, Fajl = "a.pdf" } }, i3, "Zaduženje ID 1711", "", null);
-            Assert.AreEqual(1, i3.NisuProcitani.Count);
-            StringAssert.Contains(i3.NisuProcitani[0], "kopija ili poleđina");
+            Assert.AreEqual(0, i3.NisuProcitani.Count);
+            Assert.AreEqual(1, i3.ApiOdbacene.Count);
+            // ispod 0,95 uz list ostaje ručna provera (kopija ili poleđina)
+            s.Pouzdanost = 0.93;
+            var i4 = new Ishod();
+            Obrada.ApiOdbaceneStrane(L(), new List<Dokument> { new Dokument { Tip = TipDokumenta.Cim, Fajl = "a.pdf" } }, i4, "Zaduženje ID 1711", "", null);
+            Assert.AreEqual(1, i4.NisuProcitani.Count);
+            StringAssert.Contains(i4.NisuProcitani[0], "kopija ili poleđina");
         }
 
         [TestMethod]

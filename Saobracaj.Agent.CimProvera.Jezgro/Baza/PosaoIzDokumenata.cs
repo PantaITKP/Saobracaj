@@ -453,7 +453,10 @@ namespace Saobracaj.Agent.CimProvera.Baza
             if (ref8 == null && OznakaVozaIzTeksta(System.IO.Path.GetFileNameWithoutExtension(fajl ?? "")) is string izFajla) { ref8 = izFajla; r8 = "ime fajla: " + System.IO.Path.GetFileName(fajl ?? ""); }
             // v3.3.5 (C1): „280 F“ i „280F“ su ista oznaka voza – upisuje se bez razmaka
             if (ref8 != null && Regex.IsMatch(ref8.Trim(), @"^\d{2,5}\s+[EF]$")) ref8 = Regex.Replace(ref8.Trim(), @"\s+", "");
-            p.Postavi("Referenca", ref8, r8, "r8", ref8 == null ? 0 : (int)Math.Round(100 * Math.Min(1, c.R8.Pouzdanost)), r8.Length > 0 && ref8 == null ? (razlogRef ?? "ne liči na oznaku") + " – nije upisano" : "", fajl);
+            // v3.6.0 (C3, M1 „Referenca prazno bez razloga“): kada reference nema nigde, razlog se zapisuje (r8 prazna, r7 / naslov / ime fajla bez oznake voza)
+            var razlogPrazne = ref8 != null ? "" : r8.Length > 0 ? (razlogRef ?? "ne liči na oznaku") + " – nije upisano"
+                : "nema reference: r8 prazna, r7, r62, naslov maila i ime fajla bez oznake voza – nije upisano";
+            p.Postavi("Referenca", ref8, r8, "r8", ref8 == null ? 0 : (int)Math.Round(100 * Math.Min(1, c.R8?.Pouzdanost ?? 1)), razlogPrazne, fajl);
             var r14 = T(c.R14);
             // v3.0.1 (3.9): broj ponude je ceo broj (ponuda KP) ili obrazac stranog ugovora sa crticama („42-0003-26“); ništa drugo
             var ponuda = JeBrojPonude(Oznaka(r14)) ? Oznaka(r14) : null;
