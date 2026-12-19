@@ -593,6 +593,18 @@ namespace Saobracaj.Agent.CimProvera.Tests
         }
 
         [TestMethod]
+        public void R_L609_A11_Word_odobrenje_CIM_clan_6_nije_neprocitan_prilog_UID_1021()
+        {
+            // v3.6.0 (R-L609, arhiva v360b): „CIM 6&6 04 27 SŽTP ŽS (KP) via HŽ (SŽ).docx“ („ODOBRITEV … CIM § Art. 6“) prepoznat kao odobrenje (A11), ali strana
+            // „liči na obrazac“ (Versandbahnhof, Absender) brojana kao nepročitana → „Word prilog … nije prepoznat – ručna provera“
+            WordUPdf.UcitajKljuc();
+            if (!WordUPdf.KljucUcitan) Assert.Inconclusive("Syncfusion licencni ključ nije učitan (" + WordUPdf.StanjeKljuca + ") – Word prilog se ne pretvara u PDF.");
+            var r = ObradiMail(1021);
+            Assert.AreNotEqual("NeprocitanoRucnaProvera", r.Status, "odluka: " + r.Odluka);
+            Assert.IsFalse(r.Poruke.Any(p => (p.Vrsta ?? "").Contains("rucn")), "poruke: " + string.Join(", ", r.Poruke.Select(p => p.Vrsta)) + ", odluka: " + r.Odluka);
+        }
+
+        [TestMethod]
         public void R_L601_A9_kucica_CIM_na_skenu_bez_laznog_R30_UID_1766()
         {
             // v3.6.0 (A9): sken 26 str. (T1, 9 CIM listova „CIM Consignment Note ⊠“, faktura, EUR.1, spisak) – kućica CIM prekrižena na svakom listu,

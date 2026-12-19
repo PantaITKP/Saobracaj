@@ -544,7 +544,9 @@ namespace Saobracaj.Agent.CimProvera
             log?.Info("  prilog " + f.Naziv + " (Word): pretvoren u PDF za " + (int)trajanje.TotalMilliseconds + " ms, strana " + strana + " – " + VrstePoStranama(r.Dokumenti)
                       + (r.NeprocitaneStrane > 0 ? ", nepročitano str.: " + r.NeprocitaneStrane : ""));
             if (r.StraneOpis.Count > 0) log?.Info("    strane: " + string.Join(" | ", r.StraneOpis));
-            if (!r.Dokumenti.Any(d => TipDokumenta.JeTovarniList(d.Tip)) && (r.NeprocitaneStrane > 0 || ImeTovarnog.IsMatch(System.IO.Path.GetFileNameWithoutExtension(f.Naziv) ?? "")))
+            // v3.6.0 (R-L609, UID 1021 „CIM 6&6 … .docx“): ime fajla ne traži ručnu proveru kada su sve strane prepoznate kao odobrenje po CIM čl. 6 § 6 (LokalniCitac.OdobrenjeCimClan6)
+            var samoOdobrenje = r.NeprocitaneStrane == 0 && r.StraneOpis.Count > 0 && r.StraneOpis.All(x => x.Contains("odobrenje prevoza jednim tovarnim listom"));
+            if (!r.Dokumenti.Any(d => TipDokumenta.JeTovarniList(d.Tip)) && (r.NeprocitaneStrane > 0 || !samoOdobrenje && ImeTovarnog.IsMatch(System.IO.Path.GetFileNameWithoutExtension(f.Naziv) ?? "")))
             {
                 var zasto = "Word prilog je pretvoren u PDF, ali obrazac tovarnog lista nije prepoznat" + (r.NeprocitaneStrane > 0 ? " (nepročitano strana: " + r.NeprocitaneStrane + ")" : " (ime fajla liči na tovarni list)") + " – potrebna je ručna provera";
                 log?.Upozorenje("  prilog " + f.Naziv + ": " + zasto);
