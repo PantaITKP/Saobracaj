@@ -761,6 +761,7 @@ namespace Saobracaj.Planiranje.Forme
                     else if (istek.HasValue) c.Opis = "Lekarski pregled istekao " + istek.Value.ToString("dd.MM.yyyy.") + "\n" + c.Opis;
                     // OP_066: potvrđen dan je zaključan (jedina radnja je „Skini potvrdu“).
                     c.Zakljucana = !generisanje || !TurnusPlan.Otkljucan(d.Datum, d.Od, sada) || d.Status == TurnusPlan.Potvrdjeno;
+                    c.ZakljucanZahtevom = d.ZakljucanPoruka;   // 015: odobren zahtev (OP_080) – katanac i poruka; radnje ostaju dostupne, repo ih odbija tačnom porukom
                     // Ručna, potvrđena ili otkazana izmena od danas koja se ne slaže sa predlogom turnusa (ljubičast okvir).
                     if (generisanje && d.Datum >= sada.Date && !(d.Uloga == TurnusPlan.UlogaGenerator && d.Status == TurnusPlan.Planirano))
                     {

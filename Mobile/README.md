@@ -15,12 +15,15 @@ Dorade su u `Mobile/Claude/0nn_*.md` (zadatak, izmene, testiranje, otvorena pita
 1. **Obrisati `KpServer:TestSamoZaposleni`** iz `Lozinke.config` na svakom računaru, inače novi tok (obaveštenja zaposlenima,
    odsustvo u turnusu) radi samo za test naloge.
 2. Pokrenuti SQL skripte planiranja koje dorade traže, redom, ako već nisu: `OP_078_Odsustvo_iz_zahteva.sql` (010),
-   `OP_079_Odsustvo_iz_zahteva_pun_DOPUST.sql` (011).
+   `OP_079_Odsustvo_iz_zahteva_pun_DOPUST.sql` (011), `OP_080_Odluke_u_procedurama_i_zakljucavanje.sql` (015 – procedure odluke
+   i zaključavanje dana; bez nje Saobracaj ne može da odluči o zahtevu). Ugovor za server: `Mobile/UGOVOR_odluke.md`.
 3. Test obaveštenja (`dbo.Notifikacije` sa „[TEST]”) i test zahteve (napomena „[TEST]”) ukloniti po spisku iz odeljaka
    „Testiranje” dorada 009, 010, 011 i 012 – to radi korisnik, ne Claude. Posebno:
    - zahtevi za izmenu smene sa slobodnim danom (`planiranje.Mobile_TurnusZahtev` #1 – povučen, #2 – odobren, dan 27.01.2027
      u planu je „Slobodan” bez reda u `OP_Odsustvo`) – od 011 se slobodan dan traži samo kroz zahtev za odsustvo;
    - test odsustva iz zahteva (`planiranje.OP_Odsustvo` sa napomenom „Zahtev #6382 …”, „Zahtev #6386” i „Zahtev #6387” (012), 298) brišu se
-     odlukom o zahtevu („Odbij” naknadno u „Mobilni obrada”), ne na Osoblju;
+     odlukom o zahtevu („Odbij” naknadno u „Mobilni obrada”), ne na Osoblju; od 015 su njihovi dani zaključani
+     (`planiranje.OP_TurnusPlanDanZakljucan` ID 3–9, i za izmene smene #2 i #14) i otključavaju se samo tim naknadnim odbijanjem
+     („Zahtevi zaposlenih” → „Odobreni – naknadno odbijanje” za #2 i #14);
    - dan plana 8992 (298, 18.01.2027, pravilo 15 „12h dan ili noć”): na Turnusima desni klik → „Vrati na plan”,
      kada kPrevozKP završi ručnu proveru forme sa varijantama.

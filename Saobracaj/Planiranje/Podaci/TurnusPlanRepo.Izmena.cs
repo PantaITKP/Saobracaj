@@ -201,6 +201,9 @@ namespace Saobracaj.Planiranje.Podaci
         {
             if (!TurnusPlan.Otkljucan(dan, e == null ? null : e.Od, sada))
                 throw new InvalidOperationException((ko == null ? "" : ko + ": ") + "dan " + Dat(dan) + " je zaključan (prošao dan ili je smena već počela).");
+            // 015: dan zaključan odobrenim zahtevom (OP_080) – menja se samo naknadnim odbijanjem zahteva.
+            if (e != null && e.Zakljucan)
+                throw new InvalidOperationException((ko == null ? "" : ko + ", ") + Dat(dan) + ": " + e.ZakljucanPoruka);
         }
 
         // ---------- Snimak i poništavanje ----------
@@ -272,10 +275,16 @@ namespace Saobracaj.Planiranje.Podaci
                     throw new InvalidOperationException("Izmena („" + staro.Opis + "“) ne može da se poništi: dan " + Dat(x.Datum) + " je u međuvremenu zaključan.");
                 if (x.Status == TurnusPlan.Potvrdjeno)
                     throw new InvalidOperationException("Izmena („" + staro.Opis + "“) ne može da se poništi: dan " + Dat(x.Datum) + " je potvrđen – " + PotvrdaSmene.PorukaZakljucano);
+                if (x.Zakljucan)   // 015
+                    throw new InvalidOperationException("Izmena („" + staro.Opis + "“) ne može da se poništi – " + Dat(x.Datum) + ": " + x.ZakljucanPoruka);
             }
             foreach (DanPlana b in staro.Dani.Where(x => !jeste.ContainsKey(x.ID)))
+            {
                 if (!TurnusPlan.Otkljucan(b.Datum, b.Od, sada))
                     throw new InvalidOperationException("Izmena („" + staro.Opis + "“) ne može da se poništi: dan " + Dat(b.Datum) + " je u međuvremenu zaključan.");
+                string zk = PorukaZakljucanog(c, tx, b.DeSifra, b.Datum);   // 015
+                if (zk != null) throw new InvalidOperationException("Izmena („" + staro.Opis + "“) ne može da se poništi – " + Dat(b.Datum) + ": " + zk);
+            }
 
             string lista = string.Join(",", staro.Radnici.Select(x => x.ToString(CultureInfo.InvariantCulture)).ToArray());
             // 1. TURNUS smene radnika od datuma (vraćaju se iz snimka na kraju).

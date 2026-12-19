@@ -33,12 +33,6 @@ namespace Saobracaj.Planiranje.Podaci
         }
     }
 
-    internal sealed class RezultatOdlukeOdsustva
-    {
-        internal int? NotifikacijaID;   // null = odluka nije javljena (stari zahtev bez reda u Mobile_ZahtevOdsustvaObavestenje ili već javljena)
-        internal string Javljeno;
-    }
-
     internal static partial class MobilniTurnus
     {
         internal static ZahtevOdsustva ZahtevOdsustvaPoId(int id)
@@ -62,62 +56,7 @@ namespace Saobracaj.Planiranje.Podaci
             };
         }
 
-        // Odluka nadređenog u jednoj transakciji: dbo.UpdateEvidencijaZahteva (kao frmSlobodniDani do sada), pa – ako je zahtev javljen
-        // nadređenom preko servera i odluka još nije javljena – Mobile_ZahtevOdsustvaObavestenje i OdsustvoOdgovor zaposlenom.
-        // Plan turnusa se menja posle, u posebnoj transakciji (TurnusPlanRepo.UpisiOdobrenZahtev / UkloniOdobrenZahtev): ako ne uspe, odluka ostaje.
-        // Mobile 010: promenjena odluka (odobreno → odbijeno ili obrnuto) se javlja ponovo (OdlukaStatus <> nova); ista odluka nikad dvaput.
-        internal static RezultatOdlukeOdsustva OdluciOdsustvo(int zahtevId, int status, string napomenaZahteva, int odobrio, string napomenaZaposlenom)
-        {
-            if (status != 1 && status != 2) throw new ArgumentOutOfRangeException("status");
-            using (var c = Db.Open())
-            using (var tx = c.BeginTransaction())
-            {
-                try
-                {
-                    ZahtevOdsustva z = ZahtevOdsustvaPoId(c, tx, zahtevId);
-                    if (z == null) throw new InvalidOperationException("Zahtev " + zahtevId + " ne postoji.");
-                    ProveriDozvoljen(z.Zaposleni);
-                    string nap = napomenaZahteva ?? "";
-                    if (nap.Length > 250) nap = nap.Substring(0, 250);
-                    using (var cmd = new SqlCommand("dbo.UpdateEvidencijaZahteva", c, tx) { CommandType = CommandType.StoredProcedure, CommandTimeout = 60 })
-                    {
-                        cmd.Parameters.Add("@ID", SqlDbType.Int).Value = zahtevId;
-                        cmd.Parameters.Add("@Napomena", SqlDbType.NVarChar, 250).Value = nap;
-                        cmd.Parameters.Add("@Odobrio", SqlDbType.Int).Value = odobrio;
-                        cmd.Parameters.Add("@Status", SqlDbType.Int).Value = status;
-                        cmd.ExecuteNonQuery();
-                    }
-                    var rez = new RezultatOdlukeOdsustva();
-                    int n;
-                    using (var cmd = Db.Command(c, tx,
-                        "UPDATE planiranje.Mobile_ZahtevOdsustvaObavestenje SET OdlukaStatus = @s, OdlukaJavljena = SYSDATETIME(), OdlukuJavio = @k " +
-                        "WHERE ZahtevID = @id AND (OdlukaJavljena IS NULL OR ISNULL(OdlukaStatus, 0) <> @s)",
-                        "@s", status, "@k", PlaniranjeDb.Korisnik, "@id", zahtevId))
-                        n = cmd.ExecuteNonQuery();
-                    if (n == 1)
-                    {
-                        string poruka = (z.Status == 2 && status == 1 ? "Odobreni zahtev za " : "Zahtev za ") + z.Opis +
-                                        (status == 2 ? " je odobren." : (z.Status == 2 ? " je naknadno odbijen" : " je odbijen") +
-                                                                        (string.IsNullOrWhiteSpace(napomenaZaposlenom) ? "." : ": " + napomenaZaposlenom.Trim()));
-                        rez.NotifikacijaID = Obavesti(c, tx, odobrio, z.Zaposleni, "OdsustvoOdgovor", poruka, "kp://odsustvo-zahtev/" + zahtevId);
-                        if (rez.NotifikacijaID > 0)
-                            using (var cmd = Db.Command(c, tx, "UPDATE planiranje.Mobile_ZahtevOdsustvaObavestenje SET OdlukaNotifikacijaID = @n WHERE ZahtevID = @id",
-                                                        "@n", rez.NotifikacijaID.Value, "@id", zahtevId))
-                                cmd.ExecuteNonQuery();
-                        rez.Javljeno = "Zaposleni je obavešten (Notifikacije ID " + rez.NotifikacijaID + ").";
-                    }
-                    else
-                    {
-                        bool postoji = Db.Table(c, tx, "SELECT 1 FROM planiranje.Mobile_ZahtevOdsustvaObavestenje WHERE ZahtevID = @id", "@id", zahtevId).Rows.Count > 0;
-                        rez.Javljeno = postoji ? "Odluka je zaposlenom već javljena ranije – novo obaveštenje se ne šalje."
-                                               : "Zahtev nije stigao preko servera (stariji zahtev) – obaveštenje se ne šalje.";
-                    }
-                    tx.Commit();
-                    OperationalDiagnostics.Write("Mobilni turnus, zahtev odsustva " + zahtevId + " status " + status + " (" + PlaniranjeDb.Korisnik + "): " + rez.Javljeno);
-                    return rez;
-                }
-                catch { tx.Rollback(); throw; }
-            }
-        }
+        // 015: odluka o zahtevu (status, obaveštenje, odsustvo, plan, zaključavanje) je u proceduri planiranje.OP_OdluciZahtevOdsustva –
+        // poziva je MobilniTurnus.OdluciOdsustvoProcedurom (MobilniTurnusRepo.Odluke.cs).
     }
 }

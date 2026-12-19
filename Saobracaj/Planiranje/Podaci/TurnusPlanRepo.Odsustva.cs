@@ -260,7 +260,12 @@ namespace Saobracaj.Planiranje.Podaci
                               (e.Odsustvo == null ? "" : ", bilo " + TurnusPlan.NazivOdsustva(e.Odsustvo));
                 // Oznaka odsustva iz evidencije sme i na današnji dan (dok smena nije počela i nije potvrđen); razlog u istoriji je odsustvo.
                 if (slavaDanas) { rez.Rucni.Add(opis + " – danas (slava se usklađuje od sutra)"); continue; }
-                if (!Prepisiv(e, danas, sada, true)) { rez.Rucni.Add(opis + " – " + (e.Status != TurnusPlan.Planirano ? TurnusPlan.NazivStatusa(e.Status) : TurnusPlan.NazivUloge(e.Uloga))); continue; }
+                if (!Prepisiv(e, danas, sada, true))
+                {
+                    rez.Rucni.Add(opis + " – " + (e.Zakljucan ? "zaključan odobrenim zahtevom #" + e.ZakljucanZahtevID   // 015: ostaje kakav je
+                                                  : e.Status != TurnusPlan.Planirano ? TurnusPlan.NazivStatusa(e.Status) : TurnusPlan.NazivUloge(e.Uloga)));
+                    continue;
+                }
                 rez.Promenjeno.Add(opis);
                 zaUpis.Add(new PromenePlana.Stavka { Postojeci = e, DeSifra = e.DeSifra, Datum = e.Datum, TurnusID = e.TurnusID,
                     Gen = new GenerisanDan { StavkaRB = e.StavkaRB, PraviloDanID = e.PraviloDanID, Tip = e.Tip, Od = e.Od, Do = e.Do, Odsustvo = nova } });
@@ -378,6 +383,18 @@ namespace Saobracaj.Planiranje.Podaci
             }
             // Vezan red sme da se preklapa sa DOPUST-om (pogled ga sakriva tek kad ga DOPUST pokrije ceo, OP_079).
             bool vezan = zahtevId.HasValue || vezaStara.HasValue;
+            // 015: dan zaključan odobrenim zahtevom (drugim, ne ovim) se ne menja unosom odsustva – poruka zaključavanja ide ispred poruke o preklapanju.
+            bool isteGranice = staro != null && kod == staro.Kod && od == staro.Od && @do == staro.Do;
+            if (!isteGranice && ImaZakljucavanje(c, tx))
+            {
+                int? svoj = zahtevId ?? vezaStara;
+                DataTable zk = Db.Table(c, tx,
+                    "SELECT TOP 1 Datum, Poruka FROM planiranje.OP_vTurnusPlanDanZakljucan WHERE DeSifra = @d AND Datum BETWEEN @od AND @do " +
+                    "AND NOT (ZahtevVrsta = 'odsustvo' AND ZahtevID = ISNULL(@z, -1)) ORDER BY Datum",
+                    "@d", deSifra, "@od", od, "@do", @do, "@z", (object)svoj);
+                if (zk.Rows.Count > 0)
+                    throw new InvalidOperationException(Convert.ToDateTime(zk.Rows[0]["Datum"]).ToString("dd.MM.yyyy.") + ": " + Convert.ToString(zk.Rows[0]["Poruka"]));
+            }
             string greska = TurnusPlan.ProveriOdsustvo(kod, od, @do, odVreme, doVreme, vezan ? sva.Where(o => o.Izvor != "DOPUST").ToList() : sva, id);
             if (greska != null) throw new InvalidOperationException(greska);
 
@@ -435,7 +452,7 @@ namespace Saobracaj.Planiranje.Podaci
             if (!ImaOdsustva(c, tx)) throw new InvalidOperationException(PorukaSemaOdsustva);
             DataTable t = Db.Table(c, tx, "SELECT DeSifra, [Od], [Do], Vrsta, Napomena FROM planiranje.OP_Odsustvo WHERE ID = @id", "@id", id);
             if (t.Rows.Count == 0) throw new InvalidOperationException("Odsustvo više ne postoji (osvežite prikaz).");
-            // 011: red vezan za zahtev briše samo odluka o zahtevu (UkloniOdobrenZahtev → ObrisiOdsustvoU).
+            // 011 / 015: red vezan za zahtev briše samo odluka o zahtevu (naknadno odbijanje – procedura OP_OdluciZahtevOdsustva).
             int? veza = t.Rows[0].IsNull("Napomena") ? null : ZahtevIzNapomene(Convert.ToString(t.Rows[0]["Napomena"]));
             if (veza.HasValue) throw new InvalidOperationException(PorukaVezanogOdsustva(veza.Value));
             int deSifra = Convert.ToInt32(t.Rows[0]["DeSifra"]);
@@ -480,6 +497,9 @@ namespace Saobracaj.Planiranje.Podaci
             DateTime prvi = od.Date < sada.Date ? sada.Date : od.Date;
             foreach (DanPlana e in Dani(c, tx, "pd.DeSifra = @d AND pd.Datum >= @od AND pd.Datum <= @do", "@d", deSifra, "@od", prvi, "@do", @do.Date).OrderBy(x => x.Datum))
             {
+                // 015: unos / izmena / brisanje odsustva koje bi promenilo oznaku zaključanog dana (i dana generatora) se odbija.
+                if (e.Zakljucan && TurnusPlan.Otkljucan(e.Datum, e.Od, sada) && TurnusPlan.Blokira(odsustva, istek, e.Datum, e.Od, e.Do, e.Tip) != e.Odsustvo)
+                    throw new InvalidOperationException(e.Datum.ToString("dd.MM.yyyy.") + ": " + e.ZakljucanPoruka);
                 if (e.Uloga == TurnusPlan.UlogaGenerator && e.Status == TurnusPlan.Planirano) continue;
                 if (!TurnusPlan.Otkljucan(e.Datum, e.Od, sada)) continue;
                 string nova = TurnusPlan.Blokira(odsustva, istek, e.Datum, e.Od, e.Do, e.Tip);
