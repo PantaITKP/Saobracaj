@@ -481,6 +481,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
             if (s.Nhm.Length >= 4 && pk.Nhm(s.Nhm) is var pn && pn.Id.HasValue) P("NHM" + g, pn.Id.Value, "NHM " + s.Nhm);
             // v3.3.11 (A5): oznaka šatla iz plana se upisuje kao „HER-SAD92“ (kao Referenca listova istog šatla)
             if (s.Voz.Length > 0) P("Referenca", Regex.IsMatch(s.Voz, @"^[A-Z]{6}\d{2,3}$") ? s.Voz.Substring(0, 3) + "-" + s.Voz.Substring(3) : s.Voz, "broj voza iz najave");
+            // v3.6.0 (C3, M1 „Referenca prazno bez razloga“ – poslovi iz najave nisu imali red polja): najava bez broja voza – referenca dolazi sa tovarnim listom
+            else p.Postavi("Referenca", null, izvor ?? "", "najava", 0, "najava bez broja voza – referenca (r8 / broj voza) dolazi sa tovarnim listom – nije upisano", fajl ?? "");
             p.V["VrstaPosla"] = o.Vrsta;
             p.V["StanjeGrupe" + g] = StanjeNajavljeno;
             p.V["StanjeGrupe" + (3 - g)] = o.Vrsta == "NEPOTPUN" ? "CEKA" : "NIJE_POTREBNA";
