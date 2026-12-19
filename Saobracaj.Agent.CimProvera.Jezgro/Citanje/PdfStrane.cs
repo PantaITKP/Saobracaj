@@ -234,7 +234,8 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             var poznata = kandidati.Where(x => poz.Kola.Contains(x.broj)).ToList();
             var nepoznata = kandidati.Where(x => !poz.Kola.Contains(x.broj) && !poznata.Any(y => x.od < y.@do && y.od < x.@do)).Select(x => x.broj).Distinct().Count();
             var brojPoznatih = poznata.Select(x => x.broj).Distinct().Count();
-            if (brojPoznatih >= 3 && nepoznata == 0)
+            // code-review 3.6.0: strana koja liči na obrazac tovarnog lista (CIM/CUV sa kolima u r18/r21) nije kopija spiska – list sa skena se čita
+            if (brojPoznatih >= 3 && nepoznata == 0 && !LiciNaObrazacLista(t))
                 return "kopija spiska iz tekstualnog priloga istog maila (" + brojPoznatih + " kola, sva već pročitana)";
             foreach (var (b62, masa) in poz.Listovi)
             {
@@ -247,6 +248,10 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             }
             return null;
         }
+
+        /// <summary>code-review 3.6.0 (A10): natpisi obrasca tovarnog lista (CIM/CUV/SMGS/domaći) – takva strana nije „kopija spiska“ po samim brojevima kola.</summary>
+        internal static bool LiciNaObrazacLista(string t) =>
+            System.Text.RegularExpressions.Regex.IsMatch(t ?? "", @"(?i)frachtbrief|lettre de voiture|consignment note|tovarni list|teretni list|fuvarlev|n[aá]kladn[ií] list|list przewozowy|scrisoare de tr|lettera di vettura|(?<![\p{L}])CUV(?![\p{L}])|wagenbrief|товарителница|tovorni list");
 
         private static bool CifreUTekstu(string t, string cifre, string razmak) =>
             System.Text.RegularExpressions.Regex.IsMatch(t, @"(?<!\d)" + string.Join(razmak, cifre.Select(c => c.ToString())) + @"(?!\d)");
@@ -515,7 +520,8 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                     // v3.6.0 (A10): posle punog OCR-a – prva strana lista koji je u mailu već pročitan iz teksta (ista r62 i masa r25): zapisuje se kao kopija
                     // (bez API-ja i pravila), a nastavak tog lista se ne čita punim OCR-om
                     kopijaBroja = null;
-                    if (s.Izvor == IzvorTeksta.Ocr && Poznato != null && !uvekOcr && KopijaPoznatog(s.Reci, Poznato, null, out var brojPunog) is string kopijaPunog && brojPunog != null)
+                    // code-review 3.6.0: samo u skenu sa 5+ strana i posle prve – kratak sken (overeni konačni list uz tekstualnu radnu verziju) se čita ceo (pečat r58a)
+                    if (s.Izvor == IzvorTeksta.Ocr && Poznato != null && !uvekOcr && ukupnoStrana >= 5 && page.Number >= 2 && KopijaPoznatog(s.Reci, Poznato, null, out var brojPunog) is string kopijaPunog && brojPunog != null)
                     {
                         s.KopijaIzTeksta = true; kopijaBroja = brojPunog;
                         s.Napomena += (s.Napomena.Length > 0 ? "; " : "") + kopijaPunog + " – posle OCR-a, bez API-ja (v3.6.0 A10)";

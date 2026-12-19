@@ -419,7 +419,8 @@ namespace Saobracaj.Agent.CimProvera
             try
             {
                 // v3.6.0 (A14): M11 – poslednji izlaz zlatnog skupa (--zlatni fajl ili folder; bez njega <koren>\\Merenje\\zlatni i TestResults pored programa)
-                var zlatni = Merenje.PoslednjiZlatni(new[] { Op("--zlatni"), Path.Combine(korenAgenta, "Merenje", "zlatni"), Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "TestResults"), Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", "..", "..", "TestResults") });
+                // code-review 3.6.0: zadat --zlatni važi sam (bez traženja novijeg fajla u podrazumevanim folderima)
+                var zlatni = !string.IsNullOrWhiteSpace(Op("--zlatni")) ? Merenje.PoslednjiZlatni(new[] { Op("--zlatni") }) : Merenje.PoslednjiZlatni(new[] { Path.Combine(korenAgenta, "Merenje", "zlatni"), Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "TestResults"), Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", "..", "..", "TestResults") });
                 var r = Merenje.Izmeri(kon, logFolder, analiza, zlatni ?? Op("--zlatni"), danas.AddDays(-1), korenAgenta, AgentRad.VerzijaPrograma);
                 var md = Merenje.Snimi(r, izlaz, danas);
                 Console.WriteLine("MERENJE: " + md + " (i .json); pokazatelja " + r.Pokazatelji.Count + ", bez podataka " + r.Pokazatelji.Count(x => x.NemaPodataka) + ", grešaka " + r.Greske.Count);

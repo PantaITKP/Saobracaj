@@ -442,7 +442,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 // v3.6.0 (A16 N34): najava u niti maila posla iste Stanica2 nikad ne otvara nov posao – posao niti je kandidat (INTERNO), nov posao se ne otvara
                 if (idK == null && prethodni.Count > 0)
                 {
-                    var nit = PosloviNiti(prethodni).Where(x => o.Stanica2.HasValue && GlavnaStanica(x.s2) == GlavnaStanica(o.Stanica2)).Select(x => x.id).Distinct().ToList();
+                    var nit = PosloviNiti(prethodni, m.Primljeno).Where(x => o.Stanica2.HasValue && GlavnaStanica(x.s2) == GlavnaStanica(o.Stanica2)).Select(x => x.id).Distinct().ToList();
                     if (nit.Count > 0)
                     {
                         ishod.Interno.Add("Najava „" + izvor + "“ (" + s.Opis() + ") je u niti maila posla " + string.Join(", ", nit) + " (ista Stanica2), a ne odgovara mu po relaciji/grupi – nov posao nije otvoren; proveriti ručno (v3.6.0 N34).");
@@ -538,13 +538,15 @@ WHERE ISNULL(j.StanjeGrupe1, '') <> '" + StanjePripojen + "' AND ISNULL(j.Stanje
         }
 
         /// <summary>v3.6.0 (A16 N34): poslovi (ne pripojeni) čiji je dokument u niti maila (MessageID prethodnih poruka).</summary>
-        private List<(int id, int? s2)> PosloviNiti(List<string> prethodni)
+        private List<(int id, int? s2)> PosloviNiti(List<string> prethodni, DateTime primljeno)
         {
             var rez = new List<(int, int?)>();
             if (prethodni.Count == 0) return rez;
             var sql = "SELECT DISTINCT j.ID, j.Stanica2ID FROM planiranje.tmpJobs j JOIN planiranje.tmpDokument d ON d.JobID = j.ID WHERE d.MessageID IN (" + string.Join(", ", prethodni.Select((x, i) => "@m" + i)) + ")"
-                      + " AND ISNULL(j.StanjeGrupe1, '') <> '" + StanjePripojen + "' AND ISNULL(j.StanjeGrupe2, '') <> '" + StanjePripojen + "'" + Iz("j");
-            var arg = new List<object>();
+                      + " AND ISNULL(j.StanjeGrupe1, '') <> '" + StanjePripojen + "' AND ISNULL(j.StanjeGrupe2, '') <> '" + StanjePripojen + "'" + Iz("j")
+                      // code-review 3.6.0: samo dokumenti istog obrta (najviše ObrtDrugiDana dana pre najave) – nedeljna nit šatla ne blokira najavu sledećeg obrta
+                      + " AND d.Primljeno >= DATEADD(day, -" + ObrtDrugiDana + ", @prim)";
+            var arg = new List<object> { "@prim", primljeno };
             for (int i = 0; i < prethodni.Count; i++) { arg.Add("@m" + i); arg.Add(N(prethodni[i], 400)); }
             using (var cmd = Komanda(sql, arg.ToArray()))
                 Sql(() =>

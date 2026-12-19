@@ -574,7 +574,8 @@ namespace Saobracaj.Agent.CimProvera
                     }
                 }
                 catch (IOException) { } catch (UnauthorizedAccessException) { }
-            return kand.Where(f => !f.Name.EndsWith("_tabela.json", StringComparison.OrdinalIgnoreCase)).OrderByDescending(f => f.LastWriteTimeUtc).Select(f => f.FullName).FirstOrDefault();
+            // code-review 3.6.0: zlatni_skup_ocena.json (-SamoOceni) nije izlaz kruga zlatnog skupa
+            return kand.Where(f => !f.Name.EndsWith("_tabela.json", StringComparison.OrdinalIgnoreCase) && !f.Name.EndsWith("_ocena.json", StringComparison.OrdinalIgnoreCase)).OrderByDescending(f => f.LastWriteTimeUtc).Select(f => f.FullName).FirstOrDefault();
         }
 
         internal static MerenjePokazatelj IzZlatnog(string json)

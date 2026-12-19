@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -1434,7 +1434,7 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
             }
             // v3.6.0 (A13 – M9 1735/5815: „FW: Dokumentacija za predaju ID 1705“ 14.12. sa istim listovima kao 26.11. otvorio 5815, jer je ključ drugačiji –
             // „list:…“ iz 3.3.x, „ref:KP04826“ sada): ista relacija, isti broj kola i iste tri mase (bruto, neto, tara ±0,01 t) kao aktivan posao = ista pošiljka
-            if (id == null && IstaPosiljkaPoMasama(glavni0, smer, kolaVozaN, voz) is int idM)
+            if (id == null && IstaPosiljkaPoMasama(glavni0, smer, kolaVozaN, voz, m.Primljeno) is int idM)
             {
                 id = idM; veza = "ista relacija, broj kola i mase (bruto/neto/tara) kao posao " + idM + " – ista pošiljka (v3.6.0 A13)";
                 ishod.Interno.Add("Tovarni list " + glavni0.Oznaka + ": ključ pošiljke se razlikuje, a relacija, broj kola i sve tri mase su iste kao kod posla " + idM + " – nova verzija tog posla, nov posao nije otvoren (v3.6.0 A13).");
@@ -1852,7 +1852,7 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
         /// v3.6.0 (A13, M9 1735/5815): aktivan posao (ne pripojen) iste otpravne i uputne čija grupa <paramref name="smer"/> ima isti broj kola i iste bruto, neto i
         /// taru (±0,01 t) kao listovi voza – tačno jedan → ID. Sve tri mase moraju biti poznate, neto &gt; 0 i bruto = neto + tara.
         /// </summary>
-        private int? IstaPosiljkaPoMasama(ListPosla glavni, int smer, int kola, VozListova voz)
+        private int? IstaPosiljkaPoMasama(ListPosla glavni, int smer, int kola, VozListova voz, DateTime primljeno)
         {
             if (kola <= 0 || voz.Listovi.Any(x => !x.P.BrutoKg.HasValue || !x.P.NetoKg.HasValue || !x.P.TaraKg.HasValue)) return null;
             var b = Math.Round((decimal)voz.Listovi.Sum(x => x.P.BrutoKg.Value) / 1000m, 3);
@@ -1866,7 +1866,13 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
             var ids = Kolona("SELECT CAST(j.ID AS varchar(12)) FROM planiranje.tmpJobs j WHERE j.OtpravnaID = @o AND j.UputnaID = @u AND j.PripojenPoslu IS NULL AND j.BrojKola" + g + " = @k"
                              + " AND ABS(j.Bruto" + g + " - @b) <= 0.01 AND ABS(ISNULL(j.Neto" + g + ", 0) - @n) <= 0.01 AND ABS(j.Tara" + g + " - @t) <= 0.01" + Iz("j") + Aktivan("j"),
                              "@o", o.Value, "@u", u.Value, "@k", kola, "@b", b, "@n", n, "@t", t);
-            return ids.Count == 1 && int.TryParse(ids[0], out var id) ? id : (int?)null;
+            if (ids.Count != 1 || !int.TryParse(ids[0], out var id)) return null;
+            // code-review 3.6.0: šatl sa nominalnim masama ima iste mase svake nedelje – drugi obrt (B11) i druga kola nikad nisu ista pošiljka
+            if (DrugiObrt(id, glavni, smer, primljeno) != null) return null;
+            var kolaVoza = new HashSet<string>(voz.Listovi.SelectMany(x => x.P.Kola), StringComparer.Ordinal);
+            var kolaPosla = new HashSet<string>(ZapisiTl(id).Values.Where(z => (z.Smer == 2 ? 2 : 1) == g).SelectMany(z => z.Kola), StringComparer.Ordinal);
+            if (kolaVoza.Count > 0 && kolaPosla.Count > 0 && kolaVoza.Count(kolaPosla.Contains) < 0.8 * Math.Min(kolaVoza.Count, kolaPosla.Count)) return null;
+            return id;
         }
 
         /// <summary>A13: mase se porede samo za natovarena kola (neto &gt; 0) i kada važi bruto = neto + tara (±0,01 t) –

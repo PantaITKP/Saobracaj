@@ -118,7 +118,12 @@ namespace Saobracaj.Agent.CimProvera.Baza
             if (Convert.ToInt32(Skalar("SELECT COUNT(*) FROM planiranje.tmpTeretnicaStavke s JOIN planiranje.tmpTeretnica t ON t.ID = s.BrojTeretnice WHERE t.JobID = @j AND ISNULL(t.Zamenjena, 0) = 0 AND ISNULL(s.Otkacena, 0) = 0", "@j", osim.Value)) < 2) return null;
             if (poPoslu.TryGetValue(osim.Value, out var uOsim) && uOsim.Count >= 0.2 * kola.Count) return null;
             var kand = poPoslu.Where(kv => kv.Key != osim && kv.Value.Count >= 0.8 * kola.Count).Select(kv => kv.Key).ToList();
-            return kand.Count == 1 ? kand[0] : (int?)null;
+            if (kand.Count != 1) return null;
+            // code-review 3.6.0: posao ranijeg obrta (šatl, ista kola svake nedelje) nije kandidat – poslednji dokumenti oba posla najviše ObrtDrugiDana dana razmaka
+            DateTime? Poslednji(int j) => Skalar("SELECT MAX(Primljeno) FROM planiranje.tmpDokument WHERE JobID = @j" + Iz(), "@j", j) as DateTime?;
+            var dk = Poslednji(kand[0]); var dO = Poslednji(osim.Value);
+            if (!dk.HasValue || !dO.HasValue || Math.Abs((dk.Value - dO.Value).TotalDays) > ObrtDrugiDana) return null;
+            return kand[0];
         }
 
         /// <summary>

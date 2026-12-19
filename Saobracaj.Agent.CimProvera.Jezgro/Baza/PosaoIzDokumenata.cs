@@ -1098,7 +1098,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
             if ((m = Regex.Match(t, @"(?<![\p{L}\d])(?<v>\d{2}\p{Lu}\d{3,4})(?![\p{L}\d])")).Success) return m.Groups["v"].Value;                    // 26G750
             if ((m = Regex.Match(t, @"(?<![\p{L}\d])(?<v>\p{Lu}\p{Ll}+\s+(?:Coal|Coke|Ore)\s+\d{1,3})(?![\p{L}\d])")).Success) return m.Groups["v"].Value;   // Budamar Coal 19
             if ((m = Regex.Match(t, @"(?<![\p{L}\d])(?:ex\s?)?(?<v>\p{Lu}{4,5}\d{2})(?![\p{L}\d])")).Success && Regex.IsMatch(t, @"(?i)(?<![\p{L}])ex\s?" + m.Groups["v"].Value)) return m.Groups["v"].Value;   // exSDEE17
-            if ((m = Regex.Match(t, @"(?i)(?<![\p{L}\d])(?:voz|vlak|vonat|train|zug|tren)\s*(?:br\.?|broj|no\.?|nr\.?|n°)?\s*:?\s*(?<v>\d{2,5}\s?[EF]?)(?![\p{L}\d])")).Success)
+            if ((m = Regex.Match(t, @"(?i)(?<![\p{L}\d])(?:voz|vlak|vonat|train|zug|tren)\s*(?:br\.?|broj|no\.?|nr\.?|n°)?\s*:?\s*(?<v>\d{2,5}\s?[EF]?)(?![\p{L}\d])(?![.,/:]\d)")).Success)   // code-review 3.6.0: „Voz 22.12.“ je datum
                 return Regex.Replace(m.Groups["v"].Value.Trim(), @"\s+", "");
             if ((m = Regex.Match(t, @"(?<![\p{L}\d./-])(?<v>\d{2,5}\s?[EF])(?![\p{L}\d])")).Success) return Regex.Replace(m.Groups["v"].Value, @"\s+", "");   // 296F
             return null;

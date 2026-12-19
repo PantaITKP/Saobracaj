@@ -577,6 +577,12 @@ namespace Saobracaj.Agent.CimProvera.Baza
                               + " kola imaju tovarni list u mailu (posao lista), " + bezLista.Count + " kola su deo voza bez lista – teretnica bez posla nije napravljena"
                               + (bezLista.Count > 0 ? " (" + string.Join(", ", bezLista.Take(6)) + (bezLista.Count > 6 ? " …" : "") + ")" : "") + "; proveriti ostale listove voza (v3.6.0 N47, C1).";
                     ishod.Interno.Add(t47); ishod.Napomene.Add(t47);
+                    // code-review 3.6.0: dokument KP izveštaja ostaje vezan za posao lista sa najviše njegovih kola (prilozi posla, D7) – teretnica se ne pravi
+                    var jLista = posloviMaila.Select(x => (x.id, n: x.p.Kola.Select(BrojKolaUic.Cifre).Count(k => spisak.Kola.Any(sk => BrojKolaUic.Cifre(sk.Broj) == k))))
+                        .Where(x => x.n > 0).OrderByDescending(x => x.n).Select(x => (int?)x.id).FirstOrDefault();
+                    if (jLista.HasValue)
+                        foreach (var d in g) if (DokId(d.Fajl) is int dk)
+                            Izvrsi("UPDATE planiranje.tmpDokument SET JobID = ISNULL(JobID, @j) WHERE ID = @d", "@j", jLista.Value, "@d", dk);
                     continue;
                 }
                 if (tudjiSpisak) { ishod.Interno.Add(spisakTudjihKolaInterno); ishod.Napomene.Add(spisakTudjihKolaInterno); }
@@ -859,7 +865,9 @@ FROM planiranje.tmpTeretnicaStavke s JOIN planiranje.tmpTeretnica t ON t.ID = s.
         {
             var j = Red("SELECT PlatilacID, OtpravnaID, UputnaID FROM planiranje.tmpJobs WHERE ID = @j", "@j", id);
             if (j == null || !(j["PlatilacID"] is DBNull) || !(j["OtpravnaID"] is int o) || !(j["UputnaID"] is int u)) return;
-            if (Skalar("SELECT TOP 1 1 FROM planiranje.tmpJobsPolje WHERE JobID = @j AND TeretnicaID IS NULL AND Kolona = 'PlatilacID' AND (RucnoIzmenjeno = 1 OR Kandidati LIKE @p)", "@j", id, "@p", PrefiksPredlogaPlatioca + "%") != null) return;
+            if (Skalar("SELECT TOP 1 1 FROM planiranje.tmpJobsPolje WHERE JobID = @j AND TeretnicaID IS NULL AND Kolona = 'PlatilacID' AND (RucnoIzmenjeno = 1 OR Kandidati LIKE @p"
+                      // code-review 3.6.0: KP naveden kao platilac (KP7-NIJE-PLATILAC – bira se ručno, bez predloga) i postojeći predlog A11 („(predlog:“) – bez drugog predloga
+                      + " OR Kandidati LIKE N'%KP7-NIJE-PLATILAC%' OR Kandidati LIKE N'%(predlog:%')", "@j", id, "@p", PrefiksPredlogaPlatioca + "%") != null) return;
             var raniji = Kolona(@"SELECT CAST(PlatilacID AS varchar(12)) FROM planiranje.tmpJobs WHERE ID <> @j AND OtpravnaID = @o AND UputnaID = @u AND PlatilacID IS NOT NULL
   AND Kreirano >= DATEADD(day, -120, SYSDATETIME()) AND ISNULL(StanjeGrupe1, '') <> '" + StanjePripojen + "' AND ISNULL(StanjeGrupe2, '') <> '" + StanjePripojen + "'" + Iz(), "@j", id, "@o", o, "@u", u);
             var (pl, n, ukupno) = PredlogIzRanijih(raniji);
@@ -3143,7 +3151,8 @@ OUTPUT INSERTED.ID VALUES (@j, @b, 1, 0, 0, 0, @kor, @nap, 0, @d, 1, @ks, @kp, @
                     if (ocr && Tabela(ImeDokumenta(red["DokumentID"]) ?? (staraTabela ? ".xlsx" : "")))
                     { var pre = raz.Count; raz = raz.Where(k => red[k] == null || red[k] is DBNull || (red[k] is decimal dv && dv == 0)).ToList(); zadrzano += pre - raz.Count; }
                     if (raz.Count == 0) continue;
-                    if (raz.Any(k => !PraznaVrednost(red[k]))) samoPrazno = false;
+                    // code-review 3.6.0: neto 0 uz poznatu taru je pravi neto praznih kola – promena u natovarena je nova verzija, ne primerak (N48)
+                    if (raz.Any(k => !PraznaVrednost(red[k]) || k == "Neto" && red[k] is decimal n0 && n0 == 0 && red["Tara"] is decimal tr0 && tr0 > 0)) samoPrazno = false;
                     var arg = new List<object>();
                     foreach (var k in raz) { arg.Add("@" + k); arg.Add(Db(kol[k])); }
                     arg.AddRange(new object[] { "@id", Convert.ToInt32(red["ID"]), "@d", (object)dokId ?? DBNull.Value });

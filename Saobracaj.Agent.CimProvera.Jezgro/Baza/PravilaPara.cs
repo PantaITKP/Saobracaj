@@ -163,7 +163,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
         /// <summary>v3.6.0 (A16 N43): „ex Budamar Coal 21“ iz r8 → „Budamar Coal 21“; null kada r8 nema „ex“. Čista funkcija.</summary>
         internal static string ExIzR8(string r8)
         {
-            var m = Regex.Match(r8 ?? "", @"(?i)(?<![\p{L}\d])ex\.?\s*(?<v>[\p{L}][\p{L}\- ]{0,30}?\s*\d{1,5}[EF]?|\d{2,5}[EF]?)(?![\d])");
+            // code-review 3.6.0: „ex“ mora biti posebna reč („EXPORT 2026“ nije „ex PORT 2026“)
+            var m = Regex.Match(r8 ?? "", @"(?i)(?<![\p{L}\d])ex(?:\.\s*|\s+|(?=\d))(?<v>[\p{L}][\p{L}\- ]{0,30}?\s*\d{1,5}[EF]?|\d{2,5}[EF]?)(?![\d])");
             return m.Success ? Regex.Replace(m.Groups["v"].Value, @"\s+", " ").Trim() : null;
         }
 
@@ -182,6 +183,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
         /// </summary>
         internal static string ExNeSlaze(IEnumerable<string> ex, string referencaDolaska)
         {
+            // code-review 3.6.0: referenca ugovora/ponude („KP 42/26“, „RC 10/2026“) nije oznaka voza – nema poređenja
+            if (Regex.IsMatch(referencaDolaska ?? "", @"\d\s*/\s*\d|(?i)^\s*(KP|RC|ponud)")) return null;
             var (rr, rb) = DeloviOznake(referencaDolaska);
             if (rb == null) return null;
             foreach (var e in (ex ?? Enumerable.Empty<string>()).Where(x => !string.IsNullOrWhiteSpace(x)))

@@ -450,5 +450,36 @@ namespace Saobracaj.Agent.CimProvera.Tests
             // pominjanje člana bez odobrenja nije dozvola
             Assert.IsNull(LokalniCitac.OdobrenjeCimClan6("Transport according to CIM 6§6 – please prepare documents for the train."));
         }
+
+        [TestMethod, TestCategory("V360")]
+        public void CR_ex_voza_je_posebna_rec_a_referenca_ugovora_nije_oznaka_voza()
+        {
+            // code-review 3.6.0 (R-L603): „EXPORT 2026“ nije „ex PORT 2026“; referenca ugovora „KP 42/26“ nije oznaka dolaska
+            Assert.IsNull(UpisUBazu.ExIzR8("EXPORT 2026"));
+            Assert.AreEqual("Budamar Coal 21", UpisUBazu.ExIzR8("ex Budamar Coal 21"));
+            Assert.AreEqual("279E", UpisUBazu.ExIzR8("ex279E"));
+            Assert.IsNull(UpisUBazu.ExNeSlaze(new[] { "Budamar Coal 21" }, "KP 42/26"));
+            Assert.IsNull(UpisUBazu.ExNeSlaze(new[] { "Budamar Coal 21" }, "RC 10/2026"));
+            Assert.IsNotNull(UpisUBazu.ExNeSlaze(new[] { "Budamar Coal 21" }, "Budamar Coal 15"));
+        }
+
+        [TestMethod, TestCategory("V360")]
+        public void CR_voz_sa_datumom_iz_naslova_nije_oznaka_voza()
+        {
+            // code-review 3.6.0 (R-L604): „Voz 22.12. Subotica“ / „Zug 18.12.2026“ – broj je datum
+            Assert.IsNull(PosaoIzDokumenata.OznakaVozaIzTeksta("Voz 22.12. Subotica"));
+            Assert.IsNull(PosaoIzDokumenata.OznakaVozaIzTeksta("Zug 18.12.2026"));
+            Assert.AreEqual("284", PosaoIzDokumenata.OznakaVozaIzTeksta("voz 284 Subotica"));
+            Assert.AreEqual("296F", PosaoIzDokumenata.OznakaVozaIzTeksta("Train 296 F"));
+        }
+
+        [TestMethod, TestCategory("V360")]
+        public void CR_A10_strana_obrasca_lista_nije_kopija_spiska_po_kolima()
+        {
+            // code-review 3.6.0 (R-L605): sken CUV-a sa kolima koja su već u Excel CIT 23 – list se čita, nije „kopija spiska“
+            Assert.IsTrue(PdfStrane.LiciNaObrazacLista("CUV Wagenbrief 31 80 4721 001-5 Frachtbrief"));
+            Assert.IsTrue(PdfStrane.LiciNaObrazacLista("CIM Lettre de voiture Frachtbrief Consignment note"));
+            Assert.IsFalse(PdfStrane.LiciNaObrazacLista("Wagenliste CIT 23 Wagon list 31 80 4721 001-5 Tara Netto"));
+        }
     }
 }
