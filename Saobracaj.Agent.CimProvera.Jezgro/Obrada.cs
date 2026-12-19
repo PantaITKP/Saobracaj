@@ -160,6 +160,9 @@ namespace Saobracaj.Agent.CimProvera
                         PdfStrane.PocniPrilog();
                         PrePriloga?.Invoke(f.Naziv);
                         RezultatPriloga r;
+                        // v3.6.0 (A10): listovi i kola iz tekstualnih priloga ovog maila – kopija na skenu se ne čita punim OCR-om ni API-jem
+                        var poznato = PoznatiListovi.IzDokumenata(dokumenti);
+                        PdfStrane.Poznato = poznato.Prazno ? null : poznato;
                         try { r = citac.Procitaj(f); }
                         catch (OutOfMemoryException)
                         {
@@ -167,7 +170,7 @@ namespace Saobracaj.Agent.CimProvera
                             PdfStrane.Oslobodi();
                             throw new TrajnaGreskaCitanja("nestalo memorije (OutOfMemoryException) – prilog nije pročitan, ručna provera");
                         }
-                        finally { PdfStrane.MemorijaPrekinuta = false; }
+                        finally { PdfStrane.MemorijaPrekinuta = false; PdfStrane.Poznato = null; }
                         if (PdfStrane.NeprocitanoZbogMemorije > preMem)
                         {
                             var nm = PdfStrane.NeprocitanoZbogMemorije - preMem;

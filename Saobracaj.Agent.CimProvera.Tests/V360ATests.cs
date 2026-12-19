@@ -334,5 +334,67 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.AreEqual(0, UpisUBazu.DopunaDelaVoza(listovi, listovi, 24).Count, "spisak ima sva kola");
             Assert.AreEqual(0, UpisUBazu.DopunaDelaVoza(new List<string>(), listovi, 24).Count);
         }
+        // A10 (3941 / 4025): sken koji ponavlja listove i spiskove iz tekstualnih priloga istog maila – bez punog OCR-a i API-ja
+        private static List<Rec> Reci(string t) => t.Split(' ').Select(x => new Rec { T = x, Pouzdanost = 0.7 }).ToList();
+
+        [TestMethod]
+        public void A10_kopija_spiska_i_lista_iz_teksta_se_ne_cita_ponovo()
+        {
+            var kola = KolaIspravna("33557845", 5);
+            var tekst = new Model.Dokument { Tip = Model.TipDokumenta.SpisakKola, Izvor = "tekst" };
+            var sp = new Model.SpisakKola(); foreach (var k in kola) sp.Kola.Add(new Model.KolaNaSpisku { Broj = k }); tekst.Spisak.Add(sp);
+            var list = new Model.Dokument { Tip = Model.TipDokumenta.Cim, Izvor = "tekst" };
+            var c = new Model.CimList(); c.R62.Broj = "70604-4"; c.R25.Ukupno = "1.772.450"; list.Cim.Add(c);
+            var ocrSpisak = new Model.Dokument { Tip = Model.TipDokumenta.SpisakKola, Izvor = "ocr" };
+            var sp2 = new Model.SpisakKola(); sp2.Kola.Add(new Model.KolaNaSpisku { Broj = KolaIspravna("31807845", 1)[0] }); ocrSpisak.Spisak.Add(sp2);
+            var poz = PoznatiListovi.IzDokumenata(new[] { tekst, list, ocrSpisak });
+            Assert.AreEqual(5, poz.Kola.Count, "kola sa OCR spiska nisu poznata iz teksta");
+            Assert.AreEqual(1, poz.Listovi.Count);
+            Assert.AreEqual("1772450", poz.Listovi[0].masa);
+
+            // spisak na skenu: 3 kola, sva poznata (sa razmacima i crticom kao na skenu)
+            var k0 = kola[0]; var k1 = kola[1]; var k2 = kola[2];
+            string Sken(string k) => k.Substring(0, 2) + " " + k.Substring(2, 2) + " " + k.Substring(4, 4) + " " + k.Substring(8, 3) + "-" + k.Substring(11);
+            Assert.IsNotNull(PdfStrane.KopijaPoznatog(Reci("Wagenliste " + Sken(k0) + " 22,5 " + Sken(k1) + " 23,1 " + Sken(k2)), poz));
+            // jedna kola nisu poznata → puni OCR
+            Assert.IsNull(PdfStrane.KopijaPoznatog(Reci("Wagenliste " + Sken(k0) + " " + Sken(k1) + " " + Sken(KolaIspravna("31807845", 1)[0])), poz));
+            // samo 2 kola → puni OCR
+            Assert.IsNull(PdfStrane.KopijaPoznatog(Reci("Wagenliste " + Sken(k0) + " " + Sken(k1)), poz));
+            // CIM: ista r62 i ista ukupna masa
+            Assert.IsNotNull(PdfStrane.KopijaPoznatog(Reci("62 55 12740-7 2155 70604-4 25 Masse 1 772 450"), poz));
+            // ista r62, druga masa → drugi list (puni OCR)
+            Assert.IsNull(PdfStrane.KopijaPoznatog(Reci("62 55 12740-7 2155 70604-4 25 Masse 1 772 460"), poz));
+            // ista masa, druga r62 → puni OCR
+            Assert.IsNull(PdfStrane.KopijaPoznatog(Reci("62 55 12740-7 2155 70600-2 25 Masse 1772450"), poz));
+            // bez poznatih listova (mail bez tekstualnih priloga) → nikad kopija
+            Assert.IsNull(PdfStrane.KopijaPoznatog(Reci("Wagenliste " + Sken(k0) + " " + Sken(k1) + " " + Sken(k2)), null));
+            // nastavak kopije (spisak posle kopije lista, 2103_001.pdf str. 16–19): isti broj otpravljanja r62 u zaglavlju spiska
+            Assert.IsNotNull(PdfStrane.KopijaPoznatog(Reci("Wagenliste Versandnummer 70604-4 Kazincbarcika"), poz, "706044", out var b1));
+            Assert.AreEqual("706044", b1);
+            Assert.IsNull(PdfStrane.KopijaPoznatog(Reci("Wagenliste Versandnummer 70600-2 Kazincbarcika"), poz, "706044", out _), "drugi list nije nastavak");
+            Assert.IsNotNull(PdfStrane.KopijaPoznatog(Reci("62 55 12740-7 2155 70604-4 25 Masse 1 772 450"), poz, null, out var b2));
+            Assert.AreEqual("706044", b2, "kopija lista daje broj za nastavak");
+            Assert.AreEqual("21500", PoznatiListovi.CeoBrojKg("21500,5"));
+            Assert.AreEqual("1772450", PoznatiListovi.CeoBrojKg("1 772 450"));
+        }
+        // A8 (S2 r62/r4/r23/r7): isečak rubrike ide na API samo kada je čitanje cele strane nesigurno
+        [TestMethod]
+        public void A8_isecak_rubrike_samo_za_nesigurno_citanje()
+        {
+            Func<string, bool> prolazi = v => v.Contains("16509-2");
+            Assert.IsTrue(LokalniCitac.TrebaIsecakPoApi("62", "72 16509-2 3212 17870-0", 0.55, prolazi), "r62 ispod 0,80");
+            Assert.IsTrue(LokalniCitac.TrebaIsecakPoApi("62", "4042 165048 4042", 0.90, prolazi), "r62 ne prolazi proveru");
+            Assert.IsTrue(LokalniCitac.TrebaIsecakPoApi("62", "", 0, prolazi), "API nije pročitao r62");
+            Assert.IsFalse(LokalniCitac.TrebaIsecakPoApi("62", "72 16509-2 3212 17870-0", 0.90, prolazi), "pouzdana r62 koja prolazi proveru");
+            Assert.IsTrue(LokalniCitac.TrebaIsecakPoApi("4", "obo Ghirardi Giordano SRL", 0.50, prolazi));
+            Assert.IsFalse(LokalniCitac.TrebaIsecakPoApi("4", "United Minerals", 0.85, prolazi));
+            Assert.IsTrue(LokalniCitac.SamoBrojOtpravljanja("18663"));
+            Assert.IsTrue(LokalniCitac.SamoBrojOtpravljanja("17870-0"));
+            Assert.IsFalse(LokalniCitac.SamoBrojOtpravljanja("72 16509-2 3212 17870-0"));
+            Assert.IsTrue(LokalniCitac.RubrikeIsecka.SetEquals(new[] { "62", "4", "7", "23" }));
+            var sis = CitanjeApi.SistemIsecak("62");
+            StringAssert.Contains(sis, "\"r62\"");
+            Assert.IsTrue(CitanjeApi.IspravanOdgovor("{\"vrsta\":\"cim\",\"pouzdanost_vrste\":1,\"rubrike\":{\"r62\":{\"vrednost\":\"72 16509-2 3212 17870-0\",\"citat\":\"=\",\"pouzdanost\":0.9}}}", sis));
+        }
     }
 }

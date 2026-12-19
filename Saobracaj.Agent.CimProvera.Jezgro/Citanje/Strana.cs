@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using Saobracaj.Agent.CimProvera.Model;
 
 namespace Saobracaj.Agent.CimProvera.Citanje
 {
@@ -33,6 +34,47 @@ namespace Saobracaj.Agent.CimProvera.Citanje
     internal enum IzvorTeksta { Tekst, Ocr, Nema }
 
     /// <summary>Strana priloga: reči, izvor (tekst iz PDF-a ili OCR) i prosečna pouzdanost.</summary>
+    /// <summary>v3.6.0 (A10): listovi (r62 broj otpravljanja i ukupna masa r25, samo cifre) i kola (12 cifara) pročitani iz tekstualnih priloga maila.</summary>
+    internal sealed class PoznatiListovi
+    {
+        public HashSet<string> Kola = new HashSet<string>(StringComparer.Ordinal);
+        public List<(string broj, string masa)> Listovi = new List<(string broj, string masa)>();
+        public bool Prazno => Kola.Count == 0 && Listovi.Count == 0;
+
+        /// <summary>Iz dokumenata koji nisu sa OCR-a/API-ja (tekst PDF-a, Excel, Word): kola spiskova i r62 + r25 tovarnih listova.</summary>
+        public static PoznatiListovi IzDokumenata(IEnumerable<Dokument> dokumenti)
+        {
+            var p = new PoznatiListovi();
+            foreach (var d in dokumenti ?? Enumerable.Empty<Dokument>())
+            {
+                if (d == null || d.Izvor == "ocr" || d.Izvor == "api" || d.Izvor == "claude" || d.IzDosijea) continue;
+                foreach (var sp in d.Spisak)
+                    foreach (var k in sp.Kola)
+                    {
+                        var c = Baza.BrojKolaUic.Cifre(k.Broj);
+                        if (c.Length == 12 && Baza.BrojKolaUic.KontrolnaIspravna(c)) p.Kola.Add(c);
+                    }
+                if (TipDokumenta.JeTovarniList(d.Tip))
+                    foreach (var c in d.Cim)
+                    {
+                        var broj = new string((c.R62?.Broj ?? "").Where(char.IsDigit).ToArray());
+                        var masa = CeoBrojKg(c.R25?.Ukupno);
+                        if (broj.Length >= 5 && masa.Length >= 4 && !p.Listovi.Contains((broj, masa))) p.Listovi.Add((broj, masa));
+                    }
+            }
+            return p;
+        }
+
+        /// <summary>Cifre celog dela mase u kg („1.772.450“, „1 772 450“, „21500,5“ → „1772450“, „21500“).</summary>
+        internal static string CeoBrojKg(string t)
+        {
+            t = (t ?? "").Trim();
+            if (System.Text.RegularExpressions.Regex.IsMatch(t, @"^\d{1,3}(?:[.,' ]\d{3})+$")) return new string(t.Where(char.IsDigit).ToArray());
+            var m = System.Text.RegularExpressions.Regex.Match(t, @"\d[\d ]*");
+            return m.Success ? m.Value.Replace(" ", "") : "";
+        }
+    }
+
     internal sealed class Strana
     {
         public int Broj;
@@ -48,6 +90,8 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         public byte[] SlikaLinije;
         /// <summary>v3.3.3 (F1): maska plavog/ljubičastog mastila (otisak pečata) – PNG 1 bit; null za crno-belu stranu ili stari keš.</summary>
         public byte[] SlikaBoje;
+        /// <summary>v3.6.0 (A10): strana skena je kopija lista / spiska koji je u istom mailu već pročitan iz teksta – samo brzo čitanje, ne klasifikuje se kao list.</summary>
+        public bool KopijaIzTeksta;
 
         private Raster raster;
         [Newtonsoft.Json.JsonIgnore]

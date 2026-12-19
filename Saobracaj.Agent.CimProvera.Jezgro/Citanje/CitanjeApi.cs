@@ -93,6 +93,28 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             + "Never guess a character. Never copy content from one box into another. Never fill a box from general knowledge or from another page.";
 
         /// <summary>
+        /// v3.6.0 (A8, S2 r62/r4/r23/r7): uputstvo za isečak JEDNE rubrike (veća rezolucija, samo ta rubrika) – kada čitanje cele strane te rubrike
+        /// nije dovoljno pouzdano. Odgovor ima isti oblik kao za celu stranu (samo jedna rubrika), pa važe iste provere.
+        /// </summary>
+        internal static string SistemIsecak(string id) =>
+            "You read ONE CROPPED BOX of a scanned railway consignment note (CIM consignment note or CUV wagon note, standard UIC form) for the Serbian rail operator "
+            + "Kombinovani prevoz (UIC company code 3212). The image shows box r" + id + " (" + NazivRubrikeIsecka(id) + ") enlarged; parts of neighbouring boxes may be visible at the edges – ignore them.\n"
+            + "Return ONLY a JSON object, no other text:\n"
+            + "{\"vrsta\":\"cim\",\"pouzdanost_vrste\":1,\"rubrike\":{\"r" + id + "\":{\"vrednost\":\"\",\"citat\":\"\",\"pouzdanost\":0-1}}}\n"
+            + "- \"citat\": the characters actually visible in box r" + id + ", copied as written (typed, handwritten or stamped), lines separated by \\n. Do not correct or complete them. "
+            + "If citat would be exactly the same as vrednost, write \"citat\":\"=\" instead of repeating it.\n"
+            + "- \"vrednost\": the same content, cleaned only of obvious form noise (printed box captions, dotted lines), lines separated by \\n.\n"
+            + "- \"pouzdanost\": your confidence 0-1 that vrednost is exactly what is written. Use below 0.8 if any character is uncertain.\n"
+            + "- Box empty: vrednost \"\", citat \"\", pouzdanost 1. Box not readable: vrednost \"\", citat \"\", pouzdanost 0.\n"
+            + (id == "62" ? "- r62: country code (2 digits), station code with check digit, company code (4 digits), consignment number with check digit, e.g. \"72 16513-4 3212 12345-6\". Write only the digits you see; keep the hyphen before a check digit.\n" : "")
+            + (id == "23" ? "- r23: write X only if the RID box is actually ticked/crossed; an empty tick box is empty.\n" : "")
+            + "Never guess a character. Never fill the box from general knowledge.";
+
+        private static string NazivRubrikeIsecka(string id) =>
+            id == "62" ? "identification of the consignment: country, station, company, consignment number" : id == "4" ? "consignee: name and address"
+            : id == "7" ? "consignor's declarations (e.g. who pays the carriage charges)" : id == "23" ? "RID tick box" : id == "1" ? "consignor: name and address" : "box " + id;
+
+        /// <summary>
         /// v3.2.4 (F, odluka 26.11.): uputstvo za stranu koja liči na obrazac CIM/CUV, a nije pročitana kao tovarni list – isto kao <see cref="Sistem"/>,
         /// uz „opis_vrste“ i „citat_vrste“ (šta strana jeste i natpis sa strane koji to dokazuje). Poseban ključ keša – ostale strane se ne šalju ponovo.
         /// </summary>

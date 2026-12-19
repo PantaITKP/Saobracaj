@@ -196,6 +196,58 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         [ThreadStatic] public static Action<string> Napredak;
         public static bool RokIstekao => Rok.HasValue && DateTime.Now > Rok.Value;
 
+        /// <summary>
+        /// v3.6.0 (A10, UID 3941 / 4025 – sken „2103_001.pdf“ od 32 strane ponavlja CIM listove i spiskove koji su u istom mailu već stigli kao tekst PDF-a):
+        /// listovi i kola pročitani iz tekstualnih priloga istog maila (tekst PDF-a, Excel, Word). Strana skena (5+ strana, od druge) koja je po brzom čitanju
+        /// (110 dpi) kopija poznatog lista – ista r62 i ista ukupna masa r25, ili spisak čija su sva kola (najmanje 3) već pročitana – ne ide na puni OCR ni API.
+        /// [ThreadStatic] – postavlja obrada maila pre svakog priloga.
+        /// </summary>
+        [ThreadStatic] public static PoznatiListovi Poznato;
+        /// <summary>v3.6.0 (A10): broj strana preskočenih kao kopija (od poslednjeg PocniPrilog) – takav prilog se ne pamti u kešu (zavisi od maila).</summary>
+        [ThreadStatic] public static int KopijaBezOcr;
+
+        /// <summary>v3.6.0 (A10): opis zašto je strana (brzo pročitana) kopija poznatog lista iz teksta, ili null.</summary>
+        internal static string KopijaPoznatog(List<Rec> brzo, PoznatiListovi poz) => KopijaPoznatog(brzo, poz, null, out _);
+
+        /// <summary>
+        /// v3.6.0 (A10): strana je kopija poznatog lista iz teksta: (1) nastavak kopije (spisak, dodatni list) – posle strane koja je kopija lista, sa istim brojem
+        /// otpravljanja r62; (2) spisak čija su sva kola (najmanje 3) već pročitana; (3) prva strana lista – ista r62 i ista ukupna masa r25. broj = r62 lista (za nastavak).
+        /// </summary>
+        internal static string KopijaPoznatog(List<Rec> brzo, PoznatiListovi poz, string nastavakBroja, out string broj)
+        {
+            broj = null;
+            if (poz == null || brzo == null || brzo.Count == 0) return null;
+            var t = string.Join(" ", brzo.Select(r => r.T));
+            if (!string.IsNullOrEmpty(nastavakBroja) && CifreUTekstu(t, nastavakBroja, @"[ \-/.]?"))
+            {
+                broj = nastavakBroja;
+                return "nastavak kopije lista r62 " + nastavakBroja + " iz tekstualnog priloga istog maila";
+            }
+            // preklapajući kandidati (svaki početak broja): masa ispred broja kola („22,5 33 55 …“) ne „pojede“ prve cifre kola
+            // (ispravan kandidat koji se preklapa sa poznatim brojem kola je deo tog broja i susedne mase, ne druga kola)
+            var kandidati = System.Text.RegularExpressions.Regex.Matches(t, @"(?<![\d+/])(?=((?:\d[ \-]?){11}\d)(?!\d))").Cast<System.Text.RegularExpressions.Match>()
+                .Select(m => (od: m.Groups[1].Index, @do: m.Groups[1].Index + m.Groups[1].Length, broj: System.Text.RegularExpressions.Regex.Replace(m.Groups[1].Value, @"\D", "")))
+                .Where(x => Baza.BrojKolaUic.KontrolnaIspravna(x.broj)).ToList();
+            var poznata = kandidati.Where(x => poz.Kola.Contains(x.broj)).ToList();
+            var nepoznata = kandidati.Where(x => !poz.Kola.Contains(x.broj) && !poznata.Any(y => x.od < y.@do && y.od < x.@do)).Select(x => x.broj).Distinct().Count();
+            var brojPoznatih = poznata.Select(x => x.broj).Distinct().Count();
+            if (brojPoznatih >= 3 && nepoznata == 0)
+                return "kopija spiska iz tekstualnog priloga istog maila (" + brojPoznatih + " kola, sva već pročitana)";
+            foreach (var (b62, masa) in poz.Listovi)
+            {
+                if (b62.Length < 5 || masa.Length < 4) continue;
+                if (CifreUTekstu(t, b62, @"[ \-/.]?") && CifreUTekstu(t, masa, @"[ .,']?"))
+                {
+                    broj = b62;
+                    return "kopija lista iz tekstualnog priloga istog maila (r62 " + b62 + ", masa " + masa + " kg)";
+                }
+            }
+            return null;
+        }
+
+        private static bool CifreUTekstu(string t, string cifre, string razmak) =>
+            System.Text.RegularExpressions.Regex.IsMatch(t, @"(?<!\d)" + string.Join(razmak, cifre.Select(c => c.ToString())) + @"(?!\d)");
+
         /// <summary>v3.3.6 (A2, UID 1973 i 2250): posle stvarnog nestanka memorije (OutOfMemoryException uz veliku zauzetost procesa, ili drugi
         /// OutOfMemory u istom prilogu) OCR ostalih strana tog priloga se ne radi – one bi i tako dale „Parameter is not valid“, a proces x86 može da padne.
         /// Prilog ide na ručnu proveru (INTERNO sa brojem nepročitanih strana), ostali prilozi maila se čitaju normalno.</summary>
@@ -208,7 +260,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         /// <summary>v3.3.6 (A2): početak priloga – brojači memorije se vraćaju, memorija se oslobađa.</summary>
         public static void PocniPrilog()
         {
-            MemorijaPrekinuta = false; oomUPrilogu = 0;
+            MemorijaPrekinuta = false; oomUPrilogu = 0; KopijaBezOcr = 0;
             Oslobodi();
         }
 
@@ -248,6 +300,8 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                 // v3.3.2 (H1, UID 1703 EXA COMPLETA – 19 str. izvozne deklaracije, 391 s): posle carinskih strana zaredom, sledeća strana se prvo čita brzo
                 // (110 dpi); puni OCR samo kada liči na tovarni list ili spisak kola
                 var carinskihZaredom = 0;
+                // v3.6.0 (A10): r62 lista čija je prethodna strana kopija lista iz teksta (spisak / dodatni list posle nje su nastavak kopije)
+                string kopijaBroja = null;
                 // v3.3.0 (D4, UID 1647 – 120 strana, pročitano 60): tekst PDF-a se čita sa svih strana (jeftino, do 400); OCR (skup) samo do maxStrana –
                 // strana bez teksta posle toga se ne čita (u napomeni strane i logu)
                 var ukupnoStrana = doc.NumberOfPages;
@@ -342,6 +396,18 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                         rez.Add(s);
                         continue;
                     }
+                    // v3.6.0 (A10): sken sa nevidljivim slojem teksta (skener sa OCR-om, 2103_001.pdf) – kopija poznatog lista se prepoznaje po tom sloju, bez OCR-a
+                    if (slika != null && ocr != null && Poznato != null && !uvekOcr && ukupnoStrana >= 5 && page.Number >= 2 && s.Reci.Count >= 20
+                        && KopijaPoznatog(s.Reci, Poznato, kopijaBroja, out var brojSloja) is string kopijaSloja)
+                    {
+                        kopijaBroja = brojSloja;
+                        s.Izvor = IzvorTeksta.Ocr; s.KopijaIzTeksta = true;
+                        s.Napomena = kopijaSloja + " – po sloju teksta skena, bez OCR-a i API-ja (v3.6.0 A10)";
+                        KopijaBezOcr++;
+                        carinskihZaredom = 0;
+                        rez.Add(s);
+                        continue;
+                    }
                     if (slika != null && ocr != null) { Oslobodi(); Napredak?.Invoke("strana " + page.Number + "/" + ukupnoStrana + " (OCR)"); }
                     // v3.3.4 (C4, UID 1766 str. 1–10 i 21–26, UID 1772 str. 7–37, UID 1784 str. 1–4, 8): u skenu sa 5+ strana svaka strana posle prve se prvo čita
                     // brzo (110 dpi); carinska i prateća strana (deklaracija, T1, MRN/LRN, EUR.1, faktura, dobavnica, specifikacija, zapisnik) ostaje samo
@@ -350,10 +416,23 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                     {
                         List<Rec> brzo = null;
                         try { brzo = ocr.Prepoznaj(PdfCrtac.StranaUPng(pdf, page.Number, 110), out _, 110); } catch (Exception ex) { Oom(ex); brzo = null; }
+                        // v3.6.0 (A10): kopija lista / spiska koji je u istom mailu već pročitan iz teksta – bez punog OCR-a i bez API-ja
+                        if (KopijaPoznatog(brzo, Poznato, kopijaBroja, out var brojBrzo) is string kopija)
+                        {
+                            kopijaBroja = brojBrzo;
+                            s.Reci = brzo; s.Izvor = IzvorTeksta.Ocr; s.Ugao = ocr.PoslednjiUgao; s.KopijaIzTeksta = true;
+                            s.Napomena = kopija + " – brzo čitanje 110 dpi, bez punog OCR-a i API-ja (v3.6.0 A10)";
+                            PdfCrtac.ZapamtiUgao(pdf, page.Number, s.Ugao);
+                            KopijaBezOcr++;
+                            carinskihZaredom = 0;
+                            rez.Add(s);
+                            continue;
+                        }
                         if (brzo != null && brzo.Count > 0 && !LiciNaListIliSpisak(brzo, brojSidara) && (carinskihZaredom >= 2 || LiciNaCarinsku(brzo)))
                         {
                             s.Reci = brzo; s.Izvor = IzvorTeksta.Ocr; s.Ugao = ocr.PoslednjiUgao;
                             s.Napomena = "carinska/prateća strana – brzo čitanje 110 dpi, bez punog OCR-a (v3.3.4 C4)";
+                            kopijaBroja = null;
                             PdfCrtac.ZapamtiUgao(pdf, page.Number, s.Ugao);
                             if (LiciNaCarinsku(brzo)) carinskihZaredom++; else carinskihZaredom = 0;
                             rez.Add(s);
@@ -429,6 +508,18 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                                         s.Reci.Add(r);
                             s.Izvor = IzvorTeksta.Ocr;
                         }
+                    }
+                    // v3.6.0 (A10): posle punog OCR-a – prva strana lista koji je u mailu već pročitan iz teksta (ista r62 i masa r25): zapisuje se kao kopija
+                    // (bez API-ja i pravila), a nastavak tog lista se ne čita punim OCR-om
+                    kopijaBroja = null;
+                    if (s.Izvor == IzvorTeksta.Ocr && Poznato != null && !uvekOcr && KopijaPoznatog(s.Reci, Poznato, null, out var brojPunog) is string kopijaPunog && brojPunog != null)
+                    {
+                        s.KopijaIzTeksta = true; kopijaBroja = brojPunog;
+                        s.Napomena += (s.Napomena.Length > 0 ? "; " : "") + kopijaPunog + " – posle OCR-a, bez API-ja (v3.6.0 A10)";
+                        KopijaBezOcr++;
+                        carinskihZaredom = 0;
+                        rez.Add(s);
+                        continue;
                     }
                     // v3.3.2 (H1): niz carinskih strana (deklaracija, EUR.1, T1, faktura) bez obrasca lista i bez brojeva kola
                     if (s.Izvor == IzvorTeksta.Ocr) { if (LiciNaCarinsku(s.Reci) && !LiciNaListIliSpisak(s.Reci, brojSidara)) carinskihZaredom++; else carinskihZaredom = 0; }
