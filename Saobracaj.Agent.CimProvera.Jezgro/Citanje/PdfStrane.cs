@@ -39,7 +39,9 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             IEnumerable<UglyToad.PdfPig.AcroForms.Fields.AcroFieldBase> Svi(IEnumerable<UglyToad.PdfPig.AcroForms.Fields.AcroFieldBase> polja)
             {
                 foreach (var f in polja)
-                    if (f is UglyToad.PdfPig.AcroForms.Fields.AcroNonTerminalField nt) { foreach (var x in Svi(nt.Children)) yield return x; }
+                    // v3.6.0 (A9, R-L601, UID 3735): ista kućica na više strana (CheckBox1 na 5 primeraka) je „skup kućica“ – stanje daje /AS widgeta strane
+                    if (f is UglyToad.PdfPig.AcroForms.Fields.AcroCheckboxesField) yield return f;
+                    else if (f is UglyToad.PdfPig.AcroForms.Fields.AcroNonTerminalField nt) { foreach (var x in Svi(nt.Children)) yield return x; }
                     else yield return f;
             }
             // vrednosti polja po imenu (polje bez strane/položaja: položaj daje widget anotacija na strani)
@@ -50,6 +52,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                 if (string.IsNullOrEmpty(ime) || vrednosti.ContainsKey(ime)) continue;
                 if (f is UglyToad.PdfPig.AcroForms.Fields.AcroTextField tf) vrednosti[ime] = tf.Value ?? "";
                 else if (f is UglyToad.PdfPig.AcroForms.Fields.AcroCheckboxField cb) vrednosti[ime] = cb.IsChecked ? "\u0001X" : "";
+                else if (f is UglyToad.PdfPig.AcroForms.Fields.AcroCheckboxesField) vrednosti[ime] = "\u0001";   // samo /AS widgeta (bez /AS – nije označeno)
                 else if (f is UglyToad.PdfPig.AcroForms.Fields.AcroComboBoxField cf) vrednosti[ime] = string.Join(" ", cf.SelectedOptions?.Select(o => o.ToString()) ?? new string[0]);
             }
             string Tekst(UglyToad.PdfPig.Tokens.DictionaryToken d, string kljuc) =>
@@ -75,7 +78,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                 {
                     // polje za krstić: stanje widgeta (/AS) ili vrednost polja
                     var stanje = Tekst(d, "AS");
-                    if (stanje != null && stanje != "Off" || stanje == null && vrednost.StartsWith("\u0001"))
+                    if (stanje != null && stanje != "Off" || stanje == null && vrednost.StartsWith("\u0001X"))
                         rez.Add(new Rec { T = "X", X0 = x0 / w, X1 = x1 / w, Y0 = 1 - gore / h, Y1 = 1 - dole / h, Pouzdanost = 0.99, Velicina = 8, Font = "AcroForm" });
                     continue;
                 }

@@ -739,7 +739,10 @@ namespace Saobracaj.Agent.CimProvera.Baza
             PrimeniSmer(p, polazi, zavrsava, otp, up, st2, fajl);
             ProveriGranice(p, pk, c, fajl);
             // v3.2: i posle provere granica – ista granična stanica na oba kraja tranzita (KP KELEBIA-SUBOTICA) se ne prepisuje na drugi kraj
-            if (p.VrstaLista == "TRANZIT" && p.V.TryGetValue("Stanica1ID", out var g1v) && g1v is int gr1 && p.V.TryGetValue("Stanica3ID", out var g3v) && g3v is int gr3 && gr1 == gr3)
+            if (p.VrstaLista == "TRANZIT" && p.V.TryGetValue("Stanica1ID", out var g1v) && g1v is int gr1 && p.V.TryGetValue("Stanica3ID", out var g3v) && g3v is int gr3 && gr1 == gr3
+                // v3.6.0 (C2, posao 1865 „Kelebia/Subotica gr- Presevo gr/Tabanovce“, naslov „Subotica gr. - Presevo gr.“): put navodi DVA prelaza u Srbiji, a ulazni je prvi –
+                // izlazni je drugi (inače deonica ostaje neodređena, kao ranije)
+                && !(DrugaGranicaPuta(pk, gr1, T(c.R13), Motor.RubrikaLista(c, "50")?.Tekst, T(c.R57), naslovMaila) is Pogodak drugaGr && PostaviDruguGranicu(p, drugaGr, gr1, fajl)))
             {
                 var po3 = p.Poreklo.FirstOrDefault(x => x.Kolona == "Stanica3ID");
                 p.Postavi("Stanica3ID", null, PodaciPosla.Skrati("deonica KP nije određena – Stanica1 i Stanica3 bi bile ista stanica (" + gr1 + "); " + (po3?.Tekst ?? ""), 1000), po3?.Rubrika ?? "r57/r13", 0,
@@ -1334,6 +1337,49 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 if (g.Id.HasValue && pk.JeGranicna(g.Id.Value) && pk.DrzavaStanice(g.Id.Value) == "SRB") { g.Napomena = (g.Napomena + "; susedna zemlja iz prevoznog puta (UIC " + sused + ")").Trim(' ', ';'); return g; }
             }
             return null;
+        }
+
+        /// <summary>
+        /// v3.6.0 (C2): tranzit čiji bi oba kraja deonice KP bila ista granica – tekst puta (r13, r50, r57, naslov maila) koji navodi tačno dva različita prelaza
+        /// u Srbiji, od kojih je ulazni (Stanica1) PRVI redom puta, daje drugi kao izlaznu granicu; inače null.
+        /// </summary>
+        internal static Pogodak DrugaGranicaPuta(Poklapanje pk, int ulaz, params string[] tekstovi)
+        {
+            foreach (var t in tekstovi.Where(x => !string.IsNullOrWhiteSpace(x)))
+            {
+                var nadjene = GraniceRedomPuta(pk, t);
+                var ids = nadjene.Select(g => g.Id.Value).Distinct().ToList();
+                if (ids.Count == 2 && ids[0] == ulaz) return nadjene.First(g => g.Id.Value == ids[1]);
+            }
+            return null;
+        }
+
+        private static bool PostaviDruguGranicu(PodaciPosla p, Pogodak g, int ulaz, string fajl)
+        {
+            g.Napomena = (g.Napomena + "; drugi prelaz u Srbiji iz prevoznog puta (ulaz " + ulaz + " je prvi) – v3.6.0 C2").Trim(' ', ';');
+            p.Postavi("Stanica3ID", g, "r13/r50/r57/naslov (drugi prelaz u Srbiji na putu)", fajl);
+            return true;
+        }
+
+        /// <summary>v3.6.0 (C2): granični prelazi u Srbiji redom kojim ih tekst prevoznog puta navodi (isti razdelnici kao <see cref="GranicaPoNazivu"/>).</summary>
+        internal static List<Pogodak> GraniceRedomPuta(Poklapanje pk, string t)
+        {
+            var nadjene = new List<Pogodak>();
+            foreach (var deo in Regex.Split(t ?? "", @"\s*(?:/|–|;|\n|\s-\s|(?<=\p{L}{3})-(?=\p{L}{3})|(?<=\bgr\.?)\s*-\s*|(?<=\bgr\.?)\s+(?=\d{4}\b))\s*", RegexOptions.IgnoreCase).Where(x => Regex.IsMatch(x, @"\p{L}{3}")))
+            {
+                var cist = Regex.Replace(deo, @"^\s*\d+\.\s*", "").Trim();
+                // naslov maila „Dokumentacija za predaju ID 1726 Subotica gr.“ – naziv je na kraju dela (poslednje 2 ili 3 reči)
+                var reci = cist.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                var kraj = reci.Length > 3 ? new[] { string.Join(" ", reci.Skip(reci.Length - 2)), string.Join(" ", reci.Skip(reci.Length - 3)) } : new string[0];
+                foreach (var kand in new[] { cist, cist + " gr." }.Concat(kraj))
+                {
+                    var g = pk.Granica(kand);
+                    if (g.Id.HasValue && pk.JeGranicna(g.Id.Value) && pk.DrzavaStanice(g.Id.Value) == "SRB") { nadjene.Add(g); break; }
+                    var st = pk.Stanica(kand);
+                    if (st.Id.HasValue && st.Pouzdanost >= 90 && pk.JeGranicna(st.Id.Value) && pk.DrzavaStanice(st.Id.Value) == "SRB") { nadjene.Add(st); break; }
+                }
+            }
+            return nadjene;
         }
 
         /// <summary>

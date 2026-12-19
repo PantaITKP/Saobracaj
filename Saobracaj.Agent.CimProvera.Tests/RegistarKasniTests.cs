@@ -579,6 +579,32 @@ namespace Saobracaj.Agent.CimProvera.Tests
         }
 
         [TestMethod]
+        public void R_L601_A9_kucica_CIM_polje_obrasca_bez_laznog_R30_UID_3735()
+        {
+            // v3.6.0 (A9): CIM Koper – Zemun (PDF obrazac): CheckBox1 = Yes u kućici CIM, a slika strane nema izgled polja → R30 „polje CIM nije označeno“
+            var f = @"C:\Users\Stefan\Desktop\Testiranje\_Arhiva_350\v350g\deo_03474_03776\ulaz\UID_3735.eml";
+            if (!File.Exists(f)) Assert.Inconclusive("Nema maila: " + f);
+            var m = MimeMessage.Load(f);
+            var i = Proveri(PriloziMaila(m, x => x.StartsWith("CIM_Koper", StringComparison.OrdinalIgnoreCase)), "priprema@kprevoz.co.rs", new DateTime(2026, 12, 15), m.Subject);
+            var nal = Svi(i.Provera).ToList();
+            Assert.IsFalse(nal.Any(n => n.Pravilo == "R30"), string.Join(" | ", nal.Select(n => n.Pravilo + " " + n.Tezina)));
+            var c = i.Provera.Listovi.First(l => l.Cim != null).Cim;
+            Assert.IsTrue(c.R30.Cim, "r30: " + c.R30.Tekst + " / " + c.R30.Status);
+        }
+
+        [TestMethod]
+        public void R_L601_A9_kucica_CIM_na_skenu_bez_laznog_R30_UID_1766()
+        {
+            // v3.6.0 (A9): sken 26 str. (T1, 9 CIM listova „CIM Consignment Note ⊠“, faktura, EUR.1, spisak) – kućica CIM prekrižena na svakom listu,
+            // 3.5.0 dao R30 (samo INTERNO) „polje CIM nije označeno“
+            var m = Mail(1766);
+            var i = Proveri(PriloziMaila(m, x => x.EndsWith("no title179.pdf", StringComparison.OrdinalIgnoreCase)), "priprema@kprevoz.co.rs", new DateTime(2026, 12, 1), m.Subject, api: true);
+            var nal = Svi(i.Provera).ToList();
+            var r30 = i.Provera.Listovi.Where(l => l.Cim != null).Select(l => l.Cim.R30.Tekst + "/" + l.Cim.R30.Status).ToList();
+            Assert.IsFalse(nal.Any(n => n.Pravilo == "R30"), "r30 listova: " + string.Join(", ", r30) + " | " + string.Join(" | ", nal.Where(n => n.Pravilo == "R30").Select(n => n.Tekst + " " + n.Detalj)));
+        }
+
+        [TestMethod]
         public void R_L278a_PKP_tekst_PDF_natpis_polja_nazwa_nije_naziv_UID_1805()
         {
             // 3.3.5 (nacrt t. 7): r1 „(nazwa, — / PL NTA SPÓŁKA Z O.O. …“ – natpis polja nije naziv, „PL“ je zemlja; bez lažne GREŠKE R1

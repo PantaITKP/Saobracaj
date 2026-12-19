@@ -167,17 +167,17 @@ namespace Saobracaj.Agent.CimProvera.Citanje
 
             /// <summary>
             /// v3.0.3 (R30 – nema dokaza, nema tvrdnje): prazna kućica je pouzdano prazna samo kada je ceo kvadratić na strani (sken sa
-            /// odsečenim vrhom – „ex docs.pdf“, UID 236/263) i kada je nacrtan kvadratić pronađen ili u široj okolini (± 60 % veličine) nema
-            /// mastila (bled sken sa kvačicom preko ivice kućice – doc00429320261114120847.pdf, UID 48/52).
+            /// odsečenim vrhom – „ex docs.pdf“, UID 236/263) i kada je nacrtan kvadratić pronađen (v3.6.0 A9: prazna šira okolina više nije dovoljna –
+            /// pogrešno poravnat šablon na skenu, UID 1766).
             /// </summary>
             internal bool PouzdanoPrazno(string id)
             {
                 if (Raster == null) return true;
                 var r = KvadratNaStrani(id);
                 if (r[0] < 0.004 || r[1] < 0.004 || r[2] > 0.996 || r[3] > 0.996) return false;
-                if (nadjenKvadrat.Contains(id)) return true;
-                double w = r[2] - r[0], h = r[3] - r[1];
-                return Raster.Gustina(r[0] - 0.6 * w, r[1] - 0.6 * h, r[2] + 0.6 * w, r[3] + 0.6 * h, false) < 0.03;
+                // v3.6.0 (A9, R-L601, UID 1766 str. 19 – sken poravnat po drugom šablonu, pomak ~5 % visine): prazna okolina mesta iz šablona nije dokaz
+                // prazne kućice – kućica je pouzdano prazna samo kada je njen nacrtan kvadratić pronađen (inače „nesigurno“, bez R30)
+                return nadjenKvadrat.Contains(id);
             }
 
             /// <summary>

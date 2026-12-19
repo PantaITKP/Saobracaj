@@ -41,6 +41,9 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             ["bul"] = new[] { "tovaritelnica", "izprastac", "izpraschach", "poluchatel" },
             ["slv"] = new[] { "tovorni list", "prejemnik", "postaja" },
             ["hrv"] = new[] { "kolodvor", "primatelj", "posiljatelj", "teretni list", "prijevozni" },
+            // v3.6.0 (A12): češki/slovački i turski obrazac – deluje samo kada je jezik u OcrDodatniJezici (podešavanje servera menja korisnik)
+            ["ces"] = new[] { "nakladni list", "nakladny list", "odesilatel", "odosielatel", "prijemce", "prijemca" },
+            ["tur"] = new[] { "hamule senedi", "gonderen", "gonderici", "varis istasyonu" },
         };
 
         /// <summary>Reč-smeće OCR-a (npr. "àîàîààî", "jjjj"): većina znakova su akcentovana slova bez smisla ili isto slovo ponovljeno.</summary>

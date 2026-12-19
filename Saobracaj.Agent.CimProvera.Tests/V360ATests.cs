@@ -396,5 +396,59 @@ namespace Saobracaj.Agent.CimProvera.Tests
             StringAssert.Contains(sis, "\"r62\"");
             Assert.IsTrue(CitanjeApi.IspravanOdgovor("{\"vrsta\":\"cim\",\"pouzdanost_vrste\":1,\"rubrike\":{\"r62\":{\"vrednost\":\"72 16509-2 3212 17870-0\",\"citat\":\"=\",\"pouzdanost\":0.9}}}", sis));
         }
+        // C2 (posao 1865): tranzit „Kelebia/Subotica gr- Presevo gr/Tabanovce“ – ulaz Subotica gr. je prvi prelaz puta, izlaz je drugi (Preševo gr.)
+        [TestMethod]
+        public void C2_tranzit_drugi_prelaz_iz_puta_kada_bi_oba_kraja_bila_ista_granica()
+        {
+            var s = new Sifarnici();
+            void St(int id, string opis, string drz, bool gr = false) => s.Stanice.Add(new StanicaZapis { Id = id, Opis = opis, Drzava = drz, Granicna = gr });
+            St(329, "Subotica gr.", "SRB", true); St(328, "Subotica", "SRB"); St(274, "Presevo gr.", "SRB", true); St(273, "Presevo", "SRB"); St(382, "Šid gr.", "SRB", true);
+            s.Sinonimi.Add(new SinonimZapis { Tip = "GRANICA", Tekst = "KELEBIA", CiljniId = 329 });
+            s.Sinonimi.Add(new SinonimZapis { Tip = "GRANICA", Tekst = "TABANOVCE", CiljniId = 274 });
+            var pk = new Poklapanje(s.Pripremi());
+            const string put = "1. Sajószentpéter-Miskolc Rendezo-Kelebia/Subotica gr- Presevo gr/Tabanovce gr.-Gevgelija gr/Idomeni";
+            Assert.AreEqual(274, PosaoIzDokumenata.DrugaGranicaPuta(pk, 329, put)?.Id, "izlaz posle ulaza Subotica gr.");
+            Assert.AreEqual(274, PosaoIzDokumenata.DrugaGranicaPuta(pk, 329, null, "Dokumentacija za predaju ID 1726 Subotica gr. - Presevo gr.")?.Id, "iz naslova maila");
+            Assert.IsNull(PosaoIzDokumenata.DrugaGranicaPuta(pk, 274, put), "ulaz nije prvi prelaz puta – ne pogađa se");
+            Assert.IsNull(PosaoIzDokumenata.DrugaGranicaPuta(pk, 329, "Kelebia / Subotica gr."), "samo jedan prelaz");
+            Assert.IsNull(PosaoIzDokumenata.DrugaGranicaPuta(pk, 329, "Subotica gr. - Presevo gr. - Šid gr."), "tri prelaza – nejasno");
+        }
+
+        // ---------- A9 (R-L601): ista kućica CIM na 5 primeraka PDF obrasca (CheckBox1, „skup kućica“) – „X“ na svakoj strani ----------
+        [TestMethod]
+        public void A9_kucica_CIM_skup_polja_obrasca_na_svakoj_strani_UID_3735()
+        {
+            var f = Path.Combine(Path.GetTempPath(), "CimProveraTest", "a9_3735.pdf");
+            var eml = @"C:\Users\Stefan\Desktop\Testiranje\_Arhiva_350\v350g\deo_03474_03776\ulaz\UID_3735.eml";
+            if (!File.Exists(eml)) Assert.Inconclusive("Nema maila: " + eml);
+            var m = MimeKit.MimeMessage.Load(eml);
+            var pdf = Saobracaj.Agent.CimProvera.Prilozi.Raspakivanje.PriloziMaila(m).First(p => p.ime.StartsWith("CIM_Koper", StringComparison.OrdinalIgnoreCase)).sadrzaj;
+            Directory.CreateDirectory(Path.GetDirectoryName(f)); File.WriteAllBytes(f, pdf);
+            using (var doc = UglyToad.PdfPig.PdfDocument.Open(f))
+                for (int i = 1; i <= doc.NumberOfPages; i++)
+                {
+                    var pg = doc.GetPage(i);
+                    var reci = PdfStrane.PoljaObrasca(doc, i, pg.Width, pg.Height);
+                    var x = reci.Where(w => w.T == "X").ToList();
+                    Assert.IsTrue(x.Any(w => w.X0 > 0.30 && w.X1 < 0.38 && w.Y0 < 0.13), "strana " + i + ": X " + string.Join("; ", x.Select(w => w.X0.ToString("0.000") + "," + w.Y0.ToString("0.000")))
+                        + " | reči obrasca " + reci.Count);
+                }
+        }
+
+        // ---------- A11 (R-L602): odobrenje prevoza jednim tovarnim listom po CIM čl. 6 § 6 (UID 1021/1047/3629) je dozvola, ne tovarni list ----------
+        [TestMethod]
+        public void A11_odobrenje_CIM_clan_6_nije_tovarni_list()
+        {
+            var sz = "ZADEVA: ODOBRITEV PREVOZA Z ENIM TOVORNIM LISTOM CIM § Art. 6\nGEGENSTAND: DIE ZUSTIMMUNG CIM § Art.6\nS tem dopisom dajemo soglasje za prevoz z enim tovornim listom.\n"
+                   + "Številka odobritve / Nr. der Zustimmung: - SŽ (2179) (SŽ&HŽ): SŽ-TP/2027 CIM § Art. 6\n(Vse številke soglasij morajo biti vpisane v rubriki 7 tovornega lista s kodo štev. 16/einzuschreiben im Frachtbrief Feld 7 mit Kode 16)\n"
+                   + "Odpravna postaja/Versandbahnhof: Koper Luka, Ljubljana KT / 79\nNamembna postaja / Empfangsbahnhof: Surčin, Sremska Mitrovica / 72\nVrsta blaga / Art des Gutes: NHM 9931, 9941 in nazaj/und zurück 9922";
+            StringAssert.Contains(LokalniCitac.OdobrenjeCimClan6(sz) ?? "(null)", "dozvola");
+            Assert.IsNotNull(LokalniCitac.OdobrenjeCimClan6("Please find enclosed approval ZRSM 1/27 according to CIM 6§6 with one consignment note provided that the train runs within the agreed parameters."));
+            // pravi list: naslov obrasca + r7 „Zustimmung CIM 6§6 Nr. 12/27“ (šifra 16), stanica UIC, kola – ostaje list
+            Assert.IsNull(LokalniCitac.OdobrenjeCimClan6("Frachtbrief CIM 7 Erklärungen des Absenders 16 Zustimmung gem. CIM 6§6 Nr. 12/27 10 Bestimmungsbahnhof Surčin 72 16203-2 18 Wagen 31 80 4562 123-4"));
+            Assert.IsNull(LokalniCitac.OdobrenjeCimClan6("Frachtbrief CIM 7 Erklärungen des Absenders: 16 Zustimmung CIM 6§6 Nr. 12/27"), "naslov obrasca");
+            // pominjanje člana bez odobrenja nije dozvola
+            Assert.IsNull(LokalniCitac.OdobrenjeCimClan6("Transport according to CIM 6§6 – please prepare documents for the train."));
+        }
     }
 }

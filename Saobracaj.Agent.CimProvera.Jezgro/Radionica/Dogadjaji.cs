@@ -105,6 +105,16 @@ namespace Saobracaj.Agent.CimProvera.Radionica
             ("KASNJENJE", "ro", @"[îi]nt[âa]rziere"), ("KASNJENJE", "ro", @"[îi]nt[âa]rzie"),
             ("KASNJENJE", "bg", @"закъснение"), ("KASNJENJE", "bg", @"закъснява"),
             ("KASNJENJE", "tr", @"gecikme"), ("KASNJENJE", "tr", @"gecikti"),
+            // v3.6.0 (A12): italijanski, poljski, češki, slovački – samo izrazi koji nisu reči drugih jezika rečnika
+            ("ETA", "it", @"\barrivo previsto\b|\bprevisto (?:in )?arrivo\b|\barriver[àa]\b"), ("DOLAZAK", "it", @"\b(?:è|e'|sono) arrivat[oaie]\b"),
+            ("POLAZAK", "it", @"\b(?:è|e'|sono) partit[oaie]\b"), ("KASNJENJE", "it", @"\b(?:in )?ritardo\b"),
+            ("ETA", "pl", @"\b(?:planowany|przewidywany) przyjazd\b|\bprzyjedzie\b|\bdotrze\b"), ("DOLAZAK", "pl", @"\b(?:przyjecha[łl]|dotar[łl]|przyby[łl])\b"),
+            ("POLAZAK", "pl", @"\b(?:odjecha[łl]|wyjecha[łl]|odprawiony)\b"), ("KASNJENJE", "pl", @"\bop[óo][źz]nieni\w*|\bop[óo][źz]nion\w*"),
+            ("ETA", "cs", @"\bp[řr]edpokl[áa]dan[ýy] p[řr][íi]jezd\b|\bp[řr]ijede\b|\bdoraz[íi]\b"), ("ETA", "sk", @"\bpredpoklad[aá]n[ýy] pr[íi]chod\b|\bpríde\b"),
+            ("DOLAZAK", "cs", @"\bp[řr]ijel\b|\bdorazil\b"), ("DOLAZAK", "sk", @"\bpri[šs]iel\b"),
+            // „odjel“ (češki „otišao“) se ne uzima – hrvatski „odjel“ (odeljenje) je u potpisu
+            ("POLAZAK", "cs", @"\bvlak odjel\b"), ("POLAZAK", "sk", @"\bodi[šs]iel\b"),
+            ("KASNJENJE", "cs", @"\bzpo[žz]d[ěe]n\w*"), ("KASNJENJE", "sk", @"\bme[šs]kani\w*|\bme[šs]k[áa]\b"),
             // registar R-L218 (UID 1717 „383 216 loco is broken down in Kiskunhalas“): kvar lokomotive / voza je kašnjenje (mesto iz rečenice)
             ("KASNJENJE", "en", @"\bbroken[ -]?down\b|\bbreakdown\b"), ("KASNJENJE", "sr", @"\bkvar(?:a|u|om)?\b|\bpokvari(?:o|la|li|lo)\b"),
             ("KASNJENJE", "de", @"\bausgefallen\b|\bLokschaden\b"), ("KASNJENJE", "hu", @"\bmeghib[áa]sod\w*"),
@@ -614,7 +624,7 @@ namespace Saobracaj.Agent.CimProvera.Radionica
                     // v3.3.10 (E2): molba za slanje kola u radionicu / oštećena kola je vest (nije pitanje za podatak)
                     if (tip == "KOLA_ISKLJUCENA" && ((pitanje && !RadionicaRec.IsMatch(rec)) || rec.Contains("?") || KolaIzTeksta(rec).Count == 0)) continue;
                     // v3.2.5 (A1): predaja voza („hand over … at Subotica … at around 10 pm“) je ETA samo uz vreme ili mesto
-                    if (tip == "ETA" && !Regex.IsMatch(m.Value, @"(?i)\bETA\b|arriv|Ankunft|[ée]rkez|dolaz|sti[žz]|sosi|varı|varacak|пристиг") && vremeTekst.Length == 0 && mesto.Length == 0) continue;
+                    if (tip == "ETA" && !Regex.IsMatch(m.Value, @"(?i)\bETA\b|arriv|Ankunft|[ée]rkez|dolaz|sti[žz]|sosi|varı|varacak|пристиг|przyjazd|przyjedzie|dotrze|p[řr][íi]jezd|p[řr]ijede|pr[íi]chod|príde|doraz") && vremeTekst.Length == 0 && mesto.Length == 0) continue;
                     nadjeni.Add(tip);
                     // v3.2.7 (B2, UID 1400 „drivers will be changed at approximately 05:00, and the ETA at Vrsac is around 07:00“): vreme ETA/ETD iz dela rečenice
                     // u kome je izraz (deo između zareza / „and“ / „however“…), kada taj deo ima svoje vreme
@@ -959,10 +969,19 @@ namespace Saobracaj.Agent.CimProvera.Radionica
             if (turski && !(srpskiPosiljalac && !turskaSlova)) return "tr";
             if (srpskiPosiljalac && Regex.IsMatch(t, @"(?i)\b(voz|vagona?|kola|zavr[šs]i[oa]|zavr[šs]en|sati?|danas|sutra|stigao|stigla|prispel[ao]|utovar|istovar|kao|za|od|preostal\w*)\b")
                 && !Regex.IsMatch(t, @"(?i)\b(the|and|is|are|we|you|please|train|wagons?|arrival|der|die|und)\b")) return "sr";
-            if (Regex.IsMatch(t, @"[őűŐŰ]") || Regex.IsMatch(t, @"(?i)\b(és|vonat|kocsi|érkez|indul|üdvözlettel|holnap)\b")) return "hu";
+            // v3.6.0 (A12, arhiva: „Our train must not be dispatched from Kiskőrös station …“ = hu): ő/ű samo iz imena mesta u engleskoj rečenici nije mađarski
+            var engleskiReci = Regex.Matches(t, @"(?i)\b(the|is|are|must|not|be|from|until|we|our|need|train|station|will|has|have|please|with)\b").Count;
+            if (Regex.IsMatch(t, @"(?i)\b(és|vonat|kocsi|érkez|indul|üdvözlettel|holnap|megérkezett|állomás\w*)\b")
+                || Regex.IsMatch(t, @"[őűŐŰ]") && engleskiReci < 2) return "hu";
+            // v3.6.0 (A12): poljski, češki, slovački, italijanski – po slovima i rečima (pre srpskog: č/š/ž su i češki/slovački)
+            if (Regex.IsMatch(t, @"[łąęśźżńŁĄĘŚŹŻ]") || Regex.IsMatch(t, @"(?i)\b(pociąg\w*|wagon[óo]w|przyjazd|jutro|dzisiaj|pozdrawiam)\b")) return "pl";
+            if (Regex.IsMatch(t, @"[ěůřĚŮŘ]") || Regex.IsMatch(t, @"(?i)\b(příjezd|vozů|zítra|s pozdravem)\b")) return "cs";
+            if (Regex.IsMatch(t, @"[ľĺŕôĽĹŔÔ]") || Regex.IsMatch(t, @"(?i)\b(príchod|vozňov|zajtra|s pozdravom)\b")) return "sk";
             if (Regex.IsMatch(t, @"[șțăâîȘȚĂÂÎ]") || Regex.IsMatch(t, @"(?i)\b(și|trenul|vagoane|sosire|plecare|mâine|azi)\b")) return "ro";
             if (Regex.IsMatch(t, @"[ßäöü]") && Regex.IsMatch(t, @"(?i)\b(der|die|das|und|Zug|Wagen|Ankunft|morgen|heute)\b") || Regex.IsMatch(t, @"(?i)\b(Ankunft|Abfahrt|Wagen|Zug|Verspätung)\b")) return "de";
             if (Regex.IsMatch(t, @"[čćšžđČĆŠŽĐ]") || Obrada.JeSrpskiTekst(t)) return "sr";
+            if (Regex.IsMatch(t, @"(?i)\b(treno|carri|vagoni|arrivo|partenza|domani|oggi|cordiali saluti|ritardo|della|il)\b")
+                && Regex.Matches(t, @"(?i)\b(il|la|di|del|della|che|per|alle|sono|è)\b").Count >= 2) return "it";
             return "en";
         }
 

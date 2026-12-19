@@ -92,7 +92,9 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             if (Regex.IsMatch(t, @"\b(status najave|instrukc\w*|instruction\w*)\b")) return false;
             // v3.3.11 (#134): mađarski „Vonat előjelzés“, turski „Tren ihbarı“; ćirilica na sirovom tekstu (Kljuc preslovljava ćirilicu)
             var sirov = (naslov ?? "").ToLowerInvariant();
-            return Regex.IsMatch(t, @"\b(najava vlaka|najava voza|najava|train announcement|pre ?announcement|announcement|aviso|avizo|avizare|zugankundigung|zuganmeldung|vonat elojelzes|elojelzes|tren ihbar\w*)\b")
+            return Regex.IsMatch(t, @"\b(najava vlaka|najava voza|najava|train announcement|pre ?announcement|announcement|aviso|avizo|avizare|zugankundigung|zuganmeldung|vonat elojelzes|elojelzes|tren ihbar\w*"
+                                     // v3.6.0 (A12): italijanski, poljski, češki/slovački
+                                     + @"|preavviso|avviso (?:di )?(?:arrivo|treno)|awizo|awizacja|zapowiedz pociagu|ohlaseni vlaku|avizace|avizacia|avizo vlaku)\b")
                    || t.Contains("наява") || t.Contains("најава") || sirov.Contains("наява") || sirov.Contains("најава") || sirov.Contains("предизвестие");
         }
 
