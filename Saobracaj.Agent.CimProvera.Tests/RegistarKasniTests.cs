@@ -593,6 +593,23 @@ namespace Saobracaj.Agent.CimProvera.Tests
         }
 
         [TestMethod]
+        public void R_L610_kes_rezultata_razlikuje_citanje_sa_i_bez_sifarnika_stanica()
+        {
+            // v3.6.0 (R-L610, zlatni skup 2b50c29, 3704 Vreoci → Ravenna): jedinični testovi (bez baze – API r62 se ne potvrđuje po OP_Stanice) upisali su keš
+            // rezultata priloga sa istim ključem koji je zatim koristio zlatni skup (sa bazom) → r62 sa API-ja nije prihvaćena, posao bez ključa r62
+            var cfg = Cfg(NovoStanje());
+            var pr = PravilaSkup.Ucitaj(cfg.PravilaFolder, cfg.PravilaFajl, cfg.StanjeFolder, null);
+            using (var c = new LokalniCitac(cfg, null, pr.Kp))
+            {
+                c.StanicaPostoji = null;
+                var bez = c.PodesavanjaKesa();
+                c.StanicaPostoji = k => true;
+                var sa = c.PodesavanjaKesa();
+                Assert.AreNotEqual(bez, sa, "ključ keša mora zavisiti od šifarnika stanica");
+            }
+        }
+
+        [TestMethod]
         public void R_L609_A11_Word_odobrenje_CIM_clan_6_nije_neprocitan_prilog_UID_1021()
         {
             // v3.6.0 (R-L609, arhiva v360b): „CIM 6&6 04 27 SŽTP ŽS (KP) via HŽ (SŽ).docx“ („ODOBRITEV … CIM § Art. 6“) prepoznat kao odobrenje (A11), ali strana

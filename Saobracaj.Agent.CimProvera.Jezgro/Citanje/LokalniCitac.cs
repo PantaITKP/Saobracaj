@@ -121,13 +121,26 @@ namespace Saobracaj.Agent.CimProvera.Citanje
 
         public RezultatPriloga Procitaj(Prilog p)
         {
-            // Ključ keša rezultata: verzija čitača, šabloni, OCR jezici i pragovi – svaka promena znači novo čitanje.
+            var podesavanja = PodesavanjaKesa();
+            var kes = Path.Combine(kesFolder, p.Hes + "_" + VerzijaCitaca + "_" + sablon.Hes + "_" + podesavanja + ".json");
+            return ProcitajSaKesom(p, kes);
+        }
+
+        /// <summary>Ključ keša rezultata: verzija čitača, šabloni, OCR jezici i pragovi, MVID build-a, API i šifarnik stanica – svaka promena znači novo čitanje.</summary>
+        internal string PodesavanjaKesa()
+        {
             // (MVID: svaki novi build programa poništava keš rezultata – logika čitanja se menja sa kodom.)
-            var podesavanja = Prilog.Sha256(Encoding.UTF8.GetBytes(string.Join("|", VerzijaTeksta, cfg.OcrJezici, cfg.OcrDodatniJezici, cfg.OcrMinPouzdanostReci,
+            return Prilog.Sha256(Encoding.UTF8.GetBytes(string.Join("|", VerzijaTeksta, cfg.OcrJezici, cfg.OcrDodatniJezici, cfg.OcrMinPouzdanostReci,
                 cfg.PragMastila, cfg.PragOznake, cfg.PragPraznogPolja, typeof(LokalniCitac).Assembly.ManifestModule.ModuleVersionId,
                 // v3.2: rezultat sa API-jem i bez njega se ne mešaju u kešu (OCR strana se deli)
-                Api != null ? "api:" + cfg.ApiModel : ""))).Substring(0, 8);
-            var kes = Path.Combine(kesFolder, p.Hes + "_" + VerzijaCitaca + "_" + sablon.Hes + "_" + podesavanja + ".json");
+                Api != null ? "api:" + cfg.ApiModel : "",
+                // v3.6.0 (R-L610, zlatni 3704 na 2b50c29): potvrda r62 iz API-ja zavisi od šifarnika stanica (baza) – rezultat čitanja bez baze (jedinični testovi)
+                // ne sme da se meša sa rezultatom sa bazom (zlatni skup, server), inače kasniji proces uzme keš u kome API r62 nije potvrđena
+                StanicaPostoji != null ? "stanice:baza" : "stanice:-"))).Substring(0, 8);
+        }
+
+        private RezultatPriloga ProcitajSaKesom(Prilog p, string kes)
+        {
             if (File.Exists(kes))
             {
                 try
