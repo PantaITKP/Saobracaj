@@ -563,7 +563,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         /// <summary>v3.7.0 (A3): strana liči na CIT 7 (naknadni nalog) ili najavu voza – čita se punim OCR-om.</summary>
         internal static bool LiciNaCit7IliNajavu(List<Rec> reci) =>
             System.Text.RegularExpressions.Regex.IsMatch(string.Join(" ", reci.Select(r => r.T)),
-                @"(?i)\b(cit\s*7|nachtr[äa]gliche|naknadn\w*\s+nalog|subsequent\s+order|najav\w*|avis\w*|announcement|ank[üu]ndigung|zg[łl]oszeni\w*|vagon\w*|wagon\w*|waggon\w*|wag[oó]n\w*)\b");
+                @"(?i)\b(cit\s*7|nachtr[äa]gliche|naknadn\w*\s+nalog|subsequent\s+order|najav\w*|avis\w*|announcement|ank[üu]ndigung|zg[łl]oszeni\w*|vagon\w*|wagon\w*|waggon\w*|wagen\w*|wag[oó]n\w*|cim|cuv|smgs|frachtbrief|consignment|lettre\s+de\s+voiture|tovarni|teretnic\w*)\b");
 
         /// <summary>v3.3.2 (H1): strana liči na tovarni list (natpisi rubrika, obrazac) ili spisak kola (bar dva broja kola sa ispravnom kontrolnom cifrom).</summary>
         internal static bool LiciNaListIliSpisak(List<Rec> reci, Func<IEnumerable<Rec>, int> brojSidara)

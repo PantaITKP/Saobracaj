@@ -518,6 +518,8 @@ WHERE ID IS NOT NULL GROUP BY ID";
                            + "), ne najbliži naziv po slovima (" + stNaj.Id + " " + stNaj.Opis + ") – proveriti";
                 }
                 ocene.Remove(stNaj.Id);
+                // code-review 3.7.0: nijedna druga stanica ne sme ostati iznad praga – polje ostaje prazno (kandidati)
+                foreach (var key in ocene.Keys.ToList()) if (ocene[key] >= PragStanice) ocene[key] = PragStanice - 0.01;
                 foreach (var x in pocinju) if (!ocene.ContainsKey(x.Id)) ocene[x.Id] = Math.Min(PragStanice - 0.01, Slicnost.Ocena(n, x.Norm));
                 return OznakaDelimicnogNaziva + " „" + n + "“ – više stanica počinje pročitanim rečima (" + string.Join(", ", pocinju.Take(5).Select(x => x.Id + " " + x.Opis))
                        + "); najbliži naziv po slovima (" + stNaj.Id + " " + stNaj.Opis + ") se ne bira – ručno";

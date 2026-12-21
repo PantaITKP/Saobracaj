@@ -31,8 +31,11 @@ namespace Saobracaj.Agent.CimProvera.Tests
             // preklapanje, isti dan i nepoznat datum – zaštita ostaje
             Assert.IsFalse(UpisUBazu.ObrtVanPara(D(5), D(6), D(6), D(7)));
             Assert.IsFalse(UpisUBazu.ObrtVanPara(D(7), D(9), D(6), D(7)));
-            Assert.IsFalse(UpisUBazu.ObrtVanPara(null, D(3), D(6), D(7)));
-            Assert.IsFalse(UpisUBazu.ObrtVanPara(D(1), D(3), D(6), null));
+            // odlazak trećeg posla pre dolaska para je dokaz i bez datuma njegovog dolaska
+            Assert.IsTrue(UpisUBazu.ObrtVanPara(null, D(3), D(6), D(7)));
+            // code-review 3.7.0: samo dolazak trećeg posla pre para (kola možda još stoje) – nije dokaz, zaštita ostaje
+            Assert.IsFalse(UpisUBazu.ObrtVanPara(D(1), null, D(6), D(7)));
+            Assert.IsFalse(UpisUBazu.ObrtVanPara(null, null, D(6), D(7)));
         }
 
         [TestMethod]
@@ -46,6 +49,18 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.IsTrue(Saobracaj.Agent.CimProvera.Citanje.PdfStrane.LiciNaCit7IliNajavu(R("CIT 7 Nachträgliche Verfügung")));
             Assert.IsTrue(Saobracaj.Agent.CimProvera.Citanje.PdfStrane.LiciNaCit7IliNajavu(R("Najava voza za 22.12.")));
             Assert.IsTrue(Saobracaj.Agent.CimProvera.Citanje.PdfStrane.LiciNaCit7IliNajavu(R("Wagon number list")));
+        }
+
+        [TestMethod]
+        public void CR_referenca_ugovora_nije_oznaka_voza()
+        {
+            Assert.IsNull(UpisUBazu.OznakaIzReference("KP 42/26"));
+            Assert.IsNull(UpisUBazu.OznakaIzReference("KP04826"));
+            Assert.IsNull(UpisUBazu.OznakaIzReference(""));
+            Assert.IsNotNull(UpisUBazu.OznakaIzReference("009BARNIS26"));
+            Assert.IsNotNull(UpisUBazu.OznakaIzReference("284F"));
+            Assert.IsNotNull(UpisUBazu.OznakaIzReference("06/2026"));
+            Assert.IsNotNull(UpisUBazu.OznakaIzReference("HER-SAD87"));
         }
 
         private static byte[] Slika(int w, int h, System.Drawing.Imaging.ImageFormat f)

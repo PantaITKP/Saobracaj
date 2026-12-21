@@ -403,6 +403,8 @@ namespace Saobracaj.Agent.CimProvera
                 var ispravljeno = pre.Where(x => !sada.Contains(x)).ToList();
                 var ostalo = pre.Where(x => sada.Contains(x)).ToList();
                 // v3.7.0 (N50): raniji izveštaj je imao greške, a nijedna nije ispravljena – isti list, drugi izveštaj pošiljaocu se ne šalje
+                // code-review 3.7.0 (R-L626, otvoreno): nova greška koje ranije nije bilo se NE izuzima – 4442 je starija verzija lista (bez r57), pa je KP57
+                // „nova“, a N50 kaže da isti list ne daje drugi izveštaj; odluka korisnika u IZVESTAJ_v3.7.0
                 if (pre.Count > 0 && ispravljeno.Count == 0) bezIspravki++;
                 string Lista(List<string> x) => x.Count == 0 ? (en ? "none" : "ništa") : string.Join(", ", Sortiraj(x).Select(y => "r" + y));
                 uvodi.Add(en

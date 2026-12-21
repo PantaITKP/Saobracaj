@@ -316,21 +316,21 @@ WHERE d.Primljeno IS NOT NULL AND (d.ID IN (SELECT t.DokumentID FROM planiranje.
                     && !IstoMestoPara(b.St2, b.Um, g2, Um(2)) && !IstoMestoPara(b.St2, b.Um, g2, Um(3))) continue;
                 // v3.7.0 (A1, R-L621 – 3496 + 3699, Niš, šatl Bar–Niš): treći posao čiji je obrt ceo pre dolaska para ili posle odlaska para je drugi obrt
                 // (hronologija 1.1.1, #11) – ne blokira par; zaštita ostaje kada su datumi nepoznati ili se preklapaju
-                var dj = new[] { DatumGrupePosla(j, 1), DatumGrupePosla(j, 2) }.Where(d => d.HasValue).Select(d => d.Value).ToList();
-                if (dj.Count > 0 && ObrtVanPara(dj.Min(), dj.Max(), (a.Grupa == 1 ? a : b).Datum, (a.Grupa == 1 ? b : a).Datum)) continue;
+                if (ObrtVanPara(DatumGrupePosla(j, 1), DatumGrupePosla(j, 2), (a.Grupa == 1 ? a : b).Datum, (a.Grupa == 1 ? b : a).Datum)) continue;
                 drugi.Add((j, KolaPosla(j)));
             }
             return SatlIstaKola(kola, drugi);
         }
 
         /// <summary>
-        /// v3.7.0 (A1, R-L621): obrt trećeg posla [prvi, poslednji] je ceo pre dolaska para ili ceo posle odlaska para (po danima, strogo) – drugi obrt.
-        /// Nepoznat datum → false (zaštita ostaje). Čista funkcija.
+        /// v3.7.0 (A1, R-L621): treći posao je drugi obrt kada je njegov ODLAZAK (grupa 2) pre dolaska para ili njegov DOLAZAK (grupa 1) posle odlaska para
+        /// (po danima, strogo). Posao samo sa dolaskom pre para nije dokaz (kola možda još stoje) – zaštita ostaje (code-review 3.7.0). Čista funkcija.
         /// </summary>
-        internal static bool ObrtVanPara(DateTime? prvi, DateTime? poslednji, DateTime? dolazakPara, DateTime? odlazakPara)
+        internal static bool ObrtVanPara(DateTime? dolazakTreceg, DateTime? odlazakTreceg, DateTime? dolazakPara, DateTime? odlazakPara)
         {
-            if (!prvi.HasValue || !poslednji.HasValue || !dolazakPara.HasValue || !odlazakPara.HasValue) return false;
-            return poslednji.Value.Date < dolazakPara.Value.Date || prvi.Value.Date > odlazakPara.Value.Date;
+            if (odlazakTreceg.HasValue && dolazakPara.HasValue && odlazakTreceg.Value.Date < dolazakPara.Value.Date) return true;
+            if (dolazakTreceg.HasValue && odlazakPara.HasValue && dolazakTreceg.Value.Date > odlazakPara.Value.Date) return true;
+            return false;
         }
 
         /// <summary>

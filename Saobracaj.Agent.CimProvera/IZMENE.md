@@ -1,5 +1,17 @@
 ﻿# CimProvera – izmene programa
 
+## 2026-12-21/22 – 3.7.0: dorade forme (APP), nalazi 18.–21.12. (B), identitet voza (C1), ostatak 3.6.0 (A)
+
+- **APP:** forma posla – kartica „Opšti podaci“ levo; pregled teretnice – „Izmeni stavku“ (dopuna postojeće stavke, ručna izmena polja sa istorijom; agent ne prepisuje ručno menjana polja stavke).
+- **N56 (R-L611):** delimično pročitan naziv stanice („Crveni“) bira samo stanicu čiji naziv počinje pročitanim rečima (više takvih → prazno + INTERNO); listovi istog maila, pošiljaoca, otpravne i niza r62 / oznake voza = jedan voz do 3 stanice (A7): Stanica2 = stanica sa najviše kola, uputna po stavci, INTERNO „voz za više stanica“.
+- **N52 (R-L612):** spisak čija je puna oznaka voza suprotnog smera (010BARNIS26 / 010NISBAR26) nije nova verzija teretnice.
+- **N50 (R-L613, R-L614):** r25 „N. … / B. …“ su neto i bruto; nova verzija već prijavljenog lista bez ijedne ispravke ide samo u INTERNO.
+- **N51 (R-L616):** mail čiji naslov kaže primer / sample / Muster ne otvara posao ni teretnicu bez posla.
+- **N54 (R-L617):** „isti spisak – bez izmene“ umesto „nova verzija … bez izmena“.
+- **C1 – identitet voza:** jedna funkcija (`OceneIdentiteta`) sa težinama i razlozima (r62, kola uz jednu OCR cifru, oznaka voza/serije, ex-oznaka, relacija i čvor, mase, broj kola, nit, ID najave; veto: međuobrt, > 45 dana, suprotan smer). List koji bi otvorio nov posao ide u posao istog identiteta samo uz jak znak (r62, oznaka voza, mase, ID najave) i tačno jednog kandidata; inače INTERNO sa kandidatima. Drugi list istog voza čija su sva kola na spisku posla (N50) → PRIPOJEN.
+- **A1 (R-L621):** šatl zaštita noćne provere ne broji treći posao čiji je obrt ceo pre dolaska ili posle odlaska para (3496 + 3699).
+- **A2 (R-L619):** strana > 7 800 px se smanjuje pre API-ja. **A3 (R-L622, L76):** prateće strane skena bez lista na prvoj strani – samo brzo čitanje. **A4:** merenje M9/M5 – parovi sa dokazom međuobrta posebno. **A5 (R-L620):** „exRuSz008/26“ → „oznaka prethodnog voza“. **A10 (R-L618):** OP_935 / OP_919 – promenljive varchar dovoljne dužine.
+
 ## 2026-12-18/19 – 3.6.0: T1 (dužina teksta), A16/A17 (duplikati i pogrešni parovi), Faza 2 (teretnica, stanice, platilac)
 
 - **R-L610 (zlatni skup 2b50c29, 3704 Vreoci → Ravenna):** ključ keša rezultata priloga sada zavisi i od toga da li je šifarnik stanica (baza) dostupan – jedinični testovi (bez baze, API r62 se ne potvrđuje po OP_Stanice) i zlatni skup / server (sa bazom) koji rade istovremeno sa istim build-om više ne dele rezultat (3704: r62 sa API-ja nije prihvaćena, posao bez ključa r62).

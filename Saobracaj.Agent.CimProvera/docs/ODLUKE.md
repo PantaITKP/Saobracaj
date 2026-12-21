@@ -1836,3 +1836,14 @@ Uzrok: tri greške kruga 3.2.1 su iste vrste – kasniji dokument je brisao ili 
 - **C2 drugi prelaz (odluka moja):** kada r13/r57 daju istu granicu za ulaz i izlaz tranzita, izlaz se uzima iz teksta puta (r13, r50, r57, naslov) samo ako on navodi tačno dva različita prelaza u Srbiji, a ulaz je prvi; inače izlaz ostaje prazan uz INTERNO (kao do sada).
 - **A12 (odluka moja):** novi jezici samo kroz izraze koji nisu reči drugih jezika rečnika (srpski/hrvatski/engleski); `OcrDodatniJezici` na serveru se ne menja (korisnik: predlog `+ces+tur` tek kada stigne prvi takav list).
 - **A9 / A11 (odluke moje):** skup kućica PDF obrasca (ista kućica na više primeraka) čita se po stanju widgeta svake strane (/AS), kao i pojedinačna kućica; šablon se pravi tek za porodicu obrazaca sa ≥ 3 pojavljivanja – u arhivi takva porodica nije tovarni list (odobrenje CIM čl. 6 § 6 → dozvola).
+
+## 17.37 v3.7.0 – APP, nalazi 18.–21.12., identitet voza (PROMPT_v3.7.0, 21.–22.12.)
+
+- **A7 / N36 (korisnik):** „Ovo je jedan posao, i jedinstven slucaj kada moze da se desi da jedinim vozom ulaze vagoni za 3 razlicite stanice. svakako to treba da bude jedan posao, a teretnica treba da kaze koji vagon ide u koju stanicu.“ – Stanica2 = stanica sa najviše kola, uputna po stavci teretnice, INTERNO „voz za više stanica“.
+- **A9 (korisnik):** loši skenovi – prvo dijagnoza bez keša, pa poboljšanje.
+- **A10 (korisnik):** OP_935 pokrenut sa ispravkom varchar(4) (21.12. ~09:55).
+- **N56 (korisnik):** 8750 i 8751 su jedan voz (Cinkoturk → Crveni Krst, 16 listova) – SQL B COMMIT.
+- **C1 (odluka moja):** „isti voz“ u upisu samo uz jak znak (r62, oznaka voza, mase, ID najave) i jednog kandidata; sama kola + relacija (šatl bez oznake) = INTERNO. Posao sa drugim stanicama grupe nikad. Drugi list istog voza se pripaja samo kada su SVA njegova kola na spisku posla (≤ 48 h, datumi grupe ≤ 2 dana).
+- **C1 SQL (odluka moja):** M9/M5 parovi „istog obrta“ (2290/6311 EMU 03/04, 3699/4934 008/009NISBAR26, 2296/3471, 3708/8752) nisu spojeni – svaki ima dokaz drugog voza; 2296 ima ručne izmene.
+- **A3 (odluka moja, po odluci 2.12. „ostale strane samo razvrstati“):** u skenu čija prva strana nije list/spisak/CIT 7/najava, prateća strana se ne čita punim OCR-om.
+- **A6 (otvoreno):** kopija lista iz ranijeg maila – 3941 ima i nove CIT 7 strane; cilj ≤ 30 s traži odluku (vidi IZVESTAJ_v3.7.0).

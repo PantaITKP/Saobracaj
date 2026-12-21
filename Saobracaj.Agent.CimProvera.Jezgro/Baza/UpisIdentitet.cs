@@ -1,12 +1,25 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 
 namespace Saobracaj.Agent.CimProvera.Baza
 {
     /// <summary>v3.7.0 (C1, S6): identitet voza u upisu – list koji bi otvorio nov posao, a isti je voz istog obrta kao aktivan posao, ide u taj posao.</summary>
     internal sealed partial class UpisUBazu
     {
+        /// <summary>
+        /// code-review 3.7.0 (R-L363): referenca je oznaka voza samo kada je broj voza / serije (009BARNIS26, 284F, 06/2026, SAD-HER 89) – broj ugovora
+        /// ili ponude („KP 42/26“) je zajednički za sve vozove relacije i nije znak identiteta.
+        /// </summary>
+        internal static string OznakaIzReference(string r)
+        {
+            r = (r ?? "").Trim();
+            if (r.Length == 0 || Regex.IsMatch(r, @"(?i)^(kp|ponud|ponuda|offer|contract|ugovor|rc)\b")) return null;
+            if (PosaoIzDokumenata.OznakaVozaIzTeksta(r) is string o) return o;
+            return Regex.IsMatch(r, @"^(\d{2,5}\s?[EF]?|\d{1,3}/20\d{2}|\p{Lu}{3}-?\p{Lu}{3}\s?\d{1,3})$") ? r : null;
+        }
+
         /// <summary>Identitet voza iz listova jednog voza ovog maila.</summary>
         private IdentitetVoza IdentitetIzVoza(VozListova voz, ListPosla glavni, MailZaUpis m, int kolaVoza)
         {
@@ -19,7 +32,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
             foreach (var k in KolaVozaZaPar(voz, m).Where(x => x.Length == 12)) id.Kola.Add(k);
             foreach (var l in voz.Listovi)
             {
-                if (l.P.V.TryGetValue("Referenca", out var rf) && rf is string r && r.Length > 0) id.Oznake.Add(r);
+                if (l.P.V.TryGetValue("Referenca", out var rf) && OznakaIzReference(rf as string) is string r) id.Oznake.Add(r);
                 if (!string.IsNullOrWhiteSpace(l.P.BrojVoza)) id.Oznake.Add(l.P.BrojVoza);
                 if (PosaoIzDokumenata.OznakaVozaIzTeksta(System.IO.Path.GetFileNameWithoutExtension(l.Fajl ?? "")) is string of) id.Oznake.Add(of);
             }
@@ -42,13 +55,13 @@ namespace Saobracaj.Agent.CimProvera.Baza
             var id = new IdentitetVoza
             {
                 Otpravna = I("OtpravnaID"), Uputna = I("UputnaID"), Stanica2 = I("Stanica2ID"),
-                Datum = j.TryGetValue("Kreirano", out var kr) && kr is DateTime dt ? dt : (DateTime?)null,
+                Datum = DatumGrupePosla(jobId, g) ?? (j.TryGetValue("Kreirano", out var kr) && kr is DateTime dt ? dt : (DateTime?)null),
                 BrojKola = I("K") ?? 0, NetoT = D("N"), BrutoT = D("B"),
             };
             foreach (var k in ZapisiTl(jobId).Values.Where(z => (z.Smer == 2 ? 2 : 1) == g).SelectMany(z => z.Kola)
                      .Concat(Kolona("SELECT s.BrojKola FROM planiranje.tmpTeretnicaStavke s JOIN planiranje.tmpTeretnica t ON t.ID = s.BrojTeretnice WHERE t.JobID = @j AND t.Grupa = @g AND ISNULL(t.Zamenjena, 0) = 0", "@j", jobId, "@g", (byte)g))
                      .Select(BrojKolaUic.Cifre).Where(x => x.Length == 12)) id.Kola.Add(k);
-            if (j.TryGetValue("Referenca", out var rf) && rf is string r && r.Length > 0) id.Oznake.Add(r);
+            if (j.TryGetValue("Referenca", out var rf) && OznakaIzReference(rf as string) is string r) id.Oznake.Add(r);
             var kp = j.TryGetValue("KljucPosiljke", out var kpv) ? kpv as string ?? "" : "";
             if (kp.StartsWith("r62:", StringComparison.Ordinal)) id.R62 = kp.Split('#')[0];
             foreach (var t in Kolona("SELECT ISNULL(ImeFajla, '') + '|' + ISNULL(Naslov, '') FROM planiranje.tmpDokument WHERE JobID = @j", "@j", jobId))
@@ -73,9 +86,10 @@ namespace Saobracaj.Agent.CimProvera.Baza
             var g = smer == 2 ? 2 : 1;
             var nas = IdentitetIzVoza(voz, glavni, m, kolaVoza);
             var kandidati = new List<(int id, OcenaIdentiteta o)>();
+            // code-review 3.7.0: prozor po datumu maila (i ponovna obrada starih mailova), ne po vremenu upisa
             foreach (var s in Kolona("SELECT CAST(j.ID AS varchar(12)) FROM planiranje.tmpJobs j WHERE (j.OtpravnaID = @o OR j.UputnaID = @u) AND j.PripojenPoslu IS NULL"
-                                     + " AND j.Kreirano >= DATEADD(day, -@dana, SYSDATETIME())" + Iz("j") + Aktivan("j"),
-                                     "@o", (object)o ?? DBNull.Value, "@u", (object)u ?? DBNull.Value, "@dana", OceneIdentiteta.MaxRazmakDana))
+                                     + " AND (j.Kreirano >= DATEADD(day, -@dana, SYSDATETIME()) OR EXISTS (SELECT 1 FROM planiranje.tmpDokument d WHERE d.JobID = j.ID AND d.Primljeno BETWEEN DATEADD(day, -@dana, @pr) AND DATEADD(day, @dana, @pr)))" + Iz("j") + Aktivan("j"),
+                                     "@o", (object)o ?? DBNull.Value, "@u", (object)u ?? DBNull.Value, "@dana", OceneIdentiteta.MaxRazmakDana, "@pr", m.Primljeno))
             {
                 var jid = int.Parse(s);
                 if (noviPosloviMaila.Contains(jid)) continue;
@@ -83,7 +97,12 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 if (njen == null) continue;
                 // posao bez ičega u grupi (samo druga grupa) nije duplikat ove grupe
                 if (njen.Kola.Count == 0 && njen.BrojKola == 0 && !njen.NetoT.HasValue) continue;
-                var ocena = OceneIdentiteta.Oceni(nas, njen, DrugiObrt(jid, glavni, g, m.Primljeno));
+                // code-review 3.7.0 (#11): druga grupa kandidata pre ovog dolaska (odlazak pre dolaska) ili posle ovog odlaska = drugi obrt
+                var druga = DatumGrupePosla(jid, 3 - g);
+                var hron = druga.HasValue && (g == 1 ? druga.Value.Date < m.Primljeno.Date : druga.Value.Date > m.Primljeno.Date)
+                    ? (g == 1 ? "odlazak posla " + jid + " (" + druga.Value.ToString("dd.MM.yyyy") + ") je pre ovog dolaska – sledeći obrt" : "dolazak posla " + jid + " (" + druga.Value.ToString("dd.MM.yyyy") + ") je posle ovog odlaska")
+                    : null;
+                var ocena = OceneIdentiteta.Oceni(nas, njen, hron ?? DrugiObrt(jid, glavni, g, m.Primljeno));
                 if (ocena.Isti || ocena.Mozda) kandidati.Add((jid, ocena));
             }
             var (izbor, opis) = OceneIdentiteta.Izaberi(kandidati);
@@ -109,8 +128,10 @@ namespace Saobracaj.Agent.CimProvera.Baza
             var tid = int.Parse(tj[0]);
             var nasa = new HashSet<string>(Kolona("SELECT BrojKola FROM planiranje.tmpTeretnicaStavke WHERE BrojTeretnice = @t", "@t", tid).Select(BrojKolaUic.Cifre).Where(x => x.Length == 12), StringComparer.Ordinal);
             if (nasa.Count < 2) return;
-            var p = Red("SELECT OtpravnaID, Stanica2ID, Kreirano FROM planiranje.tmpJobs WHERE ID = @j", "@j", j);
+            // code-review 3.7.0: posao koji prima mora biti aktivan (nije PRIPOJEN), bez najave, bez ručno menjanih polja teretnice
+            var p = Red("SELECT OtpravnaID, Stanica2ID, Kreirano FROM planiranje.tmpJobs j WHERE j.ID = @j AND j.PripojenPoslu IS NULL AND j.NajavaID1 IS NULL AND j.NajavaID2 IS NULL" + Aktivan("j"), "@j", j);
             if (p == null || !(p["OtpravnaID"] is int otp) || !(p["Kreirano"] is DateTime kr)) return;
+            if (Skalar("SELECT COUNT(*) FROM planiranje.tmpJobsPolje WHERE JobID = @j AND TeretnicaID = @t AND RucnoIzmenjeno = 1", "@j", j, "@t", tid) is int rj && rj > 0) return;
             var st2 = p["Stanica2ID"] as int?;
             foreach (var ks in Kolona("SELECT CAST(j.ID AS varchar(12)) FROM planiranje.tmpJobs j WHERE j.ID <> @j AND j.OtpravnaID = @o AND j.PripojenPoslu IS NULL AND j.NajavaID1 IS NULL AND j.NajavaID2 IS NULL"
                                       + " AND ABS(DATEDIFF(hour, j.Kreirano, @kr)) <= 48 AND ISNULL(j.StanjeGrupe" + (3 - g) + ", 'CEKA') IN ('CEKA', 'NIJE_POTREBNA')" + Iz("j") + Aktivan("j"),
@@ -123,6 +144,12 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 if (njegova.Count == 0 || njegova.Count >= nasa.Count || !njegova.All(nasa.Contains)) continue;
                 if (Skalar("SELECT COUNT(*) FROM planiranje.tmpJobsPolje WHERE JobID = @k AND RucnoIzmenjeno = 1", "@k", k) is int r && r > 0) continue;
                 if (Skalar("SELECT COUNT(*) FROM planiranje.tmpJobsIstorija WHERE JobID = @k AND Razlog = 'RUCNO'", "@k", k) is int r2 && r2 > 0) continue;
+                // code-review 3.7.0: spajanje je celina – savepoint u transakciji maila; greška vraća samo ovo spajanje (INTERNO)
+                var tx = Skalar("SELECT @@TRANCOUNT") is int tc && tc > 0;
+                if (!tx) continue;
+                Izvrsi("SAVE TRANSACTION c1_deo_voza");
+                try
+                {
                 // isti obrt: datumi grupe oba posla poznati i najviše 2 dana razmaka (šatl – raniji obrt istih kola se ne pripaja)
                 var dJ = DatumGrupePosla(j, g); var dK = DatumGrupePosla(k, g);
                 if (!dJ.HasValue || !dK.HasValue || Math.Abs((dJ.Value.Date - dK.Value.Date).TotalDays) > 2) continue;
@@ -146,6 +173,12 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 ishod.Interno.Add("Posao " + k + " pripojen poslu " + j + " – " + opis + "; mase grupe " + g + " posla " + j + " proveriti (zbir listova voza, #152).");
                 ishod.SpajanjaParova.Add(j + " ← " + k + " (grupa " + g + ", deo voza)");
                 ishod.IzmenjenihPoslova++;
+                }
+                catch (Exception ex) when (!(ex is System.Data.SqlClient.SqlException se && se.Class >= 20))
+                {
+                    try { Izvrsi("ROLLBACK TRANSACTION c1_deo_voza"); } catch { throw ex; }
+                    ishod.Interno.Add("Posao " + k + " nije pripojen poslu " + j + " (drugi list istog voza) – greška: " + ex.Message + "; proveriti ručno (v3.7.0 C1).");
+                }
             }
         }
     }

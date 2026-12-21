@@ -2910,8 +2910,10 @@ GROUP BY t.ID, t.JobID ORDER BY COUNT(*) DESC, t.ID DESC";
         /// </summary>
         private string SuprotanSmerSpiska(int tid, SpisakKola s, Dokument d, MailZaUpis m)
         {
-            var nova = OznakeSpiska(System.IO.Path.GetFileNameWithoutExtension(d?.Fajl ?? ""), s?.BrojVoza, m?.Naslov);
-            if (nova.Count == 0) return null;
+            // code-review 3.7.0: naslov samo kada fajl i spisak nemaju oznaku; oznake oba smera u istom izvoru – ništa se ne zaključuje
+            var nova = OznakeSpiska(System.IO.Path.GetFileNameWithoutExtension(d?.Fajl ?? ""), s?.BrojVoza);
+            if (nova.Count == 0) nova = OznakeSpiska(m?.Naslov);
+            if (nova.Count == 0 || SuprotanSmerOznaka(nova, nova) != null) return null;
             var t = Red("SELECT t.Referenca, d.ImeFajla FROM planiranje.tmpTeretnica t LEFT JOIN planiranje.tmpDokument d ON d.ID = t.DokumentID WHERE t.ID = @t", "@t", tid);
             if (t == null) return null;
             var stara = OznakeSpiska(System.IO.Path.GetFileNameWithoutExtension(t.TryGetValue("ImeFajla", out var f) ? f as string ?? "" : ""), t.TryGetValue("Referenca", out var r) ? r as string : null, null);
