@@ -11,6 +11,10 @@
 - **C1 – identitet voza:** jedna funkcija (`OceneIdentiteta`) sa težinama i razlozima (r62, kola uz jednu OCR cifru, oznaka voza/serije, ex-oznaka, relacija i čvor, mase, broj kola, nit, ID najave; veto: međuobrt, > 45 dana, suprotan smer). List koji bi otvorio nov posao ide u posao istog identiteta samo uz jak znak (r62, oznaka voza, mase, ID najave) i tačno jednog kandidata; inače INTERNO sa kandidatima. Drugi list istog voza čija su sva kola na spisku posla (N50) → PRIPOJEN.
 - **A1 (R-L621):** šatl zaštita noćne provere ne broji treći posao čiji je obrt ceo pre dolaska ili posle odlaska para (3496 + 3699).
 - **A2 (R-L619):** strana > 7 800 px se smanjuje pre API-ja. **A3 (R-L622, L76):** prateće strane skena bez lista na prvoj strani – samo brzo čitanje. **A4:** merenje M9/M5 – parovi sa dokazom međuobrta posebno. **A5 (R-L620):** „exRuSz008/26“ → „oznaka prethodnog voza“. **A10 (R-L618):** OP_935 / OP_919 – promenljive varchar dovoljne dužine.
+- **A3 (R-L628):** A3 ne važi za carinsku/T1 stranu (`LiciNaCarinskuIliT1`); VerzijaCitaca L77, VerzijaTeksta ostaje L20 (svež OCR T1 strane u Holcim_opet gubi tarifu 262190 – otvoreno).
+- **C2 (R-L629, M6):** nevezani događaji čekaju posao svoje niti (`stanje\dogadjaji_niti.json`, 14 dana): kasniji mail iste niti (Message-ID / In-Reply-To / References ili isti naslov niti koji nije opšti) sa tačno jednim poslom ih vezuje; i jedina oznaka voza niti = referenca posla. Opšti naslovi (dnevni avizo, plan nedelje, „Kopija Nova najava KP.xlsx“) samo po Message-ID; naslov sa dve oznake šatla („HER-SAD 95 / SAD-HER 94“) ne čeka. SQL `Ispravka_poslova_3.7.0_C2.sql` – 118 postojećih događaja.
+- **A6 (R-L630):** kopija lista iz ranijeg maila (istorija listova: r62 + masa r25 + kola, nova polja `Masa` u zapisu) – strana samo brzo čitanje, bez punog OCR-a i API-ja; zapis bez mase (pre 3.7.0) se ne koristi.
+- **A9:** `CIMPROVERA_KES` – drugi folder keša za `--proveri-folder` (merenje bez keša, ne dira keš testova).
 
 ## 2026-12-18/19 – 3.6.0: T1 (dužina teksta), A16/A17 (duplikati i pogrešni parovi), Faza 2 (teretnica, stanice, platilac)
 

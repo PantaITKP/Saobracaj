@@ -1847,3 +1847,5 @@ Uzrok: tri greške kruga 3.2.1 su iste vrste – kasniji dokument je brisao ili 
 - **C1 SQL (odluka moja):** M9/M5 parovi „istog obrta“ (2290/6311 EMU 03/04, 3699/4934 008/009NISBAR26, 2296/3471, 3708/8752) nisu spojeni – svaki ima dokaz drugog voza; 2296 ima ručne izmene.
 - **A3 (odluka moja, po odluci 2.12. „ostale strane samo razvrstati“):** u skenu čija prva strana nije list/spisak/CIT 7/najava, prateća strana se ne čita punim OCR-om.
 - **A6 (otvoreno):** kopija lista iz ranijeg maila – 3941 ima i nove CIT 7 strane; cilj ≤ 30 s traži odluku (vidi IZVESTAJ_v3.7.0).
+- **C2 (Claude, 21.12.):** događaj bez posla se ne vezuje „po sličnosti“ – samo kada sve poruke iste niti (±14 dana) imaju tačno jedan posao (pripojen → posao kome je pripojen); šatl povratak (SAD-HER n ↔ HER-SAD n−1) ostaje predlog (N22). Polja posla se ne menjaju.
+- **A6 (Claude, 21.12.):** kopija lista iz ranijeg maila samo uz istu r62 **i** istu masu r25 **i** bar 2 kola tog lista (bez tuđih kola) – ispravljena nova verzija lista (druga masa) uvek se čita.
