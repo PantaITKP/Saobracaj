@@ -71,6 +71,91 @@ namespace Saobracaj.Planiranje.Forme
             }
         }
 
+        // v3.7.0 (APP, korisnik 21.12. 10:12): „Izmeni stavku“ – dopuna ili ispravka postojeće stavke sa trenutnim vrednostima. RB se ne menja; broj kola mora proći
+        // UIC kontrolnu cifru; bruto = neto + tara uz ±0,5 % (inače upozorenje sa „sačuvaj ipak“); izmena je ručna (istorija RUCNO – agent je ne prepisuje).
+        private void IzmeniStavku()
+        {
+            DataRow izabrana = EkranOP.Izabran(tabela);
+            if (izabrana == null || !izabrana.Table.Columns.Contains("ID")) { EkranOP.Poruka(this, "Izaberite stavku (kola) u tabeli „Stavke teretnice“."); return; }
+            int id = Convert.ToInt32(izabrana["ID"]);
+            DataRow r = null;
+            DataTable stanice = null;
+            if (!EkranOP.Izvrsi(this, () =>
+                {
+                    using (var c = Db.Open())
+                    {
+                        r = TmpTeretnicaRucno.UcitajStavku(c, id);
+                        stanice = Db.Table(c, null, "SELECT ID, RTRIM(Naziv) + ISNULL(N' (' + NULLIF(RTRIM(Drzava), N'SRB') + N')', N'') + N' · ' + CAST(ID AS nvarchar(10)) AS Naziv FROM planiranje.OP_Stanice ORDER BY Naziv");
+                    }
+                })) return;
+            if (r == null) { EkranOP.Poruka(this, "Stavka više ne postoji."); return; }
+            var c0 = CultureInfo.GetCultureInfo("sr-Latn-RS");
+            string Prikaz(object v) => v == null || v == DBNull.Value ? "" : v is decimal d ? d.ToString("0.###", c0) : Convert.ToString(v, c0);
+            decimal? Br(string s) { decimal d; return decimal.TryParse((s ?? "").Trim(), NumberStyles.Number, c0, out d) || decimal.TryParse((s ?? "").Trim(), NumberStyles.Number, CultureInfo.InvariantCulture, out d) ? d : (decimal?)null; }
+            using (var f = new Form { Text = "Izmeni stavku RB " + Prikaz(r["RB"]) + " (" + Prikaz(r["BrojKola"]) + ")", FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent,
+                                      MinimizeBox = false, MaximizeBox = false, Width = 560, Height = 720, AutoScroll = true })
+            {
+                var t = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, Padding = new Padding(8), AutoScroll = true };
+                t.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 190)); t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+                var tekst = new System.Collections.Generic.Dictionary<string, TextBox>();
+                var stanica = new System.Collections.Generic.Dictionary<string, ComboBox>();
+                void Polje(string kolona, string natpis)
+                {
+                    var tb = new TextBox { Dock = DockStyle.Fill, Text = Prikaz(r[kolona]) };
+                    if (TmpTeretnicaRucno.DuzinaTeksta.TryGetValue(kolona, out var max)) tb.MaxLength = max;
+                    t.Controls.Add(new Label { Text = natpis, AutoSize = true, Anchor = AnchorStyles.Left }); t.Controls.Add(tb);
+                    tekst[kolona] = tb;
+                }
+                void Stanica(string kolona, string natpis)
+                {
+                    var tab = stanice.Copy();
+                    var prazan = tab.NewRow(); prazan["ID"] = DBNull.Value; prazan["Naziv"] = ""; tab.Rows.InsertAt(prazan, 0);
+                    var cb = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDown, AutoCompleteMode = AutoCompleteMode.SuggestAppend, AutoCompleteSource = AutoCompleteSource.ListItems, DropDownWidth = 380 };
+                    cb.DisplayMember = "Naziv"; cb.ValueMember = "ID"; cb.DataSource = tab;
+                    t.Controls.Add(new Label { Text = natpis, AutoSize = true, Anchor = AnchorStyles.Left }); t.Controls.Add(cb);
+                    stanica[kolona] = cb;
+                    f.Load += (s, e) => { if (r[kolona] == DBNull.Value) cb.SelectedIndex = 0; else cb.SelectedValue = r[kolona]; };
+                }
+                Polje("BrojKola", "Broj kola (12 cifara)"); Polje("Serija", "Serija"); Polje("BrojOsovina", "Br. osovina"); Polje("Duzina", "Dužina [m]");
+                Polje("Tara", "Tara [t]"); Polje("Neto", "Neto [t]");
+                decimal? tara0 = r["Tara"] as decimal?, neto0 = r["Neto"] as decimal?;
+                var bruto = new TextBox { Dock = DockStyle.Fill, Text = tara0.HasValue && neto0.HasValue ? (tara0.Value + neto0.Value).ToString("0.###", c0) : "" };
+                t.Controls.Add(new Label { Text = "Bruto [t] (provera: neto + tara)", AutoSize = true, Anchor = AnchorStyles.Left }); t.Controls.Add(bruto);
+                Polje("G", "G"); Polje("P", "P"); Polje("R", "R"); Polje("RR", "RR"); Polje("VRNP", "NHM (VRNP)");
+                Stanica("Otpravna", "Otpravna"); Stanica("Uputna", "Uputna"); Stanica("Izvozna", "Izvozna"); Stanica("Uvozna", "Uvozna");
+                Polje("Reon", "Rejon"); Polje("Primedba", "Primedba (do 100 znakova)"); Polje("RucKoc", "Ruč. koč."); Polje("RID", "RID broj"); Polje("Dokument", "Dokument (r62)");
+                var ok = new Button { Text = "Sačuvaj", DialogResult = DialogResult.OK, Width = 100 };
+                var odustani = new Button { Text = "Odustani", DialogResult = DialogResult.Cancel, Width = 100 };
+                t.Controls.Add(ok); t.Controls.Add(odustani);
+                f.Controls.Add(t); f.AcceptButton = ok; f.CancelButton = odustani;
+                var brojevi = new[] { "BrojOsovina", "Duzina", "Tara", "Neto", "G", "P", "R", "RR", "RucKoc" };
+                f.FormClosing += (s, e) =>
+                {
+                    if (f.DialogResult != DialogResult.OK) return;
+                    if (TmpTeretnicaRucno.IspravanBrojKola(tekst["BrojKola"].Text) == null) { MessageBox.Show(f, "Broj kola nije ispravan UIC broj (12 cifara, kontrolna cifra)."); e.Cancel = true; return; }
+                    foreach (var k in brojevi)
+                        if (tekst[k].Text.Trim().Length > 0 && !Br(tekst[k].Text).HasValue) { MessageBox.Show(f, "Polje „" + k + "“ nije broj."); e.Cancel = true; return; }
+                    foreach (var kv in stanica)
+                        if (kv.Value.Text.Trim().Length > 0 && kv.Value.SelectedValue == null) { MessageBox.Show(f, "Stanica „" + kv.Value.Text + "“ nije u šifarniku – izaberite je iz liste."); e.Cancel = true; return; }
+                    var upoz = TmpTeretnicaRucno.ProveraMasa(Br(tekst["Tara"].Text), Br(tekst["Neto"].Text), Br(bruto.Text));
+                    if (upoz != null && MessageBox.Show(f, upoz + "\n\nSačuvati ipak?", "Provera mase", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) e.Cancel = true;
+                };
+                if (f.ShowDialog(this) != DialogResult.OK) return;
+                var nove = new System.Collections.Generic.Dictionary<string, object>();
+                foreach (var kv in tekst)
+                    nove[kv.Key] = Array.IndexOf(brojevi, kv.Key) >= 0 ? (object)Br(kv.Value.Text) : kv.Value.Text.Trim();
+                // neto prazan, a uneti su bruto i tara – neto = bruto − tara
+                if (!Br(tekst["Neto"].Text).HasValue && Br(bruto.Text).HasValue && Br(tekst["Tara"].Text).HasValue) nove["Neto"] = Br(bruto.Text).Value - Br(tekst["Tara"].Text).Value;
+                foreach (var kv in stanica) nove[kv.Key] = kv.Value.SelectedValue == null || kv.Value.SelectedValue == DBNull.Value ? null : (object)Convert.ToInt32(kv.Value.SelectedValue);
+                string poruka = null;
+                if (EkranOP.Izvrsi(this, () => { using (var c = Db.Open()) poruka = TmpTeretnicaRucno.IzmeniStavku(c, id, nove, PlaniranjeDb.Korisnik); }))
+                {
+                    EkranOP.Poruka(this, poruka);
+                    var _ = Prikazi();
+                }
+            }
+        }
+
         private void DodeliPoslu()
         {
             int? ter = IzabranaTeretnica;

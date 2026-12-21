@@ -276,6 +276,8 @@ namespace Saobracaj.Tema.Controls
         public int MinDesne { get; set; } = Theme.Dp(340);
         public int MaxDesne { get; set; } = Theme.Dp(560);
         public int MinSirinaUporedo { get; set; } = Theme.Dp(900);
+        // v3.7.0 (APP, korisnik 21.12. 10:12): uspravna kartica levo umesto desno (širina i ponašanje isti)
+        public bool UspravnaLevo { get; set; }
 
         public KarticeLevoDesno(Control gornja, Control donja, Control desna)
         {
@@ -302,12 +304,15 @@ namespace Saobracaj.Tema.Controls
             }
             int desno = Math.Max(MinDesne, Math.Min(MaxDesne, (int)(sirina * UdeoDesne)));
             int levo = sirina - desno - Razmak;
+            // v3.7.0 (APP): UspravnaLevo – uspravna kartica (opšti podaci) u levom delu, dve vodoravne desno od nje
+            int xUspravne = UspravnaLevo ? 0 : levo + Razmak;
+            int xVodoravnih = UspravnaLevo ? desno + Razmak : 0;
             int h1 = ((IKartica)gornja).Rasporedi(levo);
-            gornja.SetBounds(0, 0, levo, h1);
+            gornja.SetBounds(xVodoravnih, 0, levo, h1);
             int h2 = ((IKartica)donja).Rasporedi(levo);
-            donja.SetBounds(0, h1 + Razmak, levo, h2);
+            donja.SetBounds(xVodoravnih, h1 + Razmak, levo, h2);
             int h3 = ((IKartica)desna).Rasporedi(desno);
-            desna.SetBounds(levo + Razmak, 0, desno, h3);
+            desna.SetBounds(xUspravne, 0, desno, h3);
             return Math.Max(h1 + Razmak + h2, h3);
         }
     }

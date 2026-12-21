@@ -44,7 +44,9 @@ namespace Saobracaj.Planiranje.Forme
             // v3.2.3 (C3): dokument iz kog je teretnica nastala (ili izabran na kartici „Dokumenti“) – iz foldera posla
             izbor.Dugmad(EkranOP.Dugme("Osveži", (s, e) => { var _ = Osvezi(); }), EkranOP.Dugme("Otvori dokument", (s, e) => OtvoriDokument()),
                 // v3.3.13 (APP1–APP3): ručne izmene teretnice agenta
-                EkranOP.Dugme("Obriši stavku", (s, e) => ObrisiStavku()), EkranOP.Dugme("Dodaj stavku", (s, e) => DodajStavku()), EkranOP.Dugme("Dodeli posao", (s, e) => DodeliPoslu()),
+                EkranOP.Dugme("Obriši stavku", (s, e) => ObrisiStavku()), EkranOP.Dugme("Dodaj stavku", (s, e) => DodajStavku()),
+                // v3.7.0 (APP): dopuna / ispravka postojeće stavke
+                EkranOP.Dugme("Izmeni stavku", (s, e) => IzmeniStavku()), EkranOP.Dugme("Dodeli posao", (s, e) => DodeliPoslu()),
                 // v3.3.14 (E): obrasci K-200 i KOL-65 iz teretnice agenta (prikaz u ReportViewer-u)
                 EkranOP.Dugme("Kreiraj K-200", (s, e) => KreirajObrazac(false)), EkranOP.Dugme("Kreiraj KOL-65", (s, e) => KreirajObrazac(true)));
             tabDokumenti.CellDoubleClick += (s, e) => { if (e.RowIndex >= 0) OtvoriDokument(); };

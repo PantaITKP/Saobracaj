@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Data.SqlClient;
@@ -184,6 +184,122 @@ namespace Saobracaj.Common
                 var upoz = job.HasValue ? PreracunajGrupu(c, tx, job.Value, grupa, korisnik, "dodata kola " + zapis) : "";
                 tx.Commit();
                 return "Dodata kola " + zapis + " kao poslednja stavka." + (drugi.Count > 0 ? " UPOZORENJE: ista kola su aktivna i u poslu " + string.Join(", ", drugi) + "." : "") + upoz;
+            }
+        }
+
+        /// <summary>v3.7.0 (APP): oznaka u istoriji po kojoj agent prepoznaje polje stavke koje je korisnik ručno izmenio: „ručno izmenjena stavka 37807819979-1: Tara – korisnik“.</summary>
+        public const string OznakaIzmenjena = "ručno izmenjena stavka ";
+
+        /// <summary>v3.7.0 (APP): polja stavke koja „Izmeni stavku“ menja (kolone planiranje.tmpTeretnicaStavke); RB se ne menja.</summary>
+        public static readonly string[] PoljaIzmene = { "BrojKola", "Serija", "BrojOsovina", "Duzina", "Tara", "Neto", "G", "P", "R", "RR", "VRNP",
+            "Otpravna", "Uputna", "Izvozna", "Uvozna", "Reon", "Primedba", "RucKoc", "RID", "Dokument" };
+
+        /// <summary>v3.7.0 (APP): najveća dužina teksta po koloni (Primedba 100 – prenosi se u dbo).</summary>
+        public static readonly IDictionary<string, int> DuzinaTeksta = new Dictionary<string, int>
+            { ["Serija"] = 40, ["VRNP"] = 40, ["Reon"] = 40, ["Primedba"] = 100, ["RID"] = 60, ["Dokument"] = 40 };
+
+        /// <summary>
+        /// v3.7.0 (APP): SQL uslov (aliasi s = stavka, t = teretnica, parametar @ozRucno = <see cref="OznakaIzmenjena"/>) – polje <paramref name="kolona"/> stavke je
+        /// korisnik ručno izmenio (u ovoj teretnici ili teretnici istog posla) – agent ga ne prepisuje.
+        /// </summary>
+        public static string SqlRucnoPolje(string kolona) =>
+            "EXISTS (SELECT 1 FROM planiranje.tmpJobsIstorija ri WHERE (ri.TeretnicaID = t.ID OR ri.JobID = t.JobID) AND ri.Razlog = 'RUCNO' AND ri.Kolona = '" + kolona
+            + "' AND ri.Napomena LIKE @ozRucno + s.BrojKola + ':%')";
+
+        /// <summary>v3.7.0 (APP): broj kola i kolona iz napomene „ručno izmenjena stavka 37807819979-1: Tara – korisnik“ (cifre bez crtice); null ako nije takva napomena.</summary>
+        public static bool RucnoIzmenjenoPolje(string napomena, out string kola, out string kolona)
+        {
+            kola = kolona = null;
+            var m = Regex.Match(napomena ?? "", "^" + Regex.Escape(OznakaIzmenjena) + @"([\d\s\-]{12,20}):\s*(\w+)");
+            if (!m.Success) return false;
+            var c = Regex.Replace(m.Groups[1].Value, @"\D", "");
+            if (c.Length != 12) return false;
+            kola = c; kolona = m.Groups[2].Value;
+            return true;
+        }
+
+        /// <summary>
+        /// v3.7.0 (APP): provera mase stavke – bruto = neto + tara uz ±0,5 %. Vraća null kada je u redu ili kada nisu poznate sve tri vrednosti, inače tekst upozorenja.
+        /// </summary>
+        public static string ProveraMasa(decimal? tara, decimal? neto, decimal? bruto)
+        {
+            if (!tara.HasValue || !neto.HasValue || !bruto.HasValue) return null;
+            var zbir = tara.Value + neto.Value;
+            var granica = 0.005m * Math.Max(Math.Abs(bruto.Value), Math.Abs(zbir));
+            if (Math.Abs(zbir - bruto.Value) <= granica) return null;
+            return "Bruto " + bruto.Value.ToString("0.###", CultureInfo.InvariantCulture) + " t ≠ neto + tara = " + zbir.ToString("0.###", CultureInfo.InvariantCulture)
+                   + " t (razlika veća od 0,5 %).";
+        }
+
+        /// <summary>v3.7.0 (APP): trenutne vrednosti stavke (sve kolone iz <see cref="PoljaIzmene"/>, ID, RB, BrojTeretnice, JobID, Grupa); null ako stavke nema.</summary>
+        public static DataRow UcitajStavku(SqlConnection c, int stavkaId)
+        {
+            var t = Tabela(c, null, "SELECT s.ID, s.RB, s.BrojTeretnice, " + string.Join(", ", PoljaIzmene.Select(k => "s." + k)) + ", t.JobID, t.Grupa " +
+                                    "FROM planiranje.tmpTeretnicaStavke s JOIN planiranje.tmpTeretnica t ON t.ID = s.BrojTeretnice WHERE s.ID = @id", "@id", stavkaId);
+            return t.Rows.Count == 0 ? null : t.Rows[0];
+        }
+
+        private static string Vrednost(object v)
+        {
+            if (v == null || v == DBNull.Value) return null;
+            if (v is decimal d) return d.ToString("0.###", CultureInfo.InvariantCulture);
+            if (v is int i) return i.ToString(CultureInfo.InvariantCulture);
+            var s = Convert.ToString(v, CultureInfo.InvariantCulture).Trim();
+            return s.Length == 0 ? null : s;
+        }
+
+        /// <summary>
+        /// v3.7.0 (APP, korisnik 21.12. 10:12 – „izmeni stavku, odnosno da se dopuni vec postojeca stavka“): menja polja postojeće stavke (RB ostaje).
+        /// Broj kola mora proći UIC kontrolnu cifru i ne sme već biti na teretnici; tekst se ne skraćuje (prekoračenje = greška). Svako promenjeno polje dobija red
+        /// istorije RUCNO „ručno izmenjena stavka X: Kolona“ (staro → novo) – agent ta polja tih kola posle ne prepisuje. Promenjen broj kola: stari broj se beleži kao
+        /// „ručno obrisana kola“ (agent ga ne vraća). Zbir grupe posla se preračunava. Vraća poruku za korisnika.
+        /// </summary>
+        public static string IzmeniStavku(SqlConnection c, int stavkaId, IDictionary<string, object> nove, string korisnik)
+        {
+            if (nove == null || nove.Count == 0) return "Nema izmena.";
+            foreach (var k in nove.Keys) if (!PoljaIzmene.Contains(k)) throw new ArgumentException("Polje „" + k + "“ se ne menja ovom izmenom.");
+            var vrednosti = new Dictionary<string, object>(nove);
+            if (vrednosti.TryGetValue("BrojKola", out var bk))
+            {
+                var cifre = IspravanBrojKola(Convert.ToString(bk));
+                if (cifre == null) throw new ArgumentException("Broj kola „" + bk + "“ nije ispravan UIC broj (12 cifara, kontrolna cifra).");
+                vrednosti["BrojKola"] = ZapisKola(cifre);
+            }
+            foreach (var kv in DuzinaTeksta)
+                if (vrednosti.TryGetValue(kv.Key, out var tv) && tv is string ts && ts.Trim().Length > kv.Value)
+                    throw new ArgumentException("Polje „" + kv.Key + "“ ima " + ts.Trim().Length + " znakova – najviše " + kv.Value + ".");
+            using (var tx = c.BeginTransaction())
+            {
+                var r = Tabela(c, tx, "SELECT s.ID, s.RB, s.BrojTeretnice, " + string.Join(", ", PoljaIzmene.Select(k => "s." + k)) + ", t.JobID, t.Grupa " +
+                                      "FROM planiranje.tmpTeretnicaStavke s JOIN planiranje.tmpTeretnica t ON t.ID = s.BrojTeretnice WHERE s.ID = @id", "@id", stavkaId);
+                if (r.Rows.Count == 0) { tx.Rollback(); return "Stavka više ne postoji."; }
+                var red = r.Rows[0];
+                int ter = Convert.ToInt32(red["BrojTeretnice"]);
+                int? job = red["JobID"] == DBNull.Value ? (int?)null : Convert.ToInt32(red["JobID"]);
+                int grupa = red["Grupa"] == DBNull.Value ? 1 : Convert.ToInt32(red["Grupa"]);
+                string staraKola = Convert.ToString(red["BrojKola"]);
+                var promene = vrednosti.Where(kv => Vrednost(red[kv.Key]) != Vrednost(kv.Value is string s0 ? s0.Trim() : kv.Value)).Select(kv => kv.Key).ToList();
+                if (promene.Count == 0) { tx.Rollback(); return "Nema izmena – vrednosti su iste."; }
+                string novaKola = promene.Contains("BrojKola") ? (string)vrednosti["BrojKola"] : staraKola;
+                if (promene.Contains("BrojKola") && Skalar(c, tx, "SELECT TOP 1 1 FROM planiranje.tmpTeretnicaStavke WHERE BrojTeretnice = @t AND ID <> @id AND REPLACE(BrojKola, '-', '') = @k",
+                        "@t", ter, "@id", stavkaId, "@k", novaKola.Replace("-", "")) != null)
+                { tx.Rollback(); return "Kola " + novaKola + " su već na ovoj teretnici – izmena nije sačuvana."; }
+                var arg = new List<object>();
+                foreach (var k in promene)
+                {
+                    var v = vrednosti[k] is string s1 ? (s1.Trim().Length == 0 ? null : s1.Trim()) : vrednosti[k];
+                    arg.Add("@" + k); arg.Add(v);
+                }
+                arg.AddRange(new object[] { "@id", stavkaId });
+                Izvrsi(c, tx, "UPDATE planiranje.tmpTeretnicaStavke SET " + string.Join(", ", promene.Select(k => k + " = @" + k)) + " WHERE ID = @id", arg.ToArray());
+                foreach (var k in promene)
+                    Istorija(c, tx, job, ter, k, Vrednost(red[k]), Vrednost(vrednosti[k] is string s2 ? s2.Trim() : vrednosti[k]), OznakaIzmenjena + novaKola + ": " + k + " (RB " + Convert.ToString(red["RB"]) + ")", korisnik);
+                if (promene.Contains("BrojKola"))
+                    Istorija(c, tx, job, ter, "BrojKola", staraKola, null, OznakaObrisana + staraKola + " (zamenjena ručno sa " + novaKola + ")", korisnik);
+                var upoz = job.HasValue ? PreracunajGrupu(c, tx, job.Value, grupa, korisnik, "izmenjena stavka " + novaKola) : "";
+                tx.Commit();
+                return "Izmenjena stavka RB " + Convert.ToString(red["RB"]) + " (" + novaKola + "): " + string.Join(", ", promene) + "."
+                       + (job.HasValue ? " Zbir grupe " + grupa + " posla " + job + " je preračunat." : "") + upoz;
             }
         }
 

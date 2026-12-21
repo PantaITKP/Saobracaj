@@ -108,7 +108,7 @@ namespace Saobracaj.Planiranje.Forme
         {
             var izgled = new IzgledForme(this, "Priprema / Porudžbine", "JOBS – agent CimProvera (test; ručni unos samo u privremene tabele)", null,
                 () => prikazanPosao.HasValue ? "#" + prikazanPosao.Value : "");
-            // v3.4.0 (P4): jedna kartica rasporeda – pravac 1 i pravac 2 (vodoravno) jedan ispod drugog levo, „Opšti podaci“ uspravno desno
+            // v3.4.0 (P4): jedna kartica rasporeda – pravac 1 i pravac 2 (vodoravno) jedan ispod drugog, „Opšti podaci“ uspravno (v3.7.0: levo)
             izgled.Mreza.MaxKolona = 1;
 
             // v3.3.7 (K2): ETA po pravcu umesto ETD na relaciji (kolona ETD ostaje u bazi, forma je više ne prikazuje); bez OP_931 – ETD kao ranije
@@ -167,7 +167,8 @@ namespace Saobracaj.Planiranje.Forme
             poljaRoba1.Kartica.BrojKolona = poljaRoba2.Kartica.BrojKolona = 4;
             // uža kolona ne sme da seče naziv u padajućoj listi: lista je šira od polja
             foreach (UredjivacReda u in SvaPolja) SiraLista(u.Kartica);
-            izgled.Mreza.Dodaj(new KarticeLevoDesno(poljaRoba1.Kartica, poljaRoba2.Kartica, poljaOpste.Kartica));
+            // v3.7.0 (APP, korisnik 21.12. 10:12): „Opšti podaci“ u levom delu, pravci 1 i 2 desno od njih
+            izgled.Mreza.Dodaj(new KarticeLevoDesno(poljaRoba1.Kartica, poljaRoba2.Kartica, poljaOpste.Kartica) { UspravnaLevo = true });
 
             // filteri koje tmp tabela podržava (period upisa, tekst, izvor, prazna polja) i dugmad „Osveži“ i „Otvori teretnicu“
             dtOd.Value = DateTime.Today.AddDays(-7); dtDo.Value = DateTime.Today;

@@ -2877,6 +2877,8 @@ GROUP BY t.ID, t.JobID ORDER BY COUNT(*) DESC, t.ID DESC";
                 var staro = Skalar("SELECT TOP 1 Uputna FROM planiranje.tmpTeretnicaStavke WHERE BrojTeretnice = @t AND BrojKola = @k", "@t", tid, "@k", k);
                 if (staro == null) continue;
                 if (staro is int si && si == uputna && Skalar("SELECT TOP 1 1 FROM planiranje.tmpJobsIstorija WHERE TeretnicaID = @t AND Kolona = 'Uputna' AND Napomena = @n", "@t", tid, "@n", UputnaSaSpiska + k) != null) continue;
+                // v3.7.0 (APP): ručno izmenjena uputna stavke ostaje
+                if (RucnoIzmenjenaPoljaStavki(tid, jobId).Contains(BrojKolaUic.Cifre(k) + "|Uputna")) continue;
                 Izvrsi("UPDATE planiranje.tmpTeretnicaStavke SET Uputna = @u, Uvozna = @u WHERE BrojTeretnice = @t AND BrojKola = @k", "@u", uputna, "@t", tid, "@k", k);
                 Istorija(jobId, tid, "Uputna", staro is DBNull ? null : Convert.ToString(staro, CultureInfo.InvariantCulture), uputna.ToString(CultureInfo.InvariantCulture), dokId, "SPISAK_KOLA", UputnaSaSpiska + k);
             }
@@ -3140,11 +3142,15 @@ OUTPUT INSERTED.ID VALUES (@j, @b, 1, 0, 0, 0, @kor, @nap, 0, @d, 1, @ks, @kp, @
                 // v3.6.0 (A17 N48, UID 4156 – isti „CIT23 010NISBAR26.xlsx“ kao 4116 → „nova verzija teretnice 7611 (izmena 18)“, a samo je popunjen prazan VRNP):
                 // ista kola, a izmene su samo popunjavanje praznih polja – primerak istog spiska, ne nova verzija (Verzija se ne povećava)
                 var samoPrazno = true;
+                // v3.7.0 (APP): polja stavki koja je korisnik ručno izmenio („Izmeni stavku“) nova verzija spiska ne prepisuje
+                var rucnaPolja = RucnoIzmenjenaPoljaStavki(tid.Value, jobId);
+                var rucnoZadrzano = 0;
                 foreach (var st in nove)
                 {
                     if (!stare.TryGetValue(st.BrojKola, out var red)) { DodajStavku(tid.Value, st, dokId); Istorija(jobId, tid, "BrojKola", null, st.BrojKola, dokId, "SPISAK_KOLA", "dodata kola"); izmena++; samoPrazno = false; continue; }
                     var kol = st.Kolone();
                     var raz = Uporedi(red, kol, kol.Keys);
+                    if (rucnaPolja.Count > 0) { var pre0 = raz.Count; raz = raz.Where(k => !rucnaPolja.Contains(BrojKolaUic.Cifre(st.BrojKola) + "|" + k)).ToList(); rucnoZadrzano += pre0 - raz.Count; }
                     // v3.3.5 (C2/C3): prazna ili nulta vrednost novog spiska nikad ne briše popunjenu taru, dužinu, seriju, osovine, NHM ni RID postojeće stavke
                     raz = raz.Where(k => !(NeBriseSe.Contains(k) && PraznaVrednost(kol[k]) && !PraznaVrednost(red[k]))).ToList();
                     // novija verzija ima prednost nad starijom; OCR skena ne gazi popunjenu vrednost iz Excel-a (izvor stavke = njen dokument)
@@ -3160,8 +3166,18 @@ OUTPUT INSERTED.ID VALUES (@j, @b, 1, 0, 0, 0, @kor, @nap, 0, @d, 1, @ks, @kp, @
                     foreach (var k in raz) Istorija(jobId, tid, k, Tekst(red[k]), Tekst(kol[k]), dokId, "SPISAK_KOLA", st.BrojKola);
                     izmena++;
                 }
+                if (rucnoZadrzano > 0)
+                    ishod.Interno.Add((jobId.HasValue ? "Posao " + jobId + ": " : "") + "spisak „" + System.IO.Path.GetFileName(d?.Fajl ?? "") + "“ – " + rucnoZadrzano
+                                      + " vrednosti stavki nije menjano jer ih je korisnik ručno izmenio (teretnica " + tid + "); proveriti.");
                 foreach (var kv in stare.Where(x => !nove.Any(n => n.BrojKola == x.Key)))
                 {
+                    // v3.7.0 (APP): ručno izmenjena stavka (npr. ispravljen broj kola) se ne briše novom verzijom spiska
+                    if (rucnaPolja.Any(p => p.StartsWith(BrojKolaUic.Cifre(kv.Key) + "|", StringComparison.Ordinal)))
+                    {
+                        ishod.Interno.Add((jobId.HasValue ? "Posao " + jobId + ": " : "") + "kola " + kv.Key + " (ručno izmenjena stavka) nisu na spisku „" + System.IO.Path.GetFileName(d?.Fajl ?? "")
+                                          + "“ – stavka ostaje (ručna izmena ima prednost); proveriti.");
+                        continue;
+                    }
                     Izvrsi("DELETE FROM planiranje.tmpTeretnicaStavke WHERE ID = @id", "@id", Convert.ToInt32(kv.Value["ID"]));
                     Istorija(jobId, tid, "BrojKola", kv.Key, null, dokId, "SPISAK_KOLA", "uklonjena kola");
                     izmena++; samoPrazno = false;
@@ -3583,11 +3599,14 @@ WHERE j.ID = @j AND n.Primljeno IS NOT NULL AND (s.ID IS NULL OR s.Primljeno IS 
         {
             int dopunjeno = 0, ispravljeno = 0;
             bool Prazno(object v) => v == null || v is DBNull || (v is decimal dv && dv == 0) || (v is string sv && sv.Length == 0);
+            // v3.7.0 (APP): polje koje je korisnik ručno ispraznio/izmenio se ne dopunjuje
+            var rucnaPolja = RucnoIzmenjenaPoljaStavki(tid, jobId);
             foreach (var st in nove)
             {
                 if (!stare.TryGetValue(st.BrojKola, out var red)) continue;
                 var kol = st.Kolone();
-                var raz = new[] { "Serija", "BrojOsovina", "Duzina", "Tara", "Neto", "VRNP", "RID" }.Where(k => red.ContainsKey(k) && Prazno(red[k]) && !Prazno(kol[k])).ToList();
+                var raz = new[] { "Serija", "BrojOsovina", "Duzina", "Tara", "Neto", "VRNP", "RID" }.Where(k => red.ContainsKey(k) && Prazno(red[k]) && !Prazno(kol[k])
+                                                                                                              && !rucnaPolja.Contains(BrojKolaUic.Cifre(st.BrojKola) + "|" + k)).ToList();
                 if (raz.Count == 0) continue;
                 var arg = new List<object>();
                 foreach (var k in raz) { arg.Add("@" + k); arg.Add(Db(kol[k])); }
@@ -3743,6 +3762,22 @@ WHERE t.JobID = @j AND ISNULL(t.Zamenjena, 0) = 0 AND s.Duzina > 0", "@j", jobId
         }
 
         /// <summary>v3.3.13 (APP1): broj kola (12 cifara) iz napomene istorije „ručno obrisana kola 37807819979-1 (RB 3) – korisnik“; null ako nije takva napomena.</summary>
+        /// <summary>
+        /// v3.7.0 (APP „Izmeni stavku“): polja stavki koja je korisnik ručno izmenio (istorija RUCNO „ručno izmenjena stavka X: Kolona“) u ovoj teretnici ili teretnici
+        /// istog posla – ključ „cifre kola|Kolona“. Agent ta polja ne prepisuje (granica 5).
+        /// </summary>
+        private HashSet<string> RucnoIzmenjenaPoljaStavki(int tid, int? jobId)
+        {
+            var nap = Kolona("SELECT Napomena FROM planiranje.tmpJobsIstorija WHERE Razlog = 'RUCNO' AND Napomena LIKE @n AND (TeretnicaID = @t OR JobID = @j)",
+                "@n", Saobracaj.Common.TmpTeretnicaRucno.OznakaIzmenjena + "%", "@t", tid, "@j", (object)jobId ?? -1);
+            return KljuceviRucnihPolja(nap);
+        }
+
+        /// <summary>v3.7.0 (APP): čista funkcija – ključevi „cifre kola|Kolona“ iz napomena istorije (test V370App).</summary>
+        internal static HashSet<string> KljuceviRucnihPolja(IEnumerable<string> napomene) =>
+            new HashSet<string>((napomene ?? Enumerable.Empty<string>())
+                .Select(n => Saobracaj.Common.TmpTeretnicaRucno.RucnoIzmenjenoPolje(n, out var kola, out var kolona) ? kola + "|" + kolona : null).Where(x => x != null), StringComparer.OrdinalIgnoreCase);
+
         internal static string KoloRucnoObrisano(string napomena)
         {
             var mm = System.Text.RegularExpressions.Regex.Match(napomena ?? "", "^" + System.Text.RegularExpressions.Regex.Escape(Saobracaj.Common.TmpTeretnicaRucno.OznakaObrisana) + @"([\d\s\-]{12,20})");
@@ -3790,23 +3825,27 @@ VALUES (@rb, @t, @bk, @s, @o, @du, @ta, @ne, 0, 0, 0, 0, 0, @v, @rid, @pr, 0, 0,
                 j.TryGetValue("StanjeGrupe1", out var sg1) ? sg1 as string : null, j.TryGetValue("StanjeGrupe2", out var sg2) ? sg2 as string : null, I("Stanica1ID"), I("Stanica2ID"), I("Stanica3ID"));
             // code-review 3.3.10 (C1): grupa 2 spojenog tranzita je povratak – izvozna/uputna/uvozna stavki su stanice lista povratka (upisane pre spajanja);
             // prazne se popunjavaju obrnuto od posla (otpravna povratka = uputna prvog prolaza)
+            // v3.7.0 (APP): polje stavke koje je korisnik ručno izmenio („Izmeni stavku“) se ne prepisuje stanicama posla
+            string R(string kolona) => Saobracaj.Common.TmpTeretnicaRucno.SqlRucnoPolje(kolona);
             var povratakTranzita = PovratakTranzitaStavke(g0 == null || g0 is DBNull ? (int?)null : Convert.ToInt32(g0), j.TryGetValue("VrstaPosla", out var vp2) ? vp2 as string : null);
             if (povratakTranzita)
             {
                 Izvrsi(@"UPDATE planiranje.tmpTeretnica SET StanicaOd = @od, StanicaDo = @do WHERE ID = @t;
-UPDATE s SET Otpravna = @od, Izvozna = ISNULL(s.Izvozna, j.UputnaID), Uputna = ISNULL(s.Uputna, COALESCE(j.OtpravnaID, @do)), Uvozna = ISNULL(s.Uvozna, j.OtpravnaID),
+UPDATE s SET Otpravna = CASE WHEN " + R("Otpravna") + @" THEN s.Otpravna ELSE @od END, Izvozna = ISNULL(s.Izvozna, j.UputnaID), Uputna = ISNULL(s.Uputna, COALESCE(j.OtpravnaID, @do)), Uvozna = ISNULL(s.Uvozna, j.OtpravnaID),
     Dokument = ISNULL(s.Dokument, @dok), VRNP = ISNULL(s.VRNP, @nhm)
 FROM planiranje.tmpTeretnicaStavke s JOIN planiranje.tmpTeretnica t ON t.ID = s.BrojTeretnice JOIN planiranje.tmpJobs j ON j.ID = t.JobID
-WHERE t.ID = @t;", "@t", tid, "@od", (object)od ?? DBNull.Value, "@do", (object)@do ?? DBNull.Value, "@dok", otp.Success ? (object)otp.Groups[1].Value : DBNull.Value, "@nhm", nhm.Length > 0 ? (object)nhm : DBNull.Value);
+WHERE t.ID = @t;", "@ozRucno", Saobracaj.Common.TmpTeretnicaRucno.OznakaIzmenjena, "@t", tid, "@od", (object)od ?? DBNull.Value, "@do", (object)@do ?? DBNull.Value, "@dok", otp.Success ? (object)otp.Groups[1].Value : DBNull.Value, "@nhm", nhm.Length > 0 ? (object)nhm : DBNull.Value);
             }
             else
             Izvrsi(@"UPDATE planiranje.tmpTeretnica SET StanicaOd = @od, StanicaDo = @do WHERE ID = @t;
-UPDATE s SET Otpravna = @od, Uputna = CASE WHEN up.BrojKola IS NOT NULL AND s.Uputna IS NOT NULL THEN s.Uputna ELSE COALESCE(@upSp, j.UputnaID, @do) END, Izvozna = j.OtpravnaID,
-    Uvozna = CASE WHEN up.BrojKola IS NOT NULL AND s.Uputna IS NOT NULL THEN s.Uputna ELSE COALESCE(@upSp, j.UputnaID) END, Dokument = ISNULL(s.Dokument, @dok), VRNP = ISNULL(s.VRNP, @nhm)
+UPDATE s SET Otpravna = CASE WHEN " + R("Otpravna") + @" THEN s.Otpravna ELSE @od END,
+    Uputna = CASE WHEN " + R("Uputna") + @" THEN s.Uputna WHEN up.BrojKola IS NOT NULL AND s.Uputna IS NOT NULL THEN s.Uputna ELSE COALESCE(@upSp, j.UputnaID, @do) END,
+    Izvozna = CASE WHEN " + R("Izvozna") + @" THEN s.Izvozna ELSE j.OtpravnaID END,
+    Uvozna = CASE WHEN " + R("Uvozna") + @" THEN s.Uvozna WHEN up.BrojKola IS NOT NULL AND s.Uputna IS NOT NULL THEN s.Uputna ELSE COALESCE(@upSp, j.UputnaID) END, Dokument = ISNULL(s.Dokument, @dok), VRNP = ISNULL(s.VRNP, @nhm)
 FROM planiranje.tmpTeretnicaStavke s JOIN planiranje.tmpTeretnica t ON t.ID = s.BrojTeretnice JOIN planiranje.tmpJobs j ON j.ID = t.JobID
 OUTER APPLY (SELECT TOP 1 s.BrojKola AS BrojKola FROM planiranje.tmpJobsIstorija i WHERE i.TeretnicaID = t.ID AND i.Kolona = 'Uputna' AND i.Napomena = @usp + s.BrojKola) up
 WHERE t.ID = @t;",
-                "@usp", UputnaSaSpiska,
+                "@usp", UputnaSaSpiska, "@ozRucno", Saobracaj.Common.TmpTeretnicaRucno.OznakaIzmenjena,
                 "@t", tid, "@upSp", uputnaSpiska.TryGetValue(tid, out var upSpisak) ? (object)upSpisak : DBNull.Value, "@od", (object)od ?? DBNull.Value, "@do", (object)@do ?? DBNull.Value, "@dok", otp.Success ? (object)otp.Groups[1].Value : DBNull.Value, "@nhm", nhm.Length > 0 ? (object)nhm : DBNull.Value);
             DokumentPoKolima(jobId, tid, otp.Success ? otp.Groups[1].Value : null);
             RidPoKolima(jobId, tid, j, g0 == null || g0 is DBNull ? (int?)null : Convert.ToInt32(g0));
