@@ -411,7 +411,7 @@ namespace Saobracaj.Agent.CimProvera
                 var pocetakProvere = DateTime.Now;
                 // v3.0.3: grupe NHM iz tarife (tmpNHM) pre prve provere – vrsta dokumenta ne računa nepostojeću šifru (OCR šum) kao znak
                 if (Pravila.Provere.NhmGrupe == null && cfg.UpisUBazu && !dryRun && !string.IsNullOrEmpty(cfg.Konekcija))
-                    try { Upis = Upis ?? new Baza.UpisUBazu(cfg.Konekcija, log, pravila.Kp) { Izvor = cfg.IzvorUpisa, PriloziFolder = cfg.PriloziFolder, PosaoIzNajave = cfg.PosaoIzNajave, PosaoIzPlana = cfg.PosaoIzPlana }; Upis.UcitajSifarnike(); }
+                    try { Upis = Upis ?? new Baza.UpisUBazu(cfg.Konekcija, log, pravila.Kp) { Izvor = cfg.IzvorUpisa, FolderStanja = cfg.StanjeFolder, PriloziFolder = cfg.PriloziFolder, PosaoIzNajave = cfg.PosaoIzNajave, PosaoIzPlana = cfg.PosaoIzPlana }; Upis.UcitajSifarnike(); }
                     catch (Exception ex) { log.Upozorenje("Šifarnici nisu učitani pre provere (NHM tarifa): " + ex.Message); }
                 // v3.3.6 (A3): bezbedni režim – prilog pri kom je proces pao u ranijem pokušaju se preskače; prilog koji se čita upisuje se u stanje pre OCR-a
                 obrada.PreskociPriloge = new HashSet<string>(ps?.PriloziPad ?? new List<string>());
@@ -581,7 +581,7 @@ namespace Saobracaj.Agent.CimProvera
             {
                 try
                 {
-                    Upis = Upis ?? new Baza.UpisUBazu(cfg.Konekcija, log, pravila.Kp) { Izvor = cfg.IzvorUpisa, PriloziFolder = cfg.PriloziFolder, PosaoIzNajave = cfg.PosaoIzNajave, PosaoIzPlana = cfg.PosaoIzPlana };
+                    Upis = Upis ?? new Baza.UpisUBazu(cfg.Konekcija, log, pravila.Kp) { Izvor = cfg.IzvorUpisa, FolderStanja = cfg.StanjeFolder, PriloziFolder = cfg.PriloziFolder, PosaoIzNajave = cfg.PosaoIzNajave, PosaoIzPlana = cfg.PosaoIzPlana };
                     var ishod = Upis.Upisi(new Baza.MailZaUpis
                     {
                         MessageId = m.MessageId ?? "", Uid = uid, Sanduce = cfg.Nalog + "|" + folder, Posiljalac = m.From.Mailboxes.FirstOrDefault()?.Address ?? "",

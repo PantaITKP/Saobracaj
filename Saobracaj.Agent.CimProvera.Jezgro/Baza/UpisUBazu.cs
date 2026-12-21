@@ -323,6 +323,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 // v3.3.9 (A, N1): najava u tekstu maila bez priloga otvara / menja posao iz najave
                 if (m.Prilozi.Count == 0) UpisiNajave(m, new List<Dokument>(), _ => null, ishod);
                 UpisiDogadjaje(m, ishod);
+                DogadjajiNiti(m, ishod);
                 return;
             }
             var dokumenti = r.Dokumenti.Where(d => !d.IzDosijea).ToList();
@@ -843,6 +844,8 @@ AND Kreirano >= DATEADD(day, -@dana, SYSDATETIME())" + Iz(), "@j", id, "@v", p.B
 
             // 5. v3.0 (2.10): događaji iz teksta maila
             UpisiDogadjaje(m, ishod);
+            // v3.7.0 (C2): nevezani događaji čekaju nit; posao ovog maila vezuje čekajuće događaje iste niti
+            DogadjajiNiti(m, ishod);
         }
 
         /// <summary>
@@ -1057,10 +1060,12 @@ FROM planiranje.tmpTeretnicaStavke s JOIN planiranje.tmpTeretnica t ON t.ID = s.
                     var grupaDog = jobId.HasValue && grupaDokumenata.TryGetValue(jobId.Value, out var gd) && gd > 0 ? (object)(byte)gd : DBNull.Value;
                     var saGrupom = ImaKolonu("tmpJobsDogadjaj", "Grupa");
                     var (tipB, vrednostB) = TipZaBazu(d);
-                    Izvrsi(@"INSERT planiranje.tmpJobsDogadjaj (JobID, DokumentID, Tip, MestoID, MestoTekst, Vreme, VremeTekst, VremenskaZona, Vrednost, Recenica, Jezik, Pouzdanost" + (saGrupom ? ", Grupa" : "") + @")
-VALUES (@j, @d, @t, @mid, @m, @vr, @vt, @z, @v, @r, @jez, @p" + (saGrupom ? ", @g" : "") + ")", "@j", (object)jobId ?? DBNull.Value, "@d", (object)dokId ?? DBNull.Value, "@t", tipB,
+                    // v3.7.0 (C2): ID događaja bez posla – čeka posao svoje niti (DogadjajiNiti)
+                    var noviDog = Skalar(@"INSERT planiranje.tmpJobsDogadjaj (JobID, DokumentID, Tip, MestoID, MestoTekst, Vreme, VremeTekst, VremenskaZona, Vrednost, Recenica, Jezik, Pouzdanost" + (saGrupom ? ", Grupa" : "") + @")
+OUTPUT INSERTED.ID VALUES (@j, @d, @t, @mid, @m, @vr, @vt, @z, @v, @r, @jez, @p" + (saGrupom ? ", @g" : "") + ")", "@j", (object)jobId ?? DBNull.Value, "@d", (object)dokId ?? DBNull.Value, "@t", tipB,
                         "@mid", (object)d.MestoID ?? DBNull.Value, "@m", N(d.MestoTekst, 200), "@vr", d.Vreme.HasValue ? (object)d.Vreme.Value.DateTime : DBNull.Value,
                         "@vt", N(d.VremeTekst, 100), "@z", N(d.VremenskaZona, 10), "@v", N(vrednostB, 200), "@r", N(d.Recenica, 1000), "@jez", N(d.Jezik, 5), "@p", (byte)Math.Max(0, Math.Min(100, d.Pouzdanost)), "@g", grupaDog);
+                    if (jobId == null && noviDog != null && !(noviDog is DBNull)) nevezaniDogadjajiMaila.Add(Convert.ToInt32(noviDog));
                     upisano++;
                     // v3.3.7 (K2): ETA po pravcu – ETA1 (dolazak) / ETA2 (odlazak), po srpskom vremenu; noviji mail važi, istorija „staro → novo“
                     if (tipB == "ETA" && jobId.HasValue && d.Vreme.HasValue) EtaPravca(jobId.Value, grupaDog is byte gb ? gb : (int?)null, d, dokId, ishod, m.Primljeno);

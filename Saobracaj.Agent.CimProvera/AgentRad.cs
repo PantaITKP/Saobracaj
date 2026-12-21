@@ -431,7 +431,7 @@ namespace Saobracaj.Agent.CimProvera
                 if (cfg.UpisUBazu && !string.IsNullOrEmpty(cfg.Konekcija) && stanje.SmeUpozorenje("nocna-parovi", 20))
                     try
                     {
-                        var up = new Baza.UpisUBazu(cfg.Konekcija, log, null) { Izvor = cfg.IzvorUpisa, PriloziFolder = cfg.PriloziFolder };
+                        var up = new Baza.UpisUBazu(cfg.Konekcija, log, null) { Izvor = cfg.IzvorUpisa, FolderStanja = cfg.StanjeFolder, PriloziFolder = cfg.PriloziFolder };
                         var iu = up.ProveriSveParove();
                         // v3.3.8 (A5): ceo tekst svakog spajanja i predloga – jedan izvor (isti spisak u logu i u dnevnom sažetku), bez odsecanja
                         var detalji = iu.SpajanjaParova.Select(x => "SPOJENO " + x).Concat(iu.Interno).Distinct().ToList();
