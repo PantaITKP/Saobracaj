@@ -781,6 +781,8 @@ AND Kreirano >= DATEADD(day, -@dana, SYSDATETIME())" + Iz(), "@j", id, "@v", p.B
                         var stavki = Skalar("SELECT COUNT(*) FROM planiranje.tmpTeretnicaStavke s JOIN planiranje.tmpTeretnica t ON t.ID = s.BrojTeretnice WHERE t.JobID = @j AND ISNULL(t.Zamenjena, 0) = 0 AND ISNULL(t.Grupa, @g) = @g AND ISNULL(s.Otkacena, 0) = 0", "@j", j, "@g", (byte)g);
                         // v3.3.10 (C3, #14): pri upisu teretnice – ista kola aktivna i u drugom otvorenom poslu iste grupe → INTERNO (upis se ne briše; #144 premešta kada list nosi kola)
                         // v3.4.0 (A3, O7): odlazak drugog posla pre dolaska ovog posla je raniji obrt (6315 / 3211) – nije „ista kola u dva posla“
+                        // v3.7.0 (C1, N50 8648 → 8650): spisak ovog posla obuhvata SVA kola drugog svežeg posla iste otpravne i Stanica2 – deo istog voza (drugi list) → pripaja se
+                        if (stavki is int nd0 && nd0 >= 2) PripojiDeoVoza(j, g, ishod);
                         if (stavki is int nc && nc >= 2 && KolaUTrecemPoslu(new[] { j }, g, KolaGrupePosla(j, g).ToList(), g == 2 ? DatumGrupePosla(j, 1) : null) is string dva)
                             ishod.Interno.Add(PorukaKolaUDvaPosla(j, g, dva));
                         // v3.3.7 (V4, 3476 / 2611 UID 2688): grupa je STIGLA, a nema ni masa ni spiska kola – INTERNO (čeka CIT 23)

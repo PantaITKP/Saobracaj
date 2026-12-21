@@ -446,6 +446,21 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                             rez.Add(s);
                             continue;
                         }
+                        // v3.7.0 (A3, R-L622 – UID 4245: pet skenova faktura/sertifikata, 72 str. punim OCR-om = 20 min, 6454.pdf prekinut): u skenu čija prva strana
+                        // nije tovarni list, spisak, CIT 7 ni najava, prateća strana (faktura, sertifikat, ostalo) se samo razvrstava brzim čitanjem (odluka 2.12.)
+                        var prva = rez.FirstOrDefault(x => x.Broj == 1);
+                        if (brzo != null && brzo.Count >= 30 && ukupnoStrana >= 5 && prva != null && prva.Reci.Count > 0
+                            && !LiciNaListIliSpisak(prva.Reci, brojSidara) && !LiciNaCit7IliNajavu(prva.Reci)
+                            && !LiciNaListIliSpisak(brzo, brojSidara) && !LiciNaCit7IliNajavu(brzo))
+                        {
+                            s.Reci = brzo; s.Izvor = IzvorTeksta.Ocr; s.Ugao = ocr.PoslednjiUgao;
+                            s.Napomena = "prateća strana (prilog bez tovarnog lista na prvoj strani) – brzo čitanje 110 dpi, bez punog OCR-a (v3.7.0 A3)";
+                            kopijaBroja = null;
+                            PdfCrtac.ZapamtiUgao(pdf, page.Number, s.Ugao);
+                            carinskihZaredom = 0;
+                            rez.Add(s);
+                            continue;
+                        }
                     }
                     if (slika != null && ocr != null)
                     {
@@ -544,6 +559,11 @@ namespace Saobracaj.Agent.CimProvera.Citanje
 
         /// <summary>v3.3.2 (H1): strana liči na carinski dokument (bar tri carinske reči / MRN).</summary>
         internal static bool LiciNaCarinsku(List<Rec> reci) => CarinskeReci.Matches(string.Join(" ", reci.Select(r => r.T))).Count >= 3;
+
+        /// <summary>v3.7.0 (A3): strana liči na CIT 7 (naknadni nalog) ili najavu voza – čita se punim OCR-om.</summary>
+        internal static bool LiciNaCit7IliNajavu(List<Rec> reci) =>
+            System.Text.RegularExpressions.Regex.IsMatch(string.Join(" ", reci.Select(r => r.T)),
+                @"(?i)\b(cit\s*7|nachtr[äa]gliche|naknadn\w*\s+nalog|subsequent\s+order|najav\w*|avis\w*|announcement|ank[üu]ndigung|zg[łl]oszeni\w*|vagon\w*|wagon\w*|waggon\w*|wag[oó]n\w*)\b");
 
         /// <summary>v3.3.2 (H1): strana liči na tovarni list (natpisi rubrika, obrazac) ili spisak kola (bar dva broja kola sa ispravnom kontrolnom cifrom).</summary>
         internal static bool LiciNaListIliSpisak(List<Rec> reci, Func<IEnumerable<Rec>, int> brojSidara)

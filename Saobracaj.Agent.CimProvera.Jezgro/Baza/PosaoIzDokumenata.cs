@@ -1144,9 +1144,15 @@ namespace Saobracaj.Agent.CimProvera.Baza
             if (cif.Length >= 8 && !Regex.IsMatch(oznaka, @"\p{L}")) return "broj bez slova (PIB / matični broj)";
             var bezCifara = !Regex.IsMatch(oznaka, @"\d");
             if (bezCifara && Regex.IsMatch(oznaka.Trim(), @"(?i)^(ref|реф|absend|odes[ií]l|exp[ée]d|r[ée]f[ée]renc)\p{L}*\.?$")) return "natpis obrasca";
+            // v3.7.0 (A5): „exRuSz008/26“, „ex SDEE17“ – oznaka prethodnog voza (ex + oznaka serije/voza), ne OCR šum
+            if (OznakaPrethodnogVoza(oznaka)) return "oznaka prethodnog voza";
             if (Citljivost.Smisao(oznaka) < Citljivost.PragSmisla) return "OCR šum";
             return null;
         }
+
+        /// <summary>v3.7.0 (A5): „ex“ + oznaka voza ili serije (slova i cifre, opciono „/yy“).</summary>
+        internal static bool OznakaPrethodnogVoza(string oznaka) =>
+            Regex.IsMatch((oznaka ?? "").Trim(), @"(?i)^ex[\s.:\-]*(?=[\p{L}\d]*\d)[\p{L}\d]{2,12}(?:[/\-]\d{2,4})?$");
 
         /// <summary>v3.2.5 (B): obične reči koje stoje u r8 umesto reference (prazna kola, uputa na spisak, natpis).</summary>
         private static readonly Regex ObicnaRecReference = new Regex(@"(?i)^(empty|leere?|prazn[aieo]?|prazna kola|wagon\s*-?\s*lists?|wagonlists?|wagenlisten?|siehe|see|vidi|vidjeti|attached|anbei|beiliegend|prilog|u prilogu|beilage|lista? kola|spisak|total|ukupno|keine|none|n/?a|nema)$", RegexOptions.Compiled);

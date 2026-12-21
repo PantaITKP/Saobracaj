@@ -326,6 +326,10 @@ namespace Saobracaj.Agent.CimProvera
               .V("parova poslova istog obrta", obrt.Select(x => (x.a, x.b)).Distinct().Count(), obrtJ.Select(x => (x.a, x.b)).Distinct().Count())
               .V("parova istog obrta koje je korisnik razdvojio (OdbijeniParovi)", odbijeni5.Count, null);
             m5.Primeri.AddRange(odbijeni5.Select(x => "razdvojio korisnik (OdbijeniParovi): poslovi " + x.a + " i " + x.b));
+            // v3.7.0 (A4): parovi poslova sa istim kolima kod kojih postoji dokaz međuobrta (nisu par istog obrta) – posebno, nisu greška
+            var obrtParovi = obrtSvi.Select(x => (Math.Min(x.a, x.b), Math.Max(x.a, x.b))).Distinct().ToList();
+            var dokaz5 = parovi5.Where(x => !obrtParovi.Contains((Math.Min(x.a, x.b), Math.Max(x.a, x.b)))).ToList();
+            m5.V("parova sa dokazom međuobrta (posebno, nisu greška)", dokaz5.Count, dokaz5.Count(x => novi.Contains(x.a) || novi.Contains(x.b)));
             m5.Napomena += "; istog obrta (v3.6.0): ista grupa, između datuma dve teretnice nema teretnice suprotnog smera sa tim kolima – cilj 0";
             m5.Primeri.AddRange(obrt.Select(x => (x.a, x.b, x.g, n: x.kola.Count)).Distinct().Take(10).Select(x => "istog obrta: poslovi " + x.a + " i " + x.b + " (grupa " + x.g + ", " + x.n + " kola)"));
             m5.Primeri.AddRange(kolaPoslova.OrderByDescending(x => x.poslovi.Count).ThenBy(x => x.kola, StringComparer.Ordinal).Take(10).Select(x => "kola " + x.kola + ": poslovi " + string.Join(", ", x.poslovi)));
@@ -368,7 +372,13 @@ namespace Saobracaj.Agent.CimProvera
             var dupObrt = dupl.Where(x => obrt80.Contains((x.a, x.b)) || obrt80.Contains((x.b, x.a))).ToList();
             m9.V("parova duplikata istog obrta", dupObrt.Count, dupObrt.Count(x => novi.Contains(x.a) || novi.Contains(x.b)))
               .V("od toga razdvojio korisnik (OdbijeniParovi)", dupl.Count(x => Pravila.PragoviSigurnosti.OdbijenPar(x.a, x.b)), null);
-            m9.Napomena += "; istog obrta (v3.6.0): između dve grupe nema teretnice suprotnog smera sa istim kolima";
+            // v3.7.0 (A4): parovi sa dokazom međuobrta (teretnica suprotnog smera istih kola između) i parovi koje je korisnik razdvojio vode se posebno;
+            // cilj („bez dokaza međuobrta“) se računa bez njih
+            var saDokazom = dupl.Where(x => !dupObrt.Contains(x)).ToList();
+            var cilj9 = dupObrt.Where(x => !Pravila.PragoviSigurnosti.OdbijenPar(x.a, x.b)).ToList();
+            m9.V("parova sa dokazom međuobrta (posebno, nisu greška)", saDokazom.Count, saDokazom.Count(x => novi.Contains(x.a) || novi.Contains(x.b)))
+              .V("parova duplikata bez dokaza međuobrta (cilj)", cilj9.Count, cilj9.Count(x => novi.Contains(x.a) || novi.Contains(x.b)));
+            m9.Napomena += "; istog obrta (v3.6.0): između dve grupe nema teretnice suprotnog smera sa istim kolima; cilj (v3.7.0 A4) bez parova sa dokazom međuobrta i bez OdbijeniParovi";
             m9.Primeri.AddRange(dupl.Where(x => !dupObrt.Contains(x)).Take(15).Select(x => "različit obrt (nije duplikat istog obrta): " + x.a + " i " + x.b));
             rez.Add(m9);
             return rez;

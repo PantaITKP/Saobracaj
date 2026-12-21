@@ -41,7 +41,7 @@ BEGIN RAISERROR('OP_935: nad kolonom postoji indeks – skripta se ne izvršava.
 
 BEGIN TRANSACTION;
 
-DECLARE @t sysname, @c sysname, @n varchar(3), @sql nvarchar(max), @broj int = 0;
+DECLARE @t sysname, @c sysname, @n varchar(8), @sql nvarchar(max), @broj int = 0;   -- v3.7.0 (A10, R-L618): varchar(3) je skracivao 'NULL' na 'NUL' (Msg 515)
 DECLARE k CURSOR LOCAL FAST_FORWARD FOR
     SELECT c.TABLE_NAME, c.COLUMN_NAME, CASE c.IS_NULLABLE WHEN 'YES' THEN 'NULL' ELSE 'NOT' END
     FROM INFORMATION_SCHEMA.COLUMNS c JOIN @k k ON k.Tabela = c.TABLE_NAME AND k.Kolona = c.COLUMN_NAME

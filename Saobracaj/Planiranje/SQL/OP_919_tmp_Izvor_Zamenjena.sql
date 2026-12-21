@@ -35,7 +35,7 @@ BEGIN
 END
 GO
 /* ---------------------------------------------------------------- 1. kolona Izvor */
-DECLARE @PostojeciSu varchar(5);
+DECLARE @PostojeciSu varchar(10);   -- v3.7.0 (A10, R1): sirina za 'Provera' (7)
 SET @PostojeciSu = 'Alat';   -- izvor postojećih redova (vidi zaglavlje); 'Agent' ako je agent pisao posle poslednjeg brisanja
 
 DECLARE @t sysname, @sql nvarchar(max);

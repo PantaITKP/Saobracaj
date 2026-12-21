@@ -1494,6 +1494,14 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
                 id = idM; veza = "ista relacija, broj kola i mase (bruto/neto/tara) kao posao " + idM + " – ista pošiljka (v3.6.0 A13)";
                 ishod.Interno.Add("Tovarni list " + glavni0.Oznaka + ": ključ pošiljke se razlikuje, a relacija, broj kola i sve tri mase su iste kao kod posla " + idM + " – nova verzija tog posla, nov posao nije otvoren (v3.6.0 A13).");
             }
+            // v3.7.0 (C1, N50 8549/8650): jedna funkcija identiteta voza (kola, r62, oznaka voza, relacija, mase, nit, ID najave; veto: drugi obrt, suprotan smer, > 45 dana)
+            // (posao sa drugim stanicama grupe – A4 3.3.0 – nikad: drugi tovarni list)
+            if (id == null && !(glavni0.P.VrstaLista == "TRANZIT") && PosaoIstogIdentiteta(voz, glavni0, smer, m, kolaVozaN, ishod) is int idI)
+            {
+                if (DrugeStanice(idI, glavni0, smer, true) is string drugeI)
+                    ishod.Interno.Add("Tovarni list " + glavni0.Oznaka + ": isti identitet voza kao posao " + idI + ", ali druge stanice (" + drugeI + ") – nov posao, proveriti (v3.7.0 C1).");
+                else { id = idI; veza = "isti identitet voza kao posao " + idI + " (v3.7.0 C1)"; }
+            }
             if (!izNajave && id.HasValue && PosaoIzNajave && !parGrupa && Skalar("SELECT COUNT(*) FROM planiranje.tmpJobs WHERE ID = @j AND StanjeGrupe" + smer + " = @s AND Napomena LIKE @n", "@j", id.Value, "@s", StanjeNajavljeno, "@n", "%" + NapomenaIzNajave + "%") is int nNaj && nNaj > 0)
                 Istorija(id.Value, null, "StanjeGrupe" + smer, StanjeNajavljeno, "STIGLA", glavni0.DokId, "DOGADJAJ", PodaciPosla.Skrati("NAJAVA → dokument " + glavni0.Oznaka + " (UID " + m.Uid + ", " + veza + ")", 400));
             var povratak = false;   // v3.2: povratak praznih je grupa 2 (odlazak) – zaglavlje se ne gazi kroz parGrupa

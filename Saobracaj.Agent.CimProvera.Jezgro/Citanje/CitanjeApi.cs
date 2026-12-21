@@ -251,6 +251,47 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             }
         }
 
+        /// <summary>v3.7.0 (A2): najveća strana slike koja se šalje API-ju (granica API-ja je 8000 px).</summary>
+        internal const int MaxStranaPx = 7800;
+
+        /// <summary>
+        /// v3.7.0 (A2, R-L619, N55 4294): slika čija je duža strana > MaxStranaPx se srazmerno smanjuje (isti format: JPEG ostaje JPEG, inače PNG).
+        /// Vraća isti niz kada smanjenje nije potrebno ili slika nije čitljiva.
+        /// </summary>
+        internal static byte[] SmanjiZaApi(byte[] slika)
+        {
+            if (slika == null || slika.Length == 0) return slika;
+            try
+            {
+                using (var ms = new MemoryStream(slika))
+                using (var izvor = System.Drawing.Image.FromStream(ms, false, false))
+                {
+                    var duza = Math.Max(izvor.Width, izvor.Height);
+                    if (duza <= MaxStranaPx) return slika;
+                    var k = (double)MaxStranaPx / duza;
+                    var w = Math.Max(1, (int)Math.Floor(izvor.Width * k));
+                    var h = Math.Max(1, (int)Math.Floor(izvor.Height * k));
+                    using (var bmp = new System.Drawing.Bitmap(w, h))
+                    {
+                        bmp.SetResolution(izvor.HorizontalResolution > 0 ? izvor.HorizontalResolution : 96, izvor.VerticalResolution > 0 ? izvor.VerticalResolution : 96);
+                        using (var g = System.Drawing.Graphics.FromImage(bmp))
+                        {
+                            g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                            g.Clear(System.Drawing.Color.White);
+                            g.DrawImage(izvor, 0, 0, w, h);
+                        }
+                        using (var izl = new MemoryStream())
+                        {
+                            var jpeg = slika.Length > 3 && slika[0] == 0xFF && slika[1] == 0xD8;
+                            bmp.Save(izl, jpeg ? System.Drawing.Imaging.ImageFormat.Jpeg : System.Drawing.Imaging.ImageFormat.Png);
+                            return izl.ToArray();
+                        }
+                    }
+                }
+            }
+            catch { return slika; }
+        }
+
         /// <summary>v3.2.1 (tačka 7): najviše pokušaja slanja iste strane (ukupno, kroz sva pokretanja).</summary>
         internal const int MaxPokusaja = 2;
         /// <summary>v3.2.1 (tačka 7): granica izlaza za ponovni pokušaj odsečenog odgovora.</summary>
@@ -286,6 +327,10 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         private ApiOdgovor Posalji(byte[] png, string sistem, string uputstvo, int maxTokena)
         {
             ApiOdgovor o;
+            // v3.7.0 (A2, R-L619): API odbija sliku sa stranom > 8000 px – smanjiti pre slanja (keš ostaje po originalnoj slici)
+            var mala = SmanjiZaApi(png);
+            if (!ReferenceEquals(mala, png)) Interno.Add("API: strana veća od " + MaxStranaPx + " px smanjena pre slanja (A2).");
+            png = mala;
             if (Klijent is ApiKlijentHttp h)
             {
                 var staro = h.MaxTokena; h.MaxTokena = maxTokena;
