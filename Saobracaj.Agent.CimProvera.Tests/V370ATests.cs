@@ -49,6 +49,8 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.IsTrue(Saobracaj.Agent.CimProvera.Citanje.PdfStrane.LiciNaCit7IliNajavu(R("CIT 7 Nachträgliche Verfügung")));
             Assert.IsTrue(Saobracaj.Agent.CimProvera.Citanje.PdfStrane.LiciNaCit7IliNajavu(R("Najava voza za 22.12.")));
             Assert.IsTrue(Saobracaj.Agent.CimProvera.Citanje.PdfStrane.LiciNaCit7IliNajavu(R("Wagon number list")));
+            Assert.IsTrue(Saobracaj.Agent.CimProvera.Citanje.PdfStrane.LiciNaCarinskuIliT1(R("TRANZITNA DEKLARACIJA T1 MRN 26RS")));
+            Assert.IsFalse(Saobracaj.Agent.CimProvera.Citanje.PdfStrane.LiciNaCarinskuIliT1(faktura));
         }
 
         [TestMethod]

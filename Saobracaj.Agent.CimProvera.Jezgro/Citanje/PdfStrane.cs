@@ -450,8 +450,8 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                         // nije tovarni list, spisak, CIT 7 ni najava, prateća strana (faktura, sertifikat, ostalo) se samo razvrstava brzim čitanjem (odluka 2.12.)
                         var prva = rez.FirstOrDefault(x => x.Broj == 1);
                         if (brzo != null && brzo.Count >= 30 && ukupnoStrana >= 5 && prva != null && prva.Reci.Count > 0
-                            && !LiciNaListIliSpisak(prva.Reci, brojSidara) && !LiciNaCit7IliNajavu(prva.Reci)
-                            && !LiciNaListIliSpisak(brzo, brojSidara) && !LiciNaCit7IliNajavu(brzo))
+                            && !LiciNaListIliSpisak(prva.Reci, brojSidara) && !LiciNaCit7IliNajavu(prva.Reci) && !LiciNaCarinskuIliT1(prva.Reci)
+                            && !LiciNaListIliSpisak(brzo, brojSidara) && !LiciNaCit7IliNajavu(brzo) && !LiciNaCarinskuIliT1(brzo))
                         {
                             s.Reci = brzo; s.Izvor = IzvorTeksta.Ocr; s.Ugao = ocr.PoslednjiUgao;
                             s.Napomena = "prateća strana (prilog bez tovarnog lista na prvoj strani) – brzo čitanje 110 dpi, bez punog OCR-a (v3.7.0 A3)";
@@ -559,6 +559,10 @@ namespace Saobracaj.Agent.CimProvera.Citanje
 
         /// <summary>v3.3.2 (H1): strana liči na carinski dokument (bar tri carinske reči / MRN).</summary>
         internal static bool LiciNaCarinsku(List<Rec> reci) => CarinskeReci.Matches(string.Join(" ", reci.Select(r => r.T))).Count >= 3;
+
+        /// <summary>v3.7.0 (A3, test Holcim_opet: T1 str. 5 nosi NHM 262190): carinski dokument (EX/VDD, T1/T2, MRN, EUR.1) – A3 ga ne preskače (pravilo C4 3.3.4 važi kao ranije).</summary>
+        internal static bool LiciNaCarinskuIliT1(List<Rec> reci) => LiciNaCarinsku(reci)
+            || System.Text.RegularExpressions.Regex.IsMatch(string.Join(" ", reci.Select(r => r.T)), @"(?i)\b(mrn|t1|t2|tad|ead|vdd|eur\.?\s?1|deklaracij\w*|declaration|zollanmeldung|carin\w*|customs|zoll\w*|tranzit\w*|transit)\b");
 
         /// <summary>v3.7.0 (A3): strana liči na CIT 7 (naknadni nalog) ili najavu voza – čita se punim OCR-om.</summary>
         internal static bool LiciNaCit7IliNajavu(List<Rec> reci) =>
