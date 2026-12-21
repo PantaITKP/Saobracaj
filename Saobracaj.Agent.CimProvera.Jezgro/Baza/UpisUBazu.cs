@@ -392,6 +392,12 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 // v3.3.1 (C, UID 1566): list bez čitljivog r62 i bez stanica (overeni sken, kopija na drugom obrascu) – postojeći posao uz bar dva znaka
                 var bezStanica = !(p.V.TryGetValue("OtpravnaID", out var oC) && oC != null) && !(p.V.TryGetValue("UputnaID", out var uC) && uC != null);
                 if (bezStanica && Citanje.LokalniCitac.KljucR62(l.Cim.R62) == null && VeziOverenuIliKopiju(l, p, DokId(l.Dokument?.Fajl), mrnMaila, ishod)) continue;
+                // v3.7.0 (N51, UID 4245 „PRIMER ID 241940“ → posao 8548): primer / uzorak lista (naslov maila) ne otvara posao – samo INTERNO; postojeći posao istog ključa se dopunjuje
+                if (PrimerMaila(m.Naslov) is string primer && Skalar("SELECT ID FROM planiranje.tmpJobs WHERE KljucPosiljke = @k" + Iz(), "@k", p.KljucPosiljke) == null)
+                {
+                    ishod.Interno.Add(l.Oznaka + ": mail je primer lista („" + primer + "“ u naslovu) – posao nije otvoren; ručna provera (N51).");
+                    continue;
+                }
                 // v3.2.6 (B1, 1936/2001): bez minimuma podataka posao se ne otvara – INTERNO
                 if (PosaoIzDokumenata.IspodMinimuma(p, l.Cim, spisakUMailu) is string malo)
                 {
@@ -628,6 +634,12 @@ namespace Saobracaj.Agent.CimProvera.Baza
                                           + (verovatno != null ? " " + verovatno.Value.tekst : ""));
                     }
                 }
+                // v3.7.0 (N51): spisak iz maila koji je primer lista ne otvara teretnicu bez posla
+                if (!jobId.HasValue && PrimerMaila(m.Naslov) is string primerS)
+                {
+                    ishod.Interno.Add("Spisak „" + System.IO.Path.GetFileName(glavni.Fajl ?? "") + "“ (" + spisak.Kola.Count + " kola) iz maila koji je primer („" + primerS + "“) – teretnica nije upisana (N51).");
+                    continue;
+                }
                 if (jobId.HasValue) spiskoviMaila.Add(jobId.Value);
                 posloviMailaZaSpisak = new HashSet<int>(posloviMaila.Select(x => x.id));
                 var tid = UpisiTeretnicu(spisak, glavni, jobId, g.Select(x => DokId(x.Fajl)).FirstOrDefault(x => x.HasValue), m, ishod);
@@ -721,6 +733,10 @@ namespace Saobracaj.Agent.CimProvera.Baza
             foreach (var id in posloviMaila.Select(x => x.id).Distinct().ToList())
                 try { PocetnaTeretnica(id, m, ishod); }
                 catch (Exception ex) when (!(ex is SqlException)) { ishod.Interno.Add("Posao " + id + ": početna teretnica iz r18/r21 nije upisana – " + ex.Message); }
+            // v3.7.0 (A7 / N56): voz za više uputnih stanica – uputna lista na stavke njegovih kola (aktivna teretnica grupe 1)
+            foreach (var (voz, id) in vozoviMaila)
+                try { UputnePoListovima(voz, id, ishod); }
+                catch (Exception ex) when (!(ex is SqlException)) { ishod.Interno.Add("Posao " + id + ": uputna po stavkama (voz za više stanica) nije upisana – " + ex.Message); }
             // v3.2.3 (A6): treća masa grupe iz dve poznate (bruto = neto + tara …), uz poreklo „izračunato“
             foreach (var id in posloviMaila.Select(x => x.id).Concat(spiskoviMaila).Distinct().ToList()) TrecaMasa(id, ishod);
             // v3.3.2 (C3): CUV-CUV sa istim kolima – prazna tara grupe iz druge grupe (IZRACUNATO)
@@ -2886,6 +2902,67 @@ GROUP BY t.ID, t.JobID ORDER BY COUNT(*) DESC, t.ID DESC";
 
         internal const string UputnaSaSpiska = "uputna sa spiska: ";
 
+        /// <summary>
+        /// v3.7.0 (N52): puna oznaka voza novog spiska (ime fajla, zaglavlje spiska, naslov maila) i postojeće teretnice (ime njenog dokumenta, referenca) su istog broja,
+        /// a suprotnog smera („010BARNIS26“ / „010NISBAR26“) – razlog, inače null.
+        /// </summary>
+        private string SuprotanSmerSpiska(int tid, SpisakKola s, Dokument d, MailZaUpis m)
+        {
+            var nova = OznakeSpiska(System.IO.Path.GetFileNameWithoutExtension(d?.Fajl ?? ""), s?.BrojVoza, m?.Naslov);
+            if (nova.Count == 0) return null;
+            var t = Red("SELECT t.Referenca, d.ImeFajla FROM planiranje.tmpTeretnica t LEFT JOIN planiranje.tmpDokument d ON d.ID = t.DokumentID WHERE t.ID = @t", "@t", tid);
+            if (t == null) return null;
+            var stara = OznakeSpiska(System.IO.Path.GetFileNameWithoutExtension(t.TryGetValue("ImeFajla", out var f) ? f as string ?? "" : ""), t.TryGetValue("Referenca", out var r) ? r as string : null, null);
+            return SuprotanSmerOznaka(nova, stara);
+        }
+
+        /// <summary>v3.7.0 (N51): naslov maila kaže da je prilog primer / uzorak lista („PRIMER ID 241940“, „sample CIM“, „Muster“) – reč koja je to rekla, inače null.</summary>
+        internal static string PrimerMaila(string naslov)
+        {
+            var mm = Regex.Match(naslov ?? "", @"(?i)(?<![\p{L}\d])(primer|primjer|uzorak|sample|example|muster|beispiel|przyk[łl]ad|wz[óo]r)(?![\p{L}])");
+            return mm.Success ? mm.Value : null;
+        }
+
+        /// <summary>v3.7.0 (N52): pune oznake voza iz teksta (bez praznih).</summary>
+        internal static List<string> OznakeSpiska(params string[] tekstovi) =>
+            tekstovi.Where(x => !string.IsNullOrWhiteSpace(x)).Select(PosaoIzDokumenata.OznakaVozaIzTeksta).Where(x => !string.IsNullOrEmpty(x)).Distinct().ToList();
+
+        /// <summary>v3.7.0 (N52): čista funkcija – ima li par oznaka istog broja i suprotnog smera (test V370B).</summary>
+        internal static string SuprotanSmerOznaka(List<string> nova, List<string> stara)
+        {
+            foreach (var a in nova) foreach (var b in stara)
+                if (SuprotanSmerOznake(a, b)) return "oznaka voza " + a + " je suprotnog smera od " + b;
+            return null;
+        }
+
+        /// <summary>v3.7.0 (N54, R4): poruka posle poređenja spiska sa postojećom teretnicom – „nova verzija“ samo kada je bilo izmena (tada se i Verzija povećava).</summary>
+        internal static string PorukaSpiskaTeretnice(string fajl, int tid, int kola, int izmena) =>
+            izmena > 0 ? "spisak „" + fajl + "“ je nova verzija teretnice " + tid + " (" + kola + " kola, izmena " + izmena + ")"
+                       : "spisak „" + fajl + "“: isti spisak – bez izmene (teretnica " + tid + ", " + kola + " kola; verzija se ne menja)";
+
+        /// <summary>
+        /// v3.7.0 (A7, odluka 21.12. – „teretnica treba da kaze koji vagon ide u koju stanicu“): voz sa listovima za više uputnih stanica – kola svakog lista dobijaju
+        /// uputnu svog lista u aktivnoj teretnici grupe 1 posla (isti zapis kao „uputna sa spiska“, StaniceTeretnice je ne prepisuje).
+        /// </summary>
+        private void UputnePoListovima(VozListova voz, int jobId, IshodUpisa ishod)
+        {
+            var uputne = voz.Listovi.Where(l => l.Uputna.HasValue && l.P.Kola.Count > 0).GroupBy(l => l.Uputna.Value).ToList();
+            if (uputne.Count < 2 || VecinskaStanica2(voz.Listovi).razlog == null) return;
+            var t0 = Skalar("SELECT TOP 1 ID FROM planiranje.tmpTeretnica WHERE JobID = @j AND ISNULL(Grupa, 1) = 1" + (ImaZamenjena() ? " AND ISNULL(Zamenjena, 0) = 0" : "") + " ORDER BY ID DESC", "@j", jobId);
+            if (t0 == null) { ishod.Interno.Add("Posao " + jobId + ": voz za više stanica – teretnica grupe 1 nije upisana, uputna po kolima nije zapisana; proveriti."); return; }
+            var tid = Convert.ToInt32(t0);
+            var naStavci = Kolona("SELECT BrojKola FROM planiranje.tmpTeretnicaStavke WHERE BrojTeretnice = @t", "@t", tid).GroupBy(BrojKolaUic.Cifre).ToDictionary(g => g.Key, g => g.First());
+            var opis = new List<string>();
+            foreach (var g in uputne)
+            {
+                var kola = g.SelectMany(l => l.P.Kola).Select(BrojKolaUic.Cifre).Distinct().Where(naStavci.ContainsKey).Select(k => naStavci[k]).ToList();
+                if (kola.Count == 0) continue;
+                UputnaPoKolima(jobId, tid, kola, g.Key, g.First().DokId);
+                opis.Add(MestoStanice(g.Key) + " " + kola.Count + " kola");
+            }
+            if (opis.Count > 1) ishod.Napomene.Add("posao " + jobId + ": uputna po stavkama teretnice " + tid + " – " + string.Join(", ", opis));
+        }
+
         /// <summary>v3.3.11 (X6): INTERNO za događaje maila koji nisu vezani ni za jedan posao (bez kandidata): broj voza, pozicija ili ETA/ETD; null kada ih nema.</summary>
         /// v3.4.0 (A10, N22 – UID 3855): <paramref name="kandidatiPovratka"/> – predlog posla povratka istog šatla („posao 5105 (HER-SAD93, grupa 2 još ne postoji)“).
         internal static string NapomenaBezPosla(IEnumerable<Radionica.Dogadjaj> dogadjaji, IEnumerable<string> kandidatiPovratka = null)
@@ -3009,6 +3086,13 @@ GROUP BY t.ID, t.JobID ORDER BY COUNT(*) DESC, t.ID DESC";
                     ishod.Napomene.Add("spisak „" + d.Fajl + "“ ima isti ključ (" + kljuc + ") kao teretnica " + tid + ", ali druga kola – nova teretnica (ne prepisuje se)");
                     tid = null;
                 }
+            }
+            // v3.7.0 (N52, UID 4420 „CIT23 010BARNIS26.xlsx“ → nova verzija teretnice 7611 posla 6705 voza 010NISBAR26): ključ „voz:010“ ne razlikuje smer –
+            // spisak čija je puna oznaka voza suprotnog smera (dolazak posle odlaska istih kola = sledeći obrt, #11) nije nova verzija, nego nova teretnica
+            if (tid != null && SuprotanSmerSpiska(tid.Value, s, d, m) is string suprotan)
+            {
+                ishod.Interno.Add("spisak „" + System.IO.Path.GetFileName(d?.Fajl ?? "") + "“ ima isti ključ (" + kljuc + ") kao teretnica " + tid + ", ali " + suprotan + " – nova teretnica (sledeći obrt), ne nova verzija (N52)");
+                tid = null;
             }
             // v2.9.2: teretnica istog spiska vezana za drugi posao, a u ovom mailu je tovarni list tog voza – teretnica prelazi na posao maila
             if (tid != null && jobId.HasValue && (posloviMailaZaSpisak?.Contains(jobId.Value) ?? false)
@@ -3200,7 +3284,8 @@ OUTPUT INSERTED.ID VALUES (@j, @b, 1, 0, 0, 0, @kor, @nap, 0, @d, 1, @ks, @kp, @
                         "teretnica " + tid + " – nova verzija spiska „" + System.IO.Path.GetFileName(d?.Fajl ?? "") + "“ (izmena " + izmena + ")");
                 // v3.3.0 (F5, UID 1595 OM 4480 – „teretnica 1 (stavki 0)“): spisak istih kola kao postojeća teretnica nije prazna teretnica
                 if (primerak) ishod.Napomene.Add("spisak „" + System.IO.Path.GetFileName(d?.Fajl ?? "") + "“ je primerak teretnice " + tid + " (" + stare.Count + " kola, ista kola) – dopunjeno " + izmena + " stavki sa praznim poljima, nije nova verzija (v3.6.0 N48)");
-                else ishod.Napomene.Add("spisak „" + System.IO.Path.GetFileName(d?.Fajl ?? "") + "“ je nova verzija teretnice " + tid + " (" + stare.Count + " kola" + (izmena > 0 ? ", izmena " + izmena : ", ista kola i vrednosti – bez izmena") + ")");
+                // v3.7.0 (N54, R4 – UID 4331/4344/4363/4430: „nova verzija … ista kola i vrednosti – bez izmena“, a verzija se ne povećava): poruka po stvarnom upisu
+                else ishod.Napomene.Add(PorukaSpiskaTeretnice(System.IO.Path.GetFileName(d?.Fajl ?? ""), tid.Value, stare.Count, izmena));
             }
             // v3.3.7 (K24, 3698 GG060 Sindos / GG061 Thriasio): uputna stanica teretnice je uputna sa baš tog spiska (Bestimmungsbahnhof / uputna stanica)
             int? uputnaOvog = null;

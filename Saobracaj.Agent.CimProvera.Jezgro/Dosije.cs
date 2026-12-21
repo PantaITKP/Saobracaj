@@ -376,8 +376,10 @@ namespace Saobracaj.Agent.CimProvera
         {
             if (p == null || r == null) return;
             var uvodi = new List<string>();
+            int listova = 0, bezIspravki = 0;
             foreach (var l in r.Listovi.Where(x => x.Cim != null && string.IsNullOrEmpty(x.Cim.NeprepoznatObrazac)))
             {
+                listova++;
                 var k = Ponavljanja.KljucLista(l.Cim);
                 var sken = l.Dokument?.Izvor == "ocr";
                 var raniji = p.Listovi.Where(x => k != null && x.Kljuc == k).OrderByDescending(x => x.Vreme).FirstOrDefault();
@@ -400,12 +402,15 @@ namespace Saobracaj.Agent.CimProvera
                 var pre = raniji.Nalazi.Select(x => x.Split('|').Last()).Where(x => x != "–").Distinct().ToList();
                 var ispravljeno = pre.Where(x => !sada.Contains(x)).ToList();
                 var ostalo = pre.Where(x => sada.Contains(x)).ToList();
+                // v3.7.0 (N50): raniji izveštaj je imao greške, a nijedna nije ispravljena – isti list, drugi izveštaj pošiljaocu se ne šalje
+                if (pre.Count > 0 && ispravljeno.Count == 0) bezIspravki++;
                 string Lista(List<string> x) => x.Count == 0 ? (en ? "none" : "ništa") : string.Join(", ", Sortiraj(x).Select(y => "r" + y));
                 uvodi.Add(en
                     ? "This is a new version of the consignment note of " + raniji.Vreme.ToString("dd.MM.yyyy") + ". Corrected: " + Lista(ispravljeno) + ". Still not corrected: " + Lista(ostalo) + "."
                     : "Ovo je nova verzija tovarnog lista od " + raniji.Vreme.ToString("dd.MM.yyyy") + ". Ispravljeno: " + Lista(ispravljeno) + ". Ostalo neispravljeno: " + Lista(ostalo) + ".");
             }
             if (uvodi.Count > 0) r.UvodDosijea = string.Join(Environment.NewLine, uvodi.Distinct());
+            r.NovaVerzijaBezIspravki = listova > 0 && bezIspravki == listova;
         }
 
         /// <summary>r62 kao cifre kada je pročitana cela (zemlja 2, stanica ≥ 5, preduzeće 4, broj ≥ 5) i pouzdana; inače prazno.</summary>

@@ -276,7 +276,10 @@ namespace Saobracaj.Agent.CimProvera.Baza
             // v3.3.9 (V15, UID 3041: CUV 72 25502 3212 17670-1 – 2 prazna kola Prigrevica → Sl. Brod – i CIM voza 291 Prigrevica → Revere u istom mailu;
             // CUV je BrojKola2 posla voza 291 promenio 28 → 2): prazan i natovaren list sa različitom uputnom (otpravnom za dolazak) nisu isti voz.
             // GG058 / GG059 (oba prazna, uputna Sindos / Thriassio – pravilo #72) ostaju jedan voz.
-            bool Moze(VozListova v, ListPosla l) => v.Listovi.All(y => IstiVozIliNepoznat(y, l) && (y.P.Smer == 2) == (l.P.Smer == 2) && !RazlicitiCuv(y, l) && !RazlicitaStanica2(y, l, cvor) && !PrazanIPunDrugaRelacija(y, l));
+            // v3.7.0 (A7): voz za više uputnih stanica – najviše MaxStanicaVoza različitih Stanica2
+            int? St2V(ListPosla x) => (cvor ?? Cvor)(x.P.V.TryGetValue("Stanica2ID", out var s2) ? s2 as int? : null);
+            bool Moze(VozListova v, ListPosla l) => v.Listovi.All(y => IstiVozIliNepoznat(y, l) && (y.P.Smer == 2) == (l.P.Smer == 2) && !RazlicitiCuv(y, l) && !RazlicitaStanica2(y, l, cvor) && !PrazanIPunDrugaRelacija(y, l))
+                                                    && v.Listovi.Concat(new[] { l }).Select(St2V).Where(x => x.HasValue).Distinct().Count() <= MaxStanicaVoza;
             foreach (var l in listovi.Where(x => x.Stanica1.HasValue && x.Stanica3.HasValue))
             {
                 var v = vozovi.FirstOrDefault(x => x.Listovi[0].Stanica1 == l.Stanica1 && x.Listovi[0].Stanica3 == l.Stanica3 && Moze(x, l));
@@ -312,12 +315,59 @@ namespace Saobracaj.Agent.CimProvera.Baza
         }
 
         /// <summary>v3.3.9 (V1/V15, #139): oba lista imaju pročitanu Stanicu2 i ona se razlikuje (Bor 55 = Bor teretna 56) – različit obrt, nikad isti voz.</summary>
+        /// <remarks>v3.7.0 (A7 / N56): izuzetak – listovi istog voza za više uputnih stanica u Srbiji (<see cref="IstiVozViseStanica"/>) su jedan posao.</remarks>
         internal static bool RazlicitaStanica2(ListPosla a, ListPosla b, Func<int?, int?> cvor = null)
         {
             int? St2(ListPosla x) => x.P.V.TryGetValue("Stanica2ID", out var s2) ? s2 as int? : null;
             var f = cvor ?? Cvor;
             var sa = f(St2(a)); var sb = f(St2(b));
-            return sa.HasValue && sb.HasValue && sa != sb;
+            return sa.HasValue && sb.HasValue && sa != sb && IstiVozViseStanica(a, b) == null;
+        }
+
+        /// <summary>
+        /// v3.7.0 (A7): listovi voza imaju više različitih Stanica2 – stanica sa najviše kola (zbir broja kola listova; jednako → više listova, pa manji ID).
+        /// razlog = null kada voz ima jednu Stanicu2.
+        /// </summary>
+        internal static (int? st2, string razlog, string opis) VecinskaStanica2(List<ListPosla> listovi)
+        {
+            int? St2(ListPosla x) => Cvor(x.P.V.TryGetValue("Stanica2ID", out var s2) ? s2 as int? : null);
+            var g = listovi.Where(x => St2(x).HasValue).GroupBy(x => St2(x).Value)
+                .Select(x => (st: x.Key, kola: x.Sum(l => Math.Max(l.BrojKola, l.P.Kola.Count)), listova: x.Count()))
+                .OrderByDescending(x => x.kola).ThenByDescending(x => x.listova).ThenBy(x => x.st).ToList();
+            if (g.Count < 2) return (g.Count == 1 ? g[0].st : (int?)null, null, null);
+            var razlog = Enumerable.Range(1, listovi.Count - 1).Select(i => IstiVozViseStanica(listovi[0], listovi[i])).FirstOrDefault(x => x != null) ?? "isti voz";
+            return (g[0].st, razlog, string.Join(", ", g.Select(x => "stanica " + x.st + " – " + x.kola + " kola (" + x.listova + " list.)")));
+        }
+
+        /// <summary>v3.7.0 (A7): najviše uputnih stanica u Srbiji za jedan voz (odluka korisnika 21.12.: „do 3“).</summary>
+        internal const int MaxStanicaVoza = 3;
+
+        /// <summary>
+        /// v3.7.0 (A7, odluka korisnika 21.12. 09:07 – N36 5812/6310: „jedinim vozom ulaze vagoni za 3 razlicite stanice … jedan posao, a teretnica treba da kaze koji
+        /// vagon ide u koju stanicu“; N56 4466: list 13 sa nesigurnom uputnom „Crvenka“): dva natovarena lista dolaska istog voza sa različitom uputnom (Stanica2) su
+        /// jedan voz kada imaju istu ulaznu granicu (Stanica1) i istu otpravnu, isti pošiljalac (ako je pročitan kod oba) i bar jedan znak istog voza: ista oznaka
+        /// voza / referenca (koja nije broj ugovora) ili r62 iz istog niza (ista zemlja, preduzeće i stanica, broj otpravljanja ± 100). Vraća razlog ili null.
+        /// Prazna kola, odlazak, tranzit i domaći se ne spajaju ovako (pravilo #139 ostaje).
+        /// </summary>
+        internal static string IstiVozViseStanica(ListPosla a, ListPosla b)
+        {
+            if (a?.P == null || b?.P == null) return null;
+            if (a.P.Prazna || b.P.Prazna || a.P.Smer == 2 || b.P.Smer == 2) return null;
+            if ((a.P.VrstaLista ?? "") != "DOLAZAK" || (b.P.VrstaLista ?? "") != "DOLAZAK") return null;
+            if (!a.Stanica1.HasValue || a.Stanica1 != b.Stanica1 || !a.Otpravna.HasValue || a.Otpravna != b.Otpravna) return null;
+            int? Pos(ListPosla x) => x.P.V.TryGetValue("PosiljalacID1", out var v) ? v as int? : null;
+            if (Pos(a).HasValue && Pos(b).HasValue && Pos(a) != Pos(b)) return null;
+            if (Pos(a) != Pos(b) && !string.IsNullOrEmpty(a.P.R1Znaci) && !string.IsNullOrEmpty(b.P.R1Znaci) && a.P.R1Znaci != b.P.R1Znaci) return null;
+            var va = NormOznaka(a.P.BrojVoza); var vb = NormOznaka(b.P.BrojVoza);
+            if (va.Length >= 2 && va == vb) return "isti voz " + a.P.BrojVoza;
+            string Ref(ListPosla x) => x.P.V.TryGetValue("Referenca", out var v) ? (v as string ?? "").Trim() : "";
+            var ra = Ref(a); var rb = Ref(b);
+            if (ra.Length >= 4 && NormOznaka(ra) == NormOznaka(rb) && Regex.IsMatch(ra, @"\d{3}") && !Regex.IsMatch(ra, @"(?i)\bKP\s*\d{1,4}\s*/\s*\d{2}\b")) return "ista referenca " + ra;
+            var ma = Regex.Match(a.P.KljucPosiljke ?? "", @"^r62:(\d+)-(\d+)-(\d+)-(\d+)$"); var mb = Regex.Match(b.P.KljucPosiljke ?? "", @"^r62:(\d+)-(\d+)-(\d+)-(\d+)$");
+            if (ma.Success && mb.Success && ma.Groups[1].Value == mb.Groups[1].Value && ma.Groups[2].Value == mb.Groups[2].Value && ma.Groups[3].Value == mb.Groups[3].Value
+                && long.TryParse(ma.Groups[4].Value, out var na) && long.TryParse(mb.Groups[4].Value, out var nb) && na != nb && Math.Abs(na - nb) <= 100)
+                return "r62 iz istog niza (" + ma.Groups[2].Value + "-" + ma.Groups[3].Value + ")";
+            return null;
         }
 
         /// <summary>
@@ -1355,7 +1405,12 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
                                       + "; većina: " + vrsteListova[0].Key.ToLowerInvariant() + ", " + vrsteListova[0].Count() + " od " + voz.Listovi.Count + ") – ne utiče na zaglavlje ni vrstu posla; proveriti list.");
                     l.P.VrstaLista = vrsteListova[0].Key;
                 }
-            var glavni0 = voz.Listovi.Where(x => !odstupaju.Contains(x)).OrderByDescending(x => !x.P.Prazna).ThenByDescending(x => x.BrojKola).First();
+            // v3.7.0 (A7): voz za više uputnih stanica – Stanica2 posla je stanica sa najviše kola (glavni list je list te stanice), ostale uputne idu u stavke teretnice
+            var vecinska = VecinskaStanica2(voz.Listovi.Where(x => !odstupaju.Contains(x)).ToList());
+            if (vecinska.razlog != null) ishod.Interno.Add("Voz za više stanica (" + vecinska.razlog + "): " + vecinska.opis + " – Stanica2 posla je stanica sa najviše kola, uputna ostalih kola je u stavkama teretnice; proveriti (odluka 21.12., A7).");
+            var glavni0 = voz.Listovi.Where(x => !odstupaju.Contains(x)).OrderByDescending(x => !x.P.Prazna)
+                .ThenByDescending(x => vecinska.st2.HasValue && Cvor(x.P.V.TryGetValue("Stanica2ID", out var s2g) ? s2g as int? : null) == vecinska.st2)
+                .ThenByDescending(x => x.BrojKola).First();
             DopuniPraznoIzVoza(glavni0, voz.Listovi.Where(x => x != glavni0 && !odstupaju.Contains(x) && x.P.Smer == glavni0.P.Smer));
             // v3.4.0 (A15, odluka 16.12. t. 11): oznaka voza (F = pun, E ili bez oznake = prazan) protivreči dokumentu (prazna kola / NHM 9921-9922 ili neto) → INTERNO
             {

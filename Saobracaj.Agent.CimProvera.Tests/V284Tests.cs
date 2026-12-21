@@ -528,6 +528,37 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.AreEqual("Ovo je nova verzija tovarnog lista od 13.11.2026. Ispravljeno: r25. Ostalo neispravljeno: r16.", r.UvodDosijea);
         }
 
+        /// <summary>v3.7.0 (N50, UID 4314 → 4442): ista r62, druga verzija lista u kojoj ništa nije ispravljeno – samo INTERNO, ne drugi izveštaj pošiljaocu.</summary>
+        [TestMethod, TestCategory("V370")]
+        public void N50_Ista_lista_bez_ispravki_ne_ide_drugi_put_posiljaocu()
+        {
+            var d = Dosije.Ucitaj(NovFolder());
+            var c = MotorTests.IspravanCim();
+            var r0 = RezultatSaListom(c);
+            r0.Listovi[0].Nalazi.Add(new Nalaz { Pravilo = "R62-OBLIK", Rubrika = "62", Tezina = Tezina.Greska });
+            var p = d.Zapamti(null, Mail8("UID 4314", "RE: KOPAX 001", DateTime.Now.AddDays(-2)), SaListom(c), r0);
+            p.Listovi.Single().Otisak = "staro";
+            // 4442: ista r62 i dalje neispravna, r57 prazna (starija verzija) – ništa ispravljeno
+            var r = RezultatSaListom(c);
+            r.Listovi[0].Nalazi.Add(new Nalaz { Pravilo = "R62-OBLIK", Rubrika = "62", Tezina = Tezina.Greska });
+            r.Listovi[0].Nalazi.Add(new Nalaz { Pravilo = "KP57", Rubrika = "57", Tezina = Tezina.Greska });
+            Dosije.Primeni(p, r, true);
+            Assert.IsTrue(r.NovaVerzijaBezIspravki);
+            Assert.AreEqual(Izvestaj.RazlogBezIspravki, Izvestaj.RazlogInternog(r, null));
+            // nova verzija u kojoj je r62 ispravljena ide pošiljaocu
+            var r2 = RezultatSaListom(c);
+            r2.Listovi[0].Nalazi.Add(new Nalaz { Pravilo = "KP57", Rubrika = "57", Tezina = Tezina.Greska });
+            Dosije.Primeni(p, r2, true);
+            Assert.IsFalse(r2.NovaVerzijaBezIspravki);
+            // prvi izveštaj bez grešaka, nova verzija sa greškom – ide pošiljaocu
+            var p3 = Dosije.Ucitaj(NovFolder()).Zapamti(null, Mail8("UID 1", "X", DateTime.Now.AddDays(-1)), SaListom(c), RezultatSaListom(c));
+            p3.Listovi.Single().Otisak = "staro";
+            var r3 = RezultatSaListom(c);
+            r3.Listovi[0].Nalazi.Add(new Nalaz { Pravilo = "KP57", Rubrika = "57", Tezina = Tezina.Greska });
+            Dosije.Primeni(p3, r3, true);
+            Assert.IsFalse(r3.NovaVerzijaBezIspravki);
+        }
+
         [TestMethod]
         public void T8_Skenirana_overena_verzija_proverava_samo_pecat_r62_r29()
         {

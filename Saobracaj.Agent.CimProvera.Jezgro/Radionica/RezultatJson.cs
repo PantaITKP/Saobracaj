@@ -145,7 +145,7 @@ namespace Saobracaj.Agent.CimProvera.Radionica
             if (vrste.Contains("interni"))
             {
                 var raz = r.Provera == null ? null : Izvestaj.RazlogInternog(r.Provera, null);
-                return "interni izveštaj (" + (raz == Izvestaj.RazlogNas ? "mail od KP" : raz == Izvestaj.RazlogBezGresaka ? "bez grešaka – samo napomene"
+                return "interni izveštaj (" + (raz == Izvestaj.RazlogNas ? "mail od KP" : raz == Izvestaj.RazlogBezGresaka ? "bez grešaka – samo napomene" : raz == Izvestaj.RazlogBezIspravki ? "isti list, bez ispravki"
                     : r.Provera != null && r.Provera.Listovi.Any(l => l.KpRezim) ? "KP tovarni list" : "ručna provera") + ")";
             }
             if (vrste.Contains("izvestaj")) return "izveštaj pošiljaocu" + (vrste.Contains("kopija") ? " + interna kopija" : "");

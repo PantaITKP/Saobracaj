@@ -1913,9 +1913,9 @@ namespace Saobracaj.Agent.CimProvera.Baza
         }
 
         // v2.9.1 (tačka 5.1): oznake masa na više jezika; reč pre broja određuje vrstu mase
-        private const string OznakeNeto = @"neto|netto|netta|neta|nett|ntto|nto|ne[lt1i][li1t]o|netio|nelto|neito|net|n\s?=|n\s?:|wg\.?\s?ladung|ladung|masa\s+inc(?:a|ă)rcat(?:a|ă)|rakom(?:a|á)ny\s+t(?:o|ö)mege|masa\s+robe|masa";
+        private const string OznakeNeto = @"neto|netto|netta|neta|nett|ntto|nto|ne[lt1i][li1t]o|netio|nelto|neito|net|n\s?=|n\s?:|n\.(?=[ \t]*\d)|wg\.?\s?ladung|ladung|masa\s+inc(?:a|ă)rcat(?:a|ă)|rakom(?:a|á)ny\s+t(?:o|ö)mege|masa\s+robe|masa";
         private const string OznakeTara = @"tara\s+vagona|tara\s+vg\.?|tara|tare|taro|tera|dara|eigengewicht|t\s?=|t\s?:";
-        private const string OznakeBruto = @"bruto|brutto|btto|bto|brute|brutt|bru[il1t]o|brulo|gross|gesamt(?:gewicht)?|ukupna\s+te(?:z|ž)ina|masa\s+brut(?:a|ă)|elegyt(?:o|ö)meg|g\s?=|b\s?:";
+        private const string OznakeBruto = @"bruto|brutto|btto|bto|brute|brutt|bru[il1t]o|brulo|gross|gesamt(?:gewicht)?|ukupna\s+te(?:z|ž)ina|masa\s+brut(?:a|ă)|elegyt(?:o|ö)meg|g\s?=|b\s?:|b\.(?=[ \t]*\d)";
         private static readonly Regex MasaRx = new Regex(@"(?i)(?<![\p{L}])(" + OznakeTara + "|" + OznakeBruto + "|" + OznakeNeto + @"|ukupno|total)\s*(?:\(\s*(?:kg|t|to|tons?)\s*\)?\s*)?[:=.]?\s*(\d(?:[\d.,]|[ \t](?=\d))*)([ \t]*(?:kg|t|to|tona|tone|tons?)\b(?![ \t]*[:=]))?", RegexOptions.Compiled);   // v3.3.4 (1703: „Net (kg): 702289“, OCR „Gross (kg: 1139409“ – jedinica u zagradi posle oznake); v3.0.3: jedinica u istom redu, ne oznaka sledećeg reda („N: 41 050\nT: 21 900“)
         private static readonly Regex OznakaRx = new Regex(@"(?i)(?<![\p{L}])(" + OznakeTara + "|" + OznakeBruto + "|" + OznakeNeto + @")(?![\p{L}])", RegexOptions.Compiled);
 
@@ -1923,6 +1923,9 @@ namespace Saobracaj.Agent.CimProvera.Baza
         internal static string VrstaMase(string oznaka)
         {
             var o = Regex.Replace(oznaka ?? "", @"\s+", " ").Trim();
+            // v3.7.0 (N50, UID 4254/4314 r25 „N. 1 340 969 / B. 1 938 189“): skraćenice sa tačkom ispred broja
+            if (Regex.IsMatch(o, @"^(?i)n\.$")) return "n";
+            if (Regex.IsMatch(o, @"^(?i)b\.$")) return "b";
             if (Regex.IsMatch(o, "^(?i)(" + OznakeTara + ")$")) return "t";
             if (Regex.IsMatch(o, "^(?i)(" + OznakeBruto + ")$")) return "b";
             if (Regex.IsMatch(o, "^(?i)(" + OznakeNeto + "|ukupno|total)$")) return "n";

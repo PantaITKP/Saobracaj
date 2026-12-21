@@ -704,7 +704,7 @@ namespace Saobracaj.Agent.CimProvera
             Zabelezi("interni", poruka, primer);
             if (dryRun) { log.Info("    [dry-run] interni izveštaj za " + string.Join(", ", primaoci) + ": " + naslov); Console.WriteLine(telo); return; }
             Posalji(null, poruka);
-            log.Info("    interni izveštaj (" + (razlog == Izvestaj.RazlogKp ? "KP tovarni list, r62 = 3212" : razlog == Izvestaj.RazlogNas ? "mail od KP" : razlog == Izvestaj.RazlogBezGresaka ? "bez grešaka – samo napomene" : "ručna provera") + ") poslat na " + string.Join(", ", primaoci) + ": " + naslov);
+            log.Info("    interni izveštaj (" + (razlog == Izvestaj.RazlogKp ? "KP tovarni list, r62 = 3212" : razlog == Izvestaj.RazlogNas ? "mail od KP" : razlog == Izvestaj.RazlogBezGresaka ? "bez grešaka – samo napomene" : razlog == Izvestaj.RazlogBezIspravki ? "isti list, bez ispravki" : "ručna provera") + ") poslat na " + string.Join(", ", primaoci) + ": " + naslov);
         }
 
         /// <summary>v2.8.1: interni izveštaj o CIT 7 (Test – IzvestajAdresa; Live – KopijaNa i UpozorenjaNa). Uvek na srpskom, nikad pošiljaocu.</summary>

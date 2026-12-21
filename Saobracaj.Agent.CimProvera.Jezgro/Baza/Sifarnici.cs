@@ -460,10 +460,69 @@ WHERE ID IS NOT NULL GROUP BY ID";
                 }
                 OceniVarijante(prozori.Distinct().ToList(), ocene, Dozvoljena);
             }
+            var delimicno = DelimicanNaziv(normalizovani, ocene, Dozvoljena, drzave);
             ZavrsiStanicu(p, tekst, sifra, drzave, ocene, granicna, Dozvoljena);
+            if (delimicno != null)
+            {
+                p.Napomena = (p.Napomena.Length > 0 ? p.Napomena + "; " : "") + delimicno;
+                NajbliziNazivi.Add("Stanica „" + p.Tekst + "“ → " + (p.Id.HasValue ? p.Id + " " + ImeStanice(p.Id.Value) : "nije upisana") + ", " + delimicno);
+            }
             // v3.3.11 (T4): pogodak po tačnoj reči uz državu nije „približno ime“ (sito B2 ga propušta)
             if (p.Id.HasValue && tacnaRec.Contains(p.Id.Value) && ocene.TryGetValue(p.Id.Value, out var oT) && oT <= 0.92 + 1e-9 && oT >= 0.92 - 1e-9) p.Osnov = Pogodak.OsnovTacnaRec;
             return p;
+        }
+
+        /// <summary>Oznaka u napomeni pogotka stanice za delimično pročitan naziv (N56) – po njoj upis šalje INTERNO.</summary>
+        internal const string OznakaDelimicnogNaziva = "delimično pročitan naziv";
+
+        /// <summary>
+        /// v3.7.0 (N56, UID 4466: r10 „Crveni – Sirbistan RS“ → 371 Crvenka umesto 370 Crveni Krst): pročitane reči koje su ceo početak naziva postojeće stanice
+        /// („CRVENI“ → „CRVENI KRST“) imaju prednost nad nazivom koji je sličan samo po slovima („CRVENKA“). Jedna takva stanica (ili ona i njena granična varijanta) →
+        /// dobija ocenu najboljeg (najmanje prag) i napomenu; više njih → najbliži naziv po slovima se uklanja, polje ostaje prazno uz kandidate. Pravilo važi samo kada
+        /// tačan naziv ne postoji i najbolji pogodak potiče baš od tih reči, a nije stanica koja počinje njima. Vraća napomenu ili null.
+        /// </summary>
+        private string DelimicanNaziv(List<string> normalizovani, Dictionary<int, double> ocene, Func<StanicaZapis, bool> dozvoljena, List<string> drzave)
+        {
+            if (ocene.Count == 0) return null;
+            var naj = ocene.OrderByDescending(kv => kv.Value).First();
+            if (naj.Value > 1.0 - 1e-9) return null;   // tačan naziv ili sinonim
+            var stNaj = s.Stanice.FirstOrDefault(x => x.Id == naj.Key);
+            if (stNaj == null) return null;
+            string Osn(string norm) => Regex.Replace(norm ?? "", @" GR$", "");
+            foreach (var n in normalizovani.Where(x => x.Replace(" ", "").Length >= 4 && Regex.IsMatch(x, @"^[A-Z]+( [A-Z]+)?$")))
+            {
+                if (s.Stanice.Any(x => x.Norm == n && dozvoljena(x))) return null;
+                if (stNaj.Norm.StartsWith(n + " ", StringComparison.Ordinal))
+                {
+                    // 4547 („Venezia Marghera“ → prazno, a jedina stanica koja počinje tim rečima je 564 „Venezia Marghera Scalo“): jedina takva stanica ispod praga
+                    // dobija prag (uz napomenu i INTERNO)
+                    var jedine = s.Stanice.Where(x => dozvoljena(x) && (x.Norm ?? "").StartsWith(n + " ", StringComparison.Ordinal)).Select(x => Osn(x.Norm)).Distinct().Count();
+                    if (jedine == 1 && naj.Value < PragStanice && Slicnost.Ocena(n, stNaj.Norm) >= naj.Value - 1e-6 && n.Contains(" "))
+                    {
+                        ocene[stNaj.Id] = PragStanice;
+                        return OznakaDelimicnogNaziva + " „" + n + "“ – jedina stanica čiji naziv počinje pročitanim rečima (" + stNaj.Id + " " + stNaj.Opis + ") – proveriti";
+                    }
+                    continue;
+                }
+                if (Slicnost.Ocena(n, stNaj.Norm) < naj.Value - 1e-6) continue;   // najbolji pogodak ne potiče od ovih reči
+                var pocinju = s.Stanice.Where(x => dozvoljena(x) && (x.Norm ?? "").StartsWith(n + " ", StringComparison.Ordinal)
+                                                   && (drzave.Count == 0 || x.Drzava.Length == 0 || drzave.Contains(x.Drzava))).ToList();
+                if (pocinju.Count == 0) continue;
+                var osnove = pocinju.Select(x => Osn(x.Norm)).Distinct().ToList();
+                if (osnove.Count == 1)
+                {
+                    var iz = pocinju.OrderBy(x => Regex.IsMatch(x.Norm, @" GR$") ? 1 : 0).ThenBy(x => x.Id).First();
+                    ocene[iz.Id] = Math.Max(naj.Value + 0.001, PragStanice);
+                    ocene.Remove(stNaj.Id);
+                    return OznakaDelimicnogNaziva + " „" + n + "“ – izabrana stanica čiji naziv počinje pročitanim rečima (" + iz.Id + " " + iz.Opis
+                           + "), ne najbliži naziv po slovima (" + stNaj.Id + " " + stNaj.Opis + ") – proveriti";
+                }
+                ocene.Remove(stNaj.Id);
+                foreach (var x in pocinju) if (!ocene.ContainsKey(x.Id)) ocene[x.Id] = Math.Min(PragStanice - 0.01, Slicnost.Ocena(n, x.Norm));
+                return OznakaDelimicnogNaziva + " „" + n + "“ – više stanica počinje pročitanim rečima (" + string.Join(", ", pocinju.Take(5).Select(x => x.Id + " " + x.Opis))
+                       + "); najbliži naziv po slovima (" + stNaj.Id + " " + stNaj.Opis + ") se ne bira – ručno";
+            }
+            return null;
         }
 
         private void OceniVarijante(List<string> varijante, Dictionary<int, double> ocene, Func<StanicaZapis, bool> dozvoljena)

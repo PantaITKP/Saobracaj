@@ -125,6 +125,9 @@ namespace Saobracaj.Agent.CimProvera.Pravila
         public List<Cit7Rezultat> Cit7 = new List<Cit7Rezultat>();
         /// <summary>v2.8.4 (8): uvod iz dosijea („Ovo je nova verzija tovarnog lista od …“ / „skenirana i overena verzija…“); null ako nema.</summary>
         public string UvodDosijea;
+        /// <summary>v3.7.0 (N50, UID 4314 → 4442): svi listovi maila su nova verzija već prijavljenog lista u kojoj ništa nije ispravljeno – izveštaj pošiljaocu
+        /// je već poslat, drugi ide samo INTERNO (isti list ne daje dva izveštaja pošiljaocu).</summary>
+        public bool NovaVerzijaBezIspravki;
         /// <summary>v3.0.1 (2.3): samoprovera pre slanja – nalazi za pošiljaoca bez pouzdanog dokaza („list: pravilo rN“); prazno = sve u redu.</summary>
         public List<string> BezDokaza = new List<string>();
         /// <summary>v3.1 (3.0.6 tačka 2.5): mail je poslao neko iz KP-a (priprema@, disp@, @kprevoz.co.rs) – izveštaj je samo interni.</summary>
