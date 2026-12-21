@@ -119,7 +119,9 @@ namespace Saobracaj.Agent.CimProvera
 
         internal static string KonekcijaKorisnika => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Saobracaj", "CimProvera", "Konekcija.dpapi");
 
-        internal static string KesKorisnika => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Saobracaj", "CimProvera", "kes");
+        // v3.7.0 (A9): CIMPROVERA_KES = drugi folder keša (OCR, prilozi i API keš u susednom „api_kes“) – merenje bez keša, ne dira keš testova (R-L610)
+        internal static string KesKorisnika => Environment.GetEnvironmentVariable("CIMPROVERA_KES") is string k && k.Trim().Length > 0 ? k.Trim()
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Saobracaj", "CimProvera", "kes");
 
         /// <summary>Ulazni fajlovi: .msg/.eml u folderu (i podfolderima čije ime ne počinje sa „_“), ili zadat fajl.</summary>
         internal static List<string> UlazniFajlovi(IEnumerable<string> ulazi, List<(string fajl, string razlog)> neuvezeni)

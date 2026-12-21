@@ -39,7 +39,24 @@ namespace Saobracaj.Agent.CimProvera.Citanje
     {
         public HashSet<string> Kola = new HashSet<string>(StringComparer.Ordinal);
         public List<(string broj, string masa)> Listovi = new List<(string broj, string masa)>();
-        public bool Prazno => Kola.Count == 0 && Listovi.Count == 0;
+        /// <summary>v3.7.0 (A6): listovi ranijih mailova (istorija listova – r62 broj otpravljanja, masa r25 u kg i kola); kopija na skenu = ista r62, ista masa
+        /// i bar 2 kola tog lista (bez kola drugih listova). Zapis bez mase (pre 3.7.0) se ne koristi – ispravljena nova verzija lista ima drugu masu.</summary>
+        public List<(string broj, string masa, HashSet<string> kola)> Ranije = new List<(string broj, string masa, HashSet<string> kola)>();
+        public bool Prazno => Kola.Count == 0 && Listovi.Count == 0 && Ranije.Count == 0;
+
+        /// <summary>v3.7.0 (A6, 3941 – kopije listova iz 3919): listovi ranijih mailova (30 dana) sa brojem otpravljanja (≥ 5 cifara) i bar 2 ispravna broja kola.</summary>
+        public PoznatiListovi DodajRanije(IEnumerable<ZapisLista> ranije, DateTime sada)
+        {
+            foreach (var z in ranije ?? Enumerable.Empty<ZapisLista>())
+            {
+                if (z == null || z.IzIstogMaila || z.Datum < sada.AddDays(-30)) continue;
+                var broj = new string((z.Broj ?? "").Where(char.IsDigit).ToArray());
+                var kola = new HashSet<string>((z.Kola ?? new List<string>()).Select(Baza.BrojKolaUic.Cifre).Where(c => c.Length == 12 && Baza.BrojKolaUic.KontrolnaIspravna(c)), StringComparer.Ordinal);
+                var masa = new string((z.Masa ?? "").Where(char.IsDigit).ToArray());
+                if (broj.Length >= 5 && masa.Length >= 4 && kola.Count >= 2 && !Ranije.Any(x => x.broj == broj && x.masa == masa)) Ranije.Add((broj, masa, kola));
+            }
+            return this;
+        }
 
         /// <summary>Iz dokumenata koji nisu sa OCR-a/API-ja (tekst PDF-a, Excel, Word): kola spiskova i r62 + r25 tovarnih listova.</summary>
         public static PoznatiListovi IzDokumenata(IEnumerable<Dokument> dokumenti)

@@ -30,6 +30,8 @@ namespace Saobracaj.Agent.CimProvera
         public string R12 { get; set; } = "";
         public string R16 { get; set; } = "";
         public List<string> Kola { get; set; } = new List<string>();
+        /// <summary>v3.7.0 (A6): ukupna masa r25 u kg (cifre celog dela) – kopija lista iz ranijeg maila = ista r62, ista masa i njegova kola.</summary>
+        public string Masa { get; set; } = "";
         [JsonIgnore] public bool IzIstogMaila;
         [JsonIgnore] public RezultatLista Lista;
         [JsonIgnore] public string Identifikacija => Regex.Replace(string.Join(" ", new[] { Zemlja, Stanica, Preduzece, Broj }.Where(x => !string.IsNullOrWhiteSpace(x))), @"\s+", " ").Trim();
@@ -89,6 +91,7 @@ namespace Saobracaj.Agent.CimProvera
                 // šifra 7.1 (codelists.r7) = „Primalac nema pravo raspolaganja“
                 R7 = Jedan(c.R7.Tekst) + (c.R7.Stavke.Any(s => Regex.Replace(s.Sifra ?? "", @"\D", "") == "1") ? " [7.1 Primalac nema pravo raspolaganja]" : ""),
                 Kola = kola.Distinct().ToList(),
+                Masa = Citanje.PoznatiListovi.CeoBrojKg(c.R25?.Ukupno),
             };
         }
 

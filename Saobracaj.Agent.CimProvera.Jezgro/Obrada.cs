@@ -162,6 +162,8 @@ namespace Saobracaj.Agent.CimProvera
                         RezultatPriloga r;
                         // v3.6.0 (A10): listovi i kola iz tekstualnih priloga ovog maila – kopija na skenu se ne čita punim OCR-om ni API-jem
                         var poznato = PoznatiListovi.IzDokumenata(dokumenti);
+                        // v3.7.0 (A6): i listovi ranijih mailova (istorija listova) – kopija na skenu bez punog OCR-a i API-ja
+                        try { poznato.DodajRanije(RanijiListovi?.Invoke(), DateTime.Now); } catch (Exception) { }
                         PdfStrane.Poznato = poznato.Prazno ? null : poznato;
                         try { r = citac.Procitaj(f); }
                         catch (OutOfMemoryException)

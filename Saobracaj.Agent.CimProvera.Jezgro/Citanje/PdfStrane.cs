@@ -246,6 +246,17 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                     return "kopija lista iz tekstualnog priloga istog maila (r62 " + b62 + ", masa " + masa + " kg)";
                 }
             }
+            // v3.7.0 (A6, 3941 – kopije listova iz 3919): list ranijeg maila – ista r62 i bar 2 njegova kola na strani, bez kola koja nisu tog lista
+            foreach (var (b62, masaR, kola) in poz.Ranije)
+            {
+                var naStrani = kandidati.Select(x => x.broj).Where(kola.Contains).Distinct().Count();
+                var tuda = kandidati.Where(x => !kola.Contains(x.broj) && !kandidati.Any(y => kola.Contains(y.broj) && x.od < y.@do && y.od < x.@do)).Select(x => x.broj).Distinct().Count();
+                if (naStrani >= 2 && tuda == 0 && CifreUTekstu(t, b62, @"[ \-/.]?") && CifreUTekstu(t, masaR, @"[ .,']?"))
+                {
+                    broj = b62;
+                    return "kopija lista iz ranijeg maila (r62 " + b62 + ", masa " + masaR + " kg, " + naStrani + " kola tog lista) – v3.7.0 A6";
+                }
+            }
             return null;
         }
 
