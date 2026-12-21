@@ -71,8 +71,25 @@ namespace Saobracaj.Agent.CimProvera.Tests
             var a = Id(null, 1074, 370, datum: D, kola: new[] { "317553796325", "317553794569", "317553792589", "317553800416", "317553792803" });
             var b = Id(null, 1074, 370, datum: D, kola: new[] { "317553796825", "317553794569", "317553792589", "317553800416", "317553792803" });
             var o = OceneIdentiteta.Oceni(a, b);
-            Assert.IsTrue(o.Isti, o.Opis);
+            // sama kola i relacija (šatl bez oznake) nisu jak znak – samo „možda“ (predlog + INTERNO)
             Assert.IsTrue(o.IstaKola);
+            Assert.IsFalse(o.Isti, o.Opis);
+            Assert.IsTrue(o.Mozda, o.Opis);
+            // uz istu oznaku voza – isti voz
+            a.Oznake.Add("N56"); b.Oznake.Add("N56");
+            var o2 = OceneIdentiteta.Oceni(a, b);
+            Assert.IsTrue(o2.Isti, o2.Opis);
+        }
+
+        /// <summary>Različita cela r62 i različite mase (iste relacije i kola) – drugi list, nije isti voz bez oznake voza.</summary>
+        [TestMethod, TestCategory("V370")]
+        public void C1_razlicita_r62_i_mase_nisu_isti_list()
+        {
+            var a = Id(null, 1, 2, datum: D, neto: 500m, bruto: 900m, r62: "r62:72-1-3212-100", kola: new[] { "317553796325", "317553794569" });
+            var b = Id(null, 1, 2, datum: D, neto: 600m, bruto: 1000m, r62: "r62:72-1-3212-200", kola: new[] { "317553796325", "317553794569" });
+            var o = OceneIdentiteta.Oceni(a, b);
+            Assert.IsFalse(o.Isti, o.Opis);
+            StringAssert.Contains(o.Opis, "različita r62 i mase");
         }
 
         /// <summary>Šatl: ista relacija, druga kola (nijedna ista) – nije isti voz, i kada je oznaka ista.</summary>

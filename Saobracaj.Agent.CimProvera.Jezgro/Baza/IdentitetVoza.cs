@@ -37,7 +37,9 @@ namespace Saobracaj.Agent.CimProvera.Baza
         public readonly List<string> Protiv = new List<string>();
         public string Veto;
         public bool IstaKola;
-        public bool Isti => Veto == null && Zbir >= OceneIdentiteta.PragIsti;
+        /// <summary>Bar jedan jak znak (ista r62, ista oznaka voza, iste mase, isti ID najave) – sama kola i relacija (šatl bez oznake) nisu „isti voz“.</summary>
+        public bool JakZnak;
+        public bool Isti => Veto == null && JakZnak && Zbir >= OceneIdentiteta.PragIsti;
         public bool Mozda => Veto == null && !Isti && Zbir >= OceneIdentiteta.PragMozda;
         public string Opis => (Veto != null ? "nije isti voz: " + Veto : (Isti ? "isti voz" : Mozda ? "možda isti voz" : "nije isti voz") + " (" + Zbir.ToString("0.#", CultureInfo.InvariantCulture) + ")")
                               + (Za.Count > 0 ? "; za: " + string.Join(", ", Za) : "") + (Protiv.Count > 0 ? "; protiv: " + string.Join(", ", Protiv) : "");
@@ -85,7 +87,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
             // r62
             if (!string.IsNullOrEmpty(a.R62) && !string.IsNullOrEmpty(b.R62))
             {
-                if (a.R62 == b.R62) { o.Zbir += 4; o.Za.Add("ista r62"); }
+                if (a.R62 == b.R62) { o.Zbir += 4; o.JakZnak = true; o.Za.Add("ista r62"); }
                 else if (a.Kola.Count == 0 || b.Kola.Count == 0) { o.Zbir -= 1; o.Protiv.Add("različita r62"); }
             }
             // kola
@@ -104,7 +106,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
             {
                 var sup = oa.SelectMany(x => ob.Select(y => (x, y))).FirstOrDefault(p => UpisUBazu.SuprotanSmerOznake(p.x, p.y));
                 if (sup.x != null) { o.Veto = "oznaka voza suprotnog smera (" + sup.x + " / " + sup.y + ")"; return o; }
-                if (oa.Intersect(ob).Any()) { o.Zbir += 2; o.Za.Add("oznaka voza " + oa.Intersect(ob).First()); }
+                if (oa.Intersect(ob).Any()) { o.Zbir += 2; o.JakZnak = true; o.Za.Add("oznaka voza " + oa.Intersect(ob).First()); }
                 else { o.Zbir -= 2; o.Protiv.Add("različita oznaka voza (" + string.Join("/", oa) + " ≠ " + string.Join("/", ob) + ")"); }
             }
             var exa = a.ExOznake.Select(Norm).Where(x => x.Length >= 2).ToList(); var exb = b.ExOznake.Select(Norm).Where(x => x.Length >= 2).ToList();
@@ -120,13 +122,16 @@ namespace Saobracaj.Agent.CimProvera.Baza
             // mase
             if (a.NetoT > 0 && b.NetoT > 0 && a.BrutoT > 0 && b.BrutoT > 0
                 && Math.Abs(a.NetoT.Value - b.NetoT.Value) <= 0.001m * Math.Max(a.NetoT.Value, b.NetoT.Value) && Math.Abs(a.BrutoT.Value - b.BrutoT.Value) <= 0.001m * Math.Max(a.BrutoT.Value, b.BrutoT.Value))
-            { o.Zbir += 2; o.Za.Add("iste mase"); }
+            { o.Zbir += 2; o.JakZnak = true; o.Za.Add("iste mase"); }
+            // različita cela r62 i različite mase – drugi list (isti voz samo uz oznaku voza)
+            else if (!string.IsNullOrEmpty(a.R62) && !string.IsNullOrEmpty(b.R62) && a.R62 != b.R62 && a.BrutoT > 0 && b.BrutoT > 0)
+            { o.Zbir -= 2; o.Protiv.Add("različita r62 i mase"); }
             else if (a.NetoT > 0 && b.NetoT > 0 && Math.Abs(a.NetoT.Value - b.NetoT.Value) <= 0.001m * Math.Max(a.NetoT.Value, b.NetoT.Value))
             { o.Zbir += 1; o.Za.Add("isti neto"); }
             if (a.BrojKola > 0 && a.BrojKola == b.BrojKola) { o.Zbir += 0.5; o.Za.Add("isti broj kola (" + a.BrojKola + ")"); }
             // nit i najava
             if (!string.IsNullOrEmpty(a.Nit) && a.Nit.Length >= 6 && string.Equals(a.Nit, b.Nit, StringComparison.OrdinalIgnoreCase)) { o.Zbir += 0.5; o.Za.Add("ista nit maila"); }
-            if (!string.IsNullOrEmpty(a.IdNajave) && string.Equals(a.IdNajave, b.IdNajave, StringComparison.OrdinalIgnoreCase)) { o.Zbir += 2; o.Za.Add("isti ID najave"); }
+            if (!string.IsNullOrEmpty(a.IdNajave) && string.Equals(a.IdNajave, b.IdNajave, StringComparison.OrdinalIgnoreCase)) { o.Zbir += 2; o.JakZnak = true; o.Za.Add("isti ID najave"); }
             return o;
         }
 
