@@ -118,6 +118,21 @@ namespace Saobracaj.Agent.CimProvera.NT
         }
 
         /// <summary>Ne radi dok drugi razgovor pušta testove (pun skup / zlatni skup 3.8.0) – PROMPT_NT1.</summary>
+        private static bool RadiZlatniSkup()
+        {
+            var ja = Process.GetCurrentProcess().Id;
+            using (var q = new System.Management.ManagementObjectSearcher("SELECT ProcessId, CommandLine FROM Win32_Process WHERE Name = 'Saobracaj.Agent.CimProvera.exe' OR Name = 'powershell.exe' OR Name = 'pwsh.exe'"))
+                foreach (System.Management.ManagementObject p in q.Get())
+                    using (p)
+                    {
+                        if (Convert.ToInt32(p["ProcessId"]) == ja) continue;
+                        var cmd = Convert.ToString(p["CommandLine"]) ?? "";
+                        if (cmd.IndexOf("_ZlatniSkup", StringComparison.OrdinalIgnoreCase) >= 0 || cmd.IndexOf("Proveri-ZlatniSkup", StringComparison.OrdinalIgnoreCase) >= 0
+                            || cmd.IndexOf("Proveri-Testove", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+                    }
+            return false;
+        }
+
         private static void CekajTestove()
         {
             for (int i = 0; i < 240; i++)
@@ -125,9 +140,10 @@ namespace Saobracaj.Agent.CimProvera.NT
                 bool rade;
                 try
                 {
-                    var ja = Process.GetCurrentProcess().Id;
+                    // pun skup testova (vstest) ili zlatni skup (Proveri-ZlatniSkup / --proveri-folder nad _ZlatniSkup) – čeka se;
+                    // arhiva na suvo druge verzije (--proveri-folder nad _Arhiva_*) nije razlog za čekanje (PROMPT_NT1: samo pun i zlatni skup)
                     rade = Process.GetProcessesByName("vstest.console").Length > 0 || Process.GetProcessesByName("testhost.x86").Length > 0 || Process.GetProcessesByName("testhost").Length > 0
-                        || Process.GetProcessesByName("Saobracaj.Agent.CimProvera").Any(p => p.Id != ja);   // zlatni skup / ponovna obrada drugog razgovora
+                        || RadiZlatniSkup();
                 }
                 catch { rade = false; }
                 if (!rade) return;
