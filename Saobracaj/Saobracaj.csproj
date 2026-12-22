@@ -2710,6 +2710,18 @@
       <DependentUpon>frmTmpJobs.cs</DependentUpon>
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="Planiranje\Forme\frmTmpNT.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Planiranje\Forme\frmTmpNT.Designer.cs">
+      <DependentUpon>frmTmpNT.cs</DependentUpon>
+    </Compile>
+    <Compile Include="Planiranje\Forme\frmOPCarinskeIspostave.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Planiranje\Forme\frmOPCarinskeIspostave.Designer.cs">
+      <DependentUpon>frmOPCarinskeIspostave.cs</DependentUpon>
+    </Compile>
     <Compile Include="Planiranje\Forme\frmTmpTeretnica.cs">
       <SubType>Form</SubType>
     </Compile>
