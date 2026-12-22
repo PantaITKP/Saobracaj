@@ -257,7 +257,46 @@ WHERE d.Primljeno IS NOT NULL AND (d.ID IN (SELECT t.DokumentID FROM planiranje.
                 var cf = BrojKolaUic.Cifre(x[4]);
                 if (cf.Length == 12) t.kola.Add(cf);
             }
-            return EvidencijaIzTeretnica(od, doo, kola, teretnice.Values);
+            return EvidencijaIzTeretnica(od, doo, kola, teretnice.Values) ?? OdlazakSatlaBezKola(dol, odl, od, doo);
+        }
+
+        /// <summary>
+        /// v3.8.0 (N59, R-L645 – 4567 297F 21.12. → grupa 2 posla 3209 (dolazak 279E 01.12.), a 11.12. je otišao 4836 297F istog šatla bez spiska kola):
+        /// odlazak istog šatla (ista Stanica2 – čvor, isti osnovni broj voza kao dolazak ili odlazak para) čija kola nisu poznata, strogo između dolaska i
+        /// odlaska para, je dokaz mogućeg međuobrta – nejasno = dva posla + INTERNO (odluka 20.12.).
+        /// </summary>
+        private string OdlazakSatlaBezKola(PosaoZaPar dol, PosaoZaPar odl, DateTime od, DateTime doo)
+        {
+            var st2 = dol.St2 ?? odl.St2;
+            var vozovi = new HashSet<string>(dol.Vozovi.Concat(odl.Vozovi).Concat(VozoviIzTeksta(dol.Ref)).Concat(VozoviIzTeksta(odl.Ref)).Select(OsnovaVoza).Where(x => x.Length > 0));
+            // v3.8.0 (N59, proba 22.12.: CIM odlaska 21.12. „BORSARI VAGONI“ nema broj voza) – isti šatl i po pošiljaocu odlaska (= primalac dolaska)
+            var partner = odl.Posiljalac2 ?? dol.Primalac1;
+            if (!st2.HasValue || vozovi.Count == 0 && !partner.HasValue) return null;
+            var treci = new List<(int job, string voz, DateTime? odlazak, int kola)>();
+            foreach (var red in Kolona("SELECT CAST(ID AS varchar(12)) + '|' + ISNULL(Referenca, '') + '|' + CAST(ISNULL(Stanica2ID, 0) AS varchar(12)) + '|' + ISNULL(CAST(PosiljalacID2 AS varchar(12)), '') FROM planiranje.tmpJobs"
+                         + " WHERE ID NOT IN (@a, @b) AND Stanica2ID IS NOT NULL AND ISNULL(StanjeGrupe2, 'CEKA') NOT IN ('CEKA', '" + StanjePripojen + "') AND ISNULL(StanjeGrupe1, '') <> '" + StanjePripojen + "'"
+                         + " AND ISNULL(Referenca, '') <> ''" + Aktivan() + Iz(), "@a", dol.Id, "@b", odl.Id))
+            {
+                var x = red.Split('|');
+                if (x.Length < 4 || !int.TryParse(x[0], out var j) || !int.TryParse(x[2], out var s2) || GlavnaStanica(s2) != st2) continue;
+                var vz = VozoviIzTeksta(x[1]).Select(OsnovaVoza).FirstOrDefault(v => vozovi.Contains(v));
+                if (vz == null && partner.HasValue && int.TryParse(x[3], out var ps2) && ps2 == partner.Value) vz = x[1].Trim();
+                if (vz == null) continue;
+                treci.Add((j, vz, DatumGrupePosla(j, 2), KolaPosla(j).Count));
+            }
+            return OdlazakSatlaBezKolaOdluka(od, doo, treci);
+        }
+
+        /// <summary>v3.8.0 (N59): čista odluka za <see cref="OdlazakSatlaBezKola"/> – prvi odlazak bez poznatih kola (manje od 2) strogo između datuma.</summary>
+        internal static string OdlazakSatlaBezKolaOdluka(DateTime od, DateTime doo, IEnumerable<(int job, string voz, DateTime? odlazak, int kola)> treci)
+        {
+            foreach (var t in (treci ?? Enumerable.Empty<(int, string, DateTime?, int)>()).Where(t => t.odlazak.HasValue).OrderBy(t => t.odlazak.Value))
+            {
+                if (t.odlazak.Value.Date <= od.Date || t.odlazak.Value.Date >= doo.Date || t.kola >= 2) continue;
+                return "evidencija: odlazak istog šatla (voz " + t.voz + ", posao " + t.job + ") " + t.odlazak.Value.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture)
+                       + " bez spiska kola – između dolaska i odlaska, moguć međuobrt; dva posla (v3.8.0 N59)";
+            }
+            return null;
         }
 
         /// <summary>

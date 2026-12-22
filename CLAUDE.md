@@ -246,3 +246,9 @@ Dodatno: filter dozvola alata se nikad ne zaobilazi drugim putem (C#, PowerShell
 - **API isečak (A8) i keš:** u arhivi je > 99 % odgovora isečka iz keša; merenje čitanja skenova raditi sa `CIMPROVERA_KES=<prazan folder>` (offline, posebni API keš).
 - **`tail -F` nad `tok.log` arhive blokira upis** (`Add-Content` u Pokreni-Arhivu.ps1 tiho ne upiše „deo … start/kraj“) – napredak arhive pratiti brojem `deo_*\gotovo.txt`, ne tail-om (3.7.0).
 - **Ponovljivost arhive (3.7.0):** drugi prolaz istog build-a sa `-MinUid` i `CIMPROVERA_KES=<kopija keša>` (robocopy 6 GB ~15 s) može paralelno sa glavnim prolazom; v370c/v370c2 1196/0. Razlike IstiList/IstiPrilog prema osnovi su granice delova (drugi broj mailova = druge granice).
+- **`Red()` vraća `null`, ne `DBNull`, za NULL kolonu (R-L642, 3.8.0):** uslov `x is DBNull` je uvek netačan – zbir najava (A4.7) i predlog platioca (C3) godinama nisu radili. Za prazno uvek `UpisUBazu.Prazna(v)`.
+- **`Kreirano` posla u ponovnoj obradi je vreme obrade, ne vreme maila:** datumska pravila (najava ↔ list, obrt) uzimaju `MIN(tmpDokument.Primljeno)` posla (3.8.0 N27).
+- **Napomena posla se seče (140 znakova u Napomeni najave):** veza preko teksta napomene nije pouzdana – vezu nositi kroz `tmpDokument.JobID` (3.8.0 R-L643).
+- **`[IO.File]::ReadAllText` skida BOM:** fajl sa BOM-om (ODLUKE.md, .cs) upisati sa `UTF8Encoding($true)`; poruka commita iz `Set-Content -Encoding utf8` (PS 5.1) dobija BOM – pisati je sa `UTF8Encoding($false)`.
+- **pypdf samo bez `python -I`** (paket je u korisničkom site-packages).
+- **Zlatni skup drži `bin` worktree-a zaključanim (~50 min):** build za proveru koda za to vreme sa `/p:OutDir=<scratchpad>\bld\` (testovi iz tog foldera), a build za postavljanje tek posle zlatnog.

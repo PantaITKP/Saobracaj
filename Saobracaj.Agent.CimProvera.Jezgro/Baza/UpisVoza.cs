@@ -2127,7 +2127,8 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
                     sukobi.Add("posao " + k.id + ": " + string.Join(", ", oc.Znaci) + ", ali datum posla nije poznat – hronologija se ne može proveriti");
                     continue;
                 }
-                var sam = new PosaoZaPar { Id = -1, Grupa = smer, Datum = datum0, Kola = kola0.Where(x => x.Length == 12).Distinct().ToList() };
+                // v3.8.0 (N59): Stanica2 i vozovi ovog voza – za dokaz međuobrta odlaskom istog šatla bez spiska kola
+                var sam = new PosaoZaPar { Id = -1, Grupa = smer, Datum = datum0, Kola = kola0.Where(x => x.Length == 12).Distinct().ToList(), St2 = st2, Vozovi = new HashSet<string>(strana0.Vozovi) };
                 if (EvidencijaIzlaska(smer == 1 ? sam : pk0, smer == 1 ? pk0 : sam) is string evU)
                 {
                     sukobi.Add("posao " + k.id + ": " + string.Join(", ", oc.Znaci) + ", ali " + evU);
