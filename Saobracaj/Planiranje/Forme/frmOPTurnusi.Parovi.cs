@@ -160,7 +160,7 @@ namespace Saobracaj.Planiranje.Forme
             chkParSvi.CheckedChanged += (s, e) => { var _ = OsveziParove(); };
             kart.Tekst(new Label { Text = "PAR: B dobija turnus i dane kao A; generisanje, preračun i ručne izmene jednog se preslikavaju na drugog (zaključani dani i potvrđeni dani se ne diraju; " +
                                           "odobren zahtev važi samo za tog zaposlenog – dan „par razdvojen“). NASLEDNIK: dežurstvo – A prvih N dana, B narednih N, ukrug; ostale vrste – B od datuma preuzima turnus i poziciju A. " +
-                                          "Par se ne briše: „Zatvori“ upisuje kraj važenja (istorija ostaje)." });
+                                          "Par se ne briše: „Zatvori“ upisuje kraj važenja (istorija ostaje). Prethodni turnus se ne vraća: partner zadržava plan, dalje menja planer." });
             var panel = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Pozadina };
             kart.Dock = DockStyle.Top;
             tabParovi.Dock = DockStyle.Fill;
@@ -245,7 +245,7 @@ namespace Saobracaj.Planiranje.Forme
         {
             ParTurnusa p = IzabraniPar();
             if (p == null) { EkranOP.Poruka(this, "Izaberite par u listi."); return; }
-            string razlog = Unos("Zatvori par #" + p.ID, "Par važi zaključno sa danas. Razlog:", null);
+            string razlog = Unos("Zatvori par #" + p.ID, "Par važi zaključno sa danas. Prethodni turnus se ne vraća (plan ostaje, dalje menja planer). Razlog:", null);
             if (razlog == null) return;
             bool ok = false;
             await EkranOP.Ucitaj(this, () => { TurnusVrsteRepo.ZatvoriPar(p.ID, DateTime.Today, razlog, DateTime.Now); return true; }, x => ok = x);

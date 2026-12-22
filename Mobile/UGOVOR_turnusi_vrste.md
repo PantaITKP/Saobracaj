@@ -54,7 +54,14 @@ Napomena: dan dežurstva koji je zaključan odobrenim zahtevom (015, npr. godiš
 
 Za ove dve vrste **nema radnji**: telefon/web ne nudi izmenu smene (`Mobile_TurnusZahtev`) ni zamenu za dane čija je
 `VrstaTurnusa` `NaPoziv` ili `Dezurstvo24h`, a server takav zahtev odbija porukom „Za turnus „Na poziv” / „Dežurstvo 24h” nema izmene smene.”
-Zahtev za odsustvo (`dbo.EvidencijaZahteva`) ostaje kao do sada – vidi otvorena pitanja u 017.
+**Zahtev za odsustvo ostaje dozvoljen** za obe vrste (odluka Stefana 22.12.): „Slobodni dani” – godišnji odmor i slobodan dan –
+radi kao do sada (`dbo.EvidencijaZahteva`, ugovor 015). Zabranjena je **samo izmena smene**.
+- Server pri slanju zahteva (`EmployeeFreeDaysController.Save`) proverava samo zaključane dane i plan ne traži – zato radi i za „Na poziv”.
+- Odobreno odsustvo na danu „Na poziv” nema red plana, pa je kolona pogleda `Odsustvo` NULL. Dan je ipak zaključan
+  (`OP_vTurnusPlanDanZakljucan`) i ima red u `OP_Odsustvo` („Zahtev #N”) – server takvo odsustvo prikazuje iz zaključanih dana /
+  `OP_Odsustvo`, ne iz pogleda. Na danima sa planom (dežurstvo) odsustvo je u planu kao do sada (`Odsustvo` = GO/SD).
+- Proveru je 22.12. uradila proba procedure `OP_OdluciZahtevOdsustva` za 298 (SD i GO na danima „Na poziv”, odobri / naknadno odbij / odbij,
+  sve u transakciji, ROLLBACK) – bez greške.
 
 Objava (009): zaposleni na dežurstvu ima redove plana pa dobija obaveštenje „Turnus” / „TurnusPromena” kao i do sada.
 Zaposleni „Na poziv” nema dane plana – objava ga preskače; potvrda radnog dana ne šalje obaveštenje.
@@ -63,8 +70,13 @@ Zaposleni „Na poziv” nema dane plana – objava ga preskače; potvrda radnog
 
 Pri prijavi zaposlenog `Z` u trenutku `t` (srpsko vreme):
 
-1. Pročitaj `SatiRadaU24h` i `MinOdmorPosleH` iz pogleda za `DeSifra = Z` i `Datum = CAST(t AS date)`.
-2. Ako su NULL – važi postojeće pravilo servera (danas: < 6 h od odjave posle smene ≥ 14 h). Za ostale vrste se ništa ne menja.
+**Novo pravilo važi samo za prijavu na dan dežurstva** (odluka Stefana 22.12.). Za sve ostale prijave – drugi turnusi, „Na poziv”,
+i dani odmora / odsustva radnika na dežurnom turnusu – ostaje staro pravilo servera (14 h / 6 h).
+
+1. Pročitaj `UPerioduDezurstva`, `SatiRadaU24h` i `MinOdmorPosleH` iz pogleda za `DeSifra = Z` i `Datum = CAST(t AS date)`.
+2. Ako je `UPerioduDezurstva` ≠ 1 ili su parametri NULL – važi postojeće pravilo servera (< 6 h od odjave posle smene ≥ 14 h).
+   Pažnja: pogled daje `SatiRadaU24h`/`MinOdmorPosleH` za **svaki** dan dežurnog turnusa (i dane odmora u ciklusu), pa server
+   mora da proveri `UPerioduDezurstva = 1`, ne samo da parametri nisu NULL.
 3. Inače:
    - `rad` = zbir sati prijava zaposlenog u intervalu `[t − 24 h, t)`; deo prijave van intervala se ne broji, preklapanja se broje jednom,
      otvorena prijava traje do `t`;
@@ -77,13 +89,15 @@ Primeri (12 h / 6 h): smena 08–20, prijava u 01:00 → odbijena (rad 12 h, odm
 smena 08–18, prijava u 20:00 → dozvoljena (rad 10 h); smene 06–12 i 13–19, prijava u 23:00 → odbijena (rad 12 h, odmor 4 h).
 
 Saobracaj računa isto (`Saobracaj/Planiranje/Pravila/PraviloOdmora.cs`) nad `dbo.ZaposleniPrijava` i prekršaj prikazuje kao upozorenje
-na danu prijave u mreži plana (forma Turnusi) – ne blokira ništa.
+na danu prijave u mreži plana (forma Turnusi), samo za prijave na dan dežurstva – ne blokira ništa.
 
 ## 5. Parovi (informativno)
 
 `planiranje.OP_TurnusPar` (+ `OP_TurnusParIstorija`): `DeSifraA`, `DeSifraB`, `Vrsta` (`PAR` | `NASLEDNIK`), `TurnusID`, `Od`, `Do`, `PeriodDana`, `Aktivan`.
 Saobracaj par već upisuje u plan oba zaposlena (`OP_TurnusPlanDan`), pa server **ne mora** da čita parove: plan i pogled su dovoljni.
 „Par razdvojen” (odobren zahtev jednog zaposlenog dok važi PAR) je samo oznaka u Saobracaju; zahtev i dalje važi samo za tog zaposlenog.
+„Zatvori” par (odluka Stefana 22.12.) **ne vraća prethodni turnus automatski**: partner zadržava plan do datuma zatvaranja,
+posle toga planer sam odlučuje. Server zato ništa posebno ne radi pri zatvaranju para – važi plan i pogled.
 
 ## 6. Primer upita (SQL Server 2008 R2, nivo 80)
 
@@ -95,8 +109,8 @@ FROM planiranje.OP_vTurnusZaposlenogDan
 WHERE DeSifra = @ja AND Datum >= @od AND Datum < @do
 ORDER BY Datum;
 
--- Parametri pravila odmora pri prijavi
-SELECT VrstaTurnusa, SatiRadaU24h, MinOdmorPosleH
+-- Parametri pravila odmora pri prijavi: novo pravilo samo kada je UPerioduDezurstva = 1, inače staro (14 h / 6 h)
+SELECT VrstaTurnusa, UPerioduDezurstva, SatiRadaU24h, MinOdmorPosleH
 FROM planiranje.OP_vTurnusZaposlenogDan
 WHERE DeSifra = @ja AND Datum = CAST(@t AS date);
 ```

@@ -960,7 +960,19 @@ namespace Saobracaj.Planiranje.Podaci
                 if (p.Turnusi.TryGetValue(d.TurnusID, out t) && t.Vrsta.SatiRadaU24h.HasValue) turnus[d.DeSifra] = d.TurnusID;
             }
             DateTime kraj = doIskljucivo > DateTime.Now ? DateTime.Now.AddDays(1) : doIskljucivo;
-            if (kraj > od) p.PrekrsajiOdmora = TurnusVrsteRepo.PrekrsajiOdmora(c, tx, turnus, od, kraj);
+            if (kraj <= od) return;
+            // Odluka 22.12.: novo pravilo odmora važi samo za prijavu na dan dežurstva (dan plana sa pravilom dežurstva, nije otkazan);
+            // ostale prijave proverava server starim pravilom (14 h / 6 h).
+            var daniDezurstva = new HashSet<Tuple<int, DateTime>>();
+            foreach (DanPlana d in p.Dani)
+            {
+                TurnusDef t;
+                if (p.Turnusi.TryGetValue(d.TurnusID, out t) && t.Vrsta.JeDezurstvo && d.PraviloDanID == t.Vrsta.DezurstvoPraviloID && d.Status != TurnusPlan.Otkazano)
+                    daniDezurstva.Add(Tuple.Create(d.DeSifra, d.Datum.Date));
+            }
+            p.PrekrsajiOdmora = TurnusVrsteRepo.PrekrsajiOdmora(c, tx, turnus, od, kraj)
+                .Select(x => new { x.Key, L = x.Value.Where(z => daniDezurstva.Contains(Tuple.Create(x.Key, z.Prijava.Date))).ToList() })
+                .Where(x => x.L.Count > 0).ToDictionary(x => x.Key, x => x.L);
         }
 
         // Mesečni minimum radnika (KP-26-12-14; formula samo u TurnusPlan.MesecniMinimum): dani plana u kalendarskom mesecu i dani odsustva

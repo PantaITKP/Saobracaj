@@ -1,7 +1,7 @@
 # 017 – Saobracaj: nove vrste turnusa (Na poziv, Dežurstvo 24h) i Parovi (par, naslednik)
 
 Datum: 22.12.2026.
-Status: **urađeno (Saobracaj), 22.12.2026.** OP_081 izvršena (proba, pa `-Potvrdi`), forme i testovi 1–4 prošli.
+Status: **urađeno (Saobracaj), 22.12.2026.** OP_081 izvršena (proba, pa `-Potvrdi`), forme i testovi 1–4 prošli. Odluke Stefana 22.12. (odsustvo dozvoljeno, „Zatvori” ne vraća turnus, novo pravilo odmora samo za dane dežurstva) upisane u ugovor i kod.
 Ugovor za kPrevozKP: `Mobile/UGOVOR_turnusi_vrste.md` – **sada radi kPrevozKP 017**.
 Repo: **Saobracaj**, glavni folder `C:\Users\Stefan\source\repos\Saobracaj`, grana `master`.
 
@@ -183,12 +183,12 @@ Proba, pa `-Potvrdi`: COMMIT 22.12.2026. u 11:05. Nema `ALTER` postojećih tabel
   - `Planiranje/Forme/frmOPTurnusi.Parovi.cs` (kartica „Parovi”, oznake 017 u planu, potvrda radnog dana iz menija dana).
 - **Turnusi:**
   - Izbor vrste: Na poziv briše stavke; Dežurstvo pravi N dana dežurstva i N dana slobodno, uz parametre odmora. Lista turnusa ima kolonu „Vrsta”.
-  - Kartica **„Parovi”**: lista, uključujući zatvorene; Dodaj (A, B, PAR/NASLEDNIK, turnus, od, do, period, napomena), Zatvori uz razlog, Istorija.
+  - Kartica **„Parovi”**: lista, uključujući zatvorene; Dodaj (A, B, PAR/NASLEDNIK, turnus, od, do, period, napomena), Zatvori uz razlog, Istorija. „Zatvori” ne vraća prethodni turnus (odluka 22.12.) – to piše i na kartici i u pitanju za razlog.
   - Mreža plana:
     - traka dežurstva (tirkizna, dole) i ✓ za potvrđen radni dan;
     - trougao „par razdvojen” (gore desno), uz opis u tooltip-u;
     - ćelije „Na poziv” („NP” / „radio”) za dane bez plana;
-    - upozorenje odmora;
+    - upozorenje odmora – samo za prijavu na dan dežurstva (dan plana sa pravilom „Dežurstvo 24h”, nije otkazan; odluka 22.12.);
     - u opisu reda par ili naslednik.
   - Meni dana: „Potvrdi radni dan (radio je)” i „Poništi potvrdu radnog dana…” za Na poziv i dežurstvo (ne unapred).
 - **Generator i izmene:**
@@ -241,6 +241,22 @@ Formu Saobracaj nisam prikazivao: `Shown` pokreće automatsku dopunu plana svih 
 | — | čitanje (Osoblje.Radnik, Turnusi.Svi, istorije, ZaPregled) | bez greške; lista turnusa prikazuje vrste |
 | 4 | **ostali zaposleni** – kontrolni zbirovi pre testa, posle testa i posle „Generiši” (DeSifra ∉ {298, 131}) | isti u sva tri merenja: PlanDan 3984 / −1193181714, Smena 1806 / 920366534, izmene turnusa 42 / 7244800, OsobljePlan 116 / 1859672896, istorija plana 4775 / 8409, turnusi (ne TEST) 3 / 1252325846, stavke 15 / 3607, zaključani 13 / −1404213560, pogled 01.12.–28.02. 10440 / 47124992 |
 
+**Odsustvo na danima „Na poziv”** (posle odluke 22.12.; probu je radila druga sesija Claude Code-a, „Odluke 017, odsustvo i odmor”):
+skripta `P017_proba_odsustvo_na_poziv.sql` preko `Pokreni-OpSql.ps1` **bez** `-Potvrdi` (BEGIN TRAN … ROLLBACK), 22.12. u 11:44, 131 odlučuje o zahtevima 298:
+
+| # | Slučaj | Rezultat |
+|---|---|---|
+| A | SD 23.–24.12. (oba dana NaPoziv, `PlanDanID` NULL), odobri, Izvor Web | Uspeh 1, „Dana plana promenjeno: 0; zaključano dana: 2”, `OP_Odsustvo` napravljen |
+| B | naknadno odbij isti zahtev | Uspeh 1, odsustvo obrisano, otključano 2 |
+| C | GO 24.–26.12. (24. NaPoziv, 25.–26. plan turnusa 38), odobri, Izvor Mobilna | Uspeh 1, promenjeno 2 (25. i 26. Odsustvo = GO), zaključano 3 |
+| D | SD 23.12. na čekanju, odbij | Uspeh 1 |
+
+Posle ROLLBACK-a: 0 test zahteva, 0 zaključanih i 0 odsustava 298 za 23.–26.12. Ostale su samo rupe u identity brojevima
+(`EvidencijaZahteva` 6408–6410, `OP_Odsustvo` 51–52). Obaveštenja nije bilo (zahtevi nisu imali red u `Mobile_ZahtevOdsustvaObavestenje`).
+
+**Pravilo odmora samo na dane dežurstva** (odluka 22.12.): `Dopuni017` (`TurnusPlanRepo.cs`) prekršaje sada zadržava samo za prijave čiji je dan
+u planu dan dežurstva. Build Debug x86: 0 grešaka. 5 slučajeva pravila (`PraviloOdmora`) se ne menja – filter je samo po danu prijave.
+
 **Test podaci koji ostaju** (za kPrevozKP 017; čisti ih korisnik):
 - turnusi 36–38;
 - parovi #1 i #2 (istorija 1–2);
@@ -254,16 +270,16 @@ Do čišćenja 298 ostaje na turnusu 36 (osnovni) sa izmenama 99 i 101.
 
 ## Otvorena pitanja
 
-1. **Prikaz telefona:** ugovor kaže da se za „Na poziv” prikazuju samo potvrđeni dani, a za dežurstvo period i dani sa prijavom ili potvrdom. Da li zahtev za **odsustvo** (GO, slobodan dan) ostaje dozvoljen za ove vrste? U ugovoru je ostavljen kao do sada; zabranjena je samo izmena smene.
+1. ~~**Prikaz telefona / odsustvo**~~ – **rešeno (Stefan, 22.12.):** zahtev za odsustvo („Slobodni dani”: godišnji, slobodan dan) ostaje dozvoljen za obe vrste; zabranjena je samo izmena smene. Upisano u ugovor (tačka 3), proba procedure prošla (Testiranje).
 2. **Potvrda 23.12. je upisana unapred** (simulirano vreme, napomena „[TEST] 017 – simulirano vreme”), da bi kPrevozKP imao „radio” dan. U pravom radu Saobracaj ne dozvoljava potvrdu unapred.
 3. **NASLEDNIK ostalih vrsta:** A zadržava svoj turnus; planer ga menja posebno. Da li A treba automatski da pređe na drugi turnus ili „Na poziv”?
-4. **Kraj para ne vraća turnus:** posle `Do` (ili „Zatvori”) izmene turnusa ostaju (npr. dežurstvo 298/131 se nastavlja ukrug i posle 30.01.). Planer menja turnus na Osoblju. Da li „Zatvori” treba da vrati prethodni turnus?
+4. ~~**Kraj para ne vraća turnus**~~ – **rešeno (Stefan, 22.12.):** „Zatvori” ne vraća prethodni turnus automatski (tiho bi menjao tuđi plan). Partner zadržava plan do datuma zatvaranja, posle toga planer sam odlučuje. Kod je već tako radio; dopunjen je tekst kartice „Parovi” i ugovor (tačka 5).
 5. **Dežurstvo bez naslednika:** turnus je N dana dežurstva i N dana slobodno. Da li treba drugačiji odnos (npr. 15 + 30)? Sada se menja ručno u stavkama turnusa.
 6. **Zaključan dan u periodu dežurstva** (GO 12.–14.01. kod 298) prekida niz: `DezurstvoOd`/`DezurstvoDo` pokazuju dva perioda (01.–11.01. i 15.01.). Naslednik (131) ne preuzima te dane. Da li tada naslednik treba da uskoči?
 7. **„Par razdvojen”** je samo oznaka u prikazu (iz zaključavanja 015), ne zapis u bazi. Da li kPrevozKP treba da je prikazuje?
 8. **Pogled pokriva 01.01.2026.–09.08.2031.** (`spt_values`, 2048 dana). Za kasnije datume treba nova verzija pogleda.
 9. **Prijave nisu u pogledu** (performanse na nivou 80). Server ih čita iz `dbo.ZaposleniPrijava`, a Saobracaj ih čita za prekršaje samo za radnike na vrsti sa parametrima.
-10. **Pravilo odmora servera:** za dane sa `SatiRadaU24h` novo pravilo (12 h u 24 h / 6 h) **zamenjuje** današnje (14 h smena / 6 h), a za ostale ostaje staro. Potvrditi sa kPrevozKP.
+10. ~~**Pravilo odmora servera**~~ – **rešeno (Stefan, 22.12.):** novo pravilo (12 h u 24 h / 6 h) važi **samo za dane dežurstva** (`UPerioduDezurstva = 1`); za sve ostale ostaje staro (14 h / 6 h). Ugovor (tačka 4) i Saobracaj (`Dopuni017`) su usklađeni.
 11. **Prelazak na „Na poziv”** briše buduće dane generatora od sutra. Današnji dan ostaje po starom turnusu, pa se potvrda radnog dana može dati tek od sutra.
 12. **Forme nisu klikane** (vidi Testiranje). Potrebna je ručna provera: kartica „Parovi”, kartica „Vrsta turnusa”, ćelije u mreži plana i kolona „Potvrđena” za „Na poziv”.
 13. **Čišćenje test podataka** pre produkcije: spisak je gore. 298 vratiti na stvarni turnus (Osoblje), 131 isključiti iz planiranja, zatvoriti parove #1 i #2.
