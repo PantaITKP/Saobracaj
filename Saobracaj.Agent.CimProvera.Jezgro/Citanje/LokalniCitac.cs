@@ -41,7 +41,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         /// <summary>v3.3.4 (E1, E2): sken tovarnog lista uvek ide na API, a kod neslaganja sa OCR-om važi API (posle provere). Testovi bez API-ja ne zavise od ovoga.</summary>
         public static bool ApiPrvoNaSkenu = true;
 
-        public const string VerzijaCitaca = "L78";   // v3.8.0 (L78: A8 rub isečka 3 %). v3.7.0 (L77: A3 ne važi za carinsku/T1 stranu – Holcim_opet; L76: prateća strana skena čija prva strana nije list/spisak/CIT 7/najava – brzo čitanje, A3 / R-L622); v3.6.0 (L75: odobrenje po CIM čl. 6 § 6 nije „nepročitana strana koja liči na obrazac“ – R-L609; L74: kopija spiska po kolima nikad za stranu sa natpisom obrasca lista, kopija lista posle punog OCR-a samo u skenu sa 5+ strana – code-review; L73: označeno polje PDF obrasca u kućici CIM/CUV važi i bez izgleda polja na slici – A9, R-L601; L72: kopija lista iz tekstualnog priloga istog maila bez punog OCR-a i API-ja – A10; API isečak rubrike r62/r4/r7/r23 – A8; L71: spisak „Relevé des wagons / Опис на вагоните“ – N38; Frachtbrief bez kola sa platiocem i r62 je list, ne spisak – N39); v3.5.0 (L70: izvozni prateći dokument EU sa „Rechnung“ nije faktura, approval = dozvola – R-L574; L69: klasifikator – K200 po imenu, plan week, API ≥ 0,95, usklađivanje po dokumentu čitača, CMR – R-L573; L68: rubrika bez invarijante – API važi samo uz prag API-ja na skenu, R-L570; L67: saglasnost/consent = dozvola – R-L566; L66: sigurno ne-list strana i mala slika bez teksta nisu „sken niske pouzdanosti“ – R-L563; L65: OCR primerak se poredi i sa OCR otiskom lista pre API-ja – R-L561; L64: strana sa znacima samo dokumenata koji nisu list je sigurno „nije list“, izjava proizvođača = sertifikat – D3.1/M8; L63: masa spiska „21,80“ je nejasna, ne 21 kg – D3.5 / R-L557; L62: jedinstveni klasifikator strane – klasa, ocena i razlozi u rezultatu priloga; sigurna klasa sa naslovom u zaglavlju skida ručnu proveru „liči na obrazac“ – D3.1); v3.4.0 (L61: OCR spisak nepotpun prema broju kola iz imena fajla, broj kola „wagonów/Waggons/vagónov“ – A8 / R-L521; keš OCR-a po hešu slike – N23; L60: ime „MRN“ / T1 ne čini carinski obrazac pre ranijih pravila – R-L506; sam MRN samo uz brojeve kola – R-L507; L59: carinski obrazac (MRN, VDD, EX-A, tranzitna deklaracija, EUR.1) bez masa po kolima nije spisak kola – P2, UID 3882); v3.3.14 (L58: KOL-65 / K-200 kolona „Dokument“ nije NHM – C3, R-L446; L57: tekst ugovora nije tovarni list – A1, UID 3760); v3.3.13 (L55: Excel – list bez ijednog natpisa (samo brojevi kola) se ne sabira sa listom CIT 23 / Spisak kola istog fajla, B1 / UID 3645); v3.3.11 (L54: KOL-65 zemlja samo poznata šifra države (code-review); L53: CIT 23 sken u kg – mase u sledecem redu i bez razmaka za hiljade, R-L415; L52: isti list u dva obrasca – OCR šum ispred r62 nije deo identifikacije, R-L414; L51: Excel spisak sa kolonom „NHM“ – „Kod“ stanice nije NHM (GG060/061, VRNP 1274), KOL-65 izvozna/uvozna stanica (V12), FS distinta (V4), RID poslednjeg tereta praznih cisterni (#138); L50: CIT 23 u kg sa razmakom za hiljade i red zbira TOTAL WEIGHT – V10; spisak CIT 23 GTM / GLV-TC nije K501, serija K501 samo UIC oznaka – V12; L49: najava voza – bugarski natpisi srpsko-bugarskog formulara, predaja „Voz će biti primljen dana“, X2); v3.3.10 (L48: OpenDocument .odt se čita – content.xml → Word → PDF, S6); v3.3.9 (L47: opšta tabela kola preuzima NHM/RID/seriju ranije pročitanih istih kola – R-L382; L46: TabelaKola – tara u tonama samo uz red zbira i kao jedina vrednost reda, V14 / R-L377 / R-L378 / R-L381; keš priloga ima verziju u ključu); v3.3.8 (L45: ime fajla „Instrukcie“ ne čini uputstvo od obrasca CIM/CUV – R-L364; L44: instrukcija za CIM po imenu fajla – i „CIM instukció“ / „utasítás“ – je uputstvo, ne tovarni list – W1); v3.3.7 (L43: isti CUV u dva šablona u istom PDF-u je jedan list – K14; L42: „neto:1309.300,00“ je smislen token – K11; L41: strana fajla T1/T2/TAD/MRN/EAD nije spisak kola – V3; tara iz r18/r21 – K26); v3.3.6 (L40: oznaka obrasca „CIT 23“ nije broj kola, spisak drugog voza uz CUV jednih kola, CIT_23.xls i format ćelije sa doslovnim ciframa – broj kola); v3.3.5 (L39: natpis polja „(nazwa, …“ u r1/r4 nije naziv; L38: primerak prepoznat pre API-ja se ne šalje na API, slabe rubrike sa primerka, primerak po r8 + r25, r13/r57/r58a nisu „tuđa rubrika“, prioritetne rubrike – API ≥ 0,75); v3.3.4 (L37: API vrednost koja je OCR tekst druge rubrike ne zamenjuje OCR, r8 iz API-ja nije adresa; L36: API r7 koja je spisak priloga se ne prihvata; L35: pečat se ne traži van okvira r58a, r8 iz API-ja kada OCR r8 nema cifara; L34: API prvo na skenu lista i API ima prednost kod neslaganja, tabela kola – broj bez kontrolne cifre, kg/t, kolone koda; L33: oznaka KP iz primerka lista; L32): maska boje strane (plavi/ljubičasti otisak pečata u r58a), besmislen OCR rubrike ustupa API-ju, CIT 23 sa skena (kolone po zaglavlju, red zbira, NHM iz zaglavlja). L31 v3.3.2: teretnica stranog prevoznika (HŽ) je spisak, dva lista u PDF-u po masama r25 / primerci istog lista po sadržaju, brza carinska strana. L30 v3.3.0: tekst PDF-a ima prednost nad OCR-om, poljski spisak (Wykaz wagonów), strana sa kolima i masama je spisak, K501 (domaći list), RTF. L29 v3.2: listovi CIM kompleta (veliki broj lista + ista r62 = isti list), čitanje preko API-ja. L28 v3.1: obrazac CIM ima prednost nad pomenom spiska/fakture (40+ natpisa), strana sa više brojeva kola je spisak (ne CUV po imenu fajla), donji red r62 iz r29, Excel samo vidljivi listovi i redovi. L27 v3.0.4: pečat prevoznika u r58a (tri stanja i znak). L26 v3.0.3: kućica CIM/CUV – širi prozor kvadrata, „nesigurno“ bez okvira uz mastilo u okolini i uz ivicu strane. L25 v3.0.2: kućice sa X (nacrtan kvadrat uz šablon, X u kvadratu), mase po kolima (zaglavlje i ponovljena kolona spiska). L24 v3.0.1: mera čitljivosti polja (pokrivenost rečima), mastilo r58a, zemlje u svim oblicima. L23 v3.0 (e): opšti OCR kućice bez potvrde isečka ne dobija 0,85; pouzdanost delova r62. L22 v3.0 (0a.5): keš čuva reči i natpise po rubrikama; L21 v2.9.2: prelivanje r57, ponovni OCR r57/r58a, klasifikacija (Wagenliste, mreža obrasca); L20 v2.8.4: ciljani OCR – kućica van strane se preskače (ranije „Out of memory.“), L19: nastavak spiska kola CIT 23, orijentacija skena
+        public const string VerzijaCitaca = "L79";   // v3.8.0 (L79: A8 r62 od 0,30 uz invarijantu i drugo čitanje, nečitljivo i za čoveka; A6 tarifna oznaka T1 sa API-ja; B4 ključ lista po kolima; L78: A8 rub isečka 3 %). v3.7.0 (L77: A3 ne važi za carinsku/T1 stranu – Holcim_opet; L76: prateća strana skena čija prva strana nije list/spisak/CIT 7/najava – brzo čitanje, A3 / R-L622); v3.6.0 (L75: odobrenje po CIM čl. 6 § 6 nije „nepročitana strana koja liči na obrazac“ – R-L609; L74: kopija spiska po kolima nikad za stranu sa natpisom obrasca lista, kopija lista posle punog OCR-a samo u skenu sa 5+ strana – code-review; L73: označeno polje PDF obrasca u kućici CIM/CUV važi i bez izgleda polja na slici – A9, R-L601; L72: kopija lista iz tekstualnog priloga istog maila bez punog OCR-a i API-ja – A10; API isečak rubrike r62/r4/r7/r23 – A8; L71: spisak „Relevé des wagons / Опис на вагоните“ – N38; Frachtbrief bez kola sa platiocem i r62 je list, ne spisak – N39); v3.5.0 (L70: izvozni prateći dokument EU sa „Rechnung“ nije faktura, approval = dozvola – R-L574; L69: klasifikator – K200 po imenu, plan week, API ≥ 0,95, usklađivanje po dokumentu čitača, CMR – R-L573; L68: rubrika bez invarijante – API važi samo uz prag API-ja na skenu, R-L570; L67: saglasnost/consent = dozvola – R-L566; L66: sigurno ne-list strana i mala slika bez teksta nisu „sken niske pouzdanosti“ – R-L563; L65: OCR primerak se poredi i sa OCR otiskom lista pre API-ja – R-L561; L64: strana sa znacima samo dokumenata koji nisu list je sigurno „nije list“, izjava proizvođača = sertifikat – D3.1/M8; L63: masa spiska „21,80“ je nejasna, ne 21 kg – D3.5 / R-L557; L62: jedinstveni klasifikator strane – klasa, ocena i razlozi u rezultatu priloga; sigurna klasa sa naslovom u zaglavlju skida ručnu proveru „liči na obrazac“ – D3.1); v3.4.0 (L61: OCR spisak nepotpun prema broju kola iz imena fajla, broj kola „wagonów/Waggons/vagónov“ – A8 / R-L521; keš OCR-a po hešu slike – N23; L60: ime „MRN“ / T1 ne čini carinski obrazac pre ranijih pravila – R-L506; sam MRN samo uz brojeve kola – R-L507; L59: carinski obrazac (MRN, VDD, EX-A, tranzitna deklaracija, EUR.1) bez masa po kolima nije spisak kola – P2, UID 3882); v3.3.14 (L58: KOL-65 / K-200 kolona „Dokument“ nije NHM – C3, R-L446; L57: tekst ugovora nije tovarni list – A1, UID 3760); v3.3.13 (L55: Excel – list bez ijednog natpisa (samo brojevi kola) se ne sabira sa listom CIT 23 / Spisak kola istog fajla, B1 / UID 3645); v3.3.11 (L54: KOL-65 zemlja samo poznata šifra države (code-review); L53: CIT 23 sken u kg – mase u sledecem redu i bez razmaka za hiljade, R-L415; L52: isti list u dva obrasca – OCR šum ispred r62 nije deo identifikacije, R-L414; L51: Excel spisak sa kolonom „NHM“ – „Kod“ stanice nije NHM (GG060/061, VRNP 1274), KOL-65 izvozna/uvozna stanica (V12), FS distinta (V4), RID poslednjeg tereta praznih cisterni (#138); L50: CIT 23 u kg sa razmakom za hiljade i red zbira TOTAL WEIGHT – V10; spisak CIT 23 GTM / GLV-TC nije K501, serija K501 samo UIC oznaka – V12; L49: najava voza – bugarski natpisi srpsko-bugarskog formulara, predaja „Voz će biti primljen dana“, X2); v3.3.10 (L48: OpenDocument .odt se čita – content.xml → Word → PDF, S6); v3.3.9 (L47: opšta tabela kola preuzima NHM/RID/seriju ranije pročitanih istih kola – R-L382; L46: TabelaKola – tara u tonama samo uz red zbira i kao jedina vrednost reda, V14 / R-L377 / R-L378 / R-L381; keš priloga ima verziju u ključu); v3.3.8 (L45: ime fajla „Instrukcie“ ne čini uputstvo od obrasca CIM/CUV – R-L364; L44: instrukcija za CIM po imenu fajla – i „CIM instukció“ / „utasítás“ – je uputstvo, ne tovarni list – W1); v3.3.7 (L43: isti CUV u dva šablona u istom PDF-u je jedan list – K14; L42: „neto:1309.300,00“ je smislen token – K11; L41: strana fajla T1/T2/TAD/MRN/EAD nije spisak kola – V3; tara iz r18/r21 – K26); v3.3.6 (L40: oznaka obrasca „CIT 23“ nije broj kola, spisak drugog voza uz CUV jednih kola, CIT_23.xls i format ćelije sa doslovnim ciframa – broj kola); v3.3.5 (L39: natpis polja „(nazwa, …“ u r1/r4 nije naziv; L38: primerak prepoznat pre API-ja se ne šalje na API, slabe rubrike sa primerka, primerak po r8 + r25, r13/r57/r58a nisu „tuđa rubrika“, prioritetne rubrike – API ≥ 0,75); v3.3.4 (L37: API vrednost koja je OCR tekst druge rubrike ne zamenjuje OCR, r8 iz API-ja nije adresa; L36: API r7 koja je spisak priloga se ne prihvata; L35: pečat se ne traži van okvira r58a, r8 iz API-ja kada OCR r8 nema cifara; L34: API prvo na skenu lista i API ima prednost kod neslaganja, tabela kola – broj bez kontrolne cifre, kg/t, kolone koda; L33: oznaka KP iz primerka lista; L32): maska boje strane (plavi/ljubičasti otisak pečata u r58a), besmislen OCR rubrike ustupa API-ju, CIT 23 sa skena (kolone po zaglavlju, red zbira, NHM iz zaglavlja). L31 v3.3.2: teretnica stranog prevoznika (HŽ) je spisak, dva lista u PDF-u po masama r25 / primerci istog lista po sadržaju, brza carinska strana. L30 v3.3.0: tekst PDF-a ima prednost nad OCR-om, poljski spisak (Wykaz wagonów), strana sa kolima i masama je spisak, K501 (domaći list), RTF. L29 v3.2: listovi CIM kompleta (veliki broj lista + ista r62 = isti list), čitanje preko API-ja. L28 v3.1: obrazac CIM ima prednost nad pomenom spiska/fakture (40+ natpisa), strana sa više brojeva kola je spisak (ne CUV po imenu fajla), donji red r62 iz r29, Excel samo vidljivi listovi i redovi. L27 v3.0.4: pečat prevoznika u r58a (tri stanja i znak). L26 v3.0.3: kućica CIM/CUV – širi prozor kvadrata, „nesigurno“ bez okvira uz mastilo u okolini i uz ivicu strane. L25 v3.0.2: kućice sa X (nacrtan kvadrat uz šablon, X u kvadratu), mase po kolima (zaglavlje i ponovljena kolona spiska). L24 v3.0.1: mera čitljivosti polja (pokrivenost rečima), mastilo r58a, zemlje u svim oblicima. L23 v3.0 (e): opšti OCR kućice bez potvrde isečka ne dobija 0,85; pouzdanost delova r62. L22 v3.0 (0a.5): keš čuva reči i natpise po rubrikama; L21 v2.9.2: prelivanje r57, ponovni OCR r57/r58a, klasifikacija (Wagenliste, mreža obrasca); L20 v2.8.4: ciljani OCR – kućica van strane se preskače (ranije „Out of memory.“), L19: nastavak spiska kola CIT 23, orijentacija skena
         /// <summary>Menja se kada se promeni čitanje teksta strana (PDF tekst, OCR, slika strane) – tada se OCR ponavlja.</summary>
         public const string VerzijaTeksta = "L20";   // v3.7.0: A3 ne menja verziju teksta (u kešu je pun OCR, bolji od brzog čitanja; svež OCR gubi T1 tarifu u Holcim_opet – R-L628, otvoreno). v3.3.0: vidljiv tekst PDF-a ima prednost nad OCR-om, tekst sa svih strana (OCR do 60. strane). L19 v3.2: proba 180° za svaku nepouzdanu stranu (naopako skenirana strana). L18 v2.8.4: orijentacija skena ispod 0,75 (OSD + proba 90°/270°), crno-beli sken, FreeText anotacije
 
@@ -1073,6 +1073,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
 
         // v3.8.0 (B4): identifikacija pošiljke (r62) u OCR tekstu strane – „75 08542-3 0075 00368-4“ (zemlja, stanica, preduzeće, broj otpravljanja)
         private static readonly Regex R62UTekstu = new Regex(@"(?<![\d-])(\d{2})[ \t]{1,3}(\d{5}[ \t]?-?[ \t]?\d)[ \t]{1,3}(\d{4})[ \t]{1,3}(\d{5}[ \t]?-?[ \t]?\d)(?![\d-])", RegexOptions.Compiled);
+        private static readonly Regex BrojKolaUTekstu = new Regex(@"(?<![\d-])(?:\d[ -]?){11}\d(?![\d-])", RegexOptions.Compiled);
         private static readonly Regex ReciObrascaLista = new Regex(@"(?i)\b(CIM|CUV|Frachtbrief|Lettre de voiture|Lettera di vettura|Tovarni list|Товарителница|Товарни лист|Vagonski list|Wagenbrief|Consignment note|Hamule)\b", RegexOptions.Compiled);
 
         /// <summary>
@@ -1088,9 +1089,12 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                 if (s == null || s.Izvor != IzvorTeksta.Ocr || s.KopijaIzTeksta || s.Reci.Count < 30) continue;
                 var t = s.Tekst ?? "";
                 if (!ReciObrascaLista.IsMatch(t)) continue;
+                // ključ lista: r62 u jednom redu, inače prvi broj kola sa ispravnom UIC kontrolnom cifrom (TCDD obrazac 4466: r62 nije u jednom redu, list = jedna kola)
                 var m = R62UTekstu.Match(t);
-                if (!m.Success) continue;
-                if (kljucevi.Add(Regex.Replace(m.Value, @"\D", ""))) l.Add(s.Broj);
+                var kljuc = m.Success ? "r62:" + Regex.Replace(m.Value, @"\D", "")
+                    : BrojKolaUTekstu.Matches(t).Cast<Match>().Select(x => Regex.Replace(x.Value, @"\D", "")).FirstOrDefault(x => Baza.BrojKolaUic.KontrolnaIspravna(x)) is string k ? "kola:" + k : null;
+                if (kljuc == null) continue;
+                if (kljucevi.Add(kljuc)) l.Add(s.Broj);
             }
             return l.Count >= 3 ? l : new List<int>();
         }
@@ -1561,6 +1565,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                 prethodni = dok; prethodniTip = dok.Tip;
             }
             DopuniMrnOcrom(p, rez);
+            try { DopuniTarifeApijem(p, rez, strane); } catch (Exception ex) { PdfStrane.Oom(ex); }
             foreach (var d in rez.Dokumenti.Where(x => TipDokumenta.JeCarinski(x.Tip) && x.Carinski.Count > 0))
                 d.Opis = d.Carinski[0].Mrn.Count > 0 ? "MRN " + string.Join(", ", d.Carinski[0].Mrn.Take(3)) : "";
             UskladiKlase(rez);
@@ -1636,6 +1641,45 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         /// Carinska deklaracija bez ispravno pročitanog MRN (opšti OCR sa ćirilicom kvari latinične kodove): strana se
         /// čita još jednom samo velikim latiničnim slovima i ciframa i traži se MRN.
         /// </summary>
+        /// <summary>
+        /// v3.8.0 (A6, R-L628 – Holcim_opet: svež OCR T1 strane ne čita tarifnu oznaku 262190): carinska/T1 strana skena bez ijedne tarifne oznake – prva strana
+        /// dokumenta ide na API sa uputstvom samo za tarifnu oznaku (polje 33 / Commodity code); prihvata se HS (6 cifara, poglavlje 1–97) sa citatom i
+        /// pouzdanošću ≥ 0,70. Samo kada je u istom prilogu tovarni list (predlog NHM iz T1 ima smisla) i API čita sken.
+        /// </summary>
+        private void DopuniTarifeApijem(Prilog p, RezultatPriloga rez, List<Strana> strane)
+        {
+            if (Api == null || !ApiPrvoNaSkenu || p?.Sadrzaj == null || p.IzWorda || PdfStrane.RokIstekao || PdfStrane.MemorijaPrekinuta) return;
+            if (!rez.Dokumenti.Any(x => TipDokumenta.JeTovarniList(x.Tip))) return;
+            foreach (var d in rez.Dokumenti.Where(x => TipDokumenta.JeCarinski(x.Tip) && x.Carinski.Count > 0 && x.Carinski[0].Tarife.Count == 0 && x.Izvor == "ocr").Take(2))
+            {
+                var s = strane.FirstOrDefault(x => x.Broj == d.Strane.First());
+                if (s == null || s.Izvor != IzvorTeksta.Ocr) continue;
+                try
+                {
+                    var a = Api.Procitaj(SlikaZaApi(p, s), Path.GetFileName(p.Naziv ?? "") + ", str. " + s.Broj + " (tarifna oznaka)", CitanjeApi.SistemTarifa);
+                    if (a == null || !a.Rubrike.TryGetValue("33", out var ar)) continue;
+                    foreach (var hs in TarifeIzApija(ar))
+                        if (!d.Carinski[0].Tarife.Contains(hs)) d.Carinski[0].Tarife.Add(hs);
+                    if (d.Carinski[0].Tarife.Count > 0) log?.Info("  " + Path.GetFileName(p.Naziv ?? "") + " str. " + s.Broj + ": tarifna oznaka iz API-ja " + string.Join(", ", d.Carinski[0].Tarife) + " (v3.8.0 A6)");
+                }
+                catch (Exception ex) { PdfStrane.Oom(ex); log?.Upozorenje("tarifna oznaka (API) nije pročitana (str. " + s.Broj + "): " + ex.Message); }
+            }
+        }
+
+        /// <summary>v3.8.0 (A6): tarifne oznake (HS, prvih 6 cifara) iz odgovora API-ja – samo uz citat, pouzdanost ≥ 0,70 i poglavlje 1–97.</summary>
+        internal static List<string> TarifeIzApija(ApiRubrika ar)
+        {
+            var l = new List<string>();
+            if (ar == null || !ar.ImaDokaz || ar.Pouzdanost < PragApiPrioritetne) return l;
+            foreach (Match h in Regex.Matches(ar.Vrednost, @"(?<![\d.,/])(\d{4})\s?(\d{2})(?:\s?(\d{2}))?(?:\s?(\d{2}))?(?![\d.,/])"))
+            {
+                var hs = h.Groups[1].Value + h.Groups[2].Value;
+                var pogl = int.Parse(hs.Substring(0, 2), CultureInfo.InvariantCulture);
+                if (pogl >= 1 && pogl <= 97 && !l.Contains(hs)) l.Add(hs);
+            }
+            return l;
+        }
+
         private void DopuniMrnOcrom(Prilog p, RezultatPriloga rez)
         {
             foreach (var d in rez.Dokumenti.Where(x => TipDokumenta.JeCarinski(x.Tip) && x.Carinski.Count > 0))
@@ -2311,8 +2355,62 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         /// <summary>v3.8.0 (A8, odluka u PROMPT_v3.8.0 A8): rub isečka 3 % strane (bilo 1 % – deo r62 van okvira šablona).</summary>
         internal const double RubIsecka = 0.03;
 
+        /// <summary>v3.8.0 (A8): najniža pouzdanost r62 iz isečka koja se uopšte razmatra (samo uz invarijantu i potvrdu drugim čitanjem).</summary>
+        internal const double PragR62Niski = 0.30;
+
+        /// <summary>
+        /// v3.8.0 (A8, odluka korisnika u PROMPT_v3.8.0): r62 iz isečka sa pouzdanošću 0,30–0,70 sme da se razmatra samo kada prolazi oblik (zemlja, stanica,
+        /// preduzeće, broj), kontrolnu cifru stanice (zemlja iz LuhnZemlje – bez kontrolne cifre nema provere), stanicu u šifarniku i RICS ↔ država
+        /// (država preduzeća iz RICS 2021 = država iz šifre zemlje). Potvrda drugim čitanjem se traži posebno (<see cref="IstaR62"/>).
+        /// </summary>
+        internal static bool R62NiskaPrihvatljiva(string v, ICollection<string> luhnZemlje, Func<string, bool> stanicaPostoji)
+        {
+            if (!CitanjeApi.Invarijanta("62", v, luhnZemlje, stanicaPostoji).prolazi) return false;
+            var a = CitanjeApi.R62IzTeksta(v);
+            string Cif(string x) => Regex.Replace(x ?? "", @"\D", "");
+            var z = Cif(a.Zemlja); var st = Cif(a.Stanica); var pr = Cif(a.Preduzece);
+            if (st.Length != 6 || !(luhnZemlje?.Contains(z) ?? false)) return false;
+            var dz = Pravila.RicsKodovi.DrzavaUic(z); var dp = Pravila.RicsKodovi.DrzavaPreduzeca(pr);
+            return dz != null && dp != null && string.Equals(dz, dp, StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>v3.8.0 (A8): dva čitanja r62 su ista kada su im sve cifre iste (razmaci i crtice se ne broje).</summary>
+        internal static bool IstaR62(string a, string b)
+        {
+            var x = Regex.Replace(a ?? "", @"\D", ""); var y = Regex.Replace(b ?? "", @"\D", "");
+            return x.Length >= 15 && x == y;
+        }
+
+        /// <summary>v3.8.0 (A8): „nečitljivo i za čoveka“ – rubrika ima mastilo, a ni isečak ni drugo čitanje (druga obrada) ne daju vrednost od bar 0,30.
+        /// Takva rubrika se ne računa u cilj čitanja (S2) – navodi se posebno.</summary>
+        internal static bool NecitljivoZaCoveka(ApiRubrika prvo, ApiRubrika drugo) =>
+            (prvo == null || string.IsNullOrWhiteSpace(prvo.Vrednost) || prvo.Pouzdanost < PragR62Niski)
+            && (drugo == null || string.IsNullOrWhiteSpace(drugo.Vrednost) || drugo.Pouzdanost < PragR62Niski);
+
+        /// <summary>v3.8.0 (A8): druga obrada isečka – sivo, pojačan kontrast (drugo čitanje iste rubrike).</summary>
+        private static System.Drawing.Bitmap SivaKontrast(System.Drawing.Bitmap izvor)
+        {
+            var b = new System.Drawing.Bitmap(izvor.Width, izvor.Height, System.Drawing.Imaging.PixelFormat.Format24bppRgb);
+            const float k = 1.6f, t = (1f - k) / 2f;
+            var m = new System.Drawing.Imaging.ColorMatrix(new[]
+            {
+                new[] { 0.299f * k, 0.299f * k, 0.299f * k, 0, 0 },
+                new[] { 0.587f * k, 0.587f * k, 0.587f * k, 0, 0 },
+                new[] { 0.114f * k, 0.114f * k, 0.114f * k, 0, 0 },
+                new[] { 0f, 0, 0, 1, 0 },
+                new[] { t, t, t, 0, 1 },
+            });
+            using (var g = System.Drawing.Graphics.FromImage(b))
+            using (var ia = new System.Drawing.Imaging.ImageAttributes())
+            {
+                ia.SetColorMatrix(m);
+                g.DrawImage(izvor, new System.Drawing.Rectangle(0, 0, b.Width, b.Height), 0, 0, izvor.Width, izvor.Height, System.Drawing.GraphicsUnit.Pixel, ia);
+            }
+            return b;
+        }
+
         /// <summary>v3.6.0 (A8): API čita isečak jedne rubrike (300 dpi, rub 3 % strane od 3.8.0); null ako isečak ne može da se napravi ili API ne odgovori.</summary>
-        private ApiRubrika ApiIsecak(Prilog p, Strana s, CimSablon.Rezultat r, string id, ref System.Drawing.Bitmap slika, Newtonsoft.Json.Linq.JObject zapis)
+        private ApiRubrika ApiIsecak(Prilog p, Strana s, CimSablon.Rezultat r, string id, ref System.Drawing.Bitmap slika, Newtonsoft.Json.Linq.JObject zapis, bool drugaObrada = false)
         {
             if (PdfStrane.MemorijaPrekinuta || p?.Sadrzaj == null) return null;
             try
@@ -2325,12 +2423,13 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                 if (x1 - x0 < 20 || y1 - y0 < 10) return null;
                 byte[] png;
                 using (var isecak = slika.Clone(new System.Drawing.Rectangle(x0, y0, x1 - x0, y1 - y0), System.Drawing.Imaging.PixelFormat.Format24bppRgb))
-                using (var ms = new MemoryStream()) { isecak.Save(ms, System.Drawing.Imaging.ImageFormat.Png); png = ms.ToArray(); }
-                var a = Api.Procitaj(png, Path.GetFileName(p.Naziv ?? "") + ", str. " + s.Broj + " (isečak r" + id + ")", CitanjeApi.SistemIsecak(id));
+                using (var obradjen = drugaObrada ? SivaKontrast(isecak) : null)
+                using (var ms = new MemoryStream()) { (obradjen ?? isecak).Save(ms, System.Drawing.Imaging.ImageFormat.Png); png = ms.ToArray(); }
+                var a = Api.Procitaj(png, Path.GetFileName(p.Naziv ?? "") + ", str. " + s.Broj + " (isečak r" + id + (drugaObrada ? ", druga obrada" : "") + ")", CitanjeApi.SistemIsecak(id));
                 var isecci = zapis["isecci"] as Newtonsoft.Json.Linq.JArray ?? (Newtonsoft.Json.Linq.JArray)(zapis["isecci"] = new Newtonsoft.Json.Linq.JArray());
-                if (a == null) { isecci.Add(new Newtonsoft.Json.Linq.JObject { ["r"] = id, ["greska"] = Api.PoslednjaGreska }); return null; }
+                if (a == null) { isecci.Add(new Newtonsoft.Json.Linq.JObject { ["r"] = id, ["druga_obrada"] = drugaObrada, ["greska"] = Api.PoslednjaGreska }); return null; }
                 a.Rubrike.TryGetValue(id, out var ar);
-                isecci.Add(new Newtonsoft.Json.Linq.JObject { ["r"] = id, ["iz_kesa"] = a.IzKesa, ["vrednost"] = ar?.Vrednost ?? "", ["pouzdanost"] = ar?.Pouzdanost ?? 0,
+                isecci.Add(new Newtonsoft.Json.Linq.JObject { ["r"] = id, ["druga_obrada"] = drugaObrada, ["iz_kesa"] = a.IzKesa, ["vrednost"] = ar?.Vrednost ?? "", ["pouzdanost"] = ar?.Pouzdanost ?? 0,
                     ["tokeni"] = new Newtonsoft.Json.Linq.JObject { ["ulaz"] = a.Ulaz, ["izlaz"] = a.Izlaz } });
                 return ar;
             }
@@ -2395,7 +2494,32 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                 a.Rubrike.TryGetValue(id, out var ar);
                 var lok = RubrikaLista(c, id);
                 // v3.6.0 (A8): ključna rubrika skena (r62, r4, r7, r23) nesigurno pročitana sa cele strane – API čita isečak samo te rubrike (veća rezolucija)
-                if (TrebaIsecak(id, ar, lok, s, r) && ApiIsecak(p, s, r, id, ref slikaIsecka, zapis) is ApiRubrika ai && ai.ImaDokaz
+                ApiRubrika ai = null;
+                if (TrebaIsecak(id, ar, lok, s, r)) ai = ApiIsecak(p, s, r, id, ref slikaIsecka, zapis);
+                // v3.8.0 (A8, odluka korisnika): r62 iz isečka 0,30–0,70 samo uz invarijantu (oblik, kontrolna cifra, šifarnik, RICS ↔ država) i potvrdu
+                // drugim čitanjem (druga obrada slike – sivo, kontrast) sa istim ciframa; bez vrednosti u oba čitanja = „nečitljivo i za čoveka“
+                if (id == "62" && ai != null && ai.ImaDokaz && ai.Pouzdanost >= PragR62Niski && ai.Pouzdanost < PragApiPrioritetne
+                    && R62NiskaPrihvatljiva(ai.Vrednost, cfg.LuhnZemlje, StanicaPostoji))
+                {
+                    var drugo = ApiIsecak(p, s, r, id, ref slikaIsecka, zapis, drugaObrada: true);
+                    if (drugo != null && drugo.ImaDokaz && IstaR62(ai.Vrednost, drugo.Vrednost))
+                    {
+                        napomene.Add("r62: isečak „" + ai.Vrednost + "“ (" + ai.Pouzdanost.ToString("0.00", CultureInfo.InvariantCulture) + ") potvrđen drugim čitanjem (druga obrada slike, "
+                            + drugo.Pouzdanost.ToString("0.00", CultureInfo.InvariantCulture) + "); prolazi oblik, kontrolnu cifru i RICS ↔ država – v3.8.0 A8.");
+                        ai = new ApiRubrika { Vrednost = ai.Vrednost, Citat = ai.Citat, Pouzdanost = Math.Max(PragApiPrioritetne, drugo.Pouzdanost) };
+                    }
+                }
+                else if (id == "62" && ai != null && (!ai.ImaDokaz || ai.Pouzdanost < PragR62Niski) && (lok?.Status != StatusRubrike.Popunjeno || (r.Mastilo(id) is double m62 && m62 > Pragovi.Mastilo)))
+                {
+                    var drugo = ApiIsecak(p, s, r, id, ref slikaIsecka, zapis, drugaObrada: true);
+                    if (NecitljivoZaCoveka(ai, drugo))
+                    {
+                        zapis["necitljivo_za_coveka"] = new Newtonsoft.Json.Linq.JArray("r62");
+                        napomene.Add("r62: nečitljivo i za čoveka – ni isečak ni drugo čitanje (druga obrada slike) ne daju vrednost (v3.8.0 A8; ne ulazi u cilj čitanja).");
+                    }
+                    else if (drugo != null && drugo.ImaDokaz && drugo.Pouzdanost > ai.Pouzdanost) ai = drugo;
+                }
+                if (ai != null && ai.ImaDokaz
                     && (ai.Pouzdanost > (ar?.Pouzdanost ?? 0)
                         || id == "62" && CitanjeApi.Invarijanta("62", ai.Vrednost, cfg.LuhnZemlje, StanicaPostoji).Item2 && !CitanjeApi.Invarijanta("62", ar?.Vrednost, cfg.LuhnZemlje, StanicaPostoji).Item2))
                 {

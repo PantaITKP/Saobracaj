@@ -885,7 +885,8 @@ FROM planiranje.tmpTeretnicaStavke s JOIN planiranje.tmpTeretnica t ON t.ID = s.
         private void PredlogPlatioca(int id, IshodUpisa ishod)
         {
             var j = Red("SELECT PlatilacID, OtpravnaID, UputnaID FROM planiranje.tmpJobs WHERE ID = @j", "@j", id);
-            if (j == null || !(j["PlatilacID"] is DBNull) || !(j["OtpravnaID"] is int o) || !(j["UputnaID"] is int u)) return;
+            // v3.8.0 (R-L642): Red() vraća null (ne DBNull) za NULL – „is DBNull“ je zaustavljao svaki predlog platioca
+            if (j == null || j.Count == 0 || !Prazna(j["PlatilacID"]) || !(j["OtpravnaID"] is int o) || !(j["UputnaID"] is int u)) return;
             if (Skalar("SELECT TOP 1 1 FROM planiranje.tmpJobsPolje WHERE JobID = @j AND TeretnicaID IS NULL AND Kolona = 'PlatilacID' AND (RucnoIzmenjeno = 1 OR Kandidati LIKE @p"
                       // code-review 3.6.0: KP naveden kao platilac (KP7-NIJE-PLATILAC – bira se ručno, bez predloga) i postojeći predlog A11 („(predlog:“) – bez drugog predloga
                       + " OR Kandidati LIKE N'%KP7-NIJE-PLATILAC%' OR Kandidati LIKE N'%(predlog:%')", "@j", id, "@p", PrefiksPredlogaPlatioca + "%") != null) return;

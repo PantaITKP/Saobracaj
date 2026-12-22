@@ -83,6 +83,34 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.AreEqual("", UpisUBazu.NitDopunjujeOdluka(o, new StavkaNajave(), 487, 231, 27, false, false, Cvor), "najava bez broja kola");
         }
 
+        [TestMethod, TestCategory("V380")]
+        public void B3_N58_najava_drugog_voza_nije_dopuna_posla_niti_3780_3867()
+        {
+            // 3867 „2 част, odgovor.doc“ (voz 48086, 12 kola) ne ide u posao niti 48008 (12 kola, isti čvor)
+            var o = new UpisUBazu.OdlukaNajave { Grupa = 1, Vrsta = "NEPOTPUN", Otpravna = 1251, Uputna = 270, Stanica2 = 270 };
+            var s = new StavkaNajave { BrojKola = 12, Voz = "48086" };
+            Assert.IsNull(UpisUBazu.NitDopunjujeOdluka(o, s, 1251, 270, 12, false, false, x => x, "48008"), "drugi broj voza");
+            Assert.AreEqual("", UpisUBazu.NitDopunjujeOdluka(o, s, 1251, 270, 12, false, false, x => x, "48086"), "isti voz");
+            Assert.AreEqual("", UpisUBazu.NitDopunjujeOdluka(o, s, 1251, 270, 12, false, false, x => x, null), "posao bez voza");
+        }
+
+        [TestMethod, TestCategory("V380")]
+        public void B3_ime_priloga_bez_oznake_odgovora()
+        {
+            Assert.AreEqual(UpisUBazu.ImeBezOdgovora("PREDAVIZO BULMARKET KP - Pov -15.12.2026 - 2 част.doc"),
+                            UpisUBazu.ImeBezOdgovora("PREDAVIZO BULMARKET KP - Pov -15.12.2026 - 2 част, odgovor.doc"));
+            Assert.AreEqual(UpisUBazu.ImeBezOdgovora("Najava 12.xlsx"), UpisUBazu.ImeBezOdgovora("RE_ Najava 12.xlsx"));
+            Assert.AreNotEqual(UpisUBazu.ImeBezOdgovora("PREDAVIZO - 1 част.doc"), UpisUBazu.ImeBezOdgovora("PREDAVIZO - 2 част, odgovor.doc"));
+        }
+
+        [TestMethod, TestCategory("V380")]
+        public void R_L642_prazna_vrednost_iz_Red_je_null_ili_DBNull()
+        {
+            Assert.IsTrue(UpisUBazu.Prazna(null), "Red() vraća null za NULL kolonu");
+            Assert.IsTrue(UpisUBazu.Prazna(DBNull.Value));
+            Assert.IsFalse(UpisUBazu.Prazna(5));
+        }
+
         // ---------- C3 (S8): jedan red po (pravilo, rubrika, list, primalac) – primeri iz arhive v370c ----------
 
         private static Pravila.Nalaz N(string pravilo, string rubrika, string tezina, string uputstvo, string detalj, bool interno = false) =>
@@ -231,6 +259,72 @@ namespace Saobracaj.Agent.CimProvera.Tests
         }
 
         [TestMethod, TestCategory("V380")]
+        public void A8_r62_od_030_samo_uz_invarijantu_RICS_drzavu_i_isto_drugo_citanje()
+        {
+            var d = Enumerable.Range(0, 10).Select(i => (char)('0' + i)).First(c => PosaoIzDokumenata.KontrolnaStanice("16509", c));
+            var los = Enumerable.Range(0, 10).Select(i => (char)('0' + i)).First(c => !PosaoIzDokumenata.KontrolnaStanice("16509", c));
+            var luhn = new HashSet<string> { "72", "80" };
+            Func<string, bool> postoji = _ => true;
+            Assert.AreEqual("RS", Saobracaj.Agent.CimProvera.Pravila.RicsKodovi.DrzavaPreduzeca("3212"), "preduslov: KP 3212 je RS u RICS 2021");
+            var dobra = "72 16509-" + d + " 3212 17870-0";
+            Assert.IsTrue(LokalniCitac.R62NiskaPrihvatljiva(dobra, luhn, postoji));
+            Assert.IsFalse(LokalniCitac.R62NiskaPrihvatljiva("72 16509-" + los + " 3212 17870-0", luhn, postoji), "kontrolna cifra");
+            Assert.IsFalse(LokalniCitac.R62NiskaPrihvatljiva("80 16509-" + d + " 3212 17870-0", luhn, postoji), "RICS 3212 (RS) ≠ država 80 (DE)");
+            Assert.IsFalse(LokalniCitac.R62NiskaPrihvatljiva("72 16509-" + d + " 3212 17870-0", new HashSet<string>(), postoji), "bez kontrolne cifre nema provere");
+            Assert.IsFalse(LokalniCitac.R62NiskaPrihvatljiva("72 16509 3212 17870", luhn, postoji), "stanica bez kontrolne cifre (5 cifara)");
+            // drugo čitanje: iste cifre (razmaci i crtice se ne broje)
+            Assert.IsTrue(LokalniCitac.IstaR62(dobra, "7216509" + d + "3212 178700"));
+            Assert.IsFalse(LokalniCitac.IstaR62(dobra, "72 16509-" + d + " 3212 17876-0"));
+            // nečitljivo i za čoveka: oba čitanja bez vrednosti od 0,30
+            Assert.IsTrue(LokalniCitac.NecitljivoZaCoveka(new ApiRubrika { Vrednost = "72 1", Citat = "72 1", Pouzdanost = 0.1 }, null));
+            Assert.IsFalse(LokalniCitac.NecitljivoZaCoveka(new ApiRubrika { Vrednost = "", Pouzdanost = 0 }, new ApiRubrika { Vrednost = dobra, Citat = dobra, Pouzdanost = 0.4 }));
+        }
+
+        [TestMethod, TestCategory("V380")]
+        public void A6_tarifna_oznaka_iz_API_ja_samo_uz_citat_pouzdanost_i_poglavlje()
+        {
+            CollectionAssert.AreEqual(new[] { "262190" }, LokalniCitac.TarifeIzApija(new ApiRubrika { Vrednost = "2621 90 00", Citat = "2621 90 00", Pouzdanost = 0.9 }).ToArray());
+            CollectionAssert.AreEqual(new[] { "262190", "720410" }, LokalniCitac.TarifeIzApija(new ApiRubrika { Vrednost = "2621900000\n7204 10", Citat = "=", Pouzdanost = 0.8 }).ToArray());
+            Assert.AreEqual(0, LokalniCitac.TarifeIzApija(new ApiRubrika { Vrednost = "2621 90 00", Citat = "", Pouzdanost = 0.9 }).Count, "bez citata nema dokaza");
+            Assert.AreEqual(0, LokalniCitac.TarifeIzApija(new ApiRubrika { Vrednost = "2621 90 00", Citat = "2621 90 00", Pouzdanost = 0.5 }).Count, "ispod 0,70");
+            Assert.AreEqual(0, LokalniCitac.TarifeIzApija(new ApiRubrika { Vrednost = "9912 34", Citat = "9912 34", Pouzdanost = 0.9 }).Count, "poglavlje 99 nije HS");
+            StringAssert.Contains(CitanjeApi.SistemTarifa, "\"r33\"");
+        }
+
+        [TestMethod, TestCategory("V380")]
+        public void B3_N42_nit_iz_zaglavlja_reda_istorije_Mail()
+        {
+            var t = new DateTime(2026, 12, 16, 13, 20, 0);
+            Assert.AreEqual(UpisUBazu.NaslovNiti("Aviso next Surcin Train (SURC017)"),
+                UpisUBazu.NitIzZaglavlja("16.12.2026 11:33 krzysztof.galbierz@railsea.pl: Aviso next Surcin Train (SURC017)", t));
+            Assert.AreEqual(UpisUBazu.NaslovNiti("Re: Aviso next Surcin Train (SURC017)"), UpisUBazu.NitIzZaglavlja("16.12.2026 11:33 a@b.pl: Aviso next Surcin Train (SURC017)", t), "RE: se ne broji");
+            Assert.IsNull(UpisUBazu.NitIzZaglavlja("16.11.2026 11:33 a@b.pl: Aviso next Surcin Train (SURC017)", t), "van 14 dana");
+            Assert.IsNull(UpisUBazu.NitIzZaglavlja("bez zaglavlja", t));
+        }
+
+        [TestMethod, TestCategory("V380")]
+        public void A11_M5_raniji_posao_sa_svojim_odlaskom_je_zatvoren_obrt()
+        {
+            // 2607/8858: teretnica odlaska 2607 upisana (Kreirano) pre teretnice dolaska – obrt 2607 je ipak zatvoren
+            var d = new DateTime(2026, 12, 1, 12, 0, 0);
+            var st = new List<Merenje.Stavka>();
+            void K(int job, int ter, int g, DateTime dt, params string[] kola) { foreach (var k in kola) st.Add(new Merenje.Stavka { JobId = job, Teretnica = ter, Grupa = g, Kola = k, Datum = dt }); }
+            K(2607, 2427, 2, d, "A", "B", "C");
+            K(2607, 3075, 1, d.AddHours(11), "A", "B", "C");
+            K(8858, 8905, 1, d.AddDays(21), "A", "B", "C", "D");
+            Assert.AreEqual(0, Merenje.ParoviIstogObrta(st, 1).Count);
+            // bez odlaska ranijeg posla – isti obrt ostaje (duplikat dolaska)
+            st.RemoveAll(s => s.Teretnica == 2427);
+            Assert.AreEqual(1, Merenje.ParoviIstogObrta(st, 1).Count);
+            // dva odlaska: kasniji posao ima svoj dolazak sa tim kolima – razdvojeni
+            st.Clear();
+            K(1, 10, 2, d, "A", "B");
+            K(2, 20, 2, d.AddDays(10), "A", "B");
+            K(2, 21, 1, d.AddDays(-1), "A", "B");   // dolazak upisan sa ranijim datumom (bez dokumenta)
+            Assert.AreEqual(0, Merenje.ParoviIstogObrta(st, 1).Count);
+        }
+
+        [TestMethod, TestCategory("V380")]
         public void B4_predcitanje_samo_za_tri_razlicita_lista_bez_primeraka()
         {
             var sken = new List<Strana>
@@ -242,6 +336,10 @@ namespace Saobracaj.Agent.CimProvera.Tests
             CollectionAssert.AreEqual(new[] { 1, 2, 4 }, LokalniCitac.StraneZaPredcitanje(sken).ToArray());
             // list + primerci istog lista (uobičajen sken) – bez predčitanja, ponašanje kao ranije
             Assert.AreEqual(0, LokalniCitac.StraneZaPredcitanje(new[] { StranaLista(1, "72 16513-4 3212 12345-6"), StranaLista(2, "72 16513-4 3212 12345-6"), StranaLista(3, "72 16513-4 3212 12345-6") }).Count);
+            // TCDD obrazac (4466): r62 nije u jednom redu – list se razlikuje po broju kola (ispravna UIC kontrolna cifra); primerak istih kola se ne šalje
+            Assert.IsTrue(Baza.BrojKolaUic.KontrolnaIspravna("317553797281") && Baza.BrojKolaUic.KontrolnaIspravna("317553796747") && Baza.BrojKolaUic.KontrolnaIspravna("317535477705"), "preduslov: brojevi kola iz 4466");
+            var tcdd = new[] { StranaLista(1, "31753547770-5"), StranaLista(2, "31755379728-1"), StranaLista(3, "31755379728-1"), StranaLista(4, "31755379674-7"), StranaLista(5, "12345678901-2") };
+            CollectionAssert.AreEqual(new[] { 1, 2, 4 }, LokalniCitac.StraneZaPredcitanje(tcdd).ToArray());
             // tekstualne strane (nisu sken) se ne predčitavaju
             Assert.AreEqual(0, LokalniCitac.StraneZaPredcitanje(new[] { StranaLista(1, "75 08542-3 0075 00368-4", izvor: IzvorTeksta.Tekst), StranaLista(2, "75 08542-3 0075 00369-2", izvor: IzvorTeksta.Tekst), StranaLista(3, "75 08542-3 0075 00370-0", izvor: IzvorTeksta.Tekst) }).Count);
         }

@@ -45,6 +45,9 @@ namespace Saobracaj.Agent.CimProvera.Baza
         /// <summary>v3.5.0 (A4.7): najave koje se pripajaju poslu koji ovaj list tek otvara (zbir najava).</summary>
         private List<int> najaveZaPripajanje;
 
+        /// <summary>v3.8.0 (R-L642): vrednost reda iz <c>Red()</c> je prazna (null ili DBNull).</summary>
+        internal static bool Prazna(object v) => v == null || v is DBNull;
+
         /// <summary>v3.5.0 (A4.7): najave (zbir) → PRIPOJEN poslu lista; dokumenti, događaji, napomena i najranija ETA prelaze na posao lista.</summary>
         private void PripojiNajaveListu(int jid, List<int> najave, int smer, MailZaUpis m, IshodUpisa ishod)
         {
@@ -54,7 +57,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
             foreach (var n in najave.Where(x => x != jid).Distinct())
             {
                 var j = Red("SELECT Referenca, BrojKola" + smer + " AS K, Bruto" + smer + " AS B, ETA" + smer + " AS E, NajavaID1, NajavaID2, StanjeGrupe" + smer + " AS S FROM planiranje.tmpJobs WHERE ID = @n", "@n", n);
-                if (j == null || !(j["NajavaID1"] is DBNull) || !(j["NajavaID2"] is DBNull) || !string.Equals(j["S"] as string, StanjeNajavljeno, StringComparison.Ordinal)) continue;
+                // v3.8.0 (B3, R-L642): Red() vraća null (ne DBNull) za NULL – provera „is DBNull“ je preskakala svaku najavu (A4.7 nikad nije pripojio zbir)
+                if (j == null || j.Count == 0 || !Prazna(j["NajavaID1"]) || !Prazna(j["NajavaID2"]) || !string.Equals(j["S"] as string, StanjeNajavljeno, StringComparison.Ordinal)) continue;
                 var opis = "najava " + n + (j["Referenca"] is string rf && rf.Length > 0 ? " (" + rf + ")" : "") + ", " + Convert.ToString(j["K"]) + " kola, " + T(j["B"] is decimal b ? b : (decimal?)null);
                 Izvrsi("UPDATE planiranje.tmpDokument SET JobID = @k WHERE JobID = @d", "@k", jid, "@d", n);
                 if (Skalar("SELECT OBJECT_ID(N'planiranje.tmpJobsDogadjaj', N'U')") != null) Izvrsi("UPDATE planiranje.tmpJobsDogadjaj SET JobID = @k WHERE JobID = @d", "@k", jid, "@d", n);

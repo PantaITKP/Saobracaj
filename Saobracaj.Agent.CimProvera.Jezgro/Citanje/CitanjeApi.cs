@@ -110,6 +110,17 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             + (id == "23" ? "- r23: write X only if the RID box is actually ticked/crossed; an empty tick box is empty.\n" : "")
             + "Never guess a character. Never fill the box from general knowledge.";
 
+        /// <summary>v3.8.0 (A6, R-L628): uputstvo za carinsku / T1 stranu – samo tarifna oznaka robe (polje 33 „Commodity code“), odgovor kao rubrika r33.</summary>
+        internal const string SistemTarifa =
+            "You read ONE scanned page of a customs document (transit declaration T1/T2, export declaration, SAD form) for the Serbian rail operator Kombinovani prevoz.\n"
+            + "Find ONLY the commodity / tariff code of the goods (box 33 \"Commodity code\" / \"Tarifna oznaka\" / \"Warennummer\"; HS code with 6, 8 or 10 digits, e.g. \"2621 90 00\").\n"
+            + "Return ONLY a JSON object, no other text:\n"
+            + "{\"vrsta\":\"carinska\",\"pouzdanost_vrste\":1,\"rubrike\":{\"r33\":{\"vrednost\":\"\",\"citat\":\"\",\"pouzdanost\":0-1}}}\n"
+            + "- \"vrednost\": every commodity code on the page, one per line, digits as written. \"citat\": the characters actually visible, copied as written. "
+            + "If citat would be exactly the same as vrednost, write \"citat\":\"=\".\n"
+            + "- \"pouzdanost\": your confidence 0-1 that vrednost is exactly what is written. No commodity code on the page: vrednost \"\", citat \"\", pouzdanost 1.\n"
+            + "Never take a number from another box (MRN, VAT number, mass, value, reference). Never guess a digit.";
+
         private static string NazivRubrikeIsecka(string id) =>
             id == "62" ? "identification of the consignment: country, station, company, consignment number" : id == "4" ? "consignee: name and address"
             : id == "7" ? "consignor's declarations (e.g. who pays the carriage charges)" : id == "23" ? "RID tick box" : id == "1" ? "consignor: name and address" : "box " + id;
