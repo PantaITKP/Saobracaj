@@ -299,38 +299,40 @@ namespace Saobracaj.Agent.CimProvera.NT
         /// </summary>
         private void UpisiIspostave(NtUpisPosiljke r)
         {
-            var nadjene = new Dictionary<string, Tuple<string, string, int?, bool>>(StringComparer.OrdinalIgnoreCase); // šifra → (naziv, izvor, dokument, potvrđena)
-            var brojMesta = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-            foreach (var d in r.Dokumenti)
-                foreach (var kv in d.Ispostave)
-                {
-                    var s = Isp(kv.Key);
-                    if (!IspravnaSifra(s)) continue;
-                    brojMesta[s] = (brojMesta.TryGetValue(s, out var n) ? n : 0) + 1;
-                    var tekst = d.Nacin == "TEKST" || d.Vrsta == NtVrsta.Mail;
-                    var izv = d.Vrsta + (s == Isp(d.OdredisnaIspostava) ? " odredišna" : s == Isp(d.PolaznaIspostava) ? " polazna" : s == Isp(d.IzlaznaIspostava) ? " izlazna" : "");
-                    if (!nadjene.TryGetValue(s, out var st) || (string.IsNullOrEmpty(st.Item1) && !string.IsNullOrEmpty(kv.Value)) || (!st.Item4 && tekst))
-                        nadjene[s] = Tuple.Create(string.IsNullOrEmpty(kv.Value) ? st?.Item1 : kv.Value, izv, DokumentId(d), tekst || (st?.Item4 ?? false));
-                }
-            foreach (var kv in nadjene)
+            foreach (var n in NtIspostave.Nadji(r.Dokumenti))
             {
-                var potvrdjena = kv.Value.Item4 || brojMesta[kv.Key] >= 2;
-                if (!potvrdjena) continue;   // OCR šifra sa jednog mesta – ne upisuje se
-                var naziv = (kv.Value.Item1 ?? "").Trim();
-                using (var t = k.BeginTransaction())
+                if (!n.Potvrdjena) continue;   // OCR šifra sa jednog mesta – ne upisuje se
+                NtPostojecaIspostava p = null;
+                using (var c = new SqlCommand("SELECT Stanje, Naziv, NazivPredlog, RucnoIzmenjeno FROM planiranje.OP_CarinskeIspostave WHERE Sifra = @s", k))
                 {
-                    Izvrsi(t, @"IF EXISTS (SELECT 1 FROM planiranje.OP_CarinskeIspostave WHERE Sifra = @s)
-                            UPDATE planiranje.OP_CarinskeIspostave SET PoslednjiPut = SYSDATETIME(),
-                                Naziv = CASE WHEN Stanje = 'NOVO' AND RucnoIzmenjeno = 0 AND ISNULL(Naziv, N'') = N'' AND @n <> N'' THEN @n ELSE Naziv END,
-                                NazivPredlog = CASE WHEN (Stanje <> 'NOVO' OR RucnoIzmenjeno = 1) AND @n <> N'' AND ISNULL(Naziv, N'') <> @n AND NazivPredlog IS NULL THEN @n ELSE NazivPredlog END
-                            WHERE Sifra = @s
-                        ELSE
+                    c.Parameters.AddWithValue("@s", n.Sifra);
+                    using (var rd = c.ExecuteReader())
+                        if (rd.Read()) p = new NtPostojecaIspostava { Stanje = rd.GetString(0), Naziv = rd.IsDBNull(1) ? null : rd.GetString(1), NazivPredlog = rd.IsDBNull(2) ? null : rd.GetString(2), RucnoIzmenjeno = rd.GetBoolean(3) };
+                }
+                var naziv = (n.Naziv ?? "").Trim(); if (naziv.Length > 200) naziv = naziv.Substring(0, 200);
+                switch (NtIspostave.Akcija(n, p))
+                {
+                    case NtIspostavaAkcija.Nova:
+                        Izvrsi(null, @"IF NOT EXISTS (SELECT 1 FROM planiranje.OP_CarinskeIspostave WHERE Sifra = @s)
                             INSERT planiranje.OP_CarinskeIspostave (Sifra, Zemlja, Naziv, Stanje, Izvor, PrviDokumentID) VALUES (@s, LEFT(@s, 2), NULLIF(@n, N''), 'NOVO', @i, @d)",
-                        "@s", kv.Key, "@n", naziv.Length > 200 ? naziv.Substring(0, 200) : naziv, "@i", S("NT1 " + kv.Value.Item2, 100), "@d", (object)kv.Value.Item3 ?? DBNull.Value);
-                    t.Commit();
+                            "@s", n.Sifra, "@n", naziv, "@i", S("NT1 " + n.Izvor, 100), "@d", (object)DokumentId(n.Dokument) ?? DBNull.Value);
+                        NoveIspostave.Add(n.Sifra);
+                        break;
+                    case NtIspostavaAkcija.Naziv:
+                        Izvrsi(null, "UPDATE planiranje.OP_CarinskeIspostave SET Naziv = @n, PoslednjiPut = SYSDATETIME() WHERE Sifra = @s AND Stanje = 'NOVO' AND RucnoIzmenjeno = 0 AND ISNULL(Naziv, N'') = N''", "@s", n.Sifra, "@n", naziv);
+                        break;
+                    case NtIspostavaAkcija.Predlog:
+                        Izvrsi(null, "UPDATE planiranje.OP_CarinskeIspostave SET NazivPredlog = @n, PoslednjiPut = SYSDATETIME() WHERE Sifra = @s AND NazivPredlog IS NULL", "@s", n.Sifra, "@n", naziv);
+                        break;
+                    case NtIspostavaAkcija.SamoVreme:
+                        Izvrsi(null, "UPDATE planiranje.OP_CarinskeIspostave SET PoslednjiPut = SYSDATETIME() WHERE Sifra = @s", "@s", n.Sifra);
+                        break;
                 }
             }
         }
+
+        /// <summary>Šifre ispostava koje je ovaj upis dodao (Stanje NOVO) – za izveštaj.</summary>
+        public readonly List<string> NoveIspostave = new List<string>();
 
         private Dictionary<string, int?> dokIdKes = new Dictionary<string, int?>();
         private int? DokumentId(NtDokument d)
@@ -341,8 +343,7 @@ namespace Saobracaj.Agent.CimProvera.NT
             return dokIdKes[d.HashFajla] = o == null ? (int?)null : Convert.ToInt32(o);
         }
 
-        internal static string Isp(string s) => string.IsNullOrEmpty(s) ? null : s.Replace(" ", "").ToUpperInvariant();
-        internal static bool IspravnaSifra(string s) => s != null && Regex.IsMatch(s, @"^[A-Z]{2}[A-Z0-9]{6}$") && (!s.StartsWith("RS") || Regex.IsMatch(s, @"^RS\d{6}$"));
+        internal static string Isp(string s) => NtIspostave.Norm(s);
 
         // ---------- brisanje probnih redova (Izvor Provera) ----------
 
