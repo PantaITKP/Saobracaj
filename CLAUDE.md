@@ -244,3 +244,5 @@ Dodatno: filter dozvola alata se nikad ne zaobilazi drugim putem (C#, PowerShell
 - **Arhiva na suvo paralelno sa punim skupom** je oborila test host („Test Run Aborted“, 3.7.0) – pun skup puštati sam.
 - **Mail bez priloga nema red u tmpDokument:** nevezan događaj se iz baze ne može vezati za nit – zato `stanje\dogadjaji_niti.json` (C2); za stare događaje mapiranje ide preko `rezultati.jsonl` (tip + rečenica + vreme obrade) i zaglavlja `arhiva\INBOX\<UID>.eml`.
 - **API isečak (A8) i keš:** u arhivi je > 99 % odgovora isečka iz keša; merenje čitanja skenova raditi sa `CIMPROVERA_KES=<prazan folder>` (offline, posebni API keš).
+- **`tail -F` nad `tok.log` arhive blokira upis** (`Add-Content` u Pokreni-Arhivu.ps1 tiho ne upiše „deo … start/kraj“) – napredak arhive pratiti brojem `deo_*\gotovo.txt`, ne tail-om (3.7.0).
+- **Ponovljivost arhive (3.7.0):** drugi prolaz istog build-a sa `-MinUid` i `CIMPROVERA_KES=<kopija keša>` (robocopy 6 GB ~15 s) može paralelno sa glavnim prolazom; v370c/v370c2 1196/0. Razlike IstiList/IstiPrilog prema osnovi su granice delova (drugi broj mailova = druge granice).
