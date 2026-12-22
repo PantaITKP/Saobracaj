@@ -53,9 +53,44 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                 var broj = new string((z.Broj ?? "").Where(char.IsDigit).ToArray());
                 var kola = new HashSet<string>((z.Kola ?? new List<string>()).Select(Baza.BrojKolaUic.Cifre).Where(c => c.Length == 12 && Baza.BrojKolaUic.KontrolnaIspravna(c)), StringComparer.Ordinal);
                 var masa = new string((z.Masa ?? "").Where(char.IsDigit).ToArray());
+                if (masa.Length < 4) masa = MasaIzArhive(broj, kola) ?? masa;   // v3.8.0 (A7): zapis pre 3.7.0 bez mase
                 if (broj.Length >= 5 && masa.Length >= 4 && kola.Count >= 2 && !Ranije.Any(x => x.broj == broj && x.masa == masa)) Ranije.Add((broj, masa, kola));
             }
             return this;
+        }
+
+        /// <summary>
+        /// v3.8.0 (A7, odluka u PROMPT_v3.8.0: „jednokratna dopuna mase po listu iz rezultata arhive na suvo (v370c), ne iz tmpJobs.Neto“): zapisi istorije
+        /// listova pre 3.7.0 nemaju masu – masa se uzima iz pravila\mase_listova.csv (r62 broj, masa r25 kg, kola tog lista iz v370c) kada je broj isti i
+        /// kola zapisa su podskup kola iz tabele (bar 2); dva reda sa istim brojem i kolima a različitom masom nisu u tabeli. Bez tabele – ništa.
+        /// </summary>
+        internal static string MasaIzArhive(string broj, ICollection<string> kola)
+        {
+            if (string.IsNullOrEmpty(broj) || kola == null || kola.Count < 2) return null;
+            var nadjene = MaseArhive.Where(x => x.broj == broj && kola.All(x.kola.Contains)).Select(x => x.masa).Distinct().ToList();
+            return nadjene.Count == 1 ? nadjene[0] : null;
+        }
+
+        private static List<(string broj, string masa, HashSet<string> kola)> maseArhive;
+        internal static List<(string broj, string masa, HashSet<string> kola)> MaseArhive
+        {
+            get
+            {
+                if (maseArhive != null) return maseArhive;
+                var l = new List<(string, string, HashSet<string>)>();
+                try
+                {
+                    var f = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "pravila", "mase_listova.csv");
+                    if (System.IO.File.Exists(f))
+                        foreach (var red in System.IO.File.ReadAllLines(f).Skip(1))
+                        {
+                            var d = red.Split(';');
+                            if (d.Length >= 3) l.Add((d[0].Trim(), d[1].Trim(), new HashSet<string>(d[2].Split(',').Select(x => x.Trim()).Where(x => x.Length == 12), StringComparer.Ordinal)));
+                        }
+                }
+                catch { }
+                return maseArhive = l;
+            }
         }
 
         /// <summary>Iz dokumenata koji nisu sa OCR-a/API-ja (tekst PDF-a, Excel, Word): kola spiskova i r62 + r25 tovarnih listova.</summary>

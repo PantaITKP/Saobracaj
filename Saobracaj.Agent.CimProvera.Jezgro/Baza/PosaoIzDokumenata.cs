@@ -1480,6 +1480,9 @@ namespace Saobracaj.Agent.CimProvera.Baza
         // „X u.m. Y“, „X um Y“ bez zagrade (u tekstu maila samo sa tačkom – „um“ je i nemačka reč)
         private static readonly Regex UmBezZagradeRx = new Regex(@"(?i)(?:(?<x>" + RecUm + @"(?:[ \t]+" + RecUm + @"){0,3}?)[ \t,]+)?(?<![\p{L}])(?<!\([ \t]*)(?<um>u[ \t]?\.[ \t]?m\b\.?|u[ \t]?m\.|um\b|у[ \t]?\.[ \t]?м\.?|utovarno[ \t]+mesto)[ \t]*:?[ \t]*(?<y>" + RecUm + @"(?:[ \t]+" + RecUm + @"){0,3}?)(?=[ \t]*(?:$|[\r\n\-–,;/\d\)]))", RegexOptions.Compiled | RegexOptions.Multiline);
 
+        // v3.8.0 (A3): „X ⏎ ind.kol. Y“, „X, ind. kolosek Y“, „X industrijski kolosek Y“ – stanica X pa industrijski kolosek u istom ili sledećem redu
+        private static readonly Regex IndKolosekRx = new Regex(@"(?i)(?<x>" + RecUm + @"(?:[ \t]+" + RecUm + @"){0,3}?)[ \t,]*(?:\r?\n[ \t]*)?(?<![\p{L}])(?<k>ind(?:ustrijsk\p{L}*)?[ \t]*\.?[ \t]*kol(?:osek\p{L}*)?\.?)[ \t]*:?[ \t]*(?<y>" + RecUm + @"(?:[ \t]+" + RecUm + @"){0,3}?)(?=[ \t]*(?:$|[\r\n,;/\)]))", RegexOptions.Compiled | RegexOptions.Multiline);
+
         /// <summary>v3.3.14.1 (B2): parovi (X, Y, sa „u.m.“) iz teksta; <paramref name="strogo"/> (tekst maila) – „um“ bez tačke se ne prihvata.</summary>
         internal static List<(string x, string y, bool um)> ParoviUtovarnogMesta(string t, bool strogo)
         {
@@ -1498,6 +1501,14 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 if (l.Any(z => string.Equals(z.y, y, StringComparison.OrdinalIgnoreCase))) continue;
                 l.Add((m.Groups["x"].Success ? m.Groups["x"].Value.Trim() : "", y, true));
             }
+            // v3.8.0 (A3, N53): „PANČEVO VAROŠ ⏎ ind.kol. PETROHEMIJE“ (r10) – industrijski kolosek ispod stanice je utovarno mesto (HIP); Y = ceo naziv koloseka
+            if (!strogo)
+                foreach (Match m in IndKolosekRx.Matches(t))
+                {
+                    var y = OcistiMesto(Regex.Replace(m.Groups["k"].Value, @"\s+", " ") + " " + m.Groups["y"].Value);
+                    if (l.Any(z => string.Equals(z.y, y, StringComparison.OrdinalIgnoreCase))) continue;
+                    l.Add((m.Groups["x"].Value.Trim(), y, true));
+                }
             return l.Where(z => z.y.Length >= 3).ToList();
         }
 

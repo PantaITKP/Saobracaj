@@ -194,9 +194,9 @@ namespace Saobracaj.Common
         public static readonly string[] PoljaIzmene = { "BrojKola", "Serija", "BrojOsovina", "Duzina", "Tara", "Neto", "G", "P", "R", "RR", "VRNP",
             "Otpravna", "Uputna", "Izvozna", "Uvozna", "Reon", "Primedba", "RucKoc", "RID", "Dokument" };
 
-        /// <summary>v3.7.0 (APP): najveća dužina teksta po koloni (Primedba 100 – prenosi se u dbo).</summary>
+        /// <summary>v3.7.0 (APP): najveća dužina teksta po koloni. v3.8.0 (A10, odgovor na pitanje 13): Primedba najviše 50 – dbo.TeretnicaStavke.Primedba je 50.</summary>
         public static readonly IDictionary<string, int> DuzinaTeksta = new Dictionary<string, int>
-            { ["Serija"] = 40, ["VRNP"] = 40, ["Reon"] = 40, ["Primedba"] = 100, ["RID"] = 60, ["Dokument"] = 40 };
+            { ["Serija"] = 40, ["VRNP"] = 40, ["Reon"] = 40, ["Primedba"] = 50, ["RID"] = 60, ["Dokument"] = 40 };
 
         /// <summary>
         /// v3.7.0 (APP): SQL uslov (aliasi s = stavka, t = teretnica, parametar @ozRucno = <see cref="OznakaIzmenjena"/>) – polje <paramref name="kolona"/> stavke je

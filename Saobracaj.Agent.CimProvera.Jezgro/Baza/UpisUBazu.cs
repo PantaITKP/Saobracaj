@@ -1052,23 +1052,36 @@ FROM planiranje.tmpTeretnicaStavke s JOIN planiranje.tmpTeretnica t ON t.ID = s.
             {
                 foreach (var d in zaUpis)
                 {
+                    // v3.8.0 (B1, M6): mail bez posla – događaj šatla (SAD-HER / HER-SAD N) ide u posao svoje oznake iz rečenice (PosaoSatla)
+                    var jobD = jobId; object grupaSatla = null;
+                    if (jobD == null && !poNiti)
+                        try
+                        {
+                            if (PosaoSatla(d.Recenica, m.Primljeno) is var pss && pss.HasValue)
+                            {
+                                jobD = pss.Value.job; grupaSatla = pss.Value.grupa.HasValue ? (object)(byte)pss.Value.grupa.Value : DBNull.Value;
+                                d.Posao = jobD.Value.ToString(System.Globalization.CultureInfo.InvariantCulture); d.Veza = pss.Value.veza; d.Kandidati = new List<string>();
+                                ishod.Napomene.Add("događaj „" + PodaciPosla.Skrati(d.Recenica, 60) + "“ vezan za posao " + jobD + " (" + pss.Value.veza + ")");
+                            }
+                        }
+                        catch (System.Data.SqlClient.SqlException ex) { ZabeleziSqlGresku(ex); }
                     var (tip0, vr0) = TipZaBazu(d);
                     var isti = Skalar(@"SELECT TOP 1 ID FROM planiranje.tmpJobsDogadjaj WHERE ISNULL(JobID, 0) = ISNULL(@j, 0) AND Tip = @t AND ISNULL(Vrednost, '') = @v
-  AND ISNULL(VremeTekst, '') = @vt AND ISNULL(Recenica, '') = @r" + Iz(), "@j", (object)jobId ?? DBNull.Value, "@t", tip0, "@v", Prazno(N(vr0, 200)), "@vt", Prazno(N(d.VremeTekst, 100)), "@r", Prazno(N(d.Recenica, 1000)));
+  AND ISNULL(VremeTekst, '') = @vt AND ISNULL(Recenica, '') = @r" + Iz(), "@j", (object)jobD ?? DBNull.Value, "@t", tip0, "@v", Prazno(N(vr0, 200)), "@vt", Prazno(N(d.VremeTekst, 100)), "@r", Prazno(N(d.Recenica, 1000)));
                     if (isti != null) continue;
                     // v3.2 (2.2): Grupa = grupa voza ovog maila u tom poslu (dolazak/odlazak); NULL = ceo posao (OP_922 – bez kolone: kao ranije)
-                    var grupaDog = jobId.HasValue && grupaDokumenata.TryGetValue(jobId.Value, out var gd) && gd > 0 ? (object)(byte)gd : DBNull.Value;
+                    var grupaDog = grupaSatla ?? (jobD.HasValue && grupaDokumenata.TryGetValue(jobD.Value, out var gd) && gd > 0 ? (object)(byte)gd : DBNull.Value);
                     var saGrupom = ImaKolonu("tmpJobsDogadjaj", "Grupa");
                     var (tipB, vrednostB) = TipZaBazu(d);
                     // v3.7.0 (C2): ID događaja bez posla – čeka posao svoje niti (DogadjajiNiti)
                     var noviDog = Skalar(@"INSERT planiranje.tmpJobsDogadjaj (JobID, DokumentID, Tip, MestoID, MestoTekst, Vreme, VremeTekst, VremenskaZona, Vrednost, Recenica, Jezik, Pouzdanost" + (saGrupom ? ", Grupa" : "") + @")
-OUTPUT INSERTED.ID VALUES (@j, @d, @t, @mid, @m, @vr, @vt, @z, @v, @r, @jez, @p" + (saGrupom ? ", @g" : "") + ")", "@j", (object)jobId ?? DBNull.Value, "@d", (object)dokId ?? DBNull.Value, "@t", tipB,
+OUTPUT INSERTED.ID VALUES (@j, @d, @t, @mid, @m, @vr, @vt, @z, @v, @r, @jez, @p" + (saGrupom ? ", @g" : "") + ")", "@j", (object)jobD ?? DBNull.Value, "@d", (object)dokId ?? DBNull.Value, "@t", tipB,
                         "@mid", (object)d.MestoID ?? DBNull.Value, "@m", N(d.MestoTekst, 200), "@vr", d.Vreme.HasValue ? (object)d.Vreme.Value.DateTime : DBNull.Value,
                         "@vt", N(d.VremeTekst, 100), "@z", N(d.VremenskaZona, 10), "@v", N(vrednostB, 200), "@r", N(d.Recenica, 1000), "@jez", N(d.Jezik, 5), "@p", (byte)Math.Max(0, Math.Min(100, d.Pouzdanost)), "@g", grupaDog);
-                    if (jobId == null && noviDog != null && !(noviDog is DBNull)) nevezaniDogadjajiMaila.Add(Convert.ToInt32(noviDog));
+                    if (jobD == null && noviDog != null && !(noviDog is DBNull)) nevezaniDogadjajiMaila.Add(Convert.ToInt32(noviDog));
                     upisano++;
                     // v3.3.7 (K2): ETA po pravcu – ETA1 (dolazak) / ETA2 (odlazak), po srpskom vremenu; noviji mail važi, istorija „staro → novo“
-                    if (tipB == "ETA" && jobId.HasValue && d.Vreme.HasValue) EtaPravca(jobId.Value, grupaDog is byte gb ? gb : (int?)null, d, dokId, ishod, m.Primljeno);
+                    if (tipB == "ETA" && jobD.HasValue && d.Vreme.HasValue) EtaPravca(jobD.Value, grupaDog is byte gb ? gb : (int?)null, d, dokId, ishod, m.Primljeno);
                 }
                 if (jobId == null) continue;
                 // v3.2 (provera 24.11., tačka 13): događaji idu u tmpJobsDogadjaj i istoriju (jednom po mailu), ne u Napomenu posla

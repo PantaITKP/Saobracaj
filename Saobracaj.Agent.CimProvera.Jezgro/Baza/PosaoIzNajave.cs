@@ -443,6 +443,18 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 if (idK == null && prethodni.Count > 0)
                 {
                     var nit = PosloviNiti(prethodni, m.Primljeno).Where(x => o.Stanica2.HasValue && GlavnaStanica(x.s2) == GlavnaStanica(o.Stanica2)).Select(x => x.id).Distinct().ToList();
+                    // v3.8.0 (N58, UID 4690 CUV Fossano – Novi Sad ranžirna → 8859, pa 4696 „RE: NAJAVA …“ u istoj niti → nov posao 8860): tačno jedan posao niti,
+                    // isti čvor Stanica2 (A14), ista druga strana (ako je poznata) i isti broj kola (ako ga oba imaju) – najava dopunjuje taj posao (N33, A4.7),
+                    // stanice posla se ne menjaju; posao sa najavom u dbo (NajavaID) se ne menja – samo dokument i INTERNO
+                    var nitJedan = nit.Count == 1 ? NitDopunjuje(nit[0], o, s) : null;
+                    if (nitJedan != null)
+                    {
+                        if (dokId.HasValue) Izvrsi("UPDATE planiranje.tmpDokument SET JobID = ISNULL(JobID, @j) WHERE ID = @d", "@j", nit[0], "@d", dokId.Value);
+                        if (nitJedan == "")
+                            IzmeniPosaoNajave(nit[0], false, new OdlukaNajave { Grupa = g, Vrsta = o.Vrsta }, s, izvor, "posao niti maila – isti čvor Stanica2 i broj kola (v3.8.0 N58)", dokId, m, ishod);
+                        else ishod.Interno.Add("Najava „" + izvor + "“ (" + s.Opis() + ") je u niti posla " + nit[0] + " – " + nitJedan + "; nov posao nije otvoren (v3.8.0 N58).");
+                        return;
+                    }
                     if (nit.Count > 0)
                     {
                         ishod.Interno.Add("Najava „" + izvor + "“ (" + s.Opis() + ") je u niti maila posla " + string.Join(", ", nit) + " (ista Stanica2), a ne odgovara mu po relaciji/grupi – nov posao nije otvoren; proveriti ručno (v3.6.0 N34).");
@@ -556,6 +568,29 @@ WHERE ISNULL(j.StanjeGrupe1, '') <> '" + StanjePripojen + "' AND ISNULL(j.Stanje
                     return 0;
                 });
             return rez;
+        }
+
+        /// <summary>
+        /// v3.8.0 (N58): da li najava <paramref name="s"/> u niti maila dopunjuje posao niti <paramref name="jobId"/>: null = ne odgovara (druga strana ili broj kola
+        /// različiti, posao pripojen); "" = dopuna; tekst = posao ima najavu u dbo (NajavaID) – samo dokument i INTERNO.
+        /// </summary>
+        private string NitDopunjuje(int jobId, OdlukaNajave o, StavkaNajave s)
+        {
+            var j = Red("SELECT OtpravnaID, UputnaID, BrojKola1, BrojKola2, NajavaID1, NajavaID2, PripojenPoslu, StanjeGrupe1, StanjeGrupe2 FROM planiranje.tmpJobs WHERE ID = @j", "@j", jobId);
+            if (j == null) return null;
+            int? I(string k) => j.TryGetValue(k, out var v) && v is int x ? x : v is short sh ? sh : (int?)null;
+            return NitDopunjujeOdluka(o, s, GlavnaStanica(I("OtpravnaID")), GlavnaStanica(I("UputnaID")), I("BrojKola" + (o.Grupa == 2 ? 2 : 1)),
+                I("NajavaID1").HasValue || I("NajavaID2").HasValue, I("PripojenPoslu").HasValue, GlavnaStanica);
+        }
+
+        /// <summary>v3.8.0 (N58): čista odluka za <see cref="NitDopunjuje"/> (test bez baze).</summary>
+        internal static string NitDopunjujeOdluka(OdlukaNajave o, StavkaNajave s, int? otpravnaPosla, int? uputnaPosla, int? kolaGrupe, bool imaNajavuDbo, bool pripojen, Func<int?, int?> cvor)
+        {
+            if (o == null || s == null || pripojen || o.Vrsta == "TRANZIT") return null;
+            var druga = o.Grupa == 2 ? o.Uputna : o.Otpravna; var drugaP = o.Grupa == 2 ? uputnaPosla : otpravnaPosla;
+            if (druga.HasValue && drugaP.HasValue && cvor(druga) != cvor(drugaP)) return null;
+            if (s.BrojKola > 0 && kolaGrupe > 0 && s.BrojKola != kolaGrupe) return null;
+            return imaNajavuDbo ? "posao je već prebačen u najavu (NajavaID) – posao nije menjan, proveriti ETA ručno" : "";
         }
 
         /// <summary>v3.6.0 (A16 N33): grupe poslova iz dokumenta (ne iz najave, ne pripojeni) sa kolima i brutom; datum = poslednji dokument teretnice grupe (inače posla).</summary>

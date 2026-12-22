@@ -123,7 +123,7 @@ namespace Saobracaj.Planiranje.Forme
                 t.Controls.Add(new Label { Text = "Bruto [t] (provera: neto + tara)", AutoSize = true, Anchor = AnchorStyles.Left }); t.Controls.Add(bruto);
                 Polje("G", "G"); Polje("P", "P"); Polje("R", "R"); Polje("RR", "RR"); Polje("VRNP", "NHM (VRNP)");
                 Stanica("Otpravna", "Otpravna"); Stanica("Uputna", "Uputna"); Stanica("Izvozna", "Izvozna"); Stanica("Uvozna", "Uvozna");
-                Polje("Reon", "Rejon"); Polje("Primedba", "Primedba (do 100 znakova)"); Polje("RucKoc", "Ruč. koč."); Polje("RID", "RID broj"); Polje("Dokument", "Dokument (r62)");
+                Polje("Reon", "Rejon"); Polje("Primedba", "Primedba (do 50 znakova)"); Polje("RucKoc", "Ruč. koč."); Polje("RID", "RID broj"); Polje("Dokument", "Dokument (r62)");
                 var ok = new Button { Text = "Sačuvaj", DialogResult = DialogResult.OK, Width = 100 };
                 var odustani = new Button { Text = "Odustani", DialogResult = DialogResult.Cancel, Width = 100 };
                 t.Controls.Add(ok); t.Controls.Add(odustani);

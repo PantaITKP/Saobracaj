@@ -252,6 +252,54 @@ WHERE j.Kreirano >= DATEADD(day, -20, @t) AND j.Kreirano <= DATEADD(day, 1, @t) 
             return s;
         }
 
+        /// <summary>v3.8.0 (B1, M6): oznake šatla Novi Sad – Herne u rečenici („HER-SAD 92“, „SAD-HER93“, „HER-SAD 087“ → HERSAD87).</summary>
+        internal static List<string> OznakeSatla(string recenica)
+        {
+            var l = new List<string>();
+            foreach (Match m in Regex.Matches(recenica ?? "", @"(?<![A-Za-z])(SAD|HER)\s*[-–]?\s*(HER|SAD)\s*[-–]?\s*0*(\d{1,3})(?!\d)", RegexOptions.IgnoreCase))
+            {
+                var a = m.Groups[1].Value.ToUpperInvariant(); var b = m.Groups[2].Value.ToUpperInvariant();
+                if (a == b) continue;
+                var o = a + b + m.Groups[3].Value;
+                if (!l.Contains(o)) l.Add(o);
+            }
+            return l;
+        }
+
+        /// <summary>
+        /// v3.8.0 (B1, M6 – 61 nevezan događaj šatla SAD-HER/HER-SAD): događaj mail-a bez posla (nedeljni plan, aviso, „HER-SAD 92 is on the way“) se vezuje
+        /// po oznaci šatla iz SVOJE rečenice. Broj šatla raste svaki obrt, pa je oznaka jedinstvena: posao čija je referenca ta oznaka ili čija teretnica
+        /// grupe nosi tu oznaku („Novi Sad-Herne 92“), posao iz poslednjih 60 dana; pripojen posao vodi na posao kome je pripojen. Grupa: HER-SAD = dolazak (1),
+        /// SAD-HER = odlazak (2). Veza samo kada sve oznake rečenice daju tačno jedan posao; inače null (kandidati ostaju kao ranije).
+        /// </summary>
+        internal (int job, int? grupa, string veza)? PosaoSatla(string recenica, DateTime primljeno)
+        {
+            var oznake = OznakeSatla(recenica);
+            if (oznake.Count == 0) return null;
+            var poslovi = new List<(int id, string refN, int? pripojen)>();
+            using (var cmd = Komanda("SELECT ID, ISNULL(Referenca, ''), PripojenPoslu FROM planiranje.tmpJobs WHERE Kreirano >= DATEADD(day, -60, @t) AND Kreirano <= DATEADD(day, 2, @t)" + Iz(), "@t", primljeno))
+            using (var rd = cmd.ExecuteReader())
+                while (rd.Read()) poslovi.Add((rd.GetInt32(0), NormOznaka(rd.GetString(1)), rd.IsDBNull(2) ? (int?)null : Convert.ToInt32(rd.GetValue(2))));
+            var teretnice = new List<(int job, string tekst)>();
+            using (var cmd = Komanda("SELECT t.JobID, ISNULL(t.Referenca, '') + ' | ' + ISNULL(t.Napomena, '') FROM planiranje.tmpTeretnica t JOIN planiranje.tmpJobs j ON j.ID = t.JobID"
+                + " WHERE j.Kreirano >= DATEADD(day, -60, @t) AND j.Kreirano <= DATEADD(day, 2, @t)" + (ImaZamenjena() ? " AND ISNULL(t.Zamenjena, 0) = 0" : "") + Iz("j"), "@t", primljeno))
+            using (var rd = cmd.ExecuteReader())
+                while (rd.Read()) teretnice.Add((rd.GetInt32(0), rd.GetString(1)));
+            var pripojen = poslovi.Where(p => p.pripojen.HasValue).ToDictionary(p => p.id, p => p.pripojen.Value);
+            int Glavni(int j) { for (var i = 0; i < 5 && pripojen.TryGetValue(j, out var g); i++) j = g; return j; }
+            var nadjeni = new List<(int job, int grupa, string o)>();
+            foreach (var o in oznake)
+            {
+                var ids = new HashSet<int>(poslovi.Where(p => p.refN == o).Select(p => Glavni(p.id)));
+                foreach (var t in teretnice) if (OznakeRelacije(t.tekst).Contains(o)) ids.Add(Glavni(t.job));
+                if (ids.Count != 1) return null;
+                nadjeni.Add((ids.First(), o.StartsWith("HER", StringComparison.Ordinal) ? 1 : 2, o));
+            }
+            if (nadjeni.Select(x => x.job).Distinct().Count() != 1) return null;
+            var grupe = nadjeni.Select(x => x.grupa).Distinct().ToList();
+            return (nadjeni[0].job, grupe.Count == 1 ? grupe[0] : (int?)null, "oznaka šatla " + string.Join(", ", nadjeni.Select(x => x.o)) + " (v3.8.0 B1)");
+        }
+
         /// <summary>v3.3.14 (A5): ista kola u više poslova – posao čija oznaka (referenca ili teretnica grupe) odgovara oznaci maila, inače najnoviji aktivni.</summary>
         internal (int? id, string veza) IzaberiPosaoKola(MailZaUpis m, List<int> ids)
         {
@@ -300,6 +348,10 @@ WHERE j.Kreirano >= DATEADD(day, -20, @t) AND j.Kreirano <= DATEADD(day, 1, @t) 
                 if (p.vozN.Length >= 3 && oznake.Contains(p.vozN)) poOznaci.Add((p.id, "broj voza = " + p.vozN));
                 // v3.2.5 (A5): referenca samo kao cela oznaka (reč ili niz susednih reči naslova), nikad deo teksta
                 else if (p.refN.Length >= 4 && (oznake.Contains(p.refN) || celeOznake.Contains(p.refN))) poOznaci.Add((p.id, "referenca = " + p.refT.Trim()));
+                // v3.8.0 (A3, N53): „exSDEE17“ u naslovu = posao čija je referenca SDEE17 pročitana baš iz „exSDEE17“ (r8 / ime fajla); posao „RuSz008“
+                // se ne vezuje za „exRuSz008“ (3.6.0: ex = oznaka prethodnog voza) – zato samo uz isti izvorni tekst reference
+                else if (p.refN.Length >= 4 && (oznake.Contains("EX" + p.refN) || celeOznake.Contains("EX" + p.refN)) && ReferencaIzEx(p.id, p.refN))
+                    poOznaci.Add((p.id, "oznaka ex" + p.refT.Trim() + " = izvor reference posla"));
             }
             var ids = poOznaci.Select(x => x.id).Distinct().ToList();
             // v3.3.5 (C10, 2.12.: 24 od 50 događaja nevezano – „voz br. 280“, „278“, „26G742“): šatl vozi isti broj voza svake nedelje – kada isti broj
@@ -315,6 +367,19 @@ WHERE j.Kreirano >= DATEADD(day, -20, @t) AND j.Kreirano <= DATEADD(day, 1, @t) 
             return ids.Count == 1 ? (ids[0], poOznaci.First().opis, ids) : ((int?)null, null, ids);
 
         }
+
+        /// <summary>v3.8.0 (A3): referenca posla je pročitana iz „ex&lt;ref&gt;“ (tekst izvora polja Referenca, npr. „ime fajla: exSDEE17 - Frachtbrief.pdf“).</summary>
+        private bool ReferencaIzEx(int job, string refN)
+        {
+            var l = new List<string>();
+            using (var cmd = Komanda("SELECT ISNULL(TekstIzDokumenta, '') FROM planiranje.tmpJobsPolje WHERE JobID = @j AND Kolona = 'Referenca'", "@j", job))
+            using (var rd = cmd.ExecuteReader())
+                while (rd.Read()) l.Add(rd.GetString(0));
+            return l.Any(t => ReferencaIzExTeksta(t, refN));
+        }
+
+        internal static bool ReferencaIzExTeksta(string tekst, string refN) =>
+            !string.IsNullOrEmpty(refN) && CeleOznake(tekst ?? "").Contains("EX" + refN);
 
         /// <summary>
         /// v3.3.12 (K5e): od ranijih veza istog broja voza (posao, vreme događaja) – posao kada su sve veze u tačno jednom poslu i poslednja je iz tekućeg

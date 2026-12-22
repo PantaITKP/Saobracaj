@@ -251,6 +251,66 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             }
         }
 
+        private readonly object zakljucajInterno = new object();
+        private void DodajInterno(string t) { lock (zakljucajInterno) Interno.Add(t); }
+
+        /// <summary>
+        /// v3.8.0 (B4, M10 ≤ 10 min – UID 4466: 16 listova istog voza na skenu, 18 poziva API-ja redom = 5,3 min): strane listova iz skena se šalju na API
+        /// najviše <paramref name="paralelno"/> istovremeno, pre redovnog čitanja; odgovor ide samo u keš (isti ključ kao <see cref="Procitaj"/>), pa redovno
+        /// čitanje strane posle toga ne čeka API. Slika se pravi na pozivajućoj niti (<paramref name="slike"/>), slanje u pozadini. Strana koja je već u kešu,
+        /// koju drugi proces upravo šalje ili koja je dva puta pala se preskače; neuspeh se ne beleži (redovno čitanje pokušava kao i ranije). Vraća broj poslatih.
+        /// </summary>
+        public int Predcitaj(IList<(Func<byte[]> slika, string opis)> slike, int paralelno = 3)
+        {
+            if (!Spreman || cfg.ApiSamoKes || slike == null || slike.Count == 0) return 0;
+            var poslato = 0;
+            var zadaci = new List<System.Threading.Tasks.Task>();
+            using (var sem = new System.Threading.SemaphoreSlim(Math.Max(1, paralelno)))
+            {
+                foreach (var (slika, opis) in slike)
+                {
+                    if (PdfStrane.RokIstekao || PdfStrane.MemorijaPrekinuta) break;
+                    sem.Wait();
+                    byte[] png = null;
+                    try { png = slika(); } catch (Exception ex) { PdfStrane.Oom(ex); }
+                    if (png == null || png.Length == 0) { sem.Release(); continue; }
+                    zadaci.Add(System.Threading.Tasks.Task.Run(() =>
+                    {
+                        try { if (PredcitajJednu(png, opis)) System.Threading.Interlocked.Increment(ref poslato); }
+                        catch { }
+                        finally { sem.Release(); }
+                    }));
+                }
+                try { System.Threading.Tasks.Task.WaitAll(zadaci.ToArray()); } catch { }
+            }
+            return poslato;
+        }
+
+        private bool PredcitajJednu(byte[] png, string opis)
+        {
+            var hes = Prilozi.Prilog.Sha256(png) + "_" + Prilozi.Prilog.Sha256(Encoding.UTF8.GetBytes(Sistem + "|" + cfg.ApiModel)).Substring(0, 8);
+            var kes = Path.Combine(KesFolder, hes + ".json");
+            if (File.Exists(kes)) return false;
+            using (var m = new System.Threading.Mutex(false, "Local\\CimProveraApi_" + hes.Substring(0, 24)))
+            {
+                bool imam;
+                try { imam = m.WaitOne(0); } catch (System.Threading.AbandonedMutexException) { imam = true; }
+                if (!imam) return false;
+                try
+                {
+                    if (File.Exists(kes) || PdfStrane.RokIstekao) return false;
+                    if (BrojPokusaja(Path.Combine(KesFolder, hes + ".neuspeh.json")) >= MaxPokusaja) return false;
+                    if (!Rezervisi(opis)) return false;
+                    var o = Posalji(png, Sistem, "Strana: " + opis + ". Pročitaj rubrike i vrati samo JSON.", cfg.ApiMaxTokena);
+                    if (o.StopReason == "max_tokens" || !IspravanOdgovor(o.Tekst, null)) return false;
+                    Directory.CreateDirectory(KesFolder);
+                    File.WriteAllText(kes, o.Tekst ?? "", new UTF8Encoding(false));
+                    return true;
+                }
+                finally { m.ReleaseMutex(); }
+            }
+        }
+
         /// <summary>v3.7.0 (A2): najveća strana slike koja se šalje API-ju (granica API-ja je 8000 px).</summary>
         internal const int MaxStranaPx = 7800;
 
@@ -308,14 +368,14 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                     if (Brojac(ApiFolder, DateTime.Today).strana >= cfg.ApiDnevniLimitStrana)
                     {
                         PoslednjaGreska = "limit strana (" + cfg.ApiDnevniLimitStrana + ") je dostignut";
-                        Interno.Add("API: limit strana (" + cfg.ApiDnevniLimitStrana + ") je dostignut – " + opis + " je pročitana lokalnim OCR-om.");
+                        DodajInterno("API: limit strana (" + cfg.ApiDnevniLimitStrana + ") je dostignut – " + opis + " je pročitana lokalnim OCR-om.");
                         return false;
                     }
                     // v3.3.4 (E5): upozorenje na 80 % dnevnog limita (jednom – kada brojač pređe prag)
                     var pre80 = Brojac(ApiFolder, DateTime.Today).strana;
                     var prag80 = (int)Math.Ceiling(cfg.ApiDnevniLimitStrana * 0.8);
                     if (cfg.ApiDnevniLimitStrana > 0 && pre80 + 1 == prag80)
-                        Interno.Add("API: potrošeno 80 % dnevnog limita (" + prag80 + " od " + cfg.ApiDnevniLimitStrana + " strana) – posle limita strane se čitaju lokalnim OCR-om.");
+                        DodajInterno("API: potrošeno 80 % dnevnog limita (" + prag80 + " od " + cfg.ApiDnevniLimitStrana + " strana) – posle limita strane se čitaju lokalnim OCR-om.");
                     Zapisi(ApiFolder, DateTime.Today, 1, 0, 0);   // strana se računa pre slanja – drugi proces ne može da pređe limit
                     return true;
                 }
@@ -329,7 +389,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             ApiOdgovor o;
             // v3.7.0 (A2, R-L619): API odbija sliku sa stranom > 8000 px – smanjiti pre slanja (keš ostaje po originalnoj slici)
             var mala = SmanjiZaApi(png);
-            if (!ReferenceEquals(mala, png)) Interno.Add("API: strana veća od " + MaxStranaPx + " px smanjena pre slanja (A2).");
+            if (!ReferenceEquals(mala, png)) DodajInterno("API: strana veća od " + MaxStranaPx + " px smanjena pre slanja (A2).");
             png = mala;
             if (Klijent is ApiKlijentHttp h)
             {

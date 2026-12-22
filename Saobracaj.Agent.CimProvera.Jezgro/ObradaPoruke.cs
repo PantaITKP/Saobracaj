@@ -471,21 +471,25 @@ namespace Saobracaj.Agent.CimProvera
                 if (r.ImaTovarniList && !dryRun)
                     try { IstorijaListova.Dodaj(cfg.StanjeFolder, r.Listovi.Where(l => l.Cim != null && string.IsNullOrEmpty(l.Cim.NeprepoznatObrazac)).Select(l => IstorijaListova.Iz(l, r.Dokumenti, datum, Regex(m.Subject)))); }
                     catch (Exception ex) { log.Upozorenje("  UID " + uid.Id + ": istorija listova nije upisana: " + ex.Message); }
-                if (!r.ImaTovarniList && (ishod.NisuProcitani.Count > 0 || ishod.Neprepoznati.Count > 0 || ishod.NisaPouzdanost.Count > 0)
-                    && !Obrada.MozdaCim(ishod, m.Subject, TeloMaila(m)))
+                // v3.8.0 (C2): vrstu odgovora određuje samo Izvestaj.Odluci (isti redosled kao do 3.7.0); grane ispod samo izvršavaju odluku
+                var neprocitani = ishod.NisuProcitani.Count > 0 || ishod.Neprepoznati.Count > 0 || ishod.NisaPouzdanost.Count > 0;
+                var istiList = r.ImaTovarniList && !r.SamoNijeKp ? ponavljanja.IstiListovi(r) : null;
+                var odluka = Izvestaj.Odluci(r, pravila, neprocitani, r.ImaTovarniList || !neprocitani || Obrada.MozdaCim(ishod, m.Subject, TeloMaila(m)),
+                    istiList != null, ps.Pokusaja < cfg.MaxPokusaja - 1, cfg.Rezim, cfg.JeInterni(m.From.Mailboxes.FirstOrDefault()?.Address ?? ""));
+                if (odluka.Vrsta == Izvestaj.VrstaIzvestaja.BezOdgovoraNeprocitano)
                 {
                     // v2.9.2 (3.2): nepročitan prilog, a ni strana ne liči na CIM/CUV ni mail ne pominje CIM, CUV, tovarni list, teretnicu
                     // ili Frachtbrief („Spisak za dan 17.11.“ – rukom pisana lista, „za NT-ove“, „Sporna dokumentacija“) – samo log i tmpDokument
                     log.Info("  UID " + uid.Id + ": prilozi nisu pročitani (" + string.Join("; ", ishod.NisuProcitani.Concat(ishod.Neprepoznati).Concat(ishod.NisaPouzdanost)) + "), a mail ne pominje CIM/CUV/tovarni list – bez interne poruke.");
-                    ps.Status = "NeprocitanoBezCim";
+                    ps.Status = odluka.Status;
                     Zapamti("prilozi nisu pročitani – mail ne pominje CIM, bez poruke", r, false);
                     return Korak.Gotova;
                 }
-                if (!r.ImaTovarniList && (ishod.NisuProcitani.Count > 0 || ishod.Neprepoznati.Count > 0 || ishod.NisaPouzdanost.Count > 0))
+                if (odluka.Vrsta == Izvestaj.VrstaIzvestaja.InternoNeprocitano)
                 {
                     // Ne sme se zaključiti "nema CIM-a" ako neki prilog nije ni pročitan ni prepoznat: samo interna poruka, ne pošiljaocu.
                     log.Upozorenje("  UID " + uid.Id + ": prilozi nisu pročitani/prepoznati, ne može da se utvrdi da li mail sadrži CIM – ručna provera.");
-                    ps.Status = "NeprocitanoRucnaProvera";
+                    ps.Status = odluka.Status;
                     // v2.8.4 (6.3): jedna interna poruka po mailu – staro upozorenje „Mail … prilozi nisu pročitani – . Ne može da se utvrdi…“ uklonjeno
                     try { PosaljiInternoRucnaProvera(m, ishod, en); }
                     catch (Exception ex) { log.Greska("  UID " + uid.Id + ": interna poruka nije poslata: " + ex.Message); }
@@ -493,30 +497,29 @@ namespace Saobracaj.Agent.CimProvera
                     Zapamti("prilozi nisu pročitani – interna ručna provera", r, false);
                     return Korak.Gotova;
                 }
-                if (!r.ImaTovarniList)
+                if (odluka.Vrsta == Izvestaj.VrstaIzvestaja.BezOdgovoraNemaLista)
                 {
                     // v2.8.4 (1): mail bez tovarnog lista (samo spisak kola, carinski dokumenti, najava, sastav voza) ne dobija nikakav
                     // odgovor, ni interni – samo red u logu. (Ranije: obaveštenje „samo spisak kola“.)
                     log.Info("  UID " + uid.Id + ": " + Izvestaj.LogBezTovarnogLista(r.Dokumenti));
-                    ps.Status = r.Dokumenti.Any(d => d.Tip == TipDokumenta.SpisakKola) ? "SamoSpisak" : "NemaCim";
+                    ps.Status = odluka.Status;
                     Zapamti("nema CIM/CUV – bez odgovora", r, false);
                     return Korak.Gotova;
                 }
                 // v3.1 (3.0.6 tačka 2.3, UID 021): nijedan list nije KP pošiljka (prevozni put bez Srbije) – bez odgovora, bez posla i bez događaja
-                if (r.SamoNijeKp)
+                if (odluka.Vrsta == Izvestaj.VrstaIzvestaja.BezOdgovoraNijeKp)
                 {
                     log.Info("  UID " + uid.Id + ": " + Izvestaj.OpisListova(r, false) + " – nije KP pošiljka (prevozni put bez 72 / SRB / KP) – bez odgovora, bez posla.");
-                    ps.Status = "NijeKp";
+                    ps.Status = odluka.Status;
                     Zapamti("nije KP pošiljka – bez odgovora", r, false);
                     return Korak.Gotova;
                 }
                 // v2.8.4 (6.2): isti tovarni list (ista r62, ili pošiljalac + r8 + relacija) sa nepromenjenim rubrikama je već prijavljen
-                var istiList = ponavljanja.IstiListovi(r);
-                if (istiList != null)
+                if (odluka.Vrsta == Izvestaj.VrstaIzvestaja.BezOdgovoraIstiList)
                 {
                     log.Info("  UID " + uid.Id + ": " + Izvestaj.OpisListova(r, false) + " – isti tovarni list kao " + istiList.Oznaka + " (" + istiList.Vreme.ToString("dd.MM. HH:mm")
                         + "), sadržaj rubrika nepromenjen – već prijavljeno, bez novog izveštaja.");
-                    ps.Status = "IstiList";
+                    ps.Status = odluka.Status;
                     // v3.2.7 (A, UID 1356 → posao 1963 udvostručen): isti list, nepromenjen sadržaj – upis samo beleži prijem, posao se ne menja
                     istiListZaUpis = istiList.Oznaka;
                     try { Zapamti("isti tovarni list kao " + istiList.Oznaka + " – bez novog izveštaja", r, false); }
@@ -526,7 +529,7 @@ namespace Saobracaj.Agent.CimProvera
 
                 // v2.9.2 (1): broj ponude nije proveren (baza nedostupna) – ništa se ne šalje, ponavlja se u sledećem prolazu; posle
                 // poslednjeg pokušaja izveštaj ide samo INTERNO (list je na ručnoj proveri)
-                if (r.Listovi.SelectMany(l => l.Nalazi).Any(x => x.Kljuc == "ponuda-baza") && ps.Pokusaja < cfg.MaxPokusaja - 1)
+                if (odluka.Vrsta == Izvestaj.VrstaIzvestaja.PonoviKasnije)
                 {
                     log.Upozorenje("  UID " + uid.Id + ": ponuda nije proverena – baza nedostupna; ponovo u sledećem prolazu.");
                     Upozori("ponuda-baza", "Broj ponude iz tovarnog lista nije proveren u dbo.Ponudba (baza nedostupna ili nalog svc_cimprovera nema pravo čitanja – pokrenuti OP_913_tmp_Prava.sql). Mailovi sa brojem ponude se ponavljaju u sledećem prolazu.", 24);
@@ -534,16 +537,15 @@ namespace Saobracaj.Agent.CimProvera
                     return Korak.PrivremenaGreska;
                 }
                 ps.Greske = r.BrojGresaka; ps.Upozorenja = r.BrojUpozorenja;
-                ps.Status = r.BrojGresaka > 0 ? "Greske" : "Ispravan";
+                ps.Status = odluka.Status;
                 log.Info("  UID " + uid.Id + ": " + Izvestaj.OpisListova(r, false) + ", grešaka " + r.BrojGresaka + ", upozorenja " + r.BrojUpozorenja
                     + (r.ZaRucnuProveru ? ", RUČNA PROVERA" : "") + ". Nalazi: " + string.Join(" ", r.Listovi.SelectMany(l => l.Nalazi).Select(x => x.Pravilo).Distinct()));
-                if (r.ZaRucnuProveru) ps.Status += "+RucnaProvera";
 
                 dodatak = Por(r, null);
                 poslatDodatak = false;
                 // v3.3.5 (A2): ponovljen prolaz posle privremene greške upisa – izveštaj je već poslat, ne šalje se drugi put
                 if (ps.IzvestajPoslat) { log.Info("  UID " + uid.Id + ": izveštaj je poslat u ranijem pokušaju – ponavlja se samo upis u bazu."); dodatak = null; Zapamti("izveštaj poslat (ranije)", r, true); return Korak.Obradjena; }
-                try { PosaljiIzvestaj(m, r, en, jeOdlazni, ishod.NisuProcitani); ps.IzvestajPoslat = true; }
+                try { PosaljiIzvestaj(m, r, en, jeOdlazni, ishod.NisuProcitani, odluka); ps.IzvestajPoslat = true; }
                 catch (Exception ex)
                 {
                     log.Greska("  UID " + uid.Id + ": izveštaj nije poslat", ex);
@@ -665,17 +667,19 @@ namespace Saobracaj.Agent.CimProvera
             catch (Exception ex) { log.Greska("  interna poruka o ažuriranom poslu nije poslata: " + ex.Message); }
         }
 
-        private void PosaljiIzvestaj(MimeMessage m, RezultatProvere r, bool en, bool odlazni, List<string> nisuProcitani)
+        private void PosaljiIzvestaj(MimeMessage m, RezultatProvere r, bool en, bool odlazni, List<string> nisuProcitani, Izvestaj.OdlukaIzvestaja odluka = null)
         {
             // Nalazi "samo interno" (npr. r49 koju popunjava KP kao prevoznik) ne idu spoljnom pošiljaocu: on dobija izveštaj
             // bez njih, a puni izveštaj ide kao interna kopija (KopijaNa). U režimu Test sve ide na IzvestajAdresa.
             var od0 = m.From.Mailboxes.FirstOrDefault()?.Address ?? "";
             // v2.8: list koji je izdao KP (r62 = 3212) ili list na ručnoj proveri → samo interni izveštaj, nikad pošiljaocu
-            var razlog = Izvestaj.RazlogInternog(r, pravila);
+            // v3.8.0 (C2): ista odluka kao u ObradaPoruke (Izvestaj.Odluci) – ovde se ne računa druga
+            if (odluka == null) odluka = Izvestaj.Odluci(r, pravila, false, true, false, false, cfg.Rezim, cfg.JeInterni(od0));
+            var razlog = odluka.Vrsta == Izvestaj.VrstaIzvestaja.Interni ? odluka.RazlogInternog : null;
             if (razlog != null) { PosaljiInterniIzvestaj(m, r, nisuProcitani, razlog); return; }
             // v2.8.3: Live – nalazi „samo interno“ (npr. R49, r8, kontakt) nikad u mailu ni u PDF primeru za pošiljaoca (puni izveštaj samo KopijaNa);
             // Test – mail ide na test adresu sa internim odeljkom na dnu („INTERNO (ne ide pošiljaocu)“). PDF primer ih nikad nema.
-            if (!odlazni && r.ImaInternih && Izvestaj.ZaPosiljaoca(r, cfg.Rezim, cfg.JeInterni(od0)) != r)
+            if (!odlazni && odluka.PosebnaInternaKopija)
             {
                 PosaljiIzvestaj(m, r.BezInternih(), en, false, nisuProcitani, bezKopije: true);
                 if (cfg.Rezim == Rezim.Live && cfg.KopijaNa.Count > 0) PosaljiInterno(m, r, en, nisuProcitani);

@@ -1,2 +1,3 @@
 AID;BID;Napomena
 225;226;Nis = Nis ranzirna - isti cvor za spajanje dolaska i odlaska, Stanica2 se ne menja (odluka korisnika 18.12.2026 08:24, A6a, CimProvera 3.6.0)
+230;231;Novi Sad = Novi Sad ranzirna - isti cvor za spajanje i identitet voza, Stanica2 se ne menja (uzima se iz tovarnog lista; odluka korisnika 22.12.2026 "da", A14, CimProvera 3.8.0)

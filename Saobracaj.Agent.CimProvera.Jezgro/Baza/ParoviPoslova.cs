@@ -316,7 +316,10 @@ WHERE d.Primljeno IS NOT NULL AND (d.ID IN (SELECT t.DokumentID FROM planiranje.
                     && !IstoMestoPara(b.St2, b.Um, g2, Um(2)) && !IstoMestoPara(b.St2, b.Um, g2, Um(3))) continue;
                 // v3.7.0 (A1, R-L621 – 3496 + 3699, Niš, šatl Bar–Niš): treći posao čiji je obrt ceo pre dolaska para ili posle odlaska para je drugi obrt
                 // (hronologija 1.1.1, #11) – ne blokira par; zaštita ostaje kada su datumi nepoznati ili se preklapaju
-                if (ObrtVanPara(DatumGrupePosla(j, 1), DatumGrupePosla(j, 2), (a.Grupa == 1 ? a : b).Datum, (a.Grupa == 1 ? b : a).Datum)) continue;
+                // v3.8.0 (A1, odgovor (b) na pitanje 1 iz 3.7.0 – 3496 + 3699, posao 4934 009NISBAR26 samo sa odlaskom 11.12., posle odlaska para 07.12.)
+                var refTreceg = NormOznaka(Skalar("SELECT ISNULL(Referenca, '') FROM planiranje.tmpJobs WHERE ID = @j", "@j", j) as string ?? "");
+                var drugaOznaka = refTreceg.Length >= 2 && !string.IsNullOrEmpty(a.Ref) && !string.IsNullOrEmpty(b.Ref) && refTreceg != NormOznaka(a.Ref) && refTreceg != NormOznaka(b.Ref);
+                if (ObrtVanPara(DatumGrupePosla(j, 1), DatumGrupePosla(j, 2), (a.Grupa == 1 ? a : b).Datum, (a.Grupa == 1 ? b : a).Datum, drugaOznaka)) continue;
                 drugi.Add((j, KolaPosla(j)));
             }
             return SatlIstaKola(kola, drugi);
@@ -326,10 +329,12 @@ WHERE d.Primljeno IS NOT NULL AND (d.ID IN (SELECT t.DokumentID FROM planiranje.
         /// v3.7.0 (A1, R-L621): treći posao je drugi obrt kada je njegov ODLAZAK (grupa 2) pre dolaska para ili njegov DOLAZAK (grupa 1) posle odlaska para
         /// (po danima, strogo). Posao samo sa dolaskom pre para nije dokaz (kola možda još stoje) – zaštita ostaje (code-review 3.7.0). Čista funkcija.
         /// </summary>
-        internal static bool ObrtVanPara(DateTime? dolazakTreceg, DateTime? odlazakTreceg, DateTime? dolazakPara, DateTime? odlazakPara)
+        /// <remarks>v3.8.0 (A1, odluka (b)): treći posao koji ima SAMO odlazak, posle odlaska para (strogo po danima), i drugu oznaku voza je kasniji obrt – ne blokira.</remarks>
+        internal static bool ObrtVanPara(DateTime? dolazakTreceg, DateTime? odlazakTreceg, DateTime? dolazakPara, DateTime? odlazakPara, bool drugaOznaka = false)
         {
             if (odlazakTreceg.HasValue && dolazakPara.HasValue && odlazakTreceg.Value.Date < dolazakPara.Value.Date) return true;
             if (dolazakTreceg.HasValue && odlazakPara.HasValue && dolazakTreceg.Value.Date > odlazakPara.Value.Date) return true;
+            if (drugaOznaka && !dolazakTreceg.HasValue && odlazakTreceg.HasValue && odlazakPara.HasValue && odlazakTreceg.Value.Date > odlazakPara.Value.Date) return true;
             return false;
         }
 

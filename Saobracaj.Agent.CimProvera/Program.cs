@@ -899,7 +899,7 @@ UPDATE planiranje.tmpDokument SET JobID = NULL, TeretnicaID = NULL; DELETE FROM 
                 if (Environment.GetEnvironmentVariable("CIMPROVERA_DBG") == "1")
                     foreach (var l in rPuni.Listovi.Where(x => x.Cim != null))
                         Console.WriteLine("[dbg] ključ " + Ponavljanja.KljucLista(l.Cim) + " otisak " + Ponavljanja.Otisak(l.Cim) + "\n" + Ponavljanja.SadrzajOtiska(l.Cim));
-                if (ponavljanja != null && rPuni.ImaTovarniList && ponavljanja.IstiListovi(rPuni) is Ponavljanja.ZapisLista istiL)
+                if (ponavljanja != null && rPuni.ImaTovarniList && !rPuni.SamoNijeKp && ponavljanja.IstiListovi(rPuni) is Ponavljanja.ZapisLista istiL)
                 {
                     var t = "################ " + ime + Environment.NewLine + "Dokumenti:" + Environment.NewLine + Izvestaj.Dokumenti(rPuni.Dokumenti) + Environment.NewLine
                             + "BEZ NOVOG IZVEŠTAJA – isti tovarni list kao " + istiL.Oznaka + ", sadržaj rubrika nepromenjen – već prijavljeno.";
@@ -919,8 +919,13 @@ UPDATE planiranje.tmpDokument SET JobID = NULL, TeretnicaID = NULL; DELETE FROM 
                     ponavljanja.Sacuvaj();
                 }
                 // v2.8: isto kao u radu nad sandučetom – interni izveštaj (KP tovarni list / ručna provera) ili izveštaj za pošiljaoca bez nalaza „samo interno“
-                var razlogInt = Izvestaj.RazlogInternog(rPuni, pravila);
-                var r = razlogInt == null ? Izvestaj.ZaPosiljaoca(rPuni, cfg.Rezim, posiljalac != null && cfg.JeInterni(posiljalac)) : rPuni;
+                // v3.8.0 (C2): ista odluka kao na serveru (Izvestaj.Odluci) – i grana „nije KP pošiljka“
+                var teloV = ulazniMail != null ? ObradaPoruke.TeloMaila(ulazniMail) : teloMaila ?? (string)mt?["telo"] ?? "";
+                var neprocV = ishod.NisuProcitani.Count + ishod.Neprepoznati.Count + ishod.NisaPouzdanost.Count > 0;
+                var odlukaV = Izvestaj.Odluci(rPuni, pravila, neprocV, rPuni.ImaTovarniList || !neprocV || Obrada.MozdaCim(ishod, naslovMaila, teloV),
+                    false, false, cfg.Rezim, posiljalac != null && cfg.JeInterni(posiljalac));
+                var razlogInt = odlukaV.Vrsta == Izvestaj.VrstaIzvestaja.Interni ? odlukaV.RazlogInternog : null;
+                var r = odlukaV.ZaMail ?? rPuni;
                 var uvodV = razlogInt != null ? Izvestaj.UvodInternogKratak(razlogInt, rPuni, posiljalac, naslovMaila ?? ime, datum) : null;
                 var en0 = en; en = razlogInt != null ? false : en;
 
@@ -934,13 +939,14 @@ UPDATE planiranje.tmpDokument SET JobID = NULL, TeretnicaID = NULL; DELETE FROM 
                 foreach (var x in ishod.Preskoceno) sb.AppendLine("  (preskočeno) " + x);
                 foreach (var x in ishod.NisuProcitani) sb.AppendLine("  (NIJE PROČITANO) " + x);
                 sb.AppendLine();
-                var teloV = ulazniMail != null ? ObradaPoruke.TeloMaila(ulazniMail) : teloMaila ?? (string)mt?["telo"] ?? "";
-                if (!r.ImaTovarniList && ishod.NisuProcitani.Count + ishod.Neprepoznati.Count + ishod.NisaPouzdanost.Count > 0 && !Obrada.MozdaCim(ishod, naslovMaila, teloV))
+                if (odlukaV.Vrsta == Izvestaj.VrstaIzvestaja.BezOdgovoraNeprocitano)
                     sb.AppendLine("BEZ ODGOVORA (v2.9.2, 3.2) – prilozi nisu pročitani (" + string.Join("; ", ishod.NisuProcitani.Concat(ishod.NisaPouzdanost)) + "), a ni strana ne liči na CIM/CUV ni mail ne pominje CIM/CUV/tovarni list – samo log i tmpDokument.");
-                else if (!r.ImaTovarniList && ishod.NisuProcitani.Count + ishod.Neprepoznati.Count + ishod.NisaPouzdanost.Count > 0)
+                else if (odlukaV.Vrsta == Izvestaj.VrstaIzvestaja.InternoNeprocitano)
                     sb.AppendLine("Tovarni list nije pronađen među pročitanim prilozima, ali prilozi nisu pouzdano pročitani (" + string.Join("; ", ishod.NisuProcitani.Concat(ishod.NisaPouzdanost)) + ") – rezultat nije konačan (interna ručna provera, ništa pošiljaocu).");
                 // v2.8.4 (1): mail bez tovarnog lista – nikakav odgovor (ni interni), samo red u logu
-                else if (!r.ImaTovarniList) sb.AppendLine("BEZ ODGOVORA – " + Izvestaj.LogBezTovarnogLista(r.Dokumenti));
+                else if (odlukaV.Vrsta == Izvestaj.VrstaIzvestaja.BezOdgovoraNemaLista) sb.AppendLine("BEZ ODGOVORA – " + Izvestaj.LogBezTovarnogLista(r.Dokumenti));
+                else if (odlukaV.Vrsta == Izvestaj.VrstaIzvestaja.BezOdgovoraNijeKp)
+                    sb.AppendLine("BEZ ODGOVORA – " + Izvestaj.OpisListova(r, false) + " – nije KP pošiljka (prevozni put bez 72 / SRB / KP) – bez odgovora, bez posla.");
                 else
                 {
                     sb.AppendLine("Režim KP: " + string.Join(", ", r.Listovi.Select(l => l.KpRezim ? "da" : "ne").Distinct()));

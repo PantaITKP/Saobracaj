@@ -49,10 +49,11 @@ namespace Saobracaj.Agent.CimProvera.Pravila
         /// Sva ostala pravila (i R57, KP7, KP57) važe za SVAKI CIM/CUV: na priprema@ stižu samo pošiljke u kojima KP učestvuje.
         /// </summary>
         // v2.8: R58A i R62 važe za svaki list (test 2026-11-13: GK30, CUV_257, CIM COAL 16); KP2 se proverava kada je r62 = 3212
-        public static readonly HashSet<string> SamoKp = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "R49", "R50" };
+        // v3.8.0 (C1): skupovi pravila se čitaju iz tabele pravila (pravila\tabela_pravila.csv) – jedan izvor (do 3.7.0: { "R49", "R50" })
+        public static readonly HashSet<string> SamoKp = TabelaPravila.Skup(r => r.SamoKp);
 
-        /// <summary>Pravila sa filled_by = carrier u JSON-u koja ipak važe uvek (ne zavise od režima KP).</summary>
-        public static readonly HashSet<string> UvekVazi = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "KP57", "R58A", "R62", "R62-OBLIK", "KP2" };
+        /// <summary>Pravila sa filled_by = carrier u JSON-u koja ipak važe uvek (ne zavise od režima KP). v3.8.0 (C1): iz tabele pravila.</summary>
+        public static readonly HashSet<string> UvekVazi = TabelaPravila.Skup(r => r.UvekVazi);
 
         private static readonly string[] Incoterms = { "EXW", "FCA", "CPT", "CIP", "DAP", "DPU", "DDP", "DAF", "DDU" };
         internal static readonly HashSet<string> Eu = new HashSet<string>
@@ -382,6 +383,8 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                 }
                 // v3.3.7 (K16, J12 / 1.1.5: UID 2605 „Saluzzo (CN) – Italy“, UID 2652 r1 „Serbia“ ispod štampanog „Potpis/Unterschrift“, „RAVENNA – ITALY“):
                 // zemlja napisana rečima bilo gde u adresi ili rečima rubrike je UPOZORENJE; GREŠKA samo kada država uopšte nije navedena
+                // v3.8.0 (C4, N11 – R-L463 i u ovoj putanji): oblik je već ISO 3166 („CZ“) – nema nalaza „upisano CZ – upisati CZ“, a zemlja nije „nedostaje“
+                else if (ZemljaRecimaURubrici(k, s, broj) is string oblikIso && JeVecIso(oblikIso)) { }
                 else if (ZemljaRecimaURubrici(k, s, broj) is string oblik)
                 {
                     var iso = Zemlje.Iso(oblik);
@@ -495,6 +498,14 @@ namespace Saobracaj.Agent.CimProvera.Pravila
             }
             adresa += "\n" + (s.Adresa ?? "");
             return adresa;
+        }
+
+        /// <summary>v3.8.0 (C4, N11): upisani oblik zemlje je već ISO 3166 šifra (dva slova, „CZ“, „cz.“) koja se poklapa sa šifrom zemlje.</summary>
+        internal static bool JeVecIso(string oblik)
+        {
+            var o = (oblik ?? "").Trim().TrimEnd('.').Trim();
+            var iso = Zemlje.Iso(o.ToUpperInvariant());
+            return o.Length == 2 && iso != null && iso.Length == 2 && string.Equals(o, iso, StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>R1-ISO / R4-ISO: zemlja upisana rečima umesto ISO 3166 šifre – upozorenje, sa predlogom iz istog upisa.</summary>
@@ -1216,11 +1227,11 @@ namespace Saobracaj.Agent.CimProvera.Pravila
         internal static string BrojKolaLista(Kontekst k) => string.Join(", ", KolaR18(k).Select(x => x.Length == 12 ? x.Substring(0, 2) + " " + x.Substring(2, 2) + " " + x.Substring(4, 4) + " " + x.Substring(8, 3) + "-" + x.Substring(11) : x));
 
         /// <summary>v3.0.2 (2.2): pravila koja zavise od vrste dokumenta – ne prijavljuju se kada je vrsta (CIM/CUV) nesigurna.</summary>
-        internal static readonly HashSet<string> ZavisiOdVrste = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "R30", "KP7-PLATILAC", "KP3", "KP57", "KP7" };
+        internal static readonly HashSet<string> ZavisiOdVrste = TabelaPravila.Skup(r => r.ZavisiOdVrste);   // v3.8.0 (C1): iz tabele pravila
 
         /// <summary>v3.0.2 (2.3): pravila samo za CIM – za CUV nema platioca ni KP u r13.</summary>
         // v3.3.3 (D1, Vt 0033 CUV „16. Plaćanje u RS KP : 3212“): KP kao platilac za Srbiju je greška i na CUV-u – KP7-NIJE-PLATILAC nije samo za CIM
-        internal static readonly HashSet<string> SamoCim = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "KP7-PLATILAC", "KP7-NEJASNO", "KP3", "KP7" };
+        internal static readonly HashSet<string> SamoCim = TabelaPravila.Skup(r => r.SamoCim);   // v3.8.0 (C1): iz tabele pravila
 
         /// <summary>
         /// v3.0.2 (2.2): vrsta dokumenta (CIM / CUV) redom: X u kućici (sa slike), naziv obrasca (samo jedan naslov u zaglavlju), NHM 9922 i

@@ -1,5 +1,23 @@
 ﻿# CimProvera – izmene programa
 
+## 2026-12-22/23 – 3.8.0: Faza 4 (S8 izveštaji: tabela pravila, jedna odluka, deduplikacija), ostatak Faze 3 (događaji, najave), odgovori iz 3.7.0, N57–N60
+
+- **C1 – tabela pravila kao podatak:** `pravila\tabela_pravila.csv` (121 pravilo: težina, primalac, pre overe, KP list, sken, samo KP, uvek važi, zavisi od vrste, samo CIM) i `Pravila\TabelaPravila.cs`; skupovi u `Provere` i „samo interno“ u `Motor` se čitaju iz tabele (jedan izvor); test poredi tabelu sa JSON pravilima i skupovima iz 3.7.0.
+- **C2 – jedna odluka o izveštaju:** `Izvestaj.Odluci` (vrsta: bez odgovora / interni nepročitano / nema lista / nije KP / isti list / ponovi kasnije / interni / pošiljaocu); sve grane u `ObradaPoruke` i `--proveri-folder` idu kroz nju (ponovna obrada više ne štampa izveštaj za „nije KP“).
+- **C3 – deduplikacija nalaza:** `Motor.Dedupliciraj` – jedan red po (pravilo, rubrika, samo interno), najveća težina, spojen tekst i primeri; interni red ostaje poseban od reda za pošiljaoca. Mera `_Arhiva_350\alati\s8_nalazi.py` (dupli, kontradiktorni, numeracija).
+- **C4 – N11:** oblik zemlje koji je već ISO 3166 („CZ“) ni u putanji „zemlja rečima u rubrici“ nije nalaz (`Provere.JeVecIso`).
+- **A1 (R-L631):** posao sa samo odlaskom posle odlaska para i drugom oznakom voza je kasniji obrt – ne blokira par (3496 + 3699).
+- **A3 / N53 (R-L632):** „PANČEVO VAROŠ ⏎ ind.kol. PETROHEMIJE“ (r10) – industrijski kolosek ispod stanice je utovarno mesto; „exSDEE17“ u naslovu vezuje događaj za posao čija je referenca SDEE17 pročitana baš iz „exSDEE17“ (posao „RuSz008“ i dalje nije „exRuSz008“).
+- **A7 (R-L633):** zapis istorije listova bez mase (pre 3.7.0) dobija masu iz `pravila\mase_listova.csv` (r62 broj, masa r25, kola – arhiva v370c, 127 listova) – kopija lista iz ranijeg maila bez punog OCR-a i API-ja.
+- **A8:** rub API isečka 3 % (bilo 1 %); VerzijaCitaca L78.
+- **A10:** forma „Izmeni stavku“ / dodavanje – Primedba najviše 50 znakova.
+- **A14 (odluka 22.12. „da“):** `isti_cvor.csv` – Novi Sad 230 = Novi Sad ranžirna 231.
+- **B1 – M6 (R-L634):** događaj maila bez posla sa oznakom šatla („HER-SAD 92“, „SAD-HER93“) ide u posao te oznake (referenca ili teretnica grupe, 60 dana, pripojen → glavni), grupa po smeru; SQL B1 40 događaja.
+- **B4 – M10 (R-L635):** sken sa ≥ 3 različite r62 (više listova istog voza, 4466) – strane listova idu na API po 3 istovremeno pre čitanja (keš); primerci iste r62 se ne šalju.
+- **N57 (R-L636):** identitet voza poredi stanice po glavnom čvoru (Novi Sad / Novi Sad ranžirna). **N58 (R-L637):** najava u niti posla dopunjuje taj posao.
+- **R4:** `Azuriraj-Agenta.ps1` upisuje red POSTAVLJANJE/VRAĆANJE u `azuriranje.log` i kada je zadatak pre postavljanja bio isključen (pauza obrade).
+- **SQL 3.8.0:** A (N57 8857 → 8858, N58 8860 → 8859, A2 5812 sa 24 stavke i 6310 PRIPOJEN, A4 brisanje 8548), B1 (40 događaja šatla), A3 (posao exSDEE17, teretnica 7225).
+
 ## 2026-12-21/22 – 3.7.0: dorade forme (APP), nalazi 18.–21.12. (B), identitet voza (C1), ostatak 3.6.0 (A)
 
 - **APP:** forma posla – kartica „Opšti podaci“ levo; pregled teretnice – „Izmeni stavku“ (dopuna postojeće stavke, ručna izmena polja sa istorijom; agent ne prepisuje ručno menjana polja stavke).

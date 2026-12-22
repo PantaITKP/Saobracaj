@@ -195,6 +195,71 @@ namespace Saobracaj.Agent.CimProvera
             return null;
         }
 
+        /// <summary>v3.8.0 (C2): vrsta odgovora na mail – jedna odluka za rad nad sandučetom, ponovnu obradu (--proveri-folder) i rezultate.</summary>
+        internal enum VrstaIzvestaja
+        {
+            /// <summary>Prilozi nepročitani, a mail ne liči na CIM – bez ikakve poruke.</summary>
+            BezOdgovoraNeprocitano,
+            /// <summary>Prilozi nepročitani, a mail može da sadrži CIM – samo interna poruka „ručna provera“.</summary>
+            InternoNeprocitano,
+            /// <summary>Nema tovarnog lista (spisak kola, carinski dokumenti, najava…) – bez odgovora.</summary>
+            BezOdgovoraNemaLista,
+            /// <summary>Nijedan list nije KP pošiljka – bez odgovora, bez posla.</summary>
+            BezOdgovoraNijeKp,
+            /// <summary>Isti list, nepromenjen sadržaj, već prijavljen – bez novog izveštaja.</summary>
+            BezOdgovoraIstiList,
+            /// <summary>Ponuda nije proverena (baza nedostupna) – ponavlja se u sledećem prolazu.</summary>
+            PonoviKasnije,
+            /// <summary>Samo interni izveštaj (KP list, ručna provera, mail od KP, bez grešaka, nova verzija bez ispravki).</summary>
+            Interni,
+            /// <summary>Izveštaj pošiljaocu (u Live bez nalaza „samo interno“; puni izveštaj na KopijaNa).</summary>
+            Posiljaocu,
+        }
+
+        /// <summary>v3.8.0 (C2): odluka o izveštaju – vrsta, status za stanje maila, razlog internog i rezultat koji ide u mail.</summary>
+        internal sealed class OdlukaIzvestaja
+        {
+            public VrstaIzvestaja Vrsta;
+            /// <summary>Status u stanju maila (NeprocitanoBezCim, NeprocitanoRucnaProvera, SamoSpisak, NemaCim, NijeKp, IstiList, Greske, Ispravan …).</summary>
+            public string Status;
+            /// <summary>Razlog internog izveštaja (kp, rucna, nas, bez-gresaka, bez-ispravki) – samo za <see cref="VrstaIzvestaja.Interni"/>.</summary>
+            public string RazlogInternog;
+            /// <summary>Rezultat koji ide u mail: pun (interni, Test) ili bez nalaza „samo interno“ (Live, pošiljalac).</summary>
+            public RezultatProvere ZaMail;
+            /// <summary>Live: pošiljaocu ide izveštaj bez internih nalaza, a pun izveštaj na KopijaNa.</summary>
+            public bool PosebnaInternaKopija;
+            public bool SaljeSe => Vrsta == VrstaIzvestaja.InternoNeprocitano || Vrsta == VrstaIzvestaja.Interni || Vrsta == VrstaIzvestaja.Posiljaocu;
+        }
+
+        /// <summary>v3.8.0 (C2): ponuda iz lista nije proverena (baza nedostupna) – i kada je nalaz spojen sa drugim redom istog pravila.</summary>
+        internal static bool PonudaNijeProverena(RezultatProvere r) =>
+            r.Listovi.SelectMany(l => l.Nalazi).Any(x => x.Kljuc == "ponuda-baza" || (x.Takodje ?? new List<Nalaz>()).Any(t => t.Kljuc == "ponuda-baza"));
+
+        /// <summary>
+        /// v3.8.0 (C2, S8): JEDNA funkcija odlučuje vrstu izveštaja – redom kojim je radio ObradaPoruke (3.7.0): nepročitani prilozi bez znaka CIM-a →
+        /// bez poruke; nepročitani prilozi → interno „ručna provera“; bez lista → bez odgovora; nije KP → bez odgovora; isti list → bez novog izveštaja;
+        /// ponuda nije proverena (pre poslednjeg pokušaja) → ponovo kasnije; razlog internog → interni izveštaj; inače pošiljaocu.
+        /// </summary>
+        /// <param name="neprocitani">Bar jedan prilog nije pročitan, nije prepoznat ili je pročitan ispod praga.</param>
+        /// <param name="mozdaCim">Strana ili mail pominju CIM / CUV / tovarni list (Obrada.MozdaCim).</param>
+        /// <param name="istiList">Isti list sa nepromenjenim rubrikama je već prijavljen (Ponavljanja.IstiListovi).</param>
+        /// <param name="ponoviPonudu">Ima još pokušaja – mail sa neproverenom ponudom se ponavlja (false u ponovnoj obradi i u poslednjem pokušaju).</param>
+        internal static OdlukaIzvestaja Odluci(RezultatProvere r, PravilaSkup p, bool neprocitani, bool mozdaCim, bool istiList, bool ponoviPonudu, Rezim rezim, bool interniPosiljalac)
+        {
+            if (!r.ImaTovarniList && neprocitani && !mozdaCim) return new OdlukaIzvestaja { Vrsta = VrstaIzvestaja.BezOdgovoraNeprocitano, Status = "NeprocitanoBezCim" };
+            if (!r.ImaTovarniList && neprocitani) return new OdlukaIzvestaja { Vrsta = VrstaIzvestaja.InternoNeprocitano, Status = "NeprocitanoRucnaProvera", RazlogInternog = RazlogRucna };
+            if (!r.ImaTovarniList)
+                return new OdlukaIzvestaja { Vrsta = VrstaIzvestaja.BezOdgovoraNemaLista, Status = (r.Dokumenti ?? new List<Dokument>()).Any(d => d.Tip == TipDokumenta.SpisakKola) ? "SamoSpisak" : "NemaCim" };
+            if (r.SamoNijeKp) return new OdlukaIzvestaja { Vrsta = VrstaIzvestaja.BezOdgovoraNijeKp, Status = "NijeKp" };
+            if (istiList) return new OdlukaIzvestaja { Vrsta = VrstaIzvestaja.BezOdgovoraIstiList, Status = "IstiList" };
+            if (ponoviPonudu && PonudaNijeProverena(r)) return new OdlukaIzvestaja { Vrsta = VrstaIzvestaja.PonoviKasnije };
+            var status = (r.BrojGresaka > 0 ? "Greske" : "Ispravan") + (r.ZaRucnuProveru ? "+RucnaProvera" : "");
+            var razlog = RazlogInternog(r, p);
+            if (razlog != null) return new OdlukaIzvestaja { Vrsta = VrstaIzvestaja.Interni, Status = status, RazlogInternog = razlog, ZaMail = r };
+            var zaMail = ZaPosiljaoca(r, rezim, interniPosiljalac);
+            return new OdlukaIzvestaja { Vrsta = VrstaIzvestaja.Posiljaocu, Status = status, ZaMail = zaMail, PosebnaInternaKopija = r.ImaInternih && zaMail != r };
+        }
+
         /// <summary>
         /// v2.8.3: kratak uvod internog izveštaja (nije pismo pošiljaocu – bez „Poštovani“, zahvalnice i potpisa):
         /// „INTERNO – ručna provera. Mail „FW: test“ (posiljalac, 14.11. 00:09). Tovarni list CIM (fajl, str. 4) nije proveren: obrazac nije prepoznat. Uradite ručnu proveru pre odgovora pošiljaocu.“
