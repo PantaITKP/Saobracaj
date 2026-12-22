@@ -26,7 +26,7 @@ namespace Saobracaj.Planiranje.Forme
         // Faza 2: svi podaci radnika se menjaju u gridu. Stanice su combo kolone (cmbMaticna, cmbTeren) vezane na ID kolone,
         // a same ID kolone se ne prikazuju.
         // Status iz Delavci i Izmenio ostaju u podacima (DodajRadnika, Sačuvaj), ali se ne prikazuju.
-        private readonly DataGridView tabOsoblje = EkranOP.NovaTabela("RowVer", "MaticnaStanicaID", "TerenStanicaID", "OJStanicaID", "StatusDelavci", "Izmenio", "PotvrdaMoguca", "PlanDanasID", "MaticnaNaziv", "OJNaziv");
+        private readonly DataGridView tabOsoblje = EkranOP.NovaTabela("RowVer", "MaticnaStanicaID", "TerenStanicaID", "OJStanicaID", "StatusDelavci", "Izmenio", "PotvrdaMoguca", "PlanDanasID", "MaticnaNaziv", "OJNaziv", "VrstaDanas");
         // Filter po stanici: matična ili stanica na terenu (Teren = 1).
         private readonly ComboBox cbStanica = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220 };
         private bool punimStanice;

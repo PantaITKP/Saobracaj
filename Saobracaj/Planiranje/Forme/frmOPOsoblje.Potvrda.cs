@@ -24,8 +24,16 @@ namespace Saobracaj.Planiranje.Forme
         // Kolone koje se osvežavaju iz baze bez diranja korisnikovih izmena u redu.
         private static readonly string[] KoloneStanjaDanas =
         {
-            "SmenaDanas", "SmenaDanasTip", "SmenaDanasOds", "SmenaSutra", "SmenaSutraTip", "SmenaSutraOds", "Potvrdjena", "PotvrdaMoguca", "PlanDanasID"
+            "SmenaDanas", "SmenaDanasTip", "SmenaDanasOds", "SmenaSutra", "SmenaSutraTip", "SmenaSutraOds", "Potvrdjena", "PotvrdaMoguca", "PlanDanasID", "VrstaDanas"
         };
+
+        // 017: radnik danas na turnusu „Na poziv“ ili „Dežurstvo 24h“ – „Potvrđena“ pravi / poništava zapis radnog dana (OP_TurnusPotvrdjenDan).
+        private static bool PotvrdaRadnogDana(DataRow r)
+        {
+            if (!r.Table.Columns.Contains("VrstaDanas") || r.IsNull("VrstaDanas")) return false;
+            string v = Convert.ToString(r["VrstaDanas"]).Trim();
+            return v == VrstaTurnusa.NaPoziv || v == VrstaTurnusa.Dezurstvo;
+        }
         private const string KolonaPotvrde = "Potvrdjena";
 
         // Kolona „Potvrđena“ odmah posle „Smena danas“ (poziva DefinisiKoloneOsoba).
@@ -72,7 +80,10 @@ namespace Saobracaj.Planiranje.Forme
                 if (r == null) return;
                 string promene;
                 promeneDanas.TryGetValue(Convert.ToInt32(r["DeSifra"]), out promene);
-                string glava = ime == KolonaPotvrde
+                string glava = ime == KolonaPotvrde && PotvrdaRadnogDana(r)
+                    ? VrstaTurnusa.Naziv(Convert.ToString(r["VrstaDanas"]).Trim()) + ": " +
+                      (Bit(r, KolonaPotvrde) ? "radni dan danas je potvrđen – klik poništava potvrdu (uz razlog)." : "klik potvrđuje da je radnik danas radio (zapis radnog dana).")
+                    : ime == KolonaPotvrde
                     ? (Bit(r, KolonaPotvrde) ? "Potvrđeno – klik skida potvrdu (uz razlog)." : Bit(r, "PotvrdaMoguca") ? "Klik potvrđuje današnju smenu." : "Potvrda nije moguća: danas nema radne smene.")
                     : Convert.ToString(r["SmenaDanas"]);
                 e.ToolTipText = (glava + (promene == null ? "" : "\n\n" + promene)).Trim();
@@ -85,6 +96,21 @@ namespace Saobracaj.Planiranje.Forme
             int de = Convert.ToInt32(r["DeSifra"]);
             string ime = Convert.ToString(r["Naziv"]);
             DateTime danas = DateTime.Today;
+            if (PotvrdaRadnogDana(r))
+            {
+                // 017: Na poziv / Dežurstvo 24h – zapis radnog dana (Od / Do prazni, dopunjuju se kasnije), poništenje uz razlog; istorija u bazi.
+                if (Bit(r, KolonaPotvrde))
+                {
+                    string razlogP = DijalogRazloga.Pitaj(this, Font, "Poništi potvrdu", "Poništenje potvrde radnog dana – " + ime + ", " + danas.ToString("dd.MM.yyyy.") + ".\nRazlog (obavezno):");
+                    if (razlogP == null) return;
+                    var p0 = EkranOP.Ucitaj(this, () => { TurnusVrsteRepo.PonistiRadniDan(de, danas, razlogP, DateTime.Now); return true; },
+                                            d => { PotvrdaSmene.Javi(de, danas); });
+                    return;
+                }
+                var p1 = EkranOP.Ucitaj(this, () => TurnusVrsteRepo.PotvrdiRadniDan(de, danas, null, null, null, PotvrdaSmene.FormaOsoblje, DateTime.Now),
+                                        d => { PotvrdaSmene.Javi(de, danas); });
+                return;
+            }
             if (Bit(r, KolonaPotvrde))
             {
                 string razlog = DijalogRazloga.Pitaj(this, Font, "Skini potvrdu", "Skidanje potvrde današnje smene – " + ime + ".\nRazlog (obavezno):");
