@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -87,10 +87,17 @@ namespace Saobracaj.Agent.CimProvera.NT
         private static string BezDvostrukihSlova(string t, IReadOnlyList<Letter> slova)
         {
             // „Podebljano“ ispisom istog slova dvaput: „1133..665566,,33558“ → „13.656,358“ (OBO „Dispatch weight“)
-            if (slova.Count != t.Length || t.Length < 4 || t.Length % 2 != 0) return t;
-            for (int i = 0; i < t.Length; i += 2)
-                if (t[i] != t[i + 1] || Math.Abs(slova[i].GlyphRectangle.Left - slova[i + 1].GlyphRectangle.Left) > slova[i].GlyphRectangle.Width * 0.5 + 0.5) return t;
-            return new string(t.Where((c, i) => i % 2 == 0).ToArray());
+            // („1122..667744,,00770“ – poslednji znak ponekad nije udvostručen): znak koji ponavlja prethodni i čiji se otisak preklapa sa njim se izbacuje
+            if (slova.Count != t.Length || t.Length < 3) return t;
+            var sb = new System.Text.StringBuilder(t.Length);
+            int izbaceno = 0;
+            for (int i = 0; i < t.Length; i++)
+            {
+                if (i > 0 && t[i] == t[i - 1] && Math.Abs(slova[i].GlyphRectangle.Left - slova[i - 1].GlyphRectangle.Left) <= slova[i - 1].GlyphRectangle.Width * 0.5 + 0.5
+                    && (sb.Length == 0 || izbaceno < i)) { izbaceno++; continue; }
+                sb.Append(t[i]);
+            }
+            return izbaceno * 2 >= t.Length - 1 ? sb.ToString() : t;   // samo kada je udvostručena (skoro) cela reč
         }
     }
 

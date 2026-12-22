@@ -104,7 +104,7 @@ namespace Saobracaj.Agent.CimProvera
                 if (a.Count > 0 && a[0] == "--proveri-folder") return ProveraFoldera.Pokreni(cfg, log, a);
                 // NT1 (22.12.2026): kontrola dokumenata za NT – čitanje (bez baze) i punjenje iz arhive (samo tmpNT* i OP_CarinskeIspostave); nikad ne šalje mail
                 if (a.Count > 0 && a[0] == "--nt-citaj") return NT.NtKomande.Citaj(cfg, a);
-                if (a.Count > 0 && a[0] == "--nt-arhiva") return NT.NtArhiva.Pokreni(cfg, log, a);
+                if (a.Count > 0 && a[0] == "--nt-arhiva") { cfg.Konekcija = ProveraFoldera.Konekcija(cfg); return NT.NtArhiva.Pokreni(cfg, log, a); }
                 // v3.3.7.1: noćna provera parova nad bazom (Izvor Agent) bez izmena – ROLLBACK na kraju, prilozi se ne premeštaju; ispisuje šta bi spojila
                 if (a.Count > 0 && a[0] == "--nocna-provera-suvo") return NocnaProveraSuvo(cfg, log, a);
                 // v3.4.0 (F0.1): merenje tačnosti M1–M11 – samo čitanje (SELECT, logovi, Analiza); piše samo MERENJE_*.md/.json
