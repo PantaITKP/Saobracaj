@@ -247,6 +247,23 @@ namespace Saobracaj.Agent.CimProvera.NT
         private NtRezultat Preracunaj(SqlTransaction t, int posiljka, List<NtDokument> docs, bool imaNovih)
         {
             var rez = NtPoredjenje.Uporedi(docs, pragovi);
+            // E.2: predlog veze sa poslom (samo tmpNTPosiljka.JobID; ručna veza se ne dira)
+            var mailV = docs.Where(d => d.Vrsta == NtVrsta.Mail).OrderByDescending(d => d.Primljeno ?? DateTime.MinValue).ThenByDescending(d => d.UID ?? 0).ToList();
+            var ntV = docs.FirstOrDefault(d => d.Vrsta == NtVrsta.NT);
+            NtVeza veza = null;
+            try
+            {
+                veza = NtVezaPosla.Nadji(k, t, mailV.Select(m => m.IDNajave).FirstOrDefault(x => x.HasValue) ?? docs.Select(d => d.IDNajave).FirstOrDefault(x => x.HasValue),
+                    mailV.Select(m => m.Primljeno).FirstOrDefault(x => x.HasValue) ?? docs.Select(d => d.Primljeno).FirstOrDefault(x => x.HasValue),
+                    mailV.Select(m => m.OznakaVoza).FirstOrDefault(x => !string.IsNullOrEmpty(x)),
+                    mailV.Select(m => m.Jedinica).FirstOrDefault(x => !string.IsNullOrEmpty(x)) ?? ntV?.Jedinica);
+            }
+            catch (Exception ex) { warn("NT: veza sa poslom nije proverena (" + ex.Message + ")"); }
+            if (veza?.Upozorenje != null)
+            {
+                rez.Redovi.Add(new NtRed { Grupa = "Posao", Podatak = "Veza sa poslom", Ocena = NtOcena.ZUTO, Razlog = veza.Upozorenje });
+                if (rez.Status == "SLAZE_SE") rez.Status = "PROVERITI";
+            }
             Izvrsi(t, "DELETE FROM planiranje.tmpNTPoredjenje WHERE PosiljkaID = @p", "@p", posiljka);
             var tab = new DataTable();
             foreach (var c in new[] { "PosiljkaID", "RB" }) tab.Columns.Add(c, typeof(int));
@@ -282,12 +299,15 @@ namespace Saobracaj.Agent.CimProvera.NT
                     BrojEX = @BrojEX, BrojFaktura = @BrojFaktura, Status = @Status, StanjeNT = @StanjeNT, LRN = @LRN, MRN = @MRN,
                     BrojCrvenih = @Crvenih, BrojZutih = @Zutih,
                     PromenjenoPoslePregleda = CASE WHEN Pregledano IS NOT NULL AND @NoviDok = 1 AND (ISNULL(OtisakCrvenih,'') <> ISNULL(@Otisak,'') OR Status <> @Status) THEN 1 ELSE PromenjenoPoslePregleda END,
-                    OtisakCrvenih = @Otisak, Izmenjeno = SYSDATETIME()
+                    OtisakCrvenih = @Otisak, Izmenjeno = SYSDATETIME(),
+                    JobID = CASE WHEN JobRucno = 1 OR @VezaProverena = 0 THEN JobID ELSE @JobID END,
+                    JobKandidati = CASE WHEN JobRucno = 1 OR @VezaProverena = 0 THEN JobKandidati ELSE @JobKandidati END
                 WHERE ID = @ID",
                 "@Jedinica", S(jed, 50), "@Tablica", S(tab2, 50), "@Pozicija", S(izMaila(m => m.Pozicija), 30), "@OznakaVoza", S(izMaila(m => m.OznakaVoza), 30), "@IDNajave", (object)idn ?? DBNull.Value,
                 "@Posiljalac", S(posiljalac, 200), "@Primalac", S(primalac, 200), "@Polazna", S(Isp(nt?.PolaznaIspostava), 8), "@Odredisna", S(Isp(nt?.OdredisnaIspostava ?? izMaila(m => m.OdredisnaIspostava)), 8),
                 "@BrojEX", brojEx, "@BrojFaktura", brojFak, "@Status", rez.Status, "@StanjeNT", rez.StanjeNT, "@LRN", S(nt?.LRN, 30), "@MRN", S(nt?.MRN, 30),
-                "@Crvenih", rez.Crvenih, "@Zutih", rez.Zutih, "@NoviDok", imaNovih, "@Otisak", rez.Crvenih > 0 ? (object)rez.OtisakCrvenih : DBNull.Value, "@ID", posiljka);
+                "@Crvenih", rez.Crvenih, "@Zutih", rez.Zutih, "@NoviDok", imaNovih, "@Otisak", rez.Crvenih > 0 ? (object)rez.OtisakCrvenih : DBNull.Value, "@ID", posiljka,
+                "@VezaProverena", veza != null, "@JobID", (object)veza?.JobID ?? DBNull.Value, "@JobKandidati", S(veza?.Kandidati, 200));
             return rez;
         }
 
@@ -333,6 +353,53 @@ namespace Saobracaj.Agent.CimProvera.NT
 
         /// <summary>Šifre ispostava koje je ovaj upis dodao (Stanje NOVO) – za izveštaj.</summary>
         public readonly List<string> NoveIspostave = new List<string>();
+
+        // ---------- INTERNO „Unet NT“ (deo 2, E.5) ----------
+
+        /// <summary>
+        /// NT dokumenti ovih pošiljki o kojima još nije javljeno: izvor ovog upisa (Agent; Arhiva nikad), nov LRN (nema ranijeg NT-a istog LRN-a u bazenu),
+        /// ObavestenjePoslato prazno, upisan u poslednjih 7 dana. Posle restarta (upis prošao, slanje ne) poruka se šalje sa sledećim mailom iste pošiljke.
+        /// </summary>
+        public List<NtNoviNt> NoviNtZaObavestenje(List<int> posiljke)
+        {
+            var rez = new List<NtNoviNt>();
+            if (posiljke == null || posiljke.Count == 0) return rez;
+            var bazen2 = Provera ? "p2.Izvor = 'Provera'" : "p2.Izvor IN ('Agent','Arhiva')";
+            var sql = @"SELECT d.ID, d.PosiljkaID, d.UID, d.LRN, d.MRN, p.Jedinica, p.Tablica, d.PolaznaIspostava, ISNULL(d.OdredisnaIspostava, p.OdredisnaIspostava),
+                    d.Fakture, p.Status, p.JobKandidati, d.Bruto, d.Koleta, p.JobID, p.BrojCrvenih, p.BrojZutih
+                FROM planiranje.tmpNTDokument d JOIN planiranje.tmpNTPosiljka p ON p.ID = d.PosiljkaID
+                WHERE d.PosiljkaID IN (" + string.Join(",", posiljke.Select(x => x.ToString(System.Globalization.CultureInfo.InvariantCulture))) + @")
+                  AND d.Vrsta = 'NT' AND d.Izvor = @i AND d.ObavestenjePoslato IS NULL AND d.LRN IS NOT NULL
+                  AND d.Kreirano >= DATEADD(day, -7, SYSDATETIME())
+                  AND NOT EXISTS (SELECT 1 FROM planiranje.tmpNTDokument d2 JOIN planiranje.tmpNTPosiljka p2 ON p2.ID = d2.PosiljkaID
+                                  WHERE d2.Vrsta = 'NT' AND d2.LRN = d.LRN AND d2.ID < d.ID AND " + bazen2 + @")
+                ORDER BY d.ID";
+            using (var c = new SqlCommand(sql, k))
+            {
+                c.Parameters.AddWithValue("@i", izvor);
+                using (var rd = c.ExecuteReader())
+                    while (rd.Read())
+                    {
+                        Func<int, string> st = i => rd.IsDBNull(i) ? null : Convert.ToString(rd.GetValue(i));
+                        rez.Add(new NtNoviNt
+                        {
+                            DokumentID = rd.GetInt32(0), PosiljkaID = rd.GetInt32(1), UID = rd.IsDBNull(2) ? (long?)null : Convert.ToInt64(rd.GetValue(2)),
+                            LRN = st(3), MRN = st(4), Jedinica = st(5), Tablica = st(6), Polazna = st(7), Odredisna = st(8), Fakture = st(9), Status = st(10), JobKandidati = st(11),
+                            Bruto = rd.IsDBNull(12) ? (decimal?)null : rd.GetDecimal(12), Koleta = rd.IsDBNull(13) ? (int?)null : rd.GetInt32(13),
+                            JobID = rd.IsDBNull(14) ? (int?)null : rd.GetInt32(14), Crvenih = rd.GetInt32(15), Zutih = rd.GetInt32(16)
+                        });
+                    }
+            }
+            return rez;
+        }
+
+        /// <summary>Beleži da je „Unet NT“ poslat (posle restarta se ne ponavlja).</summary>
+        public void OznaciObavestenje(List<int> dokumenti)
+        {
+            if (dokumenti == null || dokumenti.Count == 0) return;
+            Izvrsi(null, "UPDATE planiranje.tmpNTDokument SET ObavestenjePoslato = SYSDATETIME(), Izmenjeno = SYSDATETIME() WHERE ObavestenjePoslato IS NULL AND ID IN ("
+                         + string.Join(",", dokumenti.Select(x => x.ToString(System.Globalization.CultureInfo.InvariantCulture))) + ")");
+        }
 
         private Dictionary<string, int?> dokIdKes = new Dictionary<string, int?>();
         private int? DokumentId(NtDokument d)

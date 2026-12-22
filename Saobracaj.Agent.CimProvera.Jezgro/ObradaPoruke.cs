@@ -145,6 +145,9 @@ namespace Saobracaj.Agent.CimProvera
                     ps.PoslednjaGreska = "upis u bazu – privremena greška: " + rez.GreskaUpisa;
                     rez.Korak = Korak.PrivremenaGreska;
                 }
+                // NT1 deo 2 (E): kontrola NT iza prekidača NTKontrola – posle postojeće obrade; greška = WARN, odluka o mailu se ne menja
+                if (rez.Korak != Korak.PrivremenaGreska && ps.Status != StatusSumnjiv && ps.Status != StatusPreskocenPosiljalac)
+                    NT.NtKontrola.PosleObrade(cfg, log, u, dryRun);
             }
             finally
             {

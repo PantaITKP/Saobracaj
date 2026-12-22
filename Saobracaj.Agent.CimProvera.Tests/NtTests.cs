@@ -250,5 +250,105 @@ namespace Saobracaj.Agent.CimProvera.Tests
             var r = Uporedi(Docs(4327, 4403));
             Assert.IsFalse(r.Redovi.Any(x => x.Ocena == NtOcena.CRVENO && x.Podatak.IndexOf("ispostav", StringComparison.OrdinalIgnoreCase) >= 0));
         }
+
+        // ---------- deo 2 (E) ----------
+
+        [TestMethod]
+        public void E2_veza_sa_poslom_ID_najave_voz_jedinica()
+        {
+            Assert.AreEqual(261846, NtVezaPosla.NajavaId(1846, new DateTime(2026, 12, 17)));
+            Assert.AreEqual(261812, NtVezaPosla.NajavaId(261812, new DateTime(2026, 12, 17)));
+            Assert.IsNull(NtVezaPosla.NajavaId(null, DateTime.Now));
+            Assert.AreEqual("HERSAD92", NtVezaPosla.NormVoz("HER-SAD 92"));
+            Assert.AreEqual("HERSAD92", NtVezaPosla.NormVoz("HER-SAD92"));
+            Assert.IsNull(NtVezaPosla.NormVoz("92"));
+            // T8: ID 1812 → 4550; voz HER-SAD 92 isti posao → bez žutog
+            var v = NtVezaPosla.Odluci(new[] { 4550 }, new[] { 4550 }, new int[0]);
+            Assert.AreEqual(4550, v.JobID); Assert.IsNull(v.Upozorenje);
+            // ID i voz različiti → važi ID, uz žuto
+            v = NtVezaPosla.Odluci(new[] { 4550 }, new[] { 3710 }, new int[0]);
+            Assert.AreEqual(4550, v.JobID); Assert.IsNotNull(v.Upozorenje);
+            // bez ID-a: voz, pa jedinica; više kandidata → prazno + kandidati (bez pogađanja po datumu)
+            Assert.AreEqual(3710, NtVezaPosla.Odluci(null, new[] { 3710 }, null).JobID);
+            v = NtVezaPosla.Odluci(null, new[] { 3491, 9056 }, null);
+            Assert.IsNull(v.JobID); Assert.AreEqual("3491, 9056", v.Kandidati);
+            Assert.AreEqual(9056, NtVezaPosla.Odluci(null, new[] { 3491, 9056 }, new[] { 9056 }).JobID);
+            Assert.AreEqual(7554, NtVezaPosla.Odluci(null, null, new[] { 7554 }).JobID);
+            v = NtVezaPosla.Odluci(new[] { 1, 2 }, null, null);
+            Assert.IsNull(v.JobID); Assert.AreEqual("1, 2", v.Kandidati);
+            Assert.IsNull(NtVezaPosla.Odluci(null, null, null).JobID);
+        }
+
+        [TestMethod]
+        public void T13_izvori_i_primalac()
+        {
+            Assert.IsTrue(NtKontrola.SmeSlati("Agent"));
+            Assert.IsFalse(NtKontrola.SmeSlati("Arhiva"));    // punjenje iz arhive ne šalje
+            Assert.IsFalse(NtKontrola.SmeSlati("Alat"));
+            Assert.IsFalse(NtKontrola.SmeSlati("Provera"));   // ponovna obrada ne šalje (osim lažnog slanja u testu)
+            Assert.IsFalse(NtKontrola.Ukljucena(k => null));  // podrazumevano isključeno
+            Assert.IsFalse(NtKontrola.Ukljucena(k => "false"));
+            Assert.IsTrue(NtKontrola.Ukljucena(k => "true"));
+            var cfg = new AgentConfig { PosiljalacIzvestaja = "agenti@kprevoz.co.rs" };
+            var ulaz = new NtMailUlaz { UID = 1, Naslov = "Zahtev za NT", Posiljalac = "x@y.com" };
+            var ishod = new NtKontrolaIshod();
+            ishod.NoviNt.Add(new NtNoviNt { LRN = "26RS1", Status = "SLAZE_SE" });
+            var m = NtKontrola.Poruka(cfg, ulaz, ishod);
+            CollectionAssert.AreEqual(new[] { "agenti@kprevoz.co.rs" }, m.To.Mailboxes.Concat(m.Cc.Mailboxes).Concat(m.Bcc.Mailboxes).Select(x => x.Address).ToArray());
+            StringAssert.Contains(m.TextBody, "26RS1");
+            StringAssert.Contains(m.TextBody, "bez posla");
+        }
+
+        /// <summary>
+        /// T13 sa bazom (Izvor Provera, lažno slanje): samo uz CIMPROVERA_NT_BAZA=1 (konekcija korisnika); probni redovi se brišu na početku i kraju.
+        /// Ne pokretati dok radi --nt-arhiva --suvo (isti probni izvor).
+        /// </summary>
+        [TestMethod]
+        public void T13_INTERNO_Unet_NT_sa_bazom()
+        {
+            if (Environment.GetEnvironmentVariable("CIMPROVERA_NT_BAZA") != "1") Assert.Inconclusive("Bez CIMPROVERA_NT_BAZA=1 – test sa bazom se ne izvršava.");
+            foreach (var uid in new long[] { 3443, 4328, 4404, 4504, 3395, 3461 }) if (!File.Exists(Path.Combine(Folder, uid + ".eml"))) Assert.Inconclusive("nema " + uid);
+            var cfg0 = AgentConfig.Ucitaj();
+            var kon = ProveraFoldera.Konekcija(cfg0);
+            if (string.IsNullOrEmpty(kon)) Assert.Inconclusive("nema konekcije");
+            var cfg = new AgentConfig { PosiljalacIzvestaja = "agenti@kprevoz.co.rs" };
+            var poslate = new List<MimeKit.MimeMessage>();
+            var staro = NtKontrola.Slanje;
+            NtKontrola.ProbaSlanja = true;
+            NtKontrola.Slanje = (c, m) => { poslate.Add(m); return true; };
+            if (ocr == null) ocr = NtMail.NoviOcr(cfg0);
+            Func<long, NtKontrolaIshod> obradi = uid =>
+                NtKontrola.Obradi(cfg, kon, "Provera", NtMail.IzEml(File.ReadAllBytes(Path.Combine(Folder, uid + ".eml")), uid, ocr, null, true), new NtPragovi(), s => Console.WriteLine("WARN " + s));
+            try
+            {
+                using (var b = new NtBaza(kon, "Provera", null, null)) b.ObrisiProveru();
+                // 3443: jedna poruka sa 24 NT-a
+                var i1 = obradi(3443);
+                Assert.AreEqual(1, poslate.Count);
+                Assert.AreEqual(24, i1.NoviNt.Count);
+                Assert.AreEqual(24, i1.NoviNt.Select(x => x.LRN).Distinct().Count());
+                // isti mail ponovo (FW / restart) → 0 poruka
+                var i2 = obradi(3443);
+                Assert.AreEqual(1, poslate.Count);
+                Assert.AreEqual(0, i2.NoviNt.Count);
+                // 4328 + 4404 + 4504: MRN naknadno ne šalje novu poruku
+                var p0 = poslate.Count;
+                var a = obradi(4328); var bb = obradi(4404); var c3 = obradi(4504);
+                Assert.AreEqual(0, c3.NoviNt.Count, "MRN naknadno – bez nove poruke za NT");
+                Assert.IsTrue(a.NoviNt.Count + bb.NoviNt.Count <= 1);
+                // T1: razlika – jednom, i ne ponovo za isti skup crvenih
+                var r1 = obradi(3395); var r2 = obradi(3461);
+                Assert.IsTrue(r1.Razlike.Count + r2.Razlike.Count >= 1, "Razlika za T1");
+                var r3 = obradi(3461);
+                Assert.AreEqual(0, r3.Razlike.Count);
+                Assert.IsTrue(poslate.All(m => m.To.Mailboxes.Concat(m.Cc.Mailboxes).Concat(m.Bcc.Mailboxes).All(x => x.Address == "agenti@kprevoz.co.rs")));
+                Console.WriteLine("poruka: " + poslate.Count + Environment.NewLine + string.Join(Environment.NewLine + "-----" + Environment.NewLine, poslate.Select(m => m.Subject + Environment.NewLine + m.TextBody)));
+            }
+            finally
+            {
+                NtKontrola.Slanje = staro; NtKontrola.ProbaSlanja = false;
+                using (var b = new NtBaza(kon, "Provera", null, null)) b.ObrisiProveru();
+            }
+        }
     }
 }
