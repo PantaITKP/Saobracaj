@@ -409,6 +409,14 @@ namespace Saobracaj.Agent.CimProvera
                         {
                             var od = A.datum.Value < B.datum.Value ? A.datum.Value : B.datum.Value; var @do = A.datum.Value < B.datum.Value ? B.datum.Value : A.datum.Value;
                             razdvojeni = ter.Any(t => t.grupa == 3 - A.grupa && t.datum.HasValue && t.datum.Value >= od && t.datum.Value <= @do && isti.Count(t.kola.Contains) * 2 > isti.Count);
+                            // v3.8.0 (A11): posao je jedan obrt – raniji dolazak čiji posao ima svoj odlazak sa većinom tih kola je zatvoren obrt
+                            // (i kada je teretnica odlaska upisana pre teretnice dolaska, 2607/8858); za dva odlaska isto važi za dolazak kasnijeg posla.
+                            if (!razdvojeni)
+                            {
+                                var ranije = A.datum.Value <= B.datum.Value ? A : B; var kasnije = A.datum.Value <= B.datum.Value ? B : A;
+                                var posao = A.grupa == 1 ? ranije.job : kasnije.job;
+                                razdvojeni = ter.Any(t => t.job == posao && t.grupa == 3 - A.grupa && isti.Count(t.kola.Contains) * 2 > isti.Count);
+                            }
                         }
                         if (razdvojeni) continue;
                         var (a, b) = A.job < B.job ? (A, B) : (B, A);

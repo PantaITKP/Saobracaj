@@ -14,6 +14,8 @@ namespace Saobracaj.Agent.CimProvera.Citanje
     internal sealed class StavkaNajave
     {
         public string Voz = "", Od = "", OdDrzava = "", Do = "", DoDrzava = "", Primalac = "", Put = "", MestoPredaje = "", OdgovorSledeceg = "", Izvor = "";
+        /// <summary>v3.8.0 (B3): stavka iz teksta maila zbog priloga koji nije pročitan – ime tog priloga (dokument dobija posao, odgovor na njega ga nalazi).</summary>
+        public string NeprocitanPrilog;
         public int? BrojKola;
         public decimal? BrutoT, DuzinaM;
         /// <summary>v3.3.9 (V13): datum je datum utovara (instrukcija za utovar), ne predaje; godina maila za „17/12“.</summary>

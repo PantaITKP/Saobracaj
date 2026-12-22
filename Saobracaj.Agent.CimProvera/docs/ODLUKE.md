@@ -1849,3 +1849,19 @@ Uzrok: tri greške kruga 3.2.1 su iste vrste – kasniji dokument je brisao ili 
 - **A6 (otvoreno):** kopija lista iz ranijeg maila – 3941 ima i nove CIT 7 strane; cilj ≤ 30 s traži odluku (vidi IZVESTAJ_v3.7.0).
 - **C2 (Claude, 21.12.):** događaj bez posla se ne vezuje „po sličnosti“ – samo kada sve poruke iste niti (±14 dana) imaju tačno jedan posao (pripojen → posao kome je pripojen); šatl povratak (SAD-HER n ↔ HER-SAD n−1) ostaje predlog (N22). Polja posla se ne menjaju.
 - **A6 (Claude, 21.12.):** kopija lista iz ranijeg maila samo uz istu r62 **i** istu masu r25 **i** bar 2 kola tog lista (bez tuđih kola) – ispravljena nova verzija lista (druga masa) uvek se čita.
+
+## 17.38 v3.8.0 – Faza 4 (S8 izveštaji), ostatak Faze 3, odgovori iz 3.7.0, N57–N60 (PROMPT_v3.8.0, 22.–23.12.)
+
+- **A2 (korisnik):** 5812 = jedan posao sa 24 stavke; 6310 PRIPOJEN 5812 – SQL A COMMIT.
+- **A3 / N53 (korisnik):** list ima prednost nad najavom; jedan posao, teretnica 7225 i ZAHTEV ZA OM vezani, ETA 19.12. 12:00, HIP (ind. kolosek Petrohemije) kao utovarno mesto – SQL A3 COMMIT (posao 8868).
+- **A4 (korisnik):** posao 8548 se briše – SQL A COMMIT.
+- **A5 (korisnik):** starija verzija lista – samo INTERNO (već tako od R-L626).
+- **A8 (korisnik):** rub isečka 3 %; r62 od 0,30 samo uz oblik, kontrolnu cifru, RICS ↔ država i potvrdu drugim čitanjem (ili primerkom); oznaka „nečitljivo i za čoveka“ ne ulazi u cilj.
+- **A9 (korisnik):** NE.
+- **A10 (korisnik):** Primedba stavke najviše 50 znakova.
+- **A11 (korisnik):** M4/M5 SQL samo gde identitet voza kaže isti obrt; ostali na spisak sa razlogom. **Odluka moja:** svi parovi M5 istog obrta na spisku (1–2 kola po odluci 20.12., dokaz međuobrta, 3708/8752 drugi voz i druga uputna); SQL nije potreban; merenje M5 ispravljeno – obrt ranijeg dolaska je zatvoren kada njegov posao ima odlazak tih kola (2607/8858).
+- **A12 (korisnik):** da, pravila se ne menjaju.
+- **A13 (korisnik):** za 8750 samo navesti listove i vrednosti (IZVESTAJ_v3.8.0).
+- **A14 (korisnik 22.12.):** „da“ – Novi Sad (230) i Novi Sad ranžirna (231) su isti čvor za spajanje (`isti_cvor.csv`).
+- **PosaoIzPlana (korisnik):** ostaje isključen (ranija odluka).
+- **B2 (odluka moja):** u bazi i arhivi nema priloga (xlsx/doc) sa više vozova osim nedeljnog plana (iza PosaoIzPlana) i N7 3780 (dva .doc, oba voza u tekstu maila – 3.3.14 D4); svi ostali obrasci najave su za jedan voz.

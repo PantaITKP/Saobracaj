@@ -11,6 +11,18 @@ namespace Saobracaj.Agent.CimProvera.Baza
         /// <summary>
         /// v3.0.1 (5): naslov bez prefiksa odgovora i prosleđivanja („RE:“, „FW:“, „AW:“, „WG:“, „Odg:“, „TR:“, „SV:“, „[EXTERNAL]“) – za nit.
         /// </summary>
+        /// <summary>
+        /// v3.8.0 (B3, N42): naslov niti iz zaglavlja reda istorije „Mail“ („16.12.2026 11:33 posiljalac@x.pl: Aviso next Surcin Train (SURC017)“) – samo kada je
+        /// datum tog maila u prozoru niti (−14 / +1 dan od datuma maila koji se obrađuje); inače null.
+        /// </summary>
+        internal static string NitIzZaglavlja(string zaglavlje, DateTime primljeno)
+        {
+            var mz = Regex.Match(zaglavlje ?? "", @"^(\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}) [^\r\n]*?: (.+)$", RegexOptions.Singleline);
+            if (!mz.Success || !DateTime.TryParseExact(mz.Groups[1].Value, "dd.MM.yyyy HH:mm", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var d)) return null;
+            if (d < primljeno.AddDays(-14) || d > primljeno.AddDays(1)) return null;
+            return NaslovNiti(mz.Groups[2].Value);
+        }
+
         internal static string NaslovNiti(string naslov)
         {
             var t = (naslov ?? "").Trim();
@@ -93,6 +105,13 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 using (var cmd = Komanda("SELECT DISTINCT JobID, ISNULL(Naslov, '') FROM planiranje.tmpDokument WHERE JobID IS NOT NULL AND Primljeno >= DATEADD(day, -14, @t) AND Primljeno <= DATEADD(day, 1, @t)" + Iz(), "@t", m.Primljeno))
                 using (var rd = cmd.ExecuteReader())
                     while (rd.Read()) if (NaslovNiti(rd.GetString(1)) == nit) ids.Add(rd.GetInt32(0));
+                // v3.8.0 (B3, N42 – nit SURC017: 3916 otvara posao iz teksta najave, odgovor 3933 nosi ETA Subotica): mail bez priloga nema red u tmpDokument –
+                // posao niti se nalazi i po redu istorije „Mail“ (datum i naslov maila iz zaglavlja napomene, ±14 dana od datuma maila, ne vremena upisa)
+                if (ids.Count == 0)
+                    using (var cmd = Komanda("SELECT DISTINCT i.JobID, ISNULL(i.Napomena, '') FROM planiranje.tmpJobsIstorija i JOIN planiranje.tmpJobs j ON j.ID = i.JobID WHERE i.Kolona = 'Mail'" + Iz("j") + Aktivan("j")))
+                    using (var rd = cmd.ExecuteReader())
+                        while (rd.Read())
+                            if (rd.IsDBNull(0) ? false : NitIzZaglavlja(rd.GetString(1), m.Primljeno) == nit) ids.Add(rd.GetInt32(0));
                 var r = Jedan(ids, "nit (isti naslov bez RE/FW)");
                 // v3.2.6 (B3): nit vodi na posao ispod minimuma (2001), a mail ima referencu / broj voza drugog posla (HER-SAD86 → 1858)
                 if (r.id.HasValue && PrednostOznake(m, new[] { r.id.Value }, "posla iz niti") is var bolji && bolji.HasValue) return (bolji.Value.id, bolji.Value.veza, new List<string>());

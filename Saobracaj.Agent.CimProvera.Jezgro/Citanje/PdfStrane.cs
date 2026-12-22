@@ -427,6 +427,23 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                         rez.Add(s);
                         continue;
                     }
+                    // v3.8.0 (B4, M10 – UID 4466 „13+3.pdf“ str. 7: EUR.1 4120×5905 px sa slojem teksta skenera, pun OCR ~4 min): A3 i za stranu sa slojem
+                    // teksta – u skenu čija prva strana nije tovarni list, spisak, CIT 7 ni najava, strana čiji sloj teksta (≥ 30 reči) ne liči na list, spisak,
+                    // CIT 7, najavu ni carinsku/T1 se razvrstava po tom sloju, bez OCR-a (odluka 2.12.: ostale strane samo razvrstati)
+                    if (slika != null && ocr != null && !uvekOcr && ukupnoStrana >= 5 && page.Number >= 2 && s.Reci.Count >= 30)
+                    {
+                        var prva0 = rez.FirstOrDefault(x => x.Broj == 1);
+                        if (prva0 != null && prva0.Reci.Count > 0 && !LiciNaListIliSpisak(prva0.Reci, brojSidara) && !LiciNaCit7IliNajavu(prva0.Reci) && !LiciNaCarinskuIliT1(prva0.Reci)
+                            && !LiciNaListIliSpisak(s.Reci, brojSidara) && !LiciNaCit7IliNajavu(s.Reci) && !LiciNaCarinskuIliT1(s.Reci))
+                        {
+                            s.Izvor = IzvorTeksta.Ocr;
+                            s.Napomena = "prateća strana (prilog bez tovarnog lista na prvoj strani) – razvrstana po sloju teksta skena, bez OCR-a (v3.8.0 B4)";
+                            kopijaBroja = null;
+                            carinskihZaredom = 0;
+                            rez.Add(s);
+                            continue;
+                        }
+                    }
                     if (slika != null && ocr != null) { Oslobodi(); Napredak?.Invoke("strana " + page.Number + "/" + ukupnoStrana + " (OCR)"); }
                     // v3.3.4 (C4, UID 1766 str. 1–10 i 21–26, UID 1772 str. 7–37, UID 1784 str. 1–4, 8): u skenu sa 5+ strana svaka strana posle prve se prvo čita
                     // brzo (110 dpi); carinska i prateća strana (deklaracija, T1, MRN/LRN, EUR.1, faktura, dobavnica, specifikacija, zapisnik) ostaje samo
