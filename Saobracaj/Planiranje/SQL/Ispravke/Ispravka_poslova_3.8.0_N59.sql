@@ -52,7 +52,7 @@ SELECT N'NEPOTPUN', N'CEKA', StanjeGrupe2, Stanica2ID, UputnaID, Stanica2ID, Sta
        NHM2, Bruto2, BrojKola2, Duzina2, Neto2, Tara2, RIDBroj2, OMBroj2, SerijaKola2, PosiljalacID2, PrimalacID2,
        ETA2, UtovarnoMesto2ID, UtovarnoMesto2Tekst, PreuzimaOdID2,
        PlatilacID, BrojPonude, PredajeOperateruID,
-       LEFT(N'ref:' + @RefNovi + N'|' + ISNULL(CAST(Stanica2ID AS nvarchar(10)), N'') + N'|' + ISNULL(CAST(UputnaID AS nvarchar(10)), N''), 200),
+       LEFT(N'ref:' + @RefNovi + N'|' + ISNULL(CAST(Stanica2ID AS nvarchar(10)), N'') + N'|' + ISNULL(CAST(UputnaID AS nvarchar(10)), N'') + N'|20261221', 200),   -- datum odlaska: ključ 4836 (297F 11.12.) je „ref:297F|143|480“
        @RefNovi, ImaGreske, KPTovarniList,
        LEFT(N'Izdvojeno iz posla ' + CAST(@Stari AS nvarchar(10)) + N' (3.8.0 N59): ' + @Razlog, 4000), 'CimProvera', 1, @Ko, 'Agent'
 FROM planiranje.tmpJobs WHERE ID = @Stari;
