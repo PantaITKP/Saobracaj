@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -36,6 +36,8 @@ namespace Saobracaj.Agent.CimProvera.NT
             if (k.Contains("dod.sif") || k.Contains("ukup.br.naim") || k.Contains("spisaknaimenovanja") || k.Contains("nosilactranzitnogpostupka") || k.Contains("tranzitniprate")) return NtVrsta.NT;
             if ((k.Contains("specifikacija") && k.Contains("procenjeni")) || Regex.IsMatch(k, @"specifikacijauzprocenjeni")) return NtVrsta.TCD;
             if (k.Contains("ladeliste") && (k.Contains("ladelistennummer") || k.Contains("lieferung/mrn") || k.Contains("sendung"))) return NtVrsta.Ladeliste;
+            // tranzitni prateći dokument polazne zemlje (poljski TAD „TRANZYTOWY DOKUMENT TOWARZYSZĄCY“, UID 1691; engleski / nemački) nije EX – ima iste šifre [18 04] [18 01]
+            if (k.Contains("tranzytowydokument") || k.Contains("transitaccompanyingdocument") || k.Contains("versandbegleitdokument")) return NtVrsta.T1;
             var kod = k.Replace('(', '[').Replace('{', '[');
             var kodova = new[] { "[1804]", "[1607]", "[1603]", "[1208]", "[1809]", "[1103]", "[1701]", "[1702]", "[1101]", "[1805]", "[1801]" }.Count(x => kod.Contains(x));
             if (kodova >= 3 || k.Contains("ausfuhrbegleitdokument") || k.Contains("tnemukodtielgebrhufsua") || k.Contains("exportaccompanyingdocument") || k.Contains("listederpositionen")) return NtVrsta.EX;
@@ -70,6 +72,14 @@ namespace Saobracaj.Agent.CimProvera.NT
                     else if (vrsta == NtVrsta.TCD) d = CitacTcd.Citaj(tekuce);
                     else if (vrsta == NtVrsta.Ladeliste) d = CitacLadeliste.Citaj(tekuce);
                     else if (vrsta == NtVrsta.CMR || vrsta == NtVrsta.Otpremnica) d = CitacPrateci.Citaj(tekuce, vrsta);
+                    else if (vrsta == NtVrsta.T1)
+                    {
+                        // samo evidencija (MRN tranzita polazne zemlje); ne poredi se
+                        d = new NtDokument { Vrsta = NtVrsta.T1, Izgled = "OPSTA", StranaOd = tekuce[0].Broj, StranaDo = tekuce[tekuce.Count - 1].Broj };
+                        Nacin(d, tekuce);
+                        var mt = NtTekst.MrnSlobodno.Match(string.Join("\n", tekuce.Select(x => x.Tekst)).ToUpperInvariant());
+                        if (mt.Success) d.MRN = mt.Groups[1].Value;
+                    }
                     else if (vrsta == NtVrsta.Faktura) d = (citac ?? NtFakture.Opsta).Citaj(tekuce);
                 }
                 catch (Exception ex) { log?.Invoke("NT: " + ime + " str. " + tekuce[0].Broj + " (" + vrsta + ") nije pročitan: " + ex.Message); }

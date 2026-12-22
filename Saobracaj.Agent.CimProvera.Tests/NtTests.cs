@@ -251,6 +251,28 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.IsFalse(r.Redovi.Any(x => x.Ocena == NtOcena.CRVENO && x.Podatak.IndexOf("ispostav", StringComparison.OrdinalIgnoreCase) >= 0));
         }
 
+        // ---------- nalazi arhive na suvo (23.12.) ----------
+
+        [TestMethod]
+        public void A1691_poljski_tranzit_neto_0_nije_crveno()
+        {
+            // IEA29 (poljski TAD) – neto stavki nije pročitan (0) → nije masa; ranije CRVENO 0 / 1.632.000
+            var r = Uporedi(Docs(1691));
+            Assert.AreEqual(0, r.Crvenih, string.Join("\n", r.Redovi));
+            Assert.IsFalse(Mail(1691).Dokumenti.Any(d => d.Vrsta == NtVrsta.EX && d.Neto == 0m));
+        }
+
+        [TestMethod]
+        public void A941_paleta_na_EX_a_ne_na_NT_je_stvarna_razlika()
+        {
+            // EX: poz. 1 Eigenmasse 19.773 + poz. 2 palete 227 = 20.000; NT samo 843149 = 19.773 → CRVENO (vrednosti su tačno pročitane)
+            var r = Uporedi(Docs(941));
+            var n = Red(r, "Pošiljka", "Neto NT (kg)");
+            Assert.AreEqual(NtOcena.CRVENO, n.Ocena);
+            StringAssert.Contains(n.EX, "20.000,000");
+            StringAssert.Contains(n.NT, "19.773,000");
+        }
+
         // ---------- deo 2 (E) ----------
 
         [TestMethod]
@@ -307,7 +329,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
         public void T13_INTERNO_Unet_NT_sa_bazom()
         {
             if (Environment.GetEnvironmentVariable("CIMPROVERA_NT_BAZA") != "1") Assert.Inconclusive("Bez CIMPROVERA_NT_BAZA=1 – test sa bazom se ne izvršava.");
-            foreach (var uid in new long[] { 3443, 4328, 4404, 4504, 3395, 3461 }) if (!File.Exists(Path.Combine(Folder, uid + ".eml"))) Assert.Inconclusive("nema " + uid);
+            foreach (var uid in new long[] { 3443, 4328, 4404, 4504, 3395, 3461, 2374, 2548 }) if (!File.Exists(Path.Combine(Folder, uid + ".eml"))) Assert.Inconclusive("nema " + uid);
             var cfg0 = AgentConfig.Ucitaj();
             var kon = ProveraFoldera.Konekcija(cfg0);
             if (string.IsNullOrEmpty(kon)) Assert.Inconclusive("nema konekcije");
@@ -336,6 +358,10 @@ namespace Saobracaj.Agent.CimProvera.Tests
                 var a = obradi(4328); var bb = obradi(4404); var c3 = obradi(4504);
                 Assert.AreEqual(0, c3.NoviNt.Count, "MRN naknadno – bez nove poruke za NT");
                 Assert.IsTrue(a.NoviNt.Count + bb.NoviNt.Count <= 1);
+                // 2548 (NT za HER-SAD 87 / 89) nosi 2 fajla pošiljke ABEU iz 2374 – Siemens deo ne sme u pošiljku ABEU
+                var abeu = obradi(2374);
+                var dva = obradi(2548);
+                Assert.IsFalse(dva.PosiljkaIds.Intersect(abeu.PosiljkaIds).Any(), "2548 je upisan u pošiljku 2374");
                 // T1: razlika – jednom, i ne ponovo za isti skup crvenih
                 var r1 = obradi(3395); var r2 = obradi(3461);
                 Assert.IsTrue(r1.Razlike.Count + r2.Razlike.Count >= 1, "Razlika za T1");

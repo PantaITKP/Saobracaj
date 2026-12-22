@@ -77,15 +77,28 @@ namespace Saobracaj.Agent.CimProvera.NT
 
         private NtUpisPosiljke UpisiGrupu(List<NtDokument> g, bool samoPostojeca)
         {
-            var kljuc = NtPosiljke.Kljuc(g);
-            if (Provera) kljuc = "PROVERA|" + kljuc;
-            if (kljuc.Length > 200) kljuc = kljuc.Substring(0, 200);
             using (var t = k.BeginTransaction(IsolationLevel.ReadCommitted))
             {
                 try
                 {
+                    // Deo fajlova maila je već u jednoj pošiljci, a deo nije (UID 2548 „NT za HER-SAD 87 / HER-SAD 89“ nosi i 2 fajla pošiljke ABEU iz 2374):
+                    // poznati fajlovi ostaju gde jesu, ostatak traži pošiljku po svojim ključevima; poznata pošiljka samo kada su poznati fajlovi većina.
+                    int vecinska = 0;
+                    var poznati = PoznatiHesevi(t, g);
+                    var saHesom = g.Where(d => d.Vrsta != NtVrsta.Mail && d.HashFajla != null).ToList();
+                    var znanih = saHesom.Count(d => poznati.ContainsKey(d.HashFajla));
+                    if (znanih > 0 && znanih < saHesom.Count)
+                    {
+                        var ids = saHesom.Where(d => poznati.ContainsKey(d.HashFajla)).Select(d => poznati[d.HashFajla]).Distinct().ToList();
+                        if (ids.Count == 1 && znanih * 2 >= saHesom.Count) vecinska = ids[0];
+                        g = g.Where(d => d.HashFajla == null || !poznati.ContainsKey(d.HashFajla)).ToList();
+                    }
+                    var kljuc = NtPosiljke.Kljuc(g);
+                    if (Provera) kljuc = "PROVERA|" + kljuc;
+                    if (kljuc.Length > 200) kljuc = kljuc.Substring(0, 200);
                     var r = new NtUpisPosiljke { Kljuc = kljuc };
                     r.PosiljkaID = NadjiPosiljku(t, g, kljuc);
+                    if (r.PosiljkaID == 0 && vecinska > 0) r.PosiljkaID = vecinska;
                     if (r.PosiljkaID == 0 && samoPostojeca) { t.Rollback(); return null; }
                     if (r.PosiljkaID == 0)
                     {
@@ -119,6 +132,20 @@ namespace Saobracaj.Agent.CimProvera.NT
         }
 
         // ---------- pronalaženje postojeće pošiljke ----------
+
+        /// <summary>Heš fajla → pošiljka (u bazenu) za fajlove grupe koji su već upisani; heš u više pošiljki – poslednja.</summary>
+        private Dictionary<string, int> PoznatiHesevi(SqlTransaction t, List<NtDokument> g)
+        {
+            var rez = new Dictionary<string, int>();
+            var hesevi = g.Where(d => d.Vrsta != NtVrsta.Mail && d.HashFajla != null).Select(d => d.HashFajla).Distinct().ToList();
+            if (hesevi.Count == 0) return rez;
+            using (var c = Cmd(t, "SELECT d.HashFajla, MAX(d.PosiljkaID) FROM planiranje.tmpNTDokument d JOIN planiranje.tmpNTPosiljka p ON p.ID = d.PosiljkaID WHERE " + Bazen
+                                  + " AND d.HashFajla IN (" + string.Join(",", hesevi.Select((h, i) => "@h" + i)) + ") GROUP BY d.HashFajla",
+                                  hesevi.SelectMany((h, i) => new object[] { "@h" + i, h }).ToArray()))
+            using (var rd = c.ExecuteReader())
+                while (rd.Read()) rez[rd.GetString(0)] = rd.GetInt32(1);
+            return rez;
+        }
 
         private int NadjiPosiljku(SqlTransaction t, List<NtDokument> g, string kljuc)
         {

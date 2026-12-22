@@ -161,6 +161,7 @@ namespace Saobracaj.Agent.CimProvera.NT
             {
                 d.Neto = d.Stavke.Sum(x => x.Neto ?? 0);
                 d.StranaPolja["Neto"] = d.Stavke[0].Strana;
+                if (d.Neto <= 0) { d.Neto = null; d.Napomena += (string.IsNullOrEmpty(d.Napomena) ? "" : "; ") + "neto stavki nije pročitan"; }   // 0 = nepročitano, ne masa
                 var tarife = d.Stavke.Count(x => !string.IsNullOrEmpty(x.Tarifa) && x.Neto.HasValue);
                 d.StavkePotpune = (!d.BrojNaimenovanja.HasValue || d.BrojNaimenovanja == d.Stavke.Count) && tarife == d.Stavke.Count;
                 if (d.StavkePotpune == false)

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Data.SqlClient;
 using System.Globalization;
@@ -25,6 +25,7 @@ namespace Saobracaj.Agent.CimProvera.NT
     internal sealed class NtKontrolaIshod
     {
         public int Posiljki;
+        public List<int> PosiljkaIds = new List<int>();
         public List<NtNoviNt> NoviNt = new List<NtNoviNt>();
         public List<NtUpisPosiljke> Razlike = new List<NtUpisPosiljke>();
         public MimeMessage Poruka;
@@ -98,6 +99,7 @@ namespace Saobracaj.Agent.CimProvera.NT
                 }
                 var upisi = b.Upisi(ulaz);   // svaka pošiljka je već COMMIT-ovana
                 ishod.Posiljki = upisi.Count;
+                ishod.PosiljkaIds = upisi.Select(x => x.PosiljkaID).Distinct().ToList();
                 if (!SmeSlati(izvor) || upisi.Count == 0) return ishod;
 
                 ishod.NoviNt = b.NoviNtZaObavestenje(upisi.Select(x => x.PosiljkaID).Distinct().ToList());
