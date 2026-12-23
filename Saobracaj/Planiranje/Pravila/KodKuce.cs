@@ -347,6 +347,12 @@ namespace Saobracaj.Planiranje.Pravila
                 s.PosleNoci = false;
                 return b;
             }
+            // 020 (Stefan 23.12.): odlazak kući po kalendaru je posle noćne – dnevna dan pre kalendarskog bloka postaje noćna.
+            if (k.U.Kalendar != null && k.U.Kalendar(d.AddDays(1)) && TipStavke(k.C[s.Poz]) == 'D' && s.Off == 0)
+            {
+                int iN = k.C.FindIndex(x => TipStavke(x) == 'N');
+                if (iN >= 0) { s.Poz = iN; s.Off = 0; }
+            }
             PraviloDana it = k.C[s.Poz];
             var dan = new DanKodKuce { Gen = Gen(it, s.Off, d), DanCiklusa = k.PocC[s.Poz] + s.Off };
             // Odmor iz noćne posle noćne: „posle noćne“ traje i kroz R (blok počinje dan posle R).

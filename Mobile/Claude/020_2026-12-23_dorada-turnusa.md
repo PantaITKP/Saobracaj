@@ -301,3 +301,29 @@ Decembar 24.–31.: Trifković V. i Milošević K (21.–31.); Rondić D D (tere
 10. **Grupa O 225:** generator bi zaposlenom 326 promenio 6 dana – nije deo 020, nije dirano.
 11. **NASLEDNIK i pratilac:** pravilo „zaposleni prati najviše jednog vođu” pokriva PAR; zaposleni koji je pratilac u jednom PAR-u a član NASLEDNIK veze sa drugim nije posebno zabranjen – generator tada daje upozorenje dana (kontradikcija), a ne odbija vezu.
 12. **Vraćanje:** `OP_085_Vracanje.sql -Potvrdi` vraća sve iz kopije `bkp_OP085_*` (serija 12:07:25.307). Proba je prošla; ne pokretati bez potrebe.
+
+## Odgovori Stefana (23.12.) i dopuna 020b
+
+| # | Odgovor | Urađeno |
+|---|---|---|
+| 1 | Za vreme godišnjeg dežura Zec, posle godišnjeg po pravilu. | Radovanov je na godišnjem **28.12.–04.01.** (ne samo do 30.12.). Zec dežura svih 8 dana, a Radovanovljeva dežurstva 29.12., 31.12., 02.01. i 04.01. upisana su kao ručna izmena planera (Zec Ž, Radovanov S). Od 05.01. važi redovno smenjivanje: 05.01. Zec, 06.01. Radovanov … |
+| 2 | Radovac dežura sam, prati turnus bez obzira na godišnje. | Tako je već bilo – bez izmene. |
+| 3 | Klevernić – sam odluči. | Ostaje 22.12. N, 23.12. N, od 24.12. R S D N (isto kao Romanović po odgovoru 4). |
+| 4 | Ako je danas noćna u Excelu, a po turnusu je juče trebalo da bude noćna, ostaje tako. | Romanović N, N – bez izmene. |
+| 5, 7, 8 | Tako je. | Bez izmene. |
+| 6 | Menjaj po današnjem radu i po pravilima za odlazak kući. | Pravilo „blok kod kuće počinje posle noćne” sada važi i za kalendar: dnevna dan pre kalendarskog bloka postaje noćna (`KodKuce.Korak`). Promenjeno 31.12.: Đurović, Kocevski i Velinovski D → **N**, pa 01.01. odlaze kući. Ostali već odlaze posle noćne (ili posle odmora iz noćne). Rondić do 25.12. radi na terenu (turnus 14), pa je ostao izuzetak. |
+| 9 | Zadrži današnje izmene, turnus nadalje po pravilu od prve smene od danas. | Jutrošnje admin izmene za 20, 140 i 258 su netaknute. Za zaposlene iz tabele važi tabela 22./23.12., a turnus nadalje ide od današnje smene (to je već urađeno u 020). Kod 385 se tabela i admin izmena poklapaju; kod 150 tabela kaže 23.12. N (admin je stavio R) – važi tabela. |
+| 10 | 326 – izmeni. | Grupa O 225 generisana: 326 ima 6 promenjenih dana (blok kod kuće u januaru pomeren sa 16.–25.01. na 19.–28.01. po pravilu generatora; ceo period je i dalje sa oznakom odsustva „il”). |
+| 11 | Neka ostane upozorenje. | Bez izmene. |
+
+**Upis 020b (23.12.):**
+- **13:12:45** – `OP_086_Rezervna_kopija_pre_020b.sql` -Potvrdi; serija 13:12:45.750: PlanDan 3239, Smena 1118, PomakPromena 116, Par 7, KodKuce 10;
+- **13:12:49** – Test020b potvrdi: 0 grešaka. Istorija ima 17 redova sa `Forma = Dorada 020b`. Kontrolni zbir svih ostalih zaposlenih, 298/131, odsustava, zahteva, objava i obaveštenja je isti;
+- **13:12:51** – `OP_086_Vracanje.sql`, samo proba (ROLLBACK, provera prošla).
+
+Posle 020b je generator po svim grupama O usklađen (0 promena). Grupa M 301 i dalje „vidi” 155, 167 i 312, koji su u grupi O 301 (vidi gore).
+
+| Radovanov / Zec | 23 | 24 | 25 | 26 | 27 | 28 | 29 | 30 | 31 | 01 | 02 | 03 | 04 | 05 | 06 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Radovanov 438 | Ž | S | Ž | S | Ž | go | go | go | go | go | go | go | go | S | Ž |
+| Zec 451 | S | Ž | S | Ž | S | Ž | Ž | Ž | Ž | Ž | Ž | Ž | Ž | Ž | S |
