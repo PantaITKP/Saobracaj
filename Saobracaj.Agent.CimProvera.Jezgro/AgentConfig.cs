@@ -69,6 +69,8 @@ namespace Saobracaj.Agent.CimProvera
         public string StanjeFolder;
         /// <summary>v3.0: keš čitanja (prazno = StanjeFolder\kes); CimRadionica koristi jedan keš za sve radne prostore.</summary>
         public string KesFolder;
+        /// <summary>v3.8.1 (N64): radnika OCR-a za strane jednog priloga (2 = glavni tok + pomoćna nit, 1 = redom); ključ OcrRadnika.</summary>
+        public int OcrRadnika = 2;
         /// <summary>v3.0 (tačka 5): arhiva sandučeta (.eml po UID-u + indeks.csv); prazno = bez arhive. Podrazumevano „arhiva“ pored exe-a.</summary>
         public string ArhivaFolder;
         /// <summary>v3.1 (tačka 4): folder analiza za pregled (Analiza\YYYY-MM-DD\NNN_vreme_naslov); „-“ = bez analiza. Podrazumevano „Analiza“ pored exe-a.</summary>
@@ -208,6 +210,7 @@ namespace Saobracaj.Agent.CimProvera
                 OcrMinPouzdanostReci = double.TryParse(a["OcrMinPouzdanostReci"], NumberStyles.Float, CultureInfo.InvariantCulture, out var mp) ? mp : 0.3,
                 PragPouzdanosti = double.TryParse(a["PragPouzdanosti"], NumberStyles.Float, CultureInfo.InvariantCulture, out var prag) ? prag : 0.6,
                 MaxPokusaja = I("MaxPokusaja", 3),
+                OcrRadnika = I("OcrRadnika", 2),
                 MaxPrilogMB = I("MaxPrilogMB", 30),
 
                 ObrasciFolder = S("ObrasciFolder", @"sablon\obrasci"),

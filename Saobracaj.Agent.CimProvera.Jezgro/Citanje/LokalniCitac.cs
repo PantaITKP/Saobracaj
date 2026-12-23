@@ -64,6 +64,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             kesFolder = string.IsNullOrEmpty(cfg.KesFolder) ? Path.Combine(cfg.StanjeFolder, "kes") : cfg.KesFolder;
             // v3.4.0 (A10/N23, UID 3853): keš OCR-a po hešu slike strane – isti sken u drugom PDF-u (drugo ime fajla) se ne čita ponovo
             if (ocr != null) ocr.KesFolder = Path.Combine(kesFolder, "ocr");
+            PdfStrane.OcrRadnika = cfg.OcrRadnika;
             // v3.2 (tačka 0a/3): čitanje slabo čitljivih strana preko Claude API-ja – samo kad je uključeno (CitanjeApi) i ključ učitan
             if (cfg.CitanjeApi && (cfg.ApiSamoKes || !string.IsNullOrEmpty(cfg.ApiKljuc)))
             {
