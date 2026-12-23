@@ -1,12 +1,15 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using MimeKit;
 using Saobracaj.Agent.CimProvera.Citanje;
+using Saobracaj.Agent.CimProvera.Mail;
 using Saobracaj.Agent.CimProvera.Model;
+using Saobracaj.Agent.CimProvera.Pravila;
 
 namespace Saobracaj.Agent.CimProvera.Tests
 {
@@ -234,6 +237,90 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.AreEqual(55d, m1.OdPocetka); Assert.AreEqual(10d, m1.Novi);
             // 23.12. pre 04:14 nije „novi“, tačno 04:14 jeste
             Assert.AreEqual(new DateTime(2026, 12, 23, 4, 14, 0), Merenje.NoviOd);
+        }
+
+        // ---------- C2: prekidač Live – kome ide koja poruka, u oba režima (na suvo, bez SMTP-a) ----------
+
+        private static AgentConfig CfgLive(string rezim, string odobreni, string kopija)
+        {
+            var k = AgentConfig.Ucitaj(new System.Collections.Specialized.NameValueCollection
+            {
+                ["CitajSanduce"] = "agenti@kprevoz.co.rs", ["TestPrimalac"] = "agenti@kprevoz.co.rs", ["InterniDomeni"] = "kprevoz.co.rs", ["Rezim"] = rezim,
+                ["OdobreniPosiljaoci"] = odobreni, ["KopijaNa"] = kopija, ["RezultatiFolder"] = "",
+            });
+            k.StanjeFolder = Path.Combine(Path.GetTempPath(), "v381_" + Guid.NewGuid().ToString("N"));
+            k.RezultatiFolder = "";
+            return k;
+        }
+
+        /// <summary>Šalje svaku vrstu poruke kroz ObradaPoruke i Slanje.Posalji (prekidač uključen, lažni transport); vraća vrsta → stvarni primaoci.</summary>
+        private static SortedDictionary<string, string> PosaljiSveVrste(AgentConfig cfg)
+        {
+            var rez = new SortedDictionary<string, string>();
+            var t = Slanje.Transport; var sp = Slanje.SamoPriprema; var fa = Prekidac.FolderAgenta; var z = Slanje.ZapisZastite; var dn = Slanje.Dnevnik; var zs = Slanje.ZapisSlanja;
+            var poslato = new List<MimeMessage>();
+            var prazan = Path.Combine(Path.GetTempPath(), "v381_agent_" + Guid.NewGuid().ToString("N"));
+            Slanje.Transport = (c, x) => poslato.Add(x); Slanje.SamoPriprema = false; Prekidac.FolderAgenta = () => prazan; Slanje.ZapisZastite = x => { }; Slanje.Dnevnik = null; Slanje.ZapisSlanja = null;
+            try
+            {
+                var m = new MimeMessage { Subject = "CIM 4050", MessageId = "x@firma.de" };
+                m.From.Add(MailboxAddress.Parse("posiljalac@firma.de")); m.To.Add(MailboxAddress.Parse("agenti@kprevoz.co.rs"));
+                m.Cc.Add(MailboxAddress.Parse("disp@kprevoz.co.rs")); m.Cc.Add(MailboxAddress.Parse("drugi@neodobren.com"));
+                var put = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "pravila", "cim_validation_rules.json");
+                var pravila = PravilaSkup.IzTeksta(File.ReadAllText(put), put);
+                RezultatProvere Rez()
+                {
+                    var c = MotorTests.IspravanCim(); c.R62.Broj = "";
+                    var x = new Motor(pravila).Proveri(new UlazProvere { Dokumenti = new List<Dokument> { new Dokument { Tip = TipDokumenta.Cim, Fajl = "cim.pdf", Izvor = "tekst", Strane = { 1 }, Cim = { c } } }, RezimKp = "kp", ReferentniDatum = new DateTime(2026, 12, 23), Prag = 0.7 });
+                    x.Cit7 = new List<Cit7Rezultat>();
+                    return x;
+                }
+                var o = new ObradaPoruke(cfg, new Log(null) { Tiho = true }, null, pravila, new Stanje(), false);
+                void Zovi(string vrsta, string metoda, params object[] a)
+                {
+                    poslato.Clear();
+                    var mi = typeof(ObradaPoruke).GetMethods(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).Single(x => x.Name == metoda && x.GetParameters().Length == a.Length && x.GetParameters().Zip(a, (q, b) => q.ParameterType.IsInstanceOfType(b)).All(q => q));
+                    mi.Invoke(o, a);
+                    rez[vrsta] = poslato.Count == 0 ? "(ne šalje se)" : string.Join(" | ", poslato.Select(x => "To: " + string.Join(", ", x.To.Mailboxes.Select(y => y.Address)) + (x.Cc.Count > 0 ? "; Cc: " + string.Join(", ", x.Cc.Mailboxes.Select(y => y.Address)) : "")));
+                }
+                Zovi("1 izveštaj pošiljaocu", "PosaljiIzvestaj", m, Rez(), false, false, new List<string>(), true);
+                Zovi("2 puna interna kopija izveštaja", "PosaljiInterno", m, Rez(), false, new List<string>());
+                Zovi("3 interni izveštaj (KP list, ručna provera)", "PosaljiInterniIzvestaj", m, Rez(), new List<string>(), Izvestaj.RazlogKp);
+                Zovi("4 interni izveštaj o CIT 7", "PosaljiCit7", m, Rez());
+                Zovi("5 INTERNO – ručna provera", "PosaljiInternoRucnaProvera", m, new Ishod { Neprepoznati = { "CIM 4050.pdf" } }, false);
+                var iu = new Saobracaj.Agent.CimProvera.Baza.IshodUpisa { IzmenjenihPoslova = 1 }; iu.Promene.Add("posao 1: Tara1 1 → 2");
+                Zovi("6 INTERNO – ažuriran posao", "PosaljiInternoAzurirano", m, iu);
+                return rez;
+            }
+            finally { Slanje.Transport = t; Slanje.SamoPriprema = sp; Prekidac.FolderAgenta = fa; Slanje.ZapisZastite = z; Slanje.Dnevnik = dn; Slanje.ZapisSlanja = zs; }
+        }
+
+        [TestMethod, TestCategory("V381")]
+        public void C2_Test_sve_vrste_poruka_samo_na_agenti()
+        {
+            var test = PosaljiSveVrste(CfgLive("Test", "firma.de", ""));
+            foreach (var x in test) Console.WriteLine("TEST  " + x.Key + " → " + x.Value);
+            Assert.AreEqual(6, test.Count);
+            foreach (var x in test) Assert.AreEqual("To: agenti@kprevoz.co.rs", x.Value, x.Key);
+        }
+
+        [TestMethod, TestCategory("V381")]
+        public void C2_Live_INTERNO_na_priprema_izvestaj_odobrenom_posiljaocu()
+        {
+            // KopijaNa prazno kao u config-u servera
+            var live = PosaljiSveVrste(CfgLive("Live", "@firma.de", ""));
+            foreach (var x in live) Console.WriteLine("LIVE  " + x.Key + " → " + x.Value);
+            Assert.AreEqual("To: posiljalac@firma.de; Cc: disp@kprevoz.co.rs", live["1 izveštaj pošiljaocu"], "neodobren domen se uklanja");
+            foreach (var x in live.Where(x => x.Key[0] != '1')) Assert.AreEqual("To: priprema@kprevoz.co.rs", x.Value, x.Key);
+        }
+
+        [TestMethod, TestCategory("V381")]
+        public void C2_Live_bez_odobrenog_spiska_ne_salje_nista_a_App_config_je_Test()
+        {
+            foreach (var x in PosaljiSveVrste(CfgLive("Live", "", ""))) Assert.AreEqual("(ne šalje se)", x.Value, x.Key);
+            // interni primaoci nikad van našeg domena, ni kada je u config-u pogrešna adresa; sanduče agenta se ne ponavlja
+            var c = CfgLive("Live", "firma.de", "neko@gmail.com"); c.UpozorenjaNa = "agenti@kprevoz.co.rs";
+            CollectionAssert.AreEqual(new[] { "priprema@kprevoz.co.rs" }, c.PrimaociInterno());
         }
     }
 }

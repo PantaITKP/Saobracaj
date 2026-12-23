@@ -61,6 +61,19 @@ namespace Saobracaj.Agent.CimProvera
         public bool ObavestiIspravanOdlazni;
         public DateTime ImportOd;
         public string UpozorenjaNa;
+        /// <summary>v3.8.1 (C2, odluke 2.12. t. 21 i 23.12.): adresa za INTERNO u Live režimu kada KopijaNa nije upisana u config servera.</summary>
+        public const string InternoLive = "priprema@kprevoz.co.rs";
+        /// <summary>
+        /// v3.8.1 (C2): jedini izbor primalaca internih poruka. Test – samo IzvestajAdresa (agenti@); Live – KopijaNa (prazno = <see cref="InternoLive"/>)
+        /// i UpozorenjaNa samo kada je posebna adresa (ne sanduče koje agent čita). Nikad adresa van internog domena.
+        /// </summary>
+        public List<string> PrimaociInterno()
+        {
+            if (Rezim == Rezim.Test) return new List<string> { IzvestajAdresa };
+            var l = KopijaNa.Concat(new[] { UpozorenjaNa }).Where(x => !string.IsNullOrWhiteSpace(x) && JeInterni(x) && !string.Equals(x, Nalog, StringComparison.OrdinalIgnoreCase))
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            return l.Count > 0 ? l : new List<string> { InternoLive };
+        }
 
         // Putanje
         public string PravilaFolder;
@@ -224,6 +237,8 @@ namespace Saobracaj.Agent.CimProvera
                 PotpisOdeljenje = S("PotpisOdeljenje", "Priprema saobraćaja"),
                 PotpisEmail = S("PotpisEmail", "priprema@kprevoz.co.rs"),
             };
+            // v3.8.1 (C2): config servera ima prazan KopijaNa – u Live režimu INTERNO i puna kopija izveštaja idu na priprema@
+            if (cfg.Rezim == Rezim.Live && cfg.KopijaNa.Count == 0) cfg.KopijaNa.Add(InternoLive);
             cfg.PragPoravnanja = new Citanje.PragoviPoravnanja
             {
                 MinSidara = I("MinSidara", 12),

@@ -650,7 +650,8 @@ namespace Saobracaj.Agent.CimProvera
 
         private void PosaljiInternoAzurirano(MimeMessage m, Baza.IshodUpisa iu)
         {
-            if (dryRun || cfg.Rezim != Rezim.Test) return;
+            // v3.8.1 (C2): i u Live režimu – na priprema@ (do 3.8.0 INTERNO o izmeni posla se u Live nije slao nikome); priprema bez slanja (alat, provera) – bez poruke
+            if (dryRun || cfg.Rezim != Rezim.Test && Slanje.SamoPriprema) return;
             // v3.2.7 (E2, UID 1429 → 1735 „istih 1“): upis bez ijedne izmene i bez novog posla nije „ažuriran posao“ – nema interne poruke
             if (BezIzmena(iu)) { log.Info("  interna poruka o ažuriranom poslu se ne šalje – upis „istih " + iu.IstihPoslova + "“ bez izmena."); return; }
             if (NovBezIzmena(iu)) { log.Info("  interna poruka o ažuriranom poslu se ne šalje – " + (iu.NovihPoslova > 0 ? "nov posao" : "upis") + " bez izmena i bez bitnog INTERNO (" + iu.Interno.Count + " napomena u analizi)."); return; }
@@ -661,7 +662,7 @@ namespace Saobracaj.Agent.CimProvera
                            + (iu.Promene.Count > 0 ? ": nova verzija priloga je ažurirala posao:" + Environment.NewLine + string.Join(Environment.NewLine, iu.Promene.Take(30).Select(x => "  - " + x)) : ".")
                            + (iu.Interno.Any(x => !PorukaNespojenogPara(x)) ? Environment.NewLine + Environment.NewLine + "INTERNO: " + string.Join("; ", iu.Interno.Where(x => !PorukaNespojenogPara(x)).Distinct()) : "")
                            + (iu.Napomene.Count > 0 ? Environment.NewLine + Environment.NewLine + "Napomene: " + string.Join("; ", iu.Napomene.Distinct().Take(10)) : "");
-                Posalji("azurirano", Slanje.Nova(cfg, new[] { cfg.IzvestajAdresa }, null, "[INTERNO] Ažuriran posao – " + m.Subject, telo));
+                Posalji("azurirano", Slanje.Nova(cfg, cfg.PrimaociInterno(), null, "[INTERNO] Ažuriran posao – " + m.Subject, telo));
                 log.Info("  interna poruka o ažuriranom poslu poslata (" + iu.Promene.Count + " izmena).");
             }
             catch (Exception ex) { log.Greska("  interna poruka o ažuriranom poslu nije poslata: " + ex.Message); }
@@ -692,8 +693,7 @@ namespace Saobracaj.Agent.CimProvera
         private void PosaljiInterniIzvestaj(MimeMessage m, RezultatProvere r, List<string> nisuProcitani, string razlog)
         {
             var od = m.From.Mailboxes.FirstOrDefault()?.Address ?? "";
-            var primaoci = cfg.Rezim == Rezim.Test ? new List<string> { cfg.IzvestajAdresa }
-                : cfg.KopijaNa.Concat(new[] { cfg.UpozorenjaNa }).Where(x => !string.IsNullOrWhiteSpace(x)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var primaoci = cfg.PrimaociInterno();
             if (primaoci.Count == 0) { log.Upozorenje("    interni izveštaj nema primaoca (KopijaNa/UpozorenjaNa)."); return; }
             var naslov = Izvestaj.Naslov(r, pravila, false);
             // v2.8.3: kratak interni uvod – nije pismo pošiljaocu (bez „Poštovani“, zahvalnice i potpisa)
@@ -715,8 +715,7 @@ namespace Saobracaj.Agent.CimProvera
         private void PosaljiCit7(MimeMessage m, RezultatProvere r)
         {
             var od = m.From.Mailboxes.FirstOrDefault()?.Address ?? "";
-            var primaoci = cfg.Rezim == Rezim.Test ? new List<string> { cfg.IzvestajAdresa }
-                : cfg.KopijaNa.Concat(new[] { cfg.UpozorenjaNa }).Where(x => !string.IsNullOrWhiteSpace(x)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var primaoci = cfg.PrimaociInterno();
             if (primaoci.Count == 0) { log.Upozorenje("    interni izveštaj o CIT 7 nema primaoca (KopijaNa/UpozorenjaNa)."); return; }
             var naslov = Cit7Provera.Naslov(r.Cit7, m.Subject);
             var uvod = (cfg.Rezim == Rezim.Test ? "[TEST] " : "") + "Interni izveštaj – ne ide pošiljaocu (" + od + "). Mail „" + m.Subject + "“, " + m.Date.LocalDateTime.ToString("dd.MM.yyyy HH:mm") + ".";
@@ -858,8 +857,7 @@ namespace Saobracaj.Agent.CimProvera
         {
             var od = m.From.Mailboxes.FirstOrDefault()?.Address ?? "";
             var neprepoznati = ishod.Neprepoznati.Concat(ishod.NisuProcitani.Concat(ishod.NisaPouzdanost).Select(x => x.Split(':')[0])).Select(x => System.IO.Path.GetFileName(x.Split('/').Last())).Distinct().ToList();
-            var primaoci = cfg.Rezim == Rezim.Test ? new List<string> { cfg.IzvestajAdresa }
-                : cfg.KopijaNa.Concat(new[] { cfg.UpozorenjaNa }).Where(x => !string.IsNullOrWhiteSpace(x)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var primaoci = cfg.PrimaociInterno();
             var naslov = "[INTERNO] Ručna provera – " + System.Text.RegularExpressions.Regex.Replace(m.Subject ?? "", @"\s+", " ").Trim();
             var sb = new System.Text.StringBuilder();
             if (cfg.Rezim == Rezim.Test) sb.AppendLine("[TEST] Interna poruka – ne ide pošiljaocu (" + od + ").").AppendLine();
