@@ -26,6 +26,7 @@ namespace Saobracaj.Common.NT
         public string Opis;
         public string BrojFakture;     // EX: [N380] uz naimenovanje
         public int Strana;
+        public int? Koleta;            // EX: broj paketa naimenovanja [18 06] („PK 29“, „PK 0“); null = nije pročitano (NT1 deo 2, odluka 2)
     }
 
     /// <summary>Pročitan dokument pošiljke. Mase su u kg. Nacin: TEKST | OCR | API.</summary>
@@ -102,6 +103,7 @@ namespace Saobracaj.Common.NT
         public decimal MasaZutoProcenat = 0.1m;
         public decimal IznosZeleno = 0.01m;
         public double PragNaziva = 0.5;
+        public decimal AmbalazaKg = 0.05m;   // odluka 2 (23.12.): razlika NT ↔ EX = neto ambalaže na EX-u (± 0,05 kg)
 
         public static NtPragovi IzPodesavanja(Func<string, string> citaj)
         {
@@ -113,6 +115,7 @@ namespace Saobracaj.Common.NT
             if (decimal.TryParse(citaj("NT.MasaZutoProcenat"), NumberStyles.Number, CultureInfo.InvariantCulture, out d)) p.MasaZutoProcenat = d;
             if (decimal.TryParse(citaj("NT.IznosZeleno"), NumberStyles.Number, CultureInfo.InvariantCulture, out d)) p.IznosZeleno = d;
             if (double.TryParse(citaj("NT.PragNaziva"), NumberStyles.Number, CultureInfo.InvariantCulture, out x)) p.PragNaziva = x;
+            if (decimal.TryParse(citaj("NT.AmbalazaKg"), NumberStyles.Number, CultureInfo.InvariantCulture, out d)) p.AmbalazaKg = d;
             return p;
         }
     }

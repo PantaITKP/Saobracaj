@@ -20,8 +20,19 @@ namespace Saobracaj.Agent.CimProvera.NT
         public bool NoviMrn;                                        // NT je dobio MRN
         public NtRezultat Rezultat;
         public string StaroOtisakCrvenih;
+        public string OtisakJavljen;                                // tmpNTPosiljka.OtisakJavljen pre ovog upisa (OP_944; null = nije javljeno ili nema kolone)
         public List<NtDokument> Dokumenti = new List<NtDokument>();
         public string Jedinica;
+    }
+
+    /// <summary>Ponovno poređenje jedne pošiljke (--nt-arhiva --preracunaj).</summary>
+    internal sealed class NtPreracun
+    {
+        public int ID;
+        public string Jedinica, StatusPre, StatusPosle;
+        public int CrvenihPre, ZutihPre, CrvenihPosle, ZutihPosle;
+        public int? JobPre, JobPosle;
+        public NtRezultat Rezultat;
     }
 
     /// <summary>
@@ -36,6 +47,10 @@ namespace Saobracaj.Agent.CimProvera.NT
         private readonly Action<string> warn;
         private readonly NtPragovi pragovi;
         private bool Provera => izvor == "Provera";
+        /// <summary>Upis šalje INTERNO (agent; test T13). Kada ne šalje (arhiva, ponovno poređenje), OtisakJavljen prati OtisakCrvenih – stare razlike se ne javljaju.</summary>
+        public bool Salje;
+        /// <summary>Kolona tmpNTPosiljka.OtisakJavljen postoji (OP_944). Bez nje „Razlika“ radi po starom (novi dokumenti + promenjen otisak).</summary>
+        public bool ImaOtisakJavljen { get; private set; }
         private string Bazen => Provera ? "p.Izvor = 'Provera'" : "p.Izvor IN ('Agent','Arhiva')";
         private static readonly JsonSerializerSettings Js = new JsonSerializerSettings { NullValueHandling = NullValueHandling.Ignore, ObjectCreationHandling = ObjectCreationHandling.Auto };
 
@@ -52,8 +67,13 @@ namespace Saobracaj.Agent.CimProvera.NT
         /// <summary>Tabele postoje (OP_940 i OP_943)?</summary>
         public bool ImaTabele()
         {
-            using (var c = new SqlCommand("SELECT CASE WHEN OBJECT_ID(N'planiranje.tmpNTPosiljka','U') IS NOT NULL AND COL_LENGTH(N'planiranje.tmpNTDokument', N'Podaci') IS NOT NULL THEN 1 ELSE 0 END", k))
-                return Convert.ToInt32(c.ExecuteScalar()) == 1;
+            using (var c = new SqlCommand("SELECT CASE WHEN OBJECT_ID(N'planiranje.tmpNTPosiljka','U') IS NOT NULL AND COL_LENGTH(N'planiranje.tmpNTDokument', N'Podaci') IS NOT NULL THEN 1 ELSE 0 END"
+                                          + " + CASE WHEN COL_LENGTH(N'planiranje.tmpNTPosiljka', N'OtisakJavljen') IS NOT NULL THEN 2 ELSE 0 END", k))
+            {
+                var v = Convert.ToInt32(c.ExecuteScalar());
+                ImaOtisakJavljen = (v & 2) == 2;
+                return (v & 1) == 1;
+            }
         }
 
         /// <summary>Upis jednog maila: po grupi (pošiljci) jedna transakcija. Šifarnik ispostava posle COMMIT-a, greška = WARN.</summary>
@@ -123,9 +143,11 @@ namespace Saobracaj.Agent.CimProvera.NT
                     var postojeci = Ucitaj(t, r.PosiljkaID);
                     var lrnPre = new HashSet<string>(postojeci.Where(d => d.Vrsta == NtVrsta.NT && d.LRN != null).Select(d => d.LRN));
                     var mrnPre = postojeci.Any(d => d.Vrsta == NtVrsta.NT && !string.IsNullOrEmpty(d.MRN));
+                    var drugde = UDrugimPosiljkama(t, g, r.PosiljkaID);
                     foreach (var d in g)
                     {
                         if (Postoji(postojeci, d)) continue;
+                        if (d.HashFajla != null && drugde.Contains(d.HashFajla + "#" + d.StranaOd)) continue;   // isti dokument nikad u dve pošiljke
                         d.ID = UpisiDokument(t, r.PosiljkaID, d);
                         postojeci.Add(d); r.NovihDokumenata++;
                         if (d.Vrsta == NtVrsta.NT && d.LRN != null && !lrnPre.Contains(d.LRN) && !r.NoviNT.Any(x => x.LRN == d.LRN)) r.NoviNT.Add(d);
@@ -133,6 +155,7 @@ namespace Saobracaj.Agent.CimProvera.NT
                     r.NoviMrn = !mrnPre && postojeci.Any(d => d.Vrsta == NtVrsta.NT && !string.IsNullOrEmpty(d.MRN));
                     r.Dokumenti = postojeci;
                     r.StaroOtisakCrvenih = Skalar(t, "SELECT OtisakCrvenih FROM planiranje.tmpNTPosiljka WHERE ID = @p", "@p", r.PosiljkaID) as string;
+                    r.OtisakJavljen = Javljen(t, r.PosiljkaID);
                     r.Rezultat = Preracunaj(t, r.PosiljkaID, postojeci, r.NovihDokumenata > 0);
                     r.Jedinica = Skalar(t, "SELECT Jedinica FROM planiranje.tmpNTPosiljka WHERE ID = @p", "@p", r.PosiljkaID) as string;
                     t.Commit();
@@ -171,7 +194,14 @@ namespace Saobracaj.Agent.CimProvera.NT
                 var ids = Lista(t, "SELECT DISTINCT d.PosiljkaID FROM planiranje.tmpNTDokument d JOIN planiranje.tmpNTPosiljka p ON p.ID = d.PosiljkaID WHERE " + Bazen + " AND d.HashFajla IN (" + string.Join(",", hesevi.Select((h, i) => "@h" + i)) + ")",
                     hesevi.SelectMany((h, i) => new object[] { "@h" + i, h }).ToArray());
                 if (ids.Count == 1) return ids[0];
-                if (ids.Count > 1) { warn("NT: isti fajlovi u " + ids.Count + " pošiljke (" + string.Join(", ", ids) + ") – uzeta poslednja"); return ids.Max(); }
+                if (ids.Count > 1)
+                {
+                    // tačka 7 (3078: pošiljke 473 i 474): mail povezuje pošiljke – spajanje bez sukoba; inače poslednja, a poznati dokumenti ostaju gde jesu
+                    var cilj = Spoji(t, ids, out var razlog);
+                    if (cilj > 0) return cilj;
+                    warn("NT: isti fajlovi u " + ids.Count + " pošiljke (" + string.Join(", ", ids) + ") – nisu spojene (" + razlog + "), uzeta poslednja");
+                    return ids.Max();
+                }
             }
             // 2. ključ
             var id = Skalar(t, "SELECT ID FROM planiranje.tmpNTPosiljka p WHERE Kljuc = @k AND " + Bazen, "@k", kljuc);
@@ -247,6 +277,156 @@ namespace Saobracaj.Agent.CimProvera.NT
             }
         }
 
+        /// <summary>Dokumenti grupe (heš + prva strana) koji su već upisani u neku drugu pošiljku bazena.</summary>
+        private HashSet<string> UDrugimPosiljkama(SqlTransaction t, List<NtDokument> g, int posiljka)
+        {
+            var rez = new HashSet<string>();
+            var hesevi = g.Where(d => d.Vrsta != NtVrsta.Mail && d.HashFajla != null).Select(d => d.HashFajla).Distinct().ToList();
+            if (hesevi.Count == 0) return rez;
+            using (var c = Cmd(t, "SELECT DISTINCT d.HashFajla, d.StranaOd FROM planiranje.tmpNTDokument d JOIN planiranje.tmpNTPosiljka p ON p.ID = d.PosiljkaID WHERE " + Bazen
+                                  + " AND d.PosiljkaID <> @p AND d.HashFajla IN (" + string.Join(",", hesevi.Select((h, i) => "@h" + i)) + ")",
+                                  new object[] { "@p", posiljka }.Concat(hesevi.SelectMany((h, i) => new object[] { "@h" + i, h })).ToArray()))
+            using (var rd = c.ExecuteReader())
+                while (rd.Read()) rez.Add(rd.GetString(0) + "#" + rd.GetInt32(1));
+            return rez;
+        }
+
+        /// <summary>
+        /// Spajanje pošiljki (tačka 7): odluka u NtSpajanje (bez sukoba jedinice / pozicije / ID-a najave / LRN-a, bez ručnog pregleda i ručne veze).
+        /// Dokumenti ostalih prelaze u ciljnu; isti dokument (Postoji) se briše kao duplikat; poređenje ostalih i prazne pošiljke se brišu (DELETE, šema planiranje).
+        /// Vraća ciljnu pošiljku ili 0 (razlog).
+        /// </summary>
+        internal int Spoji(SqlTransaction t, List<int> ids, out string razlog)
+        {
+            var lista = string.Join(",", ids.Distinct().Select(x => x.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+            var p = new Dictionary<int, NtPosiljkaZaSpajanje>();
+            using (var c = Cmd(t, "SELECT ID, Jedinica, Pozicija, IDNajave, LRN, CASE WHEN Pregledano IS NOT NULL OR JobRucno = 1 THEN 1 ELSE 0 END FROM planiranje.tmpNTPosiljka WHERE ID IN (" + lista + ")", new object[0]))
+            using (var rd = c.ExecuteReader())
+                while (rd.Read())
+                {
+                    var x = new NtPosiljkaZaSpajanje { ID = rd.GetInt32(0), Jedinica = rd.IsDBNull(1) ? null : rd.GetString(1), Pozicija = rd.IsDBNull(2) ? null : rd.GetString(2),
+                                                       IDNajave = rd.IsDBNull(3) ? (int?)null : Convert.ToInt32(rd.GetValue(3)), Rucno = Convert.ToInt32(rd.GetValue(5)) == 1 };
+                    if (!rd.IsDBNull(4)) x.LRN.Add(rd.GetString(4));
+                    p[x.ID] = x;
+                }
+            using (var c = Cmd(t, "SELECT DISTINCT PosiljkaID, LRN FROM planiranje.tmpNTDokument WHERE Vrsta = 'NT' AND LRN IS NOT NULL AND PosiljkaID IN (" + lista + ")", new object[0]))
+            using (var rd = c.ExecuteReader())
+                while (rd.Read()) if (p.TryGetValue(rd.GetInt32(0), out var x)) x.LRN.Add(rd.GetString(1));
+            var cilj = NtSpajanje.Odluci(p.Values.OrderBy(x => x.ID).ToList(), out razlog);
+            if (cilj == 0) return 0;
+            var docsCilj = Ucitaj(t, cilj);
+            foreach (var ostala in p.Keys.Where(x => x != cilj).OrderBy(x => x))
+            {
+                Izvrsi(t, "DELETE FROM planiranje.tmpNTPoredjenje WHERE PosiljkaID = @p", "@p", ostala);
+                foreach (var d in Ucitaj(t, ostala))
+                {
+                    if (Postoji(docsCilj, d))
+                    {
+                        Izvrsi(t, "DELETE FROM planiranje.tmpNTStavka WHERE NTDokumentID = @d", "@d", d.ID);
+                        Izvrsi(t, "DELETE FROM planiranje.tmpNTDokument WHERE ID = @d", "@d", d.ID);
+                    }
+                    else docsCilj.Add(d);
+                }
+                Izvrsi(t, "UPDATE planiranje.tmpNTDokument SET PosiljkaID = @c, Izmenjeno = SYSDATETIME() WHERE PosiljkaID = @p", "@c", cilj, "@p", ostala);
+                Izvrsi(t, "DELETE FROM planiranje.tmpNTPosiljka WHERE ID = @p", "@p", ostala);
+            }
+            Spojene.Add(string.Join(", ", p.Keys.Where(x => x != cilj).OrderBy(x => x)) + " → " + cilj);
+            warn("NT: pošiljke " + string.Join(", ", p.Keys.Where(x => x != cilj).OrderBy(x => x)) + " spojene u " + cilj + " (isti fajlovi u jednom mailu, bez sukoba)");
+            return cilj;
+        }
+
+        /// <summary>Spajanja ovog upisa (za izveštaj).</summary>
+        public readonly List<string> Spojene = new List<string>();
+
+        // ---------- ponovno poređenje postojećih pošiljki (deo 2, korak 3) ----------
+
+        /// <summary>
+        /// --nt-arhiva --preracunaj: u JEDNOJ transakciji (potvrdi = false → ROLLBACK, proba):
+        /// 1. koleta naimenovanja EX-a iz ponovo pročitanih fajlova (heš + strana, ista MRN, isti broj naimenovanja) – menja se samo NtStavka.Koleta u Podaci;
+        /// 2. spajanje pošiljki bazena koje dele isti dokument (heš + strana);
+        /// 3. poređenje svih pošiljki bazena po važećim pravilima. Bez poruka; ručna veza i ručno potvrđen pregled se ne menjaju; OtisakJavljen = OtisakCrvenih.
+        /// </summary>
+        public List<NtPreracun> PreracunajPostojece(IList<NtDokument> osvezeni, bool potvrdi, Action<string> info)
+        {
+            var rez = new List<NtPreracun>();
+            using (var t = k.BeginTransaction(IsolationLevel.ReadCommitted))
+            {
+                try
+                {
+                    // 1. koleta naimenovanja EX-a
+                    int osvezeno = 0;
+                    foreach (var n in (osvezeni ?? new List<NtDokument>()).Where(d => d.Vrsta == NtVrsta.EX && d.HashFajla != null && d.Stavke.Any(s => s.Koleta.HasValue)))
+                    {
+                        var stari = new List<Tuple<int, string>>();
+                        using (var c = Cmd(t, "SELECT d.ID, d.Podaci FROM planiranje.tmpNTDokument d JOIN planiranje.tmpNTPosiljka p ON p.ID = d.PosiljkaID WHERE " + Bazen
+                                              + " AND d.Vrsta = 'EX' AND d.HashFajla = @h AND d.StranaOd = @s AND d.Podaci IS NOT NULL", new object[] { "@h", n.HashFajla, "@s", n.StranaOd }))
+                        using (var rd = c.ExecuteReader())
+                            while (rd.Read()) stari.Add(Tuple.Create(rd.GetInt32(0), rd.GetString(1)));
+                        foreach (var s in stari)
+                        {
+                            var d = JsonConvert.DeserializeObject<NtDokument>(s.Item2, Js);
+                            if ((d.MRN ?? "") != (n.MRN ?? "") || d.Stavke.Count != n.Stavke.Count) { info?.Invoke("EX " + s.Item1 + ": ponovo pročitan drugačije (MRN / broj naimenovanja) – nije menjan"); continue; }
+                            bool promena = false;
+                            for (int i = 0; i < d.Stavke.Count; i++)
+                                if (d.Stavke[i].Koleta != n.Stavke[i].Koleta && (d.Stavke[i].Tarifa ?? "") == (n.Stavke[i].Tarifa ?? "")) { d.Stavke[i].Koleta = n.Stavke[i].Koleta; promena = true; }
+                            if (!promena) continue;
+                            Izvrsi(t, "UPDATE planiranje.tmpNTDokument SET Podaci = @d, Izmenjeno = SYSDATETIME() WHERE ID = @id", "@d", JsonConvert.SerializeObject(d, Js), "@id", s.Item1);
+                            osvezeno++;
+                        }
+                    }
+                    info?.Invoke("Koleta naimenovanja EX-a osvežena u " + osvezeno + " dokumenata");
+
+                    // 2. spajanje pošiljki koje dele isti dokument
+                    var parovi = new List<Tuple<int, int>>();
+                    using (var c = Cmd(t, @"SELECT DISTINCT a.PosiljkaID, b.PosiljkaID FROM planiranje.tmpNTDokument a
+                            JOIN planiranje.tmpNTDokument b ON b.HashFajla = a.HashFajla AND b.StranaOd = a.StranaOd AND b.PosiljkaID > a.PosiljkaID
+                            JOIN planiranje.tmpNTPosiljka p ON p.ID = a.PosiljkaID JOIN planiranje.tmpNTPosiljka p2 ON p2.ID = b.PosiljkaID
+                            WHERE a.Vrsta <> 'MAIL' AND a.HashFajla IS NOT NULL AND " + Bazen + " AND " + Bazen.Replace("p.", "p2."), new object[0]))
+                    using (var rd = c.ExecuteReader())
+                        while (rd.Read()) parovi.Add(Tuple.Create(rd.GetInt32(0), rd.GetInt32(1)));
+                    foreach (var komp in Komponente(parovi))
+                    {
+                        var cilj = Spoji(t, komp, out var razlog);
+                        info?.Invoke("Isti dokumenti u pošiljkama " + string.Join(", ", komp) + ": " + (cilj > 0 ? "spojene u " + cilj : "NISU spojene (" + razlog + ")"));
+                    }
+
+                    // 3. poređenje svih pošiljki bazena
+                    var sve = new List<NtPreracun>();
+                    using (var c = Cmd(t, "SELECT p.ID, p.Status, p.BrojCrvenih, p.BrojZutih, p.JobID, p.OtisakCrvenih FROM planiranje.tmpNTPosiljka p WHERE " + Bazen + " ORDER BY p.ID", new object[0]))
+                    using (var rd = c.ExecuteReader())
+                        while (rd.Read())
+                            sve.Add(new NtPreracun { ID = rd.GetInt32(0), StatusPre = rd.IsDBNull(1) ? null : rd.GetString(1), CrvenihPre = rd.IsDBNull(2) ? 0 : rd.GetInt32(2),
+                                                     ZutihPre = rd.IsDBNull(3) ? 0 : rd.GetInt32(3), JobPre = rd.IsDBNull(4) ? (int?)null : rd.GetInt32(4) });
+                    foreach (var x in sve)
+                    {
+                        var docs = Ucitaj(t, x.ID);
+                        var r = Preracunaj(t, x.ID, docs, false);
+                        x.StatusPosle = r.Status; x.CrvenihPosle = r.Crvenih; x.ZutihPosle = r.Zutih; x.Rezultat = r;
+                        x.JobPosle = Skalar(t, "SELECT JobID FROM planiranje.tmpNTPosiljka WHERE ID = @p", "@p", x.ID) is int j ? j : (int?)null;
+                        x.Jedinica = Skalar(t, "SELECT Jedinica FROM planiranje.tmpNTPosiljka WHERE ID = @p", "@p", x.ID) as string;
+                        rez.Add(x);
+                    }
+                    if (potvrdi) t.Commit(); else t.Rollback();
+                }
+                catch { try { t.Rollback(); } catch { } throw; }
+            }
+            return rez;
+        }
+
+        private static List<List<int>> Komponente(List<Tuple<int, int>> parovi)
+        {
+            var roditelj = new Dictionary<int, int>();
+            int Koren(int x) { while (roditelj[x] != x) x = roditelj[x] = roditelj[roditelj[x]]; return x; }
+            foreach (var pr in parovi)
+            {
+                if (!roditelj.ContainsKey(pr.Item1)) roditelj[pr.Item1] = pr.Item1;
+                if (!roditelj.ContainsKey(pr.Item2)) roditelj[pr.Item2] = pr.Item2;
+                var a = Koren(pr.Item1); var b = Koren(pr.Item2);
+                if (a != b) roditelj[Math.Max(a, b)] = Math.Min(a, b);
+            }
+            return roditelj.Keys.GroupBy(Koren).Select(g => g.OrderBy(x => x).ToList()).ToList();
+        }
+
         // ---------- dokumenti bez svoje pošiljke (zbirni mail) ----------
 
         /// <summary>
@@ -298,6 +478,7 @@ namespace Saobracaj.Agent.CimProvera.NT
                         }
                         r.Dokumenti = postojeci;
                         r.StaroOtisakCrvenih = Skalar(t, "SELECT OtisakCrvenih FROM planiranje.tmpNTPosiljka WHERE ID = @p", "@p", grupa.Key) as string;
+                        r.OtisakJavljen = Javljen(t, grupa.Key);
                         if (r.NovihDokumenata > 0) r.Rezultat = Preracunaj(t, grupa.Key, postojeci, true);
                         r.Jedinica = Skalar(t, "SELECT Jedinica FROM planiranje.tmpNTPosiljka WHERE ID = @p", "@p", grupa.Key) as string;
                         t.Commit();
@@ -458,7 +639,7 @@ namespace Saobracaj.Agent.CimProvera.NT
                     BrojEX = @BrojEX, BrojFaktura = @BrojFaktura, Status = @Status, StanjeNT = @StanjeNT, LRN = @LRN, MRN = @MRN,
                     BrojCrvenih = @Crvenih, BrojZutih = @Zutih,
                     PromenjenoPoslePregleda = CASE WHEN Pregledano IS NOT NULL AND @NoviDok = 1 AND (ISNULL(OtisakCrvenih,'') <> ISNULL(@Otisak,'') OR Status <> @Status) THEN 1 ELSE PromenjenoPoslePregleda END,
-                    OtisakCrvenih = @Otisak, Izmenjeno = SYSDATETIME(),
+                    OtisakCrvenih = @Otisak, Izmenjeno = SYSDATETIME()," + (ImaOtisakJavljen && !Salje ? " OtisakJavljen = @Otisak," : "") + @"
                     JobID = CASE WHEN JobRucno = 1 OR @VezaProverena = 0 THEN JobID ELSE @JobID END,
                     JobKandidati = CASE WHEN JobRucno = 1 OR @VezaProverena = 0 THEN JobKandidati ELSE @JobKandidati END
                 WHERE ID = @ID",
@@ -550,6 +731,16 @@ namespace Saobracaj.Agent.CimProvera.NT
                     }
             }
             return rez;
+        }
+
+        private string Javljen(SqlTransaction t, int posiljka) =>
+            ImaOtisakJavljen ? Skalar(t, "SELECT OtisakJavljen FROM planiranje.tmpNTPosiljka WHERE ID = @p", "@p", posiljka) as string : null;
+
+        /// <summary>Beleži da je „Razlika“ poslata za ovaj skup crvenih redova (OP_944). Posle pada pre slanja kolona ostaje stara – razlika se javlja sa sledećim upisom.</summary>
+        public void OznaciRazliku(int posiljka, string otisak)
+        {
+            if (!ImaOtisakJavljen) return;
+            Izvrsi(null, "UPDATE planiranje.tmpNTPosiljka SET OtisakJavljen = @o WHERE ID = @p", "@o", (object)otisak ?? DBNull.Value, "@p", posiljka);
         }
 
         /// <summary>Beleži da je „Unet NT“ poslat (posle restarta se ne ponavlja).</summary>

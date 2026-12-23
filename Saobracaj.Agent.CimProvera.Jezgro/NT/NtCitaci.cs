@@ -9,6 +9,9 @@ namespace Saobracaj.Agent.CimProvera.NT
     /// <summary>NT1 (B1): EX A / ABD / EAD – zaglavlje (prva strana) i naimenovanja (strane „LISTE DER POSITIONEN“), polja po broju [xx xx].</summary>
     internal static class CitacEx
     {
+        /// <summary>Vrsta i broj paketa naimenovanja [18 06] (UN/ECE šifra pakovanja + broj): „PK 29“, „PK 0“, „CT 12“.</summary>
+        internal static readonly Regex PaketiRx = new Regex(@"^(CT|PC|PK|PX|BX|CS|PA|SL|NE|BG|CR|PL|CO|BE|BL|RO|PP|ZZ)\s+(\d{1,6})(\s|$)", RegexOptions.Compiled);
+
         public static NtDokument Citaj(List<NtStrana> strane)
         {
             var d = new NtDokument { Vrsta = NtVrsta.EX, Izgled = "EX", StranaOd = strane[0].Broj, StranaDo = strane[strane.Count - 1].Broj };
@@ -113,10 +116,11 @@ namespace Saobracaj.Agent.CimProvera.NT
             NtStavka st = null; int sledeci = 1; bool posleMase = false;
             var fakture = new List<string>();
             string opisNa = null;   // opis (desna kolona) pre broja pozicije u istom redu naimenovanja
+            int? koletaNa = null;   // „PK n“ [18 06] pre broja pozicije
             Action<int, string> nova = (strana, opis) =>
             {
-                st = new NtStavka { RB = sledeci++, Opis = opis, Strana = strana };
-                d.Stavke.Add(st); posleMase = false;
+                st = new NtStavka { RB = sledeci++, Opis = opis, Strana = strana, Koleta = koletaNa };
+                d.Stavke.Add(st); posleMase = false; koletaNa = null;
             };
             foreach (var red in redovi)
             {
@@ -143,8 +147,16 @@ namespace Saobracaj.Agent.CimProvera.NT
                 {
                     // opis sledećeg naimenovanja (desna kolona, bez broja)
                     if (w0.X0 > 0.4 && Regex.IsMatch(t, "[A-Za-zÄÖÜäöüß]{4}") && !Regex.IsMatch(t, @"^(CT|PC|PK|PX|BX|CS|PA|SL|NE|BG|CR|PL)\s+\d")) opisNa = opisNa ?? t;
+                    var mkn = PaketiRx.Match(t);
+                    if (mkn.Success && st != null) { koletaNa = koletaNa ?? int.Parse(mkn.Groups[2].Value); continue; }
                 }
                 if (st == null) continue;
+                // „Art und Anzahl der Pakete“ [18 06]: „PK 29 …“ / „PK 0 …“ (ambalaža) – u naimenovanju pre tarife
+                if (string.IsNullOrEmpty(st.Tarifa) && !st.Koleta.HasValue)
+                {
+                    var mk = PaketiRx.Match(t);
+                    if (mk.Success) { st.Koleta = int.Parse(mk.Groups[2].Value); continue; }
+                }
                 if (!string.IsNullOrEmpty(st.Tarifa) && !posleMase)
                 {
                     var mm = Regex.Match(t, @"^([A-Z]{2})\s+([A-Z]{2})\s+(\d[\d.,]*)\s+(\d[\d.,]*)\s*$", RegexOptions.IgnoreCase);

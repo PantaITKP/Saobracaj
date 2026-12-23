@@ -139,6 +139,11 @@ namespace Saobracaj.Common.NT
                 {
                     var t = Masa(nt.Neto, exNeto, nt.Pouzdan, exPouzdanNeto, pragovi, "NT", "EX", false); Postavi(r, t);
                     if (r.Ocena != NtOcena.SIVO && !exPouzdani && exPouzdanNeto) r.Razlog = (r.Razlog == null ? "" : r.Razlog + "; ") + "OCR EX potvrđen fakturom";
+                    // NT1 deo 2, odluka 2 (23.12., UID 941): razlika NT ↔ EX tačno jednaka neto masi ambalaže na EX-u (tarifa 4415, 0 koleta) je žuta
+                    var amb = AmbalazaNaEx(exs);
+                    if ((r.Ocena == NtOcena.CRVENO || r.Ocena == NtOcena.ZUTO) && amb.HasValue && nt.Neto.HasValue && exNeto.HasValue
+                        && Math.Abs(exNeto.Value - nt.Neto.Value - amb.Value) <= pragovi.AmbalazaKg)
+                    { r.Ocena = NtOcena.ZUTO; r.Razlog = "ambalaža na EX-u: " + amb.Value.ToString("#,##0.###", new NumberFormatInfo { NumberDecimalSeparator = ",", NumberGroupSeparator = "." }) + " kg"; }
                 }
                 dodaj(r);
             }
@@ -341,7 +346,8 @@ namespace Saobracaj.Common.NT
                 if (ez.Count == 0) { r.Ocena = NtOcena.SIVO; r.Razlog = "na EX-u nema porekla"; }
                 else if (z.Length == 0) { r.Ocena = NtOcena.ZUTO; r.Razlog = "na fakturi poreklo nije upisano"; }
                 else if (ez.Contains(z) || (z == "EU" && ez.All(x => EU.Contains(x)))) { zelenoPoreklo += g.Count(); continue; }
-                else { r.Ocena = crvenoDozvoljeno ? NtOcena.CRVENO : NtOcena.ZUTO; r.Razlog = "druga zemlja porekla"; }
+                // NT1 deo 2, odluka 1 (23.12.): poreklo se ne upisuje u NT – razlika faktura ↔ EX je žuta za sve pošiljaoce, uz obe zemlje
+                else { r.Ocena = NtOcena.ZUTO; r.Razlog = "druga zemlja porekla – EX: " + string.Join(", ", ez.OrderBy(x => x)) + ", faktura: " + z; }
                 dodaj(r);
             }
             if (zelenoPoreklo > 0)
@@ -364,6 +370,13 @@ namespace Saobracaj.Common.NT
                 if (zeleno > 0)
                     dodaj(new NtRed { Grupa = grupa, Podatak = "Neto po tarifi", Ocena = NtOcena.ZELENO, Zbirni = true, Razlog = zeleno + (zeleno == 1 ? " tarifa se slaže po masi" : " tarifa se slaže po masi"), Faktura = zeleno.ToString(), DokFaktura = f0, DokEX = ex });
             }
+        }
+
+        /// <summary>Neto masa naimenovanja ambalaže na EX-ima (tarifa 4415, pročitano 0 koleta); null kada ih nema.</summary>
+        internal static decimal? AmbalazaNaEx(IEnumerable<NtDokument> exs)
+        {
+            var a = exs.SelectMany(e => e.Stavke).Where(s => T8(s.Tarifa).StartsWith("4415", StringComparison.Ordinal) && s.Koleta == 0 && s.Neto.HasValue && s.Neto.Value > 0).ToList();
+            return a.Count == 0 ? (decimal?)null : a.Sum(s => s.Neto.Value);
         }
 
         /// <summary>Neto EX-a (ili dela): zbir naimenovanja; bez naimenovanja – neto iz zaglavlja.</summary>

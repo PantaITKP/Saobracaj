@@ -17,6 +17,9 @@ namespace Saobracaj.Agent.CimProvera.NT
     /// NT1 (F5): punjenje planiranje.tmpNT* iz arhive (samo čitanje arhive, bez slanja poruka, idempotentno – isti fajl = 0 novih redova).
     ///   --nt-arhiva [--suvo] [--od 2026-11-25] [--do 2026-12-31] [--uid 3395,3461] [--arhiva &lt;folder&gt;] [--izlaz &lt;folder&gt;] [--limit N]
     ///   --nt-arhiva --obrisi-proveru   (briše probne redove, Izvor Provera)
+    ///   --nt-arhiva --preracunaj [--suvo] [--osvezi --uid-fajl &lt;fajl&gt; | --uid …] [--izlaz &lt;folder&gt;]
+    ///        ponovno poređenje svih pošiljki Agent + Arhiva po važećim pravilima, u jednoj transakciji (--suvo = ROLLBACK), bez poruka;
+    ///        --osvezi ponovo čita mailove i dopunjuje samo koleta naimenovanja EX-a (odluka 2); pošiljke sa istim dokumentom se spajaju (tačka 7)
     /// --suvo piše Izvor = 'Provera' (poseban bazen pošiljki, ključ „PROVERA|…“) – pregled crvenih pre pravog upisa (Izvor = 'Arhiva').
     /// Proces radi sa prioritetom BelowNormal i čeka dok rade testovi (vstest/testhost) drugog razgovora.
     /// </summary>
@@ -28,6 +31,7 @@ namespace Saobracaj.Agent.CimProvera.NT
         {
             Func<string, string> arg = n => { var i = a.IndexOf(n); return i > 0 && i + 1 < a.Count ? a[i + 1] : null; };
             try { Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.BelowNormal; } catch { }
+            if (a.Contains("--preracunaj")) return Preracunaj(cfg, log, a, arg);
             var konekcija = cfg.Konekcija;   // Program: ProveraFoldera.Konekcija (laptop: Konekcija.dpapi korisnika)
             if (string.IsNullOrEmpty(konekcija)) { Console.WriteLine("NT arhiva: nema konekcije (Konekcija.dpapi)"); return 2; }
             var suvo = a.Contains("--suvo");
@@ -95,6 +99,76 @@ namespace Saobracaj.Agent.CimProvera.NT
                 PisiCrvene(konekcija, dirnute, Path.Combine(izlaz, "CRVENE.md"), izvor);
                 return gresaka == 0 ? 0 : 1;
             }
+        }
+
+        /// <summary>NT1 deo 2, korak 3: ponovno poređenje postojećih pošiljki (vidi zaglavlje klase). Izveštaj PRERACUN.md u --izlaz.</summary>
+        private static int Preracunaj(AgentConfig cfg, Log log, List<string> a, Func<string, string> arg)
+        {
+            var konekcija = cfg.Konekcija;
+            if (string.IsNullOrEmpty(konekcija)) { Console.WriteLine("NT preračun: nema konekcije (Konekcija.dpapi)"); return 2; }
+            var potvrdi = !a.Contains("--suvo");
+            var izlaz = arg("--izlaz") ?? Path.Combine(Environment.CurrentDirectory, "nt_preracun_" + DateTime.Now.ToString("yyyyMMdd_HHmm") + (potvrdi ? "" : "_suvo"));
+            Directory.CreateDirectory(izlaz);
+            var pragovi = NtPragovi.IzPodesavanja(k => System.Configuration.ConfigurationManager.AppSettings[k]);
+            var osvezeni = new List<NtDokument>();
+            if (a.Contains("--osvezi"))
+            {
+                var uids = (arg("--uid") ?? "").Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries).Select(long.Parse).ToList();
+                var uf = arg("--uid-fajl");
+                if (uf != null) uids.AddRange(File.ReadAllLines(uf).Select(x => x.Trim()).Where(x => x.Length > 0).Select(long.Parse));
+                var folder = arg("--arhiva") ?? ArhivaPodrazumevano;
+                using (var ocr = NtMail.NoviOcr(cfg))
+                    foreach (var uid in uids.Distinct().OrderBy(x => x))
+                    {
+                        try
+                        {
+                            var u = NtMail.IzEml(File.ReadAllBytes(Path.Combine(folder, uid + ".eml")), uid, ocr, s => { }, true);
+                            if (u != null) osvezeni.AddRange(u.Dokumenti.Where(d => d.Vrsta == NtVrsta.EX));
+                        }
+                        catch (Exception ex) { Console.WriteLine("UID " + uid + ": nije pročitan (" + ex.Message + ")"); }
+                    }
+                Console.WriteLine("Ponovo pročitano " + uids.Count + " mailova, EX dokumenata " + osvezeni.Count + ", sa koletima naimenovanja " + osvezeni.Count(d => d.Stavke.Any(x => x.Koleta.HasValue)));
+            }
+            List<NtPreracun> rez;
+            var poruke = new List<string>();
+            using (var baza = new NtBaza(konekcija, "Arhiva", pragovi, s => { Console.WriteLine("WARN " + s); poruke.Add(s); log?.Upozorenje(s); }) { Salje = false })
+            {
+                if (!baza.ImaTabele()) { Console.WriteLine("NT preračun: nema tabela planiranje.tmpNT*"); return 2; }
+                if (!baza.ImaOtisakJavljen) Console.WriteLine("NT preračun: kolone OtisakJavljen nema (OP_944 nije pokrenut) – OtisakJavljen se ne upisuje");
+                rez = baza.PreracunajPostojece(osvezeni, potvrdi, s => { Console.WriteLine(s); poruke.Add(s); });
+            }
+            var sb = new StringBuilder();
+            sb.AppendLine("# NT – ponovno poređenje postojećih pošiljki (" + (potvrdi ? "COMMIT" : "PROBA – ROLLBACK") + ", " + DateTime.Now.ToString("dd.MM.yyyy HH:mm") + ")");
+            sb.AppendLine();
+            foreach (var p in poruke) sb.AppendLine("- " + p);
+            sb.AppendLine();
+            sb.AppendLine("Pošiljki: " + rez.Count + "; promenjen status: " + rez.Count(x => x.StatusPre != x.StatusPosle) + "; promenjen broj crvenih: " + rez.Count(x => x.CrvenihPre != x.CrvenihPosle)
+                          + "; promenjen posao: " + rez.Count(x => x.JobPre != x.JobPosle) + "; crvenih redova posle: " + rez.Sum(x => x.CrvenihPosle));
+            sb.AppendLine();
+            sb.AppendLine("## Promene");
+            sb.AppendLine();
+            sb.AppendLine("| Pošiljka | Jedinica | Status pre → posle | Crvenih | Žutih | Posao |");
+            sb.AppendLine("|---|---|---|---|---|---|");
+            foreach (var x in rez.Where(x => x.StatusPre != x.StatusPosle || x.CrvenihPre != x.CrvenihPosle || x.ZutihPre != x.ZutihPosle || x.JobPre != x.JobPosle))
+                sb.AppendLine("| " + x.ID + " | " + x.Jedinica + " | " + x.StatusPre + " → " + x.StatusPosle + " | " + x.CrvenihPre + " → " + x.CrvenihPosle + " | " + x.ZutihPre + " → " + x.ZutihPosle + " | "
+                              + (x.JobPre?.ToString() ?? "–") + " → " + (x.JobPosle?.ToString() ?? "–") + " |");
+            sb.AppendLine();
+            sb.AppendLine("## Crveni redovi posle");
+            sb.AppendLine();
+            sb.AppendLine("| Pošiljka | Jedinica | Grupa | Podatak | Faktura | EX | NT | Razlika | Razlog |");
+            sb.AppendLine("|---|---|---|---|---|---|---|---|---|");
+            foreach (var x in rez)
+                foreach (var r in x.Rezultat.Redovi.Where(r => r.Ocena == NtOcena.CRVENO))
+                    sb.AppendLine("| " + x.ID + " | " + x.Jedinica + " | " + r.Grupa + " | " + r.Podatak + " | " + r.Faktura + " | " + r.EX + " | " + r.NT + " | " + r.Razlika + " | " + r.Razlog + " |");
+            sb.AppendLine();
+            sb.AppendLine("## Žuti redovi iz odluka 1 i 2 (poreklo, ambalaža)");
+            sb.AppendLine();
+            foreach (var x in rez)
+                foreach (var r in x.Rezultat.Redovi.Where(r => r.Ocena == NtOcena.ZUTO && r.Razlog != null && (r.Razlog.StartsWith("druga zemlja porekla") || r.Razlog.StartsWith("ambalaža"))))
+                    sb.AppendLine("- " + x.ID + " (" + x.Jedinica + "): " + r.Grupa + " / " + r.Podatak + " – " + r.Razlog);
+            File.WriteAllText(Path.Combine(izlaz, "PRERACUN.md"), sb.ToString(), new UTF8Encoding(true));
+            Console.WriteLine((potvrdi ? "COMMIT" : "PROBA – ROLLBACK") + ": pošiljki " + rez.Count + ", crvenih redova " + rez.Sum(x => x.CrvenihPosle) + " -> " + Path.Combine(izlaz, "PRERACUN.md"));
+            return 0;
         }
 
         private static DateTime? ParseDatum(string s) => DateTime.TryParseExact(s ?? "", new[] { "yyyy-MM-dd", "dd.MM.yyyy" }, CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : (DateTime?)null;

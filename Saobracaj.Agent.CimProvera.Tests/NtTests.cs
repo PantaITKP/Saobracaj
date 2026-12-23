@@ -86,9 +86,12 @@ namespace Saobracaj.Agent.CimProvera.Tests
                 var t = Red(r, "Faktura " + p.Item1, "Tarife");
                 Assert.AreEqual(NtOcena.ZELENO, t.Ocena); Assert.AreEqual(p.Item3, t.Faktura);
             }
-            var c = Crveni(r);
-            Assert.AreEqual(1, c.Count, string.Join("\n", c));
-            Assert.AreEqual("Faktura 12684972", c[0].Grupa); Assert.AreEqual("Poreklo 87088035", c[0].Podatak); StringAssert.StartsWith(c[0].Faktura, "TN");
+            // odluka 1 (PROMPT_NT1_deo2, 23.12.): poreklo faktura ↔ EX je žuto (ranije CRVENO) – promena pravila, ne testa
+            Assert.AreEqual(0, Crveni(r).Count, string.Join("\n", Crveni(r)));
+            var po = Red(r, "Faktura 12684972", "Poreklo 87088035");
+            Assert.AreEqual(NtOcena.ZUTO, po.Ocena); StringAssert.StartsWith(po.Faktura, "TN");
+            Assert.AreEqual("druga zemlja porekla – EX: CN, DE, TR, faktura: TN", po.Razlog);
+            Assert.AreEqual("PROVERITI", r.Status);
             // 21 red fakture bez porekla – žuto
             int bez = r.Redovi.Where(x => x.Ocena == NtOcena.ZUTO && x.Podatak.StartsWith("Poreklo ") && x.Faktura.StartsWith("nije upisano"))
                 .Sum(x => int.Parse(System.Text.RegularExpressions.Regex.Match(x.Faktura, @"\((\d+) red").Groups[1].Value));
@@ -111,8 +114,11 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.AreEqual(NtOcena.ZELENO, t.Ocena); Assert.AreEqual("11", t.Faktura);
             Assert.AreEqual(NtOcena.ZELENO, Red(r, "Pošiljka", "Bruto (kg)").Ocena);
             Assert.AreEqual(NtOcena.ZELENO, Red(r, "Pošiljka", "Koleta").Ocena);
-            // samo porekla (EX DE, faktura CH/ES/NL/CN) – otvoreno pitanje 1
-            Assert.IsTrue(Crveni(r).All(x => x.Podatak.StartsWith("Poreklo ")), string.Join("\n", Crveni(r)));
+            // odluka 1: porekla (EX DE, faktura CH/ES/NL/CN) su žuta – 4 tarife, nijedan crveni red
+            Assert.AreEqual(0, Crveni(r).Count, string.Join("\n", Crveni(r)));
+            var por = r.Redovi.Where(x => x.Podatak.StartsWith("Poreklo ") && x.Razlog != null && x.Razlog.StartsWith("druga zemlja porekla")).ToList();
+            Assert.AreEqual(4, por.Count, string.Join("\n", por));
+            Assert.IsTrue(por.All(x => x.Ocena == NtOcena.ZUTO && x.Razlog.Contains("EX: DE")));
             Assert.IsNull(d.FirstOrDefault(x => x.Vrsta == NtVrsta.Mail));   // bez jedinice i posla
         }
 
@@ -263,14 +269,39 @@ namespace Saobracaj.Agent.CimProvera.Tests
         }
 
         [TestMethod]
-        public void A941_paleta_na_EX_a_ne_na_NT_je_stvarna_razlika()
+        public void A941_paleta_na_EX_a_ne_na_NT_je_zuto()
         {
-            // EX: poz. 1 Eigenmasse 19.773 + poz. 2 palete 227 = 20.000; NT samo 843149 = 19.773 → CRVENO (vrednosti su tačno pročitane)
+            // EX: poz. 1 Eigenmasse 19.773 (PK 29) + poz. 2 palete 44152020 227 (PK 0) = 20.000; NT 19.773.
+            // Odluka 2 (PROMPT_NT1_deo2): razlika tačno = neto ambalaže (4415, 0 koleta) → ŽUTO „ambalaža na EX-u: 227 kg“ (ranije CRVENO)
+            var ex = Mail(941).Dokumenti.Single(d => d.Vrsta == NtVrsta.EX);
+            Assert.AreEqual(2, ex.Stavke.Count);
+            Assert.AreEqual(29, ex.Stavke[0].Koleta); Assert.AreEqual(0, ex.Stavke[1].Koleta);
+            Assert.AreEqual("44152020", ex.Stavke[1].Tarifa); Assert.AreEqual(227m, ex.Stavke[1].Neto);
             var r = Uporedi(Docs(941));
             var n = Red(r, "Pošiljka", "Neto NT (kg)");
-            Assert.AreEqual(NtOcena.CRVENO, n.Ocena);
+            Assert.AreEqual(NtOcena.ZUTO, n.Ocena, n.ToString());
+            Assert.AreEqual("ambalaža na EX-u: 227 kg", n.Razlog);
             StringAssert.Contains(n.EX, "20.000,000");
             StringAssert.Contains(n.NT, "19.773,000");
+            Assert.AreEqual(0, r.Crvenih, string.Join("\n", Crveni(r)));
+        }
+
+        [TestMethod]
+        public void A941_ambalaza_samo_tacna_razlika()
+        {
+            // svaka druga razlika ostaje crvena: NT +1 kg, ambalaža sa koletima, druga tarifa, nepročitana koleta
+            Func<decimal, int?, string, NtRezultat> u = (ntNeto, kol, tarifa) => Uporedi(new List<NtDokument> {
+                new NtDokument { Vrsta = NtVrsta.EX, Nacin = "TEKST", MRN = "26DE000000000000A0", MrnIspravan = true, Bruto = 20500m, Koleta = 29,
+                                 Stavke = { new NtStavka { RB = 1, Tarifa = "84314980", Neto = 19773m, Koleta = 29 }, new NtStavka { RB = 2, Tarifa = tarifa, Neto = 227m, Koleta = kol } } },
+                new NtDokument { Vrsta = NtVrsta.NT, Nacin = "TEKST", LRN = "26101555174500100001", Bruto = 20500m, Neto = ntNeto, Koleta = 29 } });
+            Func<NtRezultat, NtRed> neto = r => Red(r, "Pošiljka", "Neto NT (kg)");
+            Assert.AreEqual(NtOcena.ZUTO, neto(u(19773m, 0, "44152020")).Ocena);
+            Assert.AreEqual(NtOcena.ZUTO, neto(u(19773.04m, 0, "44152020")).Ocena);     // ± 0,05 kg
+            Assert.AreEqual(NtOcena.CRVENO, neto(u(19772m, 0, "44152020")).Ocena);     // razlika 228 ≠ 227
+            Assert.AreEqual(NtOcena.CRVENO, neto(u(19773m, 3, "44152020")).Ocena);     // ambalaža sa koletima nije „samo ambalaža“
+            Assert.AreEqual(NtOcena.CRVENO, neto(u(19773m, null, "44152020")).Ocena);  // koleta nisu pročitana
+            Assert.AreEqual(NtOcena.CRVENO, neto(u(19773m, 0, "73089098")).Ocena);     // nije tarifa 4415
+            Assert.AreEqual(NtOcena.ZELENO, neto(u(20000m, 0, "44152020")).Ocena);     // NT sa ambalažom – slaže se
         }
 
         [TestMethod]
@@ -333,6 +364,46 @@ namespace Saobracaj.Agent.CimProvera.Tests
         }
 
         // ---------- deo 2 (E) ----------
+
+        [TestMethod]
+        public void E6_razlika_dok_nije_javljena()
+        {
+            // skup crvenih redova „A“ / „B“ → otisak kao u bazi
+            Func<string, NtRezultat> rez = sk => sk == null ? new NtRezultat { Status = "SLAZE_SE" }
+                                                            : new NtRezultat { Status = "RAZLIKA", Redovi = { new NtRed { Grupa = sk, Podatak = "Neto (kg)", Ocena = NtOcena.CRVENO } } };
+            Func<string, string> ot = sk => rez(sk).OtisakCrvenih;
+            Func<string, string, string, int, NtUpisPosiljke> p = (sk, staro, javljen, novih) => new NtUpisPosiljke
+            { Rezultat = rez(sk), StaroOtisakCrvenih = ot(staro), OtisakJavljen = ot(javljen), NovihDokumenata = novih };
+            // sa kolonom OtisakJavljen (OP_944)
+            Assert.IsTrue(NtKontrola.TrebaRazlika(p("A", null, null, 1), true));
+            Assert.IsFalse(NtKontrola.TrebaRazlika(p("A", "A", "A", 1), true));          // već javljeno
+            Assert.IsTrue(NtKontrola.TrebaRazlika(p("A", "A", null, 0), true));          // pad pre slanja: javlja se i bez novih dokumenata
+            Assert.IsTrue(NtKontrola.TrebaRazlika(p("B", "A", "A", 1), true));           // promenjen skup crvenih
+            Assert.IsFalse(NtKontrola.TrebaRazlika(p(null, "A", "A", 1), true));         // nema više crvenih
+            // bez kolone – po starom
+            Assert.IsTrue(NtKontrola.TrebaRazlika(p("A", null, null, 1), false));
+            Assert.IsFalse(NtKontrola.TrebaRazlika(p("A", null, null, 0), false));
+            Assert.IsFalse(NtKontrola.TrebaRazlika(p("A", "A", null, 1), false));
+        }
+
+        [TestMethod]
+        public void E7_spajanje_posiljki_isti_fajlovi()
+        {
+            // 3078: 473 (2567: jedinica LKWA9038454, EX) i 474 (2587: prave fakture, bez jedinice) – bez sukoba → spajanje u 474
+            Func<int, string, string, int?, string, bool, NtPosiljkaZaSpajanje> p = (id, jed, poz, idn, lrn, rucno) =>
+            { var x = new NtPosiljkaZaSpajanje { ID = id, Jedinica = jed, Pozicija = poz, IDNajave = idn, Rucno = rucno }; if (lrn != null) x.LRN.Add(lrn); return x; };
+            string razlog;
+            Assert.AreEqual(474, NtSpajanje.Odluci(new[] { p(473, "LKWA9038454", null, null, null, false), p(474, null, null, null, null, false) }, out razlog));
+            Assert.AreEqual(474, NtSpajanje.Odluci(new[] { p(473, "LKWA 9038454", null, null, null, false), p(474, "LKWA9038454", "0246/612/0010/001", 1799, null, false) }, out razlog));
+            // ciljna je pošiljka sa NT-om
+            Assert.AreEqual(473, NtSpajanje.Odluci(new[] { p(473, null, null, null, "26101555174500102999", false), p(474, null, null, null, null, false) }, out razlog));
+            // sukob → nema spajanja
+            Assert.AreEqual(0, NtSpajanje.Odluci(new[] { p(1, "LKWA9038454", null, null, null, false), p(2, "LKWA9042428", null, null, null, false) }, out razlog)); StringAssert.Contains(razlog, "jedinica");
+            Assert.AreEqual(0, NtSpajanje.Odluci(new[] { p(1, null, null, 1799, null, false), p(2, null, null, 1812, null, false) }, out razlog)); StringAssert.Contains(razlog, "ID najave");
+            Assert.AreEqual(0, NtSpajanje.Odluci(new[] { p(1, null, null, null, "26101555174500102901", false), p(2, null, null, null, "26101555174500102902", false) }, out razlog)); StringAssert.Contains(razlog, "LRN");
+            Assert.AreEqual(0, NtSpajanje.Odluci(new[] { p(1, null, "0246/612/0010/001", null, null, false), p(2, null, "0246/612/0079/001", null, null, false) }, out razlog));
+            Assert.AreEqual(0, NtSpajanje.Odluci(new[] { p(1, null, null, null, null, true), p(2, null, null, null, null, false) }, out razlog)); StringAssert.Contains(razlog, "ručno");
+        }
 
         [TestMethod]
         public void E2_veza_sa_poslom_ID_najave_voz_jedinica()
@@ -421,11 +492,32 @@ namespace Saobracaj.Agent.CimProvera.Tests
                 var abeu = obradi(2374);
                 var dva = obradi(2548);
                 Assert.IsFalse(dva.PosiljkaIds.Intersect(abeu.PosiljkaIds).Any(), "2548 je upisan u pošiljku 2374");
-                // T1: razlika – jednom, i ne ponovo za isti skup crvenih
-                var r1 = obradi(3395); var r2 = obradi(3461);
-                Assert.IsTrue(r1.Razlike.Count + r2.Razlike.Count >= 1, "Razlika za T1");
+                // T1: razlika – jednom, i ne ponovo za isti skup crvenih; odluka 6 (OP_944): slanje palo → javlja se sa sledećim upisom
+                bool ima; using (var b0 = new NtBaza(kon, "Provera", null, null)) { b0.ImaTabele(); ima = b0.ImaOtisakJavljen; }
+                var dobro = NtKontrola.Slanje;
+                NtKontrola.Slanje = (c, m) => false;   // SMTP pao posle COMMIT-a
+                var r1 = obradi(3395);
+                Assert.AreEqual(1, r1.Razlike.Count, "Razlika za 3395"); Assert.IsFalse(r1.Poslato);
+                NtKontrola.Slanje = dobro;
+                var r1b = obradi(3395);                 // isti mail ponovo (restart), bez novih dokumenata
+                Assert.AreEqual(ima ? 1 : 0, r1b.Razlike.Count, ima ? "OtisakJavljen: izgubljena razlika se javlja" : "bez OP_944 – po starom");
+                var r2 = obradi(3461);
+                Assert.AreEqual(1, r2.Razlike.Count, "3461 menja skup crvenih (1 → 2)");
                 var r3 = obradi(3461);
                 Assert.AreEqual(0, r3.Razlike.Count);
+                // tačka 7: 2378 (pogrešna faktura), 2567 (EX + jedinica), 2587 (prave fakture, bez jedinice), 3078 i 3308 (EX + prave fakture) – jedna pošiljka, EX samo u njoj
+                var nit = new long[] { 2378, 2567, 2587, 3078, 3308 };
+                if (nit.All(uid => File.Exists(Path.Combine(Folder, uid + ".eml"))))
+                {
+                    foreach (var uid in nit) obradi(uid);
+                    using (var k = new System.Data.SqlClient.SqlConnection(kon))
+                    {
+                        k.Open();
+                        Func<string, int> broj = sql => { using (var c = new System.Data.SqlClient.SqlCommand(sql, k)) return Convert.ToInt32(c.ExecuteScalar()); };
+                        Assert.AreEqual(1, broj("SELECT COUNT(DISTINCT d.PosiljkaID) FROM planiranje.tmpNTDokument d JOIN planiranje.tmpNTPosiljka p ON p.ID = d.PosiljkaID WHERE p.Izvor = 'Provera' AND d.UID IN (2378, 2567, 2587, 3078, 3308)"), "nit 2378–3308 u više pošiljki");
+                        Assert.AreEqual(1, broj("SELECT COUNT(*) FROM planiranje.tmpNTDokument d JOIN planiranje.tmpNTPosiljka p ON p.ID = d.PosiljkaID WHERE p.Izvor = 'Provera' AND d.Vrsta = 'EX' AND d.MRN = '26BE000010812607B0'"), "EX 26BE000010812607B0 upisan više puta");
+                    }
+                }
                 Assert.IsTrue(poslate.All(m => m.To.Mailboxes.Concat(m.Cc.Mailboxes).Concat(m.Bcc.Mailboxes).All(x => x.Address == "agenti@kprevoz.co.rs")));
                 Console.WriteLine("poruka: " + poslate.Count + Environment.NewLine + string.Join(Environment.NewLine + "-----" + Environment.NewLine, poslate.Select(m => m.Subject + Environment.NewLine + m.TextBody)));
             }

@@ -97,14 +97,14 @@ namespace Saobracaj.Agent.CimProvera.NT
                     if (!javljenoBezTabela) { warn?.Invoke("NT kontrola: nema tabela planiranje.tmpNT* (OP_940, OP_943) – preskočeno"); javljenoBezTabela = true; }
                     return null;
                 }
+                b.Salje = SmeSlati(izvor);
                 var upisi = b.Upisi(ulaz);   // svaka pošiljka je već COMMIT-ovana
                 ishod.Posiljki = upisi.Count;
                 ishod.PosiljkaIds = upisi.Select(x => x.PosiljkaID).Distinct().ToList();
                 if (!SmeSlati(izvor) || upisi.Count == 0) return ishod;
 
                 ishod.NoviNt = b.NoviNtZaObavestenje(upisi.Select(x => x.PosiljkaID).Distinct().ToList());
-                ishod.Razlike = upisi.Where(x => x.NovihDokumenata > 0 && x.Rezultat != null && x.Rezultat.Status == "RAZLIKA"
-                                                 && !string.Equals(x.Rezultat.OtisakCrvenih, x.StaroOtisakCrvenih, StringComparison.Ordinal)).ToList();
+                ishod.Razlike = upisi.Where(x => TrebaRazlika(x, b.ImaOtisakJavljen)).ToList();
                 if (ishod.NoviNt.Count == 0 && ishod.Razlike.Count == 0) return ishod;
 
                 ishod.Poruka = Poruka(cfg, ulaz, ishod);
@@ -112,8 +112,21 @@ namespace Saobracaj.Agent.CimProvera.NT
                 catch (Exception ex) { warn?.Invoke("NT kontrola: INTERNO nije poslato (" + ex.Message + ")"); ishod.Poslato = false; }
                 if (ishod.Poslato && ishod.NoviNt.Count > 0)
                     b.OznaciObavestenje(ishod.NoviNt.Select(x => x.DokumentID).ToList());
+                if (ishod.Poslato)
+                    foreach (var r in ishod.Razlike) b.OznaciRazliku(r.PosiljkaID, r.Rezultat.OtisakCrvenih);
             }
             return ishod;
+        }
+
+        /// <summary>
+        /// „Razlika“ za pošiljku: samo RAZLIKA i skup crvenih redova o kome još nije javljeno. Sa kolonom OtisakJavljen (OP_944) – otisak ≠ javljen
+        /// (i bez novih dokumenata: poruka izgubljena padom pre slanja ide sa sledećim upisom); bez kolone – po starom (novi dokumenti i promenjen otisak).
+        /// </summary>
+        internal static bool TrebaRazlika(NtUpisPosiljke x, bool imaOtisakJavljen)
+        {
+            if (x?.Rezultat == null || x.Rezultat.Status != "RAZLIKA" || string.IsNullOrEmpty(x.Rezultat.OtisakCrvenih)) return false;
+            if (imaOtisakJavljen) return !string.Equals(x.Rezultat.OtisakCrvenih, x.OtisakJavljen, StringComparison.Ordinal);
+            return x.NovihDokumenata > 0 && !string.Equals(x.Rezultat.OtisakCrvenih, x.StaroOtisakCrvenih, StringComparison.Ordinal);
         }
 
         internal static MimeMessage Poruka(AgentConfig cfg, NtMailUlaz ulaz, NtKontrolaIshod ishod)
