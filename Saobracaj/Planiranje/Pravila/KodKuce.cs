@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -52,6 +52,54 @@ namespace Saobracaj.Planiranje.Pravila
         internal BlokKodKuce BlokNaDan(DateTime dan)
         {
             return Blokovi.FirstOrDefault(b => dan.Date >= b.Pocetak && dan.Date <= b.Kraj);
+        }
+    }
+
+    // 020: „kod kuće“ po kalendaru (OP_OsobljeKodKuce, OP_084) – svakog meseca istih dana.
+    //  DanDo null = do kraja meseca; DanDo < DanOd = prelazak u sledeći mesec (26.–5.); dan koji mesec nema (31.) = poslednji dan meseca.
+    internal sealed class KalendarKodKuce
+    {
+        internal const char PrviDnevna = 'D', PrviPrvaStavka = 'X';
+        internal int ID;
+        internal int DeSifra;
+        internal string Naziv;
+        internal int DanOd;
+        internal int? DanDo;
+        internal DateTime VaziOd;
+        internal DateTime? VaziDo;
+        internal char PrviDanPosle = PrviDnevna;
+        internal string Napomena;
+        internal bool Aktivan = true;
+        internal string Kreirao;
+        internal DateTime Kreirano;
+
+        internal bool VaziNa(DateTime dan) { return Aktivan && dan.Date >= VaziOd.Date && (!VaziDo.HasValue || dan.Date <= VaziDo.Value.Date); }
+
+        // Dan je „kod kuće“ po kalendaru (u važenju).
+        internal bool Sadrzi(DateTime dan) { return VaziNa(dan) && DanUMesecu(dan); }
+
+        internal bool DanUMesecu(DateTime dan)
+        {
+            int dim = DateTime.DaysInMonth(dan.Year, dan.Month);
+            int od = Math.Min(DanOd, dim), @do = DanDo.HasValue ? Math.Min(DanDo.Value, dim) : dim;
+            if (DanOd <= (DanDo ?? 31)) return dan.Day >= od && dan.Day <= @do;
+            return dan.Day >= od || dan.Day <= @do;
+        }
+
+        internal string Opis
+        {
+            get
+            {
+                string d = DanDo.HasValue ? DanDo.Value + "." : "kraj meseca";
+                return DanOd + ".–" + d + (DanDo.HasValue && DanDo.Value < DanOd ? " narednog meseca" : "");
+            }
+        }
+
+        // Dva kalendara istog zaposlenog se preklapaju u važenju.
+        internal bool PreklapaVazenje(KalendarKodKuce x)
+        {
+            DateTime k1 = VaziDo ?? DateTime.MaxValue.Date, k2 = x.VaziDo ?? DateTime.MaxValue.Date;
+            return x.Aktivan && Aktivan && VaziOd.Date <= k2 && x.VaziOd.Date <= k1;
         }
     }
 
@@ -128,12 +176,17 @@ namespace Saobracaj.Planiranje.Pravila
             internal Func<DateTime, bool> VanTurnusa;       // tog dana važi drugi turnus (dan se preskače)
             internal int Indeks, Broj = 1;                  // mesto radnika među radnicima iste stanice i turnusa
             internal IDictionary<int, DateTime> Pomereni;   // ključ meseca → početak koji je planer izabrao
+            // 020: „kod kuće“ po kalendaru (OP_OsobljeKodKuce) – dan iz kalendara je dan bloka (bez pravila „posle noćne“ i razmaka);
+            // automatski blok meseca se tada ne pravi; posle kalendara prvi radni dan je dnevna (KalendarPrviD) ili prva stavka.
+            internal Func<DateTime, bool> Kalendar;
+            internal bool KalendarPrviD = true;
         }
 
         private sealed class Stanje
         {
             internal int Poz, Off;              // stavka osnovnog ciklusa i dan u njoj
             internal bool UBloku;
+            internal bool KalendarBlok;         // 020: blok iz kalendara „kod kuće“
             internal int BlokOff;               // dana bloka do sada
             internal bool BlokFiksni;
             internal int? PosleBloka;           // dana od povratka (null = nema prethodnog bloka)
@@ -188,6 +241,7 @@ namespace Saobracaj.Planiranje.Pravila
         private static void ZavrsiBlok(Stanje s)
         {
             s.UBloku = false;
+            s.KalendarBlok = false;
             s.BlokOff = 0;
             s.Poz = 0;
             s.Off = 0;
@@ -214,8 +268,14 @@ namespace Saobracaj.Planiranje.Pravila
             }
             FiksniDan f = k.U.Fiksni == null ? null : k.U.Fiksni(d);
             bool fBlok = f != null && JeBlok(k.U.Osnovne, f.StavkaRB, f.Tip);
-            // Kraj bloka: pun blok (slobodni dani) ili fiksni dan koji nije blok.
-            if (s.UBloku && ((f != null && !fBlok) || (f == null && s.BlokOff >= k.L))) ZavrsiBlok(s);
+            bool kal = f == null && k.U.Kalendar != null && k.U.Kalendar(d);
+            // Kraj bloka: pun blok (slobodni dani) ili fiksni dan koji nije blok; blok iz kalendara traje dok traje kalendar (020).
+            if (s.UBloku && s.KalendarBlok && f == null && !kal)
+            {
+                ZavrsiBlok(s);
+                if (k.U.KalendarPrviD) PrviDnevna(k, s);
+            }
+            if (s.UBloku && ((f != null && !fBlok) || (f == null && !s.KalendarBlok && s.BlokOff >= k.L))) ZavrsiBlok(s);
             int? np = k.U.NovaPozicija == null ? null : k.U.NovaPozicija(d);
             if (np.HasValue && !s.UBloku) { PostaviPoziciju(k, s, np.Value); s.FiksniRb = -1; }
 
@@ -254,6 +314,23 @@ namespace Saobracaj.Planiranje.Pravila
             }
 
             s.FiksniRb = -1;
+            if (kal)
+            {
+                // 020: dan iz kalendara „kod kuće“ – dan bloka, bez pravila „posle noćne“ i razmaka.
+                if (!s.UBloku)
+                {
+                    s.UBloku = true; s.BlokOff = 0; s.BlokFiksni = false;
+                    s.Meseci.Add(Kljuc(d));
+                    if (blokovi != null) blokovi.Add(new BlokKodKuce { Pocetak = d, Dana = 0, Izvor = "kalendar" });
+                }
+                s.KalendarBlok = true;
+                DanKodKuce kb = DanBloka(k, Math.Min(s.BlokOff, k.L - 1), d);
+                s.BlokOff++;
+                if (blokovi != null && blokovi.Count > 0 && blokovi[blokovi.Count - 1].Izvor == "kalendar")
+                    blokovi[blokovi.Count - 1].Dana = (d - blokovi[blokovi.Count - 1].Pocetak).Days + 1;
+                s.PosleNoci = false;
+                return kb;
+            }
             if (s.UBloku)
             {
                 DanKodKuce b = DanBloka(k, s.BlokOff, d);
@@ -276,6 +353,14 @@ namespace Saobracaj.Planiranje.Pravila
             s.PosleNoci = (s.Off == Math.Max(1, it.BrojDana) - 1 && TipStavke(it) == 'N') || (TipStavke(it) == TurnusStavke.OdmorIzNocne && s.PosleNoci);
             Napred(k, s);
             return dan;
+        }
+
+        // 020: posle kalendara „kod kuće“ prvi radni dan je dnevna (prva stavka tipa D osnovnog ciklusa; bez nje prva stavka).
+        private static void PrviDnevna(Kontekst k, Stanje s)
+        {
+            int i = k.C.FindIndex(x => TipStavke(x) == 'D');
+            s.Poz = i < 0 ? 0 : i;
+            s.Off = 0;
         }
 
         // Sledeći dan osnovnog ciklusa je „Odmor iz noćne“ (R): blok kod kuće ne počinje na njemu, nego dan posle.
@@ -330,6 +415,7 @@ namespace Saobracaj.Planiranje.Pravila
             var izbor = new Dictionary<int, DateTime?>();
             Func<DateTime, Stanje, bool> pocni = (d, st) =>
             {
+                if (u.Kalendar != null) return false;   // 020: kalendar zamenjuje automatski blok meseca
                 int m = Kljuc(d);
                 if (st.Meseci.Contains(m)) return false;
                 DateTime? x;
@@ -370,7 +456,7 @@ namespace Saobracaj.Planiranje.Pravila
             foreach (BlokKodKuce b in rez.Blokovi)
                 if (b.Izvor == "predlog" && u.Pomereni != null && u.Pomereni.ContainsKey(b.KljucMeseca) && u.Pomereni[b.KljucMeseca].Date == b.Pocetak) b.Izvor = "pomeren";
             // Mesec sa slobodnim danima bez bloka (npr. ceo mesec bez dana posle noćne).
-            for (int m = Kljuc(u.Pocetak); m <= Kljuc(u.DoIskljucivo.AddDays(-1)); m++)
+            for (int m = Kljuc(u.Pocetak); m <= Kljuc(u.DoIskljucivo.AddDays(-1)) && u.Kalendar == null; m++)
             {
                 if (s.Meseci.Contains(m) || rez.Upozorenja.ContainsKey(m)) continue;
                 DateTime prvi = IzKljuca(m), kraj = prvi.AddMonths(1);
@@ -421,7 +507,8 @@ namespace Saobracaj.Planiranje.Pravila
         // ---------- Provera stvarnog plana ----------
 
         // dani: redovi plana radnika (svi dani perioda, redom); osnovne: stavke turnusa. Blok koji dodiruje rub podataka se ne meri.
-        internal static List<PrekrsajKodKuce> Proveri(IList<FiksniDan> dani, IList<PraviloDana> osnovne)
+        //  kalendar (020): dani „kod kuće“ po kalendaru – niz koji ih sadrži se ne ocenjuje, a mesec bez bloka nije prekršaj.
+        internal static List<PrekrsajKodKuce> Proveri(IList<FiksniDan> dani, IList<PraviloDana> osnovne, Func<DateTime, bool> kalendar = null)
         {
             var l = new List<PrekrsajKodKuce>();
             if (!Vazi(osnovne) || dani == null || dani.Count == 0) return l;
@@ -441,6 +528,7 @@ namespace Saobracaj.Planiranje.Pravila
                 pre = b ? x.Datum.Date : (DateTime?)null;
             }
             if (od.HasValue) nizovi.Add(Tuple.Create(od.Value, pre.Value));
+            if (kalendar != null) nizovi.RemoveAll(n => { for (DateTime x = n.Item1; x <= n.Item2; x = x.AddDays(1)) if (kalendar(x)) return true; return false; });
 
             Func<DateTime, string> dat = d => d.ToString("dd.MM.yyyy.");
             for (int i = 0; i < nizovi.Count; i++)
@@ -479,7 +567,7 @@ namespace Saobracaj.Planiranje.Pravila
             for (int m = Kljuc(prvi); m <= Kljuc(poslednji); m++)
             {
                 DateTime p = IzKljuca(m), k = p.AddMonths(1).AddDays(-1);
-                if (p < prvi || k > poslednji || saBlokom.Contains(m)) continue;
+                if (p < prvi || k > poslednji || saBlokom.Contains(m) || kalendar != null) continue;
                 l.Add(new PrekrsajKodKuce { Kljuc = "BEZ|" + m, Datum = p, SamoInfo = true, Poruka = NazivMeseca(m) + ": u mesecu ne počinje blok kod kuće" });
             }
             return l;

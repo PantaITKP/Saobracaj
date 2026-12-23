@@ -25,6 +25,7 @@ namespace Saobracaj.Planiranje.Forme
             kartOsobe.Polje(new Label { Text = "Pretraga po imenu" }, txtIme);
             kartOsobe.Polje(new Label { Text = "Stanica" }, cbStanica);
             kartOsobe.Cekiranja(cekUloge);
+            kartOsobe.Cekiranja(cekZvMasinovodje, cekZvOstalo);   // 020 (D): filter po zvanju (šifra radnog mesta)
             kartOsobe.Tekst(new Label { Text = "Uloge: prikazuje se radnik sa bilo kojom čekiranom ulogom; bez čekiranja – sve. Stanica: matična, stanica na terenu ili stanica premeštaja i terena po periodu (od danas). Klik na zaglavlje: filter (Šifra, Radnik, Turnus i sortiranje). Turnus: prazno = bez turnusa; datum početka se određuje pri generisanju po mesecu. Teren: čekiranje otvara unos terena, dupli klik na „Stanica na terenu“ ga menja; narandžast red = Teren bez važećeg perioda. Desni klik: Prikaži turnus. Uklanjanje radnika je odčekiranje „Aktivan“. Odsustva: panel izabranog radnika (godišnji, slobodan, lekarski, bolovanje, ostalo); Smena danas / sutra prikazuje odsustvo. Radnik crveno = lekarski istekao (ne planira se), narandžasto = ističe za " + DanaDoIsteka + " dana ili manje." });
             kartOsobe.Dugmad(
                 EkranOP.Dugme("Sačuvaj", (s, e) => SacuvajOsobe()),
@@ -32,10 +33,13 @@ namespace Saobracaj.Planiranje.Forme
                 EkranOP.Dugme("Osveži", (s, e) => { var _ = Osvezi(); }),
                 EkranOP.Dugme("Premeštaj", (s, e) => OtvoriPremestaj()),
                 EkranOP.Dugme("Odsustva", (s, e) => { var _ = OtvoriOdsustva(); }),
+                EkranOP.Dugme("Kod kuće (kalendar)…", (s, e) => { var _ = KodKuceKalendar(); }),
                 EkranOP.Dugme("Gantogram osoblja", (s, e) => OtvoriGantogram()));
             cbPrikaz.SelectedIndexChanged += (s, e) => PrimeniFilter();
             txtIme.TextChanged += (s, e) => PrimeniFilter();
             foreach (CheckBox c in cekUloge) c.CheckedChanged += (s, e) => PrimeniFilter();
+            cekZvMasinovodje.CheckedChanged += (s, e) => PrimeniFilter();
+            cekZvOstalo.CheckedChanged += (s, e) => PrimeniFilter();
             cbStanica.SelectedIndexChanged += (s, e) => { if (!punimStanice) PrimeniFilter(); };
             // Meni filtera u zaglavlju dobija sortiranje samo za Šifru i Radnika.
             var filterZaglavlja = Saobracaj.Agenti_jobs.GridColumnFilters.Za(tabOsoblje);
