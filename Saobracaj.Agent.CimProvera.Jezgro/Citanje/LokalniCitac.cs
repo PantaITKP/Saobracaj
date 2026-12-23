@@ -133,10 +133,22 @@ namespace Saobracaj.Agent.CimProvera.Citanje
 
         public RezultatPriloga Procitaj(Prilog p)
         {
-            var podesavanja = PodesavanjaKesa();
-            var kes = Path.Combine(kesFolder, p.Hes + "_" + VerzijaCitaca + "_" + sablon.Hes + "_" + podesavanja + ".json");
-            return ProcitajSaKesom(p, kes);
+            return ProcitajSaKesom(p, KesRezultata(p));
         }
+
+        /// <summary>v3.8.1 (N64): PDF prilozi maila od tekućeg nadalje – pomoćna OCR nit ih čita unapred dok glavni tok klasifikuje ili čeka API. Null = kraj maila.</summary>
+        internal void PostaviSledece(IList<Prilog> odTekuceg)
+        {
+            if (ocr == null) return;
+            if (odTekuceg == null) { ocr.KrajMaila(); return; }
+            var l = odTekuceg.Where(x => x.Vrsta == VrstaPriloga.Pdf && x.Sadrzaj != null && x.Strane == null && x.Sadrzaj.Length <= cfg.MaxPrilogMB * 1024L * 1024L
+                                         && !File.Exists(KesRezultata(x)) && !File.Exists(KesStrana(x))).Select(x => (x.Hes, x.Sadrzaj)).ToList();
+            ocr.SledeciPdf = () => l;
+        }
+
+        private string KesStrana(Prilog p) => Path.Combine(kesFolder, p.Hes + "_strane_" + Prilog.Sha256(Encoding.UTF8.GetBytes(VerzijaTeksta + cfg.OcrJezici + "|" + cfg.OcrDodatniJezici + cfg.OcrMinPouzdanostReci)).Substring(0, 8) + ".json");
+
+        private string KesRezultata(Prilog p) => Path.Combine(kesFolder, p.Hes + "_" + VerzijaCitaca + "_" + sablon.Hes + "_" + PodesavanjaKesa() + ".json");
 
         /// <summary>Ključ keša rezultata: verzija čitača, šabloni, OCR jezici i pragovi, MVID build-a, API i šifarnik stanica – svaka promena znači novo čitanje.</summary>
         internal string PodesavanjaKesa()
@@ -229,7 +241,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         {
             if (p.Strane != null) return p.Strane;
             List<Strana> strane = null;
-            var kesStrana = Path.Combine(kesFolder, p.Hes + "_strane_" + Prilog.Sha256(Encoding.UTF8.GetBytes(VerzijaTeksta + cfg.OcrJezici + "|" + cfg.OcrDodatniJezici + cfg.OcrMinPouzdanostReci)).Substring(0, 8) + ".json");
+            var kesStrana = KesStrana(p);
             if (!uvekOcr && File.Exists(kesStrana))
                 try { strane = Newtonsoft.Json.JsonConvert.DeserializeObject<List<Strana>>(File.ReadAllText(kesStrana, Encoding.UTF8)); } catch { strane = null; }
             // v2.8.4 (2): ugao okrenute strane iz keša – iscrtavanja (raster, kućice, PDF primer) okreću stranu isto kao pri OCR-u

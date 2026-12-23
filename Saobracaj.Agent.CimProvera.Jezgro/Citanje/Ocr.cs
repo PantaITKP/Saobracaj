@@ -114,17 +114,15 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                         if (!probe.Contains(180)) probe.Add(180);
                         if (polozena || Prosek(prvo) < 0.6) foreach (var u in new[] { 90, 270 }) if (!probe.Contains(u)) probe.Add(u);
                         var najbolje = prvo; var najboljiUgao = 0;
-                        List<Rec> Proba(int cw)
+                        foreach (var cw in probe)
                         {
                             using (var pix = Okreni(original, cw))
-                            using (var page = Engine().Process(pix, PageSegMode.SparseText)) return Reci(page, pix.Width, pix.Height);
-                        }
-                        var gotove = ProbeUParalelnom(slika, dpi, probe, Proba);
-                        for (var i = 0; i < probe.Count; i++)
-                        {
-                            var r = gotove?[i] ?? Proba(probe[i]);
-                            // okretanje se prihvata samo uz jasno bolje čitanje (bar 15 %)
-                            if (Ocena(r) > Ocena(najbolje) * 1.15 && Prosek(r) > Prosek(najbolje)) { najbolje = r; najboljiUgao = probe[i]; }
+                            using (var page = Engine().Process(pix, PageSegMode.SparseText))
+                            {
+                                var r = Reci(page, pix.Width, pix.Height);
+                                // okretanje se prihvata samo uz jasno bolje čitanje (bar 15 %)
+                                if (Ocena(r) > Ocena(najbolje) * 1.15 && Prosek(r) > Prosek(najbolje)) { najbolje = r; najboljiUgao = cw; }
+                            }
                         }
                         if (najboljiUgao != 0)
                         {
@@ -574,7 +572,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
 
         private Ocr pomocni;
         /// <summary>v3.8.1 (N64): druga mašina sa istim podešavanjima – samo za pomoćnu nit <see cref="PredOcr"/>; ostaje za sledeće priloge.</summary>
-        internal Ocr Pomocni() => pomocni ?? (pomocni = new Ocr(tessdata, jezici, minPouzdanostReci, string.Join("+", dodatni)) { KesFolder = KesFolder, jePomocni = true });
+        internal Ocr Pomocni() => pomocni ?? (pomocni = new Ocr(tessdata, jezici, minPouzdanostReci, string.Join("+", dodatni)) { KesFolder = KesFolder });
 
         /// <summary>
         /// v3.8.1 (N64): čitanje unapred – isti račun kao <see cref="Prepoznaj"/>, ali bez brojača, porekla i upisa u keš (to radi glavni tok kada stranu uzme,
@@ -597,52 +595,15 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             return null;
         }
 
-        private bool jePomocni;
+        /// <summary>v3.8.1 (N64): PDF prilozi maila koji tek dolaze na red (bez onih iz keša), redom – postavlja LokalniCitac pre svakog priloga; null = van obrade maila.</summary>
+        internal volatile Func<List<(string hes, byte[] pdf)>> SledeciPdf;
 
-        /// <summary>
-        /// v3.8.1 (N64, M10 – UID 4552: tri EUR.1 od jedne strane po 33 s): probe okretanja (180/90/270°) jedne strane dele glavna i pomoćna mašina. Odluka se
-        /// donosi posle, redom proba, kao i do sada. Samo kada pomoćna mašina ne čita unapred; null = redom, prazan član = probu radi glavni tok.
-        /// </summary>
-        private List<Rec>[] ProbeUParalelnom(byte[] slika, int dpi, List<int> probe, Func<int, List<Rec>> ovde)
-        {
-            if (jePomocni || Pred != null || PdfStrane.OcrRadnika < 2 || probe.Count < 2 || !PdfStrane.SmeUnapred) return null;
-            var rez = new List<Rec>[probe.Count]; var p = Pomocni(); int levo = 0, desno = probe.Count; var brava = new object();
-            int Uzmi(bool spreda) { lock (brava) return levo >= desno ? -1 : spreda ? levo++ : --desno; }
-            var nit = new System.Threading.Thread(() =>
-            {
-                try { for (int i; (i = Uzmi(false)) >= 0;) rez[i] = p.ProbaOkretanja(slika, dpi, probe[i]); }
-                catch { /* probu ponavlja glavni tok */ }
-            }) { IsBackground = true, Name = "OcrProba" };
-            nit.Start();
-            try { for (int i; (i = Uzmi(true)) >= 0;) rez[i] = ovde(probe[i]); }
-            finally { lock (brava) levo = desno; nit.Join(); }
-            return rez;
-        }
-
-        [System.Runtime.ExceptionServices.HandleProcessCorruptedStateExceptions, System.Security.SecurityCritical]
-        private List<Rec> ProbaOkretanja(byte[] slika, int dpi, int cw)
-        {
-            Exception pad;
-            try { return ProbaOkretanja0(slika, dpi, cw); }
-            catch (AccessViolationException ex) { pad = ex; }
-            catch (System.Runtime.InteropServices.SEHException ex) { pad = ex; }
-            Pad(pad);
-            return null;
-        }
-
-        private List<Rec> ProbaOkretanja0(byte[] slika, int dpi, int cw)
-        {
-            lock (sync)
-                using (var original = Pix.LoadFromMemory(slika))
-                {
-                    if (original.XRes <= 1) { original.XRes = Math.Max(150, Math.Min(dpi, 600)); original.YRes = original.XRes; }
-                    using (var pix = Okreni(original, cw))
-                    using (var page = Engine().Process(pix, PageSegMode.SparseText)) return Reci(page, pix.Width, pix.Height);
-                }
-        }
+        /// <summary>v3.8.1 (N64): kraj maila – pomoćna nit se zaustavlja (strana u radu se završava).</summary>
+        internal void KrajMaila() { SledeciPdf = null; var pred = Pred; Pred = null; pred?.Dispose(); }
 
         public void Dispose()
         {
+            KrajMaila();
             pomocni?.Dispose();
             engine?.Dispose();
             osd?.Dispose();

@@ -111,6 +111,57 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.AreEqual(Citaj(1), dva);
         }
 
+        /// <summary>N64: pomoćna nit posle strana tekućeg priloga čita sledeći; glavni tok ga preuzima gotovog, a nijedna slika se ne čita dvaput.</summary>
+        [TestMethod, TestCategory("V381")]
+        public void N64_sledeci_prilog_se_cita_unapred_i_preuzima()
+        {
+            var procitano = new System.Collections.Concurrent.ConcurrentDictionary<string, int>();
+            List<Rec> Racun(byte[] b, int dpi, out string n, out int u) { n = ""; u = 0; procitano.AddOrUpdate(System.Text.Encoding.ASCII.GetString(b), 1, (k, v) => v + 1); System.Threading.Thread.Sleep(5); return new List<Rec> { new Rec { T = "x" } }; }
+            byte[] Slika(string pr, int s) => System.Text.Encoding.ASCII.GetBytes(pr + s);
+            PredOcr.Strana Rad(string pr) => (p, s, ocr) => p.Uradi(Slika(pr, s), 300, ocr);
+            using (var p = new PredOcr(3, Rad("A"), Racun, () => (Rad("A"), Racun, null), () => false, null, "A",
+                poznati => new[] { "A", "B", "C" }.Where(x => !poznati.Contains(x)).Select(x => new PredOcr.Prilog { Id = x, Poslednja = 4, Rad = Rad(x) }).FirstOrDefault()).Pokreni())
+            {
+                for (var s = 1; s <= 3; s++) p.NaStrani(s);
+                p.Zavrsi();
+                Assert.IsNull(p.TekuciId);
+                Assert.IsTrue(System.Threading.SpinWait.SpinUntil(() => procitano.Count(k => k.Key[0] != 'A') == 8, 5000), "oba naredna priloga pročitana dok glavni tok ne radi OCR");
+                p.Nastavi("B", 4, Rad("B"));
+                for (var s = 1; s <= 4; s++) { p.NaStrani(s); Assert.IsTrue(p.Uzmi(Slika("B", s), 300, out _, out _, out _), "B" + s); }
+            }
+            Assert.IsTrue(procitano.Values.All(v => v == 1), string.Join(",", procitano.Select(k => k.Key + "=" + k.Value)));
+        }
+
+        /// <summary>N64: tri prava skena u jednom „mailu“ – isto sa 1 i 2 radnika (CIMPROVERA_PRED_OCR_PDFS, razdvojeno sa |).</summary>
+        [TestMethod, TestCategory("V381")]
+        public void N64_pravi_mail_vise_skenova_isto_kao_redom()
+        {
+            var pdf = (Environment.GetEnvironmentVariable("CIMPROVERA_PRED_OCR_PDFS") ?? "").Split('|').Where(File.Exists).Select(File.ReadAllBytes).ToList();
+            if (pdf.Count < 2) Assert.Inconclusive("nema CIMPROVERA_PRED_OCR_PDFS");
+            var cfg = RegresijaTests.Cfg(Path.Combine(Path.GetTempPath(), "CimProveraTest", "stanje"));
+            string Citaj(int radnika)
+            {
+                var kes = Path.Combine(Path.GetTempPath(), "predocr_" + Guid.NewGuid().ToString("N"));
+                var pre = PdfStrane.OcrRadnika; PdfStrane.OcrRadnika = radnika;
+                try
+                {
+                    using (var o = new Ocr(cfg.TessdataFolder, cfg.OcrJezici, cfg.OcrMinPouzdanostReci, cfg.OcrDodatniJezici) { KesFolder = kes })
+                    {
+                        var sw = Stopwatch.StartNew();
+                        var l = pdf.Select(b => (Saobracaj.Agent.CimProvera.Prilozi.Prilog.Sha256(b), b)).ToList();
+                        o.SledeciPdf = () => l;
+                        var str = pdf.Select(b => PdfStrane.Procitaj(b, o)).ToList();
+                        o.KrajMaila();
+                        Console.WriteLine(radnika + " radnik(a): " + sw.Elapsed.TotalSeconds.ToString("0.0") + " s");
+                        return Newtonsoft.Json.JsonConvert.SerializeObject(str);
+                    }
+                }
+                finally { PdfStrane.OcrRadnika = pre; try { Directory.Delete(kes, true); } catch { } }
+            }
+            var dva = Citaj(2);
+            Assert.AreEqual(Citaj(1), dva);
+        }
+
         // ---------- N61 / B1: neto kola nije tara ----------
 
         private const string WagenlisteKragujevac2 = "Nr.   Wagen   Axles   Bezeichnung des Gutes - Description of the good   Masse Ladung   Besonderheiten\n12   RID   Tara (Wg)   Brutto (Wg)\n"

@@ -20,7 +20,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         {
             List<Strana> rez;
             try { rez = ProcitajTekst(pdf, ocr, maxStrana, uvekOcr, brojSidara, izWorda); }
-            finally { if (ocr?.Pred != null) { var pred = ocr.Pred; ocr.Pred = null; pred.Dispose(); } }   // v3.8.1 (N64)
+            finally { if (ocr?.Pred != null) { if (ocr.SledeciPdf != null) ocr.Pred.Zavrsi(); else ocr.KrajMaila(); } }   // v3.8.1 (N64) – u obradi maila pomoćna nit nastavlja sa sledećim prilozima
             // Slika strane (linije okvira, kućice, prazne rubrike) samo za strane koje liče na tovarni list (Word: uvek).
             foreach (var s in rez)
                 if (izWorda || trebaSlika != null && trebaSlika(s.Reci))
@@ -345,24 +345,26 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         /// v3.8.1 (N64): slike strane koje će glavni tok verovatno tražiti (brzo čitanje 110 dpi, pa pun OCR kada strana liči na list, spisak, CIT 7 ili najavu, ili
         /// je uz list na prvoj strani). Pogrešna procena samo troši vreme – odluku donosi glavni tok u <see cref="ProcitajTekst"/>.
         /// </summary>
-        private static void StranaUnapred(PredOcr p, int broj, PredOcr.Citanje ocr, byte[] pdf, PdfDocument doc, int ukupno)
+        private static void StranaUnapred(PredOcr p, int broj, PredOcr.Citanje ocr, byte[] pdf, PdfDocument doc, int ukupno, string id)
         {
             var page = doc.GetPage(broj);
             var slika = VelikaSlika(page, page.Width, page.Height);
             if (slika == null) return;
             // strana sa slojem teksta (skener ili PDF) – glavni tok odlučuje po tekstu (kopija, prateća strana, tekst ima prednost)
             if (page.GetWords().Count(x => !string.IsNullOrWhiteSpace(x.Text)) >= 20) return;
-            if (ukupno >= 5)
+            if (ukupno >= 5 && broj >= 2)
             {
                 var brzo = p.Uradi(PdfCrtac.StranaUPng(pdf, broj, 110), 110, ocr);
                 if (brzo == null) return;
-                if (!LiciNaListIliSpisak(brzo, null) && !LiciNaCit7IliNajavu(brzo) && brzo.Count >= 30 && (LiciNaCarinskuIliT1(brzo) || p.PrvaJeList != true)) return;
+                if (!LiciNaListIliSpisak(brzo, null) && !LiciNaCit7IliNajavu(brzo) && brzo.Count >= 30 && (LiciNaCarinskuIliT1(brzo) || p.PrvaJeList(id) != true)) return;
             }
             if (SlikaBajtovi(slika, out var bajtovi))
             {
                 var dpi = DpiSlike(slika);
                 var ocrSlika = SvediVeliku(bajtovi, slika.WidthInSamples, slika.HeightInSamples, ref dpi);
-                if (p.Uradi(ocrSlika, dpi, ocr)?.Count > 0) return;
+                var reci = p.Uradi(ocrSlika, dpi, ocr);
+                if (broj == 1 && reci?.Count > 0) p.PostaviPrvaJeList(id, LiciNaListIliSpisak(reci, null) || LiciNaCit7IliNajavu(reci) || LiciNaCarinskuIliT1(reci));
+                if (reci?.Count > 0) return;
             }
             p.Uradi(PdfCrtac.StranaUPng(pdf, broj), 300, ocr);
         }
@@ -371,21 +373,36 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         internal static bool SmeUnapred { get { try { using (var pr = System.Diagnostics.Process.GetCurrentProcess()) return pr.PrivateMemorySize64 <= PredOcrGranicaBajtova; } catch { return true; } } }
 
         /// <summary>v3.8.1 (N64): čitanje strana unapred za sken sa bar 3 strane; null = redom (1 radnik, Word, uvekOcr).</summary>
-        private static PredOcr PokreniPred(byte[] pdf, PdfDocument doc, Ocr ocr, int maxStrana)
+        private static PredOcr PokreniPred(byte[] pdf, PdfDocument doc, Ocr ocr, int maxStrana, string id)
         {
             var ukupno = doc.NumberOfPages;
             var poslednja = Math.Min(ukupno, maxStrana);
-            if (OcrRadnika < 2 || poslednja < 3) return null;
+            var sledeci = ocr.SledeciPdf;
+            if (OcrRadnika < 2 || (poslednja < 3 && !(sledeci?.Invoke().Count > 0))) return null;
             var rok = Rok;   // [ThreadStatic] – pomoćna nit ima kopiju
             bool Stani()
             {
                 return rok.HasValue && DateTime.Now > rok.Value;
             }
-            return new PredOcr(poslednja, (p, s, c) => StranaUnapred(p, s, c, pdf, doc, ukupno), ocr.PrepoznajUnapred, () =>
+            return new PredOcr(poslednja, (p, s, c) => StranaUnapred(p, s, c, pdf, doc, ukupno, id), ocr.PrepoznajUnapred, () =>
             {
                 var svoj = PdfDocument.Open(pdf, new ParsingOptions { UseLenientParsing = true, SkipMissingFonts = true });
-                return ((p, s, c) => StranaUnapred(p, s, c, pdf, svoj, ukupno), ocr.Pomocni().PrepoznajUnapred, svoj);
-            }, Stani, () => !SmeUnapred).Pokreni();
+                return ((p, s, c) => StranaUnapred(p, s, c, pdf, svoj, ukupno, id), ocr.Pomocni().PrepoznajUnapred, svoj);
+            }, Stani, () => !SmeUnapred, id, sledeci == null ? (Func<ICollection<string>, PredOcr.Prilog>)null : poznati =>
+            {
+                foreach (var (k, b) in ocr.SledeciPdf?.Invoke() ?? new List<(string, byte[])>())
+                {
+                    if (poznati.Contains(k)) continue;
+                    try
+                    {
+                        var d = PdfDocument.Open(b, new ParsingOptions { UseLenientParsing = true, SkipMissingFonts = true });
+                        var n = d.NumberOfPages;
+                        return new PredOcr.Prilog { Id = k, Poslednja = Math.Min(n, maxStrana), Resurs = d, Rad = (p, s, c) => StranaUnapred(p, s, c, b, d, n, k) };
+                    }
+                    catch { return new PredOcr.Prilog { Id = k, Poslednja = 0, Rad = (p, s, c) => { } }; }
+                }
+                return null;
+            }).Pokreni();
         }
 
         private static List<Strana> ProcitajTekst(byte[] pdf, Ocr ocr, int maxStrana, bool uvekOcr, Func<IEnumerable<Rec>, int> brojSidara, bool izWorda = false)
@@ -413,6 +430,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                 // v3.3.0 (D4, UID 1647 – 120 strana, pročitano 60): tekst PDF-a se čita sa svih strana (jeftino, do 400); OCR (skup) samo do maxStrana –
                 // strana bez teksta posle toga se ne čita (u napomeni strane i logu)
                 var ukupnoStrana = doc.NumberOfPages;
+                string idPriloga = null;   // v3.8.1 (N64)
                 foreach (var page in doc.GetPages().Take(Math.Max(maxStrana, MaxStranaTeksta)))
                 {
                     var s = new Strana { Broj = page.Number };
@@ -537,11 +555,13 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                     // v3.8.1 (N64): od prve strane skena ostale strane čita i pomoćna nit; strana koju ona već čita se sačeka (za to vreme glavni tok čita sledeću)
                     if (slika != null && ocr != null && !uvekOcr)
                     {
-                        if (ocr.Pred == null && page.Number < Math.Min(ukupnoStrana, maxStrana) - 1) ocr.Pred = PokreniPred(pdf, doc, ocr, maxStrana);
+                        idPriloga = idPriloga ?? Prilozi.Prilog.Sha256(pdf);
+                        if (ocr.Pred == null && (page.Number < Math.Min(ukupnoStrana, maxStrana) - 1 || ocr.SledeciPdf != null)) ocr.Pred = PokreniPred(pdf, doc, ocr, maxStrana, idPriloga);
                         if (ocr.Pred != null)
                         {
-                            if (ocr.Pred.PrvaJeList == null && rez.FirstOrDefault(x => x.Broj == 1) is Strana p1)
-                                ocr.Pred.PrvaJeList = p1.Reci.Count == 0 || LiciNaListIliSpisak(p1.Reci, brojSidara) || LiciNaCit7IliNajavu(p1.Reci) || LiciNaCarinskuIliT1(p1.Reci);
+                            if (ocr.Pred.TekuciId != idPriloga) ocr.Pred.Nastavi(idPriloga, Math.Min(ukupnoStrana, maxStrana), (p, x, c) => StranaUnapred(p, x, c, pdf, doc, ukupnoStrana, idPriloga));
+                            if (rez.FirstOrDefault(x => x.Broj == 1) is Strana p1)
+                                ocr.Pred.PostaviPrvaJeList(idPriloga, p1.Reci.Count == 0 || LiciNaListIliSpisak(p1.Reci, brojSidara) || LiciNaCit7IliNajavu(p1.Reci) || LiciNaCarinskuIliT1(p1.Reci));
                             ocr.Pred.NaStrani(page.Number);
                         }
                     }

@@ -83,8 +83,10 @@ namespace Saobracaj.Agent.CimProvera
                 return ImeTovarnog.IsMatch(System.IO.Path.GetFileNameWithoutExtension(x.Naziv) ?? "") || Regex.IsMatch(x.Naziv ?? "", @"(?i)cim|cuv|cit ?23|spisak|wagon|teretnic|k-?200|kol-?65") ? 1 : 2;
             }
             // Isti fajl dvaput u mailu (npr. i u ZIP-u i kao prilog) čita se jednom.
-            foreach (var f in fajlovi.GroupBy(x => x.Hes).Select(g => g.First()).Select((x, i) => (x, i)).OrderBy(x => RedCitanja(x.x)).ThenBy(x => x.i).Select(x => x.x))
+            var redom = fajlovi.GroupBy(x => x.Hes).Select(g => g.First()).Select((x, i) => (x, i)).OrderBy(x => RedCitanja(x.x)).ThenBy(x => x.i).Select(x => x.x).ToList();
+            foreach (var f in redom)
             {
+                lc?.PostaviSledece(redom.SkipWhile(x => x != f).ToList());   // v3.8.1 (N64)
                 var pre = dokumenti.Count;
                 if (sat.Elapsed.TotalMinutes > MaxMinutaPoMailu && f.Vrsta != VrstaPriloga.Excel && f.Vrsta != VrstaPriloga.Word)
                 {
@@ -236,7 +238,7 @@ namespace Saobracaj.Agent.CimProvera
                 }
             }
             foreach (var n in ishod.Neprepoznati.Where(n => !fajlovi.Any(f => f.Naziv == n))) ishod.OpisPriloga.Add(System.IO.Path.GetFileName(n) + " – nije prepoznat");
-            } finally { PdfStrane.Rok = null; }
+            } finally { lc?.PostaviSledece(null); PdfStrane.Rok = null; }
 
             ApiOdbaceneStrane(odbacene, dokumenti, ishod, NaslovMaila, TeloMaila, log);
 

@@ -6,7 +6,7 @@ using System.Threading;
 namespace Saobracaj.Agent.CimProvera.Citanje
 {
     /// <summary>
-    /// v3.8.1 (N64, odluka A1 – UID 4466: 16 TCDD listova redom ~870 s): paralelni OCR strana istog priloga sa 2 radnika – pomoćna nit (svoja Tesseract
+    /// v3.8.1 (N64, odluka A1 – UID 4466: 16 TCDD listova redom ~870 s): paralelni OCR strana sa 2 radnika – pomoćna nit (svoja Tesseract
     /// mašina) i glavni tok, koji dok čeka stranu u radu čita sledeću slobodnu. Ishod je isti kao redom (R6): glavni tok i dalje ide stranu po stranu i
     /// donosi sve odluke (brzo čitanje, kopije, carinske strane, keš); odavde uzima samo rezultat OCR-a TAČNO istih bajtova slike i istog dpi-ja, umesto
     /// da ga sam računa. Strana koju niko nije pročitao unapred, ili na kojoj je OCR pao, čita se kao do sada.
@@ -18,72 +18,153 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         /// <summary>Čitanje jedne strane unapred: za svaku sliku koja će biti potrebna poziva <see cref="Uradi"/>.</summary>
         internal delegate void Strana(PredOcr p, int strana, Citanje ocr);
 
+        /// <summary>Prilog koji pomoćna nit čita unapred (otvara ga ona, svoj PdfDocument).</summary>
+        internal sealed class Prilog { public string Id; public int Poslednja; public Strana Rad; public IDisposable Resurs; }
+
         private sealed class Rezultat { public List<Rec> Reci; public string Napomena; public int Ugao; }
         private enum Stanje { URadu, Gotova }
+        private sealed class Deo
+        {
+            public string Id; public int Poslednja, Tekuca; public Strana Rad; public IDisposable Resurs; public bool? Prva; public bool Napusten;
+            public readonly Dictionary<int, Stanje> Strane = new Dictionary<int, Stanje>();
+        }
 
         private readonly object brava = new object();
         private readonly Dictionary<string, Rezultat> rezultati = new Dictionary<string, Rezultat>(StringComparer.Ordinal);
-        private readonly Dictionary<int, Stanje> strane = new Dictionary<int, Stanje>();
-        private readonly int poslednja;
-        private readonly Strana radGlavni;
+        private readonly List<Deo> delovi = new List<Deo>();
         private readonly Citanje ocrGlavni;
         private readonly Func<bool> stani, pauza;
+        private readonly Func<ICollection<string>, Prilog> sledeci;
         private readonly Thread nit;
+        private Deo tekuci;
+        private Strana radGlavni;
         private bool kraj;
-        private int tekuca = 1;
 
         /// <summary>Broj slika koje je glavni tok uzeo gotove (log, test).</summary>
         public int Uzeto { get; private set; }
 
-        /// <summary>Prva strana je tovarni list / spisak / najava (null dok nije pročitana) – od toga zavisi da li prateće strane idu na pun OCR (v3.7.0 A3).</summary>
-        public bool? PrvaJeList { get { lock (brava) return prvaJeList; } set { lock (brava) prvaJeList = value; } }
-        private bool? prvaJeList;
+        /// <summary>Prilog koji glavni tok sada čita (null = nijedan, npr. dok klasifikuje strane).</summary>
+        public string TekuciId { get { lock (brava) return tekuci?.Id; } }
+
+        /// <summary>Prva strana priloga je tovarni list / spisak / najava (null dok nije pročitana) – od toga zavisi da li prateće strane idu na pun OCR (v3.7.0 A3).</summary>
+        public bool? PrvaJeList(string id) { lock (brava) return delovi.FirstOrDefault(d => d.Id == id)?.Prva; }
+        public void PostaviPrvaJeList(string id, bool v) { lock (brava) { var d = delovi.FirstOrDefault(x => x.Id == id); if (d != null && d.Prva == null) d.Prva = v; } }
 
         /// <param name="radPomocni">Pravi se u pomoćnoj niti (svoj PdfDocument i svoja OCR mašina – PdfPig i Tesseract mašina nisu za više niti).</param>
         /// <param name="stani">Rok obrade maila – posle toga se ništa ne čita unapred.</param>
         /// <param name="pauza">Zauzeta memorija – pomoćna nit čeka da se oslobodi, pa nastavlja (4466 „13+3.pdf“: jedna velika strana je gasila čitanje unapred za ostalih 84).</param>
-        public PredOcr(int poslednjaStrana, Strana radGlavni, Citanje ocrGlavni, Func<(Strana rad, Citanje ocr, IDisposable resurs)> radPomocni, Func<bool> stani, Func<bool> pauza = null)
+        /// <param name="sledeci">Sledeći prilog istog maila (dobija id-ove već poznatih): kada su strane tekućeg priloga gotove, a glavni tok klasifikuje ili čeka API,
+        /// pomoćna nit čita prilog koji dolazi. Null = samo ovaj prilog.</param>
+        public PredOcr(int poslednjaStrana, Strana radGlavni, Citanje ocrGlavni, Func<(Strana rad, Citanje ocr, IDisposable resurs)> radPomocni, Func<bool> stani, Func<bool> pauza = null,
+            string id = "", Func<ICollection<string>, Prilog> sledeci = null)
         {
-            poslednja = poslednjaStrana; this.radGlavni = radGlavni; this.ocrGlavni = ocrGlavni; this.stani = stani ?? (() => false); this.pauza = pauza ?? (() => false);
+            this.radGlavni = radGlavni; this.ocrGlavni = ocrGlavni; this.stani = stani ?? (() => false); this.pauza = pauza ?? (() => false); this.sledeci = sledeci;
+            var prvi = new Deo { Id = id, Poslednja = poslednjaStrana, Tekuca = 1 };
+            delovi.Add(prvi); tekuci = prvi;
             nit = new Thread(() =>
             {
-                IDisposable resurs = null;
                 try
                 {
-                    var (rad, ocr, res) = radPomocni(); resurs = res;
+                    var (rad, ocr, res) = radPomocni();
+                    lock (brava) { prvi.Rad = rad; prvi.Resurs = res; }
                     while (true)
                     {
-                        if (Sledeca(out var s)) { Procitaj(s, rad, ocr); continue; }
-                        if (this.stani() || !this.pauza()) break;
-                        lock (brava) { if (kraj || tekuca >= poslednja) break; Monitor.Wait(brava, 500); }
+                        Zatvori(false);
+                        if (SledecaPomocne(out var d, out var s)) { Procitaj(d, s, d.Rad, ocr); continue; }
+                        lock (brava) if (kraj) break;
+                        if (this.stani()) break;
+                        if (!this.pauza())
+                        {
+                            if (sledeci == null) break;
+                            if (Dodaj()) continue;
+                        }
+                        lock (brava) { if (kraj) break; Monitor.Wait(brava, 500); }
                     }
                 }
                 catch { /* bez pomoćne niti strane se čitaju redom */ }
-                finally { try { resurs?.Dispose(); } catch { } }
+                finally { Zatvori(true); }
             }) { IsBackground = true, Name = "PredOcr" };
         }
 
         public PredOcr Pokreni() { nit.Start(); return this; }
 
-        /// <summary>Sledeća slobodna strana ispred glavnog toka (redom).</summary>
-        private bool Sledeca(out int strana)
+        /// <summary>Pomoćna nit zatvara svoje dokumente (samo ona ih koristi).</summary>
+        private void Zatvori(bool sve)
         {
+            List<Deo> l;
+            lock (brava) l = delovi.Where(d => d.Resurs != null && (sve || d.Napusten)).ToList();
+            foreach (var d in l) { try { d.Resurs.Dispose(); } catch { } d.Resurs = null; }
+        }
+
+        private bool Dodaj()
+        {
+            List<string> poznati;
+            // prilog do koga je glavni tok stigao pre pomoćne niti (Rad == null) nije „poznat“ – pomoćna nit mu se pridružuje
+            lock (brava) poznati = delovi.Where(d => d.Rad != null || d.Napusten).Select(d => d.Id).ToList();
+            Prilog n;
+            try { n = sledeci(poznati); } catch { n = null; }
+            if (n == null) return false;
+            lock (brava)
+            {
+                var d = delovi.FirstOrDefault(x => x.Id == n.Id);
+                // glavni tok je u međuvremenu sam stigao do ovog priloga – pomoćna nit mu se pridružuje sa svojim dokumentom
+                if (d == null) delovi.Add(d = new Deo { Id = n.Id, Poslednja = n.Poslednja });
+                d.Rad = n.Rad; d.Resurs = n.Resurs;
+            }
+            return true;
+        }
+
+        /// <summary>Glavni tok počinje čitanje priloga (koji je pomoćna nit možda već počela).</summary>
+        public void Nastavi(string id, int poslednjaStrana, Strana radGlavni)
+        {
+            lock (brava)
+            {
+                if (tekuci != null && tekuci.Id != id) tekuci.Napusten = true;
+                this.radGlavni = radGlavni;
+                tekuci = delovi.FirstOrDefault(d => d.Id == id);
+                if (tekuci == null) delovi.Add(tekuci = new Deo { Id = id, Poslednja = poslednjaStrana });
+                tekuci.Napusten = false;
+                Monitor.PulseAll(brava);
+            }
+        }
+
+        /// <summary>Glavni tok je završio strane priloga – preostale strane tog priloga više nisu potrebne.</summary>
+        public void Zavrsi() { lock (brava) { if (tekuci != null) tekuci.Napusten = true; tekuci = null; Monitor.PulseAll(brava); } }
+
+        /// <summary>Sledeća slobodna strana tekućeg priloga ispred glavnog toka (redom).</summary>
+        private bool Slobodna(Deo d, out int strana)
+        {
+            for (strana = d.Tekuca + 1; strana <= d.Poslednja; strana++)
+                if (!d.Strane.ContainsKey(strana)) { d.Strane[strana] = Stanje.URadu; return true; }
             strana = 0;
+            return false;
+        }
+
+        private bool SledecaPomocne(out Deo deo, out int strana)
+        {
+            deo = null; strana = 0;
             if (stani() || pauza()) return false;
             lock (brava)
             {
                 if (kraj) return false;
-                for (var s = tekuca + 1; s <= poslednja; s++)
-                    if (!strane.ContainsKey(s)) { strane[s] = Stanje.URadu; strana = s; return true; }
+                foreach (var d in (tekuci != null ? new[] { tekuci } : new Deo[0]).Concat(delovi.Where(x => x != tekuci)))
+                    if (!d.Napusten && d.Rad != null && Slobodna(d, out strana)) { deo = d; return true; }
                 return false;
             }
         }
 
-        private void Procitaj(int strana, Strana rad, Citanje ocr)
+        private bool SledecaGlavnog(Deo d, out int strana)
+        {
+            strana = 0;
+            if (stani() || pauza()) return false;
+            lock (brava) return !kraj && Slobodna(d, out strana);
+        }
+
+        private void Procitaj(Deo d, int strana, Strana rad, Citanje ocr)
         {
             try { rad(this, strana, ocr); }
             catch { /* strana ostaje za glavni tok */ }
-            finally { lock (brava) { strane[strana] = Stanje.Gotova; Monitor.PulseAll(brava); } }
+            finally { lock (brava) { d.Strane[strana] = Stanje.Gotova; Monitor.PulseAll(brava); } }
         }
 
         /// <summary>OCR slike unapred (pomoćna nit, ili glavni tok dok čeka); vraća kopiju reči (za odluku da li strani treba pun OCR) ili null.</summary>
@@ -102,19 +183,22 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         /// </summary>
         public void NaStrani(int strana)
         {
+            Deo d;
+            lock (brava) d = tekuci;
+            if (d == null) return;
             while (true)
             {
                 lock (brava)
                 {
-                    tekuca = Math.Max(tekuca, strana);
-                    if (!strane.TryGetValue(strana, out var st)) { strane[strana] = Stanje.Gotova; return; }
+                    d.Tekuca = Math.Max(d.Tekuca, strana);
+                    if (!d.Strane.TryGetValue(strana, out var st)) { d.Strane[strana] = Stanje.Gotova; return; }
                     if (st == Stanje.Gotova) return;
                 }
-                if (Sledeca(out var druga)) { Procitaj(druga, radGlavni, ocrGlavni); continue; }
+                if (SledecaGlavnog(d, out var druga)) { Procitaj(d, druga, radGlavni, ocrGlavni); continue; }
                 // v3.8.1 (R-L657): pomoćna nit koja je nestala ne sme da zaustavi glavni tok – stranu tada čita on
                 lock (brava)
-                    while (strane[strana] == Stanje.URadu)
-                        if (!Monitor.Wait(brava, 1000) && !nit.IsAlive) strane[strana] = Stanje.Gotova;
+                    while (d.Strane[strana] == Stanje.URadu)
+                        if (!Monitor.Wait(brava, 1000) && !nit.IsAlive) d.Strane[strana] = Stanje.Gotova;
             }
         }
 
@@ -136,7 +220,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         private static string Kljuc(byte[] slika, int dpi) => Prilozi.Prilog.Sha256(slika) + "|" + dpi;
         private static List<Rec> Kopija(List<Rec> l) => l.Select(r => r.Kopija()).ToList();
 
-        /// <summary>Kraj priloga: strana u radu se završava (nativni poziv se ne prekida) da dva priloga nikad ne rade sa tri čitanja istovremeno.</summary>
+        /// <summary>Kraj maila (ili priloga kada se ne zna šta sledi): strana u radu se završava (nativni poziv se ne prekida) da dva priloga nikad ne rade sa tri čitanja istovremeno.</summary>
         public void Dispose()
         {
             lock (brava) { kraj = true; Monitor.PulseAll(brava); }
