@@ -322,5 +322,37 @@ namespace Saobracaj.Agent.CimProvera.Tests
             var c = CfgLive("Live", "firma.de", "neko@gmail.com"); c.UpozorenjaNa = "agenti@kprevoz.co.rs";
             CollectionAssert.AreEqual(new[] { "priprema@kprevoz.co.rs" }, c.PrimaociInterno());
         }
+
+        // ---------- B6 / M6: oznaka serije voza u naslovu (SURC015) ----------
+
+        [TestMethod, TestCategory("V381")]
+        public void B6_oznaka_serije_iz_naslova_samo_kada_je_jedina()
+        {
+            string O(string n) => Saobracaj.Agent.CimProvera.Baza.CekajuciDogadjajiNiti.OznakaSerije(n);
+            Assert.AreEqual("SURC015", O("RE: Aviso next Surcin Train (SURC015)"));
+            Assert.AreEqual("SURC015", O("RE: UPDATE / Gdynia Port - Surcin (Serbia) loaded train SURC 015"));
+            Assert.AreEqual("SURC016", O("AW: Gdynia Port - Surcin (Serbia) loaded train (SURC016) - Missing Customs Documents"));
+            // dva voza u naslovu – ne vezuje se
+            Assert.AreEqual("", O("RE: Aviso next Surcin Train (SURC 016) + empty train S15"));
+            Assert.AreEqual("", O("SURC015 / SURC016"));
+            // opšte reči, godina, datum, dužina, ID najave i oznake šatla nisu serija
+            foreach (var n in new[] { "Train 279", "Surcin 558m", "Zahtev za NT ID 1629 - PAPIR", "Dokumentacija za predaju ID 1675 Surčin - Subotica gr", "AVISO DBCRO - KP 11/12.12.2026",
+                                      "HER-SAD 92 / SAD-HER 93", "Najava voza 48080", "VAGON 123", "CDC V 30/2026 - CIM 6, Bor teretna", "" })
+                Assert.AreEqual("", O(n), n);
+        }
+
+        [TestMethod, TestCategory("V381")]
+        public void B6_cekajuci_dogadjaji_serije_idu_uz_posao_kasnijeg_maila_iste_serije()
+        {
+            var t0 = new DateTime(2026, 11, 30, 9, 0, 0);
+            Saobracaj.Agent.CimProvera.Baza.CekajuciDogadjajiNiti C(string naslov) => new Saobracaj.Agent.CimProvera.Baza.CekajuciDogadjajiNiti
+            { Ids = { 1 }, Nit = Saobracaj.Agent.CimProvera.Baza.UpisUBazu.NaslovNiti(naslov), Primljeno = t0, Izvor = "Agent", Oznaka = Saobracaj.Agent.CimProvera.Baza.CekajuciDogadjajiNiti.OznakaSerije(naslov) };
+            var l = new[] { C("RE: UPDATE / Gdynia Port - Surcin (Serbia) loaded train SURC 015"), C("Aviso next Surcin Train (SURC017)") };
+            List<Saobracaj.Agent.CimProvera.Baza.CekajuciDogadjajiNiti> Iz(string naslov, int dana) => Saobracaj.Agent.CimProvera.Baza.CekajuciDogadjajiNiti.IzNiti(l,
+                Saobracaj.Agent.CimProvera.Baza.UpisUBazu.NaslovNiti(naslov), "y@x", null, t0.AddDays(dana), "Agent", null, Saobracaj.Agent.CimProvera.Baza.CekajuciDogadjajiNiti.OznakaSerije(naslov));
+            Assert.AreSame(l[0], Iz("RE: Aviso next Surcin Train (SURC015)", 4).Single());
+            Assert.AreEqual(0, Iz("RE: Aviso next Surcin Train (SURC015)", 20).Count, "van 14 dana");
+            Assert.AreEqual(0, Iz("Zahtev za NT ID 1629 - PAPIR", 1).Count);
+        }
     }
 }

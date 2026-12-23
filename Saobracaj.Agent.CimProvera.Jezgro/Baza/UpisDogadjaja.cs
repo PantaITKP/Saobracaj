@@ -174,6 +174,19 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 }
             }
 
+            // (3b) v3.8.1 (B6, M6 – SURC015/016): oznaka serije voza u naslovu maila je u naslovu maila sa dokumentima posla („Aviso next Surcin Train (SURC015)“ nosi
+            // CUV posla 2612), poslednjih 45 dana; veza samo kada je takav posao tačno jedan
+            var serija = CekajuciDogadjajiNiti.OznakaSerije(m.Naslov);
+            if (serija.Length > 0)
+            {
+                var ids = new List<int>();
+                using (var cmd = Komanda("SELECT DISTINCT JobID, ISNULL(Naslov, '') FROM planiranje.tmpDokument WHERE JobID IS NOT NULL AND Primljeno >= DATEADD(day, -45, @t) AND Primljeno <= DATEADD(day, 1, @t)" + Iz(), "@t", m.Primljeno))
+                using (var rd = cmd.ExecuteReader())
+                    while (rd.Read()) if (CekajuciDogadjajiNiti.OznakaSerije(rd.GetString(1)) == serija) ids.Add(rd.GetInt32(0));
+                var r = Jedan(ids.Distinct().ToList().Select(KorenPosla).Where(x => x > 0), "oznaka serije voza " + serija + " u naslovu dokumenata posla");
+                if (r.id.HasValue) return r;
+            }
+
             // (4) relacija iz naslova („Surčin – Alesd“, „Bor teretna - Subotica gr“) + datum ± 5 dana
             if (pk != null)
             {
