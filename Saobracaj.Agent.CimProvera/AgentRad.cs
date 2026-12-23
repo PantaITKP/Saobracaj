@@ -191,6 +191,9 @@ namespace Saobracaj.Agent.CimProvera
         private static string Regex(string s) => System.Text.RegularExpressions.Regex.Replace(s ?? "", @"\s+", " ").Trim();
 
         /// <summary>Verzija programa (csproj &lt;Version&gt;), npr. „2.8.1“.</summary>
+        /// <summary>v3.8.1 (C1): folder poslednjeg zlatnog skupa na serveru – &lt;koren agenta&gt;\Merenje\zlatni (isto kao --merenje).</summary>
+        internal static string ZlatniMerenja(AgentConfig cfg) => Path.Combine(Path.GetDirectoryName((cfg.StanjeFolder ?? "stanje").TrimEnd('\\', '/')) ?? AppDomain.CurrentDomain.BaseDirectory, "Merenje", "zlatni");
+
         internal static string VerzijaPrograma
         {
             get
@@ -444,8 +447,9 @@ namespace Saobracaj.Agent.CimProvera
                 {
                     var rezim = Prekidac.Vazeci(cfg, out _)?.ToString() ?? cfg.RezimTekst;
                     var tekst = DnevniSazetak.Sastavi(cfg.StanjeFolder, dan, rezim, Environment.MachineName, VerzijaPrograma);
+                    // v3.8.1 (C1): i uslovi za Live po danu (M7 iz Analize, lažne greške iz poslednjeg zlatnog skupa u <koren agenta>\Merenje\zlatni)
                     // v3.4.0 (F0.1): blok TAČNOST (M1–M6, M10; dan sažetka / od početka) – samo čitanje; greška merenja ne sprečava slanje sažetka
-                    try { tekst += Environment.NewLine + Merenje.BlokTacnost(cfg.Konekcija, cfg.LogFolder, dan, VerzijaPrograma); }
+                    try { tekst += Environment.NewLine + Merenje.BlokTacnost(cfg.Konekcija, cfg.LogFolder, dan, VerzijaPrograma, cfg.AnalizaFolder, Merenje.PoslednjiZlatni(new[] { ZlatniMerenja(cfg) })); }
                     catch (Exception ex)
                     {
                         tekst += Environment.NewLine + "TAČNOST: merenje nije urađeno (" + ex.GetType().Name + ": " + ex.Message + ")." + Environment.NewLine;

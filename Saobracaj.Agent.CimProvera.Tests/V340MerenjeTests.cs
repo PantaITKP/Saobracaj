@@ -174,7 +174,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
             r.Pokazatelji.Add(Merenje.IzZlatnog(null));
             var md = Merenje.Markdown(r);
             StringAssert.StartsWith(md, "# MERENJE – agent CimProvera");
-            StringAssert.Contains(md, "| # | pokazatelj | od početka | juče |");
+            StringAssert.Contains(md, "| # | pokazatelj | ceo period (od 25.11.) | novi (od 2026-12-23 04:14) | juče |");
             StringAssert.Contains(md, "| M1 | ručno izmenjeno (% upisanih) | 50.0 % |");
             StringAssert.Contains(md, "## M1 – polja upisana / prazna / ručno izmenjena");
             StringAssert.Contains(md, "| polje | ukupno | upisano | prazno | prazno po pravilu | prazno bez razloga (%) | ručno | % ručno |");
@@ -183,7 +183,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.AreEqual("–", Merenje.Broj(null, "broj")); Assert.AreEqual("12.5 s", Merenje.Broj(12.5, "s")); Assert.AreEqual("3", Merenje.Broj(3, "broj"));
 
             var t = Merenje.TekstTacnost(r);
-            StringAssert.StartsWith(t, "TAČNOST (merenje 2026-12-15; vrednost: juče / od početka):");
+            StringAssert.StartsWith(t, "TAČNOST (merenje 2026-12-15; vrednost: juče / novi od 2026-12-23 04:14 / ceo period):");
             StringAssert.Contains(t, "  M1 ");
             Assert.IsFalse(t.Contains("M9") || t.Contains("M11"), "blok TAČNOST ima samo M1–M6 i M10");
 

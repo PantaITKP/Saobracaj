@@ -185,5 +185,55 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.AreEqual("Bratislava Pálenisko", prvi.R16.Tekst);
             Assert.IsFalse(LokalniCitac.OpisPuta("Novi Sad ranžirna")); Assert.IsFalse(LokalniCitac.OpisPuta("Podgorica"));
         }
+
+        // ---------- C1 / C2.4: uslovi za Live i „novi poslovi“ ----------
+
+        private static Merenje.Podaci PodaciLive(DateTime ispravka, bool rucno, bool vezan)
+        {
+            var p = new Merenje.Podaci(); var nov = new DateTime(2026, 12, 24, 10, 0, 0); var star = new DateTime(2026, 12, 1);
+            p.Poslovi.Add(new Merenje.Posao { Id = 1, Kreirano = star }); p.Poslovi.Add(new Merenje.Posao { Id = 2, Kreirano = nov });
+            for (var i = 0; i < 10; i++) { p.Polja.Add(new Merenje.Polje { JobId = 1, Kolona = "K" + i, Rucno = true }); p.Polja.Add(new Merenje.Polje { JobId = 2, Kolona = "K" + i, Rucno = rucno && i == 0 }); }
+            p.Istorija.Add(new Merenje.Istorija { JobId = 1, Razlog = "ISPRAVKA", Napomena = "Ispravka 3.8.1", Vreme = ispravka });
+            for (var i = 0; i < 10; i++) { p.Dogadjaji.Add(new Merenje.Dogadjaj { JobId = i < 8 ? 1 : (int?)null, Tip = "ETA", Kreirano = star }); p.Dogadjaji.Add(new Merenje.Dogadjaj { JobId = vezan || i < 5 ? 2 : (int?)null, Tip = "ETA", Kreirano = nov }); }
+            return p;
+        }
+        private static MerenjePokazatelj Zlatni(int lazne) => new MerenjePokazatelj { Oznaka = "M11" }.V("lažne greške (nalaz koji ne sme da postoji, a postoji)", lazne, null);
+
+        [TestMethod, TestCategory("V381")]
+        public void C1_live_ispunjeno_tek_posle_14_punih_dana_i_svih_uslova()
+        {
+            var bez = new List<Merenje.Mail>(); var isp = new DateTime(2026, 12, 24, 1, 0, 0);
+            string Red(Merenje.Podaci p, List<Merenje.Mail> m, MerenjePokazatelj z, DateTime d) => Merenje.Live(p, m, z, d).Primeri.Single();
+            Assert.AreEqual("Live: ispunjeno", Red(PodaciLive(isp, false, true), bez, Zlatni(0), new DateTime(2027, 1, 8)));
+            StringAssert.Contains(Red(PodaciLive(isp, false, true), bez, Zlatni(0), new DateTime(2027, 1, 7)), "(a) SQL ispravke 13 od 14 dana");
+            var r = Red(PodaciLive(isp, true, false), null, null, new DateTime(2027, 1, 8));
+            foreach (var x in new[] { "(b) ručne izmene 10.0 %", "(c) M6 ceo period 65.0 %, novi 50.0 %", "(d) M7 nema podataka", "(e) lažne greške nema podataka" }) StringAssert.Contains(r, x);
+            Assert.IsFalse(r.Contains("(a)"));
+            StringAssert.Contains(Red(PodaciLive(isp, false, true), bez, Zlatni(1), new DateTime(2027, 1, 8)), "(e) lažne greške 1");
+        }
+
+        [TestMethod, TestCategory("V381")]
+        public void C1_tabela_po_danu_od_16_12_i_blok_u_sazetku()
+        {
+            var l = Merenje.Live(PodaciLive(new DateTime(2026, 12, 24, 1, 0, 0), true, true), new List<Merenje.Mail>(), Zlatni(0), new DateTime(2026, 12, 25));
+            Assert.AreEqual(10, l.Tabela.Count); Assert.AreEqual("16.12.", l.Tabela[0][0]);
+            CollectionAssert.AreEqual(new[] { "24.12.", "1", "10.0 %", "0", "100.0 %", "0", "ne" }, l.Tabela.Single(x => x[0] == "24.12."));
+            var r = new RezultatMerenja { Juce = "2026-12-24" }; r.Pokazatelji.Add(l);
+            var t = Merenje.TekstTacnost(r);
+            StringAssert.Contains(t, "USLOVI ZA LIVE (po danu)"); StringAssert.Contains(t, "Live: nije – (a)");
+        }
+
+        [TestMethod, TestCategory("V381")]
+        public void C24_novi_poslovi_posebno_od_celog_perioda()
+        {
+            var p = PodaciLive(new DateTime(2026, 12, 24), true, false); var juce = new DateTime(2026, 12, 23);
+            var r = Merenje.SaNovim(Merenje.IzBaze(p, juce), Merenje.IzBaze(p, juce, Merenje.NoviOd));
+            var m6 = r.Single(x => x.Oznaka == "M6").Vrednosti.Single(v => v.Naziv == "vezani (%)");
+            Assert.AreEqual(65d, m6.OdPocetka); Assert.AreEqual(50d, m6.Novi);
+            var m1 = r.Single(x => x.Oznaka == "M1").Vrednosti.Single(v => v.Naziv == "ručno izmenjeno (% upisanih)");
+            Assert.AreEqual(55d, m1.OdPocetka); Assert.AreEqual(10d, m1.Novi);
+            // 23.12. pre 04:14 nije „novi“, tačno 04:14 jeste
+            Assert.AreEqual(new DateTime(2026, 12, 23, 4, 14, 0), Merenje.NoviOd);
+        }
     }
 }

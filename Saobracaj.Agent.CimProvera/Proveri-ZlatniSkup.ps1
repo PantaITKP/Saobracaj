@@ -164,14 +164,20 @@ $o = Oceni $cfg
 $rez = @($o.Rez); $palo = $o.Palo
 # v3.4.0 (F0.3): segmenti S1-S9 (<Skup>\segmenti\S*\ocekivano.json) nad istim izlazom - ulaze u merenje, ne odlucuju o postavljanju
 $segmenti = @()
+# v3.8.1 (C2.5): stavke "necitljivo i za coveka" (pregled originala) - segmenti\necitljivo.json {"S2": ["naziv stavke", ...]}; ocekivanja se ne menjaju
+$necSve = $null; $nf = Join-Path $Skup 'segmenti\necitljivo.json'
+if (Test-Path $nf) { $necSve = Get-Content $nf -Raw -Encoding UTF8 | ConvertFrom-Json }
 foreach ($sf in @(Get-ChildItem (Join-Path $Skup 'segmenti') -Directory -ErrorAction SilentlyContinue | Sort-Object Name)) {
     $f = Join-Path $sf.FullName 'ocekivano.json'
     if (-not (Test-Path $f)) { continue }
     $os = Oceni (Get-Content $f -Raw -Encoding UTF8 | ConvertFrom-Json)
     $sr = @($os.Rez)
     $stv = @((Get-Content $f -Raw -Encoding UTF8 | ConvertFrom-Json).poslovi)
+    $nec = @(); if ($necSve -and $necSve.($sf.Name)) { $nec = @($necSve.($sf.Name)) }
+    $cit = @($sr | Where-Object { $nec -notcontains $_.Stavka })
+    $pcit = $null; if ($necSve -and $cit.Count) { $pcit = [Math]::Round(100.0 * ($cit.Count - @($cit | Where-Object { $_.Ishod -eq 'PALO' }).Count) / $cit.Count, 1) }
     $segmenti += [pscustomobject]@{ segment = $sf.Name; stavki = $stv.Count; potvrdjeno = @($stv | Where-Object { $_.status -like 'potvr*' }).Count; provera = $sr.Count; palo = $os.Palo;
-                                    palo_potvrdjeno = @($sr | Where-Object { $_.Ishod -eq 'PALO' -and $_.Status -like 'potvr*' }).Count; prolaz_procenat = $(if ($sr.Count) { [Math]::Round(100.0 * ($sr.Count - $os.Palo) / $sr.Count, 1) } else { $null }) }
+                                    palo_potvrdjeno = @($sr | Where-Object { $_.Ishod -eq 'PALO' -and $_.Status -like 'potvr*' }).Count; prolaz_procenat = $(if ($sr.Count) { [Math]::Round(100.0 * ($sr.Count - $os.Palo) / $sr.Count, 1) } else { $null }); necitljivo = ($sr.Count - $cit.Count); prolaz_bez_necitljivih = $pcit }
     $sr | Export-Csv (Join-Path $izlaz ('zlatni_skup_' + $sf.Name + '.csv')) -NoTypeInformation -Delimiter ';' -Encoding UTF8
 }
 if ($segmenti.Count) { $segmenti | Format-Table -AutoSize | Out-String -Width 200 | Write-Host }

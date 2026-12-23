@@ -17,6 +17,8 @@ namespace Saobracaj.Agent.CimProvera
         [JsonProperty("naziv")] public string Naziv;
         [JsonProperty("od_pocetka")] public double? OdPocetka;
         [JsonProperty("juce")] public double? Juce;
+        /// <summary>v3.8.1 (C2.4): isti broj samo za poslove (događaje, mailove) od <see cref="Merenje.NoviOd"/>.</summary>
+        [JsonProperty("novi")] public double? Novi;
         /// <summary>„broj“, „%“, „s“.</summary>
         [JsonProperty("jedinica")] public string Jedinica = "broj";
     }
@@ -46,6 +48,7 @@ namespace Saobracaj.Agent.CimProvera
         [JsonProperty("server")] public string Server;
         [JsonProperty("koren")] public string Koren;
         [JsonProperty("juce")] public string Juce;
+        [JsonProperty("novi_od")] public string NoviOd = Merenje.NoviOd.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
         [JsonProperty("pokazatelji")] public List<MerenjePokazatelj> Pokazatelji = new List<MerenjePokazatelj>();
         [JsonProperty("greske")] public List<string> Greske = new List<string>();
     }
@@ -58,6 +61,8 @@ namespace Saobracaj.Agent.CimProvera
     internal static class Merenje
     {
         internal static readonly CultureInfo Ci = CultureInfo.InvariantCulture;
+        /// <summary>v3.8.1 (C2.4, odluka korisnika 23.12.): „novi poslovi“ = od postavljanja 3.8.0+c5409b3; uslovi za Live i ciljevi M4, M5, M9 važe za njih.</summary>
+        internal static readonly DateTime NoviOd = new DateTime(2026, 12, 23, 4, 14, 0);
         private const string Pripojen = "PRIPOJEN";
         private const double Prag = 0.8;           // ≥ 80 % istih kola (kao ParoviPoslova: isti / manji skup, najmanje 2 ista)
         private const int RazmakDuplikataDana = 45;
@@ -110,7 +115,7 @@ namespace Saobracaj.Agent.CimProvera
                 + " CASE WHEN p.Kandidati LIKE N'%predlog platioca%' OR p.Kandidati LIKE N'%kandidat%' OR p.Kandidati LIKE N'%(0.%' OR p.Kandidati LIKE N'% [01].[0-9][0-9];%' OR p.Kandidati LIKE N'% [01].[0-9][0-9]' THEN 1 ELSE 0 END"
                 + " FROM planiranje.tmpJobsPolje p WHERE p.JobID IS NOT NULL",
             "SELECT i.JobID, i.Razlog, LEFT(i.Napomena, 200), i.Izvor, i.Vreme FROM planiranje.tmpJobsIstorija i"
-                + " WHERE i.Razlog = 'RUCNO' OR i.Napomena LIKE N'%Ispravka%' OR i.Izvor LIKE 'Ispravka%'",
+                + " WHERE i.Razlog IN ('RUCNO', 'ISPRAVKA') OR i.Napomena LIKE N'%Ispravka%' OR i.Izvor LIKE 'Ispravka%'",
             "SELECT g.JobID, g.Tip, g.Kreirano FROM planiranje.tmpJobsDogadjaj g WHERE " + string.Format(Probni, "g"),
         };
 
@@ -180,8 +185,10 @@ namespace Saobracaj.Agent.CimProvera
             return IspravkaOstalo;
         }
 
-        internal static List<MerenjePokazatelj> IzBaze(Podaci p, DateTime juce)
+        /// <summary>Pokazatelji iz baze; kolona „juče“ je dan <paramref name="juce"/>, ili sve od <paramref name="odTrenutka"/> kada je zadat (v3.8.1, „novi“).</summary>
+        internal static List<MerenjePokazatelj> IzBaze(Podaci p, DateTime juce, DateTime? odTrenutka = null)
         {
+            bool Dan(DateTime? t, DateTime j) => odTrenutka.HasValue ? t.HasValue && t.Value >= odTrenutka.Value : Merenje.Dan(t, j);
             var rez = new List<MerenjePokazatelj>();
             var poslovi = p.Poslovi.ToDictionary(x => x.Id);
             var novi = new HashSet<int>(p.Poslovi.Where(x => Dan(x.Kreirano, juce)).Select(x => x.Id));
@@ -475,12 +482,14 @@ namespace Saobracaj.Agent.CimProvera
 
         private static int BezKlasa(IEnumerable<Mail> l) => l.Count(m => ImaIzvestaj(m) && !(KlaseMaila(m) is JArray k && k.Count > 0));
 
-        internal static List<MerenjePokazatelj> IzRezultata(IEnumerable<Mail> sviRedovi, DateTime juce)
+        internal static List<MerenjePokazatelj> IzRezultata(IEnumerable<Mail> sviRedovi, DateTime juce, DateTime? odTrenutka = null)
         {
+            var odDana = odTrenutka?.ToString("yyyy-MM-dd", Ci);
             // poslednji zapis po mailu (ponovljeni pokušaji se ne broje dvaput)
             var mailovi = sviRedovi.GroupBy(x => x.Kljuc).Select(g => g.Last()).ToList();
             var jd = juce.ToString("yyyy-MM-dd", Ci);
-            var mj = mailovi.Where(x => x.Dan == jd).ToList();
+            bool UDanu(Mail x) => odDana != null ? string.CompareOrdinal(x.Dan, odDana) >= 0 : x.Dan == jd;
+            var mj = mailovi.Where(UDanu).ToList();
             bool Sop(Mail m) => (string)m.O["status"] == "Preskoceno";
             int Odg(IEnumerable<Mail> l, string vrsta) => l.Sum(m => (m.O["odgovor"] as JArray ?? new JArray()).Count(x => (string)x["vrsta"] == vrsta));
             var m7 = new MerenjePokazatelj { Oznaka = "M7", Naziv = "izveštaji pošiljaocu; na dokumentu koji nije tovarni list", Izvor = "Analiza\\<datum>\\rezultati.jsonl",
@@ -497,17 +506,17 @@ namespace Saobracaj.Agent.CimProvera
             m7.Primeri.AddRange(NijeListM7(mj.Count > 0 ? mj : mailovi).Take(10).Select(m => "UID " + (string)m.O["poruka"]?["uid"] + " „" + (string)m.O["poruka"]?["naslov"] + "“"));
             m7.Kolone = new List<string> { "status maila", "od početka", "juče" };
             foreach (var g in mailovi.GroupBy(m => (string)m.O["status"] ?? "").OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal))
-                m7.Tabela.Add(new List<string> { g.Key, g.Count().ToString(Ci), g.Count(m => m.Dan == jd).ToString(Ci) });
+                m7.Tabela.Add(new List<string> { g.Key, g.Count().ToString(Ci), g.Count(UDanu).ToString(Ci) });
 
             var rucne = mailovi.Select(m => (m, r: RazlogRucne(m.O))).Where(x => x.r != null).ToList();
             var m8 = new MerenjePokazatelj { Oznaka = "M8", Naziv = "„ručna provera“ po razlogu", Izvor = "Analiza\\<datum>\\rezultati.jsonl",
                 Napomena = "mail sa statusom *RucnaProvera / Neprocitano* ili internom ručnom proverom; razlog redom: obrazac liči na CIM → nepročitan prilog → sken niske pouzdanosti → ostalo" };
-            m8.V("mailova sa ručnom proverom", rucne.Count, rucne.Count(x => x.m.Dan == jd))
-              .V("ručna provera (% mailova)", Pct(rucne.Count, mailovi.Count(m => !Sop(m))), Pct(rucne.Count(x => x.m.Dan == jd), mj.Count(m => !Sop(m))), "%");
+            m8.V("mailova sa ručnom proverom", rucne.Count, rucne.Count(x => UDanu(x.m)))
+              .V("ručna provera (% mailova)", Pct(rucne.Count, mailovi.Count(m => !Sop(m))), Pct(rucne.Count(x => UDanu(x.m)), mj.Count(m => !Sop(m))), "%");
             m8.Kolone = new List<string> { "razlog", "od početka", "juče" };
             foreach (var g in rucne.GroupBy(x => x.r).OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal))
-                m8.Tabela.Add(new List<string> { g.Key, g.Count().ToString(Ci), g.Count(x => x.m.Dan == jd).ToString(Ci) });
-            foreach (var x in rucne.Where(x => x.m.Dan == jd).Take(10))
+                m8.Tabela.Add(new List<string> { g.Key, g.Count().ToString(Ci), g.Count(x => UDanu(x.m)).ToString(Ci) });
+            foreach (var x in rucne.Where(x => UDanu(x.m)).Take(10))
                 m8.Primeri.Add("UID " + (string)x.m.O["poruka"]?["uid"] + " „" + (string)x.m.O["poruka"]?["naslov"] + "“: " + x.r);
             return new List<MerenjePokazatelj> { m7, m8 };
         }
@@ -553,18 +562,20 @@ namespace Saobracaj.Agent.CimProvera
             return s[Math.Max(0, Math.Min(s.Count - 1, i))];
         }
 
-        internal static MerenjePokazatelj IzLoga(List<Obrada> obrade, List<Dnevno> dani, DateTime juce)
+        internal static MerenjePokazatelj IzLoga(List<Obrada> obrade, List<Dnevno> dani, DateTime juce, DateTime? odTrenutka = null)
         {
+            var odDana = odTrenutka?.ToString("yyyy-MM-dd", Ci);
             var jd = juce.ToString("yyyy-MM-dd", Ci);
-            var oj = obrade.Where(x => x.Dan == jd).ToList();
+            bool UDanu(string d) => odDana != null ? string.CompareOrdinal(d, odDana) >= 0 : d == jd;
+            var oj = obrade.Where(x => UDanu(x.Dan)).ToList();
             double? Pr(List<Obrada> l) => l.Count == 0 ? (double?)null : Math.Round(l.Average(x => x.Sekundi), 1);
             double? P95(List<Obrada> l) => l.Count == 0 ? (double?)null : Percentil(l.Select(x => x.Sekundi), 0.95);
             double? Mx(List<Obrada> l) => l.Count == 0 ? (double?)null : l.Max(x => x.Sekundi);
-            var dj = dani.FirstOrDefault(x => x.Dan == jd);
+            var dj = dani.Where(x => UDanu(x.Dan)).ToList();
             var m10 = new MerenjePokazatelj { Oznaka = "M10", Naziv = "vreme obrade (prosek, p95, najduži mail), ERROR/WARN po danu", Izvor = "logs\\CimProvera-<yyyyMMdd>.log",
                 Napomena = "redovi „UID n: trajanje obrade …“; od početka = svi sačuvani logovi" + (dani.Count > 0 ? " (" + dani.First().Dan + " – " + dani.Last().Dan + ")" : "") };
             m10.V("obrađenih mailova (trajanje u logu)", obrade.Count, oj.Count).V("prosek", Pr(obrade), Pr(oj), "s").V("p95", P95(obrade), P95(oj), "s").V("najduži mail", Mx(obrade), Mx(oj), "s")
-               .V("ERROR", dani.Sum(x => x.Error), dj?.Error ?? 0).V("WARN", dani.Sum(x => x.Warn), dj?.Warn ?? 0);
+               .V("ERROR", dani.Sum(x => x.Error), dj.Sum(x => x.Error)).V("WARN", dani.Sum(x => x.Warn), dj.Sum(x => x.Warn));
             foreach (var (l, opis) in new[] { (obrade, "od početka"), (oj, "juče") })
                 if (l.Count > 0) { var x = l.OrderByDescending(o => o.Sekundi).First(); m10.Primeri.Add("najduži mail " + opis + ": UID " + x.Uid + " (" + x.Dan + ", " + x.Sekundi.ToString("0", Ci) + " s)"); }
             m10.Kolone = new List<string> { "dan", "mailova", "ERROR", "WARN" };
@@ -616,6 +627,9 @@ namespace Saobracaj.Agent.CimProvera
                 foreach (var x in seg)
                     m11.Tabela.Add(new List<string> { (string)x["segment"], (string)x["stavki"], (string)x["potvrdjeno"], (string)x["provera"], (string)x["palo"], (string)x["palo_potvrdjeno"],
                         x["prolaz_procenat"] == null || x["prolaz_procenat"].Type == JTokenType.Null ? "" : ((double)x["prolaz_procenat"]).ToString("0.0", Ci) });
+                // v3.8.1 (C2.5): segment bez stavki koje su nečitljive i za čoveka (segmenti\necitljivo.json – pregled originala)
+                foreach (var x in seg.Where(x => x["prolaz_bez_necitljivih"] != null && x["prolaz_bez_necitljivih"].Type != JTokenType.Null))
+                    m11.V((string)x["segment"] + " prošlo (%) bez nečitljivog i za čoveka (izuzeto " + ((string)x["necitljivo"] ?? "0") + ")", (double)x["prolaz_bez_necitljivih"], null, "%");
                 double sp = seg.Sum(x => (double?)x["provera"] ?? 0), pp = seg.Sum(x => (double?)x["palo"] ?? 0);
                 m11.V("segmenti: provera", sp, null).V("segmenti: palo", pp, null).V("segmenti: prošlo (%)", sp > 0 ? Pct(sp - pp, sp) : (double?)null, null, "%");
             }
@@ -698,14 +712,82 @@ namespace Saobracaj.Agent.CimProvera
                     foreach (var o in oznake) poOznaci[o] = new MerenjePokazatelj { Oznaka = o, Naziv = "(nije izmereno)", Izvor = izvor, NemaPodataka = true, Napomena = "greška: " + ex.Message };
                 }
             }
+            Podaci pod = null; List<Mail> mailovi = null;
             if (string.IsNullOrEmpty(konekcija))
                 foreach (var o in new[] { "M1", "M2", "M3", "M4", "M5", "M6", "M9" }) poOznaci[o] = new MerenjePokazatelj { Oznaka = o, Naziv = "(nije izmereno)", Izvor = "baza", NemaPodataka = true, Napomena = "nema konekcije" };
-            else Deo(new[] { "M1", "M2", "M3", "M4", "M5", "M6", "M9" }, "baza", () => IzBaze(Ucitaj(konekcija), juce));
-            Deo(new[] { "M7", "M8" }, "rezultati.jsonl", () => IzRezultata(RezultatiAnalize(analizaFolder).ToList(), juce));
-            Deo(new[] { "M10" }, "log", () => { var (o, d) = ParsirajLog(LinijeLogova(logFolder)); return new[] { IzLoga(o, d, juce) }; });
+            else Deo(new[] { "M1", "M2", "M3", "M4", "M5", "M6", "M9" }, "baza", () => { pod = Ucitaj(konekcija); return SaNovim(IzBaze(pod, juce), IzBaze(pod, juce, NoviOd)); });
+            Deo(new[] { "M7", "M8" }, "rezultati.jsonl", () => { mailovi = RezultatiAnalize(analizaFolder).ToList(); return SaNovim(IzRezultata(mailovi, juce), IzRezultata(mailovi, juce, NoviOd)); });
+            Deo(new[] { "M10" }, "log", () => { var (o, d) = ParsirajLog(LinijeLogova(logFolder)); return SaNovim(new List<MerenjePokazatelj> { IzLoga(o, d, juce) }, new List<MerenjePokazatelj> { IzLoga(o, d, juce, NoviOd) }); });
             Deo(new[] { "M11" }, "zlatni skup", () => new[] { IzZlatnog(zlatniJson) });
             r.Pokazatelji = Enumerable.Range(1, 11).Select(i => "M" + i).Where(poOznaci.ContainsKey).Select(o => poOznaci[o]).ToList();
+            Deo(new[] { UslovLive }, "uslov za Live", () => new[] { Live(pod, mailovi, poOznaci.TryGetValue("M11", out var m11) ? m11 : null, juce.AddDays(1)) });
+            r.Pokazatelji.Add(poOznaci[UslovLive]);
             return r;
+        }
+
+        /// <summary>v3.8.1 (C2.4): kolona „novi“ = kolona „juče“ istog računa nad periodom od <see cref="NoviOd"/>.</summary>
+        internal static List<MerenjePokazatelj> SaNovim(List<MerenjePokazatelj> ceo, List<MerenjePokazatelj> novi)
+        {
+            foreach (var p in ceo)
+            {
+                var n = novi.FirstOrDefault(x => x.Oznaka == p.Oznaka);
+                if (n != null) foreach (var v in p.Vrednosti) v.Novi = n.Vrednosti.FirstOrDefault(x => x.Naziv == v.Naziv)?.Juce;
+            }
+            return ceo;
+        }
+
+        // ------------------------------------------------------------------------------------------------ uslov za Live (v3.8.1, C1)
+
+        internal const string UslovLive = "LIVE";
+        internal const int LiveDanaBezIspravke = 14; internal const double LiveRucno = 5, LiveDogadjaji = 70;
+        private static readonly DateTime LiveOd = new DateTime(2026, 12, 16);
+        private static bool JeSqlIspravka(Istorija x) => x.Razlog == "ISPRAVKA" || (x.Izvor ?? "").IndexOf("Ispravka", StringComparison.OrdinalIgnoreCase) >= 0 || (x.Napomena ?? "").IndexOf("Ispravka", StringComparison.OrdinalIgnoreCase) >= 0 && x.Razlog != "RUCNO";
+
+        /// <summary>
+        /// v3.8.1 (C1, PLAN S10): uslovi za Live po danu od 16.12. i red „Live: ispunjeno / nije (koji uslov)“. (a) 14 punih dana bez SQL ispravke posla;
+        /// (b) ručno izmenjena polja &lt; 5 % upisanih polja novih poslova; (c) M6 ≥ 70 % (ceo period i novi događaji); (d) M7 = 0; (e) lažne greške = 0 (zlatni skup).
+        /// Podatak koji nije izmeren nije ispunjen uslov. Merenje ništa ne uključuje – prekidač Rezim menja samo korisnik.
+        /// </summary>
+        internal static MerenjePokazatelj Live(Podaci p, List<Mail> mailovi, MerenjePokazatelj m11, DateTime danas)
+        {
+            danas = danas.Date;
+            var l = new MerenjePokazatelj { Oznaka = UslovLive, Naziv = "uslovi za prelazak na Live", Izvor = "tmpJobsIstorija, tmpJobsPolje, tmpJobsDogadjaj, rezultati.jsonl, zlatni skup",
+                Napomena = "SQL ispravki = poslova sa ispravkom tog dana; ručno = ručno izmenjena / upisana polja poslova otvorenih tog dana; M6 = vezani događaji primljeni tog dana; lažne greške = poslednji zlatni skup" };
+            l.Kolone = new List<string> { "dan", "SQL ispravki", "ručne izmene (%)", "ručnih izmena", "M6 (%)", "M7", "ispunjeno tog dana" };
+            var isp = (p?.Istorija ?? new List<Istorija>()).Where(x => x.Vreme.HasValue && JeSqlIspravka(x)).ToList();
+            var posl = (p?.Poslovi ?? new List<Posao>()).ToDictionary(x => x.Id);
+            var polja = (p?.Polja ?? new List<Polje>()).Where(x => posl.ContainsKey(x.JobId) && !x.Prazno && !x.Kolona.StartsWith("TL:", StringComparison.Ordinal)).ToList();
+            var m = mailovi?.GroupBy(x => x.Kljuc).Select(g => g.Last()).ToList();
+            double? Rucno(Func<DateTime?, bool> u) { var x = polja.Where(f => u(posl[f.JobId].Kreirano)).ToList(); return x.Count == 0 ? (double?)null : Pct(x.Count(f => f.Rucno), x.Count); }
+            double? Vezani(Func<DateTime?, bool> u) { var x = (p?.Dogadjaji ?? new List<Dogadjaj>()).Where(d => u(d.Kreirano)).ToList(); return x.Count == 0 ? (double?)null : Pct(x.Count(d => d.JobId != null), x.Count); }
+            for (var d = LiveOd; d <= danas; d = d.AddDays(1))
+            {
+                var dan = d; bool U(DateTime? t) => Dan(t, dan);
+                var br = p == null ? (int?)null : isp.Where(x => U(x.Vreme)).Select(x => x.JobId ?? 0).Distinct().Count();
+                var ru = Rucno(U); var ve = Vezani(U); var m7 = m == null ? (int?)null : NijeListM7(m.Where(x => x.Dan == dan.ToString("yyyy-MM-dd", Ci))).Count;
+                var ok = br == 0 && !(ru >= LiveRucno) && !(ve < LiveDogadjaji) && m7 == 0;
+                l.Tabela.Add(new List<string> { d.ToString("dd.MM.", Ci), br?.ToString(Ci) ?? "–", Broj(ru, "%"), p == null ? "–" : p.Istorija.Count(x => x.Razlog == "RUCNO" && U(x.Vreme)).ToString(Ci), Broj(ve, "%"), m7?.ToString(Ci) ?? "–", ok ? "da" : "ne" });
+            }
+            bool Novi(DateTime? t) => t >= NoviOd;
+            var poslednja = isp.Count > 0 ? isp.Max(x => x.Vreme.Value).Date : (DateTime?)null;
+            var bez = p == null ? (double?)null : Math.Max(0, (danas - (poslednja ?? LiveOd.AddDays(-1))).Days - 1);   // punih dana posle dana poslednje ispravke
+            var rn = Rucno(Novi); var vs = Vezani(t => true); var vn = Vezani(Novi);
+            var m7n = m == null ? (double?)null : NijeListM7(m.Where(x => string.CompareOrdinal(x.Dan, NoviOd.ToString("yyyy-MM-dd", Ci)) >= 0)).Count;
+            var lazne = m11?.Vrednosti.FirstOrDefault(v => v.Naziv.StartsWith("lažne greške", StringComparison.Ordinal))?.OdPocetka;
+            l.Vrednosti.Add(new MerenjeVrednost { Naziv = "(a) dana bez SQL ispravke (uslov " + LiveDanaBezIspravke + ")", OdPocetka = bez, Novi = bez });
+            l.Vrednosti.Add(new MerenjeVrednost { Naziv = "(b) ručno izmenjena polja (uslov < 5 %, novi poslovi)", OdPocetka = Rucno(t => true), Novi = rn, Jedinica = "%" });
+            l.Vrednosti.Add(new MerenjeVrednost { Naziv = "(c) M6 vezani događaji (uslov ≥ 70 %)", OdPocetka = vs, Novi = vn, Jedinica = "%" });
+            l.Vrednosti.Add(new MerenjeVrednost { Naziv = "(d) M7 izveštaj na dokumentu koji nije tovarni list (uslov 0)", OdPocetka = m == null ? (double?)null : NijeListM7(m).Count, Novi = m7n });
+            l.Vrednosti.Add(new MerenjeVrednost { Naziv = "(e) lažne greške u zlatnom skupu (uslov 0)", OdPocetka = lazne, Novi = lazne });
+            var nije = new List<string>();
+            void Uslov(string o, bool ima, bool ok, string v) { if (!ima) nije.Add(o + " nema podataka"); else if (!ok) nije.Add(o + " " + v); }
+            Uslov("(a) SQL ispravke", bez.HasValue, bez >= LiveDanaBezIspravke, Broj(bez, "broj") + " od " + LiveDanaBezIspravke + " dana bez ispravke" + (poslednja.HasValue ? ", poslednja " + poslednja.Value.ToString("dd.MM.yyyy.", Ci) : ""));
+            Uslov("(b) ručne izmene", rn.HasValue, rn < LiveRucno, Broj(rn, "%"));
+            Uslov("(c) M6", vs.HasValue && vn.HasValue, vs >= LiveDogadjaji && vn >= LiveDogadjaji, "ceo period " + Broj(vs, "%") + ", novi " + Broj(vn, "%"));
+            Uslov("(d) M7", m7n.HasValue, m7n == 0, Broj(m7n, "broj"));
+            Uslov("(e) lažne greške", lazne.HasValue, lazne == 0, Broj(lazne, "broj"));
+            l.Primeri.Add(nije.Count == 0 ? "Live: ispunjeno" : "Live: nije – " + string.Join("; ", nije));
+            return l;
         }
 
         /// <summary>Upisuje MERENJE_&lt;yyyy-MM-dd&gt;.md i .json u folder (folder se pravi; ništa se ne briše). Vraća putanju .md.</summary>
@@ -742,12 +824,12 @@ namespace Saobracaj.Agent.CimProvera
             sb.AppendLine();
             sb.AppendLine("## Zbir");
             sb.AppendLine();
-            sb.AppendLine("| # | pokazatelj | od početka | juče |");
-            sb.AppendLine("|---|---|---|---|");
+            sb.AppendLine("| # | pokazatelj | ceo period (od 25.11.) | novi (od " + r.NoviOd + ") | juče |");
+            sb.AppendLine("|---|---|---|---|---|");
             foreach (var p in r.Pokazatelji)
             {
-                if (p.NemaPodataka) { sb.AppendLine("| " + p.Oznaka + " | " + Celija(p.Naziv) + " | " + Celija(p.Napomena) + " | – |"); continue; }
-                foreach (var v in p.Vrednosti) sb.AppendLine("| " + p.Oznaka + " | " + Celija(v.Naziv) + " | " + Broj(v.OdPocetka, v.Jedinica) + " | " + Broj(v.Juce, v.Jedinica) + " |");
+                if (p.NemaPodataka) { sb.AppendLine("| " + p.Oznaka + " | " + Celija(p.Naziv) + " | " + Celija(p.Napomena) + " | – | – |"); continue; }
+                foreach (var v in p.Vrednosti) sb.AppendLine("| " + p.Oznaka + " | " + Celija(v.Naziv) + " | " + Broj(v.OdPocetka, v.Jedinica) + " | " + Broj(v.Novi, v.Jedinica) + " | " + Broj(v.Juce, v.Jedinica) + " |");
             }
             foreach (var p in r.Pokazatelji)
             {
@@ -777,26 +859,41 @@ namespace Saobracaj.Agent.CimProvera
         internal static string TekstTacnost(RezultatMerenja r)
         {
             var sb = new StringBuilder();
-            sb.AppendLine("TAČNOST (merenje " + r.Juce + "; vrednost: juče / od početka):");
+            sb.AppendLine("TAČNOST (merenje " + r.Juce + "; vrednost: juče / novi od " + r.NoviOd + " / ceo period):");
             foreach (var p in r.Pokazatelji.Where(x => OznakeTacnosti.Contains(x.Oznaka)))
             {
                 if (p.NemaPodataka) { sb.AppendLine("  " + p.Oznaka + " " + p.Naziv + ": " + p.Napomena); continue; }
-                sb.AppendLine("  " + p.Oznaka + " " + string.Join("; ", p.Vrednosti.Select(v => v.Naziv + " " + Broj(v.Juce, v.Jedinica) + " / " + Broj(v.OdPocetka, v.Jedinica))));
+                sb.AppendLine("  " + p.Oznaka + " " + string.Join("; ", p.Vrednosti.Select(v => v.Naziv + " " + Broj(v.Juce, v.Jedinica) + " / " + Broj(v.Novi, v.Jedinica) + " / " + Broj(v.OdPocetka, v.Jedinica))));
+            }
+            // v3.8.1 (C1): uslovi za Live – tabela po danu i jedan red
+            if (r.Pokazatelji.FirstOrDefault(x => x.Oznaka == UslovLive) is MerenjePokazatelj live && !live.NemaPodataka)
+            {
+                sb.AppendLine("USLOVI ZA LIVE (po danu):");
+                sb.AppendLine("  " + string.Join(" | ", live.Kolone));
+                foreach (var red in live.Tabela) sb.AppendLine("  " + string.Join(" | ", red));
+                foreach (var x in live.Primeri) sb.AppendLine("  " + x);
             }
             if (r.Greske.Count > 0) sb.AppendLine("  greške merenja: " + string.Join("; ", r.Greske));
             return sb.ToString();
         }
 
         /// <summary>Blok TAČNOST za dnevni sažetak (samo baza i log; rezultati.jsonl i zlatni skup nisu potrebni).</summary>
-        internal static string BlokTacnost(string konekcija, string logFolder, DateTime juce, string program)
+        internal static string BlokTacnost(string konekcija, string logFolder, DateTime juce, string program, string analizaFolder = null, string zlatniJson = null)
         {
             var r = new RezultatMerenja { Vreme = DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss zzz", Ci), Program = program, Server = Environment.MachineName, Juce = juce.ToString("yyyy-MM-dd", Ci) };
+            Podaci pod = null; List<Mail> mailovi = null;
             if (string.IsNullOrEmpty(konekcija)) r.Greske.Add("nema konekcije");
             else
-                try { r.Pokazatelji.AddRange(IzBaze(Ucitaj(konekcija), juce).Where(x => OznakeTacnosti.Contains(x.Oznaka))); }
+                try { pod = Ucitaj(konekcija); r.Pokazatelji.AddRange(SaNovim(IzBaze(pod, juce), IzBaze(pod, juce, NoviOd)).Where(x => OznakeTacnosti.Contains(x.Oznaka))); }
                 catch (Exception ex) { r.Greske.Add("baza: " + ex.GetType().Name + ": " + ex.Message); }
-            try { var (o, d) = ParsirajLog(LinijeLogova(logFolder)); r.Pokazatelji.Add(IzLoga(o, d, juce)); }
+            try { var (o, d) = ParsirajLog(LinijeLogova(logFolder)); r.Pokazatelji.AddRange(SaNovim(new List<MerenjePokazatelj> { IzLoga(o, d, juce) }, new List<MerenjePokazatelj> { IzLoga(o, d, juce, NoviOd) })); }
             catch (Exception ex) { r.Greske.Add("log: " + ex.GetType().Name + ": " + ex.Message); }
+            try
+            {
+                if (!string.IsNullOrEmpty(analizaFolder)) mailovi = RezultatiAnalize(analizaFolder).ToList();
+                r.Pokazatelji.Add(Live(pod, mailovi, string.IsNullOrEmpty(zlatniJson) ? null : IzZlatnog(zlatniJson), juce.AddDays(1)));
+            }
+            catch (Exception ex) { r.Greske.Add("uslov za Live: " + ex.GetType().Name + ": " + ex.Message); }
             return TekstTacnost(r);
         }
     }
