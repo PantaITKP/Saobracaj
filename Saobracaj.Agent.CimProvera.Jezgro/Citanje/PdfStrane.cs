@@ -350,9 +350,12 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             var page = doc.GetPage(broj);
             var slika = VelikaSlika(page, page.Width, page.Height);
             if (slika == null) return;
-            // strana sa slojem teksta (skener ili PDF) – glavni tok odlučuje po tekstu (kopija, prateća strana, tekst ima prednost)
-            if (page.GetWords().Count(x => !string.IsNullOrWhiteSpace(x.Text)) >= 20) return;
-            if (ukupno >= 5 && broj >= 2)
+            // strana sa slojem teksta: vidljiv tekst PDF-a – odlučuje glavni tok; nevidljiv sloj skenera – glavni tok čita prvu stranu i strane skena sa listom punim OCR-om
+            // (4466 „13+3.pdf“ str. 1: 4120×5905 tačaka, 73 s), ostale samo razvrstava po sloju (v3.8.0 B4)
+            var reciStrane = page.GetWords().Where(x => !string.IsNullOrWhiteSpace(x.Text)).ToList();
+            var slojSkenera = reciStrane.Count >= 20;
+            if (slojSkenera && (VidljivTekst(page, reciStrane.Select(x => new Rec { T = x.Text.Trim() }).ToList()) || broj > 1 && ukupno >= 5 && p.PrvaJeList(id) != true)) return;
+            if (ukupno >= 5 && broj >= 2 && !slojSkenera)
             {
                 var brzo = p.Uradi(PdfCrtac.StranaUPng(pdf, broj, 110), 110, ocr);
                 if (brzo == null) return;
