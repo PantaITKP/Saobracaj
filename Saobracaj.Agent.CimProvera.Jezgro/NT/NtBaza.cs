@@ -60,7 +60,12 @@ namespace Saobracaj.Agent.CimProvera.NT
         public List<NtUpisPosiljke> Upisi(NtMailUlaz u)
         {
             var rez = new List<NtUpisPosiljke>();
-            foreach (var g in NtPosiljke.Grupisi(u))
+            // zbirni mail (više jedinica, bez NT-a) i dokumenti mail-a sa više NT-ova bez svog NT-a: samo u postojeće pošiljke po sadržaju
+            List<NtDokument> nerazvrstano;
+            List<List<NtDokument>> grupe;
+            if (NtPosiljke.Zbirni(u)) { grupe = new List<List<NtDokument>>(); nerazvrstano = u.Dokumenti.Where(d => d.Vrsta != NtVrsta.Mail).ToList(); }
+            else grupe = NtPosiljke.Grupisi(u, out nerazvrstano, false);
+            foreach (var g in grupe)
             {
                 // sam mail bez dokumenata (ispravka „HER-SAD 92“, UID 3393) samo dopunjuje postojeću pošiljku – ne otvara novu
                 var samoMail = !g.Any(d => d.Vrsta != NtVrsta.Mail);
@@ -70,6 +75,16 @@ namespace Saobracaj.Agent.CimProvera.NT
                 {
                     try { UpisiIspostave(r); }
                     catch (Exception ex) { warn("NT: šifarnik ispostava nije ažuriran (" + ex.Message + ")"); }
+                }
+            }
+            if (nerazvrstano.Count > 0)
+            {
+                // posle upisa grupa ovog maila (EX iz grupe već je u bazi), da bi i fakture mogle da nađu svoj EX
+                foreach (var r in UpisiPoSadrzaju(nerazvrstano))
+                {
+                    var isti = rez.FirstOrDefault(x => x.PosiljkaID == r.PosiljkaID);
+                    if (isti != null) rez.Remove(isti);
+                    rez.Add(r);
                 }
             }
             return rez;
@@ -207,7 +222,124 @@ namespace Saobracaj.Agent.CimProvera.NT
         {
             if (d.Vrsta == NtVrsta.Mail)
                 return postojeci.Any(x => x.Vrsta == NtVrsta.Mail && ((x.MessageID != null && x.MessageID == d.MessageID) || (x.UID == d.UID && x.NaslovMaila == d.NaslovMaila)));
-            return postojeci.Any(x => x.HashFajla != null && x.HashFajla == d.HashFajla && x.StranaOd == d.StranaOd);
+            if (postojeci.Any(x => x.HashFajla != null && x.HashFajla == d.HashFajla && x.StranaOd == d.StranaOd)) return true;
+            return IstiSadrzaj(postojeci, d);
+        }
+
+        /// <summary>Ista isprava u drugom fajlu (kopija, ponovo sačuvan PDF): EX iste MRN, faktura istog broja (ista strana), TCD / Ladeliste istog broja,
+        /// NT istog LRN-a i iste MRN. Bez ovoga kopija EX-a se sabira dvaput (koleta 2 × 1583, UID 3076 / 3313).</summary>
+        internal static bool IstiSadrzaj(IEnumerable<NtDokument> postojeci, NtDokument d)
+        {
+            Func<string, string> n = NtPosiljke.Norm;
+            switch (d.Vrsta)
+            {
+                case NtVrsta.EX:
+                    return !string.IsNullOrEmpty(d.MRN) && postojeci.Any(x => x.Vrsta == NtVrsta.EX && x.MRN == d.MRN);
+                case NtVrsta.Faktura:
+                    return n(d.Broj).Length >= 5 && postojeci.Any(x => x.Vrsta == NtVrsta.Faktura && n(x.Broj) == n(d.Broj) && x.StranaOd == d.StranaOd && x.Izgled == d.Izgled);
+                case NtVrsta.TCD:
+                case NtVrsta.Ladeliste:
+                    return n(d.Broj).Length >= 5 && postojeci.Any(x => x.Vrsta == d.Vrsta && n(x.Broj) == n(d.Broj));
+                case NtVrsta.NT:
+                    return !string.IsNullOrEmpty(d.LRN) && postojeci.Any(x => x.Vrsta == NtVrsta.NT && x.LRN == d.LRN && (x.MRN ?? "") == (d.MRN ?? ""));
+                default:
+                    return false;
+            }
+        }
+
+        // ---------- dokumenti bez svoje pošiljke (zbirni mail) ----------
+
+        /// <summary>
+        /// Svaki dokument ide u postojeću pošiljku po sadržaju (isti fajl, EX po MRN-u ili Ladeliste, faktura po broju / UCR-u / [N380] EX-a, Ladeliste po MRN-ovima,
+        /// NT po LRN-u); tačno jedna pošiljka, inače se ne upisuje (WARN). Nova pošiljka se ne otvara.
+        /// </summary>
+        private List<NtUpisPosiljke> UpisiPoSadrzaju(List<NtDokument> docs)
+        {
+            var cilj = new Dictionary<NtDokument, int>();
+            int bez = 0;
+            using (var t = k.BeginTransaction(IsolationLevel.ReadCommitted))
+            {
+                try
+                {
+                    foreach (var d in docs.Where(x => x.Vrsta != NtVrsta.Faktura).Concat(docs.Where(x => x.Vrsta == NtVrsta.Faktura)))
+                    {
+                        var ids = Kandidati(t, d);
+                        if (ids.Count == 0 && d.Vrsta == NtVrsta.Faktura)
+                        {
+                            // faktura uz EX istog maila (UCR ili [N380])
+                            var nb = NtPosiljke.Norm(d.Broj);
+                            ids = cilj.Where(c => c.Key.Vrsta == NtVrsta.EX && ((!string.IsNullOrEmpty(d.UCR) && c.Key.UCR == d.UCR) || (nb.Length >= 5 && c.Key.Fakture.Select(NtPosiljke.Norm).Contains(nb))))
+                                      .Select(c => c.Value).Distinct().ToList();
+                        }
+                        if (ids.Count == 1) cilj[d] = ids[0];
+                        else if (ids.Count == 0 && PoHesu(t, d)) { }   // isti fajl je već upisan – ništa
+                        else bez++;
+                    }
+                    t.Commit();
+                }
+                catch { try { t.Rollback(); } catch { } throw; }
+            }
+            if (bez > 0) warn("NT: " + bez + " dokumenata bez jednoznačne pošiljke (zbirni mail / više NT-ova) – nije upisano");
+            var rez = new List<NtUpisPosiljke>();
+            foreach (var grupa in cilj.GroupBy(c => c.Value))
+            {
+                using (var t = k.BeginTransaction(IsolationLevel.ReadCommitted))
+                {
+                    try
+                    {
+                        var r = new NtUpisPosiljke { PosiljkaID = grupa.Key };
+                        r.Kljuc = Skalar(t, "SELECT Kljuc FROM planiranje.tmpNTPosiljka WHERE ID = @p", "@p", grupa.Key) as string;
+                        var postojeci = Ucitaj(t, grupa.Key);
+                        foreach (var d in grupa.Select(x => x.Key))
+                        {
+                            if (Postoji(postojeci, d)) continue;
+                            d.ID = UpisiDokument(t, grupa.Key, d);
+                            postojeci.Add(d); r.NovihDokumenata++;
+                        }
+                        r.Dokumenti = postojeci;
+                        r.StaroOtisakCrvenih = Skalar(t, "SELECT OtisakCrvenih FROM planiranje.tmpNTPosiljka WHERE ID = @p", "@p", grupa.Key) as string;
+                        if (r.NovihDokumenata > 0) r.Rezultat = Preracunaj(t, grupa.Key, postojeci, true);
+                        r.Jedinica = Skalar(t, "SELECT Jedinica FROM planiranje.tmpNTPosiljka WHERE ID = @p", "@p", grupa.Key) as string;
+                        t.Commit();
+                        if (r.NovihDokumenata > 0) rez.Add(r);
+                    }
+                    catch { try { t.Rollback(); } catch { } throw; }
+                }
+            }
+            return rez;
+        }
+
+        private bool PoHesu(SqlTransaction t, NtDokument d) =>
+            d.HashFajla != null && Skalar(t, "SELECT TOP 1 1 FROM planiranje.tmpNTDokument d JOIN planiranje.tmpNTPosiljka p ON p.ID = d.PosiljkaID WHERE " + Bazen + " AND d.HashFajla = @h", "@h", d.HashFajla) != null;
+
+        private List<int> Kandidati(SqlTransaction t, NtDokument d)
+        {
+            var sel = "SELECT DISTINCT d.PosiljkaID FROM planiranje.tmpNTDokument d JOIN planiranje.tmpNTPosiljka p ON p.ID = d.PosiljkaID WHERE " + Bazen + " AND ";
+            var ids = new List<int>();
+            if (d.HashFajla != null) ids = Lista(t, sel + "d.HashFajla = @h", "@h", d.HashFajla);
+            if (ids.Count > 0) return ids.Count == 1 ? new List<int>() : ids;   // isti fajl je već upisan – ne dupliramo
+            switch (d.Vrsta)
+            {
+                case NtVrsta.EX:
+                    if (string.IsNullOrEmpty(d.MRN)) return ids;
+                    return Lista(t, sel + "((d.Vrsta = 'EX' AND d.MRN = @m) OR (d.Vrsta = 'LADELISTE' AND d.MrnSpisak LIKE '%' + @m + '%'))", "@m", d.MRN);
+                case NtVrsta.NT:
+                    if (string.IsNullOrEmpty(d.LRN)) return ids;
+                    return Lista(t, sel + "d.Vrsta = 'NT' AND d.LRN = @l", "@l", d.LRN);
+                case NtVrsta.Ladeliste:
+                    var mrn = d.MrnSpisak.Where(x => !string.IsNullOrEmpty(x)).Distinct().ToList();
+                    if (mrn.Count == 0) return ids;
+                    return Lista(t, sel + "d.Vrsta = 'EX' AND d.MRN IN (" + string.Join(",", mrn.Select((x, i) => "@m" + i)) + ")", mrn.SelectMany((x, i) => new object[] { "@m" + i, x }).ToArray());
+                case NtVrsta.Faktura:
+                    var b = (d.Broj ?? "").Trim();
+                    var uslovi = new List<string>(); var par = new List<object>();
+                    if (NtPosiljke.Norm(b).Length >= 5) { uslovi.Add("(d.Vrsta = 'FAKTURA' AND d.Broj = @b) OR (d.Vrsta IN ('EX','NT') AND d.Fakture LIKE '%' + @b + '%')"); par.Add("@b"); par.Add(b); }
+                    if (!string.IsNullOrEmpty(d.UCR)) { uslovi.Add("(d.Vrsta = 'EX' AND d.UCR = @u)"); par.Add("@u"); par.Add(d.UCR); }
+                    if (uslovi.Count == 0) return ids;
+                    return Lista(t, sel + "(" + string.Join(" OR ", uslovi) + ")", par.ToArray());
+                default:
+                    return ids;
+            }
         }
 
         // ---------- dokumenti ----------

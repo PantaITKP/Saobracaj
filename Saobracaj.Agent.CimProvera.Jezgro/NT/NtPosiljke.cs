@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Security.Cryptography;
@@ -17,9 +17,38 @@ namespace Saobracaj.Agent.CimProvera.NT
     {
         internal static string Norm(string s) => NtPoredjenje.Norm(s);
 
-        /// <summary>Grupe dokumenata maila – svaka grupa je jedna pošiljka (mail dokument ide u grupu čija je jedinica, ili u jedinu).</summary>
-        public static List<List<NtDokument>> Grupisi(NtMailUlaz u)
+        private static readonly Regex JedinicaRx = new Regex(@"\b(LKWA\d{7}|[A-Z]{3}U\s?\d{6}-?\d)\b", RegexOptions.Compiled);
+        private static readonly Regex PozicijaRx = new Regex(@"\b\d{4}/\d{3}/\d{4}/\d{3}\b", RegexOptions.Compiled);
+        private static readonly Regex CitatRx = new Regex(@"^\s*(>|From:|Von:|Od:|Sent:|Poslato:|Gesendet:|-{3,}\s*Original|_{5,})", RegexOptions.Multiline | RegexOptions.Compiled);
+
+        private static HashSet<string> Jedinice(string t) => new HashSet<string>(JedinicaRx.Matches(t ?? "").Cast<Match>().Select(m => Regex.Replace(m.Value, @"[\s-]", "")));
+        private static HashSet<string> Pozicije(string t) => new HashSet<string>(PozicijaRx.Matches(t ?? "").Cast<Match>().Select(m => m.Value));
+
+        /// <summary>
+        /// Zbirni mail (UID 2548 „Izrada NT-a za HER-SAD 87/ HER-SAD 89“, 3557 „Izrada NT-a za HER-SAD91“ – 10 jedinica): bez NT-a, a naslov ili tekst
+        /// pre citata navodi bar dve jedinice ili dve pozicije. Njegovi dokumenti se ne skupljaju u jednu pošiljku – idu samo u postojeće pošiljke po sadržaju.
+        /// Naslov sa tačno jednom jedinicom ili pozicijom nikad nije zbirni.
+        /// </summary>
+        public static bool Zbirni(NtMailUlaz u)
         {
+            if (u == null || u.Dokumenti.Any(d => d.Vrsta == NtVrsta.NT) || !u.Dokumenti.Any()) return false;
+            var nj = Jedinice(u.Naslov); var np = Pozicije(u.Naslov);
+            if (nj.Count == 1 || np.Count == 1) return false;
+            if (nj.Count >= 2 || np.Count >= 2) return true;
+            var tekst = u.Tekst ?? "";
+            var c = CitatRx.Match(tekst);
+            if (c.Success) tekst = tekst.Substring(0, c.Index);
+            return Jedinice(tekst).Count >= 2 || Pozicije(tekst).Count >= 2;
+        }
+
+        /// <summary>Grupe dokumenata maila – svaka grupa je jedna pošiljka (mail dokument ide u grupu čija je jedinica, ili u jedinu).</summary>
+        public static List<List<NtDokument>> Grupisi(NtMailUlaz u) => Grupisi(u, out _, true);
+
+        /// <summary>Kao <see cref="Grupisi(NtMailUlaz)"/>; dokumenti mail-a sa više NT-ova koji ne pripadaju nijednom NT-u idu u <paramref name="nerazvrstano"/>
+        /// (kada <paramref name="ostaloKaoGrupa"/> = false) – upisuju se samo u postojeće pošiljke po sadržaju.</summary>
+        public static List<List<NtDokument>> Grupisi(NtMailUlaz u, out List<NtDokument> nerazvrstano, bool ostaloKaoGrupa)
+        {
+            nerazvrstano = new List<NtDokument>();
             var docs = u.Dokumenti;
             var nts = docs.Where(d => d.Vrsta == NtVrsta.NT).ToList();
             var kNt = nts.Select(KljucNt).Distinct().ToList();
@@ -47,7 +76,11 @@ namespace Saobracaj.Agent.CimProvera.NT
                 if (g != null) g.Add(u.Mail);
                 else if (ostalo.Count > 0) ostalo.Add(u.Mail);
             }
-            if (ostalo.Any(d => d.Vrsta != NtVrsta.Mail)) rez.Add(ostalo);
+            if (ostalo.Any(d => d.Vrsta != NtVrsta.Mail))
+            {
+                if (ostaloKaoGrupa) rez.Add(ostalo);
+                else nerazvrstano = ostalo.Where(d => d.Vrsta != NtVrsta.Mail).ToList();
+            }
             return rez;
         }
 

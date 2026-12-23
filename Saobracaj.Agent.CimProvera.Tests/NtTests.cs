@@ -273,6 +273,33 @@ namespace Saobracaj.Agent.CimProvera.Tests
             StringAssert.Contains(n.NT, "19.773,000");
         }
 
+        [TestMethod]
+        public void A3557_zbirni_mail_pripreme_nije_jedna_posiljka()
+        {
+            Assert.IsTrue(NtPosiljke.Zbirni(Mail(3557)), "3557 Izrada NT-a za HER-SAD91 (10 jedinica)");
+            Assert.IsTrue(NtPosiljke.Zbirni(Mail(2548)), "2548 Izrada NT-a za HER-SAD 87/ HER-SAD 89");
+            foreach (var uid in new long[] { 3395, 3461, 4327, 4326, 3076, 2374, 941 })
+                Assert.IsFalse(NtPosiljke.Zbirni(Mail(uid)), "UID " + uid);
+            Assert.IsFalse(NtPosiljke.Zbirni(Mail(3443)), "3443 ima NT-ove");
+        }
+
+        [TestMethod]
+        public void A3313_kopija_EX_iste_MRN_se_ne_sabira()
+        {
+            var ex = new NtDokument { Vrsta = NtVrsta.EX, MRN = "26NLCAFSFRVZ055DA3", HashFajla = "a", Koleta = 1583 };
+            var kopija = new NtDokument { Vrsta = NtVrsta.EX, MRN = "26NLCAFSFRVZ055DA3", HashFajla = "b", Koleta = 1583 };
+            var drugi = new NtDokument { Vrsta = NtVrsta.EX, MRN = "26NL000855HETV2KJ0", HashFajla = "c" };
+            Assert.IsTrue(NtBaza.IstiSadrzaj(new[] { ex }, kopija));
+            Assert.IsFalse(NtBaza.IstiSadrzaj(new[] { ex }, drugi));
+            var f1 = new NtDokument { Vrsta = NtVrsta.Faktura, Broj = "438Q5800746435", StranaOd = 1, Izgled = "SIEMENS" };
+            var f2 = new NtDokument { Vrsta = NtVrsta.Faktura, Broj = "438Q5800746435", StranaOd = 1, Izgled = "SIEMENS", HashFajla = "x" };
+            Assert.IsTrue(NtBaza.IstiSadrzaj(new[] { f1 }, f2));
+            Assert.IsFalse(NtBaza.IstiSadrzaj(new[] { new NtDokument { Vrsta = NtVrsta.Faktura, StranaOd = 1 } }, new NtDokument { Vrsta = NtVrsta.Faktura, StranaOd = 1 }));   // bez broja – nije ista
+            var nt1 = new NtDokument { Vrsta = NtVrsta.NT, LRN = "26101555174500102932" };
+            Assert.IsTrue(NtBaza.IstiSadrzaj(new[] { nt1 }, new NtDokument { Vrsta = NtVrsta.NT, LRN = "26101555174500102932" }));
+            Assert.IsFalse(NtBaza.IstiSadrzaj(new[] { nt1 }, new NtDokument { Vrsta = NtVrsta.NT, LRN = "26101555174500102932", MRN = "26RS025046N421P1J0" }));   // MRN naknadno – nova verzija
+        }
+
         // ---------- deo 2 (E) ----------
 
         [TestMethod]
