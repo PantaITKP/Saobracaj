@@ -335,11 +335,15 @@ namespace Saobracaj.Planiranje.Podaci
                 return Db.Table(c, null,
                     "SELECT t.ID, t.Naziv, " + (pravila ? "m.Naziv AS Grupa, t.MesecPraviloID, " : "CAST(NULL AS nvarchar(100)) AS Grupa, CAST(NULL AS int) AS MesecPraviloID, ") +
                     "t.Aktivan, t.Opis, CONVERT(varchar(5), t.Pocetak, 108) AS Pocetak, t.TrajanjeMin, t.DanaRada, t.DanaOdmora, t.Nocna, t.Obrazac, " +
+                    (TurnusVrsteRepo.ImaVrste(c, null)
+                        ? "CASE ISNULL(v.Vrsta, 'Redovni') WHEN 'NaPoziv' THEN N'Na poziv' WHEN 'Dezurstvo24h' THEN N'Dežurstvo 24h' ELSE N'Redovni' END AS Vrsta, "
+                        : "N'Redovni' AS Vrsta, ") +
                     (pravila ? "(SELECT COUNT(*) FROM planiranje.OP_TurnusStavka s WHERE s.TurnusID = t.ID) AS BrojStavki, " : "0 AS BrojStavki, ") +
                     "CAST(CASE WHEN EXISTS (SELECT 1 FROM planiranje.OP_OsobljeTurnus ot WHERE ot.TurnusID = t.ID) " +
                     (pravila ? "OR EXISTS (SELECT 1 FROM planiranje.OP_OsobljePlan op WHERE op.TurnusID = t.ID) " : "") +
                     "THEN 1 ELSE 0 END AS bit) AS Dodeljen " +
                     "FROM planiranje.OP_Turnus t " + (pravila ? "LEFT JOIN planiranje.OP_TurnusPraviloMesec m ON m.ID = t.MesecPraviloID " : "") +
+                    (TurnusVrsteRepo.ImaVrste(c, null) ? "LEFT JOIN planiranje.OP_TurnusVrsta v ON v.TurnusID = t.ID " : "") +
                     "ORDER BY t.Naziv");
             }
         }
@@ -368,8 +372,9 @@ namespace Saobracaj.Planiranje.Podaci
         // i dalje radi) i OP_TurnusStavka (RB 1…N: postojeći RB se menjaju, novi dodaju, višak – stavka uklonjena u editoru – briše).
         // ogranicenja = ID čekiranih ograničenja (null = veza se ne menja, npr. bez OP_061).
         // jednom = „jednom u periodu“ po stavci (OP_065; null = sve 0 / kolona ne postoji).
+        // posle = dodatni upis u istoj transakciji (017: vrsta turnusa, TurnusVrsteRepo.SacuvajVrstu) sa ID-em turnusa.
         internal static int SacuvajTurnus(int? id, string naziv, string opis, bool aktivan, int? mesecPraviloId, IList<int> pravilaDana, ObrazacIzStavki ob, IList<int> ogranicenja,
-                                          IList<bool> jednom = null)
+                                          IList<bool> jednom = null, Action<SqlConnection, SqlTransaction, int> posle = null)
         {
             using (var c = Db.Open())
             using (var tx = c.BeginTransaction())
@@ -424,6 +429,7 @@ namespace Saobracaj.Planiranje.Podaci
                         foreach (int o in ostaju)
                             Izvrsi(c, tx, "INSERT planiranje.OP_TurnusOgranicenjeVeza (TurnusID, OgranicenjeID) VALUES (@id, @o)", "@id", turnusId, "@o", o);
                     }
+                    if (posle != null) posle(c, tx, turnusId);
                     tx.Commit();
                     return turnusId;
                 }
