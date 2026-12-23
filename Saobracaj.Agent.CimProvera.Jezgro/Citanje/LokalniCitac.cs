@@ -1465,7 +1465,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                         // primerak („Foglio di via“, „Duplicata“, „Ankunftsschein“…): strana ide uz isti list
                         var dl = rez.Dokumenti.LastOrDefault(x => x.Cim.Any(c => Primerak.Od(c).IstiList(primerak) || Primerak.Od(c).IstiSadrzaj(primerak) || Primerak.Od(c).IstiPoR8(primerak)))
                                  ?? (dokPrimerka.TryGetValue(isti, out var dIsti) ? dIsti : null);
-                        if (dl != null) { var dop = DopuniSaPrimerka(dl.Cim[0], cim, SadrziStanicu, primerakOcr != null && Primerak.Od(dl.Cim[0]).SigurnoIstiList(primerak)); if (dop.Count > 0) dl.Opis += "; sa primerka str. " + s.Broj + " dopunjeno r" + string.Join(", r", dop); }
+                        if (dl != null) { var dop = DopuniSaPrimerka(dl.Cim[0], cim, SadrziStanicu, Primerak.Od(dl.Cim[0]).SigurnoIstiList(primerak)); if (dop.Count > 0) dl.Opis += "; sa primerka str. " + s.Broj + " dopunjeno r" + string.Join(", r", dop); }
                         if (dl != null) { dl.Strane.Add(s.Broj); dl.Opis += "; str. " + s.Broj + " primerak" + (NazivPrimerka(s) is string np ? " „" + np + "“" : ""); }
                         // v3.3.3 (H, Lukavac02): primerak na kome OCR vidi Srbiju u putu (KP pošiljka) – list nije „nije KP“ ni kada glavna strana to ne pokazuje
                         if (dl != null && Provere.KpPosiljka(cim, new List<Dokument>())) foreach (var c0 in dl.Cim) c0.KpUPrimerku = true;

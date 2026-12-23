@@ -2149,7 +2149,9 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
             {
                 // v3.4.0 (A3, O7): dolazak para – ovaj voz (dolazak) ili jedini kandidat (odlazak); odlazak trećeg posla pre njega je raniji obrt
                 var dolPara = smer == 1 ? datum0 : pogodci.Count == 1 ? CitajZaPar(pogodci[0].id)?.Datum : null;
-                var treci = KolaUTrecemPoslu(pogodci.Select(x => x.id).Concat(noviPosloviMaila), smer, kola0.Where(x => x.Length == 12).ToList(), dolPara, ishod);
+                // v3.8.1 (N65): dolazak trećeg posla posle odlaska para je kasniji obrt
+                var odlPara = smer == 2 ? datum0 : pogodci.Count == 1 ? CitajZaPar(pogodci[0].id)?.Datum : null;
+                var treci = KolaUTrecemPoslu(pogodci.Select(x => x.id).Concat(noviPosloviMaila), smer, kola0.Where(x => x.Length == 12).ToList(), dolPara, ishod, odlPara);
                 if (treci != null)
                 {
                     ishod.PredloziPara++;

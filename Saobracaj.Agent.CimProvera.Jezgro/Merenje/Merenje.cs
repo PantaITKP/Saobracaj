@@ -636,7 +636,11 @@ namespace Saobracaj.Agent.CimProvera
             m11.V("provera zlatnog skupa", stavki, null).V("palo", palo, null).V("prošlo (%)", stavki > 0 ? Pct(stavki.Value - (palo ?? 0), stavki.Value) : (double?)null, null, "%");
             // nalazi pravila iz tabele zlatnog skupa (Polje „nalaz X“): Očekivano „nema“ = lažna greška ako je PALO; ostalo = očekivana greška
             var csv = (string)o["izlaz"] is string iz && iz.Length > 0 ? Path.Combine(iz, "zlatni_skup_tabela.csv") : null;
-            if (csv != null && File.Exists(csv))
+            // v3.8.1 (code-review): na serveru je samo json (izlaz je putanja laptopa) – broj lažnih grešaka je i u njemu
+            if ((csv == null || !File.Exists(csv)) && Br("laznih_gresaka").HasValue)
+                m11.V("lažne greške (nalaz koji ne sme da postoji, a postoji)", Br("laznih_gresaka"), null)
+                   .V("očekivane greške pronađene (%)", Br("ocekivanih_nalaza") > 0 ? Pct((int)(Br("ocekivanih_ok") ?? 0), (int)Br("ocekivanih_nalaza").Value) : (double?)null, null, "%");
+            else if (csv != null && File.Exists(csv))
             {
                 var redovi = File.ReadAllLines(csv, Encoding.UTF8).Skip(1).Select(CsvRed).Where(r => r.Count >= 5 && r[1].StartsWith("nalaz ", StringComparison.Ordinal)).ToList();
                 var lazne = redovi.Where(r => r[2] == "nema").ToList(); var ocek = redovi.Where(r => r[2] != "nema").ToList();
@@ -682,6 +686,13 @@ namespace Saobracaj.Agent.CimProvera
             !string.IsNullOrEmpty(logFolder) && Directory.Exists(logFolder)
                 ? Directory.GetFiles(logFolder, AgentConfig.AgentNaziv + "-*.log").Where(f => Regex.IsMatch(Path.GetFileName(f), @"-\d{8}\.log$")).OrderBy(f => f, StringComparer.OrdinalIgnoreCase).SelectMany(Linije)
                 : Enumerable.Empty<string>();
+
+        /// <summary>v3.8.1 (code-review): za dnevni sažetak (x86 agent) u memoriji ostaju samo polja potrebna za M7 – ne ceo zapis svakog maila.</summary>
+        internal static Mail Skracen(Mail m) => new Mail { Dan = m.Dan, Kljuc = m.Kljuc, O = new JObject
+        {
+            ["odgovor"] = new JArray((m.O["odgovor"] as JArray ?? new JArray()).Select(x => new JObject { ["vrsta"] = (string)x["vrsta"] })),
+            ["klasifikacija"] = new JObject { ["klase"] = new JArray((KlaseMaila(m) ?? new JArray()).OfType<JObject>().Select(x => new JObject { ["klasa"] = (string)x["klasa"], ["sigurna"] = (bool?)x["sigurna"] })) },
+        } };
 
         internal static IEnumerable<Mail> RezultatiAnalize(string analizaFolder)
         {
@@ -741,7 +752,9 @@ namespace Saobracaj.Agent.CimProvera
         internal const string UslovLive = "LIVE";
         internal const int LiveDanaBezIspravke = 14; internal const double LiveRucno = 5, LiveDogadjaji = 70;
         private static readonly DateTime LiveOd = new DateTime(2026, 12, 16);
-        private static bool JeSqlIspravka(Istorija x) => x.Razlog == "ISPRAVKA" || (x.Izvor ?? "").IndexOf("Ispravka", StringComparison.OrdinalIgnoreCase) >= 0 || (x.Napomena ?? "").IndexOf("Ispravka", StringComparison.OrdinalIgnoreCase) >= 0 && x.Razlog != "RUCNO";
+        /// <summary>Red istorije SQL ispravke posla („Ispravka 3.8.0 …“, razlog ISPRAVKA). Napomena agenta „ispravka broja kola po kontrolnoj cifri …“, probni redovi i redovi bez posla nisu.</summary>
+        internal static bool JeSqlIspravka(Istorija x) => x.JobId.HasValue && x.Razlog != "RUCNO" && x.Izvor != "Alat" && x.Izvor != "Provera"
+            && (x.Razlog == "ISPRAVKA" || Regex.IsMatch(x.Napomena ?? "", @"(?i)^\s*(?:SQL\s+)?ispravka\s+(?:poslova\s+)?v?\d+\.\d+") || Regex.IsMatch(x.Izvor ?? "", @"(?i)^\s*ispravka"));
 
         /// <summary>
         /// v3.8.1 (C1, PLAN S10): uslovi za Live po danu od 16.12. i red „Live: ispunjeno / nije (koji uslov)“. (a) 14 punih dana bez SQL ispravke posla;
@@ -772,7 +785,7 @@ namespace Saobracaj.Agent.CimProvera
             var poslednja = isp.Count > 0 ? isp.Max(x => x.Vreme.Value).Date : (DateTime?)null;
             var bez = p == null ? (double?)null : Math.Max(0, (danas - (poslednja ?? LiveOd.AddDays(-1))).Days - 1);   // punih dana posle dana poslednje ispravke
             var rn = Rucno(Novi); var vs = Vezani(t => true); var vn = Vezani(Novi);
-            var m7n = m == null ? (double?)null : NijeListM7(m.Where(x => string.CompareOrdinal(x.Dan, NoviOd.ToString("yyyy-MM-dd", Ci)) >= 0)).Count;
+            var m7n = m == null || !m.Any(x => string.CompareOrdinal(x.Dan, NoviOd.ToString("yyyy-MM-dd", Ci)) >= 0) ? (double?)null : NijeListM7(m.Where(x => string.CompareOrdinal(x.Dan, NoviOd.ToString("yyyy-MM-dd", Ci)) >= 0)).Count;
             var lazne = m11?.Vrednosti.FirstOrDefault(v => v.Naziv.StartsWith("lažne greške", StringComparison.Ordinal))?.OdPocetka;
             l.Vrednosti.Add(new MerenjeVrednost { Naziv = "(a) dana bez SQL ispravke (uslov " + LiveDanaBezIspravke + ")", OdPocetka = bez, Novi = bez });
             l.Vrednosti.Add(new MerenjeVrednost { Naziv = "(b) ručno izmenjena polja (uslov < 5 %, novi poslovi)", OdPocetka = Rucno(t => true), Novi = rn, Jedinica = "%" });
@@ -890,7 +903,7 @@ namespace Saobracaj.Agent.CimProvera
             catch (Exception ex) { r.Greske.Add("log: " + ex.GetType().Name + ": " + ex.Message); }
             try
             {
-                if (!string.IsNullOrEmpty(analizaFolder)) mailovi = RezultatiAnalize(analizaFolder).ToList();
+                if (!string.IsNullOrEmpty(analizaFolder)) mailovi = RezultatiAnalize(analizaFolder).Select(Skracen).ToList();
                 r.Pokazatelji.Add(Live(pod, mailovi, string.IsNullOrEmpty(zlatniJson) ? null : IzZlatnog(zlatniJson), juce.AddDays(1)));
             }
             catch (Exception ex) { r.Greske.Add("uslov za Live: " + ex.GetType().Name + ": " + ex.Message); }

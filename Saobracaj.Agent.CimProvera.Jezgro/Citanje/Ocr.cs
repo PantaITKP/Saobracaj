@@ -494,6 +494,9 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         private Exception Pad(Exception ex)
         {
             BrojPadova++;
+            // v3.8.1 (R-L657, UID 4552 – agent stao zauvek): kod pada nativne biblioteke .NET 4 ne izvršava finally, pa lock (sync) ostaje zaključan. Dok je
+            // sve radila jedna nit to se nije videlo (ista nit ponovo ulazi); nova pomoćna nit (PredOcr) bi čekala bravu niti koja više ne postoji.
+            while (System.Threading.Monitor.IsEntered(sync)) System.Threading.Monitor.Exit(sync);
             // mašine posle pada nisu pouzdane – ne oslobađaju se (Dispose bi mogao ponovo da padne), samo se odbacuju
             engine = null; osd = null; cifre = null; alfanum = null; sDodatnim.Clear();
             return new OcrPadException("OCR (Tesseract) je pao na ovoj slici (" + ex.GetType().Name + ") – strana nije pročitana OCR-om", ex);

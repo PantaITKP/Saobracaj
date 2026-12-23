@@ -105,7 +105,10 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                     if (st == Stanje.Gotova) return;
                 }
                 if (Sledeca(out var druga)) { Procitaj(druga, radGlavni, ocrGlavni); continue; }
-                lock (brava) while (strane[strana] == Stanje.URadu) Monitor.Wait(brava);
+                // v3.8.1 (R-L657): pomoćna nit koja je nestala ne sme da zaustavi glavni tok – stranu tada čita on
+                lock (brava)
+                    while (strane[strana] == Stanje.URadu)
+                        if (!Monitor.Wait(brava, 1000) && !nit.IsAlive) strane[strana] = Stanje.Gotova;
             }
         }
 

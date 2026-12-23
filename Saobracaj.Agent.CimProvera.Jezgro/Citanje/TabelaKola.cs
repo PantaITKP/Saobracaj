@@ -98,6 +98,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         }
 
         /// <summary>v3.8.1 (N61): „29634.0“ / „29634,0“ – kg sa jednom nulom iza decimale („Wagenliste“ InRail) = 29634.</summary>
+        private static readonly Regex MasaZbira = new Regex(@"(?<![\d.,\-])[1-9]\d{3,6}(?![\d.,\-])", RegexOptions.Compiled);
         internal static string BezDecimaleNula(string s) => Regex.Replace(s ?? "", @"(?<![\d.,])([1-9]\d{3,6})[.,]0(?![\d.,])", "$1");
 
         /// <summary>v3.8.1 (N61): opis robe u redu kola sa natpisom „Tare: 0kg“ (OCR „Okg“, „kg“) – mase u njemu nisu kolone tabele.</summary>
@@ -209,7 +210,9 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             for (int i = poslednji + 1; i < linije.Count; i++)
             {
                 var t = Regex.Replace(linije[i], @"(?<=\s)B(?=\d{2}[.,]\d{3})", "8");   // OCR „B24.046,00“ → 824.046,00
-                var vel = Masa.Matches(t).Cast<Match>().Select(x => MasaKg(x.Value)).Where(v => v.HasValue && v > pragZbira).Select(v => v.Value).ToList();
+                // v3.8.1 (code-review): zbir u istom obliku kao mase kola („592680.0 453200.0 1045880.0“, i sedam cifara)
+                var tz = BezDecimaleNula(t);
+                var vel = (tz != t ? MasaZbira : Masa).Matches(tz).Cast<Match>().Select(x => MasaKg(x.Value)).Where(v => v.HasValue && v > pragZbira).Select(v => v.Value).ToList();
                 if (vel.Count >= 2)
                 {
                     if (Trojka(vel, 1e9) is var z && z != null) { rez.UkupnoNeto = z.Value.n; rez.UkupnoTara = z.Value.t; rez.UkupnoBruto = z.Value.b; }

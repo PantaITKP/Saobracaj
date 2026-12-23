@@ -731,11 +731,12 @@ namespace Saobracaj.Agent.CimProvera
         {
             var naslov = "[INTERNO] " + Izvestaj.Naslov(r, pravila, en);
             var uvod = "Interna kopija za KP: izveštaj za mail „" + m.Subject + "“ od " + (m.From.Mailboxes.FirstOrDefault()?.Address ?? "") + ". Nalazi u odeljku „INTERNO (ne ide pošiljaocu)“ nisu poslati pošiljaocu.";
-            var poruka = Slanje.Nova(cfg, cfg.KopijaNa, null, naslov, Izvestaj.Telo(r, pravila, en, uvod, nisuProcitani), odgovorNa: m, html: Izvestaj.Html(r, pravila, en, uvod, nisuProcitani));
+            var primaoci = cfg.PrimaociInterno();   // code-review 3.8.1: puni izveštaj sa internim nalazima samo internim adresama
+            var poruka = Slanje.Nova(cfg, primaoci, null, naslov, Izvestaj.Telo(r, pravila, en, uvod, nisuProcitani), odgovorNa: m, html: Izvestaj.Html(r, pravila, en, uvod, nisuProcitani));
             Zabelezi("kopija", poruka);
-            if (dryRun) { log.Info("    [dry-run] interna kopija za " + string.Join(", ", cfg.KopijaNa) + ": " + naslov); return; }
+            if (dryRun) { log.Info("    [dry-run] interna kopija za " + string.Join(", ", primaoci) + ": " + naslov); return; }
             Posalji(null, poruka);
-            log.Info("    interna kopija poslata na " + string.Join(", ", cfg.KopijaNa) + ": " + naslov);
+            log.Info("    interna kopija poslata na " + string.Join(", ", primaoci) + ": " + naslov);
         }
 
         /// <summary>
@@ -792,7 +793,7 @@ namespace Saobracaj.Agent.CimProvera
                 // v2.8.4 (10): Live – „Odgovori svima“ (From + To + Cc, bez agenti@ i prosleđivanja), naslov „RE: … – CIM provera: …“, ista nit
                 live = PrimaociLive.Iz(m, cfg);
                 primaoci = live.To;
-                kopija = live.Cc.Concat(bezKopije ? new List<string>() : cfg.KopijaNa).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                kopija = live.Cc.Concat(bezKopije ? new List<string>() : cfg.KopijaNa.Where(cfg.JeInterni)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
                 naslov = PrimaociLive.Naslov(m.Subject, en, r.BrojGresaka > 0);
                 if (live.SamoInterno && cfg.Rezim == Rezim.Live)
                 {

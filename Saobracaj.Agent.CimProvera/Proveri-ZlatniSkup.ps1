@@ -183,7 +183,9 @@ foreach ($sf in @(Get-ChildItem (Join-Path $Skup 'segmenti') -Directory -ErrorAc
 if ($segmenti.Count) { $segmenti | Format-Table -AutoSize | Out-String -Width 200 | Write-Host }
 $rez | Format-Table -AutoSize | Out-String -Width 250 | Write-Host
 $prosao = $palo -eq 0
-$zapis = [pscustomobject]@{ vreme = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss'); build = (Get-Item $exe).VersionInfo.ProductVersion; exe_vreme = (Get-Item $exe).LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss'); stavki = $rez.Count; palo = $palo; prosao = $prosao; izlaz = $izlaz; segmenti = $segmenti }
+$nal = @($rez | Where-Object { $_.Polje -like 'nalaz *' }); $ocek = @($nal | Where-Object { $_.Ocekivano -ne 'nema' })
+$zapis = [pscustomobject]@{ vreme = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss'); build = (Get-Item $exe).VersionInfo.ProductVersion; exe_vreme = (Get-Item $exe).LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss'); stavki = $rez.Count; palo = $palo; prosao = $prosao; izlaz = $izlaz;
+    laznih_gresaka = @($nal | Where-Object { $_.Ocekivano -eq 'nema' -and $_.Ishod -eq 'PALO' }).Count; ocekivanih_nalaza = $ocek.Count; ocekivanih_ok = @($ocek | Where-Object { $_.Ishod -eq 'OK' }).Count; segmenti = $segmenti }
 $tr = Join-Path $PSScriptRoot 'TestResults'
 New-Item -ItemType Directory -Force $tr | Out-Null
 # -SamoOceni ne menja dokaz za postavljanje (zlatni_skup_poslednji.json) - pise zlatni_skup_ocena.json

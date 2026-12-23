@@ -205,7 +205,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
         [TestMethod, TestCategory("V381")]
         public void C1_live_ispunjeno_tek_posle_14_punih_dana_i_svih_uslova()
         {
-            var bez = new List<Merenje.Mail>(); var isp = new DateTime(2026, 12, 24, 1, 0, 0);
+            var bez = new List<Merenje.Mail> { new Merenje.Mail { Dan = "2026-12-24", Kljuc = "INBOX/1", O = new Newtonsoft.Json.Linq.JObject() } }; var isp = new DateTime(2026, 12, 24, 1, 0, 0);
             string Red(Merenje.Podaci p, List<Merenje.Mail> m, MerenjePokazatelj z, DateTime d) => Merenje.Live(p, m, z, d).Primeri.Single();
             Assert.AreEqual("Live: ispunjeno", Red(PodaciLive(isp, false, true), bez, Zlatni(0), new DateTime(2027, 1, 8)));
             StringAssert.Contains(Red(PodaciLive(isp, false, true), bez, Zlatni(0), new DateTime(2027, 1, 7)), "(a) SQL ispravke 13 od 14 dana");
@@ -353,6 +353,69 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.AreSame(l[0], Iz("RE: Aviso next Surcin Train (SURC015)", 4).Single());
             Assert.AreEqual(0, Iz("RE: Aviso next Surcin Train (SURC015)", 20).Count, "van 14 dana");
             Assert.AreEqual(0, Iz("Zahtev za NT ID 1629 - PAPIR", 1).Count);
+        }
+
+        // ---------- R-L657: zastoj posle pada nativnog OCR-a (UID 4552) i nalazi pregleda koda ----------
+
+        [TestMethod, TestCategory("V381"), Timeout(30000)]
+        public void R_L657_pad_OCR_a_otpusta_bravu_i_nestala_pomocna_nit_ne_zaustavlja_tok()
+        {
+            const System.Reflection.BindingFlags bf = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+            using (var o = new Ocr("tessdata", "eng"))
+            {
+                var brava = typeof(Ocr).GetField("sync", bf).GetValue(o);
+                // kao posle pada: lock bez finally, dva puta
+                Monitor.Enter(brava); Monitor.Enter(brava);
+                typeof(Ocr).GetMethod("Pad", bf).Invoke(o, new object[] { new AccessViolationException() });
+                var slobodna = false;
+                var n = new Thread(() => { if (Monitor.TryEnter(brava, 2000)) { slobodna = true; Monitor.Exit(brava); } }); n.Start(); n.Join();
+                Assert.IsTrue(slobodna, "brava posle pada mora biti slobodna za drugu nit");
+                Assert.IsFalse(Monitor.IsEntered(brava));
+            }
+        }
+
+        [TestMethod, TestCategory("V381")]
+        public void CR_prazna_kola_jedini_broj_u_r25_je_tara()
+        {
+            var d = ListISpisak("46096", 23048, 23048);
+            var c = d[0].Cim[0]; c.Obrazac = "CUV"; c.R24 = new ListaRubrika { Tekst = "9922 0000" };
+            Assert.AreEqual(0, Obrada.NetoUKoloniTare(d).Count);
+            Assert.IsTrue(d[1].Spisak[0].Kola.All(k => k.TaraKg == 23048 && k.NetoKg == null));
+        }
+
+        [TestMethod, TestCategory("V381")]
+        public void CR_red_zbira_sa_decimalom_nula_hvata_kola_koja_nedostaju()
+        {
+            const string kola = "Wagen Ladung Tara (Wg) Brutto (Wg)\n338739998197\n23048.0 | 23800.0 | 46848.0\n338739429409\n23048.0 | 23780.0 | 46828.0\n";
+            Assert.IsTrue(TabelaKola.Procitaj(kola + "46096.0 47580.0 93676.0").Zatvorena);
+            var r = TabelaKola.Procitaj(kola + "592680.0 453200.0 1045880.0");
+            Assert.AreEqual(1045880d, r.UkupnoBruto); Assert.IsFalse(r.Zatvorena, r.Opis);
+        }
+
+        [TestMethod, TestCategory("V381")]
+        public void CR_ispravka_broja_kola_koju_radi_agent_nije_SQL_ispravka()
+        {
+            bool J(string razlog, string nap, string izvor = "Agent", int? job = 1) => Merenje.JeSqlIspravka(new Merenje.Istorija { JobId = job, Razlog = razlog, Napomena = nap, Izvor = izvor, Vreme = DateTime.Now });
+            Assert.IsTrue(J("IZRACUNATO", "Ispravka 3.8.0 A1: 3699 pripojen"));
+            Assert.IsTrue(J("ISPRAVKA", ""));
+            Assert.IsFalse(J("SPISAK_KOLA", "ispravka broja kola po kontrolnoj cifri UIC 338739998197"));
+            Assert.IsFalse(J("IZRACUNATO", "Ispravka 3.8.1 B6", "Provera"));
+            Assert.IsFalse(J("IZRACUNATO", "Ispravka 3.4.0 oznaka", "Agent", null));
+            Assert.IsFalse(J("RUCNO", "Ispravka 3.8.1"));
+        }
+
+        [TestMethod, TestCategory("V381")]
+        public void CR_lazne_greske_iz_json_a_kada_tabela_nije_na_racunaru()
+        {
+            var f = Path.Combine(Path.GetTempPath(), "zlatni_skup_" + Guid.NewGuid().ToString("N") + ".json");
+            try
+            {
+                File.WriteAllText(f, "{\"vreme\":\"2026-12-24 02:00:00\",\"build\":\"3.8.1\",\"stavki\":457,\"palo\":0,\"izlaz\":\"X:\\\\nema\",\"laznih_gresaka\":0,\"ocekivanih_nalaza\":40,\"ocekivanih_ok\":40}");
+                var m = Merenje.IzZlatnog(f);
+                Assert.AreEqual(0d, m.Vrednosti.Single(v => v.Naziv.StartsWith("lažne greške")).OdPocetka);
+                Assert.AreEqual(100d, m.Vrednosti.Single(v => v.Naziv.StartsWith("očekivane greške")).OdPocetka);
+            }
+            finally { File.Delete(f); }
         }
     }
 }

@@ -299,6 +299,14 @@ namespace Saobracaj.Agent.CimProvera
             return ishod;
         }
 
+        private static bool ListPraznihKola(CimList c)
+        {
+            var nhm = (c.R24?.Tekst ?? "") + " " + string.Join(" ", (c.R24?.Stavke ?? new List<SifraTekst>()).Select(x => x.Sifra));
+            if (System.Text.RegularExpressions.Regex.IsMatch(nhm, @"(?<!\d)992[12]")) return true;
+            var robe = System.Text.RegularExpressions.Regex.Match(nhm, @"(?<!\d)\d{4}(?=\d{0,4}(?!\d))").Value;
+            return Baza.PosaoIzDokumenata.PraznaKolaLista(c.Obrazac, robe, null, 0, (c.R21?.Tekst ?? "") + " " + (c.R21?.OpisRobe ?? "")).prazna;
+        }
+
         /// <summary>
         /// v3.8.1 (N61, posao 5812): spisak čija kola imaju samo „taru“, a njen zbir je neto iz r25 tovarnog lista istog maila (± 0,1 %) i nije tara iz r25 –
         /// kolona je neto: vrednosti se prebacuju u neto, tara ostaje prazna. Bez upisane tare/bruta u r25 odlučuje samo zbir neta. Vraća opis izmena.
@@ -307,6 +315,8 @@ namespace Saobracaj.Agent.CimProvera
         {
             var opis = new List<string>();
             bool Blizu(double a, double b) => a > 0 && b > 0 && Math.Abs(a - b) <= 0.001 * Math.Max(a, b);
+            // code-review 3.8.1: list praznih kola (NHM 9921/9922, CUV bez robe, „prazna“ u r21) – jedini broj u r25 je tara, spisak se ne dira
+            if (dokumenti.Where(d => TipDokumenta.JeTovarniList(d.Tip)).SelectMany(d => d.Cim).Any(c => ListPraznihKola(c))) return opis;
             var mase = dokumenti.Where(d => TipDokumenta.JeTovarniList(d.Tip)).SelectMany(d => d.Cim).Select(c => Citanje.CitanjeApi.MaseApi(c.R25?.Tekst ?? ""))
                 .Where(m => m.n > 0).Select(m => (n: m.n.Value, t: m.t > 0 ? m.t : m.b > m.n ? m.b - m.n : null)).Distinct().ToList();
             if (mase.Count == 0) return opis;
