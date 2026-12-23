@@ -379,14 +379,13 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             var rok = Rok;   // [ThreadStatic] – pomoćna nit ima kopiju
             bool Stani()
             {
-                if (rok.HasValue && DateTime.Now > rok.Value) return true;
-                return !SmeUnapred;
+                return rok.HasValue && DateTime.Now > rok.Value;
             }
             return new PredOcr(poslednja, (p, s, c) => StranaUnapred(p, s, c, pdf, doc, ukupno), ocr.PrepoznajUnapred, () =>
             {
                 var svoj = PdfDocument.Open(pdf, new ParsingOptions { UseLenientParsing = true, SkipMissingFonts = true });
                 return ((p, s, c) => StranaUnapred(p, s, c, pdf, svoj, ukupno), ocr.Pomocni().PrepoznajUnapred, svoj);
-            }, Stani).Pokreni();
+            }, Stani, () => !SmeUnapred).Pokreni();
         }
 
         private static List<Strana> ProcitajTekst(byte[] pdf, Ocr ocr, int maxStrana, bool uvekOcr, Func<IEnumerable<Rec>, int> brojSidara, bool izWorda = false)

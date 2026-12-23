@@ -27,7 +27,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         private readonly int poslednja;
         private readonly Strana radGlavni;
         private readonly Citanje ocrGlavni;
-        private readonly Func<bool> stani;
+        private readonly Func<bool> stani, pauza;
         private readonly Thread nit;
         private bool kraj;
         private int tekuca = 1;
@@ -40,17 +40,23 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         private bool? prvaJeList;
 
         /// <param name="radPomocni">Pravi se u pomoćnoj niti (svoj PdfDocument i svoja OCR mašina – PdfPig i Tesseract mašina nisu za više niti).</param>
-        /// <param name="stani">Rok obrade maila / memorija – posle toga se ništa ne čita unapred.</param>
-        public PredOcr(int poslednjaStrana, Strana radGlavni, Citanje ocrGlavni, Func<(Strana rad, Citanje ocr, IDisposable resurs)> radPomocni, Func<bool> stani)
+        /// <param name="stani">Rok obrade maila – posle toga se ništa ne čita unapred.</param>
+        /// <param name="pauza">Zauzeta memorija – pomoćna nit čeka da se oslobodi, pa nastavlja (4466 „13+3.pdf“: jedna velika strana je gasila čitanje unapred za ostalih 84).</param>
+        public PredOcr(int poslednjaStrana, Strana radGlavni, Citanje ocrGlavni, Func<(Strana rad, Citanje ocr, IDisposable resurs)> radPomocni, Func<bool> stani, Func<bool> pauza = null)
         {
-            poslednja = poslednjaStrana; this.radGlavni = radGlavni; this.ocrGlavni = ocrGlavni; this.stani = stani ?? (() => false);
+            poslednja = poslednjaStrana; this.radGlavni = radGlavni; this.ocrGlavni = ocrGlavni; this.stani = stani ?? (() => false); this.pauza = pauza ?? (() => false);
             nit = new Thread(() =>
             {
                 IDisposable resurs = null;
                 try
                 {
                     var (rad, ocr, res) = radPomocni(); resurs = res;
-                    while (Sledeca(out var s)) Procitaj(s, rad, ocr);
+                    while (true)
+                    {
+                        if (Sledeca(out var s)) { Procitaj(s, rad, ocr); continue; }
+                        if (this.stani() || !this.pauza()) break;
+                        lock (brava) { if (kraj || tekuca >= poslednja) break; Monitor.Wait(brava, 500); }
+                    }
                 }
                 catch { /* bez pomoćne niti strane se čitaju redom */ }
                 finally { try { resurs?.Dispose(); } catch { } }
@@ -63,7 +69,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         private bool Sledeca(out int strana)
         {
             strana = 0;
-            if (stani()) return false;
+            if (stani() || pauza()) return false;
             lock (brava)
             {
                 if (kraj) return false;
@@ -133,7 +139,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         /// <summary>Kraj priloga: strana u radu se završava (nativni poziv se ne prekida) da dva priloga nikad ne rade sa tri čitanja istovremeno.</summary>
         public void Dispose()
         {
-            lock (brava) kraj = true;
+            lock (brava) { kraj = true; Monitor.PulseAll(brava); }
             if (nit.IsAlive) nit.Join();
         }
     }

@@ -2007,9 +2007,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             {
                 var tekstT = string.Join("\n", linije.Select(l => l.Tekst));
                 var tab = TabelaKola.Procitaj(tekstT);
-                int Isprav(IEnumerable<KolaNaSpisku> l) => l.Count(k => Baza.BrojKolaUic.KontrolnaIspravna(Baza.BrojKolaUic.Cifre(k.Broj)));
-                int SaTarom(IEnumerable<KolaNaSpisku> l) => l.Count(k => k.TaraKg.HasValue);
-                if (tab.Kola.Count >= 2 && (tab.Kola.Count > Isprav(sp.Kola) || (tab.Kola.Count == Isprav(sp.Kola) && SaTarom(tab.Kola) > SaTarom(sp.Kola))))
+                if (TabelaImaPrednost(tab, sp.Kola))
                 {
                     // v3.3.9 (R-L382, UID 1778 „CIT 23.pdf“: tabela sa tarom u tonama zamenila je kola spiska i izgubila NHM 9922 – spisak praznih kola dobio je
                     // VRNP natovarenog posla i zamenio njegovu teretnicu): opšta tabela ne čita NHM / RID / seriju – preuzimaju se sa ranije pročitanih istih kola
@@ -2061,6 +2059,20 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             var mrn = docs.FirstOrDefault(x => x.Tip == TipDokumenta.TabelaMrn);
             if (mrn != null) d.Carinski.AddRange(mrn.Carinski);
             d.Opis = "spisak kola (" + (s.Izvor == IzvorTeksta.Ocr ? "OCR" : "PDF") + ", " + sp.Kola.Count + " kola" + (sp.R62.Popunjena ? ", r62 " + sp.R62.Tekst : "") + ")";
+        }
+
+        /// <summary>
+        /// Opšta tabela kola ima prednost kada daje više ispravnih kola ili više masa. v3.8.1 (N61, 5812 „26IT5CY03IZ29524A8.pdf“ str. 15: 6 kola, zbir tabele se slaže,
+        /// a opšta analiza dala 11 „kola“ iz cifara masa i bez ijedne mase): i kada su sva njena kola ispravna, red zbira se slaže, a ranije čitanje nema nijednu masu.
+        /// </summary>
+        internal static bool TabelaImaPrednost(TabelaKola.Rezultat tab, ICollection<KolaNaSpisku> ranije)
+        {
+            if (tab == null || tab.Kola.Count < 2) return false;
+            int Isprav(IEnumerable<KolaNaSpisku> l) => l.Count(k => Baza.BrojKolaUic.KontrolnaIspravna(Baza.BrojKolaUic.Cifre(k.Broj)));
+            int SaTarom(IEnumerable<KolaNaSpisku> l) => l.Count(k => k.TaraKg.HasValue);
+            var ispravno = Isprav(ranije);
+            return tab.Kola.Count > ispravno || (tab.Kola.Count == ispravno && SaTarom(tab.Kola) > SaTarom(ranije))
+                || (tab.Zatvorena && tab.UkupnoTara.HasValue && Isprav(tab.Kola) == tab.Kola.Count && ranije.All(k => !k.TaraKg.HasValue && !k.NetoKg.HasValue && !k.BrutoKg.HasValue));
         }
 
         /// <summary>

@@ -417,5 +417,36 @@ namespace Saobracaj.Agent.CimProvera.Tests
             }
             finally { File.Delete(f); }
         }
+
+        [TestMethod, TestCategory("V381"), Timeout(30000)]
+        public void N64_zauzeta_memorija_samo_pauzira_pomocnu_nit()
+        {
+            var zauzeto = true; var poPomocnoj = 0; var glavna = Thread.CurrentThread.ManagedThreadId;
+            void Rad(PredOcr p, int s, PredOcr.Citanje c) { if (Thread.CurrentThread.ManagedThreadId != glavna) Interlocked.Increment(ref poPomocnoj); p.Uradi(new[] { (byte)s }, 300, c); }
+            using (var p = new PredOcr(12, Rad, LazniOcr, () => (Rad, LazniOcr, null), () => false, () => zauzeto).Pokreni())
+                for (var s = 1; s <= 12; s++)
+                {
+                    p.NaStrani(s);
+                    if (s <= 2) { Assert.AreEqual(0, poPomocnoj); Thread.Sleep(30); }
+                    if (s == 2) { zauzeto = false; Thread.Sleep(700); }
+                }
+            Assert.IsTrue(poPomocnoj > 0, "posle oslobađanja memorije pomoćna nit nastavlja");
+        }
+
+        [TestMethod, TestCategory("V381")]
+        public void N61_tabela_potvrdjena_redom_zbira_ima_prednost_nad_lažnim_kolima_bez_masa()
+        {
+            // 26IT5CY03IZ29524A8.pdf str. 15 (Beograd ranžirna – Prokop): 6 kola, 130,054 t neto
+            var tab = TabelaKola.Procitaj("Nr.   Wagen   Bezeichnung des Gutes   Masse Ladung   Tara (Wg)   Brutto (Wg)\n"
+                + "338739360547   Lastgrenze: 56.5\n730210, Tare: Okg   Net: 21675kg;\n21675.0   23200.0   44875.0\n338739450397   Lastgrenze: di\n730210, Tare: Okg   Net: 21675kg;\n21675.0   24900.0   46575.0\n"
+                + "338739361784   Lastgrenze: 0.0\n730210, Tare: Okg   Net: 21679kg.\n21679.0   24480.0   46159.0\n338739452369   Last nze: 55.0\n730210, Tare: Okg   Net: 21675kg;\n21675.0   24690.0   46365.0\n"
+                + "338739360562   Lastgrenze: 55.\n730210, Tare: Okg   Net: 21675kg;\n21675.0   24900.0   46575.0\n338739363004   Lastgrenze: 0.0\n730210, Tare: Okg   Net: 21675kg;\n21675.0   22600.0   44275.0\n130054   144770   274824");
+            Assert.IsTrue(tab.Zatvorena && tab.Kola.Count == 6, tab.Opis);
+            Assert.AreEqual(130054d, tab.Kola.Sum(k => k.NetoKg)); Assert.AreEqual(144770d, tab.Kola.Sum(k => k.TaraKg));
+            KolaNaSpisku K(string b, double? t = null) => new KolaNaSpisku { Broj = b, TaraKg = t };
+            var ranije = tab.Kola.Select(k => K(k.Broj)).Concat(new[] { K("338739998197"), K("338739429409") }).ToList();
+            Assert.IsTrue(LokalniCitac.TabelaImaPrednost(tab, ranije));
+            Assert.IsFalse(LokalniCitac.TabelaImaPrednost(tab, tab.Kola.Select(k => K(k.Broj, 23000)).Concat(new[] { K("338739998197", 23000), K("338739429409", 23000) }).ToList()), "spisak sa masama ostaje");
+        }
     }
 }
