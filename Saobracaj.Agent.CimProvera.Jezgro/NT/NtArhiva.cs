@@ -15,7 +15,8 @@ namespace Saobracaj.Agent.CimProvera.NT
 {
     /// <summary>
     /// NT1 (F5): punjenje planiranje.tmpNT* iz arhive (samo čitanje arhive, bez slanja poruka, idempotentno – isti fajl = 0 novih redova).
-    ///   --nt-arhiva [--suvo] [--od 2026-11-25] [--do 2026-12-31] [--uid 3395,3461] [--arhiva &lt;folder&gt;] [--izlaz &lt;folder&gt;] [--limit N]
+    ///   --nt-arhiva [--suvo] [--od 2026-11-25] [--do 2026-12-31] [--uid 3395,3461] [--min-uid N] [--arhiva &lt;folder&gt;] [--izlaz &lt;folder&gt;] [--limit N]
+    ///        --min-uid: samo mailovi sa UID ≥ N (dopuna posle noćnog punjenja – ne čita se cela arhiva)
     ///   --nt-arhiva --obrisi-proveru   (briše probne redove, Izvor Provera)
     ///   --nt-arhiva --preracunaj [--suvo] [--osvezi --uid-fajl &lt;fajl&gt; | --uid …] [--izlaz &lt;folder&gt;]
     ///        ponovno poređenje svih pošiljki Agent + Arhiva po važećim pravilima, u jednoj transakciji (--suvo = ROLLBACK), bez poruka;
@@ -49,10 +50,11 @@ namespace Saobracaj.Agent.CimProvera.NT
                 var izlaz = arg("--izlaz") ?? Path.Combine(Environment.CurrentDirectory, "nt_arhiva_" + DateTime.Now.ToString("yyyyMMdd_HHmm") + (suvo ? "_suvo" : ""));
                 Directory.CreateDirectory(izlaz);
                 var uids = (arg("--uid") ?? "").Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries).Select(x => long.Parse(x)).ToList();
+                var minUid = long.TryParse(arg("--min-uid"), out var mu) ? mu : 0;
 
                 var fajlovi = Directory.GetFiles(folder, "*.eml")
                     .Select(f => new { f, uid = long.TryParse(Path.GetFileNameWithoutExtension(f), out var u) ? u : -1 })
-                    .Where(x => x.uid >= 0 && (uids.Count == 0 || uids.Contains(x.uid))).OrderBy(x => x.uid).ToList();
+                    .Where(x => x.uid >= 0 && x.uid >= minUid && (uids.Count == 0 || uids.Contains(x.uid))).OrderBy(x => x.uid).ToList();
                 Console.WriteLine("NT arhiva (" + izvor + "): " + fajlovi.Count + " fajlova u " + folder + ", od " + od.ToString("dd.MM.yyyy"));
                 var jsonl = Path.Combine(izlaz, "nt_arhiva.jsonl");
                 var dirnute = new HashSet<int>();
