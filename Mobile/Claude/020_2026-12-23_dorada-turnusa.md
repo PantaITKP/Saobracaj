@@ -327,3 +327,7 @@ Posle 020b je generator po svim grupama O usklađen (0 promena). Grupa M 301 i d
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | Radovanov 438 | Ž | S | Ž | S | Ž | go | go | go | go | go | go | go | go | S | Ž |
 | Zec 451 | S | Ž | S | Ž | S | Ž | Ž | Ž | Ž | Ž | Ž | Ž | Ž | Ž | S |
+
+## Dopuna D (Stefan 23.12.): dva odvojena spiska na Generisanju
+
+Mreža plana na Generisanju (i na Pregledu) sada prikazuje zaposlene kao **dva odvojena spiska**: prvo naslov „Mašinovođe i pomoćnici mašinovođe (N)” i ti zaposleni, pa naslov „Ostalo (N)” i ostali. Redosled unutar grupe je isti kao pre. Polja za izbor (oba uključena) i dalje skrivaju celu grupu. Naslov grupe je red bez dana: ne bira se, ne prevlači se i nema menija; strelice gore i dole ga preskaču. Pokrivenost D / N se i dalje računa nad svima. Primer (OJ 225): 11 mašinovođa i pomoćnika, pa 5 ostalih. Izmene: `Kontrole/PlanTurnusa.cs` (`RedPlanaTurnusa.Naslov`), `Forme/frmOPTurnusi.Plan.cs` (`PoZvanju`). Baza nije menjana.

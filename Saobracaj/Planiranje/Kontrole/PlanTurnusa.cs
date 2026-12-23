@@ -65,6 +65,7 @@ namespace Saobracaj.Planiranje.Kontrole
         internal string Opis;                   // tooltip levog dela (turnus, pozicija, izmene turnusa)
         internal int Lekarski;                  // 0 = u redu, 1 = ističe u 30 dana (narandžasto), 2 = istekao (crveno)
         internal string LekarskiOpis;
+        internal bool Naslov;                   // 020: red sa nazivom grupe (Naziv; bez dana) – ne bira se i ne prevlači se
     }
 
     // Gantogram plana turnusa po matičnoj stanici: redovi su radnici (ime, turnus, pomak ±), kolone dani (horizontalni skrol,
@@ -328,6 +329,15 @@ namespace Saobracaj.Planiranje.Kontrole
                     int y = y0 + ri * VisinaReda - vKlizac.Value;
                     if (y + VisinaReda < y0 || y > y0 + VisinaVidljivihRedova) continue;
                     RedPlanaTurnusa red = redovi[ri];
+                    if (red.Naslov)
+                    {
+                        // 020: naslov grupe (Mašinovođe i pomoćnici / Ostalo) preko cele širine.
+                        using (var b = new SolidBrush(Theme.Pozadina)) g.FillRectangle(b, 0, y, ClientSize.Width, VisinaReda);
+                        using (var p = new Pen(Theme.Primarna, Theme.Dp(2))) g.DrawLine(p, 0, y + VisinaReda - Theme.Dp(1), ClientSize.Width, y + VisinaReda - Theme.Dp(1));
+                        TextRenderer.DrawText(g, red.Naziv, Podebljan, new Rectangle(Theme.Dp(6), y, ClientSize.Width - Theme.Dp(12), VisinaReda),
+                            Theme.Primarna, TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+                        continue;
+                    }
                     if (ri == izabraniRed)
                         using (var b = new SolidBrush(BojaIzabranog)) g.FillRectangle(b, 0, y, ClientSize.Width, VisinaReda);
                     if (red.Lekarski > 0)
@@ -694,7 +704,7 @@ namespace Saobracaj.Planiranje.Kontrole
             red = null; dan = DateTime.MinValue; c = null; dugme = -1; desno = false;
             if (p.Y < VisinaZaglavlja || p.Y > VisinaZaglavlja + VisinaVidljivihRedova) return false;
             int ri = (p.Y - VisinaZaglavlja + vKlizac.Value) / VisinaReda;
-            if (ri < 0 || ri >= redovi.Count) return false;
+            if (ri < 0 || ri >= redovi.Count || redovi[ri].Naslov) return false;
             red = redovi[ri];
             int y = VisinaZaglavlja + ri * VisinaReda - vKlizac.Value;
             if (p.X < Levo)
@@ -787,7 +797,7 @@ namespace Saobracaj.Planiranje.Kontrole
 
         private void Izaberi(int ri, DateTime dan)
         {
-            if (ri < 0 || ri >= redovi.Count) return;
+            if (ri < 0 || ri >= redovi.Count || redovi[ri].Naslov) return;
             if (ri == izabraniRed && izabraniDan == dan && izbor.Count <= 1) return;
             izabraniRed = ri;
             izabraniDan = dan;
@@ -869,6 +879,9 @@ namespace Saobracaj.Planiranje.Kontrole
             }
             e.Handled = true;
             if (izabraniRed < 0) { ri = Math.Max(0, ri); }
+            // 020: naslov grupe se preskače (strelica gore / dole ide na sledećeg zaposlenog).
+            int smer = e.KeyCode == Keys.Up ? -1 : 1;
+            while (ri >= 0 && ri < redovi.Count && redovi[ri].Naslov) ri += smer;
             if (ri < 0 || ri >= redovi.Count || d < prviDan || d > PoslednjiDan) return;
             Izaberi(ri, d);
             PokaziIzabrano();

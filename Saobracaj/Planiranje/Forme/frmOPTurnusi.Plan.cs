@@ -601,11 +601,17 @@ namespace Saobracaj.Planiranje.Forme
         private readonly CheckBox chkPregOstalo = new CheckBox { Text = ZvanjeOsoblja.NazivOstalo, AutoSize = true, Checked = true };
 
         // Redovi zaposlenih izabranih grupa (zvanje iz dbo.Delavci.DeSifDelMes); izbor važi dok je forma otvorena.
+        // Dva odvojena spiska (Stefan 23.12.): prvo mašinovođe i pomoćnici, pa ostali, svaki sa naslovom grupe (red bez dana).
         private static List<RedPlanaTurnusa> PoZvanju(TurnusPlanRepo.PodaciPrikaza p, List<RedPlanaTurnusa> redovi, bool masinovodje, bool ostalo)
         {
-            if (masinovodje && ostalo) return redovi;
             Dictionary<int, int?> zvanje = p.Radnici.GroupBy(r => r.DeSifra).ToDictionary(g => g.Key, g => g.First().Zvanje);
-            return redovi.Where(r => { int? z; zvanje.TryGetValue(r.DeSifra, out z); return ZvanjeOsoblja.Prikazi(z, masinovodje, ostalo); }).ToList();
+            Func<RedPlanaTurnusa, bool> jeMasinovodja = r => { int? z; zvanje.TryGetValue(r.DeSifra, out z); return ZvanjeOsoblja.JeMasinovodja(z); };
+            var m = masinovodje ? redovi.Where(jeMasinovodja).ToList() : new List<RedPlanaTurnusa>();
+            var o = ostalo ? redovi.Where(r => !jeMasinovodja(r)).ToList() : new List<RedPlanaTurnusa>();
+            var rez = new List<RedPlanaTurnusa>();
+            if (m.Count > 0) { rez.Add(new RedPlanaTurnusa { Naslov = true, Naziv = ZvanjeOsoblja.NazivMasinovodje + " (" + m.Count + ")" }); rez.AddRange(m); }
+            if (o.Count > 0) { rez.Add(new RedPlanaTurnusa { Naslov = true, Naziv = ZvanjeOsoblja.NazivOstalo + " (" + o.Count + ")" }); rez.AddRange(o); }
+            return rez;
         }
 
         private async Task OsveziPregled()
