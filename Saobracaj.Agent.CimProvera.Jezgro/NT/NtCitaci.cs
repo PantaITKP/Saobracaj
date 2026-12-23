@@ -48,7 +48,15 @@ namespace Saobracaj.Agent.CimProvera.NT
                     return null;
                 }
                 if (rPoz != null) d.BrojNaimenovanja = Ispod(rPoz, rKol != null ? rKol.X0 - 0.003 : rPoz.X1 + 0.08);
-                if (rKol != null) { d.Koleta = Ispod(rKol, 1.0); d.StranaPolja["Koleta"] = s1.Broj; }
+                if (rKol != null)
+                {
+                    // belgijski EDMS „Totaal aantal colli : [18 04] Brutomassa“ (UID 4796): broj stoji ispod „Totaal“, a kolona se završava kod sledećeg koda „[..“
+                    var iKol = lPoz.Reci.IndexOf(rKol);
+                    var iOd = iKol;
+                    while (iOd > 0 && Regex.IsMatch(NtTekst.Kljuc(lPoz.Reci[iOd - 1].T), "^(totaal|aantal)$")) iOd--;
+                    var sledeci = lPoz.Reci.Skip(iKol + 1).FirstOrDefault(r => r.T.StartsWith("[", StringComparison.Ordinal));
+                    d.Koleta = Ispod(lPoz.Reci[iOd], sledeci != null ? sledeci.X0 - 0.005 : 1.0); d.StranaPolja["Koleta"] = s1.Broj;
+                }
             }
             // Bruto [18 04] – samo iz zaglavlja
             n = NtPolja.NadjiKod(s1, "18 04");

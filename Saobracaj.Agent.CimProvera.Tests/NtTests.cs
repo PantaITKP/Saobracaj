@@ -451,6 +451,19 @@ namespace Saobracaj.Agent.CimProvera.Tests
             StringAssert.Contains(m.TextBody, "bez posla");
         }
 
+        /// <summary>Dopuna 23.12. (4796 + 4879): belgijski EDMS „Totaal aantal colli“ 17 i „Brutomassa“ 23900 u susednoj koloni – koleta su bila 23900 (lazno crveno EX 23900 / NT 17).</summary>
+        [TestMethod]
+        public void A4879_EDMS_koleta_nisu_bruto()
+        {
+            var d = Docs(4796, 4879);
+            var ex = d.First(x => x.Vrsta == NtVrsta.EX && x.MRN == "26BE000011269214B3");
+            Assert.AreEqual(17, ex.Koleta);
+            Assert.AreEqual(23900m, ex.Bruto);
+            var r = Uporedi(d);
+            Assert.AreEqual(0, r.Crvenih, string.Join(" | ", Crveni(r)));
+            Assert.AreEqual(NtOcena.ZELENO, r.Redovi.Single(x => x.Podatak == "Koleta").Ocena);
+        }
+
         /// <summary>Preracun (korak B, 23.12.): lanac posiljki sa istim dokumentom - skracivanje putanje je menjalo recnik tokom nabrajanja (InvalidOperationException).</summary>
         [TestMethod]
         public void E8_Komponente_lanac_posiljki()
