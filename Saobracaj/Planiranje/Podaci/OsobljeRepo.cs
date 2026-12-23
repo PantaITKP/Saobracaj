@@ -182,7 +182,7 @@ namespace Saobracaj.Planiranje.Podaci
                     "SELECT p.DeSifra, RTRIM(d.DePriimek) + N' ' + RTRIM(d.DeIme) AS Naziv, p.Aktivan, " +
                     "p.Masinovodja, p.PregledacKola, p.Vozovodja, p.Manevrista, p.PomocnikMasinovodje, p.MasinovodjaManevre, " +
                     "p.MaticnaStanicaID, p.Teren, p.TerenStanicaID, p.Auto, p.SamoDomicilna, p.Lekarski, p.PeriodicniIspit, p.Skolovanje, " +
-                    "p.Napomena, p.Izmenio, RTRIM(d.DeSifStat) AS StatusDelavci, p.RowVer, " +
+                    "p.Napomena, p.Izmenio, RTRIM(d.DeSifStat) AS StatusDelavci, p.RowVer, d.DeSifDelMes AS SifraZvanja, " +
                     (turnus ? "p.TurnusID, " : "CAST(NULL AS int) AS TurnusID, ") +
                     (oj ? "p.OJStanicaID, " : "CAST(NULL AS int) AS OJStanicaID, ") +
                     KoloneSmene(plan) + KolonaIstekaLekarskog() +

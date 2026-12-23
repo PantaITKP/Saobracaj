@@ -371,10 +371,82 @@ namespace Saobracaj.Planiranje.Podaci
             };
         }
 
-        // Aktivan par radnika koji važi na dan (null = nema). Radnik je u najviše jednom aktivnom paru u isto vreme (provera pri upisu).
-        internal static ParTurnusa ParRadnika(SqlConnection c, SqlTransaction tx, int deSifra, DateTime dan)
+        // 020 (C2): sve aktivne veze radnika koje važe na dan (zaposleni može imati više veza – PAR i NASLEDNIK, sa različitim osobama).
+        internal static List<ParTurnusa> VezeRadnika(SqlConnection c, SqlTransaction tx, int deSifra, DateTime dan)
         {
-            return Parovi(c, tx, true).FirstOrDefault(p => p.Sadrzi(deSifra) && p.VaziNa(dan));
+            return Parovi(c, tx, true).Where(p => p.Sadrzi(deSifra) && p.VaziNa(dan)).ToList();
+        }
+
+        // Važenja dve veze se preklapaju.
+        internal static bool Preklapa(ParTurnusa a, ParTurnusa b)
+        {
+            DateTime ka = a.Do ?? DateTime.MaxValue.Date, kb = b.Do ?? DateTime.MaxValue.Date;
+            return a.Od.Date <= kb && b.Od.Date <= ka;
+        }
+
+        // 020 (C2): provera nove veze prema postojećim aktivnim vezama (null = u redu, inače razlog odbijanja). U bazi nema jedinstvenog indeksa –
+        // pravilo je ovde (jedno mesto za formu, probu i testove):
+        //  - zaposleni vezan sam sa sobom;
+        //  - dupla veza: isti par (u bilo kom smeru), ista vrsta, preklopljeno važenje;
+        //  - kontradikcija: isti par, druga vrsta (PAR i NASLEDNIK sa istom osobom), preklopljeno važenje;
+        //  - kontradikcija: B već zavisi od nekog drugog (B u drugoj vezi u istom periodu) – dva izvora dana;
+        //  - krug: od B se vezama (A → B) u istom periodu stiže do A.
+        internal static string ProveriVezu(IList<ParTurnusa> postojece, ParTurnusa nova)
+        {
+            if (nova.DeSifraA == nova.DeSifraB) return "Zaposleni ne može biti vezan sam sa sobom.";
+            List<ParTurnusa> l = postojece.Where(x => x.Aktivan && x.ID != nova.ID && Preklapa(x, nova)).ToList();
+            foreach (ParTurnusa x in l)
+            {
+                bool isti = (x.DeSifraA == nova.DeSifraA && x.DeSifraB == nova.DeSifraB) || (x.DeSifraA == nova.DeSifraB && x.DeSifraB == nova.DeSifraA);
+                if (isti && x.Vrsta == nova.Vrsta)
+                    return "Dupla veza: " + x.NazivA + " – " + x.NazivB + " već su " + x.Vrsta + " (#" + x.ID + ", od " + Dat(x.Od) + ") u istom periodu.";
+                if (isti)
+                    return "Kontradikcija: " + x.NazivA + " – " + x.NazivB + " već su " + x.Vrsta + " (#" + x.ID + ") – ista dva zaposlena ne mogu biti i PAR i NASLEDNIK u istom periodu.";
+            }
+            ParTurnusa b = l.FirstOrDefault(x => x.DeSifraB == nova.DeSifraB);
+            if (b != null)
+                return "Kontradikcija: " + b.NazivB + " već zavisi od " + b.NazivA + " (" + b.Vrsta + " #" + b.ID + ") u istom periodu – zaposleni prati najviše jednu osobu " +
+                       "(dva izvora dana). Prvo zatvorite tu vezu ili obrnite smer.";
+            // Krug: putevi A → B postojećih veza od nova.B do nova.A.
+            var posecen = new HashSet<int>();
+            var red = new Queue<int>();
+            red.Enqueue(nova.DeSifraB);
+            while (red.Count > 0)
+            {
+                int x = red.Dequeue();
+                if (x == nova.DeSifraA) return "Krug: veza bi zatvorila krug (" + Lanac(l, nova) + ") – vođa ne može da prati svog pratioca.";
+                if (!posecen.Add(x)) continue;
+                foreach (ParTurnusa y in l.Where(z => z.DeSifraA == x)) red.Enqueue(y.DeSifraB);
+            }
+            return null;
+        }
+
+        private static string Lanac(IList<ParTurnusa> l, ParTurnusa nova)
+        {
+            var imena = new List<string> { nova.NazivA ?? nova.DeSifraA.ToString(), nova.NazivB ?? nova.DeSifraB.ToString() };
+            int x = nova.DeSifraB;
+            for (int i = 0; i < 20 && x != nova.DeSifraA; i++)
+            {
+                ParTurnusa y = l.FirstOrDefault(z => z.DeSifraA == x);
+                if (y == null) break;
+                imena.Add(y.NazivB);
+                x = y.DeSifraB;
+            }
+            return string.Join(" → ", imena.ToArray());
+        }
+
+        // 020 (C2): kontradikcije u postojećim aktivnim vezama na dan (npr. veze unete pre pravila ili skriptom) – generator ih ne rešava,
+        // forma označava dane upozorenjem i ostavlja ih planeru. DeSifra → poruka.
+        internal static Dictionary<int, string> KontradikcijeVeza(IList<ParTurnusa> veze, DateTime dan)
+        {
+            var d = new Dictionary<int, string>();
+            List<ParTurnusa> l = veze.Where(x => x.VaziNa(dan)).ToList();
+            foreach (var g in l.GroupBy(x => x.DeSifraB).Where(g => g.Count() > 1))
+                d[g.Key] = "kontradikcija veza: prati " + string.Join(" i ", g.Select(x => x.NazivA + " (" + x.Vrsta + " #" + x.ID + ")").ToArray());
+            foreach (var g in l.GroupBy(x => Math.Min(x.DeSifraA, x.DeSifraB) + "|" + Math.Max(x.DeSifraA, x.DeSifraB)).Where(g => g.Count() > 1))
+                foreach (int s in new[] { g.First().DeSifraA, g.First().DeSifraB })
+                    if (!d.ContainsKey(s)) d[s] = "kontradikcija veza: " + string.Join(", ", g.Select(x => x.Vrsta + " #" + x.ID).ToArray()) + " sa istom osobom";
+            return d;
         }
 
         private static void IstorijaPara(SqlConnection c, SqlTransaction tx, int id, string radnja, string razlog)
@@ -413,10 +485,15 @@ namespace Saobracaj.Planiranje.Podaci
             foreach (int d in new[] { p.DeSifraA, p.DeSifraB })
                 if (Db.Table(c, tx, "SELECT 1 AS x FROM planiranje.OP_OsobljePlan WHERE DeSifra = @d", "@d", d).Rows.Count == 0)
                     throw new InvalidOperationException("Zaposleni " + d + " nije u planiranju (Osoblje → Dodaj).");
-            DateTime kraj = p.Do ?? DateTime.MaxValue.Date;
-            ParTurnusa sukob = Parovi(c, tx, true).FirstOrDefault(x => (x.Sadrzi(p.DeSifraA) || x.Sadrzi(p.DeSifraB)) && x.Od <= kraj && (!x.Do.HasValue || x.Do.Value >= p.Od));
-            if (sukob != null)
-                throw new InvalidOperationException("Zaposleni je već u paru #" + sukob.ID + " (" + sukob.NazivA + " – " + sukob.NazivB + ", " + sukob.Vrsta + ") u istom periodu – prvo ga zatvorite.");
+            // 020 (C2): zaposleni sme imati više veza; odbijaju se dupla veza, kontradikcija i krug (ProveriVezu).
+            List<ParTurnusa> postojece = Parovi(c, tx, true);
+            if (p.NazivA == null || p.NazivB == null)
+            {
+                p.NazivA = p.NazivA ?? Ime(c, tx, p.DeSifraA);
+                p.NazivB = p.NazivB ?? Ime(c, tx, p.DeSifraB);
+            }
+            string greska = ProveriVezu(postojece, p);
+            if (greska != null) throw new InvalidOperationException(greska);
             Dictionary<int, VrstaTurnusa> vrste = Vrste(c, tx);
             VrstaTurnusa v = Vrsta(vrste, p.TurnusID);
             if (v.JeNaPoziv) throw new InvalidOperationException("Turnus „Na poziv“ nema plan smena – par nema šta da preslikava.");
@@ -448,24 +525,36 @@ namespace Saobracaj.Planiranje.Podaci
             {
                 try
                 {
-                    DataTable t = Db.Table(c, tx, "SELECT [Od], Aktivan FROM planiranje.OP_TurnusPar WHERE ID = @id", "@id", id);
-                    if (t.Rows.Count == 0) throw new InvalidOperationException("Par više ne postoji (osvežite listu).");
-                    if (!Convert.ToBoolean(t.Rows[0]["Aktivan"])) throw new InvalidOperationException("Par je već zatvoren.");
-                    DateTime od = Convert.ToDateTime(t.Rows[0]["Od"]).Date;
-                    doDatuma = doDatuma.Date < sada.Date ? sada.Date : doDatuma.Date;
-                    string r = string.IsNullOrWhiteSpace(razlog) ? null : razlog.Trim();
-                    if (r != null && r.Length > 300) r = r.Substring(0, 300);
-                    // Par koji još nije počeo se samo deaktivira.
-                    if (doDatuma < od)
-                        Izvrsi(c, tx, "UPDATE planiranje.OP_TurnusPar SET Aktivan = 0, Izmenio = @k, DatumIzmene = GETDATE() WHERE ID = @id", "@k", PlaniranjeDb.Korisnik, "@id", id);
-                    else
-                        Izvrsi(c, tx, "UPDATE planiranje.OP_TurnusPar SET [Do] = @do, Aktivan = CASE WHEN @do < CAST(GETDATE() AS date) THEN 0 ELSE 1 END, Izmenio = @k, DatumIzmene = GETDATE() WHERE ID = @id",
-                            "@do", doDatuma, "@k", PlaniranjeDb.Korisnik, "@id", id);
-                    IstorijaPara(c, tx, id, "ZATVARANJE", r);
+                    ZatvoriPar(c, tx, id, doDatuma, razlog, sada);
                     tx.Commit();
                 }
                 catch { tx.Rollback(); throw; }
             }
+        }
+
+        // 020: ista radnja u spoljnoj transakciji (zatvaranje jedne veze i nova veza u istoj transakciji).
+        internal static void ZatvoriPar(SqlConnection c, SqlTransaction tx, int id, DateTime doDatuma, string razlog, DateTime sada)
+        {
+            DataTable t = Db.Table(c, tx, "SELECT [Od], Aktivan FROM planiranje.OP_TurnusPar WHERE ID = @id", "@id", id);
+            if (t.Rows.Count == 0) throw new InvalidOperationException("Par više ne postoji (osvežite listu).");
+            if (!Convert.ToBoolean(t.Rows[0]["Aktivan"])) throw new InvalidOperationException("Par je već zatvoren.");
+            DateTime od = Convert.ToDateTime(t.Rows[0]["Od"]).Date;
+            doDatuma = doDatuma.Date < sada.Date ? sada.Date : doDatuma.Date;
+            string r = string.IsNullOrWhiteSpace(razlog) ? null : razlog.Trim();
+            if (r != null && r.Length > 300) r = r.Substring(0, 300);
+            // Par koji još nije počeo se samo deaktivira.
+            if (doDatuma < od)
+                Izvrsi(c, tx, "UPDATE planiranje.OP_TurnusPar SET Aktivan = 0, Izmenio = @k, DatumIzmene = GETDATE() WHERE ID = @id", "@k", PlaniranjeDb.Korisnik, "@id", id);
+            else
+                Izvrsi(c, tx, "UPDATE planiranje.OP_TurnusPar SET [Do] = @do, Aktivan = CASE WHEN @do < CAST(GETDATE() AS date) THEN 0 ELSE 1 END, Izmenio = @k, DatumIzmene = GETDATE() WHERE ID = @id",
+                    "@do", doDatuma, "@k", PlaniranjeDb.Korisnik, "@id", id);
+            IstorijaPara(c, tx, id, "ZATVARANJE", r);
+        }
+
+        private static string Ime(SqlConnection c, SqlTransaction tx, int deSifra)
+        {
+            DataTable t = Db.Table(c, tx, "SELECT RTRIM(DePriimek) + N' ' + RTRIM(DeIme) AS n FROM dbo.Delavci WHERE DeSifra = @d", "@d", deSifra);
+            return t.Rows.Count == 0 || t.Rows[0].IsNull("n") ? deSifra.ToString() : Convert.ToString(t.Rows[0]["n"]);
         }
 
         internal static DataTable IstorijaPara(int id)

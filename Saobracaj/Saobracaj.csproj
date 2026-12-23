@@ -2324,6 +2324,7 @@
     <Compile Include="Planiranje\Podaci\TurnusPlanRepo.Odsustva.cs" />
     <Compile Include="Planiranje\Podaci\TurnusPlanRepo.Potvrda.cs" />
     <Compile Include="Planiranje\Podaci\TurnusPlanRepo.KodKuce.cs" />
+    <Compile Include="Planiranje\Podaci\TurnusPlanRepo.Kalendar.cs" />
     <Compile Include="Planiranje\Podaci\TurnusPlanRepo.Radnik.cs" />
     <Compile Include="Planiranje\Podaci\MobilniTurnusRepo.cs" />
     <Compile Include="Planiranje\Podaci\MobilniTurnusRepo.Objava.cs" />
@@ -2338,6 +2339,7 @@
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="Planiranje\Pravila\KodKuce.cs" />
+    <Compile Include="Planiranje\Pravila\ZvanjeOsoblja.cs" />
     <Compile Include="Planiranje\Forme\DijalogRazloga.cs" />
     <Compile Include="Planiranje\Forme\frmTurnusRadnika.cs">
       <SubType>Form</SubType>
