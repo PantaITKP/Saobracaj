@@ -451,6 +451,18 @@ namespace Saobracaj.Agent.CimProvera.Tests
             StringAssert.Contains(m.TextBody, "bez posla");
         }
 
+        /// <summary>Preracun (korak B, 23.12.): lanac posiljki sa istim dokumentom - skracivanje putanje je menjalo recnik tokom nabrajanja (InvalidOperationException).</summary>
+        [TestMethod]
+        public void E8_Komponente_lanac_posiljki()
+        {
+            var k = NtBaza.Komponente(new List<Tuple<int, int>> { Tuple.Create(3, 4), Tuple.Create(2, 3), Tuple.Create(1, 2), Tuple.Create(10, 11) });
+            Assert.AreEqual(2, k.Count);
+            CollectionAssert.AreEqual(new[] { 1, 2, 3, 4 }, k.Single(x => x.Contains(1)));
+            CollectionAssert.AreEqual(new[] { 10, 11 }, k.Single(x => x.Contains(10)));
+            Assert.AreEqual(1, NtBaza.Komponente(new List<Tuple<int, int>> { Tuple.Create(473, 474) }).Count);
+            Assert.AreEqual(0, NtBaza.Komponente(new List<Tuple<int, int>>()).Count);
+        }
+
         /// <summary>
         /// T13 sa bazom (Izvor Provera, lažno slanje): samo uz CIMPROVERA_NT_BAZA=1 (konekcija korisnika); probni redovi se brišu na početku i kraju.
         /// Ne pokretati dok radi --nt-arhiva --suvo (isti probni izvor).

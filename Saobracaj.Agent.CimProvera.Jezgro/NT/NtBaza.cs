@@ -413,7 +413,7 @@ namespace Saobracaj.Agent.CimProvera.NT
             return rez;
         }
 
-        private static List<List<int>> Komponente(List<Tuple<int, int>> parovi)
+        internal static List<List<int>> Komponente(List<Tuple<int, int>> parovi)
         {
             var roditelj = new Dictionary<int, int>();
             int Koren(int x) { while (roditelj[x] != x) x = roditelj[x] = roditelj[roditelj[x]]; return x; }
@@ -424,7 +424,7 @@ namespace Saobracaj.Agent.CimProvera.NT
                 var a = Koren(pr.Item1); var b = Koren(pr.Item2);
                 if (a != b) roditelj[Math.Max(a, b)] = Math.Min(a, b);
             }
-            return roditelj.Keys.GroupBy(Koren).Select(g => g.OrderBy(x => x).ToList()).ToList();
+            return roditelj.Keys.ToList().GroupBy(Koren).Select(g => g.OrderBy(x => x).ToList()).ToList();
         }
 
         // ---------- dokumenti bez svoje pošiljke (zbirni mail) ----------
