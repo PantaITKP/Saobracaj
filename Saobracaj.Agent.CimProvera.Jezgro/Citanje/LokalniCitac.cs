@@ -1096,6 +1096,10 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         {
             var kljucevi = new HashSet<string>(StringComparer.Ordinal);
             var l = new List<int>();
+            // v3.8.1 (N64, 4466: str. 1, 8, 11, 16): strane lista bez čitljivog ključa – idu na predčitanje samo kada u skenu nema nijednog primerka (svaki ključ
+            // je drugi list), inače ostaju za redovno čitanje kao do sada
+            var bezKljuca = new List<int>();
+            var imaPrimeraka = false;
             foreach (var s in strane ?? Enumerable.Empty<Strana>())
             {
                 if (s == null || s.Izvor != IzvorTeksta.Ocr || s.KopijaIzTeksta || s.Reci.Count < 30) continue;
@@ -1105,10 +1109,11 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                 var m = R62UTekstu.Match(t);
                 var kljuc = m.Success ? "r62:" + Regex.Replace(m.Value, @"\D", "")
                     : BrojKolaUTekstu.Matches(t).Cast<Match>().Select(x => Regex.Replace(x.Value, @"\D", "")).FirstOrDefault(x => Baza.BrojKolaUic.KontrolnaIspravna(x)) is string k ? "kola:" + k : null;
-                if (kljuc == null) continue;
-                if (kljucevi.Add(kljuc)) l.Add(s.Broj);
+                if (kljuc == null) { bezKljuca.Add(s.Broj); continue; }
+                if (kljucevi.Add(kljuc)) l.Add(s.Broj); else imaPrimeraka = true;
             }
-            return l.Count >= 3 ? l : new List<int>();
+            if (l.Count < 3) return new List<int>();
+            return imaPrimeraka || bezKljuca.Count > l.Count ? l : l.Concat(bezKljuca).OrderBy(x => x).ToList();
         }
 
         private void Predcitanje(Prilog p, List<Strana> strane)

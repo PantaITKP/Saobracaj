@@ -430,6 +430,9 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.IsTrue(Baza.BrojKolaUic.KontrolnaIspravna("317553797281") && Baza.BrojKolaUic.KontrolnaIspravna("317553796747") && Baza.BrojKolaUic.KontrolnaIspravna("317535477705"), "preduslov: brojevi kola iz 4466");
             var tcdd = new[] { StranaLista(1, "31753547770-5"), StranaLista(2, "31755379728-1"), StranaLista(3, "31755379728-1"), StranaLista(4, "31755379674-7"), StranaLista(5, "12345678901-2") };
             CollectionAssert.AreEqual(new[] { 1, 2, 4 }, LokalniCitac.StraneZaPredcitanje(tcdd).ToArray());
+            // v3.8.1 (N64, 4466 str. 1, 8, 11, 16): bez primeraka u skenu idu i strane lista bez čitljivog ključa; uz primerak (gore, str. 5) ne idu
+            var bezPrim = new[] { StranaLista(1, null), StranaLista(2, "31753547770-5"), StranaLista(3, "31755379728-1"), StranaLista(4, "31755379674-7") };
+            CollectionAssert.AreEqual(new[] { 1, 2, 3, 4 }, LokalniCitac.StraneZaPredcitanje(bezPrim).ToArray());
             // tekstualne strane (nisu sken) se ne predčitavaju
             Assert.AreEqual(0, LokalniCitac.StraneZaPredcitanje(new[] { StranaLista(1, "75 08542-3 0075 00368-4", izvor: IzvorTeksta.Tekst), StranaLista(2, "75 08542-3 0075 00369-2", izvor: IzvorTeksta.Tekst), StranaLista(3, "75 08542-3 0075 00370-0", izvor: IzvorTeksta.Tekst) }).Count);
         }

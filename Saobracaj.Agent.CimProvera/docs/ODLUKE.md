@@ -1868,3 +1868,19 @@ Uzrok: tri greške kruga 3.2.1 su iste vrste – kasniji dokument je brisao ili 
 - **A8 – jači model za nesiguran isečak (korisnik 22.12. kasnije, dopunjuje prethodnu):** „zapravo za isecke koje ne mozes da procitas sa velikom sigurnoscu koristeci sonet, prebaci na opus pa uporedi rezultat i bolji prihvataj“. Isečak prvo čita sonnet; opus (`ApiModelIsecakJaci`, podrazumevano claude-opus-5-5, prazno = isključeno) čita isti isečak kada sonnet nema vrednost sa citatom, ima pouzdanost < 0,70 ili kod r62 ne daje punu r62 (kontrolna cifra, RICS ↔ država). Izbor (`LokalniCitac.BoljiIsecak`): r62 sa istim ciframa oba modela = potvrda (≥ 0,70); inače prednost ima puna r62, pa invarijanta, pa veća pouzdanost; ostale rubrike – dokaz, pa veća pouzdanost (jednaka = sonnet). Opus r62 ispod 0,70 bez potvrde i dalje ide kroz pravilo drugog čitanja (A8 0,30–0,70). L81.
 - **A8 – „bolji“ za r62 (odluka moja, 23.12., R-L648 iz arhive v380c):** kod r62 „bolji“ znači puna r62 (kontrolna cifra, RICS ↔ država) ili iste cifre oba modela; veća pouzdanost dela broja nije „bolje“ čitanje (voz 284: opus „175500“ 0,85 → lažna GREŠKA R62-OBLIK). Za ostale rubrike važi veća pouzdanost uz dokaz (citat). Puna r62 prvog primerka se ne menja nepotpunim tekstom primerka (R-L649).
 - **B2 (odluka moja):** u bazi i arhivi nema priloga (xlsx/doc) sa više vozova osim nedeljnog plana (iza PosaoIzPlana) i N7 3780 (dva .doc, oba voza u tekstu maila – 3.3.14 D4); svi ostali obrasci najave su za jedan voz.
+
+## 17.39 v3.8.1 – ostatak 3.8.0, priprema za Live (PROMPT_v3.8.1, 23.–24.12.)
+
+- **A1 (korisnik 23.12.):** paralelni OCR sa 2 radnika, isti ishod kao redom; sken preko 4000 × 5000 tačaka na 200 dpi.
+- **A2 / N65 (korisnik):** da – dolazak trećeg posla posle odlaska para je kasniji obrt.
+- **A3 (korisnik):** opus sam ispod 0,70 – NE.
+- **A4 (korisnik):** 8750 je jedan posao, NHM po stavci teretnice.
+- **A5 (korisnik):** više vozova u jednom prilogu (B2 iz 3.8.0) – zatvoreno.
+- **A6 (korisnik):** N59 je prihvatljivo, pratiti M5 i M9.
+- **A7 (korisnik):** slaganje sonneta i opusa je nezavisna potvrda samo za celu r62, uz oblik, kontrolnu cifru i RICS ↔ država.
+- **C2 (korisnik):** Test režim ostaje; u Live INTERNO ide na priprema@kprevoz.co.rs, izveštaj stvarnom pošiljaocu. Prekidač uključuje samo korisnik (`prompt\LIVE_kontrolna_lista.md`).
+- **C2 (odluka moja):** Live i dalje traži `OdobreniPosiljaoci` (v3.0.5) – bez spiska se ne šalje ništa; prazan `KopijaNa` u Live znači priprema@; sanduče koje agent čita (agenti@) nije primalac internih poruka u Live.
+- **C2.4 (korisnik):** uslovi za Live i ciljevi M4, M5, M9, Referenca važe za poslove od 23.12.2026. 04:14 („novi“); ceo period od 25.11. ostaje radi poređenja.
+- **C2.5 (korisnik):** očekivanja zlatnog skupa se ne menjaju posle pregleda S1/S2.
+- **C2.6 – zamrzavanje podataka (korisnik 23.12.):** od postavljanja 3.8.1 nema SQL ispravki podataka u `planiranje` bez izričitog odobrenja korisnika. Greške se ispravljaju u kodu; stari podaci ostaju ili ih korisnici menjaju na formi (ulazi u „ručne izmene < 5 %“). Datum poslednje SQL ispravke je početak brojanja 14 dana za Live.
+- **B3 / B6 (odluka moja):** događaj se vezuje SQL-om samo kada oznaka voza u naslovu niti (SURC015, SURC016, SURC017, prazan S15) i dokumenti posla kažu isti voz.

@@ -1,5 +1,17 @@
 ﻿# CimProvera – izmene programa
 
+## 2026-12-23/24 – 3.8.1: ostatak 3.8.0 (N61–N66), paralelni OCR, priprema za Live (merenje uslova, prekidač, bez uključivanja)
+
+- **A1 / N64 (R-L650):** strane jednog skena čitaju 2 radnika (`PredOcr`: glavni tok + pomoćna nit sa svojom Tesseract mašinom; appSettings `OcrRadnika`, podrazumevano 2, 1 = redom). Rezultat je isti kao redom: glavni tok uzima unapred pročitanu stranu samo za iste bajtove slike i isti dpi. Pomoćna nit staje kada x86 proces pređe granicu memorije. Sken preko 20 Mpx (4000 × 5000) čita se na 200 dpi.
+- **A2 / N65 (R-L651):** dolazak trećeg posla posle odlaska para je kasniji obrt i ne blokira spajanje (3496 + 3699 / 8652); isti dan, nepoznat datum i dolazak pre odlaska i dalje blokiraju.
+- **B1 / N61 (R-L652):** „Wagenliste“ (posao 5812): masa kola „29634.0“ je neto, ne tara – red masa se čita ispod opisa robe („Tare: 0kg, Net: 29634kg“); kada je poznat samo neto iz opisa, tara ostaje prazna. Spisak čiji je zbir „tare“ jednak netu iz r25 (± 0,1 %) je spisak neta.
+- **A8 / N66 (R-L653):** rubrika se dopunjuje sa sledećeg primerka samo kada je strana sigurno primerak istog lista; r16 prima samo stanicu, ne opis puta („by barge from Bratislava to Prahovo“).
+- **A7 (R-L654):** sonnet i opus koji daju istu CELU r62 (oblik, kontrolna cifra, RICS ↔ država) su nezavisna potvrda, i bez šifarnika stanica.
+- **C1 – uslovi za Live:** pokazatelj `LIVE` u `--merenje` i u dnevnom sažetku (blok TAČNOST): tabela po danu od 16.12. (SQL ispravke, ručne izmene, M6, M7, lažne greške) i red „Live: ispunjeno / nije (koji uslov)“.
+- **C2 – prekidač Live (isključen):** jedan izbor internih primalaca (`AgentConfig.PrimaociInterno`): Test – samo agenti@; Live – priprema@kprevoz.co.rs i kada je `KopijaNa` u config-u servera prazno. „INTERNO – ažuriran posao“ se u Live ranije nije slao nikome (R-L655). Test šalje svih šest vrsta poruka u oba režima kroz lažni transport.
+- **C2.4 – merenje na dva načina:** kolone „ceo period (od 25.11.)“ i „novi (od 23.12. 04:14)“. **C2.5:** u S2 i procenat bez stavki nečitljivih za čoveka (`segmenti\necitljivo.json`).
+- Čitač L84 (promena čitanja spiska i dopune sa primerka); `VerzijaTeksta` ostaje L20.
+
 ## 2026-12-22/23 – 3.8.0: Faza 4 (S8 izveštaji: tabela pravila, jedna odluka, deduplikacija), ostatak Faze 3 (događaji, najave), odgovori iz 3.7.0, N57–N60
 
 - **C1 – tabela pravila kao podatak:** `pravila\tabela_pravila.csv` (121 pravilo: težina, primalac, pre overe, KP list, sken, samo KP, uvek važi, zavisi od vrste, samo CIM) i `Pravila\TabelaPravila.cs`; skupovi u `Provere` i „samo interno“ u `Motor` se čitaju iz tabele (jedan izvor); test poredi tabelu sa JSON pravilima i skupovima iz 3.7.0.
