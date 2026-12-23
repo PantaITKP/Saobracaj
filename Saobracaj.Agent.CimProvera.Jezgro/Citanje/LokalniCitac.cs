@@ -140,7 +140,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         internal void PostaviSledece(IList<Prilog> odTekuceg)
         {
             if (ocr == null) return;
-            if (odTekuceg == null) { ocr.KrajMaila(); return; }
+            if (odTekuceg == null) { if (ocr.KrajMaila() is string opis) log?.Info("  " + opis); return; }
             var l = odTekuceg.Where(x => x.Vrsta == VrstaPriloga.Pdf && x.Sadrzaj != null && x.Strane == null && x.Sadrzaj.Length <= cfg.MaxPrilogMB * 1024L * 1024L
                                          && !File.Exists(KesRezultata(x)) && !File.Exists(KesStrana(x))).Select(x => (x.Hes, x.Sadrzaj)).ToList();
             ocr.SledeciPdf = () => l;

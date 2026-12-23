@@ -599,7 +599,11 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         internal volatile Func<List<(string hes, byte[] pdf)>> SledeciPdf;
 
         /// <summary>v3.8.1 (N64): kraj maila – pomoćna nit se zaustavlja (strana u radu se završava).</summary>
-        internal void KrajMaila() { SledeciPdf = null; var pred = Pred; Pred = null; pred?.Dispose(); }
+        internal string KrajMaila()
+        {
+            SledeciPdf = null; var pred = Pred; Pred = null; pred?.Dispose();
+            return pred == null || pred.Procitano == 0 && pred.PauzaSekundi < 1 ? null : "OCR sa 2 radnika: unapred pročitano slika " + pred.Procitano + ", preuzeto " + pred.Uzeto + ", čekanje zbog memorije " + (int)pred.PauzaSekundi + " s";
+        }
 
         public void Dispose()
         {

@@ -307,7 +307,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         /// <summary>v3.8.1 (N64, odluka A1): broj radnika OCR-a za strane jednog priloga (ključ OcrRadnika): 2 = glavni tok + pomoćna nit, 1 = redom kao do 3.8.0.</summary>
         public static int OcrRadnika = 2;
         /// <summary>v3.8.1 (N64): iznad ove zauzetosti procesa (x86) strane se ne čitaju unapred.</summary>
-        public static long PredOcrGranicaBajtova = 800L * 1024 * 1024;   // ispod OomGranicaBajtova – čitanje unapred nikad ne dovodi do prekida OCR-a priloga
+        public static long PredOcrGranicaBajtova = 1500L * 1024 * 1024;   // x86 LAA ima ~4 GB; uz API slike proces drži 1,0–1,3 GB (4552), a pred svaki OCR strane glavnog toka Oslobodi() vraća na ~0,75 GB
         /// <summary>v3.8.1 (A1): sken veći od ovoliko tačaka (4000 × 5000) se pre OCR-a svodi na 200 dpi.</summary>
         internal const long VelikaSlikaTacaka = 20_000_000;
         internal const int DpiVelikeSlike = 200;

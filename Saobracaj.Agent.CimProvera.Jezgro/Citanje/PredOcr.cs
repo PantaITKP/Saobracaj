@@ -42,6 +42,9 @@ namespace Saobracaj.Agent.CimProvera.Citanje
 
         /// <summary>Broj slika koje je glavni tok uzeo gotove (log, test).</summary>
         public int Uzeto { get; private set; }
+        /// <summary>Slika pročitano unapred i sekundi pauze zbog memorije (log).</summary>
+        public int Procitano { get; private set; }
+        public double PauzaSekundi { get; private set; }
 
         /// <summary>Prilog koji glavni tok sada čita (null = nijedan, npr. dok klasifikuje strane).</summary>
         public string TekuciId { get { lock (brava) return tekuci?.Id; } }
@@ -73,11 +76,13 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                         if (SledecaPomocne(out var d, out var s)) { Procitaj(d, s, d.Rad, ocr); continue; }
                         lock (brava) if (kraj) break;
                         if (this.stani()) break;
-                        if (!this.pauza())
+                        var stoji = this.pauza();
+                        if (!stoji)
                         {
                             if (sledeci == null) break;
                             if (Dodaj()) continue;
                         }
+                        else PauzaSekundi += 0.5;
                         lock (brava) { if (kraj) break; Monitor.Wait(brava, 500); }
                     }
                 }
@@ -173,7 +178,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             if (slika == null) return null;
             var reci = ocr(slika, dpi, out var nap, out var ugao);
             if (reci == null) return null;
-            lock (brava) rezultati[Kljuc(slika, dpi)] = new Rezultat { Reci = Kopija(reci), Napomena = nap, Ugao = ugao };
+            lock (brava) { rezultati[Kljuc(slika, dpi)] = new Rezultat { Reci = Kopija(reci), Napomena = nap, Ugao = ugao }; Procitano++; }
             return reci;
         }
 
