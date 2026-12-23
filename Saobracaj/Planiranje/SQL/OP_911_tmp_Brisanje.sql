@@ -21,14 +21,19 @@ IF OBJECT_ID(N'dbo.GrupeForme', N'U') IS NOT NULL AND OBJECT_ID(N'dbo.Forme', N'
 BEGIN
     DELETE g FROM dbo.GrupeForme g
     JOIN dbo.Forme f ON f.IdForme = g.IdForme
-    WHERE RTRIM(f.Code) IN (N'frmTmpJobs', N'frmTmpTeretnica');
+    WHERE RTRIM(f.Code) IN (N'frmTmpJobs', N'frmTmpTeretnica', N'frmTmpNT');   -- NT1: frmTmpNT (OP_941); frmOPCarinskeIspostave ostaje (stalan šifarnik)
     PRINT N'Obrisanih prava: ' + CAST(@@ROWCOUNT AS nvarchar(10));
 
-    DELETE FROM dbo.Forme WHERE RTRIM(Code) IN (N'frmTmpJobs', N'frmTmpTeretnica');
+    DELETE FROM dbo.Forme WHERE RTRIM(Code) IN (N'frmTmpJobs', N'frmTmpTeretnica', N'frmTmpNT');
     PRINT N'Obrisanih formi: ' + CAST(@@ROWCOUNT AS nvarchar(10));
 END
 
 -- 2. tabele: redosled = prvo tabele koje pokazuju na druge
+-- NT1 (OP_940): tmpNT*; šifarnik planiranje.OP_CarinskeIspostave (OP_942) je stalan i ne briše se ovde
+IF OBJECT_ID(N'planiranje.tmpNTPoredjenje',    N'U') IS NOT NULL DROP TABLE planiranje.tmpNTPoredjenje;
+IF OBJECT_ID(N'planiranje.tmpNTStavka',        N'U') IS NOT NULL DROP TABLE planiranje.tmpNTStavka;
+IF OBJECT_ID(N'planiranje.tmpNTDokument',      N'U') IS NOT NULL DROP TABLE planiranje.tmpNTDokument;
+IF OBJECT_ID(N'planiranje.tmpNTPosiljka',      N'U') IS NOT NULL DROP TABLE planiranje.tmpNTPosiljka;
 IF OBJECT_ID(N'planiranje.tmpJobsDogadjaj',    N'U') IS NOT NULL DROP TABLE planiranje.tmpJobsDogadjaj;   -- v3.0 (OP_918)
 IF OBJECT_ID(N'planiranje.tmpJobsIstorija',    N'U') IS NOT NULL DROP TABLE planiranje.tmpJobsIstorija;
 IF OBJECT_ID(N'planiranje.tmpJobsPolje',       N'U') IS NOT NULL DROP TABLE planiranje.tmpJobsPolje;

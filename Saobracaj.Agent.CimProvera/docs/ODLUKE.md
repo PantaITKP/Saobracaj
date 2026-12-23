@@ -1869,7 +1869,16 @@ Uzrok: tri greške kruga 3.2.1 su iste vrste – kasniji dokument je brisao ili 
 - **A8 – „bolji“ za r62 (odluka moja, 23.12., R-L648 iz arhive v380c):** kod r62 „bolji“ znači puna r62 (kontrolna cifra, RICS ↔ država) ili iste cifre oba modela; veća pouzdanost dela broja nije „bolje“ čitanje (voz 284: opus „175500“ 0,85 → lažna GREŠKA R62-OBLIK). Za ostale rubrike važi veća pouzdanost uz dokaz (citat). Puna r62 prvog primerka se ne menja nepotpunim tekstom primerka (R-L649).
 - **B2 (odluka moja):** u bazi i arhivi nema priloga (xlsx/doc) sa više vozova osim nedeljnog plana (iza PosaoIzPlana) i N7 3780 (dva .doc, oba voza u tekstu maila – 3.3.14 D4); svi ostali obrasci najave su za jedan voz.
 
-## 17.39 v3.8.1 – ostatak 3.8.0, priprema za Live (PROMPT_v3.8.1, 23.–24.12.)
+## 17.39 NT1 (3.8.0-nt1) – kontrola dokumenata NT (PROMPT_NT1, deo2, korakB, 22.–23.12.)
+
+- **Poreklo EX ↔ faktura (odluka 23.12.):** druga zemlja je žuto uz razlog; tarifa, masa, iznos i koleta ostaju crveni.
+- **Ambalaža na EX-u (odluka 23.12.):** razlika neta NT ↔ EX tačno jednaka netu ambalaže (tarifa 4415, 0 koleta) je žuta; svaka druga razlika ostaje crvena.
+- **„Razlika“ (odluka 23.12.):** šalje se dok `OtisakCrvenih` nije jednak `OtisakJavljen`; razlike iz arhive se ne šalju.
+- **Vreme rada (korisnik 23.12. 17:42):** korak B nije čekao 19:00 – samo za taj rad i taj dan; pravilo 19:00–06:30 i dalje važi.
+- **Koleta na EX-u (odluka moja, 4796/4879):** kolona koleta se završava kod sledećeg koda „[..“; kod „Totaal aantal colli“ počinje od „Totaal“ (original 17 = NT 17, pročitano je bilo 23.900).
+- **Veza NT pošiljke sa poslom** ostaje predlog u `tmpNTPosiljka.JobID`; NT1 ne menja tmpJobs, teretnice ni odluku o mailu.
+
+## 17.40 v3.8.1 – ostatak 3.8.0, priprema za Live (PROMPT_v3.8.1, 23.–24.12.)
 
 - **A1 (korisnik 23.12.):** paralelni OCR sa 2 radnika, isti ishod kao redom; sken preko 4000 × 5000 tačaka na 200 dpi.
 - **A2 / N65 (korisnik):** da – dolazak trećeg posla posle odlaska para je kasniji obrt.

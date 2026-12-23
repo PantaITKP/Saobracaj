@@ -11,11 +11,19 @@
 - **M10 – dodatno:** predčitanje API-ja već od dva različita lista u skenu i 5 poziva istovremeno (bilo 3); dok glavni tok klasifikuje strane ili čeka API, pomoćna OCR mašina čita strane sledećeg priloga istog maila (`LokalniCitac.PostaviSledece`) – i dalje najviše dva radnika, ishod isti kao redom.
 - **R-L659 (4466 „13+3.pdf“):** kratak skok memorije na jednoj velikoj strani više ne gasi čitanje unapred do kraja priloga – pomoćna nit čeka da se memorija oslobodi.
 - **R-L660 (5812, 4552 str. 15):** tabela kola čiji se red zbira slaže ima prednost nad opštom analizom koja je dala više „kola“ bez ijedne mase (6 kola umesto 11; 130,054 t neto).
-- **R-L657 (4552, nađeno merenjem M10 pre postavljanja):** pad nativnog OCR-a je ostavljao zaključanu bravu, pa bi sledeća pomoćna nit čekala zauvek – brava se otpušta u obradi pada, a glavni tok ne čeka nit koja je nestala. Pregled koda (R-L658): spisak praznih kola se ne pretvara u neto, red zbira „1045880.0“ se čita, N65 i u proveri posle upisa, puna interna kopija samo internim adresama, broj lažnih grešaka u json-u zlatnog skupa, SQL ispravka samo „Ispravka <verzija>“, granica memorije čitanja unapred 800 MB.
+- **R-L657 (4552, nađeno merenjem M10 pre postavljanja):** pad nativnog OCR-a je ostavljao zaključanu bravu, pa bi sledeća pomoćna nit čekala zauvek – brava se otpušta u obradi pada, a glavni tok ne čeka nit koja je nestala. Pregled koda (R-L658): spisak praznih kola se ne pretvara u neto, red zbira „1045880.0“ se čita, N65 i u proveri posle upisa, puna interna kopija samo internim adresama, broj lažnih grešaka u json-u zlatnog skupa, SQL ispravka samo „Ispravka <verzija>“, granica memorije čitanja unapred (1,5 GB).
 - **C1 – uslovi za Live:** pokazatelj `LIVE` u `--merenje` i u dnevnom sažetku (blok TAČNOST): tabela po danu od 16.12. (SQL ispravke, ručne izmene, M6, M7, lažne greške) i red „Live: ispunjeno / nije (koji uslov)“.
 - **C2 – prekidač Live (isključen):** jedan izbor internih primalaca (`AgentConfig.PrimaociInterno`): Test – samo agenti@; Live – priprema@kprevoz.co.rs i kada je `KopijaNa` u config-u servera prazno. „INTERNO – ažuriran posao“ se u Live ranije nije slao nikome (R-L655). Test šalje svih šest vrsta poruka u oba režima kroz lažni transport.
 - **C2.4 – merenje na dva načina:** kolone „ceo period (od 25.11.)“ i „novi (od 23.12. 04:14)“. **C2.5:** u S2 i procenat bez stavki nečitljivih za čoveka (`segmenti\necitljivo.json`).
 - Čitač L84 (promena čitanja spiska i dopune sa primerka); `VerzijaTeksta` ostaje L20.
+
+## 2026-12-23 – 3.8.0-nt1 (NT1): kontrola dokumenata NT – fakture, EX, NT i TCD (bez uticaja na poslove)
+
+- **Kod:** `Jezgro\NT\` (čitači, upis `planiranje.tmpNT*`, veza sa poslom kao predlog), `Saobracaj.Common\TmpNt*.cs` (poređenje i boje), forme `frmTmpNT` i `frmOPCarinskeIspostave`, šifarnik `planiranje.OP_CarinskeIspostave`.
+- **Prekidač `NTKontrola`** (appSettings, podrazumevano `false`): poziv posle postojeće obrade maila; greška je samo WARN, odluka o mailu, poslovi i teretnice se ne menjaju. Uključen samo u config-u servera.
+- **INTERNO „Unet NT“ i „Razlika“** samo na agenti@, posle COMMIT-a; „Razlika“ po `OtisakJavljen` (OP_944). Arhiva i ponovna obrada ne šalju ništa.
+- **Komande:** `--nt-citaj`, `--nt-arhiva` (`--suvo`, `--min-uid`, `--uid`, `--preracunaj --osvezi`).
+- **SQL:** OP_940, OP_941 (dbo, pokreće korisnik), OP_942, OP_943, OP_944.
 
 ## 2026-12-22/23 – 3.8.0: Faza 4 (S8 izveštaji: tabela pravila, jedna odluka, deduplikacija), ostatak Faze 3 (događaji, najave), odgovori iz 3.7.0, N57–N60
 

@@ -58,6 +58,7 @@ namespace Saobracaj
             this.toolStripButton83 = new System.Windows.Forms.ToolStripButton();
             this.tsbTmpJobs = new System.Windows.Forms.ToolStripButton();
             this.tsbTmpTeretnica = new System.Windows.Forms.ToolStripButton();
+            this.tsbTmpNT = new System.Windows.Forms.ToolStripButton();
             this.toolStripEx6 = new Syncfusion.Windows.Forms.Tools.ToolStripEx();
             this.toolStripButton15 = new System.Windows.Forms.ToolStripButton();
             this.toolStripButton16 = new System.Windows.Forms.ToolStripButton();
@@ -622,7 +623,8 @@ namespace Saobracaj
             this.toolStripButton81,
             this.toolStripButton83,
             this.tsbTmpJobs,
-            this.tsbTmpTeretnica});
+            this.tsbTmpTeretnica,
+            this.tsbTmpNT});
             this.toolStripEx5.LayoutStyle = System.Windows.Forms.ToolStripLayoutStyle.VerticalStackWithOverflow;
             this.toolStripEx5.Location = new System.Drawing.Point(0, 1);
             this.toolStripEx5.Name = "toolStripEx5";
@@ -678,6 +680,14 @@ namespace Saobracaj
             this.tsbTmpTeretnica.Size = new System.Drawing.Size(138, 17);
             this.tsbTmpTeretnica.Text = "CIM teretnice (test)";
             this.tsbTmpTeretnica.Click += new System.EventHandler(this.tsbTmpTeretnica_Click);
+            // 
+            // tsbTmpNT
+            // 
+            this.tsbTmpNT.DisplayStyle = System.Windows.Forms.ToolStripItemDisplayStyle.Text;
+            this.tsbTmpNT.Name = "tsbTmpNT";
+            this.tsbTmpNT.Size = new System.Drawing.Size(138, 17);
+            this.tsbTmpNT.Text = "tmpNT";
+            this.tsbTmpNT.Click += new System.EventHandler(this.tsbTmpNT_Click);
             // 
             // toolStripEx6
             // 
@@ -3111,6 +3121,7 @@ namespace Saobracaj
         private System.Windows.Forms.ToolStripButton tsbOPParametri;
         private System.Windows.Forms.ToolStripButton tsbTmpJobs;
         private System.Windows.Forms.ToolStripButton tsbTmpTeretnica;
+        private System.Windows.Forms.ToolStripButton tsbTmpNT;
         private System.Windows.Forms.ToolStripButton toolStripButton85;
         private System.Windows.Forms.ToolStripButton toolStripButton86;
         private System.Windows.Forms.ToolStripButton toolStripButton87;
