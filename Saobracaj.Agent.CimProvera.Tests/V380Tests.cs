@@ -292,6 +292,28 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.IsFalse(LokalniCitac.NecitljivoZaCoveka(new ApiRubrika { Vrednost = "", Pouzdanost = 0 }, new ApiRubrika { Vrednost = dobra, Citat = dobra, Pouzdanost = 0.4 }));
         }
 
+        [TestMethod, TestCategory("V381")]
+        public void N65_dolazak_treceg_posla_posle_odlaska_para_je_kasniji_obrt_i_ne_blokira_par()
+        {
+            // 3496 (dolazak 007BARNIS26, 06.12.) + 3699 (odlazak 008NISBAR26, 07.12., 17/18 kola); ista 17 kola u 8652 (grupa 1, dolazak 20.12.)
+            var kola = Enumerable.Range(0, 17).Select(i => "3384" + (10000000 + i).ToString()).ToList();
+            var treci = new List<(int, List<string>)> { (8652, kola.ToList()) };
+            var dol = new DateTime(2026, 12, 6); var odl = new DateTime(2026, 12, 7);
+            // do 3.8.0: blokira („ista kola (17) su aktivna i u poslu 8652 (grupa 1)“)
+            StringAssert.Contains(UpisUBazu.KolaAktivnaUDrugomPoslu(kola, 1, treci, dol, j => new DateTime(2026, 12, 20), new List<string>()), "8652");
+            var nap = new List<string>();
+            Assert.IsNull(UpisUBazu.KolaAktivnaUDrugomPoslu(kola, 1, treci, dol, j => new DateTime(2026, 12, 20), nap, odl), "dolazak 8652 (20.12.) posle odlaska 3699 (07.12.) – kasniji obrt");
+            StringAssert.Contains(nap.Single(), "kasniji obrt");
+            // zaštita ostaje: isti dan, dolazak trećeg pre odlaska para (isti obrt), nepoznat datum, grupa 2
+            Assert.IsNotNull(UpisUBazu.KolaAktivnaUDrugomPoslu(kola, 1, treci, dol, j => odl, new List<string>(), odl));
+            Assert.IsNotNull(UpisUBazu.KolaAktivnaUDrugomPoslu(kola, 1, treci, dol, j => new DateTime(2026, 12, 5), new List<string>(), odl));
+            Assert.IsNotNull(UpisUBazu.KolaAktivnaUDrugomPoslu(kola, 1, treci, dol, j => null, new List<string>(), odl));
+            Assert.IsNotNull(UpisUBazu.KolaAktivnaUDrugomPoslu(kola, 2, treci, null, j => new DateTime(2026, 12, 20), new List<string>(), odl));
+            Assert.IsTrue(UpisUBazu.KasnijiObrt(1, new DateTime(2026, 12, 20), odl));
+            Assert.IsFalse(UpisUBazu.KasnijiObrt(2, new DateTime(2026, 12, 20), odl));
+            Assert.IsFalse(UpisUBazu.KasnijiObrt(1, null, odl));
+        }
+
         [TestMethod, TestCategory("V380")]
         public void R_L649_puna_r62_prvog_primerka_ne_menja_se_nepotpunim_tekstom_primerka()
         {
