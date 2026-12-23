@@ -99,6 +99,19 @@ Saobracaj par već upisuje u plan oba zaposlena (`OP_TurnusPlanDan`), pa server 
 „Zatvori” par (odluka Stefana 22.12.) **ne vraća prethodni turnus automatski**: partner zadržava plan do datuma zatvaranja,
 posle toga planer sam odlučuje. Server zato ništa posebno ne radi pri zatvaranju para – važi plan i pogled.
 
+**Više veza po zaposlenom (020, 23.12.2026):** jedan zaposleni može imati više redova u `OP_TurnusPar` (npr. Tot 272: NASLEDNIK #3 sa Janjilovićem
+i PAR #15 – Radovac 139 ga prati). Saobracaj pri upisu veze odbija: zaposlenog vezanog sa samim sobom, duplu vezu istog para u istom periodu,
+PAR i NASLEDNIK istog para u istom periodu (kontradikcija), pratioca koji bi u istom periodu pratio dve osobe i krug (vođa prati svog pratioca).
+Pratioci dobijaju dane vođe, naslednici se smenjuju, lanci (A → B → C) se računaju redom; kontradikcija u postojećim podacima se samo
+označava upozorenjem dana i ostaje planeru. Za server se ništa ne menja: sve je već upisano u plan oba (svih) zaposlenih.
+
+## 5a. „Kod kuće” po kalendaru (020, informativno)
+
+`planiranje.OP_OsobljeKodKuce` (+ `OP_OsobljeKodKuceIstorija`): `DeSifra`, `DanOd`, `DanDo` (NULL = do kraja meseca; `DanOd > DanDo` = preko
+granice meseca, npr. 26.–5.), `VaziOd`, `VaziDo`, `PrviDanPosle` (`D` = prvi radni dan posle perioda je dnevna), `Aktivan`.
+Saobracaj po kalendaru upisuje dane „kod kuće” (pravilo 8) u `OP_TurnusPlanDan`; odsustvo ima prednost, zaključani dani se ne menjaju.
+Server tabelu ne mora da čita – plan i pogled `OP_vTurnusZaposlenogDan` su dovoljni.
+
 ## 6. Primer upita (SQL Server 2008 R2, nivo 80)
 
 ```sql

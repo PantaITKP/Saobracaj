@@ -14,6 +14,10 @@ namespace Saobracaj.Planiranje.Podaci
     //    od dvoje (015 – „par razdvojen“), potvrđen dan (V), prošli i započeti dani, dani van važenja para.
     //  - NASLEDNIK, dežurstvo: A ima prvih N dana dežurstva, B narednih N, pa ukrug (izmene turnusa od datuma za oba, ciklus 2N).
     //  - NASLEDNIK, ostale vrste: B od datuma preuzima turnus i poziciju A (A ostaje kakav jeste – planer ga menja posebno).
+    //  - 020 (C2): zaposleni može imati više veza (PAR i NASLEDNIK sa različitim osobama). PAR veze čine stablo (svako prati najviše jednu
+    //    osobu, bez kruga – TurnusVrsteRepo.ProveriVezu): izmena jednog se preslikava redom kroz ceo lanac (A → B → C), a generisanje grupe
+    //    usklađuje veze od vođe ka pratiocima (topološki red). Dan „kod kuće“ po kalendaru (OP_084) bilo kog od dvoje se ne preslikava
+    //    („par razdvojen“, kao odobren zahtev).
     internal static partial class TurnusPlanRepo
     {
         internal const string RadnjaPar = "PAR";
@@ -57,18 +61,67 @@ namespace Saobracaj.Planiranje.Podaci
                    ra.Naziv + " zadržava svoj turnus (planer ga menja posebno).";
         }
 
-        // Posle izmene radnika: ako je u paru PAR, preslikava se na partnera od datuma (bez rekurzije). Vraća broj preslikanih dana.
+        // Posle izmene radnika: preslikavanje kroz sve njegove PAR veze od datuma, pa dalje kroz lanac (020). Vraća broj preslikanih dana.
         internal static int PreslikajNaPar(SqlConnection c, SqlTransaction tx, int deSifra, DateTime od, DateTime sada)
         {
             if (!TurnusVrsteRepo.ImaVrste(c, tx)) return 0;
             int n = 0;
-            foreach (ParTurnusa par in TurnusVrsteRepo.Parovi(c, tx, true).Where(p => p.Vrsta == ParTurnusa.Par && p.Sadrzi(deSifra)))
+            foreach (Tuple<ParTurnusa, int> k in LanacPara(ParVeze(c, tx, od), deSifra, null))
             {
-                if (par.Do.HasValue && par.Do.Value < od.Date) continue;
-                Db.Lock(c, tx, "OP_Osoba_" + par.Partner(deSifra));
-                n += UskladiPar(c, tx, par, deSifra, od, sada);
+                Db.Lock(c, tx, "OP_Osoba_" + k.Item1.Partner(k.Item2));
+                n += UskladiPar(c, tx, k.Item1, k.Item2, od, sada);
             }
             return n;
+        }
+
+        // Aktivne PAR veze koje važe od datuma nadalje.
+        private static List<ParTurnusa> ParVeze(SqlConnection c, SqlTransaction tx, DateTime od)
+        {
+            return TurnusVrsteRepo.Parovi(c, tx, true).Where(p => p.Vrsta == ParTurnusa.Par && (!p.Do.HasValue || p.Do.Value >= od.Date)).ToList();
+        }
+
+        // 020: redosled preslikavanja od radnika kroz PAR veze (pretraga u širinu): (veza, izvor) – svaka veza jednom, izvor je strana bliža radniku.
+        // preskoci: radnici koji su već u izmeni (njihove veze se ne preslikavaju na njih).
+        internal static List<Tuple<ParTurnusa, int>> LanacPara(IList<ParTurnusa> veze, int deSifra, ICollection<int> preskoci)
+        {
+            var l = new List<Tuple<ParTurnusa, int>>();
+            var posecen = new HashSet<int> { deSifra };
+            var korisceno = new HashSet<int>();
+            var red = new Queue<int>();
+            red.Enqueue(deSifra);
+            while (red.Count > 0)
+            {
+                int x = red.Dequeue();
+                foreach (ParTurnusa p in veze.Where(v => v.Sadrzi(x)).OrderBy(v => v.ID))
+                {
+                    if (!korisceno.Add(p.ID)) continue;
+                    int y = p.Partner(x);
+                    if (posecen.Contains(y) || (preskoci != null && preskoci.Contains(y))) continue;
+                    posecen.Add(y);
+                    l.Add(Tuple.Create(p, x));
+                    red.Enqueue(y);
+                }
+            }
+            return l;
+        }
+
+        // 020: veze u redu od vođe ka pratiocima (dubina A u lancu PAR veza) – generisanje grupe usklađuje A → B tim redom.
+        internal static List<ParTurnusa> TopoloskiRed(IList<ParTurnusa> veze)
+        {
+            Func<int, int> dubina = d =>
+            {
+                int n = 0, x = d;
+                var bio = new HashSet<int>();
+                while (bio.Add(x))
+                {
+                    ParTurnusa roditelj = veze.FirstOrDefault(v => v.DeSifraB == x);
+                    if (roditelj == null) break;
+                    x = roditelj.DeSifraA;
+                    n++;
+                }
+                return n;
+            };
+            return veze.OrderBy(v => dubina(v.DeSifraA)).ThenBy(v => v.ID).ToList();
         }
 
         // Preslikavanje izvor → partner: izmene turnusa od datuma i sadržaj dana plana (uloga, status P/X i napomena izvora).
@@ -117,6 +170,12 @@ namespace Saobracaj.Planiranje.Podaci
             Odsustva(c, tx, new[] { cilj }, start.AddDays(-1), max.AddDays(2)).TryGetValue(cilj, out ods);
             DateTime ist;
             DateTime? istek = IstekLekarskih(c, tx, new[] { cilj }).TryGetValue(cilj, out ist) ? ist : (DateTime?)null;
+            // 020: „kod kuće“ po kalendaru važi samo za tog zaposlenog – par razdvojen tog dana (ni dan izvora, ni dan partnera se ne preslikava).
+            Dictionary<int, List<KalendarKodKuce>> kal = KalendariPoRadniku(c, tx, new[] { izvor, cilj });
+            List<KalendarKodKuce> kl;
+            Func<DateTime, bool> kalI = FunkcijaKalendara(kal.TryGetValue(izvor, out kl) ? kl : null);
+            Func<DateTime, bool> kalC = FunkcijaKalendara(kal.TryGetValue(cilj, out kl) ? kl : null);
+            Func<DateTime, bool> razdvojen = d => (kalI != null && kalI(d)) || (kalC != null && kalC(d));
             int n = 0;
             var izvorDani = new HashSet<DateTime>();
             foreach (DanPlana e in di)
@@ -126,6 +185,7 @@ namespace Saobracaj.Planiranje.Podaci
                 dc.TryGetValue(e.Datum, out y);
                 // Par razdvojen (015): odobren zahtev važi samo za tog zaposlenog. Potvrđen, prošao ili započet dan se ne menja.
                 if (e.Zakljucan || (y != null && y.Zakljucan)) continue;
+                if (razdvojen(e.Datum)) continue;
                 if (y != null && y.Status == TurnusPlan.Potvrdjeno) continue;
                 if (!TurnusPlan.Otkljucan(e.Datum, e.Od, sada) || (y != null && !TurnusPlan.Otkljucan(y.Datum, y.Od, sada))) continue;
                 char status = e.Status == TurnusPlan.Potvrdjeno ? TurnusPlan.Planirano : e.Status;
@@ -162,6 +222,7 @@ namespace Saobracaj.Planiranje.Podaci
             // Dan generatora partnera koji izvor više nema (u opsegu plana izvora): uklanja se kao kod generatora.
             foreach (DanPlana y in dc.Values.Where(x => x.Datum <= max && !izvorDani.Contains(x.Datum)))
             {
+                if (razdvojen(y.Datum)) continue;
                 if (y.Zakljucan || y.Uloga != TurnusPlan.UlogaGenerator || y.Status != TurnusPlan.Planirano || !TurnusPlan.Otkljucan(y.Datum, y.Od, sada)) continue;
                 Istorija(c, tx, y.ID, RadnjaPar, TurnusPlan.UlogaPlaner);
                 Izvrsi(c, tx, "UPDATE planiranje.OP_Smena SET PlanDanID = NULL WHERE PlanDanID = @id AND Izvor <> N'TURNUS'", "@id", y.ID);
@@ -183,14 +244,23 @@ namespace Saobracaj.Planiranje.Podaci
         }
 
         // Posle generisanja / dopune grupe: radnici grupe koji su A u paru PAR preslikavaju se na B (B u istoj grupi je takođe preslikan od A).
+        // 020: veze redom od vođe ka pratiocima (lanac A → B → C), i kada je samo deo lanca u grupi.
         private static int UskladiParoveGrupe(SqlConnection c, SqlTransaction tx, IEnumerable<int> radnici, DateTime sada)
         {
             if (!TurnusVrsteRepo.ImaVrste(c, tx)) return 0;
             var skup = new HashSet<int>(radnici);
-            int n = 0;
-            foreach (ParTurnusa par in TurnusVrsteRepo.Parovi(c, tx, true).Where(p => p.Vrsta == ParTurnusa.Par && (skup.Contains(p.DeSifraA) || skup.Contains(p.DeSifraB))))
+            List<ParTurnusa> veze = ParVeze(c, tx, sada.Date);
+            // Ceo lanac (komponenta) radnika grupe.
+            var u = new HashSet<int>(skup);
+            for (bool dodato = true; dodato; )
             {
-                if (par.Do.HasValue && par.Do.Value < sada.Date) continue;
+                dodato = false;
+                foreach (ParTurnusa p in veze)
+                    if (u.Contains(p.DeSifraA) != u.Contains(p.DeSifraB)) { u.Add(p.DeSifraA); u.Add(p.DeSifraB); dodato = true; }
+            }
+            int n = 0;
+            foreach (ParTurnusa par in TopoloskiRed(veze.Where(p => u.Contains(p.DeSifraA)).ToList()))
+            {
                 foreach (int d in new[] { par.DeSifraA, par.DeSifraB }.OrderBy(x => x)) Db.Lock(c, tx, "OP_Osoba_" + d);
                 n += UskladiPar(c, tx, par, par.DeSifraA, sada.Date.AddDays(1), sada);
             }
@@ -201,13 +271,16 @@ namespace Saobracaj.Planiranje.Podaci
         private static void PosleIzmene(SqlConnection c, SqlTransaction tx, RezultatIzmenePlana rez, DateTime sada)
         {
             if (rez == null || rez.Pre == null || !TurnusVrsteRepo.ImaVrste(c, tx)) return;
-            List<ParTurnusa> parovi = TurnusVrsteRepo.Parovi(c, tx, true).Where(p => p.Vrsta == ParTurnusa.Par).ToList();
+            List<ParTurnusa> parovi = ParVeze(c, tx, rez.Pre.Od);
             if (parovi.Count == 0) return;
+            var uIzmeni = new HashSet<int>(rez.Pre.Radnici);
             foreach (int d in rez.Pre.Radnici.ToList())
-                foreach (ParTurnusa par in parovi.Where(p => p.Sadrzi(d) && (!p.Do.HasValue || p.Do.Value >= rez.Pre.Od)))
+                // 020: redom kroz lanac PAR veza (pretraga u širinu od izmenjenog radnika); radnici koji su već u izmeni se preskaču.
+                foreach (Tuple<ParTurnusa, int> k in LanacPara(parovi, d, uIzmeni))
                 {
-                    int partner = par.Partner(d);
-                    if (rez.Pre.Radnici.Contains(partner)) continue;   // oba su već u izmeni (npr. zamena među njima)
+                    ParTurnusa par = k.Item1;
+                    int izvor = k.Item2, partner = par.Partner(izvor);
+                    if (rez.Pre.Radnici.Contains(partner)) continue;   // već preslikan iz druge izmene
                     Db.Lock(c, tx, "OP_Osoba_" + partner);
                     StanjePlana s = Snimi(c, tx, new[] { partner }, rez.Pre.Od);
                     rez.Pre.Radnici.Add(partner);
@@ -215,7 +288,7 @@ namespace Saobracaj.Planiranje.Podaci
                     rez.Pre.Promene.AddRange(s.Promene);
                     rez.Pre.Smene.AddRange(s.Smene);
                     rez.Pre.OtisakOdsustava = null;   // otisak je bio samo za izvor
-                    int n = UskladiPar(c, tx, par, d, rez.Pre.Od, sada);
+                    int n = UskladiPar(c, tx, par, izvor, rez.Pre.Od, sada);
                     if (n > 0) rez.Opis = (rez.Opis ?? "") + "; par: preslikano na " + NazivRadnika(c, tx, partner) + " (" + n + " dana)";
                 }
             rez.Pre.Opis = rez.Opis;

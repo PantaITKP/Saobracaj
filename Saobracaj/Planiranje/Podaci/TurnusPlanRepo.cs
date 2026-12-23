@@ -39,6 +39,7 @@ namespace Saobracaj.Planiranje.Podaci
         internal int? MaticnaID;        // OP_077: matična stanica radnika (upisuje se u OP_TurnusPlanDan.MaticnaStanicaID)
         internal int? OJID;             // OP_077: OJ radnika (upisuje se u OP_TurnusPlanDan.OJStanicaID)
         internal char Grupa = 'M';      // OP_077: grupa u kojoj je radnik generisan (OP_OsobljePlan.TurnusGrupa; NULL = 'M')
+        internal int? Zvanje;           // 020 (D): šifra radnog mesta (dbo.Delavci.DeSifDelMes → dbo.DelovnaMesta) – filter prikaza po zvanju
     }
 
     // OP_077: grupa generisanja plana – po matičnoj stanici ('M') ili po organizacionoj jedinici ('O', OP_OsobljePlan.OJStanicaID).
@@ -266,7 +267,7 @@ namespace Saobracaj.Planiranje.Podaci
         internal static List<RadnikTurnusa> Radnici(SqlConnection c, SqlTransaction tx, int stanicaId)
         {
             return Db.Table(c, tx,
-                "SELECT p.DeSifra, RTRIM(d.DePriimek) + N' ' + RTRIM(d.DeIme) AS Naziv, p.TurnusID, p.TurnusPomak, p.MaticnaStanicaID, p.OJStanicaID, p.TurnusGrupa " +
+                "SELECT p.DeSifra, RTRIM(d.DePriimek) + N' ' + RTRIM(d.DeIme) AS Naziv, p.TurnusID, p.TurnusPomak, p.MaticnaStanicaID, p.OJStanicaID, p.TurnusGrupa, d.DeSifDelMes " +
                 "FROM planiranje.OP_OsobljePlan p JOIN dbo.Delavci d ON d.DeSifra = p.DeSifra WHERE p.Aktivan = 1 AND p." + GrupaTurnusa.Kolona(stanicaId) + " = @s",
                 "@s", GrupaTurnusa.Stanica(stanicaId)).Rows.Cast<DataRow>()
                 .Select(r => new RadnikTurnusa
@@ -276,7 +277,8 @@ namespace Saobracaj.Planiranje.Podaci
                     Pomak = r.IsNull("TurnusPomak") ? (int?)null : Convert.ToInt32(r["TurnusPomak"]),
                     MaticnaID = r.IsNull("MaticnaStanicaID") ? (int?)null : Convert.ToInt32(r["MaticnaStanicaID"]),
                     OJID = r.IsNull("OJStanicaID") ? (int?)null : Convert.ToInt32(r["OJStanicaID"]),
-                    Grupa = !r.IsNull("TurnusGrupa") && Convert.ToString(r["TurnusGrupa"]).Trim() == "O" ? GrupaTurnusa.OJ : GrupaTurnusa.Maticna
+                    Grupa = !r.IsNull("TurnusGrupa") && Convert.ToString(r["TurnusGrupa"]).Trim() == "O" ? GrupaTurnusa.OJ : GrupaTurnusa.Maticna,
+                    Zvanje = ZvanjeOsoblja.Sifra(r["DeSifDelMes"])
                 }).ToList();
         }
 
@@ -467,6 +469,11 @@ namespace Saobracaj.Planiranje.Podaci
                 foreach (var u in x.Value.Upozorenja.Where(u => u.Key >= KodKuce.Kljuc(p.Od) && u.Key < KodKuce.Kljuc(p.DoIskljucivo)).OrderBy(u => u.Key))
                     p.UpozorenjaKodKuce.Add(naziv + " – " + u.Value);
             }
+            // 020: kalendar „kod kuće“ važi samo za turnus sa stavkom „kod kuće“ – za drugi turnus plan se ne menja, planer dobija upozorenje.
+            foreach (var kv in KalendariPoRadniku(c, tx, radnici.Select(r => r.DeSifra).ToList()))
+                if (!kodKuce.ContainsKey(kv.Key) && kv.Value.Any(x => !x.VaziDo.HasValue || x.VaziDo.Value >= p.Od))
+                    p.UpozorenjaKodKuce.Add(radnici.First(r => r.DeSifra == kv.Key).Naziv + " – kalendar kod kuće (" + kv.Value[0].Opis +
+                                            ") se ne primenjuje: turnus radnika nema stavku „kod kuće“.");
 
             var planirani = new HashSet<Tuple<int, DateTime>>();
             foreach (RadnikTurnusa r in radnici)
@@ -941,6 +948,7 @@ namespace Saobracaj.Planiranje.Podaci
             internal List<ParTurnusa> Parovi = new List<ParTurnusa>();
             internal Dictionary<Tuple<int, DateTime>, PotvrdjenDan> Potvrdjeni = new Dictionary<Tuple<int, DateTime>, PotvrdjenDan>();
             internal Dictionary<int, List<PrekrsajOdmora>> PrekrsajiOdmora = new Dictionary<int, List<PrekrsajOdmora>>();
+            internal Dictionary<int, List<KalendarKodKuce>> Kalendari = new Dictionary<int, List<KalendarKodKuce>>();  // 020: „kod kuće“ po kalendaru
         }
 
         // 017: parovi, potvrđeni dani i prekršaji odmora za prikaz (bez OP_081 – prazno).
@@ -949,6 +957,7 @@ namespace Saobracaj.Planiranje.Podaci
             if (!TurnusVrsteRepo.ImaVrste(c, tx)) return;
             List<int> radnici = p.Radnici.Select(r => r.DeSifra).ToList();
             p.Parovi = TurnusVrsteRepo.Parovi(c, tx, true).Where(x => radnici.Contains(x.DeSifraA) || radnici.Contains(x.DeSifraB)).ToList();
+            p.Kalendari = KalendariPoRadniku(c, tx, p.Parovi.SelectMany(x => new[] { x.DeSifraA, x.DeSifraB }).Concat(radnici).Distinct().ToList());   // 020
             foreach (PotvrdjenDan x in TurnusVrsteRepo.PotvrdjeniDani(c, tx, radnici, od, doIskljucivo))
                 p.Potvrdjeni[Tuple.Create(x.DeSifra, x.Datum)] = x;
             var turnus = new Dictionary<int, int>();
@@ -1042,10 +1051,11 @@ namespace Saobracaj.Planiranje.Podaci
             var p = new PodaciPrikaza { Turnusi = Turnusi(c, tx), DatumPocetka = DatumPocetka(c, tx, stanicaId) };
             p.Radnici = Db.Table(c, tx,
                 "SELECT p.DeSifra, RTRIM(d.DePriimek) + N' ' + RTRIM(d.DeIme) AS Naziv, " +
-                "(SELECT TOP 1 x.TurnusID FROM planiranje.OP_TurnusPlanDan x WHERE x.DeSifra = p.DeSifra AND " + UslovGrupe(stanicaId, "x") + " AND x.Datum >= @od AND x.Datum < @do ORDER BY x.Datum DESC) AS TurnusID " +
+                "(SELECT TOP 1 x.TurnusID FROM planiranje.OP_TurnusPlanDan x WHERE x.DeSifra = p.DeSifra AND " + UslovGrupe(stanicaId, "x") + " AND x.Datum >= @od AND x.Datum < @do ORDER BY x.Datum DESC) AS TurnusID, d.DeSifDelMes " +
                 "FROM (SELECT DISTINCT y.DeSifra FROM planiranje.OP_TurnusPlanDan y WHERE " + UslovGrupe(stanicaId, "y") + " AND y.Datum >= @od AND y.Datum < @do) p " +
                 "JOIN dbo.Delavci d ON d.DeSifra = p.DeSifra", "@s", GrupaTurnusa.Stanica(stanicaId), "@od", od, "@do", @do).Rows.Cast<DataRow>()
-                .Select(r => new RadnikTurnusa { DeSifra = Convert.ToInt32(r["DeSifra"]), Naziv = Convert.ToString(r["Naziv"]), TurnusID = Convert.ToInt32(r["TurnusID"]) }).ToList();
+                .Select(r => new RadnikTurnusa { DeSifra = Convert.ToInt32(r["DeSifra"]), Naziv = Convert.ToString(r["Naziv"]), TurnusID = Convert.ToInt32(r["TurnusID"]),
+                                                  Zvanje = ZvanjeOsoblja.Sifra(r["DeSifDelMes"]) }).ToList();
             p.Dani = Dani(c, tx,
                 "pd.Datum >= @od AND pd.Datum < @do AND pd.DeSifra IN (SELECT DISTINCT x.DeSifra FROM planiranje.OP_TurnusPlanDan x WHERE " + UslovGrupe(stanicaId, "x") +
                 " AND x.Datum >= @mod AND x.Datum < @mdo)",

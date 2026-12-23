@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Data.SqlClient;
@@ -59,6 +59,7 @@ namespace Saobracaj.Planiranje.Podaci
                                                                           "@od", pocetak.Value.Date, "@do", doIskljucivo)
                 .GroupBy(x => x.DeSifra).ToDictionary(g => g.Key, g => g.GroupBy(x => x.Datum).ToDictionary(x => x.Key, x => x.First()));
             Dictionary<int, Dictionary<int, DateTime>> pomereni = PomereniPoceci(c, tx, ids);
+            Dictionary<int, List<KalendarKodKuce>> kalendari = KalendariPoRadniku(c, tx, ids);   // 020
             foreach (RadnikTurnusa r in trazeni)
             {
                 TurnusDef t = turnusi[r.TurnusID.Value];
@@ -99,6 +100,12 @@ namespace Saobracaj.Planiranje.Podaci
                     Osnovne = t.Osnovne, Pocetak = osnova, Pomak = pomak0, DoIskljucivo = doIskljucivo, Fiksni = fiksni, NovaPozicija = nova, VanTurnusa = van,
                     Indeks = Math.Max(0, istog.FindIndex(x => x.DeSifra == r.DeSifra)), Broj = Math.Max(1, istog.Count), Pomereni = pm
                 };
+                List<KalendarKodKuce> kl;
+                if (kalendari.TryGetValue(r.DeSifra, out kl))
+                {
+                    rez[r.DeSifra].Kalendar = FunkcijaKalendara(kl);
+                    rez[r.DeSifra].KalendarPrviD = kl.OrderByDescending(x => x.VaziOd).First().PrviDanPosle != KalendarKodKuce.PrviPrvaStavka;
+                }
             }
             return rez;
         }
@@ -160,7 +167,10 @@ namespace Saobracaj.Planiranje.Podaci
             TurnusDef t;
             if (!r.TurnusID.HasValue || !turnusi.TryGetValue(r.TurnusID.Value, out t) || !t.JeKodKuce) return new List<PrekrsajKodKuce>();
             List<DanPlana> dani = Dani(c, tx, "pd.DeSifra = @d AND pd.Datum >= @od", "@d", deSifra, "@od", danas.Date.AddDays(-62));
-            return KodKuce.Proveri(dani.Where(x => x.TurnusID == t.ID).Select(x => new FiksniDan { Datum = x.Datum, StavkaRB = x.StavkaRB, Tip = x.Tip }).ToList(), t.Osnovne);
+            List<KalendarKodKuce> kl;
+            KalendariPoRadniku(c, tx, new[] { deSifra }).TryGetValue(deSifra, out kl);
+            return KodKuce.Proveri(dani.Where(x => x.TurnusID == t.ID).Select(x => new FiksniDan { Datum = x.Datum, StavkaRB = x.StavkaRB, Tip = x.Tip }).ToList(), t.Osnovne,
+                                   FunkcijaKalendara(kl));
         }
 
         // Stanje pre ručne izmene (po radniku) – posle izmene nova kršenja odbijaju izmenu.
@@ -213,6 +223,9 @@ namespace Saobracaj.Planiranje.Podaci
             TurnusDef t;
             if (!r.TurnusID.HasValue || !turnusi.TryGetValue(r.TurnusID.Value, out t) || !t.JeKodKuce)
                 throw new InvalidOperationException(r.Naziv + ": turnus radnika nema blok kod kuće (stavka „jednom“).");
+            List<KalendarKodKuce> kal;
+            if (KalendariPoRadniku(c, tx, new[] { deSifra }).TryGetValue(deSifra, out kal) && kal.Any(x => x.VaziNa(dan)))
+                throw new InvalidOperationException(r.Naziv + ": kod kuće je po kalendaru (" + kal.First(x => x.VaziNa(dan)).Opis + " svakog meseca) – izmenite kalendar na formi Osoblje.");
             DanPlana e = DanRadnika(c, tx, deSifra, dan);
             ProveriMenjiv(dan, e, sada, r.Naziv);
             int mesec = KodKuce.Kljuc(dan);

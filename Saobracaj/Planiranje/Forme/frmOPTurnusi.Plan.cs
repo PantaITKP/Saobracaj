@@ -107,6 +107,9 @@ namespace Saobracaj.Planiranje.Forme
             kart.Polje(lblStanicaPlana, cmbStanicaPlana);
             kart.Polje(new Label { Text = "Datum početka" }, dtPocetakPlana);
             kart.Polje(new Label { Text = "Promenu traži" }, cmbUloga);
+            kart.Cekiranja(chkGenMasinovodje, chkGenOstalo);   // 020 (D): filter prikaza po zvanju
+            chkGenMasinovodje.CheckedChanged += (s, e) => { var _ = OsveziPlan(); };
+            chkGenOstalo.CheckedChanged += (s, e) => { var _ = OsveziPlan(); };
             Control[] d =
             {
                 EkranOP.Dugme("Generiši (tekući + sledeći mesec)", (s, e) => { var _ = GenerisiPlan(); }),
@@ -179,6 +182,9 @@ namespace Saobracaj.Planiranje.Forme
             kart.Polje(new Label { Text = "Grupa" }, cmbVrstaPregleda);
             kart.Polje(lblStanicaPregleda, cmbStanicaPregleda);
             kart.Dugmad(EkranOP.Dugme("Osveži", (s, e) => { var _ = OtvorenPregled(); }));
+            kart.Cekiranja(chkPregMasinovodje, chkPregOstalo);   // 020 (D)
+            chkPregMasinovodje.CheckedChanged += (s, e) => { var _ = OsveziPregled(); };
+            chkPregOstalo.CheckedChanged += (s, e) => { var _ = OsveziPregled(); };
             kart.Tekst(new Label { Text = "Samo čitanje. Stanica je ona iz plana u trenutku generisanja (radnik koji je promenio matičnu ostaje u pregledu stare stanice); " +
                                          "po OJ – OJ upisan u plan (OP_077), za starije dane trenutni OJ radnika. " +
                                          "Na kraju reda: odrađene smene (bez otkazanih), otkazane i minimum mesečnog pravila." });
@@ -297,7 +303,9 @@ namespace Saobracaj.Planiranje.Forme
             {
                 if (!(cmbStanicaPlana.SelectedItem is StanicaTurnusa) || ((StanicaTurnusa)cmbStanicaPlana.SelectedItem).Kljuc != st.Kljuc) return;
                 podaciGen = p;
-                List<RedPlanaTurnusa> redovi = Redovi(p, od, @do, true, Sada);
+                List<RedPlanaTurnusa> sviRedovi = Redovi(p, od, @do, true, Sada);
+                // 020 (D): filter po zvanju samo za prikaz; pokrivenost (D / N) se računa nad svima.
+                List<RedPlanaTurnusa> redovi = PoZvanju(p, sviRedovi, chkGenMasinovodje.Checked, chkGenOstalo.Checked);
                 // OP_066: poslednje promene dana u tooltipu ćelije.
                 if (promene != null)
                     foreach (RedPlanaTurnusa red in redovi)
@@ -306,7 +314,7 @@ namespace Saobracaj.Planiranje.Forme
                             string t;
                             if (promene.TryGetValue(Tuple.Create(red.DeSifra, c.Key.Date), out t)) c.Value.Promene = t;
                         }
-                planGen.Pokrivenost = Pokrivenost(redovi, p, od, @do);
+                planGen.Pokrivenost = Pokrivenost(sviRedovi, p, od, @do);
                 planGen.Postavi(od, (@do - od).Days, Danas, redovi);
                 IzaberiTrazenog(planGen);
                 var __ = OsveziObjavu();
@@ -585,6 +593,27 @@ namespace Saobracaj.Planiranje.Forme
             });
         }
 
+        // ---------- 020 (D): filter po zvanju ----------
+
+        private readonly CheckBox chkGenMasinovodje = new CheckBox { Text = ZvanjeOsoblja.NazivMasinovodje, AutoSize = true, Checked = true };
+        private readonly CheckBox chkGenOstalo = new CheckBox { Text = ZvanjeOsoblja.NazivOstalo, AutoSize = true, Checked = true };
+        private readonly CheckBox chkPregMasinovodje = new CheckBox { Text = ZvanjeOsoblja.NazivMasinovodje, AutoSize = true, Checked = true };
+        private readonly CheckBox chkPregOstalo = new CheckBox { Text = ZvanjeOsoblja.NazivOstalo, AutoSize = true, Checked = true };
+
+        // Redovi zaposlenih izabranih grupa (zvanje iz dbo.Delavci.DeSifDelMes); izbor važi dok je forma otvorena.
+        // Dva odvojena spiska (Stefan 23.12.): prvo mašinovođe i pomoćnici, pa ostali, svaki sa naslovom grupe (red bez dana).
+        private static List<RedPlanaTurnusa> PoZvanju(TurnusPlanRepo.PodaciPrikaza p, List<RedPlanaTurnusa> redovi, bool masinovodje, bool ostalo)
+        {
+            Dictionary<int, int?> zvanje = p.Radnici.GroupBy(r => r.DeSifra).ToDictionary(g => g.Key, g => g.First().Zvanje);
+            Func<RedPlanaTurnusa, bool> jeMasinovodja = r => { int? z; zvanje.TryGetValue(r.DeSifra, out z); return ZvanjeOsoblja.JeMasinovodja(z); };
+            var m = masinovodje ? redovi.Where(jeMasinovodja).ToList() : new List<RedPlanaTurnusa>();
+            var o = ostalo ? redovi.Where(r => !jeMasinovodja(r)).ToList() : new List<RedPlanaTurnusa>();
+            var rez = new List<RedPlanaTurnusa>();
+            if (m.Count > 0) { rez.Add(new RedPlanaTurnusa { Naslov = true, Naziv = ZvanjeOsoblja.NazivMasinovodje + " (" + m.Count + ")" }); rez.AddRange(m); }
+            if (o.Count > 0) { rez.Add(new RedPlanaTurnusa { Naslov = true, Naziv = ZvanjeOsoblja.NazivOstalo + " (" + o.Count + ")" }); rez.AddRange(o); }
+            return rez;
+        }
+
         private async Task OsveziPregled()
         {
             var m = cmbMesecPregleda.SelectedItem as StavkaMeseca;
@@ -594,7 +623,7 @@ namespace Saobracaj.Planiranje.Forme
             int kljuc = GrupaTurnusa.Kljuc(VrstaPregleda, st.ID);
             await EkranOP.Ucitaj(this, () => TurnusPlanRepo.ZaPregled(kljuc, m.Mesec), p =>
             {
-                planPregled.Postavi(od, (@do - od).Days, Danas, Redovi(p, od, @do, false));
+                planPregled.Postavi(od, (@do - od).Days, Danas, PoZvanju(p, Redovi(p, od, @do, false), chkPregMasinovodje.Checked, chkPregOstalo.Checked));
                 IzaberiTrazenog(planPregled);
             });
         }

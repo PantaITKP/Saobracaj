@@ -27,6 +27,9 @@ namespace Saobracaj.Planiranje.Forme
             List<PrekrsajOdmora> prek;
             p.PrekrsajiOdmora.TryGetValue(r.DeSifra, out prek);
             var poDanu = svi.ToDictionary(x => x.Datum);
+            // 020: „kod kuće“ po kalendaru (radnik i partneri) i kontradikcije veza.
+            List<KalendarKodKuce> kl;
+            Func<DateTime, bool> kalMoj = TurnusPlanRepo.FunkcijaKalendara(p.Kalendari.TryGetValue(r.DeSifra, out kl) ? kl : null);
             for (DateTime dan = od; dan < doIskljucivo; dan = dan.AddDays(1))
             {
                 CelijaPlana c;
@@ -64,17 +67,25 @@ namespace Saobracaj.Planiranje.Forme
                              (pot.Od.HasValue ? ", od " + pot.Od.Value.ToString("HH:mm") : "") + (pot.Do.HasValue ? " do " + pot.Do.Value.ToString("HH:mm") : "") +
                              (pot.Napomena == null ? "" : ", „" + pot.Napomena + "“"));
                 }
-                // Par razdvojen: dan zaključan odobrenim zahtevom kod jednog iz para (zahtev važi samo za njega).
+                bool kalDanas = kalMoj != null && kalMoj(dan);
+                if (kalDanas) opis.Add("Kod kuće po kalendaru (" + kl.First(x => x.Sadrzi(dan)).Opis + " svakog meseca) – unos na formi Osoblje.");
+                // Par razdvojen: dan zaključan odobrenim zahtevom ili „kod kuće“ po kalendaru kod jednog iz para (važi samo za njega).
                 foreach (ParTurnusa par in parovi.Where(x => x.Vrsta == ParTurnusa.Par && x.VaziNa(dan)))
                 {
                     DanPlana dp = p.Dani.FirstOrDefault(x => x.DeSifra == par.Partner(r.DeSifra) && x.Datum == dan);
+                    List<KalendarKodKuce> kp;
+                    bool kalNjegov = p.Kalendari.TryGetValue(par.Partner(r.DeSifra), out kp) && kp.Any(x => x.Sadrzi(dan));
                     bool moj = d != null && d.Zakljucan, njegov = dp != null && dp.Zakljucan;
-                    if (!moj && !njegov) continue;
+                    if (!moj && !njegov && !kalDanas && !kalNjegov) continue;
                     string partner = par.Partner(r.DeSifra) == par.DeSifraA ? par.NazivA : par.NazivB;
                     c.ParRazdvojen = true;
-                    opis.Add("PAR RAZDVOJEN (par #" + par.ID + " sa " + partner + "): " + (moj ? "odobren zahtev ovog zaposlenog važi samo za njega" : "odobren zahtev partnera važi samo za partnera") +
-                             " – dan se ne preslikava.");
+                    opis.Add("PAR RAZDVOJEN (par #" + par.ID + " sa " + partner + "): " +
+                             (moj ? "odobren zahtev ovog zaposlenog važi samo za njega" : njegov ? "odobren zahtev partnera važi samo za partnera"
+                                  : kalDanas ? "ovaj zaposleni je kod kuće po kalendaru" : "partner je kod kuće po kalendaru") + " – dan se ne preslikava.");
                 }
+                string kontra;
+                if (TurnusVrsteRepo.KontradikcijeVeza(parovi, dan).TryGetValue(r.DeSifra, out kontra))
+                    c.Upozorenja.Add("Veze (020): " + kontra + " – generator dan ne usklađuje, odlučuje planer.");
                 if (prek != null)
                     foreach (PrekrsajOdmora x in prek.Where(z => z.Prijava.Date == dan)) c.Upozorenja.Add("Odmor (017): " + x.Opis);
                 if (opis.Count > 0) c.Opis017 = string.Join("\n", opis.ToArray());
@@ -82,7 +93,8 @@ namespace Saobracaj.Planiranje.Forme
             foreach (ParTurnusa par in parovi.Where(x => x.Aktivan && (!x.Do.HasValue || x.Do.Value >= od)))
             {
                 string partner = par.Partner(r.DeSifra) == par.DeSifraA ? par.NazivA : par.NazivB;
-                string tekst = (par.Vrsta == ParTurnusa.Par ? "Par sa " : (par.DeSifraA == r.DeSifra ? "Naslednik: " : "Prethodnik: ")) + partner + " (#" + par.ID + ", od " +
+                string tekst = (par.Vrsta == ParTurnusa.Par ? (par.DeSifraA == r.DeSifra ? "Par – prati ga: " : "Par – prati: ") : (par.DeSifraA == r.DeSifra ? "Naslednik: " : "Prethodnik: ")) +
+                               partner + " (#" + par.ID + ", od " +
                                par.Od.ToString("dd.MM.yyyy.") + (par.Do.HasValue ? " do " + par.Do.Value.ToString("dd.MM.yyyy.") : "") + (par.PeriodDana.HasValue ? ", po " + par.PeriodDana + " dana" : "") + ")";
                 red.Opis = string.IsNullOrEmpty(red.Opis) ? tekst : red.Opis + "\n" + tekst;
             }
@@ -128,6 +140,8 @@ namespace Saobracaj.Planiranje.Forme
         private readonly NumericUpDown numParPeriod = new NumericUpDown { Minimum = 0, Maximum = 366, Value = 0, Width = 70 };
         private readonly TextBox txtParNapomena = new TextBox { Width = 320, MaxLength = 300 };
         private readonly CheckBox chkParSvi = new CheckBox { Text = "Prikaži i zatvorene", AutoSize = true };
+        // 020 (C2): sve veze jednog zaposlenog (zaposleni može imati više veza – PAR i NASLEDNIK).
+        private readonly ComboBox cmbParFilter = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260 };
         private readonly TabPage stranaParovi = new TabPage("Parovi");
 
         private sealed class StavkaIzbora
@@ -151,6 +165,8 @@ namespace Saobracaj.Planiranje.Forme
             kart.Polje(new Label { Text = "Važi do (opciono)" }, dtParDo);
             kart.Polje(new Label { Text = "Period dežurstva (dana, 0 = trajanje turnusa)" }, numParPeriod);
             kart.Polje(new Label { Text = "Napomena" }, txtParNapomena, true);
+            kart.Polje(new Label { Text = "Prikaži veze zaposlenog" }, cmbParFilter);
+            cmbParFilter.SelectedIndexChanged += (s, e) => { var _ = OsveziParove(); };
             kart.Dugmad(
                 EkranOP.Dugme("Dodaj", (s, e) => { var _ = DodajParForme(); }),
                 EkranOP.Dugme("Zatvori izabrani…", (s, e) => { var _ = ZatvoriParForme(); }),
@@ -160,7 +176,9 @@ namespace Saobracaj.Planiranje.Forme
             chkParSvi.CheckedChanged += (s, e) => { var _ = OsveziParove(); };
             kart.Tekst(new Label { Text = "PAR: B dobija turnus i dane kao A; generisanje, preračun i ručne izmene jednog se preslikavaju na drugog (zaključani dani i potvrđeni dani se ne diraju; " +
                                           "odobren zahtev važi samo za tog zaposlenog – dan „par razdvojen“). NASLEDNIK: dežurstvo – A prvih N dana, B narednih N, ukrug; ostale vrste – B od datuma preuzima turnus i poziciju A. " +
-                                          "Par se ne briše: „Zatvori“ upisuje kraj važenja (istorija ostaje). Prethodni turnus se ne vraća: partner zadržava plan, dalje menja planer." });
+                                          "Par se ne briše: „Zatvori“ upisuje kraj važenja (istorija ostaje). Prethodni turnus se ne vraća: partner zadržava plan, dalje menja planer.\n" +
+                                          "Zaposleni može imati više veza (npr. PAR sa jednim i NASLEDNIK sa drugim zaposlenim); svaka se zatvara posebno. Ne dozvoljava se: ista veza dva puta, " +
+                                          "PAR i NASLEDNIK sa istom osobom, zaposleni koji prati dve osobe i krug (A prati B, B prati A). Lanac A → B → C se preslikava redom." });
             var panel = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Pozadina };
             kart.Dock = DockStyle.Top;
             tabParovi.Dock = DockStyle.Fill;
@@ -175,11 +193,13 @@ namespace Saobracaj.Planiranje.Forme
             if (cmbParA.Items.Count == 0)
                 await EkranOP.Ucitaj(this, () => new { Osobe = OsobljeRepo.Svi(true), Turnusi = TurnusiRepo.Svi() }, x =>
                 {
-                    foreach (ComboBox cb in new[] { cmbParA, cmbParB })
+                    foreach (ComboBox cb in new[] { cmbParA, cmbParB, cmbParFilter })
                     {
                         cb.Items.Clear();
+                        if (cb == cmbParFilter) cb.Items.Add(new StavkaIzbora { ID = 0, Naziv = "(svi zaposleni)" });
                         foreach (DataRow r in x.Osobe.Rows) cb.Items.Add(new StavkaIzbora { ID = Convert.ToInt32(r["DeSifra"]), Naziv = Convert.ToString(r["Naziv"]) + " (" + r["DeSifra"] + ")" });
                     }
+                    if (cmbParFilter.Items.Count > 0) cmbParFilter.SelectedIndex = 0;
                     cmbParTurnus.Items.Clear();
                     foreach (DataRow r in x.Turnusi.Rows)
                         if (Convert.ToBoolean(r["Aktivan"]))
@@ -191,7 +211,9 @@ namespace Saobracaj.Planiranje.Forme
         private async Task OsveziParove()
         {
             bool svi = chkParSvi.Checked;
-            await EkranOP.Ucitaj(this, () => TurnusVrsteRepo.ImaVrste() ? TurnusVrsteRepo.Parovi(!svi) : new List<ParTurnusa>(), l =>
+            var f = cmbParFilter.SelectedItem as StavkaIzbora;
+            int zaposleni = f == null ? 0 : f.ID;
+            await EkranOP.Ucitaj(this, () => TurnusVrsteRepo.ImaVrste() ? TurnusVrsteRepo.Parovi(!svi).Where(x => zaposleni == 0 || x.Sadrzi(zaposleni)).ToList() : new List<ParTurnusa>(), l =>
             {
                 var t = new DataTable();
                 t.Columns.Add("ID", typeof(int));
