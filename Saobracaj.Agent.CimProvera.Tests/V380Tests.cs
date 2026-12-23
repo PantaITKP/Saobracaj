@@ -293,6 +293,20 @@ namespace Saobracaj.Agent.CimProvera.Tests
         }
 
         [TestMethod, TestCategory("V380")]
+        public void R_L649_puna_r62_prvog_primerka_ne_menja_se_nepotpunim_tekstom_primerka()
+        {
+            // arhiva v380c, voz 291 (Prigrevica, SCAN_20261210_113121502.pdf): isečak r62 potvrđen sa dva modela (0,75), str. 12 „Empfangsschein“ OCR „j 47 / 1“ (0,80)
+            var prvi = new Saobracaj.Agent.CimProvera.Model.CimList { R62 = new Saobracaj.Agent.CimProvera.Model.Identifikacija { Status = Saobracaj.Agent.CimProvera.Model.StatusRubrike.Popunjeno, Tekst = "72 25502-6 3212 176700", Pouzdanost = 0.75 } };
+            var drugi = new Saobracaj.Agent.CimProvera.Model.CimList { R62 = new Saobracaj.Agent.CimProvera.Model.Identifikacija { Status = Saobracaj.Agent.CimProvera.Model.StatusRubrike.Popunjeno, Tekst = "j 47\n1", Pouzdanost = 0.80 }, StranaLista = 12 };
+            CollectionAssert.DoesNotContain(LokalniCitac.DopuniSaPrimerka(prvi, drugi), "62");
+            Assert.AreEqual("72 25502-6 3212 176700", prvi.R62.Tekst);
+            // puna r62 sa primerka i dalje dopunjuje nesigurnu punu r62 (3.3.5 B1)
+            var p2 = new Saobracaj.Agent.CimProvera.Model.CimList { R62 = new Saobracaj.Agent.CimProvera.Model.Identifikacija { Status = Saobracaj.Agent.CimProvera.Model.StatusRubrike.Popunjeno, Tekst = "72 2550 3212 1767", Pouzdanost = 0.60 } };
+            var d2 = new Saobracaj.Agent.CimProvera.Model.CimList { R62 = new Saobracaj.Agent.CimProvera.Model.Identifikacija { Status = Saobracaj.Agent.CimProvera.Model.StatusRubrike.Popunjeno, Tekst = "72 25502-6 3212 176700", Pouzdanost = 0.85 }, StranaLista = 12 };
+            CollectionAssert.Contains(LokalniCitac.DopuniSaPrimerka(p2, d2), "62");
+        }
+
+        [TestMethod, TestCategory("V380")]
         public void A8_isecak_koji_sonnet_ne_procita_sigurno_cita_opus_i_bolji_se_prihvata()
         {
             // korisnik 22.12.: „za isečke koje ne možeš da pročitaš sa velikom sigurnošću koristeći sonnet, prebaci na opus pa uporedi rezultat i bolji prihvataj“
@@ -317,6 +331,12 @@ namespace Saobracaj.Agent.CimProvera.Tests
             var losaSt = "72 16305-" + Enumerable.Range(0, 10).Select(i => (char)('0' + i)).First(c => !PosaoIzDokumenata.KontrolnaStanice("16305", c)) + " 3212 17870-0";
             (iz, opis) = LokalniCitac.BoljiIsecak("62", R(dobra, 0.35), R(losaSt, 0.45), luhn, postoji);
             Assert.AreEqual(dobra, iz.Vrednost, opis);
+            // R-L648 (arhiva v380c, voz 284): deo r62 sa većom pouzdanošću opusa ne zamenjuje osnovno čitanje (lažna GREŠKA R62-OBLIK)
+            (iz, opis) = LokalniCitac.BoljiIsecak("62", R("175500", 0.50), R("175500", 0.85), luhn, postoji);
+            Assert.AreEqual(0.50, iz.Pouzdanost, 1e-9, opis); StringAssert.Contains(opis, "ostaje osnovni");
+            // voz 297: različite cifre, nijedna puna r62 – ostaje sonnet (0,40), opus 0,60 ne odlučuje
+            (iz, opis) = LokalniCitac.BoljiIsecak("62", R("72 22791 3212 181500", 0.40), R("72 22591 3212 181500", 0.60), luhn, postoji);
+            Assert.AreEqual("72 22791 3212 181500", iz.Vrednost, opis);
             // ostale rubrike – veća pouzdanost, dokaz
             (iz, _) = LokalniCitac.BoljiIsecak("7", R("Firma A", 0.50), R("Firma AB", 0.80), luhn, postoji);
             Assert.AreEqual("Firma AB", iz.Vrednost);
