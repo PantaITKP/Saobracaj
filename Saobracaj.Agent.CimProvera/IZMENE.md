@@ -1,5 +1,13 @@
 ﻿# CimProvera – izmene programa
 
+## 2026-12-23 – 3.8.0-nt1 (NT1): kontrola dokumenata NT – fakture, EX, NT i TCD (bez uticaja na poslove)
+
+- **Kod:** `Jezgro\NT\` (čitači, upis `planiranje.tmpNT*`, veza sa poslom kao predlog), `Saobracaj.Common\TmpNt*.cs` (poređenje i boje), forme `frmTmpNT` i `frmOPCarinskeIspostave`, šifarnik `planiranje.OP_CarinskeIspostave`.
+- **Prekidač `NTKontrola`** (appSettings, podrazumevano `false`): poziv posle postojeće obrade maila; greška je samo WARN, odluka o mailu, poslovi i teretnice se ne menjaju. Uključen samo u config-u servera.
+- **INTERNO „Unet NT“ i „Razlika“** samo na agenti@, posle COMMIT-a; „Razlika“ po `OtisakJavljen` (OP_944). Arhiva i ponovna obrada ne šalju ništa.
+- **Komande:** `--nt-citaj`, `--nt-arhiva` (`--suvo`, `--min-uid`, `--uid`, `--preracunaj --osvezi`).
+- **SQL:** OP_940, OP_941 (dbo, pokreće korisnik), OP_942, OP_943, OP_944.
+
 ## 2026-12-22/23 – 3.8.0: Faza 4 (S8 izveštaji: tabela pravila, jedna odluka, deduplikacija), ostatak Faze 3 (događaji, najave), odgovori iz 3.7.0, N57–N60
 
 - **C1 – tabela pravila kao podatak:** `pravila\tabela_pravila.csv` (121 pravilo: težina, primalac, pre overe, KP list, sken, samo KP, uvek važi, zavisi od vrste, samo CIM) i `Pravila\TabelaPravila.cs`; skupovi u `Provere` i „samo interno“ u `Motor` se čitaju iz tabele (jedan izvor); test poredi tabelu sa JSON pravilima i skupovima iz 3.7.0.
