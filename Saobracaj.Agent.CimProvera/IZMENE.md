@@ -15,7 +15,8 @@
 - **C1 – uslovi za Live:** pokazatelj `LIVE` u `--merenje` i u dnevnom sažetku (blok TAČNOST): tabela po danu od 16.12. (SQL ispravke, ručne izmene, M6, M7, lažne greške) i red „Live: ispunjeno / nije (koji uslov)“.
 - **C2 – prekidač Live (isključen):** jedan izbor internih primalaca (`AgentConfig.PrimaociInterno`): Test – samo agenti@; Live – priprema@kprevoz.co.rs i kada je `KopijaNa` u config-u servera prazno. „INTERNO – ažuriran posao“ se u Live ranije nije slao nikome (R-L655). Test šalje svih šest vrsta poruka u oba režima kroz lažni transport.
 - **C2.4 – merenje na dva načina:** kolone „ceo period (od 25.11.)“ i „novi (od 23.12. 04:14)“. **C2.5:** u S2 i procenat bez stavki nečitljivih za čoveka (`segmenti\necitljivo.json`).
-- Čitač L84 (promena čitanja spiska i dopune sa primerka); `VerzijaTeksta` ostaje L20.
+- **Arhiva na suvo 3.8.1 (4615 mailova, 42 sa razlikom) – tri ispravke pre postavljanja:** **R-L661** isečak rubrike koji je samo početak teksta sa cele strane ne skraćuje rubriku (r4 bez „TURKEY“ → lažna GREŠKA R4); **R-L662** KP57 na skenu sa nepouzdano pročitanom r7 ili r13 ima težinu „KP u drugoj rubrici“ (bez pečata upozorenje); **R-L663** (A7) ista cela r62 oba modela u propisanom obliku, sa ispravnom kontrolnom cifrom stanice i državom = preduzeće, je potvrda i za zemlje van `LuhnZemlje` (56 12006-3 3080 06903-5).
+- Čitač L85 (promena čitanja spiska, dopune sa primerka i izbora isečka); `VerzijaTeksta` ostaje L20.
 
 ## 2026-12-23 – 3.8.0-nt1 (NT1): kontrola dokumenata NT – fakture, EX, NT i TCD (bez uticaja na poslove)
 

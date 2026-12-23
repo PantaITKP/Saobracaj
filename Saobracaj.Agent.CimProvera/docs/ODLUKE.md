@@ -1886,7 +1886,7 @@ Uzrok: tri greške kruga 3.2.1 su iste vrste – kasniji dokument je brisao ili 
 - **A4 (korisnik):** 8750 je jedan posao, NHM po stavci teretnice.
 - **A5 (korisnik):** više vozova u jednom prilogu (B2 iz 3.8.0) – zatvoreno.
 - **A6 (korisnik):** N59 je prihvatljivo, pratiti M5 i M9.
-- **A7 (korisnik):** slaganje sonneta i opusa je nezavisna potvrda samo za celu r62, uz oblik, kontrolnu cifru i RICS ↔ država.
+- **A7 (korisnik):** slaganje sonneta i opusa je nezavisna potvrda samo za celu r62, uz oblik, kontrolnu cifru i RICS ↔ država. Važi za sve zemlje (R-L663): kontrolna cifra stanice se računa i za zemlje van `LuhnZemlje`.
 - **C2 (korisnik):** Test režim ostaje; u Live INTERNO ide na priprema@kprevoz.co.rs, izveštaj stvarnom pošiljaocu. Prekidač uključuje samo korisnik (`prompt\LIVE_kontrolna_lista.md`).
 - **C2 (odluka moja):** Live i dalje traži `OdobreniPosiljaoci` (v3.0.5) – bez spiska se ne šalje ništa; prazan `KopijaNa` u Live znači priprema@; sanduče koje agent čita (agenti@) nije primalac internih poruka u Live.
 - **C2.4 (korisnik):** uslovi za Live i ciljevi M4, M5, M9, Referenca važe za poslove od 23.12.2026. 04:14 („novi“); ceo period od 25.11. ostaje radi poređenja.

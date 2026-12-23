@@ -486,6 +486,53 @@ namespace Saobracaj.Agent.CimProvera.Tests
         }
 
         [TestMethod, TestCategory("V381")]
+        public void R_L661_isecak_koji_je_samo_pocetak_ne_skracuje_rubriku()
+        {
+            const string pun = "CINKOTURK MAD.SAN VE\nTIC LTD.STI.\nCAMLIK MH.DINC SK. NO: 7\nUMRANIYE\nTURKEY";
+            Assert.IsTrue(LokalniCitac.PocetakPunijeg("CINKOTURK MAD.SAN VE\nTIC LTD.STI.", pun));
+            Assert.IsFalse(LokalniCitac.PocetakPunijeg(pun, pun), "isti tekst");
+            Assert.IsFalse(LokalniCitac.PocetakPunijeg("SERBIA ZIJIN COPPER DOO", pun), "drugi tekst");
+            Assert.IsFalse(LokalniCitac.PocetakPunijeg("CINKO", pun), "prekratko za dokaz");
+            Assert.IsFalse(LokalniCitac.PocetakPunijeg(pun, null));
+        }
+
+        [TestMethod, TestCategory("V381")]
+        public void R_L662_KP57_na_skenu_sa_nepouzdanom_r13_ili_r7_nije_greska()
+        {
+            Nalaz Kp57(string izvor, double r13)
+            {
+                var s = new MotorTests.ScenarioJavni { IzvorCim = izvor, Rezim = "spoljni" };
+                s.C.R7 = MotorTests.Popuni(new ListaRubrika(), "jajcon 46/26; ZRS 93/26");
+                s.C.R13 = MotorTests.Popuni(new ListaRubrika(), "1 via Kelebia - Subotica"); s.C.R13.Pouzdanost = r13;
+                s.C.R16 = MotorTests.Popuni(new Preuzimanje { Mesto = "Budapest", Zemlja = "HU" }, "Budapest HU");
+                s.C.R57 = MotorTests.Popuni(new PrevozniciRubrika { Prevoznici = { new Prevoznik { Sifra = "2155", Naziv = "RCH" } } }, "2155 RCH");
+                s.C.R58a = MotorTests.Popuni(new UgovorniPrevoznik { Sifra = "2155", Naziv = "RCH" }, "2155 RCH");
+                s.C.R62 = MotorTests.Popuni(new Identifikacija { Zemlja = "55", Stanica = "123456", Preduzece = "2155", Broj = "12345-6" });
+                s.C.R21.Tekst = "Srbija " + s.C.R21.Tekst; s.C.R10.Zemlja = "RS"; s.Rezim = "kp"; s.C.MastiloR58a = 0;
+                return s.Proveri().Listovi.SelectMany(l => l.Nalazi).SingleOrDefault(n => n.Pravilo == "KP57" && !n.SamoInterno);
+            }
+            Assert.AreEqual(Tezina.Greska, Kp57("ocr", 0.95)?.Tezina, "sve pročitano – KP nije nigde");
+            Assert.AreEqual(Tezina.Upozorenje, Kp57("ocr", 0.70)?.Tezina, "r13 nesigurna – ne zna se da li je KP tamo");
+            Assert.AreEqual(Tezina.Greska, Kp57("tekst", 0.70)?.Tezina, "tekstualni PDF – bez promene");
+        }
+
+        [TestMethod, TestCategory("V381")]
+        public void R_L663_oba_modela_ista_cela_r62_u_obliku_je_potvrda()
+        {
+            var luhn = new[] { "72", "55" };
+            ApiRubrika A(string v, double p) => new ApiRubrika { Vrednost = v, Citat = v, Pouzdanost = p };
+            var r = LokalniCitac.BoljiIsecak("62", A("56 12006-3 3080 06903-5", 0.60), A("56 12006-3 3080 06903-5", 0.75), luhn, null);
+            Assert.AreEqual(0.75, r.izbor.Pouzdanost, r.opis); StringAssert.Contains(r.opis, "potvrda");
+            // deo r62 (R-L648), druge cifre, država ≠ preduzeće i bez kontrolne cifre broja ostaju kako jesu
+            Assert.AreEqual(0.60, LokalniCitac.BoljiIsecak("62", A("175500", 0.60), A("175500", 0.85), luhn, null).izbor.Pouzdanost);
+            Assert.AreEqual(0.60, LokalniCitac.BoljiIsecak("62", A("56 12006-3 3080 06908-5", 0.60), A("56 12006-3 3080 06903-5", 0.75), luhn, null).izbor.Pouzdanost);
+            Assert.IsFalse(LokalniCitac.CelaR62UObliku("51 07040-9 2154 14331-2", luhn));
+            Assert.IsFalse(LokalniCitac.CelaR62UObliku("56 12006-3 3080 06903", luhn));
+            Assert.IsFalse(LokalniCitac.CelaR62UObliku("56 12006-4 3080 06903-5", luhn), "kontrolna cifra stanice (uslov A7)");
+            Assert.IsFalse(LokalniCitac.CelaR62UObliku("72 16550-6 3212 17070-0", luhn), "zemlja sa kontrolnom cifrom ide strožim putem");
+        }
+
+        [TestMethod, TestCategory("V381")]
         public void N61_tabela_potvrdjena_redom_zbira_ima_prednost_nad_lažnim_kolima_bez_masa()
         {
             // 26IT5CY03IZ29524A8.pdf str. 15 (Beograd ranžirna – Prokop): 6 kola, 130,054 t neto
