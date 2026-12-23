@@ -261,6 +261,9 @@ namespace Saobracaj.Agent.CimProvera
                 catch (Exception ex) { log?.Upozorenje("  dosije pošiljke nije pročitan: " + ex.Message); }
 
             // v3.2 (odluka 24.11., tačka 3): r25 iz API-ja (pouzdanost 0,50–0,80, bruto = neto + tara) – prihvata se uz slaganje sa spiskom kola
+            // v3.8.1 (N61): kolona „tare“ čiji je zbir neto iz r25 je neto kola
+            try { foreach (var t in NetoUKoloniTare(dokumenti)) log?.Info("  " + t); }
+            catch (Exception ex) { log?.Upozorenje("  provera kolone tare prema r25 nije urađena: " + ex.Message); }
             try { PotvrdiApiKandidate(dokumenti); }
             catch (Exception ex) { log?.Upozorenje("  potvrda API kandidata nije urađena: " + ex.Message); }
 
@@ -294,6 +297,32 @@ namespace Saobracaj.Agent.CimProvera
             try { Motor.Dedupliciraj(ishod.Provera); }
             catch (Exception ex) { log?.Upozorenje("  deduplikacija nalaza nije uradjena: " + ex.Message); }
             return ishod;
+        }
+
+        /// <summary>
+        /// v3.8.1 (N61, posao 5812): spisak čija kola imaju samo „taru“, a njen zbir je neto iz r25 tovarnog lista istog maila (± 0,1 %) i nije tara iz r25 –
+        /// kolona je neto: vrednosti se prebacuju u neto, tara ostaje prazna. Bez upisane tare/bruta u r25 odlučuje samo zbir neta. Vraća opis izmena.
+        /// </summary>
+        internal static List<string> NetoUKoloniTare(List<Dokument> dokumenti)
+        {
+            var opis = new List<string>();
+            bool Blizu(double a, double b) => a > 0 && b > 0 && Math.Abs(a - b) <= 0.001 * Math.Max(a, b);
+            var mase = dokumenti.Where(d => TipDokumenta.JeTovarniList(d.Tip)).SelectMany(d => d.Cim).Select(c => Citanje.CitanjeApi.MaseApi(c.R25?.Tekst ?? ""))
+                .Where(m => m.n > 0).Select(m => (n: m.n.Value, t: m.t > 0 ? m.t : m.b > m.n ? m.b - m.n : null)).Distinct().ToList();
+            if (mase.Count == 0) return opis;
+            foreach (var s in dokumenti.Where(d => d.Tip == TipDokumenta.SpisakKola).SelectMany(d => d.Spisak))
+            {
+                var kola = s.Kola.Where(k => k.TaraKg > 0).ToList();
+                if (kola.Count < 2 || kola.Count < s.Kola.Count || s.Kola.Any(k => k.NetoKg > 0 || k.Prazna)) continue;
+                var zbir = kola.Sum(k => k.TaraKg.Value);
+                var m = mase.FirstOrDefault(x => Blizu(x.n, zbir) && !(x.t.HasValue && Math.Abs(x.t.Value - zbir) <= 0.005 * zbir));
+                if (!(m.n > 0) || mase.Any(x => x.t.HasValue && Blizu(x.t.Value, zbir))) continue;
+                foreach (var k in kola) { k.NetoKg = k.TaraKg; k.TaraKg = null; if (k.BrutoKg.HasValue && Math.Abs(k.BrutoKg.Value - k.NetoKg.Value) < 1) k.BrutoKg = null; k.Natovarena = true; }
+                s.NetoKg = zbir; s.TaraKg = null; s.BrutoKg = kola.All(k => k.BrutoKg.HasValue) ? kola.Sum(k => k.BrutoKg) : null;
+                if (s.UkupnoTaraKg.HasValue && Blizu(s.UkupnoTaraKg.Value, zbir)) { if (!(s.UkupnoNetoKg > 0)) s.UkupnoNetoKg = s.UkupnoTaraKg; s.UkupnoTaraKg = null; }
+                opis.Add("spisak (" + kola.Count + " kola): kolona pročitana kao tara ima zbir " + (zbir / 1000).ToString("0.000", CultureInfo.InvariantCulture) + " t = neto iz r25 – upisana kao neto, tara prazna");
+            }
+            return opis;
         }
 
         /// <summary>
