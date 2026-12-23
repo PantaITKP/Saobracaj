@@ -24,7 +24,7 @@ namespace Saobracaj.Planiranje.Forme
         public static string code = "frmOPTurnusi";
         public bool Pravo { get; }
 
-        private static readonly string[] KoloneListe = { "Naziv", "Grupa", "Aktivan" };
+        private static readonly string[] KoloneListe = { "Naziv", "Vrsta", "Grupa", "Aktivan" };
         private readonly DataGridView tabela = EkranOP.NovaTabela("ID", "MesecPraviloID", "Opis", "Pocetak", "TrajanjeMin", "DanaRada", "DanaOdmora", "Nocna", "Obrazac", "BrojStavki", "Dodeljen");
         private readonly UredjivacReda polja = new UredjivacReda("Turnus");
         private readonly UredjivacReda poljaGen = new UredjivacReda("Generisanje smena");
@@ -185,10 +185,12 @@ namespace Saobracaj.Planiranje.Forme
                     Lista = TurnusiRepo.Svi(),
                     Mesec = sema ? TurnusiRepo.PravilaMeseca() : PraznaPravilaMeseca(),
                     Dan = sema ? TurnusiRepo.PravilaDana() : PraznaPravilaDana(),
-                    Ogr = sema061 ? TurnusiRepo.Ogranicenja() : PraznaOgranicenja()
+                    Ogr = sema061 ? TurnusiRepo.Ogranicenja() : PraznaOgranicenja(),
+                    Vrste = TurnusVrsteRepo.Vrste()
                 };
             }, p =>
             {
+                vrsteTurnusa = p.Vrste;
                 imaPravila = p.Sema;
                 imaOgranicenja = p.Sema061;
                 Omoguci();
@@ -446,6 +448,7 @@ namespace Saobracaj.Planiranje.Forme
                 PostaviIzborStavki();
                 polja.Popuni(r);
                 PostaviIzborGrupe();
+                PrikaziVrstu(id);
                 prikazanId = id;
                 izmenjeno = false;
             }
@@ -742,6 +745,10 @@ namespace Saobracaj.Planiranje.Forme
                 EkranOP.Poruka(this, "Šifarnik pravila ili ograničenja ima nesačuvane izmene. Prvo ih sačuvajte (dugme Sačuvaj iznad liste), pa turnus.");
                 return;
             }
+            // 017: vrsta turnusa (Na poziv bez stavki, dežurstvo N + N stavki) – upis u istoj transakciji.
+            var upisVrste = PripremiVrstu();
+            if (upisVrste == null) return;
+            bool naPoziv = IzabranaVrsta == VrstaTurnusa.NaPoziv;
             bool nepotpuno;
             List<int> ids = IdStavki(out nepotpuno);
             List<bool> jednom = JednomStavki();
@@ -749,7 +756,7 @@ namespace Saobracaj.Planiranje.Forme
             Dictionary<int, PraviloDana> pravila = PravilaPoId();
             List<int> nepoznata = ids.Where(x => !pravila.ContainsKey(x)).Distinct().ToList();
             if (nepoznata.Count > 0) { EkranOP.Poruka(this, "Pravilo stavke ne postoji u šifarniku (ID " + string.Join(", ", nepoznata) + "). Osvežite formu."); return; }
-            if (ids.Count == 0 && !EkranOP.Potvrdi(this, "Turnus nema stavki. Sačuvati ga ovako?")) return;
+            if (ids.Count == 0 && !naPoziv && !EkranOP.Potvrdi(this, "Turnus nema stavki. Sačuvati ga ovako?")) return;
             List<PraviloDana> lista = StavkeTurnusa(pravila);
             Tuple<int, int> grupaDana = IzabranaGrupa();
             List<string> greskePerioda = TurnusStavke.ProveriPeriod(lista, grupaDana == null ? (int?)null : grupaDana.Item1);
@@ -764,7 +771,7 @@ namespace Saobracaj.Planiranje.Forme
             bool aktivan = polja.Cek("Aktivan");
             int novi = 0;
             List<int> ogrTurnusa = imaOgranicenja ? cekirana.ToList() : null;
-            if (EkranOP.Izvrsi(this, () => { novi = TurnusiRepo.SacuvajTurnus(id, naziv, opis, aktivan, grupa, ids, ob, ogrTurnusa, jednom); }))
+            if (EkranOP.Izvrsi(this, () => { novi = TurnusiRepo.SacuvajTurnus(id, naziv, opis, aktivan, grupa, ids, ob, ogrTurnusa, jednom, upisVrste); }))
             {
                 izmenjeno = false;
                 traziId = novi;

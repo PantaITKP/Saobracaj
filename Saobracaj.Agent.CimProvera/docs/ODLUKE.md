@@ -1849,3 +1849,22 @@ Uzrok: tri greške kruga 3.2.1 su iste vrste – kasniji dokument je brisao ili 
 - **A6 (otvoreno):** kopija lista iz ranijeg maila – 3941 ima i nove CIT 7 strane; cilj ≤ 30 s traži odluku (vidi IZVESTAJ_v3.7.0).
 - **C2 (Claude, 21.12.):** događaj bez posla se ne vezuje „po sličnosti“ – samo kada sve poruke iste niti (±14 dana) imaju tačno jedan posao (pripojen → posao kome je pripojen); šatl povratak (SAD-HER n ↔ HER-SAD n−1) ostaje predlog (N22). Polja posla se ne menjaju.
 - **A6 (Claude, 21.12.):** kopija lista iz ranijeg maila samo uz istu r62 **i** istu masu r25 **i** bar 2 kola tog lista (bez tuđih kola) – ispravljena nova verzija lista (druga masa) uvek se čita.
+
+## 17.38 v3.8.0 – Faza 4 (S8 izveštaji), ostatak Faze 3, odgovori iz 3.7.0, N57–N60 (PROMPT_v3.8.0, 22.–23.12.)
+
+- **A2 (korisnik):** 5812 = jedan posao sa 24 stavke; 6310 PRIPOJEN 5812 – SQL A COMMIT.
+- **A3 / N53 (korisnik):** list ima prednost nad najavom; jedan posao, teretnica 7225 i ZAHTEV ZA OM vezani, ETA 19.12. 12:00, HIP (ind. kolosek Petrohemije) kao utovarno mesto – SQL A3 COMMIT (posao 8868).
+- **A4 (korisnik):** posao 8548 se briše – SQL A COMMIT.
+- **A5 (korisnik):** starija verzija lista – samo INTERNO (već tako od R-L626).
+- **A8 (korisnik):** rub isečka 3 %; r62 od 0,30 samo uz oblik, kontrolnu cifru, RICS ↔ država i potvrdu drugim čitanjem (ili primerkom); oznaka „nečitljivo i za čoveka“ ne ulazi u cilj.
+- **A9 (korisnik):** NE.
+- **A10 (korisnik):** Primedba stavke najviše 50 znakova.
+- **A11 (korisnik):** M4/M5 SQL samo gde identitet voza kaže isti obrt; ostali na spisak sa razlogom. **Odluka moja:** svi parovi M5 istog obrta na spisku (1–2 kola po odluci 20.12., dokaz međuobrta, 3708/8752 drugi voz i druga uputna); SQL nije potreban; merenje M5 ispravljeno – obrt ranijeg dolaska je zatvoren kada njegov posao ima odlazak tih kola (2607/8858).
+- **A12 (korisnik):** da, pravila se ne menjaju.
+- **A13 (korisnik):** za 8750 samo navesti listove i vrednosti (IZVESTAJ_v3.8.0).
+- **A14 (korisnik 22.12.):** „da“ – Novi Sad (230) i Novi Sad ranžirna (231) su isti čvor za spajanje (`isti_cvor.csv`).
+- **PosaoIzPlana (korisnik):** ostaje isključen (ranija odluka).
+- **A8 – model isečka (korisnik 22.12. uveče):** „ostani na sonnet za isečak“ – `ApiModelIsecak` ostaje prazan (isti model kao ApiModel); merenje opus-5-5 na 5 mailova S2 bez nove prihvaćene r62 (IZVESTAJ_v3.8.0).
+- **A8 – jači model za nesiguran isečak (korisnik 22.12. kasnije, dopunjuje prethodnu):** „zapravo za isecke koje ne mozes da procitas sa velikom sigurnoscu koristeci sonet, prebaci na opus pa uporedi rezultat i bolji prihvataj“. Isečak prvo čita sonnet; opus (`ApiModelIsecakJaci`, podrazumevano claude-opus-5-5, prazno = isključeno) čita isti isečak kada sonnet nema vrednost sa citatom, ima pouzdanost < 0,70 ili kod r62 ne daje punu r62 (kontrolna cifra, RICS ↔ država). Izbor (`LokalniCitac.BoljiIsecak`): r62 sa istim ciframa oba modela = potvrda (≥ 0,70); inače prednost ima puna r62, pa invarijanta, pa veća pouzdanost; ostale rubrike – dokaz, pa veća pouzdanost (jednaka = sonnet). Opus r62 ispod 0,70 bez potvrde i dalje ide kroz pravilo drugog čitanja (A8 0,30–0,70). L81.
+- **A8 – „bolji“ za r62 (odluka moja, 23.12., R-L648 iz arhive v380c):** kod r62 „bolji“ znači puna r62 (kontrolna cifra, RICS ↔ država) ili iste cifre oba modela; veća pouzdanost dela broja nije „bolje“ čitanje (voz 284: opus „175500“ 0,85 → lažna GREŠKA R62-OBLIK). Za ostale rubrike važi veća pouzdanost uz dokaz (citat). Puna r62 prvog primerka se ne menja nepotpunim tekstom primerka (R-L649).
+- **B2 (odluka moja):** u bazi i arhivi nema priloga (xlsx/doc) sa više vozova osim nedeljnog plana (iza PosaoIzPlana) i N7 3780 (dva .doc, oba voza u tekstu maila – 3.3.14 D4); svi ostali obrasci najave su za jedan voz.

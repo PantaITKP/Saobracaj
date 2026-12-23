@@ -275,6 +275,11 @@ if ($Sql) {
 } else { Korak '5. SQL: nema (ova verzija ne menja bazu)' }
 
 # ------------------------------------------------------------------------------------------- 6. ukljucivanje i 7. provera prvog prolaza
+# v3.8.0 (R4): zadatak je bio iskljucen (pauza obrade) - red POSTAVLJANJE se upisuje i tada (3.7.0, 22.12. 00:53: skripta je izasla pre upisa reda)
+if (-not $bioUkljucen) {
+    $redI = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss') + '  ' + $(if ($Vrati) { 'VRACANJE' } else { 'POSTAVLJANJE' }) + ' (' + $env:USERNAME + '): ' + $verzijaSad + ' -> ' + (Verzija $Exe) + '; rezervna kopija ' + $bk + '; zadatak obrade je bio iskljucen (pauza) i ostaje iskljucen - prvi prolaz posle ukljucivanja'
+    try { Add-Content -Path (Join-Path $Folder 'logs\azuriranje.log') -Value $redI -Encoding UTF8 } catch { Paznja ('red u logs\azuriranje.log nije upisan: ' + $_.Exception.Message) }
+}
 if (-not $bioUkljucen) { foreach ($s in $sqlNijePokrenut) { Write-Host ('PAZNJA: SQL nije pokrenut - pokreni rucno u SSMS: ' + $s) -ForegroundColor Yellow }; Write-Host ''; Write-Host ("GOTOVO. Program je zamenjen (pauza " + [int]((Get-Date) - $pauza).TotalSeconds + " s). Zadatak obrade je bio iskljucen i ostaje iskljucen.") -ForegroundColor Green; exit 0 }
 Korak '6. Ukljucivanje zadatka obrade (Enable) i jedan prolaz odmah'
 Ukljuci

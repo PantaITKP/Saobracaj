@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
@@ -25,8 +25,9 @@ namespace Saobracaj.Agent.CimProvera.Baza
         {
             var id = new IdentitetVoza
             {
-                Otpravna = glavni.Otpravna, Uputna = glavni.Uputna,
-                Stanica2 = glavni.P.V.TryGetValue("Stanica2ID", out var s2) ? s2 as int? : null,
+                // v3.8.0 (A14, N57): stanice se porede po čvoru (isti_cvor.csv: Niš = Niš ranžirna, Novi Sad = Novi Sad ranžirna; duplikat = glavna) – upis se ne menja
+                Otpravna = GlavnaStanica(glavni.Otpravna), Uputna = GlavnaStanica(glavni.Uputna),
+                Stanica2 = GlavnaStanica(glavni.P.V.TryGetValue("Stanica2ID", out var s2) ? s2 as int? : null),
                 Datum = m.Primljeno, BrojKola = kolaVoza, Nit = OceneIdentiteta.Nit(m.Naslov),
             };
             foreach (var k in KolaVozaZaPar(voz, m).Where(x => x.Length == 12)) id.Kola.Add(k);
@@ -54,7 +55,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
             decimal? D(string k) => j.TryGetValue(k, out var v) && v is decimal d ? d : (decimal?)null;
             var id = new IdentitetVoza
             {
-                Otpravna = I("OtpravnaID"), Uputna = I("UputnaID"), Stanica2 = I("Stanica2ID"),
+                Otpravna = GlavnaStanica(I("OtpravnaID")), Uputna = GlavnaStanica(I("UputnaID")), Stanica2 = GlavnaStanica(I("Stanica2ID")),   // v3.8.0 (A14): po čvoru
                 Datum = DatumGrupePosla(jobId, g) ?? (j.TryGetValue("Kreirano", out var kr) && kr is DateTime dt ? dt : (DateTime?)null),
                 BrojKola = I("K") ?? 0, NetoT = D("N"), BrutoT = D("B"),
             };

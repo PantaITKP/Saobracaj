@@ -290,6 +290,9 @@ namespace Saobracaj.Agent.CimProvera
             // v3.2 (0a/3): čitanje preko Claude API-ja – koje rubrike su pročitane preko API-ja, neslaganja i odbijena čitanja (interno)
             try { NapomeneApi(ishod.Provera); }
             catch (Exception ex) { log?.Upozorenje("  napomene API-ja nisu dodate: " + ex.Message); }
+            // v3.8.0 (C3, S8): jedan red po (pravilo, rubrika, list, primalac) posle svih koraka – bez duplih i kontradiktornih redova
+            try { Motor.Dedupliciraj(ishod.Provera); }
+            catch (Exception ex) { log?.Upozorenje("  deduplikacija nalaza nije uradjena: " + ex.Message); }
             return ishod;
         }
 

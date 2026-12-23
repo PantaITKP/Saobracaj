@@ -676,6 +676,57 @@ namespace Saobracaj.Agent.CimProvera.Pravila
             return rez;
         }
 
+        /// <summary>
+        /// v3.8.0 (C3, S8): završni prolaz posle svih koraka obrade (Motor, dosije, CIT 7, broj kola, API) – jedan red po
+        /// (pravilo, rubrika, list, primalac). Isti problem iz više koraka ili više dokumenata (dve carinske isprave van r9, tri broja kola,
+        /// šest napomena API-ja) je jedan red sa spojenim detaljima; težina reda je najveća u grupi, pa isti list nikad nema isto pravilo
+        /// u istoj rubrici sa dve težine. Red za pošiljaoca i interni red istog pravila ostaju posebni (interni je dopuna, ne ide pošiljaocu).
+        /// </summary>
+        internal static List<Nalaz> Dedupliciraj(List<Nalaz> nalazi)
+        {
+            var rez = new List<Nalaz>();
+            foreach (var n in nalazi ?? new List<Nalaz>())
+            {
+                var prvi = rez.FirstOrDefault(x => x.Pravilo == n.Pravilo && x.Rubrika == n.Rubrika && x.SamoInterno == n.SamoInterno);
+                if (prvi == null) { rez.Add(n); continue; }
+                if (Tezina.Red(n.Tezina) > Tezina.Red(prvi.Tezina)) prvi.Tezina = n.Tezina;
+                prvi.Ublazeno = prvi.Ublazeno && n.Ublazeno;
+                // ključ „ponuda-baza“ (ponuda nije proverena – mail se ponavlja) ne sme da nestane u spojenom redu
+                if (n.Kljuc == "ponuda-baza") prvi.Kljuc = n.Kljuc;
+                var dodatak = DodatakNalaza(n);
+                if (dodatak.Length > 0 && (prvi.Tekst ?? "").IndexOf(dodatak, StringComparison.Ordinal) < 0)
+                {
+                    string Spoj(string a) => string.IsNullOrEmpty(a) ? dodatak : a.TrimEnd() + (Regex.IsMatch(a.TrimEnd(), @"[.!?)“""]$") ? " " : "; ") + dodatak;
+                    if (string.IsNullOrEmpty(prvi.Uputstvo)) { prvi.Tekst = Spoj(prvi.Tekst); if (!string.IsNullOrEmpty(prvi.Detalj)) prvi.Detalj = Spoj(prvi.Detalj); }
+                    else { prvi.Detalj = Spoj(prvi.Detalj); prvi.Tekst = prvi.Uputstvo + " " + prvi.Detalj; }
+                }
+                if (string.IsNullOrEmpty(prvi.Dopuna)) { prvi.Dopuna = n.Dopuna ?? ""; prvi.Pogresno = n.Pogresno ?? ""; prvi.DopunaSigurna = n.DopunaSigurna; }
+                else if (!string.IsNullOrEmpty(n.Dopuna) && prvi.Dopuna.IndexOf(n.Dopuna, StringComparison.OrdinalIgnoreCase) < 0) prvi.Dopuna += ", " + n.Dopuna;
+                if (string.IsNullOrEmpty(prvi.Primer)) prvi.Primer = n.Primer ?? "";
+                else if (!string.IsNullOrEmpty(n.Primer) && prvi.Primer.IndexOf(n.Primer, StringComparison.OrdinalIgnoreCase) < 0) prvi.Primer += " / " + n.Primer;
+                prvi.Takodje.Add(n);
+                prvi.Takodje.AddRange(n.Takodje ?? new List<Nalaz>());
+            }
+            return rez;
+        }
+
+        /// <summary>Šta nalaz dodaje uz prvi red istog pravila: konkretan detalj, ili tekst bez opšteg uputstva (koje je isto).</summary>
+        private static string DodatakNalaza(Nalaz n)
+        {
+            if (!string.IsNullOrWhiteSpace(n.Detalj)) return n.Detalj.Trim();
+            var t = (n.Tekst ?? "").Trim();
+            var u = (n.Uputstvo ?? "").Trim();
+            if (u.Length > 0 && t.StartsWith(u, StringComparison.Ordinal)) return t.Substring(u.Length).Trim();
+            return t;
+        }
+
+        /// <summary>v3.8.0 (C3): završni prolaz nad svim listovima provere.</summary>
+        internal static void Dedupliciraj(RezultatProvere r)
+        {
+            if (r?.Listovi == null) return;
+            foreach (var l in r.Listovi) l.Nalazi = Dedupliciraj(l.Nalazi);
+        }
+
         /// <summary>Pravila sa težinom (koja nešto proveravaju) za koja nema implementacije. Fakultativne rubrike bez težine se ne broje.</summary>
         public static List<string> NijeImplementirano(PravilaSkup p) =>
             p.Sva.Where(d => d.Json["severity"] != null && !Provere.Sve.ContainsKey(d.Id)).Select(d => d.Id).ToList();
@@ -719,7 +770,8 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                 Vrednost = TekstRubrike(cim, pg.Rubrika),
                 Primer = !string.IsNullOrEmpty(pg.Predlog) ? pg.Predlog : (en ? (string)def.Json["primer_en"] : null) ?? (string)def.Json["primer"] ?? "",
                 Kljuc = pg.Kljuc ?? def.Id + "|" + pg.Rubrika + "|" + tekst,
-                SamoInterno = pg.SamoInterno || (bool?)def.Json["samo_interno"] == true,
+                // v3.8.0 (C1): primalac iz tabele pravila (KP7-INFO, R49, R50, REC1, REC8 – samo INTERNO)
+                SamoInterno = pg.SamoInterno || (bool?)def.Json["samo_interno"] == true || TabelaPravila.SamoInterno(def.Id),
                 Ublazeno = pg.Ublazeno,
             };
         }

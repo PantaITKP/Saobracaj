@@ -110,6 +110,17 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             + (id == "23" ? "- r23: write X only if the RID box is actually ticked/crossed; an empty tick box is empty.\n" : "")
             + "Never guess a character. Never fill the box from general knowledge.";
 
+        /// <summary>v3.8.0 (A6, R-L628): uputstvo za carinsku / T1 stranu – samo tarifna oznaka robe (polje 33 „Commodity code“), odgovor kao rubrika r33.</summary>
+        internal const string SistemTarifa =
+            "You read ONE scanned page of a customs document (transit declaration T1/T2, export declaration, SAD form) for the Serbian rail operator Kombinovani prevoz.\n"
+            + "Find ONLY the commodity / tariff code of the goods (box 33 \"Commodity code\" / \"Tarifna oznaka\" / \"Warennummer\"; HS code with 6, 8 or 10 digits, e.g. \"2621 90 00\").\n"
+            + "Return ONLY a JSON object, no other text:\n"
+            + "{\"vrsta\":\"carinska\",\"pouzdanost_vrste\":1,\"rubrike\":{\"r33\":{\"vrednost\":\"\",\"citat\":\"\",\"pouzdanost\":0-1}}}\n"
+            + "- \"vrednost\": every commodity code on the page, one per line, digits as written. \"citat\": the characters actually visible, copied as written. "
+            + "If citat would be exactly the same as vrednost, write \"citat\":\"=\".\n"
+            + "- \"pouzdanost\": your confidence 0-1 that vrednost is exactly what is written. No commodity code on the page: vrednost \"\", citat \"\", pouzdanost 1.\n"
+            + "Never take a number from another box (MRN, VAT number, mass, value, reference). Never guess a digit.";
+
         private static string NazivRubrikeIsecka(string id) =>
             id == "62" ? "identification of the consignment: country, station, company, consignment number" : id == "4" ? "consignee: name and address"
             : id == "7" ? "consignor's declarations (e.g. who pays the carriage charges)" : id == "23" ? "RID tick box" : id == "1" ? "consignor: name and address" : "box " + id;
@@ -170,13 +181,13 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         /// Čita stranu (keš, pa API). null = nije pročitano (isključeno, limit, greška) – nastavlja se sa lokalnim OCR-om.
         /// Ključ keša: SHA-256 slike strane + uputstva i modela (promena uputstva = novo čitanje). Više procesa (pred-čitanje) ne šalje istu stranu dvaput.
         /// </summary>
-        public ApiStrana Procitaj(byte[] png, string opis, string sistem = null)
+        public ApiStrana Procitaj(byte[] png, string opis, string sistem = null, string model = null)
         {
             PoslednjaGreska = "";
             if (!Spreman || png == null || png.Length == 0) { PoslednjaGreska = "API nije uključen"; return null; }
             // v3.3.4 (I1): posle roka obrade maila nema novih poziva API-ja (keš se i dalje čita)
             var rokIstekao = PdfStrane.RokIstekao;
-            var hes = Prilozi.Prilog.Sha256(png) + "_" + Prilozi.Prilog.Sha256(Encoding.UTF8.GetBytes((sistem ?? Sistem) + "|" + cfg.ApiModel)).Substring(0, 8);
+            var hes = Prilozi.Prilog.Sha256(png) + "_" + Prilozi.Prilog.Sha256(Encoding.UTF8.GetBytes((sistem ?? Sistem) + "|" + (string.IsNullOrWhiteSpace(model) ? cfg.ApiModel : model))).Substring(0, 8);
             var kes = Path.Combine(KesFolder, hes + ".json");
             using (var m = new System.Threading.Mutex(false, "Local\\CimProveraApi_" + hes.Substring(0, 24)))
             {
@@ -214,13 +225,13 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                     {
                         if (!Rezervisi(opis)) return null;
                         pokusaja++;
-                        var o = Posalji(png, sistem ?? Sistem, uputstvo, cfg.ApiMaxTokena);
+                        var o = Posalji(png, sistem ?? Sistem, uputstvo, cfg.ApiMaxTokena, model);
                         // odsečen odgovor (max_tokens) – odmah još jednom sa granicom 8 192 (ako ima pokušaja)
                         if (o.StopReason == "max_tokens" && pokusaja < MaxPokusaja && Rezervisi(opis))
                         {
                             Interno.Add("API: odgovor za " + opis + " je odsečen (max_tokens " + cfg.ApiMaxTokena + ") – ponovljeno sa " + MaxTokenaPonovo + ".");
                             pokusaja++;
-                            o = Posalji(png, sistem ?? Sistem, uputstvo, MaxTokenaPonovo);
+                            o = Posalji(png, sistem ?? Sistem, uputstvo, MaxTokenaPonovo, model);
                         }
                         PoslednjiOdgovor = o.Tekst ?? "";
                         if (o.StopReason != "max_tokens" && IspravanOdgovor(o.Tekst, sistem))
@@ -246,6 +257,66 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                     Interno.Add("API čitanje nije uspelo za " + opis + " (" + razlog + ", pokušaj " + pokusaja + " od " + MaxPokusaja + ") – korišćen lokalni OCR"
                                 + (pokusaja >= MaxPokusaja ? "; strana se više ne šalje." : "."));
                     return null;
+                }
+                finally { m.ReleaseMutex(); }
+            }
+        }
+
+        private readonly object zakljucajInterno = new object();
+        private void DodajInterno(string t) { lock (zakljucajInterno) Interno.Add(t); }
+
+        /// <summary>
+        /// v3.8.0 (B4, M10 ≤ 10 min – UID 4466: 16 listova istog voza na skenu, 18 poziva API-ja redom = 5,3 min): strane listova iz skena se šalju na API
+        /// najviše <paramref name="paralelno"/> istovremeno, pre redovnog čitanja; odgovor ide samo u keš (isti ključ kao <see cref="Procitaj"/>), pa redovno
+        /// čitanje strane posle toga ne čeka API. Slika se pravi na pozivajućoj niti (<paramref name="slike"/>), slanje u pozadini. Strana koja je već u kešu,
+        /// koju drugi proces upravo šalje ili koja je dva puta pala se preskače; neuspeh se ne beleži (redovno čitanje pokušava kao i ranije). Vraća broj poslatih.
+        /// </summary>
+        public int Predcitaj(IList<(Func<byte[]> slika, string opis)> slike, int paralelno = 3)
+        {
+            if (!Spreman || cfg.ApiSamoKes || slike == null || slike.Count == 0) return 0;
+            var poslato = 0;
+            var zadaci = new List<System.Threading.Tasks.Task>();
+            using (var sem = new System.Threading.SemaphoreSlim(Math.Max(1, paralelno)))
+            {
+                foreach (var (slika, opis) in slike)
+                {
+                    if (PdfStrane.RokIstekao || PdfStrane.MemorijaPrekinuta) break;
+                    sem.Wait();
+                    byte[] png = null;
+                    try { png = slika(); } catch (Exception ex) { PdfStrane.Oom(ex); }
+                    if (png == null || png.Length == 0) { sem.Release(); continue; }
+                    zadaci.Add(System.Threading.Tasks.Task.Run(() =>
+                    {
+                        try { if (PredcitajJednu(png, opis)) System.Threading.Interlocked.Increment(ref poslato); }
+                        catch { }
+                        finally { sem.Release(); }
+                    }));
+                }
+                try { System.Threading.Tasks.Task.WaitAll(zadaci.ToArray()); } catch { }
+            }
+            return poslato;
+        }
+
+        private bool PredcitajJednu(byte[] png, string opis)
+        {
+            var hes = Prilozi.Prilog.Sha256(png) + "_" + Prilozi.Prilog.Sha256(Encoding.UTF8.GetBytes(Sistem + "|" + cfg.ApiModel)).Substring(0, 8);
+            var kes = Path.Combine(KesFolder, hes + ".json");
+            if (File.Exists(kes)) return false;
+            using (var m = new System.Threading.Mutex(false, "Local\\CimProveraApi_" + hes.Substring(0, 24)))
+            {
+                bool imam;
+                try { imam = m.WaitOne(0); } catch (System.Threading.AbandonedMutexException) { imam = true; }
+                if (!imam) return false;
+                try
+                {
+                    if (File.Exists(kes) || PdfStrane.RokIstekao) return false;
+                    if (BrojPokusaja(Path.Combine(KesFolder, hes + ".neuspeh.json")) >= MaxPokusaja) return false;
+                    if (!Rezervisi(opis)) return false;
+                    var o = Posalji(png, Sistem, "Strana: " + opis + ". Pročitaj rubrike i vrati samo JSON.", cfg.ApiMaxTokena);
+                    if (o.StopReason == "max_tokens" || !IspravanOdgovor(o.Tekst, null)) return false;
+                    Directory.CreateDirectory(KesFolder);
+                    File.WriteAllText(kes, o.Tekst ?? "", new UTF8Encoding(false));
+                    return true;
                 }
                 finally { m.ReleaseMutex(); }
             }
@@ -308,14 +379,14 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                     if (Brojac(ApiFolder, DateTime.Today).strana >= cfg.ApiDnevniLimitStrana)
                     {
                         PoslednjaGreska = "limit strana (" + cfg.ApiDnevniLimitStrana + ") je dostignut";
-                        Interno.Add("API: limit strana (" + cfg.ApiDnevniLimitStrana + ") je dostignut – " + opis + " je pročitana lokalnim OCR-om.");
+                        DodajInterno("API: limit strana (" + cfg.ApiDnevniLimitStrana + ") je dostignut – " + opis + " je pročitana lokalnim OCR-om.");
                         return false;
                     }
                     // v3.3.4 (E5): upozorenje na 80 % dnevnog limita (jednom – kada brojač pređe prag)
                     var pre80 = Brojac(ApiFolder, DateTime.Today).strana;
                     var prag80 = (int)Math.Ceiling(cfg.ApiDnevniLimitStrana * 0.8);
                     if (cfg.ApiDnevniLimitStrana > 0 && pre80 + 1 == prag80)
-                        Interno.Add("API: potrošeno 80 % dnevnog limita (" + prag80 + " od " + cfg.ApiDnevniLimitStrana + " strana) – posle limita strane se čitaju lokalnim OCR-om.");
+                        DodajInterno("API: potrošeno 80 % dnevnog limita (" + prag80 + " od " + cfg.ApiDnevniLimitStrana + " strana) – posle limita strane se čitaju lokalnim OCR-om.");
                     Zapisi(ApiFolder, DateTime.Today, 1, 0, 0);   // strana se računa pre slanja – drugi proces ne može da pređe limit
                     return true;
                 }
@@ -324,19 +395,20 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         }
 
         /// <summary>Jedno slanje sa zadatom granicom izlaza (HTTP klijent); tokeni u dnevnik troška.</summary>
-        private ApiOdgovor Posalji(byte[] png, string sistem, string uputstvo, int maxTokena)
+        private ApiOdgovor Posalji(byte[] png, string sistem, string uputstvo, int maxTokena, string model = null)
         {
             ApiOdgovor o;
             // v3.7.0 (A2, R-L619): API odbija sliku sa stranom > 8000 px – smanjiti pre slanja (keš ostaje po originalnoj slici)
             var mala = SmanjiZaApi(png);
-            if (!ReferenceEquals(mala, png)) Interno.Add("API: strana veća od " + MaxStranaPx + " px smanjena pre slanja (A2).");
+            if (!ReferenceEquals(mala, png)) DodajInterno("API: strana veća od " + MaxStranaPx + " px smanjena pre slanja (A2).");
             png = mala;
             if (Klijent is ApiKlijentHttp h)
             {
                 var staro = h.MaxTokena; h.MaxTokena = maxTokena;
-                try { o = h.Procitaj(png, sistem, uputstvo, cfg.ApiModel); } finally { h.MaxTokena = staro; }
+                // v3.8.0 (A8): model po pozivu (ApiModelIsecak) – prazno = ApiModel
+                try { o = h.Procitaj(png, sistem, uputstvo, string.IsNullOrWhiteSpace(model) ? cfg.ApiModel : model); } finally { h.MaxTokena = staro; }
             }
-            else o = Klijent.Procitaj(png, sistem, uputstvo, cfg.ApiModel);
+            else o = Klijent.Procitaj(png, sistem, uputstvo, string.IsNullOrWhiteSpace(model) ? cfg.ApiModel : model);
             ZapisiTokene(o);
             return o;
         }

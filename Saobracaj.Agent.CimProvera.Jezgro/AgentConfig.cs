@@ -82,6 +82,10 @@ namespace Saobracaj.Agent.CimProvera
         public string ApiModel = "claude-sonnet-5-5";
         /// <summary>Opciono: jeftiniji model samo za određivanje vrste strane (prazno = isti kao ApiModel).</summary>
         public string ApiModelVrsta = "";
+        /// <summary>v3.8.0 (A8): opciono drugi model samo za API isečak rubrike (prazno = isti kao ApiModel); merenje i preko CIMPROVERA_API_MODEL_ISECAK.</summary>
+        public string ApiModelIsecak = "";
+        /// <summary>v3.8.0 (A8, korisnik 22.12.): jači model za isečak koji osnovni model ne pročita sigurno (prazno = isključeno; CIMPROVERA_API_MODEL_ISECAK_JACI).</summary>
+        public string ApiModelIsecakJaci = "claude-opus-5-5";
         public int ApiDnevniLimitStrana = 300;
         /// <summary>v3.2: timeout jednog zahteva (s), najveći broj izlaznih tokena po strani, adresa API-ja (testovi: lažni server).</summary>
         public int ApiTimeoutSekundi = 120, ApiMaxTokena = 4096;   // v3.2.1 (tačka 7): odsečen odgovor se odmah ponavlja jednom sa 8 192 (CitanjeApi.MaxTokenaPonovo)
@@ -244,6 +248,8 @@ namespace Saobracaj.Agent.CimProvera
             cfg.ApiKljuc = cfg.CitanjeApi ? ApiKljucIzFajla() ?? Tajna("ApiKljuc", "CIMPROVERA_API_KLJUC") : null;
             cfg.ApiModel = S("ApiModel", cfg.ApiModel);
             cfg.ApiModelVrsta = S("ApiModelVrsta", "");
+            cfg.ApiModelIsecak = S("ApiModelIsecak", Environment.GetEnvironmentVariable("CIMPROVERA_API_MODEL_ISECAK") ?? "");
+            cfg.ApiModelIsecakJaci = S("ApiModelIsecakJaci", Environment.GetEnvironmentVariable("CIMPROVERA_API_MODEL_ISECAK_JACI") ?? cfg.ApiModelIsecakJaci);
             cfg.ApiDnevniLimitStrana = int.TryParse(S("ApiDnevniLimitStrana", "300"), out var lim) && lim >= 0 ? lim : 300;
             cfg.ApiTimeoutSekundi = Math.Max(10, I("ApiTimeoutSekundi", 120));
             cfg.ApiMaxTokena = Math.Max(256, I("ApiMaxTokena", 4096));

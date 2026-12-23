@@ -39,7 +39,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
         public void APP_polja_izmene_ne_obuhvataju_RB_i_primedba_ostaje_100()
         {
             Assert.IsFalse(TmpTeretnicaRucno.PoljaIzmene.Contains("RB"));
-            Assert.AreEqual(100, TmpTeretnicaRucno.DuzinaTeksta["Primedba"]);
+            Assert.AreEqual(50, TmpTeretnicaRucno.DuzinaTeksta["Primedba"]);   // v3.8.0 A10: dbo.TeretnicaStavke.Primedba = 50
             StringAssert.Contains(TmpTeretnicaRucno.SqlRucnoPolje("Uputna"), "ri.Kolona = 'Uputna'");
         }
 

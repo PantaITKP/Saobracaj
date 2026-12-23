@@ -25,6 +25,8 @@ namespace Saobracaj.Planiranje.Podaci
         // simulacija po kalendarskom mesecu (Pravila\KodKuce.cs) – jedan pun blok po mesecu, početak dan posle noćne.
         internal bool JeKodKuce;
         internal int Ciklus { get { return TurnusStavke.CiklusDana(Stavke); } }
+        // 017 (OP_081): vrsta turnusa (Redovni / Na poziv / Dežurstvo 24h) i parametri odmora.
+        internal VrstaTurnusa Vrsta = new VrstaTurnusa();
     }
 
     // Aktivan radnik grupe (OP_OsobljePlan): matične stanice ili OJ (OP_077).
@@ -255,6 +257,8 @@ namespace Saobracaj.Planiranje.Podaci
                             BrojDana = r.IsNull("BrojDana") ? (int?)null : Convert.ToInt32(r["BrojDana"]),
                             Sati = r.IsNull("Sati") ? (decimal?)null : Convert.ToDecimal(r["Sati"]), Aktivan = Convert.ToBoolean(r["Aktivan"])
                         });
+            foreach (var v in TurnusVrsteRepo.Vrste(c, tx))
+                if (d.TryGetValue(v.Key, out t)) t.Vrsta = v.Value;
             return d;
         }
 
@@ -356,8 +360,17 @@ namespace Saobracaj.Planiranje.Podaci
             // Radnici sa turnusom koji ima stavke.
             TurnusDef def;
             char vrsta = GrupaTurnusa.Vrsta(stanicaId);
-            List<RadnikTurnusa> radnici = Radnici(c, tx, stanicaId)
-                .Where(r => r.TurnusID.HasValue && turnusi.TryGetValue(r.TurnusID.Value, out def) && def.Ciklus > 0).ToList();
+            List<RadnikTurnusa> svi0 = Radnici(c, tx, stanicaId);
+            List<RadnikTurnusa> radnici = svi0.Where(r => r.TurnusID.HasValue && turnusi.TryGetValue(r.TurnusID.Value, out def) && def.Ciklus > 0).ToList();
+            // 017: radnik „Na poziv“ (osnovni turnus bez stavki) sa izmenom turnusa na turnus sa stavkama (par, naslednik dežurstva) – plan po izmenama.
+            List<int> bezCiklusa = svi0.Where(r => !radnici.Contains(r) && r.TurnusID.HasValue).Select(r => r.DeSifra).ToList();
+            var saCiklusomIzmene = new HashSet<int>();
+            if (bezCiklusa.Count > 0)
+            {
+                foreach (KeyValuePair<int, List<PromenaPomaka>> kv in Promene(c, tx, bezCiklusa))
+                    if (kv.Value.Any(x => turnusi.TryGetValue(x.TurnusID, out def) && def.Ciklus > 0)) saCiklusomIzmene.Add(kv.Key);
+                radnici.AddRange(svi0.Where(r => saCiklusomIzmene.Contains(r.DeSifra)));
+            }
             // OP_077: radnik ima jedan plan. Automatska dopuna (i preračun) dira samo radnike generisane u ovoj grupi; „Generiši“ preuzima i radnike
             // druge grupe (posle upozorenja): od sutra važe datum početka ove grupe i nov pomak, prošli dani ostaju.
             if (samoNedostajuci) radnici = radnici.Where(r => r.Grupa == vrsta).ToList();
@@ -384,14 +397,16 @@ namespace Saobracaj.Planiranje.Podaci
             var pomak = new Dictionary<int, int>();
             if (p.PrvoGenerisanje)
             {
-                Dictionary<int, int> pocetni = TurnusPlan.PocetniPomaci(radnici.Select(r => Tuple.Create(r.DeSifra, r.Naziv, r.TurnusID.Value)),
-                                                                        radnici.Select(r => r.TurnusID.Value).Distinct().ToDictionary(t => t, t => turnusi[t].Ciklus));
-                foreach (RadnikTurnusa r in radnici) { pomak[r.DeSifra] = pocetni[r.DeSifra]; p.NoviPomaci[r.DeSifra] = pocetni[r.DeSifra]; }
+                List<RadnikTurnusa> saCiklusom = radnici.Where(r => !saCiklusomIzmene.Contains(r.DeSifra)).ToList();
+                Dictionary<int, int> pocetni = TurnusPlan.PocetniPomaci(saCiklusom.Select(r => Tuple.Create(r.DeSifra, r.Naziv, r.TurnusID.Value)),
+                                                                        saCiklusom.Select(r => r.TurnusID.Value).Distinct().ToDictionary(t => t, t => turnusi[t].Ciklus));
+                foreach (RadnikTurnusa r in saCiklusom) { pomak[r.DeSifra] = pocetni[r.DeSifra]; p.NoviPomaci[r.DeSifra] = pocetni[r.DeSifra]; }
             }
             else
             {
                 foreach (RadnikTurnusa r in radnici.Where(x => x.Pomak.HasValue)) pomak[r.DeSifra] = r.Pomak.Value;
-                foreach (RadnikTurnusa r in radnici.Where(x => !x.Pomak.HasValue).OrderBy(x => x.Naziv, StringComparer.CurrentCultureIgnoreCase))
+                // 017: osnovni turnus bez stavki (Na poziv) – bez pomaka; dani idu samo po izmenama turnusa.
+                foreach (RadnikTurnusa r in radnici.Where(x => !x.Pomak.HasValue && !saCiklusomIzmene.Contains(x.DeSifra)).OrderBy(x => x.Naziv, StringComparer.CurrentCultureIgnoreCase))
                 {
                     int c0 = turnusi[r.TurnusID.Value].Ciklus;
                     int s = TurnusPlan.SlobodanPomak(radnici.Where(x => x.TurnusID == r.TurnusID && pomak.ContainsKey(x.DeSifra)).Select(x => pomak[x.DeSifra]), c0);
@@ -419,7 +434,7 @@ namespace Saobracaj.Planiranje.Podaci
             foreach (int d in p.PreuzetiRadnici)
             {
                 List<PromenaPomaka> lp0;
-                if (!promene.TryGetValue(d, out lp0) || lp0.Count == 0) continue;
+                if (!promene.TryGetValue(d, out lp0) || lp0.Count == 0 || saCiklusomIzmene.Contains(d)) continue;
                 RadnikTurnusa r = radnici.FirstOrDefault(x => x.DeSifra == d);
                 if (r == null) continue;
                 DateTime sutra = danas.AddDays(1);
@@ -472,7 +487,8 @@ namespace Saobracaj.Planiranje.Podaci
                     TurnusDef t;
                     GenerisanDan g;
                     int danCiklusa;
-                    if (!PredlogDana(turnusi, lp, r.TurnusID, pomak[r.DeSifra], pocetak, d, out t, out g, out danCiklusa, sk)) continue;
+                    int pm0;
+                    if (!PredlogDana(turnusi, lp, r.TurnusID, pomak.TryGetValue(r.DeSifra, out pm0) ? pm0 : (int?)null, pocetak, d, out t, out g, out danCiklusa, sk)) continue;
                     g.Odsustvo = TurnusPlan.Blokira(lo, istekR, d, g.Od, g.Do, g.Tip);
                     planirani.Add(kljuc);
                     DanPlana e;
@@ -555,6 +571,7 @@ namespace Saobracaj.Planiranje.Podaci
                 "@v", GrupaTurnusa.Vrsta(stanicaId).ToString(), "@s", GrupaTurnusa.Stanica(stanicaId), "@d", pocetak.Date, "@k", PlaniranjeDb.Korisnik);
             PreuzmiRadnike(c, tx, p, turnusi, stanicaId, pocetak, danas);
             Primeni(c, tx, p, stanicaId, "GENERISANJE");
+            UskladiParoveGrupe(c, tx, p.RadniciGrupe, danas);   // 017: PAR – partner dobija iste dane
             return p;
         }
 
@@ -630,6 +647,7 @@ namespace Saobracaj.Planiranje.Podaci
             if (!pocetak.HasValue) return 0;
             PromenePlana p = Planiraj(c, tx, Turnusi(c, tx), stanicaId, pocetak.Value, danas, true);
             Primeni(c, tx, p, stanicaId, "GENERISANJE");
+            if (p.Promena > 0) UskladiParoveGrupe(c, tx, p.RadniciGrupe, danas);   // 017
             return p.Novi.Count + p.Izmene.Count;
         }
 
@@ -789,6 +807,8 @@ namespace Saobracaj.Planiranje.Podaci
                 try
                 {
                     DanPlana d = Izmeni(c, tx, planId, radnja, uloga, varijanta, napomena, danas);
+                    // 017: ručna izmena dana se preslikava na partnera (PAR); potvrda današnje smene važi samo za radnika.
+                    if (radnja != RadnjaPotvrda) PreslikajNaPar(c, tx, d.DeSifra, d.Datum, DateTime.Now);
                     tx.Commit();
                     return d;
                 }
@@ -917,6 +937,42 @@ namespace Saobracaj.Planiranje.Podaci
             internal Dictionary<int, DateTime> IstekLekarskog = new Dictionary<int, DateTime>();                       // dbo.ZdravPreg po radniku
             internal Dictionary<int, PraviloDana> Pravila = new Dictionary<int, PraviloDana>();                       // OP_065: šifarnik pravila dana („Promeni u →“)
             internal Dictionary<int, SimulacijaKodKuce> KodKuce = new Dictionary<int, SimulacijaKodKuce>();          // OP_066: predlog „kod kuće“ po radniku
+            // 017 (OP_081): aktivni parovi, potvrđeni radni dani (Na poziv / Dežurstvo 24h) i prekršaji odmora po prijavama (dežurstvo).
+            internal List<ParTurnusa> Parovi = new List<ParTurnusa>();
+            internal Dictionary<Tuple<int, DateTime>, PotvrdjenDan> Potvrdjeni = new Dictionary<Tuple<int, DateTime>, PotvrdjenDan>();
+            internal Dictionary<int, List<PrekrsajOdmora>> PrekrsajiOdmora = new Dictionary<int, List<PrekrsajOdmora>>();
+        }
+
+        // 017: parovi, potvrđeni dani i prekršaji odmora za prikaz (bez OP_081 – prazno).
+        private static void Dopuni017(SqlConnection c, SqlTransaction tx, PodaciPrikaza p, DateTime od, DateTime doIskljucivo)
+        {
+            if (!TurnusVrsteRepo.ImaVrste(c, tx)) return;
+            List<int> radnici = p.Radnici.Select(r => r.DeSifra).ToList();
+            p.Parovi = TurnusVrsteRepo.Parovi(c, tx, true).Where(x => radnici.Contains(x.DeSifraA) || radnici.Contains(x.DeSifraB)).ToList();
+            foreach (PotvrdjenDan x in TurnusVrsteRepo.PotvrdjeniDani(c, tx, radnici, od, doIskljucivo))
+                p.Potvrdjeni[Tuple.Create(x.DeSifra, x.Datum)] = x;
+            var turnus = new Dictionary<int, int>();
+            foreach (RadnikTurnusa r in p.Radnici.Where(x => x.TurnusID.HasValue)) turnus[r.DeSifra] = r.TurnusID.Value;
+            // Radnik na dežurstvu po izmeni turnusa (red plana u periodu) – turnus dana plana ima prednost.
+            foreach (DanPlana d in p.Dani.Where(x => x.Datum >= od && x.Datum < doIskljucivo))
+            {
+                TurnusDef t;
+                if (p.Turnusi.TryGetValue(d.TurnusID, out t) && t.Vrsta.SatiRadaU24h.HasValue) turnus[d.DeSifra] = d.TurnusID;
+            }
+            DateTime kraj = doIskljucivo > DateTime.Now ? DateTime.Now.AddDays(1) : doIskljucivo;
+            if (kraj <= od) return;
+            // Odluka 22.12.: novo pravilo odmora važi samo za prijavu na dan dežurstva (dan plana sa pravilom dežurstva, nije otkazan);
+            // ostale prijave proverava server starim pravilom (14 h / 6 h).
+            var daniDezurstva = new HashSet<Tuple<int, DateTime>>();
+            foreach (DanPlana d in p.Dani)
+            {
+                TurnusDef t;
+                if (p.Turnusi.TryGetValue(d.TurnusID, out t) && t.Vrsta.JeDezurstvo && d.PraviloDanID == t.Vrsta.DezurstvoPraviloID && d.Status != TurnusPlan.Otkazano)
+                    daniDezurstva.Add(Tuple.Create(d.DeSifra, d.Datum.Date));
+            }
+            p.PrekrsajiOdmora = TurnusVrsteRepo.PrekrsajiOdmora(c, tx, turnus, od, kraj)
+                .Select(x => new { x.Key, L = x.Value.Where(z => daniDezurstva.Contains(Tuple.Create(x.Key, z.Prijava.Date))).ToList() })
+                .Where(x => x.L.Count > 0).ToDictionary(x => x.Key, x => x.L);
         }
 
         // Mesečni minimum radnika (KP-26-12-14; formula samo u TurnusPlan.MesecniMinimum): dani plana u kalendarskom mesecu i dani odsustva
@@ -961,6 +1017,7 @@ namespace Saobracaj.Planiranje.Podaci
             var pomaci = svi.Where(r => r.Pomak.HasValue).ToDictionary(r => r.DeSifra, r => r.Pomak.Value);
             p.KodKuce = SimulacijeKodKuce(c, tx, p.Turnusi, svi, pomaci, p.DatumPocetka, p.Radnici.Select(r => r.DeSifra).ToList(),
                                           e => !Prepisiv(e, sada.Date, sada, false), sada.Date, doIskljucivo.AddDays(31));
+            Dopuni017(c, tx, p, od, doIskljucivo);
             return p;
         }
 
@@ -1005,6 +1062,7 @@ namespace Saobracaj.Planiranje.Podaci
             else p.Dani.RemoveAll(d => d.Datum >= od && d.Datum < @do && d.StanicaID != s0);
             p.Odsustva = Odsustva(c, tx, p.Radnici.Select(r => r.DeSifra).ToList(), od.AddDays(-31), @do.AddDays(31));
             p.IstekLekarskog = IstekLekarskih(c, tx, p.Radnici.Select(r => r.DeSifra).ToList());
+            Dopuni017(c, tx, p, od, @do);
             return p;
         }
 

@@ -28,6 +28,8 @@ namespace Saobracaj.Planiranje.Podaci
             get
             {
                 if (!Dozvoljen) return "test režim: nije test nalog, preskače se";
+                // 017: „Na poziv“ nema plan smena – telefon prikazuje samo potvrđene radne dane (OP_vTurnusZaposlenogDan), objava nema šta da pošalje.
+                if (DanaPlana == 0) return "nema dana plana u mesecu (npr. turnus „Na poziv“) – preskače se";
                 if (!Objavljen) return "prva objava (" + DanaPlana + " dana plana)";
                 if (Promenjeni.Count == 0) return "bez promena od " + PoslednjaObjava.Value.ToString("dd.MM. HH:mm") + " – bez obaveštenja";
                 return "promenjeno " + Promenjeni.Count + ": " + MobilniTurnus.ListaDana(Promenjeni, 12);

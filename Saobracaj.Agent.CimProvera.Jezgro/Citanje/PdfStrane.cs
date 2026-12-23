@@ -319,6 +319,9 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                 // v3.3.2 (H1, UID 1703 EXA COMPLETA – 19 str. izvozne deklaracije, 391 s): posle carinskih strana zaredom, sledeća strana se prvo čita brzo
                 // (110 dpi); puni OCR samo kada liči na tovarni list ili spisak kola
                 var carinskihZaredom = 0;
+                // v3.8.0 (B4, R-L646 – 4466 „13+3.pdf“: ~40 turskih T1 strana punim OCR-om): T1/carinska strana koju brzo čitanje ne prepozna kao carinsku
+                // ide na pun OCR najviše MaxT1PunOcr puta po prilogu (tarifni broj daje A6 preko API-ja); ostale T1 strane – brzo čitanje
+                var t1Punih = 0;
                 // v3.6.0 (A10): r62 lista čija je prethodna strana kopija lista iz teksta (spisak / dodatni list posle nje su nastavak kopije)
                 string kopijaBroja = null;
                 // v3.3.0 (D4, UID 1647 – 120 strana, pročitano 60): tekst PDF-a se čita sa svih strana (jeftino, do 400); OCR (skup) samo do maxStrana –
@@ -427,6 +430,24 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                         rez.Add(s);
                         continue;
                     }
+                    // v3.8.0 (B4, M10 – UID 4466 „13+3.pdf“ str. 7: EUR.1 4120×5905 px sa slojem teksta skenera, pun OCR ~4 min): A3 i za stranu sa slojem
+                    // teksta – u skenu čija prva strana nije tovarni list, spisak, CIT 7 ni najava, strana čiji sloj teksta (≥ 30 reči) ne liči na list, spisak,
+                    // CIT 7, najavu ni carinsku/T1 se razvrstava po tom sloju, bez OCR-a (odluka 2.12.: ostale strane samo razvrstati)
+                    if (slika != null && ocr != null && !uvekOcr && ukupnoStrana >= 5 && page.Number >= 2 && s.Reci.Count >= 30)
+                    {
+                        var prva0 = rez.FirstOrDefault(x => x.Broj == 1);
+                        if (prva0 != null && prva0.Reci.Count > 0 && !LiciNaListIliSpisak(prva0.Reci, brojSidara) && !LiciNaCit7IliNajavu(prva0.Reci) && !LiciNaCarinskuIliT1(prva0.Reci)
+                            // R-L646: i carinska/T1 strana sa slojem teksta skenera (EUR.1 str. 7, 4120×5905 px) – sloj već nosi tekst (MRN, tarifa); tarifu potvrđuje A6
+                            && !LiciNaListIliSpisak(s.Reci, brojSidara) && !LiciNaCit7IliNajavu(s.Reci))
+                        {
+                            s.Izvor = IzvorTeksta.Ocr;
+                            s.Napomena = "prateća strana (prilog bez tovarnog lista na prvoj strani) – razvrstana po sloju teksta skena, bez OCR-a (v3.8.0 B4)";
+                            kopijaBroja = null;
+                            carinskihZaredom = 0;
+                            rez.Add(s);
+                            continue;
+                        }
+                    }
                     if (slika != null && ocr != null) { Oslobodi(); Napredak?.Invoke("strana " + page.Number + "/" + ukupnoStrana + " (OCR)"); }
                     // v3.3.4 (C4, UID 1766 str. 1–10 i 21–26, UID 1772 str. 7–37, UID 1784 str. 1–4, 8): u skenu sa 5+ strana svaka strana posle prve se prvo čita
                     // brzo (110 dpi); carinska i prateća strana (deklaracija, T1, MRN/LRN, EUR.1, faktura, dobavnica, specifikacija, zapisnik) ostaje samo
@@ -447,10 +468,13 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                             rez.Add(s);
                             continue;
                         }
-                        if (brzo != null && brzo.Count > 0 && !LiciNaListIliSpisak(brzo, brojSidara) && (carinskihZaredom >= 2 || LiciNaCarinsku(brzo)))
+                        var t1Preko = brzo != null && t1Punih >= MaxT1PunOcr && !LiciNaCit7IliNajavu(brzo) && LiciNaCarinskuIliT1(brzo);
+                        if (brzo != null && brzo.Count > 0 && !LiciNaListIliSpisak(brzo, brojSidara) && (carinskihZaredom >= 2 || LiciNaCarinsku(brzo) || t1Preko))
                         {
                             s.Reci = brzo; s.Izvor = IzvorTeksta.Ocr; s.Ugao = ocr.PoslednjiUgao;
-                            s.Napomena = "carinska/prateća strana – brzo čitanje 110 dpi, bez punog OCR-a (v3.3.4 C4)";
+                            s.Napomena = t1Preko && !LiciNaCarinsku(brzo) && carinskihZaredom < 2
+                                ? "T1/carinska strana posle " + MaxT1PunOcr + " pune – brzo čitanje 110 dpi, bez punog OCR-a (v3.8.0 B4)"
+                                : "carinska/prateća strana – brzo čitanje 110 dpi, bez punog OCR-a (v3.3.4 C4)";
                             kopijaBroja = null;
                             PdfCrtac.ZapamtiUgao(pdf, page.Number, s.Ugao);
                             if (LiciNaCarinsku(brzo)) carinskihZaredom++; else carinskihZaredom = 0;
@@ -472,6 +496,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                             rez.Add(s);
                             continue;
                         }
+                        if (brzo != null && LiciNaCarinskuIliT1(brzo) && !LiciNaListIliSpisak(brzo, brojSidara) && !LiciNaCit7IliNajavu(brzo)) t1Punih++;
                     }
                     if (slika != null && ocr != null)
                     {
@@ -570,6 +595,9 @@ namespace Saobracaj.Agent.CimProvera.Citanje
 
         /// <summary>v3.3.2 (H1): strana liči na carinski dokument (bar tri carinske reči / MRN).</summary>
         internal static bool LiciNaCarinsku(List<Rec> reci) => CarinskeReci.Matches(string.Join(" ", reci.Select(r => r.T))).Count >= 3;
+
+        /// <summary>v3.8.0 (B4, R-L646): najviše toliko T1/carinskih strana po prilogu ide na pun OCR kada ih brzo čitanje ne prepozna kao carinske.</summary>
+        internal const int MaxT1PunOcr = 2;
 
         /// <summary>v3.7.0 (A3, test Holcim_opet: T1 str. 5 nosi NHM 262190): carinski dokument (EX/VDD, T1/T2, MRN, EUR.1) – A3 ga ne preskače (pravilo C4 3.3.4 važi kao ranije).</summary>
         internal static bool LiciNaCarinskuIliT1(List<Rec> reci) => LiciNaCarinsku(reci)

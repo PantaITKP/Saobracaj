@@ -392,6 +392,15 @@ namespace Saobracaj.Planiranje.Forme
             meni.Items.Add(new ToolStripLabel(red.Naziv + " · " + dan.ToString("ddd dd.MM.", SrpskiPlan) + (prosli ? " (prošao dan – samo pregled)" : "")) { Font = new Font(meni.Font, FontStyle.Bold) });
             meni.Items.Add(new ToolStripLabel("Promenu traži: " + (UlogaIzmene == TurnusPlan.UlogaRadnik ? "radnik" : "planer") + " (izbor gore)"));
             meni.Items.Add(new ToolStripSeparator());
+            // 017: Na poziv (ćelija bez plana) – samo potvrda radnog dana; dežurstvo – potvrda uz ostale radnje.
+            if (c.NaPoziv || c.Dezurstvo || c.PotvrdjenRad) DodajPotvrduRadnogDana(meni, red, dan, c);
+            if (c.NaPoziv)
+            {
+                meni.ShowItemToolTips = true;
+                meni.Closed += (s, e) => BeginInvoke((Action)meni.Dispose);
+                meni.Show(gde);
+                return;
+            }
             if (c.Odsustvo != null)
             {
                 meni.Items.Add(new ToolStripLabel((c.Odsustvo == TurnusPlan.Slava ? "Krsna slava" : "Odsustvo: " + TurnusPlan.NazivOdsustva(c.Odsustvo)) + " – smena se ne planira")
@@ -772,6 +781,7 @@ namespace Saobracaj.Planiranje.Forme
                     }
                     red.Dani[d.Datum] = c;
                 }
+                Oznaci017(p, r, red, svi, od, doIskljucivo, generisanje, sada);
                 List<BlokKodKuce> blokovi = BlokoviPlana(t, svi);
                 OznaciKodKuce(red, blokovi);
                 PostaviBroj(red, svi, t, od, doIskljucivo, generisanje, blokovi, ods);
