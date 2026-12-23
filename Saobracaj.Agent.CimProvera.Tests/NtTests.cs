@@ -300,6 +300,38 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.IsFalse(NtBaza.IstiSadrzaj(new[] { nt1 }, new NtDokument { Vrsta = NtVrsta.NT, LRN = "26101555174500102932", MRN = "26RS025046N421P1J0" }));   // MRN naknadno – nova verzija
         }
 
+        [TestMethod]
+        public void A3313_tranzit_NL_i_PL_su_T1_ne_EX()
+        {
+            Assert.IsTrue(Mail(3313).Dokumenti.Any(d => d.Vrsta == NtVrsta.T1 && d.MRN == "26NL000855HETV2KJ0"));
+            Assert.IsFalse(Mail(3313).Dokumenti.Any(d => d.Vrsta == NtVrsta.EX));
+            Assert.IsTrue(Mail(1691).Dokumenti.Any(d => d.Vrsta == NtVrsta.T1 && d.MRN == "26PL301020NSXGSIJ0"));
+            Assert.IsFalse(Mail(1691).Dokumenti.Any(d => d.Vrsta == NtVrsta.EX));
+            // EX 3076 i T1 3313 iste robe: koleta se ne sabiraju (T1 se ne poredi)
+            var r = Uporedi(Docs(3076, 3313));
+            Assert.AreEqual(0, r.Crvenih, string.Join("\n", r.Redovi));
+        }
+
+        [TestMethod]
+        public void A2374_EX_bez_MRN_sa_skenera_nije_pouzdan()
+        {
+            // „89046681 Serbien_001 (1).pdf“ str. 8: tekstualni sloj skenera, bruto pročitan 9 umesto 26.920 – bez MRN-a nije osnova za crveno
+            var ex = Mail(2374).Dokumenti.Where(d => d.Vrsta == NtVrsta.EX && string.IsNullOrEmpty(d.MRN)).ToList();
+            Assert.IsTrue(ex.Count > 0);
+            Assert.IsTrue(ex.All(d => !d.Pouzdan));
+            var nt = new NtDokument { Vrsta = NtVrsta.NT, Nacin = "TEKST", LRN = "26101555174500102999", Bruto = 26920m, Neto = 26920m, Koleta = 1 };
+            var r = Uporedi(Docs(2374).Concat(new[] { nt }).ToList());
+            Assert.AreEqual(0, r.Crvenih, string.Join("\n", r.Redovi));
+        }
+
+        [TestMethod]
+        public void A2378_jedinica_samo_iz_teksta_pre_citata()
+        {
+            Assert.IsNull(Mail(2378).Mail.Jedinica, "2378: jedinica iz citirane prepiske");
+            Assert.AreEqual("LKWA9038454", Mail(2567).Mail.Jedinica);   // „we now have the full set of documents for LKWA9038454“
+            Assert.AreEqual("LKWA9042428", Mail(3395).Mail.Jedinica);
+        }
+
         // ---------- deo 2 (E) ----------
 
         [TestMethod]

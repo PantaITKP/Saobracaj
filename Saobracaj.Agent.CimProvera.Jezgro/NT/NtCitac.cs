@@ -37,7 +37,9 @@ namespace Saobracaj.Agent.CimProvera.NT
             if ((k.Contains("specifikacija") && k.Contains("procenjeni")) || Regex.IsMatch(k, @"specifikacijauzprocenjeni")) return NtVrsta.TCD;
             if (k.Contains("ladeliste") && (k.Contains("ladelistennummer") || k.Contains("lieferung/mrn") || k.Contains("sendung"))) return NtVrsta.Ladeliste;
             // tranzitni prateći dokument polazne zemlje (poljski TAD „TRANZYTOWY DOKUMENT TOWARZYSZĄCY“, UID 1691; engleski / nemački) nije EX – ima iste šifre [18 04] [18 01]
-            if (k.Contains("tranzytowydokument") || k.Contains("transitaccompanyingdocument") || k.Contains("versandbegleitdokument")) return NtVrsta.T1;
+            // šifra [13 07] (nosilac tranzitnog postupka) postoji samo na tranzitnim ispravama (NL T1 UID 3313, PL TAD UID 1691), nikad na EX
+            if (k.Contains("tranzytowydokument") || k.Contains("transitaccompanyingdocument") || k.Contains("versandbegleitdokument")
+                || k.Contains("holderofthetransitprocedure") || k.Contains("transitlistofitems") || k.Contains("[1307]") || k.Contains("(1307)")) return NtVrsta.T1;
             var kod = k.Replace('(', '[').Replace('{', '[');
             var kodova = new[] { "[1804]", "[1607]", "[1603]", "[1208]", "[1809]", "[1103]", "[1701]", "[1702]", "[1101]", "[1805]", "[1801]" }.Count(x => kod.Contains(x));
             if (kodova >= 3 || k.Contains("ausfuhrbegleitdokument") || k.Contains("tnemukodtielgebrhufsua") || k.Contains("exportaccompanyingdocument") || k.Contains("listederpositionen")) return NtVrsta.EX;
@@ -97,12 +99,16 @@ namespace Saobracaj.Agent.CimProvera.NT
                 // nastavak fakture istog izgleda (strana 2/3 Siemens-a, poslednja strana sa ukupnim) – pre razvrstavanja, osim prve strane nove fakture
                 if (vrsta == NtVrsta.Faktura && citac != null && citac != NtFakture.Opsta && citac.Nastavak(s.Kljuc) && !PrvaStrana(s.Kljuc)) { tekuce.Add(s); continue; }
                 var v = VrstaStrane(s, out c);
+                if (Environment.GetEnvironmentVariable("CIMPROVERA_NT_DBG") == "1")
+                    log?.Invoke("DBG " + ime + " str. " + s.Broj + " → " + (v ?? "-") + " | " + (s.Kljuc.Length > 400 ? s.Kljuc.Substring(0, 400) : s.Kljuc));
                 if (v == null)
                 {
                     // strana bez prepoznatog sadržaja: nastavak tekućeg dokumenta (npr. poslednja strana fakture), inače se preskače
                     if (vrsta != null) tekuce.Add(s);
                     continue;
                 }
+                // strana stavki tranzitne isprave (šifre [18 04] / [18 01] bez [13 07]) je nastavak T1, ne nov EX (PL TAD UID 1691 str. 2)
+                if (vrsta == NtVrsta.T1 && v == NtVrsta.EX && !s.Kljuc.Contains("ausfuhrbegleitdokument") && !s.Kljuc.Contains("exportaccompanyingdocument")) v = NtVrsta.T1;
                 bool nov = v != vrsta;
                 if (!nov && v == NtVrsta.EX)
                 {
@@ -131,8 +137,11 @@ namespace Saobracaj.Agent.CimProvera.NT
             var d = new NtDokument { Vrsta = NtVrsta.Mail, Izgled = "MAIL", NaslovMaila = naslov, Primljeno = primljeno, Posiljalac = posiljalac };
             var sve = (naslov ?? "") + "\n" + (tekst ?? "");
             var gore = sve.ToUpperInvariant();
-            d.Pozicija = NtPolja.Regex1(naslov ?? "", @"\b(\d{4}/\d{3}/\d{4}/\d{3})\b") ?? NtPolja.Regex1(tekst ?? "", @"\b(\d{4}/\d{3}/\d{4}/\d{3})\b");
-            d.Jedinica = NtTekst.Jedinica(naslov ?? "") ?? NtTekst.Jedinica(tekst ?? "");
+            // jedinica i pozicija samo iz naslova ili teksta pre citata, i samo kada je tamo jedna (UID 2378 „RE: Folder HER-SAD 89“: jedinica iz citirane
+            // prepiske je vezala fakturu drugog vozila za pošiljku ABEU5805048)
+            var vrh = NtPosiljke.PreCitata(tekst);
+            d.Pozicija = NtPolja.Regex1(naslov ?? "", @"\b(\d{4}/\d{3}/\d{4}/\d{3})\b") ?? (NtPosiljke.Pozicije(vrh).Count == 1 ? NtPolja.Regex1(vrh, @"\b(\d{4}/\d{3}/\d{4}/\d{3})\b") : null);
+            d.Jedinica = NtTekst.Jedinica(naslov ?? "") ?? (NtPosiljke.Jedinice(vrh).Count <= 1 ? NtTekst.Jedinica(vrh) : null);
             // tablica: deo naslova koji nije pozicija ni jedinica („HROM3892“, „QAKJ652“)
             foreach (Match m in Regex.Matches((naslov ?? "").ToUpperInvariant(), @"\b([A-Z]{2,5}\s?\d{2,5}[A-Z]{0,3})\b"))
             {

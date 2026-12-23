@@ -86,6 +86,13 @@ namespace Saobracaj.Agent.CimProvera.NT
             if (d.Iznos.HasValue && d.Valuta == null) d.Iznos = null;   // iznos bez valute nije pouzdan (H stoji u istoj koloni)
 
             Naimenovanja(d, strane);
+            // EX sa tekstualnim slojem bez ispravnog MRN-a (sken sa OCR slojem skenera – „Rohmasso“, „Positlonsnummor“, UID 2374 str. 8: bruto 9 umesto 26.920)
+            // nije pouzdan: vrednosti se prikazuju, ali ne daju crveno
+            if (d.Nacin == "TEKST" && (string.IsNullOrEmpty(d.MRN) || !d.MrnIspravan))
+            {
+                d.Nacin = "OCR"; d.Pouzdanost = Math.Min(d.Pouzdanost > 0 ? d.Pouzdanost : 0.5, 0.5);
+                d.Napomena += (d.Napomena.Length > 0 ? "; " : "") + "MRN nije pročitan ili nije ispravan – tekstualni sloj nepouzdan";
+            }
             return d;
         }
 

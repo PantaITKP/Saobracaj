@@ -21,14 +21,22 @@ namespace Saobracaj.Agent.CimProvera.NT
         private static readonly Regex PozicijaRx = new Regex(@"\b\d{4}/\d{3}/\d{4}/\d{3}\b", RegexOptions.Compiled);
         private static readonly Regex CitatRx = new Regex(@"^\s*(>|From:|Von:|Od:|Sent:|Poslato:|Gesendet:|-{3,}\s*Original|_{5,})", RegexOptions.Multiline | RegexOptions.Compiled);
 
-        private static HashSet<string> Jedinice(string t) => new HashSet<string>(JedinicaRx.Matches(t ?? "").Cast<Match>().Select(m => Regex.Replace(m.Value, @"[\s-]", "")));
-        private static HashSet<string> Pozicije(string t) => new HashSet<string>(PozicijaRx.Matches(t ?? "").Cast<Match>().Select(m => m.Value));
+        internal static HashSet<string> Jedinice(string t) => new HashSet<string>(JedinicaRx.Matches(t ?? "").Cast<Match>().Select(m => Regex.Replace(m.Value, @"[\s-]", "")));
+        internal static HashSet<string> Pozicije(string t) => new HashSet<string>(PozicijaRx.Matches(t ?? "").Cast<Match>().Select(m => m.Value));
 
         /// <summary>
         /// Zbirni mail (UID 2548 „Izrada NT-a za HER-SAD 87/ HER-SAD 89“, 3557 „Izrada NT-a za HER-SAD91“ – 10 jedinica): bez NT-a, a naslov ili tekst
         /// pre citata navodi bar dve jedinice ili dve pozicije. Njegovi dokumenti se ne skupljaju u jednu pošiljku – idu samo u postojeće pošiljke po sadržaju.
         /// Naslov sa tačno jednom jedinicom ili pozicijom nikad nije zbirni.
         /// </summary>
+        /// <summary>Tekst maila pre citata ranije prepiske („From:“, „Von:“, „>“ …).</summary>
+        internal static string PreCitata(string tekst)
+        {
+            tekst = tekst ?? "";
+            var c = CitatRx.Match(tekst);
+            return c.Success ? tekst.Substring(0, c.Index) : tekst;
+        }
+
         public static bool Zbirni(NtMailUlaz u)
         {
             if (u == null || u.Dokumenti.Any(d => d.Vrsta == NtVrsta.NT) || !u.Dokumenti.Any()) return false;
