@@ -150,9 +150,10 @@ namespace Saobracaj.Agent.CimProvera.Tests
                         var sw = Stopwatch.StartNew();
                         var l = pdf.Select(b => (Saobracaj.Agent.CimProvera.Prilozi.Prilog.Sha256(b), b)).ToList();
                         o.SledeciPdf = () => l;
-                        var str = pdf.Select(b => PdfStrane.Procitaj(b, o)).ToList();
-                        o.KrajMaila();
-                        Console.WriteLine(radnika + " radnik(a): " + sw.Elapsed.TotalSeconds.ToString("0.0") + " s");
+                        var str = pdf.Select(b => { var x = PdfStrane.Procitaj(b, o); if (radnika > 1) System.Threading.Thread.Sleep(int.Parse(Environment.GetEnvironmentVariable("CIMPROVERA_PRED_OCR_CEKAJ") ?? "0") * 1000); return x; }).ToList();
+                        var opis = o.KrajMaila();
+                        Console.WriteLine(radnika + " radnik(a): " + sw.Elapsed.TotalSeconds.ToString("0.0") + " s; " + opis + "; " + string.Join(" | ", str.SelectMany(x => x).Select(x => x.Broj + ": " + x.Reci.Count + " reči, " + x.Ugao + "°, " + x.Napomena)));
+                        if (radnika > 1) Assert.IsNotNull(opis, "pomoćna nit nije pročitala ništa unapred");
                         return Newtonsoft.Json.JsonConvert.SerializeObject(str);
                     }
                 }

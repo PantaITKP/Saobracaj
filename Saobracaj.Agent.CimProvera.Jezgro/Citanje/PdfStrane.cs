@@ -362,11 +362,14 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             {
                 var dpi = DpiSlike(slika);
                 var ocrSlika = SvediVeliku(bajtovi, slika.WidthInSamples, slika.HeightInSamples, ref dpi);
-                var reci = p.Uradi(ocrSlika, dpi, ocr);
+                // format koji Tesseract ne učitava (CCITT, JBIG2 – 4552 EUR.1) baca izuzetak: kao i glavni tok, strana se tada iscrtava
+                List<Rec> reci = null;
+                try { reci = p.Uradi(ocrSlika, dpi, ocr); } catch { }
                 if (broj == 1 && reci?.Count > 0) p.PostaviPrvaJeList(id, LiciNaListIliSpisak(reci, null) || LiciNaCit7IliNajavu(reci) || LiciNaCarinskuIliT1(reci));
                 if (reci?.Count > 0) return;
             }
-            p.Uradi(PdfCrtac.StranaUPng(pdf, broj), 300, ocr);
+            var iscrtana = p.Uradi(PdfCrtac.StranaUPng(pdf, broj), 300, ocr);
+            if (broj == 1 && iscrtana?.Count > 0) p.PostaviPrvaJeList(id, LiciNaListIliSpisak(iscrtana, null) || LiciNaCit7IliNajavu(iscrtana) || LiciNaCarinskuIliT1(iscrtana));
         }
 
         /// <summary>v3.8.1 (N64): ima memorije za drugu OCR mašinu (x86 proces).</summary>
