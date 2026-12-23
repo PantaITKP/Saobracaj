@@ -1112,7 +1112,8 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                 if (kljuc == null) { bezKljuca.Add(s.Broj); continue; }
                 if (kljucevi.Add(kljuc)) l.Add(s.Broj); else imaPrimeraka = true;
             }
-            if (l.Count < 3) return new List<int>();
+            // v3.8.1 (M10, 4552: tri skena po 17 strana, listovi čekaju API 20–25 s jedan za drugim): i sken sa dva različita lista
+            if (l.Count < 2) return new List<int>();
             return imaPrimeraka || bezKljuca.Count > l.Count ? l : l.Concat(bezKljuca).OrderBy(x => x).ToList();
         }
 
@@ -1124,7 +1125,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             var sat = System.Diagnostics.Stopwatch.StartNew();
             var ime = Path.GetFileName(p.Naziv ?? "");
             var zahtevi = brojevi.Select(b => strane.First(x => x.Broj == b)).Select(s => ((Func<byte[]>)(() => SlikaZaApi(p, s)), ime + ", str. " + s.Broj)).ToList();
-            var poslato = Api.Predcitaj(zahtevi, 3);
+            var poslato = Api.Predcitaj(zahtevi, 5);
             log?.Info("  " + ime + ": predčitanje API-ja (B4) – " + brojevi.Count + " str. listova, poslato " + poslato + " (ostalo iz keša), " + (int)sat.Elapsed.TotalSeconds + " s");
         }
 

@@ -367,6 +367,9 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             p.Uradi(PdfCrtac.StranaUPng(pdf, broj), 300, ocr);
         }
 
+        /// <summary>v3.8.1 (N64): ima memorije za drugu OCR mašinu (x86 proces).</summary>
+        internal static bool SmeUnapred { get { try { using (var pr = System.Diagnostics.Process.GetCurrentProcess()) return pr.PrivateMemorySize64 <= PredOcrGranicaBajtova; } catch { return true; } } }
+
         /// <summary>v3.8.1 (N64): čitanje strana unapred za sken sa bar 3 strane; null = redom (1 radnik, Word, uvekOcr).</summary>
         private static PredOcr PokreniPred(byte[] pdf, PdfDocument doc, Ocr ocr, int maxStrana)
         {
@@ -377,7 +380,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             bool Stani()
             {
                 if (rok.HasValue && DateTime.Now > rok.Value) return true;
-                try { using (var pr = System.Diagnostics.Process.GetCurrentProcess()) return pr.PrivateMemorySize64 > PredOcrGranicaBajtova; } catch { return false; }
+                return !SmeUnapred;
             }
             return new PredOcr(poslednja, (p, s, c) => StranaUnapred(p, s, c, pdf, doc, ukupno), ocr.PrepoznajUnapred, () =>
             {
