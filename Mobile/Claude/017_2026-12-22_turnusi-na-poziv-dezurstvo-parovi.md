@@ -17,6 +17,7 @@ Ovo je **nov razgovor**. Prethodni Code-ovi su uradili dorade 007–015, a sve j
 - `CLAUDE.md` u korenu je za **agenta CimProvera**, ne za ovaj posao. Agente i `Saobracaj.Common` ne diraš.
 - **Od 22.12.2026 mobilni deo se radi u glavnom folderu** `C:\Users\Stefan\source\repos\Saobracaj`, na grani **`master`**. Poseban folder `Saobracaj_mobile` (grana `mobile`) se više ne koristi; sav njegov kod je već u `master`-u. Ako taj folder još postoji, ne radi u njemu.
 - Folderi `Saobracaj_wt_*`, `.claude\worktrees\*` i ostali radni folderi agenta CimProvera se ne diraju.
+- **Pravilo od 24.12.2026 (Stefan): Saobracaj je jedan projekat, sve se radi direktno na grani `master` u glavnom folderu.** Ne prave se kopije projekta, novi worktree-i (`git worktree add`), privremeni folderi sa kodom ni nove grane. Ne koristi ni pomoćne agente sa izolacijom u worktree-u.
 - **Pre rada i pre svakog push-a:** `git pull --ff-only origin master`, jer i agent CimProvera upisuje u `master`. Commit poruke počinju sa `[mobile]`. Push: `git push origin master`, samo fast-forward, **bez `--force`**. Ako pull nije fast-forward ili ima konflikt, stani i javi.
 - **Ne diraj Release build i pokrenut Saobracaj:** Stefan radi iz `Saobracaj\bin\x86\Release\Saobracaj.exe`. Ti gradiš i pokrećeš samo **Debug** (`bin\x86\Debug`, gde je `Lozinke.config` sa `KpServer:Enabled = true` i `TestSamoZaposleni = 298,131`). Ako build ne može zbog zaključanog fajla, javi; ne gasi Stefanov Saobracaj.
 - Ugovori i dorade mobilnog dela su u `Mobile\` (`README.md`, `UGOVOR_odluke.md`, `Claude\007`–`017`).
