@@ -1,7 +1,7 @@
 # 021 – Saobracaj Release na više računara sa četom (server na KPSRV-NOVI)
 
 Datum: 24.12.2026.
-Status: **tačke 1–3 urađene 24.12.2026.** Tačka 4 (provera četa preko `http://192.168.1.6:5000`) čeka servis na KPSRV-NOVI (kPrevozKP 021).
+Status: **urađeno 24.12.2026.** (tačke 1–4). Release i kopiranje na računare radi Stefan.
 Repo: Saobracaj, glavni folder `C:\Users\Stefan\source\repos\Saobracaj`, grana `master`.
 
 > **Jezik:** srpski (latinica).
@@ -63,7 +63,7 @@ Server na KPSRV i laptopu ne pokreći i ne gasi: to je kPrevozKP. Bez izmena baz
 
 - Presudan je **zaposleni na koga se zahtev odnosi**, a ne ko je prijavljen: kada 131 odlučuje o nekome van spiska, ide stari put.
 - **Ne zavisi od ovih ključeva**: vrste turnusa, parovi i potvrda radnog dana (017), i zaključani dani (015). To radi isto i sa `Enabled = false`.
-- Obaveštenja koja Saobracaj i danas upisuje starim putem (`InsertObavestenje`, npr. saopštenja) ostaju ista. Novo je samo što ih primalac vidi i na zvoncetu, i kao Windows obaveštenje ako ih server javi (proveriti u tački 4).
+- Obaveštenja koja Saobracaj i danas upisuje starim putem (`InsertObavestenje`, npr. saopštenja) ostaju ista. Novo je samo što ih primalac vidi i na zvoncetu. Za korisnike van spiska zvonce nije u realnom vremenu: broj se osvežava pri prijavi i otvaranju (kPrevozKP 021, otvoreno pitanje 5). Čet jeste.
 - **Ako se `TestSamoZaposleni` izostavi, novi tok važi za sve.** Prazna vrednost znači isto. Vrednost bez ijednog ispravnog broja znači „nikome”.
 
 ### 2. Prijava u čet
@@ -99,7 +99,26 @@ Izmenjeni fajlovi: `Saobracaj.KpKlijent\KpSesija.cs`, `Saobracaj.KpKlijent\KpUgr
 | Server odbija nalog (lokalni lažni odgovor 401) | prošlo: glavni meni za 0,8 s, razlog bez dugmeta, aplikacija odgovara (`02_nalog_odbijen.png`) |
 | Tabela iz tačke 1 | pregled koda i procedure `UpdateEvidencijaZahteva`; dugmad nisu probana na pravim zaposlenima |
 | Računar bez WebView2 | nije probano |
-| **Tačka 4** – čet preko `http://192.168.1.6:5000` | **čeka servis na KPSRV** (24.12. u 11 h port 5000 ne odgovara) |
+
+### Tačka 4: čet preko `http://192.168.1.6:5000` (24.12.2026, 11:51–11:53)
+
+Debug Saobracaj, prijavljen kao `panta`, pa kao `a.petar` (72, nije test nalog). Druga strana je u oba slučaja bila prijavljena preko istog API-ja (desktop prijava), jer dva Saobracaja pod istim Windows nalogom dele token i kolačiće.
+
+| Provera | `panta` | `a.petar` |
+|---|---|---|
+| Prijava i veza sa serverom | prošlo | prošlo |
+| Poruka dok je čet zatvoren | Windows obaveštenje | Windows obaveštenje i broj 1 na ikonici |
+| Ista poruka vidi se u prozoru četa | prošlo | prošlo (`03_cet_kpsrv_a.petar.png`) |
+| Slanje iz prozora, druga strana prima | prošlo | prošlo |
+| Poruka uživo u otvorenom razgovoru | prošlo, bez obaveštenja | prošlo, bez obaveštenja |
+| Zvonce | nije otvarano (ima 7 nepročitanih, označila bi se kao viđena) | otvara se, „Nema obaveštenja.” (`04_zvonce_a.petar.png`) |
+| Odjava pri zatvaranju | 204 | 204 |
+
+- **Za zaposlenog van spiska nema novih obaveštenja:** `dbo.Notifikacije` za 72 ima 0 redova pre i posle, a poslednji ID u tabeli je ostao 138.
+- **Upis u bazu:** 11 poruka u `planiranje.Mobile_ChatPoruke` (ID 42–52, počinju sa „[TEST] 021”), sve između `panta` i `a.petar`, i redovi prijave u `Mobile_RefreshTokeni`. Poruka 51 je kod `a.petar` ostala nepročitana.
+- Ako poruka stigne dok se prozor četa još učitava (oko jedne sekunde), nema Windows obaveštenja, ali se poruka vidi u listi. Nije menjano.
+- **Nije probano:** dva računara istovremeno, računar bez WebView2 i nalog bez `DeSifra` na pravom serveru.
+- `Lozinke.config` u Debug-u je vraćen na `localhost`.
 
 ## Uputstvo za Stefana
 
