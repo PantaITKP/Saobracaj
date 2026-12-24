@@ -118,6 +118,7 @@ namespace Saobracaj.Planiranje.Forme
 
             // ista polja i nazivi kao forma JOBS; v3.4.0 (P4): i stanice 1/2/3 (i ETD bez OP_931) iz ukinute kartice „Relacija“
             poljaOpste.Prikaz("ID", "Šifra")
+                .Prikaz("Referenca", "Referenca / broj voza")   // v3.8.2 (APP1): unosi se samo kod novog posla
                 .Izbor("PlatilacID", "Platilac", true)
                 .Izbor("OrganizatorID", "Organizator", true)
                 .Izbor("TipPrevozaID", "Tip prevoza", true)
@@ -133,6 +134,7 @@ namespace Saobracaj.Planiranje.Forme
             // v3.4.0 (P4): po pravcu prvo operater (pravac 1: preuzima od, pravac 2: predaje), ETA pravca i utovarno mesto, pa roba
             poljaRoba1.Izbor("PreuzimaOdID", "Preuzima od operatera");
             poljaRoba2.Izbor("PredajeOperateruID", "Predaje operateru");
+            poljaRoba1.Izbor("PredajeOperateruID", "Predaje operateru (tranzit)");   // v3.8.2 (B12): tranzit nema pravac 2 – njegov prevoznik je na pravcu 1
             if (imaEta)
             {
                 poljaRoba1.Datum("ETA1", "ETA – dolazak", true, true);
@@ -162,6 +164,7 @@ namespace Saobracaj.Planiranje.Forme
             Zakljucaj(poljaOpste, KoloneOpste);
             ((TextBox)poljaOpste.Polje("ID")).ReadOnly = true;
             Zakljucaj(poljaRoba1, KoloneRobe(1));
+            Zakljucaj(poljaRoba1, "PredajeOperateruID");
             Zakljucaj(poljaRoba2, KoloneRobe(2));
             // v3.4.0 (P4): kartice pravca su vodoravne – do 4 kolone polja (najmanje 180 px po koloni, uže → manje kolona)
             poljaRoba1.Kartica.BrojKolona = poljaRoba2.Kartica.BrojKolona = 4;
@@ -182,7 +185,7 @@ namespace Saobracaj.Planiranje.Forme
                 new Label { Text = "Traži" }, txtTrazi, new Label { Text = "Izvor" }, cboIzvor, chkPrazni, chkCeka,
                 EkranOP.Dugme("Osveži", (s, e) => { var _ = Osvezi(); }),
                 EkranOP.Dugme("Otvori teretnicu", (s, e) => OtvoriTeretnicu()),
-                btnIzmeni, btnSacuvaj, btnOdustani,
+                btnIzmeni, btnNovi, btnSacuvaj, btnOdustani,
                 EkranOP.Dugme("Otvori dokument", (s, e) => OtvoriDokument()),
                 btnPripojenPoslu, btnNajava, btnOtvoriNajavu, btnOtvoriTeretnicuNajave, btnUskladjena, lblNajava,
                 lblStanje);
@@ -193,7 +196,8 @@ namespace Saobracaj.Planiranje.Forme
             btnUskladjena.Click += (s, e) => NajavaUskladjena();
             btnUskladjena.Visible = false;
             btnSacuvaj.Click += (s, e) => SacuvajIzmene();
-            btnOdustani.Click += (s, e) => { UrediMod(false); Prikazi(prikazanPosao); };
+            btnOdustani.Click += (s, e) => { novi = false; UrediMod(false); Prikazi(prikazanPosao); };
+            btnNovi.Click += (s, e) => PocniNovi();
             btnSacuvaj.Visible = btnOdustani.Visible = false;
             txtTrazi.KeyDown += (s, e) => { if (e.KeyCode != Keys.Enter) return; e.SuppressKeyPress = true; var _ = Osvezi(); };
             chkPrazni.CheckedChanged += (s, e) => { var _ = Osvezi(); };

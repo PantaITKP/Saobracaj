@@ -113,7 +113,8 @@ namespace Saobracaj.Common
             string umSpoj = !imaUtovarnoMesto ? "" :
                 "LEFT JOIN planiranje.OP_Stanice um1 ON um1.ID = j.UtovarnoMesto1ID LEFT JOIN planiranje.OP_Stanice um2 ON um2.ID = j.UtovarnoMesto2ID ";
             string stanje = !imaGrupe ? "" :
-                ", CASE WHEN j.StanjeGrupe1 = N'NAJAVLJENO' OR j.StanjeGrupe2 = N'NAJAVLJENO' THEN N'iz najave – mail (čeka dokumentaciju)' " +
+                ", CASE WHEN (j.StanjeGrupe1 = N'NAJAVLJENO' OR j.StanjeGrupe2 = N'NAJAVLJENO') AND j.Napomena LIKE N'" + TmpJobsNovi.OznakaLike + "' THEN N'ručno unet (čeka dokumentaciju)' " +
+                "WHEN j.StanjeGrupe1 = N'NAJAVLJENO' OR j.StanjeGrupe2 = N'NAJAVLJENO' THEN N'iz najave – mail (čeka dokumentaciju)' " +
                 "WHEN j.StanjeGrupe1 = N'PRIPOJEN' OR j.StanjeGrupe2 = N'PRIPOJEN' THEN N'pripojen' " +
                 "ELSE ISNULL(j.StanjeGrupe1, N'') + N' / ' + ISNULL(j.StanjeGrupe2, N'') END AS [Stanje]" +
                 (imaOp931 ? ", j.PripojenPoslu AS [PripojenSifra] " : " ");

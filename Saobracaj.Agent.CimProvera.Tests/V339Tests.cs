@@ -75,7 +75,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
         {
             // UpisVoza: provera „drugi tovarni list?“ (DrugeStanice) i „drugi obrt“ (DrugiObrt) važi za svaku vezu osim punog r62
             var kod = System.IO.File.ReadAllText(System.IO.Path.Combine(KorenRepoa(), @"Saobracaj.Agent.CimProvera.Jezgro\Baza\UpisVoza.cs"));
-            Assert.IsTrue(kod.Contains("!JakaVeza(veza) && !noviPosloviMaila.Contains(id.Value) && DrugeStanice("));
+            Assert.IsTrue(kod.Contains("!JakaVeza(veza) && !noviPosloviMaila.Contains(id.Value) && !IspravkaIstogVoza("));   // v3.8.2 (B16): izuzetak je samo ispravljen list istog voza
             Assert.IsTrue(kod.Contains("!JakaVeza(veza) && !noviPosloviMaila.Contains(id.Value) && DrugiObrt("));
             Assert.IsFalse(kod.Contains("!veza.StartsWith(\"ključ\", StringComparison.Ordinal) && !noviPosloviMaila"), "stari uslov (svaki ključ je jak) ne sme ostati");
             Assert.IsTrue(kod.Contains("Vozovi(List<ListPosla> listovi, Func<int?, int?> cvor = null)"));

@@ -349,10 +349,10 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         {
             var page = doc.GetPage(broj);
             var slika = VelikaSlika(page, page.Width, page.Height);
-            if (slika == null) return;
             // strana sa slojem teksta: vidljiv tekst PDF-a – odlučuje glavni tok; nevidljiv sloj skenera – glavni tok čita prvu stranu i strane skena sa listom punim OCR-om
             // (4466 „13+3.pdf“ str. 1: 4120×5905 tačaka, 73 s), ostale samo razvrstava po sloju (v3.8.0 B4)
             var reciStrane = page.GetWords().Where(x => !string.IsNullOrWhiteSpace(x.Text)).ToList();
+            if (slika == null && reciStrane.Count > 0) return;   // v3.8.2 (B11): bez velike slike se čita samo strana bez teksta (trake, slojevi)
             var slojSkenera = reciStrane.Count >= 20;
             if (slojSkenera && (VidljivTekst(page, reciStrane.Select(x => new Rec { T = x.Text.Trim() }).ToList()) || broj > 1 && ukupno >= 5 && p.PrvaJeList(id) != true)) return;
             if (ukupno >= 5 && broj >= 2 && !slojSkenera)
@@ -361,7 +361,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                 if (brzo == null) return;
                 if (!LiciNaListIliSpisak(brzo, null) && !LiciNaCit7IliNajavu(brzo) && brzo.Count >= 30 && (LiciNaCarinskuIliT1(brzo) || p.PrvaJeList(id) != true)) return;
             }
-            if (SlikaBajtovi(slika, out var bajtovi))
+            if (slika != null && !Slojevita(page, slika) && SlikaBajtovi(slika, out var bajtovi))
             {
                 var dpi = DpiSlike(slika);
                 var ocrSlika = SvediVeliku(bajtovi, slika.WidthInSamples, slika.HeightInSamples, ref dpi);
@@ -503,17 +503,19 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                     }
 
                     var slika = VelikaSlika(page, w, h);
+                    // v3.8.2 (B11, N77 – UID 4992: strana od 38 traka slike, bez teksta): strana bez teksta je sken i kada nijedna slika ne pokriva pola strane
+                    var sken = slika != null || s.Reci.Count == 0;
                     // v3.3.0 (D1, UID 1647 str. 1: tekst CIM-a u PDF-u, a išla je na OCR – r1/r4 „nečitljivi“): vidljiv tekst PDF-a (ne nevidljivi sloj skenera)
                     // ima prednost nad OCR-om – OCR samo dopunjuje natpise obrasca na mestima bez teksta; strana sa tekstom koja ne liči na obrazac se ne OCR-uje
                     var vidljiv = VidljivTekst(page, s.Reci);
-                    if (slika != null && vidljiv && brojSidara != null && brojSidara(s.Reci) < 3 && !LiciNaObrazac(s.Reci)) slika = null;
-                    if (slika != null && posleGranice)
+                    if (sken && vidljiv && brojSidara != null && brojSidara(s.Reci) < 3 && !LiciNaObrazac(s.Reci)) sken = false;
+                    if (sken && posleGranice)
                     {
                         if (s.Reci.Count == 0) s.Napomena = "strana posle " + maxStrana + ". bez teksta – nije pročitana OCR-om (fakture/MRN se ne čitaju dalje od prepoznavanja)";
-                        slika = null;
+                        sken = false;
                     }
                     // v3.3.4 (I1): posle roka obrade maila strana se ne čita OCR-om
-                    if (slika != null && ocr != null && RokIstekao)
+                    if (sken && ocr != null && RokIstekao)
                     {
                         s.Napomena = "obrada prekinuta posle " + RokMinuta.ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " min – strana nije pročitana (ručna provera)";
                         NeprocitanoPosleRoka++;
@@ -521,7 +523,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                         continue;
                     }
                     // v3.3.6 (A2): posle nestanka memorije ostale strane priloga se ne čitaju OCR-om (ručna provera)
-                    if (slika != null && ocr != null && MemorijaPrekinuta)
+                    if (sken && ocr != null && MemorijaPrekinuta)
                     {
                         s.Napomena = "nije pročitana – nestalo memorije u ovom prilogu (OutOfMemory), OCR priloga prekinut (ručna provera)";
                         NeprocitanoZbogMemorije++;
@@ -529,7 +531,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                         continue;
                     }
                     // v3.6.0 (A10): sken sa nevidljivim slojem teksta (skener sa OCR-om, 2103_001.pdf) – kopija poznatog lista se prepoznaje po tom sloju, bez OCR-a
-                    if (slika != null && ocr != null && Poznato != null && !uvekOcr && ukupnoStrana >= 5 && page.Number >= 2 && s.Reci.Count >= 20
+                    if (sken && ocr != null && Poznato != null && !uvekOcr && ukupnoStrana >= 5 && page.Number >= 2 && s.Reci.Count >= 20
                         && KopijaPoznatog(s.Reci, Poznato, kopijaBroja, out var brojSloja) is string kopijaSloja)
                     {
                         kopijaBroja = brojSloja;
@@ -543,7 +545,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                     // v3.8.0 (B4, M10 – UID 4466 „13+3.pdf“ str. 7: EUR.1 4120×5905 px sa slojem teksta skenera, pun OCR ~4 min): A3 i za stranu sa slojem
                     // teksta – u skenu čija prva strana nije tovarni list, spisak, CIT 7 ni najava, strana čiji sloj teksta (≥ 30 reči) ne liči na list, spisak,
                     // CIT 7, najavu ni carinsku/T1 se razvrstava po tom sloju, bez OCR-a (odluka 2.12.: ostale strane samo razvrstati)
-                    if (slika != null && ocr != null && !uvekOcr && ukupnoStrana >= 5 && page.Number >= 2 && s.Reci.Count >= 30)
+                    if (sken && ocr != null && !uvekOcr && ukupnoStrana >= 5 && page.Number >= 2 && s.Reci.Count >= 30)
                     {
                         var prva0 = rez.FirstOrDefault(x => x.Broj == 1);
                         if (prva0 != null && prva0.Reci.Count > 0 && !LiciNaListIliSpisak(prva0.Reci, brojSidara) && !LiciNaCit7IliNajavu(prva0.Reci) && !LiciNaCarinskuIliT1(prva0.Reci)
@@ -559,7 +561,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                         }
                     }
                     // v3.8.1 (N64): od prve strane skena ostale strane čita i pomoćna nit; strana koju ona već čita se sačeka (za to vreme glavni tok čita sledeću)
-                    if (slika != null && ocr != null && !uvekOcr)
+                    if (sken && ocr != null && !uvekOcr)
                     {
                         idPriloga = idPriloga ?? Prilozi.Prilog.Sha256(pdf);
                         if (ocr.Pred == null && (page.Number < Math.Min(ukupnoStrana, maxStrana) - 1 || ocr.SledeciPdf != null)) ocr.Pred = PokreniPred(pdf, doc, ocr, maxStrana, idPriloga);
@@ -571,11 +573,11 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                             ocr.Pred.NaStrani(page.Number);
                         }
                     }
-                    if (slika != null && ocr != null) { Oslobodi(); Napredak?.Invoke("strana " + page.Number + "/" + ukupnoStrana + " (OCR)"); }
+                    if (sken && ocr != null) { Oslobodi(); Napredak?.Invoke("strana " + page.Number + "/" + ukupnoStrana + " (OCR)"); }
                     // v3.3.4 (C4, UID 1766 str. 1–10 i 21–26, UID 1772 str. 7–37, UID 1784 str. 1–4, 8): u skenu sa 5+ strana svaka strana posle prve se prvo čita
                     // brzo (110 dpi); carinska i prateća strana (deklaracija, T1, MRN/LRN, EUR.1, faktura, dobavnica, specifikacija, zapisnik) ostaje samo
                     // zapisana – puni OCR samo za tovarni list, spisak kola, CIT 7 i najavu
-                    if (slika != null && ocr != null && (carinskihZaredom >= 2 || (ukupnoStrana >= 5 && page.Number >= 2)) && !uvekOcr && s.Reci.Count < 20)
+                    if (sken && ocr != null && (carinskihZaredom >= 2 || (ukupnoStrana >= 5 && page.Number >= 2)) && !uvekOcr && s.Reci.Count < 20)
                     {
                         List<Rec> brzo = null;
                         try { brzo = ocr.Prepoznaj(PdfCrtac.StranaUPng(pdf, page.Number, 110), out _, 110); } catch (Exception ex) { Oom(ex); brzo = null; }
@@ -621,12 +623,13 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                         }
                         if (brzo != null && LiciNaCarinskuIliT1(brzo) && !LiciNaListIliSpisak(brzo, brojSidara) && !LiciNaCit7IliNajavu(brzo)) t1Punih++;
                     }
-                    if (slika != null && ocr != null)
+                    if (sken && ocr != null)
                     {
                         List<Rec> ocrReci = null;
                         string nap = "";
                         // 1) slika skena direktno (JPEG/PNG)
-                        if (SlikaBajtovi(slika, out var bajtovi))
+                        // v3.8.2 (B11): strana sa više slojeva ili traka (MRC, 4975) se iscrtava cela – pojedinačna slika nema ceo tekst
+                        if (slika != null && !Slojevita(page, slika) && SlikaBajtovi(slika, out var bajtovi))
                         {
                             var dpi = DpiSlike(slika);
                             try
@@ -660,7 +663,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                             }
                             catch (Exception ex) { Oom(ex); ocrReci = new List<Rec>(); nap = (nap.Length > 0 ? nap + "; " : "") + "iscrtavanje skena nije uspelo (" + ex.Message + ")"; }
                         }
-                        s.Napomena = nap;
+                        s.Napomena = ocrReci.Count == 0 && s.Reci.Count == 0 && nap.Length == 0 ? "strana bez teksta (OCR iscrtane strane prazan)" : nap;
                         PdfCrtac.ZapamtiUgao(pdf, page.Number, s.Ugao);
                         if (ocrReci.Count > 0)
                         {
@@ -848,6 +851,17 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                     .OrderByDescending(i => i.Bounds.Width * i.Bounds.Height).FirstOrDefault();
             }
             catch { return null; }
+        }
+
+        /// <summary>v3.8.2 (B11): ostale slike strane pokrivaju bar 5 % strane – sken u slojevima (MRC: pozadina + maske sa tekstom); tekst je tek na iscrtanoj strani.</summary>
+        private static bool Slojevita(Page page, IPdfImage velika)
+        {
+            try
+            {
+                return page.GetImages().Where(i => !ReferenceEquals(i, velika) && !i.Bounds.Equals(velika.Bounds)).Sum(i => i.Bounds.Width * i.Bounds.Height) >= 0.05 * page.Width * page.Height
+                    || page.GetImages().Count(i => i.Bounds.Equals(velika.Bounds)) > 1;
+            }
+            catch { return true; }
         }
 
         private static bool SlikaBajtovi(IPdfImage img, out byte[] bajtovi)

@@ -109,7 +109,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
             StringAssert.Contains(repo, "v2 (Claude, 30.11. 19:45)");
             StringAssert.Contains(repo, "ID = 2299 AND OtpravnaID = 480 AND UputnaID = 1044");
             StringAssert.Contains(repo, "ID = 2296 AND UputnaID = 1001 AND Stanica2ID = 276");
-            var v2 = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Claude outputs", "Ispravka_poslova_3.3.0_v2.sql");
+            var v2 = Path.Combine(Putanje.Koren, "..", "prompt", "Ispravka_poslova_3.3.0_v2.sql");
             if (File.Exists(v2))
             {
                 string Telo(string t) => string.Join("\n", t.Replace("\r", "").Split('\n').Skip(1));

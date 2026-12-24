@@ -100,8 +100,9 @@ namespace Saobracaj.Agent.CimProvera
         private const string Probni = "ISNULL({0}.Izvor, 'Agent') NOT IN ('Provera', 'Alat')";
         internal static readonly string[] Upiti =
         {
+            // v3.8.2 (APP1): posao koji je korisnik uneo na formi („Novi posao“, Kreirao = korisnik) nije nov posao agenta – ne meri se
             "SELECT j.ID, j.Kreirano, j.Izmenio, j.Izmenjeno, j.VrstaPosla, j.StanjeGrupe1, j.StanjeGrupe2, j.Stanica2ID, j.PripojenPoslu, j.BrojKola1, j.BrojKola2, j.Neto1, j.Neto2, j.Tara1, j.Tara2"
-                + " FROM planiranje.tmpJobs j WHERE " + string.Format(Probni, "j"),
+                + " FROM planiranje.tmpJobs j WHERE " + string.Format(Probni, "j") + " AND j.Kreirao = N'CimProvera'",
             "SELECT t.JobID, ISNULL(t.Grupa, 1), s.BrojKola, s.Neto, s.Tara, COALESCE(d.Primljeno, t.Kreirano), t.ID FROM planiranje.tmpTeretnicaStavke s"
                 + " JOIN planiranje.tmpTeretnica t ON t.ID = s.BrojTeretnice LEFT JOIN planiranje.tmpDokument d ON d.ID = t.DokumentID"
                 + " WHERE t.JobID IS NOT NULL AND ISNULL(t.Zamenjena, 0) = 0 AND ISNULL(s.Otkacena, 0) = 0 AND " + string.Format(Probni, "t"),
@@ -473,7 +474,8 @@ namespace Saobracaj.Agent.CimProvera
             return "ostalo";
         }
 
-        private static bool ImaIzvestaj(Mail m) => (m.O["odgovor"] as JArray ?? new JArray()).Any(x => (string)x["vrsta"] == "izvestaj" || (string)x["vrsta"] == "azurirano");
+        /// <summary>v3.8.2 (B1, N74): samo izveštaj pošiljaocu – „azurirano“ (INTERNO „Ažuriran posao“) ne ide pošiljaocu i ne ulazi u M7 ni u uslov (d) za Live.</summary>
+        private static bool ImaIzvestaj(Mail m) => (m.O["odgovor"] as JArray ?? new JArray()).Any(x => (string)x["vrsta"] == "izvestaj");
         private static JArray KlaseMaila(Mail m) => m.O["klasifikacija"]?["klase"] as JArray;
 
         /// <summary>v3.5.0 (A3.2, M7): mailovi sa izveštajem pošiljaocu u kojima nijedna strana nije sigurno tovarni list po klasifikatoru.</summary>

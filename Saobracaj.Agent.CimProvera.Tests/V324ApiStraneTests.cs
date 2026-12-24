@@ -25,7 +25,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
         public void F_kopija_lista_bez_lista_ispred_koja_lici_na_obrazac_ide_na_API()
         {
             var f = Environment.GetEnvironmentVariable("CIMPROVERA_IMG_0026") is string e && e.Length > 0 ? e
-                  : @"C:\Users\Stefan\Desktop\Testiranje\_Provera_3.2\_Prilozi\_bez_posla\IMG_20261117_0026.pdf";
+                  : Putanje.U(@"_Provera_3.2\_Prilozi\_bez_posla\IMG_20261117_0026.pdf");
             if (!File.Exists(f)) Assert.Inconclusive("Nema " + f);
             var st = Path.Combine(Path.GetTempPath(), "cimprovera-v324api-" + Guid.NewGuid().ToString("N"));
             try

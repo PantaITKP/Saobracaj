@@ -27,6 +27,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
         public decimal? NetoT, BrutoT;
         /// <summary>Nit maila (naslov bez RE/FW) i ID najave („ID 313“).</summary>
         public string Nit, IdNajave;
+        /// <summary>v3.8.2 (N75): imena fajlova listova sa datumom, bez ekstenzije („K501-14_Shimns_HBIS_Radinac_TVB_SU-08.12.2026“) – samo dovoljno određena.</summary>
+        public HashSet<string> Fajlovi = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     }
 
     /// <summary>v3.7.0 (C1): ishod poređenja dva identiteta – zbir težina znakova, razlozi (za INTERNO i istoriju), veto (jak znak protiv).</summary>
@@ -129,11 +131,26 @@ namespace Saobracaj.Agent.CimProvera.Baza
             else if (a.NetoT > 0 && b.NetoT > 0 && Math.Abs(a.NetoT.Value - b.NetoT.Value) <= 0.001m * Math.Max(a.NetoT.Value, b.NetoT.Value))
             { o.Zbir += 1; o.Za.Add("isti neto"); }
             if (a.BrojKola > 0 && a.BrojKola == b.BrojKola) { o.Zbir += 0.5; o.Za.Add("isti broj kola (" + a.BrojKola + ")"); }
+            // v3.8.2 (N75, 2407 / 9226): isti list u drugom formatu – isto ime fajla sa datumom, potpuno ista kola i ista relacija
+            if (IstiFajlListaIKola(a, b)) { o.Zbir += 2; o.JakZnak = true; o.Za.Add("isto ime fajla lista, ista kola i relacija"); }
             // nit i najava
             if (!string.IsNullOrEmpty(a.Nit) && a.Nit.Length >= 6 && string.Equals(a.Nit, b.Nit, StringComparison.OrdinalIgnoreCase)) { o.Zbir += 0.5; o.Za.Add("ista nit maila"); }
             if (!string.IsNullOrEmpty(a.IdNajave) && string.Equals(a.IdNajave, b.IdNajave, StringComparison.OrdinalIgnoreCase)) { o.Zbir += 2; o.JakZnak = true; o.Za.Add("isti ID najave"); }
             return o;
         }
+
+        /// <summary>v3.8.2 (N75): ime fajla lista koje samo po sebi određuje list (bar 15 znakova i pun datum), bez ekstenzije; inače null.</summary>
+        internal static string KljucFajla(string fajl)
+        {
+            var t = Regex.Replace(System.IO.Path.GetFileName((fajl ?? "").Replace('/', '\\').Replace(":", "_")), @"(?i)\.(?:pdf|rtf|docx?|xlsx?|tiff?|jpe?g|png)$", "").Trim(' ', '.');
+            t = Regex.Replace(t, @"\s+", " ");
+            return t.Length >= 15 && Regex.IsMatch(t, @"(?<!\d)\d{1,2}[.\-_]\d{1,2}[.\-_]20\d{2}(?!\d)") ? t : null;
+        }
+
+        /// <summary>v3.8.2 (N75): zajedničko ime fajla lista, isti skup kola (bar 2) i ista otpravna i uputna.</summary>
+        internal static bool IstiFajlListaIKola(IdentitetVoza a, IdentitetVoza b) =>
+            a != null && b != null && a.Fajlovi.Overlaps(b.Fajlovi) && a.Kola.Count >= 2 && a.Kola.SetEquals(b.Kola)
+            && a.Otpravna.HasValue && a.Uputna.HasValue && a.Otpravna == b.Otpravna && a.Uputna == b.Uputna;
 
         /// <summary>Nit maila: naslov bez RE:/FW:/AW:/WG:/Odg:, razmaka i velikih slova.</summary>
         internal static string Nit(string naslov)

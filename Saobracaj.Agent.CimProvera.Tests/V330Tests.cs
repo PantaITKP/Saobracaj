@@ -18,7 +18,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
     [TestClass]
     public class V330Tests
     {
-        private const string Prilozi = @"C:\Users\Stefan\Desktop\Testiranje\_Provera_3.3\_prilozi\";
+        private static readonly string Prilozi = Putanje.U(@"_Provera_3.3\_prilozi\");
 
         // ------------------------------------------------------------------------------------------- A
 

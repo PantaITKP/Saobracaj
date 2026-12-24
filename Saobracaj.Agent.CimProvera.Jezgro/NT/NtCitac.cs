@@ -44,6 +44,8 @@ namespace Saobracaj.Agent.CimProvera.NT
             var kodova = new[] { "[1804]", "[1607]", "[1603]", "[1208]", "[1809]", "[1103]", "[1701]", "[1702]", "[1101]", "[1805]", "[1801]" }.Count(x => kod.Contains(x));
             if (kodova >= 3 || k.Contains("ausfuhrbegleitdokument") || k.Contains("tnemukodtielgebrhufsua") || k.Contains("exportaccompanyingdocument") || k.Contains("listederpositionen")) return NtVrsta.EX;
             if (k.Contains("cmr") && (k.Contains("frachtbrief") || k.Contains("consignmentnote") || k.Contains("lettredevoiture") || k.Contains("medunarodnitovarni"))) return NtVrsta.CMR;
+            // v3.8.2 (BN3, tačka 26): „Packing list no.: 81076918“ (Novelis) je otpremnica – nikad nastavak ni strana fakture
+            if (Regex.IsMatch(k, @"packinglistno")) return NtVrsta.Otpremnica;
             foreach (var c in NtFakture.Citaci) if (c.Prepoznaje(k)) { citac = c; return NtVrsta.Faktura; }
             if (k.Contains("speditionsauftrag") || k.Contains("packingslip") || k.Contains("lieferschein")) return NtVrsta.Otpremnica;
             var gore = NtTekst.Kljuc(string.Join(" ", s.Linije.Take(15).Select(l => l.Tekst)));
@@ -52,6 +54,29 @@ namespace Saobracaj.Agent.CimProvera.NT
         }
 
         private static bool PrvaStrana(string k) => Regex.IsMatch(k, @"page:?1of\d|seite:?1(/|von)\d|strana:?1(/|od)\d|1/\d+$");
+
+        private static readonly Regex StranaRx = new Regex(@"(?i)\b(?:page|seite|strana|pagina|blatt|bladzijde)\s*:?\s*(\d{1,3})\s*(?:/|of|von|od|di|van)\s*(\d{1,3})\b", RegexOptions.Compiled);
+        private static readonly Regex BrojStraneRx = new Regex(@"(?i)\b(?:invoice|rechnung|faktura|factuur|fattura)\s+(?:no\.?\s*)?(\d{6,12})\b", RegexOptions.Compiled);
+        private static readonly Regex BilsteinRx = new Regex(@"(?m)\b(\d{6,12})\s*/\s*\d{2}\.\d{2}\.\d{4}\s+(\d{1,3})\s*/\s*(\d{1,3})\s*$", RegexOptions.Compiled);
+
+        /// <summary>v3.8.2 (BN4, tačke 13 i 21): broj fakture i oznaka strane („Page 2 / 3“, „Seite: 1 / 26“, Bilstein „12677031 / 27.11.2026 2/26“); 0 = nema.</summary>
+        internal static void OznakaStrane(string tekst, out string broj, out int n, out int od)
+        {
+            broj = null; n = od = 0;
+            var b = BilsteinRx.Match(tekst ?? "");
+            if (b.Success) { broj = b.Groups[1].Value; n = int.Parse(b.Groups[2].Value); od = int.Parse(b.Groups[3].Value); return; }
+            var s = StranaRx.Match(tekst ?? "");
+            if (s.Success) { n = int.Parse(s.Groups[1].Value); od = int.Parse(s.Groups[2].Value); }
+            var f = BrojStraneRx.Match(tekst ?? "");
+            if (f.Success) broj = f.Groups[1].Value;
+        }
+
+        /// <summary>Strana <paramref name="b"/> je sledeća strana iste fakture kao <paramref name="a"/>: „n / m“ pa „n+1 / m“ i brojevi fakture koji nisu različiti.</summary>
+        internal static bool SledecaStranaFakture(string a, string b)
+        {
+            OznakaStrane(a, out var ba, out var na, out var ma); OznakaStrane(b, out var bb, out var nb, out var mb);
+            return na > 0 && nb == na + 1 && ma == mb && nb <= mb && (ba == null || bb == null || ba == bb);
+        }
 
         /// <summary>Svi dokumenti iz jednog PDF-a.</summary>
         public static List<NtDokument> CitajPdf(string ime, byte[] pdf, Ocr ocr, Action<string> log = null)
@@ -99,6 +124,12 @@ namespace Saobracaj.Agent.CimProvera.NT
                 // nastavak fakture istog izgleda (strana 2/3 Siemens-a, poslednja strana sa ukupnim) – pre razvrstavanja, osim prve strane nove fakture
                 if (vrsta == NtVrsta.Faktura && citac != null && citac != NtFakture.Opsta && citac.Nastavak(s.Kljuc) && !PrvaStrana(s.Kljuc)) { tekuce.Add(s); continue; }
                 var v = VrstaStrane(s, out c);
+                // v3.8.2 (BN4): strane iste fakture se spajaju po broju i oznaci strane; prva strana bez stavki (Bilstein 1/26) prelazi u čitač strana sa stavkama
+                if (vrsta == NtVrsta.Faktura && (v == NtVrsta.Faktura || v == null) && tekuce.Count > 0 && SledecaStranaFakture(tekuce[tekuce.Count - 1].Tekst, s.Tekst))
+                {
+                    if (c != null && c != NtFakture.Opsta && (citac == null || citac == NtFakture.Opsta)) citac = c;
+                    tekuce.Add(s); continue;
+                }
                 if (Environment.GetEnvironmentVariable("CIMPROVERA_NT_DBG") == "1")
                     log?.Invoke("DBG " + ime + " str. " + s.Broj + " → " + (v ?? "-") + " | " + (s.Kljuc.Length > 400 ? s.Kljuc.Substring(0, 400) : s.Kljuc));
                 if (v == null)
@@ -158,9 +189,23 @@ namespace Saobracaj.Agent.CimProvera.NT
             if (isp.Success) { d.OdredisnaIspostava = isp.Groups[1].Value.Replace(" ", ""); d.Ispostave[d.OdredisnaIspostava] = ""; }
             foreach (Match m in Regex.Matches(gore, @"(?:EU EXIT|SERBIAN ENTRY|ENTRY)\W{0,5}([A-Z]{2})\s?(\d{6})\b"))
                 d.Ispostave[m.Groups[1].Value + m.Groups[2].Value] = "";
+            d.Napomena = ZamenaFaktura(NtPosiljke.PreCitata(tekst)) ?? "";
             var id = Regex.Match(naslov ?? "", @"(?:Zahtev za NT|Zadu[žz]enje)\s+ID\s*(\d{3,6})", RegexOptions.IgnoreCase);
             if (id.Success) d.IDNajave = int.Parse(id.Groups[1].Value);
             return d;
+        }
+
+        /// <summary>
+        /// v3.8.2 (BN5, tačka 19): mail koji zamenjuje fakturu – „These should be the right invoices“, „ispravne dokumente“, „koristiti fakturu … (SI26SI0221) a onu …
+        /// (SI26B01511) skloniti“. Vraća oznaku za Napomenu dokumenta MAIL („zamena faktura“ + izričito povučeni brojevi) ili null. Samo nov deo teksta.
+        /// </summary>
+        internal static string ZamenaFaktura(string nov)
+        {
+            var t = Regex.Replace(nov ?? "", @"\s+", " ");
+            var povucene = Regex.Matches(t, @"\b(?=[A-Z0-9/\-]*\d)([A-Z0-9][A-Z0-9/\-]{5,20})\b\s*\)?\s*(?:treba\s+)?(?:skloniti|ne\s+koristiti|zanemariti|povu[cć]i)\b").Cast<Match>().Select(m => m.Groups[1].Value).Distinct().ToList();
+            var opsta = Regex.IsMatch(t, @"(?i)\b(right|correct|corrected|revised|updated)\s+(invoices?|documents?)\b|\b(ispravn|ta[cč]n|prav)\w{1,3}\s+(faktur|dokument)\w*|\brichtigen?\s+rechnung|\breplace\w*\s+(the\s+)?invoice");
+            if (povucene.Count == 0 && !opsta) return null;
+            return NtPoredjenje.OznakaZamene + (povucene.Count > 0 ? ": " + string.Join(", ", povucene) : "");
         }
 
         /// <summary>Mail je za kontrolu NT-a: LKW Walter, „Zahtev za NT“, NT/TAD u prilogu, „IMPORT“ pozicija.</summary>

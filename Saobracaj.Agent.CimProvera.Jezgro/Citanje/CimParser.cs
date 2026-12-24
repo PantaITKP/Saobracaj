@@ -599,6 +599,11 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             r.Ukupno = vrednosti[iMax].b;
             if (vrednosti.Count <= 4)
                 r.Pojedinacne = vrednosti.Count == 1 ? new List<string> { r.Ukupno } : vrednosti.Where((x, i) => i != iMax).Select(x => x.b).ToList();
+            // v3.8.2 (B11, UID 4992): „Netto: 1 871540 kg“ – odvojena prva cifra se spaja samo kada je tako neto = bruto − tara
+            double Kg(string x) => double.TryParse(Regex.Replace(Regex.Replace(x ?? "", @"[.,]\d{1,2}$", ""), @"[.,\s]", ""), out var kg) ? kg : 0;
+            foreach (Match m in Regex.Matches(r.Tekst, @"(?<![\d.,])(\d{1,2})[ \u00A0](\d{6})(?![\d.,])"))
+                if (Kg(r.Tara) > 0 && Kg(m.Groups[1].Value + m.Groups[2].Value) == Kg(r.Ukupno) - Kg(r.Tara) && r.Pojedinacne?.Remove(m.Groups[2].Value) == true)
+                    r.Pojedinacne.Insert(0, m.Groups[1].Value + m.Groups[2].Value);
             return r;
         }
 

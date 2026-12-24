@@ -172,7 +172,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
 
         // ------------------------------------------------------------------------------------------- L8) CIT_23.xls kao OSTALO
 
-        private const string Prilozi33 = @"C:\Users\Stefan\Desktop\Testiranje\_Provera_3.3\_prilozi\";
+        private static readonly string Prilozi33 = Putanje.U(@"_Provera_3.3\_prilozi\");
 
         [TestMethod]
         public void L8_CIT_23_xls_je_spisak_kola_UID_2171()
@@ -380,7 +380,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.AreEqual("33/1203", rid);   // v3.3.7 (1.1.6): „Kemler/UN“
             Assert.AreEqual("33/1203", om);
             (rid, om) = UpisUBazu.RidOmIzKemlerUn(new[] { "33/1203", "268/1005" });
-            Assert.AreEqual("33/1203 (+1)", rid);
+            Assert.AreEqual("33/1203, 268/1005", rid);   // v3.8.2 (B12, 5002): sve oznake voza, ne „(+1)“
             Assert.AreEqual("33/1203, 268/1005", om);
             Assert.IsNull(UpisUBazu.RidOmIzKemlerUn(new string[0]).rid);
             Assert.IsTrue(UpisUBazu.JeZahtevZaOm("ZAHTEV ZA OM BROJ Prahovo"));
@@ -514,7 +514,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
         [TestMethod]
         public void C_obicni_mailovi_partnera_nisu_sumnjivi()
         {
-            var dir = @"C:\Users\Stefan\Desktop\Testiranje\_ZlatniSkup\ulaz";
+            var dir = Putanje.U(@"_ZlatniSkup\ulaz");
             if (!Directory.Exists(dir)) Assert.Inconclusive("nema zlatnog skupa");
             var lazni = new List<string>();
             var n = 0;

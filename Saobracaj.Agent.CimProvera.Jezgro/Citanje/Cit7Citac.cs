@@ -137,7 +137,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         }
 
         // v2.9.1: i iza natpisa „Correction / Ispravka / Berichtigung / Korrektur“ („Correction: Box 25: 941 389 kg“)
-        private static readonly Regex Oznaka = new Regex(@"^\s*(?:(?:correction|corrections|ispravka|ispravke|berichtigung|korrektur|rectification)\s*[:.\-–]?\s*)?(?:box|rubrika|rubr\.|rub\.|polje|feld|case|r\.)\s*(\d{1,2}[ab]?)\s*[:.\-–]?\s*(.*)$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex Oznaka = new Regex(@"^\s*(?:(?:correction|corrections|ispravka|ispravke|berichtigung|korrektur|rectification)\s*[:.\-–]?\s*)?(?:box|rubrika|rubrique|rubr\.|rub\.|polje|field|feld|champ|case|r\.)\s*(\d{1,2}[ab]?)\s*[:.\-–]?\s*(.*)$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         /// <summary>„Box 4: GRANEXPORT…⏎Luka Dunav br.5⏎Box 10: Sremska Mitrovica“ → (4, „GRANEXPORT…, Luka Dunav br.5“), (10, „Sremska Mitrovica“).</summary>
         internal static List<Cit7Izmena> Izmene(string tekst)
@@ -155,6 +155,12 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             {
                 var m = Regex.Match(x.Vrednost, @"\d[\d.,\s]*\d(?:\s*(?:kg|t|to)\b)?", RegexOptions.IgnoreCase);
                 if (m.Success) x.Vrednost = m.Value.Trim();
+            }
+            // v3.8.2 (B16): „Remove: … Insert: …“ – za rubrike sa jednom vrednošću važi samo umetnuto; samo „Remove:“ se ne primenjuje (INTERNO)
+            foreach (var x in rez.Where(x => x.Rubrika == "4" || x.Rubrika == "10" || x.Rubrika == "12"))
+            {
+                var nova = Cit7Prevoznici.NovaVrednost(x.Vrednost);
+                if (string.IsNullOrWhiteSpace(nova)) x.Rubrika += " (samo uklanjanje)"; else x.Vrednost = nova;
             }
             return rez.Where(x => x.Vrednost.Length > 0).ToList();
         }

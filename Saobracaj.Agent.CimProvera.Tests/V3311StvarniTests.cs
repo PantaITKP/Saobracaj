@@ -18,7 +18,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
     [TestClass]
     public class V3311StvarniTests
     {
-        private const string Skup = @"C:\Users\Stefan\Desktop\Testiranje\_ZlatniSkup\ulaz\";
+        private static readonly string Skup = Putanje.U(@"_ZlatniSkup\ulaz\");
 
         private static Ishod Procitaj(int uid, Func<string, bool> uzmi, bool kes = true)
         {

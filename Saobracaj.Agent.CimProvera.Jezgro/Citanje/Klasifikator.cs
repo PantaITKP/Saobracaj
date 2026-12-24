@@ -90,6 +90,10 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             (Faktura, 1.5, "natpis fakture", new Regex(@"(?i)\b(?:commercial\s+invoice|invoice\s+(?:no|number|nr)|rechnung\s*(?:nr|nummer)?|faktura\s*(?:br|broj|no)?|ra[čc]un\s+(?:br|broj)|sz[áa]mla(?:sz[áa]m)?|factur[aă]\s+(?:nr|fiscal)|fattura)\b")),
             (Faktura, 1.0, "iznos i PDV/IBAN", new Regex(@"(?i)\b(?:iban|swift|vat\s+(?:no|id)|pdv|mwst|ust-?id|total\s+amount|ukupno\s+za\s+uplatu|gesamtbetrag)\b")),
             (Carinski, 2.0, "carinski obrazac (MRN/EX/T1/JCI/VDD/TAD)", new Regex(@"(?i)\b(?:mrn|export\s+declaration|ausfuhr(?:begleit)?dokument|ausfuhranmeldung|tranzitna\s+deklaracija|transit\s+accompanying|versandbegleitdokument|vdd|tad|ead|jedinstvena\s+carinska|jci|t1\s+(?:declaration|deklaracija)|carinska\s+deklaracija|vývozní\s+doprovodný)\b")),
+            // v3.8.2 (B5, 1890 str. 1 i 5): JCI na ćirilici sa skena – bar dva natpisa, i sa pogrešno pročitanim slovima („ААРИНАРНИЦА ИЗВОЗАОДРЕДИШТА“, „АРАЦИЈА“)
+            (Carinski, 2.5, "JCI na ćirilici", new Regex(@"(?is)АРИНАРНИЦ.{0,200}?(?:ДРЕДИШТ|АРАЦИ|ИСПРАВА)|ИСПРАВА.{0,80}АРАЦИ")),
+            // v3.8.2 (B5, 2802): izjava proizvođača (mađarski „gyártóművi nyilatkozat“) – pominje „certificate of origin“, a sama nije EUR.1 / uverenje
+            (Sertifikat, 3.5, "izjava proizvođača", new Regex(@"(?i)manufacturer.{0,3}s\s+declaration|gy[áaä]rt[óo]m[űuü]vi\s+nyilatkozat")),
             (Eur1, 2.5, "EUR.1 / uverenje o poreklu", new Regex(@"(?i)(?:\beur\.?\s?1\b|movement\s+certificate|uverenje\s+o\s+(?:poreklu|kretanju)|certificate\s+of\s+origin|ursprungszeugnis|warenverkehrsbescheinigung)")),
             (Sertifikat, 1.5, "sertifikat / running certificate", new Regex(@"(?i)\b(?:running\s+certificates?|certificate\s+of\s+(?:analysis|quality|conformity|inspection)|zertifikat|sertifikat|phytosanitary|fitosanitarn\w*|veterinary\s+certificate|attest)\b")),
             (Ponuda, 1.5, "ponuda / offer", new Regex(@"(?i)\b(?:price\s+offer|our\s+offer|ponuda\s+(?:br|broj|za)|angebot\s+(?:nr|für)|aj[áa]nlat|oferta\s+(?:nr|de\s+pret)|quotation)\b")),
@@ -131,8 +135,12 @@ namespace Saobracaj.Agent.CimProvera.Citanje
 
             // 2) sadržaj: tekst izričitih klasa
             var t = " " + TekstUtil.Kljuc(tekst) + " ";
+            var samoPominje = LokalniCitac.PominjanjeNijeObrazac(tekst) != null;
             foreach (var (klasa, tez, opis, re) in ZnaciTeksta)
+            {
+                if (klasa == Cit23 && samoPominje) continue;   // v3.8.2 (B5, 1890 str. 4): „Prilog: Specifikacija CIT23“ u izjavi nije zaglavlje spiska
                 if (re.IsMatch(tekst) || re.IsMatch(t)) Dodaj(klasa, tez, opis);
+            }
             // naslov dokumenta je u zaglavlju strane – pominjanje u sredini (r9 tovarnog lista: „Rechnung“, „MRN“, „EUR.1“) nije naslov
             if (!string.IsNullOrWhiteSpace(u.Zaglavlje))
                 foreach (var (klasa, _, opis, re) in ZnaciTeksta)
@@ -145,6 +153,11 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             if (R62.IsMatch(tekst)) Dodaj(Cim, 1.0, "oblik r62");
             if (LokalniCitac.SifraStaniceUic.IsMatch(tekst)) Dodaj(Cim, 0.5, "šifra stanice UIC");
             var kola = Radionica.IzvlacenjeDogadjaja.KolaIzTeksta(tekst).Count;
+            // v3.8.2 (B5, N71): fotografije kola u PDF-u („35 80 4956 830-8.pdf“, ime = ispravan broj kola) – strana bez reči je SLIKA, ne nepročitan dokument
+            var imeFajla = System.IO.Path.GetFileNameWithoutExtension(u.Fajl ?? "");
+            var bk = Regex.Replace(imeFajla, @"\D", "");
+            if (u.Format == "sken" && kp == Ostalo && bk.Length == 12 && Regex.IsMatch(imeFajla, @"^[\d\s\-]+$") && Radionica.IzvlacenjeDogadjaja.KolaIzTeksta(imeFajla).Count == 1
+                && Regex.Matches(tekst, @"\p{L}{3,}").Count < 15) Dodaj(Slika, 1.5, "fotografija kola " + bk);
             if (kola >= 3) Dodaj(Cit23, 1.0, kola + " brojeva kola (UIC)");
 
             // 4) API (vrsta strane i sigurnost)
@@ -203,6 +216,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         internal static string KlasaApiVrste(string v)
         {
             v = (v ?? "").ToLowerInvariant();
+            if (Regex.IsMatch(v, @"\bk-?200\b|\bkol-?65\b")) return K200;   // v3.8.2 (A2): fotografija obrasca KP
             if (Regex.IsMatch(v, @"permission|permit|authori[sz]ation|approval|autorizzazion|genehmigung|bewilligung|povolen|zezwolen|enged[ée]ly|dozvol|odobrenj|consent|zustimmung|souhlas|hozz[áa]j[áa]rul|saglasnost")) return Dozvola;   // v3.5.0 (R-L566): i saglasnost (CDC „consent letter“, Zustimmung)
             // v3.5.0: izjava proizvođača / dobavljača o poreklu robe je sertifikat (ni EUR.1 ni faktura – „manufacturer“ sadrži „factur“)
             if (Regex.IsMatch(v, @"manufacturer|supplier.?s declaration|declaration of origin|origin of goods|ursprungserkl|gy[áa]rt[óo]i|nyilatkozat")) return Sertifikat;

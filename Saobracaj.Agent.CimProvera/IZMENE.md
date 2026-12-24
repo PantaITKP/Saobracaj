@@ -1,5 +1,25 @@
 ﻿# CimProvera – izmene programa
 
+## 2026-12-24 – 3.8.2: CIM agent, NT agent i forme zajedno (B0–B16, BN2–BN6, APP1, APP2), bez SQL ispravki podataka
+
+- **B0 / BN2 (NT):** upis NT-a više ne zavisi od prava ALTER (18 mailova od 24.12. je preskočeno); čita se i ABD bez teksta i faktura sa slikom strane.
+- **B1 / N74 (M7):** broji se samo izveštaj pošiljaocu; interno „Ažuriran posao“ ne ulazi u M7 ni u uslov (d) za Live.
+- **B2 / N67:** samo broj otpravljanja – cela strana i isečak sa istim ciframa (bar jedno ≥ 0,80) su potvrda. **B3 / N68:** lažni X u r23 se skida samo kada API kaže prazno (≥ 0,85), a r21 je pročitana i nema RID znak. **B4 / N69:** r4/r7 na bledom otisku – dva ista čitanja.
+- **B5 / N71:** klase strana (izjava, fusnote CIT 7, češki EUR.1, ćirilična JCI, izjava proizvođača, fotografija kola); **A2:** fotografija bez teksta dobija klasu preko API-ja (najviše 6 po mailu).
+- **B6 / N73:** mesto predaje između prevoznika („hand over“) nije otpravna u poslu iz najave; broj kola iz teksta.
+- **B7 / M6:** nit sa dva voza serije („(SURC 016) + empty train S15“): događaj ide poslu voza o kome poruka govori (tekst, pa najviše tri citirane poruke); prazan povratak = grupa 2.
+- **B8 / M8:** strane isečene na trake i lažno „bez teksta“ se čitaju – ručna provera na istim mailovima od 23–24.12. sa 27 na 17 mailova.
+- **B11 / N77:** strana sastavljena od traka ili slojeva slike se iscrtava cela (UID 4992 – 32 kola). Stari keš prazne strane se ponovo čita.
+- **B12:** jedan voz kada se broj ugovora razlikuje u jednoj cifri (4975 – 9431/9432). **B14:** puna i prazna kola iste relacije, spisak u tonama, RID po listu (5813).
+- **B13 / N79:** nov voz u staroj niti ne menja posao niti (5003 / 4812). **B15:** najava bez ETA i dopune.
+- **B16 (4835, 7951):** CIT 7 – prevoznici i prelaz; spisak odlaska ide u grupu 2; kraći spisak istog fajla (28 → 24) je nova verzija; ispravljen list istog voza; najava nalazi posao po ispravljenom listu.
+- **N75:** isti list u drugom formatu (isto ime fajla sa datumom, ista kola, ista relacija) = isti posao, osim kada su ista kola u međuvremenu u drugom poslu.
+- **BN3–BN6 (NT):** fakture Novelis i ostali čitači, stavke, poređenje i prikaz na frmTmpNT.
+- **APP1:** „Novi posao“ na tmpJobs (ručno unet, čeka dokument; agent ga dopunjuje). **APP2:** „Izmeni stavku“ direktno na formi teretnice. TRANZIT: pravac 2 je zatvoren, „Predaje operateru“ na pravcu 1.
+- **Pregled koda:** čitač baze zatvoren pre sledećeg upita (B13); kola koja je korisnik dodao nova verzija spiska ne briše; „Osveži“ ne briše započet nov posao; ručno unet posao se prepoznaje i po ključu; samo tare u tonama traže zbir; ponavljanje posle deadlock-a pri brisanju probnih redova.
+- **Testovi (G4):** ulazi su na `S:\Agenti\CimProvera\Testiranje` (`CIMPROVERA_TESTIRANJE`), izlazi u `C:\CimProvera_rad`; `Proveri-Testove.ps1` radi u više delova istovremeno (`-Redom` = kao ranije); dodat `_ZlatniSkup382`.
+- Čitač L89; `VerzijaTeksta` ostaje L20.
+
 ## 2026-12-23/24 – 3.8.1: ostatak 3.8.0 (N61–N66), paralelni OCR, priprema za Live (merenje uslova, prekidač, bez uključivanja)
 
 - **A1 / N64 (R-L650):** strane jednog skena čitaju 2 radnika (`PredOcr`: glavni tok + pomoćna nit sa svojom Tesseract mašinom; appSettings `OcrRadnika`, podrazumevano 2, 1 = redom). Rezultat je isti kao redom: glavni tok uzima unapred pročitanu stranu samo za iste bajtove slike i isti dpi. Pomoćna nit staje kada x86 proces pređe granicu memorije. Sken preko 20 Mpx (4000 × 5000) čita se na 200 dpi.

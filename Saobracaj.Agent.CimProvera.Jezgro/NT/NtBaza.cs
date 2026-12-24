@@ -541,7 +541,7 @@ namespace Saobracaj.Agent.CimProvera.NT
                 "@StranaOd", d.StranaOd, "@StranaDo", d.StranaDo, "@Broj", S(d.Broj, 60), "@MRN", S(d.MRN, 30), "@MRNIspravljenOcr", d.MrnIspravljenOcr, "@LRN", S(d.LRN, 30), "@UCR", S(d.UCR, 60),
                 "@Otpremnica", S(d.Otpremnica, 60), "@Datum", (object)d.Datum?.Date ?? DBNull.Value, "@Bruto", Dec(d.Bruto, 3), "@Neto", Dec(d.Neto, 3), "@Koleta", (object)d.Koleta ?? DBNull.Value,
                 "@Iznos", Dec(d.Iznos, 2), "@Valuta", S(d.Valuta, 3), "@BrojNaimenovanja", (object)d.BrojNaimenovanja ?? DBNull.Value, "@Posiljalac", S(d.Posiljalac, 200), "@Primalac", S(d.Primalac, 200),
-                "@Jedinica", S(d.Jedinica, 50), "@Tablica", S(d.Tablica, 50), "@Pozicija", S(d.Pozicija, 30), "@OznakaVoza", S(d.OznakaVoza, 30), "@IDNajave", (object)d.IDNajave ?? DBNull.Value,
+                "@Jedinica", S(d.Jedinica ?? d.JedinicaNeispravna, 50), "@Tablica", S(d.Tablica, 50), "@Pozicija", S(d.Pozicija, 30), "@OznakaVoza", S(d.OznakaVoza, 30), "@IDNajave", (object)d.IDNajave ?? DBNull.Value,
                 "@PolaznaIspostava", S(Isp(d.PolaznaIspostava), 8), "@OdredisnaIspostava", S(Isp(d.OdredisnaIspostava), 8), "@IzlaznaIspostava", S(Isp(d.IzlaznaIspostava), 8),
                 "@Fakture", S(string.Join(";", d.Fakture), 1000), "@MrnSpisak", S(string.Join(";", d.MrnSpisak), 1000), "@Tarifa", S(d.Tarifa, 10), "@StavkePotpune", (object)d.StavkePotpune ?? DBNull.Value,
                 "@NacinCitanja", d.Nacin ?? "TEKST", "@Pouzdanost", Math.Round((decimal)Math.Max(0, Math.Min(1, d.Pouzdanost)), 3), "@Napomena", S(d.Napomena, 1000), "@Izvor", izvor,
@@ -555,13 +555,22 @@ namespace Saobracaj.Agent.CimProvera.NT
                 int rb = 0;
                 foreach (var s in d.Stavke)
                     tab.Rows.Add(id, ++rb, S(s.Tarifa, 10), S(s.Poreklo, 10), Dec(s.Neto, 3), Dec(s.Bruto, 3), Dec(s.Iznos, 2), S(s.Opis, 300), S(s.BrojFakture, 60), (object)s.Strana ?? DBNull.Value);
-                using (var b = new SqlBulkCopy(k, SqlBulkCopyOptions.Default, t) { DestinationTableName = "planiranje.tmpNTStavka" })
-                {
-                    foreach (DataColumn c in tab.Columns) b.ColumnMappings.Add(c.ColumnName, c.ColumnName);
-                    b.WriteToServer(tab);
-                }
+                UpisiTabelu(k, t, tab, "planiranje.tmpNTStavka");
             }
             return id;
+        }
+
+        /// <summary>
+        /// v3.8.2 (B0/N76): zbirni upis sa proverom ograničenja. Bez CheckConstraints SQL Server nad tabelom sa CHECK/FK traži ALTER TABLE, a nalog
+        /// servisa ima samo SELECT/INSERT/UPDATE/DELETE – NT kontrola na serveru od 23.12. 19:54 nije upisala nijedan dokument.
+        /// </summary>
+        internal static void UpisiTabelu(SqlConnection k, SqlTransaction t, DataTable tab, string tabela)
+        {
+            using (var b = new SqlBulkCopy(k, SqlBulkCopyOptions.CheckConstraints, t) { DestinationTableName = tabela })
+            {
+                foreach (DataColumn c in tab.Columns) b.ColumnMappings.Add(c.ColumnName, c.ColumnName);
+                b.WriteToServer(tab);
+            }
         }
 
         private List<NtDokument> Ucitaj(SqlTransaction t, int posiljka)
@@ -589,7 +598,7 @@ namespace Saobracaj.Agent.CimProvera.NT
             var rez = NtPoredjenje.Uporedi(docs, pragovi);
             // E.2: predlog veze sa poslom (samo tmpNTPosiljka.JobID; ručna veza se ne dira)
             var mailV = docs.Where(d => d.Vrsta == NtVrsta.Mail).OrderByDescending(d => d.Primljeno ?? DateTime.MinValue).ThenByDescending(d => d.UID ?? 0).ToList();
-            var ntV = docs.FirstOrDefault(d => d.Vrsta == NtVrsta.NT);
+            var ntV = NtPoredjenje.GlavniNT(docs);
             NtVeza veza = null;
             try
             {
@@ -614,15 +623,10 @@ namespace Saobracaj.Agent.CimProvera.NT
                 tab.Rows.Add(posiljka, ++rb, S(r.Grupa, 60), S(r.Podatak, 100) ?? "", S(r.Faktura, 300), S(r.EX, 300), S(r.NT, 300), S(r.Razlika, 100), r.Ocena.ToString(), S(r.Razlog, 500),
                     Id(r.DokFaktura), (object)r.StranaFaktura ?? DBNull.Value, Id(r.DokEX), (object)r.StranaEX ?? DBNull.Value, Id(r.DokNT), (object)r.StranaNT ?? DBNull.Value);
             if (tab.Rows.Count > 0)
-                using (var b = new SqlBulkCopy(k, SqlBulkCopyOptions.Default, t) { DestinationTableName = "planiranje.tmpNTPoredjenje" })
-                {
-                    foreach (DataColumn c in tab.Columns) b.ColumnMappings.Add(c.ColumnName, c.ColumnName);
-                    b.WriteToServer(tab);
-                }
+                UpisiTabelu(k, t, tab, "planiranje.tmpNTPoredjenje");
 
             var mail = docs.Where(d => d.Vrsta == NtVrsta.Mail).OrderByDescending(d => d.Primljeno ?? DateTime.MinValue).ThenByDescending(d => d.UID ?? 0).ToList();
-            var nts = docs.Where(d => d.Vrsta == NtVrsta.NT).OrderByDescending(d => string.IsNullOrEmpty(d.MRN) ? 0 : 1).ThenByDescending(d => d.Primljeno ?? DateTime.MinValue).ToList();
-            var nt = nts.FirstOrDefault();
+            var nt = NtPoredjenje.GlavniNT(docs);
             var exs = docs.Where(d => d.Vrsta == NtVrsta.EX).ToList();
             var fak = docs.Where(d => d.Vrsta == NtVrsta.Faktura).ToList();
             Func<Func<NtDokument, string>, string> izMaila = f => mail.Select(f).FirstOrDefault(x => !string.IsNullOrEmpty(x));

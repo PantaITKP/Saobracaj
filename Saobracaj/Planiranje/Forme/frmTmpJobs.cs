@@ -40,7 +40,7 @@ namespace Saobracaj.Planiranje.Forme
         private readonly ComboBox cboIzvor = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
         private readonly CheckBox chkPrazni = new CheckBox { Text = "Samo sa praznim partnerom ili stanicom" };
         // v3.3.11 (K3): poslovi iz najave koji čekaju dokumentaciju (NAJAVLJENO) i prelaz na posao kome je izabrani posao pripojen
-        private readonly CheckBox chkCeka = new CheckBox { Text = "Čeka dokumentaciju (iz najave)", AutoSize = true };
+        private readonly CheckBox chkCeka = new CheckBox { Text = "Čeka dokumentaciju (iz najave ili ručno unet)", AutoSize = true };
         private readonly Button btnPripojenPoslu = new Button { Text = "Otvori posao kome je pripojen", Visible = false, AutoSize = true };
         private int? pripojenPoslu;
         private static readonly Color BojaNajavljenog = Color.FromArgb(0xE3, 0xF0, 0xFF);
@@ -56,6 +56,10 @@ namespace Saobracaj.Planiranje.Forme
         private static readonly Color BojaRucnog = Color.FromArgb(0xD6, 0xE8, 0xFF);
         private readonly ToolTip savet = new ToolTip();
         private bool uredjuje;
+        // v3.8.2 (APP1, korisnik 24.12. 17:28): posao unet od nule – red u bazi nastaje tek na „Sačuvaj“
+        private readonly Button btnNovi = new Button { Text = "Novi posao" };
+        private bool novi;
+        private static readonly Color BojaRucnoUnetog = Color.FromArgb(0xE4, 0xF6, 0xE4);
         private DataRow prikazanRed;
         private readonly Dictionary<Control, Color> bojeOkvira = new Dictionary<Control, Color>();
 
@@ -109,6 +113,7 @@ namespace Saobracaj.Planiranje.Forme
                 poljaOpste.IzvorIzbora("Status", d.Statusi, "Naziv", "ID", true);
                 poljaRoba1.IzvorIzbora("PreuzimaOdID", d.Prevoznici, "Naziv", "ID", true);
                 poljaRoba2.IzvorIzbora("PredajeOperateruID", d.Partneri, "Naziv", "ID", true);
+                poljaRoba1.IzvorIzbora("PredajeOperateruID", d.Partneri, "Naziv", "ID", true);
                 poljaOpste.IzvorIzbora("Stanica1ID", d.Stanice, "Naziv", "ID", true);
                 poljaOpste.IzvorIzbora("Stanica2ID", d.Stanice, "Naziv", "ID", true);
                 poljaOpste.IzvorIzbora("Stanica3ID", d.Stanice, "Naziv", "ID", true);
@@ -168,8 +173,11 @@ namespace Saobracaj.Planiranje.Forme
         // v3.3.11 (K3): izabere posao kome je izabrani posao pripojen; ako nije u listi (drugi period ili filter), traži ga po šifri
         private void OtvoriPripojenPosao()
         {
-            if (!pripojenPoslu.HasValue) return;
-            int cilj = pripojenPoslu.Value;
+            if (pripojenPoslu.HasValue) OtvoriPosao(pripojenPoslu.Value);
+        }
+
+        private void OtvoriPosao(int cilj)
+        {
             foreach (DataGridViewRow r in tabJobs.Rows)
                 if (Convert.ToInt32(r.Cells["Sifra"].Value) == cilj) { tabJobs.CurrentCell = r.Cells["Sifra"]; r.Selected = true; return; }
             dtOd.Value = new DateTime(2020, 1, 1);
@@ -181,6 +189,7 @@ namespace Saobracaj.Planiranje.Forme
 
         private void Prikazi(int? id)
         {
+            if (novi) return;   // v3.8.2: „Osveži“ i filteri liste ne smeju da obrišu započet unos novog posla
             prikazanPosao = id;
             if (!id.HasValue)
             {
@@ -210,7 +219,7 @@ namespace Saobracaj.Planiranje.Forme
                 Ter = TmpNajavaRepo.Teretnice(posao),
             }, d =>
             {
-                if (prikazanPosao != posao) return;   // korisnik je u međuvremenu izabrao drugi posao
+                if (prikazanPosao != posao || novi) return;   // korisnik je u međuvremenu izabrao drugi posao ili unosi nov
                 if (d.Red == null) { EkranOP.Poruka(this, "Posao " + posao + " više ne postoji."); return; }
                 prikazanRed = d.Red;
                 ObezbediSeriju(poljaRoba1, "SerijaKola1", d.Red);
@@ -220,6 +229,9 @@ namespace Saobracaj.Planiranje.Forme
                     foreach (string k in TmpCimRepo.RucneKolone)
                         ObezbediIzbor(u, k, d.Red);
                 foreach (UredjivacReda p in SvaPolja) p.Popuni(d.Red);
+                // v3.8.2 (B12, 9431/9432): posao bez grupe 2 (tranzit, domaći) – pravac 2 ostaje prazan; „Predaje operateru“ se vidi i menja na pravcu 1
+                bezPravca2 = d.Red.Table.Columns.Contains("StanjeGrupe2") && Convert.ToString(d.Red["StanjeGrupe2"]) == "NIJE_POTREBNA";
+                Isprazni((bezPravca2 ? poljaRoba2 : poljaRoba1).Polje("PredajeOperateruID"));
                 FormatETD();
                 OznaciNepronadjeno(d.Nep);
                 OznaciRucna(d.Ruc);
@@ -643,13 +655,20 @@ namespace Saobracaj.Planiranje.Forme
             lblRucno.Text = delovi.Count == 0 ? "" : "Ručno uneto (agent ne menja): " + string.Join(" · ", delovi);
         }
 
+        // v3.8.2 (B12): izabran posao nema grupu 2 (StanjeGrupe2 = NIJE_POTREBNA)
+        private bool bezPravca2;
+        private static void Isprazni(Control c) { var k = c as ComboBox; if (k != null) k.SelectedIndex = k.Items.Count > 0 ? 0 : -1; }
+
         private void UrediMod(bool da)
         {
             uredjuje = da;
             Otkljucaj(poljaOpste, da, KoloneOpste);
             Otkljucaj(poljaRoba1, da, KoloneRobe(1));
-            Otkljucaj(poljaRoba2, da, KoloneRobe(2));
-            btnIzmeni.Visible = !da;
+            Otkljucaj(poljaRoba2, da && (novi || !bezPravca2), KoloneRobe(2));
+            Otkljucaj(poljaRoba1, da && !novi && bezPravca2, "PredajeOperateruID");
+            ((TextBox)poljaOpste.Polje("Referenca")).ReadOnly = !(da && novi);
+            btnIzmeni.Visible = btnNovi.Visible = !da;
+            btnSacuvaj.Text = novi ? "Sačuvaj nov posao" : "Sačuvaj ručne izmene";
             btnSacuvaj.Visible = btnOdustani.Visible = da;
             tabJobs.Enabled = !da;
         }
@@ -663,12 +682,88 @@ namespace Saobracaj.Planiranje.Forme
             UrediMod(true);
         }
 
+        // v3.8.2 (APP1): prazna i otključana ista polja kao „Izmeni ručno“; „Odustani“ ne ostavlja ništa u bazi
+        private void PocniNovi()
+        {
+            bool moze = false;
+            if (uredjuje || !EkranOP.Izvrsi(this, () => moze = TmpCimRepo.RucniUnosMoguc())) return;
+            if (!moze) { EkranOP.Poruka(this, "Ručni unos traži skriptu OP_925_tmp_Prilozi_Rucno.sql – javite administratoru baze."); return; }
+            novi = true;
+            foreach (UredjivacReda p in SvaPolja) p.Isprazni();
+            FormatETD();
+            OznaciRucna(new DataTable { Columns = { "Kolona", "Izmenio", "Izmenjeno" } });
+            OznaciNepronadjeno(new DataTable { Columns = { "Kolona", "TekstIzDokumenta" } });
+            txtNapomena.Text = "";
+            lblRucno.Text = "Nov posao – unesite stanicu 2 i bar jednu granicu (stanica 1 ili 3); tranzit: stanice 1 i 3. Ostalo dopunjuje agent kada stigne dokumentacija.";
+            UrediMod(true);
+        }
+
+        private void SacuvajNovi()
+        {
+            var v = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
+            var greske = new List<string>();
+            foreach (string k in TmpCimRepo.RucneKolone.Concat(new[] { "Referenca" }))
+            {
+                if (!ProcitajPolje(k, out object x, out string g)) { if (g != null) greske.Add(g); continue; }
+                if (x != null) v[k] = x;
+            }
+            foreach (string k in Saobracaj.Common.TmpJobsUpiti.KoloneNapomeneKorisnika)
+                if (v.ContainsKey(k) && v[k] is string sn && sn.Length > Saobracaj.Common.TmpJobsUpiti.NajduzaNapomenaKorisnika)
+                    greske.Add(Natpisi[k] + ": najviše " + Saobracaj.Common.TmpJobsUpiti.NajduzaNapomenaKorisnika + " znakova (uneto " + sn.Length + ")");
+            foreach (string k in new[] { "Referenca", "RIDBroj1", "RIDBroj2", "OMBroj1", "OMBroj2" })
+                if (v.ContainsKey(k) && Convert.ToString(v[k]).Length > 100) greske.Add(k + ": najviše 100 znakova");
+            foreach (string k in new[] { "UtovarnoMesto1Tekst", "UtovarnoMesto2Tekst" })
+                if (v.ContainsKey(k) && Convert.ToString(v[k]).Length > 200) greske.Add(Natpisi[k] + ": najviše 200 znakova");
+            Saobracaj.Common.TmpJobsNovi.Odluka o = null;
+            DataTable slicni = null;
+            if (greske.Count == 0 && !EkranOP.Izvrsi(this, () => { o = TmpCimRepo.OdlukaNovog(v); if (o.Greske.Count == 0) slicni = TmpCimRepo.SlicniPoslovi(v); })) return;
+            if (o != null) greske.AddRange(o.Greske);
+            if (greske.Count > 0) { EkranOP.Poruka(this, "Nije sačuvano:\n" + string.Join("\n", greske)); return; }
+            if (slicni.Rows.Count > 0)
+            {
+                int? otvori; bool ipak = PotvrdiSlicne(slicni, out otvori);
+                if (otvori.HasValue) { novi = false; UrediMod(false); OtvoriPosao(otvori.Value); return; }
+                if (!ipak) return;
+            }
+            int id = 0;
+            if (!EkranOP.Izvrsi(this, () => id = TmpCimRepo.SacuvajNovi(v, o))) return;
+            novi = false;
+            UrediMod(false);
+            EkranOP.Poruka(this, "Posao " + id + " je sačuvan (ručno unet – čeka dokumentaciju). Agent ga dopunjuje kada stigne dokument istog voza.");
+            if (txtTrazi.Text.Trim().Length > 0 || chkPrazni.Checked || dtOd.Value.Date > DateTime.Today || cboIzvor.SelectedIndex > 1) { OtvoriPosao(id); return; }
+            if (dtDo.Value.Date < DateTime.Today) dtDo.Value = DateTime.Today;
+            prikazanPosao = id;
+            var _ = Osvezi();
+        }
+
+        // Slični aktivni poslovi (ista relacija i smer ±3 dana ili ista referenca): „Otvori postojeći“ / „Sačuvaj ipak“ / „Nazad“
+        private bool PotvrdiSlicne(DataTable slicni, out int? otvori)
+        {
+            otvori = null;
+            using (var f = new Form { Text = "Možda već postoji", StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog, MinimizeBox = false, MaximizeBox = false, ClientSize = new Size(620, 260), Font = Font })
+            {
+                var l = new ListBox { Dock = DockStyle.Fill, DisplayMember = "Opis", ValueMember = "ID", DataSource = slicni, IntegralHeight = false };
+                var n = new Label { Dock = DockStyle.Top, Height = 44, Padding = new Padding(8), Text = "Već postoji aktivan posao iste relacije i smera (±3 dana) ili iste reference:" };
+                var d = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 44, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(6) };
+                var nazad = new Button { Text = "Nazad", DialogResult = DialogResult.Cancel, AutoSize = true };
+                d.Controls.Add(nazad);
+                d.Controls.Add(new Button { Text = "Sačuvaj ipak", DialogResult = DialogResult.Yes, AutoSize = true });
+                d.Controls.Add(new Button { Text = "Otvori postojeći", DialogResult = DialogResult.No, AutoSize = true });
+                f.Controls.Add(l); f.Controls.Add(n); f.Controls.Add(d); f.CancelButton = nazad;
+                var r = f.ShowDialog(this);
+                if (r == DialogResult.No && l.SelectedValue != null) otvori = Convert.ToInt32(l.SelectedValue);
+                return r == DialogResult.Yes;
+            }
+        }
+
         // Vrednost polja za upis: prazno = NULL; broj iz teksta; šifra iz padajuće liste; ETD samo kada je čekiran.
         private bool ProcitajPolje(string kolona, out object vrednost, out string greska)
         {
             vrednost = null; greska = null;
             Control c = null;
-            foreach (UredjivacReda u in SvaPolja) { try { c = u.Polje(kolona); break; } catch (KeyNotFoundException) { } }
+            // „Predaje operateru“ je na oba pravca: važi pravac 1 samo kod posla bez grupe 2
+            if (kolona == "PredajeOperateruID") c = (!novi && bezPravca2 ? poljaRoba1 : poljaRoba2).Polje(kolona);
+            else foreach (UredjivacReda u in SvaPolja) { try { c = u.Polje(kolona); break; } catch (KeyNotFoundException) { } }
             if (c == null) return false;
             var k = c as ComboBox;
             if (k != null) { object v = k.SelectedValue; vrednost = v == null || v is DBNull || (v is string s0 && s0.Trim().Length == 0) ? null : v; return true; }
@@ -693,6 +788,7 @@ namespace Saobracaj.Planiranje.Forme
 
         private void SacuvajIzmene()
         {
+            if (novi) { SacuvajNovi(); return; }
             if (!prikazanPosao.HasValue || prikazanRed == null) return;
             var izmene = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
             var stare = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
@@ -758,6 +854,9 @@ namespace Saobracaj.Planiranje.Forme
             // v3.3.6 (M): red posla ažuriranog posle prebacivanja u najavu – svetlo žuta pozadina
             if (e.RowIndex >= 0 && tabJobs.Columns.Contains("Posle najave") && Convert.ToString(tabJobs.Rows[e.RowIndex].Cells["Posle najave"].Value) == "da")
                 e.CellStyle.BackColor = BojaPosleNajave;
+            // v3.8.2 (APP1): ručno unet posao koji čeka dokumentaciju – svetlo zelena pozadina
+            else if (e.RowIndex >= 0 && tabJobs.Columns.Contains("Stanje") && Convert.ToString(tabJobs.Rows[e.RowIndex].Cells["Stanje"].Value).StartsWith("ručno unet", StringComparison.Ordinal))
+                e.CellStyle.BackColor = BojaRucnoUnetog;
             // v3.3.11 (K3): posao iz najave koji čeka dokumentaciju (NAJAVLJENO) – svetlo plava pozadina
             else if (e.RowIndex >= 0 && tabJobs.Columns.Contains("Stanje") && Convert.ToString(tabJobs.Rows[e.RowIndex].Cells["Stanje"].Value).StartsWith("iz najave", StringComparison.Ordinal))
                 e.CellStyle.BackColor = BojaNajavljenog;

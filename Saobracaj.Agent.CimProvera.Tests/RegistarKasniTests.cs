@@ -20,14 +20,14 @@ namespace Saobracaj.Agent.CimProvera.Tests
     /// Registar grešaka kasnog perioda (verzije 3.2–3.3.3, redovi R-L… bez automatskog testa): jedan test po redu registra. Test proverava ISPRAVNO
     /// ponašanje iz reda (ulaz → očekivano) – i za greške koje još nisu ispravljene ili čekaju odluku (takav test pada dok se greška ne ispravi).
     /// Pravila koja se izvršavaju samo nad bazom (UpisUBazu / ParoviPoslova sa SQL-om) proveravaju se do granice baze, pa su Inconclusive.
-    /// Originali mailova: kopija arhive (Testiranje\_Provera_3.4\ulaz_arhiva\UID_n.eml); bez fajla test je Inconclusive.
+    /// Originali mailova: arhiva servera (arhiva\INBOX\n.eml, samo čitanje); bez fajla test je Inconclusive.
     /// </summary>
     [TestClass]
     public class RegistarKasniTests
     {
         private static PravilaSkup pravila;
-        private const string Arhiva = @"C:\Users\Stefan\Desktop\Testiranje\_Provera_3.4\ulaz_arhiva\";
-        private const string Prilozi33 = @"C:\Users\Stefan\Desktop\Testiranje\_Provera_3.3\_prilozi\";
+        private static string Arhiva => Putanje.Arhiva;
+        private static readonly string Prilozi33 = Putanje.U(@"_Provera_3.3\_prilozi\");
 
         [ClassInitialize]
         public static void Init(TestContext _)
@@ -40,7 +40,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
 
         private static MimeMessage Mail(int uid)
         {
-            var f = Arhiva + "UID_" + uid + ".eml";
+            var f = Path.Combine(Arhiva, uid + ".eml");
             if (!File.Exists(f)) Assert.Inconclusive("Nema maila: " + f);
             return MimeMessage.Load(f);
         }
@@ -582,7 +582,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
         public void R_L601_A9_kucica_CIM_polje_obrasca_bez_laznog_R30_UID_3735()
         {
             // v3.6.0 (A9): CIM Koper – Zemun (PDF obrazac): CheckBox1 = Yes u kućici CIM, a slika strane nema izgled polja → R30 „polje CIM nije označeno“
-            var f = @"C:\Users\Stefan\Desktop\Testiranje\_Arhiva_350\v350g\deo_03474_03776\ulaz\UID_3735.eml";
+            var f = Putanje.Eml(3735);
             if (!File.Exists(f)) Assert.Inconclusive("Nema maila: " + f);
             var m = MimeMessage.Load(f);
             var i = Proveri(PriloziMaila(m, x => x.StartsWith("CIM_Koper", StringComparison.OrdinalIgnoreCase)), "priprema@kprevoz.co.rs", new DateTime(2026, 12, 15), m.Subject);

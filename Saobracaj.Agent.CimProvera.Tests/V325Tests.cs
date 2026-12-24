@@ -425,7 +425,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
         public void E1_PDF_obrazac_r57_samo_izabrane_vrednosti_polja()
         {
             // CUV 26VISU005.pdf (UID 1134): stavke padajuće liste („RAILLOG …“, „SŽ - Tovor …“, „MIR …“) su u tekstu strane ispod polja – ne čitaju se
-            var eml = @"C:\Users\Stefan\Desktop\Testiranje\_Provera_3.2\_ulaz_3.2.5_G2\UID_1134.eml";
+            var eml = Putanje.U(@"_Provera_3.2\_ulaz_3.2.5_G2\UID_1134.eml");
             if (!File.Exists(eml)) Assert.Inconclusive("Nema testnog maila: " + eml);
             var m = MimeMessage.Load(eml);
             var pdf = m.Attachments.OfType<MimePart>().First(a => (a.FileName ?? "").EndsWith(".pdf", StringComparison.OrdinalIgnoreCase));

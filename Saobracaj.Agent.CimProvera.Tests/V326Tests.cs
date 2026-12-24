@@ -20,7 +20,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
     public class V326Tests
     {
         private static readonly DateTimeOffset Mail27 = new DateTimeOffset(2026, 11, 27, 19, 30, 0, TimeSpan.Zero);
-        private const string UlazG2 = @"C:\Users\Stefan\Desktop\Testiranje\_Provera_3.2\_ulaz_3.2.6_G2\";
+        private static readonly string UlazG2 = Putanje.U(@"_Provera_3.2\_ulaz_3.2.6_G2\");
 
         // ------------------------------------------------------------------------------------------- A
 

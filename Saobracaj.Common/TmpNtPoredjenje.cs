@@ -17,6 +17,55 @@ namespace Saobracaj.Common.NT
         private static readonly HashSet<string> EU = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         { "AT","BE","BG","HR","CY","CZ","DK","EE","FI","FR","DE","GR","EL","HU","IE","IT","LV","LT","LU","MT","NL","PL","PT","RO","SK","SI","ES","SE" };
 
+        /// <summary>NT koji važi: sa MRN-om pre onog bez njega, pa najnoviji. v3.8.2 (BN2): NT sa neispravnim brojem jedinice ne važi kada je posle njega
+        /// stigao NT sa ispravnim („NOVI LRN (koristi ovaj)“, UID 4814 → 4963).</summary>
+        public static NtDokument GlavniNT(IEnumerable<NtDokument> dokumenti)
+        {
+            var nts = (dokumenti ?? Enumerable.Empty<NtDokument>()).Where(d => d != null && d.Vrsta == NtVrsta.NT).ToList();
+            var vaze = nts.Where(d => string.IsNullOrEmpty(d.JedinicaNeispravna)
+                || !nts.Any(x => !string.IsNullOrEmpty(x.Jedinica) && (x.Primljeno ?? DateTime.MinValue) > (d.Primljeno ?? DateTime.MinValue)));
+            return vaze.OrderByDescending(d => string.IsNullOrEmpty(d.MRN) ? 0 : 1).ThenByDescending(d => d.Primljeno ?? DateTime.MinValue).FirstOrDefault();
+        }
+
+        /// <summary>v3.8.2 (BN5): oznaka u Napomeni dokumenta MAIL – mail zamenjuje fakturu; iza „: “ stoje izričito povučeni brojevi.</summary>
+        public const string OznakaZamene = "zamena faktura";
+
+        /// <summary>
+        /// v3.8.2 (BN5, tačka 19): fakture koje je kasniji mail zamenio. Izričito povučen broj („SI26B01511 skloniti“) uvek; inače („right invoices“) samo faktura
+        /// starija od tog maila čiji broj nije ni na jednom EX-u ni na NT-u, dok je bar jedna faktura iz tog maila na njima.
+        /// </summary>
+        public static HashSet<NtDokument> Zamenjene(List<NtDokument> svi, NtDokument nt)
+        {
+            var rez = new HashSet<NtDokument>();
+            var fakture = svi.Where(d => d.Vrsta == NtVrsta.Faktura && !string.IsNullOrEmpty(d.Broj)).ToList();
+            var naIspravama = new HashSet<string>(svi.Where(d => d.Vrsta == NtVrsta.EX).SelectMany(d => d.Fakture).Concat(nt == null ? new List<string>() : nt.Fakture).Select(Norm).Where(x => x.Length > 0));
+            foreach (var m in svi.Where(d => d.Vrsta == NtVrsta.Mail && (d.Napomena ?? "").Contains(OznakaZamene)))
+            {
+                var iza = m.Napomena.Substring(m.Napomena.IndexOf(OznakaZamene, StringComparison.Ordinal) + OznakaZamene.Length);
+                if (iza.StartsWith(": ", StringComparison.Ordinal))
+                {
+                    var povucene = new HashSet<string>(iza.Substring(2).Split(',').Select(Norm).Where(x => x.Length > 0));
+                    foreach (var f in fakture.Where(x => povucene.Contains(Norm(x.Broj)))) rez.Add(f);
+                    continue;
+                }
+                var izMaila = fakture.Where(f => f.UID.HasValue ? f.UID == m.UID : f.MessageID != null && f.MessageID == m.MessageID).ToList();
+                var prave = new HashSet<string>(izMaila.Select(f => Norm(f.Broj)));
+                if (prave.Count == 0) continue;
+                if (naIspravama.Count == 0)
+                {
+                    // EX bez pročitanih brojeva faktura (sken, UID 3078): dokaz je masa – neto faktura iz tog maila = neto ili bruto svih EX-a
+                    var neto = Zbir(izMaila.GroupBy(f => Norm(f.Broj)).Select(g => g.First().Neto));
+                    var ex = svi.Where(d => d.Vrsta == NtVrsta.EX).GroupBy(d => d.MRN ?? d.HashFajla ?? "").Select(g => g.First()).ToList();
+                    var en = Zbir(ex.Select(d => d.Neto)); var eb = Zbir(ex.Select(d => d.Bruto));
+                    if (!neto.HasValue || !(en.HasValue && Math.Abs(en.Value - neto.Value) <= 1m || eb.HasValue && Math.Abs(eb.Value - neto.Value) <= 1m)) continue;
+                }
+                else if (!prave.Any(naIspravama.Contains)) continue;
+                foreach (var f in fakture)
+                    if (!prave.Contains(Norm(f.Broj)) && !naIspravama.Contains(Norm(f.Broj)) && (f.Primljeno ?? DateTime.MinValue) < (m.Primljeno ?? DateTime.MinValue)) rez.Add(f);
+            }
+            return rez;
+        }
+
         public static NtRezultat Uporedi(IEnumerable<NtDokument> dokumenti, NtPragovi pragovi = null)
         {
             pragovi = pragovi ?? new NtPragovi();
@@ -29,7 +78,13 @@ namespace Saobracaj.Common.NT
             var fakture = new List<NtDokument>();
             foreach (var f in svi.Where(d => d.Vrsta == NtVrsta.Faktura))
                 if (string.IsNullOrEmpty(f.Broj) || !fakture.Any(x => Norm(x.Broj) == Norm(f.Broj))) fakture.Add(f);
-            var nt = svi.Where(d => d.Vrsta == NtVrsta.NT).OrderByDescending(d => string.IsNullOrEmpty(d.MRN) ? 0 : 1).ThenByDescending(d => d.Primljeno ?? DateTime.MinValue).FirstOrDefault();
+            var nt = GlavniNT(svi);
+            var zamenjene = Zamenjene(svi, nt);
+            foreach (var f in fakture.Where(zamenjene.Contains).ToList())
+            {
+                fakture.Remove(f);
+                if (!(f.Napomena ?? "").Contains("zamenjena")) f.Napomena = (string.IsNullOrEmpty(f.Napomena) ? "" : f.Napomena + "; ") + "zamenjena";
+            }
             var tcd = svi.FirstOrDefault(d => d.Vrsta == NtVrsta.TCD);
             var lade = svi.Where(d => d.Vrsta == NtVrsta.Ladeliste).ToList();
             var otpr = svi.Where(d => d.Vrsta == NtVrsta.Otpremnica || d.Vrsta == NtVrsta.CMR).ToList();
@@ -37,6 +92,12 @@ namespace Saobracaj.Common.NT
 
             int rb = 0;
             Action<NtRed> dodaj = r => { r.RB = ++rb; rez.Redovi.Add(r); };
+
+            foreach (var b in zamenjene.Select(f => f.Broj).Distinct())
+            {
+                var f = zamenjene.First(x => x.Broj == b);
+                dodaj(new NtRed { Grupa = "Faktura " + b, Podatak = "Zamenjena faktura", Faktura = b, Ocena = NtOcena.SIVO, Razlog = "zamenjena kasnijim mailom – ne poredi se i ne ulazi u zbir", DokFaktura = f, StranaFaktura = f.StranaOd });
+            }
 
             // ---------- 1. uparivanje faktura ↔ EX ----------
             var grupaEx = new Dictionary<NtDokument, List<NtDokument>>();
@@ -206,7 +267,14 @@ namespace Saobracaj.Common.NT
             {
                 var m = mail.FirstOrDefault(x => !string.IsNullOrEmpty(x.Jedinica));
                 var r = new NtRed { Grupa = P, Podatak = "Tovarna jedinica", Faktura = m == null ? "" : "mail: " + m.Jedinica, NT = nt?.Jedinica, DokNT = nt, StranaNT = nt?.StranaZa("Jedinica") };
-                Jednako(r, m?.Jedinica, nt?.Jedinica, m != null, nt != null && nt.Pouzdan, "mail", "NT");
+                // v3.8.2 (BN2): broj koji postoji, a ne prolazi kontrolnu cifru, nikad nije „nema u NT“
+                if (nt != null && string.IsNullOrEmpty(nt.Jedinica) && !string.IsNullOrEmpty(nt.JedinicaNeispravna))
+                {
+                    r.NT = nt.JedinicaNeispravna;
+                    r.Ocena = m != null && nt.Pouzdan ? NtOcena.CRVENO : NtOcena.ZUTO;
+                    r.Razlog = (m != null ? "mail " + m.Jedinica + ", " : "") + "NT " + nt.JedinicaNeispravna + " (kontrolna cifra ne prolazi" + (nt.Pouzdan ? ")" : "; " + NEPOUZDANO + ")");
+                }
+                else Jednako(r, m?.Jedinica, nt?.Jedinica, m != null, nt != null && nt.Pouzdan, "mail", "NT");
                 dodaj(r);
             }
             // Odredišna ispostava: mail ↔ NT 17 05
@@ -459,9 +527,17 @@ namespace Saobracaj.Common.NT
         public static double SlicnostNaziva(string a, string b)
         {
             var ta = Reci(a); var tb = Reci(b);
+            // v3.8.2 (BN4, tačka 27): „MOTO-PLAST“ = „MOTOPLAST“ – dve susedne reči jednog naziva su jedna reč drugog
+            ta = Spoji(ta, tb); tb = Spoji(tb, ta);
             if (ta.Count == 0 || tb.Count == 0) return 0;
             int pog = ta.Count(x => tb.Any(y => IstaRec(x, y)));
             return (double)pog / Math.Min(ta.Count, tb.Count);
+        }
+        private static List<string> Spoji(List<string> a, List<string> b)
+        {
+            for (int i = 0; i + 1 < a.Count; i++)
+                if (b.Contains(a[i] + a[i + 1]) && !b.Contains(a[i])) return a.Take(i).Concat(new[] { a[i] + a[i + 1] }).Concat(a.Skip(i + 2)).ToList();
+            return a;
         }
         private static List<string> Reci(string s)
         {

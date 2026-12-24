@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 using System.Text.RegularExpressions;
 using Newtonsoft.Json;
+using Saobracaj.Agent.CimProvera.Citanje;
 using Saobracaj.Agent.CimProvera.Model;
 using Saobracaj.Agent.CimProvera.Pravila;
 using Saobracaj.Agent.CimProvera.Prilozi;
@@ -64,6 +65,9 @@ namespace Saobracaj.Agent.CimProvera.Baza
         [JsonProperty("r8")] public string Ref = "";
         /// <summary>v3.3.13 (D6, R-L430): sirova r8 (sa razdvajačima) – „KP 1/26“ i „KP 12/6“ imaju isti <see cref="Ref"/>, a nisu ista referenca.</summary>
         [JsonProperty("r8s", NullValueHandling = NullValueHandling.Ignore)] public string RefSirova;
+        /// <summary>v3.8.2 (B16, voz 306): krajnja stanica lista (odlazak: uputna, dolazak: otpravna) – ispravljen list istog voza ne menja stanicu posla (A4),
+        /// a najava za ispravljenu relaciju mora da nađe taj posao.</summary>
+        [JsonProperty("ks", NullValueHandling = NullValueHandling.Ignore)] public int? KrajnjaStanica;
         /// <summary>v3.2 (tačka 2): grupa po smeru – 1 dolazak (i tranzit/domaći), 2 odlazak; 0 = stari zapis (prazna → 2, inače 1).</summary>
         [JsonProperty("sm")] public int Smer;
         /// <summary>v3.2: DOLAZAK, ODLAZAK, TRANZIT, DOMACI.</summary>
@@ -99,6 +103,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
             string S(string k) => p.V.TryGetValue(k, out var v) ? v as string ?? "" : "";
             var z = new ZapisTl
             {
+                KrajnjaStanica = p.V.TryGetValue(p.Smer == 2 ? "UputnaID" : "OtpravnaID", out var ks) ? ks as int? : null,
                 Kljuc = l.KljucTl, Obrazac = p.Obrazac, Prazna = p.Prazna, Nhm4 = p.Nhm4, NhmId = p.V.TryGetValue("NHM1", out var n) ? n as int? : null, OstaliNhm = p.OstaliNhm,
                 BrojKola = l.BrojKola, Neto = p.NetoKg, Tara = p.TaraKg, Bruto = p.BrutoKg, Om = S("OMBroj1"), Rid = S("RIDBroj1"), Kola = p.Kola.ToList(),
                 Ref = UpisUBazu.NormOznaka(S("Referenca")),
@@ -808,7 +813,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
             if (ser.Length == 0) ser = g.Select(z => z.Serija ?? "").FirstOrDefault(x => x.Length > 0) ?? "";
             p.Postavi("SerijaKola" + s, ser.Length == 0 ? null : ser, "iz brojeva kola (UIC 438)", "r18", ser.Length > 0 ? 80 : 0);
             // v3.3.7 (1.1.6, K-RID): agent ne piše OMBroj
-            var rid = g.Select(z => z.Rid).FirstOrDefault(x => x.Length > 0);
+            var rid = SpojiRid(g.Select(z => z.Rid));   // v3.8.2 (B14, 5813): 23/1077 i 23/1965
             p.Postavi("RIDBroj" + s, rid, rid ?? "", "r7", rid != null ? 80 : 0);
             p.V["Duzina" + s] = null;
         }
@@ -1442,7 +1447,10 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
             { id = par.id; parGrupa = true; opisPara = par.opis; veza = "grupa " + smer + " vezana uz posao " + par.id + ": " + par.opis; }
             // v3.3.0 (A4, UID 1647 → posao 2299): veza koja nije isti ključ lista (dosije, verzija, znaci) ne sme da prepiše stanice grupe koja već postoji –
             // druge stanice znače drugi tovarni list: list se ne upisuje u taj posao (INTERNO „drugi tovarni list?“) i ide kao nov posao
-            if (id.HasValue && !parGrupa && !JakaVeza(veza) && !noviPosloviMaila.Contains(id.Value) && DrugeStanice(id.Value, glavni0, smer, !veza.StartsWith("ključ", StringComparison.Ordinal)) is string drugeSt)
+            // v3.8.2 (B16, voz 306: CIM_306_1 → Venezia, 23.12. isti dan ispravljen CIM_306_2 → Poggio Rusco otvorio drugi posao istog voza): ispravljen
+            // list istog voza (≤ 2 dana) ostaje u svom poslu; stanica posla se ne menja (invarijanta A4 – menja je CIT 7 ili ručni unos), INTERNO niže
+            if (id.HasValue && !parGrupa && !JakaVeza(veza) && !noviPosloviMaila.Contains(id.Value) && !IspravkaIstogVoza(id.Value, glavni0, smer, m)
+                && DrugeStanice(id.Value, glavni0, smer, !veza.StartsWith("ključ", StringComparison.Ordinal)) is string drugeSt)
             {
                 ishod.Interno.Add("Posao " + id + ": " + string.Join(", ", voz.Listovi.Select(x => x.Oznaka)) + " nosi druge stanice (" + drugeSt + ") – drugi tovarni list? Nije upisan u posao " + id
                                   + " (veza je bila: " + veza + "); stanice posla menja samo CIT 7 ili ručni unos.");
@@ -1502,7 +1510,7 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
                     ishod.Interno.Add("Tovarni list " + glavni0.Oznaka + ": isti identitet voza kao posao " + idI + ", ali druge stanice (" + drugeI + ") – nov posao, proveriti (v3.7.0 C1).");
                 else { id = idI; veza = "isti identitet voza kao posao " + idI + " (v3.7.0 C1)"; }
             }
-            if (!izNajave && id.HasValue && PosaoIzNajave && !parGrupa && Skalar("SELECT COUNT(*) FROM planiranje.tmpJobs WHERE ID = @j AND StanjeGrupe" + smer + " = @s AND Napomena LIKE @n", "@j", id.Value, "@s", StanjeNajavljeno, "@n", "%" + NapomenaIzNajave + "%") is int nNaj && nNaj > 0)
+            if (!izNajave && id.HasValue && PosaoIzNajave && !parGrupa && Skalar("SELECT COUNT(*) FROM planiranje.tmpJobs WHERE ID = @j AND StanjeGrupe" + smer + " = @s AND (" + UslovCekaDokumentaciju("Napomena") + " OR " + UslovRucniKljuc + ")", "@j", id.Value, "@s", StanjeNajavljeno) is int nNaj && nNaj > 0)
                 Istorija(id.Value, null, "StanjeGrupe" + smer, StanjeNajavljeno, "STIGLA", glavni0.DokId, "DOGADJAJ", PodaciPosla.Skrati("NAJAVA → dokument " + glavni0.Oznaka + " (UID " + m.Uid + ", " + veza + ")", 400));
             var povratak = false;   // v3.2: povratak praznih je grupa 2 (odlazak) – zaglavlje se ne gazi kroz parGrupa
             if (veza.Length > 0 && !veza.StartsWith("ključ", StringComparison.Ordinal)) ishod.Napomene.Add(voz.Listovi.Count + " tovarnih listova → posao " + id + " (" + veza + ")");
@@ -1832,6 +1840,35 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
         /// lista sa prvobitnom stanicom ostaje isti list); Bor 55 = Bor teretna 56.</param>
         /// <summary>v3.3.13 (B2): stanica postavljena rezervnim izvorom (r4 grad primaoca, r57 prevozni put) – r10/r12 je nisu dale.</summary>
         internal static bool RezervniIzvorStanice(string rubrika) => (rubrika ?? "").StartsWith("r4 (grad primaoca", StringComparison.Ordinal) || (rubrika ?? "").StartsWith("r57 (prevozni put", StringComparison.Ordinal);
+
+        /// <summary>v3.8.2 (B12/B14): spisak je samo deo teretnice – više od petine njegovog broja kola na teretnici nije na njemu.</summary>
+        internal static bool DeoTeretnice(int kolaSpiska, int kolaVanSpiska) => kolaVanSpiska * 5 > kolaSpiska;
+
+        /// <summary>
+        /// v3.8.2 (B16, voz 306): ispravljen tovarni list istog voza – ista oznaka voza (Referenca), ista Stanica2, ista strana Stanice2 (odlazak: otpravna, dolazak:
+        /// uputna), a grupa posla već ima tovarni list primljen najviše 2 dana ranije (nit nije uslov: ispravka stiže i kao nov mail). Oznaka spojenog posla je i
+        /// Referenca posla koji mu je pripojen za istu grupu (306F pripojen poslu 281E). Razlikuje se samo krajnja stanica (uputna odlaska / otpravna dolaska).
+        /// </summary>
+        private bool IspravkaIstogVoza(int jobId, ListPosla l, int smer, MailZaUpis m)
+        {
+            var r = Red("SELECT OtpravnaID, UputnaID, Stanica2ID, Referenca FROM planiranje.tmpJobs WHERE ID = @id", "@id", jobId);
+            if (r == null) return false;
+            int? L(string k) => l.P.V.TryGetValue(k, out var v) ? v as int? : null;
+            var nasa = OznakaIzReference(L0(l));
+            if (nasa == null) return false;
+            var oznake = new List<string> { r["Referenca"] as string };
+            if (ImaKolonu("tmpJobs", "PripojenPoslu"))
+                oznake.AddRange(Kolona("SELECT ISNULL(Referenca, '') FROM planiranje.tmpJobs WHERE PripojenPoslu = @j AND StanjeGrupe" + (smer == 2 ? 2 : 1) + " = 'PRIPOJEN'", "@j", jobId));
+            if (!oznake.Select(OznakaIzReference).Any(o => o != null && OceneIdentiteta.Norm(o) == OceneIdentiteta.Norm(nasa))) return false;
+            if (!(L("Stanica2ID") is int s2) || !(r["Stanica2ID"] is int p2) || Cvor(s2) != Cvor(p2)) return false;
+            var blizu = smer == 2 ? "OtpravnaID" : "UputnaID";
+            // u spojenom poslu OtpravnaID / UputnaID pripadaju i drugoj grupi (otpravna dolaska) – tada se poredi sa Stanicom2
+            if (L(blizu) is int b1 && Cvor(b1) != Cvor(p2) && !(r[blizu] is int b2 && Cvor(b1) == Cvor(b2))) return false;
+            return Kolona("SELECT ISNULL(Naslov, '') FROM planiranje.tmpDokument WHERE JobID = @j AND TipDokumenta IN ('CIM', 'CUV') AND ISNULL(Grupa, @g) = @g AND Primljeno BETWEEN DATEADD(day, -2, @p) AND @p",
+                          "@j", jobId, "@g", (byte)smer, "@p", m.Primljeno).Any();
+        }
+
+        private static string L0(ListPosla l) => l.P.V.TryGetValue("Referenca", out var v) ? v as string : null;
 
         private string DrugeStanice(int jobId, ListPosla l, int smer, bool slabKljuc = false)
         {
@@ -2601,6 +2638,7 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
                 var put = Regex.Replace(iz.Vrednost, @"\s+", " ").Trim();
                 redovi.Add("Box " + iz.Rubrika + " (prevozni put): " + (put.Length > 160 ? put.Substring(0, 157) + "…" : put));
             }
+            PrevozniciIGranicaCit7(j, z, stari, p, samoKolone, redovi, grupaC7, obeGrupeC7, c7Ocr, izvor, c7.Fajl, ishod);
             var prim = z.Izmene.Where(x => x.Rubrika == "4").Select(x => x.Vrednost).FirstOrDefault(x => !string.IsNullOrWhiteSpace(x));
             // v3.1 (3.0.6 tačka 4.14, UID 031): samo naziv i adresa primaoca – bez natpisa obrasca CIT 7 i OCR šuma
             prim = NazivIAdresa(prim);
@@ -2622,8 +2660,68 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
             finally { izvorUpisa = null; }
             if (promene.Count == 0 && napomena != null) Izvrsi("UPDATE planiranje.tmpJobs SET Napomena = @n WHERE ID = @j", "@n", napomena, "@j", j);
             if (redovi.Count > 0 || promene.Count > 0) ishod.IzmenjenihPoslova++;
+            // v3.8.2 (B16, 4835: posle CIT 7 stanice posla nove, a teretnica i stavke stare): aktivne teretnice posla uzimaju stanice posla
+            foreach (var tC7 in Kolona("SELECT CAST(ID AS varchar(12)) FROM planiranje.tmpTeretnica WHERE JobID = @j" + (ImaZamenjena() ? " AND ISNULL(Zamenjena, 0) = 0" : ""), "@j", j).Select(int.Parse).ToList()) StaniceTeretnice(j, tC7);
+            // v3.8.2 (B16, 7951): izmena koju agent nije primenio nikad nije tiho „bez izmena“
+            if (NeprimenjenoCit7(z) is string neprim)
+                ishod.Interno.Add("Posao " + j + " – " + izvor + ": izmene koje agent nije primenio: " + neprim + "; uneti ručno.");
             ishod.Napomene.Add("CIT 7 → posao " + j + (redovi.Count > 0 ? ": " + string.Join("; ", redovi) : " (bez izmena)"));
             return promenjenaStanica2 != null && promene.Contains("Stanica2ID") ? promenjenaStanica2 : null;
+        }
+
+        /// <summary>v3.8.2 (B16): rubrike CIT 7 koje agent ne primenjuje (ili CIT 7 bez ijedne prepoznate izmene) – tekst za INTERNO, inače null.</summary>
+        internal static string NeprimenjenoCit7(Cit7Zahtev z)
+        {
+            string Kratko(string t) { t = Regex.Replace(t ?? "", @"\s+", " ").Trim(); return t.Length > 160 ? t.Substring(0, 157) + "…" : t; }
+            var poznate = new HashSet<string> { "4", "10", "12", "13", "25", "50", "57" };
+            var ost = z.Izmene.Where(x => !poznate.Contains(x.Rubrika)).Select(x => "Box " + x.Rubrika + ": " + Kratko(x.Vrednost)).ToList();
+            if (z.Izmene.Count == 0 && Kratko(z.Napomene).Length > 0 && !Regex.IsMatch(z.Napomene, @"(?i)detached|otka[čc]en|abgeh[äa]ngt|ausgesetzt|isklju[čc]en|uncoupled")) ost.Add("napomena: " + Kratko(z.Napomene));
+            return ost.Count > 0 ? string.Join("; ", ost) : null;
+        }
+
+        /// <summary>
+        /// v3.8.2 (B16): prevoznici i granica iz CIT 7. Lanac r57 / r13 → dolazak: PreuzimaOdID (pre KP), odlazak: PredajeOperateruID (posle KP), tranzit oba.
+        /// Prelaz iz r13 / r50 → Stanica1 dolaska, Stanica3 odlaska. r13 i r57 koji daju različitog prevoznika, nepoznata grupa ili nesiguran partner → samo INTERNO.
+        /// </summary>
+        private void PrevozniciIGranicaCit7(int j, Cit7Zahtev z, IDictionary<string, object> stari, PodaciPosla p, HashSet<string> samoKolone, List<string> redovi,
+                                            int grupa, bool obeGrupe, bool ocr, string izvor, string fajl, IshodUpisa ishod)
+        {
+            string Rub(string r) => string.Join("\n", z.Izmene.Where(x => x.Rubrika == r && !string.IsNullOrWhiteSpace(x.Vrednost)).Select(x => x.Vrednost));
+            string r13 = Rub("13"), r50 = Rub("50"), r57 = Rub("57");
+            if (r13.Length + r50.Length + r57.Length == 0) return;
+            void Interno(string t) => ishod.Interno.Add("Posao " + j + " – " + izvor + " (izmena ugovora o prevozu): " + t + "; proveriti.");
+            var tranzit = !obeGrupe && stari["VrstaPosla"] as string == "TRANZIT";
+            var l57 = Cit7Prevoznici.Lanac(r57); var l13 = Cit7Prevoznici.Lanac(r13);
+            if (l57.Count > 0) redovi.Add("Box 57 (prevoznici): " + string.Join(", ", l57));
+            if (grupa == 0 && !tranzit)
+            {
+                Interno("prevoznici/granica (" + Regex.Replace(string.Join("; ", new[] { r13, r50, r57 }.Where(x => x.Length > 0)), @"\s+", " ") + ") nisu upisani – nije poznato na koju se grupu posla odnosi");
+                return;
+            }
+            void Prevoznik(bool posle)
+            {
+                var a = Cit7Prevoznici.SusedKp(l57, posle); var b = Cit7Prevoznici.SusedKp(l13, posle);
+                var x = a ?? b;
+                if (x == null || x.Uic == "3212") return;
+                var kol = posle ? "PredajeOperateruID" : "PreuzimaOdID";
+                var opis = posle ? "prevoznik kome KP predaje voz" : "prevoznik od koga KP preuzima voz";
+                if (a != null && b != null && a.Uic != b.Uic) { Interno(opis + " nije isti u Box 57 (" + a + ") i Box 13 (" + b + ") – nije menjan"); return; }
+                if (tranzit && !l57.Concat(l13).Any(y => y.Uic == "3212")) { Interno(opis + ": KP (3212) nije u novom lancu prevoznika (" + string.Join(", ", l57.Count > 0 ? l57 : l13) + ") – nije menjan"); return; }
+                var pg = pk.Partner(x.Naziv, x.Uic, null, "prevoznik");
+                if (pg?.Id == null || pg.Pouzdanost < (ocr ? 90 : 80)) { Interno("novi " + opis + " „" + x + "“ nije sigurno nađen u Partnerji – nije upisan"); return; }
+                p.Postavi(kol, pg, "CIT 7 " + (a != null ? "r57" : "r13") + ": " + x, fajl); samoKolone.Add(kol);
+                redovi.Add(opis + ": " + x);
+            }
+            if (tranzit) { Prevoznik(false); Prevoznik(true); }
+            else Prevoznik(grupa == 2);
+            // prelaz: samo iz izričito navedenog mesta u r13 / r50 (bez izvođenja iz zemlje)
+            var put = new[] { r50, r13 }.Where(x => x.Length > 0).Select(x => Cit7Prevoznici.NovaVrednost(x) ?? "").Where(x => x.Length > 0).ToArray();
+            if (put.Length == 0) return;
+            var granice = put.SelectMany(t => PosaoIzDokumenata.GraniceRedomPuta(pk, t)).Where(g => g?.Id != null).GroupBy(g => g.Id.Value).Select(g => g.First()).ToList();
+            if (granice.Count == 0) return;
+            if (tranzit || granice.Count > 1) { Interno("prevozni put navodi prelaz " + string.Join(", ", granice.Select(g => pk.NazivStanice(g.Id.Value))) + (tranzit ? " (tranzit – ulaz ili izlaz nije jednoznačan)" : " (više prelaza)") + " – granica nije menjana"); return; }
+            var kolG = grupa == 2 ? "Stanica3ID" : "Stanica1ID";
+            p.Postavi(kolG, granice[0], "CIT 7 r13/r50 (prelaz)", fajl); samoKolone.Add(kolG);
         }
 
         // ------------------------------------------------------------------------------------------- ponovljeni mail (5.7)
@@ -2942,6 +3040,24 @@ WHERE t.ID IN (@a, @b) AND d.TipDokumenta IN ('cim', 'cuv', 'kopija_lista')", "@
             return z1 == z2 ? 0 : z1 > z2 ? 1 : 2;
         }
 
+        /// <summary>
+        /// v3.8.2 (B16, UID 4847 → 4835: „CIT-23 for the train no. 306 Rimski Šančevi-Poggio Rusco“ upisan kao grupa 1 i zamenio spisak dolaska): smer spiska iz
+        /// njegovih stanica – strana otpravna i srpska uputna = 1 (dolazak), srpska otpravna i strana uputna = 2 (odlazak), inače 0.
+        /// </summary>
+        private int SmerSpiska(SpisakKola s) => s == null ? 0 : SmerPoDrzavama(DrzavaTeksta(s.OtpravnaTekst), DrzavaTeksta(s.UputnaTekst));
+
+        /// <summary>true = stanica u Srbiji, false = strana, null = nije poznato. Čista funkcija smera.</summary>
+        internal static int SmerPoDrzavama(bool? otpravnaSrb, bool? uputnaSrb) =>
+            otpravnaSrb == false && uputnaSrb == true ? 1 : otpravnaSrb == true && uputnaSrb == false ? 2 : 0;
+
+        private bool? DrzavaTeksta(string t)
+        {
+            if (string.IsNullOrWhiteSpace(t)) return null;
+            var m = Regex.Match(t, @"(?<!\d)(\d{2})[\s\-]?\d{5}[\s\-]?\d?(?!\d)");
+            if (m.Success && RicsKodovi.DrzavaUic(m.Groups[1].Value) is string dz) return dz == "RS";
+            return pk?.Stanica(t) is Pogodak st && st.Id.HasValue && st.Pouzdanost >= 88 && pk.DrzavaStanice(st.Id.Value) is string ds && ds.Length > 0 ? ds == "SRB" : (bool?)null;
+        }
+
         /// <summary>v3.4.0 (A2, R-L504): teretnica pripada drugom poslu (JobID poznat i različit) – posao maila iz nje ne preuzima grupu ni mase.</summary>
         internal static bool TeretnicaDrugogPosla(int? jobTeretnice, int jobId) => jobTeretnice.HasValue && jobTeretnice.Value != jobId;
 
@@ -2961,6 +3077,7 @@ WHERE t.ID IN (@a, @b) AND d.TipDokumenta IN ('cim', 'cuv', 'kopija_lista')", "@
                 return;
             }
             var s = new SpisakKola();
+            var smerSp = SmerSpiska(izvorni);   // v3.8.2 (B16)
             var izvorDuzine = Skalar("SELECT Rubrika FROM planiranje.tmpJobsPolje WHERE TeretnicaID = @t AND Kolona = 'Duzina'", "@t", tid) as string == "istorija" ? "istorija" : "spisak";
             List<KolaNaSpisku> Stavke(int t)
             {
@@ -2998,7 +3115,7 @@ WHERE t.ID IN (@a, @b) AND d.TipDokumenta IN ('cim', 'cuv', 'kopija_lista')", "@
                 // v3.2.4 (I, 1692 005NISBAR26: dva aktivna spiska istih 18 kola): isti skup kola u istoj grupi je nova verzija istog spiska i kada je
                 // roba (NHM) na jednom spisku pročitana drugačije ili je nema – stari spisak se označava kao zamenjen
                 // v3.3.4 (B5, 2603/2604): nova teretnica još nema grupu – kada je grupa listova ovog maila poznata, ona važi (spisak odlaska istih kola ne zamenjuje spisak dolaska)
-                var gMaila = grupaDokumenata.TryGetValue(jobId, out var gmz) && gmz > 0 ? gmz : 0;
+                var gMaila = grupaDokumenata.TryGetValue(jobId, out var gmz) && gmz > 0 ? gmz : smerSp;
                 var istaGrupaTeretnice = Skalar("SELECT CASE WHEN ISNULL(a.Grupa, @gm) = ISNULL(b.Grupa, 0) OR (ISNULL(a.Grupa, @gm) = 0) OR b.Grupa IS NULL THEN 1 ELSE 0 END FROM planiranje.tmpTeretnica a, planiranje.tmpTeretnica b WHERE a.ID = @a AND b.ID = @b", "@a", tid, "@b", t, "@gm", gMaila) is int ig && ig == 1;
                 // (krug J, Zmajevo 1710: ista 27 kola dolaze natovarena – soja, grupa 1 – i vraćaju se prazna – CIT 23, grupa 2): spisak praznih i spisak
                 // natovarenih kola nisu verzije istog spiska – pravilo važi samo kada su oba natovarena ili oba prazna
@@ -3048,7 +3165,9 @@ WHERE t.ID IN (@a, @b) AND d.TipDokumenta IN ('cim', 'cuv', 'kopija_lista')", "@
             // v3.3.11 (D3, 1.1.2): teretnica dopunjena delom voza bez mase – neto 0 natovarenih kola uz kola sa netom je „nije poznat“; spisak tada nije potpun
             // i mase posla idu iz r25 ili reda „Ukupno“, ne zbir dela kola
             NetoNulaNijePoznat(s.Kola, nulaUpisana);
-            if (izvorni != null && drugiSpiskovi == 0) { s.UkupnoTaraKg = izvorni.UkupnoTaraKg; s.UkupnoNetoKg = izvorni.UkupnoNetoKg; s.UkupnoBrutoKg = izvorni.UkupnoBrutoKg; }
+            // v3.8.2 (B12/B14): red „Ukupno“ je zbir samo svog spiska – teretnica sastavljena od više spiskova (9431 + 9432: 15 + 14 kola) se sa njim ne poredi
+            var vanIzvornog = izvorni == null ? 0 : s.Kola.Count(k => !izvorni.Kola.Any(x => BrojKolaUic.Cifre(x.Broj) == BrojKolaUic.Cifre(k.Broj)));
+            if (izvorni != null && drugiSpiskovi == 0 && !DeoTeretnice(izvorni.Kola.Count, vanIzvornog)) { s.UkupnoTaraKg = izvorni.UkupnoTaraKg; s.UkupnoNetoKg = izvorni.UkupnoNetoKg; s.UkupnoBrutoKg = izvorni.UkupnoBrutoKg; }
             if (izvorni != null) { s.NetoRobeKg = izvorni.NetoRobeKg; s.DuzinaVozaM = izvorni.DuzinaVozaM; s.PrelazniPut = izvorni.PrelazniPut; s.Prevoznici = izvorni.Prevoznici; s.NhmJedinica = izvorni.NhmJedinica; }
             var p = PosaoIzDokumenata.IzSpiska(s, pk, NhmZaKola(jobId, s.Kola.Select(k => k.Broj)), "");
             // v3.2.4 (A2): INTERNO sa spiska („spisak bez neto mase – verovatno pre utovara“)
@@ -3079,6 +3198,8 @@ WHERE t.ID IN (@a, @b) AND d.TipDokumenta IN ('cim', 'cuv', 'kopija_lista')", "@
             var stanje2 = ImaKolonu("tmpJobs", "StanjeGrupe2") ? Skalar("SELECT StanjeGrupe2 FROM planiranje.tmpJobs WHERE ID = @j", "@j", jobId) as string : null;
             var samoGrupa1 = SamoGrupa1Spiska(gr[0].Count, gr[0].Count(z => z.VrstaLista == "TRANZIT" || z.VrstaLista == "DOMACI"), gr[1].Count, stanje2, ranija);
             if (samoGrupa1) grupa = 1;
+            // v3.8.2 (B16): smer sa samog spiska (otpravna / uputna) ima prednost nad preklapanjem kola – odlazak istih kola nije dolazak
+            else if (smerSp > 0 && ranija == 0 && !grupaDokumenata.ContainsKey(jobId) && gr[0].All(z => z.VrstaLista != "TRANZIT" && z.VrstaLista != "DOMACI")) grupa = smerSp;
             else if (prazanSpisak && g1Pun) grupa = 2;
             else if (punSpisak && g1Prazan) grupa = 2;
             // v3.3.4 (B5): ista kola u obe grupe (dolazak i odlazak istih kola, 2603/2604) – grupa voza ovog maila odlučuje

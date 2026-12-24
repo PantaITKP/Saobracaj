@@ -16,7 +16,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
     [TestClass]
     public class V340DogadjajiTests
     {
-        private const string Skup = @"C:\Users\Stefan\Desktop\Testiranje\_ZlatniSkup\ulaz\";
+        private static readonly string Skup = Putanje.U(@"_ZlatniSkup\ulaz\");
         private const string Arhiva = @"S:\Agenti\CimProvera\arhiva\INBOX\";
 
         /// <summary>Stvarni mail: zlatni skup (UID_n.eml), inače arhiva servera (samo čitanje); bez fajla – Inconclusive.</summary>

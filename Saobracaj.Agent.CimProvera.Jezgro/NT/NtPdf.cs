@@ -241,6 +241,14 @@ namespace Saobracaj.Agent.CimProvera.NT
             return null;
         }
 
+        /// <summary>v3.8.2 (BN2): broj u obliku tovarne jedinice koji ne prolazi kontrolnu cifru; null kada u tekstu ima ispravne jedinice ili takvog broja nema.</summary>
+        public static string JedinicaNeispravna(string s)
+        {
+            if (Jedinica(s) != null) return null;
+            var m = JedinicaRegex.Match((s ?? "").ToUpperInvariant());
+            return m.Success ? m.Groups[1].Value + m.Groups[2].Value + m.Groups[3].Value : null;
+        }
+
         /// <summary>Šifra carinske ispostave: 2 slova + 6 znakova (RS: 6 cifara).</summary>
         public static readonly Regex IspostavaRegex = new Regex(@"\b([A-Z]{2})\s?(\d{6})\b", RegexOptions.Compiled);
 

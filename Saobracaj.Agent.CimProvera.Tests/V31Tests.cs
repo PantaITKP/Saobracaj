@@ -408,7 +408,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
         // ------------------------------------------------------------------ regresija iz sačuvanih radnih prostora (bez ličnih podataka u repou)
 
         internal static string Sacuvano(string prostor) =>
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Testiranje", "_Sacuvano_iz_radionice", prostor);
+            Path.Combine(Putanje.Koren, "_Sacuvano_iz_radionice", prostor);
 
         [TestMethod]
         public void Xlsm_skriveni_listovi_se_ne_citaju_4_2()

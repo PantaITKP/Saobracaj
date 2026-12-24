@@ -136,6 +136,18 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             + "- \"citat_vrste\": the title or printed words on the page that show this, copied exactly as written (empty if there are none).\n"
             + "Use \"vrsta\":\"ostalo\" for anything that is not the front side of a CIM consignment note, CUV wagon note or CIT 23 wagon list.";
 
+        /// <summary>
+        /// v3.8.2 (A2, N72, odluka korisnika 24.12.): brzo razvrstavanje fotografije koja se ne čita (mail već ima list i spisak) – samo vrsta, bez rubrika.
+        /// </summary>
+        internal const string SistemFotografija = "You see ONE photo attached to an e-mail about a freight train in Serbia. Decide only WHAT it shows. Do not read the fields.\n"
+            + "Return ONLY a JSON object, no other text: {\"vrsta\":\"ostalo\",\"pouzdanost_vrste\":0-1,\"opis_vrste\":\"\",\"citat_vrste\":\"\"}\n"
+            + "- \"opis_vrste\" is exactly one of: \"cim consignment note\", \"cuv wagon note\", \"k200 form\", \"wagon list\", \"invoice\", \"customs document\", \"other document\", \"photo\".\n"
+            + "- cim or cuv: the form has a printed box (field 30) with \"CIM Consignment Note\" and \"CUV Wagon Note\" and one of them is marked; use the marked one. If you cannot see the mark, use cim and a confidence below 0.8.\n"
+            + "- k200 form: printed title \"K 200\", \"K-200\", \"KOL-65\" or \"SPISAK PRELAZA\" of the carrier Kombinovani prevoz.\n"
+            + "- wagon list: any other printed or handwritten list of wagon numbers (CIT 23, teretnica, Wagenliste).\n"
+            + "- photo: wagons, cargo, people, damage, a signature or a logo - no document.\n"
+            + "- \"citat_vrste\": the printed words that show it, copied exactly (empty for a photo).";
+
         /// <summary>v3.2 (tačka 3): uputstvo za stranu spiska kola (CIT 23 / Wagenliste) – brojevi kola i mase po kolima.</summary>
         internal const string SistemSpisak = "You read ONE scanned page of a railway wagon list (CIT 23 / Wagenliste / spisak kola) for the Serbian rail operator Kombinovani prevoz.\n"
             + "Return ONLY a JSON object, no other text:\n"
@@ -329,7 +341,9 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         /// v3.7.0 (A2, R-L619, N55 4294): slika čija je duža strana > MaxStranaPx se srazmerno smanjuje (isti format: JPEG ostaje JPEG, inače PNG).
         /// Vraća isti niz kada smanjenje nije potrebno ili slika nije čitljiva.
         /// </summary>
-        internal static byte[] SmanjiZaApi(byte[] slika)
+        internal static byte[] SmanjiZaApi(byte[] slika) => SmanjiZaApi(slika, MaxStranaPx);
+
+        internal static byte[] SmanjiZaApi(byte[] slika, int najvecaStrana)
         {
             if (slika == null || slika.Length == 0) return slika;
             try
@@ -338,8 +352,8 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                 using (var izvor = System.Drawing.Image.FromStream(ms, false, false))
                 {
                     var duza = Math.Max(izvor.Width, izvor.Height);
-                    if (duza <= MaxStranaPx) return slika;
-                    var k = (double)MaxStranaPx / duza;
+                    if (duza <= najvecaStrana) return slika;
+                    var k = (double)najvecaStrana / duza;
                     var w = Math.Max(1, (int)Math.Floor(izvor.Width * k));
                     var h = Math.Max(1, (int)Math.Floor(izvor.Height * k));
                     using (var bmp = new System.Drawing.Bitmap(w, h))

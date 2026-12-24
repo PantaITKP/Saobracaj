@@ -84,6 +84,7 @@ namespace Saobracaj.Agent.CimProvera
             }
             // Isti fajl dvaput u mailu (npr. i u ZIP-u i kao prilog) čita se jednom.
             var redom = fajlovi.GroupBy(x => x.Hes).Select(g => g.First()).Select((x, i) => (x, i)).OrderBy(x => RedCitanja(x.x)).ThenBy(x => x.i).Select(x => x.x).ToList();
+            var fotografija = 0;
             foreach (var f in redom)
             {
                 lc?.PostaviSledece(redom.SkipWhile(x => x != f).ToList());   // v3.8.1 (N64)
@@ -104,7 +105,9 @@ namespace Saobracaj.Agent.CimProvera
                     dokumenti.Add(new Dokument { Tip = TipDokumenta.Ostalo, Strane = { 1 }, Fajl = f.Naziv, Izvor = "ocr", Opis = "fotografija – nije čitana (tekstualni izvor istog sadržaja postoji)" });
                     ishod.OpisPriloga.Add(System.IO.Path.GetFileName(f.Naziv.Split('/').Last()) + " – fotografija, nije čitana (tekstualni spisak i tovarni list postoje)");
                     // v3.5.0 (R-L574, „K-200 S-2078.jpg“): i fotografija koja se ne čita dobija klasu (po imenu fajla; inače SLIKA)
-                    var kf = Citanje.Klasifikator.Oceni(new Citanje.Klasifikator.Ulaz { Fajl = f.Naziv ?? "", Format = "slika" });
+                    // v3.8.2 (A2, N72): i brzo razvrstavanje preko API-ja (samo vrsta, najviše 6 po mailu – trajanje maila, M10)
+                    var vf = fotografija++ < 6 && Raspakivanje.Ukras(f) == null ? lc?.VrstaFotografije(f) ?? ("", 0.0) : ("", 0.0);
+                    var kf = Citanje.Klasifikator.Oceni(new Citanje.Klasifikator.Ulaz { Fajl = f.Naziv ?? "", Format = "slika", ApiVrsta = vf.Item1, ApiSigurnost = vf.Item2 });
                     kf.Fajl = f.Naziv; kf.Strana = 1;
                     ishod.Klase.Add(kf);
                     continue;
@@ -228,9 +231,10 @@ namespace Saobracaj.Agent.CimProvera
                 // v3.5.0 (S1, „K-200 S-2078.jpg“): prilog bez pročitanog dokumenta (fotografija koja se ne čita) – klasa po imenu fajla i vrsti
                 if (!ishod.Klase.Any(k => k.Fajl == f.Naziv) && novi.Count == 0)
                 {
+                    var vf = JeFotografija(f) && fotografija++ < 6 ? lc?.VrstaFotografije(f) ?? ("", 0.0) : ("", 0.0);   // v3.8.2 (A2)
                     var k = Citanje.Klasifikator.Oceni(new Citanje.Klasifikator.Ulaz
                     {
-                        Fajl = f.Naziv ?? "",
+                        Fajl = f.Naziv ?? "", ApiVrsta = vf.Item1, ApiSigurnost = vf.Item2,
                         Format = f.Vrsta == VrstaPriloga.Excel ? "excel" : f.Vrsta == VrstaPriloga.Word ? "word" : f.Vrsta == VrstaPriloga.Pdf ? "pdf-tekst" : "slika",
                     });
                     k.Fajl = f.Naziv; k.Strana = 1;

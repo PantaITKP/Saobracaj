@@ -33,6 +33,7 @@ namespace Saobracaj.Planiranje.Forme
         private readonly TextBox txtTrazi = new TextBox();
         private readonly CheckBox chkZelene = new CheckBox { Text = "prikaži zelene redove", AutoSize = true };
         private readonly Label lblZelene = new Label { AutoSize = false };
+        private readonly Label lblBroj = new Label { AutoSize = false, TextAlign = ContentAlignment.MiddleLeft };   // v3.8.2 (BN6)
         private readonly Label lblPosiljka = new Label { AutoSize = false };
         private readonly Button btnFaktura = EkranOP.Dugme("Faktura (PDF)", null);
         private readonly Button btnEx = EkranOP.Dugme("EX (PDF)", null);
@@ -129,6 +130,8 @@ namespace Saobracaj.Planiranje.Forme
 
             var podela = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, SplitterDistance = Theme.Dp(260) };
             podela.Panel1.Controls.Add(lista);
+            lblBroj.Dock = DockStyle.Top; lblBroj.Height = Theme.Dp(24); lblBroj.Padding = new Padding(Theme.Dp(6), 0, 0, 0); lblBroj.Font = Theme.Tekstualni(9f, true);
+            podela.Panel1.Controls.Add(lblBroj);
             podela.Panel2.Controls.Add(detalj);
 
             Load += async (s, e) =>
@@ -188,10 +191,12 @@ namespace Saobracaj.Planiranje.Forme
             bool razlike = chkRazlike.Checked, bez = chkBezPosla.Checked;
             await EkranOP.Ucitaj(this, () =>
             {
-                DataTable t; int novih = 0;
+                DataTable t; int novih = 0; var poStatusu = new Dictionary<string, int>();
                 using (var c = Db.Open())
                 {
                     t = Db.Table(c, null, TmpNtUpiti.Lista, "@Od", od, "@Do", @do, "@Voz", voz, "@Status", status, "@SamoRazlike", razlike, "@BezPosla", bez, "@Trazi", trazi);
+                    foreach (DataRow r in Db.Table(c, null, TmpNtUpiti.BrojPoStatusu, "@Od", od, "@Do", @do, "@Voz", voz, "@Status", status, "@SamoRazlike", false, "@BezPosla", bez, "@Trazi", trazi).Rows)
+                        poStatusu[Convert.ToString(r["s"])] = Convert.ToInt32(r["n"]);
                     if (Db.Table(c, null, TmpNtUpiti.SqlImaIspostave).Rows[0]["d"] != DBNull.Value)
                         novih = Convert.ToInt32(Db.Table(c, null, TmpNtUpiti.BrojNovihIspostava).Rows[0]["n"]);
                 }
@@ -200,11 +205,12 @@ namespace Saobracaj.Planiranje.Forme
                     r["Status"] = TmpNtUpiti.StatusRecima(Convert.ToString(r["_Status"]));
                     r["NT"] = TmpNtUpiti.StanjeNtRecima(Convert.ToString(r["_StanjeNT"]));
                 }
-                return Tuple.Create(t, novih);
+                return Tuple.Create(t, novih, TmpNtUpiti.TekstBroja(t.Rows.Count, poStatusu));
             }, x =>
             {
                 btnIspostave.Text = x.Item2 > 0 ? "Carinske ispostave (" + x.Item2 + " novih)" : "Carinske ispostave";
                 lista.DataSource = x.Item1;
+                lblBroj.Text = x.Item3;
                 if (x.Item1.Rows.Count == 0) { prikazana = null; poredjenje.DataSource = null; dokumenti.DataSource = null; lblPosiljka.Text = "Nema pošiljki za izabrane uslove" + (razlike ? " (uključeno „samo razlike“)." : "."); return; }
                 if (bila.HasValue)
                     foreach (DataGridViewRow gr in lista.Rows)

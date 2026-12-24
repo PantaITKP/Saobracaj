@@ -432,7 +432,12 @@ namespace Saobracaj.Agent.CimProvera.Baza
             // v3.3.9 (#141, V5): CIM bez broja voza dobija broj voza sa spiska istog maila ili dosijea sa istim kolima (GG058 / GG059 – voz 46960 = jedan posao)
             BrojVozaSaSpiska(spojeni, r.Dokumenti.Where(d => d.Tip == TipDokumenta.SpisakKola && d.Spisak.Count > 0)
                 .Select(d => (d.Fajl, d.Spisak[0].Kola.Select(k => k.Broj).ToList(), d.Spisak[0].BrojVoza ?? "")).ToList());
+            // v3.8.2 (B14): broj kola lista sa spiska u istom fajlu
+            var spiskoviFajla = r.Dokumenti.Where(d => d.Tip == TipDokumenta.SpisakKola && d.Spisak.Count > 0).Select(d => (fajl: d.Fajl ?? "", spisak: d.Spisak[0])).ToList();
+            foreach (var x in BrojKolaSaSpiskaFajla(spojeni, spiskoviFajla)) ishod.Interno.Add(x);
             var vozoviSvi = Vozovi(spojeni, GlavnaStanica).ToList();
+            // v3.8.2 (B12, B14): delovi istog voza koje je razdvojila cifra broja ugovora ili više CUV-a uz puna kola
+            foreach (var x in SpojiDeloveVoza(vozoviSvi, GlavnaStanica)) { ishod.Interno.Add(x); ishod.Napomene.Add(x); }
             smerMaila.Clear();
             vozovaUMailu = vozoviSvi.Count;
             foreach (var voz in vozoviSvi)
@@ -480,6 +485,9 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 if (g != null) g.Add(d); else grupe.Add(new List<Dokument> { d });
             }
             for (int gi = 0; gi < grupe.Count; gi++) grupe[gi] = RedosledGrupe(grupe[gi]);
+            // v3.8.2 (B12): spiskovi različitih kola istog maila idu u teretnicu redom listova u mailu (14 pa 15 kola), a ne po broju kola
+            if (grupe.Count > 1 && Enumerable.Range(0, grupe.Count).All(i => Enumerable.Range(i + 1, grupe.Count - i - 1).All(j => Preklapanje(grupe[i][0].Spisak[0], grupe[j][0].Spisak[0]) == 0)))
+                grupe = grupe.OrderBy(x => x.Min(d => dokumenti.IndexOf(d))).ToList();
             // v3.0 (0a.2): spisak uz natovaren tovarni list istog maila (bez oznake praznih kola) je spisak natovarenih kola i kada ima
             // samo taru (Zmajevo soy: OCR spisak uz CIM nije nova verzija spiska praznih kola istih brojeva)
             natovareniUzList.Clear();
@@ -492,6 +500,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
             {
                 var glavni = g[0];
                 var spisak = Spoji(g);
+                IspraviKontrolnuCifruIzBaze(spisak);   // v3.8.2 (B14)
                 // v3.3.4 (D4, UID 1764 – „10337300000-1“ na skenu spiska 10 kola 31 75 4960 …): broj koji prolazi kontrolnu cifru, a šifra zemlje (cifre 3–4) nije poznata,
                 // dok su ostala kola sa poznatom šifrom – nije broj kola (OCR, broj kontejnera); ne ulazi u teretnicu, INTERNO
                 // (arhiva UID 197: Excel spisak mešovitog voza „37 80 …“ uz 31 kola – Excel i tekst PDF-a se ne filtriraju, samo spisak pročitan OCR-om / API-jem)
@@ -656,6 +665,11 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 // v3.3.6 (L4): spisak tuđih kola samo dopunjuje teretnicu posla koji ima ta kola (prioritet izvora) – ne menja posao
                 if (jobId.HasValue && !poStanicama && !tudjiSpisak) { Stanica2IzSpiska(jobId.Value, g.Select(x => x.Spisak[0].OtpravnaTekst).Concat(g.Select(x => System.IO.Path.GetFileNameWithoutExtension(x.Fajl ?? ""))).Concat(new[] { m.Naslov }).ToList(), DokId(glavni.Fajl)); odlozeno.Add((jobId.Value, tid, DokId(glavni.Fajl), zadrzaneTeretnice.Contains(tid) ? null : spisak, StanjeSpiska(spisak))); }
             }
+            // v3.8.2 (B14): svaka kola dobijaju RID svog lista (dva RID-a u istom vozu) – samo prazno polje, pre zbira posla
+            foreach (var job in posloviMaila.Select(x => x.id).Distinct().ToList())
+                foreach (var (kola, rid) in RidKolaPoFajlu(vozoviMaila.Where(v => v.id == job).SelectMany(v => v.voz.Listovi).Select(l => (l.Fajl, l.P.V.TryGetValue("RIDBroj1", out var rv) ? rv as string : null)), spiskoviFajla))
+                    Izvrsi("UPDATE s SET RID = @r FROM planiranje.tmpTeretnicaStavke s JOIN planiranje.tmpTeretnica t ON t.ID = s.BrojTeretnice WHERE t.JobID = @j AND ISNULL(t.Zamenjena, 0) = 0 AND s.BrojKola = @k AND (s.RID IS NULL OR LTRIM(s.RID) = '')",
+                        "@r", PodaciPosla.Skrati(rid, 60), "@j", job, "@k", kola);
             foreach (var grp in odlozeno.GroupBy(x => (x.job, x.stanje)))
             {
                 var posl = grp.Last();
@@ -992,6 +1006,7 @@ FROM planiranje.tmpTeretnicaStavke s JOIN planiranje.tmpTeretnica t ON t.ID = s.
                 ishod.Napomene.Add("događaji vezani za posao " + boljiMail.Value.id + " (" + veza + ")");
             }
             var kandidati = new List<string>();
+            grupaPoruke = null;
             if (poslovi.Count == 0)
             {
                 var (jd, vz, kand) = PosaoZaDogadjaje(m, poNiti);
@@ -1071,7 +1086,8 @@ FROM planiranje.tmpTeretnicaStavke s JOIN planiranje.tmpTeretnica t ON t.ID = s.
   AND ISNULL(VremeTekst, '') = @vt AND ISNULL(Recenica, '') = @r" + Iz(), "@j", (object)jobD ?? DBNull.Value, "@t", tip0, "@v", Prazno(N(vr0, 200)), "@vt", Prazno(N(d.VremeTekst, 100)), "@r", Prazno(N(d.Recenica, 1000)));
                     if (isti != null) continue;
                     // v3.2 (2.2): Grupa = grupa voza ovog maila u tom poslu (dolazak/odlazak); NULL = ceo posao (OP_922 – bez kolone: kao ranije)
-                    var grupaDog = grupaSatla ?? (jobD.HasValue && grupaDokumenata.TryGetValue(jobD.Value, out var gd) && gd > 0 ? (object)(byte)gd : DBNull.Value);
+                    var grupaDog = grupaSatla ?? (jobD.HasValue && grupaDokumenata.TryGetValue(jobD.Value, out var gd) && gd > 0 ? (object)(byte)gd
+                        : jobD.HasValue && jobD == jobId && grupaPoruke.HasValue ? (object)(byte)grupaPoruke.Value : DBNull.Value);   // v3.8.2 (B7)
                     var saGrupom = ImaKolonu("tmpJobsDogadjaj", "Grupa");
                     var (tipB, vrednostB) = TipZaBazu(d);
                     // v3.7.0 (C2): ID događaja bez posla – čeka posao svoje niti (DogadjajiNiti)
@@ -1583,6 +1599,8 @@ OUTPUT INSERTED.ID VALUES (@j, @d, @t, @mid, @m, @vr, @vt, @z, @v, @r, @jez, @p"
             if (t.Contains(TipDokumenta.Cit7)) return "CIT7";
             if (t.Contains(TipDokumenta.SpisakKola)) return Regex.IsMatch(ime ?? "", @"(?i)load\s*list|train\s*list|ladeliste") ? "LOADLIST" : "SPISAK_KOLA";
             if (t.Contains(TipDokumenta.SpisakJedinica)) return "LOADLIST";
+            // v3.8.2 (B5, N70): obrazac KP „K200.pdf“ / „Kol65.pdf“ je spisak kola i kada je čitač odlučio samo po imenu (5 od 26 fajlova je bilo OSTALO)
+            if (t.Contains(TipDokumenta.Interni) && Citanje.Klasifikator.ImeK200.IsMatch(System.IO.Path.GetFileNameWithoutExtension(ime ?? ""))) return "SPISAK_KOLA";
             if (t.Contains(TipDokumenta.TranzitnaDeklaracija)) return "T1";
             if (t.Contains(TipDokumenta.IzvoznaDeklaracija) || t.Contains(TipDokumenta.DrugaCarinska)) return "JCI";
             if (t.Contains(TipDokumenta.Najava)) return "NAJAVA";
@@ -2637,6 +2655,8 @@ FROM planiranje.tmpJobs j WHERE j.Kreirano >= DATEADD(day, -@dana, SYSDATETIME()
                 var ids = posloviMaila.Select(x => x.id).Distinct().ToList();
                 var po = posloviMaila.OrderByDescending(x => x.p.Kola.Intersect(kola).Count()).First();
                 if (ids.Count == 1 || po.p.Kola.Intersect(kola).Any()) return po.id;
+                // v3.8.2 (B16, UID 3192: „wagon list 26G749.xlsx“ sabran sa praznim kolima voza 281 – 28 + 28 kola): oznaka voza u imenu fajla spiska presuđuje
+                if (PosaoPoOznaciSpiska(d?.Fajl, posloviMaila.Select(x => (x.id, x.p.V.TryGetValue("Referenca", out var rf) ? rf as string : null))) is int jo) return jo;
                 // v3.2 (provera 24.11., tačka 10 – Srem: dva CUV-a, dva posla, spiskovi bez kola u listovima): spisak ide uz posao čiji list ima
                 // istu masu (tara / neto ± 0,5 %), pa uz jedini posao istog stanja (prazna / natovarena) koji u ovom mailu još nema spisak
                 double? Zbir(Func<KolaNaSpisku, double?> f) => s.Kola.Any(k => f(k) > 0) ? s.Kola.Sum(k => f(k) ?? 0) : (double?)null;
@@ -2719,6 +2739,20 @@ FROM planiranje.tmpJobs j WHERE j.Kreirano >= DATEADD(day, -@dana, SYSDATETIME()
             zasto = !prazanDolazak ? "posao nije otvoren dolaskom praznih istih kola i nema tovarni list ovih kola iz poslednja 3 dana (drugi obrt šatla)"
                   : !g2Prazna ? "grupa 2 posla već ima kola (drugi voz)" : "kola se ne poklapaju (< 80 %)";
             return false;
+        }
+
+        /// <summary>
+        /// v3.8.2 (B16): posao maila čija je Referenca ista kao oznaka voza u imenu fajla spiska („wagon list 26G749.xlsx“ ↔ 26G749); tačno jedan, inače null.
+        /// „ex281“ nije oznaka ovog voza (kola su došla tim vozom).
+        /// </summary>
+        internal static int? PosaoPoOznaciSpiska(string fajl, IEnumerable<(int id, string referenca)> poslovi)
+        {
+            var ime = System.IO.Path.GetFileNameWithoutExtension(fajl ?? "");
+            var o = PosaoIzDokumenata.OznakaVozaIzTeksta(ime);
+            if (string.IsNullOrEmpty(o) || Regex.IsMatch(ime, @"(?i)(?<![\p{L}])ex[\s\-]?" + Regex.Escape(o))) return null;
+            var n = OceneIdentiteta.Norm(o);
+            var ids = poslovi.Where(x => !string.IsNullOrEmpty(x.referenca) && OceneIdentiteta.Norm(x.referenca) == n).Select(x => x.id).Distinct().ToList();
+            return ids.Count == 1 ? ids[0] : (int?)null;
         }
 
         /// <summary>v2.9.2: posao samo praznih kola (NHM 9921/9922, CUV) – svi zapisi tovarnih listova su prazna kola.</summary>
@@ -3157,6 +3191,13 @@ GROUP BY t.ID, t.JobID ORDER BY COUNT(*) DESC, t.ID DESC";
                 ishod.Napomene.Add("spisak „" + System.IO.Path.GetFileName(d?.Fajl ?? "") + "“ pripada grupi " + smM + " (listovi ovog maila), a teretnica " + tid + " istih kola je grupa " + gT + " – nova teretnica");
                 tid = null;
             }
+            // v3.8.2 (B16, UID 4847 → 4835): isto kada mail nema list, a smer je jasan sa samog spiska (Rimski Šančevi → Poggio Rusco nije nova verzija dolaska)
+            if (tid != null && jobId.HasValue && !(smerMaila.TryGetValue(jobId.Value, out var smM2) && smM2 > 0) && SmerSpiska(s) is int smS && smS > 0
+                && Skalar("SELECT t.Grupa FROM planiranje.tmpTeretnica t JOIN planiranje.tmpJobs j ON j.ID = t.JobID WHERE t.ID = @t AND t.JobID = @j AND ISNULL(j.VrstaPosla, '') NOT IN ('TRANZIT', 'DOMACI')", "@t", tid.Value, "@j", jobId.Value) is byte gT2 && gT2 != smS)
+            {
+                ishod.Napomene.Add("spisak „" + System.IO.Path.GetFileName(d?.Fajl ?? "") + "“ je " + (smS == 2 ? "odlazak" : "dolazak") + " (stanice spiska), a teretnica " + tid + " istih kola je grupa " + gT2 + " – nova teretnica");
+                tid = null;
+            }
             var napomena = N(System.IO.Path.GetFileName(d?.Fajl ?? "") + (d?.Strane.Count > 0 ? ", str. " + (d.Strane.Count == 1 ? d.Strane[0].ToString() : d.Strane.Min() + "–" + d.Strane.Max()) : ""), 512);
             var brojTer = s.R62.Broj.Length > 0 ? N(string.Join(" ", new[] { s.R62.Zemlja, s.R62.Stanica, s.R62.Preduzece, s.R62.Broj }.Where(x => !string.IsNullOrEmpty(x))), 100) : (object)DBNull.Value;
             // v3.3.6 (K6.1, teretnica 3374 „RE: Status najave“): opšti naslov maila (bez cifre, „Status najave“, „Dokumentacija“…) nije referenca teretnice
@@ -3204,12 +3245,20 @@ OUTPUT INSERTED.ID VALUES (@j, @b, 1, 0, 0, 0, @kor, @nap, 0, @d, 1, @ks, @kp, @
                 var (prStari, opisStarog) = PrioritetTeretnice(tid.Value, d);
                 var istiIzvor = tidPoKljucu == tid && string.Equals(System.IO.Path.GetFileName(d?.Fajl ?? ""), opisStarog, StringComparison.OrdinalIgnoreCase);
                 var (r25Nova, r25Stara) = SlaganjeSaR25(jobId, nove, stare.Values.ToList());
+                var rucnoDodata = RucnoDodataKola(tid.Value);   // code-review 3.8.2: kola koja je dodao korisnik nova verzija spiska ne briše (granica 5)
                 // v3.3.5 (C3, INDEKS 017/031 „ZAHTEV ZA OM BROJ ID 1741/1758“ → „nova verzija teretnice 1797, izmena 12“, tara obrisana): zahtev za OM broj
                 // (RID zahtev infrastrukturi) i svaki spisak BEZ TARE, a postojeća teretnica ima taru, nisu nova verzija – samo popunjavaju prazna polja
                 // istih kola (RID, neto…); tara, redosled i stavke ostaju
                 var samoDopuna = SamoDopunaSpiska(m?.Naslov, d?.Fajl, nove.Select(x => x.Tara), stare.Values.Select(x => x.TryGetValue("Tara", out var tv) ? tv : null));
                 string zasto = samoDopuna;
-                if (samoDopuna != null || !NovaVerzijaBolja(prNovi, prStari, nove.Count, stare.Count, istiIzvor, r25Nova, r25Stara, out zasto))
+                // v3.8.2 (B16, UID 3763 → 4818: isti fajl „Poggio Rusco-Odžaci from the train ex281“, 28 → 24 kola, zbir = Ukupno): kasniji potpun spisak sa manje kola
+                var skracen = samoDopuna == null && prNovi == prStari && r25Nova != false && string.Equals(System.IO.Path.GetFileName(d?.Fajl ?? ""), opisStarog, StringComparison.OrdinalIgnoreCase)
+                              && SkracenaNovaVerzija(s, nove.Select(x => BrojKolaUic.Cifre(x.BrojKola)), stare.Keys.Select(BrojKolaUic.Cifre).Where(x => !rucnoDodata.Contains(x)));
+                if (skracen)
+                    ishod.Interno.Add((jobId.HasValue ? "Posao " + jobId + ": " : "") + "nova verzija spiska „" + System.IO.Path.GetFileName(d?.Fajl ?? "") + "“ ima " + nove.Count + " umesto " + stare.Count
+                                      + " kola (zbir odgovara redu Ukupno) – teretnica " + tid + " usklađena; kola kojih više nema: "
+                                      + string.Join(", ", stare.Keys.Where(k => !nove.Any(n => BrojKolaUic.Cifre(n.BrojKola) == BrojKolaUic.Cifre(k))).Take(12)) + "; proveriti.");
+                else if (samoDopuna != null || !NovaVerzijaBolja(prNovi, prStari, nove.Count, stare.Count, istiIzvor, r25Nova, r25Stara, out zasto))
                 {
                     // v3.3.10 (B5, 3703: „reexport docs_11 wagons.pdf“ 599,90 t ↔ „OM 4608“ 492,55 t za ista 11 kola): razlika neta istih kola > 1 % → INTERNO sa obe vrednosti
                     var stariNeto = stare.GroupBy(kv => BrojKolaUic.Cifre(kv.Key)).ToDictionary(g => g.Key, g => g.First().Value.TryGetValue("Neto", out var nv) && nv is decimal dn ? dn : 0m);
@@ -3279,9 +3328,10 @@ OUTPUT INSERTED.ID VALUES (@j, @b, 1, 0, 0, 0, @kor, @nap, 0, @d, 1, @ks, @kp, @
                 foreach (var kv in stare.Where(x => !nove.Any(n => n.BrojKola == x.Key)))
                 {
                     // v3.7.0 (APP): ručno izmenjena stavka (npr. ispravljen broj kola) se ne briše novom verzijom spiska
-                    if (rucnaPolja.Any(p => p.StartsWith(BrojKolaUic.Cifre(kv.Key) + "|", StringComparison.Ordinal)))
+                    var dodata = rucnoDodata.Contains(BrojKolaUic.Cifre(kv.Key));
+                    if (dodata || rucnaPolja.Any(p => p.StartsWith(BrojKolaUic.Cifre(kv.Key) + "|", StringComparison.Ordinal)))
                     {
-                        ishod.Interno.Add((jobId.HasValue ? "Posao " + jobId + ": " : "") + "kola " + kv.Key + " (ručno izmenjena stavka) nisu na spisku „" + System.IO.Path.GetFileName(d?.Fajl ?? "")
+                        ishod.Interno.Add((jobId.HasValue ? "Posao " + jobId + ": " : "") + "kola " + kv.Key + " (ručno " + (dodata ? "dodata" : "izmenjena") + " stavka) nisu na spisku „" + System.IO.Path.GetFileName(d?.Fajl ?? "")
                                           + "“ – stavka ostaje (ručna izmena ima prednost); proveriti.");
                         continue;
                     }
@@ -3629,7 +3679,7 @@ WHERE j.ID = @j AND n.Primljeno IS NOT NULL AND (s.ID IS NULL OR s.Primljeno IS 
                 // v3.3.7 (1.1.6): oblik „Kemler/UN“ (85/2031)
                 return kem.Length > 0 ? kem + "/" + un : "UN " + un;
             }
-            var rid = Rid(l[0]) + (l.Count > 1 ? " (+" + (l.Count - 1) + ")" : "");
+            var rid = SpojiRid(l.Select(Rid));   // v3.8.2 (B14): svi RID-ovi grupe, ne samo prvi
             return (PodaciPosla.Skrati(rid, 50), PodaciPosla.Skrati(string.Join(", ", l), 100));
         }
 
@@ -3681,6 +3731,21 @@ WHERE j.ID = @j AND n.Primljeno IS NOT NULL AND (s.ID IS NULL OR s.Primljeno IS 
             if (novih < starih) { zasto = "nije potpun"; return false; }
             if (r25Stara == true && r25Nova == false) { zasto = "nije usklađen sa r25 (zbir mase)"; return false; }
             return true;
+        }
+
+        /// <summary>
+        /// v3.8.2 (B16): kasniji spisak je potpun i skraćen – njegova kola su pravi podskup postojećih (bar polovina), a zbir kola odgovara redu „Ukupno“ spiska
+        /// (tara, neto ili bruto ± 0,1 %). Spisak bez reda „Ukupno“ ili označen kao nepotpun ne zamenjuje duži. Čista funkcija.
+        /// </summary>
+        internal static bool SkracenaNovaVerzija(SpisakKola s, IEnumerable<string> nova, IEnumerable<string> stara)
+        {
+            var n = new HashSet<string>(nova); var st = new HashSet<string>(stara);
+            if (s == null || s.Nepotpun || n.Count == 0 || n.Count >= st.Count || 2 * n.Count < st.Count || !n.IsSubsetOf(st)) return false;
+            if (s.OcekivanoKola > 0 && s.OcekivanoKola != s.Kola.Count) return false;
+            bool? Zbir(double? ukupno, Func<KolaNaSpisku, double?> v) => !(ukupno > 0) ? (bool?)null
+                : s.Kola.All(k => v(k).HasValue) && Math.Abs(s.Kola.Sum(k => v(k).Value) - ukupno.Value) <= 0.001 * ukupno.Value;
+            var z = new[] { Zbir(s.UkupnoTaraKg, k => k.TaraKg), Zbir(s.UkupnoNetoKg, k => k.NetoKg), Zbir(s.UkupnoBrutoKg, k => k.BrutoKg) }.Where(x => x.HasValue).ToList();
+            return z.Count > 0 && z.All(x => x.Value);
         }
 
         /// <summary>
@@ -3880,6 +3945,11 @@ WHERE t.JobID = @j AND ISNULL(t.Zamenjena, 0) = 0 AND s.Duzina > 0", "@j", jobId
                 "@n", Saobracaj.Common.TmpTeretnicaRucno.OznakaIzmenjena + "%", "@t", tid, "@j", (object)jobId ?? -1);
             return KljuceviRucnihPolja(nap);
         }
+
+        /// <summary>v3.8.2 (code-review): kola koja je korisnik ručno dodao („Dodaj stavku“) na ovu teretnicu – cifre broja kola.</summary>
+        private HashSet<string> RucnoDodataKola(int tid) => new HashSet<string>(
+            Kolona("SELECT NovaVrednost FROM planiranje.tmpJobsIstorija WHERE Razlog = 'RUCNO' AND TeretnicaID = @t AND Napomena LIKE N'ručno dodata kola %'", "@t", tid)
+                .Select(BrojKolaUic.Cifre).Where(x => x.Length == 12), StringComparer.Ordinal);
 
         /// <summary>v3.7.0 (APP): čista funkcija – ključevi „cifre kola|Kolona“ iz napomena istorije (test V370App).</summary>
         internal static HashSet<string> KljuceviRucnihPolja(IEnumerable<string> napomene) =>

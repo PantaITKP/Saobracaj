@@ -1,5 +1,6 @@
 using System;
 using System.Windows.Forms;
+using Saobracaj.Planiranje.Podaci;
 using Saobracaj.Tema;
 using Saobracaj.Tema.Controls;
 
@@ -42,13 +43,19 @@ namespace Saobracaj.Planiranje.Forme
             var izbor = new KarticaPolja(jobId.HasValue ? "Teretnice posla" : "Teretnice poslednjih 30 dana");
             izbor.Polje(new Label { Text = "Teretnica" }, cboTeretnica, siroko: true);
             // v3.2.3 (C3): dokument iz kog je teretnica nastala (ili izabran na kartici „Dokumenti“) – iz foldera posla
-            izbor.Dugmad(EkranOP.Dugme("Osveži", (s, e) => { var _ = Osvezi(); }), EkranOP.Dugme("Otvori dokument", (s, e) => OtvoriDokument()),
+            btnIzmeniStavku.Click += (s, e) => PocniIzmenuStavke();
+            btnPotvrdiStavku.Click += (s, e) => PotvrdiIzmenuStavke();
+            btnOdustaniStavku.Click += (s, e) => OdustaniOdStavke();
+            dugmadBezIzmene = new Control[] { EkranOP.Dugme("Osveži", (s, e) => { var _ = Osvezi(); }), EkranOP.Dugme("Otvori dokument", (s, e) => OtvoriDokument()),
                 // v3.3.13 (APP1–APP3): ručne izmene teretnice agenta
                 EkranOP.Dugme("Obriši stavku", (s, e) => ObrisiStavku()), EkranOP.Dugme("Dodaj stavku", (s, e) => DodajStavku()),
-                // v3.7.0 (APP): dopuna / ispravka postojeće stavke
-                EkranOP.Dugme("Izmeni stavku", (s, e) => IzmeniStavku()), EkranOP.Dugme("Dodeli posao", (s, e) => DodeliPoslu()),
+                EkranOP.Dugme("Dodeli posao", (s, e) => DodeliPoslu()),
                 // v3.3.14 (E): obrasci K-200 i KOL-65 iz teretnice agenta (prikaz u ReportViewer-u)
-                EkranOP.Dugme("Kreiraj K-200", (s, e) => KreirajObrazac(false)), EkranOP.Dugme("Kreiraj KOL-65", (s, e) => KreirajObrazac(true)));
+                EkranOP.Dugme("Kreiraj K-200", (s, e) => KreirajObrazac(false)), EkranOP.Dugme("Kreiraj KOL-65", (s, e) => KreirajObrazac(true)) };
+            // v3.8.2 (APP2): „Izmeni stavku“ / „Potvrdi izmene“ / „Odustani“ – izmena polja izabrane stavke na samoj formi
+            var svaDugmad = new System.Collections.Generic.List<Control>(dugmadBezIzmene);
+            svaDugmad.InsertRange(4, new Control[] { btnIzmeniStavku, btnPotvrdiStavku, btnOdustaniStavku });
+            izbor.Dugmad(svaDugmad.ToArray());
             tabDokumenti.CellDoubleClick += (s, e) => { if (e.RowIndex >= 0) OtvoriDokument(); };
             cboTeretnica.SelectedIndexChanged += (s, e) =>
             {
@@ -80,25 +87,26 @@ namespace Saobracaj.Planiranje.Forme
                 .Prikaz("Dužina", "Duž preko odb. [m2]");
             stavkaTezina.Prikaz("Tara", "Tara:")
                 .Prikaz("Neto", "Neto:")
+                .Prikaz("Bruto", "Bruto:")
                 .Prikaz("G", "G:")
                 .Prikaz("P", "P:")
                 .Prikaz("R", "R:")
                 .Prikaz("RR", "RR:");
             stavkaStanica.Prikaz("VRNP", "Vrsta robe namena prevoza")
-                .Prikaz("Otpravna", "Otpravna:")
-                .Prikaz("Uputna", "Uputna:")
+                .IzborSaPretragom("OtpravnaID", "Otpravna:")
+                .IzborSaPretragom("UputnaID", "Uputna:")
                 .Prikaz("Reon", "Rejon")
                 .Prikaz("Primedba", "Primedba")
                 .Prikaz("Ruč. koč", "Ruč koč:")
                 .Prikaz("RB", "RB:")
-                .Prikaz("Izvozna", "Izvozna:")
-                .Prikaz("Uvozna", "Uvozna:")
+                .IzborSaPretragom("IzvoznaID", "Izvozna:")
+                .IzborSaPretragom("UvoznaID", "Uvozna:")
                 .Prikaz("RID", "RID broj")
                 .Prikaz("Dokument", "Dokument")
                 .Prikaz("Neispravnost", "Neispravnost:");
             Zakljucaj(stavkaKola, "Uvrštena", "Otkačena", "Broj Kola", "Serija", "Br. osovina", "Dužina");
-            Zakljucaj(stavkaTezina, "Tara", "Neto", "G", "P", "R", "RR");
-            Zakljucaj(stavkaStanica, "VRNP", "Otpravna", "Uputna", "Reon", "Primedba", "Ruč. koč", "RB", "Izvozna", "Uvozna", "RID", "Dokument", "Neispravnost");
+            Zakljucaj(stavkaTezina, "Tara", "Neto", "Bruto", "G", "P", "R", "RR");
+            Zakljucaj(stavkaStanica, "VRNP", "OtpravnaID", "UputnaID", "Reon", "Primedba", "Ruč. koč", "RB", "IzvoznaID", "UvoznaID", "RID", "Dokument", "Neispravnost");
 
             izgled.Mreza.Dodaj(izbor);
             izgled.Mreza.Dodaj(zaglavlje.Kartica);
@@ -163,7 +171,12 @@ namespace Saobracaj.Planiranje.Forme
             tabovi.TabPages.Add(strStavke);
             tabovi.TabPages.Add(strAgent);
 
-            Load += (s, e) => { var _ = Osvezi(); };
+            Load += async (s, e) =>
+            {
+                // v3.8.2 (APP2): šifarnik stanica za polja stavke (prikaz i izmena); ista imena se razlikuju po šifri
+                await EkranOP.Ucitaj(this, TmpCimRepo.StaniceStavke, st => { foreach (string k in new[] { "OtpravnaID", "UputnaID", "IzvoznaID", "UvoznaID" }) stavkaStanica.IzvorIzbora(k, st, "Naziv", "ID", true); });
+                if (!IsDisposed) await Osvezi();
+            };
             izgled.Zavrsi(tabovi, 1400, 900);
         }
     }

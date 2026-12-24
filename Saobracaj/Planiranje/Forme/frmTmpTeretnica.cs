@@ -22,7 +22,7 @@ namespace Saobracaj.Planiranje.Forme
         public bool Pravo { get; }
 
         private readonly int? jobId;
-        private readonly DataGridView tabela = EkranOP.NovaTabela("ID", "Neispravnost");
+        private readonly DataGridView tabela = EkranOP.NovaTabela("ID", "Neispravnost", "OtpravnaID", "UputnaID", "IzvoznaID", "UvoznaID", "Bruto");
         private readonly DataGridView tabAgent = EkranOP.NovaTabela();
         private readonly DataGridView tabAgentStavke = EkranOP.NovaTabela("ID");
         private readonly DataGridView tabDokumenti = EkranOP.NovaTabela("ID");
@@ -94,7 +94,7 @@ namespace Saobracaj.Planiranje.Forme
             int ter = id.Value;
             await EkranOP.Ucitaj(this, () => Citanje.Sve(ter), d =>
             {
-                if (IzabranaTeretnica != ter) return;   // korisnik je u međuvremenu izabrao drugu teretnicu
+                if (IzabranaTeretnica != ter || stavkaUIzmeni != null) return;   // korisnik je u međuvremenu izabrao drugu teretnicu
                 DataRow zag = d.Zaglavlje.Rows.Count > 0 ? d.Zaglavlje.Rows[0] : null;
                 prikazanoZaglavlje = zag;
                 zaglavlje.Popuni(zag);
@@ -126,6 +126,7 @@ namespace Saobracaj.Planiranje.Forme
         // Kao na pravoj formi: izbor reda u tabeli stavki puni polja stavke iznad tabele.
         private void IzabranaStavka()
         {
+            if (stavkaUIzmeni != null) return;   // v3.8.2 (APP2): dok traje izmena, prikaz se ne puni ponovo
             DataRow r = EkranOP.Izabran(tabela);
             foreach (UredjivacReda u in PoljaStavke) u.Popuni(r);
         }
@@ -222,6 +223,8 @@ namespace Saobracaj.Planiranje.Forme
                             "s.BrojKola AS [Broj Kola], s.Serija, s.BrojOsovina AS [Br. osovina], s.Duzina AS [Dužina], s.Tara, s.Neto, s.G, s.P, s.R, s.RR, s.VRNP, " +
                             Stanica("so", "s.Otpravna") + " AS [Otpravna], " + Stanica("sup", "s.Uputna") + " AS [Uputna], s.Reon, s.Primedba, s.RucKoc AS [Ruč. koč], " +
                             Stanica("si", "s.Izvozna") + " AS [Izvozna], " + Stanica("sv", "s.Uvozna") + " AS [Uvozna], s.RID, s.Dokument, " +
+                            // v3.8.2 (APP2): šifre stanica i bruto za polja izabrane stavke (kolone su skrivene u tabeli)
+                            "s.Otpravna AS [OtpravnaID], s.Uputna AS [UputnaID], s.Izvozna AS [IzvoznaID], s.Uvozna AS [UvoznaID], s.Tara + s.Neto AS [Bruto], " +
                             "n.SifraKvara AS [Sifra kvara], n.Opis AS [Opis kvara], CAST(n.SifraKvara AS nvarchar(50)) + N'/' + CAST(n.Opis AS nvarchar(400)) AS [Neispravnost]" +
                             "FROM planiranje.tmpTeretnicaStavke s " + SpojStanice("su", "s.Uvrstena") + SpojStanice("sk", "s.Otkacena") + SpojStanice("so", "s.Otpravna") +
                             SpojStanice("sup", "s.Uputna") + SpojStanice("si", "s.Izvozna") + SpojStanice("sv", "s.Uvozna") +

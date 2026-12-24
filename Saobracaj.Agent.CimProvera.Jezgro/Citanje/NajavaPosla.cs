@@ -303,6 +303,31 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             return (mesta, odr);
         }
 
+        /// <summary>
+        /// v3.8.2 (B6, N73): mesta iz redova „ETA X“ uz koja, pre sledećeg reda „ETA“, piše predaja između prevoznika („PKPC hand over to CER“, „predaja CER-u“).
+        /// </summary>
+        internal static List<string> MestaPredaje(string telo)
+        {
+            var rez = new List<string>();
+            string mesto = null;
+            foreach (var red in Regex.Split(telo ?? "", @"\r?\n"))
+            {
+                var m = Regex.Match(red, @"(?i)^\s*ETA\s*(?:[:\-]\s*)?(?:in\s+|at\s+|u\s+)?(?<m>\p{L}[\p{L}\-]+(?:[ \t]+\p{L}[\p{L}\-]+)?)[ \t]*(?=$|[:,(]|[ \t]+\d)");
+                if (m.Success) mesto = m.Groups["m"].Value.Trim();
+                if (mesto == null) continue;
+                if (Regex.IsMatch(red, @"(?i)\b(?:hand(?:s|ed|ing)?[ \-]?over|handover|[üu]bergabe|predaj[aeu]\b)")) { rez.Add(mesto); mesto = null; }
+            }
+            return rez;
+        }
+
+        /// <summary>v3.8.2 (B6, N73): broj kola iz teksta najave („36x 2axle HB wagons“, „24 x 4-axle wagons“) – samo oblik „N x … wagons/vagona/kola“, 2–60.</summary>
+        internal static int? KolaIzTeksta(string telo)
+        {
+            var m = Regex.Matches(telo ?? "", @"(?i)(?<![\d.,/])(?<n>\d{1,2})\s?x\s+(?:\d\s?-?\s?(?:axles?|os\p{L}*)\s+)?(?:\p{L}{1,8}\s+)?(?:wagons?|wagen|waggons?|vagon\p{L}*|kola)\b")
+                .Cast<Match>().Select(x => int.Parse(x.Groups["n"].Value)).Where(x => x >= 2 && x <= 60).Distinct().ToList();
+            return m.Count == 1 ? m[0] : (int?)null;
+        }
+
         /// <summary>Delovi prevoznog puta / mesta predaje („Bogojevo/Erdut“, „Šid / Tovarnik“, „Erdut GR./Bogojevo“).</summary>
         internal static IEnumerable<string> DeloviPuta(string put) =>
             (put ?? "").Split('/', ',', '-', '–').Select(x => x.Trim()).Where(x => x.Length > 1);

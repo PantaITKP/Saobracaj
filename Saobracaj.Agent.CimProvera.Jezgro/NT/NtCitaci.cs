@@ -123,6 +123,7 @@ namespace Saobracaj.Agent.CimProvera.NT
             }
             NtStavka st = null; int sledeci = 1; bool posleMase = false;
             var fakture = new List<string>();
+            var viseFaktura = new HashSet<NtStavka>();   // naimenovanje sa više faktura nema jednu fakturu – EX se poredi sa zbirom faktura
             string opisNa = null;   // opis (desna kolona) pre broja pozicije u istom redu naimenovanja
             int? koletaNa = null;   // „PK n“ [18 06] pre broja pozicije
             Action<int, string> nova = (strana, opis) =>
@@ -176,11 +177,14 @@ namespace Saobracaj.Agent.CimProvera.NT
                     if (mp.Success) { st.Poreklo = mp.Groups[1].Value.ToUpperInvariant(); continue; }
                     if (Regex.IsMatch(t, @"^\d{2}\s+\d{2}")) { st.Poreklo = ""; continue; }
                 }
-                foreach (Match mf in Regex.Matches(t, @"\[N380\]\s*([A-Za-z0-9][A-Za-z0-9/\-.]*)"))
+                // v3.8.2 (BN3, tačka 25): „[N380] 90907809; 90907810“ – svi brojevi istog naimenovanja (nastavak samo posle „;“ ili „,“ i istog oblika)
+                foreach (Match mf in Regex.Matches(t, @"\[N380\]\s*([A-Za-z0-9][A-Za-z0-9/\-.]*)((?:\s*[;,]\s*[A-Za-z0-9][A-Za-z0-9/\-.]*)*)"))
                 {
                     var b = mf.Groups[1].Value.TrimEnd('.');
-                    if (string.IsNullOrEmpty(st.BrojFakture)) st.BrojFakture = b;
+                    if (string.IsNullOrEmpty(st.BrojFakture) && !viseFaktura.Contains(st)) st.BrojFakture = b;
                     if (!fakture.Contains(b)) fakture.Add(b);
+                    foreach (var x in mf.Groups[2].Value.Split(new[] { ';', ',', ' ' }, StringSplitOptions.RemoveEmptyEntries).Select(y => y.TrimEnd('.')))
+                        if (x.Length == b.Length && Regex.IsMatch(x, @"\d{4}") && !fakture.Contains(x)) { fakture.Add(x); st.BrojFakture = null; viseFaktura.Add(st); }
                 }
             }
             d.Fakture = fakture;
@@ -189,6 +193,13 @@ namespace Saobracaj.Agent.CimProvera.NT
                 d.Neto = d.Stavke.Sum(x => x.Neto ?? 0);
                 d.StranaPolja["Neto"] = d.Stavke[0].Strana;
                 if (d.Neto <= 0) { d.Neto = null; d.Napomena += (string.IsNullOrEmpty(d.Napomena) ? "" : "; ") + "neto stavki nije pročitan"; }   // 0 = nepročitano, ne masa
+                // v3.8.2 (BN3, tačka 25): OCR broj naimenovanja („4“ umesto „1“) ne važi kada pročitana naimenovanja daju tačno bruto iz zaglavlja
+                if (d.Nacin == "OCR" && d.BrojNaimenovanja.HasValue && d.BrojNaimenovanja != d.Stavke.Count && d.Bruto > 0
+                    && d.Stavke.All(x => !string.IsNullOrEmpty(x.Tarifa) && x.Neto.HasValue && x.Bruto.HasValue) && d.Stavke.Sum(x => x.Bruto.Value) == d.Bruto.Value)
+                {
+                    d.Napomena += (d.Napomena.Length > 0 ? "; " : "") + "broj naimenovanja " + d.BrojNaimenovanja + " (OCR) ispravljen na " + d.Stavke.Count + " – zbir bruto = zaglavlje";
+                    d.BrojNaimenovanja = d.Stavke.Count;
+                }
                 var tarife = d.Stavke.Count(x => !string.IsNullOrEmpty(x.Tarifa) && x.Neto.HasValue);
                 d.StavkePotpune = (!d.BrojNaimenovanja.HasValue || d.BrojNaimenovanja == d.Stavke.Count) && tarife == d.Stavke.Count;
                 if (d.StavkePotpune == false)
@@ -318,9 +329,10 @@ namespace Saobracaj.Agent.CimProvera.NT
             var kola = Regex.Matches(sredina, @"(?<!\d)(\d{12})(?!\d)").Cast<Match>().Select(x => x.Groups[1].Value).ToList();
             if (kola.Count > 0) { d.Jedinica = kola.Count == 1 ? kola[0] : kola[0] + "-" + kola[kola.Count - 1]; return; }
             var j = NtTekst.Jedinica(sredina);
-            if (j != null)
+            var nj = NtTekst.JedinicaNeispravna(sredina);
+            if (j != null || nj != null)
             {
-                d.Jedinica = j;
+                d.Jedinica = j; d.JedinicaNeispravna = nj;
                 var ostatak = NtTekst.JedinicaRegex.Replace(sredina.ToUpperInvariant(), "").Replace("-", " ").Trim();
                 var tab = Regex.Match(ostatak, @"\b([A-Z]{1,4}\s?[A-Z0-9]{3,7})\b");
                 if (tab.Success) d.Tablica = tab.Groups[1].Value.Replace(" ", "");

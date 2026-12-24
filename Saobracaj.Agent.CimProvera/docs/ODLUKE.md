@@ -1893,3 +1893,13 @@ Uzrok: tri greške kruga 3.2.1 su iste vrste – kasniji dokument je brisao ili 
 - **C2.5 (korisnik):** očekivanja zlatnog skupa se ne menjaju posle pregleda S1/S2.
 - **C2.6 – zamrzavanje podataka (korisnik 23.12.):** od postavljanja 3.8.1 nema SQL ispravki podataka u `planiranje` bez izričitog odobrenja korisnika. Greške se ispravljaju u kodu; stari podaci ostaju ili ih korisnici menjaju na formi (ulazi u „ručne izmene < 5 %“). Datum poslednje SQL ispravke je početak brojanja 14 dana za Live.
 - **B3 / B6 (odluka moja):** događaj se vezuje SQL-om samo kada oznaka voza u naslovu niti (SURC015, SURC016, SURC017, prazan S15) i dokumenti posla kažu isti voz.
+
+## 17.41 v3.8.2 – CIM, NT i forme zajedno (PROMPT_v3.8.2, 24.12.)
+
+- **Korisnik 24.12.:** bez SQL ispravki postojećih poslova, teretnica i događaja; agent ne dobija pravo ALTER; Test režim ostaje.
+- **A4 (korisnik):** otpravna posla iz najave ostaje prazna dok ne stigne CIM; CIM se vezuje za isti posao.
+- **A5 / N75 (korisnik):** isti list u drugom formatu = isti posao samo uz identitet voza i bez novog obrta između.
+- **B7 (odluka moja):** poruka koja pominje oba voza, ili nijedan ni u tri citirane poruke, ide po starim pravilima niti.
+- **B16 (odluka moja):** ispravljen list istog voza sa drugom uputnom ne menja stanicu posla (invarijanta), nego INTERNO – voz 306, Venezia → Poggio Rusco; pitanje korisniku.
+- **B14 (odluka moja):** spisak koji ima samo tare u tonama važi samo kada je zbir na spisku i nije zbir dužina.
+- **Granica 5 (odluka moja):** kola ručno dodata na teretnicu nova verzija spiska ne briše (INTERNO).

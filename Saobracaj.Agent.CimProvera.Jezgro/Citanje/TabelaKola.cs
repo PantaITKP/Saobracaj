@@ -92,6 +92,8 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             public List<KolaNaSpisku> Kola = new List<KolaNaSpisku>();
             public double? UkupnoNeto, UkupnoTara, UkupnoBruto;
             public int Izracunatih;
+            /// <summary>v3.8.2 (B14): broj kola po oznaci spiska („5 WAGEN“), 0 = nije poznat.</summary>
+            public int OcekivanoKola;
             /// <summary>Zatvorena: zbir tare (i neta, ako postoji) jednak redu zbira (± 0,5 %).</summary>
             public bool Zatvorena;
             public string Opis = "";
@@ -108,6 +110,70 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         {
             var m = Regex.Match(s ?? "", @"(?i)\bnet(?:to)?\s*:\s*([1-9]\d{3,5})(?=\s|kg|[;.,]|$)");
             return m.Success ? double.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) : (double?)null;
+        }
+
+        /// <summary>
+        /// v3.8.2 (B14, UID 5002 Euro Gas – CIT-23 sa masama „43,50 32,70 76,20“): spisak sa masama u tonama na dve decimale. OCR broj kola „3780 781 3016-8“
+        /// razdvaja od reda mase, a nekad i sam broj na dva reda – zato se mase vezuju redom (i-ta masa ide i-tim kolima) samo kada ih ima tačno koliko i kola.
+        /// Zatvoreno = zbir se nalazi u redu zbira (bar dve od tri mase; prazna kola: tara) i broj kola je onaj uz „N WAGEN“. Null kada spisak nije takav.
+        /// </summary>
+        internal static Rezultat UTonama(string tekst)
+        {
+            var linije = (tekst ?? "").Replace("\r", "").Split('\n').ToList();
+            if (!linije.Any(l => Regex.IsMatch(l, @"(?i)tara|tare"))) return null;
+            var kola = new List<string>(); var trojke = new List<(double n, double t, double b)>(); var tare = new List<double>(); var ostalo = new List<double>();
+            double V(string x) => double.Parse(x.Replace(".", "").Replace(",", "."), CultureInfo.InvariantCulture);
+            var upotrebljene = new HashSet<int>();
+            for (int i = 0; i < linije.Count; i++)
+            {
+                var l = linije[i];
+                var br = Regex.Match(l, @"(?<![\d\-])(\d{4})\s?(\d{3})\s?(\d{4})\s?-?\s?(\d)(?!\d)");
+                var c = br.Success ? br.Groups[1].Value + br.Groups[2].Value + br.Groups[3].Value + br.Groups[4].Value : null;
+                if (c == null && !upotrebljene.Contains(i) && Regex.Match(l, @"^\D{0,4}(\d{4})\s(\d{3})(?!\s?\d)") is Match pocetak && pocetak.Success)
+                    foreach (var j in new[] { i - 1, i + 1 })
+                    {
+                        if (j < 0 || j >= linije.Count || upotrebljene.Contains(j)) continue;
+                        var kraj = Regex.Match(linije[j], @"^\D{0,4}(\d{4})\s?-\s?(\d)(?!\d)");
+                        var spoj = kraj.Success ? pocetak.Groups[1].Value + pocetak.Groups[2].Value + kraj.Groups[1].Value + kraj.Groups[2].Value : "";
+                        if (spoj.Length == 12 && Baza.BrojKolaUic.KontrolnaIspravna(spoj)) { c = spoj; upotrebljene.Add(j); break; }
+                    }
+                // broj sa neispravnom kontrolnom cifrom ostaje u redosledu (mase se vezuju redom); da li se upisuje odlučuje upis (INTERNO)
+                var ceo = c != null && br.Success && Regex.IsMatch(br.Value, @"^\d{4} \d{3} \d{4} ?- ?\d$");
+                if (c != null && (ceo || Baza.BrojKolaUic.KontrolnaIspravna(c)) && !kola.Contains(c)) kola.Add(c);
+                var v = Regex.Matches(l, @"(?<![\d.,])\d{1,3},\d{2}(?![\d.,])").Cast<Match>().Select(x => V(x.Value)).ToList();
+                if (v.Count >= 3 && v.Skip(v.Count - 3).ToList() is var z && Math.Abs(z[0] + z[1] - z[2]) <= 0.015 && z[1] >= 8 && z[1] <= 45 && z[0] <= 110) { trojke.Add((z[0], z[1], z[2])); continue; }
+                if (v.Count == 1 && v[0] >= 8 && v[0] <= 45) tare.Add(v[0]);
+                ostalo.AddRange(v);
+                ostalo.AddRange(Regex.Matches(l, @"(?<![\d.,])\d\.\d{3},\d{2}(?![\d.,])").Cast<Match>().Select(x => V(x.Value)));
+            }
+            if (kola.Count < 2 || trojke.Count == 0 && tare.Count == 0) return null;
+            var rez = new Rezultat();
+            var pune = trojke.Count > 0;
+            var redom = pune ? trojke.Count == kola.Count : tare.Count == kola.Count;
+            var ridovi = Regex.Matches(tekst, @"(?<!\d)([2-9]\d{1,2})\s*,?\s*UN\s*(\d{4})(?!\d)").Cast<Match>().Select(m => m.Groups[1].Value + "/" + m.Groups[2].Value).Distinct().ToList();
+            for (int i = 0; i < kola.Count; i++)
+            {
+                var k = new KolaNaSpisku { Broj = kola[i], Rb = i + 1, KemlerUn = ridovi.Count == 1 ? ridovi[0] : "" };
+                if (redom && pune) { k.NetoKg = Math.Round(trojke[i].n * 1000); k.TaraKg = Math.Round(trojke[i].t * 1000); k.BrutoKg = Math.Round(trojke[i].b * 1000); k.Prazna = trojke[i].n == 0; }
+                else if (redom) { k.TaraKg = Math.Round(tare[i] * 1000); k.Prazna = true; }
+                rez.Kola.Add(k);
+            }
+            var ocekivano = linije.Select(l => Regex.Match(l, @"(?<![\d.,])(\d{1,2})\s*WAG[EO]N\b")).Where(m => m.Success).Select(m => int.Parse(m.Groups[1].Value)).FirstOrDefault();
+            rez.OcekivanoKola = Math.Max(ocekivano, kola.Count);
+            if (redom)
+            {
+                bool Ima(double kg) => kg > 0 && ostalo.Any(x => Math.Abs(x * 1000 - kg) <= 15);
+                double sn = rez.Kola.Sum(k => k.NetoKg ?? 0), st = rez.Kola.Sum(k => k.TaraKg ?? 0), sb = rez.Kola.Sum(k => k.BrutoKg ?? 0);
+                if (Ima(sn)) rez.UkupnoNeto = sn;
+                if (Ima(st)) rez.UkupnoTara = st;
+                if (Ima(sb)) rez.UkupnoBruto = sb;
+                rez.Zatvorena = rez.OcekivanoKola == kola.Count && (pune ? new[] { rez.UkupnoNeto, rez.UkupnoTara, rez.UkupnoBruto }.Count(x => x.HasValue) >= 2 : rez.UkupnoTara.HasValue);
+            }
+            rez.Opis = kola.Count + " kola (mase u tonama), mase za " + rez.Kola.Count(k => k.TaraKg.HasValue) + (ocekivano > 0 ? ", na spisku piše " + ocekivano + " kola" : "") + (rez.Zatvorena ? ", tabela zatvorena" : ", tabela NIJE zatvorena");
+            // code-review 3.8.2: samo tare (jedan broj po redu) mogu biti i dužine – važe samo kada zbir postoji na spisku i nije u redu sa rečju dužina
+            if (!pune && (!rez.Zatvorena || linije.Any(l => Regex.IsMatch(l, @"(?i)l[äa]nge|du[žz]in|length|lunghezza|hossz")
+                    && Regex.Matches(l, @"(?<![\d.,])(?:\d\.)?\d{1,3},\d{2}(?![\d.,])").Cast<Match>().Any(x => Math.Abs(V(x.Value) * 1000 - rez.UkupnoTara.Value) <= 15)))) return null;
+            return rez;
         }
 
         internal static Rezultat Procitaj(string tekst)

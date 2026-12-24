@@ -36,6 +36,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 if (l.P.V.TryGetValue("Referenca", out var rf) && OznakaIzReference(rf as string) is string r) id.Oznake.Add(r);
                 if (!string.IsNullOrWhiteSpace(l.P.BrojVoza)) id.Oznake.Add(l.P.BrojVoza);
                 if (PosaoIzDokumenata.OznakaVozaIzTeksta(System.IO.Path.GetFileNameWithoutExtension(l.Fajl ?? "")) is string of) id.Oznake.Add(of);
+                if (OceneIdentiteta.KljucFajla(l.Fajl) is string kf) id.Fajlovi.Add(kf);
             }
             if (PosaoIzDokumenata.OznakaVozaIzTeksta(m.Naslov) is string on && !on.StartsWith("ex", StringComparison.OrdinalIgnoreCase)) id.Oznake.Add(on);
             foreach (var ex in VozoviIzTeksta(m.Naslov, true).Where(x => !VozoviIzTeksta(m.Naslov).Contains(x))) id.ExOznake.Add(ex);
@@ -69,10 +70,25 @@ namespace Saobracaj.Agent.CimProvera.Baza
             {
                 var d = t.Split('|');
                 if (PosaoIzDokumenata.OznakaVozaIzTeksta(System.IO.Path.GetFileNameWithoutExtension(d[0])) is string of) id.Oznake.Add(of);
+                if (OceneIdentiteta.KljucFajla(d[0]) is string kf) id.Fajlovi.Add(kf);
                 var nit = d.Length > 1 ? OceneIdentiteta.Nit(d[1]) : "";
                 if (nit.Length > 0 && (id.Nit == null || nit == nitMaila)) id.Nit = nit;
             }
             return id;
+        }
+
+        /// <summary>v3.8.2 (N75): posao (nije <paramref name="jid"/>) sa ≥ 80 % istih kola čiji je dokument primljen između posla i ovog maila = novi obrt; null kada ga nema.</summary>
+        private string KolaUMedjuvremenu(int jid, HashSet<string> kola, DateTime? od, DateTime doo)
+        {
+            if (kola.Count == 0) return null;
+            var l = kola.Take(200).ToList(); var arg = new List<object> { "@j", jid, "@od", (object)(od ?? doo.AddDays(-OceneIdentiteta.MaxRazmakDana)), "@do", doo };
+            for (var i = 0; i < l.Count; i++) { arg.Add("@k" + i); arg.Add(l[i]); }
+            var r = Kolona("SELECT CAST(j.ID AS varchar(12)) FROM planiranje.tmpJobs j JOIN planiranje.tmpTeretnica t ON t.JobID = j.ID AND ISNULL(t.Zamenjena, 0) = 0"
+                + " JOIN planiranje.tmpTeretnicaStavke s ON s.BrojTeretnice = t.ID WHERE j.ID <> @j AND j.PripojenPoslu IS NULL" + Iz("j") + Aktivan("j")
+                + " AND REPLACE(REPLACE(s.BrojKola, '-', ''), ' ', '') IN (" + string.Join(", ", Enumerable.Range(0, l.Count).Select(i => "@k" + i)) + ")"
+                + " AND EXISTS (SELECT 1 FROM planiranje.tmpDokument d WHERE d.JobID = j.ID AND d.Primljeno > @od AND d.Primljeno < @do)"
+                + " GROUP BY j.ID HAVING COUNT(DISTINCT REPLACE(REPLACE(s.BrojKola, '-', ''), ' ', '')) >= " + (int)Math.Ceiling(0.8 * l.Count), arg.ToArray());
+            return r.Count == 0 ? null : "ista kola su u međuvremenu u poslu " + string.Join(", ", r);
         }
 
         /// <summary>
@@ -103,7 +119,9 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 var hron = druga.HasValue && (g == 1 ? druga.Value.Date < m.Primljeno.Date : druga.Value.Date > m.Primljeno.Date)
                     ? (g == 1 ? "odlazak posla " + jid + " (" + druga.Value.ToString("dd.MM.yyyy") + ") je pre ovog dolaska – sledeći obrt" : "dolazak posla " + jid + " (" + druga.Value.ToString("dd.MM.yyyy") + ") je posle ovog odlaska")
                     : null;
-                var ocena = OceneIdentiteta.Oceni(nas, njen, hron ?? DrugiObrt(jid, glavni, g, m.Primljeno));
+                var ocena = OceneIdentiteta.Oceni(nas, njen, hron
+                    // v3.8.2 (N75): isti list (ime fajla sa datumom, ista kola, ista relacija) nije drugi obrt po datumu – osim kada su ista kola u međuvremenu u drugom poslu
+                    ?? (OceneIdentiteta.IstiFajlListaIKola(nas, njen) ? KolaUMedjuvremenu(jid, nas.Kola, njen.Datum, m.Primljeno) : DrugiObrt(jid, glavni, g, m.Primljeno)));
                 if (ocena.Isti || ocena.Mozda) kandidati.Add((jid, ocena));
             }
             var (izbor, opis) = OceneIdentiteta.Izaberi(kandidati);

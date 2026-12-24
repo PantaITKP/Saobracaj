@@ -419,7 +419,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
         public void A9_kucica_CIM_skup_polja_obrasca_na_svakoj_strani_UID_3735()
         {
             var f = Path.Combine(Path.GetTempPath(), "CimProveraTest", "a9_3735.pdf");
-            var eml = @"C:\Users\Stefan\Desktop\Testiranje\_Arhiva_350\v350g\deo_03474_03776\ulaz\UID_3735.eml";
+            var eml = Putanje.Eml(3735);
             if (!File.Exists(eml)) Assert.Inconclusive("Nema maila: " + eml);
             var m = MimeKit.MimeMessage.Load(eml);
             var pdf = Saobracaj.Agent.CimProvera.Prilozi.Raspakivanje.PriloziMaila(m).First(p => p.ime.StartsWith("CIM_Koper", StringComparison.OrdinalIgnoreCase)).sadrzaj;

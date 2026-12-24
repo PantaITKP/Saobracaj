@@ -26,8 +26,8 @@ namespace Saobracaj.Agent.CimProvera.Tests
     {
         private const string Share = @"\\192.168.1.6\Cloude\Agenti\CimProvera\testovi";
         private static string Folder => Environment.GetEnvironmentVariable("CIMPROVERA_TESTOVI") is string f && f.Length > 0 ? f : Share;
-        private static string Desktop => Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-        private static string Testiranje => Path.Combine(Desktop, "Testiranje");
+        private static string Lokalni1617 => Path.Combine(Share, "lokal_testovi_16.17");
+        private static string Testiranje => Putanje.Koren;
         private static string Kes => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Saobracaj", "CimProvera", "kes");
 
         private static PravilaSkup pravila;
@@ -758,7 +758,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
         [TestMethod, TestCategory("Registar")]
         public void R_E204_CIT23_Zmajevo_je_spisak_kola()
         {
-            var f = Path.Combine(Desktop, "testovi 16.17", "Dokumentacija za predaju ID 1655 Zmajevo", "CIT 23 Zmajevo-CR.pdf");
+            var f = Path.Combine(Lokalni1617, "Dokumentacija za predaju ID 1655 Zmajevo", "CIT 23 Zmajevo-CR.pdf");
             if (!File.Exists(f)) f = NaShare(@"nezavisni\2026-11-17\Dokumentacija za predaju ID 1655 Zmajevo\CIT 23 Zmajevo-CR.pdf");
             var r = Procitaj(f);
             Assert.IsTrue(r.Dokumenti.Count > 0);

@@ -68,13 +68,27 @@ WHERE p.Izvor <> 'Provera'
   AND (@Do IS NULL OR p.Izmenjeno < DATEADD(day, 1, @Do))
   AND (@Voz = N'' OR p.OznakaVoza LIKE N'%' + @Voz + N'%')
   AND (@Status = '' OR p.Status = @Status)
-  AND (@SamoRazlike = 0 OR p.Status IN ('RAZLIKA', 'PROVERITI') OR p.PromenjenoPoslePregleda = 1)
+  AND (@SamoRazlike = 0 OR @Trazi <> N'' OR @Voz <> N'' OR p.Status IN ('RAZLIKA', 'PROVERITI') OR p.PromenjenoPoslePregleda = 1)
   AND (@BezPosla = 0 OR p.JobID IS NULL)
   AND (@Trazi = N'' OR p.Jedinica LIKE N'%' + @Trazi + N'%' OR p.Tablica LIKE N'%' + @Trazi + N'%' OR p.Pozicija LIKE N'%' + @Trazi + N'%'
        OR p.LRN LIKE N'%' + @Trazi + N'%' OR p.MRN LIKE N'%' + @Trazi + N'%' OR p.Primalac LIKE N'%' + @Trazi + N'%' OR p.Kljuc LIKE N'%' + @Trazi + N'%'
        OR EXISTS (SELECT 1 FROM planiranje.tmpNTDokument d WHERE d.PosiljkaID = p.ID
                   AND (d.Broj LIKE N'%' + @Trazi + N'%' OR d.MRN LIKE N'%' + @Trazi + N'%' OR d.ImeFajla LIKE N'%' + @Trazi + N'%' OR CAST(d.UID AS varchar(20)) = @Trazi)))
 ORDER BY CASE p.Status WHEN 'RAZLIKA' THEN 0 WHEN 'PROVERITI' THEN 1 WHEN 'CEKA_DOKUMENTA' THEN 2 ELSE 3 END, p.Izmenjeno DESC";
+
+        /// <summary>v3.8.2 (BN6, tačka 29): broj pošiljki po statusu za iste filtere bez „samo razlike“ – forma iznad liste kaže koliko ih je skriveno.</summary>
+        public static readonly string BrojPoStatusu = "SELECT p.Status AS s, COUNT(*) AS n" + Lista.Substring(Lista.IndexOf("\nFROM planiranje.tmpNTPosiljka p", StringComparison.Ordinal),
+            Lista.IndexOf("ORDER BY", StringComparison.Ordinal) - Lista.IndexOf("\nFROM planiranje.tmpNTPosiljka p", StringComparison.Ordinal)) + "GROUP BY p.Status";
+
+        /// <summary>„Prikazano 12, skriveno 9 (slaže se 6, čeka dokumenta 3)“; po statusu = broj svih pošiljki za filtere bez „samo razlike“.</summary>
+        public static string TekstBroja(int prikazano, IDictionary<string, int> poStatusu)
+        {
+            var ukupno = 0; foreach (var n in poStatusu.Values) ukupno += n;
+            var skriveno = Math.Max(0, ukupno - prikazano);
+            if (skriveno == 0) return "Prikazano " + prikazano + ", ništa nije skriveno.";
+            int s, c; poStatusu.TryGetValue("SLAZE_SE", out s); poStatusu.TryGetValue("CEKA_DOKUMENTA", out c);
+            return "Prikazano " + prikazano + ", skriveno " + skriveno + " (slaže se " + s + ", čeka dokumenta " + c + ") – isključite „samo razlike“ ili tražite po jedinici / vozu.";
+        }
 
         /// <summary>Redovi poređenja pošiljke @id: crveno, pa žuto, sivo, zeleno (RB čuva redosled agenta).</summary>
         public const string Poredjenje = @"

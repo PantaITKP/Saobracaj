@@ -9,20 +9,21 @@ using Saobracaj.Common.NT;
 namespace Saobracaj.Agent.CimProvera.Tests
 {
     /// <summary>
-    /// NT1 – kontrola dokumenata za NT (PROMPT_NT1, tabela T1–T12; T13 je deo 2). Ulaz: C:\Users\Stefan\Desktop\Testiranje\_ZlatniSkup_NT\ulaz
+    /// NT1 – kontrola dokumenata za NT (PROMPT_NT1, tabela T1–T12; T13 je deo 2). Ulaz: <koren testiranja>\_ZlatniSkup_NT\ulaz
     /// (kopije mailova iz arhive – podaci kupaca nisu u git-u). Bez foldera testovi su Inconclusive. Bez baze (T11 sa bazom: --nt-arhiva --suvo dvaput).
     /// </summary>
     [TestClass]
     [TestCategory("NT")]
     public class NtTests
     {
-        private const string Folder = @"C:\Users\Stefan\Desktop\Testiranje\_ZlatniSkup_NT\ulaz";
+        private static readonly string Folder = Putanje.U(@"_ZlatniSkup_NT\ulaz");
         private static readonly Dictionary<string, NtMailUlaz> Kes = new Dictionary<string, NtMailUlaz>();
         private static Citanje.Ocr ocr;
 
         private static NtMailUlaz Mail(long uid)
         {
             var f = Path.Combine(Folder, uid + ".eml");
+            if (!File.Exists(f)) f = Putanje.Eml((int)uid);   // v3.8.2: original iz arhive servera
             if (!File.Exists(f)) Assert.Inconclusive("nema " + f);
             lock (Kes)
             {

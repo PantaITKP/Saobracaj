@@ -10,7 +10,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
     [TestClass]
     public class V3311PlanTests
     {
-        private const string Folder = @"C:\Users\Stefan\Desktop\Testiranje\_Provera_3.3\plan_3311";
+        private static readonly string Folder = Putanje.U(@"_Provera_3.3\plan_3311");
 
         private static PlanNedelje Plan(string ime)
         {

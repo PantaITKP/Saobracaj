@@ -84,6 +84,46 @@ namespace Saobracaj.Agent.CimProvera.Baza
             return l[0];
         }
 
+        private static readonly Regex KratkaSerijaRx = new Regex(@"(?<![A-Za-z0-9])(?:(?<ex>ex[ -]?)?(?<sl>[A-Z]{4,7}) ?(?<br>\d{3})|(?<sl>[A-Z]) ?(?<br>\d{2}))(?![A-Za-z0-9])", RegexOptions.Compiled);
+        private static readonly Regex PrazanRx = new Regex(@"(?i)\b(?:empty|empties|prazan|prazn[aiue]|prazni[hm]?|leer\w*)\b", RegexOptions.Compiled);
+
+        /// <summary>
+        /// v3.8.2 (B7, M6): nit koja nosi dva voza iste serije – puni i povratak praznog („Aviso next Surcin Train (SURC 016) + empty train S15“; S15 = exSURC 015). Voz se
+        /// određuje iz samog teksta poruke, pa iz najviše tri citirane (UID 4762 „ETA Sturovo:23:00“ odgovara na „Did you take over empty exSURC 015 set?“). Prva poruka
+        /// koja navodi tačno jedan voz odlučuje; poruka sa oba voza ili bez navoda u citatima = null (ostaju obična pravila). Naslov bez kratke oznake praznog = null.
+        /// Vraća prvo slovo serije, broj i da li je prazan povratak. Čista funkcija.
+        /// </summary>
+        internal static (char slovo, int broj, bool prazan)? VozPoruke(string naslov, string telo)
+        {
+            var nit = naslov ?? "";
+            var nas = KratkaSerijaRx.Matches(nit).Cast<Match>().Select(x => (sl: x.Groups["sl"].Value[0], br: int.Parse(x.Groups["br"].Value), poz: x.Index)).ToList();
+            var prazni = nas.Where(x => { var pre = nit.Substring(Math.Max(0, x.poz - 14), Math.Min(14, x.poz)); var posle = nit.Substring(x.poz, Math.Min(14, nit.Length - x.poz)); return PrazanRx.IsMatch(pre) || PrazanRx.IsMatch(posle); })
+                .Select(x => (x.sl, x.br)).Distinct().ToList();
+            var svi = nas.Select(x => (x.sl, x.br)).Distinct().ToList();
+            if (prazni.Count != 1 || svi.Count > 2 || svi.Any(x => x.sl != prazni[0].sl)) return null;
+            var p = prazni[0];
+            if (svi.Count == 1) return (p.sl, p.br, true);   // „S15 prazan“ – nit samo povratka
+            var pun = svi.First(x => x != p);
+            var t = (telo ?? "").Replace("\r", "");
+            var gran = Radionica.IzvlacenjeDogadjaja.ZaglavljeCitata.Matches(t).Cast<Match>().Select(x => x.Index).ToList();
+            for (var i = 0; i <= Math.Min(3, gran.Count); i++)
+            {
+                var od = i == 0 ? 0 : gran[i - 1]; var doo = i < gran.Count ? gran[i] : t.Length;
+                // zaglavlje citata (Subject: ista nit) nije navod voza
+                var deo = Regex.Replace(t.Substring(od, doo - od), @"(?im)^[ \t>]*\*?(?:Subject|Betreff|Predmet|Temat|Tárgy|Oggetto|Objet)\*?[ \t]*:.*$", "");
+                var nav = KratkaSerijaRx.Matches(deo).Cast<Match>().Select(x => (sl: x.Groups["sl"].Value[0], br: int.Parse(x.Groups["br"].Value))).Where(x => x == p || x == pun).Distinct().ToList();
+                if (nav.Count == 2) return null;
+                var prazanUTekstu = Regex.IsMatch(deo, @"(?i)\b(?:empty|leere?r?)\s+(?:train|set|rake|wagons|zug)\b|\bprazan\s+voz\b");
+                if (nav.Count == 1) return nav[0] == p ? (p.sl, p.br, true) : prazanUTekstu ? ((char, int, bool)?)null : (pun.sl, pun.br, false);
+                if (prazanUTekstu) return (p.sl, p.br, true);
+            }
+            return null;
+        }
+
+        /// <summary>v3.8.2 (B7): oznaka serije dokumenata („SURC015“) je voz iz <see cref="VozPoruke"/>.</summary>
+        internal static bool IstaSerija(string oznakaSerije, (char slovo, int broj, bool prazan) v) =>
+            !string.IsNullOrEmpty(oznakaSerije) && oznakaSerije.Length >= 7 && oznakaSerije[0] == v.slovo && int.TryParse(oznakaSerije.Substring(oznakaSerije.Length - 3), out var n) && n == v.broj;
+
         /// <summary>v3.7.0 (C2): naslov sa dve različite oznake šatla („HER-SAD 95 / SAD-HER 94“) nosi dva voza (broj avize uz oznaku – „44280/08 SAD-HER 89“ – je isti voz) – događaji takve niti ne čekaju posao.</summary>
         internal static bool ViseVozova(string nit) =>
             Regex.Matches(nit ?? "", @"(?i)\b[a-z]{3} ?[a-z]{3} ?\d{1,3}\b").Cast<Match>().Select(x => Regex.Replace(x.Value.ToUpperInvariant(), @"[^A-Z0-9]", "")).Distinct().Count() >= 2;

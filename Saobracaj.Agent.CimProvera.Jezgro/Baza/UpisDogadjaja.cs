@@ -50,9 +50,60 @@ namespace Saobracaj.Agent.CimProvera.Baza
             return Regex.Split(Saobracaj.Common.Text.TekstUtil.Kljuc(naziv), @"[^a-z0-9]+").Where(w => w.Length >= 5 && !opste.Contains(w)).Any(w => t.Contains(" " + w + " "));
         }
 
+        /// <summary>v3.8.2 (B13, N79): nov deo maila najavljuje nov voz („new loaded train“, „novi voz“, „neuer Zug“). Čista funkcija.</summary>
+        internal static bool NovVozUTekstu(string telo)
+        {
+            var nov = Obrada.TekstPosiljaoca("", Radionica.IzvlacenjeDogadjaja.BezCitata(telo ?? ""));
+            return Regex.IsMatch(nov, @"(?i)\b(?:have|got|has|is|for|about|announce|announcing|coming)\s+(?:a\s+|the\s+|one\s+)?(?:new|another)\s+(?:\w+\s+)?train\b|\b(?:imamo|ide|dolazi|sti[zž]e|najavljujemo)\s+(?:jo[sš]\s+jedan\s+|jedan\s+)?nov[ie]?\s+(?:\w+\s+)?(?:voz|vlak)\b|\bneue[rn]?\s+(?:\w+\s+)?Zug\b");
+        }
+
+        /// <summary>v3.8.2 (B13): izbor posla za nov voz u staroj niti – isti čvorovi otpravne i uputne (ili iste Stanice2 i smera) kao posao niti, bez ETA, noviji od
+        /// posla niti; veza samo kada je takav posao tačno jedan. Čista funkcija.</summary>
+        internal static (int? id, string razlog) IzaberiPosaoNovogVoza(IEnumerable<int> bezEta)
+        {
+            var l = bezEta.Distinct().OrderBy(x => x).ToList();
+            if (l.Count == 1) return (l[0], "nov voz u staroj niti – jedini posao iste relacije bez ETA");
+            return (null, l.Count == 0 ? "nema posla iste relacije bez ETA" : "više poslova iste relacije bez ETA: " + string.Join(", ", l));
+        }
+
+        /// <summary>v3.8.2 (B13): posao novog voza; null = nit nema raniji posao (obična pravila važe). Posao niti čiji je poslednji dokument od pre najviše 4 dana je tekući obrt.</summary>
+        private (int? id, string veza, List<string> kandidati)? PosaoNovogVoza(MailZaUpis m)
+        {
+            var nit = NaslovNiti(m.Naslov);
+            var prethodni = new HashSet<string>((m.Prethodni ?? new List<string>()).Select(x => (x ?? "").Trim().Trim('<', '>')).Where(x => x.Length > 3), StringComparer.OrdinalIgnoreCase);
+            var posloviNiti = new Dictionary<int, DateTime>(); var redovi = new List<(int job, DateTime t)>();
+            using (var cmd = Komanda("SELECT JobID, ISNULL(Naslov, ''), ISNULL(MessageID, ''), Primljeno FROM planiranje.tmpDokument WHERE JobID IS NOT NULL AND Primljeno >= DATEADD(day, -45, @t) AND Primljeno <= DATEADD(day, 1, @t)" + Iz(), "@t", m.Primljeno))
+            using (var rd = cmd.ExecuteReader())
+                while (rd.Read())
+                    if (prethodni.Contains(rd.GetString(2).Trim('<', '>')) || nit.Length >= 5 && NaslovNiti(rd.GetString(1)) == nit) redovi.Add((rd.GetInt32(0), rd.GetDateTime(3)));
+            // KorenPosla čita bazu – tek posle zatvaranja čitača (code-review 3.8.2)
+            foreach (var (jid, t) in redovi)
+            {
+                var j = KorenPosla(jid); if (j <= 0) continue;
+                if (!posloviNiti.TryGetValue(j, out var p) || t > p) posloviNiti[j] = t;
+            }
+            if (posloviNiti.Count == 0 || posloviNiti.Values.Max() > m.Primljeno.AddDays(-4)) return null;
+            var glavni = posloviNiti.OrderByDescending(x => x.Value).First().Key;
+            var bezEta = new List<int>();
+            var poslednji = posloviNiti.Values.Max();
+            using (var cmd = Komanda(@"SELECT j.ID, j.OtpravnaID, j.UputnaID, n.OtpravnaID, n.UputnaID FROM planiranje.tmpJobs j CROSS JOIN planiranje.tmpJobs n
+WHERE n.ID = @n AND j.ID <> n.ID AND j.ETA1 IS NULL AND j.OtpravnaID IS NOT NULL AND j.UputnaID IS NOT NULL
+  AND EXISTS (SELECT 1 FROM planiranje.tmpDokument d WHERE d.JobID = j.ID AND d.Primljeno > @p AND d.Primljeno <= DATEADD(day, 1, @t))" + Iz("j") + Aktivan("j"), "@n", glavni, "@p", poslednji, "@t", m.Primljeno))
+            using (var rd = cmd.ExecuteReader())
+                while (rd.Read())
+                    if (!rd.IsDBNull(3) && !rd.IsDBNull(4) && GlavnaStanica(rd.GetInt32(1)) == GlavnaStanica(rd.GetInt32(3)) && GlavnaStanica(rd.GetInt32(2)) == GlavnaStanica(rd.GetInt32(4)) && !posloviNiti.ContainsKey(rd.GetInt32(0))) bezEta.Add(rd.GetInt32(0));
+            var (id, razlog) = IzaberiPosaoNovogVoza(bezEta);
+            if (id.HasValue) return (id, razlog + " (posao niti " + glavni + " je raniji voz)", new List<string>());
+            return (null, null, new List<string> { "mail najavljuje nov voz u staroj niti posla " + glavni + " – " + razlog + "; posao " + glavni + " nije menjan (B13)" });
+        }
+
+        /// <summary>v3.8.2 (B7): grupa posla o kojoj poruka govori (prazan povratak = 2) – postavlja <see cref="PosaoZaDogadjaje"/>, koristi upis događaja istog maila.</summary>
+        private int? grupaPoruke;
+
         /// v3.4.0 (A6, O10): <paramref name="samoNit"/> – odgovor KP-a u niti prevoznika: posao samo po niti (korak 1), bez ostalih koraka.
         internal (int? id, string veza, List<string> kandidati) PosaoZaDogadjaje(MailZaUpis m, bool samoNit = false)
         {
+            grupaPoruke = null;
             var kandidati = new List<string>();
             (int? id, string veza, List<string> kandidati) Jedan(IEnumerable<int> ids, string opis)
             {
@@ -79,6 +130,30 @@ namespace Saobracaj.Agent.CimProvera.Baza
                     return (izbor.id, "broj kola = " + string.Join(", ", kolaDog) + "; " + izbor.veza, new List<string>());
                 var r = Jedan(ids, "broj kola = " + string.Join(", ", kolaDog));
                 if (r.id.HasValue) return r;
+            }
+
+            // (0a) v3.8.2 (B13, N79 – UID 5003 „We have new loaded train from Bosnia“ u niti posla 4812 od 14.12.): nov voz u staroj niti nije posao niti
+            if (NovVozUTekstu(m.Telo))
+            {
+                var nv = PosaoNovogVoza(m);
+                if (nv.HasValue) return (nv.Value.id, nv.Value.veza, nv.Value.kandidati);
+            }
+
+            // (0b) v3.8.2 (B7, M6): nit sa dva voza serije („(SURC 016) + empty train S15“) – posao čiji dokumenti nose oznaku voza o kome poruka govori; prazan
+            // povratak je grupa 2 tog posla. Tačno jedan posao (45 dana), inače obična pravila.
+            grupaPoruke = null;
+            if (CekajuciDogadjajiNiti.VozPoruke(m.Naslov, m.Telo) is var vp && vp.HasValue)
+            {
+                var ids = new List<int>();
+                using (var cmd = Komanda("SELECT DISTINCT JobID, ISNULL(Naslov, '') FROM planiranje.tmpDokument WHERE JobID IS NOT NULL AND Primljeno >= DATEADD(day, -45, @t) AND Primljeno <= DATEADD(day, 1, @t)" + Iz(), "@t", m.Primljeno))
+                using (var rd = cmd.ExecuteReader())
+                    while (rd.Read()) if (CekajuciDogadjajiNiti.IstaSerija(CekajuciDogadjajiNiti.OznakaSerije(rd.GetString(1)), vp.Value)) ids.Add(rd.GetInt32(0));
+                ids = ids.Distinct().Select(KorenPosla).Where(x => x > 0).Distinct().ToList();
+                if (ids.Count == 1)
+                {
+                    grupaPoruke = vp.Value.prazan ? 2 : 1;
+                    return (ids[0], "poruka govori o vozu " + vp.Value.slovo + vp.Value.broj + (vp.Value.prazan ? " (prazan povratak – grupa 2)" : "") + ", oznaka serije u naslovu dokumenata posla (B7)", new List<string>());
+                }
             }
 
             // (1) nit: In-Reply-To / References, pa isti naslov (bez RE/FW) u poslednjih 14 dana

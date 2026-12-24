@@ -15,7 +15,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
     [TestClass]
     public partial class V3314Tests
     {
-        internal const string Skup = @"C:\Users\Stefan\Desktop\Testiranje\_ZlatniSkup\ulaz\";
+        internal static readonly string Skup = Putanje.U(@"_ZlatniSkup\ulaz\");
 
         /// <summary>Stvarni mail iz zlatnog skupa kroz čitanje i proveru (lokalni OCR, API samo iz keša, bez baze).</summary>
         internal static Ishod Procitaj(int uid, Func<string, bool> uzmi = null, string posiljalac = "dispo@fortrack.hu")

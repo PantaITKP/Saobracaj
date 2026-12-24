@@ -4,7 +4,9 @@
 # <repo>\Saobracaj.Agent.CimProvera\TestResults\zlatni_skup_poslednji.json (Azuriraj-Agenta.ps1 odbija postavljanje ako nije prosao).
 #
 #   powershell -ExecutionPolicy Bypass -File Proveri-ZlatniSkup.ps1 -Build "<repo>\Saobracaj.Agent.CimProvera\bin\x86\Debug\net462"
-#   [-Skup "C:\Users\Stefan\Desktop\Testiranje\_ZlatniSkup"] [-BezApi]
+#   [-Skup "S:\Agenti\CimProvera\Testiranje\_ZlatniSkup"] [-BezApi]
+# v3.8.2 (G4): ulaz i ocekivanja su samo na serveru (koren: CIMPROVERA_TESTIRANJE, podrazumevano S:\Agenti\CimProvera\Testiranje); izlaz je lokalno
+#   (CIMPROVERA_RAD, podrazumevano C:\CimProvera_rad\zlatni). Posle uspesnog kruga ostaju 2 poslednja izlaza, a zbir ide u S:\...\Merenje\zlatni.
 #
 # Skup: <Skup>\ulaz\*.eml (UID_<n>.eml) i <Skup>\ocekivano.json:
 #   [ { "naziv": "...", "trazi": { "OtpravnaID": 480, "UputnaID": 328 }, "ocekivano": { "BrojKola1": 28, "Tara1": 593.4 }, "nema": false }, ... ]
@@ -14,9 +16,14 @@
 #   v3.3.1: <Skup>\rucno.json - simulirane rucne izmene pre zadatog maila (A): [ { "Pre": "UID_1628", "Trazi": {...}, "Kolone": {...} } ] -> --rucno.
 # Skripta je namerno bez slova sa kvacicama (PowerShell 5.1 cita .ps1 bez BOM-a kao ANSI).
 # v3.3.4: -Izvor Alat - provera sa redovima Izvor = 'Alat' (moze istovremeno sa ponovnom obradom arhive, koja koristi 'Provera')
-param([Parameter(Mandatory = $true)][string]$Build, [string]$Skup = 'C:\Users\Stefan\Desktop\Testiranje\_ZlatniSkup', [switch]$BezApi, [string]$Izvor = 'Provera', [string]$CekajServer = '\\192.168.1.6\Cloude\Agenti\CimProvera\logs', [string]$SamoOceni = '')
+param([Parameter(Mandatory = $true)][string]$Build, [string]$Skup = '', [switch]$BezApi, [string]$Izvor = 'Provera', [string]$CekajServer = '\\192.168.1.6\Cloude\Agenti\CimProvera\logs', [string]$SamoOceni = '')
 
 $ErrorActionPreference = 'Stop'
+if (-not $Skup) { $Skup = Join-Path $(if ($env:CIMPROVERA_TESTIRANJE) { $env:CIMPROVERA_TESTIRANJE } else { 'S:\Agenti\CimProvera\Testiranje' }) '_ZlatniSkup' }
+# drugi skup (npr. _ZlatniSkup382) ima svoj folder izlaza i svoj dokaz (zlatni_skup_<ime>.json) - moze istovremeno sa glavnim (drugi -Izvor)
+$sufiks = if ((Split-Path $Skup -Leaf) -eq '_ZlatniSkup') { '' } else { '_' + ((Split-Path $Skup -Leaf) -replace '^_ZlatniSkup', '') }
+$rad = Join-Path $(if ($env:CIMPROVERA_RAD) { $env:CIMPROVERA_RAD } else { 'C:\CimProvera_rad' }) ('zlatni' + $sufiks)
+New-Item -ItemType Directory -Force $rad | Out-Null
 $exe = Join-Path $Build 'Saobracaj.Agent.CimProvera.exe'
 if (-not (Test-Path $exe)) { Write-Host "GRESKA  nema $exe" -ForegroundColor Red; exit 2 }
 $ulaz = Join-Path $Skup 'ulaz'
@@ -24,7 +31,7 @@ $ocekivanoF = Join-Path $Skup 'ocekivano.json'
 if (-not (Test-Path $ulaz) -or -not (Test-Path $ocekivanoF)) { Write-Host "GRESKA  nema $ulaz ili $ocekivanoF" -ForegroundColor Red; exit 2 }
 # v3.4.0 (F0.3): -SamoOceni <izlaz_...> - ponovna ocena postojeceg izlaza (bez obrade); dokaz za postavljanje se tada ne upisuje
 if ($SamoOceni) { $izlaz = $SamoOceni } else {
-$izlaz = Join-Path $Skup ('izlaz_' + (Get-Date).ToString('yyyyMMdd_HHmm'))
+$izlaz = Join-Path $rad ('izlaz_' + (Get-Date).ToString('yyyyMMdd_HHmm'))
 $arg = @('--proveri-folder', $ulaz, '--izlaz', $izlaz)
 if (-not $BezApi) { $arg += '--api' }
 if ($Izvor -eq 'Alat') { $arg += @('--izvor', 'Alat') }
@@ -33,7 +40,7 @@ if ($CekajServer) { $arg += @('--cekaj-server', $CekajServer) }
 $rucnoF = Join-Path $Skup 'rucno.json'
 if (Test-Path $rucnoF) { $arg += @('--rucno', $rucnoF) }
 Write-Host "=== Obrada zlatnog skupa (Provera, bez slanja): $ulaz" -ForegroundColor Cyan
-& $exe @arg | Out-File (Join-Path $Skup 'poslednja_obrada.log') -Encoding UTF8
+& $exe @arg | Out-File (Join-Path $rad 'poslednja_obrada.log') -Encoding UTF8
 if ($LASTEXITCODE -ne 0) { Write-Host "GRESKA  obrada nije uspela (izlazni kod $LASTEXITCODE)" -ForegroundColor Red }
 }
 
@@ -112,6 +119,8 @@ foreach ($s in $stavke) {
             function Norm($t) { ([string]$t).ToUpperInvariant() -replace '[\s\.,\-/]', '' }
             $tekstovi = @($listovi | ForEach-Object { $l = $_; $t = [string](Vrednost (Vrednost (Vrednost $l 'rubrike') $s.rubrika) 'tekst'); if ($s.rubrika -eq 'r62') { $t += ' ' + [string](Vrednost $l 'r62') }; $t })
             $ima = @($tekstovi | Where-Object { (Norm $_).Contains((Norm $s.sadrzi)) }).Count -gt 0
+            # v3.8.2 (A3, 3876): r62 u kucicama (cifre razdvojene razmacima i crticama, 'o' izmedju) - porede se samo cifre, sa kontrolnom cifrom stanice
+            if (-not $ima -and $s.rubrika -eq 'r62' -and ($s.sadrzi -replace '\D', '').Length -ge 12) { $ima = @($tekstovi | Where-Object { ($_ -replace '\D', '').Contains(($s.sadrzi -replace '\D', '')) }).Count -gt 0 }
             $st = if ($r.Count -gt 0 -and $ima -ne [bool]$s.nema) { 'OK' } else { 'PALO' }
             if ($st -eq 'PALO') { $palo++ }
             $rez += [pscustomobject]@{ Stavka = $s.naziv; Polje = "rubrika $($s.rubrika)"; Ocekivano = $(if ($s.nema) { "nema $($s.sadrzi)" } else { $s.sadrzi }); Dobijeno = (($tekstovi | ForEach-Object { ([string]$_).Trim() }) -join ' | '); Ishod = $st; Status = $s.status }
@@ -189,7 +198,17 @@ $zapis = [pscustomobject]@{ vreme = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss'); 
 $tr = Join-Path $PSScriptRoot 'TestResults'
 New-Item -ItemType Directory -Force $tr | Out-Null
 # -SamoOceni ne menja dokaz za postavljanje (zlatni_skup_poslednji.json) - pise zlatni_skup_ocena.json
-$zapis | ConvertTo-Json -Depth 4 | Out-File (Join-Path $tr $(if ($SamoOceni) { 'zlatni_skup_ocena.json' } else { 'zlatni_skup_poslednji.json' })) -Encoding UTF8
+$zapis | ConvertTo-Json -Depth 4 | Out-File (Join-Path $tr $(if ($SamoOceni) { "zlatni_skup_ocena$sufiks.json" } else { "zlatni_skup_poslednji$sufiks.json" })) -Encoding UTF8
 $rez | Export-Csv (Join-Path $izlaz 'zlatni_skup_tabela.csv') -NoTypeInformation -Delimiter ';' -Encoding UTF8
+# v3.8.2 (G4.4): zbir na server (bez greske ako server ne odgovara), pa brisanje starijih izlaza - samo folderi izlaz_* koje pravi ova skripta
+if (-not $SamoOceni) {
+    try {
+        $mz = 'S:\Agenti\CimProvera\Merenje\zlatni'; New-Item -ItemType Directory -Force $mz | Out-Null
+        $im = "zlatni_skup_$((Split-Path $izlaz -Leaf) -replace '^izlaz_', '')_$($(if ($prosao) { 'prosao' } else { 'palo' }))"
+        Copy-Item (Join-Path $tr "zlatni_skup_poslednji$sufiks.json") (Join-Path $mz "$im.json") -Force
+        Copy-Item (Join-Path $izlaz 'zlatni_skup_tabela.csv') (Join-Path $mz "$im.csv") -Force
+        if ($prosao) { Get-ChildItem $rad -Directory -Filter 'izlaz_*' | Sort-Object Name -Descending | Select-Object -Skip 2 | Remove-Item -Recurse -Force }
+    } catch { Write-Host "UPOZORENJE  zbir ili ciscenje: $($_.Exception.Message)" -ForegroundColor Yellow }
+}
 if ($prosao) { Write-Host "ZLATNI SKUP: PROSAO ($($rez.Count) provera)" -ForegroundColor Green; exit 0 }
 Write-Host "ZLATNI SKUP: PALO $palo od $($rez.Count) provera" -ForegroundColor Red; exit 1

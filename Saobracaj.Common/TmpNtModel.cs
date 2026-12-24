@@ -54,6 +54,9 @@ namespace Saobracaj.Common.NT
         public int? BrojNaimenovanja;
         public string Posiljalac, Primalac;
         public string Jedinica, Tablica, Pozicija, OznakaVoza;
+        /// <summary>v3.8.2 (BN2): broj u obliku tovarne jedinice koji ne prolazi kontrolnu cifru (NT „LKWA0512147“) – čuva se i prikazuje, nikad „nema“.
+        /// Nije ključ pošiljke ni veze sa poslom.</summary>
+        public string JedinicaNeispravna;
         public int? IDNajave;
         public string PolaznaIspostava, OdredisnaIspostava, IzlaznaIspostava;
         public List<string> Fakture = new List<string>();     // NT 12 03 N380; EX [N380] (svi brojevi)

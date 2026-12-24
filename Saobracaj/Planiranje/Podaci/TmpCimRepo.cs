@@ -380,6 +380,34 @@ namespace Saobracaj.Planiranje.Podaci
             }
         }
 
+        // v3.8.2 (APP2): stanice za izmenu stavke teretnice (i duplikati – stara šifra mora da se vidi)
+        internal static DataTable StaniceStavke()
+        {
+            using (var c = Db.Open())
+                return Db.Table(c, null, "SELECT ID, RTRIM(Naziv) + ISNULL(N' (' + NULLIF(RTRIM(Drzava), N'SRB') + N')', N'') + N' · ' + CAST(ID AS nvarchar(10)) AS Naziv FROM planiranje.OP_Stanice ORDER BY Naziv");
+        }
+
+        // v3.8.2 (APP1): „Novi posao“ – slični aktivni poslovi i upis (Saobracaj.Common.TmpJobsNovi)
+        internal static Saobracaj.Common.TmpJobsNovi.Odluka OdlukaNovog(IDictionary<string, object> v)
+        {
+            Func<string, int?> id = k => v.ContainsKey(k) && v[k] != null ? (int?)Convert.ToInt32(v[k]) : null;
+            using (var c = Db.Open())
+            {
+                var drzave = Saobracaj.Common.TmpJobsNovi.Drzave(c, id("OtpravnaID"), id("UputnaID"));
+                return Saobracaj.Common.TmpJobsNovi.Odluci(v, x => { string d; return drzave.TryGetValue(x, out d) ? d : ""; });
+            }
+        }
+
+        internal static DataTable SlicniPoslovi(IDictionary<string, object> v)
+        {
+            using (var c = Db.Open()) return Saobracaj.Common.TmpJobsNovi.Slicni(c, v, DateTime.Now);
+        }
+
+        internal static int SacuvajNovi(IDictionary<string, object> v, Saobracaj.Common.TmpJobsNovi.Odluka o)
+        {
+            using (var c = Db.Open()) return Saobracaj.Common.TmpJobsNovi.Sacuvaj(c, v, o, PlaniranjeDb.Korisnik, DateTime.Now);
+        }
+
         internal static DataTable Stavke(int teretnicaId)
         {
             using (var c = Db.Open())

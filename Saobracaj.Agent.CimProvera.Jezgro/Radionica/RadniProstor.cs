@@ -275,6 +275,14 @@ namespace Saobracaj.Agent.CimProvera.Radionica
         /// </summary>
         public static void ObrisiTmpPodatke(string konekcija, string prefiks = null, string izvor = UpisUBazu.IzvorAlat)
         {
+            // v3.8.2: dve provere (Alat i Provera) pokrenute u istoj sekundi – SQL Server prekida jednu (deadlock 1205); transakcija je tada poništena, ponavlja se
+            for (var i = 1; ; i++)
+                try { ObrisiTmpPodatkeJednom(konekcija, prefiks, izvor); return; }
+                catch (SqlException ex) when (ex.Number == 1205 && i < 5) { System.Threading.Thread.Sleep(1500 * i); }
+        }
+
+        private static void ObrisiTmpPodatkeJednom(string konekcija, string prefiks, string izvor)
+        {
             var px = prefiks ?? UpisUBazu.PodrazumevaniPrefiks;
             // v3.3.10 (S4, #150): brišu se samo probni redovi (Alat / Provera) – nepoznat naziv izvora („Provera “, „Test“) bi NormIzvor pretvorio u Agent
             if (!SmeDaBriseIzvor(izvor))

@@ -19,7 +19,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
     [TestClass]
     public class V327Tests
     {
-        private const string UlazG2 = @"C:\Users\Stefan\Desktop\Testiranje\_Provera_3.2\_ulaz_3.2.7_G2\";
+        private static readonly string UlazG2 = Putanje.U(@"_Provera_3.2\_ulaz_3.2.7_G2\");
 
         // ------------------------------------------------------------------------------------------- A
 

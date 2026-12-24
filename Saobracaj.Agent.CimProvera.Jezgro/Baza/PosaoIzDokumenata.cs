@@ -2010,6 +2010,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
             tekst = Regex.Replace(tekst, @"(?i)\b(tar[ae])\s+weight\b", "$1");
             foreach (Match m in MasaRx.Matches(tekst))
             {
+                // v3.8.2 (B14, 5813 „BELADENE KESSELWAGEN, LADUNG: 23, UN 1965“ → neto 23 t): broj ispred „UN nnnn“ je Kemlerov broj, ne masa
+                if (Regex.IsMatch(tekst.Substring(m.Index + m.Length), @"^[\s,;/.)]*UN\s*-?\s*\d{4}(?!\d)", RegexOptions.IgnoreCase)) continue;
                 var v = Kg(m.Groups[2].Value + m.Groups[3].Value, true);
                 if (v == null) continue;
                 switch (VrstaMase(m.Groups[1].Value))
