@@ -58,6 +58,8 @@ namespace Saobracaj.Agent.CimProvera
                 ["odluka"] = r?.Odluka ?? "",
                 ["poruke"] = new JArray((r?.Poruke ?? new List<PripremljenaPoruka>()).Select(x => x.Vrsta ?? "")),
                 ["nalazi"] = nalazi,
+                // registar R-L226 (sažetak 30.11.: „program 3.3.2“, a radile su 3.2.7, 3.3.0 i 3.3.1): verzija programa koja je obradila mail
+                ["program"] = Izvestaj.ProgramKratko(),
             };
             if (r?.Upis != null)
                 o["upis"] = new JObject
@@ -223,7 +225,10 @@ namespace Saobracaj.Agent.CimProvera
             sb.AppendLine("ČITANJE PREKO API-JA: strana " + apiStrana + ", tokena ulaz " + apiUlaz + " / izlaz " + apiIzlaz
                 + ", procena troška " + (apiUlaz / 1e6 * CenaApiUlaz + apiIzlaz / 1e6 * CenaApiIzlaz).ToString("0.00", CultureInfo.InvariantCulture) + " USD.");
             sb.AppendLine();
-            sb.AppendLine("Server " + server + ", program " + verzija + ". Detalji: log agenta i stanje\\dnevnik\\" + Path.GetFileName(Fajl(stanje, dan)) + ".");
+            // registar R-L226: sve verzije programa koje su tog dana obrađivale mailove (redom prve pojave)
+            var verzije = poruke.Select(x => (string)x["program"] ?? "").Where(x => x.Length > 0).Distinct().ToList();
+            var tekVerzija = verzije.Count > 1 || (verzije.Count == 1 && verzije[0] != verzija) ? "; tog dana radile verzije: " + string.Join(", ", verzije) : "";
+            sb.AppendLine("Server " + server + ", program " + verzija + tekVerzija + ". Detalji: log agenta i stanje\\dnevnik\\" + Path.GetFileName(Fajl(stanje, dan)) + ".");
             return sb.ToString();
         }
 

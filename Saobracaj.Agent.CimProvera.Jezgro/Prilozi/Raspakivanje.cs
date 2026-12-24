@@ -55,7 +55,7 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
         {
             var rez = new List<Prilog>();
             if (sadrzaj == null || sadrzaj.Length == 0) return rez;
-            var ext = (Path.GetExtension(naziv) ?? "").ToLowerInvariant();
+            var ext = Ekstenzija(naziv);
             if (naziv.EndsWith(".strane.json", StringComparison.OrdinalIgnoreCase) && !DozvoliProcitaneStrane)
             {
                 preskoceno.Add(naziv + " (" + NedozvoljenTip + ")");
@@ -116,14 +116,32 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
             return rez;
         }
 
+        /// <summary>
+        /// Registar R-L215 (UID 1719: priložena poruka „35 80 4956 470-3 Novi Sad --> …“ – „Illegal characters in path“ u obradi): ime priloga iz maila
+        /// (naslov priložene poruke, ime fajla) bez znakova koji nisu dozvoljeni u imenu fajla („&lt;&gt;:"/\|?*“ i kontrolni) – zamenjeni sa „_“.
+        /// </summary>
+        internal static string BezbednoIme(string ime)
+        {
+            var nedozvoljeni = Path.GetInvalidFileNameChars();
+            var s = new string((ime ?? "").Select(c => Array.IndexOf(nedozvoljeni, c) >= 0 ? '_' : c).ToArray()).Trim();
+            return s.Length == 0 ? "prilog" : s;
+        }
+
+        /// <summary>Ekstenzija imena (mala slova, sa tačkom) i kada ime ima znakove nedozvoljene u putanji (Path.GetExtension bi bacio izuzetak).</summary>
+        internal static string Ekstenzija(string ime)
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(ime ?? "", @"\.[^.\\/]{1,10}$");
+            return m.Success ? m.Value.ToLowerInvariant() : "";
+        }
+
         private static IEnumerable<Prilog> IzMsg(string naziv, MsgReader.Outlook.Storage.Message msg, List<string> preskoceno, int dubina)
         {
             foreach (var o in msg.Attachments)
             {
                 if (o is MsgReader.Outlook.Storage.Attachment a && a.Data != null)
-                    foreach (var p in Raspakuj(naziv + "/" + (a.FileName ?? "prilog"), a.Data, preskoceno, dubina)) yield return p;
+                    foreach (var p in Raspakuj(naziv + "/" + BezbednoIme(a.FileName ?? "prilog"), a.Data, preskoceno, dubina)) yield return p;
                 else if (o is MsgReader.Outlook.Storage.Message ugnjezdena)
-                    foreach (var p in IzMsg(naziv + "/" + (ugnjezdena.Subject ?? "poruka"), ugnjezdena, preskoceno, dubina + 1)) yield return p;
+                    foreach (var p in IzMsg(naziv + "/" + BezbednoIme(ugnjezdena.Subject ?? "poruka"), ugnjezdena, preskoceno, dubina + 1)) yield return p;
             }
         }
 
@@ -137,7 +155,7 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
                     using (var ms = new MemoryStream())
                     {
                         mp.Message.WriteTo(ms);
-                        yield return ((mp.Message.Subject ?? "poruka") + ".eml", ms.ToArray());
+                        yield return (BezbednoIme(mp.Message.Subject ?? "poruka") + ".eml", ms.ToArray());
                     }
                 }
                 else if (e is MimePart part)
@@ -145,7 +163,7 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
                     using (var ms = new MemoryStream())
                     {
                         part.Content.DecodeTo(ms);
-                        yield return (part.FileName ?? part.ContentType?.Name ?? "prilog", ms.ToArray());
+                        yield return (BezbednoIme(part.FileName ?? part.ContentType?.Name ?? "prilog"), ms.ToArray());
                     }
                 }
             }
@@ -157,7 +175,7 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
                 {
                     part.Content.DecodeTo(ms);
                     if (ms.Length > 30 * 1024) // logotipi iz potpisa se preskaču
-                        yield return (part.FileName, ms.ToArray());
+                        yield return (BezbednoIme(part.FileName), ms.ToArray());
                 }
             }
         }
@@ -201,7 +219,7 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
         public static string Ukras(string ime, byte[] sadrzaj)
         {
             if (sadrzaj == null) return null;
-            var ext = Path.GetExtension(ime ?? "").ToLowerInvariant();
+            var ext = Ekstenzija(ime);
             var v = Prepoznaj(ext, sadrzaj, out var media);
             return v == VrstaPriloga.Slika ? Ukras(new Prilog { Naziv = ime ?? "", Sadrzaj = sadrzaj, Vrsta = v, MediaType = media }) : null;
         }

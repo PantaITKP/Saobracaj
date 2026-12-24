@@ -283,6 +283,11 @@ namespace Saobracaj.Agent.CimProvera
         {
             if (ishod.NisuProcitani.Any(x => x.IndexOf("liči na CIM", StringComparison.OrdinalIgnoreCase) >= 0 || x.IndexOf("liči na obrazac CIM", StringComparison.OrdinalIgnoreCase) >= 0)) return true;
             if (ishod.Neprepoznati.Concat(ishod.NisuProcitani).Any(x => PominjeCim.IsMatch(System.IO.Path.GetFileName((x ?? "").Split(':')[0])))) return true;
+            // registar R-L126 (UID 1451 „Dokumentacija za predaju ID 1738“: CIM na fotografiji nepročitan, uz K-200/KOL-65 – mail bez ručne provere): nepročitana
+            // fotografija/sken uz naslov KP pripreme („Dokumentacija za predaju“, „Zaduženje ID“) ili uz spisak kola istog maila može biti tovarni list
+            var slika = ishod.NisaPouzdanost.Concat(ishod.NisuProcitani).Concat(ishod.Neprepoznati).Any(x => Regex.IsMatch(x ?? "", @"(?i)\.(?:jpe?g|png|heic|bmp|tiff?|gif)\b"));
+            if ((slika || ishod.NisaPouzdanost.Count > 0) && Regex.IsMatch(naslov ?? "", @"(?i)\b(?:dokumentacij\w*\s+za\s+predaju|dokumenatcij\w*\s+za\s+predaju|zadu[žz]enj\w*)\b")) return true;
+            if (slika && (ishod.Provera?.Dokumenti.Any(d => d.Tip == TipDokumenta.SpisakKola && d.Spisak.Any(s => s.Kola.Count > 0)) ?? false)) return true;
             return PominjeCim.IsMatch((naslov ?? "") + " " + (telo ?? ""));
         }
 

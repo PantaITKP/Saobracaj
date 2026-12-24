@@ -312,6 +312,10 @@ namespace Saobracaj.Agent.CimProvera
             {
                 // v3.0.5: dnevnik za dnevni sažetak (greška obrade); izuzetak ide dalje kao i ranije (RedPoruka – ponovni pokušaj)
                 if (!dryRun) try { DnevniSazetak.ZapisiPoruku(cfg.StanjeFolder, DateTime.Now, ulaz, null, ex.GetType().Name + ": " + ex.Message); } catch { }
+                // registar R-L216 (UID 1719): neobrađen mail se vidi i u dnevnom INDEKS-u / SAŽETKU analize („Nisu obrađeni“)
+                if (!dryRun && !string.IsNullOrEmpty(cfg.AnalizaFolder))
+                    try { Radionica.Analiza.NapisiNeobradjenAgent(cfg.AnalizaFolder, ulaz, ex.GetType().Name + ": " + ex.Message); }
+                    catch (Exception ex2) { log.Upozorenje("  UID " + uid.Id + ": analiza neobrađenog maila nije upisana: " + ex2.Message); }
                 throw;
             }
             if (!dryRun) try { DnevniSazetak.ZapisiPoruku(cfg.StanjeFolder, DateTime.Now, ulaz, rez); } catch (Exception ex) { log.Upozorenje("  UID " + uid.Id + ": dnevnik nije upisan: " + ex.Message); }
