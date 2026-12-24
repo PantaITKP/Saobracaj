@@ -160,7 +160,19 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                 if (vel.Count >= 2)
                 {
                     if (Trojka(vel, 1e9) is var z && z != null) { rez.UkupnoNeto = z.Value.n; rez.UkupnoTara = z.Value.t; rez.UkupnoBruto = z.Value.b; }
-                    else if (vel.Count == 2) { rez.UkupnoTara = vel.Min(); rez.UkupnoBruto = vel.Max(); }
+                    else if (vel.Count == 2)
+                    {
+                        // v3.3.4 (registar R-E297, GK30 Sbizhub str. 5: „Ukupno 1.845.680,00 647,00 2.492.680,00“ – tara zbira upisana u tonama): manja od dve
+                        // velike mase je neto (a ne tara) kada je po kolima veća od tare kola (> 45 t); tara = bruto − neto, i kada je u redu upisana u tonama
+                        var mn = vel.Min(); var mx = vel.Max(); var nk = Math.Max(1, rez.Kola.Count); var razlika = mx - mn;
+                        var tone = Regex.Matches(t, @"(?<![\d.,])\d{1,4},\d{2,3}(?![\d.,])").Cast<Match>().Select(x => double.TryParse(x.Value.Replace(",", "."), NumberStyles.Float, CultureInfo.InvariantCulture, out var tv) ? tv * 1000 : 0).ToList();
+                        if (mn / nk > 45000 && razlika / nk >= 7000 && razlika / nk <= 45000)
+                        {
+                            rez.UkupnoNeto = mn; rez.UkupnoBruto = mx;
+                            if (tone.Any(x => Math.Abs(x - razlika) <= Math.Max(2, 0.005 * razlika))) rez.UkupnoTara = razlika;
+                        }
+                        else { rez.UkupnoTara = mn; rez.UkupnoBruto = mx; }
+                    }
                     break;
                 }
                 if (vel.Count == 1 && Regex.IsMatch(t, @"(?i)ukupno|skupaj|summe|total|tara")) { rez.UkupnoTara = vel[0]; break; }

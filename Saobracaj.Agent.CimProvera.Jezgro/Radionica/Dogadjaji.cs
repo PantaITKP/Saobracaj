@@ -43,7 +43,12 @@ namespace Saobracaj.Agent.CimProvera.Radionica
         // v3.2.5 (A1, A2): KOLA_ISKLJUCENA (kola odbijena / isključiti iz voza, broj kola u Vrednost) i POZICIJA (trenutna stanica voza iz KP obrasca
         // „Status najave“) – u bazi traže OP_926 (prošireno ograničenje tipa); bez njega se upisuju kao OTKACENA_KOLA / OSTALO_VAZNO (UpisUBazu)
         // v3.2.5 (odluka korisnika 27.11.): BROJ_AVIZE – broj avize („Aviso: 45695/14“) je posebna vrednost, nije broj voza; služi za vezivanje (OP_926)
-        public static readonly string[] Tipovi = { "ETA", "ETD", "DOLAZAK", "POLAZAK", "KASNJENJE", "OTKACENA_KOLA", "KOLA_ISKLJUCENA", "BROJ_KOLA", "ID_NAJAVE", "BROJ_VOZA", "BROJ_AVIZE", "MRN", "POZICIJA", "OSTALO_VAZNO" };
+        // v3.3.4 (registar R-L130, R-L136): OTKAZ_VOZA i PRIJEM_PLAN – ograničenje tipa u bazi ih (još) ne dozvoljava; UpisUBazu.TipZaBazu ih tada upisuje
+        // kao OSTALO_VAZNO sa opisom („otkaz voza“, „planirani prijem“) – šema se ne menja
+        public static readonly string[] Tipovi = { "ETA", "ETD", "DOLAZAK", "POLAZAK", "KASNJENJE", "OTKACENA_KOLA", "KOLA_ISKLJUCENA", "BROJ_KOLA", "ID_NAJAVE", "BROJ_VOZA", "BROJ_AVIZE", "MRN", "POZICIJA", "OTKAZ_VOZA", "PRIJEM_PLAN", "OSTALO_VAZNO" };
+
+        internal const string OpisOtkaza = "otkaz voza";
+        internal const string OpisPrijema = "planirani prijem";
 
         // v3.2.5: „Aviso: 45695/14“, „ARR - Aviso: 46837/13“, „ARR: 45695/14“, „Aviso 46836/15“ → „45695/14“
         private static readonly Regex BrojAvize = new Regex(@"(?i)(?<![\p{L}])(?:ARR\s*[-–]?\s*)?(?:Avis[oe]|ARR)\s*[:#]?\s*(?:br\.?|no\.?|nr\.?)?\s*(?<b>\d{4,6})\s*/\s*(?<d>\d{1,2})(?![\d/])", RegexOptions.Compiled);
@@ -116,6 +121,14 @@ namespace Saobracaj.Agent.CimProvera.Radionica
             ("KOLA_ISKLJUCENA", "sr", @"\bisklju[čc]i(?:ti|te|mo)\b.{0,30}\b(?:kola|vagon\w*)\b"), ("KOLA_ISKLJUCENA", "sr", @"\bodbijen[aio]?\b.{0,20}\b(?:kola|vagon\w*)\b"),
             ("KOLA_ISKLJUCENA", "de", @"\b(?:nicht|kein\w*)\b.{0,20}\b(?:übernehmen|ubernehmen|annehmen)\b"), ("KOLA_ISKLJUCENA", "de", @"\baussetzen\b"),
             ("KOLA_ISKLJUCENA", "hu", @"\bnem tudjuk [áa]tvenni\b"), ("KOLA_ISKLJUCENA", "hu", @"\bki kell sorozni\b"),
+            // v3.3.4 (registar R-L130, UID 1475 „HER-SAD 87 train - actually is cancelled, train will be replanned.“): otkaz voza je poseban tip (uz OSTALO_VAZNO
+            // iste rečenice); u bazi bez proširenog ograničenja tipa se upisuje kao OSTALO_VAZNO „otkaz voza“ (UpisUBazu.TipZaBazu)
+            ("OTKAZ_VOZA", "en", @"\b(?:train|block ?train)\b.{0,40}\bcancel(?:l?ed)\b|\bcancel(?:l?ed|lation of)\b.{0,20}\btrain\b"),
+            ("OTKAZ_VOZA", "sr", @"\b(?:voz|vlak)\b.{0,40}\botkazan\b|\botkaz(?:ivanje)? voza\b"), ("OTKAZ_VOZA", "de", @"\bZug\b.{0,40}\b(?:storniert|abgesagt|f[äa]llt aus)\b"),
+            ("OTKAZ_VOZA", "hu", @"\bvonat\b.{0,40}\b(?:t[öo]r[öo]lve|t[öo]r[öo]lt[ée]k)\b"),
+            // v3.3.4 (registar R-L136, UID 1477 „This train we can accept 30.11.2026. at 02:00.“): planirani prijem voza (KP prima voz) sa vremenom
+            ("PRIJEM_PLAN", "en", @"\b(?:we|KP) can (?:accept|receive|take over)\b(?!.{0,30}\b(?:wagons?|cars?)\b)"), ("PRIJEM_PLAN", "en", @"\b(?:will be|can be) (?:accepted|taken over)\b"),
+            ("PRIJEM_PLAN", "sr", @"\bmo[žz]emo (?:da )?prim(?:imo|iti)\b.{0,30}\b(?:voz|vlak)\b|\b(?:voz|vlak)\b.{0,30}\bmo[žz]emo (?:da )?prim(?:imo|iti)\b"),
             ("OSTALO_VAZNO", "en", @"\burgent\b"), ("OSTALO_VAZNO", "en", @"\bcancel(l?ed)?\b"), ("OSTALO_VAZNO", "en", @"\bdamaged?\b"),
             ("OSTALO_VAZNO", "sr", @"\bhitno\b"), ("OSTALO_VAZNO", "sr", @"\botkaz(ana|an|ivanje)?\b"), ("OSTALO_VAZNO", "sr", @"\bo[šs]te[ćc]en[aio]?\b"), ("OSTALO_VAZNO", "sr", @"\bstorn"),
             ("OSTALO_VAZNO", "de", @"\bdringend\b"), ("OSTALO_VAZNO", "de", @"\bstorniert\b"), ("OSTALO_VAZNO", "de", @"besch[äa]digt"),
@@ -354,7 +367,8 @@ namespace Saobracaj.Agent.CimProvera.Radionica
                     var m = Regex.Match(rec, izraz, RegexOptions.IgnoreCase);
                     if (!m.Success) continue;
                     // vremenski tipovi bez vremena ili mesta su slabi (pouzdanost niža); „ETA/ETD“ bez vremena se ipak beleži
-                    var vremenski = tip == "ETA" || tip == "ETD" || tip == "DOLAZAK" || tip == "POLAZAK";
+                    // v3.3.4 (registar R-L136): planirani prijem nosi vreme kao ETA
+                    var vremenski = tip == "ETA" || tip == "ETD" || tip == "DOLAZAK" || tip == "POLAZAK" || tip == "PRIJEM_PLAN";
                     if (vremenski && vremeTekst.Length == 0 && mesto.Length == 0 && tip != "ETA" && tip != "ETD") continue;
                     // v3.2.5 (A4): pitanje ili molba („please send us an ETA Subotica“, „When will be shunt out?“) nije vremenski događaj
                     if (vremenski && pitanje) continue;
@@ -380,7 +394,8 @@ namespace Saobracaj.Agent.CimProvera.Radionica
                     {
                         Tip = tip, Jezik = jezik, Izraz = m.Value.Trim(), Recenica = Skrati(rec, 500), MestoTekst = mesto, MestoID = mestoId,
                         Vreme = vremenski ? vremeD : null, VremeTekst = vremenski || tip == "KASNJENJE" ? vremeTekstD : "", VremenskaZona = vremenski && vremeTekstD.Length > 0 ? zona : "",
-                        Vrednost = tip == "KASNJENJE" ? Kasnjenje(rec) : "",
+                        // v3.3.4 (registar R-L130/R-L136): opis novih tipova u vrednosti (u bazi bez proširenog ograničenja tipa idu kao OSTALO_VAZNO)
+                        Vrednost = tip == "KASNJENJE" ? Kasnjenje(rec) : tip == "OTKAZ_VOZA" ? OpisOtkaza : tip == "PRIJEM_PLAN" ? OpisPrijema : "",
                         Pouzdanost = Pouzdanost(tip, jez == jezik, vremeTekst.Length > 0, mesto.Length > 0),
                     });
                 }
@@ -448,6 +463,9 @@ namespace Saobracaj.Agent.CimProvera.Radionica
             // v3.3.0 (I): vremenski događaji bez sata nisu događaj (ETA/ETD; DOLAZAK/POLAZAK samo sa „danas/today“), neizvestan ili otkazan polazak
             // („train driver … sick leave … revise the plan“) nije POLAZAK ni ETA, a ETA u prošlosti (pre vremena maila) se ne upisuje
             rez.RemoveAll(d => BezVremenaIliNeizvesno(d, datumMaila));
+            // v3.3.4 (registar R-L130): OSTALO_VAZNO iste rečenice kao OTKAZ_VOZA nosi isti opis – u bazi (oba kao OSTALO_VAZNO „otkaz voza“) je jedan red
+            foreach (var o in rez.Where(x => x.Tip == "OSTALO_VAZNO" && string.IsNullOrEmpty(x.Vrednost) && rez.Any(y => y.Tip == "OTKAZ_VOZA" && y.Recenica == x.Recenica)))
+                o.Vrednost = OpisOtkaza;
             // isti tip + ista vrednost + isto vreme iz više rečenica → jednom (prvi)
             return SpojiIsteVesti(rez.GroupBy(d => d.Tip + "|" + d.Vrednost + "|" + d.VremeTekst + "|" + d.MestoTekst).Select(g => g.First()).ToList());
         }
@@ -476,6 +494,8 @@ namespace Saobracaj.Agent.CimProvera.Radionica
         /// <summary>v3.3.0 (I): događaj se ne upisuje – vremenski bez sata, iz neizvesne/otkazane rečenice, ili ETA pre vremena maila.</summary>
         internal static bool BezVremenaIliNeizvesno(Dogadjaj d, DateTimeOffset datumMaila)
         {
+            // v3.3.4 (registar R-L136): planirani prijem samo sa satom i ne iz neizvesne/otkazane rečenice
+            if (d.Tip == "PRIJEM_PLAN") return Neizvesno.IsMatch(d.Recenica ?? "") || !ImaSat(d.VremeTekst);
             var vremenski = d.Tip == "ETA" || d.Tip == "ETD" || d.Tip == "DOLAZAK" || d.Tip == "POLAZAK";
             if (!vremenski) return false;
             if ((d.Tip == "POLAZAK" || d.Tip == "ETA" || d.Tip == "ETD") && Neizvesno.IsMatch(d.Recenica ?? "")) return true;
@@ -777,8 +797,15 @@ namespace Saobracaj.Agent.CimProvera.Radionica
             return NaziviMesta.TryGetValue(mz, out var x) ? x : mz;
         }
 
+        // v3.3.4 (registar R-E320, „Voz za Zvornik kasni, stojimo u stanici Beograd ranžirna.“): trenutna pozicija voza („stojimo u …“, „is standing at …“)
+        // ima prednost nad odredištem i ostalim mestima u rečenici; naziv stanice sme da ima nastavak malim slovom („ranžirna“, „teretna“)
+        private static readonly Regex TrenutnaPozicija = new Regex(@"(?i:\b(?:stojimo|stoji|stoje|nalazimo se|nalazi se|trenutno (?:smo|je|su)|is standing|are standing|is stopped|is waiting|are waiting|currently(?: standing)?|steht|stehen)\b)\s+"
+            + @"(?:(?i:u|na|in|at|im|bei|kod)\s+)?(?:(?i:stanici|station|kolodvoru|Bahnhof|állomáson)\s+)?(?<m>\p{Lu}[\p{L}\-]+(?:\s+(?:ranžirna|ranzirna|teretna|putnička|putnicka|glavna|varoš|varos|gr\.|granica|\p{Lu}[\p{L}\-]+))?)", RegexOptions.Compiled);
+
         private static string Mesto0(string t)
         {
+            var mp = TrenutnaPozicija.Match(t ?? "");
+            if (mp.Success) return mp.Groups["m"].Value.Trim();
             // v3.0 (odluka 18.11.): „Arrival station of train: Prahovo“, „Stanica: Subotica“ – mesto je posle dvotačke
             var md = Regex.Match(t, @"(?i)\b(?:station|stanica|stanice|Bahnhof|állomás|gara|place|mesto)\b[^:\n]{0,40}:\s*(?<m>\p{L}[\p{L}\-]+(?:\s+(?:gr\.|granica|\p{Lu}[\p{L}\-]+))?)");
             if (md.Success && char.IsUpper(md.Groups["m"].Value[0])) return md.Groups["m"].Value.Trim();

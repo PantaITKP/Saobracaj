@@ -1432,6 +1432,22 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             return r;
         }
 
+        /// <summary>
+        /// v3.3.4 (registar R-E165): tekst sa OCR strane je sastavljen od bar jedne reči niske pouzdanosti (&lt; 0,60) – takav naziv (carinarnica) se ne prepisuje
+        /// kao vrednost. Tekstualni PDF (bez OCR-a) je uvek pouzdan.
+        /// </summary>
+        internal static bool NepouzdaneReci(Strana s, string tekst)
+        {
+            if (s == null || s.Izvor != IzvorTeksta.Ocr || string.IsNullOrWhiteSpace(tekst)) return false;
+            string K(string x) => Regex.Replace((x ?? "").ToUpperInvariant(), @"[^\p{L}\d]", "");
+            foreach (var deo in Regex.Split(tekst, @"\s+").Select(K).Where(x => x.Length > 0))
+            {
+                var reci = s.Reci.Where(w => K(w.T) == deo).ToList();
+                if (reci.Count > 0 && reci.All(w => w.Pouzdanost > 0 && w.Pouzdanost < 0.60)) return true;
+            }
+            return false;
+        }
+
         private static void DopuniCarinske(CarinskiPodaci c, Strana s)
         {
             foreach (var l in Raspored.Linije(s.Reci))
@@ -1477,7 +1493,8 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             // Broj izvozne deklaracije (JCI) "42072 / 23309 / 31.10.2026" → "42072/C1/23309/2026" i carinarnica ("CIS. MITROVICA" → "CI S. Mitrovica")
             if (c.BrojDeklaracije.Length == 0 && JciBroj.Match(s.Tekst) is var jb && jb.Success)
                 c.BrojDeklaracije = jb.Groups[1].Value + "/C1/" + jb.Groups[2].Value + "/" + jb.Groups[3].Value;
-            if (c.Carinarnica.Length == 0 && Regex.Match(s.Tekst, @"(?<![A-Za-z])C[IU]\s?([A-ZŠĐČĆŽ])\.?\s*([A-ZŠĐČĆŽ]{3,})") is var ca && ca.Success)
+            if (c.Carinarnica.Length == 0 && Regex.Match(s.Tekst, @"(?<![A-Za-z])C[IU]\s?([A-ZŠĐČĆŽ])\.?\s*([A-ZŠĐČĆŽ]{3,})") is var ca && ca.Success
+                && !NepouzdaneReci(s, ca.Value))   // v3.3.4 (registar R-E165, GIPS „CI S. Abac“ umesto „Šabac“): nepouzdan OCR naziv carinarnice se ne predlaže
                 c.Carinarnica = "CI " + ca.Groups[1].Value + ". " + ca.Groups[2].Value.Substring(0, 1) + ca.Groups[2].Value.Substring(1).ToLowerInvariant();
             // Polje "Sigurnost" [11 07]: jedna cifra ispod naziva polja.
             if (c.Sigurnost.Length == 0)

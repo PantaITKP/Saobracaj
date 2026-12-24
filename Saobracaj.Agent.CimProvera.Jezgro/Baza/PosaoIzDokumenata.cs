@@ -438,7 +438,10 @@ namespace Saobracaj.Agent.CimProvera.Baza
             else p.Postavi("KPTovarniList", kpPoR62, r62Tekst, "r62", (c.R62?.NepouzdanaZaOdluke ?? false) ? 50 : 100, "", fajl);
             var greske = l?.Nalazi.Where(n => n.Tezina == Tezina.Greska).Select(n => n.Pravilo + " r" + n.Rubrika).Distinct().ToList() ?? new List<string>();
             p.Postavi("ImaGreske", greske.Count > 0, greske.Count == 0 ? "bez grešaka" : string.Join(", ", greske), "provera", 100, "", fajl);
-            p.BrojVoza = new[] { r8, T(c.R15), naslovMaila ?? "" }.Select(ExcelCitac.BrojVoza).FirstOrDefault(x => x.Length > 0) ?? "";
+            // v3.3.4 (registar R-E313/R-E319, 009 voz 264: r8 „264F“ bez natpisa „Train no“): broj voza iz upisane reference (kao UpisUBazu po Referenci)
+            // ima prednost nad r15 i naslovom maila
+            p.BrojVoza = new[] { ExcelCitac.BrojVoza(r8), ExcelCitac.BrojVozaIzReference(ref8 ?? ""), ExcelCitac.BrojVoza(T(c.R15)), ExcelCitac.BrojVoza(naslovMaila ?? "") }
+                .FirstOrDefault(x => x.Length > 0) ?? "";
             p.VlakR15 = UpisUBazu.VlakIzR15(T(c.R15) + "\n" + r8);
             p.BrojOtpravljanja = Regex.Replace(c.R62?.Broj ?? "", @"\D", "");
             p.Posiljalac = Slicnost.Partner(c.R1?.Naziv); p.Primalac = Slicnost.Partner(c.R4?.Naziv);
@@ -1506,7 +1509,15 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 && (Math.Abs(bruto.Value * 1000 - (tara.Value + neto.Value)) < 0.01 * (tara.Value + neto.Value) || Math.Abs(bruto.Value / 1000 - (tara.Value + neto.Value)) < 0.01 * (tara.Value + neto.Value)))
                 bruto = tara + neto;
             var izr = "";
-            if (bruto == null && tara.HasValue && neto.HasValue) { bruto = tara + neto; izr = "bruto izračunat (neto + tara)"; }
+            // v3.3.4 (registar R-L002, 1044 voz 265: „Neto: 1 kg / Tara: 627 000 kg / Bruto: 2 487 000 kg“): pročitani neto je besmisleno mali (< 1 % od
+            // bruto − tara), a tara i bruto su poznati i dosledni (bruto > tara) – neto = bruto − tara (izračunato, opis navodi pročitanu vrednost)
+            if (bruto.HasValue && tara.HasValue && neto.HasValue && bruto > tara && neto.Value < 0.01 * (bruto.Value - tara.Value)
+                && Math.Abs(bruto.Value - (tara.Value + neto.Value)) > 0.01 * bruto.Value)
+            {
+                izr = "neto izračunat (bruto − tara); pročitani neto " + neto.Value.ToString("0.###", CultureInfo.InvariantCulture) + " kg nema smisla";
+                neto = bruto - tara;
+            }
+            else if (bruto == null && tara.HasValue && neto.HasValue) { bruto = tara + neto; izr = "bruto izračunat (neto + tara)"; }
             else if (neto == null && tara.HasValue && bruto.HasValue && bruto >= tara) { neto = bruto - tara; izr = "neto izračunat (bruto − tara)"; }
             else if (tara == null && neto.HasValue && bruto.HasValue && bruto >= neto) { tara = bruto - neto; izr = "tara izračunata (bruto − neto)"; }
             var opis = PodaciPosla.Skrati(tekst, 300) + (tara.HasValue || neto.HasValue || bruto.HasValue ? (izr.Length > 0 ? " [" + izr + "]" : "") : " – mase nisu navedene (0)");
@@ -1723,7 +1734,20 @@ namespace Saobracaj.Agent.CimProvera.Baza
                     var ukBruto = s.UkupnoBrutoKg;
                     if (ukBruto > 0 && s.UkupnoTaraKg > 0 && Math.Abs(ukBruto.Value - s.UkupnoTaraKg.Value) <= 0.005 * ukBruto.Value && !(s.UkupnoNetoKg > 0) && neto > 0)
                     { ukBruto = null; opis.Add("bruto iz reda „Ukupno“ = tara (spisak pre utovara) – nije upisan"); }
-                    tara = Uk(tara, s.UkupnoTaraKg, "tara"); neto = Uk(neto, s.UkupnoNetoKg, "neto"); bruto = Uk(bruto, ukBruto, "bruto");
+                    // v3.3.4 (registar R-E309, SAD-HER 81: stavke Trainlist-a neto 637,769 + tara 595,600 = bruto 1.233,369, a red „Ukupno“ 1.281,609 je iz
+                    // tabele K-200 iste radne sveske): kada su zbirovi stavki usklađeni (bruto = neto + tara ± 0,5 %), a red „Ukupno“ bi tu jednakost pokvario,
+                    // važi zbir stavki – „Ukupno“ ide u napomenu
+                    // (bruto mora biti pročitan po kolima – bruto izračunat kao neto + tara nije nezavisna potvrda)
+                    var brutoPoKolima = g.Kola.Any(k => k.BrutoKg.HasValue) && g.Kola.Where(k => k.NetoKg.HasValue || k.TaraKg.HasValue).All(k => k.BrutoKg.HasValue);
+                    var ukStavke = brutoPoKolima && neto > 0 && tara > 0 && bruto > 0 && Math.Abs(bruto.Value - (neto.Value + tara.Value)) <= 0.005 * bruto.Value;
+                    var ut0 = s.UkupnoTaraKg > 0 ? s.UkupnoTaraKg : tara; var un0 = s.UkupnoNetoKg > 0 ? s.UkupnoNetoKg : neto; var ub0 = ukBruto > 0 ? ukBruto : bruto;
+                    if (ukStavke && (s.UkupnoTaraKg > 0 || s.UkupnoNetoKg > 0 || ukBruto > 0) && Math.Abs(ub0.Value - (un0.Value + ut0.Value)) > 0.005 * ub0.Value)
+                    {
+                        var tu = "red „Ukupno“ (neto " + Tx0(s.UkupnoNetoKg) + ", tara " + Tx0(s.UkupnoTaraKg) + ", bruto " + Tx0(ukBruto) + ") ne slaže se sa bruto = neto + tara – važi zbir stavki";
+                        opis.Add(tu); p.Napomene.Add("Spisak kola: " + tu);
+                    }
+                    else { tara = Uk(tara, s.UkupnoTaraKg, "tara"); neto = Uk(neto, s.UkupnoNetoKg, "neto"); bruto = Uk(bruto, ukBruto, "bruto"); }
+                    string Tx0(double? kg) => kg > 0 ? (kg.Value / 1000).ToString("N3", sr) + " t" : "–";
                 }
                 // v3.2.4 (A2, ID 1650 Carpinis → Busca: CIT 23 poslat pre utovara – kolona „Net loaded weight“ prazna, bruto = tara): natovarena kola bez
                 // neto mase na spisku – neto i bruto NULL (ne 0 i ne bruto = tara), tara sa spiska; kasnija verzija spiska sa netom ih popunjava
@@ -1775,7 +1799,14 @@ namespace Saobracaj.Agent.CimProvera.Baza
                     if (tara.HasValue) p.Postavi("Tara" + n, Tone(tara.Value), tekst, "spisak", 95, "", fajl);
                     if (bruto.HasValue) p.Postavi("Bruto" + n, Tone(bruto.Value), tekst, "spisak", 95, "", fajl);
                 }
-                p.Postavi("BrojKola" + n, bk, "spisak kola: " + bk + " kola", "spisak", 100, "", fajl);
+                // v3.3.4 (registar R-E297, GK30 Sbizhub: 32 reda tabele, a broj kola nije pročitan u 2 reda): spisak sa skena koji se ne zatvara – broj kola
+                // posla je poslednji RB tabele (red bez pročitanog broja je i dalje kolo); samo mala razlika (do 2 kola ili 10 %), inače broj pročitanih kola
+                if (grupe.Count == 1 && s.Nepotpun && s.OcekivanoKola > bk && s.OcekivanoKola - bk <= Math.Max(2, bk / 10))
+                {
+                    p.Postavi("BrojKola" + n, s.OcekivanoKola, "spisak kola: poslednji RB tabele " + s.OcekivanoKola + " (pročitano " + bk + " brojeva kola)", "spisak", 85, "", fajl);
+                    p.Interno.Add("Spisak kola: pročitano " + bk + " od " + s.OcekivanoKola + " brojeva kola (poslednji RB tabele) – broj kola posla " + s.OcekivanoKola + ", teretnicu dopuniti ručno.");
+                }
+                else p.Postavi("BrojKola" + n, bk, "spisak kola: " + bk + " kola", "spisak", 100, "", fajl);
                 // dužina: dokument (po kolima ili dužina voza) ima prednost nad istorijom (dbo.TeretnicaStavke); bez dužine bar jednih kola → NULL
                 var bezDuz = g.Kola.Count(k => !k.DuzinaM.HasValue);
                 var izIst = g.Kola.Count(k => k.DuzinaM.HasValue && k.DuzinaIzvor == "istorija");

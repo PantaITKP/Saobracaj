@@ -597,7 +597,8 @@ VALUES (@j, @d, @t, @mid, @m, @vr, @vt, @z, @v, @r, @jez, @p" + (saGrupom ? ", @
 
         private (string tip, string vrednost) TipZaBazu(Radionica.Dogadjaj d)
         {
-            if (d.Tip != "KOLA_ISKLJUCENA" && d.Tip != "POZICIJA" && d.Tip != "BROJ_AVIZE") return (d.Tip, d.Vrednost);
+            // v3.3.4 (registar R-L130, R-L136): OTKAZ_VOZA i PRIJEM_PLAN – bez proširenog ograničenja tipa kao OSTALO_VAZNO sa opisom (šema se ne menja)
+            if (d.Tip != "KOLA_ISKLJUCENA" && d.Tip != "POZICIJA" && d.Tip != "BROJ_AVIZE" && d.Tip != "OTKAZ_VOZA" && d.Tip != "PRIJEM_PLAN") return (d.Tip, d.Vrednost);
             // ograničenje tipa (OP_918/OP_926): definicija se čita jednom; bez ograničenja – svaki tip je dozvoljen
             if (definicijaTipaDogadjaja == null)
                 definicijaTipaDogadjaja = Skalar("SELECT definition FROM sys.check_constraints WHERE name = N'CK_tmpJobsDogadjaj_Tip'") as string ?? "*";
@@ -606,6 +607,8 @@ VALUES (@j, @d, @t, @mid, @m, @vr, @vt, @z, @v, @r, @jez, @p" + (saGrupom ? ", @
             {
                 case "KOLA_ISKLJUCENA": return ("OTKACENA_KOLA", ("isključiti: " + d.Vrednost).Trim());
                 case "BROJ_AVIZE": return ("OSTALO_VAZNO", (PrefiksAvize + d.Vrednost).Trim());
+                case "OTKAZ_VOZA": return ("OSTALO_VAZNO", string.IsNullOrEmpty(d.Vrednost) ? Radionica.IzvlacenjeDogadjaja.OpisOtkaza : d.Vrednost);
+                case "PRIJEM_PLAN": return ("OSTALO_VAZNO", string.IsNullOrEmpty(d.Vrednost) ? Radionica.IzvlacenjeDogadjaja.OpisPrijema : d.Vrednost);
                 default: return ("OSTALO_VAZNO", ("pozicija: " + d.MestoTekst + (string.IsNullOrEmpty(d.Vrednost) ? "" : "; " + d.Vrednost)).Trim());
             }
         }

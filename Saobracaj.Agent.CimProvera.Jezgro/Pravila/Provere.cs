@@ -268,8 +268,10 @@ namespace Saobracaj.Agent.CimProvera.Pravila
         /// <summary>Rubrika 9 je prazna, a u mailu su prateći dokumenti: R9 ih navodi sve u jednoj stavci (G3/X9/X20/X22 se tada ne ponavljaju).</summary>
         private static bool R9PraznaObuhvata(Kontekst k) => !k.C.R9.Popunjena && R9Potrebni(k).Count > 0;
 
+        // v3.3.4 (registar R-E277, 027 ex256): priloženost po listu – kada je u mailu više tovarnih listova, dokument drugog voza (spisak „… ex263 ….xlsx“) se ne
+        // traži u r9 ovog lista
         private static List<Dokument> R9Potrebni(Kontekst k) =>
-            k.Svi.Where(d => TipDokumenta.JeCarinski(d.Tip) || d.Tip == TipDokumenta.SpisakKola || d.Tip == TipDokumenta.DodatniList).ToList();
+            k.Svi.Where(d => (TipDokumenta.JeCarinski(d.Tip) || d.Tip == TipDokumenta.SpisakKola || d.Tip == TipDokumenta.DodatniList) && !(k.ViseListova && k.DrugiVoz(d))).ToList();
 
         private static IEnumerable<Pogodak> G3(Kontekst k)
         {
@@ -655,7 +657,9 @@ namespace Saobracaj.Agent.CimProvera.Pravila
         private static IEnumerable<Pogodak> R18Spisak(Kontekst k)
         {
             if (k.SpiskoviSaDosijeom.Count > 0 || !R18PominjeSpisak(k)) yield break;   // v2.8.4: spisak iz dosijea pošiljke je priložen
-            yield return P("18", "r18-spisak").D((k.U.Engleski ? "Entered: „" : "Upisano: „") + Regex.Replace(k.C.R18.Tekst ?? "", @"\s+", " ").Trim() + "“.");
+            // v3.3.4 (registar R-L139, 2231/2403): kada i r9 navodi spisak, X26 i R18-SPISAK su isti problem („spisak nije priložen“) – isti ključ, pa se
+            // prikazuje jedan nalaz, a drugi je „takođe“ uz njega
+            yield return P("18", R9Pominje(k, TipDokumenta.SpisakKola) ? "spisak-nije-prilozen" : "r18-spisak").D((k.U.Engleski ? "Entered: „" : "Upisano: „") + Regex.Replace(k.C.R18.Tekst ?? "", @"\s+", " ").Trim() + "“.");
         }
 
         private static IEnumerable<Pogodak> R20(Kontekst k)
@@ -1519,14 +1523,21 @@ namespace Saobracaj.Agent.CimProvera.Pravila
 
         private static IEnumerable<Pogodak> X5(Kontekst k)
         {
-            if (k.C.R22.Popunjena && !R7Stavke(k, "11").Any(s => !Prazno(s.Tekst))) yield return P("7", "r7-11");
+            if (k.C.R22.Popunjena && !R22SaSkenaNesigurna(k) && !R7Stavke(k, "11").Any(s => !Prazno(s.Tekst))) yield return P("7", "r7-11");
         }
 
         /// <summary>R22 (upozorenje, v2.7): označena naročita pošiljka – poseban red za r22 (šifra 7.11 je X5, rubrika 7).</summary>
         private static IEnumerable<Pogodak> R22(Kontekst k)
         {
-            if (k.C.R22.Popunjena) yield return P("22", "r22");
+            if (k.C.R22.Popunjena && !R22SaSkenaNesigurna(k)) yield return P("22", "r22");
         }
+
+        /// <summary>
+        /// v3.3.4 (registar R-E288, 044 ID 1593 004NISBAR26): kućica r22 („naročita pošiljka“) pročitana samo sa skena (OCR, API je nije potvrdio), a u r7
+        /// nema šifre 11 sa brojem odobrenja – oznaka nije pouzdana: R22 i X5 se ne javljaju pošiljaocu, Motor daje samo INTERNO „proveriti ručno“.
+        /// </summary>
+        internal static bool R22SaSkenaNesigurna(Kontekst k) =>
+            k.C.R22.Popunjena && k.Ocr && !(k.C.ApiRubrike?.Contains("22") ?? false) && !R7Stavke(k, "11").Any(s => !Prazno(s.Tekst));
 
         private static IEnumerable<Pogodak> X6(Kontekst k) => R21Ewc(k);
 

@@ -659,6 +659,9 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
             celija = Regex.Replace(celija ?? "", @"^\s*\d{1,3}\s*(?:\.\)|\)|\.)\s+(?=\d{2}\s?\d{2})", "");
             if (string.IsNullOrEmpty(celija) || !Regex.IsMatch(celija, @"^[\d\s\-\.]+$")) return null;
             if (Regex.IsMatch(celija.Trim(), @"^\d{6}\s+\d{6}$")) return null; // opseg plombi „209012 209014“ (crtica u drugom redu PDF-a)
+            // v3.3.4 (registar R-E293, posao 1030 Rimski Šančevi – Rovigo: kolona plombi „007965-75-68-69“ dala 4 lažna kola, 31 umesto 27): niz plombi
+            // „broj-nastavak-nastavak…“ (6 cifara pa grupe od 2) nije broj kola
+            if (Regex.IsMatch(celija.Trim(), @"^\d{5,7}(?:\s*-\s*\d{1,2}){2,}$")) return null;
             var cifre = Regex.Replace(celija, @"\D", "");
             return cifre.Length == 12 ? cifre : null;
         }
