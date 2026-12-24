@@ -443,6 +443,7 @@ namespace Saobracaj.Planiranje.Podaci
                 try
                 {
                     RezultatIzmenePlana r = radnja(c, tx);
+                    PosleIzmene(c, tx, r, DateTime.Now);   // 017: preslikavanje na partnera (PAR)
                     tx.Commit();
                     return r;
                 }
@@ -759,13 +760,24 @@ namespace Saobracaj.Planiranje.Podaci
             RadnikIzmene r = Radnik(c, tx, deSifra);
             if (!r.StanicaID.HasValue || !r.DatumPocetka.HasValue || !r.Pomak.HasValue) return;
             TurnusDef t;
-            if (!Turnusi(c, tx).TryGetValue(turnusId, out t) || t.Ciklus <= 0) return;
+            if (!Turnusi(c, tx).TryGetValue(turnusId, out t)) return;
+            if (t.Ciklus <= 0)
+            {
+                // 017: turnus „Na poziv“ nema plan smena – budući dani generatora (G, P) od sutra se uklanjaju; ručni i zaključani ostaju.
+                if (!t.Vrsta.JeNaPoziv) return;
+                Db.Lock(c, tx, "OP_Osoba_" + deSifra);
+                // Red izmene od sutra (pomak 0): ranija izmena turnusa inače ostaje važeća za dane bez plana (pogled OP_vTurnusZaposlenogDan, generator).
+                UpisiPromenu(c, tx, deSifra, sada.Date.AddDays(1), t.ID, 0, "Promena turnusa na Osoblju: " + t.Naziv + " (Na poziv)", TurnusPlan.UlogaPlaner, RadnjaTurnus);
+                Preracunaj(c, tx, deSifra, sada.Date.AddDays(1), sada, new RezultatIzmenePlana());
+                return;
+            }
             Db.Lock(c, tx, "OP_Osoba_" + deSifra);
             // OP_066: promena turnusa na Osoblju važi od sutra – današnji dan se menja samo uz razlog (forma Turnusi), a prošli nikad.
             DateTime x = sada.Date.AddDays(1);
             int pomak = TurnusPlan.DanCiklusa(r.DatumPocetka.Value, r.Pomak.Value, x, t.Ciklus);
             UpisiPromenu(c, tx, deSifra, x, t.ID, pomak, "Promena turnusa na Osoblju: " + t.Naziv, TurnusPlan.UlogaPlaner, RadnjaTurnus);
             Preracunaj(c, tx, deSifra, x, sada, new RezultatIzmenePlana());
+            PreslikajNaPar(c, tx, deSifra, x, sada);   // 017
         }
 
         // Izmene turnusa radnika (tooltip na tabu Generisanje).

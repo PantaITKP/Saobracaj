@@ -95,6 +95,18 @@ namespace Saobracaj.Agent.CimProvera.Tests
         }
 
         [TestMethod, TestCategory("V380")]
+        public void N59_odlazak_istog_satla_bez_kola_izmedju_je_dokaz_medjuobrta()
+        {
+            // 3209 dolazak 279E 01.12., 4567 297F 21.12. (ista 27 kola); 4836 297F 11.12. bez spiska kola
+            var od = new DateTime(2026, 12, 1); var doo = new DateTime(2026, 12, 21);
+            StringAssert.Contains(UpisUBazu.OdlazakSatlaBezKolaOdluka(od, doo, new[] { (4836, "297", (DateTime?)new DateTime(2026, 12, 11), 0) }), "posao 4836");
+            Assert.IsNull(UpisUBazu.OdlazakSatlaBezKolaOdluka(od, doo, new[] { (4836, "297", (DateTime?)new DateTime(2026, 12, 11), 27) }), "kola poznata – odlučuje EvidencijaIzTeretnica");
+            Assert.IsNull(UpisUBazu.OdlazakSatlaBezKolaOdluka(od, doo, new[] { (2157, "279", (DateTime?)new DateTime(2026, 11, 28), 0) }), "odlazak pre dolaska");
+            Assert.IsNull(UpisUBazu.OdlazakSatlaBezKolaOdluka(od, doo, new[] { (9999, "297", (DateTime?)new DateTime(2026, 12, 21), 0) }), "isti dan kao odlazak para");
+            Assert.IsNull(UpisUBazu.OdlazakSatlaBezKolaOdluka(od, doo, new[] { (9999, "297", (DateTime?)null, 0) }), "bez datuma");
+        }
+
+        [TestMethod, TestCategory("V380")]
         public void B3_ime_priloga_bez_oznake_odgovora()
         {
             Assert.AreEqual(UpisUBazu.ImeBezOdgovora("PREDAVIZO BULMARKET KP - Pov -15.12.2026 - 2 част.doc"),
@@ -280,6 +292,84 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.IsFalse(LokalniCitac.NecitljivoZaCoveka(new ApiRubrika { Vrednost = "", Pouzdanost = 0 }, new ApiRubrika { Vrednost = dobra, Citat = dobra, Pouzdanost = 0.4 }));
         }
 
+        [TestMethod, TestCategory("V381")]
+        public void N65_dolazak_treceg_posla_posle_odlaska_para_je_kasniji_obrt_i_ne_blokira_par()
+        {
+            // 3496 (dolazak 007BARNIS26, 06.12.) + 3699 (odlazak 008NISBAR26, 07.12., 17/18 kola); ista 17 kola u 8652 (grupa 1, dolazak 20.12.)
+            var kola = Enumerable.Range(0, 17).Select(i => "3384" + (10000000 + i).ToString()).ToList();
+            var treci = new List<(int, List<string>)> { (8652, kola.ToList()) };
+            var dol = new DateTime(2026, 12, 6); var odl = new DateTime(2026, 12, 7);
+            // do 3.8.0: blokira („ista kola (17) su aktivna i u poslu 8652 (grupa 1)“)
+            StringAssert.Contains(UpisUBazu.KolaAktivnaUDrugomPoslu(kola, 1, treci, dol, j => new DateTime(2026, 12, 20), new List<string>()), "8652");
+            var nap = new List<string>();
+            Assert.IsNull(UpisUBazu.KolaAktivnaUDrugomPoslu(kola, 1, treci, dol, j => new DateTime(2026, 12, 20), nap, odl), "dolazak 8652 (20.12.) posle odlaska 3699 (07.12.) – kasniji obrt");
+            StringAssert.Contains(nap.Single(), "kasniji obrt");
+            // zaštita ostaje: isti dan, dolazak trećeg pre odlaska para (isti obrt), nepoznat datum, grupa 2
+            Assert.IsNotNull(UpisUBazu.KolaAktivnaUDrugomPoslu(kola, 1, treci, dol, j => odl, new List<string>(), odl));
+            Assert.IsNotNull(UpisUBazu.KolaAktivnaUDrugomPoslu(kola, 1, treci, dol, j => new DateTime(2026, 12, 5), new List<string>(), odl));
+            Assert.IsNotNull(UpisUBazu.KolaAktivnaUDrugomPoslu(kola, 1, treci, dol, j => null, new List<string>(), odl));
+            Assert.IsNotNull(UpisUBazu.KolaAktivnaUDrugomPoslu(kola, 2, treci, null, j => new DateTime(2026, 12, 20), new List<string>(), odl));
+            Assert.IsTrue(UpisUBazu.KasnijiObrt(1, new DateTime(2026, 12, 20), odl));
+            Assert.IsFalse(UpisUBazu.KasnijiObrt(2, new DateTime(2026, 12, 20), odl));
+            Assert.IsFalse(UpisUBazu.KasnijiObrt(1, null, odl));
+        }
+
+        [TestMethod, TestCategory("V380")]
+        public void R_L649_puna_r62_prvog_primerka_ne_menja_se_nepotpunim_tekstom_primerka()
+        {
+            // arhiva v380c, voz 291 (Prigrevica, SCAN_20261210_113121502.pdf): isečak r62 potvrđen sa dva modela (0,75), str. 12 „Empfangsschein“ OCR „j 47 / 1“ (0,80)
+            var prvi = new Saobracaj.Agent.CimProvera.Model.CimList { R62 = new Saobracaj.Agent.CimProvera.Model.Identifikacija { Status = Saobracaj.Agent.CimProvera.Model.StatusRubrike.Popunjeno, Tekst = "72 25502-6 3212 176700", Pouzdanost = 0.75 } };
+            var drugi = new Saobracaj.Agent.CimProvera.Model.CimList { R62 = new Saobracaj.Agent.CimProvera.Model.Identifikacija { Status = Saobracaj.Agent.CimProvera.Model.StatusRubrike.Popunjeno, Tekst = "j 47\n1", Pouzdanost = 0.80 }, StranaLista = 12 };
+            CollectionAssert.DoesNotContain(LokalniCitac.DopuniSaPrimerka(prvi, drugi), "62");
+            Assert.AreEqual("72 25502-6 3212 176700", prvi.R62.Tekst);
+            // puna r62 sa primerka i dalje dopunjuje nesigurnu punu r62 (3.3.5 B1)
+            var p2 = new Saobracaj.Agent.CimProvera.Model.CimList { R62 = new Saobracaj.Agent.CimProvera.Model.Identifikacija { Status = Saobracaj.Agent.CimProvera.Model.StatusRubrike.Popunjeno, Tekst = "72 2550 3212 1767", Pouzdanost = 0.60 } };
+            var d2 = new Saobracaj.Agent.CimProvera.Model.CimList { R62 = new Saobracaj.Agent.CimProvera.Model.Identifikacija { Status = Saobracaj.Agent.CimProvera.Model.StatusRubrike.Popunjeno, Tekst = "72 25502-6 3212 176700", Pouzdanost = 0.85 }, StranaLista = 12 };
+            CollectionAssert.Contains(LokalniCitac.DopuniSaPrimerka(p2, d2), "62");
+        }
+
+        [TestMethod, TestCategory("V380")]
+        public void A8_isecak_koji_sonnet_ne_procita_sigurno_cita_opus_i_bolji_se_prihvata()
+        {
+            // korisnik 22.12.: „za isečke koje ne možeš da pročitaš sa velikom sigurnošću koristeći sonnet, prebaci na opus pa uporedi rezultat i bolji prihvataj“
+            var d = Enumerable.Range(0, 10).Select(i => (char)('0' + i)).First(c => PosaoIzDokumenata.KontrolnaStanice("16509", c));
+            var luhn = new HashSet<string> { "72" };
+            Func<string, bool> postoji = _ => true;
+            var dobra = "72 16509-" + d + " 3212 17870-0";
+            ApiRubrika R(string v, double p) => new ApiRubrika { Vrednost = v, Citat = v, Pouzdanost = p };
+            // kada se poziva jači model
+            Assert.IsTrue(LokalniCitac.TrebaJaciModel("7", null, luhn, postoji), "sonnet bez odgovora");
+            Assert.IsTrue(LokalniCitac.TrebaJaciModel("7", R("Firma", 0.55), luhn, postoji), "ispod 0,70");
+            Assert.IsFalse(LokalniCitac.TrebaJaciModel("7", R("Firma", 0.85), luhn, postoji), "siguran sonnet – opus se ne zove");
+            Assert.IsTrue(LokalniCitac.TrebaJaciModel("62", R("72 16509 3212 17870", 0.90), luhn, postoji), "r62 bez kontrolne cifre ne prolazi invarijantu");
+            Assert.IsFalse(LokalniCitac.TrebaJaciModel("62", R(dobra, 0.90), luhn, postoji));
+            // izbor: r62 – iste cifre oba modela = potvrda (najmanje 0,70)
+            var (iz, opis) = LokalniCitac.BoljiIsecak("62", R(dobra, 0.40), R("7216509" + d + "3212178700", 0.45), luhn, postoji);
+            Assert.IsNotNull(iz); Assert.IsTrue(iz.Pouzdanost >= LokalniCitac.PragApiPrioritetne, opis); StringAssert.Contains(opis, "potvrda");
+            // r62 – samo opus prolazi invarijantu (3617: sonnet bez kontrolnih cifara)
+            (iz, opis) = LokalniCitac.BoljiIsecak("62", R("72 16509 3212 17870", 0.30), R(dobra, 0.40), luhn, postoji);
+            Assert.AreEqual(dobra, iz.Vrednost, opis); Assert.AreEqual(0.40, iz.Pouzdanost, 1e-9, "bez potvrde pouzdanost ostaje – ispod 0,70 ide pravilo drugog čitanja");
+            // r62 – opus pogrešna stanica (3566 „16305“), sonnet prolazi invarijantu → sonnet i kada opus ima veću pouzdanost
+            var losaSt = "72 16305-" + Enumerable.Range(0, 10).Select(i => (char)('0' + i)).First(c => !PosaoIzDokumenata.KontrolnaStanice("16305", c)) + " 3212 17870-0";
+            (iz, opis) = LokalniCitac.BoljiIsecak("62", R(dobra, 0.35), R(losaSt, 0.45), luhn, postoji);
+            Assert.AreEqual(dobra, iz.Vrednost, opis);
+            // R-L648 (arhiva v380c, voz 284): deo r62 sa većom pouzdanošću opusa ne zamenjuje osnovno čitanje (lažna GREŠKA R62-OBLIK)
+            (iz, opis) = LokalniCitac.BoljiIsecak("62", R("175500", 0.50), R("175500", 0.85), luhn, postoji);
+            Assert.AreEqual(0.50, iz.Pouzdanost, 1e-9, opis); StringAssert.Contains(opis, "ostaje osnovni");
+            // voz 297: različite cifre, nijedna puna r62 – ostaje sonnet (0,40), opus 0,60 ne odlučuje
+            (iz, opis) = LokalniCitac.BoljiIsecak("62", R("72 22791 3212 181500", 0.40), R("72 22591 3212 181500", 0.60), luhn, postoji);
+            Assert.AreEqual("72 22791 3212 181500", iz.Vrednost, opis);
+            // ostale rubrike – veća pouzdanost, dokaz
+            (iz, _) = LokalniCitac.BoljiIsecak("7", R("Firma A", 0.50), R("Firma AB", 0.80), luhn, postoji);
+            Assert.AreEqual("Firma AB", iz.Vrednost);
+            (iz, _) = LokalniCitac.BoljiIsecak("7", R("Firma A", 0.60), R("Firma AB", 0.55), luhn, postoji);
+            Assert.AreEqual("Firma A", iz.Vrednost, "jednaka ili manja pouzdanost opusa – ostaje sonnet");
+            (iz, _) = LokalniCitac.BoljiIsecak("7", R("Firma A", 0.60), new ApiRubrika { Vrednost = "Firma B", Pouzdanost = 0.9 }, luhn, postoji);
+            Assert.AreEqual("Firma A", iz.Vrednost, "opus bez citata nije dokaz");
+            (iz, opis) = LokalniCitac.BoljiIsecak("7", null, null, luhn, postoji);
+            Assert.IsNull(iz); Assert.IsNull(opis);
+        }
+
         [TestMethod, TestCategory("V380")]
         public void A6_tarifna_oznaka_iz_API_ja_samo_uz_citat_pouzdanost_i_poglavlje()
         {
@@ -340,6 +430,9 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.IsTrue(Baza.BrojKolaUic.KontrolnaIspravna("317553797281") && Baza.BrojKolaUic.KontrolnaIspravna("317553796747") && Baza.BrojKolaUic.KontrolnaIspravna("317535477705"), "preduslov: brojevi kola iz 4466");
             var tcdd = new[] { StranaLista(1, "31753547770-5"), StranaLista(2, "31755379728-1"), StranaLista(3, "31755379728-1"), StranaLista(4, "31755379674-7"), StranaLista(5, "12345678901-2") };
             CollectionAssert.AreEqual(new[] { 1, 2, 4 }, LokalniCitac.StraneZaPredcitanje(tcdd).ToArray());
+            // v3.8.1 (N64, 4466 str. 1, 8, 11, 16): bez primeraka u skenu idu i strane lista bez čitljivog ključa; uz primerak (gore, str. 5) ne idu
+            var bezPrim = new[] { StranaLista(1, null), StranaLista(2, "31753547770-5"), StranaLista(3, "31755379728-1"), StranaLista(4, "31755379674-7") };
+            CollectionAssert.AreEqual(new[] { 1, 2, 3, 4 }, LokalniCitac.StraneZaPredcitanje(bezPrim).ToArray());
             // tekstualne strane (nisu sken) se ne predčitavaju
             Assert.AreEqual(0, LokalniCitac.StraneZaPredcitanje(new[] { StranaLista(1, "75 08542-3 0075 00368-4", izvor: IzvorTeksta.Tekst), StranaLista(2, "75 08542-3 0075 00369-2", izvor: IzvorTeksta.Tekst), StranaLista(3, "75 08542-3 0075 00370-0", izvor: IzvorTeksta.Tekst) }).Count);
         }

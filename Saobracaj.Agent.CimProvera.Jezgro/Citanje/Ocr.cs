@@ -494,6 +494,9 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         private Exception Pad(Exception ex)
         {
             BrojPadova++;
+            // v3.8.1 (R-L657, UID 4552 – agent stao zauvek): kod pada nativne biblioteke .NET 4 ne izvršava finally, pa lock (sync) ostaje zaključan. Dok je
+            // sve radila jedna nit to se nije videlo (ista nit ponovo ulazi); nova pomoćna nit (PredOcr) bi čekala bravu niti koja više ne postoji.
+            while (System.Threading.Monitor.IsEntered(sync)) System.Threading.Monitor.Exit(sync);
             // mašine posle pada nisu pouzdane – ne oslobađaju se (Dispose bi mogao ponovo da padne), samo se odbacuju
             engine = null; osd = null; cifre = null; alfanum = null; sDodatnim.Clear();
             return new OcrPadException("OCR (Tesseract) je pao na ovoj slici (" + ex.GetType().Name + ") – strana nije pročitana OCR-om", ex);
@@ -513,6 +516,14 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                 napomena = napKesaN; PoslednjiUgao = ugaoKesaN; KesPogodaka++; KesPogodakaNormalizovano++; ZabeleziPoreklo(porKesaN);
                 UKes(kes, izKesaN, napKesaN, ugaoKesaN);
                 return izKesaN;
+            }
+            // v3.8.1 (N64): tačno ovu sliku je pomoćna nit već pročitala – isto što bi dao Prepoznaj0 (keš i poreklo upisuje glavni tok, kao do sada)
+            if (Pred != null && Pred.Uzmi(slika, dpi, out var unapred, out var napU, out var ugaoU))
+            {
+                napomena = napU; PoslednjiUgao = ugaoU;
+                if (kes != null) UKes(kes, unapred, napomena, PoslednjiUgao);
+                if (kesN != null) UKes(kesN, unapred, napomena, PoslednjiUgao);
+                return unapred;
             }
             try { var r = Prepoznaj0(slika, out napomena, dpi); if (kes != null) UKes(kes, r, napomena, PoslednjiUgao); if (kesN != null) UKes(kesN, r, napomena, PoslednjiUgao); return r; }
             catch (AccessViolationException ex) { pad = ex; }
@@ -556,8 +567,48 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             throw Pad(pad);   // posle catch bloka: izuzetak bacen IZ catch-a pada procesa nasledjuje ozbiljnost (CSE) i obican catch ga ne hvata
         }
 
+        /// <summary>v3.8.1 (N64): strane pročitane unapred za prilog koji se čita (null = čita se redom).</summary>
+        internal PredOcr Pred;
+
+        private Ocr pomocni;
+        /// <summary>v3.8.1 (N64): druga mašina sa istim podešavanjima – samo za pomoćnu nit <see cref="PredOcr"/>; ostaje za sledeće priloge.</summary>
+        internal Ocr Pomocni() => pomocni ?? (pomocni = new Ocr(tessdata, jezici, minPouzdanostReci, string.Join("+", dodatni)) { KesFolder = KesFolder });
+
+        /// <summary>
+        /// v3.8.1 (N64): čitanje unapred – isti račun kao <see cref="Prepoznaj"/>, ali bez brojača, porekla i upisa u keš (to radi glavni tok kada stranu uzme,
+        /// istim redom kao do sada). Slika koja je već u kešu se ne čita ponovo; pad nativnog OCR-a = null (glavni tok čita sam).
+        /// </summary>
+        [System.Runtime.ExceptionServices.HandleProcessCorruptedStateExceptions, System.Security.SecurityCritical]
+        internal List<Rec> PrepoznajUnapred(byte[] slika, int dpi, out string napomena, out int ugao)
+        {
+            napomena = ""; ugao = 0;
+            var kes = FajlKesa(slika, dpi);
+            if (kes != null && IzKesa(kes, out var izKesa, out napomena, out ugao)) return izKesa;
+            var kesN = kes == null ? null : FajlKesaNormalizovano(slika, dpi);
+            if (kesN != null && IzKesa(kesN, out var izKesaN, out napomena, out ugao)) return izKesaN;
+            napomena = ""; ugao = 0;
+            Exception pad;
+            try { var r = Prepoznaj0(slika, out napomena, dpi); ugao = PoslednjiUgao; return r; }
+            catch (AccessViolationException ex) { pad = ex; }
+            catch (System.Runtime.InteropServices.SEHException ex) { pad = ex; }
+            Pad(pad);
+            return null;
+        }
+
+        /// <summary>v3.8.1 (N64): PDF prilozi maila koji tek dolaze na red (bez onih iz keša), redom – postavlja LokalniCitac pre svakog priloga; null = van obrade maila.</summary>
+        internal volatile Func<List<(string hes, byte[] pdf)>> SledeciPdf;
+
+        /// <summary>v3.8.1 (N64): kraj maila – pomoćna nit se zaustavlja (strana u radu se završava).</summary>
+        internal string KrajMaila()
+        {
+            SledeciPdf = null; var pred = Pred; Pred = null; pred?.Dispose();
+            return pred == null || pred.Procitano == 0 && pred.PauzaSekundi < 1 ? null : "OCR sa 2 radnika: unapred pročitano slika " + pred.Procitano + ", preuzeto " + pred.Uzeto + ", čekanje zbog memorije " + (int)pred.PauzaSekundi + " s";
+        }
+
         public void Dispose()
         {
+            KrajMaila();
+            pomocni?.Dispose();
             engine?.Dispose();
             osd?.Dispose();
             cifre?.Dispose();

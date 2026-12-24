@@ -18,7 +18,9 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         public static List<Strana> Procitaj(byte[] pdf, Ocr ocr, int maxStrana = 60, bool uvekOcr = false, Func<IEnumerable<Rec>, int> brojSidara = null, Func<List<Rec>, bool> trebaSlika = null,
             bool izWorda = false)
         {
-            var rez = ProcitajTekst(pdf, ocr, maxStrana, uvekOcr, brojSidara, izWorda);
+            List<Strana> rez;
+            try { rez = ProcitajTekst(pdf, ocr, maxStrana, uvekOcr, brojSidara, izWorda); }
+            finally { if (ocr?.Pred != null) { if (ocr.SledeciPdf != null) ocr.Pred.Zavrsi(); else ocr.KrajMaila(); } }   // v3.8.1 (N64) – u obradi maila pomoćna nit nastavlja sa sledećim prilozima
             // Slika strane (linije okvira, kućice, prazne rubrike) samo za strane koje liče na tovarni list (Word: uvek).
             foreach (var s in rez)
                 if (izWorda || trebaSlika != null && trebaSlika(s.Reci))
@@ -302,6 +304,113 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             try { Oslobodi(); } catch { }
         }
 
+        /// <summary>v3.8.1 (N64, odluka A1): broj radnika OCR-a za strane jednog priloga (ključ OcrRadnika): 2 = glavni tok + pomoćna nit, 1 = redom kao do 3.8.0.</summary>
+        public static int OcrRadnika = 2;
+        /// <summary>v3.8.1 (N64): iznad ove zauzetosti procesa (x86) strane se ne čitaju unapred.</summary>
+        public static long PredOcrGranicaBajtova = 1500L * 1024 * 1024;   // x86 LAA ima ~4 GB; uz API slike proces drži 1,0–1,3 GB (4552), a pred svaki OCR strane glavnog toka Oslobodi() vraća na ~0,75 GB
+        /// <summary>v3.8.1 (A1): sken veći od ovoliko tačaka (4000 × 5000) se pre OCR-a svodi na 200 dpi.</summary>
+        internal const long VelikaSlikaTacaka = 20_000_000;
+        internal const int DpiVelikeSlike = 200;
+
+        /// <summary>
+        /// v3.8.1 (A1, UID 4466 „13+3.pdf“ str. 7: 4120×5905 px ~5 min): sken strane preko 20 Mpx se pre OCR-a svodi na 200 dpi. Koordinate reči su relativne, pa se
+        /// ne menjaju. Slika do granice, do 200 dpi ili koja ne može da se dekodira ostaje kakva jeste.
+        /// </summary>
+        internal static byte[] SvediVeliku(byte[] slika, long sirina, long visina, ref int dpi)
+        {
+            if (sirina * visina <= VelikaSlikaTacaka || dpi <= DpiVelikeSlike) return slika;
+            try
+            {
+                var k = DpiVelikeSlike / (double)dpi;
+                using (var ulaz = System.Drawing.Image.FromStream(new System.IO.MemoryStream(slika)))
+                using (var mala = new System.Drawing.Bitmap((int)Math.Round(ulaz.Width * k), (int)Math.Round(ulaz.Height * k), System.Drawing.Imaging.PixelFormat.Format24bppRgb))
+                using (var g = System.Drawing.Graphics.FromImage(mala))
+                using (var ms = new System.IO.MemoryStream())
+                {
+                    g.Clear(System.Drawing.Color.White);
+                    g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                    g.DrawImage(ulaz, 0, 0, mala.Width, mala.Height);
+                    mala.SetResolution(DpiVelikeSlike, DpiVelikeSlike);
+                    mala.Save(ms, System.Drawing.Imaging.ImageFormat.Png);
+                    dpi = DpiVelikeSlike;
+                    return ms.ToArray();
+                }
+            }
+            catch (Exception ex) { Oom(ex); return slika; }
+        }
+
+        private static int DpiSlike(IPdfImage slika) => (int)Math.Round(slika.WidthInSamples / Math.Max(slika.Bounds.Width / 72.0, 0.1));
+
+        /// <summary>
+        /// v3.8.1 (N64): slike strane koje će glavni tok verovatno tražiti (brzo čitanje 110 dpi, pa pun OCR kada strana liči na list, spisak, CIT 7 ili najavu, ili
+        /// je uz list na prvoj strani). Pogrešna procena samo troši vreme – odluku donosi glavni tok u <see cref="ProcitajTekst"/>.
+        /// </summary>
+        private static void StranaUnapred(PredOcr p, int broj, PredOcr.Citanje ocr, byte[] pdf, PdfDocument doc, int ukupno, string id)
+        {
+            var page = doc.GetPage(broj);
+            var slika = VelikaSlika(page, page.Width, page.Height);
+            if (slika == null) return;
+            // strana sa slojem teksta: vidljiv tekst PDF-a – odlučuje glavni tok; nevidljiv sloj skenera – glavni tok čita prvu stranu i strane skena sa listom punim OCR-om
+            // (4466 „13+3.pdf“ str. 1: 4120×5905 tačaka, 73 s), ostale samo razvrstava po sloju (v3.8.0 B4)
+            var reciStrane = page.GetWords().Where(x => !string.IsNullOrWhiteSpace(x.Text)).ToList();
+            var slojSkenera = reciStrane.Count >= 20;
+            if (slojSkenera && (VidljivTekst(page, reciStrane.Select(x => new Rec { T = x.Text.Trim() }).ToList()) || broj > 1 && ukupno >= 5 && p.PrvaJeList(id) != true)) return;
+            if (ukupno >= 5 && broj >= 2 && !slojSkenera)
+            {
+                var brzo = p.Uradi(PdfCrtac.StranaUPng(pdf, broj, 110), 110, ocr);
+                if (brzo == null) return;
+                if (!LiciNaListIliSpisak(brzo, null) && !LiciNaCit7IliNajavu(brzo) && brzo.Count >= 30 && (LiciNaCarinskuIliT1(brzo) || p.PrvaJeList(id) != true)) return;
+            }
+            if (SlikaBajtovi(slika, out var bajtovi))
+            {
+                var dpi = DpiSlike(slika);
+                var ocrSlika = SvediVeliku(bajtovi, slika.WidthInSamples, slika.HeightInSamples, ref dpi);
+                // format koji Tesseract ne učitava (CCITT, JBIG2 – 4552 EUR.1) baca izuzetak: kao i glavni tok, strana se tada iscrtava
+                List<Rec> reci = null;
+                try { reci = p.Uradi(ocrSlika, dpi, ocr); } catch { }
+                if (broj == 1 && reci?.Count > 0) p.PostaviPrvaJeList(id, LiciNaListIliSpisak(reci, null) || LiciNaCit7IliNajavu(reci) || LiciNaCarinskuIliT1(reci));
+                if (reci?.Count > 0) return;
+            }
+            var iscrtana = p.Uradi(PdfCrtac.StranaUPng(pdf, broj), 300, ocr);
+            if (broj == 1 && iscrtana?.Count > 0) p.PostaviPrvaJeList(id, LiciNaListIliSpisak(iscrtana, null) || LiciNaCit7IliNajavu(iscrtana) || LiciNaCarinskuIliT1(iscrtana));
+        }
+
+        /// <summary>v3.8.1 (N64): ima memorije za drugu OCR mašinu (x86 proces).</summary>
+        internal static bool SmeUnapred { get { try { using (var pr = System.Diagnostics.Process.GetCurrentProcess()) return pr.PrivateMemorySize64 <= PredOcrGranicaBajtova; } catch { return true; } } }
+
+        /// <summary>v3.8.1 (N64): čitanje strana unapred za sken sa bar 3 strane; null = redom (1 radnik, Word, uvekOcr).</summary>
+        private static PredOcr PokreniPred(byte[] pdf, PdfDocument doc, Ocr ocr, int maxStrana, string id)
+        {
+            var ukupno = doc.NumberOfPages;
+            var poslednja = Math.Min(ukupno, maxStrana);
+            var sledeci = ocr.SledeciPdf;
+            if (OcrRadnika < 2 || (poslednja < 3 && !(sledeci?.Invoke().Count > 0))) return null;
+            var rok = Rok;   // [ThreadStatic] – pomoćna nit ima kopiju
+            bool Stani()
+            {
+                return rok.HasValue && DateTime.Now > rok.Value;
+            }
+            return new PredOcr(poslednja, (p, s, c) => StranaUnapred(p, s, c, pdf, doc, ukupno, id), ocr.PrepoznajUnapred, () =>
+            {
+                var svoj = PdfDocument.Open(pdf, new ParsingOptions { UseLenientParsing = true, SkipMissingFonts = true });
+                return ((p, s, c) => StranaUnapred(p, s, c, pdf, svoj, ukupno, id), ocr.Pomocni().PrepoznajUnapred, svoj);
+            }, Stani, () => !SmeUnapred, id, sledeci == null ? (Func<ICollection<string>, PredOcr.Prilog>)null : poznati =>
+            {
+                foreach (var (k, b) in ocr.SledeciPdf?.Invoke() ?? new List<(string, byte[])>())
+                {
+                    if (poznati.Contains(k)) continue;
+                    try
+                    {
+                        var d = PdfDocument.Open(b, new ParsingOptions { UseLenientParsing = true, SkipMissingFonts = true });
+                        var n = d.NumberOfPages;
+                        return new PredOcr.Prilog { Id = k, Poslednja = Math.Min(n, maxStrana), Resurs = d, Rad = (p, s, c) => StranaUnapred(p, s, c, b, d, n, k) };
+                    }
+                    catch { return new PredOcr.Prilog { Id = k, Poslednja = 0, Rad = (p, s, c) => { } }; }
+                }
+                return null;
+            }).Pokreni();
+        }
+
         private static List<Strana> ProcitajTekst(byte[] pdf, Ocr ocr, int maxStrana, bool uvekOcr, Func<IEnumerable<Rec>, int> brojSidara, bool izWorda = false)
         {
             var rez = new List<Strana>();
@@ -319,11 +428,15 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                 // v3.3.2 (H1, UID 1703 EXA COMPLETA – 19 str. izvozne deklaracije, 391 s): posle carinskih strana zaredom, sledeća strana se prvo čita brzo
                 // (110 dpi); puni OCR samo kada liči na tovarni list ili spisak kola
                 var carinskihZaredom = 0;
+                // v3.8.0 (B4, R-L646 – 4466 „13+3.pdf“: ~40 turskih T1 strana punim OCR-om): T1/carinska strana koju brzo čitanje ne prepozna kao carinsku
+                // ide na pun OCR najviše MaxT1PunOcr puta po prilogu (tarifni broj daje A6 preko API-ja); ostale T1 strane – brzo čitanje
+                var t1Punih = 0;
                 // v3.6.0 (A10): r62 lista čija je prethodna strana kopija lista iz teksta (spisak / dodatni list posle nje su nastavak kopije)
                 string kopijaBroja = null;
                 // v3.3.0 (D4, UID 1647 – 120 strana, pročitano 60): tekst PDF-a se čita sa svih strana (jeftino, do 400); OCR (skup) samo do maxStrana –
                 // strana bez teksta posle toga se ne čita (u napomeni strane i logu)
                 var ukupnoStrana = doc.NumberOfPages;
+                string idPriloga = null;   // v3.8.1 (N64)
                 foreach (var page in doc.GetPages().Take(Math.Max(maxStrana, MaxStranaTeksta)))
                 {
                     var s = new Strana { Broj = page.Number };
@@ -434,7 +547,8 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                     {
                         var prva0 = rez.FirstOrDefault(x => x.Broj == 1);
                         if (prva0 != null && prva0.Reci.Count > 0 && !LiciNaListIliSpisak(prva0.Reci, brojSidara) && !LiciNaCit7IliNajavu(prva0.Reci) && !LiciNaCarinskuIliT1(prva0.Reci)
-                            && !LiciNaListIliSpisak(s.Reci, brojSidara) && !LiciNaCit7IliNajavu(s.Reci) && !LiciNaCarinskuIliT1(s.Reci))
+                            // R-L646: i carinska/T1 strana sa slojem teksta skenera (EUR.1 str. 7, 4120×5905 px) – sloj već nosi tekst (MRN, tarifa); tarifu potvrđuje A6
+                            && !LiciNaListIliSpisak(s.Reci, brojSidara) && !LiciNaCit7IliNajavu(s.Reci))
                         {
                             s.Izvor = IzvorTeksta.Ocr;
                             s.Napomena = "prateća strana (prilog bez tovarnog lista na prvoj strani) – razvrstana po sloju teksta skena, bez OCR-a (v3.8.0 B4)";
@@ -442,6 +556,19 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                             carinskihZaredom = 0;
                             rez.Add(s);
                             continue;
+                        }
+                    }
+                    // v3.8.1 (N64): od prve strane skena ostale strane čita i pomoćna nit; strana koju ona već čita se sačeka (za to vreme glavni tok čita sledeću)
+                    if (slika != null && ocr != null && !uvekOcr)
+                    {
+                        idPriloga = idPriloga ?? Prilozi.Prilog.Sha256(pdf);
+                        if (ocr.Pred == null && (page.Number < Math.Min(ukupnoStrana, maxStrana) - 1 || ocr.SledeciPdf != null)) ocr.Pred = PokreniPred(pdf, doc, ocr, maxStrana, idPriloga);
+                        if (ocr.Pred != null)
+                        {
+                            if (ocr.Pred.TekuciId != idPriloga) ocr.Pred.Nastavi(idPriloga, Math.Min(ukupnoStrana, maxStrana), (p, x, c) => StranaUnapred(p, x, c, pdf, doc, ukupnoStrana, idPriloga));
+                            if (rez.FirstOrDefault(x => x.Broj == 1) is Strana p1)
+                                ocr.Pred.PostaviPrvaJeList(idPriloga, p1.Reci.Count == 0 || LiciNaListIliSpisak(p1.Reci, brojSidara) || LiciNaCit7IliNajavu(p1.Reci) || LiciNaCarinskuIliT1(p1.Reci));
+                            ocr.Pred.NaStrani(page.Number);
                         }
                     }
                     if (slika != null && ocr != null) { Oslobodi(); Napredak?.Invoke("strana " + page.Number + "/" + ukupnoStrana + " (OCR)"); }
@@ -464,10 +591,13 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                             rez.Add(s);
                             continue;
                         }
-                        if (brzo != null && brzo.Count > 0 && !LiciNaListIliSpisak(brzo, brojSidara) && (carinskihZaredom >= 2 || LiciNaCarinsku(brzo)))
+                        var t1Preko = brzo != null && t1Punih >= MaxT1PunOcr && !LiciNaCit7IliNajavu(brzo) && LiciNaCarinskuIliT1(brzo);
+                        if (brzo != null && brzo.Count > 0 && !LiciNaListIliSpisak(brzo, brojSidara) && (carinskihZaredom >= 2 || LiciNaCarinsku(brzo) || t1Preko))
                         {
                             s.Reci = brzo; s.Izvor = IzvorTeksta.Ocr; s.Ugao = ocr.PoslednjiUgao;
-                            s.Napomena = "carinska/prateća strana – brzo čitanje 110 dpi, bez punog OCR-a (v3.3.4 C4)";
+                            s.Napomena = t1Preko && !LiciNaCarinsku(brzo) && carinskihZaredom < 2
+                                ? "T1/carinska strana posle " + MaxT1PunOcr + " pune – brzo čitanje 110 dpi, bez punog OCR-a (v3.8.0 B4)"
+                                : "carinska/prateća strana – brzo čitanje 110 dpi, bez punog OCR-a (v3.3.4 C4)";
                             kopijaBroja = null;
                             PdfCrtac.ZapamtiUgao(pdf, page.Number, s.Ugao);
                             if (LiciNaCarinsku(brzo)) carinskihZaredom++; else carinskihZaredom = 0;
@@ -489,6 +619,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                             rez.Add(s);
                             continue;
                         }
+                        if (brzo != null && LiciNaCarinskuIliT1(brzo) && !LiciNaListIliSpisak(brzo, brojSidara) && !LiciNaCit7IliNajavu(brzo)) t1Punih++;
                     }
                     if (slika != null && ocr != null)
                     {
@@ -497,10 +628,11 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                         // 1) slika skena direktno (JPEG/PNG)
                         if (SlikaBajtovi(slika, out var bajtovi))
                         {
-                            var dpi = (int)Math.Round(slika.WidthInSamples / Math.Max(slika.Bounds.Width / 72.0, 0.1));
+                            var dpi = DpiSlike(slika);
                             try
                             {
-                                ocrReci = ocr.Prepoznaj(bajtovi, out nap, dpi);
+                                // v3.8.1 (A1): sken preko 20 Mpx se čita na 200 dpi
+                                ocrReci = ocr.Prepoznaj(SvediVeliku(bajtovi, slika.WidthInSamples, slika.HeightInSamples, ref dpi), out nap, dpi);
                                 // v2.8.4 (2): OCR čita sirovu sliku, a PDFium iscrtava stranu okrenutu za /Rotate strane – ugao za iscrtavanje je
                                 // ugao sirove slike minus /Rotate (skener čuva položenu sliku i /Rotate 90, pa je iscrtana strana već uspravna)
                                 var rotStrane = ((page.Rotation.Value % 360) + 360) % 360;
@@ -587,6 +719,9 @@ namespace Saobracaj.Agent.CimProvera.Citanje
 
         /// <summary>v3.3.2 (H1): strana liči na carinski dokument (bar tri carinske reči / MRN).</summary>
         internal static bool LiciNaCarinsku(List<Rec> reci) => CarinskeReci.Matches(string.Join(" ", reci.Select(r => r.T))).Count >= 3;
+
+        /// <summary>v3.8.0 (B4, R-L646): najviše toliko T1/carinskih strana po prilogu ide na pun OCR kada ih brzo čitanje ne prepozna kao carinske.</summary>
+        internal const int MaxT1PunOcr = 2;
 
         /// <summary>v3.7.0 (A3, test Holcim_opet: T1 str. 5 nosi NHM 262190): carinski dokument (EX/VDD, T1/T2, MRN, EUR.1) – A3 ga ne preskače (pravilo C4 3.3.4 važi kao ranije).</summary>
         internal static bool LiciNaCarinskuIliT1(List<Rec> reci) => LiciNaCarinsku(reci)

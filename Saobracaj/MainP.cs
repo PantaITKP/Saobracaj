@@ -1110,5 +1110,12 @@ namespace Saobracaj
             var forma = new Saobracaj.Planiranje.Forme.frmTmpTeretnica();
             if (forma.Pravo) OtvoriUnutar(forma); else forma.Dispose();
         }
+
+        // NT1: kontrola dokumenata za NT (EX, fakture, NT, TCD) – planiranje.tmpNT*
+        private void tsbTmpNT_Click(object sender, EventArgs e)
+        {
+            var forma = new Saobracaj.Planiranje.Forme.frmTmpNT();
+            if (forma.Pravo) OtvoriUnutar(forma); else forma.Dispose();
+        }
     }
 }

@@ -164,20 +164,28 @@ $o = Oceni $cfg
 $rez = @($o.Rez); $palo = $o.Palo
 # v3.4.0 (F0.3): segmenti S1-S9 (<Skup>\segmenti\S*\ocekivano.json) nad istim izlazom - ulaze u merenje, ne odlucuju o postavljanju
 $segmenti = @()
+# v3.8.1 (C2.5): stavke "necitljivo i za coveka" (pregled originala) - segmenti\necitljivo.json {"S2": ["naziv stavke", ...]}; ocekivanja se ne menjaju
+$necSve = $null; $nf = Join-Path $Skup 'segmenti\necitljivo.json'
+if (Test-Path $nf) { $necSve = Get-Content $nf -Raw -Encoding UTF8 | ConvertFrom-Json }
 foreach ($sf in @(Get-ChildItem (Join-Path $Skup 'segmenti') -Directory -ErrorAction SilentlyContinue | Sort-Object Name)) {
     $f = Join-Path $sf.FullName 'ocekivano.json'
     if (-not (Test-Path $f)) { continue }
     $os = Oceni (Get-Content $f -Raw -Encoding UTF8 | ConvertFrom-Json)
     $sr = @($os.Rez)
     $stv = @((Get-Content $f -Raw -Encoding UTF8 | ConvertFrom-Json).poslovi)
+    $nec = @(); if ($necSve -and $necSve.($sf.Name)) { $nec = @($necSve.($sf.Name)) }
+    $cit = @($sr | Where-Object { $nec -notcontains $_.Stavka })
+    $pcit = $null; if ($necSve -and $cit.Count) { $pcit = [Math]::Round(100.0 * ($cit.Count - @($cit | Where-Object { $_.Ishod -eq 'PALO' }).Count) / $cit.Count, 1) }
     $segmenti += [pscustomobject]@{ segment = $sf.Name; stavki = $stv.Count; potvrdjeno = @($stv | Where-Object { $_.status -like 'potvr*' }).Count; provera = $sr.Count; palo = $os.Palo;
-                                    palo_potvrdjeno = @($sr | Where-Object { $_.Ishod -eq 'PALO' -and $_.Status -like 'potvr*' }).Count; prolaz_procenat = $(if ($sr.Count) { [Math]::Round(100.0 * ($sr.Count - $os.Palo) / $sr.Count, 1) } else { $null }) }
+                                    palo_potvrdjeno = @($sr | Where-Object { $_.Ishod -eq 'PALO' -and $_.Status -like 'potvr*' }).Count; prolaz_procenat = $(if ($sr.Count) { [Math]::Round(100.0 * ($sr.Count - $os.Palo) / $sr.Count, 1) } else { $null }); necitljivo = ($sr.Count - $cit.Count); prolaz_bez_necitljivih = $pcit }
     $sr | Export-Csv (Join-Path $izlaz ('zlatni_skup_' + $sf.Name + '.csv')) -NoTypeInformation -Delimiter ';' -Encoding UTF8
 }
 if ($segmenti.Count) { $segmenti | Format-Table -AutoSize | Out-String -Width 200 | Write-Host }
 $rez | Format-Table -AutoSize | Out-String -Width 250 | Write-Host
 $prosao = $palo -eq 0
-$zapis = [pscustomobject]@{ vreme = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss'); build = (Get-Item $exe).VersionInfo.ProductVersion; exe_vreme = (Get-Item $exe).LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss'); stavki = $rez.Count; palo = $palo; prosao = $prosao; izlaz = $izlaz; segmenti = $segmenti }
+$nal = @($rez | Where-Object { $_.Polje -like 'nalaz *' }); $ocek = @($nal | Where-Object { $_.Ocekivano -ne 'nema' })
+$zapis = [pscustomobject]@{ vreme = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss'); build = (Get-Item $exe).VersionInfo.ProductVersion; exe_vreme = (Get-Item $exe).LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss'); stavki = $rez.Count; palo = $palo; prosao = $prosao; izlaz = $izlaz;
+    laznih_gresaka = @($nal | Where-Object { $_.Ocekivano -eq 'nema' -and $_.Ishod -eq 'PALO' }).Count; ocekivanih_nalaza = $ocek.Count; ocekivanih_ok = @($ocek | Where-Object { $_.Ishod -eq 'OK' }).Count; segmenti = $segmenti }
 $tr = Join-Path $PSScriptRoot 'TestResults'
 New-Item -ItemType Directory -Force $tr | Out-Null
 # -SamoOceni ne menja dokaz za postavljanje (zlatni_skup_poslednji.json) - pise zlatni_skup_ocena.json

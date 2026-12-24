@@ -61,6 +61,19 @@ namespace Saobracaj.Agent.CimProvera
         public bool ObavestiIspravanOdlazni;
         public DateTime ImportOd;
         public string UpozorenjaNa;
+        /// <summary>v3.8.1 (C2, odluke 2.12. t. 21 i 23.12.): adresa za INTERNO u Live režimu kada KopijaNa nije upisana u config servera.</summary>
+        public const string InternoLive = "priprema@kprevoz.co.rs";
+        /// <summary>
+        /// v3.8.1 (C2): jedini izbor primalaca internih poruka. Test – samo IzvestajAdresa (agenti@); Live – KopijaNa (prazno = <see cref="InternoLive"/>)
+        /// i UpozorenjaNa samo kada je posebna adresa (ne sanduče koje agent čita). Nikad adresa van internog domena.
+        /// </summary>
+        public List<string> PrimaociInterno()
+        {
+            if (Rezim == Rezim.Test) return new List<string> { IzvestajAdresa };
+            var l = KopijaNa.Concat(new[] { UpozorenjaNa }).Where(x => !string.IsNullOrWhiteSpace(x) && JeInterni(x) && !string.Equals(x, Nalog, StringComparison.OrdinalIgnoreCase))
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            return l.Count > 0 ? l : new List<string> { InternoLive };
+        }
 
         // Putanje
         public string PravilaFolder;
@@ -69,6 +82,8 @@ namespace Saobracaj.Agent.CimProvera
         public string StanjeFolder;
         /// <summary>v3.0: keš čitanja (prazno = StanjeFolder\kes); CimRadionica koristi jedan keš za sve radne prostore.</summary>
         public string KesFolder;
+        /// <summary>v3.8.1 (N64): radnika OCR-a za strane jednog priloga (2 = glavni tok + pomoćna nit, 1 = redom); ključ OcrRadnika.</summary>
+        public int OcrRadnika = 2;
         /// <summary>v3.0 (tačka 5): arhiva sandučeta (.eml po UID-u + indeks.csv); prazno = bez arhive. Podrazumevano „arhiva“ pored exe-a.</summary>
         public string ArhivaFolder;
         /// <summary>v3.1 (tačka 4): folder analiza za pregled (Analiza\YYYY-MM-DD\NNN_vreme_naslov); „-“ = bez analiza. Podrazumevano „Analiza“ pored exe-a.</summary>
@@ -82,6 +97,10 @@ namespace Saobracaj.Agent.CimProvera
         public string ApiModel = "claude-sonnet-5-5";
         /// <summary>Opciono: jeftiniji model samo za određivanje vrste strane (prazno = isti kao ApiModel).</summary>
         public string ApiModelVrsta = "";
+        /// <summary>v3.8.0 (A8): opciono drugi model samo za API isečak rubrike (prazno = isti kao ApiModel); merenje i preko CIMPROVERA_API_MODEL_ISECAK.</summary>
+        public string ApiModelIsecak = "";
+        /// <summary>v3.8.0 (A8, korisnik 22.12.): jači model za isečak koji osnovni model ne pročita sigurno (prazno = isključeno; CIMPROVERA_API_MODEL_ISECAK_JACI).</summary>
+        public string ApiModelIsecakJaci = "claude-opus-5-5";
         public int ApiDnevniLimitStrana = 300;
         /// <summary>v3.2: timeout jednog zahteva (s), najveći broj izlaznih tokena po strani, adresa API-ja (testovi: lažni server).</summary>
         public int ApiTimeoutSekundi = 120, ApiMaxTokena = 4096;   // v3.2.1 (tačka 7): odsečen odgovor se odmah ponavlja jednom sa 8 192 (CitanjeApi.MaxTokenaPonovo)
@@ -204,6 +223,7 @@ namespace Saobracaj.Agent.CimProvera
                 OcrMinPouzdanostReci = double.TryParse(a["OcrMinPouzdanostReci"], NumberStyles.Float, CultureInfo.InvariantCulture, out var mp) ? mp : 0.3,
                 PragPouzdanosti = double.TryParse(a["PragPouzdanosti"], NumberStyles.Float, CultureInfo.InvariantCulture, out var prag) ? prag : 0.6,
                 MaxPokusaja = I("MaxPokusaja", 3),
+                OcrRadnika = I("OcrRadnika", 2),
                 MaxPrilogMB = I("MaxPrilogMB", 30),
 
                 ObrasciFolder = S("ObrasciFolder", @"sablon\obrasci"),
@@ -217,6 +237,8 @@ namespace Saobracaj.Agent.CimProvera
                 PotpisOdeljenje = S("PotpisOdeljenje", "Priprema saobraćaja"),
                 PotpisEmail = S("PotpisEmail", "priprema@kprevoz.co.rs"),
             };
+            // v3.8.1 (C2): config servera ima prazan KopijaNa – u Live režimu INTERNO i puna kopija izveštaja idu na priprema@
+            if (cfg.Rezim == Rezim.Live && cfg.KopijaNa.Count == 0) cfg.KopijaNa.Add(InternoLive);
             cfg.PragPoravnanja = new Citanje.PragoviPoravnanja
             {
                 MinSidara = I("MinSidara", 12),
@@ -244,6 +266,8 @@ namespace Saobracaj.Agent.CimProvera
             cfg.ApiKljuc = cfg.CitanjeApi ? ApiKljucIzFajla() ?? Tajna("ApiKljuc", "CIMPROVERA_API_KLJUC") : null;
             cfg.ApiModel = S("ApiModel", cfg.ApiModel);
             cfg.ApiModelVrsta = S("ApiModelVrsta", "");
+            cfg.ApiModelIsecak = S("ApiModelIsecak", Environment.GetEnvironmentVariable("CIMPROVERA_API_MODEL_ISECAK") ?? "");
+            cfg.ApiModelIsecakJaci = S("ApiModelIsecakJaci", Environment.GetEnvironmentVariable("CIMPROVERA_API_MODEL_ISECAK_JACI") ?? cfg.ApiModelIsecakJaci);
             cfg.ApiDnevniLimitStrana = int.TryParse(S("ApiDnevniLimitStrana", "300"), out var lim) && lim >= 0 ? lim : 300;
             cfg.ApiTimeoutSekundi = Math.Max(10, I("ApiTimeoutSekundi", 120));
             cfg.ApiMaxTokena = Math.Max(256, I("ApiMaxTokena", 4096));

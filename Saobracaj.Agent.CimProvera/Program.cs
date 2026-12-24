@@ -102,6 +102,9 @@ namespace Saobracaj.Agent.CimProvera
                 if (a.Count > 0 && a[0] == "validate") return Validate(cfg, log, a.Skip(1).ToList());
                 // v3.1 (tačka 3): provera ispravki na folderu .msg/.eml (bez GUI-ja, bez slanja; upis Izvor = 'Provera', posle izveštaja se briše)
                 if (a.Count > 0 && a[0] == "--proveri-folder") return ProveraFoldera.Pokreni(cfg, log, a);
+                // NT1 (22.12.2026): kontrola dokumenata za NT – čitanje (bez baze) i punjenje iz arhive (samo tmpNT* i OP_CarinskeIspostave); nikad ne šalje mail
+                if (a.Count > 0 && a[0] == "--nt-citaj") return NT.NtKomande.Citaj(cfg, a);
+                if (a.Count > 0 && a[0] == "--nt-arhiva") { cfg.Konekcija = ProveraFoldera.Konekcija(cfg); return NT.NtArhiva.Pokreni(cfg, log, a); }
                 // v3.3.7.1: noćna provera parova nad bazom (Izvor Agent) bez izmena – ROLLBACK na kraju, prilozi se ne premeštaju; ispisuje šta bi spojila
                 if (a.Count > 0 && a[0] == "--nocna-provera-suvo") return NocnaProveraSuvo(cfg, log, a);
                 // v3.4.0 (F0.1): merenje tačnosti M1–M11 – samo čitanje (SELECT, logovi, Analiza); piše samo MERENJE_*.md/.json
@@ -379,7 +382,9 @@ namespace Saobracaj.Agent.CimProvera
             // v3.3.11 D7: pravci priloga – nikad ne šalje mail
             || a[0] == "--pravci-priloga"
             // v3.4.0 (F0.1): merenje – samo čitanje, nikad ne šalje mail
-            || a[0] == "--merenje");
+            || a[0] == "--merenje"
+            // NT1: čitanje i punjenje iz arhive za kontrolu NT-a – nikad ne šalje mail
+            || a[0] == "--nt-citaj" || a[0] == "--nt-arhiva");
 
         /// <summary>
         /// v3.2 (tačka 7): komande koje zadatak arhiviranja (pod servisnim nalogom) sme da izvrši iz fajla komanda.zahtev – samo one koje ništa ne

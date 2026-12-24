@@ -181,13 +181,13 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         /// Čita stranu (keš, pa API). null = nije pročitano (isključeno, limit, greška) – nastavlja se sa lokalnim OCR-om.
         /// Ključ keša: SHA-256 slike strane + uputstva i modela (promena uputstva = novo čitanje). Više procesa (pred-čitanje) ne šalje istu stranu dvaput.
         /// </summary>
-        public ApiStrana Procitaj(byte[] png, string opis, string sistem = null)
+        public ApiStrana Procitaj(byte[] png, string opis, string sistem = null, string model = null)
         {
             PoslednjaGreska = "";
             if (!Spreman || png == null || png.Length == 0) { PoslednjaGreska = "API nije uključen"; return null; }
             // v3.3.4 (I1): posle roka obrade maila nema novih poziva API-ja (keš se i dalje čita)
             var rokIstekao = PdfStrane.RokIstekao;
-            var hes = Prilozi.Prilog.Sha256(png) + "_" + Prilozi.Prilog.Sha256(Encoding.UTF8.GetBytes((sistem ?? Sistem) + "|" + cfg.ApiModel)).Substring(0, 8);
+            var hes = Prilozi.Prilog.Sha256(png) + "_" + Prilozi.Prilog.Sha256(Encoding.UTF8.GetBytes((sistem ?? Sistem) + "|" + (string.IsNullOrWhiteSpace(model) ? cfg.ApiModel : model))).Substring(0, 8);
             var kes = Path.Combine(KesFolder, hes + ".json");
             using (var m = new System.Threading.Mutex(false, "Local\\CimProveraApi_" + hes.Substring(0, 24)))
             {
@@ -225,13 +225,13 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                     {
                         if (!Rezervisi(opis)) return null;
                         pokusaja++;
-                        var o = Posalji(png, sistem ?? Sistem, uputstvo, cfg.ApiMaxTokena);
+                        var o = Posalji(png, sistem ?? Sistem, uputstvo, cfg.ApiMaxTokena, model);
                         // odsečen odgovor (max_tokens) – odmah još jednom sa granicom 8 192 (ako ima pokušaja)
                         if (o.StopReason == "max_tokens" && pokusaja < MaxPokusaja && Rezervisi(opis))
                         {
                             Interno.Add("API: odgovor za " + opis + " je odsečen (max_tokens " + cfg.ApiMaxTokena + ") – ponovljeno sa " + MaxTokenaPonovo + ".");
                             pokusaja++;
-                            o = Posalji(png, sistem ?? Sistem, uputstvo, MaxTokenaPonovo);
+                            o = Posalji(png, sistem ?? Sistem, uputstvo, MaxTokenaPonovo, model);
                         }
                         PoslednjiOdgovor = o.Tekst ?? "";
                         if (o.StopReason != "max_tokens" && IspravanOdgovor(o.Tekst, sistem))
@@ -395,7 +395,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         }
 
         /// <summary>Jedno slanje sa zadatom granicom izlaza (HTTP klijent); tokeni u dnevnik troška.</summary>
-        private ApiOdgovor Posalji(byte[] png, string sistem, string uputstvo, int maxTokena)
+        private ApiOdgovor Posalji(byte[] png, string sistem, string uputstvo, int maxTokena, string model = null)
         {
             ApiOdgovor o;
             // v3.7.0 (A2, R-L619): API odbija sliku sa stranom > 8000 px – smanjiti pre slanja (keš ostaje po originalnoj slici)
@@ -405,9 +405,10 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             if (Klijent is ApiKlijentHttp h)
             {
                 var staro = h.MaxTokena; h.MaxTokena = maxTokena;
-                try { o = h.Procitaj(png, sistem, uputstvo, cfg.ApiModel); } finally { h.MaxTokena = staro; }
+                // v3.8.0 (A8): model po pozivu (ApiModelIsecak) – prazno = ApiModel
+                try { o = h.Procitaj(png, sistem, uputstvo, string.IsNullOrWhiteSpace(model) ? cfg.ApiModel : model); } finally { h.MaxTokena = staro; }
             }
-            else o = Klijent.Procitaj(png, sistem, uputstvo, cfg.ApiModel);
+            else o = Klijent.Procitaj(png, sistem, uputstvo, string.IsNullOrWhiteSpace(model) ? cfg.ApiModel : model);
             ZapisiTokene(o);
             return o;
         }

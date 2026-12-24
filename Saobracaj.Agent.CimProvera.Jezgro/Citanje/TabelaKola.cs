@@ -97,6 +97,19 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             public string Opis = "";
         }
 
+        /// <summary>v3.8.1 (N61): „29634.0“ / „29634,0“ – kg sa jednom nulom iza decimale („Wagenliste“ InRail) = 29634.</summary>
+        private static readonly Regex MasaZbira = new Regex(@"(?<![\d.,\-])[1-9]\d{3,6}(?![\d.,\-])", RegexOptions.Compiled);
+        internal static string BezDecimaleNula(string s) => Regex.Replace(s ?? "", @"(?<![\d.,])([1-9]\d{3,6})[.,]0(?![\d.,])", "$1");
+
+        /// <summary>v3.8.1 (N61): opis robe u redu kola sa natpisom „Tare: 0kg“ (OCR „Okg“, „kg“) – mase u njemu nisu kolone tabele.</summary>
+        internal static bool JeOpisRobe(string s) => Regex.IsMatch(s ?? "", @"(?i)\btar[ae]\s*:\s*[0oо]?\s?kg");
+        /// <summary>v3.8.1 (N61): neto iz opisa robe („Net: 29634kg;“); null kada nije čitljiv („Net: 3734j3kg“).</summary>
+        internal static double? NetoIzOpisa(string s)
+        {
+            var m = Regex.Match(s ?? "", @"(?i)\bnet(?:to)?\s*:\s*([1-9]\d{3,5})(?=\s|kg|[;.,]|$)");
+            return m.Success ? double.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) : (double?)null;
+        }
+
         internal static Rezultat Procitaj(string tekst)
         {
             var rez = new Rezultat();
@@ -125,7 +138,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             // NHM / kodovi koji liče na NHM (9922, 992200, 70198010) nikad nisu masa
             bool Kod(string x) => kodovi.Contains(x) || Regex.IsMatch(x, @"^99\d{2}(\d{2})?$");
             var korisceni = new HashSet<int>(red.Select(r => r.i));
-            List<double> Mase(string s) => Masa.Matches(s).Cast<Match>().Select(x => x.Value).Where(x => !Kod(x)).Select(MasaKg).Where(v => v.HasValue && v >= 1000 && v <= 140000).Select(v => v.Value).ToList();
+            List<double> Mase(string s) => Masa.Matches(BezDecimaleNula(s)).Cast<Match>().Select(x => x.Value).Where(x => !Kod(x)).Select(MasaKg).Where(v => v.HasValue && v >= 1000 && v <= 140000).Select(v => v.Value).ToList();
             // redosled kolona po zaglavlju (podrazumevano neto, tara, bruto)
             var zag = string.Join("\n", linije.Take(red[0].i));
             int Poz(string rx) { var m = Regex.Match(zag, rx, RegexOptions.IgnoreCase); return m.Success ? m.Index : -1; }
@@ -134,6 +147,20 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             {
                 var mase = Mase(posle);
                 bool Celo(List<double> m) => Trojka(m) != null;
+                // v3.8.1 (N61, posao 5812 – „Wagenliste“ InRail): mase „29634.0 22660.0 52294.0“ su u redu ispod opisa robe („…, Tare: 0kg , Net: 29634kg;“).
+                // Masa iz opisa uz natpis „Net:“ je neto – nikad jedina masa reda koja bi se upisala kao tara
+                double? netoIzOpisa = null; var imaOpis = false;
+                if (!Celo(mase))
+                {
+                    if (JeOpisRobe(posle)) { imaOpis = true; netoIzOpisa = NetoIzOpisa(posle); mase = new List<double>(); }
+                    for (int j = i + 1; j <= i + 2 && j < linije.Count && !korisceni.Contains(j) && (krajTabele < 0 || j < krajTabele); j++)
+                    {
+                        var mj = Mase(linije[j]);
+                        if (JeOpisRobe(linije[j]) && !Celo(mj)) { imaOpis = true; netoIzOpisa = netoIzOpisa ?? NetoIzOpisa(linije[j]); mase = new List<double>(); korisceni.Add(j); continue; }
+                        if (imaOpis && Celo(mj)) { mase = mj; korisceni.Add(j); }
+                        break;
+                    }
+                }
                 if (!Celo(mase) && i + 1 < linije.Count && !korisceni.Contains(i + 1) && (krajTabele < 0 || i + 1 < krajTabele) && Mase(linije[i + 1]).Count > 0)
                 { var sa = mase.Concat(Mase(linije[i + 1])).ToList(); if (Celo(sa) || mase.Count == 0) { mase = sa; korisceni.Add(i + 1); } }
                 if (!Celo(mase) && i - 1 >= 0 && !korisceni.Contains(i - 1) && Mase(linije[i - 1]).Count >= 2)
@@ -145,7 +172,9 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                 {
                     // samo tara (prazna kola) – jedna masa u opsegu tare
                     var tare = mase.Where(v => v >= 8000 && v <= 45000).ToList();
-                    if (tare.Count == 1 && mase.Count == 1) { k.TaraKg = tare[0]; }
+                    // v3.8.1 (N61): poznat je samo neto iz opisa robe – tara ostaje prazna
+                    if (imaOpis) { k.NetoKg = netoIzOpisa; k.Natovarena = netoIzOpisa > 0; }
+                    else if (tare.Count == 1 && mase.Count == 1) { k.TaraKg = tare[0]; }
                 }
                 if (izr) rez.Izracunatih++;
                 if (!rez.Kola.Any(x => x.Broj == k.Broj)) rez.Kola.Add(k);
@@ -181,7 +210,9 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             for (int i = poslednji + 1; i < linije.Count; i++)
             {
                 var t = Regex.Replace(linije[i], @"(?<=\s)B(?=\d{2}[.,]\d{3})", "8");   // OCR „B24.046,00“ → 824.046,00
-                var vel = Masa.Matches(t).Cast<Match>().Select(x => MasaKg(x.Value)).Where(v => v.HasValue && v > pragZbira).Select(v => v.Value).ToList();
+                // v3.8.1 (code-review): zbir u istom obliku kao mase kola („592680.0 453200.0 1045880.0“, i sedam cifara)
+                var tz = BezDecimaleNula(t);
+                var vel = (tz != t ? MasaZbira : Masa).Matches(tz).Cast<Match>().Select(x => MasaKg(x.Value)).Where(v => v.HasValue && v > pragZbira).Select(v => v.Value).ToList();
                 if (vel.Count >= 2)
                 {
                     if (Trojka(vel, 1e9) is var z && z != null) { rez.UkupnoNeto = z.Value.n; rez.UkupnoTara = z.Value.t; rez.UkupnoBruto = z.Value.b; }

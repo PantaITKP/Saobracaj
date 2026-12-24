@@ -17,6 +17,8 @@ Dorade su u `Mobile/Claude/0nn_*.md` (zadatak, izmene, testiranje, otvorena pita
 2. Pokrenuti SQL skripte planiranja koje dorade traže, redom, ako već nisu: `OP_078_Odsustvo_iz_zahteva.sql` (010),
    `OP_079_Odsustvo_iz_zahteva_pun_DOPUST.sql` (011), `OP_080_Odluke_u_procedurama_i_zakljucavanje.sql` (015 – procedure odluke
    i zaključavanje dana; bez nje Saobracaj ne može da odluči o zahtevu). Ugovor za server: `Mobile/UGOVOR_odluke.md`.
+   `OP_081_Turnus_vrste_i_parovi.sql` (017 – vrste turnusa „Na poziv” i „Dežurstvo 24h”, potvrđeni radni dani, parovi, pogled
+   `OP_vTurnusZaposlenogDan`; izvršena na Perftech_Beograd 22.12.2026). Ugovor za server: `Mobile/UGOVOR_turnusi_vrste.md`.
 3. Test obaveštenja (`dbo.Notifikacije` sa „[TEST]”) i test zahteve (napomena „[TEST]”) ukloniti po spisku iz odeljaka
    „Testiranje” dorada 009, 010, 011 i 012 – to radi korisnik, ne Claude. Posebno:
    - zahtevi za izmenu smene sa slobodnim danom (`planiranje.Mobile_TurnusZahtev` #1 – povučen, #2 – odobren, dan 27.01.2027
@@ -27,3 +29,6 @@ Dorade su u `Mobile/Claude/0nn_*.md` (zadatak, izmene, testiranje, otvorena pita
      („Zahtevi zaposlenih” → „Odobreni – naknadno odbijanje” za #2 i #14);
    - dan plana 8992 (298, 18.01.2027, pravilo 15 „12h dan ili noć”): na Turnusima desni klik → „Vrati na plan”,
      kada kPrevozKP završi ručnu proveru forme sa varijantama.
+   - 017: test turnusi 36–38 („[TEST] 017 …”), parovi #1 (PAR) i #2 (NASLEDNIK) – na Turnusima, kartica „Parovi”, „Zatvori”;
+     potvrde radnog dana 3 i 4 (298); 131 je dodat u planiranje (napomena „[TEST] 017”) – vratiti 298 na stvarni turnus na Osoblju
+     i zatvoriti/ukloniti 131 radi korisnik. Spisak: `Mobile/Claude/017_…md`, „Testiranje”.

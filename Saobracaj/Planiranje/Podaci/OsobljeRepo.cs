@@ -128,12 +128,22 @@ namespace Saobracaj.Planiranje.Podaci
         }
 
         // Potvrda današnje smene (OP_066): Potvrdjena = Status V, PotvrdaMoguca = radna smena danas (isto što i PotvrdaSmene.ZastoNeMoze), ID reda plana danas.
+        // 017 (OP_081): VrstaDanas = vrsta turnusa radnika danas (red plana, izmena turnusa od datuma, turnus radnika – kao pogled
+        // OP_vTurnusZaposlenogDan). Za „Na poziv“ i „Dežurstvo 24h“ Potvrdjena = aktivna potvrda radnog dana (OP_TurnusPotvrdjenDan), uvek moguća.
         private static string KolonePotvrde(bool plan)
         {
             if (!plan || !ImaOdsustvaPlana)
-                return "CAST(0 AS bit) AS Potvrdjena, CAST(0 AS bit) AS PotvrdaMoguca, CAST(NULL AS int) AS PlanDanasID, ";
-            return "CAST(CASE WHEN d0.Status = 'V' THEN 1 ELSE 0 END AS bit) AS Potvrdjena, CAST(" + PotvrdaSmene.SqlMoguca("d0", "r0") + " AS bit) AS PotvrdaMoguca, " +
-                   "d0.ID AS PlanDanasID, ";
+                return "CAST(0 AS bit) AS Potvrdjena, CAST(0 AS bit) AS PotvrdaMoguca, CAST(NULL AS int) AS PlanDanasID, CAST('Redovni' AS varchar(12)) AS VrstaDanas, ";
+            if (!TurnusVrsteRepo.ImaVrste())
+                return "CAST(CASE WHEN d0.Status = 'V' THEN 1 ELSE 0 END AS bit) AS Potvrdjena, CAST(" + PotvrdaSmene.SqlMoguca("d0", "r0") + " AS bit) AS PotvrdaMoguca, " +
+                       "d0.ID AS PlanDanasID, CAST('Redovni' AS varchar(12)) AS VrstaDanas, ";
+            string vrsta = "(SELECT ISNULL(MAX(v.Vrsta), 'Redovni') FROM planiranje.OP_TurnusVrsta v WHERE v.TurnusID = COALESCE(d0.TurnusID, " +
+                           "(SELECT TOP 1 x.TurnusID FROM planiranje.OP_TurnusPomakPromena x WHERE x.DeSifra = p.DeSifra AND x.OdDatuma <= @danas ORDER BY x.OdDatuma DESC), p.TurnusID))";
+            string potvrda = "EXISTS (SELECT 1 FROM planiranje.OP_TurnusPotvrdjenDan pt WHERE pt.DeSifra = p.DeSifra AND pt.Datum = @danas AND pt.Ponisteno IS NULL)";
+            string poziv = vrsta + " IN ('NaPoziv', 'Dezurstvo24h')";
+            return "CAST(CASE WHEN " + poziv + " THEN CASE WHEN " + potvrda + " THEN 1 ELSE 0 END WHEN d0.Status = 'V' THEN 1 ELSE 0 END AS bit) AS Potvrdjena, " +
+                   "CAST(CASE WHEN " + poziv + " THEN 1 ELSE " + PotvrdaSmene.SqlMoguca("d0", "r0") + " END AS bit) AS PotvrdaMoguca, " +
+                   "d0.ID AS PlanDanasID, CAST(" + vrsta + " AS varchar(12)) AS VrstaDanas, ";
         }
 
         // Istek lekarskog pregleda (dbo.ZdravPreg, najnoviji pregled; bez roka NULL) za boju reda na tabu Osobe.
@@ -172,7 +182,7 @@ namespace Saobracaj.Planiranje.Podaci
                     "SELECT p.DeSifra, RTRIM(d.DePriimek) + N' ' + RTRIM(d.DeIme) AS Naziv, p.Aktivan, " +
                     "p.Masinovodja, p.PregledacKola, p.Vozovodja, p.Manevrista, p.PomocnikMasinovodje, p.MasinovodjaManevre, " +
                     "p.MaticnaStanicaID, p.Teren, p.TerenStanicaID, p.Auto, p.SamoDomicilna, p.Lekarski, p.PeriodicniIspit, p.Skolovanje, " +
-                    "p.Napomena, p.Izmenio, RTRIM(d.DeSifStat) AS StatusDelavci, p.RowVer, " +
+                    "p.Napomena, p.Izmenio, RTRIM(d.DeSifStat) AS StatusDelavci, p.RowVer, d.DeSifDelMes AS SifraZvanja, " +
                     (turnus ? "p.TurnusID, " : "CAST(NULL AS int) AS TurnusID, ") +
                     (oj ? "p.OJStanicaID, " : "CAST(NULL AS int) AS OJStanicaID, ") +
                     KoloneSmene(plan) + KolonaIstekaLekarskog() +

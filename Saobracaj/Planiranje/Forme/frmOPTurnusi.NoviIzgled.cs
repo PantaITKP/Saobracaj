@@ -109,7 +109,7 @@ namespace Saobracaj.Planiranje.Forme
                                                "Smena se broji jednom, prvog dana stavke; dan ili noć je jedna smena (* u vremenu = podrazumevana varijanta)." });
 
             var desno = new Panel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Theme.Pozadina };
-            var kartice = new List<KarticaPolja> { polja.Kartica, kartOgr, kartStavke };
+            var kartice = new List<KarticaPolja> { polja.Kartica, NapraviKarticuVrste(), kartOgr, kartStavke };
             foreach (KarticaPolja k in kartice) desno.Controls.Add(k);
             Action rasporedi = () =>
             {
@@ -191,12 +191,14 @@ namespace Saobracaj.Planiranje.Forme
             sPravila.Controls.Add(spolja);
             sGen.Controls.Add(NapraviTabGenerisanje());
             sPregled.Controls.Add(NapraviTabPregled());
-            tabovi.TabPages.AddRange(new[] { sPravila, sGen, sPregled });
+            stranaParovi.Controls.Add(NapraviTabParovi());
+            tabovi.TabPages.AddRange(new[] { sPravila, sGen, sPregled, stranaParovi });
             ThemeApplier.TabeviNovogIzgleda(tabovi);
             tabovi.Selected += (s, e) =>
             {
                 if (e.TabPage == sGen) { var _ = OtvorenGenerisanje(); }
                 if (e.TabPage == sPregled) { var _ = OtvorenPregled(); }
+                if (e.TabPage == stranaParovi) { var _ = OtvoreniParovi(); }
             };
             // Automatska dopuna plana (samo nedostajući dani) pri otvaranju forme, tiho.
             Shown += (s, e) => { var _ = DopuniPlanTiho(); };

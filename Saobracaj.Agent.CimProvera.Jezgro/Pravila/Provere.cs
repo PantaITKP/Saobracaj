@@ -2643,8 +2643,18 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                 foreach (var x in PoOveri(k, pu, true)) yield return x;
                 yield break;
             }
+            // v3.8.1 (R-L662, UID „ID 1661“): r7 ili r13 nije pouzdano pročitana sa skena, pa se ne zna da li je KP naveden tamo – ista težina kao „KP u drugoj rubrici“
+            if (r.Popunjena && (NesigurnaNaSkenu(k, k.C.R13, "13") || NesigurnaNaSkenu(k, k.C.R7, "7")))
+            {
+                foreach (var x in PoOveri(k, P("57", "kp57-drugde").D(en ? "KP is not listed among the carriers in box 57." : "U rubrici 57 KP nije naveden među prevoznicima."), true)) yield return x;
+                yield break;
+            }
             yield return P("57", "kp57").D(r.Popunjena ? (en ? "KP is not listed among the carriers in box 57." : "U rubrici 57 KP nije naveden među prevoznicima.") : (en ? "(box is empty)" : "(rubrika je prazna)"));
         }
+
+        /// <summary>v3.8.1 (R-L662): rubrika skena ima tekst, ali nije pouzdano pročitana (nečitljiva ili OCR &lt; 0,80 bez API-ja).</summary>
+        internal static bool NesigurnaNaSkenu(Kontekst k, Rubrika r, string id) =>
+            k.Ocr && r != null && !k.C.ApiRubrike.Contains(id) && (r.Status == StatusRubrike.Necitljivo || r.Popunjena && r.Pouzdanost < 0.80);
 
         /// <summary>v3.0: uz „KP“ u r57 stoji deo UIC šifre (2–3 cifre koje su deo „3212“: „212 KP“, „KP 321“) – OCR nije pročitao celu šifru.</summary>
         internal static bool DeoSifreUzKp(string tekst, string uic)

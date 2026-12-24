@@ -69,6 +69,21 @@ namespace Saobracaj.Agent.CimProvera.Baza
         internal static List<string> OznakeNiti(string nit) =>
             OznakaVozaRx.Matches(nit ?? "").Cast<Match>().Select(x => Regex.Replace(x.Value.ToUpperInvariant(), @"[^A-Z0-9]", "")).Distinct().ToList();
 
+        // v3.8.1 (B6, M6 – vozovi Rail & Sea Gdynia – Surčin): oznaka serije „SURC015“ / „SURC 015“ (4–7 slova i tačno 3 cifre); opšte reči ispred broja nisu serija
+        private static readonly Regex SerijaRx = new Regex(@"(?i)\b(?!(?:train|zug|wagen|wagon|vagon|vagona|kola|lista|list|vlak|voza|voz|treno|teren|tren|week|april|march|mart|total|invoice|broj|faktura|posao|ponuda|offer|order|weight|pack|part|page|unit|coil)\b)([a-z]{4,7}) ?(\d{3})\b", RegexOptions.Compiled);
+
+        /// <summary>
+        /// v3.8.1 (B6): jedina oznaka serije voza u naslovu („Aviso next Surcin Train (SURC015)“, „… loaded train SURC 015“ → SURC015). Prazno kada je nema,
+        /// kada ih je više ili kada naslov navodi još jedan voz („(SURC 016) + empty train S15“) – takav događaj ostaje nevezan.
+        /// </summary>
+        internal static string OznakaSerije(string naslov)
+        {
+            var nit = UpisUBazu.NaslovNiti(naslov);
+            var l = SerijaRx.Matches(nit).Cast<Match>().Select(x => (x.Groups[1].Value + x.Groups[2].Value).ToUpperInvariant()).Distinct().ToList();
+            if (l.Count != 1 || Regex.IsMatch(nit, @"(?i)\b[a-z]{1,3}\d{2,3}\b") || ViseVozova(nit)) return "";
+            return l[0];
+        }
+
         /// <summary>v3.7.0 (C2): naslov sa dve različite oznake šatla („HER-SAD 95 / SAD-HER 94“) nosi dva voza (broj avize uz oznaku – „44280/08 SAD-HER 89“ – je isti voz) – događaji takve niti ne čekaju posao.</summary>
         internal static bool ViseVozova(string nit) =>
             Regex.Matches(nit ?? "", @"(?i)\b[a-z]{3} ?[a-z]{3} ?\d{1,3}\b").Cast<Match>().Select(x => Regex.Replace(x.Value.ToUpperInvariant(), @"[^A-Z0-9]", "")).Distinct().Count() >= 2;
@@ -78,8 +93,9 @@ namespace Saobracaj.Agent.CimProvera.Baza
         /// – oba u <see cref="Dana"/> dana i istog izvora.
         /// </summary>
         internal static List<CekajuciDogadjajiNiti> IzNiti(IEnumerable<CekajuciDogadjajiNiti> l, string nit, string poruka, IEnumerable<string> prethodni, DateTime primljeno, string izvor,
-            string oznakaPosla = null)
+            string oznakaPosla = null, string serijaMaila = null)
         {
+            var serija = serijaMaila ?? "";
             var oz = Regex.Replace((oznakaPosla ?? "").ToUpperInvariant(), @"[^A-Z0-9]", "");
             var moje = new HashSet<string>((prethodni ?? Enumerable.Empty<string>()).Select(NormPoruka).Where(x => x.Length > 3));
             var ja = NormPoruka(poruka);
@@ -88,7 +104,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
                     && Math.Abs((x.Primljeno - primljeno).TotalDays) <= Dana
                     && (x.Poruke.Any(p => moje.Contains(NormPoruka(p))) || (ja.Length > 3 && x.Poruke.Skip(1).Any(p => NormPoruka(p) == ja))
                         || (poNaslovu && string.Equals(x.Nit ?? "", nit ?? "", StringComparison.Ordinal))
-                        || (oz.Length >= 5 && string.Equals(x.Oznaka ?? "", oz, StringComparison.Ordinal))))
+                        || (oz.Length >= 5 && string.Equals(x.Oznaka ?? "", oz, StringComparison.Ordinal))
+                        || (serija.Length >= 7 && string.Equals(x.Oznaka ?? "", serija, StringComparison.Ordinal))))
                 .ToList();
         }
     }
@@ -119,7 +136,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 {
                     var j = poslovi[0];
                     var refJ = Skalar("SELECT ISNULL(Referenca, '') FROM planiranje.tmpJobs WHERE ID = @j", "@j", j) as string;
-                    foreach (var c in CekajuciDogadjajiNiti.IzNiti(l, nit, m.MessageId, m.Prethodni, m.Primljeno, NormIzvor(Izvor), refJ))
+                    foreach (var c in CekajuciDogadjajiNiti.IzNiti(l, nit, m.MessageId, m.Prethodni, m.Primljeno, NormIzvor(Izvor), refJ, CekajuciDogadjajiNiti.OznakaSerije(m.Naslov)))
                     {
                         var vezano = IzvrsiBroj("UPDATE planiranje.tmpJobsDogadjaj SET JobID = @j WHERE JobID IS NULL AND ID IN (" + string.Join(",", c.Ids.Distinct()) + ")" + Iz(), "@j", j);
                         if (vezano > 0)
@@ -137,7 +154,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
                     {
                         if (string.IsNullOrEmpty(m.MessageId)) poruke.Insert(0, "");
                         l.Add(new CekajuciDogadjajiNiti { Ids = nevezaniDogadjajiMaila.Distinct().ToList(), Nit = nit, Poruke = poruke, Primljeno = m.Primljeno, Izvor = NormIzvor(Izvor), Uid = m.Uid,
-                            Oznaka = CekajuciDogadjajiNiti.OznakeNiti(nit).FirstOrDefault() ?? "" });
+                            Oznaka = CekajuciDogadjajiNiti.OznakeNiti(nit).FirstOrDefault() ?? CekajuciDogadjajiNiti.OznakaSerije(m.Naslov) });
                         promena = true;
                     }
                 }

@@ -28,6 +28,8 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         [Newtonsoft.Json.JsonIgnore] public double Cx => (X0 + X1) / 2;
         [Newtonsoft.Json.JsonIgnore] public double Cy => (Y0 + Y1) / 2;
         [Newtonsoft.Json.JsonIgnore] public double Visina => Y1 - Y0;
+        /// <summary>v3.8.1 (N64): kopija reči (rezultat OCR-a pročitan unapred – koordinate se posle menjaju).</summary>
+        internal Rec Kopija() => (Rec)MemberwiseClone();
         public override string ToString() => T + "@" + Cx.ToString("0.000") + "," + Cy.ToString("0.000");
     }
 

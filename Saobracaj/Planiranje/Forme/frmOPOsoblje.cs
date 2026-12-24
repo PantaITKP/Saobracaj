@@ -26,7 +26,10 @@ namespace Saobracaj.Planiranje.Forme
         // Faza 2: svi podaci radnika se menjaju u gridu. Stanice su combo kolone (cmbMaticna, cmbTeren) vezane na ID kolone,
         // a same ID kolone se ne prikazuju.
         // Status iz Delavci i Izmenio ostaju u podacima (DodajRadnika, Sačuvaj), ali se ne prikazuju.
-        private readonly DataGridView tabOsoblje = EkranOP.NovaTabela("RowVer", "MaticnaStanicaID", "TerenStanicaID", "OJStanicaID", "StatusDelavci", "Izmenio", "PotvrdaMoguca", "PlanDanasID", "MaticnaNaziv", "OJNaziv");
+        private readonly DataGridView tabOsoblje = EkranOP.NovaTabela("RowVer", "MaticnaStanicaID", "TerenStanicaID", "OJStanicaID", "StatusDelavci", "Izmenio", "PotvrdaMoguca", "PlanDanasID", "MaticnaNaziv", "OJNaziv", "VrstaDanas", "SifraZvanja");
+        // 020 (D): filter po zvanju (šifra radnog mesta iz dbo.Delavci) – samo prikaz, izbor važi dok je forma otvorena.
+        private readonly CheckBox cekZvMasinovodje = new CheckBox { Text = ZvanjeOsoblja.NazivMasinovodje, Checked = true, AutoSize = true };
+        private readonly CheckBox cekZvOstalo = new CheckBox { Text = ZvanjeOsoblja.NazivOstalo, Checked = true, AutoSize = true };
         // Filter po stanici: matična ili stanica na terenu (Teren = 1).
         private readonly ComboBox cbStanica = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220 };
         private bool punimStanice;
@@ -777,6 +780,7 @@ namespace Saobracaj.Planiranje.Forme
                     if (r == null) continue;
                     bool vidi = (!samoAktivni || Bit(r, "Aktivan"))
                         && (uloge.Length == 0 || uloge.Any(u => Bit(r, u)))
+                        && (!r.Table.Columns.Contains("SifraZvanja") || ZvanjeOsoblja.Prikazi(ZvanjeOsoblja.Sifra(r["SifraZvanja"]), cekZvMasinovodje.Checked, cekZvOstalo.Checked))
                         && (ime.Length == 0 || Saobracaj.Agenti_jobs.StationNames.Normalize(Convert.ToString(r["Naziv"])).Contains(ime))
                         && ProlaziStanicu(r);
                     if (g.Visible != vidi) g.Visible = vidi;
@@ -798,6 +802,64 @@ namespace Saobracaj.Planiranje.Forme
             var f = new frmOPGanttTaskova(frmOPGanttTaskova.Vrsta.Osoblje, DateTime.Today, DateTime.Today.AddDays(7), null, null, null);
             f.PostaviUloge(cekUloge.Where(c => c.Checked).Select(c => (string)c.Tag));
             f.Show(this);
+        }
+
+        // ---------- 020 (B): „kod kuće“ po kalendaru ----------
+
+        // Kalendar izabranog radnika: dodavanje, izmena (od datuma) i zatvaranje, sa istorijom; plan radnika se odmah preračunava.
+        private async Task KodKuceKalendar()
+        {
+            DataRow r = EkranOP.Izabran(tabOsoblje);
+            if (r == null) { EkranOP.Poruka(this, "Izaberite radnika u tabeli."); return; }
+            int d = Convert.ToInt32(r["DeSifra"]);
+            string naziv = Convert.ToString(r["Naziv"]);
+            List<KalendarKodKuce> l = null;
+            await EkranOP.Ucitaj(this, () => TurnusPlanRepo.ImaKalendar() ? TurnusPlanRepo.Kalendari(new[] { d }, false) : null, x => l = x);
+            if (l == null) { EkranOP.Poruka(this, TurnusPlanRepo.PorukaSemaKalendar); return; }
+            List<KalendarKodKuce> aktivni = l.Where(x => x.Aktivan && (!x.VaziDo.HasValue || x.VaziDo.Value >= DateTime.Today)).ToList();
+            Func<KalendarKodKuce, string> opis = x => "#" + x.ID + " " + x.Opis + ", od " + x.VaziOd.ToString("dd.MM.yyyy.") + (x.VaziDo.HasValue ? " do " + x.VaziDo.Value.ToString("dd.MM.yyyy.") : "") +
+                                                      (x.Aktivan ? "" : " (zatvoren)");
+            var radnje = new List<string> { "Dodaj nov kalendar" };
+            radnje.AddRange(aktivni.Select(x => "Izmeni " + opis(x)));
+            radnje.AddRange(aktivni.Select(x => "Zatvori " + opis(x)));
+            KalendarKodKuce prvi = aktivni.FirstOrDefault();
+            string radnja, sOd, sDo, napomena;
+            DateTime vazi;
+            bool prviD;
+            using (var dl = new MaliDijalog("Kod kuće po kalendaru – " + naziv))
+            {
+                dl.Natpis(l.Count == 0 ? "Radnik nema kalendar. Program inače raspoređuje jedan blok kod kuće po mesecu (turnus sa stavkom „kod kuće“)."
+                                       : "Kalendari: " + string.Join("; ", l.Take(6).Select(opis).ToArray()));
+                ComboBox cbR = dl.Izbor("Radnja", radnje.ToArray());
+                TextBox tOd = dl.Tekst("Kod kuće od dana u mesecu (1–31)");
+                TextBox tDo = dl.Tekst("Do dana u mesecu (prazno = do kraja meseca; manji od „od“ = u sledećem mesecu, npr. 26.–5.)");
+                if (prvi != null) { tOd.Text = prvi.DanOd.ToString(); tDo.Text = prvi.DanDo.HasValue ? prvi.DanDo.Value.ToString() : ""; }
+                DateTimePicker dVazi = dl.Datum("Važi od (izmena: od tog dana; zatvaranje: važi do tog dana)", DateTime.Today.AddDays(1));
+                ComboBox cbPrvi = dl.Izbor("Prvi radni dan posle", "Dnevna (D)", "Nastavak turnusa od prve stavke");
+                TextBox tNap = dl.Tekst("Napomena / razlog");
+                dl.Natpis("Dan iz kalendara je „kod kuće“; odsustvo ima prednost; zaključani, potvrđeni i ručno menjani dani se ne menjaju. Za zaposlenog u paru (PAR) taj dan se ne preslikava – „par razdvojen“.");
+                if (!dl.Prikazi(this)) return;
+                radnja = Convert.ToString(cbR.SelectedItem);
+                sOd = tOd.Text.Trim(); sDo = tDo.Text.Trim(); napomena = tNap.Text;
+                vazi = dVazi.Value.Date;
+                prviD = cbPrvi.SelectedIndex != 1;
+            }
+            KalendarKodKuce izabran = aktivni.FirstOrDefault(x => radnja.EndsWith(opis(x), StringComparison.Ordinal));
+            int od = 0, @do = 0;
+            bool zatvori = radnja.StartsWith("Zatvori", StringComparison.Ordinal);
+            if (!zatvori && (!int.TryParse(sOd, out od) || (sDo.Length > 0 && !int.TryParse(sDo, out @do))))
+            { EkranOP.Poruka(this, "Dan „od“ i „do“ su brojevi 1–31 („do“ prazno = do kraja meseca)."); return; }
+            int? doDan = sDo.Length == 0 ? (int?)null : @do;
+            char pd = prviD ? KalendarKodKuce.PrviDnevna : KalendarKodKuce.PrviPrvaStavka;
+            RezultatIzmenePlana rez = null;
+            await EkranOP.Ucitaj(this, () => IzmenaPlana.U(PotvrdaSmene.FormaOsoblje, napomena, () =>
+                zatvori ? TurnusPlanRepo.ZatvoriKalendar(izabran.ID, vazi, napomena, DateTime.Now)
+                : izabran != null ? TurnusPlanRepo.IzmeniKalendar(izabran.ID, od, doDan, pd, napomena, vazi, DateTime.Now)
+                : TurnusPlanRepo.DodajKalendar(new KalendarKodKuce { DeSifra = d, DanOd = od, DanDo = doDan, VaziOd = vazi, PrviDanPosle = pd, Napomena = napomena }, DateTime.Now)), x => rez = x);
+            if (rez == null) return;
+            ObavestenjePlana.Javi(null);
+            EkranOP.Poruka(this, rez.Opis + "\nPreračunato dana plana: " + rez.Preracunato + "." +
+                                 (rez.Neslaganja.Count > 0 ? "\n\n" + string.Join("\n", rez.Neslaganja.Take(12).ToArray()) : ""));
         }
 
         // Dodaj radnika: izbor iz dbo.Delavci onih kojih nema u OP_OsobljePlan; upisuje se aktivan, bez uloga.
