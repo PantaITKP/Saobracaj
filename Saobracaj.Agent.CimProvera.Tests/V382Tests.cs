@@ -246,9 +246,27 @@ Subotica 24.12.2026";
         public void B14_broj_kola_sa_spiska_istog_fajla_uz_interno()
         {
             var l = List("CUV 5 vagona", 5, true); var s = TabelaKola.UTonama(Cit23Cuv5);
-            var sp = new SpisakKola(); sp.Kola.AddRange(s.Kola);
+            var sp = new SpisakKola { UkupnoTaraKg = s.UkupnoTara }; sp.Kola.AddRange(s.Kola);
             var i = UpisUBazu.BrojKolaSaSpiskaFajla(new List<ListPosla> { l }, new[] { (l.Fajl, sp) });
             Assert.AreEqual(7, l.BrojKola); Assert.AreEqual(1, i.Count); StringAssert.Contains(i[0], "5");
+        }
+
+        [TestMethod]
+        public void R_L664_broj_kola_lista_ostaje_kada_spisak_istog_fajla_nije_potvrdjen()
+        {
+            void Ostaje(int naListu, SpisakKola sp, string zasto)
+            {
+                var l = List("CIM CIT23 Voz 7", naListu, false);
+                Assert.AreEqual(0, UpisUBazu.BrojKolaSaSpiskaFajla(new List<ListPosla> { l }, new[] { (l.Fajl, sp) }).Count, zasto);
+                Assert.AreEqual(naListu, l.BrojKola, zasto);
+            }
+            Ostaje(25, Spisak(24, 480000), "2863: spisak je izgubio jedna kola (24 od 25), list je merodavan za broj");
+            Ostaje(18, Spisak(28, null), "1703: 28 „kola“ sa skena bez potvrđenog zbira");
+            Ostaje(18, Spisak(28, 360000), "zbir ne odgovara redu Ukupno");
+            Ostaje(0, Spisak(28, 560000), "3803: list bez svog broja kola bi se u grupi sabrao sa kopijom istog lista (28 + 28)");
+            var cim = List("CIM 9 vagona", 9, false); var cuv = List("CUV 3 vagona", 0, true);
+            Assert.AreEqual(0, UpisUBazu.BrojKolaSaSpiskaFajla(new List<ListPosla> { cim, cuv }, new[] { (cuv.Fajl, Spisak(3, 60000)) }).Count);
+            Assert.AreEqual(3, cuv.BrojKola, "5002: prazan list bez broja kola uz puna kola istog maila");
         }
 
         [TestMethod]

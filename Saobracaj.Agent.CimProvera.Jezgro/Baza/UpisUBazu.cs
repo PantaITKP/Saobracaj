@@ -3741,6 +3741,12 @@ WHERE j.ID = @j AND n.Primljeno IS NOT NULL AND (s.ID IS NULL OR s.Primljeno IS 
         {
             var n = new HashSet<string>(nova); var st = new HashSet<string>(stara);
             if (s == null || s.Nepotpun || n.Count == 0 || n.Count >= st.Count || 2 * n.Count < st.Count || !n.IsSubsetOf(st)) return false;
+            return ZbirOdgovaraUkupno(s);
+        }
+
+        /// <summary>v3.8.2: broj kola spiska odgovara očekivanom, a zbir tare, neta i bruta (šta god je dato) redu „Ukupno“ ± 0,1 %; bez reda „Ukupno“ nije potvrđeno.</summary>
+        internal static bool ZbirOdgovaraUkupno(SpisakKola s)
+        {
             if (s.OcekivanoKola > 0 && s.OcekivanoKola != s.Kola.Count) return false;
             bool? Zbir(double? ukupno, Func<KolaNaSpisku, double?> v) => !(ukupno > 0) ? (bool?)null
                 : s.Kola.All(k => v(k).HasValue) && Math.Abs(s.Kola.Sum(k => v(k).Value) - ukupno.Value) <= 0.001 * ukupno.Value;

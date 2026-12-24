@@ -17,6 +17,7 @@
 - **BN3–BN6 (NT):** fakture Novelis i ostali čitači, stavke, poređenje i prikaz na frmTmpNT.
 - **APP1:** „Novi posao“ na tmpJobs (ručno unet, čeka dokument; agent ga dopunjuje). **APP2:** „Izmeni stavku“ direktno na formi teretnice. TRANZIT: pravac 2 je zatvoren, „Predaje operateru“ na pravcu 1.
 - **Pregled koda:** čitač baze zatvoren pre sledećeg upita (B13); kola koja je korisnik dodao nova verzija spiska ne briše; „Osveži“ ne briše započet nov posao; ručno unet posao se prepoznaje i po ključu; samo tare u tonama traže zbir; ponavljanje posle deadlock-a pri brisanju probnih redova.
+- **R-L664 (zlatni skup, pre postavljanja):** broj kola lista menja se po spisku u istom fajlu samo kada je zbir spiska potvrđen redom „Ukupno“, a spisak ima više kola; list bez svog broja kola samo kada je prazan uz puna kola istog maila (1631, 1703, 2863, 3803).
 - **Testovi (G4):** ulazi su na `S:\Agenti\CimProvera\Testiranje` (`CIMPROVERA_TESTIRANJE`), izlazi u `C:\CimProvera_rad`; `Proveri-Testove.ps1` radi u više delova istovremeno (`-Redom` = kao ranije); dodat `_ZlatniSkup382`.
 - Čitač L89; `VerzijaTeksta` ostaje L20.
 

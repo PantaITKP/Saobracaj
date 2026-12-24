@@ -97,7 +97,9 @@ namespace Saobracaj.Agent.CimProvera.Baza
 
         /// <summary>
         /// B14 (UID 5002 „CUV 5 vagona“: r21 „5 x P“, CIT 23 u istom fajlu 7 kola): broj kola lista iz spiska u istom fajlu (jedan list i jedan spisak u fajlu, spisak
-        /// potpun). CIT 23 je merodavan (odluka 2.12.); razlika prema listu → poruka za INTERNO.
+        /// potpun). CIT 23 je merodavan (odluka 2.12.); razlika prema listu → poruka za INTERNO. Samo kada list ima svoj broj kola, spisak ih ima više i zbir masa
+        /// odgovara redu „Ukupno“ (R-L664, zlatni skup: 24 pročitanih od 25 kola, 28 umesto 18, i list bez broja kola koji bi se u grupi sabrao sa svojom kopijom).
+        /// List bez svog broja kola dobija broj sa spiska samo kada je prazan, a u mailu ima i punih listova (5002: CUV 3 i CUV 5 uz CIM 9 i CIM 5).
         /// </summary>
         internal static List<string> BrojKolaSaSpiskaFajla(List<ListPosla> listovi, IEnumerable<(string fajl, SpisakKola spisak)> spiskovi)
         {
@@ -108,7 +110,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 var s = g.First().spisak;
                 if (uFajlu.Count != 1 || s.Nepotpun || s.Kola.Count < 2 || uFajlu[0].P.Kola.Count >= s.Kola.Count) continue;
                 var l0 = uFajlu[0]; var bilo = l0.BrojKola;
-                if (bilo == s.Kola.Count) continue;
+                if (bilo <= 0 && !(uFajlu[0].P.Prazna && listovi.Any(l => !l.P.Prazna))) continue;
+                if (s.Kola.Count <= bilo || !ZbirOdgovaraUkupno(s) || s.Kola.Select(k => k.Broj).Distinct().Count() != s.Kola.Count) continue;
                 l0.P.Postavi("BrojKola1", s.Kola.Count, "spisak kola u istom fajlu: " + s.Kola.Count + " kola" + (bilo > 0 ? " (list: " + bilo + ")" : ""), "spisak", 90, "", l0.Fajl);
                 if (bilo > 0) poruke.Add(l0.Oznaka + ": broj kola na listu (r18/r21) je " + bilo + ", a na spisku (CIT 23) istog fajla " + s.Kola.Count + " – važi spisak; proveriti.");
             }
