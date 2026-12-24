@@ -3,6 +3,10 @@
 Dorade su u `Mobile/Claude/0nn_*.md` (zadatak, izmene, testiranje, otvorena pitanja). Server je kPrevozKP
 (`C:\Users\Stefan\source\repos\kPrevozKP`, ugovor `Docs\integracija-saobracaj.md`).
 
+**Gde se radi (od 24.12.2026):** samo glavni folder `C:\Users\Stefan\source\repos\Saobracaj`, grana **`master`**. Folder `Saobracaj_mobile` i grana
+`mobile` više ne postoje (pominju se samo u starim zadacima 007–015). Pre rada i pre push-a: `git pull --ff-only origin master`, push bez `--force`.
+Dva Code razgovora ne rade istovremeno u istom folderu; ako je paralelni rad neophodan, jedan privremeni worktree koji se briše odmah posle spajanja.
+
 ## Podešavanja (`Lozinke.config` pored `Saobracaj.exe`, nije u git-u)
 
 | Ključ | Značenje |

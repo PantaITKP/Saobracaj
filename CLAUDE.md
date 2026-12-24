@@ -5,7 +5,9 @@ Jezik: srpski, latinica. Kratko i konkretno; tabele „treba / upisano / uzrok�
 
 ## 1. Sistem
 
-- **Repo:** `C:\Users\Stefan\source\repos\Saobracaj`, radna grana `novi-izgled` (glavna `master`).
+- **Repo:** `C:\Users\Stefan\source\repos\Saobracaj`, **osnovna i radna grana `master`** (od 24.12.2026; `novi-izgled` na origin-u je samo pokazivač na `master`, u nju se ne radi).
+  - **Jedan folder (24.12.):** radi se samo u glavnom folderu; stalnih kopija i worktree-ova više nema. **Dva Code razgovora ne rade istovremeno u istom folderu.** Ako je paralelni rad neophodan: jedan privremeni worktree, koji se briše odmah posle spajanja (prvo ukloniti junction `packages`, pa `git worktree remove` bez `--force`).
+  - Stari nekomitovani radovi iz obrisanih kopija: grane `sacuvano/*-2412`; dokazi testova iz kopija: `Saobracaj.Agent.CimProvera\TestResults\sacuvano_2412\` (samo lokalno).
   - `Saobracaj.Agent.CimProvera` – exe agenta (komande, `--proveri-folder`, skripte `*.ps1`, `IZMENE.md`, `docs\ODLUKE.md`).
   - `Saobracaj.Agent.CimProvera.Jezgro` – čitanje (OCR, API, šabloni, Excel/Word/K501), pravila (`Pravila\Provere.cs`, `Motor.cs`), upis u bazu (`Baza\UpisUBazu.cs`, `UpisVoza.cs`, `PosaoIzDokumenata.cs`, `ParoviPoslova.cs`), dosije, CIT 7.
   - `Saobracaj.Agent.CimProvera.Tests` – jedinični testovi (`V3xxTests.cs` po verziji), `SqlProvera\SuvaProveraSql.cs`, `Snimak\` (snimak kalibracije).
@@ -83,7 +85,7 @@ Dodatno: filter dozvola alata se nikad ne zaobilazi drugim putem (C#, PowerShell
 2. Kod + jedinični testovi (`V3xxTests.cs`) za svaku tačku; svaka nova greška dobija red u registru i test.
 3. Verzija u oba csproj-a (`Saobracaj.Agent.CimProvera`, `.Jezgro`); `IZMENE.md` i `docs\ODLUKE.md` (odeljak 17.x).
 4. Build (Debug x86, net462) → `Proveri-Testove.ps1` (svi, 0 palo) → `Proveri-ZlatniSkup.ps1 -Build <bin>` (sve provere prolaze).
-5. Commit → **build posle commita** (oznaka `3.3.n+<commit>`) → ponovi testove i zlatni skup na tom build-u (Azuriraj-Agenta.ps1 odbija build noviji od dokaza testova) → tag `cimprovera-3.3.n` → push (grana i tag).
+5. Commit → **build posle commita** (oznaka `3.3.n+<commit>`) → ponovi testove i zlatni skup na tom build-u (Azuriraj-Agenta.ps1 odbija build noviji od dokaza testova) → tag `cimprovera-3.3.n` → push (`master` i tag).
 6. `Azuriraj-Agenta.ps1 -Build <bin> -Suvo`, pa pravo (van zabranjenih termina; ako agent obrađuje veliki mail, skripta čeka do 10 min – ponovi). Prati 3 prolaza („Program 3.3.n“, režim Test, bez ERROR).
 7. SQL ispravke (ako su potrebne) – posle postavljanja, redosledom ispod.
 8. Izveštaj `IZVESTAJ_v3.3.<n>.md`; dopuni ovaj CLAUDE.md; poruka „GOTOVO – 3.3.n postavljena“ ili „NIJE ZAVRŠENO – …“.
@@ -177,7 +179,7 @@ Dodatno: filter dozvola alata se nikad ne zaobilazi drugim putem (C#, PowerShell
 - **Bash alat i heredoc:** dvostruka kosa crta se sažima, a kontrolni znaci (backslash-b/n/t) se tumače – izmene C# koda praviti Python skriptom upisanom preko Write (raw stringovi), uz proveru kontrolnih znakova.
 - **UID u ponovnoj obradi je redni broj** (`tmpDokument.UID` = 1, 2, … za Izvor Alat/Provera), ne UID sandučeta – SQL koji prepisuje iz ponovne obrade preslikava dokumente po imenu fajla i poslu (3.3.6, F4).
 - **`--proveri-folder` piše samo Alat ili Provera**; `ponovna-obrada` piše Izvor Agent sa praznim dosijeom (rizik duplikata) – ispravke postojećih poslova raditi SQL-om iz rezultata ponovne obrade (Alat, `--zadrzi`).
-- **origin/master se pomera i bez nas** (drugi commitovi) – merge `novi-izgled` u master raditi u privremenom `git worktree`, bez --force.
+- **origin/master se pomera i bez nas** (drugi commitovi) – pre push-a `git fetch` i `git pull --ff-only origin master`; push samo fast-forward, bez --force (od 24.12. nema posebne grane `novi-izgled`).
 - **„Prebaci u najavu“ sa teretnicom (8.12., aplikacija, ne agent):** `Saobracaj.Common\NajavaIzTmpTeretnica*.cs` – aktivna tmp teretnica grupe → dbo.Teretnica/TeretnicaStavke procedurama forme (InsertTeretnica/InsertTeretnicaStavka) u istoj transakciji kao najava; veza `planiranje.tmpTeretnica.TeretnicaID` + `TeretnicaOtisak` (OP_930, pokreće korisnik); izveštaj `_Provera_3.3\IZVESTAJ_PrebaciUNajavu_teretnica.md` (otvorena pitanja 2–8: VRNP 6 cifara, Dokument, Prijemna kopija …). **Dopuna 1:** sve dbo stanice dugmeta biraju se iz `dbo.Stanice` (`Saobracaj.Common\NajavaIzTmpStanice.cs`): šifra sa dokumenta = Kod → naziv (gr./teretna/ranžirna = nije sigurno) → praksa (650 ručnih teretnica/najava) → prazno, bira korisnik u potvrdi (prazna stanica blokira grupu); OP_Stanice samo za naziv iz posla.
 - **`azuriranje.log` (3.3.7):** do 3.3.6 red se upisivao samo uz `-PreskociTestove`; od 3.3.7 svako pravo postavljanje i vraćanje upisuje red.
 - **Naknadno vezivanje spiska (`PoveziNepovezane`)** koristi „≥ 0,6 × manjeg skupa“ – posao jednih kola bi uzeo spisak od 27; od 3.3.7 zaštita `SpisakNijePosla` (spisak ≥ 3× veći, većina kola nije u poslu).
@@ -191,7 +193,7 @@ Dodatno: filter dozvola alata se nikad ne zaobilazi drugim putem (C#, PowerShell
 - **Ceo skup testova i zlatni skup mogu paralelno** kada zlatni radi sa `-Izvor Alat` (testovi koriste Provera); `pgrep` ne postoji u Git Bash-u – proces proveravati preko PowerShell `Get-Process`.
 - **Exe agenta bez poznate komande = običan prolaz agenta** (AgentRad): nikad ga ne pokretati „da se vidi verzija“ (`--verzija` nije komanda – 12.12. 01:40 na laptopu prekinut samo zato što nema lozinke sandučeta). Verziju čitati iz `(Get-Item exe).VersionInfo.ProductVersion`.
 - **Nema `gh` na laptopu:** PR se ne može otvoriti iz alata; `/code-review` raditi lokalno nad commitom, a PR (compare link) ostaviti korisniku. Token iz git-a se ne izvlači.
-- **Kolega push-uje na `novi-izgled` i `master`** (pantelija.petrov, 12.12. 01:31 merge c7830b1 u master) – pre push-a uvek `git fetch`; integracija u odvojenom worktree-u (`--detach <commit>`, merge origin/novi-izgled, push HEAD:novi-izgled HEAD:master), da se ne diraju necommitovane izmene korisnika.
+- **Kolega push-uje na `novi-izgled` i `master`** (pantelija.petrov, 12.12. 01:31 merge c7830b1 u master) – pre push-a uvek `git fetch`; od 24.12. push ide samo na `master`; ako se na `origin/novi-izgled` pojavi nov commit, spojiti ga u `master` (konflikt = stati i javiti korisniku).
 - **Build aplikacije u worktree-u:** treba junction `packages` (New-Item -ItemType Junction) i kopija `Saobracaj\SqlServerTypes\x86|x64` (nisu u git-u). Junction pre brisanja worktree-a ukloniti sa `(Get-Item …\packages).Delete()` – `rm -rf` bi obrisao glavni `packages`.
 - **Testovi sa fiksnim datumom (3.3.12, R-L437):** Ponavljanja/Dosije brišu zapise starije od 30 dana od DateTime.Now – test sa fiksnim datumom „ističe“ (V284 T6/T8 pali 14.12.); u novim testovima koristiti relativno vreme.
 - **Arhiva na suvo traje** ~4–6 mailova/min po procesu (2479 mailova = 7–10 h); za noćni rad upoređivati zajednički deo, a Provera/Alat su tada zauzeti (testovi i zlatni skup ne mogu paralelno). Probne redove briše `--proveri-folder` istog izvora bez `--zadrzi` (i nad praznim folderom).
@@ -234,7 +236,7 @@ Dodatno: filter dozvola alata se nikad ne zaobilazi drugim putem (C#, PowerShell
 - **Klasa strane je u kešu priloga (3.5.0):** svaka promena `Klasifikator` ili `UskladiKlase` traži novu `VerzijaCitaca` (L69), inače zlatni S1 i arhiva pokazuju stare klase.
 - **`ZaRucnuProveru` u `Motor.NecitljivaPolja`/E3 (R-L572):** pravilo „samo prioritetne rubrike“ (R-L564) mora biti i na mestu gde se oznaka postavlja – jedan bezuslovni `= true` poništi celo pravilo; meri se M8 iz arhive (`m7m8_arhiva.py`).
 - **p95 arhive na suvo nije p95 servera:** offline + keš daje ~1 s; p95/najduži mail meri se iz loga servera (redovi „UID n: trajanje obrade N s“) ili `--merenje`.
-- **origin/master pomera i rad na `mobile`** (3197b01, 17.12.): novi-izgled ide fast-forward na radnu granu, a master dobija merge u odvojenom worktree-u (bez --force).
+- **origin/master pomera i rad na `mobile`** (3197b01, 17.12.): od 24.12. grana `mobile` više ne postoji, mobilni deo ide direktno u `master` (poruke commita počinju sa `[mobile]`).
 - **Git nalog (G0 3.5.0):** globalno je podešen GitHub nalog stefanObradovic (korisnik, 17.12. 08:25 – globalni config Claude ne menja); svaki fetch/push/ls-remote ide sa `git -c credential.interactive=never …` (više naloga u Credential Manager-u = prozor izbora i zastoj). Ako push traži prijavu: korisnik jednom `git credential-manager github login --username stefanObradovic`.
 - **Keš rezultata priloga je zajednički za testove, zlatni skup i arhivu (R-L610, 3.6.0):** čitanje bez baze (pun skup testova, arhiva offline) i sa bazom daju različit rezultat (API r62 0,60 se bez šifarnika stanica odbija) – ključ keša od 1d3eff9 sadrži „stanice:baza / stanice:-“. Ako zlatni skup padne posle istovremenog punog skupa, prvo proveri vreme upisa keš zapisa.
 - **Ponovljivost arhive meri upis i pravila, ne OCR:** drugi prolaz istog build-a čita rezultate priloga iz keša.
