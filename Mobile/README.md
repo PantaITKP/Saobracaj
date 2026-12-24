@@ -12,7 +12,20 @@ Dva Code razgovora ne rade istovremeno u istom folderu; ako je paralelni rad neo
 | Ključ | Značenje |
 |---|---|
 | `KpServer:Enabled` | `true` = nove funkcije (objava turnusa, zahtevi zaposlenih, odluka o slobodnim danima / GO sa obaveštenjem). Bez njega sve radi kao pre. |
+| `KpServer:BaseUrl` | Adresa servera. Podrazumevano `http://localhost:5000` (razvoj); računari u firmi: `http://192.168.1.6:5000` (KPSRV-NOVI, samo mreža firme). |
 | `KpServer:TestSamoZaposleni` | **Samo za razvoj i test.** Spisak DeSifra (npr. `298,131`): novi tok važi samo za te zaposlene, ostali idu starim putem. |
+
+## Release računari sa četom (021)
+
+Čet je za sve korisnike, a novi tok turnusa i zahteva samo za 298 i 131. Ceo postupak: `Claude/021_2026-12-24_release-racunari-cet.md`, „Uputstvo za Stefana”.
+
+1. Računar: .NET Framework 4.8 i Microsoft Edge WebView2 Runtime; `http://192.168.1.6:5000/api/ping` mora da se otvori.
+2. Kopirati ceo `Saobracaj\bin\x86\Release` (sa `runtimes` i `Saobracaj.exe.config`) **bez `Lozinke.config`**.
+3. U `Lozinke.config` pored `Saobracaj.exe` dodati tri ključa iz `Lozinke.config.release-primer`: `KpServer:Enabled`, `KpServer:BaseUrl`,
+   `KpServer:TestSamoZaposleni`. Bez trećeg novi tok važi za sve zaposlene.
+4. Provera: posle prijave ikonice čet i zvonce nisu sive i poruka stiže u oba smera. Log: `%LOCALAPPDATA%\Saobracaj\Logs\KpServer-<datum>.log`.
+
+Korisnik bez `DeSifra` u `Korisnici` nema čet. Bez servera Saobracaj radi normalno, sa sivim ikonicama.
 
 ## Prelazak na produkciju – obavezno
 

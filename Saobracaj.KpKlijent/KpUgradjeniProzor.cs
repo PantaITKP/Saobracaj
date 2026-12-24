@@ -318,7 +318,11 @@ namespace Saobracaj.KpKlijent
                 if (IsDisposed) return;
                 if (adresa == null)
                 {
-                    PrikaziPoruku(KpSesija.Instanca.Aktivna ? "Server nije dostupan." : "Niste prijavljeni na server.", KpSesija.Instanca.Aktivna);
+                    // 021: odbijen nalog (bez zaposlenog) ne rešava ponovni pokušaj, pa ide razlog bez dugmeta.
+                    KpSesija s = KpSesija.Instanca;
+                    if (!s.Aktivna) PrikaziPoruku("Niste prijavljeni na server.", false);
+                    else if (s.PrijavaOdbijena) PrikaziPoruku("Čet i obaveštenja nisu dostupni za ovaj nalog.\r\n" + s.OpisStanja + "\r\n\r\nSaobracaj radi normalno.", false);
+                    else PrikaziPoruku("Server nije dostupan.\r\nSaobracaj radi normalno, samo bez četa i obaveštenja.", true);
                     return;
                 }
                 sledeciUpit = null;

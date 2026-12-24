@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Primer za računare u firmi na kojima radi čet (dorada mobile 021). U ovom fajlu nema lozinki.
+
+  Fajl ide pored Saobracaj.exe pod imenom Lozinke.config.
+  - Ako na računaru Lozinke.config VEĆ POSTOJI: ne zamenjivati ga (u njemu može biti lozinka za mail),
+    nego samo dodati tri reda ispod, unutar <appSettings>. Isti ključ ne sme da stoji dva puta sa različitom vrednošću.
+  - Ako ne postoji: kopirati ovaj fajl i preimenovati ga u Lozinke.config.
+
+  KpServer:Enabled            true = ikonice čet i zvonce. Bez ovog ključa Saobracaj radi kao ranije.
+  KpServer:BaseUrl            server na KPSRV-NOVI; radi samo u mreži firme (ili preko VPN-a „KP”). Bez / na kraju.
+  KpServer:TestSamoZaposleni  OBAVEZNO dok traje test: novi tok turnusa i zahteva važi samo za ova dva zaposlena.
+                              Ako se red izostavi, novi tok važi za SVE zaposlene.
+  Izmena važi posle ponovnog pokretanja Saobracaja.
+-->
+<appSettings>
+  <add key="KpServer:Enabled" value="true" />
+  <add key="KpServer:BaseUrl" value="http://192.168.1.6:5000" />
+  <add key="KpServer:TestSamoZaposleni" value="298,131" />
+</appSettings>

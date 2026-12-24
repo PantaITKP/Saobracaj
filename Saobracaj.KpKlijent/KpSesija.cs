@@ -76,6 +76,9 @@ namespace Saobracaj.KpKlijent
 
         public bool Ukljuceno { get { return Podesavanja.Ukljuceno; } }
 
+        // 021: server je odbio nalog (401/403) – nije u pitanju veza, pa nema ponovnih pokušaja do sledeće prijave u Saobracaj.
+        public bool PrijavaOdbijena { get { return odbijenaPrijava; } }
+
         public bool Aktivna { get { lock (brava) return prekid != null; } }
 
         public string PrijavljeniKorisnik
@@ -264,7 +267,11 @@ namespace Saobracaj.KpKlijent
                     odbijenaPrijava = true;
                     lock (brava) lozinka = null;
                     KpLog.Zapisi("Prijava na server odbijena za " + k + ": " + p.Opis);
-                    PostaviStanje(KpStanje.Nedostupno, string.IsNullOrEmpty(p.Poruka) ? "Prijava na server nije uspela" : p.Poruka);
+                    // 021: korisnik je u Saobracaj već ušao ovom lozinkom, pa 401 („Pogrešno korisničko ime ili lozinka“) najčešće znači
+                    // nalog bez zaposlenog (Korisnici.DeSifra prazno: server ga čita kroz JOIN sa Delavci i ne nalazi).
+                    PostaviStanje(KpStanje.Nedostupno, p.Status == HttpStatusCode.Unauthorized || string.IsNullOrEmpty(p.Poruka)
+                        ? "Server nije prihvatio ovaj nalog. Proverite da li je korisnik povezan sa zaposlenim."
+                        : p.Poruka);
                     return null;
                 }
                 if (Stanje != KpStanje.Nedostupno) KpLog.Zapisi("Prijava na server: " + p.Opis);
@@ -302,7 +309,8 @@ namespace Saobracaj.KpKlijent
         internal async Task<KpOdgovor<T>> SaTokenomAsync<T>(Func<string, Task<KpOdgovor<T>>> poziv)
         {
             string token = await VazeciTokenAsync(null).ConfigureAwait(false);
-            if (token == null) return new KpOdgovor<T> { Status = 0, Greska = "nema tokena" };
+            // 021: stanje i razlog je već postavio VazeciTokenAsync; Status 0 bi ga prepisao sa „Server nije dostupan“.
+            if (token == null) return new KpOdgovor<T> { Status = HttpStatusCode.Unauthorized, Poruka = "nema tokena" };
             var o = await poziv(token).ConfigureAwait(false);
             if (o.Status != HttpStatusCode.Unauthorized) return o;
             token = await VazeciTokenAsync(token).ConfigureAwait(false);
