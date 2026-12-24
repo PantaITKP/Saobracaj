@@ -22,6 +22,10 @@
     <None Include="Ukljuci-TestRezim.ps1" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Iskljuci-Hitno.ps1" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Napravi-Paket.ps1" CopyToOutputDirectory="PreserveNewest" />
+    <!-- v3.2 (tačka 7): priprema za server – provere pre uključivanja (samo čitanje, ništa se ne šalje) -->
+    <None Include="Pokreni-KaoServis.ps1" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Proveri-Sanduce.ps1" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Proveri-MrezuApi.ps1" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

@@ -1,5 +1,15 @@
 # CimProvera – izmene programa
 
+## 2026-11-24 – 3.2 (priprema za server, PROMPT_v3.2 tačka 7; ništa nije postavljeno ni pokrenuto, obrada pošte ostaje ISKLJUČENA)
+
+Odluke su u `docs/ODLUKE.md`, 17.7. Uputstvo za korisnika: `docs/UPUTSTVO_Ukljucivanje_3.2.md` (koraci 1–11 i ponovna obrada).
+
+- **`--proveri-sanduce`** (samo čitanje, bez SMTP-a): po folderu broj poruka, UIDVALIDITY (isti kao u stanju agenta i u arhivi?), UIDNEXT; za INBOX da li prvi novi mail dobija UID posle nulte tačke (899 → ≥ 900). Prvi red „SPREMNO ZA UKLJUČIVANJE: DA|NE“ + razlozi. Skripta `Proveri-Sanduce.ps1`.
+- **`komanda.zahtev` / `Pokreni-KaoServis.ps1 -Komanda test-veze|proveri-sanduce|proba-api`:** jednokratna provera pod `svc_cimprovera` preko zadatka arhiviranja (umesto arhiviranja u tom pokretanju); samo komande sa spiska, izlaz u `komanda.izlaz.txt`.
+- **Promena UIDVALIDITY:** folder se više ne čita ispočetka – prolaz za taj folder staje, INTERNO upozorenje (jednom u 24 h) i red u logu da treba ponovo pokrenuti `Ukljuci-TestRezim.ps1`.
+- **Arhiviranje praznog sandučeta:** postojeća arhiva (.eml, `indeks.csv`) ostaje netaknuta (test); folder arhive se pravi i kada nijedna poruka nije upisana.
+- **`Proveri-MrezuApi.ps1`:** HTTPS POST bez ključa na api.anthropic.com (TLS 1.2, očekuje se 401), WinHTTP i .NET proxy, zaključak; pod `svc_cimprovera` preko jednokratnog S4U zadatka.
+
 ## 2026-11-23 – v3.1: ispravke posle prvog kruga testiranja, OP_Stanice, provera bez GUI-ja, ukidanje CimRadionice (obrada pošte ostaje ISKLJUČENA)
 
 Odluke su u `docs/ODLUKE.md`, odeljak 16. Pravila 3.1 (novo pravilo R62-OBLIK).

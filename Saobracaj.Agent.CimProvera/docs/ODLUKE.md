@@ -1175,3 +1175,25 @@ Izvori: v3.0.6 (tačke 1–5), v3.1, dopune OP_Stanice i forma tmpJobs. Tačke 6
 
 - `frmTmpJobs` prati formu JOBS (`Planiranje\Forme\frmOPJobs.cs`): ista polja, nazivi i redosled kartica (Opšte, Relacija, Roba 1, Roba 2), izbori sa nazivima, stanice iz OP_Stanice. Sve je samo za čitanje (bez snimanja, brisanja i prenosa).
 - Podaci agenta su na posebnom delu „Agent“ (Agent, Dokumenti, Poreklo polja, Istorija, Napomena); prazno polje sa tekstom iz dokumenta koji nije nađen u šifarniku prikazuje se bojom. Filteri: period upisa, tekst, izvor (Agent / Provera / Alat), samo prazni; „Osveži“ i „Otvori teretnicu“.
+
+### 17.7 Priprema za server (tačka 7)
+
+Pripremljeno, ništa nije pokrenuto: agent na serveru ostaje isključen, sanduče prazni korisnik. Uputstvo: `docs/UPUTSTVO_Ukljucivanje_3.2.md`.
+
+- **Gde agent pamti UIDVALIDITY:**
+  - `stanje.json` → `Folderi["agenti@kprevoz.co.rs|<folder>"].UidValidity` (uz `PoslednjiUid`) i `NultaTackaUidValidity` za INBOX – po tome agent odlučuje;
+  - arhiva: kolona `uidvalidity` u `arhiva\indeks.csv` i `arhiva\<folder>\uidvalidity.txt` (prvi UIDVALIDITY; drugi ide u `<folder>@<uidvalidity>`);
+  - samo kao zapis: `arhiva\izvestaj.txt` i `nulta_tacka.txt`.
+  - Na serveru: INBOX 1794489150, INBOX.Sent 1794489155 (12.6, 15.7).
+- **Promena UIDVALIDITY:** ranije je agent upisao novi UIDVALIDITY, vratio poziciju na 0 i čitao od nulte tačke / ImportOd (duplikate po Message-ID). Sada (`PromenaUidValidity.Odluci`, `AgentRad.ObradiFolder`):
+  - zapisan 0 → zapisuje se (novo sanduče, posle reseta), kao do sada;
+  - isti → obrada dalje;
+  - drugi (i kada server ne da UIDVALIDITY) → folder se u tom prolazu **ne obrađuje**, stanje foldera se ne menja, `log.Greska("INTERNO: …")` i upozorenje `uidvalidity-<folder>` preko postojećeg `Upozori` (Slanje.Posalji, prekidač; najviše jednom u 24 h). Tekst traži Iskljuci-Hitno.ps1 pa ponovo Ukljuci-TestRezim.ps1; nova nulta tačka (`nulta-tacka-arhiva`) upisuje novi UIDVALIDITY i obrada se nastavlja. Drugi folder se obrađuje normalno.
+- **`--proveri-sanduce`** (`ProveraSanduceta`, u `BezSlanja`): IMAP kao `arhiviraj` (`Sanduce.Povezi`), folderi `FolderAccess.ReadOnly`, samo SEARCH ALL (i STATUS UIDNEXT ako ga EXAMINE ne da). Spremno = INBOX i folder poslatih (ako `CitajOdlazne`) otvoreni; UIDVALIDITY jednak zapisanom u stanju i u arhivi (bar jedno postoji); INBOX: UIDNEXT ≥ prag = max(poslednji arhiviran UID istog UIDVALIDITY-ja, poslednji obrađen, nulta tačka) + 1 (na serveru 900). Broj poruka ≤ / ≥ praga je samo informacija; UID-ovi od praga do UIDNEXT−1 kojih nema ni na serveru ni u arhivi daju „PAŽNJA“ (stigli i obrisani pre arhiviranja). Izlaz i u `provera_sanduceta.txt`; kod 0 = provera urađena, 1 = sanduče nije pročitano.
+- **Pod servisnim nalogom bez lozinke** (`KomandaKaoServis`, `komanda.zahtev`): lozinku `svc_cimprovera` niko ne zna, a DPAPI ne radi u S4U zadatku. Zato komandu izvršava postojeći zadatak arhiviranja: `ArhivirajSaZahtevom` vidi `komanda.zahtev` i umesto arhiviranja izvršava jednu komandu sa spiska `Program.KomandeKaoServis` (`--proveri-sanduce`, `--test-veze`). Izlaz ide u `komanda.izlaz.txt`, a zahtev se preimenuje u `komanda.gotovo`. Sve ostalo se odbija, pa obrada pošte ovim putem nikad ne može da se pokrene. `--proba-api` se dodaje na spisak tek kada je komanda ugrađena; do tada je `Pokreni-KaoServis.ps1 -Komanda proba-api` odbijen. Ostaje ograničenje: ako zahtev ostane neobrađen, sledeće arhiviranje ga izvrši umesto arhiviranja, pa `Ukljuci-TestRezim.ps1` staje na „izvestaj.txt nije osvežen“. Skripta zato briše zahtev posle 10 min.
+- **Arhiviranje praznog sandučeta** (provera koda i testovi `V32ServerTests`):
+  - nema UID-ova → ništa se ne preuzima ni dopisuje; postojeći `.eml` i redovi `indeks.csv` ostaju bajt-za-bajt isti, a poruka koja je već u arhivi se ne prepisuje;
+  - red izveštaja „na serveru 0 poruka, 0.0 MB; … rupe: nema“ → `nulta-tacka-arhiva` daje INBOX 899 i INBOX.Sent 6 (pozicija se ne vraća unazad);
+  - ispravka: `arhiva\` se pravi pre upisa `izvestaj.txt` (bez arhive i bez poruka bio bi DirectoryNotFoundException);
+  - izdvojeno radi testa: `Program.ArhivirajPoruke`, `Program.OpisFoldera` (isti oblik reda).
+- **`Proveri-MrezuApi.ps1`:** POST bez ključa, samo TLS 1.2, očekuje se 401. Ispisuje nalog, HTTP kod, `netsh winhttp show proxy` i .NET `DefaultWebProxy` za URL, i jedan red ZAKLJUCAK. Pod `svc_cimprovera` ide jednokratni S4U zadatak (lozinka i DPAPI nisu potrebni), koji se odmah briše. Ako Windows ne dozvoli S4U, provera radi pod administratorom, uz oznaku da je rezultat okviran.
