@@ -40,6 +40,47 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             return d;
         }
 
+        /// <summary>
+        /// Registar R-L133 (UID 1502 Word „Najava voza Zemun – Ljubljana Zalog“, „*ETA ŠID: 02.12.2026. 14:00“): ETA iz formulara najave voza KP – iz opisa
+        /// dokumenta („… ETA ŠID 02.12.2026. 14:00 (ne proverava se)“, <see cref="Opis"/>) ili iz teksta formulara. Samo uz sat (ETA bez sata nije događaj);
+        /// zona CET (Europe/Belgrade). Mesto: naša granična stanica kada je šifarnik prepozna („Šid“ → „Šid gr.“).
+        /// </summary>
+        internal static Radionica.Dogadjaj EtaIzNajave(string tekst, Func<string, (int? id, string naziv)> stanica)
+        {
+            var t = tekst ?? "";
+            string mesto = "";
+            var v = Regex.Match(t, @"(?i)\bETA\b[ \t]*(?<m>\p{L}[\p{L}.\- ]{0,30}?)?[ \t]*:?[ \t]*(?<d>\d{1,2})\.(?<mo>\d{1,2})\.(?<g>\d{4})\.?\s+(?<h>\d{1,2}):(?<mi>\d{2})");
+            if (v.Success) mesto = v.Groups["m"].Value.Trim();
+            else
+            {
+                var p = Procitaj(t);
+                if (!p.TryGetValue("eta", out var eta)) return null;
+                v = Regex.Match(eta, @"(?<d>\d{1,2})\.(?<mo>\d{1,2})\.(?<g>\d{4})\.?\s+(?<h>\d{1,2}):(?<mi>\d{2})");
+                if (!v.Success) return null;
+                mesto = p.TryGetValue("eta_mesto", out var em) ? em : "";
+            }
+            DateTime dt;
+            try { dt = new DateTime(int.Parse(v.Groups["g"].Value), int.Parse(v.Groups["mo"].Value), int.Parse(v.Groups["d"].Value), int.Parse(v.Groups["h"].Value), int.Parse(v.Groups["mi"].Value), 0); }
+            catch { return null; }
+            var zona = TimeZoneInfo.FindSystemTimeZoneById("Central European Standard Time");
+            var d = new Radionica.Dogadjaj { Tip = "ETA", Vreme = new DateTimeOffset(dt, zona.GetUtcOffset(dt)), VremeTekst = dt.ToString("dd.MM.yyyy HH:mm"), VremenskaZona = "CET",
+                Recenica = v.Value.Trim(), Jezik = "sr", Pouzdanost = 85, Izraz = "najava voza (ETA)" };
+            PostaviMesto(d, mesto, stanica);
+            return d;
+        }
+
+        /// <summary>Mesto predaje („Tovarnik / Šid“): prvo granična varijanta naše stanice („Šid gr.“), pa naziv kako piše.</summary>
+        private static void PostaviMesto(Radionica.Dogadjaj d, string mesto, Func<string, (int? id, string naziv)> stanica)
+        {
+            foreach (var deo in (mesto ?? "").Split('/', ',', '-').Select(x => x.Trim()).Where(x => x.Length > 1).Reverse())
+            {
+                var (id, naziv) = Regex.IsMatch(deo, @"(?i)\bgr\.?$") ? (null, null) : stanica?.Invoke(deo + " gr.") ?? (null, null);
+                if (!id.HasValue) (id, naziv) = stanica?.Invoke(deo) ?? (null, null);
+                if (id.HasValue) { d.MestoID = id; d.MestoTekst = naziv ?? deo; break; }
+            }
+            if (d.MestoTekst.Length == 0) d.MestoTekst = mesto ?? "";
+        }
+
         /// <summary>v3.3.2 (E2): dužina voza iz najave („Dužina vlaka / train lenght (m) | 420“), m; null kada nije navedena.</summary>
         internal static decimal? DuzinaIzNajave(string tekst)
         {
@@ -89,6 +130,9 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                     var okolina = red + " " + (i + 1 < redovi.Length ? redovi[i + 1] : "");
                     var m = Regex.Match(okolina, @"\b\d{1,2}\.\d{1,2}\.\d{4}\.?(?:\s+\d{1,2}:\d{2})?");
                     if (m.Success) rez["eta"] = m.Value.Trim();
+                    // registar R-L133 (UID 1502 „*ETA ŠID: 02.12.2026. 14:00“): mesto predaje uz ETA
+                    var mm = Regex.Match(red, @"(?i)\bETA\b[ \t]*(?<m>\p{L}[\p{L}.\- ]{1,30}?)[ \t]*:");
+                    if (m.Success && mm.Success) rez["eta_mesto"] = mm.Groups["m"].Value.Trim();
                 }
             }
             return rez;
@@ -106,7 +150,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             if (V("kola") != null) delovi.Add(V("kola") + " kola");
             if (V("tezina") != null) delovi.Add("težina " + V("tezina"));
             if (V("duzina") != null) delovi.Add("dužina " + V("duzina"));
-            if (V("eta") != null) delovi.Add("ETA " + V("eta"));
+            if (V("eta") != null) delovi.Add("ETA " + (V("eta_mesto") != null ? V("eta_mesto") + " " : "") + V("eta"));
             return "najava voza" + (V("voz") != null ? " " + V("voz") : "") + (delovi.Count > 0 ? ": " + string.Join(", ", delovi) : "") + " (ne proverava se)";
         }
     }

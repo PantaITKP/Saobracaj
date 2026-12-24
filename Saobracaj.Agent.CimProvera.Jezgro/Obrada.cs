@@ -66,6 +66,9 @@ namespace Saobracaj.Agent.CimProvera
             // v3.3.2 (H3, H4): redosled čitanja – Excel/Word, PDF tovarnih listova i spiskova, ostali PDF-ovi, pa fotografije (samo kada drugog nema);
             // posle MaxMinutaPoMailu ostali prilozi se ne čitaju (INTERNO „obrada prekinuta – ručna provera“) – mail se ne gubi
             var sat = System.Diagnostics.Stopwatch.StartNew();
+            // v3.3.4 (I1, odluka korisnika 1.12.: 20 min): rok važi i usred priloga – posle svake strane i pre svakog poziva API-ja (PdfStrane.Rok)
+            PdfStrane.Rok = DateTime.Now.AddMinutes(MaxMinutaPoMailu); PdfStrane.RokMinuta = MaxMinutaPoMailu; PdfStrane.NeprocitanoPosleRoka = 0;
+            try {
             int RedCitanja(Prilog x)
             {
                 if (x.Vrsta == VrstaPriloga.Excel || x.Vrsta == VrstaPriloga.Word) return 0;
@@ -79,7 +82,7 @@ namespace Saobracaj.Agent.CimProvera
                 if (sat.Elapsed.TotalMinutes > MaxMinutaPoMailu && f.Vrsta != VrstaPriloga.Excel && f.Vrsta != VrstaPriloga.Word)
                 {
                     var t0 = System.IO.Path.GetFileName(f.Naziv.Split('/').Last());
-                    log?.Upozorenje("  prilog " + f.Naziv + " – nije čitan: obrada maila traje duže od " + MaxMinutaPoMailu + " min (v3.3.2 H4)");
+                    log?.Upozorenje("  prilog " + f.Naziv + " – nije čitan: obrada maila traje duže od " + MaxMinutaPoMailu + " min (v3.3.4 I1)");
                     ishod.NisuProcitani.Add(f.Naziv + ": obrada prekinuta posle " + MaxMinutaPoMailu + " min – ručna provera");
                     ishod.OpisPriloga.Add(t0 + " – nije čitan (obrada prekinuta posle " + MaxMinutaPoMailu + " min – ručna provera)");
                     continue;
@@ -128,7 +131,14 @@ namespace Saobracaj.Agent.CimProvera
                     }
                     else
                     {
+                        var preRoka = PdfStrane.NeprocitanoPosleRoka;
                         var r = citac.Procitaj(f);
+                        if (PdfStrane.NeprocitanoPosleRoka > preRoka)
+                        {
+                            var n = PdfStrane.NeprocitanoPosleRoka - preRoka;
+                            log?.Upozorenje("  prilog " + f.Naziv + " – obrada prekinuta posle " + MaxMinutaPoMailu + " min: " + n + " str. nije pročitano (v3.3.4 I1)");
+                            ishod.NisuProcitani.Add(f.Naziv + ": obrada prekinuta posle " + MaxMinutaPoMailu + " min – " + n + " str. nije pročitano, ručna provera");
+                        }
                         dokumenti.AddRange(r.Dokumenti);
                         foreach (var o in r.ApiOdbacene ?? new List<ApiOdbacenaStrana>()) odbacene.Add((f.Naziv, r.Dokumenti.Any(d => TipDokumenta.JeTovarniList(d.Tip)), o));
                         log?.Info("  prilog " + f.Naziv + " (" + f.Vrsta + "): " + VrstePoStranama(r.Dokumenti) + (r.NeprocitaneStrane > 0 ? ", nepročitano str.: " + r.NeprocitaneStrane : ""));
@@ -155,6 +165,7 @@ namespace Saobracaj.Agent.CimProvera
                 ishod.OpisPriloga.Add(System.IO.Path.GetFileName(f.Naziv.Split('/').Last()) + " – " + OpisPriloga(f, novi, ishod.Neprepoznati.Contains(f.Naziv)));
             }
             foreach (var n in ishod.Neprepoznati.Where(n => !fajlovi.Any(f => f.Naziv == n))) ishod.OpisPriloga.Add(System.IO.Path.GetFileName(n) + " – nije prepoznat");
+            } finally { PdfStrane.Rok = null; }
 
             ApiOdbaceneStrane(odbacene, dokumenti, ishod, NaslovMaila, TeloMaila, log);
 
@@ -283,6 +294,11 @@ namespace Saobracaj.Agent.CimProvera
         {
             if (ishod.NisuProcitani.Any(x => x.IndexOf("liči na CIM", StringComparison.OrdinalIgnoreCase) >= 0 || x.IndexOf("liči na obrazac CIM", StringComparison.OrdinalIgnoreCase) >= 0)) return true;
             if (ishod.Neprepoznati.Concat(ishod.NisuProcitani).Any(x => PominjeCim.IsMatch(System.IO.Path.GetFileName((x ?? "").Split(':')[0])))) return true;
+            // registar R-L126 (UID 1451 „Dokumentacija za predaju ID 1738“: CIM na fotografiji nepročitan, uz K-200/KOL-65 – mail bez ručne provere): nepročitana
+            // fotografija/sken uz naslov KP pripreme („Dokumentacija za predaju“, „Zaduženje ID“) ili uz spisak kola istog maila može biti tovarni list
+            var slika = ishod.NisaPouzdanost.Concat(ishod.NisuProcitani).Concat(ishod.Neprepoznati).Any(x => Regex.IsMatch(x ?? "", @"(?i)\.(?:jpe?g|png|heic|bmp|tiff?|gif)\b"));
+            if ((slika || ishod.NisaPouzdanost.Count > 0) && Regex.IsMatch(naslov ?? "", @"(?i)\b(?:dokumentacij\w*\s+za\s+predaju|dokumenatcij\w*\s+za\s+predaju|zadu[žz]enj\w*)\b")) return true;
+            if (slika && (ishod.Provera?.Dokumenti.Any(d => d.Tip == TipDokumenta.SpisakKola && d.Spisak.Any(s => s.Kola.Count > 0)) ?? false)) return true;
             return PominjeCim.IsMatch((naslov ?? "") + " " + (telo ?? ""));
         }
 
@@ -350,7 +366,7 @@ namespace Saobracaj.Agent.CimProvera
         /// provera (nikad „nema tovarnog lista“ pošiljaocu). Log: pretvoren, trajanje, broj strana i vrsta svake strane.
         /// </summary>
         /// <summary>v3.3.2 (H4): najviše minuta čitanja priloga po mailu (posle toga INTERNO „obrada prekinuta – ručna provera“).</summary>
-        public double MaxMinutaPoMailu = 8;
+        public double MaxMinutaPoMailu = 20;
 
         /// <summary>v3.3.2 (H3): fotografija (JPG/PNG/HEIC…), ne PDF sken.</summary>
         internal static bool JeFotografija(Prilog f) => Regex.IsMatch(f?.Naziv ?? "", @"(?i)\.(jpe?g|png|heic|bmp|gif|webp)$");

@@ -59,7 +59,7 @@ namespace Saobracaj.Agent.CimProvera
                 log.Info("Program " + VerzijaPrograma + ", pravila " + pravila.Verzija + ".");
                 // v3.1 (tačka 5): čitanje preko API-ja – u logu samo da li je uključeno i da li je ključ učitan (nikad ključ ni sadržaj)
                 log.Info("Čitanje preko API-ja: " + (cfg.CitanjeApi ? "uključeno (" + cfg.ApiModel + ", limit " + cfg.ApiDnevniLimitStrana + " strana/dan), ključ učitan: " + (string.IsNullOrEmpty(cfg.ApiKljuc) ? "ne" : "da") + ", klijent: HttpClient" : "isključeno") + ".");
-                DnevniSazetak.CenaApiUlaz = cfg.ApiCenaUlaz; DnevniSazetak.CenaApiIzlaz = cfg.ApiCenaIzlaz;
+                DnevniSazetak.CenaApiUlaz = cfg.ApiCenaUlaz; DnevniSazetak.CenaApiIzlaz = cfg.ApiCenaIzlaz; DnevniSazetak.LimitApiStrana = cfg.ApiDnevniLimitStrana;
                 // v3.2.1 (tačka 7): u kešu API-ja samo odgovori ispravnog oblika – neispravni zapisi se brišu na početku prolaza
                 if (cfg.CitanjeApi)
                 {
@@ -312,6 +312,10 @@ namespace Saobracaj.Agent.CimProvera
             {
                 // v3.0.5: dnevnik za dnevni sažetak (greška obrade); izuzetak ide dalje kao i ranije (RedPoruka – ponovni pokušaj)
                 if (!dryRun) try { DnevniSazetak.ZapisiPoruku(cfg.StanjeFolder, DateTime.Now, ulaz, null, ex.GetType().Name + ": " + ex.Message); } catch { }
+                // registar R-L216 (UID 1719): neobrađen mail se vidi i u dnevnom INDEKS-u / SAŽETKU analize („Nisu obrađeni“)
+                if (!dryRun && !string.IsNullOrEmpty(cfg.AnalizaFolder))
+                    try { Radionica.Analiza.NapisiNeobradjenAgent(cfg.AnalizaFolder, ulaz, ex.GetType().Name + ": " + ex.Message); }
+                    catch (Exception ex2) { log.Upozorenje("  UID " + uid.Id + ": analiza neobrađenog maila nije upisana: " + ex2.Message); }
                 throw;
             }
             if (!dryRun) try { DnevniSazetak.ZapisiPoruku(cfg.StanjeFolder, DateTime.Now, ulaz, rez); } catch (Exception ex) { log.Upozorenje("  UID " + uid.Id + ": dnevnik nije upisan: " + ex.Message); }

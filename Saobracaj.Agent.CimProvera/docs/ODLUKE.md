@@ -1597,3 +1597,25 @@ Uzrok: tri greške kruga 3.2.1 su iste vrste – kasniji dokument je brisao ili 
 - **Lukavac02:** „nije KP“ samo kada nijedan drugi list ni primerak istog fajla nije KP pošiljka (sken).
 - **KP7-NIJE-PLATILAC i na CUV-u** (primer korisnika Vt 0033 je CUV); KP7-PLATILAC, KP7-NEJASNO i KP3 ostaju samo za CIM.
 - **Brzina (G2):** prepoznavanje primerka pre punog OCR-a po velikim brojevima brzog čitanja (110 dpi) nije dalo nijedan pogodak na Vp 0040 (brzo čitanje ne čita mase i r62 dovoljno tačno), a dodalo je ~5 min – nije uključeno. Sledeći korak bi bio poređenje rasporeda mastila (otisak strane), uz merenje na više PDF-ova.
+
+### 17.21 v3.3.4 – registar grešaka, spajanje parova, tabele kola, API prvo na skenu, RID, samo CIT 23 (PROMPT_v3.3.4, 1.12.)
+
+- **ID najave (odluka korisnika 1.12.):** „ID nnn“ u naslovu je ID najave u KP sistemu – isti ID je jak znak para, različit je neutralan (dolazak i odlazak imaju svaki svoju najavu).
+- **Ista pravila u oba prolaza:** spajanje za vreme upisa i provera parova posle upisa / noćna provera koriste istu funkciju (`OceniPar`) – drugi prolaz ne sme da spoji ono što je prvi odbio zbog sukoba.
+- **Redosled u vremenu (odluka korisnika 1.12. u 12:50):** dolazak istih kola posle odlaska je početak sledećeg obrta (nov posao). Dolazak „NNNE“ za koji već postoji odlazak „NNNF“ je povratak praznih (šatl): partner i prepiska nisu dovoljni, potreban je jak znak (ista kola, r15, ID najave, ista oznaka).
+- **r15 „Vlak br. X / N vagona“:** jak znak para kada je X voz dolaska ili N = broj kola dolaska. Različit broj vagona ili voza NIJE sukob (natovaren voz se sastavlja od više praznih – zlatni skup 141F „vlak 202 / 30 vagona“ uz ex130 od 28 kola).
+- **288F ↔ 1853:** u pravoj bazi 1853 ima 30 kola, pa „30 vagona“ iz r15 daje jak znak. U izolovanom skupu (bez broja kola dolaska) 288F ostaje sam – bolje nespajanje nego pogrešno spajanje.
+- **Granica bruta po osovinama:** 2 osovine 50 t, 3 → 70 t, 4 → 90 t, 6 → 135 t, 8 i više 180 t, nepoznat broj osovina 135 t po kolima. Ranija provera „1726: 14 kola i bruto 25 kola“ (141 t po kolima) i dalje zaustavlja upis.
+- **API prvo na skenu:** svaka skenirana strana tovarnog lista ide na API (keš odgovora i dnevni limit ostaju; spisak traženih rubrika nije menjan da keš ostane važeći – r12/r17/r50/r99 i dalje iz OCR-a i rezervnih izvora). Kod neslaganja važi API uz citat i proveru. Izuzetak: r62 zemalja bez provere kontrolne cifre (Italija) samo uz poklapanje sa OCR-om (17.0c).
+- **GREŠKA pošiljaocu sa skena:** samo za rubriku pročitanu preko API-ja ili pouzdano (≥ 0,90); inače INTERNO i ručna provera (lažne KP7-PLATILAC kod 1772 i 1784). KP7-NIJE-PLATILAC ostaje GREŠKA i uz r7 ≥ 0,80 (3.3.3 D1).
+- **Spisak bez kontrolne cifre:** kontrolna cifra UIC se izračunava (zapisano u opisu spiska); kada drugi izvor istog maila nosi pune brojeve (evidencija plombi), oni ih potvrđuju.
+- **Lažna kola na skenu:** broj koji se od dominantne serije (≥ 80 % kola istih prve 4 cifre) razlikuje i u prve dve cifre i u šifri zemlje nije broj kola te pošiljke (UID 1764 „10337300000-1“). Spisak različitih vlasnika (HER-SAD) nema dominantnu seriju – ništa se ne izbacuje.
+- **Spiskovi različitih r62 se ne sabiraju** ni u istom mailu (zlatni skup 947: Cit23 gg054 i GG056).
+- **Otpravna = uputna:** pogrešno pročitan list (r16 sa mesta r10); otpravna iz šifre stanice r62 (i nepouzdane – vodi na tačno jednu stanicu) ili iz mesta r29.
+- **Uputna iz r4:** kada r10/r12 ne daju stanicu – grad primaoca iz r4 ako je to stanica van Srbije (tačan naziv ≥ 0,95, nije granična); INTERNO.
+- **Pečat van okvira:** kada u okviru r58a iz šablona nema otiska u boji, a strana je nepouzdano poravnata/pročitana (OCR < 0,85), plavi/ljubičasti otisak u donjoj desnoj četvrtini lista je pečat prevozioca (UID 1784). Rizik: drugi pečat u boji u tom delu lista (carina) – prihvaćeno jer otisak u boji na tovarnom listu znači overu.
+- **RID:** RIDBroj grupe = „UN nnnn kl. k Kemler kk PG nn“ (≤ 50 znakova, kućica RID na najavi); OMBroj ostaje „Kemler/UN“. r23 označen bez UN broja → INTERNO. Broj odobrenja vanredne pošiljke ide u napomenu.
+- **BrojPonude:** oznaka ponude KP sa slovima („RC 10/2026“) se upisuje kako piše, bez provere u dbo.Ponudba (tamo su samo celi brojevi).
+- **Samo CIT 23 (odluka korisnika 1.12.):** grupa 2 posla kojim su kola ušla; uputna posla (koja je bila uputna dolaska = Stanica2) postaje uputna spiska – kao 3.3.1 A pri spajanju. Kola koja ne počinju sa 31 – isto vezivanje uz INTERNO „nedostaje CIM/CUV“.
+- **Provera na laptopu – Izvor 'Alat':** CimRadionica je ukinuta u 3.1 (u bazi nema redova 'Alat'), CHECK dozvoljava vrednost – druga provera istovremeno sa ponovnom obradom arhive bez izmene šeme.
+- **Ograničenje 20 min (odluka korisnika 1.12.):** proverava se pre svake strane i pre svakog poziva API-ja; nepotpun prilog se ne pamti u kešu (sledeće čitanje je potpuno).

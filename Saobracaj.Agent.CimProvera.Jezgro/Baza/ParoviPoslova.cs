@@ -33,6 +33,9 @@ namespace Saobracaj.Agent.CimProvera.Baza
             public int Id; public int Grupa; public int? St2; public string Ponuda = ""; public string Ref = ""; public bool Najava; public bool Rucno;
             public int? Primalac1; public int? Posiljalac2; public HashSet<string> Ids = new HashSet<string>(); public HashSet<string> Oznake = new HashSet<string>();
             public List<string> Kola = new List<string>();
+            /// <summary>v3.3.4 (B): broj kola grupe, brojevi vozova (E/F), r15 odlaska, datum dokumenata grupe.</summary>
+            public int BrojKola; public HashSet<string> Vozovi = new HashSet<string>(); public List<(string broj, int kola)> VlakR15 = new List<(string broj, int kola)>();
+            public DateTime? Datum;
         }
 
         private PosaoZaPar CitajZaPar(int id)
@@ -58,6 +61,22 @@ namespace Saobracaj.Agent.CimProvera.Baza
             foreach (var n in naslovi) foreach (var x in IdIzNaslova(n)) p.Ids.Add(x);
             foreach (var x in new[] { p.Ref }.Concat(naslovi).Where(t => !string.IsNullOrWhiteSpace(t) && !Dosije.OpstiNaslov(Dosije.Naslov(t))).SelectMany(t => KljuceviPara(t))) p.Oznake.Add(x);
             p.Kola = KolaPosla(id);
+            // v3.3.4 (B): podaci za ista pravila para u oba prolaza (OceniPar)
+            var tlG = tl.Where(z => z.GrupaPosla == g).ToList();
+            // broj kola grupe: kolona posla, inače zbir broja kola iz zapisa listova (spisak se upisuje posle listova istog maila)
+            p.BrojKola = I("BrojKola" + g) ?? tlG.Sum(z => z.BrojKola);
+            foreach (var x in VozoviIzTeksta(p.Ref)) p.Vozovi.Add(x);
+            foreach (var z in tlG) foreach (var x in VozoviIzTeksta(z.Ref)) p.Vozovi.Add(x);
+            foreach (var f in Kolona("SELECT DISTINCT ISNULL(ImeFajla, '') FROM planiranje.tmpDokument WHERE JobID = @j AND TipDokumenta IN ('CIM', 'CUV')", "@j", id))
+                foreach (var x in VozoviIzTeksta(f)) p.Vozovi.Add(x);
+            foreach (var z in tlG.Where(z => !string.IsNullOrEmpty(z.VlakR15)))
+                foreach (var d in z.VlakR15.Split(';'))
+                {
+                    var dd = d.Split('/');
+                    if (dd.Length == 2 && int.TryParse(dd[1], out var nk) && !p.VlakR15.Any(v => v.broj == dd[0])) p.VlakR15.Add((dd[0], nk));
+                }
+            var datumi = tlG.Select(z => DateTime.TryParseExact(z.Datum ?? "", "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : (DateTime?)null).Where(d => d.HasValue).Select(d => d.Value).ToList();
+            if (datumi.Count > 0) p.Datum = g == 1 ? datumi.Max() : datumi.Min();
             return p;
         }
 
@@ -84,25 +103,24 @@ namespace Saobracaj.Agent.CimProvera.Baza
                     var pb = CitajZaPar(bid);
                     if (pb == null || pb.Grupa != potrebna) continue;
                     if (!pa.St2.HasValue || pa.St2 != pb.St2) continue;
-                    var znaci = new List<string>();
-                    var udeo = pa.Kola.Count > 0 && pb.Kola.Count > 0 ? UdeoIstihKola(pa.Kola, pb.Kola) : -1;
-                    var odluka = udeo < 0 ? "" : OdlukaPoKolima(pa.Kola.Count, pb.Kola.Count, udeo);
+                    // v3.3.4 (B2): ista pravila (znaci i sukobi) kao za vreme upisa – OceniPar
                     var dol = pa.Grupa == 1 ? pa : pb; var odl = pa.Grupa == 1 ? pb : pa;
-                    if (udeo >= 0.8) znaci.Add((int)Math.Round(udeo * 100) + " % istih kola");
-                    if (dol.Primalac1.HasValue && dol.Primalac1 == odl.Posiljalac2) znaci.Add("primalac dolaska = pošiljalac odlaska (" + NazivPartnera(dol.Primalac1.Value) + ")");
-                    if (pa.Ponuda.Length > 0 && pa.Ponuda == pb.Ponuda) znaci.Add("ponuda " + pa.Ponuda);
-                    if (pa.Ids.Overlaps(pb.Ids)) znaci.Add("ID " + string.Join("/", pa.Ids.Intersect(pb.Ids)));
-                    var oz = pa.Oznake.Intersect(pb.Oznake).FirstOrDefault();
-                    if (oz != null) znaci.Add("oznaka voza " + oz.Replace("|", "-").Replace("#", " "));
-                    var opisKola = udeo < 0 ? "" : " (kola " + (int)Math.Round(udeo * 100) + " %)";
+                    var oc = OceniPar(StranaIzPosla(dol), StranaIzPosla(odl), false, NazivPartnera);
+                    var znaci = oc.Znaci;
+                    var opisKola = oc.Udeo < 0 ? "" : " (kola " + oc.OpisKola + ")";
                     // suprotan znak: kola pretežno različita ili delimično ista (deljenje/spajanje)
-                    if (odluka == "razliciti" || odluka == "deljenje")
+                    if (oc.OdlukaKola == "razliciti" || oc.OdlukaKola == "deljenje")
                     {
                         if (znaci.Count > 0) ishod.Interno.Add("Par poslova " + a + " + " + bid + " nije spojen – " + string.Join(", ", znaci) + ", ali kola se ne slažu" + opisKola + " (Stanica2 " + MestoStanice(pa.St2) + ").");
                         continue;
                     }
+                    if (oc.Sukobi.Count > 0)
+                    {
+                        if (znaci.Count > 0) ishod.Interno.Add("Par poslova " + a + " + " + bid + " nije spojen – " + string.Join(", ", znaci) + ", ali " + string.Join("; ", oc.Sukobi) + " (Stanica2 " + MestoStanice(pa.St2) + ").");
+                        continue;
+                    }
                     if (znaci.Count == 0) { predlozi.Add(bid.ToString()); continue; }
-                    pogodci.Add((pb, string.Join(", ", znaci) + ", Stanica2 " + MestoStanice(pa.St2), udeo >= 0.8));
+                    pogodci.Add((pb, string.Join(", ", znaci) + ", Stanica2 " + MestoStanice(pa.St2), oc.Jak));
                 }
                 if (pogodci.Count > 1 && pogodci.Count(x => x.kola) == 1) pogodci = pogodci.Where(x => x.kola).ToList();
                 if (pogodci.Count > 1)

@@ -58,6 +58,8 @@ namespace Saobracaj.Agent.CimProvera
                 ["odluka"] = r?.Odluka ?? "",
                 ["poruke"] = new JArray((r?.Poruke ?? new List<PripremljenaPoruka>()).Select(x => x.Vrsta ?? "")),
                 ["nalazi"] = nalazi,
+                // registar R-L226 (sažetak 30.11.: „program 3.3.2“, a radile su 3.2.7, 3.3.0 i 3.3.1): verzija programa koja je obradila mail
+                ["program"] = Izvestaj.ProgramKratko(),
             };
             if (r?.Upis != null)
                 o["upis"] = new JObject
@@ -220,15 +222,20 @@ namespace Saobracaj.Agent.CimProvera
             sb.AppendLine();
             // v3.1 (tačka 5): strane poslate na API i procena troška
             var (apiStrana, apiUlaz, apiIzlaz) = Citanje.CitanjeApi.Brojac(stanje, dan);
-            sb.AppendLine("ČITANJE PREKO API-JA: strana " + apiStrana + ", tokena ulaz " + apiUlaz + " / izlaz " + apiIzlaz
+            sb.AppendLine("ČITANJE PREKO API-JA: strana " + apiStrana + (LimitApiStrana > 0 ? " od dnevnog limita " + LimitApiStrana + " (" + (100 * apiStrana / LimitApiStrana) + " %)" + (apiStrana * 10 >= LimitApiStrana * 8 ? " – UPOZORENJE: 80 % limita" : "") : "") + ", tokena ulaz " + apiUlaz + " / izlaz " + apiIzlaz
                 + ", procena troška " + (apiUlaz / 1e6 * CenaApiUlaz + apiIzlaz / 1e6 * CenaApiIzlaz).ToString("0.00", CultureInfo.InvariantCulture) + " USD.");
             sb.AppendLine();
-            sb.AppendLine("Server " + server + ", program " + verzija + ". Detalji: log agenta i stanje\\dnevnik\\" + Path.GetFileName(Fajl(stanje, dan)) + ".");
+            // registar R-L226: sve verzije programa koje su tog dana obrađivale mailove (redom prve pojave)
+            var verzije = poruke.Select(x => (string)x["program"] ?? "").Where(x => x.Length > 0).Distinct().ToList();
+            var tekVerzija = verzije.Count > 1 || (verzije.Count == 1 && verzije[0] != verzija) ? "; tog dana radile verzije: " + string.Join(", ", verzije) : "";
+            sb.AppendLine("Server " + server + ", program " + verzija + tekVerzija + ". Detalji: log agenta i stanje\\dnevnik\\" + Path.GetFileName(Fajl(stanje, dan)) + ".");
             return sb.ToString();
         }
 
         /// <summary>v3.1: cene API-ja po milionu tokena (postavlja agent iz config-a) – za procenu troška.</summary>
         internal static double CenaApiUlaz = 2.0, CenaApiIzlaz = 10.0;
+        /// <summary>v3.3.4 (E5): dnevni limit API strana (postavlja agent iz config-a) – u sažetku i upozorenje na 80 %.</summary>
+        internal static int LimitApiStrana = 300;
 
         private static string OznakaFajl(string stanje) => Path.Combine(Dir(stanje), Oznaka);
 

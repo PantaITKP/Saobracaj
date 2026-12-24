@@ -144,6 +144,9 @@ namespace Saobracaj.Agent.CimProvera
         /// <summary>v3.2.5 (A7): status maila koji nije saobraćajni (phishing).</summary>
         public const string StatusSumnjiv = "Sumnjiv";
 
+        /// <summary>Registar R-L140: pošiljalac sa liste PreskociPosiljaoce (prilozi se ne čitaju).</summary>
+        public const string StatusPreskocenPosiljalac = "PreskocenPosiljalac";
+
         private bool Upozori(string kljuc, string tekst, int sati = 6) => UpozoriSpolja?.Invoke(kljuc, tekst, sati) ?? false;
 
         /// <summary>Beleži pripremljenu poruku (za alat, rezultat.json i ANALIZA.md).</summary>
@@ -234,6 +237,15 @@ namespace Saobracaj.Agent.CimProvera
                     rez.Dogadjaji.Clear(); rez.Sumnjiv = sumnjiv;
                     log.Info("  UID " + uid.Id + ": nije saobraćajni mail – sumnjiv (phishing): " + sumnjiv + " – bez događaja i bez odgovora.");
                     ps.Status = StatusSumnjiv; return Korak.Gotova;
+                }
+                // registar R-L140 (UID 1498 „Dnevni meni“ restorana obrađivan 10 s sa OCR-om): pošiljalac sa liste PreskociPosiljaoce – bez čitanja priloga,
+                // događaja, odgovora i upisa
+                var odP = m.From.Mailboxes.FirstOrDefault()?.Address ?? "";
+                if (!odlazni && cfg.PreskociPosiljaoca(odP))
+                {
+                    log.Info("  UID " + uid.Id + ": pošiljalac " + odP + " je na listi PreskociPosiljaoce – preskočeno (prilozi se ne čitaju).");
+                    rez.Dogadjaji.Clear();
+                    ps.Status = StatusPreskocenPosiljalac; return Korak.Gotova;
                 }
                 var prilozi = Raspakivanje.PriloziMaila(m).ToList();
                 trenutniPrilozi = prilozi; rez.Prilozi = prilozi;
@@ -351,9 +363,14 @@ namespace Saobracaj.Agent.CimProvera
                 // v3.3.2 (E2): planirana predaja iz najave partnera (Excel) – događaj ETA za posao maila
                 try
                 {
-                    foreach (var dn in r.Dokumenti.Where(d => d.Tip == TipDokumenta.Najava && !string.IsNullOrEmpty(d.TekstNajave)))
-                        if (NajavaVoza.PredajaIzNajave(dn.TekstNajave, x => (StanicaPoNazivu?.Invoke(x), x)) is Radionica.Dogadjaj ev)
-                        { ev.Recenica = "najava " + System.IO.Path.GetFileName(dn.Fajl ?? "") + ": " + ev.Recenica; rez.Dogadjaji.Add(ev); }
+                    // registar R-L133 (UID 1502 Word najava „*ETA ŠID: 02.12.2026. 14:00“): i formular najave voza KP (Word/PDF – podaci u opisu dokumenta) daje ETA
+                    foreach (var dn in r.Dokumenti.Where(d => d.Tip == TipDokumenta.Najava))
+                    {
+                        Func<string, (int?, string)> st = x => (StanicaPoNazivu?.Invoke(x), x);
+                        var ev = (!string.IsNullOrEmpty(dn.TekstNajave) ? NajavaVoza.PredajaIzNajave(dn.TekstNajave, st) : null)
+                                 ?? NajavaVoza.EtaIzNajave(!string.IsNullOrEmpty(dn.TekstNajave) ? dn.TekstNajave : dn.Opis, st);
+                        if (ev != null) { ev.Recenica = "najava " + System.IO.Path.GetFileName(dn.Fajl ?? "") + ": " + ev.Recenica; rez.Dogadjaji.Add(ev); }
+                    }
                 }
                 catch (Exception ex) { log.Upozorenje("  događaj iz najave nije izdvojen: " + ex.Message); }
                 // v2.8.1: CIT 7 – interni izveštaj (veza sa listom, izmene, upozorenja); pošiljaocu ništa

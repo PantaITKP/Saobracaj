@@ -562,8 +562,23 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             var t = " " + Saobracaj.Common.Text.TekstUtil.Kljuc(tekstStrane) + " ";
             foreach (var s in Sabloni)
                 if (s.Poledjina.Count > 0 && s.Poledjina.Count(k => t.Contains(k)) >= 1) return s.Id;
-            return OpstaPoledjina.Any(k => t.Contains(Saobracaj.Common.Text.TekstUtil.Kljuc(k))) ? "" : null;
+            if (OpstaPoledjina.Any(k => t.Contains(Saobracaj.Common.Text.TekstUtil.Kljuc(k)))) return "";
+            // v3.3.4 (C2, UID 1779 str. 6–10 – poleđine CUV-a „Sezioni di … (suite)“ proglašene za nove CIM listove „HU-RCH“): poleđina je strana sa obračunskim
+            // odsecima (rubrike 70–99: kurs, tarifa, valuta naplate, franko/assegnato, ukupan iznos, prenos dodatnih listova) – bar tri takva natpisa
+            return PoledjinaPoObracunu(tekstStrane);
         }
+
+        /// <summary>v3.3.4 (C2): poleđina po obračunskim natpisima (bar tri) – "" kada jeste, inače null.</summary>
+        internal static string PoledjinaPoObracunu(string tekstStrane)
+        {
+            var t = " " + Saobracaj.Common.Text.TekstUtil.Kljuc(tekstStrane) + " ";
+            var obracun = ObracunPoledjine.Count(k => t.Contains(Saobracaj.Common.Text.TekstUtil.Kljuc(k)));
+            return obracun >= 3 ? "" : null;
+        }
+
+        private static readonly string[] ObracunPoledjine =
+            { "corso", "cours", "montant general", "totale generale", "valuta d incasso", "valuta d'incasso", "valuta di tariffa", "monnaie d encaissement", "port du", "assegnato",
+              "riporto dei fogli", "report des feuilles", "wahrung", "tarifwahrung", "kurs", "gesamtbetrag", "ukupan iznos", "valuta naplate", "tarifna valuta" };
 
         private static readonly string[] OpstaPoledjina =
             { "frachtberechnungsabschnitte", "racunski odsec", "рачунски одсец", "racunski odsjec", "sections de taxation", "charging sections", "berechnungsabschnitte",

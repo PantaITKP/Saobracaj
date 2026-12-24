@@ -152,6 +152,8 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         {
             PoslednjaGreska = "";
             if (!Spreman || png == null || png.Length == 0) { PoslednjaGreska = "API nije uključen"; return null; }
+            // v3.3.4 (I1): posle roka obrade maila nema novih poziva API-ja (keš se i dalje čita)
+            var rokIstekao = PdfStrane.RokIstekao;
             var hes = Prilozi.Prilog.Sha256(png) + "_" + Prilozi.Prilog.Sha256(Encoding.UTF8.GetBytes((sistem ?? Sistem) + "|" + cfg.ApiModel)).Substring(0, 8);
             var kes = Path.Combine(KesFolder, hes + ".json");
             using (var m = new System.Threading.Mutex(false, "Local\\CimProveraApi_" + hes.Substring(0, 24)))
@@ -168,6 +170,12 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                         Interno.Add("API: neispravan zapis u kešu za " + opis + " je obrisan.");
                     }
                     // neuspesi se pamte posebno, po hešu strane – najviše 2 pokušaja ukupno (i kroz više pokretanja); posle toga lokalni OCR, bez slanja
+                    if (rokIstekao)
+                    {
+                        PoslednjaGreska = "obrada maila je prekoračila " + PdfStrane.RokMinuta.ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " min – API nije pozvan";
+                        Interno.Add("API: " + opis + " – " + PoslednjaGreska + "; ručna provera.");
+                        return null;
+                    }
                     var neuspehFajl = Path.Combine(KesFolder, hes + ".neuspeh.json");
                     var pokusaja = BrojPokusaja(neuspehFajl);
                     if (pokusaja >= MaxPokusaja)
@@ -238,6 +246,11 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                         Interno.Add("API: limit strana (" + cfg.ApiDnevniLimitStrana + ") je dostignut – " + opis + " je pročitana lokalnim OCR-om.");
                         return false;
                     }
+                    // v3.3.4 (E5): upozorenje na 80 % dnevnog limita (jednom – kada brojač pređe prag)
+                    var pre80 = Brojac(ApiFolder, DateTime.Today).strana;
+                    var prag80 = (int)Math.Ceiling(cfg.ApiDnevniLimitStrana * 0.8);
+                    if (cfg.ApiDnevniLimitStrana > 0 && pre80 + 1 == prag80)
+                        Interno.Add("API: potrošeno 80 % dnevnog limita (" + prag80 + " od " + cfg.ApiDnevniLimitStrana + " strana) – posle limita strane se čitaju lokalnim OCR-om.");
                     Zapisi(ApiFolder, DateTime.Today, 1, 0, 0);   // strana se računa pre slanja – drugi proces ne može da pređe limit
                     return true;
                 }

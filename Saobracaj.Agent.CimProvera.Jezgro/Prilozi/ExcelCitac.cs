@@ -43,7 +43,7 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
             // v3.3.2 (E2, UID 1698 „Copy of LOGRAIL KP.xlsx“: „NAJAVA VLAKA / train announcement“): najava voza po sadržaju
             if (redovi != null && tip == null && NajavaPoSadrzaju(redovi))
                 return new List<Dokument> { new Dokument { Tip = TipDokumenta.Najava, Strane = { 1 }, Opis = "najava voza (po sadržaju: " + NajavaOpis(redovi) + ")", Fajl = p.Naziv, Izvor = "excel",
-                    TekstNajave = string.Join("\n", redovi.Take(80).Select(r => string.Join(" | ", r.Where(c => !string.IsNullOrWhiteSpace(c)).Select(c => c.Trim()))).Where(x => x.Length > 0)) } };
+                    TekstNajave = TekstNajave(redovi) } };
             // v3.3.2 (A, C1, E1): K-200 / KOL-65 / teretnica sa kolima su spisak kola (sadržaj ima prednost nad imenom fajla); interni obrazac je samo bez kola
             if (tip == TipDokumenta.Interni && redovi != null)
             {
@@ -57,9 +57,15 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
                 }
             }
             if (tip != null)
-                return new List<Dokument> { new Dokument { Tip = tip, Strane = { 1 }, Opis = tip == TipDokumenta.Interni ? "interni obrazac KP (po imenu fajla)" : "najava (po imenu fajla)", Fajl = p.Naziv, Izvor = "excel" } };
+                return new List<Dokument> { new Dokument { Tip = tip, Strane = { 1 }, Opis = tip == TipDokumenta.Interni ? "interni obrazac KP (po imenu fajla)" : "najava (po imenu fajla)", Fajl = p.Naziv, Izvor = "excel",
+                    // registar R-L217 (UID 1732 HŽ „Kopija Nova najava KP.xlsx“): i najava prepoznata po imenu nosi tekst (događaj predaje, dužina voza)
+                    TekstNajave = tip == TipDokumenta.Najava && redovi != null ? TekstNajave(redovi) : "" } };
             return AnalizaRedova(redovi, kp, p.Naziv, "excel", "Excel");
         }
+
+        /// <summary>v3.3.2 (E2): tekst najave – redovi „natpis | vrednost“ (prvih 80 redova).</summary>
+        private static string TekstNajave(List<string[]> redovi) =>
+            string.Join("\n", redovi.Take(80).Select(r => string.Join(" | ", r.Where(c => !string.IsNullOrWhiteSpace(c)).Select(c => c.Trim()))).Where(x => x.Length > 0));
 
         /// <summary>v3.3.2 (E2): najava voza partnera po sadržaju („NAJAVA VLAKA“, „train announcement“, „Zugankündigung“…), bez brojeva kola u tabeli.</summary>
         internal static bool NajavaPoSadrzaju(List<string[]> redovi)

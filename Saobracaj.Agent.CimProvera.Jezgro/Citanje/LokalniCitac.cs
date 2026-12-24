@@ -38,7 +38,10 @@ namespace Saobracaj.Agent.CimProvera.Citanje
     internal sealed class LokalniCitac : ICitacDokumenata, IDisposable
     {
         /// <summary>Menja se kada se promeni logika čitanja – stari keš se tada ne koristi.</summary>
-        public const string VerzijaCitaca = "L33";   // v3.3.3 (L33: oznaka KP iz primerka lista; L32): maska boje strane (plavi/ljubičasti otisak pečata u r58a), besmislen OCR rubrike ustupa API-ju, CIT 23 sa skena (kolone po zaglavlju, red zbira, NHM iz zaglavlja). L31 v3.3.2: teretnica stranog prevoznika (HŽ) je spisak, dva lista u PDF-u po masama r25 / primerci istog lista po sadržaju, brza carinska strana. L30 v3.3.0: tekst PDF-a ima prednost nad OCR-om, poljski spisak (Wykaz wagonów), strana sa kolima i masama je spisak, K501 (domaći list), RTF. L29 v3.2: listovi CIM kompleta (veliki broj lista + ista r62 = isti list), čitanje preko API-ja. L28 v3.1: obrazac CIM ima prednost nad pomenom spiska/fakture (40+ natpisa), strana sa više brojeva kola je spisak (ne CUV po imenu fajla), donji red r62 iz r29, Excel samo vidljivi listovi i redovi. L27 v3.0.4: pečat prevoznika u r58a (tri stanja i znak). L26 v3.0.3: kućica CIM/CUV – širi prozor kvadrata, „nesigurno“ bez okvira uz mastilo u okolini i uz ivicu strane. L25 v3.0.2: kućice sa X (nacrtan kvadrat uz šablon, X u kvadratu), mase po kolima (zaglavlje i ponovljena kolona spiska). L24 v3.0.1: mera čitljivosti polja (pokrivenost rečima), mastilo r58a, zemlje u svim oblicima. L23 v3.0 (e): opšti OCR kućice bez potvrde isečka ne dobija 0,85; pouzdanost delova r62. L22 v3.0 (0a.5): keš čuva reči i natpise po rubrikama; L21 v2.9.2: prelivanje r57, ponovni OCR r57/r58a, klasifikacija (Wagenliste, mreža obrasca); L20 v2.8.4: ciljani OCR – kućica van strane se preskače (ranije „Out of memory.“), L19: nastavak spiska kola CIT 23, orijentacija skena
+        /// <summary>v3.3.4 (E1, E2): sken tovarnog lista uvek ide na API, a kod neslaganja sa OCR-om važi API (posle provere). Testovi bez API-ja ne zavise od ovoga.</summary>
+        public static bool ApiPrvoNaSkenu = true;
+
+        public const string VerzijaCitaca = "L34";   // v3.3.4 (L34: API prvo na skenu lista i API ima prednost kod neslaganja, tabela kola – broj bez kontrolne cifre, kg/t, kolone koda; L33: oznaka KP iz primerka lista; L32): maska boje strane (plavi/ljubičasti otisak pečata u r58a), besmislen OCR rubrike ustupa API-ju, CIT 23 sa skena (kolone po zaglavlju, red zbira, NHM iz zaglavlja). L31 v3.3.2: teretnica stranog prevoznika (HŽ) je spisak, dva lista u PDF-u po masama r25 / primerci istog lista po sadržaju, brza carinska strana. L30 v3.3.0: tekst PDF-a ima prednost nad OCR-om, poljski spisak (Wykaz wagonów), strana sa kolima i masama je spisak, K501 (domaći list), RTF. L29 v3.2: listovi CIM kompleta (veliki broj lista + ista r62 = isti list), čitanje preko API-ja. L28 v3.1: obrazac CIM ima prednost nad pomenom spiska/fakture (40+ natpisa), strana sa više brojeva kola je spisak (ne CUV po imenu fajla), donji red r62 iz r29, Excel samo vidljivi listovi i redovi. L27 v3.0.4: pečat prevoznika u r58a (tri stanja i znak). L26 v3.0.3: kućica CIM/CUV – širi prozor kvadrata, „nesigurno“ bez okvira uz mastilo u okolini i uz ivicu strane. L25 v3.0.2: kućice sa X (nacrtan kvadrat uz šablon, X u kvadratu), mase po kolima (zaglavlje i ponovljena kolona spiska). L24 v3.0.1: mera čitljivosti polja (pokrivenost rečima), mastilo r58a, zemlje u svim oblicima. L23 v3.0 (e): opšti OCR kućice bez potvrde isečka ne dobija 0,85; pouzdanost delova r62. L22 v3.0 (0a.5): keš čuva reči i natpise po rubrikama; L21 v2.9.2: prelivanje r57, ponovni OCR r57/r58a, klasifikacija (Wagenliste, mreža obrasca); L20 v2.8.4: ciljani OCR – kućica van strane se preskače (ranije „Out of memory.“), L19: nastavak spiska kola CIT 23, orijentacija skena
         /// <summary>Menja se kada se promeni čitanje teksta strana (PDF tekst, OCR, slika strane) – tada se OCR ponavlja.</summary>
         public const string VerzijaTeksta = "L20";   // v3.3.0: vidljiv tekst PDF-a ima prednost nad OCR-om, tekst sa svih strana (OCR do 60. strane). L19 v3.2: proba 180° za svaku nepouzdanu stranu (naopako skenirana strana). L18 v2.8.4: orijentacija skena ispod 0,75 (OSD + proba 90°/270°), crno-beli sken, FreeText anotacije
 
@@ -140,15 +143,27 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                 throw new TrajnaGreskaCitanja("Prilog je veći od " + cfg.MaxPrilogMB + " MB.");
 
             var t0 = DateTime.Now;
-            var strane = Strane(p);
+            var prePrekida = PdfStrane.NeprocitanoPosleRoka;
+            var pn = p.Naziv;
+            var napredak0 = PdfStrane.Napredak;
+            if (log != null) PdfStrane.Napredak = t => log.Info("    prilog " + Path.GetFileName(pn ?? "") + ": " + t);
+            List<Strana> strane;
+            try { strane = Strane(p); } finally { PdfStrane.Napredak = napredak0; }
             BrojOcrStrana += strane.Count(s => s.Izvor == IzvorTeksta.Ocr);
             var rez = Klasifikuj(p, strane);
             foreach (var d in rez.Dokumenti) d.Fajl = p.Naziv;
             NijeSpisakBezKola(rez);
             foreach (var s in strane.Where(x => x.Ugao != 0)) rez.Uglovi[s.Broj] = s.Ugao;
 
-            try { Directory.CreateDirectory(kesFolder); UpisiAtomicno(kes, Json.U(rez)); }
-            catch (Exception ex) { log?.Upozorenje("Keš nije upisan: " + ex.Message); }
+            // v3.3.4 (I1): prilog čije strane nisu pročitane zbog roka obrade maila se ne pamti u kešu (sledeće čitanje je potpuno)
+            if (PdfStrane.NeprocitanoPosleRoka > prePrekida || PdfStrane.RokIstekao)
+            {
+                rez.NeprocitaneStrane += PdfStrane.NeprocitanoPosleRoka - prePrekida;
+                rez.Napomena = ((rez.Napomena ?? "") + "; obrada prekinuta posle " + PdfStrane.RokMinuta.ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " min – " + (PdfStrane.NeprocitanoPosleRoka - prePrekida) + " str. nije pročitano").Trim(' ', ';');
+            }
+            else
+                try { Directory.CreateDirectory(kesFolder); UpisiAtomicno(kes, Json.U(rez)); }
+                catch (Exception ex) { log?.Upozorenje("Keš nije upisan: " + ex.Message); }
             log?.Info("  " + p.Naziv + ": " + strane.Count + " str. (" + string.Join(",", strane.Select(s => s.Izvor == IzvorTeksta.Ocr ? "ocr" : s.Izvor == IzvorTeksta.Tekst ? "tekst" : "-"))
                 + ") za " + (int)(DateTime.Now - t0).TotalSeconds + " s – " + Opis(rez));
             return rez;
@@ -195,7 +210,8 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             catch (TrajnaGreskaCitanja) { throw; }
             catch (IOException ex) { throw new PrivremenaGreskaCitanja("fajl nije dostupan: " + ex.Message, ex); }
             catch (Exception ex) { throw new TrajnaGreskaCitanja("fajl ne može da se otvori: " + ex.Message, ex); }
-            if (!uvekOcr)
+            // v3.3.4 (I1): strane nepročitane zbog roka obrade maila se ne pamte u kešu
+            if (!uvekOcr && !strane.Any(x => (x.Napomena ?? "").StartsWith("obrada prekinuta posle", StringComparison.Ordinal)))
                 try { Directory.CreateDirectory(kesFolder); UpisiAtomicno(kesStrana, Newtonsoft.Json.JsonConvert.SerializeObject(strane)); } catch { }
             return strane;
         }
@@ -1217,7 +1233,18 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                 Broj = Regex.Replace(c.R62.Broj ?? "", @"\D", ""),
                 Mase = string.Join(" ", Regex.Matches(c.R25?.Tekst ?? "", @"\d[\d.,' ]*\d").Cast<Match>().Select(m => Regex.Replace(m.Value, @"\D", "")).Where(x => x.Length >= 4).Take(4)),
                 Stanice = Regex.Replace(TekstUtil.Kljuc((c.R16?.Tekst ?? "") + " " + (c.R10?.Tekst ?? "")), @"[^a-z]", ""),
+                KolaUic = KolaSaKontrolnom((c.R18?.Tekst ?? "") + " " + (c.R21?.Tekst ?? "")),
             };
+
+            /// <summary>v3.3.4 (C3, UID 1766 – 10 CIM listova po jedna kola, susedni brojevi kola): brojevi kola sa ispravnom kontrolnom cifrom iz r18/r21.</summary>
+            public HashSet<string> KolaUic = new HashSet<string>();
+
+            internal static HashSet<string> KolaSaKontrolnom(string t) => new HashSet<string>(Regex.Matches(t ?? "", @"(?<!\d)(?:\d[ \-.]?){11}\d(?!\d)").Cast<Match>()
+                .Select(m => Regex.Replace(m.Value, @"\D", "")).Where(x => x.Length == 12 && Baza.BrojKolaUic.KontrolnaIspravna(x)));
+
+            /// <summary>v3.3.4 (C3): oba lista nose ispravne brojeve kola, a skupovi se razlikuju – različiti listovi (svaki list sa svojim kolima je poseban list).</summary>
+            /// (OCR primeraka istog lista čita malo drugačiji skup kola – različiti su tek kada se preklapaju manje od polovine manjeg skupa)
+            public bool DrugaKola(Primerak o) => KolaUic.Count > 0 && o.KolaUic.Count > 0 && KolaUic.Intersect(o.KolaUic).Count() * 2 < Math.Min(KolaUic.Count, o.KolaUic.Count);
 
             /// <summary>v3.3.2 (B2): mase r25 oba lista su pročitane i različite (Acte tren S2078: 752 600 / 738 250).</summary>
             public bool DrugeMase(Primerak o) => Mase.Length >= 4 && o.Mase.Length >= 4 && TekstUtil.Rastojanje(Mase, o.Mase) > 1;
@@ -1229,6 +1256,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             public bool IstiSadrzaj(Primerak o)
             {
                 if (Imena.Length < 8 || o.Imena.Length < 8 || Mase.Length < 4 || o.Mase.Length < 4) return false;
+                if (DrugaKola(o)) return false;
                 if (Mase != o.Mase) return false;
                 if (Broj.Length >= 5 && o.Broj.Length >= 5 && Broj != o.Broj) return false;
                 if (Stanice.Length >= 6 && o.Stanice.Length >= 6 && TekstUtil.Rastojanje(Stanice, o.Stanice) > Math.Max(Stanice.Length, o.Stanice.Length) * 0.3) return false;
@@ -1239,6 +1267,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
 
             public bool IstiList(Primerak o)
             {
+                if (DrugaKola(o)) return false;
                 if (Imena.Length < 8 || o.Imena.Length < 8) return Imena == o.Imena && Kola == o.Kola && Broj == o.Broj && !DrugeMase(o);
                 // različita kola ili različit broj pošiljke (kada su pouzdano pročitani) = različiti listovi (npr. 14 listova TCDD)
                 if (Kola.Length >= 10 && o.Kola.Length >= 10 && TekstUtil.Rastojanje(Kola, o.Kola) > 2) return false;
@@ -1303,6 +1332,35 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                             + (zbirN != null ? ", red zbira (neto " + (zbirN.Value.neto / 1000).ToString("0.000", CultureInfo.InvariantCulture) + " t) ≠ zbir kolona" : "");
                     }
                 }
+            }
+            // v3.3.4 (D1, D2, D4, C1): opšta tabela kola – broj kola bez kontrolne cifre (11 cifara, „Seznam vagonov“ UID 1772), mase u kg ili t, kolona koda
+            // (NHM 9922, plombe) nije masa (UID 1779), red razlomljen u dva; ima prednost kada daje više ispravnih kola ili više masa; tabela koja se ne
+            // zatvori (zbir ≠ red zbira, manje kola od poslednjeg RB) je nepotpuna → API za stranu
+            if (!sp.TeretnicaPrevoznika && wykaz.Count == 0)
+            {
+                var tekstT = string.Join("\n", linije.Select(l => l.Tekst));
+                var tab = TabelaKola.Procitaj(tekstT);
+                int Isprav(IEnumerable<KolaNaSpisku> l) => l.Count(k => Baza.BrojKolaUic.KontrolnaIspravna(Baza.BrojKolaUic.Cifre(k.Broj)));
+                int SaTarom(IEnumerable<KolaNaSpisku> l) => l.Count(k => k.TaraKg.HasValue);
+                if (tab.Kola.Count >= 2 && (tab.Kola.Count > Isprav(sp.Kola) || (tab.Kola.Count == Isprav(sp.Kola) && SaTarom(tab.Kola) > SaTarom(sp.Kola))))
+                {
+                    sp.Kola = tab.Kola;
+                    sp.MasaUpisana = tab.Kola.Any(k => k.TaraKg.HasValue);
+                    sp.NetoKg = tab.Kola.Any(k => k.NetoKg.HasValue) ? tab.Kola.Sum(k => k.NetoKg ?? 0) : (double?)null;
+                    sp.TaraKg = tab.Kola.Any(k => k.TaraKg.HasValue) ? tab.Kola.Sum(k => k.TaraKg ?? 0) : (double?)null;
+                    sp.BrutoKg = tab.Kola.Any(k => k.BrutoKg.HasValue) ? tab.Kola.Sum(k => k.BrutoKg ?? 0) : (double?)null;
+                    sp.UkupnoNetoKg = tab.UkupnoNeto ?? sp.UkupnoNetoKg; sp.UkupnoTaraKg = tab.UkupnoTara ?? sp.UkupnoTaraKg; sp.UkupnoBrutoKg = tab.UkupnoBruto ?? sp.UkupnoBrutoKg;
+                    var poslednjiRbT = Regex.Matches(tekstT, @"(?m)^\s*(\d{1,3})[.,]?\s+\d{2}\s?\d{2}").Cast<Match>().Select(x => int.Parse(x.Groups[1].Value)).Where(x => x <= 200).DefaultIfEmpty(0).Max();
+                    sp.OcekivanoKola = Math.Max(poslednjiRbT, tab.Kola.Count);
+                    if (!tab.Zatvorena || poslednjiRbT > tab.Kola.Count) { sp.Nepotpun = true; sp.OpisNepotpunog = tab.Opis + (poslednjiRbT > tab.Kola.Count ? ", poslednji RB " + poslednjiRbT : ""); }
+                }
+            }
+            // v3.3.4 (H1): stanice i prevozni put iz zaglavlja spiska (CIT 23 GTM, Seznam vagonov) kada ih opšta analiza nije dala
+            {
+                var (zOtp, zUp, zPut) = TabelaKola.Zaglavlje(string.Join("\n", linije.Select(l => l.Tekst)));
+                if (string.IsNullOrEmpty(sp.OtpravnaTekst) && zOtp.Length > 0) sp.OtpravnaTekst = zOtp;
+                if (string.IsNullOrEmpty(sp.UputnaTekst) && zUp.Length > 0) sp.UputnaTekst = zUp;
+                if (string.IsNullOrEmpty(sp.PrelazniPut) && zPut.Length > 0) sp.PrelazniPut = zPut;
             }
             if (!sp.R62.Popunjena) sp.R62 = R62PoNatpisima(string.Join("\n", linije.Select(l => l.Tekst))) ?? R62SaSpiska(linije);
             if (!sp.R62.Popunjena || string.IsNullOrEmpty(sp.R62.Stanica) || string.IsNullOrEmpty(sp.R62.Broj))
@@ -1582,7 +1640,9 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                 && !Baza.PosaoIzDokumenata.KontrolnaStanice(st62.Substring(0, 5), st62[5])) necitljive.Add("62");
             var zapis = new Newtonsoft.Json.Linq.JObject { ["prilog"] = p.Naziv, ["strana"] = s.Broj, ["tip"] = c.Obrazac == "CUV" ? TipDokumenta.Cuv : TipDokumenta.Cim, ["ocr"] = ocrP,
                 ["necitljive"] = new Newtonsoft.Json.Linq.JArray(necitljive.Select(x => "r" + x)) };
-            var salji = s.Izvor == IzvorTeksta.Ocr && CitanjeApi.TrebaPoslati(TipDokumenta.Cim, ocrP, false, necitljive.Count > 0);
+            // v3.3.4 (E1, testovi 1.12.: API skoro neiskorišćen – 13 od 300 strana): sken tovarnog lista – API čita rubrike koje se upisuju uvek (OCR služi za
+            // razvrstavanje i proveru); dnevni limit API-ja i keš odgovora ostaju
+            var salji = s.Izvor == IzvorTeksta.Ocr && (ApiPrvoNaSkenu || CitanjeApi.TrebaPoslati(TipDokumenta.Cim, ocrP, false, necitljive.Count > 0));
             zapis["poslato"] = salji;
             zapis["razlog"] = s.Izvor != IzvorTeksta.Ocr ? "tekst iz PDF-a (nije sken)"
                 : ocrP < CitanjeApi.PragOcr ? "OCR " + ocrP.ToString("0.00", CultureInfo.InvariantCulture) + " < 0,80" + (necitljive.Count > 0 ? "; nečitljive r" + string.Join(", r", necitljive) : "")
@@ -1646,6 +1706,17 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                         napomene.Add("OCR besmislen u r" + id + " (" + zastoB + "): OCR „" + (lok.Tekst ?? "").Replace("\n", " / ") + "“ → API „" + ar.Vrednost.Replace("\n", " / ") + "“.");
                     }
                     // 17.0c/3: neslaganje samo kad se razlikuju cifre ili je sličnost normalizovanog teksta (edit-rastojanje) ispod 0,70
+                    // v3.3.4 (E2, UID 1772 r16 „NOVI SAD RANŽIRN“ = sadržaj r10 – šablon pomeren; UID 1784 r10 „a3058115“ = šifra iz r12, r7 „EunologSystem“): kada se
+                    // OCR i API razlikuju, na skenu važi API (≥ 0,85, citat, bez greške provere – kontrolna cifra, stanica u šifarniku, zbir); r62 zemlje bez
+                    // provere kontrolne cifre i dalje samo uz poklapanje sa OCR-om
+                    else if ((cifreRazlicite || CitanjeApi.SlicnostTeksta(lok.Tekst, ar.Vrednost) < 0.70) && ApiPrvoNaSkenu && s.Izvor == IzvorTeksta.Ocr && ar.Pouzdanost >= (ocrP < 0.85 ? 0.75 : 0.85)
+                             && CitanjeApi.Proveri(id, ar, lok, cfg.LuhnZemlje, StanicaPostoji) is var pr2 && pr2.greska == null
+                             && !(id == "62" && !pr2.potvrde.Any(x => x.StartsWith("kontrolna")) && !pr2.potvrde.Contains(CitanjeApi.PotvrdaOcr)))
+                    {
+                        ishod = "prihvaćeno: na skenu važi API (OCR se razlikuje)";
+                        zamene[id] = ar;
+                        napomene.Add("API i lokalni OCR se razlikuju u r" + id + " – važi API „" + ar.Vrednost.Replace("\n", " / ") + "“ (" + ar.Pouzdanost.ToString("0.00", CultureInfo.InvariantCulture) + "), OCR je bio „" + (lok.Tekst ?? "").Replace("\n", " / ") + "“.");
+                    }
                     else if (cifreRazlicite || CitanjeApi.SlicnostTeksta(lok.Tekst, ar.Vrednost) < 0.70)
                     {
                         ishod = "neslaganje sa pouzdanim OCR-om – zadržan OCR";
@@ -1698,6 +1769,15 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                         ishod = "prihvaćeno: OCR nečitljiv / besmislen, API " + ar.Pouzdanost.ToString("0.00", CultureInfo.InvariantCulture);
                         zamene[id] = ar;
                         napomene.Add("r" + id + ": OCR nečitljiv („" + (lok?.Tekst ?? "").Replace("\n", " / ") + "“) – važi API „" + ar.Vrednost.Replace("\n", " / ") + "“ (" + ar.Pouzdanost.ToString("0.00", CultureInfo.InvariantCulture) + ").");
+                    }
+                    // v3.3.4 (F4, UID 1784 r7 OCR „Fructdzahter au KP, HŽC, SZ-TP EunologSystem“ 0,70 / API „Fruchtzahler auf KP, HŽC, SŽ-TP und MIR ist EurologSystem“ 0,60):
+                    // izjava o platiocu – nepouzdan OCR (≤ 0,75) ustupa API-ju (≥ 0,55) kada API citat jeste izjava o platiocu
+                    else if (id == "7" && ApiPrvoNaSkenu && ar.Pouzdanost >= 0.55 && (lok == null || lok.Pouzdanost <= 0.75)
+                             && Regex.IsMatch(ar.Citat ?? "", @"(?i)zahler|payer|platilac|pla[cč]nik|plac?anje|frankatur"))
+                    {
+                        ishod = "prihvaćeno: izjava o platiocu – OCR nepouzdan, API " + ar.Pouzdanost.ToString("0.00", CultureInfo.InvariantCulture);
+                        zamene[id] = ar;
+                        napomene.Add("r7: OCR nepouzdan („" + (lok?.Tekst ?? "").Replace("\n", " / ") + "“) – važi API „" + ar.Vrednost.Replace("\n", " / ") + "“ (" + ar.Pouzdanost.ToString("0.00", CultureInfo.InvariantCulture) + ").");
                     }
                     else ishod = "odbijeno: pouzdanost API-ja " + ar.Pouzdanost.ToString("0.00", CultureInfo.InvariantCulture) + " < 0,80 bez nezavisne potvrde" + (potvrde.Count > 0 ? " (samo: " + string.Join("; ", potvrde) + ")" : "");
                 }
@@ -1773,6 +1853,9 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                         var redovi = new Newtonsoft.Json.Linq.JArray();
                         foreach (var k in kola)
                         {
+                            // v3.3.4 (C1): spisak bez kontrolne cifre (11 cifara) – kontrolna cifra UIC se izračunava
+                            var c11 = Baza.BrojKolaUic.Cifre(k.Broj);
+                            if (c11.Length == 11) k.Broj = c11 + TabelaKola.KontrolnaCifra(c11);
                             var ok = k.Pouzdanost >= CitanjeApi.PragApiNajmanje && Baza.BrojKolaUic.KontrolnaIspravna(k.Broj);
                             redovi.Add(new Newtonsoft.Json.Linq.JObject { ["broj"] = k.Broj, ["tara"] = k.Tara, ["neto"] = k.Neto, ["bruto"] = k.Bruto, ["pouzdanost"] = k.Pouzdanost,
                                 ["ishod"] = ok ? "prihvaćeno" : k.Pouzdanost < CitanjeApi.PragApiNajmanje ? "odbijeno: pouzdanost < 0,50" : "odbijeno: kontrolna cifra broja kola" });

@@ -417,6 +417,23 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                         rl.Nalazi.Add(new Nalaz { Pravilo = "NEPOUZDANO-OCR", Rubrika = "–", Tezina = Tezina.Info, TezinaPravila = Tezina.Info, Tekst = tekst, Uputstvo = tekst, SamoInterno = true, Kljuc = "nepouzdano-ocr" });
                     }
                 }
+                // v3.3.4 (E3, UID 1772/1784 – lažna GREŠKA KP7-PLATILAC: platilac je naveden, samo nije pročitan): GREŠKA pošiljaocu zasnovana na rubrici sa
+                // skena ide samo kada je rubrika pročitana preko API-ja ili pouzdano (≥ 0,90); inače je samo INTERNO, a list ide na ručnu proveru
+                if (k.Ocr && !(cim.PouzdanostStrane > 0 && cim.PouzdanostStrane < PragSkena))
+                    foreach (var n in rl.Nalazi.Where(n => n.Tezina == Tezina.Greska && !n.SamoInterno).ToList())
+                    {
+                        var rid = Regex.Match(n.Rubrika ?? "", @"^\d+[a-z]?").Value;
+                        if (rid.Length == 0 || cim.ApiRubrike.Contains(rid)) continue;
+                        var rub = RubrikaLista(cim, rid);
+                        if (rub == null || rub.Status == StatusRubrike.Prazno || rub.Pouzdanost >= 0.90) continue;
+                        if (string.Equals(n.Pravilo, "KP7-NIJE-PLATILAC", StringComparison.OrdinalIgnoreCase) && rub.Pouzdanost >= 0.80) continue;
+                        var procitano = !string.IsNullOrEmpty(n.Detalj) ? n.Detalj : n.Tekst;
+                        n.Tekst = (u.Engleski ? "Box " + rid + " is not reliably read on the scan (" : "Rubrika " + rid + " nije pouzdano pročitana na skenu (")
+                                  + rub.Pouzdanost.ToString("0.00") + (u.Engleski ? ", not confirmed by API) – check manually. Agent read: " : ", API je nije potvrdio) – proveriti ručno. Agent je pročitao: ") + procitano;
+                        n.Uputstvo = n.Tekst; n.Detalj = ""; n.Primer = ""; n.Dopuna = ""; n.Pogresno = ""; n.DopunaRedovi = null;
+                        n.Tezina = Tezina.Info; n.SamoInterno = true;
+                        rl.ZaRucnuProveru = true;
+                    }
                 rl.Nalazi = SpojiPoRubrici(rl.Nalazi);
                 // v3.1 (3.0.6 tačka 3.8): isti list u više kopija – nalazi su prijavljeni jednom
                 if (rl.IstiListKopija > 1)

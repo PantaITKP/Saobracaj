@@ -313,6 +313,8 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                 int okviri = 0; try { okviri = r.OkviriOtiska("58a"); } catch { }
                 // v3.3.3 (F1): boja strane – plavi/ljubičasti otisak u r58a
                 c.BojaR58a = r.BojaU("58a") is double b58 ? Math.Round(b58, 4) : -1;
+                // v3.3.4 (F5): otisak van okvira r58a se NE traži – u donjem desnom delu lista su žig stanice prijema (r61) i carinski žig (Lukavac02 bi
+                // dobio lažnu overu), a bled sivoplavi pečat KP iz UID 1784 ni tako nije prepoznat. Bez pečata nalazi ostaju upozorenja (bezbedna strana).
                 var (ps, pz) = Pecat58a(r.Rubrika("58a"), c.MastiloR58a, c.R62, okviri, c.BojaR58a);
                 c.PecatPrevoznika = ps; c.PecatZnak = pz;
             }

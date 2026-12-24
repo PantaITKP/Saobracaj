@@ -1905,7 +1905,11 @@ namespace Saobracaj.Agent.CimProvera.Pravila
             t = Regex.Replace(t, @"[ \t]{2,}", " ");
             // v3.1 (3.0.6 tačka 3.5, UID 013 „Platitelj u RS za KP 3212: Panšped doo“): hrvatski/bosanski „platitelj“, „platac“, češki/slovački
             // „plátce“, poljski „płatnik“ znače platioca – svode se na „platilac“ pre analize
-            t = Regex.Replace(t, @"(?<!\p{L})(?:platitelj\p{L}*|platac|platca|pl[áa]tce|p[łl]atnik\p{L}*|platnik)(?!\p{L})", "platilac", RegexOptions.IgnoreCase);
+            t = Regex.Replace(t, @"(?<!\p{L})(?:platitelj\p{L}*|platac|platca|pl[áa]tce|p[łl]atnik\p{L}*|platnik|pla[cč]nik\p{L}*)(?!\p{L})", "platilac", RegexOptions.IgnoreCase);
+            // v3.3.4 (F4, UID 1772 „16 Plačnik prevoza na RS je SŽ TP po ponudbi KP št. RC 10/2026“): „platilac (prevoza) na/u RS je X“ = platilac za Srbiju;
+            // „po ponudbi/ponudi KP …“ je broj ponude, ne deo naziva platioca
+            t = Regex.Replace(t, @"(?i)\s+po\s+ponud\p{L}*\s+", "; ponuda ");
+            t = Regex.Replace(t, @"(?<!\p{L})platilac\s+(?:prevoz\p{L}*\s+)?(?:na|u|in|for|za)\s+(?:RS|SRB|Srbiji|Srbija|Serbia|Serbien)\s+(?:je|is|ist|=)\s+", m => "platilac za SRB: ", RegexOptions.IgnoreCase);
             // „u RS / u SRB / in RS“ posle reči za platioca je deonica kroz Srbiju („Platitelj u RS za KP 3212: X“ → „platilac za SRB: X“)
             t = Regex.Replace(t, @"(?<!\p{L})platilac\s+(?:u|in|für|fur|for|za)\s+(RS|SRB|Srbiji|Srbija|Serbia|Serbien)\s+(?:za|for|für|fur)\s+KP\s*-?\s*" + Regex.Escape(kp.Uic) + @"\s*[:\-–]\s*",
                 m => "platilac za SRB: ", RegexOptions.IgnoreCase);
