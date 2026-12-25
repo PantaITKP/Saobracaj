@@ -27,6 +27,8 @@ namespace Saobracaj.Planiranje.TmpPlan
 
             foreach (LokomotivaPlana lok in plan.Lokomotive)
             {
+                ZadatakPlana njen = !lok.Iskljucena && !u.Lokomotive.Any(x => x.ID == lok.ID && x.Iskljucena) ? null : plan.Zadaci.FirstOrDefault(z => z.Lokomotive.Any(q => q.LokomotivaID == lok.ID));
+                if (njen != null) kr(njen, lok.ID, "isključena lokomotiva", lok.Oznaka + " je isključena iz plana, a ima zadatak.");
                 ZadatakPlana pre = null;
                 foreach (ZadatakPlana z in plan.Zadaci.Where(x => x.Lokomotive.Any(q => q.LokomotivaID == lok.ID)).OrderBy(x => x.Polazak).ThenBy(x => x.Dolazak))
                 {

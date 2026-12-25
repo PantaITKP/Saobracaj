@@ -54,6 +54,14 @@ namespace Saobracaj.Planiranje.TmpPlan
                     foreach (LokomotivaPlana x in plan.Lokomotive.Where(q => !uzete.Contains(q.ID) && q.StanicaID == lok.StanicaID && Redosled(q) == kljuc).OrderBy(q => q.Oznaka, StringComparer.Ordinal).ToList()) { grupa.Add(x); uzete.Add(x.ID); }
                 l.Add(Pasus(grupa));
             }
+            List<LokomotivaPlana> van = plan.Lokomotive.Where(x => x.Iskljucena && !uzete.Contains(x.ID)).OrderBy(x => x.Oznaka, StringComparer.Ordinal).ToList();
+            if (van.Count > 0)
+            {
+                var p = new PasusPlana { Lokomotive = van.Select(x => x.ID).ToList() };
+                Dodaj(p, "Isključene iz plana – ", null);
+                Dodaj(p, string.Join("; ", van.Select(x => x.Oznaka + " (" + x.Razlog.Substring(LokomotivaPlana.OznakaIskljucene.Length) + ")")) + ".", null);
+                l.Add(p);
+            }
             return l;
         }
 

@@ -2749,15 +2749,19 @@
     </Compile>
     <Compile Include="Planiranje\Forme\frmTmpJobsPlan.Grafika.cs">
       <DependentUpon>frmTmpJobsPlan.cs</DependentUpon>
+      <SubType>Form</SubType>
     </Compile>
     <Compile Include="Planiranje\Forme\frmTmpJobsPlan.Izmene.cs">
       <DependentUpon>frmTmpJobsPlan.cs</DependentUpon>
+      <SubType>Form</SubType>
     </Compile>
     <Compile Include="Planiranje\Forme\frmTmpJobsPlan.NoviIzgled.cs">
       <DependentUpon>frmTmpJobsPlan.cs</DependentUpon>
+      <SubType>Form</SubType>
     </Compile>
     <Compile Include="Planiranje\Forme\frmTmpJobsPlan.Prikaz.cs">
       <DependentUpon>frmTmpJobsPlan.cs</DependentUpon>
+      <SubType>Form</SubType>
     </Compile>
     <Compile Include="Planiranje\Forme\frmTmpJobs.cs">
       <SubType>Form</SubType>

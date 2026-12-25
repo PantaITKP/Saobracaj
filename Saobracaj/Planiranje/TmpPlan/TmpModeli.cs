@@ -151,11 +151,23 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal decimal? KmDoStanice;
         internal bool UPlanu = true;
         internal string Razlog;             // zašto ne ulazi u plan
+        internal bool ZauzetaCeoPeriod;     // servis ili namenska zauzetost duža od izabranog perioda
+        internal bool Iskljucena;           // korisnik ju je isključio iz plana, dok je neko ne vrati
         internal string Upozorenje;
         internal string Napomena;           // napomena korisnika na kraju pasusa
         internal List<Interval> Zauzece = new List<Interval>();
 
         internal LokomotivaPlana Kopija() { return (LokomotivaPlana)MemberwiseClone(); }
+
+        // U sačuvanom planu se isključenje prepoznaje po ovom početku razloga.
+        internal const string OznakaIskljucene = "isključena – ";
+
+        internal void Iskljuci(string ko, DateTime kada, string razlog)
+        {
+            UPlanu = false;
+            Iskljucena = true;
+            Razlog = OznakaIskljucene + ko + ", " + kada.ToString("dd.MM. HH:mm") + (string.IsNullOrWhiteSpace(razlog) ? "" : ", " + razlog.Trim());
+        }
 
         // 185681, „185 681“, 6460010 (sa kontrolnom cifrom) → „185.681“; u rečenici sa crticom.
         internal string Oznaka { get { return Zapis("."); } }
@@ -438,7 +450,7 @@ namespace Saobracaj.Planiranje.TmpPlan
     internal static class RazlogNeisplaniranog
     {
         internal const string Lokomotiva = "nema slobodne lokomotive", Rezi = "prevelik reži", Masa = "masa", Mreza = "nema puta pod mrežom",
-            Put = "nema puta", Podaci = "nedostaju podaci", Van24 = "van 24 h", Izostavljen = "izostavio korisnik", Masinovodja = "nema mašinovođe", Zatvor = "zatvorena pruga";
+            Put = "nema puta", Podaci = "nedostaju podaci", Van24 = "van 24 h", Izostavljen = "izostavio korisnik", Masinovodja = "nema mašinovođe", Zatvor = "zatvorena pruga", CekaMasinovodju = "čeka mašinovođu";
     }
 
     internal sealed class ProblemPlana
@@ -477,6 +489,7 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal DateTime Od;
         internal DateTime Do;
         internal int DanaUnazad = 15;
+        internal double PeriodH { get { return (Do - Od).TotalHours; } }
         internal string Status = "NACRT";
         internal string Kreirao;
         internal DateTime Kreirano;
@@ -544,7 +557,27 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal HashSet<int> MestaSmene = new HashSet<int>();
         internal OsobljeUlaz Osoblje;
         internal List<string> Napomene = new List<string>();
+        // Pročitani poslovi za najduži period; Prevozi su samo oni koji pripadaju izabranom periodu.
+        internal List<PosaoTmp> Poslovi = new List<PosaoTmp>();
+        internal int PoslednjihDana = 15;
+        internal const double NajkraciPeriodH = 1, NajduziPeriodH = 48;
         internal DateTime Kraj { get { return Sada.AddHours(Parametri.HorizontH); } }
+
+        // „Planiraj za“: u plan ulaze poslovi sa polaskom u periodu; ostalo je već pročitano za najduži period.
+        internal void PostaviPeriod(double sati)
+        {
+            Parametri.Vrednosti["HORIZONT_H"] = (decimal)Math.Max(NajkraciPeriodH, Math.Min(NajduziPeriodH, sati));
+            Prevozi = TmpPoslovi.Prevozi(Poslovi.Where(j => TmpPoslovi.UPeriodu(j, Sada.AddDays(-PoslednjihDana), Kraj)), Sada);
+            foreach (LokomotivaPlana l in Lokomotive)
+            {
+                if (l.ZauzetaCeoPeriod) { l.UPlanu = true; l.Razlog = null; l.ZauzetaCeoPeriod = false; }
+                Interval z = l.UPlanu ? l.Zauzece.FirstOrDefault(q => q.Od <= Sada && q.Do >= Kraj) : null;
+                if (z == null) continue;
+                l.UPlanu = false;
+                l.ZauzetaCeoPeriod = true;
+                l.Razlog = "zauzeta ceo period: " + z.Opis;
+            }
+        }
 
         internal bool Izuzet(PrevozPosla p, string vrsta = null)
         {
@@ -552,8 +585,29 @@ namespace Saobracaj.Planiranje.TmpPlan
         }
     }
 
+    internal enum GrupaSpiska { UPlanu, CekaMasinovodju, NijeUPlanu }
+
     internal static class TmpSpisak
     {
+        internal static string Naziv(GrupaSpiska g) { return g == GrupaSpiska.UPlanu ? "U planu" : g == GrupaSpiska.CekaMasinovodju ? "Čeka mašinovođu" : "Nije u planu"; }
+
+        // Posao bez mašinovođe na celom putu nije isplaniran, ni kad njegov task ostane u planu posle ručne izmene.
+        internal static GrupaSpiska Grupa(PlanTmp plan, PrevozPosla x)
+        {
+            if (plan == null) return GrupaSpiska.NijeUPlanu;
+            if (plan.Problemi.Any(p => p.Vrsta == VrstaProblema.Neisplaniran && p.Razlog == RazlogNeisplaniranog.CekaMasinovodju && p.JobID == x.JobID && (p.Grupa ?? 1) == x.Grupa)) return GrupaSpiska.CekaMasinovodju;
+            return plan.Zadaci.Any(z => z.Poslovi.Any(j => j.Kljuc == x.Kljuc)) ? GrupaSpiska.UPlanu : GrupaSpiska.NijeUPlanu;
+        }
+
+        // Spisak desno: poslovi u planu po prvom polasku, pa oni koji čekaju mašinovođu, pa ostali po starom redosledu.
+        internal static List<KeyValuePair<GrupaSpiska, List<PrevozPosla>>> Grupe(PlanTmp plan, IEnumerable<PrevozPosla> prevozi)
+        {
+            ILookup<GrupaSpiska, PrevozPosla> po = Poredak(prevozi).ToLookup(x => Grupa(plan, x));
+            Func<PrevozPosla, DateTime> prvi = x => plan.Zadaci.Where(z => z.Poslovi.Any(j => j.Kljuc == x.Kljuc)).Min(z => z.Polazak);
+            return new[] { GrupaSpiska.UPlanu, GrupaSpiska.CekaMasinovodju, GrupaSpiska.NijeUPlanu }
+                .Select(g => new KeyValuePair<GrupaSpiska, List<PrevozPosla>>(g, g == GrupaSpiska.UPlanu ? po[g].OrderBy(prvi).ToList() : po[g].ToList())).ToList();
+        }
+
         // Redosled u spisku: poslovi sa vremenom rastuće (najduže stoje prvi), pa poslovi bez vremena od najstarijeg upisa.
         internal static List<PrevozPosla> Poredak(IEnumerable<PrevozPosla> prevozi)
         {

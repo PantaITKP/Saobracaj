@@ -14,13 +14,13 @@ namespace Saobracaj.Planiranje.Podaci
     internal static class TmpPlanRepo
     {
         private const string Izmenjen = "Plan je u međuvremenu izmenjen sa drugog mesta. Učitati ga ponovo iz spiska verzija.";
-        private static readonly string[] Delovi = { "tmpPlanLokomotiva", "tmpPlanZadatak", "tmpPlanZadatakTrasa", "tmpPlanZadatakLok", "tmpPlanZadatakJob", "tmpPlanOsoblje", "tmpPlanProblem" };
+        private static readonly string[] Delovi = { "tmpPlanLokomotiva", "tmpPlanZadatak", "tmpPlanZadatakTrasa", "tmpPlanZadatakLok", "tmpPlanZadatakJob", "tmpPlanOsoblje", "tmpPlanProblem", "tmpPlanSpoj" };
 
         private static string Txt(DataRow r, string k) { return r.IsNull(k) ? null : Convert.ToString(r[k]).Trim(); }
 
         internal static bool ImaTabele()
         {
-            using (SqlConnection c = Db.Open()) return !Db.Table(c, null, "SELECT OBJECT_ID(N'planiranje.tmpPlanVremeVoznje2', N'U') AS a").Rows[0].IsNull("a");
+            using (SqlConnection c = Db.Open()) return !Db.Table(c, null, "SELECT CASE WHEN OBJECT_ID(N'planiranje.tmpPlanVremeVoznje2', N'U') IS NULL THEN NULL ELSE OBJECT_ID(N'planiranje.tmpPlanLokIskljucena', N'U') END AS a").Rows[0].IsNull("a");
         }
 
         // CheckConstraints je obavezan: bez njega upis traži pravo ALTER, koje nalog aplikacije nema.
@@ -56,12 +56,12 @@ namespace Saobracaj.Planiranje.Podaci
         internal static DataTable Verzije()
         {
             using (SqlConnection c = Db.Open())
-                return Db.Table(c, null, "SELECT TOP 200 ID, Verzija, Status, Kreirano, Kreirao, Isplanirano, Poslova FROM planiranje.tmpPlan ORDER BY Verzija DESC");
+                return Db.Table(c, null, "SELECT TOP 200 ID, Verzija, Status, Kreirano, Kreirao, Isplanirano, Poslova, DATEDIFF(minute, PeriodOd, PeriodDo) / 60 AS PeriodH FROM planiranje.tmpPlan ORDER BY Verzija DESC");
         }
 
         // Nov plan dobija sledeću verziju; postojeći nacrt se prepisuje uz proveru RowVer. Potvrđen plan se ne menja.
-        // Izuzeci (uklonjeno, izostavljeno) idu u istu transakciju, da se plan i izuzeci ne raziđu.
-        internal static void Sacuvaj(PlanTmp p, string dogadjaj, IEnumerable<IzuzetakPlana> uneti = null, IEnumerable<IzuzetakPlana> skinuti = null)
+        // Izuzeci (uklonjeno, izostavljeno) idu u istu transakciju, da se plan i izuzeci ne raziđu. Račun prekinut izmenom perioda ili lokomotive (odustani) ne ostavlja verziju.
+        internal static void Sacuvaj(PlanTmp p, string dogadjaj, IEnumerable<IzuzetakPlana> uneti = null, IEnumerable<IzuzetakPlana> skinuti = null, Func<bool> odustani = null)
         {
             using (SqlConnection c = Db.Open())
             using (SqlTransaction tx = c.BeginTransaction())
@@ -92,6 +92,7 @@ namespace Saobracaj.Planiranje.Podaci
                     foreach (IzuzetakPlana x in skinuti ?? new IzuzetakPlana[0]) PostaviIzuzetak(c, tx, x, false);
                     foreach (IzuzetakPlana x in uneti ?? new IzuzetakPlana[0]) PostaviIzuzetak(c, tx, x, true);
                     Dogadjaj(c, tx, id, p.ID == 0 ? "NAPRAVLJEN" : "IZMENA", dogadjaj);
+                    if (odustani != null && odustani()) throw new OperationCanceledException();
                     tx.Commit();
                     p.ID = id;
                     p.Verzija = Convert.ToInt32(g["Verzija"]);
@@ -166,7 +167,7 @@ namespace Saobracaj.Planiranje.Podaci
                     p.Lokomotive.Add(new LokomotivaPlana
                     {
                         ID = Convert.ToInt32(r["LokomotivaID"]), Broj = Txt(r, "Broj"), Serija = s == null ? null : s.Serija, Zauzece = s == null ? new List<Interval>() : s.Zauzece, StanicaID = PlanRepo.Ceo(r, "StanicaID"), IzvorPozicije = Txt(r, "IzvorPozicije"),
-                        VremePozicije = PlanRepo.Dat(r, "VremePozicije"), KmDoStanice = PlanRepo.Dec(r, "KmDoStanice"), UPlanu = up, Razlog = up ? null : Txt(r, "Razlog"), Upozorenje = up ? Txt(r, "Razlog") : null, Napomena = Txt(r, "Napomena")
+                        VremePozicije = PlanRepo.Dat(r, "VremePozicije"), KmDoStanice = PlanRepo.Dec(r, "KmDoStanice"), UPlanu = up, Iskljucena = !up && (Txt(r, "Razlog") ?? "").StartsWith(LokomotivaPlana.OznakaIskljucene), Razlog = up ? null : Txt(r, "Razlog"), Upozorenje = up ? Txt(r, "Razlog") : null, Napomena = Txt(r, "Napomena")
                     });
                 }
                 Dictionary<int, VezaMreze> veze = u.Kontekst.Veze.ToDictionary(v => v.ID);
@@ -283,6 +284,43 @@ namespace Saobracaj.Planiranje.Podaci
             {
                 Izvrsi(c, tx, "DELETE FROM planiranje.tmpPlanLokPozicija WHERE LokomotivaID = @l", "@l", lok);
                 Dogadjaj(c, tx, null, "POZICIJA", "Lokomotiva " + lok + ": vraćena na GPS");
+                tx.Commit();
+            }
+        }
+
+        // ---------- isključene lokomotive (OP_952) ----------
+
+        internal static void PrimeniIskljucene(UlazPlana u)
+        {
+            using (SqlConnection c = Db.Open())
+                foreach (DataRow r in Db.Table(c, null, "SELECT LokomotivaID, Razlog, Iskljucio, Iskljuceno FROM planiranje.tmpPlanLokIskljucena").Rows)
+                {
+                    LokomotivaPlana l = u.Lokomotive.FirstOrDefault(x => x.ID == Convert.ToInt32(r["LokomotivaID"]));
+                    if (l != null) l.Iskljuci(Txt(r, "Iskljucio"), Convert.ToDateTime(r["Iskljuceno"]), Txt(r, "Razlog"));
+                }
+        }
+
+        // Važi za sve naredne verzije dok je neko ne vrati; u OP_* i dbo se ništa ne menja.
+        internal static string IskljuciLokomotivu(int lok, string oznaka, string razlog)
+        {
+            using (SqlConnection c = Db.Open())
+            using (SqlTransaction tx = c.BeginTransaction())
+            {
+                Izvrsi(c, tx, "UPDATE planiranje.tmpPlanLokIskljucena SET Razlog = @r, Iskljucio = @k, Iskljuceno = GETDATE() WHERE LokomotivaID = @l; IF @@ROWCOUNT = 0 INSERT planiranje.tmpPlanLokIskljucena (LokomotivaID, Razlog, Iskljucio) VALUES (@l, @r, @k);",
+                    "@l", lok, "@r", string.IsNullOrWhiteSpace(razlog) ? null : Skrati(razlog.Trim(), 200), "@k", PlaniranjeDb.Korisnik);
+                Dogadjaj(c, tx, null, "LOK_ISKLJUCENA", "Lokomotiva " + oznaka + " isključena iz plana" + (string.IsNullOrWhiteSpace(razlog) ? "" : ": " + razlog.Trim()));
+                tx.Commit();
+            }
+            return PlaniranjeDb.Korisnik;
+        }
+
+        internal static void VratiLokomotivu(int lok, string oznaka)
+        {
+            using (SqlConnection c = Db.Open())
+            using (SqlTransaction tx = c.BeginTransaction())
+            {
+                Izvrsi(c, tx, "DELETE FROM planiranje.tmpPlanLokIskljucena WHERE LokomotivaID = @l", "@l", lok);
+                Dogadjaj(c, tx, null, "LOK_VRACENA", "Lokomotiva " + oznaka + " vraćena u plan");
                 tx.Commit();
             }
         }

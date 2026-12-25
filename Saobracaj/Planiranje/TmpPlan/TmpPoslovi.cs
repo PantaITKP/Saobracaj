@@ -29,6 +29,12 @@ namespace Saobracaj.Planiranje.TmpPlan
 
         private static bool Aktivna(string stanje) { return stanje == "STIGLA" || stanje == "NAJAVLJENO"; }
 
+        // Isti uslov kao pri čitanju iz baze: upisan u poslednjih N dana, ili sa vremenom u periodu plana.
+        internal static bool UPeriodu(PosaoTmp j, DateTime od, DateTime doV)
+        {
+            return j.Kreirano >= od || new[] { j.ETA1, j.ETA2, j.ETD }.Any(t => t >= od && t <= doV);
+        }
+
         internal static List<PrevozPosla> Prevozi(IEnumerable<PosaoTmp> poslovi, DateTime sada)
         {
             var l = new List<PrevozPosla>();
