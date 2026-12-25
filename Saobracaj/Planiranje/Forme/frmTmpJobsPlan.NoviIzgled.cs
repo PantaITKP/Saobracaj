@@ -1,0 +1,335 @@
+﻿using System;
+using System.Data;
+using System.Drawing;
+using System.Linq;
+using System.Windows.Forms;
+using Saobracaj.Tema;
+
+namespace Saobracaj.Planiranje.Forme
+{
+    // Raspored forme tmpJOBS: traka, stanje, pa tabovi. Izgled je kao JOBS (ista tema, tabele i dugmad).
+    public partial class frmTmpJobsPlan
+    {
+        private readonly ComboBox cboVerzija = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
+        private readonly NumericUpDown numDana = new NumericUpDown { Minimum = 1, Maximum = 120, Value = 15 };
+        private readonly TextBox txtTrazi = new TextBox();
+        private readonly Label lblStanje = new Label { Text = "", AutoEllipsis = true };
+        private readonly ProgressBar trakaNapretka = new ProgressBar { Visible = false };
+        private readonly CheckBox chkLevo = new CheckBox { Text = "Lokomotive i posao", Checked = true };
+        private readonly CheckBox chkVremena = new CheckBox { Text = "Prikaži vremena" };
+        private readonly CheckBox chkOsoblje = new CheckBox { Text = "Osoblje u tekstu", Checked = true };
+        private readonly TabControl tabovi = new TabControl { Dock = DockStyle.Fill };
+        private readonly TabPage stranaPlan = new TabPage("Plan"), stranaProblemi = new TabPage("Problemi");
+        private readonly DataGridView tabLok = SlobodnaTabela(), tabPoslovi = SlobodnaTabela(), tabProblemi = EkranOP.NovaTabela("RB", "Job", "Grupa", "Lok", "Red");
+        private readonly PregledTekstaPlana tekstPlana = new PregledTekstaPlana { Dock = DockStyle.Fill };
+        private readonly Label lblProblemi = new Label { Dock = DockStyle.Top };
+        private readonly ToolTip savet = new ToolTip { AutoPopDelay = 20000 };
+        private Button btnNapravi, btnPreracunaj, btnPonisti, btnPotvrdi, btnPrekini, btnZakljucaj, btnIzostavi;
+        private Button[] dugmadIzmena;
+        private SplitContainer podelaLevo, podelaDesno, podelaLok;
+        private UredjivacReda[] karticePosla;
+        private Panel panelKartica;
+        private ContextMenuStrip meniTaska, meniLok;
+
+        // Tabela koju forma puni red po red (redovi su izvedeni iz plana, bez izvora podataka).
+        private static DataGridView SlobodnaTabela()
+        {
+            var g = new DataGridView
+            {
+                AllowUserToAddRows = false, AllowUserToDeleteRows = false, AllowUserToResizeRows = false, ReadOnly = true, SelectionMode = DataGridViewSelectionMode.FullRowSelect, MultiSelect = false,
+                RowHeadersVisible = false, AutoGenerateColumns = false, Dock = DockStyle.Fill, ShowCellToolTips = true
+            };
+            ThemeApplier.StilTabele(g);
+            g.RowTemplate.Height = Theme.Dp(25);
+            typeof(DataGridView).GetProperty("DoubleBuffered", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).SetValue(g, true, null);
+            return g;
+        }
+
+        private static void Kolona(DataGridView g, string ime, string naslov, int sirina, bool puni = false)
+        {
+            var k = new DataGridViewTextBoxColumn { Name = ime, HeaderText = naslov, SortMode = DataGridViewColumnSortMode.NotSortable, Width = Theme.Dp(sirina), MinimumWidth = Theme.Dp(24) };
+            if (puni) { k.AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill; k.MinimumWidth = Theme.Dp(sirina); }
+            g.Columns.Add(k);
+        }
+
+        private static FlowLayoutPanel Traka(params Control[] stavke)
+        {
+            var t = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = true, Padding = new Padding(Theme.Dp(6), Theme.Dp(3), Theme.Dp(6), Theme.Dp(3)) };
+            foreach (Control c in stavke)
+            {
+                var b = c as Button;
+                if (b != null)
+                {
+                    ThemeApplier.StilDugmeta(b, Equals(b.Tag, "glavno"));
+                    b.Height = Theme.Dp(28);
+                    b.Width = TextRenderer.MeasureText(b.Text, Theme.Tekstualni(9f, true)).Width + Theme.Dp(20);
+                    b.Margin = new Padding(0, Theme.Dp(2), Theme.Dp(5), Theme.Dp(2));
+                }
+                else if (c is CheckBox)
+                {
+                    ThemeApplier.StilCheckBoxa((CheckBox)c);
+                    c.AutoSize = true;
+                    c.Margin = new Padding(Theme.Dp(4), Theme.Dp(6), Theme.Dp(8), 0);
+                }
+                else if (c is Label)
+                {
+                    c.AutoSize = true;
+                    c.ForeColor = Theme.TekstSporedni;
+                    c.Font = Theme.Tekstualni(9f);
+                    c.Margin = new Padding(Theme.Dp(6), Theme.Dp(8), Theme.Dp(4), 0);
+                }
+                else
+                {
+                    c.Font = Theme.Tekstualni(9.5f);
+                    c.Margin = new Padding(0, Theme.Dp(4), Theme.Dp(6), 0);
+                }
+                t.Controls.Add(c);
+            }
+            return t;
+        }
+
+        private static Control Odeljak(string naslov, Control vrh, Control sadrzaj)
+        {
+            var p = new Panel { Dock = DockStyle.Fill, Padding = new Padding(Theme.Dp(6), Theme.Dp(4), Theme.Dp(6), Theme.Dp(4)), BackColor = Color.White };
+            sadrzaj.Dock = DockStyle.Fill;
+            p.Controls.Add(sadrzaj);
+            if (vrh != null) { vrh.Dock = DockStyle.Top; p.Controls.Add(vrh); }
+            p.Controls.Add(new Label { Text = naslov, Dock = DockStyle.Top, Height = Theme.Dp(22), Font = Theme.Tekstualni(10f, true), ForeColor = Theme.Tekst });
+            return p;
+        }
+
+        private static Button Dugme(string tekst, Action klik, bool glavno = false)
+        {
+            Button b = EkranOP.Dugme(tekst, (s, e) => klik());
+            if (glavno) b.Tag = "glavno";
+            return b;
+        }
+
+        private static SplitContainer Podela(Orientation o)
+        {
+            var p = new SplitContainer { Dock = DockStyle.Fill, Orientation = o, SplitterWidth = Theme.Dp(6), BackColor = Theme.Pozadina2 };
+            p.Panel1.BackColor = p.Panel2.BackColor = Color.White;
+            return p;
+        }
+
+        private static void Postavi(SplitContainer s, int mesto)
+        {
+            int ukupno = s.Orientation == Orientation.Vertical ? s.Width : s.Height;
+            if (ukupno > s.Panel1MinSize + s.Panel2MinSize + s.SplitterWidth) s.SplitterDistance = Math.Max(s.Panel1MinSize, Math.Min(ukupno - s.Panel2MinSize - s.SplitterWidth, mesto));
+        }
+
+        private void PrimeniNoviIzgled()
+        {
+            var izgled = new IzgledForme(this, "Transport / Planiranje", "tmpJOBS", null);
+
+            btnNapravi = Dugme("Napravi plan", () => { var _ = NapraviPlan(); }, true);
+            btnPreracunaj = Dugme("Preračunaj", () => { var _ = Preracunaj(); });
+            btnPonisti = Dugme("Poništi izmenu", () => { var _ = PonistiIzmenu(); });
+            btnPotvrdi = Dugme("Potvrdi plan", () => { var _ = Potvrdi(); });
+            btnPrekini = Dugme("Prekini", () => { prekid = true; lblStanje.Text = "Prekidanje…"; });
+            cboVerzija.Width = Theme.Dp(220);
+            numDana.Width = Theme.Dp(52);
+            txtTrazi.Width = Theme.Dp(130);
+            savet.SetToolTip(btnNapravi, "Nova verzija plana iz trenutnih poslova; zaključani i ručni taskovi ostaju.");
+            savet.SetToolTip(btnPreracunaj, "Isti taskovi, sveži podaci: vremena, osoblje i provere ponovo.");
+            savet.SetToolTip(txtTrazi, "ID posla, stanica, serija kola ili lokomotiva");
+            FlowLayoutPanel traka = Traka(btnNapravi, btnPreracunaj, btnPonisti, cboVerzija, btnPotvrdi, Dugme("Kopiraj tekst", KopirajTekst), Dugme("Štampa / PDF", Stampaj),
+                new Label { Text = "Poslovi, dana unazad" }, numDana, new Label { Text = "Traži" }, txtTrazi);
+
+            var stanje = new Panel { Dock = DockStyle.Top, Height = Theme.Dp(30), Padding = new Padding(Theme.Dp(8), Theme.Dp(2), Theme.Dp(8), Theme.Dp(2)) };
+            lblStanje.Dock = DockStyle.Fill;
+            lblStanje.TextAlign = ContentAlignment.MiddleLeft;
+            lblStanje.Font = Theme.Tekstualni(9.5f);
+            lblStanje.ForeColor = Theme.Tekst;
+            trakaNapretka.Dock = DockStyle.Right;
+            trakaNapretka.Width = Theme.Dp(220);
+            ThemeApplier.StilDugmeta(btnPrekini, false);
+            btnPrekini.Dock = DockStyle.Right;
+            btnPrekini.Width = Theme.Dp(80);
+            btnPrekini.Visible = false;
+            stanje.Controls.Add(lblStanje);
+            stanje.Controls.Add(trakaNapretka);
+            stanje.Controls.Add(btnPrekini);
+
+            NapraviTabPlan();
+            NapraviTabProblemi();
+            NapraviTaboveGrafike();
+            tabovi.TabPages.AddRange(new[] { stranaPlan, stranaMapa, stranaGantLok, stranaGantOsoblje, stranaProblemi });
+            foreach (TabPage t in tabovi.TabPages) t.BackColor = Color.White;
+            ThemeApplier.TabeviNovogIzgleda(tabovi);
+
+            numDana.ValueChanged += (s, e) => lblStanje.Text = "Nov period poslova važi od sledećeg „Napravi plan“.";
+            cboVerzija.SelectionChangeCommitted += (s, e) => BeginInvoke(new Action(() => { var _ = PrikaziVerziju(); }));
+            var kasni = new Timer { Interval = 300 };
+            kasni.Tick += (s, e) => { kasni.Stop(); PrikaziTekst(); PrikaziPoslove(); };
+            txtTrazi.TextChanged += (s, e) => { kasni.Stop(); kasni.Start(); };
+            Disposed += (s, e) => { prekid = true; kasni.Dispose(); };
+
+            var okvir = new Panel();
+            okvir.Controls.Add(tabovi);
+            okvir.Controls.Add(stanje);
+            okvir.Controls.Add(traka);
+            Load += (s, e) => { var _ = Otvori(); };
+            izgled.Zavrsi(okvir, 1500, 900);
+            izgled.PrikaziDelove(false, true, 0);
+            OsveziDugmad();
+        }
+
+        private void NapraviTabPlan()
+        {
+            // Levo: lokomotive i podaci izabranog posla.
+            Kolona(tabLok, "Lok", "Lokomotiva", 84);
+            Kolona(tabLok, "Serija", "Serija", 54);
+            Kolona(tabLok, "Vuca", "Vuča", 48);
+            Kolona(tabLok, "Stanica", "Stanica", 80, true);
+            Kolona(tabLok, "Izvor", "Izvor", 108);
+            Kolona(tabLok, "UPlanu", "U planu", 58);
+            meniLok = new ContextMenuStrip();
+            meniLok.Items.Add("Upiši trenutnu stanicu…", null, (s, e) => PostaviPoziciju());
+            meniLok.Items.Add("Vrati na GPS", null, (s, e) => VratiNaGps());
+            meniLok.Items.Add("Napomena na kraju pasusa…", null, (s, e) => NapomenaLokomotive());
+            tabLok.ContextMenuStrip = meniLok;
+            tabLok.CellMouseDown += IzaberiDesnim;
+            tabLok.SelectionChanged += (s, e) => { if (!biranje && tabLok.CurrentRow != null && tabLok.CurrentRow.Tag != null) Izaberi(null, (int)tabLok.CurrentRow.Tag, null); };
+            tabLok.CellDoubleClick += (s, e) => { if (e.RowIndex >= 0) PostaviPoziciju(); };
+
+            Func<string, UredjivacReda> kartica = n => new UredjivacReda(n);
+            karticePosla = new[]
+            {
+                kartica("Opšti podaci").Prikaz("ID", "Šifra").Prikaz("Referenca", "Referenca").Prikaz("Platilac", "Platilac").Prikaz("Organizator", "Organizator").Prikaz("VrstaPosla", "Vrsta posla").Prikaz("Status", "Status").Prikaz("Stanje", "Stanje grupa 1 / 2").Prikaz("ETD", "ETD")
+                    .Prikaz("Otpravna", "Otpravna").Prikaz("Uputna", "Uputna").Prikaz("PreuzimaOd", "Preuzima od").Prikaz("PredajeOperateru", "Predaje operateru").Prikaz("Stanica1", "Stanica 1").Prikaz("Stanica2", "Stanica 2").Prikaz("Stanica3", "Stanica 3"),
+                KarticaPravca(1), KarticaPravca(2),
+                kartica("Napomena").Tekst("Napomena", "Napomena", true, Theme.Dp(70))
+            };
+            ((TextBox)karticePosla[3].Polje("Napomena")).ReadOnly = true;
+            ((TextBox)karticePosla[3].Polje("Napomena")).ScrollBars = ScrollBars.Vertical;
+            panelKartica = new Panel { AutoScroll = true, BackColor = Theme.Pozadina };
+            foreach (UredjivacReda k in karticePosla) { k.Kartica.MinSirinaKolone = Theme.Dp(120); panelKartica.Controls.Add(k.Kartica); }
+            panelKartica.Resize += (s, e) => RasporediKartice();
+
+            podelaLok = Podela(Orientation.Horizontal);
+            podelaLok.Panel1.Controls.Add(Odeljak("Lokomotive", Traka(Dugme("Upiši stanicu…", PostaviPoziciju), Dugme("Vrati na GPS", VratiNaGps)), tabLok));
+            podelaLok.Panel2.Controls.Add(Odeljak("Posao", Traka(Dugme("Otvori u CIM poslovima", OtvoriCim)), panelKartica));
+
+            // Sredina: tekst plana.
+            foreach (CheckBox c in new[] { chkVremena, chkOsoblje }) c.CheckedChanged += (s, e) => PrikaziTekst();
+            chkLevo.CheckedChanged += (s, e) => podelaLevo.Panel1Collapsed = !chkLevo.Checked;
+            tekstPlana.OpisZadatka = OpisZadatka;
+            tekstPlana.Izabrano += (rb, lok) => Izaberi(rb, lok, null);
+            tekstPlana.DesniKlik += (rb, lok, p) => meniTaska.Show(p);
+
+            // Desno: poslovi sa taskovima.
+            Kolona(tabPoslovi, "Znak", "", 30);
+            Kolona(tabPoslovi, "ID", "ID", 66);
+            Kolona(tabPoslovi, "Kola", "Kola", 84);
+            Kolona(tabPoslovi, "Relacija", "Relacija", 120, true);
+            Kolona(tabPoslovi, "Bruto", "Bruto t", 58);
+            Kolona(tabPoslovi, "Vreme", "Vreme", 92);
+            Kolona(tabPoslovi, "Stoji", "Stoji", 70);
+            Kolona(tabPoslovi, "Stanje", "Stanje", 116);
+            tabPoslovi.CellMouseDown += IzaberiDesnim;
+            tabPoslovi.CellClick += (s, e) => { if (e.RowIndex >= 0 && e.ColumnIndex == 0) Razvij(tabPoslovi.Rows[e.RowIndex].Tag as RedPosla); };
+            tabPoslovi.CellDoubleClick += (s, e) =>
+            {
+                RedPosla r = e.RowIndex < 0 ? null : tabPoslovi.Rows[e.RowIndex].Tag as RedPosla;
+                if (r == null || e.ColumnIndex == 0) return;
+                if (r.RB.HasValue) IzmeniTask(); else Razvij(r);
+            };
+            tabPoslovi.SelectionChanged += (s, e) =>
+            {
+                RedPosla r = biranje || tabPoslovi.CurrentRow == null ? null : tabPoslovi.CurrentRow.Tag as RedPosla;
+                if (r != null) Izaberi(r.RB, r.Lok, r.Prevoz);
+            };
+
+            btnZakljucaj = Dugme("Zaključaj", ZakljucajTask);
+            btnIzostavi = Dugme("Izostavi posao", IzostaviPosao);
+            dugmadIzmena = new[] { Dugme("Dodaj task…", DodajTask), Dugme("Izmeni…", IzmeniTask), Dugme("Ukloni", UkloniTask), btnZakljucaj, btnIzostavi };
+            meniTaska = new ContextMenuStrip();
+            meniTaska.Items.Add("Izmeni task…", null, (s, e) => IzmeniTask());
+            meniTaska.Items.Add("Ukloni task", null, (s, e) => UkloniTask());
+            ToolStripItem zakljucaj = meniTaska.Items.Add("Zaključaj task", null, (s, e) => ZakljucajTask());
+            meniTaska.Items.Add("Dodaj task…", null, (s, e) => DodajTask());
+            meniTaska.Items.Add(new ToolStripSeparator());
+            ToolStripItem izostavi = meniTaska.Items.Add("Izostavi posao iz plana", null, (s, e) => IzostaviPosao());
+            meniTaska.Items.Add("Otvori u CIM poslovima", null, (s, e) => OtvoriCim());
+            meniTaska.Items.Add(new ToolStripSeparator());
+            meniTaska.Items.Add("Napomena lokomotive na kraju pasusa…", null, (s, e) => NapomenaLokomotive());
+            meniTaska.Items.Add("Ispravi naziv stanice u tekstu…", null, (s, e) => IspraviGenitiv());
+            meniTaska.Opening += (s, e) => { zakljucaj.Text = btnZakljucaj.Text + " task"; izostavi.Text = btnIzostavi.Text; };
+            tabPoslovi.ContextMenuStrip = meniTaska;
+
+            podelaDesno = Podela(Orientation.Vertical);
+            podelaDesno.Panel1.Controls.Add(Odeljak("Predlog plana", Traka(chkLevo, chkVremena, chkOsoblje), tekstPlana));
+            podelaDesno.Panel2.Controls.Add(Odeljak("Poslovi", Traka(dugmadIzmena), tabPoslovi));
+            podelaLevo = Podela(Orientation.Vertical);
+            podelaLevo.Panel1.Controls.Add(podelaLok);
+            podelaLevo.Panel2.Controls.Add(podelaDesno);
+            stranaPlan.Controls.Add(podelaLevo);
+
+            // Levi deo se na užem ekranu (1366) otvara po potrebi, da tekst i poslovi ostanu čitljivi.
+            int sirina = 0;
+            stranaPlan.Resize += (s, e) =>
+            {
+                if (stranaPlan.Width == sirina || stranaPlan.Width < Theme.Dp(600)) return;
+                bool prvi = sirina == 0;
+                sirina = stranaPlan.Width;
+                if (prvi && sirina < Theme.Dp(1450)) chkLevo.Checked = false;
+                podelaLevo.Panel1Collapsed = !chkLevo.Checked;
+                RasporediPodele();
+            };
+            podelaLevo.VisibleChanged += (s, e) => RasporediPodele();
+            chkLevo.CheckedChanged += (s, e) => RasporediPodele();
+        }
+
+        private void RasporediPodele()
+        {
+            if (stranaPlan.Width < Theme.Dp(600)) return;
+            Postavi(podelaLevo, Math.Min(Theme.Dp(466), stranaPlan.Width * 25 / 100));
+            Postavi(podelaDesno, podelaDesno.Width - Math.Max(Theme.Dp(664), podelaDesno.Width * 45 / 100));
+            Postavi(podelaLok, podelaLok.Height * 48 / 100);
+        }
+
+        private static UredjivacReda KarticaPravca(int g)
+        {
+            return new UredjivacReda("Podaci o robi · pravac " + g).Prikaz("NHM" + g, "NHM").Prikaz("SerijaKola" + g, "Serija kola").Prikaz("BrojKola" + g, "Broj kola").Prikaz("Duzina" + g, "Dužina (m)").Prikaz("Bruto" + g, "Bruto (t)").Prikaz("Neto" + g, "Neto (t)")
+                .Prikaz("RIDBroj" + g, "RID broj").Prikaz("OMBroj" + g, "OM broj").Prikaz("ETA" + g, "ETA").Prikaz("UtovarnoMesto" + g, "Utovarno mesto");
+        }
+
+        private void RasporediKartice()
+        {
+            int sirina = panelKartica.ClientSize.Width, y = panelKartica.AutoScrollPosition.Y;
+            if (sirina < Theme.Dp(120)) return;
+            foreach (UredjivacReda k in karticePosla)
+            {
+                int h = k.Kartica.Rasporedi(sirina);
+                k.Kartica.SetBounds(0, y, sirina, h);
+                y += h + Theme.Dp(6);
+            }
+        }
+
+        // Desni klik prvo bira red, pa se meni odnosi na njega.
+        private static void IzaberiDesnim(object s, DataGridViewCellMouseEventArgs e)
+        {
+            var g = (DataGridView)s;
+            if (e.Button == MouseButtons.Right && e.RowIndex >= 0 && g.Rows[e.RowIndex].Tag != null) g.CurrentCell = g.Rows[e.RowIndex].Cells[Math.Max(1, e.ColumnIndex)];
+        }
+
+        private void NapraviTabProblemi()
+        {
+            lblProblemi.Height = Theme.Dp(24);
+            lblProblemi.ForeColor = Theme.TekstSporedni;
+            stranaProblemi.Controls.Add(Odeljak("Problemi: šta nije isplanirano ili traži pažnju (dvoklik vodi na mesto u planu)", lblProblemi, tabProblemi));
+            tabProblemi.DataBindingComplete += (s, e) =>
+            {
+                tabProblemi.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.None;
+                foreach (var k in new[] { Tuple.Create("Vrsta", 130), Tuple.Create("Razlog", 190), Tuple.Create("Posao", 80), Tuple.Create("Relacija", 230), Tuple.Create("Lokomotiva", 90) })
+                    if (tabProblemi.Columns.Contains(k.Item1)) tabProblemi.Columns[k.Item1].Width = Theme.Dp(k.Item2);
+                if (!tabProblemi.Columns.Contains("Opis")) return;
+                tabProblemi.Columns["Opis"].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
+                tabProblemi.Columns["Opis"].DefaultCellStyle.WrapMode = DataGridViewTriState.True;
+                tabProblemi.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.DisplayedCells;
+            };
+            tabProblemi.CellDoubleClick += (s, e) => { if (e.RowIndex >= 0) IdiNaProblem(EkranOP.Izabran(tabProblemi)); };
+        }
+    }
+}

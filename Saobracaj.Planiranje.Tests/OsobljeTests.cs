@@ -241,6 +241,35 @@ namespace Saobracaj.Planiranje.Tests
             Assert.AreEqual(Posada(p, 1)[0].DeSifra, Posada(p, 2)[0].DeSifra, Svet.Opis(p));
         }
 
+        // Nalaz sa pravih podataka: pregled u 10:12 dodeljen je pre nego što je vozovođi upisana pauza do 10:15.
+        [TestMethod]
+        public void Pauza_posade_ne_prelazi_u_vec_dodeljen_pregled()
+        {
+            Svet w = Mreza();
+            w.Lok(101, Svet.Serija(1, true, 2000), 3);
+            w.Posao(2, 3, 4);
+            OsobljeUlaz o = w.Osoblje();
+            foreach (string v in new[] { RadnaMestaTaska.PrijemUn, RadnaMestaTaska.PrijemGr, RadnaMestaTaska.PredajaGr, RadnaMestaTaska.Tranzit })
+            {
+                o.Pravila.Pravila.Add(new PraviloMesta { VrstaTaska = v, Uloga = PonudaOsoblja.UlogaVozovodja, RB = 2 });
+                o.Pravila.Pravila.Add(new PraviloMesta { VrstaTaska = v, Uloga = PonudaOsoblja.UlogaPredaja, Termin = RadnaMestaTaska.PosleDolaska, TrajanjeMin = 60, RB = 3 });
+            }
+            RadnikTmp r = w.Masinovodja(30, 4); r.Osoba.Masinovodja = false; r.Osoba.Vozovodja = r.Osoba.Pregledac = true;
+            TmpPlaner pl = w.Planer();
+            PlanTmp p = pl.Napravi();
+            ZadatakPlana dug = Svet.Vozovi(p, 1)[0], kratak = Svet.Vozovi(p, 2)[0];
+            // Dugi voz kreće prvi iz mesta u koje radnik ne stiže, a stiže usred pauze kratkog.
+            dug.Polazak = Svet.Sada; dug.Dolazak = Svet.Sada.AddMinutes(180);
+            kratak.Polazak = Svet.Sada.AddMinutes(100); kratak.Dolazak = Svet.Sada.AddMinutes(170); kratak.PauzaMin = 30;
+            o.Kontekst.Odsustva.Clear();
+            r.Od = Svet.Sada.AddMinutes(30);
+            new TmpOsoblje(w.U, pl.Mreza).Dodeli(p);
+            MestoOsoblja vozi = p.Osoblje.Single(m => m.DeSifra == 30 && m.Uloga == PonudaOsoblja.UlogaVozovodja), pregled = p.Osoblje.First(m => m.DeSifra == 30 && m.Uloga == PonudaOsoblja.UlogaPredaja);
+            Assert.AreEqual(kratak.RB, vozi.ZadatakRB);
+            Assert.AreEqual(dug.Dolazak, pregled.Od);
+            Assert.AreEqual(pregled.Od, vozi.Do);
+        }
+
         [TestMethod]
         public void Ostale_uloge_po_pravilima()
         {

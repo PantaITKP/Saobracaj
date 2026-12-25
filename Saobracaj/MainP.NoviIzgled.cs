@@ -180,6 +180,15 @@ namespace Saobracaj
                 if (forma.Pravo) OtvoriUnutar(forma); else forma.Dispose();
             };
             toolStripExOPPlaniranje.Items.Insert(0, dugme);
+
+            // tmpJOBS: predlog operativnog plana za 24 h iz poslova agenta (docs/TMPJOBS_PLAN.md).
+            var plan = new ToolStripButton("tmpJOBS") { DisplayStyle = ToolStripItemDisplayStyle.Text, Name = "tsbTmpJobsPlan" };
+            plan.Click += (s, e) =>
+            {
+                var forma = new Saobracaj.Planiranje.Forme.frmTmpJobsPlan();
+                if (forma.Pravo) OtvoriUnutar(forma); else forma.Dispose();
+            };
+            toolStripExOPPlaniranje.Items.Insert(1, plan);
         }
 
         // Transport, nova grupa „Ponude“ odmah posle Planiranja (meni ređa grupe po Left): ponude kupcima i cenovnik.

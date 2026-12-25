@@ -123,6 +123,8 @@ namespace Saobracaj.Planiranje.TmpPlan
             return l;
         }
 
+        private Rad Sledeci(int deSifra, DateTime od) { return RadOsobe(deSifra).Where(x => x.Od >= od).OrderBy(x => x.Od).FirstOrDefault(); }
+
         // Kraj smene kad radnik počne u trenutku t: redovnom iz turnusa, a dežurnom i na poziv najduže MAX_RAD_POZIV_H od prvog zadatka.
         private DateTime KrajSmene(RadnikTmp r, DateTime t)
         {
@@ -228,6 +230,11 @@ namespace Saobracaj.Planiranje.TmpPlan
             plan = zaPlan;
             // Ručno izabrana osoba ostaje na svom mestu.
             var rucni = plan.Osoblje.Where(x => x.Izvor == IzvorOsobe.Rucno).ToList();
+            foreach (ZadatakPlana z in plan.Zadaci.Where(x => x.RucnoOsoblje != null))
+            {
+                foreach (MestoOsoblja r in z.RucnoOsoblje.Select(x => x.Kopija())) { r.ZadatakRB = z.RB; rucni.Add(r); }
+                z.RucnoOsoblje = null;
+            }
             plan.Osoblje.Clear();
             plan.Problemi.RemoveAll(x => x.Vrsta == VrstaProblema.Osoblje);
             rad.Clear();
@@ -360,7 +367,10 @@ namespace Saobracaj.Planiranje.TmpPlan
                 if (c.SmenaDo >= z.Dolazak)
                 {
                     MestoOsoblja r = Red(z, lok, uloga, c, t, z.Kraj < c.SmenaDo ? z.Kraj : c.SmenaDo, st, z.DoID);
-                    if (r.Do < z.Dolazak) r.Do = z.Dolazak;
+                    // Pauza ne prelazi u posao koji je osobi već dodeljen (pregled posle voza koji je krenuo ranije); u drugoj stanici rad se završava dolaskom.
+                    Rad sledeci = Sledeci(c.R.Osoba.DeSifra, z.Dolazak);
+                    if (sledeci != null && sledeci.Od < r.Do) r.Do = sledeci.Od;
+                    if (r.Do < z.Dolazak || (sledeci != null && sledeci.StanicaOd != z.DoID)) r.Do = z.Dolazak;
                     Upisi(r, c.R);
                     if (nov && prethodni != null) menja[r] = prethodni;
                     poslednji[kljuc] = r;
@@ -410,6 +420,8 @@ namespace Saobracaj.Planiranje.TmpPlan
             Rad pre = RadOsobe(sifra).Where(x => x.Od <= t).OrderByDescending(x => x.Od).FirstOrDefault();
             int st = mesto == 0 ? z.OdID : z.Prolasci()[mesto].Key;
             if (pre != null && (pre.Do > t || !Stize(pre.StanicaDo, st, pre.Do, t))) return false;
+            Rad posle = Sledeci(sifra, doV);
+            if (posle != null && doV == z.Dolazak && !Stize(z.DoID, posle.StanicaOd, doV, posle.Od)) return false;
             return s == null || Nezna(c.R.Osoba, s, z.Deonice, mesto, t) == null;
         }
 

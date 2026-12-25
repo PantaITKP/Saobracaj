@@ -737,7 +737,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                         if (voz.Delovi.Any(d => !Odgovara(d, voz.MasaT + x.Serija.MasaT, duzina))) continue;
                         if (pr[j].Value > rok && !Pomeri(zadaci, rez, sledeci, pr[j].Value, voz)) continue;
                         zadaci.Remove(rez);
-                        ZadatakPlana deo = Iseci(zadaci, voz, i, j);
+                        ZadatakPlana deo = Iseci(zadaci, voz, i, j, voz.MasaT + x.Serija.MasaT, duzina);
                         deo.Lokomotive.Add(new LokNaZadatku { LokomotivaID = lok, Uloga = UlogaLok.PreveziSe });
                         deo.MasaT += x.Serija.MasaT;
                         deo.DuzinaM = duzina;
@@ -787,19 +787,19 @@ namespace Saobracaj.Planiranje.TmpPlan
             return t == null || ((!t.MaxMasaT.HasValue || !masa.HasValue || masa <= t.MaxMasaT) && (!t.MaxDuzinaM.HasValue || !duzina.HasValue || duzina <= t.MaxDuzinaM));
         }
 
-        private readonly Dictionary<ValueTuple<List<DeonicaRute>, int, int>, Tuple<List<DeonicaRute>, List<DeoPuta>>> isecci = new Dictionary<ValueTuple<List<DeonicaRute>, int, int>, Tuple<List<DeonicaRute>, List<DeoPuta>>>();
+        private readonly Dictionary<ValueTuple<List<DeonicaRute>, int, int, decimal?, decimal?>, Tuple<List<DeonicaRute>, List<DeoPuta>>> isecci = new Dictionary<ValueTuple<List<DeonicaRute>, int, int, decimal?, decimal?>, Tuple<List<DeonicaRute>, List<DeoPuta>>>();
 
-        private Tuple<List<DeonicaRute>, List<DeoPuta>> IsecakRute(ZadatakPlana voz, int i, int j)
+        private Tuple<List<DeonicaRute>, List<DeoPuta>> IsecakRute(ZadatakPlana voz, int i, int j, decimal? masa, decimal? duzina)
         {
             Tuple<List<DeonicaRute>, List<DeoPuta>> t;
-            var kljuc = ValueTuple.Create(voz.Deonice, i, j);
+            var kljuc = ValueTuple.Create(voz.Deonice, i, j, masa, duzina);
             if (isecci.TryGetValue(kljuc, out t)) return t;
             List<DeonicaRute> d = voz.Deonice.Skip(i).Take(j - i).ToList();
-            return isecci[kljuc] = Tuple.Create(d, mreza.Delovi(d, voz.MasaT, voz.DuzinaM));
+            return isecci[kljuc] = Tuple.Create(d, mreza.Delovi(d, masa, duzina));
         }
 
-        // Voz se deli na delove pre, sa i posle prevoza lokomotive; vraća srednji deo.
-        private ZadatakPlana Iseci(List<ZadatakPlana> zadaci, ZadatakPlana voz, int i, int j)
+        // Voz se deli na delove pre, sa i posle prevoza lokomotive; vraća srednji deo. Masa i dužina su za srednji deo, pa se i njegove trase biraju po njima.
+        private ZadatakPlana Iseci(List<ZadatakPlana> zadaci, ZadatakPlana voz, int i, int j, decimal? masa, decimal? duzina)
         {
             int n = voz.Deonice.Count;
             if (i == 0 && j == n) return voz;
@@ -813,7 +813,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 z.DoID = pr[g.Item2].Key;
                 z.Polazak = pr[g.Item1].Value;
                 z.Dolazak = pr[g.Item2].Value;
-                Tuple<List<DeonicaRute>, List<DeoPuta>> isecak = IsecakRute(voz, g.Item1, g.Item2);
+                Tuple<List<DeonicaRute>, List<DeoPuta>> isecak = g.Item1 == i ? IsecakRute(voz, i, j, masa, duzina) : IsecakRute(voz, g.Item1, g.Item2, voz.MasaT, voz.DuzinaM);
                 z.Deonice = isecak.Item1;
                 z.Km = z.Deonice.Sum(d => d.Km);
                 z.KmNajkrace = mreza.Km(z.OdID, z.DoID);

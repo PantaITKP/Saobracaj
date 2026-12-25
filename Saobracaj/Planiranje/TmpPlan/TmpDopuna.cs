@@ -119,9 +119,9 @@ namespace Saobracaj.Planiranje.TmpPlan
         }
 
         // „postavku 14 Ea tov. (ID 9226) na IK „Naziv““ / „izvlačenje … sa IK „Naziv““.
-        internal static string OpisManevre(string radnja, PrevozPosla x)
+        internal static string OpisManevre(string radnja, PrevozPosla x, string kolosek = null)
         {
-            string ik = (x.UtovarnoMesto ?? "").Trim();
+            string ik = (kolosek ?? x.UtovarnoMesto ?? "").Trim();
             foreach (string pre in new[] { "Industrijski kolosek", "Ind. kolosek", "Ind.Kolosek", "ind.kol.", "ind. kol.", "IK" })
                 if (ik.StartsWith(pre, StringComparison.OrdinalIgnoreCase)) { ik = ik.Substring(pre.Length).Trim(' ', '„', '“', '"'); break; }
             return radnja + " " + TmpTekst.OpisKola(new[] { TmpAlgoritam.NaZadatku(x) }) + (ik.Length == 0 ? "" : (radnja.StartsWith("izvl") ? " sa" : " na") + " IK „" + ik + "“");

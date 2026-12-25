@@ -60,7 +60,8 @@ namespace Saobracaj.Planiranje.Podaci
         }
 
         // Nov plan dobija sledeću verziju; postojeći nacrt se prepisuje uz proveru RowVer. Potvrđen plan se ne menja.
-        internal static void Sacuvaj(PlanTmp p, string dogadjaj)
+        // Izuzeci (uklonjeno, izostavljeno) idu u istu transakciju, da se plan i izuzeci ne raziđu.
+        internal static void Sacuvaj(PlanTmp p, string dogadjaj, IEnumerable<IzuzetakPlana> uneti = null, IEnumerable<IzuzetakPlana> skinuti = null)
         {
             using (SqlConnection c = Db.Open())
             using (SqlTransaction tx = c.BeginTransaction())
@@ -88,6 +89,8 @@ namespace Saobracaj.Planiranje.Podaci
                     id = Convert.ToInt32(g["ID"]);
                     if (p.ID != 0) foreach (string x in Delovi) Izvrsi(c, tx, "DELETE FROM planiranje." + x + " WHERE PlanID = @id", "@id", id);
                     UpisiDelove(c, tx, id, p);
+                    foreach (IzuzetakPlana x in skinuti ?? new IzuzetakPlana[0]) PostaviIzuzetak(c, tx, x, false);
+                    foreach (IzuzetakPlana x in uneti ?? new IzuzetakPlana[0]) PostaviIzuzetak(c, tx, x, true);
                     Dogadjaj(c, tx, id, p.ID == 0 ? "NAPRAVLJEN" : "IZMENA", dogadjaj);
                     tx.Commit();
                     p.ID = id;
@@ -241,6 +244,24 @@ namespace Saobracaj.Planiranje.Podaci
             using (SqlConnection c = Db.Open()) return Db.Table(c, null, "SELECT Vreme, Korisnik, Vrsta, Opis FROM planiranje.tmpPlanDogadjaj WHERE PlanID = @id ORDER BY ID DESC", "@id", plan);
         }
 
+        // ---------- podaci posla za prikaz (samo čitanje) ----------
+
+        internal static DataRow PosaoZaPrikaz(int id)
+        {
+            using (SqlConnection c = Db.Open())
+            {
+                DataTable t = Db.Table(c, null, "SELECT j.ID, RTRIM(pl.PaNaziv) AS Platilac, RTRIM(og.PaNaziv) AS Organizator, RTRIM(so.Naziv) AS Otpravna, RTRIM(su.Naziv) AS Uputna, RTRIM(st.Opis) AS Status, j.Napomena, j.Referenca, j.VrstaPosla, " +
+                    "ISNULL(j.StanjeGrupe1, N'') + N' / ' + ISNULL(j.StanjeGrupe2, N'') AS Stanje, RTRIM(pr.PaNaziv) AS PreuzimaOd, RTRIM(pd.PaNaziv) AS PredajeOperateru, RTRIM(s1.Naziv) AS Stanica1, RTRIM(s2.Naziv) AS Stanica2, RTRIM(s3.Naziv) AS Stanica3, " +
+                    "CONVERT(nvarchar(16), j.ETD, 120) AS ETD, CONVERT(nvarchar(16), j.ETA1, 120) AS ETA1, CONVERT(nvarchar(16), j.ETA2, 120) AS ETA2, ISNULL(RTRIM(um1.Naziv), j.UtovarnoMesto1Tekst) AS UtovarnoMesto1, ISNULL(RTRIM(um2.Naziv), j.UtovarnoMesto2Tekst) AS UtovarnoMesto2, " +
+                    "RTRIM(n1.Broj) AS NHM1, j.Bruto1, j.BrojKola1, j.SerijaKola1, j.Duzina1, j.Neto1, j.RIDBroj1, j.OMBroj1, RTRIM(n2.Broj) AS NHM2, j.Bruto2, j.BrojKola2, j.SerijaKola2, j.Duzina2, j.Neto2, j.RIDBroj2, j.OMBroj2 " +
+                    "FROM planiranje.tmpJobs j LEFT JOIN dbo.Partnerji pl ON pl.PaSifra = j.PlatilacID LEFT JOIN dbo.Partnerji og ON og.PaSifra = j.OrganizatorID LEFT JOIN dbo.Partnerji pr ON pr.PaSifra = j.PreuzimaOdID LEFT JOIN dbo.Partnerji pd ON pd.PaSifra = j.PredajeOperateruID " +
+                    "LEFT JOIN planiranje.OP_Stanice so ON so.ID = j.OtpravnaID LEFT JOIN planiranje.OP_Stanice su ON su.ID = j.UputnaID LEFT JOIN planiranje.OP_Stanice s1 ON s1.ID = j.Stanica1ID LEFT JOIN planiranje.OP_Stanice s2 ON s2.ID = j.Stanica2ID " +
+                    "LEFT JOIN planiranje.OP_Stanice s3 ON s3.ID = j.Stanica3ID LEFT JOIN planiranje.OP_Stanice um1 ON um1.ID = j.UtovarnoMesto1ID LEFT JOIN planiranje.OP_Stanice um2 ON um2.ID = j.UtovarnoMesto2ID " +
+                    "LEFT JOIN dbo.StatusVoza st ON st.ID = j.Status LEFT JOIN dbo.NHM n1 ON n1.ID = j.NHM1 LEFT JOIN dbo.NHM n2 ON n2.ID = j.NHM2 WHERE j.ID = @id", "@id", id);
+                return t.Rows.Count == 0 ? null : t.Rows[0];
+            }
+        }
+
         // ---------- ručna pozicija lokomotive ----------
 
         internal static void PostaviPoziciju(int lok, int stanica, double vaziH)
@@ -268,11 +289,10 @@ namespace Saobracaj.Planiranje.Podaci
 
         // ---------- izostavljeni poslovi i uklonjeni zadaci ----------
 
-        internal static void PostaviIzuzetak(string vrsta, int job, int grupa, bool aktivan)
+        private static void PostaviIzuzetak(SqlConnection c, SqlTransaction tx, IzuzetakPlana x, bool aktivan)
         {
-            using (SqlConnection c = Db.Open())
-                Izvrsi(c, null, "UPDATE planiranje.tmpPlanIzuzetak SET Aktivan = @a, Uneo = @k, Uneto = GETDATE() WHERE Vrsta = @v AND JobID = @j AND Grupa = @g; " +
-                    "IF @@ROWCOUNT = 0 AND @a = 1 INSERT planiranje.tmpPlanIzuzetak (Vrsta, JobID, Grupa, Uneo) VALUES (@v, @j, @g, @k);", "@a", aktivan, "@k", PlaniranjeDb.Korisnik, "@v", vrsta, "@j", job, "@g", grupa);
+            Izvrsi(c, tx, "UPDATE planiranje.tmpPlanIzuzetak SET Aktivan = @a, Uneo = @k, Uneto = GETDATE() WHERE Vrsta = @v AND JobID = @j AND Grupa = @g; " +
+                "IF @@ROWCOUNT = 0 AND @a = 1 INSERT planiranje.tmpPlanIzuzetak (Vrsta, JobID, Grupa, Uneo) VALUES (@v, @j, @g, @k);", "@a", aktivan, "@k", PlaniranjeDb.Korisnik, "@v", x.Vrsta, "@j", x.JobID, "@g", x.Grupa);
         }
     }
 }

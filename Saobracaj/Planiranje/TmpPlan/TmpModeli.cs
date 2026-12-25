@@ -141,6 +141,8 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal string Napomena;           // napomena korisnika na kraju pasusa
         internal List<Interval> Zauzece = new List<Interval>();
 
+        internal LokomotivaPlana Kopija() { return (LokomotivaPlana)MemberwiseClone(); }
+
         // 185681, „185 681“, 6460010 (sa kontrolnom cifrom) → „185.681“; u rečenici sa crticom.
         internal string Oznaka { get { return Zapis("."); } }
         internal string OznakaTekst { get { return Zapis("-"); } }
@@ -297,6 +299,8 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal bool Zakljucan;
         internal bool Predlog;
         internal string ManevraOpis;
+        // Ručno izabrana posada zaključanog zadatka na putu u novu verziju plana; TmpOsoblje je preuzima.
+        internal List<MestoOsoblja> RucnoOsoblje;
         // Kola nisu spremna pre ovog vremena.
         internal DateTime? KolaOd;
         internal List<string> Upozorenja = new List<string>();
@@ -360,6 +364,7 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal int? MenjaRB;
         internal string Izvor;
         internal string Razlog;
+        internal MestoOsoblja Kopija() { return (MestoOsoblja)MemberwiseClone(); }
         internal bool Nedostaje { get { return Izvor == IzvorOsobe.Nedostaje; } }
         internal bool Predlog { get { return Izvor == IzvorOsobe.NaPoziv || Izvor == IzvorOsobe.Dezurstvo || (Korak ?? 1) > 1; } }
 
@@ -414,6 +419,8 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal double RacunS;
         internal int Iteracija;
         internal double Ocena;
+
+        internal MerePlana Kopija() { return (MerePlana)MemberwiseClone(); }
     }
 
     // Jedna verzija plana u memoriji (nova ili pročitana iz baze).
@@ -441,6 +448,20 @@ namespace Saobracaj.Planiranje.TmpPlan
         {
             return Zadaci.Where(z => z.Uloga(lok) != null).OrderBy(z => z.Polazak).ThenBy(z => z.Dolazak).ThenBy(z => z.RB);
         }
+
+        // Potpuna kopija: izmena se radi na njoj, a prethodni plan ostaje za „Poništi izmenu“.
+        internal PlanTmp Kopija()
+        {
+            var p = (PlanTmp)MemberwiseClone();
+            p.Lokomotive = Lokomotive.Select(l => l.Kopija()).ToList();
+            p.Zadaci = Zadaci.Select(z => z.Kopija()).ToList();
+            p.Osoblje = Osoblje.Select(o => o.Kopija()).ToList();
+            p.Problemi = new List<ProblemPlana>(Problemi);
+            p.Mere = Mere.Kopija();
+            return p;
+        }
+
+        internal ZadatakPlana Zadatak(int? rb) { return rb.HasValue ? Zadaci.FirstOrDefault(z => z.RB == rb.Value) : null; }
 
         internal LokomotivaPlana Lok(int id) { return Lokomotive.FirstOrDefault(l => l.ID == id); }
 

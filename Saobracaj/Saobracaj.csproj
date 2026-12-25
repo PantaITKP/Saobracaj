@@ -2319,6 +2319,7 @@
     <Compile Include="Planiranje\TmpPlan\TmpAlgoritam.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpDopuna.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpGenitiv.cs" />
+    <Compile Include="Planiranje\TmpPlan\TmpIzmene.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpModeli.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpMreza.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpOsoblje.cs" />
@@ -2487,6 +2488,9 @@
     <Compile Include="Planiranje\Podaci\OptimizatorKlijent.cs" />
     <Compile Include="Planiranje\Podaci\KvalifikacijeRepo.cs" />
     <Compile Include="Planiranje\Kontrole\MatricaPanel.cs">
+      <SubType>Component</SubType>
+    </Compile>
+    <Compile Include="Planiranje\Kontrole\KontrolaMapePlana.cs">
       <SubType>Component</SubType>
     </Compile>
     <Compile Include="Planiranje\Kontrole\KontrolaMape.cs">
@@ -2726,6 +2730,33 @@
     <Compile Include="Planiranje\Forme\frmOPPonude.NoviIzgled.cs">
       <DependentUpon>frmOPPonude.cs</DependentUpon>
       <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Planiranje\Forme\DijalogStanica.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Planiranje\Forme\DijalogTmpZadatak.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Planiranje\Forme\PregledTekstaPlana.cs">
+      <SubType>Component</SubType>
+    </Compile>
+    <Compile Include="Planiranje\Forme\frmTmpJobsPlan.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Planiranje\Forme\frmTmpJobsPlan.Designer.cs">
+      <DependentUpon>frmTmpJobsPlan.cs</DependentUpon>
+    </Compile>
+    <Compile Include="Planiranje\Forme\frmTmpJobsPlan.Grafika.cs">
+      <DependentUpon>frmTmpJobsPlan.cs</DependentUpon>
+    </Compile>
+    <Compile Include="Planiranje\Forme\frmTmpJobsPlan.Izmene.cs">
+      <DependentUpon>frmTmpJobsPlan.cs</DependentUpon>
+    </Compile>
+    <Compile Include="Planiranje\Forme\frmTmpJobsPlan.NoviIzgled.cs">
+      <DependentUpon>frmTmpJobsPlan.cs</DependentUpon>
+    </Compile>
+    <Compile Include="Planiranje\Forme\frmTmpJobsPlan.Prikaz.cs">
+      <DependentUpon>frmTmpJobsPlan.cs</DependentUpon>
     </Compile>
     <Compile Include="Planiranje\Forme\frmTmpJobs.cs">
       <SubType>Form</SubType>

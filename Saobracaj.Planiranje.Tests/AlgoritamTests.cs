@@ -130,6 +130,24 @@ namespace Saobracaj.Planiranje.Tests
             Uredan(p);
         }
 
+        // Nalaz sa pravih podataka: deo voza sa lokomotivom u sastavu dobijao je trasu koja dozvoljava samo dužinu bez nje.
+        [TestMethod]
+        public void Trasa_dela_voza_odgovara_duzini_sa_lokomotivom_u_sastavu()
+        {
+            Svet w = new Svet().Pruga(1, true, 30, 1, 2, 3, 4, 5, 6).Pruga(2, false, 30, 5, 7, 8);
+            w.Lok(100, Svet.Serija(1, true, 2000), 1);
+            w.Lok(200, Svet.Serija(2, false, 1000), 2);
+            w.Posao(1, 1, 6, 1200);
+            w.Posao(2, 5, 8, 700);
+            w.Trasa(1, "cela", 1, 6, 3000, 1000);
+            w.Trasa(2, "kratka", 2, 5, 3000, 330);       // voz sa jednom lokomotivom ima 320 m, sa dve 340 m
+            PlanTmp p = w.Plan();
+            ZadatakPlana deo = Svet.Vozovi(p, 1).Single(z => z.Uloga(200) == UlogaLok.PreveziSe);
+            Assert.AreEqual(340m, deo.DuzinaM, Svet.Opis(p));
+            Assert.IsFalse(deo.Delovi.Any(d => d.TrasaBroj == "kratka"), Svet.Opis(p));
+            Uredan(p);
+        }
+
         [TestMethod]
         public void Lokomotiva_koja_se_prevozi_ulazi_u_masu_voza()
         {
