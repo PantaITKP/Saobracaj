@@ -175,6 +175,25 @@ namespace Saobracaj.Planiranje.Tests
             Assert.IsTrue(p.Mere.Isplanirano > 1, Svet.Opis(p));
         }
 
+        // Nalaz sa pravih podataka (ID 5103): voz podeljen na delove, a odlazak je krenuo kad je stigao prvi deo.
+        [TestMethod]
+        public void Odlazak_ceka_poslednji_deo_podeljenog_voza()
+        {
+            Svet w = new Svet().Pruga(1, true, 30, 1, 2, 3, 4);
+            w.Lok(100, Svet.Serija(1, true, 1000), 1); w.Lok(101, Svet.Serija(1, true, 1000), 4);
+            w.Posao(1, 1, 3, bruto: 1800);
+            w.U.Parametri.Vrednosti["FAKTOR_DVE_LOK"] = 0.5m;       // ni dve ne mogu ceo voz
+            PrevozPosla o = w.Posao(1, 3, 4, bruto: 600, grupa: 2);
+            o.CekaGrupu1 = true; o.Merodavno = null;
+            PlanTmp p = w.Plan();
+            Assert.AreEqual("", Svet.Krsenja(p));
+            List<ZadatakPlana> dolazak = p.Zadaci.Where(z => z.Poslovi.Any(j => j.Kljuc == "1/1")).ToList(), odlazak = p.Zadaci.Where(z => z.Poslovi.Any(j => j.Kljuc == "1/2")).ToList();
+            Assert.IsTrue(dolazak.Count > 1 && odlazak.Count == 1, Svet.Opis(p));
+            Assert.IsTrue(odlazak[0].Polazak >= dolazak.Max(z => z.Dolazak).AddHours(3), Svet.Opis(p));
+            odlazak[0].Polazak = dolazak.Max(z => z.Dolazak).AddMinutes(-10);
+            Assert.IsTrue(TmpProvera.Proveri(p, w.U).Any(x => x.Razlog == "redosled grupa"));
+        }
+
         // ---- pretraga prema potpunoj pretrazi --------------------------------------------------------------------------------
 
         // Mreža od dva kraka i mali broj vozova, lokomotiva i mašinovođa; isto seme daje isti primer.
