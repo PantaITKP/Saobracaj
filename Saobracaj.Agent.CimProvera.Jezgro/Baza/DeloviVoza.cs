@@ -57,6 +57,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
         /// </summary>
         internal static string RazlogIstogVoza(VozListova x, VozListova y, Func<int?, int?> cvor = null)
         {
+            bool istiDan = true, drugaReferenca = false;
             if (x.Listovi.Sum(KolaLista) + y.Listovi.Sum(KolaLista) > MaxKolaVoza) return null;
             string Ref(ListPosla l) => (l.P.V.TryGetValue("Referenca", out var v) ? v as string : null) ?? "";
             string razlog = null;
@@ -67,13 +68,36 @@ namespace Saobracaj.Agent.CimProvera.Baza
                     if (a.P.Datum.HasValue && b.P.Datum.HasValue && Math.Abs((a.P.Datum.Value.Date - b.P.Datum.Value.Date).TotalDays) > 1) return null;
                     var va = NormOznaka(a.P.BrojVoza); var vb = NormOznaka(b.P.BrojVoza);
                     if (va.Length > 0 && vb.Length > 0 && va != vb && !KompatibilneReference(va, vb)) return null;
+                    if (!(a.P.Datum.HasValue && b.P.Datum.HasValue && a.P.Datum.Value.Date == b.P.Datum.Value.Date) || RazliciteOznakeVoza(a, b)) istiDan = false;
                     if (IstiVozIliNepoznat(a, b)) continue;
-                    if (!UgovorKpJednaCifra(Ref(a), Ref(b))) return null;
+                    if (!UgovorKpJednaCifra(Ref(a), Ref(b))) { drugaReferenca = true; continue; }
                     razlog = "broj ugovora „" + Ref(a) + "“ / „" + Ref(b) + "“ se razlikuje u jednoj cifri, relacija i partneri su isti (B12)";
                 }
+            if (drugaReferenca && !istiDan) return null;
             if (razlog != null) return razlog;
             var svi = x.Listovi.Concat(y.Listovi).ToList();
+            // v3.8.3 (B1, UID 5133: GG 060/26 i GG 061/26, 15 + 15 kola – 9741 i 9742): isti mail, relacija, partneri i datum lista = jedan voz bez obzira na referencu
+            if (istiDan) return "ista relacija, partneri i datum lista (" + svi[0].P.Datum.Value.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture) + "), a nijedan dokument ne navodi različit broj voza (B1)";
             return svi.Any(l => l.P.Prazna) && svi.Any(l => !l.P.Prazna) ? "puna i prazna kola iste relacije i istih partnera (B14)" : null;
+        }
+
+        /// <summary>
+        /// v3.8.3 (B1): oba lista nose oznaku voza (broj voza, r8, ime fajla: „268F“, „ex256“, „HERSAD96“, „voz 7“), a nijedna nije ista – dva voza. Broj ugovora
+        /// („KP 052/26“) i oznaka pošiljke („GG 060/26“, „060“) nisu oznaka voza.
+        /// </summary>
+        internal static bool RazliciteOznakeVoza(ListPosla a, ListPosla b)
+        {
+            HashSet<string> O(ListPosla l)
+            {
+                var r = (l.P.V.TryGetValue("Referenca", out var v) ? v as string : null) ?? "";
+                var ime = System.IO.Path.GetFileNameWithoutExtension(l.Fajl ?? "");
+                var s = new HashSet<string>(Dosije.Vozovi(ime, r), StringComparer.OrdinalIgnoreCase);
+                foreach (var x in new[] { l.P.BrojVoza, VozIzReference(r), PosaoIzDokumenata.OznakaVozaIzTeksta(r), PosaoIzDokumenata.OznakaVozaIzTeksta(ime) })
+                    if (NormOznaka(x).TrimEnd('E', 'F') is string n && n.Length > 0 && !(n[0] == '0' && Regex.IsMatch(n, @"^\d+$"))) s.Add(n);
+                return s;
+            }
+            var oa = O(a); var ob = O(b);
+            return oa.Count > 0 && ob.Count > 0 && !oa.Any(x => ob.Any(y => IstiVoz(x, y)));
         }
 
         private static int KolaLista(ListPosla l) => Math.Max(l.BrojKola, l.P.Kola.Count);

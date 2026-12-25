@@ -52,9 +52,12 @@ namespace Saobracaj.Agent.CimProvera.NT
             var prilozi = new List<Tuple<string, byte[]>>();
             Skupi(m, prilozi, u, 0);
             u.Prilozi = prilozi.Select(p => p.Item1).ToList();
-            if (samoAkoJeZaNt && !NtCitac.MailZaNt(u.Naslov, u.Posiljalac, u.Prilozi)) return null;
+            // v3.8.3 (B16): mail špeditera o poništenoj ispravi ili otkačenim kolima nije „za NT“, ali dopunjuje postojeću pošiljku te jedinice (samo mail, bez priloga)
+            var samoStatus = samoAkoJeZaNt && !NtCitac.MailZaNt(u.Naslov, u.Posiljalac, u.Prilozi);
+            if (samoStatus && NtCitac.StatusVozila(u.Tekst).jedinica == null) return null;
             u.Mail = NtCitac.CitajMail(u.Naslov, u.Tekst, u.Posiljalac, u.Primljeno);
             u.Mail.UID = uid; u.Mail.MessageID = u.MessageID;
+            if (samoStatus) return u;
             foreach (var p in prilozi)
             {
                 if (!p.Item1.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)) continue;

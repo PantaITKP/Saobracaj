@@ -151,6 +151,7 @@ namespace Saobracaj.Agent.CimProvera
             }
             finally
             {
+                NT.NtPdf.ObrisiProcitane();   // v3.8.3 (B5)
                 rez.Status = ps.Status ?? "";
                 rez.Trajanje["ukupno"] = sw.Elapsed.TotalSeconds;
             }

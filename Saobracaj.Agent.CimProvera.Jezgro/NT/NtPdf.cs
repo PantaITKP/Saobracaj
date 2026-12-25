@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using Saobracaj.Agent.CimProvera.Citanje;
+using Saobracaj.Common.NT;
 using UglyToad.PdfPig;
 using UglyToad.PdfPig.Content;
 
@@ -33,11 +34,48 @@ namespace Saobracaj.Agent.CimProvera.NT
         /// <summary>Oznaka verzije čitača NT (keš NT-a; VerzijaCitaca agenta se zbog NT-a ne menja).</summary>
         public const string VerzijaCitacaNt = "NT1.0";
 
+        private sealed class ProcitanaStrana { public List<Rec> Reci; public bool Brzo; public string Napomena; }
+
+        /// <summary>v3.8.3 (B5, UID 5135 – NT kontrola 5 min 51 s): strane skena koje je glavni tok već pročitao OCR-om, po hešu PDF-a, do kraja maila.</summary>
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Dictionary<int, ProcitanaStrana>> procitane =
+            new System.Collections.Concurrent.ConcurrentDictionary<string, Dictionary<int, ProcitanaStrana>>(StringComparer.Ordinal);
+
+        /// <summary>v3.8.3 (B5): glavni tok predaje pročitane strane PDF priloga (samo reči).</summary>
+        internal static void Zapamti(byte[] pdf, IEnumerable<Strana> strane)
+        {
+            var d = strane.Where(s => s.Izvor == IzvorTeksta.Ocr && s.Reci.Count >= 8 && !s.KopijaIzTeksta)
+                .GroupBy(s => s.Broj).ToDictionary(g => g.Key, g => new ProcitanaStrana { Reci = g.First().Reci, Brzo = (g.First().Napomena ?? "").Contains("bez punog OCR-a"), Napomena = g.First().Napomena });
+            if (d.Count > 0) procitane[Prilozi.Prilog.Sha256(pdf)] = d;
+        }
+
+        internal static void ObrisiProcitane() => procitane.Clear();
+
+        /// <summary>
+        /// v3.8.3 (B5): strana iz glavnog toka. Puno čitanje se preuzima; brzo (110 dpi) samo kada po njemu strana nije NT, TCD, EX, faktura ni ladeliste –
+        /// takva strana NT kontroli ne daje podatke, a ona koja ih daje čita se u punoj rezoluciji.
+        /// </summary>
+        private static bool Preuzmi(NtStrana s, Dictionary<int, ProcitanaStrana> izToka)
+        {
+            if (izToka == null || !izToka.TryGetValue(s.Broj, out var p)) return false;
+            var proba = new NtStrana { Broj = s.Broj, Reci = p.Reci, Linije = Raspored.Linije(p.Reci) };
+            if (p.Brzo)
+            {
+                if (p.Reci.Count < 30) return false;
+                var vrsta = NtCitac.VrstaStrane(proba, out _);
+                if (vrsta != NtVrsta.CMR && vrsta != NtVrsta.Otpremnica && vrsta != NtVrsta.T1) return false;
+            }
+            s.Reci = p.Reci; s.Ocr = true; s.Pouzdanost = p.Reci.Average(r => r.Pouzdanost);
+            s.Napomena = "OCR (iz čitanja priloga" + (p.Brzo ? ", brzo" : "") + ")";
+            return true;
+        }
+
         /// <param name="maxOcrStrana">najviše strana koje idu na OCR po fajlu (strane bez teksta posle toga ostaju prazne, uz napomenu)</param>
         public static List<NtStrana> Strane(byte[] pdf, Ocr ocr, int maxOcrStrana = 12, int maxStrana = 600)
         {
             var rez = new List<NtStrana>();
             int ocrStrana = 0;
+            Dictionary<int, ProcitanaStrana> izToka = null;
+            if (procitane.Count > 0) procitane.TryGetValue(Prilozi.Prilog.Sha256(pdf), out izToka);
             using (var doc = PdfDocument.Open(pdf, new ParsingOptions { UseLenientParsing = true, SkipMissingFonts = true }))
             {
                 foreach (var page in doc.GetPages().Take(maxStrana))
@@ -57,7 +95,7 @@ namespace Saobracaj.Agent.CimProvera.NT
                         }
                     }
                     catch (Exception ex) { s.Napomena = "tekst strane nije pročitan (" + ex.Message + ")"; }
-                    if (s.Reci.Count < 8 && ocr != null)
+                    if (s.Reci.Count < 8 && ocr != null && !Preuzmi(s, izToka))
                     {
                         if (ocrStrana < maxOcrStrana)
                         {

@@ -479,12 +479,17 @@ namespace Saobracaj.Agent.CimProvera.Baza
             // u istom mailu (ista verzija) Excel/Word ima prednost nad PDF-om i skenom, pa spisak sa više podataka
             // v3.3.2 (A1, B4): jedan izvor redosleda po teretnici – spisak koji pokriva kola grupe, po prioritetu izvora (tekst/Excel, teretnica prevoznika →
             // K-200/KOL-65 PDF → OCR → API → fotografija), pa po podacima; ostali spiskovi samo dopunjuju prazna polja po broju kola
-            foreach (var d in spiskovi.OrderBy(PrioritetSpiska).ThenByDescending(x => x.Spisak[0].Kola.Count).ThenByDescending(Bogatstvo))
+            // v3.8.3 (B10, UID 5187): K-200 / KOL-65 celog voza uz spiskove delova (listovi 9 + 5 + 3 + 7 kola) – jedna grupa, redosled i sastav sa K-200
+            var celiVoz = GrupaCelogVoza(spiskovi);
+            if (celiVoz != null)
+                ishod.Napomene.Add("Spisak „" + System.IO.Path.GetFileName(celiVoz[0].Fajl ?? "") + "“ (" + celiVoz[0].Spisak[0].Kola.Count + " kola) je spisak celog voza za " + (celiVoz.Count - 1) + " drugih spiskova maila – sastav i redosled kola po njemu (v3.8.3 B10)");
+            foreach (var d in spiskovi.Where(x => celiVoz == null || !celiVoz.Contains(x)).OrderBy(PrioritetSpiska).ThenByDescending(x => x.Spisak[0].Kola.Count).ThenByDescending(Bogatstvo))
             {
                 var g = grupe.FirstOrDefault(x => Preklapanje(x[0].Spisak[0], d.Spisak[0]) >= 0.6);
                 if (g != null) g.Add(d); else grupe.Add(new List<Dokument> { d });
             }
             for (int gi = 0; gi < grupe.Count; gi++) grupe[gi] = RedosledGrupe(grupe[gi]);
+            if (celiVoz != null) grupe.Insert(0, celiVoz);
             // v3.8.2 (B12): spiskovi različitih kola istog maila idu u teretnicu redom listova u mailu (14 pa 15 kola), a ne po broju kola
             if (grupe.Count > 1 && Enumerable.Range(0, grupe.Count).All(i => Enumerable.Range(i + 1, grupe.Count - i - 1).All(j => Preklapanje(grupe[i][0].Spisak[0], grupe[j][0].Spisak[0]) == 0)))
                 grupe = grupe.OrderBy(x => x.Min(d => dokumenti.IndexOf(d))).ToList();
@@ -797,7 +802,7 @@ AND Kreirano >= DATEADD(day, -@dana, SYSDATETIME())" + Iz(), "@j", id, "@v", p.B
                         // v3.3.10 (C3, #14): pri upisu teretnice – ista kola aktivna i u drugom otvorenom poslu iste grupe → INTERNO (upis se ne briše; #144 premešta kada list nosi kola)
                         // v3.4.0 (A3, O7): odlazak drugog posla pre dolaska ovog posla je raniji obrt (6315 / 3211) – nije „ista kola u dva posla“
                         // v3.7.0 (C1, N50 8648 → 8650): spisak ovog posla obuhvata SVA kola drugog svežeg posla iste otpravne i Stanica2 – deo istog voza (drugi list) → pripaja se
-                        if (stavki is int nd0 && nd0 >= 2) PripojiDeoVoza(j, g, ishod);
+                        if (stavki is int nd0 && nd0 >= 2) { PripojiDeoVoza(j, g, ishod); if (PripojiIstiVoz(j, g, ishod) != j) break; }   // v3.8.3 (B3): raniji posao istog voza sa istim kolima; j je pripojen – dalje nema provere
                         if (stavki is int nc && nc >= 2 && KolaUTrecemPoslu(new[] { j }, g, KolaGrupePosla(j, g).ToList(), g == 2 ? DatumGrupePosla(j, 1) : null, odlazakPara: g == 1 ? DatumGrupePosla(j, 2) : null) is string dva)
                             ishod.Interno.Add(PorukaKolaUDvaPosla(j, g, dva));
                         // v3.3.7 (V4, 3476 / 2611 UID 2688): grupa je STIGLA, a nema ni masa ni spiska kola – INTERNO (čeka CIT 23)
@@ -1016,7 +1021,11 @@ FROM planiranje.tmpTeretnicaStavke s JOIN planiranje.tmpTeretnica t ON t.ID = s.
                     // v3.4.0 (A10, N22 – UID 3855 „Moze li CIM za danasnji SAD-HER 93?“): voz šatla bez posla – kandidat je posao povratka istog šatla
                     // (HER-SAD93 = 5105) kome grupa 2 još ne postoji; samo predlog u INTERNO, bez vezivanja
                     var povratak = KandidatiPovratkaSatla(m);
-                    kandidati = kand ?? new List<string>(); if (kandidati.Count > 0) ishod.Interno.Add("događaji bez posla – kandidati: " + string.Join("; ", kandidati.Concat(povratak.Select(x => "povratak istog šatla: " + x + "?"))));
+                    kandidati = kand ?? new List<string>();
+                    // v3.8.3 (B17, UID 5243–5262 BC_GR07): kandidat iz iste niti starije od 14 dana, a INTERNO jednom po niti (vozu), ne za svaku poruku
+                    kandidati.AddRange(KandidatiStareNiti(m));
+                    if (NitVecJavljena(m) is long uidJ) ishod.Napomene.Add("događaji bez posla – nit je već javljena INTERNO (UID " + uidJ + ", v3.8.3 B17)" + (kandidati.Count > 0 ? "; kandidati: " + string.Join("; ", kandidati) : ""));
+                    else if (kandidati.Count > 0) ishod.Interno.Add("događaji bez posla – kandidati: " + string.Join("; ", kandidati.Concat(povratak.Select(x => "povratak istog šatla: " + x + "?"))));
                     // v3.3.11 (X6, UID 3315 / 3317 DB aviso „56535 010 empty train …“): voz bez posla – INTERNO (ranije se događaji tiho nisu vezivali)
                     else if (NapomenaBezPosla(m.Dogadjaji, povratak) is string bez) ishod.Interno.Add(bez);
                     kandidati.AddRange(povratak.Select(x => x + " – povratak istog šatla"));
@@ -2920,7 +2929,7 @@ GROUP BY t.ID, t.JobID ORDER BY COUNT(*) DESC, t.ID DESC";
             var bk = Skalar("SELECT BrojKola" + g + " FROM planiranje.tmpJobs WHERE ID = @j", "@j", jobId) is int b ? b : (int?)null;
             var izvor = Skalar("SELECT TOP 1 d.ImeFajla FROM planiranje.tmpTeretnica x JOIN planiranje.tmpDokument d ON d.ID = x.DokumentID WHERE x.ID = @t", "@t", t[0]) as string;
             var r18 = Skalar("SELECT TOP 1 1 FROM planiranje.tmpJobsIstorija WHERE TeretnicaID = @t AND Napomena LIKE N'%r18%'", "@t", t[0]) != null;
-            var odluka = OdlukaDrugogSpiska(kolaT, kolaNove, bk, r18);
+            var odluka = OdlukaDrugogSpiska(kolaT, kolaNove, bk, r18, ListovaGrupe(jobId, g));
             if (odluka == null)
             {
                 if (kolaT.Count > 0 && !kolaNove.Intersect(kolaT).Any() && !r18)
@@ -2931,11 +2940,19 @@ GROUP BY t.ID, t.JobID ORDER BY COUNT(*) DESC, t.ID DESC";
             return (t[0], g, odluka + (izvor != null ? "; prvi spisak „" + izvor + "“" : ""));
         }
 
+        /// <summary>v3.8.3 (B12): broj različitih tovarnih listova grupe posla (zapisi TL).</summary>
+        private int ListovaGrupe(int jobId, int g) => ZapisiTl(jobId).Values.Count(z => z.GrupaPosla == g);
+
         /// <summary>v3.3.9 (B1, #136): čista odluka – drugi spisak istog voza dopunjuje teretnicu (opis) ili ne (null).</summary>
-        internal static string OdlukaDrugogSpiska(List<string> kolaTeretnice, List<string> kolaSpiska, int? brojKolaGrupe, bool pocetnaIzR18)
+        internal static string OdlukaDrugogSpiska(List<string> kolaTeretnice, List<string> kolaSpiska, int? brojKolaGrupe, bool pocetnaIzR18, int listovaGrupe = 0)
         {
             if (pocetnaIzR18 || kolaTeretnice.Count == 0 || kolaSpiska.Count == 0) return null;
             if (kolaSpiska.Intersect(kolaTeretnice).Any()) return null;   // ista kola – nova verzija spiska, ne drugi deo
+            // v3.8.3 (B12, UID 5178: 17 + 16 kola, r18 bez broja kola; B1, 5133: listovi 13 + 13, spiskovi 15 + 15): grupa ima dva ili više tovarnih listova –
+            // spiskovi različitih kola su njihovi delovi i kada broj kola grupe nije pročitan ili je manji od spiskova
+            if (listovaGrupe >= 2 && kolaTeretnice.Count + kolaSpiska.Count is var zbir && zbir <= MaxKolaVoza
+                && (!brojKolaGrupe.HasValue || kolaTeretnice.Count < brojKolaGrupe.Value && zbir <= 1.25 * brojKolaGrupe.Value))
+                return "drugi spisak istog voza i grupe (" + listovaGrupe + " tovarna lista, pravilo #136): teretnica " + kolaTeretnice.Count + " + " + kolaSpiska.Count + " kola";
             if (!brojKolaGrupe.HasValue || kolaTeretnice.Count + kolaSpiska.Count > brojKolaGrupe.Value) return null;
             return "drugi spisak istog voza i grupe (pravilo #136): teretnica " + kolaTeretnice.Count + " + " + kolaSpiska.Count + " kola ≤ " + brojKolaGrupe + " kola grupe";
         }
@@ -3193,7 +3210,7 @@ GROUP BY t.ID, t.JobID ORDER BY COUNT(*) DESC, t.ID DESC";
             }
             // v3.8.2 (B16, UID 4847 → 4835): isto kada mail nema list, a smer je jasan sa samog spiska (Rimski Šančevi → Poggio Rusco nije nova verzija dolaska)
             if (tid != null && jobId.HasValue && !(smerMaila.TryGetValue(jobId.Value, out var smM2) && smM2 > 0) && SmerSpiska(s) is int smS && smS > 0
-                && Skalar("SELECT t.Grupa FROM planiranje.tmpTeretnica t JOIN planiranje.tmpJobs j ON j.ID = t.JobID WHERE t.ID = @t AND t.JobID = @j AND ISNULL(j.VrstaPosla, '') NOT IN ('TRANZIT', 'DOMACI')", "@t", tid.Value, "@j", jobId.Value) is byte gT2 && gT2 != smS)
+                && Skalar("SELECT t.Grupa FROM planiranje.tmpTeretnica t JOIN planiranje.tmpJobs j ON j.ID = t.JobID WHERE t.ID = @t AND t.JobID = @j AND (@o = 1 OR ISNULL(j.VrstaPosla, '') NOT IN ('TRANZIT', 'DOMACI'))", "@t", tid.Value, "@j", jobId.Value, "@o", OdlazakIzStanice2(jobId.Value, s) ? 1 : 0) is byte gT2 && gT2 != smS)
             {
                 ishod.Napomene.Add("spisak „" + System.IO.Path.GetFileName(d?.Fajl ?? "") + "“ je " + (smS == 2 ? "odlazak" : "dolazak") + " (stanice spiska), a teretnica " + tid + " istih kola je grupa " + gT2 + " – nova teretnica");
                 tid = null;
@@ -3266,6 +3283,7 @@ OUTPUT INSERTED.ID VALUES (@j, @b, 1, 0, 0, 0, @kor, @nap, 0, @d, 1, @ks, @kp, @
                         ishod.Interno.Add((jobId.HasValue ? "Posao " + jobId + ": " : "") + razNeto);
                     var (dopunjeno, ispravljeno) = DopuniPostojecuTeretnicu(tid.Value, jobId, nove, stare, dokId, System.IO.Path.GetFileName(d?.Fajl ?? ""));
                     var ukupnoKola = stare.Count + ispravljeno;
+                    if (jobId.HasValue && RedosledPoKpSpisku(jobId.Value, tid.Value, nove, d, dokId) is string redKp) ishod.Napomene.Add(redKp);
                     ishod.Interno.Add("Spisak „" + System.IO.Path.GetFileName(d?.Fajl ?? "") + "“ " + zasto + (nove.Count < ukupnoKola ? " (" + nove.Count + " od " + ukupnoKola + " kola)" : "")
                                       + " – zadržan spisak „" + opisStarog + "“ (teretnica " + tid + ", " + ukupnoKola + " kola); novi spisak je samo dopunio prazna polja (" + dopunjeno + ")"
                                       + (ispravljeno > 0 ? " i ispravio " + ispravljeno + " broj(a) kola po kontrolnoj cifri" : "") + ".");
@@ -3621,6 +3639,9 @@ WHERE j.ID = @j AND n.Primljeno IS NOT NULL AND (s.ID IS NULL OR s.Primljeno IS 
             if (!jobId.HasValue) return (null, null);
             var reference = new List<decimal>();
             foreach (var z in ZapisiTl(jobId.Value).Values) foreach (var r0 in z.R25 ?? new List<long>()) if (r0 > 1000) reference.Add(r0 / 1000m);
+            // v3.8.3 (B10, UID 5187: K-200 i KOL-65 celog voza, 24 kola sa četiri lista): spisak celog voza se poredi sa zbirom listova grupe, ne sa r25 jednog
+            foreach (var g in ZapisiTl(jobId.Value).Values.GroupBy(z => z.GrupaPosla).Where(g => g.Count() > 1))
+                foreach (var zbir in new[] { g.Sum(z => z.Neto ?? 0), g.Sum(z => z.Tara ?? 0), g.Sum(z => z.Bruto ?? 0) }) if (zbir > 1000) reference.Add((decimal)zbir / 1000m);
             var j = Red("SELECT Neto1, Neto2 FROM planiranje.tmpJobs WHERE ID = @j", "@j", jobId.Value);
             if (j != null) foreach (var k in new[] { "Neto1", "Neto2" }) if (j.TryGetValue(k, out var v) && v != null && !(v is DBNull) && Convert.ToDecimal(v) > 0) reference.Add(Convert.ToDecimal(v));
             if (reference.Count == 0) return (null, null);

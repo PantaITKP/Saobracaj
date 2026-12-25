@@ -240,10 +240,14 @@ namespace Saobracaj.Agent.CimProvera.Pravila
 
         internal static int BrojKolaUTekstu(string t)
         {
+            // v3.8.3 (B8, N86 – UID 3882 r21 „… OP 226 056 / Počet vagónů/Rechnumg des waggons: 29“ → 56 kola, a voz ima 29): izričito polje „broj kola: N“ ima
+            // prednost nad brojem ispred reči, a broj sa vodećom nulom („056“) je deo šifre
+            var polje = Regex.Match(t ?? "", @"(?:po[čc]et\s+vag[óo]n\p{L}*|rech\p{L}*\s+des\s+wag+ons?|anzahl\s+(?:der\s+)?wag+[eo]ns?|number\s+of\s+wag+ons|broj\s+(?:kola|vagona)|ilo\p{L}{1,3}\s+wagon[óo]w)[^\d\n]{0,40}?(\d{1,3})(?![\d.,]|[ \-]\d{2}[ \-]\d{3,4})", RegexOptions.IgnoreCase);
+            if (polje.Success && int.TryParse(polje.Groups[1].Value, out var np) && np > 0 && np < 200) return np;
             // v3.3.6 (K1, UID 2105 / posao 3477: r18 „CIT-23 wagon list“ → BrojKola 23, a voz ima 18 kola): broj iz oznake obrasca (CIT 23, CIM 23, K-200, KOL-65) nije broj kola
             // v3.3.7 (K26, UID 2652 r21 „24 / WAGON“): kosa crta između broja i reči kola je dozvoljena
             // v3.4.0 (A8, R-L447 – „reexport docs_12wagons.pdf“): broj zalepljen za reč (bez razmaka) i oblici wagonów / wagony / Waggons / vagónov / вагони
-            var m = Regex.Match(t ?? "", @"(?<![\d.,/])(?<!\b(?:CIT|CIM|CUV|K|KOL|ЦИТ)\s?[-–.]?\s?)(\d{1,3})\s*(?:/\s*)?(?:\p{L}+[\s\-]+){0,3}?(?:kola|vagona|vagon[aiey]?|vag[oó]nov|vag[oó]n[ůy]|wagon(?:s|y|ów|ow)?|waggons?|wgs?\.?|wagen|kocsi|carri|vozů|vozu|vagoane|вагона|вагони|кола)\b", RegexOptions.IgnoreCase);
+            var m = Regex.Match(t ?? "", @"(?<![\d.,/])(?<!\b(?:CIT|CIM|CUV|K|KOL|ЦИТ)\s?[-–.]?\s?)(?!0\d)(\d{1,3})\s*(?:/\s*)?(?:\p{L}+[\s\-]+){0,3}?(?:kola|vagona|vagon[aiey]?|vag[oó]nov|vag[oó]n[ůy]|wagon(?:s|y|ów|ow)?|waggons?|wgs?\.?|wagen|kocsi|carri|vozů|vozu|vagoane|вагона|вагони|кола)\b", RegexOptions.IgnoreCase);
             return m.Success && int.TryParse(m.Groups[1].Value, out var n) && n > 0 && n < 200 ? n : 0;
         }
 
@@ -1406,6 +1410,9 @@ namespace Saobracaj.Agent.CimProvera.Pravila
         /// v3.1 (1.1): R62-OBLIK (upozorenje) – r62 ima vrednost, ali neki deo nije pročitan (donji red r62 na skenu) ili nije u propisanom obliku
         /// („3212 161400“ → predlog „3212 16140-0“). Sken nepouzdanih cifara ostaje INTERNO „r62 nečitljiva“ (pravilo R62).
         /// </summary>
+        /// <summary>v3.8.3 (B6): pouzdanost r62 sa skena ispod praga za nalaz pošiljaocu (0,80); 0 = nepoznata.</summary>
+        internal static bool R62Nesigurna(double pouzdanost) => pouzdanost > 0 && pouzdanost < 0.80;
+
         private static IEnumerable<Pogodak> R62Oblik(Kontekst k)
         {
             var r = k.C.R62;
@@ -1450,6 +1457,9 @@ namespace Saobracaj.Agent.CimProvera.Pravila
             var pg = P("62", "r62").D((k.U.Engleski ? "Check the format; not read or not in the prescribed form: " : "Proveriti oblik; nije pročitano ili nije u propisanom obliku: ") + string.Join(", ", fali) + ".");
             if (PredlogR62(r) is string predlog) pg.Pr(predlog);
             if (nepotpunaR62) pg.Tezina = Tezina.Greska;
+            // v3.8.3 (B6, N90 – „Sbizhub 22726111619050.pdf“ str. 6: OCR „2392“ 0,68, na originalu puna 72 / 240036 / 3212 / 161400): nesigurno pročitana r62 sa skena
+            // nije osnova za grešku pošiljaocu – samo INTERNO
+            if (nepotpunaR62 && k.Ocr && R62Nesigurna(r.Pouzdanost)) { pg.Tezina = Tezina.Info; pg.SamoInterno = true; }
             yield return pg;
         }
 

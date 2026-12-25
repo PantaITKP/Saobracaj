@@ -162,7 +162,8 @@ namespace Saobracaj.Agent.CimProvera.NT
                 sb.AppendLine("RAZLIKA – pošiljka #" + r.PosiljkaID + (string.IsNullOrEmpty(r.Jedinica) ? "" : " (" + r.Jedinica + ")") + ", crvenih redova " + r.Rezultat.Crvenih + ":");
                 foreach (var red in r.Rezultat.Redovi.Where(x => x.Ocena == NtOcena.CRVENO))
                     sb.AppendLine("   - " + red.Grupa + " / " + red.Podatak + ": faktura " + Prazno(red.Faktura) + Strana(red.StranaFaktura) + ", EX " + Prazno(red.EX) + Strana(red.StranaEX)
-                                  + ", NT " + Prazno(red.NT) + Strana(red.StranaNT) + (string.IsNullOrEmpty(red.Razlika) ? "" : "; razlika " + red.Razlika));
+                                  + ", NT " + Prazno(red.NT) + Strana(red.StranaNT) + (string.IsNullOrEmpty(red.Razlika) ? "" : "; razlika " + red.Razlika)
+                                  + (red.Podatak == NtPoredjenje.PodatakStatusa ? "; " + red.Razlog : ""));
             }
             sb.AppendLine();
             sb.AppendLine("Pregled: Saobracaj → tmpNT (Kontrola dokumenata NT).");

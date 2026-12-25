@@ -1903,3 +1903,13 @@ Uzrok: tri greške kruga 3.2.1 su iste vrste – kasniji dokument je brisao ili 
 - **B16 (odluka moja):** ispravljen list istog voza sa drugom uputnom ne menja stanicu posla (invarijanta), nego INTERNO – voz 306, Venezia → Poggio Rusco; pitanje korisniku.
 - **B14 (odluka moja):** spisak koji ima samo tare u tonama važi samo kada je zbir na spisku i nije zbir dužina.
 - **Granica 5 (odluka moja):** kola ručno dodata na teretnicu nova verzija spiska ne briše (INTERNO).
+
+## 17.42 v3.8.3 – jedan voz, NT verzije, pravac najave (PROMPT_v3.8.3, 25.–28.12.)
+
+- **Korisnik 25.12. 09:11:** SQL ispravke iz odeljka S su odobrene posle postavljanja 3.8.3; posle poslednje ispravke zamrzavanje (17.40, C2.6) ponovo važi, a brojanje 14 dana kreće od narednog dana.
+- **B1 (korisnik):** listovi istog maila, relacije, partnera i datuma = jedan voz; dva voza samo uz jasan dokaz (različit broj voza ili datum). Broj ugovora („KP 052/26“) i oznaka pošiljke („GG 060/26“) nisu broj voza.
+- **B7 (korisnik):** 2408/9328 i 3475/9430 su dva obrta i ne spajaju se. **Odluka moja:** prag u merenju je 14 dana.
+- **B11 (korisnik):** spajanje dva posla iz baze je celo ili nikako; kada najavu ili ručne izmene imaju oba – samo INTERNO.
+- **B10 (odluka moja):** K-200/KOL-65 preuzima redosled samo kada mail nosi najmanje dva spiska različitih delova voza; uz jedan CIT 23 celog voza redosled ostaje po CIT 23.
+- **B17 (odluka moja):** posao iz niti stare 14–45 dana je samo kandidat, nikad automatska veza.
+- **B5 (odluka moja):** NT ne čita ponovo stranu koju je glavni tok pročitao u punoj rezoluciji.

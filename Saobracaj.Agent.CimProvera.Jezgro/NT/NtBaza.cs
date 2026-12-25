@@ -177,13 +177,21 @@ namespace Saobracaj.Agent.CimProvera.NT
             var rez = new Dictionary<string, int>();
             var hesevi = g.Where(d => d.Vrsta != NtVrsta.Mail && d.HashFajla != null).Select(d => d.HashFajla).Distinct().ToList();
             if (hesevi.Count == 0) return rez;
-            using (var c = Cmd(t, "SELECT d.HashFajla, MAX(d.PosiljkaID) FROM planiranje.tmpNTDokument d JOIN planiranje.tmpNTPosiljka p ON p.ID = d.PosiljkaID WHERE " + Bazen
+            using (var c = Cmd(t, "SELECT d.HashFajla, MAX(d.PosiljkaID) FROM planiranje.tmpNTDokument d JOIN planiranje.tmpNTPosiljka p ON p.ID = d.PosiljkaID WHERE " + Bazen + IstaPozicija
                                   + " AND d.HashFajla IN (" + string.Join(",", hesevi.Select((h, i) => "@h" + i)) + ") GROUP BY d.HashFajla",
-                                  hesevi.SelectMany((h, i) => new object[] { "@h" + i, h }).ToArray()))
+                                  new object[] { "@pz", PozicijaGrupe(g) }.Concat(hesevi.SelectMany((h, i) => new object[] { "@h" + i, h })).ToArray()))
             using (var rd = c.ExecuteReader())
                 while (rd.Read()) rez[rd.GetString(0)] = rd.GetInt32(1);
             return rez;
         }
+
+        /// <summary>
+        /// v3.8.3 (B15, N104 – UID 5135 / 5212 / 5222: prikolica HROM7656 / LKWA9076562 sa pozicijom 0246/612/0197/001 vezana za pošiljku iste prikolice iz novembra,
+        /// 0246/611/0240/001): broj pozicije je jedna vožnja – pošiljka sa drugom pozicijom nije kandidat ni po jedinici, ni po tablici, ni po istom fajlu.
+        /// </summary>
+        private const string IstaPozicija = " AND (@pz IS NULL OR p.Pozicija IS NULL OR p.Pozicija = @pz)";
+        internal static object PozicijaGrupe(List<NtDokument> g) =>
+            (object)g.Where(d => d.Vrsta == NtVrsta.Mail).OrderByDescending(d => d.Primljeno ?? DateTime.MinValue).Select(m => m.Pozicija).FirstOrDefault(x => !string.IsNullOrEmpty(x)) ?? DBNull.Value;
 
         private int NadjiPosiljku(SqlTransaction t, List<NtDokument> g, string kljuc)
         {
@@ -191,8 +199,8 @@ namespace Saobracaj.Agent.CimProvera.NT
             var hesevi = g.Where(d => d.HashFajla != null).Select(d => d.HashFajla).Distinct().ToList();
             if (hesevi.Count > 0)
             {
-                var ids = Lista(t, "SELECT DISTINCT d.PosiljkaID FROM planiranje.tmpNTDokument d JOIN planiranje.tmpNTPosiljka p ON p.ID = d.PosiljkaID WHERE " + Bazen + " AND d.HashFajla IN (" + string.Join(",", hesevi.Select((h, i) => "@h" + i)) + ")",
-                    hesevi.SelectMany((h, i) => new object[] { "@h" + i, h }).ToArray());
+                var ids = Lista(t, "SELECT DISTINCT d.PosiljkaID FROM planiranje.tmpNTDokument d JOIN planiranje.tmpNTPosiljka p ON p.ID = d.PosiljkaID WHERE " + Bazen + IstaPozicija + " AND d.HashFajla IN (" + string.Join(",", hesevi.Select((h, i) => "@h" + i)) + ")",
+                    new object[] { "@pz", PozicijaGrupe(g) }.Concat(hesevi.SelectMany((h, i) => new object[] { "@h" + i, h })).ToArray());
                 if (ids.Count == 1) return ids[0];
                 if (ids.Count > 1)
                 {
@@ -224,8 +232,8 @@ namespace Saobracaj.Agent.CimProvera.NT
             var mrn = g.Where(d => d.Vrsta == NtVrsta.EX && d.MRN != null).Select(d => d.MRN).Distinct().ToList();
             if (mrn.Count > 0)
             {
-                var ids = Lista(t, "SELECT DISTINCT d.PosiljkaID FROM planiranje.tmpNTDokument d JOIN planiranje.tmpNTPosiljka p ON p.ID = d.PosiljkaID WHERE " + Bazen + " AND d.Vrsta = 'EX' AND d.MRN IN (" + string.Join(",", mrn.Select((h, i) => "@m" + i)) + ")",
-                    mrn.SelectMany((h, i) => new object[] { "@m" + i, h }).ToArray());
+                var ids = Lista(t, "SELECT DISTINCT d.PosiljkaID FROM planiranje.tmpNTDokument d JOIN planiranje.tmpNTPosiljka p ON p.ID = d.PosiljkaID WHERE " + Bazen + IstaPozicija + " AND d.Vrsta = 'EX' AND d.MRN IN (" + string.Join(",", mrn.Select((h, i) => "@m" + i)) + ")",
+                    new object[] { "@pz", PozicijaGrupe(g) }.Concat(mrn.SelectMany((h, i) => new object[] { "@m" + i, h })).ToArray());
                 if (ids.Count == 1) return ids[0];
             }
             // 6. jedinica + (ID najave | oznaka voza | tablica u ±14 dana), bez sukoba ID-a i LRN-a
@@ -237,11 +245,11 @@ namespace Saobracaj.Agent.CimProvera.NT
                 var tab = mail.Select(m => m.Tablica).FirstOrDefault(x => !string.IsNullOrEmpty(x)) ?? g.Select(d => d.Tablica).FirstOrDefault(x => !string.IsNullOrEmpty(x));
                 var kada = mail.Select(m => m.Primljeno).FirstOrDefault(x => x.HasValue) ?? DateTime.Now;
                 var lrn = g.Where(d => d.Vrsta == NtVrsta.NT && d.LRN != null).Select(d => d.LRN).FirstOrDefault();
-                var ids = Lista(t, @"SELECT p.ID FROM planiranje.tmpNTPosiljka p WHERE " + Bazen + @" AND p.Jedinica = @j
+                var ids = Lista(t, @"SELECT p.ID FROM planiranje.tmpNTPosiljka p WHERE " + Bazen + IstaPozicija + @" AND p.Jedinica = @j
                     AND (p.IDNajave = @id OR p.OznakaVoza = @v OR (p.Tablica = @tb AND p.Izmenjeno BETWEEN DATEADD(day, -14, @kada) AND DATEADD(day, 14, @kada)))
                     AND NOT (p.IDNajave IS NOT NULL AND @id IS NOT NULL AND p.IDNajave <> @id)
                     AND NOT (@l IS NOT NULL AND p.LRN IS NOT NULL AND p.LRN <> @l)",
-                    "@j", jed, "@id", (object)idn ?? DBNull.Value, "@v", (object)voz ?? DBNull.Value, "@tb", (object)tab ?? DBNull.Value, "@kada", kada, "@l", (object)lrn ?? DBNull.Value);
+                    "@j", jed, "@id", (object)idn ?? DBNull.Value, "@v", (object)voz ?? DBNull.Value, "@tb", (object)tab ?? DBNull.Value, "@kada", kada, "@l", (object)lrn ?? DBNull.Value, "@pz", PozicijaGrupe(g));
                 if (ids.Count == 1) return ids[0];
                 if (ids.Count > 1) warn("NT: jedinica " + jed + " – više pošiljki (" + string.Join(", ", ids) + "), otvorena nova");
             }
@@ -271,7 +279,7 @@ namespace Saobracaj.Agent.CimProvera.NT
                 case NtVrsta.Ladeliste:
                     return n(d.Broj).Length >= 5 && postojeci.Any(x => x.Vrsta == d.Vrsta && n(x.Broj) == n(d.Broj));
                 case NtVrsta.NT:
-                    return !string.IsNullOrEmpty(d.LRN) && postojeci.Any(x => x.Vrsta == NtVrsta.NT && x.LRN == d.LRN && (x.MRN ?? "") == (d.MRN ?? ""));
+                    return !string.IsNullOrEmpty(d.LRN) && postojeci.Any(x => x.Vrsta == NtVrsta.NT && x.LRN == d.LRN && (x.MRN ?? "") == (d.MRN ?? "") && !NtPoredjenje.DrugaVerzijaNT(x, d));
                 default:
                     return false;
             }
@@ -284,8 +292,8 @@ namespace Saobracaj.Agent.CimProvera.NT
             var hesevi = g.Where(d => d.Vrsta != NtVrsta.Mail && d.HashFajla != null).Select(d => d.HashFajla).Distinct().ToList();
             if (hesevi.Count == 0) return rez;
             using (var c = Cmd(t, "SELECT DISTINCT d.HashFajla, d.StranaOd FROM planiranje.tmpNTDokument d JOIN planiranje.tmpNTPosiljka p ON p.ID = d.PosiljkaID WHERE " + Bazen
-                                  + " AND d.PosiljkaID <> @p AND d.HashFajla IN (" + string.Join(",", hesevi.Select((h, i) => "@h" + i)) + ")",
-                                  new object[] { "@p", posiljka }.Concat(hesevi.SelectMany((h, i) => new object[] { "@h" + i, h })).ToArray()))
+                                  + " AND d.PosiljkaID <> @p" + IstaPozicija + " AND d.HashFajla IN (" + string.Join(",", hesevi.Select((h, i) => "@h" + i)) + ")",
+                                  new object[] { "@p", posiljka, "@pz", PozicijaGrupe(g) }.Concat(hesevi.SelectMany((h, i) => new object[] { "@h" + i, h })).ToArray()))
             using (var rd = c.ExecuteReader())
                 while (rd.Read()) rez.Add(rd.GetString(0) + "#" + rd.GetInt32(1));
             return rez;
@@ -612,6 +620,16 @@ namespace Saobracaj.Agent.CimProvera.NT
             {
                 rez.Redovi.Add(new NtRed { Grupa = "Posao", Podatak = "Veza sa poslom", Ocena = NtOcena.ZUTO, Razlog = veza.Upozorenje });
                 if (rez.Status == "SLAZE_SE") rez.Status = "PROVERITI";
+            }
+            // v3.8.3 (B16): posao i kola uz jedinicu koja je otkačena ili joj je isprava poništena (samo predlog – kola se ne brišu)
+            foreach (var r in rez.Redovi.Where(x => x.Podatak == NtPoredjenje.PodatakStatusa))
+            {
+                var job = Skalar(t, "SELECT CASE WHEN JobRucno = 1 THEN JobID ELSE @j END FROM planiranje.tmpNTPosiljka WHERE ID = @p", "@j", (object)veza?.JobID ?? DBNull.Value, "@p", posiljka);
+                if (!(job is int jid)) { r.Razlog += "; posao nije utvrđen"; continue; }
+                if (string.IsNullOrEmpty(r.Faktura)) { r.Razlog += "; posao " + jid + ", jedinica nije poznata – kola odrediti ručno"; continue; }
+                var kola = Skalar(t, "SELECT TOP 1 s.BrojKola FROM planiranje.tmpTeretnicaStavke s JOIN planiranje.tmpTeretnica z ON z.ID = s.BrojTeretnice WHERE z.JobID = @j AND ISNULL(z.Zamenjena, 0) = 0"
+                                        + " AND (s.Primedba LIKE '%' + @u + '%' OR s.Dokument LIKE '%' + @u + '%')", "@j", jid, "@u", r.Faktura) as string;
+                r.Razlog += "; posao " + jid + ", " + (kola != null ? "kola " + kola : "kola nisu upisana uz jedinicu – odrediti po spisku voza") + (r.EX == "OTKACENO" ? "; predlog: označiti kola kao otkačena (stavka se ne briše)" : "; predlog: tražiti novu ispravu");
             }
             Izvrsi(t, "DELETE FROM planiranje.tmpNTPoredjenje WHERE PosiljkaID = @p", "@p", posiljka);
             var tab = new DataTable();

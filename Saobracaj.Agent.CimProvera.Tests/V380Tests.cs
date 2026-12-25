@@ -401,7 +401,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
             void K(int job, int ter, int g, DateTime dt, params string[] kola) { foreach (var k in kola) st.Add(new Merenje.Stavka { JobId = job, Teretnica = ter, Grupa = g, Kola = k, Datum = dt }); }
             K(2607, 2427, 2, d, "A", "B", "C");
             K(2607, 3075, 1, d.AddHours(11), "A", "B", "C");
-            K(8858, 8905, 1, d.AddDays(21), "A", "B", "C", "D");
+            K(8858, 8905, 1, d.AddDays(10), "A", "B", "C", "D");   // v3.8.3 (B7): od 14 dana razmaka par je drugi obrt i bez odlaska – zato 10 dana
             Assert.AreEqual(0, Merenje.ParoviIstogObrta(st, 1).Count);
             // bez odlaska ranijeg posla – isti obrt ostaje (duplikat dolaska)
             st.RemoveAll(s => s.Teretnica == 2427);

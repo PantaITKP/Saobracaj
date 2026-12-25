@@ -295,6 +295,13 @@ namespace Saobracaj.Agent.CimProvera.Baza
         internal static bool UkupnoNedosledno(double? netoKg, double? taraKg, double? brutoKg) =>
             netoKg > 0 && taraKg > 0 && brutoKg > 0 && Math.Abs(brutoKg.Value - (netoKg.Value + taraKg.Value)) > 0.005 * brutoKg.Value;
 
+        /// <summary>v3.8.3 (B4): broj kola iz reda zbira r21 („Total 15 Tara: 325.019 kgs“); 0 kada takvog reda nema.</summary>
+        internal static int UkupnoKolaR21(string t)
+        {
+            var m = Regex.Match(t ?? "", @"(?i)\b(?:total|ukupno|gesamt|insgesamt)\s*:?\s+(\d{1,2})\s+(?:tara|tare)\b\s*:?\s*\d");
+            return m.Success ? int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) : 0;
+        }
+
         internal static int BrojKolaIzOpisa(string t)
         {
             var m = Regex.Match(t ?? "", @"(?<![\d.,/])(\d{1,3})\s*(?:x\s*)?(?:(?<serija>[EFGHIKLORSTUZ][a-z]{1,6})\b(?<!\b(?:Ton|Tons|Total|Type|Tara|Tare)\b)(?![).])|empty\b|leer\w*|prazn\w*|praz\.)", RegexOptions.None);
@@ -900,7 +907,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
             p.NetoKg = neto; p.TaraKg = tara; p.BrutoKg = bruto;
             foreach (var k in new[] { "Bruto2", "Neto2", "BrojKola2", "Duzina2", "Tara2" }) p.V[k] = null;
             p.Kola = KolaIzLista(c);
-            var brojKola = p.Kola.Count > 0 ? p.Kola.Count : Provere.BrojKolaUTekstu(T(c.R21)) is int n21 && n21 > 0 ? n21 : Provere.BrojKolaUTekstu(T(c.R18)) is int n18 && n18 > 0 ? n18
+            // v3.8.3 (B4, UID 5133 r21 „Total 15 Tara: 325.019 kgs“, a pročitano 13): red zbira u r21 je broj kola lista
+            var brojKola = UkupnoKolaR21(T(c.R21)) is int nUk && nUk > p.Kola.Count ? nUk : p.Kola.Count > 0 ? p.Kola.Count : Provere.BrojKolaUTekstu(T(c.R21)) is int n21 && n21 > 0 ? n21 : Provere.BrojKolaUTekstu(T(c.R18)) is int n18 && n18 > 0 ? n18
                            // v3.2 (tačka 1: GK30 „32 Uagps“, Prahovo CUV „20 empty x … wagon“): broj ispred serije kola ili „empty/leer/prazna“
                            : BrojKolaIzOpisa(T(c.R21)) is int no21 && no21 > 0 ? no21 : BrojKolaIzOpisa(T(c.R18));
             // v3.3.14 (A3, UID 3735 r21 „6 units in total … +1 passenger waggon rented …“): vozila na sopstvenim točkovima i dodatna kola („+1 waggon“) su sva kola voza

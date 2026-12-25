@@ -100,9 +100,12 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             return t;
         }
 
-        private static string MediaTip(byte[] b)
+        /// <summary>v3.8.3 (B14, UID 5201): tip slike po sadržaju fajla, ne po ekstenziji – GIF poslat kao image/png vraća grešku 400.</summary>
+        internal static string MediaTip(byte[] b)
         {
             if (b != null && b.Length > 3 && b[0] == 0xFF && b[1] == 0xD8) return "image/jpeg";
+            if (b != null && b.Length > 5 && b[0] == 'G' && b[1] == 'I' && b[2] == 'F' && b[3] == '8') return "image/gif";
+            if (b != null && b.Length > 11 && b[0] == 'R' && b[1] == 'I' && b[2] == 'F' && b[3] == 'F' && b[8] == 'W' && b[9] == 'E' && b[10] == 'B' && b[11] == 'P') return "image/webp";
             return "image/png";
         }
 

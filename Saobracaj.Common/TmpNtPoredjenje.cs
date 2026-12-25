@@ -23,9 +23,29 @@ namespace Saobracaj.Common.NT
         {
             var nts = (dokumenti ?? Enumerable.Empty<NtDokument>()).Where(d => d != null && d.Vrsta == NtVrsta.NT).ToList();
             var vaze = nts.Where(d => string.IsNullOrEmpty(d.JedinicaNeispravna)
-                || !nts.Any(x => !string.IsNullOrEmpty(x.Jedinica) && (x.Primljeno ?? DateTime.MinValue) > (d.Primljeno ?? DateTime.MinValue)));
+                || !nts.Any(x => !string.IsNullOrEmpty(x.Jedinica) && (x.Primljeno ?? DateTime.MinValue) > (d.Primljeno ?? DateTime.MinValue)))
+                // v3.8.3 (B2): ispravljen NT istog LRN-a zamenjuje raniji – stara verzija se ne poredi (osim kada samo ona ima MRN)
+                .Where(d => !nts.Any(x => !ReferenceEquals(x, d) && !string.IsNullOrEmpty(d.LRN) && x.LRN == d.LRN && (string.IsNullOrEmpty(d.MRN) || x.MRN == d.MRN)
+                    && (x.Primljeno ?? DateTime.MinValue) > (d.Primljeno ?? DateTime.MinValue) && DrugaVerzijaNT(d, x)));
             return vaze.OrderByDescending(d => string.IsNullOrEmpty(d.MRN) ? 0 : 1).ThenByDescending(d => d.Primljeno ?? DateTime.MinValue).FirstOrDefault();
         }
+
+        /// <summary>
+        /// v3.8.3 (B2, N91 – UID 4814 → 4963 „NOVI LRN (koristi ovaj)“: isti LRN, jedinica LKWA0512147 → LKWA0513147): NT istog LRN-a i MRN-a sa drugom jedinicom,
+        /// masom, brojem koleta ili fakturama je nova verzija, ne kopija. Podatak koji nova verzija nema se ne poredi.
+        /// </summary>
+        public static bool DrugaVerzijaNT(NtDokument stari, NtDokument novi)
+        {
+            string J(NtDokument d) => Norm(string.IsNullOrEmpty(d.Jedinica) ? d.JedinicaNeispravna : d.Jedinica);
+            if (J(novi).Length > 0 && J(novi) != J(stari)) return true;
+            if (novi.Bruto.HasValue && stari.Bruto.HasValue && Math.Abs(novi.Bruto.Value - stari.Bruto.Value) > 0.5m) return true;
+            if (novi.Koleta.HasValue && stari.Koleta.HasValue && novi.Koleta != stari.Koleta) return true;
+            var a = new HashSet<string>(stari.Fakture.Select(Norm).Where(x => x.Length > 0)); var b = new HashSet<string>(novi.Fakture.Select(Norm).Where(x => x.Length > 0));
+            return a.Count > 0 && b.Count > 0 && !a.SetEquals(b);
+        }
+
+        /// <summary>v3.8.3 (B16): oznaka u Napomeni dokumenta MAIL („status vozila: OTKACENO – rečenica¦“) i podatak crvenog reda.</summary>
+        public const string OznakaStatusa = "status vozila: ", PodatakStatusa = "Status vozila";
 
         /// <summary>v3.8.2 (BN5): oznaka u Napomeni dokumenta MAIL – mail zamenjuje fakturu; iza „: “ stoje izričito povučeni brojevi.</summary>
         public const string OznakaZamene = "zamena faktura";
@@ -340,6 +360,17 @@ namespace Saobracaj.Common.NT
                 var d = Math.Abs(racun - tcd.Osnovica.Value);
                 if (d > 1m)
                     dodaj(new NtRed { Grupa = "TCD " + tcd.Broj, Podatak = "Račun TCD-a", NT = NtFormat.Iznos(tcd.Osnovica) + " RSD", Faktura = NtFormat.Iznos(racun) + " RSD", Razlika = NtFormat.Iznos(racun - tcd.Osnovica.Value), Ocena = NtOcena.ZUTO, Razlog = "osnovica ≠ cena × kurs", DokNT = tcd, StranaNT = tcd.StranaOd });
+            }
+
+            // v3.8.3 (B16): poništena isprava ili otkačena kola – važi poslednji mail; pošiljka je crvena i kada se mase slažu
+            var status = mail.FirstOrDefault(m => (m.Napomena ?? "").StartsWith(OznakaStatusa, StringComparison.Ordinal));
+            if (status != null)
+            {
+                var opis = status.Napomena.Substring(OznakaStatusa.Length).Split('¦')[0]; var stanje = opis.Split(' ')[0];
+                // posle poništenja je stigla nova isprava (EX ili NT) – proveriti, nije više crveno; otkačena kola ostaju crvena
+                var novaIsprava = stanje != "OTKACENO" && svi.Any(d => (d.Vrsta == NtVrsta.EX || d.Vrsta == NtVrsta.NT) && d.Primljeno.HasValue && status.Primljeno.HasValue && d.Primljeno > status.Primljeno);
+                dodaj(new NtRed { Grupa = "Jedinica", Podatak = PodatakStatusa, Faktura = status.Jedinica, EX = stanje, Ocena = novaIsprava ? NtOcena.ZUTO : NtOcena.CRVENO,
+                    Razlog = (stanje == "OTKACENO" ? "kola su otkačena iz voza" : "isprava je poništena" + (novaIsprava ? ", posle toga je stigla nova – proveriti" : "")) + ": „" + (opis.Length > stanje.Length + 3 ? opis.Substring(stanje.Length + 3) : "") + "“ (UID " + status.UID + ")" });
             }
 
             // ---------- 4. status ----------

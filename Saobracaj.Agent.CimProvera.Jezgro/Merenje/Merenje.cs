@@ -392,6 +392,10 @@ namespace Saobracaj.Agent.CimProvera
             return rez;
         }
 
+        /// <summary>v3.8.3 (B7): dva dolaska (ili dva odlaska) istih kola sa razmakom od najmanje toliko dana su dva obrta – dolazak posle odlaska je nov posao.</summary>
+        internal const int DrugiObrtDana = 14;
+        internal static bool DrugiObrtPoRazmaku(DateTime a, DateTime b) => Math.Abs((a - b).TotalDays) >= DrugiObrtDana;
+
         /// <summary>v3.6.0 (C1/A13): parovi aktivnih teretnica dva različita posla u istoj grupi sa najmanje <paramref name="minKola"/> istih kola
         /// (i udelom ≥ <paramref name="prag"/> manjeg skupa), kada između njihovih datuma (uključivo) nema teretnice suprotne grupe (bilo kog posla) sa većinom tih kola.
         /// Teretnica bez datuma se smatra istim obrtom (konzervativno – bolje prijaviti nego sakriti).</summary>
@@ -417,6 +421,8 @@ namespace Saobracaj.Agent.CimProvera
                         {
                             var od = A.datum.Value < B.datum.Value ? A.datum.Value : B.datum.Value; var @do = A.datum.Value < B.datum.Value ? B.datum.Value : A.datum.Value;
                             razdvojeni = ter.Any(t => t.grupa == 3 - A.grupa && t.datum.HasValue && t.datum.Value >= od && t.datum.Value <= @do && isti.Count(t.kola.Contains) * 2 > isti.Count);
+                            // v3.8.3 (B7, N94 – 2408/9328, 3475/9430): isti sastav istog smera posle dve nedelje ili više je nov obrt i kada dokument o izlasku ne postoji
+                            if (DrugiObrtPoRazmaku(od, @do)) razdvojeni = true;
                             // v3.8.0 (A11): posao je jedan obrt – raniji dolazak čiji posao ima svoj odlazak sa većinom tih kola je zatvoren obrt
                             // (i kada je teretnica odlaska upisana pre teretnice dolaska, 2607/8858); za dva odlaska isto važi za dolazak kasnijeg posla.
                             if (!razdvojeni)

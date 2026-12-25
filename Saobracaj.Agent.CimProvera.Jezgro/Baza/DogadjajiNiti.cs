@@ -65,6 +65,14 @@ namespace Saobracaj.Agent.CimProvera.Baza
             return !OznakaVozaRx.IsMatch(t);
         }
 
+        /// <summary>v3.8.3 (B17): UID ranije poruke iste niti (naslov, isti Izvor, poslednjih 14 dana) čiji događaji čekaju posao; opšti naslov ne važi.</summary>
+        internal static long? VecJavljena(IEnumerable<CekajuciDogadjajiNiti> cekaju, string nit, long uid, DateTime primljeno, string izvor)
+        {
+            if (string.IsNullOrEmpty(nit) || OpstaNit(nit)) return null;
+            return cekaju.Where(x => x.Uid != uid && x.Izvor == izvor && string.Equals(x.Nit, nit, StringComparison.OrdinalIgnoreCase) && x.Primljeno <= primljeno && x.Primljeno >= primljeno.AddDays(-Dana))
+                .OrderBy(x => x.Primljeno).Select(x => (long?)x.Uid).FirstOrDefault();
+        }
+
         /// <summary>Oznake voza u naslovu niti, bez razmaka i crtica („SAD HER 94“ → „SADHER94“).</summary>
         internal static List<string> OznakeNiti(string nit) =>
             OznakaVozaRx.Matches(nit ?? "").Cast<Match>().Select(x => Regex.Replace(x.Value.ToUpperInvariant(), @"[^A-Z0-9]", "")).Distinct().ToList();
@@ -202,6 +210,31 @@ namespace Saobracaj.Agent.CimProvera.Baza
             }
             catch (Exception ex) when (!(ex is System.Data.SqlClient.SqlException)) { ishod.Napomene.Add("događaji niti (C2) nisu obrađeni: " + ex.Message); }
             finally { nevezaniDogadjajiMaila.Clear(); }
+        }
+
+        /// <summary>
+        /// v3.8.3 (B17): UID ranije poruke iste niti čiji događaji već čekaju posao (INTERNO „događaj bez posla“ je tada poslat), ili null. Opšti naslov nije nit voza.
+        /// </summary>
+        private long? NitVecJavljena(MailZaUpis m)
+        {
+            if (string.IsNullOrEmpty(FolderStanja)) return null;
+            var nit = NaslovNiti(m.Naslov);
+            return CekajuciDogadjajiNiti.VecJavljena(CekajuciDogadjajiNiti.Ucitaj(FolderStanja), nit, m.Uid, m.Primljeno, NormIzvor(Izvor));
+        }
+
+        /// <summary>
+        /// v3.8.3 (B17, BC_GR07 → posao 3698 sa dokumentima od 7.12.): poslovi čiji dokumenti nose isti naslov niti, stariji od 14 a mlađi od 45 dana – samo kandidat
+        /// (ista nit posle dve nedelje obično govori o praznom povratku), nikad automatska veza.
+        /// </summary>
+        private List<string> KandidatiStareNiti(MailZaUpis m)
+        {
+            var nit = NaslovNiti(m.Naslov);
+            var l = new Dictionary<int, DateTime>();
+            if (nit.Length < 5 || CekajuciDogadjajiNiti.OpstaNit(nit)) return new List<string>();
+            using (var cmd = Komanda("SELECT JobID, ISNULL(Naslov, ''), Primljeno FROM planiranje.tmpDokument WHERE JobID IS NOT NULL AND Primljeno >= DATEADD(day, -45, @t) AND Primljeno < DATEADD(day, -14, @t)" + Iz(), "@t", m.Primljeno))
+            using (var rd = cmd.ExecuteReader())
+                while (rd.Read()) if (NaslovNiti(rd.GetString(1)) == nit) l[rd.GetInt32(0)] = rd.GetDateTime(2);
+            return l.OrderByDescending(x => x.Value).Take(3).Select(x => "posao " + x.Key + ": ista nit, dokumenti od " + x.Value.ToString("dd.MM.", System.Globalization.CultureInfo.InvariantCulture) + " – možda povratak istih kola").ToList();
         }
 
         /// <summary>v3.7.0 (C2): pripojen posao → posao kome je pripojen (lanac do 5 koraka); 0 = posao ne postoji.</summary>

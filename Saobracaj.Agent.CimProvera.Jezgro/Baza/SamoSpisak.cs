@@ -118,6 +118,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
             if (Convert.ToInt32(Skalar("SELECT COUNT(*) FROM planiranje.tmpTeretnicaStavke s JOIN planiranje.tmpTeretnica t ON t.ID = s.BrojTeretnice WHERE t.JobID = @j AND ISNULL(t.Zamenjena, 0) = 0 AND ISNULL(s.Otkacena, 0) = 0", "@j", osim.Value)) < 2) return null;
             if (poPoslu.TryGetValue(osim.Value, out var uOsim) && uOsim.Count >= 0.2 * kola.Count) return null;
             var kand = poPoslu.Where(kv => kv.Key != osim && kv.Value.Count >= 0.8 * kola.Count).Select(kv => kv.Key).ToList();
+            // v3.8.3 (B1, UID 5133): ista kola u poslu suprotnog smera (natovaren voz pre praznog povratka) nisu razlog za preusmeravanje
+            kand.RemoveAll(x => PosloviSuprotnogSmera(x, osim.Value));
             if (kand.Count != 1) return null;
             // code-review 3.6.0: posao ranijeg obrta (šatl, ista kola svake nedelje) nije kandidat – poslednji dokumenti oba posla najviše ObrtDrugiDana dana razmaka
             DateTime? Poslednji(int j) => Skalar("SELECT MAX(Primljeno) FROM planiranje.tmpDokument WHERE JobID = @j" + Iz(), "@j", j) as DateTime?;

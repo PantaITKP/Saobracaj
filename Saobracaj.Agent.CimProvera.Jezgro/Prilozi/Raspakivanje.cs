@@ -242,6 +242,8 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
         {
             if (p?.Vrsta != VrstaPriloga.Slika || p.Sadrzaj == null) return null;
             if (p.Sadrzaj.Length < 15 * 1024) return "mala slika (" + p.Sadrzaj.Length / 1024 + " KB)";
+            // v3.8.3 (B14, UID 5201 „image007.gif“): GIF ugrađen u telo maila je logo ili animacija iz potpisa – dokument nikad ne stiže kao GIF; ne ide na OCR ni na API
+            if (p.Sadrzaj[0] == 'G' && p.Sadrzaj[1] == 'I' && p.Sadrzaj[2] == 'F' && Citanje.LokalniCitac.SlikaIzTelaMaila(p.Naziv)) return "GIF iz tela maila (potpis)";
             // v3.0.1 (4.2, UID 171 „26.11.15_Vrsac_ID1606_31785300434-7_K_R1….jpg“): fotografija nije logo – slika iz ZIP-a ili sa imenom
             // dokumenta (broj kola, CIM, scan, viber…) ide na klasifikaciju strane, kao sken (CIM ume da stigne kao fotografija)
             var ime0 = Path.GetFileNameWithoutExtension((p.Naziv ?? "").Split('/', '\\').Last());

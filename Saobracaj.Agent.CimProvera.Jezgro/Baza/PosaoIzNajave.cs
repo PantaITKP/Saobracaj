@@ -779,6 +779,37 @@ WHERE ISNULL(j.StanjeGrupe1, '') <> '" + StanjePripojen + "' AND ISNULL(j.Stanje
         /// N5: prvi tovarni list / spisak istog voza dopunjuje posao iz najave (NAJAVLJENO) – ista Stanica2 i smer, ista druga strana, isti broj voza (ako ga
         /// oba imaju), datum ±3 dana. Više kandidata → INTERNO i nov posao.
         /// </summary>
+        private static readonly Regex RecPrijema = new Regex(@"(?i)(?<!\p{L})(prijem\w*|primopredaj\w*|dolaz\w*|sti[žz]e|eta|arriv\w*|ankunft|handover|übergabe)(?!\p{L})", RegexOptions.Compiled);
+
+        /// <summary>
+        /// v3.8.3 (B13): dani prijema iz pasusa teksta koji pominju obe stanice lista (prva reč naziva, npr. „Poggio Rusco – Pančevo, prijem na Šidu 30.12./16:00h“).
+        /// Datum bez godine je najbliži datumu maila. Tekst sa više vozova: važi samo pasus te relacije. Čista funkcija.
+        /// </summary>
+        internal static List<DateTime> DatumiPrijema(string tekst, DateTime mail, string stanicaA, string stanicaB)
+        {
+            var rez = new List<DateTime>();
+            string Rec(string n) => Regex.Match(Saobracaj.Common.Text.TekstUtil.Kljuc(n ?? ""), @"[a-z]{4,}").Value;
+            var ra = Rec(stanicaA); var rb = Rec(stanicaB);
+            if (ra.Length == 0 || rb.Length == 0) return rez;
+            foreach (var pasus in Regex.Split((tekst ?? "").Replace("\r", ""), @"\n"))
+            {
+                var k = " " + Saobracaj.Common.Text.TekstUtil.Kljuc(pasus) + " ";
+                if (!k.Contains(" " + ra) || !k.Contains(" " + rb)) continue;
+                var p = RecPrijema.Match(pasus);
+                if (!p.Success) continue;
+                foreach (Match d in Regex.Matches(pasus.Substring(p.Index), @"(?<!\d)(\d{1,2})[./](\d{1,2})(?:[./](\d{4}|\d{2}(?!\d|:)))?(?!\d)"))
+                {
+                    int dan = int.Parse(d.Groups[1].Value), mes = int.Parse(d.Groups[2].Value);
+                    if (dan < 1 || dan > 31 || mes < 1 || mes > 12) continue;
+                    var god = d.Groups[3].Success ? int.Parse(d.Groups[3].Value) : 0;
+                    var moguce = (god > 0 ? new[] { god < 100 ? 2000 + god : god } : new[] { mail.Year - 1, mail.Year, mail.Year + 1 })
+                        .Where(g => g > 1 && g < 9999 && dan <= DateTime.DaysInMonth(g, mes)).Select(g => new DateTime(g, mes, dan)).ToList();
+                    if (moguce.Count > 0) rez.Add(moguce.OrderBy(x => Math.Abs((x - mail.Date).TotalDays)).First());
+                }
+            }
+            return rez.Distinct().ToList();
+        }
+
         private int? PosaoIzNajaveZaVoz(ListPosla glavni, int smer, MailZaUpis m, IshodUpisa ishod, int kolaVoza = 0, decimal? brutoVozaT = null)
         {
             najaveZaPripajanje = null;
@@ -790,6 +821,7 @@ WHERE ISNULL(j.StanjeGrupe1, '') <> '" + StanjePripojen + "' AND ISNULL(j.Stanje
             var kand = new List<(int id, string voz, int? kola)>();
             // v3.8.0 (B3): razlog zbog kog najava iste Stanica2 nije kandidat – napomena kada nijedna ne prođe (dijagnoza N27)
             var odbijene = new List<string>();
+            var prijemi = DatumiPrijema(Obrada.TekstPosiljaoca("", Radionica.IzvlacenjeDogadjaja.BezCitata(m.Telo)), m.Primljeno, NazivStanice(smer == 2 ? glavni.Otpravna : glavni.Uputna), NazivStanice(smer == 2 ? glavni.Uputna : glavni.Otpravna));
             foreach (var idS in Kolona("SELECT ID FROM planiranje.tmpJobs WHERE StanjeGrupe" + smer + " = '" + StanjeNajavljeno + "' AND (" + UslovCekaDokumentaciju("Napomena") + " OR " + UslovRucniKljuc + ")" + Iz()))
             {
                 var j = Red("SELECT * FROM planiranje.tmpJobs WHERE ID = @id", "@id", int.Parse(idS));
@@ -820,7 +852,10 @@ WHERE ISNULL(j.StanjeGrupe1, '') <> '" + StanjePripojen + "' AND ISNULL(j.Stanje
                 var kr = Skalar("SELECT MIN(Primljeno) FROM planiranje.tmpDokument WHERE JobID = @j", "@j", int.Parse(idS)) is DateTime pd ? pd
                     : j.TryGetValue("Kreirano", out var k0) && k0 is DateTime kd ? kd : m.Primljeno;
                 var dana = rucni && !eta.HasValue ? RucniPosaoDana : 3;
-                if (Math.Abs(((eta ?? kr) - m.Primljeno).TotalDays) > dana) { odbijene.Add(idS + ": datum " + (eta ?? kr).ToString("dd.MM.yyyy", CultureInfo.InvariantCulture) + " > " + dana + " dana"); continue; }
+                // v3.8.3 (B13, UID 5163 → 9439: „CUV za prazan voz … Pančevo, prijem na Šidu 30.12./16:00h“ poslat 25.12., najava ETA 30.12.): dan najave se poredi sa danom
+                // prijema iz teksta; datum maila samo kada tekst nema prijem te relacije
+                if (eta.HasValue && prijemi.Any(x => Math.Abs((x - eta.Value.Date).TotalDays) <= 1)) { }
+                else if (Math.Abs(((eta ?? kr) - m.Primljeno).TotalDays) > dana) { odbijene.Add(idS + ": datum " + (eta ?? kr).ToString("dd.MM.yyyy", CultureInfo.InvariantCulture) + " > " + dana + " dana"); continue; }
                 kand.Add((int.Parse(idS), voz, I("BrojKola" + smer)));
             }
             if (kand.Count == 0 && odbijene.Count > 0) ishod.Napomene.Add("tovarni list " + glavni.Oznaka + ": najave iste stanice nisu kandidati (" + string.Join("; ", odbijene.Take(5)) + ")");

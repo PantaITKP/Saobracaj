@@ -1384,6 +1384,7 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
                 ishod.Interno.Add("CIT 18 bez originalnog lista – nov posao (otkačena kola " + kolaCit + ")" + (cit18Kandidati.Length > 0 ? "; kandidati: " + cit18Kandidati : ""));
                 cit18Bez = "CIT 18 – otkačena kola " + (kolaCit.Length > 0 ? kolaCit : "(broj kola nije pročitan)") + " (" + string.Join(", ", voz.Listovi.Select(x => x.Oznaka)) + ")";
             }
+            SpojiPosloveDelovaVoza(voz, m, ishod);   // v3.8.3 (B11)
             int? id = null; var veza = "";
             // v3.3.8 (R-L363, UID 2863 voz 7 → posao 2546 voz 6): ključ „ref:<r8>|otpravna|uputna“ nije isti list – referenca je često broj ugovora / ponude
             // (KP 42/26) zajednički za sve vozove relacije; veza po njemu je slaba i prolazi proveru drugih stanica i drugog obrta kao ostale veze
@@ -2970,6 +2971,12 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
             }
             var pa = Podaci(a); var pb = Podaci(b);
             if (pa.r62.Length > 0 && pa.r62 == pb.r62) return null;
+            // v3.8.3 (B12, UID 5178: r62 …501379 i …501361, 17 + 16 kola): posao ima oba lista u istoj grupi – različita r62 je različit list istog voza, ne drugi voz
+            if (pa.r62.Length > 0 && pb.r62.Length > 0 && Skalar("SELECT JobID FROM planiranje.tmpTeretnica WHERE ID = @t", "@t", a) is int jr62)
+            {
+                int G(string k) => ZapisiTl(jr62).Values.Where(z => string.Equals(z.Kljuc, k, StringComparison.OrdinalIgnoreCase)).Select(z => z.GrupaPosla).FirstOrDefault();
+                if (G(pa.r62) is var ga && ga > 0 && ga == G(pb.r62)) return null;
+            }
             // v3.3.4 (zlatni skup 947: „Cit23 gg054.pdf“ i „GG056_empty.xls“ u istom mailu – r62 spiska nečitljiv): različite oznake pošiljke KP u imenima fajlova
             // (ista slova, različit broj: GG054 ≠ GG056) = različiti vozovi
             // – osim kada posao ima tovarne listove sa obe oznake (zlatni skup 1631: CIM GG055 i CIM GG057 istog voza – spiskovi se sabiraju)
@@ -3044,6 +3051,10 @@ WHERE t.ID IN (@a, @b) AND d.TipDokumenta IN ('cim', 'cuv', 'kopija_lista')", "@
         /// v3.8.2 (B16, UID 4847 → 4835: „CIT-23 for the train no. 306 Rimski Šančevi-Poggio Rusco“ upisan kao grupa 1 i zamenio spisak dolaska): smer spiska iz
         /// njegovih stanica – strana otpravna i srpska uputna = 1 (dolazak), srpska otpravna i strana uputna = 2 (odlazak), inače 0.
         /// </summary>
+        private bool OdlazakIzStanice2(int jobId, SpisakKola s) =>
+            s != null && SmerSpiska(s) == 2 && pk?.Stanica(s.OtpravnaTekst) is Pogodak ot && ot.Id.HasValue && ot.Pouzdanost >= 85
+            && Skalar("SELECT Stanica2ID FROM planiranje.tmpJobs WHERE ID = @j", "@j", jobId) is int st2 && GlavnaStanica(st2) == GlavnaStanica(ot.Id);
+
         private int SmerSpiska(SpisakKola s) => s == null ? 0 : SmerPoDrzavama(DrzavaTeksta(s.OtpravnaTekst), DrzavaTeksta(s.UputnaTekst));
 
         /// <summary>true = stanica u Srbiji, false = strana, null = nije poznato. Čista funkcija smera.</summary>
@@ -3078,6 +3089,8 @@ WHERE t.ID IN (@a, @b) AND d.TipDokumenta IN ('cim', 'cuv', 'kopija_lista')", "@
             }
             var s = new SpisakKola();
             var smerSp = SmerSpiska(izvorni);   // v3.8.2 (B16)
+            var odlazakIzStanice2 = OdlazakIzStanice2(jobId, izvorni);   // v3.8.3 (B10)
+            if (odlazakIzStanice2) smerSp = 2;
             var izvorDuzine = Skalar("SELECT Rubrika FROM planiranje.tmpJobsPolje WHERE TeretnicaID = @t AND Kolona = 'Duzina'", "@t", tid) as string == "istorija" ? "istorija" : "spisak";
             List<KolaNaSpisku> Stavke(int t)
             {
@@ -3115,7 +3128,7 @@ WHERE t.ID IN (@a, @b) AND d.TipDokumenta IN ('cim', 'cuv', 'kopija_lista')", "@
                 // v3.2.4 (I, 1692 005NISBAR26: dva aktivna spiska istih 18 kola): isti skup kola u istoj grupi je nova verzija istog spiska i kada je
                 // roba (NHM) na jednom spisku pročitana drugačije ili je nema – stari spisak se označava kao zamenjen
                 // v3.3.4 (B5, 2603/2604): nova teretnica još nema grupu – kada je grupa listova ovog maila poznata, ona važi (spisak odlaska istih kola ne zamenjuje spisak dolaska)
-                var gMaila = grupaDokumenata.TryGetValue(jobId, out var gmz) && gmz > 0 ? gmz : smerSp;
+                var gMaila = odlazakIzStanice2 ? 2 : grupaDokumenata.TryGetValue(jobId, out var gmz) && gmz > 0 ? gmz : smerSp;
                 var istaGrupaTeretnice = Skalar("SELECT CASE WHEN ISNULL(a.Grupa, @gm) = ISNULL(b.Grupa, 0) OR (ISNULL(a.Grupa, @gm) = 0) OR b.Grupa IS NULL THEN 1 ELSE 0 END FROM planiranje.tmpTeretnica a, planiranje.tmpTeretnica b WHERE a.ID = @a AND b.ID = @b", "@a", tid, "@b", t, "@gm", gMaila) is int ig && ig == 1;
                 // (krug J, Zmajevo 1710: ista 27 kola dolaze natovarena – soja, grupa 1 – i vraćaju se prazna – CIT 23, grupa 2): spisak praznih i spisak
                 // natovarenih kola nisu verzije istog spiska – pravilo važi samo kada su oba natovarena ili oba prazna
@@ -3123,6 +3136,14 @@ WHERE t.ID IN (@a, @b) AND d.TipDokumenta IN ('cim', 'cuv', 'kopija_lista')", "@
                 if (udeo >= 0.8 && istaGrupaTeretnice && obaIstaVrsta && Grupa(druga) != mojaGrupa) { OznaciZamenjenu(t, tid, "isti spisak (" + Math.Round(100 * udeo) + " % istih kola, roba pročitana drugačije)", ishod); continue; }
                 if (Grupa(druga) != mojaGrupa) continue;
                 // v3.0.3 (2.2): zamenjeni spisak ostaje kao teretnica, uz Zamenjena = 1 i ZamenjenaTeretnicaID (nije aktivan)
+                // v3.8.3 (B10, UID 5147: spisak 9 kola jednog lista zamenio teretnicu od 24 i od 15 kola): deo postojećeg spiska ga ne zamenjuje – ostaje potpuniji,
+                // osim kada je to skraćen spisak istog lista (isti r62 ili isti fajl)
+                if (udeo >= 0.8 && istaGrupaTeretnice && mojaKola.Count < 0.8 * druga.Count && IstaPosiljkaSpiska(tid, t) == null)
+                {
+                    OznaciZamenjenu(tid, t, "deo spiska (" + mojaKola.Count + " od " + druga.Count + " kola) – ostaje potpuniji", ishod);
+                    ishod.Interno.Add("Posao " + jobId + ": spisak od " + mojaKola.Count + " kola (teretnica " + tid + ") je deo postojećeg spiska od " + druga.Count + " kola (teretnica " + t + ") – ostaje potpuniji; ako je voz skraćen, ispraviti ručno (v3.8.3 B10).");
+                    return;
+                }
                 if (udeo >= 0.8 && !istaGrupaTeretnice) continue;   // v3.3.4 (B5): ista kola u drugoj grupi (dolazak / odlazak) – nije nova verzija, ne sabira se
                 if (udeo >= 0.8) { OznaciZamenjenu(t, tid, "isti spisak (" + Math.Round(100 * udeo) + " % istih kola)", ishod); continue; }
                 if (udeo >= 0.2) continue;
@@ -3197,7 +3218,9 @@ WHERE t.ID IN (@a, @b) AND d.TipDokumenta IN ('cim', 'cuv', 'kopija_lista')", "@
             // spisak praznog povratka ide u grupu 2, ne preko natovarenog prvog prolaza
             var stanje2 = ImaKolonu("tmpJobs", "StanjeGrupe2") ? Skalar("SELECT StanjeGrupe2 FROM planiranje.tmpJobs WHERE ID = @j", "@j", jobId) as string : null;
             var samoGrupa1 = SamoGrupa1Spiska(gr[0].Count, gr[0].Count(z => z.VrstaLista == "TRANZIT" || z.VrstaLista == "DOMACI"), gr[1].Count, stanje2, ranija);
-            if (samoGrupa1) grupa = 1;
+            // v3.8.3 (B10, UID 5147 → 5813): spisak čija je otpravna stanica Stanica2 posla (a uputna u inostranstvu) je uvek odlazak – i kod tranzita sa jednom grupom
+            if (odlazakIzStanice2) grupa = 2;
+            else if (samoGrupa1) grupa = 1;
             // v3.8.2 (B16): smer sa samog spiska (otpravna / uputna) ima prednost nad preklapanjem kola – odlazak istih kola nije dolazak
             else if (smerSp > 0 && ranija == 0 && !grupaDokumenata.ContainsKey(jobId) && gr[0].All(z => z.VrstaLista != "TRANZIT" && z.VrstaLista != "DOMACI")) grupa = smerSp;
             else if (prazanSpisak && g1Pun) grupa = 2;

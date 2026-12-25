@@ -108,7 +108,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
             var kolaT = Kolona("SELECT BrojKola FROM planiranje.tmpTeretnicaStavke WHERE BrojTeretnice = @t", "@t", tid).Select(BrojKolaUic.Cifre).ToList();
             var bk = Skalar("SELECT BrojKola" + grupa + " FROM planiranje.tmpJobs WHERE ID = @j", "@j", jobId) is int bkg ? bkg : (int?)null;
             var r18 = Skalar("SELECT TOP 1 1 FROM planiranje.tmpJobsIstorija WHERE TeretnicaID = @t AND Napomena LIKE N'%r18%'", "@t", cilj) != null;
-            var odluka = OdlukaDrugogSpiska(kolaC, kolaT, bk, r18);
+            var odluka = OdlukaDrugogSpiska(kolaC, kolaT, bk, r18, ListovaGrupe(jobId, grupa));
             if (odluka == null) return false;
             var rb = Convert.ToInt32(Skalar("SELECT ISNULL(MAX(RB), 0) FROM planiranje.tmpTeretnicaStavke WHERE BrojTeretnice = @t", "@t", cilj));
             Izvrsi("UPDATE planiranje.tmpTeretnicaStavke SET BrojTeretnice = @c, RB = RB + @rb WHERE BrojTeretnice = @t", "@c", cilj, "@rb", rb, "@t", tid);

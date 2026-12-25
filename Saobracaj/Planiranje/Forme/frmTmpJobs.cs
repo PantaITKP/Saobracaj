@@ -368,6 +368,17 @@ namespace Saobracaj.Planiranje.Forme
                 var blokirane = grupe.Where(g => g.Teretnice != null && g.Teretnice.Greske.Count > 0).ToList();
                 var zaUpis = grupe.Where(g => !blokirane.Contains(g)).ToList();
                 string spisakBlokiranih = string.Join("\n", blokirane.Select(g => "• " + g.Opis + " – NE UPISUJE SE (ni najava, ni teretnica):\n   – " + string.Join("\n   – ", g.Teretnice.Greske)));
+                // CimProvera 3.8.3 (APP3): oba pravca uneta, nijedan prebačen → korisnik bira pravac; ostalo bez pitanja (NajavaIzTmpIzbor)
+                var pravci = zaUpis.Count == 0 ? new List<PravacZaIzbor>() : NajavaIzTmpIzbor.Pitanje(d.Grupe, g => OpisPravca(d, g, grupe.FirstOrDefault(x => x.Grupa == g)),
+                    blokirane.ToDictionary(g => g.Grupa, g => string.Join("; ", g.Teretnice.Greske)));
+                string preostali = "";
+                if (pravci.Count > 0)
+                {
+                    var izabrane = NajavaIzTmpIzbor.Izabrane(pravci, IzaberiPravac(posao, ref_, pravci));
+                    if (izabrane.Count == 0) return;
+                    zaUpis = zaUpis.Where(g => izabrane.Contains(g.Grupa)).ToList();
+                    preostali = NajavaIzTmpIzbor.PorukaPreostali(pravci, izabrane);
+                }
                 if (zaUpis.Count == 0) { EkranOP.Poruka(this, "Posao " + posao + (ref_.Length > 0 ? " (" + ref_ + ")" : "") + ": ništa nije upisano – teretnica ne prolazi provere.\n\n" + spisakBlokiranih); return; }
                 var upozorenja = zaUpis.Where(g => g.Teretnice != null && g.Teretnice.Upozorenja.Count > 0)
                     .Select(g => "• " + g.Opis + ": " + string.Join("; ", g.Teretnice.Upozorenja)).ToList();
@@ -379,6 +390,7 @@ namespace Saobracaj.Planiranje.Forme
                     string.Join("\n", zaUpis.Select(g => "• " + g.Opis + (g.Teretnice != null ? "\n      " + OpisTeretnica(g.Teretnice) : ""))) +
                     (upozorenja.Count > 0 ? "\n\nUPOZORENJE (možete da nastavite):\n" + string.Join("\n", upozorenja) : "") +
                     (spisakBlokiranih.Length > 0 ? "\n\n" + spisakBlokiranih : "") +
+                    (preostali.Length > 0 ? "\n\n" + preostali : "") +
                     (ostale.Length > 0 ? "\n\nNe prebacuje se:\n" + ostale : "");
                 if (!PotvrdiStanice(d, zaUpis, pitanje)) return;
                 var __ = EkranOP.Ucitaj(this, () =>
@@ -432,6 +444,7 @@ namespace Saobracaj.Planiranje.Forme
                         delovi.Add(string.Join("\n", tekst));
                     }
                     if (spisakBlokiranih.Length > 0) delovi.Add(spisakBlokiranih);
+                    if (preostali.Length > 0) delovi.Add(preostali);
                     Prikazi(posao);
                     string poruka = string.Join("\n\n", delovi);
                     if (najave.Count == 0 && teretnice.Count == 0) { EkranOP.Poruka(this, poruka); return; }
@@ -444,6 +457,57 @@ namespace Saobracaj.Planiranje.Forme
                     }
                 });
             });
+        }
+
+        // APP3: relacija, broj kola i teretnica pravca za pitanje „Koji pravac prebaciti?“
+        private static string OpisPravca(PodaciZaNajavu d, int g, GrupaUpisa gu)
+        {
+            string stanice = gu?.Najava?.OpisStanica() ?? "";
+            int? kola = g == 1 ? d.Posao.BrojKola1 : d.Posao.BrojKola2;
+            string ter = OpisTeretnica(gu?.Teretnice);
+            return (g == 1 ? "dolazak" : "odlazak") + (stanice.Length > 0 ? ": " + stanice : "") + "\n" + (kola.HasValue ? kola + " kola" : "broj kola nije poznat") + (ter.Length > 0 ? "\n" + ter : "");
+        }
+
+        // APP3: pitanje pre prebacivanja – „Pravac 1“, „Pravac 2“, „Oba pravca“, „Odustani“; pravac koji ne prolazi provere je siv sa razlogom
+        private IzborPravca IzaberiPravac(int posao, string referenca, List<PravacZaIzbor> pravci)
+        {
+            using (var f = NapraviPitanjePravca(posao, referenca, pravci, this.Font))
+            {
+                f.ShowDialog(this);
+                return f.Tag is IzborPravca ? (IzborPravca)f.Tag : IzborPravca.Odustani;
+            }
+        }
+
+        internal static Form NapraviPitanjePravca(int posao, string referenca, List<PravacZaIzbor> pravci, Font font)
+        {
+            var f = new Form
+            {
+                Text = "Prebaci u najavu – izbor pravca", StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog, AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink, MinimizeBox = false, MaximizeBox = false, ShowIcon = false, ShowInTaskbar = false, Font = font, Tag = IzborPravca.Odustani,
+            };
+            var tabela = new TableLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 2, Padding = new Padding(12) };
+            var naslov = new Label { Text = "Posao " + posao + (string.IsNullOrEmpty(referenca) ? "" : " (" + referenca + ")") + " ima oba pravca i nijedan nije prebačen. Koji pravac prebaciti u najavu?", AutoSize = true, MaximumSize = new Size(760, 0), Font = new Font(font, FontStyle.Bold), Margin = new Padding(3, 3, 3, 10) };
+            tabela.Controls.Add(naslov, 0, 0); tabela.SetColumnSpan(naslov, 2);
+            Func<string, IzborPravca, bool, Button> dugme = (tekst, izbor, moze) =>
+            {
+                var b = new Button { Text = tekst, Width = 130, Height = 34, Enabled = moze, Margin = new Padding(3, 3, 12, 10) };
+                b.Click += (s, e) => { f.Tag = izbor; f.DialogResult = DialogResult.OK; };
+                return b;
+            };
+            foreach (PravacZaIzbor p in pravci)
+            {
+                tabela.Controls.Add(dugme(p.Naziv, (IzborPravca)p.Grupa, p.Moze));
+                tabela.Controls.Add(new Label { Text = p.Opis + (p.Moze ? "" : "\nNe može da se prebaci: " + p.Razlog), AutoSize = true, MaximumSize = new Size(620, 0), ForeColor = p.Moze ? SystemColors.ControlText : Color.Firebrick, Margin = new Padding(3, 3, 3, 12) });
+            }
+            bool oba = NajavaIzTmpIzbor.MozeOba(pravci);
+            tabela.Controls.Add(dugme("Oba pravca", IzborPravca.Oba, oba));
+            tabela.Controls.Add(new Label { Text = oba ? "dve najave, svaka sa svojom teretnicom" : "nije moguće dok jedan pravac ne prolazi provere", AutoSize = true, Margin = new Padding(3, 10, 3, 12) });
+            var odustani = dugme("Odustani", IzborPravca.Odustani, true);
+            tabela.Controls.Add(odustani);
+            tabela.Controls.Add(new Label { Text = "ništa se ne upisuje", AutoSize = true, Margin = new Padding(3, 10, 3, 3) });
+            f.Controls.Add(tabela);
+            f.CancelButton = odustani;
+            return f;
         }
 
         // Stavka padajuće liste stanica (dbo.Stanice: ID + Opis, kao frmTeretnica / frmNajava)

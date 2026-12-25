@@ -1,5 +1,25 @@
 ﻿# CimProvera – izmene programa
 
+## 2026-12-25/28 – 3.8.3: jedan voz sa više listova = jedan posao, ispravljen NT, dugme „Prebaci u najavu“ po pravcu
+
+- **B1 / N95 (5133):** listovi istog maila sa istom relacijom, partnerima i datumom su jedan voz bez obzira na referencu (GG 060/26 + GG 061/26); izuzetak je samo različita oznaka voza ili datum. Posao suprotnog smera nije kandidat za spisak.
+- **B3 / N98:** isti voz upisan u dva posla (ista oznaka voza, Stanica2, ≥ 80 % istih kola, spiskovi u razmaku do 4 dana) se spaja.
+- **B4 / N96, N97:** „CIT 23 CG061.pdf“ je CIT 23; broj kola iz reda „Total 15 Tara: …“ u r21.
+- **B10 / N99 (5147, 5187):** spisak čija je otpravna Stanica2 ide samo u grupu 2; K-200 / KOL-65 celog voza je merodavan za sastav i redosled kada mail nosi spiskove delova; poredi se sa zbirom listova; deo spiska ne zamenjuje potpuniji.
+- **B11 / N100 (5155, 5224):** dva posla jednog voza koja su već u bazi spajaju se celo ili nikako (tačka čuvanja). Posao sa najavom ili ručnim izmenama ostaje; ako ih imaju oba – samo INTERNO.
+- **B12 / N101 (5178):** različita r62 je različit list, ne različit voz (17 + 16 = 33 kola, jedna teretnica).
+- **B13 / N102 (5163):** najava se poredi sa datumom prijema iz teksta maila, ne sa datumom maila.
+- **B2 / N91 (NT):** isti LRN i MRN, a druga jedinica, masa, koleta ili fakture = nova verzija NT-a. **B15 / N104:** pošiljka sa drugim brojem pozicije nije ista vožnja. **B16 / N103:** otkačena kola i poništena isprava iz maila = pošiljka je crvena.
+- **B5 / N92:** NT kontrola preuzima strane skena koje je glavni tok već pročitao (5135: 68 s → 0 s na laptopu); brzo pročitana strana se čita ponovo samo kada liči na NT, EX, fakturu ili ladeliste.
+- **B6 / N90:** r62 pročitana OCR-om ispod 0,80 – R62-OBLIK je samo INTERNO. **N83:** slika potpisa ne ide na ručnu proveru.
+- **B7 / N94:** isti sastav istog smera posle 14 i više dana je drugi obrt i ne ulazi u M5/M9.
+- **B8 / N86:** „Počet vagónů: 29“ ima prednost nad „226 056 / Počet“ (56).
+- **B9 / N88:** zlatni skup čita lokalnu kopiju ulaza uz proveru heša (`Ulaz-Lokalno.ps1`).
+- **B14 / N106:** vrsta slike za API po sadržaju; GIF iz tela maila se ne šalje. **B17 / N105:** „događaj bez posla“ INTERNO jednom po niti; kandidat i iz niti stare 14–45 dana.
+- **APP3:** „Prebaci u najavu“ pita za pravac kada su oba uneta i nijedan nije prebačen (Pravac 1 / Pravac 2 / Oba pravca / Odustani); blokiran pravac je siv sa razlogom.
+- **Pregled koda pre postavljanja (R-L687–R-L690):** pri spajanju dva dela ostaje potpunija teretnica (ručno menjana ima prednost; obe ručne – samo INTERNO), prazna masa ne briše postojeću, puna teretnica ne dobija tuđa kola; listovi istog dana spajaju se i uz drugu referencu, a različitog dana nikad; poljsko „Ilość wagonów:21“ je broj kola (8754).
+- Čitač L91; `VerzijaTeksta` ostaje L20; čitač NT ostaje NT1.0.
+
 ## 2026-12-24 – 3.8.2: CIM agent, NT agent i forme zajedno (B0–B16, BN2–BN6, APP1, APP2), bez SQL ispravki podataka
 
 - **B0 / BN2 (NT):** upis NT-a više ne zavisi od prava ALTER (18 mailova od 24.12. je preskočeno); čita se i ABD bez teksta i faktura sa slikom strane.

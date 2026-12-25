@@ -32,7 +32,11 @@ if (-not (Test-Path $ulaz) -or -not (Test-Path $ocekivanoF)) { Write-Host "GRESK
 # v3.4.0 (F0.3): -SamoOceni <izlaz_...> - ponovna ocena postojeceg izlaza (bez obrade); dokaz za postavljanje se tada ne upisuje
 if ($SamoOceni) { $izlaz = $SamoOceni } else {
 $izlaz = Join-Path $rad ('izlaz_' + (Get-Date).ToString('yyyyMMdd_HHmm'))
-$arg = @('--proveri-folder', $ulaz, '--izlaz', $izlaz)
+# v3.8.3 (B9): obrada iz lokalne kopije ulaza, proverene po hesu; ako kopija ne uspe, cita se direktno sa servera
+$ulazObrade = $ulaz
+try { $ulazObrade = & (Join-Path $PSScriptRoot 'Ulaz-Lokalno.ps1') -Ulaz $ulaz -Kes (Join-Path (Split-Path $rad -Parent) ('ulaz_kes\' + (Split-Path $Skup -Leaf))) }
+catch { Write-Host "UPOZORENJE  lokalna kopija ulaza nije uspela ($($_.Exception.Message)) - cita se sa servera" -ForegroundColor Yellow }
+$arg = @('--proveri-folder', $ulazObrade, '--izlaz', $izlaz)
 if (-not $BezApi) { $arg += '--api' }
 if ($Izvor -eq 'Alat') { $arg += @('--izvor', 'Alat') }
 # v3.4.0 (F0.6): pre svakog maila ceka kraj prolaza servera (log servera); -CekajServer '' iskljucuje

@@ -190,9 +190,40 @@ namespace Saobracaj.Agent.CimProvera.NT
             foreach (Match m in Regex.Matches(gore, @"(?:EU EXIT|SERBIAN ENTRY|ENTRY)\W{0,5}([A-Z]{2})\s?(\d{6})\b"))
                 d.Ispostave[m.Groups[1].Value + m.Groups[2].Value] = "";
             d.Napomena = ZamenaFaktura(NtPosiljke.PreCitata(tekst)) ?? "";
+            // v3.8.3 (B16): poništena isprava ili otkačena kola – jedinica iz nove rečenice, a bez nje iz ranijih rečenica iste niti
+            var sv = StatusVozila(tekst);
+            if (sv.stanje != null)
+            {
+                if (d.Jedinica == null) d.Jedinica = sv.jedinica;
+                d.Napomena = NtPoredjenje.OznakaStatusa + sv.stanje + " – " + sv.recenica + "¦" + d.Napomena;
+            }
             var id = Regex.Match(naslov ?? "", @"(?:Zahtev za NT|Zadu[žz]enje)\s+ID\s*(\d{3,6})", RegexOptions.IgnoreCase);
             if (id.Success) d.IDNajave = int.Parse(id.Groups[1].Value);
             return d;
+        }
+
+        private static readonly Regex RecPonisteno = new Regex(@"\bcancell?ed\b|\binvalidated\b|\bponi[sš]ten\w*|\bstornira\w*", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex RecIsprava = new Regex(@"\b(document\w*|ex|export\w*|declaration|nt|deklaracij\w*|dokument\w*|isprav\w*)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex RecOtkaceno = new Regex(@"\buncoupled\b|\bshunt(ed)?\s+out\b|\b(removed|removal\s+of\s+the\s+(wagon|trailer|vehicle))\b.{0,40}\btrain\b|\bwithout\s+the\s+(wagon|trailer|vehicle)\b|\botka[cč]en\w*|\bisklju[cč]en\w*\s+iz\s+voza", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        // uslov, pitanje, predlog ili negacija nije činjenica („if the vehicle should be removed from the queue“)
+        private static readonly Regex RecUslov = new Regex(@"\?|\b(if|should|would|whether|could|please|not|nije|nisu|ako|da\s+li|treba|molimo?)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        /// <summary>
+        /// v3.8.3 (B16, N103 – nit „Folder HER-SAD 96“, UID 5235–5257): PONISTENO („export documentation … cancelled status“) ili OTKACENO („uncoupled“, „shunt out“,
+        /// „removed from the train“) iz novog dela maila. Jedinica: jedina u novom delu, inače jedina u ranijim rečenicama niti istog značenja; bez nje null. Čista funkcija.
+        /// </summary>
+        internal static (string stanje, string recenica, string jedinica) StatusVozila(string tekst)
+        {
+            var nov = NtPosiljke.PreCitata(tekst);
+            string Stanje(string r) => RecOtkaceno.IsMatch(r) && !RecUslov.IsMatch(r) ? "OTKACENO" : RecPonisteno.IsMatch(r) && RecIsprava.IsMatch(r) && !RecUslov.IsMatch(r) ? "PONISTENO" : null;
+            List<string> Recenice(string t) => Regex.Split((t ?? "").Replace("\r", ""), @"(?<=[.!?…])\s+|\n").Select(x => x.Trim()).Where(x => x.Length > 5 && x.Length < 400).ToList();
+            var moje = Recenice(nov).Select(r => (s: Stanje(r), r)).Where(x => x.s != null).ToList();
+            if (moje.Count == 0) return (null, null, null);
+            var glavna = moje.FirstOrDefault(x => x.s == "OTKACENO"); if (glavna.s == null) glavna = moje[0];
+            var j = NtPosiljke.Jedinice(nov);
+            if (j.Count == 0)
+                foreach (var r in Recenice(tekst)) if (Stanje(r.TrimStart('>', ' ')) != null) j.UnionWith(NtPosiljke.Jedinice(r));
+            return (glavna.s, Regex.Replace(glavna.r, @"\s+", " ").Replace("¦", " "), j.Count == 1 ? j.First() : null);
         }
 
         /// <summary>
