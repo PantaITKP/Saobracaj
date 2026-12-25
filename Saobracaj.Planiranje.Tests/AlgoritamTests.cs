@@ -149,6 +149,24 @@ namespace Saobracaj.Planiranje.Tests
         }
 
         [TestMethod]
+        public void Kad_druga_lokomotiva_ostane_trase_i_dalje_odgovaraju_duzini()
+        {
+            Svet w = new Svet().Pruga(1, true, 30, 1, 2, 3, 4, 5, 6);
+            w.Veza(1, 2).MerodavniUspon = 30;
+            SerijaLok s = Svet.Serija(1, true, 600);
+            foreach (int v in new[] { 20, 100 }) s.Tablica.Add(new Saobracaj.Planiranje.Podaci.TackaTablice { TipTablice = "7b", UsponPromil = 5, BrzinaKmh = v, OpterecenjeT = 1200 });
+            w.Lok(100, s, 1);
+            w.Lok(200, s, 1);
+            w.Posao(1, 1, 6, 1000);
+            w.Trasa(1, "kratka", 2, 6, 3000, 310);       // voz ima 320 m i sa jednom lokomotivom
+            PlanTmp p = w.Plan();
+            List<ZadatakPlana> z = Svet.Vozovi(p, 1);
+            Assert.AreEqual(2, z.Count, Svet.Opis(p));
+            Assert.IsFalse(z.SelectMany(x => x.Delovi).Any(d => d.TrasaBroj == "kratka"), Svet.Opis(p));
+            Uredan(p);
+        }
+
+        [TestMethod]
         public void Lokomotiva_koja_se_prevozi_ulazi_u_masu_voza()
         {
             Svet w = new Svet().Pruga(1, true, 30, 1, 2, 3, 4, 5, 6).Pruga(2, false, 30, 6, 7, 8);

@@ -253,13 +253,13 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal PutVoza Isecak(PutVoza p, int i, int j, decimal? brutoT, decimal? duzinaM)
         {
             PutVoza r;
-            var kljuc = ValueTuple.Create(p, i, j);
+            var kljuc = ValueTuple.Create(p, i, j, Razred(granicaMase, brutoT), Razred(granicaDuzine, duzinaM));
             if (isecci.TryGetValue(kljuc, out r)) return r;
             List<DeonicaRute> d = p.Deonice.Skip(i).Take(j - i).ToList();
             return isecci[kljuc] = IzDeonica(d, Delovi(d, brutoT, duzinaM), false);
         }
 
-        private readonly ConcurrentDictionary<ValueTuple<PutVoza, int, int>, PutVoza> isecci = new ConcurrentDictionary<ValueTuple<PutVoza, int, int>, PutVoza>();
+        private readonly ConcurrentDictionary<ValueTuple<PutVoza, int, int, int, int>, PutVoza> isecci = new ConcurrentDictionary<ValueTuple<PutVoza, int, int, int, int>, PutVoza>();
 
         // Deonice puta na kojima uopšte postoji telegram o zatvoru, sa delom puta (0–1) na kom počinju i završavaju.
         private sealed class DeonicaZatvora

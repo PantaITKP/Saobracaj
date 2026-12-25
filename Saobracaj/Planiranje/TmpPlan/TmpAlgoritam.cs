@@ -493,7 +493,8 @@ namespace Saobracaj.Planiranje.TmpPlan
                 if (j < 0) { j = DokleDve(z.Put, b, a, t); if (j >= 0) { StanjeLok x = a; a = b; b = x; } }
                 if (j > 0)
                 {
-                    PutVoza prvi = mreza.Isecak(z.Put, 0, j, t.T.Bruto, null), drugi = mreza.Isecak(z.Put, j, z.Put.Deonice.Count, t.T.Bruto, null);
+                    decimal? jedna = t.T.Duzina.HasValue ? t.T.Duzina + (a.L.Serija.DuzinaM ?? 0) : null, obe = jedna + (b.L.Serija.DuzinaM ?? 0);
+                    PutVoza prvi = mreza.Isecak(z.Put, 0, j, t.T.Bruto, obe), drugi = mreza.Isecak(z.Put, j, z.Put.Deonice.Count, t.T.Bruto, jedna);
                     ZadatakPlana z1 = NoviPrevoz(t, prvi, Dozvoljeno(prvi, a.L.Serija, b.L.Serija), z.Polazak, false, a, b);
                     ZadatakPlana z2 = NoviPrevoz(t, drugi, Dozvoljeno(drugi, a.L.Serija, null), z1.Dolazak, krajnji, a, null);
                     z2.KolaOd = z1.Dolazak;
