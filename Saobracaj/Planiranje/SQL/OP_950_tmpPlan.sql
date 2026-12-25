@@ -323,7 +323,9 @@ IF NOT EXISTS (SELECT 1 FROM planiranje.tmpPlanParametar WHERE Kljuc = N'MAX_RAD
 IF NOT EXISTS (SELECT 1 FROM planiranje.tmpPlanParametar WHERE Kljuc = N'TEZINA_REZI') INSERT planiranje.tmpPlanParametar (Kljuc, Vrednost, Jedinica, Opis, Izvor) VALUES (N'TEZINA_REZI', 1, N'/km', N'Cilj: reži kilometar', N'CLAUDE');
 IF NOT EXISTS (SELECT 1 FROM planiranje.tmpPlanParametar WHERE Kljuc = N'TEZINA_KASNJENJE') INSERT planiranje.tmpPlanParametar (Kljuc, Vrednost, Jedinica, Opis, Izvor) VALUES (N'TEZINA_KASNJENJE', 3, N'/h', N'Cilj: sat kašnjenja prema ETA/ETD', N'CLAUDE');
 IF NOT EXISTS (SELECT 1 FROM planiranje.tmpPlanParametar WHERE Kljuc = N'TEZINA_STAJANJE') INSERT planiranje.tmpPlanParametar (Kljuc, Vrednost, Jedinica, Opis, Izvor) VALUES (N'TEZINA_STAJANJE', 0.2, N'/h/dan', N'Cilj: sat do polaska, za svaki dan koji posao već stoji (najviše 15)', N'CLAUDE');
-IF NOT EXISTS (SELECT 1 FROM planiranje.tmpPlanParametar WHERE Kljuc = N'TEZINA_NEPREVEZEN') INSERT planiranje.tmpPlanParametar (Kljuc, Vrednost, Jedinica, Opis, Izvor) VALUES (N'TEZINA_NEPREVEZEN', 300, N'', N'Cilj: neisplaniran prevoz', N'CLAUDE');
+IF NOT EXISTS (SELECT 1 FROM planiranje.tmpPlanParametar WHERE Kljuc = N'TEZINA_NEPREVEZEN') INSERT planiranje.tmpPlanParametar (Kljuc, Vrednost, Jedinica, Opis, Izvor) VALUES (N'TEZINA_NEPREVEZEN', 1000, N'', N'Cilj: neisplaniran prevoz', N'CLAUDE');
+-- 300 je bilo manje od najduže reži vožnje (250 km) sa kaznom za mašinovođu, pa je lokomotiva ostajala bez posla koji može da odveze.
+UPDATE planiranje.tmpPlanParametar SET Vrednost = 1000 WHERE Kljuc = N'TEZINA_NEPREVEZEN' AND Vrednost = 300 AND Izvor = N'CLAUDE';
 IF NOT EXISTS (SELECT 1 FROM planiranje.tmpPlanParametar WHERE Kljuc = N'TEZINA_BEZ_MASINOVODJE') INSERT planiranje.tmpPlanParametar (Kljuc, Vrednost, Jedinica, Opis, Izvor) VALUES (N'TEZINA_BEZ_MASINOVODJE', 120, N'', N'Cilj: zadatak bez mašinovođe', N'CLAUDE');
 GO
 -- Prava: uloga aplikacije ih ima na nivou šeme (samo provera)

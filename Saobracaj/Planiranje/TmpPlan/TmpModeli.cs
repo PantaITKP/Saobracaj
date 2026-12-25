@@ -1,0 +1,494 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using Saobracaj.Planiranje.Modeli;
+using Saobracaj.Planiranje.Podaci;
+using Saobracaj.Planiranje.Pravila;
+
+namespace Saobracaj.Planiranje.TmpPlan
+{
+    // Operativni plan za 24 h iz planiranje.tmpJobs (forma „tmpJOBS“). U ovom folderu nema baze ni ekrana: ulaz puni TmpPlanUlazRepo.
+    internal static class VrstaZadatka
+    {
+        internal const string Prevoz = "PREVOZ", Rezi = "REZI", Manevra = "MANEVRA", Rasprema = "RASPREMA", Cekanje = "CEKANJE", Pauza = "PAUZA";
+
+        internal static string Naziv(string v)
+        {
+            switch (v)
+            {
+                case Prevoz: return "Prevoz";
+                case Rezi: return "Reži";
+                case Manevra: return "Manevra";
+                case Rasprema: return "Raspremljena";
+                case Cekanje: return "Čekanje";
+                default: return "Pauza";
+            }
+        }
+    }
+
+    internal static class UlogaLok
+    {
+        internal const string Vucna = "VUCNA", Druga = "DRUGA", PreveziSe = "PREVOZI_SE";
+    }
+
+    internal static class IzvorOsobe
+    {
+        internal const string Turnus = "TURNUS", NaPoziv = "NA_POZIV", Dezurstvo = "DEZURSTVO", Rucno = "RUCNO", Nedostaje = "NEDOSTAJE";
+
+        internal static string Naziv(string i)
+        {
+            switch (i)
+            {
+                case NaPoziv: return "na poziv";
+                case Dezurstvo: return "dežurstvo";
+                case Rucno: return "ručno";
+                case Nedostaje: return "NEDOSTAJE";
+                default: return "turnus";
+            }
+        }
+    }
+
+    // Parametri iz planiranje.tmpPlanParametar; podrazumevane vrednosti su iste kao u OP_950.
+    internal sealed class TmpParametri
+    {
+        internal readonly Dictionary<string, decimal> Vrednosti = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+
+        private decimal V(string kljuc, decimal podrazumevano)
+        {
+            decimal v;
+            return Vrednosti.TryGetValue(kljuc, out v) ? v : podrazumevano;
+        }
+
+        internal int PeriodDana { get { return (int)V("PERIOD_DANA", 15); } }
+        internal double HorizontH { get { return (double)V("HORIZONT_H", 24); } }
+        internal int PauzaMin { get { return (int)V("PAUZA_MIN", 30); } }
+        internal decimal[] Krugovi { get { return new[] { V("KRUG_1_KM", 20), V("KRUG_2_KM", 50), V("KRUG_3_KM", 100) }; } }
+        internal int BrojPrevoza { get { return (int)V("BROJ_PREVOZA", 10); } }
+        internal int RacunMaxS { get { return (int)V("RACUN_MAX_S", 60); } }
+        internal decimal MaxReziKm { get { return V("MAX_REZI_KM_PO_POSLU", 250); } }
+        internal decimal BrzinaBezVmax { get { return V("BRZINA_TABLICE_BEZ_VMAX_KMH", 30); } }
+        internal decimal GpsStanicaKm { get { return V("GPS_STANICA_KM", 2); } }
+        internal decimal FaktorDveLok { get { return V("FAKTOR_DVE_LOK", 0.9m); } }
+        internal double ZadrzavanjeH { get { return (double)V("ZADRZAVANJE_H", 24); } }
+        internal decimal EkstremPct { get { return V("EKSTREM_PCT", 40); } }
+        internal int MinPrevoza { get { return (int)V("MIN_PREVOZA", 3); } }
+        internal decimal BrzinaVoz { get { return V("BRZINA_VOZ_KMH", 40); } }
+        internal decimal BrzinaRezi { get { return V("BRZINA_REZI_KMH", 50); } }
+        internal double RucnaPozicijaH { get { return (double)V("RUCNA_POZICIJA_H", 24); } }
+        internal double MaxCekanjeH { get { return (double)V("MAX_CEKANJE_H", 6); } }
+        internal decimal UsponBezPodatka { get { return V("USPON_BEZ_PODATKA_PROMIL", 5); } }
+        internal decimal MinDeoPutaKm { get { return V("MIN_DEO_PUTA_KM", 30); } }
+        internal int ManevraMin { get { return (int)V("MANEVRA_MIN", 120); } }
+        internal decimal ManevraKrugKm { get { return V("MANEVRA_KRUG_KM", 30); } }
+        internal double RaspremaOdH { get { return (double)V("RASPREMA_OD_H", 4); } }
+        internal decimal BrzinaPutaOsoblja { get { return V("BRZINA_PUTA_OSOBLJA_KMH", 50); } }
+        internal double MaxRadPozivH { get { return (double)V("MAX_RAD_POZIV_H", 12); } }
+        internal double TezinaRezi { get { return (double)V("TEZINA_REZI", 1); } }
+        internal double TezinaKasnjenje { get { return (double)V("TEZINA_KASNJENJE", 3); } }
+        internal double TezinaStajanje { get { return (double)V("TEZINA_STAJANJE", 0.2m); } }
+        internal double TezinaNeprevezen { get { return (double)V("TEZINA_NEPREVEZEN", 1000); } }
+        internal double TezinaBezMasinovodje { get { return (double)V("TEZINA_BEZ_MASINOVODJE", 120); } }
+    }
+
+    internal sealed class SerijaLok
+    {
+        internal int ID;
+        internal string Oznaka;
+        internal bool Elektro;
+        internal decimal? MasaT;
+        internal decimal? MasaPoOsovini;
+        internal decimal? VmaxKmh;
+        internal decimal? DuzinaM;
+        internal List<TackaTablice> Tablica = new List<TackaTablice>();
+        // Najgori status tablice (Original, Kopija, Procena, Privremeno); null = serija bez tablice.
+        internal string StatusTablice;
+        // Nijedan aktivni mašinovođa ne zna seriju.
+        internal bool BezMasinovodje;
+        internal bool ImaTablicu { get { return Tablica.Count > 0; } }
+
+        internal List<string> Nedostaje()
+        {
+            var l = new List<string>();
+            if (!MasaT.HasValue) l.Add("masa");
+            if (!MasaPoOsovini.HasValue) l.Add("masa po osovini");
+            if (!VmaxKmh.HasValue) l.Add("Vmax");
+            if (!DuzinaM.HasValue) l.Add("dužina");
+            if (!ImaTablicu) l.Add("tablica opterećenja");
+            return l;
+        }
+    }
+
+    internal sealed class Interval
+    {
+        internal DateTime Od;
+        internal DateTime Do;
+        internal string Opis;
+    }
+
+    internal sealed class LokomotivaPlana
+    {
+        internal int ID;
+        internal string Broj;
+        internal SerijaLok Serija;
+        internal int? StanicaID;
+        internal string IzvorPozicije;      // GPS, RUCNO, TRENUTNA, MATICNA
+        internal DateTime? VremePozicije;
+        internal decimal? KmDoStanice;
+        internal bool UPlanu = true;
+        internal string Razlog;             // zašto ne ulazi u plan
+        internal string Upozorenje;
+        internal string Napomena;           // napomena korisnika na kraju pasusa
+        internal List<Interval> Zauzece = new List<Interval>();
+
+        // 185681, „185 681“, 6460010 (sa kontrolnom cifrom) → „185.681“; u rečenici sa crticom.
+        internal string Oznaka { get { return Zapis("."); } }
+        internal string OznakaTekst { get { return Zapis("-"); } }
+
+        private string Zapis(string znak)
+        {
+            string c = new string((Broj ?? "").Where(char.IsDigit).ToArray());
+            return c.Length == 6 || c.Length == 7 ? c.Substring(0, 3) + znak + c.Substring(3, 3) : (Broj ?? "").Trim();
+        }
+
+        internal string OpisPozicije()
+        {
+            switch (IzvorPozicije)
+            {
+                case "GPS": return "GPS" + (VremePozicije.HasValue ? " " + VremePozicije.Value.ToString("dd.MM. HH:mm") : "")
+                    + (KmDoStanice.HasValue ? " (" + KmDoStanice.Value.ToString("0.#", CultureInfo.GetCultureInfo("sr-Latn-RS")) + " km od stanice)" : "");
+                case "RUCNO": return "ručno" + (VremePozicije.HasValue ? " " + VremePozicije.Value.ToString("dd.MM. HH:mm") : "");
+                case "TRENUTNA": return "trenutna stanica iz šifarnika";
+                case "MATICNA": return "matična stanica";
+                default: return "nepoznata";
+            }
+        }
+    }
+
+    internal sealed class KolaTeretnice
+    {
+        internal int RB;
+        internal string Broj;
+        internal string Serija;
+        internal decimal? Tara;
+        internal decimal? Neto;
+        internal decimal? Duzina;
+        internal int? Osovina;
+        internal decimal Bruto { get { return (Tara ?? 0) + (Neto ?? 0); } }
+    }
+
+    // Jedan prevoz posla: grupa 1 (dolazak), grupa 2 (odlazak), tranzit ili domaći.
+    internal sealed class PrevozPosla
+    {
+        internal int JobID;
+        internal int Grupa = 1;
+        internal int? OdID;
+        internal int? DoID;
+        internal int? BrojKola;
+        internal string Serija;
+        internal bool? Tovareno;
+        internal decimal? BrutoT;
+        internal decimal? DuzinaM;
+        internal List<KolaTeretnice> Kola = new List<KolaTeretnice>();
+        // Merodavno vreme: dolazak (ETA) za grupu 1, odlazak (ETD) za grupu 2; null = posao bez vremena.
+        internal DateTime? Merodavno;
+        // Kola su u stanici od ovog vremena; null = već su tu.
+        internal DateTime? RaspolozivOd;
+        // Grupa 2 čija grupa 1 tek treba da stigne u ovom planu.
+        internal bool CekaGrupu1;
+        internal DateTime? ETD;
+        internal DateTime Kreirano;
+        internal string UtovarnoMesto;
+        internal string VrstaPosla;
+        internal string Stanje;
+        internal bool RucnoUnet;
+        internal List<string> Nedostaje = new List<string>();
+        internal List<string> Napomene = new List<string>();
+        private string kljuc;
+        internal string Kljuc { get { return kljuc ?? (kljuc = JobID + "/" + Grupa); } }
+
+        // Kratak prepis podataka posla: razlika prema sačuvanom planu znači „posao izmenjen“.
+        internal string Otisak()
+        {
+            CultureInfo n = CultureInfo.InvariantCulture;
+            return string.Join("|", OdID, DoID, BrojKola, Serija, BrutoT.HasValue ? BrutoT.Value.ToString("0.0", n) : "", Merodavno.HasValue ? Merodavno.Value.ToString("yyyyMMddHHmm", n) : "", Stanje);
+        }
+
+        internal TimeSpan? Stoji(DateTime sada) { return Merodavno.HasValue ? sada - Merodavno.Value : (TimeSpan?)null; }
+    }
+
+    internal sealed class TrajanjeVoznje
+    {
+        internal int Minuta;
+        internal int Nivo;
+        internal int Uzoraka;
+        internal int Izbaceno;
+        internal string Opis;
+    }
+
+    // Deo puta sa trasom; TrasaBroj == null znači da trasa nedostaje (ad hoc zahtev).
+    internal sealed class DeoPuta
+    {
+        internal int OdID;
+        internal int DoID;
+        internal int? TrasaID;
+        internal string TrasaBroj;
+        internal decimal Km;
+        internal DateTime? ZeljeniPolazak;
+        internal bool BezTrase { get { return TrasaBroj == null; } }
+    }
+
+    internal sealed class PutVoza
+    {
+        internal int OdID;
+        internal int DoID;
+        internal List<DeonicaRute> Deonice = new List<DeonicaRute>();
+        internal decimal Km;
+        internal decimal KmNajkrace;
+        internal int? ViaID;
+        internal List<DeoPuta> Delovi = new List<DeoPuta>();
+        internal TrajanjeVoznje Trajanje;
+
+        internal IEnumerable<int> Mesta { get { return new[] { OdID }.Concat(Deonice.Select(d => d.DoID)); } }
+    }
+
+    internal sealed class LokNaZadatku
+    {
+        internal int LokomotivaID;
+        internal string Uloga;
+    }
+
+    internal sealed class JobNaZadatku
+    {
+        internal int JobID;
+        internal int Grupa;
+        internal int Deo = 1;
+        internal int Delova = 1;
+        internal int? BrojKola;
+        internal string Serija;
+        internal bool? Tovareno;
+        internal decimal? BrutoT;
+        internal string Otisak;
+        internal string Kljuc { get { return JobID + "/" + Grupa; } }
+    }
+
+    internal sealed class ZadatakPlana
+    {
+        internal int RB;
+        internal string Vrsta;
+        internal int OdID;
+        internal int DoID;
+        internal DateTime Polazak;
+        internal DateTime Dolazak;
+        internal int PauzaMin;
+        internal decimal Km;
+        internal decimal? KmNajkrace;
+        internal int? ViaID;
+        internal decimal? MasaT;
+        internal decimal? DozvoljenaT;
+        internal string MasaOpis;
+        internal decimal? DuzinaM;
+        internal List<DeonicaRute> Deonice = new List<DeonicaRute>();
+        internal List<DeoPuta> Delovi = new List<DeoPuta>();
+        internal TrajanjeVoznje Trajanje;
+        // Zadatak završava u krajnjoj stanici prevoza (posle njega ide pauza).
+        internal bool Krajnji;
+        internal bool Rucno;
+        internal bool Zakljucan;
+        internal bool Predlog;
+        internal string ManevraOpis;
+        // Kola nisu spremna pre ovog vremena.
+        internal DateTime? KolaOd;
+        internal List<string> Upozorenja = new List<string>();
+        internal List<LokNaZadatku> Lokomotive = new List<LokNaZadatku>();
+        internal List<JobNaZadatku> Poslovi = new List<JobNaZadatku>();
+
+        internal DateTime Kraj { get { return Dolazak.AddMinutes(PauzaMin); } }
+        // Kad je lokomotiva slobodna: pauza važi za vučne, a ne za lokomotivu koja se samo prevozi.
+        internal DateTime SlobodnaOd(int lok) { return Uloga(lok) == UlogaLok.PreveziSe ? Dolazak : Kraj; }
+        internal int TrajanjeMin { get { return (int)Math.Round((Dolazak - Polazak).TotalMinutes); } }
+        internal bool Voznja { get { return Vrsta == VrstaZadatka.Prevoz || Vrsta == VrstaZadatka.Rezi; } }
+        internal bool Stajanje { get { return Vrsta == VrstaZadatka.Rasprema || Vrsta == VrstaZadatka.Cekanje || Vrsta == VrstaZadatka.Pauza; } }
+        internal bool Fiksan { get { return Rucno || Zakljucan; } }
+        internal string Uloga(int lok) { return Lokomotive.Where(l => l.LokomotivaID == lok).Select(l => l.Uloga).FirstOrDefault(); }
+        internal IEnumerable<int> Vucne { get { return Lokomotive.Where(l => l.Uloga != UlogaLok.PreveziSe).Select(l => l.LokomotivaID); } }
+        internal int? Vucna { get { LokNaZadatku l = Lokomotive.FirstOrDefault(x => x.Uloga == UlogaLok.Vucna); return l == null ? (int?)null : l.LokomotivaID; } }
+
+        // Stanice puta sa vremenom prolaska, srazmerno km.
+        internal List<KeyValuePair<int, DateTime>> Prolasci()
+        {
+            var l = new List<KeyValuePair<int, DateTime>> { new KeyValuePair<int, DateTime>(OdID, Polazak) };
+            decimal ukupno = Deonice.Sum(d => d.Km), km = 0;
+            double min = (Dolazak - Polazak).TotalMinutes;
+            foreach (DeonicaRute d in Deonice)
+            {
+                km += d.Km;
+                l.Add(new KeyValuePair<int, DateTime>(d.DoID, ukupno > 0 ? Polazak.AddMinutes(min * (double)(km / ukupno)) : Dolazak));
+            }
+            return l;
+        }
+
+        internal ZadatakPlana Kopija()
+        {
+            var z = (ZadatakPlana)MemberwiseClone();
+            z.Upozorenja = new List<string>(Upozorenja);
+            z.Lokomotive = Lokomotive.Select(l => new LokNaZadatku { LokomotivaID = l.LokomotivaID, Uloga = l.Uloga }).ToList();
+            z.Poslovi = new List<JobNaZadatku>(Poslovi);
+            z.Delovi = Delovi.Select(d => new DeoPuta { OdID = d.OdID, DoID = d.DoID, TrasaID = d.TrasaID, TrasaBroj = d.TrasaBroj, Km = d.Km, ZeljeniPolazak = d.ZeljeniPolazak }).ToList();
+            return z;
+        }
+    }
+
+    internal sealed class MestoOsoblja
+    {
+        internal int RB;
+        internal int ZadatakRB;
+        internal int? LokomotivaID;
+        internal string Uloga;
+        internal int? DeSifra;
+        internal string Osoba;
+        internal int? OJStanicaID;
+        internal decimal? UdaljenostKm;
+        internal int? Korak;
+        internal int? KrugKm;
+        internal DateTime Od;
+        internal DateTime Do;
+        internal DateTime? SmenaOd;
+        internal DateTime? SmenaDo;
+        internal int StanicaOdID;
+        internal int StanicaDoID;
+        internal int? MenjaRB;
+        internal string Izvor;
+        internal string Razlog;
+        internal bool Nedostaje { get { return Izvor == IzvorOsobe.Nedostaje; } }
+        internal bool Predlog { get { return Izvor == IzvorOsobe.NaPoziv || Izvor == IzvorOsobe.Dezurstvo || (Korak ?? 1) > 1; } }
+
+        internal static string NazivUloge(string u)
+        {
+            switch (u)
+            {
+                case PonudaOsoblja.UlogaMasinovodja: return "mašinovođa";
+                case PonudaOsoblja.UlogaPomocnik: return "pomoćnik mašinovođe";
+                case PonudaOsoblja.UlogaVozovodja: return "vozovođa";
+                case PonudaOsoblja.UlogaPrijem: return "pregledač kola (prijem)";
+                case PonudaOsoblja.UlogaPredaja: return "pregledač kola (predaja)";
+                case PonudaOsoblja.UlogaManevrista: return "manevrista";
+                case PonudaOsoblja.UlogaMasinovodjaManevra: return "mašinovođa manevre";
+                default: return u;
+            }
+        }
+    }
+
+    internal static class VrstaProblema
+    {
+        internal const string Neisplaniran = "NEISPLANIRAN", Podaci = "PODACI", Krsenje = "KRSENJE", Osoblje = "OSOBLJE", Upozorenje = "UPOZORENJE";
+    }
+
+    internal static class RazlogNeisplaniranog
+    {
+        internal const string Lokomotiva = "nema slobodne lokomotive", Rezi = "prevelik reži", Masa = "masa", Mreza = "nema puta pod mrežom",
+            Put = "nema puta", Podaci = "nedostaju podaci", Van24 = "van 24 h", Izostavljen = "izostavio korisnik", Masinovodja = "nema mašinovođe", Zatvor = "zatvorena pruga";
+    }
+
+    internal sealed class ProblemPlana
+    {
+        internal string Vrsta;
+        internal string Razlog;
+        internal int? JobID;
+        internal int? Grupa;
+        internal int? ZadatakRB;
+        internal int? LokomotivaID;
+        internal string Opis;
+    }
+
+    internal sealed class MerePlana
+    {
+        internal int Prevoza;
+        internal int Isplanirano;
+        internal decimal ReziKm;
+        internal decimal VozKm;
+        internal double KasnjenjeH;
+        internal int Lokomotiva;
+        internal int Nepopunjeno;
+        internal int BezMasinovodje;
+        internal double RacunS;
+        internal int Iteracija;
+        internal double Ocena;
+    }
+
+    // Jedna verzija plana u memoriji (nova ili pročitana iz baze).
+    internal sealed class PlanTmp
+    {
+        internal int ID;
+        internal int Verzija;
+        internal DateTime Od;
+        internal DateTime Do;
+        internal int DanaUnazad = 15;
+        internal string Status = "NACRT";
+        internal string Kreirao;
+        internal DateTime Kreirano;
+        internal string Potvrdio;
+        internal DateTime? Potvrdjeno;
+        internal byte[] RowVer;
+        internal List<LokomotivaPlana> Lokomotive = new List<LokomotivaPlana>();
+        internal List<ZadatakPlana> Zadaci = new List<ZadatakPlana>();
+        internal List<MestoOsoblja> Osoblje = new List<MestoOsoblja>();
+        internal List<ProblemPlana> Problemi = new List<ProblemPlana>();
+        internal MerePlana Mere = new MerePlana();
+        internal bool Potvrdjen { get { return Status == "POTVRDJEN"; } }
+
+        internal IEnumerable<ZadatakPlana> ZaLok(int lok)
+        {
+            return Zadaci.Where(z => z.Uloga(lok) != null).OrderBy(z => z.Polazak).ThenBy(z => z.Dolazak).ThenBy(z => z.RB);
+        }
+
+        internal LokomotivaPlana Lok(int id) { return Lokomotive.FirstOrDefault(l => l.ID == id); }
+
+        internal void Numerisi()
+        {
+            // RB je stabilan ključ zadatka u planu; novi zadaci dobijaju sledeći broj.
+            int n = Zadaci.Count == 0 ? 0 : Zadaci.Max(z => z.RB);
+            foreach (ZadatakPlana z in Zadaci.Where(x => x.RB == 0).OrderBy(x => x.Polazak)) z.RB = ++n;
+        }
+    }
+
+    internal sealed class IzuzetakPlana
+    {
+        internal string Vrsta;      // POSAO, ZADATAK, MANEVRA
+        internal int JobID;
+        internal int Grupa;
+    }
+
+    // Sve što račun traži, već pročitano iz baze.
+    internal sealed class UlazPlana
+    {
+        internal DateTime Sada;
+        internal TmpParametri Parametri = new TmpParametri();
+        internal PlanKontekst Kontekst;
+        internal List<LokomotivaPlana> Lokomotive = new List<LokomotivaPlana>();
+        internal List<PrevozPosla> Prevozi = new List<PrevozPosla>();
+        internal List<TrasaZaRutu> Trase = new List<TrasaZaRutu>();
+        internal List<VremeVoznje> Vremena = new List<VremeVoznje>();
+        internal List<IzuzetakPlana> Izuzeci = new List<IzuzetakPlana>();
+        internal List<ZadatakPlana> Fiksni = new List<ZadatakPlana>();
+        // Mesta gde voz može da stane (stanica, ukrsnica), bez stajališta, rasputnica i granice; prazno = sva.
+        internal HashSet<int> MestaZaStajanje = new HashSet<int>();
+        internal OsobljeUlaz Osoblje;
+        internal List<string> Napomene = new List<string>();
+        internal DateTime Kraj { get { return Sada.AddHours(Parametri.HorizontH); } }
+
+        internal bool Izuzet(PrevozPosla p, string vrsta = null)
+        {
+            return Izuzeci.Any(x => x.JobID == p.JobID && (x.Grupa == 0 || x.Grupa == p.Grupa) && (vrsta != null ? x.Vrsta == vrsta : x.Vrsta != "MANEVRA"));
+        }
+    }
+
+    internal static class TmpSpisak
+    {
+        // Redosled u spisku: poslovi sa vremenom rastuće (najduže stoje prvi), pa poslovi bez vremena od najstarijeg upisa.
+        internal static List<PrevozPosla> Poredak(IEnumerable<PrevozPosla> prevozi)
+        {
+            return prevozi.OrderBy(p => p.Merodavno.HasValue ? 0 : 1).ThenBy(p => p.Merodavno ?? p.Kreirano).ThenBy(p => p.JobID).ThenBy(p => p.Grupa).ToList();
+        }
+    }
+}

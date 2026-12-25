@@ -1,0 +1,28 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Testovi operativnog plana (tmpJOBS): bez baze i bez ekrana. Klase su internal, pa se izvorni fajlovi vezuju direktno. -->
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <PlatformTarget>x86</PlatformTarget>
+    <LangVersion>7.3</LangVersion>
+    <IsPackable>false</IsPackable>
+    <NoWarn>$(NoWarn);CS0649;CS0169;CS0414</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
+    <PackageReference Include="MSTest.TestAdapter" Version="3.6.4" />
+    <PackageReference Include="MSTest.TestFramework" Version="3.6.4" />
+    <Reference Include="System.Configuration" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Saobracaj\Planiranje\TmpPlan\*.cs" Link="TmpPlan\%(Filename)%(Extension)" />
+    <Compile Include="..\Saobracaj\Planiranje\Modeli\PlanModeli.cs;..\Saobracaj\Planiranje\Modeli\TaskModeli.cs" Link="Modeli\%(Filename)%(Extension)" />
+    <Compile Include="..\Saobracaj\Planiranje\Pravila\*.cs" Exclude="..\Saobracaj\Planiranje\Pravila\Cenovnik*.cs;..\Saobracaj\Planiranje\Pravila\Faktura*.cs;..\Saobracaj\Planiranje\Pravila\PonudaPredpregled.cs;..\Saobracaj\Planiranje\Pravila\RazlikeTrasa.cs;..\Saobracaj\Planiranje\Pravila\Xlsx*.cs;..\Saobracaj\Planiranje\Pravila\RegistarCitac.cs;..\Saobracaj\Planiranje\Pravila\TurnusExcel.cs;..\Saobracaj\Planiranje\Pravila\ArtikalSlicnost.cs;..\Saobracaj\Planiranje\Pravila\FaktureRuta.cs;..\Saobracaj\Planiranje\Pravila\PonudeArtikal.cs" Link="Pravila\%(Filename)%(Extension)" />
+    <Compile Include="..\Saobracaj\Planiranje\Podaci\TabliceOpterecenjaRepo.cs" Link="Podaci\%(Filename)%(Extension)" />
+    <Compile Include="..\Saobracaj\Agenti jobs\Db.cs" Link="Podaci\%(Filename)%(Extension)" />
+  </ItemGroup>
+
+</Project>
