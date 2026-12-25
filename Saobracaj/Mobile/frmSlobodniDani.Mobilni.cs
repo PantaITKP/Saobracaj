@@ -68,12 +68,23 @@ namespace Saobracaj.Mobile
             if (red == null) return;
             txtID.Text = red["ID"].ToString();
             txtNapomena.Text = red["Napomena"].ToString();
+            PrikaziKoOdlucuje(red);
             if (tabela.IzabranRed == null && IsHandleCreated)
                 BeginInvoke(new Action(() =>
                 {
                     if (IsDisposed || tabela.IzabranRed != null) return;
                     tabela.Izaberi(zahtevId);
                 }));
+        }
+
+        // 023: zahtev o kome odlučuje drugi nadređeni je samo za čitanje (dugmad onemogućena, napomena ko odlučuje); ista provera ostaje i u proceduri.
+        private void PrikaziKoOdlucuje(DataRow r)
+        {
+            int ja = cboZaposleni.SelectedValue == null ? 0 : Convert.ToInt32(cboZaposleni.SelectedValue);
+            bool moj = ja > 0 && !r.IsNull("NadredjeniSifra") && Convert.ToInt32(r["NadredjeniSifra"]) == ja;
+            metroButton2.Enabled = metroButton3.Enabled = moj;
+            string ko = r.IsNull("Nadredjeni") ? "nije upisan (Delavci.DeOdobrava)" : Convert.ToString(r["Nadredjeni"]);
+            lblOdlucuje.Text = moj ? "" : "Zahtev #" + r["ID"] + " je samo za čitanje. Odlučuje nadređeni: " + ko + ".";
         }
 
         // 012 B: ponuda „Potrebno je da evidentirate GO i izdate rešenje?” ne važi za slobodan dan (VrstaZahtevaID = 1).

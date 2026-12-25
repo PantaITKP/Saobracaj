@@ -134,7 +134,7 @@ namespace Saobracaj.Planiranje.Forme
                                          "Prošli dani su zaključani; današnja smena može da se menja (uz razlog). Ctrl+Z / Ctrl+Y poništavaju i ponavljaju izmene do zatvaranja forme. " +
                                          "Desni klik: promeni u → (pravilo dana; Ctrl / Shift + klik bira više dana radnika), dan / noć, potvrdi, otkaži, vrati na plan, vrati na predlog od ovog dana, napomena, " +
                                          "odsustvo (godišnji, slobodan, lekarski, bolovanje, ostalo). Ručno promenjen dan (tačka) ne prepisuju generisanje, dopuna, pomeranje ni odsustva. " +
-                                         "Šrafirano sa isprekidanim okvirom = odsustvo zahtevano, nije odobreno (smena ostaje); „Osveži odsustva“ usklađuje plan sa odobrenim odsustvima. " +
+                                         "„GO?“ / „SD?“ sa isprekidanim okvirom = zahtev čeka odluku nadređenog (smena ostaje; desni klik: „Otvori zahtev“); „Osveži odsustva“ usklađuje plan sa odobrenim odsustvima. " +
                                          "Dan odsustva nema smenu (ciklus teče dalje), ne hvata se i na njega se ne prevlači; crven / narandžast radnik = lekarski istekao / ističe u 30 dana. " +
                                          "Narandžast okvir = prekršaj ograničenja (upozorenje), ljubičast = ručna izmena koja se ne slaže sa predlogom; red D / N dole: crveno = dan bez dnevne ili noćne." });
             cmbStanicaPlana.SelectedIndexChanged += (s, e) =>
@@ -169,7 +169,7 @@ namespace Saobracaj.Planiranje.Forme
             };
             AzurirajDugmadIzmene();
             PostaviPotvrduTurnusa();
-            return Strana(kart, planGen, "Kod kuće (turnus sa stavkom „jednom“): jedan pun blok po kalendarskom mesecu, počinje dan posle noćne. " + KodKuce.Objasnjenje +
+            return StranaSaRazdelnicima(kart, planGen, "Kod kuće (turnus sa stavkom „jednom“): jedan pun blok po kalendarskom mesecu, počinje dan posle noćne. " + KodKuce.Objasnjenje +
                                          "  Potvrđen dan (✓, deblji okvir) je zaključan – skini potvrdu (Osoblje ili Turnusi) da bi menjao; promena današnjeg dana traži razlog.");
         }
 
@@ -220,8 +220,113 @@ namespace Saobracaj.Planiranje.Forme
                                            Padding = new Padding(Theme.Dp(8), Theme.Dp(2), Theme.Dp(8), 0) });
             p.Controls.Add(legenda);
             p.Controls.Add(kart);
-            p.Resize += (s, e) => { if (p.ClientSize.Width > 0) kart.Height = kart.Rasporedi(p.ClientSize.Width); };
+            p.Resize += (s, e) =>
+            {
+                if (p.ClientSize.Width <= 0) return;
+                kart.Height = kart.Rasporedi(p.ClientSize.Width);
+                legenda.Height = Math.Max(Theme.Dp(66), legenda.PotrebnaVisina(p.ClientSize.Width));
+            };
             return p;
+        }
+
+        // 023: Generisanje – tri dela odozgo nadole kao na tabu Pravila (SplitContainer, granice se pomeraju mišem): podešavanja, mreža plana,
+        // napomena sa legendom. Pri promeni veličine prozora širi se mreža; gornji i donji deo se smanjuju do minimuma i tada imaju skrol.
+        // Položaj granica se pamti po korisniku (PamcenjeTurnusa) kada ih korisnik pomeri.
+        private static Control StranaSaRazdelnicima(KarticaPolja kart, Control sadrzaj, string napomena)
+        {
+            var legenda = new LegendaPlana();
+            var tekst = new Label { Text = napomena, AutoSize = false, ForeColor = Theme.TekstSporedni, Padding = new Padding(Theme.Dp(8), Theme.Dp(2), Theme.Dp(8), 0) };
+            var gore = new Panel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Theme.Pozadina };
+            var dole = new Panel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Theme.Pozadina };
+            gore.Controls.Add(kart);
+            dole.Controls.Add(tekst);
+            dole.Controls.Add(legenda);
+            Func<int, int> visinaTeksta = w => TextRenderer.MeasureText(tekst.Text, tekst.Font, new Size(Math.Max(1, w - tekst.Padding.Horizontal), 0), TextFormatFlags.WordBreak).Height + Theme.Dp(4);
+            // Širina sadržaja: kada ne staje po visini, oduzima se uspravni skrol (inače bi se pojavio i vodoravni).
+            Func<Panel, Func<int, int>, int> sirina = (p, visina) => visina(p.Width) > p.Height ? p.Width - SystemInformation.VerticalScrollBarWidth : p.Width;
+            // Okvir zadrži vodoravni skrol iz trenutka kada je sadržaj bio širi – ponovno uključivanje ga sklanja (skrol se vraća na vrh).
+            Action<Panel> bezVodoravnog = p => { p.AutoScroll = false; p.AutoScroll = true; };
+            bool slazem = false;
+            Action slozi = () =>
+            {
+                if (slazem) return;
+                slazem = true;
+                try
+                {
+                    int w = sirina(gore, x => x > 0 ? kart.Rasporedi(x) : 0);
+                    if (w > 0)
+                    {
+                        int h = kart.Rasporedi(w);
+                        kart.SetBounds(0, gore.AutoScrollPosition.Y, w, h);
+                        gore.AutoScrollMinSize = new Size(0, h);
+                        if (gore.HorizontalScroll.Visible) { bezVodoravnog(gore); kart.Top = 0; }
+                    }
+                    w = sirina(dole, x => x > 0 ? visinaTeksta(x) + legenda.PotrebnaVisina(x) : 0);
+                    if (w > 0)
+                    {
+                        int ht = visinaTeksta(w), hl = legenda.PotrebnaVisina(w), y = dole.AutoScrollPosition.Y;
+                        tekst.SetBounds(0, y, w, ht);
+                        legenda.SetBounds(0, y + ht, w, hl);
+                        dole.AutoScrollMinSize = new Size(0, ht + hl);
+                        if (dole.HorizontalScroll.Visible) { bezVodoravnog(dole); tekst.Top = 0; legenda.Top = ht; }
+                    }
+                }
+                finally { slazem = false; }
+            };
+            gore.Resize += (s, e) => slozi();
+            dole.Resize += (s, e) => slozi();
+
+            sadrzaj.Dock = DockStyle.Fill;
+            var pocetna = new Size(Theme.Dp(1000), Theme.Dp(800));   // minimumi se postavljaju tek kada u okvir staju
+            var unutra = new SplitContainer { Orientation = Orientation.Horizontal, Size = pocetna, FixedPanel = FixedPanel.Panel2 };
+            unutra.Panel1MinSize = Theme.Dp(120);
+            unutra.Panel2MinSize = Theme.Dp(30);
+            unutra.Panel1.Controls.Add(sadrzaj);
+            unutra.Panel2.Controls.Add(dole);
+            unutra.Dock = DockStyle.Fill;
+            var spolja = new SplitContainer { Orientation = Orientation.Horizontal, Size = pocetna, FixedPanel = FixedPanel.Panel1 };
+            spolja.Panel1MinSize = Theme.Dp(60);
+            spolja.Panel2MinSize = Theme.Dp(160);
+            spolja.Panel1.Controls.Add(gore);
+            spolja.Panel2.Controls.Add(unutra);
+            spolja.Dock = DockStyle.Fill;
+
+            // Bez zapamćenog položaja: podešavanja cela (najviše 40 % visine), legenda cela.
+            Granica(spolja, "RazdelnikGore", true, () => Math.Min(kart.Rasporedi(Math.Max(1, spolja.ClientSize.Width)), spolja.Height * 2 / 5));
+            Granica(unutra, "RazdelnikDole", false, () =>
+            {
+                int w = Math.Max(1, unutra.ClientSize.Width);
+                return visinaTeksta(w) + legenda.PotrebnaVisina(w) + Theme.Dp(2);
+            });
+            return spolja;
+        }
+
+        // Visina gornjeg (prvi = true) ili donjeg dela: izbor korisnika iz pamćenja, inače podrazumevana. Izbor ostaje i kada ga mali prozor
+        // privremeno smanji. Pamti se u jedinicama za 96 DPI, samo kada granicu pomeri korisnik.
+        private static void Granica(SplitContainer s, string kljuc, bool prvi, Func<int> podrazumevana)
+        {
+            int? izabrano = PamcenjeTurnusa.Broj(kljuc);
+            bool pomera = false, postavljam = false;
+            Action primeni = () =>
+            {
+                int najvise = s.Height - s.SplitterWidth - s.Panel2MinSize;
+                if (postavljam || pomera || najvise < s.Panel1MinSize) return;
+                int h = izabrano.HasValue ? Theme.Dp(izabrano.Value) : podrazumevana();
+                int d = Math.Max(s.Panel1MinSize, Math.Min(najvise, prvi ? h : s.Height - s.SplitterWidth - h));
+                postavljam = true;
+                try { if (s.SplitterDistance != d) s.SplitterDistance = d; }
+                finally { postavljam = false; }
+            };
+            s.SplitterMoving += (o, e) => pomera = true;   // samo miš / tastatura, ne i postavljanje iz koda
+            s.SplitterMoved += (o, e) =>
+            {
+                if (!pomera) return;
+                pomera = false;
+                int h = prvi ? s.SplitterDistance : s.Height - s.SplitterWidth - s.SplitterDistance;
+                izabrano = (int)Math.Round(h * 1000.0 / Theme.Dp(1000));
+                PamcenjeTurnusa.Upisi(kljuc, izabrano.Value);
+            };
+            s.Resize += (o, e) => primeni();
         }
 
         // ---------- Automatska dopuna ----------
@@ -400,6 +505,7 @@ namespace Saobracaj.Planiranje.Forme
             meni.Items.Add(new ToolStripLabel(red.Naziv + " · " + dan.ToString("ddd dd.MM.", SrpskiPlan) + (prosli ? " (prošao dan – samo pregled)" : "")) { Font = new Font(meni.Font, FontStyle.Bold) });
             meni.Items.Add(new ToolStripLabel("Promenu traži: " + (UlogaIzmene == TurnusPlan.UlogaRadnik ? "radnik" : "planer") + " (izbor gore)"));
             meni.Items.Add(new ToolStripSeparator());
+            DodajOtvoriZahtev(meni, red, c);
             // 017: Na poziv (ćelija bez plana) – samo potvrda radnog dana; dežurstvo – potvrda uz ostale radnje.
             if (c.NaPoziv || c.Dezurstvo || c.PotvrdjenRad) DodajPotvrduRadnogDana(meni, red, dan, c);
             if (c.NaPoziv)
@@ -452,6 +558,46 @@ namespace Saobracaj.Planiranje.Forme
             meni.Show(gde);
         }
 
+        // 023: zahtev koji čeka odluku – otvara formu „Mobilni obrada“ na tom zahtevu (ista kao „Otvori zahtev“ iz zvonceta); odluka je samo tamo,
+        // kroz procedure i samo za nadređenog.
+        private void DodajOtvoriZahtev(ContextMenuStrip meni, RedPlanaTurnusa red, CelijaPlana c)
+        {
+            if (c.Zahtevi.Count == 0) return;
+            foreach (ZahtevNaCekanju z in c.Zahtevi)
+            {
+                ZahtevNaCekanju zahtev = z;
+                meni.Items.Add(new ToolStripLabel((TurnusPlan.NazivOdsustva(z.Kod) ?? z.Kod) + " " + z.Period + " – " + (z.MogaOdluka ? "čeka tvoju odluku" : z.KoOdlucuje))
+                               { ForeColor = PlanTurnusaPanel.BojaOdsustva(z.Kod) });
+                if (z.Mobilni)
+                    meni.Items.Add("Otvori zahtev #" + z.ID + (z.MogaOdluka ? "" : " (samo čitanje)"), null, (s, e) => OtvoriZahtev(zahtev));
+                else
+                    meni.Items.Add(new ToolStripLabel("Zahtev je unet u kadrovskoj – odluka na formi Evidencija godišnjih odmora"));
+            }
+            meni.Items.Add(new ToolStripSeparator());
+        }
+
+        private int? radnikOtvorenogZahteva;   // posle odluke se plan osvežava (ObavestenjePlana)
+
+        private void OtvoriZahtev(ZahtevNaCekanju z)
+        {
+            MainP glavna = Application.OpenForms.OfType<MainP>().FirstOrDefault();
+            if (glavna == null) { EkranOP.Poruka(this, "Glavni prozor nije otvoren."); return; }
+            radnikOtvorenogZahteva = z.DeSifra;
+            glavna.OtvoriZahtevOdsustva(z.ID);
+        }
+
+        private void PlanPromenjenOdlukom(int? deSifra)
+        {
+            if (IsDisposed || !radnikOtvorenogZahteva.HasValue || deSifra != radnikOtvorenogZahteva) return;
+            if (InvokeRequired) { BeginInvoke(new Action(() => PlanPromenjenOdlukom(deSifra))); return; }
+            radnikOtvorenogZahteva = null;
+            // Plan je promenila odluka: stari snimci za poništavanje više ne važe.
+            ponistiPlan.Clear();
+            ponoviPlan.Clear();
+            AzurirajDugmadIzmene();
+            var _ = OsveziPlan();
+        }
+
         // Odsustvo (OP_064): unos za dan (period se bira u dijalogu), izmena / brisanje ručnog odsustva koje pokriva dan; kadrovska evidencija samo piše.
         private void DodajOdsustvo(ContextMenuStrip meni, RedPlanaTurnusa red, DateTime dan)
         {
@@ -460,7 +606,7 @@ namespace Saobracaj.Planiranje.Forme
             if (podaciGen != null) podaciGen.Odsustva.TryGetValue(red.DeSifra, out lo);
             List<OdsustvoRadnika> naDan = (lo ?? new List<OdsustvoRadnika>()).Where(o => o.Pokriva(dan)).ToList();
             OdsustvoRadnika rucno = naDan.FirstOrDefault(o => o.Izvor == "PLANIRANJE");
-            foreach (OdsustvoRadnika k in naDan.Where(o => o.Izvor != "PLANIRANJE"))
+            foreach (OdsustvoRadnika k in naDan.Where(o => o.Izvor != "PLANIRANJE" && o.Potvrdjeno))
                 if (k.Izvor == TurnusPlan.IzvorSlave)
                     meni.Items.Add(new ToolStripLabel(TurnusPlan.TekstSlave(k) + " – menja se na formi Krsne slave"));
                 else meni.Items.Add(new ToolStripLabel(TurnusPlan.NazivOdsustva(k.Kod) + " " + OdsustvoTok.Period(k) + " – kadrovska evidencija (" + k.Izvor.ToLowerInvariant() + "), samo čitanje"));
@@ -780,13 +926,6 @@ namespace Saobracaj.Planiranje.Forme
                         if (ev != null)
                             c.Upozorenja.Add("Odsustvo u evidenciji (" + TurnusPlan.NazivOdsustva(ev) + "), a dan nije označen" +
                                              (d.Uloga == TurnusPlan.UlogaGenerator && d.Status == TurnusPlan.Planirano ? " – „Osveži odsustva“." : " (ručna izmena) – potvrdite unosom odsustva."));
-                        // OP_065: zahtev koji nije odobren (status 1 / mobilni zahtev na čekanju) – vidi se, ne blokira.
-                        OdsustvoRadnika z = d.Status == TurnusPlan.Otkazano ? null : TurnusPlan.Zahtevano(ods, d.Datum);
-                        if (z != null)
-                        {
-                            c.Zahtevano = z.Kod;
-                            c.Opis = TurnusPlan.TekstZahteva(z) + " – ne blokira smenu (čeka odobrenje)\n" + c.Opis;
-                        }
                     }
                     else if (d.Odsustvo != TurnusPlan.IstekaoLekarski && d.Odsustvo != TurnusPlan.IstekaoPeriodicni)
                     {
@@ -811,12 +950,25 @@ namespace Saobracaj.Planiranje.Forme
                     red.Dani[d.Datum] = c;
                 }
                 Oznaci017(p, r, red, svi, od, doIskljucivo, generisanje, sada);
+                OznaciZahteve(p, red);   // posle Oznaci017: i ćelije „Na poziv“ (bez reda plana)
                 List<BlokKodKuce> blokovi = BlokoviPlana(t, svi);
                 OznaciKodKuce(red, blokovi);
                 PostaviBroj(red, svi, t, od, doIskljucivo, generisanje, blokovi, ods);
                 lista.Add(red);
             }
             return lista;
+        }
+
+        // 023: dani zahteva koji čekaju odluku (oznaka „GO?“ i tooltip) – na svakoj ćeliji reda, i kada je dan otkazan ili već ima drugo odsustvo.
+        private static void OznaciZahteve(TurnusPlanRepo.PodaciPrikaza p, RedPlanaTurnusa red)
+        {
+            List<ZahtevNaCekanju> l;
+            if (!p.Zahtevi.TryGetValue(red.DeSifra, out l)) return;
+            foreach (CelijaPlana c in red.Dani.Values)
+            {
+                c.Zahtevi = ZahtevNaCekanju.NaDan(l, c.Datum);
+                if (c.Zahtevi.Count > 0) c.Zahtevano = c.Zahtevi[0].Kod;
+            }
         }
 
         // Lekarski pregled (dbo.ZdravPreg): istekao (crveno – od dana posle isteka se ne planira) ili ističe u 30 dana (narandžasto).

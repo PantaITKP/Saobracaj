@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Data;
 using System.Data.SqlClient;
 using System.Linq;
 using Saobracaj.Agenti_jobs;
@@ -11,6 +12,39 @@ namespace Saobracaj.Planiranje.Podaci
     // ovde su samo čitanje dana i primena odobrenog odsustva istim putem kao SacuvajOdsustvo (PrimeniNaPlan).
     internal static partial class TurnusPlanRepo
     {
+        // 023: zahtevi za odsustvo koji čekaju odluku i dodiruju [od, doIskljucivo), po radniku – samo za prikaz (generator čita OP_vOdsustvoPlan).
+        // Čita se direktno, a ne iz pogleda: pogled izostavlja zahtev sa „do“ pre „od“ i zahtev koji se makar jednim danom preklapa sa kadrovskom.
+        internal static Dictionary<int, List<ZahtevNaCekanju>> ZahteviNaCekanju(SqlConnection c, SqlTransaction tx, IList<int> radnici, DateTime od, DateTime doIskljucivo)
+        {
+            var d = new Dictionary<int, List<ZahtevNaCekanju>>();
+            if (radnici == null || radnici.Count == 0) return d;
+            int? ja = MobilniTurnus.MojDeSifra(c, tx);
+            foreach (var deo in radnici.Distinct().Select((x, i) => new { x, i }).GroupBy(z => z.i / 200))
+                foreach (DataRow r in Db.Table(c, tx,
+                    "SELECT x.Izvor, x.ID, x.DeSifra, x.Kod, x.[Od], x.[Do], x.Poslato, x.Napomena, d.DeOdobrava, RTRIM(n.DeIme) + N' ' + RTRIM(n.DePriimek) AS Nadredjeni FROM (" +
+                    "SELECT N'ZAHTEV' AS Izvor, ez.ID, ez.Zaposleni AS DeSifra, CASE ez.VrstaZahtevaID WHEN 1 THEN 'SD' WHEN 2 THEN 'GO' ELSE 'OS' END AS Kod, " +
+                    "CAST(ez.DatumOd AS date) AS [Od], CAST(ISNULL(ez.DatumDo, ez.DatumOd) AS date) AS [Do], CAST(ez.DatumZahteva AS datetime) AS Poslato, CAST(ez.Napomena AS nvarchar(600)) AS Napomena " +
+                    "FROM dbo.EvidencijaZahteva ez WHERE ISNULL(ez.Status, 0) = 0 AND ez.DatumOd IS NOT NULL " +
+                    "UNION ALL SELECT N'DOPUST', ds.ID, CAST(dz.DoSifDe AS int), 'GO', CAST(ds.VremeOd AS date), CAST(ISNULL(ds.VremeDo, ds.VremeOd) AS date), CAST(ds.DatumZahteva AS datetime), " +
+                    "CAST(ds.Napomena AS nvarchar(600)) FROM dbo.DopustStavke ds JOIN dbo.Dopust dz ON dz.DoStZapisa = ds.IDNadredjena WHERE ds.StatusGodmora = 1 AND ds.VremeOd IS NOT NULL" +
+                    ") x LEFT JOIN dbo.Delavci d ON d.DeSifra = x.DeSifra LEFT JOIN dbo.Delavci n ON n.DeSifra = d.DeOdobrava " +
+                    "WHERE x.DeSifra IN (" + Lista(deo.Select(z => z.x)) + ") AND x.[Od] < @do AND (x.[Do] >= @od OR (x.[Do] < x.[Od] AND x.[Od] >= @od))",
+                    "@od", od.Date, "@do", doIskljucivo.Date).Rows)
+                {
+                    var o = new ZahtevNaCekanju
+                    {
+                        Izvor = Convert.ToString(r["Izvor"]), ID = Convert.ToInt32(r["ID"]), DeSifra = Convert.ToInt32(r["DeSifra"]), Kod = Convert.ToString(r["Kod"]).Trim(),
+                        Od = Convert.ToDateTime(r["Od"]).Date, Do = Convert.ToDateTime(r["Do"]).Date, Poslato = r.IsNull("Poslato") ? (DateTime?)null : Convert.ToDateTime(r["Poslato"]),
+                        Napomena = r.IsNull("Napomena") ? null : Convert.ToString(r["Napomena"]), NadredjeniNaziv = r.IsNull("Nadredjeni") ? null : Convert.ToString(r["Nadredjeni"]),
+                        MogaOdluka = ja.HasValue && !r.IsNull("DeOdobrava") && Convert.ToInt32(r["DeOdobrava"]) == ja.Value
+                    };
+                    List<ZahtevNaCekanju> l;
+                    if (!d.TryGetValue(o.DeSifra, out l)) d[o.DeSifra] = l = new List<ZahtevNaCekanju>();
+                    l.Add(o);
+                }
+            return d;
+        }
+
         internal static DanPlana DanRadnikaZaZahtev(SqlConnection c, SqlTransaction tx, int deSifra, DateTime dan)
         {
             return DanRadnika(c, tx, deSifra, dan.Date);

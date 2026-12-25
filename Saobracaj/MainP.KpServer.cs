@@ -56,7 +56,8 @@ namespace Saobracaj
             if (forma != null && forma != nova && zahtevId.HasValue) forma.Izaberi(zahtevId.Value);
         }
 
-        private void OtvoriZahtevOdsustva(int zahtevId)
+        // 023: i iz plana na Turnusima („Otvori zahtev“ na danu).
+        internal void OtvoriZahtevOdsustva(int zahtevId)
         {
             var nova = new Mobile.frmSlobodniDani(Korisnik, zahtevId);
             if (!nova.Pravo) { nova.Dispose(); return; }

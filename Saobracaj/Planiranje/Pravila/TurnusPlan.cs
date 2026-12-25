@@ -38,6 +38,58 @@ namespace Saobracaj.Planiranje.Pravila
         internal bool Pokriva(DateTime dan) { return dan.Date >= Od.Date && dan.Date <= Do.Date; }
     }
 
+    // 023: zahtev za odsustvo koji čeka odluku – samo prikaz u planu (plan i smena ostaju). Izvor ZAHTEV = dbo.EvidencijaZahteva, status 0
+    // (mobilni / web); DOPUST = kadrovska evidencija (DopustStavke, StatusGodmora 1).
+    internal sealed class ZahtevNaCekanju
+    {
+        internal string Izvor;
+        internal int ID;                    // EvidencijaZahteva.ID ili DopustStavke.ID
+        internal int DeSifra;
+        internal string Kod;                // GO / SD / OS
+        internal DateTime Od, Do;
+        internal DateTime? Poslato;
+        internal string Napomena;
+        internal string NadredjeniNaziv;    // Delavci.DeOdobrava
+        internal bool MogaOdluka;           // prijavljeni korisnik je nadređeni
+
+        internal bool Mobilni { get { return Izvor == "ZAHTEV"; } }
+        // „Do“ pre „Od“ (greška pri unosu): zahtev se vidi samo na prvom danu, uz upozorenje.
+        internal bool NeispravanPeriod { get { return Do.Date < Od.Date; } }
+        internal bool Pokriva(DateTime dan) { return dan.Date >= Od.Date && dan.Date <= (NeispravanPeriod ? Od.Date : Do.Date); }
+
+        internal string Period
+        {
+            get
+            {
+                return Od.Date == Do.Date ? Od.ToString("dd.MM.yyyy.", CultureInfo.InvariantCulture)
+                    : Od.ToString("dd.MM.yyyy.", CultureInfo.InvariantCulture) + " – " + Do.ToString("dd.MM.yyyy.", CultureInfo.InvariantCulture);
+            }
+        }
+
+        internal string KoOdlucuje { get { return "Čeka odluku nadređenog: " + (string.IsNullOrWhiteSpace(NadredjeniNaziv) ? "nije upisan (Delavci.DeOdobrava)" : NadredjeniNaziv); } }
+
+        // Tooltip dana.
+        internal string Opis
+        {
+            get
+            {
+                return "ZAHTEV ČEKA ODLUKU: " + (TurnusPlan.NazivOdsustva(Kod) ?? Kod) + " " + Period + (Mobilni ? " (zahtev #" + ID + ")" : " (kadrovska evidencija, stavka #" + ID + ")") +
+                       (NeispravanPeriod ? "\nNEISPRAVAN PERIOD: „do“ je pre „od“ – prikazan je samo prvi dan; zaposleni treba da pošalje nov zahtev." : "") +
+                       (Poslato.HasValue ? "\nPoslato: " + Poslato.Value.ToString("dd.MM.yyyy. HH:mm", CultureInfo.InvariantCulture) : "") +
+                       (string.IsNullOrWhiteSpace(Napomena) ? "" : "\nNapomena zaposlenog: „" + Napomena.Trim() + "“") +
+                       "\n" + KoOdlucuje + "\nPlan i smena se ne menjaju dok zahtev čeka.";
+            }
+        }
+
+        // Zahtevi koji pokrivaju dan, najnoviji prvi. Isti zahtev koji je već i u kadrovskoj (DOPUST) prikazuje se jednom, kao mobilni.
+        internal static List<ZahtevNaCekanju> NaDan(IEnumerable<ZahtevNaCekanju> zahtevi, DateTime dan)
+        {
+            if (zahtevi == null) return new List<ZahtevNaCekanju>();
+            List<ZahtevNaCekanju> l = zahtevi.Where(z => z.Pokriva(dan)).OrderByDescending(z => z.Poslato ?? z.Od).ThenByDescending(z => z.ID).ToList();
+            return l.Any(z => z.Mobilni) ? l.Where(z => z.Mobilni).ToList() : l;
+        }
+    }
+
     // Mesečni minimum smena za jedan kalendarski mesec (TurnusPlan.MinimumZaMesec).
     internal sealed class MinimumMeseca
     {
@@ -316,18 +368,11 @@ namespace Saobracaj.Planiranje.Pravila
                 return odsustva != null && odsustva.Any(o => o.Potvrdjeno && o.CeoDan && o.Kod == "BO" && o.Pokriva(dan)) ? "BO" : null;
             if (istekLekarskog.HasValue && dan.Date > istekLekarskog.Value.Date) return IstekaoLekarski;
             if (odsustva == null) return null;
-            // Samo potvrđena odsustva blokiraju (OP_065); zahtevano se samo prikazuje (Zahtevano).
+            // Samo potvrđena odsustva blokiraju (OP_065); zahtevano se samo prikazuje (ZahtevNaCekanju).
             OdsustvoRadnika ceo = odsustva.Where(o => o.Potvrdjeno && o.CeoDan && o.Pokriva(dan)).OrderByDescending(o => o.Od).ThenByDescending(o => o.IzvorID).FirstOrDefault();
             if (ceo != null) return ceo.Kod;
             if (od.HasValue && @do.HasValue && odsustva.Any(o => o.Potvrdjeno && PreklapaLekarski(o, od.Value, @do.Value))) return "LP";
             return null;
-        }
-
-        // Zahtevano odsustvo na dan (nije potvrđeno, ne blokira): najnoviji zahtev; null ako ga nema ili ako dan već ima potvrđeno odsustvo.
-        internal static OdsustvoRadnika Zahtevano(IEnumerable<OdsustvoRadnika> odsustva, DateTime dan)
-        {
-            if (odsustva == null || odsustva.Any(o => o.Potvrdjeno && o.CeoDan && o.Pokriva(dan))) return null;
-            return odsustva.Where(o => !o.Potvrdjeno && o.Pokriva(dan)).OrderByDescending(o => o.DatumZahteva ?? o.Od).ThenByDescending(o => o.IzvorID).FirstOrDefault();
         }
 
         // „Zahtevano: Slobodan (zahtev 10.12.2026.)“

@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Linq;
 using System.Windows.Forms;
 using Saobracaj.Planiranje.Kontrole;
+using Saobracaj.Planiranje.Podaci;
 using Saobracaj.Planiranje.Pravila;
 using Saobracaj.Tema;
 using Saobracaj.Tema.Controls;
@@ -182,6 +183,8 @@ namespace Saobracaj.Planiranje.Forme
                 if (ImaNesacuvano() && !EkranOP.Potvrdi(this, "Imate nesačuvane izmene (turnus ili pravila). Zatvoriti formu bez čuvanja?")) e.Cancel = true;
             };
             Load += (s, e) => { var _ = Osvezi(); };
+            ObavestenjePlana.Promenjen += PlanPromenjenOdlukom;   // 023: odluka o zahtevu otvorenom iz plana
+            FormClosed += (s, e) => ObavestenjePlana.Promenjen -= PlanPromenjenOdlukom;
 
             // Tri taba: Pravila (sve gore), Generisanje (plan po matičnoj stanici) i Pregled (prošli meseci).
             var tabovi = tabPlana;

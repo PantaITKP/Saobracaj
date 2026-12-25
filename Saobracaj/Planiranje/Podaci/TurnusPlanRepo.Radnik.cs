@@ -98,6 +98,7 @@ namespace Saobracaj.Planiranje.Podaci
             var lista = new List<int> { deSifra };
             pp.Odsustva = Odsustva(c, tx, lista, od.AddDays(-31), @do.AddDays(31));
             pp.IstekLekarskog = IstekLekarskih(c, tx, lista);
+            pp.Zahtevi = ZahteviNaCekanju(c, tx, lista, od, @do);
             if (posl != null)
             {
                 // OP_077: datum početka grupe u kojoj je radnik generisan (matična ili OJ).

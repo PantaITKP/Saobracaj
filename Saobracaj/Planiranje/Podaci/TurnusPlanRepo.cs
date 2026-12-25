@@ -941,6 +941,7 @@ namespace Saobracaj.Planiranje.Podaci
             internal DateTime? DatumPocetka;
             internal Dictionary<int, List<PromenaPomaka>> Promene = new Dictionary<int, List<PromenaPomaka>>();   // OP_TurnusPomakPromena po radniku
             internal Dictionary<int, List<OdsustvoRadnika>> Odsustva = new Dictionary<int, List<OdsustvoRadnika>>();   // OP_vOdsustvoPlan po radniku
+            internal Dictionary<int, List<ZahtevNaCekanju>> Zahtevi = new Dictionary<int, List<ZahtevNaCekanju>>();            // 023: zahtevi za odsustvo koji čekaju odluku
             internal Dictionary<int, DateTime> IstekLekarskog = new Dictionary<int, DateTime>();                       // dbo.ZdravPreg po radniku
             internal Dictionary<int, PraviloDana> Pravila = new Dictionary<int, PraviloDana>();                       // OP_065: šifarnik pravila dana („Promeni u →“)
             internal Dictionary<int, SimulacijaKodKuce> KodKuce = new Dictionary<int, SimulacijaKodKuce>();          // OP_066: predlog „kod kuće“ po radniku
@@ -1019,6 +1020,7 @@ namespace Saobracaj.Planiranje.Podaci
                 "@od", od.AddDays(-31), "@do", doIskljucivo.AddDays(31), "@s", GrupaTurnusa.Stanica(stanicaId));
             p.Odsustva = Odsustva(c, tx, p.Radnici.Select(r => r.DeSifra).ToList(), od.AddDays(-31), doIskljucivo.AddDays(31));
             p.IstekLekarskog = IstekLekarskih(c, tx, p.Radnici.Select(r => r.DeSifra).ToList());
+            p.Zahtevi = ZahteviNaCekanju(c, tx, p.Radnici.Select(r => r.DeSifra).ToList(), od, doIskljucivo);
             p.Pravila = TurnusiRepo.PravilaDanaPoId(c, tx);
             // OP_066: predlog „kod kuće“ (simulacija po mesecu; dani koje generator ne menja su činjenice).
             DateTime sada = DateTime.Now;
@@ -1072,6 +1074,7 @@ namespace Saobracaj.Planiranje.Podaci
             else p.Dani.RemoveAll(d => d.Datum >= od && d.Datum < @do && d.StanicaID != s0);
             p.Odsustva = Odsustva(c, tx, p.Radnici.Select(r => r.DeSifra).ToList(), od.AddDays(-31), @do.AddDays(31));
             p.IstekLekarskog = IstekLekarskih(c, tx, p.Radnici.Select(r => r.DeSifra).ToList());
+            p.Zahtevi = ZahteviNaCekanju(c, tx, p.Radnici.Select(r => r.DeSifra).ToList(), od, @do);
             Dopuni017(c, tx, p, od, @do);
             return p;
         }

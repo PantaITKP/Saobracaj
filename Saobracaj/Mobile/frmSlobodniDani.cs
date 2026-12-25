@@ -136,11 +136,13 @@ namespace Saobracaj.Mobile
         {
             var select = " Select EvidencijaZahteva.ID, Zaposleni, (Rtrim(Delavci.DeIme) + ' ' + Rtrim(Delavci.DePriimek)) as Radnik, " +
             " EvidencujaZahtevaVrsta.Naziv as Tip, DatumOd, DatumDo, Status, Napomena, " +
-            " Odobrio as OdobrioSifra, (Rtrim(o.DeIme) + ' ' + Rtrim(o.DePriimek)) as Odobrio, DatumZahteva " +
+            " Odobrio as OdobrioSifra, (Rtrim(o.DeIme) + ' ' + Rtrim(o.DePriimek)) as Odobrio, DatumZahteva, " +
+            " Delavci.DeOdobrava as NadredjeniSifra, (Rtrim(n.DeIme) + ' ' + Rtrim(n.DePriimek)) as Nadredjeni " +   // 023
             " from EvidencijaZahteva " +
-            " inner join EvidencujaZahtevaVrsta on EvidencujaZahtevaVrsta.ID = EvidencijaZahteva.VrstaZahtevaID " +
+            " left join EvidencujaZahtevaVrsta on EvidencujaZahtevaVrsta.ID = EvidencijaZahteva.VrstaZahtevaID " +
             " inner " +
             " join Delavci on Delavci.DeSifra = Zaposleni " +
+            " left join Delavci n on n.DeSifra = Delavci.DeOdobrava " +
             " left " +
             " join Delavci o on o.DeSifra = Odobrio order by EvidencijaZahteva.DatumZahteva desc, EvidencijaZahteva.ID desc";   // 015 A: najnoviji prvi
           
