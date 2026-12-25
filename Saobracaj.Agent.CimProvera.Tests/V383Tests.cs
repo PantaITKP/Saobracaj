@@ -201,6 +201,18 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.AreEqual(0, Provere.BrojKolaUTekstu("Broj kola: 31 80 4950 210-7"));
             Assert.AreEqual(29, Provere.BrojKolaUTekstu("Broj kola: 29 bruto 1450 t"));
             Assert.AreEqual(21, Provere.BrojKolaUTekstu("Vignolschienen aus Eisen oder Stahl für Bahnen 49E1 Ilość wagonów:21 Szyna 49 E1 ; 120m ; 131 szt."), "UID 4538, posao 8754");
+            Assert.AreEqual(21, Provere.BrojKolaIzPolja("aus Eisen oder Stahl   Bahnen 49E1\nlose wagonow:21\nSzyna 49 E1 ; 120m; 131 szt"), "OCR teksta UID 4538");
+            Assert.AreEqual(21, Provere.BrojKolaIzPolja("Bahnen 49E1\nllošć wagonéw:21\nSzyna 49E1 ,120m ,171szt."), "OCR teksta UID 4299");
+            Assert.AreEqual(0, Provere.BrojKolaIzPolja("wykaz wagonow 31 80 4950 210-7"));
+        }
+
+        [TestMethod]
+        public void N35_noviji_posao_istih_kola_je_tekuci_obrt()   // UID 4900: spisak voza 306 (posao 4835, 23.12.) ne ide na posao 3471 (poslednji dokument 16.12.)
+        {
+            Assert.IsTrue(UpisUBazu.KandidatTekucegObrta(new DateTime(2026, 12, 23), new DateTime(2026, 12, 16)));
+            Assert.IsTrue(UpisUBazu.KandidatTekucegObrta(new DateTime(2026, 12, 20), new DateTime(2026, 12, 23)));
+            Assert.IsFalse(UpisUBazu.KandidatTekucegObrta(new DateTime(2026, 12, 10), new DateTime(2026, 12, 23)), "raniji obrt šatla");
+            Assert.IsFalse(UpisUBazu.KandidatTekucegObrta(null, new DateTime(2026, 12, 23)));
         }
 
         [TestMethod]

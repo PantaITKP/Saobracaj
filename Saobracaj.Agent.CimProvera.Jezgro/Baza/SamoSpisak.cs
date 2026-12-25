@@ -124,9 +124,16 @@ namespace Saobracaj.Agent.CimProvera.Baza
             // code-review 3.6.0: posao ranijeg obrta (šatl, ista kola svake nedelje) nije kandidat – poslednji dokumenti oba posla najviše ObrtDrugiDana dana razmaka
             DateTime? Poslednji(int j) => Skalar("SELECT MAX(Primljeno) FROM planiranje.tmpDokument WHERE JobID = @j" + Iz(), "@j", j) as DateTime?;
             var dk = Poslednji(kand[0]); var dO = Poslednji(osim.Value);
-            if (!dk.HasValue || !dO.HasValue || Math.Abs((dk.Value - dO.Value).TotalDays) > ObrtDrugiDana) return null;
+            if (!KandidatTekucegObrta(dk, dO)) return null;
             return kand[0];
         }
+
+        /// <summary>
+        /// v3.8.3 (R-L692, UID 4900: K-200 voza 306, 24 kola posla 4835 → posao 3471 voza 285, čiji je poslednji dokument 7 dana stariji): samo STARIJI kandidat
+        /// je raniji obrt; kandidat sa novijim dokumentima od posla maila je tekući obrt.
+        /// </summary>
+        internal static bool KandidatTekucegObrta(DateTime? kandidat, DateTime? posaoMaila) =>
+            kandidat.HasValue && posaoMaila.HasValue && (posaoMaila.Value - kandidat.Value).TotalDays <= ObrtDrugiDana;
 
         /// <summary>
         /// v3.3.4 (H1): posle upisa spiska kao grupe 2 posla (samo CIT 23, bez tovarnog lista u mailu) – uputna posla = uputna CIT 23 kada je uputna posla bila

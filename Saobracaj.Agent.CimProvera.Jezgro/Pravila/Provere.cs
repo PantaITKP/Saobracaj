@@ -238,12 +238,18 @@ namespace Saobracaj.Agent.CimProvera.Pravila
         /// <summary>Broj kola naveden rečima u r21: „Nr. 30 empty private wagons“, „30 kola“, „(6 Kocsi)“, „6 Wg“, „31 carri“. 0 ako ga nema.</summary>
         internal static int BrojKolaUR21(Kontekst k) => BrojKolaUTekstu(k.C.R21.Tekst);
 
-        internal static int BrojKolaUTekstu(string t)
+        /// <summary>v3.8.3 (B8, R-L691): broj kola iz izričitog polja („Počet vagónů: 29“, „Ilość wagonów:21“ i OCR „llošć wagonéw:21“, „lose wagonow:21“); 0 ako polja nema.</summary>
+        internal static int BrojKolaIzPolja(string t)
         {
             // v3.8.3 (B8, N86 – UID 3882 r21 „… OP 226 056 / Počet vagónů/Rechnumg des waggons: 29“ → 56 kola, a voz ima 29): izričito polje „broj kola: N“ ima
             // prednost nad brojem ispred reči, a broj sa vodećom nulom („056“) je deo šifre
-            var polje = Regex.Match(t ?? "", @"(?:po[čc]et\s+vag[óo]n\p{L}*|rech\p{L}*\s+des\s+wag+ons?|anzahl\s+(?:der\s+)?wag+[eo]ns?|number\s+of\s+wag+ons|broj\s+(?:kola|vagona)|ilo\p{L}{1,3}\s+wagon[óo]w)[^\d\n]{0,40}?(\d{1,3})(?![\d.,]|[ \-]\d{2}[ \-]\d{3,4})", RegexOptions.IgnoreCase);
-            if (polje.Success && int.TryParse(polje.Groups[1].Value, out var np) && np > 0 && np < 200) return np;
+            var polje = Regex.Match(t ?? "", @"(?:po[čc]et\s+vag[óo]n\p{L}*|rech\p{L}*\s+des\s+wag+ons?|anzahl\s+(?:der\s+)?wag+[eo]ns?|number\s+of\s+wag+ons|broj\s+(?:kola|vagona)|ilo\p{L}{1,3}\s+wagon[óo]w|\bwagon[óoéeô]w(?=\s*[:;]))[^\d\n]{0,40}?(\d{1,3})(?![\d.,]|[ \-]\d{2}[ \-]\d{3,4})", RegexOptions.IgnoreCase);
+            return polje.Success && int.TryParse(polje.Groups[1].Value, out var np) && np > 0 && np < 200 ? np : 0;
+        }
+
+        internal static int BrojKolaUTekstu(string t)
+        {
+            if (BrojKolaIzPolja(t) is int np && np > 0) return np;
             // v3.3.6 (K1, UID 2105 / posao 3477: r18 „CIT-23 wagon list“ → BrojKola 23, a voz ima 18 kola): broj iz oznake obrasca (CIT 23, CIM 23, K-200, KOL-65) nije broj kola
             // v3.3.7 (K26, UID 2652 r21 „24 / WAGON“): kosa crta između broja i reči kola je dozvoljena
             // v3.4.0 (A8, R-L447 – „reexport docs_12wagons.pdf“): broj zalepljen za reč (bez razmaka) i oblici wagonów / wagony / Waggons / vagónov / вагони

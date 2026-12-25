@@ -908,7 +908,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
             foreach (var k in new[] { "Bruto2", "Neto2", "BrojKola2", "Duzina2", "Tara2" }) p.V[k] = null;
             p.Kola = KolaIzLista(c);
             // v3.8.3 (B4, UID 5133 r21 „Total 15 Tara: 325.019 kgs“, a pročitano 13): red zbira u r21 je broj kola lista
-            var brojKola = UkupnoKolaR21(T(c.R21)) is int nUk && nUk > p.Kola.Count ? nUk : p.Kola.Count > 0 ? p.Kola.Count : Provere.BrojKolaUTekstu(T(c.R21)) is int n21 && n21 > 0 ? n21 : Provere.BrojKolaUTekstu(T(c.R18)) is int n18 && n18 > 0 ? n18
+            var brojKola = UkupnoKolaR21(T(c.R21)) is int nUk && nUk > p.Kola.Count ? nUk : Provere.BrojKolaIzPolja(T(c.R21)) is int nPo && nPo > p.Kola.Count ? nPo : p.Kola.Count > 0 ? p.Kola.Count : Provere.BrojKolaUTekstu(T(c.R21)) is int n21 && n21 > 0 ? n21 : Provere.BrojKolaUTekstu(T(c.R18)) is int n18 && n18 > 0 ? n18
                            // v3.2 (tačka 1: GK30 „32 Uagps“, Prahovo CUV „20 empty x … wagon“): broj ispred serije kola ili „empty/leer/prazna“
                            : BrojKolaIzOpisa(T(c.R21)) is int no21 && no21 > 0 ? no21 : BrojKolaIzOpisa(T(c.R18));
             // v3.3.14 (A3, UID 3735 r21 „6 units in total … +1 passenger waggon rented …“): vozila na sopstvenim točkovima i dodatna kola („+1 waggon“) su sva kola voza
