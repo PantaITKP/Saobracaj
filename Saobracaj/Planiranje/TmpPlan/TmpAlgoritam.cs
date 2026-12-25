@@ -1328,25 +1328,32 @@ namespace Saobracaj.Planiranje.TmpPlan
             DateTime? sp = posada == null || !Moguc(r, i) ? null : Spremno(r, i);
             if (!sp.HasValue || sp.Value >= kraj) return false;
             var t = new StanjeT { T = celi[i], P = i, Mesta = new List<int> { prevozi[i].OdID.Value, prevozi[i].DoID.Value }, Spreman = sp };
-            var moze = new List<Tuple<double, StanjeLok, List<Noga>>>();
-            Func<StanjeLok, DateTime, List<Noga>> put = (l, od) =>
+            var moze = new List<Tuple<double, StanjeLok[], List<Noga>>>();
+            Func<StanjeLok[], DateTime, List<Noga>> put = (l, od) =>
             {
                 var noge = new List<Noga>();
-                Opcija o = Sama(t, l);
-                DodajPrilaz(noge, l, t.St, od, p.MaxCekanjeH);
-                noge.Add(new Noga { Loks = new[] { l.I }, Najranije = sp.Value > od ? sp.Value : od, CekaH = p.MaxCekanjeH, Napravi = q => Voz(l, null, t, o, q) });
+                StanjeLok b = l.Length > 1 ? l[1] : null;
+                Opcija o = b == null ? Sama(t, l[0]) : Par(t, l[0], b);
+                foreach (StanjeLok q in l) DodajPrilaz(noge, q, t.St, q.T > od ? q.T : od, p.MaxCekanjeH);
+                noge.Add(new Noga { Loks = l.Select(q => q.I).ToArray(), Najranije = sp.Value > od ? sp.Value : od, CekaH = p.MaxCekanjeH, Napravi = q => Voz(l[0], b, t, o, q) });
                 return noge;
             };
-            foreach (StanjeLok x in r.Loks.Where(q => !q.SamoFiksni))
+            List<StanjeLok> sve = r.Loks.Where(q => !q.SamoFiksni).Select(x => new StanjeLok { I = x.I, SerijaI = x.SerijaI, Kl = x.Kl, L = x.L, St = x.St, T = r.Posada.Slobodna[x.I], VanStanice = x.VanStanice }).ToList();
+            List<StanjeLok[]> izbor = sve.Where(l => Moze(Sama(t, l))).Select(l => new[] { l }).ToList();
+            // Pretežak za jednu: dve lokomotive koje su najbliže kolima.
+            if (izbor.Count == 0)
             {
-                var l = new StanjeLok { I = x.I, SerijaI = x.SerijaI, Kl = x.Kl, L = x.L, St = x.St, T = r.Posada.Slobodna[x.I], VanStanice = x.VanStanice };
-                if (!Moze(Sama(t, l))) continue;
-                List<Noga> noge = put(l, l.T);
+                List<StanjeLok> blizu = sve.Select(l => new { L = l, Km = mreza.Km(l.St, t.St, l.Kl) }).Where(q => q.Km.HasValue && q.Km.Value <= maxRezi).OrderBy(q => q.Km.Value).ThenBy(q => q.L.I).Select(q => q.L).ToList();
+                izbor = blizu.SelectMany((a, k) => blizu.Skip(k + 1).Select(b => new[] { a, b })).Where(q => ParMoze(t, q[0], q[1])).Take(6).ToList();
+            }
+            foreach (StanjeLok[] l in izbor)
+            {
+                List<Noga> noge = put(l, l[0].T);
                 List<ZadatakPlana> z = Procena(noge);
                 if (z == null || !Odgovara(z, l)) continue;
                 moze.Add(Tuple.Create((double)z.Where(q => q.Vrsta == VrstaZadatka.Rezi).Sum(q => q.Km) + p.TezinaKasnjenje * (z[z.Count - 1].Polazak - sp.Value).TotalHours, l, noge));
             }
-            foreach (Tuple<double, StanjeLok, List<Noga>> x in moze.OrderBy(q => q.Item1).ThenBy(q => q.Item2.I).Take(5))
+            foreach (Tuple<double, StanjeLok[], List<Noga>> x in moze.OrderBy(q => q.Item1).ThenBy(q => q.Item2[0].I).Take(5))
             {
                 int st;
                 DateTime kada;
@@ -1362,9 +1369,9 @@ namespace Saobracaj.Planiranje.TmpPlan
                     string zasto2 = Procena(kasnije) == null ? null : posada.Zasto(kasnije, r.Posada, out st2, out kada2);
                     if (zasto2 != null && zasto2 != zasto) zasto += "; ni u smeni od " + smena.ToString("dd.MM. HH:mm") + ": " + zasto2;
                 }
-                lok = x.Item2.L.ID;
+                lok = x.Item2[0].L.ID;
                 razlog = RazlogNeisplaniranog.CekaMasinovodju;
-                opis = "Predložena lokomotiva " + x.Item2.L.Oznaka + " (st. " + mreza.Naziv(x.Item2.St) + ", slobodna od " + x.Item2.T.ToString("dd.MM. HH:mm") + "). Kola su spremna od " + sp.Value.ToString("dd.MM. HH:mm")
+                opis = (x.Item2.Length > 1 ? "Predložene lokomotive " : "Predložena lokomotiva ") + string.Join(" i ", x.Item2.Select(q => q.L.Oznaka + " (st. " + mreza.Naziv(q.St) + ", slobodna od " + q.T.ToString("dd.MM. HH:mm") + ")")) + ". Kola su spremna od " + sp.Value.ToString("dd.MM. HH:mm")
                     + ". Nema mašinovođe od st. " + mreza.Naziv(st) + " u " + kada.ToString("dd.MM. HH:mm") + ": " + zasto + ".";
                 return true;
             }
@@ -1438,7 +1445,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 razlog = RazlogNeisplaniranog.Lokomotiva;
                 opis = "Voz od " + t.Bruto.ToString("0") + " t može " + (k.Value == 1 ? "sa jednom lokomotivom" : k.Value == 2 ? "sa dve lokomotive" : "u " + delovi.Count + " dela (" + string.Join(" + ", delovi.Select(q => q.BrojKola + " kola " + q.Bruto.ToString("0") + " t")) + ")")
                     + (k.Key ? ", uz promenu lokomotive u st. " + mreza.Naziv(Prelom(i).Value) : "") + ", ali su odgovarajuće lokomotive (" + string.Join(", ", serije.Where(q => delovi.Any(d => Segmenti(i, k.Key).Any(w => Moze(OpcijaZa(d, w.Key, w.Value, q, null)) || (k.Value > 1 && serije.Any(e => Moze(OpcijaZa(d, w.Key, w.Value, q, e))))))).Select(q => q.Oznaka))
-                    + ") u periodu zauzete drugim poslovima, predaleko ili ne stižu na vreme. " + Probano(i);
+                    + ") u periodu zauzete, predaleko, ne stižu na vreme ili za njih nema mašinovođa. " + Probano(i);
                 return;
             }
             var serijeMogu = new HashSet<int>((mogu.Count > 0 ? mogu : saPutem).Select(q => q.S.ID));

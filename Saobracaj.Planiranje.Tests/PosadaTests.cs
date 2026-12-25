@@ -175,6 +175,21 @@ namespace Saobracaj.Planiranje.Tests
             Assert.IsTrue(p.Mere.Isplanirano > 1, Svet.Opis(p));
         }
 
+        // Nalaz sa pravih podataka: lokomotive stoje slobodne, a pisalo je da su zauzete.
+        [TestMethod]
+        public void Tezak_voz_za_koji_nema_dva_masinovodje_ceka_masinovodju()
+        {
+            Svet w = new Svet().Pruga(1, true, 30, 1, 2, 3, 4);
+            w.Lok(100, Svet.Serija(1, true, 1000), 1); w.Lok(101, Svet.Serija(1, true, 1000), 1);
+            w.Posao(1, 1, 4, bruto: 1700).BrojKola = 1;             // ne može da se podeli
+            w.Masinovodja(10, 1);
+            PlanTmp p = w.Plan();
+            ProblemPlana x = p.Problemi.Single(q => q.Vrsta == VrstaProblema.Neisplaniran);
+            Assert.AreEqual(RazlogNeisplaniranog.CekaMasinovodju, x.Razlog, x.Opis);
+            StringAssert.StartsWith(x.Opis, "Predložene lokomotive 100");
+            Assert.AreEqual(1, p.Mere.CekaMasinovodju);
+        }
+
         // Nalaz sa pravih podataka (ID 5103): voz podeljen na delove, a odlazak je krenuo kad je stigao prvi deo.
         [TestMethod]
         public void Odlazak_ceka_poslednji_deo_podeljenog_voza()

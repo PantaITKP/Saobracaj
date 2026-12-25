@@ -781,7 +781,12 @@ namespace Saobracaj.Planiranje.TmpPlan
                 noge = n.GetRange(k, 1);
                 Cvor posle = Dalje(new Cvor { S = s });
                 noge = n;
-                if (posle == null) break;
+                if (posle == null)
+                {
+                    stanica = zs[0].OdID;
+                    kada = zs[0].Polazak;
+                    return n[k].Loks.Length > 1 ? "za dve lokomotive nema dva slobodna mašinovođe" : "nema smena koje bi zajedno pokrile ceo put";
+                }
                 s = posle.S;
             }
             return null;
