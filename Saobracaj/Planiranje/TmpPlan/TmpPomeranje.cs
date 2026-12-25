@@ -1,0 +1,100 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Linq;
+using Saobracaj.Planiranje.Modeli;
+using Saobracaj.Planiranje.Pravila;
+
+namespace Saobracaj.Planiranje.TmpPlan
+{
+    // Kasniji polazak zadatka u gotovom planu i deljenje vožnje u stanici u kojoj se smenjuje posada.
+    internal static class TmpPomeranje
+    {
+        // Kad su kola odlaska spremna posle dolaska istog posla u ovom planu.
+        internal static DateTime SpremnoPosleDolaska(PrevozPosla x, DateTime dolazak, TmpParametri p)
+        {
+            return x.ETD.HasValue ? (x.ETD.Value > dolazak ? x.ETD.Value : dolazak) : dolazak.AddHours(p.ZadrzavanjeH);
+        }
+
+        // Pomera zadatak i sve što od njega zavisi (iste lokomotive, ista kola, odlazak posle dolaska). Ništa se ne menja ako bi to pomerilo
+        // ručni ili zaključan zadatak, voz uvelo u zatvor pruge, lokomotivu u servis ili polazak prebacilo iza kraja plana.
+        internal static bool Pomeri(PlanTmp plan, UlazPlana u, TmpMreza mreza, ZadatakPlana prvi, DateTime novi, Func<ZadatakPlana, TimeSpan, bool> sme = null)
+        {
+            if (novi <= prvi.Polazak) return true;
+            var polasci = new Dictionary<ZadatakPlana, DateTime> { { prvi, novi } };
+            var red = new Queue<ZadatakPlana>();
+            red.Enqueue(prvi);
+            int koraka = 0;
+            while (red.Count > 0)
+            {
+                if (++koraka > 2000) return false;
+                ZadatakPlana z = red.Dequeue();
+                TimeSpan za = polasci[z] - z.Polazak;
+                if (z != prvi && z.Fiksan) return false;
+                if (polasci[z] >= plan.Do && z.Polazak < plan.Do && !z.Nastavak) return false;
+                if (mreza.KrozZatvor(z, za) || (sme != null && !sme(z, za))) return false;
+                if (z.Lokomotive.Select(l => plan.Lok(l.LokomotivaID)).Any(l => l != null && l.Zauzece.Any(q => q.Od < z.Dolazak + za && q.Do > polasci[z]))) return false;
+                foreach (ZadatakPlana q in plan.Zadaci.Where(q => q != z && !q.Stajanje && (q.Polazak > z.Polazak || (q.Polazak == z.Polazak && q.Dolazak >= z.Dolazak))))
+                {
+                    DateTime? od = null;
+                    foreach (LokNaZadatku l in z.Lokomotive.Where(l => q.Uloga(l.LokomotivaID) != null)) { DateTime t = z.SlobodnaOd(l.LokomotivaID) + za; if (!od.HasValue || t > od.Value) od = t; }
+                    if (q.Poslovi.Any(a => z.Poslovi.Any(b => a.Kljuc == b.Kljuc && a.Deo == b.Deo)) && (!od.HasValue || z.Dolazak + za > od.Value)) od = z.Dolazak + za;
+                    if (z.Krajnji)
+                        foreach (JobNaZadatku j in q.Poslovi.Where(a => a.Grupa == 2 && q.Vrsta == VrstaZadatka.Prevoz && z.Poslovi.Any(b => b.Grupa == 1 && b.JobID == a.JobID)))
+                        {
+                            PrevozPosla x = u.Prevozi.FirstOrDefault(p => p.Kljuc == j.Kljuc);
+                            if (x == null || !x.CekaGrupu1) continue;
+                            DateTime t = SpremnoPosleDolaska(x, z.Dolazak + za, u.Parametri);
+                            if (!od.HasValue || t > od.Value) od = t;
+                        }
+                    DateTime tek;
+                    if (!od.HasValue || od.Value <= (polasci.TryGetValue(q, out tek) ? tek : q.Polazak)) continue;
+                    polasci[q] = od.Value;
+                    red.Enqueue(q);
+                }
+            }
+            foreach (KeyValuePair<ZadatakPlana, DateTime> x in polasci)
+            {
+                TimeSpan za = x.Value - x.Key.Polazak;
+                x.Key.Polazak += za;
+                x.Key.Dolazak += za;
+                if (x.Key.KolaOd.HasValue && x.Key.Nastavak) x.Key.KolaOd += za;
+            }
+            return true;
+        }
+
+        // Vožnja se deli u mestu i (redni broj mesta na putu): prvi deo ostaje isti zadatak, a vraća se drugi. Masa, trase i vremena su po delovima.
+        internal static ZadatakPlana Podeli(PlanTmp plan, TmpMreza mreza, ZadatakPlana z, int i)
+        {
+            List<KeyValuePair<int, DateTime>> pr = z.Prolasci();
+            int n = z.Deonice.Count;
+            ZadatakPlana b = z.Kopija();
+            b.RB = plan.Zadaci.Max(q => q.RB) + 1;
+            b.Nastavak = true;
+            b.OdID = pr[i].Key;
+            b.Polazak = pr[i].Value;
+            b.KolaOd = z.Vrsta == VrstaZadatka.Prevoz ? pr[i].Value : (DateTime?)null;
+            b.RucnoOsoblje = null;
+            TrajanjeVoznje t = z.Trajanje;
+            List<DeonicaRute> sve = z.Deonice;
+            Deo(b, mreza, sve, i, n, t);
+            z.DoID = pr[i].Key;
+            z.Dolazak = pr[i].Value;
+            z.Krajnji = false;
+            z.PauzaMin = 0;
+            Deo(z, mreza, sve, 0, i, t);
+            plan.Zadaci.Add(b);
+            return b;
+        }
+
+        private static void Deo(ZadatakPlana z, TmpMreza mreza, List<DeonicaRute> sve, int i, int j, TrajanjeVoznje t)
+        {
+            Tuple<List<DeonicaRute>, List<DeoPuta>> d = mreza.IsecakRute(sve, i, j, z.MasaT, z.DuzinaM);
+            z.Deonice = d.Item1;
+            z.Delovi = d.Item2;
+            z.Km = d.Item1.Sum(x => x.Km);
+            z.KmNajkrace = mreza.Km(z.OdID, z.DoID);
+            z.ViaID = null;
+            if (t != null) z.Trajanje = new TrajanjeVoznje { Minuta = z.TrajanjeMin, Nivo = t.Nivo, Uzoraka = t.Uzoraka, Izbaceno = t.Izbaceno, Opis = t.Opis.StartsWith("srazmerno km: ") ? t.Opis : "srazmerno km: " + t.Opis };
+        }
+    }
+}

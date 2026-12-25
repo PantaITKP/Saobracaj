@@ -43,6 +43,7 @@ namespace Saobracaj.Planiranje.Podaci
                 u.Parametri = Parametri(c);
                 int dana = danaUnazad ?? u.Parametri.PeriodDana;
                 foreach (DataRow r in Db.Table(c, null, "SELECT ID FROM planiranje.OP_Stanice WHERE VrstaMesta IN (N'stanica', N'ukrsnica', N'STO')").Rows) u.MestaZaStajanje.Add(Convert.ToInt32(r["ID"]));
+                foreach (DataRow r in Db.Table(c, null, "SELECT ID FROM planiranje.OP_Stanice WHERE VrstaMesta = N'stanica'").Rows) u.MestaSmene.Add(Convert.ToInt32(r["ID"]));
                 javi(3, "Poslovi…");
                 u.Prevozi = TmpPoslovi.Prevozi(Poslovi(c, u.Sada.AddDays(-dana), u.Kraj), u.Sada);
                 foreach (DataRow r in Db.Table(c, null, "SELECT Vrsta, JobID, Grupa FROM planiranje.tmpPlanIzuzetak WHERE Aktivan = 1").Rows)

@@ -89,6 +89,12 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal double TezinaStajanje { get { return (double)V("TEZINA_STAJANJE", 0.2m); } }
         internal double TezinaNeprevezen { get { return (double)V("TEZINA_NEPREVEZEN", 1000); } }
         internal double TezinaBezMasinovodje { get { return (double)V("TEZINA_BEZ_MASINOVODJE", 120); } }
+        // Dorada v2 (OP_951): novi ključevi; stari zadržavaju značenje zbog ranije verzije aplikacije.
+        internal double ProduzenjeSmeneMin { get { return (double)V("PRODUZENJE_SMENE_MAX_MIN", 60); } }
+        internal double SmenaCekanjeMin { get { return (double)V("SMENA_CEKANJE_MAX_MIN", 120); } }
+        internal int PrimopredajaMin { get { return (int)V("PRIMOPREDAJA_MIN", 10); } }
+        internal double TezinaSatBezMasinovodje { get { return (double)V("TEZINA_SAT_BEZ_MASINOVODJE", 30); } }
+        internal double TezinaPrelazSmene { get { return (double)V("TEZINA_PRELAZ_SMENE", 20); } }
     }
 
     internal sealed class SerijaLok
@@ -301,6 +307,8 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal string ManevraOpis;
         // Ručno izabrana posada zaključanog zadatka na putu u novu verziju plana; TmpOsoblje je preuzima.
         internal List<MestoOsoblja> RucnoOsoblje;
+        // Nastavak vožnje posle primopredaje: kola i lokomotiva su isti, samo je nova posada (važi dok se plan pravi).
+        internal bool Nastavak;
         // Kola nisu spremna pre ovog vremena.
         internal DateTime? KolaOd;
         internal List<string> Upozorenja = new List<string>();
@@ -366,6 +374,8 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal string Razlog;
         internal MestoOsoblja Kopija() { return (MestoOsoblja)MemberwiseClone(); }
         internal bool Nedostaje { get { return Izvor == IzvorOsobe.Nedostaje; } }
+        // Minuta posle kraja smene koje je posada odradila da bi završila započetu vožnju.
+        internal int ProduzenoMin { get { return SmenaDo.HasValue && Do > SmenaDo.Value ? (int)Math.Round((Do - SmenaDo.Value).TotalMinutes) : 0; } }
         internal bool Predlog { get { return Izvor == IzvorOsobe.NaPoziv || Izvor == IzvorOsobe.Dezurstvo || (Korak ?? 1) > 1; } }
 
         internal static string NazivUloge(string u)
@@ -494,6 +504,8 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal List<ZadatakPlana> Fiksni = new List<ZadatakPlana>();
         // Mesta gde voz može da stane (stanica, ukrsnica), bez stajališta, rasputnica i granice; prazno = sva.
         internal HashSet<int> MestaZaStajanje = new HashSet<int>();
+        // Mesta gde sme da se smeni posada (VrstaMesta = 'stanica'); prazno = sva.
+        internal HashSet<int> MestaSmene = new HashSet<int>();
         internal OsobljeUlaz Osoblje;
         internal List<string> Napomene = new List<string>();
         internal DateTime Kraj { get { return Sada.AddHours(Parametri.HorizontH); } }

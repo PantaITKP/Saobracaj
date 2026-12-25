@@ -112,22 +112,31 @@ namespace Saobracaj.Planiranje.TmpPlan
 
         private static void Osoblje(PlanTmp plan, UlazPlana u, List<ProblemPlana> l, Func<int, string> st)
         {
+            Primopredaje(plan, u, l, st);
+            double produzenje = u.Parametri.ProduzenjeSmeneMin;
             foreach (IGrouping<int, MestoOsoblja> g in plan.Osoblje.Where(x => x.DeSifra.HasValue).GroupBy(x => x.DeSifra.Value))
             {
                 MestoOsoblja pre = null;
                 List<MestoOsoblja> poziv = g.Where(x => x.Izvor == IzvorOsobe.Dezurstvo || x.Izvor == IzvorOsobe.NaPoziv).ToList();
-                if (poziv.Count > 0 && (poziv.Max(x => x.Do) - poziv.Min(x => x.Od)).TotalHours > u.Parametri.MaxRadPozivH + Tolerancija.TotalHours)
+                MestoOsoblja zadnji = poziv.OrderByDescending(x => x.Do).FirstOrDefault();
+                double vise = zadnji != null && NaVozu(zadnji) ? produzenje - 1 : 0;
+                if (poziv.Count > 0 && (zadnji.Do - poziv.Min(x => x.Od)).TotalMinutes > u.Parametri.MaxRadPozivH * 60 + vise + Tolerancija.TotalMinutes)
                     Dodaj(l, poziv[0], "radno vreme", poziv[0].Osoba + ": od " + poziv.Min(x => x.Od).ToString("dd.MM. HH:mm") + " do " + poziv.Max(x => x.Do).ToString("dd.MM. HH:mm") + ", duže od " + u.Parametri.MaxRadPozivH.ToString("0") + " h.");
                 foreach (MestoOsoblja m in g.OrderBy(x => x.Od).ThenBy(x => x.Do))
                 {
-                    bool istoMesto = pre != null && pre.StanicaDoID == m.StanicaOdID && m.StanicaOdID == m.StanicaDoID && pre.StanicaOdID == pre.StanicaDoID;
-                    if (pre != null && m.Od < pre.Do - Tolerancija && !istoMesto && !(m.LokomotivaID.HasValue && m.LokomotivaID == pre.LokomotivaID))
+                    ZadatakPlana z = plan.Zadaci.FirstOrDefault(x => x.RB == m.ZadatakRB);
+                    bool istaLok = pre != null && m.LokomotivaID.HasValue && m.LokomotivaID == pre.LokomotivaID;
+                    if (pre == null || m.SmenaOd != pre.SmenaOd) IzOJ(plan, u, l, m, st);
+                    else if (!istaLok && m.Od >= pre.Do - Tolerancija && pre.StanicaDoID != m.StanicaOdID && PutH(u, pre.StanicaDoID, m.StanicaOdID) > (m.Od - pre.Do + Tolerancija).TotalHours)
+                        Dodaj(l, m, "osoba na dva mesta", m.Osoba + ": u " + pre.Do.ToString("HH:mm") + " je u st. " + st(pre.StanicaDoID) + ", pa ne stiže u st. " + st(m.StanicaOdID) + " do " + m.Od.ToString("dd.MM. HH:mm") + ".");
+                    if (pre != null && m.Od < pre.Do - Tolerancija && !istaLok)
                         Dodaj(l, m, "osoba na dva mesta", m.Osoba + ": zadatak u " + m.Od.ToString("dd.MM. HH:mm") + " počinje pre kraja prethodnog (" + pre.Do.ToString("HH:mm") + ").");
                     if (pre == null || m.Do > pre.Do) pre = m;
                     if (u.Osoblje != null && u.Osoblje.Kontekst != null && u.Osoblje.Kontekst.Odsustva.Any(x => x.DeSifra == g.Key && x.Od.Date <= m.Do.Date && x.Do.Date >= m.Od.Date)) Dodaj(l, m, "odsustvo", m.Osoba + " je odsutan.");
-                    if (m.SmenaDo.HasValue && m.Do > m.SmenaDo.Value + Tolerancija) Dodaj(l, m, "radno vreme", m.Osoba + ": zadatak traje do " + m.Do.ToString("dd.MM. HH:mm") + ", a smena do " + m.SmenaDo.Value.ToString("HH:mm") + ".");
+                    // Započeta vožnja sme da se završi manje od PRODUZENJE_SMENE_MAX_MIN posle kraja smene; stanično osoblje radi samo u smeni.
+                    if (m.SmenaDo.HasValue && m.Do > m.SmenaDo.Value + Tolerancija && !(NaVozu(m) && z != null && z.Voznja && z.Polazak < m.SmenaDo.Value && m.Do <= z.Dolazak + Tolerancija && (m.Do - m.SmenaDo.Value).TotalMinutes < produzenje))
+                        Dodaj(l, m, "radno vreme", m.Osoba + ": zadatak traje do " + m.Do.ToString("dd.MM. HH:mm") + ", a smena do " + m.SmenaDo.Value.ToString("HH:mm") + ".");
                     if (m.Uloga != PonudaOsoblja.UlogaMasinovodja || !m.LokomotivaID.HasValue || u.Osoblje == null || u.Osoblje.Kontekst == null) continue;
-                    ZadatakPlana z = plan.Zadaci.FirstOrDefault(x => x.RB == m.ZadatakRB);
                     if (z == null) continue;
                     var t = new TerminPosla();
                     bool vozi = m.StanicaOdID == z.OdID;
@@ -139,6 +148,49 @@ namespace Saobracaj.Planiranje.TmpPlan
                     }
                     string ne = PonudaOsoblja.NeznaVoz(u.Osoblje.Kontekst, g.Key, new[] { m.LokomotivaID.Value }, t, m.Od);
                     if (ne != null) Dodaj(l, m, "kvalifikacija", m.Osoba + ": " + ne + ".");
+                }
+            }
+        }
+
+        private static bool NaVozu(MestoOsoblja m) { return m.Uloga == PonudaOsoblja.UlogaMasinovodja || m.Uloga == PonudaOsoblja.UlogaPomocnik || m.Uloga == PonudaOsoblja.UlogaVozovodja; }
+
+        private static double PutH(UlazPlana u, int od, int doS)
+        {
+            if (od == doS || u.Kontekst.Graf == null) return 0;
+            decimal km;
+            return u.Kontekst.Graf.Rastojanja(od).TryGetValue(doS, out km) ? (double)(km / u.Parametri.BrzinaPutaOsoblja) : double.MaxValue;
+        }
+
+        // Prvi zadatak u smeni: od početka smene (dežurni i na poziv od početka plana) do polaska mora da stane put iz OJ.
+        private static void IzOJ(PlanTmp plan, UlazPlana u, List<ProblemPlana> l, MestoOsoblja m, Func<int, string> st)
+        {
+            if (!m.OJStanicaID.HasValue) return;
+            DateTime krece = m.Izvor == IzvorOsobe.Turnus && m.SmenaOd.HasValue && m.SmenaOd.Value > plan.Od ? m.SmenaOd.Value : plan.Od;
+            double h = PutH(u, m.OJStanicaID.Value, m.StanicaOdID);
+            if (h > (m.Od - krece + Tolerancija).TotalHours)
+                Dodaj(l, m, "ne stiže iz OJ", m.Osoba + ": iz OJ " + st(m.OJStanicaID.Value) + " ne stiže u st. " + st(m.StanicaOdID) + " do " + m.Od.ToString("dd.MM. HH:mm") + ".");
+        }
+
+        // Smene posade na lokomotivi: samo u stanici, dok voz stoji, a redovni se redovnim menja tek na kraju svoje smene.
+        // Lokomotiva koja je između dva zadatka raspremljena (RASPREMA_OD_H) nema primopredaju.
+        private static void Primopredaje(PlanTmp plan, UlazPlana u, List<ProblemPlana> l, Func<int, string> st)
+        {
+            foreach (var g in plan.Osoblje.Where(m => NaVozu(m) && m.LokomotivaID.HasValue).GroupBy(m => new { m.LokomotivaID, m.Uloga }))
+            {
+                MestoOsoblja a = null;
+                foreach (MestoOsoblja b in g.OrderBy(m => m.Od).ThenBy(m => m.RB))
+                {
+                    MestoOsoblja pre = a;
+                    a = b;
+                    if (pre == null || !pre.DeSifra.HasValue || !b.DeSifra.HasValue || pre.DeSifra == b.DeSifra) continue;
+                    ZadatakPlana za = plan.Zadaci.FirstOrDefault(z => z.RB == pre.ZadatakRB);
+                    DateTime stao = za == null || za.RB == b.ZadatakRB ? pre.Do : za.Dolazak;
+                    if ((b.Od - stao).TotalHours >= u.Parametri.RaspremaOdH - Tolerancija.TotalHours) continue;
+                    string ko = "U st. " + st(b.StanicaOdID) + " u " + b.Od.ToString("dd.MM. HH:mm") + " silazi " + pre.Osoba + ", preuzima " + b.Osoba;
+                    if (u.MestaSmene.Count > 0 && !u.MestaSmene.Contains(b.StanicaOdID)) Dodaj(l, b, "smena van stanice", ko + ", a mesto nije stanica.");
+                    if ((b.Od - stao).TotalMinutes < u.Parametri.PrimopredajaMin - 1) Dodaj(l, b, "primopredaja", ko + ", a voz ne stoji " + u.Parametri.PrimopredajaMin + " min.");
+                    if (pre.Izvor != IzvorOsobe.Turnus || !pre.SmenaDo.HasValue || b.Od >= pre.SmenaDo.Value - Tolerancija) continue;
+                    if (b.Izvor == IzvorOsobe.Turnus) Dodaj(l, b, "smena redovnog", ko + ", a smena redovnog traje do " + pre.SmenaDo.Value.ToString("dd.MM. HH:mm") + ".");
                 }
             }
         }

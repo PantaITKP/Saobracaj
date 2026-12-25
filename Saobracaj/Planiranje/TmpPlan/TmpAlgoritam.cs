@@ -108,6 +108,8 @@ namespace Saobracaj.Planiranje.TmpPlan
         private readonly KlasaVoza[] klase;
         private readonly List<ZadatakPlana> fiksni;
         private readonly int lanac;
+        // Krajevi smena redovnih mašinovođa u periodu: vožnja koja ih prelazi traži smenu posade na putu.
+        private readonly List<DateTime> krajeviSmena = new List<DateTime>();
         private Random slucaj;
         internal int Iteracija { get; private set; }
 
@@ -121,6 +123,11 @@ namespace Saobracaj.Planiranje.TmpPlan
             moc = v;
             imaMasinovodju = znaMasinovodja ?? ((s, x) => true);
             kraj = ulaz.Kraj;
+            if (ulaz.Osoblje != null)
+            {
+                var g = ulaz.Osoblje.Radnici.Where(r => r.Redovni && r.Osoba.Masinovodja && r.Do > ulaz.Sada && r.Do < kraj.AddDays(1)).GroupBy(r => r.Do).ToList();
+                krajeviSmena = g.Where(q => q.Count() * 5 >= g.Max(w => w.Count())).Select(q => q.Key).OrderBy(q => q).ToList();
+            }
             fiksni = ulaz.Fiksni.OrderBy(z => z.Polazak).ThenBy(z => z.RB).ToList();
             var uFiksnim = new HashSet<int>(fiksni.SelectMany(z => z.Lokomotive).Select(l => l.LokomotivaID));
             lokomotive = ulaz.Lokomotive.Where(l => l.StanicaID.HasValue && l.Serija != null && (l.UPlanu || uFiksnim.Contains(l.ID))).OrderBy(l => l.Broj, StringComparer.Ordinal).ThenBy(l => l.ID).ToList();
@@ -863,6 +870,9 @@ namespace Saobracaj.Planiranje.TmpPlan
                 if (x.Merodavno.HasValue) r.KasnjenjeH += h;
                 stajanje += p.TezinaStajanje * stojiDana * h;
             }
+            double prelazi = 0;
+            foreach (ZadatakPlana z in r.Zadaci.Where(q => q.Voznja && !q.Fiksan))
+                foreach (DateTime s in krajeviSmena) if (z.Polazak < s && z.Dolazak >= s.AddMinutes(p.ProduzenjeSmeneMin)) prelazi++;
             foreach (ZadatakPlana z in r.Zadaci.Where(q => q.Voznja && !q.Fiksan))
                 foreach (int l in z.Vucne)
                 {
@@ -870,7 +880,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                     if (!ZnaKo(lok.Serija, z)) bezLjudi++;
                     if (z.Poslovi.Any(j => kaznaPara.Contains(l + "|" + j.Kljuc))) bezLjudi++;
                 }
-            r.Ocena = p.TezinaRezi * (double)r.ReziKm + p.TezinaKasnjenje * r.KasnjenjeH + stajanje + neprevezeno + p.TezinaBezMasinovodje * bezLjudi;
+            r.Ocena = p.TezinaRezi * (double)r.ReziKm + p.TezinaKasnjenje * r.KasnjenjeH + stajanje + neprevezeno + p.TezinaBezMasinovodje * bezLjudi + p.TezinaPrelazSmene * prelazi;
         }
 
         private readonly Dictionary<ValueTuple<int, List<DeonicaRute>>, bool> znanje = new Dictionary<ValueTuple<int, List<DeonicaRute>>, bool>();

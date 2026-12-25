@@ -332,6 +332,31 @@ namespace Saobracaj.Planiranje.TmpPlan
             return d == null ? "telegram o zatvoru" : Naziv(d.OdID) + " – " + Naziv(d.DoID);
         }
 
+        // Isto za zadatak koji se pomera: zatvor na nekoj deonici u novo vreme prolaska.
+        internal bool KrozZatvor(ZadatakPlana z, TimeSpan za)
+        {
+            if (!ImaZatvor(z.Deonice)) return false;
+            List<KeyValuePair<int, DateTime>> pr = z.Prolasci();
+            for (int i = 0; i < z.Deonice.Count; i++)
+            {
+                List<TelegramOP> l;
+                if (zatvori.TryGetValue(z.Deonice[i].VezaID, out l) && l.Any(t => Zatvorena(t, pr[i].Value + za, pr[i + 1].Value + za))) return true;
+            }
+            return false;
+        }
+
+        // Deo zadatka od mesta i do mesta j sa svojim trasama.
+        internal Tuple<List<DeonicaRute>, List<DeoPuta>> IsecakRute(List<DeonicaRute> deonice, int i, int j, decimal? masa, decimal? duzina)
+        {
+            var kljuc = ValueTuple.Create(deonice, i, j, Razred(granicaMase, masa), Razred(granicaDuzine, duzina));
+            Tuple<List<DeonicaRute>, List<DeoPuta>> t;
+            if (isecciRute.TryGetValue(kljuc, out t)) return t;
+            List<DeonicaRute> d = deonice.Skip(i).Take(j - i).ToList();
+            return isecciRute[kljuc] = Tuple.Create(d, Delovi(d, masa, duzina));
+        }
+
+        private readonly ConcurrentDictionary<ValueTuple<List<DeonicaRute>, int, int, int, int>, Tuple<List<DeonicaRute>, List<DeoPuta>>> isecciRute = new ConcurrentDictionary<ValueTuple<List<DeonicaRute>, int, int, int, int>, Tuple<List<DeonicaRute>, List<DeoPuta>>>();
+
         internal bool KrozZatvor(PutVoza p, DateTime polazak) { return Zatvorene(p, polazak).Count > 0; }
 
         // Put koji u vreme prolaska nije zatvoren: obilazak, a kad ga nema, kasniji polazak. Null = ni do 12 h kasnije.

@@ -30,27 +30,82 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal double OdmorPosleSmeneH = 12;
     }
 
-    // Predlog osoblja (odeljak 6 zahteva): potrebna mesta po zadatku, pretraga po OJ i koracima, smena posade usred posla.
+    // Predlog osoblja (dorada v2). Posada na vozu se bira za niz uzastopnih zadataka lokomotive: redovni ostaje na njoj do kraja smene,
+    // dežurni i na poziv preuzimaju bilo kad, a smenjuje se samo u stanici, dok voz stoji. Zatim se probaju drugi rasporedi sa istim ljudima,
+    // a ostaje onaj sa najmanje sati vožnje bez mašinovođe. Stanično osoblje (pregledač, manevrista) se bira posle posade.
     internal sealed class TmpOsoblje
     {
-        // Ko preuzima mora da odradi celu vožnju ili bar ovoliko; inače bi se posada menjala na svakoj stanici.
-        private const double NajmanjeRadaH = 3, ProzorSmeneH = 2;
+        // Ko preuzima vozi do kraja zadatka ili bar ovoliko; inače bi se posada menjala na svakoj stanici.
+        private const double NajmanjeRadaH = 3, ProzorSmeneH = 2, NajmanjeUopsteH = 1;
+        private const int NajvisePokusaja = 120, NajvisePraznina = 14;
 
         private sealed class Rad
         {
-            internal DateTime Od, Do;
-            internal int StanicaOd, StanicaDo;
-            internal string Uloga;
+            internal MestoOsoblja M;
             internal RadnikTmp R;
         }
 
-        private sealed class Clan
+        // Dokle bi radnik vozio od datog mesta: sati vožnje na nizu zadataka i, kad ne može do kraja prvog zadatka, mesto smene na putu.
+        private sealed class Domet
+        {
+            internal DateTime Pocetak;
+            internal double Sati;
+            internal int Mesto = -1;
+            internal bool Ceo { get { return Mesto < 0; } }
+        }
+
+        private sealed class Kandidat
         {
             internal RadnikTmp R;
-            internal DateTime SmenaOd, SmenaDo;
-            internal int? Korak, KrugKm;
-            internal decimal? Km;
-            internal MestoOsoblja Red;
+            internal Domet D;
+            internal int Korak;
+            internal int? KrugKm;
+            internal decimal Km;
+            internal int Rang;
+            internal bool Tu;
+        }
+
+        private sealed class Potreba
+        {
+            internal ZadatakPlana Z;
+            internal int Lok;
+        }
+
+        // Jedan raspored: kopija plana (vremena se menjaju kad se čeka posada) i osoblje na njoj.
+        private sealed class Pokusaj
+        {
+            internal PlanTmp Plan;
+            internal Dictionary<int, List<Rad>> Rad = new Dictionary<int, List<Rad>>();
+            internal Dictionary<int, Kandidat> Drzi = new Dictionary<int, Kandidat>();
+            internal Dictionary<int, MestoOsoblja> Poslednji = new Dictionary<int, MestoOsoblja>();
+            internal List<Potreba> Red = new List<Potreba>();
+            internal List<KeyValuePair<string, int>> Izbor = new List<KeyValuePair<string, int>>();
+            internal HashSet<string> BezMasinovodje = new HashSet<string>();
+            // Zadaci koji su čekali posadu duže od pola sata.
+            internal HashSet<int> Cekali = new HashSet<int>();
+            internal double BezH, PomerenoH, Trosak;
+
+            internal Pokusaj Kopija()
+            {
+                var x = new Pokusaj { Plan = Plan.Kopija(), BezMasinovodje = new HashSet<string>(BezMasinovodje), PomerenoH = PomerenoH };
+                var po = x.Plan.Osoblje.ToDictionary(m => m.RB);
+                foreach (KeyValuePair<int, List<Rad>> r in Rad) x.Rad[r.Key] = r.Value.Select(q => new Rad { M = po[q.M.RB], R = q.R }).ToList();
+                return x;
+            }
+
+            internal List<Rad> RadOsobe(int deSifra)
+            {
+                List<Rad> l;
+                if (!Rad.TryGetValue(deSifra, out l)) Rad[deSifra] = l = new List<Rad>();
+                return l;
+            }
+
+            internal void Upisi(MestoOsoblja m, RadnikTmp r)
+            {
+                m.RB = Plan.Osoblje.Count == 0 ? 1 : Plan.Osoblje.Max(x => x.RB) + 1;
+                Plan.Osoblje.Add(m);
+                if (m.DeSifra.HasValue) RadOsobe(m.DeSifra.Value).Add(new Rad { M = m, R = r });
+            }
         }
 
         private readonly UlazPlana u;
@@ -58,13 +113,12 @@ namespace Saobracaj.Planiranje.TmpPlan
         private readonly TmpMreza mreza;
         private readonly TmpParametri p;
         private readonly Dictionary<int, int> lokSerije = new Dictionary<int, int>();
-        private readonly ConcurrentDictionary<ValueTuple<int, int, List<DeonicaRute>, int>, string> znanje = new ConcurrentDictionary<ValueTuple<int, int, List<DeonicaRute>, int>, string>();
-        private readonly Dictionary<int, List<Rad>> rad = new Dictionary<int, List<Rad>>();
-        private readonly Dictionary<string, Clan> posada = new Dictionary<string, Clan>();
-        private readonly Dictionary<string, MestoOsoblja> poslednji = new Dictionary<string, MestoOsoblja>();
-        private PlanTmp plan;
+        private readonly ConcurrentDictionary<ValueTuple<int, int>, string> znaSeriju = new ConcurrentDictionary<ValueTuple<int, int>, string>();
+        private readonly ConcurrentDictionary<ValueTuple<int, int?, int, int>, bool> znaDeonicu = new ConcurrentDictionary<ValueTuple<int, int?, int, int>, bool>();
         // Parovi „lokomotiva|posao“ za koje pri polasku nije nađen mašinovođa.
         internal readonly HashSet<string> BezMasinovodje = new HashSet<string>();
+        // Sati vožnje bez mašinovođe u poslednjem rasporedu.
+        internal double BezMasinovodjeH { get; private set; }
 
         internal TmpOsoblje(UlazPlana ulaz, TmpMreza m)
         {
@@ -75,23 +129,45 @@ namespace Saobracaj.Planiranje.TmpPlan
             foreach (LokomotivaPlana l in ulaz.Lokomotive.Where(x => x.Serija != null)) if (!lokSerije.ContainsKey(l.Serija.ID)) lokSerije[l.Serija.ID] = l.ID;
         }
 
-        // Null = zna seriju i svaku deonicu od mesta „od“ do kraja; inače razlog.
-        private string Nezna(OsobaPlan osoba, SerijaLok s, List<DeonicaRute> deonice, int od, DateTime datum)
+        // ---- znanje serije i pruge (samo ono što je upisano) --------------------------------------------------------------
+
+        private string Nezna(OsobaPlan osoba, SerijaLok s, TerminPosla t)
+        {
+            // Kontekst puni svoje indekse pri prvom pozivu, pa uporedni lanci pretrage ulaze jedan po jedan.
+            lock (o.Kontekst) return PonudaOsoblja.NeznaVoz(o.Kontekst, osoba.DeSifra, new[] { lokSerije[s.ID] }, t, u.Sada);
+        }
+
+        private bool ZnaSeriju(OsobaPlan osoba, SerijaLok s)
         {
             string r;
-            var kljuc = ValueTuple.Create(osoba.DeSifra, s.ID, deonice, od);
-            if (znanje.TryGetValue(kljuc, out r)) return r;
+            var kljuc = ValueTuple.Create(osoba.DeSifra, s.ID);
+            if (!znaSeriju.TryGetValue(kljuc, out r)) znaSeriju[kljuc] = r = Nezna(osoba, s, new TerminPosla()) ?? "";
+            return r.Length == 0;
+        }
+
+        private bool ZnaDeonicu(OsobaPlan osoba, SerijaLok s, DeonicaRute d)
+        {
+            bool r;
+            var kljuc = ValueTuple.Create(osoba.DeSifra, d.PrugaID, d.OdID, d.DoID);
+            if (znaDeonicu.TryGetValue(kljuc, out r)) return r;
             var t = new TerminPosla();
-            foreach (DeonicaRute d in deonice.Skip(od)) t.DodajDeonicu(d.PrugaID, d.OdID, d.DoID);
-            // Kontekst puni svoje indekse pri prvom pozivu, pa uporedni lanci pretrage ulaze jedan po jedan.
-            lock (o.Kontekst) return znanje[kljuc] = PonudaOsoblja.NeznaVoz(o.Kontekst, osoba.DeSifra, new[] { lokSerije[s.ID] }, t, datum);
+            t.DodajDeonicu(d.PrugaID, d.OdID, d.DoID);
+            return znaDeonicu[kljuc] = Nezna(osoba, s, t) == null;
+        }
+
+        // Redni broj mesta na putu do kog radnik zna prugu, počev od mesta „od“.
+        private int ZnaDo(OsobaPlan osoba, SerijaLok s, List<DeonicaRute> deonice, int od)
+        {
+            int i = od;
+            while (i < deonice.Count && ZnaDeonicu(osoba, s, deonice[i])) i++;
+            return i;
         }
 
         // Da li iko raspoloživ u periodu zna seriju i ceo put (za izbor lokomotive).
         internal bool ImaMasinovodju(SerijaLok s, PutVoza put)
         {
             if (o == null || s.BezMasinovodje) return o == null;
-            return o.Radnici.Where(r => r.Osoba.Masinovodja && Sposoban(r.Osoba, u.Sada) == null && r.Do > u.Sada && r.Od < u.Kraj).Any(r => Nezna(r.Osoba, s, put.Deonice, 0, u.Sada) == null);
+            return o.Radnici.Where(r => r.Osoba.Masinovodja && Sposoban(r.Osoba, u.Sada) == null && r.Do > u.Sada && r.Od < u.Kraj).Any(r => ZnaSeriju(r.Osoba, s) && ZnaDo(r.Osoba, s, put.Deonice, 0) == put.Deonice.Count);
         }
 
         private static string Sposoban(OsobaPlan x, DateTime dan)
@@ -116,95 +192,484 @@ namespace Saobracaj.Planiranje.TmpPlan
             }
         }
 
-        private List<Rad> RadOsobe(int deSifra)
+        // ---- put, smena i odmor -------------------------------------------------------------------------------------------
+
+        private DateTime? Stize(int od, int doS, DateTime krece)
         {
-            List<Rad> l;
-            if (!rad.TryGetValue(deSifra, out l)) rad[deSifra] = l = new List<Rad>();
-            return l;
+            if (od == doS) return krece;
+            decimal? km = mreza.Km(od, doS);
+            return km.HasValue ? krece.AddHours((double)(km.Value / p.BrzinaPutaOsoblja)) : (DateTime?)null;
         }
 
-        private Rad Sledeci(int deSifra, DateTime od) { return RadOsobe(deSifra).Where(x => x.Od >= od).OrderBy(x => x.Od).FirstOrDefault(); }
+        // Najraniji dolazak iz OJ na prvi zadatak: kasnije od početka smene i početka plana, pa put.
+        private DateTime? IzOJ(RadnikTmp r, int st) { return r.OJ.HasValue ? Stize(r.OJ.Value, st, Kasnije(r.Od, u.Sada)) : null; }
 
-        // Kraj smene kad radnik počne u trenutku t: redovnom iz turnusa, a dežurnom i na poziv najduže MAX_RAD_POZIV_H od prvog zadatka.
-        private DateTime KrajSmene(RadnikTmp r, DateTime t)
+        private static DateTime Kasnije(DateTime a, DateTime b) { return a > b ? a : b; }
+
+        private bool Odsutan(int deSifra, DateTime od, DateTime doV) { return o.Kontekst.Odsustva.Any(x => x.DeSifra == deSifra && x.Od.Date <= doV.Date && x.Do.Date >= od.Date); }
+
+        // Kraj rada kad radnik počne u trenutku t: redovnom iz turnusa, a dežurnom i na poziv najduže MAX_RAD_POZIV_H od prvog zadatka.
+        private DateTime KrajRada(Pokusaj x, RadnikTmp r, DateTime t)
         {
             if (r.Redovni) return r.Do;
-            DateTime prvi = RadOsobe(r.Osoba.DeSifra).Where(x => x.R == r).Select(x => x.Od).Concat(new[] { t }).Min();
-            return prvi.AddHours(p.MaxRadPozivH);
+            foreach (Rad q in x.RadOsobe(r.Osoba.DeSifra)) if (q.R == r && q.M.Od < t) t = q.M.Od;
+            return t.AddHours(p.MaxRadPozivH);
         }
 
-        // Razlog zbog kog radnik ne može od t do „treba“ u stanici st; null = može.
-        private string Odbija(RadnikTmp r, string uloga, SerijaLok serija, List<DeonicaRute> deonice, int odMesta, int st, DateTime t, DateTime treba)
+        // Odmor između dve smene i pravilo odmora dežurstva; računa se od stvarnog kraja rada (i posle produžene smene).
+        private bool Odmoran(Pokusaj x, RadnikTmp r, DateTime od, DateTime doV)
         {
-            string s = Sposoban(r.Osoba, t);
-            if (s != null) return s;
-            if (r.Od > t || r.Do <= t) return "nema smenu u to vreme";
-            DateTime kraj = KrajSmene(r, t);
-            if (kraj < treba && (kraj - t).TotalHours < NajmanjeRadaH) return "smena mu ističe";
-            // Raniji zadatak pomera početak smene dežurnog, pa i ono što je već dobio mora da stane u nju.
-            if (!r.Redovni && RadOsobe(r.Osoba.DeSifra).Any(x => x.R == r && x.Do > kraj)) return "smena mu ističe";
-            DateTime radiDo = kraj < treba ? kraj : treba;
-            if (o.Kontekst.Odsustva.Any(x => x.DeSifra == r.Osoba.DeSifra && x.Od.Date <= radiDo.Date && x.Do.Date >= t.Date)) return "odsutan";
-            List<Rad> l = RadOsobe(r.Osoba.DeSifra);
-            bool pregled = uloga == PonudaOsoblja.UlogaPrijem || uloga == PonudaOsoblja.UlogaPredaja;
-            if (l.Any(x => x.Od < radiDo && x.Do > t && !(pregled && x.StanicaOd == st && x.StanicaDo == st && x.Uloga.StartsWith("PREGLEDAC")))) return "zauzet na drugom zadatku";
-            Rad pre = l.Where(x => x.Do <= t).OrderByDescending(x => x.Do).FirstOrDefault(), posle = l.Where(x => x.Od >= radiDo).OrderBy(x => x.Od).FirstOrDefault();
-            if (pre != null && !Stize(pre.StanicaDo, st, pre.Do, t)) return "ne stiže sa prethodnog zadatka";
-            int krajSt = deonice != null && deonice.Count > 0 ? deonice[deonice.Count - 1].DoID : st;
-            if (posle != null && !Stize(krajSt, posle.StanicaOd, radiDo, posle.Od)) return "ne stiže na sledeći zadatak";
-            // Odmor između dve smene u planu.
-            if (l.Any(x => x.R != r && ((x.Do <= t && (t - x.Do).TotalHours < o.OdmorPosleSmeneH) || (x.Od >= radiDo && (x.Od - radiDo).TotalHours < o.OdmorPosleSmeneH)))) return "nema odmor";
-            if (!r.Redovni && r.SatiU24h > 0 && !l.Any(x => x.R == r) && PraviloOdmora.Proveri(r.Osoba.DeSifra, o.Prijave.Where(x => x.DeSifra == r.Osoba.DeSifra), t, r.SatiU24h, r.MinOdmorH) != null) return "nema odmor";
-            if (uloga == PonudaOsoblja.UlogaMasinovodja && serija != null)
+            List<Rad> l = x.RadOsobe(r.Osoba.DeSifra);
+            if (l.Any(q => q.R != r && ((q.M.Do <= od && (od - q.M.Do).TotalHours < o.OdmorPosleSmeneH) || (q.M.Od >= doV && (q.M.Od - doV).TotalHours < o.OdmorPosleSmeneH)))) return false;
+            return r.Redovni || r.SatiU24h <= 0 || l.Any(q => q.R == r) || PraviloOdmora.Proveri(r.Osoba.DeSifra, o.Prijave.Where(q => q.DeSifra == r.Osoba.DeSifra), od, r.SatiU24h, r.MinOdmorH) == null;
+        }
+
+        // ---- posada na vozu -----------------------------------------------------------------------------------------------
+
+        // Dokle radnik može od mesta „mesto“ prvog zadatka niza. „od“ je najranije vreme (primopredaja), „najviseCeka“ koliko sati voz sme da ga čeka,
+        // „deli“ da li se vožnja sme podeliti u stanici na putu. Null = ne može, sa razlogom.
+        private Domet Dokle(Pokusaj x, RadnikTmp r, SerijaLok s, List<ZadatakPlana> niz, int mesto, DateTime od, double najviseCeka, bool deli, bool drzi, out string razlog)
+        {
+            ZadatakPlana z = niz[0];
+            KeyValuePair<int, DateTime> gde = mesto == 0 ? new KeyValuePair<int, DateTime>(z.OdID, z.Polazak) : z.Prolasci()[mesto];
+            int sifra = r.Osoba.DeSifra;
+            if ((razlog = Sposoban(r.Osoba, gde.Value)) != null) return null;
+            if (s != null && !ZnaSeriju(r.Osoba, s)) { razlog = "ne zna seriju"; return null; }
+            DateTime t = Kasnije(gde.Value, od);
+            List<Rad> rad = x.RadOsobe(sifra);
+            if (!drzi)
             {
-                string n = Nezna(r.Osoba, serija, deonice ?? Prazno, odMesta, t);
-                if (n != null) return n.StartsWith("Bez serije") || n.StartsWith("Lokomotiva") ? "ne zna seriju" : "ne zna prugu";
+                if (r.Od > gde.Value.AddHours(najviseCeka) || r.Do <= t) { razlog = "nema smenu u to vreme"; return null; }
+                Rad pre = rad.Where(q => q.M.Od <= gde.Value).OrderByDescending(q => q.M.Do).FirstOrDefault();
+                DateTime? stize = pre != null && pre.R == r ? Stize(pre.M.StanicaDoID, gde.Key, pre.M.Do) : IzOJ(r, gde.Key);
+                if (!stize.HasValue || stize.Value > t) t = stize ?? DateTime.MaxValue;
+                if (t > gde.Value.AddHours(najviseCeka)) { razlog = pre != null && pre.R == r ? pre.M.Do > gde.Value ? "zauzet na drugom zadatku" : "ne stiže sa prethodnog zadatka" : "ne stiže iz OJ"; return null; }
+                if (t >= r.Do) { razlog = "nema smenu u to vreme"; return null; }
             }
-            return null;
+            DateTime kraj = KrajRada(x, r, t), produzeno = kraj.AddMinutes(p.ProduzenjeSmeneMin);
+            // Raniji zadatak pomera početak smene dežurnog, pa i ono što je već dobio mora da stane u nju.
+            if (!r.Redovni && rad.Any(q => q.R == r && q.M.Do > kraj)) { razlog = "smena mu ističe"; return null; }
+            Rad posle = rad.Where(q => q.M.Od > gde.Value).OrderBy(q => q.M.Od).FirstOrDefault();
+            if (posle != null && posle.M.Od < t) { razlog = "zauzet na drugom zadatku"; return null; }
+            var d = new Domet { Pocetak = t };
+            DateTime slobodna = t;
+            for (int k = 0; k < niz.Count; k++)
+            {
+                ZadatakPlana q = niz[k];
+                int m0 = k == 0 ? mesto : 0, n = q.Deonice.Count;
+                DateTime pocetak = k == 0 ? t : Kasnije(q.Polazak, slobodna);
+                TimeSpan za = pocetak - (k == 0 ? gde.Value : q.Polazak);
+                DateTime dolazak = q.Dolazak + za;
+                if (pocetak >= kraj) { if (k == 0) { razlog = "smena mu ističe"; return null; } break; }
+                int zna = s == null ? n : ZnaDo(r.Osoba, s, q.Deonice, m0);
+                bool stigne = dolazak <= kraj || (q.Voznja && dolazak < produzeno), ceo = zna == n && stigne;
+                string ne = zna < n ? "ne zna prugu" : "smena mu ističe";
+                if (ceo && Odsutan(sifra, pocetak, dolazak)) { ceo = false; zna = m0; ne = "odsutan"; }
+                if (ceo && posle != null)
+                {
+                    DateTime? st = Stize(q.DoID, posle.M.StanicaOdID, dolazak);
+                    if (!st.HasValue || st.Value > posle.M.Od) { ceo = false; zna = m0; ne = posle.M.Od < dolazak ? "zauzet na drugom zadatku" : "ne stiže na sledeći zadatak"; }
+                }
+                if (!ceo)
+                {
+                    // Poslednja stanica na putu u kojoj sme smena, pre kraja radnog vremena i pre deonice koju ne zna.
+                    int i = -1;
+                    if (deli && zna > m0)
+                    {
+                        List<KeyValuePair<int, DateTime>> pr = q.Prolasci();
+                        for (int j = Math.Min(zna, n - 1); j > m0 && i < 0; j--) if (pr[j].Value + za <= kraj && MestoSmene(pr[j].Key) && (posle == null || Stize(pr[j].Key, posle.M.StanicaOdID, pr[j].Value + za) <= posle.M.Od)) i = j;
+                        if (i > 0) d.Sati += (pr[i].Value + za - pocetak).TotalHours;
+                    }
+                    if (k > 0) break;
+                    if (i < 0 || (!drzi && d.Sati < NajmanjeUopsteH)) { razlog = ne; return null; }
+                    d.Mesto = i;
+                    break;
+                }
+                d.Sati += (dolazak - pocetak).TotalHours;
+                slobodna = dolazak.AddMinutes(q.PauzaMin);
+                if (dolazak > kraj) break;
+            }
+            if (!drzi && !Odmoran(x, r, t, t.AddHours(d.Sati))) { razlog = "nema odmor"; return null; }
+            return d;
         }
 
-        private static readonly List<DeonicaRute> Prazno = new List<DeonicaRute>();
+        private bool MestoSmene(int stanica) { return u.MestaSmene.Count == 0 || u.MestaSmene.Contains(stanica); }
 
-        private bool Stize(int od, int doS, DateTime krece, DateTime rok)
+        private static bool Prava(MestoOsoblja m) { return m != null && m.DeSifra.HasValue; }
+
+        // Kandidati za niz zadataka lokomotive, od najboljeg: redovni iz najbliže OJ, dežurni i na poziv po krugovima, redovni po krugovima;
+        // u istom rangu prednost ima ko pokriva duži deo niza, uz manje čekanja voza, pa bliži.
+        private List<Kandidat> Nadji(Pokusaj x, string uloga, int lok, List<ZadatakPlana> niz, int mesto, MestoOsoblja pre, DateTime? krajPre, HashSet<string> zabrane, out string razlog)
         {
-            if (od == doS) return krece <= rok;
-            decimal? km = mreza.Km(od, doS);
-            return km.HasValue && krece.AddHours((double)(km.Value / p.BrzinaPutaOsoblja)) <= rok;
+            ZadatakPlana z = niz[0];
+            KeyValuePair<int, DateTime> gde = mesto == 0 ? new KeyValuePair<int, DateTime>(z.OdID, z.Polazak) : z.Prolasci()[mesto];
+            bool masinovodja = uloga == PonudaOsoblja.UlogaMasinovodja, usput = mesto > 0 || z.Nastavak;
+            LokomotivaPlana l = x.Plan.Lok(lok);
+            SerijaLok s = masinovodja && l != null ? l.Serija : null;
+            double ceka = !masinovodja || (z.Fiksan && !usput) ? 0 : usput ? p.SmenaCekanjeMin / 60 : p.MaxCekanjeH;
+            decimal[] krugovi = p.Krugovi;
+            decimal najdalje = krugovi.Max();
+            string potreba = Potrebno(lok, uloga, z, gde.Key);
+            var svi = new List<Kandidat>();
+            var odbijeni = new Dictionary<int, string>();
+            decimal? najbliza = null;
+            foreach (RadnikTmp r in o.Radnici.Where(q => ImaUlogu(q.Osoba, uloga)))
+            {
+                decimal? km = r.OJ.HasValue ? mreza.Km(r.OJ.Value, gde.Key) : null;
+                if (!km.HasValue || km.Value > najdalje) continue;
+                if (r.Do > gde.Value && r.Od <= gde.Value.AddHours(Math.Min(ceka, p.SmenaCekanjeMin / 60)) && (!najbliza.HasValue || km.Value < najbliza.Value)) najbliza = km;
+                string ne;
+                Domet d = ZaKandidata(x, r, uloga, lok, s, niz, mesto, gde, pre, krajPre, ceka, masinovodja, out ne);
+                if (d != null && zabrane != null && zabrane.Contains(potreba + "|" + r.Osoba.DeSifra)) { d = null; ne = "zauzet na drugom zadatku"; }
+                if (d == null)
+                {
+                    string stari;
+                    if (!odbijeni.TryGetValue(r.Osoba.DeSifra, out stari) || stari == "nema smenu u to vreme") odbijeni[r.Osoba.DeSifra] = ne;
+                    continue;
+                }
+                svi.Add(new Kandidat { R = r, D = d, Km = Math.Round(km.Value, 1), Tu = x.RadOsobe(r.Osoba.DeSifra).Any(q => q.M.Do <= gde.Value && q.M.StanicaDoID == gde.Key) });
+            }
+            foreach (Kandidat c in svi)
+            {
+                int krug = Array.FindIndex(krugovi, k => c.Km <= k);
+                if (krug < 0) krug = krugovi.Length - 1;
+                if (c.R.Redovni && najbliza.HasValue && c.Km <= Math.Round(najbliza.Value, 1)) { c.Korak = 1; c.Rang = 0; }
+                else { c.Korak = c.R.Redovni ? 3 : 2; c.KrugKm = (int)krugovi[krug]; c.Rang = (c.R.Redovni ? 4 : 1) + krug; }
+                // Kratko pokrivanje i dugo čekanje samo kad niko drugi ne može.
+                if (!c.D.Ceo && c.D.Sati < NajmanjeRadaH) c.Rang += 10;
+                if ((c.D.Pocetak - gde.Value).TotalMinutes > p.SmenaCekanjeMin) c.Rang += 20;
+            }
+            razlog = odbijeni.Count == 0 ? "nijedan radnik sa tom ulogom i turnusom u krugu od " + najdalje.ToString("0") + " km"
+                : odbijeni.Count + " u krugu od " + najdalje.ToString("0") + " km: " + string.Join(", ", odbijeni.Values.GroupBy(q => q).OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal).Select(g => g.Count() + " " + Mnozina(g.Key, g.Count())));
+            return svi.OrderBy(c => c.Rang).ThenByDescending(c => Math.Round(c.D.Sati - 0.5 * (c.D.Pocetak - gde.Value).TotalHours, 1)).ThenBy(c => c.Km).ThenBy(c => c.Tu ? 0 : 1).ThenByDescending(c => c.R.Do).ThenBy(c => c.R.Osoba.DeSifra).ToList();
         }
 
-        // Pretraga po koracima iz tabele u odeljku 6.
-        private Clan Nadji(string uloga, SerijaLok serija, List<DeonicaRute> deonice, int odMesta, int st, DateTime t, DateTime treba, HashSet<int> bez, out string razlog)
+        private static string Potrebno(int lok, string uloga, ZadatakPlana z, int st) { return lok + "|" + uloga + "|" + z.OdID + "|" + st + "|" + string.Join(",", z.Poslovi.Select(j => j.Kljuc + "/" + j.Deo)); }
+
+        // Pravila smene (1.1) za jednog kandidata, pa njegov domet.
+        private Domet ZaKandidata(Pokusaj x, RadnikTmp r, string uloga, int lok, SerijaLok s, List<ZadatakPlana> niz, int mesto, KeyValuePair<int, DateTime> gde, MestoOsoblja pre, DateTime? krajPre, double ceka, bool deli, out string razlog)
+        {
+            int sifra = r.Osoba.DeSifra;
+            DateTime od = gde.Value;
+            if (x.RadOsobe(sifra).Any(m => m.M.ZadatakRB == niz[0].RB)) { razlog = "zauzet na drugom zadatku"; return null; }
+            // Radnik koji drži drugu lokomotivu ostaje na njoj dok ona do kraja njegove smene ima posla.
+            foreach (Potreba q in x.Red)
+            {
+                if (q.Lok == lok) continue;
+                Kandidat c;
+                bool drzi = x.Drzi.TryGetValue(q.Lok, out c) && c.R.Osoba.DeSifra == sifra;
+                if ((drzi && q.Z.Polazak < KrajRada(x, c.R, od)) || (r.Redovni && q.Z.Polazak < r.Do && x.RadOsobe(sifra).Any(m => m.R == r && m.M.LokomotivaID == q.Lok && m.M.Uloga == uloga))) { razlog = "vezan za svoju lokomotivu"; return null; }
+            }
+            if (r.Redovni && x.Plan.Osoblje.Any(m => m.LokomotivaID == lok && m.Uloga == uloga && m.Izvor == IzvorOsobe.Turnus && m.DeSifra != sifra && m.SmenaOd < r.Do && m.SmenaDo > r.Od)) { razlog = "lokomotiva već ima redovnog u toj smeni"; return null; }
+            if (Prava(pre) && pre.DeSifra != sifra && krajPre.HasValue && (gde.Value - krajPre.Value).TotalHours < p.RaspremaOdH)
+            {
+                // Van stanice nema primopredaje: nova posada preuzima tek lokomotivu koja je raspremljena.
+                od = Kasnije(od, MestoSmene(gde.Key) ? krajPre.Value.AddMinutes(p.PrimopredajaMin) : krajPre.Value.AddHours(p.RaspremaOdH));
+                if (r.Redovni && pre.Izvor == IzvorOsobe.Turnus && pre.SmenaDo.HasValue) od = Kasnije(od, pre.SmenaDo.Value);
+                if ((!deli && od > gde.Value) || (od - gde.Value).TotalHours > ceka + 0.2) { razlog = MestoSmene(gde.Key) ? "ne stiže iz OJ" : "smena nije moguća van stanice"; return null; }
+                ceka = Math.Max(ceka, (od - gde.Value).TotalHours);
+            }
+            return Dokle(x, r, s, niz, mesto, od, ceka, deli, false, out razlog);
+        }
+
+        private bool Trazi(string uloga, ZadatakPlana z, int lok)
+        {
+            if (z.Stajanje || !z.Vucne.Contains(lok)) return false;
+            if (uloga == PonudaOsoblja.UlogaMasinovodja) return z.Voznja || z.Vrsta == VrstaZadatka.Manevra;
+            if (z.Vrsta != VrstaZadatka.Prevoz || z.Vucna != lok) return false;
+            string vrsta = VrstaTaska(z);
+            LokomotivaPlana l = u.Lokomotive.FirstOrDefault(q => q.ID == lok);
+            return o.Pravila.Pravila.Any(m => m.VrstaTaska == vrsta && m.Uloga == uloga && m.Termin != RadnaMestaTaska.PrePolaska && m.Termin != RadnaMestaTaska.PosleDolaska && Pogon(m, l));
+        }
+
+        private static bool Pogon(PraviloMesta m, LokomotivaPlana l) { return m.Pogon == null || l == null || l.Serija == null || m.Pogon == (l.Serija.Elektro ? "E" : "D"); }
+
+        private Pokusaj Rasporedi(Pokusaj osnova, string uloga, HashSet<string> zabrane)
+        {
+            Pokusaj x = osnova.Kopija();
+            foreach (ZadatakPlana z in x.Plan.Zadaci) foreach (int l in z.Vucne) if (Trazi(uloga, z, l)) x.Red.Add(new Potreba { Z = z, Lok = l });
+            for (int korak = 0; x.Red.Count > 0 && korak < 3000; korak++)
+            {
+                Potreba q = x.Red[0];
+                foreach (Potreba w in x.Red) if (Pre(w, q)) q = w;
+                Popuni(x, uloga, q, zabrane);
+                x.Red.Remove(q);
+            }
+            foreach (MestoOsoblja m in x.Plan.Osoblje.Where(q => q.Uloga == uloga))
+            {
+                if (m.Nedostaje) { x.BezH += (m.Do - m.Od).TotalHours; x.Trosak += 1; }
+                else x.Trosak += ((m.Korak ?? 1) - 1) * 0.2 + (double)(m.UdaljenostKm ?? 0) * 0.002 + (m.MenjaRB.HasValue ? 0.3 : 0);
+            }
+            x.Trosak += Math.Round(x.BezH, 2) * 100 + x.PomerenoH * 3;
+            return x;
+        }
+
+        private static bool Pre(Potreba a, Potreba b)
+        {
+            int c = a.Z.Polazak.CompareTo(b.Z.Polazak);
+            if (c == 0) c = a.Z.Dolazak.CompareTo(b.Z.Dolazak);
+            if (c == 0) c = a.Z.RB.CompareTo(b.Z.RB);
+            return c != 0 ? c < 0 : a.Lok < b.Lok;
+        }
+
+        private void Popuni(Pokusaj x, string uloga, Potreba q, HashSet<string> zabrane)
+        {
+            ZadatakPlana z = q.Z;
+            int lok = q.Lok;
+            MestoOsoblja pre;
+            x.Poslednji.TryGetValue(lok, out pre);
+            MestoOsoblja rucno = x.Plan.Osoblje.FirstOrDefault(m => m.ZadatakRB == z.RB && m.Uloga == uloga && m.Izvor == IzvorOsobe.Rucno && (m.LokomotivaID ?? lok) == lok);
+            if (rucno != null) { x.Drzi.Remove(lok); x.Poslednji[lok] = rucno; return; }
+            bool masinovodja = uloga == PonudaOsoblja.UlogaMasinovodja;
+            LokomotivaPlana l = x.Plan.Lok(lok);
+            SerijaLok s = masinovodja && l != null ? l.Serija : null;
+            List<ZadatakPlana> niz = x.Red.Where(w => w.Lok == lok && (w == q || Pre(q, w))).Select(w => w.Z).OrderBy(w => w == z ? 0 : 1).ThenBy(w => w.Polazak).ThenBy(w => w.Dolazak).ToList();
+            ZadatakPlana prethodni = pre == null ? null : x.Plan.Zadatak(pre.ZadatakRB);
+            DateTime? krajPre = prethodni == null ? (DateTime?)null : prethodni.Dolazak;
+            string razlog;
+            Kandidat c;
+            if (x.Drzi.TryGetValue(lok, out c))
+            {
+                c.D = Dokle(x, c.R, s, niz, 0, z.Polazak, 0, masinovodja, true, out razlog);
+                if (c.D == null) { x.Drzi.Remove(lok); c = null; }
+            }
+            if (c == null)
+            {
+                foreach (Kandidat k in Nadji(x, uloga, lok, niz, 0, pre, krajPre, zabrane, out razlog))
+                    if (Pomeri(x, z, k.D.Pocetak)) { c = k; break; }
+                if (c == null)
+                {
+                    // Niko od početka: možda neko može od neke stanice na putu (npr. od početka sledeće smene).
+                    if (masinovodja)
+                    {
+                        if (!z.Nastavak) foreach (JobNaZadatku j in z.Poslovi) x.BezMasinovodje.Add(lok + "|" + j.Kljuc);
+                        List<KeyValuePair<int, DateTime>> pr = z.Prolasci();
+                        for (int i = 1; i < pr.Count - 1; i++)
+                        {
+                            string ne;
+                            if (!MestoSmene(pr[i].Key) || pr[i].Key == pr[i - 1].Key || Rucni(x, z)) continue;
+                            if (!Nadji(x, uloga, lok, niz, i, null, null, zabrane, out ne).Any(k => k.Rang < 20 && (k.D.Ceo || k.D.Sati >= NajmanjeRadaH))) continue;
+                            Podeli(x, uloga, lok, z, i);
+                            break;
+                        }
+                    }
+                    Fali(x, z, lok, uloga, razlog, pre);
+                    x.Drzi.Remove(lok);
+                    return;
+                }
+                x.Izbor.Add(new KeyValuePair<string, int>(Potrebno(lok, uloga, z, z.OdID), c.R.Osoba.DeSifra));
+                // Ko preuzme drugu lokomotivu više ne drži prethodnu.
+                foreach (int l0 in x.Drzi.Where(d => d.Value.R.Osoba.DeSifra == c.R.Osoba.DeSifra).Select(d => d.Key).ToList()) x.Drzi.Remove(l0);
+                x.Drzi[lok] = c;
+            }
+            if (!c.D.Ceo)
+            {
+                if (Rucni(x, z)) { Fali(x, z, lok, uloga, "smena ističe usred puta", pre); x.Drzi.Remove(lok); return; }
+                Podeli(x, uloga, lok, z, StanicaSmene(x, uloga, lok, niz, c, zabrane));
+            }
+            MestoOsoblja r = Red(x, z, lok, uloga, c);
+            r.MenjaRB = pre != null && pre.DeSifra != r.DeSifra ? pre.RB : (int?)null;
+            x.Upisi(r, c.R);
+            x.Poslednji[lok] = r;
+            if (!c.D.Ceo) x.Drzi.Remove(lok);
+        }
+
+        // Zadatak sa ručno izabranom posadom ostaje ceo.
+        private static bool Rucni(Pokusaj x, ZadatakPlana z) { return x.Plan.Osoblje.Any(m => m.ZadatakRB == z.RB && m.Izvor == IzvorOsobe.Rucno); }
+
+        // Od stanica u poslednja dva sata pre kraja rada: poslednja u kojoj ima ko da preuzme, a kad je nema, poslednja uopšte.
+        private int StanicaSmene(Pokusaj x, string uloga, int lok, List<ZadatakPlana> niz, Kandidat c, HashSet<string> zabrane)
+        {
+            List<KeyValuePair<int, DateTime>> pr = niz[0].Prolasci();
+            DateTime smenaOd, smenaDo;
+            Smena(x, c.R, niz[0].Polazak, out smenaOd, out smenaDo);
+            for (int i = c.D.Mesto; i > 0 && (pr[c.D.Mesto].Value - pr[i].Value).TotalHours <= ProzorSmeneH; i--)
+            {
+                string ne;
+                if (!MestoSmene(pr[i].Key)) continue;
+                var silazi = new MestoOsoblja { DeSifra = c.R.Osoba.DeSifra, Izvor = c.R.Izvor, SmenaOd = smenaOd, SmenaDo = smenaDo };
+                // Redovni bi u ovom trenutku još bio na lokomotivi, pa se i on računa kao redovni te smene.
+                if (Nadji(x, uloga, lok, niz, i, silazi, pr[i].Value, zabrane, out ne).Any(k => k.R.Osoba.DeSifra != c.R.Osoba.DeSifra && k.Rang < 20 && (!k.R.Redovni || !c.R.Redovni || k.R.Od >= smenaDo))) return i;
+            }
+            return c.D.Mesto;
+        }
+
+        private void Smena(Pokusaj x, RadnikTmp r, DateTime t, out DateTime od, out DateTime doV)
+        {
+            od = r.Od;
+            doV = r.Do;
+            if (r.Redovni) return;
+            doV = KrajRada(x, r, t);
+            od = doV.AddHours(-p.MaxRadPozivH);
+        }
+
+        // Vožnja se deli u stanici smene: voz tu stoji, a nastavak je nov zadatak iste lokomotive.
+        private void Podeli(Pokusaj x, string uloga, int lok, ZadatakPlana z, int i)
+        {
+            ZadatakPlana b = TmpPomeranje.Podeli(x.Plan, mreza, z, i);
+            foreach (int l in b.Vucne) if (Trazi(uloga, b, l)) x.Red.Add(new Potreba { Z = b, Lok = l });
+            // Drugi mašinovođa istog voza je već upisan do kraja puta: njegov prvi deo se skraćuje, a nastavak se popunjava ponovo.
+            foreach (MestoOsoblja m in x.Plan.Osoblje.Where(q => q.ZadatakRB == z.RB && q.Do > z.Dolazak)) { m.Do = z.Dolazak; m.StanicaDoID = z.DoID; }
+            TmpPomeranje.Pomeri(x.Plan, u, mreza, b, z.Dolazak.AddMinutes(p.PrimopredajaMin));
+        }
+
+        // Kasniji polazak zadatka do dolaska posade; već upisana posada istog voza mora i dalje da stigne u svoje vreme.
+        private bool Pomeri(Pokusaj x, ZadatakPlana z, DateTime od)
+        {
+            if (od <= z.Polazak) return true;
+            TimeSpan za = od - z.Polazak;
+            if (!TmpPomeranje.Pomeri(x.Plan, u, mreza, z, od, (q, t) => x.Plan.Osoblje.Where(m => m.ZadatakRB == q.RB && m.Izvor != IzvorOsobe.Rucno && !m.Nedostaje).All(m =>
+                !m.SmenaDo.HasValue || q.Dolazak + t < m.SmenaDo.Value.AddMinutes(p.ProduzenjeSmeneMin)))) return false;
+            foreach (MestoOsoblja m in x.Plan.Osoblje)
+            {
+                ZadatakPlana q = x.Plan.Zadatak(m.ZadatakRB);
+                if (q == null || m.Od == q.Polazak) continue;
+                m.Od = q.Polazak;
+                m.Do = m.Nedostaje || q.Kraj > m.SmenaDo ? q.Dolazak : q.Kraj;
+            }
+            x.PomerenoH += za.TotalHours;
+            if (za.TotalMinutes > 30) x.Cekali.Add(z.RB);
+            return true;
+        }
+
+        private MestoOsoblja Red(Pokusaj x, ZadatakPlana z, int? lok, string uloga, Kandidat c)
+        {
+            DateTime od, doV;
+            Smena(x, c.R, z.Polazak, out od, out doV);
+            var r = new MestoOsoblja
+            {
+                ZadatakRB = z.RB, LokomotivaID = lok, Uloga = uloga, DeSifra = c.R.Osoba.DeSifra, Osoba = c.R.Osoba.Naziv, OJStanicaID = c.R.OJ, UdaljenostKm = c.Km, Korak = c.Korak, KrugKm = c.KrugKm,
+                Od = z.Polazak, Do = z.Kraj <= doV ? z.Kraj : z.Dolazak, SmenaOd = od, SmenaDo = doV, StanicaOdID = z.OdID, StanicaDoID = z.DoID, Izvor = c.R.Izvor
+            };
+            // Pauza ne prelazi u posao koji je osobi već dodeljen.
+            Rad sledeci = x.RadOsobe(c.R.Osoba.DeSifra).Where(q => q.M.Od >= z.Dolazak).OrderBy(q => q.M.Od).FirstOrDefault();
+            if (sledeci != null && sledeci.M.Od < r.Do) r.Do = sledeci.M.Od;
+            if (sledeci != null && sledeci.M.StanicaOdID != z.DoID) r.Do = z.Dolazak;
+            return r;
+        }
+
+        private void Fali(Pokusaj x, ZadatakPlana z, int? lok, string uloga, string razlog, MestoOsoblja pre)
+        {
+            var r = new MestoOsoblja { ZadatakRB = z.RB, LokomotivaID = lok, Uloga = uloga, Od = z.Polazak, Do = z.Dolazak, StanicaOdID = z.OdID, StanicaDoID = z.DoID, Izvor = IzvorOsobe.Nedostaje, Razlog = razlog, MenjaRB = pre == null ? (int?)null : pre.RB };
+            x.Upisi(r, null);
+            if (lok.HasValue) x.Poslednji[lok.Value] = r;
+        }
+
+        // Lokalna zamena: čovek koji bi mogao da vozi voz bez mašinovođe uskraćuje se na mestu gde je sada, pa se ceo raspored pravi ponovo.
+        private Pokusaj Najbolji(Pokusaj osnova, string uloga)
+        {
+            Pokusaj naj = Rasporedi(osnova, uloga, null);
+            var zabrane = new HashSet<string>();
+            var probano = new HashSet<string>();
+            int pokusaja = 0;
+            for (bool promena = true; promena && (naj.BezH > 0.01 || naj.Cekali.Count > 0) && pokusaja < NajvisePokusaja;)
+            {
+                promena = false;
+                foreach (MestoOsoblja f in naj.Plan.Osoblje.Where(m => m.Uloga == uloga && (m.Nedostaje || naj.Cekali.Contains(m.ZadatakRB))).OrderBy(m => m.Nedostaje ? 0 : 1).ThenByDescending(m => m.Do - m.Od).ThenBy(m => m.RB).Take(NajvisePraznina).ToList())
+                {
+                    ZadatakPlana z = naj.Plan.Zadatak(f.ZadatakRB);
+                    LokomotivaPlana l = naj.Plan.Lok(f.LokomotivaID ?? 0);
+                    SerijaLok s = uloga == PonudaOsoblja.UlogaMasinovodja && l != null ? l.Serija : null;
+                    var mogu = new HashSet<int>(o.Radnici.Where(r => ImaUlogu(r.Osoba, uloga) && r.Do > f.Od && r.Od < f.Do && r.OJ.HasValue && mreza.Km(r.OJ.Value, f.StanicaOdID) <= p.Krugovi.Max()
+                        && (s == null || (ZnaSeriju(r.Osoba, s) && (z.Deonice.Count == 0 || ZnaDeonicu(r.Osoba, s, z.Deonice[0]))))).Select(r => r.Osoba.DeSifra));
+                    foreach (KeyValuePair<string, int> i in naj.Izbor.Where(q => mogu.Contains(q.Value)).ToList())
+                    {
+                        string nova = i.Key + "|" + i.Value;
+                        var probna = new HashSet<string>(zabrane) { nova };
+                        if (zabrane.Contains(nova) || !probano.Add(string.Join(";", probna.OrderBy(q => q, StringComparer.Ordinal))) || ++pokusaja > NajvisePokusaja) continue;
+                        Pokusaj n = Rasporedi(osnova, uloga, probna);
+                        if (n.Trosak >= naj.Trosak - 1e-6) continue;
+                        naj = n;
+                        zabrane = probna;
+                        promena = true;
+                        break;
+                    }
+                    if (promena || pokusaja >= NajvisePokusaja) break;
+                }
+            }
+            return naj;
+        }
+
+        // ---- stanično osoblje ---------------------------------------------------------------------------------------------
+
+        // Mesto vezano za stanicu (pregledač, manevrista) radi samo u svojoj smeni. Kad je jedini pregledač zauzet drugim vozom, pregled ide
+        // odmah pre ili posle njegovog: prijem najranije od kad su kola tu, a predaja do dva sata posle dolaska.
+        private void Tacka(Pokusaj x, ZadatakPlana z, string uloga, int st, DateTime od, int min, bool pre)
+        {
+            if (x.Plan.Osoblje.Any(m => m.ZadatakRB == z.RB && m.Uloga == uloga && m.Izvor == IzvorOsobe.Rucno)) return;
+            string razlog = null;
+            DateTime najranije = Kasnije(x.Plan.Od, z.KolaOd ?? x.Plan.Od);
+            foreach (int pomak in new[] { 0, 1, 2 })
+            {
+                DateTime a = od.AddMinutes((pre ? -1 : 1) * pomak * min), b = a.AddMinutes(min);
+                if (pomak > 0 && pre && a < najranije) break;
+                string ne;
+                Kandidat c = NadjiStanicnog(x, uloga, st, a, b, out ne);
+                if (razlog == null) razlog = ne;
+                if (c == null) continue;
+                DateTime smenaOd, smenaDo;
+                Smena(x, c.R, a, out smenaOd, out smenaDo);
+                foreach (Rad q in x.RadOsobe(c.R.Osoba.DeSifra)) if (q.M.Od < a) { if (q.M.StanicaDoID != st && q.M.Do > RadiDo(x, q)) q.M.Do = RadiDo(x, q); else if (q.M.Do > a) q.M.Do = a; }
+                x.Upisi(new MestoOsoblja
+                {
+                    ZadatakRB = z.RB, Uloga = uloga, DeSifra = c.R.Osoba.DeSifra, Osoba = c.R.Osoba.Naziv, OJStanicaID = c.R.OJ, UdaljenostKm = c.Km, Korak = c.Korak, KrugKm = c.KrugKm,
+                    Od = a, Do = b, SmenaOd = smenaOd, SmenaDo = smenaDo, StanicaOdID = st, StanicaDoID = st, Izvor = c.R.Izvor
+                }, c.R);
+                return;
+            }
+            x.Upisi(new MestoOsoblja { ZadatakRB = z.RB, Uloga = uloga, Od = od, Do = od.AddMinutes(min), StanicaOdID = st, StanicaDoID = st, Izvor = IzvorOsobe.Nedostaje, Razlog = razlog }, null);
+        }
+
+        private Kandidat NadjiStanicnog(Pokusaj x, string uloga, int st, DateTime od, DateTime doV, out string razlog)
         {
             decimal[] krugovi = p.Krugovi;
             decimal najdalje = krugovi.Max();
-            var svi = o.Radnici.Where(r => ImaUlogu(r.Osoba, uloga) && (bez == null || !bez.Contains(r.Osoba.DeSifra)))
-                .Select(r => new { R = r, Km = r.OJ.HasValue ? mreza.Km(r.OJ.Value, st) : null }).Where(x => x.Km.HasValue && x.Km.Value <= najdalje).ToList();
-            var redovni = svi.Where(x => x.R.Redovni && x.R.Od <= t && x.R.Do > t).ToList();
-            // Najbliža OJ je ona u kojoj u to vreme uopšte ima nekoga (redovnog, dežurnog ili na poziv); redovni iz dalje OJ je korak 3.
-            decimal? najbliza = svi.Where(x => x.R.Od <= t && x.R.Do > t).Select(x => x.Km).Min();
-            if (redovni.All(x => x.Km != najbliza)) najbliza = null;
-            var koraci = new List<Tuple<int, int?, bool, decimal>>();       // korak, krug, redovni, najviše km
-            if (najbliza.HasValue) koraci.Add(Tuple.Create(1, (int?)null, true, najbliza.Value));
-            foreach (decimal k in krugovi) koraci.Add(Tuple.Create(2, (int?)(int)k, false, k));
-            foreach (decimal k in krugovi) koraci.Add(Tuple.Create(3, (int?)(int)k, true, k));
+            decimal? najbliza = null;
             var odbijeni = new Dictionary<int, string>();
-            foreach (var k in koraci)
+            var svi = new List<Kandidat>();
+            foreach (RadnikTmp r in o.Radnici.Where(q => ImaUlogu(q.Osoba, uloga)))
             {
-                var izbor = svi.Where(x => x.R.Redovni == k.Item3 && x.Km.Value <= k.Item4)
-                    .Select(x => new { x.R, x.Km, Ne = Odbija(x.R, uloga, serija, deonice, odMesta, st, t, treba), Tu = RadOsobe(x.R.Osoba.DeSifra).Any(q => q.Do <= t && q.StanicaDo == st), Do = KrajSmene(x.R, t) }).ToList();
-                foreach (var x in izbor.Where(q => q.Ne != null))
-                {
-                    string stari;
-                    if (!odbijeni.TryGetValue(x.R.Osoba.DeSifra, out stari) || stari == "nema smenu u to vreme") odbijeni[x.R.Osoba.DeSifra] = x.Ne;
-                }
-                var naj = izbor.Where(x => x.Ne == null).OrderBy(x => x.Do >= treba ? 0 : 1).ThenBy(x => x.Km.Value).ThenBy(x => x.Tu ? 0 : 1).ThenByDescending(x => x.Do).ThenBy(x => x.R.Osoba.DeSifra).FirstOrDefault();
-                if (naj == null) continue;
-                razlog = null;
-                return new Clan { R = naj.R, SmenaOd = naj.R.Redovni ? naj.R.Od : RadOsobe(naj.R.Osoba.DeSifra).Where(x => x.R == naj.R).Select(x => x.Od).Concat(new[] { t }).Min(), SmenaDo = naj.Do, Korak = k.Item1, KrugKm = k.Item2, Km = Math.Round(naj.Km.Value, 1) };
+                decimal? km = r.OJ.HasValue ? mreza.Km(r.OJ.Value, st) : null;
+                if (!km.HasValue || km.Value > najdalje) continue;
+                if (r.Od <= od && r.Do > od && (!najbliza.HasValue || km.Value < najbliza.Value)) najbliza = km;
+                string ne = OdbijaStanicnog(x, r, st, od, doV);
+                if (ne == null) { svi.Add(new Kandidat { R = r, Km = Math.Round(km.Value, 1), Tu = x.RadOsobe(r.Osoba.DeSifra).Any(q => q.M.StanicaDoID == st) }); continue; }
+                string stari;
+                if (!odbijeni.TryGetValue(r.Osoba.DeSifra, out stari) || stari == "nema smenu u to vreme") odbijeni[r.Osoba.DeSifra] = ne;
+            }
+            foreach (Kandidat c in svi)
+            {
+                int krug = Math.Max(0, Array.FindIndex(krugovi, k => c.Km <= k));
+                if (c.R.Redovni && najbliza.HasValue && c.Km <= Math.Round(najbliza.Value, 1)) c.Korak = 1;
+                else { c.Korak = c.R.Redovni ? 3 : 2; c.KrugKm = (int)krugovi[krug]; c.Rang = (c.R.Redovni ? 4 : 1) + krug; }
             }
             razlog = odbijeni.Count == 0 ? "nijedan radnik sa tom ulogom i turnusom u krugu od " + najdalje.ToString("0") + " km"
-                : odbijeni.Count + " u krugu od " + najdalje.ToString("0") + " km: " + string.Join(", ", odbijeni.Values.GroupBy(x => x).OrderByDescending(g => g.Count()).ThenBy(g => g.Key).Select(g => g.Count() + " " + Mnozina(g.Key, g.Count())));
-            return null;
+                : odbijeni.Count + " u krugu od " + najdalje.ToString("0") + " km: " + string.Join(", ", odbijeni.Values.GroupBy(q => q).OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal).Select(g => g.Count() + " " + Mnozina(g.Key, g.Count())));
+            return svi.OrderBy(c => c.Rang).ThenBy(c => c.Km).ThenBy(c => c.Tu ? 0 : 1).ThenByDescending(c => c.R.Do).ThenBy(c => c.R.Osoba.DeSifra).FirstOrDefault();
+        }
+
+        private string OdbijaStanicnog(Pokusaj x, RadnikTmp r, int st, DateTime od, DateTime doV)
+        {
+            string s = Sposoban(r.Osoba, od);
+            if (s != null) return s;
+            if (r.Od > od || r.Do <= od) return "nema smenu u to vreme";
+            List<Rad> l = x.RadOsobe(r.Osoba.DeSifra);
+            DateTime kraj = KrajRada(x, r, od);
+            if (doV > kraj || (!r.Redovni && l.Any(q => q.R == r && q.M.Do > kraj))) return "smena mu ističe";
+            if (Odsutan(r.Osoba.DeSifra, od, doV)) return "odsutan";
+            if (l.Any(q => q.M.Od < doV && RadiDo(x, q) > od)) return "zauzet na drugom zadatku";
+            Rad pre = l.Where(q => RadiDo(x, q) <= od).OrderByDescending(q => RadiDo(x, q)).FirstOrDefault(), posle = l.Where(q => q.M.Od >= doV).OrderBy(q => q.M.Od).FirstOrDefault();
+            DateTime? stize = pre != null && pre.R == r ? Stize(pre.M.StanicaDoID, st, RadiDo(x, pre)) : IzOJ(r, st);
+            if (!stize.HasValue || stize.Value > od) return pre != null && pre.R == r ? "ne stiže sa prethodnog zadatka" : "ne stiže iz OJ";
+            if (posle != null) { stize = Stize(st, posle.M.StanicaOdID, doV); if (!stize.HasValue || stize.Value > posle.M.Od) return "ne stiže na sledeći zadatak"; }
+            return Odmoran(x, r, od, doV) ? null : "nema odmor";
+        }
+
+        // Pauza posade posle dolaska nije rad: u njoj sme da pregleda voz ili da pođe na drugi zadatak.
+        private static DateTime RadiDo(Pokusaj x, Rad q)
+        {
+            ZadatakPlana z = q.M.LokomotivaID.HasValue ? x.Plan.Zadatak(q.M.ZadatakRB) : null;
+            return z != null && z.Dolazak < q.M.Do ? z.Dolazak : q.M.Do;
         }
 
         private static string Mnozina(string razlog, int n)
@@ -219,6 +684,8 @@ namespace Saobracaj.Planiranje.TmpPlan
                 case "nema smenu u to vreme": return "nemaju smenu u to vreme";
                 case "smena mu ističe": return "smena ističe";
                 case "zauzet na drugom zadatku": return "zauzeta na drugom zadatku";
+                case "vezan za svoju lokomotivu": return "vezana za svoju lokomotivu";
+                case "ne stiže iz OJ": return "ne stižu iz OJ";
                 case "ne stiže sa prethodnog zadatka": return "ne stižu sa prethodnog zadatka";
                 case "ne stiže na sledeći zadatak": return "ne stižu na sledeći zadatak";
                 default: return razlog;
@@ -227,9 +694,8 @@ namespace Saobracaj.Planiranje.TmpPlan
 
         // ---- dodela -------------------------------------------------------------------------------------------------------
 
-        internal void Dodeli(PlanTmp zaPlan)
+        internal void Dodeli(PlanTmp plan)
         {
-            plan = zaPlan;
             // Ručno izabrana osoba ostaje na svom mestu.
             var rucni = plan.Osoblje.Where(x => x.Izvor == IzvorOsobe.Rucno).ToList();
             foreach (ZadatakPlana z in plan.Zadaci.Where(x => x.RucnoOsoblje != null))
@@ -239,53 +705,72 @@ namespace Saobracaj.Planiranje.TmpPlan
             }
             plan.Osoblje.Clear();
             plan.Problemi.RemoveAll(x => x.Vrsta == VrstaProblema.Osoblje);
-            rad.Clear();
-            posada.Clear();
-            poslednji.Clear();
             BezMasinovodje.Clear();
+            BezMasinovodjeH = 0;
             if (o == null) return;
+            var x0 = new Pokusaj { Plan = plan.Kopija() };
+            x0.Plan.Zadaci.RemoveAll(z => z.Stajanje && !z.Fiksan);
             foreach (MestoOsoblja r in rucni)
             {
-                ZadatakPlana z = plan.Zadaci.FirstOrDefault(x => x.RB == r.ZadatakRB);
+                ZadatakPlana z = x0.Plan.Zadatak(r.ZadatakRB);
                 if (z == null) continue;
-                r.Od = z.Polazak; r.Do = z.Dolazak; r.StanicaOdID = z.OdID; r.StanicaDoID = z.DoID;
-                Upisi(r, null);
+                r.Od = z.Polazak; r.Do = z.Dolazak; r.StanicaOdID = z.OdID; r.StanicaDoID = z.DoID; r.MenjaRB = null;
+                x0.Upisi(r, null);
             }
-            foreach (ZadatakPlana z in plan.Zadaci.Where(x => (x.Voznja || x.Vrsta == VrstaZadatka.Manevra) && x.Vucne.Any()).OrderBy(x => x.Polazak).ThenBy(x => x.Dolazak).ThenBy(x => x.RB))
+            Pokusaj naj = Najbolji(x0, PonudaOsoblja.UlogaMasinovodja);
+            BezMasinovodjeH = naj.BezH;
+            foreach (string b in naj.BezMasinovodje) BezMasinovodje.Add(b);
+            foreach (string uloga in new[] { PonudaOsoblja.UlogaPomocnik, PonudaOsoblja.UlogaVozovodja }) naj = Rasporedi(naj, uloga, null);
+            foreach (ZadatakPlana z in naj.Plan.Zadaci.Where(x => x.Vucna.HasValue && (x.Vrsta == VrstaZadatka.Prevoz || x.Vrsta == VrstaZadatka.Manevra)).OrderBy(x => x.Polazak).ThenBy(x => x.Dolazak).ThenBy(x => x.RB).ToList())
             {
-                foreach (int l in z.Vucne.ToList()) Prati(z, l, PonudaOsoblja.UlogaMasinovodja, rucni);
-                if (!z.Vucna.HasValue) continue;
-                if (z.Vrsta == VrstaZadatka.Manevra) { Tacka(z, PonudaOsoblja.UlogaManevrista, z.OdID, z.Polazak, z.Dolazak, rucni); continue; }
-                if (z.Vrsta != VrstaZadatka.Prevoz) continue;
+                if (z.Vrsta == VrstaZadatka.Manevra) { Tacka(naj, z, PonudaOsoblja.UlogaManevrista, z.OdID, z.Polazak, z.TrajanjeMin, true); continue; }
                 string vrsta = VrstaTaska(z);
-                LokomotivaPlana lok = plan.Lok(z.Vucna.Value);
-                bool prvi = z.Poslovi.Any(j => u.Prevozi.Any(x => x.Kljuc == j.Kljuc && x.OdID == z.OdID));
-                foreach (PraviloMesta m in o.Pravila.Pravila.Where(x => x.VrstaTaska == vrsta && x.Uloga != PonudaOsoblja.UlogaMasinovodja).OrderBy(x => x.RB))
+                LokomotivaPlana lok = naj.Plan.Lok(z.Vucna.Value);
+                bool prvi = !z.Nastavak && z.Poslovi.Any(j => u.Prevozi.Any(x => x.Kljuc == j.Kljuc && x.OdID == z.OdID));
+                foreach (PraviloMesta m in o.Pravila.Pravila.Where(x => x.VrstaTaska == vrsta && Pogon(x, lok)).OrderBy(x => x.RB))
                 {
-                    if (m.Pogon != null && lok != null && lok.Serija != null && m.Pogon != (lok.Serija.Elektro ? "E" : "D")) continue;
-                    if (m.Termin == RadnaMestaTaska.PrePolaska) { if (prvi) Tacka(z, m.Uloga, z.OdID, Kasnije(z.Polazak.AddMinutes(-m.TrajanjeMin), plan.Od), z.Polazak, rucni); }
-                    else if (m.Termin == RadnaMestaTaska.PosleDolaska) { if (z.Krajnji) Tacka(z, m.Uloga, z.DoID, z.Dolazak, z.Dolazak.AddMinutes(m.TrajanjeMin), rucni); }
-                    else Prati(z, z.Vucna.Value, m.Uloga, rucni);
+                    if (m.Termin == RadnaMestaTaska.PrePolaska) { if (prvi) Tacka(naj, z, m.Uloga, z.OdID, z.Polazak.AddMinutes(-m.TrajanjeMin), m.TrajanjeMin, true); }
+                    else if (m.Termin == RadnaMestaTaska.PosleDolaska) { if (z.Krajnji) Tacka(naj, z, m.Uloga, z.DoID, z.Dolazak, m.TrajanjeMin, false); }
                 }
             }
             // Smena dežurnog i radnika na poziv teče od najranijeg zadatka, a on ne mora da bude prvi dodeljen.
-            foreach (var g in plan.Osoblje.Where(x => x.DeSifra.HasValue && NaPoziv(x)).GroupBy(x => x.DeSifra.Value))
+            foreach (var g in naj.Plan.Osoblje.Where(x => x.DeSifra.HasValue && NaPoziv(x)).GroupBy(x => x.DeSifra.Value))
             {
                 DateTime od = g.Min(x => x.Od);
                 foreach (MestoOsoblja m in g) { m.SmenaOd = od; m.SmenaDo = od.AddHours(p.MaxRadPozivH); }
             }
-            for (int i = 0; i < plan.Osoblje.Count; i++) plan.Osoblje[i].RB = i + 1;
-            foreach (KeyValuePair<MestoOsoblja, MestoOsoblja> x in menja) x.Key.MenjaRB = plan.Osoblje.Contains(x.Value) ? x.Value.RB : (int?)null;
-            menja.Clear();
-            plan.Mere.Nepopunjeno = plan.Osoblje.Count(x => x.Nedostaje);
-            plan.Mere.BezMasinovodje = plan.Osoblje.Count(x => x.Nedostaje && x.Uloga == PonudaOsoblja.UlogaMasinovodja);
+            Preuzmi(plan, naj.Plan);
         }
-
-        private readonly Dictionary<MestoOsoblja, MestoOsoblja> menja = new Dictionary<MestoOsoblja, MestoOsoblja>();
 
         private static bool NaPoziv(MestoOsoblja m) { return m.Izvor == IzvorOsobe.Dezurstvo || m.Izvor == IzvorOsobe.NaPoziv; }
 
-        private static DateTime Kasnije(DateTime a, DateTime b) { return a > b ? a : b; }
+        // Zadaci (sa vremenima i podelom za smenu posade) i osoblje najboljeg rasporeda ulaze u plan.
+        private void Preuzmi(PlanTmp plan, PlanTmp naj)
+        {
+            plan.Zadaci = naj.Zadaci.OrderBy(z => z.Polazak).ThenBy(z => z.Dolazak).ThenBy(z => z.RB).ToList();
+            var rb = plan.Zadaci.ToDictionary(z => z.RB);
+            List<MestoOsoblja> l = naj.Osoblje.Where(m => rb.ContainsKey(m.ZadatakRB)).OrderBy(m => rb[m.ZadatakRB].Polazak).ThenBy(m => m.ZadatakRB).ThenBy(m => m.RB).ToList();
+            var novi = new Dictionary<int, int>();
+            for (int i = 0; i < l.Count; i++) novi[l[i].RB] = i + 1;
+            foreach (MestoOsoblja m in l)
+            {
+                int n;
+                m.RB = novi[m.RB];
+                m.MenjaRB = m.MenjaRB.HasValue && novi.TryGetValue(m.MenjaRB.Value, out n) ? n : (int?)null;
+            }
+            plan.Osoblje = l;
+            foreach (MestoOsoblja m in l.Where(x => x.Nedostaje))
+            {
+                ZadatakPlana z = rb[m.ZadatakRB];
+                plan.Problemi.Add(new ProblemPlana
+                {
+                    Vrsta = VrstaProblema.Osoblje, Razlog = "NEDOSTAJE " + MestoOsoblja.NazivUloge(m.Uloga), ZadatakRB = z.RB, LokomotivaID = m.LokomotivaID ?? z.Vucna, JobID = z.Poslovi.Select(j => (int?)j.JobID).FirstOrDefault(),
+                    Grupa = z.Poslovi.Select(j => (int?)j.Grupa).FirstOrDefault(), Opis = "St. " + mreza.Naziv(m.StanicaOdID) + " u " + m.Od.ToString("dd.MM. HH:mm") + ": " + m.Razlog + "."
+                });
+            }
+            plan.Mere.Nepopunjeno = l.Count(x => x.Nedostaje);
+            plan.Mere.BezMasinovodje = l.Count(x => x.Nedostaje && x.Uloga == PonudaOsoblja.UlogaMasinovodja);
+        }
 
         private string VrstaTaska(ZadatakPlana z)
         {
@@ -293,147 +778,6 @@ namespace Saobracaj.Planiranje.TmpPlan
             int od = x != null && x.OdID.HasValue ? x.OdID.Value : z.OdID, doS = x != null && x.DoID.HasValue ? x.DoID.Value : z.DoID;
             bool a = o.Pravila.Granicne.Contains(od), b = o.Pravila.Granicne.Contains(doS);
             return a && b ? RadnaMestaTaska.Tranzit : a ? RadnaMestaTaska.PrijemGr : b ? RadnaMestaTaska.PredajaGr : RadnaMestaTaska.PrijemUn;
-        }
-
-        private void Upisi(MestoOsoblja r, RadnikTmp kod)
-        {
-            plan.Osoblje.Add(r);
-            if (r.DeSifra.HasValue) RadOsobe(r.DeSifra.Value).Add(new Rad { Od = r.Od, Do = r.Do, StanicaOd = r.StanicaOdID, StanicaDo = r.StanicaDoID, Uloga = r.Uloga, R = kod });
-        }
-
-        private static MestoOsoblja Red(ZadatakPlana z, int? lok, string uloga, Clan c, DateTime od, DateTime doV, int stOd, int stDo)
-        {
-            return new MestoOsoblja
-            {
-                ZadatakRB = z.RB, LokomotivaID = lok, Uloga = uloga, DeSifra = c.R.Osoba.DeSifra, Osoba = c.R.Osoba.Naziv, OJStanicaID = c.R.OJ, UdaljenostKm = c.Km, Korak = c.Korak, KrugKm = c.KrugKm,
-                Od = od, Do = doV, SmenaOd = c.SmenaOd, SmenaDo = c.SmenaDo, StanicaOdID = stOd, StanicaDoID = stDo, Izvor = c.R.Izvor
-            };
-        }
-
-        private void Fali(ZadatakPlana z, int? lok, string uloga, DateTime od, DateTime doV, int stOd, int stDo, string razlog, MestoOsoblja koga)
-        {
-            var r = new MestoOsoblja { ZadatakRB = z.RB, LokomotivaID = lok, Uloga = uloga, Od = od, Do = doV, StanicaOdID = stOd, StanicaDoID = stDo, Izvor = IzvorOsobe.Nedostaje, Razlog = razlog };
-            plan.Osoblje.Add(r);
-            if (koga != null) menja[r] = koga;
-            plan.Problemi.Add(new ProblemPlana
-            {
-                Vrsta = VrstaProblema.Osoblje, Razlog = "NEDOSTAJE " + MestoOsoblja.NazivUloge(uloga), ZadatakRB = z.RB, LokomotivaID = lok ?? z.Vucna, JobID = z.Poslovi.Select(j => (int?)j.JobID).FirstOrDefault(),
-                Grupa = z.Poslovi.Select(j => (int?)j.Grupa).FirstOrDefault(), Opis = "St. " + mreza.Naziv(stOd) + " u " + od.ToString("dd.MM. HH:mm") + ": " + razlog + "."
-            });
-        }
-
-        // Mesto vezano za stanicu (pregledač, manevrista).
-        private void Tacka(ZadatakPlana z, string uloga, int st, DateTime od, DateTime doV, List<MestoOsoblja> rucni)
-        {
-            if (rucni.Any(x => x.ZadatakRB == z.RB && x.Uloga == uloga)) return;
-            string razlog;
-            Clan c = Nadji(uloga, null, null, 0, st, od, doV, null, out razlog);
-            if (c == null) { Fali(z, null, uloga, od, doV, st, st, razlog, null); return; }
-            Upisi(Red(z, null, uloga, c, od, doV, st, st), c.R);
-        }
-
-        // Posada koja ide sa lokomotivom (mašinovođa, vozovođa, pomoćnik): ostaje dok joj traje smena, a smena posade se planira kad istekne.
-        private void Prati(ZadatakPlana z, int lok, string uloga, List<MestoOsoblja> rucni)
-        {
-            string kljuc = lok + "|" + uloga;
-            MestoOsoblja rucno = rucni.FirstOrDefault(x => x.ZadatakRB == z.RB && x.Uloga == uloga && (x.LokomotivaID ?? lok) == lok);
-            if (rucno != null) { posada.Remove(kljuc); poslednji[kljuc] = rucno; return; }
-            bool masinovodja = uloga == PonudaOsoblja.UlogaMasinovodja;
-            LokomotivaPlana l = plan.Lok(lok);
-            SerijaLok s = masinovodja && l != null ? l.Serija : null;
-            List<KeyValuePair<int, DateTime>> pr = z.Prolasci();
-            int mesto = 0;
-            for (int korak = 0; korak < 12; korak++)
-            {
-                DateTime t = korak == 0 ? z.Polazak : pr[mesto].Value;
-                int st = korak == 0 ? z.OdID : pr[mesto].Key;
-                Clan c;
-                posada.TryGetValue(kljuc, out c);
-                MestoOsoblja prethodni;
-                poslednji.TryGetValue(kljuc, out prethodni);
-                string razlog = null;
-                if (c != null && !c.R.Redovni) c.SmenaDo = KrajSmene(c.R, t);
-                if (c != null && !MozeDalje(c, s, z, mesto, t)) c = null;
-                if (c != null && c.SmenaDo < z.Dolazak && mesto == 0)
-                {
-                    // Smena bi istekla usred puta: ako zamena može da preuzme na početku i odradi ceo put, menja se u stanici (u pauzi).
-                    Clan n = Nadji(uloga, s, z.Deonice, 0, st, t, z.Dolazak, new HashSet<int> { c.R.Osoba.DeSifra }, out razlog);
-                    if (n != null && n.SmenaDo >= z.Dolazak && !(prethodni == null || prethodni.ZadatakRB == z.RB)) c = null;
-                    if (c == null) { posada[kljuc] = c = n; }
-                }
-                if (c == null)
-                {
-                    c = Nadji(uloga, s, z.Deonice, mesto, st, t, z.Dolazak, null, out razlog);
-                    if (c == null)
-                    {
-                        Fali(z, lok, uloga, t, z.Dolazak, st, z.DoID, razlog, prethodni);
-                        posada.Remove(kljuc);
-                        poslednji[kljuc] = plan.Osoblje[plan.Osoblje.Count - 1];
-                        if (masinovodja && mesto == 0) foreach (JobNaZadatku j in z.Poslovi) BezMasinovodje.Add(lok + "|" + j.Kljuc);
-                        return;
-                    }
-                    posada[kljuc] = c;
-                }
-                bool nov = prethodni == null || prethodni.DeSifra != c.R.Osoba.DeSifra;
-                if (c.SmenaDo >= z.Dolazak)
-                {
-                    MestoOsoblja r = Red(z, lok, uloga, c, t, z.Kraj < c.SmenaDo ? z.Kraj : c.SmenaDo, st, z.DoID);
-                    // Pauza ne prelazi u posao koji je osobi već dodeljen (pregled posle voza koji je krenuo ranije); u drugoj stanici rad se završava dolaskom.
-                    Rad sledeci = Sledeci(c.R.Osoba.DeSifra, z.Dolazak);
-                    if (sledeci != null && sledeci.Od < r.Do) r.Do = sledeci.Od;
-                    if (r.Do < z.Dolazak || (sledeci != null && sledeci.StanicaOd != z.DoID)) r.Do = z.Dolazak;
-                    Upisi(r, c.R);
-                    if (nov && prethodni != null) menja[r] = prethodni;
-                    poslednji[kljuc] = r;
-                    return;
-                }
-                // Smena ističe usred puta: poslednja stanica do koje posada stiže, a među poslednjima ona sa najbližom zamenom.
-                int izabrano = -1;
-                Clan zamena = null;
-                for (int i = pr.Count - 2; i > mesto; i--)
-                {
-                    if (pr[i].Value > c.SmenaDo || !mreza.MozeDaStane(pr[i].Key)) continue;
-                    if (izabrano < 0) izabrano = i;
-                    if ((c.SmenaDo - pr[i].Value).TotalHours > ProzorSmeneH) break;
-                    string x;
-                    Clan n = Nadji(uloga, s, z.Deonice, i, pr[i].Key, pr[i].Value, z.Dolazak, new HashSet<int> { c.R.Osoba.DeSifra }, out x);
-                    if (n != null && (zamena == null || n.Km < zamena.Km)) { zamena = n; izabrano = i; }
-                }
-                if (izabrano < 0)
-                {
-                    // Nema stanice pre isteka smene: posada ne može ni da krene, traži se druga od početka.
-                    posada.Remove(kljuc);
-                    Clan n = Nadji(uloga, s, z.Deonice, mesto, st, t, z.Dolazak, new HashSet<int> { c.R.Osoba.DeSifra }, out razlog);
-                    if (n != null) { posada[kljuc] = n; if (n.SmenaDo >= z.Dolazak) { mesto = Math.Max(mesto, 0); continue; } }
-                    Fali(z, lok, uloga, t, z.Dolazak, st, z.DoID, razlog ?? "smena ističe pre prve stanice na kojoj voz može da stane", prethodni);
-                    poslednji[kljuc] = plan.Osoblje[plan.Osoblje.Count - 1];
-                    posada.Remove(kljuc);
-                    if (masinovodja && mesto == 0) foreach (JobNaZadatku j in z.Poslovi) BezMasinovodje.Add(lok + "|" + j.Kljuc);
-                    return;
-                }
-                MestoOsoblja deo = Red(z, lok, uloga, c, t, pr[izabrano].Value, st, pr[izabrano].Key);
-                Upisi(deo, c.R);
-                if (nov && prethodni != null) menja[deo] = prethodni;
-                poslednji[kljuc] = deo;
-                mesto = izabrano;
-                if (zamena != null) posada[kljuc] = zamena; else posada.Remove(kljuc);
-            }
-        }
-
-        // Radnik koji je već na lokomotivi nastavlja ako mu traje smena, nije odsutan, nije uzet drugde i zna seriju i put do svog kraja.
-        private bool MozeDalje(Clan c, SerijaLok s, ZadatakPlana z, int mesto, DateTime t)
-        {
-            if (c.SmenaDo <= t) return false;
-            DateTime doV = c.SmenaDo < z.Dolazak ? c.SmenaDo : z.Dolazak;
-            int sifra = c.R.Osoba.DeSifra;
-            if (o.Kontekst.Odsustva.Any(x => x.DeSifra == sifra && x.Od.Date <= doV.Date && x.Do.Date >= t.Date)) return false;
-            if (RadOsobe(sifra).Any(x => x.Od < doV && x.Do > t && x.Od >= t)) return false;
-            Rad pre = RadOsobe(sifra).Where(x => x.Od <= t).OrderByDescending(x => x.Od).FirstOrDefault();
-            int st = mesto == 0 ? z.OdID : z.Prolasci()[mesto].Key;
-            if (pre != null && (pre.Do > t || !Stize(pre.StanicaDo, st, pre.Do, t))) return false;
-            Rad posle = Sledeci(sifra, doV);
-            if (posle != null && doV == z.Dolazak && !Stize(z.DoID, posle.StanicaOd, doV, posle.Od)) return false;
-            return s == null || Nezna(c.R.Osoba, s, z.Deonice, mesto, t) == null;
         }
 
         // Da li se osoba sme ručno staviti na zadatak: jedina zabrana je da bude na dva mesta; ostalo se samo prijavljuje.

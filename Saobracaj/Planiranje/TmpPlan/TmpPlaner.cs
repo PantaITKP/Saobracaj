@@ -39,10 +39,10 @@ namespace Saobracaj.Planiranje.TmpPlan
                 Parallel.For(0, Lanaca, i => planovi[i] = lanci[i].Napravi(k, prekini, k == 0 && i == 0 ? napredak : null, pocetak));
                 PlanTmp p = planovi.OrderBy(q => q.Mere.Ocena).First();
                 if (napredak != null) napredak(88 + krug * 3, "Osoblje, krug " + (krug + 1) + "…");
-                osoblje.Dodeli(p);
-                // Prednost ima plan sa više prevoza i manje praznih mesta mašinovođe.
+                Osoblje(p);
+                // Prednost ima plan sa više prevoza i manje sati vožnje bez mašinovođe.
                 double ocena = Ulaz.Parametri.TezinaRezi * (double)p.Mere.ReziKm + Ulaz.Parametri.TezinaKasnjenje * p.Mere.KasnjenjeH + Ulaz.Parametri.TezinaNeprevezen * (p.Mere.Prevoza - p.Mere.Isplanirano)
-                    + Ulaz.Parametri.TezinaBezMasinovodje * p.Mere.BezMasinovodje;
+                    + Ulaz.Parametri.TezinaSatBezMasinovodje * osoblje.BezMasinovodjeH;
                 if (ocena < najOcena - 1e-6) { naj = p; najOcena = ocena; }
                 if (osoblje.BezMasinovodje.Count == 0 || (prekini != null && prekini()) || (DateTime.Now - pocetak).TotalSeconds > Ulaz.Parametri.RacunMaxS) break;
                 foreach (TmpAlgoritam a in lanci) a.Kazni(osoblje.BezMasinovodje.ToList());
@@ -59,8 +59,19 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal void Preracunaj(PlanTmp plan)
         {
             TmpDopuna.Preracunaj(plan, Ulaz, Mreza, Moc);
-            osoblje.Dodeli(plan);
+            Osoblje(plan);
             Proveri(plan);
+        }
+
+        // Posada može da pomeri polazak ili da podeli vožnju u stanici smene, pa se opisi, stajanja i mere računaju posle nje.
+        private void Osoblje(PlanTmp plan)
+        {
+            osoblje.Dodeli(plan);
+            if (Ulaz.Osoblje == null) return;
+            foreach (ZadatakPlana z in plan.Zadaci) TmpDopuna.Zadatak(z, plan, Ulaz, Mreza, Moc);
+            TmpDopuna.Stajanja(plan, Ulaz.Parametri);
+            plan.Numerisi();
+            TmpDopuna.Prebroj(plan, Ulaz);
         }
 
         private void Proveri(PlanTmp plan)

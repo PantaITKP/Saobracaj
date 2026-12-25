@@ -2324,6 +2324,7 @@
     <Compile Include="Planiranje\TmpPlan\TmpMreza.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpOsoblje.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpPlaner.cs" />
+    <Compile Include="Planiranje\TmpPlan\TmpPomeranje.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpPoslovi.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpProvera.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpTekst.cs" />
