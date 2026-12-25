@@ -129,7 +129,7 @@ namespace Saobracaj.Planiranje.TmpPlan
         private DateTime KrajSmene(RadnikTmp r, DateTime t)
         {
             if (r.Redovni) return r.Do;
-            DateTime prvi = RadOsobe(r.Osoba.DeSifra).Where(x => x.R == r).Select(x => x.Od).DefaultIfEmpty(t).Min();
+            DateTime prvi = RadOsobe(r.Osoba.DeSifra).Where(x => x.R == r).Select(x => x.Od).Concat(new[] { t }).Min();
             return prvi.AddHours(p.MaxRadPozivH);
         }
 
@@ -141,6 +141,8 @@ namespace Saobracaj.Planiranje.TmpPlan
             if (r.Od > t || r.Do <= t) return "nema smenu u to vreme";
             DateTime kraj = KrajSmene(r, t);
             if (kraj < treba && (kraj - t).TotalHours < NajmanjeRadaH) return "smena mu ističe";
+            // Raniji zadatak pomera početak smene dežurnog, pa i ono što je već dobio mora da stane u nju.
+            if (!r.Redovni && RadOsobe(r.Osoba.DeSifra).Any(x => x.R == r && x.Do > kraj)) return "smena mu ističe";
             DateTime radiDo = kraj < treba ? kraj : treba;
             if (o.Kontekst.Odsustva.Any(x => x.DeSifra == r.Osoba.DeSifra && x.Od.Date <= radiDo.Date && x.Do.Date >= t.Date)) return "odsutan";
             List<Rad> l = RadOsobe(r.Osoba.DeSifra);
@@ -198,7 +200,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 var naj = izbor.Where(x => x.Ne == null).OrderBy(x => x.Do >= treba ? 0 : 1).ThenBy(x => x.Km.Value).ThenBy(x => x.Tu ? 0 : 1).ThenByDescending(x => x.Do).ThenBy(x => x.R.Osoba.DeSifra).FirstOrDefault();
                 if (naj == null) continue;
                 razlog = null;
-                return new Clan { R = naj.R, SmenaOd = naj.R.Redovni ? naj.R.Od : RadOsobe(naj.R.Osoba.DeSifra).Where(x => x.R == naj.R).Select(x => x.Od).DefaultIfEmpty(t).Min(), SmenaDo = naj.Do, Korak = k.Item1, KrugKm = k.Item2, Km = Math.Round(naj.Km.Value, 1) };
+                return new Clan { R = naj.R, SmenaOd = naj.R.Redovni ? naj.R.Od : RadOsobe(naj.R.Osoba.DeSifra).Where(x => x.R == naj.R).Select(x => x.Od).Concat(new[] { t }).Min(), SmenaDo = naj.Do, Korak = k.Item1, KrugKm = k.Item2, Km = Math.Round(naj.Km.Value, 1) };
             }
             razlog = odbijeni.Count == 0 ? "nijedan radnik sa tom ulogom i turnusom u krugu od " + najdalje.ToString("0") + " km"
                 : odbijeni.Count + " u krugu od " + najdalje.ToString("0") + " km: " + string.Join(", ", odbijeni.Values.GroupBy(x => x).OrderByDescending(g => g.Count()).ThenBy(g => g.Key).Select(g => g.Count() + " " + Mnozina(g.Key, g.Count())));
@@ -266,6 +268,12 @@ namespace Saobracaj.Planiranje.TmpPlan
                     else Prati(z, z.Vucna.Value, m.Uloga, rucni);
                 }
             }
+            // Smena dežurnog i radnika na poziv teče od najranijeg zadatka, a on ne mora da bude prvi dodeljen.
+            foreach (var g in plan.Osoblje.Where(x => x.DeSifra.HasValue && NaPoziv(x)).GroupBy(x => x.DeSifra.Value))
+            {
+                DateTime od = g.Min(x => x.Od);
+                foreach (MestoOsoblja m in g) { m.SmenaOd = od; m.SmenaDo = od.AddHours(p.MaxRadPozivH); }
+            }
             for (int i = 0; i < plan.Osoblje.Count; i++) plan.Osoblje[i].RB = i + 1;
             foreach (KeyValuePair<MestoOsoblja, MestoOsoblja> x in menja) x.Key.MenjaRB = plan.Osoblje.Contains(x.Value) ? x.Value.RB : (int?)null;
             menja.Clear();
@@ -274,6 +282,8 @@ namespace Saobracaj.Planiranje.TmpPlan
         }
 
         private readonly Dictionary<MestoOsoblja, MestoOsoblja> menja = new Dictionary<MestoOsoblja, MestoOsoblja>();
+
+        private static bool NaPoziv(MestoOsoblja m) { return m.Izvor == IzvorOsobe.Dezurstvo || m.Izvor == IzvorOsobe.NaPoziv; }
 
         private static DateTime Kasnije(DateTime a, DateTime b) { return a > b ? a : b; }
 
@@ -342,6 +352,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 MestoOsoblja prethodni;
                 poslednji.TryGetValue(kljuc, out prethodni);
                 string razlog = null;
+                if (c != null && !c.R.Redovni) c.SmenaDo = KrajSmene(c.R, t);
                 if (c != null && !MozeDalje(c, s, z, mesto, t)) c = null;
                 if (c != null && c.SmenaDo < z.Dolazak && mesto == 0)
                 {

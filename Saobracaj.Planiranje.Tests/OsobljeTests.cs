@@ -270,6 +270,63 @@ namespace Saobracaj.Planiranje.Tests
             Assert.AreEqual(pregled.Od, vozi.Do);
         }
 
+        // Nalaz sa pravih podataka: pregled pre polaska dodeljuje se posle kasnijeg pregleda, pa je smena dežurnog računata od kasnijeg.
+        private static List<MestoOsoblja> DezurniPregledac(double dolazakH, out PlanTmp p, out Svet w)
+        {
+            w = Mreza();
+            w.Lok(101, Svet.Serija(1, true, 2000), 3);
+            w.Posao(2, 3, 4);
+            OsobljeUlaz o = w.Osoblje();
+            foreach (string v in new[] { RadnaMestaTaska.PrijemUn, RadnaMestaTaska.PrijemGr, RadnaMestaTaska.PredajaGr, RadnaMestaTaska.Tranzit })
+            {
+                o.Pravila.Pravila.Add(new PraviloMesta { VrstaTaska = v, Uloga = PonudaOsoblja.UlogaPrijem, Termin = RadnaMestaTaska.PrePolaska, TrajanjeMin = 60, RB = 2 });
+                o.Pravila.Pravila.Add(new PraviloMesta { VrstaTaska = v, Uloga = PonudaOsoblja.UlogaPredaja, Termin = RadnaMestaTaska.PosleDolaska, TrajanjeMin = 60, RB = 3 });
+            }
+            RadnikTmp r = w.Masinovodja(30, 4, "DEZURSTVO"); r.Osoba.Masinovodja = false; r.Osoba.Pregledac = true;
+            r.Od = Svet.Sada.AddMinutes(20);
+            TmpPlaner pl = w.Planer();
+            p = pl.Napravi();
+            ZadatakPlana dug = Svet.Vozovi(p, 1)[0], kratak = Svet.Vozovi(p, 2)[0];
+            dug.Polazak = Svet.Sada; dug.Dolazak = Svet.Sada.AddHours(dolazakH);
+            kratak.Polazak = Svet.Sada.AddMinutes(90); kratak.Dolazak = Svet.Sada.AddMinutes(180);
+            new TmpOsoblje(w.U, pl.Mreza).Dodeli(p);
+            return p.Osoblje.Where(m => m.DeSifra == 30).OrderBy(m => m.Od).ToList();
+        }
+
+        [TestMethod]
+        public void Smena_dezurnog_tece_od_najranijeg_zadatka()
+        {
+            PlanTmp p; Svet w;
+            List<MestoOsoblja> l = DezurniPregledac(8, out p, out w);
+            Assert.AreEqual(3, l.Count, "prijem kratkog, predaja kratkog i predaja dugog");
+            Assert.AreEqual(Svet.Sada.AddMinutes(30), l[0].Od);
+            foreach (MestoOsoblja m in l)
+            {
+                Assert.AreEqual(l[0].Od, m.SmenaOd);
+                Assert.AreEqual(l[0].Od.AddHours(12), m.SmenaDo);
+            }
+        }
+
+        [TestMethod]
+        public void Dezurni_ne_dobija_raniji_zadatak_ako_bi_radio_duze_od_12_h()
+        {
+            PlanTmp p; Svet w;
+            List<MestoOsoblja> l = DezurniPregledac(13, out p, out w);
+            Assert.IsTrue(l.Count > 0);
+            Assert.IsTrue((l.Max(m => m.Do) - l[0].Od).TotalHours <= 12, string.Join("; ", l.Select(m => m.Uloga + " " + m.Od + "-" + m.Do)));
+        }
+
+        [TestMethod]
+        public void Provera_hvata_dezurnog_duze_od_12_h()
+        {
+            PlanTmp p; Svet w;
+            List<MestoOsoblja> l = DezurniPregledac(8, out p, out w);
+            Func<int> krsenja = () => TmpProvera.Proveri(p, w.U).Count(x => x.Razlog == "radno vreme");
+            Assert.AreEqual(0, krsenja());
+            foreach (MestoOsoblja m in l.Skip(2)) { m.Od = m.Od.AddHours(5); m.Do = m.Do.AddHours(5); m.SmenaDo = m.Do; }
+            Assert.AreEqual(1, krsenja());
+        }
+
         [TestMethod]
         public void Ostale_uloge_po_pravilima()
         {

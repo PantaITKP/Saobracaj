@@ -115,6 +115,9 @@ namespace Saobracaj.Planiranje.TmpPlan
             foreach (IGrouping<int, MestoOsoblja> g in plan.Osoblje.Where(x => x.DeSifra.HasValue).GroupBy(x => x.DeSifra.Value))
             {
                 MestoOsoblja pre = null;
+                List<MestoOsoblja> poziv = g.Where(x => x.Izvor == IzvorOsobe.Dezurstvo || x.Izvor == IzvorOsobe.NaPoziv).ToList();
+                if (poziv.Count > 0 && (poziv.Max(x => x.Do) - poziv.Min(x => x.Od)).TotalHours > u.Parametri.MaxRadPozivH + Tolerancija.TotalHours)
+                    Dodaj(l, poziv[0], "radno vreme", poziv[0].Osoba + ": od " + poziv.Min(x => x.Od).ToString("dd.MM. HH:mm") + " do " + poziv.Max(x => x.Do).ToString("dd.MM. HH:mm") + ", duže od " + u.Parametri.MaxRadPozivH.ToString("0") + " h.");
                 foreach (MestoOsoblja m in g.OrderBy(x => x.Od).ThenBy(x => x.Do))
                 {
                     bool istoMesto = pre != null && pre.StanicaDoID == m.StanicaOdID && m.StanicaOdID == m.StanicaDoID && pre.StanicaOdID == pre.StanicaDoID;
