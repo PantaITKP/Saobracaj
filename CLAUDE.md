@@ -21,6 +21,10 @@ Jezik: srpski, latinica. Kratko i konkretno; tabele „treba / upisano / uzrok�
 - **Testiranje (od 3.8.2):** ulazi su samo na `S:\Agenti\CimProvera\Testiranje\` (promenljiva `CIMPROVERA_TESTIRANJE`), izlazi samo lokalno u `C:\CimProvera_rad\` (`CIMPROVERA_RAD`; ostaju 2 poslednja zlatna izlaza i 1 osnova arhive). **Granica 40 GB; na kraju svake verzije u izveštaju navesti zauzeće.** Zbirni rezultati: `S:\Agenti\CimProvera\Merenje\`.
 - **Lokalno (laptop STEFAN-LP):** ključevi u `%LOCALAPPDATA%\Saobracaj\CimProvera\` (ApiKljuc.dpapi, Konekcija.dpapi, Syncfusion.dpapi – DPAPI, nikad u repo/chat/log), OCR keš `...\kes`, API keš `...\api_kes`.
 
+### Forma tmpJOBS (operativni plan, aplikacija – nije deo agenta)
+
+`frmTmpJobsPlan` (Transport → Planiranje) od `planiranje.tmpJobs` pravi predlog plana lokomotiva i osoblja za 24 h. Piše samo u `planiranje.tmpPlan…` (OP_950); tabele agenta, `OP_*` i `dbo` samo čita (izuzetak `OP_LokomotivaGps`, koju osvežava postojeći `GpsBaza`). Opis, algoritam, tabele i parametri: [TMPJOBS_PLAN.md](Saobracaj/Planiranje/docs/TMPJOBS_PLAN.md). Testovi: `Saobracaj.Planiranje.Tests` (bez baze).
+
 ## 2. Model posla (pravila koja važe)
 
 - **Posao = jedan obrt kola oko stanice u Srbiji (Stanica2).** Grupa 1 = dolazak (ulazna granica Stanica1 → Stanica2), grupa 2 = odlazak (Stanica2 → izlazna granica Stanica3). Otpravna posla = otpravna grupe 1, uputna posla = uputna grupe 2. TRANZIT i DOMACI imaju samo grupu 1 (tranzit: Stanica1 → Stanica3).
