@@ -13,7 +13,7 @@ namespace Saobracaj.Planiranje.TmpPlan
     internal sealed class TmpAlgoritam
     {
         private const int Slobodna = -1, Blokirana = -2;
-        private const int Seme = 20261225, NajviseIteracija = 500, BezNapretka = 300, NajviseDelova = 6;
+        private const int Seme = 20261225, NajviseIteracija = 400, BezNapretka = 250, NajviseDelova = 6, NajvisePodela = 6;
 
         // Kola koja se voze zajedno: ceo voz ili jedan njegov deo.
         private sealed class Teret
@@ -37,17 +37,18 @@ namespace Saobracaj.Planiranje.TmpPlan
         {
             internal double[] Prioritet;
             internal int[] Rezervacija;     // -1 = nema
-            internal int[] Nacin;           // 1 jedna lokomotiva, 2 dve, 3 deljenje
+            internal int[] Nacin;           // 1 jedna lokomotiva, 2 sme i dve, 3 i više = deljenje na delove iz Podele
             internal bool[] Predaja;        // menja se lokomotiva na kraju kontaktne mreže
             internal bool[] BezTablice;     // sme i serija bez tablice
             internal double[] RedLok;
+            internal bool[] Izostavljen;    // u ovom rasporedu ne može ceo do kraja; probava se ponovo kad pretraga dođe do njega
 
             internal Genom Kopija()
             {
                 return new Genom
                 {
                     Prioritet = (double[])Prioritet.Clone(), Rezervacija = (int[])Rezervacija.Clone(), Nacin = (int[])Nacin.Clone(),
-                    Predaja = (bool[])Predaja.Clone(), BezTablice = (bool[])BezTablice.Clone(), RedLok = (double[])RedLok.Clone()
+                    Predaja = (bool[])Predaja.Clone(), BezTablice = (bool[])BezTablice.Clone(), RedLok = (double[])RedLok.Clone(), Izostavljen = (bool[])Izostavljen.Clone()
                 };
             }
         }
@@ -99,7 +100,9 @@ namespace Saobracaj.Planiranje.TmpPlan
         private readonly List<LokomotivaPlana> lokomotive;
         private readonly List<SerijaLok> serije;
         private readonly HashSet<string> kaznaPara = new HashSet<string>();
-        private readonly Dictionary<string, List<Teret>> tereti = new Dictionary<string, List<Teret>>();
+        private readonly Teret[] celi;
+        private readonly Dictionary<ValueTuple<int, bool>, List<List<Teret>>> podele = new Dictionary<ValueTuple<int, bool>, List<List<Teret>>>();
+        private readonly Dictionary<int, List<KeyValuePair<bool, int>>> nacini = new Dictionary<int, List<KeyValuePair<bool, int>>>();
         private readonly Dictionary<ValueTuple<Teret, int, int, int, int>, Opcija> opcije = new Dictionary<ValueTuple<Teret, int, int, int, int>, Opcija>();
         private readonly Dictionary<ValueTuple<List<DeonicaRute>, int, int, decimal>, MasaNaRuti> mase = new Dictionary<ValueTuple<List<DeonicaRute>, int, int, decimal>, MasaNaRuti>();
         private readonly Dictionary<int, int?> prelomi = new Dictionary<int, int?>();
@@ -137,6 +140,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             serijaI = lokomotive.Select(l => sveSerije.IndexOf(l.Serija.ID)).ToArray();
             klase = lokomotive.Select(l => KlasaVoza.Za(l.Serija)).ToArray();
             prevozi = TmpSpisak.Poredak(ulaz.Prevozi.Where(x => x.Nedostaje.Count == 0 && !ulaz.Izuzet(x)));
+            celi = prevozi.Select(x => new Teret { P = x, Bruto = x.BrutoT.Value, Duzina = x.DuzinaM, BrojKola = x.BrojKola }).ToArray();
             grupa1 = prevozi.Select(x =>
             {
                 if (x.Grupa != 2 || !x.CekaGrupu1) return Slobodna;
@@ -211,17 +215,13 @@ namespace Saobracaj.Planiranje.TmpPlan
             return o.Put != null && o.Moze && !o.BezTablice;
         }
 
-        private Teret Ceo(PrevozPosla x)
-        {
-            return tereti.ContainsKey(x.Kljuc + "/0") ? tereti[x.Kljuc + "/0"][0]
-                : (tereti[x.Kljuc + "/0"] = new List<Teret> { new Teret { P = x, Bruto = x.BrutoT.Value, Duzina = x.DuzinaM, BrojKola = x.BrojKola } })[0];
-        }
-
         // Deljenje voza po stvarnim kolima iz teretnice, redom u vozu; bez teretnice srazmerno broju kola. Null kad ne može.
-        internal static List<Tuple<int, decimal, decimal?>> Podeli(PrevozPosla x, decimal najveca)
+        // Granice su najveće mase delova redom (poslednja važi i za sve sledeće), pa delovi smeju da budu različiti.
+        internal static List<Tuple<int, decimal, decimal?>> Podeli(PrevozPosla x, params decimal[] granice)
         {
             var delovi = new List<Tuple<int, decimal, decimal?>>();
-            if (najveca <= 0 || !x.BrutoT.HasValue) return null;
+            if (granice.Length == 0 || granice.Any(q => q <= 0) || !x.BrutoT.HasValue) return null;
+            Func<decimal> granica = () => granice[Math.Min(delovi.Count, granice.Length - 1)];
             if (x.Kola.Count > 1 && x.Kola.All(k => k.Bruto > 0))
             {
                 int n = 0;
@@ -229,8 +229,8 @@ namespace Saobracaj.Planiranje.TmpPlan
                 bool imaDuzinu = x.Kola.All(k => k.Duzina.HasValue);
                 foreach (KolaTeretnice k in x.Kola.OrderBy(q => q.RB))
                 {
-                    if (k.Bruto > najveca) return null;
-                    if (n > 0 && masa + k.Bruto > najveca) { delovi.Add(Tuple.Create(n, masa, imaDuzinu ? duzina : (decimal?)null)); n = 0; masa = duzina = 0; }
+                    if (n > 0 && masa + k.Bruto > granica()) { delovi.Add(Tuple.Create(n, masa, imaDuzinu ? duzina : (decimal?)null)); n = 0; masa = duzina = 0; }
+                    if (k.Bruto > granica()) return null;
                     n++;
                     masa += k.Bruto;
                     duzina += k.Duzina ?? 0;
@@ -241,30 +241,90 @@ namespace Saobracaj.Planiranje.TmpPlan
             int kola = x.BrojKola ?? 0;
             if (kola < 2) return null;
             decimal poKolima = x.BrutoT.Value / kola;
-            int uDelu = (int)Math.Floor(najveca / poKolima);
-            if (uDelu < 1) return null;
-            for (int ostalo = kola; ostalo > 0; ostalo -= uDelu)
+            for (int ostalo = kola, n; ostalo > 0; ostalo -= n)
             {
-                int n = Math.Min(uDelu, ostalo);
+                n = Math.Min((int)Math.Floor(granica() / poKolima), ostalo);
+                if (n < 1) return null;
                 delovi.Add(Tuple.Create(n, poKolima * n, x.DuzinaM.HasValue ? x.DuzinaM * n / kola : null));
             }
             return delovi;
         }
 
-        private List<Teret> TeretiZa(int i, int nacin)
+        private List<Teret> TeretiZa(int i, bool predaja, int nacin) { return nacin < 3 ? new List<Teret> { celi[i] } : Podele(i, predaja)[nacin - 3]; }
+
+        // Deonice prevoza koje vuku različite lokomotive: ceo put, a kod predaje do mesta predaje i od njega.
+        private List<KeyValuePair<int, int>> Segmenti(int i, bool predaja)
         {
+            int od = prevozi[i].OdID.Value, doS = prevozi[i].DoID.Value;
+            int? m = predaja ? Prelom(i) : null;
+            return m.HasValue ? new List<KeyValuePair<int, int>> { new KeyValuePair<int, int>(od, m.Value), new KeyValuePair<int, int>(m.Value, doS) } : new List<KeyValuePair<int, int>> { new KeyValuePair<int, int>(od, doS) };
+        }
+
+        private IEnumerable<KeyValuePair<SerijaLok, SerijaLok>> Parovi()
+        {
+            foreach (SerijaLok a in serije)
+                foreach (SerijaLok b in serije.Where(s => s.ID >= a.ID))
+                    if (a.ID != b.ID || lokomotive.Count(l => l.UPlanu && l.Serija.ID == a.ID) > 1) yield return new KeyValuePair<SerijaLok, SerijaLok>(a, b);
+        }
+
+        private static bool Sigurna(Opcija o) { return o.Put != null && o.Moze && !o.BezTablice; }
+
+        private bool JednaMoze(Teret t, KeyValuePair<int, int> d) { return serije.Any(s => Sigurna(OpcijaZa(t, d.Key, d.Value, s, null))); }
+
+        private bool DveMogu(Teret t, KeyValuePair<int, int> d) { return Parovi().Any(q => Sigurna(OpcijaZa(t, d.Key, d.Value, q.Key, q.Value))); }
+
+        // Mogući načini deljenja: delovi se mere prema lokomotivama koje su u planu (i parovima), ne samo prema najjačoj, i smeju da budu različiti.
+        private List<List<Teret>> Podele(int i, bool predaja)
+        {
+            List<List<Teret>> r;
+            var kljuc = ValueTuple.Create(i, predaja);
+            if (podele.TryGetValue(kljuc, out r)) return r;
             PrevozPosla x = prevozi[i];
-            Teret ceo = Ceo(x);
-            if (nacin < 3) return new List<Teret> { ceo };
-            List<Teret> l;
-            if (tereti.TryGetValue(x.Kljuc + "/3", out l)) return l;
-            // Deo mora da stane na jednu lokomotivu: najveća dozvoljena masa koja je manja od mase celog voza.
-            decimal najveca = serije.Select(s => OpcijaZa(ceo, x.OdID.Value, x.DoID.Value, s, null)).Where(o => o.Put != null && o.Dozvoljena.HasValue && o.Dozvoljena.Value < x.BrutoT.Value)
-                .Select(o => o.Dozvoljena.Value).DefaultIfEmpty(0).Max();
-            List<Tuple<int, decimal, decimal?>> d = Podeli(x, najveca);
-            l = d == null || d.Count < 2 || d.Count > NajviseDelova ? new List<Teret> { ceo }
-                : d.Select((q, n) => new Teret { P = x, Deo = n + 1, Delova = d.Count, BrojKola = q.Item1, Bruto = q.Item2, Duzina = q.Item3 }).ToList();
-            return tereti[x.Kljuc + "/3"] = l;
+            Teret ceo = celi[i];
+            var mase = new HashSet<decimal>();
+            decimal najvise = decimal.MaxValue;     // deo mora da prođe svaku deonicu puta
+            foreach (KeyValuePair<int, int> d in Segmenti(i, predaja))
+            {
+                decimal naj = 0;
+                foreach (Opcija o in serije.Select(s => OpcijaZa(ceo, d.Key, d.Value, s, null)).Concat(Parovi().Select(q => OpcijaZa(ceo, d.Key, d.Value, q.Key, q.Value))))
+                {
+                    if (o.Put == null || !o.Dozvoljena.HasValue) continue;
+                    if (o.Dozvoljena.Value < ceo.Bruto) mase.Add(o.Dozvoljena.Value);
+                    if (o.Dozvoljena.Value > naj) naj = o.Dozvoljena.Value;
+                }
+                if (naj < najvise) najvise = naj;
+            }
+            List<decimal> m = mase.OrderByDescending(q => q).ToList();
+            // Najviše deset različitih granica, ravnomerno od najjače do najslabije.
+            if (m.Count > 10) m = Enumerable.Range(0, 10).Select(q => m[q * (m.Count - 1) / 9]).ToList();
+            var svi = new Dictionary<string, List<Tuple<int, decimal, decimal?>>>();
+            foreach (decimal a in m)
+                foreach (decimal b in new[] { a }.Concat(m.Where(q => q != a)))
+                {
+                    List<Tuple<int, decimal, decimal?>> d = Podeli(x, a, b);
+                    if (d == null || d.Count < 2 || d.Count > NajviseDelova) continue;
+                    string potpis = string.Join(",", d.Select(q => q.Item1));
+                    if (!svi.ContainsKey(potpis)) svi[potpis] = d;
+                }
+            // Manje delova pa ravnomernije: tada više lokomotiva može da uzme svaki deo.
+            r = svi.OrderBy(q => q.Value.Count).ThenBy(q => q.Value.Max(w => w.Item2)).ThenBy(q => q.Key, StringComparer.Ordinal)
+                .Select(q => q.Value.Select((w, n) => new Teret { P = x, Deo = n + 1, Delova = q.Value.Count, BrojKola = w.Item1, Bruto = w.Item2, Duzina = w.Item3 }).ToList())
+                .Where(q => q.All(t => t.Bruto <= najvise)).Take(NajvisePodela).ToList();
+            return podele[kljuc] = r;
+        }
+
+        // Svi načini na koje prevoz uopšte može: jedna lokomotiva, predaja, dve, deljenje – ovim redom. Prazno = voz je pretežak i uz deljenje.
+        private List<KeyValuePair<bool, int>> Nacini(int i)
+        {
+            List<KeyValuePair<bool, int>> r;
+            if (nacini.TryGetValue(i, out r)) return r;
+            r = new List<KeyValuePair<bool, int>>();
+            Teret t = celi[i];
+            bool[] pr = Prelom(i).HasValue ? new[] { false, true } : new[] { false };
+            foreach (bool p in pr) if (Segmenti(i, p).All(d => JednaMoze(t, d))) r.Add(new KeyValuePair<bool, int>(p, 1));
+            foreach (bool p in pr) if (Segmenti(i, p).All(d => JednaMoze(t, d) || DveMogu(t, d)) && Segmenti(i, p).Any(d => DveMogu(t, d))) r.Add(new KeyValuePair<bool, int>(p, 2));
+            foreach (bool p in pr) for (int k = 0; k < Podele(i, p).Count; k++) r.Add(new KeyValuePair<bool, int>(p, k + 3));
+            return nacini[i] = r;
         }
 
         // Stanica na kojoj se menja lokomotiva: kraj najdužeg elektrificiranog dela s početka ili početak najdužeg dela do kraja puta.
@@ -298,41 +358,25 @@ namespace Saobracaj.Planiranje.TmpPlan
             return prelomi[i] = r;
         }
 
-        // Najmanji način koji uopšte postoji: jača lokomotiva, pa dve, pa deljenje.
-        private int NajmanjiNacin(int i)
-        {
-            PrevozPosla x = prevozi[i];
-            Teret t = Ceo(x);
-            Func<SerijaLok, bool> jedna = s => { Opcija o = OpcijaZa(t, x.OdID.Value, x.DoID.Value, s, null); return o.Moze && !o.BezTablice; };
-            if (serije.Any(jedna)) return 1;
-            if (serije.Count == 0 || serije.All(s => OpcijaZa(t, x.OdID.Value, x.DoID.Value, s, null).Put == null)) return 1;
-            foreach (SerijaLok a in serije)
-                foreach (SerijaLok b in serije.Where(s => s.ID >= a.ID))
-                {
-                    if (a.ID == b.ID && lokomotive.Count(l => l.UPlanu && l.Serija.ID == a.ID) < 2) continue;
-                    Opcija o = OpcijaZa(t, x.OdID.Value, x.DoID.Value, a, b);
-                    if (o.Moze && !o.BezTablice) return 2;
-                }
-            return TeretiZa(i, 3).Count > 1 ? 3 : 1;
-        }
-
         // ---- početno rešenje: lanci lokomotiva mađarskim algoritmom -------------------------------------------------------
 
         private Genom Pocetni()
         {
             int n = prevozi.Count;
+            // Prvo se probaju laki slučajevi, da se dve lokomotive i deljenje računaju samo za teške vozove.
+            KeyValuePair<bool, int>[] nacin = Enumerable.Range(0, n).Select(i => JednaMoze(celi[i], Segmenti(i, false)[0]) ? new KeyValuePair<bool, int>(false, 1) : Nacini(i).DefaultIfEmpty(new KeyValuePair<bool, int>(false, 1)).First()).ToArray();
             var g = new Genom
             {
                 Prioritet = Enumerable.Range(0, n).Select(i => (double)i).ToArray(), Rezervacija = Enumerable.Repeat(-1, n).ToArray(),
-                Nacin = Enumerable.Range(0, n).Select(NajmanjiNacin).ToArray(), Predaja = new bool[n], BezTablice = new bool[n],
-                RedLok = Enumerable.Range(0, lokomotive.Count).Select(i => (double)i).ToArray()
+                Nacin = nacin.Select(q => q.Value).ToArray(), Predaja = nacin.Select(q => q.Key).ToArray(), BezTablice = new bool[n],
+                RedLok = Enumerable.Range(0, lokomotive.Count).Select(i => (double)i).ToArray(), Izostavljen = new bool[n]
             };
             for (int i = 0; i < n; i++)
             {
                 PrevozPosla x = prevozi[i];
-                var o = serije.Select(s => OpcijaZa(Ceo(x), x.OdID.Value, x.DoID.Value, s, null)).ToList();
+                var o = serije.Select(s => OpcijaZa(celi[i], x.OdID.Value, x.DoID.Value, s, null)).ToList();
                 g.BezTablice[i] = !o.Any(q => q.Put != null && !q.BezTablice);
-                g.Predaja[i] = !o.Any(q => q.Put != null) && Prelom(i).HasValue;
+                if (nacin[i].Value == 1 && !o.Any(q => q.Put != null) && Prelom(i).HasValue) g.Predaja[i] = true;
             }
             List<LokomotivaPlana> l = lokomotive.Where(q => q.UPlanu).ToList();
             var gde = l.Select(q => q.StanicaID.Value).ToArray();
@@ -347,7 +391,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                         cena[a, b] = Madjarski.Nemoguce;
                         if (a >= l.Count || b >= ostali.Count) continue;
                         PrevozPosla x = prevozi[ostali[b]];
-                        Opcija o = OpcijaZa(Ceo(x), x.OdID.Value, x.DoID.Value, l[a].Serija, null);
+                        Opcija o = OpcijaZa(celi[ostali[b]], x.OdID.Value, x.DoID.Value, l[a].Serija, null);
                         decimal? km = mreza.Km(gde[a], x.OdID.Value, KlasaVoza.Za(l[a].Serija));
                         if (!o.Moze || (o.BezTablice && !g.BezTablice[ostali[b]]) || !km.HasValue || km.Value > maxRezi) continue;
                         cena[a, b] = (double)km.Value + b * 0.01 + (o.ImaMasinovodju ? 0 : p.TezinaBezMasinovodje);
@@ -397,8 +441,8 @@ namespace Saobracaj.Planiranje.TmpPlan
             Opcija o = Sama(t, l);
             if (o.Put == null) return null;
             if (o.Moze && (!o.BezTablice || g.BezTablice[t.P])) return Slozi(l, null, t, o, sada);
-            if (o.Moze || g.Nacin[t.P] != 2) return null;
-            // Druga lokomotiva: najbliža slobodna koja u svojoj stanici nema posao.
+            if (o.Moze || g.Nacin[t.P] < 2) return null;
+            // Druga lokomotiva (i za deo voza kad se voz deli): najbliža slobodna koja u svojoj stanici nema posao.
             foreach (var b in loks.Where(x => x != l && x.Aktivna && !x.CekaFiksni && !x.SamoFiksni && ParMoze(t, l, x))
                 .Select(x => new { L = x, Km = mreza.Km(x.St, t.St, x.Kl) })
                 .Where(x => x.Km.HasValue && x.Km.Value <= maxRezi).OrderBy(x => x.Km.Value).ThenBy(x => x.L.T).ThenBy(x => x.L.I))
@@ -519,7 +563,17 @@ namespace Saobracaj.Planiranje.TmpPlan
             Zavrsi(t, c, a, b);
         }
 
+        private readonly Dictionary<ValueTuple<List<DeonicaRute>, int, decimal>, int> dokleDve = new Dictionary<ValueTuple<List<DeonicaRute>, int, decimal>, int>();
+
         private int DokleDve(PutVoza put, StanjeLok ostaje, StanjeLok skida, StanjeT t)
+        {
+            int n;
+            var kljuc = ValueTuple.Create(put.Deonice, ostaje.L.Serija.ID, t.T.Bruto);
+            if (!dokleDve.TryGetValue(kljuc, out n)) dokleDve[kljuc] = n = DokleDve(put, ostaje.L.Serija, t.T.Bruto);
+            return n;
+        }
+
+        private int DokleDve(PutVoza put, SerijaLok ostaje, decimal masa)
         {
             decimal km = 0;
             int naj = -1;
@@ -527,7 +581,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             {
                 DeonicaRute d = put.Deonice[j];
                 km += d.Km;
-                if (!moc.Dozvoljena(ostaje.L.Serija, new[] { d }).Moze(t.T.Bruto)) break;
+                if (!moc.Dozvoljena(ostaje, new[] { d }).Moze(masa)) break;
                 if (km >= p.MinDeoPutaKm && mreza.MozeDaStane(d.OdID)) naj = j;
             }
             return naj;
@@ -542,7 +596,26 @@ namespace Saobracaj.Planiranje.TmpPlan
             if (t.Seg == t.Mesta.Count - 1) t.Gotov = true;
         }
 
+        // Prevoz koji nije stigao do kraja (nisu isplanirani svi delovi, ili kola ostaju na mestu predaje) ne šalje se: raspored se pravi bez njega.
         private Resenje Dekodiraj(Genom g)
+        {
+            for (int krug = 0; ; krug++)
+            {
+                List<int> nedovrseni;
+                Resenje r = Dekodiraj(g, out nedovrseni);
+                if (nedovrseni.Count == 0)
+                {
+                    Doteraj(r);
+                    Oceni(r);
+                    return r;
+                }
+                // Jedan po jedan, od najmanje važnog: ostali možda dobiju njegovu lokomotivu.
+                if (krug < 2) g.Izostavljen[nedovrseni.OrderByDescending(i => g.Prioritet[i]).ThenByDescending(i => i).First()] = true;
+                else foreach (int i in nedovrseni) g.Izostavljen[i] = true;
+            }
+        }
+
+        private Resenje Dekodiraj(Genom g, out List<int> nedovrseni)
         {
             var r = new Resenje { G = g, Isplaniran = new bool[prevozi.Count] };
             var loks = lokomotive.Select((l, i) => new StanjeLok
@@ -566,7 +639,8 @@ namespace Saobracaj.Planiranje.TmpPlan
                     zavisi = true;
                     if (pocetak == x.DoID) { preostaloGrupe1[i] = njegovi.Count(z => z.DoID == x.DoID); continue; }
                 }
-                foreach (Teret t in njegovi.Count > 0 ? new List<Teret> { Ceo(x) } : TeretiZa(i, g.Nacin[i]))
+                if (njegovi.Count == 0 && g.Izostavljen[i]) continue;
+                foreach (Teret t in njegovi.Count > 0 ? new List<Teret> { celi[i] } : TeretiZa(i, g.Predaja[i], g.Nacin[i]))
                 {
                     var mesta = new List<int> { pocetak, x.DoID.Value };
                     int? prelom = g.Predaja[i] && njegovi.Count == 0 ? Prelom(i) : null;
@@ -582,7 +656,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 for (int j = 0; j < prevozi.Count; j++)
                     if (grupa1[j] == i)
                     {
-                        DateTime sp = prevozi[j].ETD.HasValue ? (prevozi[j].ETD.Value > kad ? prevozi[j].ETD.Value : kad) : kad.AddHours(p.ZadrzavanjeH);
+                        DateTime sp = TmpPomeranje.SpremnoPosleDolaska(prevozi[j], kad, p);
                         foreach (StanjeT t in sviT.Where(q => q.P == j && q.Seg == 0)) t.Spreman = sp;
                     }
             };
@@ -635,8 +709,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 if (!sledece.HasValue || sledece.Value >= kraj) l.Aktivna = false;
                 else l.T = sledece.Value;
             }
-            PrevoziLokomotive(r.Zadaci);
-            Oceni(r);
+            nedovrseni = sviT.Where(t => t.Seg > 0 && !r.Isplaniran[t.P] && !fiksni.Any(z => z.Poslovi.Any(j => j.Kljuc == t.T.P.Kljuc))).Select(t => t.P).Distinct().ToList();
             return r;
         }
 
@@ -696,6 +769,9 @@ namespace Saobracaj.Planiranje.TmpPlan
             foreach (StanjeT q in sviT)
             {
                 if (q.Gotov || !q.Spreman.HasValue || q.Spreman.Value >= kraj || Tudj(q, l, g) || (kaznaPara.Count > 0 && kaznaPara.Contains(l.L.ID + "|" + q.T.P.Kljuc))) continue;
+                // Voz koji ova lokomotiva ne može ni sama ni u paru preskače se odmah.
+                Opcija sama = Sama(q, l);
+                if (sama.Put == null || (sama.Moze ? sama.BezTablice && !g.BezTablice[q.P] : g.Nacin[q.P] < 2)) continue;
                 decimal km = 0;
                 if (q.St != l.St && (!odavde.TryGetValue(q.St, out km) || km > maxRezi)) continue;
                 blizu.Add(new KeyValuePair<decimal, StanjeT>(km, q));
@@ -717,47 +793,216 @@ namespace Saobracaj.Planiranje.TmpPlan
             return null;
         }
 
-        // ---- prevoz lokomotive u vozu -------------------------------------------------------------------------------------
+        // ---- voz umesto reži vožnje ---------------------------------------------------------------------------------------
 
-        // Reži vožnja se zamenjuje prevozom u vozu druge lokomotive kad voz prolazi obe stanice u pravo vreme i masa dozvoljava.
-        private void PrevoziLokomotive(List<ZadatakPlana> zadaci)
+        // Nijedna reži vožnja bez provere: prvo voz na tom putu, pa prevoz lokomotive u vozu druge, i tako dok ima promena.
+        private void Doteraj(Resenje r)
         {
-            bool promena = true;
-            while (promena)
+            do VozUmestoRezi(r); while (PrevoziLokomotive(r.Zadaci));
+        }
+
+        // Kad su kola neisplaniranog prevoza spremna; null = čekaju dolazak koji nije u planu.
+        private DateTime? Spremno(Resenje r, int i)
+        {
+            PrevozPosla x = prevozi[i];
+            if (grupa1[i] == Slobodna)
+            {
+                DateTime prvi = u.Sada.AddMinutes(p.PripremaNaPocetkuMin);
+                return x.RaspolozivOd.HasValue && x.RaspolozivOd.Value > prvi ? x.RaspolozivOd.Value : prvi;
+            }
+            if (grupa1[i] < 0 || !r.Isplaniran[grupa1[i]]) return null;
+            string g1 = prevozi[grupa1[i]].Kljuc;
+            DateTime? stize = r.Zadaci.Where(z => z.Vrsta == VrstaZadatka.Prevoz && z.DoID == x.OdID && z.Poslovi.Any(j => j.Kljuc == g1)).Select(z => (DateTime?)z.Dolazak).DefaultIfEmpty(null).Max();
+            return stize.HasValue ? TmpPomeranje.SpremnoPosleDolaska(x, stize.Value, p) : (DateTime?)null;
+        }
+
+        // Prevoz C→D koji može da zameni reži A→B: put A–C–D–B je na istom putu ili duži najviše OBILAZAK_UMESTO_REZI_KM, a reži ostaje kraći.
+        private sealed class Zamena
+        {
+            internal int I;
+            internal decimal Vise, Rezi;
+        }
+
+        private List<Zamena> Zamene(ZadatakPlana rez, KlasaVoza kl, Func<int, bool> koji)
+        {
+            var l = new List<Zamena>();
+            Dictionary<int, decimal> odA = mreza.OdStanice(rez.OdID, kl), odB = mreza.OdStanice(rez.DoID, kl);
+            decimal ceo = rez.Km;
+            for (int i = 0; i < prevozi.Count; i++)
+            {
+                if (!koji(i)) continue;
+                int c = prevozi[i].OdID.Value, d = prevozi[i].DoID.Value;
+                decimal ac = 0, db = 0;
+                if ((c != rez.OdID && !odA.TryGetValue(c, out ac)) || (d != rez.DoID && !odB.TryGetValue(d, out db)) || ac + db >= ceo) continue;
+                decimal? cd = mreza.Km(c, d, kl);
+                if (cd.HasValue && ac + cd.Value + db <= ceo + p.ObilazakUmestoReziKm) l.Add(new Zamena { I = i, Vise = Math.Max(0, ac + cd.Value + db - ceo), Rezi = ac + db });
+            }
+            return l.OrderBy(q => q.Rezi == 0 ? 0 : q.Vise <= 2 ? 1 : 2).ThenBy(q => q.Rezi).ThenBy(q => q.Vise).ThenBy(q => q.I).ToList();
+        }
+
+        private void VozUmestoRezi(Resenje r)
+        {
+            for (bool promena = true; promena;)
             {
                 promena = false;
+                foreach (ZadatakPlana rez in r.Zadaci.Where(z => z.Vrsta == VrstaZadatka.Rezi && !z.Fiksan && z.OdID != z.DoID).OrderByDescending(z => z.Km).ToList())
+                {
+                    StanjeLok l = StanjePre(r.Zadaci, rez);
+                    ZadatakPlana sledeci = Sledeci(r.Zadaci, rez);
+                    if (sledeci == null) continue;
+                    foreach (Zamena q in Zamene(rez, l.Kl, i => !r.Isplaniran[i] && Moguc(r, i)))
+                        if (Umetni(r, rez, l, sledeci, q.I) == null) { promena = true; break; }
+                    if (promena) break;
+                }
+            }
+        }
+
+        private readonly Dictionary<int, int> indeksLok = new Dictionary<int, int>();
+
+        // Lokomotiva u početnoj stanici reži vožnje, od vremena kad je slobodna.
+        private StanjeLok StanjePre(List<ZadatakPlana> zadaci, ZadatakPlana rez)
+        {
+            int lok = rez.Lokomotive[0].LokomotivaID, i;
+            if (indeksLok.Count == 0) for (int k = 0; k < lokomotive.Count; k++) indeksLok[lokomotive[k].ID] = k;
+            i = indeksLok[lok];
+            DateTime od = u.Sada;
+            foreach (ZadatakPlana z in zadaci) if (z != rez && z.Polazak < rez.Polazak && z.Uloga(lok) != null) { DateTime t = z.SlobodnaOd(lok); if (t > od) od = t; }
+            return new StanjeLok { I = i, SerijaI = serijaI[i], Kl = klase[i], L = lokomotive[i], St = rez.OdID, T = od };
+        }
+
+        private static ZadatakPlana Sledeci(List<ZadatakPlana> zadaci, ZadatakPlana rez)
+        {
+            int lok = rez.Lokomotive[0].LokomotivaID;
+            ZadatakPlana naj = null;
+            foreach (ZadatakPlana z in zadaci) if (z != rez && z.Polazak >= rez.Dolazak && (naj == null || z.Polazak < naj.Polazak) && z.Uloga(lok) != null) naj = z;
+            return naj;
+        }
+
+        // Reži A→B postaje: reži do kola, voz, ostatak reži. Vraća razlog kad ne može, a tada se ništa ne menja.
+        private string Umetni(Resenje r, ZadatakPlana rez, StanjeLok l, ZadatakPlana sledeci, int i, bool samoRazlog = false)
+        {
+            PrevozPosla x = prevozi[i];
+            Teret t = celi[i];
+            if (kaznaPara.Count > 0 && kaznaPara.Contains(l.L.ID + "|" + x.Kljuc)) return "nema mašinovođe za tu lokomotivu i put";
+            Opcija o = OpcijaZa(t, x.OdID.Value, x.DoID.Value, l.L.Serija, null);
+            if (o.Put == null) return "nije pod kontaktnom mrežom ili ne dozvoljava osovinsko opterećenje";
+            if (!o.Moze) return "voz od " + t.Bruto.ToString("0") + " t je pretežak za tu seriju";
+            if (o.BezTablice && serije.Any(s => Sigurna(OpcijaZa(t, x.OdID.Value, x.DoID.Value, s, null)))) return "za tu seriju nema tablice, a druga može";
+            if (!o.ImaMasinovodju) return "nema mašinovođe koji zna seriju i put";
+            DateTime? sp = Spremno(r, i);
+            if (!sp.HasValue) return "kola čekaju dolazak koji nije u planu";
+            PutVoza r1, r2;
+            DateTime r1Od, r2Od, stigla;
+            if (!SloziRezi(l, x.OdID.Value, l.T, out r1, out r1Od, out stigla)) return "do kola se ne stiže (zatvor ili zauzeta lokomotiva)";
+            DateTime polazak = stigla > sp.Value ? stigla : sp.Value;
+            PutVoza put = mreza.UzZatvore(o.Put, o.Kl, false, t.Bruto, null, ref polazak, q => SaMasom(q, l.L.Serija, null, t.Bruto), o);
+            if (put == null) return "pruga je zatvorena";
+            if (polazak >= kraj) return "kola su spremna tek posle kraja plana";
+            DateTime dolazak = polazak.AddMinutes(put.Trajanje.Minuta), kraj2;
+            if (Zauzeta(l, polazak, dolazak)) return "lokomotiva je u to vreme zauzeta (servis)";
+            var posle = new StanjeLok { I = l.I, SerijaI = l.SerijaI, Kl = l.Kl, L = l.L, St = x.DoID.Value, T = dolazak.AddMinutes(p.PauzaMin) };
+            if (!SloziRezi(posle, rez.DoID, posle.T, out r2, out r2Od, out kraj2)) return "od kola se dalje ne stiže (zatvor ili zauzeta lokomotiva)";
+            string kasni = "kola su spremna " + sp.Value.ToString("dd.MM. HH:mm") + ", pa bi sledeći zadatak kasnio";
+            if (kraj2 > sledeci.Polazak && !Pomeri(r.Zadaci, rez, sledeci, kraj2, null, double.MaxValue, samoRazlog)) return kasni;
+            if (samoRazlog) return "može, ali raspored sa njim nije bolji";
+            r.Zadaci.Remove(rez);
+            if (r1 != null) r.Zadaci.Add(NovaRezi(l, r1, r1Od));
+            var st = new StanjeT { T = t, P = i, Mesta = new List<int> { x.OdID.Value, x.DoID.Value }, Spreman = sp };
+            r.Zadaci.Add(NoviPrevoz(st, put, Dozvoljeno(put, l.L.Serija, null, t.Bruto), polazak, true, l, null));
+            if (r2 != null) r.Zadaci.Add(NovaRezi(posle, r2, r2Od));
+            r.Isplaniran[i] = true;
+            return null;
+        }
+
+        // Zašto preostala reži vožnja nema voz: za oblačić i izveštaj.
+        private string RazlogRezi(Resenje r, ZadatakPlana rez)
+        {
+            StanjeLok l = StanjePre(r.Zadaci, rez);
+            ZadatakPlana sledeci = Sledeci(r.Zadaci, rez);
+            var delovi = new List<string>();
+            List<Zamena> sve = Zamene(rez, l.Kl, i => true).Where(q => !(sledeci != null && sledeci.Poslovi.Any(j => j.Kljuc == prevozi[q.I].Kljuc))).ToList();
+            List<Zamena> slobodni = sve.Where(q => !r.Isplaniran[q.I]).ToList();
+            foreach (Zamena q in slobodni.Take(3))
+            {
+                PrevozPosla x = prevozi[q.I];
+                delovi.Add("ID " + x.JobID + " " + mreza.Naziv(x.OdID.Value) + " – " + mreza.Naziv(x.DoID.Value) + ": " + (sledeci == null ? "nema sledećeg zadatka" : Umetni(r, rez, l, sledeci, q.I, true)));
+            }
+            int uPlanu = sve.Count - slobodni.Count;
+            if (uPlanu > 0) delovi.Add((uPlanu == 1 ? "prevoz ID " : "prevoze ID ") + string.Join(", ", sve.Where(q => r.Isplaniran[q.I]).Select(q => prevozi[q.I].JobID).Distinct().Take(5)) + " na tom putu već vuče druga lokomotiva ili ista u drugo vreme");
+            if (delovi.Count == 0) delovi.Add("nema kola za prevoz na putu " + mreza.Naziv(rez.OdID) + " – " + mreza.Naziv(rez.DoID) + ", ni uz obilazak do " + p.ObilazakUmestoReziKm.ToString("0") + " km");
+            // Voz druge lokomotive koji prolazi istim putem.
+            string prolazi = null;
+            foreach (ZadatakPlana voz in r.Zadaci.Where(z => z.Vrsta == VrstaZadatka.Prevoz && z.Uloga(l.L.ID) == null).OrderBy(z => z.Polazak))
+            {
+                int i, j;
+                if (!Prolazi(voz, rez.OdID, rez.DoID, out i, out j)) continue;
+                DateTime kad = voz.Prolasci()[i].Value;
+                if (kad < l.T || (sledeci != null && voz.Prolasci()[j].Value > sledeci.Polazak)) { prolazi = prolazi ?? "voz koji tuda prolazi (" + kad.ToString("dd.MM. HH:mm") + ") ne odgovara po vremenu"; continue; }
+                prolazi = "voz u " + kad.ToString("dd.MM. HH:mm") + " ne može da poveze i lokomotivu (masa, dužina ili sporija vožnja)";
+                break;
+            }
+            delovi.Add(prolazi ?? "nijedan voz ne prolazi celim tim putem");
+            return TmpDopuna.ZastoRezi + string.Join("; ", delovi) + ".";
+        }
+
+        // ---- prevoz lokomotive u vozu -------------------------------------------------------------------------------------
+
+        private readonly Dictionary<List<DeonicaRute>, Dictionary<int, int>> mestaPuta = new Dictionary<List<DeonicaRute>, Dictionary<int, int>>();
+
+        // Da li voz prolazi obe stanice ovim redom; i, j su redni brojevi mesta na putu.
+        private bool Prolazi(ZadatakPlana voz, int od, int doS, out int i, out int j)
+        {
+            Dictionary<int, int> m;
+            if (!mestaPuta.TryGetValue(voz.Deonice, out m))
+            {
+                m = new Dictionary<int, int> { { voz.OdID, 0 } };
+                for (int k = 0; k < voz.Deonice.Count; k++) if (!m.ContainsKey(voz.Deonice[k].DoID)) m[voz.Deonice[k].DoID] = k + 1;
+                mestaPuta[voz.Deonice] = m;
+            }
+            j = -1;
+            return m.TryGetValue(od, out i) && m.TryGetValue(doS, out j) && j > i;
+        }
+
+        // Reži vožnja se zamenjuje prevozom u vozu druge lokomotive kad voz prolazi obe stanice u pravo vreme i masa dozvoljava.
+        private bool PrevoziLokomotive(List<ZadatakPlana> zadaci)
+        {
+            bool bilo = false;
+            for (bool promena = true; promena;)
+            {
+                promena = false;
+                List<ZadatakPlana> vozovi = zadaci.Where(z => z.Vrsta == VrstaZadatka.Prevoz && !z.Fiksan && z.DozvoljenaT.HasValue).OrderBy(z => z.Polazak).ThenBy(z => z.OdID).ToList();
                 foreach (ZadatakPlana rez in zadaci.Where(z => z.Vrsta == VrstaZadatka.Rezi && !z.Fiksan && z.OdID != z.DoID).OrderByDescending(z => z.Km).ToList())
                 {
-                    int lok = rez.Lokomotive[0].LokomotivaID;
-                    LokomotivaPlana x = lokomotive.First(q => q.ID == lok);
-                    if (!x.Serija.MasaT.HasValue) continue;
-                    List<ZadatakPlana> njeni = zadaci.Where(z => z != rez && z.Uloga(lok) != null).ToList();
-                    DateTime od = njeni.Where(z => z.Polazak < rez.Polazak).Select(z => z.SlobodnaOd(lok)).DefaultIfEmpty(u.Sada).Max();
-                    ZadatakPlana sledeci = njeni.Where(z => z.Polazak >= rez.Dolazak).OrderBy(z => z.Polazak).FirstOrDefault();
-                    if (sledeci == null) continue;
+                    int lok = rez.Lokomotive[0].LokomotivaID, i = 0, j = 0;
+                    if (!vozovi.Any(z => Prolazi(z, rez.OdID, rez.DoID, out i, out j))) continue;
+                    StanjeLok l = StanjePre(zadaci, rez);
+                    SerijaLok x = l.L.Serija;
+                    ZadatakPlana sledeci = Sledeci(zadaci, rez);
+                    if (!x.MasaT.HasValue || sledeci == null) continue;
                     // Čekanje voza je dozvoljeno dok je ušteda na reži km veća od cene kašnjenja.
                     DateTime rok = sledeci.Polazak, najkasnije = rok.AddHours(Math.Min(p.MaxCekanjeH, (double)rez.Km * p.TezinaRezi / Math.Max(0.1, p.TezinaKasnjenje)));
-                    foreach (ZadatakPlana voz in zadaci.Where(z => z.Vrsta == VrstaZadatka.Prevoz && !z.Fiksan && z.Uloga(lok) == null && z.DozvoljenaT.HasValue && z.Dolazak > od && z.Polazak < najkasnije).OrderBy(z => z.Polazak).ThenBy(z => z.OdID).ToList())
+                    foreach (ZadatakPlana voz in vozovi)
                     {
-                        if (voz.MasaT + x.Serija.MasaT > voz.DozvoljenaT || Usporava(voz, voz.MasaT.Value + x.Serija.MasaT.Value)) continue;
+                        if (voz.Dolazak <= l.T || voz.Polazak >= najkasnije || !Prolazi(voz, rez.OdID, rez.DoID, out i, out j) || voz.Uloga(lok) != null || voz.MasaT + x.MasaT > voz.DozvoljenaT) continue;
                         List<KeyValuePair<int, DateTime>> pr = voz.Prolasci();
-                        int i = pr.FindIndex(q => q.Key == rez.OdID), j = pr.FindIndex(q => q.Key == rez.DoID);
-                        if (i < 0 || j <= i || pr[i].Value < od || pr[j].Value > najkasnije || Zauzeta(new StanjeLok { L = x }, pr[i].Value, pr[j].Value)) continue;
-                        if (!voz.Deonice.Skip(i).Take(j - i).All(d => mreza.Sme(mreza.Veza(d.VezaID), new KlasaVoza { Osovinsko = x.Serija.MasaPoOsovini ?? 0 }))) continue;
-                        decimal? duzina = voz.DuzinaM + (x.Serija.DuzinaM ?? 0);
-                        if (voz.Delovi.Any(d => !Odgovara(d, voz.MasaT + x.Serija.MasaT, duzina))) continue;
-                        if (pr[j].Value > rok && !Pomeri(zadaci, rez, sledeci, pr[j].Value, voz)) continue;
+                        if (pr[i].Value < l.T || pr[j].Value > najkasnije || Zauzeta(l, pr[i].Value, pr[j].Value) || Usporava(voz, voz.MasaT.Value + x.MasaT.Value)) continue;
+                        var osovinsko = new KlasaVoza { Osovinsko = x.MasaPoOsovini ?? 0 };
+                        if (!voz.Deonice.Skip(i).Take(j - i).All(d => mreza.Sme(mreza.Veza(d.VezaID), osovinsko))) continue;
+                        decimal? duzina = voz.DuzinaM + (x.DuzinaM ?? 0);
+                        if (voz.Delovi.Any(d => !Odgovara(d, voz.MasaT + x.MasaT, duzina))) continue;
+                        if (pr[j].Value > rok && !Pomeri(zadaci, rez, sledeci, pr[j].Value, voz, (double)rez.Km * p.TezinaRezi)) continue;
                         zadaci.Remove(rez);
-                        ZadatakPlana deo = Iseci(zadaci, voz, i, j, voz.MasaT + x.Serija.MasaT, duzina);
+                        ZadatakPlana deo = Iseci(zadaci, voz, i, j, voz.MasaT + x.MasaT, duzina);
                         deo.Lokomotive.Add(new LokNaZadatku { LokomotivaID = lok, Uloga = UlogaLok.PreveziSe });
-                        deo.MasaT += x.Serija.MasaT;
+                        deo.MasaT += x.MasaT;
                         deo.DuzinaM = duzina;
-                        promena = true;
+                        promena = bilo = true;
                         break;
                     }
                     if (promena) break;
                 }
             }
+            return bilo;
         }
 
         // Teži voz bi išao sporije nego što je planirano.
@@ -769,8 +1014,9 @@ namespace Saobracaj.Planiranje.TmpPlan
         }
 
         // Kasniji polazak zadatka i svega što od njega zavisi (iste lokomotive, ista kola). Ništa se ne menja ako bi to pomerilo ručni zadatak,
-        // sam voz koji nosi lokomotivu, prugu sa zatvorom ili polazak posle kraja plana, ili ako bi kašnjenje koštalo više od reži vožnje.
-        private bool Pomeri(List<ZadatakPlana> zadaci, ZadatakPlana rez, ZadatakPlana prvi, DateTime novi, ZadatakPlana voz)
+        // sam voz koji nosi lokomotivu, prugu u vreme zatvora ili polazak posle kraja plana, ili ako bi kašnjenje koštalo više od „cena“.
+        // Prevoz koji je na vreme ne sme zbog ovoga da zakasni na ETA/ETD; bez vremena (ili kad vreme već ne drži) pomera se najviše MAX_CEKANJE_H od spremnosti kola.
+        private bool Pomeri(List<ZadatakPlana> zadaci, ZadatakPlana rez, ZadatakPlana prvi, DateTime novi, ZadatakPlana voz, double cena, bool proba = false)
         {
             var polasci = new Dictionary<ZadatakPlana, DateTime> { { prvi, novi } };
             var red = new Queue<ZadatakPlana>();
@@ -780,7 +1026,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             {
                 ZadatakPlana z = red.Dequeue();
                 TimeSpan za = polasci[z] - z.Polazak;
-                if (z == voz || z.Fiksan || polasci[z] >= kraj || polasci.Count > 12 || mreza.ImaZatvor(z.Deonice)) return false;
+                if (z == voz || z.Fiksan || polasci[z] >= kraj || polasci.Count > 12 || mreza.KrozZatvor(z, za) || polasci[z] > NajkasnijiPolazak(z)) return false;
                 if (z.Lokomotive.Any(l => Zauzeta(new StanjeLok { L = lokomotive.First(q => q.ID == l.LokomotivaID) }, polasci[z], z.Dolazak + za))) return false;
                 if (z.Vrsta == VrstaZadatka.Prevoz) sati += za.TotalHours;
                 if (z.Krajnji && zadaci.Any(q => q.Vrsta == VrstaZadatka.Prevoz && q.Poslovi.Any(a => a.Grupa == 2 && z.Poslovi.Any(b => b.Grupa == 1 && b.JobID == a.JobID)))) return false;
@@ -795,9 +1041,24 @@ namespace Saobracaj.Planiranje.TmpPlan
                     red.Enqueue(q);
                 }
             }
-            if (sati * p.TezinaKasnjenje >= (double)rez.Km * p.TezinaRezi) return false;
+            if (sati * p.TezinaKasnjenje >= cena) return false;
+            if (proba) return true;
             foreach (KeyValuePair<ZadatakPlana, DateTime> x in polasci) { TimeSpan za = x.Value - x.Key.Polazak; x.Key.Polazak += za; x.Key.Dolazak += za; }
             return true;
+        }
+
+        private DateTime NajkasnijiPolazak(ZadatakPlana z)
+        {
+            if (z.Vrsta != VrstaZadatka.Prevoz) return DateTime.MaxValue;
+            DateTime rok = DateTime.MaxValue;
+            foreach (JobNaZadatku j in z.Poslovi)
+            {
+                PrevozPosla x = prevozi.FirstOrDefault(q => q.Kljuc == j.Kljuc);
+                if (x == null) continue;
+                DateTime t = x.Merodavno.HasValue && x.Merodavno.Value >= z.Polazak ? x.Merodavno.Value : (z.KolaOd ?? z.Polazak).AddHours(p.MaxCekanjeH);
+                if (t < rok) rok = t;
+            }
+            return rok > z.Polazak ? rok : z.Polazak;
         }
 
         private bool Odgovara(DeoPuta d, decimal? masa, decimal? duzina)
@@ -870,7 +1131,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 if (!r.Isplaniran[i])
                 {
                     // Posao koji ni ne može da krene u periodu ne ulazi u ocenu.
-                    if (grupa1[i] == Slobodna && (x.RaspolozivOd ?? u.Sada) < kraj) neprevezeno += p.TezinaNeprevezen + p.TezinaStajanje * stojiDana * 24;
+                    if (grupa1[i] != Blokirana && (x.RaspolozivOd ?? u.Sada) < kraj) neprevezeno += p.TezinaNeprevezen + p.TezinaStajanje * stojiDana * 24;
                     if (prvi.ContainsKey(x.Kljuc)) neprevezeno += p.TezinaNeprevezen / 2;
                     continue;
                 }
@@ -912,8 +1173,9 @@ namespace Saobracaj.Planiranje.TmpPlan
             Genom g = r.G.Kopija();
             int n = prevozi.Count;
             if (n == 0) return g;
-            var ne = Enumerable.Range(0, n).Where(i => !r.Isplaniran[i] && grupa1[i] == Slobodna && (prevozi[i].RaspolozivOd ?? u.Sada) < kraj).ToList();
+            var ne = Enumerable.Range(0, n).Where(i => !r.Isplaniran[i] && Moguc(r, i) && (prevozi[i].RaspolozivOd ?? u.Sada) < kraj).ToList();
             int a = ne.Count > 0 && slucaj.NextDouble() < 0.4 ? ne[slucaj.Next(ne.Count)] : slucaj.Next(n), b = slucaj.Next(n);
+            g.Izostavljen[a] = false;
             switch (slucaj.Next(9))
             {
                 case 0: // zamena redosleda dva posla
@@ -943,12 +1205,12 @@ namespace Saobracaj.Planiranje.TmpPlan
                     double s = g.RedLok[c]; g.RedLok[c] = g.RedLok[d]; g.RedLok[d] = s;
                     break;
                 case 7: // promena lokomotive na kraju kontaktne mreže
-                    if (Prelom(a).HasValue) g.Predaja[a] = !g.Predaja[a];
-                    else g.Rezervacija[a] = -1;
+                    if (!Prelom(a).HasValue) { g.Rezervacija[a] = -1; break; }
+                    List<KeyValuePair<bool, int>> drugi = Nacini(a).Where(w => w.Key != g.Predaja[a]).ToList();
+                    if (drugi.Count > 0) { g.Predaja[a] = drugi[0].Key; g.Nacin[a] = drugi[0].Value; }
                     break;
                 default: // druga lokomotiva ili deljenje, samo za posao koji niko nije uzeo
-                    if (g.Nacin[a] == 3 && !r.Isplaniran[a] && slucaj.Next(2) == 0) g.Nacin[a] = 1;     // deo voza ne vredi voziti kad ceo ne može da stigne
-                    else if (ne.Contains(a)) Povisi(g, a);
+                    if (ne.Contains(a)) Povisi(g, a);
                     else g.Rezervacija[a] = -1;
                     break;
             }
@@ -958,9 +1220,10 @@ namespace Saobracaj.Planiranje.TmpPlan
         private void Povisi(Genom g, int i)
         {
             g.Rezervacija[i] = -1;
-            if (g.Nacin[i] < 2) g.Nacin[i] = 2;
-            else if (g.Nacin[i] == 2 && TeretiZa(i, 3).Count > 1) g.Nacin[i] = 3;
-            else { g.Nacin[i] = 1; g.BezTablice[i] = true; }
+            List<KeyValuePair<bool, int>> l = Nacini(i);
+            int k = l.IndexOf(new KeyValuePair<bool, int>(g.Predaja[i], g.Nacin[i])) + 1;
+            if (k < l.Count) { g.Predaja[i] = l[k].Key; g.Nacin[i] = l[k].Value; }
+            else { g.Predaja[i] = l.Count > 0 && l[0].Key; g.Nacin[i] = 1; g.BezTablice[i] = true; }
         }
 
         internal PlanTmp Napravi(int kruzi, Func<bool> prekini, Action<int, string> napredak, DateTime pocetakRacuna)
@@ -989,11 +1252,11 @@ namespace Saobracaj.Planiranje.TmpPlan
                 if (novo.Ocena < naj.Ocena - 1e-6) { naj = novo; bezNapretka = 0; }
                 else bezNapretka++;
             }
-            naj = Popravi(naj, () => (prekini != null && prekini()) || (DateTime.Now - pocetakRacuna).TotalSeconds > p.RacunMaxS);
+            naj = Popravi(naj, kruzi == 0 ? int.MaxValue : 2, () => (prekini != null && prekini()) || (DateTime.Now - pocetakRacuna).TotalSeconds > p.RacunMaxS);
             najbolje = naj;
             plan.Zadaci = naj.Zadaci.OrderBy(z => z.Polazak).ThenBy(z => z.Dolazak).ThenBy(z => z.OdID).ToList();
             Spoji(plan.Zadaci);
-            Dopuni(plan);
+            Dopuni(plan, naj);
             plan.Problemi.AddRange(Neisplanirani(naj));
             plan.Mere = new MerePlana
             {
@@ -1019,22 +1282,25 @@ namespace Saobracaj.Planiranje.TmpPlan
         }
 
         // Poslovi koje niko nije uzeo: proba se svaki način vuče (jedna, predaja, dve, deljenje, serija bez tablice), a uzima se najbolji.
-        private Resenje Popravi(Resenje r, Func<bool> stani)
+        private Resenje Popravi(Resenje r, int najviseNacina, Func<bool> stani)
         {
             for (int i = 0; i < prevozi.Count; i++)
             {
-                if (r.Isplaniran[i] || grupa1[i] != Slobodna || (prevozi[i].RaspolozivOd ?? u.Sada) >= kraj) continue;
+                if (r.Isplaniran[i] || !Moguc(r, i) || (prevozi[i].RaspolozivOd ?? u.Sada) >= kraj) continue;
                 Resenje naj = r;
-                for (int k = 0; k < 6; k++)
+                List<KeyValuePair<bool, int>> l = Nacini(i).Take(najviseNacina).ToList();
+                bool bezTablice = serije.Any(s => { Opcija o = OpcijaZa(celi[i], prevozi[i].OdID.Value, prevozi[i].DoID.Value, s, null); return o.Put != null && o.Moze && o.BezTablice; });
+                // Jednostavniji način ima prednost: čim ovaj prevoz uđe u plan, složeniji se ne probaju.
+                for (int k = 0; k < l.Count + (bezTablice ? 1 : 0) && !naj.Isplaniran[i]; k++)
                 {
                     if (stani()) return naj;
-                    if ((k == 1 && !Prelom(i).HasValue) || (k == 3 && TeretiZa(i, 3).Count < 2)) continue;
                     Genom g = r.G.Kopija();
                     g.Rezervacija[i] = -1;
-                    g.Predaja[i] = k == 1;
-                    g.Nacin[i] = k == 2 || k == 5 ? 2 : k == 3 ? 3 : 1;
-                    g.BezTablice[i] = k >= 4;
-                    if (k == 5) g.Prioritet[i] = -1;
+                    g.Predaja[i] = k < l.Count && l[k].Key;
+                    g.Nacin[i] = k < l.Count ? l[k].Value : 1;
+                    g.BezTablice[i] = k >= l.Count;
+                    g.Prioritet[i] = -1;
+                    g.Izostavljen[i] = false;
                     Resenje n = Dekodiraj(g);
                     if (n.Ocena < naj.Ocena - 1e-6) naj = n;
                 }
@@ -1042,6 +1308,9 @@ namespace Saobracaj.Planiranje.TmpPlan
             }
             return r;
         }
+
+        // Odlazak može u plan kad mu je dolazak isplaniran.
+        private bool Moguc(Resenje r, int i) { return grupa1[i] == Slobodna || (grupa1[i] >= 0 && r.Isplaniran[grupa1[i]]); }
 
         // Plan bez mašinovođe: sledeći krug izbegava te parove lokomotive i posla.
         internal void Kazni(IEnumerable<string> parovi) { foreach (string x in parovi) kaznaPara.Add(x); }
@@ -1081,9 +1350,10 @@ namespace Saobracaj.Planiranje.TmpPlan
         }
 
         // Opis mase, upozorenja, vreme za ad hoc zahteve, predlozi manevre i stajanje.
-        private void Dopuni(PlanTmp plan)
+        private void Dopuni(PlanTmp plan, Resenje r)
         {
             foreach (ZadatakPlana z in plan.Zadaci) TmpDopuna.Zadatak(z, plan, u, mreza, moc);
+            foreach (ZadatakPlana z in plan.Zadaci.Where(q => q.Vrsta == VrstaZadatka.Rezi && !q.Fiksan && q.OdID != q.DoID)) z.Upozorenja.Add(RazlogRezi(r, z));
             TmpDopuna.Manevre(plan, u, mreza);
             TmpDopuna.Stajanja(plan, p);
         }
@@ -1110,10 +1380,24 @@ namespace Saobracaj.Planiranje.TmpPlan
             return l;
         }
 
+        // Šta je za pretežak voz probano: najveća masa sa jednom i sa dve lokomotive, deljenje i predaja, i deonica koja ograničava.
+        private string Probano(int i)
+        {
+            Teret t = celi[i];
+            int od = prevozi[i].OdID.Value, doS = prevozi[i].DoID.Value;
+            var jedna = serije.Select(s => new { S = new[] { s }, O = OpcijaZa(t, od, doS, s, null) }).Where(q => q.O.Put != null && q.O.Dozvoljena.HasValue).OrderByDescending(q => q.O.Dozvoljena).FirstOrDefault();
+            var dve = Parovi().Select(q => new { S = new[] { q.Key, q.Value }, O = OpcijaZa(t, od, doS, q.Key, q.Value) }).Where(q => q.O.Put != null && q.O.Dozvoljena.HasValue).OrderByDescending(q => q.O.Dozvoljena).FirstOrDefault();
+            int delova = Podele(i, false).Concat(Prelom(i).HasValue ? Podele(i, true) : new List<List<Teret>>()).Select(q => q.Count).DefaultIfEmpty(0).Min();
+            return "Probano: jedna lokomotiva " + (jedna == null ? "– nema podatka" : "do " + jedna.O.Dozvoljena.Value.ToString("0") + " t (serija " + jedna.S[0].Oznaka + ")")
+                + "; dve " + (dve == null ? "– nema para" : "do " + dve.O.Dozvoljena.Value.ToString("0") + " t (" + dve.S[0].Oznaka + " + " + dve.S[1].Oznaka + ")")
+                + "; deljenje " + (delova == 0 ? "ni u " + NajviseDelova + " delova" : "na najmanje " + delova + " dela") + "; predaja " + (Prelom(i).HasValue ? "u st. " + mreza.Naziv(Prelom(i).Value) : "nema mesta na putu") + "."
+                + (jedna == null ? "" : " " + moc.Opis(jedna.S, Masa(jedna.O.Put.Deonice, jedna.S[0], null, t.Bruto), t.Bruto));
+        }
+
         private void Razlog(int i, Resenje r, out string razlog, out string opis)
         {
             PrevozPosla x = prevozi[i];
-            Teret t = Ceo(x);
+            Teret t = celi[i];
             ZadatakPlana delimicno = r.Zadaci.Where(z => z.Poslovi.Any(j => j.Kljuc == x.Kljuc)).OrderByDescending(z => z.Dolazak).FirstOrDefault();
             if (grupa1[i] == Blokirana)
             {
@@ -1124,10 +1408,11 @@ namespace Saobracaj.Planiranje.TmpPlan
             if (grupa1[i] >= 0)
             {
                 razlog = RazlogNeisplaniranog.Van24;
-                opis = r.Isplaniran[grupa1[i]] ? "Kola prvo stižu grupom 1, pa u stanici stoje još " + p.ZadrzavanjeH.ToString("0") + " h (ETD nije upisan)." : "Čeka grupu 1 istog posla, koja nije isplanirana.";
+                opis = "Čeka grupu 1 istog posla, koja nije isplanirana.";
                 if (!r.Isplaniran[grupa1[i]]) return;
-                if (x.ETD.HasValue) opis = "Kola stižu grupom 1, a posle toga u periodu nije ostalo vremena ili lokomotive (ETD " + x.ETD.Value.ToString("dd.MM. HH:mm") + ").";
-                return;
+                DateTime sp = Spremno(r, i).Value;
+                opis = "Kola stižu grupom 1, a spremna su tek " + sp.ToString("dd.MM. HH:mm") + (x.ETD.HasValue ? " (ETD " + x.ETD.Value.ToString("dd.MM. HH:mm") + ")." : ".");
+                if (sp >= kraj) return;
             }
             if ((x.RaspolozivOd ?? u.Sada) >= kraj)
             {
@@ -1155,13 +1440,14 @@ namespace Saobracaj.Planiranje.TmpPlan
             }
             if (mogu.Count == 0)
             {
-                var naj = saPutem.OrderByDescending(q => q.O.Dozvoljena ?? 0).First();
-                int nacin = NajmanjiNacin(i);
-                razlog = nacin == 1 ? RazlogNeisplaniranog.Masa : RazlogNeisplaniranog.Lokomotiva;
-                opis = (nacin == 1 ? "Voz je pretežak: ne može ni sa dve lokomotive ni u najviše " + NajviseDelova + " delova. "
-                    : nacin == 2 ? "Voz je pretežak za jednu lokomotivu, a dve koje bi mogle zajedno nisu slobodne u periodu. "
-                    : "Voz je pretežak i za dve lokomotive, a za " + TeretiZa(i, 3).Count + " dela u periodu nema dovoljno slobodnih lokomotiva. ")
-                    + moc.Opis(new[] { naj.S }, Masa(naj.O.Put.Deonice, naj.S, null, t.Bruto), t.Bruto);
+                List<KeyValuePair<bool, int>> n = Nacini(i);
+                if (n.Count == 0) { razlog = RazlogNeisplaniranog.Masa; opis = "Voz od " + t.Bruto.ToString("0") + " t je pretežak. " + Probano(i); return; }
+                KeyValuePair<bool, int> k = n[0];
+                List<Teret> delovi = TeretiZa(i, k.Key, k.Value);
+                razlog = RazlogNeisplaniranog.Lokomotiva;
+                opis = "Voz od " + t.Bruto.ToString("0") + " t može " + (k.Value == 1 ? "sa jednom lokomotivom" : k.Value == 2 ? "sa dve lokomotive" : "u " + delovi.Count + " dela (" + string.Join(" + ", delovi.Select(q => q.BrojKola + " kola " + q.Bruto.ToString("0") + " t")) + ")")
+                    + (k.Key ? ", uz promenu lokomotive u st. " + mreza.Naziv(Prelom(i).Value) : "") + ", ali su odgovarajuće lokomotive (" + string.Join(", ", serije.Where(q => delovi.Any(d => Segmenti(i, k.Key).Any(w => Sigurna(OpcijaZa(d, w.Key, w.Value, q, null)) || (k.Value > 1 && serije.Any(e => Sigurna(OpcijaZa(d, w.Key, w.Value, q, e))))))).Select(q => q.Oznaka))
+                    + ") u periodu zauzete drugim poslovima, predaleko ili ne stižu na vreme. " + Probano(i);
                 return;
             }
             var serijeMogu = new HashSet<int>((mogu.Count > 0 ? mogu : saPutem).Select(q => q.S.ID));

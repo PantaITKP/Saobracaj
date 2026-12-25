@@ -44,10 +44,11 @@ namespace Saobracaj.Planiranje.TmpPlan
         private readonly Dictionary<int, VezaMreze> veze;
         private readonly ConcurrentDictionary<int, GrafKlase> grafovi = new ConcurrentDictionary<int, GrafKlase>();
         private readonly ConcurrentDictionary<ValueTuple<Graf, int>, Dictionary<int, decimal>> rastojanja = new ConcurrentDictionary<ValueTuple<Graf, int>, Dictionary<int, decimal>>();
-        private readonly ConcurrentDictionary<string, List<PutVoza>> putevi = new ConcurrentDictionary<string, List<PutVoza>>();
-        private readonly ConcurrentDictionary<string, PutVoza> rezi = new ConcurrentDictionary<string, PutVoza>();
+        private readonly ConcurrentDictionary<ValueTuple<Izbor, int, int>, Lazy<List<PutVoza>>> putevi = new ConcurrentDictionary<ValueTuple<Izbor, int, int>, Lazy<List<PutVoza>>>();
+        private readonly ConcurrentDictionary<ValueTuple<GrafKlase, int, int, decimal>, PutVoza> rezi = new ConcurrentDictionary<ValueTuple<GrafKlase, int, int, decimal>, PutVoza>();
         private readonly Dictionary<int, List<TelegramOP>> zatvori = new Dictionary<int, List<TelegramOP>>();
         private readonly decimal[] granicaMase, granicaDuzine;
+        private readonly List<VezaMreze> vezeBezKiM;
         internal readonly TmpTrajanja Trajanja;
         private readonly TmpParametri p;
 
@@ -60,6 +61,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             granicaDuzine = trase.Where(t => t.MaxDuzinaM.HasValue).Select(t => t.MaxDuzinaM.Value).Distinct().ToArray();
             trasaPoId = trase.GroupBy(t => t.ID).ToDictionary(g => g.Key, g => g.First());
             veze = k.Veze.ToDictionary(v => v.ID);
+            vezeBezKiM = k.Veze.Where(v => !v.KiM).ToList();
             Trajanja = new TmpTrajanja(vremena, p, Km);
             foreach (TelegramOP t in k.Telegrami.Where(Ruta.JeZatvor))
                 foreach (VezaMreze v in k.Veze)
@@ -88,6 +90,15 @@ namespace Saobracaj.Planiranje.TmpPlan
         {
             internal int Broj;
             internal Graf Graf;
+            internal List<VezaMreze> Veze;
+        }
+
+        // Samo deo mreže u kom put od–do nije duži od granice: lanci trasa do te dužine su isti kao na celoj mreži, a traže se mnogo brže.
+        private Graf Uzi(Graf g, IEnumerable<VezaMreze> sve, int od, int doS, decimal granica)
+        {
+            Dictionary<int, decimal> a = SvaRastojanja(g, od), b = SvaRastojanja(g, doS);
+            Func<int, bool> tu = s => { decimal x, y; return a.TryGetValue(s, out x) && b.TryGetValue(s, out y) && x + y <= granica; };
+            return new Graf(sve.Where(v => tu(v.A) && tu(v.B)));
         }
 
         private readonly Dictionary<string, GrafKlase> poVezama = new Dictionary<string, GrafKlase>();
@@ -102,7 +113,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             string potpis = string.Join(",", sme.Select(v => v.ID));
             lock (poVezama)
             {
-                if (!poVezama.TryGetValue(potpis, out g)) poVezama[potpis] = g = new GrafKlase { Broj = poVezama.Count, Graf = new Graf(sme) };
+                if (!poVezama.TryGetValue(potpis, out g)) poVezama[potpis] = g = new GrafKlase { Broj = poVezama.Count, Graf = new Graf(sme), Veze = sme };
             }
             return grafovi[broj] = g;
         }
@@ -143,7 +154,9 @@ namespace Saobracaj.Planiranje.TmpPlan
             var r = new RezultatRute { Deonice = deonice.ToList(), Km = deonice.Sum(d => d.Km) };
             r.Mesta.Add(deonice[0].OdID);
             r.Mesta.AddRange(deonice.Select(d => d.DoID));
-            KombinacijaTrasa naj = KombinacijeTrasa.Izracunaj(new[] { r }, trase, brutoT, duzinaM, 1, null, k.Graf).FirstOrDefault();
+            // Trasa dolazi u obzir samo između dva mesta rute.
+            var mesta = new HashSet<int>(r.Mesta);
+            KombinacijaTrasa naj = KombinacijeTrasa.Izracunaj(new[] { r }, trase.Where(t => mesta.Contains(t.OdID.Value) && mesta.Contains(t.DoID.Value)).ToList(), brutoT, duzinaM, 1, null, Uzi(k.Graf, vezeBezKiM, r.Mesta[0], r.Mesta[r.Mesta.Count - 1], r.Km + 0.01m)).FirstOrDefault();
             return naj == null ? new List<DeoPuta> { new DeoPuta { OdID = r.Mesta[0], DoID = r.Mesta[r.Mesta.Count - 1], Km = r.Km } } : IzKombinacije(naj);
         }
 
@@ -228,7 +241,14 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal bool MozeDaStane(int stanica) { return stajanje.Count == 0 || stajanje.Contains(stanica); }
 
         // Masa i dužina voza utiču samo na to koje trase dolaze u obzir, pa vozovi između istih granica dele put.
-        private static int Razred(decimal[] granice, decimal? v) { return !v.HasValue ? -1 : granice.Count(g => g < v.Value); }
+        private static int Razred(decimal[] granice, decimal? v)
+        {
+            if (!v.HasValue) return -1;
+            int n = 0;
+            decimal x = v.Value;
+            foreach (decimal g in granice) if (g < x) n++;
+            return n;
+        }
 
         // Trase koje uopšte mogu da budu deo lanca: put preko njih nije duži od dozvoljenog produženja (1,4 × najkraća ruta).
         private List<TrasaZaRutu> UzPut(Graf g, int od, int doS, decimal km)
@@ -246,17 +266,22 @@ namespace Saobracaj.Planiranje.TmpPlan
         private sealed class Izbor
         {
             internal List<DeonicaRute> Najkraca;
+            internal Graf Graf, Mreza;
             internal List<TrasaZaRutu> Trase = new List<TrasaZaRutu>();
             internal decimal[] Mase = new decimal[0], Duzine = new decimal[0];
         }
 
         private readonly ConcurrentDictionary<ValueTuple<GrafKlase, int, int>, Izbor> izbori = new ConcurrentDictionary<ValueTuple<GrafKlase, int, int>, Izbor>();
 
-        private Izbor NoviIzbor(Graf g, int od, int doS)
+        private Izbor NoviIzbor(GrafKlase gk, int od, int doS)
         {
+            Graf g = gk.Graf;
             var c = new Izbor { Najkraca = od == doS ? null : g.Najkraca(od, doS) };
             if (c.Najkraca == null || c.Najkraca.Count == 0) return c;
-            c.Trase = UzPut(g, od, doS, c.Najkraca.Sum(d => d.Km));
+            decimal km = c.Najkraca.Sum(d => d.Km);
+            c.Trase = UzPut(g, od, doS, km);
+            c.Graf = Uzi(g, gk.Veze, od, doS, km * NajvecaDuzinaLanca);
+            c.Mreza = Uzi(k.Graf, vezeBezKiM, od, doS, km * NajvecaDuzinaLanca);
             c.Mase = c.Trase.Where(t => t.MaxMasaT.HasValue).Select(t => t.MaxMasaT.Value).Distinct().ToArray();
             c.Duzine = c.Trase.Where(t => t.MaxDuzinaM.HasValue).Select(t => t.MaxDuzinaM.Value).Distinct().ToArray();
             return c;
@@ -266,21 +291,26 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal List<PutVoza> Voz(int od, int doS, KlasaVoza kl, decimal? brutoT, decimal? duzinaM)
         {
             GrafKlase gk = Klasa(kl);
-            Graf g = gk.Graf;
             Izbor c;
             var par = ValueTuple.Create(gk, od, doS);
-            if (!izbori.TryGetValue(par, out c)) izbori[par] = c = NoviIzbor(g, od, doS);
-            string kljuc = od + "|" + doS + "|" + gk.Broj + "|" + Razred(c.Mase, brutoT) + "|" + Razred(c.Duzine, duzinaM);
-            List<PutVoza> r;
-            if (putevi.TryGetValue(kljuc, out r)) return r;
-            r = new List<PutVoza>();
+            if (!izbori.TryGetValue(par, out c)) c = izbori.GetOrAdd(par, NoviIzbor(gk, od, doS));
+            var kljuc = ValueTuple.Create(c, Razred(c.Mase, brutoT), Razred(c.Duzine, duzinaM));
+            Lazy<List<PutVoza>> z;
+            // Lanci pretrage traže iste puteve u isto vreme: računa ih jedan, a ostali čekaju.
+            if (!putevi.TryGetValue(kljuc, out z)) z = putevi.GetOrAdd(kljuc, new Lazy<List<PutVoza>>(() => NoviPutevi(c, od, doS, brutoT, duzinaM)));
+            return z.Value;
+        }
+
+        private List<PutVoza> NoviPutevi(Izbor c, int od, int doS, decimal? brutoT, decimal? duzinaM)
+        {
+            var r = new List<PutVoza>();
             List<DeonicaRute> naj = c.Najkraca;
             if (naj != null && naj.Count > 0)
             {
                 var rr = new RezultatRute { Deonice = naj, Km = naj.Sum(d => d.Km) };
                 rr.Mesta.Add(od);
                 rr.Mesta.AddRange(naj.Select(d => d.DoID));
-                List<KombinacijaTrasa> komb = KombinacijeTrasa.Izracunaj(new[] { rr }, c.Trase, brutoT, duzinaM, 5, g, k.Graf, d =>
+                List<KombinacijaTrasa> komb = KombinacijeTrasa.Izracunaj(new[] { rr }, c.Trase, brutoT, duzinaM, 5, c.Graf, c.Mreza, d =>
                 {
                     var x = new RezultatRute { Deonice = d, Km = d.Sum(q => q.Km) };
                     x.Mesta.Add(od);
@@ -291,14 +321,13 @@ namespace Saobracaj.Planiranje.TmpPlan
                 if (izbor != null) r.Add(IzDeonica(izbor.Ruta.Deonice, IzKombinacije(izbor), false));
                 if (izbor == null || !izbor.Ruta.Deonice.Select(d => d.VezaID).SequenceEqual(naj.Select(d => d.VezaID))) r.Add(IzDeonica(naj, Delovi(naj, brutoT, duzinaM), false));
             }
-            putevi[kljuc] = r;
             return r;
         }
 
         // Reži vožnja najkraćim putem; null = puta nema.
         internal PutVoza Rezi(int od, int doS, KlasaVoza kl)
         {
-            string kljuc = od + "|" + doS + "|" + Klasa(kl).Broj + "|" + kl.Vmax;
+            var kljuc = ValueTuple.Create(Klasa(kl), od, doS, kl.Vmax);
             PutVoza p;
             if (rezi.TryGetValue(kljuc, out p)) return p;
             List<DeonicaRute> d = od == doS ? null : GrafZa(kl).Najkraca(od, doS);

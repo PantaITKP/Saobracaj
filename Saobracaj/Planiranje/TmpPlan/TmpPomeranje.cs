@@ -9,10 +9,10 @@ namespace Saobracaj.Planiranje.TmpPlan
     // Kasniji polazak zadatka u gotovom planu i deljenje vožnje u stanici u kojoj se smenjuje posada.
     internal static class TmpPomeranje
     {
-        // Kad su kola odlaska spremna posle dolaska istog posla u ovom planu.
+        // Kad su kola odlaska spremna posle dolaska istog posla u ovom planu: po ETD-u, a bez njega posle pauze i pregleda (i manevre kad ima utovarno mesto).
         internal static DateTime SpremnoPosleDolaska(PrevozPosla x, DateTime dolazak, TmpParametri p)
         {
-            return x.ETD.HasValue ? (x.ETD.Value > dolazak ? x.ETD.Value : dolazak) : dolazak.AddHours(p.ZadrzavanjeH);
+            return x.ETD.HasValue ? (x.ETD.Value > dolazak ? x.ETD.Value : dolazak) : dolazak.AddMinutes(p.SpremnostBezEtdMin + (x.Utovar ? 2 * p.ManevraMin : 0));
         }
 
         // Pomera zadatak i sve što od njega zavisi (iste lokomotive, ista kola, odlazak posle dolaska). Ništa se ne menja ako bi to pomerilo

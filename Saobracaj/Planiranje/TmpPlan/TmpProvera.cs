@@ -101,6 +101,15 @@ namespace Saobracaj.Planiranje.TmpPlan
                     }
                 }
             }
+            // Deo voza se ne šalje ako svi delovi nisu isplanirani do kraja puta; izuzetak je samo ručna izmena korisnika.
+            foreach (PrevozPosla x in u.Prevozi.Where(q => !u.Izuzet(q)))
+            {
+                var njegovi = plan.Zadaci.Where(z => z.Vrsta == "PREVOZ" && z.Poslovi.Any(j => j.JobID == x.JobID && j.Grupa == x.Grupa)).ToList();
+                if (njegovi.Count == 0 || njegovi.Any(z => z.Fiksan)) continue;
+                List<JobNaZadatku> stigli = njegovi.Where(z => z.DoID == x.DoID).SelectMany(z => z.Poslovi).Where(j => j.JobID == x.JobID && j.Grupa == x.Grupa).ToList();
+                int delova = njegovi.SelectMany(z => z.Poslovi).Where(j => j.JobID == x.JobID && j.Grupa == x.Grupa).Max(j => j.Delova), ima = stigli.Select(j => j.Deo).Distinct().Count();
+                if (ima < delova) kr(njegovi[0], null, "deo voza", "ID " + x.JobID + ": do krajnje stanice je isplanirano " + ima + " od " + delova + " delova voza.");
+            }
             Brzina(plan, u, veze, kr, st);
             Osoblje(plan, u, l, st);
             return l;

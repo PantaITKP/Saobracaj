@@ -39,6 +39,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 if (g1 != null) l.Add(g1);
                 if (g2 == null) continue;
                 g2.CekaGrupu1 = g1 != null;
+                g2.Utovar = j.UtovarnoMesto.Any(q => !string.IsNullOrWhiteSpace(q));
                 l.Add(g2);
             }
             return TmpSpisak.Poredak(l);
@@ -83,8 +84,8 @@ namespace Saobracaj.Planiranje.TmpPlan
             {
                 p.ETD = j.ETD;
                 p.Merodavno = j.ETD ?? j.ETA2;
-                // Odlazak bez svog vremena, a dolazak tek stiže: kola nisu u stanici pre ETA1.
-                p.RaspolozivOd = p.Merodavno ?? (j.ETA1 > sada ? j.ETA1 : null);
+                // Kola bez ETD-a koja već stoje u stanici spremna su odmah; kad dolazak tek stiže, nisu tu pre ETA1.
+                p.RaspolozivOd = p.ETD ?? (j.ETA1 > sada ? j.ETA1 : null);
             }
             if (p.RaspolozivOd <= sada) p.RaspolozivOd = null;
             return p;

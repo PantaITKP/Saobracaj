@@ -8,9 +8,11 @@ namespace Saobracaj.Planiranje.TmpPlan
     // Ono što se na zadatke dodaje posle rasporeda: opis mase, upozorenja, predlozi manevre, stajanja, i preračun posle ručne izmene.
     internal static class TmpDopuna
     {
+        internal const string ZastoRezi = "Zašto reži: ", BezEtd = "ETD nije upisan – proveriti da li su kola spremna";
+
         internal static void Zadatak(ZadatakPlana z, PlanTmp plan, UlazPlana u, TmpMreza mreza, TmpVucnaMoc moc)
         {
-            z.Upozorenja.RemoveAll(x => !x.StartsWith("Lokomotiva po GPS-u"));
+            z.Upozorenja.RemoveAll(x => !x.StartsWith("Lokomotiva po GPS-u") && !x.StartsWith(ZastoRezi));
             DateTime t = z.Polazak;
             decimal km = z.Deonice.Sum(d => d.Km), pre = 0;
             List<KeyValuePair<int, DateTime>> pr = z.Prolasci();
@@ -35,6 +37,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             foreach (PrevozPosla x in z.Poslovi.Select(j => u.Prevozi.FirstOrDefault(q => q.Kljuc == j.Kljuc)).Where(q => q != null))
             {
                 OsovinskoKola(z, x, mreza);
+                if (x.Grupa == 2 && !x.ETD.HasValue && z.OdID == x.OdID) z.Upozorenja.Add(BezEtd + ".");
                 foreach (string n in x.Napomene) if (!z.Upozorenja.Contains(n)) z.Upozorenja.Add(n);
             }
         }
@@ -242,7 +245,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                     PrevozPosla x = u.Prevozi.FirstOrDefault(q => q.Kljuc == j.Kljuc);
                     DateTime sp;
                     if (kola.TryGetValue(j.Kljuc + "/" + j.Deo, out sp)) { z.KolaOd = sp; if (sp > od) od = sp; }
-                    else if (x != null && x.CekaGrupu1 && kola.TryGetValue(j.JobID + "/1/kraj", out sp)) { z.KolaOd = x.ETD.HasValue ? (x.ETD.Value > sp ? x.ETD : sp) : sp.AddHours(u.Parametri.ZadrzavanjeH); DateTime najranije = z.Fiksan ? sp : z.KolaOd.Value; if (najranije > od) od = najranije; }
+                    else if (x != null && x.CekaGrupu1 && kola.TryGetValue(j.JobID + "/1/kraj", out sp)) { z.KolaOd = TmpPomeranje.SpremnoPosleDolaska(x, sp, u.Parametri); DateTime najranije = z.Fiksan ? sp : z.KolaOd.Value; if (najranije > od) od = najranije; }
                     else if (x != null && !z.Fiksan)
                     {
                         DateTime prvi = plan.Od.AddMinutes(u.Parametri.PripremaNaPocetkuMin);

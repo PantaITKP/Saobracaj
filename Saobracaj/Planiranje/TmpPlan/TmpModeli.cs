@@ -70,7 +70,6 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal decimal BrzinaBezVmax { get { return V("BRZINA_TABLICE_BEZ_VMAX_KMH", 30); } }
         internal decimal GpsStanicaKm { get { return V("GPS_STANICA_KM", 2); } }
         internal decimal FaktorDveLok { get { return V("FAKTOR_DVE_LOK", 0.9m); } }
-        internal double ZadrzavanjeH { get { return (double)V("ZADRZAVANJE_H", 24); } }
         internal decimal EkstremPct { get { return V("EKSTREM_PCT", 40); } }
         internal int MinPrevoza { get { return (int)V("MIN_PREVOZA", 3); } }
         internal decimal BrzinaVoz { get { return V("BRZINA_VOZ_KMH", 40); } }
@@ -99,6 +98,8 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal double MaxOdnosVoz { get { return (double)V("MAX_ODNOS_VOZ", 3); } }
         internal double MaxOdnosRezi { get { return (double)V("MAX_ODNOS_REZI", 2.5m); } }
         internal double TezinaSatVoznje { get { return (double)V("TEZINA_SAT_VOZNJE", 1); } }
+        internal int SpremnostBezEtdMin { get { return (int)V("SPREMNOST_BEZ_ETD_MIN", 90); } }
+        internal decimal ObilazakUmestoReziKm { get { return V("OBILAZAK_UMESTO_REZI_KM", 30); } }
         internal int PrimopredajaMin { get { return (int)V("PRIMOPREDAJA_MIN", 10); } }
         internal double TezinaSatBezMasinovodje { get { return (double)V("TEZINA_SAT_BEZ_MASINOVODJE", 30); } }
         internal double TezinaPrelazSmene { get { return (double)V("TEZINA_PRELAZ_SMENE", 20); } }
@@ -214,6 +215,8 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal DateTime? ETD;
         internal DateTime Kreirano;
         internal string UtovarnoMesto;
+        // Posao ima utovarno mesto na dolasku ili odlasku: pre odlaska treba postavka i izvlačenje.
+        internal bool Utovar;
         internal string VrstaPosla;
         internal string Stanje;
         internal bool RucnoUnet;
