@@ -1,8 +1,11 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Data;
 using System.Drawing;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows.Forms;
+using Saobracaj.Planiranje.Podaci;
 using Saobracaj.Planiranje.TmpPlan;
 using Saobracaj.Tema;
 
@@ -175,16 +178,66 @@ namespace Saobracaj.Planiranje.Forme
             cboPeriod.Leave += (s, e) => { if (kasniPeriod.Enabled) PrimeniPeriod(); if (!Period(cboPeriod.Text).HasValue) PostaviPeriod(periodH); };
             kasniPeriod.Tick += (s, e) => PrimeniPeriod();
             kasniLok.Tick += (s, e) => PrimeniPromeneLokomotiva();
-            Disposed += (s, e) => { prekid = odbaci = true; kasni.Dispose(); kasniPeriod.Dispose(); kasniLok.Dispose(); };
+            Disposed += (s, e) => { prekid = odbaci = true; kasni.Dispose(); kasniPeriod.Dispose(); kasniLok.Dispose(); telegramiSat.Dispose(); };
 
             var okvir = new Panel();
             okvir.Controls.Add(tabovi);
+            NapraviTrakuTelegrama();
+            okvir.Controls.Add(trakaTelegrama);
             okvir.Controls.Add(stanje);
             okvir.Controls.Add(traka);
             Load += (s, e) => { var _ = Otvori(); };
             izgled.Zavrsi(okvir, 1500, 900);
             izgled.PrikaziDelove(false, true, 0);
             OsveziDugmad();
+        }
+
+        // ---------- telegrami posle pravljenja plana ----------
+
+        // Provera na 5 minuta samo čita telegrame; plan se ne menja sam.
+        private readonly Timer telegramiSat = new Timer { Interval = 5 * 60 * 1000 };
+        private readonly Panel trakaTelegrama = new Panel { Dock = DockStyle.Top, Visible = false };
+        private readonly Label lblTelegrami = new Label { Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
+        private bool citamTelegrame;
+
+        private void NapraviTrakuTelegrama()
+        {
+            trakaTelegrama.Height = Theme.Dp(34);
+            trakaTelegrama.BackColor = ColorTranslator.FromHtml("#FFF3D6");
+            trakaTelegrama.Padding = new Padding(Theme.Dp(8), Theme.Dp(3), Theme.Dp(8), Theme.Dp(3));
+            lblTelegrami.Font = Theme.Tekstualni(9.5f, true);
+            lblTelegrami.ForeColor = Theme.Tekst;
+            var b = new Button { Text = "Napravi plan", Dock = DockStyle.Right, Width = Theme.Dp(130) };
+            ThemeApplier.StilDugmeta(b, true);
+            b.Click += (s, e) => ZatraziPlan();
+            trakaTelegrama.Controls.Add(lblTelegrami);
+            trakaTelegrama.Controls.Add(b);
+            telegramiSat.Tick += (s, e) => { var _ = ProveriTelegrame(); };
+            telegramiSat.Start();
+        }
+
+        private async Task ProveriTelegrame()
+        {
+            if (citamTelegrame || zauzeto || plan == null || ulaz == null || plan.Do <= DateTime.Now) return;
+            PlanTmp p = plan;
+            UlazPlana u = ulaz;
+            citamTelegrame = true;
+            try
+            {
+                List<TmpProvera.UticajTelegrama> l = await Task.Run(() => TmpProvera.Telegrami(p, u, TmpPlanUlazRepo.Telegrami(p.Od, p.Do.AddDays(1)), DateTime.Now));
+                if (!IsDisposed && plan == p) PrikaziTelegrame(l);
+            }
+            catch (Exception ex) { if (!IsDisposed) savet.SetToolTip(lblStanje, "Telegrami nisu provereni: " + ex.Message); }   // sledeći pokušaj za 5 minuta
+            finally { citamTelegrame = false; }
+        }
+
+        private void PrikaziTelegrame(List<TmpProvera.UticajTelegrama> l)
+        {
+            trakaTelegrama.Visible = l.Count > 0;
+            if (l.Count == 0) return;
+            Func<ZadatakPlana, string> voz = z => LokNaziv(z.Vucna) + " " + z.Polazak.ToString("dd.MM. HH:mm") + " " + Naziv(z.OdID) + " – " + Naziv(z.DoID) + (z.Poslovi.Count == 0 ? " (reži)" : " (ID " + string.Join(", ", z.Poslovi.Select(j => j.JobID).Distinct()) + ")");
+            lblTelegrami.Text = string.Join("  ", l.Select(t => "Telegram " + t.Broj + (t.Povucen ? " više ne važi, a menjao je vozove: " : " utiče na vozove: ") + string.Join(", ", t.Zadaci.Select(voz)) + "."));
+            savet.SetToolTip(lblTelegrami, lblTelegrami.Text.Replace("  ", "\n"));
         }
 
         // ---------- period „Planiraj za“ ----------

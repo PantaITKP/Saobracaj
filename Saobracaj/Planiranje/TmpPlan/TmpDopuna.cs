@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 using Saobracaj.Planiranje.Modeli;
 
 namespace Saobracaj.Planiranje.TmpPlan
@@ -25,6 +26,9 @@ namespace Saobracaj.Planiranje.TmpPlan
                 pre += d.Km;
             }
             if (z.Voznja && z.Trajanje != null && z.Trajanje.Nivo == 5 && z.OdID != z.DoID) z.Upozorenja.Add("Trajanje je procenjeno: " + z.Trajanje.Opis + ".");
+            foreach (string x in mreza.UpozorenjaZatvora(z)) if (!z.Upozorenja.Contains(x)) z.Upozorenja.Add(x);
+            // Zadatak je posle pomeranja mogao da dobije još kasniji polazak.
+            if (z.ZatvorOpis != null) z.ZatvorOpis = Regex.Replace(z.ZatvorOpis, @"(" + TmpMreza.PocetakPomeranja + @".*? na )(\d\d\.\d\d\. )?\d\d:\d\d", q => q.Groups[1].Value + z.Polazak.ToString(q.Groups[2].Success ? "dd.MM. HH:mm" : "HH:mm"));
             if (z.Vrsta != VrstaZadatka.Prevoz) return;
             var vucne = z.Vucne.Select(plan.Lok).Where(l => l != null && l.Serija != null).ToList();
             if (vucne.Count > 0)
@@ -129,11 +133,13 @@ namespace Saobracaj.Planiranje.TmpPlan
 
         internal static ZadatakPlana Rezi(PutVoza r, DateTime od, int lok)
         {
-            return new ZadatakPlana
+            var z = new ZadatakPlana
             {
                 Vrsta = VrstaZadatka.Rezi, OdID = r.OdID, DoID = r.DoID, Polazak = od, Dolazak = od.AddMinutes(r.Trajanje.Minuta), Km = r.Km, KmNajkrace = r.KmNajkrace, ViaID = r.ViaID,
                 Deonice = r.Deonice, Delovi = r.Delovi, Trajanje = r.Trajanje, Lokomotive = { new LokNaZadatku { LokomotivaID = lok, Uloga = UlogaLok.Vucna } }
             };
+            z.Zatvor(r.Zatvor);
+            return z;
         }
 
         // Lokomotiva bez zadatka je raspremljena; kraća praznina je čekanje.
@@ -196,6 +202,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             z.Deonice = put.Deonice;
             z.Delovi = put.Delovi;
             z.Trajanje = put.Trajanje;
+            mreza.Zatvor(z, false);
             if (vrsta == VrstaZadatka.Prevoz && x != null)
             {
                 z.MasaT = x.BrutoT;
@@ -266,10 +273,9 @@ namespace Saobracaj.Planiranje.TmpPlan
                 int min = z.Trajanje != null && z.Voznja ? z.Trajanje.Minuta : z.TrajanjeMin;
                 z.Polazak = od;
                 z.Dolazak = od.AddMinutes(min);
+                if (z.Trajanje != null && z.ZatvorMin > 0) { TrajanjeVoznje s = z.Trajanje; z.Trajanje = new TrajanjeVoznje { Minuta = min - z.ZatvorMin, Nivo = s.Nivo, Uzoraka = s.Uzoraka, Izbaceno = s.Izbaceno, Opis = s.Opis, Racunato = s.Racunato }; }
                 // Pomeren voz ne sme da uđe u zatvor pruge: čeka njegov kraj. Ručni zadatak ostaje, a provera prijavljuje kršenje.
-                if (z.Voznja && !z.Fiksan && mreza.KrozZatvor(z, TimeSpan.Zero))
-                    for (int m = TmpMreza.PomerajZatvoraMin; m <= TmpMreza.NajviseZatvoraMin; m += TmpMreza.PomerajZatvoraMin)
-                        if (!mreza.KrozZatvor(z, TimeSpan.FromMinutes(m))) { z.Polazak = z.Polazak.AddMinutes(m); z.Dolazak = z.Dolazak.AddMinutes(m); break; }
+                mreza.Zatvor(z, !z.Fiksan);
                 foreach (LokNaZadatku l in z.Lokomotive) { gde[l.LokomotivaID] = z.DoID; slobodna[l.LokomotivaID] = z.SlobodnaOd(l.LokomotivaID); }
                 foreach (JobNaZadatku j in z.Poslovi.Where(q => z.Vrsta == VrstaZadatka.Prevoz)) { kola[j.Kljuc + "/" + j.Deo] = z.Dolazak; if (z.Krajnji) kola[j.Kljuc + "/kraj"] = z.Dolazak; }
                 gotovi.Add(z);

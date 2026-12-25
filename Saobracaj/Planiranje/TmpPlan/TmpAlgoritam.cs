@@ -522,11 +522,13 @@ namespace Saobracaj.Planiranje.TmpPlan
 
         private ZadatakPlana NovaRezi(StanjeLok l, PutVoza put, DateTime od)
         {
-            return new ZadatakPlana
+            var z = new ZadatakPlana
             {
                 Vrsta = VrstaZadatka.Rezi, OdID = put.OdID, DoID = put.DoID, Polazak = od, Dolazak = od.AddMinutes(put.Trajanje.Minuta), Km = put.Km, KmNajkrace = put.KmNajkrace,
                 ViaID = put.ViaID, Deonice = put.Deonice, Delovi = put.Delovi, Trajanje = put.Trajanje, Lokomotive = { new LokNaZadatku { LokomotivaID = l.L.ID, Uloga = UlogaLok.Vucna } }
             };
+            z.Zatvor(put.Zatvor);
+            return z;
         }
 
         private ZadatakPlana NoviPrevoz(StanjeT t, PutVoza put, decimal? dozvoljena, DateTime od, bool krajnji, StanjeLok a, StanjeLok b)
@@ -538,6 +540,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 Deonice = put.Deonice, Delovi = put.Delovi, Trajanje = put.Trajanje, Krajnji = krajnji, PauzaMin = krajnji ? p.PauzaMin : 0, KolaOd = t.Spreman, MasaT = t.T.Bruto, DozvoljenaT = dozvoljena,
                 DuzinaM = t.T.Duzina.HasValue ? t.T.Duzina + (a.L.Serija.DuzinaM ?? 0) + (b == null ? 0 : b.L.Serija.DuzinaM ?? 0) : null
             };
+            z.Zatvor(put.Zatvor);
             z.Lokomotive.Add(new LokNaZadatku { LokomotivaID = a.L.ID, Uloga = UlogaLok.Vucna });
             if (b != null) z.Lokomotive.Add(new LokNaZadatku { LokomotivaID = b.L.ID, Uloga = UlogaLok.Druga });
             z.Poslovi.Add(NaZadatku(x, t.T.Deo, t.T.Delova, t.T.BrojKola, t.T.Bruto));
@@ -1111,6 +1114,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             List<KeyValuePair<int, DateTime>> pr = voz.Prolasci();
             zadaci.Remove(voz);
             ZadatakPlana srednji = null;
+            var delovi = new List<ZadatakPlana>();
             foreach (Tuple<int, int> g in new[] { Tuple.Create(0, i), Tuple.Create(i, j), Tuple.Create(j, n) }.Where(q => q.Item2 > q.Item1))
             {
                 ZadatakPlana z = voz.Kopija();
@@ -1130,7 +1134,9 @@ namespace Saobracaj.Planiranje.TmpPlan
                 if (g.Item1 > 0) z.KolaOd = z.Polazak;
                 if (g.Item1 == i) srednji = z;
                 zadaci.Add(z);
+                delovi.Add(z);
             }
+            mreza.RazdeliZatvor(delovi.ToArray());
             return srednji;
         }
 
@@ -1367,6 +1373,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 }
                 a.Trajanje = new TrajanjeVoznje { Minuta = a.TrajanjeMin, Nivo = Math.Max(a.Trajanje.Nivo, b.Trajanje.Nivo), Uzoraka = a.Trajanje.Uzoraka + b.Trajanje.Uzoraka, Izbaceno = a.Trajanje.Izbaceno + b.Trajanje.Izbaceno, Opis = a.Trajanje.Opis + " + " + b.Trajanje.Opis };
                 a.DozvoljenaT = a.DozvoljenaT.HasValue && b.DozvoljenaT.HasValue ? Math.Min(a.DozvoljenaT.Value, b.DozvoljenaT.Value) : (decimal?)null;
+                TmpMreza.SpojiZatvor(a, b);
                 a.Krajnji = b.Krajnji;
                 a.PauzaMin = b.PauzaMin;
                 zadaci.Remove(b);

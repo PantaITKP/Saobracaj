@@ -135,7 +135,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             int lok = grupa[0].ID;
             var njene = new HashSet<int>(grupa.Select(g => g.ID));
             string iz = prvi ? "" : "Iz " + genitiv(x.OdID);
-            string kraj = " do " + genitiv(x.DoID) + (x.ViaID.HasValue ? " (Via " + naziv(x.ViaID.Value) + ")" : "") + Trajanje(x);
+            string kraj = " do " + genitiv(x.DoID) + (x.ViaID.HasValue ? " (Via " + naziv(x.ViaID.Value) + ")" : "") + Trajanje(x) + (x.ZatvorOpis == null ? "" : ", " + x.ZatvorOpis.Replace("; ", ", "));
             if (x.Vrsta == VrstaZadatka.Rezi) return (prvi ? "" : iz + " ") + "ide reži" + kraj;
             if (x.Uloga(lok) == UlogaLok.PreveziSe)
             {

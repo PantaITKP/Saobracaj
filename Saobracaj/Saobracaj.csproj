@@ -2329,6 +2329,7 @@
     <Compile Include="Planiranje\TmpPlan\TmpProvera.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpTekst.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpTrajanja.cs" />
+    <Compile Include="Planiranje\TmpPlan\TmpZatvori.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpVucnaMoc.cs" />
     <Compile Include="Planiranje\Podaci\TmpNajavaRepo.cs" />
     <Compile Include="Planiranje\Pravila\Turnusi.cs" />

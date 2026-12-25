@@ -31,6 +31,14 @@ namespace Saobracaj.Planiranje.Kontrole
         internal string Natpis, Opis;
     }
 
+    // Deonica zatvorena telegramom u periodu plana.
+    internal sealed class ZatvorPlanaNaMapi
+    {
+        internal int VezaID;
+        internal bool Ceo;
+        internal string Opis;
+    }
+
     internal sealed class ZnakNaMapi
     {
         internal double Lat, Lon;
@@ -48,7 +56,7 @@ namespace Saobracaj.Planiranje.Kontrole
     // Kontrola ne čita bazu; forma joj daje mrežu i delove koje treba nacrtati.
     internal sealed class KontrolaMapePlana : Panel
     {
-        internal const string BojaBezTrase = "#D7261E";
+        internal const string BojaBezTrase = "#D7261E", BojaZatvora = "#111111", BojaKoloseka = "#E08A00";
         private readonly WebBrowser web = new WebBrowser { Dock = DockStyle.Fill, ScriptErrorsSuppressed = true };
         private object[] crtez;
         private string istaknuto = "";
@@ -72,13 +80,14 @@ namespace Saobracaj.Planiranje.Kontrole
         }
 
         // natpisi: trase i ad hoc natpisi se vide i na malom zumu (kad je izabrana jedna lokomotiva ili posao).
-        internal void Crtaj(IEnumerable<DeoNaMapi> delovi, IEnumerable<ZnakNaMapi> znakovi, IEnumerable<LokNaMapi> lokomotive, bool natpisi, bool zumiraj)
+        internal void Crtaj(IEnumerable<DeoNaMapi> delovi, IEnumerable<ZnakNaMapi> znakovi, IEnumerable<LokNaMapi> lokomotive, IEnumerable<ZatvorPlanaNaMapi> zatvori, bool natpisi, bool zumiraj)
         {
             crtez = new object[]
             {
                 Json(delovi.Select(d => new { i = d.Indeks, v = d.Veze, b = d.BezTrase ? BojaBezTrase : d.Boja, r = d.Rezi ? 1 : 0, x = d.BezTrase ? 1 : 0, n = Tekst(d.Natpis), t = Tekst(d.Opis) })),
                 Json(znakovi.Select(z => new { a = z.Lat, o = z.Lon, k = z.Brojevi.Select(q => new { b = q.Key, n = q.Value }), t = Tekst(z.Opis) })),
                 Json(lokomotive.Select(l => new { a = l.Lat, o = l.Lon, n = Tekst(l.Naziv), b = l.Boja, t = Tekst(l.Opis) })),
+                Json(zatvori.Select(z => new { v = z.VezaID, c = z.Ceo ? 1 : 0, t = Tekst(z.Opis) })),
                 natpisi ? 1 : 0, zumiraj ? 1 : 0
             };
             istaknuto = "";
@@ -135,7 +144,7 @@ namespace Saobracaj.Planiranje.Kontrole
                 "var m=L.map('m',{preferCanvas:true,zoomSnap:0.5}).setView([44.2,20.9],7);" +
                 "L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'&copy; OpenStreetMap contributors',opacity:0.55}).addTo(m);" +
                 "var v=[" + v + "],l={},i;for(i=0;i<v.length;i++){l[v[i][0]]=v[i][2];L.polyline(v[i][2],{color:'#A79E9B',weight:1.5}).bindTooltip(v[i][1],{sticky:true}).addTo(m);}" +
-                "var put=L.layerGroup().addTo(m),izb=L.layerGroup().addTo(m),nat=L.layerGroup(),zna=L.layerGroup(),lok=L.layerGroup().addTo(m),uvek=0,delovi={};" +
+                "var zat=L.layerGroup().addTo(m),put=L.layerGroup().addTo(m),izb=L.layerGroup().addTo(m),nat=L.layerGroup(),zna=L.layerGroup(),lok=L.layerGroup().addTo(m),uvek=0,delovi={};" +
                 "function klik(k){return function(){window.external.Klik(k);};}" +
                 "function velicina(){m.invalidateSize();return 1;}" +
                 "function sloj(s,t){if(t&&!m.hasLayer(s))s.addTo(m);if(!t&&m.hasLayer(s))m.removeLayer(s);}function vidiNatpise(){sloj(nat,uvek||m.getZoom()>=9);sloj(zna,uvek||m.getZoom()>=8.5);}m.on('zoomend',vidiNatpise);" +
@@ -143,7 +152,7 @@ namespace Saobracaj.Planiranje.Kontrole
                 "function granice(vv,g){for(var j=0;j<vv.length;j++){var p=l[vv[j]];if(!p)continue;var b=L.latLngBounds(p);g=g?g.extend(b):b;}return g;}" +
                 // Kad su na mapi sve lokomotive, brojevi i trase se vide tek na većem zumu; izabrana lokomotiva ili posao ih pokazuje uvek.
                 // Više putovanja istom prugom: crtaju se od najdeblje ka najtanjoj, pa se vide sve boje.
-                "function crtaj(js,js2,js3,u,zum){put.clearLayers();izb.clearLayers();nat.clearLayers();zna.clearLayers();lok.clearLayers();uvek=u;delovi={};" +
+                "function crtaj(js,js2,js3,js4,u,zum){zat.clearLayers();put.clearLayers();izb.clearLayers();nat.clearLayers();zna.clearLayers();lok.clearLayers();uvek=u;delovi={};" +
                 "var a=JSON.parse(js),n={},red=[],g=null,j,k,d,isti={};" +
                 "for(j=0;j<a.length;j++){d=a[j];delovi[d.i]=d;for(k=0;k<d.v.length;k++){if(!l[d.v[k]])continue;n[d.v[k]]=(n[d.v[k]]||0)+1;red.push([d,d.v[k],n[d.v[k]]]);}g=granice(d.v,g);}" +
                 "for(j=0;j<red.length;j++)red[j][3]=Math.min(16,3+2.5*(n[red[j][1]]-red[j][2]));red.sort(function(x,y){return y[3]-x[3];});" +
@@ -153,6 +162,9 @@ namespace Saobracaj.Planiranje.Kontrole
                 "a=JSON.parse(js2);for(j=0;j<a.length;j++){d=a[j];var h='';for(k=0;k<d.k.length;k++)h+='<span style=\"background:'+d.k[k].b+'\">'+d.k[k].n+'</span>';" +
                 "L.marker([d.a,d.o],{icon:L.divIcon({className:'ikona',html:'<div class=\"br\">'+h+'</div>',iconSize:null,iconAnchor:[8,-6]}),zIndexOffset:400}).bindTooltip(d.t,{className:'opis',direction:'top'}).addTo(zna);}" +
                 "a=JSON.parse(js3);for(j=0;j<a.length;j++){d=a[j];L.marker([d.a,d.o],{icon:L.divIcon({className:'ikona',html:'<span class=\"lk\" style=\"border-color:'+d.b+';color:'+d.b+'\">'+d.n+'</span>',iconSize:null,iconAnchor:[0,26]}),zIndexOffset:600}).bindTooltip(d.t,{className:'opis'}).addTo(lok);}" +
+                // Zatvori se crtaju ispod putovanja, šire od njih, a znak na sredini deonice ostaje vidljiv.
+                "a=JSON.parse(js4);for(j=0;j<a.length;j++){d=a[j];if(!l[d.v])continue;var bz=d.c?'" + BojaZatvora + "':'" + BojaKoloseka + "';L.polyline(l[d.v],{color:bz,weight:13,opacity:0.45,lineCap:'butt'}).bindTooltip(d.t,{sticky:true,className:'opis'}).addTo(zat);" +
+                "L.circleMarker(sredina(l[d.v]),{radius:6,color:bz,weight:3,fillColor:'#FFFFFF',fillOpacity:1}).bindTooltip(d.t,{className:'opis'}).addTo(zat);}" +
                 "vidiNatpise();if(zum&&g)m.fitBounds(g.pad(0.12),{maxZoom:11});return 1;}" +
                 // Izabrano putovanje: svetla ivica ispod i puna debljina iznad ostalih.
                 "function istakni(ids,zum){izb.clearLayers();var t=(''+ids).split(','),g=null;for(var j=0;j<t.length;j++){var d=delovi[t[j]];if(!d)continue;g=granice(d.v,g);for(var k=0;k<d.v.length;k++){var p=l[d.v[k]];if(!p)continue;" +

@@ -17,7 +17,6 @@ namespace Saobracaj.Planiranje.TmpPlan
         {
             var l = new List<ProblemPlana>();
             var veze = u.Kontekst.Veze.ToDictionary(v => v.ID);
-            var zatvori = u.Kontekst.Telegrami.Where(Ruta.JeZatvor).ToList();
             Action<ZadatakPlana, int?, string, string> kr = (z, lok, razlog, opis) => l.Add(new ProblemPlana
             {
                 Vrsta = VrstaProblema.Krsenje, Razlog = razlog, ZadatakRB = z == null ? (int?)null : z.RB, LokomotivaID = lok ?? (z == null ? null : z.Vucna),
@@ -65,16 +64,23 @@ namespace Saobracaj.Planiranje.TmpPlan
                     if (d != null) kr(z, x.ID, "osovinsko opterećenje", x.Oznaka + " ima " + x.Serija.MasaPoOsovini.Value.ToString("0.##") + " t po osovini, više od dozvoljenog na " + st(d.OdID) + " – " + st(d.DoID) + ".");
                 }
                 decimal ukupno = z.Deonice.Sum(d => d.Km), km = 0;
+                var suprotni = new HashSet<int>();
                 foreach (DeonicaRute d in z.Deonice)
                 {
                     DateTime a = z.Polazak.AddMinutes(ukupno == 0 ? 0 : (z.Dolazak - z.Polazak).TotalMinutes * (double)(km / ukupno));
                     km += d.Km;
                     DateTime b = z.Polazak.AddMinutes(ukupno == 0 ? 0 : (z.Dolazak - z.Polazak).TotalMinutes * (double)(km / ukupno));
-                    TelegramOP t = zatvori.FirstOrDefault(q => Ruta.Pokriva(u.Kontekst, q, d) && Ruta.JeAktivan(q, a, b));
+                    List<TelegramOP> aktivni = u.Kontekst.Telegrami.Where(q => Aktivan(q, a, b)).ToList();
+                    foreach (TelegramOP q in aktivni.Where(q => Zatvor(q, d, veze[d.VezaID], u) == 1)) suprotni.Add(q.ID);
+                    TelegramOP t = aktivni.FirstOrDefault(q => Zatvor(q, d, veze[d.VezaID], u) == 2);
                     if (t == null) continue;
                     kr(z, null, "zatvor pruge", "Telegram " + t.Broj + ": " + st(d.OdID) + " – " + st(d.DoID) + " je zatvorena u vreme prolaska (" + a.ToString("dd.MM. HH:mm") + ").");
                     break;
                 }
+                // Dodatak je jednom po telegramu: ne traži se ponovo na nastavku iste vožnje.
+                foreach (ZadatakPlana x in plan.Zadaci.Where(q => q != z && q.Vrsta == z.Vrsta && q.Dolazak <= z.Polazak && q.DoID == z.OdID && (z.Polazak - q.Dolazak).TotalHours <= 3 && (z.Vrsta == "PREVOZ" ? q.Poslovi.Any(j => z.Poslovi.Any(w => w.JobID == j.JobID && w.Grupa == j.Grupa && w.Deo == j.Deo)) : false)))
+                    foreach (DeonicaRute d in x.Deonice) suprotni.RemoveWhere(id => Zatvor(u.Kontekst.Telegrami.First(q => q.ID == id), d, veze[d.VezaID], u) == 1);
+                if (z.ZatvorMin < suprotni.Count * u.Parametri.ZatvorKolosekaMin) kr(z, null, "zatvoren kolosek", "Voz prolazi pored zatvorenog suprotnog koloseka (telegram " + string.Join(", ", u.Kontekst.Telegrami.Where(q => suprotni.Contains(q.ID)).Select(q => q.Broj)) + "), a dodatak od " + u.Parametri.ZatvorKolosekaMin + " min nije uračunat.");
                 if (z.Vrsta != "PREVOZ") continue;
                 decimal masa = z.Poslovi.Sum(j => j.BrutoT ?? 0) + sve.Except(vucne).Sum(x => x.Serija == null ? 0 : x.Serija.MasaT ?? 0);
                 bool provereno = vucne.Count > 0 && vucne.All(x => x.Serija != null && x.Serija.Tablica.Count > 0);
@@ -270,6 +276,71 @@ namespace Saobracaj.Planiranje.TmpPlan
                 red = b.Where(x => x.UsponPromil == naj).ToList();
             }
             return red.Select(x => x.BrzinaKmh.Value).ToList();
+        }
+
+        // Telegram koji utiče na vozove, a plan ga ne uzima u obzir: nov, izmenjen ili povučen posle pravljenja plana.
+        internal sealed class UticajTelegrama
+        {
+            internal string Broj;
+            internal bool Povucen;
+            internal List<ZadatakPlana> Zadaci = new List<ZadatakPlana>();
+        }
+
+        internal static List<UticajTelegrama> Telegrami(PlanTmp plan, UlazPlana u, IList<TelegramOP> sada, DateTime od)
+        {
+            var l = new List<UticajTelegrama>();
+            Dictionary<int, VezaMreze> veze = u.Kontekst.Veze.ToDictionary(v => v.ID);
+            var vec = new HashSet<int>(plan.Problemi.Where(x => x.Vrsta == VrstaProblema.Krsenje && x.Razlog == "zatvor pruge" && x.ZadatakRB.HasValue).Select(x => x.ZadatakRB.Value));
+            List<ZadatakPlana> vozovi = plan.Zadaci.Where(z => (z.Vrsta == "PREVOZ" || z.Vrsta == "REZI") && z.OdID != z.DoID && z.Dolazak > od && !vec.Contains(z.RB)).ToList();
+            foreach (TelegramOP t in sada)
+            {
+                var x = new UticajTelegrama { Broj = (t.Broj ?? "").Trim() };
+                string oznaka = "(telegram " + x.Broj + ",";
+                foreach (ZadatakPlana z in vozovi)
+                {
+                    List<KeyValuePair<int, DateTime>> p = z.Prolasci();
+                    for (int i = 0; i < z.Deonice.Count; i++)
+                    {
+                        if (p[i + 1].Value <= od || !Aktivan(t, p[i].Value, p[i + 1].Value)) continue;
+                        int utice = Zatvor(t, z.Deonice[i], veze[z.Deonice[i].VezaID], u);
+                        if (utice == 0 || (utice == 1 && (z.ZatvorOpis ?? "").Contains(oznaka))) continue;
+                        x.Zadaci.Add(z);
+                        break;
+                    }
+                }
+                if (x.Zadaci.Count > 0) l.Add(x);
+            }
+            var brojevi = new HashSet<string>(sada.Select(t => (t.Broj ?? "").Trim()));
+            foreach (var g in vozovi.Where(z => z.Polazak > od && z.ZatvorOpis != null).SelectMany(z => System.Text.RegularExpressions.Regex.Matches(z.ZatvorOpis, @"\(telegram ([^,]*),").Cast<System.Text.RegularExpressions.Match>().Select(m => new { z, Broj = m.Groups[1].Value })).Where(q => !brojevi.Contains(q.Broj)).GroupBy(q => q.Broj))
+                l.Add(new UticajTelegrama { Broj = g.Key, Povucen = true, Zadaci = g.Select(q => q.z).Distinct().ToList() });
+            return l;
+        }
+
+        // Granica zatvora je na minut, a prolazak na sekundu.
+        private static bool Aktivan(TelegramOP t, DateTime a, DateTime b) { return b > a.AddMinutes(1) ? Ruta.JeAktivan(t, a.AddSeconds(30), b.AddSeconds(-30)) : Ruta.JeAktivan(t, a, b); }
+
+        // Telegram na deonici u smeru vožnje: 2 = zatvorena, 1 = prolazi se uz dodatak, 0 = ne utiče na vožnju.
+        private static int Zatvor(TelegramOP t, DeonicaRute d, VezaMreze v, UlazPlana u)
+        {
+            PlanKontekst k = u.Kontekst;
+            string kol = (t.Kolosek ?? "").ToLowerInvariant().Trim(' ', '.');
+            bool levi = kol.Contains("lev"), desni = kol.Contains("desn"), zatvor = t.Vrsta == "ZATVOR", ceo = kol.StartsWith("svi") || kol.StartsWith("oba") || kol.Contains("prug") || (levi && desni);
+            if (kol.StartsWith("skr") || (kol.Length == 0 && !zatvor && (t.Napomena ?? "").IndexOf("zatvor", StringComparison.OrdinalIgnoreCase) < 0)) return 0;
+            if (t.OdID.HasValue && t.OdID == t.DoID) return ceo && (d.OdID == t.OdID || d.DoID == t.OdID) ? 2 : 0;
+            if (!Ruta.Pokriva(k, t, d)) return 0;
+            if (ceo) return 2;
+            bool? dva = v.Dvokolosecna;
+            if (!dva.HasValue)
+            {
+                var susedne = k.Veze.Where(q => q.PrugaID.HasValue && q.PrugaID == v.PrugaID && q.Dvokolosecna.HasValue && new[] { v.A, v.B }.Any(s => s == q.A || s == q.B)).Select(q => q.Dvokolosecna.Value).ToList();
+                if (susedne.Count > 0 && susedne.All(q => q == susedne[0])) dva = susedne[0];
+            }
+            if (dva == false) return 2;
+            if (dva == null || (!levi && !desni) || !d.PrugaID.HasValue) return 1;
+            int? x = k.RBNaPruzi(d.PrugaID.Value, d.OdID), y = k.RBNaPruzi(d.PrugaID.Value, d.DoID);
+            if (!x.HasValue || !y.HasValue || x == y) return 1;
+            bool vozimDesnim = u.Parametri.DesniKolosekRast ? y > x : y < x;
+            return vozimDesnim == desni ? 2 : 1;
         }
     }
 }

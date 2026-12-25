@@ -82,6 +82,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             z.Krajnji = false;
             z.PauzaMin = 0;
             Deo(z, mreza, sve, 0, i, t);
+            mreza.RazdeliZatvor(z, b);
             plan.Zadaci.Add(b);
             return b;
         }
@@ -99,6 +100,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                     List<DeonicaRute> sve = a.Deonice.Concat(b.Deonice).ToList();
                     a.DoID = b.DoID;
                     a.Dolazak = a.Polazak.AddMinutes(min);
+                    TmpMreza.SpojiZatvor(a, b);
                     a.Krajnji = b.Krajnji;
                     a.PauzaMin = b.PauzaMin;
                     Deo(a, mreza, sve, 0, sve.Count, a.Trajanje);

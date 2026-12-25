@@ -67,6 +67,8 @@ namespace Saobracaj.Planiranje.Forme
         private void Prikazi(PlanTmp p)
         {
             plan = p;
+            trakaTelegrama.Visible = false;
+            { var _ = ProveriTelegrame(); }
             if (p != null) PostaviPeriod(Math.Round(p.PeriodH));
             if (p != null) redniLok = p.Lokomotive.OrderBy(l => l.Oznaka, StringComparer.Ordinal).Select((l, i) => new { l.ID, i }).ToDictionary(x => x.ID, x => x.i);
             if (IzabranZadatak == null) izabranRB = null;
@@ -84,7 +86,7 @@ namespace Saobracaj.Planiranje.Forme
             if (plan == null) { lblStanje.Text = ulaz == null ? "" : "Poslova: " + ulaz.Prevozi.Count + ". Plan nije napravljen – kliknuti „Napravi plan“."; return; }
             MerePlana m = plan.Mere;
             lblStanje.Text = "v" + plan.Verzija + " " + (plan.Potvrdjen ? "potvrdio " + plan.Potvrdio + " " + plan.Potvrdjeno.Value.ToString("dd.MM. HH:mm") : "nacrt, " + plan.Kreirao) + " · " + plan.Od.ToString("dd.MM. HH:mm") + " – " + plan.Do.ToString("dd.MM. HH:mm")
-                + " · isplanirano " + m.Isplanirano + " od " + m.Prevoza + " · reži " + m.ReziKm.ToString("N0") + " km, vozovi " + m.VozKm.ToString("N0") + " km · kašnjenje " + m.KasnjenjeH.ToString("N0") + " h · lokomotiva " + m.Lokomotiva
+                + " · isplanirano " + m.Isplanirano + " od " + m.Prevoza + ", čeka mašinovođu " + m.CekaMasinovodju + ", nije u planu " + Math.Max(0, m.Prevoza - m.Isplanirano - m.CekaMasinovodju) + " · smena posade " + m.Smenjivanja + " · reži " + m.ReziKm.ToString("N0") + " km, vozovi " + m.VozKm.ToString("N0") + " km · kašnjenje " + m.KasnjenjeH.ToString("N0") + " h · lokomotiva " + m.Lokomotiva
                 + " · nepopunjenih mesta " + m.Nepopunjeno + " · račun " + m.RacunS.ToString("0") + " s";
             savet.SetToolTip(lblStanje, lblStanje.Text + (ulaz.Napomene.Count > 0 ? "\n" + string.Join("\n", ulaz.Napomene) : ""));
         }

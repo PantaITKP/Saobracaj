@@ -102,6 +102,14 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal decimal ObilazakUmestoReziKm { get { return V("OBILAZAK_UMESTO_REZI_KM", 30); } }
         internal int PrimopredajaMin { get { return (int)V("PRIMOPREDAJA_MIN", 10); } }
         internal double TezinaSatBezMasinovodje { get { return (double)V("TEZINA_SAT_BEZ_MASINOVODJE", 30); } }
+        // Dorada v3 (OP_952).
+        internal bool DesniKolosekRast { get { return V("DESNI_KOLOSEK_RAST_STACIONAZE", 1) != 0; } }
+        internal int ZatvorKolosekaMin { get { return (int)V("ZATVOR_KOLOSEKA_DODATAK_MIN", 15); } }
+        internal decimal SpojBezZnanjaKm { get { return V("SPOJ_BEZ_ZNANJA_KM", 25); } }
+        internal int StajanjeKolaMin { get { return (int)V("STAJANJE_KOLA_BEZ_ETD_MIN", 180); } }
+        internal double TezinaDizelPodMrezom { get { return (double)V("TEZINA_DIZEL_POD_MREZOM_KM", 0.5m); } }
+        internal double TezinaSmenjivanje { get { return (double)V("TEZINA_SMENJIVANJE", 5); } }
+        internal double MinVoznjaPrelazH { get { return (double)V("MIN_VOZNJA_PRELAZ_H", 2); } }
         internal double TezinaPrelazSmene { get { return (double)V("TEZINA_PRELAZ_SMENE", 20); } }
     }
 
@@ -294,9 +302,18 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal List<DeoPuta> Delovi = new List<DeoPuta>();
         internal TrajanjeVoznje Trajanje;
         internal OsnovaTrajanja Osnova;
+        internal UticajZatvora Zatvor;      // samo na putu koji je zbog telegrama promenjen, pomeren ili produžen
 
         internal IEnumerable<int> Mesta { get { return new[] { OdID }.Concat(Deonice.Select(d => d.DoID)); } }
         internal PutVoza SaTrajanjem(TrajanjeVoznje t) { var p = (PutVoza)MemberwiseClone(); p.Trajanje = t; return p; }
+    }
+
+    // Šta su telegrami o zatvoru promenili na jednoj vožnji.
+    internal sealed class UticajZatvora
+    {
+        internal int DodatakMin;            // uračunat u trajanje, jednom po telegramu
+        internal string Opis = "";          // delovi odvojeni sa „; “
+        internal HashSet<int> Telegrami = new HashSet<int>();   // za koje je dodatak uračunat na ovoj vožnji ili ranijem delu istog voza
     }
 
     internal sealed class LokNaZadatku
@@ -350,6 +367,11 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal bool Nastavak;
         // Kola nisu spremna pre ovog vremena.
         internal DateTime? KolaOd;
+        // Dodatak zbog zatvorenog koloseka (uračunat u trajanje) i opis obilaska, pomeranja ili dodatka.
+        internal int ZatvorMin;
+        internal string ZatvorOpis;
+        internal HashSet<int> ZatvorTelegrami;
+        internal void Zatvor(UticajZatvora z) { ZatvorMin = z == null ? 0 : z.DodatakMin; ZatvorOpis = z == null || z.Opis.Length == 0 ? null : z.Opis; ZatvorTelegrami = z == null ? null : z.Telegrami; }
         internal List<string> Upozorenja = new List<string>();
         internal List<LokNaZadatku> Lokomotive = new List<LokNaZadatku>();
         internal List<JobNaZadatku> Poslovi = new List<JobNaZadatku>();
@@ -474,11 +496,26 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal int Lokomotiva;
         internal int Nepopunjeno;
         internal int BezMasinovodje;
+        internal int CekaMasinovodju;       // voz ima lokomotivu, a nema ko da ga vozi na celom putu
+        internal int Smenjivanja;           // koliko puta mašinovođa preuzima lokomotivu od drugog
         internal double RacunS;
         internal int Iteracija;
         internal double Ocena;
 
         internal MerePlana Kopija() { return (MerePlana)MemberwiseClone(); }
+    }
+
+    // Deo puta (najviše SPOJ_BEZ_ZNANJA_KM) koji mašinovođa vozi bez položenog znanja pruge.
+    internal sealed class SpojPlana
+    {
+        internal int ZadatakRB;
+        internal int? LokomotivaID;
+        internal int DeSifra;
+        internal string Osoba;
+        internal int? PrugaID;
+        internal int OdID, DoID;
+        internal decimal Km;
+        internal SpojPlana Kopija() { return (SpojPlana)MemberwiseClone(); }
     }
 
     // Jedna verzija plana u memoriji (nova ili pročitana iz baze).
@@ -500,6 +537,7 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal List<ZadatakPlana> Zadaci = new List<ZadatakPlana>();
         internal List<MestoOsoblja> Osoblje = new List<MestoOsoblja>();
         internal List<ProblemPlana> Problemi = new List<ProblemPlana>();
+        internal List<SpojPlana> Spojevi = new List<SpojPlana>();
         internal MerePlana Mere = new MerePlana();
         internal bool Potvrdjen { get { return Status == "POTVRDJEN"; } }
 
@@ -516,6 +554,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             p.Zadaci = Zadaci.Select(z => z.Kopija()).ToList();
             p.Osoblje = Osoblje.Select(o => o.Kopija()).ToList();
             p.Problemi = new List<ProblemPlana>(Problemi);
+            p.Spojevi = Spojevi.Select(x => x.Kopija()).ToList();
             p.Mere = Mere.Kopija();
             return p;
         }

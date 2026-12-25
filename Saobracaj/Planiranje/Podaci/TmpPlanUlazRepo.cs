@@ -68,6 +68,22 @@ namespace Saobracaj.Planiranje.Podaci
             return u;
         }
 
+        // Samo telegrami, za proveru na otvorenoj formi; isti izbor kao u PlanRepo.
+        internal static List<TelegramOP> Telegrami(DateTime od, DateTime doV)
+        {
+            const string sql = "SELECT t.TelegramID, t.BrojTelegrama, t.Vrsta, t.Kolosek, t.VaziOd, t.VaziDo, t.TrajeOd, t.TrajeDo, t.Napomena, " +
+                "(SELECT TOP 1 p.ID FROM planiranje.OP_Pruga p JOIN planiranje.OP_RegistarVerzija v ON v.ID = p.RegistarVerzijaID WHERE p.IzvorniID = t.IzvornaPrugaID AND v.Status = N'VAZECA' ORDER BY p.ID) AS PrugaID, " +
+                "(SELECT TOP 1 COALESCE(s.DuplikatOd, s.ID) FROM planiranje.OP_Stanice s WHERE s.IzvorniID = t.IzvornaStanicaOdID ORDER BY s.ID) AS OdID, " +
+                "(SELECT TOP 1 COALESCE(s.DuplikatOd, s.ID) FROM planiranje.OP_Stanice s WHERE s.IzvorniID = t.IzvornaStanicaDoID ORDER BY s.ID) AS DoID " +
+                "FROM planiranje.OP_vTelegram t WHERE t.Aktivan = 1 AND t.VaziOd <= @do AND (t.VaziDo IS NULL OR t.VaziDo >= @od)";
+            using (SqlConnection c = Db.Open())
+                return Db.Table(c, null, sql, "@od", od, "@do", doV).Rows.Cast<DataRow>().Select(r => new TelegramOP
+                {
+                    ID = Convert.ToInt32(r["TelegramID"]), Broj = Txt(r, "BrojTelegrama"), PrugaID = PlanRepo.Ceo(r, "PrugaID"), OdID = PlanRepo.Ceo(r, "OdID"), DoID = PlanRepo.Ceo(r, "DoID"), Vrsta = Txt(r, "Vrsta"), Kolosek = Txt(r, "Kolosek"),
+                    VaziOd = Convert.ToDateTime(r["VaziOd"]), VaziDo = PlanRepo.Dat(r, "VaziDo"), TrajeOd = r.IsNull("TrajeOd") ? (TimeSpan?)null : (TimeSpan)r["TrajeOd"], TrajeDo = r.IsNull("TrajeDo") ? (TimeSpan?)null : (TimeSpan)r["TrajeDo"], Napomena = Txt(r, "Napomena")
+                }).ToList();
+        }
+
         // ---------- poslovi ----------
 
         internal static List<PosaoTmp> Poslovi(SqlConnection c, DateTime od, DateTime doV)

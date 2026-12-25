@@ -75,7 +75,8 @@ namespace Saobracaj.Planiranje.Forme
             Kolona(tabPutovanja, "Km", "Km", 44);
             podelaMape = Podela(Orientation.Vertical);
             podelaMape.Panel1.Controls.Add(Odeljak("Mapa plana", Sa(Traka(new Label { Text = "Lokomotiva" }, cboMapaLok, new Label { Text = "Posao" }, cboMapaPosao),
-                Znacenje(Theme.TekstSporedni, "puna linija: voz"), Znacenje(Theme.TekstSporedni, "isprekidana: reži"), Znacenje(ColorTranslator.FromHtml(KontrolaMapePlana.BojaBezTrase), "nedostaje trasa")), mapa));
+                Znacenje(Theme.TekstSporedni, "puna linija: voz"), Znacenje(Theme.TekstSporedni, "isprekidana: reži"), Znacenje(ColorTranslator.FromHtml(KontrolaMapePlana.BojaBezTrase), "nedostaje trasa"),
+                Znacenje(ColorTranslator.FromHtml(KontrolaMapePlana.BojaZatvora), "zatvorena pruga"), Znacenje(ColorTranslator.FromHtml(KontrolaMapePlana.BojaKoloseka), "zatvoren kolosek")), mapa));
             podelaMape.Panel2.Controls.Add(Odeljak("Putovanja", Traka(Dugme("Kopiraj ad hoc zahteve", KopirajAdHoc)), tabPutovanja));
             stranaMapa.Controls.Add(podelaMape);
             podelaMape.SizeChanged += (s, e) => Postavi(podelaMape, podelaMape.Width - Math.Max(Theme.Dp(580), podelaMape.Width * 34 / 100));
@@ -260,8 +261,17 @@ namespace Saobracaj.Planiranje.Forme
                 loks.Add(new LokNaMapi { Lat = k[0], Lon = k[1], Naziv = l.Count > 2 ? l[0].Oznaka + " +" + (l.Count - 1) : string.Join(", ", l.Select(x => x.Oznaka)), Boja = BojeLokomotiva.Html(RedniLok(l[0].ID)),
                     Opis = "Trenutna pozicija: " + Naziv(g.Key) + "\n" + string.Join("\n", l.Select(x => x.Oznaka + ": " + x.OpisPozicije())) });
             }
-            mapa.Crtaj(delovi, znakovi, loks, lok != null || posao != null, zumiraj);
+            // Više telegrama na istoj deonici: jedan znak, a ceo zatvor je jači.
+            var zatvori = plan == null || planer == null ? new List<ZatvorPlanaNaMapi>() : planer.Mreza.Zatvori.UPeriodu(plan.Od, plan.Do).GroupBy(z => z.VezaID).Select(g => new ZatvorPlanaNaMapi { VezaID = g.Key, Ceo = g.Any(z => z.Ceo),
+                Opis = NazivVeze(g.Key) + "\n" + string.Join("\n", g.Select(z => z.Opis).Distinct()) }).ToList();
+            mapa.Crtaj(delovi, znakovi, loks, zatvori, lok != null || posao != null, zumiraj);
             OznaciPutovanje(izabranRB, false);
+        }
+
+        private string NazivVeze(int veza)
+        {
+            VezaMreze v = ulaz.Kontekst.Veze.FirstOrDefault(x => x.ID == veza);
+            return v == null ? "" : Naziv(v.A) + " – " + Naziv(v.B);
         }
 
         private void IzaberiPutovanje(int i, bool zumiraj)
