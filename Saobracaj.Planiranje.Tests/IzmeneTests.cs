@@ -120,6 +120,7 @@ namespace Saobracaj.Planiranje.Tests
             Assert.AreEqual(IzvorOsobe.Rucno, m.Izvor);
             UnosZadatka d = TmpIzmene.Unos(Svet.Vozovi(p, 2).Single());
             d.MasinovodjaID = 2;
+            d.Polazak = p.Zadatak(n.RB).Polazak;
             StringAssert.Contains(i.Upisi(p, d).Greska, "u to vreme na drugom zadatku");
 
             // Ručno izabran mašinovođa ostaje i u novoj verziji plana.

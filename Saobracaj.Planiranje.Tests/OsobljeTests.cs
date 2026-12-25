@@ -29,6 +29,17 @@ namespace Saobracaj.Planiranje.Tests
 
         private static MestoOsoblja Prvi(Svet w) { return Posada(w.Plan())[0]; }
 
+        // Dorada v3: voz bez mašinovođe na celom putu ne ide u plan, nego u „Čeka mašinovođu“, sa razlogom.
+        private static string Ceka(PlanTmp p, int posao = 1)
+        {
+            Assert.AreEqual(0, Svet.Vozovi(p, posao).Count, Svet.Opis(p));
+            ProblemPlana x = p.Problemi.Single(q => q.Vrsta == VrstaProblema.Neisplaniran && q.JobID == posao);
+            Assert.AreEqual(RazlogNeisplaniranog.CekaMasinovodju, x.Razlog, x.Opis);
+            Assert.AreEqual(100, x.LokomotivaID);
+            Assert.AreEqual("", Svet.Krsenja(p));
+            return x.Opis;
+        }
+
         [TestMethod]
         public void Korak1_redovni_iz_najblize_OJ()
         {
@@ -93,11 +104,10 @@ namespace Saobracaj.Planiranje.Tests
             w.Masinovodja(14, 14);          // 120 km
             w.Osoblje().Kontekst.Odsustva.Add(new OdsustvoOsobe { DeSifra = 13, Vrsta = "GO", Od = Svet.Sada.Date, Do = Svet.Sada.Date });
             PlanTmp p = w.Plan();
-            MestoOsoblja m = Posada(p)[0];
-            Assert.IsTrue(m.Nedostaje);
-            Assert.AreEqual("3 u krugu od 100 km: 2 ne znaju prugu, 1 odsutan", m.Razlog);
-            Assert.IsTrue(p.Problemi.Any(x => x.Vrsta == VrstaProblema.Osoblje && x.Razlog == "NEDOSTAJE mašinovođa"));
-            Assert.AreEqual(1, p.Mere.BezMasinovodje);
+            Assert.AreEqual("Predložena lokomotiva 100 (st. S1, slobodna od 21.12. 08:00). Kola su spremna od 21.12. 08:00. Nema mašinovođe od st. S1 u 21.12. 08:00: 3 u krugu od 100 km: 2 ne znaju prugu, 1 odsutan.", Ceka(p));
+            Assert.AreEqual(0, p.Mere.Isplanirano);
+            Assert.AreEqual(1, p.Mere.CekaMasinovodju);
+            Assert.AreEqual(0, p.Mere.Nepopunjeno);
         }
 
         [TestMethod]
@@ -105,14 +115,12 @@ namespace Saobracaj.Planiranje.Tests
         {
             Svet w = Mreza();
             w.Masinovodja(10, 1, bezSerije: 1);
-            Assert.IsTrue(Prvi(w).Nedostaje);
+            StringAssert.Contains(Ceka(w.Plan()), "ne zna seriju");
             w = Mreza();
             RadnikTmp r = w.Masinovodja(10, 1, bezPruge: 1);
             // Zna prugu samo od 1 do 3, a voz ide do 4.
             w.Osoblje().Kontekst.Kvalifikacije.Add(new KvalifikacijaOsobe { DeSifra = 10, Vrsta = "PRUGA", PrugaID = 1, OdStanicaID = 1, DoStanicaID = 3 });
-            PlanTmp q = w.Plan();
-            Assert.AreEqual(3, Posada(q)[0].StanicaDoID);           // vozi dokle zna, a dalje fali
-            Assert.IsTrue(Posada(q)[1].Nedostaje);
+            StringAssert.Contains(Ceka(w.Plan()), "Nema mašinovođe od st. S3");
             w.Osoblje().Kontekst.Kvalifikacije.Last().DoStanicaID = 4;
             Assert.AreEqual(10, Prvi(w).DeSifra);
         }
@@ -123,16 +131,16 @@ namespace Saobracaj.Planiranje.Tests
             Svet w = Mreza();
             w.Masinovodja(10, 1);
             w.Osoblje().Kontekst.Odsustva.Add(new OdsustvoOsobe { DeSifra = 10, Vrsta = "BO", Od = Svet.Sada.Date.AddDays(-1), Do = Svet.Sada.Date.AddDays(1) });
-            Assert.IsTrue(Prvi(w).Nedostaje);
+            StringAssert.Contains(Ceka(w.Plan()), "1 odsutan");
             w = Mreza();
             w.Masinovodja(10, 1).Osoba.LekarskiDo = Svet.Sada.Date.AddDays(-1);
-            Assert.IsTrue(Prvi(w).Nedostaje);
+            StringAssert.Contains(Ceka(w.Plan()), "lekarskog");
             // Na poziv, a radio je 10 h i završio pre 2 h.
             w = Mreza();
             RadnikTmp r = w.Masinovodja(10, 1, "NA_POZIV");
             r.SatiU24h = 8; r.MinOdmorH = 12;
             w.Osoblje().Prijave.Add(new PrijavaSmene { DeSifra = 10, Prijava = Svet.Sada.AddHours(-12), Odjava = Svet.Sada.AddHours(-2) });
-            StringAssert.Contains(Prvi(w).Razlog, "nema odmor");
+            StringAssert.Contains(Ceka(w.Plan()), "nema odmor");
         }
 
         [TestMethod]
@@ -179,20 +187,14 @@ namespace Saobracaj.Planiranje.Tests
         [TestMethod]
         public void Smena_posade_usred_puta_bez_zamene()
         {
-            PlanTmp p = Istice(5).Plan();
-            List<MestoOsoblja> m = Posada(p);
-            Assert.AreEqual(2, m.Count, Svet.Opis(p));
-            Assert.IsTrue(m[1].Nedostaje);
-            Assert.AreEqual(4, m[1].StanicaOdID);
-            Assert.AreEqual(Svet.Sada.AddHours(4.5).AddMinutes(10), m[1].Od);
-            Assert.AreEqual(m[0].RB, m[1].MenjaRB);
-            Assert.IsTrue(p.Problemi.Any(x => x.Vrsta == VrstaProblema.Osoblje && x.Opis.StartsWith("St. S4 u 21.12. 12:40")));
+            StringAssert.Contains(Ceka(Istice(5).Plan()), "Nema mašinovođe od st. S4 u 21.12. 12:30");
         }
 
         [TestMethod]
         public void Smena_posade_ne_u_stanici_gde_voz_ne_staje()
         {
             Svet w = Istice(5);
+            w.Masinovodja(20, 11, "NA_POZIV", bezPruge: 2);
             w.U.MestaSmene = new HashSet<int> { 1, 2, 3, 5 };
             Assert.AreEqual(3, Posada(w.Plan())[1].StanicaOdID);
         }
@@ -202,7 +204,7 @@ namespace Saobracaj.Planiranje.Tests
         {
             Svet w = Istice(5);
             w.Masinovodja(20, 4, "NA_POZIV", bezPruge: 1);
-            Assert.IsTrue(Posada(w.Plan())[1].Nedostaje);
+            StringAssert.Contains(Ceka(w.Plan()), "ne zna prugu");
             w = Istice(5);
             w.Masinovodja(20, 4, "NA_POZIV", bezPruge: 1);
             w.Osoblje().Kontekst.Kvalifikacije.Add(new KvalifikacijaOsobe { DeSifra = 20, Vrsta = "PRUGA", PrugaID = 1, OdStanicaID = 4, DoStanicaID = 5 });
@@ -442,6 +444,7 @@ namespace Saobracaj.Planiranje.Tests
                 o.Pravila.Pravila.Add(new PraviloMesta { VrstaTaska = v, Uloga = PonudaOsoblja.UlogaVozovodja, RB = 2 });
                 o.Pravila.Pravila.Add(new PraviloMesta { VrstaTaska = v, Uloga = PonudaOsoblja.UlogaPredaja, Termin = RadnaMestaTaska.PosleDolaska, TrajanjeMin = 60, RB = 3 });
             }
+            w.Masinovodja(10, 1); w.Masinovodja(11, 3);
             RadnikTmp r = w.Masinovodja(30, 4); r.Osoba.Masinovodja = false; r.Osoba.Vozovodja = r.Osoba.Pregledac = true;
             TmpPlaner pl = w.Planer();
             PlanTmp p = pl.Napravi();
@@ -451,7 +454,7 @@ namespace Saobracaj.Planiranje.Tests
             kratak.Polazak = Svet.Sada.AddMinutes(100); kratak.Dolazak = Svet.Sada.AddMinutes(170); kratak.PauzaMin = 30;
             o.Kontekst.Odsustva.Clear();
             r.Od = Svet.Sada.AddMinutes(30);
-            new TmpOsoblje(w.U, pl.Mreza).Dodeli(p);
+            new TmpOsoblje(w.U, pl.Mreza, new TmpLjudi(w.U, pl.Mreza)).Dodeli(p);
             MestoOsoblja vozi = p.Osoblje.Single(m => m.DeSifra == 30 && m.Uloga == PonudaOsoblja.UlogaVozovodja), pregled = p.Osoblje.First(m => m.DeSifra == 30 && m.Uloga == PonudaOsoblja.UlogaPredaja);
             Assert.AreEqual(kratak.RB, vozi.ZadatakRB);
             Assert.AreEqual(dug.Dolazak, pregled.Od);
@@ -470,6 +473,7 @@ namespace Saobracaj.Planiranje.Tests
                 o.Pravila.Pravila.Add(new PraviloMesta { VrstaTaska = v, Uloga = PonudaOsoblja.UlogaPrijem, Termin = RadnaMestaTaska.PrePolaska, TrajanjeMin = 60, RB = 2 });
                 o.Pravila.Pravila.Add(new PraviloMesta { VrstaTaska = v, Uloga = PonudaOsoblja.UlogaPredaja, Termin = RadnaMestaTaska.PosleDolaska, TrajanjeMin = 60, RB = 3 });
             }
+            w.Masinovodja(10, 1); w.Masinovodja(11, 3);
             RadnikTmp r = w.Masinovodja(30, 4, "DEZURSTVO"); r.Osoba.Masinovodja = false; r.Osoba.Pregledac = true;
             r.Od = Svet.Sada.AddMinutes(20);
             TmpPlaner pl = w.Planer();
@@ -477,7 +481,7 @@ namespace Saobracaj.Planiranje.Tests
             ZadatakPlana dug = Svet.Vozovi(p, 1)[0], kratak = Svet.Vozovi(p, 2)[0];
             dug.Polazak = Svet.Sada; dug.Dolazak = Svet.Sada.AddHours(dolazakH);
             kratak.Polazak = Svet.Sada.AddMinutes(120); kratak.Dolazak = Svet.Sada.AddMinutes(180);     // prijem u S3 u 09:00, iz OJ stiže u 08:56
-            new TmpOsoblje(w.U, pl.Mreza).Dodeli(p);
+            new TmpOsoblje(w.U, pl.Mreza, new TmpLjudi(w.U, pl.Mreza)).Dodeli(p);
             return p.Osoblje.Where(m => m.DeSifra == 30).OrderBy(m => m.Od).ToList();
         }
 
@@ -525,7 +529,7 @@ namespace Saobracaj.Planiranje.Tests
             OsobljeUlaz o = w.Osoblje();
             foreach (string v in new[] { RadnaMestaTaska.PrijemUn, RadnaMestaTaska.PrijemGr, RadnaMestaTaska.PredajaGr, RadnaMestaTaska.Tranzit }) o.Pravila.Pravila.Add(new PraviloMesta { VrstaTaska = v, Uloga = PonudaOsoblja.UlogaVozovodja, RB = 2 });
             w.Masinovodja(10, 1, bezPruge: 3);
-            w.Masinovodja(30, 2, "DEZURSTVO").Osoba.Vozovodja = true;
+            w.Masinovodja(30, 2, "DEZURSTVO", bezPruge: 1).Osoba.Vozovodja = true;
             w.U.Parametri.Vrednosti["PRIPREMA_NA_POCETKU_MIN"] = 60;       // da vozovođa stigne iz svoje OJ
             TmpPlaner pl = w.Planer();
             PlanTmp p = pl.Napravi();

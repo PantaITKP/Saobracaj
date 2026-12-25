@@ -62,13 +62,15 @@ namespace Saobracaj.Planiranje.TmpPlan
             return true;
         }
 
-        // Vožnja se deli u mestu i (redni broj mesta na putu): prvi deo ostaje isti zadatak, a vraća se drugi. Masa, trase i vremena su po delovima.
-        internal static ZadatakPlana Podeli(PlanTmp plan, TmpMreza mreza, ZadatakPlana z, int i)
+        // Vožnja se deli u mestu i (redni broj mesta na putu): prvi deo zadržava RB, a drugi je nov zadatak. Masa, trase i vremena su po delovima.
+        internal static ZadatakPlana[] Podeli(TmpMreza mreza, ZadatakPlana z, int i)
         {
             List<KeyValuePair<int, DateTime>> pr = z.Prolasci();
             int n = z.Deonice.Count;
-            ZadatakPlana b = z.Kopija();
-            b.RB = plan.Zadaci.Max(q => q.RB) + 1;
+            ZadatakPlana b = z.Plitka();
+            z = z.Plitka();
+            b.RB = 0;
+            b.Upozorenja = new List<string>();
             b.Nastavak = true;
             b.OdID = pr[i].Key;
             b.Polazak = pr[i].Value;
@@ -76,15 +78,14 @@ namespace Saobracaj.Planiranje.TmpPlan
             b.RucnoOsoblje = null;
             TrajanjeVoznje t = z.Trajanje;
             List<DeonicaRute> sve = z.Deonice;
-            Deo(b, mreza, sve, i, n, t);
+            Deo(b, mreza, mreza.IsecakRute(sve, i, n, z.MasaT, z.DuzinaM), t);
             z.DoID = pr[i].Key;
             z.Dolazak = pr[i].Value;
             z.Krajnji = false;
             z.PauzaMin = 0;
-            Deo(z, mreza, sve, 0, i, t);
+            Deo(z, mreza, mreza.IsecakRute(sve, 0, i, z.MasaT, z.DuzinaM), t);
             mreza.RazdeliZatvor(z, b);
-            plan.Zadaci.Add(b);
-            return b;
+            return new[] { z, b };
         }
 
         // Obrnuto od deljenja: delovi iste vožnje (iste lokomotive i isti delovi vozova, bez drugog zadatka između) ponovo su jedan zadatak,
@@ -95,7 +96,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 while (plan.Zadaci.Contains(a) && !a.Fiksan && !a.Krajnji)
                 {
                     ZadatakPlana b = plan.Zadaci.Where(z => z != a && !z.Stajanje && z.Polazak >= a.Dolazak && z.Lokomotive.Any(l => a.Uloga(l.LokomotivaID) != null)).OrderBy(z => z.Polazak).ThenBy(z => z.RB).FirstOrDefault();
-                    if (b == null || b.Fiksan || b.Vrsta != a.Vrsta || b.OdID != a.DoID || a.Deonice.Count == 0 || b.Deonice.Count == 0 || !IsteLokomotive(a, b) || !IstiDelovi(a, b)) break;
+                    if (b == null || b.Fiksan || b.Vrsta != a.Vrsta || b.OdID != a.DoID || a.Deonice.Count == 0 || b.Deonice.Count == 0 || a.RucnoOsoblje != null || b.RucnoOsoblje != null || !IsteLokomotive(a, b) || !IstiDelovi(a, b)) break;
                     int min = a.TrajanjeMin + b.TrajanjeMin;
                     List<DeonicaRute> sve = a.Deonice.Concat(b.Deonice).ToList();
                     a.DoID = b.DoID;
@@ -103,7 +104,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                     TmpMreza.SpojiZatvor(a, b);
                     a.Krajnji = b.Krajnji;
                     a.PauzaMin = b.PauzaMin;
-                    Deo(a, mreza, sve, 0, sve.Count, a.Trajanje);
+                    Deo(a, mreza, mreza.IsecakRute(sve, 0, sve.Count, a.MasaT, a.DuzinaM), a.Trajanje);
                     plan.Zadaci.Remove(b);
                 }
         }
@@ -111,9 +112,8 @@ namespace Saobracaj.Planiranje.TmpPlan
         private static bool IsteLokomotive(ZadatakPlana a, ZadatakPlana b) { return a.Lokomotive.Count == b.Lokomotive.Count && a.Lokomotive.All(l => b.Uloga(l.LokomotivaID) == l.Uloga); }
         private static bool IstiDelovi(ZadatakPlana a, ZadatakPlana b) { return a.Poslovi.Count > 0 && a.Poslovi.Count == b.Poslovi.Count && a.Poslovi.All(x => b.Poslovi.Any(y => x.Kljuc == y.Kljuc && x.Deo == y.Deo)); }
 
-        private static void Deo(ZadatakPlana z, TmpMreza mreza, List<DeonicaRute> sve, int i, int j, TrajanjeVoznje t)
+        private static void Deo(ZadatakPlana z, TmpMreza mreza, Tuple<List<DeonicaRute>, List<DeoPuta>> d, TrajanjeVoznje t)
         {
-            Tuple<List<DeonicaRute>, List<DeoPuta>> d = mreza.IsecakRute(sve, i, j, z.MasaT, z.DuzinaM);
             z.Deonice = d.Item1;
             z.Delovi = d.Item2;
             z.Km = d.Item1.Sum(x => x.Km);

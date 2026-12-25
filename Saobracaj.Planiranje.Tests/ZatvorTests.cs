@@ -218,7 +218,10 @@ namespace Saobracaj.Planiranje.Tests
             for (int i = 0; i < 2; i++)
             {
                 ZadatakPlana z = Svet.Vozovi(p, 1)[0];
-                TmpPomeranje.Podeli(p, pl.Mreza, z, 1);
+                ZadatakPlana[] delovi = TmpPomeranje.Podeli(pl.Mreza, z, 1);
+                p.Zadaci.Remove(z);
+                p.Zadaci.AddRange(delovi);
+                p.Numerisi();
                 Assert.AreEqual(15, Svet.Vozovi(p, 1).Sum(q => q.ZatvorMin));
                 pl.Preracunaj(p);
                 Assert.AreEqual(min, Svet.Vozovi(p, 1).Sum(q => q.TrajanjeMin));

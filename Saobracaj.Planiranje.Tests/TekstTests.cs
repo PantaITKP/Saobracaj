@@ -114,7 +114,7 @@ namespace Saobracaj.Planiranje.Tests
             m(2, PonudaOsoblja.UlogaVozovodja, "Jovan Jovanović", "Beograd", z.Polazak, z.Dolazak, "Beograd ranžirna", "Niš ranžirna", null);
             m(3, PonudaOsoblja.UlogaMasinovodja, "Marko Marković", "Niš", smena, z.Dolazak, "Stalać", "Niš ranžirna", 1);
             plan.Lokomotive[0].Napomena = "Čeka nalog.";
-            Assert.AreEqual("185.681 – prevlači 18 Ea tov. (ID 1584) do Niš ranžirne (13 h 20 min). Mašinovođa od 08:00: Petar Petrović (OJ Beograd, 07–19h, produžena smena 10 min). U st. Stalać u 19:10 smena osoblja: silazi Petar Petrović, preuzima Marko Marković (OJ Niš, na poziv). "
+            Assert.AreEqual("185.681 – Na lok. dolazi Petar Petrović (OJ Beograd, 07–19h, produžena smena 10 min) u st. Beograd ranžirna u 08:00. Iz Beograd ranžirne prevlači 18 Ea tov. (ID 1584) do Niš ranžirne (13 h 20 min). U st. Stalać u 19:10 smena osoblja: silazi Petar Petrović, preuzima Marko Marković (OJ Niš, na poziv). "
                 + "Čeka nalog.\nOstalo osoblje: st. Beograd ranžirna – vozovođa Jovan Jovanović od 08:00.", Pasus(l, new OpcijeTeksta()));
             StringAssert.Contains(Pasus(l, new OpcijeTeksta { Vremena = true }), "do Niš ranžirne (13 h 20 min, 08:00–21:20).");
         }
@@ -168,7 +168,7 @@ namespace Saobracaj.Planiranje.Tests
             m(b, PonudaOsoblja.UlogaMasinovodja, "Petar Petrović", 1);
             m(c, PonudaOsoblja.UlogaMasinovodja, null, 5);
             string t = Pasus(l, new OpcijeTeksta { Trajanja = false });
-            Assert.AreEqual("185.681 – prevlači 18 Ea tov. (ID 1584) do Šida. NEDOSTAJE mašinovođa od " + a.Polazak.ToString("HH:mm") + ". U st. Šid u " + b.Polazak.ToString("HH:mm") + " preuzima mašinovođa Petar Petrović (OJ Ruma, dežurstvo). Iz Šida ide reži do Rume. "
+            Assert.AreEqual("185.681 – NEDOSTAJE mašinovođa od " + a.Polazak.ToString("HH:mm") + ". Iz Rume prevlači 18 Ea tov. (ID 1584) do Šida. U st. Šid u " + b.Polazak.ToString("HH:mm") + " preuzima mašinovođa Petar Petrović (OJ Ruma, dežurstvo). Iz Šida ide reži do Rume. "
                 + "U st. Ruma u " + c.Polazak.ToString("HH:mm") + " smena osoblja: silazi Petar Petrović, NEDOSTAJE mašinovođa. Iz Rume prevlači 20 Ea tov. (ID 1590) do Subotice.\nOstalo osoblje: st. Ruma – manevrista i pregledač kola (prijem) Jovan Jovanović, NEDOSTAJE vozovođa.", t);
             Assert.IsFalse(t.Contains("u krugu"));
         }

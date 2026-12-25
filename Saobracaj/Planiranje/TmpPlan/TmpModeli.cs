@@ -113,6 +113,28 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal double TezinaPrelazSmene { get { return (double)V("TEZINA_PRELAZ_SMENE", 20); } }
     }
 
+    // Parametri pročitani jednom: pretraga ih traži milionima puta, a čitanje iz rečnika po nazivu se tada oseti.
+    internal sealed class TmpBrziParametri
+    {
+        internal readonly decimal BrzinaPutaOsoblja, BrzinaRezi, BrzinaVoz, GpsStanicaKm, MaxReziKm, MinDeoPutaKm, ObilazakUmestoReziKm, SpojBezZnanjaKm;
+        internal readonly decimal[] Krugovi;
+        internal readonly double HorizontH, MaxCekanjeH, MaxRadPozivH, MinVoznjaPrelazH, ProduzenjeSmeneMin, RaspremaOdH, SmenaCekanjeMin, TezinaBezMasinovodje, TezinaDizelPodMrezom, TezinaKasnjenje, TezinaNeprevezen, TezinaRezi, TezinaSatVoznje, TezinaSmenjivanje, TezinaStajanje;
+        internal readonly int PauzaMin, PeriodDana, PrimopredajaMin, PripremaNaPocetkuMin, RacunMaxS;
+
+        internal TmpBrziParametri(TmpParametri p)
+        {
+            BrzinaPutaOsoblja = p.BrzinaPutaOsoblja; BrzinaRezi = p.BrzinaRezi; BrzinaVoz = p.BrzinaVoz; GpsStanicaKm = p.GpsStanicaKm;
+            MaxReziKm = p.MaxReziKm; MinDeoPutaKm = p.MinDeoPutaKm; ObilazakUmestoReziKm = p.ObilazakUmestoReziKm; SpojBezZnanjaKm = p.SpojBezZnanjaKm;
+            Krugovi = p.Krugovi;
+            HorizontH = p.HorizontH; MaxCekanjeH = p.MaxCekanjeH; MaxRadPozivH = p.MaxRadPozivH; MinVoznjaPrelazH = p.MinVoznjaPrelazH;
+            ProduzenjeSmeneMin = p.ProduzenjeSmeneMin; RaspremaOdH = p.RaspremaOdH; SmenaCekanjeMin = p.SmenaCekanjeMin; TezinaBezMasinovodje = p.TezinaBezMasinovodje;
+            TezinaDizelPodMrezom = p.TezinaDizelPodMrezom; TezinaKasnjenje = p.TezinaKasnjenje; TezinaNeprevezen = p.TezinaNeprevezen; TezinaRezi = p.TezinaRezi;
+            TezinaSatVoznje = p.TezinaSatVoznje; TezinaSmenjivanje = p.TezinaSmenjivanje; TezinaStajanje = p.TezinaStajanje;
+            PauzaMin = p.PauzaMin; PeriodDana = p.PeriodDana; PrimopredajaMin = p.PrimopredajaMin; PripremaNaPocetkuMin = p.PripremaNaPocetkuMin;
+            RacunMaxS = p.RacunMaxS;
+        }
+    }
+
     internal sealed class SerijaLok
     {
         internal int ID;
@@ -320,6 +342,7 @@ namespace Saobracaj.Planiranje.TmpPlan
     {
         internal int LokomotivaID;
         internal string Uloga;
+        internal int? Vozac;                // mašinovođa ove lokomotive dok se plan pravi; u planu su to redovi osoblja
     }
 
     internal sealed class JobNaZadatku
@@ -410,11 +433,19 @@ namespace Saobracaj.Planiranje.TmpPlan
         private List<DeonicaRute> prolasciPut;
         private DateTime prolasciOd, prolasciDo;
 
+        // Kopija za pretragu: menjaju se vreme i lokomotive, a poslovi i delovi puta su zajednički.
+        internal ZadatakPlana Plitka()
+        {
+            var z = (ZadatakPlana)MemberwiseClone();
+            z.Lokomotive = Lokomotive.Select(l => new LokNaZadatku { LokomotivaID = l.LokomotivaID, Uloga = l.Uloga, Vozac = l.Vozac }).ToList();
+            return z;
+        }
+
         internal ZadatakPlana Kopija()
         {
             var z = (ZadatakPlana)MemberwiseClone();
             z.Upozorenja = new List<string>(Upozorenja);
-            z.Lokomotive = Lokomotive.Select(l => new LokNaZadatku { LokomotivaID = l.LokomotivaID, Uloga = l.Uloga }).ToList();
+            z.Lokomotive = Lokomotive.Select(l => new LokNaZadatku { LokomotivaID = l.LokomotivaID, Uloga = l.Uloga, Vozac = l.Vozac }).ToList();
             z.Poslovi = new List<JobNaZadatku>(Poslovi);
             z.Delovi = Delovi.Select(d => new DeoPuta { OdID = d.OdID, DoID = d.DoID, TrasaID = d.TrasaID, TrasaBroj = d.TrasaBroj, Km = d.Km, ZeljeniPolazak = d.ZeljeniPolazak }).ToList();
             return z;
