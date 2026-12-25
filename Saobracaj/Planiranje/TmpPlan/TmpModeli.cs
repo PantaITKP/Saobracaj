@@ -62,7 +62,7 @@ namespace Saobracaj.Planiranje.TmpPlan
 
         internal int PeriodDana { get { return (int)V("PERIOD_DANA", 15); } }
         internal double HorizontH { get { return (double)V("HORIZONT_H", 24); } }
-        internal int PauzaMin { get { return (int)V("PAUZA_MIN", 30); } }
+        internal int PauzaMin { get { return (int)V("PAUZA_MIN", 180); } }
         internal decimal[] Krugovi { get { return new[] { V("KRUG_1_KM", 20), V("KRUG_2_KM", 50), V("KRUG_3_KM", 100) }; } }
         internal int BrojPrevoza { get { return (int)V("BROJ_PREVOZA", 10); } }
         internal int RacunMaxS { get { return (int)V("RACUN_MAX_S", 60); } }
@@ -98,7 +98,6 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal double MaxOdnosVoz { get { return (double)V("MAX_ODNOS_VOZ", 3); } }
         internal double MaxOdnosRezi { get { return (double)V("MAX_ODNOS_REZI", 2.5m); } }
         internal double TezinaSatVoznje { get { return (double)V("TEZINA_SAT_VOZNJE", 1); } }
-        internal int SpremnostBezEtdMin { get { return (int)V("SPREMNOST_BEZ_ETD_MIN", 90); } }
         internal decimal ObilazakUmestoReziKm { get { return V("OBILAZAK_UMESTO_REZI_KM", 30); } }
         internal int PrimopredajaMin { get { return (int)V("PRIMOPREDAJA_MIN", 10); } }
         internal double TezinaSatBezMasinovodje { get { return (double)V("TEZINA_SAT_BEZ_MASINOVODJE", 30); } }
@@ -106,6 +105,7 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal bool DesniKolosekRast { get { return V("DESNI_KOLOSEK_RAST_STACIONAZE", 1) != 0; } }
         internal int ZatvorKolosekaMin { get { return (int)V("ZATVOR_KOLOSEKA_DODATAK_MIN", 15); } }
         internal decimal SpojBezZnanjaKm { get { return V("SPOJ_BEZ_ZNANJA_KM", 25); } }
+        // Zamenjuje SPREMNOST_BEZ_ETD_MIN: ukupno stajanje kola od dolaska do odlaska, sa pregledom i manevrom.
         internal int StajanjeKolaMin { get { return (int)V("STAJANJE_KOLA_BEZ_ETD_MIN", 180); } }
         internal double TezinaDizelPodMrezom { get { return (double)V("TEZINA_DIZEL_POD_MREZOM_KM", 0.5m); } }
         internal double TezinaSmenjivanje { get { return (double)V("TEZINA_SMENJIVANJE", 5); } }

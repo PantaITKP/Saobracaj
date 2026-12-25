@@ -93,6 +93,8 @@ namespace Saobracaj.Planiranje.TmpPlan
                     if (t.MaxMasaT.HasValue && masa > t.MaxMasaT.Value) kr(z, null, "masa trase", "Trasa " + t.Broj + " dozvoljava " + t.MaxMasaT.Value.ToString("0") + " t, a voz ima " + masa.ToString("0") + " t.");
                     if (t.MaxDuzinaM.HasValue && z.DuzinaM.HasValue && z.DuzinaM.Value > t.MaxDuzinaM.Value) kr(z, null, "dužina trase", "Trasa " + t.Broj + " dozvoljava " + t.MaxDuzinaM.Value.ToString("0") + " m, a voz ima " + z.DuzinaM.Value.ToString("0") + " m.");
                 }
+                if (!z.Fiksan && z.PauzaMin < u.Parametri.PauzaMin && z.Poslovi.Any(j => u.Prevozi.Any(q => q.JobID == j.JobID && q.Grupa == j.Grupa && q.DoID == z.DoID)))
+                    kr(z, null, "pauza", "U krajnjoj stanici " + st(z.DoID) + " upisano je " + z.PauzaMin + " min pauze, a treba " + u.Parametri.PauzaMin + ".");
                 foreach (JobNaZadatku j in z.Poslovi)
                 {
                     PrevozPosla p = u.Prevozi.FirstOrDefault(q => q.JobID == j.JobID && q.Grupa == j.Grupa);
@@ -106,6 +108,8 @@ namespace Saobracaj.Planiranje.TmpPlan
                     {
                         ZadatakPlana g1 = plan.Zadaci.Where(q => q.Vrsta == "PREVOZ" && q.Poslovi.Any(x => x.JobID == j.JobID && x.Grupa == 1)).OrderByDescending(q => q.Dolazak).FirstOrDefault();
                         if (g1 != null && z.Polazak < g1.Dolazak - Tolerancija) kr(z, null, "redosled grupa", "ID " + j.JobID + ": odlazak pre dolaska kola grupom 1.");
+                        else if (g1 != null && p != null && !z.Fiksan && pre == null && !p.ETD.HasValue && z.Polazak < g1.Dolazak.AddMinutes(u.Parametri.StajanjeKolaMin) - Tolerancija)
+                            kr(z, null, "stajanje kola", "ID " + j.JobID + ": kola stižu u " + g1.Dolazak.ToString("dd.MM. HH:mm") + ", a polaze pre isteka " + u.Parametri.StajanjeKolaMin + " min.");
                     }
                 }
             }

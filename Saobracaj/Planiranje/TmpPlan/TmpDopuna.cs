@@ -37,11 +37,20 @@ namespace Saobracaj.Planiranje.TmpPlan
                 MasaNaRuti m = moc.Dozvoljena(s, z.Deonice, z.MasaT ?? 0);
                 z.MasaOpis = moc.Opis(s, m, z.MasaT ?? 0);
                 foreach (string x in m.Upozorenja) if (!z.Upozorenja.Contains(x)) z.Upozorenja.Add(x);
+                // Serija bez tablice vuče ravnopravno, a poredi se sa serijom 185 na istom putu.
+                SerijaLok uzor = m.BezTablice ? u.Lokomotive.Select(l => l.Serija).FirstOrDefault(q => q != null && q.ImaTablicu && (q.Oznaka ?? "").StartsWith("185")) : null;
+                decimal? najvise = uzor == null ? null : moc.Dozvoljena(Enumerable.Repeat(uzor, vucne.Count).ToList(), z.Deonice).DozvoljenaT;
+                if (najvise.HasValue && z.MasaT > najvise.Value) z.Upozorenja.Add("PAŽNJA, masa: voz ima " + z.MasaT.Value.ToString("0") + " t, a serija " + uzor.Oznaka + " na ovom putu sme najviše " + najvise.Value.ToString("0") + " t. Proveriti pre polaska.");
             }
             foreach (PrevozPosla x in z.Poslovi.Select(j => u.Prevozi.FirstOrDefault(q => q.Kljuc == j.Kljuc)).Where(q => q != null))
             {
                 OsovinskoKola(z, x, mreza);
                 if (x.Grupa == 2 && !x.ETD.HasValue && z.OdID == x.OdID) z.Upozorenja.Add(BezEtd + ".");
+                if (x.Grupa == 2 && !x.ETD.HasValue && x.Utovar && z.OdID == x.OdID)
+                {
+                    ZadatakPlana g1 = plan.Zadaci.Where(q => q.Vrsta == VrstaZadatka.Prevoz && q.Krajnji && q.Poslovi.Any(j => j.JobID == x.JobID && j.Grupa == 1)).OrderByDescending(q => q.Dolazak).FirstOrDefault();
+                    if (g1 != null && (z.Polazak - g1.Dolazak).TotalMinutes < 2 * u.Parametri.ManevraMin) z.Upozorenja.Add("Postavka i izvlačenje (2 × " + u.Parametri.ManevraMin + " min) ne staju između dolaska u " + g1.Dolazak.ToString("dd.MM. HH:mm") + " i polaska – proveriti da li su kola spremna.");
+                }
                 foreach (string n in x.Napomene) if (!z.Upozorenja.Contains(n)) z.Upozorenja.Add(n);
             }
         }
