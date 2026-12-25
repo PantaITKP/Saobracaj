@@ -1329,14 +1329,19 @@ namespace Saobracaj.Planiranje.TmpPlan
             if (!sp.HasValue || sp.Value >= kraj) return false;
             var t = new StanjeT { T = celi[i], P = i, Mesta = new List<int> { prevozi[i].OdID.Value, prevozi[i].DoID.Value }, Spreman = sp };
             var moze = new List<Tuple<double, StanjeLok, List<Noga>>>();
+            Func<StanjeLok, DateTime, List<Noga>> put = (l, od) =>
+            {
+                var noge = new List<Noga>();
+                Opcija o = Sama(t, l);
+                DodajPrilaz(noge, l, t.St, od, p.MaxCekanjeH);
+                noge.Add(new Noga { Loks = new[] { l.I }, Najranije = sp.Value > od ? sp.Value : od, CekaH = p.MaxCekanjeH, Napravi = q => Voz(l, null, t, o, q) });
+                return noge;
+            };
             foreach (StanjeLok x in r.Loks.Where(q => !q.SamoFiksni))
             {
                 var l = new StanjeLok { I = x.I, SerijaI = x.SerijaI, Kl = x.Kl, L = x.L, St = x.St, T = r.Posada.Slobodna[x.I], VanStanice = x.VanStanice };
-                Opcija o = Sama(t, l);
-                if (!Moze(o)) continue;
-                var noge = new List<Noga>();
-                DodajPrilaz(noge, l, t.St, l.T, p.MaxCekanjeH);
-                noge.Add(new Noga { Loks = new[] { l.I }, Najranije = sp.Value > l.T ? sp.Value : l.T, CekaH = p.MaxCekanjeH, Napravi = q => Voz(l, null, t, o, q) });
+                if (!Moze(Sama(t, l))) continue;
+                List<Noga> noge = put(l, l.T);
                 List<ZadatakPlana> z = Procena(noge);
                 if (z == null || !Odgovara(z, l)) continue;
                 moze.Add(Tuple.Create((double)z.Where(q => q.Vrsta == VrstaZadatka.Rezi).Sum(q => q.Km) + p.TezinaKasnjenje * (z[z.Count - 1].Polazak - sp.Value).TotalHours, l, noge));
@@ -1347,6 +1352,16 @@ namespace Saobracaj.Planiranje.TmpPlan
                 DateTime kada;
                 string zasto = posada.Zasto(x.Item3, r.Posada, out st, out kada);
                 if (zasto == null) continue;
+                // Lokomotiva može da sačeka i sledeću smenu; tada je razlog najčešće drugi.
+                DateTime smena = ljudi.Pocetci.Where(q => q > kada && q < kraj).DefaultIfEmpty(DateTime.MaxValue).Min();
+                if (smena < DateTime.MaxValue)
+                {
+                    int st2;
+                    DateTime kada2;
+                    List<Noga> kasnije = put(x.Item2, smena);
+                    string zasto2 = Procena(kasnije) == null ? null : posada.Zasto(kasnije, r.Posada, out st2, out kada2);
+                    if (zasto2 != null && zasto2 != zasto) zasto += "; ni u smeni od " + smena.ToString("dd.MM. HH:mm") + ": " + zasto2;
+                }
                 lok = x.Item2.L.ID;
                 razlog = RazlogNeisplaniranog.CekaMasinovodju;
                 opis = "Predložena lokomotiva " + x.Item2.L.Oznaka + " (st. " + mreza.Naziv(x.Item2.St) + ", slobodna od " + x.Item2.T.ToString("dd.MM. HH:mm") + "). Kola su spremna od " + sp.Value.ToString("dd.MM. HH:mm")
