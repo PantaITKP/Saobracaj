@@ -108,14 +108,14 @@ namespace Saobracaj.Planiranje.Tests
             Action<int, string, string, string, DateTime, DateTime, string, string, int?> m = (rb, uloga, ime, oj, od, doV, stOd, stDo, menja) => plan.Osoblje.Add(new MestoOsoblja
             {
                 RB = rb, ZadatakRB = z.RB, LokomotivaID = l, Uloga = uloga, DeSifra = rb, Osoba = ime, OJStanicaID = S(oj), Od = od, Do = doV, StanicaOdID = S(stOd), StanicaDoID = S(stDo), MenjaRB = menja,
-                Izvor = menja.HasValue ? "NA_POZIV" : "TURNUS", Korak = menja.HasValue ? 2 : 1, SmenaOd = z.Polazak.Date.AddHours(7), SmenaDo = z.Polazak.Date.AddHours(19)
+                Izvor = menja.HasValue ? "NA_POZIV" : "TURNUS", Korak = menja.HasValue ? 2 : 1, SmenaOd = z.Polazak.Date.AddHours(7), SmenaDo = menja.HasValue ? doV : z.Polazak.Date.AddHours(19)
             });
             m(1, PonudaOsoblja.UlogaMasinovodja, "Petar Petrović", "Beograd", z.Polazak, smena, "Beograd ranžirna", "Stalać", null);
             m(2, PonudaOsoblja.UlogaVozovodja, "Jovan Jovanović", "Beograd", z.Polazak, z.Dolazak, "Beograd ranžirna", "Niš ranžirna", null);
             m(3, PonudaOsoblja.UlogaMasinovodja, "Marko Marković", "Niš", smena, z.Dolazak, "Stalać", "Niš ranžirna", 1);
             plan.Lokomotive[0].Napomena = "Čeka nalog.";
-            Assert.AreEqual("185.681 – prevlači 18 Ea tov. (ID 1584) do Niš ranžirne (13 h 20 min). U st. Stalać u 19:10 smena osoblja: silazi Petar Petrović, preuzima Marko Marković (OJ Niš, na poziv). "
-                + "Osoblje: mašinovođa Petar Petrović (OJ Beograd, 07–19h), vozovođa Jovan Jovanović (OJ Beograd, 07–19h); od st. Stalać u 19:10 mašinovođa Marko Marković (OJ Niš, predlog, na poziv). Čeka nalog.", Pasus(l, new OpcijeTeksta()));
+            Assert.AreEqual("185.681 – prevlači 18 Ea tov. (ID 1584) do Niš ranžirne (13 h 20 min). Mašinovođa od 08:00: Petar Petrović (OJ Beograd, 07–19h, produžena smena 10 min). U st. Stalać u 19:10 smena osoblja: silazi Petar Petrović, preuzima Marko Marković (OJ Niš, na poziv). "
+                + "Čeka nalog.\nOstalo osoblje: st. Beograd ranžirna – vozovođa Jovan Jovanović od 08:00.", Pasus(l, new OpcijeTeksta()));
             StringAssert.Contains(Pasus(l, new OpcijeTeksta { Vremena = true }), "do Niš ranžirne (13 h 20 min, 08:00–21:20).");
         }
 
@@ -130,7 +130,47 @@ namespace Saobracaj.Planiranje.Tests
             Dodaj("RASPREMA", "Subotica", "Subotica", c, minuta: 720);
             Dodaj("PREVOZ", "Subotica", "Novi Sad ranžirna", c, 1586, 32, "Ua", false).ViaID = S("Zrenjanin");
             Dodaj("RASPREMA", "Novi Sad ranžirna", "Novi Sad ranžirna", c, minuta: 540);
-            Assert.AreEqual("667.002 – raspremljena u st. Subotica do 20h. Iz Subotice prevlači 32 Ua praz. (ID 1586) do Novog Sada ranžirne (Via Zrenjanin) gde se rasprema do sutra u 06h.", Pasus(c));
+            Assert.AreEqual("667.002 – raspremljena u st. Subotica do 20h. Iz Subotice prevlači 32 Ua praz. (ID 1586) do Novog Sada ranžirne (Via Zrenjanin) gde se rasprema.", Pasus(c));
+        }
+
+        [TestMethod]
+        public void Rasprema_bez_kasnijeg_zadatka_nema_vreme()
+        {
+            int l = Lok("193089", "Ruma");
+            Dodaj("RASPREMA", "Ruma", "Ruma", l, minuta: 1440);
+            Assert.AreEqual("193.089 – raspremljena u st. Ruma.", Pasus(l));
+        }
+
+        [TestMethod]
+        public void Kola_bez_serije_imaju_napomenu()
+        {
+            int l = Lok("185681", "Ruma");
+            Dodaj("PREVOZ", "Ruma", "Šid", l, 8755, 25, "").Poslovi[0].Tovareno = null;
+            Assert.AreEqual("185.681 – prevlači 25 kola (serija nije upisana, ID 8755) do Šida.", Pasus(l));
+        }
+
+        // Odeljak 6: NEDOSTAJE bez razloga, prvi čovek posle praznog mesta nije smena, ostalo osoblje ispod pasusa po stanicama.
+        [TestMethod]
+        public void Nedostaje_je_bez_razloga_a_ostalo_osoblje_je_u_posebnom_redu()
+        {
+            int l = Lok("185681", "Ruma");
+            ZadatakPlana a = Dodaj("PREVOZ", "Ruma", "Šid", l, 1584, 18), b = Dodaj("REZI", "Šid", "Ruma", l), c = Dodaj("PREVOZ", "Ruma", "Subotica", l, 1590, 20);
+            int rb = 0;
+            Action<ZadatakPlana, string, string, int?> m = (z, uloga, ime, menja) => plan.Osoblje.Add(new MestoOsoblja
+            {
+                RB = ++rb, ZadatakRB = z.RB, LokomotivaID = uloga.StartsWith("PREG") || uloga == PonudaOsoblja.UlogaManevrista ? (int?)null : l, Uloga = uloga, Osoba = ime, DeSifra = ime == null ? (int?)null : ime.Length, OJStanicaID = ime == null ? (int?)null : S("Ruma"),
+                Od = z.Polazak, Do = z.Dolazak, StanicaOdID = z.OdID, StanicaDoID = z.DoID, MenjaRB = menja, Izvor = ime == null ? "NEDOSTAJE" : "DEZURSTVO", Razlog = ime == null ? "13 u krugu od 100 km: 5 nemaju smenu" : null
+            });
+            m(a, PonudaOsoblja.UlogaMasinovodja, null, null);
+            m(a, PonudaOsoblja.UlogaVozovodja, null, null);
+            m(a, PonudaOsoblja.UlogaManevrista, "Jovan Jovanović", null);
+            m(a, PonudaOsoblja.UlogaPrijem, "Jovan Jovanović", null);
+            m(b, PonudaOsoblja.UlogaMasinovodja, "Petar Petrović", 1);
+            m(c, PonudaOsoblja.UlogaMasinovodja, null, 5);
+            string t = Pasus(l, new OpcijeTeksta { Trajanja = false });
+            Assert.AreEqual("185.681 – prevlači 18 Ea tov. (ID 1584) do Šida. NEDOSTAJE mašinovođa od " + a.Polazak.ToString("HH:mm") + ". U st. Šid u " + b.Polazak.ToString("HH:mm") + " preuzima mašinovođa Petar Petrović (OJ Ruma, dežurstvo). Iz Šida ide reži do Rume. "
+                + "U st. Ruma u " + c.Polazak.ToString("HH:mm") + " smena osoblja: silazi Petar Petrović, NEDOSTAJE mašinovođa. Iz Rume prevlači 20 Ea tov. (ID 1590) do Subotice.\nOstalo osoblje: st. Ruma – manevrista i pregledač kola (prijem) Jovan Jovanović, NEDOSTAJE vozovođa.", t);
+            Assert.IsFalse(t.Contains("u krugu"));
         }
 
         [TestMethod]

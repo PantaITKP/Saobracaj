@@ -143,6 +143,8 @@ namespace Saobracaj.Planiranje.Forme
             if (z.MasaT.HasValue) d.Add("Masa " + z.MasaT.Value.ToString("0") + " t" + (z.DozvoljenaT.HasValue ? ", dozvoljeno " + z.DozvoljenaT.Value.ToString("0") + " t" : "") + ".");
             if (!string.IsNullOrEmpty(z.MasaOpis)) d.Add(z.MasaOpis);
             d.AddRange(z.Upozorenja.Select(x => "⚠ " + x));
+            foreach (MestoOsoblja m in plan.Osoblje.Where(x => x.ZadatakRB == rb).OrderBy(x => x.Od))
+                d.Add(m.Nedostaje ? "NEDOSTAJE " + MestoOsoblja.NazivUloge(m.Uloga) + ": " + m.Razlog : MestoOsoblja.NazivUloge(m.Uloga) + ": " + m.Osoba + " (" + IzvorOsobe.Naziv(m.Izvor) + ", " + m.Od.ToString("HH:mm") + "–" + m.Do.ToString("HH:mm") + ")" + (m.ProduzenoMin > 0 ? ", produžena smena " + m.ProduzenoMin + " min" : ""));
             d.AddRange(plan.Problemi.Where(x => x.ZadatakRB == rb && x.Vrsta == VrstaProblema.Krsenje).Select(x => "⚠ " + x.Razlog + ": " + x.Opis));
             return Prelomi(string.Join("\n", d), 110);
         }
@@ -280,7 +282,7 @@ namespace Saobracaj.Planiranje.Forme
                 r.DefaultCellStyle.Font = Theme.Tekstualni(8.5f);
                 bool krsi = plan.Problemi.Any(q => q.ZadatakRB == z.RB && q.Vrsta == VrstaProblema.Krsenje);
                 if (z.Upozorenja.Count > 0 || fali || krsi) r.Cells["Stanje"].Style.BackColor = PregledTekstaPlana.PodlogaUpozorenja;
-                string opis = OpisZadatka(z.RB) + "\nOsoblje: " + (posada.Count == 0 ? "nije potrebno" : string.Join("; ", posada.Select(o => MestoOsoblja.NazivUloge(o.Uloga) + " " + (o.Nedostaje ? "NEDOSTAJE (" + o.Razlog + ")" : o.Osoba + " (" + IzvorOsobe.Naziv(o.Izvor) + ", " + o.Od.ToString("HH:mm") + "–" + o.Do.ToString("HH:mm") + ")"))));
+                string opis = OpisZadatka(z.RB) + (posada.Count == 0 ? "\nOsoblje nije potrebno." : "");
                 foreach (DataGridViewCell c in r.Cells) c.ToolTipText = Prelomi(opis, 110);
             }
         }

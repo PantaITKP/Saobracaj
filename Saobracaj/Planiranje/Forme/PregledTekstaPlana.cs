@@ -87,8 +87,9 @@ namespace Saobracaj.Planiranje.Forme
                     {
                         // Razmak ispred rečenice ostaje bez podloge, da se susedna upozorenja vide odvojeno.
                         string t = k.Tekst.TrimStart(), razmak = k.Tekst.Substring(0, k.Tekst.Length - t.Length);
-                        bool osoblje = !k.ZadatakRB.HasValue && t.StartsWith("Osoblje:");
-                        telo.Append(razmak).Append("{\\cf" + (osoblje ? 2 : 1) + (k.Upozorenje ? "\\highlight3" : "") + " " + Nedostaje(t) + "}");
+                        bool osoblje = !k.ZadatakRB.HasValue && t.StartsWith(TmpTekst.OznakaOstalog);
+                        // Novi red u pasusu je u RTF-u „\line“ (u tekstu kontrole i dalje jedan znak, pa položaji delova ostaju isti).
+                        telo.Append(razmak.Replace("\n", "\\line ")).Append("{\\cf" + (osoblje ? 2 : 1) + (k.Upozorenje ? "\\highlight3" : "") + " " + Nedostaje(t) + "}");
                     }
                     prvi = false;
                 }

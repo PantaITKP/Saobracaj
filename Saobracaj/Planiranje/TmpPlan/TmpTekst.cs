@@ -57,7 +57,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             return l;
         }
 
-        internal string Sve() { return string.Join(Environment.NewLine + Environment.NewLine, Pasusi().Select(p => p.Tekst)); }
+        internal string Sve() { return string.Join(Environment.NewLine + Environment.NewLine, Pasusi().Select(p => p.Tekst.Replace("\n", Environment.NewLine))); }
 
         // Lokomotive koje rade ceo dan zajedno imaju iste zadatke, obe kao vučne.
         private string Redosled(LokomotivaPlana l)
@@ -77,37 +77,38 @@ namespace Saobracaj.Planiranje.TmpPlan
             {
                 ZadatakPlana x = z[i];
                 bool prvi = p.Komadi.Count == 1;
-                if (o.Osoblje) foreach (string s in Smene(lok.ID, x, true)) Dodaj(p, (p.Komadi.Count == 1 ? "" : " ") + s, x.RB);
+                foreach (string s in Masinovodje(grupa, x, false, true)) Dodaj(p, (p.Komadi.Count == 1 ? "" : " ") + s, x.RB);
                 prvi = p.Komadi.Count == 1;
                 var t = new StringBuilder();
                 if (x.Voznja) t.Append(Voznja(grupa, x, i == 0 ? null : z.Take(i).LastOrDefault(q => q.Vrsta == VrstaZadatka.Prevoz), i == 0));
                 else if (x.Vrsta == VrstaZadatka.Manevra) t.Append((prvi ? "u" : "U") + " st. " + naziv(x.OdID) + Radi(x));
-                else t.Append((prvi ? "raspremljena" : "Raspremljena") + " u st. " + naziv(x.OdID) + " do " + Vreme(x.Dolazak));
+                else t.Append((prvi ? "raspremljena" : "Raspremljena") + " u st. " + naziv(x.OdID) + DoKada(x, i + 1 < z.Count));
                 bool upozorenje = x.Upozorenja.Count > 0;
                 // Rad ili rasprema u stanici u koju lokomotiva upravo stiže idu u istu rečenicu.
-                var smenePosle = o.Osoblje ? Smene(lok.ID, x, false) : new List<string>();
-                while (i + 1 < z.Count && !z[i + 1].Voznja && z[i + 1].OdID == x.DoID && smenePosle.Count == 0 && !(o.Osoblje && Smene(lok.ID, z[i + 1], true).Count > 0) && !(x.Vrsta == VrstaZadatka.Rasprema))
+                List<string> smenePosle = Masinovodje(grupa, x, false, false), prviLjudi = Masinovodje(grupa, x, true);
+                while (i + 1 < z.Count && !z[i + 1].Voznja && z[i + 1].OdID == x.DoID && smenePosle.Count == 0 && Masinovodje(grupa, z[i + 1], false).Count == 0 && !(x.Vrsta == VrstaZadatka.Rasprema))
                 {
                     ZadatakPlana n = z[++i];
+                    prviLjudi.AddRange(Masinovodje(grupa, n, true));
                     string veza = x.Voznja ? " gde " : " i nakon toga ";
                     if (n.Vrsta == VrstaZadatka.Manevra) t.Append(veza + (x.Voznja ? "će " + (n.ManevraOpis != null && n.ManevraOpis.StartsWith("po potrebi") ? "po potrebi " : "") + "da radi " + BezPotrebe(n.ManevraOpis) : "radi " + n.ManevraOpis) + Trajanje(n));
-                    else t.Append(veza + "se rasprema do " + Vreme(n.Dolazak));
+                    else t.Append(veza + "se rasprema" + DoKada(n, i + 1 < z.Count));
                     upozorenje |= n.Upozorenja.Count > 0;
                     x = n;
                 }
                 t.Append(".");
                 Dodaj(p, (prvi ? "" : " ") + t, z[i].Voznja || !z[i].Stajanje ? z[i].RB : x.RB, upozorenje);
-                foreach (string s in smenePosle) Dodaj(p, " " + s, z[i].RB);
-            }
-            if (o.Osoblje)
-            {
-                string os = Osoblje(grupa);
-                if (os.Length > 0) Dodaj(p, " " + os, null);
+                foreach (string s in prviLjudi.Concat(smenePosle)) Dodaj(p, " " + s, z[i].RB);
             }
             string nap = string.Join(" ", grupa.Select(x => (x.Napomena ?? "").Trim()).Where(x => x.Length > 0).Distinct());
             if (nap.Length > 0) Dodaj(p, " " + nap, null);
+            string os = o.Osoblje ? OstaloOsoblje(grupa) : "";
+            if (os.Length > 0) Dodaj(p, "\n" + os, null);
             return p;
         }
+
+        // Kraj raspreme znači nešto samo kada posle nje postoji zadatak; inače lokomotiva stoji do kraja plana.
+        private string DoKada(ZadatakPlana rasprema, bool imaZadatak) { return imaZadatak ? " do " + Vreme(rasprema.Dolazak) : ""; }
 
         private static string BezPotrebe(string s) { s = s ?? ""; return s.StartsWith("po potrebi") ? s.Substring(10).Trim() : s; }
 
@@ -145,9 +146,10 @@ namespace Saobracaj.Planiranje.TmpPlan
             var l = poslovi.ToList();
             if (l.Count == 0) return "kola";
             string broj = l.All(j => j.BrojKola.HasValue) ? l.Sum(j => j.BrojKola.Value).ToString() : "x";
-            string serija = string.Join("/", l.Select(j => string.IsNullOrWhiteSpace(j.Serija) ? "kola" : j.Serija.Trim()).Distinct());
+            string serija = string.Join("/", l.Where(j => !string.IsNullOrWhiteSpace(j.Serija)).Select(j => j.Serija.Trim()).Distinct());
+            bool bezSerije = l.Any(j => string.IsNullOrWhiteSpace(j.Serija));
             string tov = string.Join("/", l.Where(j => j.Tovareno.HasValue).Select(j => j.Tovareno.Value ? "tov" : "praz").Distinct());
-            return broj + " " + serija + (tov.Length > 0 ? " " + tov + "." : "") + " (ID " + string.Join("/", l.Select(j => j.JobID).Distinct()) + (l.Count == 1 && l[0].Delova > 1 ? ", deo " + l[0].Deo + "/" + l[0].Delova : "") + ")";
+            return broj + " " + (serija.Length > 0 ? serija : "kola") + (tov.Length > 0 ? " " + tov + "." : "") + (bezSerije ? " (serija nije upisana, ID " : " (ID ") + string.Join("/", l.Select(j => j.JobID).Distinct()) + (l.Count == 1 && l[0].Delova > 1 ? ", deo " + l[0].Deo + "/" + l[0].Delova : "") + ")";
         }
 
         internal static string Trajanje(int min) { return min < 60 ? min + " min" : min / 60 + " h" + (min % 60 == 0 ? "" : " " + (min % 60).ToString("00") + " min"); }
@@ -168,71 +170,82 @@ namespace Saobracaj.Planiranje.TmpPlan
 
         private static bool Posada(string uloga) { return uloga == PonudaOsoblja.UlogaMasinovodja || uloga == PonudaOsoblja.UlogaVozovodja || uloga == PonudaOsoblja.UlogaPomocnik; }
 
-        // Smena posade: na početku zadatka (u stanici, u pauzi) ili usred puta.
-        private List<string> Smene(int lok, ZadatakPlana z, bool naPocetku)
+        private sealed class Nastup
         {
-            var l = new List<string>();
-            foreach (var g in plan.Osoblje.Where(m => m.ZadatakRB == z.RB && m.LokomotivaID == lok && m.MenjaRB.HasValue && Posada(m.Uloga) && (m.Od <= z.Polazak) == naPocetku)
-                .OrderBy(m => m.Od).ThenBy(m => m.RB).GroupBy(m => new { m.StanicaOdID, m.Od }))
+            internal MestoOsoblja M, Pre;
+            internal int Produzeno;
+        }
+
+        // Isti radnik (ili isto prazno mesto) na uzastopnim zadacima je jedan nastup.
+        private static List<Nastup> Nastupi(IEnumerable<MestoOsoblja> mesta)
+        {
+            var l = new List<Nastup>();
+            MestoOsoblja pre = null;
+            foreach (MestoOsoblja m in mesta.OrderBy(x => x.Od).ThenBy(x => x.RB))
             {
-                var d = new List<string>();
-                foreach (MestoOsoblja m in g)
-                {
-                    MestoOsoblja koga = plan.Osoblje.FirstOrDefault(x => x.RB == m.MenjaRB.Value);
-                    if (m.Nedostaje && (koga == null || koga.Nedostaje)) continue;
-                    d.Add((koga != null && !koga.Nedostaje ? "silazi " + koga.Osoba + ", " : "") + "preuzima " + (m.Nedostaje ? "NEDOSTAJE " + MestoOsoblja.NazivUloge(m.Uloga) : m.Osoba + " (" + (m.OJStanicaID.HasValue ? "OJ " + naziv(m.OJStanicaID.Value) + ", " : "") + IzvorOsobe.Naziv(m.Izvor) + ")"));
-                }
-                if (d.Count > 0) l.Add("U st. " + naziv(g.Key.StanicaOdID) + " u " + Dan(g.Key.Od) + g.Key.Od.ToString("HH:mm") + " smena osoblja: " + string.Join("; ", d) + ".");
+                if (pre == null || pre.Nedostaje != m.Nedostaje || (!m.Nedostaje && (pre.DeSifra != m.DeSifra || pre.SmenaOd != m.SmenaOd))) l.Add(new Nastup { M = m, Pre = pre });
+                l[l.Count - 1].Produzeno = Math.Max(l[l.Count - 1].Produzeno, m.Nedostaje ? 0 : m.ProduzenoMin);
+                pre = m;
             }
             return l;
         }
 
-        private string Zagrada(MestoOsoblja m)
+        private string UVreme(DateTime t) { return t.Date == plan.Od.Date ? "u " + t.ToString("HH:mm") : Dan(t).Trim() + " u " + t.ToString("HH:mm"); }
+
+        private const string Fali = "NEDOSTAJE mašinovođa";
+        // Posle dužeg stajanja prethodni čovek je već otišao, pa to više nije primopredaja.
+        private const int PauzaIzmedjuPosada = 60;
+
+        // Mašinovođa na delu puta koji počinje ovim zadatkom: prvi na početku plana nije smena, kao ni dolazak posle praznog mesta.
+        private List<string> Masinovodje(List<LokomotivaPlana> grupa, ZadatakPlana z, bool prvi, bool? naPocetku = null)
         {
-            if (m.Nedostaje) return m.Razlog;
+            var l = new List<string>();
+            if (!o.Osoblje) return l;
+            foreach (LokomotivaPlana g in grupa)
+            {
+                string na = grupa.Count > 1 ? " na lok. " + g.OznakaTekst : "";
+                foreach (Nastup n in Nastupi(plan.Osoblje.Where(m => m.LokomotivaID == g.ID && m.Uloga == PonudaOsoblja.UlogaMasinovodja)).Where(x => x.M.ZadatakRB == z.RB && (x.Pre == null) == prvi && (naPocetku == null || (x.M.Od <= z.Polazak) == naPocetku)))
+                {
+                    MestoOsoblja m = n.M;
+                    string ko = m.Nedostaje ? null : m.Osoba + " (" + Zagrada(m, n.Produzeno) + ")", mesto = "U st. " + naziv(m.StanicaOdID) + " " + UVreme(m.Od) + na + " ";
+                    if (n.Pre == null) l.Add(m.Nedostaje ? Fali + na + " od " + Dan(m.Od) + m.Od.ToString("HH:mm") + "." : "Mašinovođa" + na + " od " + Dan(m.Od) + m.Od.ToString("HH:mm") + ": " + ko + ".");
+                    else if (n.Pre.Nedostaje || !m.MenjaRB.HasValue || (m.Od - n.Pre.Do).TotalMinutes > PauzaIzmedjuPosada) l.Add(mesto + (m.Nedostaje ? Fali : "preuzima mašinovođa " + ko) + ".");
+                    else l.Add(mesto + "smena osoblja: silazi " + n.Pre.Osoba + ", " + (m.Nedostaje ? Fali : "preuzima " + ko) + ".");
+                }
+            }
+            return l;
+        }
+
+        private string Zagrada(MestoOsoblja m, int produzeno)
+        {
             var d = new List<string>();
             if (m.OJStanicaID.HasValue) d.Add("OJ " + naziv(m.OJStanicaID.Value));
-            if (m.Predlog) d.Add("predlog");
             if (m.Izvor == IzvorOsobe.Turnus && m.SmenaOd.HasValue && m.SmenaDo.HasValue)
                 d.Add(m.SmenaOd.Value.Minute == 0 && m.SmenaDo.Value.Minute == 0 ? m.SmenaOd.Value.ToString("HH") + "–" + m.SmenaDo.Value.ToString("HH") + "h" : m.SmenaOd.Value.ToString("HH:mm") + "–" + m.SmenaDo.Value.ToString("HH:mm"));
-            else if (m.Izvor != IzvorOsobe.Turnus) d.Add(IzvorOsobe.Naziv(m.Izvor));
+            else d.Add(IzvorOsobe.Naziv(m.Izvor));
+            if (produzeno > 0) d.Add("produžena smena " + produzeno + " min");
             return string.Join(", ", d);
         }
 
-        private string Clan(MestoOsoblja m)
-        {
-            string u = MestoOsoblja.NazivUloge(m.Uloga);
-            return (m.Nedostaje ? "NEDOSTAJE " + u : u + " " + m.Osoba) + " (" + Zagrada(m) + ")";
-        }
-
-        private string Osoblje(List<LokomotivaPlana> grupa)
+        // Vozovođa, pomoćnik, pregledači i manevristi: kratko, po stanicama u kojima počinju. Razlozi za prazna mesta su u oblačiću i u tabu Problemi.
+        private string OstaloOsoblje(List<LokomotivaPlana> grupa)
         {
             var rbLok = new HashSet<int>(grupa.SelectMany(g => plan.ZaLok(g.ID)).Where(z => grupa.Any(g => z.Vucna == g.ID)).Select(z => z.RB));
-            var njeni = plan.Osoblje.Where(m => (m.LokomotivaID.HasValue && grupa.Any(g => g.ID == m.LokomotivaID)) || (!m.LokomotivaID.HasValue && rbLok.Contains(m.ZadatakRB))).ToList();
-            var pocetak = new List<string>();
-            var kasnije = new List<string>();
-            var posada = new List<MestoOsoblja>();
-            foreach (var g in njeni.Where(m => Posada(m.Uloga)).GroupBy(m => new { m.LokomotivaID, m.Uloga }))
+            var njeni = plan.Osoblje.Where(m => m.Uloga != PonudaOsoblja.UlogaMasinovodja && (m.LokomotivaID.HasValue ? grupa.Any(g => g.ID == m.LokomotivaID) : rbLok.Contains(m.ZadatakRB))).ToList();
+            var mesta = njeni.Where(m => Posada(m.Uloga)).GroupBy(m => new { m.LokomotivaID, m.Uloga }).SelectMany(g => Nastupi(g).Select(n => n.M)).Concat(njeni.Where(m => !Posada(m.Uloga))).OrderBy(m => m.Od).ThenBy(m => Redni(m.Uloga)).ToList();
+            var stanice = new List<string>();
+            foreach (var g in mesta.GroupBy(m => m.StanicaOdID))
             {
-                MestoOsoblja pre = null;
-                foreach (MestoOsoblja m in g.OrderBy(x => x.Od))
-                {
-                    // Isti radnik (ili isto prazno mesto) na uzastopnim zadacima se piše jednom.
-                    if (pre == null || pre.DeSifra != m.DeSifra || pre.Nedostaje != m.Nedostaje) posada.Add(m);
-                    pre = m;
-                }
+                var d = g.Where(m => !m.Nedostaje).GroupBy(m => m.DeSifra).Select(r => string.Join(" i ", r.Select(m => MestoOsoblja.NazivUloge(m.Uloga)).Distinct()) + " " + r.First().Osoba
+                    + (r.Any(m => Posada(m.Uloga)) ? " od " + Dan(r.First(m => Posada(m.Uloga)).Od) + r.First(m => Posada(m.Uloga)).Od.ToString("HH:mm") : "")).ToList();
+                string fali = string.Join(", ", g.Where(m => m.Nedostaje).Select(m => MestoOsoblja.NazivUloge(m.Uloga)).Distinct());
+                if (fali.Length > 0) d.Add("NEDOSTAJE " + fali);
+                stanice.Add("st. " + naziv(g.Key) + " – " + string.Join(", ", d));
             }
-            var prvi = new HashSet<string>();
-            foreach (MestoOsoblja m in posada.OrderBy(x => x.Od).ThenBy(x => Redni(x.Uloga)))
-            {
-                if (prvi.Add(m.LokomotivaID + "|" + m.Uloga)) pocetak.Add(Clan(m));
-                else kasnije.Add("od st. " + naziv(m.StanicaOdID) + " u " + Dan(m.Od) + m.Od.ToString("HH:mm") + " " + Clan(m));
-            }
-            foreach (var g in njeni.Where(m => !Posada(m.Uloga)).OrderBy(m => m.Od).GroupBy(m => m.StanicaOdID))
-                kasnije.Add("u st. " + naziv(g.Key) + " " + string.Join(", ", g.GroupBy(m => m.Uloga + "|" + m.DeSifra).Select(q => Clan(q.First()))));
-            if (pocetak.Count + kasnije.Count == 0) return "";
-            return "Osoblje: " + string.Join("; ", new[] { string.Join(", ", pocetak) }.Where(x => x.Length > 0).Concat(kasnije)) + ".";
+            return stanice.Count == 0 ? "" : OznakaOstalog + " " + string.Join("; ", stanice) + ".";
         }
+
+        internal const string OznakaOstalog = "Ostalo osoblje:";
 
         private static int Redni(string uloga) { return uloga == PonudaOsoblja.UlogaMasinovodja ? 0 : uloga == PonudaOsoblja.UlogaPomocnik ? 1 : 2; }
     }
