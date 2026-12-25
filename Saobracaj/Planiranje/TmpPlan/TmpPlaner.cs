@@ -14,7 +14,6 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal readonly TmpMreza Mreza;
         internal readonly TmpVucnaMoc Moc;
         private readonly TmpOsoblje osoblje;
-        internal List<string> PreteskiNaVmax = new List<string>();
 
         internal TmpPlaner(UlazPlana u)
         {
@@ -47,7 +46,6 @@ namespace Saobracaj.Planiranje.TmpPlan
                 if (osoblje.BezMasinovodje.Count == 0 || (prekini != null && prekini()) || (DateTime.Now - pocetak).TotalSeconds > Ulaz.Parametri.RacunMaxS) break;
                 foreach (TmpAlgoritam a in lanci) a.Kazni(osoblje.BezMasinovodje.ToList());
             }
-            PreteskiNaVmax = lanci[0].PreteskiSamoNaVmax();
             Proveri(naj);
             naj.Mere.Iteracija = lanci.Sum(a => a.Iteracija);
             naj.Mere.RacunS = (DateTime.Now - pocetak).TotalSeconds;

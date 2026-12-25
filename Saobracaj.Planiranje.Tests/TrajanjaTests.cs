@@ -119,5 +119,53 @@ namespace Saobracaj.Planiranje.Tests
             Assert.AreEqual(60, Racunaj(Mreza(), l, "A", 1, 2).Minuta);
             Assert.AreEqual(30, Racunaj(Mreza(), l, "A", 1, 2, true).Minuta);
         }
+
+        private static List<VremeVoznje> SaRacunatim(IEnumerable<PrevozIstorije> l, Svet s)
+        {
+            TmpMreza m = s.Planer().Mreza;
+            return TmpTrajanja.Izracunaj(l, P, (a, b) => m.Km(a, b), s.U.Kontekst, Svet.Sada, m.Racunato);
+        }
+
+        // 80 km na 60 km/h + 5 min = 85 min računato; 3 × 85 = 255 za voz, 2,5 × 85 = 212 za reži.
+        [TestMethod]
+        public void Stajanje_upisano_kao_voznja_ne_ulazi_u_istoriju_i_ne_zauzima_mesto()
+        {
+            Func<bool, int, List<VremeVoznje>> r = (rezi, dugo) => SaRacunatim(Istorija("A", 1, 3, rezi, dugo, dugo, dugo, dugo, dugo, dugo, dugo, dugo, dugo, dugo, 100, 100, 100), Mreza());
+            Func<List<VremeVoznje>, decimal> par = l => l.Single(v => v.Vrsta == "PAR").Vrednost;
+            Assert.AreEqual(100m, par(r(false, 260)));
+            Assert.AreEqual(250m, par(r(false, 250)));
+            Assert.AreEqual(100m, par(r(true, 220)));
+            // Kraća relacija (40 km) se ne proverava.
+            Assert.AreEqual(300m, Par(SaRacunatim(Istorija("A", 1, 2, false, 300, 300, 300), Mreza())).Vrednost);
+        }
+
+        [TestMethod]
+        public void Bez_istorije_rezi_je_racunato_puta_koeficijent_pruge()
+        {
+            Svet s = Mreza();
+            int[] deset = Enumerable.Repeat(90, 10).ToArray();       // 1–2: 40 km, računato 45 min, koeficijent 2
+            s.U.Vremena = SaRacunatim(Istorija("A", 1, 2, true, deset), s);
+            VremeVoznje k = s.U.Vremena.Single(v => v.Vrsta == "KOEF" && v.PrugaID == 1);
+            Assert.AreEqual(2m, k.Vrednost);
+            PutVoza p = s.Planer().Mreza.Rezi(3, 4, KlasaVoza.Za(Svet.Serija(1, true, 1000)));
+            Assert.AreEqual(90, p.Trajanje.Minuta);
+            StringAssert.Contains(p.Trajanje.Opis, "računato × koeficijent");
+            StringAssert.Contains(p.Trajanje.Opis, "računato 45 min");
+            // Devet vožnji je premalo za koeficijent.
+            Assert.IsFalse(SaRacunatim(Istorija("A", 1, 2, true, deset.Take(9).ToArray()), Mreza()).Any(v => v.Vrsta == "KOEF"));
+        }
+
+        [TestMethod]
+        public void Istorija_ostaje_a_kad_je_racunato_duze_uzima_se_racunato()
+        {
+            Svet s = Mreza();
+            s.U.Vremena = SaRacunatim(Istorija("A", 1, 2, false, 70, 70, 70), s);
+            PutVoza p = s.Planer().Mreza.Voz(1, 2, new KlasaVoza(), 800, 300)[0];
+            Assert.AreEqual(70, p.Trajanje.Minuta);
+            StringAssert.StartsWith(p.Trajanje.Opis, "istorija (3 vožnji)");
+            PutVoza tezak = s.Planer().Mreza.ZaMasu(p, new[] { 120.0 });
+            Assert.AreEqual(125, tezak.Trajanje.Minuta);
+            StringAssert.StartsWith(tezak.Trajanje.Opis, "računato");
+        }
     }
 }

@@ -37,7 +37,7 @@ namespace Saobracaj.Planiranje.TmpPlan
     {
         // Ko preuzima vozi do kraja zadatka ili bar ovoliko; inače bi se posada menjala na svakoj stanici.
         private const double NajmanjeRadaH = 3, ProzorSmeneH = 2, NajmanjeUopsteH = 1;
-        private const int NajvisePokusaja = 120, NajvisePraznina = 14;
+        private const int NajvisePokusaja = 120, NajvisePraznina = 14, Uporedo = 6;
 
         private sealed class Rad
         {
@@ -246,6 +246,13 @@ namespace Saobracaj.Planiranje.TmpPlan
                 if (t > gde.Value.AddHours(najviseCeka)) { razlog = pre != null && pre.R == r ? pre.M.Do > gde.Value ? "zauzet na drugom zadatku" : "ne stiže sa prethodnog zadatka" : "ne stiže iz OJ"; return null; }
                 if (t >= r.Do) { razlog = "nema smenu u to vreme"; return null; }
             }
+            else
+            {
+                // Posada koja drži lokomotivu mogla je u međuvremenu da dobije drugu ulogu, na istom ili na drugom vozu.
+                if (rad.Any(q => q.M.ZadatakRB == z.RB || (q.M.Od <= gde.Value && RadiDo(x, q) > gde.Value))) { razlog = "zauzet na drugom zadatku"; return null; }
+                Rad pre = rad.Where(q => q.M.Od <= gde.Value).OrderByDescending(q => RadiDo(x, q)).FirstOrDefault();
+                if (pre != null && !z.Vucne.Contains(pre.M.LokomotivaID ?? 0) && !(Stize(pre.M.StanicaDoID, gde.Key, RadiDo(x, pre)) <= gde.Value)) { razlog = "ne stiže sa prethodnog zadatka"; return null; }
+            }
             DateTime kraj = KrajRada(x, r, t), produzeno = kraj.AddMinutes(p.ProduzenjeSmeneMin);
             // Raniji zadatak pomera početak smene dežurnog, pa i ono što je već dobio mora da stane u nju.
             if (!r.Redovni && rad.Any(q => q.R == r && q.M.Do > kraj)) { razlog = "smena mu ističe"; return null; }
@@ -299,7 +306,7 @@ namespace Saobracaj.Planiranje.TmpPlan
 
         // Kandidati za niz zadataka lokomotive, od najboljeg: redovni iz najbliže OJ, dežurni i na poziv po krugovima, redovni po krugovima;
         // u istom rangu prednost ima ko pokriva duži deo niza, uz manje čekanja voza, pa bliži.
-        private List<Kandidat> Nadji(Pokusaj x, string uloga, int lok, List<ZadatakPlana> niz, int mesto, MestoOsoblja pre, DateTime? krajPre, HashSet<string> zabrane, out string razlog)
+        private List<Kandidat> Nadji(Pokusaj x, string uloga, int lok, List<ZadatakPlana> niz, int mesto, MestoOsoblja pre, DateTime? krajPre, HashSet<string> zabrane, out Dictionary<int, string> odbijeni)
         {
             ZadatakPlana z = niz[0];
             KeyValuePair<int, DateTime> gde = mesto == 0 ? new KeyValuePair<int, DateTime>(z.OdID, z.Polazak) : z.Prolasci()[mesto];
@@ -311,15 +318,17 @@ namespace Saobracaj.Planiranje.TmpPlan
             decimal najdalje = krugovi.Max();
             string potreba = Potrebno(lok, uloga, z, gde.Key);
             var svi = new List<Kandidat>();
-            var odbijeni = new Dictionary<int, string>();
+            odbijeni = new Dictionary<int, string>();
             decimal? najbliza = null;
-            foreach (RadnikTmp r in o.Radnici.Where(q => ImaUlogu(q.Osoba, uloga)))
+            Dictionary<int, decimal> doMesta = Rastojanja(gde.Key);
+            foreach (RadnikTmp r in SaUlogom(uloga))
             {
-                decimal? km = r.OJ.HasValue ? mreza.Km(r.OJ.Value, gde.Key) : null;
+                decimal kmOJ;
+                decimal? km = r.OJ.HasValue && doMesta.TryGetValue(r.OJ.Value, out kmOJ) ? kmOJ : (decimal?)null;
                 if (!km.HasValue || km.Value > najdalje) continue;
                 if (r.Do > gde.Value && r.Od <= gde.Value.AddHours(Math.Min(ceka, p.SmenaCekanjeMin / 60)) && (!najbliza.HasValue || km.Value < najbliza.Value)) najbliza = km;
-                string ne;
-                Domet d = ZaKandidata(x, r, uloga, lok, s, niz, mesto, gde, pre, krajPre, ceka, masinovodja, out ne);
+                string ne = "nema smenu u to vreme";
+                Domet d = r.Do <= gde.Value || r.Od > gde.Value.AddHours(ceka + 0.25) ? null : ZaKandidata(x, r, uloga, lok, s, niz, mesto, gde, pre, krajPre, ceka, masinovodja, out ne);
                 if (d != null && zabrane != null && zabrane.Contains(potreba + "|" + r.Osoba.DeSifra)) { d = null; ne = "zauzet na drugom zadatku"; }
                 if (d == null)
                 {
@@ -339,10 +348,21 @@ namespace Saobracaj.Planiranje.TmpPlan
                 if (!c.D.Ceo && c.D.Sati < NajmanjeRadaH) c.Rang += 10;
                 if ((c.D.Pocetak - gde.Value).TotalMinutes > p.SmenaCekanjeMin) c.Rang += 20;
             }
-            razlog = odbijeni.Count == 0 ? "nijedan radnik sa tom ulogom i turnusom u krugu od " + najdalje.ToString("0") + " km"
-                : odbijeni.Count + " u krugu od " + najdalje.ToString("0") + " km: " + string.Join(", ", odbijeni.Values.GroupBy(q => q).OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal).Select(g => g.Count() + " " + Mnozina(g.Key, g.Count())));
             return svi.OrderBy(c => c.Rang).ThenByDescending(c => Math.Round(c.D.Sati - 0.5 * (c.D.Pocetak - gde.Value).TotalHours, 1)).ThenBy(c => c.Km).ThenBy(c => c.Tu ? 0 : 1).ThenByDescending(c => c.R.Do).ThenBy(c => c.R.Osoba.DeSifra).ToList();
         }
+
+        private string Razlog(Dictionary<int, string> odbijeni)
+        {
+            string krug = p.Krugovi.Max().ToString("0") + " km";
+            return odbijeni.Count == 0 ? "nijedan radnik sa tom ulogom i turnusom u krugu od " + krug
+                : odbijeni.Count + " u krugu od " + krug + ": " + string.Join(", ", odbijeni.Values.GroupBy(q => q).OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal).Select(g => g.Count() + " " + Mnozina(g.Key, g.Count())));
+        }
+
+        private readonly ConcurrentDictionary<string, List<RadnikTmp>> saUlogom = new ConcurrentDictionary<string, List<RadnikTmp>>();
+        private List<RadnikTmp> SaUlogom(string uloga) { return saUlogom.GetOrAdd(uloga, k => o.Radnici.Where(q => ImaUlogu(q.Osoba, k)).ToList()); }
+
+        // Km od stanice do svih ostalih (mreža je u oba smera ista).
+        private Dictionary<int, decimal> Rastojanja(int st) { return mreza.OdStanice(st, new KlasaVoza()); }
 
         private static string Potrebno(int lok, string uloga, ZadatakPlana z, int st) { return lok + "|" + uloga + "|" + z.OdID + "|" + st + "|" + string.Join(",", z.Poslovi.Select(j => j.Kljuc + "/" + j.Deo)); }
 
@@ -435,7 +455,8 @@ namespace Saobracaj.Planiranje.TmpPlan
             }
             if (c == null)
             {
-                foreach (Kandidat k in Nadji(x, uloga, lok, niz, 0, pre, krajPre, zabrane, out razlog))
+                Dictionary<int, string> odbijeni;
+                foreach (Kandidat k in Nadji(x, uloga, lok, niz, 0, pre, krajPre, zabrane, out odbijeni))
                     if (Pomeri(x, z, k.D.Pocetak)) { c = k; break; }
                 if (c == null)
                 {
@@ -446,14 +467,14 @@ namespace Saobracaj.Planiranje.TmpPlan
                         List<KeyValuePair<int, DateTime>> pr = z.Prolasci();
                         for (int i = 1; i < pr.Count - 1; i++)
                         {
-                            string ne;
+                            Dictionary<int, string> ne;
                             if (!MestoSmene(pr[i].Key) || pr[i].Key == pr[i - 1].Key || Rucni(x, z)) continue;
                             if (!Nadji(x, uloga, lok, niz, i, null, null, zabrane, out ne).Any(k => k.Rang < 20 && (k.D.Ceo || k.D.Sati >= NajmanjeRadaH))) continue;
                             Podeli(x, uloga, lok, z, i);
                             break;
                         }
                     }
-                    Fali(x, z, lok, uloga, razlog, pre);
+                    Fali(x, z, lok, uloga, Razlog(odbijeni), pre);
                     x.Drzi.Remove(lok);
                     return;
                 }
@@ -485,7 +506,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             Smena(x, c.R, niz[0].Polazak, out smenaOd, out smenaDo);
             for (int i = c.D.Mesto; i > 0 && (pr[c.D.Mesto].Value - pr[i].Value).TotalHours <= ProzorSmeneH; i--)
             {
-                string ne;
+                Dictionary<int, string> ne;
                 if (!MestoSmene(pr[i].Key)) continue;
                 var silazi = new MestoOsoblja { DeSifra = c.R.Osoba.DeSifra, Izvor = c.R.Izvor, SmenaOd = smenaOd, SmenaDo = smenaDo };
                 // Redovni bi u ovom trenutku još bio na lokomotivi, pa se i on računa kao redovni te smene.
@@ -572,17 +593,26 @@ namespace Saobracaj.Planiranje.TmpPlan
                     SerijaLok s = uloga == PonudaOsoblja.UlogaMasinovodja && l != null ? l.Serija : null;
                     var mogu = new HashSet<int>(o.Radnici.Where(r => ImaUlogu(r.Osoba, uloga) && r.Do > f.Od && r.Od < f.Do && r.OJ.HasValue && mreza.Km(r.OJ.Value, f.StanicaOdID) <= p.Krugovi.Max()
                         && (s == null || (ZnaSeriju(r.Osoba, s) && (z.Deonice.Count == 0 || ZnaDeonicu(r.Osoba, s, z.Deonice[0]))))).Select(r => r.Osoba.DeSifra));
-                    foreach (KeyValuePair<string, int> i in naj.Izbor.Where(q => mogu.Contains(q.Value)).ToList())
+                    var probe = new List<HashSet<string>>();
+                    foreach (KeyValuePair<string, int> i in naj.Izbor.Where(q => mogu.Contains(q.Value)))
                     {
                         string nova = i.Key + "|" + i.Value;
                         var probna = new HashSet<string>(zabrane) { nova };
-                        if (zabrane.Contains(nova) || !probano.Add(string.Join(";", probna.OrderBy(q => q, StringComparer.Ordinal))) || ++pokusaja > NajvisePokusaja) continue;
-                        Pokusaj n = Rasporedi(osnova, uloga, probna);
-                        if (n.Trosak >= naj.Trosak - 1e-6) continue;
-                        naj = n;
-                        zabrane = probna;
+                        if (zabrane.Contains(nova) || !probano.Add(string.Join(";", probna.OrderBy(q => q, StringComparer.Ordinal)))) continue;
+                        probe.Add(probna);
+                    }
+                    // Po nekoliko proba uporedo, a uzima se prva bolja po redu: broj jezgara ne utiče na rezultat.
+                    for (int b = 0; b < probe.Count && !promena && pokusaja < NajvisePokusaja; b += Uporedo)
+                    {
+                        List<HashSet<string>> grupa = probe.Skip(b).Take(Uporedo).ToList();
+                        var n = new Pokusaj[grupa.Count];
+                        pokusaja += grupa.Count;
+                        System.Threading.Tasks.Parallel.For(0, n.Length, i => n[i] = Rasporedi(osnova, uloga, grupa[i]));
+                        int koji = Array.FindIndex(n, q => q.Trosak < naj.Trosak - 1e-6);
+                        if (koji < 0) continue;
+                        naj = n[koji];
+                        zabrane = grupa[koji];
                         promena = true;
-                        break;
                     }
                     if (promena || pokusaja >= NajvisePokusaja) break;
                 }
@@ -627,9 +657,11 @@ namespace Saobracaj.Planiranje.TmpPlan
             decimal? najbliza = null;
             var odbijeni = new Dictionary<int, string>();
             var svi = new List<Kandidat>();
-            foreach (RadnikTmp r in o.Radnici.Where(q => ImaUlogu(q.Osoba, uloga)))
+            Dictionary<int, decimal> doMesta = Rastojanja(st);
+            foreach (RadnikTmp r in SaUlogom(uloga))
             {
-                decimal? km = r.OJ.HasValue ? mreza.Km(r.OJ.Value, st) : null;
+                decimal kmOJ;
+                decimal? km = r.OJ.HasValue && doMesta.TryGetValue(r.OJ.Value, out kmOJ) ? kmOJ : (decimal?)null;
                 if (!km.HasValue || km.Value > najdalje) continue;
                 if (r.Od <= od && r.Do > od && (!najbliza.HasValue || km.Value < najbliza.Value)) najbliza = km;
                 string ne = OdbijaStanicnog(x, r, st, od, doV);
@@ -643,8 +675,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 if (c.R.Redovni && najbliza.HasValue && c.Km <= Math.Round(najbliza.Value, 1)) c.Korak = 1;
                 else { c.Korak = c.R.Redovni ? 3 : 2; c.KrugKm = (int)krugovi[krug]; c.Rang = (c.R.Redovni ? 4 : 1) + krug; }
             }
-            razlog = odbijeni.Count == 0 ? "nijedan radnik sa tom ulogom i turnusom u krugu od " + najdalje.ToString("0") + " km"
-                : odbijeni.Count + " u krugu od " + najdalje.ToString("0") + " km: " + string.Join(", ", odbijeni.Values.GroupBy(q => q).OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal).Select(g => g.Count() + " " + Mnozina(g.Key, g.Count())));
+            razlog = Razlog(odbijeni);
             return svi.OrderBy(c => c.Rang).ThenBy(c => c.Km).ThenBy(c => c.Tu ? 0 : 1).ThenByDescending(c => c.R.Do).ThenBy(c => c.R.Osoba.DeSifra).FirstOrDefault();
         }
 

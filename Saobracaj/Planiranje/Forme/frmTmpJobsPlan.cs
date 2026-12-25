@@ -101,7 +101,7 @@ namespace Saobracaj.Planiranje.Forme
         // Pri otvaranju se koriste poslednje sačuvane GPS pozicije (servis odgovara i do 20 s); „Napravi plan“ čita sveže.
         private Ucitano Citaj(int dana, bool svezGps, int? planId)
         {
-            if (!TmpPlanRepo.ImaTabele()) throw new InvalidOperationException("U bazi nema tabela operativnog plana. Administrator baze treba da pokrene skriptu OP_950_tmpPlan.sql.");
+            if (!TmpPlanRepo.ImaTabele()) throw new InvalidOperationException("U bazi nema tabela operativnog plana. Administrator baze treba da pokrene skripte OP_950_tmpPlan.sql i OP_951_tmpPlan_v2.sql.");
             var r = new Ucitano { Ulaz = TmpPlanUlazRepo.Ucitaj(DateTime.Now, dana, (n, s) => Javi(n, s), svezGps ? null : (Func<List<PozicijaLokomotive>>)GpsBaza.Poslednje) };
             r.Genitivi = TmpPlanUlazRepo.Genitivi();
             r.Stanice = StaniceRepo.ZaRutu();

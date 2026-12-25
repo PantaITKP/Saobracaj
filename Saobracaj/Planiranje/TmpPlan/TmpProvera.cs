@@ -75,14 +75,8 @@ namespace Saobracaj.Planiranje.TmpPlan
                 }
                 if (z.Vrsta != "PREVOZ") continue;
                 decimal masa = z.Poslovi.Sum(j => j.BrutoT ?? 0) + sve.Except(vucne).Sum(x => x.Serija == null ? 0 : x.Serija.MasaT ?? 0);
-                decimal zbir = 0;
-                bool provereno = vucne.Count > 0;
-                foreach (LokomotivaPlana x in vucne)
-                {
-                    decimal? m = x.Serija == null ? null : Dozvoljena(x.Serija, z.Deonice, veze, u);
-                    if (m.HasValue) zbir += m.Value; else provereno = false;
-                }
-                if (vucne.Count > 1) zbir *= u.Parametri.FaktorDveLok;
+                bool provereno = vucne.Count > 0 && vucne.All(x => x.Serija != null && x.Serija.Tablica.Count > 0);
+                decimal zbir = provereno ? Dozvoljena(vucne.Select(x => x.Serija).ToList(), z.Deonice, veze, u) : 0;
                 if (provereno && masa > zbir + 0.5m) kr(z, null, "masa", "Voz " + masa.ToString("0") + " t, a dozvoljeno je " + zbir.ToString("0") + " t (" + string.Join(" + ", vucne.Select(x => x.Oznaka)) + ").");
                 foreach (DeoPuta d in z.Delovi.Where(q => q.TrasaID.HasValue))
                 {
@@ -98,6 +92,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                     int? kola = pre != null ? pre.DoID : p == null ? null : p.OdID;
                     if (kola.HasValue && kola.Value != z.OdID) kr(z, null, "kola nisu u stanici", "ID " + j.JobID + ": kola su u st. " + st(kola.Value) + ", a zadatak kreće iz st. " + st(z.OdID) + ".");
                     if (pre != null && z.Polazak < pre.Dolazak - Tolerancija) kr(z, null, "kola nisu u stanici", "ID " + j.JobID + ": kola stižu u " + pre.Dolazak.ToString("dd.MM. HH:mm") + ", a polazak je u " + z.Polazak.ToString("HH:mm") + ".");
+                    if (pre == null && p != null && !z.Fiksan && z.Polazak < plan.Od.AddMinutes(u.Parametri.PripremaNaPocetkuMin) - Tolerancija) kr(z, null, "priprema na početku", "ID " + j.JobID + ": voz polazi u " + z.Polazak.ToString("dd.MM. HH:mm") + ", a pre polaska treba " + u.Parametri.PripremaNaPocetkuMin + " min za pregled i manevru.");
                     if (pre == null && p != null && p.RaspolozivOd.HasValue && z.Polazak < p.RaspolozivOd.Value - Tolerancija) kr(z, null, "kola nisu u stanici", "ID " + j.JobID + ": kola su u stanici od " + p.RaspolozivOd.Value.ToString("dd.MM. HH:mm") + ".");
                     if (j.Grupa == 2)
                     {
@@ -106,8 +101,31 @@ namespace Saobracaj.Planiranje.TmpPlan
                     }
                 }
             }
+            Brzina(plan, u, veze, kr, st);
             Osoblje(plan, u, l, st);
             return l;
+        }
+
+        // Vmax je gornja granica: vožnja (svi njeni delovi zajedno, jer se deli srazmerno km) ne sme da traje kraće od km / Vmax.
+        private static void Brzina(PlanTmp plan, UlazPlana u, Dictionary<int, VezaMreze> veze, Action<ZadatakPlana, int?, string, string> kr, Func<int, string> st)
+        {
+            foreach (var g in plan.Zadaci.Where(z => (z.Vrsta == "PREVOZ" || z.Vrsta == "REZI") && z.OdID != z.DoID && z.Deonice.Count > 0)
+                .GroupBy(z => z.Vrsta == "PREVOZ" && z.Poslovi.Count > 0 ? "J" + z.Poslovi[0].JobID + "/" + z.Poslovi[0].Grupa + "/" + z.Poslovi[0].Deo : "L" + z.Vucna))
+            {
+                if (g.Any(z => z.Fiksan)) continue;
+                double treba = 0;
+                foreach (ZadatakPlana z in g)
+                {
+                    decimal vs = z.Lokomotive.Where(q => q.Uloga != "PREVOZI_SE").Select(q => plan.Lokomotive.FirstOrDefault(x => x.ID == q.LokomotivaID)).Where(x => x != null && x.Serija != null && x.Serija.VmaxKmh > 0).Select(x => x.Serija.VmaxKmh.Value).DefaultIfEmpty(999).Min();
+                    foreach (DeonicaRute d in z.Deonice)
+                    {
+                        decimal v = veze[d.VezaID].Vmax.HasValue && veze[d.VezaID].Vmax.Value > 0 ? veze[d.VezaID].Vmax.Value : u.Parametri.BrzinaBezVmax;
+                        treba += (double)(d.Km / Math.Min(Math.Min(v, vs), u.Parametri.VmaxTeretnog)) * 60;
+                    }
+                }
+                double ima = g.Sum(z => (z.Dolazak - z.Polazak).TotalMinutes);
+                if (ima < treba - 1 - g.Count()) kr(g.First(), null, "brže od Vmax", st(g.First().OdID) + " – " + st(g.Last().DoID) + ": planirano " + ima.ToString("0") + " min, a sa Vmax-om treba najmanje " + treba.ToString("0") + " min.");
+            }
         }
 
         private static void Osoblje(PlanTmp plan, UlazPlana u, List<ProblemPlana> l, Func<int, string> st)
@@ -200,11 +218,10 @@ namespace Saobracaj.Planiranje.TmpPlan
             l.Add(new ProblemPlana { Vrsta = VrstaProblema.Krsenje, Razlog = razlog, ZadatakRB = m.ZadatakRB, LokomotivaID = m.LokomotivaID, Opis = opis });
         }
 
-        // Najmanja dozvoljena masa po deonicama; null kad serija nema tablicu.
-        private static decimal? Dozvoljena(SerijaLok s, IEnumerable<DeonicaRute> ruta, Dictionary<int, VezaMreze> veze, UlazPlana u)
+        // Najveća masa koja sme celom rutom: na svakoj deonici mora da postoji brzina iz tablice (od najmanje kolone tog reda) na kojoj je lokomotive vuku.
+        private static decimal Dozvoljena(List<SerijaLok> s, IEnumerable<DeonicaRute> ruta, Dictionary<int, VezaMreze> veze, UlazPlana u)
         {
-            if (s.Tablica.Count == 0) return null;
-            decimal? naj = null;
+            decimal naj = decimal.MaxValue;
             foreach (DeonicaRute d in ruta)
             {
                 VezaMreze v = veze[d.VezaID];
@@ -216,14 +233,32 @@ namespace Saobracaj.Planiranje.TmpPlan
                     var iste = veze.Values.Where(x => v.PrugaID.HasValue && x.PrugaID == v.PrugaID && x.MerodavniUspon.HasValue && x.MerodavniPad.HasValue).ToList();
                     uspon = iste.Count == 0 ? u.Parametri.UsponBezPodatka : Math.Ceiling(iste.Sum(x => (odA ? x.MerodavniUspon.Value : x.MerodavniPad.Value) * Math.Max(x.Km, 0.1m)) / iste.Sum(x => Math.Max(x.Km, 0.1m)));
                 }
-                decimal brzina = v.Vmax.HasValue && v.Vmax.Value > 0 ? v.Vmax.Value : u.Parametri.BrzinaBezVmax;
-                if (s.VmaxKmh.HasValue && s.VmaxKmh.Value > 0 && s.VmaxKmh.Value < brzina) brzina = s.VmaxKmh.Value;
-                int? t = TabliceOpterecenjaRepo.Izracunaj(s.Tablica, uspon, brzina);
-                if (!t.HasValue)
-                    t = s.Tablica.Where(x => x.BrzinaKmh < brzina).Select(x => x.BrzinaKmh.Value).Distinct().OrderByDescending(x => x).Select(x => TabliceOpterecenjaRepo.Izracunaj(s.Tablica, uspon, x)).FirstOrDefault(x => x.HasValue);
-                if (!naj.HasValue || (t ?? 0) < naj.Value) naj = t ?? 0;
+                // Za brzinu manju od prve kolone Izracunaj vraća prvu kolonu, a to nije dozvola za sporiju vožnju: proveravaju se samo brzine iz reda.
+                List<List<decimal>> kolone = s.Select(x => Kolone(x, uspon)).ToList();
+                decimal naDeonici = 0;
+                if (kolone.All(x => x.Count > 0))
+                    foreach (decimal b in kolone.SelectMany(x => x).Distinct().Where(b => kolone.All(x => b >= x.Min())))
+                    {
+                        List<int?> t = s.Select(x => TabliceOpterecenjaRepo.Izracunaj(x.Tablica, uspon, b)).ToList();
+                        if (t.Any(x => !x.HasValue)) continue;
+                        decimal zbir = t.Sum(x => x.Value) * (s.Count > 1 ? u.Parametri.FaktorDveLok : 1);
+                        if (zbir > naDeonici) naDeonici = zbir;
+                    }
+                if (naDeonici < naj) naj = naDeonici;
             }
             return naj;
+        }
+
+        private static List<decimal> Kolone(SerijaLok s, decimal uspon)
+        {
+            var red = s.Tablica.Where(x => x.BrzinaKmh.HasValue && x.TipTablice == "7a" && x.UsponPromil == 0 && uspon == 0).ToList();
+            if (red.Count == 0)
+            {
+                var b = s.Tablica.Where(x => x.BrzinaKmh.HasValue && x.TipTablice == "7b" && x.UsponPromil >= uspon).ToList();
+                decimal naj = b.Count == 0 ? 0 : b.Min(q => q.UsponPromil);
+                red = b.Where(x => x.UsponPromil == naj).ToList();
+            }
+            return red.Select(x => x.BrzinaKmh.Value).ToList();
         }
     }
 }

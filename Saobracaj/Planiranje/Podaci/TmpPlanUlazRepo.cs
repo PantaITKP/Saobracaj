@@ -13,7 +13,7 @@ using Saobracaj.Planiranje.TmpPlan;
 namespace Saobracaj.Planiranje.Podaci
 {
     // Čitanje svega što traži operativni plan iz tmpJobs („tmpJOBS“). Tabele agenta se samo čitaju, sa NOLOCK, da agent ne čeka.
-    // Upisuje se jedino u tmpPlanVremeVoznje i tmpPlanNazivStanice (keš). GPS servis pri čitanju sam osvežava OP_LokomotivaGps, kao i na ostalim ekranima.
+    // Upisuje se jedino u tmpPlanVremeVoznje2 i tmpPlanNazivStanice (keš). GPS servis pri čitanju sam osvežava OP_LokomotivaGps, kao i na ostalim ekranima.
     internal static class TmpPlanUlazRepo
     {
         private static string Txt(DataRow r, string k)
@@ -228,13 +228,14 @@ namespace Saobracaj.Planiranje.Podaci
 
         private static List<VremeVoznje> IzKesa(SqlConnection c, DateTime dan)
         {
-            return Db.Table(c, null, "SELECT Vrsta, TrasaBroj, OdID, DoID, PrugaID, Rezi, Vrednost, Koriscenih, Izbacenih FROM planiranje.tmpPlanVremeVoznje WHERE Osvezeno >= @d", "@d", dan).Rows.Cast<DataRow>().Select(r => new VremeVoznje
+            return Db.Table(c, null, "SELECT Vrsta, TrasaBroj, OdID, DoID, PrugaID, Rezi, Vrednost, Koriscenih, Izbacenih FROM planiranje.tmpPlanVremeVoznje2 WHERE Osvezeno >= @d", "@d", dan).Rows.Cast<DataRow>().Select(r => new VremeVoznje
             {
                 Vrsta = Txt(r, "Vrsta"), Trasa = Txt(r, "TrasaBroj") ?? "", OdID = Convert.ToInt32(r["OdID"]), DoID = Convert.ToInt32(r["DoID"]), PrugaID = Convert.ToInt32(r["PrugaID"]), Rezi = Convert.ToBoolean(r["Rezi"]),
                 Vrednost = Convert.ToDecimal(r["Vrednost"]), Koriscenih = Convert.ToInt32(r["Koriscenih"]), Izbacenih = Convert.ToInt32(r["Izbacenih"])
             }).ToList();
         }
 
+        // Stara tabela tmpPlanVremeVoznje ostaje ranijoj verziji aplikacije (druga pravila za iste ključeve).
         // Proseci se računaju najviše jednom dnevno; ko prvi pravi plan tog dana, osvežava ih za sve.
         internal static List<VremeVoznje> Vremena(UlazPlana u, bool ponovo = false)
         {
@@ -243,15 +244,15 @@ namespace Saobracaj.Planiranje.Podaci
                 List<VremeVoznje> l = ponovo ? new List<VremeVoznje>() : IzKesa(c, u.Sada.Date);
                 if (l.Count > 0) return l;
                 var mreza = new TmpMreza(u.Kontekst, new List<TrasaZaRutu>(), new List<VremeVoznje>(), u.Parametri);
-                l = TmpTrajanja.Izracunaj(Istorija(c), u.Parametri, (a, b) => mreza.Km(a, b), u.Kontekst, u.Sada);
+                l = TmpTrajanja.Izracunaj(Istorija(c), u.Parametri, (a, b) => mreza.Km(a, b), u.Kontekst, u.Sada, mreza.Racunato);
                 var t = new DataTable();
                 foreach (var k in new[] { Tuple.Create("Vrsta", typeof(string)), Tuple.Create("TrasaBroj", typeof(string)), Tuple.Create("OdID", typeof(int)), Tuple.Create("DoID", typeof(int)), Tuple.Create("PrugaID", typeof(int)), Tuple.Create("Rezi", typeof(bool)),
                     Tuple.Create("Vrednost", typeof(decimal)), Tuple.Create("Nivo", typeof(int)), Tuple.Create("Koriscenih", typeof(int)), Tuple.Create("Izbacenih", typeof(int)), Tuple.Create("Osvezeno", typeof(DateTime)) }) t.Columns.Add(k.Item1, k.Item2);
                 foreach (VremeVoznje v in l) t.Rows.Add(v.Vrsta, v.Trasa, v.OdID, v.DoID, v.PrugaID, v.Rezi, v.Vrednost, v.Nivo, v.Koriscenih, v.Izbacenih, u.Sada);
                 using (SqlTransaction tx = c.BeginTransaction())
                 {
-                    using (SqlCommand cmd = Db.Command(c, tx, "DELETE FROM planiranje.tmpPlanVremeVoznje WITH (TABLOCKX)")) cmd.ExecuteNonQuery();
-                    TmpPlanRepo.Upisi(c, tx, "tmpPlanVremeVoznje", t);
+                    using (SqlCommand cmd = Db.Command(c, tx, "DELETE FROM planiranje.tmpPlanVremeVoznje2 WITH (TABLOCKX)")) cmd.ExecuteNonQuery();
+                    TmpPlanRepo.Upisi(c, tx, "tmpPlanVremeVoznje2", t);
                     tx.Commit();
                 }
                 return l;

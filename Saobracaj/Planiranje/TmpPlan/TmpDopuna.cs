@@ -25,16 +25,13 @@ namespace Saobracaj.Planiranje.TmpPlan
             if (z.Voznja && z.Trajanje != null && z.Trajanje.Nivo == 5 && z.OdID != z.DoID) z.Upozorenja.Add("Trajanje je procenjeno: " + z.Trajanje.Opis + ".");
             if (z.Vrsta != VrstaZadatka.Prevoz) return;
             var vucne = z.Vucne.Select(plan.Lok).Where(l => l != null && l.Serija != null).ToList();
-            var opis = new List<string>();
-            foreach (SerijaLok s in vucne.Select(l => l.Serija).GroupBy(s => s.ID).Select(g => g.First()))
+            if (vucne.Count > 0)
             {
-                MasaNaRuti m = moc.Dozvoljena(s, z.Deonice);
-                // Kod dve lokomotive jedna sama ne mora da izdrži celu masu, pa se ne piše da je voz pretežak.
-                opis.Add(moc.Opis(s, m, z.Deonice, vucne.Count > 1 ? 0 : z.MasaT ?? 0));
+                List<SerijaLok> s = vucne.Select(l => l.Serija).ToList();
+                MasaNaRuti m = moc.Dozvoljena(s, z.Deonice, z.MasaT ?? 0);
+                z.MasaOpis = moc.Opis(s, m, z.MasaT ?? 0);
                 foreach (string x in m.Upozorenja) if (!z.Upozorenja.Contains(x)) z.Upozorenja.Add(x);
             }
-            if (vucne.Count > 1) opis.Add("Dve lokomotive zajedno: " + (z.DozvoljenaT.HasValue ? z.DozvoljenaT.Value.ToString("0") + " t (zbir × " + u.Parametri.FaktorDveLok.ToString("0.##") + ")." : "masa nije proverena."));
-            z.MasaOpis = string.Join(" ", opis);
             foreach (PrevozPosla x in z.Poslovi.Select(j => u.Prevozi.FirstOrDefault(q => q.Kljuc == j.Kljuc)).Where(q => q != null))
             {
                 OsovinskoKola(z, x, mreza);
@@ -186,6 +183,9 @@ namespace Saobracaj.Planiranje.TmpPlan
                 if (put != null) break;
             }
             if (put == null) { greska = "Između " + mreza.Naziv(od) + " i " + mreza.Naziv(doS) + " nema puta po mreži."; return null; }
+            MasaNaRuti m = vrsta != VrstaZadatka.Prevoz || x == null || !x.BrutoT.HasValue || loks.Count == 0 || loks.Any(l => l.Serija == null) ? null : moc.Dozvoljena(loks.Select(l => l.Serija).ToList(), put.Deonice, x.BrutoT);
+            // Pretežak voz (dozvoljena ručna izmena) zadržava trajanje po Vmax-u, a provera javlja kršenje mase.
+            if (m != null) { z.DozvoljenaT = m.DozvoljenaT; if (m.Moze(x.BrutoT.Value)) put = mreza.ZaMasu(put, m.Minuta); }
             z.Dolazak = polazak.AddMinutes(put.Trajanje.Minuta);
             z.Km = put.Km;
             z.KmNajkrace = put.KmNajkrace;
@@ -199,15 +199,8 @@ namespace Saobracaj.Planiranje.TmpPlan
                 z.Krajnji = doS == x.DoID;
                 z.PauzaMin = z.Krajnji ? u.Parametri.PauzaMin : 0;
                 z.DuzinaM = x.DuzinaM.HasValue ? x.DuzinaM + loks.Sum(l => l.Serija == null ? 0 : l.Serija.DuzinaM ?? 0) : null;
-                PostaviDozvoljenu(z, loks, u, moc);
             }
             return z;
-        }
-
-        internal static void PostaviDozvoljenu(ZadatakPlana z, IEnumerable<LokomotivaPlana> vucne, UlazPlana u, TmpVucnaMoc moc)
-        {
-            var m = vucne.Where(l => l != null && l.Serija != null).Select(l => moc.Dozvoljena(l.Serija, z.Deonice).DozvoljenaT).ToList();
-            z.DozvoljenaT = m.Count == 0 || m.Any(q => !q.HasValue) ? (decimal?)null : m.Count == 1 ? m[0] : m.Sum(q => q.Value) * u.Parametri.FaktorDveLok;
         }
 
         // Posle ručne izmene: reži vožnje koje je pravio program se prave ponovo, a vremena se računaju iz redosleda zadataka i kola.
@@ -250,7 +243,12 @@ namespace Saobracaj.Planiranje.TmpPlan
                     DateTime sp;
                     if (kola.TryGetValue(j.Kljuc + "/" + j.Deo, out sp)) { z.KolaOd = sp; if (sp > od) od = sp; }
                     else if (x != null && x.CekaGrupu1 && kola.TryGetValue(j.JobID + "/1/kraj", out sp)) { z.KolaOd = x.ETD.HasValue ? (x.ETD.Value > sp ? x.ETD : sp) : sp.AddHours(u.Parametri.ZadrzavanjeH); DateTime najranije = z.Fiksan ? sp : z.KolaOd.Value; if (najranije > od) od = najranije; }
-                    else if (x != null && x.RaspolozivOd.HasValue && !z.Fiksan) { z.KolaOd = x.RaspolozivOd; if (x.RaspolozivOd.Value > od) od = x.RaspolozivOd.Value; }
+                    else if (x != null && !z.Fiksan)
+                    {
+                        DateTime prvi = plan.Od.AddMinutes(u.Parametri.PripremaNaPocetkuMin);
+                        z.KolaOd = x.RaspolozivOd.HasValue && x.RaspolozivOd.Value > prvi ? x.RaspolozivOd.Value : prvi;
+                        if (z.KolaOd.Value > od) od = z.KolaOd.Value;
+                    }
                 }
                 int min = z.Trajanje != null && z.Voznja ? z.Trajanje.Minuta : z.TrajanjeMin;
                 z.Polazak = od;

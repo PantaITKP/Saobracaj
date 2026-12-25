@@ -92,6 +92,13 @@ namespace Saobracaj.Planiranje.TmpPlan
         // Dorada v2 (OP_951): novi ključevi; stari zadržavaju značenje zbog ranije verzije aplikacije.
         internal double ProduzenjeSmeneMin { get { return (double)V("PRODUZENJE_SMENE_MAX_MIN", 60); } }
         internal double SmenaCekanjeMin { get { return (double)V("SMENA_CEKANJE_MAX_MIN", 120); } }
+        internal int PripremaNaPocetkuMin { get { return (int)V("PRIPREMA_NA_POCETKU_MIN", 60); } }
+        internal decimal VmaxTeretnog { get { return V("VMAX_TERETNOG_VOZA_KMH", 100); } }
+        internal decimal MinBrzinaUpozorenje { get { return V("MIN_BRZINA_UPOZORENJE_KMH", 25); } }
+        internal double DodatakPolazakMin { get { return (double)V("DODATAK_POLAZAK_STAJANJE_MIN", 5); } }
+        internal double MaxOdnosVoz { get { return (double)V("MAX_ODNOS_VOZ", 3); } }
+        internal double MaxOdnosRezi { get { return (double)V("MAX_ODNOS_REZI", 2.5m); } }
+        internal double TezinaSatVoznje { get { return (double)V("TEZINA_SAT_VOZNJE", 1); } }
         internal int PrimopredajaMin { get { return (int)V("PRIMOPREDAJA_MIN", 10); } }
         internal double TezinaSatBezMasinovodje { get { return (double)V("TEZINA_SAT_BEZ_MASINOVODJE", 30); } }
         internal double TezinaPrelazSmene { get { return (double)V("TEZINA_PRELAZ_SMENE", 20); } }
@@ -232,6 +239,21 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal int Uzoraka;
         internal int Izbaceno;
         internal string Opis;
+        internal int Racunato;              // najkraće tehničko vreme iz brzine, dužine i mase
+    }
+
+    // Deo trajanja koji ne zavisi od mase: zbir istorije i deonice bez nje (sa koeficijentom ili brzinom na pruzi).
+    internal sealed class OsnovaTrajanja
+    {
+        internal double IstorijaMin;
+        internal int Nivo = 5;
+        internal int Uzoraka;
+        internal int Izbaceno;
+        internal string Opis;
+        internal bool Rezi;
+        internal bool Koeficijent;
+        // Redni broj deonice, koeficijent na računato vreme (0 = stalan broj minuta).
+        internal List<Tuple<int, double, double>> Bez = new List<Tuple<int, double, double>>();
     }
 
     // Deo puta sa trasom; TrasaBroj == null znači da trasa nedostaje (ad hoc zahtev).
@@ -256,8 +278,10 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal int? ViaID;
         internal List<DeoPuta> Delovi = new List<DeoPuta>();
         internal TrajanjeVoznje Trajanje;
+        internal OsnovaTrajanja Osnova;
 
         internal IEnumerable<int> Mesta { get { return new[] { OdID }.Concat(Deonice.Select(d => d.DoID)); } }
+        internal PutVoza SaTrajanjem(TrajanjeVoznje t) { var p = (PutVoza)MemberwiseClone(); p.Trajanje = t; return p; }
     }
 
     internal sealed class LokNaZadatku
@@ -329,7 +353,9 @@ namespace Saobracaj.Planiranje.TmpPlan
         // Stanice puta sa vremenom prolaska, srazmerno km.
         internal List<KeyValuePair<int, DateTime>> Prolasci()
         {
-            var l = new List<KeyValuePair<int, DateTime>> { new KeyValuePair<int, DateTime>(OdID, Polazak) };
+            // Pretraga pita isti zadatak mnogo puta: račun se ponavlja samo kad se promene vreme ili put. Lista se ne menja kod pozivaoca.
+            if (prolasci != null && prolasciPut == Deonice && prolasciOd == Polazak && prolasciDo == Dolazak && prolasci[0].Key == OdID) return prolasci;
+            var l = new List<KeyValuePair<int, DateTime>>(Deonice.Count + 1) { new KeyValuePair<int, DateTime>(OdID, Polazak) };
             decimal ukupno = Deonice.Sum(d => d.Km), km = 0;
             double min = (Dolazak - Polazak).TotalMinutes;
             foreach (DeonicaRute d in Deonice)
@@ -337,8 +363,15 @@ namespace Saobracaj.Planiranje.TmpPlan
                 km += d.Km;
                 l.Add(new KeyValuePair<int, DateTime>(d.DoID, ukupno > 0 ? Polazak.AddMinutes(min * (double)(km / ukupno)) : Dolazak));
             }
-            return l;
+            prolasciPut = Deonice;
+            prolasciOd = Polazak;
+            prolasciDo = Dolazak;
+            return prolasci = l;
         }
+
+        private List<KeyValuePair<int, DateTime>> prolasci;
+        private List<DeonicaRute> prolasciPut;
+        private DateTime prolasciOd, prolasciDo;
 
         internal ZadatakPlana Kopija()
         {

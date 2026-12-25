@@ -22,35 +22,75 @@ namespace Saobracaj.Planiranje.Tests
             return s;
         }
 
-        private static MasaNaRuti Masa(SerijaLok s, decimal uspon, int? vmax)
+        private static MasaNaRuti Masa(SerijaLok s, decimal uspon, int? vmax, decimal masa = 500)
         {
             var w = new Svet().Pruga(1, true, 40, uspon, vmax, 22.5m, 1, 2);
-            return w.Planer().Moc.Dozvoljena(s, w.U.Kontekst.Graf.Najkraca(1, 2));
+            return w.Planer().Moc.Dozvoljena(s, w.U.Kontekst.Graf.Najkraca(1, 2), masa);
+        }
+
+        // Pravilo v2: Vmax je gornja granica, pa je dozvoljena najveća masa iz reda, a brzina zavisi od mase.
+        [TestMethod]
+        public void Tezi_voz_sme_ali_sporije()
+        {
+            MasaNaRuti m = Masa(Tablica(100), 10, 100, 1200);
+            Assert.AreEqual(1200m, m.DozvoljenaT);
+            Assert.IsTrue(m.Moze(1200));
+            Assert.AreEqual(30m, m.NajmanjaBrzina);
+            Assert.AreEqual(80, m.Minuta[0], 0.01);
+            Assert.IsTrue(m.ZbogMase);
+            // Obrnuto čitanje reda, linearno između kolona: 1000 t je dve trećine puta od 30 do 60 km/h.
+            Assert.AreEqual(50m, Masa(Tablica(100), 10, 100, 1000).NajmanjaBrzina);
         }
 
         [TestMethod]
-        public void Brzina_je_Vmax_deonice_ogranicen_Vmaxom_lokomotive()
+        public void Ispod_najmanje_kolone_tablica_ne_dozvoljava()
         {
-            Assert.AreEqual(900m, Masa(Tablica(100), 10, 60).DozvoljenaT);
-            Assert.AreEqual(500m, Masa(Tablica(100), 10, 120).DozvoljenaT);
-            Assert.AreEqual(900m, Masa(Tablica(60), 10, 120).DozvoljenaT);
+            Assert.IsFalse(Masa(Tablica(100), 10, 100, 1201).Moze(1201));
+            Assert.IsFalse(Masa(Tablica(100), 10, 20, 1201).Moze(1201), "ni na deonici sa Vmax-om manjim od prve kolone");
+            Assert.IsFalse(Masa(Tablica(100), 25, 100, 1).Moze(1), "uspon veći od svih u tablici");
+        }
+
+        [TestMethod]
+        public void Brzina_nikad_nije_veca_od_Vmaxa_deonice_serije_ni_teretnog_voza()
+        {
+            Assert.AreEqual(60m, Masa(Tablica(100), 10, 60).NajmanjaBrzina);
+            Assert.AreEqual(80m, Masa(Tablica(80), 10, 120).NajmanjaBrzina);
+            Assert.AreEqual(100m, Masa(Tablica(140), 10, 120).NajmanjaBrzina);
+            SerijaLok bez = Tablica(140);
+            bez.Tablica.Clear();
+            MasaNaRuti m = Masa(bez, 10, 120, 5000);
+            Assert.IsTrue(m.Moze(5000) && m.BezTablice && m.DozvoljenaT == null, "serija bez tablice sme, masa nije proverena");
+            Assert.AreEqual(100m, m.NajmanjaBrzina);
+            Assert.IsTrue(m.Upozorenja.Any(x => x.StartsWith("Masa nije proverena")));
+        }
+
+        [TestMethod]
+        public void Dve_lokomotive_zbir_puta_faktor_na_istoj_brzini()
+        {
+            var w = new Svet().Pruga(1, true, 40, 10, 100, 22.5m, 1, 2);
+            var dve = new[] { Tablica(100), Tablica(100) };
+            TmpVucnaMoc moc = w.Planer().Moc;
+            MasaNaRuti m = moc.Dozvoljena(dve, w.U.Kontekst.Graf.Najkraca(1, 2), 1620);
+            Assert.AreEqual(2160m, m.DozvoljenaT);
+            Assert.AreEqual(60m, m.NajmanjaBrzina);
         }
 
         [TestMethod]
         public void Deonica_bez_Vmaxa_racuna_se_na_30_uz_upozorenje()
         {
             MasaNaRuti m = Masa(Tablica(100), 10, null);
-            Assert.AreEqual(1200m, m.DozvoljenaT);
+            Assert.AreEqual(30m, m.NajmanjaBrzina);
             Assert.IsTrue(m.Upozorenja.Any(x => x.StartsWith("Vmax nije upisan")));
         }
 
         [TestMethod]
-        public void Brzina_van_tablice_uzima_najvecu_koju_tablica_ima()
+        public void Mala_brzina_se_planira_uz_upozorenje()
         {
-            MasaNaRuti m = Masa(Tablica(100), 20, 100);
-            Assert.AreEqual(600m, m.DozvoljenaT);
-            Assert.AreEqual(30m, m.Brzina);
-            Assert.IsTrue(m.DoBrzine);
+            SerijaLok s = Tablica(100);
+            s.Tablica.Add(new TackaTablice { TipTablice = "7b", UsponPromil = 10, BrzinaKmh = 20, OpterecenjeT = 1500 });
+            MasaNaRuti m = Masa(s, 10, 100, 1500);
+            Assert.IsTrue(m.Moze(1500));
+            StringAssert.Contains(string.Join("|", m.Upozorenja), "Mala brzina: S1 – S2, uspon 10 ‰, 1500 t sme najviše 20 km/h");
         }
 
         [TestMethod]
@@ -59,19 +99,66 @@ namespace Saobracaj.Planiranje.Tests
             var w = new Svet().Pruga(1, true, 40, 10, 60, 22.5m, 1, 2);
             w.Veza(1, 2).MerodavniPad = 20;
             TmpVucnaMoc moc = w.Planer().Moc;
-            Assert.AreEqual(900m, moc.Dozvoljena(Tablica(100), w.U.Kontekst.Graf.Najkraca(1, 2)).DozvoljenaT);
+            Assert.AreEqual(1200m, moc.Dozvoljena(Tablica(100), w.U.Kontekst.Graf.Najkraca(1, 2)).DozvoljenaT);
             Assert.AreEqual(600m, moc.Dozvoljena(Tablica(100), w.U.Kontekst.Graf.Najkraca(2, 1)).DozvoljenaT);
         }
 
         [TestMethod]
-        public void Kada_je_pretezak_opis_kaze_do_koje_brzine_bi_smela()
+        public void Opis_kaze_deonicu_uspon_masu_i_brzinu()
         {
             var w = new Svet().Pruga(1, true, 40, 10, 100, 22.5m, 1, 2);
             TmpVucnaMoc moc = w.Planer().Moc;
             var ruta = w.U.Kontekst.Graf.Najkraca(1, 2);
-            string t = moc.Opis(Tablica(100), moc.Dozvoljena(Tablica(100), ruta), ruta, 900);
-            StringAssert.Contains(t, "dozvoljeno 500 t, ograničava S1 – S2");
-            StringAssert.Contains(t, "900 t bi smela da vuče do 60 km/h");
+            var s = new[] { Tablica(100) };
+            Func<decimal, string> opis = masa => moc.Opis(s, moc.Dozvoljena(s, ruta, masa), masa);
+            StringAssert.Contains(opis(900), "dozvoljeno 1200 t, ograničava S1 – S2 (10 ‰, 30 km/h); sa 900 t najsporije S1 – S2: 10 ‰, 60 km/h zbog mase");
+            StringAssert.Contains(opis(1300), "1300 t ne može ni na najmanjoj brzini iz tablice");
+        }
+
+        // Nalaz v1: voz koji ne može pri Vmax-u nije ulazio u plan iako sme da se vuče sporije.
+        [TestMethod]
+        public void Voz_pretezak_na_Vmaxu_ulazi_u_plan_i_traje_duze()
+        {
+            var w = new Svet().Pruga(1, true, 40, 10, 100, 22.5m, 1, 2, 3);
+            w.Lok(100, Tablica(100), 1);
+            w.Posao(1, 1, 3, 1200);
+            PlanTmp p = w.Plan();
+            ZadatakPlana z = Svet.Vozovi(p, 1).Single();
+            Assert.AreEqual(165, z.TrajanjeMin, Svet.Opis(p));      // 80 km na 30 km/h + 5 min
+            StringAssert.StartsWith(z.Trajanje.Opis, "računato");
+            Assert.AreEqual("", Svet.Krsenja(p));
+            z.Dolazak = z.Polazak.AddMinutes(40);
+            StringAssert.Contains(string.Join(",", TmpProvera.Proveri(p, w.U).Select(x => x.Razlog)), "brže od Vmax");
+        }
+
+        [TestMethod]
+        public void Uz_jednak_rezi_ide_lokomotiva_sa_kracom_voznjom()
+        {
+            var w = new Svet().Pruga(1, true, 60, 10, 100, 22.5m, 1, 2, 3);
+            SerijaLok jaka = Svet.Serija(2, true, 2000);
+            w.Lok(100, Tablica(100), 1);
+            w.Lok(101, jaka, 1);
+            w.Posao(1, 1, 3, 1200);
+            PlanTmp p = w.Plan();
+            Assert.AreEqual(101, Svet.Vozovi(p, 1).Single().Vucna, Svet.Opis(p));
+        }
+
+        [TestMethod]
+        public void Na_pocetku_plana_voz_ceka_pripremu_a_rezi_ide_odmah()
+        {
+            var w = new Svet().Pruga(1, true, 40, 1, 2, 3);
+            w.U.Parametri.Vrednosti.Remove("PRIPREMA_NA_POCETKU_MIN");
+            w.Lok(100, Svet.Serija(1, true, 2000), 1);
+            w.Lok(101, Svet.Serija(1, true, 2000), 2);
+            w.Posao(1, 1, 2, 800, 9);
+            w.Posao(2, 3, 2, 800, 9);
+            PlanTmp p = w.Plan();
+            Assert.AreEqual(Svet.Sada.AddMinutes(60), Svet.Vozovi(p, 1).Single().Polazak, Svet.Opis(p));
+            Assert.AreEqual(Svet.Sada, p.Zadaci.Where(z => z.Vrsta == VrstaZadatka.Rezi).Min(z => z.Polazak), Svet.Opis(p));
+            Assert.AreEqual("", Svet.Krsenja(p));
+            ZadatakPlana v = Svet.Vozovi(p, 1).Single();
+            v.Polazak = v.Polazak.AddMinutes(-20);
+            StringAssert.Contains(string.Join(",", TmpProvera.Proveri(p, w.U).Select(x => x.Razlog)), "priprema na početku");
         }
 
         [TestMethod]

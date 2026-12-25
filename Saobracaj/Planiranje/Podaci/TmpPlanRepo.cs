@@ -20,7 +20,7 @@ namespace Saobracaj.Planiranje.Podaci
 
         internal static bool ImaTabele()
         {
-            using (SqlConnection c = Db.Open()) return !Db.Table(c, null, "SELECT OBJECT_ID(N'planiranje.tmpPlanDogadjaj', N'U') AS a").Rows[0].IsNull("a");
+            using (SqlConnection c = Db.Open()) return !Db.Table(c, null, "SELECT OBJECT_ID(N'planiranje.tmpPlanVremeVoznje2', N'U') AS a").Rows[0].IsNull("a");
         }
 
         // CheckConstraints je obavezan: bez njega upis traži pravo ALTER, koje nalog aplikacije nema.

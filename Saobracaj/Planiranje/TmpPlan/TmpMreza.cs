@@ -12,19 +12,20 @@ namespace Saobracaj.Planiranje.TmpPlan
     {
         internal bool Elektro;
         internal decimal Osovinsko;
+        internal decimal Vmax;          // najmanji Vmax serija u vozu; 0 = nije upisan. Ne utiče na put, samo na trajanje reži vožnje.
         private int broj;               // izračunat jednom: pretraga pita milionima puta
         internal int Broj { get { return broj > 0 ? broj : (broj = (int)(Osovinsko * 100) * 2 + (Elektro ? 1 : 0) + 2); } }
 
         internal static KlasaVoza Za(SerijaLok s)
         {
-            var kl = new KlasaVoza { Elektro = s.Elektro, Osovinsko = s.MasaPoOsovini ?? 0 };
+            var kl = new KlasaVoza { Elektro = s.Elektro, Osovinsko = s.MasaPoOsovini ?? 0, Vmax = s.VmaxKmh ?? 0 };
             kl.broj = kl.Broj;
             return kl;
         }
 
         internal static KlasaVoza Za(params SerijaLok[] serije)
         {
-            return new KlasaVoza { Elektro = serije.Any(s => s.Elektro), Osovinsko = serije.Max(s => s.MasaPoOsovini ?? 0) };
+            return new KlasaVoza { Elektro = serije.Any(s => s.Elektro), Osovinsko = serije.Max(s => s.MasaPoOsovini ?? 0), Vmax = serije.Where(s => s.VmaxKmh > 0).Select(s => s.VmaxKmh.Value).DefaultIfEmpty(0).Min() };
         }
     }
 
@@ -48,10 +49,12 @@ namespace Saobracaj.Planiranje.TmpPlan
         private readonly Dictionary<int, List<TelegramOP>> zatvori = new Dictionary<int, List<TelegramOP>>();
         private readonly decimal[] granicaMase, granicaDuzine;
         internal readonly TmpTrajanja Trajanja;
+        private readonly TmpParametri p;
 
         internal TmpMreza(PlanKontekst kontekst, IEnumerable<TrasaZaRutu> sveTrase, IEnumerable<VremeVoznje> vremena, TmpParametri p)
         {
             k = kontekst;
+            this.p = p;
             trase = sveTrase.Where(t => t.OdID.HasValue && t.DoID.HasValue && t.OdID != t.DoID).ToList();
             granicaMase = trase.Where(t => t.MaxMasaT.HasValue).Select(t => t.MaxMasaT.Value).Distinct().ToArray();
             granicaDuzine = trase.Where(t => t.MaxDuzinaM.HasValue).Select(t => t.MaxDuzinaM.Value).Distinct().ToArray();
@@ -161,12 +164,43 @@ namespace Saobracaj.Planiranje.TmpPlan
             return l;
         }
 
-        internal PutVoza IzDeonica(IList<DeonicaRute> deonice, List<DeoPuta> delovi, bool jeRezi)
+        // Najkraće vreme po deonicama bez obzira na masu: Vmax deonice, serije i teretnog voza.
+        internal double[] MinutaPoVmaxu(IEnumerable<DeonicaRute> deonice, decimal vmaxSerije)
+        {
+            return deonice.Select(d =>
+            {
+                VezaMreze v = veze[d.VezaID];
+                decimal b = Math.Min(v.Vmax.HasValue && v.Vmax.Value > 0 ? v.Vmax.Value : p.BrzinaBezVmax, p.VmaxTeretnog);
+                return (double)(d.Km / (vmaxSerije > 0 ? Math.Min(b, vmaxSerije) : b) * 60);
+            }).ToArray();
+        }
+
+        // Računato vreme između dve stanice najkraćim putem (za proveru istorije); null = nema puta.
+        internal double? Racunato(int od, int doS)
+        {
+            double? r;
+            var kljuc = ValueTuple.Create(od, doS);
+            if (racunata.TryGetValue(kljuc, out r)) return r;
+            List<DeonicaRute> d = od == doS ? null : k.Graf.Najkraca(od, doS);
+            return racunata[kljuc] = d == null || d.Count == 0 ? (double?)null : MinutaPoVmaxu(d, 0).Sum() + p.DodatakPolazakMin;
+        }
+
+        private readonly ConcurrentDictionary<ValueTuple<int, int>, double?> racunata = new ConcurrentDictionary<ValueTuple<int, int>, double?>();
+
+        // Isti put sa trajanjem za masu voza: teži voz od uobičajenog vozi duže od proseka iz istorije.
+        internal PutVoza ZaMasu(PutVoza put, IList<double> minuta)
+        {
+            TrajanjeVoznje t = Trajanja.Iz(put.Osnova, minuta);
+            return t.Minuta == put.Trajanje.Minuta && t.Racunato == put.Trajanje.Racunato ? put : put.SaTrajanjem(t);
+        }
+
+        internal PutVoza IzDeonica(IList<DeonicaRute> deonice, List<DeoPuta> delovi, bool jeRezi, decimal vmaxSerije = 0)
         {
             var p = new PutVoza { OdID = deonice[0].OdID, DoID = deonice[deonice.Count - 1].DoID, Deonice = Kopija(deonice), Km = deonice.Sum(d => d.Km), Delovi = delovi };
             p.KmNajkrace = Km(p.OdID, p.DoID) ?? p.Km;
             p.ViaID = Via(p);
-            p.Trajanje = Trajanja.Racunaj(p.Deonice, p.Delovi, jeRezi);
+            p.Osnova = Trajanja.Osnova(p.Deonice, p.Delovi, jeRezi);
+            p.Trajanje = Trajanja.Iz(p.Osnova, MinutaPoVmaxu(p.Deonice, vmaxSerije));
             return p;
         }
 
@@ -208,28 +242,52 @@ namespace Saobracaj.Planiranje.TmpPlan
             }).ToList();
         }
 
+        // Najkraća ruta i trase koje dolaze u obzir; granice mase i dužine samo tih trasa odlučuju da li dva voza dele put.
+        private sealed class Izbor
+        {
+            internal List<DeonicaRute> Najkraca;
+            internal List<TrasaZaRutu> Trase = new List<TrasaZaRutu>();
+            internal decimal[] Mase = new decimal[0], Duzine = new decimal[0];
+        }
+
+        private readonly ConcurrentDictionary<ValueTuple<GrafKlase, int, int>, Izbor> izbori = new ConcurrentDictionary<ValueTuple<GrafKlase, int, int>, Izbor>();
+
+        private Izbor NoviIzbor(Graf g, int od, int doS)
+        {
+            var c = new Izbor { Najkraca = od == doS ? null : g.Najkraca(od, doS) };
+            if (c.Najkraca == null || c.Najkraca.Count == 0) return c;
+            c.Trase = UzPut(g, od, doS, c.Najkraca.Sum(d => d.Km));
+            c.Mase = c.Trase.Where(t => t.MaxMasaT.HasValue).Select(t => t.MaxMasaT.Value).Distinct().ToArray();
+            c.Duzine = c.Trase.Where(t => t.MaxDuzinaM.HasValue).Select(t => t.MaxDuzinaM.Value).Distinct().ToArray();
+            return c;
+        }
+
         // Putevi voza: najbolji lanac trasa i, kad se razlikuje, najkraća ruta (za slučaj da je na prvom voz pretežak). Prazno = nema puta.
         internal List<PutVoza> Voz(int od, int doS, KlasaVoza kl, decimal? brutoT, decimal? duzinaM)
         {
-            string kljuc = od + "|" + doS + "|" + Klasa(kl).Broj + "|" + Razred(granicaMase, brutoT) + "|" + Razred(granicaDuzine, duzinaM);
+            GrafKlase gk = Klasa(kl);
+            Graf g = gk.Graf;
+            Izbor c;
+            var par = ValueTuple.Create(gk, od, doS);
+            if (!izbori.TryGetValue(par, out c)) izbori[par] = c = NoviIzbor(g, od, doS);
+            string kljuc = od + "|" + doS + "|" + gk.Broj + "|" + Razred(c.Mase, brutoT) + "|" + Razred(c.Duzine, duzinaM);
             List<PutVoza> r;
             if (putevi.TryGetValue(kljuc, out r)) return r;
             r = new List<PutVoza>();
-            Graf g = GrafZa(kl);
-            List<DeonicaRute> naj = od == doS ? null : g.Najkraca(od, doS);
+            List<DeonicaRute> naj = c.Najkraca;
             if (naj != null && naj.Count > 0)
             {
                 var rr = new RezultatRute { Deonice = naj, Km = naj.Sum(d => d.Km) };
                 rr.Mesta.Add(od);
                 rr.Mesta.AddRange(naj.Select(d => d.DoID));
-                List<KombinacijaTrasa> komb = KombinacijeTrasa.Izracunaj(new[] { rr }, UzPut(g, od, doS, rr.Km), brutoT, duzinaM, 5, g, k.Graf, d =>
+                List<KombinacijaTrasa> komb = KombinacijeTrasa.Izracunaj(new[] { rr }, c.Trase, brutoT, duzinaM, 5, g, k.Graf, d =>
                 {
                     var x = new RezultatRute { Deonice = d, Km = d.Sum(q => q.Km) };
                     x.Mesta.Add(od);
                     x.Mesta.AddRange(d.Select(q => q.DoID));
                     return x;
                 });
-                KombinacijaTrasa izbor = komb.OrderBy(c => c.Ruta.Km + c.KmBezTrase * KaznaBezTrase).ThenBy(c => c.BrojTrasa).FirstOrDefault();
+                KombinacijaTrasa izbor = komb.OrderBy(q => q.Ruta.Km + q.KmBezTrase * KaznaBezTrase).ThenBy(q => q.BrojTrasa).FirstOrDefault();
                 if (izbor != null) r.Add(IzDeonica(izbor.Ruta.Deonice, IzKombinacije(izbor), false));
                 if (izbor == null || !izbor.Ruta.Deonice.Select(d => d.VezaID).SequenceEqual(naj.Select(d => d.VezaID))) r.Add(IzDeonica(naj, Delovi(naj, brutoT, duzinaM), false));
             }
@@ -240,11 +298,11 @@ namespace Saobracaj.Planiranje.TmpPlan
         // Reži vožnja najkraćim putem; null = puta nema.
         internal PutVoza Rezi(int od, int doS, KlasaVoza kl)
         {
-            string kljuc = od + "|" + doS + "|" + Klasa(kl).Broj;
+            string kljuc = od + "|" + doS + "|" + Klasa(kl).Broj + "|" + kl.Vmax;
             PutVoza p;
             if (rezi.TryGetValue(kljuc, out p)) return p;
             List<DeonicaRute> d = od == doS ? null : GrafZa(kl).Najkraca(od, doS);
-            p = d == null || d.Count == 0 ? null : IzDeonica(d, Delovi(d, null, null), true);
+            p = d == null || d.Count == 0 ? null : IzDeonica(d, Delovi(d, null, null), true, kl.Vmax);
             rezi[kljuc] = p;
             return p;
         }
@@ -360,7 +418,7 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal bool KrozZatvor(PutVoza p, DateTime polazak) { return Zatvorene(p, polazak).Count > 0; }
 
         // Put koji u vreme prolaska nije zatvoren: obilazak, a kad ga nema, kasniji polazak. Null = ni do 12 h kasnije.
-        internal PutVoza UzZatvore(PutVoza p, KlasaVoza kl, bool jeRezi, decimal? brutoT, decimal? duzinaM, ref DateTime polazak, Func<PutVoza, bool> prihvata, object kljuc = null)
+        internal PutVoza UzZatvore(PutVoza p, KlasaVoza kl, bool jeRezi, decimal? brutoT, decimal? duzinaM, ref DateTime polazak, Func<PutVoza, PutVoza> prihvata, object kljuc = null)
         {
             if (NaPutu(p).Count == 0) return p;
             // Isti put (ili ista opcija voza) i isti polazak daju isti odgovor.
@@ -377,7 +435,7 @@ namespace Saobracaj.Planiranje.TmpPlan
 
         private readonly ConcurrentDictionary<ValueTuple<object, DateTime>, KeyValuePair<PutVoza, DateTime>> uzZatvore = new ConcurrentDictionary<ValueTuple<object, DateTime>, KeyValuePair<PutVoza, DateTime>>();
 
-        private PutVoza TraziUzZatvore(PutVoza p, KlasaVoza kl, bool jeRezi, decimal? brutoT, decimal? duzinaM, ref DateTime polazak, Func<PutVoza, bool> prihvata)
+        private PutVoza TraziUzZatvore(PutVoza p, KlasaVoza kl, bool jeRezi, decimal? brutoT, decimal? duzinaM, ref DateTime polazak, Func<PutVoza, PutVoza> prihvata)
         {
             for (int m = 0; m <= NajviseZatvoraMin; m += PomerajZatvoraMin)
             {
@@ -386,10 +444,11 @@ namespace Saobracaj.Planiranje.TmpPlan
                 PutVoza tek = p;
                 for (int i = 0; i < NajviseObilazaka && tek != null; i++)
                 {
+                    // Obilazak vredi samo kad ga lokomotiva sa tom masom može da vozi; trajanje je za tu masu.
+                    if (tek != p && prihvata != null && (tek = prihvata(tek)) == null) break;
                     HashSet<int> z = Zatvorene(tek, t);
                     if (z.Count == 0)
                     {
-                        if (tek != p && prihvata != null && !prihvata(tek)) break;
                         polazak = t;
                         return tek;
                     }
@@ -404,11 +463,11 @@ namespace Saobracaj.Planiranje.TmpPlan
 
         private PutVoza Obilazak(PutVoza p, KlasaVoza kl, bool jeRezi, decimal? brutoT, decimal? duzinaM, HashSet<int> bez)
         {
-            string kljuc = p.OdID + "|" + p.DoID + "|" + Klasa(kl).Broj + "|" + jeRezi + "|" + (brutoT ?? 0).ToString("0") + "|" + (duzinaM ?? 0).ToString("0") + "|" + string.Join(",", bez.OrderBy(x => x));
+            string kljuc = p.OdID + "|" + p.DoID + "|" + Klasa(kl).Broj + "|" + (jeRezi ? kl.Vmax : -1) + "|" + (brutoT ?? 0).ToString("0") + "|" + (duzinaM ?? 0).ToString("0") + "|" + string.Join(",", bez.OrderBy(x => x));
             PutVoza r;
             if (obilasci.TryGetValue(kljuc, out r)) return r;
             List<DeonicaRute> d = GrafZa(kl).Najkraca(p.OdID, p.DoID, bez);
-            return obilasci[kljuc] = d == null || d.Count == 0 ? null : IzDeonica(d, Delovi(d, brutoT, duzinaM), jeRezi);
+            return obilasci[kljuc] = d == null || d.Count == 0 ? null : IzDeonica(d, Delovi(d, brutoT, duzinaM), jeRezi, jeRezi ? kl.Vmax : 0);
         }
 
         internal string Naziv(int id) { return k.Naziv(id); }

@@ -462,6 +462,27 @@ namespace Saobracaj.Planiranje.Tests
             Assert.AreEqual(1, krsenja());
         }
 
+        // Nalaz sa pravih podataka: vozovođa koji drži lokomotivu već je upisan kao mašinovođa na njenom sledećem vozu.
+        [TestMethod]
+        public void Vozovodja_koji_drzi_lokomotivu_ne_radi_i_kao_masinovodja_istog_voza()
+        {
+            Svet w = new Svet().Pruga(1, true, 30, 1, 2, 3, 4).Pruga(3, true, 30, 4, 5, 6);
+            w.Lok(100, Svet.Serija(1, true, 2000), 1);
+            w.Posao(1, 1, 4); w.Posao(2, 4, 6);
+            OsobljeUlaz o = w.Osoblje();
+            foreach (string v in new[] { RadnaMestaTaska.PrijemUn, RadnaMestaTaska.PrijemGr, RadnaMestaTaska.PredajaGr, RadnaMestaTaska.Tranzit }) o.Pravila.Pravila.Add(new PraviloMesta { VrstaTaska = v, Uloga = PonudaOsoblja.UlogaVozovodja, RB = 2 });
+            w.Masinovodja(10, 1, bezPruge: 3);
+            w.Masinovodja(30, 2, "DEZURSTVO").Osoba.Vozovodja = true;
+            w.U.Parametri.Vrednosti["PRIPREMA_NA_POCETKU_MIN"] = 60;       // da vozovođa stigne iz svoje OJ
+            TmpPlaner pl = w.Planer();
+            PlanTmp p = pl.Napravi();
+            ZadatakPlana prvi = Svet.Vozovi(p, 1)[0];
+            Assert.IsTrue(p.Osoblje.Any(m => m.DeSifra == 30 && m.Uloga == PonudaOsoblja.UlogaVozovodja && m.ZadatakRB == prvi.RB), Svet.Opis(p));
+            Assert.IsTrue(p.Osoblje.Any(m => m.DeSifra == 30 && m.Uloga == PonudaOsoblja.UlogaMasinovodja), Svet.Opis(p));
+            foreach (ZadatakPlana z in p.Zadaci) Assert.IsTrue(p.Osoblje.Count(m => m.ZadatakRB == z.RB && m.DeSifra == 30) < 2, Svet.Opis(p));
+            Assert.AreEqual(0, TmpProvera.Proveri(p, w.U).Count, string.Join("; ", TmpProvera.Proveri(p, w.U).Select(x => x.Opis)));
+        }
+
         [TestMethod]
         public void Ostale_uloge_po_pravilima()
         {

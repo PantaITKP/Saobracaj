@@ -18,7 +18,7 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal double Minuta { get { return (Dolazak.Value - Polazak.Value).TotalMinutes; } }
     }
 
-    // Izračunat prosek (planiranje.tmpPlanVremeVoznje). Vrsta TRASA i PAR: minuta; PRUGA: km/h.
+    // Izračunat prosek (planiranje.tmpPlanVremeVoznje2). Vrsta TRASA i PAR: minuta; PRUGA: km/h; KOEF: istorija / računato (PrugaID 0 = cela mreža).
     internal sealed class VremeVoznje
     {
         internal string Vrsta;
@@ -33,7 +33,8 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal int Nivo { get { return Vrsta == "TRASA" ? 1 : Vrsta == "PAR" ? 2 : 4; } }
     }
 
-    // Trajanje vožnje: prosek poslednjih 10 ispravnih prevoza bez ekstrema, u pet nivoa (odeljak 5.5 zahteva).
+    // Trajanje vožnje (dorada v2): prosek poslednjih 10 ispravnih prevoza bez ekstrema (nivoi 1–3), a nikad kraće od računatog vremena iz
+    // brzine, dužine i mase. Bez istorije: reži = računato × koeficijent pruge, voz = prosečna brzina na pruzi (na istoriji manje greši od koeficijenta).
     internal sealed class TmpTrajanja
     {
         private const double NajmanjaBrzina = 5, NajvecaBrzina = 120;
@@ -44,6 +45,8 @@ namespace Saobracaj.Planiranje.TmpPlan
         private readonly Dictionary<string, VremeVoznje> vremena = new Dictionary<string, VremeVoznje>();
         private readonly TmpParametri p;
         private readonly Func<int, int, decimal?> kmMreze;
+        private const decimal RelacijaZaProveruKm = 50;
+        private const int NajmanjeZaKoeficijent = 10;
 
         internal TmpTrajanja(IEnumerable<VremeVoznje> izracunata, TmpParametri parametri, Func<int, int, decimal?> kmPoMrezi)
         {
@@ -87,10 +90,12 @@ namespace Saobracaj.Planiranje.TmpPlan
             return ostaju.Count >= p.MinPrevoza ? (decimal?)Math.Round((decimal)ostaju.Average(), 2) : null;
         }
 
-        // Svi proseci iz istorije (upisuju se u tmpPlanVremeVoznje, najviše jednom dnevno).
-        internal static List<VremeVoznje> Izracunaj(IEnumerable<PrevozIstorije> istorija, TmpParametri p, Func<int, int, decimal?> kmPoMrezi, PlanKontekst k, DateTime sada)
+        // Svi proseci iz istorije (upisuju se u tmpPlanVremeVoznje2, najviše jednom dnevno).
+        internal static List<VremeVoznje> Izracunaj(IEnumerable<PrevozIstorije> istorija, TmpParametri p, Func<int, int, decimal?> kmPoMrezi, PlanKontekst k, DateTime sada, Func<int, int, double?> racunato = null)
         {
             var ispravni = istorija.Where(r => r.OdID != r.DoID && Ispravan(r, kmPoMrezi(r.OdID, r.DoID), sada)).ToList();
+            // Stajanja upisana kao vožnja: na dužim relacijama red ne važi kad traje višestruko duže od računatog vremena.
+            if (racunato != null) ispravni = ispravni.Where(r => kmPoMrezi(r.OdID, r.DoID).Value < RelacijaZaProveruKm || !(r.Minuta > (racunato(r.OdID, r.DoID) ?? double.MaxValue) * (r.Rezi ? p.MaxOdnosRezi : p.MaxOdnosVoz))).ToList();
             var rez = new List<VremeVoznje>();
             Action<string, IEnumerable<PrevozIstorije>, Func<PrevozIstorije, double>, Action<VremeVoznje>> dodaj = (vrsta, redovi, vrednost, postavi) =>
             {
@@ -125,6 +130,17 @@ namespace Saobracaj.Planiranje.TmpPlan
                 string[] d = g.Key.Split('|');
                 dodaj("PRUGA", g.Value, r => (double)kmPoMrezi(r.OdID, r.DoID).Value / (r.Minuta / 60), v => { v.PrugaID = int.Parse(d[0]); v.Rezi = d[1] == "1"; });
             }
+            if (racunato == null) return rez;
+            // Koeficijent istorija / računato: medijana po pruzi (bar 10 vožnji) i za celu mrežu.
+            Action<int, bool, IEnumerable<PrevozIstorije>> koef = (pruga, rezi, redovi) =>
+            {
+                List<double> l = redovi.Select(r => r.Minuta / (racunato(r.OdID, r.DoID) ?? double.NaN)).Where(x => !double.IsNaN(x) && x > 0).OrderBy(x => x).ToList();
+                if (l.Count < NajmanjeZaKoeficijent) return;
+                double m = l.Count % 2 == 1 ? l[l.Count / 2] : (l[l.Count / 2 - 1] + l[l.Count / 2]) / 2;
+                rez.Add(new VremeVoznje { Vrsta = "KOEF", PrugaID = pruga, Rezi = rezi, Vrednost = Math.Round((decimal)m, 2), Koriscenih = l.Count });
+            };
+            foreach (KeyValuePair<string, List<PrevozIstorije>> g in poPruzi) { string[] d = g.Key.Split('|'); koef(int.Parse(d[0]), d[1] == "1", g.Value); }
+            foreach (bool rezi in new[] { false, true }) koef(0, rezi, ispravni.Where(r => r.Rezi == rezi));
             return rez;
         }
 
@@ -138,9 +154,27 @@ namespace Saobracaj.Planiranje.TmpPlan
             internal decimal Km;
         }
 
-        internal TrajanjeVoznje Racunaj(IList<DeonicaRute> deonice, IList<DeoPuta> delovi, bool rezi)
+        internal TrajanjeVoznje Racunaj(IList<DeonicaRute> deonice, IList<DeoPuta> delovi, bool rezi, IList<double> minuta = null)
         {
-            if (deonice.Count == 0) return new TrajanjeVoznje { Minuta = 0, Nivo = 5, Opis = "ista stanica" };
+            return Iz(Osnova(deonice, delovi, rezi), minuta);
+        }
+
+        // Trajanje za voz čija je najkraća vožnja po deonicama data (brzina iz mase, uspona i Vmax-a).
+        internal TrajanjeVoznje Iz(OsnovaTrajanja o, IList<double> minuta)
+        {
+            if (o.Opis == "ista stanica") return new TrajanjeVoznje { Minuta = 0, Nivo = 5, Opis = o.Opis };
+            double racunato = minuta == null ? 0 : minuta.Sum() + p.DodatakPolazakMin, t = o.IstorijaMin;
+            foreach (Tuple<int, double, double> b in o.Bez) t += b.Item2 > 0 && minuta != null ? minuta[b.Item1] * b.Item2 : b.Item3;
+            // Cela vožnja bez istorije: koeficijent važi i za dodatak za polazak i zaustavljanje.
+            if (o.Koeficijent && o.IstorijaMin == 0 && o.Bez.Count > 0) t += p.DodatakPolazakMin * o.Bez.Average(b => b.Item2);
+            var r = new TrajanjeVoznje { Minuta = Math.Max(1, (int)Math.Round(Math.Max(t, racunato))), Nivo = o.Nivo, Uzoraka = o.Uzoraka, Izbaceno = o.Izbaceno, Opis = o.Opis, Racunato = (int)Math.Round(racunato) };
+            if (minuta != null) r.Opis = (racunato > t + 0.5 ? "računato (teži voz ili sporija pruga od proseka: " + TmpTekst.Trajanje(Math.Max(1, (int)Math.Round(t))) + ", " + o.Opis + ")" : o.Opis) + "; računato " + TmpTekst.Trajanje(r.Racunato);
+            return r;
+        }
+
+        internal OsnovaTrajanja Osnova(IList<DeonicaRute> deonice, IList<DeoPuta> delovi, bool rezi)
+        {
+            if (deonice.Count == 0) return new OsnovaTrajanja { Opis = "ista stanica" };
             int n = deonice.Count;
             var mesta = new int[n + 1];
             var km = new decimal[n + 1];
@@ -151,11 +185,11 @@ namespace Saobracaj.Planiranje.TmpPlan
             if (delovi != null && delovi.Count == 1 && !delovi[0].BezTrase)
             {
                 VremeVoznje t = Nadji("TRASA", delovi[0].TrasaBroj, mesta[0], mesta[n], 0, rezi);
-                if (t != null) return IzIstorije(t, 1, "trasa " + delovi[0].TrasaBroj + ", isti par stanica");
+                if (t != null) return IzIstorije(t, 1, rezi, "trasa " + delovi[0].TrasaBroj + ", isti par stanica");
             }
             // 2. isti par stanica
             VremeVoznje par = Nadji("PAR", "", mesta[0], mesta[n], 0, rezi);
-            if (par != null && NijeObilazak(mesta[0], mesta[n], km[n])) return IzIstorije(par, 2, "isti par stanica, sve trase (" + vrsta + ")");
+            if (par != null && NijeObilazak(mesta[0], mesta[n], km[n])) return IzIstorije(par, 2, rezi, "isti par stanica, sve trase (" + vrsta + ")");
 
             // 3–5. deo po deo: istorija između stanica rute, pa brzina na pruzi, pa parametar.
             var trasaNa = new string[n];
@@ -186,19 +220,35 @@ namespace Saobracaj.Planiranje.TmpPlan
                 }
             }
             var put = new List<Korak>();
-            for (int j = n; j > 0; j = korak[j].Od) put.Add(korak[j]);
+            var o = new OsnovaTrajanja { Rezi = rezi };
+            VremeVoznje mrezaK = Nadji("KOEF", "", 0, 0, 0, rezi);
+            double kmKoef = 0;
+            for (int j = n; j > 0; j = korak[j].Od)
+            {
+                put.Add(korak[j]);
+                if (korak[j].Nivo == 3) { o.IstorijaMin += korak[j].Min; continue; }
+                int i = korak[j].Od;
+                // Reži: koeficijent pruge (ili mreže); voz: brzina na pruzi, a koeficijent mreže samo kad pruga nema istoriju.
+                VremeVoznje ko = rezi || korak[j].Nivo == 5 ? (deonice[i].PrugaID.HasValue ? Nadji("KOEF", "", 0, 0, deonice[i].PrugaID.Value, rezi) : null) ?? mrezaK : null;
+                if (ko != null) { korak[j].Nivo = 4; korak[j].Istorija = null; kmKoef += (double)deonice[i].Km; o.Koeficijent = true; }
+                o.Bez.Add(Tuple.Create(i, ko == null ? 0 : (double)ko.Vrednost, korak[j].Min));
+            }
+            // Koeficijent se meša sa brzinom na pruzi samo po deonicama; dodatak za polazak ide kad je cela vožnja po koeficijentu.
+            o.Koeficijent = o.Koeficijent && o.Bez.All(b => b.Item2 > 0);
             decimal k3 = put.Where(x => x.Nivo == 3).Sum(x => x.Km), k4 = put.Where(x => x.Nivo == 4).Sum(x => x.Km), k5 = put.Where(x => x.Nivo == 5).Sum(x => x.Km);
             int nivo = k4 + k5 == 0 ? 3 : k5 > k4 ? 5 : 4;
             if (nivo == 5 && k3 > k4 + k5) nivo = 4;
             var opis = new List<string>();
-            if (k3 > 0) opis.Add("zbir proseka po deonicama (" + put.Count(x => x.Nivo == 3) + ", " + k3.ToString("0.#") + " km)");
-            if (k4 > 0) opis.Add("prosečna brzina na pruzi (" + k4.ToString("0.#") + " km)");
-            if (k5 > 0) opis.Add(param.ToString("0") + " km/h iz parametra (" + k5.ToString("0.#") + " km)");
             var ist = put.Where(x => x.Istorija != null).Select(x => x.Istorija).Distinct().ToList();
-            return new TrajanjeVoznje
-            {
-                Minuta = Math.Max(1, (int)Math.Round(put.Sum(x => x.Min))), Nivo = nivo, Uzoraka = ist.Sum(x => x.Koriscenih), Izbaceno = ist.Sum(x => x.Izbacenih), Opis = string.Join(" + ", opis)
-            };
+            if (k3 > 0) opis.Add("istorija (" + put.Where(x => x.Nivo == 3).Select(x => x.Istorija).Distinct().Sum(x => x.Koriscenih) + " vožnji) po deonicama, " + k3.ToString("0.#") + " km");
+            if (kmKoef > 0) opis.Add("računato × koeficijent (" + kmKoef.ToString("0.#") + " km)");
+            if ((double)k4 > kmKoef + 0.05) opis.Add("istorija: brzina na pruzi (" + ((double)k4 - kmKoef).ToString("0.#") + " km)");
+            if (k5 > 0) opis.Add(param.ToString("0") + " km/h iz parametra (" + k5.ToString("0.#") + " km)");
+            o.Nivo = nivo;
+            o.Uzoraka = ist.Sum(x => x.Koriscenih);
+            o.Izbaceno = ist.Sum(x => x.Izbacenih);
+            o.Opis = string.Join(" + ", opis);
+            return o;
         }
 
         private static void Probaj(Korak[] korak, int i, int j, double cena, double min, VremeVoznje v, int nivo, decimal km)
@@ -214,9 +264,9 @@ namespace Saobracaj.Planiranje.TmpPlan
             return !n.HasValue || km <= n.Value * NajveciObilazak + 2;
         }
 
-        private static TrajanjeVoznje IzIstorije(VremeVoznje v, int nivo, string opis)
+        private static OsnovaTrajanja IzIstorije(VremeVoznje v, int nivo, bool rezi, string opis)
         {
-            return new TrajanjeVoznje { Minuta = Math.Max(1, (int)Math.Round(v.Vrednost)), Nivo = nivo, Uzoraka = v.Koriscenih, Izbaceno = v.Izbacenih, Opis = opis };
+            return new OsnovaTrajanja { IstorijaMin = (double)v.Vrednost, Nivo = nivo, Uzoraka = v.Koriscenih, Izbaceno = v.Izbacenih, Rezi = rezi, Opis = "istorija (" + v.Koriscenih + " vožnji): " + opis };
         }
     }
 }

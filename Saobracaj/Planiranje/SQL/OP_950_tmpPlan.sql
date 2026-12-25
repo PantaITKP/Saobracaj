@@ -337,7 +337,7 @@ GO
 DECLARE @n int, @p int, @ok bit;
 SELECT @n = COUNT(*) FROM sys.objects WHERE schema_id = SCHEMA_ID(N'planiranje') AND type = 'U' AND name LIKE N'tmpPlan%';
 SELECT @p = COUNT(*) FROM planiranje.tmpPlanParametar;
-SET @ok = CASE WHEN @n = 14 AND @p >= 31 AND @@TRANCOUNT = 1 THEN 1 ELSE 0 END;
+SET @ok = CASE WHEN @n >= 14 AND @p >= 31 AND @@TRANCOUNT = 1 THEN 1 ELSE 0 END;
 PRINT N'Tabela tmpPlan: ' + CAST(@n AS nvarchar(10)) + N', parametara: ' + CAST(@p AS nvarchar(10));
 IF @ok = 1 AND (SELECT Potvrdi FROM #Cfg) = 1
 BEGIN COMMIT; PRINT N'COMMIT'; END
