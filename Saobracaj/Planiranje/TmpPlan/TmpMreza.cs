@@ -33,7 +33,7 @@ namespace Saobracaj.Planiranje.TmpPlan
     // Rute po mreži (Dijkstra iz postojećeg Graf), trase uz njih i zatvori pruga; sve što se ponavlja je u kešu.
     internal sealed class TmpMreza
     {
-        private const int PomerajZatvoraMin = 30, NajviseZatvoraMin = 12 * 60, NajviseObilazaka = 10;
+        internal const int PomerajZatvoraMin = 30, NajviseZatvoraMin = 12 * 60, NajviseObilazaka = 10;
         // Kilometar bez trase se vrednuje kao kilometar dužeg puta: lanac trasa sme da bude duži od najkraće rute.
         private const decimal KaznaBezTrase = 1m;
         private const decimal NajvecaDuzinaLanca = 1.4m;     // isto ograničenje kao u KombinacijeTrasa

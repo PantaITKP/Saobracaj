@@ -177,11 +177,14 @@ namespace Saobracaj.Planiranje.TmpPlan
         {
             if (stari == null) return new List<ZadatakPlana>();
             var lok = new HashSet<int>(u.Lokomotive.Where(l => l.StanicaID.HasValue && l.Serija != null).Select(l => l.ID));
-            return stari.Zadaci.Where(z => z.Fiksan && z.Dolazak > u.Sada && z.Lokomotive.All(l => lok.Contains(l.LokomotivaID))
+            // Voz može da bude podeljen zbog smene posade, lokomotive ili mase: uz zaključan deo ostaju i ostali, inače kola ne bi stigla do njega.
+            var vozovi = new HashSet<string>(stari.Zadaci.Where(z => z.Fiksan && z.Vrsta == VrstaZadatka.Prevoz && z.Dolazak > u.Sada).SelectMany(z => z.Poslovi).Select(j => j.Kljuc));
+            return stari.Zadaci.Where(z => (z.Fiksan || (z.Vrsta == VrstaZadatka.Prevoz && z.Poslovi.Any(j => vozovi.Contains(j.Kljuc)))) && z.Dolazak > u.Sada && z.Lokomotive.All(l => lok.Contains(l.LokomotivaID))
                 && !z.Poslovi.Any(j => u.Izuzeci.Any(x => x.JobID == j.JobID && (x.Grupa == 0 || x.Grupa == j.Grupa) && (x.Vrsta == "POSAO" || (x.Vrsta == "MANEVRA") == (z.Vrsta == VrstaZadatka.Manevra)))))
                 .Select(z =>
                 {
                     ZadatakPlana k = z.Kopija();
+                    k.Zakljucan |= !k.Rucno;
                     k.RucnoOsoblje = stari.Osoblje.Where(o => o.ZadatakRB == z.RB && o.Izvor == IzvorOsobe.Rucno).Select(o => o.Kopija()).ToList();
                     return k;
                 }).ToList();

@@ -209,6 +209,9 @@ namespace Saobracaj.Planiranje.TmpPlan
         // Posle ručne izmene: reži vožnje koje je pravio program se prave ponovo, a vremena se računaju iz redosleda zadataka i kola.
         internal static void Preracunaj(PlanTmp plan, UlazPlana u, TmpMreza mreza, TmpVucnaMoc moc)
         {
+            TmpPomeranje.Spoji(plan, mreza);
+            // Reži vožnje se prave ponovo, a razlog zašto nema voza ostaje uz onu koja kreće iz iste stanice.
+            ILookup<string, string> zasto = plan.Zadaci.Where(z => z.Vrsta == VrstaZadatka.Rezi).SelectMany(z => z.Lokomotive, (z, l) => new { K = l.LokomotivaID + "|" + z.OdID, R = z.Upozorenja.FirstOrDefault(x => x.StartsWith(ZastoRezi)) }).Where(x => x.R != null).ToLookup(x => x.K, x => x.R);
             plan.Zadaci.RemoveAll(z => !z.Fiksan && (z.Stajanje || (z.Vrsta == VrstaZadatka.Rezi && z.OdID != z.DoID)));
             var ostalo = plan.Zadaci.OrderBy(z => z.Polazak).ThenBy(z => z.RB).ToList();
             var gde = new Dictionary<int, int>();
@@ -229,10 +232,17 @@ namespace Saobracaj.Planiranje.TmpPlan
                     LokomotivaPlana lok = plan.Lok(l);
                     if (gde[l] != z.OdID && lok.Serija != null)
                     {
-                        PutVoza r = mreza.Rezi(gde[l], z.OdID, KlasaVoza.Za(lok.Serija)) ?? mreza.Rezi(gde[l], z.OdID, new KlasaVoza());
+                        KlasaVoza kl = KlasaVoza.Za(lok.Serija);
+                        PutVoza r = mreza.Rezi(gde[l], z.OdID, kl);
+                        if (r == null) r = mreza.Rezi(gde[l], z.OdID, kl = new KlasaVoza());
                         if (r != null)
                         {
+                            DateTime polazak = t;
+                            PutVoza bezZatvora = mreza.UzZatvore(r, kl, true, null, null, ref polazak, null);
+                            if (bezZatvora != null) { r = bezZatvora; t = polazak; }
                             ZadatakPlana rez = Rezi(r, t, l);
+                            string razlog = zasto[l + "|" + gde[l]].FirstOrDefault();
+                            if (razlog != null) rez.Upozorenja.Add(razlog);
                             Zadatak(rez, plan, u, mreza, moc);
                             gotovi.Add(rez);
                             t = rez.Dolazak;
@@ -256,6 +266,10 @@ namespace Saobracaj.Planiranje.TmpPlan
                 int min = z.Trajanje != null && z.Voznja ? z.Trajanje.Minuta : z.TrajanjeMin;
                 z.Polazak = od;
                 z.Dolazak = od.AddMinutes(min);
+                // Pomeren voz ne sme da uđe u zatvor pruge: čeka njegov kraj. Ručni zadatak ostaje, a provera prijavljuje kršenje.
+                if (z.Voznja && !z.Fiksan && mreza.KrozZatvor(z, TimeSpan.Zero))
+                    for (int m = TmpMreza.PomerajZatvoraMin; m <= TmpMreza.NajviseZatvoraMin; m += TmpMreza.PomerajZatvoraMin)
+                        if (!mreza.KrozZatvor(z, TimeSpan.FromMinutes(m))) { z.Polazak = z.Polazak.AddMinutes(m); z.Dolazak = z.Dolazak.AddMinutes(m); break; }
                 foreach (LokNaZadatku l in z.Lokomotive) { gde[l.LokomotivaID] = z.DoID; slobodna[l.LokomotivaID] = z.SlobodnaOd(l.LokomotivaID); }
                 foreach (JobNaZadatku j in z.Poslovi.Where(q => z.Vrsta == VrstaZadatka.Prevoz)) { kola[j.Kljuc + "/" + j.Deo] = z.Dolazak; if (z.Krajnji) kola[j.Kljuc + "/kraj"] = z.Dolazak; }
                 gotovi.Add(z);

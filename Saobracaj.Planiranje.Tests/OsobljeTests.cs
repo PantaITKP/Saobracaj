@@ -226,6 +226,59 @@ namespace Saobracaj.Planiranje.Tests
             Assert.AreEqual("", Svet.Krsenja(p));
         }
 
+        // Preračun (i svaka ručna izmena) prvo spaja vožnju podeljenu zbog posade, inače bi se delila sve sitnije.
+        [TestMethod]
+        public void Preracun_ne_deli_vec_podeljenu_voznju()
+        {
+            Svet w = Istice(3.5);
+            w.Masinovodja(20, 3, "NA_POZIV");
+            var pl = w.Planer();
+            PlanTmp p = pl.Napravi();
+            Assert.IsTrue(p.Zadaci.Count(z => z.Vrsta == VrstaZadatka.Prevoz) > 1, Svet.Opis(p));
+            string pre = Svet.Opis(p);
+            for (int i = 0; i < 2; i++)
+            {
+                pl.Preracunaj(p);
+                Assert.AreEqual(pre, Svet.Opis(p));
+            }
+            TmpPomeranje.Spoji(p, pl.Mreza);
+            ZadatakPlana ceo = p.Zadaci.Single(z => z.Vrsta == VrstaZadatka.Prevoz);
+            Assert.AreEqual(240m, ceo.Km);
+            Assert.IsTrue(ceo.Krajnji);
+        }
+
+        // Zaključan je samo deo posle smene posade: nova verzija mora da zadrži i deo kojim kola dolaze do te stanice.
+        [TestMethod]
+        public void Zakljucan_deo_podeljene_voznje_zadrzava_i_ostale_delove()
+        {
+            Svet w = Istice(3.5);
+            w.Masinovodja(20, 3, "NA_POZIV");
+            var pl = w.Planer();
+            PlanTmp p = pl.Napravi();
+            ZadatakPlana kraj = p.Zadaci.Where(z => z.Vrsta == VrstaZadatka.Prevoz).OrderBy(z => z.Polazak).Last();
+            Assert.AreNotEqual(1, kraj.OdID);
+            new TmpIzmene(pl).Zakljucaj(p, kraj.RB, true);
+            w.U.Fiksni = TmpIzmene.Fiksni(p, w.U);
+            PlanTmp n = w.Plan();
+            Assert.AreEqual("", Svet.Krsenja(n), Svet.Opis(n));
+            Assert.AreEqual(1, n.Mere.Isplanirano);
+            Assert.AreEqual(1, n.Zadaci.Where(z => z.Vrsta == VrstaZadatka.Prevoz).OrderBy(z => z.Polazak).First().OdID);
+        }
+
+        [TestMethod]
+        public void Preracun_cuva_razlog_rezi_voznje()
+        {
+            Svet w = new Svet().Pruga(1, true, 60, 1, 2, 3);
+            w.Lok(100, Svet.Serija(1, true, 2000), 1);
+            w.Posao(1, 2, 3);
+            var pl = w.Planer();
+            PlanTmp p = pl.Napravi();
+            Func<string> razlog = () => p.Zadaci.Single(z => z.Vrsta == VrstaZadatka.Rezi).Upozorenja.Single(x => x.StartsWith(TmpDopuna.ZastoRezi));
+            string pre = razlog();
+            pl.Preracunaj(p);
+            Assert.AreEqual(pre, razlog());
+        }
+
         // Voz 1→5 (240 km, 6 h) kreće u 08:00: S2 09:30, S3 11:00, S4 12:30, S5 14:00.
         [TestMethod]
         public void Produzenje_do_kraja_posla_ispod_60_min()

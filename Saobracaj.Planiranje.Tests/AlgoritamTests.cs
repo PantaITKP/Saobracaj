@@ -305,6 +305,26 @@ namespace Saobracaj.Planiranje.Tests
             Assert.IsTrue(z.Prolasci().First(x => x.Key == 2).Value >= Svet.Sada.AddHours(4), Svet.Opis(p));
         }
 
+        // Preračun pravi reži vožnje ponovo: i tada čekaju kraj zatvora, kao u računu.
+        [TestMethod]
+        public void Preracun_ne_vodi_kroz_zatvorenu_prugu()
+        {
+            foreach (int posao in new[] { 1, 3 })            // voz od početne stanice; reži do voza
+            {
+                Svet w = new Svet().Pruga(1, true, 60, 1, 2, 3, 4);
+                w.Lok(100, Svet.Serija(1, true, 2000), 1);
+                w.Posao(1, posao, 4);
+                w.U.Kontekst.Telegrami.Add(new TelegramOP { ID = 1, Broj = "1", PrugaID = 1, OdID = 1, DoID = 2, Vrsta = "ZATVOR", VaziOd = Svet.Sada.AddHours(-3), VaziDo = Svet.Sada.AddHours(4) });
+                TmpPlaner pl = w.Planer();
+                PlanTmp p = pl.Napravi();
+                Assert.AreEqual("", Svet.Krsenja(p), Svet.Opis(p));
+                string pre = Svet.Opis(p);
+                pl.Preracunaj(p);
+                Assert.AreEqual(pre, Svet.Opis(p));
+                Assert.AreEqual("", Svet.Krsenja(p));
+            }
+        }
+
         [TestMethod]
         public void Rucna_izmena_pomera_vremena_i_prijavljuje_krsenje()
         {
