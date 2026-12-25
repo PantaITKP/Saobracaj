@@ -431,10 +431,32 @@ namespace Saobracaj.Planiranje.TmpPlan
         {
             ZadatakPlana f = l.Sledeci;
             if (f == null) return true;
-            if (f.OdID == stanica) return slobodna <= f.Polazak;
-            PutVoza r = mreza.Rezi(stanica, f.OdID, l.Kl);
-            return r != null && slobodna.AddMinutes(r.Trajanje.Minuta) <= f.Polazak;
+            KeyValuePair<PutVoza, DateTime> r = DoFiksnog(stanica, f, l.Kl);
+            return (f.OdID == stanica || r.Key != null) && slobodna <= r.Value;
         }
+
+        // Reži do zaključanog zadatka i najkasniji polazak kojim se stiže na vreme, a ne prolazi kroz zatvor pruge.
+        private KeyValuePair<PutVoza, DateTime> DoFiksnog(int stanica, ZadatakPlana f, KlasaVoza kl)
+        {
+            if (f.OdID == stanica) return new KeyValuePair<PutVoza, DateTime>(null, f.Polazak);
+            PutVoza put = mreza.Rezi(stanica, f.OdID, kl);
+            if (put == null) return new KeyValuePair<PutVoza, DateTime>(null, f.Polazak);
+            KeyValuePair<PutVoza, DateTime> r;
+            var kljuc = ValueTuple.Create(put, f.Polazak);
+            if (doFiksnog.TryGetValue(kljuc, out r)) return r;
+            r = new KeyValuePair<PutVoza, DateTime>(put, f.Polazak.AddMinutes(-put.Trajanje.Minuta));
+            for (int m = 0; m <= 24 * 60; m += TmpMreza.PomerajZatvoraMin)
+            {
+                DateTime od = f.Polazak.AddMinutes(-put.Trajanje.Minuta - m);
+                PutVoza p1 = mreza.UzZatvore(put, kl, true, null, null, ref od, null);
+                if (p1 == null || od.AddMinutes(p1.Trajanje.Minuta) > f.Polazak) continue;
+                r = new KeyValuePair<PutVoza, DateTime>(p1, od);
+                break;
+            }
+            return doFiksnog[kljuc] = r;
+        }
+
+        private readonly Dictionary<ValueTuple<PutVoza, DateTime>, KeyValuePair<PutVoza, DateTime>> doFiksnog = new Dictionary<ValueTuple<PutVoza, DateTime>, KeyValuePair<PutVoza, DateTime>>();
 
         private Potez Probaj(StanjeLok l, StanjeT t, DateTime sada, Genom g, List<StanjeLok> loks, List<StanjeT> sviT)
         {
@@ -692,12 +714,15 @@ namespace Saobracaj.Planiranje.TmpPlan
                 ZadatakPlana f = l.Sledeci;
                 if (f != null)
                 {
-                    PutVoza put = l.St == f.OdID ? null : mreza.Rezi(l.St, f.OdID, KlasaVoza.Za(l.L.Serija));
-                    DateTime krece = f.Polazak.AddMinutes(put == null ? 0 : -put.Trajanje.Minuta);
+                    KeyValuePair<PutVoza, DateTime> doF = DoFiksnog(l.St, f, KlasaVoza.Za(l.L.Serija));
+                    PutVoza put = doF.Key;
+                    DateTime krece = doF.Value;
                     if (l.T < krece && !l.SamoFiksni) { l.T = sledece.HasValue && sledece.Value < krece ? sledece.Value : krece; continue; }
                     if (put != null)
                     {
                         DateTime od = l.T > krece ? l.T : krece;
+                        // Zakasnela lokomotiva čeka kraj zatvora ili ide obilaskom.
+                        if (l.T > krece) put = mreza.UzZatvore(put, KlasaVoza.Za(l.L.Serija), true, null, null, ref od, null) ?? put;
                         r.Zadaci.Add(NovaRezi(l, put, od));
                         l.St = f.OdID;
                         l.T = od.AddMinutes(put.Trajanje.Minuta);

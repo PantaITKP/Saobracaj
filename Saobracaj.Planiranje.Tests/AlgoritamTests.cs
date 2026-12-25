@@ -305,6 +305,23 @@ namespace Saobracaj.Planiranje.Tests
             Assert.IsTrue(z.Prolasci().First(x => x.Key == 2).Value >= Svet.Sada.AddHours(4), Svet.Opis(p));
         }
 
+        // Do zaključanog voza lokomotiva kreće na vreme da prođe pre zatvora ili posle njega.
+        [TestMethod]
+        public void Rezi_do_zakljucanog_zadatka_ne_ide_kroz_zatvor()
+        {
+            Svet w = new Svet().Pruga(1, true, 60, 1, 2, 3, 4);
+            w.Lok(100, Svet.Serija(1, true, 2000), 1);
+            w.Posao(1, 3, 4);
+            ZadatakPlana z = Svet.Vozovi(w.Plan(), 1).Single().Kopija();
+            z.Zakljucan = true;
+            z.Dolazak = Svet.Sada.AddHours(12) + (z.Dolazak - z.Polazak); z.Polazak = Svet.Sada.AddHours(12);
+            w.U.Fiksni.Add(z);
+            w.U.Kontekst.Telegrami.Add(new TelegramOP { ID = 1, Broj = "1", PrugaID = 1, OdID = 1, DoID = 2, Vrsta = "ZATVOR", VaziOd = Svet.Sada.AddHours(6), VaziDo = Svet.Sada.AddHours(16) });
+            PlanTmp n = w.Plan();
+            Assert.AreEqual("", Svet.Krsenja(n), Svet.Opis(n));
+            Assert.AreEqual(Svet.Sada.AddHours(12), Svet.Vozovi(n, 1).Single().Polazak, Svet.Opis(n));
+        }
+
         // Preračun pravi reži vožnje ponovo: i tada čekaju kraj zatvora, kao u računu.
         [TestMethod]
         public void Preracun_ne_vodi_kroz_zatvorenu_prugu()
