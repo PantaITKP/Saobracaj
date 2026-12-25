@@ -28,6 +28,7 @@ namespace Saobracaj.Planiranje.TmpPlan
 
         // Mere svih lanaca i koji je izabran, za poređenje načina računa.
         internal MerePlana[] Lanci { get; private set; }
+        internal List<ZnanjeKojeFali> Znanje(PlanTmp plan) { return TmpZnanje.Nadji(plan, Ulaz, Mreza, ljudi); }
         internal int NajboljiLanac { get; private set; }
 
         internal PlanTmp Napravi(Action<int, string> napredak = null, Func<bool> prekini = null)
@@ -72,6 +73,7 @@ namespace Saobracaj.Planiranje.TmpPlan
         {
             plan.Problemi.RemoveAll(x => x.Vrsta == VrstaProblema.Krsenje || x.Vrsta == VrstaProblema.Podaci);
             plan.Problemi.AddRange(TmpProvera.Proveri(plan, Ulaz));
+            TmpZnanje.Upisi(plan, Ulaz, Mreza, ljudi);
             foreach (LokomotivaPlana l in plan.Lokomotive.Where(x => !x.UPlanu || x.Upozorenje != null))
                 plan.Problemi.Add(new ProblemPlana { Vrsta = VrstaProblema.Podaci, Razlog = l.UPlanu ? "pozicija lokomotive" : "lokomotiva nije u planu", LokomotivaID = l.ID, Opis = l.Oznaka + ": " + (l.UPlanu ? l.Upozorenje : l.Razlog) });
             foreach (var g in plan.Lokomotive.Where(x => x.Serija != null).GroupBy(x => x.Serija.ID))

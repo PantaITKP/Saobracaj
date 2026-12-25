@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Saobracaj.Planiranje.Modeli;
+using Saobracaj.Planiranje.Pravila;
 using Saobracaj.Planiranje.TmpPlan;
 
 namespace Saobracaj.Planiranje.Tests
@@ -240,6 +241,27 @@ namespace Saobracaj.Planiranje.Tests
                 poredjeno++;
             }
             Assert.IsTrue(poredjeno >= 4, "poređeno " + poredjeno + ", preskočeno:" + broj);
+        }
+
+        // Dorada v3, odeljak 7.
+        [TestMethod]
+        public void Znanje_koje_nedostaje_je_poredjano_po_koristi()
+        {
+            Svet w = Mreza().Pruga(3, true, 30, 1, 21, 22);
+            w.Posao(1, 1, 22); w.Posao(2, 1, 22); w.Posao(3, 1, 4);
+            w.Masinovodja(10, 1, bezPruge: 3); w.Masinovodja(11, 1, bezPruge: 1);
+            w.Osoblje().Kontekst.Kvalifikacije.RemoveAll(k => k.DeSifra == 11 && k.PrugaID == 3);
+            w.Osoblje().Kontekst.Odsustva.Add(new OdsustvoOsobe { DeSifra = 10, Vrsta = "GO", Od = Svet.Sada.Date, Do = Svet.Sada.Date });
+            TmpPlaner pl = w.Planer();
+            PlanTmp p = pl.Napravi();
+            Assert.AreEqual(3, p.Mere.CekaMasinovodju, Svet.Opis(p));
+            List<ZnanjeKojeFali> z = pl.Znanje(p);
+            Assert.AreEqual(2, z.Count);
+            Assert.IsTrue(z.All(q => q.DeSifra == 11), "odsutan se ne računa");
+            Assert.AreEqual("S1 – S22, 60 km", z[0].Sta);
+            CollectionAssert.AreEquivalent(new[] { "1/1", "2/1" }, z[0].Vozovi);
+            Assert.AreEqual("S1 – S4, 90 km", z[1].Sta);
+            Assert.AreEqual(2, p.Problemi.Count(x => x.Razlog == TmpZnanje.Razlog));
         }
 
         [TestMethod]
