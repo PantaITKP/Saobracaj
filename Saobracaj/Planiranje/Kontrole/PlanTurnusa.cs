@@ -24,7 +24,7 @@ namespace Saobracaj.Planiranje.Kontrole
         internal string Opis;                   // ostatak tooltipa (uloga, ko i kada, napomena)
         internal bool ImaNapomenu;
         internal List<string> Upozorenja = new List<string>();
-        internal bool Zakljucana;               // prošao dan ili današnja smena je počela: ne hvata se i ne pušta se na nju
+        internal bool Zakljucana;               // prošao ili potvrđen dan: ne hvata se i ne pušta se na nju
         internal string Neslaganje;             // ručna izmena se ne slaže sa predlogom turnusa (ljubičast okvir)
         internal DateTime? Od;
         internal string Odsustvo;               // OP_064: GO/SD/LP/BO/OS/IL/IP – dan odsustva (boja odsustva, ne hvata se i ne pušta se na njega)
@@ -957,7 +957,7 @@ namespace Saobracaj.Planiranje.Kontrole
             if (c.Upozorenja.Count > 0) t += "\n\nUpozorenje:\n" + string.Join("\n", c.Upozorenja.ToArray());
             if (uredjivanje && c.Status == TurnusPlan.Potvrdjeno) t += "\n\n" + PotvrdaSmene.PorukaZakljucano;
             else if (uredjivanje && c.ZakljucanZahtevom != null) t += "\n\nZaključano odobrenim zahtevom – ne menja se ni ručno ni preračunom.";
-            else if (uredjivanje && c.Zakljucana) t += "\n\nZaključano (prošao dan ili je smena počela).";
+            else if (uredjivanje && c.Zakljucana) t += "\n\nZaključano (prošao ili potvrđen dan).";
             else if (uredjivanje && c.Odsustvo != null) t += "\n\nDan odsustva: smena se ne hvata i ne prevlači na ovaj dan.";
             else if (uredjivanje && c.Status == TurnusPlan.Planirano) t += "\n\nPrevuci: levo/desno – pomeranje; na drugog radnika – zamena.";
             if (uredjivanje && !c.Zakljucana) t += "\nCtrl / Shift + klik – više dana radnika; desni klik – „Promeni u →“.";

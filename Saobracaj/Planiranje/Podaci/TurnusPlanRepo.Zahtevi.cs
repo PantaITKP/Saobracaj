@@ -115,7 +115,7 @@ namespace Saobracaj.Planiranje.Podaci
                         Opis = x.Item1.Status != TurnusPlan.Planirano ? TurnusPlan.NazivStatusa(x.Item1.Status) : TurnusPlan.NazivUloge(x.Item1.Uloga), NovaOznaka = x.Item2
                     });
                 DateTime prvi = od.Date < sada.Date ? sada.Date : od.Date;
-                foreach (DanPlana d in DaniRadnikaZaZahtev(c, null, deSifra, prvi, @do).Where(d => d.JeSmena && d.Status != TurnusPlan.Otkazano && TurnusPlan.Otkljucan(d.Datum, d.Od, sada)))
+                foreach (DanPlana d in DaniRadnikaZaZahtev(c, null, deSifra, prvi, @do).Where(d => d.JeSmena && d.Status != TurnusPlan.Otkazano && TurnusPlan.NijePocela(d.Datum, d.Od, sada)))
                     p.Smene.Add(d.Datum.ToString("ddd dd.MM.", SrpskiIzmena) + " " + d.Tekst);
                 return p;
             }

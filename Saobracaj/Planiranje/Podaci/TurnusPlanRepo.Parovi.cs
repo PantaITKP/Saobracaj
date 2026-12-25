@@ -183,11 +183,11 @@ namespace Saobracaj.Planiranje.Podaci
                 izvorDani.Add(e.Datum);
                 DanPlana y;
                 dc.TryGetValue(e.Datum, out y);
-                // Par razdvojen (015): odobren zahtev važi samo za tog zaposlenog. Potvrđen, prošao ili započet dan se ne menja.
+                // Par razdvojen (015): odobren zahtev važi samo za tog zaposlenog. Potvrđen ili prošao dan se ne menja.
                 if (e.Zakljucan || (y != null && y.Zakljucan)) continue;
                 if (razdvojen(e.Datum)) continue;
                 if (y != null && y.Status == TurnusPlan.Potvrdjeno) continue;
-                if (!TurnusPlan.Otkljucan(e.Datum, e.Od, sada) || (y != null && !TurnusPlan.Otkljucan(y.Datum, y.Od, sada))) continue;
+                if (!TurnusPlan.Otkljucan(e.Datum, sada)) continue;
                 char status = e.Status == TurnusPlan.Potvrdjeno ? TurnusPlan.Planirano : e.Status;
                 string odsustvo = TurnusPlan.Blokira(ods, istek, e.Datum, e.Od, e.Do, e.Tip);
                 if (y != null && y.TurnusID == e.TurnusID && y.StavkaRB == e.StavkaRB && y.PraviloDanID == e.PraviloDanID && y.Varijanta == e.Varijanta && y.Tip == e.Tip
@@ -223,7 +223,7 @@ namespace Saobracaj.Planiranje.Podaci
             foreach (DanPlana y in dc.Values.Where(x => x.Datum <= max && !izvorDani.Contains(x.Datum)))
             {
                 if (razdvojen(y.Datum)) continue;
-                if (y.Zakljucan || y.Uloga != TurnusPlan.UlogaGenerator || y.Status != TurnusPlan.Planirano || !TurnusPlan.Otkljucan(y.Datum, y.Od, sada)) continue;
+                if (y.Zakljucan || y.Uloga != TurnusPlan.UlogaGenerator || y.Status != TurnusPlan.Planirano || !TurnusPlan.Otkljucan(y.Datum, sada)) continue;
                 Istorija(c, tx, y.ID, RadnjaPar, TurnusPlan.UlogaPlaner);
                 Izvrsi(c, tx, "UPDATE planiranje.OP_Smena SET PlanDanID = NULL WHERE PlanDanID = @id AND Izvor <> N'TURNUS'", "@id", y.ID);
                 Izvrsi(c, tx, "DELETE FROM planiranje.OP_Smena WHERE PlanDanID = @id AND Izvor = N'TURNUS'", "@id", y.ID);

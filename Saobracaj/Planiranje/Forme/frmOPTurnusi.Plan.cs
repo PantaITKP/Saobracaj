@@ -131,7 +131,7 @@ namespace Saobracaj.Planiranje.Forme
             if (objavaUkljucena) kart.Tekst(lblObjava);
             kart.Tekst(new Label { Text = "Klik bira dan; ◀ ▶ ili Ctrl+← / Ctrl+→ pomeraju smenu, prevlačenje levo/desno pomera za više dana, prevlačenje na drugog radnika menja smene. " +
                                          "Posle izmene: „od ovog dana nadalje“ (turnus radnika nastavlja od nove pozicije, i u dopuni narednih meseci) ili „samo ovaj dan“. " +
-                                         "Prošli dani i današnja smena koja je počela su zaključani. Ctrl+Z / Ctrl+Y poništavaju i ponavljaju izmene do zatvaranja forme. " +
+                                         "Prošli dani su zaključani; današnja smena može da se menja (uz razlog). Ctrl+Z / Ctrl+Y poništavaju i ponavljaju izmene do zatvaranja forme. " +
                                          "Desni klik: promeni u → (pravilo dana; Ctrl / Shift + klik bira više dana radnika), dan / noć, potvrdi, otkaži, vrati na plan, vrati na predlog od ovog dana, napomena, " +
                                          "odsustvo (godišnji, slobodan, lekarski, bolovanje, ostalo). Ručno promenjen dan (tačka) ne prepisuju generisanje, dopuna, pomeranje ni odsustva. " +
                                          "Šrafirano sa isprekidanim okvirom = odsustvo zahtevano, nije odobreno (smena ostaje); „Osveži odsustva“ usklađuje plan sa odobrenim odsustvima. " +
@@ -798,7 +798,7 @@ namespace Saobracaj.Planiranje.Forme
                     }
                     else if (istek.HasValue) c.Opis = "Lekarski pregled istekao " + istek.Value.ToString("dd.MM.yyyy.") + "\n" + c.Opis;
                     // OP_066: potvrđen dan je zaključan (jedina radnja je „Skini potvrdu“).
-                    c.Zakljucana = !generisanje || !TurnusPlan.Otkljucan(d.Datum, d.Od, sada) || d.Status == TurnusPlan.Potvrdjeno;
+                    c.Zakljucana = !generisanje || !TurnusPlan.Otkljucan(d.Datum, sada) || d.Status == TurnusPlan.Potvrdjeno;
                     c.ZakljucanZahtevom = d.ZakljucanPoruka;   // 015: odobren zahtev (OP_080) – katanac i poruka; radnje ostaju dostupne, repo ih odbija tačnom porukom
                     // Ručna, potvrđena ili otkazana izmena od danas koja se ne slaže sa predlogom turnusa (ljubičast okvir).
                     if (generisanje && d.Datum >= sada.Date && !(d.Uloga == TurnusPlan.UlogaGenerator && d.Status == TurnusPlan.Planirano))

@@ -263,7 +263,7 @@ namespace Saobracaj.Planiranje.Forme
                 DateTime sada = DateTime.Now;
                 string naslov = "Zahtev #" + z.ID + " – " + z.Zaposleni + ", " + z.Datum.ToString("ddd dd.MM.yyyy.", MobilniTurnus.Srpski);
                 if (z.Sada == null) { EkranOP.Poruka(this, naslov + "\n\nDan nema red u planu turnusa – zahtev se ne može odobriti (odbijte ga uz napomenu)."); return; }
-                if (!TurnusPlan.Otkljucan(z.Datum, z.Sada.Od, sada))
+                if (!TurnusPlan.NijePocela(z.Datum, z.Sada.Od, sada))
                 { EkranOP.Poruka(this, naslov + "\n\nDan je zaključan (prošao je ili je smena već počela) – zahtev se ne može odobriti. Odbijte ga uz napomenu."); return; }
                 if (z.Sada.Status == TurnusPlan.Potvrdjeno)
                 { EkranOP.Poruka(this, naslov + "\n\nDan je potvrđen – " + PotvrdaSmene.PorukaZakljucano + " Zatim ponovo „Odobri”."); return; }

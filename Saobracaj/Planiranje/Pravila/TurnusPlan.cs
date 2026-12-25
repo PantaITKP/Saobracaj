@@ -159,25 +159,29 @@ namespace Saobracaj.Planiranje.Pravila
 
         // ---------- Ručne izmene (KP-26-12-10-Turnusi izmena plana) ----------
 
-        // Osnovno pravilo za datume: menja se dan posle danas, a danas samo ako smena tog dana još nije počela (Od > sada).
-        // Danas bez smene (slobodan, kod kuće) je otključan; nova smena koja bi danas već počela odbija se posebno (SmenaPocela).
-        internal static bool Otkljucan(DateTime datum, DateTime? od, DateTime sada)
+        // Osnovno pravilo za ručnu izmenu planera (022, Stefan 25.12.2026): menja se današnji dan – i kada je smena već počela, uz razlog
+        // u istoriji – i svaki dan posle njega; prošli dani su zaključani. Potvrđen i zahtevom zaključan dan proveravaju se posebno.
+        internal static bool Otkljucan(DateTime datum, DateTime sada) { return datum.Date >= sada.Date; }
+
+        // Dan čija smena još nije počela: odobravanje zahteva zaposlenih (isto pravilo ima i server, UGOVOR_odluke), automatska oznaka
+        // odsustva i podrazumevani početak ± pomaka. Danas bez smene (slobodan, kod kuće) = nije počela.
+        internal static bool NijePocela(DateTime datum, DateTime? od, DateTime sada)
         {
             if (datum.Date > sada.Date) return true;
             if (datum.Date < sada.Date) return false;
             return !od.HasValue || od.Value > sada;
         }
 
-        // Smena koja bi danas već počela (ne sme da se upiše pomeranjem ili zamenom).
+        // Današnja smena koja je već počela.
         internal static bool SmenaPocela(DateTime datum, DateTime? od, DateTime sada)
         {
             return datum.Date == sada.Date && od.HasValue && od.Value <= sada;
         }
 
-        // Prvi dan od koga ± pomaka važi: danas ako je otključan, inače sutra.
+        // Prvi dan od koga ± pomaka važi: danas ako smena nije počela, inače sutra.
         internal static DateTime PrviMenjiv(DateTime? odDanas, DateTime sada)
         {
-            return Otkljucan(sada.Date, odDanas, sada) ? sada.Date : sada.Date.AddDays(1);
+            return NijePocela(sada.Date, odDanas, sada) ? sada.Date : sada.Date.AddDays(1);
         }
 
         // Važeća izmena na dan (poslednja sa OdDatuma <= dan); lista je jednog radnika. null = važi OP_OsobljePlan.

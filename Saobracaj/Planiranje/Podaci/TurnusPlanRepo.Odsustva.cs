@@ -260,7 +260,7 @@ namespace Saobracaj.Planiranje.Podaci
                               (e.Odsustvo == null ? "" : ", bilo " + TurnusPlan.NazivOdsustva(e.Odsustvo));
                 // Oznaka odsustva iz evidencije sme i na današnji dan (dok smena nije počela i nije potvrđen); razlog u istoriji je odsustvo.
                 if (slavaDanas) { rez.Rucni.Add(opis + " – danas (slava se usklađuje od sutra)"); continue; }
-                if (!Prepisiv(e, danas, sada, true))
+                if (!Prepisiv(e, danas, sada, true) || !TurnusPlan.NijePocela(e.Datum, e.Od, sada))
                 {
                     rez.Rucni.Add(opis + " – " + (e.Zakljucan ? "zaključan odobrenim zahtevom #" + e.ZakljucanZahtevID   // 015: ostaje kakav je
                                                   : e.Status != TurnusPlan.Planirano ? TurnusPlan.NazivStatusa(e.Status) : TurnusPlan.NazivUloge(e.Uloga)));
@@ -498,10 +498,10 @@ namespace Saobracaj.Planiranje.Podaci
             foreach (DanPlana e in Dani(c, tx, "pd.DeSifra = @d AND pd.Datum >= @od AND pd.Datum <= @do", "@d", deSifra, "@od", prvi, "@do", @do.Date).OrderBy(x => x.Datum))
             {
                 // 015: unos / izmena / brisanje odsustva koje bi promenilo oznaku zaključanog dana (i dana generatora) se odbija.
-                if (e.Zakljucan && TurnusPlan.Otkljucan(e.Datum, e.Od, sada) && TurnusPlan.Blokira(odsustva, istek, e.Datum, e.Od, e.Do, e.Tip) != e.Odsustvo)
+                if (e.Zakljucan && TurnusPlan.NijePocela(e.Datum, e.Od, sada) && TurnusPlan.Blokira(odsustva, istek, e.Datum, e.Od, e.Do, e.Tip) != e.Odsustvo)
                     throw new InvalidOperationException(e.Datum.ToString("dd.MM.yyyy.") + ": " + e.ZakljucanPoruka);
                 if (e.Uloga == TurnusPlan.UlogaGenerator && e.Status == TurnusPlan.Planirano) continue;
-                if (!TurnusPlan.Otkljucan(e.Datum, e.Od, sada)) continue;
+                if (!TurnusPlan.NijePocela(e.Datum, e.Od, sada)) continue;
                 string nova = TurnusPlan.Blokira(odsustva, istek, e.Datum, e.Od, e.Do, e.Tip);
                 // OP_066: potvrđen dan se ne menja ni odsustvom – prvo „Skini potvrdu“ (Osoblje ili Turnusi).
                 if (nova != e.Odsustvo && e.Status == TurnusPlan.Potvrdjeno)

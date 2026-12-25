@@ -342,7 +342,7 @@ namespace Saobracaj.Planiranje.Podaci
         internal static PromenePlana Planiraj(SqlConnection c, SqlTransaction tx, Dictionary<int, TurnusDef> turnusi, int stanicaId, DateTime pocetak,
                                              DateTime danas, bool samoNedostajuci, int? samoRadnik = null, int? pomakRadnika = null, DateTime? odDatuma = null)
         {
-            // danas sa vremenom je i „sada“: današnji dan čija je smena počela (Od <= sada) generator ne prepisuje (OP_063).
+            // danas sa vremenom je i „sada“: današnji dan menja samo ručna izmena od danas (022).
             DateTime sada = danas;
             DateTime granica = odDatuma.HasValue ? odDatuma.Value.Date : DateTime.MinValue;   // preračun samo od ovog dana (ručna izmena)
             danas = danas.Date;
@@ -501,7 +501,7 @@ namespace Saobracaj.Planiranje.Podaci
                     DanPlana e;
                     var st = new PromenePlana.Stavka { DeSifra = r.DeSifra, Datum = d, TurnusID = t.ID, Gen = g, StanicaID = r.MaticnaID, OJStanicaID = r.OJID };
                     if (!postojeci.TryGetValue(kljuc, out e)) p.Novi.Add(st);
-                    else if (!samoNedostajuci && Prepisiv(e, danas, sada, danasMoze) && !TurnusPlan.SmenaPocela(d, g.Od, sada) && Razlikuje(e, g, t.ID, r.MaticnaID, r.OJID))
+                    else if (!samoNedostajuci && Prepisiv(e, danas, sada, danasMoze) && Razlikuje(e, g, t.ID, r.MaticnaID, r.OJID))
                     { st.Postojeci = e; p.Izmene.Add(st); }
                     else if (!samoNedostajuci && e.Status == TurnusPlan.Potvrdjeno && NeSlazeSe(e, t, g))
                         p.Potvrdjeni.Add(r.Naziv + " " + d.ToString("dd.MM.") + " (potvrđen – preskočen; skini potvrdu da bi menjao)");
@@ -527,13 +527,13 @@ namespace Saobracaj.Planiranje.Podaci
         }
 
         // Generator sme da prepiše samo budući dan koji je sam napravio i koji je planiran (nije potvrđen ni otkazan). Prošli dan nikad;
-        // današnji samo pri ručnoj izmeni od danas (danasMoze, uz razlog u istoriji) i dok smena nije počela (OP_066).
+        // današnji samo pri ručnoj izmeni od danas (danasMoze, uz razlog u istoriji) – i kada je smena već počela (022).
         // 015: dan zaključan odobrenim zahtevom nikad (menja ga samo naknadno odbijanje zahteva).
         private static bool Prepisiv(DanPlana e, DateTime danas, DateTime sada, bool danasMoze)
         {
             if (e.Zakljucan) return false;
             if (e.Datum < danas.Date || (e.Datum == danas.Date && !danasMoze)) return false;
-            return e.Uloga == TurnusPlan.UlogaGenerator && e.Status == TurnusPlan.Planirano && !TurnusPlan.SmenaPocela(e.Datum, e.Od, sada);
+            return e.Uloga == TurnusPlan.UlogaGenerator && e.Status == TurnusPlan.Planirano;
         }
 
         private static bool Razlikuje(DanPlana e, GenerisanDan g, int turnusId, int? stanicaId, int? ojId)

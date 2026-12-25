@@ -51,7 +51,7 @@ namespace Saobracaj.Planiranje.Podaci
     //    samo redovi generatora (G, P) od tog dana; ručni (P/R), potvrđeni (V) i otkazani (X) ostaju i javljaju se ako se ne slažu;
     //  - „samo ovaj dan“ menja sadržaj dva reda OP_TurnusPlanDan (uloga P ili R), uz istoriju;
     //  - svaka radnja vraća stanje pre izmene; Ponisti ga vraća u jednoj transakciji (plan, izmene turnusa, TURNUS smene).
-    // Prošli dani i današnji dan čija je smena počela su zaključani (TurnusPlan.Otkljucan).
+    // Prošli dani su zaključani; današnji se menja uz razlog i kada je smena počela (TurnusPlan.Otkljucan).
     internal static partial class TurnusPlanRepo
     {
         internal const string RadnjaPomeranje = "POMERANJE", RadnjaZamena = "ZAMENA", RadnjaPomak = "POMAK", RadnjaTurnus = "TURNUS",
@@ -199,8 +199,8 @@ namespace Saobracaj.Planiranje.Podaci
 
         private static void ProveriOtkljucan(DateTime dan, DanPlana e, DateTime sada, string ko)
         {
-            if (!TurnusPlan.Otkljucan(dan, e == null ? null : e.Od, sada))
-                throw new InvalidOperationException((ko == null ? "" : ko + ": ") + "dan " + Dat(dan) + " je zaključan (prošao dan ili je smena već počela).");
+            if (!TurnusPlan.Otkljucan(dan, sada))
+                throw new InvalidOperationException((ko == null ? "" : ko + ": ") + "dan " + Dat(dan) + " je prošao – prošli dani se ne menjaju.");
             // 015: dan zaključan odobrenim zahtevom (OP_080) – menja se samo naknadnim odbijanjem zahteva.
             if (e != null && e.Zakljucan)
                 throw new InvalidOperationException((ko == null ? "" : ko + ", ") + Dat(dan) + ": " + e.ZakljucanPoruka);
@@ -271,7 +271,7 @@ namespace Saobracaj.Planiranje.Podaci
             {
                 DanPlana b;
                 if (bilo.TryGetValue(x.ID, out b) && IstiRed(x, b)) continue;
-                if (!TurnusPlan.Otkljucan(x.Datum, x.Od, sada) || (b != null && TurnusPlan.SmenaPocela(b.Datum, b.Od, sada)))
+                if (!TurnusPlan.Otkljucan(x.Datum, sada))
                     throw new InvalidOperationException("Izmena („" + staro.Opis + "“) ne može da se poništi: dan " + Dat(x.Datum) + " je u međuvremenu zaključan.");
                 if (x.Status == TurnusPlan.Potvrdjeno)
                     throw new InvalidOperationException("Izmena („" + staro.Opis + "“) ne može da se poništi: dan " + Dat(x.Datum) + " je potvrđen – " + PotvrdaSmene.PorukaZakljucano);
@@ -280,7 +280,7 @@ namespace Saobracaj.Planiranje.Podaci
             }
             foreach (DanPlana b in staro.Dani.Where(x => !jeste.ContainsKey(x.ID)))
             {
-                if (!TurnusPlan.Otkljucan(b.Datum, b.Od, sada))
+                if (!TurnusPlan.Otkljucan(b.Datum, sada))
                     throw new InvalidOperationException("Izmena („" + staro.Opis + "“) ne može da se poništi: dan " + Dat(b.Datum) + " je u međuvremenu zaključan.");
                 string zk = PorukaZakljucanog(c, tx, b.DeSifra, b.Datum);   // 015
                 if (zk != null) throw new InvalidOperationException("Izmena („" + staro.Opis + "“) ne može da se poništi – " + Dat(b.Datum) + ": " + zk);
@@ -488,7 +488,6 @@ namespace Saobracaj.Planiranje.Podaci
                 TurnusDef t; int dc;
                 Pozicija(c, tx, turnusi, r, x, out t, out dc);
                 int novi = TurnusPlan.PomakPosle(dc, n, t.Ciklus);
-                ProveriPocetak(t, x, novi, sada, r.Naziv);
                 UpisiPromenu(c, tx, deSifra, x, t.ID, novi, "Pomeranje " + smer + " od " + Dat(x), uloga, RadnjaPomeranje);
                 Preracunaj(c, tx, deSifra, x, sada, rez);
                 rez.Opis = r.Naziv + ": turnus pomeren " + smer + " od " + Dat(x) + " (dan ciklusa " + (dc + 1) + " → " + (novi + 1) + " od " + t.Ciklus + ")";
@@ -496,14 +495,6 @@ namespace Saobracaj.Planiranje.Podaci
             ProveriKodKuce(c, tx, kk, sada.Date);
             rez.Pre.Opis = rez.Opis;
             return rez;
-        }
-
-        // Nova smena na danu x (po novom redu izmene) ne sme da je već počela.
-        private static void ProveriPocetak(TurnusDef t, DateTime x, int pomak, DateTime sada, string ko)
-        {
-            GenerisanDan g = TurnusPlan.Dan(t.Stavke, x, pomak, x);
-            if (g != null && TurnusPlan.SmenaPocela(x, g.Od, sada))
-                throw new InvalidOperationException(ko + ": na " + Dat(x) + " bi bila smena koja je već počela (" + g.Od.Value.ToString("HH:mm") + ") – izaberite kasniji dan.");
         }
 
         // Zamena sadržaja dva dana plana (isti radnik – pomeranje „samo ovaj dan“; dva radnika – zamena). Oba dana otključana i planirana (P);
@@ -528,8 +519,6 @@ namespace Saobracaj.Planiranje.Podaci
             // Smena koja bi pala na odsustvo bez oznake u planu (lekarski u delu dana ± 1 h, kadrovska evidencija, istek lekarskog).
             ProveriOdsustvoCilja(c, tx, a, da, y.Tip, xOd, xDo);
             ProveriOdsustvoCilja(c, tx, b, db, x.Tip, yOd, yDo);
-            if (TurnusPlan.SmenaPocela(da, xOd, sada) || TurnusPlan.SmenaPocela(db, yOd, sada))
-                throw new InvalidOperationException("Posle zamene bi danas bila smena koja je već počela – zamena nije moguća.");
             Istorija(c, tx, x.ID, radnja, uloga);
             Istorija(c, tx, y.ID, radnja, uloga);
             Sadrzaj(c, tx, x.ID, y, xOd, xDo, uloga);
@@ -601,8 +590,6 @@ namespace Saobracaj.Planiranje.Podaci
                 TurnusDef ta, tb; int ca, cb;
                 Pozicija(c, tx, turnusi, ra, da, out ta, out ca);
                 Pozicija(c, tx, turnusi, rb, da, out tb, out cb);
-                ProveriPocetak(tb, da, cb, sada, ra.Naziv);
-                ProveriPocetak(ta, da, ca, sada, rb.Naziv);
                 UpisiPromenu(c, tx, a, da, tb.ID, cb, "Zamena sa " + rb.Naziv + " od " + Dat(da), uloga, RadnjaZamena);
                 UpisiPromenu(c, tx, b, da, ta.ID, ca, "Zamena sa " + ra.Naziv + " od " + Dat(da), uloga, RadnjaZamena);
                 Preracunaj(c, tx, a, da, sada, rez);
@@ -729,8 +716,6 @@ namespace Saobracaj.Planiranje.Podaci
                 GenerisanDan g = p.Izbor ? TurnusPlan.Varijanta(p, varijanta.Value, e.StavkaRB, dan)
                                          : new GenerisanDan { StavkaRB = e.StavkaRB, PraviloDanID = p.ID, Tip = p.Tip };
                 if (!p.Izbor && (!blok || i == 0)) TurnusPlan.PostaviVreme(g, p, dan);
-                if (TurnusPlan.SmenaPocela(dan, g.Od, sada))
-                    throw new InvalidOperationException(r.Naziv + ": smena " + Dat(dan) + " " + g.Od.Value.ToString("HH:mm") + " bi već počela – izaberite drugi dan ili pravilo.");
                 g.Odsustvo = TurnusPlan.Blokira(ods, istek, dan, g.Od, g.Do, g.Tip);
                 if (g.Odsustvo != null) odsutnih++;
                 Istorija(c, tx, e.ID, RadnjaPromena, uloga);
