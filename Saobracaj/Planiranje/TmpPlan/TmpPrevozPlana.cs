@@ -1,0 +1,146 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Linq;
+using Saobracaj.Planiranje.Modeli;
+using Saobracaj.Planiranje.Pravila;
+
+namespace Saobracaj.Planiranje.TmpPlan
+{
+    // Veza plana i prevoza: ko u planu gde počinje i završava, i upis vožnji i putovanja u plan.
+    internal static class TmpPrevozPlana
+    {
+        internal const int Koraka = 1500;
+        private const double NovaSmenaH = 8;
+
+        private sealed class Stavka
+        {
+            internal int Sifra;
+            internal DeoRada D;
+            internal MestoOsoblja M;
+        }
+
+        // Smena iz turnusa kojoj pripada rad; mašinovođa sme da preuzme SMENA_NAJRANIJE_MIN pre početka turnusa.
+        internal static RadnikTmp Radnik(IEnumerable<RadnikTmp> njegove, DateTime od, double ranijeMin)
+        {
+            RadnikTmp naj = null;
+            foreach (RadnikTmp r in njegove)
+            {
+                if (!r.OJ.HasValue || r.Do <= od || r.Od.AddMinutes(r.Redovni ? -ranijeMin : 0) > od) continue;
+                if (naj == null || (r.Redovni && !naj.Redovni) || (r.Redovni == naj.Redovni && r.Od < naj.Od && naj.Od > od)) naj = r;
+            }
+            return naj;
+        }
+
+        private static List<RadOsobe> Smene(IEnumerable<Stavka> stavke, UlazPlana u, Func<int, IEnumerable<RadnikTmp>> radnici)
+        {
+            var r = new List<RadOsobe>();
+            double ranije = u.Parametri.SmenaNajranijeMin;
+            foreach (var g in stavke.GroupBy(s => s.Sifra).OrderBy(g => g.Key))
+            {
+                RadOsobe o = null, pre = null;
+                DeoRada zadnji = null;
+                foreach (Stavka s in g.OrderBy(q => q.D.Od).ThenBy(q => q.D.Do))
+                {
+                    if (o == null || (s.D.Od - zadnji.Do).TotalHours >= NovaSmenaH)
+                    {
+                        RadnikTmp x = Radnik(radnici(s.Sifra), s.D.Od, ranije);
+                        // Ručno upisan van svoje smene: polazi iz OJ da stigne na vreme.
+                        if (x == null)
+                        {
+                            RadnikTmp bilo = radnici(s.Sifra).FirstOrDefault(q => q.OJ.HasValue);
+                            if (bilo == null) break;
+                            x = new RadnikTmp { Osoba = bilo.Osoba, OJ = s.M == null ? bilo.OJ : s.M.OJStanicaID ?? bilo.OJ, Izvor = IzvorOsobe.Rucno, Od = s.D.Od.AddHours(-12), Do = s.D.Od.AddHours(12) };
+                        }
+                        pre = o;
+                        o = new RadOsobe { R = x, Uloga = s.M == null ? PonudaOsoblja.UlogaMasinovodja : s.M.Uloga, Obavezan = false, Posada = false, Krece = KreceNajranije(u, x, s.D.Od) };
+                        if (pre != null)
+                        {
+                            DateTime doOJ = o.Krece.AddHours(-u.Osoblje.OdmorPosleSmeneH), najmanje = zadnji.Do.AddHours(3);
+                            pre.Vrati = doOJ > najmanje ? doOJ : najmanje;
+                        }
+                        r.Add(o);
+                        zadnji = null;
+                    }
+                    if (s.M == null || s.M.Uloga == PonudaOsoblja.UlogaMasinovodja) o.Obavezan = true;
+                    if (s.M == null || s.M.LokomotivaID.HasValue) o.Posada = true;
+                    if (zadnji != null && zadnji.Lok == s.D.Lok && zadnji.DoID == s.D.OdID) { zadnji.DoID = s.D.DoID; if (s.D.Do > zadnji.Do) zadnji.Do = s.D.Do; continue; }
+                    zadnji = new DeoRada { OdID = s.D.OdID, DoID = s.D.DoID, Od = s.D.Od, Do = s.D.Do, Lok = s.D.Lok, RB = s.D.RB };
+                    o.Delovi.Add(zadnji);
+                }
+            }
+            return r;
+        }
+
+        // Redovni koji preuzima pre početka svog turnusa polazi ranije, koliko treba da stigne.
+        internal static DateTime KreceNajranije(UlazPlana u, RadnikTmp r, DateTime prvi)
+        {
+            DateTime t = u.KreceIzOJ(r);
+            if (!r.Redovni) return t;
+            DateTime rano = r.Od.AddMinutes(-u.Parametri.SmenaNajranijeMin);
+            return t > rano && prvi < r.Od.AddMinutes(u.Parametri.SmenaNajranijeMin) ? (rano > Pocetak(u) ? rano : Pocetak(u)) : t;
+        }
+
+        private static DateTime Pocetak(UlazPlana u) { return u.SviKrenuli < u.Sada ? u.SviKrenuli.Value : u.Sada; }
+
+        // Dok pretraga radi: mašinovođe iz rasporeda lokomotiva.
+        internal static List<RadOsobe> Masinovodje(List<ZadatakPlana> zadaci, UlazPlana u, TmpLjudi ljudi)
+        {
+            return Smene(zadaci.SelectMany(z => z.Lokomotive.Where(l => l.Vozac.HasValue && ljudi.PoSifri.ContainsKey(l.Vozac.Value)).Select(l => new Stavka { Sifra = l.Vozac.Value, D = new DeoRada { OdID = z.OdID, DoID = z.DoID, Od = z.Polazak, Do = z.Dolazak, Lok = l.LokomotivaID, RB = z.RB } })), u, s => ljudi.PoSifri[s].Smene);
+        }
+
+        // Gotov plan: svi ljudi na zadacima.
+        internal static List<RadOsobe> Svi(PlanTmp plan, UlazPlana u, TmpLjudi ljudi)
+        {
+            var rb = plan.Zadaci.GroupBy(z => z.RB).ToDictionary(g => g.Key, g => g.First());
+            return Smene(plan.Osoblje.Where(m => m.DeSifra.HasValue && !m.Nedostaje).Select(m =>
+            {
+                ZadatakPlana z;
+                DateTime doV = m.LokomotivaID.HasValue && rb.TryGetValue(m.ZadatakRB, out z) && z.Dolazak < m.Do ? z.Dolazak : m.Do;
+                return new Stavka { Sifra = m.DeSifra.Value, M = m, D = new DeoRada { OdID = m.StanicaOdID, DoID = m.StanicaDoID, Od = m.Od, Do = doV, Lok = m.LokomotivaID, RB = m.ZadatakRB } };
+            }), u, s => ljudi.Radnici.Where(q => q.Osoba.DeSifra == s));
+        }
+
+        // Vožnje i putovanja za gotov plan. Zaključane i ručno izmenjene vožnje ostaju, a ostalo se računa oko njih.
+        internal static void Primeni(PlanTmp plan, UlazPlana u, TmpLjudi ljudi)
+        {
+            var fiksne = plan.Voznje.Where(v => v.Zakljucana || v.Rucno).ToList();
+            plan.Automobili = u.Automobili.Select(a => a.Kopija()).ToList();
+            plan.Voznje = new List<VoznjaAuta>();
+            plan.Putovanja = new List<PutovanjeOsobe>();
+            var prevoz = new TmpPrevoz(u);
+            if (!prevoz.Radi || u.Osoblje == null) return;
+            // Isključen automobil ne vozi, ni kad je vožnja bila zaključana.
+            fiksne.RemoveAll(v => v.VoziloID.HasValue && u.Automobili.Any(a => a.ID == v.VoziloID.Value && a.Iskljucen));
+            ResenjePrevoza r = prevoz.Resi(Svi(plan, u, ljudi), plan.Zadaci, fiksne, Koraka);
+            plan.Voznje = r.Voznje;
+            plan.Putovanja = r.Putovanja;
+            plan.Mere.Prevoz(r);
+        }
+
+        internal const string BezPovratka = "nema povratka", BezPrevoza = "nema prevoza", PredugRad = "rad i put preko 14 h", Auto = "automobil nije u planu";
+        private const double NajduzeRadIPutH = 14;
+
+        internal static IEnumerable<ProblemPlana> Upozorenja(PlanTmp plan, UlazPlana u)
+        {
+            foreach (PutovanjeOsobe p in plan.Putovanja.Where(q => q.Nacin == NacinPuta.Nema))
+                yield return new ProblemPlana { Vrsta = VrstaProblema.Upozorenje, Razlog = p.Svrha == SvrhaPuta.Povratak ? BezPovratka : BezPrevoza, ZadatakRB = p.ZadatakRB, Opis = p.Osoba + " (" + TaskOsoba.NazivUloge(p.Uloga).ToLower() + "), " + p.Polazak.ToString("dd.MM. HH:mm") + ": " + p.Napomena + "." };
+            // Od polaska iz OJ do povratka; ko radi u dve smene računa se za svaku posebno.
+            foreach (var g in plan.Putovanja.Where(q => q.Svrha != SvrhaPuta.Vozi).GroupBy(q => q.DeSifra).OrderBy(g => g.Key))
+            {
+                DateTime? od = null;
+                PutovanjeOsobe zadnji = null;
+                foreach (PutovanjeOsobe p in g.OrderBy(q => q.Polazak).ThenBy(q => q.Dolazak).Concat(new PutovanjeOsobe[] { null }))
+                {
+                    if (p == null || p.Svrha == SvrhaPuta.Dolazak)
+                    {
+                        if (od.HasValue && zadnji != null && (zadnji.Dolazak - od.Value).TotalHours > NajduzeRadIPutH)
+                            yield return new ProblemPlana { Vrsta = VrstaProblema.Upozorenje, Razlog = PredugRad, ZadatakRB = zadnji.ZadatakRB, Opis = zadnji.Osoba + ": iz OJ kreće " + od.Value.ToString("dd.MM. HH:mm") + ", a vraća se " + zadnji.Dolazak.ToString("dd.MM. HH:mm") + " (" + (zadnji.Dolazak - od.Value).TotalHours.ToString("0.#") + " h)." };
+                        if (p != null) od = p.Polazak;
+                    }
+                    zadnji = p;
+                }
+            }
+            foreach (AutoPlana a in plan.Automobili.Where(q => !q.UPlanu)) yield return new ProblemPlana { Vrsta = VrstaProblema.Podaci, Razlog = Auto, Opis = a.Oznaka + ": " + a.Razlog };
+        }
+    }
+}

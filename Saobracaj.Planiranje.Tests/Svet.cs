@@ -70,7 +70,7 @@ namespace Saobracaj.Planiranje.Tests
         internal RadnikTmp Masinovodja(int sifra, int oj, string izvor = "TURNUS", double od = -2, double doH = 10, int? bezSerije = null, int? bezPruge = null)
         {
             OsobljeUlaz o = Osoblje();
-            var x = new OsobaPlan { DeSifra = sifra, Naziv = "Radnik " + sifra, Masinovodja = true, Aktivan = true, Lekarski = true, PeriodicniIspit = true, MaticnaID = oj };
+            var x = new OsobaPlan { DeSifra = sifra, Naziv = "Radnik " + sifra, Masinovodja = true, Aktivan = true, Lekarski = true, PeriodicniIspit = true, Auto = true, MaticnaID = oj };
             o.Kontekst.Osobe.Add(x);
             foreach (int s in U.Lokomotive.Select(l => l.Serija.ID).Distinct().Where(s => s != bezSerije)) o.Kontekst.Kvalifikacije.Add(new KvalifikacijaOsobe { DeSifra = sifra, Vrsta = "SERIJA", SerijaID = s });
             foreach (int p in U.Kontekst.MestaPruga.Select(m => m.PrugaID).Distinct().Where(p => p != bezPruge)) o.Kontekst.Kvalifikacije.Add(new KvalifikacijaOsobe { DeSifra = sifra, Vrsta = "PRUGA", PrugaID = p });

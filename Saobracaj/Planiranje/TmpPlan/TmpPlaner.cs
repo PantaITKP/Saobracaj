@@ -39,7 +39,8 @@ namespace Saobracaj.Planiranje.TmpPlan
             TmpAlgoritam[] lanci = Enumerable.Range(0, Lanaca).Select(i => new TmpAlgoritam(Ulaz, Mreza, Moc, ljudi, i)).ToArray();
             var planovi = new PlanTmp[Lanaca];
             Parallel.For(0, Lanaca, new ParallelOptions { MaxDegreeOfParallelism = Lanaca }, i => planovi[i] = lanci[i].Napravi(prekini, i == 0 ? napredak : null, pocetak));
-            NajboljiLanac = Enumerable.Range(0, Lanaca).OrderBy(i => Ulaz.Osoblje == null ? 0 : TmpDopuna.BezMasinovodje(planovi[i].Zadaci)).ThenByDescending(i => planovi[i].Mere.Isplanirano).ThenBy(i => planovi[i].Mere.NaPoziv).ThenBy(i => planovi[i].Mere.Smenjivanja).ThenBy(i => planovi[i].Mere.Ocena).First();
+            NajboljiLanac = Enumerable.Range(0, Lanaca).OrderBy(i => Ulaz.Osoblje == null ? 0 : TmpDopuna.BezMasinovodje(planovi[i].Zadaci)).ThenByDescending(i => planovi[i].Mere.Isplanirano - planovi[i].Mere.BezDolaska).ThenBy(i => planovi[i].Mere.BezPovratka).ThenBy(i => planovi[i].Mere.NaPoziv).ThenBy(i => planovi[i].Mere.Smenjivanja)
+                .ThenBy(i => planovi[i].Mere.Automobila).ThenBy(i => TmpAlgoritam.KmGrupa(planovi[i].Mere.AutoKm)).ThenBy(i => planovi[i].Mere.Ocena).First();
             Lanci = planovi.Select(q => q.Mere.Kopija()).ToArray();
             PlanTmp naj = planovi[NajboljiLanac];
             if (napredak != null) napredak(94, "Ostalo osoblje i provera…");
@@ -74,6 +75,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             TmpDopuna.Stajanja(plan, Ulaz.Parametri);
             plan.Numerisi();
             TmpDopuna.Prebroj(plan, Ulaz);
+            TmpPrevozPlana.Primeni(plan, Ulaz, ljudi);
         }
 
         private void Proveri(PlanTmp plan)
@@ -81,6 +83,8 @@ namespace Saobracaj.Planiranje.TmpPlan
             plan.Problemi.RemoveAll(x => x.Vrsta == VrstaProblema.Krsenje || x.Vrsta == VrstaProblema.Podaci);
             plan.Problemi.AddRange(TmpProvera.Proveri(plan, Ulaz));
             TmpZnanje.Upisi(plan, Ulaz, Mreza, ljudi);
+            plan.Problemi.RemoveAll(x => x.Vrsta == VrstaProblema.Upozorenje && (x.Razlog == TmpPrevozPlana.BezPovratka || x.Razlog == TmpPrevozPlana.BezPrevoza || x.Razlog == TmpPrevozPlana.PredugRad));
+            plan.Problemi.AddRange(TmpPrevozPlana.Upozorenja(plan, Ulaz));
             foreach (LokomotivaPlana l in plan.Lokomotive.Where(x => !x.UPlanu || x.Upozorenje != null))
                 plan.Problemi.Add(new ProblemPlana { Vrsta = VrstaProblema.Podaci, Razlog = l.UPlanu ? "pozicija lokomotive" : "lokomotiva nije u planu", LokomotivaID = l.ID, Opis = l.Oznaka + ": " + (l.UPlanu ? l.Upozorenje : l.Razlog) });
             foreach (var g in plan.Lokomotive.Where(x => x.Serija != null).GroupBy(x => x.Serija.ID))

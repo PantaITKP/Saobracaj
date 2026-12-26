@@ -546,10 +546,16 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal int CekaMasinovodju;       // voz ima lokomotivu, a nema ko da ga vozi na celom putu
         internal int Smenjivanja;           // koliko puta mašinovođa preuzima lokomotivu od drugog
         internal int NaPoziv;               // dežurni i na poziv na lokomotivi koju je mogao da preuzme redovni
+        internal int BezDolaska;            // mašinovođa koji nema čime da stigne na posao ili na drugu lokomotivu
+        internal int BezPovratka;           // ostaje u stanici bez prevoza do OJ
+        internal int Automobila;
+        internal double AutoKm;
+        internal int SvojAuto;              // predlozi da se ide svojim automobilom
         internal double RacunS;
         internal int Iteracija;
         internal double Ocena;
 
+        internal void Prevoz(ResenjePrevoza r) { BezDolaska = r.BezDolaska; BezPovratka = r.BezPovratka; Automobila = r.Automobila; AutoKm = r.Km; SvojAuto = r.SvojAuto; }
         internal MerePlana Kopija() { return (MerePlana)MemberwiseClone(); }
     }
 
@@ -587,6 +593,8 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal List<MestoOsoblja> Osoblje = new List<MestoOsoblja>();
         internal List<ProblemPlana> Problemi = new List<ProblemPlana>();
         internal List<SpojPlana> Spojevi = new List<SpojPlana>();
+        internal List<VoznjaAuta> Voznje = new List<VoznjaAuta>();
+        internal List<PutovanjeOsobe> Putovanja = new List<PutovanjeOsobe>();
         internal MerePlana Mere = new MerePlana();
         internal bool Potvrdjen { get { return Status == "POTVRDJEN"; } }
 
@@ -605,6 +613,8 @@ namespace Saobracaj.Planiranje.TmpPlan
             p.Osoblje = Osoblje.Select(o => o.Kopija()).ToList();
             p.Problemi = new List<ProblemPlana>(Problemi);
             p.Spojevi = Spojevi.Select(x => x.Kopija()).ToList();
+            p.Voznje = Voznje.Select(v => v.Kopija()).ToList();
+            p.Putovanja = Putovanja.Select(x => x.Kopija()).ToList();
             p.Mere = Mere.Kopija();
             return p;
         }

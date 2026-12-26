@@ -259,6 +259,8 @@ namespace Saobracaj.Planiranje.TmpPlan
         private readonly Dictionary<List<DeonicaRute>, Put> putevi = new Dictionary<List<DeonicaRute>, Put>();
 
         private readonly Dictionary<int, DateTime> rezervisan = new Dictionary<int, DateTime>();
+        // Ko i na kom putu nije imao prevoz (čovek, odakle, dokle): pretraga ga tu više ne šalje.
+        internal readonly HashSet<ValueTuple<int, int, int>> NemaPrevoza = new HashSet<ValueTuple<int, int, int>>();
         // Sledeći zaključan ili ručni zadatak lokomotive: dok ga ima, njen redovni ne prelazi na drugu.
         internal Func<int, DateTime?> SledeciFiksni = l => null;
 
@@ -357,6 +359,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             stize = DateTime.MaxValue;
             if (s != null && treba < s.Kraj)
             {
+                if (NemaPrevoza.Contains(ValueTuple.Create(c.Sifra, s.Mesto, stanica))) { ne = "nema prevoza"; return null; }
                 DateTime t = Prelazi(s.Mesto, stanica, s.Slobodan);
                 if (t < s.Kraj && t <= najkasnije) { stize = Kasnije(t, treba); return s; }
                 ne = s.Slobodan > treba ? "zauzet na drugom zadatku" : "ne stiže sa prethodnog zadatka";
@@ -365,6 +368,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             {
                 if (r.Od > najkasnije) break;
                 if (r.Do <= treba || (s != null && r == s.R)) continue;
+                if (NemaPrevoza.Contains(ValueTuple.Create(c.Sifra, r.OJ.Value, stanica))) { ne = "nema prevoza"; continue; }
                 DateTime t = Stize(r.OJ.Value, stanica, u.KreceIzOJ(r));
                 if (s != null) { DateTime odmoran = s.Radio.AddHours(u.Osoblje.OdmorPosleSmeneH); if (odmoran > t) t = odmoran; if (t > najkasnije) { ne = "nema odmor"; continue; } }
                 if (t > najkasnije) { ne = "ne stiže iz OJ"; continue; }

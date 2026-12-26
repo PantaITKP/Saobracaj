@@ -92,7 +92,10 @@ namespace Saobracaj.Planiranje.TmpPlan
             internal double Ocena;
             internal decimal ReziKm, VozKm;
             internal double KasnjenjeH;
-            internal int Broj, BezMasinovodje, NaPoziv, Smenjivanja;
+            internal int Broj, BezMasinovodje, NaPoziv, Smenjivanja, BezDolaska, BezPovratka, Automobila, SvojAuto;
+            internal double AutoKm;
+            internal List<ValueTuple<int, int, int>> NemaPrevoza;
+            internal bool Prevezeno;        // prevoz je izračunat; pre toga mere prevoza su nula, tj. najbolje moguće
             internal StanjePosade Posada;
             internal List<StanjeLok> Loks;
         }
@@ -138,7 +141,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             brojSerija = sveSerije.Count;
             serijaI = lokomotive.Select(l => sveSerije.IndexOf(l.Serija.ID)).ToArray();
             klase = lokomotive.Select(l => KlasaVoza.Za(l.Serija)).ToArray();
-            if (ljudi != null) { posada = new TmpPosada(ulaz, m, ljudi, lokomotive); smene = new TmpSmene(posada, m, ulaz.Parametri); }
+            if (ljudi != null) { posada = new TmpPosada(ulaz, m, ljudi, lokomotive); smene = new TmpSmene(posada, m, ulaz.Parametri); if (ulaz.Putevi != null) prevoz = new TmpPrevoz(ulaz); }
             prevozi = TmpSpisak.Poredak(ulaz.Prevozi.Where(x => x.Nedostaje.Count == 0 && !ulaz.Izuzet(x)));
             celi = prevozi.Select(x => new Teret { P = x, Bruto = x.BrutoT.Value, Duzina = x.DuzinaM, BrojKola = x.BrojKola }).ToArray();
             grupa1 = prevozi.Select(x =>

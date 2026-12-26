@@ -16,24 +16,55 @@ namespace Saobracaj.Planiranje.TmpPlan
 
         private Random slucaj;
         private TmpSmene smene;
+        private TmpPrevoz prevoz;               // null bez matrice puteva
         internal int Iteracija { get; private set; }
 
         // ---- ocena --------------------------------------------------------------------------------------------------------
 
-        // Poređenje rešenja redom (dorada v4, odeljak 5): isplanirani vozovi, dežurni i na poziv, smenjivanja, pa težine. Bez mašinovođe može da
-        // ostane samo zaključan ili ručni zadatak i put do njega, i to je kršenje, pa takvo rešenje gubi od svakog u kome mašinovođe ima.
-        private static bool Bolje(Resenje a, Resenje b)
+        // Km automobilom se porede u koracima od 50, inače bi razlika od jednog kilometra odlučivala pre reži vožnje i kašnjenja.
+        internal static int KmGrupa(double km) { return (int)Math.Round(km / 50); }
+
+        // Poređenje rešenja redom (dorada v4, odeljak 5): vozovi sa mašinovođom i prevozom, ljudi bez povratka, dežurni i na poziv, smenjivanja,
+        // automobili, pa težine. Bez mašinovođe može da ostane samo zaključan ili ručni zadatak i put do njega, i to je kršenje, pa takvo
+        // rešenje gubi od svakog u kome mašinovođe ima.
+        private bool Bolje(Resenje a, Resenje b)
+        {
+            Prevezi(b);
+            if (!BoljeBez(a, b)) return false;
+            if (a.Prevezeno) return true;
+            Prevezi(a);
+            return BoljeBez(a, b);
+        }
+
+        // Prevoz je skup za računanje, a samo pogoršava rešenje: računa se tek kad raspored lokomotiva i smena bez njega vredi.
+        private void Prevezi(Resenje r)
+        {
+            if (r.Prevezeno) return;
+            r.Prevezeno = true;
+            if (prevoz == null) return;
+            ResenjePrevoza a = prevoz.Oceni(TmpPrevozPlana.Masinovodje(r.Zadaci, u, ljudi), r.Zadaci, null);
+            r.NemaPrevoza = a.Nema;
+            r.BezDolaska = a.BezDolaska; r.BezPovratka = a.BezPovratka; r.Automobila = a.Automobila; r.AutoKm = a.Km; r.SvojAuto = a.SvojAuto;
+        }
+
+        private static bool BoljeBez(Resenje a, Resenje b)
         {
             if (a.BezMasinovodje != b.BezMasinovodje) return a.BezMasinovodje < b.BezMasinovodje;
-            if (a.Broj != b.Broj) return a.Broj > b.Broj;
+            if (a.Broj - a.BezDolaska != b.Broj - b.BezDolaska) return a.Broj - a.BezDolaska > b.Broj - b.BezDolaska;
+            if (a.BezPovratka != b.BezPovratka) return a.BezPovratka < b.BezPovratka;
             if (a.NaPoziv != b.NaPoziv) return a.NaPoziv < b.NaPoziv;
             if (a.Smenjivanja != b.Smenjivanja) return a.Smenjivanja < b.Smenjivanja;
+            if (a.Automobila != b.Automobila) return a.Automobila < b.Automobila;
+            if (KmGrupa(a.AutoKm) != KmGrupa(b.AutoKm)) return a.AutoKm < b.AutoKm;
             return a.Ocena < b.Ocena - 1e-6;
         }
 
         // Dok pretraga bira odakle nastavlja, prednosti iz poretka su težine: tako rešenje sa jednim smenjivanjem manje ne sprečava bolji put.
-        private const double TezinaPoziva = 60, TezinaSmene = 20;
-        private static double Cilj(Resenje r) { return r.Ocena + TezinaPoziva * r.NaPoziv + TezinaSmene * r.Smenjivanja; }
+        private const double TezinaPoziva = 60, TezinaSmene = 20, TezinaBezDolaska = 900, TezinaBezPovratka = 120, TezinaSvog = 25, TezinaAutomobila = 8, TezinaAutoKm = 0.05;
+        private static double Cilj(Resenje r)
+        {
+            return r.Ocena + TezinaPoziva * r.NaPoziv + TezinaSmene * r.Smenjivanja + TezinaBezDolaska * r.BezDolaska + TezinaBezPovratka * r.BezPovratka + TezinaSvog * r.SvojAuto + TezinaAutomobila * r.Automobila + TezinaAutoKm * r.AutoKm;
+        }
 
         private void Oceni(Resenje r)
         {
@@ -212,7 +243,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             return naj;
         }
 
-        private const int Izbacivanja = 5, Vracanja = 3;
+        private const int Izbacivanja = 5, Vracanja = 3, NajviseZabrana = 12;
 
         private Genom Promeni(Resenje r, DateTime? odVremena, double[] tezine, out int izbor)
         {
@@ -306,9 +337,12 @@ namespace Saobracaj.Planiranje.TmpPlan
                 int izbor;
                 Resenje novo = Dekodiraj(Promeni(tek, odVremena, tezine, out izbor));
                 double temperatura = 60 * Math.Pow(0.02, (double)i / koraka), nagrada = 0;
-                double cNovo = Cilj(novo), cTek = Cilj(tek);
+                Prevezi(tek);
+                double cTek = Cilj(tek), prag = cTek - temperatura * Math.Log(1 - slucaj.NextDouble());
+                if (Cilj(novo) < prag) Prevezi(novo);
+                double cNovo = Cilj(novo);
                 if (cNovo < cTek - 1e-6) nagrada = 3;
-                if (cNovo < cTek || slucaj.NextDouble() < Math.Exp((cTek - cNovo) / temperatura)) { tek = novo; nagrada = Math.Max(nagrada, 1); }
+                if (cNovo < prag) { tek = novo; nagrada = Math.Max(nagrada, 1); }
                 if (Bolje(novo, naj)) { naj = novo; nagrada = 6; }
                 puta[izbor]++;
                 zbir[izbor] += nagrada;
@@ -374,6 +408,14 @@ namespace Saobracaj.Planiranje.TmpPlan
             else naj = Trazi(Dekodiraj(Pocetni()), ukupno, null, stani, javi);
             kraj = u.Kraj;
             naj = Smene(Popravi(naj, stani));
+            Prevezi(naj);
+            // Mašinovođa do koga ili od koga nema prevoza ne sme da ostane na lokomotivi: taj put mu se zabranjuje i raspored se pravi ponovo.
+            for (int krug = 0; krug < NajviseZabrana && naj.BezDolaska > 0; krug++)
+            {
+                foreach (ValueTuple<int, int, int> x in naj.NemaPrevoza) posada.NemaPrevoza.Add(x);
+                naj = Smene(Dekodiraj(naj.G.Kopija()));
+                Prevezi(naj);
+            }
             plan.Zadaci = naj.Zadaci.OrderBy(z => z.Polazak).ThenBy(z => z.Dolazak).ThenBy(z => z.OdID).ToList();
             Spoji(plan.Zadaci);
             Dopuni(plan, naj);
@@ -381,6 +423,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             plan.Mere = new MerePlana
             {
                 Prevoza = u.Prevozi.Count, Isplanirano = naj.Broj, ReziKm = naj.ReziKm, VozKm = naj.VozKm, KasnjenjeH = naj.KasnjenjeH, Ocena = naj.Ocena, Iteracija = Iteracija, NaPoziv = naj.NaPoziv, Smenjivanja = naj.Smenjivanja,
+                BezDolaska = naj.BezDolaska, BezPovratka = naj.BezPovratka, Automobila = naj.Automobila, AutoKm = naj.AutoKm, SvojAuto = naj.SvojAuto,
                 Lokomotiva = plan.Zadaci.Where(z => z.Voznja).SelectMany(z => z.Lokomotive).Select(l => l.LokomotivaID).Distinct().Count()
             };
             plan.Numerisi();
