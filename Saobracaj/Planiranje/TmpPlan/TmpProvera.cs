@@ -170,7 +170,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                     ZadatakPlana z = plan.Zadaci.FirstOrDefault(x => x.RB == m.ZadatakRB);
                     bool istaLok = pre != null && m.LokomotivaID.HasValue && m.LokomotivaID == pre.LokomotivaID;
                     if (pre == null || m.SmenaOd != pre.SmenaOd) IzOJ(plan, u, l, m, st);
-                    else if (!istaLok && m.Od >= pre.Do - Tolerancija && pre.StanicaDoID != m.StanicaOdID && PutH(u, pre.StanicaDoID, m.StanicaOdID) > (m.Od - pre.Do + Tolerancija).TotalHours)
+                    else if (!istaLok && m.Od >= pre.Do - Tolerancija && pre.StanicaDoID != m.StanicaOdID && PutH(u, pre.StanicaDoID, m.StanicaOdID, pre.Do, NaVozu(m)) > (m.Od - pre.Do + Tolerancija).TotalHours)
                         Dodaj(l, m, "osoba na dva mesta", m.Osoba + ": u " + pre.Do.ToString("HH:mm") + " je u st. " + st(pre.StanicaDoID) + ", pa ne stiže u st. " + st(m.StanicaOdID) + " do " + m.Od.ToString("dd.MM. HH:mm") + ".");
                     if (pre != null && m.Od < pre.Do - Tolerancija && !istaLok)
                         Dodaj(l, m, "osoba na dva mesta", m.Osoba + ": zadatak u " + m.Od.ToString("dd.MM. HH:mm") + " počinje pre kraja prethodnog (" + pre.Do.ToString("HH:mm") + ").");
@@ -300,9 +300,15 @@ namespace Saobracaj.Planiranje.TmpPlan
 
         private static bool NaVozu(MestoOsoblja m) { return m.Uloga == PonudaOsoblja.UlogaMasinovodja || m.Uloga == PonudaOsoblja.UlogaPomocnik || m.Uloga == PonudaOsoblja.UlogaVozovodja; }
 
-        private static double PutH(UlazPlana u, int od, int doS)
+        // Put od stanice do stanice: drumom po matrici, sa primopredajom kad ide na lokomotivu; bez matrice po dužini pruge.
+        private static double PutH(UlazPlana u, int od, int doS, DateTime krece, bool naLokomotivu)
         {
             if (od == doS || u.Kontekst.Graf == null) return 0;
+            if (u.Putevi != null)
+            {
+                DateTime t = u.Putevi.Stize(od, doS, krece);
+                return t == DateTime.MaxValue ? double.MaxValue : (t - krece).TotalHours + (naLokomotivu ? u.Parametri.PrimopredajaMin / 60.0 : 0);
+            }
             decimal km;
             return u.Kontekst.Graf.Rastojanja(od).TryGetValue(doS, out km) ? (double)(km / u.Parametri.BrzinaPutaOsoblja) : double.MaxValue;
         }
@@ -315,7 +321,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             DateTime pocetak = plan.Od, krenuo;
             if (m.DeSifra.HasValue && u.Krenuli.TryGetValue(m.DeSifra.Value, out krenuo) && krenuo < pocetak) pocetak = krenuo;
             DateTime krece = m.Izvor == IzvorOsobe.Turnus && m.SmenaOd.HasValue && m.SmenaOd.Value > pocetak ? m.SmenaOd.Value : pocetak;
-            double h = PutH(u, m.OJStanicaID.Value, m.StanicaOdID);
+            double h = PutH(u, m.OJStanicaID.Value, m.StanicaOdID, krece, NaVozu(m));
             if (h > (m.Od - krece + Tolerancija).TotalHours)
                 Dodaj(l, m, "ne stiže iz OJ", m.Osoba + ": iz OJ " + st(m.OJStanicaID.Value) + " ne stiže u st. " + st(m.StanicaOdID) + " do " + m.Od.ToString("dd.MM. HH:mm") + ".");
         }
@@ -381,11 +387,13 @@ namespace Saobracaj.Planiranje.TmpPlan
                 {
                     int sifra = r.Osoba.DeSifra;
                     decimal km = 0;
-                    if (r.OJ.Value != z.OdID && (!u.Kontekst.Graf.Rastojanja(r.OJ.Value).TryGetValue(z.OdID, out km) || km > u.Parametri.Krugovi.Max())) continue;
+                    if (u.Putevi != null) { if (!(u.Putevi.Km(r.OJ.Value, z.OdID) <= (double)u.Parametri.Krugovi.Max())) continue; }
+                    else if (r.OJ.Value != z.OdID && (!u.Kontekst.Graf.Rastojanja(r.OJ.Value).TryGetValue(z.OdID, out km) || km > u.Parametri.Krugovi.Max())) continue;
                     if (!r.Osoba.Aktivan || !r.Osoba.VaziLekarski(m.Od) || !r.Osoba.PeriodicniIspit || !ZnaZadatak(u, sifra, m.LokomotivaID.Value, z, m.Od)) continue;
                     if (u.Osoblje.Kontekst.Odsustva.Any(q => q.DeSifra == sifra && q.Od.Date <= z.Dolazak.Date && q.Do.Date >= m.Od.Date)) continue;
                     if (plan.Osoblje.Any(q => q.DeSifra == sifra && q.Od < r.Do.AddHours(u.Osoblje.OdmorPosleSmeneH) && q.Do > r.Od.AddHours(-u.Osoblje.OdmorPosleSmeneH))) continue;
-                    if ((r.Od > plan.Od ? r.Od : plan.Od).AddHours(PutH(u, r.OJ.Value, z.OdID)) > m.Od) continue;
+                    DateTime krece = r.Od > plan.Od ? r.Od : plan.Od;
+                    if (PutH(u, r.OJ.Value, z.OdID, krece, true) > (m.Od - krece).TotalHours + 1e-6) continue;
                     Dodaj(l, m, "redovni pre na poziv", m.Osoba + " (" + IzvorOsobe.Naziv(m.Izvor) + ") preuzima lokomotivu u " + m.Od.ToString("dd.MM. HH:mm") + ", a mogao je redovni " + r.Osoba.Naziv + ".");
                     break;
                 }

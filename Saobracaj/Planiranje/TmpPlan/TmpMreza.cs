@@ -69,6 +69,30 @@ namespace Saobracaj.Planiranje.TmpPlan
         // Dozvoljeno osovinsko opterećenje: iz registra, a bez njega po klasi pruge; null = nema podatka.
         internal static decimal? DozvoljenoOsovinsko(VezaMreze v) { return v.OsovinskoT ?? Rutiranje.OsovinskoIzKlase(v.Klasa); }
 
+        // Put osoblja: drumom po matrici (dorada v4), a bez nje po dužini pruge i BRZINA_PUTA_OSOBLJA_KMH.
+        internal PuteviAuta Putevi;
+
+        internal decimal? KmOsoblja(int od, int doS)
+        {
+            if (od == doS) return 0;
+            if (Putevi == null) return Km(od, doS);
+            double? km = Putevi.Km(od, doS);
+            return km.HasValue ? Math.Round((decimal)km.Value, 1) : (decimal?)null;
+        }
+
+        // Kad čovek može da krene na posao u drugoj stanici; na lokomotivi posle puta ide i primopredaja. MaxValue = nema puta.
+        internal DateTime StizeOsoblje(int od, int doS, DateTime krece, bool naLokomotivu)
+        {
+            if (od == doS) return krece;
+            if (Putevi != null)
+            {
+                DateTime t = Putevi.Stize(od, doS, krece);
+                return naLokomotivu && t < DateTime.MaxValue ? t.AddMinutes(p.PrimopredajaMin) : t;
+            }
+            decimal? km = Km(od, doS);
+            return km.HasValue ? krece.AddHours((double)(km.Value / p.BrzinaPutaOsoblja)) : DateTime.MaxValue;
+        }
+
         internal VezaMreze Veza(int id) { return veze[id]; }
         internal TrasaZaRutu Trasa(int id) { TrasaZaRutu t; return trasaPoId.TryGetValue(id, out t) ? t : null; }
 

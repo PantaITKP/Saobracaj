@@ -285,6 +285,35 @@ namespace Saobracaj.Planiranje.Podaci
             }
         }
 
+        // Svi ispravni zapisi jednog vozila u periodu, redom po vremenu: za proveru vremena puta na stvarnim vožnjama.
+        internal static List<PozicijaLokomotive> Zapisi(int idVozila, DateTime od, DateTime doVremena)
+        {
+            return Task.Run(() => ZapisiAsync(idVozila, od, doVremena)).GetAwaiter().GetResult();
+        }
+
+        private static async Task<List<PozicijaLokomotive>> ZapisiAsync(int idVozila, DateTime od, DateTime doVremena)
+        {
+            string t = await Token().ConfigureAwait(false);
+            using (var zahtev = new HttpRequestMessage(HttpMethod.Post, AdresaZapisa))
+            {
+                zahtev.Headers.Authorization = new AuthenticationHeaderValue("Bearer", t);
+                zahtev.Content = new MultipartFormDataContent
+                {
+                    { new StringContent(idVozila.ToString(CultureInfo.InvariantCulture)), "vehicles" },
+                    { new StringContent(od.ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture)), "from" },
+                    { new StringContent(doVremena.ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture)), "to" }
+                };
+                using (HttpResponseMessage odg = await http.SendAsync(zahtev).ConfigureAwait(false))
+                {
+                    if (!odg.IsSuccessStatusCode || !(JToken.Parse(await odg.Content.ReadAsStringAsync().ConfigureAwait(false)) is JArray zapisi)) return new List<PozicijaLokomotive>();
+                    return zapisi.OfType<JObject>()
+                        .Where(z => z["recordtime"]?.Type == JTokenType.Date && Broj(z["latitude"]).GetValueOrDefault() != 0 && Broj(z["longitude"]).GetValueOrDefault() != 0 && (z["valid"]?.Type != JTokenType.Boolean || (bool)z["valid"]))
+                        .Select(z => new PozicijaLokomotive { IdVozila = idVozila, Vreme = (DateTime)z["recordtime"], Lat = Broj(z["latitude"]), Lon = Broj(z["longitude"]), Brzina = Broj(z["speed"]), Smer = Broj(z["direction"]) })
+                        .OrderBy(z => z.Vreme).ToList();
+                }
+            }
+        }
+
         private static double? Broj(JToken j)
         {
             if (j == null || j.Type == JTokenType.Null) return null;

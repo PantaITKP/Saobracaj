@@ -80,6 +80,27 @@ namespace Saobracaj.Planiranje.Tests
             return r;
         }
 
+        // Drumska matrica (oba smera) i automobil; „pri dozvoljenoj brzini“, bez faktora i gužve, da vremena budu jednostavna.
+        internal Svet Put(int a, int b, double km, double min)
+        {
+            if (U.Putevi == null)
+            {
+                U.Parametri.Vrednosti["AUTO_FAKTOR_BRZINE"] = 1;
+                U.Parametri.Vrednosti["AUTO_GUZVA_PCT"] = 0;
+                U.Putevi = new PuteviAuta(U.Parametri, null);
+            }
+            U.Putevi.Dodaj(a, b, km, min, 0);
+            U.Putevi.Dodaj(b, a, km, min, 0);
+            return this;
+        }
+
+        internal AutoPlana Auto(int id, int stanica, double slobodanZa = 0)
+        {
+            var a = new AutoPlana { ID = id, Oznaka = "BG-" + id, StanicaID = stanica, IzvorPozicije = "GPS", SlobodanOd = Sada.AddHours(slobodanZa) };
+            U.Automobili.Add(a);
+            return a;
+        }
+
         internal TmpPlaner Planer()
         {
             U.Kontekst.Graf = new Graf(U.Kontekst.Veze);

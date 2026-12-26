@@ -193,13 +193,12 @@ namespace Saobracaj.Planiranje.TmpPlan
             decimal? naj;
             var kljuc = ValueTuple.Create(stanica, t);
             if (najblizaOJ.TryGetValue(kljuc, out naj)) return naj;
-            Dictionary<int, decimal> km = mreza.OdStanice(stanica, new KlasaVoza());
             foreach (Covek c in Svi)
                 foreach (RadnikTmp r in c.Smene)
                 {
-                    decimal x = 0;
-                    if (!r.Redovni || r.Do <= t || r.Od > t.AddMinutes(p.SmenaCekanjeMin) || (r.OJ.Value != stanica && !km.TryGetValue(r.OJ.Value, out x))) continue;
-                    if (!naj.HasValue || x < naj.Value) naj = x;
+                    if (!r.Redovni || r.Do <= t || r.Od > t.AddMinutes(p.SmenaCekanjeMin)) continue;
+                    decimal? x = mreza.KmOsoblja(r.OJ.Value, stanica);
+                    if (x.HasValue && (!naj.HasValue || x.Value < naj.Value)) naj = x;
                 }
             return najblizaOJ[kljuc] = naj;
         }
@@ -258,7 +257,7 @@ namespace Saobracaj.Planiranje.TmpPlan
         private readonly List<LokomotivaPlana> loks;
         private readonly Dictionary<int, int> indeks = new Dictionary<int, int>();
         private readonly Dictionary<List<DeonicaRute>, Put> putevi = new Dictionary<List<DeonicaRute>, Put>();
-        private readonly Dictionary<ValueTuple<int, int>, double> sati = new Dictionary<ValueTuple<int, int>, double>();
+
         private readonly Dictionary<int, DateTime> rezervisan = new Dictionary<int, DateTime>();
         // Sledeći zaključan ili ručni zadatak lokomotive: dok ga ima, njen redovni ne prelazi na drugu.
         internal Func<int, DateTime?> SledeciFiksni = l => null;
@@ -339,16 +338,11 @@ namespace Saobracaj.Planiranje.TmpPlan
 
         private DateTime Stize(int od, int doS, DateTime krece)
         {
-            if (od == doS) return krece;
-            double h;
-            var kljuc = ValueTuple.Create(od, doS);
-            if (!sati.TryGetValue(kljuc, out h))
-            {
-                decimal? km = mreza.Km(od, doS);
-                sati[kljuc] = h = km.HasValue ? (double)(km.Value / p.BrzinaPutaOsoblja) : -1;
-            }
-            return h < 0 ? DateTime.MaxValue : krece.AddHours(h);
+            return mreza.StizeOsoblje(od, doS, krece, true);
         }
+
+        // Prelazak na drugu lokomotivu u istoj stanici: primopredaja (dorada v4).
+        private DateTime Prelazi(int od, int doS, DateTime krece) { return od == doS && mreza.Putevi != null ? krece.AddMinutes(p.PrimopredajaMin) : Stize(od, doS, krece); }
 
         private static DateTime Kasnije(DateTime a, DateTime b) { return a > b ? a : b; }
 
@@ -363,7 +357,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             stize = DateTime.MaxValue;
             if (s != null && treba < s.Kraj)
             {
-                DateTime t = Stize(s.Mesto, stanica, s.Slobodan);
+                DateTime t = Prelazi(s.Mesto, stanica, s.Slobodan);
                 if (t < s.Kraj && t <= najkasnije) { stize = Kasnije(t, treba); return s; }
                 ne = s.Slobodan > treba ? "zauzet na drugom zadatku" : "ne stiže sa prethodnog zadatka";
             }
@@ -447,7 +441,6 @@ namespace Saobracaj.Planiranje.TmpPlan
                 Domet d = Dokle(Ljudi.Svi[uz], niz, treba, drzi.Kraj, out ne);
                 if (d != null) { r.Add(new Izbor { C = uz, T = treba, S = drzi, Klasa = -1 }); if (d.Ceo) return r; }
             }
-            Dictionary<int, decimal> km = mreza.OdStanice(st, new KlasaVoza());
             decimal? najbliza = Ljudi.NajblizaOJ(st, treba);
             bool imao = s.Zadnji[l] >= 0;
             // Prethodni redovni koji ne zna dalje prugu ne može ni da vozi do kraja svoje smene.
@@ -457,11 +450,10 @@ namespace Saobracaj.Planiranje.TmpPlan
             {
                 if (c.I == uz) { if (odbijeni != null && r.Count == 0) { Dokle(c, niz, treba, drzi.Kraj, out ne); odbijeni[c.Sifra] = ne ?? "smena mu ističe"; } continue; }
                 Smena sc = s.Ljudi[c.I];
-                decimal kmc = 0;
                 bool uSmeni = sc != null && treba < sc.Kraj;
-                int gde = uSmeni ? sc.Mesto : c.Smene[0].OJ.Value;
-                if (gde != st && !km.TryGetValue(gde, out kmc)) continue;
-                if (kmc > p.Krugovi[p.Krugovi.Length - 1]) continue;
+                decimal? kmd = mreza.KmOsoblja(uSmeni ? sc.Mesto : c.Smene[0].OJ.Value, st);
+                if (!kmd.HasValue || kmd.Value > p.Krugovi[p.Krugovi.Length - 1]) continue;
+                decimal kmc = kmd.Value;
                 ne = NaDrugoj(x, l, c.I) ? "zauzet na drugom zadatku" : uSmeni && sc.R.Redovni && s.Vozac[indeks[sc.Lok]] == c.I && sc.Lok != loks[l].ID && Predstoji(x, indeks[sc.Lok]) ? "vezan za svoju lokomotivu" : Provera(c, sc, uSmeni, serija, l, s, treba);
                 DateTime t = DateTime.MaxValue;
                 Smena nova = ne != null ? null : Dodji(c, sc, st, treba, najkasnije, out t, out ne);
@@ -812,14 +804,12 @@ namespace Saobracaj.Planiranje.TmpPlan
         // Razlog za zadatak koji ostaje u planu bez mašinovođe (zaključan, ručni).
         internal string ZastoFali(ZadatakPlana z, int lok, List<ZadatakPlana> zadaci)
         {
-            Dictionary<int, decimal> km = mreza.OdStanice(z.OdID, new KlasaVoza());
             var ne = new Dictionary<int, string>();
             foreach (Covek c in Ljudi.Svi)
             {
-                decimal d = 0;
                 RadnikTmp r = c.Smene.FirstOrDefault(q => q.Od <= z.Polazak && q.Do > z.Polazak);
                 int oj = (r ?? c.Smene[0]).OJ.Value;
-                if ((oj != z.OdID && !km.TryGetValue(oj, out d)) || d > p.Krugovi.Max()) continue;
+                if (!(mreza.KmOsoblja(oj, z.OdID) <= p.Krugovi.Max())) continue;
                 ne[c.Sifra] = TmpLjudi.Sposoban(c.Osoba, z.Polazak) ?? (Ljudi.Odsutan(c.Sifra, z.Polazak, z.Dolazak) ? "odsutan" : r == null ? "nema smenu u to vreme" : !MozeSeriju(c, lok) ? "ne zna seriju"
                     : ZnaDo(c, PutZa(z.Deonice)).Key < z.Deonice.Count ? "ne zna prugu" : zadaci.Any(q => q != z && q.Polazak < z.Dolazak && q.Dolazak > z.Polazak && q.Lokomotive.Any(w => w.Vozac == c.Sifra)) ? "zauzet na drugom zadatku"
                     : Stize(oj, z.OdID, u.KreceIzOJ(r)) > z.Polazak ? "ne stiže iz OJ" : (r.Redovni ? r.Do : z.Polazak.AddHours(p.MaxRadPozivH)) < z.Dolazak ? "smena mu ističe" : "nema odmor ili ne stiže sa drugog zadatka");
@@ -843,14 +833,13 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal List<Tuple<RadnikTmp, decimal, string>> RedovniZa(ZadatakPlana z, int lok, List<ZadatakPlana> zadaci)
         {
             var l = new List<Tuple<RadnikTmp, decimal, string>>();
-            Dictionary<int, decimal> km = mreza.OdStanice(z.OdID, new KlasaVoza());
             DateTime rok = z.Polazak.AddHours(p.CekanjeRedovnogH);
             foreach (Covek c in Ljudi.Svi)
             {
                 RadnikTmp r = c.Smene.FirstOrDefault(q => q.Redovni && q.Od <= rok && q.Do > z.Polazak);
-                decimal d = 0;
-                if (r == null || (r.OJ.Value != z.OdID && !km.TryGetValue(r.OJ.Value, out d)) || d > p.Krugovi.Max()) continue;
-                l.Add(Tuple.Create(r, d, ZastoNe(c, r, z, lok, zadaci)));
+                decimal? d = r == null ? null : mreza.KmOsoblja(r.OJ.Value, z.OdID);
+                if (!(d <= p.Krugovi.Max())) continue;
+                l.Add(Tuple.Create(r, d.Value, ZastoNe(c, r, z, lok, zadaci)));
             }
             return l.OrderBy(q => q.Item2).ThenBy(q => q.Item1.Osoba.DeSifra).ToList();
         }
@@ -859,16 +848,13 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal bool MogaoRedovni(ZadatakPlana z, int lok, List<ZadatakPlana> zadaci)
         {
             DateTime rok = z.Polazak.AddHours(p.CekanjeRedovnogH);
-            Dictionary<int, decimal> km = null;
             foreach (Covek c in Ljudi.Svi)
             {
                 if (!MozeSeriju(c, lok)) continue;
                 foreach (RadnikTmp r in c.Smene)
                 {
                     if (!r.Redovni || r.Od > rok || r.Do <= z.Polazak) continue;
-                    decimal d = 0;
-                    if (km == null) km = mreza.OdStanice(z.OdID, new KlasaVoza());
-                    if ((r.OJ.Value == z.OdID || (km.TryGetValue(r.OJ.Value, out d) && d <= p.Krugovi[p.Krugovi.Length - 1])) && ZastoNe(c, r, z, lok, zadaci) == null) return true;
+                    if (mreza.KmOsoblja(r.OJ.Value, z.OdID) <= p.Krugovi[p.Krugovi.Length - 1] && ZastoNe(c, r, z, lok, zadaci) == null) return true;
                     break;
                 }
             }
@@ -1066,10 +1052,8 @@ namespace Saobracaj.Planiranje.TmpPlan
             var svi = zadaci.Concat(novi).ToList();
             var njeni = zadaci.Where(z => !z.Stajanje && z.Uloga(lok) != null && z.Uloga(lok) != UlogaLok.PreveziSe).OrderBy(z => z.Polazak).ToList();
             Func<ZadatakPlana, int?> vozi = z => z == null ? null : z.Lokomotive.First(l => l.LokomotivaID == lok).Vozac;
-            Dictionary<int, decimal> km = mreza.OdStanice(novi[0].OdID, new KlasaVoza());
             var redom = new[] { vozi(njeni.LastOrDefault(z => z.Polazak <= novi[0].Polazak)), vozi(njeni.FirstOrDefault(z => z.Polazak > novi[0].Polazak)) }.Where(q => q.HasValue && Ljudi.PoSifri.ContainsKey(q.Value)).Select(q => Ljudi.PoSifri[q.Value]).ToList();
-            decimal d;
-            redom.AddRange(Ljudi.Svi.Where(c => MozeSeriju(c, lok) && c.Smene.Any(r => r.Od <= novi[0].Polazak && r.Do > novi[0].Polazak)).Select(c => new { C = c, Km = c.Smene[0].OJ.Value == novi[0].OdID ? 0 : km.TryGetValue(c.Smene[0].OJ.Value, out d) ? d : 9999 })
+            redom.AddRange(Ljudi.Svi.Where(c => MozeSeriju(c, lok) && c.Smene.Any(r => r.Od <= novi[0].Polazak && r.Do > novi[0].Polazak)).Select(c => new { C = c, Km = mreza.KmOsoblja(c.Smene[0].OJ.Value, novi[0].OdID) ?? 9999 })
                 .Where(q => q.Km <= p.Krugovi[p.Krugovi.Length - 1]).OrderBy(q => q.Km).ThenBy(q => q.C.I).Select(q => q.C));
             foreach (Covek c in redom.Distinct())
             {

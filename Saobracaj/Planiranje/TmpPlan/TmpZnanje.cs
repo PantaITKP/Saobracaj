@@ -82,9 +82,8 @@ namespace Saobracaj.Planiranje.TmpPlan
             TmpParametri p = u.Parametri;
             foreach (RadnikTmp r in c.Smene)
             {
-                decimal? km = mreza.Km(r.OJ.Value, stanica);
-                if (!km.HasValue || km.Value > p.Krugovi.Max()) continue;
-                DateTime od = (r.Od > u.Sada ? r.Od : u.Sada).AddHours((double)(km.Value / p.BrzinaPutaOsoblja));
+                if (!(mreza.KmOsoblja(r.OJ.Value, stanica) <= p.Krugovi.Max())) continue;
+                DateTime od = mreza.StizeOsoblje(r.OJ.Value, stanica, r.Od > u.Sada ? r.Od : u.Sada, true);
                 if (od < spremna) od = spremna;
                 DateTime doV = od.AddMinutes(min), kraj = r.Redovni ? r.Do.AddMinutes(p.ProduzenjeSmeneMin) : od.AddHours(p.MaxRadPozivH);
                 if ((od - spremna).TotalHours > p.MaxCekanjeH || od >= r.Do || doV > kraj || od >= u.Kraj) continue;

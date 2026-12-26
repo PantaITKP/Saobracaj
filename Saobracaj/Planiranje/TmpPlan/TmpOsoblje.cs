@@ -129,9 +129,8 @@ namespace Saobracaj.Planiranje.TmpPlan
 
         private DateTime? Stize(int od, int doS, DateTime krece)
         {
-            if (od == doS) return krece;
-            decimal? km = mreza.Km(od, doS);
-            return km.HasValue ? krece.AddHours((double)(km.Value / p.BrzinaPutaOsoblja)) : (DateTime?)null;
+            DateTime t = mreza.StizeOsoblje(od, doS, krece, true);
+            return t == DateTime.MaxValue ? (DateTime?)null : t;
         }
 
         // Najraniji dolazak iz OJ na prvi zadatak: kasnije od početka smene i početka plana, pa put.
@@ -220,11 +219,9 @@ namespace Saobracaj.Planiranje.TmpPlan
             var svi = new List<Kandidat>();
             odbijeni = new Dictionary<int, string>();
             decimal? najbliza = null;
-            Dictionary<int, decimal> doMesta = Rastojanja(z.OdID);
             foreach (RadnikTmp r in SaUlogom(uloga))
             {
-                decimal kmOJ;
-                decimal? km = r.OJ.HasValue && doMesta.TryGetValue(r.OJ.Value, out kmOJ) ? kmOJ : (decimal?)null;
+                decimal? km = r.OJ.HasValue ? mreza.KmOsoblja(r.OJ.Value, z.OdID) : null;
                 if (!km.HasValue || km.Value > p.Krugovi.Max()) continue;
                 bool uSmeni = r.Do > t && r.Od <= t;
                 if (uSmeni && (!najbliza.HasValue || km.Value < najbliza.Value)) najbliza = km;
@@ -254,8 +251,6 @@ namespace Saobracaj.Planiranje.TmpPlan
         private readonly ConcurrentDictionary<string, List<RadnikTmp>> saUlogom = new ConcurrentDictionary<string, List<RadnikTmp>>();
         private List<RadnikTmp> SaUlogom(string uloga) { return saUlogom.GetOrAdd(uloga, k => ljudi.Radnici.Where(q => ImaUlogu(q.Osoba, k)).ToList()); }
 
-        // Km od stanice do svih ostalih (mreža je u oba smera ista).
-        private Dictionary<int, decimal> Rastojanja(int st) { return mreza.OdStanice(st, new KlasaVoza()); }
 
         private static string Potrebno(int lok, string uloga, ZadatakPlana z) { return lok + "|" + uloga + "|" + z.OdID + "|" + string.Join(",", z.Poslovi.Select(j => j.Kljuc + "/" + j.Deo)); }
 
@@ -402,7 +397,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 promena = false;
                 foreach (MestoOsoblja f in naj.Plan.Osoblje.Where(m => m.Uloga == uloga && m.Nedostaje).OrderByDescending(m => m.Do - m.Od).ThenBy(m => m.RB).Take(NajvisePraznina).ToList())
                 {
-                    var mogu = new HashSet<int>(SaUlogom(uloga).Where(r => r.Do > f.Od && r.Od < f.Do && r.OJ.HasValue && mreza.Km(r.OJ.Value, f.StanicaOdID) <= p.Krugovi.Max()).Select(r => r.Osoba.DeSifra));
+                    var mogu = new HashSet<int>(SaUlogom(uloga).Where(r => r.Do > f.Od && r.Od < f.Do && r.OJ.HasValue && mreza.KmOsoblja(r.OJ.Value, f.StanicaOdID) <= p.Krugovi.Max()).Select(r => r.Osoba.DeSifra));
                     var probe = new List<HashSet<string>>();
                     foreach (KeyValuePair<string, int> i in naj.Izbor.Where(q => mogu.Contains(q.Value)))
                     {
@@ -466,11 +461,9 @@ namespace Saobracaj.Planiranje.TmpPlan
             decimal? najbliza = null;
             var odbijeni = new Dictionary<int, string>();
             var svi = new List<Kandidat>();
-            Dictionary<int, decimal> doMesta = Rastojanja(st);
             foreach (RadnikTmp r in SaUlogom(uloga))
             {
-                decimal kmOJ;
-                decimal? km = r.OJ.HasValue && doMesta.TryGetValue(r.OJ.Value, out kmOJ) ? kmOJ : (decimal?)null;
+                decimal? km = r.OJ.HasValue ? mreza.KmOsoblja(r.OJ.Value, st) : null;
                 if (!km.HasValue || km.Value > najdalje) continue;
                 if (r.Od <= od && r.Do > od && (!najbliza.HasValue || km.Value < najbliza.Value)) najbliza = km;
                 string ne = OdbijaStanicnog(x, r, st, od, doV);
@@ -604,7 +597,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                     if (ranije != null && ranije.M.LokomotivaID == l.LokomotivaID) { c.Km = ranije.M.UdaljenostKm ?? 0; c.Korak = ranije.M.Korak ?? 1; c.KrugKm = ranije.M.KrugKm; }
                     else
                     {
-                        c.Km = Math.Round(mreza.Km(ranije == null ? s.R.OJ.Value : ranije.M.StanicaDoID, z.OdID) ?? 0, 1);
+                        c.Km = Math.Round(mreza.KmOsoblja(ranije == null ? s.R.OJ.Value : ranije.M.StanicaDoID, z.OdID) ?? 0, 1);
                         decimal? najbliza = ljudi.NajblizaOJ(z.OdID, z.Polazak);
                         ljudi.Rang(s.R, c.Km, najbliza.HasValue ? Math.Round(najbliza.Value, 1) : (decimal?)null, out c.Korak, out c.KrugKm);
                     }

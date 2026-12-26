@@ -32,19 +32,21 @@ namespace Saobracaj.Planiranje.Podaci
         }
 
         // Sve se čita za najduži period (48 h) i vožnju posle njega; koliko se zaista planira bira UlazPlana.PostaviPeriod.
-        internal static UlazPlana Ucitaj(DateTime sada, int? danaUnazad = null, Action<int, string> napredak = null, Func<List<PozicijaLokomotive>> citajGps = null, double? sati = null)
+        internal static UlazPlana Ucitaj(DateTime sada, int? danaUnazad = null, Action<int, string> napredak = null, Func<List<PozicijaLokomotive>> citajGps = null, double? sati = null, Func<List<PozicijaLokomotive>> citajVozila = null)
         {
             Action<int, string> javi = napredak ?? ((n, s) => { });
             var u = new UlazPlana { Sada = new DateTime(sada.Year, sada.Month, sada.Day, sada.Hour, sada.Minute, 0) };
             // GPS servis i turnusi su spori, pa se čitaju uporedo sa ostalim.
-            Task<List<PozicijaLokomotive>> gps = Task.Run(citajGps ?? GpsLokomotive.Ucitaj);
+            Task<List<PozicijaLokomotive>> gps = Task.Run(citajGps ?? GpsLokomotive.Ucitaj), vozila = Task.Run(citajVozila ?? GpsLokomotive.UcitajVozila);
             javi(1, "Mreža i šifarnici…");
             u.Kontekst = PlanRepo.Ucitaj(u.Sada.Date.AddDays(-1), u.Sada.Date.AddDays(DanaUnapred));
             Task<OsobljeUlaz> osoblje = Task.Run(() => Osoblje(u));
             Task<List<TrasaZaRutu>> trase = Task.Run(() => TraseRepo.IzRedaVoznje(u.Sada.Date));
+            Task<PuteviAuta> putevi;
             using (SqlConnection c = Db.Open())
             {
                 u.Parametri = Parametri(c);
+                putevi = Task.Run(() => TmpPlanAutoRepo.Putevi(u.Parametri));
                 int dana = danaUnazad ?? u.Parametri.PeriodDana;
                 foreach (DataRow r in Db.Table(c, null, "SELECT ID FROM planiranje.OP_Stanice WHERE VrstaMesta IN (N'stanica', N'ukrsnica', N'STO')").Rows) u.MestaZaStajanje.Add(Convert.ToInt32(r["ID"]));
                 foreach (DataRow r in Db.Table(c, null, "SELECT ID FROM planiranje.OP_Stanice WHERE VrstaMesta = N'stanica'").Rows) u.MestaSmene.Add(Convert.ToInt32(r["ID"]));
@@ -63,6 +65,8 @@ namespace Saobracaj.Planiranje.Podaci
             u.Osoblje = osoblje.GetAwaiter().GetResult();
             javi(8, "GPS pozicije…");
             Pozicije(u, () => gps.GetAwaiter().GetResult());
+            u.Putevi = putevi.GetAwaiter().GetResult();
+            TmpPlanAutoRepo.Automobili(u, () => vozila.GetAwaiter().GetResult());
             u.PostaviPeriod(sati ?? u.Parametri.HorizontH);
             TmpPlanRepo.PrimeniIskljucene(u);
             return u;

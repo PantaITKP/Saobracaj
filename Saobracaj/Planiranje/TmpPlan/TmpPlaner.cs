@@ -21,6 +21,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             Ulaz = u;
             Mreza = new TmpMreza(u.Kontekst, u.Trase, u.Vremena, u.Parametri);
             Mreza.PostaviMestaZaStajanje(u.MestaZaStajanje);
+            Mreza.Putevi = u.Putevi;
             Moc = new TmpVucnaMoc(u.Kontekst.Veze, u.Parametri, x => u.Kontekst.Naziv(x));
             ljudi = new TmpLjudi(u, Mreza);
             osoblje = new TmpOsoblje(u, Mreza, ljudi);

@@ -2316,6 +2316,9 @@
     <Compile Include="Planiranje\Podaci\TmpCimRepo.cs" />
     <Compile Include="Planiranje\Podaci\TmpPlanRepo.cs" />
     <Compile Include="Planiranje\Podaci\TmpPlanUlazRepo.cs" />
+    <Compile Include="Planiranje\Podaci\TmpPlanAutoRepo.cs" />
+    <Compile Include="Planiranje\TmpPlan\TmpAutomobili.cs" />
+    <Compile Include="Planiranje\TmpPlan\TmpPutevi.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpAlgoritam.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpAlgoritam.Pretraga.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpDopuna.cs" />

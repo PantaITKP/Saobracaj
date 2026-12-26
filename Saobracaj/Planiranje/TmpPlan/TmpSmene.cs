@@ -99,7 +99,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 {
                     int korak, od = nova ? x.Value.R.OJ.Value : pre.Value.Key.DoID;
                     int? krug;
-                    decimal km = mreza.Km(od, x.Key.OdID) ?? 999;
+                    decimal km = mreza.KmOsoblja(od, x.Key.OdID) ?? 999;
                     int rang = posada.Ljudi.Rang(x.Value.R, km, posada.Ljudi.NajblizaOJ(x.Key.OdID, x.Key.Polazak), out korak, out krug);
                     c += CenaRanga * (rang < 0 ? 50 : rang + (nova ? 0 : 5)) + (double)km / 100;
                 }

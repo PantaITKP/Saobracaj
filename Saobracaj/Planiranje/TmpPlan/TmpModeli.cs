@@ -582,6 +582,7 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal DateTime? Potvrdjeno;
         internal byte[] RowVer;
         internal List<LokomotivaPlana> Lokomotive = new List<LokomotivaPlana>();
+        internal List<AutoPlana> Automobili = new List<AutoPlana>();
         internal List<ZadatakPlana> Zadaci = new List<ZadatakPlana>();
         internal List<MestoOsoblja> Osoblje = new List<MestoOsoblja>();
         internal List<ProblemPlana> Problemi = new List<ProblemPlana>();
@@ -599,6 +600,7 @@ namespace Saobracaj.Planiranje.TmpPlan
         {
             var p = (PlanTmp)MemberwiseClone();
             p.Lokomotive = Lokomotive.Select(l => l.Kopija()).ToList();
+            p.Automobili = Automobili.Select(a => a.Kopija()).ToList();
             p.Zadaci = Zadaci.Select(z => z.Kopija()).ToList();
             p.Osoblje = Osoblje.Select(o => o.Kopija()).ToList();
             p.Problemi = new List<ProblemPlana>(Problemi);
@@ -643,6 +645,9 @@ namespace Saobracaj.Planiranje.TmpPlan
         // Mesta gde sme da se smeni posada (VrstaMesta = 'stanica'); prazno = sva.
         internal HashSet<int> MestaSmene = new HashSet<int>();
         internal OsobljeUlaz Osoblje;
+        // Put automobilom i službeni automobili (dorada v4); bez matrice se put osoblja računa po dužini pruge, a prevoz se ne planira.
+        internal PuteviAuta Putevi;
+        internal List<AutoPlana> Automobili = new List<AutoPlana>();
         internal List<string> Napomene = new List<string>();
         // Pročitani poslovi za najduži period; Prevozi su samo oni koji pripadaju izabranom periodu.
         internal List<PosaoTmp> Poslovi = new List<PosaoTmp>();
@@ -663,6 +668,11 @@ namespace Saobracaj.Planiranje.TmpPlan
             {
                 MestoOsoblja prvo = g.OrderBy(m => m.Od).First();
                 if (prvo.Izvor == IzvorOsobe.Rucno || !prvo.OJStanicaID.HasValue || !g.Any(m => m.LokomotivaID.HasValue && lok(m.LokomotivaID.Value))) continue;
+                if (Putevi != null)
+                {
+                    if (prvo.OJStanicaID.Value != prvo.StanicaOdID) Krenuli[g.Key] = Putevi.Krece(prvo.OJStanicaID.Value, prvo.StanicaOdID, prvo.Od.AddMinutes(-Parametri.PrimopredajaMin));
+                    continue;
+                }
                 decimal km = 0;
                 if (prvo.OJStanicaID.Value != prvo.StanicaOdID && (Kontekst.Graf == null || !Kontekst.Graf.Rastojanja(prvo.OJStanicaID.Value).TryGetValue(prvo.StanicaOdID, out km))) continue;
                 Krenuli[g.Key] = prvo.Od.AddHours(-(double)(km / Parametri.BrzinaPutaOsoblja));
