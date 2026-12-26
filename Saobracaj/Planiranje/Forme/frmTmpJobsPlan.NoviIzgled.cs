@@ -333,6 +333,16 @@ namespace Saobracaj.Planiranje.Forme
             Kolona(tabPoslovi, "Stoji", "Stoji", 70);
             Kolona(tabPoslovi, "Stanje", "Stanje", 116);
             tabPoslovi.CellMouseDown += IzaberiDesnim;
+            // Naslov grupe ide preko celog reda, jer u jednu kolonu ne staje.
+            tabPoslovi.RowPostPaint += (s, e) =>
+            {
+                DataGridViewRow r = tabPoslovi.Rows[e.RowIndex];
+                if (r.Tag != null) return;
+                var ceo = new Rectangle(0, e.RowBounds.Top, tabPoslovi.DisplayRectangle.Width, e.RowBounds.Height - 1);
+                using (var b = new SolidBrush(Theme.Pozadina2)) e.Graphics.FillRectangle(b, ceo);
+                ceo.X = Theme.Dp(10);
+                TextRenderer.DrawText(e.Graphics, Convert.ToString(r.Cells["Relacija"].Value), r.DefaultCellStyle.Font, ceo, Theme.Tekst, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            };
             tabPoslovi.CellClick += (s, e) => { if (e.RowIndex >= 0 && e.ColumnIndex == 0) Razvij(tabPoslovi.Rows[e.RowIndex].Tag as RedPosla); };
             tabPoslovi.CellDoubleClick += (s, e) =>
             {
