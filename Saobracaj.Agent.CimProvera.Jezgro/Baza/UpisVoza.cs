@@ -633,6 +633,14 @@ namespace Saobracaj.Agent.CimProvera.Baza
             kolaListova > 0 && kolaSpisak >= kolaListova + 3 && kolaSpisak > 1.25 * kolaListova;
 
         /// <summary>
+        /// v3.8.3 (R-L696, UID 2978: listovi GG058 „Total 15 Tara …“ i GG059 bez broja kola, spiskovi 15 + 15): grupa ima bar dva lista, bar jednom broj kola nije
+        /// pročitan (zbir kola je nepotpun), a tara spiska = zbir tara svih listova (± 1 %) – spisak pokriva sve listove i ne prelazi ih. Čista funkcija.
+        /// </summary>
+        internal static bool TaraPotvrdjujeSpisak(double taraSpiskaKg, IList<(int kola, double? taraKg)> listovi) =>
+            listovi != null && listovi.Count > 1 && listovi.Any(z => z.kola <= 0) && listovi.All(z => z.taraKg > 1000) && taraSpiskaKg > 0
+            && Math.Abs(taraSpiskaKg - listovi.Sum(z => z.taraKg.Value)) <= 0.01 * taraSpiskaKg;
+
+        /// <summary>
         /// v3.3.11 (X1, #152) / v3.3.14 (C1, R-L440 – Euro Gas UID 3603: CIM po grupi kola, r18 samo prvo kolo, r21/r25 grupa od 2/7/2/5/8 kola): broj kola
         /// tovarnih listova grupe. List čija su sva kola pročitana broji se po različitim kolima (kopije istog lista se ne sabiraju); list sa manje pročitanih
         /// kola od svog broja kola (r18 samo prvo kolo) broji se po broju kola lista – ranije je takav list brojao jedno kolo, pa je spisak „prelazio“ listove.
@@ -3332,7 +3340,8 @@ WHERE t.ID IN (@a, @b) AND d.TipDokumenta IN ('cim', 'cuv', 'kopija_lista')", "@
             var nap = NapomenaBrojaKola(poListu, kolaSpisak);
             // v3.3.13 (B1, 2231 / UID 3645: BrojKola2 33 → 64, spisak dva lista Excel-a sabran): spisak sa znatno više kola od tovarnih listova grupe
             // ne menja broj kola ni mase posla – teretnica ostaje, invarijanta zaustavlja upis uz INTERNO
-            if (SpisakPrelaziTovarniList(kolaSpisak, poListu.Sum()))
+            if (SpisakPrelaziTovarniList(kolaSpisak, poListu.Sum())
+                && !TaraPotvrdjujeSpisak(s.Kola.Sum(k => k.TaraKg ?? 0), tlGrupe.Select(z => (Math.Max(z.BrojKola, z.Kola.Count), z.Tara)).ToList()))
             {
                 var t = "Posao " + jobId + ", grupa " + g0 + ": spisak (teretnica " + tid + ") ima " + kolaSpisak + " kola, a tovarni listovi grupe " + poListu.Sum()
                         + " – broj kola i mase posla nisu menjani (invarijanta: spisak ne sme da pređe tovarni list; dva spiska ili dve verzije sabrane?); proveriti.";

@@ -55,6 +55,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
         public void B4_broj_kola_iz_reda_total_u_r21()   // UID 5133, CIM CG060.pdf
         {
             Assert.AreEqual(15, PosaoIzDokumenata.UkupnoKolaR21("p= Descri iption oft\nTotal   15   Tara:   325.019 kgs\n9922.00\nKesselwagen   9922.00 als Transportmittel"));
+            Assert.AreEqual(15, PosaoIzDokumenata.UkupnoKolaR21("Total Wagons: 15 Tara: 321.950 kgs\nNHM 9922.00"), "UID 1631 (R-L693)");
             Assert.AreEqual(0, PosaoIzDokumenata.UkupnoKolaR21("Total 325.019 kgs"));
             Assert.AreEqual(0, PosaoIzDokumenata.UkupnoKolaR21("Total Tara: 15 t"));
             Assert.AreEqual(0, PosaoIzDokumenata.UkupnoKolaR21("Total 1540 Tara: 20"));
@@ -93,6 +94,46 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.IsNull(UpisUBazu.GrupaCelogVoza(delovi), "bez K-200");
             Assert.IsNull(UpisUBazu.GrupaCelogVoza(new[] { delovi[1], k200 }), "jedan spisak pošiljke ostaje glavni (V332 B4)");
             Assert.IsNull(UpisUBazu.GrupaCelogVoza(delovi.Concat(new[] { k200, Spisak("CIT 23.xlsx", Enumerable.Range(1, 24).Reverse(), "excel") })), "CIT 23 celog voza određuje redosled");
+        }
+
+        [TestMethod]
+        public void B10_K200_daje_redosled_a_CIT23_mase()   // R-L694, UID 1631: CIT 23 644,39 t, K-200 644,44 t
+        {
+            var k200 = Spisak("K200.pdf", Enumerable.Range(1, 30)); var a = Spisak("GG055_empty.xls", Enumerable.Range(1, 15), "excel"); var b = Spisak("GG057.pdf", Enumerable.Range(16, 15), "ocr");
+            foreach (var k in k200.Spisak[0].Kola) { k.TaraKg = 21500; k.BrutoKg = 21500; }
+            foreach (var k in a.Spisak[0].Kola) k.TaraKg = 21463; foreach (var k in b.Spisak[0].Kola) k.TaraKg = 2146;
+            UpisUBazu.MaseSaDelova(new List<Dokument> { k200, a, b });
+            var kola = k200.Spisak[0].Kola;
+            Assert.IsTrue(kola.Take(15).All(k => k.TaraKg == 21463 && k.BrutoKg == 21463), "mase sa Excela dela voza");
+            Assert.IsTrue(kola.Skip(15).All(k => k.TaraKg == 21500 && k.BrutoKg == 21500), "sken dela ne menja mase");
+            kola[0].NetoKg = 60000; kola[0].BrutoKg = 81500; kola[0].TaraKg = 21500;
+            UpisUBazu.MaseSaDelova(new List<Dokument> { k200, a, b });
+            kola[29].NetoKg = 53240; kola[29].BrutoKg = 74730;
+            UpisUBazu.MaseSaDelova(new List<Dokument> { k200, a, b });
+            Assert.AreEqual(74740d, kola[29].BrutoKg, "bruto sa razlikom 10 kg → neto + tara");
+            kola[29].BrutoKg = null; UpisUBazu.MaseSaDelova(new List<Dokument> { k200, a, b });
+            Assert.AreEqual(74740d, kola[29].BrutoKg, "K-200 bez kolone bruto (Vt 0072)");
+            Assert.AreEqual(21500d, kola[0].TaraKg, "natovarena kola: sama tara sa dela se ne meša sa netom K-200");
+        }
+
+        [TestMethod]
+        public void B12_list_bez_broja_kola_tara_potvrdjuje_spisak()   // R-L696, UID 2978: 324,08 + 325,36 t = 649,44 t, 30 kola
+        {
+            Assert.IsTrue(UpisUBazu.TaraPotvrdjujeSpisak(649440, new List<(int, double?)> { (15, 324080), (0, 325360) }));
+            Assert.IsFalse(UpisUBazu.TaraPotvrdjujeSpisak(649440, new List<(int, double?)> { (15, 324080), (15, 325360) }), "broj kola oba lista je poznat");
+            Assert.IsFalse(UpisUBazu.TaraPotvrdjujeSpisak(649440, new List<(int, double?)> { (15, 324080) }), "jedan list – duplo sabran spisak");
+            Assert.IsFalse(UpisUBazu.TaraPotvrdjujeSpisak(980000, new List<(int, double?)> { (15, 324080), (0, 325360) }), "tara se ne slaže");
+            Assert.IsFalse(UpisUBazu.TaraPotvrdjujeSpisak(649440, new List<(int, double?)> { (15, 324080), (0, null) }));
+        }
+
+        [TestMethod]
+        public void B10_posiljka_bez_lista_u_mailu_ostaje_odvojena()   // R-L695, UID 947: list samo za GG054
+        {
+            var voz = new List<Dokument> { Spisak("K200.pdf", Enumerable.Range(1, 30)), Spisak("Cit23 gg054.pdf", Enumerable.Range(1, 15)), Spisak("GG056_empty.xls", Enumerable.Range(16, 15), "excel") };
+            Dokument Cim(string f) => new Dokument { Tip = TipDokumenta.Cim, Fajl = f };
+            Assert.AreEqual("GG056", UpisUBazu.OznakaBezLista(voz, voz.Concat(new[] { Cim("Cim1 gg054.pdf") })));
+            Assert.IsNull(UpisUBazu.OznakaBezLista(voz, voz.Concat(new[] { Cim("cim1 gg54.pdf"), Cim("cim1 gg56.pdf") })), "oba lista");
+            Assert.IsNull(UpisUBazu.OznakaBezLista(voz, voz), "mail samo sa spiskovima");
         }
 
         [TestMethod]

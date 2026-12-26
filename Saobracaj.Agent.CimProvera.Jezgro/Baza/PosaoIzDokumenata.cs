@@ -295,10 +295,10 @@ namespace Saobracaj.Agent.CimProvera.Baza
         internal static bool UkupnoNedosledno(double? netoKg, double? taraKg, double? brutoKg) =>
             netoKg > 0 && taraKg > 0 && brutoKg > 0 && Math.Abs(brutoKg.Value - (netoKg.Value + taraKg.Value)) > 0.005 * brutoKg.Value;
 
-        /// <summary>v3.8.3 (B4): broj kola iz reda zbira r21 („Total 15 Tara: 325.019 kgs“); 0 kada takvog reda nema.</summary>
+        /// <summary>v3.8.3 (B4, R-L693): broj kola iz reda zbira r21 („Total 15 Tara: 325.019 kgs“, „Total Wagons: 15 Tara: 321.950 kgs“); 0 kada takvog reda nema.</summary>
         internal static int UkupnoKolaR21(string t)
         {
-            var m = Regex.Match(t ?? "", @"(?i)\b(?:total|ukupno|gesamt|insgesamt)\s*:?\s+(\d{1,2})\s+(?:tara|tare)\b\s*:?\s*\d");
+            var m = Regex.Match(t ?? "", @"(?i)\b(?:total|ukupno|gesamt|insgesamt)(?:\s+(?:wag+ons?|wagen|kola|vagona))?\s*:?\s+(\d{1,2})\s+(?:tara|tare)\b\s*:?\s*\d");
             return m.Success ? int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) : 0;
         }
 

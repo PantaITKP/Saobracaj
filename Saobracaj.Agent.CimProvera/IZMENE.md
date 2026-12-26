@@ -19,6 +19,7 @@
 - **APP3:** „Prebaci u najavu“ pita za pravac kada su oba uneta i nijedan nije prebačen (Pravac 1 / Pravac 2 / Oba pravca / Odustani); blokiran pravac je siv sa razlogom.
 - **Pregled koda pre postavljanja (R-L687–R-L690):** pri spajanju dva dela ostaje potpunija teretnica (ručno menjana ima prednost; obe ručne – samo INTERNO), prazna masa ne briše postojeću, puna teretnica ne dobija tuđa kola; listovi istog dana spajaju se i uz drugu referencu, a različitog dana nikad; poljsko „Ilość wagonów:21“ je broj kola (8754).
 - **R-L691, R-L692 (nađeno proverom ostalih poslova):** „Ilość wagonów:21“ i kada je OCR iskrivljen („lose wagonow:21“); spisak čija su kola već u novijem poslu ide na taj posao, a ne na posao drugog voza iz istog maila (4900: 3471 → 4835).
+- **R-L693–R-L696 (nađeno glavnim zlatnim skupom):** „Total Wagons: 15 Tara“ kao broj kola; K-200 celog voza daje redosled, a mase ostaju sa CIT 23; kola pošiljke bez lista u mailu (GG056) ostaju odvojena; kada jednom listu nije pročitan broj kola, spisak se potvrđuje zbirom tare.
 - Čitač L91; `VerzijaTeksta` ostaje L20; čitač NT ostaje NT1.0.
 
 ## 2026-12-24 – 3.8.2: CIM agent, NT agent i forme zajedno (B0–B16, BN2–BN6, APP1, APP2), bez SQL ispravki podataka

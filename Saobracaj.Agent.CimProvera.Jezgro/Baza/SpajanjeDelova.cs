@@ -37,6 +37,34 @@ namespace Saobracaj.Agent.CimProvera.Baza
         }
 
         /// <summary>
+        /// R-L694 (UID 1631, Vt 0072): K-200 daje sastav i redosled, a mase ostaju sa CIT 23 / Excela dela voza (K-200 zaokružuje) – samo sa spiskova koji nisu slabiji
+        /// izvor od K-200 (skenirani delovi ne menjaju mase). Čista funkcija nad spiskom K-200.
+        /// </summary>
+        internal static void MaseSaDelova(List<Dokument> celiVoz)
+        {
+            var bolji = celiVoz.Skip(1).Where(d => !KpIzlazSpisak(d.Fajl) && PrioritetSpiska(d) < 2).SelectMany(d => d.Spisak[0].Kola).ToList();
+            foreach (var k in celiVoz[0].Spisak[0].Kola)
+            {
+                // prazna kola: dovoljna je tara; natovarena: tara i neto ili bruto – nikad mešanje masa dva izvora
+                var z = bolji.FirstOrDefault(x => BrojKolaUic.Cifre(x.Broj) == BrojKolaUic.Cifre(k.Broj) && x.TaraKg > 0 && (x.NetoKg > 0 || x.BrutoKg > x.TaraKg || !(k.NetoKg > 0)));
+                // Vt 0072: K-200 nema kolonu bruto, a sken dela je dopuni sa 10 kg razlike (2.062,290 t umesto 1.490,850 + 571,450 = 2.062,300) – bruto = neto + tara
+                if (z == null) { if (k.NetoKg > 0 && k.TaraKg > 0 && (!(k.BrutoKg > 0) || Math.Abs(k.BrutoKg.Value - k.NetoKg.Value - k.TaraKg.Value) <= 50)) k.BrutoKg = k.NetoKg + k.TaraKg; continue; }
+                k.TaraKg = z.TaraKg; k.NetoKg = z.NetoKg ?? (z.BrutoKg > z.TaraKg ? z.BrutoKg - z.TaraKg : k.NetoKg); k.BrutoKg = z.BrutoKg ?? z.TaraKg + (k.NetoKg ?? 0);
+            }
+        }
+
+        /// <summary>
+        /// R-L695 (UID 947): delovi voza nose različite oznake pošiljke KP (GG054 i GG056), a mail ima tovarni list samo za jednu – oznaka bez lista; inače null.
+        /// </summary>
+        internal static string OznakaBezLista(List<Dokument> celiVoz, IEnumerable<Dokument> dokumenti)
+        {
+            string O(Dokument d) => OznakaFajla(d.Fajl) is var o && o.slova != null ? o.slova + o.broj : null;
+            var listovi = new HashSet<string>((dokumenti ?? Enumerable.Empty<Dokument>()).Where(d => d.Tip == TipDokumenta.Cim || d.Tip == TipDokumenta.Cuv).Select(O).Where(x => x != null));
+            var delovi = celiVoz.Skip(1).Where(d => !KpIzlazSpisak(d.Fajl)).Select(O).Where(x => x != null).Distinct().ToList();
+            return listovi.Count > 0 && delovi.Count > 1 ? delovi.FirstOrDefault(x => !listovi.Contains(x)) : null;
+        }
+
+        /// <summary>
         /// B10: teretnica grupe je sastavljena iz spiskova više tovarnih listova, a K-200 / KOL-65 navodi ista kola – redosled stavki po njemu (tim redom su u vozu).
         /// Teretnica iz jednog spiska (CIT 23) i ručno menjana teretnica se ne diraju. Vraća napomenu ili null.
         /// </summary>

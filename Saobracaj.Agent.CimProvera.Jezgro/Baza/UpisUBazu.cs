@@ -481,6 +481,12 @@ namespace Saobracaj.Agent.CimProvera.Baza
             // K-200/KOL-65 PDF → OCR → API → fotografija), pa po podacima; ostali spiskovi samo dopunjuju prazna polja po broju kola
             // v3.8.3 (B10, UID 5187): K-200 / KOL-65 celog voza uz spiskove delova (listovi 9 + 5 + 3 + 7 kola) – jedna grupa, redosled i sastav sa K-200
             var celiVoz = GrupaCelogVoza(spiskovi);
+            if (celiVoz != null && OznakaBezLista(celiVoz, dokumenti) is string oznakaBez)
+            {
+                ishod.Napomene.Add("Spisak „" + System.IO.Path.GetFileName(celiVoz[0].Fajl ?? "") + "“ pokriva i kola pošiljke " + oznakaBez + ", čiji tovarni list nije u mailu – spiskovi ostaju odvojeni (v3.8.3 R-L695)");
+                celiVoz = null;
+            }
+            if (celiVoz != null) MaseSaDelova(celiVoz);
             if (celiVoz != null)
                 ishod.Napomene.Add("Spisak „" + System.IO.Path.GetFileName(celiVoz[0].Fajl ?? "") + "“ (" + celiVoz[0].Spisak[0].Kola.Count + " kola) je spisak celog voza za " + (celiVoz.Count - 1) + " drugih spiskova maila – sastav i redosled kola po njemu (v3.8.3 B10)");
             foreach (var d in spiskovi.Where(x => celiVoz == null || !celiVoz.Contains(x)).OrderBy(PrioritetSpiska).ThenByDescending(x => x.Spisak[0].Kola.Count).ThenByDescending(Bogatstvo))
