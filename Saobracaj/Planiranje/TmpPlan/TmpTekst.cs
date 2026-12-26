@@ -62,7 +62,105 @@ namespace Saobracaj.Planiranje.TmpPlan
                 Dodaj(p, string.Join("; ", van.Select(x => x.Oznaka + " (" + x.Razlog.Substring(LokomotivaPlana.OznakaIskljucene.Length) + ")")) + ".", null);
                 l.Add(p);
             }
+            if (o.Osoblje) Prevoz(l);
             return l;
+        }
+
+        // ---------- prevoz osoblja (dorada v4) ----------
+
+        internal const string OznakaPrevoza = "Prevoz osoblja";
+
+        private bool ImaPrevoz { get { return plan.Putovanja.Count > 0; } }
+
+        private int? Zadatak(VoznjaAuta v) { return plan.Putovanja.Where(q => q.VoznjaRB == v.RB && q.ZadatakRB.HasValue).OrderBy(q => q.Polazak).Select(q => q.ZadatakRB).FirstOrDefault(); }
+
+        // Posle lokomotiva: po jedan pasus za svaki automobil, pa svojim automobilom, našim vozom i ko nema prevoz.
+        private void Prevoz(List<PasusPlana> l)
+        {
+            foreach (var g in plan.Voznje.Where(v => v.VoziloID.HasValue).GroupBy(v => v.VoziloID.Value).OrderBy(g => g.Min(v => v.Polazak)).ThenBy(g => g.Key))
+            {
+                var p = new PasusPlana();
+                Dodaj(p, OznakaPrevoza + ", " + g.First().Oznaka + " – ", null);
+                List<VoznjaAuta> v = g.OrderBy(q => q.Polazak).ToList();
+                for (int i = 0; i < v.Count; i++) Dodaj(p, (i == 0 ? "" : " ") + Voznja(v[i]) + ".", Zadatak(v[i]));
+                Dodaj(p, " Ostaje u st. " + naziv(v[v.Count - 1].DoID) + ".", null);
+                l.Add(p);
+            }
+            Spisak(l, "svojim automobilom (predlog)", plan.Voznje.Where(v => v.VlasnikID.HasValue).OrderBy(v => v.Polazak).Select(v => Tuple.Create(TmpPrikazPrevoza.Vozaci(v) + " " + Vremena(v.Polazak, v.Dolazak) + " " + naziv(v.OdID) + " – " + naziv(v.DoID), Zadatak(v))));
+            Spisak(l, "našim vozom", plan.Putovanja.Where(q => q.Nacin == NacinPuta.Voz).Select(q => Tuple.Create(q.Osoba + " " + Vremena(q.Polazak, q.Dolazak) + " " + naziv(q.OdID) + " – " + naziv(q.DoID) + TmpPrikazPrevoza.Cime(plan, q).Replace("našim vozom", ""), q.ZadatakRB)));
+            Spisak(l, "bez prevoza", plan.Putovanja.Where(q => q.Nacin == NacinPuta.Nema).Select(q => Tuple.Create(q.Osoba + ", " + SvrhaPuta.Naziv(q.Svrha) + " iz st. " + naziv(q.OdID) + " do " + genitiv(q.DoID) + " od " + Dan(q.Polazak) + q.Polazak.ToString("HH:mm"), q.ZadatakRB)));
+        }
+
+        private void Spisak(List<PasusPlana> l, string nacin, IEnumerable<Tuple<string, int?>> redovi)
+        {
+            List<Tuple<string, int?>> r = redovi.ToList();
+            if (r.Count == 0) return;
+            var p = new PasusPlana();
+            Dodaj(p, OznakaPrevoza + ", " + nacin + " – ", null);
+            for (int i = 0; i < r.Count; i++) Dodaj(p, (i == 0 ? "" : " ") + r[i].Item1 + (i == r.Count - 1 ? "." : ";"), r[i].Item2);
+            l.Add(p);
+        }
+
+        private string Vremena(DateTime od, DateTime doV) { return Dan(od) + od.ToString("HH:mm") + "–" + (doV.Date != od.Date ? Dan(doV) : "") + doV.ToString("HH:mm"); }
+
+        private string Voznja(VoznjaAuta v)
+        {
+            int? vozac = v.Mesta[0].VozacID;
+            string sa = string.Join(", ", v.Putnici.Where(q => q.OdRB == 1 && q.DeSifra != vozac).Select(q => q.Osoba));
+            var t = new StringBuilder(Dan(v.Polazak) + v.Polazak.ToString("HH:mm") + " " + naziv(v.OdID) + " – " + (v.Dolazak.Date != v.Polazak.Date ? Dan(v.Dolazak) : "") + v.Dolazak.ToString("HH:mm") + " " + naziv(v.DoID) + ": vozi " + TmpPrikazPrevoza.Ime(v, vozac) + (sa.Length > 0 ? ", sa njim " + sa : ""));
+            for (int i = 1; i < v.Mesta.Count - 1; i++)
+            {
+                MestoVoznje m = v.Mesta[i];
+                t.Append("; u st. " + naziv(m.StanicaID) + " u " + m.Dolazak.ToString("HH:mm") + " " + TmpPrikazPrevoza.Izmene(v, i));
+                if (m.VozacID.HasValue && m.VozacID != vozac) t.Append(", dalje vozi " + TmpPrikazPrevoza.Ime(v, m.VozacID));
+                vozac = m.VozacID ?? vozac;
+            }
+            return t.ToString();
+        }
+
+        // Kako je mašinovođa stigao na mesto na kom preuzima lokomotivu.
+        private PutovanjeOsobe Dolazak(MestoOsoblja m)
+        {
+            return m.Nedostaje ? null : plan.Putovanja.Where(q => q.DeSifra == m.DeSifra && (q.Svrha == SvrhaPuta.Dolazak || q.Svrha == SvrhaPuta.Prelaz) && q.DoID == m.StanicaOdID && q.Dolazak <= m.Od.AddMinutes(1) && (m.Od - q.Dolazak).TotalHours < 12).OrderByDescending(q => q.Dolazak).FirstOrDefault();
+        }
+
+        // Kuda ide kad siđe sa lokomotive.
+        private PutovanjeOsobe Odlazak(MestoOsoblja m)
+        {
+            DateTime kraj = TmpPrikazPrevoza.Kraj(plan, m);
+            return m.Nedostaje ? null : plan.Putovanja.Where(q => q.DeSifra == m.DeSifra && (q.Svrha == SvrhaPuta.Povratak || q.Svrha == SvrhaPuta.Prelaz) && q.OdID == m.StanicaDoID && q.Polazak >= kraj.AddMinutes(-1) && (q.Polazak - kraj).TotalHours < 12).OrderBy(q => q.Polazak).FirstOrDefault();
+        }
+
+        private string Vraca(PutovanjeOsobe q)
+        {
+            if (q.Nacin == NacinPuta.Nema) return (q.Svrha == SvrhaPuta.Povratak ? "NEMA POVRATKA do " : "NEMA PREVOZA do ") + genitiv(q.DoID);
+            if (q.Nacin == NacinPuta.Tu) return "kraj rada u svojoj OJ";
+            return (q.Svrha == SvrhaPuta.Povratak ? "vraća se " : "prelazi ") + TmpPrikazPrevoza.Cime(plan, q) + " do " + genitiv(q.DoID);
+        }
+
+        // Nova posada je došla automobilom kojim se stara vraća.
+        private bool IstimAutom(PutovanjeOsobe dolazi, PutovanjeOsobe odlazi)
+        {
+            VoznjaAuta a = TmpPrikazPrevoza.Voznja(plan, dolazi.VoznjaRB), b = TmpPrikazPrevoza.Voznja(plan, odlazi.VoznjaRB);
+            return a != null && b != null && a.VoziloID.HasValue && a.VoziloID == b.VoziloID && odlazi.Svrha == SvrhaPuta.Povratak && dolazi.Dolazak <= odlazi.Polazak;
+        }
+
+        // „ autom BG-1620-RV u 13:00, preuzima u 14:00“
+        private string DolaziU(MestoOsoblja m)
+        {
+            PutovanjeOsobe d = Dolazak(m);
+            string cime = d == null ? "" : TmpPrikazPrevoza.Cime(plan, d);
+            if (cime.Length == 0) return " " + UVreme(m.Od);
+            return " " + cime + (d.Nacin != NacinPuta.Nema && (m.Od - d.Dolazak).TotalMinutes > StigaoRanijeMin ? " " + UVreme(d.Dolazak) + ", preuzima " + UVreme(m.Od) : " " + UVreme(m.Od));
+        }
+
+        private const int StigaoRanijeMin = 15;
+
+        // Rečenica o silasku kad ga niko ne menja na licu mesta.
+        private string Silazi(MestoOsoblja m)
+        {
+            PutovanjeOsobe q = Odlazak(m);
+            return q == null ? null : "U st. " + naziv(m.StanicaDoID) + " " + UVreme(TmpPrikazPrevoza.Kraj(plan, m)) + " silazi " + m.Osoba + ", " + Vraca(q) + ".";
         }
 
         internal string Sve() { return string.Join(Environment.NewLine + Environment.NewLine, Pasusi().Select(p => p.Tekst.Replace("\n", Environment.NewLine))); }
@@ -108,6 +206,13 @@ namespace Saobracaj.Planiranje.TmpPlan
                 Dodaj(p, (prvi ? "" : " ") + t, z[i].Voznja || !z[i].Stajanje ? z[i].RB : x.RB, upozorenje);
                 foreach (string s in smenePosle) Dodaj(p, " " + s, z[i].RB);
             }
+            if (o.Osoblje && ImaPrevoz)
+                foreach (LokomotivaPlana g in grupa)
+                {
+                    MestoOsoblja zadnji = NjeneMasinovodje(g).OrderBy(m => m.Od).ThenBy(m => m.RB).LastOrDefault();
+                    string s = zadnji == null ? null : Silazi(zadnji);
+                    if (s != null) Dodaj(p, " " + s, zadnji.ZadatakRB);
+                }
             string nap = string.Join(" ", grupa.Select(x => (x.Napomena ?? "").Trim()).Where(x => x.Length > 0).Distinct());
             if (nap.Length > 0) Dodaj(p, " " + nap, null);
             string os = o.Osoblje ? OstaloOsoblje(grupa) : "";
@@ -186,7 +291,7 @@ namespace Saobracaj.Planiranje.TmpPlan
 
         private sealed class Nastup
         {
-            internal MestoOsoblja M, Pre;
+            internal MestoOsoblja M, Pre;       // Pre: poslednje mesto prethodnog čoveka
             internal int Produzeno;
         }
 
@@ -210,6 +315,8 @@ namespace Saobracaj.Planiranje.TmpPlan
         // Posle dužeg stajanja prethodni čovek je već otišao, pa to više nije primopredaja.
         private const int PauzaIzmedjuPosada = 60;
 
+        private IEnumerable<MestoOsoblja> NjeneMasinovodje(LokomotivaPlana g) { return plan.Osoblje.Where(m => m.LokomotivaID == g.ID && m.Uloga == PonudaOsoblja.UlogaMasinovodja); }
+
         // Mašinovođa na delu puta koji počinje ovim zadatkom: prvi u planu dolazi na lokomotivu i nije smena, kao ni dolazak posle praznog mesta.
         private List<string> Masinovodje(List<LokomotivaPlana> grupa, ZadatakPlana z, bool prvi, bool? naPocetku = null)
         {
@@ -218,16 +325,30 @@ namespace Saobracaj.Planiranje.TmpPlan
             foreach (LokomotivaPlana g in grupa)
             {
                 string na = grupa.Count > 1 ? " na lok. " + g.OznakaTekst : "";
-                foreach (Nastup n in Nastupi(plan.Osoblje.Where(m => m.LokomotivaID == g.ID && m.Uloga == PonudaOsoblja.UlogaMasinovodja)).Where(x => x.M.ZadatakRB == z.RB && (x.Pre == null) == prvi && (naPocetku == null || (x.M.Od <= z.Polazak) == naPocetku)))
+                foreach (Nastup n in Nastupi(NjeneMasinovodje(g)).Where(x => x.M.ZadatakRB == z.RB && (x.Pre == null) == prvi && (naPocetku == null || (x.M.Od <= z.Polazak) == naPocetku)))
                 {
                     MestoOsoblja m = n.M;
                     string ko = m.Nedostaje ? null : m.Osoba + " (" + Zagrada(m, n.Produzeno) + ")", mesto = "U st. " + naziv(m.StanicaOdID) + " " + UVreme(m.Od) + na + " ";
-                    if (n.Pre == null) l.Add(m.Nedostaje ? Fali + na + " od " + Dan(m.Od) + m.Od.ToString("HH:mm") + "." : "Na lok." + (grupa.Count > 1 ? " " + g.OznakaTekst : "") + " dolazi " + ko + " u st. " + naziv(m.StanicaOdID) + " " + UVreme(m.Od) + ".");
-                    else if (n.Pre.Nedostaje || !m.MenjaRB.HasValue || (m.Od - n.Pre.Do).TotalMinutes > PauzaIzmedjuPosada) l.Add(mesto + (m.Nedostaje ? Fali : "preuzima mašinovođa " + ko) + ".");
-                    else l.Add(mesto + "smena osoblja: silazi " + n.Pre.Osoba + ", " + (m.Nedostaje ? Fali : "preuzima " + ko) + ".");
+                    if (n.Pre == null) l.Add(m.Nedostaje ? Fali + na + " od " + Dan(m.Od) + m.Od.ToString("HH:mm") + "." : "Na lok." + (grupa.Count > 1 ? " " + g.OznakaTekst : "") + " dolazi " + ko + " u st. " + naziv(m.StanicaOdID) + DolaziU(m) + ".");
+                    else if (n.Pre.Nedostaje || !m.MenjaRB.HasValue || (m.Od - n.Pre.Do).TotalMinutes > PauzaIzmedjuPosada)
+                    {
+                        string silazi = n.Pre.Nedostaje ? null : Silazi(n.Pre);
+                        if (silazi != null) l.Add(silazi);
+                        l.Add(mesto + (m.Nedostaje ? Fali : "preuzima mašinovođa " + ko + Dolazi(m, null)) + ".");
+                    }
+                    else l.Add(mesto + "smena osoblja: silazi " + n.Pre.Osoba + ", " + (m.Nedostaje ? Fali : "preuzima " + ko) + Dolazi(m, n.Pre) + ".");
                 }
             }
             return l;
+        }
+
+        // Uz smenu: čime dolazi nova posada i čime odlazi stara.
+        private string Dolazi(MestoOsoblja m, MestoOsoblja stari)
+        {
+            PutovanjeOsobe d = Dolazak(m), k = stari == null ? null : Odlazak(stari);
+            if (d != null && k != null && IstimAutom(d, k)) return ", dolazi istim autom (" + TmpPrikazPrevoza.Voznja(plan, d.VoznjaRB).Oznaka + ") kojim se " + stari.Osoba + " vraća do " + genitiv(k.DoID);
+            string cime = d == null ? "" : TmpPrikazPrevoza.Cime(plan, d);
+            return (cime.Length == 0 ? "" : ", dolazi " + cime) + (k == null ? "" : "; " + stari.Osoba + ": " + Vraca(k));
         }
 
         private string Zagrada(MestoOsoblja m, int produzeno)

@@ -62,6 +62,7 @@ namespace Saobracaj.Planiranje.Forme
             PrevozPosla x = IzabranPrevoz;
             btnZakljucaj.Text = z != null && z.Zakljucan ? "Otključaj" : "Zaključaj";
             btnIzostavi.Text = x != null && ulaz.Izuzet(x) ? "Vrati u plan" : "Izostavi posao";
+            OsveziDugmadPrevoza();
         }
 
         private void Prikazi(PlanTmp p)
@@ -76,6 +77,7 @@ namespace Saobracaj.Planiranje.Forme
             PrikaziTekst();
             PrikaziPoslove();
             PrikaziProbleme();
+            PrikaziPrevoz();
             OsveziGrafiku();
             PrikaziStanje();
             OsveziDugmad();
@@ -153,7 +155,7 @@ namespace Saobracaj.Planiranje.Forme
             if (!string.IsNullOrEmpty(z.MasaOpis)) d.Add(z.MasaOpis);
             d.AddRange(z.Upozorenja.Select(x => "⚠ " + x));
             foreach (MestoOsoblja m in plan.Osoblje.Where(x => x.ZadatakRB == rb).OrderBy(x => x.Od))
-                d.Add(m.Nedostaje ? "NEDOSTAJE " + MestoOsoblja.NazivUloge(m.Uloga) + ": " + m.Razlog : MestoOsoblja.NazivUloge(m.Uloga) + ": " + m.Osoba + " (" + IzvorOsobe.Naziv(m.Izvor) + ", " + m.Od.ToString("HH:mm") + "–" + m.Do.ToString("HH:mm") + ")" + (m.ProduzenoMin > 0 ? ", produžena smena " + m.ProduzenoMin + " min" : ""));
+                d.Add(m.Nedostaje ? "NEDOSTAJE " + MestoOsoblja.NazivUloge(m.Uloga) + ": " + m.Razlog : MestoOsoblja.NazivUloge(m.Uloga) + ": " + m.Osoba + " (" + IzvorOsobe.Naziv(m.Izvor) + ", " + m.Od.ToString("HH:mm") + "–" + m.Do.ToString("HH:mm") + ")" + (m.ProduzenoMin > 0 ? ", produžena smena " + m.ProduzenoMin + " min" : "") + (string.IsNullOrEmpty(m.ZastoPoziv) ? "" : "\nZašto nije redovni: " + m.ZastoPoziv));
             d.AddRange(plan.Problemi.Where(x => x.ZadatakRB == rb && x.Vrsta == VrstaProblema.Krsenje).Select(x => "⚠ " + x.Razlog + ": " + x.Opis));
             return Prelomi(string.Join("\n", d), 110);
         }

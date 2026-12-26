@@ -203,8 +203,13 @@ namespace Saobracaj.Planiranje.TmpPlan
         private bool[] zauzetKolega;
         private Dictionary<ZadatakPlana, double> zaliha;
 
-        internal TmpPrevoz(UlazPlana ulaz)
+        // Vožnje koje je korisnik zaključao, a više ne mogu ili nikome ne trebaju, sa razlogom.
+        internal readonly List<string> Odbacene = new List<string>();
+
+        // Pri preračunu važe automobili i početak plana, a ne trenutno stanje: vožnje od jutros su već obavljene.
+        internal TmpPrevoz(UlazPlana ulaz, List<AutoPlana> automobili = null, DateTime? pocetak = null)
         {
+            DateTime sada = pocetak ?? ulaz.Sada;
             u = ulaz;
             putevi = ulaz.Putevi;
             mesta = ulaz.Parametri.AutoMesta;
@@ -213,13 +218,13 @@ namespace Saobracaj.Planiranje.TmpPlan
             cekaVoz = ulaz.Parametri.PovratakCekanjeMin;
             primopredaja = ulaz.Parametri.PrimopredajaMin;
             najveciKrug = (double)ulaz.Parametri.Krugovi.Max();
-            foreach (AutoPlana a in ulaz.Automobili.Where(q => q.UPlanu && q.StanicaID.HasValue).OrderBy(q => q.ID))
+            foreach (AutoPlana a in (automobili ?? ulaz.Automobili).Where(q => q.UPlanu && q.StanicaID.HasValue).OrderBy(q => q.ID))
             {
                 vozilo[a.ID] = vozila.Count;
-                vozila.Add(new Vozilo { I = vozila.Count, ID = a.ID, Oznaka = a.Registracija, Stanica = a.StanicaID.Value, Slobodan = a.SlobodanOd > ulaz.Sada ? a.SlobodanOd : ulaz.Sada });
+                vozila.Add(new Vozilo { I = vozila.Count, ID = a.ID, Oznaka = a.Registracija, Stanica = a.StanicaID.Value, Slobodan = a.SlobodanOd > sada ? a.SlobodanOd : sada });
             }
             if (ulaz.Osoblje != null)
-                kolege.AddRange(ulaz.Osoblje.Radnici.Where(r => r.Redovni && r.OJ.HasValue && r.Osoba.Auto && r.Osoba.Aktivan && r.Do > ulaz.Sada).OrderBy(r => r.Osoba.Masinovodja ? 1 : 0).ThenBy(r => r.Osoba.DeSifra).ThenBy(r => r.Od));
+                kolege.AddRange(ulaz.Osoblje.Radnici.Where(r => r.Redovni && r.OJ.HasValue && r.Osoba.Auto && r.Osoba.Aktivan && r.Do > sada).OrderBy(r => r.Osoba.Masinovodja ? 1 : 0).ThenBy(r => r.Osoba.DeSifra).ThenBy(r => r.Od));
         }
 
         private Dictionary<int, List<int>> kolegeU { get { return kolegePoOJ ?? (kolegePoOJ = Enumerable.Range(0, kolege.Count).GroupBy(i => kolege[i].OJ.Value).ToDictionary(g => g.Key, g => g.ToList())); } }
@@ -672,29 +677,57 @@ namespace Saobracaj.Planiranje.TmpPlan
             var s = new Stanje { Lanci = vozila.Select(v => new Tura[0]).ToArray(), CenaLanca = new double[vozila.Count], Izbori = new Izbor[zahtevi.Length], SvojAuto = new int?[osoba] };
             foreach (VoznjaAuta v in (zakljucane ?? new List<VoznjaAuta>()).OrderBy(q => q.Polazak))
             {
-                int a;
+                int a = -1;
                 bool svoj = v.VlasnikID.HasValue;
-                if (!svoj && !(v.VoziloID.HasValue && vozilo.TryGetValue(v.VoziloID.Value, out a))) a = -1; else a = svoj ? -1 : vozilo[v.VoziloID.Value];
-                if (a >= 0)
+                if (!svoj && !(v.VoziloID.HasValue && vozilo.TryGetValue(v.VoziloID.Value, out a))) { Odbaci(v, "automobil nije u planu"); continue; }
+                // Ostaju samo oni kojima put i dalje treba i kolega koji vozi.
+                VoznjaAuta x = v.Kopija();
+                var veza = new List<KeyValuePair<PutnikVoznje, Zahtev>>();
+                foreach (PutnikVoznje q in x.Putnici)
                 {
-                    var t = new Tura { Fiksna = v, St = v.Mesta.Select(m => m.StanicaID).ToArray(), Dol = v.Mesta.Select(m => m.Dolazak).ToArray(), Pol = v.Mesta.Select(m => m.Polazak).ToArray(), J = new Jahac[0], Km = v.Km };
-                    // Zaključana vožnja kreće odakle je korisnik ostavio, pa i kad automobil po GPS-u nije tamo; to prijavljuje provera.
-                    if (s.Lanci[a].Length == 0) { vozila[a].Stanica = t.St[0]; if (vozila[a].Slobodan > t.Pol[0]) vozila[a].Slobodan = t.Pol[0]; }
-                    s.Lanci[a] = Umetni(s.Lanci[a], s.Lanci[a].Length, t);
+                    int od = x.Mesta[q.OdRB - 1].StanicaID, doS = x.Mesta[q.DoRB - 1].StanicaID;
+                    DateTime pol = x.Mesta[q.OdRB - 1].Polazak, dol = x.Mesta[q.DoRB - 1].Dolazak;
+                    Zahtev z = zahtevi.FirstOrDefault(w => s.Izbori[w.I] == null && w.O.R.Osoba.DeSifra == q.DeSifra && w.Od == od && w.Do == doS && pol >= w.Naj.AddMinutes(-1) && dol <= w.Rok.AddMinutes(1));
+                    if (z != null) veza.Add(new KeyValuePair<PutnikVoznje, Zahtev>(q, z));
+                }
+                if (veza.Count == 0) { Odbaci(v, "nikome više ne treba u to vreme"); continue; }
+                int kolega = -1;
+                if (!svoj)
+                {
+                    PutnikVoznje vozi = x.Putnici.FirstOrDefault(q => q.DeSifra == x.Mesta[0].VozacID && veza.All(w => w.Key != q) && q.DoRB == x.Mesta.Count);
+                    if (vozi != null) kolega = Enumerable.Range(0, kolege.Count).Where(i => kolege[i].Osoba.DeSifra == vozi.DeSifra && !zauzetKolega[i] && kolege[i].Od <= x.Polazak && kolege[i].Do >= x.Dolazak).DefaultIfEmpty(-1).First();
+                    x.Putnici.RemoveAll(q => !(kolega >= 0 && q == vozi) && veza.All(w => w.Key != q));
+                    if (!Vozaci(x, veza, kolega)) { Odbaci(v, "nema ko da vozi"); continue; }
+                    Tura zadnja = s.Lanci[a].LastOrDefault();
+                    if ((zadnja == null ? vozila[a].Stanica : zadnja.St[zadnja.St.Length - 1]) != x.OdID || (zadnja == null ? vozila[a].Slobodan : zadnja.Dol[zadnja.St.Length - 1]) > x.Polazak) { Odbaci(v, "automobil tada nije u st. " + u.Kontekst.Naziv(x.OdID)); continue; }
+                    s.Lanci[a] = Umetni(s.Lanci[a], s.Lanci[a].Length, new Tura { Fiksna = x, Kolega = kolega, St = x.Mesta.Select(m => m.StanicaID).ToArray(), Dol = x.Mesta.Select(m => m.Dolazak).ToArray(), Pol = x.Mesta.Select(m => m.Polazak).ToArray(), J = new Jahac[0], Km = x.Km });
                     s.CenaLanca[a] = CenaAutomobila;
                 }
-                foreach (PutnikVoznje q in v.Putnici)
+                foreach (KeyValuePair<PutnikVoznje, Zahtev> w in veza)
                 {
-                    int od = v.Mesta[q.OdRB - 1].StanicaID, doS = v.Mesta[q.DoRB - 1].StanicaID;
-                    DateTime pol = v.Mesta[q.OdRB - 1].Polazak, dol = v.Mesta[q.DoRB - 1].Dolazak;
-                    Zahtev z = zahtevi.FirstOrDefault(w => s.Izbori[w.I] == null && w.O.R.Osoba.DeSifra == q.DeSifra && w.Od == od && w.Do == doS && pol >= w.Naj.AddMinutes(-1) && dol <= w.Rok.AddMinutes(1));
-                    if (z == null) continue;
-                    s.Izbori[z.I] = new Izbor { Nacin = svoj ? NacinPuta.Svoj : NacinPuta.Auto, Kljuc = 5, Auto = a, Cilj = doS, Polazak = pol, Dolazak = dol, SvojU = svoj ? doS : (int?)null };
-                    if (svoj) s.SvojAuto[z.Osoba] = doS;
+                    int doS = x.Mesta[w.Key.DoRB - 1].StanicaID;
+                    s.Izbori[w.Value.I] = new Izbor { Nacin = svoj ? NacinPuta.Svoj : kolega >= 0 ? NacinPuta.Kolega : NacinPuta.Auto, Kljuc = 5, Auto = a, Cilj = doS, Polazak = x.Mesta[w.Key.OdRB - 1].Polazak, Dolazak = x.Mesta[w.Key.DoRB - 1].Dolazak, SvojU = svoj ? doS : (int?)null };
+                    if (svoj) { s.SvojAuto[w.Value.Osoba] = doS; svoje.Add(x); }
                 }
             }
             s.Cena = s.CenaLanca.Sum();
             return s;
+        }
+
+        private readonly List<VoznjaAuta> svoje = new List<VoznjaAuta>();
+        private void Odbaci(VoznjaAuta v, string razlog) { Odbacene.Add(v.Oznaka + ", " + v.Polazak.ToString("dd.MM. HH:mm") + " " + u.Kontekst.Naziv(v.OdID) + " – " + u.Kontekst.Naziv(v.DoID) + ": " + razlog); }
+
+        // Kad vozač izađe iz zaključane vožnje, vozi neko od preostalih; bez toga vožnja otpada.
+        private bool Vozaci(VoznjaAuta x, List<KeyValuePair<PutnikVoznje, Zahtev>> veza, int kolega)
+        {
+            for (int i = 0; i < x.Mesta.Count - 1; i++)
+            {
+                if (kolega >= 0) { x.Mesta[i].VozacID = kolege[kolega].Osoba.DeSifra; continue; }
+                List<int> tu = veza.Where(w => w.Key.OdRB <= i + 1 && w.Key.DoRB > i + 1 && w.Value.Vozi).OrderByDescending(w => w.Key.DoRB).ThenBy(w => w.Key.DeSifra).Select(w => w.Key.DeSifra).ToList();
+                if (tu.Count == 0) return false;
+                if (!x.Mesta[i].VozacID.HasValue || !tu.Contains(x.Mesta[i].VozacID.Value)) x.Mesta[i].VozacID = tu[0];
+            }
+            return true;
         }
 
         // Ceo raspored redom po zahtevima; želja važi dok je izvodljiva, inače najjeftinije. Povratak može da sačeka red (kasni, u satima),
@@ -889,6 +922,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             v.Mesta.Add(new MestoVoznje { StanicaID = od, Dolazak = polazak, Polazak = polazak, VozacID = x.DeSifra });
             v.Mesta.Add(new MestoVoznje { StanicaID = doS, Dolazak = dolazak, Polazak = dolazak, Km = putevi.Km(od, doS) ?? 0 });
             v.Putnici.Add(new PutnikVoznje { DeSifra = x.DeSifra, Osoba = x.Naziv, OdRB = 1, DoRB = 2 });
+            v.Zakljucana = svoje.Any(q => q.VlasnikID == x.DeSifra && q.OdID == od && q.DoID == doS && q.Polazak == polazak);
             return v;
         }
 

@@ -2321,6 +2321,9 @@
     <Compile Include="Planiranje\TmpPlan\TmpPutevi.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpPrevoz.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpPrevozPlana.cs" />
+    <Compile Include="Planiranje\TmpPlan\TmpPrikazPrevoza.cs" />
+    <Compile Include="Planiranje\TmpPlan\TmpZadrzavanje.cs" />
+    <Compile Include="Planiranje\TmpPlan\TmpIzmenePrevoza.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpAlgoritam.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpAlgoritam.Pretraga.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpDopuna.cs" />
@@ -2766,6 +2769,13 @@
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="Planiranje\Forme\frmTmpJobsPlan.NoviIzgled.cs">
+      <DependentUpon>frmTmpJobsPlan.cs</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Planiranje\Forme\DijalogTmpVoznja.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Planiranje\Forme\frmTmpJobsPlan.Prevoz.cs">
       <DependentUpon>frmTmpJobsPlan.cs</DependentUpon>
       <SubType>Form</SubType>
     </Compile>

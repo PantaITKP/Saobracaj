@@ -398,6 +398,7 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal bool Rucno;
         internal bool Zakljucan;
         internal bool Predlog;
+        internal bool Zadrzan;               // samo dok traje preračun (TmpZadrzavanje)
         internal string ManevraOpis;
         // Ručno izabrana posada zaključanog zadatka na putu u novu verziju plana; TmpOsoblje je preuzima.
         internal List<MestoOsoblja> RucnoOsoblje;
@@ -489,6 +490,7 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal string Izvor;
         internal string Razlog;
         internal string ZastoPoziv;         // uz dežurnog i na poziv: zašto nijedan redovni nije mogao
+        internal bool Zadrzan;              // samo dok traje preračun (TmpZadrzavanje)
         internal MestoOsoblja Kopija() { return (MestoOsoblja)MemberwiseClone(); }
         internal bool Nedostaje { get { return Izvor == IzvorOsobe.Nedostaje; } }
         // Minuta posle kraja smene koje je posada odradila da bi završila započetu vožnju.
@@ -595,6 +597,7 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal List<SpojPlana> Spojevi = new List<SpojPlana>();
         internal List<VoznjaAuta> Voznje = new List<VoznjaAuta>();
         internal List<PutovanjeOsobe> Putovanja = new List<PutovanjeOsobe>();
+        internal List<string> OdbaceneVoznje = new List<string>();      // iz poslednjeg računa, za spisak problema
         internal MerePlana Mere = new MerePlana();
         internal bool Potvrdjen { get { return Status == "POTVRDJEN"; } }
 
@@ -650,6 +653,7 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal List<VremeVoznje> Vremena = new List<VremeVoznje>();
         internal List<IzuzetakPlana> Izuzeci = new List<IzuzetakPlana>();
         internal List<ZadatakPlana> Fiksni = new List<ZadatakPlana>();
+        internal List<VoznjaAuta> FiksneVoznje = new List<VoznjaAuta>();    // zaključane i ručne vožnje osoblja iz prethodne verzije
         // Mesta gde voz može da stane (stanica, ukrsnica), bez stajališta, rasputnica i granice; prazno = sva.
         internal HashSet<int> MestaZaStajanje = new HashSet<int>();
         // Mesta gde sme da se smeni posada (VrstaMesta = 'stanica'); prazno = sva.

@@ -39,7 +39,7 @@ namespace Saobracaj.Planiranje.Forme
         private Deo podMisem;
         private int? izabranRB;
 
-        internal event Action<int?, int> Izabrano;              // RB zadatka, lokomotiva
+        internal event Action<int?, int> Izabrano;              // RB zadatka, lokomotiva (-1 = deo teksta bez lokomotive)
         internal event Action<int?, int, Point> DesniKlik;
         internal Func<int, string> OpisZadatka;
 
@@ -74,8 +74,9 @@ namespace Saobracaj.Planiranje.Forme
             int poz = 0, brojBoje = 5;
             foreach (PasusPlana p in pasusi)
             {
-                int lok = p.Lokomotive[0];
-                boje.Append(Boja(BojeLokomotiva.Boja(redniLok(lok))));
+                // Odeljak „Prevoz osoblja“ nema lokomotivu; klik na vožnju bira zadatak putnika.
+                int lok = p.Lokomotive.Count == 0 ? -1 : p.Lokomotive[0];
+                boje.Append(Boja(lok < 0 ? Theme.TekstSporedni : BojeLokomotiva.Boja(redniLok(lok))));
                 bool prvi = true;
                 foreach (KomadTeksta k in p.Komadi)
                 {

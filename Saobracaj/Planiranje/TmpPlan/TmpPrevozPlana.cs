@@ -93,28 +93,57 @@ namespace Saobracaj.Planiranje.TmpPlan
         }
 
         // Vožnje i putovanja za gotov plan. Zaključane i ručno izmenjene vožnje ostaju, a ostalo se računa oko njih.
-        internal static void Primeni(PlanTmp plan, UlazPlana u, TmpLjudi ljudi)
+        internal static ResenjePrevoza Primeni(PlanTmp plan, UlazPlana u, TmpLjudi ljudi)
         {
             var fiksne = plan.Voznje.Where(v => v.Zakljucana || v.Rucno).ToList();
-            plan.Automobili = u.Automobili.Select(a => a.Kopija()).ToList();
+            plan.Automobili = Automobili(plan, u);
             plan.Voznje = new List<VoznjaAuta>();
             plan.Putovanja = new List<PutovanjeOsobe>();
-            var prevoz = new TmpPrevoz(u);
-            if (!prevoz.Radi || u.Osoblje == null) return;
+            plan.OdbaceneVoznje = new List<string>();
+            var prevoz = new TmpPrevoz(u, plan.Automobili, u.SviKrenuli);
+            if (!prevoz.Radi || u.Osoblje == null) return new ResenjePrevoza();
             // Isključen automobil ne vozi, ni kad je vožnja bila zaključana.
             fiksne.RemoveAll(v => v.VoziloID.HasValue && u.Automobili.Any(a => a.ID == v.VoziloID.Value && a.Iskljucen));
             ResenjePrevoza r = prevoz.Resi(Svi(plan, u, ljudi), plan.Zadaci, fiksne, Koraka);
             plan.Voznje = r.Voznje;
             plan.Putovanja = r.Putovanja;
             plan.Mere.Prevoz(r);
+            plan.OdbaceneVoznje = prevoz.Odbacene;
+            return r;
+        }
+
+        // Ko bi vozio mašinovođe kad niko osim njih ne bi imao posao.
+        internal static HashSet<int> Vozaci(PlanTmp plan, UlazPlana u, TmpLjudi ljudi)
+        {
+            ResenjePrevoza r = new TmpPrevoz(u, plan.Automobili, u.SviKrenuli).Resi(Masinovodje(plan.Zadaci, u, ljudi), plan.Zadaci, null, Koraka);
+            return new HashSet<int>(r.Putovanja.Where(p => p.Svrha == SvrhaPuta.Vozi).Select(p => p.DeSifra));
+        }
+
+        // Nov plan uzima trenutno stanje. Pri preračunu automobil ostaje gde je bio na početku plana (GPS se od tada pomerio), osim ako je
+        // korisnik upisao mesto ili ga isključio.
+        private static List<AutoPlana> Automobili(PlanTmp plan, UlazPlana u)
+        {
+            if (!u.SviKrenuli.HasValue || plan.Automobili.Count == 0) return u.Automobili.Select(a => a.Kopija()).ToList();
+            var l = new List<AutoPlana>();
+            foreach (AutoPlana n in u.Automobili)
+            {
+                AutoPlana bio = plan.Automobili.FirstOrDefault(q => q.ID == n.ID);
+                bool upisano = n.IzvorPozicije == "RUCNO" && (bio == null || bio.IzvorPozicije != "RUCNO" || bio.StanicaID != n.StanicaID || bio.SlobodanOd != n.SlobodanOd);
+                bool vracen = bio != null && bio.IzvorPozicije == "RUCNO" && n.IzvorPozicije != "RUCNO";
+                l.Add((bio == null || upisano || vracen || n.Iskljucen || bio.Iskljucen || !bio.UPlanu ? n : bio).Kopija());
+            }
+            // Automobil koji GPS više ne vraća, a plan ga koristi.
+            l.AddRange(plan.Automobili.Where(q => u.Automobili.All(n => n.ID != q.ID) && !q.Iskljucen).Select(q => q.Kopija()));
+            return l;
         }
 
         internal const string BezPovratka = "nema povratka", BezPrevoza = "nema prevoza", PredugRad = "rad i put preko 14 h", Auto = "automobil nije u planu";
-        internal const string DugaSmena = "rad duži od 13 h";
+        internal const string DugaSmena = "rad duži od 13 h", Odbacena = "zaključana vožnja je izašla iz plana";
         private const double NajduzeRadIPutH = 14, NajduziRadH = 13;
 
         internal static IEnumerable<ProblemPlana> Upozorenja(PlanTmp plan, UlazPlana u)
         {
+            foreach (string s in plan.OdbaceneVoznje) yield return new ProblemPlana { Vrsta = VrstaProblema.Upozorenje, Razlog = Odbacena, Opis = s + "." };
             foreach (PutovanjeOsobe p in plan.Putovanja.Where(q => q.Nacin == NacinPuta.Nema))
                 yield return new ProblemPlana { Vrsta = VrstaProblema.Upozorenje, Razlog = p.Svrha == SvrhaPuta.Povratak ? BezPovratka : BezPrevoza, ZadatakRB = p.ZadatakRB, Opis = p.Osoba + " (" + TaskOsoba.NazivUloge(p.Uloga).ToLower() + "), " + p.Polazak.ToString("dd.MM. HH:mm") + ": " + p.Napomena + "." };
             // Od preuzimanja do kraja poslednje vožnje, npr. kad naredna smena preuzme dva sata ranije.

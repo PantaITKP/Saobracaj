@@ -109,8 +109,8 @@ namespace Saobracaj.Planiranje.Forme
         // sati = period koji se planira; kad se prikazuje postojeći plan, važi njegov period.
         private Ucitano Citaj(int dana, bool svezGps, int? planId, double? sati = null)
         {
-            if (!TmpPlanRepo.ImaTabele()) throw new InvalidOperationException("U bazi nema tabela operativnog plana. Administrator baze treba da pokrene skripte OP_950_tmpPlan.sql, OP_951_tmpPlan_v2.sql i OP_952_tmpPlan_v3.sql.");
-            var r = new Ucitano { Ulaz = TmpPlanUlazRepo.Ucitaj(DateTime.Now, dana, (n, s) => Javi(n, s), svezGps ? null : (Func<List<PozicijaLokomotive>>)GpsBaza.Poslednje, sati) };
+            if (!TmpPlanRepo.ImaTabele()) throw new InvalidOperationException("U bazi nema tabela operativnog plana. Administrator baze treba da pokrene skripte OP_950_tmpPlan.sql, OP_951_tmpPlan_v2.sql, OP_952_tmpPlan_v3.sql i OP_953_tmpPlan_v4.sql.");
+            var r = new Ucitano { Ulaz = TmpPlanUlazRepo.Ucitaj(DateTime.Now, dana, (n, s) => Javi(n, s), svezGps ? null : (Func<List<PozicijaLokomotive>>)GpsBaza.Poslednje, sati, () => Vozila(svezGps)) };
             r.Genitivi = TmpPlanUlazRepo.Genitivi();
             r.Stanice = StaniceRepo.ZaRutu();
             // Mreža za mapu se tokom rada ne menja, pa se čita jednom.
@@ -184,6 +184,7 @@ namespace Saobracaj.Planiranje.Forme
                 Ucitano r = Citaj(dana, true, 0, sati);
                 if (prekid) throw new OperationCanceledException();
                 r.Ulaz.Fiksni = TmpIzmene.Fiksni(stari, r.Ulaz);
+                r.Ulaz.FiksneVoznje = TmpIzmenePrevoza.Fiksne(stari, r.Ulaz);
                 PlanTmp p = r.Planer.Napravi((n, s) => Javi(10 + n * 85 / 100, s), () => prekid);
                 p.DanaUnazad = dana;
                 if (odbaci) throw new OperationCanceledException();

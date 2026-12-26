@@ -74,12 +74,13 @@ namespace Saobracaj.Planiranje.Forme
             Kolona(tabPutovanja, "Posao", "Posao", 62);
             Kolona(tabPutovanja, "Km", "Km", 44);
             podelaMape = Podela(Orientation.Vertical);
-            podelaMape.Panel1.Controls.Add(Odeljak("Mapa plana", Sa(Traka(new Label { Text = "Lokomotiva" }, cboMapaLok, new Label { Text = "Posao" }, cboMapaPosao),
+            podelaMape.Panel1.Controls.Add(Odeljak("Mapa plana", Sa(Traka(new Label { Text = "Lokomotiva" }, cboMapaLok, new Label { Text = "Posao" }, cboMapaPosao, chkAutoNaMapi),
                 Znacenje(Theme.TekstSporedni, "puna linija: voz"), Znacenje(Theme.TekstSporedni, "isprekidana: reži"), Znacenje(ColorTranslator.FromHtml(KontrolaMapePlana.BojaBezTrase), "nedostaje trasa"),
-                Znacenje(ColorTranslator.FromHtml(KontrolaMapePlana.BojaZatvora), "zatvorena pruga"), Znacenje(ColorTranslator.FromHtml(KontrolaMapePlana.BojaKoloseka), "zatvoren kolosek")), mapa));
+                Znacenje(ColorTranslator.FromHtml(KontrolaMapePlana.BojaZatvora), "zatvorena pruga"), Znacenje(ColorTranslator.FromHtml(KontrolaMapePlana.BojaKoloseka), "zatvoren kolosek"), Znacenje(BojaVoznje, "tačkasta: vožnja osoblja automobilom")), mapa));
             podelaMape.Panel2.Controls.Add(Odeljak("Putovanja", Traka(Dugme("Kopiraj ad hoc zahteve", KopirajAdHoc)), tabPutovanja));
             stranaMapa.Controls.Add(podelaMape);
             podelaMape.SizeChanged += (s, e) => Postavi(podelaMape, podelaMape.Width - Math.Max(Theme.Dp(580), podelaMape.Width * 34 / 100));
+            chkAutoNaMapi.CheckedChanged += (s, e) => { if (mapa.Ucitana) PrikaziMapu(false); };
             cboMapaLok.SelectionChangeCommitted += (s, e) => PrikaziMapu(true);
             cboMapaPosao.SelectionChangeCommitted += (s, e) => PrikaziMapu(true);
             tabPutovanja.SelectionChanged += (s, e) =>
@@ -99,10 +100,14 @@ namespace Saobracaj.Planiranje.Forme
             gantLok.DvoklikTraka += t => { IzaberiTraku(t); if (IzabranZadatak != null && !IzabranZadatak.Stajanje) IzmeniTask(); };
             gantLok.DesniKlikTraka += (t, p) => { IzaberiTraku(t); meniTaska.Show(gantLok, p); };
 
-            stranaGantOsoblje.Controls.Add(Odeljak("Osoblje: smena iz turnusa je u pozadini, a zadaci iz plana preko nje", Sa(Traka(chkSamoUPlanu), Znacenje(BojaSmene, "smena iz turnusa"), Znacenje(ColorTranslator.FromHtml("#417EB4"), "redovni"),
+            podelaGantOsoblja = Podela(Orientation.Vertical);
+            stranaGantOsoblje.Controls.Add(podelaGantOsoblja);
+            podelaGantOsoblja.SizeChanged += (s, e) => Postavi(podelaGantOsoblja, podelaGantOsoblja.Width - Math.Max(Theme.Dp(360), podelaGantOsoblja.Width * 24 / 100));
+            podelaGantOsoblja.Panel2.Controls.Add(Odeljak("Ceo dan jedne osobe", Traka(lblDanGant), tabDanGant));
+            podelaGantOsoblja.Panel1.Controls.Add(Odeljak("Osoblje: smena iz turnusa je u pozadini, a zadaci iz plana preko nje", Sa(Traka(chkSamoUPlanu), Znacenje(BojaSmene, "smena iz turnusa"), Znacenje(ColorTranslator.FromHtml("#417EB4"), "redovni"), Znacenje(BojaPuta, "put"), Znacenje(Theme.TekstSporedni, "čekanje (šrafura)"),
                 Znacenje(BojaPredloga, "predlog: na poziv ili dežurstvo"), Znacenje(BojaRucno, "ručno izabran"), Znacenje(Theme.TekstSporedni, "isprekidan okvir, na dnu: nedostaje")), gantOsoblje));
             chkSamoUPlanu.CheckedChanged += (s, e) => PrikaziGantOsoblja();
-            gantOsoblje.KlikTraka += IzaberiTraku;
+            gantOsoblje.KlikTraka += t => { IzaberiTraku(t); if (t.RedKljuc > 0) PrikaziDan(t.RedKljuc); };
             gantOsoblje.DvoklikTraka += t => { IzaberiTraku(t); if (IzabranZadatak != null) IzmeniTask(); };
 
             tabovi.SelectedIndexChanged += (s, e) => PrikaziOtvorenuGrafiku();
@@ -110,7 +115,7 @@ namespace Saobracaj.Planiranje.Forme
 
         private void OsveziGrafiku()
         {
-            foreach (TabPage t in new[] { stranaMapa, stranaGantLok, stranaGantOsoblje }) zastarelo.Add(t);
+            foreach (TabPage t in new[] { stranaMapa, stranaGantLok, stranaGantOsoblje, stranaGantAuto }) zastarelo.Add(t);
             PrikaziOtvorenuGrafiku();
         }
 
@@ -121,6 +126,7 @@ namespace Saobracaj.Planiranje.Forme
             if (t == stranaMapa) { SloziPutovanja(); PrikaziMapu(!mapa.Ucitana); }
             else if (t == stranaGantLok) PrikaziGantLok();
             else if (t == stranaGantOsoblje) PrikaziGantOsoblja();
+            else if (t == stranaGantAuto) PrikaziGantAuto();
         }
 
         // ---------- mapa ----------
@@ -264,7 +270,10 @@ namespace Saobracaj.Planiranje.Forme
             // Više telegrama na istoj deonici: jedan znak, a ceo zatvor je jači.
             var zatvori = plan == null || planer == null ? new List<ZatvorPlanaNaMapi>() : planer.Mreza.Zatvori.UPeriodu(plan.Od, plan.Do).GroupBy(z => z.VezaID).Select(g => new ZatvorPlanaNaMapi { VezaID = g.Key, Ceo = g.Any(z => z.Ceo),
                 Opis = NazivVeze(g.Key) + "\n" + string.Join("\n", g.Select(z => z.Opis).Distinct()) }).ToList();
-            mapa.Crtaj(delovi, znakovi, loks, zatvori, lok != null || posao != null, zumiraj);
+            var auti = new List<AutoNaMapi>();
+            var voznje = new List<VoznjaNaMapi>();
+            if (posao == null) SlojPrevoza(auti, voznje, lok);
+            mapa.Crtaj(delovi, znakovi, loks, zatvori, lok != null || posao != null, zumiraj, auti, voznje);
             OznaciPutovanje(izabranRB, false);
         }
 
@@ -384,12 +393,19 @@ namespace Saobracaj.Planiranje.Forme
 
         private void IzaberiTraku(GanttTraka t) { if (t.ZapisID.HasValue) Izaberi(t.ZapisID, plan.Zadatak(t.ZapisID) == null ? null : plan.Zadatak(t.ZapisID).Vucna, null); }
 
+        // Uz prikaz prevoza se vidi samo rad: pauza lokomotive posle dolaska je čekanje ili već povratak.
+        private DateTime KrajRada(MestoOsoblja m)
+        {
+            ZadatakPlana z = plan.Putovanja.Count == 0 ? null : plan.Zadatak(m.ZadatakRB);
+            return z != null && z.Dolazak > m.Od && z.Dolazak < m.Do ? z.Dolazak : m.Do;
+        }
+
         private void PrikaziGantOsoblja()
         {
             var redovi = new List<GanttRed>();
             var trake = new List<GanttTraka>();
             if (plan == null) { gantOsoblje.Prikazi(DateTime.Now, DateTime.Now.AddDays(1), true, redovi, trake); return; }
-            DateTime od = CeoSat(plan.Od), doV = KrajGantograma();
+            DateTime od = CeoSat(plan.Od), doV = plan.Putovanja.Count == 0 ? KrajGantograma() : CeoSat(new[] { KrajGantograma() }.Concat(plan.Putovanja.Select(q => q.Dolazak.AddHours(1))).Max());
             Func<MestoOsoblja, string> opis = m =>
             {
                 ZadatakPlana z = plan.Zadatak(m.ZadatakRB);
@@ -405,8 +421,9 @@ namespace Saobracaj.Planiranje.Forme
                 redovi.Add(new GanttRed { Kljuc = x.DeSifra, Naslov = x.Naziv, Podnaslov = "OJ " + (x.OJ.HasValue ? Naziv(x.OJ) : "nije upisana") });
                 foreach (RadnikTmp r in radnici.Where(q => q.Osoba.DeSifra == x.DeSifra))
                     trake.Add(new GanttTraka { RedKljuc = x.DeSifra, Od = r.Od, Do = r.Do, Vrsta = VrstaTrake.Period, Boja = r.Redovni ? BojaSmene : BojaPredloga, Tekst = r.Redovni ? "" : IzvorOsobe.Naziv(r.Izvor), Opis = (r.Redovni ? "Smena iz turnusa" : IzvorOsobe.Naziv(r.Izvor)) + " " + r.Od.ToString("dd.MM. HH:mm") + " – " + r.Do.ToString("dd.MM. HH:mm") });
+                trake.AddRange(TrakePuta(x.DeSifra));
                 foreach (MestoOsoblja m in rad[x.DeSifra])
-                    trake.Add(new GanttTraka { RedKljuc = x.DeSifra, Od = m.Od, Do = m.Do, ZapisID = m.ZadatakRB, Vrsta = VrstaTrake.Posao, Boja = m.Izvor == IzvorOsobe.Rucno ? BojaRucno : m.Izvor == IzvorOsobe.Turnus ? (Color?)null : BojaPredloga,
+                    trake.Add(new GanttTraka { RedKljuc = x.DeSifra, Od = m.Od, Do = KrajRada(m), ZapisID = m.ZadatakRB, Vrsta = VrstaTrake.Posao, Boja = m.Izvor == IzvorOsobe.Rucno ? BojaRucno : m.Izvor == IzvorOsobe.Turnus ? (Color?)null : BojaPredloga,
                         Tekst = MestoOsoblja.NazivUloge(m.Uloga) + " " + Naziv(m.StanicaOdID) + (m.StanicaDoID != m.StanicaOdID ? " – " + Naziv(m.StanicaDoID) : ""), Opis = m.Osoba + ": " + opis(m) });
             }
             // Nepopunjena mesta po ulozi su na dnu, da ne potisnu radnike sa ekrana.

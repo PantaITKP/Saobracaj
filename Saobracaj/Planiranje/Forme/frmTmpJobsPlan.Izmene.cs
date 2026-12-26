@@ -243,7 +243,7 @@ namespace Saobracaj.Planiranje.Forme
             var _ = PromeniPoziciju(l, () => TmpPlanRepo.UkloniPoziciju(l.ID), "Pozicija " + l.Oznaka + " vraćena na GPS");
         }
 
-        // Nova pozicija menja i plan koji je u izradi; potvrđen i istekao plan ostaju kakvi su, a pozicija važi za sledeći.
+        // Nova pozicija (lokomotive, a bez nje automobila) menja i plan koji je u izradi; potvrđen i istekao plan ostaju kakvi su, a pozicija važi za sledeći.
         private async Task PromeniPoziciju(LokomotivaPlana l, Action upis, string opis)
         {
             int dana = DanaUnazad;
@@ -255,8 +255,8 @@ namespace Saobracaj.Planiranje.Forme
                 Ucitano r = Citaj(dana, false, 0, stari == null ? (double?)null : stari.PeriodH);
                 if (!menja) { r.Plan = stari; return r; }
                 r.Plan = stari.Kopija();
-                int i = r.Plan.Lokomotive.FindIndex(x => x.ID == l.ID);
-                LokomotivaPlana n = r.Ulaz.Lokomotive.FirstOrDefault(x => x.ID == l.ID);
+                int i = l == null ? -1 : r.Plan.Lokomotive.FindIndex(x => x.ID == l.ID);
+                LokomotivaPlana n = l == null ? null : r.Ulaz.Lokomotive.FirstOrDefault(x => x.ID == l.ID);
                 if (n != null)
                 {
                     LokomotivaPlana k = n.Kopija();
@@ -320,10 +320,11 @@ namespace Saobracaj.Planiranje.Forme
         private void PrimeniPromeneLokomotiva()
         {
             kasniLok.Stop();
+            bool auti = TrazePlanAuti();
             List<LokomotivaPlana> l = promenjeneLok.Where(x => ulaz != null && ulaz.Lokomotive.Any(q => q.ID == x.Key && q.Iskljucena != x.Value)).Select(x => ulaz.Lokomotive.First(q => q.ID == x.Key)).ToList();
             promenjeneLok.Clear();
-            if (l.Count == 0 || (plan == null && !racun)) return;
-            if (racun || l.Any(x => !x.Iskljucena || plan.ZaLok(x.ID).Any(z => !z.Stajanje))) ZatraziPlan();
+            if ((l.Count == 0 && !auti) || (plan == null && !racun)) return;
+            if (racun || auti || l.Any(x => !x.Iskljucena || plan.ZaLok(x.ID).Any(z => !z.Stajanje))) ZatraziPlan();
         }
 
         // ---------- CIM poslovi ----------

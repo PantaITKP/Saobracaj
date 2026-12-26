@@ -166,6 +166,61 @@ namespace Saobracaj.Planiranje.TmpPlan
             return r;
         }
 
+        private ZadatakPlana PreSmene(PlanTmp plan, ZadatakPlana z)
+        {
+            if (z == null || !z.Voznja || !z.Vucna.HasValue) return null;
+            ZadatakPlana pre = plan.ZaLok(z.Vucna.Value).LastOrDefault(q => q != z && q.Voznja && q.Dolazak <= z.Polazak);
+            int? a = Masinovodja(plan, pre), b = Masinovodja(plan, z);
+            return pre != null && pre.DoID == z.OdID && pre.Vucna == z.Vucna && a.HasValue && b.HasValue && a != b ? pre : null;
+        }
+
+        private static int? Masinovodja(PlanTmp plan, ZadatakPlana z)
+        {
+            return z == null ? null : plan.Osoblje.Where(o => o.ZadatakRB == z.RB && o.LokomotivaID == z.Vucna && o.Uloga == PonudaOsoblja.UlogaMasinovodja && !o.Nedostaje).Select(o => o.DeSifra).FirstOrDefault();
+        }
+
+        // Stanice u kojima bi smena na početku zadatka rb mogla da bude: usputne stanice oba dela puta, sa vremenom prolaska. Prazno = tu nema smene.
+        internal List<KeyValuePair<int, DateTime>> MestaSmene(PlanTmp plan, int rb)
+        {
+            ZadatakPlana z = plan.Zadatak(rb), pre = PreSmene(plan, z);
+            if (pre == null) return new List<KeyValuePair<int, DateTime>>();
+            List<KeyValuePair<int, DateTime>> a = pre.Prolasci(), b = z.Prolasci();
+            return a.Skip(1).Take(a.Count - 2).Concat(new[] { new KeyValuePair<int, DateTime>(z.OdID, pre.Dolazak) }).Concat(b.Skip(1).Take(b.Count - 2))
+                .Where(q => q.Key == z.OdID || U.MestaSmene.Count == 0 || U.MestaSmene.Contains(q.Key)).ToList();
+        }
+
+        // Smena se seli u drugu stanicu na putu: stari vozi do nje, novi od nje. Oba dela puta postaju ručna.
+        internal IshodIzmene MestoSmene(PlanTmp plan, int rb, int stanica)
+        {
+            ZadatakPlana z = plan.Zadatak(rb), pre = PreSmene(plan, z);
+            if (pre == null) return IshodIzmene.Odbijeno("Na početku ovog zadatka nema smene mašinovođa.");
+            List<KeyValuePair<int, DateTime>> mesta = MestaSmene(plan, rb).Where(q => q.Key == stanica).ToList();
+            if (mesta.Count == 0) return IshodIzmene.Odbijeno("Izabrana stanica nije na putu ovog voza ili u njoj nema smene.");
+            if (stanica == z.OdID) return new IshodIzmene { ZadatakRB = rb };
+            int stari = Masinovodja(plan, pre).Value, novi = Masinovodja(plan, z).Value;
+            DateTime t = mesta[0].Value;
+            Func<UnosZadatka, int, IshodIzmene> upisi = (n, ko) => { n.MasinovodjaID = ko; return Upisi(plan, n); };
+            UnosZadatka a = Unos(pre), b = Unos(z);
+            // Isti posao na oba dela: samo se pomera granica. Različit posao: deli se zadatak na kom je nova stanica.
+            if (pre.Vrsta == z.Vrsta && pre.Poslovi.Select(j => j.Kljuc + "/" + j.Deo).SequenceEqual(z.Poslovi.Select(j => j.Kljuc + "/" + j.Deo)))
+            {
+                a.DoID = b.OdID = stanica;
+                b.Polazak = t.AddMinutes(U.Parametri.PrimopredajaMin);
+                IshodIzmene r = upisi(a, stari);
+                return r.Greska != null ? r : upisi(b, novi);
+            }
+            bool uDrugom = t >= z.Polazak;
+            UnosZadatka deljen = uDrugom ? b : a, ostatak = Unos(uDrugom ? z : pre);
+            ostatak.RB = null;
+            ostatak.OdID = stanica;
+            ostatak.Polazak = t.AddMinutes(U.Parametri.PrimopredajaMin);
+            deljen.DoID = stanica;
+            IshodIzmene i = upisi(deljen, stari);
+            if (i.Greska != null) return i;
+            i = upisi(ostatak, novi);
+            return i.Greska != null || uDrugom ? i : upisi(b, novi);
+        }
+
         internal IshodIzmene Zakljucaj(PlanTmp plan, int rb, bool zakljucan)
         {
             ZadatakPlana z = plan.Zadatak(rb);

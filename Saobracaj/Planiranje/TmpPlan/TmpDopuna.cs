@@ -321,6 +321,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 Func<DateTime, List<ZadatakPlana>> napravi = t =>
                 {
                     ZadatakPlana k = z.Plitka();
+                    if (z.Zadrzan) return new List<ZadatakPlana> { k };
                     k.Polazak = t;
                     k.Dolazak = t.AddMinutes(min);
                     if (k.Trajanje != null && k.ZatvorMin > 0) { TrajanjeVoznje w = k.Trajanje; k.Trajanje = new TrajanjeVoznje { Minuta = min - k.ZatvorMin, Nivo = w.Nivo, Uzoraka = w.Uzoraka, Izbaceno = w.Izbaceno, Opis = w.Opis, Racunato = w.Racunato }; }

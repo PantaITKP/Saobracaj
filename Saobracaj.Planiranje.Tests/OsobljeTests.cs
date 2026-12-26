@@ -619,6 +619,46 @@ namespace Saobracaj.Planiranje.Tests
             Assert.AreEqual(0, TmpProvera.Proveri(p, w.U).Count, string.Join("; ", TmpProvera.Proveri(p, w.U).Select(x => x.Opis)));
         }
 
+        // Nalaz sa pravih podataka (dorada v4): isti čovek ima dva dežurstva zaredom, pa je u drugom dobio voz dok je prvi još trajao.
+        [TestMethod]
+        public void Vozovodja_sa_dva_dezurstva_zaredom_nije_na_dva_voza()
+        {
+            Svet w = Mreza();
+            w.Lok(101, Svet.Serija(1, true, 2000), 3);
+            w.Posao(2, 3, 4);
+            OsobljeUlaz o = w.Osoblje();
+            foreach (string v in new[] { RadnaMestaTaska.PrijemUn, RadnaMestaTaska.PrijemGr, RadnaMestaTaska.PredajaGr, RadnaMestaTaska.Tranzit }) o.Pravila.Pravila.Add(new PraviloMesta { VrstaTaska = v, Uloga = PonudaOsoblja.UlogaVozovodja, RB = 2 });
+            w.Masinovodja(10, 1); w.Masinovodja(11, 3);
+            RadnikTmp a = w.Masinovodja(30, 1, "DEZURSTVO"); a.Osoba.Masinovodja = false; a.Osoba.Vozovodja = true;
+            a.Od = Svet.Sada.AddHours(-23); a.Do = Svet.Sada.AddHours(1);
+            o.Radnici.Add(new RadnikTmp { Osoba = a.Osoba, OJ = 1, Izvor = a.Izvor, Od = a.Do, Do = a.Do.AddDays(1) });
+            TmpPlaner pl = w.Planer();
+            PlanTmp p = pl.Napravi();
+            ZadatakPlana dug = Svet.Vozovi(p, 1)[0], kratak = Svet.Vozovi(p, 2)[0];
+            dug.Polazak = Svet.Sada; dug.Dolazak = Svet.Sada.AddHours(6);
+            kratak.Polazak = Svet.Sada.AddHours(5); kratak.Dolazak = Svet.Sada.AddHours(5.8);
+            new TmpOsoblje(w.U, pl.Mreza, new TmpLjudi(w.U, pl.Mreza)).Dodeli(p);
+            Assert.AreEqual(1, p.Osoblje.Count(m => m.DeSifra == 30), Svet.Opis(p));
+            Assert.IsTrue(p.Osoblje.Any(m => m.ZadatakRB == kratak.RB && m.Uloga == PonudaOsoblja.UlogaVozovodja && m.Nedostaje), Svet.Opis(p));
+        }
+
+        // Dorada v4: ko jedini može da odveze mašinovođu na voz ne dobija pregled na drugom mestu.
+        [TestMethod]
+        public void Prevoz_masinovodje_ima_prednost_nad_pregledom()
+        {
+            Svet w = Mreza();
+            w.Put(2, 1, 30, 30).Put(2, 4, 60, 60).Put(1, 4, 90, 90).Auto(1, 2);
+            OsobljeUlaz o = w.Osoblje();
+            foreach (string v in new[] { RadnaMestaTaska.PrijemUn, RadnaMestaTaska.PrijemGr, RadnaMestaTaska.PredajaGr, RadnaMestaTaska.Tranzit })
+                o.Pravila.Pravila.Add(new PraviloMesta { VrstaTaska = v, Uloga = PonudaOsoblja.UlogaPredaja, Termin = RadnaMestaTaska.PosleDolaska, TrajanjeMin = 60, RB = 3 });
+            w.Masinovodja(10, 2).Osoba.Auto = false;
+            RadnikTmp r = w.Masinovodja(30, 2); r.Osoba.Masinovodja = false; r.Osoba.Pregledac = true;
+            PlanTmp p = w.Plan();
+            Assert.AreEqual(1, p.Mere.Isplanirano, Svet.Opis(p));
+            PutovanjeOsobe d = p.Putovanja.Single(q => q.DeSifra == 10 && q.Svrha == SvrhaPuta.Dolazak);
+            Assert.AreEqual(NacinPuta.Kolega, d.Nacin, Svet.Opis(p));
+        }
+
         [TestMethod]
         public void Ostale_uloge_po_pravilima()
         {

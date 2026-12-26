@@ -163,7 +163,8 @@ namespace Saobracaj.Planiranje.Forme
             NapraviTabPlan();
             NapraviTabProblemi();
             NapraviTaboveGrafike();
-            tabovi.TabPages.AddRange(new[] { stranaPlan, stranaMapa, stranaGantLok, stranaGantOsoblje, stranaProblemi });
+            NapraviTabPrevoz();
+            tabovi.TabPages.AddRange(new[] { stranaPlan, stranaPrevoz, stranaMapa, stranaGantLok, stranaGantOsoblje, stranaGantAuto, stranaProblemi });
             foreach (TabPage t in tabovi.TabPages) t.BackColor = Color.White;
             ThemeApplier.TabeviNovogIzgleda(tabovi);
 
@@ -320,7 +321,7 @@ namespace Saobracaj.Planiranje.Forme
             foreach (CheckBox c in new[] { chkVremena, chkOsoblje }) c.CheckedChanged += (s, e) => PrikaziTekst();
             chkLevo.CheckedChanged += (s, e) => podelaLevo.Panel1Collapsed = !chkLevo.Checked;
             tekstPlana.OpisZadatka = OpisZadatka;
-            tekstPlana.Izabrano += (rb, lok) => Izaberi(rb, lok, null);
+            tekstPlana.Izabrano += (rb, lok) => Izaberi(rb, lok < 0 ? (int?)null : lok, null);
             tekstPlana.DesniKlik += (rb, lok, p) => meniTaska.Show(p);
 
             // Desno: poslovi sa taskovima.

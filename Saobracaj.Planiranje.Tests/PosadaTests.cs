@@ -51,6 +51,43 @@ namespace Saobracaj.Planiranje.Tests
             Assert.AreEqual(1, p.Mere.Isplanirano);
         }
 
+        // Svaka ručna izmena ide kroz preračun: ono što i dalje važi (vreme, mesto smene, ljudi) ne sme da se bira ispočetka.
+        [TestMethod]
+        public void Preracun_ne_menja_ono_sto_i_dalje_vazi()
+        {
+            Svet w = Mreza();
+            w.Posao(1, 2, 4);
+            w.Masinovodja(10, 11);
+            w.Masinovodja(12, 11);
+            PlanTmp p = w.Plan();
+            int prvi = p.Osoblje.First(m => m.Uloga == PonudaOsoblja.UlogaMasinovodja).DeSifra.Value, drugi = prvi == 10 ? 12 : 10;
+            // Isti plan sa drugim, jednako dobrim čovekom i polaskom 40 min kasnije.
+            foreach (ZadatakPlana z in p.Zadaci.Where(q => !q.Stajanje)) { z.Polazak = z.Polazak.AddMinutes(40); z.Dolazak = z.Dolazak.AddMinutes(40); }
+            foreach (MestoOsoblja m in p.Osoblje.Where(q => q.DeSifra == prvi)) { m.DeSifra = drugi; m.Osoba = "Radnik " + drugi; }
+            string pre = string.Join("; ", p.Zadaci.Where(q => !q.Stajanje).Select(z => z.OdID + "-" + z.DoID + " " + z.Polazak.ToString("HH:mm")));
+            w.Planer().Preracunaj(p);
+            Assert.AreEqual(pre, string.Join("; ", p.Zadaci.Where(q => !q.Stajanje).Select(z => z.OdID + "-" + z.DoID + " " + z.Polazak.ToString("HH:mm"))));
+            Assert.IsTrue(p.Osoblje.Where(m => m.Uloga == PonudaOsoblja.UlogaMasinovodja).All(m => m.DeSifra == drugi && m.Izvor == IzvorOsobe.Turnus), Svet.Opis(p));
+            Assert.IsFalse(p.Zadaci.Any(z => z.Fiksan), "preračun ne zaključava zadatke");
+            Assert.AreEqual("", Svet.Krsenja(p));
+        }
+
+        [TestMethod]
+        public void Preracun_ponovo_bira_samo_ono_sto_vise_ne_vazi()
+        {
+            Svet w = Mreza();
+            w.Posao(1, 2, 4);
+            w.Masinovodja(10, 11);
+            RadnikTmp drugi = w.Masinovodja(12, 11);
+            PlanTmp p = w.Plan();
+            int vozi = p.Osoblje.First(m => m.Uloga == PonudaOsoblja.UlogaMasinovodja).DeSifra.Value;
+            w.U.Osoblje.Radnici.RemoveAll(r => r.Osoba.DeSifra == vozi);          // u međuvremenu odsutan
+            w.Planer().Preracunaj(p);
+            Assert.AreEqual(1, p.Mere.Isplanirano, Svet.Opis(p));
+            Assert.IsTrue(p.Osoblje.Where(m => m.Uloga == PonudaOsoblja.UlogaMasinovodja).All(m => m.DeSifra.HasValue && m.DeSifra != vozi), Svet.Opis(p));
+            Assert.AreEqual("", Svet.Krsenja(p));
+        }
+
         [TestMethod]
         public void Nov_plan_zadrzava_masinovodju_koji_je_krenuo_na_zakljucan_zadatak()
         {

@@ -100,6 +100,7 @@ namespace Saobracaj.Planiranje.TmpPlan
         private readonly TmpParametri p;
         private readonly TmpLjudi ljudi;
         private TmpPosada posada;
+        internal HashSet<int> VozeKolege = new HashSet<int>();      // jedini mogu da odvezu mašinovođu, pa ne dobijaju drugi posao
 
         internal TmpOsoblje(UlazPlana ulaz, TmpMreza m, TmpLjudi osobe)
         {
@@ -158,7 +159,8 @@ namespace Saobracaj.Planiranje.TmpPlan
         private bool Odmoran(Pokusaj x, RadnikTmp r, DateTime od, DateTime doV)
         {
             List<Rad> l = x.RadOsobe(r.Osoba.DeSifra);
-            if (l.Any(q => q.R != r && ((q.M.Do <= od && (od - q.M.Do).TotalHours < o.OdmorPosleSmeneH) || (q.M.Od >= doV && (q.M.Od - doV).TotalHours < o.OdmorPosleSmeneH)))) return false;
+            // Dežurstvo može da traje i kad je naredno već počelo: odmor se računa od kraja vožnje, a ne od reda koji se završio.
+            if (l.Any(q => q.R != r && ((q.M.Od <= od && (od - RadiDo(x, q)).TotalHours < o.OdmorPosleSmeneH) || (q.M.Od >= doV && (q.M.Od - doV).TotalHours < o.OdmorPosleSmeneH)))) return false;
             return r.Redovni || r.SatiU24h <= 0 || l.Any(q => q.R == r) || PraviloOdmora.Proveri(r.Osoba.DeSifra, o.Prijave.Where(q => q.DeSifra == r.Osoba.DeSifra), od, r.SatiU24h, r.MinOdmorH) == null;
         }
 
@@ -267,6 +269,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             DateTime t = niz[0].Polazak;
             sati = 0;
             bool ranije = Ranije(r, pre, t);
+            if (VozeKolege.Contains(sifra)) { razlog = "vozi kolege"; return false; }
             if (x.RadOsobe(sifra).Any(m => m.M.ZadatakRB == niz[0].RB)) { razlog = "zauzet na drugom zadatku"; return false; }
             // Radnik koji drži drugu lokomotivu ostaje na njoj dok ona do kraja njegove smene ima posla.
             foreach (Potreba q in x.Red)
@@ -488,6 +491,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             string s = TmpLjudi.Sposoban(r.Osoba, od);
             if (s != null) return s;
             if (r.Od > od || r.Do <= od) return "nema smenu u to vreme";
+            if (VozeKolege.Contains(r.Osoba.DeSifra)) return "vozi kolege";
             List<Rad> l = x.RadOsobe(r.Osoba.DeSifra);
             DateTime kraj = KrajRada(x, r, od);
             if (doV > kraj || (!r.Redovni && l.Any(q => q.R == r && q.M.Do > kraj))) return "smena mu ističe";
@@ -517,6 +521,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 case "odsutan": return "odsutna";
                 case "nije aktivan": return "nisu aktivni";
                 case "već je sišao sa te lokomotive": return "već su sišli sa te lokomotive";
+                case "vozi kolege": return "voze kolege";
                 case "nema odmor": return "nemaju odmor";
                 case "nema smenu u to vreme": return "nemaju smenu u to vreme";
                 case "smena mu ističe": return "smena ističe";
