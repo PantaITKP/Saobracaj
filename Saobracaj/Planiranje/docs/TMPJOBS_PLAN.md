@@ -70,7 +70,7 @@ Ručna izmena koja krši pravilo se prikazuje, a ne odbija. Odbija se samo ista 
 - **Spoj bez znanja:** neprekidan deo do `SPOJ_BEZ_ZNANJA_KM` između dve pruge koje zna, na istoj vožnji, nije prepreka. Beleži se uz plan, u tekstu i kao upozorenje. Na početku ili kraju puta nije dozvoljen.
 - **Čeka mašinovođu:** voz za koji postoji lokomotiva, a nema ko da ga vozi na celom putu. Ne broji se kao isplaniran i lokomotiva se zbog njega ne pomera. Piše predložena lokomotiva, od kada su kola spremna, gde i zašto nedostaje čovek.
 - Vozovođa, pomoćnik, pregledač i manevrista se biraju posle; kad ih nema, piše NEDOSTAJE, a voz ostaje u planu.
-- Preračun i svaka ručna izmena prvo spoje vožnju podeljenu zbog posade, pa je dele ponovo. Zadatak koji tada ostane bez mašinovođe je kršenje (ručni i zaključan: upozorenje).
+- Preračun i svaka ručna izmena prvo spoje vožnju podeljenu zbog posade, pa je dele ponovo. Zadatak koji tada ostane bez mašinovođe je kršenje (ručni i zaključan: upozorenje). Mašinovođa iz tog plana računa se kao da je već krenuo iz OJ, pa ga preračun posle nekoliko minuta ne gubi; isto važi u novom planu za mašinovođe zaključanih i ručnih zadataka.
 
 **Zatvori.** Telegram sa kolosekom važi po smeru vožnje: zatvoren kolosek kojim voz ide traži obilazak ili kasniji polazak, a zatvoren suprotan dodaje `ZATVOR_KOLOSEKA_DODATAK_MIN` i upozorenje. U bazi nema podatka koji je kolosek za koji smer; `DESNI_KOLOSEK_RAST_STACIONAZE` = 1 znači da se desnim ide u smeru rasta stacionaže. Na jednokolosečnoj pruzi zatvor važi ceo.
 
