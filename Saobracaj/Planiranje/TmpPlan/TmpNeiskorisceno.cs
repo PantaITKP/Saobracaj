@@ -181,16 +181,17 @@ namespace Saobracaj.Planiranje.TmpPlan
         {
             var r = new HashSet<string>();
             // Ko u ovoj smeni već ima posao može tek posle njega.
-            ZadatakPlana pre = njegovi.LastOrDefault(z => z.Polazak >= s.Od.AddMinutes(-u.Parametri.SmenaNajranijeMin) && z.Polazak < s.Do);
+            DateTime pocinje = s.Redovni ? s.Od.AddMinutes(-u.Parametri.SmenaNajranijeMin) : s.Od;
+            ZadatakPlana pre = njegovi.LastOrDefault(z => z.Polazak >= pocinje && z.Polazak < s.Do);
             DateTime t = pre == null ? mreza.StizeOsoblje(s.OJ.Value, v.Od, u.KreceIzOJ(s), true) : pre.DoID == v.Od ? pre.Dolazak.AddMinutes(u.Parametri.PrimopredajaMin) : mreza.StizeOsoblje(pre.DoID, v.Od, pre.Dolazak, true);
             if (t < v.Najranije) t = v.Najranije;
-            DateTime kraj = s.Redovni ? s.Do : (pre == null ? t : njegovi.First(z => z.Polazak >= s.Od).Polazak).AddHours(u.Parametri.MaxRadPozivH);
+            DateTime kraj = s.Redovni ? s.Do : (pre == null ? t : njegovi.First(z => z.Polazak >= pocinje).Polazak).AddHours(u.Parametri.MaxRadPozivH);
             if (t > v.Najkasnije) r.Add(pre == null ? NemaSmenu : Zauzet);
             else
             {
                 if (t >= s.Do || t.AddMinutes(v.Minuta) > kraj.AddMinutes(u.Parametri.ProduzenjeSmeneMin)) r.Add(pre == null ? Istice : Zauzet);
                 if (ljudi.Odsutan(c.Sifra, t, t.AddMinutes(v.Minuta))) r.Add(Odsutan);
-                if (!ljudi.PraviloOdmoraVazi(s, t) || (pre == null && njegovi.Any(z => (z.Dolazak <= t && (t - z.Dolazak).TotalHours < u.Osoblje.OdmorPosleSmeneH) || (z.Polazak > t && (z.Polazak - t.AddMinutes(v.Minuta)).TotalHours < u.Osoblje.OdmorPosleSmeneH)))) r.Add(Odmor);
+                if (!ljudi.PraviloOdmoraVazi(s, t) || (pre == null && njegovi.Any(z => (z.Dolazak <= t && mreza.PosleOdmora(z.Dolazak, z.DoID, s.OJ.Value, v.Od, u.Osoblje.OdmorPosleSmeneH) > t) || (z.Polazak > t && (z.Polazak - t.AddMinutes(v.Minuta)).TotalHours < u.Osoblje.OdmorPosleSmeneH)))) r.Add(Odmor);
             }
             // Ista pravila kojima se služi pretraga, pa prevoz: samo za onoga koga ništa drugo ne sprečava.
             if (inaceMoze && r.Count == 0)

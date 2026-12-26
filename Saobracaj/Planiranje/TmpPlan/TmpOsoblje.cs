@@ -134,6 +134,12 @@ namespace Saobracaj.Planiranje.TmpPlan
             return t == DateTime.MaxValue ? (DateTime?)null : t;
         }
 
+        // Sa jedne lokomotive na drugu: u istoj stanici ide samo primopredaja (dorada v4). Posle posla u stanici odmah ulazi na voz.
+        private DateTime? Predje(int od, int? sa, int doS, IEnumerable<int> na, DateTime krece)
+        {
+            return od == doS && mreza.Putevi != null && sa.HasValue && na.Any() && !na.Contains(sa.Value) ? krece.AddMinutes(p.PrimopredajaMin) : Stize(od, doS, krece);
+        }
+
         // Najraniji dolazak iz OJ na prvi zadatak: kasnije od početka smene i početka plana, pa put.
         private DateTime? IzOJ(RadnikTmp r, int st, bool ranije = false) { return r.OJ.HasValue ? Stize(r.OJ.Value, st, u.KreceIzOJ(r, ranije)) : null; }
 
@@ -156,11 +162,11 @@ namespace Saobracaj.Planiranje.TmpPlan
         }
 
         // Odmor između dve smene i pravilo odmora dežurstva; računa se od stvarnog kraja rada (i posle produžene smene).
-        private bool Odmoran(Pokusaj x, RadnikTmp r, DateTime od, DateTime doV)
+        private bool Odmoran(Pokusaj x, RadnikTmp r, DateTime od, DateTime doV, int st, int stKraj)
         {
             List<Rad> l = x.RadOsobe(r.Osoba.DeSifra);
             // Dežurstvo može da traje i kad je naredno već počelo: odmor se računa od kraja vožnje, a ne od reda koji se završio.
-            if (l.Any(q => q.R != r && ((q.M.Od <= od && (od - RadiDo(x, q)).TotalHours < o.OdmorPosleSmeneH) || (q.M.Od >= doV && (q.M.Od - doV).TotalHours < o.OdmorPosleSmeneH)))) return false;
+            if (l.Any(q => q.R != r && ((q.M.Od <= od && mreza.PosleOdmora(RadiDo(x, q), q.M.StanicaDoID, r.OJ ?? q.M.StanicaDoID, st, o.OdmorPosleSmeneH) > od) || (q.M.Od >= doV && mreza.PosleOdmora(doV, stKraj, r.OJ ?? stKraj, q.M.StanicaOdID, o.OdmorPosleSmeneH) > q.M.Od)))) return false;
             return r.Redovni || r.SatiU24h <= 0 || l.Any(q => q.R == r) || PraviloOdmora.Proveri(r.Osoba.DeSifra, o.Prijave.Where(q => q.DeSifra == r.Osoba.DeSifra), od, r.SatiU24h, r.MinOdmorH) == null;
         }
 
@@ -180,7 +186,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 if ((r.Od > t && !ranije) || r.Do <= t) { razlog = "nema smenu u to vreme"; return false; }
                 Rad pre = rad.Where(q => q.M.Od <= t).OrderByDescending(q => q.M.Do).FirstOrDefault();
                 bool ista = pre != null && pre.R == r;
-                DateTime? stize = ista ? Stize(pre.M.StanicaDoID, z.OdID, pre.M.Do) : IzOJ(r, z.OdID, ranije);
+                DateTime? stize = ista ? Predje(pre.M.StanicaDoID, pre.M.LokomotivaID, z.OdID, z.Vucne, pre.M.Do) : IzOJ(r, z.OdID, ranije);
                 if (!stize.HasValue || stize.Value > t) { razlog = !ista ? "ne stiže iz OJ" : pre.M.Do > t ? "zauzet na drugom zadatku" : "ne stiže sa prethodnog zadatka"; return false; }
             }
             else
@@ -188,9 +194,10 @@ namespace Saobracaj.Planiranje.TmpPlan
                 // Posada koja drži lokomotivu mogla je u međuvremenu da dobije drugu ulogu, na istom ili na drugom vozu.
                 if (rad.Any(q => q.M.ZadatakRB == z.RB || (q.M.Od <= t && RadiDo(x, q) > t))) { razlog = "zauzet na drugom zadatku"; return false; }
                 Rad pre = rad.Where(q => q.M.Od <= t).OrderByDescending(q => RadiDo(x, q)).FirstOrDefault();
-                if (pre != null && !z.Vucne.Contains(pre.M.LokomotivaID ?? 0) && !(Stize(pre.M.StanicaDoID, z.OdID, RadiDo(x, pre)) <= t)) { razlog = "ne stiže sa prethodnog zadatka"; return false; }
+                if (pre != null && !z.Vucne.Contains(pre.M.LokomotivaID ?? 0) && !(Predje(pre.M.StanicaDoID, pre.M.LokomotivaID, z.OdID, z.Vucne, RadiDo(x, pre)) <= t)) { razlog = "ne stiže sa prethodnog zadatka"; return false; }
             }
             DateTime kraj = KrajRada(x, r, t), produzeno = kraj.AddMinutes(p.ProduzenjeSmeneMin), slobodna = t;
+            int kraj1 = z.DoID;
             // Raniji zadatak pomera početak smene dežurnog, pa i ono što je već dobio mora da stane u nju.
             if (!r.Redovni && rad.Any(q => q.R == r && q.M.Do > kraj)) { razlog = "smena mu ističe"; return false; }
             Rad posle = rad.Where(q => q.M.Od > t).OrderBy(q => q.M.Od).FirstOrDefault();
@@ -199,17 +206,18 @@ namespace Saobracaj.Planiranje.TmpPlan
                 ZadatakPlana q = niz[k];
                 DateTime pocetak = Kasnije(q.Polazak, slobodna), dolazak = q.Dolazak + (pocetak - q.Polazak);
                 string ne = pocetak >= kraj || !(dolazak <= kraj || (q.Voznja && dolazak < produzeno)) ? "smena mu ističe" : Odsutan(sifra, pocetak, dolazak) ? "odsutan" : null;
-                if (ne == null && posle != null && !(Stize(q.DoID, posle.M.StanicaOdID, dolazak) <= posle.M.Od)) ne = posle.M.Od < dolazak ? "zauzet na drugom zadatku" : "ne stiže na sledeći zadatak";
+                if (ne == null && posle != null && !(Predje(q.DoID, posle.M.LokomotivaID, posle.M.StanicaOdID, posle.M.LokomotivaID.HasValue ? q.Vucne : new List<int>(), dolazak) <= posle.M.Od)) ne = posle.M.Od < dolazak ? "zauzet na drugom zadatku" : "ne stiže na sledeći zadatak";
                 if (ne != null)
                 {
                     if (k == 0) { razlog = ne; return false; }
                     break;
                 }
                 sati += (dolazak - pocetak).TotalHours;
+                kraj1 = q.DoID;
                 slobodna = dolazak.AddMinutes(q.PauzaMin);
                 if (dolazak > kraj) break;
             }
-            if (!drzi && !Odmoran(x, r, t, t.AddHours(sati))) { razlog = "nema odmor"; return false; }
+            if (!drzi && !Odmoran(x, r, t, t.AddHours(sati), z.OdID, kraj1)) { razlog = "nema odmor"; return false; }
             return true;
         }
 
@@ -502,7 +510,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             DateTime? stize = pre != null && pre.R == r ? Stize(pre.M.StanicaDoID, st, RadiDo(x, pre)) : IzOJ(r, st);
             if (!stize.HasValue || stize.Value > od) return pre != null && pre.R == r ? "ne stiže sa prethodnog zadatka" : "ne stiže iz OJ";
             if (posle != null) { stize = Stize(st, posle.M.StanicaOdID, doV); if (!stize.HasValue || stize.Value > posle.M.Od) return "ne stiže na sledeći zadatak"; }
-            return Odmoran(x, r, od, doV) ? null : "nema odmor";
+            return Odmoran(x, r, od, doV, st, st) ? null : "nema odmor";
         }
 
         // Pauza posade posle dolaska nije rad: u njoj sme da pregleda voz ili da pođe na drugi zadatak.

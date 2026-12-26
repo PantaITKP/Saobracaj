@@ -38,6 +38,20 @@ namespace Saobracaj.Planiranje.Tests
             Assert.IsTrue(p.Problemi.Any(x => x.Razlog == TmpNeiskorisceno.ZastoCeka && x.JobID == 1));
         }
 
+        // Nalaz sa pravih podataka: čovek na poziv ima posao pred sam početak narednog reda; analiza je prekidala pravljenje plana.
+        [TestMethod]
+        public void Posao_pred_pocetak_narednog_dezurstva_ne_prekida_plan()
+        {
+            Svet w = Mreza();
+            w.Posao(2, 4, 21);
+            RadnikTmp r = w.Masinovodja(10, 1, "NA_POZIV", bezPruge: 2);
+            TmpPlaner pl = w.Planer();
+            PlanTmp p = pl.Napravi();
+            Assert.IsTrue(p.Problemi.Any(x => x.Razlog == RazlogNeisplaniranog.CekaMasinovodju), Svet.Opis(p));
+            r.Od = p.Osoblje.Where(m => m.DeSifra == 10).Min(m => m.Od).AddMinutes(30);
+            Assert.IsNotNull(TmpNeiskorisceno.Nadji(p, w.U, pl.Mreza, new TmpLjudi(w.U, pl.Mreza)));
+        }
+
         [TestMethod]
         public void Ko_ne_zna_prugu_pise_koju()
         {

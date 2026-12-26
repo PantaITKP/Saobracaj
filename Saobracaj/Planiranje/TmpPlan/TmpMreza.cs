@@ -105,6 +105,25 @@ namespace Saobracaj.Planiranje.TmpPlan
             return km.HasValue ? krece.AddHours((double)(km.Value / p.BrzinaPutaOsoblja)) : DateTime.MaxValue;
         }
 
+        // Odmor teče od dolaska u OJ (dorada v4): kad čovek posle rada najranije sme da krene iz OJ na sledeću smenu. Povratak retko kreće
+        // odmah i pravo, pa se računa i dozvoljeno skretanje.
+        internal DateTime Odmoran(DateTime krajRada, int mesto, int oj, double odmorH)
+        {
+            if (Putevi != null && mesto != oj)
+            {
+                DateTime kuci = Putevi.Stize(mesto, oj, krajRada.AddMinutes(primopredajaMin));
+                if (kuci < DateTime.MaxValue) krajRada = kuci.AddMinutes(p.AutoSkretanjeMin);
+            }
+            return krajRada.AddHours(odmorH);
+        }
+
+        // Kad posle odmora može da bude na radu u stanici. Bez matrice puteva odmor teče do početka rada, kao ranije.
+        internal DateTime PosleOdmora(DateTime krajRada, int mesto, int oj, int stanica, double odmorH)
+        {
+            DateTime t = Odmoran(krajRada, mesto, oj, odmorH);
+            return Putevi == null ? t : StizeOsoblje(oj, stanica, t, true);
+        }
+
         internal VezaMreze Veza(int id) { return veze[id]; }
         internal TrasaZaRutu Trasa(int id) { TrasaZaRutu t; return trasaPoId.TryGetValue(id, out t) ? t : null; }
 

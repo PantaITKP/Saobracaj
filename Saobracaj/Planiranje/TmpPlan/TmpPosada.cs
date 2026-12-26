@@ -42,6 +42,7 @@ namespace Saobracaj.Planiranje.TmpPlan
         private readonly UlazPlana u;
         private readonly OsobljeUlaz o;
         private readonly TmpMreza mreza;
+        internal TmpMreza Mreza { get { return mreza; } }
         private readonly TmpBrziParametri p;
         private readonly Dictionary<int, int> lokSerije = new Dictionary<int, int>();
         private readonly ConcurrentDictionary<ValueTuple<int, int>, bool> znaSeriju = new ConcurrentDictionary<ValueTuple<int, int>, bool>();
@@ -380,7 +381,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 if (NemaPrevoza.Contains(ValueTuple.Create(c.Sifra, r.OJ.Value, stanica))) { ne = "nema prevoza"; continue; }
                 DateTime t = Stize(r.OJ.Value, stanica, u.KreceIzOJ(r, ranije));
                 if (najranije > t) t = najranije;
-                if (s != null) { DateTime odmoran = s.Radio.AddHours(u.Osoblje.OdmorPosleSmeneH); if (odmoran > t) t = odmoran; if (t > najkasnije) { ne = "nema odmor"; continue; } }
+                if (s != null) { DateTime odmoran = mreza.PosleOdmora(s.Radio, s.Mesto, r.OJ.Value, stanica, u.Osoblje.OdmorPosleSmeneH); if (odmoran > t) t = odmoran; if (t > najkasnije) { ne = "nema odmor"; continue; } }
                 if (t > najkasnije) { ne = "ne stiže iz OJ"; continue; }
                 t = Kasnije(t, treba);
                 if (t >= r.Do) continue;
@@ -974,7 +975,8 @@ namespace Saobracaj.Planiranje.TmpPlan
             List<ZadatakPlana> njegovi = zadaci.Where(q => q != z && q.Lokomotive.Any(w => w.Vozac == c.Sifra)).ToList();
             if (njegovi.Any(q => q.Polazak < z.Dolazak && q.Dolazak > z.Polazak)) return "zauzet na drugom zadatku";
             if (njegovi.Any(q => q.Polazak >= r.Od.AddMinutes(-p.SmenaNajranijeMin) && q.Polazak < r.Do)) return "vezan za svoju lokomotivu";
-            if (njegovi.Any(q => (q.Dolazak <= z.Polazak && (z.Polazak - q.Dolazak).TotalHours < u.Osoblje.OdmorPosleSmeneH) || (q.Polazak >= z.Dolazak && (q.Polazak - z.Dolazak).TotalHours < u.Osoblje.OdmorPosleSmeneH)) || !Ljudi.PraviloOdmoraVazi(r, z.Polazak)) return "nema odmor";
+            double odmor = u.Osoblje.OdmorPosleSmeneH;
+            if (njegovi.Any(q => (q.Dolazak <= z.Polazak && mreza.PosleOdmora(q.Dolazak, q.DoID, r.OJ.Value, z.OdID, odmor) > z.Polazak) || (q.Polazak >= z.Dolazak && mreza.PosleOdmora(z.Dolazak, z.DoID, r.OJ.Value, q.OdID, odmor) > q.Polazak)) || !Ljudi.PraviloOdmoraVazi(r, z.Polazak)) return "nema odmor";
             DateTime stize = Stize(r.OJ.Value, z.OdID, u.KreceIzOJ(r));
             if (stize > z.Polazak.AddHours(p.CekanjeRedovnogH)) return "ne stiže za " + p.CekanjeRedovnogH.ToString("0.#") + " h";
             if (Kasnije(stize, z.Polazak) + (z.Dolazak - z.Polazak) >= r.Do.AddMinutes(p.ProduzenjeSmeneMin)) return "smena mu ističe";
@@ -1114,10 +1116,18 @@ namespace Saobracaj.Planiranje.TmpPlan
         }
 
         // Redovni prelazi kad njegova lokomotiva dotle nema posla ili kad dalje ne zna prugu.
+        // Lokomotivu je pred kraj njegove smene po pravilu preuzela naredna; do kraja smene sme da odveze i neku drugu.
+        private bool PredataNarednoj(ZadatakPlana n, Smena s)
+        {
+            int? preuzeo = n.Lokomotive.First(q => q.LokomotivaID == s.Lok).Vozac;
+            Covek c;
+            return s.R.Redovni && preuzeo.HasValue && n.Polazak >= s.Kraj.AddMinutes(-p.SmenaNajranijeMin) && Ljudi.PoSifri.TryGetValue(preuzeo.Value, out c) && c.Smene.Any(r => UlazPlana.NarednaSmena(r, s.Kraj) && r.Do > s.Kraj.AddHours(1));
+        }
+
         private bool SmeDaPredje(Covek c, Smena s, ZadatakPlana pre, ZadatakPlana novi, List<ZadatakPlana> zadaci)
         {
             ZadatakPlana n = zadaci.Where(z => z != pre && z.Polazak >= pre.Dolazak && z.Polazak < novi.Polazak && z.Vucne.Contains(s.Lok)).OrderBy(z => z.Polazak).FirstOrDefault();
-            if (n == null) return true;
+            if (n == null || PredataNarednoj(n, s)) return true;
             if (!NeZnaCeo(c.I, n)) return false;
             double h = zadaci.Where(z => z.Polazak >= pre.Dolazak && z.Polazak < s.Kraj && z.Lokomotive.Any(q => q.Vozac == c.Sifra && q.LokomotivaID != s.Lok)).Sum(z => (z.Dolazak - z.Polazak).TotalHours);
             return h >= p.MinVoznjaPrelazH;

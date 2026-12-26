@@ -642,6 +642,31 @@ namespace Saobracaj.Planiranje.Tests
             Assert.IsTrue(p.Osoblje.Any(m => m.ZadatakRB == kratak.RB && m.Uloga == PonudaOsoblja.UlogaVozovodja && m.Nedostaje), Svet.Opis(p));
         }
 
+        // 10 min za primopredaju važi i za vozovođu koji u istoj stanici prelazi na drugu lokomotivu.
+        [TestMethod]
+        public void Vozovodja_na_drugu_lokomotivu_prelazi_posle_10_minuta()
+        {
+            foreach (int min in new[] { 5, 10 })
+            {
+                Svet w = Mreza();
+                w.U.Parametri.Vrednosti["PAUZA_MIN"] = 0;
+                w.Lok(101, Svet.Serija(1, true, 2000), 4);
+                w.Posao(2, 4, 1);
+                w.Put(1, 4, 90, 60);
+                OsobljeUlaz o = w.Osoblje();
+                foreach (string v in new[] { RadnaMestaTaska.PrijemUn, RadnaMestaTaska.PrijemGr, RadnaMestaTaska.PredajaGr, RadnaMestaTaska.Tranzit }) o.Pravila.Pravila.Add(new PraviloMesta { VrstaTaska = v, Uloga = PonudaOsoblja.UlogaVozovodja, RB = 2 });
+                w.Masinovodja(10, 1); w.Masinovodja(11, 4);
+                RadnikTmp a = w.Masinovodja(30, 1); a.Osoba.Masinovodja = false; a.Osoba.Vozovodja = true;
+                TmpPlaner pl = w.Planer();
+                PlanTmp p = pl.Napravi();
+                ZadatakPlana prvi = Svet.Vozovi(p, 1)[0], drugi = Svet.Vozovi(p, 2)[0];
+                prvi.Polazak = Svet.Sada; prvi.Dolazak = Svet.Sada.AddHours(3);
+                drugi.Polazak = prvi.Dolazak.AddMinutes(min); drugi.Dolazak = drugi.Polazak.AddHours(3);
+                new TmpOsoblje(w.U, pl.Mreza, new TmpLjudi(w.U, pl.Mreza)).Dodeli(p);
+                Assert.AreEqual(min == 10 ? 2 : 1, p.Osoblje.Count(m => m.DeSifra == 30 && m.LokomotivaID.HasValue), min + " min: " + Svet.Opis(p));
+            }
+        }
+
         // Nalaz sa pravih podataka: voz stiže pre ponoći, a pauza lokomotive prelazi u dan kad je posada odsutna.
         [TestMethod]
         public void Pauza_lokomotive_ne_prelazi_u_dan_odsustva()

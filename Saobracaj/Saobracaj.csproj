@@ -2339,6 +2339,7 @@
     <Compile Include="Planiranje\TmpPlan\TmpProvera.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpSmene.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpNeiskorisceno.cs" />
+    <Compile Include="Planiranje\TmpPlan\TmpProveraPrevoza.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpZnanje.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpTekst.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpTrajanja.cs" />

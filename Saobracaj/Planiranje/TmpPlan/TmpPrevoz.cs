@@ -329,7 +329,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                         if (l.St[b] == z.Od) break;
                         if (l.St[b] != cilj) continue;
                         DateTime stize = l.Dol[b].AddMinutes(l.Usput[a] && l.Z[a] == l.Z[b - 1] ? StajanjeMin : 0);
-                        if (stize <= z.Rok && (!l.Usput[b] || zaliha[l.Z[b - 1]] >= 2 * StajanjeMin) && MestoUKabini(s, l, a, b))
+                        if (stize <= RokU(z, cilj) && (!l.Usput[b] || zaliha[l.Z[b - 1]] >= 2 * StajanjeMin) && MestoUKabini(s, l, a, b))
                             r.Add(new Izbor { Nacin = NacinPuta.Voz, Kljuc = 1000000L + l.I * 1000 + a, Voz = new Vozi { L = l.I, A = a, B = b }, Cilj = cilj, Polazak = l.Pol[a], Dolazak = stize,
                                 Cena = CenaVoza + (z.Povratak ? CenaCekanja * (l.Pol[a] - z.Naj).TotalHours : CenaRanije * (z.Rok - stize).TotalHours) });
                         break;
@@ -339,6 +339,9 @@ namespace Saobracaj.Planiranje.TmpPlan
         }
 
         // ---- vožnje jednog automobila ---------------------------------------------------------------------------------------
+
+        // Ko se vraća do svog automobila mora da stigne dok još može njime do OJ na vreme.
+        private DateTime RokU(Zahtev z, int stanica) { return z.Povratak && stanica != z.Do && z.Rok < DateTime.MaxValue ? putevi.Krece(stanica, z.Do, z.Rok) : z.Rok; }
 
         // Vremena svih vožnji jednog automobila: na posao što kasnije, a nazad čim je čovek slobodan. False = ne može na vreme.
         private bool Raspored(Vozilo v, Tura[] lanac)
@@ -411,7 +414,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             {
                 if (j.Z < 0) continue;
                 Zahtev z = zahtevi[j.Z];
-                if (dol[j.B] > z.Rok || pol[j.A] > z.NajkasnijePolazi) return false;
+                if (dol[j.B] > RokU(z, t.St[j.B]) || pol[j.A] > z.NajkasnijePolazi) return false;
                 double stoji = 0;
                 for (int i = j.A + 1; i < j.B; i++) stoji += (pol[i] - dol[i]).TotalMinutes;
                 if (stoji > skretanje) return false;
@@ -430,7 +433,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 foreach (Jahac j in t.J)
                 {
                     if (j.Z < 0) continue;
-                    if (j.B == i && zahtevi[j.Z].Rok < polazi) polazi = zahtevi[j.Z].Rok;
+                    if (j.B == i && RokU(zahtevi[j.Z], t.St[i]) < polazi) polazi = RokU(zahtevi[j.Z], t.St[i]);
                     if (j.A == i && zahtevi[j.Z].NajkasnijePolazi < polazi) polazi = zahtevi[j.Z].NajkasnijePolazi;
                 }
                 stigao = polazi;
@@ -655,8 +658,12 @@ namespace Saobracaj.Planiranje.TmpPlan
             // Ko je došao svojim automobilom vraća se do njega, pa njime kući.
             int cilj = z.Povratak && s.SvojAuto[z.Osoba].HasValue && s.SvojAuto[z.Osoba] != z.Od ? s.SvojAuto[z.Osoba].Value : z.Do;
             if (z.Od == cilj) { r.Add(new Izbor { Nacin = NacinPuta.Tu, Kljuc = 1, Cilj = cilj, Polazak = z.Povratak ? z.Naj : z.Rok, Dolazak = z.Povratak ? z.Naj : z.Rok }); return r; }
-            Vozom(s, z, cilj, r);
-            Automobilom(s, z, cilj, r);
+            // Ko završi tamo gde mu je automobil vraća se njime; inače bi automobil ostao na poslu.
+            if (!(z.Povratak && s.SvojAuto[z.Osoba] == z.Od))
+            {
+                Vozom(s, z, cilj, r);
+                Automobilom(s, z, cilj, r);
+            }
             Svojim(s, z, cilj, r);
             r.Add(new Izbor { Kljuc = 9, Cilj = cilj, Polazak = z.Naj, Dolazak = z.Naj, Cena = (z.Povratak ? CenaBezPovratka : CenaBezDolaska) * (z.O.Obavezan ? 1 : z.O.Posada ? 0.2 : 0.05) });
             return r;

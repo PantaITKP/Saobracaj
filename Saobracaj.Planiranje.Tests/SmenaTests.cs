@@ -166,6 +166,19 @@ namespace Saobracaj.Planiranje.Tests
         }
 
         [TestMethod]
+        public void Provera_hvata_smenu_ko_je_mogao_do_krajnje_stanice()
+        {
+            Svet w = Voz(100, 80, 3);
+            PlanTmp p = w.Plan();
+            Assert.AreEqual("", Svet.Krsenja(p));
+            MestoOsoblja a = Posada(p)[0];
+            a.SmenaDo = p.Zadaci.Last(z => z.Voznja).Dolazak.AddMinutes(-50);
+            Assert.IsTrue(TmpProvera.Proveri(p, w.U).Any(x => x.Razlog == "smena pre krajnje stanice"), Opis(p));
+            a.SmenaDo = p.Zadaci.Last(z => z.Voznja).Dolazak.AddMinutes(-80);
+            Assert.IsFalse(TmpProvera.Proveri(p, w.U).Any(x => x.Razlog == "smena pre krajnje stanice"), Opis(p));
+        }
+
+        [TestMethod]
         public void Provera_hvata_smenu_redovnih_ranije_od_dva_sata()
         {
             Svet w = Voz(40, 160, 3.4);

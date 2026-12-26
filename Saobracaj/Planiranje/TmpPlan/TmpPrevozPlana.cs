@@ -31,7 +31,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             return naj;
         }
 
-        private static List<RadOsobe> Smene(IEnumerable<Stavka> stavke, UlazPlana u, Func<int, IEnumerable<RadnikTmp>> radnici)
+        private static List<RadOsobe> Smene(IEnumerable<Stavka> stavke, UlazPlana u, TmpMreza mreza, Func<int, IEnumerable<RadnikTmp>> radnici)
         {
             var r = new List<RadOsobe>();
             double ranije = u.Parametri.SmenaNajranijeMin;
@@ -55,8 +55,16 @@ namespace Saobracaj.Planiranje.TmpPlan
                         o = new RadOsobe { R = x, Uloga = s.M == null ? PonudaOsoblja.UlogaMasinovodja : s.M.Uloga, Obavezan = false, Posada = false, Krece = KreceNajranije(u, x, s.D.Od) };
                         if (pre != null)
                         {
-                            DateTime doOJ = o.Krece.AddHours(-u.Osoblje.OdmorPosleSmeneH), najmanje = zadnji.Do.AddHours(3);
-                            pre.Vrati = doOJ > najmanje ? doOJ : najmanje;
+                            // Prethodna smena ga vraća dovoljno rano da se u OJ odmori, a na ovu kreće tek posle toga.
+                            double odmor = u.Osoblje.OdmorPosleSmeneH;
+                            int oj = x.OJ.Value;
+                            DateTime kuci = mreza.Odmoran(zadnji.Do, zadnji.DoID, oj, 0), najkasnije = oj == s.D.OdID ? s.D.Od : u.Putevi.Krece(oj, s.D.OdID, s.D.Od.AddMinutes(-u.Parametri.PrimopredajaMin));
+                            if (najkasnije == DateTime.MinValue) najkasnije = s.D.Od;       // nema puta između te dve stanice
+                            DateTime krece = najkasnije.AddMinutes(-u.Parametri.AutoSkretanjeMin);
+                            if (krece < kuci.AddHours(odmor)) krece = kuci.AddHours(odmor);
+                            if (krece > najkasnije) krece = najkasnije;             // ručni raspored bez dovoljno odmora
+                            if (krece > o.Krece) o.Krece = krece;
+                            pre.Vrati = o.Krece.AddHours(-odmor) > kuci ? o.Krece.AddHours(-odmor) : kuci;
                         }
                         r.Add(o);
                         zadnji = null;
@@ -77,7 +85,7 @@ namespace Saobracaj.Planiranje.TmpPlan
         // Dok pretraga radi: mašinovođe iz rasporeda lokomotiva.
         internal static List<RadOsobe> Masinovodje(List<ZadatakPlana> zadaci, UlazPlana u, TmpLjudi ljudi)
         {
-            return Smene(zadaci.SelectMany(z => z.Lokomotive.Where(l => l.Vozac.HasValue && ljudi.PoSifri.ContainsKey(l.Vozac.Value)).Select(l => new Stavka { Sifra = l.Vozac.Value, D = new DeoRada { OdID = z.OdID, DoID = z.DoID, Od = z.Polazak, Do = z.Dolazak, Lok = l.LokomotivaID, RB = z.RB } })), u, s => ljudi.PoSifri[s].Smene);
+            return Smene(zadaci.SelectMany(z => z.Lokomotive.Where(l => l.Vozac.HasValue && ljudi.PoSifri.ContainsKey(l.Vozac.Value)).Select(l => new Stavka { Sifra = l.Vozac.Value, D = new DeoRada { OdID = z.OdID, DoID = z.DoID, Od = z.Polazak, Do = z.Dolazak, Lok = l.LokomotivaID, RB = z.RB } })), u, ljudi.Mreza, s => ljudi.PoSifri[s].Smene);
         }
 
         // Gotov plan: svi ljudi na zadacima.
@@ -89,7 +97,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 ZadatakPlana z;
                 DateTime doV = m.LokomotivaID.HasValue && rb.TryGetValue(m.ZadatakRB, out z) && z.Dolazak < m.Do ? z.Dolazak : m.Do;
                 return new Stavka { Sifra = m.DeSifra.Value, M = m, D = new DeoRada { OdID = m.StanicaOdID, DoID = m.StanicaDoID, Od = m.Od, Do = doV, Lok = m.LokomotivaID, RB = m.ZadatakRB } };
-            }), u, s => ljudi.Radnici.Where(q => q.Osoba.DeSifra == s));
+            }), u, ljudi.Mreza, s => ljudi.Radnici.Where(q => q.Osoba.DeSifra == s));
         }
 
         // Vožnje i putovanja za gotov plan. Zaključane i ručno izmenjene vožnje ostaju, a ostalo se računa oko njih.

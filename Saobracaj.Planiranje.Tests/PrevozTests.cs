@@ -176,6 +176,18 @@ namespace Saobracaj.Planiranje.Tests
             Assert.IsTrue(r.Putovanja.Any(p => p.DeSifra == 2 && p.Svrha == SvrhaPuta.Vozi));
         }
 
+        // Nalaz sa pravih podataka: vratio se službenim, a svoj automobil ostavio na poslu.
+        [TestMethod]
+        public void Ko_zavrsi_kod_svog_auta_vraca_se_njime()
+        {
+            Svet s = Mreza();
+            RadnikTmp a = s.Masinovodja(1, Ruma), b = s.Masinovodja(2, Ruma);
+            s.Auto(1, Beograd);
+            ResenjePrevoza r = Resi(s, null, Rad(s, a, Beograd, 3, Beograd, 8), Rad(s, b, Ruma, 1, Beograd, 8));
+            Assert.AreEqual(NacinPuta.Svoj, Put(r, 1, SvrhaPuta.Dolazak).Nacin, Opis(r));
+            Assert.AreEqual(NacinPuta.Svoj, Put(r, 1, SvrhaPuta.Povratak).Nacin, Opis(r));
+        }
+
         [TestMethod]
         public void Svojim_autom_je_predlog_a_plan_ga_vraca_po_auto()
         {
@@ -190,6 +202,20 @@ namespace Saobracaj.Planiranje.Tests
             CollectionAssert.AreEqual(new[] { Beograd, Ruma }, nazad.Select(p => p.DoID).ToArray(), Opis(r));
             Assert.AreEqual(NacinPuta.Svoj, nazad[1].Nacin);
             Assert.AreEqual(0, r.BezPovratka);
+        }
+
+        // Nalaz sa pravih podataka (48 h): do svog auta je stigao na vreme, a kući kasnije, pa mu je odmor bio kraći od 12 h.
+        [TestMethod]
+        public void Rok_za_povratak_racuna_i_voznju_svojim_autom_do_kuce()
+        {
+            // Posle rada u Nišu službenim autom 2,5 h do Beograda, pa svojim još 50 min do Rume.
+            Svet s = Mreza();
+            RadnikTmp a = s.Masinovodja(1, Ruma);
+            s.Auto(1, Nis);
+            RadOsobe o = Rad(s, a, Beograd, 3, Nis, 7);
+            o.Vrati = T(10.2);
+            ResenjePrevoza r = Resi(s, null, o);
+            Assert.IsTrue(r.Putovanja.Where(p => p.Svrha == SvrhaPuta.Povratak).All(p => p.Dolazak <= o.Vrati.Value), Opis(r));
         }
 
         [TestMethod]
