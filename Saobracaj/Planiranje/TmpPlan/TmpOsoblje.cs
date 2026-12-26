@@ -210,7 +210,7 @@ namespace Saobracaj.Planiranje.TmpPlan
 
         private static bool Prava(MestoOsoblja m) { return m != null && m.DeSifra.HasValue; }
 
-        // Kandidati za niz zadataka lokomotive, od najboljeg: redovni iz najbliže OJ, dežurni i na poziv po krugovima, redovni po krugovima;
+        // Kandidati za niz zadataka lokomotive, od najboljeg: redovni iz najbliže OJ, redovni po krugovima, dežurni i na poziv po krugovima;
         // u istom rangu prednost ima ko pokriva duži deo niza, pa bliži.
         private List<Kandidat> Nadji(Pokusaj x, string uloga, int lok, List<ZadatakPlana> niz, MestoOsoblja pre, DateTime? krajPre, HashSet<string> zabrane, out Dictionary<int, string> odbijeni)
         {
@@ -462,8 +462,7 @@ namespace Saobracaj.Planiranje.TmpPlan
 
         private Kandidat NadjiStanicnog(Pokusaj x, string uloga, int st, DateTime od, DateTime doV, out string razlog)
         {
-            decimal[] krugovi = p.Krugovi;
-            decimal najdalje = krugovi.Max();
+            decimal najdalje = p.Krugovi.Max();
             decimal? najbliza = null;
             var odbijeni = new Dictionary<int, string>();
             var svi = new List<Kandidat>();
@@ -479,12 +478,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 string stari;
                 if (!odbijeni.TryGetValue(r.Osoba.DeSifra, out stari) || stari == "nema smenu u to vreme") odbijeni[r.Osoba.DeSifra] = ne;
             }
-            foreach (Kandidat c in svi)
-            {
-                int krug = Math.Max(0, Array.FindIndex(krugovi, k => c.Km <= k));
-                if (c.R.Redovni && najbliza.HasValue && c.Km <= Math.Round(najbliza.Value, 1)) c.Korak = 1;
-                else { c.Korak = c.R.Redovni ? 3 : 2; c.KrugKm = (int)krugovi[krug]; c.Rang = (c.R.Redovni ? 4 : 1) + krug; }
-            }
+            foreach (Kandidat c in svi) c.Rang = ljudi.Rang(c.R, c.Km, najbliza.HasValue ? Math.Round(najbliza.Value, 1) : (decimal?)null, out c.Korak, out c.KrugKm);
             razlog = Razlog(odbijeni);
             return svi.OrderBy(c => c.Rang).ThenBy(c => c.Km).ThenBy(c => c.Tu ? 0 : 1).ThenByDescending(c => c.R.Do).ThenBy(c => c.R.Osoba.DeSifra).FirstOrDefault();
         }
@@ -528,10 +522,12 @@ namespace Saobracaj.Planiranje.TmpPlan
                 case "smena mu ističe": return "smena ističe";
                 case "zauzet na drugom zadatku": return "zauzeta na drugom zadatku";
                 case "vezan za svoju lokomotivu": return "vezana za svoju lokomotivu";
+                case "zakasnio bi na polazak": return "zakasnila bi na polazak";
+                case "slobodan je": return "slobodna su";
                 case "ne stiže iz OJ": return "ne stižu iz OJ";
                 case "ne stiže sa prethodnog zadatka": return "ne stižu sa prethodnog zadatka";
                 case "ne stiže na sledeći zadatak": return "ne stižu na sledeći zadatak";
-                default: return razlog;
+                default: return razlog.StartsWith("ne stiže za ") ? "ne stižu za " + razlog.Substring(12) : razlog;
             }
         }
 
@@ -620,6 +616,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                     if (ranije != null && ranije.M.Do > r.Od) ranije.M.Do = r.Od;
                     if (ranije != null && ranije.M.StanicaDoID != z.OdID) ranije.M.Do = x.Plan.Zadatak(ranije.M.ZadatakRB).Dolazak;
                     r.MenjaRB = Prava(pre) && pre.DeSifra != r.DeSifra ? pre.RB : (int?)null;
+                    if (!s.R.Redovni) r.ZastoPoziv = ranije != null && ranije.M.LokomotivaID == l.LokomotivaID ? ranije.M.ZastoPoziv : posada.ZastoPoziv(z, l.LokomotivaID, zadaci);
                     x.Upisi(r, s.R);
                     x.Poslednji[l.LokomotivaID] = r;
                 }

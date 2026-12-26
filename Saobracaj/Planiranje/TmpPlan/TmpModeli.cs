@@ -111,6 +111,19 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal double TezinaSmenjivanje { get { return (double)V("TEZINA_SMENJIVANJE", 5); } }
         internal double MinVoznjaPrelazH { get { return (double)V("MIN_VOZNJA_PRELAZ_H", 2); } }
         internal double TezinaPrelazSmene { get { return (double)V("TEZINA_PRELAZ_SMENE", 20); } }
+        // Dorada v4 (OP_953): prvo redovni, prevoz osoblja automobilima i mesto smene.
+        internal double CekanjeRedovnogH { get { return (double)V("CEKANJE_REDOVNOG_H", 2); } }
+        internal int AutoMesta { get { return (int)V("AUTO_MESTA", 5); } }
+        internal double AutoFaktorBrzine { get { return (double)V("AUTO_FAKTOR_BRZINE", 0.85m); } }
+        internal double AutoGuzvaPct { get { return (double)V("AUTO_GUZVA_PCT", 10); } }
+        internal double AutoGuzvaSpicPct { get { return (double)V("AUTO_GUZVA_SPIC_PCT", 30); } }
+        internal double AutoSkretanjeMin { get { return (double)V("AUTO_SKRETANJE_MAX_MIN", 30); } }
+        internal double AutoStaniceKm { get { return (double)V("AUTO_STANICA_KM", 5); } }
+        internal double AutoGpsH { get { return (double)V("AUTO_GPS_MAX_H", 24); } }
+        internal double PovratakCekanjeMin { get { return (double)V("POVRATAK_CEKANJE_MIN", 60); } }
+        internal int LokPutnikaMax { get { return (int)V("LOK_PUTNIKA_MAX", 2); } }
+        internal double SmenaNajranijeMin { get { return (double)V("SMENA_NAJRANIJE_MIN", 120); } }
+        internal double SmenaCekaPosaduMin { get { return (double)V("SMENA_CEKA_POSADU_MIN", 60); } }
     }
 
     // Parametri pročitani jednom: pretraga ih traži milionima puta, a čitanje iz rečnika po nazivu se tada oseti.
@@ -120,6 +133,7 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal readonly decimal[] Krugovi;
         internal readonly double HorizontH, MaxCekanjeH, MaxRadPozivH, MinVoznjaPrelazH, ProduzenjeSmeneMin, RaspremaOdH, SmenaCekanjeMin, TezinaBezMasinovodje, TezinaDizelPodMrezom, TezinaKasnjenje, TezinaNeprevezen, TezinaRezi, TezinaSatVoznje, TezinaSmenjivanje, TezinaStajanje;
         internal readonly int PauzaMin, PeriodDana, PrimopredajaMin, PripremaNaPocetkuMin, RacunMaxS;
+        internal readonly double CekanjeRedovnogH, SmenaNajranijeMin, SmenaCekaPosaduMin;
 
         internal TmpBrziParametri(TmpParametri p)
         {
@@ -132,6 +146,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             TezinaSatVoznje = p.TezinaSatVoznje; TezinaSmenjivanje = p.TezinaSmenjivanje; TezinaStajanje = p.TezinaStajanje;
             PauzaMin = p.PauzaMin; PeriodDana = p.PeriodDana; PrimopredajaMin = p.PrimopredajaMin; PripremaNaPocetkuMin = p.PripremaNaPocetkuMin;
             RacunMaxS = p.RacunMaxS;
+            CekanjeRedovnogH = p.CekanjeRedovnogH; SmenaNajranijeMin = p.SmenaNajranijeMin; SmenaCekaPosaduMin = p.SmenaCekaPosaduMin;
         }
     }
 
@@ -473,6 +488,7 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal int? MenjaRB;
         internal string Izvor;
         internal string Razlog;
+        internal string ZastoPoziv;         // uz dežurnog i na poziv: zašto nijedan redovni nije mogao
         internal MestoOsoblja Kopija() { return (MestoOsoblja)MemberwiseClone(); }
         internal bool Nedostaje { get { return Izvor == IzvorOsobe.Nedostaje; } }
         // Minuta posle kraja smene koje je posada odradila da bi završila započetu vožnju.
@@ -529,6 +545,7 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal int BezMasinovodje;
         internal int CekaMasinovodju;       // voz ima lokomotivu, a nema ko da ga vozi na celom putu
         internal int Smenjivanja;           // koliko puta mašinovođa preuzima lokomotivu od drugog
+        internal int NaPoziv;               // dežurni i na poziv na lokomotivi koju je mogao da preuzme redovni
         internal double RacunS;
         internal int Iteracija;
         internal double Ocena;

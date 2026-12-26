@@ -303,11 +303,15 @@ namespace Saobracaj.Planiranje.Tests
             TmpPlaner pl = w.Planer();
             PlanTmp p = pl.Napravi();
             Assert.AreEqual("", Svet.Krsenja(p));
-            int broj;
-            double ocena = new TmpAlgoritam(w.U, pl.Mreza, pl.Moc, new TmpLjudi(w.U, pl.Mreza)).Potpuna(out broj);
+            MerePlana naj;
+            double ocena = new TmpAlgoritam(w.U, pl.Mreza, pl.Moc, new TmpLjudi(w.U, pl.Mreza)).Potpuna(out naj);
             MerePlana nas = pl.Lanci[pl.NajboljiLanac];
-            Assert.IsTrue(nas.Isplanirano >= broj, "seme " + seme + ": " + nas.Isplanirano + " vozova, a najviše " + broj + ". " + Svet.Opis(p));
-            if (nas.Isplanirano == broj) Assert.IsTrue(nas.Ocena <= ocena * 1.02 + 0.01, "seme " + seme + ": ocena " + nas.Ocena + ", a najbolja " + ocena + ". " + Svet.Opis(p));
+            Assert.IsTrue(nas.Isplanirano >= naj.Isplanirano, "seme " + seme + ": " + nas.Isplanirano + " vozova, a najviše " + naj.Isplanirano + ". " + Svet.Opis(p));
+            if (nas.Isplanirano > naj.Isplanirano) return;
+            // Poredak je redom: na poziv, smenjivanja, pa ocena.
+            int nasih = nas.NaPoziv * 100 + nas.Smenjivanja, najmanje = naj.NaPoziv * 100 + naj.Smenjivanja;
+            Assert.IsTrue(nasih <= najmanje, "seme " + seme + ": na poziv " + nas.NaPoziv + " i smenjivanja " + nas.Smenjivanja + ", a najbolje " + naj.NaPoziv + " i " + naj.Smenjivanja + ". " + Svet.Opis(p));
+            if (nasih == najmanje) Assert.IsTrue(nas.Ocena <= ocena * 1.02 + 0.01, "seme " + seme + ": ocena " + nas.Ocena + ", a najbolja " + ocena + ". " + Svet.Opis(p));
         }
 
         [TestMethod] public void Pretraga_kao_potpuna_1() { Uporedi(1, 4, 3, 5); }

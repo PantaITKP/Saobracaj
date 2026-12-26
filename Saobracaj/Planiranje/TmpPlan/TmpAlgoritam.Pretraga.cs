@@ -20,9 +20,20 @@ namespace Saobracaj.Planiranje.TmpPlan
 
         // ---- ocena --------------------------------------------------------------------------------------------------------
 
-        // Poređenje rešenja: broj isplaniranih, pa težine (u njima je i broj smenjivanja). Bez mašinovođe može da ostane samo zaključan ili
-        // ručni zadatak i put do njega, i to je kršenje, pa takvo rešenje gubi od svakog u kome mašinovođe ima.
-        private static bool Bolje(Resenje a, Resenje b) { return a.BezMasinovodje != b.BezMasinovodje ? a.BezMasinovodje < b.BezMasinovodje : a.Broj != b.Broj ? a.Broj > b.Broj : a.Ocena < b.Ocena - 1e-6; }
+        // Poređenje rešenja redom (dorada v4, odeljak 5): isplanirani vozovi, dežurni i na poziv, smenjivanja, pa težine. Bez mašinovođe može da
+        // ostane samo zaključan ili ručni zadatak i put do njega, i to je kršenje, pa takvo rešenje gubi od svakog u kome mašinovođe ima.
+        private static bool Bolje(Resenje a, Resenje b)
+        {
+            if (a.BezMasinovodje != b.BezMasinovodje) return a.BezMasinovodje < b.BezMasinovodje;
+            if (a.Broj != b.Broj) return a.Broj > b.Broj;
+            if (a.NaPoziv != b.NaPoziv) return a.NaPoziv < b.NaPoziv;
+            if (a.Smenjivanja != b.Smenjivanja) return a.Smenjivanja < b.Smenjivanja;
+            return a.Ocena < b.Ocena - 1e-6;
+        }
+
+        // Dok pretraga bira odakle nastavlja, prednosti iz poretka su težine: tako rešenje sa jednim smenjivanjem manje ne sprečava bolji put.
+        private const double TezinaPoziva = 60, TezinaSmene = 20;
+        private static double Cilj(Resenje r) { return r.Ocena + TezinaPoziva * r.NaPoziv + TezinaSmene * r.Smenjivanja; }
 
         private void Oceni(Resenje r)
         {
@@ -30,6 +41,8 @@ namespace Saobracaj.Planiranje.TmpPlan
             r.VozKm = r.Zadaci.Where(z => z.Vrsta == VrstaZadatka.Prevoz).Sum(z => z.Km);
             r.Broj = r.Isplaniran.Count(x => x);
             r.BezMasinovodje = posada == null || fiksni.Count == 0 ? 0 : TmpDopuna.BezMasinovodje(r.Zadaci);
+            r.Smenjivanja = TmpSmene.Smenjivanja(r.Zadaci);
+            r.NaPoziv = smene == null ? 0 : smene.NaPoziv(r.Zadaci);
             double stajanje = 0, neprevezeno = 0;
             var prvi = new Dictionary<string, DateTime>();
             foreach (ZadatakPlana z in r.Zadaci.Where(q => q.Vrsta == VrstaZadatka.Prevoz))
@@ -61,7 +74,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             foreach (ZadatakPlana z in r.Zadaci.Where(q => q.Voznja && !q.Fiksan)) foreach (int l in z.Vucne) dizel += PodMrezom(lokomotive[Indeks(l)].Serija, z.Deonice);
             // Mala cena sata vožnje: uz jednak reži prednost ima lokomotiva sa kraćom vožnjom.
             double vozi = r.Zadaci.Where(z => z.Vrsta == VrstaZadatka.Prevoz).Sum(z => (z.Dolazak - z.Polazak).TotalHours);
-            r.Ocena = p.TezinaSatVoznje * vozi + p.TezinaRezi * (double)r.ReziKm + p.TezinaKasnjenje * r.KasnjenjeH + stajanje + neprevezeno + p.TezinaDizelPodMrezom * dizel + p.TezinaSmenjivanje * TmpSmene.Smenjivanja(r.Zadaci);
+            r.Ocena = p.TezinaSatVoznje * vozi + p.TezinaRezi * (double)r.ReziKm + p.TezinaKasnjenje * r.KasnjenjeH + stajanje + neprevezeno + p.TezinaDizelPodMrezom * dizel + p.TezinaSmenjivanje * r.Smenjivanja;
         }
 
         private readonly Dictionary<List<DeonicaRute>, double> kmMreze = new Dictionary<List<DeonicaRute>, double>();
@@ -293,8 +306,9 @@ namespace Saobracaj.Planiranje.TmpPlan
                 int izbor;
                 Resenje novo = Dekodiraj(Promeni(tek, odVremena, tezine, out izbor));
                 double temperatura = 60 * Math.Pow(0.02, (double)i / koraka), nagrada = 0;
-                if (novo.Ocena < tek.Ocena - 1e-6) nagrada = 3;
-                if (novo.Ocena < tek.Ocena || slucaj.NextDouble() < Math.Exp((tek.Ocena - novo.Ocena) / temperatura)) { tek = novo; nagrada = Math.Max(nagrada, 1); }
+                double cNovo = Cilj(novo), cTek = Cilj(tek);
+                if (cNovo < cTek - 1e-6) nagrada = 3;
+                if (cNovo < cTek || slucaj.NextDouble() < Math.Exp((cTek - cNovo) / temperatura)) { tek = novo; nagrada = Math.Max(nagrada, 1); }
                 if (Bolje(novo, naj)) { naj = novo; nagrada = 6; }
                 puta[izbor]++;
                 zbir[izbor] += nagrada;
@@ -334,7 +348,6 @@ namespace Saobracaj.Planiranje.TmpPlan
             kraj = u.Kraj;
             var plan = new PlanTmp { Od = u.Sada, Do = kraj, DanaUnazad = p.PeriodDana, Lokomotive = u.Lokomotive };
             if (lokomotive.Count == 0) return plan;
-            if (posada != null) smene = new TmpSmene(posada, mreza, u.Parametri);
             Func<bool> stani = () => (prekini != null && prekini()) || (DateTime.Now - pocetakRacuna).TotalSeconds > p.RacunMaxS;
             if (napredak != null) napredak(5, "Rute i masa…");
             Pripremi(prekini);
@@ -367,7 +380,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             plan.Problemi.AddRange(Neisplanirani(naj));
             plan.Mere = new MerePlana
             {
-                Prevoza = u.Prevozi.Count, Isplanirano = naj.Broj, ReziKm = naj.ReziKm, VozKm = naj.VozKm, KasnjenjeH = naj.KasnjenjeH, Ocena = naj.Ocena, Iteracija = Iteracija,
+                Prevoza = u.Prevozi.Count, Isplanirano = naj.Broj, ReziKm = naj.ReziKm, VozKm = naj.VozKm, KasnjenjeH = naj.KasnjenjeH, Ocena = naj.Ocena, Iteracija = Iteracija, NaPoziv = naj.NaPoziv, Smenjivanja = naj.Smenjivanja,
                 Lokomotiva = plan.Zadaci.Where(z => z.Voznja).SelectMany(z => z.Lokomotive).Select(l => l.LokomotivaID).Distinct().Count()
             };
             plan.Numerisi();
@@ -375,7 +388,7 @@ namespace Saobracaj.Planiranje.TmpPlan
         }
 
         // Najbolji raspored među svim redosledima i dodelama lokomotiva: samo za male primere, da se proveri pretraga.
-        internal double Potpuna(out int broj)
+        internal double Potpuna(out MerePlana mere)
         {
             Genom g = Pocetni();
             Resenje naj = Dekodiraj(g.Kopija());
@@ -388,7 +401,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                     Resenje r = Dekodiraj(x);
                     if (Bolje(r, naj)) naj = r;
                 }
-            broj = naj.Broj;
+            mere = new MerePlana { Isplanirano = naj.Broj, NaPoziv = naj.NaPoziv, Smenjivanja = naj.Smenjivanja, Ocena = naj.Ocena };
             return naj.Ocena;
         }
 

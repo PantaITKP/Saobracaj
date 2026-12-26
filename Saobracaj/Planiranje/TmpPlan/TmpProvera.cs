@@ -152,6 +152,7 @@ namespace Saobracaj.Planiranje.TmpPlan
         private static void Osoblje(PlanTmp plan, UlazPlana u, List<ProblemPlana> l, Func<int, string> st)
         {
             Primopredaje(plan, u, l, st);
+            PrvoRedovni(plan, u, l);
             double produzenje = u.Parametri.ProduzenjeSmeneMin;
             foreach (IGrouping<int, MestoOsoblja> g in plan.Osoblje.Where(x => x.DeSifra.HasValue).GroupBy(x => x.DeSifra.Value))
             {
@@ -338,7 +339,55 @@ namespace Saobracaj.Planiranje.TmpPlan
                     if (u.MestaSmene.Count > 0 && !u.MestaSmene.Contains(b.StanicaOdID)) Dodaj(l, b, "smena van stanice", ko + ", a mesto nije stanica.");
                     if ((b.Od - stao).TotalMinutes < u.Parametri.PrimopredajaMin - 1) Dodaj(l, b, "primopredaja", ko + ", a voz ne stoji " + u.Parametri.PrimopredajaMin + " min.");
                     if (pre.Izvor != IzvorOsobe.Turnus || !pre.SmenaDo.HasValue || b.Od >= pre.SmenaDo.Value - Tolerancija) continue;
-                    if (b.Izvor == IzvorOsobe.Turnus) Dodaj(l, b, "smena redovnog", ko + ", a smena redovnog traje do " + pre.SmenaDo.Value.ToString("dd.MM. HH:mm") + ".");
+                    if (b.Izvor == IzvorOsobe.Turnus && !NeZnaDalje(plan, u, pre, b)) Dodaj(l, b, "smena redovnog", ko + ", a smena redovnog traje do " + pre.SmenaDo.Value.ToString("dd.MM. HH:mm") + ".");
+                }
+            }
+        }
+
+        // Prethodni ne zna ostatak iste vožnje (i kad je dalje podeljena), pa sme da ga smeni i redovni usred smene.
+        private static bool NeZnaDalje(PlanTmp plan, UlazPlana u, MestoOsoblja pre, MestoOsoblja b)
+        {
+            if (u.Osoblje == null || u.Osoblje.Kontekst == null) return false;
+            ZadatakPlana z = plan.Zadaci.FirstOrDefault(q => q.RB == b.ZadatakRB);
+            for (int i = 0; z != null && i < 20; i++)
+            {
+                if (!ZnaZadatak(u, pre.DeSifra.Value, b.LokomotivaID.Value, z, b.Od)) return true;
+                ZadatakPlana t = z;
+                z = plan.Zadaci.Where(q => q != t && q.Vrsta == t.Vrsta && q.Polazak >= t.Dolazak - Tolerancija && q.OdID == t.DoID && q.Poslovi.Count > 0 && q.Poslovi.Count == t.Poslovi.Count && t.Poslovi.All(a => q.Poslovi.Any(w => w.JobID == a.JobID && w.Grupa == a.Grupa && w.Deo == a.Deo))).OrderBy(q => q.Polazak).FirstOrDefault();
+            }
+            return false;
+        }
+
+        private static bool ZnaZadatak(UlazPlana u, int deSifra, int lok, ZadatakPlana z, DateTime dan)
+        {
+            var t = new TerminPosla();
+            foreach (DeonicaRute d in z.Deonice) t.DodajDeonicu(d.PrugaID, d.OdID, d.DoID);
+            return PonudaOsoblja.NeznaVoz(u.Osoblje.Kontekst, deSifra, new[] { lok }, t, dan) == null;
+        }
+
+        // Dežurni ili čovek na poziv dobija lokomotivu samo kad je nijedan redovni do najvećeg kruga nije mogao preuzeti: slobodan je cele smene,
+        // zna seriju i put, odmoran je, stiže do polaska i smena mu traje do kraja zadatka.
+        private static void PrvoRedovni(PlanTmp plan, UlazPlana u, List<ProblemPlana> l)
+        {
+            if (u.Osoblje == null || u.Osoblje.Kontekst == null || u.Kontekst.Graf == null) return;
+            List<MestoOsoblja> svi = plan.Osoblje.Where(m => m.Uloga == PonudaOsoblja.UlogaMasinovodja && m.DeSifra.HasValue && m.LokomotivaID.HasValue).OrderBy(m => m.Od).ToList();
+            foreach (MestoOsoblja m in svi.Where(m => m.Izvor == IzvorOsobe.Dezurstvo || m.Izvor == IzvorOsobe.NaPoziv))
+            {
+                MestoOsoblja pre = svi.LastOrDefault(q => q != m && q.LokomotivaID == m.LokomotivaID && q.Od < m.Od);
+                ZadatakPlana z = plan.Zadaci.FirstOrDefault(q => q.RB == m.ZadatakRB);
+                if (z == null || z.Fiksan || (pre != null && pre.DeSifra == m.DeSifra)) continue;
+                if (pre != null && (m.Od - pre.Do).TotalHours < u.Parametri.RaspremaOdH && pre.Izvor == IzvorOsobe.Turnus && m.Od < pre.SmenaDo && !NeZnaDalje(plan, u, pre, m)) continue;
+                foreach (RadnikTmp r in u.Osoblje.Radnici.Where(q => q.Redovni && q.OJ.HasValue && q.Osoba.Masinovodja && q.Od <= m.Od && q.Do >= z.Dolazak))
+                {
+                    int sifra = r.Osoba.DeSifra;
+                    decimal km = 0;
+                    if (r.OJ.Value != z.OdID && (!u.Kontekst.Graf.Rastojanja(r.OJ.Value).TryGetValue(z.OdID, out km) || km > u.Parametri.Krugovi.Max())) continue;
+                    if (!r.Osoba.Aktivan || !r.Osoba.VaziLekarski(m.Od) || !r.Osoba.PeriodicniIspit || !ZnaZadatak(u, sifra, m.LokomotivaID.Value, z, m.Od)) continue;
+                    if (u.Osoblje.Kontekst.Odsustva.Any(q => q.DeSifra == sifra && q.Od.Date <= z.Dolazak.Date && q.Do.Date >= m.Od.Date)) continue;
+                    if (plan.Osoblje.Any(q => q.DeSifra == sifra && q.Od < r.Do.AddHours(u.Osoblje.OdmorPosleSmeneH) && q.Do > r.Od.AddHours(-u.Osoblje.OdmorPosleSmeneH))) continue;
+                    if ((r.Od > plan.Od ? r.Od : plan.Od).AddHours(PutH(u, r.OJ.Value, z.OdID)) > m.Od) continue;
+                    Dodaj(l, m, "redovni pre na poziv", m.Osoba + " (" + IzvorOsobe.Naziv(m.Izvor) + ") preuzima lokomotivu u " + m.Od.ToString("dd.MM. HH:mm") + ", a mogao je redovni " + r.Osoba.Naziv + ".");
+                    break;
                 }
             }
         }

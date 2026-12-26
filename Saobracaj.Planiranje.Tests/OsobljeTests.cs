@@ -53,26 +53,90 @@ namespace Saobracaj.Planiranje.Tests
             Assert.IsFalse(m.Predlog);
         }
 
+        // Dorada v4: prvo svi redovni do 100 km, pa tek onda dežurni i na poziv.
         [TestMethod]
-        public void Dezurni_u_istoj_stanici_ispred_redovnog_na_90_km()
+        public void Redovni_na_90_km_ispred_dezurnog_u_istoj_stanici()
         {
             Svet w = Mreza();
-            // Najbliža redovna OJ je 11 (ne zna prugu), a sledeći redovni je na 90 km.
+            // Najbliža redovna OJ je 11 (ne zna prugu), a sledeći redovni je na 90 km (1 h 48 min).
             w.Masinovodja(10, 11, bezPruge: 1); w.Masinovodja(11, 13); w.Masinovodja(12, 1, "DEZURSTVO");
-            MestoOsoblja m = Prvi(w);
-            Assert.AreEqual(12, m.DeSifra);
-            Assert.AreEqual(2, m.Korak);
-            Assert.AreEqual(20, m.KrugKm);
-            Assert.AreEqual(IzvorOsobe.Dezurstvo, m.Izvor);
-            Assert.IsTrue(m.Predlog);
+            PlanTmp p = w.Plan();
+            MestoOsoblja m = Posada(p)[0];
+            Assert.AreEqual(11, m.DeSifra);
+            Assert.AreEqual(3, m.Korak);
+            Assert.AreEqual(100, m.KrugKm);
+            Assert.AreEqual(IzvorOsobe.Turnus, m.Izvor);
+            Assert.IsNull(m.ZastoPoziv);
+            Assert.AreEqual("", Svet.Krsenja(p));
         }
 
         [TestMethod]
-        public void Dezurni_u_istoj_stanici_ispred_jedinog_redovnog_na_90_km()
+        public void Dezurni_kad_redovni_ne_stize_za_dva_sata_i_pise_zasto()
+        {
+            Svet w = Mreza();
+            // Redovni 11 iz OJ na 90 km počinje u 09:00, pa stiže u 10:48; čeka se najviše do 10:00.
+            w.Masinovodja(10, 11, bezPruge: 1); w.Masinovodja(11, 13, od: 1, doH: 13); w.Masinovodja(12, 1, "DEZURSTVO");
+            PlanTmp p = w.Plan();
+            MestoOsoblja m = Posada(p)[0];
+            Assert.AreEqual(12, m.DeSifra);
+            Assert.AreEqual(2, m.Korak);
+            Assert.AreEqual(20, m.KrugKm);
+            Assert.IsTrue(m.Predlog);
+            Assert.AreEqual("Nijedan od 2 redovna do 100 km nije mogao: 1 ne stiže za 2 h, 1 ne zna prugu. Najbliži: Radnik 10 (OJ S11, 30 km) ne zna prugu; Radnik 11 (OJ S13, 90 km) ne stiže za 2 h.", m.ZastoPoziv);
+            Assert.AreEqual("", Svet.Krsenja(p));
+        }
+
+        // Redovni može celu narednu vožnju, a za onu posle nje treba druga posada; dežurni bi mogao obe.
+        [TestMethod]
+        public void Redovni_za_narednu_voznju_ispred_dezurnog_koji_moze_ceo_niz()
+        {
+            Svet w = new Svet().Pruga(1, true, 60, 1, 2).Pruga(2, true, 60, 2, 3);
+            w.Lok(100, Svet.Serija(1, true, 2000), 1);
+            w.Posao(1, 1, 2); w.Posao(2, 2, 3);
+            w.Masinovodja(10, 1, bezPruge: 2); w.Masinovodja(20, 1, "DEZURSTVO");
+            PlanTmp p = w.Plan();
+            Assert.AreEqual(10, Posada(p, 1)[0].DeSifra, Svet.Opis(p));
+            Assert.AreEqual(20, Posada(p, 2)[0].DeSifra, Svet.Opis(p));
+        }
+
+        // Izbor smena (tabu) i želje iz ranijeg rasporeda ne smeju da vrate dežurnog ispred redovnog.
+        [TestMethod]
+        public void Izbor_smena_zamenjuje_dezurnog_redovnim()
         {
             Svet w = Mreza();
             w.Masinovodja(11, 13); w.Masinovodja(12, 1, "DEZURSTVO");
-            Assert.AreEqual(12, Prvi(w).DeSifra);
+            TmpPlaner pl = w.Planer();
+            PlanTmp p = pl.Napravi();
+            List<ZadatakPlana> z = p.Zadaci.Where(q => !q.Stajanje).ToList();
+            var smene = new TmpSmene(new TmpPosada(w.U, pl.Mreza, new TmpLjudi(w.U, pl.Mreza), w.U.Lokomotive), pl.Mreza, w.U.Parametri);
+            foreach (LokNaZadatku l in z.SelectMany(q => q.Lokomotive)) l.Vozac = 12;
+            Assert.IsTrue(smene.Poboljsaj(z));
+            Assert.IsTrue(z.SelectMany(q => q.Lokomotive).All(l => l.Vozac == 11));
+        }
+
+        [TestMethod]
+        public void Provera_hvata_dezurnog_kad_je_redovni_mogao()
+        {
+            Svet w = Mreza();
+            w.Masinovodja(11, 13); w.Masinovodja(12, 1, "DEZURSTVO");
+            PlanTmp p = w.Plan();
+            foreach (MestoOsoblja m in Posada(p)) { m.DeSifra = 12; m.Osoba = "Radnik 12"; m.Izvor = IzvorOsobe.Dezurstvo; m.OJStanicaID = 1; m.SmenaOd = m.Od; m.SmenaDo = m.Od.AddHours(12); }
+            Assert.IsTrue(TmpProvera.Proveri(p, w.U).Any(x => x.Razlog == "redovni pre na poziv" && x.Opis.Contains("Radnik 11")), string.Join("; ", TmpProvera.Proveri(p, w.U).Select(x => x.Opis)));
+        }
+
+        [TestMethod]
+        public void Pregledac_redovni_iz_kruga_ispred_dezurnog_u_stanici()
+        {
+            Svet w = Mreza();
+            w.Masinovodja(10, 1);
+            OsobljeUlaz o = w.Osoblje();
+            o.Pravila.Pravila.Add(new PraviloMesta { VrstaTaska = RadnaMestaTaska.PrijemUn, Uloga = PonudaOsoblja.UlogaPredaja, Termin = RadnaMestaTaska.PosleDolaska, TrajanjeMin = 60, RB = 2 });
+            RadnikTmp a = w.Masinovodja(30, 2), b = w.Masinovodja(31, 4, "DEZURSTVO");
+            a.Osoba.Masinovodja = b.Osoba.Masinovodja = false; a.Osoba.Pregledac = b.Osoba.Pregledac = true;
+            // Najbliži redovni 32 je odsutan.
+            RadnikTmp c = w.Masinovodja(32, 4); c.Osoba.Masinovodja = false; c.Osoba.Pregledac = true;
+            o.Kontekst.Odsustva.Add(new OdsustvoOsobe { DeSifra = 32, Vrsta = "GO", Od = Svet.Sada.Date, Do = Svet.Sada.Date });
+            Assert.AreEqual(30, w.Plan().Osoblje.Single(m => m.Uloga == PonudaOsoblja.UlogaPredaja).DeSifra);
         }
 
         [TestMethod]
@@ -348,9 +412,22 @@ namespace Saobracaj.Planiranje.Tests
             Svet w = Istice(12);
             w.Osoblje().Kontekst.Kvalifikacije.RemoveAll(q => q.Vrsta == "PRUGA");
             w.Osoblje().Kontekst.Kvalifikacije.Add(new KvalifikacijaOsobe { DeSifra = 10, Vrsta = "PRUGA", PrugaID = 1, OdStanicaID = 1, DoStanicaID = 4 });
+            w.Masinovodja(20, 4, od: -1, doH: 11, bezPruge: 1); w.Masinovodja(21, 11, "NA_POZIV");
+            PlanTmp p = w.Plan();
+            CollectionAssert.AreEqual(new int?[] { 10, 21 }, Posada(p).Select(q => q.DeSifra).ToArray());
+        }
+
+        // Dorada v4: prvo svi redovni; prethodni ne zna dalje prugu, pa ga smenjuje i redovni iste smene.
+        [TestMethod]
+        public void Redovni_iste_smene_preuzima_kad_prethodni_ne_zna_dalje_prugu()
+        {
+            Svet w = Istice(12);
+            w.Osoblje().Kontekst.Kvalifikacije.RemoveAll(q => q.Vrsta == "PRUGA");
+            w.Osoblje().Kontekst.Kvalifikacije.Add(new KvalifikacijaOsobe { DeSifra = 10, Vrsta = "PRUGA", PrugaID = 1, OdStanicaID = 1, DoStanicaID = 4 });
             w.Masinovodja(20, 4, od: -1, doH: 11); w.Masinovodja(21, 11, "NA_POZIV");
             PlanTmp p = w.Plan();
-            CollectionAssert.AreEqual(new int?[] { 10, 21 }, Posada(p).Select(q => q.DeSifra).ToArray(), "redovni 20 je u istoj smeni, pa ne sme da ga smeni");
+            CollectionAssert.AreEqual(new int?[] { 10, 20 }, Posada(p).Select(q => q.DeSifra).ToArray(), Svet.Opis(p));
+            Assert.AreEqual("", Svet.Krsenja(p));
         }
 
         [TestMethod]

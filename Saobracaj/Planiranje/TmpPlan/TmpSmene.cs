@@ -6,11 +6,11 @@ namespace Saobracaj.Planiranje.TmpPlan
 {
     // Izbor celih smena mašinovođa za gotov raspored lokomotiva: tabu pretraga. Čovek preuzima deo rada drugog (uzastopne zadatke jedne
     // lokomotive), a ko pri tome ostane bez mesta može da potisne trećeg (A preuzme od B, B od C). Vremena vozova se ne menjaju.
-    // Ciljevi redom: pokrivena vožnja, što manje smenjivanja, prednost iz dorade v2, što manje putovanja.
+    // Ciljevi redom: pokrivena vožnja, bez dežurnih i na poziv gde redovni može, što manje smenjivanja, rang iz dorade v4, što manje putovanja.
     internal sealed class TmpSmene
     {
         private const int Koraka = 40, BezNapretka = 12, Zabrana = 7;
-        private const double CenaSata = 1e6, CenaSmene = 1000, CenaRanga = 10;
+        private const double CenaSata = 1e6, CenaPoziva = 5000, CenaSmene = 1000, CenaRanga = 10;
 
         private readonly TmpPosada posada;
         private readonly TmpMreza mreza;
@@ -48,6 +48,41 @@ namespace Saobracaj.Planiranje.TmpPlan
             return n;
         }
 
+        // Koliko puta dežurni ili čovek na poziv preuzima lokomotivu koju je mogao redovni.
+        internal int NaPoziv(List<ZadatakPlana> zadaci)
+        {
+            int n = 0;
+            Dictionary<LokNaZadatku, int> ko = null;
+            foreach (ZadatakPlana z in zadaci)
+                foreach (LokNaZadatku l in z.Lokomotive)
+                {
+                    Covek c;
+                    if (!l.Vozac.HasValue || z.Fiksan || !posada.Ljudi.PoSifri.TryGetValue(l.Vozac.Value, out c) || posada.Ljudi.UTurnusu(c, z.Polazak)) continue;
+                    // Isti čovek nastavlja na istoj lokomotivi: to nije novo preuzimanje.
+                    if (ko == null) ko = Prethodni(zadaci);
+                    int pre;
+                    if (ko.TryGetValue(l, out pre) && pre == c.Sifra) continue;
+                    if (posada.MogaoRedovni(z, l.LokomotivaID, zadaci)) n++;
+                }
+            return n;
+        }
+
+        // Ko je vozio lokomotivu na zadatku pre ovog.
+        private static Dictionary<LokNaZadatku, int> Prethodni(List<ZadatakPlana> zadaci)
+        {
+            var r = new Dictionary<LokNaZadatku, int>();
+            var zadnji = new Dictionary<int, int>();
+            foreach (ZadatakPlana z in zadaci.OrderBy(q => q.Polazak).ThenBy(q => q.Dolazak))
+                foreach (LokNaZadatku l in z.Lokomotive)
+                {
+                    int pre;
+                    if (!l.Vozac.HasValue) continue;
+                    if (zadnji.TryGetValue(l.LokomotivaID, out pre)) r[l] = pre;
+                    zadnji[l.LokomotivaID] = l.Vozac.Value;
+                }
+            return r;
+        }
+
         private static LokNaZadatku Na(ZadatakPlana z, int lok) { foreach (LokNaZadatku l in z.Lokomotive) if (l.LokomotivaID == lok) return l; return null; }
 
         private static bool Rucno(ZadatakPlana z) { return z.RucnoOsoblje != null && z.RucnoOsoblje.Any(m => m.Uloga == Pravila.PonudaOsoblja.UlogaMasinovodja); }
@@ -77,7 +112,7 @@ namespace Saobracaj.Planiranje.TmpPlan
         {
             double bez = 0;
             foreach (ZadatakPlana z in s.Zadaci) if (z.Voznja) foreach (LokNaZadatku l in z.Lokomotive) if (l.Uloga != UlogaLok.PreveziSe && !l.Vozac.HasValue) bez += (z.Dolazak - z.Polazak).TotalHours + 0.01;
-            return bez * CenaSata + Smenjivanja(s.Zadaci) * CenaSmene + s.Cena.Values.Sum();
+            return bez * CenaSata + NaPoziv(s.Zadaci) * CenaPoziva + Smenjivanja(s.Zadaci) * CenaSmene + s.Cena.Values.Sum();
         }
 
         // Rad jednog čoveka na jednoj lokomotivi bez prekida, i njegovi počeci i krajevi: to može da preuzme drugi.
