@@ -642,6 +642,24 @@ namespace Saobracaj.Planiranje.Tests
             Assert.IsTrue(p.Osoblje.Any(m => m.ZadatakRB == kratak.RB && m.Uloga == PonudaOsoblja.UlogaVozovodja && m.Nedostaje), Svet.Opis(p));
         }
 
+        // Nalaz sa pravih podataka: voz stiže pre ponoći, a pauza lokomotive prelazi u dan kad je posada odsutna.
+        [TestMethod]
+        public void Pauza_lokomotive_ne_prelazi_u_dan_odsustva()
+        {
+            Svet w = Mreza();
+            w.U.Parametri.Vrednosti["PAUZA_MIN"] = 120;
+            w.U.Prevozi[0].RaspolozivOd = Svet.Sada.AddHours(13);
+            OsobljeUlaz o = w.Osoblje();
+            foreach (string v in new[] { RadnaMestaTaska.PrijemUn, RadnaMestaTaska.PrijemGr, RadnaMestaTaska.PredajaGr, RadnaMestaTaska.Tranzit }) o.Pravila.Pravila.Add(new PraviloMesta { VrstaTaska = v, Uloga = PonudaOsoblja.UlogaVozovodja, RB = 2 });
+            w.Masinovodja(10, 1, od: 10, doH: 22);
+            RadnikTmp r = w.Masinovodja(30, 1, od: 10, doH: 22); r.Osoba.Masinovodja = false; r.Osoba.Vozovodja = true;
+            foreach (int s in new[] { 10, 30 }) o.Kontekst.Odsustva.Add(new OdsustvoOsobe { DeSifra = s, Od = Svet.Sada.Date.AddDays(1), Do = Svet.Sada.Date.AddDays(3) });
+            PlanTmp p = w.Plan();
+            Assert.AreEqual(1, p.Mere.Isplanirano, Svet.Opis(p));
+            Assert.AreEqual(2, p.Osoblje.Count(m => m.DeSifra.HasValue), Svet.Opis(p));
+            Assert.AreEqual("", string.Join("; ", TmpProvera.Proveri(p, w.U).Select(x => x.Opis)));
+        }
+
         // Dorada v4: ko jedini može da odveze mašinovođu na voz ne dobija pregled na drugom mestu.
         [TestMethod]
         public void Prevoz_masinovodje_ima_prednost_nad_pregledom()

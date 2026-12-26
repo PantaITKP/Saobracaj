@@ -385,6 +385,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             Rad sledeci = x.RadOsobe(c.R.Osoba.DeSifra).Where(q => q.M.Od >= z.Dolazak).OrderBy(q => q.M.Od).FirstOrDefault();
             if (sledeci != null && sledeci.M.Od < r.Do) r.Do = sledeci.M.Od;
             if (sledeci != null && sledeci.M.StanicaOdID != z.DoID) r.Do = z.Dolazak;
+            if (r.Do > z.Dolazak && Odsutan(c.R.Osoba.DeSifra, z.Dolazak, r.Do)) r.Do = z.Dolazak;
             return r;
         }
 
@@ -616,7 +617,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                     r = Red(x, z, l.LokomotivaID, PonudaOsoblja.UlogaMasinovodja, c);
                     r.SmenaOd = s.R.Redovni ? s.R.Od : s.Pocetak;
                     r.SmenaDo = s.Kraj;
-                    r.Do = z.Kraj <= s.Kraj ? z.Kraj : z.Dolazak;
+                    r.Do = z.Kraj <= s.Kraj && !Odsutan(l.Vozac.Value, z.Dolazak, z.Kraj) ? z.Kraj : z.Dolazak;
                     // Pauza ne prelazi u sledeći zadatak istog čoveka.
                     if (ranije != null && ranije.M.Do > r.Od) ranije.M.Do = r.Od;
                     if (ranije != null && ranije.M.StanicaDoID != z.OdID) ranije.M.Do = x.Plan.Zadatak(ranije.M.ZadatakRB).Dolazak;

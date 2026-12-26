@@ -1361,6 +1361,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             return l;
         }
 
+
         // Voz koji bi neka lokomotiva posle svog poslednjeg zadatka mogla da vuče, samo nema ko da vozi na celom putu.
         private bool CekaMasinovodju(int i, Resenje r, out string razlog, out string opis, out int? lok)
         {
@@ -1399,7 +1400,8 @@ namespace Saobracaj.Planiranje.TmpPlan
                 int st;
                 DateTime kada;
                 string zasto = posada.Zasto(x.Item3, r.Posada, out st, out kada);
-                if (zasto == null) continue;
+                if (zasto == null && !posada.Pokriva) continue;
+                if (zasto == null) zasto = "slobodan mašinovođa postoji, a pretraga voz nije uklopila";
                 // Lokomotiva može da sačeka i sledeću smenu; tada je razlog najčešće drugi.
                 DateTime smena = ljudi.Pocetci.Where(q => q > kada && q < kraj).DefaultIfEmpty(DateTime.MaxValue).Min();
                 if (smena < DateTime.MaxValue)

@@ -852,6 +852,7 @@ namespace Saobracaj.Planiranje.TmpPlan
         // Prvo mesto na kome fali mašinovođa za vožnje i zašto; najdalje dokle može onaj ko stiže.
         internal string Zasto(List<Noga> n, StanjePosade s, out int stanica, out DateTime kada)
         {
+            Pokriva = false;
             stanica = 0;
             kada = DateTime.MaxValue;
             Dictionary<int, string> razlozi = null;
@@ -862,7 +863,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             {
                 budzet = NajviseCvorova;
                 List<ZadatakPlana> zs = n[k].Napravi(n[k].Loks.Select(l => s.Slobodna[l]).Concat(new[] { n[k].Najranije }).Max());
-                if (zs == null) break;
+                if (zs == null) return null;
                 foreach (int l in n[k].Loks)
                 {
                     var x = new Cvor { K = n.Count, N = n[k], NaPocetku = true, S = s, Red = zs };
@@ -897,8 +898,11 @@ namespace Saobracaj.Planiranje.TmpPlan
                 }
                 s = posle.S;
             }
+            Pokriva = true;
             return null;
         }
+
+        internal bool Pokriva { get; private set; }     // posle Zasto = null: ceo put ima mašinovođe (inače vožnja u to vreme ne može)
 
         // Razlog za zadatak koji ostaje u planu bez mašinovođe (zaključan, ručni).
         internal string ZastoFali(ZadatakPlana z, int lok, List<ZadatakPlana> zadaci)
@@ -960,7 +964,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             return false;
         }
 
-        private string ZastoNe(Covek c, RadnikTmp r, ZadatakPlana z, int lok, List<ZadatakPlana> zadaci)
+        internal string ZastoNe(Covek c, RadnikTmp r, ZadatakPlana z, int lok, List<ZadatakPlana> zadaci)
         {
             string ne = TmpLjudi.Sposoban(c.Osoba, z.Polazak);
             if (ne != null) return ne;
