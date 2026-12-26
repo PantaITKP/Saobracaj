@@ -183,7 +183,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             Func<ZadatakPlana, bool> imaLok = z => z.Lokomotive.All(l => lok.Contains(l.LokomotivaID));
             // Voz može da bude podeljen zbog smene posade, lokomotive ili mase: uz zaključan deo ostaju i ostali, inače kola ne bi stigla do njega.
             var vozovi = new HashSet<string>(stari.Zadaci.Where(z => z.Fiksan && z.Vrsta == VrstaZadatka.Prevoz && z.Dolazak > u.Sada && imaLok(z)).SelectMany(z => z.Poslovi).Select(j => j.Kljuc));
-            return stari.Zadaci.Where(z => (z.Fiksan || (z.Vrsta == VrstaZadatka.Prevoz && z.Poslovi.Any(j => vozovi.Contains(j.Kljuc)))) && z.Dolazak > u.Sada && imaLok(z)
+            var fiksni = stari.Zadaci.Where(z => (z.Fiksan || (z.Vrsta == VrstaZadatka.Prevoz && z.Poslovi.Any(j => vozovi.Contains(j.Kljuc)))) && z.Dolazak > u.Sada && imaLok(z)
                 && !z.Poslovi.Any(j => u.Izuzeci.Any(x => x.JobID == j.JobID && (x.Grupa == 0 || x.Grupa == j.Grupa) && (x.Vrsta == "POSAO" || (x.Vrsta == "MANEVRA") == (z.Vrsta == VrstaZadatka.Manevra)))))
                 .Select(z =>
                 {
@@ -192,6 +192,9 @@ namespace Saobracaj.Planiranje.TmpPlan
                     k.RucnoOsoblje = stari.Osoblje.Where(o => o.ZadatakRB == z.RB && o.Izvor == IzvorOsobe.Rucno).Select(o => o.Kopija()).ToList();
                     return k;
                 }).ToList();
+            var njihove = new HashSet<int>(fiksni.SelectMany(z => z.Lokomotive).Select(l => l.LokomotivaID));
+            u.VecKrenuli(stari, njihove.Contains);
+            return fiksni;
         }
     }
 }

@@ -633,6 +633,33 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal const double NajkraciPeriodH = 1, NajduziPeriodH = 48;
         internal DateTime Kraj { get { return Sada.AddHours(Parametri.HorizontH); } }
 
+        // Ko je po ranijem planu već krenuo iz OJ: pri preračunu svi (od početka tog plana), a u novom planu mašinovođe zaključanih i ručnih
+        // zadataka. Bez toga čovek koji je jedva stizao posle nekoliko minuta više „ne stiže“ na vreme koje je plan sam odredio.
+        internal DateTime? SviKrenuli;
+        internal readonly Dictionary<int, DateTime> Krenuli = new Dictionary<int, DateTime>();
+
+        // Iz ranijeg plana: kada je mašinovođa morao da krene iz OJ da bi stigao na svoj prvi zadatak. Ručno upisani se ne računaju.
+        internal void VecKrenuli(PlanTmp plan, Func<int, bool> lok)
+        {
+            Krenuli.Clear();
+            foreach (var g in plan.Osoblje.Where(m => m.Uloga == PonudaOsoblja.UlogaMasinovodja && m.DeSifra.HasValue).GroupBy(m => m.DeSifra.Value))
+            {
+                MestoOsoblja prvo = g.OrderBy(m => m.Od).First();
+                if (prvo.Izvor == IzvorOsobe.Rucno || !prvo.OJStanicaID.HasValue || !g.Any(m => m.LokomotivaID.HasValue && lok(m.LokomotivaID.Value))) continue;
+                decimal km = 0;
+                if (prvo.OJStanicaID.Value != prvo.StanicaOdID && (Kontekst.Graf == null || !Kontekst.Graf.Rastojanja(prvo.OJStanicaID.Value).TryGetValue(prvo.StanicaOdID, out km))) continue;
+                Krenuli[g.Key] = prvo.Od.AddHours(-(double)(km / Parametri.BrzinaPutaOsoblja));
+            }
+        }
+
+        internal DateTime KreceIzOJ(RadnikTmp r)
+        {
+            DateTime t = Sada, k;
+            if (SviKrenuli < t) t = SviKrenuli.Value;
+            if (Krenuli.Count > 0 && Krenuli.TryGetValue(r.Osoba.DeSifra, out k) && k < t) t = k;
+            return r.Od > t ? r.Od : t;
+        }
+
         // „Planiraj za“: u plan ulaze poslovi sa polaskom u periodu; ostalo je već pročitano za najduži period.
         internal void PostaviPeriod(double sati)
         {

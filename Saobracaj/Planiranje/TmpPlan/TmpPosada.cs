@@ -362,7 +362,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             {
                 if (r.Od > najkasnije) break;
                 if (r.Do <= treba || (s != null && r == s.R)) continue;
-                DateTime t = Stize(r.OJ.Value, stanica, Kasnije(r.Od, u.Sada));
+                DateTime t = Stize(r.OJ.Value, stanica, u.KreceIzOJ(r));
                 if (s != null) { DateTime odmoran = s.Radio.AddHours(u.Osoblje.OdmorPosleSmeneH); if (odmoran > t) t = odmoran; if (t > najkasnije) { ne = "nema odmor"; continue; } }
                 if (t > najkasnije) { ne = "ne stiže iz OJ"; continue; }
                 t = Kasnije(t, treba);
@@ -805,7 +805,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 if ((oj != z.OdID && !km.TryGetValue(oj, out d)) || d > p.Krugovi.Max()) continue;
                 ne[c.Sifra] = TmpLjudi.Sposoban(c.Osoba, z.Polazak) ?? (Ljudi.Odsutan(c.Sifra, z.Polazak, z.Dolazak) ? "odsutan" : r == null ? "nema smenu u to vreme" : !MozeSeriju(c, lok) ? "ne zna seriju"
                     : ZnaDo(c, PutZa(z.Deonice)).Key < z.Deonice.Count ? "ne zna prugu" : zadaci.Any(q => q != z && q.Polazak < z.Dolazak && q.Dolazak > z.Polazak && q.Lokomotive.Any(w => w.Vozac == c.Sifra)) ? "zauzet na drugom zadatku"
-                    : Stize(oj, z.OdID, Kasnije(r.Od, u.Sada)) > z.Polazak ? "ne stiže iz OJ" : (r.Redovni ? r.Do : z.Polazak.AddHours(p.MaxRadPozivH)) < z.Dolazak ? "smena mu ističe" : "nema odmor ili ne stiže sa drugog zadatka");
+                    : Stize(oj, z.OdID, u.KreceIzOJ(r)) > z.Polazak ? "ne stiže iz OJ" : (r.Redovni ? r.Do : z.Polazak.AddHours(p.MaxRadPozivH)) < z.Dolazak ? "smena mu ističe" : "nema odmor ili ne stiže sa drugog zadatka");
             }
             return Razlog(ne);
         }

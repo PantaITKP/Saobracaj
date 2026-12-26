@@ -53,9 +53,15 @@ namespace Saobracaj.Planiranje.TmpPlan
         // Posle ručne izmene: vremena, osoblje i sve provere ponovo.
         internal void Preracunaj(PlanTmp plan)
         {
-            TmpDopuna.Preracunaj(plan, Ulaz, Mreza, Moc, ljudi);
-            Osoblje(plan);
-            Proveri(plan);
+            Ulaz.SviKrenuli = plan.Od;
+            Ulaz.VecKrenuli(plan, l => true);
+            try
+            {
+                TmpDopuna.Preracunaj(plan, Ulaz, Mreza, Moc, ljudi);
+                Osoblje(plan);
+                Proveri(plan);
+            }
+            finally { Ulaz.SviKrenuli = null; }
         }
 
         private void Osoblje(PlanTmp plan)

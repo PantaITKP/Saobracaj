@@ -135,7 +135,7 @@ namespace Saobracaj.Planiranje.TmpPlan
         }
 
         // Najraniji dolazak iz OJ na prvi zadatak: kasnije od početka smene i početka plana, pa put.
-        private DateTime? IzOJ(RadnikTmp r, int st) { return r.OJ.HasValue ? Stize(r.OJ.Value, st, Kasnije(r.Od, u.Sada)) : null; }
+        private DateTime? IzOJ(RadnikTmp r, int st) { return r.OJ.HasValue ? Stize(r.OJ.Value, st, u.KreceIzOJ(r)) : null; }
 
         private static DateTime Kasnije(DateTime a, DateTime b) { return a > b ? a : b; }
 

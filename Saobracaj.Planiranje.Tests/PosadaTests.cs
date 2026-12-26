@@ -34,6 +34,44 @@ namespace Saobracaj.Planiranje.Tests
             StringAssert.StartsWith(Tekst(p), "100 – Na lok. dolazi Radnik 10 (OJ S11, 10–22h) u st. S1 u 10:30.");
         }
 
+        // Preračun i nov plan idu koji minut posle prvog; mašinovođa koji je jedva stizao tada je već na putu.
+        [TestMethod]
+        public void Preracun_posle_nekoliko_minuta_zadrzava_masinovodju_koji_je_krenuo()
+        {
+            Svet w = Mreza();
+            w.Posao(1, 2, 4);
+            w.Masinovodja(10, 11);
+            PlanTmp p = w.Plan();
+            DateTime polazak = Svet.Voznje(p, 100)[0].Polazak;
+            Assert.AreEqual(Svet.Sada.AddHours(0.5), polazak, Svet.Opis(p));
+            w.U.Sada = w.U.Kontekst.Sada = Svet.Sada.AddMinutes(3);
+            w.Planer().Preracunaj(p);
+            Assert.AreEqual("", Svet.Krsenja(p));
+            Assert.AreEqual(polazak, Svet.Voznje(p, 100)[0].Polazak, Svet.Opis(p));
+            Assert.AreEqual(1, p.Mere.Isplanirano);
+        }
+
+        [TestMethod]
+        public void Nov_plan_zadrzava_masinovodju_koji_je_krenuo_na_zakljucan_zadatak()
+        {
+            Svet w = Mreza();
+            w.Posao(1, 2, 4);
+            w.Masinovodja(10, 11);
+            PlanTmp p = w.Plan();
+            Svet.Vozovi(p, 1)[0].Zakljucan = true;
+            DateTime polazak = Svet.Vozovi(p, 1)[0].Polazak;
+            w.U.Sada = w.U.Kontekst.Sada = Svet.Sada.AddMinutes(3);
+            w.U.Fiksni = TmpIzmene.Fiksni(p, w.U);
+            PlanTmp q = w.Plan();
+            Assert.AreEqual("", Svet.Krsenja(q), Svet.Opis(q));
+            Assert.AreEqual(polazak, Svet.Vozovi(q, 1)[0].Polazak);
+            Assert.AreEqual(1, q.Mere.Isplanirano);
+            w.U.Sada = w.U.Kontekst.Sada = Svet.Sada.AddMinutes(5);
+            w.Planer().Preracunaj(q);
+            Assert.AreEqual("", Svet.Krsenja(q), "i preračun novog plana");
+            Assert.AreEqual(1, q.Mere.Isplanirano);
+        }
+
         private static string Tekst(PlanTmp p) { return new TmpTekst(p, i => "S" + i, i => "S" + i).Pasusi().Single(x => x.Lokomotive.Contains(100)).Tekst; }
 
         [TestMethod]

@@ -310,7 +310,10 @@ namespace Saobracaj.Planiranje.TmpPlan
         private static void IzOJ(PlanTmp plan, UlazPlana u, List<ProblemPlana> l, MestoOsoblja m, Func<int, string> st)
         {
             if (!m.OJStanicaID.HasValue) return;
-            DateTime krece = m.Izvor == IzvorOsobe.Turnus && m.SmenaOd.HasValue && m.SmenaOd.Value > plan.Od ? m.SmenaOd.Value : plan.Od;
+            // Ko je krenuo još po prethodnom planu (Krenuli) polazi pre početka ovog.
+            DateTime pocetak = plan.Od, krenuo;
+            if (m.DeSifra.HasValue && u.Krenuli.TryGetValue(m.DeSifra.Value, out krenuo) && krenuo < pocetak) pocetak = krenuo;
+            DateTime krece = m.Izvor == IzvorOsobe.Turnus && m.SmenaOd.HasValue && m.SmenaOd.Value > pocetak ? m.SmenaOd.Value : pocetak;
             double h = PutH(u, m.OJStanicaID.Value, m.StanicaOdID);
             if (h > (m.Od - krece + Tolerancija).TotalHours)
                 Dodaj(l, m, "ne stiže iz OJ", m.Osoba + ": iz OJ " + st(m.OJStanicaID.Value) + " ne stiže u st. " + st(m.StanicaOdID) + " do " + m.Od.ToString("dd.MM. HH:mm") + ".");
