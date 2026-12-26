@@ -750,6 +750,35 @@ namespace Saobracaj.Planiranje.TmpPlan
             return n;
         }
 
+        // Stanje posade na kraju gotovog rasporeda, iz samih zadataka: izbor smena menja ljude posle dekodera, pa njegovo stanje više ne važi.
+        internal StanjePosade Stanje(List<ZadatakPlana> zadaci)
+        {
+            var s = new StanjePosade(Ljudi.Svi.Count, loks.Count, u.Sada);
+            var smene = new Dictionary<int, Dictionary<ZadatakPlana, Smena>>();
+            foreach (ZadatakPlana z in zadaci.Where(q => !q.Stajanje).OrderBy(q => q.Polazak).ThenBy(q => q.Dolazak))
+                foreach (LokNaZadatku q in z.Lokomotive)
+                {
+                    int l = indeks[q.LokomotivaID], uz = s.Vozac[l];
+                    if (q.Uloga == UlogaLok.PreveziSe) { s.Slobodna[l] = z.SlobodnaOd(q.LokomotivaID); continue; }
+                    Covek c = null;
+                    if (q.Vozac.HasValue && !Ljudi.PoSifri.TryGetValue(q.Vozac.Value, out c)) { Rucno(s, z, q, q.Vozac.Value); continue; }
+                    if (uz >= 0 && (c == null || uz != c.I)) { s.Ljudi[uz] = s.Ljudi[uz].Ostavio(q.LokomotivaID, NeZnaCeo(uz, z)); s.Vozac[l] = -1; }
+                    if (c == null) { Upisi(s, z, q, -1); continue; }
+                    Dictionary<ZadatakPlana, Smena> njegove;
+                    if (!smene.TryGetValue(c.Sifra, out njegove))
+                    {
+                        List<KeyValuePair<ZadatakPlana, Smena>> x = Smene(c.Sifra, zadaci);
+                        smene[c.Sifra] = njegove = x == null ? null : x.ToDictionary(w => w.Key, w => w.Value);
+                    }
+                    if (njegove == null) { Rucno(s, z, q, c.Sifra); continue; }
+                    for (int i = 0; i < s.Vozac.Length; i++)
+                        if (i != l && s.Vozac[i] == c.I) { s.Vozac[i] = -1; if (njegove[z].R.Redovni) s.Presao[i] = z.Polazak; }
+                    s.Ljudi[c.I] = njegove[z];
+                    Upisi(s, z, q, c.I);
+                }
+            return s;
+        }
+
         // Ručno upisan mašinovođa vozi bez provere; nezavisna provera prijavljuje kršenja.
         internal void Rucno(StanjePosade s, ZadatakPlana z, LokNaZadatku q, int sifra)
         {

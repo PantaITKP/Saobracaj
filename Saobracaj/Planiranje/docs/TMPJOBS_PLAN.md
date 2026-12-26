@@ -2,7 +2,7 @@
 
 Forma **tmpJOBS** (`frmTmpJobsPlan`, Transport → Planiranje, pored JOBS) od poslova koje je agent upisao u `planiranje.tmpJobs` pravi predlog plana za narednih 6, 12 ili 24 h (ili ručno do 48 h): šta vozi koja lokomotiva, kojom trasom, kada i sa kim. Plan je samo predlog: ne pravi radni nalog, najavu, task ni smenu i ništa ne šalje. Čuva se u tabelama `planiranje.tmpPlan...`; tabele agenta, `OP_*` i `dbo` se samo čitaju (izuzetak je `OP_LokomotivaGps`, koju postojeći `GpsBaza` osvežava pri čitanju GPS-a, kao i na ostalim formama).
 
-Napravljeno po zahtevu iz decembra 2026. (faze 1–9), dorađeno 25.12.2026. (dorada v2: posada, brzina i masa, poslovi bez ETD-a, voz umesto reži vožnje, deljenje voza, tekst) i 26.12.2026. (dorada v3: period, isključivanje lokomotiva, zatvori po koloseku, mašinovođa pre lokomotive, nova pretraga). Pravo pristupa je isto kao za „CIM poslovi (test)“ (`frmTmpJobs`).
+Napravljeno po zahtevu iz decembra 2026. (faze 1–9), dorađeno 25.12.2026. (dorada v2: posada, brzina i masa, poslovi bez ETD-a, voz umesto reži vožnje, deljenje voza, tekst) i 26.12.2026. (dorada v3: period, isključivanje lokomotiva, zatvori po koloseku, mašinovođa pre lokomotive, nova pretraga) i (dorada v4: automobili, kako osoblje stiže, smenjuje se i vraća, razlozi za neiskorišćene ljude). Pravo pristupa je isto kao za „CIM poslovi (test)“ (`frmTmpJobs`).
 
 ## 1. Kako se koristi
 
@@ -19,6 +19,8 @@ Napravljeno po zahtevu iz decembra 2026. (faze 1–9), dorađeno 25.12.2026. (do
 - **Plan:** levo lokomotive (ručna stanica važi 24 h, „Vrati na GPS“ je briše) i kartice posla; u sredini tekst po lokomotivama; desno poslovi u tri grupe: u planu, „Čeka mašinovođu“, nije u planu. Klik na jednom mestu označava isto na ostalima. Na užem ekranu je levi deo na početku sakriven.
 - **Mapa plana:** boja je lokomotiva, isprekidano je reži, crveno je samo deo bez trase. Brojevi i trase su uvek vidljivi kad se izabere lokomotiva ili posao, a inače na većem zumu. „Kopiraj ad hoc zahteve“ kopira spisak; zahtev se ne šalje i ne upisuje.
 - **Gantogram lokomotiva:** prevlačenje menja vreme ili lokomotivu, razvlačenje trajanje.
+- **Prevoz osoblja:** gore automobili (mesto sa GPS-a, od kada je slobodan, kvačica „U planu“; ručno mesto važi `RUCNA_POZICIJA_H`), dole vožnje po stanicama sa vozačem i putnicima i ceo dan izabrane osobe. Vožnja može da se zaključa, da joj se promene vozilo, vozač i polazak ili da se doda kolega (`DijalogTmpVoznja`). Zaključavanjem se zaključavaju i ranije vožnje istog automobila.
+- **Gantogram automobila:** po jedan red za svako vozilo koje vozi; službeni i svoj automobil.
 - **Gantogram osoblja:** smene u pozadini, zadaci preko njih, nepopunjena mesta na dnu.
 - **Problemi:** neisplanirano sa razlogom, kršenja pravila, osoblje i podaci; dvoklik vodi na mesto u planu. „Znanje koje nedostaje“ je spisak pruga i serija koje bi pokrile najviše vozova iz grupe „Čeka mašinovođu“, po koristi.
 - **Traka telegrama:** javlja se kad stigne ili se povuče telegram koji utiče na voz u planu, a plan ga ne uzima u obzir (provera na 5 min).
@@ -33,10 +35,11 @@ Ručna izmena koja krši pravilo se prikazuje, a ne odbija. Odbija se samo ista 
 
 | Deo | Fajlovi |
 |---|---|
-| Račun, bez baze i ekrana | `Planiranje/TmpPlan/`: `TmpPlaner` (ulazna tačka), `TmpPoslovi` (redosled spiska), `TmpMreza` (rute, trase), `TmpZatvori` (zatvori po koloseku i smeru), `TmpVucnaMoc`, `TmpTrajanja`, `TmpAlgoritam` (dekoder rasporeda) i `TmpAlgoritam.Pretraga` (ALNS), `TmpPosada` (mašinovođa na lokomotivi: ista pravila za sve delove računa), `TmpSmene` (tabu izbor smena), `TmpZnanje` (šta kome nedostaje), `TmpDopuna` (vremena, manevra, stajanja), `TmpPomeranje` (kasniji polazak, deljenje i spajanje vožnje zbog posade), `TmpOsoblje` (ostalo osoblje), `TmpProvera` (nezavisna provera), `TmpTekst` i `TmpGenitiv`, `TmpIzmene` |
-| Baza | `Planiranje/Podaci/TmpPlanUlazRepo.cs` (čitanje), `TmpPlanRepo.cs` (plan) |
-| Forma | `Planiranje/Forme/frmTmpJobsPlan*.cs`, `PregledTekstaPlana.cs`, `DijalogTmpZadatak.cs`, `DijalogStanica.cs`; `Planiranje/Kontrole/KontrolaMapePlana.cs` |
-| SQL | `Planiranje/SQL/OP_950_tmpPlan.sql`, pa `OP_951_tmpPlan_v2.sql`, pa `OP_952_tmpPlan_v3.sql` (mogu da se puste više puta; prvo proba, pa COMMIT) |
+| Račun, bez baze i ekrana | `Planiranje/TmpPlan/`: `TmpPlaner` (ulazna tačka), `TmpPoslovi` (redosled spiska), `TmpMreza` (rute, trase), `TmpZatvori` (zatvori po koloseku i smeru), `TmpVucnaMoc`, `TmpTrajanja`, `TmpAlgoritam` (dekoder rasporeda) i `TmpAlgoritam.Pretraga` (ALNS), `TmpPosada` (mašinovođa na lokomotivi: ista pravila za sve delove računa), `TmpSmene` (tabu izbor smena), `TmpZnanje` (šta kome nedostaje), `TmpDopuna` (vremena, manevra, stajanja), `TmpPomeranje` (kasniji polazak, deljenje i spajanje vožnje zbog posade), `TmpOsoblje` (ostalo osoblje), `TmpAutomobili` (gde koji automobil stoji), `TmpPutevi` (vremena po matrici puteva), `TmpPrevoz` (raspored vožnji), `TmpPrevozPlana` (veza prevoza i plana), `TmpPrikazPrevoza`, `TmpIzmenePrevoza` (ručne izmene), `TmpZadrzavanje` (preračun menja samo narušeno), `TmpNeiskorisceno` (ko nema posao i zašto voz čeka), `TmpProvera` i `TmpProveraPrevoza` (nezavisna provera), `TmpTekst` i `TmpGenitiv`, `TmpIzmene` |
+| Baza | `Planiranje/Podaci/TmpPlanUlazRepo.cs` (čitanje), `TmpPlanRepo.cs` (plan), `TmpPlanAutoRepo.cs` (automobili i matrica); GPS vozila: `GpsLokomotive.Automobili` |
+| Forma | `Planiranje/Forme/frmTmpJobsPlan*.cs` (prevoz: `.Prevoz.cs`), `PregledTekstaPlana.cs`, `DijalogTmpZadatak.cs`, `DijalogTmpVoznja.cs`, `DijalogStanica.cs`; `Planiranje/Kontrole/KontrolaMapePlana.cs` |
+| SQL | `Planiranje/SQL/OP_950_tmpPlan.sql`, pa `OP_951_tmpPlan_v2.sql`, pa `OP_952_tmpPlan_v3.sql`, pa `OP_953_tmpPlan_v4.sql` (mogu da se puste više puta; prvo proba, pa COMMIT) |
+| Matrica puteva | `Planiranje/Alati/PutAuto/` (računa se van aplikacije, sa mape; uputstvo u `README.md`) |
 | Testovi | `Saobracaj.Planiranje.Tests` (bez baze) |
 
 ## 3. Kako algoritam radi
@@ -61,9 +64,11 @@ Ručna izmena koja krši pravilo se prikazuje, a ne odbija. Odbija se samo ista 
 
 **Pretraga.** ALNS: iz rasporeda se izbaci 5–15 povezanih vozova (blizina, lanac jedne lokomotive, najskuplji, bez mašinovođe, slučajni), vraćaju se najjeftinije ili po žaljenju (regret-2, regret-3), a dekoder pravi nov raspored sa svim pravilima i mašinovođama. Težine postupaka se prilagođavaju, a lošije rešenje se prihvata po simuliranom kaljenju. Na svakih 100 koraka `TmpSmene` tabu pretragom menja smene (i lanac A od B, B od C), pa se raspored pravi ponovo sa tim ljudima. Šest uporednih lanaca ima fiksno seme; neparni prvo rešavaju deo po deo perioda (6 h, preklapanje 3 h), a parni ceo odjednom. Bira se rešenje sa više isplaniranih vozova, pa sa manjom ocenom.
 
-**Mašinovođa.** Lokomotiva ne kreće, ni reži, dok mašinovođa ne dođe do nje (početak smene + put od OJ po `BRZINA_PUTA_OSOBLJA_KMH`, najviše `MAX_CEKANJE_H`). Redosled: (1) redovni iz najbliže OJ; (2) dežurni i na poziv do 20, 50, 100 km; (3) redovni do 20, 50, 100 km. Prednost ima ko pokriva ceo niz zadataka. Mora da zna seriju i put.
+**Mašinovođa.** Lokomotiva ne kreće, ni reži, dok mašinovođa ne dođe do nje (početak smene + put od OJ po matrici puteva + 10 min, najviše `MAX_CEKANJE_H`). Redosled od v4: svi redovni iz turnusa do 100 km, a tek onda dežurni i na poziv. Na redovnog lokomotiva čeka do `CEKANJE_REDOVNOG_H` (2 h); uz svakog na poziv piše zašto redovni nije mogao. Prednost ima ko pokriva ceo niz zadataka. Mora da zna seriju i put.
 
-- Isti čovek ostaje do kraja smene. Redovni se smenjuje na kraju turnusa, a na drugu lokomotivu prelazi samo kad na svojoj više nema posla, ili ne zna dalje prugu, a na novoj ima bar `MIN_VOZNJA_PRELAZ_H` vožnje. Na lokomotivu sa koje je sišao u istoj smeni se ne vraća.
+- Isti čovek ostaje do kraja smene. Na drugu lokomotivu prelazi samo kad na svojoj više nema posla, ili ne zna dalje prugu, a na novoj ima bar `MIN_VOZNJA_PRELAZ_H` vožnje. Pošto je lokomotivu pred kraj turnusa preuzela naredna smena, sme da odveze još jednu. Na lokomotivu sa koje je sišao u istoj smeni se ne vraća.
+- **Smena redovnih** nije tačno u 07:00 i 19:00. Voz koji u krajnju stanicu stiže najkasnije 60 min posle kraja turnusa vozi ista posada do kraja. Inače je smena u poslednjoj pogodnoj stanici pre toga, najranije `SMENA_NAJRANIJE_MIN` pre kraja turnusa, a mesto se bira prema prevozu. Voz sme da čeka novu posadu do `SMENA_CEKA_POSADU_MIN`. Rad duži od 13 h je upozorenje.
+- **Odmor** (12 h) teče od dolaska u OJ: kraj vožnje + 10 min + put do OJ + 30 min za skretanje. Od toga se računa i najraniji polazak na sledeću smenu.
 - Dežurni i na poziv rade najviše `MAX_RAD_POZIV_H`, pa odmaraju; red od više dana se deli po danima.
 - Smena je samo u stanici (`VrstaMesta = 'stanica'`) i traje `PRIMOPREDAJA_MIN`. Vožnja se tada deli na dva zadatka.
 - Posao koji prelazi kraj smene manje od `PRODUZENJE_SMENE_MAX_MIN` završava ista posada („produžena smena N min“).
@@ -72,15 +77,23 @@ Ručna izmena koja krši pravilo se prikazuje, a ne odbija. Odbija se samo ista 
 - Vozovođa, pomoćnik, pregledač i manevrista se biraju posle; kad ih nema, piše NEDOSTAJE, a voz ostaje u planu.
 - Preračun i svaka ručna izmena prvo spoje vožnju podeljenu zbog posade, pa je dele ponovo. Zadatak koji tada ostane bez mašinovođe je kršenje (ručni i zaključan: upozorenje). Mašinovođa iz tog plana računa se kao da je već krenuo iz OJ, pa ga preračun posle nekoliko minuta ne gubi; isto važi u novom planu za mašinovođe zaključanih i ručnih zadataka.
 
+**Automobili.** Sva GPS vozila osim Cisterne i BG VAGON (njega GPS i ne vraća). Mesto je najbliža stanica; automobil dalje od `AUTO_STANICA_KM`, bez pozicije ili sa pozicijom starijom od `AUTO_GPS_MAX_H` ne koristi se dok korisnik ne upiše mesto. Ko vozi određuje „AUTO“ na formi Osoblje. Automobil je slobodan 10 min pošto poslednji čovek stigne i ostaje tamo gde ga je on ostavio.
+
+**Put automobilom.** Aplikacija ne zove servis za puteve: čita gotovu matricu (`tmpPlanPutAuto`: km i minuti pri ograničenju, između svih parova stanica). Vreme = minuti / `AUTO_FAKTOR_BRZINE` + `AUTO_GUZVA_PCT` + 5 min za polazak i parkiranje, a u špicu radnog dana još `AUTO_GUZVA_SPIC_PCT` za deo kroz Beograd, Novi Sad i Niš. Provera na 67 GPS vožnji bez zadržavanja: stvarno vreme je 1,18 puta duže od vremena pri ograničenju (medijana), što odgovara faktoru 0,85. Kad se doda ili pomeri stanica, matricu treba ponovo izračunati.
+
+**Prevoz osoblja.** Za svakoga: OJ → voz → (druga lokomotiva) → OJ. Načini: automobil koji već ide ili stoji u stanici (do `AUTO_MESTA` ljudi, usput pokupi kolegu uz skretanje do `AUTO_SKRETANJE_MAX_MIN`), naš voz kao putnik (do `LOK_PUTNIKA_MAX`, čekanje do `POVRATAK_CEKANJE_MIN`; usputno stajanje 5 min), kolega iz smene bez drugog posla, i na kraju predlog da ide svojim automobilom, sa povratkom po njega. `TmpPrevoz` umeće putovanja redom na najjeftiniji način, pa menja izbore; računa se i tokom pretrage lokomotiva, tako da mesto smene i izbor čoveka zavise od prevoza. Mašinovođa bez dolaska: voz ne ide. Bez povratka: samo upozorenje.
+
+**Ko nema posao i zašto voz čeka.** Uz svakog mašinovođu bez posla i svaki voz iz „Čeka mašinovođu“ u Problemima piše razlog, a zbirno koliko bi vozova krenulo kad bi otpalo samo znanje, samo raspored smena, samo zauzetost ljudi ili samo prevoz. Računa se sa zatvorima: ako je put zatvoren, gleda se znanje obilaska. Na kraju računa vozovi za koje postoje slobodna lokomotiva i slobodan čovek dopisuju se u plan, pa „slobodan čovek koji može“ treba da bude 0.
+
 **Zatvori.** Telegram sa kolosekom važi po smeru vožnje: zatvoren kolosek kojim voz ide traži obilazak ili kasniji polazak, a zatvoren suprotan dodaje `ZATVOR_KOLOSEKA_DODATAK_MIN` i upozorenje. Desni kolosek je sa desne strane gledano od početka ka kraju pruge, a vozovi redovno idu desnim kolosekom u smeru vožnje (Saobraćajni pravilnik, paragraf.rs). Zato je `DESNI_KOLOSEK_RAST_STACIONAZE` = 1 (korisnik potvrdio 26.12.2026): od početka ka kraju pruge vozi se desnim, a nazad levim. Smer se čita iz rednog broja mesta na pruzi (RB). Na jednokolosečnoj pruzi zatvor važi ceo.
 
 RB raste, a stacionaža opada ili stoji na 11 mesta (26.12.2026): pruga 101 Mala Krsna – odv. skr. 28; 102 Subotica – Subotica teretna; 104 Pančevo glavna – Pančevo varoš; 105 Požega teretna – Požega putnička (ista stacionaža); 106 odv. skr. – Kosovska Mitrovica sever; 116 Beograd ranžirna „A“ – rasputnica T; 132 Kikinda – Banatsko Veliko Selo; 133 odv. skr. 22 Senta – Senta; 139 Šabac – rasputnica 2 Šabac i rasputnica Donja Borina – državna granica; 142 odv. skr. 72 – odv. skr. 73 Kraljevo. Uglavnom stacionaža tu počinje ispočetka jer se kilometar meri od druge pruge. Dva koloseka ima samo Pančevo glavna – Pančevo varoš (19,3 → 18,2 km): po stacionaži bi smer bio obrnut, ali pruga i dalje ide od Beograda ka Vršcu, pa važi RB.
 
 **Električna pod mrežom.** Svaki km dizel lokomotive pod mrežom košta `TEZINA_DIZEL_POD_MREZOM_KM`. Serija 193 je ravnopravna; bez tablice opterećenja ne ide u paru i nosi napomenu.
 
-**Nezavisna provera.** `TmpProvera` posle svakog računa ponovo proverava stroga pravila, bez koda algoritma. Kršenje je u „Problemi“.
+**Nezavisna provera.** `TmpProvera` posle svakog računa ponovo proverava stroga pravila, bez koda algoritma. Kršenje je u „Problemi“. `TmpProveraPrevoza` iz gotovog plana slaže dan svakog automobila i svakog čoveka: broj ljudi i vozač na svakom delu puta, da li je automobil tamo odakle kreće, vreme puta prema matrici, 10 min pre druge lokomotive, da niko nije na dva mesta, putnici u kabini, povratak po svoj automobil, odmor od dolaska u OJ i isključen automobil.
 
-**Ponovljivost.** Isti ulaz daje isti plan. Pretraga se zaustavlja po broju koraka, a ne po satu. Izuzetak je računar na kome račun udari u granicu `RACUN_MAX_S`: tada se vraća najbolje rešenje do tada.
+**Ponovljivost.** Isti ulaz daje isti plan. Pretraga se zaustavlja po broju koraka, a ne po satu. Izuzetak je računar na kome račun udari u granicu `RACUN_MAX_S`: tada se vraća najbolje rešenje do tada. To je redovno za 48 h.
 
 ## 4. Tabele (`planiranje`)
 
@@ -93,6 +106,11 @@ RB raste, a stacionaža opada ili stoji na 11 mesta (26.12.2026): pruga 101 Mala
 | `tmpPlanSpoj` | spojevi bez položenog znanja u verziji: mašinovođa, pruga, od, do, km (OP_952) |
 | `tmpPlanLokIskljucena` | lokomotive isključene iz plana, sa razlogom (OP_952) |
 | `tmpPlanProblem` | neisplanirano, kršenja, upozorenja |
+| `tmpPlanAutomobil` | automobili u verziji: početno mesto, izvor, od kada je slobodan (OP_953) |
+| `tmpPlanVoznja`, `tmpPlanVoznjaStanica`, `tmpPlanVoznjaPutnik` | vožnje automobila, mesta redom sa vozačem i putnici (OP_953) |
+| `tmpPlanPutovanje` | kako svaka osoba stiže, prelazi i vraća se (OP_953) |
+| `tmpPlanAutoPozicija`, `tmpPlanAutoIskljucen` | ručna mesta i isključeni automobili (OP_953) |
+| `tmpPlanPutAuto`, `tmpPlanPutStanica` | matrica puteva i koordinate sa kojima je računata (OP_953) |
 | `tmpPlanLokPozicija` | ručne pozicije lokomotiva |
 | `tmpPlanIzuzetak` | uklonjeni taskovi i izostavljeni poslovi |
 | `tmpPlanVremeVoznje2` | izračunata trajanja i koeficijenti (keš, OP_951) |
@@ -118,7 +136,12 @@ Kolona `Izvor`: `KORISNIK` je zadao korisnik, `PROMPT` je početna vrednost iz z
 | `BRZINA_VOZ_KMH`, `BRZINA_REZI_KMH` | 40, 50 km/h | PROMPT |
 | `MAX_CEKANJE_H`, `USPON_BEZ_PODATKA_PROMIL`, `MIN_DEO_PUTA_KM` | 6 h, 5 ‰, 30 km | CLAUDE |
 | `MANEVRA_MIN`, `MANEVRA_KRUG_KM`, `RASPREMA_OD_H` | 120 min, 30 km, 4 h | CLAUDE |
-| `BRZINA_PUTA_OSOBLJA_KMH`, `MAX_RAD_POZIV_H` | 50 km/h, 12 h | CLAUDE |
+| `BRZINA_PUTA_OSOBLJA_KMH`, `MAX_RAD_POZIV_H` | 50 km/h (od v4 samo kad nema matrice puteva), 12 h | CLAUDE |
+| `CEKANJE_REDOVNOG_H`, `AUTO_MESTA` | 2 h, 5 | KORISNIK |
+| `AUTO_FAKTOR_BRZINE`, `AUTO_GUZVA_PCT`, `AUTO_GUZVA_SPIC_PCT` | 0,85, 10 %, 30 % | PROMPT |
+| `AUTO_SKRETANJE_MAX_MIN`, `AUTO_GPS_MAX_H`, `POVRATAK_CEKANJE_MIN`, `LOK_PUTNIKA_MAX` | 30 min, 24 h, 60 min, 2 | PROMPT |
+| `SMENA_NAJRANIJE_MIN`, `SMENA_CEKA_POSADU_MIN` | 120, 60 min | PROMPT |
+| `AUTO_STANICA_KM` | 5 km | CLAUDE |
 | `TEZINA_REZI`, `TEZINA_KASNJENJE`, `TEZINA_STAJANJE` | 1 po km, 3 po h, 0,2 po h i danu stajanja | CLAUDE |
 | `TEZINA_NEPREVEZEN`, `TEZINA_BEZ_MASINOVODJE` | 1000, 120 | CLAUDE |
 | `PRODUZENJE_SMENE_MAX_MIN`, `SMENA_CEKANJE_MAX_MIN` | 60, 120 min | `PRODUZENJE…` KORISNIK, drugi PROMPT |

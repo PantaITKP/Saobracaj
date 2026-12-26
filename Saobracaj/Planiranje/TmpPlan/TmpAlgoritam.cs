@@ -1362,24 +1362,11 @@ namespace Saobracaj.Planiranje.TmpPlan
         }
 
 
-        // Voz koji bi neka lokomotiva posle svog poslednjeg zadatka mogla da vuče, samo nema ko da vozi na celom putu.
-        private bool CekaMasinovodju(int i, Resenje r, out string razlog, out string opis, out int? lok)
+        // Lokomotive koje bi posle svog poslednjeg zadatka mogle da vuku voz, od najbolje, sa vožnjama do kola i sa kolima.
+        private List<Tuple<double, StanjeLok[], List<Noga>>> Kandidati(int i, Resenje r, DateTime sp)
         {
-            razlog = opis = null;
-            lok = null;
-            DateTime? sp = posada == null || !Moguc(r, i) ? null : Spremno(r, i);
-            if (!sp.HasValue || sp.Value >= kraj) return false;
             var t = new StanjeT { T = celi[i], P = i, Mesta = new List<int> { prevozi[i].OdID.Value, prevozi[i].DoID.Value }, Spreman = sp };
             var moze = new List<Tuple<double, StanjeLok[], List<Noga>>>();
-            Func<StanjeLok[], DateTime, List<Noga>> put = (l, od) =>
-            {
-                var noge = new List<Noga>();
-                StanjeLok b = l.Length > 1 ? l[1] : null;
-                Opcija o = b == null ? Sama(t, l[0]) : Par(t, l[0], b);
-                foreach (StanjeLok q in l) DodajPrilaz(noge, q, t.St, q.T > od ? q.T : od, p.MaxCekanjeH);
-                noge.Add(new Noga { Loks = l.Select(q => q.I).ToArray(), Najranije = sp.Value > od ? sp.Value : od, CekaH = p.MaxCekanjeH, Napravi = q => Voz(l[0], b, t, o, q) });
-                return noge;
-            };
             List<StanjeLok> sve = r.Loks.Where(q => !q.SamoFiksni).Select(x => new StanjeLok { I = x.I, SerijaI = x.SerijaI, Kl = x.Kl, L = x.L, St = x.St, T = r.Posada.Slobodna[x.I], VanStanice = x.VanStanice }).ToList();
             List<StanjeLok[]> izbor = sve.Where(l => Moze(Sama(t, l))).Select(l => new[] { l }).ToList();
             // Pretežak za jednu: dve lokomotive koje su najbliže kolima.
@@ -1390,12 +1377,33 @@ namespace Saobracaj.Planiranje.TmpPlan
             }
             foreach (StanjeLok[] l in izbor)
             {
-                List<Noga> noge = put(l, l[0].T);
+                List<Noga> noge = NogeZa(t, l, l[0].T);
                 List<ZadatakPlana> z = Procena(noge);
                 if (z == null || !Odgovara(z, l)) continue;
-                moze.Add(Tuple.Create((double)z.Where(q => q.Vrsta == VrstaZadatka.Rezi).Sum(q => q.Km) + p.TezinaKasnjenje * (z[z.Count - 1].Polazak - sp.Value).TotalHours, l, noge));
+                moze.Add(Tuple.Create((double)z.Where(q => q.Vrsta == VrstaZadatka.Rezi).Sum(q => q.Km) + p.TezinaKasnjenje * (z[z.Count - 1].Polazak - sp).TotalHours, l, noge));
             }
-            foreach (Tuple<double, StanjeLok[], List<Noga>> x in moze.OrderBy(q => q.Item1).ThenBy(q => q.Item2[0].I).Take(5))
+            return moze.OrderBy(q => q.Item1).ThenBy(q => q.Item2[0].I).Take(5).ToList();
+        }
+
+        private List<Noga> NogeZa(StanjeT t, StanjeLok[] l, DateTime od)
+        {
+            var noge = new List<Noga>();
+            StanjeLok b = l.Length > 1 ? l[1] : null;
+            Opcija o = b == null ? Sama(t, l[0]) : Par(t, l[0], b);
+            foreach (StanjeLok q in l) DodajPrilaz(noge, q, t.St, q.T > od ? q.T : od, p.MaxCekanjeH);
+            noge.Add(new Noga { Loks = l.Select(q => q.I).ToArray(), Najranije = t.Spreman.Value > od ? t.Spreman.Value : od, CekaH = p.MaxCekanjeH, Napravi = q => Voz(l[0], b, t, o, q) });
+            return noge;
+        }
+
+        // Voz koji bi neka lokomotiva posle svog poslednjeg zadatka mogla da vuče, samo nema ko da vozi na celom putu.
+        private bool CekaMasinovodju(int i, Resenje r, out string razlog, out string opis, out int? lok)
+        {
+            razlog = opis = null;
+            lok = null;
+            DateTime? sp = posada == null || !Moguc(r, i) ? null : Spremno(r, i);
+            if (!sp.HasValue || sp.Value >= kraj) return false;
+            var t = new StanjeT { T = celi[i], P = i, Mesta = new List<int> { prevozi[i].OdID.Value, prevozi[i].DoID.Value }, Spreman = sp };
+            foreach (Tuple<double, StanjeLok[], List<Noga>> x in Kandidati(i, r, sp.Value))
             {
                 int st;
                 DateTime kada;
@@ -1408,7 +1416,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 {
                     int st2;
                     DateTime kada2;
-                    List<Noga> kasnije = put(x.Item2, smena);
+                    List<Noga> kasnije = NogeZa(t, x.Item2, smena);
                     string zasto2 = Procena(kasnije) == null ? null : posada.Zasto(kasnije, r.Posada, out st2, out kada2);
                     if (zasto2 != null && zasto2 != zasto) zasto += "; ni u smeni od " + smena.ToString("dd.MM. HH:mm") + ": " + zasto2;
                 }

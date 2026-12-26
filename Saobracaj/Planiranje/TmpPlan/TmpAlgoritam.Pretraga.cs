@@ -484,6 +484,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 naj = Smene(Dekodiraj(naj.G.Kopija()));
                 Prevezi(naj);
             }
+            naj = Dopisi(naj);
             plan.Zadaci = naj.Zadaci.OrderBy(z => z.Polazak).ThenBy(z => z.Dolazak).ThenBy(z => z.OdID).ToList();
             Spoji(plan.Zadaci);
             Dopuni(plan, naj);
@@ -496,6 +497,48 @@ namespace Saobracaj.Planiranje.TmpPlan
             };
             plan.Numerisi();
             return plan;
+        }
+
+        // Vozovi koji čekaju, a na kraju računa za njih postoji slobodna lokomotiva i slobodan čovek: dopisuju se posle poslednjeg zadatka lokomotive.
+        private Resenje Dopisi(Resenje r)
+        {
+            if (posada == null) return r;
+            Osvezi(r);
+            for (bool promena = true; promena;)
+            {
+                promena = false;
+                for (int i = 0; i < prevozi.Count; i++)
+                {
+                    DateTime? spremna = r.Isplaniran[i] || !Moguc(r, i) ? null : Spremno(r, i);
+                    if (!spremna.HasValue || spremna.Value >= kraj) continue;
+                    foreach (Tuple<double, StanjeLok[], List<Noga>> x in Kandidati(i, r, spremna.Value))
+                    {
+                        TmpPosada.Ishod q = posada.Pokrij(x.Item3, r.Posada, null);
+                        if (q == null || !Odgovara(q.Zadaci, x.Item2)) continue;
+                        var n = new Resenje { G = r.G.Kopija(), Zadaci = r.Zadaci.Concat(q.Zadaci).ToList(), Isplaniran = (bool[])r.Isplaniran.Clone(), Loks = r.Loks };
+                        n.Isplaniran[i] = true;
+                        if (posada.Sve(n.Zadaci) == null) continue;
+                        Oceni(n);
+                        if (!Bolje(n, r)) continue;
+                        Osvezi(n);
+                        r = n;
+                        promena = true;
+                        break;
+                    }
+                }
+            }
+            return r;
+        }
+
+        // Gde su lokomotive i ljudi na kraju, iz samih zadataka.
+        private void Osvezi(Resenje r)
+        {
+            r.Posada = posada.Stanje(r.Zadaci);
+            r.Loks = r.Loks.Select(x =>
+            {
+                ZadatakPlana zadnji = r.Zadaci.Where(z => z.Uloga(x.L.ID) != null).OrderBy(z => z.Dolazak).LastOrDefault();
+                return new StanjeLok { I = x.I, SerijaI = x.SerijaI, Kl = x.Kl, L = x.L, SamoFiksni = x.SamoFiksni, St = zadnji == null ? x.L.StanicaID.Value : zadnji.DoID, T = r.Posada.Slobodna[x.I], VanStanice = zadnji == null && x.VanStanice };
+            }).ToList();
         }
 
         // Najbolji raspored među svim redosledima i dodelama lokomotiva: samo za male primere, da se proveri pretraga.

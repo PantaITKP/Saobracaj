@@ -319,6 +319,32 @@ namespace Saobracaj.Planiranje.Tests
             Assert.IsTrue(TmpProvera.Proveri(p, w.U).Any(x => x.Razlog == "redosled grupa"));
         }
 
+        // Nalaz sa pravih podataka (07:00, ID 9436): izbor smena je oslobodio čoveka, a pretraga ga je i dalje vodila kao zauzetog, pa je
+        // voz čekao pored slobodne lokomotive i slobodnog mašinovođe.
+        [TestMethod]
+        public void Voz_ne_ceka_kad_na_kraju_racuna_postoji_slobodan_covek()
+        {
+            Svet w = new Svet().Pruga(1, true, 30, 1, 2, 3, 4).Pruga(2, true, 25, 1, 11);
+            w.Lok(100, Svet.Serija(1, true, 2000), 1); w.Lok(101, Svet.Serija(1, true, 2000), 1);
+            w.Posao(1, 1, 4); w.Posao(2, 1, 3);
+            w.Masinovodja(10, 11); w.Masinovodja(12, 11);
+            TmpPlaner pl = w.Planer();
+            bool vremeIsteklo = false;
+            var a = new TmpAlgoritam(w.U, pl.Mreza, pl.Moc, new TmpLjudi(w.U, pl.Mreza));
+            a.Pocni(() => vremeIsteklo, null, DateTime.Now);
+            Assert.AreEqual(2, a.Najbolje.Broj, "polazni raspored ima oba voza");
+            vremeIsteklo = true;
+            int drugi = TmpSpisak.Poredak(w.U.Prevozi).ToList().FindIndex(x => x.JobID == 2);
+            int lok = a.Najbolje.Zadaci.First(z => z.Poslovi.Any(j => j.JobID == 2)).Lokomotive[0].LokomotivaID;
+            a.Najbolje.Zadaci.RemoveAll(z => z.Uloga(lok) != null);     // zadataka više nema, a stanje posade je ostalo staro
+            a.Najbolje.Isplaniran[drugi] = false;
+            a.Najbolje.Broj = 1;
+            a.Najbolje.G.Izostavljen[drugi] = true;
+            PlanTmp p = a.Zavrsi();
+            Assert.AreEqual(2, p.Mere.Isplanirano, Svet.Opis(p));
+            Assert.AreEqual(2, p.Zadaci.Where(z => z.Vrsta == VrstaZadatka.Prevoz).SelectMany(z => z.Lokomotive).Select(l => l.Vozac).Distinct().Count());
+        }
+
         // ---- pretraga prema potpunoj pretrazi --------------------------------------------------------------------------------
 
         // Mreža od dva kraka i mali broj vozova, lokomotiva i mašinovođa; isto seme daje isti primer.

@@ -1,5 +1,6 @@
 ﻿using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Saobracaj.Planiranje.Modeli;
 using Saobracaj.Planiranje.TmpPlan;
 
 namespace Saobracaj.Planiranje.Tests
@@ -50,6 +51,22 @@ namespace Saobracaj.Planiranje.Tests
             Assert.IsTrue(p.Problemi.Any(x => x.Razlog == RazlogNeisplaniranog.CekaMasinovodju), Svet.Opis(p));
             r.Od = p.Osoblje.Where(m => m.DeSifra == 10).Min(m => m.Od).AddMinutes(30);
             Assert.IsNotNull(TmpNeiskorisceno.Nadji(p, w.U, pl.Mreza, new TmpLjudi(w.U, pl.Mreza)));
+        }
+
+        // Nalaz sa pravih podataka (07:00, ID 9436): put je zatvoren telegramom, a obilazak čovek ne zna; pisalo je „slobodan čovek postoji“.
+        [TestMethod]
+        public void Zbog_zatvora_se_gleda_znanje_obilaska()
+        {
+            Svet w = Mreza().Pruga(3, true, 35, 2, 9, 3);
+            w.U.Kontekst.Telegrami.Add(new TelegramOP { ID = 7, Broj = "7", PrugaID = 1, OdID = 2, DoID = 3, Vrsta = "ZATVOR", Kolosek = "pruga", VaziOd = Svet.Sada.AddHours(-1), VaziDo = Svet.Sada.AddHours(20) });
+            w.Masinovodja(10, 1, bezPruge: 3);
+            PlanTmp p;
+            Neiskorisceno n = Nadji(w, out p);
+            Assert.AreEqual(0, p.Mere.Isplanirano, Svet.Opis(p));
+            VozKojiCeka v = n.Vozovi.Single();
+            Assert.IsFalse(v.Moze, TmpNeiskorisceno.Opis(v));
+            CollectionAssert.AreEqual(new[] { KociVoz.Znanje }, v.Otvara.ToArray());
+            StringAssert.Contains(n.Ljudi.Single().Razlog, "ne zna prugu S2 – S3");
         }
 
         [TestMethod]

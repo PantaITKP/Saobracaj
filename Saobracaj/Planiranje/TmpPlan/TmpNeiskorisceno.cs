@@ -49,7 +49,8 @@ namespace Saobracaj.Planiranje.TmpPlan
             internal int Lok, Od;                       // lokomotiva i gde stoji
             internal DateTime Najranije, Najkasnije;    // polazak lokomotive
             internal int Ljudi = 1;                     // dve lokomotive traže dvoje
-            internal int Minuta { get { return Put.Trajanje.Minuta + (Rezi == null ? 0 : Rezi.Trajanje.Minuta); } }
+            internal DateTime PutOd;                    // najraniji polazak sa kolima, i posle zatvora na putu
+            internal int Minuta { get { return Put.Trajanje.Minuta + (int)(PutOd - Najranije).TotalMinutes; } }
             internal List<DeonicaRute> Deonice { get { return Rezi == null ? Put.Deonice : Rezi.Deonice.Concat(Put.Deonice).ToList(); } }
             
         }
@@ -147,6 +148,14 @@ namespace Saobracaj.Planiranje.TmpPlan
             if (spremna < u.Sada.AddMinutes(u.Parametri.PripremaNaPocetkuMin)) spremna = u.Sada.AddMinutes(u.Parametri.PripremaNaPocetkuMin);
             v.Najranije = spremna.AddMinutes(v.Rezi == null ? 0 : -v.Rezi.Trajanje.Minuta);
             if (v.Najranije < slobodna) v.Najranije = slobodna;
+            // Zatvor na putu: obilazak ili kasniji polazak, kao u pretrazi. Kad ni toga nema, ostaje redovan put.
+            DateTime polazi = v.Najranije;
+            if (v.Rezi != null) { PutVoza q = mreza.UzZatvore(v.Rezi, kl, true, null, null, ref polazi, null); if (q != null) { v.Rezi = q; v.Najranije = polazi; } }
+            v.PutOd = v.Najranije.AddMinutes(v.Rezi == null ? 0 : v.Rezi.Trajanje.Minuta);
+            if (v.PutOd < spremna) v.PutOd = spremna;
+            polazi = v.PutOd;
+            PutVoza sa = mreza.UzZatvore(v.Put, kl, false, p.BrutoT, p.DuzinaM.HasValue ? p.DuzinaM + (lok.Serija.DuzinaM ?? 0) : null, ref polazi, null);
+            if (sa != null) { v.Put = sa; v.PutOd = polazi; if (v.Rezi == null) v.Najranije = polazi; }
             v.Najkasnije = v.Najranije.AddHours(u.Parametri.MaxCekanjeH);
             DateTime granica = u.Kraj.AddMinutes(v.Rezi == null ? 0 : -v.Rezi.Trajanje.Minuta);
             if (v.Najkasnije > granica) v.Najkasnije = granica;
@@ -211,7 +220,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             foreach (PutVoza x in new[] { v.Rezi, v.Put })
             {
                 if (x == null) continue;
-                if (x == v.Put && v.Rezi != null) { DateTime spremna = v.Najranije.AddMinutes(v.Rezi.Trajanje.Minuta); if (t < spremna) t = spremna; }
+                if (x == v.Put && t < v.PutOd) t = v.PutOd;
                 var z = new ZadatakPlana { RB = 100000 + r.Count, Vrsta = x == v.Put ? VrstaZadatka.Prevoz : VrstaZadatka.Rezi, OdID = x.OdID, DoID = x.DoID, Polazak = t, Dolazak = t.AddMinutes(x.Trajanje.Minuta), Deonice = x.Deonice, Km = x.Km, Trajanje = x.Trajanje };
                 z.Lokomotive.Add(new LokNaZadatku { LokomotivaID = v.Lok, Uloga = UlogaLok.Vucna, Vozac = c.Sifra });
                 if (x == v.Put) z.Poslovi.Add(new JobNaZadatku { JobID = v.V.JobID, Grupa = v.V.Grupa });

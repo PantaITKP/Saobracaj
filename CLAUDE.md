@@ -25,7 +25,9 @@ Jezik: srpski, latinica. Kratko i konkretno; tabele „treba / upisano / uzrok�
 
 `frmTmpJobsPlan` (Transport → Planiranje) od `planiranje.tmpJobs` pravi predlog plana lokomotiva i osoblja za 24 h. Piše samo u `planiranje.tmpPlan…` (OP_950); tabele agenta, `OP_*` i `dbo` samo čita (izuzetak `OP_LokomotivaGps`, koju osvežava postojeći `GpsBaza`). Opis, algoritam, tabele i parametri: [TMPJOBS_PLAN.md](Saobracaj/Planiranje/docs/TMPJOBS_PLAN.md). Testovi: `Saobracaj.Planiranje.Tests` (bez baze).
 
-**v3 (26.12.2026, OP_952):** voz je isplaniran samo sa mašinovođom na celom putu; period 6/12/24 h ili ručno do 48 h; račun je šest uporednih lanaca (ALNS za lokomotive + smene), ponovljiv samo dok ga ne prekine `RACUN_MAX_S` – v2/v3 porediti na sačuvanom ulazu, sa većom granicom i bez drugog opterećenja procesora. Smer koloseka je parametar `DESNI_KOLOSEK_RAST_STACIONAZE` (u bazi nema podatka).
+**v3 (26.12.2026, OP_952):** voz je isplaniran samo sa mašinovođom na celom putu; period 6/12/24 h ili ručno do 48 h; račun je šest uporednih lanaca (ALNS za lokomotive + smene), ponovljiv samo dok ga ne prekine `RACUN_MAX_S` – v2/v3 porediti na sačuvanom ulazu, sa većom granicom i bez drugog opterećenja procesora.
+
+**v4 (26.12.2026, OP_953):** plan ima i prevoz osoblja: automobili (GPS), vožnje, povratak, mesto smene; prvo svi redovni do 100 km, pa na poziv. Put automobilom je iz gotove matrice `tmpPlanPutAuto` (alat `Planiranje/Alati/PutAuto`, OpenStreetMap) – aplikacija ne zove servis; nova stanica ili OJ traži nov račun matrice, dotle je „procena“. Odmor teče od dolaska u OJ. Smer koloseka je potvrđen, a određuje ga redni broj mesta na pruzi, ne stacionaža. Višednevni telegram bez „neprekidan“ važi samo u dnevnom prozoru (VaziOd–VaziDo vremena).
 
 ## 2. Model posla (pravila koja važe)
 
