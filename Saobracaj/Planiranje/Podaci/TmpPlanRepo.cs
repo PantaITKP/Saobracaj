@@ -14,13 +14,13 @@ namespace Saobracaj.Planiranje.Podaci
     internal static class TmpPlanRepo
     {
         private const string Izmenjen = "Plan je u međuvremenu izmenjen sa drugog mesta. Učitati ga ponovo iz spiska verzija.";
-        private static readonly string[] Delovi = { "tmpPlanLokomotiva", "tmpPlanZadatak", "tmpPlanZadatakTrasa", "tmpPlanZadatakLok", "tmpPlanZadatakJob", "tmpPlanOsoblje", "tmpPlanProblem" };
+        private static readonly string[] Delovi = { "tmpPlanLokomotiva", "tmpPlanZadatak", "tmpPlanZadatakTrasa", "tmpPlanZadatakLok", "tmpPlanZadatakJob", "tmpPlanOsoblje", "tmpPlanProblem", "tmpPlanSpoj" };
 
         private static string Txt(DataRow r, string k) { return r.IsNull(k) ? null : Convert.ToString(r[k]).Trim(); }
 
         internal static bool ImaTabele()
         {
-            using (SqlConnection c = Db.Open()) return !Db.Table(c, null, "SELECT OBJECT_ID(N'planiranje.tmpPlanVremeVoznje2', N'U') AS a").Rows[0].IsNull("a");
+            using (SqlConnection c = Db.Open()) return !Db.Table(c, null, "SELECT CASE WHEN OBJECT_ID(N'planiranje.tmpPlanVremeVoznje2', N'U') IS NULL THEN NULL ELSE OBJECT_ID(N'planiranje.tmpPlanLokIskljucena', N'U') END AS a").Rows[0].IsNull("a");
         }
 
         // CheckConstraints je obavezan: bez njega upis traži pravo ALTER, koje nalog aplikacije nema.
@@ -56,12 +56,12 @@ namespace Saobracaj.Planiranje.Podaci
         internal static DataTable Verzije()
         {
             using (SqlConnection c = Db.Open())
-                return Db.Table(c, null, "SELECT TOP 200 ID, Verzija, Status, Kreirano, Kreirao, Isplanirano, Poslova FROM planiranje.tmpPlan ORDER BY Verzija DESC");
+                return Db.Table(c, null, "SELECT TOP 200 ID, Verzija, Status, Kreirano, Kreirao, Isplanirano, Poslova, DATEDIFF(minute, PeriodOd, PeriodDo) / 60 AS PeriodH FROM planiranje.tmpPlan ORDER BY Verzija DESC");
         }
 
         // Nov plan dobija sledeću verziju; postojeći nacrt se prepisuje uz proveru RowVer. Potvrđen plan se ne menja.
-        // Izuzeci (uklonjeno, izostavljeno) idu u istu transakciju, da se plan i izuzeci ne raziđu.
-        internal static void Sacuvaj(PlanTmp p, string dogadjaj, IEnumerable<IzuzetakPlana> uneti = null, IEnumerable<IzuzetakPlana> skinuti = null)
+        // Izuzeci (uklonjeno, izostavljeno) idu u istu transakciju, da se plan i izuzeci ne raziđu. Račun prekinut izmenom perioda ili lokomotive (odustani) ne ostavlja verziju.
+        internal static void Sacuvaj(PlanTmp p, string dogadjaj, IEnumerable<IzuzetakPlana> uneti = null, IEnumerable<IzuzetakPlana> skinuti = null, Func<bool> odustani = null)
         {
             using (SqlConnection c = Db.Open())
             using (SqlTransaction tx = c.BeginTransaction())
@@ -71,17 +71,17 @@ namespace Saobracaj.Planiranje.Podaci
                     MerePlana m = p.Mere;
                     object[] mere =
                     {
-                        "@rk", m.ReziKm, "@vk", m.VozKm, "@po", m.Prevoza, "@is", m.Isplanirano, "@ka", (decimal)Math.Round(m.KasnjenjeH, 1), "@bl", m.Lokomotiva, "@ne", m.Nepopunjeno, "@tr", (decimal)Math.Round(m.RacunS, 1), "@k", PlaniranjeDb.Korisnik
+                        "@rk", m.ReziKm, "@vk", m.VozKm, "@po", m.Prevoza, "@is", m.Isplanirano, "@ka", (decimal)Math.Round(m.KasnjenjeH, 1), "@bl", m.Lokomotiva, "@ne", m.Nepopunjeno, "@tr", (decimal)Math.Round(m.RacunS, 1), "@cm", m.CekaMasinovodju, "@sm", m.Smenjivanja, "@k", PlaniranjeDb.Korisnik
                     };
                     int id = p.ID;
                     DataTable t;
                     if (id == 0)
                         t = Db.Table(c, tx, "DECLARE @v int; SELECT @v = ISNULL(MAX(Verzija), 0) + 1 FROM planiranje.tmpPlan WITH (UPDLOCK, HOLDLOCK); " +
-                            "INSERT planiranje.tmpPlan (Verzija, PeriodOd, PeriodDo, DanaUnazad, ReziKm, VozKm, Poslova, Isplanirano, KasnjenjeH, BrojLokomotiva, Nepopunjeno, TrajanjeRacunaS, Kreirao) " +
-                            "VALUES (@v, @od, @do, @du, @rk, @vk, @po, @is, @ka, @bl, @ne, @tr, @k); SELECT ID, Verzija, Kreirao, Kreirano, RowVer FROM planiranje.tmpPlan WHERE ID = SCOPE_IDENTITY();",
+                            "INSERT planiranje.tmpPlan (Verzija, PeriodOd, PeriodDo, DanaUnazad, ReziKm, VozKm, Poslova, Isplanirano, KasnjenjeH, BrojLokomotiva, Nepopunjeno, TrajanjeRacunaS, CekaMasinovodju, Smenjivanja, Kreirao) " +
+                            "VALUES (@v, @od, @do, @du, @rk, @vk, @po, @is, @ka, @bl, @ne, @tr, @cm, @sm, @k); SELECT ID, Verzija, Kreirao, Kreirano, RowVer FROM planiranje.tmpPlan WHERE ID = SCOPE_IDENTITY();",
                             new object[] { "@od", p.Od, "@do", p.Do, "@du", p.DanaUnazad }.Concat(mere).ToArray());
                     else
-                        t = Db.Table(c, tx, "UPDATE planiranje.tmpPlan SET ReziKm = @rk, VozKm = @vk, Poslova = @po, Isplanirano = @is, KasnjenjeH = @ka, BrojLokomotiva = @bl, Nepopunjeno = @ne, TrajanjeRacunaS = @tr, Izmenio = @k, Izmenjeno = GETDATE() " +
+                        t = Db.Table(c, tx, "UPDATE planiranje.tmpPlan SET ReziKm = @rk, VozKm = @vk, Poslova = @po, Isplanirano = @is, KasnjenjeH = @ka, BrojLokomotiva = @bl, Nepopunjeno = @ne, TrajanjeRacunaS = @tr, CekaMasinovodju = @cm, Smenjivanja = @sm, Izmenio = @k, Izmenjeno = GETDATE() " +
                             "WHERE ID = @id AND RowVer = @rv AND Status = N'NACRT'; IF @@ROWCOUNT = 1 SELECT ID, Verzija, Kreirao, Kreirano, RowVer FROM planiranje.tmpPlan WHERE ID = @id;",
                             new object[] { "@id", id, "@rv", p.RowVer }.Concat(mere).ToArray());
                     if (t.Rows.Count == 0) throw new DBConcurrencyException(Izmenjen);
@@ -92,6 +92,7 @@ namespace Saobracaj.Planiranje.Podaci
                     foreach (IzuzetakPlana x in skinuti ?? new IzuzetakPlana[0]) PostaviIzuzetak(c, tx, x, false);
                     foreach (IzuzetakPlana x in uneti ?? new IzuzetakPlana[0]) PostaviIzuzetak(c, tx, x, true);
                     Dogadjaj(c, tx, id, p.ID == 0 ? "NAPRAVLJEN" : "IZMENA", dogadjaj);
+                    if (odustani != null && odustani()) throw new OperationCanceledException();
                     tx.Commit();
                     p.ID = id;
                     p.Verzija = Convert.ToInt32(g["Verzija"]);
@@ -113,7 +114,7 @@ namespace Saobracaj.Planiranje.Podaci
             foreach (LokomotivaPlana l in p.Lokomotive) t.Rows.Add(id, l.ID, l.Broj, l.StanicaID, l.IzvorPozicije, l.VremePozicije, l.KmDoStanice, l.UPlanu, Skrati(l.UPlanu ? l.Upozorenje : l.Razlog, 300), Skrati(l.Napomena, 1000));
             Upisi(c, tx, "tmpPlanLokomotiva", t);
 
-            DataTable z = Tabela("PlanID:i,RB:i,Vrsta,OdID:i,DoID:i,Polazak:t,Dolazak:t,PauzaMin:i,TrajanjeMin:i,Km:d,KmNajkrace:d,ViaID:i,MasaT:d,DozvoljenaMasaT:d,MasaOpis,DuzinaM:d,Ruta,TrajanjeNivo:i,TrajanjeUzoraka:i,TrajanjeIzbaceno:i,TrajanjeOpis,Krajnji:b,Rucno:b,Zakljucan:b,Predlog:b,ManevraOpis,Upozorenje"),
+            DataTable z = Tabela("PlanID:i,RB:i,Vrsta,OdID:i,DoID:i,Polazak:t,Dolazak:t,PauzaMin:i,TrajanjeMin:i,Km:d,KmNajkrace:d,ViaID:i,MasaT:d,DozvoljenaMasaT:d,MasaOpis,DuzinaM:d,Ruta,TrajanjeNivo:i,TrajanjeUzoraka:i,TrajanjeIzbaceno:i,TrajanjeOpis,Krajnji:b,Rucno:b,Zakljucan:b,Predlog:b,ManevraOpis,Upozorenje,ZatvorMin:i,ZatvorOpis"),
                 tr = Tabela("PlanID:i,ZadatakRB:i,RB:i,OdID:i,DoID:i,TrasaID:i,TrasaBroj,Km:d,ZeljeniPolazak:t"), lo = Tabela("PlanID:i,ZadatakRB:i,LokomotivaID:i,Uloga"),
                 po = Tabela("PlanID:i,ZadatakRB:i,JobID:i,Grupa:i,Deo:i,Delova:i,BrojKola:i,Serija,Tovareno:b,BrutoT:d,Otisak");
             foreach (ZadatakPlana x in p.Zadaci)
@@ -121,7 +122,7 @@ namespace Saobracaj.Planiranje.Podaci
                 TrajanjeVoznje v = x.Trajanje;
                 z.Rows.Add(id, x.RB, x.Vrsta, x.OdID, x.DoID, x.Polazak, x.Dolazak, x.PauzaMin, x.TrajanjeMin, x.Km, x.KmNajkrace, x.ViaID, x.MasaT, x.DozvoljenaT, Skrati(x.MasaOpis, 500), x.DuzinaM,
                     x.Deonice.Count == 0 ? null : string.Join(",", x.Deonice.Select(d => d.VezaID)), v == null ? null : (object)v.Nivo, v == null ? null : (object)v.Uzoraka, v == null ? null : (object)v.Izbaceno, v == null ? null : Skrati(v.Opis, 300),
-                    x.Krajnji, x.Rucno, x.Zakljucan, x.Predlog, Skrati(x.ManevraOpis, 300), x.Upozorenja.Count == 0 ? null : Skrati(string.Join("\n", x.Upozorenja), 1000));
+                    x.Krajnji, x.Rucno, x.Zakljucan, x.Predlog, Skrati(x.ManevraOpis, 300), x.Upozorenja.Count == 0 ? null : Skrati(string.Join("\n", x.Upozorenja), 1000), x.ZatvorMin == 0 ? null : (object)x.ZatvorMin, Skrati(x.ZatvorOpis, 500));
                 for (int i = 0; i < x.Delovi.Count; i++) { DeoPuta d = x.Delovi[i]; tr.Rows.Add(id, x.RB, i + 1, d.OdID, d.DoID, d.TrasaID, Skrati(d.TrasaBroj, 50), d.Km, d.ZeljeniPolazak); }
                 foreach (LokNaZadatku l in x.Lokomotive) lo.Rows.Add(id, x.RB, l.LokomotivaID, l.Uloga);
                 foreach (JobNaZadatku j in x.Poslovi) po.Rows.Add(id, x.RB, j.JobID, j.Grupa, j.Deo, j.Delova, j.BrojKola, Skrati(j.Serija, 50), j.Tovareno, j.BrutoT, Skrati(j.Otisak, 400));
@@ -139,6 +140,10 @@ namespace Saobracaj.Planiranje.Podaci
             t = Tabela("PlanID:i,Vrsta,Razlog,JobID:i,Grupa:i,ZadatakRB:i,LokomotivaID:i,Opis");
             foreach (ProblemPlana x in p.Problemi) t.Rows.Add(id, x.Vrsta, Skrati(x.Razlog, 60), x.JobID, x.Grupa, x.ZadatakRB, x.LokomotivaID, Skrati(x.Opis ?? "", 1000));
             Upisi(c, tx, "tmpPlanProblem", t);
+
+            t = Tabela("PlanID:i,ZadatakRB:i,LokomotivaID:i,DeSifra:i,Osoba,PrugaID:i,OdID:i,DoID:i,Km:d");
+            foreach (SpojPlana x in p.Spojevi) t.Rows.Add(id, x.ZadatakRB, x.LokomotivaID, x.DeSifra, Skrati(x.Osoba, 150), x.PrugaID, x.OdID, x.DoID, x.Km);
+            Upisi(c, tx, "tmpPlanSpoj", t);
         }
 
         // Verzija iz baze; serije lokomotiva i deonice rute uzimaju se iz ulaza (šifarnik i mreža).
@@ -157,7 +162,7 @@ namespace Saobracaj.Planiranje.Podaci
                 p.Mere = new MerePlana
                 {
                     ReziKm = PlanRepo.Dec(g, "ReziKm") ?? 0, VozKm = PlanRepo.Dec(g, "VozKm") ?? 0, Prevoza = PlanRepo.Ceo(g, "Poslova") ?? 0, Isplanirano = PlanRepo.Ceo(g, "Isplanirano") ?? 0, KasnjenjeH = (double)(PlanRepo.Dec(g, "KasnjenjeH") ?? 0),
-                    Lokomotiva = PlanRepo.Ceo(g, "BrojLokomotiva") ?? 0, Nepopunjeno = PlanRepo.Ceo(g, "Nepopunjeno") ?? 0, RacunS = (double)(PlanRepo.Dec(g, "TrajanjeRacunaS") ?? 0)
+                    Lokomotiva = PlanRepo.Ceo(g, "BrojLokomotiva") ?? 0, Nepopunjeno = PlanRepo.Ceo(g, "Nepopunjeno") ?? 0, RacunS = (double)(PlanRepo.Dec(g, "TrajanjeRacunaS") ?? 0), CekaMasinovodju = PlanRepo.Ceo(g, "CekaMasinovodju") ?? 0, Smenjivanja = PlanRepo.Ceo(g, "Smenjivanja") ?? 0
                 };
                 foreach (DataRow r in citaj("SELECT * FROM planiranje.tmpPlanLokomotiva WHERE PlanID = @id ORDER BY Broj"))
                 {
@@ -166,7 +171,7 @@ namespace Saobracaj.Planiranje.Podaci
                     p.Lokomotive.Add(new LokomotivaPlana
                     {
                         ID = Convert.ToInt32(r["LokomotivaID"]), Broj = Txt(r, "Broj"), Serija = s == null ? null : s.Serija, Zauzece = s == null ? new List<Interval>() : s.Zauzece, StanicaID = PlanRepo.Ceo(r, "StanicaID"), IzvorPozicije = Txt(r, "IzvorPozicije"),
-                        VremePozicije = PlanRepo.Dat(r, "VremePozicije"), KmDoStanice = PlanRepo.Dec(r, "KmDoStanice"), UPlanu = up, Razlog = up ? null : Txt(r, "Razlog"), Upozorenje = up ? Txt(r, "Razlog") : null, Napomena = Txt(r, "Napomena")
+                        VremePozicije = PlanRepo.Dat(r, "VremePozicije"), KmDoStanice = PlanRepo.Dec(r, "KmDoStanice"), UPlanu = up, Iskljucena = !up && (Txt(r, "Razlog") ?? "").StartsWith(LokomotivaPlana.OznakaIskljucene), Razlog = up ? null : Txt(r, "Razlog"), Upozorenje = up ? Txt(r, "Razlog") : null, Napomena = Txt(r, "Napomena")
                     });
                 }
                 Dictionary<int, VezaMreze> veze = u.Kontekst.Veze.ToDictionary(v => v.ID);
@@ -178,7 +183,8 @@ namespace Saobracaj.Planiranje.Podaci
                         RB = Convert.ToInt32(r["RB"]), Vrsta = Txt(r, "Vrsta"), OdID = Convert.ToInt32(r["OdID"]), DoID = Convert.ToInt32(r["DoID"]), Polazak = Convert.ToDateTime(r["Polazak"]), Dolazak = Convert.ToDateTime(r["Dolazak"]),
                         PauzaMin = Convert.ToInt32(r["PauzaMin"]), Km = Convert.ToDecimal(r["Km"]), KmNajkrace = PlanRepo.Dec(r, "KmNajkrace"), ViaID = PlanRepo.Ceo(r, "ViaID"), MasaT = PlanRepo.Dec(r, "MasaT"), DozvoljenaT = PlanRepo.Dec(r, "DozvoljenaMasaT"),
                         MasaOpis = Txt(r, "MasaOpis"), DuzinaM = PlanRepo.Dec(r, "DuzinaM"), Krajnji = Convert.ToBoolean(r["Krajnji"]), Rucno = Convert.ToBoolean(r["Rucno"]), Zakljucan = Convert.ToBoolean(r["Zakljucan"]),
-                        Predlog = Convert.ToBoolean(r["Predlog"]), ManevraOpis = Txt(r, "ManevraOpis"), Upozorenja = (Txt(r, "Upozorenje") ?? "").Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries).ToList()
+                        Predlog = Convert.ToBoolean(r["Predlog"]), ManevraOpis = Txt(r, "ManevraOpis"), Upozorenja = (Txt(r, "Upozorenje") ?? "").Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries).ToList(),
+                        ZatvorMin = PlanRepo.Ceo(r, "ZatvorMin") ?? 0, ZatvorOpis = Txt(r, "ZatvorOpis")
                     };
                     if (!r.IsNull("TrajanjeNivo")) z.Trajanje = new TrajanjeVoznje { Minuta = Convert.ToInt32(r["TrajanjeMin"]), Nivo = Convert.ToInt32(r["TrajanjeNivo"]), Uzoraka = PlanRepo.Ceo(r, "TrajanjeUzoraka") ?? 0, Izbaceno = PlanRepo.Ceo(r, "TrajanjeIzbaceno") ?? 0, Opis = Txt(r, "TrajanjeOpis") };
                     int gde = z.OdID, rb = 0;
@@ -213,6 +219,8 @@ namespace Saobracaj.Planiranje.Podaci
                     });
                 foreach (DataRow r in citaj("SELECT * FROM planiranje.tmpPlanProblem WHERE PlanID = @id ORDER BY ID"))
                     p.Problemi.Add(new ProblemPlana { Vrsta = Txt(r, "Vrsta"), Razlog = Txt(r, "Razlog"), JobID = PlanRepo.Ceo(r, "JobID"), Grupa = PlanRepo.Ceo(r, "Grupa"), ZadatakRB = PlanRepo.Ceo(r, "ZadatakRB"), LokomotivaID = PlanRepo.Ceo(r, "LokomotivaID"), Opis = Txt(r, "Opis") });
+                foreach (DataRow r in citaj("SELECT * FROM planiranje.tmpPlanSpoj WHERE PlanID = @id ORDER BY ID"))
+                    p.Spojevi.Add(new SpojPlana { ZadatakRB = Convert.ToInt32(r["ZadatakRB"]), LokomotivaID = PlanRepo.Ceo(r, "LokomotivaID"), DeSifra = Convert.ToInt32(r["DeSifra"]), Osoba = Txt(r, "Osoba"), PrugaID = PlanRepo.Ceo(r, "PrugaID"), OdID = Convert.ToInt32(r["OdID"]), DoID = Convert.ToInt32(r["DoID"]), Km = Convert.ToDecimal(r["Km"]) });
                 return p;
             }
         }
@@ -283,6 +291,43 @@ namespace Saobracaj.Planiranje.Podaci
             {
                 Izvrsi(c, tx, "DELETE FROM planiranje.tmpPlanLokPozicija WHERE LokomotivaID = @l", "@l", lok);
                 Dogadjaj(c, tx, null, "POZICIJA", "Lokomotiva " + lok + ": vraćena na GPS");
+                tx.Commit();
+            }
+        }
+
+        // ---------- isključene lokomotive (OP_952) ----------
+
+        internal static void PrimeniIskljucene(UlazPlana u)
+        {
+            using (SqlConnection c = Db.Open())
+                foreach (DataRow r in Db.Table(c, null, "SELECT LokomotivaID, Razlog, Iskljucio, Iskljuceno FROM planiranje.tmpPlanLokIskljucena").Rows)
+                {
+                    LokomotivaPlana l = u.Lokomotive.FirstOrDefault(x => x.ID == Convert.ToInt32(r["LokomotivaID"]));
+                    if (l != null) l.Iskljuci(Txt(r, "Iskljucio"), Convert.ToDateTime(r["Iskljuceno"]), Txt(r, "Razlog"));
+                }
+        }
+
+        // Važi za sve naredne verzije dok je neko ne vrati; u OP_* i dbo se ništa ne menja.
+        internal static string IskljuciLokomotivu(int lok, string oznaka, string razlog)
+        {
+            using (SqlConnection c = Db.Open())
+            using (SqlTransaction tx = c.BeginTransaction())
+            {
+                Izvrsi(c, tx, "UPDATE planiranje.tmpPlanLokIskljucena SET Razlog = @r, Iskljucio = @k, Iskljuceno = GETDATE() WHERE LokomotivaID = @l; IF @@ROWCOUNT = 0 INSERT planiranje.tmpPlanLokIskljucena (LokomotivaID, Razlog, Iskljucio) VALUES (@l, @r, @k);",
+                    "@l", lok, "@r", string.IsNullOrWhiteSpace(razlog) ? null : Skrati(razlog.Trim(), 200), "@k", PlaniranjeDb.Korisnik);
+                Dogadjaj(c, tx, null, "LOK_ISKLJUCENA", "Lokomotiva " + oznaka + " isključena iz plana" + (string.IsNullOrWhiteSpace(razlog) ? "" : ": " + razlog.Trim()));
+                tx.Commit();
+            }
+            return PlaniranjeDb.Korisnik;
+        }
+
+        internal static void VratiLokomotivu(int lok, string oznaka)
+        {
+            using (SqlConnection c = Db.Open())
+            using (SqlTransaction tx = c.BeginTransaction())
+            {
+                Izvrsi(c, tx, "DELETE FROM planiranje.tmpPlanLokIskljucena WHERE LokomotivaID = @l", "@l", lok);
+                Dogadjaj(c, tx, null, "LOK_VRACENA", "Lokomotiva " + oznaka + " vraćena u plan");
                 tx.Commit();
             }
         }

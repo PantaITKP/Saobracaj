@@ -49,6 +49,8 @@ namespace Saobracaj.Planiranje.TmpPlan
             var ids = new[] { n.LokomotivaID, n.DrugaID, n.PreveziSeID }.Where(x => x.HasValue).Select(x => x.Value).ToList();
             if (ids.Distinct().Count() != ids.Count) return IshodIzmene.Odbijeno("Ista lokomotiva je izabrana dva puta.");
             if (ids.Any(x => plan.Lok(x) == null)) return IshodIzmene.Odbijeno("Lokomotiva nije u spisku plana.");
+            LokomotivaPlana van = U.Lokomotive.FirstOrDefault(l => l.Iskljucena && ids.Contains(l.ID));
+            if (van != null) return IshodIzmene.Odbijeno(van.Oznaka + " je isključena iz plana. Prvo je vratiti u plan.");
             LokomotivaPlana bez = ids.Select(plan.Lok).FirstOrDefault(l => !l.StanicaID.HasValue);
             if (bez != null) return IshodIzmene.Odbijeno(bez.Oznaka + " nema poznatu poziciju. Prvo upisati trenutnu stanicu lokomotive.");
             PrevozPosla x0 = n.Prevoz == null ? null : U.Prevozi.FirstOrDefault(q => q.Kljuc == n.Prevoz);
@@ -176,10 +178,12 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal static List<ZadatakPlana> Fiksni(PlanTmp stari, UlazPlana u)
         {
             if (stari == null) return new List<ZadatakPlana>();
-            var lok = new HashSet<int>(u.Lokomotive.Where(l => l.StanicaID.HasValue && l.Serija != null).Select(l => l.ID));
+            // Isključena lokomotiva oslobađa svoje zaključane i ručne zadatke, a poslovi se vraćaju u raspored.
+            var lok = new HashSet<int>(u.Lokomotive.Where(l => l.StanicaID.HasValue && l.Serija != null && !l.Iskljucena).Select(l => l.ID));
+            Func<ZadatakPlana, bool> imaLok = z => z.Lokomotive.All(l => lok.Contains(l.LokomotivaID));
             // Voz može da bude podeljen zbog smene posade, lokomotive ili mase: uz zaključan deo ostaju i ostali, inače kola ne bi stigla do njega.
-            var vozovi = new HashSet<string>(stari.Zadaci.Where(z => z.Fiksan && z.Vrsta == VrstaZadatka.Prevoz && z.Dolazak > u.Sada).SelectMany(z => z.Poslovi).Select(j => j.Kljuc));
-            return stari.Zadaci.Where(z => (z.Fiksan || (z.Vrsta == VrstaZadatka.Prevoz && z.Poslovi.Any(j => vozovi.Contains(j.Kljuc)))) && z.Dolazak > u.Sada && z.Lokomotive.All(l => lok.Contains(l.LokomotivaID))
+            var vozovi = new HashSet<string>(stari.Zadaci.Where(z => z.Fiksan && z.Vrsta == VrstaZadatka.Prevoz && z.Dolazak > u.Sada && imaLok(z)).SelectMany(z => z.Poslovi).Select(j => j.Kljuc));
+            var fiksni = stari.Zadaci.Where(z => (z.Fiksan || (z.Vrsta == VrstaZadatka.Prevoz && z.Poslovi.Any(j => vozovi.Contains(j.Kljuc)))) && z.Dolazak > u.Sada && imaLok(z)
                 && !z.Poslovi.Any(j => u.Izuzeci.Any(x => x.JobID == j.JobID && (x.Grupa == 0 || x.Grupa == j.Grupa) && (x.Vrsta == "POSAO" || (x.Vrsta == "MANEVRA") == (z.Vrsta == VrstaZadatka.Manevra)))))
                 .Select(z =>
                 {
@@ -188,6 +192,9 @@ namespace Saobracaj.Planiranje.TmpPlan
                     k.RucnoOsoblje = stari.Osoblje.Where(o => o.ZadatakRB == z.RB && o.Izvor == IzvorOsobe.Rucno).Select(o => o.Kopija()).ToList();
                     return k;
                 }).ToList();
+            var njihove = new HashSet<int>(fiksni.SelectMany(z => z.Lokomotive).Select(l => l.LokomotivaID));
+            u.VecKrenuli(stari, njihove.Contains);
+            return fiksni;
         }
     }
 }

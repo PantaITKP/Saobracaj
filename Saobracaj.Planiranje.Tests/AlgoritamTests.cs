@@ -297,7 +297,7 @@ namespace Saobracaj.Planiranje.Tests
         {
             Svet w = Mreza();
             w.Lok(100, Svet.Serija(1, true, 2000), 1);
-            w.U.Kontekst.Telegrami.Add(new TelegramOP { ID = 1, Broj = "1", PrugaID = 1, OdID = 2, DoID = 3, Vrsta = "ZATVOR", VaziOd = Svet.Sada.AddHours(-3), VaziDo = Svet.Sada.AddHours(4) });
+            w.U.Kontekst.Telegrami.Add(new TelegramOP { ID = 1, Broj = "1", PrugaID = 1, OdID = 2, DoID = 3, Vrsta = "ZATVOR", Kolosek = "pruga", VaziOd = Svet.Sada.AddHours(-3), VaziDo = Svet.Sada.AddHours(4) });
             w.Posao(1, 1, 4);
             PlanTmp p = w.Plan();
             Uredan(p);

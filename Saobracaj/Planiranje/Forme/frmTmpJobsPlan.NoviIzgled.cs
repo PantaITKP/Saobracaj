@@ -1,8 +1,12 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Data;
 using System.Drawing;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows.Forms;
+using Saobracaj.Planiranje.Podaci;
+using Saobracaj.Planiranje.TmpPlan;
 using Saobracaj.Tema;
 
 namespace Saobracaj.Planiranje.Forme
@@ -12,6 +16,7 @@ namespace Saobracaj.Planiranje.Forme
     {
         private readonly ComboBox cboVerzija = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
         private readonly NumericUpDown numDana = new NumericUpDown { Minimum = 1, Maximum = 120, Value = 15 };
+        private readonly ComboBox cboPeriod = new ComboBox { DropDownStyle = ComboBoxStyle.DropDown };
         private readonly TextBox txtTrazi = new TextBox();
         private readonly Label lblStanje = new Label { Text = "", AutoEllipsis = true };
         private readonly ProgressBar trakaNapretka = new ProgressBar { Visible = false };
@@ -130,11 +135,15 @@ namespace Saobracaj.Planiranje.Forme
             cboVerzija.Width = Theme.Dp(220);
             numDana.Width = Theme.Dp(52);
             txtTrazi.Width = Theme.Dp(130);
+            cboPeriod.Width = Theme.Dp(66);
+            cboPeriod.Items.AddRange(new object[] { "6 h", "12 h", "24 h" });
+            cboPeriod.Text = "24 h";
+            savet.SetToolTip(cboPeriod, "Koliko sati se planira: izabrati ili upisati ceo broj od 1 do 48. Svaka izmena pravi novu verziju plana.");
             savet.SetToolTip(btnNapravi, "Nova verzija plana iz trenutnih poslova; zaključani i ručni taskovi ostaju.");
             savet.SetToolTip(btnPreracunaj, "Isti taskovi, sveži podaci: vremena, osoblje i provere ponovo.");
             savet.SetToolTip(txtTrazi, "ID posla, stanica, serija kola ili lokomotiva");
             FlowLayoutPanel traka = Traka(btnNapravi, btnPreracunaj, btnPonisti, cboVerzija, btnPotvrdi, Dugme("Kopiraj tekst", KopirajTekst), Dugme("Štampa / PDF", Stampaj),
-                new Label { Text = "Poslovi, dana unazad" }, numDana, new Label { Text = "Traži" }, txtTrazi);
+                new Label { Text = "Poslovi, dana unazad" }, numDana, new Label { Text = "Planiraj za" }, cboPeriod, new Label { Text = "Traži" }, txtTrazi);
 
             var stanje = new Panel { Dock = DockStyle.Top, Height = Theme.Dp(30), Padding = new Padding(Theme.Dp(8), Theme.Dp(2), Theme.Dp(8), Theme.Dp(2)) };
             lblStanje.Dock = DockStyle.Fill;
@@ -163,16 +172,108 @@ namespace Saobracaj.Planiranje.Forme
             var kasni = new Timer { Interval = 300 };
             kasni.Tick += (s, e) => { kasni.Stop(); PrikaziTekst(); PrikaziPoslove(); };
             txtTrazi.TextChanged += (s, e) => { kasni.Stop(); kasni.Start(); };
-            Disposed += (s, e) => { prekid = true; kasni.Dispose(); };
+            cboPeriod.TextChanged += (s, e) => { if (!punjenje) { kasniPeriod.Stop(); kasniPeriod.Start(); } };
+            cboPeriod.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; PrimeniPeriod(); } };
+            cboPeriod.SelectionChangeCommitted += (s, e) => BeginInvoke(new Action(PrimeniPeriod));
+            cboPeriod.Leave += (s, e) => { if (kasniPeriod.Enabled) PrimeniPeriod(); if (!Period(cboPeriod.Text).HasValue) PostaviPeriod(periodH); };
+            kasniPeriod.Tick += (s, e) => PrimeniPeriod();
+            kasniLok.Tick += (s, e) => PrimeniPromeneLokomotiva();
+            Disposed += (s, e) => { prekid = odbaci = true; kasni.Dispose(); kasniPeriod.Dispose(); kasniLok.Dispose(); telegramiSat.Dispose(); };
 
             var okvir = new Panel();
             okvir.Controls.Add(tabovi);
+            NapraviTrakuTelegrama();
+            okvir.Controls.Add(trakaTelegrama);
             okvir.Controls.Add(stanje);
             okvir.Controls.Add(traka);
             Load += (s, e) => { var _ = Otvori(); };
             izgled.Zavrsi(okvir, 1500, 900);
             izgled.PrikaziDelove(false, true, 0);
             OsveziDugmad();
+        }
+
+        // ---------- telegrami posle pravljenja plana ----------
+
+        // Provera na 5 minuta samo čita telegrame; plan se ne menja sam.
+        private readonly Timer telegramiSat = new Timer { Interval = 5 * 60 * 1000 };
+        private readonly Panel trakaTelegrama = new Panel { Dock = DockStyle.Top, Visible = false };
+        private readonly Label lblTelegrami = new Label { Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
+        private bool citamTelegrame;
+
+        private void NapraviTrakuTelegrama()
+        {
+            trakaTelegrama.Height = Theme.Dp(34);
+            trakaTelegrama.BackColor = ColorTranslator.FromHtml("#FFF3D6");
+            trakaTelegrama.Padding = new Padding(Theme.Dp(8), Theme.Dp(3), Theme.Dp(8), Theme.Dp(3));
+            lblTelegrami.Font = Theme.Tekstualni(9.5f, true);
+            lblTelegrami.ForeColor = Theme.Tekst;
+            var b = new Button { Text = "Napravi plan", Dock = DockStyle.Right, Width = Theme.Dp(130) };
+            ThemeApplier.StilDugmeta(b, true);
+            b.Click += (s, e) => ZatraziPlan();
+            trakaTelegrama.Controls.Add(lblTelegrami);
+            trakaTelegrama.Controls.Add(b);
+            telegramiSat.Tick += (s, e) => { var _ = ProveriTelegrame(); };
+            telegramiSat.Start();
+        }
+
+        private async Task ProveriTelegrame()
+        {
+            if (citamTelegrame || zauzeto || plan == null || ulaz == null || plan.Do <= DateTime.Now) return;
+            PlanTmp p = plan;
+            UlazPlana u = ulaz;
+            citamTelegrame = true;
+            try
+            {
+                List<TmpProvera.UticajTelegrama> l = await Task.Run(() => TmpProvera.Telegrami(p, u, TmpPlanUlazRepo.Telegrami(p.Od, p.Do.AddDays(1)), DateTime.Now));
+                if (!IsDisposed && plan == p) PrikaziTelegrame(l);
+            }
+            catch (Exception ex) { if (!IsDisposed) savet.SetToolTip(lblStanje, "Telegrami nisu provereni: " + ex.Message); }   // sledeći pokušaj za 5 minuta
+            finally { citamTelegrame = false; }
+        }
+
+        private void PrikaziTelegrame(List<TmpProvera.UticajTelegrama> l)
+        {
+            trakaTelegrama.Visible = l.Count > 0;
+            if (l.Count == 0) return;
+            Func<ZadatakPlana, string> voz = z => LokNaziv(z.Vucna) + " " + z.Polazak.ToString("dd.MM. HH:mm") + " " + Naziv(z.OdID) + " – " + Naziv(z.DoID) + (z.Poslovi.Count == 0 ? " (reži)" : " (ID " + string.Join(", ", z.Poslovi.Select(j => j.JobID).Distinct()) + ")");
+            lblTelegrami.Text = string.Join("  ", l.Select(t => "Telegram " + t.Broj + (t.Povucen ? " više ne važi, a menjao je vozove: " : " utiče na vozove: ") + string.Join(", ", t.Zadaci.Select(voz)) + "."));
+            savet.SetToolTip(lblTelegrami, lblTelegrami.Text.Replace("  ", "\n"));
+        }
+
+        // ---------- period „Planiraj za“ ----------
+
+        // Ručni unos čeka kraj kucanja; Enter i izbor iz liste važe odmah.
+        private readonly Timer kasniPeriod = new Timer { Interval = 1000 };
+        private double periodH = 24;
+
+        private double PeriodH { get { return periodH; } }
+
+        private static double? Period(string tekst)
+        {
+            int h;
+            return int.TryParse((tekst ?? "").Replace("h", "").Trim(), out h) && h >= UlazPlana.NajkraciPeriodH && h <= UlazPlana.NajduziPeriodH ? h : (double?)null;
+        }
+
+        // Prikaz perioda verzije ne pokreće račun; započet unos se ne prepisuje.
+        private void PostaviPeriod(double h)
+        {
+            if (kasniPeriod.Enabled) return;
+            periodH = h;
+            bool bilo = punjenje;
+            punjenje = true;
+            cboPeriod.Text = h.ToString("0") + " h";
+            punjenje = bilo;
+        }
+
+        private void PrimeniPeriod()
+        {
+            kasniPeriod.Stop();
+            if (ulaz == null) return;
+            double? h = Period(cboPeriod.Text);
+            if (!h.HasValue) { lblStanje.Text = "Period je ceo broj sati, od 1 do 48."; return; }
+            if (h.Value == periodH) return;
+            PostaviPeriod(h.Value);
+            ZatraziPlan();
         }
 
         private void NapraviTabPlan()
@@ -183,15 +284,19 @@ namespace Saobracaj.Planiranje.Forme
             Kolona(tabLok, "Vuca", "Vuča", 48);
             Kolona(tabLok, "Stanica", "Stanica", 80, true);
             Kolona(tabLok, "Izvor", "Izvor", 108);
-            Kolona(tabLok, "UPlanu", "U planu", 58);
+            tabLok.Columns.Add(new DataGridViewCheckBoxColumn { Name = "UPlanu", HeaderText = "U planu", Width = Theme.Dp(58), SortMode = DataGridViewColumnSortMode.NotSortable });
             meniLok = new ContextMenuStrip();
             meniLok.Items.Add("Upiši trenutnu stanicu…", null, (s, e) => PostaviPoziciju());
             meniLok.Items.Add("Vrati na GPS", null, (s, e) => VratiNaGps());
             meniLok.Items.Add("Napomena na kraju pasusa…", null, (s, e) => NapomenaLokomotive());
+            meniLok.Items.Add(new ToolStripSeparator());
+            ToolStripItem uPlanu = meniLok.Items.Add("Isključi iz plana…", null, (s, e) => PromeniUPlanu(true));
+            meniLok.Opening += (s, e) => { LokomotivaPlana l = ulaz == null ? null : ulaz.Lokomotive.FirstOrDefault(x => x.ID == izabranaLok); uPlanu.Text = l != null && l.Iskljucena ? "Vrati u plan" : "Isključi iz plana…"; };
             tabLok.ContextMenuStrip = meniLok;
+            tabLok.CellClick += (s, e) => { if (e.RowIndex >= 0 && tabLok.Columns[e.ColumnIndex].Name == "UPlanu") { izabranaLok = (int)tabLok.Rows[e.RowIndex].Tag; BeginInvoke(new Action(() => PromeniUPlanu(false))); } };
             tabLok.CellMouseDown += IzaberiDesnim;
             tabLok.SelectionChanged += (s, e) => { if (!biranje && tabLok.CurrentRow != null && tabLok.CurrentRow.Tag != null) Izaberi(null, (int)tabLok.CurrentRow.Tag, null); };
-            tabLok.CellDoubleClick += (s, e) => { if (e.RowIndex >= 0) PostaviPoziciju(); };
+            tabLok.CellDoubleClick += (s, e) => { if (e.RowIndex >= 0 && tabLok.Columns[e.ColumnIndex].Name != "UPlanu") PostaviPoziciju(); };
 
             Func<string, UredjivacReda> kartica = n => new UredjivacReda(n);
             karticePosla = new[]
@@ -228,6 +333,16 @@ namespace Saobracaj.Planiranje.Forme
             Kolona(tabPoslovi, "Stoji", "Stoji", 70);
             Kolona(tabPoslovi, "Stanje", "Stanje", 116);
             tabPoslovi.CellMouseDown += IzaberiDesnim;
+            // Naslov grupe ide preko celog reda, jer u jednu kolonu ne staje.
+            tabPoslovi.RowPostPaint += (s, e) =>
+            {
+                DataGridViewRow r = tabPoslovi.Rows[e.RowIndex];
+                if (r.Tag != null) return;
+                var ceo = new Rectangle(0, e.RowBounds.Top, tabPoslovi.DisplayRectangle.Width, e.RowBounds.Height - 1);
+                using (var b = new SolidBrush(Theme.Pozadina2)) e.Graphics.FillRectangle(b, ceo);
+                ceo.X = Theme.Dp(10);
+                TextRenderer.DrawText(e.Graphics, Convert.ToString(r.Cells["Relacija"].Value), r.DefaultCellStyle.Font, ceo, Theme.Tekst, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            };
             tabPoslovi.CellClick += (s, e) => { if (e.RowIndex >= 0 && e.ColumnIndex == 0) Razvij(tabPoslovi.Rows[e.RowIndex].Tag as RedPosla); };
             tabPoslovi.CellDoubleClick += (s, e) =>
             {

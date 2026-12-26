@@ -252,7 +252,7 @@ namespace Saobracaj.Planiranje.Forme
             await Radi("Čuvanje pozicije i preračun…", () =>
             {
                 upis();
-                Ucitano r = Citaj(dana, false, 0);
+                Ucitano r = Citaj(dana, false, 0, stari == null ? (double?)null : stari.PeriodH);
                 if (!menja) { r.Plan = stari; return r; }
                 r.Plan = stari.Kopija();
                 int i = r.Plan.Lokomotive.FindIndex(x => x.ID == l.ID);
@@ -272,6 +272,58 @@ namespace Saobracaj.Planiranje.Forme
                 if (menja) Zapamti(stari, opis, null);
                 Prikazi(r.Plan);
             });
+        }
+
+        // ---------- isključivanje lokomotive iz plana ----------
+
+        // Lokomotive promenjene u poslednje 2 s i kakve su bile pre toga: više izmena zaredom pokreće jedan račun.
+        private readonly Dictionary<int, bool> promenjeneLok = new Dictionary<int, bool>();
+        private readonly Timer kasniLok = new Timer { Interval = 2000 };
+
+        private void PromeniUPlanu(bool saRazlogom)
+        {
+            LokomotivaPlana l = ulaz == null || !izabranaLok.HasValue ? null : ulaz.Lokomotive.FirstOrDefault(x => x.ID == izabranaLok.Value);
+            if (l == null) { EkranOP.Poruka(this, "Izabrati lokomotivu u spisku."); return; }
+            if (!l.Iskljucena && !l.UPlanu && !saRazlogom) { EkranOP.Poruka(this, l.Oznaka + " nije u planu: " + l.Razlog + "."); return; }
+            string razlog = null;
+            if (!l.Iskljucena)
+            {
+                List<ZadatakPlana> vezani = plan == null ? new List<ZadatakPlana>() : plan.ZaLok(l.ID).Where(z => z.Fiksan && z.Dolazak > DateTime.Now).ToList();
+                if (vezani.Count > 0 && !EkranOP.Potvrdi(this, l.Oznaka + " ima zaključane ili ručne taskove:\n\n" + string.Join("\n", vezani.Take(15).Select(z => "• " + OpisKratko(z) + ", " + z.Polazak.ToString("dd.MM. HH:mm") + (z.Zakljucan ? " (zaključan)" : " (ručni)")))
+                    + (vezani.Count > 15 ? "\n… i još " + (vezani.Count - 15) : "") + "\n\nU novoj verziji se oslobađaju, a poslovi se vraćaju u raspored. Isključiti lokomotivu?")) return;
+                if (saRazlogom)
+                    using (var d = new MaliDijalog("Isključi " + l.Oznaka + " iz plana"))
+                    {
+                        TextBox t = d.Tekst("Razlog (nije obavezan)");
+                        t.MaxLength = 200;
+                        if (!d.Prikazi(this)) return;
+                        razlog = t.Text;
+                    }
+            }
+            kasniLok.Stop();
+            bool iskljuci = !l.Iskljucena;
+            string ko = null;
+            if (!EkranOP.Izvrsi(this, () => { if (iskljuci) ko = TmpPlanRepo.IskljuciLokomotivu(l.ID, l.Oznaka, razlog); else TmpPlanRepo.VratiLokomotivu(l.ID, l.Oznaka); })) { if (promenjeneLok.Count > 0) kasniLok.Start(); return; }
+            if (!promenjeneLok.ContainsKey(l.ID)) promenjeneLok[l.ID] = !iskljuci;
+            if (iskljuci) l.Iskljuci(ko, DateTime.Now, razlog);
+            else { l.Iskljucena = false; l.UPlanu = true; l.Razlog = null; }
+            // Verzija koja je u izradi pokazuje oznaku i kad nema novog računa; potvrđena se ne menja.
+            LokomotivaPlana up = plan == null || plan.Potvrdjen ? null : plan.Lok(l.ID);
+            if (up != null && !plan.ZaLok(l.ID).Any(z => !z.Stajanje)) { up.Iskljucena = l.Iskljucena; up.UPlanu = l.UPlanu; up.Razlog = l.Razlog; }
+            PrikaziLokomotive();
+            PrikaziTekst();
+            lblStanje.Text = l.Oznaka + (iskljuci ? " je isključena iz plana." : " je vraćena u plan.");
+            kasniLok.Start();
+        }
+
+        // Nov račun treba kad isključena lokomotiva ima zadatke ili kad je lokomotiva vraćena; isključenje i vraćanje u istom potezu ne menja ništa.
+        private void PrimeniPromeneLokomotiva()
+        {
+            kasniLok.Stop();
+            List<LokomotivaPlana> l = promenjeneLok.Where(x => ulaz != null && ulaz.Lokomotive.Any(q => q.ID == x.Key && q.Iskljucena != x.Value)).Select(x => ulaz.Lokomotive.First(q => q.ID == x.Key)).ToList();
+            promenjeneLok.Clear();
+            if (l.Count == 0 || (plan == null && !racun)) return;
+            if (racun || l.Any(x => !x.Iskljucena || plan.ZaLok(x.ID).Any(z => !z.Stajanje))) ZatraziPlan();
         }
 
         // ---------- CIM poslovi ----------

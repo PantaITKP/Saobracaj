@@ -54,6 +54,14 @@ namespace Saobracaj.Planiranje.TmpPlan
                     foreach (LokomotivaPlana x in plan.Lokomotive.Where(q => !uzete.Contains(q.ID) && q.StanicaID == lok.StanicaID && Redosled(q) == kljuc).OrderBy(q => q.Oznaka, StringComparer.Ordinal).ToList()) { grupa.Add(x); uzete.Add(x.ID); }
                 l.Add(Pasus(grupa));
             }
+            List<LokomotivaPlana> van = plan.Lokomotive.Where(x => x.Iskljucena && !uzete.Contains(x.ID)).OrderBy(x => x.Oznaka, StringComparer.Ordinal).ToList();
+            if (van.Count > 0)
+            {
+                var p = new PasusPlana { Lokomotive = van.Select(x => x.ID).ToList() };
+                Dodaj(p, "Isključene iz plana – ", null);
+                Dodaj(p, string.Join("; ", van.Select(x => x.Oznaka + " (" + x.Razlog.Substring(LokomotivaPlana.OznakaIskljucene.Length) + ")")) + ".", null);
+                l.Add(p);
+            }
             return l;
         }
 
@@ -73,23 +81,23 @@ namespace Saobracaj.Planiranje.TmpPlan
             Dodaj(p, string.Join("/", grupa.Select(x => x.Oznaka)) + " – ", null);
             List<ZadatakPlana> z = plan.ZaLok(lok.ID).Where(x => x.Vrsta != VrstaZadatka.Cekanje && x.Vrsta != VrstaZadatka.Pauza).ToList();
             if (z.Count == 0) Dodaj(p, lok.StanicaID.HasValue ? "bez zadatka, u st. " + naziv(lok.StanicaID.Value) + "." : "bez zadatka, pozicija nije poznata.", null);
+            // Pasus počinje mašinovođom koji dolazi na lokomotivu.
+            foreach (ZadatakPlana x in z) foreach (string s in Masinovodje(grupa, x, true)) Dodaj(p, (p.Komadi.Count == 1 ? "" : " ") + s, x.RB);
             for (int i = 0; i < z.Count; i++)
             {
                 ZadatakPlana x = z[i];
-                bool prvi = p.Komadi.Count == 1;
                 foreach (string s in Masinovodje(grupa, x, false, true)) Dodaj(p, (p.Komadi.Count == 1 ? "" : " ") + s, x.RB);
-                prvi = p.Komadi.Count == 1;
+                bool prvi = p.Komadi.Count == 1;
                 var t = new StringBuilder();
-                if (x.Voznja) t.Append(Voznja(grupa, x, i == 0 ? null : z.Take(i).LastOrDefault(q => q.Vrsta == VrstaZadatka.Prevoz), i == 0));
+                if (x.Voznja) t.Append(Voznja(grupa, x, i == 0 ? null : z.Take(i).LastOrDefault(q => q.Vrsta == VrstaZadatka.Prevoz), prvi));
                 else if (x.Vrsta == VrstaZadatka.Manevra) t.Append((prvi ? "u" : "U") + " st. " + naziv(x.OdID) + Radi(x));
                 else t.Append((prvi ? "raspremljena" : "Raspremljena") + " u st. " + naziv(x.OdID) + DoKada(x, i + 1 < z.Count));
                 bool upozorenje = x.Upozorenja.Count > 0;
                 // Rad ili rasprema u stanici u koju lokomotiva upravo stiže idu u istu rečenicu.
-                List<string> smenePosle = Masinovodje(grupa, x, false, false), prviLjudi = Masinovodje(grupa, x, true);
+                List<string> smenePosle = Masinovodje(grupa, x, false, false);
                 while (i + 1 < z.Count && !z[i + 1].Voznja && z[i + 1].OdID == x.DoID && smenePosle.Count == 0 && Masinovodje(grupa, z[i + 1], false).Count == 0 && !(x.Vrsta == VrstaZadatka.Rasprema))
                 {
                     ZadatakPlana n = z[++i];
-                    prviLjudi.AddRange(Masinovodje(grupa, n, true));
                     string veza = x.Voznja ? " gde " : " i nakon toga ";
                     if (n.Vrsta == VrstaZadatka.Manevra) t.Append(veza + (x.Voznja ? "će " + (n.ManevraOpis != null && n.ManevraOpis.StartsWith("po potrebi") ? "po potrebi " : "") + "da radi " + BezPotrebe(n.ManevraOpis) : "radi " + n.ManevraOpis) + Trajanje(n));
                     else t.Append(veza + "se rasprema" + DoKada(n, i + 1 < z.Count));
@@ -98,7 +106,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 }
                 t.Append(".");
                 Dodaj(p, (prvi ? "" : " ") + t, z[i].Voznja || !z[i].Stajanje ? z[i].RB : x.RB, upozorenje);
-                foreach (string s in prviLjudi.Concat(smenePosle)) Dodaj(p, " " + s, z[i].RB);
+                foreach (string s in smenePosle) Dodaj(p, " " + s, z[i].RB);
             }
             string nap = string.Join(" ", grupa.Select(x => (x.Napomena ?? "").Trim()).Where(x => x.Length > 0).Distinct());
             if (nap.Length > 0) Dodaj(p, " " + nap, null);
@@ -127,7 +135,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             int lok = grupa[0].ID;
             var njene = new HashSet<int>(grupa.Select(g => g.ID));
             string iz = prvi ? "" : "Iz " + genitiv(x.OdID);
-            string kraj = " do " + genitiv(x.DoID) + (x.ViaID.HasValue ? " (Via " + naziv(x.ViaID.Value) + ")" : "") + Trajanje(x);
+            string kraj = " do " + genitiv(x.DoID) + (x.ViaID.HasValue ? " (Via " + naziv(x.ViaID.Value) + ")" : "") + Trajanje(x) + (x.ZatvorOpis == null ? "" : ", " + x.ZatvorOpis.Replace("; ", ", ")) + BezPolozenog(njene, x);
             if (x.Vrsta == VrstaZadatka.Rezi) return (prvi ? "" : iz + " ") + "ide reži" + kraj;
             if (x.Uloga(lok) == UlogaLok.PreveziSe)
             {
@@ -138,6 +146,12 @@ namespace Saobracaj.Planiranje.TmpPlan
             string sa = string.Join(" i ", x.Vucne.Where(l => !njene.Contains(l)).Select(Lok));
             string nosi = string.Join("", x.Lokomotive.Where(l => l.Uloga == UlogaLok.PreveziSe).Select(l => " + " + Lok(l.LokomotivaID)));
             return (prvi ? "" : iz + (carina ? ", nakon završetka carinskih formalnosti" : "") + " ") + (sa.Length > 0 ? "zajedno sa " + sa + " " : "") + "prevlači " + OpisKola(x.Poslovi) + nosi + kraj;
+        }
+
+        private string BezPolozenog(HashSet<int> njene, ZadatakPlana x)
+        {
+            var s = plan.Spojevi.Where(q => q.ZadatakRB == x.RB && q.LokomotivaID.HasValue && njene.Contains(q.LokomotivaID.Value)).ToList();
+            return !o.Osoblje || s.Count == 0 ? "" : ", " + TmpDopuna.OpisSpojeva(s, naziv);
         }
 
         // „18 Ea tov. (ID 1584)“; dva posla „x Ua praz. (ID 1571/1591)“; deo voza „(ID 1584, deo 1/2)“.
@@ -196,7 +210,7 @@ namespace Saobracaj.Planiranje.TmpPlan
         // Posle dužeg stajanja prethodni čovek je već otišao, pa to više nije primopredaja.
         private const int PauzaIzmedjuPosada = 60;
 
-        // Mašinovođa na delu puta koji počinje ovim zadatkom: prvi na početku plana nije smena, kao ni dolazak posle praznog mesta.
+        // Mašinovođa na delu puta koji počinje ovim zadatkom: prvi u planu dolazi na lokomotivu i nije smena, kao ni dolazak posle praznog mesta.
         private List<string> Masinovodje(List<LokomotivaPlana> grupa, ZadatakPlana z, bool prvi, bool? naPocetku = null)
         {
             var l = new List<string>();
@@ -208,7 +222,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 {
                     MestoOsoblja m = n.M;
                     string ko = m.Nedostaje ? null : m.Osoba + " (" + Zagrada(m, n.Produzeno) + ")", mesto = "U st. " + naziv(m.StanicaOdID) + " " + UVreme(m.Od) + na + " ";
-                    if (n.Pre == null) l.Add(m.Nedostaje ? Fali + na + " od " + Dan(m.Od) + m.Od.ToString("HH:mm") + "." : "Mašinovođa" + na + " od " + Dan(m.Od) + m.Od.ToString("HH:mm") + ": " + ko + ".");
+                    if (n.Pre == null) l.Add(m.Nedostaje ? Fali + na + " od " + Dan(m.Od) + m.Od.ToString("HH:mm") + "." : "Na lok." + (grupa.Count > 1 ? " " + g.OznakaTekst : "") + " dolazi " + ko + " u st. " + naziv(m.StanicaOdID) + " " + UVreme(m.Od) + ".");
                     else if (n.Pre.Nedostaje || !m.MenjaRB.HasValue || (m.Od - n.Pre.Do).TotalMinutes > PauzaIzmedjuPosada) l.Add(mesto + (m.Nedostaje ? Fali : "preuzima mašinovođa " + ko) + ".");
                     else l.Add(mesto + "smena osoblja: silazi " + n.Pre.Osoba + ", " + (m.Nedostaje ? Fali : "preuzima " + ko) + ".");
                 }

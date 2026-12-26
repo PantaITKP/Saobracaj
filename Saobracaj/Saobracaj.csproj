@@ -2317,6 +2317,7 @@
     <Compile Include="Planiranje\Podaci\TmpPlanRepo.cs" />
     <Compile Include="Planiranje\Podaci\TmpPlanUlazRepo.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpAlgoritam.cs" />
+    <Compile Include="Planiranje\TmpPlan\TmpAlgoritam.Pretraga.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpDopuna.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpGenitiv.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpIzmene.cs" />
@@ -2325,10 +2326,14 @@
     <Compile Include="Planiranje\TmpPlan\TmpOsoblje.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpPlaner.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpPomeranje.cs" />
+    <Compile Include="Planiranje\TmpPlan\TmpPosada.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpPoslovi.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpProvera.cs" />
+    <Compile Include="Planiranje\TmpPlan\TmpSmene.cs" />
+    <Compile Include="Planiranje\TmpPlan\TmpZnanje.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpTekst.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpTrajanja.cs" />
+    <Compile Include="Planiranje\TmpPlan\TmpZatvori.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpVucnaMoc.cs" />
     <Compile Include="Planiranje\Podaci\TmpNajavaRepo.cs" />
     <Compile Include="Planiranje\Pravila\Turnusi.cs" />
@@ -2749,15 +2754,19 @@
     </Compile>
     <Compile Include="Planiranje\Forme\frmTmpJobsPlan.Grafika.cs">
       <DependentUpon>frmTmpJobsPlan.cs</DependentUpon>
+      <SubType>Form</SubType>
     </Compile>
     <Compile Include="Planiranje\Forme\frmTmpJobsPlan.Izmene.cs">
       <DependentUpon>frmTmpJobsPlan.cs</DependentUpon>
+      <SubType>Form</SubType>
     </Compile>
     <Compile Include="Planiranje\Forme\frmTmpJobsPlan.NoviIzgled.cs">
       <DependentUpon>frmTmpJobsPlan.cs</DependentUpon>
+      <SubType>Form</SubType>
     </Compile>
     <Compile Include="Planiranje\Forme\frmTmpJobsPlan.Prikaz.cs">
       <DependentUpon>frmTmpJobsPlan.cs</DependentUpon>
+      <SubType>Form</SubType>
     </Compile>
     <Compile Include="Planiranje\Forme\frmTmpJobs.cs">
       <SubType>Form</SubType>

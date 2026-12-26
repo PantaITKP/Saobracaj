@@ -16,6 +16,9 @@ namespace Saobracaj.Planiranje.Podaci
     // Upisuje se jedino u tmpPlanVremeVoznje2 i tmpPlanNazivStanice (keš). GPS servis pri čitanju sam osvežava OP_LokomotivaGps, kao i na ostalim ekranima.
     internal static class TmpPlanUlazRepo
     {
+        // Najduži period (2 dana) i vožnja, smena i odmor posle njega.
+        private const int DanaUnapred = 5;
+
         private static string Txt(DataRow r, string k)
         {
             return r.IsNull(k) ? null : Convert.ToString(r[k]).Trim();
@@ -28,14 +31,15 @@ namespace Saobracaj.Planiranje.Podaci
             return p;
         }
 
-        internal static UlazPlana Ucitaj(DateTime sada, int? danaUnazad = null, Action<int, string> napredak = null, Func<List<PozicijaLokomotive>> citajGps = null)
+        // Sve se čita za najduži period (48 h) i vožnju posle njega; koliko se zaista planira bira UlazPlana.PostaviPeriod.
+        internal static UlazPlana Ucitaj(DateTime sada, int? danaUnazad = null, Action<int, string> napredak = null, Func<List<PozicijaLokomotive>> citajGps = null, double? sati = null)
         {
             Action<int, string> javi = napredak ?? ((n, s) => { });
             var u = new UlazPlana { Sada = new DateTime(sada.Year, sada.Month, sada.Day, sada.Hour, sada.Minute, 0) };
             // GPS servis i turnusi su spori, pa se čitaju uporedo sa ostalim.
             Task<List<PozicijaLokomotive>> gps = Task.Run(citajGps ?? GpsLokomotive.Ucitaj);
             javi(1, "Mreža i šifarnici…");
-            u.Kontekst = PlanRepo.Ucitaj(u.Sada.Date.AddDays(-1), u.Sada.Date.AddDays(2));
+            u.Kontekst = PlanRepo.Ucitaj(u.Sada.Date.AddDays(-1), u.Sada.Date.AddDays(DanaUnapred));
             Task<OsobljeUlaz> osoblje = Task.Run(() => Osoblje(u));
             Task<List<TrasaZaRutu>> trase = Task.Run(() => TraseRepo.IzRedaVoznje(u.Sada.Date));
             using (SqlConnection c = Db.Open())
@@ -45,7 +49,8 @@ namespace Saobracaj.Planiranje.Podaci
                 foreach (DataRow r in Db.Table(c, null, "SELECT ID FROM planiranje.OP_Stanice WHERE VrstaMesta IN (N'stanica', N'ukrsnica', N'STO')").Rows) u.MestaZaStajanje.Add(Convert.ToInt32(r["ID"]));
                 foreach (DataRow r in Db.Table(c, null, "SELECT ID FROM planiranje.OP_Stanice WHERE VrstaMesta = N'stanica'").Rows) u.MestaSmene.Add(Convert.ToInt32(r["ID"]));
                 javi(3, "Poslovi…");
-                u.Prevozi = TmpPoslovi.Prevozi(Poslovi(c, u.Sada.AddDays(-dana), u.Kraj), u.Sada);
+                u.PoslednjihDana = dana;
+                u.Poslovi = Poslovi(c, u.Sada.AddDays(-dana), u.Sada.AddHours(UlazPlana.NajduziPeriodH));
                 foreach (DataRow r in Db.Table(c, null, "SELECT Vrsta, JobID, Grupa FROM planiranje.tmpPlanIzuzetak WHERE Aktivan = 1").Rows)
                     u.Izuzeci.Add(new IzuzetakPlana { Vrsta = Txt(r, "Vrsta"), JobID = Convert.ToInt32(r["JobID"]), Grupa = Convert.ToInt32(r["Grupa"]) });
                 javi(4, "Lokomotive…");
@@ -58,7 +63,25 @@ namespace Saobracaj.Planiranje.Podaci
             u.Osoblje = osoblje.GetAwaiter().GetResult();
             javi(8, "GPS pozicije…");
             Pozicije(u, () => gps.GetAwaiter().GetResult());
+            u.PostaviPeriod(sati ?? u.Parametri.HorizontH);
+            TmpPlanRepo.PrimeniIskljucene(u);
             return u;
+        }
+
+        // Samo telegrami, za proveru na otvorenoj formi; isti izbor kao u PlanRepo.
+        internal static List<TelegramOP> Telegrami(DateTime od, DateTime doV)
+        {
+            const string sql = "SELECT t.TelegramID, t.BrojTelegrama, t.Vrsta, t.Kolosek, t.VaziOd, t.VaziDo, t.TrajeOd, t.TrajeDo, t.Napomena, " +
+                "(SELECT TOP 1 p.ID FROM planiranje.OP_Pruga p JOIN planiranje.OP_RegistarVerzija v ON v.ID = p.RegistarVerzijaID WHERE p.IzvorniID = t.IzvornaPrugaID AND v.Status = N'VAZECA' ORDER BY p.ID) AS PrugaID, " +
+                "(SELECT TOP 1 COALESCE(s.DuplikatOd, s.ID) FROM planiranje.OP_Stanice s WHERE s.IzvorniID = t.IzvornaStanicaOdID ORDER BY s.ID) AS OdID, " +
+                "(SELECT TOP 1 COALESCE(s.DuplikatOd, s.ID) FROM planiranje.OP_Stanice s WHERE s.IzvorniID = t.IzvornaStanicaDoID ORDER BY s.ID) AS DoID " +
+                "FROM planiranje.OP_vTelegram t WHERE t.Aktivan = 1 AND t.VaziOd <= @do AND (t.VaziDo IS NULL OR t.VaziDo >= @od)";
+            using (SqlConnection c = Db.Open())
+                return Db.Table(c, null, sql, "@od", od, "@do", doV).Rows.Cast<DataRow>().Select(r => new TelegramOP
+                {
+                    ID = Convert.ToInt32(r["TelegramID"]), Broj = Txt(r, "BrojTelegrama"), PrugaID = PlanRepo.Ceo(r, "PrugaID"), OdID = PlanRepo.Ceo(r, "OdID"), DoID = PlanRepo.Ceo(r, "DoID"), Vrsta = Txt(r, "Vrsta"), Kolosek = Txt(r, "Kolosek"),
+                    VaziOd = Convert.ToDateTime(r["VaziOd"]), VaziDo = PlanRepo.Dat(r, "VaziDo"), TrajeOd = r.IsNull("TrajeOd") ? (TimeSpan?)null : (TimeSpan)r["TrajeOd"], TrajeDo = r.IsNull("TrajeDo") ? (TimeSpan?)null : (TimeSpan)r["TrajeDo"], Napomena = Txt(r, "Napomena")
+                }).ToList();
         }
 
         // ---------- poslovi ----------
@@ -141,9 +164,8 @@ namespace Saobracaj.Planiranje.Podaci
                 else if (s == null) Van(x, "nije upisana serija");
                 else if (s.BezMasinovodje) Van(x, "nijedan aktivni mašinovođa ne zna seriju " + s.Oznaka);
                 // Servis i namenska zauzetost; OP_Posao i OP_Task su test podaci.
-                foreach (ZauzetostLok z in u.Kontekst.Kalendar.Where(q => q.LokomotivaID == o.ID && !q.PosaoID.HasValue && q.Do > u.Sada && q.Od < u.Kraj.AddDays(1)))
+                foreach (ZauzetostLok z in u.Kontekst.Kalendar.Where(q => q.LokomotivaID == o.ID && !q.PosaoID.HasValue && q.Do > u.Sada && q.Od < u.Sada.AddDays(DanaUnapred)))
                     x.Zauzece.Add(new Interval { Od = z.Od, Do = z.Do, Opis = ((z.Vrsta ?? "").ToLower().Replace('_', ' ') + " " + (z.Projekat ?? z.Napomena ?? "")).Trim() });
-                if (x.UPlanu && x.Zauzece.Any(z => z.Od <= u.Sada && z.Do >= u.Kraj)) Van(x, "zauzeta ceo period: " + x.Zauzece[0].Opis);
                 l.Add(x);
             }
             return l;
@@ -241,7 +263,7 @@ namespace Saobracaj.Planiranje.Podaci
         {
             using (SqlConnection c = Db.Open())
             {
-                List<VremeVoznje> l = ponovo ? new List<VremeVoznje>() : IzKesa(c, u.Sada.Date);
+                List<VremeVoznje> l = ponovo ? new List<VremeVoznje>() : IzKesa(c, u.Sada.Date < DateTime.Today ? u.Sada.Date : DateTime.Today);
                 if (l.Count > 0) return l;
                 var mreza = new TmpMreza(u.Kontekst, new List<TrasaZaRutu>(), new List<VremeVoznje>(), u.Parametri);
                 l = TmpTrajanja.Izracunaj(Istorija(c), u.Parametri, (a, b) => mreza.Km(a, b), u.Kontekst, u.Sada, mreza.Racunato);
@@ -263,7 +285,7 @@ namespace Saobracaj.Planiranje.Podaci
 
         private static OsobljeUlaz Osoblje(UlazPlana u)
         {
-            DateTime od = u.Sada.Date.AddDays(-1), doV = u.Sada.Date.AddDays(4);
+            DateTime od = u.Sada.Date.AddDays(-1), doV = u.Sada.Date.AddDays(DanaUnapred);
             var o = new OsobljeUlaz { Kontekst = ZadatakRepo.Kontekst(u.Kontekst, od, doV) };
             o.Pravila = TaskVrsteRepo.Ucitaj() ?? new PravilaOsoblja();
             o.OdmorPosleSmeneH = (double)(u.Kontekst.Parametar("ODMOR_POSLE_SMENE_H", u.Sada, null, null, null, 12m));

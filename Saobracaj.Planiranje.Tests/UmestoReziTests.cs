@@ -29,12 +29,12 @@ namespace Saobracaj.Planiranje.Tests
         }
 
         [TestMethod]
-        public void Kola_dovezena_u_planu_spremna_su_posle_pauze_i_pregleda_i_manevre()
+        public void Kola_dovezena_u_planu_bez_ETDa_spremna_su_3_h_posle_dolaska()
         {
             var p = new TmpParametri();
             DateTime d = Svet.Sada;
-            Assert.AreEqual(d.AddMinutes(90), TmpPomeranje.SpremnoPosleDolaska(new PrevozPosla(), d, p));
-            Assert.AreEqual(d.AddMinutes(90 + 240), TmpPomeranje.SpremnoPosleDolaska(new PrevozPosla { Utovar = true }, d, p));
+            Assert.AreEqual(d.AddHours(3), TmpPomeranje.SpremnoPosleDolaska(new PrevozPosla(), d, p));
+            Assert.AreEqual(d.AddHours(3), TmpPomeranje.SpremnoPosleDolaska(new PrevozPosla { Utovar = true }, d, p));
             Assert.AreEqual(d.AddHours(9), TmpPomeranje.SpremnoPosleDolaska(new PrevozPosla { ETD = d.AddHours(9) }, d, p));
             Assert.AreEqual(d, TmpPomeranje.SpremnoPosleDolaska(new PrevozPosla { ETD = d.AddHours(-9) }, d, p));
         }
@@ -50,7 +50,7 @@ namespace Saobracaj.Planiranje.Tests
             PlanTmp p = w.Plan();
             BezKrsenja(p);
             ZadatakPlana dolazak = p.Zadaci.Single(z => z.Poslovi.Any(j => j.Kljuc == "1/1")), odlazak = p.Zadaci.Single(z => z.Poslovi.Any(j => j.Kljuc == "1/2"));
-            Assert.AreEqual(dolazak.Dolazak.AddMinutes(90), odlazak.Polazak);
+            Assert.AreEqual(dolazak.Dolazak.AddHours(3), odlazak.Polazak);
             Assert.IsTrue(odlazak.Upozorenja.Any(x => x.StartsWith("ETD nije upisan – proveriti da li su kola spremna")));
             Assert.IsFalse(dolazak.Upozorenja.Any(x => x.StartsWith("ETD nije upisan")));
         }
@@ -81,14 +81,14 @@ namespace Saobracaj.Planiranje.Tests
                 w.Lok(100, Svet.Serija(1, true, 2000), 1);
                 w.Lok(101, Svet.Serija(2, false, 900), 8);         // dizel dovozi kola, a preslab je za odlazak
                 PrevozPosla dalje = w.Posao(1, 5, 6, 1500), odlazak = w.Posao(2, 7, 4, 1500, grupa: 2);
-                dalje.Merodavno = dalje.RaspolozivOd = Svet.Sada.AddHours(5.5);
+                dalje.Merodavno = dalje.RaspolozivOd = Svet.Sada.AddHours(7);
                 w.Posao(2, 8, 7);
                 odlazak.Merodavno = null; odlazak.CekaGrupu1 = true;
                 PlanTmp p = w.Plan();
                 BezKrsenja(p);
                 bool pre = Svet.Vozovi(p, 1)[0].Vucna == 100 && Svet.Voznje(p, 100).TakeWhile(z => z.Poslovi.All(j => j.JobID != 1)).Any(z => z.Poslovi.Any(j => j.Kljuc == "2/2"));
                 Assert.IsTrue(pre, Svet.Opis(p));
-                Assert.AreEqual(Svet.Sada.AddHours(5.5), Svet.Vozovi(p, 1)[0].Polazak, "sledeći zadatak ostaje na vreme");
+                Assert.AreEqual(Svet.Sada.AddHours(7), Svet.Vozovi(p, 1)[0].Polazak, "sledeći zadatak ostaje na vreme");
             }
         }
 

@@ -15,8 +15,8 @@ namespace Saobracaj.Planiranje.Tests
         internal readonly UlazPlana U = new UlazPlana { Sada = Sada, Kontekst = new PlanKontekst { Sada = Sada } };
         private int veza;
 
-        // Priprema na početku plana (60 min) ima svoje testove; ovde je isključena da vremena budu jednostavna.
-        internal Svet() { U.Parametri.Vrednosti["RACUN_MAX_S"] = 20; U.Parametri.Vrednosti["PRIPREMA_NA_POCETKU_MIN"] = 0; }
+        // Priprema na početku plana (60 min) i pauza od 3 h imaju svoje testove; ovde su kratke da vremena budu jednostavna.
+        internal Svet() { U.Parametri.Vrednosti["PAUZA_MIN"] = 30; U.Parametri.Vrednosti["RACUN_MAX_S"] = 20; U.Parametri.Vrednosti["PRIPREMA_NA_POCETKU_MIN"] = 0; }
 
         // Pruga redom kroz stanice; sve deonice iste.
         internal Svet Pruga(int id, bool struja, decimal km, params int[] stanice) { return Pruga(id, struja, km, 5, 60, 22.5m, stanice); }
