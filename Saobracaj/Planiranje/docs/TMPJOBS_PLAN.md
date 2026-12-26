@@ -72,7 +72,9 @@ Ručna izmena koja krši pravilo se prikazuje, a ne odbija. Odbija se samo ista 
 - Vozovođa, pomoćnik, pregledač i manevrista se biraju posle; kad ih nema, piše NEDOSTAJE, a voz ostaje u planu.
 - Preračun i svaka ručna izmena prvo spoje vožnju podeljenu zbog posade, pa je dele ponovo. Zadatak koji tada ostane bez mašinovođe je kršenje (ručni i zaključan: upozorenje). Mašinovođa iz tog plana računa se kao da je već krenuo iz OJ, pa ga preračun posle nekoliko minuta ne gubi; isto važi u novom planu za mašinovođe zaključanih i ručnih zadataka.
 
-**Zatvori.** Telegram sa kolosekom važi po smeru vožnje: zatvoren kolosek kojim voz ide traži obilazak ili kasniji polazak, a zatvoren suprotan dodaje `ZATVOR_KOLOSEKA_DODATAK_MIN` i upozorenje. U bazi nema podatka koji je kolosek za koji smer; `DESNI_KOLOSEK_RAST_STACIONAZE` = 1 znači da se desnim ide u smeru rasta stacionaže. Na jednokolosečnoj pruzi zatvor važi ceo.
+**Zatvori.** Telegram sa kolosekom važi po smeru vožnje: zatvoren kolosek kojim voz ide traži obilazak ili kasniji polazak, a zatvoren suprotan dodaje `ZATVOR_KOLOSEKA_DODATAK_MIN` i upozorenje. Desni kolosek je sa desne strane gledano od početka ka kraju pruge, a vozovi redovno idu desnim kolosekom u smeru vožnje (Saobraćajni pravilnik, paragraf.rs). Zato je `DESNI_KOLOSEK_RAST_STACIONAZE` = 1 (korisnik potvrdio 26.12.2026): od početka ka kraju pruge vozi se desnim, a nazad levim. Smer se čita iz rednog broja mesta na pruzi (RB). Na jednokolosečnoj pruzi zatvor važi ceo.
+
+RB raste, a stacionaža opada ili stoji na 11 mesta (26.12.2026): pruga 101 Mala Krsna – odv. skr. 28; 102 Subotica – Subotica teretna; 104 Pančevo glavna – Pančevo varoš; 105 Požega teretna – Požega putnička (ista stacionaža); 106 odv. skr. – Kosovska Mitrovica sever; 116 Beograd ranžirna „A“ – rasputnica T; 132 Kikinda – Banatsko Veliko Selo; 133 odv. skr. 22 Senta – Senta; 139 Šabac – rasputnica 2 Šabac i rasputnica Donja Borina – državna granica; 142 odv. skr. 72 – odv. skr. 73 Kraljevo. Uglavnom stacionaža tu počinje ispočetka jer se kilometar meri od druge pruge. Dva koloseka ima samo Pančevo glavna – Pančevo varoš (19,3 → 18,2 km): po stacionaži bi smer bio obrnut, ali pruga i dalje ide od Beograda ka Vršcu, pa važi RB.
 
 **Električna pod mrežom.** Svaki km dizel lokomotive pod mrežom košta `TEZINA_DIZEL_POD_MREZOM_KM`. Serija 193 je ravnopravna; bez tablice opterećenja ne ide u paru i nosi napomenu.
 
@@ -124,7 +126,8 @@ Kolona `Izvor`: `KORISNIK` je zadao korisnik, `PROMPT` je početna vrednost iz z
 | `SPREMNOST_BEZ_ETD_MIN` | 90 min; od dorade v3 se ne koristi (zamenjen sa `STAJANJE_KOLA_BEZ_ETD_MIN`) | PROMPT |
 | `STAJANJE_KOLA_BEZ_ETD_MIN`, `ZATVOR_KOLOSEKA_DODATAK_MIN`, `SPOJ_BEZ_ZNANJA_KM` | 180 min, 15 min, 25 km | KORISNIK |
 | `MIN_VOZNJA_PRELAZ_H` | 2 h | PROMPT |
-| `DESNI_KOLOSEK_RAST_STACIONAZE`, `TEZINA_DIZEL_POD_MREZOM_KM`, `TEZINA_SMENJIVANJE` | 1, 0,5 po km, 5 po smenjivanju | CLAUDE |
+| `DESNI_KOLOSEK_RAST_STACIONAZE` | 1 | KORISNIK (potvrđeno 26.12.2026) |
+| `TEZINA_DIZEL_POD_MREZOM_KM`, `TEZINA_SMENJIVANJE` | 0,5 po km, 5 po smenjivanju | CLAUDE |
 | `VMAX_TERETNOG_VOZA_KMH`, `MIN_BRZINA_UPOZORENJE_KMH` | 100, 25 km/h | PROMPT |
 | `MAX_ODNOS_VOZ`, `MAX_ODNOS_REZI`, `OBILAZAK_UMESTO_REZI_KM` | 3, 2,5, 30 km | PROMPT |
 | `PRIMOPREDAJA_MIN` | 10 min | CLAUDE |
