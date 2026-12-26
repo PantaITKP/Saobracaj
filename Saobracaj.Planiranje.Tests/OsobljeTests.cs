@@ -124,6 +124,26 @@ namespace Saobracaj.Planiranje.Tests
             Assert.IsTrue(TmpProvera.Proveri(p, w.U).Any(x => x.Razlog == "redovni pre na poziv" && x.Opis.Contains("Radnik 11")), string.Join("; ", TmpProvera.Proveri(p, w.U).Select(x => x.Opis)));
         }
 
+        // Nalaz sa pravih podataka (26.12. 19:01): redovnom smena traje samo za izlazak od GPS tačke do stanice (3 min), a voz kreće odmah posle
+        // toga, bez vremena za primopredaju. Dežurni je zato opravdan, a razlog je kraj smene redovnog.
+        [TestMethod]
+        public void Redovni_koji_moze_samo_do_stanice_nije_mogao_umesto_dezurnog()
+        {
+            Svet w = new Svet().Pruga(1, true, 60, 1, 2, 3, 4);
+            w.Lok(100, Svet.Serija(1, true, 2000), 1);
+            w.U.Lokomotive[0].KmDoStanice = 3;
+            w.Posao(1, 1, 4);
+            w.Masinovodja(11, 1, od: -10, doH: 1.5); w.Masinovodja(12, 1, "DEZURSTVO");
+            PlanTmp p = w.Plan();
+            List<ZadatakPlana> v = Svet.Voznje(p, 100);
+            MestoOsoblja m = p.Osoblje.First(q => q.Uloga == PonudaOsoblja.UlogaMasinovodja);
+            Assert.AreEqual(12, m.DeSifra, Svet.Opis(p));
+            Assert.IsTrue((v[1].Polazak - v[0].Dolazak).TotalMinutes < 10, Svet.Opis(p));
+            Assert.AreEqual("", Svet.Krsenja(p));
+            Assert.AreEqual(0, p.Mere.NaPoziv);
+            StringAssert.Contains(m.ZastoPoziv, "smena mu ističe");
+        }
+
         [TestMethod]
         public void Pregledac_redovni_iz_kruga_ispred_dezurnog_u_stanici()
         {

@@ -68,6 +68,7 @@ Ručna izmena koja krši pravilo se prikazuje, a ne odbija. Odbija se samo ista 
 
 - Isti čovek ostaje do kraja smene. Na drugu lokomotivu prelazi samo kad na svojoj više nema posla, ili ne zna dalje prugu, a na novoj ima bar `MIN_VOZNJA_PRELAZ_H` vožnje. Pošto je lokomotivu pred kraj turnusa preuzela naredna smena, sme da odveze još jednu. Na lokomotivu sa koje je sišao u istoj smeni se ne vraća.
 - **Smena redovnih** nije tačno u 07:00 i 19:00. Voz koji u krajnju stanicu stiže najkasnije 60 min posle kraja turnusa vozi ista posada do kraja. Inače je smena u poslednjoj pogodnoj stanici pre toga, najranije `SMENA_NAJRANIJE_MIN` pre kraja turnusa, a mesto se bira prema prevozu. Voz sme da čeka novu posadu do `SMENA_CEKA_POSADU_MIN`. Rad duži od 13 h je upozorenje.
+- **Lokomotiva sa koje redovni prelazi** zauzeta je dok on zaista ne pređe, a ostatak istog voza vozi samo on ako zna put i stiže. „Redovni je mogao“ (uz čoveka na poziv) gleda se za ceo rad do prvog mesta gde ima vremena za primopredaju, a ne samo za prvih nekoliko minuta do stanice.
 - **Odmor** (12 h) teče od dolaska u OJ: kraj vožnje + 10 min + put do OJ + 30 min za skretanje. Od toga se računa i najraniji polazak na sledeću smenu.
 - Dežurni i na poziv rade najviše `MAX_RAD_POZIV_H`, pa odmaraju; red od više dana se deli po danima.
 - Smena je samo u stanici (`VrstaMesta = 'stanica'`) i traje `PRIMOPREDAJA_MIN`. Vožnja se tada deli na dva zadatka.

@@ -410,14 +410,24 @@ namespace Saobracaj.Planiranje.TmpPlan
                 ZadatakPlana z = plan.Zadaci.FirstOrDefault(q => q.RB == m.ZadatakRB);
                 if (z == null || z.Fiksan || (pre != null && pre.DeSifra == m.DeSifra)) continue;
                 if (pre != null && (m.Od - pre.Do).TotalHours < u.Parametri.RaspremaOdH && pre.Izvor == IzvorOsobe.Turnus && m.Od < pre.SmenaDo && !NeZnaDalje(plan, u, pre, m)) continue;
-                foreach (RadnikTmp r in u.Osoblje.Radnici.Where(q => q.Redovni && q.OJ.HasValue && q.Osoba.Masinovodja && q.Od <= m.Od && q.Do >= z.Dolazak))
+                // Bez vremena za primopredaju preuzima i ono što sledi, pa se gleda ceo taj rad.
+                var rad = new List<ZadatakPlana> { z };
+                for (ZadatakPlana t = z; t != null;)
+                {
+                    ZadatakPlana n = plan.Zadaci.Where(q => q != t && !q.Stajanje && q.Polazak >= t.Dolazak - Tolerancija && q.Lokomotive.Any(w => w.LokomotivaID == m.LokomotivaID && w.Uloga != "PREVOZI_SE")).OrderBy(q => q.Polazak).FirstOrDefault();
+                    double min = n == null ? 0 : (n.Polazak - t.Dolazak).TotalMinutes;
+                    t = n == null || min >= u.Parametri.RaspremaOdH * 60 || (min >= u.Parametri.PrimopredajaMin - 1 && (u.MestaSmene.Count == 0 || u.MestaSmene.Contains(n.OdID))) || rad.Contains(n) ? null : n;
+                    if (t != null) rad.Add(t);
+                }
+                DateTime gotov = rad[rad.Count - 1].Dolazak;
+                foreach (RadnikTmp r in u.Osoblje.Radnici.Where(q => q.Redovni && q.OJ.HasValue && q.Osoba.Masinovodja && q.Od <= m.Od && q.Do >= gotov))
                 {
                     int sifra = r.Osoba.DeSifra;
                     decimal km = 0;
                     if (u.Putevi != null) { if (!(u.Putevi.Km(r.OJ.Value, z.OdID) <= (double)u.Parametri.Krugovi.Max())) continue; }
                     else if (r.OJ.Value != z.OdID && (!u.Kontekst.Graf.Rastojanja(r.OJ.Value).TryGetValue(z.OdID, out km) || km > u.Parametri.Krugovi.Max())) continue;
-                    if (!r.Osoba.Aktivan || !r.Osoba.VaziLekarski(m.Od) || !r.Osoba.PeriodicniIspit || !ZnaZadatak(u, sifra, m.LokomotivaID.Value, z, m.Od)) continue;
-                    if (u.Osoblje.Kontekst.Odsustva.Any(q => q.DeSifra == sifra && q.Od.Date <= z.Dolazak.Date && q.Do.Date >= m.Od.Date)) continue;
+                    if (!r.Osoba.Aktivan || !r.Osoba.VaziLekarski(m.Od) || !r.Osoba.PeriodicniIspit || rad.Any(q => !ZnaZadatak(u, sifra, m.LokomotivaID.Value, q, m.Od))) continue;
+                    if (u.Osoblje.Kontekst.Odsustva.Any(q => q.DeSifra == sifra && q.Od.Date <= gotov.Date && q.Do.Date >= m.Od.Date)) continue;
                     if (plan.Osoblje.Any(q => q.DeSifra == sifra && q.Od < r.Do.AddHours(u.Osoblje.OdmorPosleSmeneH) && q.Do > r.Od.AddHours(-u.Osoblje.OdmorPosleSmeneH))) continue;
                     DateTime krece = r.Od > plan.Od ? r.Od : plan.Od;
                     if (PutH(u, r.OJ.Value, z.OdID, krece, true) > (m.Od - krece).TotalHours + 1e-6) continue;

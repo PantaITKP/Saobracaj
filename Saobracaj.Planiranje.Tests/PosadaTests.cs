@@ -345,6 +345,39 @@ namespace Saobracaj.Planiranje.Tests
             Assert.AreEqual(2, p.Zadaci.Where(z => z.Vrsta == VrstaZadatka.Prevoz).SelectMany(z => z.Lokomotive).Select(l => l.Vozac).Distinct().Count());
         }
 
+        // Nalaz sa pravih podataka (ID 8647, Kisač): voz podeljen radi predaje, a drugi deo uzme ista lokomotiva tek pošto je njen redovni već
+        // raspoređen na drugu. Isti voz tada ne sme da preuzme drugi čovek, a drugi posao lokomotiva počinje tek kad redovni zaista pređe.
+        [TestMethod]
+        public void Lokomotivu_sa_koje_redovni_tek_prelazi_ne_preuzima_drugi_pre_toga()
+        {
+            Svet w = new Svet().Pruga(1, true, 30, 1, 2, 3, 4).Pruga(2, true, 25, 1, 11);
+            w.Lok(100, Svet.Serija(1, true, 2000), 1); w.Lok(101, Svet.Serija(1, true, 2000), 2);
+            w.Masinovodja(10, 11); w.Masinovodja(12, 11, "NA_POZIV");
+            TmpPlaner pl = w.Planer();
+            var ljudi = new TmpLjudi(w.U, pl.Mreza);
+            var posada = new TmpPosada(w.U, pl.Mreza, ljudi, w.U.Lokomotive);
+            posada.SledeciFiksni = l => null;
+            int redovni = ljudi.PoSifri[10].I, poziv = ljudi.PoSifri[12].I;
+            Func<int, int, int, int, double, ZadatakPlana> voz = (job, lok, od, doS, h) =>
+            {
+                PutVoza put = pl.Mreza.Rezi(od, doS, KlasaVoza.Za(w.U.Lokomotive[0].Serija));
+                return new ZadatakPlana { Vrsta = VrstaZadatka.Prevoz, OdID = od, DoID = doS, Polazak = Svet.Sada.AddHours(h), Dolazak = Svet.Sada.AddHours(h + 1), Deonice = put.Deonice, Lokomotive = { new LokNaZadatku { LokomotivaID = lok, Uloga = UlogaLok.Vucna } }, Poslovi = { new JobNaZadatku { JobID = job, Grupa = 1, Deo = 1, Delova = 1 } } };
+            };
+            Func<ZadatakPlana, int, List<Noga>> noga = (z, l) =>
+            {
+                Func<DateTime, List<ZadatakPlana>> napravi = x => { ZadatakPlana q = z.Kopija(); if (x > q.Polazak) { q.Polazak = x; q.Dolazak = x.AddHours(1); } return new List<ZadatakPlana> { q }; };
+                return new List<Noga> { new Noga { Loks = new[] { l }, Najranije = z.Polazak, CekaH = 6, Napravi = napravi, Procena = new List<ZadatakPlana> { z } } };
+            };
+            TmpPosada.Ishod a = posada.Pokrij(noga(voz(1, 100, 1, 2, 2), 0), posada.Pocetno(), new[] { 10 });
+            TmpPosada.Ishod b = posada.Pokrij(noga(voz(2, 101, 2, 3, 5), 1), a.S, new[] { 10 });
+            Assert.AreEqual(redovni, b.S.Vozac[1], "redovni prelazi na lokomotivu 101");
+            Assert.IsNull(posada.Pokrij(noga(voz(1, 100, 2, 3, 3), 0), b.S, new[] { 12 }), "ostatak istog voza");
+            TmpPosada.Ishod c = posada.Pokrij(noga(voz(3, 100, 2, 3, 3), 0), b.S, new[] { 12 });
+            Assert.AreEqual(poziv, c.S.Vozac[0]);
+            Assert.IsTrue(c.Zadaci[0].Polazak >= b.Zadaci[0].Polazak, c.Zadaci[0].Polazak + " / " + b.Zadaci[0].Polazak);
+            Assert.IsNotNull(posada.Sve(a.Zadaci.Concat(b.Zadaci).Concat(c.Zadaci).ToList()));
+        }
+
         // ---- pretraga prema potpunoj pretrazi --------------------------------------------------------------------------------
 
         // Mreža od dva kraka i mali broj vozova, lokomotiva i mašinovođa; isto seme daje isti primer.
