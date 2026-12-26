@@ -13,8 +13,20 @@ namespace Saobracaj.Planiranje.TmpPlan
         private struct Put
         {
             internal float Km, Min, MinGrad;    // Min i MinGrad već sa faktorom brzine i stalnom gužvom
-            internal bool Procena;
+            internal bool Ima, Procena;
         }
+
+        // Pretraga traži puteve milionima puta, pa se rečnik pri prvom čitanju prepisuje u tabelu po rednom broju stanice.
+        private sealed class Tabela
+        {
+            internal int[] Indeks;
+            internal Put[] P;
+            internal decimal[] Km;
+            internal int N;
+        }
+
+        private volatile Tabela tabela;
+        private readonly object brava = new object();
 
         private readonly Dictionary<long, Put> putevi = new Dictionary<long, Put>();
         private readonly Dictionary<int, double[]> koordinate;
@@ -35,16 +47,74 @@ namespace Saobracaj.Planiranje.TmpPlan
 
         internal void Dodaj(int od, int doS, double km, double min, double minGrad)
         {
-            putevi[Kljuc(od, doS)] = new Put { Km = (float)km, Min = (float)(min / faktor * guzva), MinGrad = (float)(minGrad / faktor) };
+            tabela = null;
+            putevi[Kljuc(od, doS)] = new Put { Ima = true, Km = (float)km, Min = (float)(min / faktor * guzva), MinGrad = (float)(minGrad / faktor) };
+        }
+
+        private Tabela Napravi()
+        {
+            lock (brava)
+            {
+                if (tabela != null) return tabela;
+                var st = new SortedSet<int>(koordinate.Keys);
+                foreach (long k in putevi.Keys) { st.Add((int)(k >> 32)); st.Add((int)(uint)k); }
+                st.RemoveWhere(s => s < 0);
+                var t = new Tabela { N = st.Count, Indeks = new int[st.Count == 0 ? 0 : st.Max + 1] };
+                for (int i = 0; i < t.Indeks.Length; i++) t.Indeks[i] = -1;
+                int n = 0;
+                foreach (int s in st) t.Indeks[s] = n++;
+                t.P = new Put[n * n];
+                t.Km = new decimal[n * n];
+                foreach (int a in st)
+                    foreach (int b in st)
+                    {
+                        int i = t.Indeks[a] * n + t.Indeks[b];
+                        Put x;
+                        if (a == b || !Izracunaj(a, b, out x)) continue;
+                        t.P[i] = x;
+                        t.Km[i] = Math.Round((decimal)x.Km, 1);
+                    }
+                return tabela = t;
+            }
+        }
+
+        private int Mesto(Tabela t, int od, int doS)
+        {
+            int a = od >= 0 && od < t.Indeks.Length ? t.Indeks[od] : -1, b = doS >= 0 && doS < t.Indeks.Length ? t.Indeks[doS] : -1;
+            return a < 0 || b < 0 ? -1 : a * t.N + b;
         }
 
         private bool Nadji(int od, int doS, out Put x)
+        {
+            Tabela t = tabela ?? Napravi();
+            int i = Mesto(t, od, doS);
+            x = i < 0 ? default(Put) : t.P[i];
+            return x.Ima;
+        }
+
+        // Zaokruženo na 0,1 km, za krugove i rang.
+        internal decimal? KmZaokruzeno(int od, int doS)
+        {
+            if (od == doS) return 0;
+            Tabela t = tabela ?? Napravi();
+            int i = Mesto(t, od, doS);
+            return i < 0 || !t.P[i].Ima ? (decimal?)null : t.Km[i];
+        }
+
+        internal double Daljina(int od, int doS)
+        {
+            Tabela t = tabela ?? Napravi();
+            int i = Mesto(t, od, doS);
+            return i < 0 || !t.P[i].Ima ? double.MaxValue : Math.Round((double)t.P[i].Km, 1);
+        }
+
+        private bool Izracunaj(int od, int doS, out Put x)
         {
             if (putevi.TryGetValue(Kljuc(od, doS), out x)) return true;
             double[] a, b;
             if (!koordinate.TryGetValue(od, out a) || !koordinate.TryGetValue(doS, out b)) return false;
             double km = GpsLokacije.KmVazdusno(a[0], a[1], b[0], b[1]) * ProcenaFaktor;
-            x = new Put { Km = (float)km, Min = (float)(km / ProcenaKmh * 60 * guzva), Procena = true };
+            x = new Put { Ima = true, Km = (float)km, Min = (float)(km / ProcenaKmh * 60 * guzva), Procena = true };
             return true;
         }
 

@@ -71,16 +71,8 @@ namespace Saobracaj.Planiranje.TmpPlan
             return r;
         }
 
-        // Redovni koji preuzima pre početka svog turnusa polazi ranije, koliko treba da stigne.
-        internal static DateTime KreceNajranije(UlazPlana u, RadnikTmp r, DateTime prvi)
-        {
-            DateTime t = u.KreceIzOJ(r);
-            if (!r.Redovni) return t;
-            DateTime rano = r.Od.AddMinutes(-u.Parametri.SmenaNajranijeMin);
-            return t > rano && prvi < r.Od.AddMinutes(u.Parametri.SmenaNajranijeMin) ? (rano > Pocetak(u) ? rano : Pocetak(u)) : t;
-        }
-
-        private static DateTime Pocetak(UlazPlana u) { return u.SviKrenuli < u.Sada ? u.SviKrenuli.Value : u.Sada; }
+        // Redovni koji preuzima oko početka svog turnusa polazi ranije, koliko treba da stigne.
+        internal static DateTime KreceNajranije(UlazPlana u, RadnikTmp r, DateTime prvi) { return u.KreceIzOJ(r, r.Redovni && prvi < r.Od.AddMinutes(u.Parametri.SmenaNajranijeMin)); }
 
         // Dok pretraga radi: mašinovođe iz rasporeda lokomotiva.
         internal static List<RadOsobe> Masinovodje(List<ZadatakPlana> zadaci, UlazPlana u, TmpLjudi ljudi)
@@ -118,12 +110,21 @@ namespace Saobracaj.Planiranje.TmpPlan
         }
 
         internal const string BezPovratka = "nema povratka", BezPrevoza = "nema prevoza", PredugRad = "rad i put preko 14 h", Auto = "automobil nije u planu";
-        private const double NajduzeRadIPutH = 14;
+        internal const string DugaSmena = "rad duži od 13 h";
+        private const double NajduzeRadIPutH = 14, NajduziRadH = 13;
 
         internal static IEnumerable<ProblemPlana> Upozorenja(PlanTmp plan, UlazPlana u)
         {
             foreach (PutovanjeOsobe p in plan.Putovanja.Where(q => q.Nacin == NacinPuta.Nema))
                 yield return new ProblemPlana { Vrsta = VrstaProblema.Upozorenje, Razlog = p.Svrha == SvrhaPuta.Povratak ? BezPovratka : BezPrevoza, ZadatakRB = p.ZadatakRB, Opis = p.Osoba + " (" + TaskOsoba.NazivUloge(p.Uloga).ToLower() + "), " + p.Polazak.ToString("dd.MM. HH:mm") + ": " + p.Napomena + "." };
+            // Od preuzimanja do kraja poslednje vožnje, npr. kad naredna smena preuzme dva sata ranije.
+            foreach (var g in plan.Osoblje.Where(m => m.DeSifra.HasValue && m.SmenaOd.HasValue).GroupBy(m => new { m.DeSifra, m.SmenaOd }).OrderBy(g => g.Key.DeSifra).ThenBy(g => g.Key.SmenaOd))
+            {
+                DateTime od = g.Min(m => m.Od), doV = g.Max(m => { ZadatakPlana z = plan.Zadatak(m.ZadatakRB); return m.LokomotivaID.HasValue && z != null && z.Dolazak < m.Do ? z.Dolazak : m.Do; });
+                if ((doV - od).TotalHours <= NajduziRadH + 0.01) continue;
+                MestoOsoblja prvi = g.OrderBy(m => m.Od).First();
+                yield return new ProblemPlana { Vrsta = VrstaProblema.Upozorenje, Razlog = DugaSmena, ZadatakRB = prvi.ZadatakRB, LokomotivaID = prvi.LokomotivaID, Opis = prvi.Osoba + ": radi od " + od.ToString("dd.MM. HH:mm") + " do " + doV.ToString("dd.MM. HH:mm") + " (" + (doV - od).TotalHours.ToString("0.#") + " h)." };
+            }
             // Od polaska iz OJ do povratka; ko radi u dve smene računa se za svaku posebno.
             foreach (var g in plan.Putovanja.Where(q => q.Svrha != SvrhaPuta.Vozi).GroupBy(q => q.DeSifra).OrderBy(g => g.Key))
             {

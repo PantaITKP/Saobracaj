@@ -45,6 +45,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             internal bool[] Predaja;        // menja se lokomotiva na kraju kontaktne mreže
             internal double[] RedLok;
             internal int[][] Vozaci;        // željeni mašinovođe voza, redom; null = bira program
+            internal int[] MestoSmene;      // koje od mogućih mesta smene posade: 0 = najpogodnije po brzoj proceni
             internal bool[] Izostavljen;    // u ovom rasporedu ne može ceo do kraja; probava se ponovo kad pretraga dođe do njega
 
             internal Genom Kopija()
@@ -52,7 +53,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 return new Genom
                 {
                     Prioritet = (double[])Prioritet.Clone(), Rezervacija = (int[])Rezervacija.Clone(), Nacin = (int[])Nacin.Clone(),
-                    Predaja = (bool[])Predaja.Clone(), RedLok = (double[])RedLok.Clone(), Vozaci = (int[][])Vozaci.Clone(), Izostavljen = (bool[])Izostavljen.Clone()
+                    Predaja = (bool[])Predaja.Clone(), RedLok = (double[])RedLok.Clone(), Vozaci = (int[][])Vozaci.Clone(), Izostavljen = (bool[])Izostavljen.Clone(), MestoSmene = (int[])MestoSmene.Clone()
                 };
             }
         }
@@ -371,7 +372,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             {
                 Prioritet = Enumerable.Range(0, n).Select(i => (double)i).ToArray(), Rezervacija = Enumerable.Repeat(-1, n).ToArray(),
                 Nacin = nacin.Select(q => q.Value).ToArray(), Predaja = nacin.Select(q => q.Key).ToArray(),
-                RedLok = Enumerable.Range(0, lokomotive.Count).Select(i => (double)i).ToArray(), Vozaci = new int[n][], Izostavljen = new bool[n]
+                RedLok = Enumerable.Range(0, lokomotive.Count).Select(i => (double)i).ToArray(), Vozaci = new int[n][], Izostavljen = new bool[n], MestoSmene = new int[n]
             };
             for (int i = 0; i < n; i++)
             {
@@ -508,6 +509,8 @@ namespace Saobracaj.Planiranje.TmpPlan
         // Vožnje jednog poteza: do stanice, reži do kola i voz; zatim mašinovođe za sve to. Null = ne može.
         private Potez Slozi(StanjeLok a, StanjeLok b, StanjeT t, Opcija o, DateTime sada)
         {
+            // Brza provera (dorada v4, odeljak 5): do lokomotive ili sa njom do kola niko ne može, pa se ceo potez ne slaže za svaki voz posebno.
+            if (!PrilazMoguc(a, t.St, a.T > sada ? a.T : sada) || (b != null && !PrilazMoguc(b, t.St, b.T > sada ? b.T : sada))) { Kasnije(t, a, sada); return null; }
             var noge = new List<Noga>();
             foreach (StanjeLok l in b == null ? new[] { a } : new[] { a, b }) DodajPrilaz(noge, l, t.St, l.T > sada ? l.T : sada, p.MaxCekanjeH);
             noge.Add(new Noga { Loks = b == null ? new[] { a.I } : new[] { a.I, b.I }, Najranije = t.Spreman.Value > sada ? t.Spreman.Value : sada, CekaH = p.MaxCekanjeH, Napravi = x => Voz(a, b, t, o, x) });
@@ -515,7 +518,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             if (z == null || !Odgovara(z, a, b)) { if (b == null) Kasnije(t, a, sada); return null; }
             var r = new Potez { T = t, Zadaci = z, Stigla = noge.Count == 1 ? sada : noge.Take(noge.Count - 1).Max(q => q.Procena[0].Dolazak) };
             if (posada == null) return r;
-            TmpPosada.Ishod i = posada.Pokrij(noge, tekuca, zelje[t.P]);
+            TmpPosada.Ishod i = posada.Pokrij(noge, tekuca, zelje[t.P], mestaSmene[t.P]);
             if (i == null || !Odgovara(i.Zadaci, a, b))
             {
                 Kasnije(t, a, sada);
@@ -526,6 +529,22 @@ namespace Saobracaj.Planiranje.TmpPlan
             return r;
         }
 
+        private readonly Dictionary<ValueTuple<int, int, DateTime>, bool> prilazi = new Dictionary<ValueTuple<int, int, DateTime>, bool>();
+        private StanjePosade prilaziZa;
+
+        // Važi dok se raspored ne promeni (tekuca).
+        private bool PrilazMoguc(StanjeLok l, int stanica, DateTime od)
+        {
+            if (!l.VanStanice && l.St == stanica) return true;
+            if (prilaziZa != tekuca || posada == null) { prilazi.Clear(); prilaziZa = tekuca; }
+            bool moze;
+            var kljuc = ValueTuple.Create(l.I, stanica, od);
+            if (prilazi.TryGetValue(kljuc, out moze)) return moze;
+            var noge = new List<Noga>();
+            DodajPrilaz(noge, l, stanica, od, p.MaxCekanjeH);
+            return prilazi[kljuc] = Procena(noge) != null && (posada == null || posada.ImaZa(noge, tekuca));
+        }
+
         private void Kasnije(StanjeT t, StanjeLok l, DateTime sada)
         {
             if (t.Ponovo == null) t.Ponovo = new DateTime[lokomotive.Count];
@@ -534,6 +553,7 @@ namespace Saobracaj.Planiranje.TmpPlan
 
         private StanjePosade tekuca;
         private int[][] zelje;
+        private int[] mestaSmene;
 
         // Sve vožnje redom, bez čekanja mašinovođe.
         private List<ZadatakPlana> Procena(List<Noga> noge)
@@ -707,6 +727,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             }).ToList();
             r.Loks = loks;
             zelje = g.Vozaci;
+            mestaSmene = g.MestoSmene;
             if (posada != null)
             {
                 tekuca = posada.Pocetno();
@@ -772,8 +793,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 Interval servis = l.L.Zauzece.FirstOrDefault(z => z.Od <= l.T && z.Do > l.T);
                 if (servis != null) { l.T = servis.Do; continue; }
                 if (l.T >= kraj && l.Sledeci == null) { l.Aktivna = false; continue; }
-                // Njen redovni mašinovođa je prešao na drugu lokomotivu: do kraja njegove smene stoji.
-                if (posada != null && l.Sledeci == null && tekuca.Blokirana[l.I] > l.T) { l.T = tekuca.Blokirana[l.I]; continue; }
+
                 Potez potez = l.SamoFiksni || l.T >= kraj || (posada != null && !posada.ImaKoga(tekuca, l.I, l.St, l.T)) ? null : Izaberi(l, g, loks, sviT);
                 if (potez != null)
                 {

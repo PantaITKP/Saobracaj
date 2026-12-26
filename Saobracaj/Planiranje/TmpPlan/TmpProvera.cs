@@ -175,6 +175,8 @@ namespace Saobracaj.Planiranje.TmpPlan
                     if (pre != null && m.Od < pre.Do - Tolerancija && !istaLok)
                         Dodaj(l, m, "osoba na dva mesta", m.Osoba + ": zadatak u " + m.Od.ToString("dd.MM. HH:mm") + " počinje pre kraja prethodnog (" + pre.Do.ToString("HH:mm") + ").");
                     if (pre == null || m.Do > pre.Do) pre = m;
+                    if (m.Izvor == IzvorOsobe.Turnus && m.SmenaOd.HasValue && m.Od < m.SmenaOd.Value.AddMinutes(NaVozu(m) ? -u.Parametri.SmenaNajranijeMin : 0) - Tolerancija)
+                        Dodaj(l, m, "radno vreme", m.Osoba + ": zadatak počinje u " + m.Od.ToString("dd.MM. HH:mm") + ", a smena u " + m.SmenaOd.Value.ToString("HH:mm") + ".");
                     if (u.Osoblje != null && u.Osoblje.Kontekst != null && u.Osoblje.Kontekst.Odsustva.Any(x => x.DeSifra == g.Key && x.Od.Date <= m.Do.Date && x.Do.Date >= m.Od.Date)) Dodaj(l, m, "odsustvo", m.Osoba + " je odsutan.");
                     // Započeta vožnja sme da se završi manje od PRODUZENJE_SMENE_MAX_MIN posle kraja smene; stanično osoblje radi samo u smeni.
                     if (m.SmenaDo.HasValue && m.Do > m.SmenaDo.Value + Tolerancija && !(NaVozu(m) && z != null && z.Voznja && z.Polazak < m.SmenaDo.Value && m.Do <= z.Dolazak + Tolerancija && (m.Do - m.SmenaDo.Value).TotalMinutes < produzenje))
@@ -247,7 +249,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                     if (bio.Contains(nova)) Dodaj(l, s[i], "povratak na lokomotivu", s[i].Osoba + " se u istoj smeni vraća na lokomotivu sa koje je sišao, u st. " + st(s[i].StanicaOdID) + " u " + s[i].Od.ToString("dd.MM. HH:mm") + ".");
                     if (stara == nova || s[i].Izvor != IzvorOsobe.Turnus) continue;
                     ZadatakPlana zadnji = plan.Zadaci.FirstOrDefault(z => z.RB == s[i - 1].ZadatakRB);
-                    ZadatakPlana jos = zadnji == null ? null : plan.Zadaci.Where(z => !z.Stajanje && z.RB != zadnji.RB && z.Polazak >= zadnji.Dolazak - Tolerancija && z.Polazak < s[i].SmenaDo && z.Lokomotive.Any(q => q.LokomotivaID == stara && q.Uloga != "PREVOZI_SE")).OrderBy(z => z.Polazak).FirstOrDefault();
+                    ZadatakPlana jos = zadnji == null ? null : plan.Zadaci.Where(z => !z.Stajanje && z.RB != zadnji.RB && z.Polazak >= zadnji.Dolazak - Tolerancija && z.Polazak < s[i].SmenaDo && z.Lokomotive.Any(q => q.LokomotivaID == stara && q.Uloga != "PREVOZI_SE") && z.Polazak < s[i].Od - Tolerancija).OrderBy(z => z.Polazak).FirstOrDefault();
                     if (jos == null) continue;
                     bool zna = true;
                     if (jos.Deonice.Count > 0 && u.Osoblje != null && u.Osoblje.Kontekst != null)
@@ -321,6 +323,16 @@ namespace Saobracaj.Planiranje.TmpPlan
             DateTime pocetak = plan.Od, krenuo;
             if (m.DeSifra.HasValue && u.Krenuli.TryGetValue(m.DeSifra.Value, out krenuo) && krenuo < pocetak) pocetak = krenuo;
             DateTime krece = m.Izvor == IzvorOsobe.Turnus && m.SmenaOd.HasValue && m.SmenaOd.Value > pocetak ? m.SmenaOd.Value : pocetak;
+            // Naredna smena sme da krene pre svog turnusa da smeni redovnog, ali ne preuzima ranije od SMENA_NAJRANIJE_MIN.
+            if (krece > pocetak)
+            {
+                MestoOsoblja pre = plan.Osoblje.Where(q => q.LokomotivaID.HasValue && q.LokomotivaID == m.LokomotivaID && q.Uloga == m.Uloga && q.DeSifra != m.DeSifra && q.Od < m.Od).OrderByDescending(q => q.Od).FirstOrDefault();
+                if (pre != null && pre.Izvor == IzvorOsobe.Turnus && pre.SmenaDo.HasValue && Math.Abs((pre.SmenaDo.Value - m.SmenaOd.Value).TotalMinutes) <= 60)
+                {
+                    if (m.Od < m.SmenaOd.Value.AddMinutes(-u.Parametri.SmenaNajranijeMin) - Tolerancija) Dodaj(l, m, "smena redovnog", m.Osoba + " preuzima u " + m.Od.ToString("dd.MM. HH:mm") + ", ranije od " + u.Parametri.SmenaNajranijeMin.ToString("0") + " min pre početka smene.");
+                    krece = pocetak;
+                }
+            }
             double h = PutH(u, m.OJStanicaID.Value, m.StanicaOdID, krece, NaVozu(m));
             if (h > (m.Od - krece + Tolerancija).TotalHours)
                 Dodaj(l, m, "ne stiže iz OJ", m.Osoba + ": iz OJ " + st(m.OJStanicaID.Value) + " ne stiže u st. " + st(m.StanicaOdID) + " do " + m.Od.ToString("dd.MM. HH:mm") + ".");
@@ -345,7 +357,10 @@ namespace Saobracaj.Planiranje.TmpPlan
                     if (u.MestaSmene.Count > 0 && !u.MestaSmene.Contains(b.StanicaOdID)) Dodaj(l, b, "smena van stanice", ko + ", a mesto nije stanica.");
                     if ((b.Od - stao).TotalMinutes < u.Parametri.PrimopredajaMin - 1) Dodaj(l, b, "primopredaja", ko + ", a voz ne stoji " + u.Parametri.PrimopredajaMin + " min.");
                     if (pre.Izvor != IzvorOsobe.Turnus || !pre.SmenaDo.HasValue || b.Od >= pre.SmenaDo.Value - Tolerancija) continue;
-                    if (b.Izvor == IzvorOsobe.Turnus && !NeZnaDalje(plan, u, pre, b)) Dodaj(l, b, "smena redovnog", ko + ", a smena redovnog traje do " + pre.SmenaDo.Value.ToString("dd.MM. HH:mm") + ".");
+                    // Naredna smena preuzima do SMENA_NAJRANIJE_MIN pre kraja; ako je prethodni već prešao na drugu lokomotivu, ova je slobodna.
+                    bool naredna = b.SmenaDo > pre.SmenaDo.Value.AddHours(1) && b.Od >= pre.SmenaDo.Value.AddMinutes(-u.Parametri.SmenaNajranijeMin) - Tolerancija;
+                    bool presao = plan.Osoblje.Any(m => m.DeSifra == pre.DeSifra && m.Uloga == pre.Uloga && m.LokomotivaID.HasValue && m.LokomotivaID != pre.LokomotivaID && m.Od >= stao - Tolerancija && m.Od <= b.Od + Tolerancija);
+                    if (b.Izvor == IzvorOsobe.Turnus && !naredna && !presao && !NeZnaDalje(plan, u, pre, b)) Dodaj(l, b, "smena redovnog", ko + ", a smena redovnog traje do " + pre.SmenaDo.Value.ToString("dd.MM. HH:mm") + ".");
                 }
             }
         }

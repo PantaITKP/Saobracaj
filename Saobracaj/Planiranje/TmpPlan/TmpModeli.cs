@@ -689,13 +689,16 @@ namespace Saobracaj.Planiranje.TmpPlan
             }
         }
 
-        internal DateTime KreceIzOJ(RadnikTmp r)
+        internal DateTime KreceIzOJ(RadnikTmp r, bool ranije = false)
         {
             DateTime t = Sada, k;
             if (SviKrenuli < t) t = SviKrenuli.Value;
             if (Krenuli.Count > 0 && Krenuli.TryGetValue(r.Osoba.DeSifra, out k) && k < t) t = k;
-            return r.Od > t ? r.Od : t;
+            return r.Od > t && !ranije ? r.Od : t;
         }
+
+        // Smena redovnog redovnim: naredna smena sme da preuzme do SMENA_NAJRANIJE_MIN pre kraja prethodne, pa iz OJ kreće pre početka svog turnusa.
+        internal static bool NarednaSmena(RadnikTmp r, DateTime? krajPrethodne) { return r.Redovni && krajPrethodne.HasValue && Math.Abs((r.Od - krajPrethodne.Value).TotalMinutes) <= 60; }
 
         // „Planiraj za“: u plan ulaze poslovi sa polaskom u periodu; ostalo je već pročitano za najduži period.
         internal void PostaviPeriod(double sati)

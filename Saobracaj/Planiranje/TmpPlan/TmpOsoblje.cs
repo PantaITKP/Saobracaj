@@ -134,7 +134,13 @@ namespace Saobracaj.Planiranje.TmpPlan
         }
 
         // Najraniji dolazak iz OJ na prvi zadatak: kasnije od početka smene i početka plana, pa put.
-        private DateTime? IzOJ(RadnikTmp r, int st) { return r.OJ.HasValue ? Stize(r.OJ.Value, st, u.KreceIzOJ(r)) : null; }
+        private DateTime? IzOJ(RadnikTmp r, int st, bool ranije = false) { return r.OJ.HasValue ? Stize(r.OJ.Value, st, u.KreceIzOJ(r, ranije)) : null; }
+
+        // Redovni sme da preuzme pre početka svoje smene samo od prethodne smene na toj lokomotivi, najviše SMENA_NAJRANIJE_MIN ranije (dorada v4).
+        private bool Ranije(RadnikTmp r, MestoOsoblja pre, DateTime t)
+        {
+            return r.Od > t && r.Od.AddMinutes(-p.SmenaNajranijeMin) <= t && Prava(pre) && pre.DeSifra != r.Osoba.DeSifra && pre.Izvor == IzvorOsobe.Turnus && UlazPlana.NarednaSmena(r, pre.SmenaDo);
+        }
 
         private static DateTime Kasnije(DateTime a, DateTime b) { return a > b ? a : b; }
 
@@ -159,7 +165,7 @@ namespace Saobracaj.Planiranje.TmpPlan
         // ---- posada na vozu -----------------------------------------------------------------------------------------------
 
         // Koliko sati niza zadataka radnik može redom; false = ne može ni prvi, sa razlogom. Voz se zbog njega ne deli i ne čeka.
-        private bool Dokle(Pokusaj x, RadnikTmp r, List<ZadatakPlana> niz, bool drzi, out double sati, out string razlog)
+        private bool Dokle(Pokusaj x, RadnikTmp r, List<ZadatakPlana> niz, bool drzi, out double sati, out string razlog, bool ranije = false)
         {
             ZadatakPlana z = niz[0];
             DateTime t = z.Polazak;
@@ -169,10 +175,10 @@ namespace Saobracaj.Planiranje.TmpPlan
             List<Rad> rad = x.RadOsobe(sifra);
             if (!drzi)
             {
-                if (r.Od > t || r.Do <= t) { razlog = "nema smenu u to vreme"; return false; }
+                if ((r.Od > t && !ranije) || r.Do <= t) { razlog = "nema smenu u to vreme"; return false; }
                 Rad pre = rad.Where(q => q.M.Od <= t).OrderByDescending(q => q.M.Do).FirstOrDefault();
                 bool ista = pre != null && pre.R == r;
-                DateTime? stize = ista ? Stize(pre.M.StanicaDoID, z.OdID, pre.M.Do) : IzOJ(r, z.OdID);
+                DateTime? stize = ista ? Stize(pre.M.StanicaDoID, z.OdID, pre.M.Do) : IzOJ(r, z.OdID, ranije);
                 if (!stize.HasValue || stize.Value > t) { razlog = !ista ? "ne stiže iz OJ" : pre.M.Do > t ? "zauzet na drugom zadatku" : "ne stiže sa prethodnog zadatka"; return false; }
             }
             else
@@ -223,7 +229,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             {
                 decimal? km = r.OJ.HasValue ? mreza.KmOsoblja(r.OJ.Value, z.OdID) : null;
                 if (!km.HasValue || km.Value > p.Krugovi.Max()) continue;
-                bool uSmeni = r.Do > t && r.Od <= t;
+                bool uSmeni = r.Do > t && (r.Od <= t || Ranije(r, pre, t));
                 if (uSmeni && (!najbliza.HasValue || km.Value < najbliza.Value)) najbliza = km;
                 string ne = "nema smenu u to vreme";
                 double sati = 0;
@@ -260,6 +266,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             int sifra = r.Osoba.DeSifra;
             DateTime t = niz[0].Polazak;
             sati = 0;
+            bool ranije = Ranije(r, pre, t);
             if (x.RadOsobe(sifra).Any(m => m.M.ZadatakRB == niz[0].RB)) { razlog = "zauzet na drugom zadatku"; return false; }
             // Radnik koji drži drugu lokomotivu ostaje na njoj dok ona do kraja njegove smene ima posla.
             foreach (Potreba q in x.Red)
@@ -274,9 +281,9 @@ namespace Saobracaj.Planiranje.TmpPlan
             {
                 // Van stanice nema primopredaje: nova posada preuzima tek lokomotivu koja je raspremljena.
                 if (!MestoSmene(niz[0].OdID)) { razlog = "smena nije moguća van stanice"; return false; }
-                if (krajPre.Value.AddMinutes(p.PrimopredajaMin) > t || (r.Redovni && pre.Izvor == IzvorOsobe.Turnus && pre.SmenaDo > t)) { razlog = "lokomotiva već ima redovnog u toj smeni"; return false; }
+                if (krajPre.Value.AddMinutes(p.PrimopredajaMin) > t || (r.Redovni && pre.Izvor == IzvorOsobe.Turnus && pre.SmenaDo > t && !(UlazPlana.NarednaSmena(r, pre.SmenaDo) && r.Do > pre.SmenaDo && pre.SmenaDo.Value.AddMinutes(-p.SmenaNajranijeMin) <= t))) { razlog = "lokomotiva već ima redovnog u toj smeni"; return false; }
             }
-            return Dokle(x, r, niz, false, out sati, out razlog);
+            return Dokle(x, r, niz, false, out sati, out razlog, ranije);
         }
 
         private bool Trazi(string uloga, ZadatakPlana z, int lok)

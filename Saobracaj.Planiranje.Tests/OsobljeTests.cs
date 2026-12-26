@@ -387,22 +387,22 @@ namespace Saobracaj.Planiranje.Tests
         public void Dva_redovna_primopredaja_na_pocetku_nove_smene_i_put_od_OJ()
         {
             Svet w = Istice(5);                                 // stara smena do 13:00, voz je u S4 u 12:30
-            w.Masinovodja(20, 11, od: 5, doH: 17);              // nova od 13:00, OJ 30 km od S4 → 13:36
+            w.Masinovodja(20, 11, od: 5, doH: 17);              // nova od 13:00, OJ 30 km od S4; po dorada v4 polazi ranije i preuzima čim voz stigne
             PlanTmp p = w.Plan();
             List<MestoOsoblja> m = Posada(p);
             CollectionAssert.AreEqual(new int?[] { 10, 20 }, m.Select(q => q.DeSifra).ToArray(), Svet.Opis(p));
-            Assert.AreEqual(Svet.Sada.AddHours(5).AddMinutes(36), m[1].Od);
+            Assert.AreEqual(Svet.Sada.AddHours(4.5).AddMinutes(10), m[1].Od);
             Assert.AreEqual("", Svet.Krsenja(p));
         }
 
         [TestMethod]
-        public void Redovni_se_ne_menja_redovnim_pre_kraja_smene()
+        public void Redovni_se_ne_menja_redovnim_ranije_od_dva_sata_pre_kraja_smene()
         {
             Svet w = Istice(5);
             w.Masinovodja(20, 4, od: -1, doH: 11);              // drugi redovni ima slobodno vreme od 07:00
             PlanTmp p = w.Plan();
             List<MestoOsoblja> m = Posada(p);
-            Assert.IsFalse(m.Zip(m.Skip(1), (a, b) => a.DeSifra == 10 && b.DeSifra == 20 && b.Od < a.SmenaDo).Any(q => q), string.Join("; ", m.Select(q => q.DeSifra + " " + q.Od)));
+            Assert.IsFalse(m.Zip(m.Skip(1), (a, b) => a.DeSifra == 10 && b.DeSifra == 20 && b.Od < a.SmenaDo.Value.AddHours(-2)).Any(q => q), string.Join("; ", m.Select(q => q.DeSifra + " " + q.Od)));
             Assert.AreEqual("", Svet.Krsenja(p));
         }
 
@@ -483,6 +483,8 @@ namespace Saobracaj.Planiranje.Tests
             w.U.MestaSmene = new HashSet<int> { 1, 5 };
             Assert.AreEqual(1, n("smena van stanice"));
             m[0].SmenaDo = m[1].Od.AddHours(1);
+            Assert.AreEqual(0, n("smena redovnog"), "do dva sata pre kraja smene");
+            m[0].SmenaDo = m[1].Od.AddHours(2.2);
             Assert.AreEqual(1, n("smena redovnog"));
             m[0].SmenaDo = m[0].Od.AddHours(3); m[0].Do = Svet.Vozovi(p, 1)[0].Dolazak;     // 90 min preko
             Assert.AreEqual(1, n("radno vreme"));

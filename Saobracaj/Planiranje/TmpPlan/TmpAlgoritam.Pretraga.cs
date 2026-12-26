@@ -11,7 +11,7 @@ namespace Saobracaj.Planiranje.TmpPlan
     // pa isti ulaz daje isti plan.
     internal sealed partial class TmpAlgoritam
     {
-        private const int Seme = 20261225, Koraka = 420, KorakaDela = 36, PosleDelova = 200, NajvisePopravki = 30;
+        private const int Seme = 20261225, Koraka = 480, KorakaMalih = 1500, MaliZadatak = 8, KorakaDela = 36, PosleDelova = 200, NajvisePopravki = 30;
         private const double DeoH = 6, KorakDelaH = 3;
 
         private Random slucaj;
@@ -280,7 +280,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             int n = prevozi.Count;
             int a = ne.Count > 0 && slucaj.NextDouble() < 0.4 ? ne[slucaj.Next(ne.Count)] : slucaj.Next(n), b = slucaj.Next(n);
             g.Izostavljen[a] = false;
-            switch (slucaj.Next(8))
+            switch (slucaj.Next(9))
             {
                 case 0: // zamena redosleda dva posla
                     double t = g.Prioritet[a]; g.Prioritet[a] = g.Prioritet[b]; g.Prioritet[b] = t;
@@ -305,6 +305,9 @@ namespace Saobracaj.Planiranje.TmpPlan
                     break;
                 case 6: // drugi mašinovođa
                     g.Vozaci[a] = ljudi == null || g.Vozaci[a] != null ? null : new[] { ljudi.Svi[slucaj.Next(ljudi.Svi.Count)].Sifra };
+                    break;
+                case 7: // drugo mesto smene
+                    g.MestoSmene[a] = g.MestoSmene[a] > 0 ? 0 : 1 + slucaj.Next(3);
                     break;
                 default: // druga lokomotiva ili deljenje, samo za posao koji niko nije uzeo
                     if (ne.Contains(a)) Povisi(g, a);
@@ -388,7 +391,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             if (napredak != null) napredak(20, "Početno rešenje…");
             // Neparni lanci rešavaju deo po deo perioda (6 h, uz preklapanje 3 h), pa ceo; parni odmah ceo.
             bool deo = lanac % 2 == 1 && p.HorizontH > DeoH;
-            int ukupno = Koraka, gotovo = 0;
+            int ukupno = prevozi.Count <= MaliZadatak ? KorakaMalih : Koraka, gotovo = 0;
             Action<int, Resenje> javi = (i, r) => { if (napredak != null) napredak(Math.Min(90, 20 + 70 * (gotovo + i) / ukupno), "Raspored i smene: " + r.Broj + " prevoza, reži " + r.ReziKm.ToString("0") + " km"); };
             Resenje naj;
             if (deo)

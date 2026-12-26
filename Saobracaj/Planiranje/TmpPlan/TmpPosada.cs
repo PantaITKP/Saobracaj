@@ -221,7 +221,8 @@ namespace Saobracaj.Planiranje.TmpPlan
     {
         internal Smena[] Ljudi;
         internal int[] Vozac, Zadnji;                               // ko je sada uz lokomotivu; ko ju je poslednji vozio (-1 = niko)
-        internal DateTime[] VozioDo, RedovniDo, Blokirana, Slobodna;
+        internal DateTime[] VozioDo, RedovniDo, Slobodna;
+        internal DateTime[] Presao;                                 // kada je njen redovni prešao na drugu lokomotivu: od tada je slobodna i za drugog redovnog
 
         internal StanjePosade(int ljudi, int loks, DateTime sada)
         {
@@ -230,7 +231,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             Zadnji = Enumerable.Repeat(-1, loks).ToArray();
             VozioDo = new DateTime[loks];
             RedovniDo = new DateTime[loks];
-            Blokirana = new DateTime[loks];
+            Presao = new DateTime[loks];
             Slobodna = Enumerable.Repeat(sada, loks).ToArray();
         }
 
@@ -238,7 +239,7 @@ namespace Saobracaj.Planiranje.TmpPlan
         {
             var s = (StanjePosade)MemberwiseClone();
             s.Ljudi = (Smena[])Ljudi.Clone(); s.Vozac = (int[])Vozac.Clone(); s.Zadnji = (int[])Zadnji.Clone();
-            s.VozioDo = (DateTime[])VozioDo.Clone(); s.RedovniDo = (DateTime[])RedovniDo.Clone(); s.Blokirana = (DateTime[])Blokirana.Clone(); s.Slobodna = (DateTime[])Slobodna.Clone();
+            s.VozioDo = (DateTime[])VozioDo.Clone(); s.RedovniDo = (DateTime[])RedovniDo.Clone(); s.Presao = (DateTime[])Presao.Clone(); s.Slobodna = (DateTime[])Slobodna.Clone();
             return s;
         }
     }
@@ -301,6 +302,8 @@ namespace Saobracaj.Planiranje.TmpPlan
             internal Cvor Kopija() { var x = (Cvor)MemberwiseClone(); x.Red = new List<ZadatakPlana>(Red); x.Gotovi = new List<ZadatakPlana>(Gotovi); x.Ukrcani = new List<int>(Ukrcani); x.S = S.Kopija(); return x; }
         }
 
+        private readonly double najdalje;
+
         internal TmpPosada(UlazPlana ulaz, TmpMreza m, TmpLjudi ljudi, List<LokomotivaPlana> lokomotive)
         {
             u = ulaz;
@@ -308,6 +311,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             mreza = m;
             Ljudi = ljudi;
             loks = lokomotive;
+            najdalje = (double)p.Krugovi[p.Krugovi.Length - 1];
             for (int i = 0; i < loks.Count; i++) indeks[loks[i].ID] = i;
         }
 
@@ -353,7 +357,8 @@ namespace Saobracaj.Planiranje.TmpPlan
         // ---- jedan čovek --------------------------------------------------------------------------------------------------
 
         // Kada čovek može da bude u stanici i u kojoj smeni; null = ne može do „najkasnije“.
-        private Smena Dodji(Covek c, Smena s, int stanica, DateTime treba, DateTime najkasnije, out DateTime stize, out string ne)
+        // krajPrethodne: do kada je u turnusu redovni koga na toj lokomotivi smenjuje.
+        private Smena Dodji(Covek c, Smena s, int stanica, DateTime treba, DateTime najkasnije, DateTime? krajPrethodne, out DateTime stize, out string ne)
         {
             ne = "nema smenu u to vreme";
             stize = DateTime.MaxValue;
@@ -366,10 +371,13 @@ namespace Saobracaj.Planiranje.TmpPlan
             }
             foreach (RadnikTmp r in c.Smene)
             {
-                if (r.Od > najkasnije) break;
+                bool ranije = r.Od > treba && UlazPlana.NarednaSmena(r, krajPrethodne);
+                DateTime najranije = ranije ? r.Od.AddMinutes(-p.SmenaNajranijeMin) : r.Od;
+                if (najranije > najkasnije) break;
                 if (r.Do <= treba || (s != null && r == s.R)) continue;
                 if (NemaPrevoza.Contains(ValueTuple.Create(c.Sifra, r.OJ.Value, stanica))) { ne = "nema prevoza"; continue; }
-                DateTime t = Stize(r.OJ.Value, stanica, u.KreceIzOJ(r));
+                DateTime t = Stize(r.OJ.Value, stanica, u.KreceIzOJ(r, ranije));
+                if (najranije > t) t = najranije;
                 if (s != null) { DateTime odmoran = s.Radio.AddHours(u.Osoblje.OdmorPosleSmeneH); if (odmoran > t) t = odmoran; if (t > najkasnije) { ne = "nema odmor"; continue; } }
                 if (t > najkasnije) { ne = "ne stiže iz OJ"; continue; }
                 t = Kasnije(t, treba);
@@ -437,7 +445,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             List<ZadatakPlana> niz = Niz(x, l);
             int uz = s.Vozac[l], st = z.OdID;
             string ne;
-            DateTime treba = z.Polazak, najkasnije = treba.AddHours(x.NaPocetku ? x.N.CekaH : Math.Min(x.N.CekaH, p.SmenaCekanjeMin / 60));
+            DateTime treba = z.Polazak, najkasnije = treba.AddHours(x.NaPocetku ? x.N.CekaH : Math.Min(x.N.CekaH, p.SmenaCekaPosaduMin / 60));
             Smena drzi = uz < 0 ? null : s.Ljudi[uz];
             if (drzi != null && treba >= drzi.Kraj) { drzi = null; uz = -1; }
             if (drzi != null)
@@ -455,17 +463,23 @@ namespace Saobracaj.Planiranje.TmpPlan
                 if (c.I == uz) { if (odbijeni != null && r.Count == 0) { Dokle(c, niz, treba, drzi.Kraj, out ne); odbijeni[c.Sifra] = ne ?? "smena mu ističe"; } continue; }
                 Smena sc = s.Ljudi[c.I];
                 bool uSmeni = sc != null && treba < sc.Kraj;
-                decimal? kmd = mreza.KmOsoblja(uSmeni ? sc.Mesto : c.Smene[0].OJ.Value, st);
-                if (!kmd.HasValue || kmd.Value > p.Krugovi[p.Krugovi.Length - 1]) continue;
-                decimal kmc = kmd.Value;
+                double kmd = mreza.DaljinaOsoblja(uSmeni ? sc.Mesto : c.Smene[0].OJ.Value, st);
+                if (kmd > najdalje + 0.001) continue;
                 ne = NaDrugoj(x, l, c.I) ? "zauzet na drugom zadatku" : uSmeni && sc.R.Redovni && s.Vozac[indeks[sc.Lok]] == c.I && sc.Lok != loks[l].ID && Predstoji(x, indeks[sc.Lok]) ? "vezan za svoju lokomotivu" : Provera(c, sc, uSmeni, serija, l, s, treba);
                 DateTime t = DateTime.MaxValue;
-                Smena nova = ne != null ? null : Dodji(c, sc, st, treba, najkasnije, out t, out ne);
+                Smena nova = ne != null ? null : Dodji(c, sc, st, treba, najkasnije, imao ? s.RedovniDo[l] : (DateTime?)null, out t, out ne);
                 if (nova != null && imao && s.Zadnji[l] != c.I)
                 {
                     // Primopredaja u stanici; van nje, i redovni posle redovnog pre kraja smene, samo posle raspreme.
                     DateTime rasprema = s.VozioDo[l].AddHours(p.RaspremaOdH), najranije = MestoSmene(st) ? s.VozioDo[l].AddMinutes(p.PrimopredajaMin) : rasprema;
-                    if (nova.R.Redovni && redovniDo > najranije) najranije = redovniDo < rasprema ? redovniDo : rasprema;
+                    if (nova.R.Redovni && redovniDo > najranije)
+                    {
+                        // Naredna smena preuzima i pre kraja prethodne; ako je redovni prešao na drugu lokomotivu, ova je slobodna od tada.
+                        DateTime smena = nova.R.Do > redovniDo.AddHours(1) ? redovniDo.AddMinutes(-p.SmenaNajranijeMin) : redovniDo;
+                        if (s.Presao[l] > DateTime.MinValue && s.Presao[l] < smena) smena = s.Presao[l];
+                        if (rasprema < smena) smena = rasprema;
+                        if (smena > najranije) najranije = smena;
+                    }
                     if (najranije > t) t = najranije;
                     if (t > najkasnije || t >= nova.R.Do && nova.R.Redovni) { nova = null; ne = MestoSmene(st) ? "lokomotiva već ima redovnog u toj smeni" : "smena nije moguća van stanice"; }
                 }
@@ -474,14 +488,14 @@ namespace Saobracaj.Planiranje.TmpPlan
                 {
                     if (nova != sc) { nova.Pocetak = nova.Radio = nova.Slobodan = t; if (!nova.R.Redovni) nova.Kraj = t.AddHours(p.MaxRadPozivH); }
                     d = Dokle(c, niz, t, nova.Kraj, out ne);
-                    if (d != null && !d.Ceo && d.Sati < NajmanjeUopsteH && ukupno > NajmanjeUopsteH) { d = null; ne = ne ?? "ne zna prugu"; }
+                    if (d != null && !grubo && !d.Ceo && d.Sati < NajmanjeUopsteH && ukupno > NajmanjeUopsteH) { d = null; ne = ne ?? "ne zna prugu"; }
                     // Redovni koji je sišao jer ne zna dalje prugu prelazi samo ako na novoj ima dovoljno vožnje.
-                    if (d != null && nova == sc && nova.R.Redovni && s.Vozac[indeks[sc.Lok]] != c.I && (!sc.NeZna || d.Sati < p.MinVoznjaPrelazH)) { d = null; ne = "vezan za svoju lokomotivu"; }
+                    if (d != null && nova == sc && nova.R.Redovni && s.Vozac[indeks[sc.Lok]] != c.I && (!sc.NeZna || (!grubo && d.Sati < p.MinVoznjaPrelazH))) { d = null; ne = "vezan za svoju lokomotivu"; }
                 }
                 if (d == null) { if (odbijeni != null) odbijeni[c.Sifra] = ne; continue; }
                 int korak;
                 int? krug;
-                double rang = Ljudi.Rang(nova.R, kmc, najbliza, out korak, out krug);
+                double rang = Ljudi.Rang(nova.R, (decimal)kmd, najbliza, out korak, out krug);
                 if (rang < 0) continue;
                 if (nova == sc) rang += 5;
                 if (d.Spoj) rang += 7;
@@ -490,7 +504,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 int zelja = zelje == null ? -1 : Array.IndexOf(zelje, c.Sifra);
                 if (zelja >= 0) rang = -100 + zelja;
                 int klasa = !nova.R.Redovni ? 1 : (t - treba).TotalHours <= p.CekanjeRedovnogH + 0.01 && (d.Mesto < 0 || d.Sati >= NajmanjeRadaH) ? 0 : 2;
-                r.Add(new Izbor { C = c.I, T = t, S = nova, Klasa = klasa, Rang = rang, Red = -Math.Round(d.Sati - 0.5 * (t - treba).TotalHours, 1), Km = (double)kmc });
+                r.Add(new Izbor { C = c.I, T = t, S = nova, Klasa = klasa, Rang = rang, Red = -Math.Round(d.Sati - 0.5 * (t - treba).TotalHours, 1), Km = kmd });
             }
             List<Izbor> svi = r.OrderBy(q => q.Klasa).ThenBy(q => q.Rang).ThenBy(q => q.Red).ThenBy(q => q.Km).ThenByDescending(q => q.S.Kraj).ThenBy(q => q.C).ToList();
             List<Izbor> l0 = svi.Take(NajviseIzbora).ToList();
@@ -530,14 +544,25 @@ namespace Saobracaj.Planiranje.TmpPlan
         }
 
         // Mašinovođe za niz vožnji koje se rade jedna za drugom, na celom putu i za svaku vučnu lokomotivu. Null = ne može.
-        internal Ishod Pokrij(List<Noga> n, StanjePosade s, int[] zeljeni)
+        internal Ishod Pokrij(List<Noga> n, StanjePosade s, int[] zeljeni, int mesto = 0)
         {
+            mestoIzbor = mesto;
             noge = n;
             zelje = zeljeni;
             budzet = NajviseCvorova;
             Cvor x = Dalje(new Cvor { S = s });
             return x == null ? null : new Ishod { Zadaci = x.Gotovi, S = x.S };
         }
+
+        // Može li iko da vozi ove vožnje, bez granica najmanje vožnje: one zavise od toga šta dolazi posle.
+        internal bool ImaZa(List<Noga> n, StanjePosade s)
+        {
+            grubo = true;
+            try { return Pokrij(n, s, null) != null; }
+            finally { grubo = false; }
+        }
+
+        private bool grubo;
 
         private Cvor Dalje(Cvor x)
         {
@@ -588,11 +613,15 @@ namespace Saobracaj.Planiranje.TmpPlan
             }
             Put put = PutZa(z.Deonice);
             DateTime najdalje = Prolaz(z, put, mesto);
-            int proba = 0;
-            for (int i = mesto; i > 0 && proba < 3 && (najdalje - Prolaz(z, put, i)).TotalHours <= ProzorSmeneH; i--)
+            var mesta = new List<KeyValuePair<double, int>>();
+            for (int i = mesto; i > 0 && (najdalje - Prolaz(z, put, i)).TotalHours <= ProzorSmeneH; i--)
+                if (put.Smena[i] && !ceo.Any(q => !q.Value && !Ljudi.ZnaDeonicu(Ljudi.Svi[x.S.Vozac[q.Key]], put.D[i - 1], put.Mesta[i - 1])))
+                    mesta.Add(new KeyValuePair<double, int>(CenaMesta(z, put.D[i - 1].DoID, Prolaz(z, put, i), najdalje, ceo.Where(q => !q.Value).Select(q => x.S.Vozac[q.Key])), i));
+            if (mreza.Putevi != null) mesta = mesta.OrderBy(q => q.Key).ThenByDescending(q => q.Value).ToList();
+            // Pretraga može da traži i drugo mesto po redu.
+            if (mestoIzbor > 0 && mestoIzbor < mesta.Count) { KeyValuePair<double, int> prvo = mesta[mestoIzbor]; mesta.RemoveAt(mestoIzbor); mesta.Insert(0, prvo); }
+            foreach (int i in mesta.Take(3).Select(q => q.Value))
             {
-                if (!put.Smena[i] || ceo.Any(q => !q.Value && !Ljudi.ZnaDeonicu(Ljudi.Svi[x.S.Vozac[q.Key]], put.D[i - 1], put.Mesta[i - 1]))) continue;
-                proba++;
                 Cvor y = x.Kopija();
                 ZadatakPlana[] delovi = TmpPomeranje.Podeli(mreza, z, i);
                 y.Red.RemoveAt(0);
@@ -607,6 +636,25 @@ namespace Saobracaj.Planiranje.TmpPlan
             return null;
         }
 
+        // Koliko je mesto pogodno za smenu, u minutima: put stare posade do njihove OJ, uz prednost gde automobil već stoji, i vreme izgubljeno
+        // ranijom smenom. Tačan prevoz (nova posada dolazi autom kojim se stara vraća, naš voz) računa se za ceo raspored.
+        private double CenaMesta(ZadatakPlana z, int stanica, DateTime kada, DateTime najdalje, IEnumerable<int> silaze)
+        {
+            double c = (najdalje - kada).TotalMinutes / 2;
+            if (mreza.Putevi == null) return c;
+            if (autoU == null) autoU = new HashSet<int>(u.Automobili.Where(a => a.UPlanu && a.StanicaID.HasValue).Select(a => a.StanicaID.Value));
+            foreach (int v in silaze)
+            {
+                int oj = Ljudi.Svi[v].Smene[0].OJ.Value;
+                double? km = mreza.Putevi.Km(stanica, oj);
+                c += oj == stanica ? 0 : 30 + (km ?? 300);
+            }
+            return c - (autoU.Contains(stanica) ? 30 : 0);
+        }
+
+        private HashSet<int> autoU;
+        private int mestoIzbor;
+
         private Cvor Ukrcaj(Cvor x, int l, Izbor q)
         {
             Cvor y = x.Kopija();
@@ -619,9 +667,9 @@ namespace Saobracaj.Planiranje.TmpPlan
                 Smena nova = q.S;
                 if (nova.Lok >= 0 && nova.Lok != id)
                 {
-                    // Redovni prelazi samo kad njegova lokomotiva do kraja smene više nema posla, pa ona dotle stoji.
+                    // Lokomotiva sa koje redovni pređe odmah je slobodna za drugog mašinovođu.
                     int stara = indeks[nova.Lok];
-                    if (s.Vozac[stara] == q.C) { s.Vozac[stara] = -1; if (nova.R.Redovni) s.Blokirana[stara] = nova.Kraj; }
+                    if (s.Vozac[stara] == q.C) { s.Vozac[stara] = -1; if (nova.R.Redovni) s.Presao[stara] = q.T; }
                     nova = nova.Ostavio(nova.Lok);
                 }
                 // Ko počinje novu smenu više nije ni na jednoj lokomotivi iz prethodne.
@@ -679,6 +727,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             s.Zadnji[l] = c;
             s.Vozac[l] = c;
             s.RedovniDo[l] = DateTime.MinValue;
+            s.Presao[l] = DateTime.MinValue;
             if (c < 0) return;
             Smena n = Posle(s.Ljudi[c], z, q.LokomotivaID);
             s.Ljudi[c] = n;
@@ -749,7 +798,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             if (uz >= 0 && s.Ljudi[uz].Kraj > t) return true;
             DateTime najkasnije = t.AddHours(p.MaxCekanjeH), stize;
             string ne;
-            return Ljudi.Svi.Any(c => { Smena sc = s.Ljudi[c.I]; return Provera(c, sc, sc != null && t < sc.Kraj, loks[l].Serija, l, s, t) == null && Dodji(c, sc, stanica, t, najkasnije, out stize, out ne) != null; });
+            return Ljudi.Svi.Any(c => { Smena sc = s.Ljudi[c.I]; return Provera(c, sc, sc != null && t < sc.Kraj, loks[l].Serija, l, s, t) == null && Dodji(c, sc, stanica, t, najkasnije, s.Zadnji[l] >= 0 ? s.RedovniDo[l] : (DateTime?)null, out stize, out ne) != null; });
         }
 
         // ---- zašto nema mašinovođe ----------------------------------------------------------------------------------------
@@ -919,11 +968,11 @@ namespace Saobracaj.Planiranje.TmpPlan
                     if (s != null && z.Polazak < s.Kraj)
                     {
                         if (s.Ostavljene.Contains(lok)) return null;
-                        if (s.R.Redovni && !SmeDaPredje(c, s, pre, zadaci)) return null;
+                        if (s.R.Redovni && !SmeDaPredje(c, s, pre, z, zadaci)) return null;
                     }
                     DateTime t;
                     string ne;
-                    Smena n = Dodji(c, s, z.OdID, z.Polazak, z.Polazak.AddSeconds(30), out t, out ne);
+                    Smena n = Dodji(c, s, z.OdID, z.Polazak, z.Polazak.AddSeconds(30), KrajPrethodne(lok, z, zadaci), out t, out ne);
                     if (n == null) return null;
                     if (n == s) n = s.Ostavio(s.Lok);
                     s = n;
@@ -1002,17 +1051,29 @@ namespace Saobracaj.Planiranje.TmpPlan
             return false;
         }
 
-        // Redovni prelazi kad na njegovoj lokomotivi do kraja smene nema više posla ili kad dalje ne zna prugu.
-        private bool SmeDaPredje(Covek c, Smena s, ZadatakPlana pre, List<ZadatakPlana> zadaci)
+        // Kraj turnusa redovnog koji je lokomotivu vozio pre ovog zadatka.
+        private DateTime? KrajPrethodne(int lok, ZadatakPlana z, List<ZadatakPlana> zadaci)
         {
-            ZadatakPlana n = zadaci.Where(z => z != pre && z.Polazak >= pre.Dolazak && z.Polazak < s.Kraj && z.Vucne.Contains(s.Lok)).OrderBy(z => z.Polazak).FirstOrDefault();
+            ZadatakPlana pre = null;
+            foreach (ZadatakPlana q in zadaci) if (q != z && q.Dolazak <= z.Polazak && !q.Stajanje && (pre == null || q.Dolazak > pre.Dolazak) && q.Vucne.Contains(lok)) pre = q;
+            int? v = pre == null ? null : pre.Lokomotive.First(q => q.LokomotivaID == lok).Vozac;
+            Covek c;
+            if (!v.HasValue || !Ljudi.PoSifri.TryGetValue(v.Value, out c)) return null;
+            foreach (RadnikTmp r in c.Smene) if (r.Redovni && r.Od.AddMinutes(-p.SmenaNajranijeMin) <= pre.Polazak && r.Do > pre.Polazak) return r.Do;
+            return null;
+        }
+
+        // Redovni prelazi kad njegova lokomotiva dotle nema posla ili kad dalje ne zna prugu.
+        private bool SmeDaPredje(Covek c, Smena s, ZadatakPlana pre, ZadatakPlana novi, List<ZadatakPlana> zadaci)
+        {
+            ZadatakPlana n = zadaci.Where(z => z != pre && z.Polazak >= pre.Dolazak && z.Polazak < novi.Polazak && z.Vucne.Contains(s.Lok)).OrderBy(z => z.Polazak).FirstOrDefault();
             if (n == null) return true;
             if (!NeZnaCeo(c.I, n)) return false;
             double h = zadaci.Where(z => z.Polazak >= pre.Dolazak && z.Polazak < s.Kraj && z.Lokomotive.Any(q => q.Vozac == c.Sifra && q.LokomotivaID != s.Lok)).Sum(z => (z.Dolazak - z.Polazak).TotalHours);
             return h >= p.MinVoznjaPrelazH;
         }
 
-        // Primopredaje na jednoj lokomotivi: u stanici, uz vreme za primopredaju, redovni za redovnog tek na kraju smene.
+        // Primopredaje na jednoj lokomotivi: u stanici, uz vreme za primopredaju, redovni za redovnog najranije SMENA_NAJRANIJE_MIN pre kraja smene.
         internal bool Primopredaje(int lok, List<ZadatakPlana> zadaci, Dictionary<int, List<KeyValuePair<ZadatakPlana, Smena>>> smene)
         {
             ZadatakPlana pre = null;
@@ -1024,7 +1085,8 @@ namespace Saobracaj.Planiranje.TmpPlan
                 {
                     if (!MestoSmene(z.OdID) || (z.Polazak - pre.Dolazak).TotalMinutes < p.PrimopredajaMin - 0.5) return false;
                     Smena a = Nadji(smene, vozio.Value, pre), b = Nadji(smene, c.Value, z);
-                    if (a != null && b != null && a.R.Redovni && b.R.Redovni && z.Polazak < a.Kraj && !NeZnaOstatak(Ljudi.PoSifri[vozio.Value].I, z, zadaci)) return false;
+                    if (a != null && b != null && a.R.Redovni && b.R.Redovni && z.Polazak < a.Kraj && !(b.R.Do > a.Kraj.AddHours(1) && z.Polazak >= a.Kraj.AddMinutes(-p.SmenaNajranijeMin - 0.5)) && !NeZnaOstatak(Ljudi.PoSifri[vozio.Value].I, z, zadaci)
+                        && !zadaci.Any(q => q.Polazak >= pre.Dolazak && q.Polazak <= z.Polazak && q.Lokomotive.Any(w => w.Vozac == vozio && w.LokomotivaID != lok))) return false;
                 }
                 pre = z;
                 vozio = c;

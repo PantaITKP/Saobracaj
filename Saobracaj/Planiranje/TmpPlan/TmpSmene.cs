@@ -156,7 +156,10 @@ namespace Saobracaj.Planiranje.TmpPlan
                 n.Smene[c] = l;
                 n.Cena[c] = CenaCoveka(l);
             }
-            return loks.Distinct().All(l => posada.Primopredaje(l, s.Zadaci, n.Smene)) ? n : null;
+            // Ko pređe na drugu lokomotivu oslobađa prethodnu, pa se gledaju sve na kojima ti ljudi rade.
+            var sve = new HashSet<int>(loks);
+            foreach (int c in ljudi) { List<KeyValuePair<ZadatakPlana, Smena>> l; if (n.Smene.TryGetValue(c, out l)) foreach (KeyValuePair<ZadatakPlana, Smena> x in l) sve.Add(x.Value.Lok); }
+            return sve.All(l => posada.Primopredaje(l, s.Zadaci, n.Smene)) ? n : null;
         }
 
         private static HashSet<int> Rucni(List<ZadatakPlana> zadaci) { return new HashSet<int>(zadaci.Where(Rucno).SelectMany(z => z.Lokomotive).Where(l => l.Vozac.HasValue).Select(l => l.Vozac.Value)); }
@@ -249,7 +252,7 @@ namespace Saobracaj.Planiranje.TmpPlan
         private bool Moze(Covek c, Deo d)
         {
             DateTime od = d.Z[0].Polazak, doV = d.Z[d.Z.Count - 1].Dolazak;
-            if (!c.Smene.Any(r => r.Od <= od && (r.Redovni ? r.Do.AddMinutes(p.ProduzenjeSmeneMin) > doV : r.Do > od))) return false;
+            if (!c.Smene.Any(r => r.Od.AddMinutes(r.Redovni ? -p.SmenaNajranijeMin : 0) <= od && (r.Redovni ? r.Do.AddMinutes(p.ProduzenjeSmeneMin) > doV : r.Do > od))) return false;
             return posada.MozeSeriju(c, d.Lok) && d.Z.All(z => z.Deonice.Count == 0 || posada.Ljudi.ZnaDeonicu(c, z.Deonice[0], posada.Ljudi.Mesto(z.Deonice[0])) || z != d.Z[0]);
         }
     }
