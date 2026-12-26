@@ -408,6 +408,8 @@ namespace Saobracaj.Planiranje.TmpPlan
             return naPutu[deonice] = r;
         }
 
+        internal bool BezZatvora(List<DeonicaRute> deonice) { return NaPutu(deonice).Count == 0; }
+
         private static readonly HashSet<int> Prazno = new HashSet<int>();
 
         // Zatvorene veze u vreme prolaska i telegrami koji samo produžavaju vožnju.

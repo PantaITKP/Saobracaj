@@ -11,7 +11,8 @@ namespace Saobracaj.Planiranje.TmpPlan
     // pa isti ulaz daje isti plan.
     internal sealed partial class TmpAlgoritam
     {
-        private const int Seme = 20261225, Koraka = 480, KorakaMalih = 1500, MaliZadatak = 8, KorakaDela = 36, PosleDelova = 200, NajvisePopravki = 30;
+        private const int Seme = 20261225, KorakaMalih = 1500, MaliZadatak = 8, KorakaDela = 24, NajvisePopravki = 30;
+        private const int Koraka = 640;
         private const double DeoH = 6, KorakDelaH = 3;
 
         private Random slucaj;
@@ -218,6 +219,21 @@ namespace Saobracaj.Planiranje.TmpPlan
             }
         }
 
+        private readonly Dictionary<ValueTuple<int, int, int>, double> bezLjudi = new Dictionary<ValueTuple<int, int, int>, double>();
+        private const double KaznaBezLjudi = 300, KaznaMaloLjudi = 60;
+
+        // Koliko je teško naći mašinovođu za taj voz i seriju u tom satu, bez obzira na to da li je već negde raspoređen.
+        private double BezLjudi(int i, int l, PutVoza put, DateTime od)
+        {
+            if (posada == null) return 0;
+            double c;
+            int sat = (int)(od - u.Sada).TotalHours;
+            var kljuc = ValueTuple.Create(i, serijaI[l], sat);
+            if (bezLjudi.TryGetValue(kljuc, out c)) return c;
+            int n = posada.MoguOkvirno(lokomotive[l].Serija, put.Deonice, od, od.AddMinutes(put.Trajanje.Minuta));
+            return bezLjudi[kljuc] = n == 0 ? KaznaBezLjudi : KaznaMaloLjudi / n;
+        }
+
         private double Umetanje(int i, int l, List<Voznja> red, out DateTime kada)
         {
             kada = u.Sada;
@@ -234,11 +250,16 @@ namespace Saobracaj.Planiranje.TmpPlan
                 if (doKola > (double)maxRezi) continue;
                 DateTime od = slobodna.AddHours(doKola / (double)p.BrzinaRezi);
                 if (od < spremna) od = spremna;
-                if (od >= kraj) continue;
-                DateTime doV = od.AddMinutes(o.Put.Trajanje.Minuta + p.PauzaMin);
-                double kasni = m == red.Count ? 0 : Math.Max(0, (doV - red[m].Od).TotalHours) * (red.Count - m);
-                double c = p.TezinaRezi * (doKola + dalje) + p.TezinaKasnjenje * ((od - spremna).TotalHours + kasni) + stalno;
-                if (c < naj) { naj = c; kada = od; }
+                // Voz sme da sačeka smenu ili bližeg čoveka: probaju se i kasniji polasci.
+                for (int h = 0; h <= p.MaxCekanjeH && od < kraj; h += 2, od = od.AddHours(2))
+                {
+                    double ljudstvo = BezLjudi(i, l, o.Put, od);
+                    DateTime doV = od.AddMinutes(o.Put.Trajanje.Minuta + p.PauzaMin);
+                    double kasni = m == red.Count ? 0 : Math.Max(0, (doV - red[m].Od).TotalHours) * (red.Count - m);
+                    double c = p.TezinaRezi * (doKola + dalje) + p.TezinaKasnjenje * ((od - spremna).TotalHours + kasni) + stalno + ljudstvo;
+                    if (c < naj) { naj = c; kada = od; }
+                    if (ljudstvo < KaznaBezLjudi) break;
+                }
             }
             return naj;
         }
@@ -328,7 +349,7 @@ namespace Saobracaj.Planiranje.TmpPlan
         // ---- tok računa ---------------------------------------------------------------------------------------------------
 
         // Simulirano kaljenje; težine postupaka se prilagođavaju prema tome koliko su doneli.
-        private Resenje Trazi(Resenje naj, int koraka, DateTime? odVremena, Func<bool> stani, Action<int, Resenje> javi)
+        private Resenje Trazi(Resenje naj, int koraka, DateTime? odVremena, Func<bool> stani, Action<int, Resenje> javi, double toplina = 60)
         {
             Resenje tek = naj;
             double[] tezine = Enumerable.Repeat(1.0, Izbacivanja * Vracanja).Concat(new[] { 4.0 }).ToArray(), zbir = new double[tezine.Length];
@@ -339,7 +360,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 if (i % 50 == 0) javi(i, naj);
                 int izbor;
                 Resenje novo = Dekodiraj(Promeni(tek, odVremena, tezine, out izbor));
-                double temperatura = 60 * Math.Pow(0.02, (double)i / koraka), nagrada = 0;
+                double temperatura = toplina * Math.Pow(0.02, (double)i / koraka), nagrada = 0;
                 Prevezi(tek);
                 double cTek = Cilj(tek), prag = cTek - temperatura * Math.Log(1 - slucaj.NextDouble());
                 if (Cilj(novo) < prag) Prevezi(novo);
@@ -379,20 +400,52 @@ namespace Saobracaj.Planiranje.TmpPlan
             return Bolje(novo, sa) ? novo : sa;
         }
 
+        // Račun ide u fazama: lanci prvo traže svaki za sebe, pa svi nastavljaju od najboljeg. Granice faza su po broju koraka, a ne po
+        // vremenu, pa isti ulaz daje isti plan.
+        // Rana razmena je u merenjima samo smanjivala raznolikost, pa je jedna, u poslednjoj četvrtini.
+        private const double Zajedno = 0.25, ToplinaZajedno = 30;
+        private Func<bool> stani;
+        private Action<int, Resenje> javi;
+        private int gotovo, ukupno;
+        internal Resenje Najbolje { get; private set; }
+
         internal PlanTmp Napravi(Func<bool> prekini, Action<int, string> napredak, DateTime pocetakRacuna)
+        {
+            Pocni(prekini, napredak, pocetakRacuna);
+            Nastavi(Najbolje);
+            return Zavrsi();
+        }
+
+        // Najbolja rešenja svih lanaca, od najboljeg.
+        internal static List<Resenje> Poredaj(IEnumerable<TmpAlgoritam> lanci)
+        {
+            var r = new List<Resenje>();
+            foreach (Resenje x in lanci.Select(a => a.Najbolje).Where(x => x != null)) { int i = r.FindIndex(y => BoljeBez(x, y)); if (i < 0) r.Add(x); else r.Insert(i, x); }
+            return r;
+        }
+
+        internal void Nastavi(Resenje od)
+        {
+            if (od == null) return;
+            int koraka = (int)(ukupno * Zajedno);
+            Najbolje = Trazi(od, koraka, null, stani, javi, ToplinaZajedno);
+            gotovo += koraka;
+            Prevezi(Najbolje);
+        }
+
+        internal void Pocni(Func<bool> prekini, Action<int, string> napredak, DateTime pocetakRacuna)
         {
             slucaj = new Random(Seme + 100 * lanac);
             kraj = u.Kraj;
-            var plan = new PlanTmp { Od = u.Sada, Do = kraj, DanaUnazad = p.PeriodDana, Lokomotive = u.Lokomotive };
-            if (lokomotive.Count == 0) return plan;
-            Func<bool> stani = () => (prekini != null && prekini()) || (DateTime.Now - pocetakRacuna).TotalSeconds > p.RacunMaxS;
+            if (lokomotive.Count == 0) return;
+            stani = () => (prekini != null && prekini()) || (DateTime.Now - pocetakRacuna).TotalSeconds > p.RacunMaxS;
             if (napredak != null) napredak(5, "Rute i masa…");
             Pripremi(prekini);
             if (napredak != null) napredak(20, "Početno rešenje…");
-            // Neparni lanci rešavaju deo po deo perioda (6 h, uz preklapanje 3 h), pa ceo; parni odmah ceo.
-            bool deo = lanac % 2 == 1 && p.HorizontH > DeoH;
-            int ukupno = prevozi.Count <= MaliZadatak ? KorakaMalih : Koraka, gotovo = 0;
-            Action<int, Resenje> javi = (i, r) => { if (napredak != null) napredak(Math.Min(90, 20 + 70 * (gotovo + i) / ukupno), "Raspored i smene: " + r.Broj + " prevoza, reži " + r.ReziKm.ToString("0") + " km"); };
+            // Preko 24 h neparni lanci rešavaju deo po deo perioda (6 h, uz preklapanje 3 h), pa ceo; ostali odmah ceo.
+            bool deo = lanac % 2 == 1 && p.HorizontH > 24;
+            ukupno = prevozi.Count <= MaliZadatak ? KorakaMalih : Koraka;
+            javi = (i, r) => { if (napredak != null) napredak(Math.Min(90, 20 + 70 * (gotovo + i) / ukupno), "Raspored i smene: " + r.Broj + " prevoza, reži " + r.ReziKm.ToString("0") + " km"); };
             Resenje naj;
             if (deo)
             {
@@ -406,11 +459,23 @@ namespace Saobracaj.Planiranje.TmpPlan
                     naj = Dekodiraj(naj.G.Kopija());
                     if (kraj == u.Kraj) break;
                 }
-                naj = Trazi(naj, PosleDelova, null, stani, javi);
             }
-            else naj = Trazi(Dekodiraj(Pocetni()), ukupno, null, stani, javi);
+            else
+            {
+                int koraka = (int)(ukupno * (1 - Zajedno));
+                naj = Trazi(Dekodiraj(Pocetni()), koraka, null, stani, javi);
+                gotovo += koraka;
+            }
             kraj = u.Kraj;
-            naj = Smene(Popravi(naj, stani));
+            Prevezi(naj);
+            Najbolje = naj;
+        }
+
+        internal PlanTmp Zavrsi()
+        {
+            var plan = new PlanTmp { Od = u.Sada, Do = u.Kraj, DanaUnazad = p.PeriodDana, Lokomotive = u.Lokomotive };
+            if (Najbolje == null) return plan;
+            Resenje naj = Smene(Popravi(Najbolje.Kopija(), stani));
             Prevezi(naj);
             // Mašinovođa do koga ili od koga nema prevoza ne sme da ostane na lokomotivi: taj put mu se zabranjuje i raspored se pravi ponovo.
             for (int krug = 0; krug < NajviseZabrana && naj.BezDolaska > 0; krug++)

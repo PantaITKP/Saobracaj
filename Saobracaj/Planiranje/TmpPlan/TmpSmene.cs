@@ -95,6 +95,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             foreach (KeyValuePair<ZadatakPlana, Smena> x in l)
             {
                 bool nova = pre == null || pre.Value.Value.R != x.Value.R;
+                if (nova && pre != null) c += Povratak(pre.Value);
                 if (nova || pre.Value.Value.Lok != x.Value.Lok)
                 {
                     int korak, od = nova ? x.Value.R.OJ.Value : pre.Value.Key.DoID;
@@ -105,8 +106,11 @@ namespace Saobracaj.Planiranje.TmpPlan
                 }
                 pre = x;
             }
-            return c;
+            return pre == null ? c : c + Povratak(pre.Value);
         }
+
+        // Povratak u OJ (dorada v4): kao dolazak, a tačan prevoz se računa za ceo raspored.
+        private double Povratak(KeyValuePair<ZadatakPlana, Smena> x) { return mreza.Putevi == null ? 0 : (double)(mreza.KmOsoblja(x.Key.DoID, x.Value.R.OJ.Value) ?? 999) / 20; }
 
         private double Ukupno(Stanje s)
         {

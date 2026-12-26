@@ -299,6 +299,8 @@ namespace Saobracaj.Planiranje.TmpPlan
             internal List<ZadatakPlana> Red = new List<ZadatakPlana>(), Gotovi = new List<ZadatakPlana>();
             internal List<int> Ukrcani = new List<int>();
             internal StanjePosade S;
+            // Stanje posade se menja samo u kopiji koja ga ima, pa sledeća noga može da deli prethodno.
+            internal Cvor Dalje() { var x = (Cvor)MemberwiseClone(); x.Red = new List<ZadatakPlana>(); x.Gotovi = new List<ZadatakPlana>(Gotovi); x.Ukrcani = new List<int>(); return x; }
             internal Cvor Kopija() { var x = (Cvor)MemberwiseClone(); x.Red = new List<ZadatakPlana>(Red); x.Gotovi = new List<ZadatakPlana>(Gotovi); x.Ukrcani = new List<int>(Ukrcani); x.S = S.Kopija(); return x; }
         }
 
@@ -451,7 +453,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             if (drzi != null)
             {
                 Domet d = Dokle(Ljudi.Svi[uz], niz, treba, drzi.Kraj, out ne);
-                if (d != null) { r.Add(new Izbor { C = uz, T = treba, S = drzi, Klasa = -1 }); if (d.Ceo) return r; }
+                if (d != null) { r.Add(new Izbor { C = uz, T = treba, S = drzi, Klasa = -1 }); if (d.Ceo || grubo) return r; }
             }
             decimal? najbliza = Ljudi.NajblizaOJ(st, treba);
             bool imao = s.Zadnji[l] >= 0;
@@ -505,6 +507,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 if (zelja >= 0) rang = -100 + zelja;
                 int klasa = !nova.R.Redovni ? 1 : (t - treba).TotalHours <= p.CekanjeRedovnogH + 0.01 && (d.Mesto < 0 || d.Sati >= NajmanjeRadaH) ? 0 : 2;
                 r.Add(new Izbor { C = c.I, T = t, S = nova, Klasa = klasa, Rang = rang, Red = -Math.Round(d.Sati - 0.5 * (t - treba).TotalHours, 1), Km = kmd });
+                if (grubo) return r;
             }
             List<Izbor> svi = r.OrderBy(q => q.Klasa).ThenBy(q => q.Rang).ThenBy(q => q.Red).ThenBy(q => q.Km).ThenByDescending(q => q.S.Kraj).ThenBy(q => q.C).ToList();
             List<Izbor> l0 = svi.Take(NajviseIzbora).ToList();
@@ -554,11 +557,13 @@ namespace Saobracaj.Planiranje.TmpPlan
             return x == null ? null : new Ishod { Zadaci = x.Gotovi, S = x.S };
         }
 
-        // Može li iko da vozi ove vožnje, bez granica najmanje vožnje: one zavise od toga šta dolazi posle.
+        // Može li iko da krene prvom od ovih vožnji, bez granica najmanje vožnje: one zavise od toga šta dolazi posle.
         internal bool ImaZa(List<Noga> n, StanjePosade s)
         {
             grubo = true;
-            try { return Pokrij(n, s, null) != null; }
+            noge = n;
+            zelje = null;
+            try { return Izbori(new Cvor { K = 1, N = n[0], NaPocetku = true, S = s, Red = n[0].Procena }, n[0].Procena[0], n[0].Loks[0], null).Count > 0; }
             finally { grubo = false; }
         }
 
@@ -569,7 +574,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             if (x.Red.Count == 0)
             {
                 if (x.K == noge.Count) return x;
-                x = x.Kopija();
+                x = x.Dalje();
                 x.N = noge[x.K++];
                 x.NaPocetku = true;
                 List<ZadatakPlana> prvi = x.N.Napravi(x.N.Loks.Select(l => x.S.Slobodna[l]).Concat(new[] { x.N.Najranije }).Max());
@@ -799,6 +804,47 @@ namespace Saobracaj.Planiranje.TmpPlan
             DateTime najkasnije = t.AddHours(p.MaxCekanjeH), stize;
             string ne;
             return Ljudi.Svi.Any(c => { Smena sc = s.Ljudi[c.I]; return Provera(c, sc, sc != null && t < sc.Kraj, loks[l].Serija, l, s, t) == null && Dodji(c, sc, stanica, t, najkasnije, s.Zadnji[l] >= 0 ? s.RedovniDo[l] : (DateTime?)null, out stize, out ne) != null; });
+        }
+
+        // Koliko ljudi zna seriju i put i u to vreme je u smeni ili na poziv, u krugu iz kog stiže.
+        internal int MoguOkvirno(SerijaLok serija, List<DeonicaRute> deonice, DateTime od, DateTime doV)
+        {
+            Put x = PutZa(deonice);
+            int n = 0;
+            foreach (Covek c in Ljudi.Svi)
+            {
+                if (!Ljudi.ZnaSeriju(c, serija) || ZnaDo(c, x).Key < x.D.Count) continue;
+                foreach (RadnikTmp r in c.Smene)
+                    if (r.Od.AddMinutes(r.Redovni ? -p.SmenaNajranijeMin : 0) <= od && (r.Redovni ? r.Do.AddMinutes(p.ProduzenjeSmeneMin) : r.Do) > doV && mreza.DaljinaOsoblja(r.OJ.Value, x.D[0].OdID) <= najdalje) { n++; break; }
+            }
+            return n;
+        }
+
+        private StanjePosade moguceZa;
+        private readonly Dictionary<ValueTuple<int, int, DateTime>, List<Covek>> moguci = new Dictionary<ValueTuple<int, int, DateTime>, List<Covek>>();
+
+        // Zna li iko ko može da preuzme lokomotivu bar prvu deonicu puta.
+        internal bool ImaZaPut(StanjePosade s, int l, int stanica, DateTime t, List<DeonicaRute> deonice)
+        {
+            if (moguceZa != s) { moguci.Clear(); moguceZa = s; }
+            List<Covek> lj;
+            var kljuc = ValueTuple.Create(l, stanica, t);
+            if (!moguci.TryGetValue(kljuc, out lj))
+            {
+                lj = new List<Covek>();
+                int uz = s.Vozac[l];
+                DateTime najkasnije = t.AddHours(p.MaxCekanjeH), stize;
+                string ne;
+                foreach (Covek c in Ljudi.Svi)
+                {
+                    Smena sc = s.Ljudi[c.I];
+                    if ((c.I == uz && sc.Kraj > t) || (Provera(c, sc, sc != null && t < sc.Kraj, loks[l].Serija, l, s, t) == null && Dodji(c, sc, stanica, t, najkasnije, s.Zadnji[l] >= 0 ? s.RedovniDo[l] : (DateTime?)null, out stize, out ne) != null)) lj.Add(c);
+                }
+                moguci[kljuc] = lj;
+            }
+            Put x = PutZa(deonice);
+            foreach (Covek c in lj) if (ZnaDo(c, x).Key > 0) return true;
+            return false;
         }
 
         // ---- zašto nema mašinovođe ----------------------------------------------------------------------------------------

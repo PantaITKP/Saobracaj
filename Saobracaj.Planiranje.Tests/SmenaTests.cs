@@ -134,6 +134,26 @@ namespace Saobracaj.Planiranje.Tests
         }
 
         [TestMethod]
+        public void Od_dvojice_jednako_blizu_ide_onaj_ko_na_kraju_stize_kuci()
+        {
+            // Obojici je S1 na 40 km; voz ide u S3, a tamo je OJ drugog.
+            Svet w = new Svet().Pruga(1, true, 40, 1, 2).Pruga(2, true, 40, 1, 3).Put(1, 2, 40, 40).Put(1, 3, 40, 40).Put(2, 3, 80, 80);
+            w.Lok(100, Svet.Serija(1, true, 2000), 1);
+            w.Posao(1, 1, 3);
+            w.Masinovodja(10, 2);
+            w.Masinovodja(20, 3);
+            w.Auto(1, 2);
+            w.Auto(2, 3);
+            TmpPlaner pl = w.Planer();
+            PlanTmp p = pl.Napravi();
+            List<ZadatakPlana> z = p.Zadaci.Where(q => !q.Stajanje).ToList();
+            Assert.AreEqual(1, z.Count, Opis(p));
+            z[0].Lokomotive[0].Vozac = 10;
+            new TmpSmene(new TmpPosada(w.U, pl.Mreza, new TmpLjudi(w.U, pl.Mreza), w.U.Lokomotive), pl.Mreza, w.U.Parametri).Poboljsaj(z);
+            Assert.AreEqual(20, z[0].Lokomotive[0].Vozac);
+        }
+
+        [TestMethod]
         public void Rad_duzi_od_13_sati_je_upozorenje()
         {
             Svet w = Voz(100, 80, 3);

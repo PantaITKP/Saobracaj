@@ -38,7 +38,12 @@ namespace Saobracaj.Planiranje.TmpPlan
             // Nezavisni lanci pretrage idu uporedo; bira se najbolji, pa broj jezgara ne utiče na plan.
             TmpAlgoritam[] lanci = Enumerable.Range(0, Lanaca).Select(i => new TmpAlgoritam(Ulaz, Mreza, Moc, ljudi, i)).ToArray();
             var planovi = new PlanTmp[Lanaca];
-            Parallel.For(0, Lanaca, new ParallelOptions { MaxDegreeOfParallelism = Lanaca }, i => planovi[i] = lanci[i].Napravi(prekini, i == 0 ? napredak : null, pocetak));
+            var uporedo = new ParallelOptions { MaxDegreeOfParallelism = Lanaca };
+            Parallel.For(0, Lanaca, uporedo, i => lanci[i].Pocni(prekini, i == 0 ? napredak : null, pocetak));
+            // Poslednju četvrtinu svi traže od najboljeg rešenja.
+            TmpAlgoritam.Resenje zajednicko = TmpAlgoritam.Poredaj(lanci).FirstOrDefault();
+            Parallel.For(0, Lanaca, uporedo, i => lanci[i].Nastavi(zajednicko));
+            Parallel.For(0, Lanaca, uporedo, i => planovi[i] = lanci[i].Zavrsi());
             NajboljiLanac = Enumerable.Range(0, Lanaca).OrderBy(i => Ulaz.Osoblje == null ? 0 : TmpDopuna.BezMasinovodje(planovi[i].Zadaci)).ThenByDescending(i => planovi[i].Mere.Isplanirano - planovi[i].Mere.BezDolaska).ThenBy(i => planovi[i].Mere.BezPovratka).ThenBy(i => planovi[i].Mere.NaPoziv).ThenBy(i => planovi[i].Mere.Smenjivanja)
                 .ThenBy(i => planovi[i].Mere.Automobila).ThenBy(i => TmpAlgoritam.KmGrupa(planovi[i].Mere.AutoKm)).ThenBy(i => planovi[i].Mere.Ocena).First();
             Lanci = planovi.Select(q => q.Mere.Kopija()).ToArray();
