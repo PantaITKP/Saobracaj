@@ -92,7 +92,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             internal double Ocena;
             internal decimal ReziKm, VozKm;
             internal double KasnjenjeH;
-            internal int Broj;
+            internal int Broj, BezMasinovodje;
             internal StanjePosade Posada;
             internal List<StanjeLok> Loks;
         }

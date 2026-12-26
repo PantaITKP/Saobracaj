@@ -38,7 +38,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             TmpAlgoritam[] lanci = Enumerable.Range(0, Lanaca).Select(i => new TmpAlgoritam(Ulaz, Mreza, Moc, ljudi, i)).ToArray();
             var planovi = new PlanTmp[Lanaca];
             Parallel.For(0, Lanaca, new ParallelOptions { MaxDegreeOfParallelism = Lanaca }, i => planovi[i] = lanci[i].Napravi(prekini, i == 0 ? napredak : null, pocetak));
-            NajboljiLanac = Enumerable.Range(0, Lanaca).OrderByDescending(i => planovi[i].Mere.Isplanirano).ThenBy(i => planovi[i].Mere.Ocena).First();
+            NajboljiLanac = Enumerable.Range(0, Lanaca).OrderBy(i => Ulaz.Osoblje == null ? 0 : TmpDopuna.BezMasinovodje(planovi[i].Zadaci)).ThenByDescending(i => planovi[i].Mere.Isplanirano).ThenBy(i => planovi[i].Mere.Ocena).First();
             Lanci = planovi.Select(q => q.Mere.Kopija()).ToArray();
             PlanTmp naj = planovi[NajboljiLanac];
             if (napredak != null) napredak(94, "Ostalo osoblje i provera…");

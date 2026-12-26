@@ -229,6 +229,9 @@ namespace Saobracaj.Planiranje.TmpPlan
             return z;
         }
 
+        // Broj mesta vučnih lokomotiva u vožnji koja nemaju mašinovođu.
+        internal static int BezMasinovodje(List<ZadatakPlana> zadaci) { return zadaci.Where(z => z.Voznja).Sum(z => z.Lokomotive.Count(l => l.Uloga != UlogaLok.PreveziSe && !l.Vozac.HasValue)); }
+
         // Posle ručne izmene: reži vožnje koje je pravio program se prave ponovo, a vremena se računaju iz redosleda zadataka, kola i mašinovođa.
         internal static void Preracunaj(PlanTmp plan, UlazPlana u, TmpMreza mreza, TmpVucnaMoc moc, TmpLjudi ljudi)
         {
@@ -300,9 +303,10 @@ namespace Saobracaj.Planiranje.TmpPlan
                     }
                     if (r == null) { if (slobodna[l] > od) od = slobodna[l]; continue; }
                     string razlog = zasto[l + "|" + gde[l]].FirstOrDefault();
+                    // Zadatak ostaje u planu, pa lokomotiva čeka svog mašinovođu do kraja perioda umesto da krene bez njega.
                     var n = new Noga
                     {
-                        Loks = new[] { plan.Lokomotive.FindIndex(q => q.ID == l) }, Najranije = slobodna[l], CekaH = u.Parametri.MaxCekanjeH, Napravi = t =>
+                        Loks = new[] { plan.Lokomotive.FindIndex(q => q.ID == l) }, Najranije = slobodna[l], CekaH = Math.Max(u.Parametri.MaxCekanjeH, (plan.Do - slobodna[l]).TotalHours), Napravi = t =>
                         {
                             PutVoza put = mreza.UzZatvore(r, kl, true, null, null, ref t, null) ?? r;
                             ZadatakPlana rez = Rezi(put, t, l);
@@ -343,7 +347,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 if (zajedno)
                 {
                     DateTime stigle = prilazi.SelectMany(q => q.Procena).Select(q => q.Dolazak).Concat(new[] { od }).Max();
-                    var voz = new Noga { Loks = vucne.Select(l => plan.Lokomotive.FindIndex(q => q.ID == l)).ToArray(), Najranije = od, CekaH = u.Parametri.MaxCekanjeH, Napravi = napravi, Procena = napravi(stigle) };
+                    var voz = new Noga { Loks = vucne.Select(l => plan.Lokomotive.FindIndex(q => q.ID == l)).ToArray(), Najranije = od, CekaH = Math.Max(u.Parametri.MaxCekanjeH, (plan.Do - od).TotalHours), Napravi = napravi, Procena = napravi(stigle) };
                     TmpPosada.Ishod i = posada.Pokrij(prilazi.Concat(new[] { voz }).ToList(), s, zelje);
                     if (i == null)
                     {

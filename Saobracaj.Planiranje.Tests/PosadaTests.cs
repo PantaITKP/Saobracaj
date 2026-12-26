@@ -72,6 +72,41 @@ namespace Saobracaj.Planiranje.Tests
             Assert.AreEqual(1, q.Mere.Isplanirano);
         }
 
+        [TestMethod]
+        public void Preracun_ceka_masinovodju_koji_dolazi_na_pocetku_kasnije_smene()
+        {
+            Svet w = Mreza();
+            w.Posao(1, 2, 4).RaspolozivOd = Svet.Sada.AddHours(6);
+            w.Masinovodja(10, 11, od: 7, doH: 19);
+            PlanTmp p = w.Plan();
+            Assert.AreEqual(1, p.Mere.Isplanirano, Svet.Opis(p));
+            w.U.Sada = w.U.Kontekst.Sada = Svet.Sada.AddMinutes(1);
+            w.Planer().Preracunaj(p);
+            Assert.AreEqual("", Svet.Krsenja(p), Svet.Opis(p));
+            Assert.AreEqual(1, p.Mere.Isplanirano);
+        }
+
+        [TestMethod]
+        public void Masinovodju_zakljucanog_zadatka_ne_uzima_druga_lokomotiva()
+        {
+            Svet w = Mreza();
+            w.Lok(101, Svet.Serija(1, true, 2000), 1);
+            w.Posao(1, 2, 4);
+            w.Masinovodja(10, 1, izvor: "NA_POZIV");
+            PlanTmp p = w.Plan();
+            ZadatakPlana z = Svet.Vozovi(p, 1)[0];
+            z.Zakljucan = true;
+            int lok = z.Vucna.Value;
+            w.U.Sada = w.U.Kontekst.Sada = Svet.Sada.AddMinutes(1);
+            // Dva nova voza koja bi drugoj lokomotivi dala više od jednog zaključanog.
+            w.Posao(2, 1, 11, pre: 200);
+            w.Posao(3, 11, 1, pre: 200);
+            w.U.Fiksni = TmpIzmene.Fiksni(p, w.U);
+            PlanTmp q = w.Plan();
+            Assert.AreEqual("", Svet.Krsenja(q), Svet.Opis(q));
+            Assert.AreEqual(10, Svet.Vozovi(q, 1)[0].Lokomotive.Single(l => l.LokomotivaID == lok).Vozac);
+        }
+
         private static string Tekst(PlanTmp p) { return new TmpTekst(p, i => "S" + i, i => "S" + i).Pasusi().Single(x => x.Lokomotive.Contains(100)).Tekst; }
 
         [TestMethod]

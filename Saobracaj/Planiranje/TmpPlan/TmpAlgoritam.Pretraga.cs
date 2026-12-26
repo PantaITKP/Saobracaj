@@ -20,14 +20,16 @@ namespace Saobracaj.Planiranje.TmpPlan
 
         // ---- ocena --------------------------------------------------------------------------------------------------------
 
-        // Poređenje rešenja: broj isplaniranih, pa težine (u njima je i broj smenjivanja).
-        private static bool Bolje(Resenje a, Resenje b) { return a.Broj != b.Broj ? a.Broj > b.Broj : a.Ocena < b.Ocena - 1e-6; }
+        // Poređenje rešenja: broj isplaniranih, pa težine (u njima je i broj smenjivanja). Bez mašinovođe može da ostane samo zaključan ili
+        // ručni zadatak i put do njega, i to je kršenje, pa takvo rešenje gubi od svakog u kome mašinovođe ima.
+        private static bool Bolje(Resenje a, Resenje b) { return a.BezMasinovodje != b.BezMasinovodje ? a.BezMasinovodje < b.BezMasinovodje : a.Broj != b.Broj ? a.Broj > b.Broj : a.Ocena < b.Ocena - 1e-6; }
 
         private void Oceni(Resenje r)
         {
             r.ReziKm = r.Zadaci.Where(z => z.Vrsta == VrstaZadatka.Rezi).Sum(z => z.Km);
             r.VozKm = r.Zadaci.Where(z => z.Vrsta == VrstaZadatka.Prevoz).Sum(z => z.Km);
             r.Broj = r.Isplaniran.Count(x => x);
+            r.BezMasinovodje = posada == null || fiksni.Count == 0 ? 0 : TmpDopuna.BezMasinovodje(r.Zadaci);
             double stajanje = 0, neprevezeno = 0;
             var prvi = new Dictionary<string, DateTime>();
             foreach (ZadatakPlana z in r.Zadaci.Where(q => q.Vrsta == VrstaZadatka.Prevoz))
