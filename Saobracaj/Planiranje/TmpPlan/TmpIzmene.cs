@@ -146,23 +146,23 @@ namespace Saobracaj.Planiranje.TmpPlan
             plan.Zadaci.Remove(z);
             plan.Osoblje.RemoveAll(o => o.ZadatakRB == rb);
             if (z.Vrsta == VrstaZadatka.Prevoz || z.Vrsta == VrstaZadatka.Manevra)
-                foreach (JobNaZadatku j in z.Poslovi) r.Izuzeci.Add(new IzuzetakPlana { Vrsta = z.Vrsta == VrstaZadatka.Manevra ? "MANEVRA" : "ZADATAK", JobID = j.JobID, Grupa = j.Grupa });
+                foreach (JobNaZadatku j in z.Poslovi) r.Izuzeci.Add(new IzuzetakPlana { Vrsta = z.Vrsta == VrstaZadatka.Manevra ? "MANEVRA" : "ZADATAK", Izvor = j.Izvor, JobID = j.JobID, Grupa = j.Grupa });
             return r;
         }
 
         // Izostavljen posao: svi njegovi zadaci izlaze iz plana i ne vraćaju se dok ga korisnik ne vrati.
-        internal IshodIzmene Izostavi(PlanTmp plan, int job, int grupa)
+        internal IshodIzmene Izostavi(PlanTmp plan, int job, int grupa, string izvor = IzvorPlana.Cim)
         {
             var r = new IshodIzmene();
             var rb = new HashSet<int>();
-            foreach (ZadatakPlana z in plan.Zadaci.Where(q => q.Poslovi.Any(j => j.JobID == job && j.Grupa == grupa)).ToList())
+            foreach (ZadatakPlana z in plan.Zadaci.Where(q => q.Poslovi.Any(j => j.JobID == job && j.Izvor == izvor && j.Grupa == grupa)).ToList())
             {
-                if (z.Poslovi.Count > 1) { z.Poslovi.RemoveAll(j => j.JobID == job && j.Grupa == grupa); z.MasaT = z.Poslovi.Sum(j => j.BrutoT ?? 0); continue; }
+                if (z.Poslovi.Count > 1) { z.Poslovi.RemoveAll(j => j.JobID == job && j.Izvor == izvor && j.Grupa == grupa); z.MasaT = z.Poslovi.Sum(j => j.BrutoT ?? 0); continue; }
                 rb.Add(z.RB);
                 plan.Zadaci.Remove(z);
             }
             plan.Osoblje.RemoveAll(o => rb.Contains(o.ZadatakRB));
-            r.Izuzeci.Add(new IzuzetakPlana { Vrsta = "POSAO", JobID = job, Grupa = grupa });
+            r.Izuzeci.Add(new IzuzetakPlana { Vrsta = "POSAO", Izvor = izvor, JobID = job, Grupa = grupa });
             return r;
         }
 
@@ -239,7 +239,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             // Voz može da bude podeljen zbog smene posade, lokomotive ili mase: uz zaključan deo ostaju i ostali, inače kola ne bi stigla do njega.
             var vozovi = new HashSet<string>(stari.Zadaci.Where(z => z.Fiksan && z.Vrsta == VrstaZadatka.Prevoz && z.Dolazak > u.Sada && imaLok(z)).SelectMany(z => z.Poslovi).Select(j => j.Kljuc));
             var fiksni = stari.Zadaci.Where(z => (z.Fiksan || (z.Vrsta == VrstaZadatka.Prevoz && z.Poslovi.Any(j => vozovi.Contains(j.Kljuc)))) && z.Dolazak > u.Sada && imaLok(z)
-                && !z.Poslovi.Any(j => u.Izuzeci.Any(x => x.JobID == j.JobID && (x.Grupa == 0 || x.Grupa == j.Grupa) && (x.Vrsta == "POSAO" || (x.Vrsta == "MANEVRA") == (z.Vrsta == VrstaZadatka.Manevra)))))
+                && !z.Poslovi.Any(j => u.Izuzeci.Any(x => x.JobID == j.JobID && x.Izvor == j.Izvor && (x.Grupa == 0 || x.Grupa == j.Grupa) && (x.Vrsta == "POSAO" || (x.Vrsta == "MANEVRA") == (z.Vrsta == VrstaZadatka.Manevra)))))
                 .Select(z =>
                 {
                     ZadatakPlana k = z.Kopija();

@@ -20,7 +20,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             Action<ZadatakPlana, int?, string, string> kr = (z, lok, razlog, opis) => l.Add(new ProblemPlana
             {
                 Vrsta = VrstaProblema.Krsenje, Razlog = razlog, ZadatakRB = z == null ? (int?)null : z.RB, LokomotivaID = lok ?? (z == null ? null : z.Vucna),
-                JobID = z == null ? null : z.Poslovi.Select(j => (int?)j.JobID).FirstOrDefault(), Grupa = z == null ? null : z.Poslovi.Select(j => (int?)j.Grupa).FirstOrDefault(), Opis = opis
+                Izvor = z == null ? null : z.Poslovi.Select(j => j.Izvor).FirstOrDefault(), JobID = z == null ? null : z.Poslovi.Select(j => (int?)j.JobID).FirstOrDefault(), Grupa = z == null ? null : z.Poslovi.Select(j => (int?)j.Grupa).FirstOrDefault(), Opis = opis
             });
             Func<int, string> st = x => u.Kontekst.Naziv(x);
 
@@ -78,7 +78,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                     break;
                 }
                 // Dodatak je jednom po telegramu: ne traži se ponovo na nastavku iste vožnje.
-                foreach (ZadatakPlana x in plan.Zadaci.Where(q => q != z && q.Vrsta == z.Vrsta && q.Dolazak <= z.Polazak && q.DoID == z.OdID && (z.Polazak - q.Dolazak).TotalHours <= 3 && (z.Vrsta == "PREVOZ" ? q.Poslovi.Any(j => z.Poslovi.Any(w => w.JobID == j.JobID && w.Grupa == j.Grupa && w.Deo == j.Deo)) : false)))
+                foreach (ZadatakPlana x in plan.Zadaci.Where(q => q != z && q.Vrsta == z.Vrsta && q.Dolazak <= z.Polazak && q.DoID == z.OdID && (z.Polazak - q.Dolazak).TotalHours <= 3 && (z.Vrsta == "PREVOZ" ? q.Poslovi.Any(j => z.Poslovi.Any(w => w.JobID == j.JobID && w.Izvor == j.Izvor && w.Grupa == j.Grupa && w.Deo == j.Deo)) : false)))
                     foreach (DeonicaRute d in x.Deonice) suprotni.RemoveWhere(id => Zatvor(u.Kontekst.Telegrami.First(q => q.ID == id), d, veze[d.VezaID], u) == 1);
                 if (z.ZatvorMin < suprotni.Count * u.Parametri.ZatvorKolosekaMin) kr(z, null, "zatvoren kolosek", "Voz prolazi pored zatvorenog suprotnog koloseka (telegram " + string.Join(", ", u.Kontekst.Telegrami.Where(q => suprotni.Contains(q.ID)).Select(q => q.Broj)) + "), a dodatak od " + u.Parametri.ZatvorKolosekaMin + " min nije uračunat.");
                 if (z.Vrsta != "PREVOZ") continue;
@@ -93,34 +93,34 @@ namespace Saobracaj.Planiranje.TmpPlan
                     if (t.MaxMasaT.HasValue && masa > t.MaxMasaT.Value) kr(z, null, "masa trase", "Trasa " + t.Broj + " dozvoljava " + t.MaxMasaT.Value.ToString("0") + " t, a voz ima " + masa.ToString("0") + " t.");
                     if (t.MaxDuzinaM.HasValue && z.DuzinaM.HasValue && z.DuzinaM.Value > t.MaxDuzinaM.Value) kr(z, null, "dužina trase", "Trasa " + t.Broj + " dozvoljava " + t.MaxDuzinaM.Value.ToString("0") + " m, a voz ima " + z.DuzinaM.Value.ToString("0") + " m.");
                 }
-                if (!z.Fiksan && z.PauzaMin < u.Parametri.PauzaMin && z.Poslovi.Any(j => u.Prevozi.Any(q => q.JobID == j.JobID && q.Grupa == j.Grupa && q.DoID == z.DoID)))
+                if (!z.Fiksan && z.PauzaMin < u.Parametri.PauzaMin && z.Poslovi.Any(j => u.Prevozi.Any(q => q.JobID == j.JobID && q.Izvor == j.Izvor && q.Grupa == j.Grupa && q.DoID == z.DoID)))
                     kr(z, null, "pauza", "U krajnjoj stanici " + st(z.DoID) + " upisano je " + z.PauzaMin + " min pauze, a treba " + u.Parametri.PauzaMin + ".");
                 foreach (JobNaZadatku j in z.Poslovi)
                 {
-                    PrevozPosla p = u.Prevozi.FirstOrDefault(q => q.JobID == j.JobID && q.Grupa == j.Grupa);
-                    ZadatakPlana pre = plan.Zadaci.Where(q => q != z && q.Vrsta == "PREVOZ" && q.Polazak < z.Polazak && q.Poslovi.Any(x => x.JobID == j.JobID && x.Grupa == j.Grupa && x.Deo == j.Deo)).OrderByDescending(q => q.Polazak).FirstOrDefault();
+                    PrevozPosla p = u.Prevozi.FirstOrDefault(q => q.JobID == j.JobID && q.Izvor == j.Izvor && q.Grupa == j.Grupa);
+                    ZadatakPlana pre = plan.Zadaci.Where(q => q != z && q.Vrsta == "PREVOZ" && q.Polazak < z.Polazak && q.Poslovi.Any(x => x.JobID == j.JobID && x.Izvor == j.Izvor && x.Grupa == j.Grupa && x.Deo == j.Deo)).OrderByDescending(q => q.Polazak).FirstOrDefault();
                     int? kola = pre != null ? pre.DoID : p == null ? null : p.OdID;
-                    if (kola.HasValue && kola.Value != z.OdID) kr(z, null, "kola nisu u stanici", "ID " + j.JobID + ": kola su u st. " + st(kola.Value) + ", a zadatak kreće iz st. " + st(z.OdID) + ".");
-                    if (pre != null && z.Polazak < pre.Dolazak - Tolerancija) kr(z, null, "kola nisu u stanici", "ID " + j.JobID + ": kola stižu u " + pre.Dolazak.ToString("dd.MM. HH:mm") + ", a polazak je u " + z.Polazak.ToString("HH:mm") + ".");
-                    if (pre == null && p != null && !z.Fiksan && z.Polazak < plan.Od.AddMinutes(u.Parametri.PripremaNaPocetkuMin) - Tolerancija) kr(z, null, "priprema na početku", "ID " + j.JobID + ": voz polazi u " + z.Polazak.ToString("dd.MM. HH:mm") + ", a pre polaska treba " + u.Parametri.PripremaNaPocetkuMin + " min za pregled i manevru.");
-                    if (pre == null && p != null && p.RaspolozivOd.HasValue && z.Polazak < p.RaspolozivOd.Value - Tolerancija) kr(z, null, "kola nisu u stanici", "ID " + j.JobID + ": kola su u stanici od " + p.RaspolozivOd.Value.ToString("dd.MM. HH:mm") + ".");
+                    if (kola.HasValue && kola.Value != z.OdID) kr(z, null, "kola nisu u stanici", "ID " + j.Broj + ": kola su u st. " + st(kola.Value) + ", a zadatak kreće iz st. " + st(z.OdID) + ".");
+                    if (pre != null && z.Polazak < pre.Dolazak - Tolerancija) kr(z, null, "kola nisu u stanici", "ID " + j.Broj + ": kola stižu u " + pre.Dolazak.ToString("dd.MM. HH:mm") + ", a polazak je u " + z.Polazak.ToString("HH:mm") + ".");
+                    if (pre == null && p != null && !z.Fiksan && z.Polazak < plan.Od.AddMinutes(u.Parametri.PripremaNaPocetkuMin) - Tolerancija) kr(z, null, "priprema na početku", "ID " + j.Broj + ": voz polazi u " + z.Polazak.ToString("dd.MM. HH:mm") + ", a pre polaska treba " + u.Parametri.PripremaNaPocetkuMin + " min za pregled i manevru.");
+                    if (pre == null && p != null && p.RaspolozivOd.HasValue && z.Polazak < p.RaspolozivOd.Value - Tolerancija) kr(z, null, "kola nisu u stanici", "ID " + j.Broj + ": kola su u stanici od " + p.RaspolozivOd.Value.ToString("dd.MM. HH:mm") + ".");
                     if (j.Grupa == 2)
                     {
-                        ZadatakPlana g1 = plan.Zadaci.Where(q => q.Vrsta == "PREVOZ" && q.Poslovi.Any(x => x.JobID == j.JobID && x.Grupa == 1)).OrderByDescending(q => q.Dolazak).FirstOrDefault();
-                        if (g1 != null && z.Polazak < g1.Dolazak - Tolerancija) kr(z, null, "redosled grupa", "ID " + j.JobID + ": odlazak pre dolaska kola grupom 1.");
+                        ZadatakPlana g1 = plan.Zadaci.Where(q => q.Vrsta == "PREVOZ" && q.Poslovi.Any(x => x.JobID == j.JobID && x.Izvor == j.Izvor && x.Grupa == 1)).OrderByDescending(q => q.Dolazak).FirstOrDefault();
+                        if (g1 != null && z.Polazak < g1.Dolazak - Tolerancija) kr(z, null, "redosled grupa", "ID " + j.Broj + ": odlazak pre dolaska kola grupom 1.");
                         else if (g1 != null && p != null && !z.Fiksan && pre == null && !p.ETD.HasValue && z.Polazak < g1.Dolazak.AddMinutes(u.Parametri.StajanjeKolaMin) - Tolerancija)
-                            kr(z, null, "stajanje kola", "ID " + j.JobID + ": kola stižu u " + g1.Dolazak.ToString("dd.MM. HH:mm") + ", a polaze pre isteka " + u.Parametri.StajanjeKolaMin + " min.");
+                            kr(z, null, "stajanje kola", "ID " + j.Broj + ": kola stižu u " + g1.Dolazak.ToString("dd.MM. HH:mm") + ", a polaze pre isteka " + u.Parametri.StajanjeKolaMin + " min.");
                     }
                 }
             }
             // Deo voza se ne šalje ako svi delovi nisu isplanirani do kraja puta; izuzetak je samo ručna izmena korisnika.
             foreach (PrevozPosla x in u.Prevozi.Where(q => !u.Izuzet(q)))
             {
-                var njegovi = plan.Zadaci.Where(z => z.Vrsta == "PREVOZ" && z.Poslovi.Any(j => j.JobID == x.JobID && j.Grupa == x.Grupa)).ToList();
+                var njegovi = plan.Zadaci.Where(z => z.Vrsta == "PREVOZ" && z.Poslovi.Any(j => j.JobID == x.JobID && j.Izvor == x.Izvor && j.Grupa == x.Grupa)).ToList();
                 if (njegovi.Count == 0 || njegovi.Any(z => z.Fiksan)) continue;
-                List<JobNaZadatku> stigli = njegovi.Where(z => z.DoID == x.DoID).SelectMany(z => z.Poslovi).Where(j => j.JobID == x.JobID && j.Grupa == x.Grupa).ToList();
-                int delova = njegovi.SelectMany(z => z.Poslovi).Where(j => j.JobID == x.JobID && j.Grupa == x.Grupa).Max(j => j.Delova), ima = stigli.Select(j => j.Deo).Distinct().Count();
-                if (ima < delova) kr(njegovi[0], null, "deo voza", "ID " + x.JobID + ": do krajnje stanice je isplanirano " + ima + " od " + delova + " delova voza.");
+                List<JobNaZadatku> stigli = njegovi.Where(z => z.DoID == x.DoID).SelectMany(z => z.Poslovi).Where(j => j.JobID == x.JobID && j.Izvor == x.Izvor && j.Grupa == x.Grupa).ToList();
+                int delova = njegovi.SelectMany(z => z.Poslovi).Where(j => j.JobID == x.JobID && j.Izvor == x.Izvor && j.Grupa == x.Grupa).Max(j => j.Delova), ima = stigli.Select(j => j.Deo).Distinct().Count();
+                if (ima < delova) kr(njegovi[0], null, "deo voza", "ID " + x.Broj + ": do krajnje stanice je isplanirano " + ima + " od " + delova + " delova voza.");
             }
             Brzina(plan, u, veze, kr, st);
             Osoblje(plan, u, l, st);
@@ -132,7 +132,7 @@ namespace Saobracaj.Planiranje.TmpPlan
         private static void Brzina(PlanTmp plan, UlazPlana u, Dictionary<int, VezaMreze> veze, Action<ZadatakPlana, int?, string, string> kr, Func<int, string> st)
         {
             foreach (var g in plan.Zadaci.Where(z => (z.Vrsta == "PREVOZ" || z.Vrsta == "REZI") && z.OdID != z.DoID && z.Deonice.Count > 0)
-                .GroupBy(z => z.Vrsta == "PREVOZ" && z.Poslovi.Count > 0 ? "J" + z.Poslovi[0].JobID + "/" + z.Poslovi[0].Grupa + "/" + z.Poslovi[0].Deo : "L" + z.Vucna))
+                .GroupBy(z => z.Vrsta == "PREVOZ" && z.Poslovi.Count > 0 ? "J" + z.Poslovi[0].Posao + "/" + z.Poslovi[0].Grupa + "/" + z.Poslovi[0].Deo : "L" + z.Vucna))
             {
                 if (g.Any(z => z.Fiksan)) continue;
                 double treba = 0;
@@ -226,7 +226,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             {
                 ZadatakPlana z = plan.Zadaci.FirstOrDefault(x => x.RB == m.ZadatakRB);
                 if (z == null) continue;
-                bool nastavlja = pre != null && preM.LokomotivaID == m.LokomotivaID && pre.Vrsta == z.Vrsta && pre.DoID == z.OdID && pre.Poslovi.Count == z.Poslovi.Count && pre.Poslovi.All(p => z.Poslovi.Any(q => q.JobID == p.JobID && q.Grupa == p.Grupa && q.Deo == p.Deo));
+                bool nastavlja = pre != null && preM.LokomotivaID == m.LokomotivaID && pre.Vrsta == z.Vrsta && pre.DoID == z.OdID && pre.Poslovi.Count == z.Poslovi.Count && pre.Poslovi.All(p => z.Poslovi.Any(q => q.JobID == p.JobID && q.Izvor == p.Izvor && q.Grupa == p.Grupa && q.Deo == p.Deo));
                 if (!nastavlja) kraj();
                 voznja.AddRange(z.Deonice.Select(d => new KeyValuePair<MestoOsoblja, DeonicaRute>(m, d)));
                 pre = z;
@@ -276,11 +276,11 @@ namespace Saobracaj.Planiranje.TmpPlan
                     if (plan.Osoblje.Any(m => m.ZadatakRB == z.RB && m.Uloga == PonudaOsoblja.UlogaMasinovodja && m.DeSifra.HasValue && (m.LokomotivaID ?? q.LokomotivaID) == q.LokomotivaID)) continue;
                     l.Add(new ProblemPlana
                     {
-                        Vrsta = z.Fiksan ? VrstaProblema.Upozorenje : VrstaProblema.Krsenje, Razlog = KretanjeBez, ZadatakRB = z.RB, LokomotivaID = q.LokomotivaID, JobID = z.Poslovi.Select(j => (int?)j.JobID).FirstOrDefault(), Grupa = z.Poslovi.Select(j => (int?)j.Grupa).FirstOrDefault(),
+                        Vrsta = z.Fiksan ? VrstaProblema.Upozorenje : VrstaProblema.Krsenje, Razlog = KretanjeBez, ZadatakRB = z.RB, LokomotivaID = q.LokomotivaID, Izvor = z.Poslovi.Select(j => j.Izvor).FirstOrDefault(), JobID = z.Poslovi.Select(j => (int?)j.JobID).FirstOrDefault(), Grupa = z.Poslovi.Select(j => (int?)j.Grupa).FirstOrDefault(),
                         Opis = "Lokomotiva kreće iz st. " + st(z.OdID) + " u " + z.Polazak.ToString("dd.MM. HH:mm") + " bez mašinovođe."
                     });
-                    foreach (JobNaZadatku j in z.Poslovi.Where(j => z.Vrsta == "PREVOZ" && u.Prevozi.Any(x => x.JobID == j.JobID && x.Grupa == j.Grupa) && !plan.Problemi.Any(x => x.Vrsta == VrstaProblema.Neisplaniran && x.JobID == j.JobID && x.Grupa == j.Grupa)))
-                        l.Add(new ProblemPlana { Vrsta = VrstaProblema.Krsenje, Razlog = "voz bez mašinovođe", ZadatakRB = z.RB, LokomotivaID = q.LokomotivaID, JobID = j.JobID, Grupa = j.Grupa, Opis = "Posao " + j.JobID + " se vodi kao isplaniran, a nema mašinovođu na celom putu." });
+                    foreach (JobNaZadatku j in z.Poslovi.Where(j => z.Vrsta == "PREVOZ" && u.Prevozi.Any(x => x.JobID == j.JobID && x.Izvor == j.Izvor && x.Grupa == j.Grupa) && !plan.Problemi.Any(x => x.Vrsta == VrstaProblema.Neisplaniran && x.Izvor == j.Izvor && x.JobID == j.JobID && x.Grupa == j.Grupa)))
+                        l.Add(new ProblemPlana { Vrsta = VrstaProblema.Krsenje, Razlog = "voz bez mašinovođe", ZadatakRB = z.RB, LokomotivaID = q.LokomotivaID, Izvor = j.Izvor, JobID = j.JobID, Grupa = j.Grupa, Opis = "Posao " + j.Broj + " se vodi kao isplaniran, a nema mašinovođu na celom putu." });
                 }
         }
 
@@ -375,7 +375,7 @@ namespace Saobracaj.Planiranje.TmpPlan
         }
 
         // Ista vožnja podeljena na dva zadatka.
-        private static bool Nastavak(ZadatakPlana t, ZadatakPlana q) { return q.Vrsta == t.Vrsta && q.OdID == t.DoID && q.Poslovi.Count > 0 && q.Poslovi.Count == t.Poslovi.Count && t.Poslovi.All(a => q.Poslovi.Any(w => w.JobID == a.JobID && w.Grupa == a.Grupa && w.Deo == a.Deo)); }
+        private static bool Nastavak(ZadatakPlana t, ZadatakPlana q) { return q.Vrsta == t.Vrsta && q.OdID == t.DoID && q.Poslovi.Count > 0 && q.Poslovi.Count == t.Poslovi.Count && t.Poslovi.All(a => q.Poslovi.Any(w => w.JobID == a.JobID && w.Izvor == a.Izvor && w.Grupa == a.Grupa && w.Deo == a.Deo)); }
 
         // Prethodni ne zna ostatak iste vožnje (i kad je dalje podeljena), pa sme da ga smeni i redovni usred smene.
         private static bool NeZnaDalje(PlanTmp plan, UlazPlana u, MestoOsoblja pre, MestoOsoblja b)

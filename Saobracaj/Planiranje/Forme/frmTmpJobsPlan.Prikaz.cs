@@ -32,7 +32,7 @@ namespace Saobracaj.Planiranje.Forme
 
         private ZadatakPlana IzabranZadatak { get { return plan == null ? null : plan.Zadatak(izabranRB); } }
         private PrevozPosla IzabranPrevoz { get { return ulaz == null || izabranPrevoz == null ? null : ulaz.Prevozi.FirstOrDefault(x => x.Kljuc == izabranPrevoz); } }
-        private int? IzabranJob { get { return izabranPrevoz == null ? (int?)null : int.Parse(izabranPrevoz.Split('/')[0]); } }
+        private int? IzabranJob { get { return izabranPrevoz == null ? (int?)null : int.Parse(izabranPrevoz.Split('/')[0].Split(':').Last()); } }
         private int RedniLok(int id) { int n; return redniLok.TryGetValue(id, out n) ? n : id; }
         private string Trazi { get { return txtTrazi.Text.Trim(); } }
 
@@ -52,7 +52,7 @@ namespace Saobracaj.Planiranje.Forme
         private void OsveziDugmad()
         {
             bool nacrt = !zauzeto && plan != null && !plan.Potvrdjen;
-            btnNapravi.Enabled = cboVerzija.Enabled = numDana.Enabled = !zauzeto;
+            btnNapravi.Enabled = cboVerzija.Enabled = numDana.Enabled = trakaIzvora.Enabled = !zauzeto;
             cboPeriod.Enabled = ulaz != null && (!zauzeto || racun);
             btnPreracunaj.Enabled = btnPotvrdi.Enabled = nacrt;
             btnPonisti.Enabled = nacrt && ponisti.Count > 0;
@@ -87,7 +87,7 @@ namespace Saobracaj.Planiranje.Forme
         {
             if (plan == null) { lblStanje.Text = ulaz == null ? "" : "Poslova: " + ulaz.Prevozi.Count + ". Plan nije napravljen – kliknuti „Napravi plan“."; return; }
             MerePlana m = plan.Mere;
-            lblStanje.Text = "v" + plan.Verzija + " " + (plan.Potvrdjen ? "potvrdio " + plan.Potvrdio + " " + plan.Potvrdjeno.Value.ToString("dd.MM. HH:mm") : "nacrt, " + plan.Kreirao) + " · " + plan.Od.ToString("dd.MM. HH:mm") + " – " + plan.Do.ToString("dd.MM. HH:mm")
+            lblStanje.Text = (plan.Izvor == IzvorPlana.Cim ? "" : IzvorPlana.Naziv(plan.Izvor) + " ") + "v" + plan.Verzija + " " + (plan.Potvrdjen ? "potvrdio " + plan.Potvrdio + " " + plan.Potvrdjeno.Value.ToString("dd.MM. HH:mm") : "nacrt, " + plan.Kreirao) + " · " + plan.Od.ToString("dd.MM. HH:mm") + " – " + plan.Do.ToString("dd.MM. HH:mm")
                 + " · isplanirano " + m.Isplanirano + " od " + m.Prevoza + ", čeka mašinovođu " + m.CekaMasinovodju + ", nije u planu " + Math.Max(0, m.Prevoza - m.Isplanirano - m.CekaMasinovodju) + " · smena posade " + m.Smenjivanja + " · reži " + m.ReziKm.ToString("N0") + " km, vozovi " + m.VozKm.ToString("N0") + " km · kašnjenje " + m.KasnjenjeH.ToString("N0") + " h · lokomotiva " + m.Lokomotiva
                 + " · nepopunjenih mesta " + m.Nepopunjeno + " · račun " + m.RacunS.ToString("0") + " s";
             savet.SetToolTip(lblStanje, lblStanje.Text + (ulaz.Napomene.Count > 0 ? "\n" + string.Join("\n", ulaz.Napomene) : ""));
@@ -194,7 +194,7 @@ namespace Saobracaj.Planiranje.Forme
 
         private bool Prolazi(PrevozPosla x, List<ZadatakPlana> z, string t)
         {
-            return t.Length == 0 || new[] { x.Kljuc, x.Serija, Naziv(x.OdID), Naziv(x.DoID), x.VrstaPosla }.Concat(z.SelectMany(q => q.Lokomotive).Select(l => plan.Lok(l.LokomotivaID)).Where(l => l != null).Select(l => l.Oznaka)).Any(s => Sadrzi(s, t));
+            return t.Length == 0 || new[] { x.Prikaz, x.Oznaka, x.Serija, Naziv(x.OdID), Naziv(x.DoID), x.VrstaPosla }.Concat(z.SelectMany(q => q.Lokomotive).Select(l => plan.Lok(l.LokomotivaID)).Where(l => l != null).Select(l => l.Oznaka)).Any(s => Sadrzi(s, t));
         }
 
         private void PrikaziPoslove()
@@ -208,7 +208,7 @@ namespace Saobracaj.Planiranje.Forme
                 string t = Trazi;
                 ILookup<string, ZadatakPlana> zadaci = (plan == null ? new List<ZadatakPlana>() : plan.Zadaci).SelectMany(z => z.Poslovi.Select(j => new { j.Kljuc, z })).ToLookup(q => q.Kljuc, q => q.z);
                 var problemi = new Dictionary<string, ProblemPlana>();
-                if (plan != null) foreach (ProblemPlana q in plan.Problemi.Where(q => q.Vrsta == VrstaProblema.Neisplaniran && q.JobID.HasValue)) problemi[q.JobID + "/" + (q.Grupa ?? 1)] = q;
+                if (plan != null) foreach (ProblemPlana q in plan.Problemi.Where(q => q.Vrsta == VrstaProblema.Neisplaniran && q.JobID.HasValue)) problemi[q.Kljuc] = q;
                 foreach (KeyValuePair<GrupaSpiska, List<PrevozPosla>> grupa in TmpSpisak.Grupe(plan, ulaz.Prevozi))
                 {
                     bool? saVremenom = null;
@@ -235,7 +235,7 @@ namespace Saobracaj.Planiranje.Forme
                     foreach (string k in nestali)
                     {
                         JobNaZadatku j = zadaci[k].First().Poslovi.First(q => q.Kljuc == k);
-                        DataGridViewRow r = Red(new RedPosla { Prevoz = k }, razvijeni.Contains(k) ? "▾" : "▸", k, (j.BrojKola.HasValue ? j.BrojKola + " " : "") + j.Serija, "", j.BrutoT.HasValue ? j.BrutoT.Value.ToString("0") : "", "", "", "posao izmenjen");
+                        DataGridViewRow r = Red(new RedPosla { Prevoz = k }, razvijeni.Contains(k) ? "▾" : "▸", j.Prikaz, (j.BrojKola.HasValue ? j.BrojKola + " " : "") + j.Serija, "", j.BrutoT.HasValue ? j.BrutoT.Value.ToString("0") : "", "", "", "posao izmenjen");
                         r.Cells["Stanje"].Style.BackColor = PregledTekstaPlana.PodlogaUpozorenja;
                         if (razvijeni.Contains(k)) RedoviTaskova(k, zadaci[k].OrderBy(q => q.Polazak).ToList());
                     }
@@ -269,7 +269,7 @@ namespace Saobracaj.Planiranje.Forme
             JobNaZadatku j = z.SelectMany(q => q.Poslovi).FirstOrDefault(q => q.Kljuc == x.Kljuc);
             bool izmenjen = j != null && j.Otisak != null && j.Otisak != x.Otisak();
             string stanje = plan == null ? "" : izostavljen ? "izostavljen" : izmenjen ? "posao izmenjen" : planiran ? "u planu " + z.First(q => q.Vrsta == VrstaZadatka.Prevoz).Polazak.ToString("dd. HH:mm") : pr != null ? pr.Razlog : "nije u planu";
-            DataGridViewRow r = Red(new RedPosla { Prevoz = x.Kljuc }, z.Count > 0 ? otvoren ? "▾" : "▸" : "", x.Kljuc, (x.BrojKola.HasValue ? x.BrojKola + " " : "") + (x.Serija ?? "") + (x.Tovareno.HasValue ? x.Tovareno.Value ? " tov." : " praz." : ""),
+            DataGridViewRow r = Red(new RedPosla { Prevoz = x.Kljuc }, z.Count > 0 ? otvoren ? "▾" : "▸" : "", x.Prikaz, (x.BrojKola.HasValue ? x.BrojKola + " " : "") + (x.Serija ?? "") + (x.Tovareno.HasValue ? x.Tovareno.Value ? " tov." : " praz." : ""),
                 (x.OdID.HasValue ? Naziv(x.OdID) : "?") + " – " + (x.DoID.HasValue ? Naziv(x.DoID) : "?"), x.BrutoT.HasValue ? x.BrutoT.Value.ToString("0") : "", x.Merodavno.HasValue ? x.Merodavno.Value.ToString("dd.MM. HH:mm") : "", Stajanje(x.Stoji(ulaz.Sada)), stanje);
             r.Cells["ID"].Style.Font = Theme.Tekstualni(9f, true);
             if (x.Stoji(ulaz.Sada) > TimeSpan.FromDays(1)) r.Cells["Stoji"].Style.ForeColor = BojaStoji;
@@ -387,14 +387,15 @@ namespace Saobracaj.Planiranje.Forme
         {
             var t = new DataTable();
             foreach (string k in new[] { "Vrsta", "Razlog", "Posao", "Relacija", "Lokomotiva", "Opis" }) t.Columns.Add(k);
-            foreach (string k in new[] { "RB", "Job", "Grupa", "Lok" }) t.Columns.Add(k, typeof(int));
+            foreach (string k in new[] { "RB", "Lok" }) t.Columns.Add(k, typeof(int));
+            t.Columns.Add("Job");
             if (plan != null)
             {
                 foreach (ProblemPlana p in plan.Problemi.OrderBy(x => Array.IndexOf(RedProblema, x.Vrsta)).ThenBy(x => x.Razlog, StringComparer.CurrentCulture).ThenBy(x => x.JobID))
                 {
-                    PrevozPosla x = p.JobID.HasValue ? ulaz.Prevozi.FirstOrDefault(q => q.JobID == p.JobID && q.Grupa == (p.Grupa ?? q.Grupa)) : null;
+                    PrevozPosla x = p.JobID.HasValue ? ulaz.Prevozi.FirstOrDefault(q => q.Izvor == p.Izvor && q.JobID == p.JobID && q.Grupa == (p.Grupa ?? q.Grupa)) : null;
                     LokomotivaPlana l = p.LokomotivaID.HasValue ? plan.Lok(p.LokomotivaID.Value) : null;
-                    t.Rows.Add(NazivProblema(p.Vrsta), p.Razlog, p.JobID.HasValue ? p.JobID + "/" + (p.Grupa ?? 1) : "", x == null ? "" : (x.OdID.HasValue ? Naziv(x.OdID) : "?") + " – " + (x.DoID.HasValue ? Naziv(x.DoID) : "?"), l == null ? "" : l.Oznaka, p.Opis, (object)p.ZadatakRB ?? DBNull.Value, (object)p.JobID ?? DBNull.Value, (object)p.Grupa ?? DBNull.Value, (object)p.LokomotivaID ?? DBNull.Value);
+                    t.Rows.Add(NazivProblema(p.Vrsta), p.Razlog, p.JobID.HasValue ? x != null ? x.Prikaz : p.Izvor == IzvorPlana.Cim ? p.Kljuc : IzvorPlana.Broj(p.JobID.Value, null) : "", x == null ? "" : (x.OdID.HasValue ? Naziv(x.OdID) : "?") + " – " + (x.DoID.HasValue ? Naziv(x.DoID) : "?"), l == null ? "" : l.Oznaka, p.Opis, (object)p.ZadatakRB ?? DBNull.Value, (object)p.LokomotivaID ?? DBNull.Value, (object)p.Kljuc ?? DBNull.Value);
                 }
                 lblProblemi.Text = string.Join(" · ", plan.Problemi.GroupBy(x => x.Vrsta).OrderBy(g => Array.IndexOf(RedProblema, g.Key)).Select(g => NazivProblema(g.Key) + ": " + g.Count()));
             }
@@ -409,8 +410,7 @@ namespace Saobracaj.Planiranje.Forme
             if (r == null) return;
             tabovi.SelectedTab = stranaPlan;
             Func<string, int?> broj = k => r.IsNull(k) ? (int?)null : Convert.ToInt32(r[k]);
-            int? job = broj("Job");
-            string prevoz = job.HasValue ? job + "/" + (broj("Grupa") ?? 1) : null;
+            string prevoz = r.IsNull("Job") ? null : (string)r["Job"];
             if (txtTrazi.Text.Length > 0) { txtTrazi.Text = ""; PrikaziTekst(); PrikaziPoslove(); }
             Izaberi(broj("RB"), broj("Lok"), prevoz);
         }
@@ -421,8 +421,8 @@ namespace Saobracaj.Planiranje.Forme
         {
             if (plan == null) { EkranOP.Poruka(this, "Prvo napraviti plan."); return; }
             List<PasusPlana> pasusi = Tekst(chkVremena.Checked, chkOsoblje.Checked).Pasusi();
-            string naslov = "Operativni plan " + plan.Od.ToString("dd.MM.yyyy. HH:mm") + " – " + plan.Do.ToString("dd.MM.yyyy. HH:mm"), podnaslov = "Verzija " + plan.Verzija + ", " + (plan.Potvrdjen ? "potvrđen (" + plan.Potvrdio + ", " + plan.Potvrdjeno.Value.ToString("dd.MM.yyyy. HH:mm") + ")" : "nacrt – predlog koji nije potvrđen");
-            var doc = new PrintDocument { DocumentName = "tmpJOBS plan v" + plan.Verzija };
+            string naslov = (plan.Izvor == IzvorPlana.Cim ? "Operativni plan " : "Operativni plan (" + IzvorPlana.Naziv(plan.Izvor) + ") ") + plan.Od.ToString("dd.MM.yyyy. HH:mm") + " – " + plan.Do.ToString("dd.MM.yyyy. HH:mm"), podnaslov = "Verzija " + plan.Verzija + ", " + (plan.Potvrdjen ? "potvrđen (" + plan.Potvrdio + ", " + plan.Potvrdjeno.Value.ToString("dd.MM.yyyy. HH:mm") + ")" : "nacrt – predlog koji nije potvrđen");
+            var doc = new PrintDocument { DocumentName = "tmpJOBS " + IzvorPlana.Naziv(plan.Izvor) + " v" + plan.Verzija };
             doc.DefaultPageSettings.Margins = new Margins(60, 50, 50, 50);
             int i = 0, od = 0, strana = 0;
             doc.BeginPrint += (s, e) => { i = od = strana = 0; };

@@ -99,7 +99,7 @@ namespace Saobracaj.Planiranje.Forme
 
         internal static string OpisPosla(PrevozPosla x, UlazPlana u)
         {
-            return x.Kljuc + " · " + (x.BrojKola.HasValue ? x.BrojKola + " " : "") + (string.IsNullOrWhiteSpace(x.Serija) ? "kola" : x.Serija) + (x.Tovareno.HasValue ? x.Tovareno.Value ? " tov." : " praz." : "")
+            return x.Prikaz + " · " + (x.BrojKola.HasValue ? x.BrojKola + " " : "") + (string.IsNullOrWhiteSpace(x.Serija) ? "kola" : x.Serija) + (x.Tovareno.HasValue ? x.Tovareno.Value ? " tov." : " praz." : "")
                 + " · " + (x.OdID.HasValue ? u.Kontekst.Naziv(x.OdID) : "?") + " – " + (x.DoID.HasValue ? u.Kontekst.Naziv(x.DoID) : "?");
         }
 

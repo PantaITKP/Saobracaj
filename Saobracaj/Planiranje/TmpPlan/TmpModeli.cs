@@ -27,6 +27,20 @@ namespace Saobracaj.Planiranje.TmpPlan
         }
     }
 
+    // Odakle su poslovi plana. Planovi raznih izvora su nezavisni, a isti broj posla u dva izvora nije isti posao.
+    internal static class IzvorPlana
+    {
+        internal const string Cim = "CIM", Najava = "NAJAVA", Operatika = "OPERATIKA";
+        internal static readonly string[] Svi = { Cim, Najava, Operatika };
+
+        internal static string Naziv(string i) { return i == Najava ? "Plan iz najave" : i == Operatika ? "Plan-Operatika" : "Plan"; }
+        // Voz iz nalepljenog teksta koji nema najavu nosi negativan broj, a prikazuje se ono što u tekstu piše.
+        internal static string Broj(int id, string oznaka) { return id > 0 ? id.ToString() : string.IsNullOrEmpty(oznaka) ? "bez broja" : oznaka; }
+        // Ključ posla iz tmpJobs ostaje „ID/grupa“, kao u ranijim verzijama; ostali nose i izvor.
+        internal static string Posao(string izvor, int id) { return izvor == null || izvor == Cim ? id.ToString() : izvor + ":" + id; }
+        internal static string Kljuc(string izvor, int id, int grupa) { return Posao(izvor, id) + "/" + grupa; }
+    }
+
     internal static class UlogaLok
     {
         internal const string Vucna = "VUCNA", Druga = "DRUGA", PreveziSe = "PREVOZI_SE";
@@ -253,6 +267,8 @@ namespace Saobracaj.Planiranje.TmpPlan
     // Jedan prevoz posla: grupa 1 (dolazak), grupa 2 (odlazak), tranzit ili domaći.
     internal sealed class PrevozPosla
     {
+        internal string Izvor = IzvorPlana.Cim;
+        internal string Oznaka;             // broj u tekstu plana kad nije JobID (poslednje četiri cifre najave)
         internal int JobID;
         internal int Grupa = 1;
         internal int? OdID;
@@ -280,7 +296,11 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal List<string> Nedostaje = new List<string>();
         internal List<string> Napomene = new List<string>();
         private string kljuc;
-        internal string Kljuc { get { return kljuc ?? (kljuc = JobID + "/" + Grupa); } }
+        internal string Kljuc { get { return kljuc ?? (kljuc = IzvorPlana.Kljuc(Izvor, JobID, Grupa)); } }
+        internal string Posao { get { return IzvorPlana.Posao(Izvor, JobID); } }
+        // Broj posla u tabelama: „9431/2“ za tmpJobs, ceo broj najave, a za voz iz teksta bez najave ono što u tekstu piše.
+        internal string Broj { get { return IzvorPlana.Broj(JobID, Oznaka); } }
+        internal string Prikaz { get { return Izvor == IzvorPlana.Cim ? Kljuc : Broj; } }
 
         // Kratak prepis podataka posla: razlika prema sačuvanom planu znači „posao izmenjen“.
         internal string Otisak()
@@ -362,6 +382,8 @@ namespace Saobracaj.Planiranje.TmpPlan
 
     internal sealed class JobNaZadatku
     {
+        internal string Izvor = IzvorPlana.Cim;
+        internal string Oznaka;
         internal int JobID;
         internal int Grupa;
         internal int Deo = 1;
@@ -371,7 +393,11 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal bool? Tovareno;
         internal decimal? BrutoT;
         internal string Otisak;
-        internal string Kljuc { get { return JobID + "/" + Grupa; } }
+        internal string Kljuc { get { return IzvorPlana.Kljuc(Izvor, JobID, Grupa); } }
+        internal string Posao { get { return IzvorPlana.Posao(Izvor, JobID); } }
+        internal string Naziv { get { return string.IsNullOrEmpty(Oznaka) ? Broj : Oznaka; } }
+        internal string Broj { get { return IzvorPlana.Broj(JobID, Oznaka); } }
+        internal string Prikaz { get { return Izvor == IzvorPlana.Cim ? Kljuc : Broj; } }
     }
 
     internal sealed class ZadatakPlana
@@ -398,6 +424,10 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal bool Rucno;
         internal bool Zakljucan;
         internal bool Predlog;
+        // Plan-Operatika: rečenica iz koje je zadatak (red u pregledu teksta), vreme pre kog po tekstu ne kreće i „na poziv“ bez sata.
+        internal int? TekstRB;
+        internal DateTime? Najranije;
+        internal bool NaPoziv;
         internal bool Zadrzan;               // samo dok traje preračun (TmpZadrzavanje)
         internal string ManevraOpis;
         // Ručno izabrana posada zaključanog zadatka na putu u novu verziju plana; TmpOsoblje je preuzima.
@@ -528,8 +558,10 @@ namespace Saobracaj.Planiranje.TmpPlan
     {
         internal string Vrsta;
         internal string Razlog;
+        internal string Izvor = IzvorPlana.Cim;
         internal int? JobID;
         internal int? Grupa;
+        internal string Kljuc { get { return JobID.HasValue ? IzvorPlana.Kljuc(Izvor, JobID.Value, Grupa ?? 1) : null; } }
         internal int? ZadatakRB;
         internal int? LokomotivaID;
         internal string Opis;
@@ -582,6 +614,7 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal DateTime Od;
         internal DateTime Do;
         internal int DanaUnazad = 15;
+        internal string Izvor = IzvorPlana.Cim;
         internal double PeriodH { get { return (Do - Od).TotalHours; } }
         internal string Status = "NACRT";
         internal string Kreirao;
@@ -637,6 +670,7 @@ namespace Saobracaj.Planiranje.TmpPlan
     internal sealed class IzuzetakPlana
     {
         internal string Vrsta;      // POSAO, ZADATAK, MANEVRA
+        internal string Izvor = IzvorPlana.Cim;
         internal int JobID;
         internal int Grupa;
     }
@@ -644,6 +678,7 @@ namespace Saobracaj.Planiranje.TmpPlan
     // Sve što račun traži, već pročitano iz baze.
     internal sealed class UlazPlana
     {
+        internal string Izvor = IzvorPlana.Cim;
         internal DateTime Sada;
         internal TmpParametri Parametri = new TmpParametri();
         internal PlanKontekst Kontekst;
@@ -722,7 +757,7 @@ namespace Saobracaj.Planiranje.TmpPlan
 
         internal bool Izuzet(PrevozPosla p, string vrsta = null)
         {
-            return Izuzeci.Any(x => x.JobID == p.JobID && (x.Grupa == 0 || x.Grupa == p.Grupa) && (vrsta != null ? x.Vrsta == vrsta : x.Vrsta != "MANEVRA"));
+            return Izuzeci.Any(x => x.JobID == p.JobID && x.Izvor == p.Izvor && (x.Grupa == 0 || x.Grupa == p.Grupa) && (vrsta != null ? x.Vrsta == vrsta : x.Vrsta != "MANEVRA"));
         }
     }
 
@@ -736,7 +771,7 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal static GrupaSpiska Grupa(PlanTmp plan, PrevozPosla x)
         {
             if (plan == null) return GrupaSpiska.NijeUPlanu;
-            if (plan.Problemi.Any(p => p.Vrsta == VrstaProblema.Neisplaniran && p.Razlog == RazlogNeisplaniranog.CekaMasinovodju && p.JobID == x.JobID && (p.Grupa ?? 1) == x.Grupa)) return GrupaSpiska.CekaMasinovodju;
+            if (plan.Problemi.Any(p => p.Vrsta == VrstaProblema.Neisplaniran && p.Razlog == RazlogNeisplaniranog.CekaMasinovodju && p.JobID == x.JobID && p.Izvor == x.Izvor && (p.Grupa ?? 1) == x.Grupa)) return GrupaSpiska.CekaMasinovodju;
             return plan.Zadaci.Any(z => z.Poslovi.Any(j => j.Kljuc == x.Kljuc)) ? GrupaSpiska.UPlanu : GrupaSpiska.NijeUPlanu;
         }
 

@@ -113,7 +113,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                     if (pre != null) { if (!ostaju.Contains(pre) || pre.DoID != z.OdID || pre.Dolazak > z.Polazak) promena |= izbaci(z); continue; }
                     if (x == null) continue;
                     if (x.OdID.HasValue && x.OdID != z.OdID) { promena |= izbaci(z); continue; }
-                    ZadatakPlana g1 = x.CekaGrupu1 ? svi.LastOrDefault(q => q.Vrsta == VrstaZadatka.Prevoz && q.Krajnji && q.Poslovi.Any(a => a.JobID == j.JobID && a.Grupa == 1)) : null;
+                    ZadatakPlana g1 = x.CekaGrupu1 ? svi.LastOrDefault(q => q.Vrsta == VrstaZadatka.Prevoz && q.Krajnji && q.Poslovi.Any(a => a.JobID == j.JobID && a.Izvor == j.Izvor && a.Grupa == 1)) : null;
                     if (g1 != null ? !ostaju.Contains(g1) || TmpPomeranje.SpremnoPosleDolaska(x, g1.Dolazak, u.Parametri) > z.Polazak.AddSeconds(30) : x.RaspolozivOd.HasValue && x.RaspolozivOd.Value > z.Polazak.AddSeconds(30)) promena |= izbaci(z);
                 }
             return promena;

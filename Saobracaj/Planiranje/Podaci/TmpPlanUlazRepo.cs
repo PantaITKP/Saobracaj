@@ -32,10 +32,10 @@ namespace Saobracaj.Planiranje.Podaci
         }
 
         // Sve se čita za najduži period (48 h) i vožnju posle njega; koliko se zaista planira bira UlazPlana.PostaviPeriod.
-        internal static UlazPlana Ucitaj(DateTime sada, int? danaUnazad = null, Action<int, string> napredak = null, Func<List<PozicijaLokomotive>> citajGps = null, double? sati = null, Func<List<PozicijaLokomotive>> citajVozila = null)
+        internal static UlazPlana Ucitaj(DateTime sada, int? danaUnazad = null, Action<int, string> napredak = null, Func<List<PozicijaLokomotive>> citajGps = null, double? sati = null, Func<List<PozicijaLokomotive>> citajVozila = null, string izvor = IzvorPlana.Cim)
         {
             Action<int, string> javi = napredak ?? ((n, s) => { });
-            var u = new UlazPlana { Sada = new DateTime(sada.Year, sada.Month, sada.Day, sada.Hour, sada.Minute, 0) };
+            var u = new UlazPlana { Izvor = izvor, Sada = new DateTime(sada.Year, sada.Month, sada.Day, sada.Hour, sada.Minute, 0) };
             // GPS servis i turnusi su spori, pa se čitaju uporedo sa ostalim.
             Task<List<PozicijaLokomotive>> gps = Task.Run(citajGps ?? GpsLokomotive.Ucitaj), vozila = Task.Run(citajVozila ?? GpsLokomotive.UcitajVozila);
             javi(1, "Mreža i šifarnici…");
@@ -52,9 +52,9 @@ namespace Saobracaj.Planiranje.Podaci
                 foreach (DataRow r in Db.Table(c, null, "SELECT ID FROM planiranje.OP_Stanice WHERE VrstaMesta = N'stanica'").Rows) u.MestaSmene.Add(Convert.ToInt32(r["ID"]));
                 javi(3, "Poslovi…");
                 u.PoslednjihDana = dana;
-                u.Poslovi = Poslovi(c, u.Sada.AddDays(-dana), u.Sada.AddHours(UlazPlana.NajduziPeriodH));
-                foreach (DataRow r in Db.Table(c, null, "SELECT Vrsta, JobID, Grupa FROM planiranje.tmpPlanIzuzetak WHERE Aktivan = 1").Rows)
-                    u.Izuzeci.Add(new IzuzetakPlana { Vrsta = Txt(r, "Vrsta"), JobID = Convert.ToInt32(r["JobID"]), Grupa = Convert.ToInt32(r["Grupa"]) });
+                if (izvor == IzvorPlana.Cim) u.Poslovi = Poslovi(c, u.Sada.AddDays(-dana), u.Sada.AddHours(UlazPlana.NajduziPeriodH));
+                foreach (DataRow r in Db.Table(c, null, "SELECT Vrsta, JobID, Grupa FROM planiranje.tmpPlanIzuzetak WHERE Aktivan = 1 AND Izvor = @i", "@i", izvor).Rows)
+                    u.Izuzeci.Add(new IzuzetakPlana { Izvor = izvor, Vrsta = Txt(r, "Vrsta"), JobID = Convert.ToInt32(r["JobID"]), Grupa = Convert.ToInt32(r["Grupa"]) });
                 javi(4, "Lokomotive…");
                 u.Lokomotive = Lokomotive(c, u);
             }
@@ -153,7 +153,7 @@ namespace Saobracaj.Planiranje.Podaci
                     s.StatusTablice = new[] { "Privremeno", "Procena", "Kopija", "Original" }.FirstOrDefault(x => redovi.Any(r => Txt(r, "Status") == x));
                 }
             var napomene = new Dictionary<int, string>();
-            foreach (DataRow r in Db.Table(c, null, "SELECT LokomotivaID, Napomena FROM planiranje.tmpPlanLokomotiva WHERE Napomena IS NOT NULL AND PlanID = (SELECT MAX(ID) FROM planiranje.tmpPlan)").Rows)
+            foreach (DataRow r in Db.Table(c, null, "SELECT LokomotivaID, Napomena FROM planiranje.tmpPlanLokomotiva WHERE Napomena IS NOT NULL AND PlanID = (SELECT MAX(ID) FROM planiranje.tmpPlan WHERE Izvor = @i)", "@i", u.Izvor).Rows)
                 napomene[Convert.ToInt32(r["LokomotivaID"])] = Txt(r, "Napomena");
 
             var l = new List<LokomotivaPlana>();

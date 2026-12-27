@@ -25,7 +25,7 @@ namespace Saobracaj.Planiranje.Forme
         private readonly CheckBox chkOsoblje = new CheckBox { Text = "Osoblje u tekstu", Checked = true };
         private readonly TabControl tabovi = new TabControl { Dock = DockStyle.Fill };
         private readonly TabPage stranaPlan = new TabPage("Plan"), stranaProblemi = new TabPage("Problemi");
-        private readonly DataGridView tabLok = SlobodnaTabela(), tabPoslovi = SlobodnaTabela(), tabProblemi = EkranOP.NovaTabela("RB", "Job", "Grupa", "Lok", "Red");
+        private readonly DataGridView tabLok = SlobodnaTabela(), tabPoslovi = SlobodnaTabela(), tabProblemi = EkranOP.NovaTabela("RB", "Job", "Lok", "Red");
         private readonly PregledTekstaPlana tekstPlana = new PregledTekstaPlana { Dock = DockStyle.Fill };
         private readonly Label lblProblemi = new Label { Dock = DockStyle.Top };
         private readonly ToolTip savet = new ToolTip { AutoPopDelay = 20000 };
@@ -187,10 +187,35 @@ namespace Saobracaj.Planiranje.Forme
             okvir.Controls.Add(trakaTelegrama);
             okvir.Controls.Add(stanje);
             okvir.Controls.Add(traka);
+            NapraviTrakuIzvora();
+            okvir.Controls.Add(trakaIzvora);
             Load += (s, e) => { var _ = Otvori(); };
             izgled.Zavrsi(okvir, 1500, 900);
             izgled.PrikaziDelove(false, true, 0);
             OsveziDugmad();
+        }
+
+        // ---------- izvor plana ----------
+
+        private readonly Panel trakaIzvora = new Panel { Dock = DockStyle.Top };
+        private readonly Dictionary<string, Button> dugmadIzvora = new Dictionary<string, Button>();
+
+        private void NapraviTrakuIzvora()
+        {
+            foreach (string i in IzvorPlana.Svi) { string x = i; dugmadIzvora[i] = Dugme(IzvorPlana.Naziv(i), () => { var _ = PromeniIzvor(x); }); }
+            savet.SetToolTip(dugmadIzvora[IzvorPlana.Cim], "Poslovi agenta iz tmpJOBS.");
+            savet.SetToolTip(dugmadIzvora[IzvorPlana.Najava], "Sve najave koje nisu krenule, bez prenosa u JOBS.");
+            savet.SetToolTip(dugmadIzvora[IzvorPlana.Operatika], "Nalepljen tekst plana: lokomotive, vozovi i redosled iz teksta, a program dodaje osoblje, vremena i trase.");
+            FlowLayoutPanel t = Traka(new Control[] { new Label { Text = "Izvor plana" } }.Concat(IzvorPlana.Svi.Select(i => (Control)dugmadIzvora[i])).ToArray());
+            trakaIzvora.Height = Theme.Dp(38);
+            t.Dock = DockStyle.Fill;
+            trakaIzvora.Controls.Add(t);
+            PrikaziIzvor();
+        }
+
+        private void PrikaziIzvor()
+        {
+            foreach (KeyValuePair<string, Button> b in dugmadIzvora) ThemeApplier.StilDugmeta(b.Value, b.Key == izvor);
         }
 
         // ---------- telegrami posle pravljenja plana ----------
@@ -236,7 +261,7 @@ namespace Saobracaj.Planiranje.Forme
         {
             trakaTelegrama.Visible = l.Count > 0;
             if (l.Count == 0) return;
-            Func<ZadatakPlana, string> voz = z => LokNaziv(z.Vucna) + " " + z.Polazak.ToString("dd.MM. HH:mm") + " " + Naziv(z.OdID) + " – " + Naziv(z.DoID) + (z.Poslovi.Count == 0 ? " (reži)" : " (ID " + string.Join(", ", z.Poslovi.Select(j => j.JobID).Distinct()) + ")");
+            Func<ZadatakPlana, string> voz = z => LokNaziv(z.Vucna) + " " + z.Polazak.ToString("dd.MM. HH:mm") + " " + Naziv(z.OdID) + " – " + Naziv(z.DoID) + (z.Poslovi.Count == 0 ? " (reži)" : " (ID " + string.Join(", ", z.Poslovi.Select(j => j.Broj).Distinct()) + ")");
             lblTelegrami.Text = string.Join("  ", l.Select(t => "Telegram " + t.Broj + (t.Povucen ? " više ne važi, a menjao je vozove: " : " utiče na vozove: ") + string.Join(", ", t.Zadaci.Select(voz)) + "."));
             savet.SetToolTip(lblTelegrami, lblTelegrami.Text.Replace("  ", "\n"));
         }

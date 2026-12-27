@@ -301,7 +301,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             // Koliko voz sme da stoji usput, a da ništa posle njega ne zakasni.
             foreach (ZadatakPlana z in linije.SelectMany(q => q.Z).Distinct())
             {
-                DateTime naredni = zadaci.Where(q => q != z && !q.Stajanje && q.Polazak >= z.Dolazak && (q.Lokomotive.Any(a => z.Lokomotive.Any(b => a.LokomotivaID == b.LokomotivaID || (a.Vozac.HasValue && a.Vozac == b.Vozac))) || q.Poslovi.Any(a => z.Poslovi.Any(b => a.JobID == b.JobID)))).Select(q => q.Polazak).DefaultIfEmpty(DateTime.MaxValue).Min();
+                DateTime naredni = zadaci.Where(q => q != z && !q.Stajanje && q.Polazak >= z.Dolazak && (q.Lokomotive.Any(a => z.Lokomotive.Any(b => a.LokomotivaID == b.LokomotivaID || (a.Vozac.HasValue && a.Vozac == b.Vozac))) || q.Poslovi.Any(a => z.Poslovi.Any(b => a.JobID == b.JobID && a.Izvor == b.Izvor)))).Select(q => q.Polazak).DefaultIfEmpty(DateTime.MaxValue).Min();
                 zaliha[z] = naredni == DateTime.MaxValue ? 1e6 : (naredni - z.Dolazak).TotalMinutes - z.PauzaMin;
             }
         }

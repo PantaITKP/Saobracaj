@@ -39,7 +39,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             var l = new List<Potreba>();
             foreach (ProblemPlana x in plan.Problemi.Where(q => q.Vrsta == VrstaProblema.Neisplaniran && q.Razlog == RazlogNeisplaniranog.CekaMasinovodju && q.LokomotivaID.HasValue))
             {
-                PrevozPosla v = u.Prevozi.FirstOrDefault(q => q.JobID == x.JobID && q.Grupa == x.Grupa);
+                PrevozPosla v = u.Prevozi.FirstOrDefault(q => q.JobID == x.JobID && q.Izvor == x.Izvor && q.Grupa == x.Grupa);
                 LokomotivaPlana lok = plan.Lok(x.LokomotivaID.Value);
                 if (v == null || lok == null || lok.Serija == null || !v.OdID.HasValue || !v.DoID.HasValue) continue;
                 PutVoza put = mreza.Voz(v.OdID.Value, v.DoID.Value, KlasaVoza.Za(lok.Serija), v.BrutoT, v.DuzinaM.HasValue ? v.DuzinaM + (lok.Serija.DuzinaM ?? 0) : null).FirstOrDefault();

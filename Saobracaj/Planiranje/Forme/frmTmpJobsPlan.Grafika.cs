@@ -178,7 +178,7 @@ namespace Saobracaj.Planiranje.Forme
             return (x.AdHoc != null ? NatpisZahteva(x.AdHoc) + "\n" + x.AdHoc.Km.ToString("0.#") + " km, željeni polazak " + x.AdHoc.Polazak.ToString("dd.MM. HH:mm")
                     : "Trasa " + x.Deo.TrasaBroj + ": " + deo + "\n" + x.Deo.Km.ToString("0.#") + " km, " + x.Od.ToString("dd.MM. HH:mm") + " – " + x.Do.ToString("dd.MM. HH:mm"))
                 + "\nLokomotiva " + string.Join(" + ", x.Z.Lokomotive.Select(l => LokNaziv(l.LokomotivaID) + (l.Uloga == UlogaLok.PreveziSe ? " (prevozi se)" : ""))) + (x.Z.Vrsta == VrstaZadatka.Rezi ? ", reži" : "")
-                + (x.Z.Poslovi.Count > 0 ? "\nPosao " + string.Join(", ", x.Z.Poslovi.Select(j => j.Kljuc + (j.Delova > 1 ? " deo " + j.Deo + "/" + j.Delova : ""))) : "");
+                + (x.Z.Poslovi.Count > 0 ? "\nPosao " + string.Join(", ", x.Z.Poslovi.Select(j => j.Prikaz + (j.Delova > 1 ? " deo " + j.Deo + "/" + j.Delova : ""))) : "");
         }
 
         private static object Izbor(ComboBox c) { return c.SelectedIndex <= 0 || c.SelectedItem == null ? null : ((KeyValuePair<string, object>)c.SelectedItem).Value; }
@@ -202,7 +202,7 @@ namespace Saobracaj.Planiranje.Forme
             if (!mapa.Ucitana && mreza != null) mapa.Prikazi(mreza);
             punjenjeMape = true;
             Napuni(cboMapaLok, "sve", putovanja.SelectMany(x => x.Z.Lokomotive).Select(l => l.LokomotivaID).Distinct().OrderBy(RedniLok).Select(l => new KeyValuePair<string, object>(LokNaziv(l), l)));
-            Napuni(cboMapaPosao, "svi", putovanja.SelectMany(x => x.Z.Poslovi).Select(j => j.Kljuc).Distinct().OrderBy(k => k, StringComparer.Ordinal).Select(k => new KeyValuePair<string, object>(k, k)));
+            Napuni(cboMapaPosao, "svi", putovanja.SelectMany(x => x.Z.Poslovi).GroupBy(j => j.Kljuc).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => new KeyValuePair<string, object>(g.First().Prikaz, g.Key)));
             object lok = Izbor(cboMapaLok), posao = Izbor(cboMapaPosao);
             Func<DeoPutovanja, bool> vidi = x => (lok == null || x.Z.Uloga((int)lok) != null) && (posao == null || x.Z.Poslovi.Any(j => j.Kljuc == (string)posao));
 
@@ -239,7 +239,7 @@ namespace Saobracaj.Planiranje.Forme
                 Dictionary<int, int> r;
                 if (rb.TryGetValue(boja, out r)) r.TryGetValue(x.Z.RB, out n);
                 DataGridViewRow red = tabPutovanja.Rows[tabPutovanja.Rows.Add(LokNaziv(boja), n == 0 ? "" : n.ToString(), Naziv(x.Deo.OdID) + " – " + Naziv(x.Deo.DoID), x.AdHoc != null ? "ad hoc od " + Naziv(x.AdHoc.OdID) + " do " + Naziv(x.AdHoc.DoID) : x.Deo.TrasaBroj,
-                    x.Od.ToString("dd. HH:mm") + "–" + x.Do.ToString("HH:mm"), x.Z.Vrsta == VrstaZadatka.Rezi ? "reži" : string.Join(", ", x.Z.Poslovi.Select(j => j.Kljuc)), x.Deo.Km.ToString("0"))];
+                    x.Od.ToString("dd. HH:mm") + "–" + x.Do.ToString("HH:mm"), x.Z.Vrsta == VrstaZadatka.Rezi ? "reži" : string.Join(", ", x.Z.Poslovi.Select(j => j.Prikaz)), x.Deo.Km.ToString("0"))];
                 red.Tag = i;
                 red.Cells["Lok"].Style.ForeColor = red.Cells["Lok"].Style.SelectionForeColor = BojeLokomotiva.Boja(RedniLok(boja));
                 if (x.Deo.BezTrase) red.Cells["Trasa"].Style.ForeColor = red.Cells["Trasa"].Style.SelectionForeColor = ColorTranslator.FromHtml(KontrolaMapePlana.BojaBezTrase);
@@ -318,7 +318,7 @@ namespace Saobracaj.Planiranje.Forme
                 bool rezi = z.Vrsta == VrstaZadatka.Rezi;
                 decimal? masa = a.Zadaci.Max(q => q.MasaT), duzina = a.Zadaci.Max(q => q.DuzinaM);
                 return (i + 1) + ". od st. " + Naziv(a.OdID) + " do st. " + Naziv(a.DoID) + ", " + a.Km.ToString("0.#") + " km, željeni polazak " + a.Polazak.ToString("dd.MM.yyyy. HH:mm") + ", "
-                    + string.Join(" + ", a.Zadaci.SelectMany(q => q.Lokomotive).Select(l => l.LokomotivaID).Distinct().Select(l => LokNaziv(l))) + (rezi ? ", reži" : ", posao " + string.Join(", ", z.Poslovi.Select(j => j.Kljuc)))
+                    + string.Join(" + ", a.Zadaci.SelectMany(q => q.Lokomotive).Select(l => l.LokomotivaID).Distinct().Select(l => LokNaziv(l))) + (rezi ? ", reži" : ", posao " + string.Join(", ", z.Poslovi.Select(j => j.Prikaz)))
                     + (!rezi && masa.HasValue ? ", " + masa.Value.ToString("0") + " t" : "") + (!rezi && duzina.HasValue ? ", " + duzina.Value.ToString("0") + " m" : "");
             }));
         }
@@ -350,7 +350,7 @@ namespace Saobracaj.Planiranje.Forme
                 redovi.Add(new GanttRed { Kljuc = l.ID, Naslov = l.Oznaka, Podnaslov = Naziv(l.StanicaID) });
                 foreach (ZadatakPlana z in zadaci)
                 {
-                    string relacija = Naziv(z.OdID) + (z.DoID != z.OdID ? " – " + Naziv(z.DoID) : ""), poslovi = string.Join(", ", z.Poslovi.Select(j => j.Kljuc));
+                    string relacija = Naziv(z.OdID) + (z.DoID != z.OdID ? " – " + Naziv(z.DoID) : ""), poslovi = string.Join(", ", z.Poslovi.Select(j => j.Prikaz));
                     bool vozi = z.Uloga(l.ID) != UlogaLok.PreveziSe;
                     var t = new GanttTraka { RedKljuc = l.ID, Od = z.Polazak, Do = z.Dolazak, ZapisID = z.RB, Opis = OpisZadatka(z.RB) + (poslovi.Length > 0 ? "\nPosao " + poslovi : ""), Konflikt = krsi.Contains(z.RB), Izvor = z.Fiksan ? "R" : null };
                     t.Pomerljiva = t.Razvlacljiva = !plan.Potvrdjen && (z.Vrsta == VrstaZadatka.Prevoz || z.Vrsta == VrstaZadatka.Manevra || z.Fiksan);

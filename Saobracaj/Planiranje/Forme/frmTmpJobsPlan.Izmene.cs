@@ -46,7 +46,7 @@ namespace Saobracaj.Planiranje.Forme
             return razlog == null;
         }
 
-        private static bool Isti(IzuzetakPlana a, IzuzetakPlana b) { return a.Vrsta == b.Vrsta && a.JobID == b.JobID && a.Grupa == b.Grupa; }
+        private static bool Isti(IzuzetakPlana a, IzuzetakPlana b) { return a.Vrsta == b.Vrsta && a.JobID == b.JobID && a.Izvor == b.Izvor && a.Grupa == b.Grupa; }
 
         // izmena vraća izuzetke koje treba upisati; skini su izuzeci koje izmena poništava (posao vraćen u plan).
         private async Task Primeni(string opis, Func<PlanTmp, IshodIzmene> izmena, List<IzuzetakPlana> skini = null, bool preracun = true, DateTime? trazeno = null)
@@ -147,13 +147,12 @@ namespace Saobracaj.Planiranje.Forme
                 List<IzuzetakPlana> skini = null;
                 if (u.Prevoz != null)
                 {
-                    string[] k = u.Prevoz.Split('/');
-                    int job = int.Parse(k[0]), g = int.Parse(k[1]);
+                    PrevozPosla q = ulaz.Prevozi.First(y => y.Kljuc == u.Prevoz);
                     // Ručno dodat prevoz vraća u plan posao koji je ranije bio uklonjen ili izostavljen.
-                    skini = (u.Vrsta == VrstaZadatka.Manevra ? new[] { "MANEVRA" } : new[] { "POSAO", "ZADATAK" }).Select(v => new IzuzetakPlana { Vrsta = v, JobID = job, Grupa = g }).ToList();
+                    skini = (u.Vrsta == VrstaZadatka.Manevra ? new[] { "MANEVRA" } : new[] { "POSAO", "ZADATAK" }).Select(v => new IzuzetakPlana { Vrsta = v, Izvor = q.Izvor, JobID = q.JobID, Grupa = q.Grupa }).ToList();
                 }
                 TmpIzmene i = new TmpIzmene(planer);
-                var _ = Primeni((u.RB.HasValue ? "Izmenjen" : "Dodat") + " task: " + VrstaZadatka.Naziv(u.Vrsta).ToLowerInvariant() + " " + Naziv(u.OdID) + (u.DoID != u.OdID ? " – " + Naziv(u.DoID) : "") + (u.Prevoz == null ? "" : ", posao " + u.Prevoz), p => i.Upisi(p, u), skini, trazeno: u.Polazak);
+                var _ = Primeni((u.RB.HasValue ? "Izmenjen" : "Dodat") + " task: " + VrstaZadatka.Naziv(u.Vrsta).ToLowerInvariant() + " " + Naziv(u.OdID) + (u.DoID != u.OdID ? " – " + Naziv(u.DoID) : "") + (u.Prevoz == null ? "" : ", posao " + ulaz.Prevozi.Where(y => y.Kljuc == u.Prevoz).Select(y => y.Prikaz).FirstOrDefault()), p => i.Upisi(p, u), skini, trazeno: u.Polazak);
             }
         }
 
@@ -183,14 +182,14 @@ namespace Saobracaj.Planiranje.Forme
             TmpIzmene i = new TmpIzmene(planer);
             Task t;
             if (ulaz.Izuzet(x))
-                t = Primeni("Posao " + x.Kljuc + " vraćen u plan", p => new IshodIzmene(), new[] { "POSAO", "ZADATAK" }.Select(v => new IzuzetakPlana { Vrsta = v, JobID = x.JobID, Grupa = x.Grupa }).ToList());
+                t = Primeni("Posao " + x.Prikaz + " vraćen u plan", p => new IshodIzmene(), new[] { "POSAO", "ZADATAK" }.Select(v => new IzuzetakPlana { Vrsta = v, Izvor = x.Izvor, JobID = x.JobID, Grupa = x.Grupa }).ToList());
             else if (EkranOP.Potvrdi(this, "Izostaviti posao " + DijalogTmpZadatak.OpisPosla(x, ulaz) + " iz plana?\n\nNjegovi taskovi se uklanjaju i ne vraćaju se dok se posao ne vrati u plan."))
-                t = Primeni("Izostavljen posao " + x.Kljuc, p => i.Izostavi(p, x.JobID, x.Grupa));
+                t = Primeni("Izostavljen posao " + x.Prikaz, p => i.Izostavi(p, x.JobID, x.Grupa, x.Izvor));
         }
 
         private string OpisKratko(ZadatakPlana z)
         {
-            string p = string.Join(", ", z.Poslovi.Select(j => j.Kljuc));
+            string p = string.Join(", ", z.Poslovi.Select(j => j.Prikaz));
             return VrstaZadatka.Naziv(z.Vrsta).ToLowerInvariant() + " " + Naziv(z.OdID) + (z.DoID != z.OdID ? " – " + Naziv(z.DoID) : "") + (p.Length > 0 ? " (posao " + p + ")" : "");
         }
 
@@ -332,6 +331,7 @@ namespace Saobracaj.Planiranje.Forme
         // „CIM poslovi (test)“ nema javni izbor posla, a ta forma se ne menja: posle prvog učitavanja liste poziva se njena postojeća radnja „otvori posao“.
         private void OtvoriCim()
         {
+            if (izvor != IzvorPlana.Cim) return;
             int? id = IzabranJob;
             if (!id.HasValue) { EkranOP.Poruka(this, "Izabrati posao u spisku poslova."); return; }
             var f = new frmTmpJobs();

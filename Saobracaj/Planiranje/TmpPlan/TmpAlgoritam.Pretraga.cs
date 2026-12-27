@@ -473,7 +473,7 @@ namespace Saobracaj.Planiranje.TmpPlan
 
         internal PlanTmp Zavrsi()
         {
-            var plan = new PlanTmp { Od = u.Sada, Do = u.Kraj, DanaUnazad = p.PeriodDana, Lokomotive = u.Lokomotive };
+            var plan = new PlanTmp { Izvor = u.Izvor, Od = u.Sada, Do = u.Kraj, DanaUnazad = p.PeriodDana, Lokomotive = u.Lokomotive };
             if (Najbolje == null) return plan;
             Resenje naj = Smene(Popravi(Najbolje.Kopija(), stani));
             Prevezi(naj);

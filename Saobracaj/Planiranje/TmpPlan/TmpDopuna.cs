@@ -48,7 +48,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 if (x.Grupa == 2 && !x.ETD.HasValue && z.OdID == x.OdID) z.Upozorenja.Add(BezEtd + ".");
                 if (x.Grupa == 2 && !x.ETD.HasValue && x.Utovar && z.OdID == x.OdID)
                 {
-                    ZadatakPlana g1 = plan.Zadaci.Where(q => q.Vrsta == VrstaZadatka.Prevoz && q.Krajnji && q.Poslovi.Any(j => j.JobID == x.JobID && j.Grupa == 1)).OrderByDescending(q => q.Dolazak).FirstOrDefault();
+                    ZadatakPlana g1 = plan.Zadaci.Where(q => q.Vrsta == VrstaZadatka.Prevoz && q.Krajnji && q.Poslovi.Any(j => j.JobID == x.JobID && j.Izvor == x.Izvor && j.Grupa == 1)).OrderByDescending(q => q.Dolazak).FirstOrDefault();
                     if (g1 != null && (z.Polazak - g1.Dolazak).TotalMinutes < 2 * u.Parametri.ManevraMin) z.Upozorenja.Add("Postavka i izvlačenje (2 × " + u.Parametri.ManevraMin + " min) ne staju između dolaska u " + g1.Dolazak.ToString("dd.MM. HH:mm") + " i polaska – proveriti da li su kola spremna.");
                 }
                 foreach (string n in x.Napomene) if (!z.Upozorenja.Contains(n)) z.Upozorenja.Add(n);
@@ -103,7 +103,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 }
                 if (naj == null)
                 {
-                    plan.Problemi.Add(new ProblemPlana { Vrsta = VrstaProblema.Upozorenje, Razlog = "manevra", JobID = x.JobID, Grupa = x.Grupa, Opis = (dolazak ? "Postavka" : "Izvlačenje") + " na „" + x.UtovarnoMesto + "“ (" + mreza.Naziv(st) + "): nema slobodne dizel lokomotive u krugu od " + u.Parametri.ManevraKrugKm.ToString("0") + " km." });
+                    plan.Problemi.Add(new ProblemPlana { Vrsta = VrstaProblema.Upozorenje, Razlog = "manevra", Izvor = x.Izvor, JobID = x.JobID, Grupa = x.Grupa, Opis = (dolazak ? "Postavka" : "Izvlačenje") + " na „" + x.UtovarnoMesto + "“ (" + mreza.Naziv(st) + "): nema slobodne dizel lokomotive u krugu od " + u.Parametri.ManevraKrugKm.ToString("0") + " km." });
                     continue;
                 }
                 ZadatakPlana rez = null;
@@ -129,7 +129,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 // Lokomotiva ne kreće bez mašinovođe: bez njega se manevra ne predlaže.
                 if (posada != null && !posada.Dodaj(plan.Zadaci, novi, naj.ID))
                 {
-                    plan.Problemi.Add(new ProblemPlana { Vrsta = VrstaProblema.Upozorenje, Razlog = "manevra", JobID = x.JobID, Grupa = x.Grupa, LokomotivaID = naj.ID, Opis = (dolazak ? "Postavka" : "Izvlačenje") + " na „" + x.UtovarnoMesto + "“ (" + mreza.Naziv(st) + "): najbliža dizel lokomotiva je " + naj.Oznaka + ", ali za nju u " + najOd.ToString("dd.MM. HH:mm") + " nema mašinovođe." });
+                    plan.Problemi.Add(new ProblemPlana { Vrsta = VrstaProblema.Upozorenje, Razlog = "manevra", Izvor = x.Izvor, JobID = x.JobID, Grupa = x.Grupa, LokomotivaID = naj.ID, Opis = (dolazak ? "Postavka" : "Izvlačenje") + " na „" + x.UtovarnoMesto + "“ (" + mreza.Naziv(st) + "): najbliža dizel lokomotiva je " + naj.Oznaka + ", ali za nju u " + najOd.ToString("dd.MM. HH:mm") + " nema mašinovođe." });
                     continue;
                 }
                 plan.Zadaci.AddRange(novi);
@@ -273,7 +273,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             while (ostalo.Count > 0)
             {
                 // Zadatak može kad su svi raniji zadaci njegovih lokomotiva i kola gotovi; kad se međusobno čekaju, ide najraniji.
-                ZadatakPlana z = ostalo.FirstOrDefault(q => !ostalo.TakeWhile(x => x != q).Any(x => x.Lokomotive.Any(a => q.Uloga(a.LokomotivaID) != null) || x.Poslovi.Any(a => q.Poslovi.Any(b => b.JobID == a.JobID)))) ?? ostalo[0];
+                ZadatakPlana z = ostalo.FirstOrDefault(q => !ostalo.TakeWhile(x => x != q).Any(x => x.Lokomotive.Any(a => q.Uloga(a.LokomotivaID) != null) || x.Poslovi.Any(a => q.Poslovi.Any(b => b.JobID == a.JobID && b.Izvor == a.Izvor)))) ?? ostalo[0];
                 ostalo.Remove(z);
                 bool drziVreme = z.Fiksan || z.Vrsta == VrstaZadatka.Manevra;
                 DateTime od = drziVreme && z.Polazak > plan.Od ? z.Polazak : plan.Od;
@@ -282,7 +282,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                     PrevozPosla x = u.Prevozi.FirstOrDefault(q => q.Kljuc == j.Kljuc);
                     DateTime sp;
                     if (kola.TryGetValue(j.Kljuc + "/" + j.Deo, out sp)) { z.KolaOd = sp; if (sp > od) od = sp; }
-                    else if (x != null && x.CekaGrupu1 && kola.TryGetValue(j.JobID + "/1/kraj", out sp)) { z.KolaOd = TmpPomeranje.SpremnoPosleDolaska(x, sp, u.Parametri); DateTime najranije = z.Fiksan ? sp : z.KolaOd.Value; if (najranije > od) od = najranije; }
+                    else if (x != null && x.CekaGrupu1 && kola.TryGetValue(j.Posao + "/1/kraj", out sp)) { z.KolaOd = TmpPomeranje.SpremnoPosleDolaska(x, sp, u.Parametri); DateTime najranije = z.Fiksan ? sp : z.KolaOd.Value; if (najranije > od) od = najranije; }
                     else if (x != null && !z.Fiksan)
                     {
                         DateTime prvi = plan.Od.AddMinutes(u.Parametri.PripremaNaPocetkuMin);
@@ -396,7 +396,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 z.Upozorenja.Add(g.First().Osoba + " – " + OpisSpojeva(g, mreza.Naziv) + ".");
                 plan.Problemi.Add(new ProblemPlana
                 {
-                    Vrsta = VrstaProblema.Upozorenje, Razlog = SpojBezZnanja, ZadatakRB = z.RB, LokomotivaID = g.First().LokomotivaID, JobID = z.Poslovi.Select(j => (int?)j.JobID).FirstOrDefault(), Grupa = z.Poslovi.Select(j => (int?)j.Grupa).FirstOrDefault(),
+                    Vrsta = VrstaProblema.Upozorenje, Razlog = SpojBezZnanja, ZadatakRB = z.RB, LokomotivaID = g.First().LokomotivaID, Izvor = z.Poslovi.Select(j => j.Izvor).FirstOrDefault(), JobID = z.Poslovi.Select(j => (int?)j.JobID).FirstOrDefault(), Grupa = z.Poslovi.Select(j => (int?)j.Grupa).FirstOrDefault(),
                     Opis = g.First().Osoba + " vozi " + OpisSpojeva(g, mreza.Naziv) + ". Prugu pre i posle toga zna."
                 });
             }
@@ -437,7 +437,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             {
                 bool prevezen = Prevezen(plan, x);
                 if (prevezen && Pokriven(plan, x, u)) continue;
-                ProblemPlana s = stari.FirstOrDefault(q => q.JobID == x.JobID && q.Grupa == x.Grupa);
+                ProblemPlana s = stari.FirstOrDefault(q => q.JobID == x.JobID && q.Izvor == x.Izvor && q.Grupa == x.Grupa);
                 if (prevezen)
                 {
                     List<ZadatakPlana> njegovi = plan.Zadaci.Where(z => z.Vrsta == VrstaZadatka.Prevoz && z.Poslovi.Any(j => j.Kljuc == x.Kljuc)).ToList();
@@ -446,11 +446,11 @@ namespace Saobracaj.Planiranje.TmpPlan
                     MestoOsoblja fali = plan.Osoblje.FirstOrDefault(w => w.ZadatakRB == bez.RB && w.LokomotivaID == lok && w.Nedostaje && w.Uloga == Pravila.PonudaOsoblja.UlogaMasinovodja);
                     s = new ProblemPlana
                     {
-                        Vrsta = VrstaProblema.Neisplaniran, JobID = x.JobID, Grupa = x.Grupa, Razlog = RazlogNeisplaniranog.CekaMasinovodju, LokomotivaID = lok, ZadatakRB = bez.RB,
+                        Vrsta = VrstaProblema.Neisplaniran, Izvor = x.Izvor, JobID = x.JobID, Grupa = x.Grupa, Razlog = RazlogNeisplaniranog.CekaMasinovodju, LokomotivaID = lok, ZadatakRB = bez.RB,
                         Opis = "Predložena lokomotiva " + plan.Lok(lok).Oznaka + ". Kola su spremna od " + (prvi.KolaOd ?? prvi.Polazak).ToString("dd.MM. HH:mm") + ". Nema mašinovođe od st. " + u.Kontekst.Naziv(bez.OdID) + " u " + bez.Polazak.ToString("dd.MM. HH:mm") + (fali == null ? "" : ": " + fali.Razlog) + "."
                     };
                 }
-                else if (s == null || s.ZadatakRB.HasValue || u.Izuzet(x)) s = new ProblemPlana { Vrsta = VrstaProblema.Neisplaniran, JobID = x.JobID, Grupa = x.Grupa, Razlog = RazlogNeisplaniranog.Izostavljen, Opis = "Korisnik je izostavio posao ili uklonio zadatak." };
+                else if (s == null || s.ZadatakRB.HasValue || u.Izuzet(x)) s = new ProblemPlana { Vrsta = VrstaProblema.Neisplaniran, Izvor = x.Izvor, JobID = x.JobID, Grupa = x.Grupa, Razlog = RazlogNeisplaniranog.Izostavljen, Opis = "Korisnik je izostavio posao ili uklonio zadatak." };
                 plan.Problemi.Add(s);
             }
             MerePlana m = plan.Mere;

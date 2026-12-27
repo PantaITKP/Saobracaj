@@ -247,7 +247,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 string vuce = string.Join(" i ", x.Vucne.Select(Lok));
                 return (prvi ? vuce + " je" : iz + " je " + vuce) + " zajedno sa " + OpisKola(x.Poslovi) + " prevlači" + kraj;
             }
-            bool carina = !prvi && prethodniVoz != null && prethodniVoz.DoID == x.OdID && x.Poslovi.Any(j => j.Grupa == 2 && prethodniVoz.Poslovi.Any(q => q.JobID == j.JobID && q.Grupa == 1));
+            bool carina = !prvi && prethodniVoz != null && prethodniVoz.DoID == x.OdID && x.Poslovi.Any(j => j.Grupa == 2 && prethodniVoz.Poslovi.Any(q => q.JobID == j.JobID && q.Izvor == j.Izvor && q.Grupa == 1));
             string sa = string.Join(" i ", x.Vucne.Where(l => !njene.Contains(l)).Select(Lok));
             string nosi = string.Join("", x.Lokomotive.Where(l => l.Uloga == UlogaLok.PreveziSe).Select(l => " + " + Lok(l.LokomotivaID)));
             return (prvi ? "" : iz + (carina ? ", nakon završetka carinskih formalnosti" : "") + " ") + (sa.Length > 0 ? "zajedno sa " + sa + " " : "") + "prevlači " + OpisKola(x.Poslovi) + nosi + kraj;
@@ -268,7 +268,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             string serija = string.Join("/", l.Where(j => !string.IsNullOrWhiteSpace(j.Serija)).Select(j => j.Serija.Trim()).Distinct());
             bool bezSerije = l.Any(j => string.IsNullOrWhiteSpace(j.Serija));
             string tov = string.Join("/", l.Where(j => j.Tovareno.HasValue).Select(j => j.Tovareno.Value ? "tov" : "praz").Distinct());
-            return broj + " " + (serija.Length > 0 ? serija : "kola") + (tov.Length > 0 ? " " + tov + "." : "") + (bezSerije ? " (serija nije upisana, ID " : " (ID ") + string.Join("/", l.Select(j => j.JobID).Distinct()) + (l.Count == 1 && l[0].Delova > 1 ? ", deo " + l[0].Deo + "/" + l[0].Delova : "") + ")";
+            return broj + " " + (serija.Length > 0 ? serija : "kola") + (tov.Length > 0 ? " " + tov + "." : "") + (bezSerije ? " (serija nije upisana, ID " : " (ID ") + string.Join("/", l.Select(j => j.Naziv).Distinct()) + (l.Count == 1 && l[0].Delova > 1 ? ", deo " + l[0].Deo + "/" + l[0].Delova : "") + ")";
         }
 
         internal static string Trajanje(int min) { return min < 60 ? min + " min" : min / 60 + " h" + (min % 60 == 0 ? "" : " " + (min % 60).ToString("00") + " min"); }

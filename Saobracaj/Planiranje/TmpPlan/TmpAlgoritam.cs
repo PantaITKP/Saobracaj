@@ -151,7 +151,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             grupa1 = prevozi.Select(x =>
             {
                 if (x.Grupa != 2 || !x.CekaGrupu1) return Slobodna;
-                PrevozPosla g1 = ulaz.Prevozi.FirstOrDefault(y => y.JobID == x.JobID && y.Grupa == 1);
+                PrevozPosla g1 = ulaz.Prevozi.FirstOrDefault(y => y.JobID == x.JobID && y.Izvor == x.Izvor && y.Grupa == 1);
                 // Korisnik je izostavio samo dolazak: kola su već u stanici, pa odlazak ne čeka.
                 if (g1 == null || ulaz.Izuzet(g1)) return Slobodna;
                 int i = prevozi.IndexOf(g1);
@@ -671,7 +671,7 @@ namespace Saobracaj.Planiranje.TmpPlan
 
         internal static JobNaZadatku NaZadatku(PrevozPosla x, int deo = 1, int delova = 1, int? kola = null, decimal? bruto = null)
         {
-            return new JobNaZadatku { JobID = x.JobID, Grupa = x.Grupa, Deo = deo, Delova = delova, BrojKola = kola ?? x.BrojKola, Serija = x.Serija, Tovareno = x.Tovareno, BrutoT = bruto ?? x.BrutoT, Otisak = x.Otisak() };
+            return new JobNaZadatku { Izvor = x.Izvor, Oznaka = x.Oznaka, JobID = x.JobID, Grupa = x.Grupa, Deo = deo, Delova = delova, BrojKola = kola ?? x.BrojKola, Serija = x.Serija, Tovareno = x.Tovareno, BrutoT = bruto ?? x.BrutoT, Otisak = x.Otisak() };
         }
 
         private void Izvrsi(Potez z, Resenje r, List<StanjeLok> loks)
@@ -1107,10 +1107,10 @@ namespace Saobracaj.Planiranje.TmpPlan
             foreach (Zamena q in slobodni.Take(3))
             {
                 PrevozPosla x = prevozi[q.I];
-                delovi.Add("ID " + x.JobID + " " + mreza.Naziv(x.OdID.Value) + " – " + mreza.Naziv(x.DoID.Value) + ": " + (sledeci == null ? "nema sledećeg zadatka" : Umetni(r, rez, l, sledeci, q.I, true)));
+                delovi.Add("ID " + x.Broj + " " + mreza.Naziv(x.OdID.Value) + " – " + mreza.Naziv(x.DoID.Value) + ": " + (sledeci == null ? "nema sledećeg zadatka" : Umetni(r, rez, l, sledeci, q.I, true)));
             }
             int uPlanu = sve.Count - slobodni.Count;
-            if (uPlanu > 0) delovi.Add((uPlanu == 1 ? "prevoz ID " : "prevoze ID ") + string.Join(", ", sve.Where(q => r.Isplaniran[q.I]).Select(q => prevozi[q.I].JobID).Distinct().Take(5)) + " na tom putu već vuče druga lokomotiva ili ista u drugo vreme");
+            if (uPlanu > 0) delovi.Add((uPlanu == 1 ? "prevoz ID " : "prevoze ID ") + string.Join(", ", sve.Where(q => r.Isplaniran[q.I]).Select(q => prevozi[q.I].Broj).Distinct().Take(5)) + " na tom putu već vuče druga lokomotiva ili ista u drugo vreme");
             if (delovi.Count == 0) delovi.Add("nema kola za prevoz na putu " + mreza.Naziv(rez.OdID) + " – " + mreza.Naziv(rez.DoID) + ", ni uz obilazak do " + p.ObilazakUmestoReziKm.ToString("0") + " km");
             // Voz druge lokomotive koji prolazi istim putem.
             string prolazi = null;
@@ -1217,7 +1217,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 if (z == voz || z.Fiksan || polasci[z] >= kraj || polasci.Count > 12 || mreza.KrozZatvor(z, za) || polasci[z] > NajkasnijiPolazak(z)) return false;
                 if (z.Lokomotive.Any(l => Zauzeta(new StanjeLok { L = lokomotive.First(q => q.ID == l.LokomotivaID) }, polasci[z], z.Dolazak + za))) return false;
                 if (z.Vrsta == VrstaZadatka.Prevoz) sati += za.TotalHours;
-                if (z.Krajnji && zadaci.Any(q => q.Vrsta == VrstaZadatka.Prevoz && q.Poslovi.Any(a => a.Grupa == 2 && z.Poslovi.Any(b => b.Grupa == 1 && b.JobID == a.JobID)))) return false;
+                if (z.Krajnji && zadaci.Any(q => q.Vrsta == VrstaZadatka.Prevoz && q.Poslovi.Any(a => a.Grupa == 2 && z.Poslovi.Any(b => b.Grupa == 1 && b.JobID == a.JobID && b.Izvor == a.Izvor)))) return false;
                 foreach (ZadatakPlana q in zadaci.Where(q => q != z && q != rez && q.Polazak >= z.Polazak))
                 {
                     DateTime? od = null;
@@ -1356,7 +1356,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                     opis = izostavljen ? "Korisnik je izostavio posao ili uklonio zadatak." : "Nedostaje: " + string.Join(", ", x.Nedostaje) + ".";
                 }
                 else if (!CekaMasinovodju(i, r, out razlog, out opis, out lok)) Razlog(i, r, out razlog, out opis);
-                l.Add(new ProblemPlana { Vrsta = VrstaProblema.Neisplaniran, Razlog = razlog, LokomotivaID = lok, JobID = x.JobID, Grupa = x.Grupa, Opis = opis });
+                l.Add(new ProblemPlana { Vrsta = VrstaProblema.Neisplaniran, Razlog = razlog, LokomotivaID = lok, Izvor = x.Izvor, JobID = x.JobID, Grupa = x.Grupa, Opis = opis });
             }
             return l;
         }

@@ -658,7 +658,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 ZadatakPlana z = rb[m.ZadatakRB];
                 plan.Problemi.Add(new ProblemPlana
                 {
-                    Vrsta = VrstaProblema.Osoblje, Razlog = "NEDOSTAJE " + MestoOsoblja.NazivUloge(m.Uloga), ZadatakRB = z.RB, LokomotivaID = m.LokomotivaID ?? z.Vucna, JobID = z.Poslovi.Select(j => (int?)j.JobID).FirstOrDefault(),
+                    Vrsta = VrstaProblema.Osoblje, Razlog = "NEDOSTAJE " + MestoOsoblja.NazivUloge(m.Uloga), ZadatakRB = z.RB, LokomotivaID = m.LokomotivaID ?? z.Vucna, Izvor = z.Poslovi.Select(j => j.Izvor).FirstOrDefault(), JobID = z.Poslovi.Select(j => (int?)j.JobID).FirstOrDefault(),
                     Grupa = z.Poslovi.Select(j => (int?)j.Grupa).FirstOrDefault(), Opis = "St. " + mreza.Naziv(m.StanicaOdID) + " u " + m.Od.ToString("dd.MM. HH:mm") + ": " + m.Razlog + "."
                 });
             }

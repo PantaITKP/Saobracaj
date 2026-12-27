@@ -39,7 +39,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                     foreach (LokNaZadatku l in z.Lokomotive.Where(l => q.Uloga(l.LokomotivaID) != null)) { DateTime t = z.SlobodnaOd(l.LokomotivaID) + za; if (!od.HasValue || t > od.Value) od = t; }
                     if (q.Poslovi.Any(a => z.Poslovi.Any(b => a.Kljuc == b.Kljuc && a.Deo == b.Deo)) && (!od.HasValue || z.Dolazak + za > od.Value)) od = z.Dolazak + za;
                     if (z.Krajnji)
-                        foreach (JobNaZadatku j in q.Poslovi.Where(a => a.Grupa == 2 && q.Vrsta == VrstaZadatka.Prevoz && z.Poslovi.Any(b => b.Grupa == 1 && b.JobID == a.JobID)))
+                        foreach (JobNaZadatku j in q.Poslovi.Where(a => a.Grupa == 2 && q.Vrsta == VrstaZadatka.Prevoz && z.Poslovi.Any(b => b.Grupa == 1 && b.JobID == a.JobID && b.Izvor == a.Izvor)))
                         {
                             PrevozPosla x = u.Prevozi.FirstOrDefault(p => p.Kljuc == j.Kljuc);
                             if (x == null || !x.CekaGrupu1) continue;
