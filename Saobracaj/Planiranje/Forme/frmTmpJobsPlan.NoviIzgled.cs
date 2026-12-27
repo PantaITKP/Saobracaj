@@ -32,7 +32,10 @@ namespace Saobracaj.Planiranje.Forme
         private Button btnNapravi, btnPreracunaj, btnPonisti, btnPotvrdi, btnPrekini, btnZakljucaj, btnIzostavi;
         private Button[] dugmadIzmena;
         private SplitContainer podelaLevo, podelaDesno, podelaLok;
-        private UredjivacReda[] karticePosla;
+        private UredjivacReda[] karticePosla, karticeNajave;
+        private Button btnOtvoriCim;
+        private ToolStripItem stavkaOtvoriCim;
+        private readonly Label lblZbir = new Label { AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
         private Panel panelKartica;
         private ContextMenuStrip meniTaska, meniLok;
 
@@ -208,7 +211,12 @@ namespace Saobracaj.Planiranje.Forme
             savet.SetToolTip(dugmadIzvora[IzvorPlana.Operatika], "Nalepljen tekst plana: lokomotive, vozovi i redosled iz teksta, a program dodaje osoblje, vremena i trase.");
             FlowLayoutPanel t = Traka(new Control[] { new Label { Text = "Izvor plana" } }.Concat(IzvorPlana.Svi.Select(i => (Control)dugmadIzvora[i])).ToArray());
             trakaIzvora.Height = Theme.Dp(38);
-            t.Dock = DockStyle.Fill;
+            t.Dock = DockStyle.Left;
+            t.WrapContents = false;
+            lblZbir.Dock = DockStyle.Fill;
+            lblZbir.Font = Theme.Tekstualni(9f);
+            lblZbir.ForeColor = Theme.TekstSporedni;
+            trakaIzvora.Controls.Add(lblZbir);
             trakaIzvora.Controls.Add(t);
             PrikaziIzvor();
         }
@@ -216,6 +224,10 @@ namespace Saobracaj.Planiranje.Forme
         private void PrikaziIzvor()
         {
             foreach (KeyValuePair<string, Button> b in dugmadIzvora) ThemeApplier.StilDugmeta(b.Value, b.Key == izvor);
+            // Forma Najava nema prikaz bez izmene, pa se najava ne otvara odavde: podaci su na karticama.
+            btnOtvoriCim.Visible = stavkaOtvoriCim.Visible = izvor == IzvorPlana.Cim;
+            lblZbir.Text = "";
+            RasporediKartice();
         }
 
         // ---------- telegrami posle pravljenja plana ----------
@@ -332,15 +344,21 @@ namespace Saobracaj.Planiranje.Forme
                 KarticaPravca(1), KarticaPravca(2),
                 kartica("Napomena").Tekst("Napomena", "Napomena", true, Theme.Dp(70))
             };
-            ((TextBox)karticePosla[3].Polje("Napomena")).ReadOnly = true;
-            ((TextBox)karticePosla[3].Polje("Napomena")).ScrollBars = ScrollBars.Vertical;
+            karticeNajave = new[]
+            {
+                kartica("Najava").Prikaz("ID", "Broj").Prikaz("BrojNajave", "Broj najave").Prikaz("Status", "Status").Prikaz("Platilac", "Platilac").Prikaz("Posiljalac", "Pošiljalac").Prikaz("Primalac", "Primalac").Prikaz("Prevoznik", "Prevoznik").Prikaz("PrevoznikZa", "Prevoznik za")
+                    .Prikaz("Otpravna", "Otpravna").Prikaz("OtpravnaGr", "Ulazna granica").Prikaz("Uputna", "Uputna").Prikaz("UputnaGr", "Izlazna granica").Prikaz("PredvidjenoPrimanje", "Predviđeno primanje").Prikaz("StvarnoPrimanje", "Stvarno primanje").Prikaz("PredvidjenaPredaja", "Predviđena predaja").Prikaz("PrevozniPut", "Prevozni put"),
+                kartica("Podaci o robi").Prikaz("NHM", "NHM").Prikaz("SerijaVagona", "Serija kola").Prikaz("BrojKola", "Broj kola").Prikaz("Duzina", "Dužina (m)").Prikaz("Tezina", "Bruto (t)").Prikaz("NetoTezinaM", "Neto (t)").Prikaz("Tovareno", "Tovareno").Prikaz("RIDBroj", "RID broj").Prikaz("OnBroj", "ON broj"),
+                kartica("Napomena").Tekst("Napomena", "Napomena", true, Theme.Dp(70))
+            };
+            foreach (TextBox nap in new[] { karticePosla[3], karticeNajave[2] }.Select(k => (TextBox)k.Polje("Napomena"))) { nap.ReadOnly = true; nap.ScrollBars = ScrollBars.Vertical; }
             panelKartica = new Panel { AutoScroll = true, BackColor = Theme.Pozadina };
-            foreach (UredjivacReda k in karticePosla) { k.Kartica.MinSirinaKolone = Theme.Dp(120); panelKartica.Controls.Add(k.Kartica); }
+            foreach (UredjivacReda k in karticePosla.Concat(karticeNajave)) { k.Kartica.MinSirinaKolone = Theme.Dp(120); panelKartica.Controls.Add(k.Kartica); }
             panelKartica.Resize += (s, e) => RasporediKartice();
 
             podelaLok = Podela(Orientation.Horizontal);
             podelaLok.Panel1.Controls.Add(Odeljak("Lokomotive", Traka(Dugme("Upiši stanicu…", PostaviPoziciju), Dugme("Vrati na GPS", VratiNaGps)), tabLok));
-            podelaLok.Panel2.Controls.Add(Odeljak("Posao", Traka(Dugme("Otvori u CIM poslovima", OtvoriCim)), panelKartica));
+            podelaLok.Panel2.Controls.Add(Odeljak("Posao", Traka(btnOtvoriCim = Dugme("Otvori u CIM poslovima", OtvoriCim)), panelKartica));
 
             // Sredina: tekst plana.
             foreach (CheckBox c in new[] { chkVremena, chkOsoblje }) c.CheckedChanged += (s, e) => PrikaziTekst();
@@ -392,7 +410,7 @@ namespace Saobracaj.Planiranje.Forme
             meniTaska.Items.Add("Dodaj task…", null, (s, e) => DodajTask());
             meniTaska.Items.Add(new ToolStripSeparator());
             ToolStripItem izostavi = meniTaska.Items.Add("Izostavi posao iz plana", null, (s, e) => IzostaviPosao());
-            meniTaska.Items.Add("Otvori u CIM poslovima", null, (s, e) => OtvoriCim());
+            stavkaOtvoriCim = meniTaska.Items.Add("Otvori u CIM poslovima", null, (s, e) => OtvoriCim());
             meniTaska.Items.Add(new ToolStripSeparator());
             meniTaska.Items.Add("Napomena lokomotive na kraju pasusa…", null, (s, e) => NapomenaLokomotive());
             meniTaska.Items.Add("Ispravi naziv stanice u tekstu…", null, (s, e) => IspraviGenitiv());
@@ -440,7 +458,8 @@ namespace Saobracaj.Planiranje.Forme
         {
             int sirina = panelKartica.ClientSize.Width, y = panelKartica.AutoScrollPosition.Y;
             if (sirina < Theme.Dp(120)) return;
-            foreach (UredjivacReda k in karticePosla)
+            foreach (UredjivacReda k in karticePosla.Concat(karticeNajave)) k.Kartica.Visible = Kartice.Contains(k);
+            foreach (UredjivacReda k in Kartice)
             {
                 int h = k.Kartica.Rasporedi(sirina);
                 k.Kartica.SetBounds(0, y, sirina, h);

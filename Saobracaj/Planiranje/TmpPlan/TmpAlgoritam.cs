@@ -146,7 +146,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             serijaI = lokomotive.Select(l => sveSerije.IndexOf(l.Serija.ID)).ToArray();
             klase = lokomotive.Select(l => KlasaVoza.Za(l.Serija)).ToArray();
             if (ljudi != null) { posada = new TmpPosada(ulaz, m, ljudi, lokomotive); smene = new TmpSmene(posada, m, ulaz.Parametri); if (ulaz.Putevi != null) prevoz = new TmpPrevoz(ulaz); }
-            prevozi = TmpSpisak.Poredak(ulaz.Prevozi.Where(x => x.Nedostaje.Count == 0 && !ulaz.Izuzet(x)));
+            prevozi = TmpSpisak.Poredak(ulaz.Prevozi.Where(x => x.Spreman && !ulaz.Izuzet(x)));
             celi = prevozi.Select(x => new Teret { P = x, Bruto = x.BrutoT.Value, Duzina = x.DuzinaM, BrojKola = x.BrojKola }).ToArray();
             grupa1 = prevozi.Select(x =>
             {
@@ -1352,8 +1352,8 @@ namespace Saobracaj.Planiranje.TmpPlan
                 if (i < 0)
                 {
                     bool izostavljen = u.Izuzet(x);
-                    razlog = izostavljen ? RazlogNeisplaniranog.Izostavljen : RazlogNeisplaniranog.Podaci;
-                    opis = izostavljen ? "Korisnik je izostavio posao ili uklonio zadatak." : "Nedostaje: " + string.Join(", ", x.Nedostaje) + ".";
+                    razlog = izostavljen ? RazlogNeisplaniranog.Izostavljen : x.Nedostaje.Count == 0 ? RazlogNeisplaniranog.ProveritiMasu : RazlogNeisplaniranog.Podaci;
+                    opis = izostavljen ? "Korisnik je izostavio posao ili uklonio zadatak." : x.Nedostaje.Count == 0 ? x.Provera : "Nedostaje: " + string.Join(", ", x.Nedostaje) + ".";
                 }
                 else if (!CekaMasinovodju(i, r, out razlog, out opis, out lok)) Razlog(i, r, out razlog, out opis);
                 l.Add(new ProblemPlana { Vrsta = VrstaProblema.Neisplaniran, Razlog = razlog, LokomotivaID = lok, Izvor = x.Izvor, JobID = x.JobID, Grupa = x.Grupa, Opis = opis });

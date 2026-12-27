@@ -82,7 +82,9 @@ CREATE TABLE planiranje.tmpPlanOperatikaPojam
 );
 GO
 IF NOT EXISTS (SELECT 1 FROM planiranje.tmpPlanParametar WHERE Kljuc = N'NAJAVA_MIN_T_PO_KOLIMA') INSERT planiranje.tmpPlanParametar (Kljuc, Vrednost, Jedinica, Opis, Izvor) VALUES (N'NAJAVA_MIN_T_PO_KOLIMA', 8, N't', N'Najmanja bruto masa po kolima; najava ispod toga ne ulazi u plan dok se masa ne proveri', N'PROMPT');
-IF NOT EXISTS (SELECT 1 FROM planiranje.tmpPlanParametar WHERE Kljuc = N'NAJAVA_MAX_T_PO_KOLIMA') INSERT planiranje.tmpPlanParametar (Kljuc, Vrednost, Jedinica, Opis, Izvor) VALUES (N'NAJAVA_MAX_T_PO_KOLIMA', 100, N't', N'Najveća bruto masa po kolima; najava iznad toga ne ulazi u plan dok se masa ne proveri', N'PROMPT');
+IF NOT EXISTS (SELECT 1 FROM planiranje.tmpPlanParametar WHERE Kljuc = N'NAJAVA_MAX_T_PO_KOLIMA') INSERT planiranje.tmpPlanParametar (Kljuc, Vrednost, Jedinica, Opis, Izvor) VALUES (N'NAJAVA_MAX_T_PO_KOLIMA', 125, N't', N'Najveća bruto masa po kolima; najava iznad toga ne ulazi u plan dok se masa ne proveri', N'PROMPT');
+-- Prva verzija skripte je upisala 100 t; zglobna kola imaju do 120 t bruto (76 najava iz 2025. i 2026).
+UPDATE planiranje.tmpPlanParametar SET Vrednost = 125, Izvor = N'NAJAVE' WHERE Kljuc = N'NAJAVA_MAX_T_PO_KOLIMA' AND Vrednost = 100 AND Izvor = N'PROMPT';
 IF NOT EXISTS (SELECT 1 FROM planiranje.tmpPlanParametar WHERE Kljuc = N'OPERATIKA_VECE_H') INSERT planiranje.tmpPlanParametar (Kljuc, Vrednost, Jedinica, Opis, Izvor) VALUES (N'OPERATIKA_VECE_H', 19, N'h', N'Vreme za „večeras“ i „veče“ u nalepljenom planu', N'PROMPT');
 IF NOT EXISTS (SELECT 1 FROM planiranje.tmpPlanParametar WHERE Kljuc = N'OPERATIKA_SUTRA_H') INSERT planiranje.tmpPlanParametar (Kljuc, Vrednost, Jedinica, Opis, Izvor) VALUES (N'OPERATIKA_SUTRA_H', 7, N'h', N'Vreme za „sutra“ bez sata u nalepljenom planu', N'PROMPT');
 GO

@@ -121,7 +121,7 @@ namespace Saobracaj.Planiranje.Forme
             int? st = pre != null && pre.DoID != x.DoID ? pre.DoID : x != null ? x.OdID : posl != null ? posl.DoID : lok == null ? null : lok.StanicaID;
             Uredi(new UnosZadatka
             {
-                Vrsta = x != null && x.Nedostaje.Count == 0 ? VrstaZadatka.Prevoz : VrstaZadatka.Rezi, Prevoz = x == null ? null : x.Kljuc, LokomotivaID = izabranaLok,
+                Vrsta = x != null && x.Spreman ? VrstaZadatka.Prevoz : VrstaZadatka.Rezi, Prevoz = x == null ? null : x.Kljuc, LokomotivaID = izabranaLok,
                 OdID = st ?? 0, DoID = x != null && x.DoID.HasValue ? x.DoID.Value : 0, Polazak = new DateTime(od.Year, od.Month, od.Day, od.Hour, od.Minute, 0).AddMinutes(1)
             });
         }

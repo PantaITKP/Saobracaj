@@ -51,6 +51,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                     ZadatakPlana g1 = plan.Zadaci.Where(q => q.Vrsta == VrstaZadatka.Prevoz && q.Krajnji && q.Poslovi.Any(j => j.JobID == x.JobID && j.Izvor == x.Izvor && j.Grupa == 1)).OrderByDescending(q => q.Dolazak).FirstOrDefault();
                     if (g1 != null && (z.Polazak - g1.Dolazak).TotalMinutes < 2 * u.Parametri.ManevraMin) z.Upozorenja.Add("Postavka i izvlačenje (2 × " + u.Parametri.ManevraMin + " min) ne staju između dolaska u " + g1.Dolazak.ToString("dd.MM. HH:mm") + " i polaska – proveriti da li su kola spremna.");
                 }
+                if (x.Rok.HasValue && z.DoID == x.DoID && z.Dolazak > x.Rok.Value) z.Upozorenja.Add("Predviđena predaja je " + x.Rok.Value.ToString("dd.MM. HH:mm") + ", a po planu voz stiže " + z.Dolazak.ToString("dd.MM. HH:mm") + ".");
                 foreach (string n in x.Napomene) if (!z.Upozorenja.Contains(n)) z.Upozorenja.Add(n);
             }
         }

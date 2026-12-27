@@ -138,6 +138,11 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal int LokPutnikaMax { get { return (int)V("LOK_PUTNIKA_MAX", 2); } }
         internal double SmenaNajranijeMin { get { return (double)V("SMENA_NAJRANIJE_MIN", 120); } }
         internal double SmenaCekaPosaduMin { get { return (double)V("SMENA_CEKA_POSADU_MIN", 60); } }
+        // Dorada v5 (OP_954): najave i nalepljen plan.
+        internal decimal NajavaMinPoKolima { get { return V("NAJAVA_MIN_T_PO_KOLIMA", 8); } }
+        internal decimal NajavaMaxPoKolima { get { return V("NAJAVA_MAX_T_PO_KOLIMA", 125); } }
+        internal double OperatikaVeceH { get { return (double)V("OPERATIKA_VECE_H", 19); } }
+        internal double OperatikaSutraH { get { return (double)V("OPERATIKA_SUTRA_H", 7); } }
     }
 
     // Parametri pročitani jednom: pretraga ih traži milionima puta, a čitanje iz rečnika po nazivu se tada oseti.
@@ -292,6 +297,11 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal bool Utovar;
         internal string VrstaPosla;
         internal string Stanje;
+        internal string BrojNajave;
+        internal DateTime? Rok;             // predviđena predaja: prikaz i upozorenje, ne menja raspored
+        internal string Provera;            // podatak postoji, ali nije verovatan: ne ulazi u plan dok se ne proveri
+        internal string VanPlana;           // samo prikaz u „Nije u planu“, sa razlogom
+        internal bool Spreman { get { return Nedostaje.Count == 0 && Provera == null; } }
         internal bool RucnoUnet;
         internal List<string> Nedostaje = new List<string>();
         internal List<string> Napomene = new List<string>();
@@ -551,7 +561,7 @@ namespace Saobracaj.Planiranje.TmpPlan
     internal static class RazlogNeisplaniranog
     {
         internal const string Lokomotiva = "nema slobodne lokomotive", Rezi = "prevelik reži", Masa = "masa", Mreza = "nema puta pod mrežom",
-            Put = "nema puta", Podaci = "nedostaju podaci", Van24 = "van 24 h", Izostavljen = "izostavio korisnik", Masinovodja = "nema mašinovođe", Zatvor = "zatvorena pruga", CekaMasinovodju = "čeka mašinovođu";
+            Put = "nema puta", Podaci = "nedostaju podaci", ProveritiMasu = "proveriti masu", Van24 = "van 24 h", Izostavljen = "izostavio korisnik", Masinovodja = "nema mašinovođe", Zatvor = "zatvorena pruga", CekaMasinovodju = "čeka mašinovođu";
     }
 
     internal sealed class ProblemPlana
@@ -700,6 +710,11 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal List<string> Napomene = new List<string>();
         // Pročitani poslovi za najduži period; Prevozi su samo oni koji pripadaju izabranom periodu.
         internal List<PosaoTmp> Poslovi = new List<PosaoTmp>();
+        // Najave za „Plan iz najave“; VanPlana su one koje se samo prikazuju (u putu, predaja u toku, čeka povratak).
+        internal List<NajavaTmp> Najave = new List<NajavaTmp>();
+        internal Dictionary<int, StanicaNajave> StaniceNajava = new Dictionary<int, StanicaNajave>();
+        internal List<PrevozPosla> VanPlana = new List<PrevozPosla>();
+        internal ZbirNajava Zbir;
         internal int PoslednjihDana = 15;
         internal const double NajkraciPeriodH = 1, NajduziPeriodH = 48;
         internal DateTime Kraj { get { return Sada.AddHours(Parametri.HorizontH); } }
@@ -743,7 +758,8 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal void PostaviPeriod(double sati)
         {
             Parametri.Vrednosti["HORIZONT_H"] = (decimal)Math.Max(NajkraciPeriodH, Math.Min(NajduziPeriodH, sati));
-            Prevozi = TmpPoslovi.Prevozi(Poslovi.Where(j => TmpPoslovi.UPeriodu(j, Sada.AddDays(-PoslednjihDana), Kraj)), Sada);
+            if (Izvor == IzvorPlana.Najava) Prevozi = TmpNajave.Prevozi(Najave, StaniceNajava, Sada, Sada.AddDays(-PoslednjihDana), Kraj, Parametri, out VanPlana, out Zbir);
+            else if (Izvor == IzvorPlana.Cim) Prevozi = TmpPoslovi.Prevozi(Poslovi.Where(j => TmpPoslovi.UPeriodu(j, Sada.AddDays(-PoslednjihDana), Kraj)), Sada);
             foreach (LokomotivaPlana l in Lokomotive)
             {
                 if (l.ZauzetaCeoPeriod) { l.UPlanu = true; l.Razlog = null; l.ZauzetaCeoPeriod = false; }

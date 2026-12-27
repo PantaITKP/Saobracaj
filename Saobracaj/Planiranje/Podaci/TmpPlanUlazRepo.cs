@@ -53,6 +53,8 @@ namespace Saobracaj.Planiranje.Podaci
                 javi(3, "Poslovi…");
                 u.PoslednjihDana = dana;
                 if (izvor == IzvorPlana.Cim) u.Poslovi = Poslovi(c, u.Sada.AddDays(-dana), u.Sada.AddHours(UlazPlana.NajduziPeriodH));
+                if (izvor != IzvorPlana.Cim) u.StaniceNajava = TmpPlanNajavaRepo.Stanice(c);
+                if (izvor == IzvorPlana.Najava) u.Najave = TmpPlanNajavaRepo.Najave(c, u.Sada.AddDays(-dana), u.Sada.AddHours(UlazPlana.NajduziPeriodH));
                 foreach (DataRow r in Db.Table(c, null, "SELECT Vrsta, JobID, Grupa FROM planiranje.tmpPlanIzuzetak WHERE Aktivan = 1 AND Izvor = @i", "@i", izvor).Rows)
                     u.Izuzeci.Add(new IzuzetakPlana { Izvor = izvor, Vrsta = Txt(r, "Vrsta"), JobID = Convert.ToInt32(r["JobID"]), Grupa = Convert.ToInt32(r["Grupa"]) });
                 javi(4, "Lokomotive…");

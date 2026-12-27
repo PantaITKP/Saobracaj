@@ -2316,6 +2316,7 @@
     <Compile Include="Planiranje\Podaci\TmpCimRepo.cs" />
     <Compile Include="Planiranje\Podaci\TmpPlanRepo.cs" />
     <Compile Include="Planiranje\Podaci\TmpPlanUlazRepo.cs" />
+    <Compile Include="Planiranje\Podaci\TmpPlanNajavaRepo.cs" />
     <Compile Include="Planiranje\Podaci\TmpPlanAutoRepo.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpAutomobili.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpPutevi.cs" />
@@ -2336,6 +2337,7 @@
     <Compile Include="Planiranje\TmpPlan\TmpPomeranje.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpPosada.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpPoslovi.cs" />
+    <Compile Include="Planiranje\TmpPlan\TmpNajave.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpProvera.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpSmene.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpNeiskorisceno.cs" />
