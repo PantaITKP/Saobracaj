@@ -45,13 +45,13 @@ namespace Saobracaj.Planiranje.TmpPlan
         {
             var l = new List<PasusPlana>();
             var uzete = new HashSet<int>();
-            foreach (LokomotivaPlana lok in plan.Lokomotive.Where(x => x.UPlanu || plan.ZaLok(x.ID).Any()).OrderBy(x => x.Oznaka, StringComparer.Ordinal))
+            foreach (LokomotivaPlana lok in plan.Lokomotive.Where(x => plan.Operatika == null ? x.UPlanu || plan.ZaLok(x.ID).Any() : plan.Operatika.Lokomotive.Contains(x.ID) || plan.ZaLok(x.ID).Any(z => !z.Stajanje)).OrderBy(Mesto).ThenBy(x => x.Oznaka, StringComparer.Ordinal))
             {
                 if (!uzete.Add(lok.ID)) continue;
                 var grupa = new List<LokomotivaPlana> { lok };
                 string kljuc = Redosled(lok);
                 if (kljuc.Length > 0)
-                    foreach (LokomotivaPlana x in plan.Lokomotive.Where(q => !uzete.Contains(q.ID) && q.StanicaID == lok.StanicaID && Redosled(q) == kljuc).OrderBy(q => q.Oznaka, StringComparer.Ordinal).ToList()) { grupa.Add(x); uzete.Add(x.ID); }
+                    foreach (LokomotivaPlana x in plan.Lokomotive.Where(q => !uzete.Contains(q.ID) && q.StanicaID == lok.StanicaID && Redosled(q) == kljuc).OrderBy(Mesto).ThenBy(q => q.Oznaka, StringComparer.Ordinal).ToList()) { grupa.Add(x); uzete.Add(x.ID); }
                 l.Add(Pasus(grupa));
             }
             List<LokomotivaPlana> van = plan.Lokomotive.Where(x => x.Iskljucena && !uzete.Contains(x.ID)).OrderBy(x => x.Oznaka, StringComparer.Ordinal).ToList();
@@ -64,6 +64,13 @@ namespace Saobracaj.Planiranje.TmpPlan
             }
             if (o.Osoblje) Prevoz(l);
             return l;
+        }
+
+        // Plan-Operatika: lokomotive redom kojim su u nalepljenom tekstu, a na kraju one koje je dodao korisnik.
+        private int Mesto(LokomotivaPlana l)
+        {
+            int i = plan.Operatika == null ? 0 : plan.Operatika.Lokomotive.IndexOf(l.ID);
+            return i < 0 ? int.MaxValue : i;
         }
 
         // ---------- prevoz osoblja (dorada v4) ----------
@@ -189,7 +196,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 var t = new StringBuilder();
                 if (x.Voznja) t.Append(Voznja(grupa, x, i == 0 ? null : z.Take(i).LastOrDefault(q => q.Vrsta == VrstaZadatka.Prevoz), prvi));
                 else if (x.Vrsta == VrstaZadatka.Manevra) t.Append((prvi ? "u" : "U") + " st. " + naziv(x.OdID) + Radi(x));
-                else t.Append((prvi ? "raspremljena" : "Raspremljena") + " u st. " + naziv(x.OdID) + DoKada(x, i + 1 < z.Count));
+                else t.Append((prvi ? "raspremljena" : "Raspremljena") + " u st. " + naziv(x.OdID) + DoKada(x, i + 1 < z.Count ? z[i + 1] : null, lok.ID));
                 bool upozorenje = x.Upozorenja.Count > 0;
                 // Rad ili rasprema u stanici u koju lokomotiva upravo stiže idu u istu rečenicu.
                 List<string> smenePosle = Masinovodje(grupa, x, false, false);
@@ -198,10 +205,12 @@ namespace Saobracaj.Planiranje.TmpPlan
                     ZadatakPlana n = z[++i];
                     string veza = x.Voznja ? " gde " : " i nakon toga ";
                     if (n.Vrsta == VrstaZadatka.Manevra) t.Append(veza + (x.Voznja ? "će " + (n.ManevraOpis != null && n.ManevraOpis.StartsWith("po potrebi") ? "po potrebi " : "") + "da radi " + BezPotrebe(n.ManevraOpis) : "radi " + n.ManevraOpis) + Trajanje(n));
-                    else t.Append(veza + "se rasprema" + DoKada(n, i + 1 < z.Count));
+                    else t.Append(veza + "se rasprema" + DoKada(n, i + 1 < z.Count ? z[i + 1] : null, lok.ID));
                     upozorenje |= n.Upozorenja.Count > 0;
                     x = n;
                 }
+                // Rasprema iz teksta za koju u planu nije ostalo vremena: lokomotiva završava poslednja.
+                if (i == z.Count - 1 && x.Vrsta != VrstaZadatka.Rasprema && plan.Operatika != null && plan.Operatika.Rasprema.ContainsKey(lok.ID)) t.Append((x.Voznja ? " gde" : " i nakon toga") + " se rasprema" + DoKada(x, null, lok.ID));
                 t.Append(".");
                 Dodaj(p, (prvi ? "" : " ") + t, z[i].Voznja || !z[i].Stajanje ? z[i].RB : x.RB, upozorenje);
                 foreach (string s in smenePosle) Dodaj(p, " " + s, z[i].RB);
@@ -221,7 +230,13 @@ namespace Saobracaj.Planiranje.TmpPlan
         }
 
         // Kraj raspreme znači nešto samo kada posle nje postoji zadatak; inače lokomotiva stoji do kraja plana.
-        private string DoKada(ZadatakPlana rasprema, bool imaZadatak) { return imaZadatak ? " do " + Vreme(rasprema.Dolazak) : ""; }
+        private string DoKada(ZadatakPlana rasprema, ZadatakPlana sledeci, int lok)
+        {
+            ZavrsnaRasprema k = null;
+            if (sledeci == null && plan.Operatika != null) plan.Operatika.Rasprema.TryGetValue(lok, out k);
+            if (k != null) return (k.Do.HasValue ? " do " + Vreme(k.Do.Value) : "") + (k.NaPoziv ? " na poziv" : "");
+            return sledeci == null ? "" : " do " + Vreme(rasprema.Dolazak) + (sledeci.NaPoziv ? " na poziv" : "");
+        }
 
         private static string BezPotrebe(string s) { s = s ?? ""; return s.StartsWith("po potrebi") ? s.Substring(10).Trim() : s; }
 
@@ -247,7 +262,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 string vuce = string.Join(" i ", x.Vucne.Select(Lok));
                 return (prvi ? vuce + " je" : iz + " je " + vuce) + " zajedno sa " + OpisKola(x.Poslovi) + " prevlači" + kraj;
             }
-            bool carina = !prvi && prethodniVoz != null && prethodniVoz.DoID == x.OdID && x.Poslovi.Any(j => j.Grupa == 2 && prethodniVoz.Poslovi.Any(q => q.JobID == j.JobID && q.Izvor == j.Izvor && q.Grupa == 1));
+            bool carina = !prvi && prethodniVoz != null && prethodniVoz.DoID == x.OdID && (x.TekstRB.HasValue ? prethodniVoz.PauzaMin > 0 && !prethodniVoz.Krajnji && x.Poslovi.Any(j => prethodniVoz.Poslovi.Any(q => q.Kljuc == j.Kljuc)) : x.Poslovi.Any(j => j.Grupa == 2 && prethodniVoz.Poslovi.Any(q => q.JobID == j.JobID && q.Izvor == j.Izvor && q.Grupa == 1)));
             string sa = string.Join(" i ", x.Vucne.Where(l => !njene.Contains(l)).Select(Lok));
             string nosi = string.Join("", x.Lokomotive.Where(l => l.Uloga == UlogaLok.PreveziSe).Select(l => " + " + Lok(l.LokomotivaID)));
             return (prvi ? "" : iz + (carina ? ", nakon završetka carinskih formalnosti" : "") + " ") + (sa.Length > 0 ? "zajedno sa " + sa + " " : "") + "prevlači " + OpisKola(x.Poslovi) + nosi + kraj;

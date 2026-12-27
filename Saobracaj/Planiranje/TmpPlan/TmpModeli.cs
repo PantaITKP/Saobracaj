@@ -625,6 +625,7 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal DateTime Do;
         internal int DanaUnazad = 15;
         internal string Izvor = IzvorPlana.Cim;
+        internal TekstPlana Operatika;      // nalepljen tekst i ispravke (samo Plan-Operatika)
         internal double PeriodH { get { return (Do - Od).TotalHours; } }
         internal string Status = "NACRT";
         internal string Kreirao;
@@ -753,6 +754,12 @@ namespace Saobracaj.Planiranje.TmpPlan
 
         // Smena redovnog redovnim: naredna smena sme da preuzme do SMENA_NAJRANIJE_MIN pre kraja prethodne, pa iz OJ kreće pre početka svog turnusa.
         internal static bool NarednaSmena(RadnikTmp r, DateTime? krajPrethodne) { return r.Redovni && krajPrethodne.HasValue && Math.Abs((r.Od - krajPrethodne.Value).TotalMinutes) <= 60; }
+
+        // Plan-Operatika: poslovi su vozovi koje neka rečenica vozi; voz pomenut samo uz manevru nije prevoz.
+        internal void PostaviTekst(PregledOperatike r)
+        {
+            Prevozi = r.Vozovi.Where(v => r.Zadaci.Any(z => z.Vrsta == VrstaZadatka.Prevoz && z.Vozovi.Contains(v))).Select(v => v.Prevoz).ToList();
+        }
 
         // „Planiraj za“: u plan ulaze poslovi sa polaskom u periodu; ostalo je već pročitano za najduži period.
         internal void PostaviPeriod(double sati)

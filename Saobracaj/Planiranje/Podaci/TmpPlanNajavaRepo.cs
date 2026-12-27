@@ -37,7 +37,10 @@ namespace Saobracaj.Planiranje.Podaci
             CultureInfo n = CultureInfo.InvariantCulture;
             if (kratki.Count > 0) uslov.Add("n.ID % 10000 IN (" + string.Join(",", kratki.Select(x => x.ToString(n))) + ")");
             if (puni.Count > 0) uslov.Add("n.ID IN (" + string.Join(",", puni.Select(x => x.ToString(n))) + ")");
-            return uslov.Count == 0 ? new List<NajavaTmp>() : Redovi(Db.Table(c, null, Polja + "WHERE " + string.Join(" OR ", uslov) + " ORDER BY n.ID DESC"));
+            if (uslov.Count == 0) return new List<NajavaTmp>();
+            // Prvo samo brojevi: sa celim redovima i prvim upisom iz NajavaLog isti upit traje nekoliko sekundi.
+            List<int> id = Db.Table(c, null, "SELECT n.ID FROM dbo.Najava n WITH (NOLOCK) WHERE " + string.Join(" OR ", uslov)).Rows.Cast<DataRow>().Select(r => Convert.ToInt32(r["ID"])).ToList();
+            return id.Count == 0 ? new List<NajavaTmp>() : Redovi(Db.Table(c, null, Polja + "WHERE n.ID IN (" + string.Join(",", id.Select(x => x.ToString(n))) + ") ORDER BY n.ID DESC"));
         }
 
         private static List<NajavaTmp> Redovi(DataTable t)

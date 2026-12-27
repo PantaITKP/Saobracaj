@@ -96,7 +96,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 while (plan.Zadaci.Contains(a) && !a.Fiksan && !a.Krajnji)
                 {
                     ZadatakPlana b = plan.Zadaci.Where(z => z != a && !z.Stajanje && z.Polazak >= a.Dolazak && z.Lokomotive.Any(l => a.Uloga(l.LokomotivaID) != null)).OrderBy(z => z.Polazak).ThenBy(z => z.RB).FirstOrDefault();
-                    if (b == null || b.Fiksan || b.Vrsta != a.Vrsta || b.OdID != a.DoID || a.Deonice.Count == 0 || b.Deonice.Count == 0 || a.RucnoOsoblje != null || b.RucnoOsoblje != null || !IsteLokomotive(a, b) || !IstiDelovi(a, b)) break;
+                    if (b == null || b.Fiksan || b.Vrsta != a.Vrsta || b.TekstRB != a.TekstRB || b.OdID != a.DoID || a.Deonice.Count == 0 || b.Deonice.Count == 0 || a.RucnoOsoblje != null || b.RucnoOsoblje != null || !IsteLokomotive(a, b) || !IstiDelovi(a, b)) break;
                     int min = a.TrajanjeMin + b.TrajanjeMin;
                     List<DeonicaRute> sve = a.Deonice.Concat(b.Deonice).ToList();
                     a.DoID = b.DoID;
@@ -118,7 +118,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             z.Delovi = d.Item2;
             z.Km = d.Item1.Sum(x => x.Km);
             z.KmNajkrace = mreza.Km(z.OdID, z.DoID);
-            z.ViaID = null;
+            z.ViaID = z.TekstRB.HasValue && z.ViaID.HasValue && z.Deonice.Take(z.Deonice.Count - 1).Any(x => x.DoID == z.ViaID) ? z.ViaID : null;
             if (t != null) z.Trajanje = new TrajanjeVoznje { Minuta = z.TrajanjeMin, Nivo = t.Nivo, Uzoraka = t.Uzoraka, Izbaceno = t.Izbaceno, Opis = t.Opis.StartsWith("srazmerno km: ") ? t.Opis : "srazmerno km: " + t.Opis };
         }
     }

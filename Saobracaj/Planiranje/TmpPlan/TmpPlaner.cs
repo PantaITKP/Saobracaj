@@ -69,6 +69,49 @@ namespace Saobracaj.Planiranje.TmpPlan
             return naj;
         }
 
+        // Plan-Operatika: lokomotive, vozovi i redosled su iz teksta.
+        internal PlanTmp IzTeksta(PregledOperatike pregled, IEnumerable<IspravkaTeksta> ispravke, Action<int, string> napredak = null, Func<bool> prekini = null)
+        {
+            DateTime pocetak = DateTime.Now;
+            ljudi.Zabrane.Clear();
+            var raspored = new TmpRasporedTeksta(pregled, ispravke, Ulaz, Mreza, Moc, ljudi);
+            List<PlanTmp> planovi = raspored.Napravi(Ulaz.Parametri.RacunMaxS * 0.45, napredak, prekini);
+            if (napredak != null) napredak(92, "Ostalo osoblje i provera…");
+            PlanTmp naj = null;
+            int[] najOcena = null;
+            // Prvo plan bez kršenja koje bi napravio program (ono što piše u tekstu se ne računa), pa više mašinovođa, pa svi sa prevozom.
+            foreach (PlanTmp p in planovi)
+            {
+                int bez = TmpDopuna.BezMasinovodje(p.Zadaci);
+                if (najOcena != null && najOcena[0] == 0 && bez != najOcena[1]) break;
+                int nema = Osoblje(p);
+                var ocena = new[] { Krsenja(p).Count, bez, nema };
+                int i = najOcena == null ? 0 : Enumerable.Range(0, 3).FirstOrDefault(k => ocena[k] != najOcena[k]);
+                if (najOcena == null || ocena[i] < najOcena[i]) { najOcena = ocena; naj = p; }
+                if ((najOcena[0] == 0 && najOcena[2] == 0) || (DateTime.Now - pocetak).TotalSeconds > Ulaz.Parametri.RacunMaxS * 0.6) break;
+            }
+            // Ko bi prekršio pravilo, ne vozi tu lokomotivu: traži se drugi, a ako ga nema, zadatak čeka mašinovođu.
+            PlanTmp p2 = naj;
+            for (int i = 0, najmanje = int.MaxValue; i < 12; i++)
+            {
+                List<ProblemPlana> krsenja = Krsenja(p2);
+                if (krsenja.Count < najmanje) { najmanje = krsenja.Count; naj = p2; }
+                List<ZabranaVoznje> nove = TmpRasporedTeksta.Prekrsioci(p2, krsenja);
+                if (nove.Count == 0) break;
+                ljudi.Zabrane.AddRange(nove);
+                if (napredak != null) napredak(94, "Drugi mašinovođa za zadatke sa kršenjem…");
+                p2 = raspored.Ponovi(p2, i);
+                Osoblje(p2);
+            }
+            ljudi.Zabrane.Clear();
+            Proveri(naj);
+            naj.Mere.RacunS = (DateTime.Now - pocetak).TotalSeconds;
+            if (napredak != null) napredak(100, "Gotovo");
+            return naj;
+        }
+
+        private List<ProblemPlana> Krsenja(PlanTmp p) { return TmpProvera.Proveri(p, Ulaz).Where(x => x.Vrsta == VrstaProblema.Krsenje && !TmpRasporedTeksta.Upozorenje(x)).ToList(); }
+
         // Posle ručne izmene: vremena, osoblje i sve provere ponovo.
         internal void Preracunaj(PlanTmp plan)
         {
@@ -79,6 +122,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 TmpZadrzavanje.Zadrzi(plan, Ulaz, Mreza, ljudi);
                 TmpDopuna.Preracunaj(plan, Ulaz, Mreza, Moc, ljudi);
                 TmpZadrzavanje.Otpusti(plan);
+                if (plan.Operatika != null) TmpRasporedTeksta.Period(plan);
                 Osoblje(plan);
                 Proveri(plan);
             }
@@ -116,6 +160,7 @@ namespace Saobracaj.Planiranje.TmpPlan
         {
             plan.Problemi.RemoveAll(x => x.Vrsta == VrstaProblema.Krsenje || x.Vrsta == VrstaProblema.Podaci);
             plan.Problemi.AddRange(TmpProvera.Proveri(plan, Ulaz));
+            if (plan.Izvor == IzvorPlana.Operatika) TmpRasporedTeksta.Zavisni(plan, Ulaz);
             TmpZnanje.Upisi(plan, Ulaz, Mreza, ljudi);
             TmpNeiskorisceno.Upisi(plan, Ulaz, Mreza, ljudi);
             plan.Problemi.RemoveAll(x => x.Vrsta == VrstaProblema.Upozorenje && (x.Razlog == TmpPrevozPlana.BezPovratka || x.Razlog == TmpPrevozPlana.BezPrevoza || x.Razlog == TmpPrevozPlana.PredugRad || x.Razlog == TmpPrevozPlana.DugaSmena || x.Razlog == TmpPrevozPlana.Odbacena));

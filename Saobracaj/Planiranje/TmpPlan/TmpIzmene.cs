@@ -71,6 +71,15 @@ namespace Saobracaj.Planiranje.TmpPlan
                 }
                 z.RB = stari.RB;
                 z.Zakljucan = stari.Zakljucan;
+                // Zadatak iz nalepljenog teksta ostaje vezan za svoju rečenicu i za put koji u njoj piše.
+                z.TekstRB = stari.TekstRB;
+                z.NaPoziv = stari.NaPoziv;
+                z.Najranije = z.Polazak < stari.Najranije ? null : stari.Najranije;
+                if (stari.TekstRB.HasValue && stari.ViaID.HasValue && stari.Vrsta == z.Vrsta && stari.OdID == z.OdID && stari.DoID == z.DoID)
+                {
+                    z.ViaID = stari.ViaID; z.Km = stari.Km; z.KmNajkrace = stari.KmNajkrace; z.Deonice = stari.Deonice; z.Delovi = stari.Delovi; z.Trajanje = stari.Trajanje;
+                    z.Dolazak = z.Polazak.AddMinutes(z.TrajanjeMin);
+                }
                 plan.Zadaci.Remove(stari);
             }
             else
@@ -89,6 +98,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 z.Trajanje = new TrajanjeVoznje { Minuta = n.TrajanjeMin.Value, Nivo = 5, Opis = "upisao korisnik" };
                 z.Dolazak = z.Polazak.AddMinutes(n.TrajanjeMin.Value);
             }
+            if (z.TekstRB.HasValue) CekajuIza(plan, stari, z);
             if (z.Vrsta == VrstaZadatka.Manevra) z.ManevraOpis = string.IsNullOrWhiteSpace(n.ManevraOpis) ? "manevru" : n.ManevraOpis.Trim();
             plan.Zadaci.Add(z);
 
@@ -103,6 +113,21 @@ namespace Saobracaj.Planiranje.TmpPlan
                 plan.Osoblje.Add(new MestoOsoblja { ZadatakRB = z.RB, LokomotivaID = n.LokomotivaID, Uloga = PonudaOsoblja.UlogaMasinovodja, DeSifra = r.Osoba.DeSifra, Osoba = r.Osoba.Naziv, OJStanicaID = r.OJ, Od = z.Polazak, Do = z.Dolazak, StanicaOdID = z.OdID, StanicaDoID = z.DoID, Izvor = IzvorOsobe.Rucno });
             }
             return new IshodIzmene { ZadatakRB = z.RB };
+        }
+
+        // Redosled iz teksta je zaključan: kad se zadatak pomeri kasnije, zadaci istih lokomotiva i istih kola iza njega čekaju, umesto da ga preskoče.
+        private static void CekajuIza(PlanTmp plan, ZadatakPlana stari, ZadatakPlana novi)
+        {
+            if (novi.Polazak <= stari.Polazak) return;
+            var gotovi = new List<ZadatakPlana> { novi };
+            foreach (ZadatakPlana q in plan.Zadaci.Where(x => x.TekstRB.HasValue && !x.Fiksan && x.Polazak >= stari.Polazak).OrderBy(x => x.Polazak).ThenBy(x => x.Dolazak))
+            {
+                List<ZadatakPlana> pre = gotovi.Where(g => g.Lokomotive.Any(l => q.Uloga(l.LokomotivaID) != null) || g.Poslovi.Any(j => q.Poslovi.Any(w => w.Kljuc == j.Kljuc))).ToList();
+                if (pre.Count == 0) continue;
+                DateTime od = pre.Max(g => g.Dolazak);
+                if (q.Polazak < od) { int t = q.TrajanjeMin; q.Polazak = od; q.Dolazak = od.AddMinutes(t); }
+                gotovi.Add(q);
+            }
         }
 
         // Prevlačenje na gantogramu: novo vreme i, po želji, druga lokomotiva umesto one iz čijeg je reda traka.

@@ -31,7 +31,9 @@ namespace Saobracaj.Planiranje.Forme
         private readonly ToolTip savet = new ToolTip { AutoPopDelay = 20000 };
         private Button btnNapravi, btnPreracunaj, btnPonisti, btnPotvrdi, btnPrekini, btnZakljucaj, btnIzostavi;
         private Button[] dugmadIzmena;
-        private SplitContainer podelaLevo, podelaDesno, podelaLok;
+        private SplitContainer podelaLevo, podelaDesno, podelaLok, podelaPoslovi;
+        private readonly TekstSaMestima original = new TekstSaMestima { ReadOnly = true };
+        private readonly Label lblOriginal = new Label { AutoEllipsis = true };
         private UredjivacReda[] karticePosla, karticeNajave;
         private Button btnOtvoriCim;
         private ToolStripItem stavkaOtvoriCim;
@@ -130,7 +132,7 @@ namespace Saobracaj.Planiranje.Forme
         {
             var izgled = new IzgledForme(this, "Transport / Planiranje", "tmpJOBS", null);
 
-            btnNapravi = Dugme("Napravi plan", () => { var _ = NapraviPlan(); }, true);
+            btnNapravi = Dugme("Napravi plan", () => { var _ = izvor == IzvorPlana.Operatika ? ZalepiPlan() : NapraviPlan(); }, true);
             btnPreracunaj = Dugme("Preračunaj", () => { var _ = Preracunaj(); });
             btnPonisti = Dugme("Poništi izmenu", () => { var _ = PonistiIzmenu(); });
             btnPotvrdi = Dugme("Potvrdi plan", () => { var _ = Potvrdi(); });
@@ -141,8 +143,6 @@ namespace Saobracaj.Planiranje.Forme
             cboPeriod.Width = Theme.Dp(66);
             cboPeriod.Items.AddRange(new object[] { "6 h", "12 h", "24 h" });
             cboPeriod.Text = "24 h";
-            savet.SetToolTip(cboPeriod, "Koliko sati se planira: izabrati ili upisati ceo broj od 1 do 48. Svaka izmena pravi novu verziju plana.");
-            savet.SetToolTip(btnNapravi, "Nova verzija plana iz trenutnih poslova; zaključani i ručni taskovi ostaju.");
             savet.SetToolTip(btnPreracunaj, "Isti taskovi, sveži podaci: vremena, osoblje i provere ponovo.");
             savet.SetToolTip(txtTrazi, "ID posla, stanica, serija kola ili lokomotiva");
             FlowLayoutPanel traka = Traka(btnNapravi, btnPreracunaj, btnPonisti, cboVerzija, btnPotvrdi, Dugme("Kopiraj tekst", KopirajTekst), Dugme("Štampa / PDF", Stampaj),
@@ -226,6 +226,10 @@ namespace Saobracaj.Planiranje.Forme
             foreach (KeyValuePair<string, Button> b in dugmadIzvora) ThemeApplier.StilDugmeta(b.Value, b.Key == izvor);
             // Forma Najava nema prikaz bez izmene, pa se najava ne otvara odavde: podaci su na karticama.
             btnOtvoriCim.Visible = stavkaOtvoriCim.Visible = izvor == IzvorPlana.Cim;
+            bool tekst = izvor == IzvorPlana.Operatika;
+            btnNapravi.Text = tekst ? "Zalepi plan" : "Napravi plan";
+            savet.SetToolTip(btnNapravi, tekst ? "Nalepiti tekst plana ili otvoriti poslednji, pregledati šta je program razumeo i napraviti novu verziju." : "Nova verzija plana iz trenutnih poslova; zaključani i ručni taskovi ostaju.");
+            savet.SetToolTip(cboPeriod, tekst ? "Period je od početka plana do kraja poslednjeg zadatka iz teksta, najviše 48 h." : "Koliko sati se planira: izabrati ili upisati ceo broj od 1 do 48. Svaka izmena pravi novu verziju plana.");
             lblZbir.Text = "";
             RasporediKartice();
         }
@@ -419,7 +423,15 @@ namespace Saobracaj.Planiranje.Forme
 
             podelaDesno = Podela(Orientation.Vertical);
             podelaDesno.Panel1.Controls.Add(Odeljak("Predlog plana", Traka(chkLevo, chkVremena, chkOsoblje), tekstPlana));
-            podelaDesno.Panel2.Controls.Add(Odeljak("Poslovi", Traka(dugmadIzmena), tabPoslovi));
+            // Original teksta operatike stoji uz rezultat, iznad poslova; kod ostalih izvora ga nema.
+            podelaPoslovi = Podela(Orientation.Horizontal);
+            original.KlikNaZnak += IzOriginala;
+            lblOriginal.Height = Theme.Dp(20);
+            lblOriginal.ForeColor = Theme.TekstSporedni;
+            podelaPoslovi.Panel1.Controls.Add(Odeljak("Nalepljen tekst", lblOriginal, original));
+            podelaPoslovi.Panel2.Controls.Add(Odeljak("Poslovi", Traka(dugmadIzmena), tabPoslovi));
+            podelaPoslovi.Panel1Collapsed = true;
+            podelaDesno.Panel2.Controls.Add(podelaPoslovi);
             podelaLevo = Podela(Orientation.Vertical);
             podelaLevo.Panel1.Controls.Add(podelaLok);
             podelaLevo.Panel2.Controls.Add(podelaDesno);
@@ -446,6 +458,7 @@ namespace Saobracaj.Planiranje.Forme
             Postavi(podelaLevo, Math.Min(Theme.Dp(466), stranaPlan.Width * 25 / 100));
             Postavi(podelaDesno, podelaDesno.Width - Math.Max(Theme.Dp(664), podelaDesno.Width * 45 / 100));
             Postavi(podelaLok, podelaLok.Height * 48 / 100);
+            if (!podelaPoslovi.Panel1Collapsed) Postavi(podelaPoslovi, podelaPoslovi.Height * 45 / 100);
         }
 
         private static UredjivacReda KarticaPravca(int g)
@@ -474,6 +487,8 @@ namespace Saobracaj.Planiranje.Forme
             if (e.Button == MouseButtons.Right && e.RowIndex >= 0 && g.Rows[e.RowIndex].Tag != null) g.CurrentCell = g.Rows[e.RowIndex].Cells[Math.Max(1, e.ColumnIndex)];
         }
 
+        private static readonly Color CrvenaProblema = ColorTranslator.FromHtml("#B3261E");
+
         private void NapraviTabProblemi()
         {
             lblProblemi.Height = Theme.Dp(24);
@@ -489,6 +504,7 @@ namespace Saobracaj.Planiranje.Forme
                 tabProblemi.Columns["Opis"].DefaultCellStyle.WrapMode = DataGridViewTriState.True;
                 tabProblemi.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.DisplayedCells;
             };
+            tabProblemi.CellFormatting += (s, e) => { if (e.RowIndex >= 0 && tabProblemi.Columns[e.ColumnIndex].Name == "Vrsta" && (Equals(e.Value, "Upozorenje iz teksta") || Equals(e.Value, NazivProblema(VrstaProblema.Krsenje)))) { e.CellStyle.ForeColor = e.CellStyle.SelectionForeColor = CrvenaProblema; e.CellStyle.Font = Theme.Tekstualni(9f, true); } };
             tabProblemi.CellDoubleClick += (s, e) => { if (e.RowIndex >= 0) IdiNaProblem(EkranOP.Izabran(tabProblemi)); };
         }
     }

@@ -40,8 +40,8 @@ namespace Saobracaj.Planiranje.Forme
         private bool MozeIzmena()
         {
             if (zauzeto) return false;
-            string razlog = plan == null ? "Prvo napraviti plan." : plan.Potvrdjen ? "Plan v" + plan.Verzija + " je potvrđen i ne menja se. Za izmene kliknuti „Napravi plan“ (nova verzija)."
-                : plan.Do < DateTime.Now ? "Period plana v" + plan.Verzija + " je istekao. Kliknuti „Napravi plan“ za novu verziju." : null;
+            string razlog = plan == null ? "Prvo napraviti plan." : plan.Potvrdjen ? "Plan v" + plan.Verzija + " je potvrđen i ne menja se. Za izmene kliknuti „" + btnNapravi.Text + "“ (nova verzija)."
+                : plan.Do < DateTime.Now ? "Period plana v" + plan.Verzija + " je istekao. Kliknuti „" + btnNapravi.Text + "“ za novu verziju." : null;
             if (razlog != null) EkranOP.Poruka(this, razlog);
             return razlog == null;
         }
@@ -251,9 +251,10 @@ namespace Saobracaj.Planiranje.Forme
             await Radi("Čuvanje pozicije i preračun…", () =>
             {
                 upis();
-                Ucitano r = Citaj(dana, false, 0, stari == null ? (double?)null : stari.PeriodH);
-                if (!menja) { r.Plan = stari; return r; }
+                Ucitano r = Citaj(dana, false, 0, stari == null ? (double?)null : PeriodUlaza(stari));
+                if (!menja) { r.Plan = stari; PostaviVozove(r); return r; }
                 r.Plan = stari.Kopija();
+                PostaviVozove(r);
                 int i = l == null ? -1 : r.Plan.Lokomotive.FindIndex(x => x.ID == l.ID);
                 LokomotivaPlana n = l == null ? null : r.Ulaz.Lokomotive.FirstOrDefault(x => x.ID == l.ID);
                 if (n != null)

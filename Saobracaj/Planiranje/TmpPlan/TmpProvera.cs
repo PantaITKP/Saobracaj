@@ -98,9 +98,9 @@ namespace Saobracaj.Planiranje.TmpPlan
                 foreach (JobNaZadatku j in z.Poslovi)
                 {
                     PrevozPosla p = u.Prevozi.FirstOrDefault(q => q.JobID == j.JobID && q.Izvor == j.Izvor && q.Grupa == j.Grupa);
-                    ZadatakPlana pre = plan.Zadaci.Where(q => q != z && q.Vrsta == "PREVOZ" && q.Polazak < z.Polazak && q.Poslovi.Any(x => x.JobID == j.JobID && x.Izvor == j.Izvor && x.Grupa == j.Grupa && x.Deo == j.Deo)).OrderByDescending(q => q.Polazak).FirstOrDefault();
+                    ZadatakPlana pre = plan.Zadaci.Where(q => q != z && q.Vrsta == "PREVOZ" && q.Polazak < z.Polazak && (!z.TekstRB.HasValue || q.DoID == z.OdID) && q.Poslovi.Any(x => x.JobID == j.JobID && x.Izvor == j.Izvor && x.Grupa == j.Grupa && x.Deo == j.Deo)).OrderByDescending(q => q.Polazak).FirstOrDefault();
                     int? kola = pre != null ? pre.DoID : p == null ? null : p.OdID;
-                    if (kola.HasValue && kola.Value != z.OdID) kr(z, null, "kola nisu u stanici", "ID " + j.Broj + ": kola su u st. " + st(kola.Value) + ", a zadatak kreće iz st. " + st(z.OdID) + ".");
+                    if (kola.HasValue && kola.Value != z.OdID) kr(z, null, z.TekstRB.HasValue ? "kola po tekstu" : "kola nisu u stanici", "ID " + j.Broj + ": kola su u st. " + st(kola.Value) + ", a zadatak kreće iz st. " + st(z.OdID) + ".");
                     if (pre != null && z.Polazak < pre.Dolazak - Tolerancija) kr(z, null, "kola nisu u stanici", "ID " + j.Broj + ": kola stižu u " + pre.Dolazak.ToString("dd.MM. HH:mm") + ", a polazak je u " + z.Polazak.ToString("HH:mm") + ".");
                     if (pre == null && p != null && !z.Fiksan && z.Polazak < plan.Od.AddMinutes(u.Parametri.PripremaNaPocetkuMin) - Tolerancija) kr(z, null, "priprema na početku", "ID " + j.Broj + ": voz polazi u " + z.Polazak.ToString("dd.MM. HH:mm") + ", a pre polaska treba " + u.Parametri.PripremaNaPocetkuMin + " min za pregled i manevru.");
                     if (pre == null && p != null && p.RaspolozivOd.HasValue && z.Polazak < p.RaspolozivOd.Value - Tolerancija) kr(z, null, "kola nisu u stanici", "ID " + j.Broj + ": kola su u stanici od " + p.RaspolozivOd.Value.ToString("dd.MM. HH:mm") + ".");
@@ -117,7 +117,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             foreach (PrevozPosla x in u.Prevozi.Where(q => !u.Izuzet(q)))
             {
                 var njegovi = plan.Zadaci.Where(z => z.Vrsta == "PREVOZ" && z.Poslovi.Any(j => j.JobID == x.JobID && j.Izvor == x.Izvor && j.Grupa == x.Grupa)).ToList();
-                if (njegovi.Count == 0 || njegovi.Any(z => z.Fiksan)) continue;
+                if (njegovi.Count == 0 || njegovi.Any(z => z.Fiksan || z.TekstRB.HasValue)) continue;
                 List<JobNaZadatku> stigli = njegovi.Where(z => z.DoID == x.DoID).SelectMany(z => z.Poslovi).Where(j => j.JobID == x.JobID && j.Izvor == x.Izvor && j.Grupa == x.Grupa).ToList();
                 int delova = njegovi.SelectMany(z => z.Poslovi).Where(j => j.JobID == x.JobID && j.Izvor == x.Izvor && j.Grupa == x.Grupa).Max(j => j.Delova), ima = stigli.Select(j => j.Deo).Distinct().Count();
                 if (ima < delova) kr(njegovi[0], null, "deo voza", "ID " + x.Broj + ": do krajnje stanice je isplanirano " + ima + " od " + delova + " delova voza.");
@@ -125,8 +125,16 @@ namespace Saobracaj.Planiranje.TmpPlan
             Brzina(plan, u, veze, kr, st);
             Osoblje(plan, u, l, st);
             l.AddRange(TmpProveraPrevoza.Proveri(plan, u));
+            // Šta je korisnik zadao tekstom ne menja se i ne odbija, nego se prikazuje kao upozorenje iz teksta.
+            foreach (ProblemPlana x in l.Where(q => q.Vrsta == VrstaProblema.Krsenje && q.ZadatakRB.HasValue && q.Razlog != null && IzTeksta.Contains(q.Razlog)))
+            {
+                ZadatakPlana z = plan.Zadatak(x.ZadatakRB);
+                if (z != null && z.TekstRB.HasValue) x.Razlog = TmpRasporedTeksta.IzTeksta + x.Razlog;
+            }
             return l;
         }
+
+        private static readonly HashSet<string> IzTeksta = new HashSet<string> { "isključena lokomotiva", "zauzeta lokomotiva", "van kontaktne mreže", "osovinsko opterećenje", "zatvor pruge", "masa", "pauza", "kola po tekstu" };
 
         // Vmax je gornja granica: vožnja (svi njeni delovi zajedno, jer se deli srazmerno km) ne sme da traje kraće od km / Vmax.
         private static void Brzina(PlanTmp plan, UlazPlana u, Dictionary<int, VezaMreze> veze, Action<ZadatakPlana, int?, string, string> kr, Func<int, string> st)
@@ -262,7 +270,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                         zna = PonudaOsoblja.NeznaVoz(u.Osoblje.Kontekst, s[i].DeSifra.Value, new[] { stara }, t, s[i].Od) == null;
                     }
                     double vozi = s.Skip(i).Where(m => m.LokomotivaID != stara).Select(m => plan.Zadaci.FirstOrDefault(z => z.RB == m.ZadatakRB)).Where(z => z != null).Sum(z => (z.Dolazak - z.Polazak).TotalHours);
-                    if (zna || vozi < u.Parametri.MinVoznjaPrelazH - 0.02) Dodaj(l, s[i], "prelazak redovnog", s[i].Osoba + " prelazi na drugu lokomotivu, a njegova u smeni ima još posla (u " + jos.Polazak.ToString("dd.MM. HH:mm") + ").");
+                    if (zna || vozi < u.Parametri.MinVoznjaPrelazH - 0.02) Dodaj(l, s[i], PrelazakRedovnog, s[i].Osoba + " prelazi na drugu lokomotivu, a njegova u smeni ima još posla (u " + jos.Polazak.ToString("dd.MM. HH:mm") + ").");
                 }
             }
         }
@@ -276,7 +284,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                     if (plan.Osoblje.Any(m => m.ZadatakRB == z.RB && m.Uloga == PonudaOsoblja.UlogaMasinovodja && m.DeSifra.HasValue && (m.LokomotivaID ?? q.LokomotivaID) == q.LokomotivaID)) continue;
                     l.Add(new ProblemPlana
                     {
-                        Vrsta = z.Fiksan ? VrstaProblema.Upozorenje : VrstaProblema.Krsenje, Razlog = KretanjeBez, ZadatakRB = z.RB, LokomotivaID = q.LokomotivaID, Izvor = z.Poslovi.Select(j => j.Izvor).FirstOrDefault(), JobID = z.Poslovi.Select(j => (int?)j.JobID).FirstOrDefault(), Grupa = z.Poslovi.Select(j => (int?)j.Grupa).FirstOrDefault(),
+                        Vrsta = z.Fiksan || plan.Izvor == IzvorPlana.Operatika ? VrstaProblema.Upozorenje : VrstaProblema.Krsenje, Razlog = KretanjeBez, ZadatakRB = z.RB, LokomotivaID = q.LokomotivaID, Izvor = z.Poslovi.Select(j => j.Izvor).FirstOrDefault(), JobID = z.Poslovi.Select(j => (int?)j.JobID).FirstOrDefault(), Grupa = z.Poslovi.Select(j => (int?)j.Grupa).FirstOrDefault(),
                         Opis = "Lokomotiva kreće iz st. " + st(z.OdID) + " u " + z.Polazak.ToString("dd.MM. HH:mm") + " bez mašinovođe."
                     });
                     foreach (JobNaZadatku j in z.Poslovi.Where(j => z.Vrsta == "PREVOZ" && u.Prevozi.Any(x => x.JobID == j.JobID && x.Izvor == j.Izvor && x.Grupa == j.Grupa) && !plan.Problemi.Any(x => x.Vrsta == VrstaProblema.Neisplaniran && x.Izvor == j.Izvor && x.JobID == j.JobID && x.Grupa == j.Grupa)))
@@ -284,6 +292,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 }
         }
 
+        internal const string PrelazakRedovnog = "prelazak redovnog";
         internal const string KretanjeBez = "kretanje bez mašinovođe";
 
         // Između dve smene iste osobe, od kraja poslednje vožnje.

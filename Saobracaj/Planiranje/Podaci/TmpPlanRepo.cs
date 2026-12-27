@@ -83,9 +83,9 @@ namespace Saobracaj.Planiranje.Podaci
                             "VALUES (@iz, @v, @od, @do, @du, @rk, @vk, @po, @is, @ka, @bl, @ne, @tr, @cm, @sm, @k, @np, @bp, @au, @ak, @sa); SELECT ID, Verzija, Kreirao, Kreirano, RowVer FROM planiranje.tmpPlan WHERE ID = SCOPE_IDENTITY();",
                             new object[] { "@iz", p.Izvor, "@od", p.Od, "@do", p.Do, "@du", p.DanaUnazad }.Concat(mere).ToArray());
                     else
-                        t = Db.Table(c, tx, "UPDATE planiranje.tmpPlan SET ReziKm = @rk, VozKm = @vk, Poslova = @po, Isplanirano = @is, KasnjenjeH = @ka, BrojLokomotiva = @bl, Nepopunjeno = @ne, TrajanjeRacunaS = @tr, CekaMasinovodju = @cm, Smenjivanja = @sm, NaPozivKadMoze = @np, BezPovratka = @bp, Automobila = @au, AutoKm = @ak, SvojAuto = @sa, Izmenio = @k, Izmenjeno = GETDATE() " +
+                        t = Db.Table(c, tx, "UPDATE planiranje.tmpPlan SET PeriodDo = @do, ReziKm = @rk, VozKm = @vk, Poslova = @po, Isplanirano = @is, KasnjenjeH = @ka, BrojLokomotiva = @bl, Nepopunjeno = @ne, TrajanjeRacunaS = @tr, CekaMasinovodju = @cm, Smenjivanja = @sm, NaPozivKadMoze = @np, BezPovratka = @bp, Automobila = @au, AutoKm = @ak, SvojAuto = @sa, Izmenio = @k, Izmenjeno = GETDATE() " +
                             "WHERE ID = @id AND RowVer = @rv AND Status = N'NACRT'; IF @@ROWCOUNT = 1 SELECT ID, Verzija, Kreirao, Kreirano, RowVer FROM planiranje.tmpPlan WHERE ID = @id;",
-                            new object[] { "@id", id, "@rv", p.RowVer }.Concat(mere).ToArray());
+                            new object[] { "@id", id, "@rv", p.RowVer, "@do", p.Do }.Concat(mere).ToArray());
                     if (t.Rows.Count == 0) throw new DBConcurrencyException(Izmenjen);
                     DataRow g = t.Rows[0];
                     id = Convert.ToInt32(g["ID"]);
@@ -166,6 +166,7 @@ namespace Saobracaj.Planiranje.Podaci
             t = Tabela("PlanID:i,RB:i,DeSifra:i,Osoba,Uloga,Svrha,Nacin,OdID:i,DoID:i,Polazak:t,Dolazak:t,Rok:t,VoznjaRB:i,ZadatakRB:i,LokomotivaID:i,Napomena");
             foreach (PutovanjeOsobe x in p.Putovanja) t.Rows.Add(id, x.RB, x.DeSifra, Skrati(x.Osoba, 150), x.Uloga, x.Svrha, x.Nacin, x.OdID, x.DoID, x.Polazak, x.Dolazak, x.Rok, x.VoznjaRB, x.ZadatakRB, x.LokomotivaID, Skrati(x.Napomena, 300));
             Upisi(c, tx, "tmpPlanPutovanje", t);
+            if (p.Izvor == IzvorPlana.Operatika) TmpPlanOperatikaRepo.Upisi(c, tx, id, p.Operatika);
         }
 
         // Verzija iz baze; serije lokomotiva i deonice rute uzimaju se iz ulaza (šifarnik i mreža).
@@ -187,6 +188,7 @@ namespace Saobracaj.Planiranje.Podaci
                     Lokomotiva = PlanRepo.Ceo(g, "BrojLokomotiva") ?? 0, Nepopunjeno = PlanRepo.Ceo(g, "Nepopunjeno") ?? 0, RacunS = (double)(PlanRepo.Dec(g, "TrajanjeRacunaS") ?? 0), CekaMasinovodju = PlanRepo.Ceo(g, "CekaMasinovodju") ?? 0, Smenjivanja = PlanRepo.Ceo(g, "Smenjivanja") ?? 0,
                     NaPoziv = PlanRepo.Ceo(g, "NaPozivKadMoze") ?? 0, BezPovratka = PlanRepo.Ceo(g, "BezPovratka") ?? 0, Automobila = PlanRepo.Ceo(g, "Automobila") ?? 0, AutoKm = (double)(PlanRepo.Dec(g, "AutoKm") ?? 0), SvojAuto = PlanRepo.Ceo(g, "SvojAuto") ?? 0
                 };
+                if (p.Izvor == IzvorPlana.Operatika) p.Operatika = TmpPlanOperatikaRepo.Ucitaj(c, id);
                 foreach (DataRow r in citaj("SELECT * FROM planiranje.tmpPlanLokomotiva WHERE PlanID = @id ORDER BY Broj"))
                 {
                     LokomotivaPlana s = u.Lokomotive.FirstOrDefault(x => x.ID == Convert.ToInt32(r["LokomotivaID"]));

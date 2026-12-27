@@ -53,8 +53,10 @@ namespace Saobracaj.Planiranje.Forme
         private void OsveziDugmad()
         {
             bool nacrt = !zauzeto && plan != null && !plan.Potvrdjen;
-            btnNapravi.Enabled = cboVerzija.Enabled = numDana.Enabled = trakaIzvora.Enabled = !zauzeto;
-            cboPeriod.Enabled = ulaz != null && (!zauzeto || racun);
+            btnNapravi.Enabled = cboVerzija.Enabled = trakaIzvora.Enabled = !zauzeto;
+            // Plan iz teksta: poslovi i period su iz teksta.
+            numDana.Enabled = !zauzeto && izvor != IzvorPlana.Operatika;
+            cboPeriod.Enabled = ulaz != null && (!zauzeto || racun) && izvor != IzvorPlana.Operatika;
             btnPreracunaj.Enabled = btnPotvrdi.Enabled = nacrt;
             btnPonisti.Enabled = nacrt && ponisti.Count > 0;
             savet.SetToolTip(btnPonisti, ponisti.Count == 0 ? null : "Poništi: " + ponisti.Last.Value.Opis);
@@ -76,6 +78,7 @@ namespace Saobracaj.Planiranje.Forme
             if (IzabranZadatak == null) izabranRB = null;
             PrikaziLokomotive();
             PrikaziTekst();
+            PrikaziOriginal();
             PrikaziPoslove();
             PrikaziProbleme();
             PrikaziPrevoz();
@@ -86,7 +89,7 @@ namespace Saobracaj.Planiranje.Forme
 
         private void PrikaziStanje()
         {
-            if (plan == null) { lblStanje.Text = ulaz == null ? "" : "Poslova: " + ulaz.Prevozi.Count + ". Plan nije napravljen – kliknuti „Napravi plan“."; PrikaziZbir(); return; }
+            if (plan == null) { lblStanje.Text = ulaz == null ? "" : "Poslova: " + ulaz.Prevozi.Count + ". Plan nije napravljen – kliknuti „" + btnNapravi.Text + "“."; PrikaziZbir(); return; }
             MerePlana m = plan.Mere;
             PrikaziZbir();
             lblStanje.Text = (plan.Izvor == IzvorPlana.Cim ? "" : IzvorPlana.Naziv(plan.Izvor) + " ") + "v" + plan.Verzija + " " + (plan.Potvrdjen ? "potvrdio " + plan.Potvrdio + " " + plan.Potvrdjeno.Value.ToString("dd.MM. HH:mm") : "nacrt, " + plan.Kreirao) + " · " + plan.Od.ToString("dd.MM. HH:mm") + " – " + plan.Do.ToString("dd.MM. HH:mm")
@@ -95,10 +98,10 @@ namespace Saobracaj.Planiranje.Forme
             savet.SetToolTip(lblStanje, lblStanje.Text + (ulaz.Napomene.Count > 0 ? "\n" + string.Join("\n", ulaz.Napomene) : ""));
         }
 
-        // Uz „Plan iz najave“: koliko najava ulazi u račun, a koliko ne i zašto.
+        // Uz „Plan iz najave“: koliko najava ulazi u račun, a koliko ne i zašto. Uz „Plan-Operatika“: koliko je zadataka iz teksta pokriveno.
         private void PrikaziZbir()
         {
-            lblZbir.Text = izvor == IzvorPlana.Najava && ulaz != null && ulaz.Zbir != null ? ulaz.Zbir.Opis() : "";
+            lblZbir.Text = izvor == IzvorPlana.Operatika && plan != null && plan.Operatika != null ? TmpRasporedTeksta.Zbir(plan).Opis() : izvor == IzvorPlana.Najava && ulaz != null && ulaz.Zbir != null ? ulaz.Zbir.Opis() : "";
             savet.SetToolTip(lblZbir, lblZbir.Text);
         }
 
@@ -191,6 +194,42 @@ namespace Saobracaj.Planiranje.Forme
         {
             if (plan == null) { EkranOP.Poruka(this, "Prvo napraviti plan."); return; }
             if (EkranOP.Izvrsi(this, () => Clipboard.SetText(Tekst(chkVremena.Checked, chkOsoblje.Checked).Sve()))) lblStanje.Text = "Ceo tekst plana je kopiran.";
+        }
+
+        // ---------- original teksta (Plan-Operatika) ----------
+
+        private void PrikaziOriginal()
+        {
+            TekstPlana t = plan == null ? null : plan.Operatika;
+            if (podelaPoslovi.Panel1Collapsed != (t == null)) { podelaPoslovi.Panel1Collapsed = t == null; if (t != null) Postavi(podelaPoslovi, podelaPoslovi.Height * 45 / 100); }
+            if (t == null) { original.Clear(); return; }
+            string novi = t.Tekst.Replace("\r\n", "\n");
+            if (original.Text != novi) original.Text = novi;
+            lblOriginal.Text = "Nalepljen " + t.Pocetak.ToString("dd.MM. HH:mm") + (t.Ispravke.Count > 0 ? ", ispravki u pregledu " + t.Ispravke.Count : "") + (t.Izostavljeno.Count > 0 ? " · van plana ostalo " + t.Izostavljeno.Count : "");
+            savet.SetToolTip(lblOriginal, t.Izostavljeno.Count > 0 ? Prelomi("Nije ušlo u plan:\n" + string.Join("\n", t.Izostavljeno), 110) : null);
+            OznaciOriginal(IzabranZadatak);
+        }
+
+        // Žuto: zadatak sa upozorenjem ili bez mašinovođe. Plavo: izabran zadatak.
+        private void OznaciOriginal(ZadatakPlana z)
+        {
+            TekstPlana t = plan == null ? null : plan.Operatika;
+            if (t == null) return;
+            Func<RecenicaPlana, Color, MestoUTekstu> mesto = (r, b) => { int od = TekstSaMestima.Mesto(t.Tekst, r.Od); return new MestoUTekstu { Od = od, Duzina = TekstSaMestima.Mesto(t.Tekst, r.Od + r.Duzina) - od, Podloga = b }; };
+            var paznja = new HashSet<int>(plan.Zadaci.Where(q => q.TekstRB.HasValue && !q.Stajanje && (q.Upozorenja.Count > 0 || plan.Osoblje.Any(o => o.ZadatakRB == q.RB && o.Nedostaje && o.Uloga == Pravila.PonudaOsoblja.UlogaMasinovodja) || plan.Problemi.Any(p => p.ZadatakRB == q.RB && p.Vrsta == VrstaProblema.Krsenje))).Select(q => q.TekstRB.Value));
+            List<MestoUTekstu> l = t.Recenice.Values.Where(r => paznja.Contains(r.RB)).Select(r => mesto(r, PregledTekstaPlana.PodlogaUpozorenja)).ToList();
+            RecenicaPlana moja = null;
+            if (z != null && z.TekstRB.HasValue && t.Recenice.TryGetValue(z.TekstRB.Value, out moja)) l.Add(mesto(moja, ColorTranslator.FromHtml("#BFD6EF")));
+            original.Oboji(l, moja == null ? (int?)null : l[l.Count - 1].Od);
+        }
+
+        private void IzOriginala(int znak)
+        {
+            TekstPlana t = plan == null ? null : plan.Operatika;
+            if (t == null) return;
+            List<int> rb = t.Recenice.Values.Where(r => TekstSaMestima.Mesto(t.Tekst, r.Od) <= znak && znak <= TekstSaMestima.Mesto(t.Tekst, r.Od + r.Duzina)).Select(r => r.RB).ToList();
+            ZadatakPlana z = plan.Zadaci.Where(q => q.TekstRB.HasValue && rb.Contains(q.TekstRB.Value)).OrderBy(q => q.Stajanje ? 1 : 0).ThenBy(q => q.Polazak).FirstOrDefault();
+            if (z != null) Izaberi(z.RB, z.Lokomotive.Count > 0 ? z.Lokomotive[0].LokomotivaID : (int?)null, null);
         }
 
         // ---------- poslovi ----------
@@ -287,7 +326,7 @@ namespace Saobracaj.Planiranje.Forme
             string opis = DijalogTmpZadatak.OpisPosla(x, ulaz) + (x.VrstaPosla == null ? x.Izvor == IzvorPlana.Cim || x.Stanje == null ? "" : "\nStatus najave: " + x.Stanje : "\n" + x.VrstaPosla + ", stanje " + x.Stanje)
                 + (x.BrojNajave == null ? "" : "\nBroj najave: " + x.BrojNajave) + (x.Rok.HasValue ? "\nPredviđena predaja: " + x.Rok.Value.ToString("dd.MM. HH:mm") : "") + (x.Provera == null ? "" : "\n" + x.Provera) + (x.UtovarnoMesto == null ? "" : "\nUtovarno mesto: " + x.UtovarnoMesto)
                 + (x.Nedostaje.Count > 0 ? "\nNedostaje: " + string.Join(", ", x.Nedostaje) : "") + (x.Napomene.Count > 0 ? "\n" + string.Join("\n", x.Napomene) : "")
-                + (izmenjen ? "\nPodaci posla su se promenili posle pravljenja plana. „Preračunaj“ ili „Napravi plan“ uzima nove podatke." : "") + (pr != null && !planiran ? "\n" + pr.Opis : "");
+                + (izmenjen ? "\nPodaci posla su se promenili posle pravljenja plana. „Preračunaj“ ili „" + btnNapravi.Text + "“ uzima nove podatke." : "") + (pr != null && !planiran ? "\n" + pr.Opis : "");
             foreach (DataGridViewCell c in r.Cells) c.ToolTipText = Prelomi(opis, 110);
             if (otvoren) RedoviTaskova(x.Kljuc, z);
         }
@@ -336,6 +375,7 @@ namespace Saobracaj.Planiranje.Forme
                 ZadatakPlana prvi = z ?? (prevoz == null || plan == null ? null : plan.Zadaci.Where(q => q.Poslovi.Any(j => j.Kljuc == prevoz)).OrderBy(q => q.Polazak).FirstOrDefault());
                 izabranaLok = lok ?? (prvi == null ? (int?)null : prvi.Vucna);
                 tekstPlana.Oznaci(prvi == null ? (int?)null : prvi.RB, izabranaLok);
+                OznaciOriginal(prvi);
                 foreach (DataGridViewRow r in tabLok.Rows)
                     if (izabranaLok.HasValue && Equals(r.Tag, izabranaLok.Value)) { if (tabLok.CurrentRow != r) tabLok.CurrentCell = r.Cells["Lok"]; r.Selected = true; }
                 if (!izabranaLok.HasValue) tabLok.ClearSelection();
@@ -392,6 +432,9 @@ namespace Saobracaj.Planiranje.Forme
             }
         }
 
+        // Ono što piše u tekstu operatike program ne menja, pa to nije njegovo kršenje.
+        private static string NazivProblema(ProblemPlana p) { return TmpRasporedTeksta.Upozorenje(p) ? "Upozorenje iz teksta" : NazivProblema(p.Vrsta); }
+
         private static readonly string[] RedProblema = { VrstaProblema.Krsenje, VrstaProblema.Neisplaniran, VrstaProblema.Osoblje, VrstaProblema.Upozorenje, VrstaProblema.Podaci };
 
         private void PrikaziProbleme()
@@ -402,13 +445,13 @@ namespace Saobracaj.Planiranje.Forme
             t.Columns.Add("Job");
             if (plan != null)
             {
-                foreach (ProblemPlana p in plan.Problemi.OrderBy(x => Array.IndexOf(RedProblema, x.Vrsta)).ThenBy(x => x.Razlog, StringComparer.CurrentCulture).ThenBy(x => x.JobID))
+                foreach (ProblemPlana p in plan.Problemi.OrderBy(x => Array.IndexOf(RedProblema, x.Vrsta)).ThenBy(x => TmpRasporedTeksta.Upozorenje(x)).ThenBy(x => x.Razlog, StringComparer.CurrentCulture).ThenBy(x => x.JobID))
                 {
                     PrevozPosla x = p.JobID.HasValue ? ulaz.Prevozi.FirstOrDefault(q => q.Izvor == p.Izvor && q.JobID == p.JobID && q.Grupa == (p.Grupa ?? q.Grupa)) : null;
                     LokomotivaPlana l = p.LokomotivaID.HasValue ? plan.Lok(p.LokomotivaID.Value) : null;
-                    t.Rows.Add(NazivProblema(p.Vrsta), p.Razlog, p.JobID.HasValue ? x != null ? x.Prikaz : p.Izvor == IzvorPlana.Cim ? p.Kljuc : IzvorPlana.Broj(p.JobID.Value, null) : "", x == null ? "" : (x.OdID.HasValue ? Naziv(x.OdID) : "?") + " – " + (x.DoID.HasValue ? Naziv(x.DoID) : "?"), l == null ? "" : l.Oznaka, p.Opis, (object)p.ZadatakRB ?? DBNull.Value, (object)p.LokomotivaID ?? DBNull.Value, (object)p.Kljuc ?? DBNull.Value);
+                    t.Rows.Add(NazivProblema(p), p.Razlog, p.JobID.HasValue ? x != null ? x.Prikaz : p.Izvor == IzvorPlana.Cim ? p.Kljuc : IzvorPlana.Broj(p.JobID.Value, null) : "", x == null ? "" : (x.OdID.HasValue ? Naziv(x.OdID) : "?") + " – " + (x.DoID.HasValue ? Naziv(x.DoID) : "?"), l == null ? "" : l.Oznaka, p.Opis, (object)p.ZadatakRB ?? DBNull.Value, (object)p.LokomotivaID ?? DBNull.Value, (object)p.Kljuc ?? DBNull.Value);
                 }
-                lblProblemi.Text = string.Join(" · ", plan.Problemi.GroupBy(x => x.Vrsta).OrderBy(g => Array.IndexOf(RedProblema, g.Key)).Select(g => NazivProblema(g.Key) + ": " + g.Count()));
+                lblProblemi.Text = string.Join(" · ", plan.Problemi.GroupBy(x => NazivProblema(x)).OrderBy(g => Array.IndexOf(RedProblema, g.First().Vrsta)).Select(g => g.Key + ": " + g.Count()));
             }
             else lblProblemi.Text = "";
             tabProblemi.DataSource = t;

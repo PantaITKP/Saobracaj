@@ -109,11 +109,11 @@ namespace Saobracaj.Planiranje.Forme
 
         // Pri otvaranju se koriste poslednje sačuvane GPS pozicije (servis odgovara i do 20 s); „Napravi plan“ čita sveže.
         // sati = period koji se planira; kad se prikazuje postojeći plan, važi njegov period.
-        private Ucitano Citaj(int dana, bool svezGps, int? planId, double? sati = null)
+        private Ucitano Citaj(int dana, bool svezGps, int? planId, double? sati = null, DateTime? pocetak = null)
         {
             string iz = izvor;
             if (!TmpPlanRepo.ImaTabele()) throw new InvalidOperationException("U bazi nema tabela operativnog plana. Administrator baze treba da pokrene skripte OP_950_tmpPlan.sql, OP_951_tmpPlan_v2.sql, OP_952_tmpPlan_v3.sql, OP_953_tmpPlan_v4.sql i OP_954_tmpPlan_v5.sql.");
-            var r = new Ucitano { Ulaz = TmpPlanUlazRepo.Ucitaj(DateTime.Now, dana, (n, s) => Javi(n, s), svezGps ? null : (Func<List<PozicijaLokomotive>>)GpsBaza.Poslednje, sati, () => Vozila(svezGps), iz) };
+            var r = new Ucitano { Ulaz = TmpPlanUlazRepo.Ucitaj(pocetak ?? DateTime.Now, dana, (n, s) => Javi(n, s), svezGps ? null : (Func<List<PozicijaLokomotive>>)GpsBaza.Poslednje, sati, () => Vozila(svezGps), iz) };
             r.Genitivi = TmpPlanUlazRepo.Genitivi();
             r.Stanice = StaniceRepo.ZaRutu();
             // Mreža za mapu se tokom rada ne menja, pa se čita jednom.
@@ -125,10 +125,17 @@ namespace Saobracaj.Planiranje.Forme
             if (planId > 0)
             {
                 r.Plan = TmpPlanRepo.Ucitaj(planId.Value, r.Ulaz);
-                r.Ulaz.PostaviPeriod(r.Plan.PeriodH);
+                r.Ulaz.PostaviPeriod(PeriodUlaza(r.Plan));
+                PostaviVozove(r);
             }
             return r;
         }
+
+        // Period plana iz teksta se računa posle zadataka, pa ulaz uvek ima najduži.
+        private static double PeriodUlaza(PlanTmp p) { return p.Izvor == IzvorPlana.Operatika ? UlazPlana.NajduziPeriodH : p.PeriodH; }
+
+        // Vozovi iz sačuvanog teksta: bez njih bi izmene i spisak poslova videli samo poslove iz baze.
+        private static void PostaviVozove(Ucitano r) { if (r.Plan != null && r.Plan.Operatika != null) TmpPlanOperatikaRepo.PostaviVozove(r.Ulaz, r.Plan, r.Genitivi); }
 
         private void Preuzmi(Ucitano r)
         {
@@ -152,7 +159,7 @@ namespace Saobracaj.Planiranje.Forme
                 if (r.Plan == null)
                 {
                     PostaviPeriod(r.Ulaz.Parametri.HorizontH);
-                    lblStanje.Text = IzvorPlana.Naziv(izvor) + ": nijedan plan još nije napravljen. Izabrati period i kliknuti „Napravi plan“.";
+                    lblStanje.Text = IzvorPlana.Naziv(izvor) + ": nijedan plan još nije napravljen. " + (izvor == IzvorPlana.Operatika ? "Kliknuti „Zalepi plan“ i nalepiti tekst." : "Izabrati period i kliknuti „Napravi plan“.");
                 }
             });
         }
@@ -186,6 +193,7 @@ namespace Saobracaj.Planiranje.Forme
         private async Task NapraviPlan()
         {
             if (zauzeto) return;
+            if (izvor == IzvorPlana.Operatika) { if (plan != null && plan.Operatika != null) await NapraviIzTeksta(plan.Operatika, null); return; }
             int dana = DanaUnazad;
             double sati = PeriodH;
             PlanTmp stari = plan;
@@ -221,6 +229,59 @@ namespace Saobracaj.Planiranje.Forme
             }, true);
         }
 
+        // „Zalepi plan“: pregled teksta, pa račun. Poslednji tekst sa ispravkama je već u prozoru.
+        private async Task ZalepiPlan()
+        {
+            if (zauzeto || izvor != IzvorPlana.Operatika) return;
+            if (ulaz == null) { await Otvori(); if (ulaz == null) return; }
+            PlanTmp stari = plan;
+            using (var d = new DijalogOperatika(ulaz, genitivi, stanice, x => Naziv(x), stari == null ? null : stari.Operatika))
+            {
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+                int rucnih = stari == null ? 0 : stari.Zadaci.Count(z => z.Fiksan && !z.Stajanje);
+                if (rucnih > 0 && !EkranOP.Potvrdi(this, "Verzija v" + stari.Verzija + " ima ručno izmenjenih ili zaključanih taskova: " + rucnih + ". Plan se pravi iz teksta, pa te izmene ne prelaze u novu verziju; v" + stari.Verzija + " ostaje sačuvana.\n\nNapraviti plan?")) return;
+                await NapraviIzTeksta(new TekstPlana { Tekst = d.Pregled.Tekst, Pocetak = d.Pregled.Pocetak, Ispravke = d.Ispravke }, d.Pocetak);
+            }
+        }
+
+        // Tekst se sa istim ispravkama čita ponovo uz sveže podatke: ako je lokomotiva u međuvremenu otišla, prva vožnja kreće odatle gde je sada.
+        // Bez početka (lokomotiva isključena ili vraćena, nov telegram) plan počinje sada.
+        private async Task NapraviIzTeksta(TekstPlana tekst, DateTime? pocetak)
+        {
+            if (zauzeto) return;
+            int dana = DanaUnazad;
+            racun = true;
+            odbaci = trazenRacun = false;
+            try
+            {
+                await Radi("Učitavanje podataka…", () =>
+                {
+                    DateTime od = pocetak ?? (tekst.Pocetak > DateTime.Now ? tekst.Pocetak : DateTime.Now);
+                    Ucitano r = Citaj(dana, true, 0, UlazPlana.NajduziPeriodH, od);
+                    if (prekid) throw new OperationCanceledException();
+                    PregledOperatike t = TmpPlanOperatikaRepo.Procitaj(tekst.Tekst, tekst.Pocetak, TmpPlanOperatikaRepo.Sifarnik(r.Ulaz, r.Genitivi), tekst.Ispravke, new HashSet<int>());
+                    r.Ulaz.PostaviTekst(t);
+                    PlanTmp p = r.Planer.IzTeksta(t, tekst.Ispravke, (n, s) => Javi(10 + n * 85 / 100, s), () => prekid);
+                    p.DanaUnazad = dana;
+                    if (odbaci) throw new OperationCanceledException();
+                    Javi(97, "Čuvanje plana…");
+                    TmpPlanOperatikaRepo.ZapamtiPojmove(tekst.Ispravke);
+                    TmpPlanRepo.Sacuvaj(p, "Napravljen plan iz teksta" + (prekid ? " (račun prekinut)" : ""), odustani: () => odbaci);
+                    r.Plan = p;
+                    r.Verzije = TmpPlanRepo.Verzije(p.Izvor);
+                    return r;
+                }, r =>
+                {
+                    bool prekinut = prekid;
+                    Preuzmi(r);
+                    ponisti.Clear();
+                    Prikazi(r.Plan);
+                    if (prekinut) lblStanje.Text = "Račun je prekinut; prikazan je najbolji plan do tada. " + lblStanje.Text;
+                }, true);
+            }
+            finally { racun = false; }
+        }
+
         // Sveži podaci o poslovima i lokomotivama, isti zadaci: vremena, osoblje i provere ponovo.
         private async Task Preracunaj()
         {
@@ -229,8 +290,9 @@ namespace Saobracaj.Planiranje.Forme
             PlanTmp stari = plan;
             await Radi("Preračun…", () =>
             {
-                Ucitano r = Citaj(dana, false, 0, stari.PeriodH);
+                Ucitano r = Citaj(dana, false, 0, PeriodUlaza(stari));
                 r.Plan = stari.Kopija();
+                PostaviVozove(r);
                 OsveziLokomotive(r.Plan, r.Ulaz);
                 r.Planer.Preracunaj(r.Plan);
                 TmpPlanRepo.Sacuvaj(r.Plan, "Preračunat plan");
@@ -280,15 +342,20 @@ namespace Saobracaj.Planiranje.Forme
             int id = Convert.ToInt32(cboVerzija.SelectedValue);
             if (plan != null && plan.ID == id) return;
             UlazPlana u = ulaz;
-            bool ok = await Radi("Učitavanje verzije…", () => TmpPlanRepo.Ucitaj(id, u), p => { ponisti.Clear(); u.PostaviPeriod(p.PeriodH); Prikazi(p); });
+            bool ok = await Radi("Učitavanje verzije…", () =>
+            {
+                PlanTmp p = TmpPlanRepo.Ucitaj(id, u);
+                if (p.Operatika != null) TmpPlanOperatikaRepo.PostaviVozove(u, p, genitivi);
+                return p;
+            }, p => { ponisti.Clear(); u.PostaviPeriod(PeriodUlaza(p)); Prikazi(p); });
             if (!ok && !IsDisposed && plan != null) { punjenje = true; cboVerzija.SelectedValue = plan.ID; punjenje = false; }
         }
 
         private async Task Potvrdi()
         {
             if (plan == null || plan.Potvrdjen) return;
-            int krsenja = plan.Problemi.Count(x => x.Vrsta == VrstaProblema.Krsenje);
-            if (!EkranOP.Potvrdi(this, "Potvrditi " + (plan.Izvor == IzvorPlana.Cim ? "plan" : IzvorPlana.Naziv(plan.Izvor)) + " v" + plan.Verzija + "?" + (krsenja > 0 ? "\n\nPlan ima " + krsenja + " kršenja pravila (tab Problemi)." : "") + (plan.Mere.Nepopunjeno > 0 ? "\nNepopunjenih mesta osoblja: " + plan.Mere.Nepopunjeno + "." : "")
+            int krsenja = plan.Problemi.Count(x => x.Vrsta == VrstaProblema.Krsenje && !TmpRasporedTeksta.Upozorenje(x)), izTeksta = plan.Problemi.Count(TmpRasporedTeksta.Upozorenje);
+            if (!EkranOP.Potvrdi(this, "Potvrditi " + (plan.Izvor == IzvorPlana.Cim ? "plan" : IzvorPlana.Naziv(plan.Izvor)) + " v" + plan.Verzija + "?" + (krsenja > 0 ? "\n\nPlan ima " + krsenja + " kršenja pravila (tab Problemi)." : "") + (izTeksta > 0 ? "\n\nUpozorenja za ono što piše u tekstu: " + izTeksta + " (tab Problemi)." : "") + (plan.Mere.Nepopunjeno > 0 ? "\nNepopunjenih mesta osoblja: " + plan.Mere.Nepopunjeno + "." : "")
                 + "\n\nPotvrđen plan se više ne menja; za izmene se pravi nova verzija. Radni nalozi i taskovi se ne prave.")) return;
             PlanTmp p = plan;
             await Radi("Potvrda plana…", () => { TmpPlanRepo.Potvrdi(p); return TmpPlanRepo.Verzije(p.Izvor); }, t =>

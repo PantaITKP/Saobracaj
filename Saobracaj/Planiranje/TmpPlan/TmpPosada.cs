@@ -36,6 +36,14 @@ namespace Saobracaj.Planiranje.TmpPlan
         }
     }
 
+    internal sealed class ZabranaVoznje
+    {
+        internal int DeSifra, LokomotivaID;
+        internal bool SveOsim;    // sve lokomotive osim LokomotivaID: redovni ostaje na svojoj
+        internal DateTime Od, Do;
+        internal bool Vazi(int sifra, int lok, DateTime t) { return DeSifra == sifra && (LokomotivaID == lok) != SveOsim && t >= Od && t <= Do; }
+    }
+
     // Ljudi, njihove smene i znanje; zajedničko za sve lance pretrage.
     internal sealed class TmpLjudi
     {
@@ -48,6 +56,9 @@ namespace Saobracaj.Planiranje.TmpPlan
         private readonly ConcurrentDictionary<ValueTuple<int, int>, bool> znaSeriju = new ConcurrentDictionary<ValueTuple<int, int>, bool>();
         private readonly Dictionary<ValueTuple<int, int>, int> mestoDeonice = new Dictionary<ValueTuple<int, int>, int>();
         private readonly sbyte[][] znaDeonicu;      // 0 = još nije provereno
+        // Plan-Operatika: mašinovođa na lokomotivi oko vremena u kom bi po proveri prekršio pravilo; važi samo dok se plan iz teksta ponavlja.
+        internal readonly List<ZabranaVoznje> Zabrane = new List<ZabranaVoznje>();
+        internal bool Zabranjen(int sifra, int lok, DateTime t) { return Zabrane.Count > 0 && Zabrane.Exists(q => q.Vazi(sifra, lok, t)); }
         internal readonly List<Covek> Svi = new List<Covek>();
         internal readonly Dictionary<int, Covek> PoSifri = new Dictionary<int, Covek>();
         internal readonly List<DateTime> Pocetci;
@@ -457,7 +468,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             if (drzi != null)
             {
                 Domet d = Dokle(Ljudi.Svi[uz], niz, treba, drzi.Kraj, out ne);
-                if (d != null) { r.Add(new Izbor { C = uz, T = treba, S = drzi, Klasa = -1 }); if (d.Ceo || grubo) return r; }
+                if (d != null && !Ljudi.Zabranjen(Ljudi.Svi[uz].Sifra, loks[l].ID, treba)) { r.Add(new Izbor { C = uz, T = treba, S = drzi, Klasa = -1 }); if (d.Ceo || grubo) return r; }
             }
             // Redovni je već raspoređen da sa ove lokomotive pređe na drugu: dotle je zauzeta, a ostatak istog voza vozi samo on ako može.
             DateTime presao = s.Presao[l];
@@ -493,6 +504,8 @@ namespace Saobracaj.Planiranje.TmpPlan
                     if (najranije > t) t = najranije;
                     if (t > najkasnije || t >= nova.R.Do && nova.R.Redovni) { nova = null; ne = MestoSmene(st) ? "lokomotiva već ima redovnog u toj smeni" : "smena nije moguća van stanice"; }
                 }
+                // Zabrana važi za stvarno preuzimanje, i kad lokomotiva čeka od ranije.
+                if (nova != null && Ljudi.Zabranjen(c.Sifra, loks[l].ID, t)) { nova = null; ne = Zabranjen; }
                 Domet d = null;
                 if (nova != null)
                 {
@@ -536,10 +549,13 @@ namespace Saobracaj.Planiranje.TmpPlan
         // Lokomotiva ima još vožnji u ovom istom potezu.
         private bool Predstoji(Cvor x, int l) { for (int k = x.K; k < noge.Count; k++) if (Array.IndexOf(noge[k].Loks, l) >= 0) return true; return false; }
 
+        private const string Zabranjen = "na ovoj lokomotivi bi prekršio pravilo o smeni ili ne bi imao prevoz";
+
         private string Provera(Covek c, Smena sc, bool uSmeni, SerijaLok serija, int l, StanjePosade s, DateTime t)
         {
             DateTime rez;
             if (rezervisan.TryGetValue(c.I, out rez) && rez > t) return "zauzet na drugom zadatku";
+            if (Ljudi.Zabranjen(c.Sifra, loks[l].ID, t)) return Zabranjen;
             string ne = TmpLjudi.Sposoban(c.Osoba, t);
             if (ne != null) return ne;
             if (!Ljudi.ZnaSeriju(c, serija)) return "ne zna seriju";
@@ -1072,7 +1088,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             foreach (ZadatakPlana z in zadaci.Where(q => q.Lokomotive.Any(w => w.Vozac == sifra)).OrderBy(q => q.Polazak).ThenBy(q => q.Dolazak))
             {
                 int lok = z.Lokomotive.First(w => w.Vozac == sifra).LokomotivaID;
-                if (TmpLjudi.Sposoban(c.Osoba, z.Polazak) != null || !Ljudi.ZnaSeriju(c, loks[indeks[lok]].Serija) || Ljudi.Odsutan(sifra, z.Polazak, z.Dolazak)) return null;
+                if (TmpLjudi.Sposoban(c.Osoba, z.Polazak) != null || !Ljudi.ZnaSeriju(c, loks[indeks[lok]].Serija) || Ljudi.Odsutan(sifra, z.Polazak, z.Dolazak) || Ljudi.Zabranjen(sifra, lok, z.Polazak)) return null;
                 bool ista = s != null && z.Polazak < s.Kraj && s.Lok == lok;
                 if (ista)
                 {

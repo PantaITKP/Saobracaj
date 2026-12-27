@@ -323,7 +323,7 @@ namespace Saobracaj.Planiranje.Forme
             if (!MozeIzmena()) return;
             VoznjaAuta v = nova ? null : IzabranaVoznja;
             if (!nova && v == null) { EkranOP.Poruka(this, "Izabrati vožnju u spisku."); return; }
-            if (plan.Putovanja.Count == 0) { EkranOP.Poruka(this, "Ova verzija nema podatke o prevozu osoblja. Kliknuti „Preračunaj“ ili „Napravi plan“."); return; }
+            if (plan.Putovanja.Count == 0) { EkranOP.Poruka(this, "Ova verzija nema podatke o prevozu osoblja. Kliknuti „Preračunaj“ ili „" + btnNapravi.Text + "“."); return; }
             using (var d = new DijalogTmpVoznja(ulaz, plan, nova ? new UnosVoznje() : TmpIzmenePrevoza.Unos(plan, v), x => Naziv(x)))
             {
                 if (d.ShowDialog(this) != DialogResult.OK) return;

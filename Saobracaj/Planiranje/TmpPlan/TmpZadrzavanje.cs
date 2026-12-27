@@ -93,7 +93,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 ZadatakPlana z = njeni[i], n = i + 1 < njeni.Count ? njeni[i + 1] : null;
                 bool ne = prekinut || !ostaju.Contains(z) || z.OdID != gde || z.Polazak < slobodna.AddSeconds(-30);
                 // Reži vožnja postoji samo zbog sledećeg zadatka.
-                if (z.Vrsta == VrstaZadatka.Rezi && (n == null || !ostaju.Contains(n) || n.OdID != z.DoID || n.Polazak < z.Dolazak.AddSeconds(-30))) ne = true;
+                if (z.Vrsta == VrstaZadatka.Rezi && !z.TekstRB.HasValue && (n == null || !ostaju.Contains(n) || n.OdID != z.DoID || n.Polazak < z.Dolazak.AddSeconds(-30))) ne = true;
                 if (ne && !z.Fiksan) { prekinut = true; promena |= izbaci(z); continue; }
                 gde = z.DoID;
                 slobodna = z.SlobodnaOd(l.ID);
@@ -109,10 +109,10 @@ namespace Saobracaj.Planiranje.TmpPlan
                 foreach (JobNaZadatku j in z.Poslovi)
                 {
                     PrevozPosla x = u.Prevozi.FirstOrDefault(q => q.Kljuc == j.Kljuc);
-                    ZadatakPlana pre = svi.LastOrDefault(q => q != z && q.Vrsta == VrstaZadatka.Prevoz && q.Polazak < z.Polazak && q.Poslovi.Any(a => a.Kljuc == j.Kljuc && a.Deo == j.Deo));
+                    ZadatakPlana pre = svi.LastOrDefault(q => q != z && q.Vrsta == VrstaZadatka.Prevoz && q.Polazak < z.Polazak && (!z.TekstRB.HasValue || q.DoID == z.OdID) && q.Poslovi.Any(a => a.Kljuc == j.Kljuc && a.Deo == j.Deo));
                     if (pre != null) { if (!ostaju.Contains(pre) || pre.DoID != z.OdID || pre.Dolazak > z.Polazak) promena |= izbaci(z); continue; }
                     if (x == null) continue;
-                    if (x.OdID.HasValue && x.OdID != z.OdID) { promena |= izbaci(z); continue; }
+                    if (x.OdID.HasValue && x.OdID != z.OdID && !z.TekstRB.HasValue) { promena |= izbaci(z); continue; }
                     ZadatakPlana g1 = x.CekaGrupu1 ? svi.LastOrDefault(q => q.Vrsta == VrstaZadatka.Prevoz && q.Krajnji && q.Poslovi.Any(a => a.JobID == j.JobID && a.Izvor == j.Izvor && a.Grupa == 1)) : null;
                     if (g1 != null ? !ostaju.Contains(g1) || TmpPomeranje.SpremnoPosleDolaska(x, g1.Dolazak, u.Parametri) > z.Polazak.AddSeconds(30) : x.RaspolozivOd.HasValue && x.RaspolozivOd.Value > z.Polazak.AddSeconds(30)) promena |= izbaci(z);
                 }
