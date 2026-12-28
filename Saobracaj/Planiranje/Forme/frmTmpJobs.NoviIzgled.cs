@@ -155,6 +155,8 @@ namespace Saobracaj.Planiranje.Forme
                 .BrojPrazno("Bruto1", "Bruto 1 (t)").BrojPrazno("Neto1", "Neto težina 1 (t)").Tekst("RIDBroj1", "RID broj 1").Tekst("OMBroj1", "OM broj 1");
             poljaRoba2.Izbor("NHM2", "NHM 2").Izbor("SerijaKola2", "Serija kola 2").BrojPrazno("BrojKola2", "Broj kola 2").BrojPrazno("Duzina2", "Dužina 2 (m)")
                 .BrojPrazno("Bruto2", "Bruto 2 (t)").BrojPrazno("Neto2", "Neto težina 2 (t)").Tekst("RIDBroj2", "RID broj 2").Tekst("OMBroj2", "OM broj 2");
+            // v3.8.4 (B8): stanje bezbednosnih listova po pravcu („1 od 2“) – samo prikaz; bez OP_945 polja nema
+            if (imaSds) { poljaRoba1.Prikaz("Sds1", "SDS (bezbednosni listovi) 1"); poljaRoba2.Prikaz("Sds2", "SDS (bezbednosni listovi) 2"); }
             // v3.3.6 (O): napomena korisnika po pravcu – ručni unos (agent je nikad ne piše); bez OP_929 polja nema
             if (imaOp929)
             {
@@ -234,7 +236,7 @@ namespace Saobracaj.Planiranje.Forme
                 if (tabJobs.Columns.Contains("Kreirano")) tabJobs.Columns["Kreirano"].DefaultCellStyle.Format = "dd.MM.yyyy HH:mm";
                 if (tabJobs.Columns.Contains("PripojenSifra")) tabJobs.Columns["PripojenSifra"].Visible = false;
             };
-            foreach (DataGridView g in new[] { tabDokumenti, tabPoreklo, tabIstorija, tabAgent })
+            foreach (DataGridView g in new[] { tabDokumenti, tabPoreklo, tabIstorija, tabAgent, tabSds })
             {
                 g.Dock = DockStyle.Fill;
                 var gg = g;
@@ -248,6 +250,9 @@ namespace Saobracaj.Planiranje.Forme
             // v3.2.3 (C3): dvoklik na dokument otvara fajl iz foldera posla
             tabDokumenti.CellDoubleClick += (s, e) => { if (e.RowIndex >= 0) OtvoriDokument(); };
             tabDokumenti.DataBindingComplete += (s, e) => { if (tabDokumenti.Columns.Contains("PutanjaFajla")) tabDokumenti.Columns["PutanjaFajla"].HeaderText = "Fajl u folderu posla"; };
+            tabSds.CellDoubleClick += (s, e) => { if (e.RowIndex >= 0) OtvoriSds(); };
+            tabSds.CellFormatting += (s, e) => { if (e.Value is string v && v == "NEDOSTAJE") { e.CellStyle.ForeColor = BojaNepronadjenog; e.CellStyle.Font = Theme.Tekstualni(9f, true); } };
+            tabSds.DataBindingComplete += (s, e) => { if (tabSds.Columns.Contains("PutanjaFajla")) tabSds.Columns["PutanjaFajla"].Visible = false; };
             tabPoreklo.DefaultCellStyle.WrapMode = DataGridViewTriState.True;
             tabIstorija.DefaultCellStyle.WrapMode = DataGridViewTriState.True;
 
@@ -266,6 +271,7 @@ namespace Saobracaj.Planiranje.Forme
             strIstorija.Controls.Add(tabIstorija);
             strNapomena.Controls.Add(txtNapomena);
             foreach (var t in new[] { strAgent, strDokumenti, strPoreklo, strIstorija, strNapomena }) agent.TabPages.Add(t);
+            if (imaSds) { var strSds = new TabPage("SDS"); strSds.Controls.Add(tabSds); agent.TabPages.Insert(2, strSds); }
             ThemeApplier.Apply(agent);
             ThemeApplier.TabeviNovogIzgleda(agent);
 

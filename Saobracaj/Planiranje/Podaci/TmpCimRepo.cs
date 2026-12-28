@@ -50,6 +50,22 @@ namespace Saobracaj.Planiranje.Podaci
             return imaOp932.Value;
         }
 
+        // v3.8.4 (B8, OP_945): bezbednosni listovi (SDS) RID vozova
+        private static bool? imaOp945;
+        internal static bool ImaOp945()
+        {
+            if (imaOp945.HasValue) return imaOp945.Value;
+            using (var c = Db.Open())
+                imaOp945 = Db.Table(c, null, Saobracaj.Common.TmpJobsUpiti.SqlImaOp945).Rows[0]["d"] != DBNull.Value;
+            return imaOp945.Value;
+        }
+
+        internal static DataTable SdsSpisak(int jobId)
+        {
+            if (!ImaOp945()) return null;
+            using (var c = Db.Open()) return Db.Table(c, null, Saobracaj.Common.TmpJobsUpiti.SdsSpisak, "@id", jobId);
+        }
+
         internal static bool ImaOp929()
         {
             if (imaOp929.HasValue) return imaOp929.Value;
@@ -195,7 +211,15 @@ namespace Saobracaj.Planiranje.Podaci
             using (var c = Db.Open())
             {
                 DataTable t = Db.Table(c, null, "SELECT * FROM planiranje.tmpJobs WHERE ID = @id", "@id", id);
-                return t.Rows.Count == 0 ? null : t.Rows[0];
+                if (t.Rows.Count == 0) return null;
+                // v3.8.4 (B8): „SDS: 1 od 2“ po pravcu – izračunate kolone, samo za prikaz
+                if (ImaOp945())
+                {
+                    t.Columns.Add("Sds1", typeof(string)); t.Columns.Add("Sds2", typeof(string));
+                    foreach (DataRow r in Db.Table(c, null, Saobracaj.Common.TmpJobsUpiti.SdsZbir, "@id", id).Rows)
+                        t.Rows[0]["Sds" + Convert.ToInt32(r["Grupa"])] = Saobracaj.Common.TmpJobsUpiti.SdsStanje(Convert.ToInt32(r["Stiglo"]), Convert.ToInt32(r["Ukupno"]));
+                }
+                return t.Rows[0];
             }
         }
 

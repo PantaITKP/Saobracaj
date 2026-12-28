@@ -268,6 +268,10 @@ namespace Saobracaj.Agent.CimProvera
                             ? "ponovo (" + (dan.Date - prvi.Date).TotalDays.ToString("0", CultureInfo.InvariantCulture) + " dana, prvi put " + prvi.ToString("dd.MM.", CultureInfo.InvariantCulture) + "): " + d : d));
                 }
             }
+            // v3.8.4 (B8): RID vozovi bez potpunog bezbednosnog lista (poslednja 3 dana)
+            var sds = Pravila.SdsProvera.Sazetak(Pravila.SdsStanje.Ucitaj(stanje), dan.Date.AddDays(1));
+            sb.AppendLine("RID VOZOVI BEZ POTPUNOG SDS-a (3 dana): " + sds.Count);
+            foreach (var x in sds) sb.AppendLine("  – " + x);
             // v3.3.6 (M): poslovi ažurirani posle prebacivanja u najavu (uskladiti najavu ručno)
             var posleNajave = mailovi.Where(x => x["upis"]?["posle_najave"] is JArray).SelectMany(x => ((JArray)x["upis"]["posle_najave"]).Select(v => (int)v)).Distinct().OrderBy(x => x).ToList();
             sb.AppendLine("AŽURIRANO POSLE NAJAVE: " + posleNajave.Count + (posleNajave.Count > 0 ? " – poslovi " + string.Join(", ", posleNajave) + " (uskladiti najavu ručno)" : ""));

@@ -37,6 +37,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
         public string IstiListKao;
         /// <summary>v3.5.0 (D3.1, OP_934): klase strana iz klasifikatora – u tmpDokument.Klasa / KlasaOcena / KlasaRazlozi kada kolone postoje.</summary>
         public List<KlasaStrane> Klase = new List<KlasaStrane>();
+        /// <summary>v3.8.4 (B8, OP_945): RID roba voza i bezbednosni listovi.</summary>
+        public Pravila.SdsVoz Sds;
     }
 
     /// <summary>Rezultat upisa jednog maila (za log).</summary>
@@ -277,6 +279,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
                     PosloviMaila(m, ishod);
                     foreach (var x in duz.PorukeIPrazni()) if (!ishod.Interno.Contains(x)) ishod.Interno.Add(x);
                     if (svoja) tx.Commit();
+                    UpisiSds(m.Sds, svoja);   // v3.8.4 (B8): posle COMMIT-a
                 }
                 catch (Exception ex)
                 {

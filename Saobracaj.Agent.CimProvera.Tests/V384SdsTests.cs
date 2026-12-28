@@ -168,6 +168,20 @@ namespace Saobracaj.Agent.CimProvera.Tests
         }
 
         [TestMethod]
+        public void B8_posao_i_pravac_za_tabelu()
+        {
+            var k = new[] { "1", "2", "3", "4" };
+            (int, int, string, decimal)[] G(int j, int g, decimal n, params string[] kk) => kk.Select(x => (j, g, x, n)).ToArray();
+            Assert.AreEqual((10, 1), Baza.UpisUBazu.PosaoSds(k, G(10, 1, 50, k).Concat(G(10, 2, 0, k))), "puna u dolasku, prazna u povratku");
+            Assert.AreEqual((12, 2), Baza.UpisUBazu.PosaoSds(k, G(10, 2, 50, k).Concat(G(12, 2, 50, k))), "noviji obrt");
+            Assert.AreEqual((0, 0), Baza.UpisUBazu.PosaoSds(k, G(10, 1, 50, "1", "7", "8", "9")), "jedna zajednicka kola nisu isti voz");
+            Assert.AreEqual((0, 0), Baza.UpisUBazu.PosaoSds(new string[0], G(10, 1, 50, k)));
+            Assert.AreEqual("1 od 2 – NEDOSTAJE 1", Saobracaj.Common.TmpJobsUpiti.SdsStanje(1, 2));
+            Assert.AreEqual("2 od 2", Saobracaj.Common.TmpJobsUpiti.SdsStanje(2, 2));
+            Assert.AreEqual("", Saobracaj.Common.TmpJobsUpiti.SdsStanje(0, 0));
+        }
+
+        [TestMethod]
         public void B4_prazna_neociscena_cisterna()
         {
             var st = Stanje();

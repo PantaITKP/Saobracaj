@@ -32,6 +32,9 @@ namespace Saobracaj.Planiranje.Forme
         private readonly DataGridView tabPoreklo = EkranOP.NovaTabela();
         private readonly DataGridView tabIstorija = EkranOP.NovaTabela();
         private readonly DataGridView tabAgent = EkranOP.NovaTabela();
+        // v3.8.4 (B8, OP_945): bezbednosni listovi (SDS) – roba stigao / nedostaje i primljeni listovi
+        private readonly DataGridView tabSds = EkranOP.NovaTabela();
+        private readonly bool imaSds;
         private readonly TextBox txtNapomena = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, BorderStyle = BorderStyle.None, BackColor = Color.White };
         private readonly Label lblNepronadjeno = new Label { AutoSize = false };
         private readonly DateTimePicker dtOd = new DateTimePicker { Format = DateTimePickerFormat.Custom, CustomFormat = "dd.MM.yyyy" };
@@ -89,6 +92,7 @@ namespace Saobracaj.Planiranje.Forme
             InitializeComponent();
             try { imaPartnere = TmpCimRepo.ImaPartnereGrupa(); } catch (Exception) { imaPartnere = false; }
             try { imaOp929 = TmpCimRepo.ImaOp929(); } catch (Exception) { imaOp929 = false; }
+            try { imaSds = TmpCimRepo.ImaOp945(); } catch (Exception) { imaSds = false; }
             PrimeniNoviIzgled();
             Pravo = PraviloPristupa.Proveri(code);
             try { smeNajavu = Pravo && TmpNajavaRepo.MozeDaUnosiNajave(); } catch (Exception) { smeNajavu = false; }
@@ -198,7 +202,7 @@ namespace Saobracaj.Planiranje.Forme
                 FormatETD();
                 OznaciRucna(new DataTable { Columns = { "Kolona", "Izmenio", "Izmenjeno" } });
                 txtNapomena.Text = ""; lblNepronadjeno.Text = "";
-                tabDokumenti.DataSource = null; tabPoreklo.DataSource = null; tabIstorija.DataSource = null; tabAgent.DataSource = null;
+                tabDokumenti.DataSource = null; tabPoreklo.DataSource = null; tabIstorija.DataSource = null; tabAgent.DataSource = null; tabSds.DataSource = null;
                 PrikaziNajave(new Dictionary<int, int>());
                 PrikaziPosleNajave(null);
                 PrikaziTeretniceNajave(null);
@@ -213,6 +217,7 @@ namespace Saobracaj.Planiranje.Forme
                 Por = TmpCimRepo.PorekloPolja(posao),
                 Ist = TmpCimRepo.Istorija(posao),
                 Agt = TmpCimRepo.PodaciAgenta(posao),
+                Sds = imaSds ? TmpCimRepo.SdsSpisak(posao) : null,
                 Ruc = TmpCimRepo.RucnaPolja(posao),
                 Naj = TmpNajavaRepo.Prebaceno(posao),
                 Pn = TmpCimRepo.PosleNajave(posao),
@@ -240,6 +245,7 @@ namespace Saobracaj.Planiranje.Forme
                 tabPoreklo.DataSource = d.Por;
                 tabIstorija.DataSource = d.Ist;
                 tabAgent.DataSource = d.Agt;
+                tabSds.DataSource = d.Sds;
                 PrikaziNajave(d.Naj);
                 PrikaziPosleNajave(d.Pn);
                 PrikaziTeretniceNajave(d.Ter);
@@ -887,6 +893,15 @@ namespace Saobracaj.Planiranje.Forme
             if (r == null) { EkranOP.Poruka(this, "Izaberite dokument na kartici „Dokumenti“."); return; }
             string put = r.Table.Columns.Contains("PutanjaFajla") && !r.IsNull("PutanjaFajla") ? Convert.ToString(r["PutanjaFajla"]) : null;
             OtvoriFajl(this, put);
+        }
+
+        // v3.8.4 (B8): dvoklik na red kartice „SDS“ otvara bezbednosni list
+        private void OtvoriSds()
+        {
+            DataRow r = EkranOP.Izabran(tabSds);
+            if (r == null) return;
+            if (r.IsNull("Fajl")) { EkranOP.Poruka(this, "Za ovu robu bezbednosni list (SDS) nije stigao."); return; }
+            OtvoriFajl(this, r.IsNull("PutanjaFajla") ? null : Convert.ToString(r["PutanjaFajla"]));
         }
 
         internal static void OtvoriFajl(Form forma, string put)
