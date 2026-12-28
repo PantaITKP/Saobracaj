@@ -1193,8 +1193,27 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             // v3.8.0 (B4): sken sa ≥ 3 različita lista – strane idu na API paralelno pre čitanja (rezultat ostaje isti, čitanje strane uzima odgovor iz keša)
             try { Predcitanje(p, strane); } catch (Exception ex) { PdfStrane.Oom(ex); }
 
+            // v3.8.4 (B1, B2): bezbednosni listovi (SDS) – po naslovu i strukturi od 16 odeljaka; strane se ne čitaju kao drugi dokumenti (bez API-ja)
+            var straneSds = new HashSet<int>();
+            try
+            {
+                foreach (var (od, kraj, sds) in SdsCitac.Izdvoji(strane.Select(x => x.Tekst ?? "").ToList(), i => sablon.BrojSidara(strane[i].Reci) >= 20))
+                {
+                    var br = strane.Skip(od).Take(kraj - od + 1).Select(x => x.Broj).ToList();
+                    foreach (var b in br)
+                    {
+                        straneSds.Add(b);
+                        rez.Klase.Add(new KlasaStrane { Fajl = p.Naziv ?? "", Strana = b, Klasa = Klasifikator.Sds, Ocena = sds.Pouzdanost, Sigurna = sds.Odeljaka >= SdsCitac.MinOdeljaka, NijeListSigurno = true, Razlozi = { "naslov SDS-a i " + sds.Odeljaka + " od 16 odeljaka" } });
+                    }
+                    rez.Dokumenti.Add(new Dokument { Tip = TipDokumenta.Sds, Strane = br, Sds = sds, Izvor = p.IzWorda ? "word" : strane[od].Izvor == IzvorTeksta.Ocr ? "ocr" : "tekst", Opis = sds.Opis() });
+                    rez.StraneOpis.Add("str." + br[0] + (br.Count > 1 ? "–" + br.Last() : "") + " sds (" + sds.Opis() + "; " + sds.Odeljaka + " odeljaka)");
+                }
+            }
+            catch (Exception ex) { PdfStrane.Oom(ex); log?.Upozorenje("  SDS u prilogu " + p.Naziv + " nije pročitan: " + ex.Message); }
+
             foreach (var s in strane)
             {
+                if (straneSds.Contains(s.Broj)) { prethodni = null; prethodniTip = null; continue; }
                 if (!string.IsNullOrEmpty(s.Napomena)) napomene.Add("str. " + s.Broj + ": " + s.Napomena);
                 if (s.Reci.Count < 5)
                 {

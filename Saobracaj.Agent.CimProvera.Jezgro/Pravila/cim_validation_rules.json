@@ -2165,6 +2165,19 @@
       "message_en": "Recommendation: also state Kombinovani prevoz (UIC 3212) on the wagon list.",
       "primer": "zaglavlje spiska: KP - Kombinovani prevoz d.o.o., UIC 3212",
       "primer_en": "wagon list header: KP - Kombinovani prevoz d.o.o., UIC 3212"
+    },
+    {
+      "id": "SDS-NEDOSTAJE",
+      "popunjava": "pošiljalac",
+      "popunjava_basis": "odluka korisnika 2026-12-28: za svaku RID robu (UN + NHM) koja se šalje vozom potreban je bezbednosni list (SDS)",
+      "severity": "error",
+      "if": "RID roba (UN + NHM) iz r21/r23/r24, a SDS sa istim UN brojem nije u mailu, niti ni dosijeu; ne za prazna neočišćena kola",
+      "then": "jedan red po robi, jednom po vozu",
+      "basis": "interno",
+      "message": "Za robu {name}, UN {un}, NHM {nhm} nije dostavljen bezbednosni list (SDS). Molimo da ga pošaljete.",
+      "message_en": "The safety data sheet (SDS) for {name}, UN {un}, NHM {nhm} has not been provided. Please send it.",
+      "primer": "bezbednosni list (SDS) za UN 1789",
+      "primer_en": "Safety Data Sheet (SDS) for UN 1789"
     }
   ],
   "recommendations": [

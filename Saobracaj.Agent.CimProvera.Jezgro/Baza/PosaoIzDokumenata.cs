@@ -2008,6 +2008,21 @@ namespace Saobracaj.Agent.CimProvera.Baza
             return m.Success && int.TryParse(m.Groups[1].Value, out var n) && n > 0 && n <= 120 ? n : 0;
         }
 
+        /// <summary>
+        /// v3.8.4 (K17): zbir tara (kg) iz r18 obrasca TCDD – uz svaka kola lista „tara KG, granica tovarenja KG, osovine“. Par važi samo kada je tara 15–45 t, a
+        /// tara + granica tovarenja = osovine × 22,5 t (± 1,5 t); svako kolo mora imati svoj par, inače null (delimična tara se ne upisuje). Čista funkcija.
+        /// </summary>
+        internal static double? TaraIzR18(CimList c)
+        {
+            var t = string.Join("\n", new[] { T(c?.R18) }.Concat((c?.R18?.Stavke ?? new List<SifraTekst>()).Select(x => (x.Sifra ?? "") + " " + (x.Tekst ?? ""))).Distinct());
+            double B(string x) => double.Parse(Regex.Replace(x, @"[.,]\d{1,2}$|[ ]", ""), CultureInfo.InvariantCulture);
+            var parovi = Regex.Matches(T(c?.R18), @"(?<![\d.,])(?<t>\d{2} ?\d{3}(?:[.,]\d{1,2})?)\s*KG\s+(?<g>\d{2} ?\d{3}(?:[.,]\d{1,2})?)\s*KG\s+(?<o>[2468])(?![\d.,])", RegexOptions.IgnoreCase).Cast<Match>()
+                .Select(m => (t: B(m.Groups["t"].Value), g: B(m.Groups["g"].Value), o: int.Parse(m.Groups["o"].Value, CultureInfo.InvariantCulture)))
+                .Where(x => x.t >= 15000 && x.t <= 45000 && Math.Abs(x.t + x.g - x.o * 22500) <= 1500).ToList();
+            var kola = Regex.Matches(t, @"(?<!\d)(?:\d[ \-]?){11}\d(?!\d)").Cast<Match>().Select(m => Regex.Replace(m.Value, @"\D", "")).Distinct().Count();
+            return kola > 0 && parovi.Count == kola ? parovi.Sum(x => x.t) : (double?)null;
+        }
+
         /// <summary>v3.8.4 (K14): tekst posle mase nosi hemijsku oznaku i procenat koncentracije („, NAOH: 49,25-49,5 %“, „HNO3: 68,04 %“). Čista funkcija.</summary>
         internal static bool CistaSupstanca(string posle) =>
             Regex.IsMatch(posle ?? "", @"^[\s,;.]{0,4}(?!(?i:vlag|moist|feuch|wilg|nedv))(?:(?=\w*[A-Z]\w*[A-Z])[A-Z][A-Za-z0-9]{1,11}|(?i:[ck]on[cz]\p{L}*))\s*[:=]?\s*\d{1,2}(?:[.,]\d+)?\s*%?(?:\s*[-–]?\s*\d{1,2}(?:[.,]\d+)?)?\s*%");
@@ -2065,6 +2080,12 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 tara = null;
                 if (bruto.HasValue && Math.Abs(bruto.Value - neto.Value) <= 0.001 * neto.Value) bruto = null;
                 taraNula = "tara 0 u r25 – tara nije upisana";
+            }
+            // v3.8.4 (K17, 8750 / UID 4466: r25 „T 0 TON“, r18 „31755379258-9 / 24700.00 KG 65300.00 KG 4“): tara, granica tovarenja i osovine su u r18
+            if (tara == null && neto > 0 && bruto == null && TaraIzR18(c) is double t18)
+            {
+                tara = t18;
+                taraNula = (taraNula.Length > 0 ? taraNula + "; " : "") + "tara " + t18.ToString("0.###", CultureInfo.InvariantCulture) + " kg iz r18 (v3.8.4 K17)";
             }
             // provera bruto = tara + neto: pogrešna jedinica bruto mase (×1000) se ispravlja zbirom
             if (bruto.HasValue && tara.HasValue && neto.HasValue && Math.Abs(bruto.Value - (tara.Value + neto.Value)) > 0.01 * (tara.Value + neto.Value)

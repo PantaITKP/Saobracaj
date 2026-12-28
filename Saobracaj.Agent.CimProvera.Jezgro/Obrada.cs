@@ -22,6 +22,8 @@ namespace Saobracaj.Agent.CimProvera
         public List<string> OpisPriloga = new List<string>();
         /// <summary>v3.5.0 (D3.1): klasa svake strane / dokumenta po jedinstvenom klasifikatoru.</summary>
         public List<KlasaStrane> Klase = new List<KlasaStrane>();
+        /// <summary>v3.8.4 (B): RID roba voza i bezbednosni listovi.</summary>
+        public SdsProvera.Ishod Sds;
         /// <summary>Prilozi sa stranama skena niske pouzdanosti (ispod 0,75) koje nisu prepoznate kao tovarni list (v2.8).</summary>
         public List<string> NisaPouzdanost = new List<string>();
         public bool PrivremenaGreska;
@@ -283,12 +285,16 @@ namespace Saobracaj.Agent.CimProvera
                 ReferentniDatum = referentniDatum, Engleski = engleski, RezimKp = rezimKp, Prag = prag,
             };
             ishod.Provera = new Motor(pravila, log).Proveri(u);
+            ProveriSds(ishod);   // v3.8.4 (B): pre odluke o jeziku – zahtev za SDS čini da izveštaj ide pošiljaocu
             // v2.8: interni izveštaj (KP tovarni list / ručna provera) je uvek na srpskom – nalazi se ponovo sastavljaju na srpskom
             if (engleski && Izvestaj.RazlogInternog(ishod.Provera, pravila) != null)
             {
                 u.Engleski = false; ishod.Engleski = false;
                 ishod.Provera = new Motor(pravila, log).Proveri(u);
+                ProveriSds(ishod);
             }
+            foreach (var t in ishod.Sds?.Interno ?? new List<string>()) log?.Info("  INTERNO: " + t);
+            if (ishod.Sds?.Voz != null) log?.Info("  SDS " + ishod.Sds.Voz.Stanje() + ": " + string.Join("; ", ishod.Sds.Voz.Roba.Select(x => x.Opis() + (x.Sds.Length > 0 ? " – stigao" : " – nedostaje"))));
             ishod.Provera.OpisPriloga = ishod.OpisPriloga;
             // v2.8.4 (8): nova verzija istog lista / skenirana i overena verzija već proverenog digitalnog lista
             if (PoslednjaPosiljka != null)
@@ -309,7 +315,14 @@ namespace Saobracaj.Agent.CimProvera
             return ishod;
         }
 
-        private static bool ListPraznihKola(CimList c)
+        /// <summary>v3.8.4 (B): bezbednosni listovi za svaku RID robu voza (mail, nit, dosije); greška ne prekida obradu maila.</summary>
+        private void ProveriSds(Ishod ishod)
+        {
+            try { ishod.Sds = SdsProvera.Proveri(ishod.Provera, pravila, Sds, MailDosijea, PoslednjaPosiljka?.Id, ishod.Engleski); }
+            catch (Exception ex) { ishod.Sds = null; log?.Upozorenje("  SDS nije proveren: " + ex.GetType().Name + " " + ex.Message + Environment.NewLine + ex.StackTrace); }
+        }
+
+        internal static bool ListPraznihKola(CimList c)
         {
             var nhm = (c.R24?.Tekst ?? "") + " " + string.Join(" ", (c.R24?.Stavke ?? new List<SifraTekst>()).Select(x => x.Sifra));
             if (System.Text.RegularExpressions.Regex.IsMatch(nhm, @"(?<!\d)992[12]")) return true;
@@ -532,6 +545,8 @@ namespace Saobracaj.Agent.CimProvera
 
         /// <summary>v2.8.4 (8): dosije pošiljaka (stanje\posiljke.json) i podaci o mailu; null = bez dosijea.</summary>
         public Dosije Dosije;
+        /// <summary>v3.8.4 (B): RID vozovi i njihovi SDS-ovi (stanje\sds.json); null = bez istorije.</summary>
+        public SdsStanje Sds;
         public MailZaDosije MailDosijea;
         /// <summary>Pošiljka sa kojom je poslednji mail povezan (null = nova pošiljka) i razlog veze.</summary>
         public Dosije.Posiljka PoslednjaPosiljka;
@@ -654,6 +669,7 @@ namespace Saobracaj.Agent.CimProvera
                             ? "spisak tovarnih jedinica" : "spisak kola";
                     case TipDokumenta.SastavVoza: return "izveštaj o sastavu voza (ne proverava se)";
                     case TipDokumenta.Cmr: return "CMR – drumski tovarni list (ne proverava se, bez posla)";
+                    case TipDokumenta.Sds: return d.Opis;
                     case TipDokumenta.ZahtevOm: return "zahtev za OM broj (nije spisak kola, ne proverava se)";
                     case TipDokumenta.Uputstvo: return "uputstvo za prevoz (ne proverava se, bez posla)";
                     case TipDokumenta.SpisakJedinica: return "spisak tovarnih jedinica";

@@ -357,6 +357,8 @@ namespace Saobracaj.Agent.CimProvera
                         if (prijavljeno && rr != null) ponavljanja.ZapamtiListove(rr, oznaka, DateTime.Now);
                         ponavljanja.Sacuvaj();
                         obrada.ZapamtiUDosije(rr);
+                        // v3.8.4 (B7): isti zahtev za SDS ide jednom – beleži se samo kada je izveštaj zaista otišao pošiljaocu
+                        if (rr != null) Pravila.SdsProvera.Zapamti(obrada.Sds, rez.Ishod?.Sds, oznaka, prijavljeno && Izvestaj.RazlogInternog(rr, pravila) == null);
                     }
                     catch (Exception ex) { log.Upozorenje("  UID " + uid.Id + ": " + Ponavljanja.Ime + " nije upisan: " + ex.Message); }
                     // v2.9.0: upis u privremene tabele – posle provere i izveštaja; greška ne menja ni jedno ni drugo (v3.3.5: upis je na početku)
@@ -375,6 +377,8 @@ namespace Saobracaj.Agent.CimProvera
                     // v2.9.2 (3.3): mail bez novog izveštaja (isti tovarni list, nova verzija spiska) koji je ažurirao posao – u režimu Test
                     // kratka interna poruka šta je ažurirano (pošiljaocu ništa)
                     // v3.0 (0a.1): INTERNO napomena upisa („spisak (28 kola) ≠ tovarni list (30 kola) – proveriti“) ide i uz poslat izveštaj
+                    // v3.8.4 (B7): SDS u mailu bez tovarnog lista – samo INTERNO („SDS kompletan: 2 od 2“)
+                    if (iu != null && rez.Ishod?.Sds != null) foreach (var t in rez.Ishod.Sds.Interno) if (!iu.Interno.Contains(t)) iu.Interno.Add(t);
                     if (iu != null && ((!prijavljeno && iu.Promene.Count > 0) || iu.Interno.Count > 0)) PosaljiInternoAzurirano(m, iu);
                 }
                 var istiPrilog = ponavljanja.IstiPrilozi(prilozi);
@@ -407,6 +411,7 @@ namespace Saobracaj.Agent.CimProvera
                 Citanje.Ocr.TrenutnaPoruka = "UID " + uid.Id;   // v3.5.0 (D3.3): poreklo strane u kešu OCR-a
                 // v2.8.4 (8): dosije pošiljke (stanje\posiljke.json): nit, naslov, ključ lista, r8, kola
                 obrada.Dosije = Dosije.Ucitaj(cfg.StanjeFolder);
+                obrada.Sds = Pravila.SdsStanje.Ucitaj(cfg.StanjeFolder);
                 obrada.MailDosijea = new MailZaDosije
                 {
                     Oznaka = oznaka, MessageId = m.MessageId ?? "", Naslov = m.Subject ?? "", Posiljalac = od, Vreme = datum, Telo = TeloMaila(m),
@@ -646,7 +651,7 @@ namespace Saobracaj.Agent.CimProvera
                 + @"|kontrolna cifra UIC|nije broj kola|≠ stavki|invarijanta|razlikuju za više od 0,5 %|CIT 23 nepotpun|nepotpun spisak|nedostaju na spisku|čeka CIT 23|Ukupno na spisku ne odgovara"
                 // v3.3.8 (W5, W1, B1, B2): teretnica bez posla (odluka 1.12. – uvek uz INTERNO), prilog nije sačuvan u folder posla, instrukcija za CIM,
                 // partner po najbližem nazivu, početna teretnica nije upisana
-                + @"|spisak bez posla|upisan bez posla|nije u folderu posla|nije dostupan|Instrukcija za CIM|najbližem nazivu|početna teretnica iz r18/r21 nije upisana|zamenio je početnu teretnicu");
+                + @"|spisak bez posla|upisan bez posla|nije u folderu posla|nije dostupan|Instrukcija za CIM|najbližem nazivu|početna teretnica iz r18/r21 nije upisana|zamenio je početnu teretnicu|^SDS (?!nedostaje)");
 
         /// <summary>v3.3.0 (J1): nov posao bez izmena i bez bitnog INTERNO („0 izmena“) – interni mail „Ažuriran posao“ se ne šalje.</summary>
         /// v3.3.9 (B4): i izmenjen posao bez ijedne upisane izmene („Ažuriran posao (0 izmena)“) – šalje se samo uz izmenu ili bitno INTERNO.

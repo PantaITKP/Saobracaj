@@ -495,6 +495,8 @@ namespace Saobracaj.Agent.CimProvera.Model
         public const string Uputstvo = "uputstvo_za_prevoz";
         /// <summary>v3.8.4 (A2, N113): zahtev za OM broj / odgovor na zahtev (IŽS, opasna roba) – po sadržaju; nikad CIT 23, u bazi OSTALO.</summary>
         public const string ZahtevOm = "zahtev_om";
+        /// <summary>v3.8.4 (B1): bezbednosni list (Safety Data Sheet) – naslov i struktura od 16 odeljaka; u bazi OSTALO.</summary>
+        public const string Sds = "sds";
         public const string Ostalo = "ostalo";
 
         public static readonly string[] Sve =
@@ -541,6 +543,8 @@ namespace Saobracaj.Agent.CimProvera.Model
         [Interni] public Prilozi.PlanNedelje Plan { get; set; }
         /// <summary>v3.8.4 (A2): podaci obrasca za OM broj.</summary>
         [Interni] public Prilozi.ObrazacOm Om { get; set; }
+        /// <summary>v3.8.4 (B2): podaci bezbednosnog lista.</summary>
+        [Interni] public Citanje.SdsPodaci Sds { get; set; }
         /// <summary>Za cit7: pročitan naknadni zahtev (v2.8.1).</summary>
         [Interni] public Cit7Zahtev Cit7 { get; set; }
     }

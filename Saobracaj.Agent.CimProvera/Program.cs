@@ -893,6 +893,7 @@ UPDATE planiranje.tmpDokument SET JobID = NULL, TeretnicaID = NULL; DELETE FROM 
                 if (stanjePon != null)
                 {
                     obrada.Dosije = Dosije.Ucitaj(stanjePon);
+                    obrada.Sds = SdsStanje.Ucitaj(stanjePon);
                     obrada.MailDosijea = new MailZaDosije
                     {
                         Oznaka = oznakaPon, MessageId = ulazniMail?.MessageId ?? "", Naslov = naslovMaila ?? ime, Posiljalac = posiljalac ?? "", Vreme = datum,
@@ -912,6 +913,7 @@ UPDATE planiranje.tmpDokument SET JobID = NULL, TeretnicaID = NULL; DELETE FROM 
                     if (izlaz != null) { Directory.CreateDirectory(izlaz); File.WriteAllText(Path.Combine(izlaz, ime + ".txt"), t, Encoding.UTF8); }
                     ponavljanja.ZapamtiPriloge(prilozi, oznakaPon, "isti tovarni list kao " + istiL.Oznaka, datum); ponavljanja.Sacuvaj();
                     obrada.ZapamtiUDosije(rPuni);
+                    SdsProvera.Zapamti(obrada.Sds, ishod.Sds, oznakaPon, false);
                     Upisi(rPuni);
                     continue;
                 }
@@ -921,6 +923,7 @@ UPDATE planiranje.tmpDokument SET JobID = NULL, TeretnicaID = NULL; DELETE FROM 
                     ponavljanja.ZapamtiPriloge(prilozi, oznakaPon, bez ? (ishod.NisuProcitani.Count + ishod.Neprepoznati.Count + ishod.NisaPouzdanost.Count > 0 ? "prilozi nisu pročitani – interna ručna provera" : "nema CIM/CUV – bez odgovora") : "izveštaj poslat", datum);
                     if (!bez) ponavljanja.ZapamtiListove(rPuni, oznakaPon, datum);
                     obrada.ZapamtiUDosije(rPuni);
+                    SdsProvera.Zapamti(obrada.Sds, ishod.Sds, oznakaPon, rPuni.ImaTovarniList && Izvestaj.RazlogInternog(rPuni, pravila) == null);
                     ponavljanja.Sacuvaj();
                 }
                 // v2.8: isto kao u radu nad sandučetom – interni izveštaj (KP tovarni list / ručna provera) ili izveštaj za pošiljaoca bez nalaza „samo interno“

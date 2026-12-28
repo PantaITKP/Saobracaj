@@ -117,7 +117,8 @@ namespace Saobracaj.Agent.CimProvera
                 var napomene = Izvestaj.RedoviNapomena(r, p, en);
                 var redovi = ispravke.Select((x, i) => new Stavka { Red = x, Greska = true, Broj = x.Broj > 0 ? x.Broj : i + 1 })
                     .Concat(napomene.Select((x, i) => new Stavka { Red = x, Greska = false, Broj = x.Broj > 0 ? x.Broj : i + 1 }))
-                    .Where(x => !x.Red.N.SamoInterno).ToList();
+                    .Where(x => !x.Red.N.SamoInterno && x.Red.N.Pravilo != SdsProvera.Pravilo).ToList();   // v3.8.4 (B7): SDS nije rubrika lista
+                if (redovi.Count == 0) { rez.Razlog = "bez_nalaza"; return rez; }
 
                 var strane = new List<Bitmap>();
                 try

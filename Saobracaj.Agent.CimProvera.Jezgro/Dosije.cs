@@ -347,7 +347,7 @@ namespace Saobracaj.Agent.CimProvera
                         Kljuc = k, Otisak = Ponavljanja.Otisak(l.Cim), Oznaka = mail.Oznaka, Vreme = mail.Vreme,
                         Digitalni = l.Dokument?.Izvor != "ocr",
                         // v2.8.4: samo greške – napomene (ISO šifra zemlje i sl.) ne ulaze u „ispravljeno / ostalo neispravljeno“
-                        Nalazi = l.Nalazi.Where(n => n.Tezina == Tezina.Greska && !n.SamoInterno).Select(n => n.Pravilo + "|" + n.Rubrika).Distinct().ToList(),
+                        Nalazi = l.Nalazi.Where(n => n.Tezina == Tezina.Greska && !n.SamoInterno && n.Pravilo != SdsProvera.Pravilo).Select(n => n.Pravilo + "|" + n.Rubrika).Distinct().ToList(),
                         R62 = R62Cifre(l.Cim), Posiljalac = N(l.Cim.R1?.Naziv), Primalac = N(l.Cim.R4?.Naziv),
                         Otpravna = N(Motor.RubrikaLista(l.Cim, "16")?.Tekst), Uputna = N(Motor.RubrikaLista(l.Cim, "10")?.Tekst),
                         BrojKola = KolaLista(l.Cim).Count, Kola = KolaLista(l.Cim), Datum29 = l.Cim.R29?.Datum ?? "",

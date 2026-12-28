@@ -68,6 +68,19 @@ namespace Saobracaj.Agent.CimProvera.Tests
         }
 
         [TestMethod]
+        public void K17_tara_iz_r18()   // 8750 (UID 4466, TCDD obrazac): „T 0 TON“ u r25, tara u r18
+        {
+            CimList L(string r18, string r25) => new CimList { Obrazac = "CIM", R18 = new ListaRubrika { Status = StatusRubrike.Popunjeno, Tekst = r18, Pouzdanost = 1 }, R25 = CimParser.MasaIzTeksta(r25, 1) };
+            var m = PosaoIzDokumenata.Mase(L("31755379258-9\n24700.00 KG 65300.00 KG 4", "N 59,930 TON\nT 0 TON\nB 59,930 TON"));
+            Assert.AreEqual((24700d, 59930d, 84630d), (m.tara.Value, m.neto.Value, m.bruto.Value), m.opis);
+            Assert.AreEqual(25000d, PosaoIzDokumenata.TaraIzR18(L("31755379456-9\n25000.00 KG\n65500.00 KG\n4", "")));
+            Assert.IsNull(PosaoIzDokumenata.TaraIzR18(L("31753547611-1", "")), "samo broj kola");
+            Assert.IsNull(PosaoIzDokumenata.TaraIzR18(L("31755379258-9\n24700.00 KG 35300.00 KG 4", "")), "zbir ne odgovara osovinama");
+            Assert.IsNull(PosaoIzDokumenata.TaraIzR18(L("31755379258-9 24700.00 KG 65300.00 KG 4\n31755379456-9", "")), "druga kola bez tare");
+            Assert.IsNull(PosaoIzDokumenata.Mase(L("31753547611-1", "N 4,320 TON\nT 0 TON\nB 4,320 TON")).tara);
+        }
+
+        [TestMethod]
         public void A3_losiji_spisak_samo_dopunjuje()
         {
             List<KolaNaSpisku> L(double? tara, double? neto, bool prazna = false) => Enumerable.Range(1, 5).Select(i => new KolaNaSpisku { Broj = Kolo(i), TaraKg = tara, NetoKg = neto, Prazna = prazna }).ToList();
