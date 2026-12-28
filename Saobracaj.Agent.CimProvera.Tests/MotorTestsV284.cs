@@ -147,7 +147,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
             {
                 Assert.IsTrue(d.Popunjava == "pošiljalac" || d.Popunjava == "prevoznik", d.Id + ": " + d.Popunjava);
                 var osnov = (string)d.Json["popunjava_basis"] ?? "";
-                Assert.IsTrue(osnov.StartsWith("GLV-CIM") || osnov.StartsWith(OdlukaKp), d.Id + ": " + osnov);
+                Assert.IsTrue(osnov.StartsWith("GLV-CIM") || osnov.StartsWith(OdlukaKp) || osnov.StartsWith("odluka korisnika 2026-12-28"), d.Id + ": " + osnov);
             }
             foreach (var id in new[] { "R57", "R57-DEONICA", "REC4", "KP57", "KP5", "R58A", "KP2" })
             {

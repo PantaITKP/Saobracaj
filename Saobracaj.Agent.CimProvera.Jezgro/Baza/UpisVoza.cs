@@ -701,6 +701,29 @@ namespace Saobracaj.Agent.CimProvera.Baza
             return NhmGrupeZaKola(gr, kolaSpiska, id => sif.Nhm.FirstOrDefault(z => z.Id == id)?.Kod8);
         }
 
+        /// <summary>
+        /// v3.8.4 (C9, N109, UID 5187: kola 10–14 iz otpravljanja 186701, NHM 2711, dobila NHM 2901 prvog lista): NHM po kolima iz lista na kome su ta kola, kada
+        /// listovi iste grupe imaju različitu robu; kola na više listova ili list bez NHM-a – ostaje NHM grupe. Čista funkcija.
+        /// </summary>
+        internal static Dictionary<string, string> NhmPoKolima(List<List<ZapisTl>> gr, IEnumerable<string> kolaSpiska, Func<int, string> kod8)
+        {
+            var rez = new Dictionary<string, string>();
+            var kola = new HashSet<string>((kolaSpiska ?? Enumerable.Empty<string>()).Select(BrojKolaUic.Cifre).Where(x => x.Length == 12));
+            var g = gr.OrderByDescending(x => x.SelectMany(z => z.Kola).Select(BrojKolaUic.Cifre).Distinct().Count(kola.Contains)).FirstOrDefault();
+            if (g == null || kola.Count == 0) return rez;
+            string Nhm(ZapisTl z) => Poklapanje.Nhm4(z.NhmId.HasValue && kod8(z.NhmId.Value) is string k && k.Length > 0 ? k : z.Nhm4 ?? "");
+            var puni = g.Where(z => !z.Prazna && Nhm(z).Length == 4).ToList();
+            if (puni.Select(Nhm).Distinct().Count() < 2) return rez;
+            foreach (var b in kola)
+            {
+                var n = puni.Where(z => z.Kola.Any(x => BrojKolaUic.Cifre(x) == b)).Select(Nhm).Distinct().ToList();
+                if (n.Count == 1) rez[b] = n[0];
+            }
+            return rez;
+        }
+
+        private Dictionary<string, string> NhmPoKolima(int jobId, IEnumerable<string> kola) => NhmPoKolima(Grupe(ZapisiTl(jobId).Values), kola, id => sif.Nhm.FirstOrDefault(z => z.Id == id)?.Kod8);
+
         internal static string NhmGrupeZaKola(List<List<ZapisTl>> gr, IEnumerable<string> kolaSpiska, Func<int, string> kod8)
         {
             string NhmGrupe(List<ZapisTl> g)
@@ -3191,6 +3214,9 @@ WHERE t.ID IN (@a, @b) AND d.TipDokumenta IN ('cim', 'cuv', 'kopija_lista')", "@
             var s = new SpisakKola();
             var smerSp = SmerSpiska(izvorni);   // v3.8.2 (B16)
             var odlazakIzStanice2 = OdlazakIzStanice2(jobId, izvorni);   // v3.8.3 (B10)
+            // v3.8.4 (C5, UID 5569 → 6311: CIM Koper – Zemun, CUV Zemun – Ljubljana i CIT 23 Koper – Zemun u istom mailu; spisak dolaska upisan u grupu 2): mail sa
+            // listovima oba smera nema „grupu maila“ – važi smer sa samog spiska
+            var obaSmera = smerSp > 0 && smerMaila.TryGetValue(jobId, out var smO) && smO == 0;
             if (odlazakIzStanice2) smerSp = 2;
             var izvorDuzine = Skalar("SELECT Rubrika FROM planiranje.tmpJobsPolje WHERE TeretnicaID = @t AND Kolona = 'Duzina'", "@t", tid) as string == "istorija" ? "istorija" : "spisak";
             List<KolaNaSpisku> Stavke(int t)
@@ -3229,7 +3255,7 @@ WHERE t.ID IN (@a, @b) AND d.TipDokumenta IN ('cim', 'cuv', 'kopija_lista')", "@
                 // v3.2.4 (I, 1692 005NISBAR26: dva aktivna spiska istih 18 kola): isti skup kola u istoj grupi je nova verzija istog spiska i kada je
                 // roba (NHM) na jednom spisku pročitana drugačije ili je nema – stari spisak se označava kao zamenjen
                 // v3.3.4 (B5, 2603/2604): nova teretnica još nema grupu – kada je grupa listova ovog maila poznata, ona važi (spisak odlaska istih kola ne zamenjuje spisak dolaska)
-                var gMaila = odlazakIzStanice2 ? 2 : grupaDokumenata.TryGetValue(jobId, out var gmz) && gmz > 0 ? gmz : smerSp;
+                var gMaila = odlazakIzStanice2 ? 2 : obaSmera ? smerSp : grupaDokumenata.TryGetValue(jobId, out var gmz) && gmz > 0 ? gmz : smerSp;
                 var istaGrupaTeretnice = Skalar("SELECT CASE WHEN ISNULL(a.Grupa, @gm) = ISNULL(b.Grupa, 0) OR (ISNULL(a.Grupa, @gm) = 0) OR b.Grupa IS NULL THEN 1 ELSE 0 END FROM planiranje.tmpTeretnica a, planiranje.tmpTeretnica b WHERE a.ID = @a AND b.ID = @b", "@a", tid, "@b", t, "@gm", gMaila) is int ig && ig == 1;
                 // (krug J, Zmajevo 1710: ista 27 kola dolaze natovarena – soja, grupa 1 – i vraćaju se prazna – CIT 23, grupa 2): spisak praznih i spisak
                 // natovarenih kola nisu verzije istog spiska – pravilo važi samo kada su oba natovarena ili oba prazna
@@ -3333,7 +3359,7 @@ WHERE t.ID IN (@a, @b) AND d.TipDokumenta IN ('cim', 'cuv', 'kopija_lista')", "@
             if (odlazakIzStanice2) grupa = 2;
             else if (samoGrupa1) grupa = 1;
             // v3.8.2 (B16): smer sa samog spiska (otpravna / uputna) ima prednost nad preklapanjem kola – odlazak istih kola nije dolazak
-            else if (smerSp > 0 && ranija == 0 && !grupaDokumenata.ContainsKey(jobId) && gr[0].All(z => z.VrstaLista != "TRANZIT" && z.VrstaLista != "DOMACI")) grupa = smerSp;
+            else if (smerSp > 0 && ranija == 0 && (obaSmera || !grupaDokumenata.ContainsKey(jobId)) && gr[0].All(z => z.VrstaLista != "TRANZIT" && z.VrstaLista != "DOMACI")) grupa = smerSp;
             else if (prazanSpisak && g1Pun) grupa = 2;
             else if (punSpisak && g1Prazan) grupa = 2;
             // v3.3.4 (B5): ista kola u obe grupe (dolazak i odlazak istih kola, 2603/2604) – grupa voza ovog maila odlučuje

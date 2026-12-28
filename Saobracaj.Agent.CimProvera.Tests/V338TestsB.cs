@@ -284,7 +284,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.IsTrue(Prilozi.ExcelCitac.InstrukcijaZaCim("Instrukcije za CIM"));
             Assert.IsFalse(Prilozi.ExcelCitac.InstrukcijaZaCim("CIM Smederevo - Eperjeske KP 3212"));
             Assert.AreEqual(TipDokumenta.Uputstvo, Prilozi.ExcelCitac.TipPoImenu("CIM instukció Smederevo- Eperjeske KP.xlsx"));
-            StringAssert.Contains(Kod("Saobracaj.Agent.CimProvera.Jezgro", "Obrada.cs"), "var tovarni = celije == null || instrukcija ? null : lc?.TovarniIzTabele(");
+            StringAssert.Contains(Kod("Saobracaj.Agent.CimProvera.Jezgro", "Obrada.cs"), "var tovarni = celije == null || instrukcija || om != null ? null : lc?.TovarniIzTabele(");
         }
         [TestMethod]
         public void R_L363_kljuc_po_referenci_nije_isti_list_voz_7_nije_nova_verzija_voza_06_UID_2863()

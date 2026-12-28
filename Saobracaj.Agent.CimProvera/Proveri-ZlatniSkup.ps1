@@ -54,6 +54,8 @@ $poslovi = @((Get-Content $posloviF -Raw -Encoding UTF8 | ConvertFrom-Json))
 $dokumenti = @(); $dogadjaji = @()
 if ($poslovi.Count -eq 1 -and $poslovi[0].poslovi) { $dokumenti = @($poslovi[0].dokumenti); $dogadjaji = @($poslovi[0].dogadjaji); $poslovi = @($poslovi[0].poslovi) }
 $cfg = Get-Content $ocekivanoF -Raw -Encoding UTF8 | ConvertFrom-Json
+$stanja = @(); $sf0 = Join-Path $izlaz 'stanje_po_mailu.jsonl'
+if (Test-Path $sf0) { $stanja = @(Get-Content $sf0 -Encoding UTF8 | Where-Object { $_ } | ForEach-Object { $_ | ConvertFrom-Json }) }
 # v3.3.3 (I): rezultati provere po mailu (nalazi, pecat) iz <izlaz>\_Analiza\<verzija>\rezultati.jsonl
 $rezultati = @(Get-ChildItem (Join-Path $izlaz '_Analiza') -Recurse -Filter rezultati.jsonl -ErrorAction SilentlyContinue | ForEach-Object { Get-Content $_.FullName -Encoding UTF8 } | Where-Object { $_.Trim().Length -gt 0 } | ForEach-Object { $_ | ConvertFrom-Json })
 
@@ -89,6 +91,22 @@ foreach ($s in $stavke) {
         $st = if (($d.Count -gt 0) -ne [bool]$s.nema -and ($null -eq $ids -or $ids.Count -gt 0)) { 'OK' } else { 'PALO' }
         if ($st -eq 'PALO') { $palo++ }
         $rez += [pscustomobject]@{ Stavka = $s.naziv; Polje = "dogadjaj $(($s.dogadjaj.PSObject.Properties | ForEach-Object { $_.Name + '=' + $_.Value }) -join ', ')"; Ocekivano = $(if ($s.nema) { 'nema' } else { 'postoji' }); Dobijeno = "$($d.Count)"; Ishod = $st; Status = $s.status }
+        continue
+    }
+    # v3.8.4 (A4): "posle": "UID_5318", "trazi": { "KljucPosiljke": "..." }, "grupa": 1, "stanje": { "teretnica": 1, "kola": 24, "tara": 773.4 } -
+    #   aktivne teretnice te grupe odmah posle tog maila (stanje_po_mailu.jsonl), ne samo na kraju niza
+    if ($s.posle) {
+        $zadnje = $null; $stigao = $false
+        foreach ($m in $stanja) {
+            foreach ($g in @($m.grupe)) { if ($g.kljuc -eq $s.trazi.KljucPosiljke -and [int]$g.grupa -eq [int]$s.grupa) { $zadnje = $g } }
+            if ($m.mail -like "*$($s.posle)*") { $stigao = $true; break }
+        }
+        foreach ($o in $s.stanje.PSObject.Properties) {
+            $d = if ($stigao -and $zadnje) { Vrednost $zadnje $o.Name } else { $null }
+            $st = if (Jednako $d $o.Value) { 'OK' } else { 'PALO' }
+            if ($st -eq 'PALO') { $palo++ }
+            $rez += [pscustomobject]@{ Stavka = $s.naziv; Polje = "posle $($s.posle), grupa $($s.grupa): $($o.Name)"; Ocekivano = $o.Value; Dobijeno = $(if ($stigao) { $d } else { 'mail nije obradjen' }); Ishod = $st; Status = $s.status }
+        }
         continue
     }
     $nadjeni = @($poslovi | Where-Object { $p = $_; $ok = $true; foreach ($t in $s.trazi.PSObject.Properties) { if (-not (Jednako (Vrednost $p $t.Name) $t.Value)) { $ok = $false } }; $ok })

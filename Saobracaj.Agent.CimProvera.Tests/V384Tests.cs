@@ -448,6 +448,40 @@ namespace Saobracaj.Agent.CimProvera.Tests
         }
 
         [TestMethod]
+        public void C5_cit13_i_cit24_nisu_tovarni_list()   // N130, UID 5569
+        {
+            StringAssert.StartsWith(LokalniCitac.PrateciObrazacCit("Working sheet - Fiche 02-04 Authorisation to escort - Légitimation pour convoyeur CIT 13"), "CIT 13");
+            StringAssert.StartsWith(LokalniCitac.PrateciObrazacCit("Proof of Delivery No01 - Attestation de livraison N° 01 CIT 24"), "CIT 24");
+            Assert.IsNull(LokalniCitac.PrateciObrazacCit("CIM Consignment Note – CIT 13 - technical escort, CIT 24 - Proof of delivery"), "prilozi u r9 lista nisu naslov");
+            Assert.IsNull(LokalniCitac.PrateciObrazacCit(null));
+        }
+
+        [TestMethod]
+        public void C9_dan_u_nedelji()   // N107, UID 5133: mail od petka 25.12.
+        {
+            var mail = new DateTimeOffset(2026, 12, 25, 8, 53, 0, TimeSpan.FromHours(1));
+            var (v, t) = Saobracaj.Agent.CimProvera.Radionica.IzvlacenjeDogadjaja.Vreme("The empty wagons will arrive on Sunday at 14:00h to Gevgelia.", mail, "CET");
+            Assert.AreEqual(new DateTime(2026, 12, 27, 14, 0, 0), v.Value.DateTime, t); StringAssert.Contains(t, "Sunday");
+            Assert.AreEqual(new DateTime(2026, 12, 28, 6, 0, 0), Saobracaj.Agent.CimProvera.Radionica.IzvlacenjeDogadjaja.Vreme("Voz stiže u ponedeljak u 06:00", mail, "CET").vreme.Value.DateTime);
+            Assert.AreEqual(new DateTime(2026, 12, 28, 6, 0, 0), Saobracaj.Agent.CimProvera.Radionica.IzvlacenjeDogadjaja.Vreme("arrival Sunday 28.12. 06:00", mail, "CET").vreme.Value.DateTime, "izričit datum ima prednost");
+            Assert.IsNull(Saobracaj.Agent.CimProvera.Radionica.IzvlacenjeDogadjaja.DanUNedelji("Saturday or Sunday", mail.DateTime));
+            Assert.IsNull(Saobracaj.Agent.CimProvera.Radionica.IzvlacenjeDogadjaja.DanUNedelji("tokom ove nedelje", mail.DateTime));
+            Assert.IsNull(Saobracaj.Agent.CimProvera.Radionica.IzvlacenjeDogadjaja.DanUNedelji("last Friday", mail.DateTime));
+        }
+
+        [TestMethod]
+        public void C9_NHM_po_listu_na_kome_su_kola()   // N109, UID 5187
+        {
+            ZapisTl Z(string nhm, params string[] k) => new ZapisTl { Nhm4 = nhm, BrojKola = k.Length, Kola = k.ToList() };
+            string a = "335593053887", b = "335593053937", c = "335593053747";
+            var r = UpisUBazu.NhmPoKolima(new List<List<ZapisTl>> { new List<ZapisTl> { Z("2901", a, c), Z("2711", b) }, new List<ZapisTl>() }, new[] { a, b, c }, _ => null);
+            Assert.AreEqual("2901", r[a]); Assert.AreEqual("2711", r[b]);
+            Assert.AreEqual(0, UpisUBazu.NhmPoKolima(new List<List<ZapisTl>> { new List<ZapisTl> { Z("2901", a), Z("2901", b) } }, new[] { a, b }, _ => null).Count, "ista roba – ostaje NHM grupe");
+            var st = UpisUBazu.Stavke(new SpisakKola { Kola = { new KolaNaSpisku { Broj = a, TaraKg = 24000, NetoKg = 50000 }, new KolaNaSpisku { Broj = b, TaraKg = 24000, NetoKg = 50000 } } }, "2901", r);
+            CollectionAssert.AreEqual(new[] { "2901", "2711" }, st.Select(x => x.Vrnp).ToList());
+        }
+
+        [TestMethod]
         public void C7_oznaka_satla_nosi_pravac()   // UID 5290 „Announcement SAD - HER 96“
         {
             var nit = UpisUBazu.NaslovNiti("Announcement SAD - HER 96"); var o = CekajuciDogadjajiNiti.OznakeNiti(nit).FirstOrDefault();

@@ -298,7 +298,8 @@ namespace Saobracaj.Agent.CimProvera.Tests
             StringAssert.Contains(List(i).R7.Tekst, "Frachtzahler"); StringAssert.Contains(Tekst(List(i).R13), "KP UIC 3212");
             Assert.IsFalse(i.Provera.Listovi[0].KpRezim, "ugovorni prevoznik je RCH (2155), ne KP");
             // v2.7: platilac za SRB je naveden (Frachtzahler fuer SRB: VTG Rail Logistics Austria) – bez grešaka
-            Assert.AreEqual(0, i.Provera.BrojGresaka, Opis(i));
+            // v3.8.4 (B, odluka 28.12.): jedina greška je bezbednosni list koji nije priložen (RID roba iz r21)
+            Assert.IsTrue(i.Provera.BrojGresaka == 1 && Opis(i).Contains("SDS-NEDOSTAJE"), Opis(i));
             Ocekuje(i, Tezina.Info, "7", "KP7-INFO", "VTG Rail Logistics Austria");
             // upozorenja
             Ocekuje(i, Tezina.Upozorenje, "21", "R21-MRN99", "26HU4110004THDTAK8", primer: "26HU4110004THDTAK8");

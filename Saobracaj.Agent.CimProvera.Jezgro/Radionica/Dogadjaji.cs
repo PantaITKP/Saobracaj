@@ -1031,6 +1031,24 @@ namespace Saobracaj.Agent.CimProvera.Radionica
             ("night", 23), ("noću", 23), ("nacht", 23), ("éjjel", 23), ("noaptea", 23), ("нощта", 23), ("gece", 23),
         };
 
+        /// <summary>v3.8.4 (C9, N107): dan u nedelji uz predlog („on Sunday“, „u nedelju“, „am Sonntag“) – puni nazivi; „nedelja“ kao „sedmica“ (ove nedelje, 52. nedelja) se ne uzima.</summary>
+        private static readonly (string rx, DayOfWeek dan)[] DaniUNedelji =
+        {
+            ("monday|ponedeljak|ponedjeljak|montag|hétfőn?|luni|понеделник|pazartesi", DayOfWeek.Monday), ("tuesday|utorak|dienstag|kedden|marți|marti|вторник|salı", DayOfWeek.Tuesday),
+            ("wednesday|sredu|srijedu|mittwoch|szerdán|miercuri|сряда|çarşamba", DayOfWeek.Wednesday), ("thursday|četvrtak|cetvrtak|donnerstag|csütörtökön|четвъртък|perşembe", DayOfWeek.Thursday),
+            ("friday|petak|freitag|pénteken|vineri|петък", DayOfWeek.Friday), ("saturday|subotu|samstag|sonnabend|szombaton|sâmbătă|sambata|събота", DayOfWeek.Saturday),
+            ("sunday|nedelju|nedjelju|sonntag|vasárnap|duminică|duminica|неделя", DayOfWeek.Sunday),
+        };
+
+        /// <summary>v3.8.4 (C9, N107, UID 5133 „will arrive on Sunday at 14:00h“, mail od petka 25.12.): prvi takav dan od dana maila (isti dan = danas). Čista funkcija; null bez dana.</summary>
+        internal static (DateTime datum, string rec)? DanUNedelji(string t, DateTime datumMaila)
+        {
+            if (Regex.IsMatch(t ?? "", @"(?i)\b(?:last|past|prošl\w+|prosl\w+|letzte\w*|until|till|do)\s+(?:" + string.Join("|", DaniUNedelji.Select(x => x.rx)) + @")\b")) return null;
+            var nadjeni = DaniUNedelji.Select(x => (x.dan, m: Regex.Match(t ?? "", @"(?i)(?<!\p{L})(?:" + x.rx + @")(?!\p{L})"))).Where(x => x.m.Success).ToList();
+            if (nadjeni.Count != 1) return null;   // „Saturday or Sunday“ – nije određeno
+            return (datumMaila.Date.AddDays(((int)nadjeni[0].dan - (int)datumMaila.DayOfWeek + 7) % 7), nadjeni[0].m.Value);
+        }
+
         /// <summary>
         /// Vreme iz rečenice: „17.11.2026 12:00“, „17.11. 12:00“, „2026-11-17 12:00“, „16.11 12.00“, „12:00h“, „12h“, „18/morning“,
         /// relativno („sutra ujutru“, „tomorrow 10:00“, „in 2 hours“, „za 3 sata“). Godina i mesec iz datuma maila kada nisu navedeni.
@@ -1132,6 +1150,7 @@ namespace Saobracaj.Agent.CimProvera.Radionica
             if (sat == null && deo.rec != null) { sat = deo.sat; minut = 0; if (!delovi.Any(x => x.IndexOf(deo.rec, StringComparison.OrdinalIgnoreCase) >= 0)) delovi.Add(deo.rec); }
             var rel = Relativni.FirstOrDefault(x => Regex.IsMatch(t, @"(?<!\p{L})" + Regex.Escape(x.rec) + @"(?!\p{L})", RegexOptions.IgnoreCase));
             if (dan == null && rel.rec != null) { var d3 = baza.Date.AddDays(rel.dana); dan = d3.Day; mesec = d3.Month; godina = d3.Year; delovi.Insert(0, rel.rec); }
+            if (dan == null && DanUNedelji(t, baza) is var dun && dun.HasValue) { dan = dun.Value.datum.Day; mesec = dun.Value.datum.Month; godina = dun.Value.datum.Year; delovi.Insert(0, dun.Value.rec); }
             var za = Regex.Match(t, @"(?i)\b(?:in|za|nach|în|след|sonra)\s+(\d{1,2})\s*(h|sat[ai]?|hours?|Stunden?|óra|ore|часа|saat)\b");
             if (dan == null && sat == null && za.Success) { var x = baza.AddHours(int.Parse(za.Groups[1].Value)); dan = x.Day; mesec = x.Month; godina = x.Year; sat = x.Hour; minut = x.Minute; delovi.Add(za.Value); }
             if (dan == null && sat == null) return (null, "");

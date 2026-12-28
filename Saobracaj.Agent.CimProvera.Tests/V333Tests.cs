@@ -88,8 +88,15 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.AreSame(excel, g[0]);
             var s = UpisUBazu.Spoji(g);
             CollectionAssert.AreEqual(new[] { "335593053887", "335593053937", "335593053747" }, s.Kola.Select(k => k.Broj).ToList(), "redosled iz Excela, broj iz CIT 23");
-            // Excel sam (UID 1557): broj se ne upisuje, ali mesto i mase ostaju zapisani za kasniji izvor (UID 1726)
-            var sam = UpisUBazu.Spoji(new List<Dokument> { Spisak("alro slatina iskaz 6.xlsx", "excel", ("335593053887", 26900, 53000), ("335593053977", 26800, 53000), ("335593053747", 26700, 52900)) });
+            // v3.8.4 (K15, odluka 28.12.): Excel sam (UID 1557) – broj se upisuje kako piše uz INTERNO; kasniji izvor (UID 1726) ga ispravlja, bez duplog reda
+            var kakoPise = UpisUBazu.Spoji(new List<Dokument> { Spisak("alro slatina iskaz 6.xlsx", "excel", ("335593053887", 26900, 53000), ("335593053977", 26800, 53000), ("335593053747", 26700, 52900)) });
+            Assert.AreEqual(3, kakoPise.Kola.Count);
+            Assert.IsTrue(kakoPise.KakoPise.Contains("335593053977"));
+            var par = UpisUBazu.IstaKolaPoCifri(new[] { ("335593053887", (decimal?)26.9m), ("335593053977", 26.8m) }, new[] { ("335593053887", (decimal?)26.9m), ("335593053937", 26.8m) });
+            CollectionAssert.AreEqual(new[] { ("335593053977", "335593053937") }, par);
+            Assert.AreEqual(0, UpisUBazu.IstaKolaPoCifri(new[] { ("335593053977", (decimal?)26.8m) }, new[] { ("335593053937", (decimal?)24.1m) }).Count, "druga tara – druga kola");
+            // sa skena (PDF) broj se ne upisuje, ali mesto i mase ostaju zapisani za kasniji izvor
+            var sam = UpisUBazu.Spoji(new List<Dokument> { Spisak("alro slatina iskaz 6.pdf", "ocr", ("335593053887", 26900, 53000), ("335593053977", 26800, 53000), ("335593053747", 26700, 52900)) });
             Assert.AreEqual(2, sam.Kola.Count);
             Assert.AreEqual(1, sam.IzostavljenaKola.Count);
             Assert.AreEqual(2, sam.IzostavljenaKola[0].Rb, "mesto RB 2");

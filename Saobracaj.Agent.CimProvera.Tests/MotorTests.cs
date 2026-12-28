@@ -343,7 +343,8 @@ namespace Saobracaj.Agent.CimProvera.Tests
         [TestMethod]
         public void Svako_implementirano_pravilo_ima_test_pada()
         {
-            var bezTesta = Provere.Sve.Keys.Where(k => !Kvarovi.ContainsKey(k)).ToList();
+            // v3.8.4 (B): SDS-NEDOSTAJE je pravilo na nivou voza (SdsProvera) – testovi pada su u V384SdsTests
+            var bezTesta = Provere.Sve.Keys.Where(k => !Kvarovi.ContainsKey(k) && k != SdsProvera.Pravilo).ToList();
             Assert.AreEqual(0, bezTesta.Count, "Pravila bez testa pada: " + string.Join(", ", bezTesta));
         }
 

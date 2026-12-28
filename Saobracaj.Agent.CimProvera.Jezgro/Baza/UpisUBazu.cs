@@ -1678,6 +1678,26 @@ OUTPUT INSERTED.ID VALUES (@j, @d, @t, @mid, @m, @vr, @vt, @z, @v, @r, @jez, @p"
         internal static bool BrojUpisiv(SpisakKola s, string broj) =>
             BrojKolaUic.KontrolnaIspravna(BrojKolaUic.Cifre(broj)) || (s?.KakoPise != null && s.KakoPise.Contains(BrojKolaUic.Cifre(broj)));
 
+        /// <summary>
+        /// v3.8.4 (K15): parovi (neispravan, ispravan) broj istih kola u dva spiska – najviše dve različite cifre, ista tara (± 100 kg) i uzajamno jedini kandidat. Čista funkcija.
+        /// </summary>
+        internal static List<(string los, string dobar)> IstaKolaPoCifri(IEnumerable<(string broj, decimal? tara)> stare, IEnumerable<(string broj, decimal? tara)> nove)
+        {
+            var s = stare.Where(x => (x.broj ?? "").Length == 12).ToList(); var n = nove.Where(x => (x.broj ?? "").Length == 12).ToList();
+            var parovi = new List<(string los, string dobar)>();
+            void Trazi(List<(string broj, decimal? tara)> a, List<(string broj, decimal? tara)> b)
+            {
+                foreach (var x in a.Where(x => !BrojKolaUic.KontrolnaIspravna(x.broj) && b.All(y => y.broj != x.broj)))
+                {
+                    var k = b.Where(y => BrojKolaUic.KontrolnaIspravna(y.broj) && a.All(z => z.broj != y.broj) && Enumerable.Range(0, 12).Count(i => x.broj[i] != y.broj[i]) <= 2
+                                         && (!(x.tara > 0) || !(y.tara > 0) || Math.Abs(x.tara.Value - y.tara.Value) <= 0.1m)).ToList();
+                    if (k.Count == 1) parovi.Add((x.broj, k[0].broj));
+                }
+            }
+            Trazi(s, n); Trazi(n, s);
+            return parovi.GroupBy(p => p.dobar).Where(g => g.Count() == 1).Select(g => g.First()).ToList();
+        }
+
         /// <summary>v3.8.4 (K15): spisak iz Excela, Word-a ili teksta (ne PDF ni slika – tamo broj može biti pogrešno pročitan).</summary>
         internal static bool TekstualniIzvor(string fajl) => Regex.IsMatch(System.IO.Path.GetExtension(fajl ?? ""), @"(?i)^\.(xlsx?|xlsm|xlsb|csv|ods|docx?|rtf|odt|txt|html?)$");
 
@@ -2946,7 +2966,7 @@ GROUP BY t.ID, t.JobID ORDER BY COUNT(*) DESC, t.ID DESC";
             return uic > 0 ? uic : 0;
         }
 
-        internal static List<StavkaVrednosti> Stavke(SpisakKola s, string nhmPosla)
+        internal static List<StavkaVrednosti> Stavke(SpisakKola s, string nhmPosla, Dictionary<string, string> nhmPoKolima = null)
         {
             var l = new List<StavkaVrednosti>();
             int rb = 0;
@@ -2957,6 +2977,7 @@ GROUP BY t.ID, t.JobID ORDER BY COUNT(*) DESC, t.ID DESC";
                 var nhmSp = k.Nhm.Length > 0 ? k.Nhm : s.NhmZaglavlje;
                 var praznaSp = k.Prazna || nhmSp.StartsWith("9921") || nhmSp.StartsWith("9922");
                 var nhm = Poklapanje.Nhm4(nhmPosla.Length > 0 && !(praznaSp && !nhmPosla.StartsWith("992")) ? nhmPosla : nhmSp.Length > 0 ? nhmSp : praznaSp ? "9922" : nhmPosla);   // v3.3.11 (B3, #151): prazna kola bez NHM-a – 9922, ne NHM natovarenog posla
+                if (!praznaSp && nhmPoKolima != null && nhmPoKolima.TryGetValue(BrojKolaUic.Cifre(k.Broj), out var nhmLista)) nhm = nhmLista;   // v3.8.4 (C9, N109)
                 var bruto = k.BrutoKg; var tara = k.TaraKg; var neto = k.NetoKg;
                 if (neto == null && bruto.HasValue && tara.HasValue) neto = bruto - tara;
                 // v2.9.1: prazna kola (9921/9922) sa jednom masom na spisku – to je tara kola
@@ -3235,7 +3256,7 @@ GROUP BY t.ID, t.JobID ORDER BY COUNT(*) DESC, t.ID DESC";
             // v3.3.2 (G2, 2452/2: 20,9 m iz istorije umesto 19,9 m): dužina istih kola sa spiska (tekst) druge teretnice istog posla ima prednost nad istorijom
             if (jobId.HasValue) DuzineIzTeretnicePosla(s, jobId.Value);
             DopuniDuzine(s);
-            var nove = Stavke(s, nhmPosla);
+            var nove = Stavke(s, nhmPosla, jobId.HasValue ? NhmPoKolima(jobId.Value, s.Kola.Select(k => k.Broj)) : null);
             // v3.3.2 (J3): invarijante pre upisa teretnice – RB jedinstven 1…N, svi brojevi kola sa ispravnom kontrolnom cifrom, osovine 2–12
             foreach (var x in InvarijanteTeretnice(nove).Where(x => s.KakoPise.Count == 0 || !x.StartsWith("broj kola bez", StringComparison.Ordinal))) ishod.Interno.Add("Teretnica (" + System.IO.Path.GetFileName(d?.Fajl ?? "") + "): " + x + " – invarijanta, proveriti.");
             // v3.3.9 (R-L380, zlatni skup 11.12. GG058: teretnica 4649 voza 46960 bez stavki – kola premeštena spajanjem dva spiska (#136) – bila je „stara verzija“
@@ -3351,6 +3372,24 @@ OUTPUT INSERTED.ID VALUES (@j, @b, 1, 0, 0, 0, @kor, @nap, 0, @d, 1, @ks, @kp, @
                 using (var cmd = Komanda("SELECT * FROM planiranje.tmpTeretnicaStavke WHERE BrojTeretnice = @t", "@t", tid.Value))
                 using (var r = cmd.ExecuteReader())
                     while (r.Read()) { var red = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase); for (int i = 0; i < r.FieldCount; i++) red[r.GetName(i)] = r.GetValue(i); stare[(string)red["BrojKola"]] = red; }
+                // v3.8.4 (K15): broj upisan „kako piše“ (neispravna kontrolna cifra) i ispravan broj istih kola sa drugog izvora su ista kola – važi ispravan, bez duplog reda
+                foreach (var (los, dobar) in IstaKolaPoCifri(stare.Select(kv => (BrojKolaUic.Cifre(kv.Key), kv.Value["Tara"] as decimal?)), nove.Select(x => (BrojKolaUic.Cifre(x.BrojKola), (decimal?)x.Tara))))
+                {
+                    var kljucStari = stare.Keys.FirstOrDefault(x => BrojKolaUic.Cifre(x) == los);
+                    if (kljucStari != null)
+                    {
+                        var red = stare[kljucStari];
+                        var upisi = nove.First(x => BrojKolaUic.Cifre(x.BrojKola) == dobar).BrojKola;
+                        Izvrsi("UPDATE planiranje.tmpTeretnicaStavke SET BrojKola = @b WHERE ID = @id", "@b", upisi, "@id", red["ID"]);
+                        Istorija(jobId, tid, "BrojKola", kljucStari, upisi, dokId, "SPISAK_KOLA", "ispravan broj kola sa drugog spiska (kontrolna cifra)");
+                        stare.Remove(kljucStari); red["BrojKola"] = upisi; stare[upisi] = red;
+                    }
+                    else
+                    {
+                        nove.First(x => BrojKolaUic.Cifre(x.BrojKola) == los).BrojKola = stare.Keys.First(x => BrojKolaUic.Cifre(x) == dobar);
+                    }
+                    ishod.Interno.Add((jobId.HasValue ? "Posao " + jobId + ": " : "") + "broj kola " + BrojKolaUic.ZaTeretnicu(los) + " ne prolazi kontrolnu cifru, a drugi spisak istih kola ima " + BrojKolaUic.ZaTeretnicu(dobar) + " – važi taj broj.");
+                }
                 // v3.3.3 (A1, UID 1726 / teretnica 2154: 25 kola iz Excela zamenjena sa 14 kola iz OCR-a): postojeća teretnica se zamenjuje samo kada je nova
                 // verzija bar jednako dobra – izvor istog ili višeg prioriteta, bar isto kola (osim nove verzije istog izvora i ključa) i zbir mase usklađen sa r25
                 var prNovi = PrioritetSpiska(d);
@@ -3629,7 +3668,7 @@ WHERE j.ID = @j AND n.Primljeno IS NOT NULL AND (s.ID IS NULL OR s.Primljeno IS 
                     if (dodati.Count > 0)
                     {
                         var dokD = Skalar("SELECT TOP 1 ID FROM planiranje.tmpDokument WHERE JobID = @j AND TipDokumenta IN ('CIM', 'CUV', 'kopija_lista', 'K501') ORDER BY ID DESC", "@j", jobId) is int dd ? dd : (int?)null;
-                        var noveSt = Stavke(s, NhmZaKola(jobId, s.Kola.Select(k => k.Broj))).Where(x => dodati.Contains(BrojKolaUic.Cifre(x.BrojKola))).ToList();
+                        var noveSt = Stavke(s, NhmZaKola(jobId, s.Kola.Select(k => k.Broj)), NhmPoKolima(jobId, s.Kola.Select(k => k.Broj))).Where(x => dodati.Contains(BrojKolaUic.Cifre(x.BrojKola))).ToList();
                         var rbD = Convert.ToInt32(Skalar("SELECT ISNULL(MAX(RB), 0) FROM planiranje.tmpTeretnicaStavke WHERE BrojTeretnice = @t", "@t", tSp));
                         foreach (var st in noveSt) { st.Rb = ++rbD; DodajStavku(tSp, st, dokD); Istorija(jobId, tSp, "BrojKola", null, st.BrojKola, dokD, "SPISAK_KOLA", "deo voza: kola iz r18/r21 lista grupe, nema ih na spisku (v3.6.0 C1)"); }
                         Izvrsi("UPDATE planiranje.tmpTeretnica SET Verzija = Verzija + 1, Izmenjeno = SYSDATETIME() WHERE ID = @t", "@t", tSp);
@@ -3652,7 +3691,7 @@ WHERE j.ID = @j AND n.Primljeno IS NOT NULL AND (s.ID IS NULL OR s.Primljeno IS 
                 if (pocetna > 0)
                 {
                     var stara = new HashSet<string>(Kolona("SELECT BrojKola FROM planiranje.tmpTeretnicaStavke WHERE BrojTeretnice = @t", "@t", pocetna).Select(BrojKolaUic.Cifre));
-                    var nova = Stavke(s, NhmZaKola(jobId, s.Kola.Select(k => k.Broj))).Where(x => !stara.Contains(BrojKolaUic.Cifre(x.BrojKola))).ToList();
+                    var nova = Stavke(s, NhmZaKola(jobId, s.Kola.Select(k => k.Broj)), NhmPoKolima(jobId, s.Kola.Select(k => k.Broj))).Where(x => !stara.Contains(BrojKolaUic.Cifre(x.BrojKola))).ToList();
                     if (nova.Count == 0) continue;
                     var rb = Convert.ToInt32(Skalar("SELECT ISNULL(MAX(RB), 0) FROM planiranje.tmpTeretnicaStavke WHERE BrojTeretnice = @t", "@t", pocetna));
                     foreach (var st in nova) { st.Rb = ++rb; DodajStavku(pocetna, st, dokId); Istorija(jobId, pocetna, "BrojKola", null, st.BrojKola, dokId, "SPISAK_KOLA", "dodata kola iz r18/r21 (" + OznakaR18 + ")"); }
