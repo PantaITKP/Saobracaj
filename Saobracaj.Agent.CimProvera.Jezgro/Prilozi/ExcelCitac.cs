@@ -103,6 +103,9 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
             return t.Length > 200 ? t.Substring(0, 200) + "…" : t;
         }
 
+        /// <summary>v3.8.4 (C8): posle ovoliko praznih redova zaredom list je završen (Excel zna da „produži“ list do reda 1.048.576).</summary>
+        internal const int MaxPraznihRedova = 2000;
+
         /// <summary>
         /// v3.1 (3.0.6 tačka 4.2, UID 040 „CIT23 NHM 1001 Carpinis (public) - Busca.xlsm“: skriveni listovi „DB“ (1 962 kola) i „Foglio1“ (1 647 kola)
         /// dali su „1823 prazna kola“; UID 013 – 31 umesto 27 kola): čitaju se samo VIDLJIVI listovi i vidljivi redovi. Ako bi svi redovi lista bili
@@ -116,9 +119,10 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
                 {
                     var stanje = (reader.VisibleState ?? "visible").ToLowerInvariant();
                     var list = new List<(string[] red, bool skriven)>();
+                    var praznih = 0;
                     while (reader.Read())
                     {
-                        if (stanje != "visible") continue;
+                        if (stanje != "visible") break;
                         // v3.2.5 (E3 tačka 1, UID 1111 „Trains program KP“: opseg A1:XFD4811 – 16 384 kolone × 4 800 redova formatiranih praznih ćelija,
                         // 12,5 min): red se čita samo do poslednje ćelije sa vrednošću; prazne ćelije posle nje se ne prave (bez gubitka podataka)
                         var n = reader.FieldCount;
@@ -134,6 +138,9 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
                             if (i >= celije.Length) Array.Resize(ref celije, Math.Min(n, Math.Max(i + 1, celije.Length * 2)));
                             celije[i] = s; poslednja = i;
                         }
+                        // v3.8.4 (C8, UID 5307 / 5318 – obrazac za OM broj sa zalutalom ćelijom u redu 1.048.576: 3 min po mailu)
+                        praznih = poslednja < 0 ? praznih + 1 : 0;
+                        if (praznih > MaxPraznihRedova) break;
                         var red = new string[poslednja + 1];
                         for (int i = 0; i <= poslednja; i++) red[i] = celije[i] ?? "";
                         bool skriven;

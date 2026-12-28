@@ -87,6 +87,7 @@ namespace Saobracaj.Agent.CimProvera
             // Isti fajl dvaput u mailu (npr. i u ZIP-u i kao prilog) čita se jednom.
             var redom = fajlovi.GroupBy(x => x.Hes).Select(g => g.First()).Select((x, i) => (x, i)).OrderBy(x => RedCitanja(x.x)).ThenBy(x => x.i).Select(x => x.x).ToList();
             var fotografija = 0;
+            var izPoruke = new Dictionary<string, List<string>>();   // v3.8.4 (C8)
             foreach (var f in redom)
             {
                 lc?.PostaviSledece(redom.SkipWhile(x => x != f).ToList());   // v3.8.1 (N64)
@@ -120,6 +121,23 @@ namespace Saobracaj.Agent.CimProvera
                     log?.Info("  prilog " + f.Naziv + " – slika iz potpisa/logo, ne proverava se: " + ukras);
                     ishod.OpisPriloga.Add(System.IO.Path.GetFileName(f.Naziv.Split('/').Last()) + " – slika iz potpisa/logo (ne proverava se)");
                     continue;
+                }
+                // v3.8.4 (C8, UID 5445: dve priložene poruke sa 53 fotografije vagona – 14 min OCR-a): fotografija iz priložene poruke se samo razvrstava
+                if (JeFotografija(f) && UPorucI.Match(f.Naziv ?? "") is Match mp && mp.Success)
+                {
+                    if (!izPoruke.TryGetValue(mp.Value, out var vrste)) izPoruke[mp.Value] = vrste = new List<string>();
+                    var pitaj = vrste.Count < 6;
+                    var vp = pitaj ? lc?.VrstaFotografije(f) ?? ("", 0.0) : ("", 0.0);
+                    if (pitaj) vrste.Add(vp.Item1.Length == 0 ? "" : Citanje.Klasifikator.KlasaApiVrste(vp.Item1));
+                    if (SamoRazvrstana(vrste, pitaj))
+                    {
+                        log?.Info("  prilog " + f.Naziv + " – fotografija iz priložene poruke, samo razvrstana" + (pitaj ? " (" + vp.Item1 + ")" : " (prvih " + vrste.Count + " iste poruke su fotografije)") + " (v3.8.4 C8)");
+                        ishod.OpisPriloga.Add(System.IO.Path.GetFileName(f.Naziv.Split('/').Last()) + " – fotografija iz priložene poruke (samo razvrstana, nije čitana)");
+                        var ks = Citanje.Klasifikator.Oceni(new Citanje.Klasifikator.Ulaz { Fajl = f.Naziv ?? "", Format = "slika", ApiVrsta = vp.Item1, ApiSigurnost = vp.Item2 });
+                        ks.Fajl = f.Naziv; ks.Strana = 1;
+                        ishod.Klase.Add(ks);
+                        continue;
+                    }
                 }
                 // v2.9.2 (3.1c): sopstveni PDF primer agenta (vraćen u prepisci) se ne proverava i ne upisuje
                 if (Raspakivanje.SopstveniPrimer(f) is string primer)
@@ -591,6 +609,20 @@ namespace Saobracaj.Agent.CimProvera
         public double MaxMinutaPoMailu = 20;
 
         /// <summary>v3.3.2 (H3): fotografija (JPG/PNG/HEIC…), ne PDF sken.</summary>
+        /// <summary>v3.8.4 (C8): prilog iz poruke priložene mailu („… .eml/slika.jpg“, „… .msg/slika.jpg“).</summary>
+        private static readonly Regex UPorucI = new Regex(@"(?i)^.*\.(?:eml|msg)/");
+
+        /// <summary>
+        /// v3.8.4 (C8): fotografija iz priložene poruke ne ide na OCR kada je API vidi kao fotografiju, fakturu ili carinski dokument (0,80 i više).
+        /// List, spisak, K-200 i fotografija bez odgovora API-ja se čitaju kao i ranije. Posle prvih 6 iste poruke ostale se preskaču samo ako su svih 6 fotografije.
+        /// </summary>
+        internal static bool SamoRazvrstana(IList<string> vrste, bool poslednjaPitana)
+        {
+            if (!poslednjaPitana) return vrste.Count > 0 && vrste.All(v => v == Citanje.Klasifikator.Slika);
+            var v0 = vrste[vrste.Count - 1];
+            return v0 == Citanje.Klasifikator.Slika || v0 == Citanje.Klasifikator.Faktura || v0 == Citanje.Klasifikator.Carinski;
+        }
+
         internal static bool JeFotografija(Prilog f) => Regex.IsMatch(f?.Naziv ?? "", @"(?i)\.(jpe?g|png|heic|bmp|gif|webp)$");
 
         private void ProcitajWord(Prilog f, List<Dokument> dokumenti, Ishod ishod)

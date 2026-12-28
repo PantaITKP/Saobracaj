@@ -63,10 +63,11 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
                 {
                     var lista = new List<Celija>();
                     var ras = new Raspored();
-                    int i = 0;
+                    int i = 0, praznih = 0;
                     while (reader.Read())
                     {
                         ras.Visine.Add(reader.RowHeight);
+                        var pre = lista.Count;
                         for (int j = 0; j < reader.FieldCount; j++)
                         {
                             var v = reader.GetValue(j);
@@ -75,6 +76,8 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
                             if (s.Length > 0) lista.Add(new Celija { Red = i, Kol = j, Tekst = s });
                         }
                         i++;
+                        praznih = lista.Count == pre ? praznih + 1 : 0;
+                        if (praznih > ExcelCitac.MaxPraznihRedova) break;   // v3.8.4 (C8)
                     }
                     // širina kolone u znakovima → tačke (≈ 5,6 pt po znaku, kao pri štampi iz Excela)
                     for (int j = 0; j < reader.FieldCount; j++)

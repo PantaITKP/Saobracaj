@@ -398,5 +398,66 @@ namespace Saobracaj.Agent.CimProvera.Tests
             MaseSpiska.Uskladi(s, z); Assert.IsTrue(MaseSpiska.Zatvoren(s, z)); Assert.AreEqual(988650, s.Kola.Sum(k => k.BrutoKg));
             var prazna = new SpisakKola { Kola = { new KolaNaSpisku { Broj = Kolo(1), Prazna = true, TaraKg = 24000 } } }; Assert.AreEqual(0, MaseSpiska.Uskladi(prazna, default(MaseSpiska.Zbir)));
         }
+
+        /// <summary>Najmanji .xlsx: list sa zadatim redovima (red → vrednost u koloni A).</summary>
+        private static byte[] Xlsx(params (int red, string v)[] celije)
+        {
+            using (var ms = new System.IO.MemoryStream())
+            {
+                using (var z = new System.IO.Compression.ZipArchive(ms, System.IO.Compression.ZipArchiveMode.Create, true))
+                {
+                    void F(string ime, string t) { using (var w = new System.IO.StreamWriter(z.CreateEntry(ime).Open())) w.Write("<?xml version=\"1.0\" encoding=\"UTF-8\"?>" + t); }
+                    F("[Content_Types].xml", "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/><Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/></Types>");
+                    F("_rels/.rels", "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"r1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>");
+                    F("xl/workbook.xml", "<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"A\" sheetId=\"1\" r:id=\"r1\"/></sheets></workbook>");
+                    F("xl/_rels/workbook.xml.rels", "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"r1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>");
+                    F("xl/worksheets/sheet1.xml", "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData>" + string.Concat(celije.Select(c =>
+                        "<row r=\"" + c.red + "\"><c r=\"A" + c.red + "\" t=\"inlineStr\"><is><t>" + c.v + "</t></is></c></row>")) + "</sheetData></worksheet>");
+                }
+                return ms.ToArray();
+            }
+        }
+
+        [TestMethod]
+        public void C8_zalutala_celija_u_poslednjem_redu()   // UID 5307 / 5318: vrednost u redu 1.048.576 – 3 min po mailu
+        {
+            var sat = System.Diagnostics.Stopwatch.StartNew();
+            var x = Xlsx((1, "prvi"), (1500, "drugi"), (1048576, "23"));
+            var r = ExcelCitac.VidljiviRedovi(x); var c = TabelarniCim.IzExcela(x);
+            Assert.IsTrue(sat.Elapsed.TotalSeconds < 5, sat.Elapsed.ToString());
+            Assert.AreEqual("prvi", r[0][0]); Assert.IsTrue(r.Any(k => k.Length > 0 && k[0] == "drugi"), "do 2000 praznih redova se čita dalje"); Assert.IsTrue(r.Count < 4000);
+            CollectionAssert.AreEqual(new[] { "prvi", "drugi" }, c[0].Select(k => k.Tekst).ToArray());
+        }
+
+        [TestMethod]
+        public void C8_fotografije_iz_prilozene_poruke()   // UID 5445: 53 fotografije vagona u dve .eml
+        {
+            string S = Klasifikator.Slika, C = Klasifikator.Cim;
+            Assert.IsTrue(Obrada.SamoRazvrstana(new[] { S }, true)); Assert.IsTrue(Obrada.SamoRazvrstana(new[] { C, Klasifikator.Carinski }, true));
+            Assert.IsFalse(Obrada.SamoRazvrstana(new[] { S, C }, true), "fotografisan list se čita"); Assert.IsFalse(Obrada.SamoRazvrstana(new[] { "" }, true), "bez odgovora API-ja kao ranije");
+            Assert.IsTrue(Obrada.SamoRazvrstana(new[] { S, S, S, S, S, S }, false)); Assert.IsFalse(Obrada.SamoRazvrstana(new[] { S, S, C, S, S, S }, false)); Assert.IsFalse(Obrada.SamoRazvrstana(new string[0], false));
+        }
+
+        [TestMethod]
+        public void C6_pozicija_iz_citiranog_naslova()   // N112, UID 5222
+        {
+            const string n = "Zahtev za NT ID 1865 HROM7656 - LKWA9076562 - IMPORT", c = "Ovo je poslednji\r\n\r\nFrom: Devic, Andrej\r\nSubject: 0246/612/0197/001 - HROM7656 - LKWA9076562 - IMPORT\r\n\r\nDobro jutro";
+            Assert.AreEqual("0246/612/0197/001", NT.NtCitac.CitajMail(n, c, "priprema@kprevoz.co.rs", null).Pozicija);
+            Assert.IsNull(NT.NtCitac.CitajMail(n, c + "\r\nSubject: 0246/611/0240/001 - LKWA9076562", "a@b", null).Pozicija, "dve pozicije u citatima");
+            Assert.IsNull(NT.NtCitac.CitajMail("Zahtev za NT ID 1865 ABEU5805048", c, "a@b", null).Pozicija, "druga jedinica");
+        }
+
+        [TestMethod]
+        public void C7_oznaka_satla_nosi_pravac()   // UID 5290 „Announcement SAD - HER 96“
+        {
+            var nit = UpisUBazu.NaslovNiti("Announcement SAD - HER 96"); var o = CekajuciDogadjajiNiti.OznakeNiti(nit).FirstOrDefault();
+            Assert.AreEqual("SADHER96", o); Assert.AreEqual(2, CekajuciDogadjajiNiti.GrupaSatla(o)); Assert.AreEqual(1, CekajuciDogadjajiNiti.GrupaSatla("HERSAD98")); Assert.IsNull(CekajuciDogadjajiNiti.GrupaSatla("SURC015"));
+            var c = new CekajuciDogadjajiNiti { Ids = { 1 }, Nit = nit, Poruke = { "a@b" }, Primljeno = new DateTime(2026, 12, 26, 8, 21, 0), Izvor = "Agent", Uid = 5290, Oznaka = o };
+            Assert.AreEqual(1, CekajuciDogadjajiNiti.IzNiti(new[] { c }, "CIM", "x@y", null, new DateTime(2026, 12, 26, 12, 0, 0), "Agent", "SAD-HER 96").Count);
+            Assert.AreEqual(0, CekajuciDogadjajiNiti.IzNiti(new[] { c }, "CIM", "x@y", null, new DateTime(2026, 12, 26, 12, 0, 0), "Agent", "SAD-HER 97").Count);
+            Assert.IsTrue(UpisUBazu.SrednjoevropskaZona("")); Assert.IsTrue(UpisUBazu.SrednjoevropskaZona("CET")); Assert.IsFalse(UpisUBazu.SrednjoevropskaZona("EET"));
+            var d = new Saobracaj.Agent.CimProvera.Radionica.Dogadjaj { Tip = "ETA", Vreme = new DateTimeOffset(2026, 12, 27, 2, 0, 0, TimeSpan.FromHours(1)), VremeTekst = "27.12.2026. 02:00", Pouzdanost = 90 };
+            Assert.AreEqual(1, UpisUBazu.DogadjajiDispecera("disp@kprevoz.co.rs", "Announcement SAD - HER 96", "ETA Subotica: 27.12.2026. 02:00", new[] { d }).Count);
+        }
     }
 }

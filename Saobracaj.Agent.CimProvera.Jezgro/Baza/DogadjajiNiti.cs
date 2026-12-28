@@ -73,6 +73,10 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 .OrderBy(x => x.Primljeno).Select(x => (long?)x.Uid).FirstOrDefault();
         }
 
+        /// <summary>v3.8.4 (C7): pravac iz oznake šatla – „HERSAD96“ = dolazak (1), „SADHER96“ = odlazak (2); druga oznaka = null.</summary>
+        internal static int? GrupaSatla(string oznaka) =>
+            Regex.IsMatch(oznaka ?? "", @"^HERSAD\d") ? 1 : Regex.IsMatch(oznaka ?? "", @"^SADHER\d") ? 2 : (int?)null;
+
         /// <summary>Oznake voza u naslovu niti, bez razmaka i crtica („SAD HER 94“ → „SADHER94“).</summary>
         internal static List<string> OznakeNiti(string nit) =>
             OznakaVozaRx.Matches(nit ?? "").Cast<Match>().Select(x => Regex.Replace(x.Value.ToUpperInvariant(), @"[^A-Z0-9]", "")).Distinct().ToList();
@@ -191,6 +195,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
                         {
                             ishod.Napomene.Add("naknadno vezano " + vezano + " događaja iz niti (UID " + c.Uid + ", „" + c.Nit + "“) za posao " + j + " (v3.7.0 C2)");
                             Istorija(j, null, null, null, null, null, "DOGADJAJ", PodaciPosla.Skrati("naknadno vezano " + vezano + " događaja iz ranije poruke iste niti (UID " + c.Uid + ")", 400));
+                            EtaNaknadnoVezanih(j, c, ishod);
                         }
                         l.Remove(c); promena = true;
                     }
@@ -211,6 +216,36 @@ namespace Saobracaj.Agent.CimProvera.Baza
             catch (Exception ex) when (!(ex is System.Data.SqlClient.SqlException)) { ZabeleziIzuzetak(ex); ishod.Napomene.Add("događaji niti (C2) nisu obrađeni: " + ex.Message); }
             finally { nevezaniDogadjajiMaila.Clear(); }
         }
+
+        /// <summary>
+        /// v3.8.4 (C7, N117 – SAD-HER 96, UID 5290 „ETA Subotica 27.12.2026. 02:00“, posao otvoren tek iz lista UID 5330): ETA iz najave koja je čekala posao dopisuje se
+        /// u ETA1/ETA2 kada je polje prazno. Oznaka šatla nosi pravac (HER-SAD = dolazak, SAD-HER = odlazak); bez oznake šatla važi pravilo za ETA iz maila.
+        /// </summary>
+        private void EtaNaknadnoVezanih(int j, CekajuciDogadjajiNiti c, IshodUpisa ishod)
+        {
+            if (!ImaKolonu("tmpJobs", "ETA1")) return;
+            var l = new List<(Radionica.Dogadjaj d, int? grupa)>();
+            using (var cmd = Komanda("SELECT MestoID, ISNULL(MestoTekst, ''), Vreme, ISNULL(VremenskaZona, ''), ISNULL(Pouzdanost, 0)" + (ImaKolonu("tmpJobsDogadjaj", "Grupa") ? ", Grupa" : ", NULL")
+                + " FROM planiranje.tmpJobsDogadjaj WHERE JobID = @j AND Tip = 'ETA' AND Vreme IS NOT NULL AND ID IN (" + string.Join(",", c.Ids.Distinct()) + ") ORDER BY ID DESC", "@j", j))
+            using (var rd = cmd.ExecuteReader())
+                while (rd.Read())
+                {
+                    if (!SrednjoevropskaZona(rd.GetString(3))) continue;
+                    var v = rd.GetDateTime(2);
+                    l.Add((new Radionica.Dogadjaj { Tip = "ETA", MestoID = rd.IsDBNull(0) ? (int?)null : rd.GetInt32(0), MestoTekst = rd.GetString(1), VremenskaZona = rd.GetString(3),
+                        Vreme = new DateTimeOffset(v, TimeZoneInfo.FindSystemTimeZoneById("Central Europe Standard Time").GetUtcOffset(v)), Pouzdanost = Convert.ToInt32(rd.GetValue(4)) },
+                        rd.IsDBNull(5) ? CekajuciDogadjajiNiti.GrupaSatla(c.Oznaka) : Convert.ToInt32(rd.GetValue(5))));
+                }
+            foreach (var (d, grupa) in l.Take(1))
+            {
+                var p = Red("SELECT ETA1, ETA2, Stanica3ID FROM planiranje.tmpJobs WHERE ID = @j", "@j", j);
+                var g = grupa ?? (d.MestoID.HasValue && p.TryGetValue("Stanica3ID", out var s) && s is int s3 && s3 == d.MestoID.Value ? 2 : 1);
+                if (p.TryGetValue("ETA" + g, out var ima) && Prazna(ima)) EtaPravca(j, g, d, null, ishod, c.Primljeno);
+            }
+        }
+
+        /// <summary>v3.8.4 (C7): zona u kojoj je sat isti kao u Srbiji (prazno = podrazumevano Europe/Belgrade).</summary>
+        internal static bool SrednjoevropskaZona(string z) => string.IsNullOrWhiteSpace(z) || Regex.IsMatch(z.Trim(), @"^(?i)(?:CET|CEST|MEZ|MESZ|Europe/(?:Belgrade|Budapest|Berlin|Vienna|Zagreb|Ljubljana|Prague|Warsaw))$");
 
         /// <summary>
         /// v3.8.3 (B17): UID ranije poruke iste niti čiji događaji već čekaju posao (INTERNO „događaj bez posla“ je tada poslat), ili null. Opšti naslov nije nit voza.

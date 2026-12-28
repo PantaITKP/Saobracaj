@@ -162,6 +162,19 @@ namespace Saobracaj.Agent.CimProvera.NT
             return rez;
         }
 
+        /// <summary>
+        /// v3.8.4 (C6, UID 5222 „Zahtev za NT ID 1865 HROM7656 - LKWA9076562“ prosleđuje „0246/612/0197/001 - HROM7656 - LKWA9076562 - IMPORT“): pozicija iz citiranog
+        /// naslova, samo kada ceo tekst navodi jednu jedinu poziciju i kada je u istom redu jedinica ovog maila.
+        /// </summary>
+        internal static string PozicijaIzCitata(string jedinica, string tekst)
+        {
+            if (string.IsNullOrEmpty(jedinica)) return null;
+            var p = NtPosiljke.Pozicije(tekst);
+            if (p.Count != 1) return null;
+            return Regex.Matches(tekst ?? "", @"(?im)^[ \t>*]*(?:Subject|Betreff|Predmet|Naslov)\*?\s*:[^\r\n]*(?:\r?\n[ \t]*[^\r\n:]+$)?").Cast<Match>()
+                .Any(m => m.Value.Contains(p.First()) && NtTekst.Jedinica(m.Value) == jedinica) ? p.First() : null;
+        }
+
         /// <summary>Podaci iz naslova i teksta maila (B5): pozicija, tablica, jedinica, oznaka voza, odredišna ispostava, ID najave.</summary>
         public static NtDokument CitajMail(string naslov, string tekst, string posiljalac, DateTime? primljeno)
         {
@@ -173,6 +186,7 @@ namespace Saobracaj.Agent.CimProvera.NT
             var vrh = NtPosiljke.PreCitata(tekst);
             d.Pozicija = NtPolja.Regex1(naslov ?? "", @"\b(\d{4}/\d{3}/\d{4}/\d{3})\b") ?? (NtPosiljke.Pozicije(vrh).Count == 1 ? NtPolja.Regex1(vrh, @"\b(\d{4}/\d{3}/\d{4}/\d{3})\b") : null);
             d.Jedinica = NtTekst.Jedinica(naslov ?? "") ?? (NtPosiljke.Jedinice(vrh).Count <= 1 ? NtTekst.Jedinica(vrh) : null);
+            d.Pozicija = d.Pozicija ?? PozicijaIzCitata(d.Jedinica, tekst);
             // tablica: deo naslova koji nije pozicija ni jedinica („HROM3892“, „QAKJ652“)
             foreach (Match m in Regex.Matches((naslov ?? "").ToUpperInvariant(), @"\b([A-Z]{2,5}\s?\d{2,5}[A-Z]{0,3})\b"))
             {
