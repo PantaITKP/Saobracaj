@@ -357,6 +357,20 @@ WHERE t.JobID = @j AND ISNULL(t.Zamenjena, 0) = 0 AND t.Grupa = @g ORDER BY t.ID
         }
 
         /// <summary>v3.8.4 (N108): jedna od više aktivnih teretnica iste grupe posla iz istog maila.</summary>
+        /// <summary>
+        /// v3.8.4 (4812, UID 3180/3267): kopija drugog lista iz istog maila – slab ključ „list:“ (bez r62 i reference), a neto, tara i bruto, uputna i broj kola su tačno
+        /// isti kao na listu sa pravim ključem; kola, ako su na oba, moraju biti ista. Vraća taj list ili null. Čista funkcija.
+        /// </summary>
+        internal static ListPosla KopijaPoMasama(ListPosla l, IEnumerable<ListPosla> svi)
+        {
+            string V(PodaciPosla p, string k) => p.V.TryGetValue(k, out var v) && v != null && !(v is DBNull) ? Convert.ToString(v, CultureInfo.InvariantCulture) : "";
+            bool Slab(ListPosla x) => (x.P.KljucPosiljke ?? "").StartsWith("list:", StringComparison.Ordinal);
+            if (!Slab(l) || !(l.P.NetoKg > 0 && l.P.TaraKg > 0 && l.P.BrutoKg > 0) || V(l.P, "UputnaID").Length == 0) return null;
+            var isti = svi.Where(x => x != l && !Slab(x) && x.P.NetoKg == l.P.NetoKg && x.P.TaraKg == l.P.TaraKg && x.P.BrutoKg == l.P.BrutoKg && V(x.P, "UputnaID") == V(l.P, "UputnaID")
+                                      && V(x.P, "BrojKola1") == V(l.P, "BrojKola1") && (x.P.Kola.Count == 0 || l.P.Kola.Count == 0 || new HashSet<string>(x.P.Kola).SetEquals(l.P.Kola))).ToList();
+            return isti.Count == 1 ? isti[0] : null;
+        }
+
         /// <summary>v3.8.4 (4812): list bez r62, masa, brojeva kola i oba partnera, sa slabim ključem „list:“, dok isti fajl nosi list sa masama. Čista funkcija.</summary>
         internal static bool PogresnoPoravnat(ListPosla l, IEnumerable<ListPosla> svi)
         {

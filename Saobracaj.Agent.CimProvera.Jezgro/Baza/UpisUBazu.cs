@@ -463,6 +463,12 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 listovi.Add(new ListPosla { P = p, DokId = did, Oznaka = l.Oznaka, Fajl = l.Dokument?.Fajl ?? "", SviDokumenti = did.HasValue ? new List<int> { did.Value } : new List<int>() });
             }
             // v3.8.4 (4812, UID 3180: str. 1 skena pročitana sa pogrešnim šablonom – r1 „(Narne“, r4 „zernlja)“, bez r62, masa i kola – otvorila drugi posao istog voza)
+            foreach (var (l, pravi) in listovi.Select(x => (x, KopijaPoMasama(x, listovi))).Where(x => x.Item2 != null).ToList())
+            {
+                listovi.Remove(l);
+                foreach (var d in l.SviDokumenti.Where(d => !pravi.SviDokumenti.Contains(d))) pravi.SviDokumenti.Add(d);
+                ishod.Interno.Add(l.Oznaka + ": kopija lista " + pravi.Oznaka + " (iste mase, broj kola i uputna, a referenca i otpravna nisu pouzdano pročitane) – nov posao nije otvoren (v3.8.4).");
+            }
             foreach (var l in listovi.Where(x => PogresnoPoravnat(x, listovi)).ToList())
             {
                 listovi.Remove(l);

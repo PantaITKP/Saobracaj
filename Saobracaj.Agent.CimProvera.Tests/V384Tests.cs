@@ -244,6 +244,26 @@ namespace Saobracaj.Agent.CimProvera.Tests
         }
 
         [TestMethod]
+        public void Kopija_lista_po_masama_i_pogresno_poravnata_strana()   // 4812, UID 3267: SKM str. 1 = EXA 23629 (688.875 / 300.610 / 989.485), otpravna i referenca pogrešne
+        {
+            ListPosla L(string kljuc, string fajl, double n, double t, int? uputna, int kola)
+            {
+                var p = new PodaciPosla { KljucPosiljke = kljuc, NetoKg = n > 0 ? n : (double?)null, TaraKg = t > 0 ? t : (double?)null, BrutoKg = n > 0 ? n + t : (double?)null };
+                if (uputna.HasValue) p.V["UputnaID"] = uputna.Value;
+                p.V["BrojKola1"] = kola;
+                return new ListPosla { P = p, Fajl = fajl, Oznaka = fajl };
+            }
+            var a = L("ref:KP0482026|463|1413", "EXA 23628.pdf", 686370, 302280, 1413, 13); var b = L("ref:KP0482026|463|1413", "EXA 23629.pdf", 688875, 300610, 1413, 13);
+            var k = L("list:narne|x|ngb zvornik gr|chop ukrajna", "SKM.pdf", 688875, 300610, 1413, 13);
+            Assert.AreSame(b, UpisUBazu.KopijaPoMasama(k, new[] { a, b, k }));
+            Assert.IsNull(UpisUBazu.KopijaPoMasama(a, new[] { a, b, k }), "pravi ključ nije kopija");
+            Assert.IsNull(UpisUBazu.KopijaPoMasama(L("list:n|x|y|z", "SKM.pdf", 688875, 300610, 328, 13), new[] { a, b }), "druga uputna");
+            Assert.IsNull(UpisUBazu.KopijaPoMasama(L("list:n|x|y|z", "SKM.pdf", 688870, 300610, 1413, 13), new[] { a, b }), "druge mase");
+            var prazan = L("list:n|x|y|z", "EXA 23628.pdf", 0, 0, null, 0);
+            Assert.IsTrue(UpisUBazu.PogresnoPoravnat(prazan, new[] { a, b, prazan })); Assert.IsFalse(UpisUBazu.PogresnoPoravnat(prazan, new[] { b, prazan }), "drugi fajl");
+        }
+
+        [TestMethod]
         public void N108_delovi_istog_maila_su_jedna_teretnica()   // 5813: 2 + 7 + 5 + 2 + 8 = 24; 7284: 22 + 15 = 30
         {
             int id = 0;
