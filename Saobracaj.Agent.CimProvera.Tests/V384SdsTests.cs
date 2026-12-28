@@ -153,6 +153,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
             var r = Mail(List("0001", "1993", "Solvent naphtha", "270750", 3, 1), List("0002", "1993", "Pyrolysis oil", "270799", 3, 10), Sds("1993", "Pyrolysis oil"));
             Assert.AreEqual("1 od 2", SdsProvera.Proveri(r, null, null, M(1), null, false).Voz.Stanje());
             StringAssert.Contains(Zahtevi(r).Single(), "NHM 270750", "SDS pripada robi istog naziva");
+            Assert.AreEqual("0 od 1", SdsProvera.Proveri(Mail(List("0001", "1077", "Propilena", "290122", 3, 1), List("0002", "1077", "Propilena", "2901", 3, 10)), null, null, M(1), null, false).Voz.Stanje(), "skraćen NHM je ista roba");
             r = Mail(List("0001", "1202", "Diesel fuel", "271019", 3, 1), Sds("1203", "Petrol"));
             Assert.AreEqual("0 od 1", SdsProvera.Proveri(r, null, null, M(1), null, true).Voz.Stanje());
             StringAssert.Contains(Zahtevi(r).Single(), "Received SDS is for UN 1203; UN 1202 is needed.");

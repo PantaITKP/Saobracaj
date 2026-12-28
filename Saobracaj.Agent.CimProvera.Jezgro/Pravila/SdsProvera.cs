@@ -109,6 +109,8 @@ namespace Saobracaj.Agent.CimProvera.Pravila
 
         private static string Cifre(string s) => Regex.Replace(s ?? "", @"\D", "");
         private static string Nhm6(string s) { var c = Cifre(s); return c.Length >= 6 ? c.Substring(0, 6) : c.Length == 4 ? c : ""; }
+        /// <summary>Isti NHM: jednak, prazan ili skraćen („2901“ i „290122“, UID ponude Brazi – propilen se brojao dvaput).</summary>
+        private static bool IstiNhm(string a, string b) => a.StartsWith(b, StringComparison.Ordinal) || b.StartsWith(a, StringComparison.Ordinal);
         private static bool PrazanNhm(string n) => n.StartsWith("9921", StringComparison.Ordinal) || n.StartsWith("9922", StringComparison.Ordinal);
 
         /// <summary>Naziv robe uz UN broj iz r21: „80, UN 1824 Nátrium-hidroxid oldat, 8, II“ → „Nátrium-hidroxid oldat“.</summary>
@@ -134,7 +136,7 @@ namespace Saobracaj.Agent.CimProvera.Pravila
             var un = (c.R21?.UnBrojevi ?? new List<string>()).Concat(nalazi.Select(x => x.Un)).Where(x => Regex.IsMatch(x ?? "", @"^\d{4}$")).Distinct().ToList();
             if (un.Count == 0) return rez;
             prazna = Obrada.ListPraznihKola(c) || Regex.IsMatch(TekstUtil.Kljuc(t21), @"\b(?:letzte[rsn]? lad|last (?:cargo|product|load|content)|ungereinigt|uncleaned|ultimo carico|non bonificat|posl\w*dnji (?:teret|tovar)|neocis|leer\b|empty\b|prazn)");
-            var nhmTekst = (c.R24?.Tekst ?? "") + " " + string.Join(" ", (c.R24?.Stavke ?? new List<SifraTekst>()).Select(x => x.Sifra));
+            var nhmTekst = (c.R24?.Tekst ?? "") + " | " + string.Join(" | ", (c.R24?.Stavke ?? new List<SifraTekst>()).Select(x => x.Sifra));
             var nhm = (c.R24?.Stavke ?? new List<SifraTekst>()).Select(x => Nhm6(x.Sifra)).Concat(Regex.Matches(nhmTekst, @"(?<!\d)\d{4}(?:\s?\d{2})?(?:\s?\d{2,4})?(?!\d)").Cast<Match>().Select(m => Nhm6(m.Value)))
                 .Where(x => x.Length > 0 && !PrazanNhm(x)).Distinct().ToList();
             nhm = nhm.Where(x => !(x.Length == 4 && nhm.Any(y => y.Length == 6 && y.StartsWith(x, StringComparison.Ordinal)))).ToList();
@@ -165,9 +167,9 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                     if (string.IsNullOrWhiteSpace(kun) || praz || PrazanNhm(Nhm6(nhm))) continue;
                     var u = RidPrepoznavac.Prepoznaj(kun, true).Select(x => x.Un).FirstOrDefault();
                     if (u == null || saListova.Contains(u)) continue;
-                    var post = rez.FirstOrDefault(x => x.Un == u && (x.Nhm == Nhm6(nhm) || x.Nhm.Length == 0 || Nhm6(nhm).Length == 0));
+                    var post = rez.FirstOrDefault(x => x.Un == u && IstiNhm(x.Nhm, Nhm6(nhm)));
                     if (post == null) rez.Add(post = new SdsRoba { Un = u, Nhm = Nhm6(nhm), Nesigurno = d.Om != null ? "RID poznat samo iz zahteva za OM broj" : "RID poznat samo sa spiska kola", Fajlovi = { d.Fajl ?? "" } });
-                    if (post.Nhm.Length == 0) post.Nhm = Nhm6(nhm);
+                    if (post.Nhm.Length < Nhm6(nhm).Length) post.Nhm = Nhm6(nhm);
                     post.Kola++;
                 }
             return rez;
@@ -263,9 +265,9 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                 }
             }
             v.Kola = v.Kola.Distinct().ToList(); v.R62 = v.R62.Distinct().ToList();
-            // isti UN: nesiguran par bez NHM-a uz siguran par istog UN-a je ista roba
-            foreach (var x in v.Roba.Where(x => x.Nhm.Length == 0).ToList())
-                if (v.Roba.FirstOrDefault(y => y.Un == x.Un && y.Nhm.Length > 0) is SdsRoba y0) { y0.Kola += x.Kola; poListu[y0].AddRange(poListu[x]); v.Roba.Remove(x); }
+            // isti UN: par bez NHM-a ili sa skraćenim NHM-om uz par istog UN-a sa punim NHM-om je ista roba
+            foreach (var x in v.Roba.Where(x => x.Nhm.Length < 6).ToList())
+                if (v.Roba.FirstOrDefault(y => y.Un == x.Un && y.Nhm.Length > x.Nhm.Length && IstiNhm(x.Nhm, y.Nhm)) is SdsRoba y0) { y0.Kola += x.Kola; poListu[y0].AddRange(poListu[x]); v.Roba.Remove(x); }
             var spisak = prazneUn.Count > 0 && v.Roba.Count == 0 ? new List<SdsRoba>() : RobaSaSpiska(sviDok.Where(d => !d.IzDosijea && (d.Tip == TipDokumenta.SpisakKola || d.Om != null)), new HashSet<string>(v.Roba.Select(x => x.Un).Concat(prazneUn.Select(x => x.un))));
 
             var raniji = NadjiVoz(st, v);
@@ -291,15 +293,15 @@ namespace Saobracaj.Agent.CimProvera.Pravila
             var nove = new List<SdsRoba>();
             foreach (var x in v.Roba)
             {
-                var post = roba0.FirstOrDefault(y => y.Par == x.Par) ?? roba0.FirstOrDefault(y => y.Un == x.Un && (y.Nhm.Length == 0 || x.Nhm.Length == 0));
+                var post = roba0.FirstOrDefault(y => y.Par == x.Par) ?? roba0.FirstOrDefault(y => y.Un == x.Un && IstiNhm(x.Nhm, y.Nhm));
                 if (post == null) { nove.Add(x); continue; }
                 x.Trazen = post.Trazen; if (x.Naziv.Length == 0) x.Naziv = post.Naziv;
-                if (x.Nhm.Length == 0) x.Nhm = post.Nhm;
+                if (x.Nhm.Length < post.Nhm.Length) x.Nhm = post.Nhm;
                 if (post.Nesigurno.Length == 0 && x.Nesigurno.Length > 0) x.Nesigurno = "";
                 x.Fajlovi = x.Fajlovi.Concat(post.Fajlovi).Distinct().ToList(); x.Kola = Math.Max(x.Kola, post.Kola);
             }
             var bilo = raniji?.Stiglo ?? 0; var biloRobe = roba0.Count;
-            var saRanijim = v.Roba.Concat(roba0.Where(y => !v.Roba.Any(x => x.Un == y.Un && (x.Nhm == y.Nhm || x.Nhm.Length == 0 || y.Nhm.Length == 0)))).ToList();
+            var saRanijim = v.Roba.Concat(roba0.Where(y => !v.Roba.Any(x => x.Un == y.Un && IstiNhm(x.Nhm, y.Nhm)))).ToList();
             var sviSds = (raniji?.Sds ?? new List<SdsZapis>()).Concat(sds).GroupBy(x => x.Fajl + "|" + x.Sds.Un + "|" + x.Sds.Verzija).Select(g => g.First()).ToList();
             Raspodeli(saRanijim, sviSds);
             ish.Voz = v;
