@@ -195,7 +195,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             ZadatakPlana pre = njegovi.LastOrDefault(z => z.Polazak >= pocinje && z.Polazak < s.Do);
             DateTime t = pre == null ? mreza.StizeOsoblje(s.OJ.Value, v.Od, u.KreceIzOJ(s), true) : pre.DoID == v.Od ? pre.Dolazak.AddMinutes(u.Parametri.PrimopredajaMin) : mreza.StizeOsoblje(pre.DoID, v.Od, pre.Dolazak, true);
             if (t < v.Najranije) t = v.Najranije;
-            DateTime kraj = s.Redovni ? s.Do : (pre == null ? t : njegovi.First(z => z.Polazak >= pocinje).Polazak).AddHours(u.Parametri.MaxRadPozivH);
+            DateTime kraj = s.Redovni ? s.Do : (pre == null ? t : njegovi.First(z => z.Polazak >= pocinje).Polazak).AddMinutes(mreza.Putevi != null && s.OJ != v.Od ? -u.Parametri.PrimopredajaMin : 0).AddHours(u.Parametri.MaxRadPozivH);
             if (t > v.Najkasnije) r.Add(pre == null ? NemaSmenu : Zauzet);
             else
             {

@@ -11,7 +11,7 @@ namespace Saobracaj.Planiranje.TmpPlan
     internal static class TmpProveraPrevoza
     {
         internal const string Mesta = "previše ljudi u autu", Vozac = "vozač automobila", AutoNijeTu = "auto nije tu", Prebrzo = "vreme puta", Kasni = "kasni na lokomotivu", DvaMesta = "osoba na dva mesta",
-            SvojAuto = "svoj auto bez povratka", Iskljucen = "isključen auto", Putnik = "putnik na lokomotivi";
+            SvojAuto = "svoj auto bez povratka", Iskljucen = "isključen auto", Putnik = "putnik na lokomotivi", Prerano = "dolazi prerano", Ostao = "ostao bez povratka";
         private static readonly TimeSpan Tolerancija = TimeSpan.FromMinutes(1.5);     // u bazi su vremena u minutima
         private const double StajeUsputMin = 5, NovaSmenaH = 8;
 
@@ -104,6 +104,17 @@ namespace Saobracaj.Planiranje.TmpPlan
             }
         }
 
+        // Redovni dolazi u stanicu preuzimanja najviše DOLAZAK_PRE_PREUZIMANJA_MAX_H pre preuzimanja (dorada v6). Ko tu stanuje nema dolazak.
+        private static void Prerani(int sifra, List<MestoOsoblja> rad, PlanTmp plan, UlazPlana u, Func<int, string> st, Action<string, string, int?, int?> kr)
+        {
+            foreach (PutovanjeOsobe p in plan.Putovanja.Where(q => q.DeSifra == sifra && q.Svrha == SvrhaPuta.Dolazak && q.Nacin != NacinPuta.Nema && q.Nacin != NacinPuta.Tu && q.OdID != q.DoID))
+            {
+                MestoOsoblja m = rad.FirstOrDefault(q => q.Od >= p.Dolazak - Tolerancija);
+                if (m == null || m.Izvor != IzvorOsobe.Turnus || (m.Od - p.Dolazak - Tolerancija).TotalHours <= u.Parametri.DolazakPreH) continue;
+                kr(Prerano, m.Osoba + ": u st. " + st(p.DoID) + " dolazi " + p.Dolazak.ToString("dd.MM. HH:mm") + ", a preuzima " + m.Od.ToString("dd.MM. HH:mm") + "; sme najviše " + u.Parametri.DolazakPreH.ToString("0.#") + " h ranije.", m.ZadatakRB, m.LokomotivaID);
+            }
+        }
+
         private static void Dan(int sifra, PlanTmp plan, UlazPlana u, Func<int, string> st, Action<string, string, int?, int?> kr)
         {
             var delovi = new List<Deo>();
@@ -131,6 +142,8 @@ namespace Saobracaj.Planiranje.TmpPlan
             int? lok = null;
             bool putovao = true;
             DateTime? kuci = null;
+            int? ostao = null;
+            Prerani(sifra, rad, plan, u, st, kr);
             foreach (Deo d in delovi.OrderBy(q => q.Od).ThenBy(q => q.Nema ? 0 : 1).ThenBy(q => q.Do))
             {
                 int? zadatak = d.M == null ? (int?)null : d.M.ZadatakRB, lokD = d.M == null ? null : d.M.LokomotivaID;
@@ -139,11 +152,16 @@ namespace Saobracaj.Planiranje.TmpPlan
                     // Bez dolaska mašinovođe nema ni voza; ko je sam zaključan ili ručno upisan ostaje, uz upozorenje.
                     MestoOsoblja sledeci = rad.FirstOrDefault(m => m.Od >= d.Od - Tolerancija);
                     ZadatakPlana z = sledeci == null ? null : plan.Zadatak(sledeci.ZadatakRB);
-                    if (!d.Povratak && sledeci != null && sledeci.Uloga == PonudaOsoblja.UlogaMasinovodja && !(z != null && z.Fiksan)) kr(TmpPrevozPlana.BezPrevoza, ime + ": nema prevoza iz st. " + st(d.OdS) + " do st. " + st(sledeci.StanicaOdID) + ".", sledeci.ZadatakRB, sledeci.LokomotivaID);
+                    if (!d.Povratak && sledeci != null && sledeci.Uloga == PonudaOsoblja.UlogaMasinovodja && !(z != null && z.Fiksan) && ostao.HasValue) kr(Ostao, ime + ": posle prethodne smene nema povratka iz st. " + st(ostao.Value) + ", pa ne može na posao u st. " + st(sledeci.StanicaOdID) + ".", sledeci.ZadatakRB, sledeci.LokomotivaID);
+                    else if (!d.Povratak && sledeci != null && sledeci.Uloga == PonudaOsoblja.UlogaMasinovodja && !(z != null && z.Fiksan)) kr(TmpPrevozPlana.BezPrevoza, ime + ": nema prevoza iz st. " + st(d.OdS) + " do st. " + st(sledeci.StanicaOdID) + ".", sledeci.ZadatakRB, sledeci.LokomotivaID);
                     gde = null;
                     pre = null;
+                    ostao = d.Povratak ? d.OdS : (int?)null;
                     continue;
                 }
+                // Ko je ostao bez povratka ne može posle toga da krene iz druge stanice (dorada v6).
+                if (ostao.HasValue && ostao != d.OdS) kr(Ostao, ime + ": posle prethodne smene nema povratka iz st. " + st(ostao.Value) + ", a " + d.Od.ToString("dd.MM. HH:mm") + " kreće iz st. " + st(d.OdS) + " (" + d.Opis + ").", zadatak ?? rad.Where(m => m.Od >= d.Od - Tolerancija).Select(m => (int?)m.ZadatakRB).FirstOrDefault(), lokD ?? rad.Where(m => m.Od >= d.Od - Tolerancija).Select(m => m.LokomotivaID).FirstOrDefault());
+                ostao = null;
                 if (d.Od + Tolerancija < slobodan) kr(DvaMesta, ime + ": " + d.Opis + " u " + d.Od.ToString("dd.MM. HH:mm") + " počinje dok traje " + pre.Opis + " (do " + slobodan.ToString("HH:mm") + ").", zadatak, lokD);
                 else if (gde.HasValue && gde != d.OdS) kr(DvaMesta, ime + ": " + d.Opis + " u " + d.Od.ToString("dd.MM. HH:mm") + " kreće iz st. " + st(d.OdS) + ", a on je u st. " + st(gde.Value) + ".", zadatak, lokD);
                 else if (lokD.HasValue && pre != null && (putovao || lok.HasValue && lokD != lok) && (d.Od - slobodan + Tolerancija).TotalMinutes < u.Parametri.PrimopredajaMin)

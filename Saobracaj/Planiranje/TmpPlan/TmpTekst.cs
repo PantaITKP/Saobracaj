@@ -256,6 +256,8 @@ namespace Saobracaj.Planiranje.TmpPlan
             var njene = new HashSet<int>(grupa.Select(g => g.ID));
             string iz = prvi ? "" : "Iz " + genitiv(x.OdID);
             string kraj = " do " + genitiv(x.DoID) + (x.ViaID.HasValue ? " (Via " + naziv(x.ViaID.Value) + ")" : "") + Trajanje(x) + (x.ZatvorOpis == null ? "" : ", " + x.ZatvorOpis.Replace("; ", ", ")) + BezPolozenog(njene, x);
+            // Lokomotiva je van stanice, pa vožnja do nje nema drugu početnu stanicu.
+            if (x.Vrsta == VrstaZadatka.Rezi && x.OdID == x.DoID) return (prvi ? "lokomotiva" : "Lokomotiva") + " prvo dolazi" + kraj;
             if (x.Vrsta == VrstaZadatka.Rezi) return (prvi ? "" : iz + " ") + "ide reži" + kraj;
             if (x.Uloga(lok) == UlogaLok.PreveziSe)
             {

@@ -133,6 +133,7 @@ namespace Saobracaj.Planiranje.TmpPlan
         private int Osoblje(PlanTmp plan)
         {
             osoblje.PauzaJeSmena.Clear();
+            osoblje.Ostao.Clear();
             List<VoznjaAuta> voznje = plan.Voznje;
             List<AutoPlana> automobili = plan.Automobili;
             int nema = OsobljeIPrevoz(plan);
@@ -142,13 +143,22 @@ namespace Saobracaj.Planiranje.TmpPlan
                 List<int> bezOdmora = TmpProvera.Proveri(plan, Ulaz).Where(x => x.Razlog == "odmor" && x.ZadatakRB.HasValue)
                     .SelectMany(x => plan.Osoblje.Where(m => m.ZadatakRB == x.ZadatakRB && m.DeSifra.HasValue && m.Uloga != Pravila.PonudaOsoblja.UlogaMasinovodja && m.Izvor != IzvorOsobe.Rucno && x.Opis.StartsWith(m.Osoba + ":", StringComparison.Ordinal)))
                     .Select(m => m.DeSifra.Value).Where(s => !osoblje.PauzaJeSmena.Contains(s)).Distinct().ToList();
-                if (bezOdmora.Count == 0) break;
+                List<PutovanjeOsobe> ostali = BezPovratkaPaNaPosao(plan).Where(q => !osoblje.Ostao.ContainsKey(q.DeSifra)).ToList();
+                if (bezOdmora.Count == 0 && ostali.Count == 0) break;
+                foreach (PutovanjeOsobe q in ostali) if (!osoblje.Ostao.ContainsKey(q.DeSifra)) osoblje.Ostao[q.DeSifra] = q.Polazak;
                 osoblje.PauzaJeSmena.UnionWith(bezOdmora);
                 plan.Voznje = voznje;
                 plan.Automobili = automobili;
                 nema = OsobljeIPrevoz(plan);
             }
             return nema;
+        }
+
+        // Ostalo osoblje bez povratka u OJ, a sa poslom u narednoj smeni: povratak posle kog taj posao ne može.
+        private static IEnumerable<PutovanjeOsobe> BezPovratkaPaNaPosao(PlanTmp plan)
+        {
+            foreach (PutovanjeOsobe p in plan.Putovanja.Where(q => q.Svrha == SvrhaPuta.Povratak && q.Nacin == NacinPuta.Nema).OrderBy(q => q.Polazak))
+                if (plan.Osoblje.Any(m => m.DeSifra == p.DeSifra && m.Od >= p.Polazak) && plan.Osoblje.Where(m => m.DeSifra == p.DeSifra && m.Od >= p.Polazak).All(m => m.Uloga != Pravila.PonudaOsoblja.UlogaMasinovodja && m.Izvor != IzvorOsobe.Rucno)) yield return p;
         }
 
         private int OsobljeIPrevoz(PlanTmp plan)

@@ -104,6 +104,10 @@ namespace Saobracaj.Planiranje.TmpPlan
 
         internal readonly HashSet<int> PauzaJeSmena = new HashSet<int>();      // kome je duga pauza u istom dežurstvu nova smena (TmpPlaner.Osoblje)
 
+        // Ko posle smene nema povratak u OJ ostaje tamo, pa od tada ne dobija nov posao (TmpPlaner.Osoblje, dorada v6).
+        internal readonly Dictionary<int, DateTime> Ostao = new Dictionary<int, DateTime>();
+        private bool OstaoBezPovratka(int sifra, DateTime t) { DateTime od; return Ostao.TryGetValue(sifra, out od) && t >= od; }
+
         internal TmpOsoblje(UlazPlana ulaz, TmpMreza m, TmpLjudi osobe)
         {
             u = ulaz;
@@ -160,7 +164,8 @@ namespace Saobracaj.Planiranje.TmpPlan
         {
             if (r.Redovni) return r.Do;
             foreach (Rad q in x.RadOsobe(r.Osoba.DeSifra)) if (q.R == r && q.M.Od < t) t = q.M.Od;
-            return t.AddHours(p.MaxRadPozivH);
+            // Vreme teče od dolaska u stanicu, a to je bar primopredaju pre preuzimanja (dorada v6).
+            return t.AddMinutes(mreza.Putevi == null ? 0 : -p.PrimopredajaMin).AddHours(p.MaxRadPozivH);
         }
 
         // Odmor između dve smene i pravilo odmora dežurstva; računa se od stvarnog kraja rada (i posle produžene smene).
@@ -187,6 +192,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             int sifra = r.Osoba.DeSifra;
             sati = 0;
             if ((razlog = TmpLjudi.Sposoban(r.Osoba, t)) != null) return false;
+            if (OstaoBezPovratka(sifra, t)) { razlog = "nema povratka u OJ"; return false; }
             List<Rad> rad = x.RadOsobe(sifra);
             if (!drzi)
             {
@@ -506,6 +512,7 @@ namespace Saobracaj.Planiranje.TmpPlan
         {
             string s = TmpLjudi.Sposoban(r.Osoba, od);
             if (s != null) return s;
+            if (OstaoBezPovratka(r.Osoba.DeSifra, od)) return "nema povratka u OJ";
             if (r.Od > od || r.Do <= od) return "nema smenu u to vreme";
             if (VozeKolege.Contains(r.Osoba.DeSifra)) return "vozi kolege";
             List<Rad> l = x.RadOsobe(r.Osoba.DeSifra);
@@ -539,6 +546,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 case "već je sišao sa te lokomotive": return "već su sišli sa te lokomotive";
                 case "vozi kolege": return "voze kolege";
                 case "nema odmor": return "nemaju odmor";
+                case "nema povratka u OJ": return "nemaju povratak u OJ";
                 case "nema smenu u to vreme": return "nemaju smenu u to vreme";
                 case "smena mu ističe": return "smena ističe";
                 case "zauzet na drugom zadatku": return "zauzeta na drugom zadatku";

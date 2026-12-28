@@ -170,8 +170,13 @@ namespace Saobracaj.Planiranje.TmpPlan
                 {
                     MestoOsoblja zadnji = poziv.OrderByDescending(x => x.Do).FirstOrDefault();
                     double vise = zadnji != null && NaVozu(zadnji) ? produzenje - 1 : 0;
-                    if (poziv.Count > 0 && (zadnji.Do - poziv.Min(x => x.Od)).TotalMinutes > u.Parametri.MaxRadPozivH * 60 + vise + Tolerancija.TotalMinutes)
-                        Dodaj(l, poziv[0], "radno vreme", poziv[0].Osoba + ": od " + poziv.Min(x => x.Od).ToString("dd.MM. HH:mm") + " do " + poziv.Max(x => x.Do).ToString("dd.MM. HH:mm") + ", duže od " + u.Parametri.MaxRadPozivH.ToString("0") + " h.");
+                    // Vreme teče od dolaska u stanicu preuzimanja (dorada v6); ko stanuje u toj stanici, ili plan nema prevoz, od preuzimanja.
+                    DateTime dosao = poziv.Min(x => x.Od);
+                    int prvaStanica = poziv.OrderBy(x => x.Od).First().StanicaOdID;
+                    foreach (PutovanjeOsobe q in plan.Putovanja.Where(q => q.DeSifra == g.Key && q.Svrha == "DOLAZAK" && q.Nacin != "NEMA" && q.DoID == prvaStanica && q.Dolazak <= dosao && !g.Any(m => m.Od < dosao && m.Od >= q.Dolazak)).OrderByDescending(q => q.Dolazak).Take(1).ToList())
+                        if ((dosao - q.Dolazak).TotalHours < 24) dosao = q.Dolazak;
+                    if (poziv.Count > 0 && (zadnji.Do - dosao).TotalMinutes > u.Parametri.MaxRadPozivH * 60 + vise + Tolerancija.TotalMinutes)
+                        Dodaj(l, poziv[0], "radno vreme", poziv[0].Osoba + ": od " + (dosao < poziv.Min(x => x.Od) ? "dolaska u st. " + st(prvaStanica) + " " : "") + dosao.ToString("dd.MM. HH:mm") + " do " + poziv.Max(x => x.Do).ToString("dd.MM. HH:mm") + ", duže od " + u.Parametri.MaxRadPozivH.ToString("0") + " h.");
                 }
                 Odmor(plan, u, l, g.Where(x => x.SmenaOd.HasValue).ToList());
                 foreach (MestoOsoblja m in g.OrderBy(x => x.Od).ThenBy(x => x.Do))
@@ -302,9 +307,21 @@ namespace Saobracaj.Planiranje.TmpPlan
             List<MestoOsoblja> pre = null;
             foreach (List<MestoOsoblja> s in njegovi.GroupBy(m => m.SmenaOd).Select(g => g.OrderBy(m => m.Od).ToList()).OrderBy(g => g[0].Od))
             {
+                Func<MestoOsoblja, DateTime> radiDo = m => { ZadatakPlana z = plan.Zadaci.FirstOrDefault(q => q.RB == m.ZadatakRB); return m.LokomotivaID.HasValue && z != null && z.Dolazak < m.Do ? z.Dolazak : m.Do; };
+                // U pauzi od osam sati ide kući, i u istom dežurstvu (dorada v6). Kad plan ima prevoz, to proverava TmpProveraPrevoza, od dolaska u OJ.
+                if (plan.Putovanja.Count == 0)
+                {
+                    DateTime radio = radiDo(s[0]);
+                    foreach (MestoOsoblja m in s.Skip(1))
+                    {
+                        double pauza = (m.Od - radio + Tolerancija).TotalHours;
+                        if ((m.Od - radio).TotalHours >= 8 && pauza < u.Osoblje.OdmorPosleSmeneH) Dodaj(l, m, "odmor", m.Osoba + ": u istoj smeni ima pauzu od " + pauza.ToString("0.#") + " h, a pre sledećeg voza treba " + u.Osoblje.OdmorPosleSmeneH.ToString("0") + " h odmora.");
+                        if (radiDo(m) > radio) radio = radiDo(m);
+                    }
+                }
                 if (pre != null)
                 {
-                    DateTime kraj = pre.Max(m => { ZadatakPlana z = plan.Zadaci.FirstOrDefault(q => q.RB == m.ZadatakRB); return m.LokomotivaID.HasValue && z != null && z.Dolazak < m.Do ? z.Dolazak : m.Do; });
+                    DateTime kraj = pre.Max(radiDo);
                     double h = (s[0].Od - kraj + Tolerancija).TotalHours;
                     if (h < u.Osoblje.OdmorPosleSmeneH) Dodaj(l, s[0], "odmor", s[0].Osoba + ": između smena ima " + h.ToString("0.#") + " h odmora, a treba " + u.Osoblje.OdmorPosleSmeneH.ToString("0") + " h.");
                 }

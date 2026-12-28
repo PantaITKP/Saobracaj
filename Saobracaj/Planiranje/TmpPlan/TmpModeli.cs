@@ -137,6 +137,8 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal double PovratakCekanjeMin { get { return (double)V("POVRATAK_CEKANJE_MIN", 60); } }
         internal int LokPutnikaMax { get { return (int)V("LOK_PUTNIKA_MAX", 2); } }
         internal double SmenaNajranijeMin { get { return (double)V("SMENA_NAJRANIJE_MIN", 120); } }
+        // Dorada v6: redovni dolazi najviše toliko pre preuzimanja.
+        internal double DolazakPreH { get { return (double)V("DOLAZAK_PRE_PREUZIMANJA_MAX_H", 2); } }
         internal double SmenaCekaPosaduMin { get { return (double)V("SMENA_CEKA_POSADU_MIN", 60); } }
         // Dorada v5 (OP_954): najave i nalepljen plan.
         internal decimal NajavaMinPoKolima { get { return V("NAJAVA_MIN_T_PO_KOLIMA", 8); } }

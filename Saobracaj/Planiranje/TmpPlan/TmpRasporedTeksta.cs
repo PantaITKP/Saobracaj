@@ -354,6 +354,8 @@ namespace Saobracaj.Planiranje.TmpPlan
             foreach (ProblemPlana x in krsenja)
                 foreach (MestoOsoblja m in plan.Osoblje.Where(m => m.Uloga == Pravila.PonudaOsoblja.UlogaMasinovodja && m.DeSifra.HasValue && m.LokomotivaID.HasValue && x.ZadatakRB.HasValue && m.ZadatakRB == x.ZadatakRB && (!x.LokomotivaID.HasValue || m.LokomotivaID == x.LokomotivaID)))
                 {
+                    // Ko je ostao bez povratka ne može ni na jednu lokomotivu u narednoj smeni.
+                    if (x.Razlog == TmpProveraPrevoza.Ostao) { l.Add(new ZabranaVoznje { DeSifra = m.DeSifra.Value, LokomotivaID = -1, SveOsim = true, Od = m.Od.AddHours(-ZabranaH), Do = DateTime.MaxValue }); continue; }
                     MestoOsoblja pre = x.Razlog != TmpProvera.PrelazakRedovnog ? null : plan.Osoblje.Where(q => q.DeSifra == m.DeSifra && q.Uloga == m.Uloga && q.LokomotivaID.HasValue && q.LokomotivaID != m.LokomotivaID && q.Od < m.Od).OrderBy(q => q.Od).LastOrDefault();
                     if (pre == null) l.Add(Zabrana(m));
                     else l.Add(new ZabranaVoznje { DeSifra = m.DeSifra.Value, LokomotivaID = pre.LokomotivaID.Value, SveOsim = true, Od = pre.Od, Do = m.SmenaDo ?? m.Do });

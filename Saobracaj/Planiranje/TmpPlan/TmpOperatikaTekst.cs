@@ -101,8 +101,8 @@ namespace Saobracaj.Planiranje.TmpPlan
         // Rečenice o osoblju koje piše TmpTekst.
         private static readonly Regex Programska = new Regex(@"^(?:na lok\.?(?: *" + Num + @")? dolazi .+\(.+\) u st\. |u st\. .+? (?:sutra |\d\d\.\d\d\. )?u \d\d:\d\d(?: na lok\.? *" + Num + @")? (?:smena osoblja:|preuzima masinovodja .+\(|silazi |nedostaje masinovodja)|nedostaje masinovodja|ostalo osoblje:|bez zadatka\b)", R | RegexOptions.Singleline);
         private static readonly HashSet<string> Skracenice = new HashSet<string> { "tov", "praz", "lok", "st", "gr", "br", "kol", "ind", "teh", "ranz", "rasp", "odn", "npr", "sl", "sr", "gl", "ter", "put", "ing", "dipl", "tzv", "kr", "sv", "vel", "pan", "panc" };
-        private static readonly Regex Pocetak = new Regex(@"\G\s+(?:- *)?(?:Iz |iz (?=[^.]*(?:prevlaci|rezi|zajedno|je lok))|U st|Na lok|Raspremlj|Rasprema |NEDOSTAJE|Ostalo osoblje|Bez zadatka|Zajedno |Lok\.? *\d|Ide |Prevla|Prevoz osoblja)", R);
-        private static readonly Regex Radnja = new Regex(@"\b(?:prevlac|rezi|raspremlj|rasprema|radi)", R);
+        private static readonly Regex Pocetak = new Regex(@"\G\s+(?:- *)?(?:Iz |iz (?=[^.]*(?:prevlaci|rezi|zajedno|je lok))|U st|Na lok|Raspremlj|Rasprema |NEDOSTAJE|Ostalo osoblje|Bez zadatka|Zajedno |Lok\.? *\d|Ide |Prevla|Lokomotiva prvo|Prevoz osoblja)", R);
+        private static readonly Regex Radnja = new Regex(@"\b(?:prevlac|rezi|raspremlj|rasprema|radi|prvo dolazi)", R);
 
         private readonly TmpOperatikaStanice stanice;
         private readonly string izvor;
@@ -229,6 +229,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             Carina = G(@"(?:nakon|posle|po)\s+(?:zavrsetk\w+\s+)?carin\w*(?:\s+(?:formalnosti|pregleda|obrade|postupka))?"),
             NaPoziv = G(@"na\s+poziv\b"), PoPotrebi = G(@"po\s+potrebi\b"),
             GRezi = G(@"(?:(?:ide|vozi|krece|nastavlja|vraca\s+se)\s+)?(?:kao\s+|u\s+)?rezi\w*|(?:ide|vraca\s+se)\b"),
+            GDolazi = G(@"(?:lok(?:omotiva)?\b\.?\s+)?prvo\s+dolazi\b"),
             GPrevoz = G(@"(?:prevlaci|prevuci|prevozi|vuce|vozi|odvozi|dovozi)\w*"),
             GRadi = G(@"(?:radi|vrsi|obavlja|uradi|manevrise)\b"),
             GVrsta = G(@"(?:utovar|istovar|postavk|izvlacenj|izmen|manevr|premestanj|pretovar)\w*(?:\s*/\s*(?:utovar|istovar|postavk|izvlacenj|izmen|manevr|premestanj|pretovar)\w*)*"),
@@ -267,6 +268,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 manevraOd = manevraDo = -1;
             };
             Action<int> nova = od => { zavrsi(); x = new StavkaTeksta(); pocetak = od; };
+            StavkaTeksta dolazi = null;                 // „Lokomotiva prvo dolazi do Rume“: do sada je pisalo „Iz Rume ide reži do Rume“
             int veznik = -1;                            // gde počinje „gde će da“ ispred sledeće radnje
             while (i < b)
             {
@@ -287,6 +289,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                     x.Loks.AddRange(Lokomotive(m.Groups["l"].Value, UlogaLok.Vucna));
                     i += m.Length; veznik = -1; continue;
                 }
+                if ((m = GDolazi.Match(rec, i)).Success) { if (x.Vrsta != null) nova(start); x.Vrsta = VrstaZadatka.Rezi; dolazi = x; i += m.Length; veznik = -1; continue; }
                 if ((m = GRezi.Match(rec, i)).Success) { if (x.Vrsta != null) nova(start); x.Vrsta = VrstaZadatka.Rezi; i += m.Length; veznik = -1; continue; }
                 if ((m = GZajedno.Match(rec, i)).Success)
                 {
@@ -345,6 +348,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 if (pre != null && s.Substring(pre.Do, w - pre.Do).All(c => !char.IsLetterOrDigit(c))) pre.Do = i; else ostaci.Add(new Ostatak { Od = w, Do = i });
             }
             zavrsi();
+            if (dolazi != null && dolazi.Iz == null) dolazi.Iz = dolazi.Do;
             if (nadjene.Count == 0) { p.Stavke.Add(Stavka(p, rb, a, b, StanjeStavke.Neprepoznato)); return; }
             for (int k = 0; k < nadjene.Count; k++)
             {

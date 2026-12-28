@@ -122,6 +122,8 @@ namespace Saobracaj.Planiranje.TmpPlan
             internal string Svrha;
             internal int Od, Do;
             internal DateTime Naj, Rok, NajkasnijePolazi;
+            internal DateTime Najranije;    // u stanicu preuzimanja ne stiže ranije (dorada v6)
+            internal Zahtev Pre;            // povratak iz prethodne smene: ko ga nema ne kreće iz OJ
             internal int? RB;
             internal bool Povratak { get { return Svrha == SvrhaPuta.Povratak; } }
             internal DateTime Red { get { return Povratak ? Naj : Rok; } }
@@ -244,7 +246,10 @@ namespace Saobracaj.Planiranje.TmpPlan
                 RadOsobe o = ljudi[k];
                 List<DeoRada> d = o.Delovi;
                 Func<string, int, int, DateTime, DateTime, int?, Zahtev> novi = (s, od, doS, naj, rok, rb) => new Zahtev { O = o, Osoba = k, Vozi = o.R.Osoba.Auto, Svrha = s, Od = od, Do = doS, Naj = naj, Rok = rok, RB = rb, NajkasnijePolazi = DateTime.MaxValue };
-                l.Add(novi(SvrhaPuta.Dolazak, o.R.OJ.Value, d[0].OdID, o.Krece, d[0].Od.AddMinutes(o.R.OJ.Value == d[0].OdID ? 0 : -primopredaja), d[0].RB));
+                Zahtev dolazak = novi(SvrhaPuta.Dolazak, o.R.OJ.Value, d[0].OdID, o.Krece, d[0].Od.AddMinutes(o.R.OJ.Value == d[0].OdID ? 0 : -primopredaja), d[0].RB);
+                dolazak.Najranije = Najranije(o, dolazak.Rok);
+                dolazak.Pre = l.LastOrDefault(q => q.Povratak && q.O.R.Osoba.DeSifra == o.R.Osoba.DeSifra);
+                l.Add(dolazak);
                 for (int i = 1; i < d.Count; i++)
                     if (d[i].OdID != d[i - 1].DoID) l.Add(novi(SvrhaPuta.Prelaz, d[i - 1].DoID, d[i].OdID, d[i - 1].Do, d[i].Od.AddMinutes(-primopredaja), d[i].RB));
                 DeoRada z = d[d.Count - 1];
@@ -258,6 +263,19 @@ namespace Saobracaj.Planiranje.TmpPlan
             zauzetKolega = new bool[kolege.Count];
             for (int i = 0; i < kolege.Count; i++)
                 zauzetKolega[i] = ljudi.Any(o => o.R.Osoba.DeSifra == kolege[i].Osoba.DeSifra && o.Delovi[0].Od < kolege[i].Do.AddHours(12) && o.Delovi[o.Delovi.Count - 1].Do > kolege[i].Od.AddHours(-12));
+        }
+
+        // Redovni dolazi najviše DOLAZAK_PRE_PREUZIMANJA_MAX_H pre preuzimanja, a dežurnom i čoveku na poziv MAX_RAD_POZIV_H teče od dolaska
+        // (dorada v6). Započeta vožnja sme preko toga za PRODUZENJE_SMENE_MAX_MIN, ali samo koliko mora.
+        private DateTime Najranije(RadOsobe o, DateTime rok)
+        {
+            DeoRada prvi = o.Delovi[0], zadnji = o.Delovi[o.Delovi.Count - 1];
+            if (o.R.Redovni) return prvi.Od.AddHours(-u.Parametri.DolazakPreH);
+            if (o.R.Izvor == IzvorOsobe.Rucno) return DateTime.MinValue;
+            DateTime t = zadnji.Do.AddHours(-u.Parametri.MaxRadPozivH), malo = rok.AddMinutes(-StajanjeMin);
+            if (t <= malo) return t;
+            DateTime produzeno = zadnji.Lok.HasValue ? t.AddMinutes(1 - u.Parametri.ProduzenjeSmeneMin) : t;
+            return produzeno > malo ? produzeno : malo;
         }
 
         // ---- naš voz ------------------------------------------------------------------------------------------------------
@@ -329,7 +347,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                         if (l.St[b] == z.Od) break;
                         if (l.St[b] != cilj) continue;
                         DateTime stize = l.Dol[b].AddMinutes(l.Usput[a] && l.Z[a] == l.Z[b - 1] ? StajanjeMin : 0);
-                        if (stize <= RokU(z, cilj) && (!l.Usput[b] || zaliha[l.Z[b - 1]] >= 2 * StajanjeMin) && MestoUKabini(s, l, a, b))
+                        if (stize >= z.Najranije && stize <= RokU(z, cilj) && (!l.Usput[b] || zaliha[l.Z[b - 1]] >= 2 * StajanjeMin) && MestoUKabini(s, l, a, b))
                             r.Add(new Izbor { Nacin = NacinPuta.Voz, Kljuc = 1000000L + l.I * 1000 + a, Voz = new Vozi { L = l.I, A = a, B = b }, Cilj = cilj, Polazak = l.Pol[a], Dolazak = stize,
                                 Cena = CenaVoza + (z.Povratak ? CenaCekanja * (l.Pol[a] - z.Naj).TotalHours : CenaRanije * (z.Rok - stize).TotalHours) });
                         break;
@@ -380,6 +398,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                     bool rok = false;
                     foreach (Jahac j in t.J) if (j.Z >= 0 && !zahtevi[j.Z].Povratak) rok = true;
                     if (!Napred(t, slobodan, rok && najkasnije[k] != DateTime.MaxValue ? najkasnije[k] : (DateTime?)null)) return false;
+                    foreach (Jahac j in t.J) if (j.Z >= 0 && t.Dol[j.B] < zahtevi[j.Z].Najranije) return false;
                 }
                 slobodan = t.Dol[t.St.Length - 1].AddMinutes(primopredaja);
             }
@@ -656,6 +675,7 @@ namespace Saobracaj.Planiranje.TmpPlan
         {
             var r = new List<Izbor>();
             // Ko je došao svojim automobilom vraća se do njega, pa njime kući.
+            if (z.Pre != null && s.Izbori[z.Pre.I] != null && s.Izbori[z.Pre.I].Nacin == NacinPuta.Nema) { r.Add(new Izbor { Kljuc = 9, Cilj = z.Do, Polazak = z.Naj, Dolazak = z.Naj, Cena = CenaBezDolaska * Tezina(z) }); return r; }
             int cilj = z.Povratak && s.SvojAuto[z.Osoba].HasValue && s.SvojAuto[z.Osoba] != z.Od ? s.SvojAuto[z.Osoba].Value : z.Do;
             if (z.Od == cilj) { r.Add(new Izbor { Nacin = NacinPuta.Tu, Kljuc = 1, Cilj = cilj, Polazak = z.Povratak ? z.Naj : z.Rok, Dolazak = z.Povratak ? z.Naj : z.Rok }); return r; }
             // Ko završi tamo gde mu je automobil vraća se njime; inače bi automobil ostao na poslu.
@@ -665,9 +685,11 @@ namespace Saobracaj.Planiranje.TmpPlan
                 Automobilom(s, z, cilj, r);
             }
             Svojim(s, z, cilj, r);
-            r.Add(new Izbor { Kljuc = 9, Cilj = cilj, Polazak = z.Naj, Dolazak = z.Naj, Cena = (z.Povratak ? CenaBezPovratka : CenaBezDolaska) * (z.O.Obavezan ? 1 : z.O.Posada ? 0.2 : 0.05) });
+            r.Add(new Izbor { Kljuc = 9, Cilj = cilj, Polazak = z.Naj, Dolazak = z.Naj, Cena = (z.Povratak ? CenaBezPovratka : CenaBezDolaska) * Tezina(z) });
             return r;
         }
+
+        private static double Tezina(Zahtev z) { return z.O.Obavezan ? 1 : z.O.Posada ? 0.2 : 0.05; }
 
         private Stanje Primeni(Stanje s, Zahtev z, Izbor i)
         {
@@ -749,19 +771,27 @@ namespace Saobracaj.Planiranje.TmpPlan
                 bool drugi = k >= red.Length;
                 Zahtev z = drugi ? kraj[k - red.Length] : red[k];
                 if (s.Izbori[z.I] != null) continue;
-                Izbor naj = null;
-                bool zeljen = false;
-                List<Izbor> l = Izbori(s, z);
-                if (kljucevi != null) { kljucevi[z.I].Clear(); foreach (Izbor i in l) kljucevi[z.I].Add(i.Kljuc); }
-                foreach (Izbor i in l)
-                {
-                    bool w = zelje != null && zelje[z.I] == i.Kljuc;
-                    if (naj == null || (w && !zeljen) || (w == zeljen && i.Cena < naj.Cena - 1e-9)) { naj = i; zeljen = w; }
-                }
+                // Pre polaska na novu smenu mora da se zna da li se iz prethodne vratio.
+                if (z.Pre != null && s.Izbori[z.Pre.I] == null) s = Primeni(s, z.Pre, Najbolji(s, z.Pre, zelje, kljucevi));
+                Izbor naj = Najbolji(s, z, zelje, kljucevi);
                 if (!drugi && z.Povratak && naj.Nacin == NacinPuta.Nema) { (kraj ?? (kraj = new List<Zahtev>())).Add(z); continue; }
                 s = Primeni(s, z, naj);
             }
             return s;
+        }
+
+        private Izbor Najbolji(Stanje s, Zahtev z, long[] zelje, List<long>[] kljucevi)
+        {
+            Izbor naj = null;
+            bool zeljen = false;
+            List<Izbor> l = Izbori(s, z);
+            if (kljucevi != null) { kljucevi[z.I].Clear(); foreach (Izbor i in l) kljucevi[z.I].Add(i.Kljuc); }
+            foreach (Izbor i in l)
+            {
+                bool w = zelje != null && zelje[z.I] == i.Kljuc;
+                if (naj == null || (w && !zeljen) || (w == zeljen && i.Cena < naj.Cena - 1e-9)) { naj = i; zeljen = w; }
+            }
+            return naj;
         }
 
         private Stanje Trazi(Stanje pocetno, int koraka)
@@ -807,6 +837,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             {
                 if (s.Izbori[z.I] != null) continue;
                 ima = true;
+                if (z.Pre != null && s.Izbori[z.Pre.I] == null) continue;
                 foreach (Izbor i in Izbori(s, z).OrderBy(q => q.Cena)) naj = Potpuna(Primeni(s, z, i), naj);
                 // Povratak sme da sačeka; dolazak i prelaz se rešavaju odmah.
                 if (!z.Povratak) break;
@@ -836,12 +867,14 @@ namespace Saobracaj.Planiranje.TmpPlan
             return r;
         }
 
+        private static bool Ostao(Stanje s, Zahtev z) { return z.Pre != null && s.Izbori[z.Pre.I].Nacin == NacinPuta.Nema; }
+
         private void Mere(Stanje s, ResenjePrevoza r)
         {
             foreach (Zahtev z in zahtevi)
             {
                 string nacin = s.Izbori[z.I].Nacin;
-                if (nacin == NacinPuta.Nema) { if (z.Povratak) r.BezPovratka++; else { r.BezDolaska++; if (z.O.Obavezan) r.Nema.Add(ValueTuple.Create(z.O.R.Osoba.DeSifra, z.Od, z.Do)); } }
+                if (nacin == NacinPuta.Nema) { if (z.Povratak) r.BezPovratka++; else { r.BezDolaska++; if (z.O.Obavezan) r.Nema.Add(Ostao(s, z) ? ValueTuple.Create(z.O.R.Osoba.DeSifra, z.Pre.Od, TmpPosada.BezPovratka) : ValueTuple.Create(z.O.R.Osoba.DeSifra, z.Od, z.Do)); } }
                 if (nacin == NacinPuta.Svoj && z.Svrha == SvrhaPuta.Dolazak) r.SvojAuto++;
             }
             r.Automobila = s.Lanci.Count(l => l.Length > 0);
@@ -875,7 +908,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                     if (l.Usput[i.Voz.B]) stoji.Add(i.Cilj);
                     if (stoji.Count > 0) p.Napomena = "voz usput staje 5 min u st. " + string.Join(" i ", stoji.Select(q => u.Kontekst.Naziv(q)));
                 }
-                else if (i.Nacin == NacinPuta.Nema) p.Napomena = z.Povratak ? "nema povratka iz st. " + u.Kontekst.Naziv(z.Od) : "nema prevoza do st. " + u.Kontekst.Naziv(z.Do);
+                else if (i.Nacin == NacinPuta.Nema) p.Napomena = z.Povratak ? "nema povratka iz st. " + u.Kontekst.Naziv(z.Od) : Ostao(s, z) ? "posle prethodne smene je ostao u st. " + u.Kontekst.Naziv(z.Pre.Od) + ", pa ne može iz OJ do st. " + u.Kontekst.Naziv(z.Do) : "nema prevoza do st. " + u.Kontekst.Naziv(z.Do);
                 else if (i.Auto >= 0)
                 {
                     // Vreme i vožnja su iz konačnog rasporeda: kasnije pridruženi su mogli da ga pomere.

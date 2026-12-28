@@ -117,7 +117,25 @@ namespace Saobracaj.Planiranje.TmpPlan
             plan.Putovanja = r.Putovanja;
             plan.Mere.Prevoz(r);
             plan.OdbaceneVoznje = prevoz.Odbacene;
+            OdDolaska(plan, u);
             return r;
+        }
+
+        // Dežurnom i čoveku na poziv smena teče od dolaska u stanicu (dorada v6). Pauza posle poslednjeg voza ne prelazi njen kraj.
+        private static void OdDolaska(PlanTmp plan, UlazPlana u)
+        {
+            foreach (var g in plan.Osoblje.Where(m => m.DeSifra.HasValue && m.SmenaOd.HasValue && (m.Izvor == IzvorOsobe.Dezurstvo || m.Izvor == IzvorOsobe.NaPoziv)).GroupBy(m => new { m.DeSifra, m.SmenaOd }).Select(q => q.OrderBy(m => m.Od).ToList()).ToList())
+            {
+                PutovanjeOsobe d = plan.Putovanja.Where(q => q.DeSifra == g[0].DeSifra && q.Svrha == SvrhaPuta.Dolazak && q.Nacin != NacinPuta.Nema && q.DoID == g[0].StanicaOdID && q.Dolazak <= g[0].Od).OrderByDescending(q => q.Dolazak).FirstOrDefault();
+                DateTime od = d == null || (g[0].Od - d.Dolazak).TotalHours > u.Parametri.MaxRadPozivH ? g[0].Od : d.Dolazak, doV = od.AddHours(u.Parametri.MaxRadPozivH);
+                foreach (MestoOsoblja m in g)
+                {
+                    m.SmenaOd = od;
+                    m.SmenaDo = doV;
+                    ZadatakPlana z = m.LokomotivaID.HasValue && m.Do > doV ? plan.Zadatak(m.ZadatakRB) : null;
+                    if (z != null) m.Do = z.Dolazak > doV ? (z.Dolazak < m.Do ? z.Dolazak : m.Do) : doV;
+                }
+            }
         }
 
         // Ko bi vozio mašinovođe kad niko osim njih ne bi imao posao.
