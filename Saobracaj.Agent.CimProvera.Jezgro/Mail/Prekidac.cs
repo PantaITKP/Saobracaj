@@ -65,6 +65,7 @@ namespace Saobracaj.Agent.CimProvera.Mail
             {
                 var x = PrimaociLive.Ocisti(x0).ToLowerInvariant();
                 if (x.Length == 0) continue;
+                if (x == "*") return true;   // v3.8.4 (K9, odluka 28.12. „Kada se pocne sa slanjem salje svima“)
                 if (x.Contains("@") && !x.StartsWith("@")) { if (x == a) return true; }
                 else if (x.TrimStart('@') == domen) return true;
             }

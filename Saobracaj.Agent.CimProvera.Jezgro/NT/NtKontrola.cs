@@ -30,6 +30,8 @@ namespace Saobracaj.Agent.CimProvera.NT
         public List<NtUpisPosiljke> Razlike = new List<NtUpisPosiljke>();
         public MimeMessage Poruka;
         public bool Poslato;
+        /// <summary>v3.8.4 (K10): izveštaj pošiljaocu o razlici mase faktura / EX (u režimu Test na agenti@).</summary>
+        public MimeMessage PorukaPosiljaocu;
     }
 
     /// <summary>
@@ -110,6 +112,13 @@ namespace Saobracaj.Agent.CimProvera.NT
                 ishod.Poruka = Poruka(cfg, ulaz, ishod);
                 try { ishod.Poslato = Slanje(cfg, ishod.Poruka); }
                 catch (Exception ex) { warn?.Invoke("NT kontrola: INTERNO nije poslato (" + ex.Message + ")"); ishod.Poslato = false; }
+                // v3.8.4 (K10, odluka 28.12.): razlika mase faktura / izvozna deklaracija ide i pošiljaocu – isti prekidač kao CIM izveštaji
+                try
+                {
+                    ishod.PorukaPosiljaocu = PorukaPosiljaocu(cfg, ulaz, ishod.Razlike);
+                    if (ishod.PorukaPosiljaocu != null && ishod.Poslato && !Slanje(cfg, ishod.PorukaPosiljaocu)) warn?.Invoke("NT kontrola: izveštaj pošiljaocu nije poslat");
+                }
+                catch (Exception ex) { warn?.Invoke("NT kontrola: izveštaj pošiljaocu nije poslat (" + ex.Message + ")"); }
                 if (ishod.Poslato && ishod.NoviNt.Count > 0)
                     b.OznaciObavestenje(ishod.NoviNt.Select(x => x.DokumentID).ToList());
                 if (ishod.Poslato)
@@ -127,6 +136,42 @@ namespace Saobracaj.Agent.CimProvera.NT
             if (x?.Rezultat == null || x.Rezultat.Status != "RAZLIKA" || string.IsNullOrEmpty(x.Rezultat.OtisakCrvenih)) return false;
             if (imaOtisakJavljen) return !string.Equals(x.Rezultat.OtisakCrvenih, x.OtisakJavljen, StringComparison.Ordinal);
             return x.NovihDokumenata > 0 && !string.Equals(x.Rezultat.OtisakCrvenih, x.StaroOtisakCrvenih, StringComparison.Ordinal);
+        }
+
+        /// <summary>v3.8.4 (K10): crveni redovi mase u kojima se razlikuju faktura i EX (ne razlika samo prema NT-u). Čista funkcija.</summary>
+        internal static List<NtRed> RazlikeMase(IEnumerable<NtRed> redovi)
+        {
+            decimal? Kg(string s) => decimal.TryParse(System.Text.RegularExpressions.Regex.Replace(s ?? "", @"[^\d,.\-]", ""), NumberStyles.Number, CultureInfo.GetCultureInfo("sr-Latn-RS"), out var v) ? v : (decimal?)null;
+            return (redovi ?? Enumerable.Empty<NtRed>()).Where(x => x.Ocena == NtOcena.CRVENO && ((x.Podatak ?? "").StartsWith("Bruto", StringComparison.Ordinal) || (x.Podatak ?? "").StartsWith("Neto", StringComparison.Ordinal)))
+                .Where(x => Kg(x.Faktura) is decimal f && Kg(x.EX) is decimal e && f > 0 && e > 0 && Math.Abs(f - e) > 1m).ToList();
+        }
+
+        /// <summary>v3.8.4 (K10): izveštaj pošiljaocu NT dokumenata o razlici mase faktura / EX; null = nema razlike mase ili pošiljalac nije spoljni. Test → samo agenti@.</summary>
+        internal static MimeMessage PorukaPosiljaocu(AgentConfig cfg, NtMailUlaz ulaz, IEnumerable<NtUpisPosiljke> razlike)
+        {
+            var od = PrimaociLive.Ocisti(ulaz.Posiljalac);
+            if (od.Length == 0 || Baza.UpisUBazu.InterniPosiljalacDogadjaja(od)) { od = PrimaociLive.Prvobitni(ulaz.Poruka) ?? ""; if (od.Length == 0) return null; }
+            var redovi = (razlike ?? Enumerable.Empty<NtUpisPosiljke>()).Select(r => (r, m: RazlikeMase(r.Rezultat?.Redovi))).Where(x => x.m.Count > 0).ToList();
+            if (redovi.Count == 0) return null;
+            var en = Obrada.EngleskiZaPosiljaoca(od, cfg.JeInterni, ulaz.Naslov, ulaz.Tekst);
+            var live = cfg.Rezim == Rezim.Live;
+            var sb = new StringBuilder();
+            if (!live) { sb.AppendLine("[TEST] U Live režimu išlo bi na: To: " + od + "; Cc: –."); sb.AppendLine(); }
+            sb.AppendLine(en ? "Dear Sir or Madam," : "Poštovani,");
+            sb.AppendLine();
+            sb.AppendLine(en ? "The weight on the invoice differs from the weight on the export declaration. Please check and send us the corrected document:"
+                             : "Masa na fakturi se razlikuje od mase na izvoznoj deklaraciji. Molimo da proverite i pošaljete ispravljen dokument:");
+            foreach (var (r, m) in redovi)
+                foreach (var red in m)
+                    sb.AppendLine("  - " + (string.IsNullOrEmpty(r.Jedinica) ? "" : r.Jedinica + ", ") + (red.Podatak.StartsWith("Bruto", StringComparison.Ordinal) ? (en ? "gross weight" : "bruto masa") : (en ? "net weight" : "neto masa"))
+                                  + (red.Grupa != null && red.Grupa.StartsWith("Faktura", StringComparison.Ordinal) ? " (" + (en ? "invoice" + red.Grupa.Substring(7) : "faktura" + red.Grupa.Substring(7)) + ")" : "")
+                                  + ": " + (en ? "invoice " : "faktura ") + red.Faktura + " kg, " + (en ? "export declaration " : "izvozna deklaracija ") + red.EX + " kg");
+            sb.AppendLine();
+            sb.AppendLine(en ? "Best regards," : "Srdačan pozdrav,");
+            sb.AppendLine("Kombinovani prevoz d.o.o.");
+            sb.AppendLine(string.IsNullOrWhiteSpace(cfg.PotpisEmail) ? "priprema@kprevoz.co.rs" : cfg.PotpisEmail);
+            var naslov = PrimaociLive.Naslov(ulaz.Naslov, en).Replace("CIM check: corrections required", "NT check: weight difference").Replace("CIM provera: potrebne ispravke", "NT provera: razlika mase");
+            return Mail.Slanje.Nova(cfg, new[] { live ? od : Mail.Slanje.TestnaAdresa }, null, naslov, sb.ToString(), ulaz.Poruka);
         }
 
         internal static MimeMessage Poruka(AgentConfig cfg, NtMailUlaz ulaz, NtKontrolaIshod ishod)

@@ -68,6 +68,60 @@ namespace Saobracaj.Agent.CimProvera.Tests
         }
 
         [TestMethod]
+        public void K7_dodata_kola_i_mail_dispecera()
+        {
+            var dol = Enumerable.Range(1, 10).Select(x => "K" + x).ToList();
+            CollectionAssert.AreEqual(new[] { "X1", "X2" }, UpisUBazu.DodataKola(dol, dol.Skip(1).Concat(new[] { "X2", "X1" }).ToList()));
+            Assert.AreEqual(0, UpisUBazu.DodataKola(dol, dol.Take(7).Concat(new[] { "X1" }).ToList()).Count, "70 % – drugi voz");
+            Assert.AreEqual(0, UpisUBazu.DodataKola(dol, dol).Count);
+            var d = new[] { new Radionica.Dogadjaj { Tip = "ETA", Vreme = new DateTimeOffset(2026, 12, 28, 14, 0, 0, TimeSpan.FromHours(1)), VremeTekst = "28.12. 14:00", Vrednost = "" },
+                            new Radionica.Dogadjaj { Tip = "ETA", Vreme = new DateTimeOffset(2026, 12, 28, 0, 0, 0, TimeSpan.FromHours(1)), VremeTekst = "28.12. morning", Vrednost = "" } };
+            Assert.AreEqual(1, UpisUBazu.DogadjajiDispecera("disp@kprevoz.co.rs", "voz 279", "ETA 28.12. 14:00", d).Count);
+            Assert.AreEqual(0, UpisUBazu.DogadjajiDispecera("disp@kprevoz.co.rs", "pozdrav", "ETA 28.12. 14:00", d).Count, "bez oznake voza");
+            Assert.AreEqual(0, UpisUBazu.DogadjajiDispecera("priprema@kprevoz.co.rs", "voz 279", "ETA 28.12. 14:00", d).Count, "samo disp@");
+        }
+
+        [TestMethod]
+        public void K8_granica_prema_BiH()
+        {
+            Assert.AreEqual(1623, PosaoIzDokumenata.PrelazBiH("Šabac – Brasina – Zvornik Novi").StanicaId);
+            Assert.AreEqual(629, PosaoIzDokumenata.PrelazBiH("KP 3212 Beograd - Zvornik Novi gr.").StanicaId);
+            Assert.IsNull(PosaoIzDokumenata.PrelazBiH("Zvornik"));
+            Assert.AreEqual(1623, Pravila.GranicniPrelazi.ZaZemlju("BA").prelaz.StanicaId, "bez stanice na listu – Brasina");
+        }
+
+        [TestMethod]
+        public void K9_prosledjen_mail_i_svi_posiljaoci()
+        {
+            MimeKit.MimeMessage M(string naslov, string telo)
+            {
+                var m = new MimeKit.MimeMessage { Subject = naslov, Body = new MimeKit.TextPart("plain") { Text = telo } };
+                m.From.Add(MimeKit.MailboxAddress.Parse("priprema@kprevoz.co.rs")); return m;
+            }
+            const string t = "Vidi dole.\r\n\r\nFrom: Petar Petrovic <petar@firma.de>\r\nSent: Monday, December 28, 2026 9:00 AM\r\nTo: priprema@kprevoz.co.rs\r\nSubject: CIM\r\n\r\nU prilogu CIM.";
+            Assert.AreEqual("petar@firma.de", PrimaociLive.Prvobitni(M("FW: CIM", t)));
+            Assert.IsNull(PrimaociLive.Prvobitni(M("RE: CIM", t)), "odgovor nije prosleđen mail");
+            Assert.IsTrue(Mail.Prekidac.NaSpisku("bilo@ko.de", new[] { "*" }));
+            Assert.IsFalse(Mail.Prekidac.NaSpisku("bilo@ko.de", new string[0]));
+        }
+
+        [TestMethod]
+        public void K10_razlika_mase_faktura_EX_ide_posiljaocu()
+        {
+            var cfg = AgentConfig.Ucitaj(new System.Collections.Specialized.NameValueCollection { ["CitajSanduce"] = "agenti@kprevoz.co.rs", ["TestPrimalac"] = "agenti@kprevoz.co.rs", ["Rezim"] = "Test" });
+            var rez = new Saobracaj.Common.NT.NtRezultat();
+            NT.NtUpisPosiljke P(params Saobracaj.Common.NT.NtRed[] r) { var x = new Saobracaj.Common.NT.NtRezultat(); x.Redovi.AddRange(r); return new NT.NtUpisPosiljke { Jedinica = "LKWA9039764", Rezultat = x }; }
+            Saobracaj.Common.NT.NtRed R(string pod, string f, string ex, string nt, Saobracaj.Common.NT.NtOcena o) => new Saobracaj.Common.NT.NtRed { Grupa = "Pošiljka", Podatak = pod, Faktura = f, EX = ex, NT = nt, Ocena = o };
+            var u = new NT.NtMailUlaz { Posiljalac = "spedition@firma.de", Naslov = "NT LKWA9039764", Tekst = "Please make an NT" };
+            var p = NT.NtKontrola.PorukaPosiljaocu(cfg, u, new[] { P(R("Bruto (kg)", "12.000,000", "12.500,000", "", Saobracaj.Common.NT.NtOcena.CRVENO)) });
+            Assert.AreEqual("agenti@kprevoz.co.rs", p.To.Mailboxes.Single().Address, "Test režim");
+            StringAssert.Contains(p.TextBody, "išlo bi na: To: spedition@firma.de"); StringAssert.Contains(p.TextBody, "LKWA9039764"); StringAssert.Contains(p.TextBody, "12.500,000");
+            Assert.IsNull(NT.NtKontrola.PorukaPosiljaocu(cfg, u, new[] { P(R("Bruto (kg)", "12.000,000", "12.000,000", "13.000,000", Saobracaj.Common.NT.NtOcena.CRVENO)) }), "razlika samo prema NT-u");
+            u.Posiljalac = "disp@kprevoz.co.rs";
+            Assert.IsNull(NT.NtKontrola.PorukaPosiljaocu(cfg, u, new[] { P(R("Bruto (kg)", "12.000,000", "12.500,000", "", Saobracaj.Common.NT.NtOcena.CRVENO)) }), "pošiljalac je KP");
+        }
+
+        [TestMethod]
         public void K17_tara_iz_r18()   // 8750 (UID 4466, TCDD obrazac): „T 0 TON“ u r25, tara u r18
         {
             CimList L(string r18, string r25) => new CimList { Obrazac = "CIM", R18 = new ListaRubrika { Status = StatusRubrike.Popunjeno, Tekst = r18, Pouzdanost = 1 }, R25 = CimParser.MasaIzTeksta(r25, 1) };

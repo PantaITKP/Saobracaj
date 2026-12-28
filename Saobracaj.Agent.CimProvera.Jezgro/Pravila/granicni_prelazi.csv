@@ -9,4 +9,5 @@ StanicaID;Naziv;Zemlja;Pravac;PrevoznikSuseda;Poslova;Napomena
 274;Presevo gr.;MK;Tabanovce;MZ Transport;0;jedini prelaz prema MK (GR preko MK: 5 poslova)
 802;Vrbnica gr.;MNE;Bijelo Polje;Montecargo;5;granica prema Crnoj Gori (Prijepolje teretna nije prelaz, 7.12.)
 1623;Brasina gr.;BA;Zvornik Novi;ZRS;7;
+629;Zvornik Novi gr.;BA;Zvornik Novi;ZRS;0;v3.8.4 (K8, odluka 28.12. „DA, za bosnu Brasina I Zvornik NOvi“): vazi samo kada ga list navodi kao granicu, inace Brasina gr.
 1648;Sremska Raca Nova gr.;BA;Bijeljina;ZRS;0;

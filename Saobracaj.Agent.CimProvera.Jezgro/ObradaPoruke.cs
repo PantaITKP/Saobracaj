@@ -430,7 +430,7 @@ namespace Saobracaj.Agent.CimProvera
                     ps.PrilogUToku = ime;
                     if (!dryRun && stanje?.Putanja != null) try { stanje.Sacuvaj(); } catch (Exception ex) { log.Upozorenje("  stanje pre priloga nije upisano: " + ex.Message); }
                 };
-                try { ishod = obrada.Proveri(prilozi, od, cfg.JeInterni(od), datum, en); }
+                try { ishod = obrada.Proveri(prilozi, od, InterniMail(m), datum, en); }
                 catch (Exception ex)
                 {
                     log.Greska("  UID " + uid.Id + ": obrada nije uspela", ex);
@@ -484,7 +484,7 @@ namespace Saobracaj.Agent.CimProvera
                 var neprocitani = ishod.NisuProcitani.Count > 0 || ishod.Neprepoznati.Count > 0 || ishod.NisaPouzdanost.Count > 0;
                 var istiList = r.ImaTovarniList && !r.SamoNijeKp ? ponavljanja.IstiListovi(r) : null;
                 var odluka = Izvestaj.Odluci(r, pravila, neprocitani, r.ImaTovarniList || !neprocitani || Obrada.MozdaCim(ishod, m.Subject, TeloMaila(m)),
-                    istiList != null, ps.Pokusaja < cfg.MaxPokusaja - 1, cfg.Rezim, cfg.JeInterni(m.From.Mailboxes.FirstOrDefault()?.Address ?? ""));
+                    istiList != null, ps.Pokusaja < cfg.MaxPokusaja - 1, cfg.Rezim, InterniMail(m));
                 if (odluka.Vrsta == Izvestaj.VrstaIzvestaja.BezOdgovoraNeprocitano)
                 {
                     // v2.9.2 (3.2): nepročitan prilog, a ni strana ne liči na CIM/CUV ni mail ne pominje CIM, CUV, tovarni list, teretnicu
@@ -684,7 +684,7 @@ namespace Saobracaj.Agent.CimProvera
             var od0 = m.From.Mailboxes.FirstOrDefault()?.Address ?? "";
             // v2.8: list koji je izdao KP (r62 = 3212) ili list na ručnoj proveri → samo interni izveštaj, nikad pošiljaocu
             // v3.8.0 (C2): ista odluka kao u ObradaPoruke (Izvestaj.Odluci) – ovde se ne računa druga
-            if (odluka == null) odluka = Izvestaj.Odluci(r, pravila, false, true, false, false, cfg.Rezim, cfg.JeInterni(od0));
+            if (odluka == null) odluka = Izvestaj.Odluci(r, pravila, false, true, false, false, cfg.Rezim, InterniMail(m));
             var razlog = odluka.Vrsta == Izvestaj.VrstaIzvestaja.Interni ? odluka.RazlogInternog : null;
             if (razlog != null) { PosaljiInterniIzvestaj(m, r, nisuProcitani, razlog); return; }
             // v2.8.3: Live – nalazi „samo interno“ (npr. R49, r8, kontakt) nikad u mailu ni u PDF primeru za pošiljaoca (puni izveštaj samo KopijaNa);
@@ -777,6 +777,10 @@ namespace Saobracaj.Agent.CimProvera
             return pr;
         }
 
+        /// <summary>v3.8.4 (K9): mail je od KP-a, osim u režimu Live kada je prosleđen spoljni mail – izveštaj tada ide prvobitnom pošiljaocu. Režim Test je nepromenjen.</summary>
+        private bool InterniMail(MimeMessage m) =>
+            cfg.JeInterni(m.From.Mailboxes.FirstOrDefault()?.Address ?? "") && !(cfg.Rezim == Rezim.Live && PrimaociLive.Prvobitni(m) != null);
+
         private void PosaljiIzvestaj(MimeMessage m, RezultatProvere r, bool en, bool odlazni, List<string> nisuProcitani, bool bezKopije)
         {
             var imaNalaza = r.BrojGresaka + r.BrojUpozorenja > 0;
@@ -802,7 +806,7 @@ namespace Saobracaj.Agent.CimProvera
                 // v2.8.4 (10): Live – „Odgovori svima“ (From + To + Cc, bez agenti@ i prosleđivanja), naslov „RE: … – CIM provera: …“, ista nit
                 live = PrimaociLive.Iz(m, cfg);
                 primaoci = live.To;
-                kopija = live.Cc.Concat(bezKopije ? new List<string>() : cfg.KopijaNa.Where(cfg.JeInterni)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                kopija = new List<string>();   // v3.8.4 (K9): bez kopije drugima; interna kopija ide posebnom porukom
                 naslov = PrimaociLive.Naslov(m.Subject, en, r.BrojGresaka > 0);
                 if (live.SamoInterno && cfg.Rezim == Rezim.Live)
                 {
@@ -857,6 +861,7 @@ namespace Saobracaj.Agent.CimProvera
             }
             Posalji(null, poruka);
             log.Info("    izveštaj poslat na " + string.Join(", ", primaoci.Concat(kopija)) + ": " + naslov);
+            if (!odlazni && cfg.Rezim == Rezim.Live && !bezKopije && cfg.KopijaNa.Count > 0) PosaljiInterno(m, r, en, nisuProcitani);
         }
 
         /// <summary>

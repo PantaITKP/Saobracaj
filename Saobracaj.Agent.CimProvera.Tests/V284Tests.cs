@@ -369,10 +369,9 @@ namespace Saobracaj.Agent.CimProvera.Tests
             var to = "stefan.musetescu@tts-group.ro, bogdan.barbulet@pspcargo.ro, disp@kprevoz.co.rs, tibor.tasnadi@pspcargo.ro, madalin.antone@pspcargo.ro, Walentyna.Czeczuga@telfbt.ch, Bojan.Stankovic@tvbratstvo.rs, nagy@budamar.sk, Alan.Goh@telfbt.ch, loy@budamar.sk, mihai.iurian@pspcargo.ro".Split(',').Select(x => x.Trim());
             var p = PrimaociLive.Iz("andrei.terescu@pspcargo.ro", to.Concat(new[] { Agenti }), null, Agenti, null);
             Console.WriteLine("RE: Arrival schedule – Live: " + p.Opis());
-            Assert.AreEqual(12, p.To.Count);
-            Assert.AreEqual("andrei.terescu@pspcargo.ro", p.To[0], "pošiljalac prvi");
-            CollectionAssert.Contains(p.To, "disp@kprevoz.co.rs", "KP adrese ostaju");
-            CollectionAssert.DoesNotContain(p.To, Agenti);
+            // v3.8.4 (K9, odluka 28.12. „Samo posiljaocu“): zamenjuje „Odgovori svima“ iz v2.8.4
+            CollectionAssert.AreEqual(new[] { "andrei.terescu@pspcargo.ro" }, p.To);
+            Assert.AreEqual(0, p.Cc.Count);
             Assert.IsFalse(p.SamoInterno);
         }
 
@@ -386,9 +385,8 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.AreEqual(19, to.Count);
             var p = PrimaociLive.Iz("dispo@crw.sk", to, null, Agenti, null);
             Console.WriteLine("ARR – Aviso – Live: " + p.Opis());
-            Assert.AreEqual(16, p.Ukupno, "From + 15 različitih adresa");
-            Assert.AreEqual(p.To.Count, p.To.Distinct().Count());
-            CollectionAssert.Contains(p.To, "priprema@kprevoz.co.rs");
+            CollectionAssert.AreEqual(new[] { "dispo@crw.sk" }, p.To, "v3.8.4 (K9): samo pošiljalac");
+            Assert.AreEqual(1, p.Ukupno);
         }
 
         [TestMethod]
@@ -396,7 +394,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
         {
             var p = PrimaociLive.Iz("branislav.kolarov@pansped.rs", new[] { "priprema@kprevoz.co.rs", Agenti }, null, Agenti, null);
             Console.WriteLine("CIM (Pansped) – Live: " + p.Opis());
-            CollectionAssert.AreEqual(new[] { "branislav.kolarov@pansped.rs", "priprema@kprevoz.co.rs" }, p.To);
+            CollectionAssert.AreEqual(new[] { "branislav.kolarov@pansped.rs" }, p.To);
             Assert.AreEqual("RE: CIM – CIM provera: potrebne ispravke", PrimaociLive.Naslov("CIM", false));
             Assert.AreEqual("RE: CIM – CIM check: corrections required", PrimaociLive.Naslov("CIM", true));
             Assert.AreEqual("RE: Arrival schedule in Constanta – CIM provera: potrebne ispravke", PrimaociLive.Naslov("RE: Arrival schedule in Constanta", false), "bez „RE: RE:“");
@@ -406,11 +404,13 @@ namespace Saobracaj.Agent.CimProvera.Tests
         public void T10_Cc_prosledjivanje_i_vise_od_25_primalaca()
         {
             var p = PrimaociLive.Iz("a@x.rs", new[] { "b@x.rs", "fwd@kprevoz.co.rs" }, new[] { "c@x.rs", "B@X.rs", Agenti }, Agenti, new[] { "fwd@kprevoz.co.rs" });
-            CollectionAssert.AreEqual(new[] { "a@x.rs", "b@x.rs" }, p.To);
-            CollectionAssert.AreEqual(new[] { "c@x.rs" }, p.Cc, "Cc bez duplikata iz To, bez agenti@");
+            CollectionAssert.AreEqual(new[] { "a@x.rs" }, p.To);
+            Assert.AreEqual(0, p.Cc.Count, "v3.8.4 (K9): bez kopije drugima");
             var mnogo = PrimaociLive.Iz("a@x.rs", Enumerable.Range(1, 26).Select(i => "p" + i + "@x.rs"), null, Agenti, null);
-            Assert.IsTrue(mnogo.SamoInterno);
-            StringAssert.StartsWith(mnogo.Opis(), "samo interno – mail ima 27 primalaca");
+            Assert.IsFalse(mnogo.SamoInterno, "ostali primaoci se ne uzimaju, pa ih ni ne ograničava broj");
+            var kp = PrimaociLive.Iz("disp@kprevoz.co.rs", new[] { "b@x.rs" }, null, Agenti, null);
+            Assert.IsTrue(kp.SamoInterno); Assert.AreEqual(0, kp.Ukupno, "KP nikad nije primalac");
+            CollectionAssert.AreEqual(new[] { "prvi@x.rs" }, PrimaociLive.Iz("disp@kprevoz.co.rs", null, null, Agenti, null, "prvi@x.rs").To, "prosleđen mail – prvobitni pošiljalac");
         }
 
         // ------------------------------------------------------------------------------------------- 8. dosije pošiljke

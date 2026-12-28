@@ -174,7 +174,24 @@ namespace Saobracaj.Agent.CimProvera
         }
 
         /// <summary>Tekst sažetka za jedan dan.</summary>
-        public static string Sastavi(string stanje, DateTime dan, string rezim, string server, string verzija)
+        /// <summary>v3.8.4 (K7, „Posle 7 dana“): aktivne teretnice agenta bez posla koje su na dan sažetka napunile 7 dana – zato se svaka javlja tačno jednom. Samo čitanje.</summary>
+        internal static List<string> SpiskoviBezPosla(string konekcija, DateTime dan)
+        {
+            var l = new List<string>();
+            if (string.IsNullOrEmpty(konekcija)) return l;
+            using (var c = Baza.UpisUBazu.Otvori(konekcija))
+            using (var cmd = new System.Data.SqlClient.SqlCommand("SELECT t.ID, t.Kreirano, ISNULL(d.ImeFajla, ''), ISNULL(d.Naslov, ''), ISNULL(d.UID, 0), (SELECT COUNT(*) FROM planiranje.tmpTeretnicaStavke s WHERE s.BrojTeretnice = t.ID) FROM planiranje.tmpTeretnica t"
+                + " LEFT JOIN planiranje.tmpDokument d ON d.ID = t.DokumentID WHERE t.JobID IS NULL AND t.Izvor = 'Agent' AND ISNULL(t.Zamenjena, 0) = 0 AND t.Kreirano >= @od AND t.Kreirano < @do ORDER BY t.ID", c))
+            {
+                cmd.Parameters.AddWithValue("@od", dan.Date.AddDays(-7)); cmd.Parameters.AddWithValue("@do", dan.Date.AddDays(-6));
+                using (var r = cmd.ExecuteReader())
+                    while (r.Read())
+                        l.Add("teretnica " + r.GetValue(0) + " (" + Convert.ToDateTime(r.GetValue(1)).ToString("dd.MM.yyyy.", CultureInfo.InvariantCulture) + "), " + r.GetValue(5) + " kola, UID " + r.GetValue(4) + " „" + r.GetValue(2) + "“, mail „" + r.GetValue(3) + "“");
+            }
+            return l;
+        }
+
+        public static string Sastavi(string stanje, DateTime dan, string rezim, string server, string verzija, List<string> spiskoviBezPosla = null)
         {
             var redovi = Redovi(stanje, dan);
             var poruke = redovi.Where(x => (string)x["tip"] == "poruka").ToList();
@@ -267,6 +284,11 @@ namespace Saobracaj.Agent.CimProvera
                         sb.AppendLine("  – " + (raniji.TryGetValue(KljucRedaNocne(d), out var prvi) && (dan.Date - prvi.Date).TotalDays >= 1
                             ? "ponovo (" + (dan.Date - prvi.Date).TotalDays.ToString("0", CultureInfo.InvariantCulture) + " dana, prvi put " + prvi.ToString("dd.MM.", CultureInfo.InvariantCulture) + "): " + d : d));
                 }
+            }
+            if (spiskoviBezPosla != null)
+            {
+                sb.AppendLine("SPISKOVI KOLA BEZ POSLA 7 DANA: " + spiskoviBezPosla.Count + (spiskoviBezPosla.Count > 0 ? " – upozorenje ide jednom, posao dodeliti na formi („Dodeli posao“)" : ""));
+                foreach (var x in spiskoviBezPosla) sb.AppendLine("  – " + x);
             }
             // v3.8.4 (B8): RID vozovi bez potpunog bezbednosnog lista (poslednja 3 dana)
             var sds = Pravila.SdsProvera.Sazetak(Pravila.SdsStanje.Ucitaj(stanje), dan.Date.AddDays(1));

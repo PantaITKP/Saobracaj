@@ -1811,10 +1811,21 @@ namespace Saobracaj.Agent.CimProvera.Baza
             var pomenuti = SusedneGranicneUTekstu(tekst);
             if (pomenuti.Count == 0) return false;
             var prelaz = ulaz ? pomenuti[0] : pomenuti[pomenuti.Count - 1];
-            if (pk.DrzavaStanice(prelaz.StanicaId) != "SRB") return false;
+            // v3.8.4 (K8): prema BiH su prelazi i Brasina i Zvornik Novi – odlučuje stanica sa lista (oba navedena → Brasina, stanica u Srbiji)
+            if (prelaz.Zemlja == "BA") prelaz = PrelazBiH(tekst) ?? prelaz;
+            if (pk.DrzavaStanice(prelaz.StanicaId) != "SRB" && prelaz.Zemlja != "BA") return false;
             p.Postavi(kol, prelaz.StanicaId, "granica izvedena iz prevoznog puta: " + prelaz.Pravac + " → " + prelaz.Naziv + bilo, "r50/r13/r57 (granicni_prelazi.csv)", 80, "", fajl);
             p.Interno.Add((ulaz ? "Ulazna" : "Izlazna") + " granica (" + kol.Replace("ID", "") + ") izvedena iz prevoznog puta: susedna granična stanica „" + prelaz.Pravac + "“ → " + prelaz.Naziv + " (v3.6.0 C2); proveriti.");
             return true;
+        }
+
+        /// <summary>v3.8.4 (K8, odluka 28.12.): prelaz prema BiH po nazivu koji list navodi – „Brasina“ → 1623, samo „Zvornik Novi“ / „Novi Zvornik“ → 629; bez oba null.</summary>
+        internal static Pravila.GranicniPrelazi.Prelaz PrelazBiH(string tekst)
+        {
+            var t = Saobracaj.Common.Text.TekstUtil.Kljuc(tekst ?? "");
+            Pravila.GranicniPrelazi.Prelaz Red(string naziv) => Pravila.GranicniPrelazi.Svi().FirstOrDefault(x => x.Zemlja == "BA" && Saobracaj.Common.Text.TekstUtil.Kljuc(x.Naziv).StartsWith(naziv, StringComparison.Ordinal));
+            if (Regex.IsMatch(t, @"\bbrasin[aeiou]\b")) return Red("brasina");
+            return Regex.IsMatch(t, @"\bzvornik\s+novi\b|\bnovi\s+zvornik\b") ? Red("zvornik novi") : null;
         }
 
         /// <summary>v3.6.0 (C2): prelazi iz tabele čija je susedna granična stanica (Pravac) pomenuta u tekstu, redom pojavljivanja (bez dijakritika, cela reč).</summary>

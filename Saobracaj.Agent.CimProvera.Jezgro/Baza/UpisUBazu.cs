@@ -277,6 +277,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
                     SinhronizujPriloge(m, ishod);
                     if (t0 is DateTime t0d) Izvrsi("UPDATE planiranje.tmpJobs SET Izmenio = @kor WHERE Izmenjeno >= @t0 AND ISNULL(Izmenio, N'') <> @kor" + Iz(), "@kor", Korisnik, "@t0", t0d);
                     PosloviMaila(m, ishod);
+                    DodataKolaOdlaska(ishod);   // v3.8.4 (K7)
                     foreach (var x in duz.PorukeIPrazni()) if (!ishod.Interno.Contains(x)) ishod.Interno.Add(x);
                     if (svoja) tx.Commit();
                     UpisiSds(m.Sds, svoja);   // v3.8.4 (B8): posle COMMIT-a
@@ -315,6 +316,30 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 }
             }
             catch (Exception ex) { log?.Upozorenje("  poslovi maila nisu pročitani: " + ex.Message); }
+        }
+
+        /// <summary>v3.8.4 (K7, odluka 28.12.): kola odlaska kojih nije bilo u dolasku, kada je bar 80 % kola dolaska i dalje u vozu. Čista funkcija.</summary>
+        internal static List<string> DodataKola(ICollection<string> dolazak, ICollection<string> odlazak)
+        {
+            if (dolazak == null || odlazak == null || dolazak.Count == 0 || odlazak.Count == 0) return new List<string>();
+            if (dolazak.Count(odlazak.Contains) < 0.8 * dolazak.Count) return new List<string>();
+            return odlazak.Where(x => !dolazak.Contains(x)).OrderBy(x => x, StringComparer.Ordinal).ToList();
+        }
+
+        /// <summary>v3.8.4 (K7): posao maila čiji odlazak ima dodata kola – napomena u istoriji i INTERNO, jednom za isti skup.</summary>
+        private void DodataKolaOdlaska(IshodUpisa ishod)
+        {
+            foreach (var id in ishod.Poslovi.Where(x => x != null && x.ContainsKey("ID")).Select(x => Convert.ToInt32(x["ID"])).Distinct().ToList())
+            {
+                List<string> Kola(int g) => Kolona("SELECT s.BrojKola FROM planiranje.tmpTeretnicaStavke s JOIN planiranje.tmpTeretnica t ON t.ID = s.BrojTeretnice WHERE t.JobID = @j AND t.Grupa = @g AND s.BrojKola IS NOT NULL AND ISNULL(s.Otkacena, 0) = 0"
+                    + (ImaZamenjena() ? " AND ISNULL(t.Zamenjena, 0) = 0" : ""), "@j", id, "@g", (byte)g).Select(BrojKolaUic.Cifre).Where(x => x.Length == 12).Distinct().ToList();
+                var dodata = DodataKola(Kola(1), Kola(2));
+                if (dodata.Count == 0) continue;
+                var nap = PodaciPosla.Skrati("u odlasku dodata kola (" + dodata.Count + "): " + string.Join(", ", dodata), 400);
+                if (Skalar("SELECT TOP 1 1 FROM planiranje.tmpJobsIstorija WHERE JobID = @j AND Kolona = 'BrojKola2' AND Napomena = @n", "@j", id, "@n", nap) != null) continue;
+                Istorija(id, null, "BrojKola2", null, null, null, "SPISAK_KOLA", nap);
+                ishod.Interno.Add("Posao " + id + ": " + nap + " – isti posao (≥ 80 % istih kola, v3.8.4 K7).");
+            }
         }
 
         private void UpisiMail(MailZaUpis m, IshodUpisa ishod)
@@ -1003,6 +1028,14 @@ FROM planiranje.tmpTeretnicaStavke s JOIN planiranje.tmpTeretnica t ON t.ID = s.
             // niti prevoznika (In-Reply-To/References ka mailu čiji pošiljalac nije @kprevoz.co.rs) se upisuje, a posao se određuje samo po niti; ostali
             // tekst KP-a (i ETA bez sata – UID 3858 „in the morning“) ne
             var kpUpis = DogadjajiKpOdgovora(m.Posiljalac, m.Prethodni, m.Telo, InterniPosiljalacDogadjaja(m.Posiljalac) ? PosiljaociNiti(m) : null, m.Dogadjaji, out var kpRazlog);
+            // v3.8.4 (K7, odluka 28.12.): mail od disp@kprevoz.co.rs sa oznakom voza i tačnim vremenom – ETA/ETD se upisuje i van niti prevoznika (menja O4 samo za to)
+            if (kpUpis != null && kpUpis.Count == 0 && DogadjajiDispecera(m.Posiljalac, m.Naslov, m.Telo, m.Dogadjaji) is List<Radionica.Dogadjaj> disp && disp.Count > 0)
+            {
+                ishod.Napomene.Add("mail dispečera KP sa oznakom voza: upisuje se samo ETA/ETD sa satom (" + disp.Count + ", v3.8.4 K7)");
+                var sviD = m.Dogadjaji; m.Dogadjaji = disp;
+                try { UpisiDogadjajeMaila(m, ishod, false); } finally { m.Dogadjaji = sviD; }
+                return;
+            }
             if (kpUpis != null && kpUpis.Count == 0) { ishod.Napomene.Add("događaji iz teksta (" + m.Dogadjaji.Count + ") nisu upisani – " + kpRazlog); return; }
             if (kpUpis == null) { UpisiDogadjajeMaila(m, ishod, false); return; }
             ishod.Napomene.Add(kpRazlog);

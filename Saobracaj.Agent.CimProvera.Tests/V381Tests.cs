@@ -362,7 +362,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
             // KopijaNa prazno kao u config-u servera
             var live = PosaljiSveVrste(CfgLive("Live", "@firma.de", ""));
             foreach (var x in live) Console.WriteLine("LIVE  " + x.Key + " → " + x.Value);
-            Assert.AreEqual("To: posiljalac@firma.de; Cc: disp@kprevoz.co.rs", live["1 izveštaj pošiljaocu"], "neodobren domen se uklanja");
+            Assert.AreEqual("To: posiljalac@firma.de", live["1 izveštaj pošiljaocu"], "v3.8.4 (K9): samo pošiljalac");
             foreach (var x in live.Where(x => x.Key[0] != '1')) Assert.AreEqual("To: priprema@kprevoz.co.rs", x.Value, x.Key);
         }
 
