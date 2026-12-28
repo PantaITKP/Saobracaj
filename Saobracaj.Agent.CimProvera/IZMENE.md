@@ -1,5 +1,24 @@
 ﻿# CimProvera – izmene programa
 
+## 2026-12-28 – 3.8.4: zaštita grupa pre upisa, bezbednosni listovi (SDS), odgovori Pripreme i IT-a
+
+- **A1 / N114 (5813):** pre COMMIT-a se poredi stanje svake grupe pre i posle maila; ako grupa izgubi teretnicu, taru, neto ili kola – upis tog posla se poništava, dokument ostaje, INTERNO „pre / posle“. Izuzeci: ista cela r62, CIT 7, otkaz, ručna radnja.
+- **A2 / N113:** zahtev i odgovor za OM broj prepoznaju se po sadržaju (ćirilica i latinica); nikad nisu CIT 23. **K5:** OM broj iz odgovora ide samo u prazno polje.
+- **A3:** spisak bez tare ili neta samo dopunjuje prazna polja potpunije teretnice.
+- **A4 / N121:** zlatni skup može da proveri stanje posle svakog maila niza (`posle`, `grupa`, `stanje`); ponovna obrada piše `stanje_po_mailu.jsonl`.
+- **A5 / N116:** izuzetak u upisu i proveri para ide i u log (WARN, sa mestom).
+- **B – SDS:** klasa `SDS`, čitanje odeljaka 1 i 14, pravilo `SDS-NEDOSTAJE` (jedan red po paru UN + NHM, jednom po vozu), kartica SDS na formi tmpJobs, RID vozovi bez SDS-a u dnevnom sažetku. Tabela `planiranje.tmpSds` – OP_945 (pokreće korisnik; program radi i bez nje).
+- **K1:** neto kontejnera = roba + tara jedinice, tara = samo kola (ukida 3.3.6 Q1). **K2 / C1:** otkazan posao se više ne menja; vrsta HŽ obrasca se čita iz „Predmet“. **K3:** CIT 7 menja uputnu i na stavkama. **K4:** nova uputna sa ispravljenog lista. **K6:** platilac prazan + INTERNO (već tako).
+- **K7:** kola dodata u odlasku su napomena; ETA sa disp@ uz oznaku voza i sat; spisak bez posla 7 dana u sažetku. **K8:** Brasina i Zvornik Novi. **K9:** u Live izveštaj ide samo pošiljaocu maila (Live ostaje isključen). **K10:** razlika mase faktura / izvozna deklaracija ide pošiljaocu.
+- **K13–K18:** kola se u grupi broje jednom; „Netto“ uz procenat koncentracije nije masa robe; broj kola iz Excela sa 12 cifara upisuje se kako piše (i zamenjuje ispravnim sa drugog spiska); Kol65 „Težina“ je bruto; tara iz r18 po kolima.
+- **C2–C4:** ista oznaka i relacija = isti posao; pogrešna godina ETA; posao se traži i preko pripojenih; kola kao roba – neto = masa vozila.
+- **C5 / N130 (5569):** CIT 13 i CIT 24 nisu tovarni listovi; mail sa listovima oba smera – smer daje sam spisak.
+- **C6 / N112:** NT dokumenti prelaze na pošiljku svoje pozicije (`--nt-arhiva --proba`). **C7 / N117:** ETA najave šatla se dopisuje kada posao nastane.
+- **C8 / N118, N131:** Excel sa zalutalom ćelijom u milionitom redu (3 min → sekunda); fotografije iz priložene poruke se samo razvrstavaju.
+- **C9:** dan u nedelji („on Sunday“) daje datum (N107); NHM stavke iz lista na kome su ta kola (N109); zbir dužine samo kada je imaju sva kola (N115).
+- **C10 / N120:** pokazatelj M12 – % novih poslova bez ručne i SQL ispravke 7 dana posle otvaranja. M4 više ne izuzima podelu neto / tara po starom Q1.
+- Čitač L94; `VerzijaTeksta` ostaje L20.
+
 ## 2026-12-25/28 – 3.8.3: jedan voz sa više listova = jedan posao, ispravljen NT, dugme „Prebaci u najavu“ po pravcu
 
 - **B1 / N95 (5133):** listovi istog maila sa istom relacijom, partnerima i datumom su jedan voz bez obzira na referencu (GG 060/26 + GG 061/26); izuzetak je samo različita oznaka voza ili datum. Posao suprotnog smera nije kandidat za spisak.

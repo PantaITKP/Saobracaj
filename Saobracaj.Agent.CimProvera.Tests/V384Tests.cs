@@ -457,6 +457,20 @@ namespace Saobracaj.Agent.CimProvera.Tests
         }
 
         [TestMethod]
+        public void C10_poslovi_bez_ispravke_7_dana()   // N120
+        {
+            var t0 = new DateTime(2026, 12, 10);
+            Saobracaj.Agent.CimProvera.Merenje.Posao P(int id, int dan) => new Saobracaj.Agent.CimProvera.Merenje.Posao { Id = id, Kreirano = t0.AddDays(dan) };
+            Saobracaj.Agent.CimProvera.Merenje.Istorija I(int id, string r, string k, int dan) => new Saobracaj.Agent.CimProvera.Merenje.Istorija { JobId = id, Razlog = r, Kolona = k, Vreme = t0.AddDays(dan) };
+            var p = new Saobracaj.Agent.CimProvera.Merenje.Podaci { Poslovi = { P(1, 0), P(2, 0), P(3, 0), P(4, 0), P(5, 12) },
+                Istorija = { I(1, "RUCNO", "PlatilacID", 1), I(2, "RUCNO", "UputnaID", 2), I(3, "ISPRAVKA", "Neto1", 3), I(4, "ISPRAVKA", "Neto1", 9), I(5, "ISPRAVKA", "Neto1", 13) } };
+            var m = Saobracaj.Agent.CimProvera.Merenje.BezIspravke(p, t0.AddDays(14));
+            double? V(string n) => m.Vrednosti.Single(x => x.Naziv == n).OdPocetka;
+            Assert.AreEqual(4d, V("poslova starijih od 7 dana")); Assert.AreEqual(50d, V("bez ispravke (%)"), "platilac i ispravka posle 7 dana se ne broje");
+            Assert.AreEqual(1d, V("ispravljano ručno")); Assert.AreEqual(1d, V("ispravljano SQL-om")); Assert.AreEqual(0d, V("mlađi bez ispravke do sada (%)"));
+        }
+
+        [TestMethod]
         public void C9_dan_u_nedelji()   // N107, UID 5133: mail od petka 25.12.
         {
             var mail = new DateTimeOffset(2026, 12, 25, 8, 53, 0, TimeSpan.FromHours(1));
