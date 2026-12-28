@@ -2982,6 +2982,18 @@ GROUP BY t.ID, t.JobID ORDER BY COUNT(*) DESC, t.ID DESC";
             return uic > 0 ? uic : 0;
         }
 
+        /// <summary>
+        /// v3.8.4 (7284, GG047.xlsx: NHM 2806, 2815, 2808 i 2828 u jednom spisku, a sva kola dobila 2808): Excel sa bar dve različite robe daje NHM po kolima, kada je
+        /// među njima i roba posla (kolona je zaista NHM) i kada je upisan za sva kola. Inače null. Čista funkcija.
+        /// </summary>
+        internal static Dictionary<string, string> NhmIzExcela(SpisakKola s, string izvor, string nhmPosla)
+        {
+            if (izvor != "excel" || s == null || s.Kola.Count < 2) return null;
+            var p = s.Kola.GroupBy(k => BrojKolaUic.Cifre(k.Broj)).ToDictionary(g => g.Key, g => Poklapanje.Nhm4(g.First().Nhm ?? "") ?? "");
+            if (p.Values.Any(x => !Regex.IsMatch(x, @"^\d{4}$") || x.StartsWith("992", StringComparison.Ordinal)) || p.Values.Distinct().Count() < 2) return null;
+            return p.ContainsValue(Poklapanje.Nhm4(nhmPosla ?? "") ?? "") ? p : null;
+        }
+
         internal static List<StavkaVrednosti> Stavke(SpisakKola s, string nhmPosla, Dictionary<string, string> nhmPoKolima = null)
         {
             var l = new List<StavkaVrednosti>();
@@ -3273,7 +3285,7 @@ GROUP BY t.ID, t.JobID ORDER BY COUNT(*) DESC, t.ID DESC";
             // v3.3.2 (G2, 2452/2: 20,9 m iz istorije umesto 19,9 m): dužina istih kola sa spiska (tekst) druge teretnice istog posla ima prednost nad istorijom
             if (jobId.HasValue) DuzineIzTeretnicePosla(s, jobId.Value);
             DopuniDuzine(s);
-            var nove = Stavke(s, nhmPosla, jobId.HasValue ? NhmPoKolima(jobId.Value, s.Kola.Select(k => k.Broj)) : null);
+            var nove = Stavke(s, nhmPosla, NhmIzExcela(s, d?.Izvor, nhmPosla) ?? (jobId.HasValue ? NhmPoKolima(jobId.Value, s.Kola.Select(k => k.Broj)) : null));
             // v3.3.2 (J3): invarijante pre upisa teretnice – RB jedinstven 1…N, svi brojevi kola sa ispravnom kontrolnom cifrom, osovine 2–12
             foreach (var x in InvarijanteTeretnice(nove).Where(x => s.KakoPise.Count == 0 || !x.StartsWith("broj kola bez", StringComparison.Ordinal))) ishod.Interno.Add("Teretnica (" + System.IO.Path.GetFileName(d?.Fajl ?? "") + "): " + x + " – invarijanta, proveriti.");
             // v3.3.9 (R-L380, zlatni skup 11.12. GG058: teretnica 4649 voza 46960 bez stavki – kola premeštena spajanjem dva spiska (#136) – bila je „stara verzija“
@@ -3422,7 +3434,8 @@ OUTPUT INSERTED.ID VALUES (@j, @b, 1, 0, 0, 0, @kor, @nap, 0, @d, 1, @ks, @kp, @
                                  ?? (nove.Any(x => !stare.Keys.Any(k => BrojKolaUic.Cifre(k) == BrojKolaUic.Cifre(x.BrojKola))) ? null : BezNeta(s.Kola.Count > 0 && s.Kola.All(k => k.Prazna), nove.Select(x => x.Neto), stare.Values.Select(x => x.TryGetValue("Neto", out var nv0) ? nv0 : null)));   // v3.8.4 (A3)
                 string zasto = samoDopuna;
                 // v3.8.2 (B16, UID 3763 → 4818: isti fajl „Poggio Rusco-Odžaci from the train ex281“, 28 → 24 kola, zbir = Ukupno): kasniji potpun spisak sa manje kola
-                var skracen = samoDopuna == null && prNovi == prStari && r25Nova != false && string.Equals(System.IO.Path.GetFileName(d?.Fajl ?? ""), opisStarog, StringComparison.OrdinalIgnoreCase)
+                // v3.8.4 (N110, 4835): kod praznih kola r25 ranijeg lista (28 kola) ne osporava kasniji, kraći spisak istog fajla čiji je zbir jednak redu Ukupno
+                var skracen = samoDopuna == null && prNovi == prStari && (r25Nova != false || s.Kola.Count > 0 && s.Kola.All(k => k.Prazna)) && string.Equals(System.IO.Path.GetFileName(d?.Fajl ?? ""), opisStarog, StringComparison.OrdinalIgnoreCase)
                               && SkracenaNovaVerzija(s, nove.Select(x => BrojKolaUic.Cifre(x.BrojKola)), stare.Keys.Select(BrojKolaUic.Cifre).Where(x => !rucnoDodata.Contains(x)));
                 if (skracen) skraceneTeretnice.Add(tid.Value);
                 if (skracen)

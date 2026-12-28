@@ -244,6 +244,16 @@ namespace Saobracaj.Agent.CimProvera.Tests
         }
 
         [TestMethod]
+        public void K13_NHM_po_kolima_iz_Excela_sa_vise_roba()   // 7284, GG047.xlsx
+        {
+            SpisakKola S(params string[] n) { var s = new SpisakKola(); for (int i = 0; i < n.Length; i++) s.Kola.Add(new KolaNaSpisku { Broj = Kolo(i + 1), Nhm = n[i] }); return s; }
+            var r = UpisUBazu.NhmIzExcela(S("2806", "2815", "2808", "2828"), "excel", "28080000");
+            Assert.AreEqual("2806,2815,2808,2828", string.Join(",", r.Values));
+            Assert.IsNull(UpisUBazu.NhmIzExcela(S("2806", "2815"), "ocr", "2806"), "OCR"); Assert.IsNull(UpisUBazu.NhmIzExcela(S("2806", "2806"), "excel", "2806"), "jedna roba");
+            Assert.IsNull(UpisUBazu.NhmIzExcela(S("1274", "1275"), "excel", "2806"), "kolona nije NHM robe posla"); Assert.IsNull(UpisUBazu.NhmIzExcela(S("2806", ""), "excel", "2806"));
+        }
+
+        [TestMethod]
         public void Kopija_lista_po_masama_i_pogresno_poravnata_strana()   // 4812, UID 3267: SKM str. 1 = EXA 23629 (688.875 / 300.610 / 989.485), otpravna i referenca pogrešne
         {
             ListPosla L(string kljuc, string fajl, double n, double t, int? uputna, int kola)
