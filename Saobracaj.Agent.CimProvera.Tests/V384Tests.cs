@@ -282,5 +282,54 @@ namespace Saobracaj.Agent.CimProvera.Tests
             var st = UpisUBazu.Stavke(s, "86069900"); Assert.AreEqual(31, st.Count); Assert.AreEqual(672.7m, st.Sum(x => x.Neto)); Assert.AreEqual(0m, st.Sum(x => x.Tara));
             Assert.AreEqual(672.7m, UpisUBazu.Stavke(s, "99220000").Sum(x => x.Tara), "prazna kola – tara ostaje tara");
         }
+
+        // ---------------------------------------------------------------- K16, K18
+
+        // „reexport docs_12wagons.pdf“ (UID 3131) kako je pročitan: neto = bruto kod 6 kola; zbir lista 537450 / 414150 / 951600
+        private static SpisakKola Amonijak()
+        {
+            var s = new SpisakKola();
+            void K(string b, double? n, double? ta, double? br) => s.Kola.Add(new KolaNaSpisku { Broj = b, NetoKg = n, TaraKg = ta, BrutoKg = br });
+            K("378078199726", 79650, 34400, 79650); K("378078198744", 79500, 34550, 79500); K("378078199577", 79500, 34150, 79500); K("338778135669", 44700, 34200, 78900); K("378078198751", 45200, 34300, 79500);
+            K("378078198876", 45100, 34300, 79400); K("378078198843", 79600, 34600, 79600); K("338078146119", 43800, 35200, 79000); K("378078198850", 79550, 34450, 79550); K("338078146168", 43900, 34800, 78700);
+            K("338078146226", 78750, 34950, 78750); K("378078199791", 45300, 34250, 79550);
+            return s;
+        }
+        private static readonly MaseSpiska.Zbir ZbirAmonijak = new MaseSpiska.Zbir { Neto = 537450, Tara = 414150, Bruto = 951600 };
+
+        [TestMethod]
+        public void K18_kolona_79_t_je_bruto()   // poslovi 3703, 4589
+        {
+            var s = Amonijak(); Assert.IsFalse(MaseSpiska.Zatvoren(s, ZbirAmonijak));
+            Assert.AreEqual(6, MaseSpiska.Uskladi(s, ZbirAmonijak)); Assert.IsTrue(MaseSpiska.Zatvoren(s, ZbirAmonijak));
+            Assert.AreEqual(537450, s.Kola.Sum(k => k.NetoKg)); Assert.AreEqual(45250, s.Kola[0].NetoKg); Assert.AreEqual(0, MaseSpiska.Uskladi(s, ZbirAmonijak), "drugi prolaz ništa ne menja");
+            // samo kolona „neto“ sa ~79 t (UID 2682): vrednost je bruto, neto ostaje nepoznat
+            var b = new SpisakKola { Kola = { new KolaNaSpisku { Broj = "378078199775", NetoKg = 78900 }, new KolaNaSpisku { Broj = "338778135800", NetoKg = 44250 } } };
+            MaseSpiska.Uskladi(b, default(MaseSpiska.Zbir)); Assert.AreEqual(78900, b.Kola[0].BrutoKg); Assert.IsNull(b.Kola[0].NetoKg); Assert.AreEqual(44250, b.Kola[1].NetoKg);
+        }
+
+        [TestMethod]
+        public void K18_jedina_kola_bez_mase_i_drugo_citanje()
+        {
+            var s = Amonijak(); s.Kola[3].NetoKg = s.Kola[3].TaraKg = s.Kola[3].BrutoKg = null;
+            MaseSpiska.Uskladi(s, ZbirAmonijak); Assert.IsTrue(MaseSpiska.Zatvoren(s, ZbirAmonijak)); Assert.AreEqual(44700, s.Kola[3].NetoKg);
+            // pogrešna cifra (OCR) – API čitanje istih kola se prihvata jer se tada zbir slaže
+            s = Amonijak(); var pravi = Amonijak(); MaseSpiska.Uskladi(pravi, ZbirAmonijak); s.Kola[4].NetoKg = 42200; s.Kola[4].BrutoKg = 76500;
+            var api = pravi.Kola.ToDictionary(k => k.Broj, k => (k.NetoKg, k.TaraKg, k.BrutoKg));
+            Assert.IsTrue(MaseSpiska.ZameniDrugimCitanjem(s, api, ZbirAmonijak)); Assert.AreEqual(45200, s.Kola[4].NetoKg);
+            // API koji ne daje zbir lista ne menja ništa
+            s = Amonijak(); s.Kola[4].NetoKg = 42200; s.Kola[4].BrutoKg = 76500; api["378078198751"] = (40000, 34300, 74300);
+            Assert.IsFalse(MaseSpiska.ZameniDrugimCitanjem(s, api, ZbirAmonijak)); Assert.AreEqual(42200, s.Kola[4].NetoKg);
+        }
+
+        [TestMethod]
+        public void K16_neto_i_tara_po_kolima()   // „Lukavac#3 - Chop EXA 23628.pdf“: 13 kola, 686370 / 302280 / 988650
+        {
+            var tare = new double[] { 23080, 23100, 23030, 23250, 23100, 23050, 23800, 22880, 23300, 22990, 23900, 23550, 23250 }; var s = new SpisakKola();
+            for (int i = 0; i < 13; i++) s.Kola.Add(new KolaNaSpisku { Broj = Kolo(i, "3180593"), NetoKg = i == 7 || i == 9 ? 53857.5 : 52605, TaraKg = tare[i] });
+            var z = new MaseSpiska.Zbir { Neto = 686370, Tara = 302280, Bruto = 988650 };
+            MaseSpiska.Uskladi(s, z); Assert.IsTrue(MaseSpiska.Zatvoren(s, z)); Assert.AreEqual(988650, s.Kola.Sum(k => k.BrutoKg));
+            var prazna = new SpisakKola { Kola = { new KolaNaSpisku { Broj = Kolo(1), Prazna = true, TaraKg = 24000 } } }; Assert.AreEqual(0, MaseSpiska.Uskladi(prazna, default(MaseSpiska.Zbir)));
+        }
     }
 }
