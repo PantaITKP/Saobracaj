@@ -750,7 +750,10 @@ namespace Saobracaj.Agent.CimProvera
 
         // ------------------------------------------------------------------------------------------------ celo merenje
 
-        /// <summary>Svih 11 pokazatelja; deo koji ne uspe ostaje u spisku kao „nema podataka“ sa razlogom (merenje se ne prekida).</summary>
+        /// <summary>Pokazatelji iz baze (isti spisak kao <see cref="IzBaze"/>) – v3.8.4: M12 je nedostajao u izveštaju merenja.</summary>
+        internal static readonly string[] OznakeBaze = { "M1", "M2", "M3", "M4", "M5", "M6", "M9", "M12" };
+
+        /// <summary>Svih 12 pokazatelja; deo koji ne uspe ostaje u spisku kao „nema podataka“ sa razlogom (merenje se ne prekida).</summary>
         internal static RezultatMerenja Izmeri(string konekcija, string logFolder, string analizaFolder, string zlatniJson, DateTime juce, string koren, string program)
         {
             var r = new RezultatMerenja { Vreme = DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss zzz", Ci), Program = program, Server = Environment.MachineName, Koren = koren, Juce = juce.ToString("yyyy-MM-dd", Ci) };
@@ -766,12 +769,12 @@ namespace Saobracaj.Agent.CimProvera
             }
             Podaci pod = null; List<Mail> mailovi = null;
             if (string.IsNullOrEmpty(konekcija))
-                foreach (var o in new[] { "M1", "M2", "M3", "M4", "M5", "M6", "M9" }) poOznaci[o] = new MerenjePokazatelj { Oznaka = o, Naziv = "(nije izmereno)", Izvor = "baza", NemaPodataka = true, Napomena = "nema konekcije" };
-            else Deo(new[] { "M1", "M2", "M3", "M4", "M5", "M6", "M9" }, "baza", () => { pod = Ucitaj(konekcija); return SaNovim(IzBaze(pod, juce), IzBaze(pod, juce, NoviOd)); });
+                foreach (var o in OznakeBaze) poOznaci[o] = new MerenjePokazatelj { Oznaka = o, Naziv = "(nije izmereno)", Izvor = "baza", NemaPodataka = true, Napomena = "nema konekcije" };
+            else Deo(OznakeBaze, "baza", () => { pod = Ucitaj(konekcija); return SaNovim(IzBaze(pod, juce), IzBaze(pod, juce, NoviOd)); });
             Deo(new[] { "M7", "M8" }, "rezultati.jsonl", () => { mailovi = RezultatiAnalize(analizaFolder).ToList(); return SaNovim(IzRezultata(mailovi, juce), IzRezultata(mailovi, juce, NoviOd)); });
             Deo(new[] { "M10" }, "log", () => { var (o, d) = ParsirajLog(LinijeLogova(logFolder)); return SaNovim(new List<MerenjePokazatelj> { IzLoga(o, d, juce) }, new List<MerenjePokazatelj> { IzLoga(o, d, juce, NoviOd) }); });
             Deo(new[] { "M11" }, "zlatni skup", () => new[] { IzZlatnog(zlatniJson) });
-            r.Pokazatelji = Enumerable.Range(1, 11).Select(i => "M" + i).Where(poOznaci.ContainsKey).Select(o => poOznaci[o]).ToList();
+            r.Pokazatelji = Enumerable.Range(1, 12).Select(i => "M" + i).Where(poOznaci.ContainsKey).Select(o => poOznaci[o]).ToList();
             Deo(new[] { UslovLive }, "uslov za Live", () => new[] { Live(pod, mailovi, poOznaci.TryGetValue("M11", out var m11) ? m11 : null, juce.AddDays(1)) });
             r.Pokazatelji.Add(poOznaci[UslovLive]);
             return r;

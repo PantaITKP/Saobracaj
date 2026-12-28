@@ -22,6 +22,8 @@
 - **K17 (8750):** tare i brojevi kola iz r18 skena; delimičan zbir tara se ne upisuje u posao. **C2:** država otpravne iz stranog kraja relacije („Slatina – Stamora Moravita“ = Slatina RO), granica Vršac gr.
 - **Pregled koda pre postavljanja (10 nalaza):** spisak sa novim kolima nije „samo dopuna“; potpun spisak ima prednost nad delom sa masama; nova uputna jednog od više listova ne menja uputnu koju nose ostali; „arrived on Sunday“ je prošli dan; izveštaj NT-a ide samo pošiljaocu fakture ili EX-a i samo za novu razliku; ista kola uz drugu r62 posle više od 2 dana su nova vožnja za SDS; strana skena bez r62, masa i kola uz pravi list ne otvara posao (4812).
 - **N110 (4835):** kraći spisak praznih kola istog fajla (28 → 24, zbir = Total) je nova verzija i kada raniji list ima više kola. **7284:** Excel sa više roba daje NHM po kolima (2806, 2815, 2808, 2828).
+- **SURC017:** najava iz teksta maila bez priloga – datum posla je iz ključa, ne vreme upisa.
+- **M12 u izveštaju merenja (izdanje r2):** `--merenje` je računao M12, ali ga nije ispisivao.
 - Čitač L98; `VerzijaTeksta` ostaje L20.
 
 ## 2026-12-25/28 – 3.8.3: jedan voz sa više listova = jedan posao, ispravljen NT, dugme „Prebaci u najavu“ po pravcu

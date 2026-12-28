@@ -565,6 +565,10 @@ namespace Saobracaj.Agent.CimProvera.Tests
             double? V(string n) => m.Vrednosti.Single(x => x.Naziv == n).OdPocetka;
             Assert.AreEqual(4d, V("poslova starijih od 7 dana")); Assert.AreEqual(50d, V("bez ispravke (%)"), "platilac i ispravka posle 7 dana se ne broje");
             Assert.AreEqual(1d, V("ispravljano ručno")); Assert.AreEqual(1d, V("ispravljano SQL-om")); Assert.AreEqual(0d, V("mlađi bez ispravke do sada (%)"));
+            // celo merenje mora da ispiše svaki pokazatelj iz baze (M12 je u prvom izdanju 3.8.4 nedostajao)
+            CollectionAssert.AreEquivalent(Saobracaj.Agent.CimProvera.Merenje.OznakeBaze, Saobracaj.Agent.CimProvera.Merenje.IzBaze(p, t0.AddDays(14)).Select(x => x.Oznaka).ToArray());
+            var r = Saobracaj.Agent.CimProvera.Merenje.Izmeri(null, null, null, null, t0.AddDays(14), null, "test");
+            foreach (var o in Saobracaj.Agent.CimProvera.Merenje.OznakeBaze) Assert.IsTrue(r.Pokazatelji.Any(x => x.Oznaka == o), o);
         }
 
         [TestMethod]
