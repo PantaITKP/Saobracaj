@@ -29,6 +29,8 @@ Jezik: srpski, latinica. Kratko i konkretno; tabele „treba / upisano / uzrok�
 
 **v4 (26.12.2026, OP_953):** plan ima i prevoz osoblja: automobili (GPS), vožnje, povratak, mesto smene; prvo svi redovni do 100 km, pa na poziv. Put automobilom je iz gotove matrice `tmpPlanPutAuto` (alat `Planiranje/Alati/PutAuto`, OpenStreetMap) – aplikacija ne zove servis; nova stanica ili OJ traži nov račun matrice, dotle je „procena“. Odmor teče od dolaska u OJ. Smer koloseka je potvrđen, a određuje ga redni broj mesta na pruzi, ne stacionaža. Višednevni telegram bez „neprekidan“ važi samo u dnevnom prozoru (VaziOd–VaziDo vremena).
 
+**v5 (28.12.2026, OP_954):** ista forma ima tri izvora: Plan (`CIM`), Plan iz najave (`NAJAVA`, čita `dbo.Najava`) i Plan-Operatika (`OPERATIKA`, nalepljen tekst). Izvor je deo ključa posla – `tmpJobs.ID` i `Najava.ID` se poklapaju, pa se nikad ne poredi samo `JobID`. Kad se menja rečenica u `TmpTekst`, menja se i obrazac u `TmpOperatikaTekst.Programska`, inače se tekst programa ne može zalepiti nazad.
+
 ## 2. Model posla (pravila koja važe)
 
 - **Posao = jedan obrt kola oko stanice u Srbiji (Stanica2).** Grupa 1 = dolazak (ulazna granica Stanica1 → Stanica2), grupa 2 = odlazak (Stanica2 → izlazna granica Stanica3). Otpravna posla = otpravna grupe 1, uputna posla = uputna grupe 2. TRANZIT i DOMACI imaju samo grupu 1 (tranzit: Stanica1 → Stanica3).
