@@ -155,12 +155,12 @@ namespace Saobracaj.Agent.CimProvera.Pravila
             return rez;
         }
 
-        /// <summary>UN brojevi koji su poznati samo sa spiska kola ili obrasca za OM (bez lista koji ih nosi) – samo INTERNO.</summary>
-        private static List<SdsRoba> RobaSaSpiska(IEnumerable<Dokument> dokumenti, ICollection<string> saListova)
+        /// <summary>UN brojevi koji su poznati samo sa spiska kola ili obrasca za OM (bez lista koji ih nosi) – samo INTERNO. Kola iz OM obrasca samo uz neto masu opasne robe (0 ili prazno = prazna neočišćena kola, UID 1227 i 1591).</summary>
+        internal static List<SdsRoba> RobaSaSpiska(IEnumerable<Dokument> dokumenti, ICollection<string> saListova)
         {
             var rez = new List<SdsRoba>();
             foreach (var d in dokumenti)
-                foreach (var (kun, nhm, praz) in d.Spisak.SelectMany(s => s.Kola).Select(k => (k.KemlerUn, k.Nhm, k.Prazna)).Concat(d.Om != null ? d.Om.Kola.Select(k => (k.Rid, "", false)) : new (string, string, bool)[0]))
+                foreach (var (kun, nhm, praz) in d.Spisak.SelectMany(s => s.Kola).Select(k => (k.KemlerUn, k.Nhm, k.Prazna)).Concat(d.Om != null ? d.Om.Kola.Select(k => (k.Rid, "", !(k.NetoT > 0))) : new (string, string, bool)[0]))
                 {
                     if (string.IsNullOrWhiteSpace(kun) || praz || PrazanNhm(Nhm6(nhm))) continue;
                     var u = RidPrepoznavac.Prepoznaj(kun, true).Select(x => x.Un).FirstOrDefault();

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Saobracaj.Agent.CimProvera.Prilozi;
 using Saobracaj.Agent.CimProvera.Citanje;
 using Saobracaj.Agent.CimProvera.Model;
 using Saobracaj.Agent.CimProvera.Pravila;
@@ -112,6 +113,18 @@ namespace Saobracaj.Agent.CimProvera.Tests
         }
         private static SdsPodaci Sds(string un, string proizvod = "", string dob = "BorsodChem Zrt.") => new SdsPodaci { Un = un, Proizvod = proizvod, Dobavljac = dob, Pouzdanost = 0.95, Odeljaka = 16 };
         private static MailZaDosije M(int uid, string prethodni = "") => new MailZaDosije { Oznaka = "UID " + uid, MessageId = "m" + uid, Posiljalac = "a@borsodchem.eu", Naslov = "CIM", Vreme = new DateTime(2026, 12, 10).AddHours(uid), Prethodni = prethodni.Length > 0 ? new List<string> { prethodni } : new List<string>() };
+        [TestMethod]
+        public void OM_obrazac_trazi_SDS_samo_za_kola_sa_neto_masom()
+        {
+            var d = new Dokument { Fajl = "om.xlsx", Om = new ObrazacOm() };
+            d.Om.Kola.Add(new KolaOm { Broj = "338078184144", Rid = "268/1005" });
+            Assert.AreEqual(0, SdsProvera.RobaSaSpiska(new[] { d }, new string[0]).Count, "prazna neočišćena kola");
+            d.Om.Kola.Add(new KolaOm { Broj = "338078184145", Rid = "268/1005", NetoT = 44.55 });
+            Assert.AreEqual(1, SdsProvera.RobaSaSpiska(new[] { d }, new string[0]).Single().Kola);
+            Assert.AreEqual(44.55, ObrazacOmCitac.IzTeksta("1 3380 7818 414-4 268/1005 44,55").Kola.Single().NetoT);
+            Assert.IsNull(ObrazacOmCitac.IzTeksta("1 3380 7818 414-4 268/1005").Kola.Single().NetoT);
+        }
+
         private static List<string> Zahtevi(RezultatProvere r) => r.Listovi.SelectMany(l => l.Nalazi).Where(n => n.Pravilo == SdsProvera.Pravilo && !n.SamoInterno).Select(n => n.Tekst).ToList();
         private static string Int(RezultatProvere r) => string.Join("\n", r.Listovi.SelectMany(l => l.Nalazi).Where(n => n.SamoInterno).Select(n => n.Tekst));
         private static SdsStanje Stanje() => SdsStanje.Ucitaj(Path.Combine(Path.GetTempPath(), "sds_" + Guid.NewGuid().ToString("N")));

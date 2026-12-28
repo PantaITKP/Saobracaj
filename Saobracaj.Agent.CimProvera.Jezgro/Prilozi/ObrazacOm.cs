@@ -111,8 +111,9 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
                 if (!mk.Success) continue;
                 var b = Regex.Replace(mk.Groups[1].Value, @"\D", "");
                 if (o.Kola.Any(k => k.Broj == b)) continue;
-                var ku = Regex.Match(mk.Groups[2].Value, @"(?<!\d)(X?\d{2,3})\s*[/ ]\s*(?:UN\s*)?(\d{4})(?!\d)");
-                o.Kola.Add(new KolaOm { Broj = b, Rid = ku.Success ? ku.Groups[1].Value + "/" + ku.Groups[2].Value : "" });
+                var ku = Regex.Match(mk.Groups[2].Value, @"(?<!\d)(X?\d{2,3})\s*[/ ]\s*(?:UN\s*)?(\d{4})(?!\d)(?:\D*?\s(\d{1,2}[.,]\d{1,3})(?![\d.,]))?");
+                o.Kola.Add(new KolaOm { Broj = b, Rid = ku.Success ? ku.Groups[1].Value + "/" + ku.Groups[2].Value : "",
+                    NetoT = double.TryParse(ku.Groups[3].Value.Replace(",", "."), NumberStyles.Float, CultureInfo.InvariantCulture, out var nt) && nt > 0 ? nt : (double?)null });
             }
             return o;
         }
