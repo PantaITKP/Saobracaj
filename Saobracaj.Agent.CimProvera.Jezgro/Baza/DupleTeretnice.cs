@@ -12,13 +12,14 @@ namespace Saobracaj.Agent.CimProvera.Baza
     /// </summary>
     internal sealed partial class UpisUBazu
     {
-        internal sealed class AktivnaTeretnica { public int Id; public int Prioritet; public HashSet<string> Kola = new HashSet<string>(StringComparer.Ordinal); }
+        internal sealed class AktivnaTeretnica { public int Id; public int Prioritet; public bool ImaTaru, ImaNeto; public int Masa => (ImaTaru ? 1 : 0) + (ImaNeto ? 1 : 0); public HashSet<string> Kola = new HashSet<string>(StringComparer.Ordinal); }
 
         /// <summary>v3.5.0 (A3.1): parovi (zamenjena, zadržana, istih kola) – samo teretnice sa ≥ 80 % istih kola manje od njih.</summary>
         internal static List<(int zamenjena, int zadrzana, int istih)> DupleTeretniceOdluka(IEnumerable<AktivnaTeretnica> teretnice)
         {
             var l = (teretnice ?? Enumerable.Empty<AktivnaTeretnica>()).Where(t => t.Kola.Count > 0)
-                .OrderBy(t => t.Prioritet).ThenByDescending(t => t.Kola.Count).ThenBy(t => t.Id).ToList();
+                .OrderByDescending(t => t.Masa).ThenBy(t => t.Prioritet).ThenByDescending(t => t.Kola.Count)   // v3.8.4 (A3): spisak sa masama ima prednost nad boljim izvorom bez njih
+                .ThenBy(t => t.Id).ToList();
             var rez = new List<(int, int, int)>();
             var zamenjene = new HashSet<int>();
             for (int i = 0; i < l.Count; i++)
@@ -39,13 +40,15 @@ namespace Saobracaj.Agent.CimProvera.Baza
         private int DupleTeretniceGrupe(int jobId, int grupa, IshodUpisa ishod)
         {
             var akt = new Dictionary<int, AktivnaTeretnica>();
-            using (var cmd = Komanda(@"SELECT t.ID, s.BrojKola FROM planiranje.tmpTeretnica t JOIN planiranje.tmpTeretnicaStavke s ON s.BrojTeretnice = t.ID
+            using (var cmd = Komanda(@"SELECT t.ID, s.BrojKola, ISNULL(s.Tara, 0), ISNULL(s.Neto, 0) FROM planiranje.tmpTeretnica t JOIN planiranje.tmpTeretnicaStavke s ON s.BrojTeretnice = t.ID
 WHERE t.JobID = @j AND ISNULL(t.Zamenjena, 0) = 0 AND ISNULL(t.Grupa, @g) = @g AND ISNULL(s.Otkacena, 0) = 0", "@j", jobId, "@g", (byte)grupa))
             using (var r = cmd.ExecuteReader())
                 while (r.Read())
                 {
                     var id = r.GetInt32(0);
                     if (!akt.TryGetValue(id, out var t)) akt[id] = t = new AktivnaTeretnica { Id = id };
+                    if (Convert.ToDecimal(r.GetValue(2)) > 0) t.ImaTaru = true;
+                    if (Convert.ToDecimal(r.GetValue(3)) > 0) t.ImaNeto = true;
                     if (!r.IsDBNull(1)) t.Kola.Add(BrojKolaUic.Cifre(Convert.ToString(r.GetValue(1))));
                 }
             if (akt.Count < 2) return 0;

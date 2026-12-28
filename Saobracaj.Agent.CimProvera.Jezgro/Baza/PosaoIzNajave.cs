@@ -347,10 +347,10 @@ namespace Saobracaj.Agent.CimProvera.Baza
             // v3.3.11 (A5): voz iz plana koji ne otvara posao (odlazak, prošao) – samo izmena postojećeg posla istog voza, inače INTERNO
             foreach (var (s, fajl, zasto) in planSamoIzmena)
                 try { UpisiNajavu(m, s, fajl, fajl != null ? dokId(fajl) : null, ishod, samoIzmena: zasto); }
-                catch (Exception ex) when (!(ex is System.Data.SqlClient.SqlException)) { ishod.Interno.Add("Plan „" + s.Izvor + "“ nije obrađen: " + ex.Message); }
+                catch (Exception ex) when (!(ex is System.Data.SqlClient.SqlException)) { ZabeleziIzuzetak(ex); ishod.Interno.Add("Plan „" + s.Izvor + "“ nije obrađen: " + ex.Message); }
             foreach (var (s, fajl) in stavke)
                 try { UpisiNajavu(m, s, fajl, fajl != null ? dokId(fajl) : s.NeprocitanPrilog != null ? dokId(s.NeprocitanPrilog) : null, ishod); }
-                catch (Exception ex) when (!(ex is System.Data.SqlClient.SqlException)) { ishod.Interno.Add("Najava „" + (s.Izvor.Length > 0 ? s.Izvor : "mail") + "“ nije upisana: " + ex.Message); }
+                catch (Exception ex) when (!(ex is System.Data.SqlClient.SqlException)) { ZabeleziIzuzetak(ex); ishod.Interno.Add("Najava „" + (s.Izvor.Length > 0 ? s.Izvor : "mail") + "“ nije upisana: " + ex.Message); }
         }
 
         /// <summary>

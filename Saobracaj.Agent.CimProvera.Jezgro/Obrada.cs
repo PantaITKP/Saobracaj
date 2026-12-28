@@ -142,11 +142,15 @@ namespace Saobracaj.Agent.CimProvera
                         // imenu fajla ili naslovu maila – nije tovarni list (po A je najava iz teksta maila)
                         var instrukcija = ExcelCitac.InstrukcijaZaCim(System.IO.Path.GetFileNameWithoutExtension(f.Naziv ?? ""))
                                           || Citanje.NajavaPosla.JeInstrukcijaZaUtovar(System.IO.Path.GetFileNameWithoutExtension(f.Naziv ?? "") + " " + NaslovMaila);
-                        var tovarni = celije == null || instrukcija ? null : lc?.TovarniIzTabele(f, celije, word ? "word" : "excel");
+                        // v3.8.4 (A2): obrazac za OM broj (i Word) nije tovarni list ni spisak – po sadržaju ćelija
+                        var om = celije == null ? null : Prilozi.ObrazacOmCitac.Procitaj(celije.Select(red => red.Select(x => x?.Tekst ?? "").ToArray()).ToList());
+                        if (om != null) instrukcija = false;
+                        var tovarni = celije == null || instrukcija || om != null ? null : lc?.TovarniIzTabele(f, celije, word ? "word" : "excel");
                         // v3.3.0 (G, UID 1650): Excel K501 – popunjen obrazac (podaci u tekstualnim okvirima preko slike obrasca), ne tabela
-                        if (tovarni == null && !word && !instrukcija && K501IzExcela(f) is Dokument k501) tovarni = k501;
+                        if (tovarni == null && om == null && !word && !instrukcija && K501IzExcela(f) is Dokument k501) tovarni = k501;
                         if (instrukcija) dokumenti.Add(new Dokument { Tip = TipDokumenta.Uputstvo, Strane = { 1 }, Opis = ExcelCitac.OpisInstrukcije, Fajl = f.Naziv, Izvor = word ? "word" : "excel" });
                         else if (tovarni != null) dokumenti.Add(tovarni);
+                        else if (word && om != null) dokumenti.Add(new Dokument { Tip = TipDokumenta.ZahtevOm, Strane = { 1 }, Opis = om.Opis(), Fajl = f.Naziv, Izvor = "word", Om = om });
                         else if (!word) dokumenti.AddRange(ExcelCitac.Procitaj(f, pravila.Kp));
                         else ProcitajWord(f, dokumenti, ishod);
                         if (tovarni != null || !word)
@@ -650,6 +654,7 @@ namespace Saobracaj.Agent.CimProvera
                             ? "spisak tovarnih jedinica" : "spisak kola";
                     case TipDokumenta.SastavVoza: return "izveštaj o sastavu voza (ne proverava se)";
                     case TipDokumenta.Cmr: return "CMR – drumski tovarni list (ne proverava se, bez posla)";
+                    case TipDokumenta.ZahtevOm: return "zahtev za OM broj (nije spisak kola, ne proverava se)";
                     case TipDokumenta.Uputstvo: return "uputstvo za prevoz (ne proverava se, bez posla)";
                     case TipDokumenta.SpisakJedinica: return "spisak tovarnih jedinica";
                     case TipDokumenta.Cit7: return "CIT 7 – naknadni zahtev (interni izveštaj)";

@@ -149,7 +149,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
             if (nasa.Count < 2) return;
             // code-review 3.7.0: posao koji prima mora biti aktivan (nije PRIPOJEN), bez najave, bez ručno menjanih polja teretnice
             var p = Red("SELECT OtpravnaID, Stanica2ID, Kreirano FROM planiranje.tmpJobs j WHERE j.ID = @j AND j.PripojenPoslu IS NULL AND j.NajavaID1 IS NULL AND j.NajavaID2 IS NULL" + Aktivan("j"), "@j", j);
-            if (p == null || !(p["OtpravnaID"] is int otp) || !(p["Kreirano"] is DateTime kr)) return;
+            // v3.8.4 (A5, N116 – UID 5322 „The given key was not present in the dictionary“): Red() bez reda je prazan rečnik (posao u najavi ili pripojen), ne null
+            if (p == null || p.Count == 0 || !(p["OtpravnaID"] is int otp) || !(p["Kreirano"] is DateTime kr)) return;
             if (Skalar("SELECT COUNT(*) FROM planiranje.tmpJobsPolje WHERE JobID = @j AND TeretnicaID = @t AND RucnoIzmenjeno = 1", "@j", j, "@t", tid) is int rj && rj > 0) return;
             var st2 = p["Stanica2ID"] as int?;
             foreach (var ks in Kolona("SELECT CAST(j.ID AS varchar(12)) FROM planiranje.tmpJobs j WHERE j.ID <> @j AND j.OtpravnaID = @o AND j.PripojenPoslu IS NULL AND j.NajavaID1 IS NULL AND j.NajavaID2 IS NULL"
@@ -195,7 +196,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 }
                 catch (Exception ex) when (!(ex is System.Data.SqlClient.SqlException se && se.Class >= 20))
                 {
-                    try { Izvrsi("ROLLBACK TRANSACTION c1_deo_voza"); } catch { throw ex; }
+                    ZabeleziIzuzetak(ex); try { Izvrsi("ROLLBACK TRANSACTION c1_deo_voza"); } catch { throw ex; }
                     ishod.Interno.Add("Posao " + k + " nije pripojen poslu " + j + " (drugi list istog voza) – greška: " + ex.Message + "; proveriti ručno (v3.7.0 C1).");
                 }
             }

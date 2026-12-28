@@ -208,7 +208,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 }
                 if (promena) CekajuciDogadjajiNiti.Sacuvaj(FolderStanja, l, m.Primljeno);
             }
-            catch (Exception ex) when (!(ex is System.Data.SqlClient.SqlException)) { ishod.Napomene.Add("događaji niti (C2) nisu obrađeni: " + ex.Message); }
+            catch (Exception ex) when (!(ex is System.Data.SqlClient.SqlException)) { ZabeleziIzuzetak(ex); ishod.Napomene.Add("događaji niti (C2) nisu obrađeni: " + ex.Message); }
             finally { nevezaniDogadjajiMaila.Clear(); }
         }
 

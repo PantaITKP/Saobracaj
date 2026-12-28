@@ -290,7 +290,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
             }
             catch (Exception ex) when (!(ex is System.Data.SqlClient.SqlException se && se.Class >= 20))
             {
-                try { Izvrsi("ROLLBACK TRANSACTION b11_delovi"); } catch { throw ex; }
+                ZabeleziIzuzetak(ex); try { Izvrsi("ROLLBACK TRANSACTION b11_delovi"); } catch { throw ex; }
                 ishod.Promene.RemoveRange(nPro, ishod.Promene.Count - nPro);
                 ishod.Interno.Add("Poslovi " + par + " nisu spojeni (" + opis + ") – greška: " + ex.Message + "; proveriti ručno (v3.8.3 B11).");
                 return null;

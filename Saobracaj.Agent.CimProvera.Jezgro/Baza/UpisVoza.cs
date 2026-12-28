@@ -1882,7 +1882,7 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
         private string DrugeStanice(int jobId, ListPosla l, int smer, bool slabKljuc = false)
         {
             var r = Red("SELECT OtpravnaID, UputnaID, Stanica1ID, Stanica2ID, StanjeGrupe1, StanjeGrupe2 FROM planiranje.tmpJobs WHERE ID = @id", "@id", jobId);
-            if (r == null || !(r["StanjeGrupe" + smer] as string == "STIGLA")) return null;
+            if (r == null || r.Count == 0 || !(r["StanjeGrupe" + smer] as string == "STIGLA")) return null;
             var druga = r["StanjeGrupe" + (3 - smer)] as string == "STIGLA";
             var kolone = smer == 1 ? new List<string> { "OtpravnaID", "Stanica2ID" } : new List<string> { "UputnaID", "Stanica2ID" };
             if (!druga) kolone.Add(smer == 1 ? "UputnaID" : "OtpravnaID");
@@ -3080,6 +3080,19 @@ WHERE t.ID IN (@a, @b) AND d.TipDokumenta IN ('cim', 'cuv', 'kopija_lista')", "@
         /// <summary>v3.4.0 (A2, R-L504): teretnica pripada drugom poslu (JobID poznat i različit) – posao maila iz nje ne preuzima grupu ni mase.</summary>
         internal static bool TeretnicaDrugogPosla(int? jobTeretnice, int jobId) => jobTeretnice.HasValue && jobTeretnice.Value != jobId;
 
+        /// <summary>v3.8.4 (A3): prazna polja stavki teretnice <paramref name="cilj"/> dopunjuju se iz teretnice <paramref name="izvor"/> po broju kola.</summary>
+        private void DopuniIzTeretnice(int cilj, int izvor)
+        {
+            foreach (var k in new[] { "Serija", "BrojOsovina", "Duzina", "Tara", "Neto", "VRNP", "RID" })
+            {
+                var tekst = k == "Serija" || k == "VRNP" || k == "RID";
+                string Prazno(string a) => tekst ? "ISNULL(" + a + "." + k + ", '') = ''" : "ISNULL(" + a + "." + k + ", 0) = 0";
+                Izvrsi("UPDATE a SET " + k + " = b." + k + " FROM planiranje.tmpTeretnicaStavke a JOIN planiranje.tmpTeretnicaStavke b ON b.BrojKola = a.BrojKola AND b.BrojTeretnice = @i"
+                       + " WHERE a.BrojTeretnice = @c AND " + Prazno("a") + " AND NOT (" + Prazno("b") + ")"
+                       + " AND NOT EXISTS (SELECT 1 FROM planiranje.tmpJobsPolje p WHERE p.TeretnicaID = @c AND p.RucnoIzmenjeno = 1)", "@i", izvor, "@c", cilj);
+            }
+        }
+
         private void PosaoIzTeretnice(int jobId, int tid, int? dokId, string razlog, IshodUpisa ishod, SpisakKola izvorni = null)
         {
             try { PosaoIzTeretniceUpis(jobId, tid, dokId, razlog, ishod, izvorni); }
@@ -3141,6 +3154,16 @@ WHERE t.ID IN (@a, @b) AND d.TipDokumenta IN ('cim', 'cuv', 'kopija_lista')", "@
                 // (krug J, Zmajevo 1710: ista 27 kola dolaze natovarena – soja, grupa 1 – i vraćaju se prazna – CIT 23, grupa 2): spisak praznih i spisak
                 // natovarenih kola nisu verzije istog spiska – pravilo važi samo kada su oba natovarena ili oba prazna
                 var obaIstaVrsta = (Grupa(druga) == "9922") == (mojaGrupa == "9922");
+                // v3.8.4 (A3, N114 – 5813: T9477/9478/9796/9797 i T10324): lošiji spisak istih kola (bez tare ili bez neta, a postojeći ih ima) nikad ne zamenjuje bolji –
+                // dopunjuje samo njegova prazna polja; mase i broj kola posla se ne menjaju
+                if (udeo >= 0.8 && istaGrupaTeretnice && obaIstaVrsta && LosijiSpisak(s.Kola, druga))
+                {
+                    DopuniIzTeretnice(t, tid);
+                    OznaciZamenjenu(tid, t, "spisak istih kola bez masa – ostaje potpuniji", ishod);
+                    ishod.Interno.Add("Posao " + jobId + ": spisak od " + mojaKola.Count + " kola (teretnica " + tid + ") nema taru ili neto, a teretnica " + t + " istih kola ih ima – zadržana je teretnica " + t
+                                      + ", novi spisak je dopunio samo prazna polja (v3.8.4 A3).");
+                    return;
+                }
                 if (udeo >= 0.8 && istaGrupaTeretnice && obaIstaVrsta && Grupa(druga) != mojaGrupa) { OznaciZamenjenu(t, tid, "isti spisak (" + Math.Round(100 * udeo) + " % istih kola, roba pročitana drugačije)", ishod); continue; }
                 if (Grupa(druga) != mojaGrupa) continue;
                 // v3.0.3 (2.2): zamenjeni spisak ostaje kao teretnica, uz Zamenjena = 1 i ZamenjenaTeretnicaID (nije aktivan)

@@ -491,6 +491,8 @@ namespace Saobracaj.Agent.CimProvera.Model
         /// Uputstvo za prevoz) – i kada je na obrascu CIM/CUV, a bez r62 i brojeva kola. Čuva se kao dokument (u bazi OSTALO), ne otvara posao.
         /// </summary>
         public const string Uputstvo = "uputstvo_za_prevoz";
+        /// <summary>v3.8.4 (A2, N113): zahtev za OM broj / odgovor na zahtev (IŽS, opasna roba) – po sadržaju; nikad CIT 23, u bazi OSTALO.</summary>
+        public const string ZahtevOm = "zahtev_om";
         public const string Ostalo = "ostalo";
 
         public static readonly string[] Sve =
@@ -535,6 +537,8 @@ namespace Saobracaj.Agent.CimProvera.Model
         [Interni] public string TekstStrane { get; set; } = "";
         /// <summary>v3.3.11 (A5): nedeljni plan šatla (Excel „WEEK PLAN … Week 50/2026“) – vozovi po danu.</summary>
         [Interni] public Prilozi.PlanNedelje Plan { get; set; }
+        /// <summary>v3.8.4 (A2): podaci obrasca za OM broj.</summary>
+        [Interni] public Prilozi.ObrazacOm Om { get; set; }
         /// <summary>Za cit7: pročitan naknadni zahtev (v2.8.1).</summary>
         [Interni] public Cit7Zahtev Cit7 { get; set; }
     }

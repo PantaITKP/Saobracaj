@@ -67,6 +67,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
 
         private PosaoZaPar CitajZaPar(int id)
         {
+            if (zabranjeniZaPar.Contains(id)) return null;   // v3.8.4 (A1)
             var r = Red("SELECT * FROM planiranje.tmpJobs WHERE ID = @id", "@id", id);
             if (r == null || !r.ContainsKey("StanjeGrupe1")) return null;
             var s1 = r["StanjeGrupe1"] as string; var s2 = r["StanjeGrupe2"] as string;
@@ -689,15 +690,16 @@ WHERE d.Primljeno IS NOT NULL AND (d.ID IN (SELECT t.DokumentID FROM planiranje.
         private List<(int id, int udeo)> KandidatiTranzita(int a)
         {
             var rez = new List<(int, int)>();
+            if (zabranjeniZaPar.Contains(a)) return rez;   // v3.8.4 (A1)
             var r = Red("SELECT VrstaPosla, Stanica1ID, Stanica3ID, StanjeGrupe1, StanjeGrupe2 FROM planiranje.tmpJobs WHERE ID = @id", "@id", a);
-            if (r == null || r["VrstaPosla"] as string != "TRANZIT" || r["StanjeGrupe1"] as string != "STIGLA" || r["StanjeGrupe2"] as string == "STIGLA") return rez;
+            if (r == null || r.Count == 0 || r["VrstaPosla"] as string != "TRANZIT" || r["StanjeGrupe1"] as string != "STIGLA" || r["StanjeGrupe2"] as string == "STIGLA") return rez;
             int? I(string k) => r.TryGetValue(k, out var v) && v is int i ? i : (int?)null;
             var s1 = I("Stanica1ID"); var s3 = I("Stanica3ID");
             if (!s1.HasValue || !s3.HasValue || s1 == s3) return rez;
             var kolaA = KolaPosla(a);
             if (kolaA.Count < 2) return rez;
             foreach (var b in Kolona("SELECT ID FROM planiranje.tmpJobs WHERE VrstaPosla = 'TRANZIT' AND ID <> @a AND Stanica1ID = @s3 AND Stanica3ID = @s1 AND StanjeGrupe1 = 'STIGLA' AND ISNULL(StanjeGrupe2, '') <> 'STIGLA'" + Aktivan() + Iz(),
-                         "@a", a, "@s3", s3.Value, "@s1", s1.Value).Select(int.Parse))
+                         "@a", a, "@s3", s3.Value, "@s1", s1.Value).Select(int.Parse).Where(x => !zabranjeniZaPar.Contains(x)))
             {
                 var kolaB = KolaPosla(b);
                 if (kolaB.Count < 2) continue;
@@ -1135,6 +1137,12 @@ WHERE d.Primljeno IS NOT NULL AND (d.ID IN (SELECT t.DokumentID FROM planiranje.
                 Iz(); ImaZamenjena(); TaraDozvoljavaNull(); ImaKolonu("tmpJobs", "StanjeGrupe1"); ImaKolonu("tmpJobs", "PosiljalacID1"); ImaKolonu("tmpJobs", "PripojenPoslu");
                 try
                 {
+                    // v3.8.4 (A1): ista zaštita kao pri upisu maila – spajanje koje bi grupi odnelo teretnicu, taru, neto ili kola se vraća, ostala ostaju
+                    zabranjeniZaPar.Clear();
+                    var preNocne = StanjeAktivnih();
+                    var zaustavljeno = new List<string>();
+                  ponovo:
+                    Izvrsi("SAVE TRANSACTION a1_nocna");
                     var ids = Kolona("SELECT ID FROM planiranje.tmpJobs WHERE ((StanjeGrupe1 = 'STIGLA' AND StanjeGrupe2 = 'CEKA') OR (StanjeGrupe2 = 'STIGLA' AND StanjeGrupe1 = 'CEKA'))" + Iz())
                         .Select(int.Parse).ToList();
                     ProveriParove(ids, ishod, "noćna provera");
@@ -1142,13 +1150,24 @@ WHERE d.Primljeno IS NOT NULL AND (d.ID IN (SELECT t.DokumentID FROM planiranje.
                     var tranzit = Kolona("SELECT ID FROM planiranje.tmpJobs WHERE VrstaPosla = 'TRANZIT' AND StanjeGrupe1 = 'STIGLA' AND ISNULL(StanjeGrupe2, '') <> 'STIGLA'" + Iz())
                         .Select(int.Parse).ToList();
                     SpojiTranzite(tranzit, ishod, "noćna provera");
+                    var gubici = ZastitaGrupa.Gubici(preNocne, StanjeAktivnih());
+                    if (gubici.Count > 0)
+                    {
+                        foreach (var g in gubici) { log?.Upozorenje("  zaštita grupa (A1), noćna provera: " + g.Opis()); zaustavljeno.Add(g.Opis()); }
+                        var novi = gubici.SelectMany(g => new[] { g.Job, g.Koren }).Where(zabranjeniZaPar.Add).ToList();
+                        Izvrsi("ROLLBACK TRANSACTION a1_nocna");
+                        ishod = new IshodUpisa(); ishodUpisa = ishod; noviPosloviMaila.Clear(); grupaDokumenata.Clear();
+                        if (novi.Count == 0) throw new InvalidOperationException("zaštita grupa (A1), noćna provera: " + string.Join("; ", zaustavljeno));
+                        goto ponovo;
+                    }
+                    foreach (var z in zaustavljeno.Distinct()) { ishod.InvarijantiZaustavilo++; ishod.Interno.Add("Noćna provera nije spojila posao: " + z + " (invarijanta A1, v3.8.4) – proveriti ručno."); }
                     // v3.3.10 (S10): parovi koji su već spojeni (pripojen posao) se navode kao „već spojen“, ne kao predlog ni „ne spaja se“
                     VecSpojeniParovi(ishod, 7);
                     if (suvo) tx.Rollback(); else tx.Commit();
                 }
                 catch { try { tx.Rollback(); } catch { } throw; }
             }
-            finally { tx?.Dispose(); c.Dispose(); tx = null; c = null; }
+            finally { zabranjeniZaPar.Clear(); tx?.Dispose(); c.Dispose(); tx = null; c = null; }
             return ishod;
         }
     }
