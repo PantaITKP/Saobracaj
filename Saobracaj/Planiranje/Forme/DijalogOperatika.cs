@@ -42,7 +42,7 @@ namespace Saobracaj.Planiranje.Forme
         private readonly DataGridView tab;
         private readonly Label lblZbir = new Label { Dock = DockStyle.Top, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft }, lblDatum = new Label { AutoSize = true, Visible = false };
         private readonly FlowLayoutPanel poruke = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoScroll = true, WrapContents = false, FlowDirection = FlowDirection.TopDown, BackColor = Color.White };
-        private readonly Button btnIspravi, btnStanica, btnNapomena, btnVrati, btnPlaniraj;
+        private readonly Button btnIspravi, btnStanica, btnMasa, btnNapomena, btnVrati, btnPlaniraj;
         private readonly Timer kasni = new Timer { Interval = 700 };
         private readonly SplitContainer podela = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Vertical }, desno = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, FixedPanel = FixedPanel.Panel2 };
 
@@ -86,13 +86,15 @@ namespace Saobracaj.Planiranje.Forme
             ThemeApplier.StilTabele(tab);
             Kolona("Tekst", "Tekst", 46);
             Kolona("Zadatak", "Program je razumeo", 54);
+            Kolona("Masa", "Masa", 22);
             Kolona("Stanje", "Stanje", 0);
 
             btnIspravi = Dugme("Ispravi…", Ispravi);
             btnStanica = Dugme("Stanica…", IzaberiStanicu);
+            btnMasa = Dugme("Masa…", UpisiMasu);
             btnNapomena = Dugme("Označi kao napomenu", Napomena);
             btnVrati = Dugme("Vrati poslednju ispravku", () => { if (ispravke.Count == 0) return; ispravke.RemoveAt(ispravke.Count - 1); Procitaj(); });
-            FlowLayoutPanel radnje = Traka(btnIspravi, btnStanica, btnNapomena, btnVrati, chkSamo);
+            FlowLayoutPanel radnje = Traka(btnIspravi, btnStanica, btnMasa, btnNapomena, btnVrati, chkSamo);
             radnje.Dock = DockStyle.Top;
 
             btnPlaniraj = Dugme("Planiraj osoblje i trase", () => { var _ = Planiraj(); }, true);
@@ -220,6 +222,7 @@ namespace Saobracaj.Planiranje.Forme
             btnIspravi.Enabled = btnNapomena.Enabled = ps != null;
             btnNapomena.Text = x != null && x.X.Stanje == StanjeStavke.Napomena && Isp(VrstaIspravke.Napomena, x.X.Kljuc) ? "Nije napomena" : "Označi kao napomenu";
             btnStanica.Enabled = x != null && Mesta(x.X).Count > 0;
+            btnMasa.Enabled = x != null && x.Z != null && x.Z.Masa != null;
             btnVrati.Enabled = ispravke.Count > 0;
         }
 
@@ -263,7 +266,7 @@ namespace Saobracaj.Planiranje.Forme
                         if (!naslov)
                         {
                             naslov = true;
-                            DataGridViewRow n = tab.Rows[tab.Rows.Add(p.Loks.Count == 0 ? "Van pasusa lokomotive" : p.Naslov, "", "")];
+                            DataGridViewRow n = tab.Rows[tab.Rows.Add(p.Loks.Count == 0 ? "Van pasusa lokomotive" : p.Naslov, "", "", "")];
                             n.DefaultCellStyle.BackColor = n.DefaultCellStyle.SelectionBackColor = Theme.Pozadina2;
                             n.DefaultCellStyle.SelectionForeColor = Theme.Tekst;
                             n.DefaultCellStyle.Font = Theme.Tekstualni(9.5f, true);
@@ -275,7 +278,12 @@ namespace Saobracaj.Planiranje.Forme
                         if (pregled.Neprepoznato.TryGetValue(x, out np)) r.Poruke.AddRange(np);
                         string opis = z != null ? OpisZadatka(z, p) + (z.Drugi == x ? "\n(isto što i u pasusu " + pregled.Pasusi[z.Izvor.Pasus - 1].Naslov + ")" : "") : x.Stanje == StanjeStavke.Program ? "rečenica koju piše program; računa se ponovo" : x.Stanje == StanjeStavke.Napomena ? "nije zadatak" : "";
                         string m = string.Join("\n", r.Poruke.Where(q => q.Trazi).Select(q => q.Tekst));
-                        DataGridViewRow g = tab.Rows[tab.Rows.Add(x.Tekst.Trim().Replace("\n", " "), opis + (m.Length > 0 ? (opis.Length > 0 ? "\n" : "") + m : ""), NazivStanja(x.Stanje))];
+                        DataGridViewRow g = tab.Rows[tab.Rows.Add(x.Tekst.Trim().Replace("\n", " "), opis + (m.Length > 0 ? (opis.Length > 0 ? "\n" : "") + m : ""), z == null || z.Masa == null ? "" : z.Masa.T.HasValue || z.Masa.NajmanjeT.HasValue ? z.Masa.Kratko + "\n" + z.Masa.Opis : z.Masa.Kratko, NazivStanja(x.Stanje))];
+                        if (z != null && z.Masa != null)
+                        {
+                            g.Cells["Masa"].ToolTipText = z.Masa.Kratko + ": " + z.Masa.Opis;
+                            if (!z.Masa.T.HasValue) g.Cells["Masa"].Style.BackColor = PregledTekstaPlana.PodlogaUpozorenja;
+                        }
                         g.Tag = r;
                         if (x.Stanje == StanjeStavke.Proveriti) g.Cells["Stanje"].Style.BackColor = g.Cells["Zadatak"].Style.BackColor = PregledTekstaPlana.PodlogaUpozorenja;
                         else if (x.Stanje == StanjeStavke.Neprepoznato) g.DefaultCellStyle.BackColor = PodlogaNeprepoznato;
@@ -390,6 +398,34 @@ namespace Saobracaj.Planiranje.Forme
             var m = new ContextMenuStrip();
             foreach (MestoTeksta q in l) { MestoTeksta x = q; m.Items.Add("„" + x.Tekst + "“" + (x.ID.HasValue ? " (sada " + naziv(x.ID) + ")" : " (nije prepoznato)"), null, (s, e) => Stanica(x)); }
             m.Show(btnStanica, new Point(0, btnStanica.Height));
+        }
+
+        // Ručna masa važi za sve delove puta istog voza i ostaje uz plan.
+        private void UpisiMasu()
+        {
+            RedPregleda r = Red;
+            if (r == null || r.Z == null || r.Z.Masa == null || Zastarelo) return;
+            string k = r.Z.Masa.Kljuc;
+            string bilo = ispravke.Where(q => q.Vrsta == VrstaIspravke.Masa && q.Kljuc == k).Select(q => q.Vrednost).LastOrDefault(), novo;
+            while (true)
+            {
+                using (var d = new MaliDijalog("Masa voza " + string.Join(" + ", r.Z.Vozovi.Select(v => v.Naziv))))
+                {
+                    d.ClientSize = new Size(Theme.Dp(560), d.ClientSize.Height);
+                    TextBox t = d.Tekst("Bruto masa kola u tonama, bez lokomotiva (npr. 1450). Prazno: važi tekst ili najava.\nSada: " + r.Z.Masa.Kratko + ", " + r.Z.Masa.Opis);
+                    t.Text = bilo ?? "";
+                    t.MaxLength = 12;
+                    if (!d.Prikazi(this)) return;
+                    novo = t.Text.Trim();
+                }
+                decimal? masa = TmpOperatikaTekst.BrojMase(novo);
+                if (novo.Length == 0 || (masa >= 10 && masa <= 8000)) break;
+                EkranOP.Poruka(this, "„" + novo + "“ nije masa voza. Upisati broj tona od 10 do 8000, na primer 1450.");
+                bilo = novo;
+            }
+            ispravke.RemoveAll(q => q.Vrsta == VrstaIspravke.Masa && q.Kljuc == k);
+            if (novo.Length > 0) ispravke.Add(new IspravkaTeksta { Vrsta = VrstaIspravke.Masa, Kljuc = k, Vrednost = novo });
+            Procitaj();
         }
 
         private void Stanica(MestoTeksta m)

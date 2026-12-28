@@ -15,6 +15,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             Lokomotiva = "LOKOMOTIVA",                  // broj iz teksta → lokomotiva
             Spor = "SPOR",                              // kad se dva pasusa ne slažu: koji važi
             Pocetak = "POCETAK",                        // odakle lokomotiva kreće u prvi zadatak
+            Masa = "MASA",                              // bruto masa voza u tonama; ima prednost nad tekstom i najavom
             Prihvaceno = "PRIHVACENO";
     }
 
@@ -57,6 +58,7 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal List<LokNaZadatku> Lokomotive = new List<LokNaZadatku>();
         internal List<KolaTeksta> Kola = new List<KolaTeksta>();
         internal List<VozTeksta> Vozovi = new List<VozTeksta>();
+        internal MasaVoza Masa;             // samo za vožnju voza
         internal string Manevra;
         internal bool Carina, PoPotrebi, NaPoziv, PosleRaspreme;
         internal DateTime? Najranije, Kraj; // Kraj: do kada traje rasprema ili manevra
@@ -98,7 +100,7 @@ namespace Saobracaj.Planiranje.TmpPlan
     }
 
     // Od pročitanog teksta do zadataka (dorada v5, 3.2–3.4): isti voz iz dva pasusa je jedan zadatak, ID se vezuje za najavu, a redosled ostaje iz teksta.
-    internal sealed class TmpOperatika
+    internal sealed partial class TmpOperatika
     {
         private readonly SifarnikOperatike u;
         private readonly List<IspravkaTeksta> ispravke;
@@ -154,6 +156,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             Redosled();
             Stanice();
             PoveziKola();
+            Mase();
             Prevozi();
             foreach (ZadatakTeksta z in r.Zadaci) { StanicePoruke(z); Razlike(z); }
             foreach (ZadatakTeksta z in r.Zadaci) foreach (StavkaTeksta x in new[] { z.Izvor, z.Drugi }) if (x != null) x.Stanje = z.Stanje;
@@ -311,6 +314,13 @@ namespace Saobracaj.Planiranje.TmpPlan
             if (b.Kola.Count > 0 && a.Kola.Count > 0) spor("kola", kola(a), kola(b), () => a.Kola = b.Kola);
             else if (a.Kola.Count == 0) a.Kola = b.Kola;
             if (a.Kola.Count > 0 && b.Kola.Count > 0 && !Cifre(a).SetEquals(Cifre(b))) spor("ID", string.Join("/", a.Kola.SelectMany(k => k.Brojevi)), string.Join("/", b.Kola.SelectMany(k => k.Brojevi)), () => a.Kola = b.Kola);
+            // Masa može da piše samo u jednom od dva pasusa.
+            Func<ZadatakTeksta, decimal?> masa = z => z.Kola.Any(k => k.MasaT.HasValue) ? z.Kola.Sum(k => k.MasaT) : null;
+            if (a.Kola != b.Kola && masa(b).HasValue)
+            {
+                Action uzmi = () => { foreach (KolaTeksta k in a.Kola) k.MasaT = null; a.Kola[a.Kola.Count - 1].MasaT = masa(b); };
+                if (!masa(a).HasValue) uzmi(); else spor("masa", masa(a).Value.ToString("0") + " t", masa(b).Value.ToString("0") + " t", uzmi);
+            }
             spor("krajnja stanica", St(a.DoID), St(b.DoID), () => a.DoID = b.DoID);
             if (a.OdNapisano && b.OdNapisano) spor("početna stanica", St(a.OdID), St(b.OdID), () => a.OdID = b.OdID);
             else if (b.OdNapisano) { a.OdID = b.OdID; a.OdNapisano = true; }
@@ -447,8 +457,8 @@ namespace Saobracaj.Planiranje.TmpPlan
             string serija = string.Join("/", z.Kola.Select(k => k.Serija).Where(s => s != null));
             if (!IstaSerija(serija, n.Serija)) l.Add("serija: u tekstu " + serija + ", u najavi " + n.Serija.Trim());
             bool? tov = TmpNajave.Tovareno(n);
-            List<bool?> t = z.Kola.Where(k => !k.TovPraz && k.Tovareno.HasValue).Select(k => k.Tovareno).Distinct().ToList();
-            if (jedina && t.Count == 1 && tov.HasValue && t[0] != tov) l.Add("u tekstu " + (t[0].Value ? "tovarena" : "prazna") + ", u najavi " + (tov.Value ? "tovarena" : "prazna"));
+            List<bool?> t = z.Kola.Where(k => jedina || k.Brojevi.Any(b => Ceo(b) % 10000 == n.ID % 10000)).Where(k => !k.TovPraz && k.Tovareno.HasValue).Select(k => k.Tovareno).Distinct().ToList();
+            if (t.Count == 1 && tov.HasValue && t[0] != tov) l.Add("u tekstu " + (t[0].Value ? "tovarena" : "prazna") + ", u najavi " + (tov.Value ? "tovarena" : "prazna"));
             return l;
         }
 
@@ -457,17 +467,18 @@ namespace Saobracaj.Planiranje.TmpPlan
             bool jedina = z.Vozovi.Count == 1;
             foreach (VozTeksta v in z.Vozovi)
             {
-                if (v.Oznaka == null) { z.Poruke.Add(new PorukaTeksta { Tekst = "Voz nema ID: masa i dužina nisu proverene." }); continue; }
+                if (v.Oznaka == null) { z.Poruke.Add(new PorukaTeksta { Tekst = ZnaMasu(z) ? "Voz nema ID: dužina nije proverena." : "Voz nema ID: masa i dužina nisu proverene." }); continue; }
                 string broj = Ceo(v.Oznaka).ToString(), izabrano = Vrednost(VrstaIspravke.Najava, broj);
                 if (v.Najava == null)
                 {
                     z.Poruke.Add(new PorukaTeksta
                     {
-                        Trazi = izabrano == null, Tekst = v.IsteCifre.Count == 0 ? "Najava sa brojem " + v.Oznaka + " ne postoji. Zadatak ostaje sa podacima iz teksta: masa i dužina nisu proverene." : "Voz je bez najave: masa i dužina nisu proverene.",
+                        Trazi = izabrano == null, Tekst = v.IsteCifre.Count == 0 ? "Najava sa brojem " + v.Oznaka + " ne postoji. Zadatak ostaje sa podacima iz teksta: " + (ZnaMasu(z) ? "dužina nije proverena." : "masa i dužina nisu proverene.") : ZnaMasu(z) ? "Voz je bez najave: dužina nije proverena." : "Voz je bez najave: masa i dužina nisu proverene.",
                         Izbori = new[] { new IzborTeksta { Naziv = "Ostaje bez najave", Ispravka = Isp(VrstaIspravke.Najava, broj, "0") } }.Concat(v.IsteCifre.Take(6).Select(n => IzborNajave(z, n, broj))).ToList()
                     });
                     continue;
                 }
+                if (z.Masa != null && !z.Masa.T.HasValue && v == z.Vozovi[0]) z.Poruke.Add(new PorukaTeksta { Tekst = "Masa nije proverena: " + z.Masa.Opis.TrimEnd('.') + "." });
                 List<string> ne = Neslaganja(z, v.Najava, jedina);
                 if (Gotova(v.Najava)) ne.Insert(0, v.Najava.Status == 8 ? "najava je otkazana" : "najava je predata" + (v.Najava.StvarnaPredaja.HasValue ? " " + v.Najava.StvarnaPredaja.Value.ToString("dd.MM.yyyy. HH:mm") : ""));
                 if (ne.Count == 0) continue;
@@ -645,8 +656,10 @@ namespace Saobracaj.Planiranje.TmpPlan
                     if (sam && k.Tovareno.HasValue) x.Tovareno = k.Tovareno;
                 }
                 // Masa koja nije verovatna ne sme da odlučuje o ruti ni da se predstavi kao proverena.
-                if (x.Provera != null) { x.Napomene.Add(x.Provera); x.Provera = null; x.BrutoT = null; }
-                if (!x.BrutoT.HasValue) x.Napomene.Add("Masa voza nije poznata, pa vučna moć nije proverena.");
+                x.Provera = null;
+                MasaVoza masa = voznje.Select(z => z.Masa).FirstOrDefault();
+                x.BrutoT = masa == null ? null : masa.Po[v];
+                if (masa != null && !masa.T.HasValue) x.Napomene.Add("Masa voza nije proverena (" + masa.Opis + "), pa ni vučna moć.");
                 if (v.Najava == null) x.Napomene.Add("Dužina voza nije proverena.");
                 else if (Gotova(v.Najava)) { x.RaspolozivOd = null; x.Rok = null; }
                 x.Nedostaje.Clear();

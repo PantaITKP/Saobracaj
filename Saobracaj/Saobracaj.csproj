@@ -2333,6 +2333,7 @@
     <Compile Include="Planiranje\TmpPlan\TmpIzmene.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpModeli.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpOperatika.cs" />
+    <Compile Include="Planiranje\TmpPlan\TmpOperatikaMasa.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpOperatikaStanice.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpOperatikaTekst.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpRasporedTeksta.cs" />

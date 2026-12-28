@@ -13,7 +13,7 @@ namespace Saobracaj.Planiranje.Podaci
     internal static class TmpPlanOperatikaRepo
     {
         // Redovi koje uz tekst upisuje program (Rucno = 0); ostale vrste su ispravke korisnika (VrstaIspravke).
-        private const string Redosled = "REDOSLED", Rasprema = "RASPREMA", Recenica = "RECENICA", Zadataka = "ZADATAKA", Izostavljeno = "IZOSTAVLJENO";
+        private const string Redosled = "REDOSLED", Rasprema = "RASPREMA", Recenica = "RECENICA", Zadataka = "ZADATAKA", Izostavljeno = "IZOSTAVLJENO", MasaVozaRed = "MASA_VOZA";
         private const string Oblik = "yyyyMMddHHmm";
         private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
@@ -86,10 +86,14 @@ namespace Saobracaj.Planiranje.Podaci
             for (int i = 0; i < t.Lokomotive.Count; i++) red(Redosled, i.ToString(Inv), t.Lokomotive[i].ToString(Inv), false);
             foreach (KeyValuePair<int, ZavrsnaRasprema> x in t.Rasprema) red(Rasprema, x.Key.ToString(Inv), (x.Value.Do.HasValue ? x.Value.Do.Value.ToString(Oblik, Inv) : "") + "|" + (x.Value.NaPoziv ? "1" : "0"), false);
             foreach (RecenicaPlana x in t.Recenice.Values) red(Recenica, x.RB.ToString(Inv), x.Od.ToString(Inv) + "|" + x.Duzina.ToString(Inv), false);
+            Func<decimal?, string> br = x => x.HasValue ? x.Value.ToString("0.###", Inv) : "";
+            foreach (KeyValuePair<int, MasaVoza> x in t.Mase) red(MasaVozaRed, x.Key.ToString(Inv), Skrati(x.Value.Izvor + "|" + br(x.Value.T) + "|" + br(x.Value.NajmanjeT) + "|" + x.Value.Voz.ToString(Inv) + "|" + x.Value.Opis), false);
             red(Zadataka, "", t.Zadataka.ToString(Inv), false);
-            for (int i = 0; i < t.Izostavljeno.Count; i++) red(Izostavljeno, i.ToString(Inv), t.Izostavljeno[i].Length > 1000 ? t.Izostavljeno[i].Substring(0, 999) + "…" : t.Izostavljeno[i], false);
+            for (int i = 0; i < t.Izostavljeno.Count; i++) red(Izostavljeno, i.ToString(Inv), Skrati(t.Izostavljeno[i]), false);
             TmpPlanRepo.Upisi(c, tx, "tmpPlanOperatikaStavka", d);
         }
+
+        private static string Skrati(string s) { return s.Length > 1000 ? s.Substring(0, 999) + "…" : s; }
 
         internal static TekstPlana Ucitaj(SqlConnection c, int plan)
         {
@@ -104,6 +108,12 @@ namespace Saobracaj.Planiranje.Podaci
                 if (vrsta == Redosled) t.Lokomotive.Add(Ceo(v));
                 else if (vrsta == Rasprema) t.Rasprema[Ceo(k)] = new ZavrsnaRasprema { Do = d[0].Length == 0 ? (DateTime?)null : DateTime.ParseExact(d[0], Oblik, Inv), NaPoziv = d[1] == "1" };
                 else if (vrsta == Recenica) t.Recenice[Ceo(k)] = new RecenicaPlana { RB = Ceo(k), Od = Ceo(d[0]), Duzina = Ceo(d[1]) };
+                else if (vrsta == MasaVozaRed)
+                {
+                    string[] q = v.Split(new[] { '|' }, 5);
+                    Func<string, decimal?> br = x => x.Length == 0 ? (decimal?)null : decimal.Parse(x, Inv);
+                    t.Mase[Ceo(k)] = new MasaVoza { Izvor = q[0].Length == 0 ? null : q[0], T = br(q[1]), NajmanjeT = br(q[2]), Voz = Ceo(q[3]), Opis = q[4] };
+                }
                 else if (vrsta == Zadataka) t.Zadataka = Ceo(v);
                 else if (vrsta == Izostavljeno) t.Izostavljeno.Add(v);
             }

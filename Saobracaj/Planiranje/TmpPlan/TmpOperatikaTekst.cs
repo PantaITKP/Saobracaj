@@ -29,6 +29,7 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal bool? Tovareno;
         internal bool TovPraz;              // „tov/praz.“
         internal List<string> Brojevi = new List<string>();      // ID kako piše u tekstu
+        internal decimal? MasaT;            // bruto masa napisana u tekstu: „1.450 t“
         internal string Deo;                // „deo 1/2“: voz koji je program podelio između dve lokomotive
         internal string Tekst;
     }
@@ -95,6 +96,9 @@ namespace Saobracaj.Planiranje.TmpPlan
         private const string Loks = LokP + "?" + Num + @"(?:\s*(?:/|,|\+|i\b)\s*" + LokP + "?" + Num + ")*";
         private const RegexOptions R = RegexOptions.CultureInvariant | RegexOptions.Compiled;
 
+        // Bruto masa voza: „1.450 t“, „(bruto 1450 t)“, „sa 850 tona“. Manje od tri cifre nije masa, da „31 Ta“ i „6 t“ ne postanu voz.
+        private const string Masa = @"\(?\s*(?:(?:sa|od|ukupno|bruto|mas[aeou]m?|tezin\w*)\b[ .:]*)*(?<m>\d{1,2}[. ]\d{3}(?:,\d+)?|\d{3,5}(?:,\d+)?)\s*t(?:on[aei]?)?\b(?!\s*neto)\.?(?:\s*bruto\b)?\s*\)?";
+        private static readonly Regex MasaUzID = new Regex(Masa, R);
         private static readonly Regex Naslov = new Regex(@"(?<=^|\n)[ >\-]*(?:\d{1,2}[.)] +)?(?<l>" + Lok + "?" + Num + "(?: *[/+,] *" + Lok + "?" + Num + @")*)(?: *[-:]+(?= |\n|$|[a-z])| +(?=(?:ide|prevlaci|raspremlj|rasprema|u st|zajedno|iz|radi|stoji|ostaje|bez zad|je lok|lok|po potrebi)\b))", R);
         private static readonly Regex Poseban = new Regex(@"(?<=^|\n)[ >\-]*(?:prevoz osoblja,|iskljucene iz plana *-)", R);
         private static readonly Regex Broj = new Regex(Num, R);
@@ -243,6 +247,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             GKolosek = G(@"(?:na|sa|iz)\s+(?:ik|ind(?:ustrijsk\w*)?\.?\s*kol\w*)\b\.?\s*(?:""[^""]*""|[^,.;()""]*?(?=\s+i\s|\s+gde\s|\s+do\s|[,.;()]|\s*$))?|(?:na|sa|iz)\s+(?:\d+\.?\s*kol(?:osek\w*)?\b\.?|kolosek\w*\s*\d*\.?)"),
             GTrajanje = G(@"\(\s*(?:\d+\s*h(?:\s*\d+\s*min)?|\d+\s*min|(?:sutra\s+|\d\d\.\d\d\.\s+)?\d\d:\d\d-)[^)]*\)"),
             GDodatak = G(@"(?:obilazak zbog|polazak pomeren sa|\+\d+ min,|bez polozenog:).*?(?=\s+gde\s+(?:se|ce)\b|\s+i nakon toga\b|\.?\s*$)"),
+            GMasa = G(Masa),
             GKola = G(@"(?:(?<n>\d{1,3}|x|×)\s+)?(?:(?<t0>tov|praz)\w*\.?\s+)?(?:(?<ser>(?!(?:tov|praz)|(?:kola|kolima|vagon\w*|id|do|iz|na|sa|u|i|min|h)\b)[a-z][a-z0-9\-]{0,7}(?:\s*/\s*[a-z][a-z0-9\-]{0,7})*)(?=\s|\()\s*)?(?<k>(?:kola|kolima|vagon\w*)\b\s*)?(?:(?<t1>tov|praz)\w*\.?(?:\s*/\s*(?<t2>tov|praz)\w*\.?)?\s*)?(?<i>\(\s*(?:serija nije upisana,\s*)?(?:id|najav\w*|br)\b[ .:]*(?<id>[^)]*)\)|\bid[ .:]*(?<id>\d+(?:\s*/\s*\d+)*))?"),
             GVreme = G(@"(?:(?<dan>danas|sutradan|sutra|prekosutra|veceras)\b\s*|(?<d>\d{1,2})\.(?<mes>\d{1,2})\.(?:\d{4}\.?)?\s*)?(?:(?<deo>ujutru|ujutro|uvece|uvecer|vece|u\s+podne|podne|u\s+ponoc|ponoc)\b\s*)?(?:(?:u\s+|oko\s+)?(?<h>\d{1,2})(?:[:.](?<m>\d{2})(?:\s*h\b)?|\s*(?:h|cas\w*)\s*(?<m>\d{2})?\b|(?=\s*(?:[,.;)]|$|na\s+poziv|i\s|gde\s|kad))))?");
 
@@ -259,10 +264,12 @@ namespace Saobracaj.Planiranje.TmpPlan
             var nadjene = new List<KeyValuePair<int, StavkaTeksta>>();
             var ostaci = new List<Ostatak>();
             var x = new StavkaTeksta();
+            decimal? masa = null;                       // masa napisana ispred kola
             int pocetak = a, i = a, manevraOd = -1, manevraDo = -1;
             string rec = s.Substring(0, b);            // da nijedan obrazac ne pređe u sledeću rečenicu
             Action zavrsi = () =>
             {
+                if (masa.HasValue && x.Vrsta == VrstaZadatka.Prevoz && x.Kola.Count == 0) { x.Kola.Add(new KolaTeksta { MasaT = masa, Tekst = "" }); masa = null; }
                 if (x.Vrsta == VrstaZadatka.Manevra) x.Manevra = manevraOd < 0 ? "manevru" : Regex.Replace(izvor.Substring(t.Izvorno(manevraOd), t.IzvorniKraj(manevraDo) - t.Izvorno(manevraOd)), @"\s+", " ").Trim().TrimEnd('.');
                 if (x.Vrsta != null) nadjene.Add(new KeyValuePair<int, StavkaTeksta>(pocetak, x));
                 manevraOd = manevraDo = -1;
@@ -278,6 +285,13 @@ namespace Saobracaj.Planiranje.TmpPlan
                 MestoTeksta st;
                 VremeTeksta v;
                 int start = veznik >= 0 ? veznik : i;
+                if ((m = GMasa.Match(rec, i)).Success)
+                {
+                    if (x.Kola.Count > 0) x.Kola[x.Kola.Count - 1].MasaT = BrojMase(m.Groups["m"].Value); else masa = BrojMase(m.Groups["m"].Value);
+                    i += m.Length;
+                    if (x.Vrsta == VrstaZadatka.Manevra && manevraOd >= 0) manevraDo = i;
+                    continue;
+                }
                 if ((m = GDodatak.Match(rec, i)).Success || (m = GTrajanje.Match(rec, i)).Success) { i = m.Index + m.Length; veznik = -1; continue; }
                 if ((m = Carina.Match(rec, i)).Success) { x.Carina = true; i += m.Length; continue; }
                 if ((m = NaPoziv.Match(rec, i)).Success) { x.NaPoziv = true; i += m.Length; continue; }
@@ -325,7 +339,15 @@ namespace Saobracaj.Planiranje.TmpPlan
                 if (kola != null)
                 {
                     if (x.Vrsta == VrstaZadatka.Rezi && x.Do == null) x.Vrsta = VrstaZadatka.Prevoz;
-                    x.Kola.Add(kola);
+                    KolaTeksta prethodna = x.Kola.LastOrDefault();
+                    if (masa.HasValue && !kola.MasaT.HasValue) kola.MasaT = masa;
+                    masa = null;
+                    // „24 Ea 1.450 t tov. (ID 1584)“: masa stoji u sredini istih kola.
+                    if (prethodna != null && prethodna.MasaT.HasValue && prethodna.Brojevi.Count == 0 && !kola.Broj.HasValue && kola.Serija == null)
+                    {
+                        prethodna.Brojevi = kola.Brojevi; prethodna.Deo = kola.Deo; prethodna.Tovareno = prethodna.Tovareno ?? kola.Tovareno; prethodna.TovPraz |= kola.TovPraz; prethodna.MasaT = kola.MasaT ?? prethodna.MasaT;
+                    }
+                    else x.Kola.Add(kola);
                     i = kraj;
                     if (x.Vrsta == VrstaZadatka.Manevra) { if (manevraOd < 0) manevraOd = start; manevraDo = kraj; }
                     continue;
@@ -413,6 +435,15 @@ namespace Saobracaj.Planiranje.TmpPlan
 
         private string Izvorno(int a, int b) { return Regex.Replace(izvor.Substring(t.Izvorno(a), t.IzvorniKraj(b) - t.Izvorno(a)), @"\s+", " ").Trim(' ', '.', ','); }
 
+        // „1.450“, „1 450“, „1450“ i „1450,5“ su isti način pisanja: tačka i razmak odvajaju hiljade.
+        internal static decimal? BrojMase(string s)
+        {
+            decimal d;
+            s = Regex.Replace((s ?? "").Trim().ToLowerInvariant(), @"\s*t(?:ona?)?\.?$", "");
+            if (!Regex.IsMatch(s, @"^(?:\d{1,2}[. ]\d{3}|\d{1,5})(?:,\d+)?$")) return null;
+            return decimal.TryParse(s.Replace(".", "").Replace(" ", "").Replace(',', '.'), NumberStyles.Number, CultureInfo.InvariantCulture, out d) && d > 0 ? d : (decimal?)null;
+        }
+
         private KolaTeksta Kola(string rec, int i, string vrsta, out int kraj)
         {
             kraj = i;
@@ -431,9 +462,12 @@ namespace Saobracaj.Planiranje.TmpPlan
             string t1 = ima("t0") ? m.Groups["t0"].Value : ima("t1") ? m.Groups["t1"].Value : null, t2 = ima("t2") ? m.Groups["t2"].Value : null;
             k.TovPraz = t2 != null && t1 != t2;
             if (t1 != null && !k.TovPraz) k.Tovareno = t1 == "tov";
-            Match podeljen = Regex.Match(m.Groups["id"].Value, @"deo\s*(\d+)\s*/\s*(\d+)");
+            string id = m.Groups["id"].Value;
+            Match uz = MasaUzID.Match(id);
+            if (uz.Success) { k.MasaT = BrojMase(uz.Groups["m"].Value); id = id.Remove(uz.Index, uz.Length); }
+            Match podeljen = Regex.Match(id, @"deo\s*(\d+)\s*/\s*(\d+)");
             if (podeljen.Success) k.Deo = podeljen.Groups[1].Value + "/" + podeljen.Groups[2].Value;
-            if (ima("i")) k.Brojevi = Regex.Matches(Regex.Replace(m.Groups["id"].Value, @"deo\s*\d+\s*/\s*\d+", ""), @"\d+").Cast<Match>().Select(q => q.Value).ToList();
+            if (ima("i")) k.Brojevi = Regex.Matches(Regex.Replace(id, @"deo\s*\d+\s*/\s*\d+", ""), @"\d+").Cast<Match>().Select(q => q.Value).ToList();
             kraj = m.Index + m.Value.TrimEnd().Length;
             return k;
         }

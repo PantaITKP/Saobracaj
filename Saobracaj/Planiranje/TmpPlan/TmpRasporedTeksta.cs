@@ -21,6 +21,7 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal List<int> Lokomotive = new List<int>();
         internal Dictionary<int, RecenicaPlana> Recenice = new Dictionary<int, RecenicaPlana>();
         internal Dictionary<int, ZavrsnaRasprema> Rasprema = new Dictionary<int, ZavrsnaRasprema>();
+        internal Dictionary<int, MasaVoza> Mase = new Dictionary<int, MasaVoza>();     // po rečenici: masa voza i odakle je
         internal int Zadataka;              // vožnje i manevre iz teksta
         internal List<string> Izostavljeno = new List<string>();        // sa razlogom
 
@@ -156,19 +157,17 @@ namespace Saobracaj.Planiranje.TmpPlan
             for (int i = 0; i < z.Vozovi.Count; i++)
             {
                 VozTeksta v = z.Vozovi[i];
-                int? uNajavi = v.Najava == null ? null : v.Najava.BrojKola;
-                // Deo kompozicije: masa i dužina su srazmerne broju kola.
-                decimal deo = kola[i].HasValue && uNajavi > 0 ? (decimal)kola[i].Value / uNajavi.Value : 1;
-                if (z.Vozovi.Count > 1) deo = 1;
                 int[] oznaka = (z.Deo ?? "1/1").Split('/').Select(int.Parse).ToArray();
-                JobNaZadatku j = TmpAlgoritam.NaZadatku(v.Prevoz, oznaka[0], oznaka[1], kola[i], v.Prevoz.BrutoT * deo);
+                JobNaZadatku j = TmpAlgoritam.NaZadatku(v.Prevoz, oznaka[0], oznaka[1], kola[i], null);
+                j.BrutoT = z.Masa != null ? z.Masa.Po[v] : v.Prevoz.BrutoT;
                 KolaTeksta k = z.Kola.FirstOrDefault();
                 if (k != null) { j.Serija = k.Serija ?? j.Serija; if (z.Vozovi.Count == 1 && k.Tovareno.HasValue) j.Tovareno = k.Tovareno; }
                 p.Poslovi.Add(j);
             }
             if (z.Vrsta != VrstaZadatka.Prevoz) return;
             List<LokomotivaPlana> l = z.Lokomotive.Select(q => loks.First(x => x.ID == q.LokomotivaID)).ToList();
-            if (p.Poslovi.All(j => j.BrutoT.HasValue)) p.MasaT = p.Poslovi.Sum(j => j.BrutoT.Value) + z.Lokomotive.Where(q => q.Uloga == UlogaLok.PreveziSe).Sum(q => { SerijaLok s = loks.First(x => x.ID == q.LokomotivaID).Serija; return s == null ? 0 : s.MasaT ?? 0; });
+            Tekst.Mase[z.RB] = z.Masa;
+            if (z.Masa.T.HasValue) p.MasaT = z.Masa.T.Value + z.Lokomotive.Where(q => q.Uloga == UlogaLok.PreveziSe).Sum(q => { SerijaLok s = loks.First(x => x.ID == q.LokomotivaID).Serija; return s == null ? 0 : s.MasaT ?? 0; });
             if (z.Vozovi.All(v => v.Prevoz.DuzinaM.HasValue)) p.DuzinaM = z.Vozovi.Select((v, i) => v.Prevoz.DuzinaM.Value * (z.Vozovi.Count == 1 && v.Najava != null && v.Najava.BrojKola > 0 && kola[i].HasValue ? (decimal)kola[i].Value / v.Najava.BrojKola.Value : 1)).Sum() + l.Sum(x => x.Serija == null ? 0 : x.Serija.DuzinaM ?? 0);
         }
 
@@ -427,6 +426,13 @@ namespace Saobracaj.Planiranje.TmpPlan
             }
         }
 
+        internal static MasaVoza MasaIz(PlanTmp plan, ZadatakPlana z)
+        {
+            MasaVoza m = null;
+            if (plan.Operatika != null && z.TekstRB.HasValue) plan.Operatika.Mase.TryGetValue(z.TekstRB.Value, out m);
+            return m;
+        }
+
         internal static bool Upozorenje(ProblemPlana x) { return x.Vrsta == VrstaProblema.Krsenje && x.Razlog != null && x.Razlog.StartsWith(IzTeksta); }
 
         // Zbir za formu i izveštaj: jedan zadatak iz teksta je pokriven kad svi njegovi delovi imaju mašinovođu.
@@ -439,6 +445,13 @@ namespace Saobracaj.Planiranje.TmpPlan
                 z.UPlanu++;
                 if (g.All(q => q.Lokomotive.All(l => l.Uloga == UlogaLok.PreveziSe || pokriveni.Contains(q.RB + "|" + l.LokomotivaID)))) z.Pokriveno++; else z.Ceka++;
             }
+            foreach (var g in plan.Zadaci.Where(q => q.TekstRB.HasValue && q.Vrsta == VrstaZadatka.Prevoz).GroupBy(q => MasaIz(plan, q) == null ? -q.TekstRB.Value : MasaIz(plan, q).Voz))
+            {
+                MasaVoza m = MasaIz(plan, g.First());
+                // Planovi iz v5 nemaju zapisan izvor, a masu su mogli da dobiju samo iz najave.
+                string izvor = m == null ? g.First().MasaT.HasValue ? MasaVoza.IzNajave : null : m.Izvor;
+                if (izvor == MasaVoza.IzTeksta) z.MasaTekst++; else if (izvor == MasaVoza.IzNajave) z.MasaNajava++; else if (izvor == MasaVoza.Rucno) z.MasaRucno++; else z.BezMase++;
+            }
             foreach (DeoPuta d in plan.Zadaci.Where(q => q.Voznja).SelectMany(q => q.Delovi)) if (d.BezTrase) z.BezTrase++; else z.Trasa++;
             return z;
         }
@@ -446,10 +459,12 @@ namespace Saobracaj.Planiranje.TmpPlan
 
     internal sealed class ZbirOperatike
     {
+        internal int MasaTekst, MasaNajava, MasaRucno, BezMase;
         internal int Zadataka, UPlanu, Pokriveno, Ceka, Trasa, BezTrase, Upozorenja;
         internal string Opis()
         {
-            return "Zadataka iz teksta " + Zadataka + " · sa mašinovođom " + Pokriveno + " · čeka mašinovođu " + Ceka + (Zadataka > UPlanu ? " · nije u planu " + (Zadataka - UPlanu) : "") + " · trase: nađeno " + Trasa + ", nedostaje " + BezTrase + " · upozorenja iz teksta " + Upozorenja;
+            return "Zadataka iz teksta " + Zadataka + " · sa mašinovođom " + Pokriveno + " · čeka mašinovođu " + Ceka + (Zadataka > UPlanu ? " · nije u planu " + (Zadataka - UPlanu) : "") + " · trase: nađeno " + Trasa + ", nedostaje " + BezTrase + " · upozorenja iz teksta " + Upozorenja +
+                " · masa vozova: iz teksta " + MasaTekst + ", iz najave " + MasaNajava + ", ručno " + MasaRucno + ", nije poznata " + BezMase;
         }
     }
 }

@@ -35,7 +35,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             {
                 List<SerijaLok> s = vucne.Select(l => l.Serija).ToList();
                 MasaNaRuti m = moc.Dozvoljena(s, z.Deonice, z.MasaT ?? 0);
-                z.MasaOpis = moc.Opis(s, m, z.MasaT ?? 0);
+                z.MasaOpis = z.MasaT.HasValue ? moc.Opis(s, m, z.MasaT.Value) : "Masa nije proverena." + (m.DozvoljenaT > 0 ? " Na ovom putu je dozvoljeno " + m.DozvoljenaT.Value.ToString("0") + " t." : "");
                 foreach (string x in m.Upozorenja) if (!z.Upozorenja.Contains(x)) z.Upozorenja.Add(x);
                 // Serija bez tablice vuče ravnopravno, a poredi se sa serijom 185 na istom putu.
                 SerijaLok uzor = m.BezTablice ? u.Lokomotive.Select(l => l.Serija).FirstOrDefault(q => q != null && q.ImaTablicu && (q.Oznaka ?? "").StartsWith("185")) : null;

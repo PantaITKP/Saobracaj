@@ -163,6 +163,8 @@ namespace Saobracaj.Planiranje.Forme
             if (z == null) return null;
             var d = new List<string> { VrstaZadatka.Naziv(z.Vrsta) + " " + Naziv(z.OdID) + (z.DoID != z.OdID ? " – " + Naziv(z.DoID) : "") + ", " + z.Polazak.ToString("dd.MM. HH:mm") + " – " + z.Dolazak.ToString("dd.MM. HH:mm") + (z.Zakljucan ? " · zaključan" : "") + (z.Rucno ? " · ručno" : z.Predlog ? " · predlog" : "") };
             if (z.Voznja) d.Add(z.Km.ToString("0.#") + " km, " + TmpTekst.Trajanje(z.TrajanjeMin) + (z.Trajanje == null ? "" : " (" + z.Trajanje.Opis + ")"));
+            MasaVoza masa = z.Vrsta == VrstaZadatka.Prevoz ? TmpRasporedTeksta.MasaIz(plan, z) : null;
+            if (masa != null) d.Add("Masa voza: " + masa.Kratko + " (" + masa.Opis + ").");
             if (z.MasaT.HasValue) d.Add("Masa " + z.MasaT.Value.ToString("0") + " t" + (z.DozvoljenaT.HasValue ? ", dozvoljeno " + z.DozvoljenaT.Value.ToString("0") + " t" : "") + ".");
             if (!string.IsNullOrEmpty(z.MasaOpis)) d.Add(z.MasaOpis);
             d.AddRange(z.Upozorenja.Select(x => "⚠ " + x));
