@@ -2333,6 +2333,8 @@
     <Compile Include="Planiranje\TmpPlan\TmpIzmene.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpModeli.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpOperatika.cs" />
+    <Compile Include="Planiranje\TmpPlan\TmpStanje.cs" />
+    <Compile Include="Planiranje\TmpPlan\TmpGrafikonPruge.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpOperatikaMasa.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpOperatikaStanice.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpOperatikaTekst.cs" />
@@ -2512,6 +2514,18 @@
     <Compile Include="Planiranje\Podaci\OptimizatorKlijent.cs" />
     <Compile Include="Planiranje\Podaci\KvalifikacijeRepo.cs" />
     <Compile Include="Planiranje\Kontrole\MatricaPanel.cs">
+      <SubType>Component</SubType>
+    </Compile>
+    <Compile Include="Planiranje\Kontrole\VremenskaKontrola.cs">
+      <SubType>Component</SubType>
+    </Compile>
+    <Compile Include="Planiranje\Kontrole\KontrolaTrakePlana.cs">
+      <SubType>Component</SubType>
+    </Compile>
+    <Compile Include="Planiranje\Kontrole\KontrolaGrafikonaPruge.cs">
+      <SubType>Component</SubType>
+    </Compile>
+    <Compile Include="Planiranje\Kontrole\KontrolaMapeStanja.cs">
       <SubType>Component</SubType>
     </Compile>
     <Compile Include="Planiranje\Kontrole\KontrolaMapePlana.cs">
@@ -2769,6 +2783,9 @@
     </Compile>
     <Compile Include="Planiranje\Forme\PregledTekstaPlana.cs">
       <SubType>Component</SubType>
+    </Compile>
+    <Compile Include="Planiranje\Forme\frmTmpJobsGrafika.cs">
+      <SubType>Form</SubType>
     </Compile>
     <Compile Include="Planiranje\Forme\frmTmpJobsPlan.cs">
       <SubType>Form</SubType>

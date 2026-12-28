@@ -42,7 +42,7 @@ namespace Saobracaj.Planiranje.Forme
         private ContextMenuStrip meniTaska, meniLok;
 
         // Tabela koju forma puni red po red (redovi su izvedeni iz plana, bez izvora podataka).
-        private static DataGridView SlobodnaTabela()
+        internal static DataGridView SlobodnaTabela()
         {
             var g = new DataGridView
             {
@@ -55,14 +55,14 @@ namespace Saobracaj.Planiranje.Forme
             return g;
         }
 
-        private static void Kolona(DataGridView g, string ime, string naslov, int sirina, bool puni = false)
+        internal static void Kolona(DataGridView g, string ime, string naslov, int sirina, bool puni = false)
         {
             var k = new DataGridViewTextBoxColumn { Name = ime, HeaderText = naslov, SortMode = DataGridViewColumnSortMode.NotSortable, Width = Theme.Dp(sirina), MinimumWidth = Theme.Dp(24) };
             if (puni) { k.AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill; k.MinimumWidth = Theme.Dp(sirina); }
             g.Columns.Add(k);
         }
 
-        private static FlowLayoutPanel Traka(params Control[] stavke)
+        internal static FlowLayoutPanel Traka(params Control[] stavke)
         {
             var t = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = true, Padding = new Padding(Theme.Dp(6), Theme.Dp(3), Theme.Dp(6), Theme.Dp(3)) };
             foreach (Control c in stavke)
@@ -98,7 +98,7 @@ namespace Saobracaj.Planiranje.Forme
             return t;
         }
 
-        private static Control Odeljak(string naslov, Control vrh, Control sadrzaj)
+        internal static Control Odeljak(string naslov, Control vrh, Control sadrzaj)
         {
             var p = new Panel { Dock = DockStyle.Fill, Padding = new Padding(Theme.Dp(6), Theme.Dp(4), Theme.Dp(6), Theme.Dp(4)), BackColor = Color.White };
             sadrzaj.Dock = DockStyle.Fill;
@@ -108,21 +108,21 @@ namespace Saobracaj.Planiranje.Forme
             return p;
         }
 
-        private static Button Dugme(string tekst, Action klik, bool glavno = false)
+        internal static Button Dugme(string tekst, Action klik, bool glavno = false)
         {
             Button b = EkranOP.Dugme(tekst, (s, e) => klik());
             if (glavno) b.Tag = "glavno";
             return b;
         }
 
-        private static SplitContainer Podela(Orientation o)
+        internal static SplitContainer Podela(Orientation o)
         {
             var p = new SplitContainer { Dock = DockStyle.Fill, Orientation = o, SplitterWidth = Theme.Dp(6), BackColor = Theme.Pozadina2 };
             p.Panel1.BackColor = p.Panel2.BackColor = Color.White;
             return p;
         }
 
-        private static void Postavi(SplitContainer s, int mesto)
+        internal static void Postavi(SplitContainer s, int mesto)
         {
             int ukupno = s.Orientation == Orientation.Vertical ? s.Width : s.Height;
             if (ukupno > s.Panel1MinSize + s.Panel2MinSize + s.SplitterWidth) s.SplitterDistance = Math.Max(s.Panel1MinSize, Math.Min(ukupno - s.Panel2MinSize - s.SplitterWidth, mesto));
@@ -145,7 +145,7 @@ namespace Saobracaj.Planiranje.Forme
             cboPeriod.Text = "24 h";
             savet.SetToolTip(btnPreracunaj, "Isti taskovi, sveži podaci: vremena, osoblje i provere ponovo.");
             savet.SetToolTip(txtTrazi, "ID posla, stanica, serija kola ili lokomotiva");
-            FlowLayoutPanel traka = Traka(btnNapravi, btnPreracunaj, btnPonisti, cboVerzija, btnPotvrdi, Dugme("Kopiraj tekst", KopirajTekst), Dugme("Štampa / PDF", Stampaj),
+            FlowLayoutPanel traka = Traka(btnNapravi, btnPreracunaj, btnPonisti, cboVerzija, btnPotvrdi, Dugme("Kopiraj tekst", KopirajTekst), Dugme("Štampa / PDF", Stampaj), Dugme("Grafički prikaz", OtvoriGrafickiPrikaz),
                 new Label { Text = "Poslovi, dana unazad" }, numDana, new Label { Text = "Planiraj za" }, cboPeriod, new Label { Text = "Traži" }, txtTrazi);
 
             var stanje = new Panel { Dock = DockStyle.Top, Height = Theme.Dp(30), Padding = new Padding(Theme.Dp(8), Theme.Dp(2), Theme.Dp(8), Theme.Dp(2)) };
@@ -182,7 +182,7 @@ namespace Saobracaj.Planiranje.Forme
             cboPeriod.Leave += (s, e) => { if (kasniPeriod.Enabled) PrimeniPeriod(); if (!Period(cboPeriod.Text).HasValue) PostaviPeriod(periodH); };
             kasniPeriod.Tick += (s, e) => PrimeniPeriod();
             kasniLok.Tick += (s, e) => PrimeniPromeneLokomotiva();
-            Disposed += (s, e) => { prekid = odbaci = true; kasni.Dispose(); kasniPeriod.Dispose(); kasniLok.Dispose(); telegramiSat.Dispose(); };
+            Disposed += (s, e) => { prekid = odbaci = true; kasni.Dispose(); kasniPeriod.Dispose(); kasniLok.Dispose(); telegramiSat.Dispose(); if (grafika != null && !grafika.IsDisposed) grafika.Close(); };
 
             var okvir = new Panel();
             okvir.Controls.Add(tabovi);

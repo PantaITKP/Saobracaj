@@ -131,6 +131,42 @@ namespace Saobracaj.Planiranje.Forme
 
         // ---------- mapa ----------
 
+        // ---------- „Grafički prikaz plana“ (poseban prozor) ----------
+
+        private frmTmpJobsGrafika grafika;
+
+        // Jedan prozor; bez vlasnika, da može iza ove forme i na drugi monitor, a zatvara se zajedno sa njom.
+        private void OtvoriGrafickiPrikaz()
+        {
+            if (plan == null) { EkranOP.Poruka(this, "Prvo napraviti plan."); return; }
+            if (grafika == null || grafika.IsDisposed)
+            {
+                grafika = new frmTmpJobsGrafika { Icon = Icon };
+                grafika.OtvoriZadatak += OtvoriIzGrafike;
+                grafika.Show();
+                PosaljiGrafickom();
+                return;
+            }
+            if (grafika.WindowState == FormWindowState.Minimized) grafika.WindowState = FormWindowState.Normal;
+            grafika.Activate();
+        }
+
+        private void PosaljiGrafickom()
+        {
+            if (grafika == null || grafika.IsDisposed || plan == null) return;
+            Dictionary<int, int> r = redniLok;
+            grafika.Primi(plan, ulaz, mreza, koordinate, id => { int n; return r.TryGetValue(id, out n) ? n : id; });
+        }
+
+        private void OtvoriIzGrafike(PlanTmp p, int rb, int? lok)
+        {
+            if (p != plan) { EkranOP.Poruka(grafika, "U prozoru je zadržana druga verzija plana (" + IzvorPlana.Naziv(p.Izvor) + ", v" + p.Verzija + "). Na formi izabrati tu verziju, pa ponoviti."); return; }
+            tabovi.SelectedTab = stranaPlan;
+            Izaberi(rb, lok, null);
+            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+            Activate();
+        }
+
         private void SloziPutovanja()
         {
             putovanja = new List<DeoPutovanja>();

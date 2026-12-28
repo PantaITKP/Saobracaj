@@ -85,6 +85,7 @@ namespace Saobracaj.Planiranje.Forme
             OsveziGrafiku();
             PrikaziStanje();
             OsveziDugmad();
+            PosaljiGrafickom();
         }
 
         private void PrikaziStanje()
