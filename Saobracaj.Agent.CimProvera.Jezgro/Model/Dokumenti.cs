@@ -220,6 +220,8 @@ namespace Saobracaj.Agent.CimProvera.Model
         [Interni] public int StranaLista { get; set; }
         /// <summary>Ako obrazac nije prepoznat ili poravnanje nije pouzdano: opis (rubrike se tada ne proveravaju – ručna provera).</summary>
         [Interni] public string NeprepoznatObrazac { get; set; } = "";
+        /// <summary>v3.8.4 (B3, 7284): redovi sa UN brojem sa spiska kola iz istog PDF-a – samo kada je list jedini u PDF-u; koristi se kada r21 nema UN broj.</summary>
+        [Interni] public string RidSpiska { get; set; } = "";
         /// <summary>Tekst zaglavlja strane (gornjih ~9 %): natpisi kao „Nem fuvarlevél / Kein Frachtbrief“ (G12).</summary>
         [Interni] public string Zaglavlje { get; set; } = "";
         /// <summary>Prosečna pouzdanost OCR-a strane lista (0 = tekst iz PDF-a). Ispod 0,75: nalazi o sadržaju su interne napomene (v2.8).</summary>
@@ -335,6 +337,8 @@ namespace Saobracaj.Agent.CimProvera.Model
         [Opis("Nazivi i šifre prevoznika upisani na spisku, kako pišu.")] public List<string> Prevoznici { get; set; } = new List<string>();
         [Opis("Da li je na spisku negde označen RID.")] public bool RidOznaka { get; set; }
         [Interni] public List<string> UnBrojevi { get; set; } = new List<string>();
+        /// <summary>v3.8.4 (B3, UID 4025 „Kocsijegyzék / Wagenliste“): različiti redovi spiska iz PDF-a sa UN brojem („80, UN 1824 Nátrium-hidroxid oldat, 8, II“).</summary>
+        [Interni] public string RidTekst { get; set; } = "";
         [Opis("Datum na spisku YYYY-MM-DD, ako postoji.")] public string Datum { get; set; } = "";
         /// <summary>Na spisku je upisana masa kola (bruto/neto/tara) – r25 tada može da uputi na spisak (R25-MASA).</summary>
         [Interni] public bool MasaUpisana { get; set; }

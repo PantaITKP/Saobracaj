@@ -114,6 +114,26 @@ namespace Saobracaj.Agent.CimProvera.Tests
         private static SdsPodaci Sds(string un, string proizvod = "", string dob = "BorsodChem Zrt.") => new SdsPodaci { Un = un, Proizvod = proizvod, Dobavljac = dob, Pouzdanost = 0.95, Odeljaka = 16 };
         private static MailZaDosije M(int uid, string prethodni = "") => new MailZaDosije { Oznaka = "UID " + uid, MessageId = "m" + uid, Posiljalac = "a@borsodchem.eu", Naslov = "CIM", Vreme = new DateTime(2026, 12, 10).AddHours(uid), Prethodni = prethodni.Length > 0 ? new List<string> { prethodni } : new List<string>() };
         [TestMethod]
+        public void B3_list_upucuje_na_spisak_u_istom_PDF_u()
+        {
+            // UID 4025: r21 „Siehe Wagenliste (22 Wg)“, roba je na stranama „Kocsijegyzék / Wagenliste“ istog PDF-a; stari list (3 kola) zamenjen sa dva nova (2 + 1)
+            Dokument Spisak(string fajl, int od, int n)
+            {
+                var sp = new SpisakKola { Kola = Enumerable.Range(od, n).Select(i => new KolaNaSpisku { Broj = V384Tests.Kolo(i), Nhm = "281512" }).ToList() };
+                LokalniCitac.RidSaSpiska(sp, Enumerable.Range(1, n).SelectMany(i => new[] { i + ".)  80, UN 1824 Nátrium-hidroxid oldat, 8, II", " 80, UN 1824 NATRIUMHYDROXIDLÖSUNG, 8, II" }));
+                Assert.IsTrue(sp.Kola.All(k => k.KemlerUn == "80/1824"));
+                return new Dokument { Tip = TipDokumenta.SpisakKola, Fajl = fajl, Spisak = { sp } };
+            }
+            var bz = new CimList { R21 = new NaznacenjeRobe { Tekst = "Siehe Wagenliste" }, RidSpiska = "80, UN 1824 NATRIUMHYDROXIDLÖSUNG, 8, II" };
+            Assert.AreEqual("80/1824", Baza.PosaoIzDokumenata.RidBroj(bz)); StringAssert.Contains(Baza.PosaoIzDokumenata.RidOpis(bz), "UN 1824");
+            CimList Bez(string r62) { var c = List(r62, "1824", "", "281512", 0, 1); c.R21.Tekst = "Siehe Wagenliste (3 Wg) Netto: 584.234 KG NAOH: 49,25-49,5 %"; c.R21.UnBrojevi.Clear(); return c; }
+            var r = Mail(Bez("0001"), Bez("0002"), Bez("0003"), Spisak("cim1.pdf", 1, 3), Spisak("cim2.pdf", 1, 2), Spisak("cim3.pdf", 3, 1));
+            var v = SdsProvera.Proveri(r, null, null, M(1), null, false).Voz;
+            Assert.AreEqual("0 od 1", v.Stanje()); Assert.AreEqual(3, v.Roba[0].Kola); Assert.AreEqual("", v.Roba[0].Nesigurno);
+            StringAssert.Contains(Zahtevi(r).Single(), "Za robu Nátrium-hidroxid oldat, UN 1824, NHM 281512");
+        }
+
+        [TestMethod]
         public void OM_obrazac_trazi_SDS_samo_za_kola_sa_neto_masom()
         {
             var d = new Dokument { Fajl = "om.xlsx", Om = new ObrazacOm() };

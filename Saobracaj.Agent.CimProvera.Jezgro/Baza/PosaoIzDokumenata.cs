@@ -2170,6 +2170,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
             // v3.3.6 (P): zajednički prepoznavač – „33 UN 1203“, „33UN1203“, „УН 1203“, „33/1203“ (samo u RID kontekstu: r23 označen ili reč RID/klasa/Kemler…)
             var nalazi = RidPrepoznavac.Prepoznaj(t21, oznacen);
             var un = (c.R21?.UnBrojevi ?? new List<string>()).Concat(nalazi.Select(x => x.Un)).Distinct().ToList();
+            if (un.Count == 0 && !string.IsNullOrEmpty(c.RidSpiska))   // v3.8.4 (7284): „Siehe Wagenliste“ – UN je na spisku kola istog PDF-a
+            { t21 += "\n" + c.RidSpiska; nalazi = RidPrepoznavac.Prepoznaj(c.RidSpiska, true); un = nalazi.Select(x => x.Un).Distinct().ToList(); }
             if (un.Count == 0) return (null, odobrenje, oznacen);
             var delovi = new List<string>();
             var ridovi = new List<string>();
@@ -2199,6 +2201,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
             var t21 = T(c.R21) + "\n" + T(c.R18);
             var nalazi = RidPrepoznavac.Prepoznaj(t21, c.R23?.Popunjena ?? false);
             var un = (c.R21?.UnBrojevi ?? new List<string>()).Concat(nalazi.Select(x => x.Un)).Distinct().ToList();
+            if (un.Count == 0 && !string.IsNullOrEmpty(c.RidSpiska))
+            { t21 += "\n" + c.RidSpiska; un = RidPrepoznavac.Prepoznaj(c.RidSpiska, true).Select(x => x.Un).Distinct().ToList(); }
             if (un.Count == 0) return null;
             var kl = Regex.Match(t21, @"(?i)(?:\b(?:klasa|class|klasse|kl\.?|cl\.?)\s*(?<c>\d(?:\.\d)?)\b|,\s*(?<c>\d(?:\.\d)?)\s*,\s*(?:PG|VG|GE|GP)\s*I{1,3}\b)");
             var pg = Regex.Match(t21, @"(?i)\b(?:PG|VG|GE|GP)\s*(?<g>I{1,3})\b");

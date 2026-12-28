@@ -124,8 +124,9 @@ namespace Saobracaj.Agent.CimProvera.Pravila
             return "";
         }
 
-        /// <summary>RID roba jednog tovarnog lista (r21, r23, r24); <paramref name="prazna"/> = prazna neočišćena kola (poslednji teret).</summary>
-        internal static List<SdsRoba> RobaLista(CimList c, out bool prazna)
+        /// <summary>RID roba jednog tovarnog lista (r21, r23, r24); <paramref name="prazna"/> = prazna neočišćena kola (poslednji teret). Bez UN broja u r21 („Siehe Wagenliste“)
+        /// roba je sa spiska kola iz istog PDF-a (<paramref name="spisak"/>, UID 4025).</summary>
+        internal static List<SdsRoba> RobaLista(CimList c, out bool prazna, IEnumerable<SpisakKola> spisak = null)
         {
             prazna = false;
             var rez = new List<SdsRoba>();
@@ -134,13 +135,22 @@ namespace Saobracaj.Agent.CimProvera.Pravila
             var oznacen = c.R23?.Popunjena ?? false;
             var nalazi = RidPrepoznavac.Prepoznaj(t21 + "\n" + (c.R23?.Tekst ?? ""), oznacen);
             var un = (c.R21?.UnBrojevi ?? new List<string>()).Concat(nalazi.Select(x => x.Un)).Where(x => Regex.IsMatch(x ?? "", @"^\d{4}$")).Distinct().ToList();
+            var redoviSpiska = un.Count > 0 ? "" : string.Join("\n", (spisak ?? new SpisakKola[0]).Select(s => s.RidTekst).Where(s => !string.IsNullOrEmpty(s)).Distinct());
+            if (redoviSpiska.Length > 0)
+            {
+                t21 += "\n" + redoviSpiska;
+                nalazi = RidPrepoznavac.Prepoznaj(t21, true);
+                un = nalazi.Select(x => x.Un).Where(x => Regex.IsMatch(x ?? "", @"^\d{4}$")).Distinct().ToList();
+            }
             if (un.Count == 0) return rez;
             prazna = Obrada.ListPraznihKola(c) || Regex.IsMatch(TekstUtil.Kljuc(t21), @"\b(?:letzte[rsn]? lad|last (?:cargo|product|load|content)|ungereinigt|uncleaned|ultimo carico|non bonificat|posl\w*dnji (?:teret|tovar)|neocis|leer\b|empty\b|prazn)");
             var nhmTekst = (c.R24?.Tekst ?? "") + " | " + string.Join(" | ", (c.R24?.Stavke ?? new List<SifraTekst>()).Select(x => x.Sifra));
             var nhm = (c.R24?.Stavke ?? new List<SifraTekst>()).Select(x => Nhm6(x.Sifra)).Concat(Regex.Matches(nhmTekst, @"(?<!\d)\d{4}(?:\s?\d{2})?(?:\s?\d{2,4})?(?!\d)").Cast<Match>().Select(m => Nhm6(m.Value)))
                 .Where(x => x.Length > 0 && !PrazanNhm(x)).Distinct().ToList();
             nhm = nhm.Where(x => !(x.Length == 4 && nhm.Any(y => y.Length == 6 && y.StartsWith(x, StringComparison.Ordinal)))).ToList();
+            if (redoviSpiska.Length > 0 && nhm.Count == 0) nhm = spisak.SelectMany(s => s.Kola).Select(k => Nhm6(k.Nhm)).Where(x => x.Length > 0 && !PrazanNhm(x)).Distinct().ToList();
             var kola = Baza.PosaoIzDokumenata.KolaIzLista(c).Count;
+            if (kola == 0 && redoviSpiska.Length > 0) kola = spisak.SelectMany(s => s.Kola).Select(k => Cifre(k.Broj)).Distinct().Count();
             bool Slabo(Rubrika r, string broj) => r != null && r.Pouzdanost > 0 && r.Pouzdanost < 0.80 && !(c.ApiRubrike?.Contains(broj) ?? false);
             for (int i = 0; i < un.Count; i++)
             {
@@ -246,10 +256,14 @@ namespace Saobracaj.Agent.CimProvera.Pravila
             var punaKola = new List<string>(); var prazneUn = new List<(string un, RezultatLista l)>();
             var poListu = new Dictionary<SdsRoba, List<RezultatLista>>();
             var listovi = r.Listovi.Where(l => l.Cim != null && string.IsNullOrEmpty(l.Cim.NeprepoznatObrazac) && !l.NijeKp && !l.Cit18).ToList();
+            var kolaRobe = new Dictionary<SdsRoba, HashSet<string>>();   // ista kola na zamenjenom i novom listu (UID 4025: 22 = 15 + 7) broje se jednom
             foreach (var l in listovi)
             {
-                var roba = RobaLista(l.Cim, out var prazna);
+                var njegov = l.Dokument == null ? new List<SpisakKola>() : sviDok.Where(d => !d.IzDosijea && d.Tip == TipDokumenta.SpisakKola && d.Fajl == l.Dokument.Fajl && !string.IsNullOrEmpty(d.Fajl)).SelectMany(d => d.Spisak).ToList();
+                if (listovi.Count(x => x.Dokument?.Fajl == l.Dokument?.Fajl) > 1) njegov.Clear();   // više listova u istom PDF-u: ne zna se čiji je spisak
+                var roba = RobaLista(l.Cim, out var prazna, njegov);
                 var kola = Baza.PosaoIzDokumenata.KolaIzLista(l.Cim).Select(Cifre).Where(x => x.Length == 12).ToList();
+                if (kola.Count == 0) kola = njegov.SelectMany(s => s.Kola).Select(k => Cifre(k.Broj)).Where(x => x.Length == 12).Distinct().ToList();
                 if (roba.Count == 0) continue;
                 if (prazna) { prazneUn.AddRange(roba.Select(x => (x.Un, l))); v.Kola.AddRange(kola); continue; }
                 punaKola.AddRange(kola); v.Kola.AddRange(kola);
@@ -261,9 +275,12 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                     if (post == null) { v.Roba.Add(post = x); poListu[post] = new List<RezultatLista>(); }
                     else { post.Kola += x.Kola; if (post.Naziv.Length == 0) post.Naziv = x.Naziv; if (x.Nesigurno.Length == 0) post.Nesigurno = ""; }
                     poListu[post].Add(l);
+                    if (!kolaRobe.TryGetValue(post, out var hk)) kolaRobe[post] = hk = new HashSet<string>();
+                    if (roba.Count == 1 && kola.Count == x.Kola) hk.UnionWith(kola); else hk.Add("*");
                     if (!post.Fajlovi.Contains(l.Dokument?.Fajl ?? "")) post.Fajlovi.Add(l.Dokument?.Fajl ?? "");
                 }
             }
+            foreach (var x in kolaRobe.Where(x => !x.Value.Contains("*") && x.Value.Count > 0)) x.Key.Kola = x.Value.Count;
             v.Kola = v.Kola.Distinct().ToList(); v.R62 = v.R62.Distinct().ToList();
             // isti UN: par bez NHM-a ili sa skraćenim NHM-om uz par istog UN-a sa punim NHM-om je ista roba
             foreach (var x in v.Roba.Where(x => x.Nhm.Length < 6).ToList())
