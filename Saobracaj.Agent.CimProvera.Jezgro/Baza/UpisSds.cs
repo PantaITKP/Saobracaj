@@ -46,7 +46,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 {
                     if (string.IsNullOrEmpty(fajl)) return null;
                     var uid = long.TryParse((mail ?? "").Replace("UID", "").Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var u) ? u : -1;
-                    return Skalar("SELECT TOP 1 ID FROM planiranje.tmpDokument WHERE RIGHT(ImeFajla, LEN(@f)) = @f" + Iz() + " ORDER BY CASE WHEN UID = @u THEN 0 WHEN JobID = @j THEN 1 ELSE 2 END, ID DESC", "@f", PodaciPosla.Skrati(fajl, 400), "@u", uid, "@j", job) is int id ? id : (int?)null;
+                    return Skalar("SELECT TOP 1 ID FROM planiranje.tmpDokument WHERE (UID = @u OR JobID = @j) AND (ImeFajla = @f OR RIGHT(ImeFajla, LEN(@f) + 1) = N'/' + @f)" + Iz() + " ORDER BY CASE WHEN UID = @u THEN 0 ELSE 1 END, ID DESC", "@f", PodaciPosla.Skrati(fajl, 400), "@u", uid, "@j", job) is int id ? id : (int?)null;
                 }
                 object T(string x, int n) => string.IsNullOrWhiteSpace(x) ? (object)DBNull.Value : PodaciPosla.Skrati(x.Trim(), n);
                 Izvrsi("DELETE FROM planiranje.tmpSds WHERE JobID = @j AND Grupa = @g", "@j", job, "@g", (byte)grupa);

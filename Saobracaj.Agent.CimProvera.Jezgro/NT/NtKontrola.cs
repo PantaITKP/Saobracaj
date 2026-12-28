@@ -146,12 +146,16 @@ namespace Saobracaj.Agent.CimProvera.NT
                 .Where(x => Kg(x.Faktura) is decimal f && Kg(x.EX) is decimal e && f > 0 && e > 0 && Math.Abs(f - e) > 1m).ToList();
         }
 
+        internal static string KljucRazlike(NtRed x) => x.Podatak + "|" + x.Faktura + "|" + x.EX;
+
         /// <summary>v3.8.4 (K10): izveštaj pošiljaocu NT dokumenata o razlici mase faktura / EX; null = nema razlike mase ili pošiljalac nije spoljni. Test → samo agenti@.</summary>
         internal static MimeMessage PorukaPosiljaocu(AgentConfig cfg, NtMailUlaz ulaz, IEnumerable<NtUpisPosiljke> razlike)
         {
+            // pregled koda 3.8.4: ispravka se traži samo od onoga ko je ovim mailom poslao fakturu ili izvoznu deklaraciju
+            if (!(ulaz.Dokumenti ?? new List<NtDokument>()).Any(d => d.Vrsta == NtVrsta.Faktura || d.Vrsta == NtVrsta.EX)) return null;
             var od = PrimaociLive.Ocisti(ulaz.Posiljalac);
             if (od.Length == 0 || Baza.UpisUBazu.InterniPosiljalacDogadjaja(od)) { od = PrimaociLive.Prvobitni(ulaz.Poruka) ?? ""; if (od.Length == 0) return null; }
-            var redovi = (razlike ?? Enumerable.Empty<NtUpisPosiljke>()).Select(r => (r, m: RazlikeMase(r.Rezultat?.Redovi))).Where(x => x.m.Count > 0).ToList();
+            var redovi = (razlike ?? Enumerable.Empty<NtUpisPosiljke>()).Select(r => (r, m: RazlikeMase(r.Rezultat?.Redovi).Where(x => !r.RanijeRazlikeMase.Contains(KljucRazlike(x))).ToList())).Where(x => x.m.Count > 0).ToList();
             if (redovi.Count == 0) return null;
             var en = Obrada.EngleskiZaPosiljaoca(od, cfg.JeInterni, ulaz.Naslov, ulaz.Tekst);
             var live = cfg.Rezim == Rezim.Live;

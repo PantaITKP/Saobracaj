@@ -23,6 +23,7 @@ namespace Saobracaj.Agent.CimProvera.NT
         public string OtisakJavljen;                                // tmpNTPosiljka.OtisakJavljen pre ovog upisa (OP_944; null = nije javljeno ili nema kolone)
         public List<NtDokument> Dokumenti = new List<NtDokument>();
         public string Jedinica;
+        public HashSet<string> RanijeRazlikeMase = new HashSet<string>();   // v3.8.4 (K10): razlike mase koje su postojale pre ovog maila – pošiljaocu se ne ponavljaju
     }
 
     /// <summary>Ponovno poređenje jedne pošiljke (--nt-arhiva --preracunaj).</summary>
@@ -147,12 +148,15 @@ namespace Saobracaj.Agent.CimProvera.NT
                     var lrnPre = new HashSet<string>(postojeci.Where(d => d.Vrsta == NtVrsta.NT && d.LRN != null).Select(d => d.LRN));
                     var mrnPre = postojeci.Any(d => d.Vrsta == NtVrsta.NT && !string.IsNullOrEmpty(d.MRN));
                     var drugde = UDrugimPosiljkama(t, g, r.PosiljkaID);
+                    if (postojeci.Count > 0)
+                        foreach (var x in NtKontrola.RazlikeMase(NtPoredjenje.Uporedi(postojeci.ToList(), pragovi).Redovi)) r.RanijeRazlikeMase.Add(NtKontrola.KljucRazlike(x));
                     foreach (var d in g)
                     {
                         if (Postoji(postojeci, d)) continue;
                         if (d.HashFajla != null && drugde.Contains(d.HashFajla + "#" + d.StranaOd)) continue;   // isti dokument nikad u dve pošiljke
                         d.ID = UpisiDokument(t, r.PosiljkaID, d);
                         postojeci.Add(d); r.NovihDokumenata++;
+                        if (Proba) warn("NT proba: nov dokument u pošiljci " + r.PosiljkaID + " – " + d.Vrsta + " " + d.ImeFajla + " " + d.MessageID);
                         if (d.Vrsta == NtVrsta.NT && d.LRN != null && !lrnPre.Contains(d.LRN) && !r.NoviNT.Any(x => x.LRN == d.LRN)) r.NoviNT.Add(d);
                     }
                     r.NoviMrn = !mrnPre && postojeci.Any(d => d.Vrsta == NtVrsta.NT && !string.IsNullOrEmpty(d.MRN));
@@ -208,6 +212,8 @@ namespace Saobracaj.Agent.CimProvera.NT
             if (cilj == 0) cilj = Convert.ToInt32(Skalar(t, "INSERT planiranje.tmpNTPosiljka (Kljuc, Izvor) OUTPUT INSERTED.ID VALUES (@k, @i)", "@k", predznak + pz, "@i", izvor));
             foreach (var p in stare) Izvrsi(t, "DELETE FROM planiranje.tmpNTPoredjenje WHERE PosiljkaID = @p", "@p", p);   // redovi pokazuju na dokumente; pravi ih Preracunaj
             Izvrsi(t, "UPDATE planiranje.tmpNTDokument SET PosiljkaID = @c, Izmenjeno = SYSDATETIME() WHERE ID IN (" + string.Join(",", nadjeni.Select(x => x.dok).Distinct()) + ")", "@c", cilj);
+            // stara pošiljka nosi poziciju pogrešno vezanog maila – vraća se pozicija iz njenog ključa, inače je NadjiPosiljku opet nađe po toj poziciji (UID 5212 → 537)
+            Izvrsi(t, "UPDATE planiranje.tmpNTPosiljka SET Pozicija = SUBSTRING(Kljuc, LEN(@pre) + 1, 100) WHERE ID IN (" + string.Join(",", stare) + ")", "@pre", predznak);
             Premestene.Add(nadjeni.Select(x => x.dok).Distinct().Count() + " dok. iz " + string.Join(", ", stare) + " → " + cilj + " (" + pz + ")");
             warn("NT: " + nadjeni.Select(x => x.dok).Distinct().Count() + " dokumenata pozicije " + pz + " premešteno iz pošiljke " + string.Join(", ", stare) + " u " + cilj + " (druga vožnja, N112)");
             return stare;

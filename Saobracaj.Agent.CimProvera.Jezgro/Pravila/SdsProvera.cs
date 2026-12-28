@@ -204,6 +204,8 @@ namespace Saobracaj.Agent.CimProvera.Pravila
         internal static SdsVoz NadjiVoz(SdsStanje st, SdsVoz v) =>
             st?.Vozovi.Where(x => x.Roba.Count > 0 && Math.Abs((v.Vreme - x.Poslednji).TotalDays) <= SdsStanje.DanaVoza)
                 .Select(x => (x, z: v.R62.Intersect(x.R62).Any() ? 5
+                                    // pregled koda 3.8.4: ista kola uz drugu r62 posle više od 2 dana, bez istog broja voza i niti = sledeća vožnja istih cisterni (SDS se traži ponovo)
+                                    : v.R62.Count > 0 && x.R62.Count > 0 && !v.Vozovi.Intersect(x.Vozovi).Any() && !v.Nit.Intersect(x.Nit).Any() && Math.Abs((v.Vreme - x.Poslednji).TotalDays) > 2 ? 0
                                     : v.Kola.Count > 0 && x.Kola.Count > 0 && v.Kola.Intersect(x.Kola).Count() * 2 >= Math.Min(v.Kola.Count, x.Kola.Count) ? 4
                                     : v.Kola.Count > 0 && x.Kola.Count > 0 && v.R62.Count > 0 && x.R62.Count > 0 && !v.Vozovi.Intersect(x.Vozovi).Any() ? 0   // druga kola i druga r62 bez istog broja voza
                                     : v.Nit.Intersect(x.Nit).Any() ? 3 : v.Dosije.Length > 0 && v.Dosije == x.Dosije ? 2

@@ -454,13 +454,17 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 if (drzDo == "SRB") drzDo = "";
                 var idOd = StanicaNajave(odR, drzDo);
                 var srbija = r.Where(x => x.srb && !string.Equals(x.ime, odR, StringComparison.OrdinalIgnoreCase)).ToList();
-                var nasa = srbija.Where(x => pk.JeGranicna(x.id.Value)).ToList();
+                // „Vrsac“ (93) je stanica na granici, a prelaz je „Vršac gr.“ (94)
+                bool Prelaz(string ime, int id) => pk.JeGranicna(id) || pk.Stanica(ime, granicna: true, samoDrzave: new[] { "SRB" }).Id is int pg && pk.JeGranicna(pg);
+                var nasa = srbija.Where(x => Prelaz(x.ime, x.id.Value)).ToList();
                 if (idOd.HasValue && pk.DrzavaStanice(idOd.Value) != "SRB" && drzDo.Length > 0 && nasa.Count == 1 && srbija.Count == 1)
                 {
                     s.Od = odR; s.OdDrzava = drzDo; s.Put = nasa[0].ime; s.SamoDoGranice = true;
                     ishod.Napomene.Add("najava iz teksta maila: voz " + vozR + " " + odR + " – " + doR + " → otpravna " + odR + ", granica " + nasa[0].ime + "; odredište nije navedeno (v3.8.4 C2)");
                     return;
                 }
+                ishod.Napomene.Add("najava iz teksta maila: relacija „" + odR + " – " + doR + "“ nije prepoznata (otpravna " + (idOd?.ToString(CultureInfo.InvariantCulture) ?? "?") + ", kraj " + (idDo?.ToString(CultureInfo.InvariantCulture) ?? "?")
+                                   + " " + drzDo + ", granica u Srbiji: " + string.Join(", ", srbija.Select(x => x.ime + (pk.JeGranicna(x.id.Value) ? " (gr.)" : ""))) + ") – v3.8.4 C2");
             }
             var doS = odr.Length > 0 ? r.FirstOrDefault(x => x.srb && string.Equals(x.ime, odr, StringComparison.OrdinalIgnoreCase)) : default;
             if (doS.ime == null) doS = r.LastOrDefault(x => x.srb);

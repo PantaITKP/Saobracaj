@@ -17,7 +17,10 @@
 - **C8 / N118, N131:** Excel sa zalutalom ćelijom u milionitom redu (3 min → sekunda); fotografije iz priložene poruke se samo razvrstavaju.
 - **C9:** dan u nedelji („on Sunday“) daje datum (N107); NHM stavke iz lista na kome su ta kola (N109); zbir dužine samo kada je imaju sva kola (N115).
 - **C10 / N120:** pokazatelj M12 – % novih poslova bez ručne i SQL ispravke 7 dana posle otvaranja. M4 više ne izuzima podelu neto / tara po starom Q1.
-- Čitač L94; `VerzijaTeksta` ostaje L20.
+- **Mail sa više listova istog voza (7284, 5813):** delovi istog maila su jedna teretnica (22 + 15 → 30 kola); zamenjen list se prepoznaje i po masi; Excel sa „Br. Gew.“ i „Nett. Gew.“ bez kolone tare – tara = bruto − neto.
+- **K17 (8750):** tare i brojevi kola iz r18 skena; delimičan zbir tara se ne upisuje u posao. **C2:** država otpravne iz stranog kraja relacije („Slatina – Stamora Moravita“ = Slatina RO), granica Vršac gr.
+- **Pregled koda pre postavljanja (10 nalaza):** spisak sa novim kolima nije „samo dopuna“; potpun spisak ima prednost nad delom sa masama; nova uputna jednog od više listova ne menja uputnu koju nose ostali; „arrived on Sunday“ je prošli dan; izveštaj NT-a ide samo pošiljaocu fakture ili EX-a i samo za novu razliku; ista kola uz drugu r62 posle više od 2 dana su nova vožnja za SDS; strana skena bez r62, masa i kola uz pravi list ne otvara posao (4812).
+- Čitač L97; `VerzijaTeksta` ostaje L20.
 
 ## 2026-12-25/28 – 3.8.3: jedan voz sa više listova = jedan posao, ispravljen NT, dugme „Prebaci u najavu“ po pravcu
 

@@ -628,6 +628,10 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
                 }
             }
             KontejneriIspodKola(redovi, spisak, redKola, kol, iZaglavlja, Broj, fN);
+            // v3.8.4 (K13, posao 7284 – GG047.xlsx: „Br. Gew.“ 76.700 i „Nett. Gew.“ 55.640, kolone tara nema): tara kola = bruto − neto; ne za kontejnere (razlika sadrži i jedinicu)
+            if (!kol.ContainsKey("tara") && kol.ContainsKey("bruto") && kol.ContainsKey("neto"))
+                foreach (var x in spisak.Kola.Where(x => !x.Prazna && !x.TaraKg.HasValue && x.NetoKg > 0 && x.BrutoKg - x.NetoKg is double rt && rt >= 8000 && rt <= 35000))
+                    if (!(redKola.TryGetValue(x.Broj, out var rk) && rk.Any(c => UtiRx.IsMatch(c ?? "")))) x.TaraKg = Math.Round(x.BrutoKg.Value - x.NetoKg.Value, 2);
             // provera smisla (OCR skena pomera kolone): tara kola 8–40 t, neto 0 ili 1–100 t, bruto ≥ tara; kolona koja za većinu
             // kola nema smisla se odbacuje (bolje bez mase nego pogrešna masa)
             bool Vecina(Func<KolaNaSpisku, double?> v, Func<double, bool> ok) { var l = spisak.Kola.Select(v).Where(x => x.HasValue).Select(x => x.Value).ToList(); return l.Count == 0 || l.Count(ok) >= 0.8 * l.Count; }

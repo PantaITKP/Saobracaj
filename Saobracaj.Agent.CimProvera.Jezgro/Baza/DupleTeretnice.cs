@@ -20,6 +20,11 @@ namespace Saobracaj.Agent.CimProvera.Baza
             var l = (teretnice ?? Enumerable.Empty<AktivnaTeretnica>()).Where(t => t.Kola.Count > 0)
                 .OrderByDescending(t => t.Masa).ThenBy(t => t.Prioritet).ThenByDescending(t => t.Kola.Count)   // v3.8.4 (A3): spisak sa masama ima prednost nad boljim izvorom bez njih
                 .ThenBy(t => t.Id).ToList();
+            // pregled koda 3.8.4: mase odlučuju samo između spiskova uporedive veličine – deo voza sa masama ne zamenjuje potpun spisak bez njih (6 od 24 kola)
+            bool Potpuniji(AktivnaTeretnica a, AktivnaTeretnica b) => a.Kola.Count * 4 > b.Kola.Count * 5;
+            for (int a = 1; a < l.Count; a++)
+                for (int b = a; b > 0 && Potpuniji(l[b], l[b - 1]) && l[b].Kola.Count(x => l[b - 1].Kola.Contains(x)) * 5 >= l[b - 1].Kola.Count * 4; b--)
+                { var pom = l[b]; l[b] = l[b - 1]; l[b - 1] = pom; }
             var rez = new List<(int, int, int)>();
             var zamenjene = new HashSet<int>();
             for (int i = 0; i < l.Count; i++)
@@ -58,6 +63,7 @@ WHERE t.JobID = @j AND ISNULL(t.Zamenjena, 0) = 0 AND ISNULL(t.Grupa, @g) = @g A
             {
                 if (IzvrsiBroj("UPDATE planiranje.tmpTeretnica SET Zamenjena = 1, ZamenjenaTeretnicaID = @c, Izmenjeno = SYSDATETIME() WHERE ID = @t AND ISNULL(Zamenjena, 0) = 0", "@c", zad, "@t", zam) == 0) continue;
                 n++;
+                if (akt[zam].ImaTaru && !akt[zad].ImaTaru || akt[zam].ImaNeto && !akt[zad].ImaNeto) DopuniIzTeretnice(zad, zam);   // mase manjeg spiska se ne gube
                 var opis = "teretnica " + zam + " (" + akt[zam].Kola.Count + " kola) je isti spisak kao teretnica " + zad + " (" + akt[zad].Kola.Count + " kola, " + istih + " istih) – zamenjena (dve aktivne teretnice iste grupe, v3.5.0 A3.1)";
                 Istorija(jobId, zam, null, null, null, null, "SPISAK_KOLA", opis);
                 ishod.Interno.Add("Posao " + jobId + ", grupa " + grupa + ": " + opis + ".");

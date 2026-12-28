@@ -357,6 +357,15 @@ WHERE t.JobID = @j AND ISNULL(t.Zamenjena, 0) = 0 AND t.Grupa = @g ORDER BY t.ID
         }
 
         /// <summary>v3.8.4 (N108): jedna od više aktivnih teretnica iste grupe posla iz istog maila.</summary>
+        /// <summary>v3.8.4 (4812): list bez r62, masa, brojeva kola i oba partnera, sa slabim ključem „list:“, dok isti fajl nosi list sa masama. Čista funkcija.</summary>
+        internal static bool PogresnoPoravnat(ListPosla l, IEnumerable<ListPosla> svi)
+        {
+            bool Ima(PodaciPosla p, string k) => p.V.TryGetValue(k, out var v) && v != null && !(v is DBNull);
+            bool Mase(PodaciPosla p) => p.NetoKg > 0 || p.BrutoKg > 0 || p.TaraKg > 0;
+            return (l.P.KljucPosiljke ?? "").StartsWith("list:", StringComparison.Ordinal) && l.P.Kola.Count == 0 && !Mase(l.P) && !Ima(l.P, "PosiljalacID") && !Ima(l.P, "PrimalacID")
+                   && svi.Any(x => x != l && Mase(x.P) && IstiFajl(x.Fajl, l.Fajl));
+        }
+
         internal sealed class DeoIzMaila
         {
             public int Id; public string Mail = ""; public bool List;

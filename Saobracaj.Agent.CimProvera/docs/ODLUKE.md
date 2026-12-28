@@ -1925,4 +1925,7 @@ Uzrok: tri greške kruga 3.2.1 su iste vrste – kasniji dokument je brisao ili 
 - **Odluke moje – SDS:** dve robe istog UN-a sa različitim NHM traže dva SDS-a; nesiguran SDS ne pokriva robu; „traženo“ se beleži tek kada je izveštaj otišao pošiljaocu; SDS se upisuje posle COMMIT-a maila.
 - **Odluke moje – K17:** tara iz r18 samo kada svako kolo ima svoj par i tara + granica = osovine × 22,5 t (± 1,5 t).
 - **Odluke moje – C9:** „on Sunday“ je prvi takav dan od dana maila; „Saturday or Sunday“ i „last Friday“ se ne uzimaju; izričit datum ima prednost.
+- **Odluke moje – više listova istog maila:** delovi istog maila su jedna teretnica samo kada se kola koja se ponavljaju slažu u masi; samostalan spisak bez zajedničkih kola je drugi voz. Zamenjen list samo kada noviji tačno pokrivaju sva kola (ili isti broj kola i neto ± 1 kg).
+- **Odluke moje – NT (K10):** izveštaj ide samo pošiljaocu maila sa fakturom ili EX-om, za razliku veću od 1 kg koja ranije nije javljena.
+- **Odluke moje – C2:** relacija stranog prevoznika do granice daje otpravnu i našu granicu; Stanica2 i uputna ostaju prazne do tovarnog lista.
 - **Odluke moje – M12:** platilac, napomena korisnika, RID i OM broj su polja korisnika; ručni unos u njih nije ispravka agenta.

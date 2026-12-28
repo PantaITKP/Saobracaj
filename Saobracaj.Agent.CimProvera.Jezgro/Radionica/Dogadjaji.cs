@@ -1046,7 +1046,11 @@ namespace Saobracaj.Agent.CimProvera.Radionica
             if (Regex.IsMatch(t ?? "", @"(?i)\b(?:last|past|prošl\w+|prosl\w+|letzte\w*|until|till|do)\s+(?:" + string.Join("|", DaniUNedelji.Select(x => x.rx)) + @")\b")) return null;
             var nadjeni = DaniUNedelji.Select(x => (x.dan, m: Regex.Match(t ?? "", @"(?i)(?<!\p{L})(?:" + x.rx + @")(?!\p{L})"))).Where(x => x.m.Success).ToList();
             if (nadjeni.Count != 1) return null;   // „Saturday or Sunday“ – nije određeno
-            return (datumMaila.Date.AddDays(((int)nadjeni[0].dan - (int)datumMaila.DayOfWeek + 7) % 7), nadjeni[0].m.Value);
+            var napred = ((int)nadjeni[0].dan - (int)datumMaila.DayOfWeek + 7) % 7;
+            // pregled koda 3.8.4: događaj koji se već desio („arrived on Sunday“, mail od ponedeljka) – poslednji takav dan, ne sledeći
+            var proslo = Regex.IsMatch(t, @"(?i)(?<!\p{L})(?:arrived|departed|left|started|stigao|stigla|stiglo|prispe\w+|krenuo|krenula|krenulo|otišao|otišla|pošao|pošla|angekommen|abgefahren|megérkezett|elindult|a sosit|a plecat|пристигна|тръгна)(?!\p{L})")
+                         && !Regex.IsMatch(t, @"(?i)(?<!\p{L})(?:ETA|ETD|will|expected|očekuj\w*|ocekuj\w*|wird)(?!\p{L})");
+            return (datumMaila.Date.AddDays(proslo && napred > 0 ? napred - 7 : napred), nadjeni[0].m.Value);
         }
 
         /// <summary>

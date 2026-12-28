@@ -113,6 +113,10 @@ namespace Saobracaj.Agent.CimProvera.Tests
             NT.NtUpisPosiljke P(params Saobracaj.Common.NT.NtRed[] r) { var x = new Saobracaj.Common.NT.NtRezultat(); x.Redovi.AddRange(r); return new NT.NtUpisPosiljke { Jedinica = "LKWA9039764", Rezultat = x }; }
             Saobracaj.Common.NT.NtRed R(string pod, string f, string ex, string nt, Saobracaj.Common.NT.NtOcena o) => new Saobracaj.Common.NT.NtRed { Grupa = "Pošiljka", Podatak = pod, Faktura = f, EX = ex, NT = nt, Ocena = o };
             var u = new NT.NtMailUlaz { Posiljalac = "spedition@firma.de", Naslov = "NT LKWA9039764", Tekst = "Please make an NT" };
+            Assert.IsNull(NT.NtKontrola.PorukaPosiljaocu(cfg, u, new[] { P(R("Bruto (kg)", "12.000,000", "12.500,000", "", Saobracaj.Common.NT.NtOcena.CRVENO)) }), "mail bez fakture i EX-a (šalje ga drugi)");
+            u.Dokumenti.Add(new Saobracaj.Common.NT.NtDokument { Vrsta = Saobracaj.Common.NT.NtVrsta.Faktura });
+            var ranije = P(R("Bruto (kg)", "12.000,000", "12.500,000", "", Saobracaj.Common.NT.NtOcena.CRVENO)); ranije.RanijeRazlikeMase.Add("Bruto (kg)|12.000,000|12.500,000");
+            Assert.IsNull(NT.NtKontrola.PorukaPosiljaocu(cfg, u, new[] { ranije }), "ista razlika je već javljena");
             var p = NT.NtKontrola.PorukaPosiljaocu(cfg, u, new[] { P(R("Bruto (kg)", "12.000,000", "12.500,000", "", Saobracaj.Common.NT.NtOcena.CRVENO)) });
             Assert.AreEqual("agenti@kprevoz.co.rs", p.To.Mailboxes.Single().Address, "Test režim");
             StringAssert.Contains(p.TextBody, "išlo bi na: To: spedition@firma.de"); StringAssert.Contains(p.TextBody, "LKWA9039764"); StringAssert.Contains(p.TextBody, "12.500,000");
@@ -256,6 +260,18 @@ namespace Saobracaj.Agent.CimProvera.Tests
             var v = UpisUBazu.VisakDelova(new List<UpisUBazu.DeoIzMaila> { a, b });
             Assert.AreEqual(7, v.Count); Assert.IsTrue(v.All(x => a.Stavke.Any(s => s.id == x)), "zajednička kola ostaju na samostalnom spisku (GG047)");
             Assert.IsNull(UpisUBazu.VisakDelova(new List<UpisUBazu.DeoIzMaila> { D(1, true, "m", (1, 22, 21, 54)), D(2, false, "m", (16, 9, 21, 60)) }), "različit neto istih kola");
+        }
+
+        [TestMethod]
+        public void Pregled_koda_mase_dan_i_deo_voza()
+        {
+            // potpun spisak bez neta (24) ostaje pored dela sa masama (6); uporedivi spiskovi – odlučuju mase
+            UpisUBazu.AktivnaTeretnica T(int id, int n, bool neto) { var t = new UpisUBazu.AktivnaTeretnica { Id = id, Prioritet = 3, ImaTaru = true, ImaNeto = neto }; for (int i = 0; i < n; i++) t.Kola.Add("k" + i); return t; }
+            var r = UpisUBazu.DupleTeretniceOdluka(new[] { T(1, 24, false), T(2, 6, true) }); Assert.AreEqual(1, r.Count); Assert.AreEqual((2, 1, 6), r[0]);
+            r = UpisUBazu.DupleTeretniceOdluka(new[] { T(1, 24, false), T(2, 23, true) }); Assert.AreEqual((1, 2, 23), r[0]);
+            var ponedeljak = new DateTime(2026, 12, 28);
+            Assert.AreEqual(new DateTime(2026, 12, 27), Saobracaj.Agent.CimProvera.Radionica.IzvlacenjeDogadjaja.DanUNedelji("The train arrived on Sunday at 14:00", ponedeljak).Value.datum);
+            Assert.AreEqual(new DateTime(2027, 1, 3), Saobracaj.Agent.CimProvera.Radionica.IzvlacenjeDogadjaja.DanUNedelji("The train will arrive on Sunday at 14:00", ponedeljak).Value.datum);
         }
 
         [TestMethod]

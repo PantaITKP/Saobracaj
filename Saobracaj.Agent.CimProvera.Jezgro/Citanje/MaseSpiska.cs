@@ -52,7 +52,9 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             {
                 if (Cela(k)) continue;
                 var pre = (k.NetoKg, k.TaraKg, k.BrutoKg);
-                var cetiri = !(k.Osovine > 4);
+                // pregled koda 3.8.4: broj osovina iz spiska, pa iz broja kola (UIC); nepoznat – samo uz poznat zbir lista
+                var os = k.Osovine > 0 ? k.Osovine.Value : Baza.BrojKolaUic.Osovine(k.Broj);
+                var cetiri = os > 0 ? os <= 4 : z.Poznat;
                 // ista vrednost u koloni neto i bruto uz poznatu taru, ili „neto“ koji kola ne mogu da ponesu
                 if (k.NetoKg > 0 && k.BrutoKg > 0 && Math.Abs(k.NetoKg.Value - k.BrutoKg.Value) <= 0.002 * k.BrutoKg.Value && (k.TaraKg > 0 || cetiri && k.NetoKg > NajveciNeto4Osovine)) k.NetoKg = null;
                 else if (cetiri && k.NetoKg > NajveciNeto4Osovine && !(k.BrutoKg > 0)) { k.BrutoKg = k.NetoKg; k.NetoKg = null; }

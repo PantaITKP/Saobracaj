@@ -483,6 +483,8 @@ namespace Saobracaj.Agent.CimProvera.Tests
             };
             var s = ExcelCitac.AnalizaRedova(redovi, pravila.Kp, "GG061.xlsx", "excel", "Excel").First(x => x.Tip == TipDokumenta.SpisakKola).Spisak[0];
             CollectionAssert.AreEqual(new[] { "2806", "2815" }, s.Kola.Select(k => k.Nhm.Substring(0, 4)).ToArray(), string.Join(",", s.Kola.Select(k => k.Nhm)));
+            // v3.8.4 (K13, 7284): kolone tara nema – tara = bruto − neto
+            CollectionAssert.AreEqual(new double?[] { 22280, 21520 }, s.Kola.Select(k => k.TaraKg).ToArray());
         }
 
         [TestMethod]

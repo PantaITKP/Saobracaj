@@ -68,6 +68,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
         /// <summary>v3.8.2 (B16, voz 306): krajnja stanica lista (odlazak: uputna, dolazak: otpravna) – ispravljen list istog voza ne menja stanicu posla (A4),
         /// a najava za ispravljenu relaciju mora da nađe taj posao.</summary>
         [JsonProperty("ks", NullValueHandling = NullValueHandling.Ignore)] public int? KrajnjaStanica;
+        /// <summary>v3.8.4 (K4): uputna lista (i za dolazak) – voz sa više uputnih: ispravka jednog lista ne menja uputnu koju nose ostali.</summary>
+        [JsonProperty("up", NullValueHandling = NullValueHandling.Ignore)] public int? Uputna;
         /// <summary>v3.2 (tačka 2): grupa po smeru – 1 dolazak (i tranzit/domaći), 2 odlazak; 0 = stari zapis (prazna → 2, inače 1).</summary>
         [JsonProperty("sm")] public int Smer;
         /// <summary>v3.2: DOLAZAK, ODLAZAK, TRANZIT, DOMACI.</summary>
@@ -104,6 +106,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
             var z = new ZapisTl
             {
                 KrajnjaStanica = p.V.TryGetValue(p.Smer == 2 ? "UputnaID" : "OtpravnaID", out var ks) ? ks as int? : null,
+                Uputna = p.V.TryGetValue("UputnaID", out var upL) ? upL as int? : null,
                 Kljuc = l.KljucTl, Obrazac = p.Obrazac, Prazna = p.Prazna, Nhm4 = p.Nhm4, NhmId = p.V.TryGetValue("NHM1", out var n) ? n as int? : null, OstaliNhm = p.OstaliNhm,
                 BrojKola = l.BrojKola, Neto = p.NetoKg, Tara = p.TaraKg, Bruto = p.BrutoKg, Om = S("OMBroj1"), Rid = S("RIDBroj1"), Kola = p.Kola.ToList(),
                 Ref = UpisUBazu.NormOznaka(S("Referenca")),
@@ -1744,6 +1747,10 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
                     Skalar("SELECT TOP 1 1 FROM planiranje.tmpJobsPolje WHERE JobID = @j AND TeretnicaID IS NULL AND Kolona IN ('UputnaID', @s2) AND RucnoIzmenjeno = 1", "@j", id.Value, "@s2", smer == 1 ? "Stanica2ID" : "UputnaID") != null,
                     Skalar("SELECT TOP 1 1 FROM planiranje.tmpJobsIstorija WHERE JobID = @j AND Kolona = 'UputnaID' AND Razlog = 'CIT7'", "@j", id.Value) != null,
                     glavni.P.Datum, ostali.Select(z => DateTime.TryParseExact(z.Datum ?? "", "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var dz) ? dz : (DateTime?)null).Max());
+                // pregled koda 3.8.4: nova verzija jednog od više listova voza (A7: do 3 uputne) ne menja uputnu posla koju nose drugi listovi (ili se ne zna da je ne nose)
+                if (zasto == null && !IspravkaIstogVoza(id.Value, glavni, smer, m)
+                    && grupe[smer - 1].Any(z => z.Kljuc != glavni.KljucTl && !verzije.Contains(z.Kljuc) && !((z.Uputna ?? (smer == 2 ? z.KrajnjaStanica : null)) is int zu && Cvor(zu) == Cvor(novaUp))))
+                    zasto = "drugi tovarni listovi istog voza nose upisanu uputnu";
                 if (zasto == null)
                 {
                     izvor.Ispravka.Add("UputnaID");
@@ -3277,7 +3284,9 @@ WHERE t.ID IN (@a, @b) AND d.TipDokumenta IN ('cim', 'cuv', 'kopija_lista')", "@
                 var obaIstaVrsta = (Grupa(druga) == "9922") == (mojaGrupa == "9922");
                 // v3.8.4 (A3, N114 – 5813: T9477/9478/9796/9797 i T10324): lošiji spisak istih kola (bez tare ili bez neta, a postojeći ih ima) nikad ne zamenjuje bolji –
                 // dopunjuje samo njegova prazna polja; mase i broj kola posla se ne menjaju
-                if (udeo >= 0.8 && istaGrupaTeretnice && obaIstaVrsta && LosijiSpisak(s.Kola, druga))
+                if (udeo >= 0.8 && istaGrupaTeretnice && obaIstaVrsta && LosijiSpisak(s.Kola, druga) && mojaKola.Count > druga.Count)
+                    DopuniIzTeretnice(tid, t);   // pregled koda 3.8.4: spisak bez masa, ali sa više kola – ostaje on, a mase istih kola prelaze sa manjeg
+                else if (udeo >= 0.8 && istaGrupaTeretnice && obaIstaVrsta && LosijiSpisak(s.Kola, druga))
                 {
                     DopuniIzTeretnice(t, tid);
                     OznaciZamenjenu(tid, t, "spisak istih kola bez masa – ostaje potpuniji", ishod);

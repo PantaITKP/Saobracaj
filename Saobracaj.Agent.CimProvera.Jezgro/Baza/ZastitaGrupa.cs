@@ -243,6 +243,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
                     if (stanjeFajl != null) { if (stanjePre != null) File.WriteAllBytes(stanjeFajl, stanjePre); else if (File.Exists(stanjeFajl)) File.Delete(stanjeFajl); }
                     if (cit7Pre != null) foreach (var (x, p) in cit7Pre) x.PrimenjenNaPosao = p;
                     OcistiStanjeMaila();
+                    pre = StanjeAktivnih();   // pregled koda 3.8.4: izmena koju je korisnik u međuvremenu sačuvao na formi nije gubitak ovog maila
                     ishod = new IshodUpisa();
                     promeneMaila = ishod.Promene; ishodUpisa = ishod;
                     zadrzaniFajlovi = krug == 1 && fajlovi.Count > 0 ? fajlovi : new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) { ["*"] = gubici[0].Job };

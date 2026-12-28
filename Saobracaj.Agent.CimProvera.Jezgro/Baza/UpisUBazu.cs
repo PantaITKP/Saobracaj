@@ -462,6 +462,14 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 }
                 listovi.Add(new ListPosla { P = p, DokId = did, Oznaka = l.Oznaka, Fajl = l.Dokument?.Fajl ?? "", SviDokumenti = did.HasValue ? new List<int> { did.Value } : new List<int>() });
             }
+            // v3.8.4 (4812, UID 3180: str. 1 skena pročitana sa pogrešnim šablonom – r1 „(Narne“, r4 „zernlja)“, bez r62, masa i kola – otvorila drugi posao istog voza)
+            foreach (var l in listovi.Where(x => PogresnoPoravnat(x, listovi)).ToList())
+            {
+                listovi.Remove(l);
+                var dobar = listovi.First(x => IstiFajl(x.Fajl, l.Fajl));
+                foreach (var d in l.SviDokumenti.Where(d => !dobar.SviDokumenti.Contains(d))) dobar.SviDokumenti.Add(d);
+                ishod.Interno.Add(l.Oznaka + ": strana nije pouzdano pročitana (bez broja otpravljanja, masa, kola i partnera), a isti fajl nosi pročitan tovarni list " + dobar.Oznaka + " – nov posao nije otvoren (v3.8.4).");
+            }
             var spojeni = SpojiKopije(listovi);
             var mrnListova = sviListovi.Where(x => x.Cim != null).GroupBy(x => x.Oznaka).ToDictionary(g => g.Key, g => MrnLista(g.First().Cim));
             if (spojeni.Count < listovi.Count) ishod.Napomene.Add(listovi.Count + " listova = " + spojeni.Count + " tovarnih listova (kopije spojene)");
@@ -3404,7 +3412,8 @@ OUTPUT INSERTED.ID VALUES (@j, @b, 1, 0, 0, 0, @kor, @nap, 0, @d, 1, @ks, @kp, @
                 // (RID zahtev infrastrukturi) i svaki spisak BEZ TARE, a postojeća teretnica ima taru, nisu nova verzija – samo popunjavaju prazna polja
                 // istih kola (RID, neto…); tara, redosled i stavke ostaju
                 var samoDopuna = SamoDopunaSpiska(m?.Naslov, d?.Fajl, nove.Select(x => x.Tara), stare.Values.Select(x => x.TryGetValue("Tara", out var tv) ? tv : null))
-                                 ?? BezNeta(s.Kola.Count > 0 && s.Kola.All(k => k.Prazna), nove.Select(x => x.Neto), stare.Values.Select(x => x.TryGetValue("Neto", out var nv0) ? nv0 : null));   // v3.8.4 (A3)
+                                 // pregled koda 3.8.4: samo kada nov spisak nema kola kojih nema na teretnici – inače bi nova kola ostala neupisana (neto starih čuva NetoNijeProcitan)
+                                 ?? (nove.Any(x => !stare.Keys.Any(k => BrojKolaUic.Cifre(k) == BrojKolaUic.Cifre(x.BrojKola))) ? null : BezNeta(s.Kola.Count > 0 && s.Kola.All(k => k.Prazna), nove.Select(x => x.Neto), stare.Values.Select(x => x.TryGetValue("Neto", out var nv0) ? nv0 : null)));   // v3.8.4 (A3)
                 string zasto = samoDopuna;
                 // v3.8.2 (B16, UID 3763 → 4818: isti fajl „Poggio Rusco-Odžaci from the train ex281“, 28 → 24 kola, zbir = Ukupno): kasniji potpun spisak sa manje kola
                 var skracen = samoDopuna == null && prNovi == prStari && r25Nova != false && string.Equals(System.IO.Path.GetFileName(d?.Fajl ?? ""), opisStarog, StringComparison.OrdinalIgnoreCase)
