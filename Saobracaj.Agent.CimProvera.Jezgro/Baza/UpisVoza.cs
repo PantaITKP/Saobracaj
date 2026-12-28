@@ -798,6 +798,14 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 // delovi se ne preklapaju i zajedno nose tačno kola starog lista
                 if (noviji.Sum(x => x.k.Count) == k.Count && k.SetEquals(noviji.SelectMany(x => x.k))) zamenjeni.Add(z);
             }
+            // listovi bez pročitanih brojeva kola (7284: 706044 = 22 kola 1.185.910 kg; 706853 + 706846 = 15 + 7 kola, 809.420 + 376.490 kg): isti pošiljalac, primalac i
+            // roba, svi kasniji listovi te robe zajedno imaju tačno isti broj kola i isti neto (± 1 kg)
+            foreach (var (z, k, d) in svi)
+            {
+                if (zamenjeni.Contains(z) || k.Count > 0 || d == null || z.BrojKola < 2 || !(z.Neto > 0) || !z.Posiljalac.HasValue || !z.Primalac.HasValue) continue;
+                var noviji = svi.Where(x => x.d > d && x.z.Posiljalac == z.Posiljalac && x.z.Primalac == z.Primalac && x.z.Nhm4 == z.Nhm4 && x.z.Prazna == z.Prazna).Select(x => x.z).ToList();
+                if (noviji.Count > 0 && noviji.All(x => x.BrojKola > 0 && x.Neto > 0) && noviji.Sum(x => x.BrojKola) == z.BrojKola && Math.Abs(noviji.Sum(x => x.Neto.Value) - z.Neto.Value) <= 1) zamenjeni.Add(z);
+            }
             return zamenjeni.Count == 0 ? g : g.Where(z => !zamenjeni.Contains(z)).ToList();
         }
 

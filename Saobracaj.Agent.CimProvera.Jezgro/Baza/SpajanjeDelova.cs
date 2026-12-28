@@ -298,6 +298,93 @@ namespace Saobracaj.Agent.CimProvera.Baza
         }
 
         /// <summary>
+        /// v3.8.4 (C9 N108, K13): grupa posla ima više aktivnih teretnica iz ISTOG maila (listovi sa svojim spiskovima kola) – to je jedan voz: stavke prelaze u jednu
+        /// teretnicu, redom spiskova. Ista kola na dva spiska ostaju jednom (na spisku koji ima mase, inače na samostalnom spisku); različite mase istih kola, ručne
+        /// izmene, najava ili spisak bez veze sa listovima posla (R-L695) zaustavljaju spajanje – tada ostaje postojeće INTERNO.
+        /// </summary>
+        private void SpojiTeretniceMaila(int j, int g, IshodUpisa ishod)
+        {
+            if (Skalar("SELECT 1 FROM planiranje.tmpJobs WHERE ID = @j AND (NajavaID1 IS NOT NULL OR NajavaID2 IS NOT NULL)", "@j", j) != null) return;
+            var t = new List<DeoIzMaila>();
+            using (var cmd = Komanda(@"SELECT t.ID, d.UID, d.Primljeno, d.TipDokumenta, s.ID, s.BrojKola, ISNULL(s.Tara, 0), ISNULL(s.Neto, 0), ISNULL(s.VRNP, '')
+FROM planiranje.tmpTeretnica t JOIN planiranje.tmpDokument d ON d.ID = t.DokumentID JOIN planiranje.tmpTeretnicaStavke s ON s.BrojTeretnice = t.ID
+WHERE t.JobID = @j AND ISNULL(t.Zamenjena, 0) = 0 AND t.Grupa = @g ORDER BY t.ID, s.RB", "@j", j, "@g", (byte)g))
+            using (var r = cmd.ExecuteReader())
+                while (r.Read())
+                {
+                    var id = r.GetInt32(0);
+                    var x = t.FirstOrDefault(y => y.Id == id);
+                    if (x == null) t.Add(x = new DeoIzMaila { Id = id, Mail = Convert.ToString(r.GetValue(1)) + "|" + Convert.ToString(r.GetValue(2), CultureInfo.InvariantCulture), List = Convert.ToString(r.GetValue(3)) is "CIM" || Convert.ToString(r.GetValue(3)) is "CUV" });
+                    x.Stavke.Add((r.GetInt32(4), BrojKolaUic.Cifre(Convert.ToString(r.GetValue(5))), Convert.ToDecimal(r.GetValue(6)), Convert.ToDecimal(r.GetValue(7)), Convert.ToString(r.GetValue(8))));
+                }
+            if (t.Count < 2) return;
+            if (t.Any(x => RucnoIzmenjenaPoljaStavki(x.Id, null).Count > 0 || RucnoDodataKola(x.Id).Count > 0)) return;
+            var visak = VisakDelova(t);
+            if (visak == null) return;
+            var cilj = t[0].Id; var ukupno = t.Sum(x => x.Stavke.Count) - visak.Count;
+            foreach (var id in visak) Izvrsi("DELETE FROM planiranje.tmpTeretnicaStavke WHERE ID = @id", "@id", id);
+            var rb = 0;
+            foreach (var x in t)
+            {
+                foreach (var s in x.Stavke.Where(s => !visak.Contains(s.id))) Izvrsi("UPDATE planiranje.tmpTeretnicaStavke SET BrojTeretnice = @c, RB = @rb WHERE ID = @id", "@c", cilj, "@rb", ++rb, "@id", s.id);
+                if (x.Id == cilj) continue;
+                Izvrsi("UPDATE planiranje.tmpTeretnica SET Zamenjena = 1, ZamenjenaTeretnicaID = @c, JobID = NULL, Izmenjeno = SYSDATETIME() WHERE ID = @t", "@c", cilj, "@t", x.Id);
+                Izvrsi("UPDATE planiranje.tmpDokument SET TeretnicaID = @c WHERE TeretnicaID = @t", "@c", cilj, "@t", x.Id);
+            }
+            Izvrsi("UPDATE planiranje.tmpTeretnica SET Verzija = Verzija + 1, Izmenjeno = SYSDATETIME() WHERE ID = @c", "@c", cilj);
+            var delovi = string.Join(" + ", t.Select(x => x.Stavke.Count));
+            Istorija(j, cilj, "BrojKola", t[0].Stavke.Count.ToString(CultureInfo.InvariantCulture), ukupno.ToString(CultureInfo.InvariantCulture), null, "SPISAK_KOLA",
+                "delovi istog maila su jedna teretnica (" + delovi + " → " + ukupno + " kola) – v3.8.4 N108");
+            ishod.Interno.Add("Posao " + j + ", grupa " + g + ": " + t.Count + " spiska kola istog maila (" + delovi + ") spojena su u jednu teretnicu " + cilj + " – " + ukupno + " kola"
+                              + (visak.Count > 0 ? "; " + visak.Count + " kola je bilo na dva spiska" : "") + " (v3.8.4).");
+            // listovi pročitani delimično (5 od 24 kola): zaglavlje iz teretnice, samo kada sva kola imaju obe mase
+            var sve = t.SelectMany(x => x.Stavke).Where(s => !visak.Contains(s.id)).ToList();
+            if (!sve.All(s => s.tara > 0 && s.neto > 0)) return;
+            var posao = Red("SELECT * FROM planiranje.tmpJobs WHERE ID = @j", "@j", j);
+            if (posao == null || posao.Count == 0) return;
+            var rucno = new HashSet<string>(Kolona("SELECT Kolona FROM planiranje.tmpJobsPolje WHERE JobID = @j AND TeretnicaID IS NULL AND RucnoIzmenjeno = 1", "@j", j), StringComparer.OrdinalIgnoreCase);
+            object V(string c) => posao.TryGetValue(c, out var v) && !(v is DBNull) ? v : null;
+            var manje = !(V("BrojKola" + g) is int bk) || bk < ukupno;
+            var ne = sve.Sum(s => s.neto); var ta = sve.Sum(s => s.tara);
+            if (!manje && V("Neto" + g) is decimal n0 && Math.Abs(n0 - ne) > 0.005m * ne) return;   // broj kola se slaže, a masa ne – postojeća provera #152
+            if (new[] { "BrojKola", "Neto", "Tara", "Bruto" }.Any(c => rucno.Contains(c + g))) return;
+            foreach (var (c, v) in new (string, object)[] { ("BrojKola" + g, ukupno), ("Neto" + g, ne), ("Tara" + g, ta), ("Bruto" + g, ne + ta) })
+            {
+                if (!posao.ContainsKey(c) || Equals(V(c), v) || !manje && V(c) != null) continue;
+                Izvrsi("UPDATE planiranje.tmpJobs SET " + c + " = @v, Izmenjeno = SYSDATETIME(), Izmenio = @kor WHERE ID = @j", "@v", v, "@kor", Korisnik, "@j", j);
+                Istorija(j, null, c, Tekst(V(c)), Tekst(v), null, "SPISAK_KOLA", "zbir teretnice " + cilj + " (" + ukupno + " kola) – delovi istog maila, v3.8.4 N108");
+            }
+        }
+
+        /// <summary>v3.8.4 (N108): jedna od više aktivnih teretnica iste grupe posla iz istog maila.</summary>
+        internal sealed class DeoIzMaila
+        {
+            public int Id; public string Mail = ""; public bool List;
+            public List<(int id, string kola, decimal tara, decimal neto, string nhm)> Stavke = new List<(int, string, decimal, decimal, string)>();
+        }
+
+        /// <summary>
+        /// v3.8.4 (N108): stavke koje otpadaju pri spajanju delova (ista kola na dva spiska), ili null kada delovi nisu jedan voz: različiti mailovi, previše kola,
+        /// ista kola sa različitim masama, ili samostalan spisak koji nema nijedna zajednička kola sa ostalim delovima (spisak drugog voza). Čista funkcija.
+        /// </summary>
+        internal static HashSet<int> VisakDelova(List<DeoIzMaila> t)
+        {
+            if (t.Count < 2 || t.Select(x => x.Mail).Distinct().Count() != 1) return null;
+            var visak = new HashSet<int>();
+            foreach (var x in t.Where(x => !x.List))
+                if (!x.Stavke.Any(s => t.Any(y => y != x && y.Stavke.Any(z => z.kola == s.kola)))) return null;
+            bool Razlicito(decimal a, decimal b) => a > 0 && b > 0 && Math.Abs(a - b) > 0.01m * Math.Max(a, b);
+            foreach (var k in t.SelectMany(x => x.Stavke.Select(s => (x, s))).GroupBy(y => y.s.kola).Where(k => k.Count() > 1))
+            {
+                if (k.Key.Length != 12 || k.Any(a => k.Any(b => Razlicito(a.s.tara, b.s.tara) || Razlicito(a.s.neto, b.s.neto)))) return null;
+                // ostaju kola sa obe mase, pa sa samostalnog spiska (njegov redosled je redosled voza)
+                var ostaje = k.OrderByDescending(y => (y.s.tara > 0 ? 1 : 0) + (y.s.neto > 0 ? 1 : 0)).ThenBy(y => y.x.List ? 1 : 0).ThenBy(y => t.IndexOf(y.x)).First();
+                foreach (var y in k.Where(y => y.s.id != ostaje.s.id)) visak.Add(y.s.id);
+            }
+            return t.Sum(x => x.Stavke.Count) - visak.Count <= MaxKolaVoza ? visak : null;
+        }
+
+        /// <summary>
         /// B3 (voz 306: posao 6715 od 16.12. sa pogrešnom uputnom Carmagnola, pa 9227 od 23.12. sa Poggio Rusco pripojen 4835 – 6715 je ostao sa istih 24 kola): grupa
         /// posla je dobila kola – raniji posao istog voza i iste Stanice2 koji ima samo tu grupu i ≥ 80 % istih kola iz spiska primljenog u razmaku do 4 dana je isti voz.
         /// </summary>

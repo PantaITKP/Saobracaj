@@ -407,8 +407,8 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
         {
             ("rb", new Regex(@"^(rbr|rb|r br|redni broj|red br|no|nr|pos|lfd nr|lfn|br|sira|#)\.?$", RegexOptions.Compiled)),
             ("tara", new Regex(@"^(tara|tare|dara|tara vg|tara kola|tara vagona|eigengewicht|sajat)\b", RegexOptions.Compiled)),
-            ("neto", new Regex(@"^(neto|netto|net|masa inc|masa incarcaturii|masa robe|masa tereta|weight of goods|goods weight|ladegewicht|wg ?\.? ?ladung|ladung|gewicht der ladung|rakomany)\b", RegexOptions.Compiled)),
-            ("bruto", new Regex(@"^(bruto|brutto|btto|gross|masa bruta|bruttogewicht|ukupna masa|ukupna tezina|gesamt|elegy|brut|toplam)\b", RegexOptions.Compiled)),
+            ("neto", new Regex(@"^(neto|netto|nett|net|masa inc|masa incarcaturii|masa robe|masa tereta|weight of goods|goods weight|ladegewicht|wg ?\.? ?ladung|ladung|gewicht der ladung|rakomany)\b", RegexOptions.Compiled)),
+            ("bruto", new Regex(@"^(bruto|brutto|br ?\.? ?gew|btto|gross|masa bruta|bruttogewicht|ukupna masa|ukupna tezina|gesamt|elegy|brut|toplam)\b", RegexOptions.Compiled)),
             ("osovine", new Regex(@"^(bros|br os|br\. os|broj osovina|osovin\w*|axles?|achsen?|achsz\w*|nb essieux|os|nr osii|tsz|tengely\w*)\b", RegexOptions.Compiled)),
             ("duzina", new Regex(@"^(duzina|duz|length|lup|lange|laenge|luep|lange uber puffer|lungime|hossz)\b", RegexOptions.Compiled)),
             ("serija", new Regex(@"^(serija|series|gattung|type|tip|vrsta kola|kategorija|wagon type|typ)\b", RegexOptions.Compiled)),

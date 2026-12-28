@@ -351,7 +351,7 @@ WHERE j.Izvor = @i GROUP BY j.ID, j.KljucPosiljke, j.PripojenPoslu, t.Grupa";
                 sada[x.Key] = d.ToString(Formatting.None); red.Add(sada[x.Key]);
             }
             ranije.Clear(); foreach (var x in sada) ranije[x.Key] = x.Value;
-            File.AppendAllText(fajl, "{\"mail\":" + JsonConvert.SerializeObject(Path.GetFileNameWithoutExtension(s.Izvor ?? s.Fajl ?? "")) + ",\"naslov\":" + JsonConvert.SerializeObject(s.Naslov ?? "")
+            File.AppendAllText(fajl, "{\"mail\":" + JsonConvert.SerializeObject(Path.GetFileNameWithoutExtension(string.IsNullOrEmpty(s.Putanja) ? s.Fajl ?? "" : s.Putanja)) + ",\"naslov\":" + JsonConvert.SerializeObject(s.Naslov ?? "")
                 + ",\"grupe\":[" + string.Join(",", red) + "]}\n", new UTF8Encoding(false));
         }
 

@@ -852,6 +852,8 @@ AND Kreirano >= DATEADD(day, -@dana, SYSDATETIME())" + Iz(), "@j", id, "@v", p.B
                     {
                         // v3.5.0 (A3.1, 3697: 56 stavki za 28 kola): dve aktivne teretnice iste grupe sa istim kolima – zadržava se bolji izvor
                         DupleTeretniceGrupe(j, g, ishod);
+                        // v3.8.4 (C9 N108 – 5813: 5 teretnica za 24 kola; K13 – 7284: 22 + 15): delovi istog maila su jedna teretnica grupe
+                        SpojiTeretniceMaila(j, g, ishod);
                         var bk = Skalar("SELECT BrojKola" + g + " FROM planiranje.tmpJobs WHERE ID = @j", "@j", j);
                         var stavki = Skalar("SELECT COUNT(*) FROM planiranje.tmpTeretnicaStavke s JOIN planiranje.tmpTeretnica t ON t.ID = s.BrojTeretnice WHERE t.JobID = @j AND ISNULL(t.Zamenjena, 0) = 0 AND ISNULL(t.Grupa, @g) = @g AND ISNULL(s.Otkacena, 0) = 0", "@j", j, "@g", (byte)g);
                         // v3.3.10 (C3, #14): pri upisu teretnice – ista kola aktivna i u drugom otvorenom poslu iste grupe → INTERNO (upis se ne briše; #144 premešta kada list nosi kola)
@@ -2980,6 +2982,7 @@ GROUP BY t.ID, t.JobID ORDER BY COUNT(*) DESC, t.ID DESC";
                 if (!praznaSp && nhmPoKolima != null && nhmPoKolima.TryGetValue(BrojKolaUic.Cifre(k.Broj), out var nhmLista)) nhm = nhmLista;   // v3.8.4 (C9, N109)
                 var bruto = k.BrutoKg; var tara = k.TaraKg; var neto = k.NetoKg;
                 if (neto == null && bruto.HasValue && tara.HasValue) neto = bruto - tara;
+                if (neto < 0) { neto = null; tara = null; }   // v3.8.4 (A3, 5813 / UID 3919: OCR zamenio taru i bruto – neto −7,65 t): bruto manji od tare nije masa
                 // v2.9.1: prazna kola (9921/9922) sa jednom masom na spisku – to je tara kola
                 if ((k.Prazna || nhm.StartsWith("9921") || nhm.StartsWith("9922")) && tara == null && neto > 0) { tara = neto; neto = 0; }
                 // v3.8.4 (C4, N129 – posao 10204: 31 Zaes kao roba, NHM 8606): na sopstvenim točkovima je sopstvena masa kola masa robe – neto = masa vozila, tara 0
@@ -3463,6 +3466,8 @@ OUTPUT INSERTED.ID VALUES (@j, @b, 1, 0, 0, 0, @kor, @nap, 0, @d, 1, @ks, @kp, @
                     if (rucnaPolja.Count > 0) { var pre0 = raz.Count; raz = raz.Where(k => !rucnaPolja.Contains(BrojKolaUic.Cifre(st.BrojKola) + "|" + k)).ToList(); rucnoZadrzano += pre0 - raz.Count; }
                     // v3.3.5 (C2/C3): prazna ili nulta vrednost novog spiska nikad ne briše popunjenu taru, dužinu, seriju, osovine, NHM ni RID postojeće stavke
                     raz = raz.Where(k => !(NeBriseSe.Contains(k) && PraznaVrednost(kol[k]) && !PraznaVrednost(red[k]))).ToList();
+                    // v3.8.4 (A3, 5813 / UID 3919: 7 kola sa skena bez neta zamenilo pročitan neto istih kola): neto 0 natovarenih kola je nepročitana masa, ne nova vrednost
+                    if (raz.Contains("Neto") && NetoNijeProcitan(st, red.TryGetValue("Neto", out var nStari) ? nStari : null)) raz.Remove("Neto");
                     // novija verzija ima prednost nad starijom; OCR skena ne gazi popunjenu vrednost iz Excel-a (izvor stavke = njen dokument)
                     if (ocr && Tabela(ImeDokumenta(red["DokumentID"]) ?? (staraTabela ? ".xlsx" : "")))
                     { var pre = raz.Count; raz = raz.Where(k => red[k] == null || red[k] is DBNull || (red[k] is decimal dv && dv == 0)).ToList(); zadrzano += pre - raz.Count; }
@@ -3813,6 +3818,12 @@ WHERE j.ID = @j AND n.Primljeno IS NOT NULL AND (s.ID IS NULL OR s.Primljeno IS 
             decimal D(object v) => v == null || v is DBNull ? 0 : Convert.ToDecimal(v, CultureInfo.InvariantCulture);
             return !praznaKola && netoNovih.All(x => x <= 0) && netoStarih.Any(x => D(x) > 0) ? "nema neto mase (postojeća teretnica je ima)" : null;
         }
+
+        /// <summary>
+        /// v3.8.4 (A3): neto 0 na novom spisku za kola koja nisu prazna (NHM nije 9921/9922), a ranije pročitan neto postoji – masa nije pročitana. Čista funkcija.
+        /// </summary>
+        internal static bool NetoNijeProcitan(StavkaVrednosti st, object stariNeto) =>
+            st.Neto == 0 && stariNeto is decimal n && n > 0 && !(st.Vrnp ?? "").StartsWith("992", StringComparison.Ordinal);
 
         /// <summary>
         /// v3.8.4 (A3): od dve teretnice istih kola iste grupe nova je lošija – nema taru ili neto (ni za jedna kola), a postojeća ih ima. Čista funkcija.

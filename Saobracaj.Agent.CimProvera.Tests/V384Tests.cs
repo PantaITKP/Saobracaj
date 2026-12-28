@@ -230,6 +230,45 @@ namespace Saobracaj.Agent.CimProvera.Tests
         }
 
         [TestMethod]
+        public void K13_zamenjen_list_bez_brojeva_kola_po_masi()   // 7284 iz baze: 706044 (22, 1.185.910) → 706853 (15) + 706846 (7); 706002 / 706051 / 706069 ostaju
+        {
+            ZapisTl L(int n, double ne, string d, string nhm = "5595") => new ZapisTl { Smer = 1, BrojKola = n, Neto = ne, Datum = d, Nhm4 = nhm, Posiljalac = 1670, Primalac = 2426 };
+            var ostali = new[] { L(6, 322628, "2026-09-17"), L(1, 55640, "2026-09-18", "2808"), L(1, 54900, "2026-09-18", "2828") };
+            var g = UpisUBazu.BezZamenjenihListova(new[] { L(22, 1185910, "2026-09-18"), L(15, 809420, "2026-09-24"), L(7, 376490, "2026-09-24") }.Concat(ostali).ToList());
+            Assert.AreEqual(5, g.Count); Assert.AreEqual(30, g.Sum(z => z.BrojKola)); Assert.AreEqual(1619078d, g.Sum(z => z.Neto.Value));
+            Assert.AreEqual(3, UpisUBazu.BezZamenjenihListova(new List<ZapisTl> { L(22, 1185910, "2026-09-18"), L(15, 809420, "2026-09-24"), L(7, 380000, "2026-09-24") }).Count, "masa se ne slaže");
+        }
+
+        [TestMethod]
+        public void N108_delovi_istog_maila_su_jedna_teretnica()   // 5813: 2 + 7 + 5 + 2 + 8 = 24; 7284: 22 + 15 = 30
+        {
+            int id = 0;
+            UpisUBazu.DeoIzMaila D(int t, bool list, string mail, params (int od, int n, decimal ta, decimal ne)[] k)
+            {
+                var x = new UpisUBazu.DeoIzMaila { Id = t, List = list, Mail = mail };
+                foreach (var (od, n, ta, ne) in k) for (int i = 0; i < n; i++) x.Stavke.Add((++id, Kolo(od + i), ta, ne, "2901"));
+                return x;
+            }
+            Assert.AreEqual(0, UpisUBazu.VisakDelova(new List<UpisUBazu.DeoIzMaila> { D(1, true, "m", (1, 2, 30, 40)), D(2, true, "m", (3, 7, 31, 39)), D(3, true, "m", (10, 5, 32, 40)) }).Count);
+            Assert.IsNull(UpisUBazu.VisakDelova(new List<UpisUBazu.DeoIzMaila> { D(1, true, "m", (1, 2, 30, 40)), D(2, true, "n", (3, 7, 31, 39)) }), "različiti mailovi");
+            Assert.IsNull(UpisUBazu.VisakDelova(new List<UpisUBazu.DeoIzMaila> { D(1, true, "m", (1, 15, 22, 0)), D(2, false, "m", (20, 15, 22, 0)) }), "GG056 bez lista (R-L695)");
+            var a = D(1, true, "m", (1, 22, 21, 54)); var b = D(2, false, "m", (30, 6, 22, 54), (16, 7, 21, 54), (40, 2, 21, 55));
+            var v = UpisUBazu.VisakDelova(new List<UpisUBazu.DeoIzMaila> { a, b });
+            Assert.AreEqual(7, v.Count); Assert.IsTrue(v.All(x => a.Stavke.Any(s => s.id == x)), "zajednička kola ostaju na samostalnom spisku (GG047)");
+            Assert.IsNull(UpisUBazu.VisakDelova(new List<UpisUBazu.DeoIzMaila> { D(1, true, "m", (1, 22, 21, 54)), D(2, false, "m", (16, 9, 21, 60)) }), "različit neto istih kola");
+        }
+
+        [TestMethod]
+        public void A3_neto_nula_natovarenih_kola_je_neprocitan()   // 5813 / UID 3919
+        {
+            Assert.IsTrue(UpisUBazu.NetoNijeProcitan(new UpisUBazu.StavkaVrednosti { Neto = 0, Vrnp = "2901" }, 39m));
+            Assert.IsFalse(UpisUBazu.NetoNijeProcitan(new UpisUBazu.StavkaVrednosti { Neto = 0, Vrnp = "9922" }, 39m));
+            Assert.IsFalse(UpisUBazu.NetoNijeProcitan(new UpisUBazu.StavkaVrednosti { Neto = 40, Vrnp = "2901" }, 39m));
+            var s = new SpisakKola(); s.Kola.Add(new KolaNaSpisku { Broj = "338079213850", BrutoKg = 31350, TaraKg = 39000 });
+            var st = UpisUBazu.Stavke(s, "2901")[0]; Assert.AreEqual(0m, st.Neto); Assert.AreEqual(0m, st.Tara, "zamenjene kolone nisu mase");
+        }
+
+        [TestMethod]
         public void K14_cista_supstanca_nije_masa_robe()
         {
             CimList C(string r21, string r25 = "") { var c = new CimList(); c.R21.Tekst = r21; c.R25.Tekst = r25; return c; }
