@@ -1913,7 +1913,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
             // v3.2.6 (G5, posao 1935 CUV „Debrecen, 2 wagons“: r18 „3780 7923 340-9 37.200kg / 3780 7923 346-6 37.250kg“): broj kola uz masu u istoj stavci –
             // broj kola iz tovarnog lista (UIC, ispravna kontrolna cifra) ima prednost nad brojem iz opisa robe u r21 („10 empty P wagon“)
             // v3.2.7 (C, UID 1219 domaći ŽS list: „3784 781 3852-2 32.400 kg“): bilo koji raspored razmaka (4-3-4-1 kao i 2-2-4-3-1)
-            foreach (var t in (c.R18?.Stavke ?? new List<SifraTekst>()).Select(x => x.Tekst).Concat(new[] { c.R18?.Tekst }))
+            foreach (var t in (c.R18?.Stavke ?? new List<SifraTekst>()).Select(x => x.Tekst).Concat(new[] { c.R18?.Tekst, SpojeniBrojeviKola(c.R18?.Tekst) }))
                 foreach (var k0 in Radionica.IzvlacenjeDogadjaja.KolaIzTeksta(t))
                 {
                     var k = Regex.Replace(k0, @"\D", "");
@@ -2019,19 +2019,44 @@ namespace Saobracaj.Agent.CimProvera.Baza
             return m.Success && int.TryParse(m.Groups[1].Value, out var n) && n > 0 && n <= 120 ? n : 0;
         }
 
+        /// <summary>v3.8.4 (K17): tara ili bruto poznati samo na delu listova grupe, a zbirovi ne zadovoljavaju bruto = neto + tara. Čista funkcija.</summary>
+        internal static bool DelimicneMase(List<(double? neto, double? tara, double? bruto)> l)
+        {
+            if (l.Count < 2 || !l.Any(x => x.tara > 0) || !l.Any(x => x.neto > 0 && !(x.tara > 0))) return false;
+            var zb = l.Sum(x => x.bruto ?? 0);
+            return Math.Abs(zb - l.Sum(x => x.neto ?? 0) - l.Sum(x => x.tara ?? 0)) > 0.005 * Math.Max(zb, 1);
+        }
+
         /// <summary>
         /// v3.8.4 (K17): zbir tara (kg) iz r18 obrasca TCDD – uz svaka kola lista „tara KG, granica tovarenja KG, osovine“. Par važi samo kada je tara 15–45 t, a
         /// tara + granica tovarenja = osovine × 22,5 t (± 1,5 t); svako kolo mora imati svoj par, inače null (delimična tara se ne upisuje). Čista funkcija.
         /// </summary>
         internal static double? TaraIzR18(CimList c)
         {
-            var t = string.Join("\n", new[] { T(c?.R18) }.Concat((c?.R18?.Stavke ?? new List<SifraTekst>()).Select(x => (x.Sifra ?? "") + " " + (x.Tekst ?? ""))).Distinct());
+            var t = SpojeniBrojeviKola(string.Join("\n", new[] { T(c?.R18) }.Concat((c?.R18?.Stavke ?? new List<SifraTekst>()).Select(x => (x.Sifra ?? "") + " " + (x.Tekst ?? ""))).Distinct()));
             double B(string x) => double.Parse(Regex.Replace(x, @"[.,]\d{1,2}$|[ ]", ""), CultureInfo.InvariantCulture);
             var parovi = Regex.Matches(T(c?.R18), @"(?<![\d.,])(?<t>\d{2} ?\d{3}(?:[.,]\d{1,2})?)\s*KG\s+(?<g>\d{2} ?\d{3}(?:[.,]\d{1,2})?)\s*KG\s+(?<o>[2468])(?![\d.,])", RegexOptions.IgnoreCase).Cast<Match>()
                 .Select(m => (t: B(m.Groups["t"].Value), g: B(m.Groups["g"].Value), o: int.Parse(m.Groups["o"].Value, CultureInfo.InvariantCulture)))
                 .Where(x => x.t >= 15000 && x.t <= 45000 && Math.Abs(x.t + x.g - x.o * 22500) <= 1500).ToList();
             var kola = Regex.Matches(t, @"(?<!\d)(?:\d[ \-]?){11}\d(?!\d)").Cast<Match>().Select(m => Regex.Replace(m.Value, @"\D", "")).Distinct().Count();
             return kola > 0 && parovi.Count == kola ? parovi.Sum(x => x.t) : (double?)null;
+        }
+
+        /// <summary>v3.8.4 (K17): „31755380041\n-6“ (prelom ispred kontrolne cifre) i „31j755379632-5“ (slovo u broju) → broj kola, samo uz ispravnu kontrolnu cifru.</summary>
+        internal static string SpojeniBrojeviKola(string t) =>
+            Regex.Replace(t ?? "", @"(?<![\w.,-])(\d(?:[ ]?\d|[ ]?[A-Za-z|](?=\d)){10,11})\s*-\s*(\d)(?![\w.,])", m =>
+            {
+                var cif = Regex.Replace(m.Groups[1].Value, @"\D", "");
+                var slova = Regex.Matches(m.Groups[1].Value, @"[A-Za-z|]").Count;
+                return cif.Length == 11 && slova <= 1 && BrojKolaUic.KontrolnaIspravna(cif + m.Groups[2].Value) ? cif + "-" + m.Groups[2].Value : m.Value;
+            });
+
+        /// <summary>v3.8.4 (K17): API je iz r18 vratio samo broj kola, a OCR iste rubrike ima „tara KG granica KG osovine“ – mase se dodaju uz broj kola; null = nema šta.</summary>
+        internal static string MaseR18IzOcr(string api, string ocr)
+        {
+            if (!Regex.IsMatch(api ?? "", @"\d{6}") || Regex.IsMatch(api, @"(?i)\d\s*KG\b")) return null;
+            var m = Regex.Matches(ocr ?? "", @"(?i)(?<![\d.,])\d{2} ?\d{3}(?:[.,]\d{1,2})?\s*KG\s+\d{2} ?\d{3}(?:[.,]\d{1,2})?\s*KG\s+[2468](?![\d.,])");
+            return m.Count == 1 ? api.TrimEnd() + "\n" + m[0].Value : null;
         }
 
         /// <summary>v3.8.4 (K14): tekst posle mase nosi hemijsku oznaku i procenat koncentracije („, NAOH: 49,25-49,5 %“, „HNO3: 68,04 %“). Čista funkcija.</summary>

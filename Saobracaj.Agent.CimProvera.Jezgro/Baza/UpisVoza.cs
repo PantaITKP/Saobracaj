@@ -842,6 +842,13 @@ namespace Saobracaj.Agent.CimProvera.Baza
             p.Postavi("BrojKola" + s, bk > 0 ? (object)bk : null, opis, "tovarni listovi", bk > 0 ? 80 : 0);
             double? Zbir(Func<ZapisTl, double?> f) => g.Any(z => f(z).HasValue) ? g.Sum(z => f(z) ?? 0) : (double?)null;
             var ne = Zbir(z => z.Neto); var ta = Zbir(z => z.Tara); var br = Zbir(z => z.Bruto);
+            // v3.8.4 (K17, 8750 / UID 4466: tara poznata na 11 od 16 listova → „tara 274,600, bruto 882,430“ uz neto 797,480): delimičan zbir nije masa grupe –
+            // kada bruto ≠ neto + tara, tara i bruto se ne upisuju dok ih nemaju svi listovi grupe
+            if (PosaoIzDokumenata.DelimicneMase(g.Select(z => (z.Neto, z.Tara, z.Bruto)).ToList()))
+            {
+                p.Napomene.Add("Grupa " + s + ": tara je poznata na " + g.Count(z => z.Tara > 0) + " od " + g.Count + " tovarnih listova – zbir tara i bruto se ne upisuje (v3.8.4 K17)");
+                ta = br = null;
+            }
             // v3.2.1 (tačke 2 i 3): masa koja nije na dokumentu je NULL (+ INTERNO na kraju maila), nikad 0
             decimal? Tn(double? kg) => kg.HasValue ? PosaoIzDokumenata.Tone(kg.Value) : (decimal?)null;
             // v3.0.1 (3.8, Lukavac02: neto 4,945 t uz broj kola preuzet iz ranijeg zapisa): provera smisla i na nivou grupe posla

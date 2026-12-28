@@ -449,11 +449,15 @@ namespace Saobracaj.Agent.CimProvera.Baza
             if (vozR.Length > 0)
             {
                 if (s.Voz.Length == 0) s.Voz = vozR;
-                var idOd = StanicaNajave(odR, ""); var idDo = StanicaNajave(doR, "");
-                var nasa = r.Where(x => x.srb && pk.JeGranicna(x.id.Value)).ToList();
-                if (idOd.HasValue && pk.DrzavaStanice(idOd.Value) != "SRB" && idDo.HasValue && pk.DrzavaStanice(idDo.Value) != "SRB" && nasa.Count == 1 && r.Count(x => x.srb) == 1)
+                // „Slatina“ postoji i u Srbiji (Borska, Ibarska) i u Rumuniji (1350 „Slatina RO“): državu daje strani kraj iste relacije (Stamora Moravita, RO)
+                var idDo = StanicaNajave(doR, ""); var drzDo = idDo.HasValue ? pk.DrzavaStanice(idDo.Value) ?? "" : "";
+                if (drzDo == "SRB") drzDo = "";
+                var idOd = StanicaNajave(odR, drzDo);
+                var srbija = r.Where(x => x.srb && !string.Equals(x.ime, odR, StringComparison.OrdinalIgnoreCase)).ToList();
+                var nasa = srbija.Where(x => pk.JeGranicna(x.id.Value)).ToList();
+                if (idOd.HasValue && pk.DrzavaStanice(idOd.Value) != "SRB" && drzDo.Length > 0 && nasa.Count == 1 && srbija.Count == 1)
                 {
-                    s.Od = odR; s.Put = nasa[0].ime; s.SamoDoGranice = true;
+                    s.Od = odR; s.OdDrzava = drzDo; s.Put = nasa[0].ime; s.SamoDoGranice = true;
                     ishod.Napomene.Add("najava iz teksta maila: voz " + vozR + " " + odR + " – " + doR + " → otpravna " + odR + ", granica " + nasa[0].ime + "; odredište nije navedeno (v3.8.4 C2)");
                     return;
                 }

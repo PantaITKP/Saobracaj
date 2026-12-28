@@ -259,6 +259,18 @@ namespace Saobracaj.Agent.CimProvera.Tests
         }
 
         [TestMethod]
+        public void K17_brojevi_kola_i_tare_iz_r18_skena()   // 8750 / UID 4466
+        {
+            Assert.AreEqual("31755380041-6\n24600.00 KG", PosaoIzDokumenata.SpojeniBrojeviKola("31755380041\n-6\n24600.00 KG"));
+            Assert.AreEqual("31755379632-5", PosaoIzDokumenata.SpojeniBrojeviKola("31j755379632-5"));
+            Assert.AreEqual("31j755379632-4", PosaoIzDokumenata.SpojeniBrojeviKola("31j755379632-4"), "pogrešna kontrolna cifra");
+            Assert.AreEqual("31755379646-5\n24600.00 KG   65400.00 KG   4", PosaoIzDokumenata.MaseR18IzOcr("31755379646-5", "31755379646-5\n24600.00 KG   65400.00 KG   4"));
+            Assert.IsNull(PosaoIzDokumenata.MaseR18IzOcr("31753547611-1", "‘ign\nKG   63700.00 KG   4"), "tara nije pročitana");
+            Assert.IsTrue(PosaoIzDokumenata.DelimicneMase(new List<(double?, double?, double?)> { (60000, 25000, 85000), (4320, null, null) }));
+            Assert.IsFalse(PosaoIzDokumenata.DelimicneMase(new List<(double?, double?, double?)> { (60000, 25000, 85000), (4320, 26300, 30620) }));
+        }
+
+        [TestMethod]
         public void A3_neto_nula_natovarenih_kola_je_neprocitan()   // 5813 / UID 3919
         {
             Assert.IsTrue(UpisUBazu.NetoNijeProcitan(new UpisUBazu.StavkaVrednosti { Neto = 0, Vrnp = "2901" }, 39m));
