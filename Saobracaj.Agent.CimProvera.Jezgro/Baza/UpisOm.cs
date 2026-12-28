@@ -27,7 +27,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
         }
 
         /// <summary>
-        /// v3.8.4 (A2, K5): obrasci za OM broj iz maila. Obrazac nikad ne menja teretnicu, mase ni sastav (#67): dokument se vezuje za posao istih kola (≥ 80 %), a
+        /// v3.8.4 (A2, K5): obrasci za OM broj iz maila. Obrazac nikad ne menja postojeće stavke ni mase (#67), samo „drugi deo“ voza dodaje kola koja nedostaju: dokument se vezuje za posao istih kola (≥ 80 %), a
         /// prazan RIDBroj grupe, prazan RID stavki i – iz odgovora – prazan OMBroj grupe se popunjavaju. Posao ili smer koji nisu sigurni → samo INTERNO.
         /// </summary>
         private void UpisiOm(IEnumerable<Dokument> dokumenti, Func<string, int?> dokId, MailZaUpis m, IshodUpisa ishod)
@@ -53,7 +53,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
                         if (!akt.TryGetValue(kl, out var hs)) akt[kl] = hs = new HashSet<string>(StringComparer.Ordinal);
                         hs.Add(c11.Substring(0, 11));
                     }
-                var kand = akt.Where(x => x.Value.Count(kola.Contains) >= 0.8 * kola.Count && x.Value.Count(kola.Contains) >= 0.5 * x.Value.Count).Select(x => x.Key).ToList();
+                var kand = akt.Where(x => x.Value.Count(kola.Contains) >= 0.8 * kola.Count && (x.Value.Count(kola.Contains) >= 0.5 * x.Value.Count || x.Value.Count(kola.Contains) == kola.Count)).Select(x => x.Key).ToList();
                 int? St(string naziv) => !string.IsNullOrWhiteSpace(naziv) && pk?.Stanica(naziv) is Pogodak p && p.Id.HasValue && p.Pouzdanost >= 80 ? GlavnaStanica(p.Id) : null;
                 var pol = St(o0.Polazna); var up = St(o0.Uputna);
                 // posao istih kola: obrt čiji smer odgovara obrascu; od više njih najnoviji (šatl)
@@ -69,6 +69,14 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 var izbor = odg.OrderByDescending(x => x.job).FirstOrDefault();
                 if (izbor.job == 0)
                 {
+                    // „drugi deo“ natovarenog voza (UID 2789 → 3703, 3.3.8 C1): kola kojih nema ni u jednom poslu, a posao ima list bez brojeva kola sa istim brojem kola i masom –
+                    // samo se dodaju u aktivnu teretnicu (11 + 10 = 21); postojeće stavke i mase posla se ne menjaju
+                    if (kand.Count == 0 && o0.Kola.All(k => k.NetoT > 0))
+                    {
+                        var deo = new SpisakKola { OtpravnaTekst = o0.Polazna, UputnaTekst = o0.Uputna, Kola = o0.Kola.Select(k => new KolaNaSpisku { Broj = k.Broj, NetoKg = k.NetoT * 1000, KemlerUn = k.Rid }).ToList() };
+                        if (PosaoDelaSpiska(deo, m.Primljeno, out var jDeo, out var gDeo, out var tDeo, out var zasto) && tDeo > 0)
+                        { DopuniTeretnicuDelom(jDeo, gDeo, tDeo, deo, new List<int?> { did }, g.Key, zasto, ishod); continue; }
+                    }
                     ishod.Interno.Add(ime + ", " + o0.Kola.Count + " kola, " + o0.Polazna + " – " + o0.Uputna + ": " + (kand.Count == 0 ? "nema posla sa tim kolima" : "smer nije siguran za posao " + string.Join(", ", kand.Select(x => x.job).Distinct()))
                                       + " – obrazac nije spisak kola, ništa nije menjano" + (om.Length > 0 ? "; OM broj upisati ručno" : "") + ".");
                     continue;

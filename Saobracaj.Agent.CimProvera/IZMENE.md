@@ -3,7 +3,7 @@
 ## 2026-12-28 – 3.8.4: zaštita grupa pre upisa, bezbednosni listovi (SDS), odgovori Pripreme i IT-a
 
 - **A1 / N114 (5813):** pre COMMIT-a se poredi stanje svake grupe pre i posle maila; ako grupa izgubi teretnicu, taru, neto ili kola – upis tog posla se poništava, dokument ostaje, INTERNO „pre / posle“. Izuzeci: ista cela r62, CIT 7, otkaz, ručna radnja.
-- **A2 / N113:** zahtev i odgovor za OM broj prepoznaju se po sadržaju (ćirilica i latinica); nikad nisu CIT 23. **K5:** OM broj iz odgovora ide samo u prazno polje.
+- **A2 / N113:** zahtev i odgovor za OM broj prepoznaju se po sadržaju (ćirilica i latinica); nikad nisu CIT 23. **K5:** OM broj iz odgovora ide samo u prazno polje. Izuzetak je „drugi deo“ voza (2789 → 3703): kola kojih nema ni u jednom poslu samo se dodaju kada su broj i masa jednaki listu bez brojeva kola (11 + 10 = 21).
 - **A3:** spisak bez tare ili neta samo dopunjuje prazna polja potpunije teretnice.
 - **A4 / N121:** zlatni skup može da proveri stanje posle svakog maila niza (`posle`, `grupa`, `stanje`); ponovna obrada piše `stanje_po_mailu.jsonl`.
 - **A5 / N116:** izuzetak u upisu i proveri para ide i u log (WARN, sa mestom).
@@ -22,7 +22,7 @@
 - **K17 (8750):** tare i brojevi kola iz r18 skena; delimičan zbir tara se ne upisuje u posao. **C2:** država otpravne iz stranog kraja relacije („Slatina – Stamora Moravita“ = Slatina RO), granica Vršac gr.
 - **Pregled koda pre postavljanja (10 nalaza):** spisak sa novim kolima nije „samo dopuna“; potpun spisak ima prednost nad delom sa masama; nova uputna jednog od više listova ne menja uputnu koju nose ostali; „arrived on Sunday“ je prošli dan; izveštaj NT-a ide samo pošiljaocu fakture ili EX-a i samo za novu razliku; ista kola uz drugu r62 posle više od 2 dana su nova vožnja za SDS; strana skena bez r62, masa i kola uz pravi list ne otvara posao (4812).
 - **N110 (4835):** kraći spisak praznih kola istog fajla (28 → 24, zbir = Total) je nova verzija i kada raniji list ima više kola. **7284:** Excel sa više roba daje NHM po kolima (2806, 2815, 2808, 2828).
-- Čitač L97; `VerzijaTeksta` ostaje L20.
+- Čitač L98; `VerzijaTeksta` ostaje L20.
 
 ## 2026-12-25/28 – 3.8.3: jedan voz sa više listova = jedan posao, ispravljen NT, dugme „Prebaci u najavu“ po pravcu
 
