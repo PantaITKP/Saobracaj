@@ -10,7 +10,7 @@ namespace Saobracaj.Planiranje.TmpPlan
     internal static class TmpPrevozPlana
     {
         internal const int Koraka = 1500;
-        private const double NovaSmenaH = 8;
+        internal const double NovaSmenaH = 8;
 
         private sealed class Stavka
         {

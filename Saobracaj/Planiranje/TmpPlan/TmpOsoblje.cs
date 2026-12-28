@@ -102,6 +102,8 @@ namespace Saobracaj.Planiranje.TmpPlan
         private TmpPosada posada;
         internal HashSet<int> VozeKolege = new HashSet<int>();      // jedini mogu da odvezu mašinovođu, pa ne dobijaju drugi posao
 
+        internal readonly HashSet<int> PauzaJeSmena = new HashSet<int>();      // kome je duga pauza u istom dežurstvu nova smena (TmpPlaner.Osoblje)
+
         internal TmpOsoblje(UlazPlana ulaz, TmpMreza m, TmpLjudi osobe)
         {
             u = ulaz;
@@ -166,7 +168,12 @@ namespace Saobracaj.Planiranje.TmpPlan
         {
             List<Rad> l = x.RadOsobe(r.Osoba.DeSifra);
             // Dežurstvo može da traje i kad je naredno već počelo: odmor se računa od kraja vožnje, a ne od reda koji se završio.
-            if (l.Any(q => q.R != r && ((q.M.Od <= od && mreza.PosleOdmora(RadiDo(x, q), q.M.StanicaDoID, r.OJ ?? q.M.StanicaDoID, st, o.OdmorPosleSmeneH) > od) || (q.M.Od >= doV && mreza.PosleOdmora(doV, stKraj, r.OJ ?? stKraj, q.M.StanicaOdID, o.OdmorPosleSmeneH) > q.M.Od)))) return false;
+            // Ko u dugoj pauzi istog dežurstva ide kući, za prevoz i proveru počinje novu smenu: i pre nje treba odmor.
+            bool nova = PauzaJeSmena.Contains(r.Osoba.DeSifra);
+            Rad pre = !nova ? null : l.Where(q => q.R == r && q.M.Od <= od).OrderByDescending(q => RadiDo(x, q)).FirstOrDefault(), posle = !nova ? null : l.Where(q => q.R == r && q.M.Od >= doV).OrderBy(q => q.M.Od).FirstOrDefault();
+            if (pre != null && (od - RadiDo(x, pre)).TotalHours < TmpPrevozPlana.NovaSmenaH) pre = null;
+            if (posle != null && (posle.M.Od - doV).TotalHours < TmpPrevozPlana.NovaSmenaH) posle = null;
+            if (l.Any(q => (q.R != r || q == pre || q == posle) && ((q.M.Od <= od && mreza.PosleOdmora(RadiDo(x, q), q.M.StanicaDoID, r.OJ ?? q.M.StanicaDoID, st, o.OdmorPosleSmeneH) > od) || (q.M.Od >= doV && mreza.PosleOdmora(doV, stKraj, r.OJ ?? stKraj, q.M.StanicaOdID, o.OdmorPosleSmeneH) > q.M.Od)))) return false;
             return r.Redovni || r.SatiU24h <= 0 || l.Any(q => q.R == r) || PraviloOdmora.Proveri(r.Osoba.DeSifra, o.Prijave.Where(q => q.DeSifra == r.Osoba.DeSifra), od, r.SatiU24h, r.MinOdmorH) == null;
         }
 
@@ -217,7 +224,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 slobodna = dolazak.AddMinutes(q.PauzaMin);
                 if (dolazak > kraj) break;
             }
-            if (!drzi && !Odmoran(x, r, t, t.AddHours(sati), z.OdID, kraj1)) { razlog = "nema odmor"; return false; }
+            if ((!drzi || PauzaJeSmena.Contains(sifra)) && !Odmoran(x, r, t, t.AddHours(sati), z.OdID, kraj1)) { razlog = "nema odmor"; return false; }
             return true;
         }
 

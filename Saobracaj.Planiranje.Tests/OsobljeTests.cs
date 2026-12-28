@@ -662,6 +662,30 @@ namespace Saobracaj.Planiranje.Tests
             Assert.IsTrue(p.Osoblje.Any(m => m.ZadatakRB == kratak.RB && m.Uloga == PonudaOsoblja.UlogaVozovodja && m.Nedostaje), Svet.Opis(p));
         }
 
+        // Nalaz sa pravih podataka (dorada v5): dežurni posle kratkog voza ide kući, a posle 11 h dobija drugi voz. Za prevoz i proveru je to nova
+        // smena, pa pre nje treba 12 h odmora. Kraći razmak ostaje isto dežurstvo.
+        [TestMethod]
+        public void Vozovodja_posle_duge_pauze_u_istom_dezurstvu_mora_da_se_odmori()
+        {
+            foreach (double spremna in new[] { 5, 11 })
+            {
+                Svet w = new Svet().Pruga(1, true, 30, 1, 2);
+                w.Lok(100, Svet.Serija(1, true, 2000), 1);
+                w.Posao(1, 1, 2);
+                w.Posao(2, 2, 1).RaspolozivOd = Svet.Sada.AddHours(spremna);
+                w.Put(1, 2, 30, 30);
+                w.Auto(1, 1); w.Auto(2, 2);
+                OsobljeUlaz o = w.Osoblje();
+                foreach (string v in new[] { RadnaMestaTaska.PrijemUn, RadnaMestaTaska.PrijemGr, RadnaMestaTaska.PredajaGr, RadnaMestaTaska.Tranzit }) o.Pravila.Pravila.Add(new PraviloMesta { VrstaTaska = v, Uloga = PonudaOsoblja.UlogaVozovodja, RB = 2 });
+                w.Masinovodja(10, 1, od: -2, doH: 6); w.Masinovodja(11, 2, od: 4, doH: 16);
+                RadnikTmp a = w.Masinovodja(30, 1, "DEZURSTVO"); a.Osoba.Masinovodja = false; a.Osoba.Vozovodja = true;
+                PlanTmp p = w.Plan();
+                Assert.AreEqual("", Svet.Krsenja(p), spremna + " h: " + Svet.Opis(p));
+                Assert.AreEqual(2, p.Mere.Isplanirano, spremna + " h: " + Svet.Opis(p));
+                Assert.AreEqual(spremna < 8 ? 2 : 1, p.Osoblje.Count(m => m.DeSifra == 30 && m.LokomotivaID.HasValue), spremna + " h: " + Svet.Opis(p));
+            }
+        }
+
         // 10 min za primopredaju važi i za vozovođu koji u istoj stanici prelazi na drugu lokomotivu.
         [TestMethod]
         public void Vozovodja_na_drugu_lokomotivu_prelazi_posle_10_minuta()

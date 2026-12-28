@@ -121,6 +121,7 @@ Izbor je na vrhu forme: **Plan | Plan iz najave | Plan-Operatika**. Tabovi, mapa
 - **Smena redovnih** nije tačno u 07:00 i 19:00. Voz koji u krajnju stanicu stiže najkasnije 60 min posle kraja turnusa vozi ista posada do kraja. Inače je smena u poslednjoj pogodnoj stanici pre toga, najranije `SMENA_NAJRANIJE_MIN` pre kraja turnusa, a mesto se bira prema prevozu. Voz sme da čeka novu posadu do `SMENA_CEKA_POSADU_MIN`. Rad duži od 13 h je upozorenje.
 - **Lokomotiva sa koje redovni prelazi** zauzeta je dok on zaista ne pređe, a ostatak istog voza vozi samo on ako zna put i stiže. „Redovni je mogao“ (uz čoveka na poziv) gleda se za ceo rad do prvog mesta gde ima vremena za primopredaju, a ne samo za prvih nekoliko minuta do stanice.
 - **Odmor** (12 h) teče od dolaska u OJ: kraj vožnje + 10 min + put do OJ + 30 min za skretanje. Od toga se računa i najraniji polazak na sledeću smenu.
+- **Duga pauza u istom dežurstvu** (8 h i više, odlazak kući) za prevoz i proveru je nova smena, pa traži odmor. Ostalo osoblje koje to prekrši raspoređuje se ponovo (`TmpPlaner.Osoblje`, `PauzaJeSmena`). Za mašinovođe toga nema: provera bi prijavila kršenje, jer bi izmena u pretrazi promenila postojeći plan (v5).
 - Dežurni i na poziv rade najviše `MAX_RAD_POZIV_H`, pa odmaraju; red od više dana se deli po danima.
 - Smena je samo u stanici (`VrstaMesta = 'stanica'`) i traje `PRIMOPREDAJA_MIN`. Vožnja se tada deli na dva zadatka.
 - Posao koji prelazi kraj smene manje od `PRODUZENJE_SMENE_MAX_MIN` završava ista posada („produžena smena N min“).

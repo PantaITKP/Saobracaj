@@ -132,6 +132,27 @@ namespace Saobracaj.Planiranje.TmpPlan
         // Broj mašinovođa bez dolaska ili prelaska. Prevoz mašinovođe ima prednost: ko jedini može da ga odveze ne dobija drugi posao.
         private int Osoblje(PlanTmp plan)
         {
+            osoblje.PauzaJeSmena.Clear();
+            List<VoznjaAuta> voznje = plan.Voznje;
+            List<AutoPlana> automobili = plan.Automobili;
+            int nema = OsobljeIPrevoz(plan);
+            // Ostalo osoblje koje je u dugoj pauzi otišlo kući, a nije se odmorilo: raspoređuje se ponovo, bez tog drugog posla.
+            for (int i = 0; i < 5 && Ulaz.Osoblje != null; i++)
+            {
+                List<int> bezOdmora = TmpProvera.Proveri(plan, Ulaz).Where(x => x.Razlog == "odmor" && x.ZadatakRB.HasValue)
+                    .SelectMany(x => plan.Osoblje.Where(m => m.ZadatakRB == x.ZadatakRB && m.DeSifra.HasValue && m.Uloga != Pravila.PonudaOsoblja.UlogaMasinovodja && m.Izvor != IzvorOsobe.Rucno && x.Opis.StartsWith(m.Osoba + ":", StringComparison.Ordinal)))
+                    .Select(m => m.DeSifra.Value).Where(s => !osoblje.PauzaJeSmena.Contains(s)).Distinct().ToList();
+                if (bezOdmora.Count == 0) break;
+                osoblje.PauzaJeSmena.UnionWith(bezOdmora);
+                plan.Voznje = voznje;
+                plan.Automobili = automobili;
+                nema = OsobljeIPrevoz(plan);
+            }
+            return nema;
+        }
+
+        private int OsobljeIPrevoz(PlanTmp plan)
+        {
             osoblje.VozeKolege.Clear();
             List<VoznjaAuta> voznje = plan.Voznje;
             List<AutoPlana> automobili = plan.Automobili;
