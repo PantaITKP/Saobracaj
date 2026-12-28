@@ -192,12 +192,12 @@ namespace Saobracaj.Agent.CimProvera.Tests
                 var s = SpisakHer(f);
                 var p = PosaoIzDokumenata.IzSpiska(s, pk, "", "");
                 Assert.IsFalse(p.SpisakNeuskladjen, f + ": " + string.Join(" | ", p.Napomene));
-                // v3.3.6 (Q1): neto = masa robe (Trainlist „Netto“), tara = bruto − masa robe; bruto = Gewicht der Ladung + tara kola (nepromenjen)
+                // v3.8.4 (K1 – ukida Q1): neto = Gewicht der Ladung (roba + tara jedinica), tara = samo kola; čista roba samo u napomeni
                 Assert.IsTrue(s.NetoRobeKg > 0, f + ": čista roba (Trainlist „Netto“)");
-                Assert.AreEqual(PosaoIzDokumenata.Tone(s.NetoRobeKg.Value), p.V["Neto1"], f + " neto = masa robe");
+                Assert.AreEqual(neto, Math.Round((decimal)p.V["Neto1"], 1), f + " neto = roba + tara jedinica");
                 Assert.AreEqual((decimal)p.V["Neto1"] + (decimal)p.V["Tara1"], (decimal)p.V["Bruto1"], f + " bruto = neto + tara");
                 Assert.IsTrue((decimal)p.V["Bruto1"] > neto, f + " bruto = Gewicht der Ladung " + neto + " + tara kola");
-                Assert.IsTrue(p.Napomene.Any(x => x.StartsWith("Masa robe (Netto tovarnih jedinica)")), f);
+                Assert.IsTrue(p.Napomene.Any(x => x.StartsWith("Masa robe bez tare tovarnih jedinica")), f);
                 Assert.IsFalse(p.Napomene.Any(x => x.Contains("bruto bez tare")), f + ": sva kola imaju taru");
             }
         }

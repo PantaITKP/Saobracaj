@@ -1159,10 +1159,10 @@ namespace Saobracaj.Agent.CimProvera.Tests
             var s = new SpisakKola { NetoRobeKg = 559588 };
             for (int i = 0; i < 18; i++) s.Kola.Add(new KolaNaSpisku { Broj = "3356499" + (5000 + i), Uti = { "LKWA 0" + (509600 + i) }, TaraKg = 26000, NetoKg = 44710 });
             var p = PosaoIzDokumenata.IzSpiska(s, Pk(), "", "Specification Novi Sad-Herne 86.xls");
-            // v3.3.6 (Q1 – menja R-L227 predlog a): neto = masa robe; neto TJ (804,780) − masa robe ide u taru; bruto = 18 × (26 + 44,71) t
-            Assert.AreEqual(559.588m, p.V["Neto1"], "neto = masa robe");
+            // v3.8.4 (K1 – ukida Q1 iz 3.3.6): neto = roba + tara jedinica (18 × 44,71 t), tara = samo kola (18 × 26 t)
+            Assert.AreEqual(804.780m, p.V["Neto1"], "neto = roba + tara jedinica");
             Assert.AreEqual(1272.780m, p.V["Bruto1"], "bruto = tara kola + neto TJ");
-            Assert.AreEqual(1272.780m - 559.588m, p.V["Tara1"], "tara = bruto − masa robe");
+            Assert.AreEqual(468.000m, p.V["Tara1"], "tara = samo kola");
             Assert.IsTrue(p.Napomene.Concat(p.Poreklo.Select(x => x.Tekst)).Any(x => x.Contains("559,588") || x.Contains("559.588")), "masa robe u napomeni: " + string.Join("; ", p.Napomene));
         }
 

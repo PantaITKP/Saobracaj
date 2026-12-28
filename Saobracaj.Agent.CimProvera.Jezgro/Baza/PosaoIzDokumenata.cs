@@ -2008,6 +2008,10 @@ namespace Saobracaj.Agent.CimProvera.Baza
             return m.Success && int.TryParse(m.Groups[1].Value, out var n) && n > 0 && n <= 120 ? n : 0;
         }
 
+        /// <summary>v3.8.4 (K14): tekst posle mase nosi hemijsku oznaku i procenat koncentracije („, NAOH: 49,25-49,5 %“, „HNO3: 68,04 %“). Čista funkcija.</summary>
+        internal static bool CistaSupstanca(string posle) =>
+            Regex.IsMatch(posle ?? "", @"^[\s,;.]{0,4}(?!(?i:vlag|moist|feuch|wilg|nedv))(?:(?=\w*[A-Z]\w*[A-Z])[A-Z][A-Za-z0-9]{1,11}|(?i:[ck]on[cz]\p{L}*))\s*[:=]?\s*\d{1,2}(?:[.,]\d+)?\s*%?(?:\s*[-–]?\s*\d{1,2}(?:[.,]\d+)?)?\s*%");
+
         internal static (double? tara, double? neto, double? bruto, string opis) Mase(CimList c)
         {
             double? tara = null, neto = null, bruto = null;
@@ -2016,18 +2020,27 @@ namespace Saobracaj.Agent.CimProvera.Baza
             // „TARA WEIGHT:“ / „TARE WEIGHT:“ = tara
             if (!Regex.IsMatch(T(c.R25), @"\d")) tekst = (tekst + " / " + T(c.R18)).Trim(' ', '/');
             tekst = Regex.Replace(tekst, @"(?i)\b(tar[ae])\s+weight\b", "$1");
+            var supstanca = false;
             foreach (Match m in MasaRx.Matches(tekst))
             {
                 // v3.8.2 (B14, 5813 „BELADENE KESSELWAGEN, LADUNG: 23, UN 1965“ → neto 23 t): broj ispred „UN nnnn“ je Kemlerov broj, ne masa
                 if (Regex.IsMatch(tekst.Substring(m.Index + m.Length), @"^[\s,;/.)]*UN\s*-?\s*\d{4}(?!\d)", RegexOptions.IgnoreCase)) continue;
                 var v = Kg(m.Groups[2].Value + m.Groups[3].Value, true);
                 if (v == null) continue;
+                // v3.8.4 (K14 / N132): „Netto: 584.234 KG, NAOH: 49,25 %“ je masa čiste supstance u rastvoru, ne masa robe
+                if (VrstaMase(m.Groups[1].Value) == "n" && CistaSupstanca(tekst.Substring(m.Index + m.Length))) { supstanca = true; continue; }
                 switch (VrstaMase(m.Groups[1].Value))
                 {
                     case "t": tara = tara ?? v; break;
                     case "b": bruto = bruto ?? v; break;
                     case "n": neto = neto ?? v; break;
                 }
+            }
+            // „Össz: / Ges: 1185910.0“ u r21 je zbir mase robe celog lista
+            if (supstanca && neto == null && !Regex.IsMatch(T(c.R25), @"\d"))
+            {
+                var ges = Regex.Match(T(c.R21), @"(?i)(?<!\p{L})Ges(?:amt)?\.?\s*:\s*(\d(?:[\d.,]|[ \t](?=\d))*)([ \t]*(?:kg|t|to)\b)?");
+                if (ges.Success && Kg(Regex.Replace(ges.Groups[1].Value, @"[.,]0$", "") + " kg", true) is double gv && gv > 0) neto = gv;
             }
             var saOznakama = OznakaRx.IsMatch(T(c.R25));
             if (!saOznakama)
@@ -2380,22 +2393,15 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 // v3.0.2 (3.7): bruto se ne računa delimično bez oznake – kola bez tare i bez bruta su izvan zbira bruta
                 var bezTareBruta = g.Kola.Count(k => !k.Prazna && !k.BrutoKg.HasValue && !k.TaraKg.HasValue);
                 if (bruto.HasValue && bezTareBruta > 0) { opis.Add("bruto bez tare za " + bezTareBruta + " kola"); p.Napomene.Add("Spisak kola: bruto bez tare za " + bezTareBruta + " kola"); }
-                // v3.0.2 (3.7): intermodalni spisak – neto je masa tovarnih jedinica sa robom; čista roba samo u napomenu
-                // v3.3.6 (Q1, 3495 SAD-HER 88: Neto2 995,332 sa spiska umesto mase robe 759,138 = r25): kod tovarnih jedinica neto posla je MASA ROBE;
-                // „neto“ spiska uključuje taru prikolica/kontejnera – ona ide u taru (tara = bruto − masa robe: tara kola + tara TJ), bruto ostaje
+                // v3.8.4 (K1, odgovor Pripreme 28.12.: „neto je tezina kontejnera + masa robe“ – ukida Q1 iz 3.3.6): kod kontejnera i prikolica neto = roba + tara
+                // jedinice (masa na kolima), tara = samo kola, bruto = neto + tara – isto na poslu i na stavkama; čista roba ide samo u napomenu
                 if (s.NetoRobeKg > 0 && grupe.Count == 1)
                 {
-                    var netoTj = neto;
-                    if (!bruto.HasValue && tara.HasValue && netoTj.HasValue) bruto = tara + netoTj;
-                    neto = s.NetoRobeKg.Value;
-                    if (bruto.HasValue && bruto > neto) tara = bruto - neto;
-                    else if (!bruto.HasValue) tara = null;
-                    var t = "Masa robe (Netto tovarnih jedinica): " + (s.NetoRobeKg.Value / 1000).ToString("N3", sr) + " t – neto posla je masa robe"
-                            + (netoTj.HasValue ? "; neto spiska " + (netoTj.Value / 1000).ToString("N3", sr) + " t uključuje taru tovarnih jedinica" : "")
-                            + (tara.HasValue ? ", tara (kola + tovarne jedinice) = bruto − masa robe" : "") + " (v3.3.6 Q1)";
+                    if (!(neto > 0) && !(bruto > 0 && tara > 0)) opis.Add("neto sa tarom jedinica nije na spisku");
+                    var t = "Masa robe bez tare tovarnih jedinica: " + (s.NetoRobeKg.Value / 1000).ToString("N3", sr) + " t (samo napomena; neto posla je roba + tara jedinica, tara je samo tara kola) (v3.8.4 K1)";
                     opis.Add(t); p.Napomene.Add(t);
                 }
-                else if (neto == null && tara.HasValue && bruto.HasValue && bruto >= tara) { neto = bruto - tara; opis.Add("neto izračunat (bruto − tara)"); }
+                if (neto == null && tara.HasValue && bruto.HasValue && bruto >= tara) { neto = bruto - tara; opis.Add("neto izračunat (bruto − tara)"); }
                 else if (tara == null && neto.HasValue && bruto.HasValue && bruto >= neto) { tara = bruto - neto; opis.Add("tara izračunata (bruto − neto)"); }
                 var imaMase = tara.HasValue || neto.HasValue || bruto.HasValue;
                 // spisak bez masa ne briše mase tovarnog lista

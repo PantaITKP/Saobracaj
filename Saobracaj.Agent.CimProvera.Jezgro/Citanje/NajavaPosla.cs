@@ -27,6 +27,10 @@ namespace Saobracaj.Agent.CimProvera.Citanje
         /// <summary>Datum bez sata (polovična najava) – za poređenje obrta, ne za ETA.</summary>
         public bool PredajaBezSata;
         public bool Otkaz, Izmena;
+        /// <summary>v3.8.4 (C1): vrsta poruke je pročitana iz „Predmet / Subject“ obrasca – ime fajla i naslov maila je ne menjaju.</summary>
+        public bool VrstaIzPredmeta;
+        /// <summary>v3.8.4 (C2): voz do granice („Slatina – Stamora Moravita, ETA Vrsac“) – poznate su otpravna i granica, odredište nije.</summary>
+        public bool SamoDoGranice;
 
         public bool ImaRelaciju => Od.Length > 0 || Do.Length > 0;
 
@@ -150,8 +154,10 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                     break;
                 }
             }
-            s.Otkaz = JeOtkaz(PredmetObrasca(tekst));
-            s.Izmena = !s.Otkaz && JeIzmena(PredmetObrasca(tekst));
+            var predmet = PredmetObrasca(tekst);
+            s.Otkaz = JeOtkaz(predmet);
+            s.Izmena = !s.Otkaz && JeIzmena(predmet);
+            s.VrstaIzPredmeta = s.Otkaz || s.Izmena || Regex.IsMatch(TekstUtil.Kljuc(predmet), @"\b(najava (vlaka|voza)|train announcement)\b");
             return s;
         }
 
@@ -188,6 +194,34 @@ namespace Saobracaj.Agent.CimProvera.Citanje
             if (s.Put.Length == 0) s.Put = iz.Put;
             if (s.Nhm.Length == 0) s.Nhm = iz.Nhm;
             if (s.MestoPredaje.Length == 0) s.MestoPredaje = iz.MestoPredaje;
+        }
+
+        /// <summary>v3.8.4 (C1, UID 5310 „KP Portogruaro - Sremska Mitrovica  16.00.xlsx“): sat na kraju imena fajla (samo puni sat, 15, 30 ili 45 min – „16.12“ je datum).</summary>
+        internal static TimeSpan? SatIzImena(string fajl)
+        {
+            var b = Regex.Replace(System.IO.Path.GetFileNameWithoutExtension(fajl ?? ""), @"(?i)[\s\-_,]*\(?(otkaz|izmjena|izmena|promjena|promena|storno)\)?\s*$", "");
+            var mm = Regex.Match(b, @"(?<![\d.:])([01]?\d|2[0-3])[.:](00|15|30|45)\s*h?\s*$");
+            return mm.Success ? new TimeSpan(int.Parse(mm.Groups[1].Value), int.Parse(mm.Groups[2].Value), 0) : (TimeSpan?)null;
+        }
+
+        /// <summary>
+        /// v3.8.4 (C2, UID 5370 DB Cargo Romania): godina koja je očigledno pogrešna – datum je više od 60 dana od maila, a isti dan i mesec u susednoj ili tekućoj
+        /// godini je najviše 30 dana od maila. Vraća ispravljen datum ili null.
+        /// </summary>
+        internal static DateTime? IspravljenaGodina(DateTime datum, DateTime mail)
+        {
+            if (mail.Year < 2000 || Math.Abs((datum - mail).TotalDays) <= 60) return null;
+            var moguce = new[] { mail.Year - 1, mail.Year, mail.Year + 1 }.Where(g => datum.Day <= DateTime.DaysInMonth(g, datum.Month))
+                .Select(g => new DateTime(g, datum.Month, datum.Day).Add(datum.TimeOfDay)).OrderBy(x => Math.Abs((x - mail).TotalDays)).ToList();
+            return moguce.Count > 0 && Math.Abs((moguce[0] - mail).TotalDays) <= 30 ? moguce[0] : (DateTime?)null;
+        }
+
+        /// <summary>v3.8.4 (C2): „56579 027 empty train Slatina-Stamora Moravita will depart …“ → (oznaka voza, od, do); prazno kada tekst nema taj oblik ili ima više vozova.</summary>
+        internal static (string voz, string od, string doS) VozIRelacija(string telo)
+        {
+            var nadjeni = Regex.Matches(telo ?? "", @"(?i)(?<!\d)(?<v>\d{5}\s?\d{3})(?!\d)\s+(?:empty|loaded|full)\s+train\s+(?<od>\p{L}[\p{L} .]*?)\s*[\-–]\s*(?<do>\p{L}[\p{L} .]*?)(?=\s+(?:will|is|has|was|departed|arrived|left|eta|etd)\b|\s*(?:[,;:(]|\r|\n|$))")
+                .Cast<Match>().Select(x => (voz: Regex.Replace(x.Groups["v"].Value, @"^(\d{5})\s?(\d{3})$", "$1 $2"), od: x.Groups["od"].Value.Trim(), doS: x.Groups["do"].Value.Trim())).Distinct().ToList();
+            return nadjeni.Select(x => x.voz).Distinct().Count() == 1 ? nadjeni[0] : ("", "", "");
         }
 
         /// <summary>Predmet obrasca („Predmet / Subject:“ i red ispod) – izmena / otkaz.</summary>

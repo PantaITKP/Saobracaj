@@ -79,19 +79,6 @@ namespace Saobracaj.Agent.CimProvera.Tests
         }
 
         [TestMethod]
-        public void A3_Q1_spisak_bez_mase_robe_ne_menja_neto_UID_2791()
-        {
-            // UID 2776 upisao Neto1 624,392 (masa robe, poreklo „… (v3.3.6 Q1)“); UID 2791 spisak „Copy of Shipment Novi Sad (006) HER-SAD 91.xlsx“ bez mase robe
-            Assert.IsTrue(UpisVoza_ZadrziMasuRobe(null, "Masa robe (Netto TJ) – zbir 18 TJ (v3.3.6 Q1)"));
-            Assert.IsFalse(UpisVoza_ZadrziMasuRobe(624392, "Masa robe (Netto TJ) – zbir 18 TJ (v3.3.6 Q1)"), "spisak sa masom robe sme da menja");
-            Assert.IsFalse(UpisVoza_ZadrziMasuRobe(null, "r25 tovarnog lista"), "neto koji nije masa robe – važi CIT 23");
-            // stvarni zapis porekla 3710 (tmpJobsPolje, može biti odsečen pre „(v3.3.6 Q1)“)
-            Assert.IsTrue(UpisVoza_ZadrziMasuRobe(null, "spisak kola: 18 kola; neto 624,392 t, tara 867,722 t, bruto 1.492,114 t [Masa robe (Netto tovarnih jedinica): 624,392 t – neto posla je masa robe; neto spiska 858,614 t uključuje taru tovarnih jedinic"));
-        }
-
-        private static bool UpisVoza_ZadrziMasuRobe(double? kg, string poreklo) => UpisUBazu.ZadrziMasuRobe(kg, poreklo);
-
-        [TestMethod]
         public void A4_komanda_nocna_provera_suvo_ne_salje_i_radi_rollback()
         {
             var prog = Kod("Saobracaj.Agent.CimProvera", "Program.cs");

@@ -154,7 +154,26 @@ WHERE d.Primljeno IS NOT NULL AND (d.ID IN (SELECT t.DokumentID FROM planiranje.
 
         /// <summary>v3.3.7 (A3): uslov „posao nije pripojen drugom“ za upite nad tmpJobs (kolona StanjeGrupe1 se proverava pre prvog čitača).</summary>
         private string Aktivan(string alias = null) =>
-            imaKolonu.TryGetValue("tmpJobs.StanjeGrupe1", out var ima) && ima ? " AND ISNULL(" + (alias != null ? alias + "." : "") + "StanjeGrupe1, '') <> '" + StanjePripojen + "'" : "";
+            imaKolonu.TryGetValue("tmpJobs.StanjeGrupe1", out var ima) && ima ? " AND ISNULL(" + (alias != null ? alias + "." : "") + "StanjeGrupe1, '') <> '" + StanjePripojen + "' AND NOT (" + UslovOtkazan(alias) + ")" : "";
+
+        /// <summary>
+        /// v3.8.4 (K2, odluka korisnika „Kada je dosla informacija da je voz otkazan, onda se menja status I otkazuje, nema vise izmena na tom job-u“): posao je otkazan
+        /// kada je jedna grupa OTKAZANO, a druga nije stigla. Takav posao agent više ne menja, ne dopunjuje i ne spaja.
+        /// </summary>
+        internal static string UslovOtkazan(string alias = null)
+        {
+            var a = alias != null ? alias + "." : "";
+            string G(int g) => "ISNULL(" + a + "StanjeGrupe" + g + ", '')";
+            return G(1) + " = '" + StanjeOtkazano + "' AND " + G(2) + " <> 'STIGLA' OR " + G(2) + " = '" + StanjeOtkazano + "' AND " + G(1) + " <> 'STIGLA'";
+        }
+
+        /// <summary>v3.8.4 (K2): isto pravilo nad pročitanim stanjem (test bez baze).</summary>
+        internal static bool Otkazan(string stanje1, string stanje2) =>
+            stanje1 == StanjeOtkazano && stanje2 != "STIGLA" || stanje2 == StanjeOtkazano && stanje1 != "STIGLA";
+
+        /// <summary>v3.8.4 (K2): posao u bazi je otkazan.</summary>
+        private bool Otkazan(int id) =>
+            imaKolonu.TryGetValue("tmpJobs.StanjeGrupe1", out var ima) && ima && Skalar("SELECT 1 FROM planiranje.tmpJobs WHERE ID = @j AND (" + UslovOtkazan() + ")", "@j", id) != null;
 
         /// <summary>v3.3.7 (A): kandidati za par jednog posla – svi poslovi iste Stanica2 kojima nedostaje druga grupa, ocenjeni po 1.1.1.</summary>
         private sealed class KandidatiPara

@@ -370,6 +370,8 @@ namespace Saobracaj.Agent.CimProvera.Model
         /// da bi kasniji izvor istih kola (CIT 23) na tom mestu mogao da upiše ispravan broj.
         /// </summary>
         [Interni] public List<KolaNaSpisku> IzostavljenaKola { get; set; } = new List<KolaNaSpisku>();
+        /// <summary>v3.8.4 (K15, „tih 17 kola treba prepisati“): brojevi kola (12 cifara) iz Excela ili teksta sa neispravnom kontrolnom cifrom – upisuju se kako piše, uz INTERNO.</summary>
+        [Interni] public HashSet<string> KakoPise { get; set; } = new HashSet<string>(StringComparer.Ordinal);
         /// <summary>v3.3.3 (B4, B5): spisak sa skena nije potpun (manje kola od poslednjeg RB / red zbira ≠ zbir kolona) – nalazi sa njega su samo INTERNO.</summary>
         [Interni] public bool Nepotpun { get; set; }
         [Interni] public string OpisNepotpunog { get; set; } = "";

@@ -1,8 +1,9 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Saobracaj.Agent.CimProvera.Baza;
+using Saobracaj.Agent.CimProvera.Citanje;
 using Saobracaj.Agent.CimProvera.Model;
 using Saobracaj.Agent.CimProvera.Prilozi;
 
@@ -134,6 +135,152 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.AreEqual(1, UpisUBazu.GrupaOm(20, 10, 10, false), "uputna = Stanica2: dolazak (4184)");
             Assert.AreEqual(0, UpisUBazu.GrupaOm(20, 30, 10, false)); Assert.AreEqual(0, UpisUBazu.GrupaOm(null, null, null, false)); Assert.AreEqual(1, UpisUBazu.GrupaOm(20, 30, 10, true));
             Assert.IsTrue(UpisUBazu.Prvih11(new[] { "33807921274-5" }).SetEquals(UpisUBazu.Prvih11(new[] { "33807921274-6" })), "pogrešna kontrolna cifra u obrascu");
+        }
+
+        private static Poklapanje Pk() => new Poklapanje(UpisUBazuTests.Sif());
+
+        [TestMethod]
+        public void K1_kontejneri_neto_je_roba_i_tara_jedinice()   // 10191: 688,258 / 562,900 / 1.251,158; 10202: 443,132 / 668,100 / 1.111,232
+        {
+            foreach (var (kola, roba, tara, neto) in new[] { (16, 486000d, 562900d, 688258d), (19, 301000d, 668100d, 443132d) })
+            {
+                var s = new SpisakKola { NetoRobeKg = roba, TaraJedinicaIzostavljena = true };
+                for (int i = 0; i < kola; i++) s.Kola.Add(new KolaNaSpisku { Broj = Kolo(i, "3368495"), TaraKg = i == 0 ? tara - (kola - 1) * 35000 : 35000, NetoKg = i == 0 ? neto - (kola - 1) * 20000 : 20000 });
+                var p = PosaoIzDokumenata.IzSpiska(s, Pk(), "", "Trainlist.xlsx");
+                Assert.AreEqual((decimal)neto / 1000, p.V["Neto1"]); Assert.AreEqual((decimal)tara / 1000, p.V["Tara1"]); Assert.AreEqual((decimal)(neto + tara) / 1000, p.V["Bruto1"]);
+                Assert.IsTrue(p.Napomene.Any(x => x.StartsWith("Masa robe bez tare")));
+            }
+        }
+
+        [TestMethod]
+        public void K13_zamenjen_list_se_ne_sabira()   // 7284: 22 kola (18.09.) → 15 + 7 (24.09.); 6 + 1 + 1 ostaju
+        {
+            ZapisTl L(int od, int n, string d) => new ZapisTl { Smer = 1, BrojKola = n, Kola = Enumerable.Range(od, n).Select(i => Kolo(i)).ToList(), Datum = d };
+            var g = UpisUBazu.Grupe(new[] { L(1, 22, "2026-09-18"), L(1, 15, "2026-09-24"), L(16, 7, "2026-09-24"), L(30, 6, "2026-09-18"), L(40, 1, "2026-09-18"), L(41, 1, "2026-09-18") })[0];
+            Assert.AreEqual(5, g.Count); Assert.AreEqual(30, g.Sum(z => z.BrojKola)); Assert.AreEqual(30, g.SelectMany(z => z.Kola).Distinct().Count());
+            Assert.AreEqual(2, UpisUBazu.Grupe(new[] { L(1, 22, "2026-09-18"), L(1, 15, "2026-09-24") })[0].Count, "sedam kola nema na novom listu");
+            Assert.AreEqual(3, UpisUBazu.Grupe(new[] { L(1, 22, "2026-09-24"), L(1, 15, "2026-09-24"), L(16, 7, "2026-09-24") })[0].Count, "isti datum – nije zamena");
+        }
+
+        [TestMethod]
+        public void K14_cista_supstanca_nije_masa_robe()
+        {
+            CimList C(string r21, string r25 = "") { var c = new CimList(); c.R21.Tekst = r21; c.R25.Tekst = r25; return c; }
+            Assert.AreEqual(1185910d, PosaoIzDokumenata.Mase(C("KTSZ: Our No :559588 , Netto: 584.234 KG NAOH: 49,25-49,5 % ,,Equipped with GPS\nÖssz: / Ges: 1185910.0")).neto);
+            Assert.AreEqual(322628d, PosaoIzDokumenata.Mase(C("Our No:559589 Netto: 322628 KG, HCL: 32,35% 32,60% ,,Equipped\nÖssz: / Ges: 322628.0")).neto);
+            Assert.IsNull(PosaoIzDokumenata.Mase(C("KTSZ: 559590 , Netto: 37.857 kg HNO3: 68,04 %")).neto);
+            Assert.AreEqual(54900d, PosaoIzDokumenata.Mase(C("KTSZ:560313 , Netto: 54900 KG, Active chlorine content: 167 g/l")).neto);
+            Assert.AreEqual(1200000d, PosaoIzDokumenata.Mase(C("Mais, Netto: 1200000 kg, vlaga 14 %")).neto > 0 ? 1200000d : 0, "vlaga posle zareza bez oznake supstance");
+        }
+
+        [TestMethod]
+        public void K15_broj_iz_Excela_sa_pogresnom_kontrolnom_cifrom_se_prepisuje()   // 4544: 17 kola, 4 sa pogrešnom cifrom
+        {
+            SpisakKola Sp(string fajl)
+            {
+                var d = new Dokument { Tip = TipDokumenta.SpisakKola, Fajl = fajl, Spisak = { new SpisakKola() } };
+                for (int i = 0; i < 13; i++) d.Spisak[0].Kola.Add(new KolaNaSpisku { Broj = Kolo(i, "3387467") });
+                foreach (var b in new[] { "338746775664", "338746775698", "338746775714", "338746775706" }) d.Spisak[0].Kola.Add(new KolaNaSpisku { Broj = b });
+                return UpisUBazu.Spoji(new List<Dokument> { d });
+            }
+            var x = Sp("Spisak 17 kola Shimns.xlsx"); Assert.AreEqual(17, x.Kola.Count); Assert.AreEqual(4, x.KakoPise.Count); Assert.AreEqual(0, x.NeispravniBrojevi.Count);
+            Assert.AreEqual(17, UpisUBazu.Stavke(x, "").Count);
+            var o = Sp("spisak.pdf"); Assert.AreEqual(13, o.Kola.Count); Assert.AreEqual(4, o.NeispravniBrojevi.Count, "sken – staro pravilo");
+        }
+
+        // ---------------------------------------------------------------- K2, C1, C2, K3, K4, C4
+
+        private const string Hz = "Predmet / Subject:\n%V%\nbroj vlaka / train number\notpremni kolodvor / source station | Portogruaro Caorle\nuputni kolodvor / destination station | Sremska Mitrovica\n"
+            + "prijevozni put / route | Dob./S.Marof Gr. -Erdut- Bogojevo\npredviđeni datum i vrijeme predaje / planned handover date and time | 28.12.2026. 10:00\nkolodvor primopredaje / handover station | Erdut\n"
+            + "Tip najave\nNAJAVA VLAKA / train announcement\nOTKAZ VLAKA / train cancellation\nPROMJENA PODATAKA / train data change";
+
+        [TestMethod]
+        public void C1_vrsta_poruke_iz_predmeta()   // UID 4646 otkaz, UID 5310 promena; lista mogućih vrednosti je na dnu
+        {
+            var ot = NajavaPosla.IzTeksta(Hz.Replace("%V%", "OTKAZ VLAKA / train cancellation"), "x"); Assert.IsTrue(ot.Otkaz && ot.VrstaIzPredmeta && !ot.Izmena);
+            var iz = NajavaPosla.IzTeksta(Hz.Replace("%V%", "PROMJENA PODATAKA / train data change"), "x"); Assert.IsTrue(iz.Izmena && iz.VrstaIzPredmeta && !iz.Otkaz);
+            var na = NajavaPosla.IzTeksta(Hz.Replace("%V%", "NAJAVA VLAKA / train announcement"), "x"); Assert.IsTrue(na.VrstaIzPredmeta && !na.Otkaz && !na.Izmena);
+            Assert.AreEqual("Erdut", iz.MestoPredaje); Assert.AreEqual(new DateTime(2026, 12, 28, 10, 0, 0), iz.Predaja);
+        }
+
+        [TestMethod]
+        public void C1_sat_iz_imena_fajla()
+        {
+            Assert.AreEqual(new TimeSpan(16, 0, 0), NajavaPosla.SatIzImena("KP Portogruaro - Sremska Mitrovica  16.00.xlsx"));
+            Assert.AreEqual(new TimeSpan(19, 0, 0), NajavaPosla.SatIzImena("KP Poggio Rusco - Novi Sad ranžirna. u 19.00 - otkaz.xlsx"));
+            Assert.AreEqual(new TimeSpan(23, 0, 0), NajavaPosla.SatIzImena("NAJAVA - KP Polesella - Sremska Mitrovica 20.12.2026. 23.00.doc"));
+            Assert.IsNull(NajavaPosla.SatIzImena("Najava 16.12.xlsx")); Assert.IsNull(NajavaPosla.SatIzImena("najava voza 20.12.2026.docx")); Assert.IsNull(NajavaPosla.SatIzImena("KP 3212.xlsx"));
+        }
+
+        [TestMethod]
+        public void K2_otkazan_posao()
+        {
+            Assert.IsTrue(UpisUBazu.Otkazan("OTKAZANO", "CEKA")); Assert.IsTrue(UpisUBazu.Otkazan("OTKAZANO", "NIJE_POTREBNA")); Assert.IsTrue(UpisUBazu.Otkazan("CEKA", "OTKAZANO"));
+            Assert.IsFalse(UpisUBazu.Otkazan("STIGLA", "OTKAZANO"), "dolazak je stigao – posao živi"); Assert.IsFalse(UpisUBazu.Otkazan("STIGLA", "CEKA")); Assert.IsFalse(UpisUBazu.Otkazan(null, null));
+        }
+
+        [TestMethod]
+        public void K2_otkaz_iz_teksta_samo_uz_oznaku_voza()   // UID 1475
+        {
+            const string r = "HER-SAD 87 train - actually is cancelled, train will be replanned.";
+            Assert.AreEqual(1, UpisUBazu.GrupaOtkaza(r, "", "HER-SAD87", "STIGLA", "CEKA")); Assert.AreEqual(1, UpisUBazu.GrupaOtkaza("the train is cancelled", "RE: HER-SAD 87", "HER-SAD87", "NAJAVLJENO", "CEKA"));
+            Assert.IsNull(UpisUBazu.GrupaOtkaza(r, "", "HER-SAD88", "STIGLA", "CEKA"), "drugi voz"); Assert.IsNull(UpisUBazu.GrupaOtkaza(r, "", "", "STIGLA", "CEKA"), "posao bez oznake");
+            Assert.IsNull(UpisUBazu.GrupaOtkaza(r, "", "HER-SAD87", "STIGLA", "STIGLA"), "ne zna se koji pravac");
+        }
+
+        private const string Dbc = "Hello,\n * 56579 027 empty train Slatina-Stamora Moravita will depart on 27.12.2026 at 14:00\nETA Vrsac: 29.12.2029 morning\nKind regards,";
+
+        [TestMethod]
+        public void C2_pogresna_godina()   // „29.12.2029“ u mailu od 26.12.2026
+        {
+            var mail = new DateTime(2026, 12, 26, 16, 9, 33);
+            Assert.AreEqual(new DateTime(2026, 12, 29), NajavaPosla.IspravljenaGodina(new DateTime(2029, 12, 29), mail));
+            Assert.AreEqual(new DateTime(2027, 1, 3, 8, 0, 0), NajavaPosla.IspravljenaGodina(new DateTime(2026, 1, 3, 8, 0, 0), mail), "prelaz godine");
+            Assert.IsNull(NajavaPosla.IspravljenaGodina(new DateTime(2026, 12, 29), mail)); Assert.IsNull(NajavaPosla.IspravljenaGodina(new DateTime(2027, 6, 29), mail), "dan i mesec nisu blizu");
+        }
+
+        [TestMethod]
+        public void C2_voz_do_granice()   // UID 5370, 5386, 5387, 5406, 5469 → jedan posao
+        {
+            var (voz, od, doS) = NajavaPosla.VozIRelacija(Dbc);
+            Assert.AreEqual("56579 027", voz); Assert.AreEqual("Slatina", od); Assert.AreEqual("Stamora Moravita", doS);
+            Assert.AreEqual("Stamora Moravita", NajavaPosla.VozIRelacija(Dbc.Replace("will depart on 27.12.2026 at 14:00", "is in Cernele")).doS);
+            Assert.AreEqual("56579 027", UpisUBazu.VozIzReference("56579 027"));
+            Func<int?, int?> cvor = x => x; Func<int, string> drz = x => x == 93 ? "SRB" : "RO";
+            var s = new StavkaNajave { Od = od, Put = "Vrsac", Voz = voz, SamoDoGranice = true, Predaja = new DateTime(2026, 12, 29), PredajaBezSata = true };
+            var o = UpisUBazu.SmerNajave(s, 1350, null, 93, drz);
+            Assert.AreEqual("", o.Zasto); Assert.AreEqual(1, o.Grupa); Assert.AreEqual(1350, o.Otpravna); Assert.AreEqual(93, o.Stanica1); Assert.IsNull(o.Stanica2); Assert.IsNull(o.Uputna);
+            var k = new UpisUBazu.KandidatNajave { Id = 10193, IzNajave = true, Stanje = "NAJAVLJENO", Voz = voz, Otpravna = 1350, Datum = UpisUBazu.DatumIzKljuca("najava:93|1350||20261229|56579 027") };
+            Assert.AreEqual(new DateTime(2026, 12, 29), k.Datum);
+            Assert.AreEqual(10193, UpisUBazu.IzaberiPosaoNajave(o, s, s.Predaja.Value, new[] { k }, cvor).id, "druga poruka istog voza");
+            k.Voz = "56579 028"; Assert.IsNull(UpisUBazu.IzaberiPosaoNajave(o, s, s.Predaja.Value, new[] { k }, cvor).id, "drugi voz");
+            Assert.IsNull(UpisUBazu.DatumIzKljuca("ref:309F|318|564"));
+        }
+
+        [TestMethod]
+        public void K3_cit7_menja_uputnu_stavki()
+        {
+            Assert.IsTrue(UpisUBazu.UputnuMenjaCit7(2, "STIGLA", "STIGLA")); Assert.IsTrue(UpisUBazu.UputnuMenjaCit7(1, "STIGLA", "CEKA"));
+            Assert.IsFalse(UpisUBazu.UputnuMenjaCit7(1, "STIGLA", "STIGLA"), "uputna posla pripada odlasku"); Assert.IsFalse(UpisUBazu.UputnuMenjaCit7(0, null, null));
+        }
+
+        [TestMethod]
+        public void K4_ispravljen_list_menja_uputnu()   // voz 306: Venezia → Poggio Rusco
+        {
+            var u = new PoljePorekla { Kolona = "UputnaID", Vrednost = 231, Rubrika = "r10/r12", Pouzdanost = 95 };
+            string Z(int smer = 2, bool druga = true, PoljePorekla p = null, bool naj = false, bool ruc = false, bool c7 = false, DateTime? novi = null, DateTime? stari = null) => UpisUBazu.RazlogBezNoveUputne(smer, druga, p ?? u, naj, ruc, c7, novi, stari);
+            Assert.IsNull(Z()); Assert.IsNull(Z(smer: 1, druga: false)); Assert.IsNull(Z(novi: new DateTime(2026, 12, 23), stari: new DateTime(2026, 12, 23)));
+            StringAssert.Contains(Z(naj: true), "najavi"); StringAssert.Contains(Z(ruc: true), "ručno"); StringAssert.Contains(Z(c7: true), "CIT 7"); StringAssert.Contains(Z(smer: 1), "odlazak");
+            StringAssert.Contains(Z(p: new PoljePorekla { Kolona = "UputnaID", Rubrika = "r10/r12", Pouzdanost = 72 }), "sigurno");
+            StringAssert.Contains(Z(novi: new DateTime(2026, 12, 20), stari: new DateTime(2026, 12, 23)), "stariji");
+        }
+
+        [TestMethod]
+        public void C4_kola_kao_roba()   // 10204: 31 Zaes, NHM 8606, tara 21,7 t po kolima
+        {
+            var s = new SpisakKola(); for (int i = 0; i < 31; i++) s.Kola.Add(new KolaNaSpisku { Broj = Kolo(i, "3356783"), TaraKg = 21700 });
+            var st = UpisUBazu.Stavke(s, "86069900"); Assert.AreEqual(31, st.Count); Assert.AreEqual(672.7m, st.Sum(x => x.Neto)); Assert.AreEqual(0m, st.Sum(x => x.Tara));
+            Assert.AreEqual(672.7m, UpisUBazu.Stavke(s, "99220000").Sum(x => x.Tara), "prazna kola – tara ostaje tara");
         }
     }
 }
