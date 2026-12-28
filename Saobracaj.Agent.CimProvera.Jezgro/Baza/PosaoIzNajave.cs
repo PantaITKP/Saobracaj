@@ -983,7 +983,7 @@ WHERE ISNULL(j.StanjeGrupe1, '') <> '" + StanjePripojen + "' AND ISNULL(j.Stanje
                 // v3.8.0 (B3, N27 u ponovnoj obradi): vreme najave = prijem njenog dokumenta (tmpDokument.Primljeno), ne vreme upisa reda (Kreirano je u
                 // ponovnoj obradi vreme obrade – 3870 ↔ najave 3867 bez ETA sa satom ostale bez kandidata); Kreirano samo kada posao nema dokument
                 var kr = Skalar("SELECT MIN(Primljeno) FROM planiranje.tmpDokument WHERE JobID = @j", "@j", int.Parse(idS)) is DateTime pd ? pd
-                    : j.TryGetValue("Kreirano", out var k0) && k0 is DateTime kd ? kd : m.Primljeno;
+                    : (rucni ? null : DatumIzKljuca(j.TryGetValue("KljucPosiljke", out var klj1) ? klj1 as string : null)) ?? (j.TryGetValue("Kreirano", out var k0) && k0 is DateTime kd ? kd : m.Primljeno);   // v3.8.4: najava iz teksta maila bez priloga – datum najave iz ključa
                 var dana = rucni && !eta.HasValue ? RucniPosaoDana : 3;
                 // v3.8.3 (B13, UID 5163 → 9439: „CUV za prazan voz … Pančevo, prijem na Šidu 30.12./16:00h“ poslat 25.12., najava ETA 30.12.): dan najave se poredi sa danom
                 // prijema iz teksta; datum maila samo kada tekst nema prijem te relacije
