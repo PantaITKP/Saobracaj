@@ -52,6 +52,9 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
             var tip = TipPoImenu(p.Naziv);
             List<string[]> redovi = null;
             try { redovi = VidljiviRedovi(p.Sadrzaj).Select(SpojeniBrojKola).ToList(); } catch when (tip != null) { }
+            // v3.8.4 (A2, UID 5318 „4794.xlsx“): zahtev / odgovor za OM broj po sadržaju – pre svih drugih pravila, bez obzira na ime fajla
+            if (redovi != null && ObrazacOmCitac.Procitaj(redovi) is ObrazacOm om)
+                return new List<Dokument> { new Dokument { Tip = TipDokumenta.ZahtevOm, Strane = { 1 }, Opis = om.Opis(), Fajl = p.Naziv, Izvor = "excel", Om = om } };
             // v3.3.11 (A5, UID 2278 / 3263 / 3326 „Novi Sad - Herne plan week 50 UPD 3.xlsx“): nedeljni plan šatla je najava više vozova (ranije „ostalo“)
             if (redovi != null && tip != TipDokumenta.Uputstvo && NedeljniPlanCitac.Procitaj(redovi) is PlanNedelje plan)
                 return new List<Dokument> { new Dokument { Tip = TipDokumenta.Najava, Strane = { 1 }, Opis = plan.Opis, Fajl = p.Naziv, Izvor = "excel", Plan = plan } };
@@ -100,6 +103,9 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
             return t.Length > 200 ? t.Substring(0, 200) + "…" : t;
         }
 
+        /// <summary>v3.8.4 (C8): posle ovoliko praznih redova zaredom list je završen (Excel zna da „produži“ list do reda 1.048.576).</summary>
+        internal const int MaxPraznihRedova = 2000;
+
         /// <summary>
         /// v3.1 (3.0.6 tačka 4.2, UID 040 „CIT23 NHM 1001 Carpinis (public) - Busca.xlsm“: skriveni listovi „DB“ (1 962 kola) i „Foglio1“ (1 647 kola)
         /// dali su „1823 prazna kola“; UID 013 – 31 umesto 27 kola): čitaju se samo VIDLJIVI listovi i vidljivi redovi. Ako bi svi redovi lista bili
@@ -113,9 +119,10 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
                 {
                     var stanje = (reader.VisibleState ?? "visible").ToLowerInvariant();
                     var list = new List<(string[] red, bool skriven)>();
+                    var praznih = 0;
                     while (reader.Read())
                     {
-                        if (stanje != "visible") continue;
+                        if (stanje != "visible") break;
                         // v3.2.5 (E3 tačka 1, UID 1111 „Trains program KP“: opseg A1:XFD4811 – 16 384 kolone × 4 800 redova formatiranih praznih ćelija,
                         // 12,5 min): red se čita samo do poslednje ćelije sa vrednošću; prazne ćelije posle nje se ne prave (bez gubitka podataka)
                         var n = reader.FieldCount;
@@ -131,6 +138,9 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
                             if (i >= celije.Length) Array.Resize(ref celije, Math.Min(n, Math.Max(i + 1, celije.Length * 2)));
                             celije[i] = s; poslednja = i;
                         }
+                        // v3.8.4 (C8, UID 5307 / 5318 – obrazac za OM broj sa zalutalom ćelijom u redu 1.048.576: 3 min po mailu)
+                        praznih = poslednja < 0 ? praznih + 1 : 0;
+                        if (praznih > MaxPraznihRedova) break;
                         var red = new string[poslednja + 1];
                         for (int i = 0; i <= poslednja; i++) red[i] = celije[i] ?? "";
                         bool skriven;
@@ -397,8 +407,8 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
         {
             ("rb", new Regex(@"^(rbr|rb|r br|redni broj|red br|no|nr|pos|lfd nr|lfn|br|sira|#)\.?$", RegexOptions.Compiled)),
             ("tara", new Regex(@"^(tara|tare|dara|tara vg|tara kola|tara vagona|eigengewicht|sajat)\b", RegexOptions.Compiled)),
-            ("neto", new Regex(@"^(neto|netto|net|masa inc|masa incarcaturii|masa robe|masa tereta|weight of goods|goods weight|ladegewicht|wg ?\.? ?ladung|ladung|gewicht der ladung|rakomany)\b", RegexOptions.Compiled)),
-            ("bruto", new Regex(@"^(bruto|brutto|btto|gross|masa bruta|bruttogewicht|ukupna masa|ukupna tezina|gesamt|elegy|brut|toplam)\b", RegexOptions.Compiled)),
+            ("neto", new Regex(@"^(neto|netto|nett|net|masa inc|masa incarcaturii|masa robe|masa tereta|weight of goods|goods weight|ladegewicht|wg ?\.? ?ladung|ladung|gewicht der ladung|rakomany)\b", RegexOptions.Compiled)),
+            ("bruto", new Regex(@"^(bruto|brutto|br ?\.? ?gew|btto|gross|masa bruta|bruttogewicht|ukupna masa|ukupna tezina|gesamt|elegy|brut|toplam)\b", RegexOptions.Compiled)),
             ("osovine", new Regex(@"^(bros|br os|br\. os|broj osovina|osovin\w*|axles?|achsen?|achsz\w*|nb essieux|os|nr osii|tsz|tengely\w*)\b", RegexOptions.Compiled)),
             ("duzina", new Regex(@"^(duzina|duz|length|lup|lange|laenge|luep|lange uber puffer|lungime|hossz)\b", RegexOptions.Compiled)),
             ("serija", new Regex(@"^(serija|series|gattung|type|tip|vrsta kola|kategorija|wagon type|typ)\b", RegexOptions.Compiled)),
@@ -618,6 +628,10 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
                 }
             }
             KontejneriIspodKola(redovi, spisak, redKola, kol, iZaglavlja, Broj, fN);
+            // v3.8.4 (K13, posao 7284 – GG047.xlsx: „Br. Gew.“ 76.700 i „Nett. Gew.“ 55.640, kolone tara nema): tara kola = bruto − neto; ne za kontejnere (razlika sadrži i jedinicu)
+            if (!kol.ContainsKey("tara") && kol.ContainsKey("bruto") && kol.ContainsKey("neto"))
+                foreach (var x in spisak.Kola.Where(x => !x.Prazna && !x.TaraKg.HasValue && x.NetoKg > 0 && x.BrutoKg - x.NetoKg is double rt && rt >= 8000 && rt <= 35000))
+                    if (!(redKola.TryGetValue(x.Broj, out var rk) && rk.Any(c => UtiRx.IsMatch(c ?? "")))) x.TaraKg = Math.Round(x.BrutoKg.Value - x.NetoKg.Value, 2);
             // provera smisla (OCR skena pomera kolone): tara kola 8–40 t, neto 0 ili 1–100 t, bruto ≥ tara; kolona koja za većinu
             // kola nema smisla se odbacuje (bolje bez mase nego pogrešna masa)
             bool Vecina(Func<KolaNaSpisku, double?> v, Func<double, bool> ok) { var l = spisak.Kola.Select(v).Where(x => x.HasValue).Select(x => x.Value).ToList(); return l.Count == 0 || l.Count(ok) >= 0.8 * l.Count; }

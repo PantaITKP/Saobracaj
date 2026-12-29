@@ -446,7 +446,10 @@ namespace Saobracaj.Agent.CimProvera
                 foreach (var dan in dani)
                 {
                     var rezim = Prekidac.Vazeci(cfg, out _)?.ToString() ?? cfg.RezimTekst;
-                    var tekst = DnevniSazetak.Sastavi(cfg.StanjeFolder, dan, rezim, Environment.MachineName, VerzijaPrograma);
+                    List<string> bezPosla = null;
+                    try { if (cfg.UpisUBazu && !string.IsNullOrEmpty(cfg.Konekcija)) bezPosla = DnevniSazetak.SpiskoviBezPosla(cfg.Konekcija, dan); }
+                    catch (Exception ex) { log.Upozorenje("Spiskovi bez posla (7 dana) nisu pročitani: " + ex.Message); }
+                    var tekst = DnevniSazetak.Sastavi(cfg.StanjeFolder, dan, rezim, Environment.MachineName, VerzijaPrograma, bezPosla);
                     // v3.8.1 (C1): i uslovi za Live po danu (M7 iz Analize, lažne greške iz poslednjeg zlatnog skupa u <koren agenta>\Merenje\zlatni)
                     // v3.4.0 (F0.1): blok TAČNOST (M1–M6, M10; dan sažetka / od početka) – samo čitanje; greška merenja ne sprečava slanje sažetka
                     try { tekst += Environment.NewLine + Merenje.BlokTacnost(cfg.Konekcija, cfg.LogFolder, dan, VerzijaPrograma, cfg.AnalizaFolder, Merenje.PoslednjiZlatni(new[] { ZlatniMerenja(cfg) })); }

@@ -307,7 +307,8 @@ namespace Saobracaj.Agent.CimProvera.Radionica
             string.Equals(izvor, UpisUBazu.IzvorAlat, StringComparison.OrdinalIgnoreCase) || string.Equals(izvor, UpisUBazu.IzvorProvera, StringComparison.OrdinalIgnoreCase);
 
         /// <summary>v3.0.3: DELETE po izvoru (redosled zbog stranih ključeva; reference na dokumente i poslove istog izvora se prvo brišu).</summary>
-        internal const string ObrisiSql = @"DELETE FROM planiranje.tmpJobsDogadjaj WHERE Izvor = @izvor;
+        internal const string ObrisiSql = @"IF OBJECT_ID(N'planiranje.tmpSds', N'U') IS NOT NULL DELETE FROM planiranje.tmpSds WHERE Izvor = @izvor;
+DELETE FROM planiranje.tmpJobsDogadjaj WHERE Izvor = @izvor;
 DELETE FROM planiranje.tmpJobsIstorija WHERE Izvor = @izvor; DELETE FROM planiranje.tmpJobsPolje WHERE Izvor = @izvor;
 DELETE FROM planiranje.tmpTeretnicaStavke WHERE Izvor = @izvor;
 UPDATE planiranje.tmpDokument SET JobID = NULL, TeretnicaID = NULL WHERE Izvor = @izvor;

@@ -83,7 +83,7 @@ namespace Saobracaj.Agent.CimProvera
             public bool PoPravilu;
             /// <summary>v3.6.0 (C3): prazno polje sa kandidatom (predlog platioca, partner ispod praga).</summary>
             public bool Kandidat; }
-        internal sealed class Istorija { public int? JobId; public string Razlog; public string Napomena; public string Izvor; public DateTime? Vreme; }
+        internal sealed class Istorija { public int? JobId; public string Razlog; public string Napomena; public string Izvor; public DateTime? Vreme; public string Kolona; }
         internal sealed class Dogadjaj { public int? JobId; public string Tip; public DateTime? Kreirano; }
 
         internal sealed class Podaci
@@ -115,7 +115,7 @@ namespace Saobracaj.Agent.CimProvera
                 + " OR (p.Kolona = 'Referenca' AND p.Kandidati LIKE N'% nije upisano%') THEN 1 ELSE 0 END,"
                 + " CASE WHEN p.Kandidati LIKE N'%predlog platioca%' OR p.Kandidati LIKE N'%kandidat%' OR p.Kandidati LIKE N'%(0.%' OR p.Kandidati LIKE N'% [01].[0-9][0-9];%' OR p.Kandidati LIKE N'% [01].[0-9][0-9]' THEN 1 ELSE 0 END"
                 + " FROM planiranje.tmpJobsPolje p WHERE p.JobID IS NOT NULL",
-            "SELECT i.JobID, i.Razlog, LEFT(i.Napomena, 200), i.Izvor, i.Vreme FROM planiranje.tmpJobsIstorija i"
+            "SELECT i.JobID, i.Razlog, LEFT(i.Napomena, 200), i.Izvor, i.Vreme, i.Kolona FROM planiranje.tmpJobsIstorija i"
                 + " WHERE i.Razlog IN ('RUCNO', 'ISPRAVKA') OR i.Napomena LIKE N'%Ispravka%' OR i.Izvor LIKE 'Ispravka%'",
             "SELECT g.JobID, g.Tip, g.Kreirano FROM planiranje.tmpJobsDogadjaj g WHERE " + string.Format(Probni, "g"),
         };
@@ -151,7 +151,7 @@ namespace Saobracaj.Agent.CimProvera
                 Citaj(1, r => p.Stavke.Add(new Stavka { JobId = r.GetInt32(0), Grupa = Convert.ToInt32(r.GetValue(1), Ci), Kola = NormalizujKola(S(r, 2)), Neto = D(r, 3), Tara = D(r, 4), Datum = T(r, 5), Teretnica = r.FieldCount > 6 && !r.IsDBNull(6) ? Convert.ToInt32(r.GetValue(6), Ci) : 0 }));
                 Citaj(2, r => p.Polja.Add(new Polje { JobId = r.GetInt32(0), Kolona = S(r, 1) ?? "", Prazno = Convert.ToInt32(r.GetValue(2), Ci) == 1, Rucno = Convert.ToBoolean(r.GetValue(3), Ci), Izmenio = S(r, 4),
                     PoPravilu = r.FieldCount > 5 && Convert.ToInt32(r.GetValue(5), Ci) == 1, Kandidat = r.FieldCount > 6 && Convert.ToInt32(r.GetValue(6), Ci) == 1 }));
-                Citaj(3, r => p.Istorija.Add(new Istorija { JobId = I(r, 0), Razlog = S(r, 1), Napomena = S(r, 2), Izvor = S(r, 3), Vreme = T(r, 4) }));
+                Citaj(3, r => p.Istorija.Add(new Istorija { JobId = I(r, 0), Razlog = S(r, 1), Napomena = S(r, 2), Izvor = S(r, 3), Vreme = T(r, 4), Kolona = r.FieldCount > 5 ? S(r, 5) : null }));
                 Citaj(4, r => p.Dogadjaji.Add(new Dogadjaj { JobId = I(r, 0), Tip = S(r, 1), Kreirano = T(r, 2) }));
             }
             return p;
@@ -298,7 +298,11 @@ namespace Saobracaj.Agent.CimProvera
                 var rn = Razlika(j.Neto[g.Key.Grupa], zN); var rt = Razlika(j.Tara[g.Key.Grupa], zT);
                 if ((rn || rt) && zN.HasValue && zT.HasValue && j.Neto[g.Key.Grupa].HasValue && j.Tara[g.Key.Grupa].HasValue
                     && !Razlika(j.Neto[g.Key.Grupa] + j.Tara[g.Key.Grupa], zN + zT))
-                { podelaTj.Add("posao " + j.Id + " gr. " + g.Key.Grupa + ": bruto " + F(j.Neto[g.Key.Grupa] + j.Tara[g.Key.Grupa]) + " = stavke " + F(zN + zT) + ", neto " + F(j.Neto[g.Key.Grupa]) + " / stavke " + F(zN)); continue; }
+                {
+                    // v3.8.4 (K1, odluka 28.12.): neto posla = roba + tara jedinice, isto kao na stavkama – različita podela neto / tara je od sada odstupanje
+                    losaMasaJ.Add(j.Id); losaMasa.Add("posao " + j.Id + " gr. " + g.Key.Grupa + ": neto " + F(j.Neto[g.Key.Grupa]) + " / stavke " + F(zN) + " (bruto isti)");
+                    podelaTj.Add("posao " + j.Id + " gr. " + g.Key.Grupa + ": bruto " + F(j.Neto[g.Key.Grupa] + j.Tara[g.Key.Grupa]) + " = stavke " + F(zN + zT) + ", neto " + F(j.Neto[g.Key.Grupa]) + " / stavke " + F(zN)); continue;
+                }
                 if (rn || rt)
                 {
                     losaMasa.Add("posao " + j.Id + " gr. " + g.Key.Grupa + ":" + (rn ? " neto " + F(j.Neto[g.Key.Grupa]) + " / stavke " + F(zN) : "") + (rn && rt ? ";" : "") + (rt ? " tara " + F(j.Tara[g.Key.Grupa]) + " / stavke " + F(zT) : ""));
@@ -310,7 +314,7 @@ namespace Saobracaj.Agent.CimProvera
               .V("masa ≠ zbir stavki (> 0,5 %)", losaMasa.Count, losaMasa.Count(x => novi.Contains(BrojIz(x))))
               .V("grupa sa razlikom (%)", Pct(losBroj.Concat(losaMasa).Select(x => x.Substring(0, x.IndexOf(':'))).Distinct().Count(), grupe.Count), null, "%")
               .V("stavke bez masa (grupa ima masu – ne porede se)", bezMase.Count, bezMase.Count(x => novi.Contains(BrojIz(x + ":"))))
-              .V("podela neto/tara po tovarnim jedinicama (bruto isti)", podelaTj.Count, podelaTj.Count(x => novi.Contains(BrojIz(x))));
+              .V("od toga različita podela neto/tara, bruto isti (staro pravilo Q1)", podelaTj.Count, podelaTj.Count(x => novi.Contains(BrojIz(x))));
             m4.Primeri.AddRange(losBroj.Take(10)); m4.Primeri.AddRange(losaMasa.Take(40)); m4.Primeri.AddRange(podelaTj.Take(10)); m4.Primeri.AddRange(bezMase.Take(20).Select(x => x + ": stavke bez masa"));
             rez.Add(m4);
 
@@ -389,7 +393,36 @@ namespace Saobracaj.Agent.CimProvera
             m9.Napomena += "; istog obrta (v3.6.0): između dve grupe nema teretnice suprotnog smera sa istim kolima; cilj (v3.7.0 A4) bez parova sa dokazom međuobrta i bez OdbijeniParovi";
             m9.Primeri.AddRange(dupl.Where(x => !dupObrt.Contains(x)).Take(15).Select(x => "različit obrt (nije duplikat istog obrta): " + x.a + " i " + x.b));
             rez.Add(m9);
+            rez.Add(BezIspravke(p, juce, odTrenutka));
             return rez;
+        }
+
+        /// <summary>v3.8.4 (C10, N120): polja koja po pravilu popunjava korisnik (platilac, napomena korisnika, RID / OM broj) – ručni unos u njih nije ispravka agenta.</summary>
+        private static readonly Regex PoljeKorisnika = new Regex(@"(?i)^(PlatilacID|NapomenaKorisnika\d?|OMBroj\d?|RIDBroj\d?)$", RegexOptions.Compiled);
+        internal const int DanaTacnosti = 7;
+
+        /// <summary>
+        /// v3.8.4 (C10, N120): „ručno izmenjena polja“ ne pokazuje tačnost jer greške ispravlja SQL. M12 = % poslova koje je agent otvorio, a da u prvih 7 dana nisu
+        /// ispravljani ni ručno ni SQL-om. Računaju se samo poslovi stari najmanje 7 dana; mlađi se navode posebno (do sada).
+        /// </summary>
+        internal static MerenjePokazatelj BezIspravke(Podaci p, DateTime juce, DateTime? odTrenutka = null)
+        {
+            var sada = juce.Date.AddDays(1);
+            var isp = p.Istorija.Where(i => i.JobId.HasValue && i.Vreme.HasValue && !(i.Razlog == "RUCNO" && PoljeKorisnika.IsMatch(i.Kolona ?? ""))).GroupBy(i => i.JobId.Value).ToDictionary(g => g.Key, g => g.ToList());
+            bool Ispravljan(Posao j, Func<Istorija, bool> koja) => isp.TryGetValue(j.Id, out var l) && l.Any(i => koja(i) && i.Vreme >= j.Kreirano && i.Vreme < j.Kreirano.Value.AddDays(DanaTacnosti));
+            var svi = p.Poslovi.Where(j => j.Kreirano.HasValue && j.Kreirano < sada).ToList();
+            var zreli = svi.Where(j => j.Kreirano.Value.AddDays(DanaTacnosti) <= sada).ToList(); var mladi = svi.Except(zreli).ToList();
+            bool Kol(Posao j) => odTrenutka.HasValue ? j.Kreirano >= odTrenutka : j.Kreirano.Value.AddDays(DanaTacnosti).Date == juce.Date;
+            var m = new MerenjePokazatelj { Oznaka = "M12", Naziv = "tačnost: novi poslovi bez ručne i SQL ispravke 7 dana posle otvaranja", Izvor = "tmpJobs, tmpJobsIstorija",
+                Napomena = "platilac, napomena korisnika, RID i OM broj su polja korisnika i ne broje se; „juče“ = poslovi kojima je juče isteklo 7 dana; poslovi mlađi od 7 dana su posebno, do sada" };
+            int R(IEnumerable<Posao> l) => l.Count(j => Ispravljan(j, i => i.Razlog == "RUCNO")); int S(IEnumerable<Posao> l) => l.Count(j => Ispravljan(j, i => i.Razlog != "RUCNO"));
+            int C(IEnumerable<Posao> l) => l.Count(j => !Ispravljan(j, _ => true));
+            var zk = zreli.Where(Kol).ToList(); var mk = mladi.Where(j => odTrenutka.HasValue ? j.Kreirano >= odTrenutka : j.Kreirano.Value.Date == juce.Date).ToList();
+            m.V("poslova starijih od 7 dana", zreli.Count, zk.Count).V("bez ispravke (%)", Pct(C(zreli), zreli.Count), zk.Count > 0 ? Pct(C(zk), zk.Count) : (double?)null, "%")
+             .V("ispravljano ručno", R(zreli), R(zk)).V("ispravljano SQL-om", S(zreli), S(zk))
+             .V("mlađi od 7 dana", mladi.Count, mk.Count).V("mlađi bez ispravke do sada (%)", Pct(C(mladi), mladi.Count), mk.Count > 0 ? Pct(C(mk), mk.Count) : (double?)null, "%");
+            m.Primeri.AddRange(svi.Where(j => Ispravljan(j, _ => true)).OrderByDescending(j => j.Id).Take(20).Select(j => "posao " + j.Id + ": " + (Ispravljan(j, i => i.Razlog == "RUCNO") ? "ručno " : "") + (Ispravljan(j, i => i.Razlog != "RUCNO") ? "SQL" : "")));
+            return m;
         }
 
         /// <summary>v3.8.3 (B7): dva dolaska (ili dva odlaska) istih kola sa razmakom od najmanje toliko dana su dva obrta – dolazak posle odlaska je nov posao.</summary>
@@ -717,7 +750,10 @@ namespace Saobracaj.Agent.CimProvera
 
         // ------------------------------------------------------------------------------------------------ celo merenje
 
-        /// <summary>Svih 11 pokazatelja; deo koji ne uspe ostaje u spisku kao „nema podataka“ sa razlogom (merenje se ne prekida).</summary>
+        /// <summary>Pokazatelji iz baze (isti spisak kao <see cref="IzBaze"/>) – v3.8.4: M12 je nedostajao u izveštaju merenja.</summary>
+        internal static readonly string[] OznakeBaze = { "M1", "M2", "M3", "M4", "M5", "M6", "M9", "M12" };
+
+        /// <summary>Svih 12 pokazatelja; deo koji ne uspe ostaje u spisku kao „nema podataka“ sa razlogom (merenje se ne prekida).</summary>
         internal static RezultatMerenja Izmeri(string konekcija, string logFolder, string analizaFolder, string zlatniJson, DateTime juce, string koren, string program)
         {
             var r = new RezultatMerenja { Vreme = DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss zzz", Ci), Program = program, Server = Environment.MachineName, Koren = koren, Juce = juce.ToString("yyyy-MM-dd", Ci) };
@@ -733,12 +769,12 @@ namespace Saobracaj.Agent.CimProvera
             }
             Podaci pod = null; List<Mail> mailovi = null;
             if (string.IsNullOrEmpty(konekcija))
-                foreach (var o in new[] { "M1", "M2", "M3", "M4", "M5", "M6", "M9" }) poOznaci[o] = new MerenjePokazatelj { Oznaka = o, Naziv = "(nije izmereno)", Izvor = "baza", NemaPodataka = true, Napomena = "nema konekcije" };
-            else Deo(new[] { "M1", "M2", "M3", "M4", "M5", "M6", "M9" }, "baza", () => { pod = Ucitaj(konekcija); return SaNovim(IzBaze(pod, juce), IzBaze(pod, juce, NoviOd)); });
+                foreach (var o in OznakeBaze) poOznaci[o] = new MerenjePokazatelj { Oznaka = o, Naziv = "(nije izmereno)", Izvor = "baza", NemaPodataka = true, Napomena = "nema konekcije" };
+            else Deo(OznakeBaze, "baza", () => { pod = Ucitaj(konekcija); return SaNovim(IzBaze(pod, juce), IzBaze(pod, juce, NoviOd)); });
             Deo(new[] { "M7", "M8" }, "rezultati.jsonl", () => { mailovi = RezultatiAnalize(analizaFolder).ToList(); return SaNovim(IzRezultata(mailovi, juce), IzRezultata(mailovi, juce, NoviOd)); });
             Deo(new[] { "M10" }, "log", () => { var (o, d) = ParsirajLog(LinijeLogova(logFolder)); return SaNovim(new List<MerenjePokazatelj> { IzLoga(o, d, juce) }, new List<MerenjePokazatelj> { IzLoga(o, d, juce, NoviOd) }); });
             Deo(new[] { "M11" }, "zlatni skup", () => new[] { IzZlatnog(zlatniJson) });
-            r.Pokazatelji = Enumerable.Range(1, 11).Select(i => "M" + i).Where(poOznaci.ContainsKey).Select(o => poOznaci[o]).ToList();
+            r.Pokazatelji = Enumerable.Range(1, 12).Select(i => "M" + i).Where(poOznaci.ContainsKey).Select(o => poOznaci[o]).ToList();
             Deo(new[] { UslovLive }, "uslov za Live", () => new[] { Live(pod, mailovi, poOznaci.TryGetValue("M11", out var m11) ? m11 : null, juce.AddDays(1)) });
             r.Pokazatelji.Add(poOznaci[UslovLive]);
             return r;
@@ -874,7 +910,7 @@ namespace Saobracaj.Agent.CimProvera
             return sb.ToString();
         }
 
-        private static readonly string[] OznakeTacnosti = { "M1", "M2", "M3", "M4", "M5", "M6", "M10" };
+        private static readonly string[] OznakeTacnosti = { "M1", "M2", "M3", "M4", "M5", "M6", "M12", "M10" };
 
         /// <summary>Blok „TAČNOST“ dnevnog sažetka: glavni brojevi M1–M6 i M10, juče / od početka.</summary>
         internal static string TekstTacnost(RezultatMerenja r)

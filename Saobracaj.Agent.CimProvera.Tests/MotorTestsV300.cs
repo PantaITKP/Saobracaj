@@ -295,7 +295,8 @@ namespace Saobracaj.Agent.CimProvera.Tests
             CollectionAssert.AreEqual(new[] { "hombauer@budamar.sk", "eredhungarykft@gmail.com" }, PrimaociLive.Adrese(m.To).ToArray());
             CollectionAssert.AreEqual(new[] { "priprema@kprevoz.co.rs" }, PrimaociLive.Adrese(m.Cc).ToArray());
             var live = PrimaociLive.Iz(m, null);
-            Assert.IsTrue(live.To.Contains("eredhungarykft@gmail.com") && live.To.All(a => !a.Contains("'")), live.Opis());
+            // v3.8.4 (K9, odluka 28.12.): samo pošiljalac, bez kopije ostalima
+            CollectionAssert.AreEqual(new[] { "dispo@crw.sk" }, live.To.ToArray(), live.Opis());
             Assert.AreEqual("x@y.rs", PrimaociLive.Ocisti(" '“x@y.rs”' "));
         }
 

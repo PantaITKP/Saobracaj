@@ -36,6 +36,25 @@ namespace Saobracaj.Common
         /// <summary>v3.3.14.1: kolone OP_932 postoje (ne-NULL = postoje).</summary>
         public const string SqlImaOp932 = "SELECT COL_LENGTH('planiranje.tmpJobs', 'UtovarnoMesto1ID') AS d";
 
+        /// <summary>v3.8.4 (B8, OP_945): tabela bezbednosnih listova postoji (ne-NULL = postoji).</summary>
+        public const string SqlImaOp945 = "SELECT OBJECT_ID(N'planiranje.tmpSds', N'U') AS d";
+
+        // posao i poslovi koji su mu pripojeni
+        private const string SdsPosla = "(s.JobID = @id OR s.JobID IN (SELECT p.ID FROM planiranje.tmpJobs p WHERE p.PripojenPoslu = @id))";
+
+        /// <summary>v3.8.4 (B8): broj RID roba i broj onih čiji je SDS stigao, po pravcu.</summary>
+        public const string SdsZbir = "SELECT x.Grupa, COUNT(*) AS Ukupno, SUM(x.Stigao) AS Stiglo FROM (SELECT s.Grupa, s.UN, s.NHM, MAX(CASE WHEN s.DokumentID IS NULL AND s.ImeFajla IS NULL THEN 0 ELSE 1 END) AS Stigao" +
+            " FROM planiranje.tmpSds s WHERE s.Vrsta = 'ROBA' AND " + SdsPosla + " GROUP BY s.Grupa, s.UN, s.NHM) x GROUP BY x.Grupa";
+
+        /// <summary>v3.8.4 (B8): spisak robe (stigao / nedostaje), zatim svi primljeni SDS-ovi posla.</summary>
+        public const string SdsSpisak = "SELECT s.Grupa AS [Pravac], CASE WHEN s.Vrsta = 'SDS' THEN N'bezbednosni list' WHEN s.DokumentID IS NULL AND s.ImeFajla IS NULL THEN N'NEDOSTAJE' ELSE N'stigao' END AS [SDS]," +
+            " s.Proizvod AS [Roba / proizvod], s.UN, s.NHM, s.BrojKola AS [Broj kola], s.Klasa, s.GrupaPakovanja AS [Grupa pakovanja], s.Dobavljac AS [Dobavljač], s.DatumRevizije AS [Revizija], s.Verzija, s.Jezik," +
+            " s.Napomena, s.ImeFajla AS [Fajl], d.PutanjaFajla FROM planiranje.tmpSds s LEFT JOIN planiranje.tmpDokument d ON d.ID = s.DokumentID WHERE " + SdsPosla +
+            " ORDER BY s.Grupa, s.Vrsta, CASE WHEN s.DokumentID IS NULL AND s.ImeFajla IS NULL THEN 0 ELSE 1 END, s.UN, s.NHM";
+
+        /// <summary>v3.8.4 (B8): „1 od 2 – nedostaje“ / „2 od 2“; bez RID robe prazno.</summary>
+        public static string SdsStanje(int stiglo, int ukupno) => ukupno <= 0 ? "" : stiglo + " od " + ukupno + (stiglo < ukupno ? " – NEDOSTAJE " + (ukupno - stiglo) : "");
+
         /// <summary>v3.3.6 (O): napomena korisnika po pravcu – agent je nikad ne piše; korisnik je unosi na formi.</summary>
         public static readonly string[] KoloneNapomeneKorisnika = { "NapomenaKorisnika1", "NapomenaKorisnika2" };
         public const int NajduzaNapomenaKorisnika = 1000;

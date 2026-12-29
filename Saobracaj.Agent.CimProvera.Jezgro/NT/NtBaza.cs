@@ -23,6 +23,7 @@ namespace Saobracaj.Agent.CimProvera.NT
         public string OtisakJavljen;                                // tmpNTPosiljka.OtisakJavljen pre ovog upisa (OP_944; null = nije javljeno ili nema kolone)
         public List<NtDokument> Dokumenti = new List<NtDokument>();
         public string Jedinica;
+        public HashSet<string> RanijeRazlikeMase = new HashSet<string>();   // v3.8.4 (K10): razlike mase koje su postojale pre ovog maila – pošiljaocu se ne ponavljaju
     }
 
     /// <summary>Ponovno poređenje jedne pošiljke (--nt-arhiva --preracunaj).</summary>
@@ -47,6 +48,8 @@ namespace Saobracaj.Agent.CimProvera.NT
         private readonly Action<string> warn;
         private readonly NtPragovi pragovi;
         private bool Provera => izvor == "Provera";
+        /// <summary>v3.8.4 (C6): --nt-arhiva --proba – pravi bazen (Agent + Arhiva), svaka transakcija se poništava.</summary>
+        public bool Proba;
         /// <summary>Upis šalje INTERNO (agent; test T13). Kada ne šalje (arhiva, ponovno poređenje), OtisakJavljen prati OtisakCrvenih – stare razlike se ne javljaju.</summary>
         public bool Salje;
         /// <summary>Kolona tmpNTPosiljka.OtisakJavljen postoji (OP_944). Bez nje „Razlika“ radi po starom (novi dokumenti + promenjen otisak).</summary>
@@ -116,6 +119,7 @@ namespace Saobracaj.Agent.CimProvera.NT
             {
                 try
                 {
+                    var odvojene = IzdvojiDruguVoznju(t, g);
                     // Deo fajlova maila je već u jednoj pošiljci, a deo nije (UID 2548 „NT za HER-SAD 87 / HER-SAD 89“ nosi i 2 fajla pošiljke ABEU iz 2374):
                     // poznati fajlovi ostaju gde jesu, ostatak traži pošiljku po svojim ključevima; poznata pošiljka samo kada su poznati fajlovi većina.
                     int vecinska = 0;
@@ -144,12 +148,15 @@ namespace Saobracaj.Agent.CimProvera.NT
                     var lrnPre = new HashSet<string>(postojeci.Where(d => d.Vrsta == NtVrsta.NT && d.LRN != null).Select(d => d.LRN));
                     var mrnPre = postojeci.Any(d => d.Vrsta == NtVrsta.NT && !string.IsNullOrEmpty(d.MRN));
                     var drugde = UDrugimPosiljkama(t, g, r.PosiljkaID);
+                    if (postojeci.Count > 0)
+                        foreach (var x in NtKontrola.RazlikeMase(NtPoredjenje.Uporedi(postojeci.ToList(), pragovi).Redovi)) r.RanijeRazlikeMase.Add(NtKontrola.KljucRazlike(x));
                     foreach (var d in g)
                     {
                         if (Postoji(postojeci, d)) continue;
                         if (d.HashFajla != null && drugde.Contains(d.HashFajla + "#" + d.StranaOd)) continue;   // isti dokument nikad u dve pošiljke
                         d.ID = UpisiDokument(t, r.PosiljkaID, d);
                         postojeci.Add(d); r.NovihDokumenata++;
+                        if (Proba) warn("NT proba: nov dokument u pošiljci " + r.PosiljkaID + " – " + d.Vrsta + " " + d.ImeFajla + " " + d.MessageID);
                         if (d.Vrsta == NtVrsta.NT && d.LRN != null && !lrnPre.Contains(d.LRN) && !r.NoviNT.Any(x => x.LRN == d.LRN)) r.NoviNT.Add(d);
                     }
                     r.NoviMrn = !mrnPre && postojeci.Any(d => d.Vrsta == NtVrsta.NT && !string.IsNullOrEmpty(d.MRN));
@@ -158,6 +165,12 @@ namespace Saobracaj.Agent.CimProvera.NT
                     r.OtisakJavljen = Javljen(t, r.PosiljkaID);
                     r.Rezultat = Preracunaj(t, r.PosiljkaID, postojeci, r.NovihDokumenata > 0);
                     r.Jedinica = Skalar(t, "SELECT Jedinica FROM planiranje.tmpNTPosiljka WHERE ID = @p", "@p", r.PosiljkaID) as string;
+                    foreach (var p in odvojene.Where(x => x != r.PosiljkaID))
+                    {
+                        Preracunaj(t, p, Ucitaj(t, p), false);
+                        if (Proba) warn("NT proba: pošiljka " + p + " posle premeštanja – pozicija " + (Skalar(t, "SELECT Pozicija FROM planiranje.tmpNTPosiljka WHERE ID = @p", "@p", p) as string ?? "-") + ", dokumenata " + Ucitaj(t, p).Count);
+                    }
+                    if (Proba) { t.Rollback(); return r; }
                     t.Commit();
                     return r;
                 }
@@ -170,6 +183,44 @@ namespace Saobracaj.Agent.CimProvera.NT
         }
 
         // ---------- pronalaženje postojeće pošiljke ----------
+
+        /// <summary>
+        /// v3.8.4 (C6, N112 – UID 5135 / 5222 u pošiljci 429 i 5212 u 537): ponovo obrađen mail nosi poziciju 0246/612/0197/001, a njegovi dokumenti su ranije upisani u
+        /// pošiljku otvorenu za drugu poziciju (ključ POZ:0246/611/0240/001). Dokumenti tog maila prelaze u pošiljku svoje pozicije (postojeću ili novu), a stara se
+        /// preračunava – pozicija i jedinica su opet iz njenih mailova. Ručno pregledana ili ručno vezana pošiljka se ne dira. Vraća pošiljke iz kojih je premešteno.
+        /// </summary>
+        private List<int> IzdvojiDruguVoznju(SqlTransaction t, List<NtDokument> g)
+        {
+            var prazno = new List<int>();
+            var mail = g.Where(d => d.Vrsta == NtVrsta.Mail && !string.IsNullOrEmpty(d.Pozicija) && !string.IsNullOrEmpty(d.MessageID)).ToList();
+            var pz = PozicijaGrupe(g) as string;
+            if (pz == null || mail.Count == 0) return prazno;
+            var predznak = Provera ? "PROVERA|POZ:" : "POZ:";
+            var nadjeni = new List<(int dok, int pos, bool rucno)>();
+            foreach (var m in mail)
+                using (var c = Cmd(t, "SELECT d.ID, d.PosiljkaID, CASE WHEN p.Pregledano IS NOT NULL OR p.JobRucno = 1 THEN 1 ELSE 0 END FROM planiranje.tmpNTDokument d JOIN planiranje.tmpNTPosiljka p ON p.ID = d.PosiljkaID"
+                    + " WHERE " + Bazen + " AND LEFT(p.Kljuc, LEN(@pre)) = @pre AND p.Kljuc <> @pre + @pz AND d.MessageID = @m", new object[] { "@pre", predznak, "@pz", pz, "@m", m.MessageID }))
+                using (var rd = c.ExecuteReader())
+                    while (rd.Read()) nadjeni.Add((rd.GetInt32(0), rd.GetInt32(1), rd.GetInt32(2) == 1));
+            foreach (var p in nadjeni.Where(x => x.rucno).Select(x => x.pos).Distinct())
+                warn("NT: dokumenti maila sa pozicijom " + pz + " su u pošiljci " + p + " druge pozicije, ali je ona ručno pregledana ili vezana – nisu premešteni (N112)");
+            nadjeni = nadjeni.Where(x => !x.rucno).ToList();
+            if (nadjeni.Count == 0) return prazno;
+            var stare = nadjeni.Select(x => x.pos).Distinct().ToList();
+            var cilj = Lista(t, "SELECT ID FROM planiranje.tmpNTPosiljka p WHERE " + Bazen + " AND (p.Kljuc = @k OR p.Pozicija = @pz) AND p.ID NOT IN (" + string.Join(",", stare) + ") ORDER BY CASE WHEN p.Kljuc = @k THEN 0 ELSE 1 END, p.ID",
+                "@k", predznak + pz, "@pz", pz).FirstOrDefault();
+            if (cilj == 0) cilj = Convert.ToInt32(Skalar(t, "INSERT planiranje.tmpNTPosiljka (Kljuc, Izvor) OUTPUT INSERTED.ID VALUES (@k, @i)", "@k", predznak + pz, "@i", izvor));
+            foreach (var p in stare) Izvrsi(t, "DELETE FROM planiranje.tmpNTPoredjenje WHERE PosiljkaID = @p", "@p", p);   // redovi pokazuju na dokumente; pravi ih Preracunaj
+            Izvrsi(t, "UPDATE planiranje.tmpNTDokument SET PosiljkaID = @c, Izmenjeno = SYSDATETIME() WHERE ID IN (" + string.Join(",", nadjeni.Select(x => x.dok).Distinct()) + ")", "@c", cilj);
+            // stara pošiljka nosi poziciju pogrešno vezanog maila – vraća se pozicija iz njenog ključa, inače je NadjiPosiljku opet nađe po toj poziciji (UID 5212 → 537)
+            Izvrsi(t, "UPDATE planiranje.tmpNTPosiljka SET Pozicija = SUBSTRING(Kljuc, LEN(@pre) + 1, 100) WHERE ID IN (" + string.Join(",", stare) + ")", "@pre", predznak);
+            Premestene.Add(nadjeni.Select(x => x.dok).Distinct().Count() + " dok. iz " + string.Join(", ", stare) + " → " + cilj + " (" + pz + ")");
+            warn("NT: " + nadjeni.Select(x => x.dok).Distinct().Count() + " dokumenata pozicije " + pz + " premešteno iz pošiljke " + string.Join(", ", stare) + " u " + cilj + " (druga vožnja, N112)");
+            return stare;
+        }
+
+        /// <summary>v3.8.4 (C6): premeštanja ovog upisa (za izveštaj).</summary>
+        public readonly List<string> Premestene = new List<string>();
 
         /// <summary>Heš fajla → pošiljka (u bazenu) za fajlove grupe koji su već upisani; heš u više pošiljki – poslednja.</summary>
         private Dictionary<string, int> PoznatiHesevi(SqlTransaction t, List<NtDokument> g)

@@ -113,6 +113,7 @@ KP2;error;posiljalac;-;interno;API ili >= 0,90, inace INTERNO;-;da;-;-;
 KP3;error;posiljalac;upozorenje;interno;API ili >= 0,90, inace INTERNO;-;-;da;da;
 KP5;warning;posiljalac;-;interno;API ili >= 0,90, inace INTERNO;-;-;-;-;
 KP6;-;-;-;-;-;-;-;-;-;
+SDS-NEDOSTAJE;error;posiljalac;-;interno;r21 i r24 API ili >= 0,80, inace INTERNO;-;-;-;-;jedan red po UN + NHM, jednom po vozu; prazna neociscena kola ne (odluka 28.12.)
 REC1;recommendation;interno;-;interno;API ili >= 0,90, inace INTERNO;-;-;-;-;
 REC3;-;-;-;-;-;-;-;-;-;
 REC4;-;-;-;-;-;-;-;-;-;

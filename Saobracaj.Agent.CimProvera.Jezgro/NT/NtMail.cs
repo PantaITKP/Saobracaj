@@ -15,6 +15,8 @@ namespace Saobracaj.Agent.CimProvera.NT
         public string MessageID, Naslov, Posiljalac, Tekst;
         public DateTime? Primljeno;
         public NtDokument Mail;
+        /// <summary>v3.8.4 (K10): originalna poruka – odgovor pošiljaocu ide u istu nit.</summary>
+        public MimeMessage Poruka;
         public List<NtDokument> Dokumenti = new List<NtDokument>();
         public List<string> Prilozi = new List<string>();
         public List<NtDokument> Svi => new[] { Mail }.Concat(Dokumenti).ToList();
@@ -46,7 +48,7 @@ namespace Saobracaj.Agent.CimProvera.NT
         {
             var u = new NtMailUlaz
             {
-                UID = uid, MessageID = m.MessageId, Naslov = m.Subject ?? "", Posiljalac = m.From?.Mailboxes.FirstOrDefault()?.Address ?? "",
+                Poruka = m, UID = uid, MessageID = m.MessageId, Naslov = m.Subject ?? "", Posiljalac = m.From?.Mailboxes.FirstOrDefault()?.Address ?? "",
                 Primljeno = m.Date == DateTimeOffset.MinValue ? (DateTime?)null : m.Date.LocalDateTime, Tekst = m.TextBody ?? StripHtml(m.HtmlBody) ?? ""
             };
             var prilozi = new List<Tuple<string, byte[]>>();

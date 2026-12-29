@@ -220,6 +220,8 @@ namespace Saobracaj.Agent.CimProvera.Model
         [Interni] public int StranaLista { get; set; }
         /// <summary>Ako obrazac nije prepoznat ili poravnanje nije pouzdano: opis (rubrike se tada ne proveravaju – ručna provera).</summary>
         [Interni] public string NeprepoznatObrazac { get; set; } = "";
+        /// <summary>v3.8.4 (B3, 7284): redovi sa UN brojem sa spiska kola iz istog PDF-a – samo kada je list jedini u PDF-u; koristi se kada r21 nema UN broj.</summary>
+        [Interni] public string RidSpiska { get; set; } = "";
         /// <summary>Tekst zaglavlja strane (gornjih ~9 %): natpisi kao „Nem fuvarlevél / Kein Frachtbrief“ (G12).</summary>
         [Interni] public string Zaglavlje { get; set; } = "";
         /// <summary>Prosečna pouzdanost OCR-a strane lista (0 = tekst iz PDF-a). Ispod 0,75: nalazi o sadržaju su interne napomene (v2.8).</summary>
@@ -335,6 +337,8 @@ namespace Saobracaj.Agent.CimProvera.Model
         [Opis("Nazivi i šifre prevoznika upisani na spisku, kako pišu.")] public List<string> Prevoznici { get; set; } = new List<string>();
         [Opis("Da li je na spisku negde označen RID.")] public bool RidOznaka { get; set; }
         [Interni] public List<string> UnBrojevi { get; set; } = new List<string>();
+        /// <summary>v3.8.4 (B3, UID 4025 „Kocsijegyzék / Wagenliste“): različiti redovi spiska iz PDF-a sa UN brojem („80, UN 1824 Nátrium-hidroxid oldat, 8, II“).</summary>
+        [Interni] public string RidTekst { get; set; } = "";
         [Opis("Datum na spisku YYYY-MM-DD, ako postoji.")] public string Datum { get; set; } = "";
         /// <summary>Na spisku je upisana masa kola (bruto/neto/tara) – r25 tada može da uputi na spisak (R25-MASA).</summary>
         [Interni] public bool MasaUpisana { get; set; }
@@ -370,6 +374,8 @@ namespace Saobracaj.Agent.CimProvera.Model
         /// da bi kasniji izvor istih kola (CIT 23) na tom mestu mogao da upiše ispravan broj.
         /// </summary>
         [Interni] public List<KolaNaSpisku> IzostavljenaKola { get; set; } = new List<KolaNaSpisku>();
+        /// <summary>v3.8.4 (K15, „tih 17 kola treba prepisati“): brojevi kola (12 cifara) iz Excela ili teksta sa neispravnom kontrolnom cifrom – upisuju se kako piše, uz INTERNO.</summary>
+        [Interni] public HashSet<string> KakoPise { get; set; } = new HashSet<string>(StringComparer.Ordinal);
         /// <summary>v3.3.3 (B4, B5): spisak sa skena nije potpun (manje kola od poslednjeg RB / red zbira ≠ zbir kolona) – nalazi sa njega su samo INTERNO.</summary>
         [Interni] public bool Nepotpun { get; set; }
         [Interni] public string OpisNepotpunog { get; set; } = "";
@@ -491,6 +497,10 @@ namespace Saobracaj.Agent.CimProvera.Model
         /// Uputstvo za prevoz) – i kada je na obrascu CIM/CUV, a bez r62 i brojeva kola. Čuva se kao dokument (u bazi OSTALO), ne otvara posao.
         /// </summary>
         public const string Uputstvo = "uputstvo_za_prevoz";
+        /// <summary>v3.8.4 (A2, N113): zahtev za OM broj / odgovor na zahtev (IŽS, opasna roba) – po sadržaju; nikad CIT 23, u bazi OSTALO.</summary>
+        public const string ZahtevOm = "zahtev_om";
+        /// <summary>v3.8.4 (B1): bezbednosni list (Safety Data Sheet) – naslov i struktura od 16 odeljaka; u bazi OSTALO.</summary>
+        public const string Sds = "sds";
         public const string Ostalo = "ostalo";
 
         public static readonly string[] Sve =
@@ -535,6 +545,10 @@ namespace Saobracaj.Agent.CimProvera.Model
         [Interni] public string TekstStrane { get; set; } = "";
         /// <summary>v3.3.11 (A5): nedeljni plan šatla (Excel „WEEK PLAN … Week 50/2026“) – vozovi po danu.</summary>
         [Interni] public Prilozi.PlanNedelje Plan { get; set; }
+        /// <summary>v3.8.4 (A2): podaci obrasca za OM broj.</summary>
+        [Interni] public Prilozi.ObrazacOm Om { get; set; }
+        /// <summary>v3.8.4 (B2): podaci bezbednosnog lista.</summary>
+        [Interni] public Citanje.SdsPodaci Sds { get; set; }
         /// <summary>Za cit7: pročitan naknadni zahtev (v2.8.1).</summary>
         [Interni] public Cit7Zahtev Cit7 { get; set; }
     }

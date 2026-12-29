@@ -133,7 +133,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.AreEqual("Alat", rp.Konfiguracija(new PodesavanjaAlata { Online = false, Izvor = "Alat" }).IzvorUpisa);
             // brisanje (--ispocetka / dugme u alatu / ponovna obrada agenta): svaka naredba samo nad svojim izvorom, tmpSinonimi i tmpNHM se ne diraju
             var naredbe = RadniProstor.ObrisiSql.Split(';').Select(x => x.Trim()).Where(x => x.Length > 0).ToList();
-            Assert.AreEqual(8, naredbe.Count);
+            Assert.AreEqual(9, naredbe.Count);   // v3.8.4 (B): i tmpSds
             Assert.IsTrue(naredbe.All(x => x.EndsWith("WHERE Izvor = @izvor", StringComparison.Ordinal)), string.Join("\n", naredbe));
             Assert.IsFalse(RadniProstor.ObrisiSql.Contains("tmpSinonimi") || RadniProstor.ObrisiSql.Contains("tmpNHM"));
         }

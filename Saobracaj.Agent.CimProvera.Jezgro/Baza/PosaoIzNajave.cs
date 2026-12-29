@@ -35,6 +35,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
 
         internal static string VozIzReference(string referenca)
         {
+            // v3.8.4 (C2): oznaka DB Cargo Romania „56579 027“
+            if (Regex.IsMatch(referenca ?? "", @"^\s*\d{5} \d{3}\s*$")) return referenca.Trim();
             var b = Prilozi.ExcelCitac.BrojVozaIzReference(referenca) ?? "";
             return b.Length > 0 ? b : Prilozi.NedeljniPlanCitac.OznakaSatla(referenca);
         }
@@ -91,6 +93,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
             bool Srb(int? id, string drz) => id.HasValue ? drzava(id.Value) == "SRB" : Regex.IsMatch(drz ?? "", @"^\s*(RS|SRB|SRBIJA|SERBIA)\s*$", RegexOptions.IgnoreCase);
             var odSrb = od.HasValue && Srb(od, s.OdDrzava);
             var doSrb = doS.HasValue && Srb(doS, s.DoDrzava);
+            // v3.8.4 (C2): voz do granice – otpravna i granica (Stanica1), Stanicu2 i uputnu donosi tovarni list
+            if (s.SamoDoGranice && od.HasValue && !odSrb && !doS.HasValue && granica.HasValue) { o.Grupa = 1; o.Vrsta = "NEPOTPUN"; o.Stanica1 = granica; return o; }
             if (odSrb && doSrb) { o.Grupa = 1; o.Vrsta = "DOMACI"; o.Stanica2 = doS; }
             else if (odSrb) { o.Grupa = 2; o.Vrsta = "NEPOTPUN"; o.Stanica2 = od; o.Stanica3 = granica; }
             else if (doSrb) { o.Grupa = 1; o.Vrsta = "NEPOTPUN"; o.Stanica2 = doS; o.Stanica1 = granica; }
@@ -121,6 +125,12 @@ namespace Saobracaj.Agent.CimProvera.Baza
             {
                 bool relacijaPotvrdjena;   // code-review 3.3.10: posao bez kola (široki prozor) samo kada je i druga strana relacije poznata i ista
                 if (o.Vrsta == "TRANZIT") { if (cvor(k.Otpravna) != cvor(o.Otpravna) || cvor(k.Uputna) != cvor(o.Uputna)) return false; relacijaPotvrdjena = k.Otpravna.HasValue && k.Uputna.HasValue; }
+                // v3.8.4 (C2): voz do granice (Stanica2 nepoznata) – ista oznaka voza i ista otpravna = isti posao
+                else if (s.SamoDoGranice)
+                {
+                    if (s.Voz.Length == 0 || !IstiVoz(s.Voz, k.Voz) || k.Otpravna.HasValue && cvor(k.Otpravna) != cvor(o.Otpravna)) return false;
+                    relacijaPotvrdjena = true;
+                }
                 else
                 {
                     if (!o.Stanica2.HasValue || cvor(k.Stanica2) != cvor(o.Stanica2)) return false;
@@ -136,7 +146,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
             if (kand.Count == 0) return (null, "", false);
             // v3.6.0 (A16 N45 – UID 4154 najava exSDEE17 „? → Subotica“ vezana za 5813): najava sa jednim mestom (druga strana nepoznata) se ne vezuje po relaciji –
             // samo ista nit maila ili isti broj voza; inače kandidati u INTERNO
-            if (o.Vrsta != "TRANZIT" && !(o.Grupa == 2 ? o.Uputna : o.Otpravna).HasValue)
+            if (o.Vrsta != "TRANZIT" && !s.SamoDoGranice && !(o.Grupa == 2 ? o.Uputna : o.Otpravna).HasValue)
             {
                 var jaki = kand.Where(k => k.Prepiska || (s.Voz.Length > 0 && k.Voz.Length > 0 && IstiVoz(s.Voz, k.Voz))).ToList();
                 if (jaki.Count == 0) return (null, "najava ima samo jedno mesto (druga strana nepoznata) – ne vezuje se po relaciji; kandidati: " + string.Join(", ", kand.Select(k => k.Id)) + " (v3.6.0 N45)", false);
@@ -268,7 +278,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
                         ishod.Interno.Add("Najava „" + System.IO.Path.GetFileName(d.Fajl ?? "") + "“: vreme predaje nije u sadržaju – uzeto iz imena fajla (" + sf.Predaja.Value.ToString("dd.MM.yyyy HH:mm", System.Globalization.CultureInfo.InvariantCulture) + "); proveriti (v3.5.0 A4.1).");
                     }
                 }
-                if (!s.Otkaz && NajavaPosla.JeOtkaz(System.IO.Path.GetFileName(d.Fajl ?? "") + " " + m.Naslov)) s.Otkaz = true;
+                if (!s.Otkaz && !s.VrstaIzPredmeta && NajavaPosla.JeOtkaz(System.IO.Path.GetFileName(d.Fajl ?? "") + " " + m.Naslov)) s.Otkaz = true;
+                SatIzImenaFajla(s, d.Fajl, ishod);
                 ProveriGodinuPredaje(s, d.Fajl, m.Primljeno, ishod);
                 stavke.Add((s, d.Fajl));
             }
@@ -305,7 +316,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 if (!ObrazacNajave(tekst)) continue;
                 var s = NajavaPosla.IzTeksta(tekst, System.IO.Path.GetFileName(d.Fajl ?? ""));
                 if (!s.ImaRelaciju) continue;
-                if (!s.Otkaz && NajavaPosla.JeOtkaz(System.IO.Path.GetFileName(d.Fajl ?? "") + " " + m.Naslov)) s.Otkaz = true;
+                if (!s.Otkaz && !s.VrstaIzPredmeta && NajavaPosla.JeOtkaz(System.IO.Path.GetFileName(d.Fajl ?? "") + " " + m.Naslov)) s.Otkaz = true;
+                SatIzImenaFajla(s, d.Fajl, ishod);
                 ProveriGodinuPredaje(s, d.Fajl, m.Primljeno, ishod);
                 stavke.Add((s, d.Fajl));
             }
@@ -326,7 +338,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 if (!s.BrojKola.HasValue) s.BrojKola = NajavaPosla.KolaIzTeksta(telo);   // v3.8.2 (B6, N73): „36x 2axle HB wagons“
                 if (!s.Predaja.HasValue && Regex.Match(m.Naslov + " " + telo, @"\b(\d{1,2})\.(\d{1,2})\.(\d{4})") is Match dm && dm.Success)
                     try { s.Predaja = new DateTime(int.Parse(dm.Groups[3].Value), int.Parse(dm.Groups[2].Value), int.Parse(dm.Groups[1].Value)); s.PredajaBezSata = true; } catch { }
-                s.Otkaz = NajavaPosla.JeOtkaz(m.Naslov);
+                if (!s.VrstaIzPredmeta) s.Otkaz = NajavaPosla.JeOtkaz(m.Naslov);
+                ProveriGodinuPredaje(s, null, m.Primljeno, ishod);
                 stavke.Add((s, null));
             }
             // v3.5.0 (A4.1, N25 – UID 3880 „NAJAVA - KP Polesella - Sremska Mitrovica 20.12.2026. 23.00.doc“ nije pročitan → „nema stanice (? → ?)“): prilog
@@ -347,10 +360,10 @@ namespace Saobracaj.Agent.CimProvera.Baza
             // v3.3.11 (A5): voz iz plana koji ne otvara posao (odlazak, prošao) – samo izmena postojećeg posla istog voza, inače INTERNO
             foreach (var (s, fajl, zasto) in planSamoIzmena)
                 try { UpisiNajavu(m, s, fajl, fajl != null ? dokId(fajl) : null, ishod, samoIzmena: zasto); }
-                catch (Exception ex) when (!(ex is System.Data.SqlClient.SqlException)) { ishod.Interno.Add("Plan „" + s.Izvor + "“ nije obrađen: " + ex.Message); }
+                catch (Exception ex) when (!(ex is System.Data.SqlClient.SqlException)) { ZabeleziIzuzetak(ex); ishod.Interno.Add("Plan „" + s.Izvor + "“ nije obrađen: " + ex.Message); }
             foreach (var (s, fajl) in stavke)
                 try { UpisiNajavu(m, s, fajl, fajl != null ? dokId(fajl) : s.NeprocitanPrilog != null ? dokId(s.NeprocitanPrilog) : null, ishod); }
-                catch (Exception ex) when (!(ex is System.Data.SqlClient.SqlException)) { ishod.Interno.Add("Najava „" + (s.Izvor.Length > 0 ? s.Izvor : "mail") + "“ nije upisana: " + ex.Message); }
+                catch (Exception ex) when (!(ex is System.Data.SqlClient.SqlException)) { ZabeleziIzuzetak(ex); ishod.Interno.Add("Najava „" + (s.Izvor.Length > 0 ? s.Izvor : "mail") + "“ nije upisana: " + ex.Message); }
         }
 
         /// <summary>
@@ -359,10 +372,30 @@ namespace Saobracaj.Agent.CimProvera.Baza
         /// </summary>
         private static void ProveriGodinuPredaje(StavkaNajave s, string fajl, DateTime primljeno, IshodUpisa ishod)
         {
+            // v3.8.4 (C2, UID 5370 „ETA Vrsac: 29.12.2029“): očigledno pogrešna godina → tekuća, uz INTERNO
+            if (s.Predaja.HasValue && NajavaPosla.IspravljenaGodina(s.Predaja.Value, primljeno) is DateTime ispr)
+            {
+                ishod.Interno.Add("Najava" + (string.IsNullOrEmpty(fajl) ? " iz teksta maila" : " „" + System.IO.Path.GetFileName(fajl) + "“") + ": godina predaje " + s.Predaja.Value.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture)
+                                  + " je očigledno pogrešna – uzeto " + ispr.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture) + "; proveriti (v3.8.4 C2).");
+                s.Predaja = ispr;
+            }
             if (!PredajaPreMaila(s.Predaja, primljeno)) return;
             ishod.Interno.Add("Najava „" + System.IO.Path.GetFileName(fajl ?? "") + "“: predviđena predaja " + s.Predaja.Value.ToString("dd.MM.yyyy HH:mm", CultureInfo.InvariantCulture)
                               + " je pre datuma maila – nije upisana; proveriti godinu.");
             s.Predaja = null; s.PredajaBezSata = false;
+        }
+
+        /// <summary>
+        /// v3.8.4 (C1, UID 5310: ime „… 16.00.xlsx“, u obrascu ostalo „28.12.2026. 10:00“): kod izmene najave važi sat iz imena fajla – pošiljalac menja ime, a obrazac
+        /// ostane stari; obe vrednosti idu u INTERNO. Bez sata u obrascu – sat iz imena se dopisuje.
+        /// </summary>
+        private static void SatIzImenaFajla(StavkaNajave s, string fajl, IshodUpisa ishod)
+        {
+            if (s.Otkaz || !s.Predaja.HasValue || !(NajavaPosla.SatIzImena(fajl) is TimeSpan sat)) return;
+            if (!s.PredajaBezSata && (!s.Izmena || s.Predaja.Value.TimeOfDay == sat)) return;
+            ishod.Interno.Add("Najava „" + System.IO.Path.GetFileName(fajl) + "“: sat predaje iz imena fajla " + sat.ToString(@"hh\:mm") + (s.PredajaBezSata ? " (u obrascu nema sata)" : ", u obrascu " + s.Predaja.Value.ToString("HH:mm", CultureInfo.InvariantCulture))
+                              + " – uzet sat iz imena fajla; proveriti (v3.8.4 C1).");
+            s.Predaja = s.Predaja.Value.Date + sat; s.PredajaBezSata = false;
         }
 
         /// <summary>v3.5.0 (R-L569): predviđena predaja više od 60 dana pre datuma maila (pogrešna godina u obrascu).</summary>
@@ -411,6 +444,28 @@ namespace Saobracaj.Agent.CimProvera.Baza
             var (mesta, odr) = NajavaPosla.MestaIzTeksta(telo, naslov);
             if (mesta.Count == 0) return;
             var r = mesta.Select(x => (ime: x, id: StanicaNajave(x, ""))).Select(x => (x.ime, x.id, srb: x.id.HasValue && pk.DrzavaStanice(x.id.Value) == "SRB")).ToList();
+            // v3.8.4 (C2, UID 5370 „56579 027 empty train Slatina-Stamora Moravita … ETA Vrsac“): relacija stranog prevoznika do granice – otpravna i naša granica
+            var (vozR, odR, doR) = NajavaPosla.VozIRelacija(telo);
+            if (vozR.Length > 0)
+            {
+                if (s.Voz.Length == 0) s.Voz = vozR;
+                // „Slatina“ postoji i u Srbiji (Borska, Ibarska) i u Rumuniji (1350 „Slatina RO“): državu daje strani kraj iste relacije (Stamora Moravita, RO)
+                var idDo = StanicaNajave(doR, ""); var drzDo = idDo.HasValue ? pk.DrzavaStanice(idDo.Value) ?? "" : "";
+                if (drzDo == "SRB") drzDo = "";
+                var idOd = StanicaNajave(odR, drzDo);
+                var srbija = r.Where(x => x.srb && !string.Equals(x.ime, odR, StringComparison.OrdinalIgnoreCase)).ToList();
+                // „Vrsac“ (93) je stanica na granici, a prelaz je „Vršac gr.“ (94)
+                bool Prelaz(string ime, int id) => pk.JeGranicna(id) || pk.Stanica(ime, granicna: true, samoDrzave: new[] { "SRB" }).Id is int pg && pk.JeGranicna(pg);
+                var nasa = srbija.Where(x => Prelaz(x.ime, x.id.Value)).ToList();
+                if (idOd.HasValue && pk.DrzavaStanice(idOd.Value) != "SRB" && drzDo.Length > 0 && nasa.Count == 1 && srbija.Count == 1)
+                {
+                    s.Od = odR; s.OdDrzava = drzDo; s.Put = nasa[0].ime; s.SamoDoGranice = true;
+                    ishod.Napomene.Add("najava iz teksta maila: voz " + vozR + " " + odR + " – " + doR + " → otpravna " + odR + ", granica " + nasa[0].ime + "; odredište nije navedeno (v3.8.4 C2)");
+                    return;
+                }
+                ishod.Napomene.Add("najava iz teksta maila: relacija „" + odR + " – " + doR + "“ nije prepoznata (otpravna " + (idOd?.ToString(CultureInfo.InvariantCulture) ?? "?") + ", kraj " + (idDo?.ToString(CultureInfo.InvariantCulture) ?? "?")
+                                   + " " + drzDo + ", granica u Srbiji: " + string.Join(", ", srbija.Select(x => x.ime + (pk.JeGranicna(x.id.Value) ? " (gr.)" : ""))) + ") – v3.8.4 C2");
+            }
             var doS = odr.Length > 0 ? r.FirstOrDefault(x => x.srb && string.Equals(x.ime, odr, StringComparison.OrdinalIgnoreCase)) : default;
             if (doS.ime == null) doS = r.LastOrDefault(x => x.srb);
             if (doS.ime == null) return;
@@ -456,6 +511,13 @@ namespace Saobracaj.Agent.CimProvera.Baza
             var prethodni = m.Prethodni.Where(x => !string.IsNullOrWhiteSpace(x)).Take(30).ToList();
             var kandidati = KandidatiNajave(datum, prethodni, g);
             var (id, opis, izNajave) = IzaberiPosaoNajave(o, s, datum, kandidati, GlavnaStanica, m.Primljeno);
+            // v3.8.4 (K2, C1 – 6716, UID 5310): izmena ili ponovljen otkaz voza koji je već otkazan ne menja posao i ne otvara nov; nova najava otvara nov posao
+            if (id == null && opis.Length == 0 && (s.Izmena || s.Otkaz)
+                && IzaberiPosaoNajave(o, s, datum, KandidatiNajave(datum, prethodni, g, otkazani: true), GlavnaStanica, m.Primljeno).id is int idOtk)
+            {
+                ishod.Interno.Add((s.Otkaz ? "Ponovljen otkaz" : "Izmena najave") + " „" + izvor + "“ (" + s.Opis() + ") odgovara poslu " + idOtk + ", koji je OTKAZANO – posao nije menjan; ako voz ipak ide, potrebna je nova najava (v3.8.4 K2).");
+                return;
+            }
             if (id == null && opis.Length > 0)
             {
                 ishod.Interno.Add("Najava „" + izvor + "“ (" + s.Opis() + ") – " + opis + "; posao nije otvoren ni menjan – proveriti ručno.");
@@ -551,7 +613,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
             p.V["VrstaPosla"] = o.Vrsta;
             p.V["StanjeGrupe" + g] = StanjeNajavljeno;
             p.V["StanjeGrupe" + (3 - g)] = o.Vrsta == "NEPOTPUN" ? "CEKA" : "NIJE_POTREBNA";
-            p.V["KljucPosiljke"] = PodaciPosla.Skrati("najava:" + (o.Stanica2 ?? o.Stanica3) + "|" + o.Otpravna + "|" + o.Uputna + "|" + datum.ToString("yyyyMMdd", CultureInfo.InvariantCulture) + (s.Voz.Length > 0 ? "|" + s.Voz : ""), 195);
+            p.V["KljucPosiljke"] = PodaciPosla.Skrati("najava:" + (o.Stanica2 ?? o.Stanica3 ?? o.Stanica1) + "|" + o.Otpravna + "|" + o.Uputna + "|" + datum.ToString("yyyyMMdd", CultureInfo.InvariantCulture) + (s.Voz.Length > 0 ? "|" + s.Voz : ""), 195);
             p.Napomene.Add(NapomenaIzNajave + " (UID " + m.Uid + ", " + m.Posiljalac + ", " + m.Primljeno.ToString("dd.MM.yyyy HH:mm", CultureInfo.InvariantCulture) + ", " + izvor + ")"
                            + (s.Primalac.Length > 0 ? "; primalac: " + s.Primalac : "") + (s.OdgovorSledeceg.Length > 0 ? "; odgovor sledećeg prevoznika: " + s.OdgovorSledeceg : ""));
             var novi = UpisiPosao(p, null, dokId, m, "NOVI_POSAO", ishod);
@@ -566,7 +628,12 @@ namespace Saobracaj.Agent.CimProvera.Baza
             ishod.Napomene.Add("posao " + novi + " otvoren iz najave (" + s.Opis() + ")");
         }
 
-        private List<KandidatNajave> KandidatiNajave(DateTime datum, List<string> prethodni, int grupa)
+        /// <summary>v3.8.4 (C2): datum najave iz ključa posla („najava:93||93|20261229|…“) – posao iz teksta maila bez priloga nema dokument ni ETA.</summary>
+        internal static DateTime? DatumIzKljuca(string kljuc) =>
+            Regex.Match(kljuc ?? "", @"^najava:[^|]*\|[^|]*\|[^|]*\|(\d{8})(?!\d)") is Match dk && dk.Success
+            && DateTime.TryParseExact(dk.Groups[1].Value, "yyyyMMdd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : (DateTime?)null;
+
+        private List<KandidatNajave> KandidatiNajave(DateTime datum, List<string> prethodni, int grupa, bool otkazani = false)
         {
             var rez = new List<KandidatNajave>();
             var sql = @"SELECT j.ID, j.Stanica2ID, j.OtpravnaID, j.UputnaID, j.Referenca, j.Napomena, j.KljucPosiljke, j.StanjeGrupe1, j.StanjeGrupe2, j.ETA1, j.ETA2, j.BrojKola1, j.BrojKola2, j.Kreirano,
@@ -588,16 +655,17 @@ WHERE ISNULL(j.StanjeGrupe1, '') <> '" + StanjePripojen + "' AND ISNULL(j.Stanje
                             DateTime? D(string k) => r[k] is DateTime x ? x : (DateTime?)null;
                             string S(string k) => r[k] as string ?? "";
                             var stanje = S("StanjeGrupe" + grupa);
+                            if (Otkazan(S("StanjeGrupe1"), S("StanjeGrupe2")) != otkazani) continue;   // v3.8.4 (K2)
                             var rucni = RucnoUnet(S("Napomena")) || RucniKljuc(r["KljucPosiljke"]);
                             var izNaj = S("Napomena").Contains(NapomenaIzNajave) || rucni && (stanje == StanjeNajavljeno || stanje == StanjeOtkazano);
                             // posao iz dokumenta: grupa najave je stigla (dokument istog smera); posao iz najave: NAJAVLJENO ili OTKAZANO
-                            if (!izNaj && stanje != "STIGLA") continue;
+                            if (!izNaj && stanje != "STIGLA" && !otkazani) continue;
                             rez.Add(new KandidatNajave
                             {
                                 Id = (int)r["ID"], BezKola = (I("BrojKola" + grupa) ?? 0) == 0, Stanica2 = I("Stanica2ID"), Otpravna = I("OtpravnaID"), Uputna = I("UputnaID"), Stanje = stanje, IzNajave = izNaj,
                                 Voz = VozIzReference(S("Referenca")), Prepiska = Convert.ToInt32(r["Nit"]) == 1,
                                 // v3.8.2 (B15, N81 – UID 5022): datum po dokumentima grupe najave (odlazak = grupa 2), ne po bilo kom dokumentu posla
-                                Datum = (izNaj ? D("ETA" + grupa) : null) ?? D("PrimG") ?? D("Prim") ?? D("ETA" + grupa) ?? (rucni ? D("Kreirano") : null),
+                                Datum = (izNaj ? D("ETA" + grupa) : null) ?? D("PrimG") ?? D("Prim") ?? D("ETA" + grupa) ?? (rucni ? D("Kreirano") : DatumIzKljuca(S("KljucPosiljke"))),
                                 DanaOd = rucni && !D("ETA" + grupa).HasValue ? RucniPosaoDana : 3,
                             });
                         }
@@ -651,7 +719,7 @@ WHERE ISNULL(j.StanjeGrupe1, '') <> '" + StanjePripojen + "' AND ISNULL(j.Stanje
             var rez = new List<(int, int?)>();
             if (prethodni.Count == 0) return rez;
             var sql = "SELECT DISTINCT j.ID, j.Stanica2ID FROM planiranje.tmpJobs j JOIN planiranje.tmpDokument d ON d.JobID = j.ID WHERE d.MessageID IN (" + string.Join(", ", prethodni.Select((x, i) => "@m" + i)) + ")"
-                      + " AND ISNULL(j.StanjeGrupe1, '') <> '" + StanjePripojen + "' AND ISNULL(j.StanjeGrupe2, '') <> '" + StanjePripojen + "'" + Iz("j")
+                      + " AND ISNULL(j.StanjeGrupe1, '') <> '" + StanjePripojen + "' AND ISNULL(j.StanjeGrupe2, '') <> '" + StanjePripojen + "' AND NOT (" + UslovOtkazan("j") + ")" + Iz("j")
                       // code-review 3.6.0: samo dokumenti istog obrta (najviše ObrtDrugiDana dana pre najave) – nedeljna nit šatla ne blokira najavu sledećeg obrta
                       + " AND d.Primljeno >= DATEADD(day, -" + ObrtDrugiDana + ", @prim)";
             var arg = new List<object> { "@prim", primljeno };
@@ -700,7 +768,7 @@ WHERE ISNULL(j.StanjeGrupe1, '') <> '" + StanjePripojen + "' AND ISNULL(j.Stanje
   (SELECT MAX(d.Primljeno) FROM planiranje.tmpTeretnica t JOIN planiranje.tmpDokument d ON d.ID = t.DokumentID WHERE t.JobID = j.ID AND t.Grupa = 2) AS P2,
   (SELECT MAX(d.Primljeno) FROM planiranje.tmpDokument d WHERE d.JobID = j.ID) AS Prim
 FROM planiranje.tmpJobs j
-WHERE ISNULL(j.StanjeGrupe1, '') <> '" + StanjePripojen + "' AND ISNULL(j.StanjeGrupe2, '') <> '" + StanjePripojen + "' AND NOT " + UslovCekaDokumentaciju("ISNULL(j.Napomena, N'')") + Iz("j") +
+WHERE ISNULL(j.StanjeGrupe1, '') <> '" + StanjePripojen + "' AND ISNULL(j.StanjeGrupe2, '') <> '" + StanjePripojen + "' AND NOT (" + UslovOtkazan("j") + ") AND NOT " + UslovCekaDokumentaciju("ISNULL(j.Napomena, N'')") + Iz("j") +
                 " AND EXISTS (SELECT 1 FROM planiranje.tmpDokument d WHERE d.JobID = j.ID AND d.Primljeno >= DATEADD(day, -10, @dt) AND d.Primljeno <= DATEADD(day, 10, @dt))";
             using (var cmd = Komanda(sql, "@dt", datum))
                 Sql(() =>
@@ -727,6 +795,13 @@ WHERE ISNULL(j.StanjeGrupe1, '') <> '" + StanjePripojen + "' AND ISNULL(j.Stanje
         private void IzmeniPosaoNajave(int id, bool izNajave, OdlukaNajave o, StavkaNajave s, string izvor, string opis, int? dokId, MailZaUpis m, IshodUpisa ishod)
         {
             var g = o.Grupa;
+            // v3.8.4 (K2): otkaz menja samo stanje – i kada je posao već dobio list ili spisak
+            if (s.Otkaz)
+            {
+                MailUIstoriju(id, m, dokId, "DOGADJAJ");
+                OtkaziGrupu(id, g, izvor, s.Opis(), dokId, m, ishod);
+                return;
+            }
             var st = Red("SELECT * FROM planiranje.tmpJobs WHERE ID = @id", "@id", id);
             var rucno = new HashSet<string>(Kolona("SELECT Kolona FROM planiranje.tmpJobsPolje WHERE JobID = @id AND TeretnicaID IS NULL AND RucnoIzmenjeno = 1", "@id", id), StringComparer.OrdinalIgnoreCase);
             var nove = new List<(string k, object v)>();
@@ -742,6 +817,24 @@ WHERE ISNULL(j.StanjeGrupe1, '') <> '" + StanjePripojen + "' AND ISNULL(j.Stanje
             if (g == 2 && o.Uputna.HasValue) nove.Add(("UputnaID", o.Uputna.Value));
             if (g == 1 && o.Otpravna.HasValue) nove.Add(("OtpravnaID", o.Otpravna.Value));
             var izmene = new List<string>();
+            // v3.8.4 (C1): „PROMJENA PODATAKA“ prenosi i granicu (put i stanica primopredaje) na aktivan posao; posao prebačen u najavu – samo INTERNO
+            var uNajavi = st.TryGetValue("NajavaID1", out var n1) && n1 is int || st.TryGetValue("NajavaID2", out var n2) && n2 is int;
+            var kolGranice = g == 2 ? "Stanica3ID" : "Stanica1ID"; var novaGranica = g == 2 ? o.Stanica3 : o.Stanica1;
+            if (s.Izmena && novaGranica.HasValue && o.Vrsta == "NEPOTPUN" && !rucno.Contains(kolGranice))
+            {
+                var stara = st.TryGetValue(kolGranice, out var gv0) && gv0 is int gi ? gi : (int?)null;
+                if (GlavnaStanica(stara) != GlavnaStanica(novaGranica))
+                {
+                    if (uNajavi) ishod.Interno.Add("Izmena najave „" + izvor + "“: granica posla " + id + " je " + VrednostZaRazliku(kolGranice, stara) + ", a u izmeni " + VrednostZaRazliku(kolGranice, novaGranica.Value) + " – posao je u najavi i nije menjan (v3.8.4 C1).");
+                    else
+                    {
+                        Izvrsi("UPDATE planiranje.tmpJobs SET " + kolGranice + " = @v, Izmenio = @izm, Izmenjeno = SYSDATETIME() WHERE ID = @j", "@v", novaGranica.Value, "@izm", Korisnik, "@j", id);
+                        Istorija(id, null, kolGranice, stara.HasValue ? Tekst(stara) : null, Tekst(novaGranica.Value), dokId, "DOGADJAJ", PodaciPosla.Skrati("NAJAVA_IZMENA granica (" + izvor + ", UID " + m.Uid + ")", 400));
+                        UpisiPoreklo(id, null, new PoljePorekla { Kolona = kolGranice, Vrednost = novaGranica.Value, Tekst = "izmena najave " + izvor, Rubrika = "najava", Pouzdanost = PouzdanostNajave, Fajl = izvor }, dokId);
+                        izmene.Add(kolGranice + " " + (stara.HasValue ? VrednostZaRazliku(kolGranice, stara) : "prazno") + " → " + VrednostZaRazliku(kolGranice, novaGranica.Value));
+                    }
+                }
+            }
             foreach (var (k, v) in nove)
             {
                 if (rucno.Contains(k)) continue;
@@ -751,7 +844,7 @@ WHERE ISNULL(j.StanjeGrupe1, '') <> '" + StanjePripojen + "' AND ISNULL(j.Stanje
                 if (!prazno && v is decimal dv && staro is decimal ds && dv == ds) continue;
                 // posao iz dokumenta: najava samo popunjava prazno (ETA, dužina) – dokument ima prednost
                 // v3.6.0 (A16 N34, „Najava kašnjenja“ u niti posla 4052): kasnija predaja iz nove najave menja ETA posla iz dokumenta (ETA ne dolazi iz lista)
-                var kasnijaEta = k.StartsWith("ETA") && staro is DateTime se && v is DateTime ne && ne > se;
+                var kasnijaEta = k.StartsWith("ETA") && staro is DateTime se && v is DateTime ne && (ne > se || s.Izmena && ne != se);   // v3.8.4 (C1): izmena najave i na ranije vreme
                 if (!izNajave && !prazno && !kasnijaEta) continue;
                 if (!izNajave && !(k.StartsWith("ETA") || k.StartsWith("Duzina"))) continue;
                 Izvrsi("UPDATE planiranje.tmpJobs SET " + k + " = @v, Izmenio = @izm, Izmenjeno = SYSDATETIME() WHERE ID = @j", "@v", v, "@izm", Korisnik, "@j", id);
@@ -761,18 +854,53 @@ WHERE ISNULL(j.StanjeGrupe1, '') <> '" + StanjePripojen + "' AND ISNULL(j.Stanje
                 if (!prazno) izmene.Add(k + " " + VrednostZaRazliku(k, staro) + " → " + VrednostZaRazliku(k, v));
             }
             MailUIstoriju(id, m, dokId, "DOGADJAJ");
-            if (s.Otkaz && izNajave && Tekst(st.TryGetValue("StanjeGrupe" + g, out var sg) ? sg : null) == StanjeNajavljeno)
-            {
-                Izvrsi("UPDATE planiranje.tmpJobs SET StanjeGrupe" + g + " = @s, Napomena = LEFT(ISNULL(Napomena, N'') + @n, " + duz.Max("tmpJobs", "Napomena") + "), Izmenio = @izm, Izmenjeno = SYSDATETIME() WHERE ID = @j",
-                    "@s", StanjeOtkazano, "@n", "; OTKAZANO " + m.Primljeno.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture) + " (" + izvor + ")", "@izm", Korisnik, "@j", id);
-                Istorija(id, null, "StanjeGrupe" + g, StanjeNajavljeno, StanjeOtkazano, dokId, "DOGADJAJ", PodaciPosla.Skrati("NAJAVA_IZMENA otkaz najave (" + izvor + ", UID " + m.Uid + ")", 400));
-                ishod.Interno.Add("Posao " + id + " iz najave – OTKAZANO (" + izvor + ", " + s.Opis() + "); posao nije obrisan.");
-                return;
-            }
-            if (s.Otkaz) { ishod.Interno.Add("Otkaz najave „" + izvor + "“ za posao " + id + " (" + opis + ") – posao nije menjan; proveriti."); return; }
             if (izmene.Count > 0)
                 ishod.Interno.Add("Posao " + id + " – izmena najave (" + izvor + "): " + string.Join("; ", izmene) + ".");
             ishod.Napomene.Add("najava „" + izvor + "“ → posao " + id + " (" + opis + (izmene.Count > 0 ? ", " + izmene.Count + " izmena" : "") + ")");
+        }
+
+        /// <summary>
+        /// v3.8.4 (K2): grupa posla → OTKAZANO, bez obzira da li je posao iz najave ili je već dobio list / spisak. Posao se ne briše. Posao prebačen u najavu
+        /// (NajavaID) se ne menja – samo INTERNO.
+        /// </summary>
+        private void OtkaziGrupu(int id, int g, string izvor, string opis, int? dokId, MailZaUpis m, IshodUpisa ishod)
+        {
+            var st = Red("SELECT StanjeGrupe1, StanjeGrupe2, NajavaID1, NajavaID2 FROM planiranje.tmpJobs WHERE ID = @id", "@id", id);
+            if (st == null || st.Count == 0) return;
+            var bilo = Tekst(st["StanjeGrupe" + g]);
+            if (bilo == StanjeOtkazano) { ishod.Napomene.Add("posao " + id + " je već OTKAZANO (" + izvor + ")"); return; }
+            if (st["NajavaID1"] is int || st["NajavaID2"] is int)
+            {
+                ishod.Interno.Add("Voz posla " + id + " je OTKAZAN (" + izvor + ", " + opis + "), a posao je već prebačen u najavu – posao nije menjan; otkazati ručno (v3.8.4 K2).");
+                return;
+            }
+            Izvrsi("UPDATE planiranje.tmpJobs SET StanjeGrupe" + g + " = @s, Napomena = LEFT(ISNULL(Napomena, N'') + @n, " + duz.Max("tmpJobs", "Napomena") + "), Izmenio = @izm, Izmenjeno = SYSDATETIME() WHERE ID = @j",
+                "@s", StanjeOtkazano, "@n", "; OTKAZANO " + m.Primljeno.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture) + " (" + izvor + ")", "@izm", Korisnik, "@j", id);
+            Istorija(id, null, "StanjeGrupe" + g, bilo, StanjeOtkazano, dokId, "DOGADJAJ", PodaciPosla.Skrati("NAJAVA_IZMENA otkaz najave (" + izvor + ", UID " + m.Uid + ")", 400));
+            ishod.Interno.Add("Posao " + id + " – OTKAZANO (" + izvor + ", " + opis + (bilo == "STIGLA" ? "; posao je već imao dokumente" : "") + "); posao nije obrisan i agent ga više ne menja.");
+        }
+
+        /// <summary>
+        /// v3.8.4 (K2): otkaz iz teksta maila („HER-SAD 87 train – actually is cancelled“). Stanje se menja samo kada rečenica ili naslov navodi oznaku voza tog posla
+        /// i kada se zna koja je grupa otkazana; inače INTERNO.
+        /// </summary>
+        private void OtkazIzTeksta(int id, string recenica, int? dokId, MailZaUpis m, IshodUpisa ishod)
+        {
+            var st = Red("SELECT Referenca, StanjeGrupe1, StanjeGrupe2 FROM planiranje.tmpJobs WHERE ID = @id", "@id", id);
+            if (st == null || st.Count == 0) return;
+            var g = GrupaOtkaza(recenica, m.Naslov, Tekst(st["Referenca"]), Tekst(st["StanjeGrupe1"]), Tekst(st["StanjeGrupe2"]));
+            if (g.HasValue) OtkaziGrupu(id, g.Value, "tekst maila", PodaciPosla.Skrati((recenica ?? "").Trim(), 120), dokId, m, ishod);
+            else ishod.Interno.Add("Mail javlja otkaz voza („" + PodaciPosla.Skrati((recenica ?? "").Trim(), 120) + "“) – posao " + id + " nije menjan jer voz ili pravac nisu sigurni; proveriti (v3.8.4 K2).");
+        }
+
+        /// <summary>v3.8.4 (K2): grupa koju otkazuje rečenica – oznaka voza posla mora biti u rečenici ili naslovu, a samo jedna grupa sme da bude u toku. Čista funkcija.</summary>
+        internal static int? GrupaOtkaza(string recenica, string naslov, string referenca, string stanje1, string stanje2)
+        {
+            string N(string x) => Regex.Replace((x ?? "").ToUpperInvariant(), @"[^A-Z0-9]", "");
+            var r = N(referenca);
+            if (r.Length < 4 || !N(recenica).Contains(r) && !N(naslov).Contains(r)) return null;
+            bool Uto(string x) => x == "STIGLA" || x == StanjeNajavljeno;
+            return Uto(stanje1) == Uto(stanje2) ? (int?)null : Uto(stanje1) ? 1 : 2;
         }
 
         /// <summary>
@@ -836,6 +964,11 @@ WHERE ISNULL(j.StanjeGrupe1, '') <> '" + StanjePripojen + "' AND ISNULL(j.Stanje
                     if (I("OtpravnaID").HasValue && I("OtpravnaID") != glavni.Otpravna || I("UputnaID").HasValue && I("UputnaID") != glavni.Uputna || GranicaRazlicita("Stanica1ID") || GranicaRazlicita("Stanica3ID"))
                     { odbijene.Add(idS + ": ručno unet tranzit druge relacije"); continue; }
                 }
+                // v3.8.4 (C2): najava do granice (bez Stanice2) – list iste otpravne i iste ulazne granice, i kada je odredište u tranzitu
+                else if (smer == 1 && !I("Stanica2ID").HasValue && !I("UputnaID").HasValue)
+                {
+                    if (!I("OtpravnaID").HasValue || !I("Stanica1ID").HasValue || GlavnaStanica(I("OtpravnaID")) != GlavnaStanica(glavni.Otpravna) || GlavnaStanica(I("Stanica1ID")) != GlavnaStanica(Granica("Stanica1ID"))) continue;
+                }
                 else if (tranzit) { if (I("OtpravnaID") != glavni.Otpravna || I("UputnaID") != glavni.Uputna) continue; }
                 else
                 {
@@ -850,7 +983,7 @@ WHERE ISNULL(j.StanjeGrupe1, '') <> '" + StanjePripojen + "' AND ISNULL(j.Stanje
                 // v3.8.0 (B3, N27 u ponovnoj obradi): vreme najave = prijem njenog dokumenta (tmpDokument.Primljeno), ne vreme upisa reda (Kreirano je u
                 // ponovnoj obradi vreme obrade – 3870 ↔ najave 3867 bez ETA sa satom ostale bez kandidata); Kreirano samo kada posao nema dokument
                 var kr = Skalar("SELECT MIN(Primljeno) FROM planiranje.tmpDokument WHERE JobID = @j", "@j", int.Parse(idS)) is DateTime pd ? pd
-                    : j.TryGetValue("Kreirano", out var k0) && k0 is DateTime kd ? kd : m.Primljeno;
+                    : (rucni ? null : DatumIzKljuca(j.TryGetValue("KljucPosiljke", out var klj1) ? klj1 as string : null)) ?? (j.TryGetValue("Kreirano", out var k0) && k0 is DateTime kd ? kd : m.Primljeno);   // v3.8.4: najava iz teksta maila bez priloga – datum najave iz ključa
                 var dana = rucni && !eta.HasValue ? RucniPosaoDana : 3;
                 // v3.8.3 (B13, UID 5163 → 9439: „CUV za prazan voz … Pančevo, prijem na Šidu 30.12./16:00h“ poslat 25.12., najava ETA 30.12.): dan najave se poredi sa danom
                 // prijema iz teksta; datum maila samo kada tekst nema prijem te relacije

@@ -126,7 +126,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
         private void DopuniTeretnicuDelom(int jobId, int grupa, int tid, SpisakKola s, IList<int?> dokIds, string fajl, string zasto, IshodUpisa ishod)
         {
             var stara = new HashSet<string>(Kolona("SELECT BrojKola FROM planiranje.tmpTeretnicaStavke WHERE BrojTeretnice = @t", "@t", tid).Select(BrojKolaUic.Cifre));
-            var nova = Stavke(s, NhmZaKola(jobId, s.Kola.Select(k => k.Broj))).Where(x => !stara.Contains(BrojKolaUic.Cifre(x.BrojKola))).ToList();
+            var nova = Stavke(s, NhmZaKola(jobId, s.Kola.Select(k => k.Broj)), NhmPoKolima(jobId, s.Kola.Select(k => k.Broj))).Where(x => !stara.Contains(BrojKolaUic.Cifre(x.BrojKola))).ToList();
             var dokId = dokIds.FirstOrDefault(x => x.HasValue);
             var rb = Convert.ToInt32(Skalar("SELECT ISNULL(MAX(RB), 0) FROM planiranje.tmpTeretnicaStavke WHERE BrojTeretnice = @t", "@t", tid));
             foreach (var st in nova) { st.Rb = ++rb; DodajStavku(tid, st, dokId); Istorija(jobId, tid, "BrojKola", null, st.BrojKola, dokId, "SPISAK_KOLA", "dopuna teretnice delom voza (v3.3.8 C1)"); }

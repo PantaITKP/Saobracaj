@@ -39,6 +39,7 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                 // company_rules
                 ["KP7-PLATILAC"] = KP7Platilac, ["KP7-NIJE-PLATILAC"] = KP7NijePlatilac, ["KP7-NEJASNO"] = KP7Nejasno, ["KP7-INFO"] = KP7Info,
                 ["KP57"] = KP57, ["KP2"] = KP2, ["KP3"] = KP3, ["KP5"] = KP5,   // KP6 obrisan u v2.8
+                ["SDS-NEDOSTAJE"] = _ => Enumerable.Empty<Pogodak>(),   // v3.8.4 (B7): na nivou voza – SdsProvera
                 ["KP7"] = KP7,   // v3.3.5 (B8): ponovo – KP mora biti naveden u r7
                 // recommendations (stalni ID iz JSON-a; REC2 obrisan u v2.7)
                 ["REC1"] = Rec1, ["REC7"] = Rec7, ["REC8"] = Rec8,   // REC3 i REC6 obrisani u v2.8, REC4 (r57 status/deonica) u v2.8.3

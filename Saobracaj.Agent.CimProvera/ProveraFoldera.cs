@@ -318,6 +318,43 @@ namespace Saobracaj.Agent.CimProvera
             }
         }
 
+        /// <summary>
+        /// v3.8.4 (A4, N121 – 5813: zlatni skup prolazi, a posao padne na sledećem mailu): aktivne teretnice svake grupe posle svakog maila (samo promene), u
+        /// stanje_po_mailu.jsonl. Grupa koja je ostala bez aktivne teretnice ima red sa 0 kola. Proveri-ZlatniSkup.ps1 stavka „posle“ poredi stanje posle datog maila.
+        /// </summary>
+        private static void StanjePosleMaila(string konekcija, string fajl, StavkaProstora s, Dictionary<string, string> ranije)
+        {
+            var sada = new Dictionary<string, string>();
+            using (var k = new System.Data.SqlClient.SqlConnection(konekcija))
+            using (var c = new System.Data.SqlClient.SqlCommand("SET ARITHABORT ON", k))
+            {
+                k.Open(); c.ExecuteNonQuery();
+                c.CommandText = @"SELECT j.ID, ISNULL(j.KljucPosiljke, ''), ISNULL(j.PripojenPoslu, 0), t.Grupa, COUNT(DISTINCT t.ID), COUNT(x.ID), ISNULL(SUM(x.Tara), 0), ISNULL(SUM(x.Neto), 0)
+FROM planiranje.tmpJobs j LEFT JOIN planiranje.tmpTeretnica t ON t.JobID = j.ID AND ISNULL(t.Zamenjena, 0) = 0 LEFT JOIN planiranje.tmpTeretnicaStavke x ON x.BrojTeretnice = t.ID
+WHERE j.Izvor = @i GROUP BY j.ID, j.KljucPosiljke, j.PripojenPoslu, t.Grupa";
+                c.Parameters.AddWithValue("@i", IzvorTekuci);
+                using (var r = c.ExecuteReader())
+                    while (r.Read())
+                    {
+                        var g = r.IsDBNull(3) ? 0 : Convert.ToInt32(r.GetValue(3));
+                        sada[r.GetValue(0) + "|" + g] = JsonConvert.SerializeObject(new { posao = r.GetInt32(0), kljuc = r.GetString(1), pripojen = Convert.ToInt32(r.GetValue(2)), grupa = g,
+                            teretnica = Convert.ToInt32(r.GetValue(4)), kola = Convert.ToInt32(r.GetValue(5)), tara = Convert.ToDecimal(r.GetValue(6)), neto = Convert.ToDecimal(r.GetValue(7)) });
+                    }
+            }
+            var red = new List<string>();
+            foreach (var x in sada) if (!ranije.TryGetValue(x.Key, out var st) || st != x.Value) red.Add(x.Value);
+            foreach (var x in ranije.Where(x => !sada.ContainsKey(x.Key) && !x.Key.EndsWith("|0", StringComparison.Ordinal)))
+            {
+                var d = Newtonsoft.Json.Linq.JObject.Parse(x.Value);
+                if ((int)d["kola"] == 0 && (int)d["teretnica"] == 0) { sada[x.Key] = x.Value; continue; }
+                d["teretnica"] = 0; d["kola"] = 0; d["tara"] = 0; d["neto"] = 0;
+                sada[x.Key] = d.ToString(Formatting.None); red.Add(sada[x.Key]);
+            }
+            ranije.Clear(); foreach (var x in sada) ranije[x.Key] = x.Value;
+            File.AppendAllText(fajl, "{\"mail\":" + JsonConvert.SerializeObject(Path.GetFileNameWithoutExtension(string.IsNullOrEmpty(s.Putanja) ? s.Fajl ?? "" : s.Putanja)) + ",\"naslov\":" + JsonConvert.SerializeObject(s.Naslov ?? "")
+                + ",\"grupe\":[" + string.Join(",", red) + "]}\n", new UTF8Encoding(false));
+        }
+
         /// <summary>Radnik provere (poseban proces): obrađuje zadate poruke hronološki; javlja „OBRADJUJEM“, „OK“, „GRESKA“ na izlaz.</summary>
         public static int Radnik(string posaoFajl)
         {
@@ -334,6 +371,7 @@ namespace Saobracaj.Agent.CimProvera
                 Verzija = posao.Verzija, KesFolder = posao.Kes, Izvor = string.IsNullOrEmpty(posao.Izvor) ? UpisUBazu.IzvorProvera : posao.Izvor,
                 Api = posao.Api, ApiFolder = posao.ApiFolder, ApiLimit = posao.ApiLimit, PriloziFolder = posao.Online ? posao.PriloziFolder ?? "" : "", ApiKesFolder = posao.Api ? Path.Combine(Path.GetDirectoryName(posao.Kes) ?? posao.Kes, "api_kes") : "",
             };
+            var stanja = new Dictionary<string, string>();   // v3.8.4 (A4)
             var rucne = posao.SamoCitanje || !posao.Online ? new List<RucnaIzmenaProvere>() : UcitajRucne(posao.Rucno);
             using (var rad = new RadnikObrade(rp, pa))
                 foreach (var s in rp.Hronoloski().Where(x => posao.Kljucevi.Contains(x.Kljuc)))
@@ -364,6 +402,8 @@ namespace Saobracaj.Agent.CimProvera
                         Analiza.Napisi(posao.Analiza, posao.Verzija, rp.Rb(s), r, i > 0 ? nit[i - 1].Naslov : null, nit != null && i >= 0 && i < nit.Count - 1 ? nit[i + 1].Naslov : null);
                         File.WriteAllText(Path.Combine(Analiza.Folder(posao.Analiza, posao.Verzija, rp.Rb(s), s), "odgovor.html"), RadnikObrade.OdgovorHtml(s, r.Obrada), new UTF8Encoding(false));
                         Console.WriteLine("OK " + s.Kljuc + " | " + s.Odluka);
+                        if (posao.Online) try { StanjePosleMaila(pa.Konekcija, Path.Combine(posao.Analiza, "stanje_po_mailu.jsonl"), s, stanja); }
+                            catch (Exception ex) { Console.WriteLine("STANJE-GRESKA " + s.Kljuc + " | " + ex.Message.Replace('\n', ' ')); }
                     }
                     catch (Exception ex)
                     {

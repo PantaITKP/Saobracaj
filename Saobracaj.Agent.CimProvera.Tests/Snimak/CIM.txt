@@ -9,3 +9,4 @@ warning	R49	r49
 warning	X2	r7
 recommendation	REC1	r8
 recommendation	REC8	r1
+info	SDS-INFO	r–

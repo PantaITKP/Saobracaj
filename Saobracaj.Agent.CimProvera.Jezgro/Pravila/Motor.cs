@@ -687,6 +687,8 @@ namespace Saobracaj.Agent.CimProvera.Pravila
             var rez = new List<Nalaz>();
             foreach (var n in nalazi ?? new List<Nalaz>())
             {
+                // v3.8.4 (B7): zahtev za SDS je jedan red po robi (UN + NHM)
+                if ((n.Pravilo ?? "").StartsWith("SDS-", StringComparison.Ordinal)) { if (!rez.Any(x => x.Pravilo == n.Pravilo && x.Tekst == n.Tekst)) rez.Add(n); continue; }
                 var prvi = rez.FirstOrDefault(x => x.Pravilo == n.Pravilo && x.Rubrika == n.Rubrika && x.SamoInterno == n.SamoInterno);
                 if (prvi == null) { rez.Add(n); continue; }
                 if (Tezina.Red(n.Tezina) > Tezina.Red(prvi.Tezina)) prvi.Tezina = n.Tezina;

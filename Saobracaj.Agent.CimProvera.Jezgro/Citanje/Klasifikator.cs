@@ -18,13 +18,13 @@ namespace Saobracaj.Agent.CimProvera.Citanje
     internal static class Klasifikator
     {
         public const string Cim = "CIM", Cuv = "CUV", K501 = "K501", Cit23 = "CIT23", Cit7 = "CIT7", K200 = "K200", Najava = "NAJAVA", Ugovor = "UGOVOR", Dozvola = "DOZVOLA",
-            Faktura = "FAKTURA", Carinski = "CARINSKI", Eur1 = "EUR1", Sertifikat = "SERTIFIKAT", Ponuda = "PONUDA", Plan = "PLAN", Slika = "SLIKA", Ostalo = "OSTALO";
+            Faktura = "FAKTURA", Carinski = "CARINSKI", Eur1 = "EUR1", Sertifikat = "SERTIFIKAT", Ponuda = "PONUDA", Plan = "PLAN", Slika = "SLIKA", Sds = "SDS", Ostalo = "OSTALO";
 
         /// <summary>Klase tovarnog lista (izveštaj pošiljaocu, posao). Sve ostalo nije tovarni list.</summary>
         public static readonly HashSet<string> Listovi = new HashSet<string> { Cim, Cuv, K501 };
 
         /// <summary>Izričite klase koje nisu tovarni list ni spisak – sigurna ocena skida ručnu proveru „liči na obrazac“.</summary>
-        public static readonly HashSet<string> NisuList = new HashSet<string> { Ugovor, Dozvola, Faktura, Carinski, Eur1, Sertifikat, Ponuda, Plan, Najava, K200 };
+        public static readonly HashSet<string> NisuList = new HashSet<string> { Ugovor, Dozvola, Faktura, Carinski, Eur1, Sertifikat, Ponuda, Plan, Najava, K200, Sds };
 
         public const string UZaglavlju = "u zaglavlju strane";
 
@@ -80,6 +80,7 @@ namespace Saobracaj.Agent.CimProvera.Citanje
                 case TipDokumenta.Eur1: case TipDokumenta.UverenjeOPoreklu: return Eur1;
                 case TipDokumenta.Sertifikat: case TipDokumenta.IzvestajRadioloski: return Sertifikat;
                 case TipDokumenta.Ponuda: return Ponuda;
+                case TipDokumenta.Sds: return Sds;
                 default: return Ostalo;
             }
         }

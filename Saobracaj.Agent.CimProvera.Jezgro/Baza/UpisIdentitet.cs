@@ -149,9 +149,12 @@ namespace Saobracaj.Agent.CimProvera.Baza
             if (nasa.Count < 2) return;
             // code-review 3.7.0: posao koji prima mora biti aktivan (nije PRIPOJEN), bez najave, bez ručno menjanih polja teretnice
             var p = Red("SELECT OtpravnaID, Stanica2ID, Kreirano FROM planiranje.tmpJobs j WHERE j.ID = @j AND j.PripojenPoslu IS NULL AND j.NajavaID1 IS NULL AND j.NajavaID2 IS NULL" + Aktivan("j"), "@j", j);
-            if (p == null || !(p["OtpravnaID"] is int otp) || !(p["Kreirano"] is DateTime kr)) return;
+            // v3.8.4 (A5, N116 – UID 5322 „The given key was not present in the dictionary“): Red() bez reda je prazan rečnik (posao u najavi ili pripojen), ne null
+            if (p == null || p.Count == 0 || !(p["OtpravnaID"] is int otp) || !(p["Kreirano"] is DateTime kr)) return;
             if (Skalar("SELECT COUNT(*) FROM planiranje.tmpJobsPolje WHERE JobID = @j AND TeretnicaID = @t AND RucnoIzmenjeno = 1", "@j", j, "@t", tid) is int rj && rj > 0) return;
             var st2 = p["Stanica2ID"] as int?;
+            // v3.8.4 (4812, UID 3180: na drugom listu EXA 23629 kao otpravna je pročitan „NGB Zvornik“ – drugi posao, grupa 2, 13 od 26 istih kola): poslovi iz istog maila
+            PripojiPosaoIstogMaila(j, g, tid, nasa, ishod);
             foreach (var ks in Kolona("SELECT CAST(j.ID AS varchar(12)) FROM planiranje.tmpJobs j WHERE j.ID <> @j AND j.OtpravnaID = @o AND j.PripojenPoslu IS NULL AND j.NajavaID1 IS NULL AND j.NajavaID2 IS NULL"
                                       + " AND ABS(DATEDIFF(hour, j.Kreirano, @kr)) <= 48 AND ISNULL(j.StanjeGrupe" + (3 - g) + ", 'CEKA') IN ('CEKA', 'NIJE_POTREBNA')" + Iz("j") + Aktivan("j"),
                                       "@j", j, "@o", otp, "@kr", kr))
@@ -195,8 +198,54 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 }
                 catch (Exception ex) when (!(ex is System.Data.SqlClient.SqlException se && se.Class >= 20))
                 {
-                    try { Izvrsi("ROLLBACK TRANSACTION c1_deo_voza"); } catch { throw ex; }
+                    ZabeleziIzuzetak(ex); try { Izvrsi("ROLLBACK TRANSACTION c1_deo_voza"); } catch { throw ex; }
                     ishod.Interno.Add("Posao " + k + " nije pripojen poslu " + j + " (drugi list istog voza) – greška: " + ex.Message + "; proveriti ručno (v3.7.0 C1).");
+                }
+            }
+        }
+
+        /// <summary>
+        /// v3.8.4 (4812 / UID 3180, 3267): dva lista istog voza u istom mailu, a na drugom je otpravna pogrešno pročitana (granična stanica umesto mesta utovara) – otvoren je
+        /// drugi posao suprotne grupe za deo istih kola. Nov posao bez najave i ručnih izmena, iz istog maila, iste uputne, čija su SVA kola (bar 2) na teretnici ovog
+        /// posla, pripaja se; njegove teretnice su zamenjene, a mase ovog posla se ne menjaju. Povratak istih kola ima drugu uputnu i ne dira se.
+        /// </summary>
+        private void PripojiPosaoIstogMaila(int j, int g, int tid, HashSet<string> nasa, IshodUpisa ishod)
+        {
+            foreach (var ks in Kolona(@"SELECT CAST(k.ID AS varchar(12)) FROM planiranje.tmpJobs k JOIN planiranje.tmpJobs j ON j.ID = @j WHERE k.ID <> j.ID AND k.PripojenPoslu IS NULL AND k.NajavaID1 IS NULL AND k.NajavaID2 IS NULL
+AND k.UputnaID = j.UputnaID AND ABS(DATEDIFF(hour, k.Kreirano, j.Kreirano)) <= 24
+AND EXISTS (SELECT 1 FROM planiranje.tmpDokument a JOIN planiranje.tmpDokument b ON b.UID = a.UID AND b.Primljeno = a.Primljeno WHERE a.JobID = j.ID AND b.JobID = k.ID)
+AND NOT EXISTS (SELECT 1 FROM planiranje.tmpJobsPolje p WHERE p.JobID = k.ID AND p.RucnoIzmenjeno = 1) AND NOT EXISTS (SELECT 1 FROM planiranje.tmpJobsIstorija i WHERE i.JobID = k.ID AND i.Razlog = 'RUCNO')" + Iz("k") + Aktivan("k"), "@j", j))
+            {
+                var k = int.Parse(ks);
+                var jednaGrupa = (Skalar("SELECT ISNULL(StanjeGrupe1, 'CEKA') + '|' + ISNULL(StanjeGrupe2, 'CEKA') FROM planiranje.tmpJobs WHERE ID = @k", "@k", k) as string ?? "").Split('|');
+                if (jednaGrupa.Count(x => x != "CEKA" && x != "NIJE_POTREBNA") != 1) continue;
+                var gk = jednaGrupa[0] != "CEKA" && jednaGrupa[0] != "NIJE_POTREBNA" ? 1 : 2;
+                var njegova = KolaGrupePosla(k, gk).Where(x => x.Length == 12).Distinct().ToList();
+                if (njegova.Count < 2 || njegova.Count > nasa.Count || !njegova.All(nasa.Contains)) continue;
+                if (njegova.Count == nasa.Count && k < j) continue;   // ista kola u oba posla – ostaje raniji
+                if (!(Skalar("SELECT @@TRANCOUNT") is int tc && tc > 0)) return;
+                var opis = "isti mail i ista uputna, sva kola posla " + k + " (" + njegova.Count + ") su na teretnici posla " + j + " (" + nasa.Count + " kola) – drugi list istog voza (v3.8.4)";
+                Izvrsi("SAVE TRANSACTION k16_isti_mail");
+                try
+                {
+                    Izvrsi("UPDATE planiranje.tmpTeretnica SET Zamenjena = 1, ZamenjenaTeretnicaID = @t, JobID = @j, Grupa = @g, Izmenjeno = SYSDATETIME() WHERE JobID = @k", "@t", tid, "@j", j, "@g", (byte)g, "@k", k);
+                    Izvrsi("UPDATE planiranje.tmpDokument SET JobID = @j, TeretnicaID = CASE WHEN TeretnicaID IS NULL THEN NULL ELSE @t END, Grupa = CASE WHEN Grupa IS NULL THEN NULL ELSE @g END WHERE JobID = @k", "@j", j, "@t", tid, "@g", (byte)g, "@k", k);
+                    if (Skalar("SELECT OBJECT_ID(N'planiranje.tmpJobsDogadjaj', N'U')") != null) Izvrsi("UPDATE planiranje.tmpJobsDogadjaj SET JobID = @j WHERE JobID = @k", "@j", j, "@k", k);
+                    Izvrsi("UPDATE planiranje.tmpJobs SET StanjeGrupe1 = @s, StanjeGrupe2 = @s, KljucPosiljke = CASE WHEN KljucPosiljke IS NULL THEN NULL ELSE LEFT(N'PRIPOJEN ' + CAST(@j AS nvarchar(12)) + N': ' + KljucPosiljke, 200) END,"
+                           + " Napomena = LEFT(@n + CASE WHEN ISNULL(Napomena, N'') = N'' THEN N'' ELSE NCHAR(10) + Napomena END, " + duz.Max("tmpJobs", "Napomena") + "), PripojenPoslu = @j, Izmenjeno = SYSDATETIME(), Izmenio = @kor WHERE ID = @k",
+                        "@s", StanjePripojen, "@j", j, "@k", k, "@n", "Pripojen poslu " + j + ": " + PodaciPosla.Skrati(opis, 300), "@kor", Korisnik);
+                    PreusmeriPripojene(k, j);
+                    Istorija(j, tid, null, null, null, null, "PAR_GRUPA", PodaciPosla.Skrati("pripojen posao " + k + ": " + opis, 400));
+                    Istorija(k, null, null, null, null, null, "PAR_GRUPA", PodaciPosla.Skrati("pripojen poslu " + j + ": " + opis, 400));
+                    noviPosloviMaila.Remove(k); grupaDokumenata.Remove(k);
+                    ishod.Interno.Add("Posao " + k + " pripojen poslu " + j + " – " + opis + ".");
+                    ishod.SpajanjaParova.Add(j + " ← " + k + " (grupa " + g + ", isti mail)");
+                    ishod.IzmenjenihPoslova++;
+                }
+                catch (Exception ex) when (!(ex is System.Data.SqlClient.SqlException se && se.Class >= 20))
+                {
+                    ZabeleziIzuzetak(ex); try { Izvrsi("ROLLBACK TRANSACTION k16_isti_mail"); } catch { throw ex; }
+                    ishod.Interno.Add("Posao " + k + " nije pripojen poslu " + j + " (isti mail, drugi list istog voza) – greška: " + ex.Message + "; proveriti ručno (v3.8.4).");
                 }
             }
         }

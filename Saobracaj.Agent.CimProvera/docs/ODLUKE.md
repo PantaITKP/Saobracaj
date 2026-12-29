@@ -1913,3 +1913,19 @@ Uzrok: tri greške kruga 3.2.1 su iste vrste – kasniji dokument je brisao ili 
 - **B10 (odluka moja):** K-200/KOL-65 preuzima redosled samo kada mail nosi najmanje dva spiska različitih delova voza; uz jedan CIT 23 celog voza redosled ostaje po CIT 23.
 - **B17 (odluka moja):** posao iz niti stare 14–45 dana je samo kandidat, nikad automatska veza.
 - **B5 (odluka moja):** NT ne čita ponovo stranu koju je glavni tok pročitao u punoj rezoluciji.
+
+## 17.43 v3.8.4 – zaštita grupa, SDS, odgovori Pripreme i IT-a (PROMPT_v3.8.4, 28.12.)
+
+- **Korisnik 28.12.:** neto kontejnera i prikolica = masa jedinice + masa robe (ukida 3.3.6 Q1); otkazan posao se više ne menja; CIT 7 menja i CIT 23; nova uputna sa ispravljenog lista; OM broj iz odgovora RID-a u prazno polje (menja „agent nikad ne piše OMBroj“); platilac prazan na ručni unos; za Bosnu Brasina i Zvornik Novi; kada krene Live, izveštaj ide samo pošiljaocu; NT i CIM prelaze u Live zajedno.
+- **Korisnik 28.12.:** za svaku RID robu (UN + NHM) voza potreban je SDS; prazna neočišćena kola u povratku ne.
+- **Korisnik 28.12. („tih 17 kola treba prepisati“):** broj kola iz Excela ili teksta sa neispravnom kontrolnom cifrom upisuje se kako piše, uz INTERNO.
+- **SQL ispravke (odeljak S):** odobrene 28.12., posle postavljanja 3.8.4; zatim zamrzavanje ponovo važi, a 14 dana se broji od narednog dana.
+- **Odluke moje – A1:** najviše 20 % kola ili mase sme da nestane bez poništavanja; neispravna stara masa sme da se isprazni; skraćen spisak istog fajla čiji je zbir jednak redu Ukupno je dozvoljen.
+- **Odluke moje – K2, K4:** otkaz samo jednog pravca ostavlja drugi živ; otkaz posla u najavi je samo INTERNO; K4 ne važi za CIT 7, pouzdanost ispod 85, stariji list i dolazak koji već ima odlazak.
+- **Odluke moje – SDS:** dve robe istog UN-a sa različitim NHM traže dva SDS-a; nesiguran SDS ne pokriva robu; „traženo“ se beleži tek kada je izveštaj otišao pošiljaocu; SDS se upisuje posle COMMIT-a maila.
+- **Odluke moje – K17:** tara iz r18 samo kada svako kolo ima svoj par i tara + granica = osovine × 22,5 t (± 1,5 t).
+- **Odluke moje – C9:** „on Sunday“ je prvi takav dan od dana maila; „Saturday or Sunday“ i „last Friday“ se ne uzimaju; izričit datum ima prednost.
+- **Odluke moje – više listova istog maila:** delovi istog maila su jedna teretnica samo kada se kola koja se ponavljaju slažu u masi; samostalan spisak bez zajedničkih kola je drugi voz. Zamenjen list samo kada noviji tačno pokrivaju sva kola (ili isti broj kola i neto ± 1 kg).
+- **Odluke moje – NT (K10):** izveštaj ide samo pošiljaocu maila sa fakturom ili EX-om, za razliku veću od 1 kg koja ranije nije javljena.
+- **Odluke moje – C2:** relacija stranog prevoznika do granice daje otpravnu i našu granicu; Stanica2 i uputna ostaju prazne do tovarnog lista.
+- **Odluke moje – M12:** platilac, napomena korisnika, RID i OM broj su polja korisnika; ručni unos u njih nije ispravka agenta.

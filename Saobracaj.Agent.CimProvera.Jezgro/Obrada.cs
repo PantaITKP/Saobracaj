@@ -22,6 +22,8 @@ namespace Saobracaj.Agent.CimProvera
         public List<string> OpisPriloga = new List<string>();
         /// <summary>v3.5.0 (D3.1): klasa svake strane / dokumenta po jedinstvenom klasifikatoru.</summary>
         public List<KlasaStrane> Klase = new List<KlasaStrane>();
+        /// <summary>v3.8.4 (B): RID roba voza i bezbednosni listovi.</summary>
+        public SdsProvera.Ishod Sds;
         /// <summary>Prilozi sa stranama skena niske pouzdanosti (ispod 0,75) koje nisu prepoznate kao tovarni list (v2.8).</summary>
         public List<string> NisaPouzdanost = new List<string>();
         public bool PrivremenaGreska;
@@ -85,6 +87,7 @@ namespace Saobracaj.Agent.CimProvera
             // Isti fajl dvaput u mailu (npr. i u ZIP-u i kao prilog) čita se jednom.
             var redom = fajlovi.GroupBy(x => x.Hes).Select(g => g.First()).Select((x, i) => (x, i)).OrderBy(x => RedCitanja(x.x)).ThenBy(x => x.i).Select(x => x.x).ToList();
             var fotografija = 0;
+            var izPoruke = new Dictionary<string, List<string>>();   // v3.8.4 (C8)
             foreach (var f in redom)
             {
                 lc?.PostaviSledece(redom.SkipWhile(x => x != f).ToList());   // v3.8.1 (N64)
@@ -119,6 +122,23 @@ namespace Saobracaj.Agent.CimProvera
                     ishod.OpisPriloga.Add(System.IO.Path.GetFileName(f.Naziv.Split('/').Last()) + " – slika iz potpisa/logo (ne proverava se)");
                     continue;
                 }
+                // v3.8.4 (C8, UID 5445: dve priložene poruke sa 53 fotografije vagona – 14 min OCR-a): fotografija iz priložene poruke se samo razvrstava
+                if (JeFotografija(f) && UPorucI.Match(f.Naziv ?? "") is Match mp && mp.Success)
+                {
+                    if (!izPoruke.TryGetValue(mp.Value, out var vrste)) izPoruke[mp.Value] = vrste = new List<string>();
+                    var pitaj = vrste.Count < 6;
+                    var vp = pitaj ? lc?.VrstaFotografije(f) ?? ("", 0.0) : ("", 0.0);
+                    if (pitaj) vrste.Add(vp.Item1.Length == 0 ? "" : Citanje.Klasifikator.KlasaApiVrste(vp.Item1));
+                    if (SamoRazvrstana(vrste, pitaj))
+                    {
+                        log?.Info("  prilog " + f.Naziv + " – fotografija iz priložene poruke, samo razvrstana" + (pitaj ? " (" + vp.Item1 + ")" : " (prvih " + vrste.Count + " iste poruke su fotografije)") + " (v3.8.4 C8)");
+                        ishod.OpisPriloga.Add(System.IO.Path.GetFileName(f.Naziv.Split('/').Last()) + " – fotografija iz priložene poruke (samo razvrstana, nije čitana)");
+                        var ks = Citanje.Klasifikator.Oceni(new Citanje.Klasifikator.Ulaz { Fajl = f.Naziv ?? "", Format = "slika", ApiVrsta = vp.Item1, ApiSigurnost = vp.Item2 });
+                        ks.Fajl = f.Naziv; ks.Strana = 1;
+                        ishod.Klase.Add(ks);
+                        continue;
+                    }
+                }
                 // v2.9.2 (3.1c): sopstveni PDF primer agenta (vraćen u prepisci) se ne proverava i ne upisuje
                 if (Raspakivanje.SopstveniPrimer(f) is string primer)
                 {
@@ -142,11 +162,15 @@ namespace Saobracaj.Agent.CimProvera
                         // imenu fajla ili naslovu maila – nije tovarni list (po A je najava iz teksta maila)
                         var instrukcija = ExcelCitac.InstrukcijaZaCim(System.IO.Path.GetFileNameWithoutExtension(f.Naziv ?? ""))
                                           || Citanje.NajavaPosla.JeInstrukcijaZaUtovar(System.IO.Path.GetFileNameWithoutExtension(f.Naziv ?? "") + " " + NaslovMaila);
-                        var tovarni = celije == null || instrukcija ? null : lc?.TovarniIzTabele(f, celije, word ? "word" : "excel");
+                        // v3.8.4 (A2): obrazac za OM broj (i Word) nije tovarni list ni spisak – po sadržaju ćelija
+                        var om = celije == null ? null : Prilozi.ObrazacOmCitac.Procitaj(celije.Select(red => red.Select(x => x?.Tekst ?? "").ToArray()).ToList());
+                        if (om != null) instrukcija = false;
+                        var tovarni = celije == null || instrukcija || om != null ? null : lc?.TovarniIzTabele(f, celije, word ? "word" : "excel");
                         // v3.3.0 (G, UID 1650): Excel K501 – popunjen obrazac (podaci u tekstualnim okvirima preko slike obrasca), ne tabela
-                        if (tovarni == null && !word && !instrukcija && K501IzExcela(f) is Dokument k501) tovarni = k501;
+                        if (tovarni == null && om == null && !word && !instrukcija && K501IzExcela(f) is Dokument k501) tovarni = k501;
                         if (instrukcija) dokumenti.Add(new Dokument { Tip = TipDokumenta.Uputstvo, Strane = { 1 }, Opis = ExcelCitac.OpisInstrukcije, Fajl = f.Naziv, Izvor = word ? "word" : "excel" });
                         else if (tovarni != null) dokumenti.Add(tovarni);
+                        else if (word && om != null) dokumenti.Add(new Dokument { Tip = TipDokumenta.ZahtevOm, Strane = { 1 }, Opis = om.Opis(), Fajl = f.Naziv, Izvor = "word", Om = om });
                         else if (!word) dokumenti.AddRange(ExcelCitac.Procitaj(f, pravila.Kp));
                         else ProcitajWord(f, dokumenti, ishod);
                         if (tovarni != null || !word)
@@ -279,12 +303,16 @@ namespace Saobracaj.Agent.CimProvera
                 ReferentniDatum = referentniDatum, Engleski = engleski, RezimKp = rezimKp, Prag = prag,
             };
             ishod.Provera = new Motor(pravila, log).Proveri(u);
+            ProveriSds(ishod);   // v3.8.4 (B): pre odluke o jeziku – zahtev za SDS čini da izveštaj ide pošiljaocu
             // v2.8: interni izveštaj (KP tovarni list / ručna provera) je uvek na srpskom – nalazi se ponovo sastavljaju na srpskom
             if (engleski && Izvestaj.RazlogInternog(ishod.Provera, pravila) != null)
             {
                 u.Engleski = false; ishod.Engleski = false;
                 ishod.Provera = new Motor(pravila, log).Proveri(u);
+                ProveriSds(ishod);
             }
+            foreach (var t in ishod.Sds?.Interno ?? new List<string>()) log?.Info("  INTERNO: " + t);
+            if (ishod.Sds?.Voz != null) log?.Info("  SDS " + ishod.Sds.Voz.Stanje() + ": " + string.Join("; ", ishod.Sds.Voz.Roba.Select(x => x.Opis() + (x.Sds.Length > 0 ? " – stigao" : " – nedostaje"))));
             ishod.Provera.OpisPriloga = ishod.OpisPriloga;
             // v2.8.4 (8): nova verzija istog lista / skenirana i overena verzija već proverenog digitalnog lista
             if (PoslednjaPosiljka != null)
@@ -305,7 +333,14 @@ namespace Saobracaj.Agent.CimProvera
             return ishod;
         }
 
-        private static bool ListPraznihKola(CimList c)
+        /// <summary>v3.8.4 (B): bezbednosni listovi za svaku RID robu voza (mail, nit, dosije); greška ne prekida obradu maila.</summary>
+        private void ProveriSds(Ishod ishod)
+        {
+            try { ishod.Sds = SdsProvera.Proveri(ishod.Provera, pravila, Sds, MailDosijea, PoslednjaPosiljka?.Id, ishod.Engleski); }
+            catch (Exception ex) { ishod.Sds = null; log?.Upozorenje("  SDS nije proveren: " + ex.GetType().Name + " " + ex.Message + Environment.NewLine + ex.StackTrace); }
+        }
+
+        internal static bool ListPraznihKola(CimList c)
         {
             var nhm = (c.R24?.Tekst ?? "") + " " + string.Join(" ", (c.R24?.Stavke ?? new List<SifraTekst>()).Select(x => x.Sifra));
             if (System.Text.RegularExpressions.Regex.IsMatch(nhm, @"(?<!\d)992[12]")) return true;
@@ -528,6 +563,8 @@ namespace Saobracaj.Agent.CimProvera
 
         /// <summary>v2.8.4 (8): dosije pošiljaka (stanje\posiljke.json) i podaci o mailu; null = bez dosijea.</summary>
         public Dosije Dosije;
+        /// <summary>v3.8.4 (B): RID vozovi i njihovi SDS-ovi (stanje\sds.json); null = bez istorije.</summary>
+        public SdsStanje Sds;
         public MailZaDosije MailDosijea;
         /// <summary>Pošiljka sa kojom je poslednji mail povezan (null = nova pošiljka) i razlog veze.</summary>
         public Dosije.Posiljka PoslednjaPosiljka;
@@ -572,6 +609,20 @@ namespace Saobracaj.Agent.CimProvera
         public double MaxMinutaPoMailu = 20;
 
         /// <summary>v3.3.2 (H3): fotografija (JPG/PNG/HEIC…), ne PDF sken.</summary>
+        /// <summary>v3.8.4 (C8): prilog iz poruke priložene mailu („… .eml/slika.jpg“, „… .msg/slika.jpg“).</summary>
+        private static readonly Regex UPorucI = new Regex(@"(?i)^.*\.(?:eml|msg)/");
+
+        /// <summary>
+        /// v3.8.4 (C8): fotografija iz priložene poruke ne ide na OCR kada je API vidi kao fotografiju, fakturu ili carinski dokument (0,80 i više).
+        /// List, spisak, K-200 i fotografija bez odgovora API-ja se čitaju kao i ranije. Posle prvih 6 iste poruke ostale se preskaču samo ako su svih 6 fotografije.
+        /// </summary>
+        internal static bool SamoRazvrstana(IList<string> vrste, bool poslednjaPitana)
+        {
+            if (!poslednjaPitana) return vrste.Count > 0 && vrste.All(v => v == Citanje.Klasifikator.Slika);
+            var v0 = vrste[vrste.Count - 1];
+            return v0 == Citanje.Klasifikator.Slika || v0 == Citanje.Klasifikator.Faktura || v0 == Citanje.Klasifikator.Carinski;
+        }
+
         internal static bool JeFotografija(Prilog f) => Regex.IsMatch(f?.Naziv ?? "", @"(?i)\.(jpe?g|png|heic|bmp|gif|webp)$");
 
         private void ProcitajWord(Prilog f, List<Dokument> dokumenti, Ishod ishod)
@@ -650,6 +701,8 @@ namespace Saobracaj.Agent.CimProvera
                             ? "spisak tovarnih jedinica" : "spisak kola";
                     case TipDokumenta.SastavVoza: return "izveštaj o sastavu voza (ne proverava se)";
                     case TipDokumenta.Cmr: return "CMR – drumski tovarni list (ne proverava se, bez posla)";
+                    case TipDokumenta.Sds: return d.Opis;
+                    case TipDokumenta.ZahtevOm: return "zahtev za OM broj (nije spisak kola, ne proverava se)";
                     case TipDokumenta.Uputstvo: return "uputstvo za prevoz (ne proverava se, bez posla)";
                     case TipDokumenta.SpisakJedinica: return "spisak tovarnih jedinica";
                     case TipDokumenta.Cit7: return "CIT 7 – naknadni zahtev (interni izveštaj)";

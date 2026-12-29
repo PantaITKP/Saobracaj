@@ -606,6 +606,18 @@ WHERE j.Kreirano >= DATEADD(day, -20, @t) AND j.Kreirano <= DATEADD(day, 1, @t) 
             return ok;
         }
 
+        /// <summary>
+        /// v3.8.4 (K7, odluka 28.12.: ETA/ETD od disp@kprevoz.co.rs se upisuje kada mail ima oznaku voza i tačno vreme): događaji koji se smeju upisati – samo pošiljalac
+        /// disp@, oznaka voza u naslovu ili tekstu i ETA/ETD sa satom; inače prazno. Čista funkcija.
+        /// </summary>
+        internal static List<Radionica.Dogadjaj> DogadjajiDispecera(string posiljalac, string naslov, string telo, IEnumerable<Radionica.Dogadjaj> dogadjaji)
+        {
+            if (!Regex.IsMatch((posiljalac ?? "").Trim(), @"^<?disp@kprevoz\.co\.rs>?$", RegexOptions.IgnoreCase)) return new List<Radionica.Dogadjaj>();
+            var t = (naslov ?? "") + "\n" + (telo ?? "");
+            var oznaka = CimProvera.Dosije.Vozovi(naslov, telo).Count > 0 || Regex.IsMatch(t, @"(?i)(?<![a-z])(?:sad\s?-?\s?her|her\s?-?\s?sad|surc?)\s?\d{2,3}(?!\d)|(?<!\d)\d{5}(?:\s\d{3})?\s+(?:empty|loaded)\s+train");
+            return oznaka ? (dogadjaji ?? Enumerable.Empty<Radionica.Dogadjaj>()).Where(EtaEtdSaSatom).ToList() : new List<Radionica.Dogadjaj>();
+        }
+
         /// <summary>v3.4.0 (A6): pošiljaoci mailova iz niti (In-Reply-To/References) koji su u bazi (tmpDokument.MessageID) – za proveru „nit prevoznika“.</summary>
         private List<string> PosiljaociNiti(MailZaUpis m)
         {

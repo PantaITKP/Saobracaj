@@ -1,5 +1,31 @@
 ﻿# CimProvera – izmene programa
 
+## 2026-12-28 – 3.8.4: zaštita grupa pre upisa, bezbednosni listovi (SDS), odgovori Pripreme i IT-a
+
+- **A1 / N114 (5813):** pre COMMIT-a se poredi stanje svake grupe pre i posle maila; ako grupa izgubi teretnicu, taru, neto ili kola – upis tog posla se poništava, dokument ostaje, INTERNO „pre / posle“. Izuzeci: ista cela r62, CIT 7, otkaz, ručna radnja.
+- **A2 / N113:** zahtev i odgovor za OM broj prepoznaju se po sadržaju (ćirilica i latinica); nikad nisu CIT 23. **K5:** OM broj iz odgovora ide samo u prazno polje. Izuzetak je „drugi deo“ voza (2789 → 3703): kola kojih nema ni u jednom poslu samo se dodaju kada su broj i masa jednaki listu bez brojeva kola (11 + 10 = 21).
+- **A3:** spisak bez tare ili neta samo dopunjuje prazna polja potpunije teretnice.
+- **A4 / N121:** zlatni skup može da proveri stanje posle svakog maila niza (`posle`, `grupa`, `stanje`); ponovna obrada piše `stanje_po_mailu.jsonl`.
+- **A5 / N116:** izuzetak u upisu i proveri para ide i u log (WARN, sa mestom).
+- **B – SDS:** klasa `SDS`, čitanje odeljaka 1 i 14, pravilo `SDS-NEDOSTAJE` (jedan red po paru UN + NHM, jednom po vozu), kartica SDS na formi tmpJobs, RID vozovi bez SDS-a u dnevnom sažetku. Tabela `planiranje.tmpSds` – OP_945 (pokreće korisnik; program radi i bez nje). Iz zahteva za OM broj SDS se traži samo za kola sa neto masom opasne robe (prazna neočišćena kola ne).
+- **RID sa spiska kola (7284):** kada list u r21 samo upućuje na spisak („Siehe Wagenliste“), UN brojevi se uzimaju sa spiska iz istog PDF-a – za SDS (UID 4025: „2 od 4“), RIDBroj posla (80/1791, 85/2031, 80/1789, 80/1824) i RID po kolima. Skraćen NHM („2901“) je ista roba kao pun („290122“). Čitač L98.
+- **K1:** neto kontejnera = roba + tara jedinice, tara = samo kola (ukida 3.3.6 Q1). **K2 / C1:** otkazan posao se više ne menja; vrsta HŽ obrasca se čita iz „Predmet“. **K3:** CIT 7 menja uputnu i na stavkama. **K4:** nova uputna sa ispravljenog lista. **K6:** platilac prazan + INTERNO (već tako).
+- **K7:** kola dodata u odlasku su napomena; ETA sa disp@ uz oznaku voza i sat; spisak bez posla 7 dana u sažetku. **K8:** Brasina i Zvornik Novi. **K9:** u Live izveštaj ide samo pošiljaocu maila (Live ostaje isključen). **K10:** razlika mase faktura / izvozna deklaracija ide pošiljaocu.
+- **K13–K18:** kola se u grupi broje jednom; „Netto“ uz procenat koncentracije nije masa robe; broj kola iz Excela sa 12 cifara upisuje se kako piše (i zamenjuje ispravnim sa drugog spiska); Kol65 „Težina“ je bruto; tara iz r18 po kolima.
+- **C2–C4:** ista oznaka i relacija = isti posao; pogrešna godina ETA; posao se traži i preko pripojenih; kola kao roba – neto = masa vozila.
+- **C5 / N130 (5569):** CIT 13 i CIT 24 nisu tovarni listovi; mail sa listovima oba smera – smer daje sam spisak.
+- **C6 / N112:** NT dokumenti prelaze na pošiljku svoje pozicije (`--nt-arhiva --proba`). **C7 / N117:** ETA najave šatla se dopisuje kada posao nastane.
+- **C8 / N118, N131:** Excel sa zalutalom ćelijom u milionitom redu (3 min → sekunda); fotografije iz priložene poruke se samo razvrstavaju.
+- **C9:** dan u nedelji („on Sunday“) daje datum (N107); NHM stavke iz lista na kome su ta kola (N109); zbir dužine samo kada je imaju sva kola (N115).
+- **C10 / N120:** pokazatelj M12 – % novih poslova bez ručne i SQL ispravke 7 dana posle otvaranja. M4 više ne izuzima podelu neto / tara po starom Q1.
+- **Mail sa više listova istog voza (7284, 5813):** delovi istog maila su jedna teretnica (22 + 15 → 30 kola); zamenjen list se prepoznaje i po masi; Excel sa „Br. Gew.“ i „Nett. Gew.“ bez kolone tare – tara = bruto − neto.
+- **K17 (8750):** tare i brojevi kola iz r18 skena; delimičan zbir tara se ne upisuje u posao. **C2:** država otpravne iz stranog kraja relacije („Slatina – Stamora Moravita“ = Slatina RO), granica Vršac gr.
+- **Pregled koda pre postavljanja (10 nalaza):** spisak sa novim kolima nije „samo dopuna“; potpun spisak ima prednost nad delom sa masama; nova uputna jednog od više listova ne menja uputnu koju nose ostali; „arrived on Sunday“ je prošli dan; izveštaj NT-a ide samo pošiljaocu fakture ili EX-a i samo za novu razliku; ista kola uz drugu r62 posle više od 2 dana su nova vožnja za SDS; strana skena bez r62, masa i kola uz pravi list ne otvara posao (4812).
+- **N110 (4835):** kraći spisak praznih kola istog fajla (28 → 24, zbir = Total) je nova verzija i kada raniji list ima više kola. **7284:** Excel sa više roba daje NHM po kolima (2806, 2815, 2808, 2828).
+- **SURC017:** najava iz teksta maila bez priloga – datum posla je iz ključa, ne vreme upisa.
+- **M12 u izveštaju merenja (izdanje r2):** `--merenje` je računao M12, ali ga nije ispisivao.
+- Čitač L98; `VerzijaTeksta` ostaje L20.
+
 ## 2026-12-25/28 – 3.8.3: jedan voz sa više listova = jedan posao, ispravljen NT, dugme „Prebaci u najavu“ po pravcu
 
 - **B1 / N95 (5133):** listovi istog maila sa istom relacijom, partnerima i datumom su jedan voz bez obzira na referencu (GG 060/26 + GG 061/26); izuzetak je samo različita oznaka voza ili datum. Posao suprotnog smera nije kandidat za spisak.

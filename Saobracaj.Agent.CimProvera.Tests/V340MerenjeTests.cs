@@ -193,7 +193,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
                 var f = Merenje.Snimi(r, dir, new DateTime(2026, 12, 16));
                 Assert.AreEqual(Path.Combine(dir, "MERENJE_2026-12-16.md"), f);
                 var j = JObject.Parse(File.ReadAllText(Path.ChangeExtension(f, ".json")));
-                Assert.AreEqual(8, ((JArray)j["pokazatelji"]).Count);
+                Assert.AreEqual(9, ((JArray)j["pokazatelji"]).Count);
                 foreach (var p in (JArray)j["pokazatelji"])
                     foreach (var k in new[] { "oznaka", "naziv", "izvor", "nema_podataka", "napomena", "vrednosti", "kolone", "tabela", "primeri" }) Assert.IsNotNull(p[k], k);
             }

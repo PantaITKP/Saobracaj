@@ -33,6 +33,7 @@ namespace Saobracaj.Agent.CimProvera.NT
             Func<string, string> arg = n => { var i = a.IndexOf(n); return i > 0 && i + 1 < a.Count ? a[i + 1] : null; };
             try { Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.BelowNormal; } catch { }
             if (a.Contains("--preracunaj")) return Preracunaj(cfg, log, a, arg);
+            Func<string, List<long>> uidovi = s => (s ?? "").Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries).Select(long.Parse).ToList();
             var konekcija = cfg.Konekcija;   // Program: ProveraFoldera.Konekcija (laptop: Konekcija.dpapi korisnika)
             if (string.IsNullOrEmpty(konekcija)) { Console.WriteLine("NT arhiva: nema konekcije (Konekcija.dpapi)"); return 2; }
             var suvo = a.Contains("--suvo");
@@ -41,6 +42,8 @@ namespace Saobracaj.Agent.CimProvera.NT
             using (var baza = new NtBaza(konekcija, izvor, pragovi, s => { Console.WriteLine("WARN " + s); log?.Upozorenje(s); }))
             {
                 if (!baza.ImaTabele()) { Console.WriteLine("NT arhiva: nema tabela planiranje.tmpNT* (OP_940, OP_943)"); return 2; }
+                baza.Proba = a.Contains("--proba");   // v3.8.4 (C6): pravi bazen, ROLLBACK – pokazuje premeštanje dokumenata po poziciji
+                if (baza.Proba && uidovi(arg("--uid")).Count == 0) { Console.WriteLine("NT arhiva: --proba radi samo uz --uid"); return 2; }
                 if (a.Contains("--obrisi-proveru")) { Console.WriteLine("Obrisano probnih pošiljki: " + baza.ObrisiProveru()); return 0; }
 
                 var folder = arg("--arhiva") ?? ArhivaPodrazumevano;
@@ -49,7 +52,7 @@ namespace Saobracaj.Agent.CimProvera.NT
                 var limit = int.TryParse(arg("--limit"), out var l) ? l : int.MaxValue;
                 var izlaz = arg("--izlaz") ?? Path.Combine(Environment.CurrentDirectory, "nt_arhiva_" + DateTime.Now.ToString("yyyyMMdd_HHmm") + (suvo ? "_suvo" : ""));
                 Directory.CreateDirectory(izlaz);
-                var uids = (arg("--uid") ?? "").Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries).Select(x => long.Parse(x)).ToList();
+                var uids = uidovi(arg("--uid"));
                 var minUid = long.TryParse(arg("--min-uid"), out var mu) ? mu : 0;
 
                 var fajlovi = Directory.GetFiles(folder, "*.eml")

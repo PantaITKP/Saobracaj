@@ -7,7 +7,7 @@ using MimeKit;
 namespace Saobracaj.Agent.CimProvera
 {
     /// <summary>
-    /// v2.8.4 (10): primaoci odgovora u Live režimu – „Odgovori svima“: From + To + Cc originalnog maila, bez duplikata, bez agenti@ i
+    /// v3.8.4 (K9): primalac je samo spoljni pošiljalac maila (kod prosleđenog prvobitni). Zamenjuje v2.8.4 (10): „Odgovori svima“: From + To + Cc originalnog maila, bez duplikata, bez agenti@ i
     /// adresa koje automatski prosleđuju na agenti@ (ProsledjivanjeNaAgenti); KP adrese (priprema@, disp@) ostaju; Bcc nije poznat.
     /// Više od 25 primalaca → odgovor ide samo interno. Interni izveštaji (ručna provera, KP tovarni list) nikad ne idu ovim adresama.
     /// Samo priprema: u Test režimu sve ide na IzvestajAdresa, a lista se upisuje u zaglavlje i prvi red test maila.
@@ -36,7 +36,7 @@ namespace Saobracaj.Agent.CimProvera
         internal static List<string> Adrese(InternetAddressList l) => (l?.Mailboxes ?? Enumerable.Empty<MailboxAddress>()).Select(x => Ocisti(x.Address)).Where(x => x.Length > 0).ToList();
 
         /// <summary>Primaoci za Live iz zaglavlja originalnog maila.</summary>
-        public static PrimaociLive Iz(string from, IEnumerable<string> to, IEnumerable<string> cc, string nalogAgenta, IEnumerable<string> prosledjivanje)
+        public static PrimaociLive Iz(string from, IEnumerable<string> to, IEnumerable<string> cc, string nalogAgenta, IEnumerable<string> prosledjivanje, string prvobitni = null)
         {
             var bez = new HashSet<string>(new[] { nalogAgenta }.Concat(prosledjivanje ?? Enumerable.Empty<string>()).Select(Adresa).Where(x => x.Length > 0));
             var p = new PrimaociLive();
@@ -47,20 +47,32 @@ namespace Saobracaj.Agent.CimProvera
                 if (x.Length == 0 || !x.Contains("@") || bez.Contains(x) || !vec.Add(x)) return;
                 lista.Add(x);
             }
-            Dodaj(p.To, from);
-            foreach (var a in to ?? Enumerable.Empty<string>()) Dodaj(p.To, a);
-            foreach (var a in cc ?? Enumerable.Empty<string>()) Dodaj(p.Cc, a);
-            if (p.Ukupno > MaxPrimalaca)
+            // v3.8.4 (K9, odluka korisnika 28.12. „Samo posiljaocu“): izveštaj ide samo spoljnom pošiljaocu maila – kod prosleđenog prvobitnom – bez kopije drugima;
+            // domen kprevoz.co.rs nikad nije primalac izveštaja (ranije „Odgovori svima“, v2.8.4 (10))
+            var za = !Interni(from) ? from : prvobitni;
+            if (!Interni(za)) Dodaj(p.To, za);
+            if (p.To.Count == 0)
             {
                 p.SamoInterno = true;
-                p.Napomena = "mail ima " + p.Ukupno + " primalaca (više od " + MaxPrimalaca + ") – odgovor ide samo interno";
+                p.Napomena = "mail nema spoljnog pošiljaoca" + (Adresa(from).Length > 0 ? " (" + Adresa(from) + ")" : "");
             }
             return p;
         }
 
         public static PrimaociLive Iz(MimeMessage m, AgentConfig cfg) =>
             Iz(m.From.Mailboxes.FirstOrDefault()?.Address, m.To.Mailboxes.Select(x => x.Address), m.Cc.Mailboxes.Select(x => x.Address),
-               cfg?.Nalog, cfg?.ProsledjivanjeNaAgenti);
+               cfg?.Nalog, cfg?.ProsledjivanjeNaAgenti, Prvobitni(m));
+
+        private static bool Interni(string a) => string.IsNullOrWhiteSpace(a) || Baza.UpisUBazu.InterniPosiljalacDogadjaja(Ocisti(a));
+
+        /// <summary>v3.8.4 (K9): prvobitni spoljni pošiljalac maila koji je neko iz KP-a prosledio (naslov „Fw/Fwd/WG/PR“, prvo zaglavlje citata); inače null.</summary>
+        internal static string Prvobitni(MimeMessage m)
+        {
+            if (m == null || !Interni(m.From.Mailboxes.FirstOrDefault()?.Address)) return null;
+            if (!Regex.IsMatch(m.Subject ?? "", @"^\s*(?:fwd?|wg|pr|prosl\w*|tr)\s*:", RegexOptions.IgnoreCase)) return null;
+            var a = Baza.UpisUBazu.PrviCitiraniPosiljalac(ObradaPoruke.TeloMaila(m));
+            return Interni(a) ? null : Ocisti(a);
+        }
 
         /// <summary>„To: a, b; Cc: c“ (ili „samo interno – …“).</summary>
         public string Opis() =>
