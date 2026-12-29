@@ -75,6 +75,8 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal List<KolaTeksta> Kola = new List<KolaTeksta>();
         internal string Manevra;
         internal bool Carina, NaPoziv, PoPotrebi;
+        internal string CarinaMesto;        // „(CA Požega)“: ispostava, samo napomena
+        internal string Provera;            // pročitano je, ali iz oblika koji nije siguran: korisnik potvrđuje
         internal VremeTeksta Polazak, Kraj; // Kraj: do kada je raspremljena ili do kada radi manevru
         internal string Kljuc;              // za pamćenje ispravke: lokomotiva, sadržaj i koji put se ponavlja
     }
@@ -103,6 +105,8 @@ namespace Saobracaj.Planiranje.TmpPlan
         private static readonly Regex Naslov = new Regex(@"(?<=^|\n)[ >\-]*(?:\d{1,2}[.)] +)?(?<l>" + Lok + "?" + Num + "(?: *[/+,] *" + Lok + "?" + Num + @")*)(?: *[-:]+(?= |\n|$|[a-z])| +(?=(?:ide|prevlaci|raspremlj|rasprema|u st|zajedno|iz|radi|stoji|ostaje|bez zad|je lok|lok|po potrebi)\b))", R);
         private static readonly Regex Poseban = new Regex(@"(?<=^|\n)[ >\-]*(?:prevoz osoblja,|iskljucene iz plana *-)", R);
         private static readonly Regex Broj = new Regex(Num, R);
+        // Naslov celog plana iznad prvog pasusa.
+        private static readonly Regex NaslovPlana = new Regex(@"^plan (?:aktivnosti|rada) lokomotiva(?: *(?:za|od|-)? *\d{1,2}\.\d{1,2}\.(?:\d{4}\.?)?)?[ .:\-]*$", R);
         // Rečenice o osoblju koje piše TmpTekst.
         private static readonly Regex Programska = new Regex(@"^(?:na lok\.?(?: *" + Num + @")? dolazi .+\(.+\) u st\. |u st\. .+? (?:sutra |\d\d\.\d\d\. )?u \d\d:\d\d(?: na lok\.? *" + Num + @")? (?:smena osoblja:|preuzima masinovodja .+\(|silazi |nedostaje masinovodja)|nedostaje masinovodja|ostalo osoblje:|bez zadatka\b)", R | RegexOptions.Singleline);
         private static readonly HashSet<string> Skracenice = new HashSet<string> { "tov", "praz", "lok", "st", "gr", "br", "kol", "ind", "teh", "ranz", "rasp", "odn", "npr", "sl", "sr", "gl", "ter", "put", "ing", "dipl", "tzv", "kr", "sv", "vel", "pan", "panc" };
@@ -241,7 +245,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             GDolazi = G(@"(?:lok(?:omotiva)?\b\.?\s+)?prvo\s+dolazi\b"),
             GPrevoz = G(@"(?:prevlaci|prevuci|prevozi|vuce|vozi|odvozi|dovozi)\w*"),
             GRadi = G(@"(?:radi|vrsi|obavlja|uradi|manevrise)\b"),
-            GVrsta = G(@"(?:utovar|istovar|postavk|izvlacenj|izmen|manevr|premestanj|pretovar)\w*(?:\s*/\s*(?:utovar|istovar|postavk|izvlacenj|izmen|manevr|premestanj|pretovar)\w*)*"),
+            GVrsta = G(@"(?:utovar|istovar|postavk|izvlacenj|izmen|manevr|premestanj|pretovar|raspustanj)\w*(?:\s*/\s*(?:utovar|istovar|postavk|izvlacenj|izmen|manevr|premestanj|pretovar|raspustanj)\w*)*"),
             GRasprema = G(@"(?:(?:ostaje|stoji|bice)\s+)?raspremljen\w*|(?:se\s+)?rasprema(?:\s+se)?\b|(?:ostaje|stoji)\b"),
             GPrevozeJe = G(@"(?:je\s+(?<l>" + Loks + @")|(?<l>" + Loks + @")\s+je)(?:\s+zajedno)?(?:\s+sa(?=\s))?"),
             GZajedno = G(@"(?:zajedno\s+)?sa\s+(?<l>" + Loks + ")"),
@@ -249,10 +253,12 @@ namespace Saobracaj.Planiranje.TmpPlan
             GPlus = G(@"(?:\+\s*)?(?<l>" + Loks + ")"),
             GIz = G(@"iz\s+(?:st(?:anice|\.)?\s+)?"), GUSt = G(@"(?:u|iz)\s+st(?:anici|anice|\.|\b)\s*"), GDo = G(@"do\s+(?:st(?:anice|\.)?\s+)?"), GVia = G(@"\(?\s*(?:via|preko)\s+(?:st(?:anice|\.)?\s+)?"),
             GDoVremena = G(@"(?:najkasnije\s+)?do\s+"), GPolazak = G(@"(?:polazak\s+|krece\s+|od\s+)?(?:u\s+(?=\d)|(?=sutra|veceras|\d\d?\.\d\d?\.))"),
-            GKolosek = G(@"(?:na|sa|iz)\s+(?:ik|ind(?:ustrijsk\w*)?\.?\s*kol\w*)\b\.?\s*(?:""[^""]*""|[^,.;()""]*?(?=\s+i\s|\s+gde\s|\s+do\s|[,.;()]|\s*$))?|(?:na|sa|iz)\s+(?:\d+\.?\s*kol(?:osek\w*)?\b\.?|kolosek\w*\s*\d*\.?)"),
+            GKolosek = G(@"(?:na|sa|iz)\s+(?:ik|ind(?:ustrijsk\w*)?\.?\s*kol\w*)\b\.?\s*(?:""[^""]*""|[^,.;()""]*?(?=\s+i\s|\s+gde\s|\s+do\s|[,.;()]|\s*$))?|(?:na|sa|iz)\s+(?:\d+\.?\s*kol(?:osek\w*)?\b\.?|(?:ne)?elektr\w*\.?\s+kolosek\w*|kolosek\w*\s*\d*\.?)(?:\s*,?\s*park\s+[a-z0-9]{1,2}\b)?"),
             GTrajanje = G(@"\(\s*(?:\d+\s*h(?:\s*\d+\s*min)?|\d+\s*min|(?:sutra\s+|\d\d\.\d\d\.\s+)?\d\d:\d\d-)[^)]*\)"),
             GDodatak = G(@"(?:obilazak zbog|polazak pomeren sa|\+\d+ min,|bez polozenog:).*?(?=\s+gde\s+(?:se|ce)\b|\s+i nakon toga\b|\.?\s*$)"),
             GMasa = G(Masa),
+            GCarinarnica = G(@"\(\s*ca\b\.?\s*(?<c>[^()\d]{3,40})\)"),
+            GRaspusta = G(@"\((?<k>[^()]*?)[\s,]*\braspust\w*\b(?<g>[^()]*)\)"),
             GKola = G(@"(?:(?<n>\d{1,3}|x|×)\s+)?(?:(?<t0>tov|praz)\w*\.?\s+)?(?:(?<ser>(?!(?:tov|praz)|(?:kola|kolima|vagon\w*|id|do|iz|na|sa|u|i|min|h)\b)[a-z][a-z0-9\-]{0,7}(?:\s*/\s*[a-z][a-z0-9\-]{0,7})*)(?=\s|\()\s*)?(?<k>(?:kola|kolima|vagon\w*)\b\s*)?(?:(?<t1>tov|praz)\w*\.?(?:\s*/\s*(?<t2>tov|praz)\w*\.?)?\s*)?(?<i>\(\s*(?:serija nije upisana,\s*)?(?:id|najav\w*|br)\b[ .:]*(?<id>[^)]*)\)|\bid[ .:]*(?<id>\d+(?:\s*/\s*\d+)*))?"),
             GVreme = G(@"(?:(?<dan>danas|sutradan|sutra|prekosutra|veceras)\b\s*|(?<d>\d{1,2})\.(?<mes>\d{1,2})\.(?:\d{4}\.?)?\s*)?(?:(?<deo>ujutru|ujutro|uvece|uvecer|vece|u\s+podne|podne|u\s+ponoc|ponoc)\b\s*)?(?:(?:u\s+|oko\s+)?(?<h>\d{1,2})(?:[:.](?<m>\d{2})(?:\s*h\b)?|\s*(?:h|cas\w*)\s*(?<m>\d{2})?\b|(?=\s*(?:[,.;)]|$|na\s+poziv|i\s|gde\s|kad))))?");
 
@@ -265,7 +271,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             string cela = s.Substring(a, b - a).Trim();
             if (!cela.Any(char.IsLetterOrDigit)) { if (cela.Trim('.', ',', '-', ';', ' ').Length > 0) p.Stavke.Add(Stavka(p, rb, a, b, StanjeStavke.Neprepoznato)); return; }
             if (Programska.IsMatch(cela)) { p.Stavke.Add(Stavka(p, rb, a, b, StanjeStavke.Program)); return; }
-            if (p.Loks.Count == 0) { p.Stavke.Add(Stavka(p, rb, a, b, StanjeStavke.Neprepoznato)); return; }
+            if (p.Loks.Count == 0) { p.Stavke.Add(Stavka(p, rb, a, b, NaslovPlana.IsMatch(cela) ? StanjeStavke.Napomena : StanjeStavke.Neprepoznato)); return; }
             var nadjene = new List<KeyValuePair<int, StavkaTeksta>>();
             var ostaci = new List<Ostatak>();
             var x = new StavkaTeksta();
@@ -275,7 +281,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             Action zavrsi = () =>
             {
                 if (masa.HasValue && x.Vrsta == VrstaZadatka.Prevoz && x.Kola.Count == 0) { x.Kola.Add(new KolaTeksta { MasaT = masa, Tekst = "" }); masa = null; }
-                if (x.Vrsta == VrstaZadatka.Manevra) x.Manevra = manevraOd < 0 ? "manevru" : Regex.Replace(izvor.Substring(t.Izvorno(manevraOd), t.IzvorniKraj(manevraDo) - t.Izvorno(manevraOd)), @"\s+", " ").Trim().TrimEnd('.');
+                if (x.Vrsta == VrstaZadatka.Manevra && x.Manevra == null) x.Manevra = manevraOd < 0 ? "manevru" : Regex.Replace(izvor.Substring(t.Izvorno(manevraOd), t.IzvorniKraj(manevraDo) - t.Izvorno(manevraOd)), @"\s+", " ").Trim().TrimEnd('.');
                 if (x.Vrsta != null) nadjene.Add(new KeyValuePair<int, StavkaTeksta>(pocetak, x));
                 manevraOd = manevraDo = -1;
             };
@@ -298,6 +304,20 @@ namespace Saobracaj.Planiranje.TmpPlan
                     continue;
                 }
                 if ((m = GDodatak.Match(rec, i)).Success || (m = GTrajanje.Match(rec, i)).Success) { i = m.Index + m.Length; veznik = -1; continue; }
+                if (x.Do != null && (m = GCarinarnica.Match(rec, i)).Success) { x.CarinaMesto = Izvorno(m.Groups["c"].Index, m.Groups["c"].Index + m.Groups["c"].Length); i += m.Length; continue; }
+                // „do Beograd ranžirne (20 Ea tov. ID 1806, raspustiti na 3. kolosek)“: posao u krajnjoj stanici, ali ne piše čiji je.
+                if (x.Vrsta == VrstaZadatka.Prevoz && x.Do != null && (m = GRaspusta.Match(rec, i)).Success)
+                {
+                    nova(i);
+                    x.Vrsta = VrstaZadatka.Manevra;
+                    x.Provera = "Raspuštanje kola je upisano kao manevra ove lokomotive posle dolaska. Ako to radi stanica ili druga lokomotiva, označiti kao napomenu.";
+                    KolaTeksta deo = Kola(rec.Substring(0, m.Groups["k"].Index + m.Groups["k"].Length), m.Groups["k"].Index, x.Vrsta, out kraj);
+                    if (deo != null) x.Kola.Add(deo);
+                    // Program ovo piše u svom tekstu, pa mora da može i da se zalepi nazad.
+                    string gde = Izvorno(m.Groups["g"].Index, m.Groups["g"].Index + m.Groups["g"].Length);
+                    x.Manevra = "raspuštanje" + (deo == null ? "" : " " + string.Join(" ", new[] { deo.Broj.HasValue ? deo.Broj.ToString() : "x", deo.Serija, deo.TovPraz ? "tov/praz." : deo.Tovareno == null ? null : deo.Tovareno.Value ? "tov." : "praz.", deo.Brojevi.Count == 0 ? null : "(ID " + string.Join("/", deo.Brojevi) + ")" }.Where(q => q != null))) + (gde.Length == 0 ? "" : " " + gde);
+                    i += m.Length; veznik = -1; continue;
+                }
                 if ((m = Carina.Match(rec, i)).Success) { x.Carina = true; i += m.Length; continue; }
                 if ((m = NaPoziv.Match(rec, i)).Success) { x.NaPoziv = true; i += m.Length; continue; }
                 if ((m = PoPotrebi.Match(rec, i)).Success) { if (x.Vrsta != null) nova(start); x.PoPotrebi = true; i += m.Length; veznik = -1; continue; }
@@ -352,7 +372,8 @@ namespace Saobracaj.Planiranje.TmpPlan
                     {
                         prethodna.Brojevi = kola.Brojevi; prethodna.Deo = kola.Deo; prethodna.Tovareno = prethodna.Tovareno ?? kola.Tovareno; prethodna.TovPraz |= kola.TovPraz; prethodna.MasaT = kola.MasaT ?? prethodna.MasaT;
                     }
-                    else x.Kola.Add(kola);
+                    // „utovar x Ua praz. (ID 1571/1591) na IK „…“ (ID 1571/1591)“: isti ID napisan dva puta.
+                    else if (kola.Broj.HasValue || kola.Serija != null || kola.Tovareno.HasValue || kola.TovPraz || kola.MasaT.HasValue || kola.Brojevi.Count == 0 || !kola.Brojevi.All(q => x.Kola.Any(kk => kk.Brojevi.Contains(q)))) x.Kola.Add(kola);
                     i = kraj;
                     if (x.Vrsta == VrstaZadatka.Manevra) { if (manevraOd < 0) manevraOd = start; manevraDo = kraj; }
                     continue;
@@ -374,6 +395,8 @@ namespace Saobracaj.Planiranje.TmpPlan
                 Ostatak pre = ostaci.LastOrDefault();
                 if (pre != null && s.Substring(pre.Do, w - pre.Do).All(c => !char.IsLetterOrDigit(c))) pre.Do = i; else ostaci.Add(new Ostatak { Od = w, Do = i });
             }
+            // „Iz Prahova je lok. 647-103 zajedno sa 23 Za praz. (ID 1600) do Zaječara“: izostavljeno je „prevlači“.
+            if (x.Vrsta == null && x.PreveziSe && x.Do != null && x.Kola.Count > 0) { x.Vrsta = VrstaZadatka.Prevoz; x.Provera = "U rečenici ne piše „prevlači“. Pročitano je kao prevoz voza i ove lokomotive."; }
             zavrsi();
             if (dolazi != null && dolazi.Iz == null) dolazi.Iz = dolazi.Do;
             if (nadjene.Count == 0) { p.Stavke.Add(Stavka(p, rb, a, b, StanjeStavke.Neprepoznato)); return; }
@@ -388,11 +411,12 @@ namespace Saobracaj.Planiranje.TmpPlan
             foreach (Ostatak o in ostaci) if (s.Substring(o.Od, o.Do - o.Od).Any(char.IsLetterOrDigit)) p.Stavke.Add(Stavka(p, rb, o.Od, o.Do, StanjeStavke.Neprepoznato));
         }
 
-        private static string Nepotpuna(StavkaTeksta q)
+        internal static string Nepotpuna(StavkaTeksta q)
         {
             bool voznja = q.Vrsta == VrstaZadatka.Prevoz || q.Vrsta == VrstaZadatka.Rezi;
             if (voznja && q.Do == null) return "Nije napisano do koje stanice ide.";
-            foreach (MestoTeksta m in new[] { q.Iz, q.Do, q.Via }) if (m != null && !m.ID.HasValue) return "Stanica „" + m.Tekst + "“ nije prepoznata.";
+            // Bez poznate stanice „via“ voz se i dalje planira, a put bira program (poruka uz zadatak).
+            foreach (MestoTeksta m in new[] { q.Iz, q.Do }) if (m != null && !m.ID.HasValue) return "Stanica „" + m.Tekst + "“ nije prepoznata.";
             return null;
         }
 

@@ -53,6 +53,8 @@ namespace Saobracaj.Planiranje.TmpPlan
     {
         internal int RB;                    // ide uz zadatak plana kao TekstRB
         internal StavkaTeksta Izvor, Drugi; // Drugi: ista vožnja u pasusu druge lokomotive
+        internal List<StavkaTeksta> Ostali = new List<StavkaTeksta>();      // ista vožnja u pasusu treće i sledećih lokomotiva
+        internal bool Ima(StavkaTeksta x) { return x != null && (Izvor == x || Drugi == x || Ostali.Contains(x)); }
         internal string Vrsta;
         internal int? OdID, DoID, ViaID;
         internal bool OdNapisano;
@@ -149,6 +151,7 @@ namespace Saobracaj.Planiranje.TmpPlan
         {
             r.Pasusi = new TmpOperatikaTekst(r.Tekst, stanice).Procitaj();
             foreach (PasusTeksta p in r.Pasusi) for (int i = 0; i < p.Stavke.Count; i++) p.Stavke[i] = Ispravi(p, p.Stavke[i]);
+            StaniceIzNajava();
             foreach (PasusTeksta p in r.Pasusi.Where(x => x.Loks.Count > 0)) Pasus(p);
             foreach (StavkaTeksta x in r.Stavke.Where(q => q.Stanje == StanjeStavke.Neprepoznato && !r.Neprepoznato.ContainsKey(q)).ToList()) Neprepoznata(x, x.Fali);
             Spari();
@@ -160,7 +163,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             Mase();
             Prevozi();
             foreach (ZadatakTeksta z in r.Zadaci) { StanicePoruke(z); Razlike(z); }
-            foreach (ZadatakTeksta z in r.Zadaci) foreach (StavkaTeksta x in new[] { z.Izvor, z.Drugi }) if (x != null) x.Stanje = z.Stanje;
+            foreach (ZadatakTeksta z in r.Zadaci) foreach (StavkaTeksta x in new[] { z.Izvor, z.Drugi }.Concat(z.Ostali)) if (x != null) x.Stanje = z.Stanje;
         }
 
         private StavkaTeksta Ispravi(PasusTeksta p, StavkaTeksta x)
@@ -172,6 +175,39 @@ namespace Saobracaj.Planiranje.TmpPlan
             if (n == null) return x;
             n.Pasus = x.Pasus; n.Recenica = x.Recenica; n.Od = x.Od; n.Duzina = x.Duzina; n.Tekst = x.Tekst; n.Kljuc = x.Kljuc;
             return n;
+        }
+
+        // „Iz HIP-a prevlači 23 Za tov. (ID 1853)“: naziv nije u šifarniku, a najava kaže gde su kola. To je predlog koji korisnik potvrđuje.
+        // Samo za početak voza koji još nije krenuo: krajnja stanica iz teksta može da bude i usput.
+        private void StaniceIzNajava()
+        {
+            Func<MestoTeksta, bool> nema = m => m != null && !m.ID.HasValue;
+            Func<StavkaTeksta, List<int>> brojevi = x => x.Kola.SelectMany(k => k.Brojevi).Select(Ceo).Distinct().ToList();
+            List<StavkaTeksta> voznje = r.Stavke.Where(x => x.Vrsta == VrstaZadatka.Prevoz).ToList();
+            foreach (StavkaTeksta x in voznje.Where(q => nema(q.Iz)))
+            {
+                List<int> b = brojevi(x);
+                if (b.Count != 1) continue;
+                NajavaTmp n = Najava(b[0], u.Najave.Where(q => q.ID % 10000 == b[0] % 10000).ToList());
+                if (n == null || n.Status == 8 || n.Status == UPutu) continue;
+                int? a = Kraj(n, true);
+                bool? tov = TmpNajave.Tovareno(n);
+                if (!a.HasValue || (x.Do != null && x.Do.ID == a) || x.Kola.Any(k => k.TovPraz || !k.Tovareno.HasValue || (tov.HasValue && k.Tovareno != tov))) continue;
+                if (voznje.Any(q => q != x && brojevi(q).Any(w => w % 10000 == b[0] % 10000) && q.Iz != null && q.Iz.ID == a)) continue;
+                string k0 = TmpOperatikaStanice.Kljuc(x.Iz.Tekst);
+                foreach (StavkaTeksta q in r.Stavke.Where(w => w.Vrsta != null))
+                {
+                    bool nasao = false;
+                    foreach (MestoTeksta m in new[] { q.Iz, q.Do, q.Via }.Where(w => nema(w) && TmpOperatikaStanice.Kljuc(w.Tekst) == k0))
+                    {
+                        m.Nalaz = new NalazStanice { ID = a, Priblizno = true, Kandidati = { a.Value }, Opis = "Naziv nije u šifarniku; kola su po najavi " + n.ID + " u st. " + St(a) + "." };
+                        nasao = true;
+                    }
+                    if (!nasao || q.Stanje != StanjeStavke.Neprepoznato) continue;
+                    q.Fali = TmpOperatikaTekst.Nepotpuna(q);
+                    if (q.Fali == null) q.Stanje = StanjeStavke.Prepoznato;
+                }
+            }
         }
 
         private void Neprepoznata(StavkaTeksta x, string zasto)
@@ -218,14 +254,22 @@ namespace Saobracaj.Planiranje.TmpPlan
                 if (!svoje.Contains(id.Value)) svoje.Add(id.Value);
             }
             foreach (int id in svoje) { saPasusom.Add(id); if (!r.Lokomotive.Contains(id)) r.Lokomotive.Add(id); }
-            foreach (StavkaTeksta x in p.Stavke.Where(q => q.Vrsta != null && q.Stanje != StanjeStavke.Neprepoznato))
+            StavkaTeksta nejasna = null;                // vožnja koja nije prepoznata, neposredno ispred ovog zadatka
+            foreach (StavkaTeksta x in p.Stavke.Where(q => q.Vrsta != null))
             {
+                if (x.Stanje == StanjeStavke.Neprepoznato) { if (x.Vrsta == VrstaZadatka.Prevoz || x.Vrsta == VrstaZadatka.Rezi) nejasna = x; continue; }
                 var z = new ZadatakTeksta
                 {
                     Izvor = x, Vrsta = x.Vrsta, OdID = x.Iz == null ? null : x.Iz.ID, OdNapisano = x.Iz != null, DoID = x.Do == null ? null : x.Do.ID, ViaID = x.Via == null ? null : x.Via.ID, Kola = x.Kola, Manevra = x.Manevra,
                     Carina = x.Carina, PoPotrebi = x.PoPotrebi, NaPoziv = x.NaPoziv, Najranije = x.Polazak == null ? (DateTime?)null : x.Polazak.Kada(r.Pocetak, u.Parametri), Kraj = x.Kraj == null ? (DateTime?)null : x.Kraj.Kada(r.Pocetak, u.Parametri)
                 };
                 for (int i = 0; i < svoje.Count; i++) z.Lokomotive.Add(new LokNaZadatku { LokomotivaID = svoje[i], Uloga = x.PreveziSe ? UlogaLok.PreveziSe : i == 0 ? UlogaLok.Vucna : UlogaLok.Druga });
+                if (x.Provera != null)
+                {
+                    string kp = x.Kljuc + "|oblik";
+                    z.Poruke.Add(new PorukaTeksta { Trazi = Vrednost(VrstaIspravke.Prihvaceno, kp) == null, Tekst = x.Provera, Izbori = { new IzborTeksta { Naziv = "Dobro je pročitano", Ispravka = Isp(VrstaIspravke.Prihvaceno, kp, "1") } } });
+                }
+                if (x.CarinaMesto != null) z.Poruke.Add(new PorukaTeksta { Tekst = "Carina iz teksta: " + x.CarinaMesto + ". Ne menja vreme u planu." });
                 PorukaTeksta losa = null;
                 bool prva = x.PreveziSe;
                 foreach (LokTeksta l in x.Loks)
@@ -238,6 +282,14 @@ namespace Saobracaj.Planiranje.TmpPlan
                     prva = false;
                 }
                 if (losa != null) { Neprepoznata(x, null); r.Neprepoznato[x].Clear(); r.Neprepoznato[x].Add(losa); continue; }
+                // „… do HIP-a gde će da radi postavku …“: mesto manevre je kraj vožnje koja nije ušla u plan, a ne stanica pre nje.
+                if (nejasna != null && x.Iz == null)
+                {
+                    if (nejasna.Do != null && nejasna.Do.ID.HasValue) z.OdID = nejasna.Do.ID;
+                    string kn = x.Kljuc + "|posle";
+                    z.Poruke.Add(new PorukaTeksta { Trazi = Vrednost(VrstaIspravke.Prihvaceno, kn) == null, Drugo = nejasna, Tekst = "Vožnja ispred ovog zadatka nije prepoznata, pa ni stanica u kojoj zadatak počinje nije sigurna.", Izbori = { new IzborTeksta { Naziv = "Početna stanica je dobra", Ispravka = Isp(VrstaIspravke.Prihvaceno, kn, "1") } } });
+                }
+                nejasna = null;
                 r.Zadaci.Add(z);
             }
         }
@@ -248,20 +300,28 @@ namespace Saobracaj.Planiranje.TmpPlan
 
         private void Spari()
         {
-            foreach (ZadatakTeksta a in r.Zadaci.Where(z => z.Vrsta == VrstaZadatka.Prevoz && z.Izvor.Loks.Count > 0).ToList())
+            foreach (ZadatakTeksta x in r.Zadaci.Where(z => z.Vrsta == VrstaZadatka.Prevoz && z.Izvor.Loks.Count > 0).ToList())
             {
-                if (!r.Zadaci.Contains(a) || a.Drugi != null) continue;
+                if (!r.Zadaci.Contains(x) || x.Drugi != null) continue;
+                ZadatakTeksta a = x;
                 HashSet<int> cifre = Cifre(a);
+                // Pasusi koji su već u ovom zadatku. Lokomotiva koju pominje tek drugi pasus proverava se isto kao i ostale.
                 var svoje = new HashSet<int>(SvojeLok(a));
-                foreach (int druga in a.Lokomotive.Select(l => l.LokomotivaID).Where(l => !svoje.Contains(l)).ToList())
+                var gotove = new HashSet<int>();
+                while (true)
                 {
+                    LokNaZadatku l = a.Lokomotive.FirstOrDefault(q => !svoje.Contains(q.LokomotivaID) && !gotove.Contains(q.LokomotivaID));
+                    if (l == null) break;
+                    int druga = l.LokomotivaID;
+                    gotove.Add(druga);
                     if (!saPasusom.Contains(druga)) { a.Poruke.Add(new PorukaTeksta { Tekst = "Lokomotiva " + Oz(druga) + " nema svoj pasus, pa se planira samo ono što piše ovde." }); continue; }
                     ZadatakTeksta b = r.Zadaci.Where(q => q != a && q.Drugi == null && q.Vrsta == VrstaZadatka.Prevoz && SvojeLok(q).Contains(druga)).Select(q => new { Q = q, O = Ocena(a, cifre, svoje, q) }).Where(q => q.O >= 6).OrderByDescending(q => q.O).Select(q => q.Q).FirstOrDefault();
                     if (b == null) { NemaGa(a, druga); continue; }
                     // Zadatak nosi pasus lokomotive koja vuče.
                     ZadatakTeksta glavni = a.Izvor.PreveziSe && !b.Izvor.PreveziSe ? b : r.Zadaci.IndexOf(a) < r.Zadaci.IndexOf(b) || b.Izvor.PreveziSe ? a : b, drugi = glavni == a ? b : a;
+                    foreach (int id in SvojeLok(b)) svoje.Add(id);
                     Spoji(glavni, drugi);
-                    if (glavni != a) break;
+                    a = glavni;
                 }
             }
         }
@@ -286,6 +346,7 @@ namespace Saobracaj.Planiranje.TmpPlan
         {
             string k = a.Izvor.Kljuc + "|nema|" + Oz(druga), v = Vrednost(VrstaIspravke.Spor, k);
             if (v == "skloni") { a.Lokomotive.RemoveAll(l => l.LokomotivaID == druga); return; }
+            if (a.Poruke.Any(p => p.Tekst == "U pasusu lokomotive " + Oz(druga) + " nema ovog voza.")) return;
             a.Poruke.Add(new PorukaTeksta
             {
                 Trazi = v == null, Tekst = "U pasusu lokomotive " + Oz(druga) + " nema ovog voza.",
@@ -297,7 +358,8 @@ namespace Saobracaj.Planiranje.TmpPlan
 
         private void Spoji(ZadatakTeksta a, ZadatakTeksta b)
         {
-            a.Drugi = b.Izvor;
+            foreach (StavkaTeksta x in new[] { b.Izvor, b.Drugi }.Concat(b.Ostali).Where(q => q != null)) if (a.Drugi == null) a.Drugi = x; else a.Ostali.Add(x);
+            a.Poruke.AddRange(b.Poruke.Where(p => a.Poruke.All(q => q.Tekst != p.Tekst)));
             r.Zadaci.Remove(b);
             string pa = r.Pasusi[a.Izvor.Pasus - 1].Naslov, pb = r.Pasusi[b.Izvor.Pasus - 1].Naslov;
             Action<string, string, string, Action> spor = (sta, ovde, tamo, uzmi) =>
@@ -346,7 +408,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             foreach (PasusTeksta p in r.Pasusi)
                 foreach (StavkaTeksta x in p.Stavke)
                 {
-                    ZadatakTeksta z = r.Zadaci.FirstOrDefault(q => q.Izvor == x || q.Drugi == x);
+                    ZadatakTeksta z = r.Zadaci.FirstOrDefault(q => q.Ima(x));
                     if (z == null) continue;
                     foreach (int id in p.Loks.Select(l => { PorukaTeksta m; return Lok(l, out m); }).Where(id => id.HasValue).Select(id => id.Value))
                         if (z.Uloga(id) != null && !r.Red[id].Contains(z)) r.Red[id].Add(z);
@@ -382,6 +444,15 @@ namespace Saobracaj.Planiranje.TmpPlan
             return BrojNajave.Nadji(b, r.Pocetak.AddMonths(1), ima) ?? BrojNajave.Nadji(b, r.Pocetak, ima);
         }
 
+        // Najava za broj iz teksta: izbor korisnika, inače po godini.
+        private NajavaTmp Najava(int n, List<NajavaTmp> l)
+        {
+            string izbor = Vrednost(VrstaIspravke.Najava, n.ToString());
+            if (izbor != null) return l.FirstOrDefault(q => q.ID == Ceo(izbor));
+            int? id = Broj(n >= 10000 ? n.ToString() : n.ToString("0000"), l);
+            return l.FirstOrDefault(q => q.ID == id);
+        }
+
         private void PoveziVozove()
         {
             var poKljucu = new Dictionary<string, VozTeksta>();
@@ -390,8 +461,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 {
                     int n = Ceo(b);
                     List<NajavaTmp> l = u.Najave.Where(q => q.ID % 10000 == n % 10000).OrderByDescending(q => q.ID).ToList();
-                    string izbor = Vrednost(VrstaIspravke.Najava, n.ToString());
-                    NajavaTmp naj = izbor != null ? l.FirstOrDefault(q => q.ID == Ceo(izbor)) : l.FirstOrDefault(q => q.ID == Broj(n >= 10000 ? b : n.ToString("0000"), l));
+                    NajavaTmp naj = Najava(n, l);
                     string k = naj == null ? "t" + n : "n" + naj.ID;
                     VozTeksta v;
                     if (!poKljucu.TryGetValue(k, out v)) { poKljucu[k] = v = new VozTeksta { Oznaka = n >= 10000 ? b : n.ToString("0000"), Najava = naj, IsteCifre = l }; r.Vozovi.Add(v); }
@@ -406,6 +476,37 @@ namespace Saobracaj.Planiranje.TmpPlan
                 if (!isti) r.Vozovi.Add(v);
                 z.Vozovi.Add(v);
             }
+        }
+
+        private const int UPutu = 5;                    // StatusVoza „U putu“
+        private const int PredataDana = 30;             // kola posle predaje još stoje u stanici i rade se manevre
+        private const decimal UzStanicuKm = 15;         // „Subotica“ u tekstu, „Subotica gr.“ u najavi
+
+        private bool Blizu(int? a, int? b)
+        {
+            if (!a.HasValue || !b.HasValue) return false;
+            if (a == b) return true;
+            decimal? km = u.Km(a.Value, b.Value);
+            return km.HasValue && km <= UzStanicuKm;
+        }
+
+        // Razlika koja ne dovodi u pitanje da je to ta najava: piše uz zadatak, ali se ne traži potvrda. Uvek važi tekst.
+        private bool SigurnoTa(ZadatakTeksta z, NajavaTmp n, List<string> ne)
+        {
+            if (n.Status == 8 || ne.Any(x => x.StartsWith("u tekstu") || x.StartsWith("broj kola"))) return false;
+            int? a = Kraj(n, true), b = Kraj(n, false);
+            if (z.Vrsta == VrstaZadatka.Manevra)
+            {
+                // Utovar, istovar ili izmena na početku ili kraju puta; posle predaje samo na kraju, i to nedavne.
+                if (Gotova(n)) return n.StvarnaPredaja.HasValue && n.StvarnaPredaja >= r.Pocetak.AddDays(-PredataDana) && Blizu(z.OdID, b);
+                return Blizu(z.OdID, a) || Blizu(z.OdID, b);
+            }
+            if (Gotova(n) || z.Vozovi.Count != 1 || z.Deo != null || !z.BrojKola.HasValue || z.BrojKola != n.BrojKola || !a.HasValue || !b.HasValue || !z.OdID.HasValue || !z.DoID.HasValue) return false;
+            bool serija = ne.Any(x => x.StartsWith("serija")), stanice = ne.Any(x => x.StartsWith("stanice"));
+            if (serija && stanice) return false;
+            decimal? pre = u.Km(z.OdID.Value, b.Value), posle = z.DoID == b ? 0 : u.Km(z.DoID.Value, b.Value);
+            // Ista kola na obilaznom putu: posle ove vožnje su bliže cilju.
+            return stanice ? pre.HasValue && posle.HasValue && posle < pre : true;
         }
 
         private static bool Gotova(NajavaTmp n) { return n.StvarnaPredaja.HasValue || n.Status == 7 || n.Status == 8; }
@@ -475,6 +576,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             bool jedina = z.Vozovi.Count == 1;
             foreach (VozTeksta v in z.Vozovi)
             {
+                if (v.Oznaka == null && z.Kola.Count == 0 && z.Lokomotive.Any(l => l.Uloga == UlogaLok.PreveziSe)) { z.Poruke.Add(new PorukaTeksta { Tekst = "U vozu su samo lokomotive." }); continue; }
                 if (v.Oznaka == null) { z.Poruke.Add(new PorukaTeksta { Tekst = ZnaMasu(z) ? "Voz nema ID: dužina nije proverena." : "Voz nema ID: masa i dužina nisu proverene." }); continue; }
                 string broj = Ceo(v.Oznaka).ToString(), izabrano = Vrednost(VrstaIspravke.Najava, broj);
                 if (v.Najava == null)
@@ -494,7 +596,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 var izbori = new List<IzborTeksta> { new IzborTeksta { Naziv = "Važi tekst, uz najavu " + v.Najava.ID, Ispravka = Isp(VrstaIspravke.Prihvaceno, k, "1") } };
                 izbori.AddRange(v.IsteCifre.Where(n => n != v.Najava).OrderBy(n => Neslaganja(z, n, jedina).Count + (Gotova(n) ? 1 : 0)).ThenByDescending(n => n.ID).Take(6).Select(n => IzborNajave(z, n, broj)));
                 izbori.Add(new IzborTeksta { Naziv = "Bez najave", Ispravka = Isp(VrstaIspravke.Najava, broj, "0") });
-                z.Poruke.Add(new PorukaTeksta { Trazi = Vrednost(VrstaIspravke.Prihvaceno, k) == null, Tekst = "Najava " + OpisNajave(v.Najava) + ". Ne slaže se: " + string.Join("; ", ne) + ". Važi tekst.", Izbori = izbori });
+                z.Poruke.Add(new PorukaTeksta { Trazi = Vrednost(VrstaIspravke.Prihvaceno, k) == null && !SigurnoTa(z, v.Najava, ne), Tekst = "Najava " + OpisNajave(v.Najava) + ". Ne slaže se: " + string.Join("; ", ne) + ". Važi tekst.", Izbori = izbori });
             }
         }
 
@@ -508,7 +610,7 @@ namespace Saobracaj.Planiranje.TmpPlan
         private void StanicePoruke(ZadatakTeksta z)
         {
             foreach (MestoTeksta m in new[] { z.Izvor.Iz, z.Izvor.Do, z.Izvor.Via }.Where(q => q != null && !q.Nalaz.Sigurno))
-                z.Poruke.Add(new PorukaTeksta { Trazi = true, Tekst = "„" + m.Tekst + "“: " + m.Nalaz.Opis + " Uzeto je " + St(m.ID) + ".", Izbori = m.Nalaz.Kandidati.Select(id => IzborStanice(m, id)).ToList() });
+                z.Poruke.Add(new PorukaTeksta { Trazi = true, Tekst = "„" + m.Tekst + "“: " + (m.ID.HasValue ? m.Nalaz.Opis + " Uzeto je " + St(m.ID) + "." : "stanica nije prepoznata, pa put voza bira program."), Izbori = m.Nalaz.Kandidati.Select(id => IzborStanice(m, id)).ToList() });
         }
 
         private void Stanice()
@@ -527,7 +629,11 @@ namespace Saobracaj.Planiranje.TmpPlan
                         string v = Vrednost(VrstaIspravke.Pocetak, z.Izvor.Kljuc);
                         if (v != null) z.OdID = Ceo(v);
                         else if (gde.HasValue) z.OdID = gde;
-                        else z.OdID = z.Vrsta == VrstaZadatka.Prevoz ? OdakleKola(z) ?? gps : gps;
+                        else
+                        {
+                            z.OdID = z.Vrsta == VrstaZadatka.Prevoz ? OdakleKola(z) ?? gps : gps;
+                            if (VozUPutu(z, l)) z.OdID = gps;
+                        }
                     }
                     if (prvi && z.OdID.HasValue && l != null && z.Vrsta != VrstaZadatka.Rezi) Pocetak(z, l, gps);
                     if (!z.OdID.HasValue) z.Poruke.Add(new PorukaTeksta { Trazi = true, Tekst = "Nije poznato odakle " + Oz(lok) + " kreće: u tekstu ne piše, a lokomotiva nema poziciju. Upisati njenu stanicu ili ispraviti stavku." });
@@ -542,6 +648,19 @@ namespace Saobracaj.Planiranje.TmpPlan
                     prvi = false;
                 }
             }
+        }
+
+        // Voz je krenuo, a lokomotiva je sa njim između početne stanice i one do koje ide: zadatak je ostatak te vožnje.
+        private bool VozUPutu(ZadatakTeksta z, LokomotivaPlana l)
+        {
+            if (z.Vrsta != VrstaZadatka.Prevoz || l == null || l.IzvorPozicije != "GPS" || !l.StanicaID.HasValue || !(l.VremePozicije >= r.Pocetak.AddHours(-12)) || !z.OdID.HasValue || !z.DoID.HasValue) return false;
+            int gps = l.StanicaID.Value, od = z.OdID.Value;
+            if (gps == od || gps == z.DoID || z.Vozovi.Count == 0 || z.Vozovi.Any(v => v.Najava == null || v.Najava.Status != UPutu || Kraj(v.Najava, true) != od)) return false;
+            decimal? ceo = u.Km(od, z.DoID.Value), a = u.Km(od, gps), b = u.Km(gps, z.DoID.Value);
+            if (!ceo.HasValue || !a.HasValue || !b.HasValue || a + b > ceo * 1.1m + 10) return false;
+            string k = z.Izvor.Kljuc;
+            z.Poruke.Add(new PorukaTeksta { Tekst = "Voz je u putu: " + l.Oznaka + " je u st. " + St(gps) + " (" + l.OpisPozicije() + "), pa zadatak počinje tu.", Izbori = { new IzborTeksta { Naziv = "Zadatak počinje u st. " + St(od), Ispravka = Isp(VrstaIspravke.Pocetak, k, od.ToString()) } } });
+            return true;
         }
 
         // Kola su tamo gde ih je ostavio raniji zadatak iz teksta, a inače u početnoj stanici posla.
@@ -561,7 +680,10 @@ namespace Saobracaj.Planiranje.TmpPlan
             decimal moja = daljina(z.DoID);
             // Zadatak koji ni sam nema početnu stanicu je pre ovog samo ako kola ostavlja bliže početku puta.
             ZadatakTeksta pre = ostali.Where(q => !zauzete.Contains(q.DoID.Value) && (q.OdNapisano || (moja >= 0 && daljina(q.DoID) >= 0 ? daljina(q.DoID) < moja : q.RB < z.RB))).OrderByDescending(q => daljina(q.DoID)).ThenBy(q => q.RB).FirstOrDefault();
-            return pre != null ? pre.DoID : pocetna;
+            if (pre != null) return pre.DoID;
+            // Ceo voz se u nekoj usputnoj stanici tek postavlja manevrom, pa odatle i kreće.
+            ZadatakTeksta m = r.Zadaci.FirstOrDefault(q => q.Vrsta == VrstaZadatka.Manevra && q.OdNapisano && q.OdID.HasValue && q.OdID != z.DoID && z.Vozovi.All(w => w.Oznaka != null && q.Vozovi.Contains(w)) && moja > 0 && daljina(q.OdID) >= 0 && daljina(q.OdID) < moja);
+            return m != null ? m.OdID : pocetna;
         }
 
         private void Pocetak(ZadatakTeksta z, LokomotivaPlana l, int? gps)

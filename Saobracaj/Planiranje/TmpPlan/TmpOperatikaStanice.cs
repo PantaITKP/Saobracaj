@@ -88,7 +88,7 @@ namespace Saobracaj.Planiranje.TmpPlan
     internal sealed class TmpOperatikaStanice
     {
         private readonly Dictionary<int, StanicaTeksta> sve;
-        private readonly Dictionary<string, List<StanicaTeksta>> tacno = new Dictionary<string, List<StanicaTeksta>>(), bezOznake = new Dictionary<string, List<StanicaTeksta>>();
+        private readonly Dictionary<string, List<StanicaTeksta>> tacno = new Dictionary<string, List<StanicaTeksta>>(), bezOznake = new Dictionary<string, List<StanicaTeksta>>(), mesano = new Dictionary<string, List<StanicaTeksta>>();
         private readonly Dictionary<string, int> pojmovi = new Dictionary<string, int>();
         private readonly Dictionary<string, NalazStanice> nalazi = new Dictionary<string, NalazStanice>();
         private static readonly Dictionary<string, string> Skraceno = new Dictionary<string, string> { { "bg", "beograd" }, { "bgd", "beograd" }, { "beo", "beograd" }, { "ns", "novi sad" }, { "ranz", "ranzirna" }, { "ranzir", "ranzirna" }, { "rk", "ranzirna" }, { "gl", "glavna" }, { "ter", "teretna" }, { "granica", "gr" } };
@@ -106,7 +106,21 @@ namespace Saobracaj.Planiranje.TmpPlan
                     int i = k.LastIndexOf(' ');
                     if (i > 0 && k.Length - i <= 2) Dodaj(bezOznake, k.Substring(0, i), s);
                 }
+            foreach (StanicaTeksta s in sve.Values) foreach (string k in Mesani(s)) if (!tacno.ContainsKey(k)) Dodaj(mesano, k, s);
             foreach (KeyValuePair<string, int> p in zapamceno ?? new KeyValuePair<string, int>[0]) if (sve.ContainsKey(p.Value)) pojmovi[Kljuc(p.Key)] = p.Value;
+        }
+
+        // „do Aleksandrovo Predgrađa“, „do Niša ranžirne“: u nazivu od više reči samo je neka reč u genitivu.
+        private static IEnumerable<string> Mesani(StanicaTeksta s)
+        {
+            string[] n = Kljuc(s.Naziv).Split(' ');
+            if (n.Length < 2 || n.Length > 4) return new string[0];
+            var oblici = new List<string[]> { n };
+            foreach (string g in new[] { s.Genitiv, TmpGenitiv.Od(s.Naziv) }) { string[] r = Kljuc(g).Split(' '); if (r.Length == n.Length) oblici.Add(r); }
+            oblici.Add(n.Select(r => r.Length < 3 ? r : Kljuc(TmpGenitiv.Od(r))).ToArray());
+            IEnumerable<string> l = new[] { "" };
+            for (int i = 0; i < n.Length; i++) { int m = i; l = l.SelectMany(p => oblici.Select(o => o[m]).Distinct().Select(r => m == 0 ? r : p + " " + r)).ToList(); }
+            return l.Distinct();
         }
 
         private static void Dodaj(Dictionary<string, List<StanicaTeksta>> d, string k, StanicaTeksta s)
@@ -159,9 +173,11 @@ namespace Saobracaj.Planiranje.TmpPlan
             string dug = string.Join(" ", k.Split(' ').Select(r => { string x; return Skraceno.TryGetValue(r, out x) ? x : r; }));
             if (dug != k && tacno.TryGetValue(dug, out l)) return Izaberi(l, "Više stanica ima ovaj naziv.");
             if (bezOznake.TryGetValue(k, out l) || bezOznake.TryGetValue(dug, out l)) return Izaberi(l, "Stanica ima više delova.");
+            if (mesano.TryGetValue(k, out l) || mesano.TryGetValue(dug, out l)) return Izaberi(l, "Više stanica ima ovaj naziv.");
             l = Skracenica(dug, tekst);
             if (l.Count > 0) return Izaberi(l, "Skraćenica odgovara više stanica.");
-            return Slicna(dug);
+            NalazStanice duzi = Duzi(dug);
+            return duzi.ID.HasValue ? duzi : Slicna(dug);
         }
 
         private static NalazStanice Jedna(int id) { return new NalazStanice { ID = id, Sigurno = true, Kandidati = { id } }; }
@@ -194,6 +210,18 @@ namespace Saobracaj.Planiranje.TmpPlan
 
         // „Kr.“ za „Krsta“ je početak, a „Sr.“ za „Sremska“ nije: slova skraćenice idu istim redom kroz reč.
         private static bool Podniz(string kratko, string rec) { int i = 0; foreach (char c in rec) if (i < kratko.Length && c == kratko[i]) i++; return i == kratko.Length; }
+
+        // „Via Orlovat“, a u šifarniku je „Orlovat stajalište“: predlog koji korisnik potvrđuje.
+        private NalazStanice Duzi(string k)
+        {
+            var n = new NalazStanice();
+            if (k.Length < 4) return n;
+            string poc = k + " ";
+            n.Kandidati = sve.Values.Where(s => new[] { s.Naziv, s.Genitiv }.Any(x => Kljuc(x).StartsWith(poc)) || Kljuc(s.Naziv).Split(' ').Length == 2 && Kljuc(TmpGenitiv.Od(Kljuc(s.Naziv).Split(' ')[0])) == k)
+                .OrderByDescending(s => s.UMrezi).ThenByDescending(s => s.Upotreba).ThenBy(s => s.ID).Select(s => s.ID).Take(6).ToList();
+            if (n.Kandidati.Count > 0) { n.ID = n.Kandidati[0]; n.Priblizno = true; n.Opis = "U šifarniku je naziv duži."; }
+            return n;
+        }
 
         // Greška u kucanju: predlog koji korisnik potvrđuje, nikad ćutke.
         private NalazStanice Slicna(string k)

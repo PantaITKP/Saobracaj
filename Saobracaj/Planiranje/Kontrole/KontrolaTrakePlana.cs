@@ -399,6 +399,7 @@ namespace Saobracaj.Planiranje.Kontrole
                             // Bez povratka nema trajanja: oznaka stoji od kraja rada.
                             t = d.Povratak ? "nema povratka" : "nema prevoza";
                             r = new RectangleF(r.Left, r.Top, Math.Max(r.Width, p.Sirina(t, p.Debeo) + Theme.Dp(10)), r.Height);
+                            if (r.Left <= p.Polje.Right && r.Right > p.Polje.Right) r.X = p.Polje.Right - r.Width;     // uz desnu ivicu ostaje čitljivo
                             Traka(p, r, Color.White, Bledo(BojeGrafike.Problem, jako), false, Theme.Dp(2));
                             slovo = Bledo(BojeGrafike.Problem, jako);
                             f = p.Debeo;
@@ -411,6 +412,9 @@ namespace Saobracaj.Planiranje.Kontrole
                 DeoDana kraj = s.Delovi.OrderBy(d => d.Do).Last();
                 float x = p.X(s.Do) + Theme.Dp(5) + (kraj.Rad == RadCoveka.BezPrevoza ? p.Sirina("nema povratka", p.Debeo) + Theme.Dp(10) : 0);
                 string u = TmpTekst.Trajanje((int)Math.Round(s.Sati * 60));
+                // Smena koja se završava uz desnu ivicu: sati pišu ispred nje, da se ne iseku.
+                float sirina = p.Sirina(u, p.Debeo);
+                if (p.X(s.Do) <= p.Polje.Right + 1 && x + sirina > p.Polje.Right && p.X(s.Od) - sirina - Theme.Dp(8) > p.Polje.Left) x = p.X(s.Od) - sirina - Theme.Dp(5);
                 if (p.Vidi(x, x + 1)) using (var b = new SolidBrush(Bledo(Theme.Tekst, jako))) p.G.DrawString(u, p.Debeo, b, new RectangleF(x, y, Theme.Dp(110), h), PlatnoGrafike.Levo);
             }
         }
