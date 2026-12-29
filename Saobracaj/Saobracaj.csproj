@@ -634,6 +634,7 @@
     <Compile Include="Agenti jobs\DispSema.cs" />
     <Compile Include="Agenti jobs\Pitanje.cs" />
     <Compile Include="Agenti jobs\PodsetnikEvidentiranja.cs" />
+    <Compile Include="Agenti jobs\PodsetnikEvidentiranja.Tekst.cs" />
     <Compile Include="Agenti jobs\PretragaStanica.cs" />
     <Compile Include="Agenti jobs\RadniNalogDopuna.cs" />
     <Compile Include="Agenti jobs\RadniNalogPravila.cs" />

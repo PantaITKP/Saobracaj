@@ -489,6 +489,24 @@ namespace Saobracaj.Planiranje.Tests
         // ---------------------------------------------------------------- pitanje i podsetnik
 
         [TestMethod]
+        public void Podsetnik_ima_broj_vozova_i_najvise_15_redova()
+        {
+            Func<int, string> tekst = n =>
+            {
+                var t = new DataTable();
+                foreach (string k in new[] { "Train", "From", "To" }) t.Columns.Add(k);
+                t.Columns.Add("CompletedAtLocal", typeof(DateTime));
+                for (int i = 1; i <= n; i++) t.Rows.Add("44" + i.ToString("000"), "Šid", "Ruma", i == 1 ? (object)DBNull.Value : T0);
+                return PodsetnikEvidentiranja.Tekst(t);
+            };
+            Assert.AreEqual(2, tekst(2).Split('\n').Count(x => x.Contains("Ruma")));
+            StringAssert.Contains(tekst(2), "44002");
+            StringAssert.Contains(tekst(2), "Evidentiraj završene");
+            Assert.AreEqual(PodsetnikEvidentiranja.NajviseRedova, tekst(20).Split('\n').Count(x => x.Contains("Ruma")));
+            StringAssert.Contains(tekst(20), "20");
+        }
+
+        [TestMethod]
         public void Pitanje_prikazuje_sva_dugmad()
         {
             using (Form f = Pitanje.Napravi("Voz 44001 je već povezan sa najavom 1552.", "Povezivanje najave", "Učitaj ponovo (moja izmena se odbacuje)", "Zameni postojeću", "Odustani"))

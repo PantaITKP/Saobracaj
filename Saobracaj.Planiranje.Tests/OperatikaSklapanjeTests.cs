@@ -53,6 +53,14 @@ namespace Saobracaj.Planiranje.Tests
         }
 
         [TestMethod]
+        public void Kratak_broj_najave_u_januaru_je_nova_godina()
+        {
+            NajavaTmp[] n = { Naj(270001, "Ruma", "Šid", 20, "Ea", true), Naj(260001, "Ruma", "Šid", 20, "Ea", true), Naj(261623, "Ruma", "Šid", 20, "Ea", true) };
+            foreach (var p in new Dictionary<string, int> { { "001", 270001 }, { "0001", 270001 }, { "270001", 270001 }, { "260001", 260001 }, { "1623", 261623 } })
+                Assert.AreEqual(p.Value, P("185.691 – Iz Rume prevlači 20 Ea tov. (ID " + p.Key + ") do Šida.", Sif(n)).Vozovi.Single().Najava.ID, p.Key);
+        }
+
+        [TestMethod]
         public void Neslaganje_dva_pasusa_trazi_izbor_i_vazi_izabrano()
         {
             string tekst = "647.001 – Iz Rume zajedno sa lok. 441-513 prevlači 24 Za praz. (ID 1621) do Šida.\n\n441.513 – Iz Rume zajedno sa lok. 647-001 prevlači 25 Za praz. (ID 1621) do Subotice.";

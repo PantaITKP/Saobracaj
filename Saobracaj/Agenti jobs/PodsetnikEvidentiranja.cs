@@ -9,10 +9,9 @@ using System.Windows.Forms;
 namespace Saobracaj.Agenti_jobs
 {
     // Na pola sata podseća na završene vozove koji nisu evidentirani. Sam ništa ne evidentira.
-    internal sealed class PodsetnikEvidentiranja : IDisposable
+    internal sealed partial class PodsetnikEvidentiranja : IDisposable
     {
         private const int IntervalMinuta = 30, PonovoMinuta = 1, MirnoSekundi = 5;
-        internal const int NajviseRedova = 15;
 
         private readonly Form forma;
         private readonly Func<bool> zauzeto;
@@ -49,17 +48,6 @@ namespace Saobracaj.Agenti_jobs
                 radi = false;
                 if (!ugasen) { tajmer.Interval = sledece * 60000; tajmer.Start(); }
             }
-        }
-
-        internal static string Tekst(DataTable vozovi)
-        {
-            int n = vozovi.Rows.Count;
-            var b = new StringBuilder("Završeni vozovi koji nisu evidentirani: " + n + "\n\n");
-            foreach (DataRow r in vozovi.Rows.Cast<DataRow>().Take(NajviseRedova))
-                b.Append(Db.Text(r, "Train").Trim()).Append(", ").Append(Db.Text(r, "From").Trim()).Append(" – ").Append(Db.Text(r, "To").Trim()).Append(", ")
-                    .Append(r.IsNull("CompletedAtLocal") ? "vreme završetka nije uneto" : Convert.ToDateTime(r["CompletedAtLocal"]).ToString("dd.MM.yyyy HH:mm")).Append('\n');
-            if (n > NajviseRedova) b.Append("… i još ").Append(n - NajviseRedova).Append('\n');
-            return b.Append("\nPotrebno je da ih evidentirate dugmetom Evidentiraj završene.").ToString();
         }
 
         [StructLayout(LayoutKind.Sequential)]
