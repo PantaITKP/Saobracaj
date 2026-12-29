@@ -151,15 +151,12 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 .GroupBy(x => x.Item1).Where(g => g.Select(x => x.Item2).Distinct().Count() == 1).Select(g => g.First()).ToList();
         }
 
-        /// <summary>Različiti RID-ovi grupe redom („23/1077, 23/1965“); „UN 1965“ se izostavlja kada je isti UN naveden sa Kemlerom.</summary>
+        /// <summary>v3.8.5 (A4): svi različiti RID-ovi grupe redom („23/1077;23/1965“, ≤ 100 znakova, celi brojevi) – jedini postupak je <see cref="Common.RidSpisak"/>.</summary>
+        internal const int DuzinaRid = 100;
         internal static string SpojiRid(IEnumerable<string> ridovi)
         {
-            var l = ridovi.Where(x => !string.IsNullOrWhiteSpace(x)).SelectMany(x => x.Split(',')).Select(x => x.Trim()).Where(x => x.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-            l.RemoveAll(x => x.StartsWith("UN ", StringComparison.OrdinalIgnoreCase) && l.Any(y => y.EndsWith("/" + x.Substring(3).Trim(), StringComparison.Ordinal)));
-            if (l.Count == 0) return null;
-            var t = l[0]; int i = 1;
-            for (; i < l.Count && t.Length + 2 + l[i].Length <= 44; i++) t += ", " + l[i];
-            return i < l.Count ? t + " (+" + (l.Count - i) + ")" : t;
+            var t = Common.RidSpisak.Stane(Common.RidSpisak.Spoji(ridovi), DuzinaRid);
+            return t.Length == 0 ? null : t;
         }
 
         /// <summary>

@@ -95,6 +95,7 @@ namespace Saobracaj.Agent.CimProvera.Pravila
     internal static class SdsProvera
     {
         public const string Pravilo = "SDS-NEDOSTAJE", Info = "SDS-INFO";
+        internal const string SamoIzOm = "RID poznat samo iz zahteva za OM broj";
 
         /// <summary>Ishod provere jednog maila – voz za stanje i poruke za INTERNO kada mail nema tovarni list.</summary>
         internal sealed class Ishod
@@ -172,16 +173,20 @@ namespace Saobracaj.Agent.CimProvera.Pravila
         {
             var rez = new List<SdsRoba>();
             foreach (var d in dokumenti)
+            {
+                // v3.8.5 (A1, UID 5742 UN 1007 / list UN 1077): kada postoji tovarni list, za SDS važi UN sa lista, a ne iz zahteva za OM
+                if (d.Om != null && saListova.Count > 0) continue;
                 foreach (var (kun, nhm, praz) in d.Spisak.SelectMany(s => s.Kola).Select(k => (k.KemlerUn, k.Nhm, k.Prazna)).Concat(d.Om != null ? d.Om.Kola.Select(k => (k.Rid, "", !(k.NetoT > 0))) : new (string, string, bool)[0]))
                 {
                     if (string.IsNullOrWhiteSpace(kun) || praz || PrazanNhm(Nhm6(nhm))) continue;
                     var u = RidPrepoznavac.Prepoznaj(kun, true).Select(x => x.Un).FirstOrDefault();
                     if (u == null || saListova.Contains(u)) continue;
                     var post = rez.FirstOrDefault(x => x.Un == u && IstiNhm(x.Nhm, Nhm6(nhm)));
-                    if (post == null) rez.Add(post = new SdsRoba { Un = u, Nhm = Nhm6(nhm), Nesigurno = d.Om != null ? "RID poznat samo iz zahteva za OM broj" : "RID poznat samo sa spiska kola", Fajlovi = { d.Fajl ?? "" } });
+                    if (post == null) rez.Add(post = new SdsRoba { Un = u, Nhm = Nhm6(nhm), Nesigurno = d.Om != null ? SamoIzOm : "RID poznat samo sa spiska kola", Fajlovi = { d.Fajl ?? "" } });
                     if (post.Nhm.Length < Nhm6(nhm).Length) post.Nhm = Nhm6(nhm);
                     post.Kola++;
                 }
+            }
             return rez;
         }
 
@@ -264,6 +269,8 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                 var roba = RobaLista(l.Cim, out var prazna, njegov);
                 var kola = Baza.PosaoIzDokumenata.KolaIzLista(l.Cim).Select(Cifre).Where(x => x.Length == 12).ToList();
                 if (kola.Count == 0) kola = njegov.SelectMany(s => s.Kola).Select(k => Cifre(k.Broj)).Where(x => x.Length == 12).Distinct().ToList();
+                // CIT 23 je poseban prilog: uz jedan list u mailu kola su njegova (inače se zahtev za OM istih kola ne nalazi, UID 5723 i 5742)
+                if (kola.Count == 0 && listovi.Count == 1) kola = sviDok.Where(d => !d.IzDosijea && d.Tip == TipDokumenta.SpisakKola).SelectMany(d => d.Spisak).SelectMany(s => s.Kola).Select(k => Cifre(k.Broj)).Where(x => x.Length == 12).Distinct().ToList();
                 if (roba.Count == 0) continue;
                 if (prazna) { prazneUn.AddRange(roba.Select(x => (x.Un, l))); v.Kola.AddRange(kola); continue; }
                 punaKola.AddRange(kola); v.Kola.AddRange(kola);
@@ -281,6 +288,7 @@ namespace Saobracaj.Agent.CimProvera.Pravila
                 }
             }
             foreach (var x in kolaRobe.Where(x => !x.Value.Contains("*") && x.Value.Count > 0)) x.Key.Kola = x.Value.Count;
+            v.Kola.AddRange(sviDok.Where(d => !d.IzDosijea && d.Om != null).SelectMany(d => d.Om.Kola).Select(k => Cifre(k.Broj)).Where(x => x.Length == 12));   // v3.8.5 (A1): zahtev za OM se vezuje za voz istih kola
             v.Kola = v.Kola.Distinct().ToList(); v.R62 = v.R62.Distinct().ToList();
             // isti UN: par bez NHM-a ili sa skraćenim NHM-om uz par istog UN-a sa punim NHM-om je ista roba
             foreach (var x in v.Roba.Where(x => x.Nhm.Length < 6).ToList())
@@ -289,7 +297,7 @@ namespace Saobracaj.Agent.CimProvera.Pravila
 
             var raniji = NadjiVoz(st, v);
             // roba koju ovaj mail zna samo sa spiska, a raniji mail istog voza je ima sa lista – nije nova
-            if (raniji != null) spisak.RemoveAll(x => raniji.Roba.Any(y => y.Un == x.Un));
+            if (raniji != null) spisak.RemoveAll(x => raniji.Roba.Any(y => y.Un == x.Un) || x.Nesigurno == SamoIzOm && raniji.Roba.Any(y => y.Nesigurno != SamoIzOm));
             v.Roba.AddRange(spisak);
 
             if (v.Roba.Count == 0 && raniji == null)
@@ -307,6 +315,8 @@ namespace Saobracaj.Agent.CimProvera.Pravila
 
             // jedan voz u više mailova: roba i SDS-ovi se sabiraju
             var roba0 = (raniji?.Roba ?? new List<SdsRoba>()).Select(x => Json.Iz<SdsRoba>(Json.U(x))).ToList();   // kopija – stanje se menja tek u Zapamti
+            // v3.8.5 (A1): list je stigao posle zahteva za OM – roba poznata samo iz zahteva više ne važi
+            if (v.Roba.Any(x => poListu.ContainsKey(x))) roba0.RemoveAll(y => y.Nesigurno == SamoIzOm && !v.Roba.Any(x => x.Un == y.Un));
             var nove = new List<SdsRoba>();
             foreach (var x in v.Roba)
             {

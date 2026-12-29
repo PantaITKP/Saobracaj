@@ -46,6 +46,34 @@ namespace Saobracaj.Agent.CimProvera.Baza
 
         internal static int? Cvor(int? id) => id == BorStanica ? BorTeretna : id;
 
+        /// <summary>v3.8.5 (B2, N149): stanice istog mesta (OP_Stanice) – Pančevo: glavna, varoš, Vojlovica, teretna, …</summary>
+        private static readonly int[][] StaniceIstogMesta = { new[] { 247, 405, 406, 1079, 1455, 1605, 954 } };
+
+        /// <summary>v3.8.5 (B2): dve stanice su ista ili u istom mestu. Samo uz istu oznaku voza i ista kola znači isti obrt (<see cref="IstoMestoIOznaka"/>). Čista funkcija.</summary>
+        internal static bool IstoMesto(int? a, int? b) =>
+            a.HasValue && b.HasValue && (a == b || StaniceIstogMesta.Any(m => m.Contains(a.Value) && m.Contains(b.Value)));
+
+        /// <summary>
+        /// v3.8.5 (B2): zajednička oznaka voza dva pravca – oznaka iz reference (slova i cifre, „SDEE17“; ne broj ugovora ili ponude) koja postoji i na drugoj strani
+        /// (referenca, ime fajla lista). null = nema je. Čista funkcija.
+        /// </summary>
+        internal static string ZajednickaOznaka(IEnumerable<string> refA, IEnumerable<string> tekstA, IEnumerable<string> refB, IEnumerable<string> tekstB)
+        {
+            List<string> O(IEnumerable<string> r) => (r ?? Enumerable.Empty<string>()).Select(x => Regex.Replace((x ?? "").Trim().ToUpperInvariant(), @"^EX\s?", ""))
+                .Where(x => !Regex.IsMatch(x, @"^(KP|RC|PONUD|OFFER|UGOVOR|CONTRACT)")).Select(NormOznaka)
+                .Where(x => x.Length >= 4 && x.Length <= 14 && x.Any(char.IsDigit) && x.Any(char.IsLetter)).Distinct().ToList();
+            HashSet<string> T(IEnumerable<string> r, IEnumerable<string> t) => new HashSet<string>(O(r).Concat((t ?? Enumerable.Empty<string>())
+                .SelectMany(x => Regex.Split((x ?? "").ToUpperInvariant(), @"[^A-Z0-9]+")).Select(x => Regex.Replace(x, @"^EX(?=[A-Z]{2,}\d)", ""))));
+            var a = T(refA, tekstA); var b = T(refB, tekstB);
+            return O(refA).FirstOrDefault(b.Contains) ?? O(refB).FirstOrDefault(a.Contains);
+        }
+
+        /// <summary>v3.8.5 (B2): različita Stanica2 ne razdvaja par kada su stanice u istom mestu, kola ≥ 80 % ista i oznaka voza ista. Vraća oznaku ili null. Čista funkcija.</summary>
+        internal static string IstoMestoIOznaka(int? st2A, int? st2B, double udeoKola, string oznaka) =>
+            udeoKola >= 0.8 && oznaka != null && st2A != st2B && IstoMesto(st2A, st2B) ? oznaka : null;
+
+        private static string PorukaIstogMesta(string oznaka) => "Stanica2 dolaska i odlaska su u istom mestu, oznaka voza " + oznaka + " i kola su ista – jedan posao, Stanica2 je sa tovarnog lista odlaska; proveriti (v3.8.5 B2)";
+
         /// <summary>v3.3.6 (K7b): „predlog para“ samo po istoj Stanica2, bez ijednog znaka – isključen (false); true = ponašanje do 3.3.5.</summary>
         internal static bool PrikaziPredlogeBezZnaka = false;
 
@@ -63,6 +91,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
             public int? Um;
             /// <summary>v3.6.0 (A16 N43): „ex &lt;voz&gt;“ odlaska iz napomene posla („ex voza: Budamar Coal 21“).</summary>
             public List<string> Ex = new List<string>();
+            /// <summary>v3.8.5 (B2): imena fajlova tovarnih listova posla – za istu oznaku voza.</summary>
+            public List<string> Fajlovi = new List<string>();
         }
 
         private PosaoZaPar CitajZaPar(int id)
@@ -99,7 +129,10 @@ namespace Saobracaj.Agent.CimProvera.Baza
             foreach (var x in VozoviIzTeksta(p.Ref)) p.Vozovi.Add(x);
             foreach (var z in tlG) foreach (var x in VozoviIzTeksta(z.Ref)) p.Vozovi.Add(x);
             foreach (var f in Kolona("SELECT DISTINCT ISNULL(ImeFajla, '') FROM planiranje.tmpDokument WHERE JobID = @j AND TipDokumenta IN ('CIM', 'CUV')", "@j", id))
+            {
+                p.Fajlovi.Add(f);
                 foreach (var x in VozoviIzTeksta(f)) p.Vozovi.Add(x);
+            }
             foreach (var z in tlG.Where(z => !string.IsNullOrEmpty(z.VlakR15)))
                 foreach (var d in z.VlakR15.Split(';'))
                 {
@@ -197,10 +230,18 @@ WHERE d.Primljeno IS NOT NULL AND (d.ID IN (SELECT t.DokumentID FROM planiranje.
                 var pb = citaj(bid);
                 if (pb == null || pb.Grupa != potrebna) continue;
                 // v3.4.0 (A13, odluka 16.12. t. 8): isto mesto = ista Stanica2, Stanica2 jednog = utovarno mesto drugog, ili isto utovarno mesto
-                if (!IstoMestoPara(pa.St2, pa.Um, pb.St2, pb.Um)) continue;
+                var drugaSt2 = !IstoMestoPara(pa.St2, pa.Um, pb.St2, pb.Um);
+                if (drugaSt2 && !IstoMesto(pa.St2, pb.St2)) continue;
                 // v3.3.4 (B2), v3.3.7 (1.1.1): ista pravila u oba prolaza – OceniPar
                 var dol = pa.Grupa == 1 ? pa : pb; var odl = pa.Grupa == 1 ? pb : pa;
                 var oc = OceniPar(StranaIzPosla(dol), StranaIzPosla(odl), false, NazivPartnera);
+                // v3.8.5 (B2): druga stanica istog mesta samo uz ista kola i istu oznaku voza
+                if (drugaSt2)
+                {
+                    var oznM = IstoMestoIOznaka(pa.St2, pb.St2, oc.Udeo, ZajednickaOznaka(new[] { pa.Ref }, pa.Fajlovi, new[] { pb.Ref }, pb.Fajlovi));
+                    if (oznM == null) continue;
+                    oc.Znaci.Add(PorukaIstogMesta(oznM));
+                }
                 var znaci = oc.Znaci;
                 var opisKola = oc.Udeo < 0 ? "" : " (kola " + oc.OpisKola + ")";
                 if (oc.OdlukaKola == "razliciti" || oc.OdlukaKola == "deljenje")
@@ -1039,6 +1080,12 @@ WHERE d.Primljeno IS NOT NULL AND (d.ID IN (SELECT t.DokumentID FROM planiranje.
                 if (Prazno(k[c]) && !Prazno(d[c])) postavi[c] = d[c];
             if (k.ContainsKey("KPTovarniList") && V(d, "KPTovarniList") is bool kpd && kpd && !(V(k, "KPTovarniList") is bool kpk && kpk)) postavi["KPTovarniList"] = true;
             if (V(d, "ImaGreske") is bool gd && gd && !(V(k, "ImaGreske") is bool gk && gk)) postavi["ImaGreske"] = true;
+            // v3.8.5 (B2): Stanica2 dolaska i odlaska u istom mestu – važi ona sa tovarnog lista odlaska
+            if (g == 2 && !ruc.Contains("Stanica2ID") && V(k, "Stanica2ID") is int s2k && V(d, "Stanica2ID") is int s2d && s2k != s2d && IstoMesto(s2k, s2d))
+            {
+                if (Prazno(V(k, "NajavaID1")) && Prazno(V(k, "NajavaID2"))) postavi["Stanica2ID"] = s2d;
+                else poruke?.Add("posao je već u najavi – Stanica2 ostaje " + opis("Stanica2ID", s2k) + ", na listu odlaska je " + opis("Stanica2ID", s2d));
+            }
             // v3.3.6 (O): ručna napomena korisnika grupe prelazi sa grupom; obe napomene iste grupe → spojen tekst sa oznakom izvora + INTERNO
             var nk = "NapomenaKorisnika" + g;
             if (k.ContainsKey(nk) && V(d, nk) is string nd && nd.Trim().Length > 0)

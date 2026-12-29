@@ -651,7 +651,14 @@ namespace Saobracaj.Agent.CimProvera
                 + @"|kontrolna cifra UIC|nije broj kola|≠ stavki|invarijanta|razlikuju za više od 0,5 %|CIT 23 nepotpun|nepotpun spisak|nedostaju na spisku|čeka CIT 23|Ukupno na spisku ne odgovara"
                 // v3.3.8 (W5, W1, B1, B2): teretnica bez posla (odluka 1.12. – uvek uz INTERNO), prilog nije sačuvan u folder posla, instrukcija za CIM,
                 // partner po najbližem nazivu, početna teretnica nije upisana
-                + @"|spisak bez posla|upisan bez posla|nije u folderu posla|nije dostupan|Instrukcija za CIM|najbližem nazivu|početna teretnica iz r18/r21 nije upisana|zamenio je početnu teretnicu|^SDS (?!nedostaje)");
+                + @"|spisak bez posla|upisan bez posla|nije u folderu posla|nije dostupan|Instrukcija za CIM|najbližem nazivu|početna teretnica iz r18/r21 nije upisana|zamenio je početnu teretnicu|^SDS (?!nedostaje)|^HITNO");
+
+        /// <summary>v3.8.5 (A1): poruke „HITNO – …“ su uvek na vrhu.</summary>
+        internal static IEnumerable<string> HitnoPrvo(IEnumerable<string> interno)
+        {
+            var l = interno.ToList();
+            return l.Where(x => x.StartsWith("HITNO", StringComparison.Ordinal)).Concat(l.Where(x => !x.StartsWith("HITNO", StringComparison.Ordinal)));
+        }
 
         /// <summary>v3.3.0 (J1): nov posao bez izmena i bez bitnog INTERNO („0 izmena“) – interni mail „Ažuriran posao“ se ne šalje.</summary>
         /// v3.3.9 (B4): i izmenjen posao bez ijedne upisane izmene („Ažuriran posao (0 izmena)“) – šalje se samo uz izmenu ili bitno INTERNO.
@@ -667,11 +674,12 @@ namespace Saobracaj.Agent.CimProvera
             try
             {
                 var od = m.From.Mailboxes.FirstOrDefault()?.Address ?? "";
-                var telo = "INTERNO – " + (iu.Promene.Count > 0 ? "ažuriran posao" : "upis posla") + " (pošiljaocu ništa). Mail „" + m.Subject + "“ (" + od + ", " + m.Date.LocalDateTime.ToString("dd.MM. HH:mm") + ")"
+                var hitno = iu.Interno.Where(x => x.StartsWith("HITNO", StringComparison.Ordinal)).Distinct().ToList();
+                var telo = (hitno.Count > 0 ? string.Join(Environment.NewLine, hitno) + Environment.NewLine + Environment.NewLine : "") + "INTERNO – " + (iu.Promene.Count > 0 ? "ažuriran posao" : "upis posla") + " (pošiljaocu ništa). Mail „" + m.Subject + "“ (" + od + ", " + m.Date.LocalDateTime.ToString("dd.MM. HH:mm") + ")"
                            + (iu.Promene.Count > 0 ? ": nova verzija priloga je ažurirala posao:" + Environment.NewLine + string.Join(Environment.NewLine, iu.Promene.Take(30).Select(x => "  - " + x)) : ".")
-                           + (iu.Interno.Any(x => !PorukaNespojenogPara(x)) ? Environment.NewLine + Environment.NewLine + "INTERNO: " + string.Join("; ", iu.Interno.Where(x => !PorukaNespojenogPara(x)).Distinct()) : "")
+                           + (iu.Interno.Any(x => !PorukaNespojenogPara(x)) ? Environment.NewLine + Environment.NewLine + "INTERNO: " + string.Join("; ", iu.Interno.Where(x => !PorukaNespojenogPara(x) && !hitno.Contains(x)).Distinct()) : "")
                            + (iu.Napomene.Count > 0 ? Environment.NewLine + Environment.NewLine + "Napomene: " + string.Join("; ", iu.Napomene.Distinct().Take(10)) : "");
-                Posalji("azurirano", Slanje.Nova(cfg, cfg.PrimaociInterno(), null, "[INTERNO] Ažuriran posao – " + m.Subject, telo));
+                Posalji("azurirano", Slanje.Nova(cfg, cfg.PrimaociInterno(), null, (hitno.Count > 0 ? "[INTERNO] HITNO – RID u zahtevu za OM broj – " : "[INTERNO] Ažuriran posao – ") + m.Subject, telo));
                 log.Info("  interna poruka o ažuriranom poslu poslata (" + iu.Promene.Count + " izmena).");
             }
             catch (Exception ex) { log.Greska("  interna poruka o ažuriranom poslu nije poslata: " + ex.Message); }

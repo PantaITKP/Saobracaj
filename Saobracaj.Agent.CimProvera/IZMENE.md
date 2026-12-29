@@ -1,5 +1,24 @@
 ﻿# CimProvera – izmene programa
 
+## 2026-12-30 – 3.8.5: RID iz zahteva za OM, svi RID brojevi, jedan voz = jedan posao
+
+- **A1 / N150 (UID 5742, 5747):** UN i Kemler iz zahteva za OM porede se sa tovarnim listom istih kola, i kada list stigne kasnije (`stanje\om_zahtevi.json`, 30 dana). Razlika, ili UN kog nema u spisku RID (`UnBrojevi.cs`) – INTERNO „HITNO – …“ na vrhu i u naslovu; pošiljaocu ništa. Za posao i SDS važi tovarni list.
+- **A2:** OM broj u obliku „4829/26“; bez godine u polju – godina iz datuma davanja; prazan obrazac ostaje prazan. **Ispravljena greška 3.8.4:** agent nije mogao da upiše OM i RID broj grupe ni u prazno polje.
+- **A3 / N151 (3698):** zahtev za OM na tranzitu – pravac po polaznoj i uputnoj stanici i istim kolima.
+- **A4 (odluka korisnika 29.12.):** RIDBroj1/2 = svi različiti RID brojevi pravca, svaki jednom, „85/2031;80/1824;80/1789“ (`RidSpisak.cs` – jedini postupak za upis, najavu i poređenje). Stari zapis sa zarezom je isti spisak; kola dobijaju samo svoj RID; broj se nikad ne seče.
+- **B1 / N148:** broj teretnih kola sa ispravnom kontrolnom cifrom se ne odbacuje zbog druge serije ili zemlje.
+- **B2 / N149 (8868, 10576):** ista kola (≥ 80 %), ista oznaka voza i stanice u istom mestu (Pančevo) = jedan posao, Stanica2 sa lista odlaska, uz INTERNO.
+- **B4 / N143:** ako ni upis samo sa dokumentima ne prođe zaštitu grupa – prilozi se čuvaju bez posla, INTERNO umesto izuzetka.
+- **B5 / N153 (10193, 10513, 10963):** razmaci u oznaci voza se ne računaju; isti voz do granice je isti posao 7 dana, a nov posao nastaje tek kada je prethodni voz stigao i najavljuje se kasniji dan.
+- **B6 / N154 (8752, 10964):** ista cela r62 = isti list bez obzira na datum maila; list bez datuma ostaje u postojećem poslu.
+- **B7 / N155 (8862, 10965):** tekst rubrike 13 nije uputna stanica; jedna nesigurno pročitana stanica uz ista kola i istu oznaku voza ne otvara nov posao.
+- **B8 / N156 (UID 5895, 5896, 5898):** slika iz potpisa ne vezuje mail za posao i ne računa se u ponovljen mail.
+- **B9 / N157 (10966):** „22"P" Leere kesselwagen“ = 22 kola; čitač „Wagenliste für Güterzüge“ (RailIT); spisak iz iste niti sa istim brojem kola vezuje se kada stigne list bez brojeva kola.
+- **C2 / N142 (7284):** pravilo „RID po kolima na spisku“ gleda sve spiskove voza.
+- **APP / N144:** „Prebaci u najavu“ i „OP_Jobs iz najave“: RID broj ide u polje „RID broj“ (`Najava.OnBroj`), a OM broj u „OM Broj“ (`Najava.RIDBroj`); do sada je bilo obrnuto. Brojevi koji ne staju u 50 znakova navode se u napomeni.
+- **Pregled koda:** zahtevi za OM se pamte tek posle COMMIT-a; referenca od 8 cifara bez razmaka je broj voza samo kod najave do granice; isti dan sledeće nedelje je sledeći voz; druga kola na listu bez datuma = drugi obrt; poslu u najavi se Stanica2 ne menja; „Wagenliste“ sa preskočenim redom je nepotpuna; izostavljeni događaji se navode u INTERNO.
+- Čitač L100.
+
 ## 2026-12-28 – 3.8.4: zaštita grupa pre upisa, bezbednosni listovi (SDS), odgovori Pripreme i IT-a
 
 - **A1 / N114 (5813):** pre COMMIT-a se poredi stanje svake grupe pre i posle maila; ako grupa izgubi teretnicu, taru, neto ili kola – upis tog posla se poništava, dokument ostaje, INTERNO „pre / posle“. Izuzeci: ista cela r62, CIT 7, otkaz, ručna radnja.

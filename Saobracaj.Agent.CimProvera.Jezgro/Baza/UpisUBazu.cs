@@ -258,6 +258,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
             grupaDokumenata.Clear();   // v3.2: poslovi ovog maila (znak „ista prepiska“ i Grupa događaja) – samo za tekući mail
             spiskoviMaila.Clear();
             skraceneTeretnice.Clear();
+            omZaCuvanje = default;
             var svoja = spoljna == null;
             PrvaSqlGreska = null;
             c = svoja ? Otvori(konekcija) : spoljna.Connection;
@@ -280,6 +281,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
                     DodataKolaOdlaska(ishod);   // v3.8.4 (K7)
                     foreach (var x in duz.PorukeIPrazni()) if (!ishod.Interno.Contains(x)) ishod.Interno.Add(x);
                     if (svoja) tx.Commit();
+                    SacuvajOmZahteve(svoja);   // v3.8.5 (A1): posle COMMIT-a
                     UpisiSds(m.Sds, svoja);   // v3.8.4 (B8): posle COMMIT-a
                 }
                 catch (Exception ex)
@@ -807,7 +809,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 }
             }
             // v3.8.4 (A2, K5): obrazac za OM broj – samo prazan RID / OM broj na poslu istih kola, posle svih spiskova maila
-            if (dokumenti.Any(d => d.Om != null)) UpisiOm(dokumenti, DokId, m, ishod);
+            // v3.8.5 (A1): i kada mail nosi samo tovarni list – raniji zahtev za OM se poredi sa listom
+            if (dokumenti.Any(d => d.Om != null) || posloviMaila.Count > 0) UpisiOm(dokumenti, DokId, m, ishod);
             // v3.3.8 (W1): instrukcija za CIM nije tovarni list – samo INTERNO (posao iz instrukcije: N, 3.3.9)
             foreach (var di in dokumenti.Where(d => d.Tip == TipDokumenta.Uputstvo && (d.Opis == Prilozi.ExcelCitac.OpisInstrukcije || Prilozi.ExcelCitac.InstrukcijaZaCim(System.IO.Path.GetFileNameWithoutExtension(d.Fajl ?? "")))))
                 ishod.Interno.Add("Instrukcija za CIM „" + System.IO.Path.GetFileName(di.Fajl ?? "") + "“ – nalog KP-u za ispostavljanje tovarnog lista (nije tovarni list): ne proverava se, ništa nije poslato pošiljaocu, obrazac ne otvara posao kao tovarni list (instrukcija za utovar je najava – posao NAJAVLJENO iz teksta maila, v3.3.9 V13); CIM koji KP ispostavi otvara/dopunjuje posao.");
@@ -1072,13 +1075,11 @@ FROM planiranje.tmpTeretnicaStavke s JOIN planiranje.tmpTeretnica t ON t.ID = s.
             }
             var dokument = Skalar("SELECT MIN(ID) FROM planiranje.tmpDokument WHERE UID = @u AND Sanduce = @s" + Iz(), "@u", m.Uid, "@s", N(m.Sanduce, 200));
             var dokId = dokument == null ? (int?)null : Convert.ToInt32(dokument);
-            var poslovi = poNiti ? new List<int?>() : Kolona("SELECT DISTINCT JobID FROM planiranje.tmpDokument WHERE UID = @u AND Sanduce = @s AND JobID IS NOT NULL" + Iz(), "@u", m.Uid, "@s", N(m.Sanduce, 200))
-                .Select(x => (int?)Convert.ToInt32(x)).ToList();
+            var poslovi = poNiti ? new List<int?>() : PosloviBezPotpisa("UID = @u AND Sanduce = @s" + Iz(), "@u", m.Uid, "@s", N(m.Sanduce, 200)).Select(x => (int?)x).ToList();   // v3.8.5 (B8)
             // v3.1 (3.0.6 tačka 5.5, UID 018/029/045 – ID najave uz isti list kao ranije): posao maila i preko dokumenata ovog maila koji su već primljeni
             // (isti heš – red tmpDokument nosi UID ranijeg maila)
             if (!poNiti && poslovi.Count == 0 && dokumentiMaila.Count > 0)
-                poslovi = Kolona("SELECT DISTINCT JobID FROM planiranje.tmpDokument WHERE ID IN (" + string.Join(",", dokumentiMaila.Distinct()) + ") AND JobID IS NOT NULL" + Iz())
-                    .Select(x => (int?)Convert.ToInt32(x)).ToList();
+                poslovi = PosloviBezPotpisa("ID IN (" + string.Join(",", dokumentiMaila.Distinct()) + ")" + Iz()).Select(x => (int?)x).ToList();
             // v3.0.1 (5): mail bez svog posla (bez dokumenata) – veza redom: nit, ID najave, broj voza / referenca, relacija + datum;
             // bez sigurne veze događaj ostaje bez posla, sa kandidatima (rezultat.json / ANALIZA.md)
             var veza = poslovi.Count > 0 ? "posao maila" : "";
@@ -1514,8 +1515,13 @@ OUTPUT INSERTED.ID VALUES (@j, @d, @t, @mid, @m, @vr, @vt, @z, @v, @r, @jez, @p"
             var dom = c.GroupBy(x => x.b.Substring(0, 4)).OrderByDescending(g => g.Count()).First();
             if (dom.Count() * 10 < c.Count * 8) return new List<KolaNaSpisku>();
             var d = dom.Key;
-            return c.Where(x => x.b.Substring(0, 2) != d.Substring(0, 2) && x.b.Substring(2, 2) != d.Substring(2, 2)).Select(x => x.k).ToList();
+            // v3.8.5 (B1, N148 – 10576 „33 80 7818 133-0“ uz kola 31/37): broj teretnih kola sa ispravnom kontrolnom cifrom se ne odbacuje zbog druge serije ili zemlje
+            return c.Where(x => x.b.Substring(0, 2) != d.Substring(0, 2) && x.b.Substring(2, 2) != d.Substring(2, 2) && !(BrojKolaUic.KontrolnaIspravna(x.b) && BrojTeretnihKola(x.b))).Select(x => x.k).ToList();
         }
+
+        /// <summary>v3.8.5 (B1): prve dve cifre su oznaka teretnih kola (01–09, 11–19, 21–29, 31–39, 40–49, 80–89), a cifre 3–4 UIC šifra zemlje – „10 33 …“ (kontejner, OCR) nije. Čista funkcija.</summary>
+        internal static bool BrojTeretnihKola(string broj) =>
+            System.Text.RegularExpressions.Regex.IsMatch(BrojKolaUic.Cifre(broj), @"^(?:0[1-9]|[123][1-9]|[48]\d)(?:10|2[0-9]|3[0-3]|4[0-4]|49|5[0-9]|6[0-8]|7[0-68-9]|8[0-8]|9[0-9])\d{8}$");
 
         /// <summary>v3.3.4 (B5): smer (grupa 1/2) tovarnih listova ovog maila po poslu; 0 = mešano.</summary>
         private readonly Dictionary<int, int> smerMaila = new Dictionary<int, int>();
@@ -1764,13 +1770,24 @@ OUTPUT INSERTED.ID VALUES (@j, @d, @t, @mid, @m, @vr, @vt, @z, @v, @r, @jez, @p"
         {
             if (dokumentiMaila.Count == 0) return 0;
             var ids = string.Join(",", dokumentiMaila.Distinct());
-            var poslovi = Kolona("SELECT DISTINCT CAST(JobID AS varchar(12)) FROM planiranje.tmpDokument WHERE ID IN (" + ids + ") AND JobID IS NOT NULL").Select(int.Parse).ToList();
+            var poslovi = PosloviBezPotpisa("ID IN (" + ids + ")");
             if (poslovi.Count != 1) return 0;
             var uslov = " WHERE ID IN (" + ids + ") AND JobID IS NULL AND TipDokumenta IN ('" + string.Join("','", TipoviPratecih) + "')";
             var n = Skalar("SELECT COUNT(*) FROM planiranje.tmpDokument" + uslov) is int c0 ? c0 : 0;
             if (n > 0) Izvrsi("UPDATE planiranje.tmpDokument SET JobID = ISNULL(JobID, @j)" + uslov, "@j", poslovi[0]);   // R-E220: postojeći posao dokumenta se nikad ne prepisuje
             if (n > 0) ishod.Napomene.Add(n + " pratećih dokumenata maila (faktura, carinski, T1 …) vezano za posao " + poslovi[0]);
             return n;
+        }
+
+        /// <summary>v3.8.5 (B8, N156): poslovi dokumenata po uslovu, bez slika iz potpisa (<see cref="Citanje.LokalniCitac.SlikaNijeVeza"/>).</summary>
+        private List<int> PosloviBezPotpisa(string uslov, params object[] arg)
+        {
+            var rez = new List<int>();
+            using (var cmd = Komanda("SELECT JobID, TipDokumenta, ImeFajla, ISNULL(BrojPrijema, 1) FROM planiranje.tmpDokument WHERE JobID IS NOT NULL AND " + uslov + " ORDER BY ID", arg))
+            using (var r = cmd.ExecuteReader())
+                while (r.Read())
+                    if (!Citanje.LokalniCitac.SlikaNijeVeza(r[1] as string, r[2] as string, Convert.ToInt32(r.GetValue(3))) && !rez.Contains(Convert.ToInt32(r.GetValue(0)))) rez.Add(Convert.ToInt32(r.GetValue(0)));
+            return rez;
         }
 
         private void SinhronizujPriloge(MailZaUpis m, IshodUpisa ishod)
@@ -2259,7 +2276,18 @@ OUTPUT INSERTED.ID VALUES (@mid, @uid, @san, @pos, @nas, @pri, @ime, @h, @tip, @
 
         /// <summary>Kolone čija se vrednost razlikuje (poređenje kao tekst: brojevi bez suvišnih nula, bit kao 0/1).</summary>
         internal static List<string> Uporedi(IDictionary<string, object> stari, IDictionary<string, object> novi, IEnumerable<string> kolone) =>
-            kolone.Where(k => novi.ContainsKey(k) && Tekst(stari.TryGetValue(k, out var s) ? s : null) != Tekst(novi[k])).ToList();
+            kolone.Where(k => novi.ContainsKey(k) && !IstaVrednost(k, stari.TryGetValue(k, out var s) ? s : null, novi[k])).ToList();
+
+        /// <summary>v3.8.5 (A4): ista vrednost kolone; kod RID broja znak razdvajanja, red i stari oblik zapisa nisu razlika.</summary>
+        internal static bool IstaVrednost(string kolona, object a, object b) =>
+            kolona.StartsWith("RIDBroj", StringComparison.Ordinal) ? Common.RidSpisak.Isti(Tekst(a), Tekst(b)) : Tekst(a) == Tekst(b);
+
+        /// <summary>
+        /// v3.8.5 (A4): kasniji dokument iste grupe samo dopunjuje RID brojeve koji nedostaju; nova verzija lista ih zamenjuje, a list zamenjuje i broj koji je poznat samo iz
+        /// zahteva za OM (UN 1007 iz zahteva i 1077 sa lista – važi list). Vraća vrednost za upis. Čista funkcija.
+        /// </summary>
+        internal static string DopunaRid(string staro, string novo, bool novaVerzija, bool staroSamoIzZahteva) =>
+            string.IsNullOrWhiteSpace(staro) || string.IsNullOrWhiteSpace(novo) || novaVerzija || staroSamoIzZahteva ? novo : SpojiRid(new[] { staro, novo });
 
         internal static string Tekst(object v)
         {
@@ -2484,7 +2512,7 @@ OUTPUT INSERTED.ID VALUES (@mid, @uid, @san, @pos, @nas, @pri, @ime, @h, @tip, @
             foreach (var k in rucne)
             {
                 // v3.3.1 (A4): dokument (npr. CIT 7) daje istu vrednost kao ručni unos – nema konflikta, ni INTERNO poruke
-                if (Tekst(stari[k]) == Tekst(p.V[k])) continue;
+                if (IstaVrednost(k, stari[k], p.V[k])) continue;
                 Istorija(jid, null, k, Tekst(stari[k]), Tekst(p.V[k]), dokId, razlog, "ručno izmenjeno – nije menjano");
                 if (!PraznaVrednost(k, p.V[k]))
                     ishodUpisa?.Interno.Add("Posao " + jid + " – razlika sa ručnim unosom: " + k + " ručno " + VrednostZaRazliku(k, stari[k]) + ", dokument " + VrednostZaRazliku(k, p.V[k]) + " (" + dok + ") – ručna vrednost ostaje"
@@ -2498,6 +2526,18 @@ OUTPUT INSERTED.ID VALUES (@mid, @uid, @san, @pos, @nas, @pri, @ime, @h, @tip, @
                 ishodUpisa?.Interno.Add("Posao " + jid + " – " + t + ".");
             }
             promene = ostale;
+            // v3.8.5 (A4): RID brojevi iste grupe se dopunjuju
+            if (izvorUpisa != null && izvorUpisa.SamoKolone == null)
+                foreach (var k in promene.Where(x => x.StartsWith("RIDBroj", StringComparison.Ordinal)).ToList())
+                {
+                    var gr = k[k.Length - 1] - '0';
+                    if (!izvorUpisa.Grupe.Contains(gr) && !izvorUpisa.Preuzima.Contains(gr) && !izvorUpisa.NovaVerzija.Contains(gr)) continue;
+                    var staroRid = Tekst(stari.TryGetValue(k, out var sr) ? sr : null); var novoRid = Tekst(p.V[k]);
+                    if (string.IsNullOrEmpty(staroRid) || string.IsNullOrEmpty(novoRid)) continue;
+                    var izZahteva = Skalar("SELECT Rubrika FROM planiranje.tmpJobsPolje WHERE JobID = @j AND TeretnicaID IS NULL AND Kolona = @k", "@j", jid, "@k", k) as string == "zahtev za OM";
+                    var spojeno = DopunaRid(staroRid, novoRid, izvorUpisa.NovaVerzija.Contains(gr), izZahteva);
+                    if (IstaVrednost(k, staroRid, spojeno)) promene.Remove(k); else p.V[k] = spojeno;
+                }
             // v3.2.1 (17.10): opšte pravilo kasnijeg dokumenta – zadržane razlike u INTERNO i istoriju
             var razlike = new List<(string kolona, object staro, object novo)>();
             var ispraznjeno = new List<(string kolona, object staro)>();
@@ -3639,7 +3679,7 @@ WHERE j.ID = @j AND n.Primljeno IS NOT NULL AND (s.ID IS NULL OR s.Primljeno IS 
                         k.TaraKg = z.Tara; k.BrutoKg = z.Bruto; k.NetoKg = z.Prazna ? 0 : z.Neto;
                         if (k.NetoKg == null && k.BrutoKg.HasValue && k.TaraKg.HasValue) k.NetoKg = k.BrutoKg - k.TaraKg;
                     }
-                    if (!string.IsNullOrEmpty(z.Rid) && System.Text.RegularExpressions.Regex.IsMatch(z.Rid, @"^\d{2,4}(/\d{4})?$")) k.KemlerUn = z.Rid;
+                    if (!string.IsNullOrEmpty(z.Rid) && System.Text.RegularExpressions.Regex.IsMatch(z.Rid, @"^(?:X?\d{2,3}X?/)?\d{4}$")) k.KemlerUn = z.Rid;
                     s.Kola.Add(k);
                 }
             }
@@ -3883,7 +3923,7 @@ WHERE j.ID = @j AND n.Primljeno IS NOT NULL AND (s.ID IS NULL OR s.Primljeno IS 
         internal static readonly HashSet<string> NeBriseSe = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Tara", "Duzina", "Serija", "BrojOsovina", "VRNP", "RID" };
 
         /// <summary>
-        /// v3.3.6 (Q3): RID i OM grupe iz „Kemler/UN“ po kolima („33/1203“): RIDBroj „UN 1203 Kemler 33“ (više različitih: prvi + „(+N)“), OMBroj = svi
+        /// v3.3.6 (Q3): RID i OM grupe iz „Kemler/UN“ po kolima („33/1203“): RIDBroj „33/1203;268/1005“ (v3.8.5 A4: svi različiti), drugi deo = svi
         /// različiti zapisi (≤ 100 znakova). Bez zapisa (null, null).
         /// </summary>
         internal static (string rid, string om) RidOmIzKemlerUn(IEnumerable<string> kemlerUn)
@@ -3900,7 +3940,7 @@ WHERE j.ID = @j AND n.Primljeno IS NOT NULL AND (s.ID IS NULL OR s.Primljeno IS 
                 return kem.Length > 0 ? kem + "/" + un : "UN " + un;
             }
             var rid = SpojiRid(l.Select(Rid));   // v3.8.2 (B14): svi RID-ovi grupe, ne samo prvi
-            return (PodaciPosla.Skrati(rid, 50), PodaciPosla.Skrati(string.Join(", ", l), 100));
+            return (rid, PodaciPosla.Skrati(string.Join(", ", l), 100));
         }
 
         /// <summary>v3.3.6 (Q3): prazni RIDBroj/OMBroj grupe teretnice popunjava zahtev za OM (Kemler/UN po kolima); ručna polja i popunjena vrednost se ne diraju.</summary>
@@ -3922,7 +3962,9 @@ WHERE j.ID = @j AND n.Primljeno IS NOT NULL AND (s.ID IS NULL OR s.Primljeno IS 
                 promene.Add(k);
             }
             if (promene.Count == 0) return;
-            PrimeniPromene(jobId, stari, p, promene, Kolona("SELECT Kolona FROM planiranje.tmpJobsPolje WHERE JobID = @id AND TeretnicaID IS NULL AND RucnoIzmenjeno = 1", "@id", jobId), dokId, "SPISAK_KOLA", null);
+            izvorUpisa = new IzvorUpisa { Dokument = "zahtev za OM „" + fajl + "“", Grupe = { grupa } };   // v3.8.5: bez grupe pravilo kasnijeg dokumenta odbija i prazno polje
+            try { PrimeniPromene(jobId, stari, p, promene, Kolona("SELECT Kolona FROM planiranje.tmpJobsPolje WHERE JobID = @id AND TeretnicaID IS NULL AND RucnoIzmenjeno = 1", "@id", jobId), dokId, "SPISAK_KOLA", null); }
+            finally { izvorUpisa = null; }
             ishod.Interno.Add("Posao " + jobId + ", grupa " + grupa + ": iz zahteva za OM „" + fajl + "“ upisano " + string.Join(", ", promene.Select(k => k + " = " + p.V[k])) + "; Kemler/UN po kolima: " + om + " (OM broj se unosi ručno) – proveriti.");
         }
 
@@ -4283,15 +4325,16 @@ WHERE t.ID = @t;",
 
         /// <summary>v3.3.9 (V3): (broj kola, RID) iz zapisa TL koji imaju i RID i kola.</summary>
         internal static List<(string kola, string rid)> RidPoKolima(IEnumerable<ZapisTl> zapisi) =>
-            zapisi.Where(z => !string.IsNullOrWhiteSpace(z.Rid)).SelectMany(z => z.Kola.Where(k => !string.IsNullOrEmpty(k)).Select(k => (k, z.Rid.Trim())))
+            zapisi.Where(z => Common.RidSpisak.Razdvoji(z.Rid).Count == 1)   // v3.8.5 (A4): list sa više RID brojeva – ne zna se čiji je koji, stavka dobija samo svoj
+                  .SelectMany(z => z.Kola.Where(k => !string.IsNullOrEmpty(k)).Select(k => (k, z.Rid.Trim())))
                   .GroupBy(x => x.Item1).Where(g => g.Select(x => x.Item2).Distinct().Count() == 1).Select(g => g.First()).ToList();
 
         /// <summary>v3.3.9 (V3): RID za sva kola grupe – RIDBroj grupe, kada nijedan list grupe nema drugi RID (jedan NHM/RID za ceo posao).</summary>
         internal static string RidCeleGrupe(IEnumerable<ZapisTl> zapisiGrupe, string ridGrupe)
         {
-            if (string.IsNullOrWhiteSpace(ridGrupe)) return null;
+            if (Common.RidSpisak.Razdvoji(ridGrupe).Count != 1) return null;   // v3.8.5 (A4): spisak brojeva nikad ne ide na jedna kola
             var drugi = zapisiGrupe.Select(z => (z.Rid ?? "").Trim()).Where(x => x.Length > 0).Distinct().ToList();
-            if (drugi.Count > 1 || (drugi.Count == 1 && drugi[0] != ridGrupe.Trim())) return null;
+            if (drugi.Count > 1 || (drugi.Count == 1 && !Common.RidSpisak.Isti(drugi[0], ridGrupe))) return null;
             var nhm = zapisiGrupe.Select(z => z.Nhm4 ?? "").Where(x => x.Length > 0).Distinct().Count();
             return nhm > 1 ? null : ridGrupe.Trim();
         }
@@ -4545,6 +4588,12 @@ FROM planiranje.tmpTeretnica t WHERE t.JobID IS NULL AND t.Kreirano >= DATEADD(d
                     ishod.Napomene.Add("Teretnica " + t.id + " (" + razlog + ") nije vezana za posao " + jobId + " – spisak iz ranijeg obrta (" + t.prim.Value.ToString("dd.MM.yyyy") + ") (v3.3.7 V1)");
                     continue;
                 }
+                // v3.8.5 (B9, N157 – UID 5817 spisak 22 kola, UID 5886 CUV „22"P" Leere kesselwagen“, r18 „Lt. Wagenliste“ → 10966): list bez brojeva kola i spisak iz iste
+                // niti (odgovor na mail spiska ili isti naslov), isti broj kola, najviše 10 dana ranije
+                if (razlog.Length == 0 && p.Kola.Count == 0 && brojKolaPosla >= 2 && t.prim.HasValue && Math.Abs((m.Primljeno - t.prim.Value).TotalDays) <= 10 && KolaT().Count == brojKolaPosla
+                    && Red("SELECT TOP 1 d.MessageID, d.Naslov FROM planiranje.tmpTeretnica t JOIN planiranje.tmpDokument d ON d.ID = t.DokumentID WHERE t.ID = @t", "@t", t.id) is Dictionary<string, object> dn
+                    && (dn["MessageID"] is string mid && mid.Length > 0 && m.Prethodni.Contains(mid) || dn["Naslov"] is string nas && NaslovNiti(nas).Length >= 12 && NaslovNiti(nas) == NaslovNiti(m.Naslov)))
+                    razlog = "spisak iz iste niti, " + brojKolaPosla + " kola";
                 if (razlog.Length == 0 && dosijeUid.Count > 0)
                 {
                     var uid = Skalar("SELECT TOP 1 d.UID FROM planiranje.tmpDokument d WHERE d.TeretnicaID = @t AND d.Sanduce = @s", "@t", t.id, "@s", N(m.Sanduce, 200));

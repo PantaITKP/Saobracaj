@@ -24,7 +24,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
         /// <summary>v3.3.11 (A5): broj voza iz Reference posla, a kada ga nema – oznaka šatla („HER-SAD91“ → „HERSAD91“), da se najava / plan istog šatla poredi.</summary>
         internal static bool IstiVoz(string a, string b)
         {
-            a = (a ?? "").Trim().TrimEnd('E', 'F'); b = (b ?? "").Trim().TrimEnd('E', 'F');
+            // v3.8.5 (B5, N153 – 10193 „56579027“ i 10963 „56579 027“): razmaci u oznaci voza se ne računaju
+            a = Regex.Replace(a ?? "", @"\s+", "").TrimEnd('E', 'F'); b = Regex.Replace(b ?? "", @"\s+", "").TrimEnd('E', 'F');
             if (string.Equals(a, b, StringComparison.OrdinalIgnoreCase)) return true;
             // oznaka šatla („HERSAD92“) i broj voza sa lista („92“): isti voz kada se oznaka završava tim brojem
             var sa = Regex.Match(a, @"^[A-Z]{6}(\d{2,3})$"); var sb = Regex.Match(b, @"^[A-Z]{6}(\d{2,3})$");
@@ -33,10 +34,14 @@ namespace Saobracaj.Agent.CimProvera.Baza
             return false;
         }
 
+        /// <summary>v3.8.5 (B5): voz do granice – referenca posla od 8 cifara bez razmaka („56579027“) je broj voza samo ako je isti kao u najavi; inače može biti bilo koji broj.</summary>
+        internal static bool IstiVozDoGranice(string voz, string vozPosla, string referenca) =>
+            IstiVoz(voz, vozPosla) || Regex.IsMatch(referenca ?? "", @"^\s*\d{8}\s*$") && Regex.Replace(voz ?? "", @"\s+", "") == referenca.Trim();
+
         internal static string VozIzReference(string referenca)
         {
             // v3.8.4 (C2): oznaka DB Cargo Romania „56579 027“
-            if (Regex.IsMatch(referenca ?? "", @"^\s*\d{5} \d{3}\s*$")) return referenca.Trim();
+            if (Regex.IsMatch(referenca ?? "", @"^\s*\d{5}\s\d{3}\s*$")) return referenca.Trim();
             var b = Prilozi.ExcelCitac.BrojVozaIzReference(referenca) ?? "";
             return b.Length > 0 ? b : Prilozi.NedeljniPlanCitac.OznakaSatla(referenca);
         }
@@ -105,11 +110,16 @@ namespace Saobracaj.Agent.CimProvera.Baza
             return o;
         }
 
+        /// <summary>v3.8.5 (B5): voz najavljen do granice – isti broj u ovom razmaku je isti voz.</summary>
+        internal const int DanaIstogVoza = 7;
+
         /// <summary>Kandidat postojećeg posla za najavu.</summary>
         internal sealed class KandidatNajave
         {
+            /// <summary>v3.8.5 (B5): stvarni dolazak voza (događaj DOLAZAK) – najava za kasniji dan istog broja je novi voz.</summary>
+            public DateTime? Stigao;
             public int DanaOd = 3;   // v3.8.2 (APP1): ručno unet posao bez ETA – RucniPosaoDana
-            public int Id; public bool IzNajave; public bool Prepiska; public bool BezKola; public string Stanje = ""; public string Voz = ""; public DateTime? Datum;
+            public int Id; public bool IzNajave; public bool Prepiska; public bool BezKola; public string Stanje = ""; public string Voz = ""; public string Referenca = ""; public DateTime? Datum;
             public int? Stanica2, Otpravna, Uputna;
         }
 
@@ -128,7 +138,10 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 // v3.8.4 (C2): voz do granice (Stanica2 nepoznata) – ista oznaka voza i ista otpravna = isti posao
                 else if (s.SamoDoGranice)
                 {
-                    if (s.Voz.Length == 0 || !IstiVoz(s.Voz, k.Voz) || k.Otpravna.HasValue && cvor(k.Otpravna) != cvor(o.Otpravna)) return false;
+                    if (s.Voz.Length == 0 || !IstiVozDoGranice(s.Voz, k.Voz, k.Referenca) || k.Otpravna.HasValue && cvor(k.Otpravna) != cvor(o.Otpravna)) return false;
+                    // v3.8.5 (B5, N153): isti broj voza do granice je isti posao 7 dana; nov posao samo ako je prethodni voz već stigao, pa se najavljuje kasniji dan
+                    if (k.Stigao.HasValue && datum.Date > k.Stigao.Value.Date.AddDays(1)) return false;
+                    if (k.Datum.HasValue && Math.Abs((k.Datum.Value.Date - datum.Date).TotalDays) < DanaIstogVoza) return true;   // isti dan sledeće nedelje je sledeći voz
                     relacijaPotvrdjena = true;
                 }
                 else
@@ -144,6 +157,12 @@ namespace Saobracaj.Agent.CimProvera.Baza
                        || (k.BezKola && relacijaPotvrdjena && !k.IzNajave && k.Datum.HasValue && primljeno.HasValue && k.Datum.Value >= primljeno.Value.AddDays(-3) && k.Datum.Value <= datum.AddDays(3));
             }).ToList();
             if (kand.Count == 0) return (null, "", false);
+            // v3.8.5 (B5): dva voza istog broja u susednim nedeljama – najbliži datum; isti razmak ostaje nerešen (INTERNO)
+            if (s.SamoDoGranice && kand.Count > 1 && kand.All(k => k.Datum.HasValue))
+            {
+                double Razmak(KandidatNajave k) => Math.Abs((k.Datum.Value.Date - datum.Date).TotalDays);
+                var najblizi = kand.Min(Razmak); kand = kand.Where(k => Razmak(k) == najblizi).ToList();
+            }
             // v3.6.0 (A16 N45 – UID 4154 najava exSDEE17 „? → Subotica“ vezana za 5813): najava sa jednim mestom (druga strana nepoznata) se ne vezuje po relaciji –
             // samo ista nit maila ili isti broj voza; inače kandidati u INTERNO
             if (o.Vrsta != "TRANZIT" && !s.SamoDoGranice && !(o.Grupa == 2 ? o.Uputna : o.Otpravna).HasValue)
@@ -639,7 +658,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
             var sql = @"SELECT j.ID, j.Stanica2ID, j.OtpravnaID, j.UputnaID, j.Referenca, j.Napomena, j.KljucPosiljke, j.StanjeGrupe1, j.StanjeGrupe2, j.ETA1, j.ETA2, j.BrojKola1, j.BrojKola2, j.Kreirano,
   (SELECT MAX(d.Primljeno) FROM planiranje.tmpDokument d WHERE d.JobID = j.ID) AS Prim,
   (SELECT MAX(d.Primljeno) FROM planiranje.tmpDokument d WHERE d.JobID = j.ID AND d.Grupa = " + (grupa == 2 ? "2" : "1") + @") AS PrimG,
-  CASE WHEN EXISTS (SELECT 1 FROM planiranje.tmpDokument d WHERE d.JobID = j.ID AND d.MessageID IN (" + (prethodni.Count == 0 ? "N''" : string.Join(", ", prethodni.Select((x, i) => "@m" + i))) + @")) THEN 1 ELSE 0 END AS Nit
+  CASE WHEN EXISTS (SELECT 1 FROM planiranje.tmpDokument d WHERE d.JobID = j.ID AND d.MessageID IN (" + (prethodni.Count == 0 ? "N''" : string.Join(", ", prethodni.Select((x, i) => "@m" + i))) + @")) THEN 1 ELSE 0 END AS Nit,
+  " + (Skalar("SELECT OBJECT_ID(N'planiranje.tmpJobsDogadjaj', N'U')") == null ? "CAST(NULL AS datetime)" : "(SELECT MAX(e.Vreme) FROM planiranje.tmpJobsDogadjaj e WHERE e.JobID = j.ID AND e.Tip = 'DOLAZAK')") + @" AS Stigao
 FROM planiranje.tmpJobs j
 WHERE ISNULL(j.StanjeGrupe1, '') <> '" + StanjePripojen + "' AND ISNULL(j.StanjeGrupe2, '') <> '" + StanjePripojen + "'" + Iz("j") +
                 " AND (j.Kreirano >= DATEADD(day, -40, SYSDATETIME()) OR EXISTS (SELECT 1 FROM planiranje.tmpDokument d WHERE d.JobID = j.ID AND d.Primljeno >= DATEADD(day, -6, @dt) AND d.Primljeno <= DATEADD(day, 6, @dt)))";
@@ -663,9 +683,10 @@ WHERE ISNULL(j.StanjeGrupe1, '') <> '" + StanjePripojen + "' AND ISNULL(j.Stanje
                             rez.Add(new KandidatNajave
                             {
                                 Id = (int)r["ID"], BezKola = (I("BrojKola" + grupa) ?? 0) == 0, Stanica2 = I("Stanica2ID"), Otpravna = I("OtpravnaID"), Uputna = I("UputnaID"), Stanje = stanje, IzNajave = izNaj,
-                                Voz = VozIzReference(S("Referenca")), Prepiska = Convert.ToInt32(r["Nit"]) == 1,
+                                Voz = VozIzReference(S("Referenca")), Referenca = S("Referenca"), Prepiska = Convert.ToInt32(r["Nit"]) == 1,
                                 // v3.8.2 (B15, N81 – UID 5022): datum po dokumentima grupe najave (odlazak = grupa 2), ne po bilo kom dokumentu posla
                                 Datum = (izNaj ? D("ETA" + grupa) : null) ?? D("PrimG") ?? D("Prim") ?? D("ETA" + grupa) ?? (rucni ? D("Kreirano") : DatumIzKljuca(S("KljucPosiljke"))),
+                                Stigao = D("Stigao"),
                                 DanaOd = rucni && !D("ETA" + grupa).HasValue ? RucniPosaoDana : 3,
                             });
                         }
@@ -840,7 +861,7 @@ WHERE ISNULL(j.StanjeGrupe1, '') <> '" + StanjePripojen + "' AND ISNULL(j.Stanje
                 if (rucno.Contains(k)) continue;
                 var staro = st.TryGetValue(k, out var sv) ? sv : null;
                 var prazno = staro == null || staro is DBNull;
-                if (!prazno && Tekst(staro) == Tekst(v)) continue;
+                if (!prazno && IstaVrednost(k, staro, v)) continue;
                 if (!prazno && v is decimal dv && staro is decimal ds && dv == ds) continue;
                 // posao iz dokumenta: najava samo popunjava prazno (ETA, dužina) – dokument ima prednost
                 // v3.6.0 (A16 N34, „Najava kašnjenja“ u niti posla 4052): kasnija predaja iz nove najave menja ETA posla iz dokumenta (ETA ne dolazi iz lista)

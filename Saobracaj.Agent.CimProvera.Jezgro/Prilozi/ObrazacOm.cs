@@ -17,7 +17,7 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
         public string Primalac { get; set; } = "";
         public string Voz { get; set; } = "";
         public DateTime? Datum { get; set; }
-        /// <summary>Odobren OM broj „4794/2026“; prazno dok glavni dispečer nije odgovorio.</summary>
+        /// <summary>Odobren OM broj „4794/26“ (oblik kao u najavi, v3.8.5); prazno dok glavni dispečer nije odgovorio.</summary>
         public string OmBroj { get; set; } = "";
         public List<KolaOm> Kola { get; set; } = new List<KolaOm>();
         public string Opis() => (OmBroj.Length > 0 ? "odgovor na zahtev za OM broj (OM " + OmBroj + ")" : "zahtev za OM broj") + (Kola.Count > 0 ? ", " + Kola.Count + " kola" : "")
@@ -42,6 +42,20 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
         private static readonly Regex Naslov = new Regex(@"(?<![a-z])(?:zahtev|odgovor)\w*(?:\s+[a-z.]+){0,6}?\s+za\s+om\s+broj", RegexOptions.Compiled);
         private static readonly Regex Natpis = new Regex(@"odobreni\s+om\s+broj|ukupna\s+neto\s+masa\s+opasne\s+robe\s+u\s+vozu|naziv\s+(?:polazne|uputne)\s+stanice\s+na\s+mrezi", RegexOptions.Compiled);
         private static readonly Regex Om = new Regex(@"(?i)(?<![\p{L}\d])(?:OM|ОМ)?\s*(\d{3,5})\s*/\s*((?:20)?\d{2})(?!\d)", RegexOptions.Compiled);
+        /// <summary>v3.8.5 (A2, UID 5747): samo broj („4829“), bez godine.</summary>
+        private static readonly Regex OmBezGodine = new Regex(@"(?i)^\s*(?:OM|ОМ)?\s*(\d{3,5})\s*/?\s*$", RegexOptions.Compiled);
+
+        /// <summary>
+        /// v3.8.5 (A2): OM broj u obliku kao u najavi – „4829/26“. Bez godine u polju godina je iz datuma davanja; bez njega ostaje samo broj. Prazan obrazac („ОМ       /2026“) = prazno. Čista funkcija.
+        /// </summary>
+        internal static string OblikOm(string polje, DateTime? davanje)
+        {
+            var m = Om.Match(polje ?? "");
+            if (m.Success) return m.Groups[1].Value + "/" + m.Groups[2].Value.Substring(m.Groups[2].Value.Length - 2);
+            m = OmBezGodine.Match(Regex.Replace(polje ?? "", @"(?<=\d)[.,]0+\s*$", ""));
+            if (!m.Success) return "";
+            return m.Groups[1].Value + (davanje.HasValue ? "/" + davanje.Value.ToString("yy", CultureInfo.InvariantCulture) : "");
+        }
 
         /// <summary>Latinični ključ (ćirilica preslovljena, bez dijakritika i navodnika).</summary>
         internal static string Kljuc(string s) => TekstUtil.Kljuc(s ?? "");
@@ -60,7 +74,7 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
             if (redovi == null || !JeObrazac(string.Join("\n", redovi.Select(r => string.Join(" ", r.Where(c => !string.IsNullOrWhiteSpace(c))))))) return null;
             var o = new ObrazacOm();
             string Posle(string[] r, int i) => r.Skip(i + 1).Select(c => (c ?? "").Trim()).FirstOrDefault(c => c.Length > 0) ?? "";
-            int kBroj = -1, kKemler = -1, kUn = -1, kNeto = -1;
+            int kBroj = -1, kKemler = -1, kUn = -1, kNeto = -1; string omPolje = ""; DateTime? davanje = null;
             for (int ri = 0; ri < redovi.Count; ri++)
             {
                 var r = redovi[ri];
@@ -75,7 +89,8 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
                     else if (o.Primalac.Length == 0 && k.StartsWith("naziv primaoca", StringComparison.Ordinal)) o.Primalac = Posle(r, i);
                     else if (o.Voz.Length == 0 && Regex.IsMatch(k, @"^broj voza\b") && ri + 1 < redovi.Count && i < redovi[ri + 1].Length) o.Voz = (redovi[ri + 1][i] ?? "").Trim();
                     else if (o.Datum == null && Regex.IsMatch(k, @"^datum (ulaska|polaska)\b") && ri + 1 < redovi.Count && i < redovi[ri + 1].Length) o.Datum = Dan(redovi[ri + 1][i]);
-                    else if (o.OmBroj.Length == 0 && Regex.IsMatch(k, @"^odobreni om broj")) { var m = Om.Match(Posle(r, i)); if (m.Success) o.OmBroj = m.Groups[1].Value + "/" + (m.Groups[2].Value.Length == 2 ? "20" : "") + m.Groups[2].Value; }
+                    else if (omPolje.Length == 0 && Regex.IsMatch(k, @"^odobreni om broj")) omPolje = Posle(r, i);
+                    else if (davanje == null && Regex.IsMatch(k, @"^datum davanja\b")) davanje = Dan(Posle(r, i));
                     if (k.StartsWith("jedinstveni broj kola", StringComparison.Ordinal)) kBroj = i;
                     else if (k.StartsWith("broj za oznacavanje opasnosti", StringComparison.Ordinal)) kKemler = i;
                     else if (Regex.IsMatch(k, @"^un broj")) kUn = i;
@@ -92,13 +107,14 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
                     NetoT = double.TryParse(C(kNeto).Replace(",", "."), NumberStyles.Float, CultureInfo.InvariantCulture, out var n) && n > 0 ? n : (double?)null,
                 });
             }
+            o.OmBroj = OblikOm(omPolje, davanje ?? o.Datum);
             return o;
         }
 
         /// <summary>Obrazac iz teksta strane PDF-a: natpis i vrednost u istom redu, kola po obrascu 12 cifara + Kemler + UN + neto (t).</summary>
         internal static ObrazacOm IzTeksta(string tekst)
         {
-            var o = new ObrazacOm();
+            var o = new ObrazacOm(); string omPolje = ""; DateTime? davanje = null;
             foreach (var red in (tekst ?? "").Replace("\r", "").Split('\n'))
             {
                 string Iza(string natpis) { var m = Regex.Match(Kljuc(red), natpis); if (!m.Success) return ""; var reci = Regex.Split(red.Trim(), @"\s+"); var n = Regex.Matches(m.Value.Trim(), @"\s+").Count + 1; return n < reci.Length ? string.Join(" ", reci.Skip(n)).Trim(' ', ':', '-') : ""; }
@@ -106,7 +122,8 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
                 if (o.Uputna.Length == 0) o.Uputna = Iza(@"^naziv uputne stanice( na mrezi( izs)?)?");
                 if (o.Posiljalac.Length == 0) o.Posiljalac = Iza(@"^naziv posiljaoca( robe)?");
                 if (o.Primalac.Length == 0) o.Primalac = Iza(@"^naziv primaoca( robe)?");
-                if (o.OmBroj.Length == 0 && Regex.IsMatch(Kljuc(red), @"odobreni om broj")) { var mo = Om.Match(red); if (mo.Success) o.OmBroj = mo.Groups[1].Value + "/" + (mo.Groups[2].Value.Length == 2 ? "20" : "") + mo.Groups[2].Value; }
+                if (omPolje.Length == 0 && Regex.IsMatch(Kljuc(red), @"odobreni om broj")) omPolje = Om.Match(red) is Match mo && mo.Success ? mo.Value : Regex.Match(red, @"(?<![\d/])\d{3,5}\s*$").Value;
+                if (davanje == null && Regex.IsMatch(Kljuc(red), @"datum davanja")) davanje = Dan(red);
                 var mk = Regex.Match(red, @"(?<!\d)((?:\d[ -]?){11}\d)(?!\d)(.*)$");
                 if (!mk.Success) continue;
                 var b = Regex.Replace(mk.Groups[1].Value, @"\D", "");
@@ -115,11 +132,14 @@ namespace Saobracaj.Agent.CimProvera.Prilozi
                 o.Kola.Add(new KolaOm { Broj = b, Rid = ku.Success ? ku.Groups[1].Value + "/" + ku.Groups[2].Value : "",
                     NetoT = double.TryParse(ku.Groups[3].Value.Replace(",", "."), NumberStyles.Float, CultureInfo.InvariantCulture, out var nt) && nt > 0 ? nt : (double?)null });
             }
+            o.OmBroj = OblikOm(omPolje, davanje);
             return o;
         }
 
-        private static DateTime? Dan(string s)
+        internal static DateTime? Dan(string s)
         {
+            // v3.8.5 (A2): Excel serijski datum (46385 = 29.12.2026.)
+            if (double.TryParse((s ?? "").Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var oa) && oa >= 40000 && oa < 60000) return DateTime.FromOADate(oa).Date;
             var m = Regex.Match(s ?? "", @"(?<!\d)(\d{1,2})[./](\d{1,2})[./](20\d{2})");
             if (m.Success && DateTime.TryParseExact(m.Groups[1].Value + "." + m.Groups[2].Value + "." + m.Groups[3].Value, "d.M.yyyy", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d)) return d;
             return DateTime.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.None, out var d2) && d2.Year > 2000 ? d2.Date : (DateTime?)null;

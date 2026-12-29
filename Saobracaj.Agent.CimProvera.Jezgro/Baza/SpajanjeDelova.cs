@@ -241,6 +241,8 @@ namespace Saobracaj.Agent.CimProvera.Baza
                     var bk = "BrojKola" + g;
                     if (!rucno.Contains(bk) && V(k, bk) is int bkk && V(d, bk) is int bkd)
                         postavi[bk] = tk.kola.Count > 0 && td.kola.Count > 0 ? tk.kola.Count + td.kola.Count : bkk + bkd;
+                    // v3.8.5 (A4): RID brojevi oba dela
+                    if (!rucno.Contains("RIDBroj" + g) && SpojiRid(new[] { Tekst(V(k, "RIDBroj" + g)), Tekst(V(d, "RIDBroj" + g)) }) is string obaRid && !IstaVrednost("RIDBroj" + g, V(k, "RIDBroj" + g), obaRid)) postavi["RIDBroj" + g] = obaRid;
                 }
                 else if (teretnicaDrugog)
                     foreach (var c in new[] { "Neto", "Tara", "Bruto", "Duzina", "BrojKola", "NHM", "SerijaKola", "RIDBroj" }.Select(x => x + g).Where(c => !rucno.Contains(c)))
