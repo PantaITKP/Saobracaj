@@ -279,7 +279,6 @@ namespace Saobracaj.Planiranje.TmpPlan
                 s.Rad = sad.Vrsta == VrstaZadatka.Prevoz ? RadLokomotive.Voz : RadLokomotive.Rezi;
                 s.PreveziSe = sad.Uloga(lok) == UlogaLok.PreveziSe;
                 s.Mesto = NaPutu(sad, t);
-                s.BezVozaca = BezMasinovodje.Contains(sad.RB) && !s.PreveziSe;
                 s.SledeceVreme = sad.Dolazak;
             }
             else
@@ -294,6 +293,8 @@ namespace Saobracaj.Planiranje.TmpPlan
             if (!s.PreveziSe && Posada.TryGetValue(lok, out posada))
                 m = sad != null && sad.Voznja ? posada.LastOrDefault(q => q.ZadatakRB == sad.RB && q.Od <= t) ?? posada.FirstOrDefault(q => q.ZadatakRB == sad.RB) : posada.LastOrDefault(q => q.Od <= t && q.Do > t);
             if (m != null) { s.VozacID = m.DeSifra; s.Vozac = m.Osoba; }
+            // Na vozu sa dve lokomotive mašinovođa može da nedostaje samo na jednoj.
+            else if (sad != null && sad.Voznja && !s.PreveziSe) s.BezVozaca = BezMasinovodje.Contains(sad.RB);
             return s;
         }
 
@@ -349,7 +350,8 @@ namespace Saobracaj.Planiranje.TmpPlan
             }
             s.Rad = d.Rad;
             ZadatakPlana z = null;
-            if (d.Rad == RadCoveka.Vozi) Zadaci.TryGetValue(d.Mesto.ZadatakRB, out z);
+            // Vozovođa i pomoćnik se voze sa vozom; ko radi samo u stanici (pregledač) ima istu početnu i krajnju stanicu.
+            if (d.Rad == RadCoveka.Vozi || d.Mesto != null && d.OdID != d.DoID) Zadaci.TryGetValue(d.Mesto.ZadatakRB, out z);
             else if (d.Rad == RadCoveka.Putnik && d.LokomotivaID.HasValue && PoLokomotivi.ContainsKey(d.LokomotivaID.Value)) z = PoLokomotivi[d.LokomotivaID.Value].FirstOrDefault(q => q.Voznja && q.Polazak <= t && q.Dolazak > t);
             if (z != null) s.Mesto = t < z.Polazak ? MestoUTrenutku.U(z.OdID) : t >= z.Dolazak ? MestoUTrenutku.U(z.DoID) : NaPutu(z, t);
             else if (d.Rad == RadCoveka.Putuje)

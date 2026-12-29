@@ -265,7 +265,7 @@ namespace Saobracaj.Planiranje.Kontrole
                 dodaj(g.Key, 1, g.Value.Count == 1 ? g.Value[0].Value : "<span class='au" + (izbor.Nista ? "" : " bl") + "' title=\"" + Tekst(string.Join(", ", g.Value.Select(q => q.Key))) + "\">automobila: " + g.Value.Count + "</span>");
             var ljudi = new HashSet<int>(prikaz.Ljudi.Select(q => q.DeSifra));
             ljudi.ExceptWith(stanje.Lokomotive.Where(q => q.VozacID.HasValue && vidljive.Contains(q.LokomotivaID)).Select(q => q.VozacID.Value));
-            foreach (StanjeCoveka s in stanje.Ljudi.Where(q => ljudi.Contains(q.DeSifra) && (q.Rad == RadCoveka.Ceka || q.Rad == RadCoveka.BezPrevoza || q.Rad == RadCoveka.Radi)))
+            foreach (StanjeCoveka s in stanje.Ljudi.Where(q => ljudi.Contains(q.DeSifra) && !q.Mesto.Krece && (q.Rad == RadCoveka.Ceka || q.Rad == RadCoveka.BezPrevoza || q.Rad == RadCoveka.Radi)))
             {
                 bool jako = izbor.Nista || prikaz.Istaknut(izbor, s.DeSifra);
                 string sta = s.Rad == RadCoveka.Ceka ? "čeka" : s.Rad == RadCoveka.Radi ? "radi" : "nema prevoza";
