@@ -526,7 +526,7 @@ namespace Saobracaj.Planiranje.Podaci
                             "SELECT n.ID, NULLIF(n.Platilac, 0), NULL, NULLIF(n.TipPrevoza, 0), NULLIF(n.Otpravna, 0), NULLIF(n.Uputna, 0), ISNULL(n.Status, 1), " +
                             "NULLIF(RTRIM(CAST(n.NapomenaPriprema AS nvarchar(1000))), N''), NULLIF(n.Prevoznik, 0), NULLIF(n.PrevoznikZa, 0), " +
                             "@s1, NULL, @s3, CASE WHEN n.PredvidjenoPrimanje < '19500101' THEN NULL ELSE n.PredvidjenoPrimanje END, " +
-                            "NULLIF(n.RobaNHM, 0), n.Tezina, n.BrojKola, NULLIF(RTRIM(n.SerijaVagona), N''), n.Duzina, n.NetoTezinaM, NULLIF(RTRIM(n.RidBroj), N''), NULLIF(RTRIM(n.OnBroj), N''), n.ID, @k " +
+                            "NULLIF(n.RobaNHM, 0), n.Tezina, n.BrojKola, NULLIF(RTRIM(n.SerijaVagona), N''), n.Duzina, n.NetoTezinaM, NULLIF(RTRIM(n.OnBroj), N''), NULLIF(RTRIM(n.RidBroj), N''), n.ID, @k " +
                             "FROM dbo.Najava n WHERE n.ID = @n; " +
                             "SET IDENTITY_INSERT planiranje.OP_Jobs OFF;",
                             "@n", najava, "@s1", s["S1"], "@s3", s["S3"], "@k", PlaniranjeDb.Korisnik))

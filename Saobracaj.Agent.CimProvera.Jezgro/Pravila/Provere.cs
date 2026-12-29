@@ -248,8 +248,12 @@ namespace Saobracaj.Agent.CimProvera.Pravila
             return polje.Success && int.TryParse(polje.Groups[1].Value, out var np) && np > 0 && np < 200 ? np : 0;
         }
 
+        /// <summary>v3.8.5 (B9, N157 – 10966 r21 „22"P" Leere kesselwagen“): oznaka privatnih kola „P“ pod navodnicima između broja i reči se preskače.</summary>
+        internal static string BezOznakePrivatnih(string t) => Regex.Replace(t ?? "", "(?<=\\d)\\s*[\"“”„«']\\s?P\\s?[\"“”»']\\s*", " ");
+
         internal static int BrojKolaUTekstu(string t)
         {
+            t = BezOznakePrivatnih(t);
             if (BrojKolaIzPolja(t) is int np && np > 0) return np;
             // v3.3.6 (K1, UID 2105 / posao 3477: r18 „CIT-23 wagon list“ → BrojKola 23, a voz ima 18 kola): broj iz oznake obrasca (CIT 23, CIM 23, K-200, KOL-65) nije broj kola
             // v3.3.7 (K26, UID 2652 r21 „24 / WAGON“): kosa crta između broja i reči kola je dozvoljena
@@ -1851,7 +1855,9 @@ namespace Saobracaj.Agent.CimProvera.Pravila
             // opasna roba“ traži bar jedan UN broj u r21
             var nhm = kola.Select(x => Cifre(x.Nhm)).Where(x => x.Length >= 4).Select(x => x.Substring(0, 4)).Where(x => !x.StartsWith("992", StringComparison.Ordinal)).Distinct().ToList();
             var razlicita = unR21.Count > 1 || (unR21.Count >= 1 && nhm.Count > 1 && unR21.Count != nhm.Count);
-            var poKolima = kola.Count > 0 && kola.All(x => x.Rid || UnBroj(x.KemlerUn) != null);
+            // v3.8.5 (C2, N142 – 7284, UID 4025): gledaju se svi spiskovi voza – ista kola na drugom spisku imaju RID, ili „Wagenliste“ iz PDF-a nosi sve UN brojeve lista
+            var poKolima = kola.Count > 0 && (kola.GroupBy(x => Cifre(x.Broj)).All(g => g.Any(x => x.Rid || UnBroj(x.KemlerUn) != null))
+                                              || unR21.Count > 0 && unR21.All(u => k.Spiskovi.Any(s => Regex.IsMatch(s.s.RidTekst ?? "", @"(?<!\d)" + Cifre(u) + @"(?!\d)"))));
             if (razlicita && !poKolima)
             {
                 var pg = P("23", "x21").D(k.U.Engleski ? "(UN numbers in box 21: " + string.Join(", ", unR21) + "; NHM on the list: " + string.Join(", ", nhm) + ")"

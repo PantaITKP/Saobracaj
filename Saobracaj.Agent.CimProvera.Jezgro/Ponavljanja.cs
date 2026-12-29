@@ -74,7 +74,8 @@ namespace Saobracaj.Agent.CimProvera
         public Zapis IstiPrilozi(IEnumerable<(string ime, byte[] sadrzaj)> prilozi)
         {
             // v3.0.1 (4.1): slike iz potpisa (logo, baner – i veće od 10 KB, image001.png 190 KB) ne određuju ponavljanje
-            var znacajni = prilozi.Where(p => p.sadrzaj != null && p.sadrzaj.Length >= MinBajtova && Raspakivanje.Ukras(p.ime, p.sadrzaj) == null).ToList();
+            var znacajni = prilozi.Where(p => p.sadrzaj != null && p.sadrzaj.Length >= MinBajtova && Raspakivanje.Ukras(p.ime, p.sadrzaj) == null
+                                                && !Citanje.LokalniCitac.SlikaIzTelaMaila(p.ime)).ToList();   // v3.8.5 (B8): slika iz potpisa se ne računa u ponovljen mail
             if (znacajni.Count == 0) return null;
             Zapis prvi = null;
             foreach (var p in znacajni)

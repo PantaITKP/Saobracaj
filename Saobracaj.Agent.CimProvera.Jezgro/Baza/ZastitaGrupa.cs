@@ -207,6 +207,19 @@ namespace Saobracaj.Agent.CimProvera.Baza
             izvorUpisa = null;
         }
 
+        /// <summary>v3.8.5 (B4): prilozi maila samo kao dokumenti – bez posla, teretnice i događaja.</summary>
+        private void SacuvajSamoPriloge(MailZaUpis m, IshodUpisa ishod)
+        {
+            var fajlovi = new List<Prilozi.Prilog>();
+            foreach (var (ime, b) in m.Prilozi) fajlovi.AddRange(Prilozi.Raspakivanje.Raspakuj(ime, b, new List<string>()));
+            foreach (var f in fajlovi.GroupBy(x => x.Hes).Select(x => x.First()))
+            {
+                if (Prilozi.Raspakivanje.Ukras(f) != null || Prilozi.Raspakivanje.SopstveniPrimer(f) != null) continue;
+                UpisiDokument(m, f, m.Provera?.Dokumenti.Where(d => !d.IzDosijea && IstiFajl(d.Fajl, f.Naziv)).ToList() ?? new List<Model.Dokument>());
+                ishod.Dokumenata++;
+            }
+        }
+
         /// <summary>
         /// v3.8.4 (A1): upis maila uz proveru grupa pre COMMIT-a. Kada bi upis nekoj grupi odneo teretnicu, taru, neto ili kola: ROLLBACK na početak maila, pa
         /// ponovni upis bez priloga koji pripadaju tom poslu (dokument se čuva i vezuje za posao); ako i tada gubi, upisuju se samo dokumenti. INTERNO „pre / posle“.
@@ -215,8 +228,10 @@ namespace Saobracaj.Agent.CimProvera.Baza
         {
             zadrzaniFajlovi = null;
             var pre = StanjeAktivnih();
-            var stanjeFajl = string.IsNullOrEmpty(FolderStanja) ? null : Path.Combine(FolderStanja, CekajuciDogadjajiNiti.ImeFajla);
-            var stanjePre = stanjeFajl != null && File.Exists(stanjeFajl) ? File.ReadAllBytes(stanjeFajl) : null;
+            // v3.8.5 (A1): i zapamćeni zahtevi za OM broj se vraćaju – inače bi drugi krug poruku HITNO smatrao već javljenom
+            var stanjaPre = (string.IsNullOrEmpty(FolderStanja) ? new string[0] : new[] { CekajuciDogadjajiNiti.ImeFajla, OmZahtev.ImeFajla })
+                .Select(x => Path.Combine(FolderStanja, x)).Select(x => (fajl: x, pre: File.Exists(x) ? File.ReadAllBytes(x) : null)).ToList();
+            var nijeUpisan = false;
             var cit7Pre = m.Provera?.Cit7.Select(x => (x, x.PrimenjenNaPosao)).ToList();
             var javljeno = new List<string>();
             try
@@ -229,7 +244,6 @@ namespace Saobracaj.Agent.CimProvera.Baza
                     var gubici = ZastitaGrupa.Gubici(pre, posle, PreseljenaBezLista).Where(g => !DozvoljenGubitak(g, m, posle)).ToList();
                     if (gubici.Count == 0) break;
                     foreach (var g in gubici) { javljeno.Add(g.Opis()); log?.Upozorenje("  zaštita grupa (A1): " + g.Opis() + (krug < 3 ? " – upis za taj posao se vraća" : " – i samo sa dokumentima")); }
-                    if (krug == 3) throw new InvalidOperationException("zaštita grupa (A1): upis maila i bez priloga menja grupu posla – " + string.Join("; ", gubici.Select(g => g.Opis())));
                     // prilozi maila vezani za pogođene poslove (i preko teretnice)
                     var pogodjeni = new HashSet<int>(gubici.SelectMany(g => new[] { g.Job, g.Koren }));
                     var fajlovi = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -240,19 +254,26 @@ namespace Saobracaj.Agent.CimProvera.Baza
                                 if (!rd.IsDBNull(0) && !rd.IsDBNull(1) && (pogodjeni.Contains(Convert.ToInt32(rd.GetValue(1))) || pogodjeni.Contains(posle.Koren(Convert.ToInt32(rd.GetValue(1))))))
                                     fajlovi[rd.GetString(0)] = gubici.Select(g => g.Job).Contains(Convert.ToInt32(rd.GetValue(1))) ? Convert.ToInt32(rd.GetValue(1)) : gubici[0].Job;
                     Izvrsi("ROLLBACK TRANSACTION a1_mail");
-                    if (stanjeFajl != null) { if (stanjePre != null) File.WriteAllBytes(stanjeFajl, stanjePre); else if (File.Exists(stanjeFajl)) File.Delete(stanjeFajl); }
+                    foreach (var (fajl, sadrzaj) in stanjaPre) { if (sadrzaj != null) File.WriteAllBytes(fajl, sadrzaj); else if (File.Exists(fajl)) File.Delete(fajl); }
                     if (cit7Pre != null) foreach (var (x, p) in cit7Pre) x.PrimenjenNaPosao = p;
                     OcistiStanjeMaila();
                     pre = StanjeAktivnih();   // pregled koda 3.8.4: izmena koju je korisnik u međuvremenu sačuvao na formi nije gubitak ovog maila
                     ishod = new IshodUpisa();
                     promeneMaila = ishod.Promene; ishodUpisa = ishod;
+                    if (krug == 3)
+                    {
+                        // v3.8.5 (B4, N143): ni upis samo sa dokumentima nije prošao – prilozi se čuvaju bez posla, INTERNO umesto izuzetka
+                        nijeUpisan = true;
+                        SacuvajSamoPriloge(m, ishod);
+                        break;
+                    }
                     zadrzaniFajlovi = krug == 1 && fajlovi.Count > 0 ? fajlovi : new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) { ["*"] = gubici[0].Job };
                 }
                 if (javljeno.Count > 0)
                 {
                     ishod.InvarijantiZaustavilo++;
                     var t = "Mail nije menjao posao: " + string.Join("; ", javljeno.Distinct()) + " – upis za taj posao je vraćen, "
-                            + (zadrzaniFajlovi.ContainsKey("*") ? "sačuvani su samo dokumenti" : "dokumenti su sačuvani i vezani („" + string.Join("“, „", zadrzaniFajlovi.Keys.Select(Path.GetFileName)) + "“)") + "; proveriti ručno (invarijanta A1, v3.8.4).";
+                            + (nijeUpisan ? "mail nije vezan ni za jedan posao (prilozi su sačuvani bez posla)" : zadrzaniFajlovi.ContainsKey("*") ? "sačuvani su samo dokumenti" : "dokumenti su sačuvani i vezani („" + string.Join("“, „", zadrzaniFajlovi.Keys.Select(Path.GetFileName)) + "“)") + "; proveriti ručno (invarijanta A1, v3.8.4).";
                     ishod.Interno.Add(t);
                     ishod.Zaustavljeno.Add("zaštita grupa: " + string.Join("; ", javljeno.Distinct()));
                 }

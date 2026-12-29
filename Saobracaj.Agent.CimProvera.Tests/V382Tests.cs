@@ -235,7 +235,7 @@ Subotica 24.12.2026";
         [TestMethod]
         public void B14_dva_rida_i_rid_po_kolima()
         {
-            Assert.AreEqual("23/1077, 23/1965", UpisUBazu.SpojiRid(new[] { "23/1077", "", "23/1965", "23/1077", "UN 1965" }));
+            Assert.AreEqual("23/1077;23/1965", UpisUBazu.SpojiRid(new[] { "23/1077", "", "23/1965", "23/1077", "UN 1965" }));
             Assert.IsNull(UpisUBazu.SpojiRid(new[] { "", null }));
             var s1 = new SpisakKola(); s1.Kola.Add(new KolaNaSpisku { Broj = "338078184110" }); var s2 = new SpisakKola(); s2.Kola.Add(new KolaNaSpisku { Broj = "338078181199" });
             var r = UpisUBazu.RidKolaPoFajlu(new[] { ("a.pdf", "23/1965"), ("b.pdf", "23/1077") }, new[] { ("a.pdf", s1), ("b.pdf", s2) });

@@ -145,6 +145,19 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.IsNull(ObrazacOmCitac.IzTeksta("1 3380 7818 414-4 268/1005").Kola.Single().NetoT);
         }
 
+        [TestMethod, TestCategory("V385")]
+        public void A1_za_SDS_vazi_UN_sa_lista_istih_kola()   // CIM UID 5723 UN 1077, zahtev za OM UID 5742 UN 1007 (drugi mail, bez iste niti)
+        {
+            var st = Stanje();
+            var list = SdsProvera.Proveri(Mail(List("0001", "1077", "Propilen", "290122", 3, 1)), null, st, M(1), null, false);
+            Assert.AreEqual(3, list.Voz.Kola.Count); SdsProvera.Zapamti(st, list, "UID 1", true);
+            var om = new Dokument { Fajl = "om.xlsx", Om = new ObrazacOm() };
+            foreach (var k in list.Voz.Kola) om.Om.Kola.Add(new KolaOm { Broj = k, Rid = "23/1007", NetoT = 44.6 });
+            var r = Mail(om);
+            var i = SdsProvera.Proveri(r, null, st, M(2), null, false);
+            Assert.IsFalse(Int(r).Contains("1007")); Assert.AreEqual("1077", i.Voz.Roba.Single().Un);
+        }
+
         private static List<string> Zahtevi(RezultatProvere r) => r.Listovi.SelectMany(l => l.Nalazi).Where(n => n.Pravilo == SdsProvera.Pravilo && !n.SamoInterno).Select(n => n.Tekst).ToList();
         private static string Int(RezultatProvere r) => string.Join("\n", r.Listovi.SelectMany(l => l.Nalazi).Where(n => n.SamoInterno).Select(n => n.Tekst));
         private static SdsStanje Stanje() => SdsStanje.Ucitaj(Path.Combine(Path.GetTempPath(), "sds_" + Guid.NewGuid().ToString("N")));

@@ -174,7 +174,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
             var z = ObrazacOmCitac.Procitaj(Obrazac(null));
             Assert.IsNotNull(z); Assert.AreEqual("", z.OmBroj); Assert.AreEqual(2, z.Kola.Count); Assert.AreEqual("Aleksandrovo Predgradje", z.Polazna); Assert.AreEqual("Subotica gr.", z.Uputna);
             Assert.AreEqual("23/1077", z.Kola[0].Rid); Assert.AreEqual(39.05, z.Kola[1].NetoT); Assert.AreEqual("57450/48627", z.Voz); Assert.AreEqual(new DateTime(2026, 12, 26), z.Datum);
-            Assert.AreEqual("4794/2026", ObrazacOmCitac.Procitaj(Obrazac("ОМ 4794/2026")).OmBroj);
+            Assert.AreEqual("4794/26", ObrazacOmCitac.Procitaj(Obrazac("ОМ 4794/2026")).OmBroj);
             Assert.AreEqual("", ObrazacOmCitac.Procitaj(Obrazac("ОМ       /2026")).OmBroj, "prazan odgovor");
             // latinica
             Assert.IsNotNull(ObrazacOmCitac.Procitaj(Obrazac(null).Select(r => r.Select(c => Saobracaj.Common.Text.TekstUtil.Kljuc(c).ToUpperInvariant()).ToArray()).ToList()));
@@ -184,7 +184,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
         [TestMethod]
         public void A2_stvarni_obrasci()
         {
-            foreach (var (uid, om, kola) in new[] { (5318, "4794/2026", 24), (5307, "", 24), (4184, "", 24) })
+            foreach (var (uid, om, kola) in new[] { (5318, "4794/26", 24), (5307, "", 24), (4184, "", 24) })
             {
                 var put = Putanje.U(@"_ZlatniSkup384\ulaz\UID_" + uid + ".eml");
                 if (!System.IO.File.Exists(put)) Assert.Inconclusive("nema " + put);

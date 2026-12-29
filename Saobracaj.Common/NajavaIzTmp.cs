@@ -427,6 +427,26 @@ namespace Saobracaj.Common
 
         private static string Skrati(string s, int max) { s = (s ?? "").Trim(); return s.Length <= max ? s : s.Substring(0, max); }
 
+        /// <summary>
+        /// v3.8.5 (APP, N144): tmp RID broj → Najava.OnBroj (polje „RID broj“), tmp OM broj → Najava.RIDBroj (polje „OM Broj“); „RID“ je čekirano kada postoji RID broj.
+        /// Broj se nikad ne seče – oni koji ne staju u 50 znakova navode se u napomeni polja.
+        /// </summary>
+        public static void RidIOm(PredlogNajave n, string rid, string om)
+        {
+            List<string> visak;
+            n.OnBroj = RidSpisak.Stane(rid, MaxRid, out visak);
+            if (visak.Count > 0) n.Oznaci("OnBroj", "RID brojevi koji ne staju u polje najave (" + MaxRid + " znakova): " + string.Join(";", visak) + " – upisati ručno");
+            n.Rid = n.OnBroj.Length > 0 || visak.Count > 0;
+            n.RidBroj = (om ?? "").Trim();
+            if (n.RidBroj.Length <= MaxRid) return;
+            var delovi = n.RidBroj.Split(new[] { ';', ',' }, StringSplitOptions.RemoveEmptyEntries).Select(x => x.Trim()).Where(x => x.Length > 0).Distinct().ToList();
+            var t = ""; visak = new List<string>();
+            foreach (var x in delovi)
+                if (visak.Count == 0 && t.Length + (t.Length > 0 ? 1 : 0) + x.Length <= MaxRid) t += (t.Length > 0 ? ";" : "") + x; else visak.Add(x);
+            n.RidBroj = t;
+            if (visak.Count > 0) n.Oznaci("RidBroj", "OM brojevi koji ne staju u polje najave (" + MaxRid + " znakova): " + string.Join(";", visak) + " – upisati ručno");
+        }
+
         private static string NazivOp(int? id, SifarnikNajave s)
         {
             OpStanicaNajave o;
@@ -581,9 +601,8 @@ namespace Saobracaj.Common
             }
 
             // RID i OM (r7 / r21)
-            n.RidBroj = Skrati(g == 1 ? p.RIDBroj1 : p.RIDBroj2, MaxRid);
-            n.Rid = n.RidBroj.Length > 0;
-            n.OnBroj = Skrati(g == 1 ? p.OMBroj1 : p.OMBroj2, MaxRid);
+            // v3.8.5 (APP, N144): na frmNajava je „OM Broj“ = Najava.RIDBroj, a „RID broj“ = Najava.OnBroj (isto čita frmRIDPoNajavama) – jedino mesto rasporeda
+            RidIOm(n, g == 1 ? p.RIDBroj1 : p.RIDBroj2, g == 1 ? p.OMBroj1 : p.OMBroj2);
 
             // prazno / tovareno i tip prevoza
             bool prazno = listovi.Count > 0 ? listovi.All(l => l.Prazna) : neto.HasValue ? neto.Value == 0m : n.RobaNHM != 0 && s.Nhm.TryGetValue(n.RobaNHM, out var br) && Cifre(br).StartsWith("99", StringComparison.Ordinal);

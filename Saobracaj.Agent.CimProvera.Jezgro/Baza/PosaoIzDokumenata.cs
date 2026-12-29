@@ -304,6 +304,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
 
         internal static int BrojKolaIzOpisa(string t)
         {
+            t = Provere.BezOznakePrivatnih(t);
             var m = Regex.Match(t ?? "", @"(?<![\d.,/])(\d{1,3})\s*(?:x\s*)?(?:(?<serija>[EFGHIKLORSTUZ][a-z]{1,6})\b(?<!\b(?:Ton|Tons|Total|Type|Tara|Tare)\b)(?![).])|empty\b|leer\w*|prazn\w*|praz\.)", RegexOptions.None);
             if (!m.Success && Regex.Match(t ?? "", @"(?i)(?<![\d.,/])(\d{1,3})\s+(?:empty|leer\w*|prazn\w*)\b") is var m2 && m2.Success) m = m2;
             // v3.2.5 (D, Lukavac02 part1: OCR r21 „13   SA VIŠE   2 OSOVINE … / 13   BELADENE   MIT MEHR   2“ – reč „kola/Waggons“ nije pročitana):
@@ -534,7 +535,14 @@ namespace Saobracaj.Agent.CimProvera.Baza
             otp = BezPribliznogImena(otp, sifraOtp, "Otpravna", otpTekst, p);
             p.Postavi("OtpravnaID", otp, otpSifra.Length == 0 && r62Stanica.Length > 0 ? "r16 / r62 (šifra stanice " + r62Stanica + ")" : "r16", fajl);
             var upTekst = !string.IsNullOrWhiteSpace(c.R10?.Stanica) ? c.R10.Stanica + "\n" + T(c.R10) : T(c.R10);
-            var upSifra = !string.IsNullOrWhiteSpace(c.R10?.SifraStanice) ? c.R10.SifraStanice : T(c.R12);
+            // v3.8.5 (B7, 10965: u r10 pročitano „… I KP 13.1 Via Šid/Tovarnik- Savski Marof/Do KP, HEC, S2-TP, CFI“): prevozni put iz r13 nikad nije uputna stanica
+            var r13UmestoR10 = TekstJePrevozniPut(upTekst);
+            if (r13UmestoR10)
+            {
+                p.Interno.Add("U r10 je pročitan prevozni put iz r13 („" + PodaciPosla.Skrati(Regex.Replace(upTekst, @"\s+", " ").Trim(), 90) + "“) – uputna stanica nije uzeta iz njega (v3.8.5 B7).");
+                upTekst = "";
+            }
+            var upSifra = !r13UmestoR10 && !string.IsNullOrWhiteSpace(c.R10?.SifraStanice) ? c.R10.SifraStanice : TekstJePrevozniPut(T(c.R12)) ? "" : T(c.R12);
             var up = pk.Stanica(upTekst, upSifra, c.R10?.Zemlja);
             if (string.IsNullOrWhiteSpace(upSifra) && StanicaUZagradi(upTekst) is string zsU && pk.Stanica(zsU, null, c.R10?.Zemlja) is Pogodak pzU && pzU.Id.HasValue && pzU.Pouzdanost >= 90 && pzU.Id != up.Id)
             { pzU.Napomena = (pzU.Napomena + "; naziv ŽS stanice u zagradi „" + zsU + "“ ima prednost nad imenom").Trim(' ', ';'); up = pzU; }
@@ -958,7 +966,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
             if (rid != null && RidOpis(c) is string ridOpis)
             {
                 p.Napomene.Add(ridOpis);
-                if (rid.Contains("(+")) p.Interno.Add("Više UN brojeva u vozu – RIDBroj „" + rid + "“, svi: " + ridOpis + "; proveriti.");
+                if (Common.RidSpisak.Nedostaju(rid, string.Join(";", PosaoIzDokumenata.UnLista(c))).Count > 0) p.Interno.Add("Više RID brojeva nego što staje u polje – RIDBroj „" + rid + "“, svi: " + ridOpis + "; proveriti.");
             }
             p.V["RIDBroj2"] = null;
             // prazna kola: NHM 9921/9922, ili CUV / „prazna“ u r21 bez robe i bez neta (v3.3.11 X1, #151)
@@ -1095,6 +1103,17 @@ namespace Saobracaj.Agent.CimProvera.Baza
         /// v3.6.0 (C3, Referenca prazna 45 %): oznaka voza / serije iz naslova maila ili imena fajla – „HER-SAD 82“, „296F“, „26G750“, „009BARNIS26“,
         /// „Budamar Coal 19“, „SBGT26_SRB05“, „voz 284“ / „Train 18“, „exSDEE17“. Samo čist tekst (naslov, ime fajla) – nikad OCR.
         /// </summary>
+        /// <summary>
+        /// v3.8.5 (B7): tekst je prevozni put sa prevoznicima (rubrika 13), a ne stanica – „via“ ili oznaka 13.1/13.2/13.3 i bar dva prevoznika (naziv ili UIC šifra). Čista funkcija.
+        /// </summary>
+        internal static bool TekstJePrevozniPut(string t)
+        {
+            if (string.IsNullOrWhiteSpace(t)) return false;
+            if (!Regex.IsMatch(t, @"(?i)(?<!\p{L})via(?!\p{L})|(?<!\d)13\s?[.,]\s?[123](?!\d)")) return false;
+            return Regex.Matches(t, @"(?<![\p{L}\d])(KP|HEC|S2|TP|CFI|SRBK|CFL|RCA|RCC|ÖBB|OBB|DB|CDC|ZSSK|PKP|MRS|SBB|GKB|FOX|HŽ|HZ|SŽ|SZ|ŽFBH|ŽRS|3212|21\d\d|22\d\d|3[1-5]\d\d)(?![\p{L}\d])")
+                .Cast<Match>().Select(m => m.Value).Distinct().Count() >= 2;
+        }
+
         internal static string OznakaVozaIzTeksta(string tekst)
         {
             if (string.IsNullOrWhiteSpace(tekst)) return null;
@@ -2175,7 +2194,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
             if (un.Count == 0) return (null, odobrenje, oznacen);
             var delovi = new List<string>();
             var ridovi = new List<string>();
-            foreach (var u in un.Take(6))
+            foreach (var u in un)
             {
                 var d = "UN " + u;
                 // Kemler ispred UN broja („80, UN 1830“, „80/1830“, „80 UN 1830“, „X423 UN 2257“)
@@ -2191,11 +2210,13 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 // v3.3.7 (1.1.6, odluka 8.12.): RIDBroj u obliku „Kemler/UN“ (85/2031); bez Kemlera samo UN broj
                 ridovi.Add(km.Success ? km.Groups["k"].Value.Trim() + "/" + u : "UN " + u);
             }
-            var rid = ridovi[0] + (ridovi.Count > 1 ? " (+" + (ridovi.Count - 1) + ")" : "");
-            return (PodaciPosla.Skrati(rid, 50), odobrenje, false);
+            return (UpisUBazu.SpojiRid(ridovi), odobrenje, false);   // v3.8.5 (A4): svi različiti RID brojevi lista, bez „(+1)“
         }
 
         /// <summary>v3.3.7 (1.1.6): opis RID robe za napomenu – svi UN brojevi sa klasom, Kemlerom i grupom pakovanja (klasa i PG ne idu u RIDBroj).</summary>
+        internal static List<string> UnLista(CimList c) =>
+            (c.R21?.UnBrojevi ?? new List<string>()).Concat(RidPrepoznavac.Prepoznaj(T(c.R21) + "\n" + T(c.R18), c.R23?.Popunjena ?? false).Select(x => x.Un)).Distinct().Select(x => "UN " + x).ToList();
+
         internal static string RidOpis(CimList c)
         {
             var t21 = T(c.R21) + "\n" + T(c.R18);

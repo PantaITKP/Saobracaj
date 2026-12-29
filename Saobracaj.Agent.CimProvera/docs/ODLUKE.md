@@ -1929,3 +1929,14 @@ Uzrok: tri greške kruga 3.2.1 su iste vrste – kasniji dokument je brisao ili 
 - **Odluke moje – NT (K10):** izveštaj ide samo pošiljaocu maila sa fakturom ili EX-om, za razliku veću od 1 kg koja ranije nije javljena.
 - **Odluke moje – C2:** relacija stranog prevoznika do granice daje otpravnu i našu granicu; Stanica2 i uputna ostaju prazne do tovarnog lista.
 - **Odluke moje – M12:** platilac, napomena korisnika, RID i OM broj su polja korisnika; ručni unos u njih nije ispravka agenta.
+
+## 17.44 v3.8.5 – RID brojevi, jedan voz = jedan posao (PROMPT_v3.8.5, 29.–30.12.)
+
+- **Korisnik 29.12. 08:06:** u polje RID broj upisuju se svi različiti RID brojevi iz dokumenata, u obliku „11/2026;12/2026;13/2026“ – kod nas Kemler/UN, razdvojeno „;“ bez razmaka.
+- **Korisnik 29.12.:** SQL ispravke iz odeljka S prompta 3.8.5 su odobrene; posle njih zamrzavanje ponovo važi, a 14 dana se broji od narednog dana.
+- **Odluke moje – A1:** list bez RID-a se ne poredi; ista poruka se šalje jednom; zahtev se pamti 30 dana.
+- **Odluke moje – A4:** bez Kemlera „UN 1965“; spisak sa više brojeva nikad se ne prepisuje na jedna kola.
+- **Odluke moje – B2:** isto mesto je za sada samo Pančevo (247, 405, 406, 954, 1079, 1455, 1605); broj ugovora nije oznaka voza.
+- **Odluke moje – B5:** najava za dan dolaska ili sutradan je isti voz; kasniji dan posle dolaska je nov voz.
+- **Odluke moje – B6:** list bez datuma ostaje u poslu do 14 dana i samo uz iste mase; posle suprotnog pravca je nov obrt.
+- **Odluke moje – B9:** mase na „Wagenliste“ su cele tone; tara = ukupno − tovar.

@@ -202,8 +202,15 @@ namespace Saobracaj.Common
         public static string RidStavke(string ridStavke, string ridBrojGrupe)
         {
             string un, kem;
-            RidGrupe(ridBrojGrupe, out un, out kem);
             string st = (ridStavke ?? "").Trim();
+            // v3.8.5 (A4): grupa sa više RID brojeva („85/2031;80/1824“) – stavka dobija samo svoj, a stavka bez RID-a ostaje prazna (ne zna se koji je njen)
+            var grupa = RidSpisak.Razdvoji(ridBrojGrupe);
+            if (grupa.Count > 1)
+            {
+                string unS = RidSpisak.UnBroj(st);
+                ridBrojGrupe = unS.Length == 0 ? "" : grupa.FirstOrDefault(x => RidSpisak.UnBroj(x) == unS) ?? "";
+            }
+            RidGrupe(ridBrojGrupe, out un, out kem);
             if (st.Length > 0)
             {
                 if (RidObrazac.IsMatch(st)) { var m = RidObrazac.Match(st); return m.Groups[1].Value.ToUpperInvariant() + "/" + m.Groups[2].Value; }
