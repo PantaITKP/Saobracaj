@@ -97,7 +97,11 @@ namespace Saobracaj.Agenti_jobs
                     SynchronizeStartHistory(c);
                 // Vozovi: deonice raspuštenog voza ispod glavnog voza.
                 if (table == "OperativniPlanVozovi")
-                    return Db.Table(c, null, "SELECT *,CASE WHEN ParentTrainID IS NULL THEN N'Glavna' ELSE N'    Podred '+CAST(SegmentNo AS nvarchar(10)) END AS Deonica FROM dbo.OperativniPlanVozovi WHERE CompletionRecorded=0 ORDER BY COALESCE(RootTrainID,ID),SegmentNo,ID");
+                {
+                    var vozovi = Db.Table(c, null, "SELECT *,CASE WHEN ParentTrainID IS NULL THEN N'Glavna' ELSE N'    Podred '+CAST(SegmentNo AS nvarchar(10)) END AS Deonica FROM dbo.OperativniPlanVozovi WHERE CompletionRecorded=0 ORDER BY COALESCE(RootTrainID,ID),SegmentNo,ID");
+                    PripremiVozove(vozovi);
+                    return vozovi;
+                }
                 // Mreža i najave: vreme unosa i poslednje izmene po lokalnom vremenu, samo za čitanje (čuvaju se samo kolone za unos).
                 bool saVremenima = table == "OperativniPlanMreza" || table == "OperativniPlanNajave";
                 var data = Db.Table(c, null, "SELECT *" +
@@ -110,6 +114,78 @@ namespace Saobracaj.Agenti_jobs
                 }
                 return data;
             }
+        }
+
+        // Kolone samo za prikaz: broj i platilac obe najave i oznaka lanca koji čeka ponovno pokretanje.
+        internal static void PripremiVozove(DataTable vozovi)
+        {
+            SkriptaNedostaje = !DispSema.Potpuna(vozovi);
+            DispSema.Dopuni(vozovi);
+            vozovi.Columns.Add("NajavaBroj", typeof(string));
+            vozovi.Columns.Add("NajavaPlatilac", typeof(string));
+            foreach (DataRow r in vozovi.Rows)
+            {
+                var najave = DveNajave.Procitaj(r);
+                r["NajavaBroj"] = DveNajave.PrikazBroja(najave);
+                r["NajavaPlatilac"] = DveNajave.PrikazPlatioca(najave);
+            }
+            RaspusteniVozovi.Oznaci(vozovi);
+            vozovi.AcceptChanges();
+        }
+
+        // Tačno dok u bazi nema kolona iz OP_960.
+        internal static volatile bool SkriptaNedostaje;
+
+        // Potpis aktivnih vozova: broj redova i najveća verzija reda. Isti potpis = nema promene.
+        internal static string PotpisVozova()
+        {
+            using (var c = Db.Open())
+            {
+                var r = Db.Table(c, null, "SELECT COUNT(*) AS N,ISNULL(MAX(CONVERT(bigint,VerzijaReda)),0) AS V FROM dbo.OperativniPlanVozovi WITH(NOLOCK) WHERE CompletionRecorded=0").Rows[0];
+                return r["N"] + "|" + r["V"];
+            }
+        }
+
+        internal static string PotpisVozova(DataTable vozovi)
+        {
+            var redovi = vozovi.Rows.Cast<DataRow>().Where(r => r.RowState != DataRowState.Deleted).ToList();
+            return redovi.Count + "|" + (redovi.Count == 0 ? 0 : redovi.Max(r => Verzija((byte[])r["VerzijaReda"])));
+        }
+
+        private static long Verzija(byte[] v) { long n = 0; foreach (byte b in v) n = (n << 8) | b; return n; }
+
+        internal static string PotpisNajava()
+        {
+            var years = TrainText.AnnouncementYears(DateTime.Now);
+            using (var c = Db.Open())
+            {
+                var r = Db.Table(c, null, @"SELECT COUNT(*) AS N,ISNULL(CHECKSUM_AGG(BINARY_CHECKSUM(ID,Otpravna,Uputna,Platilac,Tezina,Duzina,BrojKola,SerijaVagona)),0) AS V
+FROM dbo.Najava WITH(NOLOCK) WHERE LEFT(CONVERT(nvarchar(100),ID),2) IN (@previous,@current)", "@previous", years[0], "@current", years[1]).Rows[0];
+                return r["N"] + "|" + r["V"];
+            }
+        }
+
+        // Raspušteni vozovi javljeni kopiranjem maila. Novo raspuštanje istog voza ima drugo vreme, pa se ne označava greškom.
+        internal static void OznaciRaspusteneUMailu(IEnumerable<PlannedTrain> vozovi)
+        {
+            using (var c = Db.Open())
+            {
+                if (!DispSema.Ima(c, null)) return;
+                foreach (var v in vozovi)
+                    using (var cmd = Db.Command(c, null, "UPDATE dbo.OperativniPlanVozovi SET DissolvedMailUtc=GETUTCDATE() WHERE ID=@id AND Dissolved=1 AND Started=1 AND DissolvedMailUtc IS NULL AND CompletionRecorded=0 AND (DissolvedAtLocal=@vreme OR (DissolvedAtLocal IS NULL AND @vreme IS NULL))",
+                        "@id", v.ID))
+                    {
+                        cmd.Parameters.Add("@vreme", SqlDbType.DateTime).Value = (object)v.DissolvedAtLocal ?? DBNull.Value;
+                        cmd.ExecuteNonQuery();
+                    }
+            }
+        }
+
+        // Završeni vozovi koji čekaju evidentiranje (podsetnik).
+        internal static DataTable NeevidentiraniVozovi()
+        {
+            using (var c = Db.Open())
+                return Db.Table(c, null, "SELECT Train,[From],[To],CompletedAtLocal FROM dbo.OperativniPlanVozovi WITH(NOLOCK) WHERE Completed=1 AND CompletionRecorded=0 AND ParentTrainID IS NULL ORDER BY CompletedAtLocal,ID");
         }
 
         public static DataTable LoadNajava()
@@ -143,6 +219,7 @@ order by Najava.ID desc", "@previous", years[0], "@current", years[1]);
             {
                 try
                 {
+                    bool nove = table == "OperativniPlanVozovi" && DispSema.Ima(c, tx);
                     if (table == "OperativniPlanVozovi")
                         Db.Lock(c, tx, "OperativniPlanTrainNumbers");
                     var removedTrainIds = new HashSet<long>();
@@ -188,10 +265,11 @@ order by Najava.ID desc", "@previous", years[0], "@current", years[1]);
                             {
                                 if (table == "OperativniPlanVozovi")
                                 {
+                                    string sastav = DveNajave.Sastav(DveNajave.Procitaj(r));
                                     if (Convert.ToBoolean(r["Rezi"]))
-                                        r["Note"] = TrainText.WithWagons(Db.Text(r, "Note"), Db.Text(r, "AnnouncementWagons"), null);
+                                        r["Note"] = TrainText.WithWagons(Db.Text(r, "Note"), sastav, null);
                                     else if (Convert.ToBoolean(r["Rezi", DataRowVersion.Original]))
-                                        r["Note"] = TrainText.WithWagons(Db.Text(r, "Note"), Db.Text(r, "AnnouncementWagons"), Db.Text(r, "AnnouncementWagons"));
+                                        r["Note"] = TrainText.WithWagons(Db.Text(r, "Note"), sastav, sastav);
                                     if (Convert.ToBoolean(r["Completed"])) RadniNalogDopuna.ProveriNajavuZaZavrsetak(r);
                                     bool after = Convert.ToBoolean(r["Started"]);
                                     if (!after)
@@ -219,7 +297,8 @@ order by Najava.ID desc", "@previous", years[0], "@current", years[1]);
                                         r["CompletedAtLocal"] = DBNull.Value;
                                 }
 
-                                sql = "UPDATE dbo.[" + table + "] SET " + string.Join(",", columns.Select((x, i) => "[" + x + "]=@p" + i)) + ",IzmenjenoUtc=GETUTCDATE() WHERE ID=@id AND VerzijaReda=@rv";
+                                sql = "UPDATE dbo.[" + table + "] SET " + string.Join(",", columns.Select((x, i) => "[" + x + "]=@p" + i)) + ",IzmenjenoUtc=GETUTCDATE()" +
+                                    (nove && !Convert.ToBoolean(r["Dissolved"]) ? ",DissolvedMailUtc=NULL" : "") + " WHERE ID=@id AND VerzijaReda=@rv";
                             }
 
                             using (var cmd = Db.Command(c, tx, sql, "@id", id, "@rv", rv))
@@ -329,16 +408,23 @@ order by Najava.ID desc", "@previous", years[0], "@current", years[1]);
             }
         }
 
+        private static string Kolona(DataRow r, string ime) { return r.Table.Columns.Contains(ime) ? Db.Text(r, ime) : ""; }
+
         public static List<PlannedTrain> Plans(DataTable data)
         {
-            return data.Rows.Cast<DataRow>().Where(r => r.RowState != DataRowState.Deleted).Select(r => new PlannedTrain { ID = Convert.ToInt64(r["ID"]), Train = Db.Text(r, "Train"), From = Db.Text(r, "From"), To = Convert.ToBoolean(r["Dissolved"]) ? Db.Text(r, "DissolveStation") : Db.Text(r, "To"), Weight = Convert.ToDecimal(r["Weight"]), MaxWeight = r.IsNull("MaxWeight") ? (decimal?)null : Convert.ToDecimal(r["MaxWeight"]), Price = r.IsNull("Price") ? (decimal?)null : Convert.ToDecimal(r["Price"]), Note = Db.Text(r, "Note"), LocomotiveNumber = Db.Text(r, "LocomotiveNumber"), AnnouncementNumber = Db.Text(r, "AnnouncementNumber"), AnnouncementWagons = Db.Text(r, "AnnouncementWagons"), AnnouncementFullId = Db.Text(r, "AnnouncementFullId"), Rezi = Convert.ToBoolean(r["Rezi"]), IsAdHoc = Convert.ToBoolean(r["IsAdHoc"]), Started = Convert.ToBoolean(r["Started"]), StartedAtUtc = r.IsNull("StartedAtUtc") ? (DateTime?)null : Convert.ToDateTime(r["StartedAtUtc"]), StartedAtLocal = r.IsNull("StartedAtLocal") ? (DateTime?)null : Convert.ToDateTime(r["StartedAtLocal"]), Completed = Convert.ToBoolean(r["Completed"]), CompletedAtLocal = r.IsNull("CompletedAtLocal") ? (DateTime?)null : Convert.ToDateTime(r["CompletedAtLocal"]), Dissolved = Convert.ToBoolean(r["Dissolved"]), DissolveStation = Db.Text(r, "DissolveStation"), DissolvedAtLocal = r.IsNull("DissolvedAtLocal") ? (DateTime?)null : Convert.ToDateTime(r["DissolvedAtLocal"]), Stopped = Convert.ToBoolean(r["Stopped"]), StopStation = Db.Text(r, "StopStation") }).ToList();
+            return Plans(data.Rows.Cast<DataRow>());
         }
 
-        public static long AddTrain(RouteInfo route, string from, string to, string number, decimal weight, bool adhoc)
+        internal static List<PlannedTrain> Plans(IEnumerable<DataRow> rows)
+        {
+            return rows.Where(r => r.RowState != DataRowState.Deleted).Select(r => new PlannedTrain { ID = Convert.ToInt64(r["ID"]), Train = Db.Text(r, "Train"), From = Db.Text(r, "From"), To = Convert.ToBoolean(r["Dissolved"]) ? Db.Text(r, "DissolveStation") : Db.Text(r, "To"), Weight = Convert.ToDecimal(r["Weight"]), MaxWeight = r.IsNull("MaxWeight") ? (decimal?)null : Convert.ToDecimal(r["MaxWeight"]), Price = r.IsNull("Price") ? (decimal?)null : Convert.ToDecimal(r["Price"]), Note = Db.Text(r, "Note"), LocomotiveNumber = Db.Text(r, "LocomotiveNumber"), AnnouncementNumber = Db.Text(r, "AnnouncementNumber"), AnnouncementWagons = DveNajave.Sastav(DveNajave.Procitaj(r)), AnnouncementFullId = Db.Text(r, "AnnouncementFullId"), AnnouncementNumber2 = Kolona(r, "AnnouncementNumber2"), AnnouncementFullId2 = Kolona(r, "AnnouncementFullId2"), IsIZS = RucnaTrasa.JeIzs(r), Rezi = Convert.ToBoolean(r["Rezi"]), IsAdHoc = Convert.ToBoolean(r["IsAdHoc"]), Started = Convert.ToBoolean(r["Started"]), StartedAtUtc = r.IsNull("StartedAtUtc") ? (DateTime?)null : Convert.ToDateTime(r["StartedAtUtc"]), StartedAtLocal = r.IsNull("StartedAtLocal") ? (DateTime?)null : Convert.ToDateTime(r["StartedAtLocal"]), Completed = Convert.ToBoolean(r["Completed"]), CompletedAtLocal = r.IsNull("CompletedAtLocal") ? (DateTime?)null : Convert.ToDateTime(r["CompletedAtLocal"]), Dissolved = Convert.ToBoolean(r["Dissolved"]), DissolveStation = Db.Text(r, "DissolveStation"), DissolvedAtLocal = r.IsNull("DissolvedAtLocal") ? (DateTime?)null : Convert.ToDateTime(r["DissolvedAtLocal"]), Stopped = Convert.ToBoolean(r["Stopped"]), StopStation = Db.Text(r, "StopStation") }).ToList();
+        }
+
+        public static long AddTrain(RouteInfo route, string from, string to, string number, decimal weight, bool rucna, bool izs = false)
         {
             if (string.IsNullOrWhiteSpace(from) || string.IsNullOrWhiteSpace(to) || weight <= 0)
                 throw new InvalidOperationException("Unesite obe stanice i težinu veću od nule.");
-            if (adhoc && !System.Text.RegularExpressions.Regex.IsMatch(number ?? "", @"^[0-9]+$"))
+            if (rucna && !System.Text.RegularExpressions.Regex.IsMatch(number ?? "", @"^[0-9]+$"))
                 throw new InvalidOperationException("Broj trase mora sadržati samo cifre.");
             using (var c = Db.Open())
             using (var tx = c.BeginTransaction())
@@ -346,7 +432,8 @@ order by Najava.ID desc", "@previous", years[0], "@current", years[1]);
                 try
                 {
                     Db.Lock(c, tx, "OperativniPlanTrainNumbers");
-                    if (!adhoc)
+                    if (izs) DispSema.Trazi(c, tx, "Dodavanje IŽS trase");
+                    if (!rucna)
                     {
                         Db.Lock(c, tx, "OperativniPlanRouteCatalog");
                         using (var cmd = Db.Command(c, tx, "SELECT COUNT(*) FROM dbo.OperativniPlanTrasa r JOIN dbo.OperativniPlanPodesavanje p ON p.AktivniDokumentID=r.DocumentID WHERE r.ID=@id AND p.ID=1", "@id", route.ID))
@@ -359,12 +446,12 @@ order by Najava.ID desc", "@previous", years[0], "@current", years[1]);
                     // Istorija pokretanja nije rezervacija za narednu vožnju.
                     var reservations = Plans(Db.Table(c, tx, "SELECT * FROM dbo.OperativniPlanVozovi WHERE CompletionRecorded=0 AND Started=0 AND ParentTrainID IS NULL"));
                     number = RouteRules.Allocate(number.Trim(), reservations, DateTime.UtcNow);
-                    if (adhoc) Db.Lock(c, tx, "OperativniPlanRouteCatalog");
+                    if (rucna) Db.Lock(c, tx, "OperativniPlanRouteCatalog");
                     var document = Db.Table(c, tx, @"SELECT d.ID,d.VaziOd,d.VaziDo,d.Godina
 FROM dbo.OperativniPlanPodesavanje p JOIN dbo.OperativniPlanTraseDokument d ON d.ID=p.AktivniDokumentID WHERE p.ID=1");
                     DataRow doc = document.Rows.Count == 0 ? null : document.Rows[0];
                     long id;
-                    using (var cmd = Db.Command(c, tx, "INSERT dbo.OperativniPlanVozovi(Train,OriginalTrain,RouteID,[From],[To],Weight,MaxWeight,Price,IsAdHoc,CreatedBy,CenovnikDokumentID,CenovnikVaziOd,CenovnikVaziDo,CenovnikGodina) VALUES(@train,@original,@route,@from,@to,@weight,@max,@price,@adhoc,@user,@document,@validFrom,@validTo,@year);SELECT CAST(SCOPE_IDENTITY() AS bigint)", "@train", number, "@original", adhoc ? number : route.Train, "@route", adhoc ? (object)DBNull.Value : route.ID, "@from", from.Trim(), "@to", to.Trim(), "@weight", weight, "@max", adhoc ? null : route.MaxWeight, "@price", adhoc ? null : route.Price, "@adhoc", adhoc, "@user", OperationalSession.UserName,
+                    using (var cmd = Db.Command(c, tx, "INSERT dbo.OperativniPlanVozovi(Train,OriginalTrain,RouteID,[From],[To],Weight,MaxWeight,Price,IsAdHoc," + (izs ? "IsIZS," : "") + "CreatedBy,CenovnikDokumentID,CenovnikVaziOd,CenovnikVaziDo,CenovnikGodina) VALUES(@train,@original,@route,@from,@to,@weight,@max,@price,@adhoc," + (izs ? "1," : "") + "@user,@document,@validFrom,@validTo,@year);SELECT CAST(SCOPE_IDENTITY() AS bigint)", "@train", number, "@original", rucna ? number : route.Train, "@route", rucna ? (object)DBNull.Value : route.ID, "@from", from.Trim(), "@to", to.Trim(), "@weight", weight, "@max", rucna ? null : route.MaxWeight, "@price", rucna ? null : route.Price, "@adhoc", rucna && !izs, "@user", OperationalSession.UserName,
                         "@document", doc == null ? null : doc["ID"], "@validFrom", doc == null ? null : doc["VaziOd"],
                         "@validTo", doc == null ? null : doc["VaziDo"], "@year", doc == null ? null : doc["Godina"]))
                         id = Db.ScalarId(cmd);
@@ -379,27 +466,28 @@ FROM dbo.OperativniPlanPodesavanje p JOIN dbo.OperativniPlanTraseDokument d ON d
             }
         }
 
-        public static void LinkNajava(long id, byte[] rowVersion, string fullId, string payer, string wagons = null)
+        // nove: 0, 1 ili 2 najave, redom kako stoje na vozu.
+        internal static void LinkNajava(long id, byte[] rowVersion, IList<NajavaVoza> nove)
         {
-            if (fullId != null && fullId.Trim().Length <= 2)
-                throw new InvalidOperationException("ID najave je prekratak.");
+            if (nove.Count > 2) throw new InvalidOperationException("Voz može da nosi najviše dve najave.");
             using (var c = Db.Open())
             using (var tx = c.BeginTransaction())
             {
                 try
                 {
-                    var rows = Db.Table(c, tx, "SELECT Note,AnnouncementWagons,Rezi FROM dbo.OperativniPlanVozovi WHERE ID=@id AND VerzijaReda=@rv AND CompletionRecorded=0",
+                    var rows = Db.Table(c, tx, "SELECT * FROM dbo.OperativniPlanVozovi WHERE ID=@id AND VerzijaReda=@rv AND CompletionRecorded=0",
                         "@id", id, "@rv", rowVersion);
                     if (rows.Rows.Count != 1)
                         throw new DBConcurrencyException("Voz je u međuvremenu promenjen. Ponovo učitajte spisak.");
                     var old = rows.Rows[0];
-                    string composition = fullId == null ? null : wagons;
-                    string note = TrainText.WithWagons(Db.Text(old, "Note"), Db.Text(old, "AnnouncementWagons"), Convert.ToBoolean(old["Rezi"]) ? null : composition);
+                    if (nove.Count == 2) DispSema.Trazi(c, tx, "Povezivanje druge najave");
+                    string note = DveNajave.Napomena(Db.Text(old, "Note"), DveNajave.Procitaj(old), nove, Convert.ToBoolean(old["Rezi"]));
+                    NajavaVoza prva = nove.Count > 0 ? nove[0] : null, druga = nove.Count > 1 ? nove[1] : null;
                     using (var cmd = Db.Command(c, tx, @"UPDATE dbo.OperativniPlanVozovi SET
-AnnouncementFullId=@full,AnnouncementNumber=@short,AnnouncementPayer=@payer,AnnouncementWagons=@wagons,Note=@note,IzmenjenoUtc=GETUTCDATE()
-WHERE ID=@id AND VerzijaReda=@rv AND CompletionRecorded=0", "@id", id, "@rv", rowVersion, "@full", fullId,
-                        "@short", fullId == null ? null : fullId.Trim().Substring(2), "@payer", payer,
-                        "@wagons", composition, "@note", note))
+AnnouncementFullId=@full,AnnouncementNumber=@short,AnnouncementPayer=@payer,AnnouncementWagons=@wagons," + (DispSema.Ima(c, tx) ? "AnnouncementFullId2=@full2,AnnouncementNumber2=@short2,AnnouncementPayer2=@payer2,AnnouncementWagons2=@wagons2," : "") + @"Note=@note,IzmenjenoUtc=GETUTCDATE()
+WHERE ID=@id AND VerzijaReda=@rv AND CompletionRecorded=0", "@id", id, "@rv", rowVersion,
+                        "@full", prva?.FullId, "@short", prva?.Broj, "@payer", prva?.Platilac, "@wagons", prva?.Kola,
+                        "@full2", druga?.FullId, "@short2", druga?.Broj, "@payer2", druga?.Platilac, "@wagons2", druga?.Kola, "@note", note))
                         if (cmd.ExecuteNonQuery() != 1)
                             throw new DBConcurrencyException("Voz je u međuvremenu promenjen. Ponovo učitajte spisak.");
                     tx.Commit();

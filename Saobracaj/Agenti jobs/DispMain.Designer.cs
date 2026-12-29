@@ -53,6 +53,9 @@
             this.txtUputnaAH = new System.Windows.Forms.TextBox();
             this.txtOtpravnaAH = new System.Windows.Forms.TextBox();
             this.chkAdhock = new System.Windows.Forms.CheckBox();
+            this.chkIZS = new System.Windows.Forms.CheckBox();
+            this.chkRaspusteni = new System.Windows.Forms.CheckBox();
+            this.lblNatpis = new System.Windows.Forms.Label();
             this.label4 = new System.Windows.Forms.Label();
             this.label6 = new System.Windows.Forms.Label();
             this.label5 = new System.Windows.Forms.Label();
@@ -110,6 +113,8 @@
             // 
             this.tabTrase.BackColor = System.Drawing.SystemColors.ControlLight;
             this.tabTrase.Controls.Add(this.btnEvidentiraj);
+            this.tabTrase.Controls.Add(this.chkRaspusteni);
+            this.tabTrase.Controls.Add(this.lblNatpis);
             this.tabTrase.Controls.Add(this.txtUputna);
             this.tabTrase.Controls.Add(this.button1);
             this.tabTrase.Controls.Add(this.txtOtpravna);
@@ -338,7 +343,7 @@
             this.btnAdhoc.Name = "btnAdhoc";
             this.btnAdhoc.Size = new System.Drawing.Size(107, 43);
             this.btnAdhoc.TabIndex = 4;
-            this.btnAdhoc.Text = "Dodaj Adhok";
+            this.btnAdhoc.Text = "Dodaj Ad hoc";
             this.btnAdhoc.UseVisualStyleBackColor = false;
             this.btnAdhoc.Click += new System.EventHandler(this.btnAdhoc_Click);
             // 
@@ -360,6 +365,7 @@
             this.panelAdhock.Controls.Add(this.txtUputnaAH);
             this.panelAdhock.Controls.Add(this.txtOtpravnaAH);
             this.panelAdhock.Controls.Add(this.chkAdhock);
+            this.panelAdhock.Controls.Add(this.chkIZS);
             this.panelAdhock.Controls.Add(this.label4);
             this.panelAdhock.Controls.Add(this.label6);
             this.panelAdhock.Controls.Add(this.label5);
@@ -401,6 +407,36 @@
             this.chkAdhock.Text = "Ad hok";
             this.chkAdhock.UseVisualStyleBackColor = true;
             this.chkAdhock.CheckedChanged += new System.EventHandler(this.chkAdhock_CheckedChanged);
+            // 
+            // chkIZS
+            // 
+            this.chkIZS.AutoSize = true;
+            this.chkIZS.Location = new System.Drawing.Point(110, 3);
+            this.chkIZS.Name = "chkIZS";
+            this.chkIZS.Size = new System.Drawing.Size(47, 20);
+            this.chkIZS.TabIndex = 1;
+            this.chkIZS.Text = "IŽS";
+            this.chkIZS.UseVisualStyleBackColor = true;
+            this.chkIZS.CheckedChanged += new System.EventHandler(this.chkIZS_CheckedChanged);
+            // 
+            // chkRaspusteni
+            // 
+            this.chkRaspusteni.AutoSize = true;
+            this.chkRaspusteni.Location = new System.Drawing.Point(540, 499);
+            this.chkRaspusteni.Name = "chkRaspusteni";
+            this.chkRaspusteni.Size = new System.Drawing.Size(214, 20);
+            this.chkRaspusteni.TabIndex = 10;
+            this.chkRaspusteni.Text = "Prikaži raspuštene vozove (0)";
+            this.chkRaspusteni.UseVisualStyleBackColor = true;
+            this.chkRaspusteni.CheckedChanged += new System.EventHandler(this.chkRaspusteni_CheckedChanged);
+            // 
+            // lblNatpis
+            // 
+            this.lblNatpis.Location = new System.Drawing.Point(775, 489);
+            this.lblNatpis.Name = "lblNatpis";
+            this.lblNatpis.Size = new System.Drawing.Size(202, 40);
+            this.lblNatpis.TabIndex = 11;
+            this.lblNatpis.TextAlign = System.Drawing.ContentAlignment.MiddleLeft;
             // 
             // label4
             // 
@@ -645,6 +681,9 @@
         private System.Windows.Forms.Label label2;
         private System.Windows.Forms.Panel panelAdhock;
         private System.Windows.Forms.CheckBox chkAdhock;
+        private System.Windows.Forms.CheckBox chkIZS;
+        private System.Windows.Forms.CheckBox chkRaspusteni;
+        private System.Windows.Forms.Label lblNatpis;
         private System.Windows.Forms.NumericUpDown numericUpDown1;
         private System.Windows.Forms.TextBox txtTrasa;
         private System.Windows.Forms.TextBox txtUputnaAH;

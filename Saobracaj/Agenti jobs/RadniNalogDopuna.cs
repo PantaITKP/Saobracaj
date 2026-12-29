@@ -40,10 +40,20 @@ WHERE r.IDRadnogNaloga=@rn AND LTRIM(RTRIM(t.Voz))=@broj ORDER BY r.RB", "@rn", 
         {
             using (var c = Db.Open()) return Db.Table(c, null, "SELECT RTRIM(SmSifra) AS SmSifra,RTRIM(SmNaziv) AS Opis FROM dbo.Mesta WHERE Lokomotiva=1 ORDER BY SmSifra");
         }
-        internal static List<RNRaspodela> PripremiAutomatski(DataRow voz)
+        // pripremljene: najave voza za koje je izbor jednoznačan. Ako za neku nije, vraća null i otvara se dopuna sa njima već popunjenim.
+        internal static List<RNRaspodela> PripremiAutomatski(DataRow voz, List<RNRaspodela> pripremljene)
         {
             ProveriNajavuZaZavrsetak(voz);
-            int id = int.Parse(Db.Text(voz, "AnnouncementFullId"), CultureInfo.InvariantCulture);
+            bool sve = true;
+            foreach (int id in DveNajave.Brojevi(voz))
+            {
+                var stavka = PripremiNajavu(voz, id);
+                if (stavka == null) sve = false; else pripremljene.Add(stavka);
+            }
+            return sve ? pripremljene : null;
+        }
+        private static RNRaspodela PripremiNajavu(DataRow voz, int id)
+        {
             var n = Najava(id);
             var nalozi = Nalozi(id);
             if (nalozi.Rows.Count == 0) throw new InvalidOperationException("Najava " + id + " nema povezan postojeci radni nalog. Najpre je povezite u postojecoj aplikaciji.");
@@ -63,11 +73,11 @@ WHERE r.IDRadnogNaloga=@rn AND LTRIM(RTRIM(t.Voz))=@broj ORDER BY r.RB", "@rn", 
                 }
                 if (n.IsNull("BrojKola") || count <= 0 || count != Convert.ToInt32(n["BrojKola"])) return null;
             }
-            return new List<RNRaspodela> { new RNRaspodela {
+            return new RNRaspodela {
                 IDNajave=id, RadniNalog=rn, RB=0, BrojKola=count,
                 Tovareno=!rezi && !n.IsNull("Tovareno") && Convert.ToInt32(n["Tovareno"])==1,
                 PlaniranaMasa=n.IsNull("Tezina") ? 0 : Convert.ToDecimal(n["Tezina"]),
-                NajavaSnapshot=n, StatusSnapshot=Db.Text(nalozi.Rows[0],"StatusRN") } };
+                NajavaSnapshot=n, StatusSnapshot=Db.Text(nalozi.Rows[0],"StatusRN") };
         }
         internal static bool Nezavrsena(DataRow r)
         {
@@ -75,8 +85,7 @@ WHERE r.IDRadnogNaloga=@rn AND LTRIM(RTRIM(t.Voz))=@broj ORDER BY r.RB", "@rn", 
         }
         internal static void ProveriNajavuZaZavrsetak(DataRow row)
         {
-            int id;
-            if (!int.TryParse(Db.Text(row, "AnnouncementFullId"), out id) || id <= 0)
+            if (DveNajave.Brojevi(row) == null)
                 throw new InvalidOperationException("Pre zavrsetka povezite voz sa najavom (i za rezi voznju). Potreban je puni ID najave.");
         }
         internal static bool IstiPodaci(DataRow a, DataRow b, IEnumerable<string> columns)
@@ -88,9 +97,8 @@ WHERE r.IDRadnogNaloga=@rn AND LTRIM(RTRIM(t.Voz))=@broj ORDER BY r.RB", "@rn", 
             if (p.RNStavke == null) throw new InvalidOperationException("Nije pripremljena raspodela radnih naloga.");
             var v = Db.Table(c, tx, "SELECT * FROM dbo.OperativniPlanVozovi WITH(UPDLOCK,HOLDLOCK) WHERE ID=@id", "@id", p.ID).Rows[0];
             ProveriNajavuZaZavrsetak(v);
-            int primary = int.Parse(Db.Text(v, "AnnouncementFullId"), CultureInfo.InvariantCulture);
             bool rezi = Convert.ToBoolean(v["Rezi"]);
-            RadniNalogPravila.ProveriRaspodelu(p.RNStavke, rezi, primary);
+            RadniNalogPravila.ProveriRaspodelu(p.RNStavke, rezi, DveNajave.Brojevi(v));
             if (!Convert.ToBoolean(v["Started"]) || v.IsNull("StartedAtLocal") || !p.KrajDeonice.HasValue)
                 throw new InvalidOperationException("Voz mora biti pokrenut i zavrsen sa upisanim lokalnim datumima.");
             DateTime od = Convert.ToDateTime(v["StartedAtLocal"]), kraj = p.KrajDeonice.Value;

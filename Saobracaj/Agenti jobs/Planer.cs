@@ -22,7 +22,7 @@ namespace Saobracaj.Agenti_jobs
         };
         private readonly Saobracaj.Telegrami.TelegramiTab telegramiTab;
         private PlanSnapshot editorPlan = new PlanSnapshot();
-        private bool ready, dirty, busy, painting;
+        private bool ready, dirty, busy, painting, osvezava;
         private readonly int requestedPlan;
         public Planer() : this(-1, null)
         {
@@ -102,7 +102,7 @@ namespace Saobracaj.Agenti_jobs
             catch (Exception ex)
             {
                 UseWaitCursor = false;
-                MessageBox.Show(this, ex.Message, "Uvoz centralnog pregleda", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                Pitanje.Greska(this, ex, "Uvoz centralnog pregleda");
             }
             finally
             {
@@ -145,13 +145,15 @@ namespace Saobracaj.Agenti_jobs
 
         private async Task RefreshPlan()
         {
-            if (!ready || busy || IsDisposed)
+            if (!ready || busy || osvezava || IsDisposed)
                 return;
-            busy = true;
+            osvezava = true;
+            var pre = editorPlan;
             try
             {
                 var snapshot = await Task.Run(() => PlanRepository.Load(requestedPlan == 0 && editorPlan.PlanID > 0 ? editorPlan.PlanID : requestedPlan));
-                if (IsDisposed)
+                // Plan je u međuvremenu sačuvan ili se čuva: ovi podaci su stariji.
+                if (IsDisposed || busy || !ReferenceEquals(pre, editorPlan))
                     return;
                 // Bez promene se ništa ne upisuje ponovo: kursor i pomeraj ostaju gde su.
                 if (Prikaz(prikazan) != Prikaz(snapshot)) PlanTextView.Paint(txtDisp, snapshot);
@@ -173,7 +175,7 @@ namespace Saobracaj.Agenti_jobs
             finally
             {
                 painting = false;
-                busy = false;
+                osvezava = false;
             }
         }
 
@@ -233,7 +235,7 @@ namespace Saobracaj.Agenti_jobs
 
         private void dgvMreza_RowValidated(object sender, DataGridViewCellEventArgs e)
         {
-            if (e.RowIndex >= 0 && gridMreza.HasPending)
+            if (e.RowIndex >= 0 && gridMreza.CekaCuvanje)
                 gridMreza.Schedule();
         }
 
@@ -284,7 +286,7 @@ namespace Saobracaj.Agenti_jobs
 
         private void dgvNajave_RowValidated(object sender, DataGridViewCellEventArgs e)
         {
-            if (e.RowIndex >= 0 && gridNajave.HasPending)
+            if (e.RowIndex >= 0 && gridNajave.CekaCuvanje)
                 gridNajave.Schedule();
         }
 
@@ -336,7 +338,7 @@ namespace Saobracaj.Agenti_jobs
 
         private void dgvLokomotive_RowValidated(object sender, DataGridViewCellEventArgs e)
         {
-            if (e.RowIndex >= 0 && gridLokomotive.HasPending)
+            if (e.RowIndex >= 0 && gridLokomotive.CekaCuvanje)
                 gridLokomotive.Schedule();
         }
 
@@ -426,7 +428,7 @@ namespace Saobracaj.Agenti_jobs
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, ex.Message, "Čuvanje plana");
+                Pitanje.Greska(this, ex, "Čuvanje plana");
             }
             finally
             {
@@ -497,6 +499,7 @@ namespace Saobracaj.Agenti_jobs
             if (busy)
             {
                 e.Cancel = true;
+                MessageBox.Show(this, "Čuvanje ili uvoz je u toku. Zatvorite formu kada se završi.", "Zatvaranje forme");
                 return;
             }
 
@@ -506,15 +509,10 @@ namespace Saobracaj.Agenti_jobs
                 return;
             }
 
-            try
-            {
-                SaveGrids();
-            }
-            catch (Exception ex)
-            {
+            string greske = DatabaseGrid.SacuvajSve(gridMreza, gridNajave, gridLokomotive);
+            if (greske != "" && Pitanje.Pitaj(this, "Izmene u tabelama nisu sačuvane:\n" + greske + "\n\nAko zatvorite formu, te izmene se gube.",
+                "Zatvaranje forme", "Zatvori bez čuvanja", "Ostani na formi") != 0)
                 e.Cancel = true;
-                MessageBox.Show(ex.Message);
-            }
         }
 
         private void Planer_FormClosed(object sender, FormClosedEventArgs e)

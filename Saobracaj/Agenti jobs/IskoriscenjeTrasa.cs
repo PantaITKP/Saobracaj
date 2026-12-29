@@ -278,6 +278,8 @@ namespace Saobracaj.Agenti_jobs
 
         private void dataGridView2_DataBindingComplete(object sender, DataGridViewBindingCompleteEventArgs e)
         {
+            foreach (DataGridViewColumn column in dataGridView2.Columns)
+                if (column.HeaderText == "IsIZS") column.HeaderText = "IŽS";
             filterZbir.Bound(sender, e);
             foreach (DataGridViewColumn column in dataGridView2.Columns)
             {
@@ -294,7 +296,7 @@ namespace Saobracaj.Agenti_jobs
             {
                 var view = gridRow.DataBoundItem as DataRowView;
                 if (view != null)
-                    gridRow.Cells["Cena"].ReadOnly = !Convert.ToBoolean(view["adHoc"]);
+                    gridRow.Cells["Cena"].ReadOnly = !RucnaTrasa.RucnaCena(view.Row);
             }
         }
 
@@ -313,7 +315,7 @@ namespace Saobracaj.Agenti_jobs
             var view = dataGridView2.Rows[e.RowIndex].DataBoundItem as DataRowView;
             e.Cancel = povezivanje || cuvanjeCene || view == null ||
                 dataGridView2.Columns[e.ColumnIndex].DataPropertyName != "Cena" ||
-                !Convert.ToBoolean(view["adHoc"]);
+                !RucnaTrasa.RucnaCena(view.Row);
         }
 
         private void dataGridView2_CellValidating(object sender, DataGridViewCellValidatingEventArgs e)
@@ -329,7 +331,7 @@ namespace Saobracaj.Agenti_jobs
             {
                 e.Cancel = true;
                 dataGridView2.Rows[e.RowIndex].ErrorText = ex.Message;
-                MessageBox.Show(this, ex.Message, "Cena ad hoc trase");
+                MessageBox.Show(this, ex.Message, "Cena ručne trase");
             }
         }
 
@@ -349,7 +351,7 @@ namespace Saobracaj.Agenti_jobs
             if (povezivanje || cuvanjeCene || zbir == null || e.RowIndex < 0 ||
                 dataGridView2.Columns[e.ColumnIndex].DataPropertyName != "Cena") return;
             var view = dataGridView2.Rows[e.RowIndex].DataBoundItem as DataRowView;
-            if (view == null || !Convert.ToBoolean(view["adHoc"])) return;
+            if (view == null || !RucnaTrasa.RucnaCena(view.Row)) return;
             dataGridView2.BindingContext[dataGridView2.DataSource].EndCurrentEdit();
             var row = view.Row;
             System.Collections.Generic.List<CenaPokretanja> pokretanja;

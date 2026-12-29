@@ -26,11 +26,13 @@ namespace Saobracaj.Agenti_jobs
             return checked((int)Math.Round((doVremena - od).TotalMinutes, MidpointRounding.AwayFromZero));
         }
 
-        public static void ProveriRaspodelu(IEnumerable<RNRaspodela> source, bool rezi, int osnovnaNajava)
+        public static void ProveriRaspodelu(IEnumerable<RNRaspodela> source, bool rezi, params int[] najaveVoza)
         {
             var rows = source.ToList();
-            if (osnovnaNajava <= 0 || !rows.Any(r => r.IDNajave == osnovnaNajava))
-                throw new InvalidOperationException("Raspodela mora obuhvatiti najavu povezanu sa vozom u DispMain.");
+            if (najaveVoza == null || najaveVoza.Length == 0 || najaveVoza.Any(id => id <= 0 || !rows.Any(r => r.IDNajave == id)))
+                throw new InvalidOperationException(najaveVoza != null && najaveVoza.Length > 1 ?
+                    "Raspodela mora obuhvatiti obe najave povezane sa vozom u DispMain: " + string.Join(", ", najaveVoza) + "." :
+                    "Raspodela mora obuhvatiti najavu povezanu sa vozom u DispMain.");
             foreach (var r in rows)
             {
                 if (r.IDNajave <= 0 || r.RadniNalog <= 0 || r.RB < 0 || r.PlaniranaMasa < 0 ||

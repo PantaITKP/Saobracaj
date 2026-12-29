@@ -13,7 +13,7 @@ namespace Saobracaj.Agenti_jobs
         private readonly List<RNRaspodela> raspodela = new List<RNRaspodela>();
         private readonly SifarnikPrevoz prevoz;
         private readonly bool rezi;
-        private readonly int osnovnaNajava;
+        private readonly int[] najaveVoza = new int[0];
         private DataRow najava, nalog, stavka;
         private bool ucitavanje;
         private GridColumnFilters filterRaspodela;
@@ -22,17 +22,25 @@ namespace Saobracaj.Agenti_jobs
             InitializeComponent();
             filterRaspodela = new GridColumnFilters(dgvRaspodela);
         }
-        internal DopunaRadnogNaloga(SifarnikPrevoz p, DataRow voz) : this()
+        internal DopunaRadnogNaloga(SifarnikPrevoz p, DataRow voz, IEnumerable<RNRaspodela> pripremljene) : this()
         {
             prevoz = p;
             rezi = Convert.ToBoolean(voz["Rezi"]);
-            osnovnaNajava = int.Parse(Db.Text(voz, "AnnouncementFullId"));
-            txtNajava.Text = osnovnaNajava.ToString();
+            najaveVoza = DveNajave.Brojevi(voz);
+            raspodela.AddRange(pripremljene);
+            PonudiNajavu();
             lblVoz.Text = "Voz " + p.BrojVoznje + " | " + Db.Text(voz, "From") + " - " + Db.Text(voz, "To") +
-                (rezi ? " | REZI (0 kola)" : "") + " | bruto: " + voz["Weight"] + " t";
+                (rezi ? " | REZI (0 kola)" : "") + " | bruto: " + voz["Weight"] + " t" +
+                (najaveVoza.Length > 1 ? " | najave: " + string.Join(", ", najaveVoza) : "");
             numKola.Enabled = !rezi;
             chkTovareno.Enabled = !rezi;
             FillDGV();
+        }
+        // Sledeća najava voza koja još nije u raspodeli.
+        private void PonudiNajavu()
+        {
+            foreach (int id in najaveVoza)
+                if (!raspodela.Any(x => x.IDNajave == id)) { txtNajava.Text = id.ToString(); return; }
         }
         private void FillDGV()
         {
@@ -131,7 +139,7 @@ namespace Saobracaj.Agenti_jobs
             if ((rezi || a.BrojKola < total) && MessageBox.Show(this,
                 "Potvrdite planiranu masu za ovaj deo najave: " + a.PlaniranaMasa + " t. Masa se ne rasporedjuje automatski po broju kola.",
                 "Planirana masa", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
-            raspodela.Add(a); FillDGV();
+            raspodela.Add(a); FillDGV(); PonudiNajavu();
         }
         private void btnUkloni_Click(object sender, EventArgs e)
         {
@@ -139,14 +147,14 @@ namespace Saobracaj.Agenti_jobs
             var view = dgvRaspodela.CurrentRow.DataBoundItem as DataRowView;
             if (view == null) return;
             int i = Convert.ToInt32(view["__Red"]);
-            if (i >= 0 && i < raspodela.Count) { raspodela.RemoveAt(i); FillDGV(); }
+            if (i >= 0 && i < raspodela.Count) { raspodela.RemoveAt(i); FillDGV(); PonudiNajavu(); }
         }
         private void btnPotvrdi_Click(object sender, EventArgs e)
         {
             if (ucitavanje) return;
             try
             {
-                RadniNalogPravila.ProveriRaspodelu(raspodela, rezi, osnovnaNajava);
+                RadniNalogPravila.ProveriRaspodelu(raspodela, rezi, najaveVoza);
                 if (MessageBox.Show(this, "Potvrdjujete izabrane postojece naloge i njihove statuse za ovu realizaciju? Statusi naloga i najava se ne menjaju.",
                     "Dopuna naloga", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
                 prevoz.RNStavke = raspodela.ToList(); DialogResult = DialogResult.OK; Close();

@@ -146,6 +146,16 @@ namespace Saobracaj.Telegrami
         {
             var vlasnik = Vlasnik();
             if (vlasnik == null) return;
+            PrikaziPoruku(vlasnik, naslov, tekst, ikona);
+
+            // Planer: osveži grid i selektuj redove telegrama. dispMain: ništa.
+            var ids = telegrami.SelectMany(x => x.Redovi).Select(r => r.ID).ToList();
+            foreach (var p in prijave.Where(p => p.Tab != null).ToList())
+                _ = p.Tab.Ucitaj(ids.Count > 0 ? ids : null);
+        }
+
+        internal static void PrikaziPoruku(Form vlasnik, string naslov, string tekst, MessageBoxIcon ikona)
+        {
             if (vlasnik.WindowState == FormWindowState.Minimized)
             {
                 // Minimizovana forma: treptanje u taskbar-u + poruka preko svih prozora
@@ -157,11 +167,6 @@ namespace Saobracaj.Telegrami
                 }
             }
             else MessageBox.Show(vlasnik, tekst, naslov, MessageBoxButtons.OK, ikona);
-
-            // Planer: osveži grid i selektuj redove telegrama. dispMain: ništa.
-            var ids = telegrami.SelectMany(x => x.Redovi).Select(r => r.ID).ToList();
-            foreach (var p in prijave.Where(p => p.Tab != null).ToList())
-                _ = p.Tab.Ucitaj(ids.Count > 0 ? ids : null);
         }
 
         /// <summary>Aktivna prijavljena forma, inače poslednja otvorena.</summary>

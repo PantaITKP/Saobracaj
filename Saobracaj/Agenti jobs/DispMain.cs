@@ -29,7 +29,15 @@ namespace Saobracaj.Agenti_jobs
         private RouteCatalog catalog = new RouteCatalog();
         private List<RouteInfo> proposed = new List<RouteInfo>();
         private PlanSnapshot plan = new PlanSnapshot();
-        private bool ready, busy, updating, shiftDown, notePainting, noteDirty;
+        // busy: radnja koja menja podatke; osvezava: samo čitanje, ne sprečava rad ni zatvaranje; pokrece: prvo učitavanje.
+        private bool ready, busy, osvezava, pokrece, updating, shiftDown, notePainting, noteDirty, vracaPrikaz;
+        private static bool skriptaJavljena;
+        private PodsetnikEvidentiranja podsetnik;
+        private readonly Timer natpisTimer = new Timer { Interval = 12000 };
+        private HashSet<long> cekaju;       // glavni redovi raspuštenih vozova koji čekaju
+        private const int NajaveNaSekundi = 30;
+        private DateTime sledeceNajaveUtc;
+        private string potpisNajava;
         private ShiftNoteSnapshot shiftNote;
         private readonly Timer noteTimer = new Timer
         {
@@ -90,6 +98,12 @@ namespace Saobracaj.Agenti_jobs
             gridNajave = new DatabaseGrid(dgvNajave, "OperativniPlanNajave");
             gridLokomotive = new DatabaseGrid(dgvLokomotive, "OperativniPlanLokomotive");
             gridVozovi = new DatabaseGrid(dgvVozovi, "OperativniPlanVozovi");
+            gridVozovi.Vezano = OsveziRaspustene;
+            filterVozovi.Osnovni(RaspusteniVozovi.Kolona, RaspusteniVozovi.Uslov);
+            dgvLokomotive.DataBindingComplete += dgvLokomotive_DataBindingComplete;
+            dgvMreza.UserDeletingRow += dgvMreza_UserDeletingRow;
+            natpisTimer.Tick += (s, e) => { natpisTimer.Stop(); lblNatpis.Text = ""; };
+            podsetnik = new PodsetnikEvidentiranja(this, () => !ready || busy || statusSaveQueued || UnosUToku());
             GridTitles.Configure(dgvTrase, false);
             GridTitles.Configure(dgvNajava, false);
             SetAdhoc();
@@ -105,14 +119,42 @@ namespace Saobracaj.Agenti_jobs
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, ex.Message, "Dispečer");
+                Greska(ex, "Dispečer");
             }
+        }
+
+        // Sukob sa drugim korisnikom: ponovno učitavanje ili ostanak na svojoj izmeni.
+        private void Greska(Exception ex, string naslov)
+        {
+            if (IsDisposed || Disposing) return;
+            if (ex is DBConcurrencyException) ex = new SukobIzmenaException(ex.Message, gridVozovi.DiscardAndReload, ex);
+            Pitanje.Greska(this, ex, naslov);
+        }
+
+        private string Naslov() { return "Dispečer — " + (catalog.FileName == "" ? "Planer još nije uvezao red vožnje" : catalog.FileName); }
+
+        private bool UnosUToku()
+        {
+            return new[] { gridMreza, gridNajave, gridLokomotive, gridVozovi }.Any(g => g.IsEditing) || FilterOtvoren();
+        }
+
+        private bool FilterOtvoren()
+        {
+            return new[] { filterMreza, filterNajave, filterLokomotive, filterVozovi, filterTrase, filterNajava }.Any(f => f.Otvoren);
+        }
+
+        // Kratko obaveštenje pored tabele, bez prozora koji treba zatvarati.
+        private void Natpis(string tekst)
+        {
+            natpisTimer.Stop();
+            lblNatpis.Text = Saobracaj.Lokalizacija.Jezik.T(tekst);
+            natpisTimer.Start();
         }
 
         private async Task Start()
         {
             var watch = System.Diagnostics.Stopwatch.StartNew();
-            busy = true;
+            busy = pokrece = true;
             try
             {
                 // Independent reads use separate pooled connections. Other tabs load on demand.
@@ -127,6 +169,7 @@ namespace Saobracaj.Agenti_jobs
                     {
                         return OperationalDiagnostics.Measure("Učitavanje najava iz baze", () =>
                         {
+                            potpisNajava = OperationsRepository.PotpisNajava();
                             var data = OperationsRepository.LoadNajava();
                             GridColumnFilters.Prepare(data);
                             return data;
@@ -152,25 +195,35 @@ namespace Saobracaj.Agenti_jobs
                 gridVozovi.Bind(trainsTask.Result);
                 OperationalDiagnostics.Write("Glavni spisak prikazan: " + watch.ElapsedMilliseconds + " ms");
                 ready = true;
-                Text = "Dispečer — " + (catalog.FileName == "" ? "Planer još nije uvezao red vožnje" : catalog.FileName);
+                Text = Naslov();
                 await LoadSelectedTab();
                 var announcements = await announcementsTask;
                 if (IsDisposed || Disposing) return;
                 dgvNajava.DataSource = announcements;
                 await LoadSelectedTab();
+                if (IsDisposed || Disposing) return;
                 if (announcementError != null)
                     MessageBox.Show(this, "Najave nisu učitane: " + announcementError.Message, "Najave iz baze");
+                if (OperationsRepository.SkriptaNedostaje && !skriptaJavljena)
+                {
+                    skriptaJavljena = true;
+                    MessageBox.Show(this, "U bazi nije pokrenuta skripta " + DispSema.Skripta + ". Forma radi kao ranije, a bez nje nisu mogući: druga najava na istom vozu, IŽS trasa i pamćenje raspuštenih vozova javljenih u mailu.", "Dispečer");
+                }
+                if (IsDisposed || Disposing) return;
+                sledeceNajaveUtc = DateTime.UtcNow.AddSeconds(NajaveNaSekundi);
                 refreshTimer.Start();
+                podsetnik.Pokreni();
             }
             catch (Exception ex)
             {
                 notePainting = false;
                 OperationalDiagnostics.Write("Otvaranje forme: " + ex);
+                if (IsDisposed || Disposing) return;
                 MessageBox.Show(this, ex.Message, "Učitavanje dispečera");
             }
             finally
             {
-                busy = false;
+                busy = pokrece = false;
                 OperationalDiagnostics.Write("Otvaranje forme ukupno: " + watch.ElapsedMilliseconds + " ms");
             }
         }
@@ -189,41 +242,115 @@ namespace Saobracaj.Agenti_jobs
 
         private async Task RefreshShared()
         {
-            if (!ready || busy || IsDisposed || Control.MouseButtons == MouseButtons.Left)
+            if (!ready || busy || osvezava || IsDisposed || Control.MouseButtons == MouseButtons.Left)
                 return;
-            busy = true;
+            osvezava = true;
+            // Ako se nešto od ovoga promeni dok traje čitanje, pročitano je starije i ne prikazuje se.
+            var stariPlan = plan;
+            var staraNapomena = shiftNote;
+            var stariKatalog = catalog;
+            var stariVozovi = gridVozovi.Data;
+            string potpisVozova = stariVozovi == null || gridVozovi.HasPending ? null : OperationsRepository.PotpisVozova(stariVozovi);
+            string stareNajave = DateTime.UtcNow >= sledeceNajaveUtc ? potpisNajava ?? "" : null;
             try
             {
-                var data = await Task.Run(() => new { Plan = PlanRepository.Load(), Catalog = OperationsRepository.ActiveCatalogID() == catalog.DocumentID ? catalog : OperationsRepository.LoadCatalog(), Note = ShiftNoteRepository.Load() });
-                if (IsDisposed)
+                var data = await Task.Run(() =>
+                {
+                    string noviPotpis = stareNajave == null ? null : OperationsRepository.PotpisNajava();
+                    DataTable najave = null;
+                    if (noviPotpis != stareNajave) { najave = OperationsRepository.LoadNajava(); GridColumnFilters.Prepare(najave); }
+                    return new
+                    {
+                        Plan = PlanRepository.Load(),
+                        Catalog = OperationsRepository.ActiveCatalogID() == stariKatalog.DocumentID ? stariKatalog : OperationsRepository.LoadCatalog(),
+                        Note = ShiftNoteRepository.Load(),
+                        Vozovi = potpisVozova == null || OperationsRepository.PotpisVozova() == potpisVozova ? null : DatabaseGrid.LoadPrepared("OperativniPlanVozovi", false),
+                        Najave = najave, PotpisNajava = noviPotpis
+                    };
+                });
+                if (IsDisposed || Disposing || busy)
                     return;
-                if (!noteDirty)
+                if (!noteDirty && ReferenceEquals(staraNapomena, shiftNote))
                 {
                     shiftNote = data.Note;
                     notePainting = true;
-                    richTextBox2.Text = shiftNote.Text;
-                    notePainting = false;
+                    try { PlanTextView.Zameni(richTextBox2, PlanRepository.Normalize(shiftNote.Text), i => i); }
+                    finally { notePainting = false; }
                 }
 
-                bool changed = plan.VersionID != data.Plan.VersionID || plan.Text != data.Plan.Text ||
-                    !plan.Marks.Select(m => m.ID).SequenceEqual(data.Plan.Marks.Select(m => m.ID));
-                plan = data.Plan;
-                if (changed) PlanTextView.Paint(richTextBox1, plan);
-                if (catalog.DocumentID != data.Catalog.DocumentID)
+                if (ReferenceEquals(stariPlan, plan))
+                {
+                    bool changed = plan.VersionID != data.Plan.VersionID || plan.Text != data.Plan.Text ||
+                        !plan.Marks.Select(m => m.ID).SequenceEqual(data.Plan.Marks.Select(m => m.ID));
+                    plan = data.Plan;
+                    if (changed) PlanTextView.Paint(richTextBox1, plan);
+                }
+                if (ReferenceEquals(stariKatalog, catalog) && catalog.DocumentID != data.Catalog.DocumentID)
                 {
                     catalog = data.Catalog;
 
                     ClearProposal();
-                    Text = "Dispečer — " + catalog.FileName;
                 }
+                bool slobodno = !PodsetnikEvidentiranja.Onemogucena(this) && Control.MouseButtons == MouseButtons.None && !FilterOtvoren();
+                // Vozovi drugog korisnika: samo kada ovde nema nesačuvanih izmena ni unosa u toku.
+                if (data.Vozovi != null && slobodno && ReferenceEquals(stariVozovi, gridVozovi.Data) && !statusSaveQueued && !gridVozovi.HasPending && !gridVozovi.IsEditing)
+                    gridVozovi.Bind(data.Vozovi);
+                if (stareNajave != null && (data.Najave == null || slobodno))
+                {
+                    if (data.Najave != null) PrikaziNajave(data.Najave);
+                    potpisNajava = data.PotpisNajava;
+                    sledeceNajaveUtc = DateTime.UtcNow.AddSeconds(NajaveNaSekundi);
+                }
+                if (Text != Naslov()) Text = Naslov();
             }
             catch (Exception ex)
             {
-                Text = "Dispečer — osvežavanje nije uspelo: " + ex.Message;
+                if (!IsDisposed && !Disposing) Text = "Dispečer — osvežavanje nije uspelo: " + ex.Message;
             }
             finally
             {
-                busy = false;
+                osvezava = false;
+            }
+        }
+
+        private void PrikaziNajave(DataTable najave)
+        {
+            var pogled = new TabelaPogled(dgvNajava);
+            filterNajava.Primeni(najave);
+            dgvNajava.DataSource = najave;
+            pogled.Vrati(dgvNajava);
+        }
+
+        // Posle svakog vezivanja vozova: broj onih koji čekaju i obaveštenje kada je voz upravo sklonjen iz prikaza.
+        private void OsveziRaspustene()
+        {
+            var redovi = RaspusteniVozovi.Cekaju(gridVozovi.Data);
+            chkRaspusteni.Text = "Prikaži raspuštene vozove (" + redovi.Count + ")";
+            if (cekaju != null && !chkRaspusteni.Checked)
+            {
+                var novi = redovi.Where(r => !cekaju.Contains(Convert.ToInt64(r["ID"]))).Select(r => Db.Text(r, "Train").Trim()).ToList();
+                if (novi.Count > 0) Natpis("Raspušten i sklonjen iz prikaza: " + string.Join(", ", novi));
+            }
+            cekaju = new HashSet<long>(redovi.Select(r => Convert.ToInt64(r["ID"])));
+        }
+
+        private void chkRaspusteni_CheckedChanged(object sender, EventArgs e)
+        {
+            if (vracaPrikaz || gridVozovi == null) return;
+            try
+            {
+                gridVozovi.Save();
+                var pogled = new TabelaPogled(dgvVozovi);
+                filterVozovi.Osnovni(RaspusteniVozovi.Kolona, chkRaspusteni.Checked ? null : RaspusteniVozovi.Uslov);
+                pogled.Vrati(dgvVozovi);
+            }
+            catch (Exception ex)
+            {
+                // Izmena nije sačuvana: prikaz ostaje kakav je bio.
+                vracaPrikaz = true;
+                chkRaspusteni.Checked = !chkRaspusteni.Checked;
+                vracaPrikaz = false;
+                Greska(ex, "Prikaz raspuštenih vozova");
             }
         }
 
@@ -237,19 +364,32 @@ namespace Saobracaj.Agenti_jobs
                 return control;
             }
         }
-        private void chkAdhoc_CheckedChanged(object sender, EventArgs e) { SetAdhoc(); }
+        private void chkAdhoc_CheckedChanged(object sender, EventArgs e)
+        {
+            if (AdhocPolje.Checked) chkIZS.Checked = false;
+            SetAdhoc();
+        }
+        private void chkIZS_CheckedChanged(object sender, EventArgs e)
+        {
+            if (chkIZS.Checked) AdhocPolje.Checked = false;
+            SetAdhoc();
+        }
+
+        // Ručna trasa: ad hoc ili IŽS.
+        private bool Rucna { get { return AdhocPolje.Checked || chkIZS.Checked; } }
         private void numericUpDown2_ValueChanged(object sender, EventArgs e) { /* Tezina AdHoc voznje cita se pri dodavanju. */ }
 
         private void SetAdhoc()
         {
-            txtOtpravnaAH.Enabled = AdhocPolje.Checked;
-            txtUputnaAH.Enabled = AdhocPolje.Checked;
-            txtTrasa.Enabled = AdhocPolje.Checked;
-            btnAdhoc.Enabled = AdhocPolje.Checked;
-            numericUpDown2.Enabled = AdhocPolje.Checked;
-            txtOtpravna.Enabled = !AdhocPolje.Checked;
-            txtUputna.Enabled = !AdhocPolje.Checked;
-            btnPredloziTrase.Enabled = !AdhocPolje.Checked;
+            txtOtpravnaAH.Enabled = Rucna;
+            txtUputnaAH.Enabled = Rucna;
+            txtTrasa.Enabled = Rucna;
+            btnAdhoc.Enabled = Rucna;
+            numericUpDown2.Enabled = Rucna;
+            txtOtpravna.Enabled = !Rucna;
+            txtUputna.Enabled = !Rucna;
+            btnPredloziTrase.Enabled = !Rucna;
+            btnAdhoc.Text = chkIZS.Checked ? "Dodaj IŽS" : "Dodaj Ad hoc";
             ClearProposal();
         }
 
@@ -299,42 +439,55 @@ namespace Saobracaj.Agenti_jobs
 
         private void FillDGVVozovi(long select = 0)
         {
-            gridVozovi.Reload();
-            GridColumnFilters.Reset(dgvVozovi);
-            if (select > 0)
-                foreach (DataGridViewRow row in dgvVozovi.Rows)
-                {
-                    var view = row.DataBoundItem as DataRowView;
-                    if (view != null && Convert.ToInt64(view["ID"]) == select)
-                    {
-                        dgvVozovi.CurrentCell = row.Cells.Cast<DataGridViewCell>().First(c => c.Visible && !c.ReadOnly);
-                        break;
-                    }
-                }
-        }
-
-        private void FillDGVNajava()
-        {
-            try
-            {
-                dgvNajava.DataSource = OperationsRepository.LoadNajava();
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show(this, "Najave iz postojeće baze nisu učitane: " + ex.Message);
-            }
+            gridVozovi.Reload(select > 0 ? (object)select : null);
+            if (select > 0 && TabelaPogled.Nadji(dgvVozovi, select) < 0)
+                Natpis("Voz je sačuvan, ali ga filter tabele trenutno ne prikazuje.");
         }
 
         private void LinkAnnouncement(bool remove)
         {
             gridVozovi.Save();
             var train = Selected(dgvVozovi);
-            DataRow announcement = remove ? null : Selected(dgvNajava);
-            string full = remove ? null : Db.Text(announcement, "FullId");
-            if (remove && MessageBox.Show(this, "Ukloniti vezu sa najavom?", "Potvrda", MessageBoxButtons.YesNo) != DialogResult.Yes)
-                return;
+            var stare = DveNajave.Procitaj(train);
+            List<NajavaVoza> nove;
+            if (remove)
+            {
+                if (stare.Count == 2)
+                {
+                    int koja = Pitanje.Pitaj(this, "Voz " + Db.Text(train, "Train") + " ima dve najave. Koju uklanjate?", "Uklanjanje najave",
+                        "Ukloni " + stare[0].Broj, "Ukloni " + stare[1].Broj, "Odustani");
+                    if (koja != 0 && koja != 1) return;
+                    nove = DveNajave.Ukloni(stare, koja);
+                }
+                else
+                {
+                    if (MessageBox.Show(this, "Ukloniti vezu sa najavom?", "Potvrda", MessageBoxButtons.YesNo) != DialogResult.Yes)
+                        return;
+                    nove = new List<NajavaVoza>();
+                }
+            }
+            else
+            {
+                DataRow announcement = Selected(dgvNajava);
+                var nova = NajavaVoza.Nova(Db.Text(announcement, "FullId"), Db.Text(announcement, "Platilac"), Db.Text(announcement, "Kola"));
+                if (stare.Count == 0 || stare.Any(nova.Ista)) nove = DveNajave.Dodaj(stare, nova);
+                else if (stare.Count == 1)
+                {
+                    int sta = Pitanje.Pitaj(this, "Voz " + Db.Text(train, "Train") + " je već povezan sa najavom " + stare[0].Broj + ". Šta da se uradi sa najavom " + nova.Broj + "?",
+                        "Povezivanje najave", "Dodaj kao drugu", "Zameni postojeću", "Odustani");
+                    if (sta != 0 && sta != 1) return;
+                    nove = sta == 0 ? DveNajave.Dodaj(stare, nova) : DveNajave.Zameni(stare, 0, nova);
+                }
+                else
+                {
+                    int koja = Pitanje.Pitaj(this, "Voz " + Db.Text(train, "Train") + " već ima dve najave. Koju zamenjuje najava " + nova.Broj + "?",
+                        "Povezivanje najave", "Zameni " + stare[0].Broj, "Zameni " + stare[1].Broj, "Odustani");
+                    if (koja != 0 && koja != 1) return;
+                    nove = DveNajave.Zameni(stare, koja, nova);
+                }
+            }
             long id = Convert.ToInt64(train["ID"]);
-            OperationsRepository.LinkNajava(id, (byte[])train["VerzijaReda"], full, remove ? null : Db.Text(announcement, "Platilac"), remove ? null : Db.Text(announcement, "Kola"));
+            OperationsRepository.LinkNajava(id, (byte[])train["VerzijaReda"], nove);
             FillDGVVozovi(id);
         }
 
@@ -343,8 +496,18 @@ namespace Saobracaj.Agenti_jobs
             noteTimer.Stop();
             if (!noteDirty || shiftNote == null)
                 return;
-            shiftNote = ShiftNoteRepository.Save(richTextBox2.Text, shiftNote.Version);
+            try { shiftNote = ShiftNoteRepository.Save(richTextBox2.Text, shiftNote.Version); }
+            catch (DBConcurrencyException ex) { throw new SukobIzmenaException(ex.Message, UcitajNapomenu, ex); }
             noteDirty = false;
+        }
+
+        private void UcitajNapomenu()
+        {
+            shiftNote = ShiftNoteRepository.Load();
+            noteDirty = false;
+            notePainting = true;
+            try { PlanTextView.Zameni(richTextBox2, PlanRepository.Normalize(shiftNote.Text), i => i); }
+            finally { notePainting = false; }
         }
 
         private static bool IsShift(KeyEventArgs e)
@@ -380,14 +543,6 @@ namespace Saobracaj.Agenti_jobs
             {
                 busy = false;
             }
-        }
-
-        private void SaveGrids()
-        {
-            gridMreza.Save();
-            gridNajave.Save();
-            gridLokomotive.Save();
-            gridVozovi.Save();
         }
 
         private void DisposeGrids()
@@ -452,14 +607,14 @@ namespace Saobracaj.Agenti_jobs
 
         private void dgvMreza_RowValidated(object sender, DataGridViewCellEventArgs e)
         {
-            if (e.RowIndex >= 0 && gridMreza.HasPending)
+            if (e.RowIndex >= 0 && gridMreza.CekaCuvanje)
                 gridMreza.Schedule();
         }
 
         private void dgvMreza_UserDeletingRow(object sender, DataGridViewRowCancelEventArgs e)
         {
-            // Brisanje podreda ne zahteva potvrdu ni proveru pokretanja.
-            // Glavni red uklanja ceo lanac; podred uklanja sebe i naredne nastavke.
+            if (MessageBox.Show(this, "Obrisati označeni red?", "Potvrda", MessageBoxButtons.YesNo) != DialogResult.Yes)
+                e.Cancel = true;
         }
 
         private void dgvMreza_UserDeletedRow(object sender, DataGridViewRowEventArgs e)
@@ -502,7 +657,7 @@ namespace Saobracaj.Agenti_jobs
 
         private void dgvNajave_RowValidated(object sender, DataGridViewCellEventArgs e)
         {
-            if (e.RowIndex >= 0 && gridNajave.HasPending)
+            if (e.RowIndex >= 0 && gridNajave.CekaCuvanje)
                 gridNajave.Schedule();
         }
 
@@ -552,7 +707,7 @@ namespace Saobracaj.Agenti_jobs
 
         private void dgvLokomotive_RowValidated(object sender, DataGridViewCellEventArgs e)
         {
-            if (e.RowIndex >= 0 && gridLokomotive.HasPending)
+            if (e.RowIndex >= 0 && gridLokomotive.CekaCuvanje)
                 gridLokomotive.Schedule();
         }
 
@@ -614,7 +769,7 @@ namespace Saobracaj.Agenti_jobs
 
         private void dgvVozovi_RowValidated(object sender, DataGridViewCellEventArgs e)
         {
-            if (e.RowIndex >= 0 && gridVozovi.HasPending)
+            if (e.RowIndex >= 0 && gridVozovi.CekaCuvanje)
                 gridVozovi.Schedule();
         }
 
@@ -679,7 +834,7 @@ namespace Saobracaj.Agenti_jobs
             }
             if (column == "Rezi")
             {
-                string composition = Db.Text(view.Row, "AnnouncementWagons");
+                string composition = DveNajave.Sastav(DveNajave.Procitaj(view.Row));
                 view["Note"] = TrainText.WithWagons(Db.Text(view.Row, "Note"), composition,
                     Convert.ToBoolean(view["Rezi"]) ? null : composition);
                 gridVozovi.Schedule();
@@ -793,8 +948,8 @@ namespace Saobracaj.Agenti_jobs
             // U rezultatima su stvarne stanice i dozvoljene trase iz Excel-a.
             try
             {
-                if (AdhocPolje.Checked)
-                    throw new InvalidOperationException("Za ad hoc koristite ručna polja i Dodaj Ad hoc.");
+                if (Rucna)
+                    throw new InvalidOperationException("Za ad hoc i IŽS koristite ručna polja i dugme pored njih.");
                 catalog = OperationsRepository.LoadCatalog();
                 if (catalog.Routes.Count == 0)
                     throw new InvalidOperationException("Planer prvo treba da uveze red vožnje.");
@@ -810,7 +965,7 @@ namespace Saobracaj.Agenti_jobs
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, ex.Message, "Dispečer");
+                Greska(ex, "Dispečer");
             }
         }
 
@@ -819,8 +974,8 @@ namespace Saobracaj.Agenti_jobs
             //izabranu trasu iz dgvTrase upisuje u dgvVozovi
             try
             {
-                if (AdhocPolje.Checked)
-                    throw new InvalidOperationException("Ad hoc se dodaje ručnim unosom.");
+                if (Rucna)
+                    throw new InvalidOperationException("Ad hoc i IŽS se dodaju ručnim unosom.");
                 var selected = Selected(dgvTrase);
                 var route = proposed.Single(r => r.ID == Convert.ToInt64(selected["ID"]));
                 if (proposedFrom != txtOtpravna.Text.Trim() || proposedTo != txtUputna.Text.Trim() || proposedWeight != numericUpDown1.Value)
@@ -831,7 +986,7 @@ namespace Saobracaj.Agenti_jobs
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, ex.Message, "Dispečer");
+                Greska(ex, "Dispečer");
             }
         }
 
@@ -840,22 +995,22 @@ namespace Saobracaj.Agenti_jobs
             //u dgvVozovi upisuje adhoc trasu sa rucno unetim nazivom pocetne,krajnje  stanice, tezine i broja trase
             try
             {
-                if (!AdhocPolje.Checked)
-                    throw new InvalidOperationException("Prvo označite Ad hoc.");
+                if (!Rucna)
+                    throw new InvalidOperationException("Prvo označite Ad hoc ili IŽS.");
                 gridVozovi.Save();
-                var id = OperationsRepository.AddTrain(null, txtOtpravnaAH.Text, txtUputnaAH.Text, txtTrasa.Text.Trim(), numericUpDown2.Value, true);
+                var id = OperationsRepository.AddTrain(null, txtOtpravnaAH.Text, txtUputnaAH.Text, txtTrasa.Text.Trim(), numericUpDown2.Value, true, chkIZS.Checked);
                 // Ciscenje tek nakon uspesnog upisa; redovna tezina ostaje sacuvana.
                 txtOtpravnaAH.Clear();
                 txtUputnaAH.Clear();
                 txtTrasa.Clear();
                 numericUpDown2.Value = 0;
-                AdhocPolje.Checked = false;
+                AdhocPolje.Checked = chkIZS.Checked = false;
                 SetAdhoc();
                 FillDGVVozovi(id);
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, ex.Message, "Dispečer");
+                Greska(ex, "Dispečer");
             }
         }
 
@@ -872,7 +1027,7 @@ namespace Saobracaj.Agenti_jobs
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, ex.Message, "Dispečer");
+                Greska(ex, "Dispečer");
             }
         }
 
@@ -899,7 +1054,7 @@ namespace Saobracaj.Agenti_jobs
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, ex.Message, "Dispečer");
+                Greska(ex, "Dispečer");
             }
         }
 
@@ -921,25 +1076,35 @@ namespace Saobracaj.Agenti_jobs
             try
             {
                 gridVozovi.Save();
-                var data = gridVozovi.Data;
-                var all = OperationsRepository.Plans(data);
-                var ids = new HashSet<long>(dgvVozovi.Rows.Cast<DataGridViewRow>().Where(r => r.DataBoundItem is DataRowView).Select(r => Convert.ToInt64(((DataRowView)r.DataBoundItem)["ID"])));
-                // Dugme na ovoj formi određuje sadržaj: trenutno prikazani vozovi.
-                var vozoviZaMail = all.Where(r => ids.Contains(r.ID)).ToList();
+                // Dugme na ovoj formi određuje sadržaj: vozovi koje korisnik nije isključio svojim filterom, i kada su raspušteni sklonjeni iz prikaza.
+                var vozoviZaMail = OperationsRepository.Plans(gridVozovi.Data.Select(filterVozovi.UslovKorisnika).Where(RaspusteniVozovi.ZaMail));
                 var mail = DispatchEmail.Generate(vozoviZaMail);
                 if (mail.Unknown.Count > 0)
                     MessageBox.Show(this, "Stanice bez prepoznatog geografskog položaja: " +
                         string.Join(", ", mail.Unknown) +
                         ". Njihovi vozovi su na kraju odgovarajućeg odeljka.", "Redosled vozova");
 
-                using (MailPreview frm = new MailPreview(mail.Text))
+                // Raspušten voz je javljen tek kada korisnik kopira deo maila u kome je; posle toga više ne ulazi u mail.
+                bool oznaceno = false;
+                using (MailPreview frm = new MailPreview(mail.Text, kopirano =>
+                {
+                    var javljeni = vozoviZaMail.Where(v => v.Dissolved && v.Started && RaspusteniVozovi.Kopiran(v, kopirano)).ToList();
+                    if (javljeni.Count == 0) return;
+                    try { OperationsRepository.OznaciRaspusteneUMailu(javljeni); oznaceno = true; }
+                    catch (Exception ex)
+                    {
+                        OperationalDiagnostics.Write("Raspušteni u mailu: " + ex);
+                        MessageBox.Show(ActiveForm ?? this, "Mail je kopiran, ali nije zapamćeno da su raspušteni vozovi javljeni, pa će biti i u sledećem mailu: " + ex.Message, "Mail");
+                    }
+                }))
                 {
                     frm.ShowDialog(this);
                 }
+                if (oznaceno) FillDGVVozovi();     // oznaka menja verziju reda
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, ex.Message, "Dispečer");
+                Greska(ex, "Dispečer");
             }
         }
 
@@ -1005,22 +1170,24 @@ namespace Saobracaj.Agenti_jobs
 
         private void DispMain_FormClosing(object sender, FormClosingEventArgs e)
         {
-            if (busy)
+            if (busy && !pokrece)
             {
                 e.Cancel = true;
+                MessageBox.Show(this, "Čuvanje ili evidentiranje je u toku. Zatvorite formu kada se završi.", "Zatvaranje forme");
                 return;
             }
 
-            try
-            {
-                SaveShiftNote();
-                SaveGrids();
-            }
+            string greske = "";
+            try { SaveShiftNote(); }
             catch (Exception ex)
             {
-                e.Cancel = true;
-                MessageBox.Show(ex.Message);
+                OperationalDiagnostics.Write("Napomena smene pri zatvaranju: " + ex);
+                greske = "Napomena smene: " + ex.Message + "\n";
             }
+            greske += DatabaseGrid.SacuvajSve(gridMreza, gridNajave, gridLokomotive, gridVozovi);
+            if (greske != "" && Pitanje.Pitaj(this, "Izmene nisu sačuvane:\n" + greske.Trim() + "\n\nAko zatvorite formu, te izmene se gube.",
+                "Zatvaranje forme", "Zatvori bez čuvanja", "Ostani na formi") != 0)
+                e.Cancel = true;
         }
 
         private void DispMain_FormClosed(object sender, FormClosedEventArgs e)
@@ -1029,6 +1196,9 @@ namespace Saobracaj.Agenti_jobs
             refreshTimer.Dispose();
             noteTimer.Stop();
             noteTimer.Dispose();
+            natpisTimer.Stop();
+            natpisTimer.Dispose();
+            podsetnik.Dispose();
             Saobracaj.Telegrami.TelegramNotifier.Instance.Unregister(this);
             DisposeGrids();
         }
@@ -1053,7 +1223,7 @@ namespace Saobracaj.Agenti_jobs
             catch (Exception ex)
             {
                 OperationalDiagnostics.Write("Čuvanje statusa: " + ex);
-                MessageBox.Show(this, ex.Message, "Status voza nije sačuvan");
+                Greska(ex, "Status voza nije sačuvan");
             }
             finally { statusSaveQueued = false; }
         }
@@ -1145,7 +1315,7 @@ namespace Saobracaj.Agenti_jobs
                     if (!p.Od.HasValue || !p.Do.HasValue)
                     {
                         using (var period = new PeriodCenovnika(null, null,
-                            p.Dokument == null ? "Period cenovnika za ad hoc voz " + p.Broj :
+                            p.Dokument == null ? "Period cenovnika za " + (p.RucnaTrasa == RucnaTrasa.Izs ? "IŽS" : "ad hoc") + " voz " + p.Broj :
                             "Ranije uvezen cenovnik nema period: " + p.Dokument.Naziv))
                         {
                             if (period.ShowDialog(this) != DialogResult.OK) return;
@@ -1178,11 +1348,12 @@ namespace Saobracaj.Agenti_jobs
                     int? rnTo = IzaberiStanicuCenovnika(rnStations, Db.Text(voz, "To"), p.BrojVoznje, "Uputna realizacije", selected);
                     if (!rnTo.HasValue) return;
                     p.RNStanicaOd = rnFrom.Value; p.RNStanicaDo = rnTo.Value;
-                    p.RNStavke = await Task.Run(() => RadniNalogDopuna.PripremiAutomatski(voz));
+                    var pripremljene = new List<RNRaspodela>();
+                    p.RNStavke = await Task.Run(() => RadniNalogDopuna.PripremiAutomatski(voz, pripremljene));
                     if (IsDisposed || Disposing) return;
                     if (p.RNStavke == null)
                     {
-                        using (var dialog = new DopunaRadnogNaloga(p, voz))
+                        using (var dialog = new DopunaRadnogNaloga(p, voz, pripremljene))
                             if (dialog.ShowDialog(this) != DialogResult.OK) return;
                     }
                     p.RNLokomotive = new List<string>();
@@ -1228,7 +1399,7 @@ namespace Saobracaj.Agenti_jobs
             }
             catch (Exception ex)
             {
-                if (!IsDisposed && !Disposing) MessageBox.Show(this, ex.Message, "Evidentiranje nije završeno");
+                Greska(ex, "Evidentiranje nije završeno");
             }
             finally
             {

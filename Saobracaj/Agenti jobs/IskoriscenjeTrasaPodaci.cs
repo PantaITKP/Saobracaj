@@ -6,12 +6,15 @@ namespace Saobracaj.Agenti_jobs
 {
     internal static class IskoriscenjeTrasaPodaci
     {
+        // OperativniPlanPokretanja ostaje bez nove kolone: oznaka IŽS je na vozu koji pokazuje na pokretanje.
+        private const string IzsVoz = "EXISTS(SELECT 1 FROM dbo.OperativniPlanVozovi v WHERE v.PokretanjeID=p.ID AND v.IsIZS=1)";
+
         internal static DataTable Ucitaj(DateTime od, DateTime doIskljucivo)
         {
             using (var connection = Db.Open())
                 return Db.Table(connection, null, @"
-SELECT ID,BrojTrase,adHoc,VremePokretanja,Cena
-FROM dbo.OperativniPlanPokretanja
+SELECT ID,BrojTrase,adHoc," + (DispSema.Ima(connection, null) ? "CAST(CASE WHEN " + IzsVoz + " THEN 1 ELSE 0 END AS bit)" : "CAST(0 AS bit)") + @" AS IsIZS,VremePokretanja,Cena
+FROM dbo.OperativniPlanPokretanja p
 WHERE VremePokretanja>=@od AND VremePokretanja<@do
 ORDER BY VremePokretanja,BrojTrase,ID",
                     "@od", od.Date, "@do", doIskljucivo);
@@ -71,12 +74,13 @@ FOR XML PATH(''),TYPE).value('.','nvarchar(max)'),1,2,N'')";
             {
                 try
                 {
+                    string rucna = DispSema.Ima(connection, transaction) ? "(p.adHoc=1 OR " + IzsVoz + ")" : "p.adHoc=1";
                     foreach (var item in pokretanja)
                     {
                         using (var command = Db.Command(connection, transaction, @"
-UPDATE dbo.OperativniPlanPokretanja SET Cena=@cena
-WHERE ID=@id AND adHoc=1 AND
-((Cena=@stara) OR (Cena IS NULL AND @stara IS NULL))",
+UPDATE p SET Cena=@cena FROM dbo.OperativniPlanPokretanja p
+WHERE p.ID=@id AND " + rucna + @" AND
+((p.Cena=@stara) OR (p.Cena IS NULL AND @stara IS NULL))",
                             "@cena", cena, "@id", item.ID, "@stara", item.StaraCena))
                         {
                             if (command.ExecuteNonQuery() != 1)

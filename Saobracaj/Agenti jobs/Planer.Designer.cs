@@ -209,7 +209,7 @@
             this.dgvNajave.DataBindingComplete += new System.Windows.Forms.DataGridViewBindingCompleteEventHandler(this.dgvNajave_DataBindingComplete);
             this.dgvNajave.DataError += new System.Windows.Forms.DataGridViewDataErrorEventHandler(this.dgvNajave_DataError);
             this.dgvNajave.RowValidated += new System.Windows.Forms.DataGridViewCellEventHandler(this.dgvNajave_RowValidated);
-            this.dgvNajave.UserDeletedRow += new System.Windows.Forms.DataGridViewRowEventHandler(this.dgvMreza_UserDeletedRow);
+            this.dgvNajave.UserDeletedRow += new System.Windows.Forms.DataGridViewRowEventHandler(this.dgvNajave_UserDeletedRow);
             this.dgvNajave.UserDeletingRow += new System.Windows.Forms.DataGridViewRowCancelEventHandler(this.dgvNajave_UserDeletingRow);
             // 
             // tabLokomotive

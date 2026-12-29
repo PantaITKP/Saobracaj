@@ -59,6 +59,7 @@ namespace Saobracaj.Agenti_jobs
             Width = 260
         };
         private DataTable table;
+        private string osnovnaKolona, osnovniUslov;
         private bool filling;
         private string active = "";
         private readonly Dictionary<string, string> captions = new Dictionary<string, string>();
@@ -201,19 +202,47 @@ namespace Saobracaj.Agenti_jobs
         {
             if (table == null)
                 return;
+            Primeni(table);
+            Headers();
+        }
+
+        private string Uslov(DataTable data, bool saOsnovnim)
+        {
             var parts = new List<string>();
+            if (saOsnovnim && osnovniUslov != null && data.Columns.Contains(osnovnaKolona)) parts.Add(osnovniUslov);
             foreach (var pair in filters)
             {
                 var col = "__filter_" + pair.Key;
-                if (!table.Columns.Contains(col))
+                if (!data.Columns.Contains(col))
                     continue;
                 var text = StationNames.Normalize(pair.Value).Replace("'", "''");
                 parts.Add("[" + col.Replace("]", "\\]") + "] LIKE '%" + text + "%'");
             }
-
-            table.DefaultView.RowFilter = string.Join(" AND ", parts);
-            Headers();
+            return string.Join(" AND ", parts);
         }
+
+        // Podaci dobijaju važeći filter i pre vezivanja, pa se tabela ne prikazuje prvo bez njega.
+        internal void Primeni(DataTable data)
+        {
+            string uslov = Uslov(data, true);
+            if (data.DefaultView.RowFilter != uslov) data.DefaultView.RowFilter = uslov;
+        }
+
+        // Stalni uslov forme: spaja se sa filterima korisnika i ostaje posle „Vrati sve“. null = bez uslova.
+        internal void Osnovni(string kolona, string uslov)
+        {
+            osnovnaKolona = kolona;
+            osnovniUslov = uslov;
+            Apply();
+        }
+
+        // Filteri koje je uneo korisnik, bez stalnog uslova.
+        internal string UslovKorisnika { get { return table == null ? "" : Uslov(table, false); } }
+
+        internal bool Otvoren { get { return popup.Visible; } }
+
+        // Vezivanje vraća obične naslove kolona, pa se oznaka „Filter: …“ postavlja ponovo.
+        internal void Naslovi() { Headers(); }
 
         private void Headers()
         {
@@ -238,22 +267,15 @@ namespace Saobracaj.Agenti_jobs
                 col.ToolTipText = "Klik za pretragu ove kolone. Vrati sve je u meniju desnog klika.";
             }
 
-            if (table != null && table.DefaultView.RowFilter == "" && filters.Count > 0)
-                ApplyInitial();
-        }
-
-        private void ApplyInitial()
-        {
-            var valid = filters.Where(f => table.Columns.Contains("__filter_" + f.Key)).ToList();
-            if (valid.Count > 0)
-                table.DefaultView.RowFilter = string.Join(" AND ", valid.Select(f => "[__filter_" + f.Key + "] LIKE '%" + StationNames.Normalize(f.Value).Replace("'", "''") + "%'"));
+            if (table != null && table.DefaultView.RowFilter == "")
+                Primeni(table);
         }
 
         public void Clear()
         {
             filters.Clear();
             if (table != null)
-                table.DefaultView.RowFilter = "";
+                Primeni(table);
             filling = true;
             input.Text = "";
             filling = false;
@@ -391,9 +413,19 @@ namespace Saobracaj.Agenti_jobs
                 "IzmenjenoUtc",
                 "Izmenjeno (UTC)"
             },
+            { "IsIZS", "IŽS" },
+            { "NajavaBroj", "Broj najave" },
+            { "NajavaPlatilac", "Platilac najave" },
             { "Uneto", "Uneto" },
             { "PoslednjaIzmena", "Poslednja izmena" }
         };
+        // Pomoćne kolone: korisnik ih ne vidi. Broj i platilac najave prikazuju se kroz NajavaBroj i NajavaPlatilac.
+        private static readonly HashSet<string> Skrivene = new HashSet<string>
+        {
+            "AnnouncementNumber", "AnnouncementPayer", "AnnouncementFullId2", "AnnouncementNumber2", "AnnouncementPayer2", "AnnouncementWagons2",
+            "DissolvedMailUtc", RaspusteniVozovi.Kolona
+        };
+
         public static void Configure(DataGridView grid, bool editable)
         {
             grid.AutoGenerateColumns = true;
@@ -420,7 +452,7 @@ namespace Saobracaj.Agenti_jobs
                 if (key == "DissolvedAtLocal" || key == "DissolvedAtLocation") col.HeaderText = "Vreme raspustanja";
                 if (Names.ContainsKey(key))
                     col.HeaderText = Names[key];
-                if (key == "RootTrainID" || key == "ParentTrainID" || key == "SegmentNo" || key == "CenovnikDokumentID" || key == "CenovnikVaziOd" || key == "CenovnikVaziDo" || key == "CenovnikGodina" || key == "SifarnikTrasaID" || key == "PokretanjeID" || key == "StartedAtUtc" || key == "CompletionRecorded" || key == "CompletedRecordedAtLocal" || key == "AnnouncementWagons" || key == "ID" || key == "DocumentID" || key == "RouteID" || key == "OriginalTrain" || key == "FullId" || key == "AnnouncementFullId" || key == "VerzijaReda" || key == "CreatedUtc" || key == "CreatedBy" || key == "IzmenjenoUtc" || key.StartsWith("__filter_"))
+                if (Skrivene.Contains(key) || key == "RootTrainID" || key == "ParentTrainID" || key == "SegmentNo" || key == "CenovnikDokumentID" || key == "CenovnikVaziOd" || key == "CenovnikVaziDo" || key == "CenovnikGodina" || key == "SifarnikTrasaID" || key == "PokretanjeID" || key == "StartedAtUtc" || key == "CompletionRecorded" || key == "CompletedRecordedAtLocal" || key == "AnnouncementWagons" || key == "ID" || key == "DocumentID" || key == "RouteID" || key == "OriginalTrain" || key == "FullId" || key == "AnnouncementFullId" || key == "VerzijaReda" || key == "CreatedUtc" || key == "CreatedBy" || key == "IzmenjenoUtc" || key.StartsWith("__filter_"))
                     col.Visible = false;
             }
         }
@@ -435,7 +467,10 @@ namespace Saobracaj.Agenti_jobs
         {
             Interval = 800
         };
-        private bool saving, loaded, configuringColumns;
+        private bool saving, loaded, configuringColumns, odbijeno;
+        private Font podebljan;
+        // Posle svakog vezivanja podataka (učitavanje, čuvanje, osvežavanje).
+        internal Action Vezano;
         public bool IsLoaded { get { return loaded && !saving; } }
         public bool IsEditing
         {
@@ -453,7 +488,12 @@ namespace Saobracaj.Agenti_jobs
             name = table;
             GridTitles.Configure(g, true);
             saveTimer.Tick += saveTimer_Tick;
-            if (name == "OperativniPlanVozovi") grid.CellFormatting += VozoviCellFormatting;
+            if (name == "OperativniPlanVozovi")
+            {
+                grid.CellFormatting += VozoviCellFormatting;
+                // Posle promene filtera redovi su novi, pa izgled podreda mora ponovo da se postavi.
+                grid.DataBindingComplete += (s, e) => StilPodreda();
+            }
         }
 
         private void VozoviCellFormatting(object sender, DataGridViewCellFormattingEventArgs e)
@@ -481,7 +521,7 @@ namespace Saobracaj.Agenti_jobs
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message, "Čuvanje tabele");
+                Pitanje.Greska(grid.FindForm(), ex, "Čuvanje tabele");
             }
         }
 
@@ -493,11 +533,12 @@ namespace Saobracaj.Agenti_jobs
             saveTimer.Start();
         }
 
-        public void Reload()
+        // izaberi: ID reda koji treba označiti; inače ostaje isti red.
+        public void Reload(object izaberi = null)
         {
             if (HasPending)
                 throw new InvalidOperationException("Prvo sačuvajte ili odbacite lokalne izmene tabele.");
-            Bind(LoadPrepared(name));
+            Bind(LoadPrepared(name), izaberi);
         }
 
         public static DataTable LoadPrepared(string table, bool synchronizeStarts = true)
@@ -507,22 +548,38 @@ namespace Saobracaj.Agenti_jobs
             return data;
         }
 
-        public void Bind(DataTable data)
+        public void Bind(DataTable data, object izaberi = null)
         {
             if (HasPending)
                 throw new InvalidOperationException("Tabela ima nesačuvane izmene.");
+            Vezi(data, izaberi);
+        }
+
+        // Red, kolona, pomeraj, širine i filteri ostaju kakvi su bili.
+        private void Vezi(DataTable data, object izaberi)
+        {
+            var pogled = new TabelaPogled(grid);
             loaded = false;
-            grid.SuspendLayout();
             try
             {
-                Data = data;
-                GridColumnFilters.Prepare(Data);
-                grid.DataSource = Data;
-                GridTitles.Apply(grid);
-                ConfigureTrainColumns();
-                ConfigureWidths();
+                grid.SuspendLayout();
+                try
+                {
+                    Data = data;
+                    GridColumnFilters.Prepare(Data);
+                    var filter = GridColumnFilters.Za(grid);
+                    if (filter != null) filter.Primeni(Data);
+                    grid.DataSource = Data;
+                    GridTitles.Apply(grid);
+                    ConfigureTrainColumns();
+                    ConfigureWidths();
+                    if (filter != null) filter.Naslovi();
+                }
+                finally { grid.ResumeLayout(); }
+                pogled.Vrati(grid, izaberi);
             }
-            finally { loaded = true; grid.ResumeLayout(); }
+            finally { loaded = true; }
+            if (Vezano != null) Vezano();
         }
 
         private void ConfigureWidths()
@@ -581,21 +638,11 @@ namespace Saobracaj.Agenti_jobs
                     grid.Columns["DissolvedAtLocal"].Width = 180;
                     grid.Columns["Deonica"].HeaderText = "Deonica";
                     grid.Columns["Deonica"].Visible = false;
-                    foreach (DataGridViewRow row in grid.Rows)
-                    {
-                        var data = row.DataBoundItem as DataRowView;
-                        if (data == null) continue;
-                        bool child = RaspustanjeVoza.Podred(data.Row);
-                        row.Cells["Completed"].ReadOnly = child;
-                        row.Cells["CompletedAtLocal"].ReadOnly = child;
-                        if (child)
-                        {
-                            row.DefaultCellStyle.BackColor = Color.FromArgb(240, 247, 255);
-                            row.Cells["From"].Style.Font = new Font(grid.Font, FontStyle.Bold);
-                            row.Cells["To"].Style.Font = new Font(grid.Font, FontStyle.Bold);
-                        }
-                    }
+                    StilPodreda();
                 }
+                PostaviPosle("NajavaBroj", "AnnouncementNumber");
+                PostaviPosle("NajavaPlatilac", "AnnouncementPayer");
+                PostaviPosle("IsIZS", "IsAdHoc");
                 grid.Columns["Completed"].HeaderText = "Završen";
                 grid.Columns["Completed"].DisplayIndex = grid.Columns["Stopped"].DisplayIndex + 1;
                 grid.Columns["CompletedAtLocal"].DisplayIndex = grid.Columns["Completed"].DisplayIndex + 1;
@@ -605,6 +652,29 @@ namespace Saobracaj.Agenti_jobs
                 grid.Columns["CompletedAtLocal"].ToolTipText = "Unesite datum i vreme završetka: dd.MM.yyyy HH:mm:ss. Dozvoljen je i unos bez sekundi.";
             }
             finally { configuringColumns = false; }
+        }
+
+        private void PostaviPosle(string kolona, string posle)
+        {
+            if (!grid.Columns.Contains(kolona) || !grid.Columns.Contains(posle)) return;
+            int cilj = grid.Columns[posle].DisplayIndex, sada = grid.Columns[kolona].DisplayIndex;
+            grid.Columns[kolona].DisplayIndex = sada < cilj ? cilj : cilj + 1;
+        }
+
+        private void StilPodreda()
+        {
+            if (!grid.Columns.Contains("Completed") || !grid.Columns.Contains("ParentTrainID")) return;
+            if (podebljan == null) podebljan = new Font(grid.Font, FontStyle.Bold);
+            foreach (DataGridViewRow row in grid.Rows)
+            {
+                var data = row.DataBoundItem as DataRowView;
+                if (data == null || !RaspustanjeVoza.Podred(data.Row)) continue;
+                row.Cells["Completed"].ReadOnly = true;
+                row.Cells["CompletedAtLocal"].ReadOnly = true;
+                row.DefaultCellStyle.BackColor = Color.FromArgb(240, 247, 255);
+                row.Cells["From"].Style.Font = podebljan;
+                row.Cells["To"].Style.Font = podebljan;
+            }
         }
 
         public void Save()
@@ -618,32 +688,16 @@ namespace Saobracaj.Agenti_jobs
             saving = true;
             try
             {
-                if (OperationsRepository.SaveGrid(name, Data))
+                bool sacuvano;
+                try { sacuvano = OperationsRepository.SaveGrid(name, Data); }
+                catch (DBConcurrencyException ex)
                 {
-                    var active = grid.CurrentRow == null ? null : grid.CurrentRow.DataBoundItem as DataRowView;
-                    object id = active == null || active.Row.RowState == DataRowState.Added ? null : active.Row["ID"];
-                    loaded = false;
-                    Data = LoadPrepared(name, false);
-                    grid.SuspendLayout();
-                    try
-                    {
-                        grid.DataSource = Data;
-                        GridTitles.Apply(grid);
-                        ConfigureTrainColumns();
-                        ConfigureWidths();
-                    }
-                    finally { grid.ResumeLayout(); }
-                    if (id != null)
-                        foreach (DataGridViewRow row in grid.Rows)
-                        {
-                            var rv = row.DataBoundItem as DataRowView;
-                            if (rv != null && Equals(rv["ID"], id))
-                            {
-                                grid.CurrentCell = row.Cells.Cast<DataGridViewCell>().First(c => c.Visible);
-                                break;
-                            }
-                        }
+                    odbijeno = true;
+                    throw new SukobIzmenaException(ex.Message, DiscardAndReload, ex);
                 }
+                catch { odbijeno = true; throw; }
+                odbijeno = false;
+                if (sacuvano) Vezi(LoadPrepared(name, false), null);
             }
             finally
             {
@@ -655,10 +709,32 @@ namespace Saobracaj.Agenti_jobs
         public void DiscardAndReload()
         {
             saveTimer.Stop();
-            if (Data != null)
+            if (Data != null && grid.DataSource != null)
+            {
+                grid.CancelEdit();
+                grid.BindingContext[grid.DataSource].CancelCurrentEdit();
                 Data.RejectChanges();
+            }
+            odbijeno = false;
             Reload();
         }
+
+        // Pri zatvaranju: svaka tabela se čuva posebno, pa greška u jednoj ne odbacuje ostale. Vraća poruke o greškama.
+        internal static string SacuvajSve(params DatabaseGrid[] tabele)
+        {
+            var greske = new List<string>();
+            foreach (DatabaseGrid t in tabele)
+                try { t.Save(); }
+                catch (Exception ex)
+                {
+                    OperationalDiagnostics.Write("Čuvanje pri zatvaranju, " + t.name + ": " + ex);
+                    greske.Add(ex.Message);
+                }
+            return string.Join("\n", greske.Distinct());
+        }
+
+        // Izmene koje čekaju čuvanje. Posle odbijenog čuvanja se ne pokušava ponovo na svaki prelazak u drugi red.
+        public bool CekaCuvanje { get { return !odbijeno && HasPending; } }
 
         public bool HasPending
         {
@@ -685,6 +761,7 @@ namespace Saobracaj.Agenti_jobs
         {
             saveTimer.Stop();
             saveTimer.Dispose();
+            if (podebljan != null) podebljan.Dispose();
         }
     }
 

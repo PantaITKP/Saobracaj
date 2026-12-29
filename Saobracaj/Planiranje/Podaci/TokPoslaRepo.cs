@@ -1,5 +1,6 @@
 using System;
 using System.Data;
+using System.Data.SqlClient;
 using Saobracaj.Agenti_jobs;
 
 namespace Saobracaj.Planiranje.Podaci
@@ -42,7 +43,7 @@ namespace Saobracaj.Planiranje.Podaci
                     int faza = Convert.ToInt32(p["Faza"]), nova = faza;
 
                     DataTable voz = Db.Table(c, tx,
-                        "SELECT TOP 1 ID, Started, StartedAtLocal, Completed, CompletedAtLocal FROM dbo.OperativniPlanVozovi WHERE AnnouncementFullId = @n ORDER BY ID DESC",
+                        "SELECT TOP 1 ID, Started, StartedAtLocal, Completed, CompletedAtLocal FROM dbo.OperativniPlanVozovi WHERE " + VozNajave(c, tx) + " ORDER BY ID DESC",
                         "@n", Convert.ToString(p["NajavaID"]));
                     object vozId = DBNull.Value, polazak = DBNull.Value, dolazak = DBNull.Value;
                     string izvor;
@@ -95,11 +96,17 @@ namespace Saobracaj.Planiranje.Podaci
             }
         }
 
+        // Voz može da nosi i drugu najavu (OP_960).
+        private static string VozNajave(SqlConnection c, SqlTransaction tx)
+        {
+            return DispSema.Ima(c, tx) ? "(AnnouncementFullId = @n OR AnnouncementFullId2 = @n)" : "AnnouncementFullId = @n";
+        }
+
         internal static bool VozPokrenut(int najavaId)
         {
             using (var c = Db.Open())
             {
-                DataTable t = Db.Table(c, null, "SELECT TOP 1 Started FROM dbo.OperativniPlanVozovi WHERE AnnouncementFullId = @n ORDER BY ID DESC", "@n", Convert.ToString(najavaId));
+                DataTable t = Db.Table(c, null, "SELECT TOP 1 Started FROM dbo.OperativniPlanVozovi WHERE " + VozNajave(c, null) + " ORDER BY ID DESC", "@n", Convert.ToString(najavaId));
                 return t.Rows.Count > 0 && !t.Rows[0].IsNull("Started") && Convert.ToBoolean(t.Rows[0]["Started"]);
             }
         }

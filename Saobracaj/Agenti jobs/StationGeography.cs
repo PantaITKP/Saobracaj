@@ -90,6 +90,12 @@ namespace Saobracaj.Agenti_jobs
 
     public static class DispatchEmail
     {
+        internal static string Naslov(PlannedTrain r)
+        {
+            return r.Train + ' ' + r.From + " – " + r.To +
+                (r.Started && !r.Stopped && !r.Completed && !r.Dissolved ? " (u putu)" : "") + (r.Dissolved ? " (raspusten)" : "");
+        }
+
         public static EmailResult Generate(IEnumerable<PlannedTrain> trains)
         {
             var unknown = new List<string>();
@@ -113,19 +119,17 @@ namespace Saobracaj.Agenti_jobs
             var text = new System.Text.StringBuilder("Saobraća:\r\n\r\n");
             Action<PlannedTrain> block = r =>
             {
-                text.Append(r.Train).Append(' ').Append(r.From).Append(" – ").Append(r.To);
-                if (r.Started && !r.Stopped && !r.Completed && !r.Dissolved)
-                    text.Append(" (u putu)");
-                if (r.Dissolved) text.Append(" (raspusten)");
-                text.AppendLine();
+                text.AppendLine(Naslov(r));
                 string note = r.Rezi
-                    ? TrainText.ReziNapomena(r.Note, r.AnnouncementWagons, r.AnnouncementNumber, r.AnnouncementFullId)
-                    : TrainText.MailNote(r.Note, r.AnnouncementNumber);
+                    ? DveNajave.NapomenaZaRezi(r.Note, r.AnnouncementWagons, r.AnnouncementNumber, r.AnnouncementFullId, r.AnnouncementNumber2, r.AnnouncementFullId2)
+                    : DveNajave.NapomenaZaMail(r.Note, r.AnnouncementNumber, r.AnnouncementFullId, r.AnnouncementNumber2, r.AnnouncementFullId2);
                 if (!string.IsNullOrWhiteSpace(note))
                     text.AppendLine(note.Replace("\n", Environment.NewLine));
                 text.Append(r.Rezi ? "Reži lok. " : "lok. ").AppendLine(string.IsNullOrWhiteSpace(r.LocomotiveNumber) ? "[unesite broj lokomotive]" : r.LocomotiveNumber.Trim());
                 if (r.IsAdHoc)
                     text.AppendLine("AD HOC");
+                if (r.IsIZS)
+                    text.AppendLine("IŽS");
                 if (!string.IsNullOrWhiteSpace(r.StopStation))
                     text.Append("Voz je potrebno privremeno zaustaviti u stanici ").Append(r.StopStation.Trim().TrimEnd('.')).AppendLine(".");
                 text.AppendLine();

@@ -46,7 +46,7 @@ namespace Saobracaj.Agenti_jobs
             return changes;
         }
 
-        public static Dictionary<string, object> Vrednosti(DataRow prethodna, RouteInfo source, string brojVoza, int godina, int od, int doStanice, bool adHoc = false)
+        public static Dictionary<string, object> Vrednosti(DataRow prethodna, RouteInfo source, string brojVoza, int godina, int od, int doStanice, string rucna = null)
         {
             var values = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
             foreach (var name in SifarnikKolone) values[name] = 0m;
@@ -69,13 +69,8 @@ namespace Saobracaj.Agenti_jobs
                 values["ProcenatTrase"] = Broj(source.BrakePercent.Value);
             }
             if (source.Price.HasValue) values["Cena"] = Broj(source.Price.Value);
-            if (adHoc) values["OpisRelacije"] = "AdHoc";
-            else
-            {
-                string oldDescription = StationNames.Normalize(Convert.ToString(values["OpisRelacije"])).Replace(" ", "");
-                if (oldDescription == "adhoc" || oldDescription == "adhock")
-                    values["OpisRelacije"] = "";
-            }
+            if (rucna != null) values["OpisRelacije"] = rucna;
+            else if (RucnaTrasa.ProgramskiOpis(Convert.ToString(values["OpisRelacije"]))) values["OpisRelacije"] = "";
             if (brojVoza.Length > 10) throw new InvalidOperationException("Broj voza je duži od 10 znakova.");
             if (Convert.ToString(values["Relacija"]).Length > 150)
                 throw new InvalidOperationException("Relacija je duža od 150 znakova: " + brojVoza);
@@ -112,7 +107,8 @@ namespace Saobracaj.Agenti_jobs
         public DateTime? Od, Do;
         public RouteInfo Excel;
         public SifarnikDokument Dokument;
-        public bool PotrebneStanice, AdHoc;
+        public bool PotrebneStanice;
+        public string RucnaTrasa;       // „AdHoc“, „IŽS“ ili null
         public int StanicaOd, StanicaDo;
         public int RNStanicaOd, RNStanicaDo;
         public System.Collections.Generic.List<string> RNLokomotive;

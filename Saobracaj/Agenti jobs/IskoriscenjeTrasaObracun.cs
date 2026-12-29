@@ -26,6 +26,7 @@ namespace Saobracaj.Agenti_jobs
             var result = new IskoriscenjeZbir { Tabela = new DataTable() };
             result.Tabela.Columns.Add("BrojTrase", typeof(string));
             result.Tabela.Columns.Add("adHoc", typeof(bool));
+            result.Tabela.Columns.Add("IsIZS", typeof(bool));
             result.Tabela.Columns.Add("Ponavljanje", typeof(int));
             result.Tabela.Columns.Add("Cena", typeof(decimal));
             result.Tabela.Columns.Add("CenaUkupno", typeof(decimal), "Ponavljanje * Cena");
@@ -35,14 +36,16 @@ namespace Saobracaj.Agenti_jobs
             {
                 Broj = Convert.ToString(r["BrojTrase"]).Trim(),
                 AdHoc = Convert.ToBoolean(r["adHoc"]),
+                Izs = RucnaTrasa.JeIzs(r),
                 Cena = r.IsNull("Cena") ? (decimal?)null : Convert.ToDecimal(r["Cena"])
-            }).OrderBy(g => g.Key.Broj).ThenBy(g => g.Key.AdHoc).ThenBy(g => g.Key.Cena);
+            }).OrderBy(g => g.Key.Broj).ThenBy(g => g.Key.AdHoc).ThenBy(g => g.Key.Izs).ThenBy(g => g.Key.Cena);
 
             foreach (var group in groups)
             {
                 var row = result.Tabela.NewRow();
                 row["BrojTrase"] = group.Key.Broj;
                 row["adHoc"] = group.Key.AdHoc;
+                row["IsIZS"] = group.Key.Izs;
                 row["Ponavljanje"] = group.Count();
                 row["Cena"] = (object)group.Key.Cena ?? DBNull.Value;
                 result.Tabela.Rows.Add(row);

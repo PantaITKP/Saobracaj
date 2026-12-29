@@ -23,10 +23,10 @@ namespace Saobracaj.Agenti_jobs
                     // Nova RN pravila ne primenjuju se retroaktivno na tu posebnu popravku.
                     if (!Convert.ToBoolean(row["CompletionRecorded"]))
                     {
-                        RadniNalogDopuna.ProveriNajavuZaZavrsetak(row);
+                        RaspustanjeVoza.UzBrojVoza(row, () => RadniNalogDopuna.ProveriNajavuZaZavrsetak(row));
                         if (!Convert.ToBoolean(row["Started"]) || row.IsNull("StartedAtLocal") || row.IsNull("CompletedAtLocal"))
                             throw new InvalidOperationException("Voz " + Db.Text(row, "Train") + " mora imati stvarni polazak i dolazak.");
-                        RadniNalogPravila.Trajanje(Convert.ToDateTime(row["StartedAtLocal"]), Convert.ToDateTime(row["CompletedAtLocal"]));
+                        RaspustanjeVoza.UzBrojVoza(row, () => RadniNalogPravila.Trajanje(Convert.ToDateTime(row["StartedAtLocal"]), Convert.ToDateTime(row["CompletedAtLocal"])));
                     }
                     SifarnikDokument doc = null;
                     RouteInfo excel = null;
@@ -46,7 +46,7 @@ namespace Saobracaj.Agenti_jobs
                         UcitajDokument(c, document, documents, excelRows);
                         doc = documents[document];
                     }
-                    if (excel == null && !Convert.ToBoolean(row["IsAdHoc"]))
+                    if (excel == null && !RucnaTrasa.Je(row))
                         throw new InvalidOperationException("Nedostaje izvorna Excel trasa za voz " + Db.Text(row, "Train") +
                             ". Dopunski broj se ne može upisati kao nova trasa u šifarnik.");
                     if (excel == null)
@@ -70,7 +70,7 @@ namespace Saobracaj.Agenti_jobs
                         BrojVoznje = Db.Text(row, "Train").Trim(),
                         Excel = excel,
                         Dokument = doc,
-                        AdHoc = Convert.ToBoolean(row["IsAdHoc"]),
+                        RucnaTrasa = RucnaTrasa.Oznaka(row),
                         Od = row.IsNull("CenovnikVaziOd") ? (doc == null ? null : doc.Od) : (DateTime?)Convert.ToDateTime(row["CenovnikVaziOd"]),
                         Do = row.IsNull("CenovnikVaziDo") ? (doc == null ? null : doc.Do) : (DateTime?)Convert.ToDateTime(row["CenovnikVaziDo"])
                     };
@@ -207,8 +207,8 @@ WHERE LTRIM(RTRIM(Voz))=@voz AND LTRIM(RTRIM(Godina))=@year ORDER BY ID", "@voz"
                 var row = existingRows.Rows[0];
                 int existing = Convert.ToInt32(row["ID"]);
                 DopuniPostojecu(c, tx, row, p.Excel);
-                if (p.AdHoc)
-                    using (var tag = Db.Command(c, tx, "UPDATE dbo.Trase SET OpisRelacije=N'AdHoc' WHERE ID=@id AND RTRIM(ISNULL(OpisRelacije,N'')) COLLATE Latin1_General_BIN2<>N'AdHoc'", "@id", existing))
+                if (p.RucnaTrasa != null)
+                    using (var tag = Db.Command(c, tx, "UPDATE dbo.Trase SET OpisRelacije=@opis WHERE ID=@id AND RTRIM(ISNULL(OpisRelacije,N'')) COLLATE Latin1_General_BIN2<>@opis", "@id", existing, "@opis", p.RucnaTrasa))
                         tag.ExecuteNonQuery();
                 return existing;
             }
@@ -229,7 +229,7 @@ ORDER BY LTRIM(RTRIM(Godina)) DESC,ID DESC", "@voz", p.Broj, "@year", year);
             int id;
             using (var cmd = Db.Command(c, tx, "SELECT ISNULL(MAX(ID),0) FROM dbo.Trase WITH(TABLOCKX,HOLDLOCK)"))
                 id = checked(Convert.ToInt32(cmd.ExecuteScalar()) + 1);
-            var values = CenovnikPravila.Vrednosti(template, p.Excel, p.Broj, p.Godina, p.StanicaOd, p.StanicaDo, p.AdHoc);
+            var values = CenovnikPravila.Vrednosti(template, p.Excel, p.Broj, p.Godina, p.StanicaOd, p.StanicaDo, p.RucnaTrasa);
             var columns = new[] { "ID" }.Concat(CenovnikPravila.SifarnikKolone).ToArray();
             var args = new List<object>();
             for (int i = 0; i < columns.Length; i++) { args.Add("@p" + i); args.Add(i == 0 ? (object)id : values[columns[i]]); }

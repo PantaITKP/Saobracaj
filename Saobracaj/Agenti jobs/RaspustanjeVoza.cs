@@ -24,7 +24,7 @@ namespace Saobracaj.Agenti_jobs
             string list = string.Join(",", ids.Select(x => x.ToString(System.Globalization.CultureInfo.InvariantCulture)));
             using (var cmd = Db.Command(c, tx, "DELETE p FROM dbo.OperativniPlanPokretanja p JOIN dbo.OperativniPlanVozovi v ON v.PokretanjeID=p.ID WHERE v.ID IN (" + list + "); DELETE dbo.OperativniPlanVozovi WHERE ID IN (" + list + ")")) cmd.ExecuteNonQuery();
             if (resetParent && parent != DBNull.Value && !ids.Contains(Convert.ToInt64(parent)))
-                using (var cmd = Db.Command(c, tx, "UPDATE dbo.OperativniPlanVozovi SET Dissolved=0,DissolveStation=NULL,DissolvedAtLocal=NULL,IzmenjenoUtc=GETUTCDATE() WHERE ID=@id", "@id", parent)) cmd.ExecuteNonQuery();
+                using (var cmd = Db.Command(c, tx, "UPDATE dbo.OperativniPlanVozovi SET Dissolved=0,DissolveStation=NULL,DissolvedAtLocal=NULL," + (DispSema.Ima(c, tx) ? "DissolvedMailUtc=NULL," : "") + "IzmenjenoUtc=GETUTCDATE() WHERE ID=@id", "@id", parent)) cmd.ExecuteNonQuery();
             return ids;
         }
 
@@ -66,12 +66,14 @@ namespace Saobracaj.Agenti_jobs
                 }
                 return;
             }
+            // Nastavak nosi obe najave i oznaku ručne trase; jedna najava može da se ukloni na podredu.
+            string nove = DispSema.Ima(c, tx) ? "AnnouncementNumber2,AnnouncementFullId2,AnnouncementPayer2,AnnouncementWagons2,IsIZS," : "";
             using (var cmd = Db.Command(c, tx, @"INSERT dbo.OperativniPlanVozovi
 (Train,OriginalTrain,RouteID,[From],[To],Weight,MaxWeight,Price,LocomotiveNumber,Note,
-AnnouncementNumber,AnnouncementFullId,AnnouncementPayer,AnnouncementWagons,IsAdHoc,Rezi,CreatedBy,
+AnnouncementNumber,AnnouncementFullId,AnnouncementPayer,AnnouncementWagons," + nove + @"IsAdHoc,Rezi,CreatedBy,
 CenovnikDokumentID,CenovnikVaziOd,CenovnikVaziDo,CenovnikGodina,RootTrainID,ParentTrainID,SegmentNo)
 SELECT Train,OriginalTrain,RouteID,@od,[To],Weight,MaxWeight,Price,NULL,Note,
-AnnouncementNumber,AnnouncementFullId,AnnouncementPayer,AnnouncementWagons,IsAdHoc,Rezi,@user,
+AnnouncementNumber,AnnouncementFullId,AnnouncementPayer,AnnouncementWagons," + nove + @"IsAdHoc,Rezi,@user,
 CenovnikDokumentID,CenovnikVaziOd,CenovnikVaziDo,CenovnikGodina,@root,ID,SegmentNo+1
 FROM dbo.OperativniPlanVozovi WHERE ID=@id AND CompletionRecorded=0",
                 "@od", Db.Text(r, "DissolveStation").Trim(), "@user", OperationalSession.UserName, "@root", Glavni(r), "@id", id))

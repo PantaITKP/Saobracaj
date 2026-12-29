@@ -45,9 +45,19 @@ namespace Saobracaj.Agenti_jobs
             }
             return result;
         }
+        // Poruka o grešci uvek kaže koji je voz u pitanju.
+        internal static void UzBrojVoza(DataRow voz, Action provera)
+        {
+            try { provera(); }
+            catch (InvalidOperationException ex) { throw new InvalidOperationException("Voz " + Text(voz, "Train").Trim() + ": " + ex.Message, ex); }
+        }
         internal static void ProveriLanac(IList<DataRow> rows)
         {
             if (rows.Count == 0) throw new InvalidOperationException("Nedostaje glavna voznja.");
+            UzBrojVoza(rows[0], () => ProveriDeonice(rows));
+        }
+        private static void ProveriDeonice(IList<DataRow> rows)
+        {
             var root = rows[0];
             if (Podred(root)) throw new InvalidOperationException("Nedostaje glavni red.");
             DateTime? previous = null;
@@ -56,8 +66,7 @@ namespace Saobracaj.Agenti_jobs
                 var r = rows[i];
                 if (Convert.ToInt32(r["SegmentNo"]) != i || (i > 0 && Convert.ToInt64(r["ParentTrainID"]) != Convert.ToInt64(rows[i - 1]["ID"])))
                     throw new InvalidOperationException("Redosled podredova nije ispravan.");
-                int announcement;
-                if (!int.TryParse(Text(r, "AnnouncementFullId"), out announcement) || announcement <= 0)
+                if (DveNajave.Brojevi(r) == null)
                     throw new InvalidOperationException("Svaki deo mora biti povezan sa najavom.");
                 if (!Convert.ToBoolean(r["Started"]) || r.IsNull("StartedAtLocal"))
                     throw new InvalidOperationException("Najpre pokrenite poslednji podred i unesite lokomotivu/vremena; nijedan podred ne sme ostati nepokrenut.");

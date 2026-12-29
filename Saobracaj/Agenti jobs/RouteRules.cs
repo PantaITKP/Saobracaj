@@ -42,7 +42,10 @@ namespace Saobracaj.Agenti_jobs
         public string AnnouncementWagons { get; set; } = "";
         public string AnnouncementFullId { get; set; } = "";
         public bool Rezi { get; set; }
+        public string AnnouncementNumber2 { get; set; } = "";
+        public string AnnouncementFullId2 { get; set; } = "";
         public bool IsAdHoc { get; set; }
+        public bool IsIZS { get; set; }
         public bool Started { get; set; }
         public DateTime? StartedAtUtc { get; set; }
         public DateTime? StartedAtLocal { get; set; }
