@@ -18,6 +18,7 @@
     <Reference Include="System.Configuration" />
     <Reference Include="System.Windows.Forms" />
     <Reference Include="System.Drawing" />
+    <Reference Include="System.IO.Compression" />
   </ItemGroup>
 
   <ItemGroup>
@@ -26,7 +27,7 @@
     <Compile Include="..\Saobracaj\Planiranje\Pravila\*.cs" Exclude="..\Saobracaj\Planiranje\Pravila\Cenovnik*.cs;..\Saobracaj\Planiranje\Pravila\Faktura*.cs;..\Saobracaj\Planiranje\Pravila\PonudaPredpregled.cs;..\Saobracaj\Planiranje\Pravila\RazlikeTrasa.cs;..\Saobracaj\Planiranje\Pravila\Xlsx*.cs;..\Saobracaj\Planiranje\Pravila\RegistarCitac.cs;..\Saobracaj\Planiranje\Pravila\TurnusExcel.cs;..\Saobracaj\Planiranje\Pravila\ArtikalSlicnost.cs;..\Saobracaj\Planiranje\Pravila\FaktureRuta.cs;..\Saobracaj\Planiranje\Pravila\PonudeArtikal.cs" Link="Pravila\%(Filename)%(Extension)" />
     <Compile Include="..\Saobracaj\Planiranje\Podaci\TabliceOpterecenjaRepo.cs" Link="Podaci\%(Filename)%(Extension)" />
     <Compile Include="..\Saobracaj\Agenti jobs\Db.cs" Link="Podaci\%(Filename)%(Extension)" />
-    <Compile Include="..\Saobracaj\Agenti jobs\PlanTezine.cs;..\Saobracaj\Agenti jobs\TextRangeMapper.cs;..\Saobracaj\Agenti jobs\PlanRepository.cs;..\Saobracaj\Agenti jobs\PlanTextView.cs;..\Saobracaj\Agenti jobs\RouteRules.cs;..\Saobracaj\Agenti jobs\PretragaStanica.cs;..\Saobracaj\Agenti jobs\StationGeography.cs;..\Saobracaj\Agenti jobs\StaniceCenovnika.cs;..\Saobracaj\Agenti jobs\RadniNalogPravila.cs;..\Saobracaj\Agenti jobs\CenovnikPravila.cs;..\Saobracaj\Agenti jobs\RaspustanjeVoza.Pravila.cs;..\Saobracaj\Agenti jobs\IskoriscenjeTrasaObracun.cs" Link="Dispecer\%(Filename)%(Extension)" />
+    <Compile Include="..\Saobracaj\Agenti jobs\PlanTezine.cs;..\Saobracaj\Agenti jobs\TextRangeMapper.cs;..\Saobracaj\Agenti jobs\PlanRepository.cs;..\Saobracaj\Agenti jobs\PlanTextView.cs;..\Saobracaj\Agenti jobs\RouteRules.cs;..\Saobracaj\Agenti jobs\PretragaStanica.cs;..\Saobracaj\Agenti jobs\StationGeography.cs;..\Saobracaj\Agenti jobs\StaniceCenovnika.cs;..\Saobracaj\Agenti jobs\RadniNalogPravila.cs;..\Saobracaj\Agenti jobs\CenovnikPravila.cs;..\Saobracaj\Agenti jobs\RaspustanjeVoza.Pravila.cs;..\Saobracaj\Agenti jobs\IskoriscenjeTrasaObracun.cs;..\Saobracaj\Agenti jobs\DveNajave.cs;..\Saobracaj\Agenti jobs\RucnaTrasa.cs;..\Saobracaj\Agenti jobs\RaspusteniVozovi.cs;..\Saobracaj\Agenti jobs\TabelaPogled.cs;..\Saobracaj\Agenti jobs\DispSema.cs;..\Saobracaj\Agenti jobs\GridSupport.cs;..\Saobracaj\Agenti jobs\Pitanje.cs;..\Saobracaj\Agenti jobs\OperationsRepository.cs;..\Saobracaj\Agenti jobs\ExcelRoutes.cs;..\Saobracaj\Agenti jobs\RadniNalogDopuna.cs;..\Saobracaj\Agenti jobs\RaspustanjeVoza.cs;..\Saobracaj\Agenti jobs\RNautomatskiIzbor.cs;..\Saobracaj\Agenti jobs\SifarnikTrasaServis.cs;..\Saobracaj\Agenti jobs\MailPreview.cs;..\Saobracaj\Agenti jobs\MailPreview.Designer.cs;..\Saobracaj\Agenti jobs\..\Lokalizacija\Jezik.cs;..\Saobracaj\Agenti jobs\..\Lokalizacija\Poruka.cs" Link="Dispecer\%(Filename)%(Extension)" />
     <EmbeddedResource Include="..\Saobracaj\Agenti jobs\Data\Geography.json" LogicalName="Saobracaj.Agenti_jobs.Data.Geography.json" />
   </ItemGroup>
 
