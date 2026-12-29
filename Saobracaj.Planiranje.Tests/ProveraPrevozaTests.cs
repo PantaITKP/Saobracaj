@@ -71,6 +71,60 @@ namespace Saobracaj.Planiranje.Tests
         [TestMethod]
         public void Ispravan_plan_nema_krsenja() { Assert.AreEqual("", Krsenja()); }
 
+        // Dorada v7: iz Niša autom 8 do Beograda, a dalje autom 9.
+        private void Preseda(int cekaMin)
+        {
+            s.Auto(9, Beograd);
+            p.Automobili = s.U.Automobili.Select(q => q.Kopija()).ToList();
+            p.Voznje.RemoveAt(2);
+            p.Putovanja.RemoveAt(2);
+            DateTime stize = T(17, 50), dalje = stize.AddMinutes(cekaMin);
+            Voznja(8, 2, Nis, T(15, 10), Beograd, stize); Voznja(9, 2, Beograd, dalje, Ruma, dalje.AddMinutes(60));
+            Put(2, SvrhaPuta.Povratak, 3); Put(2, SvrhaPuta.Povratak, 4);
+        }
+
+        [TestMethod]
+        public void Presedanje_do_sat_vremena_je_ispravno() { Preseda(40); Assert.AreEqual("", Krsenja()); }
+
+        [TestMethod]
+        public void Presedanje_sa_duzim_cekanjem() { Preseda(80); Hvata(TmpProveraPrevoza.Presedanje); }
+
+        [TestMethod]
+        public void Presedanje_bez_drugog_dela() { Preseda(40); p.Voznje.RemoveAt(3); p.Putovanja.RemoveAt(3); Hvata(TmpProveraPrevoza.Presedanje); }
+
+        [TestMethod]
+        public void Dolazak_sa_presedanjem_trazi_rezervu()
+        {
+            // Drugi u Beograd stiže preko Niša bi bilo predugo; dovoljno je da put podelimo u istoj stanici preuzimanja sa 10 min čekanja.
+            s.Auto(9, Beograd);
+            p.Automobili = s.U.Automobili.Select(q => q.Kopija()).ToList();
+            p.Voznje.RemoveRange(1, 2); p.Putovanja.Clear();
+            p.Voznje[0].Mesta[0].Dolazak = p.Voznje[0].Mesta[0].Polazak = T(5); p.Voznje[0].Mesta[1].Dolazak = p.Voznje[0].Mesta[1].Polazak = T(6);
+            Voznja(9, 2, Beograd, T(6, 10), Nis, T(9));
+            Put(2, SvrhaPuta.Dolazak, 1); Put(2, SvrhaPuta.Dolazak, 2);
+            Hvata(TmpProveraPrevoza.Presedanje);
+            StringAssert.Contains(Krsenja(), "treba rezerva od 30");
+        }
+
+        [TestMethod]
+        public void Kolega_ceka_duze_od_dva_sata()
+        {
+            VoznjaAuta v = Voznja(8, 2, Nis, T(19), Beograd, T(22));
+            v.Mesta.Insert(1, new MestoVoznje { StanicaID = Beograd, Dolazak = T(21, 40), Polazak = T(23, 50), VozacID = 2 });
+            v.Mesta[2].StanicaID = Ruma; v.Mesta[2].Dolazak = v.Mesta[2].Polazak = T(23, 50).AddHours(1); v.Putnici[0].DoRB = 3;
+            Hvata(TmpProveraPrevoza.KolegaCeka);
+        }
+
+        [TestMethod]
+        public void Tekst_i_dan_osobe_pokazuju_oba_dela()
+        {
+            Preseda(40);
+            string t = new TmpTekst(p, x => "S" + x, x => "S" + x).Sve();
+            StringAssert.Contains(t, "vraća se autom BG-8 do S2, dalje autom BG-9 do S1");
+            List<StavkaDana> dan = TmpPrikazPrevoza.Dan(p, 2, x => "S" + x).Single().Stavke;
+            Assert.IsTrue(dan.Any(q => q.Ceka && q.Sta.Contains("u st. S2") && q.Od == T(17, 50)), string.Join("; ", dan.Select(q => q.Sta)));
+        }
+
         [TestMethod]
         public void Vise_od_pet_ljudi_u_autu()
         {

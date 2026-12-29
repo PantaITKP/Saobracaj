@@ -79,6 +79,10 @@ namespace Saobracaj.Planiranje.TmpPlan
                 if (kraj.Count > 0) c.Naj = kraj.Max().AddMinutes(q.Svrha == SvrhaPuta.Povratak ? U.Parametri.PrimopredajaMin : 0);
             }
             if (q.Svrha != SvrhaPuta.Povratak) c.Rok = q.Rok ?? q.Dolazak;
+            // Deo puta sa presedanjem: vremena drži onaj drugi deo, ko god da ga vozi.
+            PutovanjeOsobe pre = TmpPrikazPrevoza.Prethodno(plan, q), dalje = TmpPrikazPrevoza.Nastavak(plan, q);
+            if (pre != null && pre.Dolazak > c.Naj) c.Naj = pre.Dolazak;
+            if (dalje != null) c.Rok = q.Svrha == SvrhaPuta.Dolazak ? dalje.Polazak.AddMinutes(-U.Parametri.PresedanjeRezervaMin) : dalje.Polazak;
             return c;
         }
 

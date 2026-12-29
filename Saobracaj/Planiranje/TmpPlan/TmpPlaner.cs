@@ -27,6 +27,21 @@ namespace Saobracaj.Planiranje.TmpPlan
             osoblje = new TmpOsoblje(u, Mreza, ljudi);
         }
 
+        // Isti ulaz i mreža, a svoje stanje dodele: za više planova uporedo.
+        private TmpPlaner(TmpPlaner p)
+        {
+            Ulaz = p.Ulaz; Mreza = p.Mreza; Moc = p.Moc; ljudi = p.ljudi;
+            osoblje = new TmpOsoblje(Ulaz, Mreza, ljudi);
+        }
+
+        // Osoblje i prevoz za više planova odjednom, bržom pretragom.
+        private int[] OsobljeUporedo(List<PlanTmp> planovi)
+        {
+            var nema = new int[planovi.Count];
+            Parallel.For(0, planovi.Count, new ParallelOptions { MaxDegreeOfParallelism = Lanaca }, i => nema[i] = new TmpPlaner(this).Osoblje(planovi[i], TmpPrevozPlana.KorakaIzbor));
+            return nema;
+        }
+
         // Mere svih lanaca i koji je izabran, za poređenje načina računa.
         internal MerePlana[] Lanci { get; private set; }
         internal List<ZnanjeKojeFali> Znanje(PlanTmp plan) { return TmpZnanje.Nadji(plan, Ulaz, Mreza, ljudi); }
@@ -52,16 +67,18 @@ namespace Saobracaj.Planiranje.TmpPlan
             PlanTmp naj = null;
             int najmanje = int.MaxValue;
             // Kad u konačnom računu neki mašinovođa ostane bez prevoza, uzima se sledeći lanac u kome ga svi imaju.
+            foreach (PlanTmp q in planovi) q.Voznje = Ulaz.FiksneVoznje.Select(v => v.Kopija()).ToList();
+            int[] bezPrevoza = OsobljeUporedo(planovi.ToList());
             foreach (int i in red)
             {
-                planovi[i].Voznje = Ulaz.FiksneVoznje.Select(v => v.Kopija()).ToList();
-                int nema = Osoblje(planovi[i]);
+                int nema = bezPrevoza[i];
                 if (nema >= najmanje) continue;
                 najmanje = nema;
                 naj = planovi[i];
                 NajboljiLanac = i;
                 if (nema == 0) break;
             }
+            naj = Konacno(naj);
             Proveri(naj);
             naj.Mere.Iteracija = lanci.Sum(a => a.Iteracija);
             naj.Mere.RacunS = (DateTime.Now - pocetak).TotalSeconds;
@@ -74,21 +91,25 @@ namespace Saobracaj.Planiranje.TmpPlan
         {
             DateTime pocetak = DateTime.Now;
             ljudi.Zabrane.Clear();
+            var bezMasinovodje = new Dictionary<PlanTmp, int>();
             var raspored = new TmpRasporedTeksta(pregled, ispravke, Ulaz, Mreza, Moc, ljudi);
             List<PlanTmp> planovi = raspored.Napravi(Ulaz.Parametri.RacunMaxS * 0.45, napredak, prekini);
             if (napredak != null) napredak(92, "Ostalo osoblje i provera…");
             PlanTmp naj = null;
             int[] najOcena = null;
-            // Prvo plan bez kršenja koje bi napravio program (ono što piše u tekstu se ne računa), pa više mašinovođa, pa svi sa prevozom.
-            foreach (PlanTmp p in planovi)
+            // Prvo plan bez kršenja koje bi napravio program (ono što piše u tekstu se ne računa), pa više mašinovođa, pa svi sa prevozom, pa
+            // svi mašinovođe sa povratkom.
+            for (int k0 = 0; k0 < planovi.Count; k0 += Lanaca)
             {
-                int bez = TmpDopuna.BezMasinovodje(p.Zadaci);
-                if (najOcena != null && najOcena[0] == 0 && bez != najOcena[1]) break;
-                int nema = Osoblje(p);
-                var ocena = new[] { Krsenja(p).Count, bez, nema };
-                int i = najOcena == null ? 0 : Enumerable.Range(0, 3).FirstOrDefault(k => ocena[k] != najOcena[k]);
-                if (najOcena == null || ocena[i] < najOcena[i]) { najOcena = ocena; naj = p; }
-                if ((najOcena[0] == 0 && najOcena[2] == 0) || (DateTime.Now - pocetak).TotalSeconds > Ulaz.Parametri.RacunMaxS * 0.6) break;
+                List<PlanTmp> deo = planovi.Skip(k0).Take(Lanaca).ToList();
+                if (najOcena != null && ((najOcena[0] == 0 && TmpDopuna.BezMasinovodje(deo[0].Zadaci) > najOcena[1]) || najOcena.All(x => x == 0) || (DateTime.Now - pocetak).TotalSeconds > Ulaz.Parametri.RacunMaxS * 0.35)) break;
+                foreach (PlanTmp p in deo) bezMasinovodje[p] = TmpDopuna.BezMasinovodje(p.Zadaci);
+                int[] nema = OsobljeUporedo(deo);
+                for (int k = 0; k < deo.Count; k++)
+                {
+                    int[] ocena = Ocena(deo[k], bezMasinovodje[deo[k]], nema[k]);
+                    if (najOcena == null || Manje(ocena, najOcena)) { najOcena = ocena; naj = deo[k]; }
+                }
             }
             // Ko bi prekršio pravilo, ne vozi tu lokomotivu: traži se drugi, a ako ga nema, zadatak čeka mašinovođu.
             PlanTmp p2 = naj;
@@ -101,13 +122,43 @@ namespace Saobracaj.Planiranje.TmpPlan
                 ljudi.Zabrane.AddRange(nove);
                 if (napredak != null) napredak(94, "Drugi mašinovođa za zadatke sa kršenjem…");
                 p2 = raspored.Ponovi(p2, i);
-                Osoblje(p2);
+                Osoblje(p2, TmpPrevozPlana.KorakaIzbor);
             }
+            naj = Konacno(naj);
             ljudi.Zabrane.Clear();
             Proveri(naj);
             naj.Mere.RacunS = (DateTime.Now - pocetak).TotalSeconds;
             if (napredak != null) napredak(100, "Gotovo");
             return naj;
+        }
+
+        // Izabran plan dobija prevoz iz duže pretrage; ako ona nije bolja (ostalo osoblje se tada bira ponovo), ostaje onaj iz izbora.
+        private int[] Ocena(PlanTmp p, int bezMasinovodje, int nema)
+        {
+            return new[] { Krsenja(p).Count, bezMasinovodje, nema, p.Putovanja.Count(q => q.Nacin == NacinPuta.Nema && q.Uloga == Pravila.PonudaOsoblja.UlogaMasinovodja && q.Svrha == SvrhaPuta.Povratak) };
+        }
+
+        private static bool Manje(int[] a, int[] b)
+        {
+            for (int i = 0; i < a.Length; i++) if (a[i] != b[i]) return a[i] < b[i];
+            return false;
+        }
+
+        private PlanTmp Konacno(PlanTmp plan)
+        {
+            if (Ulaz.Osoblje == null || Ulaz.Putevi == null) return plan;
+            PlanTmp n = plan.Kopija();
+            n.Voznje = Ulaz.FiksneVoznje.Select(v => v.Kopija()).ToList();
+            n.Putovanja = new List<PutovanjeOsobe>();
+            Osoblje(n, TmpPrevozPlana.Koraka);
+            return Manje(Ishod(plan), Ishod(n)) ? plan : n;
+        }
+
+        // Redom: kršenja, bez dolaska, mašinovođe bez povratka, svi bez povratka, automobili i njihovi km.
+        private int[] Ishod(PlanTmp p)
+        {
+            List<PutovanjeOsobe> nema = p.Putovanja.Where(q => q.Nacin == NacinPuta.Nema).ToList();
+            return new[] { Krsenja(p).Count, nema.Count(q => q.Svrha != SvrhaPuta.Povratak), nema.Count(q => q.Uloga == Pravila.PonudaOsoblja.UlogaMasinovodja), nema.Count, p.Mere.Automobila, TmpAlgoritam.KmGrupa(p.Mere.AutoKm) };
         }
 
         private List<ProblemPlana> Krsenja(PlanTmp p) { return TmpProvera.Proveri(p, Ulaz).Where(x => x.Vrsta == VrstaProblema.Krsenje && !TmpRasporedTeksta.Upozorenje(x)).ToList(); }
@@ -130,13 +181,13 @@ namespace Saobracaj.Planiranje.TmpPlan
         }
 
         // Broj mašinovođa bez dolaska ili prelaska. Prevoz mašinovođe ima prednost: ko jedini može da ga odveze ne dobija drugi posao.
-        private int Osoblje(PlanTmp plan)
+        private int Osoblje(PlanTmp plan, int koraka = TmpPrevozPlana.Koraka)
         {
             osoblje.PauzaJeSmena.Clear();
             osoblje.Ostao.Clear();
             List<VoznjaAuta> voznje = plan.Voznje;
             List<AutoPlana> automobili = plan.Automobili;
-            int nema = OsobljeIPrevoz(plan);
+            int nema = OsobljeIPrevoz(plan, koraka);
             // Ostalo osoblje koje je u dugoj pauzi otišlo kući, a nije se odmorilo: raspoređuje se ponovo, bez tog drugog posla.
             for (int i = 0; i < 5 && Ulaz.Osoblje != null; i++)
             {
@@ -149,7 +200,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 osoblje.PauzaJeSmena.UnionWith(bezOdmora);
                 plan.Voznje = voznje;
                 plan.Automobili = automobili;
-                nema = OsobljeIPrevoz(plan);
+                nema = OsobljeIPrevoz(plan, koraka);
             }
             return nema;
         }
@@ -161,21 +212,21 @@ namespace Saobracaj.Planiranje.TmpPlan
                 if (plan.Osoblje.Any(m => m.DeSifra == p.DeSifra && m.Od >= p.Polazak) && plan.Osoblje.Where(m => m.DeSifra == p.DeSifra && m.Od >= p.Polazak).All(m => m.Uloga != Pravila.PonudaOsoblja.UlogaMasinovodja && m.Izvor != IzvorOsobe.Rucno)) yield return p;
         }
 
-        private int OsobljeIPrevoz(PlanTmp plan)
+        private int OsobljeIPrevoz(PlanTmp plan, int koraka)
         {
             osoblje.VozeKolege.Clear();
             List<VoznjaAuta> voznje = plan.Voznje;
             List<AutoPlana> automobili = plan.Automobili;
-            int nema = Rasporedi(plan);
+            int nema = Rasporedi(plan, koraka);
             if (nema == 0) return 0;
-            osoblje.VozeKolege = TmpPrevozPlana.Vozaci(plan, Ulaz, ljudi);
+            osoblje.VozeKolege = TmpPrevozPlana.Vozaci(plan, Ulaz, ljudi, koraka);
             if (osoblje.VozeKolege.Count == 0) return nema;
             plan.Voznje = voznje;
             plan.Automobili = automobili;
-            return Rasporedi(plan);
+            return Rasporedi(plan, koraka);
         }
 
-        private int Rasporedi(PlanTmp plan)
+        private int Rasporedi(PlanTmp plan, int koraka)
         {
             osoblje.Dodeli(plan);
             if (Ulaz.Osoblje == null) return 0;
@@ -184,7 +235,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             TmpDopuna.Stajanja(plan, Ulaz.Parametri);
             plan.Numerisi();
             TmpDopuna.Prebroj(plan, Ulaz);
-            return TmpPrevozPlana.Primeni(plan, Ulaz, ljudi).Nema.Count;
+            return TmpPrevozPlana.Primeni(plan, Ulaz, ljudi, koraka).Nema.Count;
         }
 
         private void Proveri(PlanTmp plan)

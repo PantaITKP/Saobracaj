@@ -92,6 +92,34 @@ namespace Saobracaj.Planiranje.TmpPlan
             }
         }
 
+        // Drugi deo puta sa presedanjem (dorada v7): ista osoba i svrha, nastavlja iz stanice do koje je stigla.
+        private const double NastavakMaxH = 3;
+        private static bool Nastavlja(PutovanjeOsobe a, PutovanjeOsobe b)
+        {
+            return a != b && a.DeSifra == b.DeSifra && a.Svrha == b.Svrha && a.Svrha != SvrhaPuta.Vozi && a.DoID == b.OdID && a.OdID != a.DoID && b.OdID != b.DoID && Vozi(a) && Vozi(b) && b.Polazak >= a.Dolazak.AddMinutes(-1) && (b.Polazak - a.Dolazak).TotalHours <= NastavakMaxH;
+        }
+
+        private static bool Vozi(PutovanjeOsobe x) { return x.Nacin != NacinPuta.Nema && x.Nacin != NacinPuta.Tu; }
+
+        internal static PutovanjeOsobe Nastavak(PlanTmp p, PutovanjeOsobe x) { return p.Putovanja.Where(q => Nastavlja(x, q)).OrderBy(q => q.Polazak).FirstOrDefault(); }
+
+        internal static PutovanjeOsobe Prethodno(PlanTmp p, PutovanjeOsobe x) { return p.Putovanja.Where(q => Nastavlja(q, x)).OrderByDescending(q => q.Dolazak).FirstOrDefault(); }
+
+        // „autom BG-1620-RV do Novog Sada, dalje autom BG-1744-AB“
+        internal static string CimeSve(PlanTmp p, PutovanjeOsobe x, Func<int, string> genitiv)
+        {
+            PutovanjeOsobe a = Prethodno(p, x) ?? x, b = Nastavak(p, a);
+            return Cime(p, a) + (b == null ? "" : " do " + genitiv(a.DoID) + ", dalje " + Cime(p, b));
+        }
+
+        // Razlog zašto nema prevoza, bez ponavljanja „nema povratka iz st. X“.
+        internal static string Razlog(PutovanjeOsobe x)
+        {
+            string s = x.Nacin == NacinPuta.Nema ? x.Napomena ?? "" : "";
+            int i = s.StartsWith("nema ") ? s.IndexOf(": ") : -1;
+            return i < 0 ? s : s.Substring(i + 2);
+        }
+
         private static string Relacija(int od, int doS, Func<int, string> naziv) { return naziv(od) + (od == doS ? "" : " – " + naziv(doS)); }
 
         // Ceo rad i put jedne osobe, po smenama; rupe između su čekanje.
@@ -104,7 +132,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 string cime = Cime(p, x);
                 bool nema = x.Nacin == NacinPuta.Nema;
                 var s = new StavkaDana { Od = x.Polazak, Do = x.Dolazak, Put = true, Upozorenje = nema, ZadatakRB = x.ZadatakRB, VoznjaRB = x.VoznjaRB,
-                    Sta = (x.Svrha == SvrhaPuta.Dolazak ? "dolazak " : x.Svrha == SvrhaPuta.Prelaz ? "prelaz " : x.Svrha == SvrhaPuta.Povratak ? "povratak " : "vozi kolege ") + Relacija(x.OdID, x.DoID, naziv) + ", " + (nema ? "NEMA PREVOZA" : x.Nacin == NacinPuta.Auto ? "službenim " + cime : cime)
+                    Sta = (x.Svrha == SvrhaPuta.Dolazak ? "dolazak " : x.Svrha == SvrhaPuta.Prelaz ? "prelaz " : x.Svrha == SvrhaPuta.Povratak ? "povratak " : "vozi kolege ") + Relacija(x.OdID, x.DoID, naziv) + ", " + (nema ? "NEMA PREVOZA" + (Razlog(x).Length == 0 ? "" : ": " + Razlog(x)) : x.Nacin == NacinPuta.Auto ? "službenim " + cime : cime)
                         + (x.Nacin == NacinPuta.Kolega ? ", vozi kolega" : "") + (nema || string.IsNullOrEmpty(x.Napomena) ? "" : " (" + x.Napomena + ")") };
                 l.Add(s);
                 kraj[s] = nema ? x.OdID : x.DoID;

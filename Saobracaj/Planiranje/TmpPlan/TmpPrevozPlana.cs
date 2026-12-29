@@ -9,7 +9,10 @@ namespace Saobracaj.Planiranje.TmpPlan
     // Veza plana i prevoza: ko u planu gde počinje i završava, i upis vožnji i putovanja u plan.
     internal static class TmpPrevozPlana
     {
-        internal const int Koraka = 1500;
+        // Konačan plan i brži račun dok se bira između više rasporeda; svaki niz ide na svom jezgru, a uzima se najjeftiniji.
+        internal const int Koraka = 1000, KorakaIzbor = 150;
+        private const int Nizova = 6, NizovaIzbor = 2;
+        private static int BrojNizova(int koraka) { return koraka <= KorakaIzbor ? NizovaIzbor : Nizova; }      // pri izboru se više planova računa uporedo
         internal const double NovaSmenaH = 8;
 
         private sealed class Stavka
@@ -101,7 +104,7 @@ namespace Saobracaj.Planiranje.TmpPlan
         }
 
         // Vožnje i putovanja za gotov plan. Zaključane i ručno izmenjene vožnje ostaju, a ostalo se računa oko njih.
-        internal static ResenjePrevoza Primeni(PlanTmp plan, UlazPlana u, TmpLjudi ljudi)
+        internal static ResenjePrevoza Primeni(PlanTmp plan, UlazPlana u, TmpLjudi ljudi, int koraka = Koraka)
         {
             var fiksne = plan.Voznje.Where(v => v.Zakljucana || v.Rucno).ToList();
             plan.Automobili = Automobili(plan, u);
@@ -112,7 +115,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             if (!prevoz.Radi || u.Osoblje == null) return new ResenjePrevoza();
             // Isključen automobil ne vozi, ni kad je vožnja bila zaključana.
             fiksne.RemoveAll(v => v.VoziloID.HasValue && u.Automobili.Any(a => a.ID == v.VoziloID.Value && a.Iskljucen));
-            ResenjePrevoza r = prevoz.Resi(Svi(plan, u, ljudi), plan.Zadaci, fiksne, Koraka);
+            ResenjePrevoza r = prevoz.Resi(Svi(plan, u, ljudi), plan.Zadaci, fiksne, koraka, BrojNizova(koraka));
             plan.Voznje = r.Voznje;
             plan.Putovanja = r.Putovanja;
             plan.Mere.Prevoz(r);
@@ -139,9 +142,9 @@ namespace Saobracaj.Planiranje.TmpPlan
         }
 
         // Ko bi vozio mašinovođe kad niko osim njih ne bi imao posao.
-        internal static HashSet<int> Vozaci(PlanTmp plan, UlazPlana u, TmpLjudi ljudi)
+        internal static HashSet<int> Vozaci(PlanTmp plan, UlazPlana u, TmpLjudi ljudi, int koraka = Koraka)
         {
-            ResenjePrevoza r = new TmpPrevoz(u, plan.Automobili, u.SviKrenuli).Resi(Masinovodje(plan.Zadaci, u, ljudi), plan.Zadaci, null, Koraka);
+            ResenjePrevoza r = new TmpPrevoz(u, plan.Automobili, u.SviKrenuli).Resi(Masinovodje(plan.Zadaci, u, ljudi), plan.Zadaci, null, koraka, BrojNizova(koraka));
             return new HashSet<int>(r.Putovanja.Where(p => p.Svrha == SvrhaPuta.Vozi).Select(p => p.DeSifra));
         }
 
@@ -187,6 +190,8 @@ namespace Saobracaj.Planiranje.TmpPlan
                 PutovanjeOsobe zadnji = null;
                 foreach (PutovanjeOsobe p in g.OrderBy(q => q.Polazak).ThenBy(q => q.Dolazak).Concat(new PutovanjeOsobe[] { null }))
                 {
+                    // Drugi deo dolaska sa presedanjem nastavlja isti put.
+                    if (p != null && p.Svrha == SvrhaPuta.Dolazak && od.HasValue && TmpPrikazPrevoza.Prethodno(plan, p) != null) { zadnji = p; continue; }
                     if (p == null || p.Svrha == SvrhaPuta.Dolazak)
                     {
                         if (od.HasValue && zadnji != null && (zadnji.Dolazak - od.Value).TotalHours > NajduzeRadIPutH)

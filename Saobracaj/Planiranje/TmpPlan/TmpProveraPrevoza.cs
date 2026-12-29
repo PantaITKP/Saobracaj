@@ -11,7 +11,7 @@ namespace Saobracaj.Planiranje.TmpPlan
     internal static class TmpProveraPrevoza
     {
         internal const string Mesta = "previše ljudi u autu", Vozac = "vozač automobila", AutoNijeTu = "auto nije tu", Prebrzo = "vreme puta", Kasni = "kasni na lokomotivu", DvaMesta = "osoba na dva mesta",
-            SvojAuto = "svoj auto bez povratka", Iskljucen = "isključen auto", Putnik = "putnik na lokomotivi", Prerano = "dolazi prerano", Ostao = "ostao bez povratka";
+            SvojAuto = "svoj auto bez povratka", Iskljucen = "isključen auto", Putnik = "putnik na lokomotivi", Prerano = "dolazi prerano", Ostao = "ostao bez povratka", Presedanje = "presedanje", KolegaCeka = "kolega predugo čeka";
         private static readonly TimeSpan Tolerancija = TimeSpan.FromMinutes(1.5);     // u bazi su vremena u minutima
         private const double StajeUsputMin = 5, NovaSmenaH = 8;
 
@@ -36,6 +36,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             foreach (var g in plan.Voznje.Where(v => v.VoziloID.HasValue).GroupBy(v => v.VoziloID.Value)) Automobil(g.OrderBy(v => v.Polazak).ToList(), plan.Automobili.FirstOrDefault(a => a.ID == g.Key), st, kr);
             foreach (var g in plan.Voznje.Where(v => v.VlasnikID.HasValue).GroupBy(v => v.VlasnikID.Value)) Svoj(g.OrderBy(v => v.Polazak).ToList(), plan, st, kr);
             Putnici(plan, u, st, kr);
+            Presedanja(plan, u, st, kr);
             foreach (int sifra in plan.Osoblje.Where(m => m.DeSifra.HasValue).Select(m => m.DeSifra.Value).Concat(plan.Voznje.SelectMany(v => v.Putnici).Select(q => q.DeSifra)).Distinct()) Dan(sifra, plan, u, st, kr);
             return l;
         }
@@ -104,13 +105,54 @@ namespace Saobracaj.Planiranje.TmpPlan
             }
         }
 
+        private static bool Ide(PutovanjeOsobe p) { return p.Nacin != NacinPuta.Nema && p.Nacin != NacinPuta.Tu && p.OdID != p.DoID; }
+
+        // Put iz više delova (dorada v7): najviše dva, u istoj stanici, sa ograničenim čekanjem, i ceo – do stanice preuzimanja ili do OJ.
+        private static void Presedanja(PlanTmp plan, UlazPlana u, Func<int, string> st, Action<string, string, int?, int?> kr)
+        {
+            foreach (var g in plan.Putovanja.Where(p => Ide(p) && p.Svrha != SvrhaPuta.Vozi).GroupBy(p => p.DeSifra))
+            {
+                List<MestoOsoblja> rad = plan.Osoblje.Where(m => m.DeSifra == g.Key && !m.Nedostaje).OrderBy(m => m.Od).ToList();
+                if (rad.Count == 0) continue;
+                List<PutovanjeOsobe> l = g.OrderBy(p => p.Polazak).ThenBy(p => p.Dolazak).ToList();
+                int deo = 1;
+                for (int i = 0; i < l.Count; i++)
+                {
+                    PutovanjeOsobe p = l[i], n = i + 1 < l.Count ? l[i + 1] : null;
+                    // Između dva dela istog puta nema rada.
+                    bool nastavlja = n != null && n.Svrha == p.Svrha && !rad.Any(m => m.Od >= p.Dolazak - Tolerancija && m.Od < n.Polazak + Tolerancija) && (n.Polazak - p.Dolazak).TotalHours < NovaSmenaH;
+                    string opis = p.Osoba + ": " + SvrhaPuta.Naziv(p.Svrha) + " " + st(p.OdID) + " – " + st(p.DoID) + " u " + p.Polazak.ToString("dd.MM. HH:mm");
+                    if (!nastavlja)
+                    {
+                        deo = 1;
+                        MestoOsoblja sledeci = rad.FirstOrDefault(m => m.Od >= p.Dolazak - Tolerancija);
+                        int? cilj = p.Svrha == SvrhaPuta.Povratak ? rad[0].OJStanicaID : sledeci == null ? null : (int?)sledeci.StanicaOdID;
+                        if (cilj.HasValue && cilj != p.DoID) kr(Presedanje, opis + " ne stiže do st. " + st(cilj.Value) + ".", p.ZadatakRB, null);
+                        continue;
+                    }
+                    if (++deo > 2) kr(Presedanje, opis + " je treći deo puta, a sme jedno presedanje.", p.ZadatakRB, null);
+                    if (n.OdID != p.DoID) kr(Presedanje, opis + ", a dalje se kreće iz st. " + st(n.OdID) + ".", p.ZadatakRB, null);
+                    double ceka = (n.Polazak - p.Dolazak).TotalMinutes, t = Tolerancija.TotalMinutes;
+                    if (ceka > u.Parametri.PresedanjeCekaMin + t) kr(Presedanje, opis + ": na presedanju čeka " + ceka.ToString("0") + " min, a sme " + u.Parametri.PresedanjeCekaMin.ToString("0") + ".", p.ZadatakRB, null);
+                    if (p.Svrha != SvrhaPuta.Povratak && ceka < u.Parametri.PresedanjeRezervaMin - t) kr(Presedanje, opis + ": na presedanju ima " + ceka.ToString("0") + " min, a na putu na posao treba rezerva od " + u.Parametri.PresedanjeRezervaMin.ToString("0") + ".", p.ZadatakRB, null);
+                }
+            }
+            // Kolega koji vozi druge čeka usput najviše KOLEGA_CEKA_MAX_MIN.
+            foreach (VoznjaAuta v in plan.Voznje.Where(v => !v.Zakljucana && !v.Rucno))
+                for (int i = 1; i < v.Mesta.Count - 1; i++)
+                {
+                    double ceka = (v.Mesta[i].Polazak - v.Mesta[i].Dolazak).TotalMinutes;
+                    if (ceka > u.Parametri.KolegaCekaMin + Tolerancija.TotalMinutes) kr(KolegaCeka, Naziv(v, st) + ": u st. " + st(v.Mesta[i].StanicaID) + " čeka " + ceka.ToString("0") + " min, a sme " + u.Parametri.KolegaCekaMin.ToString("0") + ".", null, null);
+                }
+        }
+
         // Redovni dolazi u stanicu preuzimanja najviše DOLAZAK_PRE_PREUZIMANJA_MAX_H pre preuzimanja (dorada v6). Ko tu stanuje nema dolazak.
         private static void Prerani(int sifra, List<MestoOsoblja> rad, PlanTmp plan, UlazPlana u, Func<int, string> st, Action<string, string, int?, int?> kr)
         {
             foreach (PutovanjeOsobe p in plan.Putovanja.Where(q => q.DeSifra == sifra && q.Svrha == SvrhaPuta.Dolazak && q.Nacin != NacinPuta.Nema && q.Nacin != NacinPuta.Tu && q.OdID != q.DoID))
             {
                 MestoOsoblja m = rad.FirstOrDefault(q => q.Od >= p.Dolazak - Tolerancija);
-                if (m == null || m.Izvor != IzvorOsobe.Turnus || (m.Od - p.Dolazak - Tolerancija).TotalHours <= u.Parametri.DolazakPreH) continue;
+                if (m == null || m.StanicaOdID != p.DoID || m.Izvor != IzvorOsobe.Turnus || (m.Od - p.Dolazak - Tolerancija).TotalHours <= u.Parametri.DolazakPreH) continue;
                 kr(Prerano, m.Osoba + ": u st. " + st(p.DoID) + " dolazi " + p.Dolazak.ToString("dd.MM. HH:mm") + ", a preuzima " + m.Od.ToString("dd.MM. HH:mm") + "; sme najviše " + u.Parametri.DolazakPreH.ToString("0.#") + " h ranije.", m.ZadatakRB, m.LokomotivaID);
             }
         }

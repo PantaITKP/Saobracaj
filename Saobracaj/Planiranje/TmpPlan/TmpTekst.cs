@@ -142,7 +142,7 @@ namespace Saobracaj.Planiranje.TmpPlan
         {
             if (q.Nacin == NacinPuta.Nema) return (q.Svrha == SvrhaPuta.Povratak ? "NEMA POVRATKA do " : "NEMA PREVOZA do ") + genitiv(q.DoID);
             if (q.Nacin == NacinPuta.Tu) return "kraj rada u svojoj OJ";
-            return (q.Svrha == SvrhaPuta.Povratak ? "vraća se " : "prelazi ") + TmpPrikazPrevoza.Cime(plan, q) + " do " + genitiv(q.DoID);
+            return (q.Svrha == SvrhaPuta.Povratak ? "vraća se " : "prelazi ") + TmpPrikazPrevoza.CimeSve(plan, q, genitiv) + " do " + genitiv((TmpPrikazPrevoza.Nastavak(plan, q) ?? q).DoID);
         }
 
         // Nova posada je došla automobilom kojim se stara vraća.
@@ -156,7 +156,7 @@ namespace Saobracaj.Planiranje.TmpPlan
         private string DolaziU(MestoOsoblja m)
         {
             PutovanjeOsobe d = Dolazak(m);
-            string cime = d == null ? "" : TmpPrikazPrevoza.Cime(plan, d);
+            string cime = d == null ? "" : TmpPrikazPrevoza.CimeSve(plan, d, genitiv);
             if (cime.Length == 0) return " " + UVreme(m.Od);
             return " " + cime + (d.Nacin != NacinPuta.Nema && (m.Od - d.Dolazak).TotalMinutes > StigaoRanijeMin ? " " + UVreme(d.Dolazak) + ", preuzima " + UVreme(m.Od) : " " + UVreme(m.Od));
         }
@@ -363,8 +363,12 @@ namespace Saobracaj.Planiranje.TmpPlan
         private string Dolazi(MestoOsoblja m, MestoOsoblja stari)
         {
             PutovanjeOsobe d = Dolazak(m), k = stari == null ? null : Odlazak(stari);
-            if (d != null && k != null && IstimAutom(d, k)) return ", dolazi istim autom (" + TmpPrikazPrevoza.Voznja(plan, d.VoznjaRB).Oznaka + ") kojim se " + stari.Osoba + " vraća do " + genitiv(k.DoID);
-            string cime = d == null ? "" : TmpPrikazPrevoza.Cime(plan, d);
+            if (d != null && k != null && IstimAutom(d, k)) 
+            {
+                PutovanjeOsobe dalje = TmpPrikazPrevoza.Nastavak(plan, k);
+                return ", dolazi istim autom (" + TmpPrikazPrevoza.Voznja(plan, d.VoznjaRB).Oznaka + ") kojim se " + stari.Osoba + " vraća do " + genitiv(k.DoID) + (dalje == null ? "" : ", dalje " + TmpPrikazPrevoza.Cime(plan, dalje) + " do " + genitiv(dalje.DoID));
+            }
+            string cime = d == null ? "" : TmpPrikazPrevoza.CimeSve(plan, d, genitiv);
             return (cime.Length == 0 ? "" : ", dolazi " + cime) + (k == null ? "" : "; " + stari.Osoba + ": " + Vraca(k));
         }
 
