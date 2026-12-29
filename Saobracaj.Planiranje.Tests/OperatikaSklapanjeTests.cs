@@ -251,5 +251,171 @@ namespace Saobracaj.Planiranje.Tests
             foreach (string s in r.Sukobi) Console.WriteLine(s);
             foreach (ZadatakTeksta z in r.Zadaci) { Console.WriteLine(z.RB + ". " + Zadatak(z) + (z.Najranije.HasValue ? " od " + z.Najranije.Value.ToString("dd. HH:mm") : "")); foreach (PorukaTeksta p in z.Poruke.Where(q => !q.Tekst.Contains("ne postoji"))) Console.WriteLine("     " + (p.Trazi ? "? " : "i ") + p.Tekst); }
         }
+
+        // ---------- pravi planovi iz Planera (dorada v7, odeljak 2) ----------
+
+        [TestMethod]
+        public void Nepoznat_naziv_utovara_se_predlaze_iz_najave_i_ostaje_za_proveru()
+        {
+            string tekst = "667.002 – ide reži do HIP-a. Iz HIP-a prevlači 23 Za tov. (ID 1853) do Rume.";
+            Func<NajavaTmp, PregledOperatike> c = n => P(tekst, Sif(n));
+            PregledOperatike r = c(Naj(261853, "Pančevo Vojlovica", "Subotica", 23, "Za", true));
+            Assert.AreEqual("PREVOZ Pančevo Vojlovica-Ruma 667002 1853", Zadatak(r.Zadaci[1]));
+            Assert.AreEqual(St("Pančevo Vojlovica"), r.Zadaci[0].DoID);
+            Assert.AreEqual(0, r.Neprepoznato.Count);
+            foreach (ZadatakTeksta z in r.Zadaci) Assert.AreEqual(StanjeStavke.Proveriti, z.Stanje);
+            IzborTeksta i = Trazi(r).Single(p => p.Tekst.Contains("po najavi 261853") && r.Zadaci[1].Poruke.Contains(p)).Izbori.Single();
+            Assert.IsTrue(i.Ispravka.Pamti);
+            r = P(tekst, Sif(Naj(261853, "Pančevo Vojlovica", "Subotica", 23, "Za", true)), i.Ispravka);
+            Assert.AreEqual(0, Trazi(r).Count(p => p.Tekst.Contains("HIP")));
+            // Bez dobrog dokaza ostaje neprepoznato.
+            Assert.AreEqual(2, c(Naj(261853, "Pančevo Vojlovica", "Subotica", 23, "Za", false)).Neprepoznato.Count, "prazna najava");
+            Assert.AreEqual(2, c(Naj(261853, "Pančevo Vojlovica", "Subotica", 23, "Za", true, 8)).Neprepoznato.Count, "otkazana");
+            Assert.AreEqual(2, c(Naj(261853, "Pančevo Vojlovica", "Subotica", 23, "Za", true, 5)).Neprepoznato.Count, "voz je već u putu");
+            Assert.AreEqual(2, c(Naj(261853, "Ruma", "Subotica", 23, "Za", true)).Neprepoznato.Count, "ide baš u početnu stanicu najave");
+            Assert.AreEqual(1, P("667.002 – Iz Šida prevlači 23 Za tov. (ID 1853) do HIP-a.", Sif(Naj(261853, "Šid", "Pančevo Vojlovica", 23, "Za", true))).Neprepoznato.Count, "odredište može da bude i usput");
+            Assert.AreEqual(1, P("667.002 – Iz Pančevo Vojlovice prevlači 23 Za tov. (ID 1853) do Rume.\n\n647.001 – Iz HIP-a prevlači 23 Za tov. (ID 1853) do Šida.", Sif(Naj(261853, "Pančevo Vojlovica", "Subotica", 23, "Za", true))).Neprepoznato.Count, "početna stanica je već napisana drugde");
+        }
+
+        [TestMethod]
+        public void Voz_sa_tri_lokomotive_je_jedan_zadatak_iz_tri_pasusa()
+        {
+            string t = "zajedno sa lok. {0} i lok. {1} prevlači 33 Ea tov. (ID 1771) do Zaječara.";
+            string tekst = "647.001 – Iz Crvenog Krsta " + string.Format(t, "647-104", "648-200") + "\n\n647.104 – Iz Crvenog Krsta " + string.Format(t, "647-001", "648-200") + "\n\n648.200 – ide reži do Crvenog Krsta. Iz Crvenog Krsta " + string.Format(t, "647-001", "647-104") + " Iz Zaječara ide reži do Bora.";
+            PregledOperatike r = P(tekst, Sif());
+            Assert.AreEqual(3, r.Zadaci.Count, string.Join("\n", r.Zadaci.Select(Zadatak)));
+            ZadatakTeksta z = r.Zadaci.Single(q => q.Vrsta == VrstaZadatka.Prevoz);
+            Assert.AreEqual(3, r.Stavke.Count(z.Ima));
+            Assert.AreEqual(0, z.Poruke.Count(p => p.Tekst.Contains("nema ovog voza")));
+            CollectionAssert.AreEqual(new[] { "REZI", "PREVOZ", "REZI" }, r.Red[Lok("648200")].Select(q => q.Vrsta).ToList());
+            foreach (StavkaTeksta x in r.Stavke.Where(z.Ima)) Assert.AreEqual(z.Stanje, x.Stanje, "svaki pasus nosi stanje istog zadatka");
+        }
+
+        [TestMethod]
+        public void Lokomotiva_koju_pominje_samo_drugi_pasus_trazi_proveru()
+        {
+            PregledOperatike r = P("647.101 – Iz Zaječara zajedno sa lok. 648-200 prevlači 23 Za praz. (ID 1600) do Crvenog Krsta.\n\n647.103 – Iz Rume ide reži do Šida.\n\n648.200 – Iz Zaječara zajedno sa lok. 647-103 prevlači 23 Za praz. (ID 1600) do Crvenog Krsta.", Sif());
+            PorukaTeksta p = Trazi(r).Single(q => q.Tekst.StartsWith("U pasusu lokomotive 647.103 nema"));
+            r = P("647.101 – Iz Zaječara zajedno sa lok. 648-200 prevlači 23 Za praz. (ID 1600) do Crvenog Krsta.\n\n647.103 – Iz Rume ide reži do Šida.\n\n648.200 – Iz Zaječara zajedno sa lok. 647-103 prevlači 23 Za praz. (ID 1600) do Crvenog Krsta.", Sif(), p.Izbori[1].Ispravka);
+            CollectionAssert.AreEquivalent(new[] { Lok("647101"), Lok("648200") }, r.Zadaci[0].Lokomotive.Select(l => l.LokomotivaID).ToList());
+        }
+
+        [TestMethod]
+        public void Kola_postavljena_manevrom_su_pocetak_voza_a_voz_ceka_manevru()
+        {
+            SifarnikOperatike u = Sif(Naj(261806, "Subotica gr.", "Prahovo", 20, "Ea", true), Naj(261772, "Subotica gr.", "Valjevo", 4, "Za", true));
+            Pruga(u, "Subotica gr.", "Novi Sad ranžirna", "Beograd ranžirna A", "Valjevo", "Prahovo");
+            string voz = "185.691 – prevlači 20 Ea tov. (ID 1806) + 4 Za tov. (ID 1772) do Beograd ranžirne.\n\n";
+            PregledOperatike r = P(voz + "648.110 – u st. Novi Sad ranžirna radi postavku 20 Ea tov. (ID 1806) + 4 Za tov. (ID 1772) na elektrificirani kolosek.", u);
+            Assert.AreEqual(St("Novi Sad ranžirna"), r.Zadaci[0].OdID);
+            Assert.AreEqual(VrstaZadatka.Manevra, r.Redom[0].Vrsta, "prvo postavka");
+            // Manevra u stanici u koju voz tek dolazi, ili samo dela kola, nije početak.
+            Assert.AreEqual(St("Subotica gr."), P(voz + "648.110 – u st. Beograd ranžirna radi izvlačenje 20 Ea tov. (ID 1806) + 4 Za tov. (ID 1772) na 1. kolosek.", u).Zadaci[0].OdID);
+            Assert.AreEqual(St("Subotica gr."), P(voz + "648.110 – u st. Novi Sad ranžirna radi postavku 4 Za tov. (ID 1772) na 1. kolosek.", u).Zadaci[0].OdID);
+        }
+
+        [TestMethod]
+        public void Voz_u_putu_pocinje_tamo_gde_mu_je_lokomotiva()
+        {
+            string tekst = "185.691 – prevlači 33 Ea tov. (ID 1771) do Mladenovca.";
+            Func<int, string, string, PregledOperatike> c = (status, gps, izvor) =>
+            {
+                SifarnikOperatike u = Sif(Naj(261771, "Šid", "Prahovo", 33, "Ea", true, status));
+                Pruga(u, "Bogojevo", "Šid", "Ruma", "Mladenovac", "Bor", "Prahovo");
+                LokomotivaPlana l = u.Lokomotive[Lok("185691") - 1];
+                l.StanicaID = St(gps); l.IzvorPozicije = izvor; l.VremePozicije = Svet.Sada.AddMinutes(-20);
+                return P(tekst, u);
+            };
+            PregledOperatike r = c(5, "Ruma", "GPS");
+            Assert.AreEqual(St("Ruma"), r.Zadaci[0].OdID);
+            Assert.AreEqual(0, Trazi(r).Count, string.Join("; ", Trazi(r).Select(p => p.Tekst)));
+            StringAssert.Contains(r.Zadaci[0].Poruke.Single(p => p.Tekst.Contains("u putu")).Izbori.Single().Naziv, "Šid");
+            foreach (PregledOperatike q in new[] { c(1, "Ruma", "GPS"), c(5, "Bogojevo", "GPS"), c(5, "Prahovo", "GPS"), c(5, "Ruma", "MATICNA") })
+            {
+                Assert.AreEqual(St("Šid"), q.Zadaci[0].OdID);
+                StringAssert.Contains(Trazi(q).Single().Tekst, "Prvo ide reži");
+            }
+        }
+
+        [TestMethod]
+        public void Druga_serija_ne_trazi_potvrdu_kad_se_sve_ostalo_slaze()
+        {
+            SifarnikOperatike u = Sif(Naj(261001, "Šid", "Prahovo", 20, "Ta", true));
+            Pruga(u, "Šid", "Ruma", "Mladenovac", "Bor", "Prahovo");
+            PregledOperatike r = P("185.691 – Iz Rume prevlači 20 Ea tov. (ID 1001) do Mladenovca.", u);
+            Assert.AreEqual(0, Trazi(r).Count);
+            Assert.IsTrue(r.Zadaci[0].Poruke.Any(p => p.Tekst.Contains("serija")), "razlika i dalje piše");
+            foreach (string tekst in new[] { "Iz Rume prevlači 21 Ea tov. (ID 1001) do Mladenovca", "Iz Rume prevlači 20 Ea praz. (ID 1001) do Mladenovca", "Iz Rume prevlači Ea tov. (ID 1001) do Mladenovca" })
+                Assert.AreEqual(1, Trazi(P("185.691 – " + tekst + ".", u)).Count, tekst);
+        }
+
+        [TestMethod]
+        public void Obilazan_put_iste_najave_ne_trazi_potvrdu_dok_se_priblizava_cilju()
+        {
+            SifarnikOperatike u = Sif(Naj(261771, "Subotica gr.", "Bor", 33, "Ea", true));
+            // Pravo 400 km, a preko Mladenovca i Crvenog Krsta 560.
+            var km = new Dictionary<string, decimal> { { "Subotica gr.|Bor", 400 }, { "Mladenovac|Subotica gr.", 260 }, { "Crveni Krst|Mladenovac", 153 }, { "Bor|Crveni Krst", 146 }, { "Bor|Mladenovac", 185 }, { "Crveni Krst|Subotica gr.", 413 } };
+            u.Km = (a, b) => { string x = OperatikaTekstTests.Nazivi[a - 1], y = OperatikaTekstTests.Nazivi[b - 1]; decimal d; return a == b ? 0 : km.TryGetValue(x + "|" + y, out d) || km.TryGetValue(y + "|" + x, out d) ? d : (decimal?)null; };
+            PregledOperatike r = P("185.691 – Iz Mladenovca prevlači 33 Ea tov. (ID 1771) do Crvenog Krsta.", u);
+            Assert.AreEqual(0, Trazi(r).Count, string.Join("; ", Trazi(r).Select(p => p.Tekst)));
+            Assert.IsTrue(r.Zadaci[0].Poruke.Any(p => p.Tekst.Contains("stanice")));
+            Assert.AreEqual(1, Trazi(P("185.691 – Iz Crvenog Krsta prevlači 33 Ea tov. (ID 1771) do Mladenovca.", u)).Count, "udaljava se");
+            Assert.AreEqual(1, Trazi(P("185.691 – Iz Mladenovca prevlači 30 Ea tov. (ID 1771) do Crvenog Krsta.", u)).Count, "drugi broj kola");
+        }
+
+        [TestMethod]
+        public void Manevra_kola_koja_su_vec_predata_u_toj_stanici_je_u_redu()
+        {
+            NajavaTmp n = Naj(261820, "Subotica gr.", "Surčin", 23, "Ha", true, 7);
+            n.StvarnaPredaja = Svet.Sada.AddDays(-2);
+            string tekst = "667.002 – u st. {0} radi istovar x Ha tov. (ID 1820) na IK „Milšped“.";
+            PregledOperatike r = P(string.Format(tekst, "Surčin"), Sif(n));
+            Assert.AreEqual(0, Trazi(r).Count, string.Join("; ", Trazi(r).Select(p => p.Tekst)));
+            Assert.IsTrue(r.Zadaci[0].Poruke.Any(p => p.Tekst.Contains("najava je predata")));
+            Assert.AreEqual(1, Trazi(P(string.Format(tekst, "Ruma"), Sif(n))).Count, "druga stanica");
+            n.StvarnaPredaja = Svet.Sada.AddDays(-90);
+            Assert.AreEqual(1, Trazi(P(string.Format(tekst, "Surčin"), Sif(n))).Count, "davno predata");
+            Assert.AreEqual(1, Trazi(P(string.Format(tekst, "Surčin"), Sif(Naj(261820, "Subotica gr.", "Surčin", 23, "Ha", true, 8)))).Count, "otkazana");
+        }
+
+        [TestMethod]
+        public void Raspustanje_se_potvrdi_jednom()
+        {
+            string tekst = "185.691 – Iz Rume prevlači 20 Ea tov. (ID 1806) + 4 Za tov. (ID 1772) do Beograd ranžirne (20 Ea tov. ID 1806, raspustiti na 3. kolosek, park A).";
+            PregledOperatike r = P(tekst, Sif());
+            Assert.AreEqual("MANEVRA Beograd ranžirna A-Beograd ranžirna A 185691 1806", Zadatak(r.Zadaci[1]));
+            PorukaTeksta p = Trazi(r).Single(q => q.Tekst.StartsWith("Raspuštanje"));
+            Assert.AreEqual(0, Trazi(P(tekst, Sif(), p.Izbori[0].Ispravka)).Count(q => q.Tekst.StartsWith("Raspuštanje")));
+        }
+
+        [TestMethod]
+        public void Nepoznata_via_ne_izbacuje_voz()
+        {
+            PregledOperatike r = P("667.002 – Iz Rume prevlači 23 Za tov. (ID 1853) do Šida (Via Nigdina).", Sif());
+            Assert.AreEqual("PREVOZ Ruma-Šid 667002 1853", Zadatak(r.Zadaci.Single()));
+            Assert.IsNull(r.Zadaci[0].ViaID);
+            Assert.IsTrue(Trazi(r).Any(p => p.Tekst.Contains("Nigdina") && p.Tekst.Contains("put voza bira program")));
+        }
+
+        [TestMethod]
+        public void Naziv_kraci_od_sifarnika_je_predlog_a_ne_pogodak()
+        {
+            PregledOperatike r = P("667.002 – Iz Rume ide reži do Aleksandrova.", Sif());
+            StringAssert.Contains(Trazi(r).Single().Tekst, "naziv duži");
+            Assert.AreEqual(St("Aleksandrovo predgrađe"), r.Zadaci[0].DoID);
+        }
+
+        [TestMethod]
+        public void Zadatak_iza_neprepoznate_voznje_ne_ostaje_cutke_u_prethodnoj_stanici()
+        {
+            PregledOperatike r = P("667.100 – Iz Rume ide reži do Nigdine gde će da radi postavku 7 La tov. (ID 1887) na 1. kolosek.\n\n667.002 – Iz Šida ide reži do Rume. Iz Nigdine prevlači 23 Za tov. (ID 1853) do Mladenovca gde se rasprema. Iz Mladenovca ide reži do Rume.", Lok667());
+            Assert.IsTrue(r.Zadaci[0].Poruke.Any(p => p.Trazi && p.Tekst.StartsWith("Vožnja ispred ovog zadatka")));
+            ZadatakTeksta z = r.Zadaci.Single(q => q.Vrsta == VrstaZadatka.Rasprema);
+            Assert.AreEqual(St("Mladenovac"), z.OdID);
+            Assert.AreEqual(StanjeStavke.Proveriti, z.Stanje);
+            Assert.AreEqual(1, r.Zadaci.Count(q => q.Izvor.Pasus == 2 && q.Poruke.Any(p => p.Tekst.StartsWith("Vožnja ispred"))));
+        }
+
+        private static SifarnikOperatike Lok667() { SifarnikOperatike u = Sif(); u.Lokomotive.Add(new LokomotivaPlana { ID = 99, Broj = "667100", IzvorPozicije = "GPS", StanicaID = St("Ruma") }); return u; }
     }
 }

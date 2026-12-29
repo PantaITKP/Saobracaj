@@ -84,7 +84,7 @@ namespace Saobracaj.Planiranje.Tests
         internal static readonly string[] Nazivi =
         {
             "Valjevo", "Niš ranžirna", "Mladenovac", "Crveni Krst", "Novi Sad ranžirna", "Pančevo glavna", "Ruma", "Subotica", "Beograd ranžirna A", "Beograd ranžirna B", "Šid", "Ralja", "Tabanovci", "Kragujevac", "Svrljig", "Prahovo",
-            "Zaječar", "Sremska Mitrovica", "Šabac", "Rimski Šančevi", "Erdut", "Surčin", "Futog", "Bogojevo", "Šid gr.", "Subotica gr.", "Beograd Centar", "Novi Sad", "Pančevo", "Niš", "Bor", "Bor teretna"
+            "Zaječar", "Sremska Mitrovica", "Šabac", "Rimski Šančevi", "Erdut", "Surčin", "Futog", "Bogojevo", "Šid gr.", "Subotica gr.", "Beograd Centar", "Novi Sad", "Pančevo", "Niš", "Bor", "Bor teretna", "Aleksandrovo predgrađe", "Pančevo Vojlovica", "Lazarevac", "Dragačevo"
         };
 
         // ID stanice je njen redni broj u spisku; „Beograd ranžirna A“ se u najavama koristi stalno, a B skoro nikad.
@@ -105,6 +105,8 @@ namespace Saobracaj.Planiranje.Tests
             if (x.Via != null) b.Append(" via " + Opis(x.Via));
             if (x.Carina) b.Append(" carina");
             if (x.PoPotrebi) b.Append(" po potrebi");
+            if (x.CarinaMesto != null) b.Append(" CA " + x.CarinaMesto);
+            if (x.Provera != null) b.Append(" ?" + x.Provera.Substring(0, x.Provera.IndexOf(' ')));
             if (x.Manevra != null) b.Append(" „" + x.Manevra + "“");
             if (x.Polazak != null) b.Append(" polazak " + x.Polazak.Kada(Svet.Sada, new TmpParametri()).ToString("dd.MM. HH:mm"));
             if (x.Kraj != null) b.Append(" kraj " + x.Kraj.Kada(Svet.Sada, new TmpParametri()).ToString("dd.MM. HH:mm"));
@@ -225,6 +227,62 @@ namespace Saobracaj.Planiranje.Tests
             List<string> pre = k(Primer), posle = k("185.673 – ide reži do Rume.\n\n" + Primer.Replace("do Šida.\r\n", "do Šida.\n"));
             Assert.AreEqual(pre.Count, pre.Distinct().Count());
             Assert.AreEqual("", string.Join("\n", pre.Except(posle)));
+        }
+
+        // ---------- pravi planovi iz Planera (dorada v7, odeljak 2) ----------
+
+        [TestMethod]
+        public void Naslov_plana_nije_zadatak_a_ostali_uvod_se_i_dalje_pita()
+        {
+            Isto("-: Napomena PLAN AKTIVNOSTI LOKOMOTIVA:\n185.681: REZI -Valjevo", "PLAN AKTIVNOSTI LOKOMOTIVA: \n\n\n185.681 – ide reži do Valjeva.");
+            Isto("-: Napomena Plan aktivnosti lokomotiva za 29.12.2026.\n185.681: REZI -Valjevo", "Plan aktivnosti lokomotiva za 29.12.2026.\n\n185.681 – ide reži do Valjeva.");
+            Isto("-: Neprepoznato PLAN AKTIVNOSTI LOKOMOTIVA: 185-681 ide kasnije\n185.691: REZI -Valjevo", "PLAN AKTIVNOSTI LOKOMOTIVA: 185-681 ide kasnije\n\n185.691 – ide reži do Valjeva.");
+        }
+
+        [TestMethod]
+        public void Raspustanje_u_zagradi_je_manevra_u_krajnjoj_stanici_koju_treba_proveriti()
+        {
+            Isto("185.691: PREVOZ -Beograd ranžirna A [20 Ea tov 1806] [4 Za tov 1772]\n185.691: MANEVRA - [20 Ea tov 1806] ?Raspuštanje „raspuštanje 20 Ea tov. (ID 1806) na 3. kolosek, park A“\n185.691: PREVOZ Beograd ranžirna A-Lazarevac [4 Za tov 1772]",
+                "185.691 – prevlači 20 Ea tov. (ID 1806) + 4 Za tov. (ID 1772) do Beograd ranžirne (20 Ea tov. ID 1806, raspustiti na 3. kolosek, park A). Iz Beograd ranžirne prevlači 4 Za tov. (ID 1772) do Lazarevca.");
+        }
+
+        [TestMethod]
+        public void Raspustanje_iz_teksta_programa_se_cita_nazad()
+        {
+            Isto("185.691: MANEVRA Beograd ranžirna A- [20 Ea tov 1806] „raspuštanje 20 Ea tov. (ID 1806) na 3. kolosek, park A“\n185.691: RASPREMA -", "185.691 – U st. Beograd ranžirna A radi raspuštanje 20 Ea tov. (ID 1806) na 3. kolosek, park A (2 h, sutra 00:21–02:21) i nakon toga se rasprema.");
+        }
+
+        [TestMethod]
+        public void Carinarnica_u_zagradi_ostaje_uz_voz()
+        {
+            Isto("185.691: PREVOZ Lazarevac-Dragačevo [4 Za tov 1772] CA Požega\n185.691: REZI Dragačevo-Valjevo", "185.691 – Iz Lazarevca prevlači 4 Za tov. (ID 1772) do Dragačeva (CA Požega). Iz Dragačeva ide reži do Valjeva.");
+        }
+
+        [TestMethod]
+        public void Elektrificirani_i_neelektrificirani_kolosek_su_deo_manevre()
+        {
+            Isto("646.001: MANEVRA Subotica- [32 Ea tov 1869] „postavku 32 Ea tov. (ID 1869) na neelektrificirani kolosek“", "646.001 – u st. Subotica radi postavku 32 Ea tov. (ID 1869) na neelektrificirani kolosek.");
+            Isto("648.110: MANEVRA Novi Sad ranžirna- [20 Ea tov 1806] [4 Za tov 1772] „postavku 20 Ea tov. (ID 1806) + 4 Za tov. (ID 1772) na elektrificirani kolosek“\n648.110: MANEVRA - [x Ha tov/praz 1856,1884] „izmenu Ha tov/praz. (ID 1856/1884) na IK”Lokostanica”“\n648.110: RASPREMA -",
+                "648.110 – u st. Novi Sad ranžirna radi postavku 20 Ea tov. (ID 1806) + 4 Za tov. (ID 1772) na elektrificirani kolosek, izmenu Ha tov/praz. (ID 1856/1884) na IK”Lokostanica” i nakon toga se rasprema.");
+        }
+
+        [TestMethod]
+        public void Voz_uz_drugu_lokomotivu_bez_reci_prevlaci_je_prevoz_za_proveru()
+        {
+            Isto("648.200: PREVOZ Prahovo-Zaječar [23 Za praz 1600] 647103/VUCNA prevozi se ?U", "648.200 – Iz Prahova je lok. 647-103 zajedno sa 23 Za praz. (ID 1600) do Zaječara.");
+        }
+
+        [TestMethod]
+        public void Isti_ID_ponovljen_iza_industrijskog_koloseka_nisu_nova_kola()
+        {
+            Isto("648.110: MANEVRA Surčin- [x Ua praz 1571,1591] „utovar x Ua praz. (ID 1571/1591) na IK”Bivši NIS” (ID 1571/1591)“", "648.110 – u st. Surčin radi utovar x Ua praz. (ID 1571/1591) na IK”Bivši NIS” (ID 1571/1591).");
+        }
+
+        [TestMethod]
+        public void Naziv_u_kome_je_samo_jedna_rec_u_genitivu()
+        {
+            Isto("646.001: REZI -Aleksandrovo predgrađe\n646.001: REZI Aleksandrovo predgrađe-Subotica", "646.001 – ide reži do Aleksandrovo Predgrađa. Iz Aleksandrovog predgrađa ide reži do Subotice.");
+            Isto("646.001: REZI -Crveni Krst\n646.001: REZI Niš ranžirna-Valjevo?", "646.001 – ide reži do Crveni Krsta. Iz Niša ranžirne ide reži do Valjva.");
         }
     }
 }

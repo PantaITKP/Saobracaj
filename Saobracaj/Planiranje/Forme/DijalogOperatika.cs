@@ -6,6 +6,7 @@ using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using Saobracaj.Agenti_jobs;
 using Saobracaj.Planiranje.Podaci;
 using Saobracaj.Planiranje.TmpPlan;
 using Saobracaj.Tema;
@@ -42,7 +43,7 @@ namespace Saobracaj.Planiranje.Forme
         private readonly DataGridView tab;
         private readonly Label lblZbir = new Label { Dock = DockStyle.Top, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft }, lblDatum = new Label { AutoSize = true, Visible = false };
         private readonly FlowLayoutPanel poruke = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoScroll = true, WrapContents = false, FlowDirection = FlowDirection.TopDown, BackColor = Color.White };
-        private readonly Button btnIspravi, btnStanica, btnMasa, btnNapomena, btnVrati, btnPlaniraj;
+        private readonly Button btnPlaner, btnIspravi, btnStanica, btnMasa, btnNapomena, btnVrati, btnPlaniraj;
         private readonly Timer kasni = new Timer { Interval = 700 };
         private readonly SplitContainer podela = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Vertical }, desno = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, FixedPanel = FixedPanel.Panel2 };
 
@@ -75,7 +76,8 @@ namespace Saobracaj.Planiranje.Forme
             dtpPocetak.Width = Theme.Dp(170);
             lblDatum.ForeColor = Crvena;
             ThemeApplier.StilCheckBoxa(chkSamo);
-            FlowLayoutPanel vrh = Traka(Dugme("Nalepi iz klipborda", () => { txt.SelectAll(); txt.Nalepi(); }), Dugme("Obriši tekst", Obrisi), new Label { Text = "Početak plana", AutoSize = true }, dtpPocetak, lblDatum);
+            btnPlaner = Dugme("Uzmi poslednji plan iz Planera", UzmiIzPlanera);
+            FlowLayoutPanel vrh = Traka(Dugme("Nalepi iz klipborda", () => { txt.SelectAll(); txt.Nalepi(); }), btnPlaner, Dugme("Obriši tekst", Obrisi), new Label { Text = "Početak plana", AutoSize = true }, dtpPocetak, lblDatum);
             vrh.Dock = DockStyle.Top;
 
             tab = new DataGridView
@@ -271,12 +273,12 @@ namespace Saobracaj.Planiranje.Forme
                             n.DefaultCellStyle.SelectionForeColor = Theme.Tekst;
                             n.DefaultCellStyle.Font = Theme.Tekstualni(9.5f, true);
                         }
-                        ZadatakTeksta z = pregled.Zadaci.FirstOrDefault(q => q.Izvor == x || q.Drugi == x);
+                        ZadatakTeksta z = pregled.Zadaci.FirstOrDefault(q => q.Ima(x));
                         var r = new RedPregleda { X = x, Z = z };
                         List<PorukaTeksta> np;
                         if (z != null) r.Poruke.AddRange(z.Poruke);
                         if (pregled.Neprepoznato.TryGetValue(x, out np)) r.Poruke.AddRange(np);
-                        string opis = z != null ? OpisZadatka(z, p) + (z.Drugi == x ? "\n(isto što i u pasusu " + pregled.Pasusi[z.Izvor.Pasus - 1].Naslov + ")" : "") : x.Stanje == StanjeStavke.Program ? "rečenica koju piše program; računa se ponovo" : x.Stanje == StanjeStavke.Napomena ? "nije zadatak" : "";
+                        string opis = z != null ? OpisZadatka(z, p) + (z.Izvor != x ? "\n(isto što i u pasusu " + pregled.Pasusi[z.Izvor.Pasus - 1].Naslov + ")" : "") : x.Stanje == StanjeStavke.Program ? "rečenica koju piše program; računa se ponovo" : x.Stanje == StanjeStavke.Napomena ? "nije zadatak" : "";
                         string m = string.Join("\n", r.Poruke.Where(q => q.Trazi).Select(q => q.Tekst));
                         DataGridViewRow g = tab.Rows[tab.Rows.Add(x.Tekst.Trim().Replace("\n", " "), opis + (m.Length > 0 ? (opis.Length > 0 ? "\n" : "") + m : ""), z == null || z.Masa == null ? "" : z.Masa.T.HasValue || z.Masa.NajmanjeT.HasValue ? z.Masa.Kratko + "\n" + z.Masa.Opis : z.Masa.Kratko, NazivStanja(x.Stanje))];
                         if (z != null && z.Masa != null)
@@ -335,7 +337,7 @@ namespace Saobracaj.Planiranje.Forme
                 yield return new MestoUTekstu { Od = x.Od, Duzina = x.Duzina, Podloga = x.Stanje == StanjeStavke.Proveriti ? PregledTekstaPlana.PodlogaUpozorenja : x.Stanje == StanjeStavke.Neprepoznato ? PodlogaNeprepoznato : Color.Empty, Slova = x.Stanje == StanjeStavke.Napomena || x.Stanje == StanjeStavke.Program ? Theme.TekstSporedni : Color.Empty };
             if (r == null) yield break;
             // Isti zadatak u drugom pasusu i mesto na koje se odnosi poruka.
-            foreach (StavkaTeksta x in (r.Z == null ? new StavkaTeksta[0] : new[] { r.Z.Izvor, r.Z.Drugi }).Concat(r.Poruke.Select(p => p.Drugo)).Where(q => q != null && q != r.X)) yield return new MestoUTekstu { Od = x.Od, Duzina = x.Duzina, Podloga = PodlogaDruga };
+            foreach (StavkaTeksta x in (r.Z == null ? new StavkaTeksta[0] : new[] { r.Z.Izvor, r.Z.Drugi }.Concat(r.Z.Ostali)).Concat(r.Poruke.Select(p => p.Drugo)).Where(q => q != null && q != r.X)) yield return new MestoUTekstu { Od = x.Od, Duzina = x.Duzina, Podloga = PodlogaDruga };
             yield return new MestoUTekstu { Od = r.X.Od, Duzina = r.X.Duzina, Podloga = PodlogaIzbora };
         }
 
@@ -352,6 +354,24 @@ namespace Saobracaj.Planiranje.Forme
             puni = false;
             izabran = x.Kljuc;
             Izabrano(false);
+        }
+
+        // ---------- plan iz Planera ----------
+
+        // Samo upisuje tekst u polje, isto kao kad ga korisnik nalepi; u Planeru se ništa ne menja.
+        private async void UzmiIzPlanera()
+        {
+            btnPlaner.Enabled = false;
+            try
+            {
+                string t = await Task.Run(() => PlanRepository.Load().Text);
+                if (IsDisposed) return;
+                if (string.IsNullOrWhiteSpace(t)) { EkranOP.Poruka(this, "Poslednji plan u Planeru nema teksta."); return; }
+                txt.SelectAll();
+                txt.SelectedText = t;
+            }
+            catch (Exception ex) { if (!IsDisposed) EkranOP.Poruka(this, "Plan iz Planera nije učitan: " + ex.Message); }
+            finally { if (!IsDisposed) btnPlaner.Enabled = true; }
         }
 
         // ---------- ispravke ----------
