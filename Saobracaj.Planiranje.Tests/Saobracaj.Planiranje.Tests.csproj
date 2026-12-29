@@ -14,7 +14,10 @@
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
     <PackageReference Include="MSTest.TestAdapter" Version="3.6.4" />
     <PackageReference Include="MSTest.TestFramework" Version="3.6.4" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
     <Reference Include="System.Configuration" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Drawing" />
   </ItemGroup>
 
   <ItemGroup>
@@ -23,6 +26,8 @@
     <Compile Include="..\Saobracaj\Planiranje\Pravila\*.cs" Exclude="..\Saobracaj\Planiranje\Pravila\Cenovnik*.cs;..\Saobracaj\Planiranje\Pravila\Faktura*.cs;..\Saobracaj\Planiranje\Pravila\PonudaPredpregled.cs;..\Saobracaj\Planiranje\Pravila\RazlikeTrasa.cs;..\Saobracaj\Planiranje\Pravila\Xlsx*.cs;..\Saobracaj\Planiranje\Pravila\RegistarCitac.cs;..\Saobracaj\Planiranje\Pravila\TurnusExcel.cs;..\Saobracaj\Planiranje\Pravila\ArtikalSlicnost.cs;..\Saobracaj\Planiranje\Pravila\FaktureRuta.cs;..\Saobracaj\Planiranje\Pravila\PonudeArtikal.cs" Link="Pravila\%(Filename)%(Extension)" />
     <Compile Include="..\Saobracaj\Planiranje\Podaci\TabliceOpterecenjaRepo.cs" Link="Podaci\%(Filename)%(Extension)" />
     <Compile Include="..\Saobracaj\Agenti jobs\Db.cs" Link="Podaci\%(Filename)%(Extension)" />
+    <Compile Include="..\Saobracaj\Agenti jobs\PlanTezine.cs;..\Saobracaj\Agenti jobs\TextRangeMapper.cs;..\Saobracaj\Agenti jobs\PlanRepository.cs;..\Saobracaj\Agenti jobs\PlanTextView.cs;..\Saobracaj\Agenti jobs\RouteRules.cs;..\Saobracaj\Agenti jobs\PretragaStanica.cs;..\Saobracaj\Agenti jobs\StationGeography.cs;..\Saobracaj\Agenti jobs\StaniceCenovnika.cs;..\Saobracaj\Agenti jobs\RadniNalogPravila.cs;..\Saobracaj\Agenti jobs\CenovnikPravila.cs;..\Saobracaj\Agenti jobs\RaspustanjeVoza.Pravila.cs;..\Saobracaj\Agenti jobs\IskoriscenjeTrasaObracun.cs" Link="Dispecer\%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\Saobracaj\Agenti jobs\Data\Geography.json" LogicalName="Saobracaj.Agenti_jobs.Data.Geography.json" />
   </ItemGroup>
 
 </Project>

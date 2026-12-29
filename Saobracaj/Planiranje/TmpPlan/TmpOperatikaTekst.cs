@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Text.RegularExpressions;
+using Saobracaj.Agenti_jobs;
 
 namespace Saobracaj.Planiranje.TmpPlan
 {
@@ -109,13 +110,15 @@ namespace Saobracaj.Planiranje.TmpPlan
         private static readonly Regex Radnja = new Regex(@"\b(?:prevlac|rezi|raspremlj|rasprema|radi|prvo dolazi)", R);
 
         private readonly TmpOperatikaStanice stanice;
-        private readonly string izvor;
+        private readonly string izvor;      // bez težina koje Planer dodaje iza ID-a: masa se i dalje uzima iz iste najave
+        private readonly TekstBezTezina bez;
         private readonly SvedenTekst t;
         private readonly string s;          // svedeno, sa zaklonjenim sadržajem navodnika (nazivi koloseka ne smeju da liče na radnje)
 
         internal TmpOperatikaTekst(string tekst, TmpOperatikaStanice st)
         {
-            izvor = tekst ?? "";
+            bez = new TekstBezTezina(tekst ?? "");
+            izvor = bez.Tekst;
             stanice = st;
             t = new SvedenTekst(izvor);
             s = Regex.Replace(t.S, "\"[^\"\\n]{1,80}\"", m => "\"" + new string('q', m.Length - 2) + "\"");
@@ -164,7 +167,8 @@ namespace Saobracaj.Planiranje.TmpPlan
 
         private PasusTeksta Pasus(Match naslov, int od, int telo, int kraj, int rb)
         {
-            var p = new PasusTeksta { RB = rb, Od = t.Izvorno(od), Duzina = t.IzvorniKraj(kraj) - t.Izvorno(od) };
+            int a = bez.Pun(t.Izvorno(od), true);
+            var p = new PasusTeksta { RB = rb, Od = a, Duzina = bez.Pun(t.IzvorniKraj(kraj), true) - a };
             if (naslov != null)
             {
                 p.Loks = Lokomotive(naslov.Groups["l"].Value, UlogaLok.Druga);
@@ -185,7 +189,8 @@ namespace Saobracaj.Planiranje.TmpPlan
             while (a < b && (char.IsWhiteSpace(s[a]) || s[a] == ',' || s[a] == ';')) a++;
             while (b > a && char.IsWhiteSpace(s[b - 1])) b--;
             int od = t.Izvorno(a), duz = Math.Max(0, t.IzvorniKraj(b) - od);
-            return new StavkaTeksta { Pasus = p.RB, Recenica = recenica, Od = od, Duzina = duz, Tekst = izvor.Substring(od, duz), Stanje = stanje };
+            int puno = bez.Pun(od, true);
+            return new StavkaTeksta { Pasus = p.RB, Recenica = recenica, Od = puno, Duzina = bez.Pun(od + duz, true) - puno, Tekst = izvor.Substring(od, duz), Stanje = stanje };
         }
 
         // ---------- rečenice ----------

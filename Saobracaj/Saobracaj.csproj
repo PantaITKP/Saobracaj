@@ -626,6 +626,7 @@
     </Compile>
     <Compile Include="Agenti jobs\PlanRepository.cs" />
     <Compile Include="Agenti jobs\PlanTextView.cs" />
+    <Compile Include="Agenti jobs\PlanTezine.cs" />
     <Compile Include="Agenti jobs\PretragaStanica.cs" />
     <Compile Include="Agenti jobs\RadniNalogDopuna.cs" />
     <Compile Include="Agenti jobs\RadniNalogPravila.cs" />

@@ -123,10 +123,11 @@ namespace Saobracaj.Agenti_jobs
                 painting = false;
                 dirty = false;
                 PlanTextView.Paint(txtDisp, editorPlan);
+                prikazan = editorPlan;
                 FillDGV();
                 ready = true;
                 refreshTimer.Start();
-                Text = "Planer — " + (editorPlan.Name == "" ? "novi plan" : editorPlan.Name);
+                Text = Naslov();
             }
             catch (Exception ex)
             {
@@ -134,6 +135,13 @@ namespace Saobracaj.Agenti_jobs
                 MessageBox.Show(this, ex.Message + "\nPokrenite SQL/001_OperativniPlan.sql u bazi aplikacije.", "Učitavanje planera");
             }
         }
+
+        private PlanSnapshot prikazan = new PlanSnapshot();
+        private string poslednjiNaslov;
+
+        private static string Prikaz(PlanSnapshot p) { return p.VersionID + "|" + string.Join(",", p.Marks.Select(m => m.ID)); }
+
+        private string Naslov() { return poslednjiNaslov ?? "Planer — " + (editorPlan.Name == "" ? "novi plan" : editorPlan.Name); }
 
         private async Task RefreshPlan()
         {
@@ -145,14 +153,18 @@ namespace Saobracaj.Agenti_jobs
                 var snapshot = await Task.Run(() => PlanRepository.Load(requestedPlan == 0 && editorPlan.PlanID > 0 ? editorPlan.PlanID : requestedPlan));
                 if (IsDisposed)
                     return;
-                PlanTextView.Paint(txtDisp, snapshot);
+                // Bez promene se ništa ne upisuje ponovo: kursor i pomeraj ostaju gde su.
+                if (Prikaz(prikazan) != Prikaz(snapshot)) PlanTextView.Paint(txtDisp, snapshot);
+                prikazan = snapshot;
                 if (!dirty)
                 {
                     painting = true;
-                    txtPlaner.Text = snapshot.Text;
+                    var prenos = new PrenosOznaka(PlanRepository.Normalize(txtPlaner.Text), snapshot.Text);
+                    PlanTextView.Zameni(txtPlaner, snapshot.Text, prenos.Kursor);
                     painting = false;
                     editorPlan = snapshot;
                 }
+                Text = Naslov();
             }
             catch (Exception ex)
             {
@@ -382,13 +394,35 @@ namespace Saobracaj.Agenti_jobs
                 SaveGrids();
                 var text = PlanRepository.Normalize(txtPlaner.Text);
                 int plan = editorPlan.PlanID, version = editorPlan.VersionID;
-                var saved = await Task.Run(() => PlanRepository.Save(plan, version, text));
+                PlanSaTezinama tezine = null;
+                string poruka = "";
+                var saved = await Task.Run(() =>
+                {
+                    // Čuvanje plana ne zavisi od težina: ako ne mogu da se pročitaju, čuva se tekst kakav jeste.
+                    try { tezine = PlanRepository.DodajTezine(text, DateTime.Today); poruka = tezine.Poruka(); }
+                    catch (Exception ex)
+                    {
+                        OperationalDiagnostics.Write("Težine u planu: " + ex);
+                        poruka = "Plan je sačuvan, ali težine najava nisu dodate: " + ex.Message;
+                    }
+                    return PlanRepository.Save(plan, version, tezine == null ? text : tezine.Tekst);
+                });
                 if (IsDisposed)
                     return;
                 editorPlan = saved;
+                // Ako je planer kucao dok je čuvanje trajalo, njegov tekst se ne dira.
                 dirty = PlanRepository.Normalize(txtPlaner.Text) != text;
+                if (!dirty)
+                {
+                    painting = true;
+                    try { PlanTextView.Zameni(txtPlaner, saved.Text, new PrenosOznaka(text, saved.Text).Kursor); }
+                    finally { painting = false; }
+                }
                 PlanTextView.Paint(txtDisp, saved);
-                Text = "Planer — sačuvano " + DateTime.Now.ToString("HH:mm:ss") + " (verzija " + saved.VersionNumber + ")";
+                prikazan = saved;
+                poslednjiNaslov = "Planer — sačuvano " + DateTime.Now.ToString("HH:mm:ss") + " (verzija " + saved.VersionNumber + ")";
+                Text = Naslov();
+                if (poruka != "") MessageBox.Show(this, poruka, "Težine najava u planu");
             }
             catch (Exception ex)
             {

@@ -9,6 +9,24 @@ namespace Saobracaj.Agenti_jobs
     {
         [DllImport("user32.dll")]
         private static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
+        [DllImport("user32.dll", EntryPoint = "SendMessage")]
+        private static extern IntPtr SendMessagePoint(IntPtr h, int msg, IntPtr w, ref Point l);
+        private const int EM_GETSCROLLPOS = 0x04DD, EM_SETSCROLLPOS = 0x04DE;
+
+        // Zamena teksta bez pomeranja kursora i pogleda. mesto: gde je isto mesto u novom tekstu.
+        internal static void Zameni(RichTextBox box, string tekst, Func<int, int> mesto)
+        {
+            if (box.Text == tekst) return;
+            int a = box.SelectionStart, b = a + box.SelectionLength;
+            var pogled = new Point();
+            SendMessagePoint(box.Handle, EM_GETSCROLLPOS, IntPtr.Zero, ref pogled);
+            box.Text = tekst;
+            a = Math.Max(0, Math.Min(mesto(a), box.TextLength));
+            b = Math.Max(a, Math.Min(mesto(b), box.TextLength));
+            box.Select(a, b - a);
+            SendMessagePoint(box.Handle, EM_SETSCROLLPOS, IntPtr.Zero, ref pogled);
+        }
+
         internal static void Paint(RichTextBox box, PlanSnapshot plan)
         {
             int start = box.SelectionStart, length = box.SelectionLength;

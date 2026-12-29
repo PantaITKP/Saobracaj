@@ -85,13 +85,14 @@ namespace Saobracaj.Agenti_jobs
                     int version;
                     using (var cmd = Db.Command(c, tx, "INSERT dbo.OperativniPlanStavkaVerzija(StavkaID,BrojVerzije,Tekst,Izmenio) VALUES(@item,@number,@text,@user);SELECT CAST(SCOPE_IDENTITY() AS int)", "@item", item, "@number", old.VersionNumber + 1, "@text", text, "@user", OperationalSession.UserName))
                         version = Convert.ToInt32(cmd.ExecuteScalar());
-                    var mapper = new TextRangeMapper(old.Text, text);
+                    // Poredi se tekst bez težina najava, a pozicije se vraćaju u tekst koji se čuva.
+                    var prenos = new PrenosOznaka(old.Text, text);
                     foreach (var mark in old.Marks)
                     {
-                        int start;
-                        if (!mapper.TryMap(mark.Start, mark.Length, out start))
+                        int start, length;
+                        if (!prenos.Prenesi(mark.Start, mark.Length, out start, out length))
                             continue;
-                        using (var cmd = Db.Command(c, tx, @"INSERT dbo.OperativniPlanOznaka(StavkaVerzijaID,PocetnaPozicija,Duzina,OznaceniTekst,Oznacio,OznacenoUtc,PrenetoSaOznakeID) VALUES(@v,@start,@length,@text,@user,@utc,@old)", "@v", version, "@start", start, "@length", mark.Length, "@text", mark.Text, "@user", mark.User, "@utc", mark.CreatedUtc, "@old", mark.ID))
+                        using (var cmd = Db.Command(c, tx, @"INSERT dbo.OperativniPlanOznaka(StavkaVerzijaID,PocetnaPozicija,Duzina,OznaceniTekst,Oznacio,OznacenoUtc,PrenetoSaOznakeID) VALUES(@v,@start,@length,@text,@user,@utc,@old)", "@v", version, "@start", start, "@length", length, "@text", text.Substring(start, length), "@user", mark.User, "@utc", mark.CreatedUtc, "@old", mark.ID))
                             cmd.ExecuteNonQuery();
                     }
 
@@ -107,6 +108,24 @@ namespace Saobracaj.Agenti_jobs
                     throw;
                 }
             }
+        }
+
+        // Težine najava za tekst plana: jedan kratak upit, van transakcije čuvanja, bez zaključavanja najava.
+        internal static PlanSaTezinama DodajTezine(string text, DateTime danas)
+        {
+            text = Normalize(text);
+            var tezine = new Dictionary<int, decimal?>();
+            var ids = PlanTezine.Kandidati(text, danas);
+            if (ids.Count > 0)
+                using (var c = Db.Open())
+                using (var cmd = Db.Command(c, null, "SELECT ID,MAX(Tezina) AS Tezina FROM dbo.Najava WITH(NOLOCK) WHERE ID IN (" +
+                    string.Join(",", ids.Select(x => x.ToString(System.Globalization.CultureInfo.InvariantCulture))) + ") GROUP BY ID"))
+                {
+                    cmd.CommandTimeout = 10;
+                    using (var r = cmd.ExecuteReader())
+                        while (r.Read()) tezine[Convert.ToInt32(r[0])] = r.IsDBNull(1) ? (decimal?)null : Convert.ToDecimal(r[1]);
+                }
+            return PlanTezine.Dodaj(text, danas, tezine);
         }
 
         public static void Mark(int planId, int versionId, int start, int length, string selected, bool remove)
