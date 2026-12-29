@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using Saobracaj.Agenti_jobs;
 
 namespace Saobracaj.Planiranje.TmpPlan
 {
@@ -374,6 +375,13 @@ namespace Saobracaj.Planiranje.TmpPlan
 
         // ---------- vozovi i najave ----------
 
+        // Najava tekuće pa prethodne godine (BrojNajave); u decembru može već da postoji i najava za sledeću godinu.
+        private int? Broj(string b, List<NajavaTmp> l)
+        {
+            Func<int, bool> ima = id => l.Any(q => q.ID == id);
+            return BrojNajave.Nadji(b, r.Pocetak.AddMonths(1), ima) ?? BrojNajave.Nadji(b, r.Pocetak, ima);
+        }
+
         private void PoveziVozove()
         {
             var poKljucu = new Dictionary<string, VozTeksta>();
@@ -383,7 +391,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                     int n = Ceo(b);
                     List<NajavaTmp> l = u.Najave.Where(q => q.ID % 10000 == n % 10000).OrderByDescending(q => q.ID).ToList();
                     string izbor = Vrednost(VrstaIspravke.Najava, n.ToString());
-                    NajavaTmp naj = izbor != null ? l.FirstOrDefault(q => q.ID == Ceo(izbor)) : n >= 10000 ? l.FirstOrDefault(q => q.ID == n) : l.FirstOrDefault();
+                    NajavaTmp naj = izbor != null ? l.FirstOrDefault(q => q.ID == Ceo(izbor)) : l.FirstOrDefault(q => q.ID == Broj(n >= 10000 ? b : n.ToString("0000"), l));
                     string k = naj == null ? "t" + n : "n" + naj.ID;
                     VozTeksta v;
                     if (!poKljucu.TryGetValue(k, out v)) { poKljucu[k] = v = new VozTeksta { Oznaka = n >= 10000 ? b : n.ToString("0000"), Najava = naj, IsteCifre = l }; r.Vozovi.Add(v); }
@@ -473,7 +481,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 {
                     z.Poruke.Add(new PorukaTeksta
                     {
-                        Trazi = izabrano == null, Tekst = v.IsteCifre.Count == 0 ? "Najava sa brojem " + v.Oznaka + " ne postoji. Zadatak ostaje sa podacima iz teksta: " + (ZnaMasu(z) ? "dužina nije proverena." : "masa i dužina nisu proverene.") : ZnaMasu(z) ? "Voz je bez najave: dužina nije proverena." : "Voz je bez najave: masa i dužina nisu proverene.",
+                        Trazi = izabrano == null, Tekst = v.IsteCifre.Count == 0 || izabrano == null ? "Najava sa brojem " + v.Oznaka + " ne postoji" + (v.IsteCifre.Count == 0 ? "" : " u ovoj ni u prethodnoj godini") + ". Zadatak ostaje sa podacima iz teksta: " + (ZnaMasu(z) ? "dužina nije proverena." : "masa i dužina nisu proverene.") : ZnaMasu(z) ? "Voz je bez najave: dužina nije proverena." : "Voz je bez najave: masa i dužina nisu proverene.",
                         Izbori = new[] { new IzborTeksta { Naziv = "Ostaje bez najave", Ispravka = Isp(VrstaIspravke.Najava, broj, "0") } }.Concat(v.IsteCifre.Take(6).Select(n => IzborNajave(z, n, broj))).ToList()
                     });
                     continue;

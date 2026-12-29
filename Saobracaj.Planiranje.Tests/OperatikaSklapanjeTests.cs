@@ -61,6 +61,25 @@ namespace Saobracaj.Planiranje.Tests
         }
 
         [TestMethod]
+        public void Kratak_broj_oko_nove_godine_trazi_tekucu_pa_prethodnu()
+        {
+            Func<DateTime, string, NajavaTmp[], VozTeksta> voz = (kad, broj, n) => TmpOperatika.Procitaj("185.691 – Iz Rume prevlači 20 Ea tov. (ID " + broj + ") do Šida.", kad, Sif(n), null).Vozovi.Single();
+            NajavaTmp nova = Naj(270001, "Ruma", "Šid", 20, "Ea", true), stara = Naj(260001, "Ruma", "Šid", 20, "Ea", true), decembar = Naj(261880, "Ruma", "Šid", 20, "Ea", true), lane = Naj(251880, "Ruma", "Šid", 20, "Ea", true);
+            foreach (DateTime kad in new[] { new DateTime(2026, 12, 31, 19, 0, 0), new DateTime(2027, 1, 1, 7, 0, 0) })
+            {
+                Assert.AreEqual(270001, voz(kad, "0001", new[] { stara, nova }).Najava.ID, kad.ToString());
+                Assert.AreEqual(260001, voz(kad, "0001", new[] { stara }).Najava.ID, kad.ToString());
+                VozTeksta v = voz(kad, "1880", new[] { lane, decembar });
+                Assert.AreEqual(261880, v.Najava.ID, kad.ToString());
+                CollectionAssert.AreEquivalent(new[] { 251880, 261880 }, v.IsteCifre.Select(q => q.ID).ToList(), "sve sa istim ciframa ostaju u ponudi");
+            }
+            // Starija od prethodne godine se ne uzima sama, ali se nudi.
+            VozTeksta samoStara = voz(new DateTime(2027, 1, 1, 7, 0, 0), "1880", new[] { lane });
+            Assert.IsNull(samoStara.Najava);
+            Assert.AreEqual(251880, samoStara.IsteCifre.Single().ID);
+        }
+
+        [TestMethod]
         public void Neslaganje_dva_pasusa_trazi_izbor_i_vazi_izabrano()
         {
             string tekst = "647.001 – Iz Rume zajedno sa lok. 441-513 prevlači 24 Za praz. (ID 1621) do Šida.\n\n441.513 – Iz Rume zajedno sa lok. 647-001 prevlači 25 Za praz. (ID 1621) do Subotice.";
