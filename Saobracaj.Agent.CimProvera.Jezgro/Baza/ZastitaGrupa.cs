@@ -205,7 +205,13 @@ namespace Saobracaj.Agent.CimProvera.Baza
             skraceneTeretnice.Clear(); nevezaniDogadjajiMaila.Clear(); kopijePoMrn.Clear(); zadrzaneTeretnice.Clear(); uputnaSpiska.Clear(); smerMaila.Clear(); poslovPoOznaciLista.Clear();
             pk?.NajbliziNazivi.Clear();
             izvorUpisa = null;
+            omZaCuvanje = default;
         }
+
+        /// <summary>v3.8.5 (pregled koda): događaji maila za INTERNO kada mail nije vezan ni za jedan posao. Čista funkcija.</summary>
+        internal static string IzostavljeniDogadjaji(IEnumerable<Radionica.Dogadjaj> dogadjaji) =>
+            string.Join("; ", (dogadjaji ?? Enumerable.Empty<Radionica.Dogadjaj>()).Where(d => !d.IzPitanja).Select(d => string.Join(" ", new[] { d.Tip, d.Vrednost,
+                d.Vreme.HasValue ? d.Vreme.Value.ToString("dd.MM.yyyy HH:mm", CultureInfo.InvariantCulture) : d.VremeTekst, d.MestoTekst }.Where(x => !string.IsNullOrWhiteSpace(x)))).Distinct().Take(15));
 
         /// <summary>v3.8.5 (B4): prilozi maila samo kao dokumenti – bez posla, teretnice i događaja.</summary>
         private void SacuvajSamoPriloge(MailZaUpis m, IshodUpisa ishod)
@@ -228,8 +234,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
         {
             zadrzaniFajlovi = null;
             var pre = StanjeAktivnih();
-            // v3.8.5 (A1): i zapamćeni zahtevi za OM broj se vraćaju – inače bi drugi krug poruku HITNO smatrao već javljenom
-            var stanjaPre = (string.IsNullOrEmpty(FolderStanja) ? new string[0] : new[] { CekajuciDogadjajiNiti.ImeFajla, OmZahtev.ImeFajla })
+            var stanjaPre = (string.IsNullOrEmpty(FolderStanja) ? new string[0] : new[] { CekajuciDogadjajiNiti.ImeFajla })
                 .Select(x => Path.Combine(FolderStanja, x)).Select(x => (fajl: x, pre: File.Exists(x) ? File.ReadAllBytes(x) : null)).ToList();
             var nijeUpisan = false;
             var cit7Pre = m.Provera?.Cit7.Select(x => (x, x.PrimenjenNaPosao)).ToList();
@@ -274,6 +279,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
                     ishod.InvarijantiZaustavilo++;
                     var t = "Mail nije menjao posao: " + string.Join("; ", javljeno.Distinct()) + " – upis za taj posao je vraćen, "
                             + (nijeUpisan ? "mail nije vezan ni za jedan posao (prilozi su sačuvani bez posla)" : zadrzaniFajlovi.ContainsKey("*") ? "sačuvani su samo dokumenti" : "dokumenti su sačuvani i vezani („" + string.Join("“, „", zadrzaniFajlovi.Keys.Select(Path.GetFileName)) + "“)") + "; proveriti ručno (invarijanta A1, v3.8.4).";
+                    if (nijeUpisan && IzostavljeniDogadjaji(m.Dogadjaji) is string izost && izost.Length > 0) t += " Događaji iz maila koji nisu upisani: " + izost + ".";
                     ishod.Interno.Add(t);
                     ishod.Zaustavljeno.Add("zaštita grupa: " + string.Join("; ", javljeno.Distinct()));
                 }

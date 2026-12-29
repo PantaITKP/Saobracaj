@@ -113,13 +113,14 @@ namespace Saobracaj.Agent.CimProvera.Tests
         public void B5_isti_voz_do_granice_je_isti_posao()   // 10193 / 10513 / 10963, voz 56579 027
         {
             Assert.IsTrue(UpisUBazu.IstiVoz("56579 027", "56579027")); Assert.IsFalse(UpisUBazu.IstiVoz("56579 027", "56579 028")); Assert.IsTrue(UpisUBazu.IstiVoz("279F", "279"));
-            Assert.AreEqual("56579027", UpisUBazu.VozIzReference("56579027")); Assert.AreEqual("56579 027", UpisUBazu.VozIzReference("56579 027"));
+            Assert.AreNotEqual("26123456", UpisUBazu.VozIzReference("26123456"), "8 cifara bez razmaka nije uvek broj voza"); Assert.IsTrue(UpisUBazu.IstiVozDoGranice("56579 027", "", "56579027")); Assert.IsFalse(UpisUBazu.IstiVozDoGranice("56579 027", "", "56579028")); Assert.AreEqual("56579 027", UpisUBazu.VozIzReference("56579 027"));
             var o = new UpisUBazu.OdlukaNajave { Grupa = 1, Vrsta = "NEPOTPUN", Otpravna = 1350, Stanica1 = 94 }; var s = new StavkaNajave { Voz = "56579 027", SamoDoGranice = true };
             var d = new DateTime(2026, 12, 29);
-            UpisUBazu.KandidatNajave Ka(int dan, DateTime? stigao = null) => new UpisUBazu.KandidatNajave { Id = 10193, IzNajave = true, Voz = "56579027", Otpravna = 1350, Datum = d.AddDays(dan), Stigao = stigao };
+            UpisUBazu.KandidatNajave Ka(int dan, DateTime? stigao = null) => new UpisUBazu.KandidatNajave { Id = 10193, IzNajave = true, Referenca = "56579027", Otpravna = 1350, Datum = d.AddDays(dan), Stigao = stigao };
             int? P(UpisUBazu.KandidatNajave k, DateTime dt) => UpisUBazu.IzaberiPosaoNajave(o, s, dt, new[] { k }, x => x).id;
-            Assert.AreEqual(10193, P(Ka(0), d)); Assert.AreEqual(10193, P(Ka(-6), d), "6 dana"); Assert.IsNull(P(Ka(-8), d), "8 dana – nov voz");
+            Assert.AreEqual(10193, P(Ka(0), d)); Assert.AreEqual(10193, P(Ka(-6), d), "6 dana"); Assert.IsNull(P(Ka(-7), d), "isti dan sledeće nedelje"); Assert.IsNull(P(Ka(-8), d), "8 dana – nov voz");
             Assert.AreEqual(10193, P(Ka(0, d.AddHours(15)), d), "najava za dan dolaska"); Assert.IsNull(P(Ka(0, d.AddHours(15)), d.AddDays(5)), "voz je stigao – kasniji dan je nov voz");
+            var blizi = Ka(-2); blizi.Id = 10200; Assert.AreEqual(10200, UpisUBazu.IzaberiPosaoNajave(o, s, d, new[] { Ka(-5), blizi }, x => x).id, "najbliži datum");
         }
 
         [TestMethod]
@@ -131,6 +132,9 @@ namespace Saobracaj.Agent.CimProvera.Tests
             var z = new ZapisTl { Bruto = 1717.5 }; var d = new DateTime(2026, 12, 29);
             Assert.IsTrue(UpisUBazu.ListBezDatumaIstiObrt(new[] { z }, new ZapisTl { Bruto = 1717.5 }, d.AddDays(-9), null, d, 2)); Assert.IsFalse(UpisUBazu.ListBezDatumaIstiObrt(new[] { z }, new ZapisTl { Bruto = 1650 }, d.AddDays(-9), null, d, 2));
             Assert.IsFalse(UpisUBazu.ListBezDatumaIstiObrt(new[] { z }, z, d.AddDays(-20), null, d, 2));
+            ZapisTl K(params string[] kola) => new ZapisTl { Kola = kola.ToList() };
+            Assert.IsFalse(UpisUBazu.ListBezDatumaIstiObrt(new[] { K("335593050693", "335593051824") }, K("378478184401", "378478184427"), d.AddDays(-7), null, d, 2), "druga kola");
+            Assert.IsTrue(UpisUBazu.ListBezDatumaIstiObrt(new[] { K("335593050693", "335593051824") }, K("335593050693", "335593051824"), d.AddDays(-7), null, d, 2));
         }
 
         [TestMethod]
@@ -161,10 +165,28 @@ namespace Saobracaj.Agent.CimProvera.Tests
             var t = "Wagenliste für Güterzüge\nFür Zug 51836 am 21.12.2026\n   1 33-55-9305 069-3  B 4 144 0 25                    25 K   Uacs 5/301-70          Köln-Godorf Hafen\n"
                   + "   8 83-56-9322 548-3  B 4 144 0 26                    25 LL H Uacs 5/301-70         Köln\n20 33-55-9305 182-4    B 4 140 0 25                    23 LL (H) Uacs 5/301-70\n3 33-55-9305 069-4 B 4 144 0 25 25 K Uacs\n";
             var k = LokalniCitac.WagenlisteGuterzug(t);
-            Assert.AreEqual(3, k.Count, "neispravna kontrolna cifra se ne uzima");
+            Assert.AreEqual(3, k.Count, "neispravna kontrolna cifra se ne uzima"); CollectionAssert.AreEqual(new[] { 1, 8, 20 }, k.Select(x => x.Rb).ToArray(), "RB sa obrasca – praznina znači nepotpun spisak");
             Assert.AreEqual("335593050693", k[0].Broj); Assert.AreEqual(4, k[0].Osovine); Assert.AreEqual(14.4, k[0].DuzinaM); Assert.AreEqual(25000, k[0].TaraKg); Assert.AreEqual(0, k[0].NetoKg); Assert.IsTrue(k[0].Prazna);
             Assert.AreEqual("Uacs", k[0].Serija); Assert.AreEqual(26000, k[1].TaraKg); Assert.AreEqual(14.0, k[2].DuzinaM);
             Assert.AreEqual(0, LokalniCitac.WagenlisteGuterzug(t.Replace("Wagenliste", "Liste")).Count);
+        }
+
+        [TestMethod]
+        public void PR4_poslu_u_najavi_se_Stanica2_ne_menja()   // pregled koda, B2: Pančevo varoš 405 / Pančevo glavna 247
+        {
+            Dictionary<string, object> K(object naj) => new Dictionary<string, object> { ["ID"] = 1, ["Stanica2ID"] = 405, ["NajavaID1"] = naj, ["NajavaID2"] = DBNull.Value, ["UputnaID"] = 405 };
+            var d = new Dictionary<string, object> { ["ID"] = 2, ["Stanica2ID"] = 247 };
+            var p = new List<string>();
+            Assert.AreEqual(247, UpisUBazu.PlanSpajanja(K(DBNull.Value), d, 2, null, (k, v) => v + "", p, null)["Stanica2ID"]); Assert.AreEqual(0, p.Count);
+            Assert.IsFalse(UpisUBazu.PlanSpajanja(K(261799), d, 2, null, (k, v) => v + "", p, null).ContainsKey("Stanica2ID")); StringAssert.Contains(p.Single(), "već u najavi");
+        }
+
+        [TestMethod]
+        public void PR7_izostavljeni_dogadjaji_se_navode()   // pregled koda, B4
+        {
+            var t = UpisUBazu.IzostavljeniDogadjaji(new[] { new Radionica.Dogadjaj { Tip = "ETA", Vreme = new DateTimeOffset(2026, 12, 29, 15, 25, 0, TimeSpan.FromHours(1)), MestoTekst = "Vršac" },
+                new Radionica.Dogadjaj { Tip = "BROJ_VOZA", Vrednost = "279", IzPitanja = true } });
+            Assert.AreEqual("ETA 29.12.2026 15:25 Vršac", t); Assert.AreEqual("", UpisUBazu.IzostavljeniDogadjaji(null));
         }
 
         // ---------------------------------------------------------------- APP

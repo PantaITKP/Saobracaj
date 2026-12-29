@@ -610,6 +610,9 @@ namespace Saobracaj.Agent.CimProvera.Baza
         {
             if (!datumGrupe.HasValue || (primljeno.Date - datumGrupe.Value.Date).TotalDays > 14) return false;
             if (smer == 1 && datumDruge.HasValue && datumDruge.Value.Date < primljeno.Date) return false;
+            // druga kola = drugi voz, i kada mase nisu poznate ili su iste
+            var kolaPosla = new HashSet<string>(zapisi.SelectMany(z => z.Kola).Select(BrojKolaUic.Cifre)); var kolaLista = nov.Kola.Select(BrojKolaUic.Cifre).Distinct().ToList();
+            if (kolaPosla.Count >= 2 && kolaLista.Count >= 2 && kolaLista.Count(kolaPosla.Contains) < 0.8 * Math.Min(kolaLista.Count, kolaPosla.Count)) return false;
             double? M(ZapisTl z) => z.Bruto > 0 ? z.Bruto : z.Neto > 0 ? z.Neto : z.Tara > 0 ? z.Tara : null;
             bool Ista(double? a, double? b) => !(a > 0) || !(b > 0) || Math.Abs(a.Value - b.Value) <= 0.001 * Math.Max(a.Value, b.Value);
             var poznati = zapisi.Where(z => M(z) > 0).ToList();
@@ -1775,8 +1778,9 @@ WHERE p.TeretnicaID IS NULL AND p.Kolona LIKE 'TL:%' AND j.Kreirano >= DATEADD(d
             if (id.HasValue && parGrupa && smer == 2 && staroZaglavlje != null && staroZaglavlje.TryGetValue("Stanica2ID", out var s2Pre) && s2Pre is int s2P
                 && glavni.P.V.TryGetValue("Stanica2ID", out var s2Nova) && s2Nova is int s2N && s2P != s2N && IstoMesto(s2P, s2N))
             {
-                if (Skalar("SELECT TOP 1 1 FROM planiranje.tmpJobsPolje WHERE JobID = @j AND TeretnicaID IS NULL AND Kolona = 'Stanica2ID' AND RucnoIzmenjeno = 1", "@j", id.Value) == null) izvor.Ispravka.Add("Stanica2ID");
-                ishod.Interno.Add("Posao " + id + ": spojeni dolazak (" + MestoStanice(s2P) + ") i odlazak (" + MestoStanice(s2N) + ") istog mesta – " + opisPara + ".");
+                var uNajavi = staroZaglavlje.TryGetValue("NajavaID1", out var nn1) && nn1 is int || staroZaglavlje.TryGetValue("NajavaID2", out var nn2) && nn2 is int;
+                if (!uNajavi && Skalar("SELECT TOP 1 1 FROM planiranje.tmpJobsPolje WHERE JobID = @j AND TeretnicaID IS NULL AND Kolona = 'Stanica2ID' AND RucnoIzmenjeno = 1", "@j", id.Value) == null) izvor.Ispravka.Add("Stanica2ID");
+                ishod.Interno.Add("Posao " + id + ": spojeni dolazak (" + MestoStanice(s2P) + ") i odlazak (" + MestoStanice(s2N) + ") istog mesta – " + opisPara + (uNajavi ? "; posao je već u najavi, Stanica2 nije menjana" : "") + ".");
             }
             // v3.8.4 (K4, N87): nova uputna sa ispravljenog lista istog voza (voz 306: Venezia → Poggio Rusco) se upisuje
             if (id.HasValue && grupaPostojala && glavni.Uputna is int novaUp && staroZaglavlje.TryGetValue("UputnaID", out var sup) && sup is int staraUp && Cvor(novaUp) != Cvor(staraUp)

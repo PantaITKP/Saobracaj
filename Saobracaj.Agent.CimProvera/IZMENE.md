@@ -16,7 +16,8 @@
 - **B9 / N157 (10966):** „22"P" Leere kesselwagen“ = 22 kola; čitač „Wagenliste für Güterzüge“ (RailIT); spisak iz iste niti sa istim brojem kola vezuje se kada stigne list bez brojeva kola.
 - **C2 / N142 (7284):** pravilo „RID po kolima na spisku“ gleda sve spiskove voza.
 - **APP / N144:** „Prebaci u najavu“ i „OP_Jobs iz najave“: RID broj ide u polje „RID broj“ (`Najava.OnBroj`), a OM broj u „OM Broj“ (`Najava.RIDBroj`); do sada je bilo obrnuto. Brojevi koji ne staju u 50 znakova navode se u napomeni.
-- Čitač L99.
+- **Pregled koda:** zahtevi za OM se pamte tek posle COMMIT-a; referenca od 8 cifara bez razmaka je broj voza samo kod najave do granice; isti dan sledeće nedelje je sledeći voz; druga kola na listu bez datuma = drugi obrt; poslu u najavi se Stanica2 ne menja; „Wagenliste“ sa preskočenim redom je nepotpuna; izostavljeni događaji se navode u INTERNO.
+- Čitač L100.
 
 ## 2026-12-28 – 3.8.4: zaštita grupa pre upisa, bezbednosni listovi (SDS), odgovori Pripreme i IT-a
 

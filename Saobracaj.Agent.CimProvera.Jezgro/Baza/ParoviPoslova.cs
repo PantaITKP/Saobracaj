@@ -1081,7 +1081,11 @@ WHERE d.Primljeno IS NOT NULL AND (d.ID IN (SELECT t.DokumentID FROM planiranje.
             if (k.ContainsKey("KPTovarniList") && V(d, "KPTovarniList") is bool kpd && kpd && !(V(k, "KPTovarniList") is bool kpk && kpk)) postavi["KPTovarniList"] = true;
             if (V(d, "ImaGreske") is bool gd && gd && !(V(k, "ImaGreske") is bool gk && gk)) postavi["ImaGreske"] = true;
             // v3.8.5 (B2): Stanica2 dolaska i odlaska u istom mestu – važi ona sa tovarnog lista odlaska
-            if (g == 2 && !ruc.Contains("Stanica2ID") && V(k, "Stanica2ID") is int s2k && V(d, "Stanica2ID") is int s2d && s2k != s2d && IstoMesto(s2k, s2d)) postavi["Stanica2ID"] = s2d;
+            if (g == 2 && !ruc.Contains("Stanica2ID") && V(k, "Stanica2ID") is int s2k && V(d, "Stanica2ID") is int s2d && s2k != s2d && IstoMesto(s2k, s2d))
+            {
+                if (Prazno(V(k, "NajavaID1")) && Prazno(V(k, "NajavaID2"))) postavi["Stanica2ID"] = s2d;
+                else poruke?.Add("posao je već u najavi – Stanica2 ostaje " + opis("Stanica2ID", s2k) + ", na listu odlaska je " + opis("Stanica2ID", s2d));
+            }
             // v3.3.6 (O): ručna napomena korisnika grupe prelazi sa grupom; obe napomene iste grupe → spojen tekst sa oznakom izvora + INTERNO
             var nk = "NapomenaKorisnika" + g;
             if (k.ContainsKey(nk) && V(d, nk) is string nd && nd.Trim().Length > 0)

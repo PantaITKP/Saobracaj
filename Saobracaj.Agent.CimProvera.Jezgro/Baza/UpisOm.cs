@@ -47,7 +47,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
         /// </summary>
         private void UpisiOm(IEnumerable<Dokument> dokumenti, Func<string, int?> dokId, MailZaUpis m, IshodUpisa ishod)
         {
-            var stanje = string.IsNullOrEmpty(FolderStanja) ? new List<OmZahtev>() : OmZahtev.Ucitaj(FolderStanja);
+            var stanje = omZaCuvanje.lista ?? (string.IsNullOrEmpty(FolderStanja) ? new List<OmZahtev>() : OmZahtev.Ucitaj(FolderStanja));
             var iz = NormIzvor(Izvor);
             var promena = false; var novi = new List<OmZahtev>();
             foreach (var g in dokumenti.Where(d => d.Om != null).GroupBy(d => d.Fajl))
@@ -66,6 +66,11 @@ namespace Saobracaj.Agent.CimProvera.Baza
             }
             foreach (var z in stanje.Where(x => x.Izvor == iz && x.Obrazac != null && x.Primljeno >= m.Primljeno.AddDays(-OmZahtev.Dana)).OrderBy(x => x.Primljeno).ToList())
             {
+                if (!novi.Contains(z))
+                {
+                    if (z.DokId.HasValue && Skalar("SELECT ID FROM planiranje.tmpDokument WHERE ID = @d", "@d", z.DokId.Value) == null) { z.DokId = null; promena = true; }
+                    if (z.Posao > 0 && Skalar("SELECT ID FROM planiranje.tmpJobs WHERE ID = @j", "@j", z.Posao) == null) { z.Posao = 0; z.Grupa = 0; promena = true; }
+                }
                 // posao je otvoren tek sada (list posle zahteva)
                 if (z.Posao == 0 && !novi.Contains(z))
                 {
@@ -79,10 +84,23 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 z.Javljeno.Add(potpis); promena = true;
                 ishod.Interno.Insert(0, OmZahtev.Poruka(z.Fajl, z.Obrazac.Voz, z.Obrazac.OmBroj, z.Posao, z.Grupa, razlike, z.Obrazac.Kola.Count));
             }
-            if (promena && !string.IsNullOrEmpty(FolderStanja))
-                try { OmZahtev.Sacuvaj(FolderStanja, stanje, m.Primljeno); }
-                catch (Exception ex) { log?.Upozorenje("  " + OmZahtev.ImeFajla + " nije sačuvan: " + ex.Message); }
+            if (promena) omZaCuvanje = (stanje, m.Primljeno);
         }
+
+        /// <summary>v3.8.5 (pregled koda): spisak zahteva čeka COMMIT – posle ROLLBACK-a (deadlock, zaštita grupa) u fajlu ne sme da ostane posao ili dokument kog nema.</summary>
+        private (List<OmZahtev> lista, DateTime sada) omZaCuvanje;
+
+        private void SacuvajOmZahteve(bool potvrdjeno)
+        {
+            var (lista, sada) = omZaCuvanje; omZaCuvanje = default;
+            if (!potvrdjeno || lista == null || string.IsNullOrEmpty(FolderStanja)) return;
+            try { OmZahtev.Sacuvaj(FolderStanja, lista, sada); }
+            catch (Exception ex) { log?.Upozorenje("  " + OmZahtev.ImeFajla + " nije sačuvan: " + ex.Message); }
+        }
+
+        /// <summary>v3.8.5: polje je do sada popunjeno samo iz zahteva za OM – i posle dopune ostaje tako označeno, da bi ga tovarni list zamenio.</summary>
+        private bool SamoIzZahtevaOm(int job, string kolona) =>
+            Skalar("SELECT Rubrika FROM planiranje.tmpJobsPolje WHERE JobID = @j AND TeretnicaID IS NULL AND Kolona = @k", "@j", job, "@k", kolona) as string == "zahtev za OM";
 
         /// <summary>v3.8.5 (A1): kola (prvih 11 cifara) i RID svakog tovarnog lista grupe posla.</summary>
         private List<(HashSet<string> kola, string rid)> ListoviZaOm(int job, int grupa) =>
@@ -165,7 +183,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
                 }
                 if (rucno.Contains(k) && PraznaVrednost(stari[k])) continue;
                 pp.Postavi(k, k.StartsWith("RIDBroj", StringComparison.Ordinal) ? SpojiRid(new[] { stari[k] as string, v }) : v,
-                    (k.StartsWith("OMBroj", StringComparison.Ordinal) ? "odobreni OM broj iz odgovora na zahtev „" : "zahtev za OM „") + fajl + "“", PraznaVrednost(stari[k]) ? "zahtev za OM" : "r23/r21", 95, "", kljucFajla);
+                    (k.StartsWith("OMBroj", StringComparison.Ordinal) ? "odobreni OM broj iz odgovora na zahtev „" : "zahtev za OM „") + fajl + "“", PraznaVrednost(stari[k]) || SamoIzZahtevaOm(job, k) ? "zahtev za OM" : "r23/r21", 95, "", kljucFajla);
                 promene.Add(k); if (!rucno.Contains(k)) upisano.Add(k + " = " + pp.V[k]);
             }
             if (promene.Count > 0)

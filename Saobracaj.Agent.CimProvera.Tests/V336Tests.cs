@@ -381,7 +381,7 @@ namespace Saobracaj.Agent.CimProvera.Tests
             Assert.AreEqual("33/1203", om);
             (rid, om) = UpisUBazu.RidOmIzKemlerUn(new[] { "33/1203", "268/1005" });
             Assert.AreEqual("33/1203;268/1005", rid);   // v3.8.2 (B12, 5002): sve oznake voza, ne „(+1)“
-            Assert.AreEqual("33/1203;268/1005", om);
+            Assert.AreEqual("33/1203, 268/1005", om);
             Assert.IsNull(UpisUBazu.RidOmIzKemlerUn(new string[0]).rid);
             Assert.IsTrue(UpisUBazu.JeZahtevZaOm("ZAHTEV ZA OM BROJ Prahovo"));
         }

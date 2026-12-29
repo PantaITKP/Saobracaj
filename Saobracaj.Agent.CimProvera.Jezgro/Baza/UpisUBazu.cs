@@ -258,6 +258,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
             grupaDokumenata.Clear();   // v3.2: poslovi ovog maila (znak „ista prepiska“ i Grupa događaja) – samo za tekući mail
             spiskoviMaila.Clear();
             skraceneTeretnice.Clear();
+            omZaCuvanje = default;
             var svoja = spoljna == null;
             PrvaSqlGreska = null;
             c = svoja ? Otvori(konekcija) : spoljna.Connection;
@@ -280,6 +281,7 @@ namespace Saobracaj.Agent.CimProvera.Baza
                     DodataKolaOdlaska(ishod);   // v3.8.4 (K7)
                     foreach (var x in duz.PorukeIPrazni()) if (!ishod.Interno.Contains(x)) ishod.Interno.Add(x);
                     if (svoja) tx.Commit();
+                    SacuvajOmZahteve(svoja);   // v3.8.5 (A1): posle COMMIT-a
                     UpisiSds(m.Sds, svoja);   // v3.8.4 (B8): posle COMMIT-a
                 }
                 catch (Exception ex)
