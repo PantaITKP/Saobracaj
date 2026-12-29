@@ -65,7 +65,7 @@ namespace Saobracaj.Agenti_jobs
         private static readonly Regex Prvi = new Regex(@"\bID" + Razmak + "[:.]?" + Razmak + @"(?<b>\d{6}|\d{1,4})" + Kraj, RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
         // Nastavak spiska bez „ID“: samo tri, četiri ili šest cifara, i samo kad iza ne stoji ono što se broji („30 Ua“, „120 t“).
         private static readonly Regex Sledeci = new Regex(@"\G" + Razmak + @"(?:/|,|\+|\bi\b)" + Razmak + "(?:(?:ID" + Razmak + "[:.]?" + Razmak + @"(?<b>\d{6}|\d{1,4})" + Kraj + @")|(?<b>2\d{5}|\d{3,4})" + Kraj +
-            "(?=" + Razmak + @"(?:$|[\n\r)/,;+.\[\]]|(?:do|iz|na|u|sa|i|se|gde|od|za|via|kod|preko|prevlači|prevlaci|ide|radi)\b)))", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+            "(?=" + Razmak + @"(?:$|[\n\r)/,;+.\[\]]|(?:do|iz|na|u|sa|i|se|gde|od|za|via|kod|preko|prevlači|prevlaci|ide|radi)\b))|(?<=/" + Razmak + @")(?<b>2\d{5}|\d{4})" + Kraj + "(?!" + Razmak + @"(?:t|to|tona|tone|kg|m|kola|vagona?)\b))", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
         internal static List<GrupaNajava> Grupe(string tekst)
         {

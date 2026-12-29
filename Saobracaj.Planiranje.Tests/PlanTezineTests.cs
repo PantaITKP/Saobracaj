@@ -57,6 +57,8 @@ namespace Saobracaj.Planiranje.Tests
             Assert.AreEqual("1552", Brojevi("ID 1552, 647-001 do Rume"));
             Assert.AreEqual("1552", Brojevi("ID 1552 i 30 Ua praz."));
             Assert.AreEqual("1552", Brojevi("ID 1552, 120 t"));
+            Assert.AreEqual("1552/1589", Brojevi("ID 1552/1589 prazna kola"));
+            Assert.AreEqual("1552", Brojevi("ID 1552/1200 t"));
             Assert.AreEqual("1552;1553", Brojevi("prevlači ID 1552 do Šida, pa ID 1553 do Rume"));
             Assert.AreEqual("", Brojevi("647-001 vuče 22 Za. Vid 1552. ID 12345."));
         }
