@@ -204,6 +204,14 @@ namespace Saobracaj.Planiranje.Tests
                 "185.691 – Na lok. dolazi MATIĆ SLAVIŠA (OJ Beograd Centar, na poziv) u st. Ruma svojim autom (predlog) sutra u 01:29. Iz Rume prevlači 31 Ta tov. (ID 1855) do Šida gr. (1 h 46 min, sutra 02:05–03:51). Iz Šida gr. prevlači 6 Ri tov. (ID 1827) do Beograd ranžirne A (4 h 02 min, sutra 06:51–10:53), obilazak zbog zatvora Ruma – Šid (telegram 267, do 14:00) gde se rasprema do sutra u 19:18. U st. Beograd ranžirna A sutra u 10:53 silazi MATIĆ SLAVIŠA, vraća se autom BG-1927-TC do Rume. U st. Beograd ranžirna A sutra u 19:18 preuzima mašinovođa MILIVOJEVIĆ ĐORĐE (OJ Beograd Centar, 19–07h), dolazi autom BG-1927-TC. Iz Beograd ranžirne A ide reži do Šida gr. (4 h 11 min), bez položenog: Ruma – Šid, 6 km.\nOstalo osoblje: st. Šid gr. – vozovođa ŠKRBIĆ LAZO od sutra 02:05, NEDOSTAJE manevrista; st. Ruma – NEDOSTAJE pregledač kola (predaja).\n\nPrevoz osoblja, BG-1927-TC – 10:00 Ruma – 11:00 Šid: vozi PERA P. Ostaje u st. Šid.");
         }
 
+        // Dorada v7: put sa presedanjem je i dalje rečenica programa, pa se nalepljen plan čita isto.
+        [TestMethod]
+        public void Recenica_sa_presedanjem_se_preskace()
+        {
+            string a = "Na lok. dolazi MATIĆ SLAVIŠA (OJ Beograd Centar, na poziv) u st. Ruma autom BG-1927-TC do Novog Sada, dalje autom BG-1744-AB sutra u 01:29.", b = "U st. Šid gr. sutra u 03:51 silazi MATIĆ SLAVIŠA, vraća se autom BG-1927-TC do Rume, dalje našim vozom (lok. 647-102) do Beograd Centra.";
+            Isto("185.691: Program " + a + "\n185.691: PREVOZ Ruma-Šid gr. [31 Ta tov 1855]\n185.691: Program " + b, "185.691 – " + a + " Iz Rume prevlači 31 Ta tov. (ID 1855) do Šida gr. " + b);
+        }
+
         [TestMethod]
         public void Stanice_u_oba_padeza_sa_skracenicama_i_zapamcenim_pojmom()
         {

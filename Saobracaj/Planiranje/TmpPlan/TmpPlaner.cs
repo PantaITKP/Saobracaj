@@ -70,14 +70,17 @@ namespace Saobracaj.Planiranje.TmpPlan
             // Kad u konačnom računu neki mašinovođa ostane bez prevoza ili povratka, uzima se sledeći lanac u kome je takvih najmanje.
             foreach (PlanTmp q in planovi) q.Voznje = Ulaz.FiksneVoznje.Select(v => v.Kopija()).ToList();
             int[] bezPrevoza = OsobljeUporedo(planovi);
-            foreach (int i in red)
+            var ocene = red.Select(i => Ocena(planovi[i], bezPrevoza[i])).ToArray();
+            for (int k = 0; k < red.Count; k++)
             {
-                int[] ocena = Ocena(planovi[i], bezPrevoza[i]);
+                int i = red[k];
+                int[] ocena = ocene[k];
                 if (najOcena != null && !Manje(ocena, najOcena)) continue;
                 najOcena = ocena;
                 naj = planovi[i];
                 NajboljiLanac = i;
             }
+            naj = NoveSmene(Najbolji(red.Select(i => planovi[i]).ToList(), ocene), pocetak, napredak, prekini);
             naj = Konacno(naj);
             Proveri(naj);
             naj.Mere.Iteracija = lanci.Sum(a => a.Iteracija);
@@ -141,12 +144,94 @@ namespace Saobracaj.Planiranje.TmpPlan
                 }
                 if (!bolje) break;
             }
+            naj = NoveSmene(new[] { naj }, pocetak, napredak, prekini);
             naj = Konacno(naj);
             ljudi.Zabrane.Clear();
             Proveri(naj);
             naj.Mere.RacunS = (DateTime.Now - pocetak).TotalSeconds;
             if (napredak != null) napredak(100, "Gotovo");
             return naj;
+        }
+
+        // ---- izbor celih smena (dorada v7, odeljak 5; IZBOR_SMENA = 1) ----
+
+        private const int NajviseKrugovaSmena = 8, NajvisePlanovaSmena = 4, KrugovaBezNapretka = 3;
+        private const double ZaNoveSmene = 0.85, PrviKrug = 0.08;     // deo granice računa; posle izbora ostaje još konačan prevoz
+        internal string NoveSmeneOpis { get; private set; }
+
+        private sealed class IshodSmena { internal PlanTmp Plan; internal int[] Ocena; internal string Opis, Greska; }
+
+        // Za nekoliko najboljih rasporeda lokomotiva; novi raspored ljudi se uzima samo kad je posle tačnog računa osoblja, prevoza i svih provera bolji.
+        private PlanTmp NoveSmene(IEnumerable<PlanTmp> najbolji, DateTime pocetak, Action<int, string> napredak, Func<bool> prekini)
+        {
+            List<PlanTmp> l = najbolji.Where(p => p != null).GroupBy(Raspored).Select(g => g.First()).Take(NajvisePlanovaSmena).ToList();
+            if (l.Count == 0 || !Ulaz.Parametri.NovIzborSmena || Ulaz.Osoblje == null || l[0].Zadaci.Count == 0) return l.FirstOrDefault();
+            if (napredak != null) napredak(95, "Izbor celih smena…");
+            var r = new IshodSmena[l.Count];
+            Parallel.For(0, l.Count, i => r[i] = NoveSmene(l[i], pocetak, prekini));
+            IshodSmena naj = r[0];
+            foreach (IshodSmena x in r.Skip(1)) if (Manje(x.Ocena, naj.Ocena)) naj = x;
+            NoveSmeneOpis = string.Join(" | ", r.Select(x => (x == naj ? "*" : "") + x.Opis));
+            // Bez rešavača ostaje dosadašnji izbor, uz poruku na planu.
+            string greska = r.Select(x => x.Greska).FirstOrDefault(x => x != null);
+            if (greska != null) naj.Plan.Problemi.Add(new ProblemPlana { Vrsta = VrstaProblema.Upozorenje, Razlog = "izbor smena", Opis = "Smene su izabrane na dosadašnji način: " + greska + "." });
+            return naj.Plan;
+        }
+
+        // Lanci često završe istim rasporedom lokomotiva i ljudi.
+        private static string Raspored(PlanTmp p) { return string.Join(";", p.Zadaci.Where(z => !z.Stajanje).Select(z => z.OdID + "-" + z.DoID + " " + z.Polazak.Ticks + " " + string.Join(",", z.Lokomotive.Select(l => l.LokomotivaID + "/" + l.Vozac)))); }
+
+        // Lokomotive, vozovi i vremena jednog plana ostaju, a menjaju se samo mašinovođe.
+        private IshodSmena NoveSmene(PlanTmp plan, DateTime pocetak, Func<bool> prekini)
+        {
+            Func<double> proslo = () => (DateTime.Now - pocetak).TotalSeconds;
+            double od = proslo(), krug = Ulaz.Parametri.RacunMaxS * PrviKrug, izborS = 0;
+            var naj = new IshodSmena { Plan = plan, Ocena = OcenaSmena(plan) };
+            int[] pocetna = naj.Ocena;
+            var izbor = new TmpIzborSmena(Ulaz, Mreza, ljudi, plan.Lokomotive);
+            izbor.Pripremi(plan.Zadaci);
+            izbor.Nauci(plan);
+            int k = 0, probano = 0, bez = 0;
+            // Novi krug se počinje samo ako po trajanju prethodnog može da se završi u granici računa.
+            for (; k < NajviseKrugovaSmena && bez < KrugovaBezNapretka && proslo() + krug < Ulaz.Parametri.RacunMaxS * ZaNoveSmene && (prekini == null || !prekini()); k++)
+            {
+                double t0 = proslo();
+                var novi = new List<PlanTmp>();
+                foreach (TmpIzborSmena.Tezine t in TmpIzborSmena.Sve)
+                {
+                    List<ZadatakPlana> z = izbor.Izaberi(t);
+                    if (z == null) break;
+                    izbor.Probano(z);
+                    PlanTmp n = plan.Kopija();
+                    TmpIzborSmena.Upisi(n, z);
+                    n.Voznje = Ulaz.FiksneVoznje.Select(v => v.Kopija()).ToList();
+                    n.Putovanja = new List<PutovanjeOsobe>();
+                    novi.Add(n);
+                }
+                if (novi.Count == 0) break;
+                izborS += proslo() - t0;
+                probano += novi.Count;
+                OsobljeUporedo(novi);
+                bez++;
+                foreach (PlanTmp n in novi)
+                {
+                    int[] o = OcenaSmena(n);
+                    izbor.Nauci(n);
+                    if (Manje(o, naj.Ocena)) { naj.Ocena = o; naj.Plan = n; bez = 0; }
+                }
+                krug = proslo() - t0;
+            }
+            naj.Opis = "smena " + izbor.Smene.Count + ", krugova " + k + ", proba " + probano + ", " + (proslo() - od).ToString("0.0") + " s (izbor " + izborS.ToString("0.0") + " s); " + string.Join("/", pocetna) + " -> " + string.Join("/", naj.Ocena) + (izbor.Greska == null ? "" : "; " + izbor.Greska);
+            if (probano == 0) naj.Greska = izbor.Greska;
+            return naj;
+        }
+
+        // Redom kao u promptu: kršenja, celi vozovi sa mašinovođom, dolazak, povratak mašinovođa, pa svih, na poziv, smenjivanja, automobili i njihovi km.
+        private int[] OcenaSmena(PlanTmp p)
+        {
+            p.Mere.NaPoziv = new TmpSmene(new TmpPosada(Ulaz, Mreza, ljudi, p.Lokomotive), Mreza, Ulaz.Parametri).NaPoziv(p.Zadaci);
+            int nema = p.Putovanja.Count(q => q.Nacin == NacinPuta.Nema && q.Uloga == Pravila.PonudaOsoblja.UlogaMasinovodja && q.Svrha != SvrhaPuta.Povratak);
+            return Ocena(p, nema).Concat(new[] { p.Putovanja.Count(q => q.Nacin == NacinPuta.Nema), p.Mere.NaPoziv, TmpSmene.Smenjivanja(p.Zadaci), p.Mere.Automobila, TmpAlgoritam.KmGrupa(p.Mere.AutoKm) }).ToArray();
         }
 
         // Redosled za punu procenu: ceo voz ispada i kad njegov mašinovođa nema čime da dođe.
@@ -170,6 +255,12 @@ namespace Saobracaj.Planiranje.TmpPlan
 
         private static IEnumerable<PutovanjeOsobe> Ostaju(PlanTmp p) { return p.Putovanja.Where(q => q.Nacin == NacinPuta.Nema && q.Uloga == Pravila.PonudaOsoblja.UlogaMasinovodja && q.Svrha == SvrhaPuta.Povratak); }
 
+        // Od najboljeg; pri istoj oceni ostaje redosled iz pretrage.
+        private static IEnumerable<PlanTmp> Najbolji(List<PlanTmp> planovi, int[][] ocene)
+        {
+            return Enumerable.Range(0, planovi.Count).OrderBy(i => i, Comparer<int>.Create((a, b) => Manje(ocene[a], ocene[b]) ? -1 : Manje(ocene[b], ocene[a]) ? 1 : a - b)).Select(i => planovi[i]);
+        }
+
         private static bool Manje(int[] a, int[] b)
         {
             for (int i = 0; i < a.Length; i++) if (a[i] != b[i]) return a[i] < b[i];
@@ -186,11 +277,11 @@ namespace Saobracaj.Planiranje.TmpPlan
             return Manje(Ishod(plan), Ishod(n)) ? plan : n;
         }
 
-        // Redom: kršenja, bez dolaska, mašinovođe bez povratka, svi bez povratka, automobili i njihovi km.
+        // Redom: kršenja, mašinovođe bez dolaska pa bez povratka, ostali bez dolaska, svi bez povratka, automobili i njihovi km.
         private int[] Ishod(PlanTmp p)
         {
             List<PutovanjeOsobe> nema = p.Putovanja.Where(q => q.Nacin == NacinPuta.Nema).ToList();
-            return new[] { Krsenja(p).Count, nema.Count(q => q.Svrha != SvrhaPuta.Povratak), nema.Count(q => q.Uloga == Pravila.PonudaOsoblja.UlogaMasinovodja), nema.Count, p.Mere.Automobila, TmpAlgoritam.KmGrupa(p.Mere.AutoKm) };
+            return new[] { Krsenja(p).Count, nema.Count(q => q.Svrha != SvrhaPuta.Povratak && q.Uloga == Pravila.PonudaOsoblja.UlogaMasinovodja), nema.Count(q => q.Uloga == Pravila.PonudaOsoblja.UlogaMasinovodja), nema.Count(q => q.Svrha != SvrhaPuta.Povratak), nema.Count, p.Mere.Automobila, TmpAlgoritam.KmGrupa(p.Mere.AutoKm) };
         }
 
         private List<ProblemPlana> Krsenja(PlanTmp p) { return TmpProvera.Proveri(p, Ulaz).Where(x => x.Vrsta == VrstaProblema.Krsenje && !TmpRasporedTeksta.Upozorenje(x)).ToList(); }

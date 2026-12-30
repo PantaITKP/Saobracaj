@@ -434,7 +434,8 @@ namespace Saobracaj.Planiranje.TmpPlan
             Prevezi(Najbolje);
         }
 
-        private const double ZaRaspored = 0.8;      // ostatak granice računa je za ostalo osoblje, prevoz i proveru
+        // Ostatak granice računa je za ostalo osoblje, prevoz i proveru, a uz IZBOR_SMENA = 1 i za izbor celih smena.
+        private double ZaRaspored { get { return u.Parametri.NovIzborSmena ? 0.65 : 0.8; } }
         internal void Pocni(Func<bool> prekini, Action<int, string> napredak, DateTime pocetakRacuna)
         {
             slucaj = new Random(Seme + 100 * lanac);

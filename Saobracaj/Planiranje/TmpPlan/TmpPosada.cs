@@ -1239,6 +1239,12 @@ namespace Saobracaj.Planiranje.TmpPlan
             return h >= p.MinVoznjaPrelazH;
         }
 
+        // Između ova dva zadatka iste lokomotive posada sme da se smeni, ko god da su ljudi.
+        internal bool SmeSmena(ZadatakPlana pre, ZadatakPlana z)
+        {
+            return (z.Polazak - pre.Dolazak).TotalHours >= p.RaspremaOdH || (MestoSmene(z.OdID) && (z.Polazak - pre.Dolazak).TotalMinutes >= p.PrimopredajaMin - 0.5);
+        }
+
         // Primopredaje na jednoj lokomotivi: u stanici, uz vreme za primopredaju, redovni za redovnog najranije SMENA_NAJRANIJE_MIN pre kraja smene.
         internal bool Primopredaje(int lok, List<ZadatakPlana> zadaci, Dictionary<int, List<KeyValuePair<ZadatakPlana, Smena>>> smene)
         {
@@ -1249,7 +1255,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 int? c = z.Lokomotive.First(w => w.LokomotivaID == lok).Vozac;
                 if (pre != null && vozio.HasValue && c.HasValue && vozio != c && (z.Polazak - pre.Dolazak).TotalHours < p.RaspremaOdH)
                 {
-                    if (!MestoSmene(z.OdID) || (z.Polazak - pre.Dolazak).TotalMinutes < p.PrimopredajaMin - 0.5) return false;
+                    if (!SmeSmena(pre, z)) return false;
                     Smena a = Nadji(smene, vozio.Value, pre), b = Nadji(smene, c.Value, z);
                     if (a != null && b != null && a.R.Redovni && b.R.Redovni && z.Polazak < a.Kraj && !(b.R.Do > a.Kraj.AddHours(1) && z.Polazak >= a.Kraj.AddMinutes(-p.SmenaNajranijeMin - 0.5)) && !NeZnaOstatak(Ljudi.PoSifri[vozio.Value].I, z, zadaci)
                         && !zadaci.Any(q => q.Polazak >= pre.Dolazak && q.Polazak <= z.Polazak && q.Lokomotive.Any(w => w.Vozac == vozio && w.LokomotivaID != lok))) return false;

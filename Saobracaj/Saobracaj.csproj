@@ -2331,6 +2331,8 @@
     <Compile Include="Planiranje\TmpPlan\TmpAutomobili.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpPutevi.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpPrevoz.cs" />
+    <Compile Include="Planiranje\TmpPlan\TmpHighs.cs" />
+    <Compile Include="Planiranje\TmpPlan\TmpIzborSmena.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpPrevozPlana.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpPrikazPrevoza.cs" />
     <Compile Include="Planiranje\TmpPlan\TmpZadrzavanje.cs" />
@@ -4138,6 +4140,10 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </EmbeddedResource>
     <Content Include="mapTechnodis.html" />
+    <Content Include="..\packages\Highs.Native.1.16.1\runtimes\win-x86\native\highs.dll" Condition="Exists('..\packages\Highs.Native.1.16.1\runtimes\win-x86\native\highs.dll')">
+      <Link>highs.dll</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
     <Content Include="SqlServerTypes\readme.htm" />
     <Content Include="SqlServerTypes\x64\msvcr120.dll">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

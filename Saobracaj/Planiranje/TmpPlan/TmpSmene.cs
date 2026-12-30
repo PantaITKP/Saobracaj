@@ -88,7 +88,7 @@ namespace Saobracaj.Planiranje.TmpPlan
         private static bool Rucno(ZadatakPlana z) { return z.RucnoOsoblje != null && z.RucnoOsoblje.Any(m => m.Uloga == Pravila.PonudaOsoblja.UlogaMasinovodja); }
 
         // Cena smena jednog čoveka: rang i put na početku smene i pri prelasku na drugu lokomotivu.
-        private double CenaCoveka(List<KeyValuePair<ZadatakPlana, Smena>> l)
+        internal double CenaCoveka(List<KeyValuePair<ZadatakPlana, Smena>> l)
         {
             double c = 0;
             KeyValuePair<ZadatakPlana, Smena>? pre = null;

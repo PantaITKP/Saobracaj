@@ -31,6 +31,8 @@ Jezik: srpski, latinica. Kratko i konkretno; tabele „treba / upisano / uzrok�
 
 **v5 (28.12.2026, OP_954):** ista forma ima tri izvora: Plan (`CIM`), Plan iz najave (`NAJAVA`, čita `dbo.Najava`) i Plan-Operatika (`OPERATIKA`, nalepljen tekst). Izvor je deo ključa posla – `tmpJobs.ID` i `Najava.ID` se poklapaju, pa se nikad ne poredi samo `JobID`. Kad se menja rečenica u `TmpTekst`, menja se i obrazac u `TmpOperatikaTekst.Programska`, inače se tekst programa ne može zalepiti nazad.
 
+**v6 i v7 (30.12.2026, OP_955 i OP_956):** duga pauza kod kuće je nova smena i traži 12 h odmora; redovni dolazi najviše 2 h pre preuzimanja; grafički prikaz plana. Osoblje u povratku i dolasku sme jednom da presedne, a za svakoga bez povratka piše razlog. `IZBOR_SMENA`: nov izbor celih smena rešavačem HiGHS (`highs.dll`, NuGet `Highs.Native`, samo x86); bez DLL-a radi stari način uz poruku. Merenja raditi redom, bez drugih računa: na opterećenom računaru lanci stanu ranije i plan je drugi.
+
 ## 2. Model posla (pravila koja važe)
 
 - **Posao = jedan obrt kola oko stanice u Srbiji (Stanica2).** Grupa 1 = dolazak (ulazna granica Stanica1 → Stanica2), grupa 2 = odlazak (Stanica2 → izlazna granica Stanica3). Otpravna posla = otpravna grupe 1, uputna posla = uputna grupe 2. TRANZIT i DOMACI imaju samo grupu 1 (tranzit: Stanica1 → Stanica3).
