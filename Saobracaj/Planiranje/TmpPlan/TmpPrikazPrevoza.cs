@@ -92,18 +92,19 @@ namespace Saobracaj.Planiranje.TmpPlan
             }
         }
 
-        // Drugi deo puta sa presedanjem (dorada v7): ista osoba i svrha, nastavlja iz stanice do koje je stigla.
+        // Drugi deo puta sa presedanjem (dorada v7): ista osoba i svrha, nastavlja iz stanice do koje je stigla, a između ne radi.
         private const double NastavakMaxH = 3;
-        private static bool Nastavlja(PutovanjeOsobe a, PutovanjeOsobe b)
+        private static bool Nastavlja(PlanTmp p, PutovanjeOsobe a, PutovanjeOsobe b)
         {
-            return a != b && a.DeSifra == b.DeSifra && a.Svrha == b.Svrha && a.Svrha != SvrhaPuta.Vozi && a.DoID == b.OdID && a.OdID != a.DoID && b.OdID != b.DoID && Vozi(a) && Vozi(b) && b.Polazak >= a.Dolazak.AddMinutes(-1) && (b.Polazak - a.Dolazak).TotalHours <= NastavakMaxH;
+            return a != b && a.DeSifra == b.DeSifra && a.Svrha == b.Svrha && a.Svrha != SvrhaPuta.Vozi && a.DoID == b.OdID && a.OdID != a.DoID && b.OdID != b.DoID && Vozi(a) && Vozi(b) && b.Polazak >= a.Dolazak.AddMinutes(-1) && (b.Polazak - a.Dolazak).TotalHours <= NastavakMaxH
+                && !p.Osoblje.Any(m => m.DeSifra == a.DeSifra && !m.Nedostaje && m.Od >= a.Dolazak.AddMinutes(-1) && m.Od < b.Polazak.AddMinutes(1));
         }
 
         private static bool Vozi(PutovanjeOsobe x) { return x.Nacin != NacinPuta.Nema && x.Nacin != NacinPuta.Tu; }
 
-        internal static PutovanjeOsobe Nastavak(PlanTmp p, PutovanjeOsobe x) { return p.Putovanja.Where(q => Nastavlja(x, q)).OrderBy(q => q.Polazak).FirstOrDefault(); }
+        internal static PutovanjeOsobe Nastavak(PlanTmp p, PutovanjeOsobe x) { return p.Putovanja.Where(q => Nastavlja(p, x, q)).OrderBy(q => q.Polazak).FirstOrDefault(); }
 
-        internal static PutovanjeOsobe Prethodno(PlanTmp p, PutovanjeOsobe x) { return p.Putovanja.Where(q => Nastavlja(q, x)).OrderByDescending(q => q.Dolazak).FirstOrDefault(); }
+        internal static PutovanjeOsobe Prethodno(PlanTmp p, PutovanjeOsobe x) { return p.Putovanja.Where(q => Nastavlja(p, q, x)).OrderByDescending(q => q.Dolazak).FirstOrDefault(); }
 
         // „autom BG-1620-RV do Novog Sada, dalje autom BG-1744-AB“
         internal static string CimeSve(PlanTmp p, PutovanjeOsobe x, Func<int, string> genitiv)

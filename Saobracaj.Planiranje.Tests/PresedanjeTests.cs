@@ -207,5 +207,22 @@ namespace Saobracaj.Planiranje.Tests
             Assert.AreEqual(NacinPuta.Nema, p.Putovanja.Single(q => q.Svrha == SvrhaPuta.Povratak).Nacin);
             Assert.IsTrue(Svet.Vozovi(p, 1).Any(z => z.Upozorenja.Any(x => x.StartsWith("Nema povratka za mašinovođu Radnik 1"))), string.Join("; ", p.Zadaci.SelectMany(z => z.Upozorenja)));
         }
+
+        // Dva prelaza između kojih se radi su dva puta; bez rada između su jedan put sa presedanjem.
+        [TestMethod]
+        public void Prelazi_izmedju_kojih_se_radi_nisu_presedanje()
+        {
+            var p = new PlanTmp { Od = T(0), Do = T(24) };
+            var a = new PutovanjeOsobe { DeSifra = 1, Svrha = SvrhaPuta.Prelaz, Nacin = NacinPuta.Svoj, OdID = Ruma, DoID = Beograd, Polazak = T(1), Dolazak = T(2) };
+            var b = new PutovanjeOsobe { DeSifra = 1, Svrha = SvrhaPuta.Prelaz, Nacin = NacinPuta.Svoj, OdID = Beograd, DoID = NoviSad, Polazak = T(2.8), Dolazak = T(4) };
+            p.Putovanja.Add(a);
+            p.Putovanja.Add(b);
+            p.Osoblje.Add(new MestoOsoblja { DeSifra = 1, Od = T(4), Do = T(4.5), StanicaOdID = NoviSad, StanicaDoID = NoviSad });
+            Assert.AreSame(b, TmpPrikazPrevoza.Nastavak(p, a));
+            Assert.AreSame(a, TmpPrikazPrevoza.Prethodno(p, b));
+            p.Osoblje.Add(new MestoOsoblja { DeSifra = 1, Od = T(2), Do = T(2.5), StanicaOdID = Beograd, StanicaDoID = Beograd });
+            Assert.IsNull(TmpPrikazPrevoza.Nastavak(p, a));
+            Assert.IsNull(TmpPrikazPrevoza.Prethodno(p, b));
+        }
     }
 }
