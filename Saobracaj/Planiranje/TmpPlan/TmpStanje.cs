@@ -78,7 +78,15 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal DateTime Od { get { return Delovi[0].Od; } }
         internal DateTime Do { get { return Delovi.Max(d => d.Do); } }
         // Od dolaska u stanicu preuzimanja do kraja poslednjeg rada; bez podatka o dolasku od početka rada.
-        internal DateTime Dosao { get { return Delovi[0].Dolazak && Delovi[0].Rad != RadCoveka.BezPrevoza ? Delovi[0].Do : Delovi[0].Od; } }
+        internal DateTime Dosao
+        {
+            get
+            {
+                // Dolazak sa presedanjem ima dva dela i čekanje između njih.
+                DeoDana d = Delovi[0].Dolazak ? Delovi.TakeWhile(x => x.Mesto == null).Last(x => x.Dolazak) : Delovi[0];
+                return d.Dolazak && d.Rad != RadCoveka.BezPrevoza ? d.Do : d.Od;
+            }
+        }
         internal DateTime Zavrsio { get { return Delovi.Where(d => d.Mesto != null).Select(d => d.Do).DefaultIfEmpty(Do).Max(); } }
         internal double Sati { get { return Math.Max(0, (Zavrsio - Dosao).TotalHours); } }
     }

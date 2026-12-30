@@ -102,6 +102,7 @@ namespace Saobracaj.Planiranje.TmpPlan
         internal List<PutovanjeOsobe> Putovanja = new List<PutovanjeOsobe>();
         internal int BezDolaska, BezPovratka, Automobila, SvojAuto, Kolega;
         internal List<ValueTuple<int, int, int>> Nema = new List<ValueTuple<int, int, int>>();     // mašinovođa bez dolaska ili prelaska: ko, odakle, dokle
+        internal List<int> Ostaju = new List<int>();        // mašinovođe bez povratka
         internal double Km, Cena;
     }
 
@@ -1271,7 +1272,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             foreach (Zahtev z in zahtevi)
             {
                 string nacin = s.Izbori[z.I].Nacin;
-                if (nacin == NacinPuta.Nema) { if (z.Povratak) r.BezPovratka++; else { r.BezDolaska++; if (z.O.Obavezan) r.Nema.Add(Ostao(s, z) ? ValueTuple.Create(z.O.R.Osoba.DeSifra, z.Pre.Od, TmpPosada.BezPovratka) : ValueTuple.Create(z.O.R.Osoba.DeSifra, z.Od, z.Do)); } }
+                if (nacin == NacinPuta.Nema) { if (z.Povratak) { r.BezPovratka++; if (z.O.Obavezan) r.Ostaju.Add(z.O.R.Osoba.DeSifra); } else { r.BezDolaska++; if (z.O.Obavezan) r.Nema.Add(Ostao(s, z) ? ValueTuple.Create(z.O.R.Osoba.DeSifra, z.Pre.Od, TmpPosada.BezPovratka) : ValueTuple.Create(z.O.R.Osoba.DeSifra, z.Od, z.Do)); } }
                 if (nacin == NacinPuta.Svoj && z.Svrha == SvrhaPuta.Dolazak) r.SvojAuto++;
             }
             r.Automobila = s.Lanci.Count(l => l.Length > 0);

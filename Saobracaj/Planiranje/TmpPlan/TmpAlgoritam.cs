@@ -93,6 +93,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             internal double Ocena;
             internal decimal ReziKm, VozKm;
             internal double KasnjenjeH;
+            internal List<int> Ostaju = new List<int>();
             internal int Broj, BezMasinovodje, NaPoziv, Smenjivanja, BezDolaska, BezPovratka, Automobila, SvojAuto;
             internal double AutoKm;
             internal List<ValueTuple<int, int, int>> NemaPrevoza;
@@ -615,9 +616,12 @@ namespace Saobracaj.Planiranje.TmpPlan
             return true;
         }
 
+        // Dužina voza sa lokomotivama: po njoj se biraju trase, i na obilasku oko zatvora.
+        private static decimal? Duzina(Teret t, SerijaLok a, SerijaLok b) { return t.Duzina.HasValue ? t.Duzina + (a.DuzinaM ?? 0) + (b == null ? 0 : b.DuzinaM ?? 0) : null; }
+
         private List<ZadatakPlana> Voz(StanjeLok a, StanjeLok b, StanjeT t, Opcija o, DateTime polazak)
         {
-            PutVoza put = mreza.UzZatvore(o.Put, o.Kl, false, t.T.Bruto, null, ref polazak, x => SaMasom(x, a.L.Serija, b == null ? null : b.L.Serija, t.T.Bruto), o);
+            PutVoza put = mreza.UzZatvore(o.Put, o.Kl, false, t.T.Bruto, Duzina(t.T, a.L.Serija, b == null ? null : b.L.Serija), ref polazak, x => SaMasom(x, a.L.Serija, b == null ? null : b.L.Serija, t.T.Bruto), o);
             if (put == null || polazak >= kraj) return null;
             if (b != null)
             {
@@ -1069,7 +1073,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             DateTime r1Od, r2Od, stigla;
             if (!SloziRezi(l, x.OdID.Value, l.T, out r1, out r1Od, out stigla)) return "do kola se ne stiže (zatvor ili zauzeta lokomotiva)";
             DateTime polazak = stigla > sp.Value ? stigla : sp.Value;
-            PutVoza put = mreza.UzZatvore(o.Put, o.Kl, false, t.Bruto, null, ref polazak, q => SaMasom(q, l.L.Serija, null, t.Bruto), o);
+            PutVoza put = mreza.UzZatvore(o.Put, o.Kl, false, t.Bruto, Duzina(t, l.L.Serija, null), ref polazak, q => SaMasom(q, l.L.Serija, null, t.Bruto), o);
             if (put == null) return "pruga je zatvorena";
             if (polazak >= kraj) return "kola su spremna tek posle kraja plana";
             DateTime dolazak = polazak.AddMinutes(put.Trajanje.Minuta), kraj2;
@@ -1481,7 +1485,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             var mogu = saPutem.Where(q => q.O.Moze).ToList();
             // Put je zatvoren telegramom, a obilaska za ovu masu nema.
             DateTime spreman = x.RaspolozivOd.HasValue && x.RaspolozivOd.Value > u.Sada ? x.RaspolozivOd.Value : u.Sada;
-            if (saPutem.All(q => { DateTime kad = spreman; return mreza.UzZatvore(q.O.Put, q.O.Kl, false, t.Bruto, null, ref kad, put => SaMasom(put, q.S, null, t.Bruto), mogu.Count > 0 ? q.O : null) == null; }))
+            if (saPutem.All(q => { DateTime kad = spreman; return mreza.UzZatvore(q.O.Put, q.O.Kl, false, t.Bruto, Duzina(t, q.S, null), ref kad, put => SaMasom(put, q.S, null, t.Bruto), mogu.Count > 0 ? q.O : null) == null; }))
             {
                 razlog = RazlogNeisplaniranog.Zatvor;
                 opis = "Put " + mreza.Naziv(x.OdID.Value) + " – " + mreza.Naziv(x.DoID.Value) + " je zatvoren i narednih 12 h (" + mreza.OpisZatvora(saPutem[0].O.Put, spreman) + "), a obilaska nema.";

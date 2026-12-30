@@ -40,8 +40,19 @@ namespace Saobracaj.Planiranje.TmpPlan
     {
         internal int DeSifra, LokomotivaID;
         internal bool SveOsim;    // sve lokomotive osim LokomotivaID: redovni ostaje na svojoj
+        internal bool Ostalima;   // ovu lokomotivu tada ne preuzima niko osim njega: ista posada vozi do krajnje stanice
         internal DateTime Od, Do;
-        internal bool Vazi(int sifra, int lok, DateTime t) { return DeSifra == sifra && (LokomotivaID == lok) != SveOsim && t >= Od && t <= Do; }
+        // Sve zabrane koje bi mu skratile poslednju smenu: od svakog njegovog zadatka do kraja, od prvog ka poslednjem.
+        internal static IEnumerable<ZabranaVoznje> Skrati(IEnumerable<ZadatakPlana> zadaci, int sifra)
+        {
+            List<ZadatakPlana> l = zadaci.Where(z => z.Voznja && z.Lokomotive.Any(q => q.Vozac == sifra)).OrderBy(z => z.Polazak).ToList();
+            int prvi = l.Count - 1;
+            while (prvi > 0 && (l[prvi].Polazak - l[prvi - 1].Dolazak).TotalHours < TmpPrevozPlana.NovaSmenaH) prvi--;
+            for (int i = Math.Max(prvi, 0); i < l.Count; i++)
+                yield return new ZabranaVoznje { DeSifra = sifra, LokomotivaID = l[i].Lokomotive.First(q => q.Vozac == sifra).LokomotivaID, Od = l[i].Polazak.AddMinutes(i == prvi ? -180 : -1), Do = l[l.Count - 1].Dolazak.AddHours(3) };
+        }
+
+        internal bool Vazi(int sifra, int lok, DateTime t) { return Ostalima ? DeSifra != sifra && LokomotivaID == lok && t >= Od && t <= Do : DeSifra == sifra && (LokomotivaID == lok) != SveOsim && t >= Od && t <= Do; }
     }
 
     // Ljudi, njihove smene i znanje; zajedničko za sve lance pretrage.
@@ -374,6 +385,10 @@ namespace Saobracaj.Planiranje.TmpPlan
         // U pauzi od NovaSmenaH čovek ide kući, pa pre sledećeg voza mora da se odmori, i kad je dežurstvo isto (dorada v6).
         private static bool DugaPauza(Smena s, DateTime t) { return (t - s.Radio).TotalHours >= TmpPrevozPlana.NovaSmenaH; }
 
+        // Zabrane samo za ovaj lanac pretrage: proba se plan u kome drugi vozi deo sa kog mašinovođa nema povratak (dorada v7).
+        internal readonly List<ZabranaVoznje> Zabrane = new List<ZabranaVoznje>();
+        private bool NeSme(int sifra, int lok, DateTime t) { return Ljudi.Zabranjen(sifra, lok, t) || Zabrane.Count > 0 && Zabrane.Exists(q => q.Vazi(sifra, lok, t)); }
+
         // Mašinovođa koji iz te stanice nema povratak; upisuje se umesto odredišta u NemaPrevoza.
         internal const int BezPovratka = 0;
 
@@ -480,7 +495,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             if (drzi != null)
             {
                 Domet d = Dokle(Ljudi.Svi[uz], niz, treba, drzi.Kraj, out ne);
-                if (d != null && !Ljudi.Zabranjen(Ljudi.Svi[uz].Sifra, loks[l].ID, treba)) { r.Add(new Izbor { C = uz, T = treba, S = drzi, Klasa = -1 }); if (d.Ceo || grubo) return r; }
+                if (d != null && !NeSme(Ljudi.Svi[uz].Sifra, loks[l].ID, treba)) { r.Add(new Izbor { C = uz, T = treba, S = drzi, Klasa = -1 }); if (d.Ceo || grubo) return r; }
             }
             // Redovni je već raspoređen da sa ove lokomotive pređe na drugu: dotle je zauzeta, a ostatak istog voza vozi samo on ako može.
             DateTime presao = s.Presao[l];
@@ -517,7 +532,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                     if (t > najkasnije || t >= nova.R.Do && nova.R.Redovni) { nova = null; ne = MestoSmene(st) ? "lokomotiva već ima redovnog u toj smeni" : "smena nije moguća van stanice"; }
                 }
                 // Zabrana važi za stvarno preuzimanje, i kad lokomotiva čeka od ranije.
-                if (nova != null && Ljudi.Zabranjen(c.Sifra, loks[l].ID, t)) { nova = null; ne = Zabranjen; }
+                if (nova != null && NeSme(c.Sifra, loks[l].ID, t)) { nova = null; ne = Zabranjen; }
                 Domet d = null;
                 if (nova != null)
                 {
@@ -567,7 +582,7 @@ namespace Saobracaj.Planiranje.TmpPlan
         {
             DateTime rez;
             if (rezervisan.TryGetValue(c.I, out rez) && rez > t) return "zauzet na drugom zadatku";
-            if (Ljudi.Zabranjen(c.Sifra, loks[l].ID, t)) return Zabranjen;
+            if (NeSme(c.Sifra, loks[l].ID, t)) return Zabranjen;
             string ne = TmpLjudi.Sposoban(c.Osoba, t);
             if (ne != null) return ne;
             if (!Ljudi.ZnaSeriju(c, serija)) return "ne zna seriju";
@@ -1100,7 +1115,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             foreach (ZadatakPlana z in zadaci.Where(q => q.Lokomotive.Any(w => w.Vozac == sifra)).OrderBy(q => q.Polazak).ThenBy(q => q.Dolazak))
             {
                 int lok = z.Lokomotive.First(w => w.Vozac == sifra).LokomotivaID;
-                if (TmpLjudi.Sposoban(c.Osoba, z.Polazak) != null || !Ljudi.ZnaSeriju(c, loks[indeks[lok]].Serija) || Ljudi.Odsutan(sifra, z.Polazak, z.Dolazak) || Ljudi.Zabranjen(sifra, lok, z.Polazak)) return null;
+                if (TmpLjudi.Sposoban(c.Osoba, z.Polazak) != null || !Ljudi.ZnaSeriju(c, loks[indeks[lok]].Serija) || Ljudi.Odsutan(sifra, z.Polazak, z.Dolazak) || NeSme(sifra, lok, z.Polazak)) return null;
                 bool ista = s != null && z.Polazak < s.Kraj && s.Lok == lok;
                 if (ista)
                 {

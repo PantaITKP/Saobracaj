@@ -36,7 +36,7 @@ namespace Saobracaj.Planiranje.TmpPlan
     internal sealed class TmpRasporedTeksta
     {
         internal const string IzTeksta = "iz teksta: ";
-        private const int Niti = 6, NajvisePlanova = 20;
+        private const int Niti = 6, NajvisePlanova = 60, BezNapretka = 40;
 
         // Put i masa za zadatak iz teksta: isti su u svakom pokušaju, menja se samo vreme.
         private sealed class Vuca
@@ -286,6 +286,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             internal PlanTmp Plan;
             internal double[] Pomeraj;
             internal double Ocena;
+            internal string Kljuc;
         }
 
         private Pokusaj Probaj(double[] pomeraj)
@@ -306,8 +307,9 @@ namespace Saobracaj.Planiranje.TmpPlan
             int bez = u.Osoblje == null ? 0 : plan.Zadaci.Where(z => !z.Stajanje).Sum(z => z.Lokomotive.Count(l => l.Uloga != UlogaLok.PreveziSe && !l.Vozac.HasValue));
             int poziv = u.Osoblje == null ? 0 : new TmpSmene(new TmpPosada(u, mreza, ljudi, plan.Lokomotive), mreza, u.Parametri).NaPoziv(plan.Zadaci);
             plan.Mere.NaPoziv = poziv;
-            // Zadatak koji ispadne iz perioda je gori od zadatka koji čeka mašinovođu. Prvo mašinovođe na što više zadataka, pa redovni pre na poziv, pa što raniji završetak i manje smenjivanja.
-            return new Pokusaj { Plan = plan, Pomeraj = pomeraj, Ocena = bez * 1000 + iz.Count(z => z.Dolazak > granica) * 1500 + poziv * 50 + iz.Sum(z => (z.Dolazak - u.Sada).TotalHours) + plan.Mere.Smenjivanja * u.Parametri.TezinaSmenjivanje };
+            int vozova = u.Osoblje == null ? 0 : TmpDopuna.NeisplaniranihVozova(plan, u, granica);
+            // Prvo što više celih vozova. Zadatak koji ispadne iz perioda je gori od zadatka koji čeka mašinovođu. Zatim mašinovođe na što više zadataka, pa redovni pre na poziv, pa što raniji završetak i manje smenjivanja.
+            return new Pokusaj { Plan = plan, Pomeraj = pomeraj, Ocena = vozova * 3000 + bez * 1000 + iz.Count(z => z.Dolazak > granica) * 1500 + poziv * 50 + iz.Sum(z => (z.Dolazak - u.Sada).TotalHours) + plan.Mere.Smenjivanja * u.Parametri.TezinaSmenjivanje };
         }
 
         // Najbolji planovi redom; konačno osoblje i proveru radi TmpPlaner.
@@ -317,7 +319,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             var svi = new List<Pokusaj> { Probaj(new double[redom.Count]) };
             Pokusaj naj = svi[0];
             int bezNapretka = 0, krug = 0;
-            while (redom.Count > 1 && u.Osoblje != null && bezNapretka < 12 && (DateTime.Now - pocetak).TotalSeconds < sekundi && (prekini == null || !prekini()))
+            while (redom.Count > 1 && u.Osoblje != null && bezNapretka < BezNapretka && (DateTime.Now - pocetak).TotalSeconds < sekundi && (prekini == null || !prekini()))
             {
                 double[] od = naj.Pomeraj;
                 PlanTmp tek = naj.Plan;
@@ -326,7 +328,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                 Pokusaj bolji = novi.OrderBy(q => q.Ocena).First();
                 bezNapretka = bolji.Ocena < naj.Ocena - 0.01 ? 0 : bezNapretka + 1;
                 if (bolji.Ocena < naj.Ocena - 0.01) naj = bolji;
-                svi = svi.Concat(novi).OrderBy(q => q.Ocena).Take(NajvisePlanova).ToList();
+                svi = Razliciti(svi.Concat(novi)).Take(NajvisePlanova).ToList();
                 krug++;
                 if (napredak != null) napredak(Math.Min(90, 10 + (int)(80 * (DateTime.Now - pocetak).TotalSeconds / sekundi)), "Mašinovođe i vremena… pokriveno " + tek.Zadaci.Count(z => z.TekstRB.HasValue && !z.Stajanje && z.Lokomotive.All(l => l.Uloga == UlogaLok.PreveziSe || l.Vozac.HasValue)));
             }
@@ -334,16 +336,48 @@ namespace Saobracaj.Planiranje.TmpPlan
             return svi.Select(q => q.Plan).ToList();
         }
 
-        // Isti redosled traženja, posle novih zabrana (TmpLjudi.Zabrane).
-        internal PlanTmp Ponovi(PlanTmp p, int krug)
+        // Različit redosled često da isti plan; dalje se računa samo jedan od njih.
+        private static List<Pokusaj> Razliciti(IEnumerable<Pokusaj> l)
+        {
+            var bilo = new HashSet<string>();
+            return l.OrderBy(q => q.Ocena).Where(q => bilo.Add(q.Kljuc ?? (q.Kljuc = string.Join(";", q.Plan.Zadaci.Where(z => !z.Stajanje).Select(z => z.TekstRB + "@" + z.Polazak.Ticks / TimeSpan.TicksPerMinute + ":" + string.Join(",", z.Lokomotive.Select(x => x.LokomotivaID + "=" + x.Vozac))).OrderBy(x => x, StringComparer.Ordinal))))).ToList();
+        }
+
+        // Isti redosled traženja i njegove izmene, posle novih zabrana (TmpLjudi.Zabrane); najbolji je prvi.
+        internal List<PlanTmp> Ponovi(PlanTmp p, int krug)
         {
             double[] od = pomeraji[p];
-            Pokusaj q = Enumerable.Range(0, Niti).AsParallel().AsOrdered().WithDegreeOfParallelism(Niti).Select(n => Probaj(n == 0 ? od : Izmeni(od, p, new Random(1000000 + krug * 100 + n)))).ToArray().OrderBy(x => x.Ocena).First();
-            pomeraji[q.Plan] = q.Pomeraj;
-            q.Plan.Mere.Iteracija = p.Mere.Iteracija + 1;
-            q.Plan.Mere.Ocena = q.Ocena;
-            Skrati(q.Plan);
-            return q.Plan;
+            List<Pokusaj> l = Razliciti(Enumerable.Range(0, Niti * 5).AsParallel().AsOrdered().WithDegreeOfParallelism(Niti).Select(n => Probaj(n == 0 ? od : Izmeni(od, p, new Random(1000000 + krug * 100 + n)))).ToArray());
+            foreach (Pokusaj q in l)
+            {
+                pomeraji[q.Plan] = q.Pomeraj;
+                q.Plan.Mere.Iteracija = p.Mere.Iteracija + 1;
+                q.Plan.Mere.Ocena = q.Ocena;
+                Skrati(q.Plan);
+            }
+            return l.Select(q => q.Plan).ToList();
+        }
+
+        // Mašinovođa bez povratka: isti redosled, a ranije ga menja drugi (dorada v7). Lokomotiva i voz su iz teksta, pa se ne menjaju.
+        internal List<PlanTmp> VratiLjude(PlanTmp p, IEnumerable<int> ostaju)
+        {
+            double[] od = pomeraji[p];
+            var l = new List<Pokusaj>();
+            foreach (ZabranaVoznje x in ostaju.Distinct().SelectMany(s => ZabranaVoznje.Skrati(p.Zadaci, s)).ToList())
+            {
+                ljudi.Zabrane.Add(x);
+                l.Add(Probaj(od));
+                ljudi.Zabrane.Remove(x);
+            }
+            l = Razliciti(l);
+            foreach (Pokusaj q in l)
+            {
+                pomeraji[q.Plan] = q.Pomeraj;
+                q.Plan.Mere.Iteracija = p.Mere.Iteracija;
+                q.Plan.Mere.Ocena = q.Ocena;
+                Skrati(q.Plan);
+            }
+            return l.Select(q => q.Plan).ToList();
         }
 
         // Mašinovođe zbog kojih je provera prijavila kršenje koje ne potiče iz teksta, sa lokomotivom na kojoj su.
@@ -355,6 +389,8 @@ namespace Saobracaj.Planiranje.TmpPlan
                 {
                     // Ko je ostao bez povratka ne može ni na jednu lokomotivu u narednoj smeni.
                     if (x.Razlog == TmpProveraPrevoza.Ostao) { l.Add(new ZabranaVoznje { DeSifra = m.DeSifra.Value, LokomotivaID = -1, SveOsim = true, Od = m.Od.AddHours(-ZabranaH), Do = DateTime.MaxValue }); continue; }
+                    MestoOsoblja stari = x.Razlog != TmpProvera.SmenaPreKraja ? null : plan.Osoblje.Where(q => q.LokomotivaID == m.LokomotivaID && q.Uloga == m.Uloga && q.DeSifra.HasValue && q.DeSifra != m.DeSifra && q.Od < m.Od).OrderByDescending(q => q.Od).FirstOrDefault();
+                    if (stari != null) { l.Add(new ZabranaVoznje { DeSifra = stari.DeSifra.Value, LokomotivaID = m.LokomotivaID.Value, Ostalima = true, Od = m.Od.AddMinutes(-60), Do = m.Od.AddMinutes(60) }); continue; }
                     MestoOsoblja pre = x.Razlog != TmpProvera.PrelazakRedovnog ? null : plan.Osoblje.Where(q => q.DeSifra == m.DeSifra && q.Uloga == m.Uloga && q.LokomotivaID.HasValue && q.LokomotivaID != m.LokomotivaID && q.Od < m.Od).OrderBy(q => q.Od).LastOrDefault();
                     if (pre == null) l.Add(Zabrana(m));
                     else l.Add(new ZabranaVoznje { DeSifra = m.DeSifra.Value, LokomotivaID = pre.LokomotivaID.Value, SveOsim = true, Od = pre.Od, Do = m.SmenaDo ?? m.Do });

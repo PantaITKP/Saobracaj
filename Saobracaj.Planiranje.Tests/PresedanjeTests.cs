@@ -182,5 +182,30 @@ namespace Saobracaj.Planiranje.Tests
             StringAssert.Contains(p.Napomena, "smen");
             Assert.IsTrue(r.Voznje.All(v => v.Dolazak <= T(8.4)), Opis(r));
         }
+
+        // Popravka povratka: proba se da ga drugi smeni na svakom mestu poslednje smene, a raniju smenu ne dira.
+        [TestMethod]
+        public void Zabrane_za_povratak_su_samo_u_poslednjoj_smeni()
+        {
+            Svet s = Mreza();
+            var z = new List<ZadatakPlana> { Voz(s, 101, 0, 2, Ruma, Beograd), Voz(s, 102, 12, 14, Ruma, Beograd), Voz(s, 102, 14.5, 16, Beograd, NoviSad, Subotica) };
+            List<ZabranaVoznje> l = ZabranaVoznje.Skrati(z, 90).ToList();
+            Assert.AreEqual(2, l.Count);
+            Assert.IsTrue(l.All(q => q.LokomotivaID == 102 && !q.Vazi(90, 101, T(0)) && q.Vazi(90, 102, T(14.5)) && !q.Vazi(91, 102, T(14.5))));
+            Assert.IsTrue(l[0].Vazi(90, 102, T(12)) && !l[1].Vazi(90, 102, T(12)), "drugom zabranom vozi do Beograda");
+        }
+
+        [TestMethod]
+        public void Voz_ostaje_u_planu_i_kad_masinovodja_nema_povratak_uz_upozorenje()
+        {
+            Svet s = Mreza();
+            s.U.Parametri.Vrednosti["RACUN_MAX_S"] = 10;
+            Bez(s.Masinovodja(1, Ruma));
+            s.Posao(1, Ruma, Subotica);
+            PlanTmp p = s.Plan();
+            Assert.AreEqual(1, p.Mere.Isplanirano, Svet.Opis(p));
+            Assert.AreEqual(NacinPuta.Nema, p.Putovanja.Single(q => q.Svrha == SvrhaPuta.Povratak).Nacin);
+            Assert.IsTrue(Svet.Vozovi(p, 1).Any(z => z.Upozorenja.Any(x => x.StartsWith("Nema povratka za mašinovođu Radnik 1"))), string.Join("; ", p.Zadaci.SelectMany(z => z.Upozorenja)));
+        }
     }
 }

@@ -141,6 +141,12 @@ namespace Saobracaj.Planiranje.TmpPlan
             }
         }
 
+        // Gruba ocena plana pre raspoređivanja ostalih: koliko mašinovođa ne bi stiglo na posao i koliko se ne bi vratilo.
+        internal static ResenjePrevoza Brzo(PlanTmp plan, UlazPlana u, TmpLjudi ljudi)
+        {
+            return new TmpPrevoz(u, u.Automobili, u.SviKrenuli).Resi(Masinovodje(plan.Zadaci, u, ljudi), plan.Zadaci, null, 40, 1);
+        }
+
         // Ko bi vozio mašinovođe kad niko osim njih ne bi imao posao.
         internal static HashSet<int> Vozaci(PlanTmp plan, UlazPlana u, TmpLjudi ljudi, int koraka = Koraka)
         {

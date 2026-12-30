@@ -367,6 +367,8 @@ namespace Saobracaj.Planiranje.TmpPlan
                 Dodaj(l, m, "ne stiže iz OJ", m.Osoba + ": iz OJ " + st(m.OJStanicaID.Value) + " ne stiže u st. " + st(m.StanicaOdID) + " do " + m.Od.ToString("dd.MM. HH:mm") + ".");
         }
 
+        internal const string SmenaPreKraja = "smena pre krajnje stanice";
+
         // Smene posade na lokomotivi: samo u stanici, dok voz stoji, a redovni se redovnim menja tek na kraju svoje smene.
         // Lokomotiva koja je između dva zadatka raspremljena (RASPREMA_OD_H) nema primopredaju.
         private static void Primopredaje(PlanTmp plan, UlazPlana u, List<ProblemPlana> l, Func<int, string> st)
@@ -390,7 +392,7 @@ namespace Saobracaj.Planiranje.TmpPlan
                     ZadatakPlana zb = plan.Zadaci.FirstOrDefault(z => z.RB == b.ZadatakRB), kraj = za == null || zb == null || za.RB == zb.RB || !Nastavak(za, zb) ? null : zb;
                     for (ZadatakPlana t = kraj; t != null; t = plan.Zadaci.FirstOrDefault(q => q != t && q.Polazak >= t.Dolazak - Tolerancija && Nastavak(t, q))) kraj = t;
                     if (kraj != null && b.Uloga == PonudaOsoblja.UlogaMasinovodja && !za.Fiksan && !zb.Fiksan && stao + (kraj.Dolazak - zb.Polazak) <= pre.SmenaDo.Value.AddMinutes(u.Parametri.ProduzenjeSmeneMin) - Tolerancija && !NeZnaDalje(plan, u, pre, b))
-                        Dodaj(l, b, "smena pre krajnje stanice", ko + ", a ista posada bi u st. " + st(kraj.DoID) + " stigla najkasnije sat posle kraja smene.");
+                        Dodaj(l, b, SmenaPreKraja, ko + ", a ista posada bi u st. " + st(kraj.DoID) + " stigla najkasnije sat posle kraja smene.");
                     if (b.Od >= pre.SmenaDo.Value - Tolerancija) continue;
                     // Naredna smena preuzima do SMENA_NAJRANIJE_MIN pre kraja; ako je prethodni već prešao na drugu lokomotivu, ova je slobodna.
                     bool naredna = b.SmenaDo > pre.SmenaDo.Value.AddHours(1) && b.Od >= pre.SmenaDo.Value.AddMinutes(-u.Parametri.SmenaNajranijeMin) - Tolerancija;

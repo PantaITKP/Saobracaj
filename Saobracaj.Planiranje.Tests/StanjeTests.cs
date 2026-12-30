@@ -207,6 +207,15 @@ namespace Saobracaj.Planiranje.Tests
             Assert.AreEqual(2.5, c.Smene.Single().Sati, 0.01, "od dolaska u 9:30 do kraja vožnje u 12:00");
         }
 
+        [TestMethod]
+        public void Dolazak_sa_presedanjem_radno_vreme_od_dolaska_u_stanicu_preuzimanja()
+        {
+            Rad(Voz(1, 11, 12, new[] { 2, 3 }), 1);
+            Put(1, SvrhaPuta.Dolazak, NacinPuta.Auto, 1, 3, 7, 8);
+            Put(1, SvrhaPuta.Dolazak, NacinPuta.Auto, 3, 2, 8.5, 9.5);
+            Assert.AreEqual(2.5, new TmpStanje(p).Ljudi.Single(x => x.DeSifra == 1).Smene.Single().Sati, 0.01);
+        }
+
         // Vozovođa i pomoćnik se voze sa vozom, a pregledač zapisan uz isti voz ostaje u stanici.
         [TestMethod]
         public void Vozovodja_se_krece_sa_vozom_a_pregledac_stoji()

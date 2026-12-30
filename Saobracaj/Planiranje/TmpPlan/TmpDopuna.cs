@@ -231,6 +231,12 @@ namespace Saobracaj.Planiranje.TmpPlan
         }
 
         // Broj mesta vučnih lokomotiva u vožnji koja nemaju mašinovođu.
+        // Vozovi koji u ovom rasporedu ne bi bili isplanirani: nemaju mašinovođu na celom putu ili stižu posle granice perioda.
+        internal static int NeisplaniranihVozova(PlanTmp plan, UlazPlana u, DateTime granica)
+        {
+            return u.Prevozi.Count(x => !(Prevezen(plan, x) && Pokriven(plan, x, u)) || plan.Zadaci.Any(z => z.Vrsta == VrstaZadatka.Prevoz && z.Dolazak > granica && z.Poslovi.Any(j => j.Kljuc == x.Kljuc)));
+        }
+
         internal static int BezMasinovodje(List<ZadatakPlana> zadaci) { return zadaci.Where(z => z.Voznja).Sum(z => z.Lokomotive.Count(l => l.Uloga != UlogaLok.PreveziSe && !l.Vozac.HasValue)); }
 
         // Posle ručne izmene: reži vožnje koje je pravio program se prave ponovo, a vremena se računaju iz redosleda zadataka, kola i mašinovođa.

@@ -45,6 +45,7 @@ namespace Saobracaj.Planiranje.TmpPlan
             if (prevoz == null) return;
             ResenjePrevoza a = prevoz.Oceni(TmpPrevozPlana.Masinovodje(r.Zadaci, u, ljudi), r.Zadaci, null);
             r.NemaPrevoza = a.Nema;
+            r.Ostaju = a.Ostaju;
             r.BezDolaska = a.BezDolaska; r.BezPovratka = a.BezPovratka; r.Automobila = a.Automobila; r.AutoKm = a.Km; r.SvojAuto = a.SvojAuto;
         }
 
@@ -433,12 +434,13 @@ namespace Saobracaj.Planiranje.TmpPlan
             Prevezi(Najbolje);
         }
 
+        private const double ZaRaspored = 0.8;      // ostatak granice računa je za ostalo osoblje, prevoz i proveru
         internal void Pocni(Func<bool> prekini, Action<int, string> napredak, DateTime pocetakRacuna)
         {
             slucaj = new Random(Seme + 100 * lanac);
             kraj = u.Kraj;
             if (lokomotive.Count == 0) return;
-            stani = () => (prekini != null && prekini()) || (DateTime.Now - pocetakRacuna).TotalSeconds > p.RacunMaxS;
+            stani = () => (prekini != null && prekini()) || (DateTime.Now - pocetakRacuna).TotalSeconds > p.RacunMaxS * ZaRaspored;
             if (napredak != null) napredak(5, "Rute i masa…");
             Pripremi(prekini);
             if (napredak != null) napredak(20, "Početno rešenje…");
@@ -471,10 +473,12 @@ namespace Saobracaj.Planiranje.TmpPlan
             Najbolje = naj;
         }
 
-        internal PlanTmp Zavrsi()
+        // Plan ovog lanca i, kad je drugačiji, plan u kome se više mašinovođa vraća kući; između njih bira TmpPlaner posle svih provera.
+        internal PlanTmp Zavrsi() { return Planovi()[0]; }
+
+        internal List<PlanTmp> Planovi()
         {
-            var plan = new PlanTmp { Izvor = u.Izvor, Od = u.Sada, Do = u.Kraj, DanaUnazad = p.PeriodDana, Lokomotive = u.Lokomotive };
-            if (Najbolje == null) return plan;
+            if (Najbolje == null) return new List<PlanTmp> { UPlan(null) };
             Resenje naj = Smene(Popravi(Najbolje.Kopija(), stani));
             Prevezi(naj);
             // Mašinovođa do koga ili od koga nema prevoza ne sme da ostane na lokomotivi: taj put mu se zabranjuje i raspored se pravi ponovo.
@@ -484,7 +488,18 @@ namespace Saobracaj.Planiranje.TmpPlan
                 naj = Smene(Dekodiraj(naj.G.Kopija()));
                 Prevezi(naj);
             }
-            naj = Dopisi(naj);
+            Resenje vraceni = VratiLjude(naj);
+            var l = new List<PlanTmp>();
+            if (vraceni != naj) l.Add(UPlan(Dopisi(vraceni)));
+            if (posada != null) posada.Zabrane.Clear();
+            l.Insert(0, UPlan(Dopisi(naj)));
+            return l;
+        }
+
+        private PlanTmp UPlan(Resenje naj)
+        {
+            var plan = new PlanTmp { Izvor = u.Izvor, Od = u.Sada, Do = u.Kraj, DanaUnazad = p.PeriodDana, Lokomotive = u.Lokomotive };
+            if (naj == null) return plan;
             plan.Zadaci = naj.Zadaci.OrderBy(z => z.Polazak).ThenBy(z => z.Dolazak).ThenBy(z => z.OdID).ToList();
             Spoji(plan.Zadaci);
             Dopuni(plan, naj);
@@ -497,6 +512,46 @@ namespace Saobracaj.Planiranje.TmpPlan
             };
             plan.Numerisi();
             return plan;
+        }
+
+        private const int NajviseVracanja = 6, NajviseProba = 24;
+
+        // Mašinovođa koji na kraju smene nema povratak (dorada v7): proba se da siđe ranije, da taj deo vozi drugi ili da voz vuče druga
+        // lokomotiva. Ostaje samo ono što je po istom poretku bolje, pa se voz zbog povratka nikad ne izbacuje.
+        private Resenje VratiLjude(Resenje naj)
+        {
+            if (posada == null || prevoz == null) return naj;
+            int proba = 0;
+            for (int krug = 0; krug < NajviseVracanja && naj.Ostaju.Count > 0; krug++)
+            {
+                Resenje bolje = null;
+                foreach (int sifra in naj.Ostaju.Distinct().ToList())
+                {
+                    foreach (ZabranaVoznje x in ZabranaVoznje.Skrati(naj.Zadaci, sifra).ToList())
+                    {
+                        if (bolje != null || stani() || proba++ >= NajviseProba) break;
+                        posada.Zabrane.Add(x);
+                        Resenje novo = Smene(Dekodiraj(naj.G.Kopija()));
+                        if (Bolje(novo, naj)) bolje = novo; else posada.Zabrane.Remove(x);
+                    }
+                    ZadatakPlana zadnji = naj.Zadaci.Where(z => z.Vrsta == VrstaZadatka.Prevoz && z.Lokomotive.Any(q => q.Vozac == sifra)).OrderBy(z => z.Polazak).LastOrDefault();
+                    int voz = zadnji == null ? -1 : prevozi.FindIndex(q => zadnji.Poslovi.Any(j => j.Kljuc == q.Kljuc));
+                    for (int l = 0; l < lokomotive.Count && voz >= 0 && bolje == null && !stani() && proba < NajviseProba; l++)
+                    {
+                        if (zadnji.Uloga(lokomotive[l].ID) != null) continue;
+                        proba++;
+                        Genom g = naj.G.Kopija();
+                        g.Rezervacija[voz] = l;
+                        g.Vozaci[voz] = null;
+                        Resenje novo = Smene(Dekodiraj(g));
+                        if (Bolje(novo, naj)) bolje = novo;
+                    }
+                    if (bolje != null) break;
+                }
+                if (bolje == null) break;
+                naj = bolje;
+            }
+            return naj;
         }
 
         // Vozovi koji čekaju, a na kraju računa za njih postoji slobodna lokomotiva i slobodan čovek: dopisuju se posle poslednjeg zadatka lokomotive.

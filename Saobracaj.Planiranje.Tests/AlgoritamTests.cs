@@ -292,6 +292,21 @@ namespace Saobracaj.Planiranje.Tests
             Uredan(n);
         }
 
+        // Nalaz sa pravih podataka (v7, najava 07:00): obilazak oko zatvora je birao trasu bez obzira na dužinu voza.
+        [TestMethod]
+        public void Obilazak_oko_zatvora_postuje_duzinu_trase()
+        {
+            var w = new Svet().Pruga(1, false, 40, 1, 2, 3, 4).Pruga(2, false, 60, 2, 5, 3);
+            w.Lok(100, Svet.Serija(1, false, 2000), 1);
+            w.Posao(1, 1, 4).DuzinaM = 540;
+            w.Trasa(1, "57451", 2, 5, 3000, 550);
+            w.U.Kontekst.Telegrami.Add(new TelegramOP { ID = 1, Broj = "1", PrugaID = 1, OdID = 2, DoID = 3, Vrsta = "ZATVOR", Kolosek = "pruga", VaziOd = Svet.Sada.AddHours(-3), VaziDo = Svet.Sada.AddHours(15) });
+            PlanTmp p = w.Plan();
+            Assert.AreEqual("", Svet.Krsenja(p));
+            List<ZadatakPlana> v = Svet.Vozovi(p, 1);
+            Assert.IsTrue(v.Count > 0 && v.All(z => z.Delovi.All(d => d.TrasaID != 1)), Svet.Opis(p));
+        }
+
         [TestMethod]
         public void Zatvorena_pruga_se_obilazi_ili_ceka()
         {

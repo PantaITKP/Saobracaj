@@ -274,8 +274,8 @@ namespace Saobracaj.Planiranje.Tests
             Assert.AreEqual(1, vozi.Vozac, Svet.Opis(p));
             DateTime preuzima = Svet.Voznje(p, A).First().Polazak;
             Assert.IsTrue(preuzima >= Svet.Sada.AddHours(2));
-            ljudi.Zabrane.Add(new ZabranaVoznje { DeSifra = 1, LokomotivaID = A, Od = preuzima.AddMinutes(-30), Do = Svet.Sada.AddHours(48) });
-            p = raspored.Ponovi(p, 0);
+            ljudi.Zabrane.Add(new ZabranaVoznje { DeSifra = 1, LokomotivaID = A, Od = Svet.Sada.AddHours(2), Do = Svet.Sada.AddHours(48) });
+            p = raspored.Ponovi(p, 0)[0];
             Assert.IsTrue(Svet.Voznje(p, A).All(z => z.Lokomotive.All(l => l.Vozac != 1)), Svet.Opis(p));
             Assert.AreEqual(1, Svet.Voznje(p, B).First().Lokomotive[0].Vozac, "na drugoj lokomotivi sme");
         }
