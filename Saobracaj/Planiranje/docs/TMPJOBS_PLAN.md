@@ -85,6 +85,25 @@ Izbor je na vrhu forme: **Plan | Plan iz najave | Plan-Operatika**. Tabovi, mapa
 
 **Raspored** (`TmpRasporedTeksta`) ne koristi ALNS: lokomotive, redosled, vozovi, `Via` i upisana vremena su zadati, a računaju se vremena, trase, osoblje i prevoz. Period je od početka do kraja poslednjeg zadatka, najviše 48 h. Zadatak bez mašinovođe ostaje na mestu („Čeka mašinovođu“). Što nije po pravilima a potiče iz teksta je „Upozorenje iz teksta“ i broji se odvojeno. Kad provera nađe da je program prekršio pravilo za čoveka, ta osoba se za to vreme isključuje sa te lokomotive (`TmpLjudi.Zabrane`) i raspored se ponavlja.
 
+### Uporedi sa planom operatike
+
+Dugme u Plan iz najave i Plan-Operatika. Odgovara na jedno pitanje: kad čovek i program imaju iste najave i iste lokomotive, po čemu se razlikuje raspored.
+
+1. **Tekst:** poslednji plan iz Planera ili (otvorena, inače poslednja) verzija Plan-Operatika. Planer se samo čita.
+2. **Pregled:** spisak najava i lokomotiva iz teksta sa kvačicama. Izbačeno ide iz oba plana. Predata ili otkazana najava ne može da se vrati; najava bez mase ulazi tek kad se masa upiše („Masa…“). Dodata najava ili lokomotiva ulazi samo u plan programa. Dole piše šta je izostavljeno i zašto.
+3. **Račun:** oba plana iz istog, jednom pročitanog ulaza (`TmpPoredjenje`). Čovek: vozovi, lokomotive i redosled iz teksta. Program: samo šta se vozi, odakle i dokle, sa istom masom; ko vuče i kojim redom bira sam. Cilj je stanica do koje čovek dovodi najavu. Period je 24 h, granica `RACUN_MAX_S` za svaki plan.
+4. **Rezultat** (`frmTmpPoredjenje`): zbirno, po najavi, po lokomotivi, traka. Dvoklik otvara zadatak u tom planu. „Proveri razlog“ ponavlja račun programa tako da izabranu najavu voze lokomotive iz plana čoveka i ispisuje da li je razlog tačan; bez toga piše „pretpostavka“. U kolonu „Zašto je čovek ovako uradio“ upisuje operatika.
+
+Oba plana ostaju u bazi kao obične verzije sa oznakom „poređenje <datum>“, a razlozi i odgovori u `tmpPlanPoredjenje` i `tmpPlanPoredjenjeStavka` (OP_957). Isključene lokomotive, izuzeci i drugi planovi se ne menjaju: lokomotiva iz teksta koja je u bazi isključena koristi se u oba plana samo u memoriji.
+
+Ograničenja koja treba znati pri čitanju:
+
+- Vremena, ljude i automobile u oba plana računa program. Poredi se raspored, a ne stvarni dan.
+- Manevre iz teksta u planu programa radi prva dizel lokomotiva iz spiska koja je u toj stanici i ima mašinovođu, inače lokomotiva iz teksta. Ako u 24 h nema mašinovođe, manevra ne ulazi, a voz koji je čeka ne kreće.
+- Vozovi koje je čovek spojio su jedan prevoz i u planu programa. Program ne vozi sa tri lokomotive.
+- Kad se usput menja sastav, u programu su to dva prevoza; posle prvog lokomotiva ima pauzu od 3 h, a u planu iz teksta nema.
+- Ista relacija može u dva plana da dobije različito trajanje (druga istorija vožnji). Tada razlog piše „podatak je loš ili nedostaje“.
+
 ## 2. Kod
 
 | Deo | Fajlovi |
@@ -93,7 +112,7 @@ Izbor je na vrhu forme: **Plan | Plan iz najave | Plan-Operatika**. Tabovi, mapa
 | Izvori v5, bez baze i ekrana | `TmpNajave` (pravila za najave), `TmpOperatikaTekst` (rečenice), `TmpOperatikaStanice` (genitiv unazad), `TmpOperatika` (povezivanje, neslaganja, ispravke), `TmpRasporedTeksta` (raspored po tekstu); ulaz: `TmpPlaner.IzTeksta` |
 | Baza | `Planiranje/Podaci/TmpPlanUlazRepo.cs` (čitanje), `TmpPlanNajavaRepo.cs` (najave), `TmpPlanOperatikaRepo.cs` (šifarnik za tekst, ispravke, pojmovi), `TmpPlanRepo.cs` (plan), `TmpPlanAutoRepo.cs` (automobili i matrica); GPS vozila: `GpsLokomotive.Automobili` |
 | Forma | `Planiranje/Forme/frmTmpJobsPlan*.cs` (prevoz: `.Prevoz.cs`), `PregledTekstaPlana.cs`, `DijalogTmpZadatak.cs`, `DijalogTmpVoznja.cs`, `DijalogStanica.cs`, `DijalogOperatika.cs`, `TekstSaMestima.cs`; `Planiranje/Kontrole/KontrolaMapePlana.cs` |
-| SQL | `Planiranje/SQL/OP_950_tmpPlan.sql`, pa `OP_951_tmpPlan_v2.sql`, pa `OP_952_tmpPlan_v3.sql`, pa `OP_953_tmpPlan_v4.sql`, pa `OP_954_tmpPlan_v5.sql`, pa `OP_955_tmpPlan_v6.sql`, pa `OP_956_tmpPlan_v7.sql` (mogu da se puste više puta; prvo proba, pa COMMIT) |
+| SQL | `Planiranje/SQL/OP_950_tmpPlan.sql`, pa `OP_951_tmpPlan_v2.sql`, pa `OP_952_tmpPlan_v3.sql`, pa `OP_953_tmpPlan_v4.sql`, pa `OP_954_tmpPlan_v5.sql`, pa `OP_955_tmpPlan_v6.sql`, pa `OP_956_tmpPlan_v7.sql`, pa `OP_957_tmpPlan_poredjenje.sql` (mogu da se puste više puta; prvo proba, pa COMMIT) |
 | Matrica puteva | `Planiranje/Alati/PutAuto/` (računa se van aplikacije, sa mape; uputstvo u `README.md`) |
 | Testovi | `Saobracaj.Planiranje.Tests` (bez baze) |
 

@@ -136,6 +136,7 @@ namespace Saobracaj.Planiranje.Forme
             btnPreracunaj = Dugme("Preračunaj", () => { var _ = Preracunaj(); });
             btnPonisti = Dugme("Poništi izmenu", () => { var _ = PonistiIzmenu(); });
             btnPotvrdi = Dugme("Potvrdi plan", () => { var _ = Potvrdi(); });
+            btnUporedi = Dugme("Uporedi sa planom operatike", () => { var _ = Uporedi(); });
             btnPrekini = Dugme("Prekini", () => { prekid = true; lblStanje.Text = "Prekidanje…"; });
             cboVerzija.Width = Theme.Dp(220);
             numDana.Width = Theme.Dp(52);
@@ -144,8 +145,9 @@ namespace Saobracaj.Planiranje.Forme
             cboPeriod.Items.AddRange(new object[] { "6 h", "12 h", "24 h" });
             cboPeriod.Text = "24 h";
             savet.SetToolTip(btnPreracunaj, "Isti taskovi, sveži podaci: vremena, osoblje i provere ponovo.");
+            savet.SetToolTip(btnUporedi, "Iste najave i iste lokomotive kao u tekstu operatike: kako ih je rasporedio čovek, a kako bi ih rasporedio program.");
             savet.SetToolTip(txtTrazi, "ID posla, stanica, serija kola ili lokomotiva");
-            FlowLayoutPanel traka = Traka(btnNapravi, btnPreracunaj, btnPonisti, cboVerzija, btnPotvrdi, Dugme("Kopiraj tekst", KopirajTekst), Dugme("Štampa / PDF", Stampaj), Dugme("Grafički prikaz", OtvoriGrafickiPrikaz),
+            FlowLayoutPanel traka = Traka(btnNapravi, btnPreracunaj, btnPonisti, cboVerzija, btnPotvrdi, Dugme("Kopiraj tekst", KopirajTekst), Dugme("Štampa / PDF", Stampaj), Dugme("Grafički prikaz", OtvoriGrafickiPrikaz), btnUporedi,
                 new Label { Text = "Poslovi, dana unazad" }, numDana, new Label { Text = "Planiraj za" }, cboPeriod, new Label { Text = "Traži" }, txtTrazi);
 
             var stanje = new Panel { Dock = DockStyle.Top, Height = Theme.Dp(30), Padding = new Padding(Theme.Dp(8), Theme.Dp(2), Theme.Dp(8), Theme.Dp(2)) };
@@ -226,6 +228,7 @@ namespace Saobracaj.Planiranje.Forme
             foreach (KeyValuePair<string, Button> b in dugmadIzvora) ThemeApplier.StilDugmeta(b.Value, b.Key == izvor);
             // Forma Najava nema prikaz bez izmene, pa se najava ne otvara odavde: podaci su na karticama.
             btnOtvoriCim.Visible = stavkaOtvoriCim.Visible = izvor == IzvorPlana.Cim;
+            btnUporedi.Visible = izvor != IzvorPlana.Cim;
             bool tekst = izvor == IzvorPlana.Operatika;
             btnNapravi.Text = tekst ? "Zalepi plan" : "Napravi plan";
             savet.SetToolTip(btnNapravi, tekst ? "Nalepiti tekst plana ili otvoriti poslednji, pregledati šta je program razumeo i napraviti novu verziju." : "Nova verzija plana iz trenutnih poslova; zaključani i ručni taskovi ostaju.");

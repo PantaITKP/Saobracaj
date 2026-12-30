@@ -33,6 +33,8 @@ Jezik: srpski, latinica. Kratko i konkretno; tabele „treba / upisano / uzrok�
 
 **v6 i v7 (30.12.2026, OP_955 i OP_956):** duga pauza kod kuće je nova smena i traži 12 h odmora; redovni dolazi najviše 2 h pre preuzimanja; grafički prikaz plana. Osoblje u povratku i dolasku sme jednom da presedne, a za svakoga bez povratka piše razlog. `IZBOR_SMENA`: nov izbor celih smena rešavačem HiGHS (`highs.dll`, NuGet `Highs.Native`, samo x86); bez DLL-a radi stari način uz poruku. Merenja raditi redom, bez drugih računa: na opterećenom računaru lanci stanu ranije i plan je drugi.
 
+**Poređenje (30.12.2026, OP_957):** „Uporedi sa planom operatike“ pravi plan čoveka i plan programa iz istog ulaza (`TmpPoredjenje`, `TmpPoredjenjeRezultat`, `frmTmpPoredjenje`). Program ne sme da vidi raspored iz teksta. Verzije sa oznakom „poređenje <datum>“ se ne brišu.
+
 ## 2. Model posla (pravila koja važe)
 
 - **Posao = jedan obrt kola oko stanice u Srbiji (Stanica2).** Grupa 1 = dolazak (ulazna granica Stanica1 → Stanica2), grupa 2 = odlazak (Stanica2 → izlazna granica Stanica3). Otpravna posla = otpravna grupe 1, uputna posla = uputna grupe 2. TRANZIT i DOMACI imaju samo grupu 1 (tranzit: Stanica1 → Stanica3).

@@ -57,7 +57,7 @@ namespace Saobracaj.Planiranje.Podaci
         internal static DataTable Verzije(string izvor)
         {
             using (SqlConnection c = Db.Open())
-                return Db.Table(c, null, "SELECT TOP 200 ID, Verzija, Status, Kreirano, Kreirao, Isplanirano, Poslova, DATEDIFF(minute, PeriodOd, PeriodDo) / 60 AS PeriodH FROM planiranje.tmpPlan WHERE Izvor = @i ORDER BY Verzija DESC", "@i", izvor);
+                return Db.Table(c, null, "SELECT TOP 200 ID, Verzija, Status, Kreirano, Kreirao, Isplanirano, Poslova, DATEDIFF(minute, PeriodOd, PeriodDo) / 60 AS PeriodH, Napomena FROM planiranje.tmpPlan WHERE Izvor = @i ORDER BY Verzija DESC", "@i", izvor);
         }
 
         // Nov plan dobija sledeću verziju; postojeći nacrt se prepisuje uz proveru RowVer. Potvrđen plan se ne menja.

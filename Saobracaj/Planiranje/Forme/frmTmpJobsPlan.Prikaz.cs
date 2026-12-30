@@ -53,7 +53,7 @@ namespace Saobracaj.Planiranje.Forme
         private void OsveziDugmad()
         {
             bool nacrt = !zauzeto && plan != null && !plan.Potvrdjen;
-            btnNapravi.Enabled = cboVerzija.Enabled = trakaIzvora.Enabled = !zauzeto;
+            btnNapravi.Enabled = btnUporedi.Enabled = cboVerzija.Enabled = trakaIzvora.Enabled = !zauzeto;
             // Plan iz teksta: poslovi i period su iz teksta.
             numDana.Enabled = !zauzeto && izvor != IzvorPlana.Operatika;
             cboPeriod.Enabled = ulaz != null && (!zauzeto || racun) && izvor != IzvorPlana.Operatika;

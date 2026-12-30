@@ -768,6 +768,20 @@ namespace Saobracaj.Planiranje.TmpPlan
             Prevozi = r.Vozovi.Where(v => r.Zadaci.Any(z => z.Vrsta == VrstaZadatka.Prevoz && z.Vozovi.Contains(v))).Select(v => v.Prevoz).ToList();
         }
 
+        // Isti pročitani podaci za drugi račun: spiskovi, parametri i lokomotive su svoji, pa izmena ne prelazi na ovaj ulaz.
+        internal UlazPlana Kopija()
+        {
+            var n = new UlazPlana
+            {
+                Izvor = Izvor, Sada = Sada, Kontekst = Kontekst, Osoblje = Osoblje, Putevi = Putevi, Zbir = Zbir, PoslednjihDana = PoslednjihDana,
+                Lokomotive = Lokomotive.Select(l => l.Kopija()).ToList(), Prevozi = new List<PrevozPosla>(Prevozi), Trase = Trase, Vremena = Vremena, Izuzeci = new List<IzuzetakPlana>(Izuzeci),
+                Fiksni = new List<ZadatakPlana>(Fiksni), FiksneVoznje = new List<VoznjaAuta>(FiksneVoznje), MestaZaStajanje = MestaZaStajanje, MestaSmene = MestaSmene, Automobili = Automobili.Select(a => a.Kopija()).ToList(),
+                Napomene = new List<string>(Napomene), Poslovi = Poslovi, Najave = Najave, StaniceNajava = StaniceNajava, VanPlana = new List<PrevozPosla>(VanPlana)
+            };
+            foreach (KeyValuePair<string, decimal> x in Parametri.Vrednosti) n.Parametri.Vrednosti[x.Key] = x.Value;
+            return n;
+        }
+
         // „Planiraj za“: u plan ulaze poslovi sa polaskom u periodu; ostalo je već pročitano za najduži period.
         internal void PostaviPeriod(double sati)
         {

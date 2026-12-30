@@ -328,7 +328,7 @@ namespace Saobracaj.Planiranje.Forme
             v.Columns.Add("ID", typeof(int));
             v.Columns.Add("Naziv");
             foreach (DataRow r in t.Rows)
-                v.Rows.Add(r["ID"], "v" + r["Verzija"] + " · " + Convert.ToDateTime(r["Kreirano"]).ToString("dd.MM. HH:mm") + " · " + (Convert.ToString(r["Status"]) == "POTVRDJEN" ? "potvrđen" : "nacrt") + " · " + r["PeriodH"] + " h · " + r["Isplanirano"] + "/" + r["Poslova"]);
+                v.Rows.Add(r["ID"], "v" + r["Verzija"] + " · " + Convert.ToDateTime(r["Kreirano"]).ToString("dd.MM. HH:mm") + " · " + (Convert.ToString(r["Status"]) == "POTVRDJEN" ? "potvrđen" : "nacrt") + " · " + r["PeriodH"] + " h · " + r["Isplanirano"] + "/" + r["Poslova"] + (r.IsNull("Napomena") || Convert.ToString(r["Napomena"]).Trim().Length == 0 ? "" : " · " + Convert.ToString(r["Napomena"]).Trim()));
             cboVerzija.DisplayMember = "Naziv";
             cboVerzija.ValueMember = "ID";
             cboVerzija.DataSource = v;
