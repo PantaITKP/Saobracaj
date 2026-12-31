@@ -184,15 +184,15 @@ namespace Saobracaj.Planiranje.Forme
             cboIzvor.Width = Theme.Dp(110);
             FlowLayoutPanel traka = Traka(
                 new Label { Text = "Upisano od" }, dtOd, new Label { Text = "do" }, dtDo,
-                new Label { Text = "Traži" }, txtTrazi, new Label { Text = "Izvor" }, cboIzvor, chkPrazni, chkCeka,
+                new Label { Text = "Traži" }, txtTrazi, new Label { Text = "Izvor" }, cboIzvor, chkPrazni, chkCeka, chkKartica,
                 EkranOP.Dugme("Osveži", (s, e) => { var _ = Osvezi(); }),
                 EkranOP.Dugme("Otvori teretnicu", (s, e) => OtvoriTeretnicu()),
                 btnIzmeni, btnNovi, btnSacuvaj, btnOdustani,
                 EkranOP.Dugme("Otvori dokument", (s, e) => OtvoriDokument()),
                 btnPripojenPoslu, btnNajava, btnOtvoriNajavu, btnOtvoriTeretnicuNajave, btnUskladjena, lblNajava,
                 lblStanje);
-            btnNajava.Click += (s, e) => PrebaciUNajavu();
-            btnOtvoriNajavu.Click += (s, e) => { if (prebacenaNajava.HasValue) OtvoriNajavu(prebacenaNajava.Value); };
+            btnNajava.Click += (s, e) => PrebaciUJobs();
+            btnOtvoriNajavu.Click += (s, e) => OtvoriNajavuIliJobs();
             btnOtvoriTeretnicuNajave.Click += (s, e) => { if (prebacenaTeretnica.HasValue) OtvoriTeretnicuNajave(prebacenaTeretnica.Value); };
             btnIzmeni.Click += (s, e) => PocniIzmenu();
             btnUskladjena.Click += (s, e) => NajavaUskladjena();

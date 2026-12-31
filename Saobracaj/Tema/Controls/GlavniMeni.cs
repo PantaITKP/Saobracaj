@@ -199,6 +199,8 @@ namespace Saobracaj.Tema.Controls
     public class HeroMeni : Panel
     {
         private readonly List<Control> precice = new List<Control>();
+        // Skup kartica (modul) za svaku karticu i prečicu; vidi se samo skup aktivnog modula.
+        private readonly Dictionary<Control, string> skupPrecice = new Dictionary<Control, string>();
         private readonly OznakaOsvezavanja osvezavanje = new OznakaOsvezavanja { Visible = false };
         private readonly TextBox pretraga;
         private readonly Panel isecakPretrage = new Panel();
@@ -209,7 +211,8 @@ namespace Saobracaj.Tema.Controls
         private readonly ToolTip savet = new ToolTip();
         private Bitmap pozadina;
         private string modul = "";
-        private bool sazet, preciceVidljive;
+        private bool sazet;
+        private string aktivniSkup;
 
         private static int LevoDesno => Theme.Dp(32);
         private static int VisinaTrake => Theme.Dp(52);
@@ -332,38 +335,43 @@ namespace Saobracaj.Tema.Controls
             Invalidate();
         }
 
-        public void DodajPrecicu(string tekst, Ikona ikona, Action radnja)
+        public void DodajPrecicu(string tekst, Ikona ikona, Action radnja, string skup = null)
         {
             var p = new StakloPrecica(tekst, ikona) { Parent = this };
             p.Click += (s, e) => radnja();
             precice.Add(p);
+            skupPrecice[p] = skup;
             Rasporedi();
         }
 
-        public void DodajKarticu(KarticaStanja k)
+        public void DodajKarticu(KarticaStanja k, string skup = null)
         {
             k.Parent = this;
             precice.Add(k);
+            skupPrecice[k] = skup;
             osvezavanje.Visible = true;
             Rasporedi();
         }
 
-        // Red kartica se vidi samo na modulu za koji su napravljene; bez njega zaglavlje je niže, pa grupe formi idu gore.
-        public void PrikaziPrecice(bool vidljive)
+        // Red kartica se vidi samo na modulu za koji su napravljene (skup = naziv modula, null = nijedan); bez njega zaglavlje je niže, pa grupe formi idu gore.
+        public void PrikaziPrecice(string skup)
         {
-            preciceVidljive = vidljive;
+            aktivniSkup = skup;
             PrimeniPrecice();
         }
 
         private void PrimeniPrecice()
         {
-            bool vidljive = preciceVidljive && !sazet;
-            foreach (Control c in precice) c.Visible = vidljive;
-            osvezavanje.Visible = vidljive && precice.Exists(c => c is KarticaStanja);
-            int visina = sazet ? VrhTrake + VisinaTrake + Theme.Dp(12) : precice.Count > 0 && preciceVidljive ? Theme.Dp(306) : Theme.Dp(214);
+            bool vidljive = aktivniSkup != null && !sazet;
+            foreach (Control c in precice) c.Visible = vidljive && skupPrecice[c] == aktivniSkup;
+            osvezavanje.Visible = vidljive && Aktivne.Exists(c => c is KarticaStanja);
+            int visina = sazet ? VrhTrake + VisinaTrake + Theme.Dp(12) : Aktivne.Count > 0 ? Theme.Dp(306) : Theme.Dp(214);
             if (Height != visina) Height = visina;
             else NovaPozadina();
+            Rasporedi();
         }
+
+        private List<Control> Aktivne => aktivniSkup == null ? new List<Control>() : precice.Where(c => skupPrecice[c] == aktivniSkup).ToList();
 
         public void PostaviAzurirano(string tekst)
         {
@@ -460,15 +468,16 @@ namespace Saobracaj.Tema.Controls
             pretraga.SetBounds(0, (isecakPretrage.Height - pretraga.Height) / 2, isecakPretrage.Width, pretraga.Height);
             nagovestaj.Location = new Point(-2, (isecakPretrage.Height - nagovestaj.Height) / 2);
 
-            if (precice.Count == 0) return;
+            List<Control> aktivne = Aktivne;
+            if (aktivne.Count == 0) return;
             int razmak = Theme.Dp(14);
-            int sirina = (Width - 2 * LevoDesno - (precice.Count - 1) * razmak) / precice.Count;
+            int sirina = (Width - 2 * LevoDesno - (aktivne.Count - 1) * razmak) / aktivne.Count;
             int vrh = Height - Theme.Dp(88) - Theme.Dp(20);
-            for (int i = 0; i < precice.Count; i++)
+            for (int i = 0; i < aktivne.Count; i++)
             {
                 var okvir = new Rectangle(LevoDesno + i * (sirina + razmak), vrh, sirina, Theme.Dp(88));
-                if (precice[i] is StakloPrecica sp) sp.Postavi(okvir);
-                else if (precice[i] is KarticaStanja ks) ks.PostaviOkvir(okvir);
+                if (aktivne[i] is StakloPrecica sp) sp.Postavi(okvir);
+                else if (aktivne[i] is KarticaStanja ks) ks.PostaviOkvir(okvir);
             }
             int sirinaOznake = osvezavanje.ZeljenaSirina();
             osvezavanje.SetBounds(Width - LevoDesno - sirinaOznake, vrh + Theme.Dp(89), sirinaOznake, Theme.Dp(18));

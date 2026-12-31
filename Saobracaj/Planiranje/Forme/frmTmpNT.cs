@@ -52,6 +52,19 @@ namespace Saobracaj.Planiranje.Forme
             Pravo = PraviloPristupa.Proveri(code);
         }
 
+        // Zahtev 006: kartica „CIM NT“ na modulu Priprema. Razlike = „samo razlike“ za sve datume; Danas = pošiljke izmenjene (primljene ili dopunjene) danas,
+        // bez „samo razlike“. Isti parametri broje karticu (KarticeRepo.Priprema).
+        internal frmTmpNT(Saobracaj.Planiranje.Pravila.FilterCimNT filter) : this()
+        {
+            if (filter == Saobracaj.Planiranje.Pravila.FilterCimNT.Razlike) { dtOd.Checked = false; dtDo.Checked = false; chkRazlike.Checked = true; }
+            else if (filter == Saobracaj.Planiranje.Pravila.FilterCimNT.Danas)
+            {
+                dtOd.Value = DateTime.Today; dtOd.Checked = true;
+                dtDo.Value = DateTime.Today; dtDo.Checked = true;
+                chkRazlike.Checked = false;
+            }
+        }
+
         // ---------- izgled ----------
 
         private void PrimeniNoviIzgled()

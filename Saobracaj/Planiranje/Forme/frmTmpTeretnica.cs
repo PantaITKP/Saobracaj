@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using Saobracaj.Agenti_jobs;
 using Saobracaj.Planiranje.Podaci;
+using Saobracaj.Planiranje.Pravila;
 
 namespace Saobracaj.Planiranje.Forme
 {
@@ -14,7 +15,8 @@ namespace Saobracaj.Planiranje.Forme
     // Bez posla (otvorena iz menija) prikazuje teretnice poslednjih 30 dana, i one koje još nisu povezane sa poslom.
     // v3.2 (PROMPT_v3.2 tačka 4): ISTI izgled i raspored kao prava forma Teretnica (Dokumenta\frmTeretnica) – zaglavlje teretnice
     // (ista polja, isti nazivi, isti redosled), polja izabrane stavke (kola) i tab „Stavke teretnice“ sa istim kolonama.
-    // Samo prikaz: sva polja su zaključana; nema čuvanja, brisanja, ubacivanja, štampe ni prenosa u dbo.Teretnica. Prava forma se ne menja.
+    // Polja su zaključana (ručne izmene stavki: frmTmpTeretnica.RucneIzmene). U dbo.Teretnica ide samo kroz „Prebaci u teretnicu“ (zahtev 005: teretnica sa brojem
+    // JOBS-a; posao koji još nije u JOBS-u se prebacuje zajedno sa njom). Prava forma se ne menja.
     // Podaci agenta (posao, izvor, verzija, referenca, grupa, napomena, izvorni dokument, ključevi, poreklo polja, istorija) su na tabu „Agent“.
     public partial class frmTmpTeretnica : Saobracaj.Tema.BaseForm
     {
@@ -22,6 +24,9 @@ namespace Saobracaj.Planiranje.Forme
         public bool Pravo { get; }
 
         private readonly int? jobId;
+        private readonly FilterCimTeretnica filter;
+        private readonly Button btnPrebaci = EkranOP.Dugme("Prebaci u teretnicu", null);
+        private bool smePrebacivanje;
         private readonly DataGridView tabela = EkranOP.NovaTabela("ID", "Neispravnost", "OtpravnaID", "UputnaID", "IzvoznaID", "UvoznaID", "Bruto");
         private readonly DataGridView tabAgent = EkranOP.NovaTabela();
         private readonly DataGridView tabAgentStavke = EkranOP.NovaTabela("ID");
@@ -36,14 +41,23 @@ namespace Saobracaj.Planiranje.Forme
         private readonly Label lblZbir = new Label { Text = "" };
         private bool puni;
 
-        public frmTmpTeretnica() : this(null) { }
+        public frmTmpTeretnica() : this((int?)null) { }
 
-        public frmTmpTeretnica(int? jobId)
+        public frmTmpTeretnica(int? jobId) : this(jobId, FilterCimTeretnica.Sve) { }
+
+        // Zahtev 006: kartica „CIM teretnice“ na modulu Priprema – lista samo teretnica za prebacivanje ili upisanih danas (bez granice od 30 dana).
+        internal frmTmpTeretnica(FilterCimTeretnica filter) : this(null, filter) { }
+
+        private frmTmpTeretnica(int? jobId, FilterCimTeretnica filter)
         {
             this.jobId = jobId;
+            this.filter = filter;
             InitializeComponent();
             PrimeniNoviIzgled();
             Pravo = PraviloPristupa.Proveri(code);
+            // zahtev 005: „Prebaci u teretnicu“ – isto pravo kao „Prebaci u JOBS“ na CIM poslovima (unos najava)
+            try { smePrebacivanje = Pravo && TmpNajavaRepo.MozeDaUnosiNajave(); } catch (Exception) { smePrebacivanje = false; }
+            btnPrebaci.Visible = smePrebacivanje;
         }
 
         private IEnumerable<UredjivacReda> PoljaStavke { get { return new[] { stavkaKola, stavkaTezina, stavkaStanica }; } }
@@ -60,7 +74,7 @@ namespace Saobracaj.Planiranje.Forme
         private async Task Osvezi()
         {
             int? bila = IzabranaTeretnica;
-            await EkranOP.Ucitaj(this, () => TmpCimRepo.Teretnice(jobId), t =>
+            await EkranOP.Ucitaj(this, () => TmpCimRepo.Teretnice(jobId, filter), t =>
             {
                 puni = true;
                 cboTeretnica.DisplayMember = "Naziv";
@@ -70,7 +84,8 @@ namespace Saobracaj.Planiranje.Forme
                 if (t.Rows.Count == 0)
                 {
                     Isprazni();
-                    lblZbir.Text = jobId.HasValue ? "Za ovaj posao nema teretnice." : "Agent u poslednjih 30 dana nije upisao nijednu teretnicu.";
+                    lblZbir.Text = jobId.HasValue ? "Za ovaj posao nema teretnice." : filter != FilterCimTeretnica.Sve ? "Nema teretnica: " + KarticePripreme.Natpis(filter) + "."
+                        : "Agent u poslednjih 30 dana nije upisao nijednu teretnicu.";
                     return;
                 }
                 if (bila.HasValue && t.Rows.Cast<DataRow>().Any(r => Convert.ToInt32(r["ID"]) == bila.Value)) cboTeretnica.SelectedValue = bila.Value;
@@ -111,6 +126,16 @@ namespace Saobracaj.Planiranje.Forme
         }
 
         private DataRow prikazanoZaglavlje;
+
+        // Zahtev 005: izabrana tmp teretnica → dbo.Teretnica sa brojem JOBS-a (CimUJobsTok); posle upisa lista se osvežava
+        private void PrebaciUTeretnicu()
+        {
+            if (!smePrebacivanje) { EkranOP.Poruka(this, "Nemate pravo da prebacujete teretnice (isto pravo kao unos najava: forma frmNajava, Upis i Izmena)."); return; }
+            if (stavkaUIzmeni != null) { EkranOP.Poruka(this, "Prvo potvrdite ili odustanite od izmene stavke."); return; }
+            int? id = IzabranaTeretnica;
+            if (!id.HasValue) { EkranOP.Poruka(this, "Izaberite teretnicu."); return; }
+            CimUJobsTok.PrebaciTeretnicu(this, id.Value, () => { var _ = Osvezi(); });
+        }
 
         // v3.2.3 (C3): izabran dokument na kartici „Dokumenti“, inače dokument iz kog je teretnica nastala – iz foldera posla, podrazumevanim programom
         private void OtvoriDokument()

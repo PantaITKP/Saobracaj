@@ -34,6 +34,7 @@ namespace Saobracaj
         private Saobracaj.Dashboard.JobsDashboard dashboard;
         private const int DashboardModul = 0;
         private int transportModul = 3;
+        private int pripremaModul = -1;
         private int aktivniModul = DashboardModul;
 
         private bool NaDashboardu => aktivniModul == DashboardModul;
@@ -54,6 +55,7 @@ namespace Saobracaj
             // Dashboard je prvi modul u bočnom meniju i početna strana programa; ostali moduli su redom iz ribbon-a.
             moduliMenija.Insert(DashboardModul, new ModulMenija { Naziv = "Dashboard", Ikona = Ikona.Tabla });
             transportModul = moduliMenija.FindIndex(m => m.Naziv == toolStripTabItem3.Text);
+            pripremaModul = moduliMenija.FindIndex(m => m.Naziv == toolStripTabItem2.Text);
             // Ribbon se ne prikazuje, ali njegova dugmad i dalje nose događaje.
             Controls.Remove(ribbonControlAdv1);
 

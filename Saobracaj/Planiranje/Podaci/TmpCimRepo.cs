@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Data;
 using System.Linq;
 using Saobracaj.Agenti_jobs;
+using Saobracaj.Common;
+using Saobracaj.Planiranje.Pravila;
 
 namespace Saobracaj.Planiranje.Podaci
 {
@@ -189,6 +191,10 @@ namespace Saobracaj.Planiranje.Podaci
 
         // v3.3.11 (K3): kolona „Stanje“ (NAJAVLJENO = „iz najave – mail“) i filter „čeka dokumentaciju“ (samo kada kolone stanja grupa postoje – OP_922)
         internal static DataTable ListaJobs(DateTime od, DateTime doDana, string tekst, bool samoPrazni, string izvor, bool cekaDokumentaciju)
+            => ListaJobs(od, doDana, tekst, samoPrazni, izvor, cekaDokumentaciju, FilterCimPoslova.Svi);
+
+        // Zahtev 006: filter kartice Pripreme (isti uslov broji karticu, KarticeRepo.Priprema).
+        internal static DataTable ListaJobs(DateTime od, DateTime doDana, string tekst, bool samoPrazni, string izvor, bool cekaDokumentaciju, FilterCimPoslova filter)
         {
             bool imaIzvor, imaGrupe;
             using (var c0 = Db.Open())
@@ -199,11 +205,22 @@ namespace Saobracaj.Planiranje.Podaci
             // v3.3.1 (F3): kolone Pošiljalac 1, Primalac 1, Pošiljalac 2, Primalac 2 (kada postoje); upit u Saobracaj.Common.TmpJobsUpiti (testira se bez baze)
             bool op931; try { op931 = ImaOp931(); } catch (Exception) { op931 = false; }
             bool op932; try { op932 = ImaOp932(); } catch (Exception) { op932 = false; }
-            string sql = Saobracaj.Common.TmpJobsUpiti.ListaJobs(imaIzvor, ImaPartnereGrupa(), ImaOp929(), op931, imaGrupe, op932);
             string t = string.IsNullOrWhiteSpace(tekst) ? null : "%" + tekst.Trim() + "%";
             using (var c = Db.Open())
+            {
+                string sql = Saobracaj.Common.TmpJobsUpiti.ListaJobs(imaIzvor, ImaPartnereGrupa(), ImaOp929(), op931, imaGrupe, op932, UslovPosla(c, filter));
                 return Db.Table(c, null, sql, "@od", od.Date, "@do", doDana.Date.AddDays(1), "@t", t, "@t0", (object)(tekst ?? "").Trim(), "@prazni", samoPrazni ? 1 : 0, "@ceka", cekaDokumentaciju ? 1 : 0,
                     "@iz", string.IsNullOrEmpty(izvor) ? (object)null : izvor);
+            }
+        }
+
+        // Uslov kartice Pripreme nad tmpJobs j, sa kolonama koje postoje (OP_927 NajavaID1/2, OP_931 PripojenPoslu, OP_090 OpJobsID).
+        internal static string UslovPosla(System.Data.SqlClient.SqlConnection c, FilterCimPoslova filter)
+        {
+            if (filter == FilterCimPoslova.Svi) return null;
+            DataRow k = Db.Table(c, null, "SELECT COL_LENGTH('planiranje.tmpJobs', 'NajavaID1') AS n, COL_LENGTH('planiranje.tmpJobs', 'PripojenPoslu') AS p, " +
+                "COL_LENGTH('planiranje.tmpJobs', 'OpJobsID') AS o").Rows[0];
+            return KarticePripreme.UslovPosla(filter, !k.IsNull("n"), !k.IsNull("p"), !k.IsNull("o"));
         }
 
         internal static DataRow Jedan(int id)
@@ -303,17 +320,24 @@ namespace Saobracaj.Planiranje.Podaci
         }
 
         // Teretnice posla (jobId) ili, bez posla, sve teretnice poslednjih 30 dana – i one koje još nisu povezane sa poslom.
-        internal static DataTable Teretnice(int? jobId)
+        // Sa filterom kartice Pripreme (zahtev 006): bez posla i bez granice od 30 dana, samo teretnice koje prolaze uslov (isti uslov broji karticu).
+        internal static DataTable Teretnice(int? jobId, FilterCimTeretnica filter = FilterCimTeretnica.Sve)
         {
             using (var c = Db.Open())
+            {
+                string uslov = KarticePripreme.UslovTeretnice(filter, NajavaIzTmpTeretnicaUpis.ImaVezu(c, null));
+                string gde = uslov != null && !jobId.HasValue ? uslov : "(@job IS NULL AND t.Kreirano >= DATEADD(day, -30, GETDATE())) OR t.JobID = @job";
+                // dbo teretnica (OP_930) u nazivu: „→ teretnica N“
+                string ter = NajavaIzTmpTeretnicaUpis.ImaVezu(c, null) ? "+ ISNULL(N' · → teretnica ' + CAST(t.TeretnicaID AS nvarchar(10)), N'') " : "";
                 return Db.Table(c, null,
                     "SELECT t.ID, N'Teretnica ' + CAST(t.ID AS nvarchar(10)) + ISNULL(N' · ' + t.BrojTeretnice, N'') + N' · v' + CAST(t.Verzija AS nvarchar(10)) " +
                     "+ N' · ' + CONVERT(nvarchar(16), t.Kreirano, 104) + N' ' + CONVERT(nvarchar(5), t.Kreirano, 108) " +
                     "+ CASE WHEN t.JobID IS NULL THEN N' · bez posla' ELSE N' · posao ' + CAST(t.JobID AS nvarchar(10)) END " +
-                    "+ ISNULL(N' · grupa ' + CAST(t.Grupa AS nvarchar(3)), N'') AS Naziv " +
+                    "+ ISNULL(N' · grupa ' + CAST(t.Grupa AS nvarchar(3)), N'') " + ter + "AS Naziv " +
                     "FROM planiranje.tmpTeretnica t " +
-                    "WHERE (@job IS NULL AND t.Kreirano >= DATEADD(day, -30, GETDATE())) OR t.JobID = @job " +
+                    "WHERE " + gde + " " +
                     "ORDER BY t.Kreirano DESC, t.ID DESC", "@job", (object)jobId);
+            }
         }
 
         internal static DataTable ZaglavljeTeretnice(int id)

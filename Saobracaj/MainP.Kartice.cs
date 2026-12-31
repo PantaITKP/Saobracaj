@@ -9,8 +9,8 @@ using Saobracaj.Tema.Controls;
 
 namespace Saobracaj
 {
-    // Kartice stanja na ekranu Transport (RAZVOJ_Transport_kartice.md): Jobs, Taskovi, Mapa mreže i Osoblje.
-    // Brojevi se čitaju u pozadini, osvežavaju na 60 s dok se Transport vidi i odmah po povratku na glavni prozor.
+    // Kartice stanja na ekranu Transport (RAZVOJ_Transport_kartice.md): Jobs, Taskovi, Mapa mreže i Osoblje; na Pripremi (zahtev 006): CIM poslovi, CIM teretnice i CIM NT.
+    // Brojevi se čitaju u pozadini, osvežavaju na 60 s dok se kartice modula vide i odmah po povratku na glavni prozor.
     public partial class MainP
     {
         private const int OsvezavanjeKarticaMs = 60000;
@@ -22,6 +22,40 @@ namespace Saobracaj
         private PravaKartica pravaKartica;
         private bool karticeSeUcitavaju;
         private DateTime poslednjeOsvezavanje = DateTime.MinValue;
+
+        // Kartice modula Priprema (zahtev 006): CIM poslovi, CIM teretnice i CIM NT; isti tajmer i ista pravila osvežavanja kao Transport.
+        private const string SkupTransport = "Transport", SkupPriprema = "Priprema";
+        private KarticaStanja karticaCimPoslovi, karticaCimTeretnice, karticaCimNt;
+        private PravaPripreme pravaPripreme;
+
+        private void DodajKarticePripreme()
+        {
+            karticaCimPoslovi = new KarticaStanja("CIM poslovi", Ikona.Dokument, "za prebacivanje", "sa greškom");
+            karticaCimPoslovi.Click += (s, e) => Otvori(new frmTmpJobs(), "CIM poslovi");
+            karticaCimPoslovi.KlikA += (s, e) => Otvori(new frmTmpJobs(FilterCimPoslova.ZaPrebacivanje), "CIM poslovi · za prebacivanje");
+            karticaCimPoslovi.KlikB += (s, e) => Otvori(new frmTmpJobs(FilterCimPoslova.SaGreskom), "CIM poslovi · sa greškom");
+
+            karticaCimTeretnice = new KarticaStanja("CIM teretnice", Ikona.Lista, "za prebacivanje", "upisane danas");
+            karticaCimTeretnice.Click += (s, e) => Otvori(new frmTmpTeretnica(), "CIM teretnice");
+            karticaCimTeretnice.KlikA += (s, e) => Otvori(new frmTmpTeretnica(FilterCimTeretnica.ZaPrebacivanje), "CIM teretnice · za prebacivanje");
+            karticaCimTeretnice.KlikB += (s, e) => Otvori(new frmTmpTeretnica(FilterCimTeretnica.Danas), "CIM teretnice · danas");
+
+            karticaCimNt = new KarticaStanja("CIM NT", Ikona.Stit, "sa razlikama", "primljene danas");
+            karticaCimNt.Click += (s, e) => Otvori(new frmTmpNT(), "CIM NT");
+            karticaCimNt.KlikA += (s, e) => Otvori(new frmTmpNT(FilterCimNT.Razlike), "CIM NT · razlike");
+            karticaCimNt.KlikB += (s, e) => Otvori(new frmTmpNT(FilterCimNT.Danas), "CIM NT · danas");
+
+            karticaCimPoslovi.Saveti("Poslovi agenta (izvor Agent) koji nisu u najavi ni u JOBS-u i nisu pripojeni drugom poslu – svi datumi upisa.",
+                "Poslovi agenta (izvor Agent) sa oznakom „Ima greške“ – svi datumi upisa.");
+            karticaCimTeretnice.Saveti("Teretnice agenta koje još nisu prebačene u teretnicu i nisu zamenjene novijom.", "Teretnice agenta upisane danas.");
+            karticaCimNt.Saveti("Pošiljke sa statusom RAZLIKA ili PROVERITI, ili promenjene posle pregleda (filter „samo razlike“) – svi datumi.",
+                "Pošiljke primljene ili izmenjene danas (filter „Izmenjeno od – do“ = danas, bez „samo razlike“).");
+
+            foreach (KarticaStanja k in new[] { karticaCimPoslovi, karticaCimTeretnice, karticaCimNt })
+                hero.DodajKarticu(k, SkupPriprema);
+        }
+
+        private string SkupModula => aktivniModul == transportModul ? SkupTransport : aktivniModul == pripremaModul && pripremaModul >= 0 ? SkupPriprema : null;
 
         private void DodajKarticeStanja()
         {
@@ -55,7 +89,8 @@ namespace Saobracaj
                 "Aktivne osobe u planiranju sa odsustvom (godišnji, bolovanje, ostalo) ili slobodnim danom danas.");
 
             foreach (KarticaStanja k in new[] { karticaJobs, karticaTaskovi, karticaMapa, karticaOsoblje })
-                hero.DodajKarticu(k);
+                hero.DodajKarticu(k, SkupTransport);
+            DodajKarticePripreme();
             PrikaziCekanje();
 
             hero.OsveziKartice += (s, e) => { var _ = OsveziKartice(); };
@@ -69,13 +104,13 @@ namespace Saobracaj
             Disposed += (s, e) => tajmerKartica.Dispose();
         }
 
-        private bool KarticeVidljive => aktivniModul == transportModul && prikazanaForma == null && Visible && WindowState != FormWindowState.Minimized;
+        private bool KarticeVidljive => SkupModula != null && prikazanaForma == null && Visible && WindowState != FormWindowState.Minimized;
 
-        // Poziva se pri promeni modula: tajmer radi samo dok se Transport vidi, a povratak na Transport odmah osvežava.
+        // Poziva se pri promeni modula: tajmer radi samo dok se kartice modula (Transport, Priprema) vide, a povratak na modul odmah osvežava.
         private void PrikaziKarticeZaModul()
         {
             if (hero == null || karticaJobs == null) return;
-            hero.PrikaziPrecice(aktivniModul == transportModul);
+            hero.PrikaziPrecice(SkupModula);
             PodesiTajmerKartica();
             if (KarticeVidljive && IsHandleCreated) { var _ = OsveziKartice(); }
         }
@@ -87,7 +122,8 @@ namespace Saobracaj
 
         private void Otvori(Saobracaj.Tema.BaseForm forma, string naziv)
         {
-            bool pravo = forma is frmOPJobs j ? j.Pravo : forma is frmOPTaskovi t ? t.Pravo : forma is frmOPStanice m ? m.Pravo : forma is frmOPDostupnost d && d.Pravo;
+            bool pravo = forma is frmOPJobs j ? j.Pravo : forma is frmOPTaskovi t ? t.Pravo : forma is frmOPStanice m ? m.Pravo : forma is frmOPDostupnost d ? d.Pravo
+                : forma is frmTmpJobs cp ? cp.Pravo : forma is frmTmpTeretnica ct ? ct.Pravo : forma is frmTmpNT cn && cn.Pravo;
             if (pravo) OtvoriUnutar(forma, naziv); else forma.Dispose();
         }
 
@@ -97,8 +133,11 @@ namespace Saobracaj
             karticaTaskovi.Postavi(KarticaStanja.Ucitava, KarticaStanja.Ucitava, false, false);
             karticaMapa.Postavi(KarticaStanja.Ucitava, null, false, false);
             karticaOsoblje.Postavi(KarticaStanja.Ucitava, KarticaStanja.Ucitava, false, false);
+            foreach (KarticaStanja k in new[] { karticaCimPoslovi, karticaCimTeretnice, karticaCimNt })
+                k.Postavi(KarticaStanja.Ucitava, KarticaStanja.Ucitava, false, false);
         }
 
+        // Čita samo kartice modula koji se vidi (Transport ili Priprema).
         private async Task OsveziKartice()
         {
             if (karticeSeUcitavaju || karticaJobs == null) return;
@@ -106,6 +145,7 @@ namespace Saobracaj
             poslednjeOsvezavanje = DateTime.Now;
             try
             {
+                if (SkupModula == SkupPriprema) { await OsveziKarticePripreme(); return; }
                 PravaKartica prava = pravaKartica;
                 StanjeKartica stanje = null;
                 try
@@ -128,6 +168,33 @@ namespace Saobracaj
             {
                 karticeSeUcitavaju = false;
             }
+        }
+
+        private async Task OsveziKarticePripreme()
+        {
+            PravaPripreme prava = pravaPripreme;
+            StanjePripreme stanje = null;
+            try
+            {
+                await Task.Run(() =>
+                {
+                    if (prava == null)
+                        try { prava = KarticeRepo.PravaPripreme(); }
+                        catch (Exception) { }
+                    stanje = KarticeRepo.UcitajPripremu();
+                });
+            }
+            catch (Exception) { }
+            if (IsDisposed) return;
+            if (prava != null) pravaPripreme = prava;
+            karticaCimPoslovi.Omogucena = pravaPripreme == null || pravaPripreme.Poslovi;
+            karticaCimTeretnice.Omogucena = pravaPripreme == null || pravaPripreme.Teretnice;
+            karticaCimNt.Omogucena = pravaPripreme == null || pravaPripreme.NT;
+            // posao sa greškom i NT razlika traže pažnju (isticanje broja), teretnice danas i NT danas su samo informacija
+            karticaCimPoslovi.Postavi(Broj(stanje?.PosloviZaPrebacivanje), Broj(stanje?.PosloviSaGreskom), false, stanje?.PosloviSaGreskom > 0);
+            karticaCimTeretnice.Postavi(Broj(stanje?.TeretniceZaPrebacivanje), Broj(stanje?.TeretniceDanas), false, false);
+            karticaCimNt.Postavi(Broj(stanje?.NtRazlike), Broj(stanje?.NtDanas), stanje?.NtRazlike > 0, false);
+            hero.PostaviAzurirano(stanje == null ? "Nije ažurirano" : "Ažurirano " + stanje.Sada.ToString("HH:mm"));
         }
 
         // Bez veze sa bazom brojevi su „–“, a kartice i dalje otvaraju forme (pravo proverava sama forma).

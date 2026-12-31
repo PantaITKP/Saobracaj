@@ -25,6 +25,20 @@ namespace Saobracaj.Planiranje.Podaci
         internal bool Jobs, Taskovi, Mapa, Osoblje;
     }
 
+    // Kartice modula Priprema (zahtev 006). NULL = deo nije učitan (nema tabele ili kolone) – kartica prikazuje „–“.
+    internal sealed class StanjePripreme
+    {
+        internal DateTime Sada;
+        internal int? PosloviZaPrebacivanje, PosloviSaGreskom;
+        internal int? TeretniceZaPrebacivanje, TeretniceDanas;
+        internal int? NtRazlike, NtDanas;
+    }
+
+    internal sealed class PravaPripreme
+    {
+        internal bool Poslovi, Teretnice, NT;
+    }
+
     internal static class KarticeRepo
     {
         // Svaki deo se čita posebno: kad jednog nema (npr. skripta nije puštena), ostale kartice i dalje rade.
@@ -123,6 +137,58 @@ namespace Saobracaj.Planiranje.Podaci
             s.OsobljeOdsutno = ods;
             s.OsobljeRasporedjeno = ras;
             s.OsobljeSlobodno = slo;
+        }
+
+        // ---------------------------------------------------------------- Priprema (zahtev 006)
+
+        // Isti upiti i parametri kao liste formi otvorenih sa kartice (frmTmpJobs, frmTmpTeretnica, frmTmpNT sa filterom), samo čitanje.
+        internal static StanjePripreme UcitajPripremu()
+        {
+            var s = new StanjePripreme { Sada = DateTime.Now };
+            using (SqlConnection c = Db.Open())
+            {
+                Pokusaj(() => s.PosloviZaPrebacivanje = BrojPoslova(c, FilterCimPoslova.ZaPrebacivanje));
+                Pokusaj(() => s.PosloviSaGreskom = BrojPoslova(c, FilterCimPoslova.SaGreskom));
+                Pokusaj(() => s.TeretniceZaPrebacivanje = BrojTeretnica(c, FilterCimTeretnica.ZaPrebacivanje));
+                Pokusaj(() => s.TeretniceDanas = BrojTeretnica(c, FilterCimTeretnica.Danas));
+                Pokusaj(() => NT(c, s));
+            }
+            return s;
+        }
+
+        // Forma CIM poslovi sa kartice: upisano od 01.01.2020. do danas, izvor „Agent“ (podrazumevani izbor forme), bez teksta i ostalih filtera.
+        private static int BrojPoslova(SqlConnection c, FilterCimPoslova filter)
+        {
+            bool imaIzvor = Db.Table(c, null, "SELECT COL_LENGTH('planiranje.tmpJobs', 'Izvor') AS d").Rows[0]["d"] != DBNull.Value;
+            return Convert.ToInt32(Db.Table(c, null,
+                "SELECT COUNT(*) AS n FROM planiranje.tmpJobs j WHERE j.Kreirano >= @od AND j.Kreirano < @do " + (imaIzvor ? "AND j.Izvor = N'Agent' " : "") +
+                "AND (" + TmpCimRepo.UslovPosla(c, filter) + ")",
+                "@od", new DateTime(2020, 1, 1), "@do", DateTime.Today.AddDays(1)).Rows[0]["n"]);
+        }
+
+        private static int BrojTeretnica(SqlConnection c, FilterCimTeretnica filter)
+        {
+            string uslov = KarticePripreme.UslovTeretnice(filter, Saobracaj.Common.NajavaIzTmpTeretnicaUpis.ImaVezu(c, null));
+            return Convert.ToInt32(Db.Table(c, null, "SELECT COUNT(*) AS n FROM planiranje.tmpTeretnica t WHERE " + uslov).Rows[0]["n"]);
+        }
+
+        private static void NT(SqlConnection c, StanjePripreme s)
+        {
+            if (Db.Table(c, null, Saobracaj.Common.NT.TmpNtUpiti.SqlImaTabele).Rows[0]["d"] == DBNull.Value) return;
+            Func<object, object, bool, int> broj = (od, @do, razlike) => Convert.ToInt32(Db.Table(c, null, Saobracaj.Common.NT.TmpNtUpiti.BrojRedova,
+                "@Od", od, "@Do", @do, "@Voz", "", "@Status", "", "@SamoRazlike", razlike, "@BezPosla", false, "@Trazi", "").Rows[0]["n"]);
+            s.NtRazlike = broj(DBNull.Value, DBNull.Value, true);
+            s.NtDanas = broj(DateTime.Today, DateTime.Today, false);
+        }
+
+        internal static PravaPripreme PravaPripreme()
+        {
+            return new PravaPripreme
+            {
+                Poslovi = PravaRepo.Ucitaj(frmTmpJobs.code).Pristup,
+                Teretnice = PravaRepo.Ucitaj(frmTmpTeretnica.code).Pristup,
+                NT = PravaRepo.Ucitaj(frmTmpNT.code).Pristup
+            };
         }
 
         // Bez poruke: kartica bez prava se samo zatamni.

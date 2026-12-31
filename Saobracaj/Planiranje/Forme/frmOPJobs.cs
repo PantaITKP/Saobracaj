@@ -82,7 +82,7 @@ namespace Saobracaj.Planiranje.Forme
                 naziviStanica = d.N;
                 stavkePonude = d.P;
                 poljaOpste.IzvorIzbora("PlatilacID", d.S.Partneri, "Naziv", "ID", true);
-                poljaOpste.IzvorIzbora("PonudaStavkaID", d.P, "Naziv", "ID", true);
+                poljaOpste.IzvorIzbora("PonPPonZap", JobsRepo.StavkePonudeErp(null, null), "Naziv", "ID", true);
                 poljaOpste.IzvorIzbora("OrganizatorID", d.S.Partneri, "Naziv", "ID", true);
                 poljaOpste.IzvorIzbora("TipPrevozaID", d.S.TipoviPrevoza, "Naziv", "ID", true);
                 poljaOpste.IzvorIzbora("OtpravnaID", d.S.Stanice, "Naziv", "ID", true);
@@ -101,8 +101,8 @@ namespace Saobracaj.Planiranje.Forme
                 if (d.S.Upozorenje != null) EkranOP.Poruka(this, d.S.Upozorenje);
                 if (stavkaZaNovi.HasValue)
                 {
-                    poljaOpste.IzaberiID("PonudaStavkaID", stavkaZaNovi);
-                    if (poljaOpste.IzabranID("PonudaStavkaID") == stavkaZaNovi) PrimeniStavku(stavkaZaNovi);
+                    // „Napravi Job“ sa ekrana Ponude: polja iz stavke, a veza sa stavkom (OP_PonudaJob) se čuva uz posao.
+                    if (PrimeniStavku(stavkaZaNovi)) vezanaStavka = stavkaZaNovi;
                     else EkranOP.Poruka(this, "Stavka ponude se ne nudi za Job: ponuda nije spremna ili upisana, ili stavka čeka artikal.");
                     stavkaZaNovi = null;
                 }
@@ -120,11 +120,12 @@ namespace Saobracaj.Planiranje.Forme
 
         // Stavka ponude popunjava platioca, stanice (preko veze sa dbo.stanice), NHM i bruto; korisnik ih posle može promeniti.
         // Bruto ide u pravac koji je pun; prazan pravac ostaje bez robe.
-        private void PrimeniStavku(int? id)
+        // Vraća false kad stavka nije među onima koje se nude za Job.
+        private bool PrimeniStavku(int? id)
         {
-            if (!id.HasValue || stavkePonude == null || !stavkePonude.Columns.Contains("PonudaID")) return;
+            if (!id.HasValue || stavkePonude == null || !stavkePonude.Columns.Contains("PonudaID")) return false;
             DataRow r = stavkePonude.Rows.Cast<DataRow>().FirstOrDefault(x => Convert.ToInt32(x["ID"]) == id.Value);
-            if (r == null) return;
+            if (r == null) return false;
             Func<string, int?> ceo = k => r.IsNull(k) ? (int?)null : Convert.ToInt32(r[k]);
             bool dvaPravca = !r.IsNull("Stanica2");
             var bez = new List<string>();
@@ -147,6 +148,33 @@ namespace Saobracaj.Planiranje.Forme
             if (bez.Count > 0) poruke.Add("Stanica " + string.Join(", ", bez) + " iz ponude nije povezana sa šifarnikom stanica (dbo.stanice), pa nije popunjena. Povežite je na ekranu Registar ili je izaberite ručno.");
             if (!r.IsNull("NHM") && r.IsNull("NHMID")) poruke.Add("NHM " + r["NHM"] + " iz ponude nije u šifarniku NHM, pa nije popunjen.");
             if (poruke.Count > 0) EkranOP.Poruka(this, string.Join(Environment.NewLine, poruke));
+            PlatilacPromenjen();
+            return true;
+        }
+
+        // Platilac za koga je učitana lista stavki ponude (ERP); druga vrednost u polju Platilac znači novu listu.
+        private int? platilacStavki;
+
+        private void PlatilacPromenjen()
+        {
+            int? pl = poljaOpste.IzabranID("PlatilacID");
+            if (pl == platilacStavki) return;
+            var _ = UcitajStavkeErp(pl, null);
+        }
+
+        // Stavke ponuda platioca (dbo.Ponudba / PonudbaPostav); bez platioca lista je prazna. zap: stavka koja ostaje izabrana.
+        private async Task UcitajStavkeErp(int? platilac, int? zap)
+        {
+            platilacStavki = platilac;
+            poljaOpste.IzvorIzbora("PonPPonZap", JobsRepo.StavkePonudeErp(null, null), "Naziv", "ID", true);
+            if (!platilac.HasValue) return;
+            await EkranOP.Ucitaj(this, () => JobsRepo.StavkePonudeErp(platilac, zap), t =>
+            {
+                // Odgovor za platioca koji je u međuvremenu promenjen se odbacuje.
+                if (platilacStavki != platilac) return;
+                poljaOpste.IzvorIzbora("PonPPonZap", t, "Naziv", "ID", true);
+                poljaOpste.IzaberiID("PonPPonZap", zap);
+            });
         }
 
         // Upozorenje, ne zabrana (pitanje 6 specifikacije ponuda): bruto posla veći od mase u stavci ponude.
@@ -158,24 +186,6 @@ namespace Saobracaj.Planiranje.Forme
             decimal masa = Convert.ToDecimal(r["MasaT"]);
             decimal bruto = Math.Max(j.Roba1.Bruto ?? 0, j.Stanica2ID.HasValue ? j.Roba2.Bruto ?? 0 : 0);
             return bruto <= masa || EkranOP.Potvrdi(this, "Bruto je veći od mase u stavci ponude (" + bruto.ToString("0.###") + " t, a u ponudi " + masa.ToString("0.###") + " t). Sačuvati ipak?");
-        }
-
-        private string NazivStavke(int id)
-        {
-            DataRow r = stavkePonude == null || !stavkePonude.Columns.Contains("Naziv") ? null
-                : stavkePonude.Rows.Cast<DataRow>().FirstOrDefault(x => !x.IsNull("ID") && Convert.ToInt32(x["ID"]) == id);
-            return r != null ? "„" + r["Naziv"] + "“" : "(ID " + id + ")";
-        }
-
-        private async Task OsveziStavkePonude()
-        {
-            int? izabrana = poljaOpste.IzabranID("PonudaStavkaID");
-            await EkranOP.Ucitaj(this, PonudeRepo.StavkeZaJob, t =>
-            {
-                stavkePonude = t;
-                poljaOpste.IzvorIzbora("PonudaStavkaID", t, "Naziv", "ID", true);
-                poljaOpste.IzaberiID("PonudaStavkaID", izabrana);
-            });
         }
 
         private async Task Osvezi(int? izaberi = null)
@@ -197,24 +207,19 @@ namespace Saobracaj.Planiranje.Forme
 
         private async Task Prikazi(int id)
         {
-            HashSet<int> poznate = stavkePonude == null || !stavkePonude.Columns.Contains("ID") ? new HashSet<int>()
-                : new HashSet<int>(stavkePonude.Rows.Cast<DataRow>().Where(r => !r.IsNull("ID")).Select(r => Convert.ToInt32(r["ID"])));
             await EkranOP.Ucitaj(this, () =>
             {
                 DataRow red = JobsRepo.Jedan(id);
-                // Veza nastala posle otvaranja ekrana nije u listi stavki: lista se čita ponovo, inače bi polje ostalo prazno
-                // i čuvanje bi tiho uklonilo vezu.
-                bool novaVeza = red != null && red.Table.Columns.Contains("PonudaStavkaID") && !red.IsNull("PonudaStavkaID")
-                    && !poznate.Contains(Convert.ToInt32(red["PonudaStavkaID"]));
-                return new { Red = red, Taskovi = TaskRepo.ZaNajavu(id, false), Pravci = JobsRepo.Pravci(id), Stavke = novaVeza ? PonudeRepo.StavkeZaJob() : null };
+                // Stavke ponuda platioca posla, sa već izabranom stavkom (i kad postoji novija ista).
+                Func<string, int?> ceo = k => red == null || !red.Table.Columns.Contains(k) || red.IsNull(k) ? (int?)null : Convert.ToInt32(red[k]);
+                int? pl = ceo("PlatilacID");
+                return new { Red = red, Taskovi = TaskRepo.ZaNajavu(id, false), Pravci = JobsRepo.Pravci(id), Platilac = pl, Stavke = JobsRepo.StavkePonudeErp(pl, ceo("PonPPonZap")) };
             }, d =>
             {
                 if (d.Red == null) { EkranOP.Poruka(this, "Posao " + id + " više ne postoji."); return; }
-                if (d.Stavke != null)
-                {
-                    stavkePonude = d.Stavke;
-                    poljaOpste.IzvorIzbora("PonudaStavkaID", d.Stavke, "Naziv", "ID", true);
-                }
+                // Lista pre popunjavanja polja, da bi sačuvana stavka bila izabrana.
+                platilacStavki = d.Platilac;
+                poljaOpste.IzvorIzbora("PonPPonZap", d.Stavke, "Naziv", "ID", true);
                 ObezbediSeriju(poljaRoba1, "SerijaKola1", d.Red);
                 ObezbediSeriju(poljaRoba2, "SerijaKola2", d.Red);
                 foreach (UredjivacReda p in SvaPolja) p.Popuni(d.Red);
@@ -252,6 +257,8 @@ namespace Saobracaj.Planiranje.Forme
         {
             foreach (UredjivacReda p in SvaPolja) p.Isprazni();
             vezanaStavka = null;
+            platilacStavki = null;
+            poljaOpste.IzvorIzbora("PonPPonZap", JobsRepo.StavkePonudeErp(null, null), "Naziv", "ID", true);
             poljaOpste.IzaberiID("Status", 1);
             tabTaskovi.DataSource = null;
             lblTaskovi.Text = "Nov posao: taskovi se prave posle čuvanja.";
@@ -325,7 +332,9 @@ namespace Saobracaj.Planiranje.Forme
                 ETD = poljaRelacija.DatumIliNull("ETD"),
                 Roba1 = Roba(poljaRoba1, 1),
                 Roba2 = Roba(poljaRoba2, 2),
-                PonudaStavkaID = poljaOpste.IzabranID("PonudaStavkaID")
+                // Stara veza sa ekranom Ponude se ne bira na ekranu: ostaje kakva je pročitana (ili iz „Napravi Job“).
+                PonudaStavkaID = vezanaStavka,
+                PonPPonZap = poljaOpste.IzabranID("PonPPonZap")
             };
         }
 
@@ -336,9 +345,6 @@ namespace Saobracaj.Planiranje.Forme
             catch (Exception ex) { EkranOP.Greska(this, ex); return; }
             if (!j.ETD.HasValue && !EkranOP.Potvrdi(this, "Posao nema ETD, pa se taskovi ne mogu napraviti. Sačuvati ipak?")) return;
             if (!ProveriMasuPonude(j)) return;
-            if (j.ID > 0 && vezanaStavka.HasValue && j.PonudaStavkaID != vezanaStavka
-                && !EkranOP.Potvrdi(this, "Posao je bio vezan za stavku ponude " + NazivStavke(vezanaStavka.Value)
-                    + (j.PonudaStavkaID.HasValue ? ", a sada se vezuje za drugu." : ", a polje Stavka ponude je prazno.") + " Sačuvati promenu veze?")) return;
             var napomene = new List<string>();
             await EkranOP.Ucitaj(this, () =>
             {
@@ -350,7 +356,6 @@ namespace Saobracaj.Planiranje.Forme
             {
                 var _ = Osvezi(d.Id);
                 var __ = Prikazi(d.Id);
-                if (j.PonudaStavkaID.HasValue) { var ___ = OsveziStavkePonude(); }
                 EkranOP.Poruka(this, "Posao " + d.Id + " je sačuvan." + (napomene.Count > 0 ? "\n\n" + string.Join("\n", napomene) : "")
                     + (d.Taskovi.Count > 0 ? "\n\n" + string.Join("\n", d.Taskovi) + "\n\nRuta i trase: dvoklik na task u tabeli taskova (ili desni klik na posao → Izaberi rutu)." : ""));
             });

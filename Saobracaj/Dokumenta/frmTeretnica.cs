@@ -574,10 +574,8 @@ namespace Saobracaj.Dokumenta
 
         private void toolStripButton3_Click(object sender, EventArgs e)
         {
-            Perftech_BeogradDataSetTableAdapters.SelectTeretnicaTableAdapter ta = new Perftech_BeogradDataSetTableAdapters.SelectTeretnicaTableAdapter();
-            Perftech_BeogradDataSet.SelectTeretnicaDataTable dt = new Perftech_BeogradDataSet.SelectTeretnicaDataTable();
-           
-            ta.Fill(dt, Convert.ToInt32(txtSifra.Text));
+            // zahtev 005: teretnica JOBS-a (broj JOBS-a u IDNajave) se čita procedurom planiranje.OP_SelectTeretnicaJobs
+            Perftech_BeogradDataSet.SelectTeretnicaDataTable dt = Saobracaj.Planiranje.Podaci.StampaTeretnice.Podaci(Convert.ToInt32(txtSifra.Text));
             ReportDataSource rds = new ReportDataSource();
             rds.Name = "DataSet2";
             rds.Value = dt;
@@ -618,10 +616,8 @@ namespace Saobracaj.Dokumenta
 
         private void toolStripButton1_Click(object sender, EventArgs e)
         {
-            Perftech_BeogradDataSetTableAdapters.SelectTeretnicaTableAdapter ta = new Perftech_BeogradDataSetTableAdapters.SelectTeretnicaTableAdapter();
-            Perftech_BeogradDataSet.SelectTeretnicaDataTable dt = new Perftech_BeogradDataSet.SelectTeretnicaDataTable();
-
-            ta.Fill(dt, Convert.ToInt32(txtSifra.Text));
+            // zahtev 005: teretnica JOBS-a (broj JOBS-a u IDNajave) se čita procedurom planiranje.OP_SelectTeretnicaJobs
+            Perftech_BeogradDataSet.SelectTeretnicaDataTable dt = Saobracaj.Planiranje.Podaci.StampaTeretnice.Podaci(Convert.ToInt32(txtSifra.Text));
             ReportDataSource rds = new ReportDataSource();
             rds.Name = "DataSet2";
             rds.Value = dt;
@@ -637,10 +633,8 @@ namespace Saobracaj.Dokumenta
 
         private void toolStripButton4_Click(object sender, EventArgs e)
         {
-            Perftech_BeogradDataSetTableAdapters.SelectTeretnicaTableAdapter ta = new Perftech_BeogradDataSetTableAdapters.SelectTeretnicaTableAdapter();
-            Perftech_BeogradDataSet.SelectTeretnicaDataTable dt = new Perftech_BeogradDataSet.SelectTeretnicaDataTable();
-
-            ta.Fill(dt, Convert.ToInt32(txtSifra.Text));
+            // zahtev 005: teretnica JOBS-a (broj JOBS-a u IDNajave) se čita procedurom planiranje.OP_SelectTeretnicaJobs
+            Perftech_BeogradDataSet.SelectTeretnicaDataTable dt = Saobracaj.Planiranje.Podaci.StampaTeretnice.Podaci(Convert.ToInt32(txtSifra.Text));
             ReportDataSource rds = new ReportDataSource();
             rds.Name = "DataSet2";
             rds.Value = dt;
@@ -663,10 +657,8 @@ namespace Saobracaj.Dokumenta
 
         private void toolStripButton5_Click(object sender, EventArgs e)
         {
-            Perftech_BeogradDataSetTableAdapters.SelectTeretnicaTableAdapter  ta = new Perftech_BeogradDataSetTableAdapters.SelectTeretnicaTableAdapter();
-            Perftech_BeogradDataSet.SelectTeretnicaDataTable dt = new Perftech_BeogradDataSet.SelectTeretnicaDataTable();
-
-            ta.Fill(dt, Convert.ToInt32(txtSifra.Text));
+            // zahtev 005: teretnica JOBS-a (broj JOBS-a u IDNajave) se čita procedurom planiranje.OP_SelectTeretnicaJobs
+            Perftech_BeogradDataSet.SelectTeretnicaDataTable dt = Saobracaj.Planiranje.Podaci.StampaTeretnice.Podaci(Convert.ToInt32(txtSifra.Text));
             ReportDataSource rds = new ReportDataSource();
             rds.Name = "DataSet2";
             rds.Value = dt;
@@ -699,11 +691,8 @@ namespace Saobracaj.Dokumenta
 
         private void toolStripButton6_Click(object sender, EventArgs e)
         {
-            Perftech_BeogradDataSetTableAdapters.SelectTeretnicaTableAdapter ta = new Perftech_BeogradDataSetTableAdapters.SelectTeretnicaTableAdapter();
-            // NedraDataSetTableAdapters.SelectNajavaTableAdapter ta = new NedraDataSetTableAdapters.SelectNajavaTableAdapter();
-            Perftech_BeogradDataSet.SelectTeretnicaDataTable dt = new Perftech_BeogradDataSet.SelectTeretnicaDataTable();
-
-            ta.Fill(dt, Convert.ToInt32(txtSifra.Text));
+            // zahtev 005: teretnica JOBS-a (broj JOBS-a u IDNajave) se čita procedurom planiranje.OP_SelectTeretnicaJobs
+            Perftech_BeogradDataSet.SelectTeretnicaDataTable dt = Saobracaj.Planiranje.Podaci.StampaTeretnice.Podaci(Convert.ToInt32(txtSifra.Text));
             ReportDataSource rds = new ReportDataSource();
             rds.Name = "DataSet3";
             rds.Value = dt;

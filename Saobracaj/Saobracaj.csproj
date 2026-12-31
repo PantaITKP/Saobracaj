@@ -2265,6 +2265,10 @@
     </Compile>
     <Compile Include="Planiranje\Podaci\DogadjajRepo.cs" />
     <Compile Include="Planiranje\Podaci\KarticeRepo.cs" />
+    <Compile Include="Planiranje\Podaci\CimUJobsRepo.cs" />
+    <Compile Include="Planiranje\Podaci\StampaTeretnice.cs" />
+    <Compile Include="Planiranje\Forme\CimUJobsTok.cs" />
+    <Compile Include="Planiranje\Pravila\KarticePripreme.cs" />
     <Compile Include="Planiranje\Podaci\LokomotiveRepo.cs" />
     <Compile Include="Planiranje\Podaci\NajaveRepo.cs" />
     <Compile Include="Planiranje\Podaci\OdsustvaRepo.cs" />

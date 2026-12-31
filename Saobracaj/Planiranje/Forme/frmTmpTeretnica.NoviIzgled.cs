@@ -1,6 +1,7 @@
 using System;
 using System.Windows.Forms;
 using Saobracaj.Planiranje.Podaci;
+using Saobracaj.Planiranje.Pravila;
 using Saobracaj.Tema;
 using Saobracaj.Tema.Controls;
 
@@ -40,7 +41,7 @@ namespace Saobracaj.Planiranje.Forme
             izgled.Mreza.MaxKolona = 3;
 
             // izbor teretnice (tmp forma nema navigaciju zapisa kao prava forma, pa se teretnica bira iz liste)
-            var izbor = new KarticaPolja(jobId.HasValue ? "Teretnice posla" : "Teretnice poslednjih 30 dana");
+            var izbor = new KarticaPolja(jobId.HasValue ? "Teretnice posla" : filter != FilterCimTeretnica.Sve ? "Teretnice: " + KarticePripreme.Natpis(filter) : "Teretnice poslednjih 30 dana");
             izbor.Polje(new Label { Text = "Teretnica" }, cboTeretnica, siroko: true);
             // v3.2.3 (C3): dokument iz kog je teretnica nastala (ili izabran na kartici „Dokumenti“) – iz foldera posla
             btnIzmeniStavku.Click += (s, e) => PocniIzmenuStavke();
@@ -51,7 +52,10 @@ namespace Saobracaj.Planiranje.Forme
                 EkranOP.Dugme("Obriši stavku", (s, e) => ObrisiStavku()), EkranOP.Dugme("Dodaj stavku", (s, e) => DodajStavku()),
                 EkranOP.Dugme("Dodeli posao", (s, e) => DodeliPoslu()),
                 // v3.3.14 (E): obrasci K-200 i KOL-65 iz teretnice agenta (prikaz u ReportViewer-u)
-                EkranOP.Dugme("Kreiraj K-200", (s, e) => KreirajObrazac(false)), EkranOP.Dugme("Kreiraj KOL-65", (s, e) => KreirajObrazac(true)) };
+                EkranOP.Dugme("Kreiraj K-200", (s, e) => KreirajObrazac(false)), EkranOP.Dugme("Kreiraj KOL-65", (s, e) => KreirajObrazac(true)),
+                // zahtev 005: teretnica sa brojem JOBS-a (dbo.Teretnica)
+                btnPrebaci };
+            btnPrebaci.Click += (s, e) => PrebaciUTeretnicu();
             // v3.8.2 (APP2): „Izmeni stavku“ / „Potvrdi izmene“ / „Odustani“ – izmena polja izabrane stavke na samoj formi
             var svaDugmad = new System.Collections.Generic.List<Control>(dugmadBezIzmene);
             svaDugmad.InsertRange(4, new Control[] { btnIzmeniStavku, btnPotvrdiStavku, btnOdustaniStavku });

@@ -80,6 +80,10 @@ ORDER BY CASE p.Status WHEN 'RAZLIKA' THEN 0 WHEN 'PROVERITI' THEN 1 WHEN 'CEKA_
         public static readonly string BrojPoStatusu = "SELECT p.Status AS s, COUNT(*) AS n" + Lista.Substring(Lista.IndexOf("\nFROM planiranje.tmpNTPosiljka p", StringComparison.Ordinal),
             Lista.IndexOf("ORDER BY", StringComparison.Ordinal) - Lista.IndexOf("\nFROM planiranje.tmpNTPosiljka p", StringComparison.Ordinal)) + "GROUP BY p.Status";
 
+        /// <summary>Kartica „CIM NT“ (zahtev 006): broj redova liste za iste parametre kao <see cref="Lista"/>.</summary>
+        public static readonly string BrojRedova = "SELECT COUNT(*) AS n" + Lista.Substring(Lista.IndexOf("\nFROM planiranje.tmpNTPosiljka p", StringComparison.Ordinal),
+            Lista.IndexOf("ORDER BY", StringComparison.Ordinal) - Lista.IndexOf("\nFROM planiranje.tmpNTPosiljka p", StringComparison.Ordinal));
+
         /// <summary>„Prikazano 12, skriveno 9 (slaže se 6, čeka dokumenta 3)“; po statusu = broj svih pošiljki za filtere bez „samo razlike“.</summary>
         public static string TekstBroja(int prikazano, IDictionary<string, int> poStatusu)
         {

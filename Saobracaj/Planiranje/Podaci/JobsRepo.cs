@@ -48,9 +48,9 @@ namespace Saobracaj.Planiranje.Podaci
         }
 
         // Serija kola dolazi iz OP_032; bez nje svaki upis posla pada na „Invalid column name“.
-        private static string ProveraSeme(SqlConnection c)
+        private static string ProveraSeme(SqlConnection c, SqlTransaction tx = null)
         {
-            DataRow r = Db.Table(c, null,
+            DataRow r = Db.Table(c, tx,
                 "SELECT COL_LENGTH('planiranje.OP_Jobs', 'SerijaKola1') AS s1, COL_LENGTH('planiranje.OP_Jobs', 'SerijaKola2') AS s2").Rows[0];
             return r.IsNull("s1") || r.IsNull("s2")
                 ? "U bazi nedostaju kolone Serija kola (SerijaKola1, SerijaKola2), pa posao ne može da se sačuva. Administrator baze treba da pokrene skriptu OP_032_JobsSerijaKola.sql."
@@ -113,8 +113,49 @@ namespace Saobracaj.Planiranje.Podaci
                 Stanica1ID = Convert.ToInt32(r["Stanica1ID"]), Stanica2ID = ceo("Stanica2ID"), Stanica3ID = Convert.ToInt32(r["Stanica3ID"]),
                 ETD = r.IsNull("ETD") ? (DateTime?)null : Convert.ToDateTime(r["ETD"]),
                 Roba1 = roba(1), Roba2 = roba(2), RowVer = (byte[])r["RowVer"],
-                PonudaStavkaID = r.Table.Columns.Contains("PonudaStavkaID") ? ceo("PonudaStavkaID") : null
+                PonudaStavkaID = r.Table.Columns.Contains("PonudaStavkaID") ? ceo("PonudaStavkaID") : null,
+                PonPPonZap = r.Table.Columns.Contains("PonPPonZap") ? ceo("PonPPonZap") : null
             };
+        }
+
+        // Stavka ponude iz ERP-a (OP_089): dok kolona ne postoji, lista je prazna, a čuvanje je preskače.
+        private static bool ImaStavkuErp(SqlConnection c, SqlTransaction tx)
+        {
+            return !Db.Table(c, tx, "SELECT COL_LENGTH(N'planiranje.OP_Jobs', N'PonPPonZap') AS k").Rows[0].IsNull("k");
+        }
+
+        // Stavke svih ponuda platioca (dbo.Ponudba.PonPart), od istih (naziv, EM, količina, EM2, količina 2) samo najnovija;
+        // već izabrana stavka posla (zap) ostaje u listi i kad postoji novija ista. Kolone ID (PonPPonZap) i Naziv za izbor.
+        internal static DataTable StavkePonudeErp(int? platilac, int? zap)
+        {
+            var rez = new DataTable();
+            rez.Columns.Add("ID", typeof(int));
+            rez.Columns.Add("Naziv", typeof(string));
+            if (!platilac.HasValue) return rez;
+            using (var c = Db.Open())
+            {
+                if (!ImaStavkuErp(c, null)) return rez;
+                DataTable t = Db.Table(c, null,
+                    "SELECT s.PonPPonZap, s.PonPStPon, RTRIM(s.PonPNaziv) AS PonPNaziv, RTRIM(s.PonPEM) AS PonPEM, s.PonPKol, RTRIM(s.PonPEM2) AS PonPEM2, s.PonPKol2 " +
+                    "FROM dbo.PonudbaPostav s " +
+                    "JOIN (SELECT MAX(x.PonPPonZap) AS Zap FROM dbo.PonudbaPostav x JOIN dbo.Ponudba p ON p.PonStPon = x.PonPStPon " +
+                    "      WHERE p.PonPart = @pl GROUP BY x.PonPNaziv, x.PonPEM, x.PonPKol, x.PonPEM2, x.PonPKol2) g ON g.Zap = s.PonPPonZap " +
+                    "UNION " +
+                    "SELECT s.PonPPonZap, s.PonPStPon, RTRIM(s.PonPNaziv), RTRIM(s.PonPEM), s.PonPKol, RTRIM(s.PonPEM2), s.PonPKol2 " +
+                    "FROM dbo.PonudbaPostav s WHERE s.PonPPonZap = @zap " +
+                    "ORDER BY PonPPonZap DESC",
+                    "@pl", platilac.Value, "@zap", (object)zap ?? DBNull.Value);
+                Func<object, string, string> kol = (v, em) =>
+                {
+                    string k = v == DBNull.Value ? "" : Convert.ToDecimal(v).ToString("0.####");
+                    return (k + " " + (em ?? "").Trim()).Trim();
+                };
+                foreach (DataRow r in t.Rows)
+                    rez.Rows.Add(Convert.ToInt32(r["PonPPonZap"]),
+                        Convert.ToString(r["PonPNaziv"]) + " | " + kol(r["PonPKol"], Convert.ToString(r["PonPEM"])) + " | " + kol(r["PonPKol2"], Convert.ToString(r["PonPEM2"]))
+                        + " | ponuda " + r["PonPStPon"]);
+            }
+            return rez;
         }
 
         private static object[] Parametri(JobOP j)
@@ -141,50 +182,67 @@ namespace Saobracaj.Planiranje.Podaci
         // Nov ili izmenjen posao, LOG i poslovi po pravcu u istoj transakciji. Vraća šifru i napomene o pravcima koji se nisu mogli uskladiti.
         internal static int Sacuvaj(JobOP j, List<string> napomene)
         {
-            if (j.Stanica1ID <= 0 || j.Stanica3ID <= 0) throw new InvalidOperationException("Unesite stanicu preuzimanja (1) i stanicu predaje (3).");
-            if (!j.Stanica2ID.HasValue && j.Stanica1ID == j.Stanica3ID) throw new InvalidOperationException("Bez stanice istovara (2) stanica preuzimanja i stanica predaje moraju biti različite.");
-            if (j.Stanica2ID.HasValue && (j.Stanica2ID == j.Stanica1ID || j.Stanica2ID == j.Stanica3ID))
-                throw new InvalidOperationException("Stanica istovara (2) mora biti različita od stanice preuzimanja i stanice predaje.");
-            string sema;
-            using (var c0 = Db.Open()) sema = ProveraSeme(c0);
-            if (sema != null) throw new InvalidOperationException(sema);
             using (var c = Db.Open())
             using (var tx = c.BeginTransaction())
             {
                 try
                 {
-                    int id;
-                    bool relacija = true;
-                    var robaPromenjena = new HashSet<int>();
-                    if (j.ID == 0)
-                    {
-                        using (var cmd = Db.Command(c, tx, "INSERT planiranje.OP_Jobs (" + Kolone + ", Kreirao) VALUES (" + Vrednosti + ", @kor); SELECT CAST(SCOPE_IDENTITY() AS int);", Parametri(j)))
-                            id = Convert.ToInt32(cmd.ExecuteScalar());
-                        Log(c, tx, id, "NOV", "Posao je napravljen: " + j.BrojPravaca + (j.BrojPravaca == 1 ? " pravac." : " pravca."));
-                    }
-                    else
-                    {
-                        id = j.ID;
-                        DataTable staro = Db.Table(c, tx, "SELECT * FROM planiranje.OP_Jobs WHERE ID = @id", "@id", id);
-                        if (staro.Rows.Count == 0) throw new InvalidOperationException("Posao " + id + " više ne postoji.");
-                        Dictionary<string, string> pre = IzReda(staro.Rows[0]).ZaLog(), posle = j.ZaLog();
-                        string skup = "UPDATE planiranje.OP_Jobs SET " + string.Join(", ", Kolone.Split(',').Select((k, i) => k.Trim() + " = " + Vrednosti.Split(',')[i].Trim())) +
-                            ", Izmenio = @kor, Izmenjeno = SYSDATETIME() WHERE ID = @id AND RowVer = @rv";
-                        PlaniranjeDb.IzvrsiSaRowVer(c, tx, skup, Parametri(j).Concat(new object[] { "@id", id, "@rv", j.RowVer }).ToArray());
-                        List<string> promene = pre.Where(p => posle[p.Key] != p.Value).Select(p => p.Key + ": " + p.Value + " → " + posle[p.Key]).ToList();
-                        relacija = new[] { "Stanica 1", "Stanica 2", "Stanica 3", "ETD" }.Any(k => pre[k] != posle[k]);
-                        for (int i = 1; i <= 2; i++)
-                            if (!relacija && new[] { "Bruto ", "Broj kola ", "Serija kola ", "Dužina " }.Any(k => pre[k + i] != posle[k + i])) robaPromenjena.Add(i);
-                        if (promene.Count > 0) Log(c, tx, id, "IZMENA", string.Join("; ", promene));
-                    }
-                    j.ID = id;
-                    VeziPonudu(c, tx, j);
-                    UskladiPoslove(c, tx, j, napomene, relacija, robaPromenjena);
+                    int id = Sacuvaj(c, tx, j, napomene);
                     tx.Commit();
                     return id;
                 }
                 catch { tx.Rollback(); throw; }
             }
+        }
+
+        private static void ProveriStanice(JobOP j)
+        {
+            if (j.Stanica1ID <= 0 || j.Stanica3ID <= 0) throw new InvalidOperationException("Unesite stanicu preuzimanja (1) i stanicu predaje (3).");
+            if (!j.Stanica2ID.HasValue && j.Stanica1ID == j.Stanica3ID) throw new InvalidOperationException("Bez stanice istovara (2) stanica preuzimanja i stanica predaje moraju biti različite.");
+            if (j.Stanica2ID.HasValue && (j.Stanica2ID == j.Stanica1ID || j.Stanica2ID == j.Stanica3ID))
+                throw new InvalidOperationException("Stanica istovara (2) mora biti različita od stanice preuzimanja i stanice predaje.");
+        }
+
+        // Isto čuvanje na vezi i transakciji pozivaoca (prebacivanje CIM posla: JOBS, teretnice i veza u jednoj transakciji); COMMIT radi pozivalac.
+        internal static int Sacuvaj(SqlConnection c, SqlTransaction tx, JobOP j, List<string> napomene)
+        {
+            ProveriStanice(j);
+            string sema = ProveraSeme(c, tx);
+            if (sema != null) throw new InvalidOperationException(sema);
+            int id;
+            bool relacija = true;
+            var robaPromenjena = new HashSet<int>();
+            if (j.ID == 0)
+            {
+                using (var cmd = Db.Command(c, tx, "INSERT planiranje.OP_Jobs (" + Kolone + ", Kreirao) VALUES (" + Vrednosti + ", @kor); SELECT CAST(SCOPE_IDENTITY() AS int);", Parametri(j)))
+                    id = Convert.ToInt32(cmd.ExecuteScalar());
+                Log(c, tx, id, "NOV", "Posao je napravljen: " + j.BrojPravaca + (j.BrojPravaca == 1 ? " pravac." : " pravca."));
+            }
+            else
+            {
+                id = j.ID;
+                DataTable staro = Db.Table(c, tx, "SELECT * FROM planiranje.OP_Jobs WHERE ID = @id", "@id", id);
+                if (staro.Rows.Count == 0) throw new InvalidOperationException("Posao " + id + " više ne postoji.");
+                Dictionary<string, string> pre = IzReda(staro.Rows[0]).ZaLog(), posle = j.ZaLog();
+                string skup = "UPDATE planiranje.OP_Jobs SET " + string.Join(", ", Kolone.Split(',').Select((k, i) => k.Trim() + " = " + Vrednosti.Split(',')[i].Trim())) +
+                    ", Izmenio = @kor, Izmenjeno = SYSDATETIME() WHERE ID = @id AND RowVer = @rv";
+                PlaniranjeDb.IzvrsiSaRowVer(c, tx, skup, Parametri(j).Concat(new object[] { "@id", id, "@rv", j.RowVer }).ToArray());
+                List<string> promene = pre.Where(p => posle[p.Key] != p.Value).Select(p => p.Key + ": " + p.Value + " → " + posle[p.Key]).ToList();
+                relacija = new[] { "Stanica 1", "Stanica 2", "Stanica 3", "ETD" }.Any(k => pre[k] != posle[k]);
+                for (int i = 1; i <= 2; i++)
+                    if (!relacija && new[] { "Bruto ", "Broj kola ", "Serija kola ", "Dužina " }.Any(k => pre[k + i] != posle[k + i])) robaPromenjena.Add(i);
+                if (promene.Count > 0) Log(c, tx, id, "IZMENA", string.Join("; ", promene));
+            }
+            j.ID = id;
+            // Stavka ponude iz ERP-a (OP_089); promena je u LOG-u izmene („Stavka ponude“).
+            if (ImaStavkuErp(c, tx))
+                using (var cmd = Db.Command(c, tx,
+                    "UPDATE planiranje.OP_Jobs SET PonPPonZap = @z WHERE ID = @id AND ISNULL(PonPPonZap, -1) <> ISNULL(@z, -1)",
+                    "@z", (object)j.PonPPonZap ?? DBNull.Value, "@id", id))
+                    cmd.ExecuteNonQuery();
+            VeziPonudu(c, tx, j);
+            UskladiPoslove(c, tx, j, napomene, relacija, robaPromenjena);
+            return id;
         }
 
         // Veza posla sa stavkom ponude (OP_PonudaJob) u istoj transakciji, uz red u LOG-u i događaj ponude.
@@ -234,6 +292,29 @@ namespace Saobracaj.Planiranje.Podaci
         internal static void Zapisi(int jobId, string akcija, string opis)
         {
             using (var c = Db.Open()) Log(c, null, jobId, akcija, opis);
+        }
+
+        // Isto, u transakciji pozivaoca (prebacivanje CIM posla: CIM).
+        internal static void Zapisi(SqlConnection c, SqlTransaction tx, int jobId, string akcija, string opis)
+        {
+            Log(c, tx, jobId, akcija, opis);
+        }
+
+        // Posao sa RowVer-om, pročitan u transakciji pozivaoca (dopuna JOBS-a drugim pravcem CIM posla); null kada ga nema.
+        internal static JobOP Jedan(SqlConnection c, SqlTransaction tx, int id)
+        {
+            DataTable t = Db.Table(c, tx, "SELECT * FROM planiranje.OP_Jobs WITH (UPDLOCK, ROWLOCK) WHERE ID = @id", "@id", id);
+            return t.Rows.Count == 0 ? null : IzReda(t.Rows[0]);
+        }
+
+        // Pravac je u radu: njegov posao ima task sa rutom ili lokomotive (isto pravilo kao čuvanje JOBS-a).
+        internal static bool PravacURadu(SqlConnection c, SqlTransaction tx, int jobId, int pravac)
+        {
+            return Convert.ToInt32(Db.Table(c, tx,
+                "SELECT (SELECT COUNT(*) FROM planiranje.OP_TaskNajava tn JOIN planiranje.OP_Task t ON t.ID = tn.TaskID WHERE tn.PosaoID = p.ID AND t.Status <> N'STORNIRAN' AND NOT (" + PocetniTask + ")) + " +
+                "(SELECT COUNT(*) FROM planiranje.OP_PosaoLokomotiva l WHERE l.PosaoID = p.ID) AS n " +
+                "FROM planiranje.OP_Posao p WHERE p.NajavaID = @j AND p.RBDeonice = @r AND p.Status <> N'OTKAZAN' " +
+                "UNION ALL SELECT 0", "@j", jobId, "@r", pravac).Rows.Cast<DataRow>().Max(r => Convert.ToInt32(r["n"]))) > 0;
         }
 
         private static void Log(SqlConnection c, SqlTransaction tx, int id, string akcija, string opis)

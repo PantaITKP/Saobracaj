@@ -125,7 +125,8 @@ namespace Saobracaj.Common
         public static string ListaJobs(bool imaIzvor, bool imaPartnere, bool imaOp929, bool imaOp931, bool imaGrupe) => ListaJobs(imaIzvor, imaPartnere, imaOp929, imaOp931, imaGrupe, false);
 
         /// <summary>v3.3.14.1 (B3 – OP_932): i kolone „Utovarno mesto 1“ / „Utovarno mesto 2“ (naziv iz OP_Stanice, inače tekst) posle stanica.</summary>
-        public static string ListaJobs(bool imaIzvor, bool imaPartnere, bool imaOp929, bool imaOp931, bool imaGrupe, bool imaUtovarnoMesto)
+        /// <param name="uslov">Dodatni uslov nad tmpJobs j (kartice Pripreme: <see cref="UslovZaPrebacivanje"/>, <see cref="UslovSaGreskom"/>); null = bez njega.</param>
+        public static string ListaJobs(bool imaIzvor, bool imaPartnere, bool imaOp929, bool imaOp931, bool imaGrupe, bool imaUtovarnoMesto, string uslov = null)
         {
             string um = !imaUtovarnoMesto ? "" :
                 "ISNULL(RTRIM(um1.Naziv), j.UtovarnoMesto1Tekst) AS [Utovarno mesto 1], ISNULL(RTRIM(um2.Naziv), j.UtovarnoMesto2Tekst) AS [Utovarno mesto 2], ";
@@ -169,8 +170,24 @@ namespace Saobracaj.Common
                 "AND (@t IS NULL OR j.Referenca LIKE @t OR pl.PaNaziv LIKE @t OR fpl.TekstIzDokumenta LIKE @t OR so.Naziv LIKE @t OR su.Naziv LIKE @t OR s1.Naziv LIKE @t OR s3.Naziv LIKE @t OR CAST(j.ID AS nvarchar(12)) = @t0) " +
                 "AND (@prazni = 0 OR j.PlatilacID IS NULL OR j.PreuzimaOdID IS NULL OR j.PredajeOperateruID IS NULL OR j.OtpravnaID IS NULL OR j.UputnaID IS NULL OR j.Stanica1ID IS NULL OR j.Stanica3ID IS NULL) " +
                 ceka +
+                (string.IsNullOrEmpty(uslov) ? "" : "AND (" + uslov + ") ") +
                 "ORDER BY j.ID DESC";
         }
+
+        // Kartice modula Priprema (zahtev 006): isti uslov filtrira listu forme i broji red na kartici.
+        public const string SqlImaOpJobs = "SELECT COL_LENGTH('planiranje.tmpJobs', 'OpJobsID') AS d";
+
+        /// <summary>Posao za prebacivanje: nije u najavi ni u JOBS-u (NajavaID1/2, OpJobsID) i nije pripojen drugom poslu; kolone koje ne postoje se preskaču.</summary>
+        public static string UslovZaPrebacivanje(bool imaNajavaId, bool imaPripojen, bool imaOpJobs) =>
+            (imaNajavaId ? "j.NajavaID1 IS NULL AND j.NajavaID2 IS NULL" : "1 = 1") + (imaOpJobs ? " AND j.OpJobsID IS NULL" : "") + (imaPripojen ? " AND j.PripojenPoslu IS NULL" : "");
+
+        public const string UslovSaGreskom = "j.ImaGreske = 1";
+
+        /// <summary>Teretnica za prebacivanje: nema dbo teretnicu (TeretnicaID, OP_930) i nije zamenjena novijom.</summary>
+        public static string UslovTeretniceZaPrebacivanje(bool imaTeretnicaId) => (imaTeretnicaId ? "t.TeretnicaID IS NULL AND " : "") + "ISNULL(t.Zamenjena, 0) = 0";
+
+        /// <summary>Teretnica upisana danas (po datumu servera).</summary>
+        public const string UslovTeretniceDanas = "t.Kreirano >= CAST(CONVERT(char(8), GETDATE(), 112) AS datetime)";
 
         /// <summary>Podaci agenta (kartica „Agent“): redovi Podatak / Vrednost; sa OP_928 i „Pošiljalac 1 / 2“ i „Primalac 1 / 2“. Parametar @id.</summary>
         public static string PodaciAgenta(bool imaIzvor, bool imaGrupe, bool imaPartnere)
