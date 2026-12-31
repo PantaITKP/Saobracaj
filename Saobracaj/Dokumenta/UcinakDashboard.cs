@@ -12,7 +12,7 @@ using Saobracaj.Tema.Controls;
 namespace Saobracaj.Dokumenta
 {
     // Dashboard učinka (Pregled učinka, dugme „Dashboard“) nad stavkama smena čekiranih radnika u periodu (UcinakPodaci).
-    // Samo čitanje. Crta se GDI+-om, boje i fontovi iz Tema.Theme, raspored kao Dashboard najava (Dashboard/NajaveDashboard).
+    // Samo čitanje. Crta se GDI+-om, boje i fontovi iz Tema.Theme, raspored kao Dashboard JOBS-a (Dashboard/JobsDashboard).
     // Mera gore desno (Iznos, Sati, Stavke) važi za sve kartice; klik na traku, deo prstena ili stubić filtrira ostale kartice.
     // Iznos stavke kao na formi (IznosStavke); sati na karticama su sati stavki, a sati smena (Aktivnosti.Ukupno) su u KPI.
     internal sealed class UcinakDashboard : UserControl

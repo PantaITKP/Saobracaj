@@ -25,6 +25,10 @@ namespace Saobracaj.Dokumenta
         {
             InitializeComponent();
             txtSifraNajave.Text = BrojNajave;
+            // Migracija Najave → JOBS (O9): prevoznici najave se samo pregledaju.
+            tsNew.Enabled = false;
+            tsSave.Enabled = false;
+            tsDelete.Enabled = false;
         }
 
         private void frmNajavaPrevoznik_Load(object sender, EventArgs e)
@@ -56,6 +60,9 @@ namespace Saobracaj.Dokumenta
             cmbVoz.DisplayMember = "Voz";
             cmbVoz.ValueMember = "ID";
 
+            // Lista se ranije punila tek posle cuvanja; sada je to jedini prikaz.
+            int najava;
+            if (int.TryParse(txtSifraNajave.Text, out najava)) RefreshDataGrid();
         }
 
         private void label5_Click(object sender, EventArgs e)
@@ -130,9 +137,8 @@ namespace Saobracaj.Dokumenta
             dataGridView1.DataSource = ds.Tables[0];
 
             //NajavaPrevoznik.ID,NajavaPrevoznik.IDNajave, NajavaPrevoznik.IDPrevoznik, NajavaPrevoznik.Red, NajavaPrevoznik.PaNaziv, Partnerji.UIC
-            
-            
-            string value = dataGridView1.Rows[0].Cells[0].Value.ToString();
+
+
             DataGridViewColumn column = dataGridView1.Columns[0];
             dataGridView1.Columns[0].HeaderText = "ID";
             dataGridView1.Columns[0].Width = 30;

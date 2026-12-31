@@ -23,6 +23,13 @@ namespace Saobracaj.Dokumenta
             NapraviKartice(izgled.Mreza);
             SrediTabove();
             izgled.Zavrsi(tabNajave);
+
+            // Migracija: ovo je staro resenje, pa su unos, izmena i brisanje najave iskljuceni za sve korisnike.
+            tsNew.Enabled = false;
+            tsDelete.Enabled = false;
+            tsSave.Enabled = false;
+            btnUnesi.Enabled = false; // dodatne usluge
+            button11.Enabled = false; // deljenje voza
         }
 
         private void SrediSporedneAkcije()

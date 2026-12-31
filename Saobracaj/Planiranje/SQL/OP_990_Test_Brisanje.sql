@@ -150,10 +150,10 @@ PRINT N'3. Obrisano (COMMIT).';
       Samo za tabelu koja je imala redove: posle DELETE-a sledeci broj je RESEED + 1. */
 IF EXISTS (SELECT 1 FROM @t WHERE Tabela = N'OP_Task' AND Pre > 0)        DBCC CHECKIDENT (N'planiranje.OP_Task', RESEED, 0) WITH NO_INFOMSGS;
 IF EXISTS (SELECT 1 FROM @t WHERE Tabela = N'OP_Posao' AND Pre > 0)       DBCC CHECKIDENT (N'planiranje.OP_Posao', RESEED, 0) WITH NO_INFOMSGS;
-IF EXISTS (SELECT 1 FROM @t WHERE Tabela = N'OP_Jobs' AND Pre > 0)        DBCC CHECKIDENT (N'planiranje.OP_Jobs', RESEED, 999999) WITH NO_INFOMSGS;
+IF EXISTS (SELECT 1 FROM @t WHERE Tabela = N'OP_Jobs' AND Pre > 0)        DBCC CHECKIDENT (N'planiranje.OP_Jobs', RESEED, 270000) WITH NO_INFOMSGS;
 IF EXISTS (SELECT 1 FROM @t WHERE Tabela = N'OP_Zadatak' AND Pre > 0)     DBCC CHECKIDENT (N'planiranje.OP_Zadatak', RESEED, 0) WITH NO_INFOMSGS;
 IF EXISTS (SELECT 1 FROM @t WHERE Tabela = N'OP_TaskOsoblje' AND Pre > 0) DBCC CHECKIDENT (N'planiranje.OP_TaskOsoblje', RESEED, 0) WITH NO_INFOMSGS;
-PRINT N'5. Brojaci: task od 1, posao od 1, JOBS od 1.000.000.';
+PRINT N'5. Brojaci: task od 1, posao od 1, JOBS od 270.001.';
 PRINT N'OP_990 zavrsena. Sledece: JOBS -> "Test: 5 poslova iz najava".';
 GO
 

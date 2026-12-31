@@ -35,6 +35,8 @@ namespace Saobracaj.Planiranje.Forme
         private DataTable stavkePonude;     // PonudeRepo.StavkeZaJob
         private int? stavkaZaNovi;          // „Napravi Job iz stavke“ na ekranu Ponude
         private int? vezanaStavka;          // stavka ponude prikazanog posla, kako je pročitana iz baze
+        private int? posaoZaPrikaz;         // Dashboard, dvoklik na posao: prikazuje se posle učitavanja šifarnika
+        private bool arhiva;                // JOBS arhiva: lista samo predatih i otkazanih (kao Najave arhiva)
 
         public frmOPJobs()
         {
@@ -53,6 +55,20 @@ namespace Saobracaj.Planiranje.Forme
         internal frmOPJobs(int ponudaStavkaId) : this()
         {
             stavkaZaNovi = ponudaStavkaId;
+        }
+
+        // Dashboard, dvoklik na posao: ekran otvoren i postavljen na taj posao.
+        internal static frmOPJobs ZaPosao(int id)
+        {
+            return new frmOPJobs { posaoZaPrikaz = id };
+        }
+
+        // Priprema / Najave, „JOBS arhiva“: isti ekran, lista samo predatih i otkazanih poslova (kao Najave arhiva).
+        internal static frmOPJobs Arhiva()
+        {
+            var f = new frmOPJobs { arhiva = true, Text = "JOBS arhiva" };
+            f.chkSvi.Visible = false;
+            return f;
         }
 
         private FilterJobsTaskova FilterTaskova => cboTaskovi.SelectedIndex < 0 ? FilterJobsTaskova.Svi : (FilterJobsTaskova)cboTaskovi.SelectedIndex;
@@ -90,8 +106,16 @@ namespace Saobracaj.Planiranje.Forme
                     else EkranOP.Poruka(this, "Stavka ponude se ne nudi za Job: ponuda nije spremna ili upisana, ili stavka čeka artikal.");
                     stavkaZaNovi = null;
                 }
-                var _ = Osvezi();
+                int? posao = posaoZaPrikaz;
+                posaoZaPrikaz = null;
+                var _ = posao.HasValue ? PrikaziPosao(posao.Value) : Osvezi();
             });
+        }
+
+        private async Task PrikaziPosao(int id)
+        {
+            await Osvezi(id);
+            await Prikazi(id);
         }
 
         // Stavka ponude popunjava platioca, stanice (preko veze sa dbo.stanice), NHM i bruto; korisnik ih posle može promeniti.
@@ -156,15 +180,18 @@ namespace Saobracaj.Planiranje.Forme
 
         private async Task Osvezi(int? izaberi = null)
         {
-            bool svi = chkSvi.Checked;
+            bool svi = chkSvi.Checked, arh = arhiva;
             FilterJobsTaskova taskovi = FilterTaskova;
             int? trenutni = izaberi ?? poljaOpste.ID;
-            // Platilac se filtrira u tabeli (Excel filter kolone Platilac).
-            await EkranOP.Ucitaj(this, () => JobsRepo.Lista(svi, null, taskovi), t =>
+            // Platilac se filtrira u tabeli (Excel filter kolone Platilac) ili dugmetom „Filtriraj po platiocu“.
+            int? platilac = filterPlatilac;
+            string opisPlatioca = OpisFilteraPlatioca;
+            await EkranOP.Ucitaj(this, () => JobsRepo.Lista(svi, platilac, taskovi, arh), t =>
             {
                 tabelaJobs.Prikazi(t, trenutni);
-                lblStanje.Text = "Poslova: " + t.Rows.Count + (svi ? " (svi)" : " (bez predatih)")
-                    + (taskovi == FilterJobsTaskova.BezTaskova ? " · bez taskova" : taskovi == FilterJobsTaskova.SaTaskovima ? " · sa taskovima" : "");
+                lblStanje.Text = "Poslova: " + t.Rows.Count + (arh ? " (arhiva: predati i otkazani)" : svi ? " (svi)" : " (bez predatih)")
+                    + (taskovi == FilterJobsTaskova.BezTaskova ? " · bez taskova" : taskovi == FilterJobsTaskova.SaTaskovima ? " · sa taskovima" : "")
+                    + opisPlatioca;
             });
         }
 
@@ -406,7 +433,12 @@ namespace Saobracaj.Planiranje.Forme
             DataTable t;
             try { t = JobsRepo.LogZa(id.Value); }
             catch (Exception ex) { EkranOP.Greska(this, ex); return; }
-            using (var f = new Form { Text = "LOG · posao " + id, StartPosition = FormStartPosition.CenterParent, ClientSize = new System.Drawing.Size(Saobracaj.Tema.Theme.Dp(900), Saobracaj.Tema.Theme.Dp(420)), MinimizeBox = false })
+            PrikaziLogTabelu("LOG · posao " + id, t);
+        }
+
+        private void PrikaziLogTabelu(string naslov, DataTable t)
+        {
+            using (var f = new Form { Text = naslov, StartPosition = FormStartPosition.CenterParent, ClientSize = new System.Drawing.Size(Saobracaj.Tema.Theme.Dp(900), Saobracaj.Tema.Theme.Dp(420)), MinimizeBox = false })
             {
                 DataGridView g = EkranOP.NovaTabela();
                 g.Dock = DockStyle.Fill;
@@ -422,7 +454,7 @@ namespace Saobracaj.Planiranje.Forme
             }
         }
 
-        // Privremeno: najave od datuma prelaze u JOBS sa istim brojem.
+        // Privremeno: najave od datuma prelaze u JOBS; posao dobija sledeći broj JOBS-a, broj najave ostaje u „Iz najave“.
         private async Task PrenesiNajave()
         {
             DateTime od;
@@ -432,7 +464,7 @@ namespace Saobracaj.Planiranje.Forme
                 if (!dlg.Prikazi(this)) return;
                 od = d.Value.Date;
             }
-            if (!EkranOP.Potvrdi(this, "Preneti u JOBS najave unete ili predviđene od " + od.ToString("dd.MM.yyyy") + "?\n\nNajava zadržava svoj broj i ima jedan pravac (otpravna → uputna). Već prenete se preskaču.")) return;
+            if (!EkranOP.Potvrdi(this, "Preneti u JOBS najave unete ili predviđene od " + od.ToString("dd.MM.yyyy") + "?\n\nSvaka najava dobija sledeći broj JOBS-a (broj najave ostaje u koloni „Iz najave“) i ima jedan pravac (otpravna → uputna). Već prenete se preskaču.")) return;
             await EkranOP.Ucitaj(this, () => JobsRepo.PrenesiNajave(od), n =>
             {
                 EkranOP.Poruka(this, "Preneto najava: " + n[0] + "." + (n[1] > 0 ? "\nPreskočeno (bez dve različite stanice): " + n[1] + "." : "") +

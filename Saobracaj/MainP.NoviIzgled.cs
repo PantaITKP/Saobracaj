@@ -31,7 +31,7 @@ namespace Saobracaj
         private SideMenu bocniMeni;
         private HeroMeni hero;
         private MrezaKartica grupeMenija;
-        private Saobracaj.Dashboard.NajaveDashboard dashboard;
+        private Saobracaj.Dashboard.JobsDashboard dashboard;
         private const int DashboardModul = 0;
         private int transportModul = 3;
         private int aktivniModul = DashboardModul;
@@ -87,15 +87,18 @@ namespace Saobracaj
             grupeMenija = new MrezaKartica { Dock = DockStyle.Fill };
 
             // Dashboard zauzima ceo glavni deo; dok se vidi, bordo zaglavlje i grupe formi su skriveni.
-            // „Otvori najave“ ide preko dugmeta iz ribbon-a, pa i pravo proverava forma Najave.
-            dashboard = new Saobracaj.Dashboard.NajaveDashboard(Korisnik) { Dock = DockStyle.Fill, Visible = false };
-            dashboard.OtvoriNajave += (s, e) => toolStripButton15.PerformClick();
-            // Dvoklik na najavu: forma kao iz menija (korisnik i provera prava), postavljena na tu najavu.
-            dashboard.OtvoriNajavu += (s, id) =>
+            // „Otvori JOBS“ otvara ekran JOBS kao iz menija (pravo proverava forma).
+            dashboard = new Saobracaj.Dashboard.JobsDashboard(Korisnik) { Dock = DockStyle.Fill, Visible = false };
+            dashboard.OtvoriJobs += (s, e) =>
             {
-                var forma = new Dokumenta.frmNajava(Korisnik, 0);
-                if (!forma.Pravo) { forma.Dispose(); return; }
-                ((Dokumenta.frmNajava)OtvoriUnutar(forma, "Najava " + id)).PrikaziNajavu(id);
+                var forma = new Saobracaj.Planiranje.Forme.frmOPJobs();
+                if (forma.Pravo) OtvoriUnutar(forma); else forma.Dispose();
+            };
+            // Dvoklik na posao: ekran JOBS postavljen na taj posao.
+            dashboard.OtvoriJob += (s, id) =>
+            {
+                var forma = Saobracaj.Planiranje.Forme.frmOPJobs.ZaPosao(id);
+                if (forma.Pravo) OtvoriUnutar(forma, "JOBS " + id); else forma.Dispose();
             };
 
             // Redosled dodavanja određuje dokovanje: poslednja dodata kontrola se prva rasporedi.
@@ -189,6 +192,24 @@ namespace Saobracaj
                 if (forma.Pravo) OtvoriUnutar(forma); else forma.Dispose();
             };
             toolStripExOPPlaniranje.Items.Insert(1, plan);
+
+            // Priprema / Najave: isti ekran JOBS i ovde, iznad Najava (korisnik 31.12.2026).
+            var priprema = new ToolStripButton("JOBS") { DisplayStyle = ToolStripItemDisplayStyle.Text, Name = "tsbOPJobsPriprema" };
+            priprema.Click += (s, e) =>
+            {
+                var forma = new Saobracaj.Planiranje.Forme.frmOPJobs();
+                if (forma.Pravo) OtvoriUnutar(forma); else forma.Dispose();
+            };
+            toolStripEx6.Items.Insert(toolStripEx6.Items.IndexOf(toolStripButton15), priprema);
+
+            // Priprema / Najave, ispod JOBS: arhiva poslova (predati i otkazani), po uzoru na „Najave arhiva“.
+            var arhiva = new ToolStripButton("JOBS arhiva") { DisplayStyle = ToolStripItemDisplayStyle.Text, Name = "tsbOPJobsArhiva" };
+            arhiva.Click += (s, e) =>
+            {
+                var forma = Saobracaj.Planiranje.Forme.frmOPJobs.Arhiva();
+                if (forma.Pravo) OtvoriUnutar(forma, "JOBS arhiva"); else forma.Dispose();
+            };
+            toolStripEx6.Items.Insert(toolStripEx6.Items.IndexOf(toolStripButton15), arhiva);
         }
 
         // Transport, nova grupa „Ponude“ odmah posle Planiranja (meni ređa grupe po Left): ponude kupcima i cenovnik.

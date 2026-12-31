@@ -97,10 +97,15 @@ namespace Saobracaj.Planiranje.Forme
                 EkranOP.Dugme("Sačuvaj", (s, e) => { var _ = Sacuvaj(); }),
                 EkranOP.Dugme("Obriši", (s, e) => { var _ = Obrisi(); }),
                 EkranOP.Dugme("Osveži", (s, e) => { var _ = Osvezi(); }),
-                EkranOP.Dugme("Poništi filtere", (s, e) => tabelaJobs.PonistiFiltere()),
+                EkranOP.Dugme("Poništi filtere", (s, e) => PonistiFiltere()),
+                EkranOP.Dugme("Filtriraj po platiocu", (s, e) => FiltrirajPoPlatiocu()),
                 chkSvi, new Label { Text = "Taskovi" }, cboTaskovi,
                 EkranOP.Dugme("Dokumentacija", (s, e) => OtvoriDokumentaciju()),
+                EkranOP.Dugme("Štampaj", (s, e) => { var _ = Stampaj(); }),
+                EkranOP.Dugme("Pošalji email", (s, e) => { var _ = PosaljiMail(); }),
+                EkranOP.Dugme("Excel kašnjenja", (s, e) => { var _ = ExcelKasnjenja(); }),
                 EkranOP.Dugme("LOG", (s, e) => PrikaziLog()),
+                EkranOP.Dugme("LOG svih", (s, e) => PrikaziLogSvih()),
                 EkranOP.Dugme("Taskovi", (s, e) => OtvoriTaskove()),
                 EkranOP.Dugme("Gantogram taskova", (s, e) => OtvoriGantogram()),
                 EkranOP.Dugme("Gantogram lokomotiva", (s, e) => OtvoriGantogramZauzetosti(frmOPGanttTaskova.Vrsta.Lokomotive)),
@@ -125,6 +130,8 @@ namespace Saobracaj.Planiranje.Forme
             // Dvoklik na task bira njegovu rutu i trase.
             tabTaskovi.CellDoubleClick += (s, e) => { if (e.RowIndex >= 0 && !EkranOP.UcitavaSe(this)) { var _ = IzaberiRutu(true); } };
             tabelaJobs.DodajUMeni("Dokumentacija…", OtvoriDokumentaciju);
+            tabelaJobs.DodajUMeni("Štampaj…", () => { var _ = Stampaj(); });
+            tabelaJobs.DodajUMeni("Pošalji email…", () => { var _ = PosaljiMail(); });
             tabelaJobs.DodajUMeni("Gantogram taskova i kašnjenja…", OtvoriGantogram);
             tabelaJobs.DodajUMeni("Gantogram lokomotiva…", () => OtvoriGantogramZauzetosti(frmOPGanttTaskova.Vrsta.Lokomotive));
             tabelaJobs.DodajUMeni("Gantogram osoblja…", () => OtvoriGantogramZauzetosti(frmOPGanttTaskova.Vrsta.Osoblje));
@@ -162,15 +169,17 @@ namespace Saobracaj.Planiranje.Forme
                 c.CheckedChanged += (s, e) => PrikaziDelove(ovaj);
             }
 
-            trakaAkcija = traka;
             var okvir = new Panel();
             okvir.Controls.Add(podela);
-            okvir.Controls.Add(trakaPrikaza);
-            okvir.Controls.Add(traka);
 
             Load += (s, e) => { var _ = UcitajSifarnike(); };
             this.izgled = izgled;
             izgled.Zavrsi(okvir, 1500, 900);
+            // Akcije i „Prikaži:“ su na vrhu, iznad polja posla (korisnik 31.12.2026); tabele ostaju dole.
+            traka.BackColor = Color.White;
+            trakaPrikaza.BackColor = Color.White;
+            izgled.DodajIspodZaglavlja(traka);
+            izgled.DodajIspodZaglavlja(trakaPrikaza);
         }
 
         private readonly CheckBox chkPrikazGlavni = new CheckBox { Text = "Glavni deo" };
@@ -178,7 +187,7 @@ namespace Saobracaj.Planiranje.Forme
         private readonly CheckBox chkPrikazTaskova = new CheckBox { Text = "Tabela taskova" };
         private IzgledForme izgled;
         private SplitContainer podela;
-        private FlowLayoutPanel trakaAkcija, trakaPrikaza;
+        private FlowLayoutPanel trakaPrikaza;
 
         // Glavni deo su kartice sa poljima posla; tabele JOBS i taskova dele donji deo. Jedan deo uvek ostaje vidljiv.
         private void PrikaziDelove(CheckBox promenjen)
@@ -195,7 +204,8 @@ namespace Saobracaj.Planiranje.Forme
             if (!jobs && taskovi) podela.Panel1Collapsed = true;
             if (jobs && !taskovi) podela.Panel2Collapsed = true;
             podela.Visible = jobs || taskovi;
-            izgled.PrikaziDelove(glavni, jobs || taskovi, trakaAkcija.Height + trakaPrikaza.Height);
+            // Trake su iznad polja, pa od donjeg dela bez tabela ne ostaje ništa.
+            izgled.PrikaziDelove(glavni, jobs || taskovi, 0);
         }
     }
 }

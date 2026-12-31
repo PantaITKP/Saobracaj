@@ -13,7 +13,7 @@ using Saobracaj.Tema.Controls;
 namespace Saobracaj.Servis
 {
     // Dashboard evidencije kvarova lokomotiva (forma „Analiza evidencije kvarova“), nad istom tabelom koju prikazuje tab „Tabela“.
-    // Samo čitanje. Crta se GDI+-om, boje i fontovi iz Tema.Theme, raspored kao Dashboard najava (Dashboard/NajaveDashboard).
+    // Samo čitanje. Crta se GDI+-om, boje i fontovi iz Tema.Theme, raspored kao Dashboard JOBS-a (Dashboard/JobsDashboard).
     // Klik na traku, deo prstena, stubić ili godinu filtrira ostale kartice; ponovni klik ili čip „✕“ poništava filter.
     // „Otvoren“ kvar je svaki koji nije Popravljen (Kritičan, Može dalje); vreme popravke = prijava → poslednja promena.
     public class KvaroviDashboard : UserControl

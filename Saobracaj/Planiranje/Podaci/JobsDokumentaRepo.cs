@@ -11,7 +11,7 @@ namespace Saobracaj.Planiranje.Podaci
     // fajl se kopira na server po vrsti, a u bazi ostaje putanja. Dokumenta izvorne najave se samo prikazuju.
     internal static class JobsDokumentaRepo
     {
-        // Isti server kao dokumenta najave; JOBS ima svoj folder, jer prenet JOBS ima isti broj kao najava.
+        // Isti server kao dokumenta najave; JOBS ima svoj folder (broj JOBS-a i broj najave se mogu poklopiti).
         internal static string Koren = @"\\192.168.1.6\Saobracaj\JOBS";
 
         // Naziv vrste i folder, kao na formi Dokumenta najava.

@@ -268,6 +268,25 @@ namespace Saobracaj.Tema
                 forma.StartPosition = FormStartPosition.CenterScreen;
         }
 
+        private readonly List<Control> ispodZaglavlja = new List<Control>();
+
+        // Posle Zavrsi: traka (npr. akcije ekrana JOBS) ispod zaglavlja, iznad kartica; više traka redom kojim se dodaju.
+        public void DodajIspodZaglavlja(Control c)
+        {
+            forma.SuspendLayout();
+            c.Dock = DockStyle.Top;
+            ispodZaglavlja.Add(c);
+            // Poslednja dodata kontrola se prva rasporedi: zaglavlje ide poslednje, trake pre njega obrnutim redom.
+            forma.Controls.Remove(glava);
+            foreach (Control t in ispodZaglavlja) forma.Controls.Remove(t);
+            for (int i = ispodZaglavlja.Count - 1; i >= 0; i--) forma.Controls.Add(ispodZaglavlja[i]);
+            forma.Controls.Add(glava);
+            c.SizeChanged += (s, e) => PodesiDonji();
+            c.VisibleChanged += (s, e) => PodesiDonji();
+            PodesiDonji();
+            forma.ResumeLayout(true);
+        }
+
         private int samoTraka;
 
         // Sakrivanje delova ekrana (JOBS): bez kartica donji deo zauzima ceo prostor ispod zaglavlja,
@@ -292,7 +311,8 @@ namespace Saobracaj.Tema
         {
             if (samoTraka > 0 && okvirDonji != null) { okvirDonji.Height = samoTraka; return; }
             if (okvirDonji == null || podelaPomerena || forma.ClientSize.Height <= 0) return;
-            int gore = glava.ZauzetaVisina + (forma.Controls.Contains(traka) ? traka.Height : 0) + podela.Height;
+            int gore = glava.ZauzetaVisina + (forma.Controls.Contains(traka) ? traka.Height : 0) + podela.Height
+                + ispodZaglavlja.Where(t => t.Visible).Sum(t => t.Height);
             okvirDonji.Height = Math.Max(Theme.Dp(200), forma.ClientSize.Height - gore - Mreza.PotrebnaVisina);
         }
     }

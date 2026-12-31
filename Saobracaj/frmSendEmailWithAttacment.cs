@@ -186,7 +186,7 @@ namespace Saobracaj
                     }
                     smtpClient.Port = 25;
                     smtpClient.UseDefaultCredentials = true;
-                    smtpClient.Credentials = new NetworkCredential("disp@kprevoz.co.rs", "D1$p.pele1616.K@p3");
+                    smtpClient.Credentials = DispecerskiNalog();
 
                     smtpClient.EnableSsl = true;
                     smtpClient.Send(mailMessage);
@@ -278,7 +278,7 @@ namespace Saobracaj
 
                 smtpClient.Port = 25;
                 smtpClient.UseDefaultCredentials = true;
-                smtpClient.Credentials = new NetworkCredential("disp@kprevoz.co.rs", "D1$p.pele1616.K@p3");
+                smtpClient.Credentials = DispecerskiNalog();
 
                 smtpClient.EnableSsl = true;
                 smtpClient.Send(mailMessage);
@@ -288,6 +288,25 @@ namespace Saobracaj
             if (dr == DialogResult.Cancel)
             {
                 return;
+            }
+        }
+
+        private static NetworkCredential DispecerskiNalog()
+        {
+            return new NetworkCredential("disp@kprevoz.co.rs", "D1$p.pele1616.K@p3");
+        }
+
+        // JOBS (migracija Najave → JOBS): isti server i nalog kao slanje najave.
+        internal static void PosaljiKaoDispecer(MailMessage poruka)
+        {
+            using (var smtpClient = new SmtpClient())
+            {
+                smtpClient.Host = "mail.kprevoz.co.rs";
+                smtpClient.Port = 25;
+                smtpClient.UseDefaultCredentials = true;
+                smtpClient.Credentials = DispecerskiNalog();
+                smtpClient.EnableSsl = true;
+                smtpClient.Send(poruka);
             }
         }
 

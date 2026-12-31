@@ -196,7 +196,7 @@ namespace Saobracaj.Planiranje.Podaci
                 }
                 // Brojači posle COMMIT-a, samo za tabele koje su imale redove (sledeći broj je RESEED + 1).
                 var napomene = new List<string>();
-                foreach (string[] r in new[] { new[] { "OP_Task", "0" }, new[] { "OP_Posao", "0" }, new[] { "OP_Jobs", "999999" }, new[] { "OP_Zadatak", "0" }, new[] { "OP_TaskOsoblje", "0" } })
+                foreach (string[] r in new[] { new[] { "OP_Task", "0" }, new[] { "OP_Posao", "0" }, new[] { "OP_Jobs", "270000" }, new[] { "OP_Zadatak", "0" }, new[] { "OP_TaskOsoblje", "0" } })
                 {
                     int n;
                     if (!pre.TryGetValue(r[0], out n) || n == 0) continue;
@@ -252,10 +252,15 @@ namespace Saobracaj.Planiranje.Podaci
             // Razmak sat vremena; za više od 12 poslova pola sata, da bi što više ostalo u istom danu.
             int korakMin = KorakMin(najave.Count);
             for (int i = 0; i < najave.Count; i++) etd[najave[i]] = prvi.AddMinutes(i * korakMin);
-            int[] n = JobsRepo.PrenesiNajave(DateTime.Today, najave, etd);
+            // Preneta najava dobija sledeći broj JOBS-a; dalje se radi sa brojevima poslova.
+            var brojevi = new Dictionary<int, int>();
+            int[] n = JobsRepo.PrenesiNajave(DateTime.Today, najave, etd, brojevi);
             ZapamtiPustene(najave);
             iz.Poslova = n[0];
-            iz.Red("Najave prenete u JOBS: " + string.Join(", ", najave) + " (preneto " + n[0] + (n[1] > 0 ? ", preskočeno " + n[1] : "") + ").");
+            iz.Red("Najave prenete u JOBS: " + string.Join(", ", najave.Where(brojevi.ContainsKey).Select(x => x + " → " + brojevi[x]))
+                + " (preneto " + n[0] + (n[1] > 0 ? ", preskočeno " + n[1] : "") + ").");
+            List<int> poslovi = najave.Where(brojevi.ContainsKey).Select(x => brojevi[x]).ToList();
+            var etdPosla = najave.Where(brojevi.ContainsKey).ToDictionary(x => brojevi[x], x => etd[x]);
 
             var kontekst = new Dictionary<DateTime, PlanKontekst>();
             Func<DateTime, PlanKontekst> plan = d =>
@@ -267,10 +272,10 @@ namespace Saobracaj.Planiranje.Podaci
             var trase = new Dictionary<DateTime, List<TrasaZaRutu>>();
 
             // 1–3: početni taskovi, ruta i split, posao po posao.
-            foreach (int job in najave)
+            foreach (int job in poslovi)
             {
                 iz.Red("");
-                iz.Red("JOBS " + job + " · ETD " + etd[job].ToString("dd.MM.yyyy HH:mm"));
+                iz.Red("JOBS " + job + " · ETD " + etdPosla[job].ToString("dd.MM.yyyy HH:mm"));
                 try
                 {
                     foreach (string p in JobsRepo.NapraviPocetneTaskove(job)) iz.Red("   " + p);
@@ -289,7 +294,7 @@ namespace Saobracaj.Planiranje.Podaci
                 }
             }
 
-            List<TaskOP> taskovi = najave.SelectMany(j => TaskRepo.ZaNajavu(j, false)).Where(t => t.Status != StatusTaska.Storniran)
+            List<TaskOP> taskovi = poslovi.SelectMany(j => TaskRepo.ZaNajavu(j, false)).Where(t => t.Status != StatusTaska.Storniran)
                 .OrderBy(t => t.Od ?? DateTime.MaxValue).ThenBy(t => t.ID).ToList();
             iz.Taskova = taskovi.Count;
 

@@ -26,6 +26,7 @@ namespace Saobracaj.Planiranje.Podaci
     internal static class JobsRepo
     {
         internal const int StatusPredato = 7;
+        internal const int StatusOtkazano = 8;
 
         // Isti izvori kao na formi Najava.
         internal static SifarniciJobs Sifarnici()
@@ -57,8 +58,10 @@ namespace Saobracaj.Planiranje.Podaci
         }
 
         // Lista: bez predatih poslova, osim kad je izabrano „Svi JOBS“; po želji samo jedan platilac i samo poslovi bez taskova ili sa njima.
-        internal static DataTable Lista(bool svi, int? platilac, FilterJobsTaskova taskovi = FilterJobsTaskova.Svi)
+        // Arhiva (kao Najave arhiva): samo predati i otkazani poslovi.
+        internal static DataTable Lista(bool svi, int? platilac, FilterJobsTaskova taskovi = FilterJobsTaskova.Svi, bool arhiva = false)
         {
+            string uslovStatusa = arhiva ? "j.Status IN (@predato, @otkazano)" : "(@svi = 1 OR j.Status <> @predato)";
             string uslovTaskova = taskovi == FilterJobsTaskova.BezTaskova ? " AND NOT " + KarticeRepo.ImaTask
                 : taskovi == FilterJobsTaskova.SaTaskovima ? " AND " + KarticeRepo.ImaTask : "";
             using (var c = Db.Open())
@@ -75,8 +78,8 @@ namespace Saobracaj.Planiranje.Podaci
                     "LEFT JOIN dbo.Partnerji pl ON pl.PaSifra = j.PlatilacID " +
                     "LEFT JOIN dbo.stanice s1 ON s1.ID = j.Stanica1ID LEFT JOIN dbo.stanice s2 ON s2.ID = j.Stanica2ID LEFT JOIN dbo.stanice s3 ON s3.ID = j.Stanica3ID " +
                     "LEFT JOIN dbo.StatusVoza st ON st.ID = j.Status " +
-                    "WHERE (@svi = 1 OR j.Status <> @predato) AND (@pl IS NULL OR j.PlatilacID = @pl)" + uslovTaskova + " ORDER BY j.ID DESC",
-                    "@svi", svi ? 1 : 0, "@predato", StatusPredato, "@pl", (object)platilac);
+                    "WHERE " + uslovStatusa + " AND (@pl IS NULL OR j.PlatilacID = @pl)" + uslovTaskova + " ORDER BY j.ID DESC",
+                    "@svi", svi ? 1 : 0, "@predato", StatusPredato, "@otkazano", StatusOtkazano, "@pl", (object)platilac);
         }
 
         internal static DataRow Jedan(int id)
@@ -442,7 +445,7 @@ namespace Saobracaj.Planiranje.Podaci
                 "LEFT JOIN planiranje.OP_Stanice o1 ON o1.IzvorniID = n.Otpravna LEFT JOIN planiranje.OP_Stanice m1 ON m1.ID = COALESCE(o1.DuplikatOd, o1.ID) " +
                 "LEFT JOIN planiranje.OP_Stanice o2 ON o2.IzvorniID = n.Uputna LEFT JOIN planiranje.OP_Stanice m2 ON m2.ID = COALESCE(o2.DuplikatOd, o2.ID) ";
 
-        private const string NijePreneta = "NOT EXISTS (SELECT 1 FROM planiranje.OP_Jobs j WHERE j.ID = n.ID OR j.IzvornaNajavaID = n.ID)";
+        private const string NijePreneta = "NOT EXISTS (SELECT 1 FROM planiranje.OP_Jobs j WHERE j.IzvornaNajavaID = n.ID)";
 
         // Test okruženje: aktuelne najave koje nisu u JOBS-u (uneta ili predviđena u periodu), sa merodavnim stanicama i oznakama
         // šta nedostaje za prenos (Nedostaje prazno = najava je popunjena i može da se izabere).
@@ -495,10 +498,12 @@ namespace Saobracaj.Planiranje.Podaci
                     "ORDER BY x.ID DESC").Rows.Cast<DataRow>().Select(r => Convert.ToInt32(r["ID"])).ToList();
         }
 
-        // Privremeno: najave unete ili predviđene od datuma prelaze u JOBS sa istim brojem (jedan pravac: merodavna otpravna → uputna,
-        // kao u ranijem pogledu najave). Prenosi se samo najava koja još nije preneta i ima dve različite stanice. Vraća broj prenetih i preskočenih.
+        // Privremeno: najave unete ili predviđene od datuma prelaze u JOBS (jedan pravac: merodavna otpravna → uputna,
+        // kao u ranijem pogledu najave). Posao dobija sledeći broj JOBS-a, a broj najave ostaje u IzvornaNajavaID (korisnik 31.12.2026).
+        // Prenosi se samo najava koja još nije preneta i ima dve različite stanice. Vraća broj prenetih i preskočenih.
         // samo: prenose se samo te najave (test okruženje), bez uslova datuma. etd: ETD posla po najavi umesto predviđenog primanja.
-        internal static int[] PrenesiNajave(DateTime od, IList<int> samo = null, IDictionary<int, DateTime> etd = null)
+        // brojevi: ako je zadat, puni se najava → šifra novog posla.
+        internal static int[] PrenesiNajave(DateTime od, IList<int> samo = null, IDictionary<int, DateTime> etd = null, IDictionary<int, int> brojevi = null)
         {
             if (samo != null && samo.Count == 0) return new[] { 0, 0 };
             string merodavne = MerodavneNajave +
@@ -519,32 +524,31 @@ namespace Saobracaj.Planiranje.Podaci
                     foreach (int najava in preneti)
                     {
                         DataRow s = kandidati.Rows.Cast<DataRow>().First(r => Convert.ToInt32(r["ID"]) == najava);
-                        using (var cmd = Db.Command(c, tx,
-                            "SET IDENTITY_INSERT planiranje.OP_Jobs ON; " +
-                            "INSERT planiranje.OP_Jobs (ID, PlatilacID, OrganizatorID, TipPrevozaID, OtpravnaID, UputnaID, Status, Napomena, PreuzimaOdID, PredajeOperateruID, " +
+                        int jobId = Convert.ToInt32(Db.Table(c, tx,
+                            "INSERT planiranje.OP_Jobs (PlatilacID, OrganizatorID, TipPrevozaID, OtpravnaID, UputnaID, Status, Napomena, PreuzimaOdID, PredajeOperateruID, " +
                             "Stanica1ID, Stanica2ID, Stanica3ID, ETD, NHM1, Bruto1, BrojKola1, SerijaKola1, Duzina1, Neto1, RIDBroj1, OMBroj1, IzvornaNajavaID, Kreirao) " +
-                            "SELECT n.ID, NULLIF(n.Platilac, 0), NULL, NULLIF(n.TipPrevoza, 0), NULLIF(n.Otpravna, 0), NULLIF(n.Uputna, 0), ISNULL(n.Status, 1), " +
+                            "SELECT NULLIF(n.Platilac, 0), NULL, NULLIF(n.TipPrevoza, 0), NULLIF(n.Otpravna, 0), NULLIF(n.Uputna, 0), ISNULL(n.Status, 1), " +
                             "NULLIF(RTRIM(CAST(n.NapomenaPriprema AS nvarchar(1000))), N''), NULLIF(n.Prevoznik, 0), NULLIF(n.PrevoznikZa, 0), " +
                             "@s1, NULL, @s3, CASE WHEN n.PredvidjenoPrimanje < '19500101' THEN NULL ELSE n.PredvidjenoPrimanje END, " +
                             "NULLIF(n.RobaNHM, 0), n.Tezina, n.BrojKola, NULLIF(RTRIM(n.SerijaVagona), N''), n.Duzina, n.NetoTezinaM, NULLIF(RTRIM(n.OnBroj), N''), NULLIF(RTRIM(n.RidBroj), N''), n.ID, @k " +
                             "FROM dbo.Najava n WHERE n.ID = @n; " +
-                            "SET IDENTITY_INSERT planiranje.OP_Jobs OFF;",
-                            "@n", najava, "@s1", s["S1"], "@s3", s["S3"], "@k", PlaniranjeDb.Korisnik))
-                            cmd.ExecuteNonQuery();
+                            "SELECT CAST(SCOPE_IDENTITY() AS int) AS ID;",
+                            "@n", najava, "@s1", s["S1"], "@s3", s["S3"], "@k", PlaniranjeDb.Korisnik).Rows[0]["ID"]);
+                        if (brojevi != null) brojevi[najava] = jobId;
                         DateTime noviEtd;
                         if (etd != null && etd.TryGetValue(najava, out noviEtd))
                         {
-                            using (var cmd = Db.Command(c, tx, "UPDATE planiranje.OP_Jobs SET ETD = @e WHERE ID = @id", "@e", noviEtd, "@id", najava))
+                            using (var cmd = Db.Command(c, tx, "UPDATE planiranje.OP_Jobs SET ETD = @e WHERE ID = @id", "@e", noviEtd, "@id", jobId))
                                 cmd.ExecuteNonQuery();
-                            Log(c, tx, najava, "PRENOS", "Preneto iz najave " + najava + " (test okruženje, ETD " + noviEtd.ToString("dd.MM.yyyy HH:mm") + ").");
+                            Log(c, tx, jobId, "PRENOS", "Preneto iz najave " + najava + " (test okruženje, ETD " + noviEtd.ToString("dd.MM.yyyy HH:mm") + ").");
                         }
                         else
-                            Log(c, tx, najava, "PRENOS", "Preneto iz najave " + najava + ".");
-                        // Postojeći posao najave (pravac 1) ostaje; nov se pravi samo ako ga nema.
-                        var j = new JobOP { ID = najava, Stanica1ID = Convert.ToInt32(s["S1"]), Stanica3ID = Convert.ToInt32(s["S3"]) };
-                        DataTable etdRed = Db.Table(c, tx, "SELECT ETD FROM planiranje.OP_Jobs WHERE ID = @id", "@id", najava);
+                            Log(c, tx, jobId, "PRENOS", "Preneto iz najave " + najava + ".");
+                        // Posao (pravac 1) se pravi samo ako ga nema.
+                        var j = new JobOP { ID = jobId, Stanica1ID = Convert.ToInt32(s["S1"]), Stanica3ID = Convert.ToInt32(s["S3"]) };
+                        DataTable etdRed = Db.Table(c, tx, "SELECT ETD FROM planiranje.OP_Jobs WHERE ID = @id", "@id", jobId);
                         j.ETD = etdRed.Rows[0].IsNull("ETD") ? (DateTime?)null : Convert.ToDateTime(etdRed.Rows[0]["ETD"]);
-                        if (Db.Table(c, tx, "SELECT 1 FROM planiranje.OP_Posao WHERE NajavaID = @j AND Status <> N'OTKAZAN'", "@j", najava).Rows.Count == 0)
+                        if (Db.Table(c, tx, "SELECT 1 FROM planiranje.OP_Posao WHERE NajavaID = @j AND Status <> N'OTKAZAN'", "@j", jobId).Rows.Count == 0)
                             UskladiPoslove(c, tx, j, new List<string>(), true, new HashSet<int>());
                     }
                     tx.Commit();

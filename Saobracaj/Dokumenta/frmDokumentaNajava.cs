@@ -98,7 +98,20 @@ namespace Saobracaj.Dokumenta
                     break;
             }
 
+            SamoCitanje();
             RefreshDataGrid();
+        }
+
+        // Migracija Najave → JOBS (O9): dokumenta najave se samo pregledaju i otvaraju. Novi unos, izbor, kopiranje
+        // i upis fajla, formiranje PDF-a i brisanje su iskljuceni, i posle ukljucivanja po tipu prevoza iznad.
+        private void SamoCitanje()
+        {
+            tsNew.Enabled = false;
+            tsSave.Enabled = false;
+            tsDelete.Enabled = false;
+            foreach (Control c in new Control[] { button1, button3, btnTovarniList, btnCIT23, btnRacun, button14,
+                button4, button6, btnSacuvajTovarniList, btnCIT23Sacuvaj, btnRacunSacuvaj, button13, button12 })
+                c.Enabled = false;
         }
 
         public string removeDoubleBackslashes(string input)

@@ -160,7 +160,7 @@ namespace Saobracaj.Planiranje.Podaci
             "(SELECT MAX(t.ATA) FROM planiranje.OP_TaskNajava tn JOIN planiranje.OP_Task t ON t.ID = tn.TaskID " +
             " WHERE tn.NajavaID = v.JobID AND t.Status <> N'STORNIRAN') AS Kraj, " +
             "fp.PDV, " +
-            "(SELECT TOP 1 RTRIM(CAST(nj.BrojNajave AS nvarchar(50))) FROM dbo.Najava nj WHERE nj.ID = v.JobID) AS BrojNajave, " +
+            "(SELECT TOP 1 RTRIM(CAST(nj.BrojNajave AS nvarchar(50))) FROM planiranje.OP_Jobs jn JOIN dbo.Najava nj ON nj.ID = jn.IzvornaNajavaID WHERE jn.ID = v.JobID) AS BrojNajave, " +
             "(SELECT RTRIM(ISNULL(x.NaPEM2, '')) FROM dbo.NarociloPostav x WHERE x.NaPNarZap = v.NaPNarZap) AS NaPEM2, " +
             "(SELECT x.NaPKolNar2 FROM dbo.NarociloPostav x WHERE x.NaPNarZap = v.NaPNarZap) AS NaPKolNar2 " +
             "FROM " + Pogled + " v " +

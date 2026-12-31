@@ -1736,7 +1736,7 @@
       <DependentUpon>MainP.cs</DependentUpon>
       <SubType>Form</SubType>
     </Compile>
-    <Compile Include="Dashboard\NajaveDashboard.cs">
+    <Compile Include="Dashboard\JobsDashboard.cs">
       <SubType>UserControl</SubType>
     </Compile>
     <Compile Include="MainP.Kartice.cs">
@@ -2480,6 +2480,14 @@
       <DependentUpon>frmOPJobs.cs</DependentUpon>
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="Planiranje\Forme\frmOPJobs.Izvestaji.cs">
+      <DependentUpon>frmOPJobs.cs</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Planiranje\Forme\frmOPJobsMail.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Planiranje\Podaci\JobsIzvestajRepo.cs" />
     <Compile Include="Planiranje\Pravila\TaskPravila.cs" />
     <Compile Include="Planiranje\Pravila\PredlogSplita.cs" />
     <Compile Include="Planiranje\Pravila\PonudaLokomotivaTaska.cs" />
@@ -3573,6 +3581,8 @@
     <EmbeddedResource Include="Izvestaji\Kol65.rdlc" />
     <EmbeddedResource Include="Izvestaji\Najava.rdlc" />
     <EmbeddedResource Include="Izvestaji\NajavaPrim.rdlc" />
+    <EmbeddedResource Include="Izvestaji\Jobs.rdlc" />
+    <EmbeddedResource Include="Izvestaji\JobsPrim.rdlc" />
     <EmbeddedResource Include="Izvestaji\rptEvidencijaKvarova.rdlc" />
     <EmbeddedResource Include="Izvestaji\rptMUPDozvola.rdlc" />
     <EmbeddedResource Include="Izvestaji\rptUkupnoZaPeriod.rdlc" />
