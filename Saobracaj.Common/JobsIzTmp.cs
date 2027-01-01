@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 
 namespace Saobracaj.Common
@@ -11,7 +12,7 @@ namespace Saobracaj.Common
     //    iz dbo.Stanice (NajavaIzTmpStanice, korisnik ih potvrđuje), a roba se prevodi kao za najavu (NajavaIzTmp.Predlog / MapirajNhm).
     //    Partneri (dbo.Partnerji.PaSifra) i tip prevoza (dbo.TipSaobPrevoza) su isti šifarnik.
     //  - Pošiljalac i primalac se ne prenose (O1). Bez stanice preuzimanja (1) i predaje (3) nema prebacivanja.
-    //  - Drugi pravac prebačen kasnije dopunjuje isti JOBS: popunjavaju se samo prazna polja; stanice se dopunjuju da JOBS dobije pravac 2.
+    //  - Zahtev 007: dopuna postojećeg JOBS-a (isti CIM posao ili JOBS koji korisnik izabere) – svaka grupa ide na pravac koji korisnik izabere (NaPravce).
 
     /// <summary>Roba jednog pravca JOBS-a (kolone NHM1, Bruto1 … OMBroj1 / …2).</summary>
     public sealed class RobaIzTmp
@@ -43,14 +44,24 @@ namespace Saobracaj.Common
         public RobaIzTmp Roba1 = new RobaIzTmp(), Roba2;
     }
 
+    /// <summary>Jedno polje JOBS-a koje dopuna menja: pravac (0 = zaglavlje), naziv, sada i novo.</summary>
+    public sealed class RazlikaPolja
+    {
+        public int Pravac;
+        public string Polje = "", Staro = "", Novo = "";
+        public override string ToString() => (Pravac == 0 ? "" : "Pravac " + Pravac + " · ") + Polje + ": " + (Staro.Length > 0 ? Staro : "(prazno)") + " → " + (Novo.Length > 0 ? Novo : "(prazno)");
+    }
+
     /// <summary>Rezultat sastavljanja: polja JOBS-a, grupa po pravcu, greške (ništa se ne upisuje) i napomene za poruku.</summary>
     public sealed class JobsIzTmpPredlog
     {
         public JobsIzTmpPolja Polja = new JobsIzTmpPolja();
         /// <summary>Pravac JOBS-a (1, 2) → grupa CIM posla.</summary>
         public Dictionary<int, int> GrupaPravca = new Dictionary<int, int>();
-        /// <summary>Dopuna: grupa 1 ide ispred već prebačene grupe 2, pa dosadašnji pravac 1 postaje pravac 2 (dozvoljeno samo dok pravac 1 nije u radu).</summary>
-        public bool PomeraPravac1;
+        /// <summary>Dopuna (007): JOBS sa jednim pravcem dobija pravac 2 – dosadašnja stanica predaje postaje stanica 2 (korisnik potvrđuje).</summary>
+        public bool DodajePravac2;
+        /// <summary>Dopuna (007): polje sada → novo (pravac 0 = zaglavlje), za prikaz pre upisa i LOG.</summary>
+        public List<RazlikaPolja> Razlike = new List<RazlikaPolja>();
         public List<string> Greske = new List<string>();
         public List<string> Napomene = new List<string>();
     }
@@ -219,48 +230,161 @@ namespace Saobracaj.Common
 
         private static int? Prazno(int? staro, int? novo) => staro ?? novo;
 
+        private static RobaIzTmp Spoji(RobaIzTmp stara, RobaIzTmp nova)
+        {
+            stara = stara ?? new RobaIzTmp();
+            nova = nova ?? new RobaIzTmp();
+            Func<string, string> t = x => string.IsNullOrWhiteSpace(x) ? null : x.Trim();
+            return new RobaIzTmp
+            {
+                NHM = nova.NHM ?? stara.NHM, Bruto = nova.Bruto ?? stara.Bruto, BrojKola = nova.BrojKola ?? stara.BrojKola, SerijaKola = t(nova.SerijaKola) ?? stara.SerijaKola,
+                Duzina = nova.Duzina ?? stara.Duzina, Neto = nova.Neto ?? stara.Neto, RIDBroj = t(nova.RIDBroj) ?? stara.RIDBroj, OMBroj = t(nova.OMBroj) ?? stara.OMBroj,
+            };
+        }
+
+        private static string V(object x)
+        {
+            if (x == null) return "";
+            if (x is decimal d) return d.ToString("0.###", CultureInfo.InvariantCulture);
+            if (x is DateTime t) return t.ToString("dd.MM.yyyy HH:mm", CultureInfo.InvariantCulture);
+            return Convert.ToString(x, CultureInfo.InvariantCulture).Trim();
+        }
+
+        private static void Razlika(JobsIzTmpPredlog r, int pravac, string polje, object staro, object novo)
+        {
+            string s = V(staro), n = V(novo);
+            if (s != n) r.Razlike.Add(new RazlikaPolja { Pravac = pravac, Polje = polje, Staro = s, Novo = n });
+        }
+
+        private static void RazlikeRobe(JobsIzTmpPredlog r, int pravac, RobaIzTmp a, RobaIzTmp b)
+        {
+            a = a ?? new RobaIzTmp(); b = b ?? new RobaIzTmp();
+            Razlika(r, pravac, "NHM", a.NHM, b.NHM); Razlika(r, pravac, "Bruto", a.Bruto, b.Bruto); Razlika(r, pravac, "Broj kola", a.BrojKola, b.BrojKola);
+            Razlika(r, pravac, "Serija kola", a.SerijaKola, b.SerijaKola); Razlika(r, pravac, "Dužina", a.Duzina, b.Duzina); Razlika(r, pravac, "Neto", a.Neto, b.Neto);
+            Razlika(r, pravac, "RID broj", a.RIDBroj, b.RIDBroj); Razlika(r, pravac, "OM broj", a.OMBroj, b.OMBroj);
+        }
+
         /// <summary>
-        /// Dopuna JOBS-a koji ima jedan pravac (iz grupe <paramref name="grupaPostojeceg"/>) drugom grupom. Popunjavaju se samo prazna polja; stanice se
-        /// dopunjuju da JOBS dobije pravac 2. Grupa 2 posle grupe 1: Stanica 2 = dosadašnja Stanica 3. Grupa 1 ispred grupe 2: dosadašnji pravac 1 postaje
-        /// pravac 2 (PomeraPravac1) i ETD je prijem nove grupe.
+        /// Zahtev 007: dopuna postojećeg JOBS-a – svaka grupa CIM posla ide na pravac koji je korisnik izabrao (grupa 1 može na pravac 2).
+        /// Roba izabranog pravca: neprazna vrednost iz CIM-a zamenjuje postojeću, prazna ne briše; drugi pravac se ne menja. Zaglavlje (platilac, stanice,
+        /// ETD …) se popunjava samo gde je prazno. JOBS sa jednim pravcem i izabran pravac 2: dosadašnja stanica predaje postaje stanica 2, a kraj CIM pravca
+        /// stanica predaje (DodajePravac2). Razlike (sada → novo) su za prikaz pre upisa i za LOG.
         /// </summary>
-        public static JobsIzTmpPredlog Dopuna(TmpPosaoZaNajavu p, SifarnikNajave s, JobsIzTmpPolja postojeci, int grupaPostojeceg, PravacIzTmp novi, StaniceGrupe stanice)
+        /// <param name="naPravac">Pravac JOBS-a (1, 2) → pravac iz grupe CIM posla.</param>
+        public static JobsIzTmpPredlog NaPravce(TmpPosaoZaNajavu p, SifarnikNajave s, JobsIzTmpPolja postojeci, IDictionary<int, PravacIzTmp> naPravac, IList<StaniceGrupe> stanice)
         {
             var r = new JobsIzTmpPredlog();
-            if (postojeci == null || novi == null) { r.Greske.Add("nema postojećeg JOBS-a ili pravca za dopunu"); return r; }
-            if (postojeci.Stanica2ID.HasValue) { r.Greske.Add("JOBS već ima oba pravca"); return r; }
-            if (grupaPostojeceg == novi.Grupa) { r.Greske.Add("grupa " + novi.Grupa + " je već u JOBS-u"); return r; }
-            var nz = Zaglavlje(p, s, new[] { grupaPostojeceg < novi.Grupa ? new PravacIzTmp { Grupa = grupaPostojeceg } : novi, grupaPostojeceg < novi.Grupa ? novi : new PravacIzTmp { Grupa = grupaPostojeceg } },
-                new[] { stanice }, r.Napomene);
+            if (postojeci == null || naPravac == null || naPravac.Count == 0) { r.Greske.Add("nema JOBS-a ili pravca za dopunu"); return r; }
+            if (naPravac.Keys.Any(k => k != 1 && k != 2)) { r.Greske.Add("pravac JOBS-a je 1 ili 2"); return r; }
+            var nz = Zaglavlje(p, s, naPravac.OrderBy(x => x.Key).Select(x => x.Value).ToList(), stanice ?? new List<StaniceGrupe>(), r.Napomene);
             var z = new JobsIzTmpPolja
             {
-                PlatilacID = Prazno(postojeci.PlatilacID, nz.PlatilacID), TipPrevozaID = Prazno(postojeci.TipPrevozaID, novi.TipPrevozaID),
+                PlatilacID = Prazno(postojeci.PlatilacID, nz.PlatilacID), TipPrevozaID = Prazno(postojeci.TipPrevozaID, nz.TipPrevozaID),
                 OtpravnaID = Prazno(postojeci.OtpravnaID, nz.OtpravnaID), UputnaID = Prazno(postojeci.UputnaID, nz.UputnaID),
                 PreuzimaOdID = Prazno(postojeci.PreuzimaOdID, nz.PreuzimaOdID), PredajeOperateruID = Prazno(postojeci.PredajeOperateruID, nz.PredajeOperateruID),
-                ETD = postojeci.ETD, Napomena = (postojeci.Napomena ?? "").Trim().Length > 0 ? postojeci.Napomena : nz.Napomena,
+                ETD = postojeci.ETD ?? (naPravac.ContainsKey(1) ? naPravac[1].Vreme : null),
+                Napomena = (postojeci.Napomena ?? "").Trim().Length > 0 ? postojeci.Napomena : nz.Napomena,
+                Stanica1ID = postojeci.Stanica1ID, Stanica2ID = postojeci.Stanica2ID, Stanica3ID = postojeci.Stanica3ID,
+                Roba1 = postojeci.Roba1 ?? new RobaIzTmp(), Roba2 = postojeci.Roba2,
             };
-            if (grupaPostojeceg < novi.Grupa)
+            foreach (var kv in naPravac) r.GrupaPravca[kv.Key] = kv.Value.Grupa;
+            if (naPravac.ContainsKey(1)) z.Roba1 = Spoji(postojeci.Roba1, naPravac[1].Roba);
+            if (naPravac.ContainsKey(2))
             {
-                z.Stanica1ID = postojeci.Stanica1ID; z.Stanica2ID = postojeci.Stanica3ID; z.Stanica3ID = novi.Do;
-                z.Roba1 = postojeci.Roba1; z.Roba2 = novi.Roba;
-                r.GrupaPravca[1] = grupaPostojeceg; r.GrupaPravca[2] = novi.Grupa;
-                if (novi.Od.HasValue && postojeci.Stanica3ID.HasValue && novi.Od != postojeci.Stanica3ID)
-                    r.Napomene.Add("Početak pravca 2 (" + novi.NazivOd + ") nije dosadašnja stanica predaje JOBS-a – stanica 2 JOBS-a ostaje dosadašnja stanica predaje.");
+                var n = naPravac[2];
+                if (postojeci.Stanica2ID.HasValue) z.Roba2 = Spoji(postojeci.Roba2, n.Roba);
+                else
+                {
+                    // JOBS sa jednim pravcem dobija pravac 2: stara stanica predaje → stanica 2, kraj CIM pravca → stanica predaje
+                    r.DodajePravac2 = true;
+                    z.Stanica2ID = postojeci.Stanica3ID;
+                    z.Stanica3ID = n.Do;
+                    z.Roba2 = n.Roba;
+                    r.Napomene.Add("JOBS dobija pravac 2: dosadašnja stanica predaje postaje stanica 2, a nova stanica predaje je " + (n.NazivDo.Length > 0 ? n.NazivDo : "kraj CIM pravca") + ".");
+                    if (n.Od.HasValue && postojeci.Stanica3ID.HasValue && n.Od != postojeci.Stanica3ID)
+                        r.Napomene.Add("Početak CIM pravca (" + n.NazivOd + ") nije dosadašnja stanica predaje JOBS-a – stanica 2 JOBS-a ostaje dosadašnja stanica predaje.");
+                }
             }
-            else
+            foreach (var kv in naPravac)
             {
-                z.Stanica1ID = novi.Od; z.Stanica2ID = postojeci.Stanica1ID; z.Stanica3ID = postojeci.Stanica3ID;
-                z.Roba1 = novi.Roba; z.Roba2 = postojeci.Roba1;
-                r.GrupaPravca[1] = novi.Grupa; r.GrupaPravca[2] = grupaPostojeceg;
-                r.PomeraPravac1 = true;
-                z.ETD = novi.Vreme ?? postojeci.ETD;
-                r.Napomene.Add("Dolazak (grupa " + novi.Grupa + ") ide ispred odlaska koji je već u JOBS-u: dosadašnji pravac 1 postaje pravac 2.");
-                if (novi.Do.HasValue && postojeci.Stanica1ID.HasValue && novi.Do != postojeci.Stanica1ID)
-                    r.Napomene.Add("Kraj novog pravca 1 (" + novi.NazivDo + ") nije dosadašnja stanica preuzimanja JOBS-a – stanica 2 JOBS-a je dosadašnja stanica preuzimanja.");
+                int? od = kv.Key == 1 ? z.Stanica1ID : z.Stanica2ID, @do = kv.Key == 1 ? (z.Stanica2ID ?? z.Stanica3ID) : z.Stanica3ID;
+                if (kv.Value.Od.HasValue && kv.Value.Do.HasValue && (kv.Value.Od != od || kv.Value.Do != @do) && !(kv.Key == 2 && r.DodajePravac2))
+                    r.Napomene.Add("Pravac " + kv.Key + " JOBS-a ima druge stanice nego CIM " + NajavaIzTmp.OpisGrupe(p, kv.Value.Grupa) + " (" + kv.Value.NazivOd + " → " + kv.Value.NazivDo + ") – stanice JOBS-a se ne menjaju.");
             }
+            Razlika(r, 0, "Platilac", postojeci.PlatilacID, z.PlatilacID); Razlika(r, 0, "Tip prevoza", postojeci.TipPrevozaID, z.TipPrevozaID);
+            Razlika(r, 0, "Otpravna", postojeci.OtpravnaID, z.OtpravnaID); Razlika(r, 0, "Uputna", postojeci.UputnaID, z.UputnaID);
+            Razlika(r, 0, "Preuzima od", postojeci.PreuzimaOdID, z.PreuzimaOdID); Razlika(r, 0, "Predaje operateru", postojeci.PredajeOperateruID, z.PredajeOperateruID);
+            Razlika(r, 0, "ETD", postojeci.ETD, z.ETD); Razlika(r, 0, "Napomena", postojeci.Napomena, z.Napomena);
+            Razlika(r, 0, "Stanica 2", postojeci.Stanica2ID, z.Stanica2ID); Razlika(r, 0, "Stanica 3", postojeci.Stanica3ID, z.Stanica3ID);
+            RazlikeRobe(r, 1, postojeci.Roba1, z.Roba1);
+            RazlikeRobe(r, 2, postojeci.Stanica2ID.HasValue ? postojeci.Roba2 : null, z.Roba2);
             r.Polja = z;
             Proveri(r);
             return r;
+        }
+    }
+
+    /// <summary>Postojeći JOBS kao kandidat za dopunu CIM posla (zahtev 007).</summary>
+    public sealed class KandidatJobs
+    {
+        public int ID;
+        public int? PlatilacID, Stanica1ID, Stanica2ID, Stanica3ID, Kola1, Kola2;
+        public decimal? Bruto1, Bruto2;
+        public DateTime? ETD;
+        public string Platilac = "", Relacija = "";
+        /// <summary>Brojevi kola (samo cifre) iz teretnica JOBS-a.</summary>
+        public HashSet<string> BrojeviKola = new HashSet<string>(StringComparer.Ordinal);
+        /// <summary>Reference i ključevi pošiljke CIM poslova vezanih za JOBS i broj izvorne najave.</summary>
+        public HashSet<string> Reference = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        public int Bodovi;
+        public List<string> Zasto = new List<string>();
+        public int Status;
+        public int BrojPravaca => Stanica2ID.HasValue ? 2 : 1;
+    }
+
+    /// <summary>Podaci CIM posla za traženje kandidata: brojevi kola teretnica, referenca i ključ pošiljke, relacije (dbo.stanice), platilac, ETD.</summary>
+    public sealed class CimZaKandidate
+    {
+        public HashSet<string> BrojeviKola = new HashSet<string>(StringComparer.Ordinal);
+        public HashSet<string> Reference = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        public List<Tuple<int, int>> Relacije = new List<Tuple<int, int>>();
+        public int? PlatilacID;
+        public DateTime? ETD;
+    }
+
+    public static class KandidatiJobs
+    {
+        public const int Jak = 100, Srednji = 10, Slab = 1, DanaEtd = 7;
+
+        private static IEnumerable<Tuple<int, int>> Pravci(KandidatJobs k)
+        {
+            if (!k.Stanica1ID.HasValue || !k.Stanica3ID.HasValue) yield break;
+            if (k.Stanica2ID.HasValue) { yield return Tuple.Create(k.Stanica1ID.Value, k.Stanica2ID.Value); yield return Tuple.Create(k.Stanica2ID.Value, k.Stanica3ID.Value); }
+            else yield return Tuple.Create(k.Stanica1ID.Value, k.Stanica3ID.Value);
+        }
+
+        /// <summary>
+        /// Kandidati po jačini: isti brojevi kola i ista referenca / ključ pošiljke (jak), iste stanice pravca i u obrnutom smeru (srednji), isti platilac i ETD ± 7 dana
+        /// (slab). Vraća samo JOBS-ove sa bar jednim znakom, najjači prvi.
+        /// </summary>
+        public static List<KandidatJobs> Oceni(IEnumerable<KandidatJobs> svi, CimZaKandidate cim)
+        {
+            var l = new List<KandidatJobs>();
+            foreach (var k in svi ?? Enumerable.Empty<KandidatJobs>())
+            {
+                k.Bodovi = 0; k.Zasto.Clear();
+                int kola = k.BrojeviKola.Count(cim.BrojeviKola.Contains);
+                if (kola > 0) { k.Bodovi += Jak; k.Zasto.Add("ista kola (" + kola + ")"); }
+                var refs = k.Reference.Where(cim.Reference.Contains).ToList();
+                if (refs.Count > 0) { k.Bodovi += Jak; k.Zasto.Add("ista referenca / ključ (" + string.Join(", ", refs.Take(2)) + ")"); }
+                var pravci = Pravci(k).ToList();
+                if (cim.Relacije.Any(rc => pravci.Any(pj => pj.Item1 == rc.Item1 && pj.Item2 == rc.Item2))) { k.Bodovi += Srednji; k.Zasto.Add("iste stanice"); }
+                else if (cim.Relacije.Any(rc => pravci.Any(pj => pj.Item1 == rc.Item2 && pj.Item2 == rc.Item1))) { k.Bodovi += Srednji; k.Zasto.Add("iste stanice, obrnut smer (povratak)"); }
+                if (cim.PlatilacID.HasValue && k.PlatilacID == cim.PlatilacID && cim.ETD.HasValue && k.ETD.HasValue && Math.Abs((k.ETD.Value - cim.ETD.Value).TotalDays) <= DanaEtd)
+                { k.Bodovi += Slab; k.Zasto.Add("isti platilac, ETD ± " + DanaEtd + " dana"); }
+                if (k.Bodovi > 0) l.Add(k);
+            }
+            return l.OrderByDescending(x => x.Bodovi).ThenByDescending(x => x.ID).ToList();
         }
     }
 }

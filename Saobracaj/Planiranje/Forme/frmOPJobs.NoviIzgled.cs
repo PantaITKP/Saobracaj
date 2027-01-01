@@ -104,6 +104,7 @@ namespace Saobracaj.Planiranje.Forme
                 EkranOP.Dugme("Filtriraj po platiocu", (s, e) => FiltrirajPoPlatiocu()),
                 chkSvi, new Label { Text = "Taskovi" }, cboTaskovi,
                 EkranOP.Dugme("Dokumentacija", (s, e) => OtvoriDokumentaciju()),
+                EkranOP.Dugme("Teretnica", (s, e) => { var _ = OtvoriTeretnice(); }),
                 EkranOP.Dugme("Štampaj", (s, e) => { var _ = Stampaj(); }),
                 EkranOP.Dugme("Pošalji email", (s, e) => { var _ = PosaljiMail(); }),
                 EkranOP.Dugme("Excel kašnjenja", (s, e) => { var _ = ExcelKasnjenja(); }),
@@ -133,6 +134,7 @@ namespace Saobracaj.Planiranje.Forme
             // Dvoklik na task bira njegovu rutu i trase.
             tabTaskovi.CellDoubleClick += (s, e) => { if (e.RowIndex >= 0 && !EkranOP.UcitavaSe(this)) { var _ = IzaberiRutu(true); } };
             tabelaJobs.DodajUMeni("Dokumentacija…", OtvoriDokumentaciju);
+            tabelaJobs.DodajUMeni("Teretnica…", () => { var _ = OtvoriTeretnice(); });
             tabelaJobs.DodajUMeni("Štampaj…", () => { var _ = Stampaj(); });
             tabelaJobs.DodajUMeni("Pošalji email…", () => { var _ = PosaljiMail(); });
             tabelaJobs.DodajUMeni("Gantogram taskova i kašnjenja…", OtvoriGantogram);

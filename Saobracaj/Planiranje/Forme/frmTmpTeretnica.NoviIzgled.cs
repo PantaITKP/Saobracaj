@@ -54,8 +54,12 @@ namespace Saobracaj.Planiranje.Forme
                 // v3.3.14 (E): obrasci K-200 i KOL-65 iz teretnice agenta (prikaz u ReportViewer-u)
                 EkranOP.Dugme("Kreiraj K-200", (s, e) => KreirajObrazac(false)), EkranOP.Dugme("Kreiraj KOL-65", (s, e) => KreirajObrazac(true)),
                 // zahtev 005: teretnica sa brojem JOBS-a (dbo.Teretnica)
-                btnPrebaci };
+                btnPrebaci,
+                // zahtev 008: prava teretnica i JOBS posla
+                btnOtvoriTeretnicu, btnOtvoriJobs };
             btnPrebaci.Click += (s, e) => PrebaciUTeretnicu();
+            btnOtvoriTeretnicu.Click += (s, e) => { if (prebacenaTeretnica.HasValue) frmTmpJobs.OtvoriTeretnicuNajave(prebacenaTeretnica.Value); };
+            btnOtvoriJobs.Click += (s, e) => OtvoriJobs();
             // v3.8.2 (APP2): „Izmeni stavku“ / „Potvrdi izmene“ / „Odustani“ – izmena polja izabrane stavke na samoj formi
             var svaDugmad = new System.Collections.Generic.List<Control>(dugmadBezIzmene);
             svaDugmad.InsertRange(4, new Control[] { btnIzmeniStavku, btnPotvrdiStavku, btnOdustaniStavku });

@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Data;
+using System.Linq;
 using System.Data.SqlClient;
 
 namespace Saobracaj.Planiranje.Podaci
@@ -21,14 +23,25 @@ namespace Saobracaj.Planiranje.Podaci
                     ta.Fill(dt, id);
                     return dt;
                 }
+                // zahtev 008: teretnica sa više brojeva može imati i stavke najave (dbo.SelectTeretnica) i stavke JOBS-a (OP_SelectTeretnicaJobs);
+                // svaka procedura vraća samo svoje stavke, pa se spajaju (stavka koju vrate obe ostaje jednom; RB nije jedinstven u dbo, pa ključ nosi i broj i kola).
+                ta.Fill(dt, id);
+                var jobs = new Perftech_BeogradDataSet.SelectTeretnicaDataTable();
                 using (var cmd = new SqlCommand("planiranje.OP_SelectTeretnicaJobs", c) { CommandType = CommandType.StoredProcedure, CommandTimeout = 120 })
                 using (var da = new SqlDataAdapter(cmd))
                 {
                     cmd.Parameters.AddWithValue("@ID", id);
-                    da.Fill(dt);
+                    da.Fill(jobs);
                 }
+                if (dt.Rows.Count == 0) return jobs;
+                Func<DataRow, string> kljuc = r => Convert.ToString(r["RB"]) + "|" + Convert.ToString(r["IDNajave"]) + "|" + Convert.ToString(r["BrojKola"]).Trim();
+                var vec = new HashSet<string>(dt.Rows.Cast<DataRow>().Select(kljuc));
+                foreach (DataRow r in jobs.Rows)
+                    if (vec.Add(kljuc(r))) dt.ImportRow(r);
+                var spojeno = (Perftech_BeogradDataSet.SelectTeretnicaDataTable)dt.Clone();
+                foreach (DataRow r in dt.Select("", "RB")) spojeno.ImportRow(r);
+                return spojeno;
             }
-            return dt;
         }
 
         // Teretnica čije stavke nose broj JOBS-a (OP_Jobs.ID u IDNajave); bez procedure OP_090 uvek false.

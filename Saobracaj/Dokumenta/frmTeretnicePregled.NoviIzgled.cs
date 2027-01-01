@@ -6,6 +6,9 @@ namespace Saobracaj.Dokumenta
 {
     public partial class frmTeretnicePregled
     {
+        // Zahtev 008: traženje po broju najave ili JOBS-a (po celoj tabeli)
+        private readonly TextBox txtBrojNajaveJobs = new TextBox();
+
         private void PrimeniNoviIzgled()
         {
             var izgled = new IzgledForme(this, "Priprema / Teretnice", "Pregled teretnica", toolStrip1, () => string.IsNullOrWhiteSpace(txtSifra.Text) ? "" : "#" + txtSifra.Text.Trim());
@@ -23,6 +26,12 @@ namespace Saobracaj.Dokumenta
                 .Polje(label12, cboPosiljalac)
                 .Polje(label5, cboStanicaOd)
                 .Polje(label4, cboStanicaDo));
+            var btnTrazi = new Button { Text = "Traži" };
+            btnTrazi.Click += (s, e) => Trazi();
+            txtBrojNajaveJobs.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; Trazi(); } };
+            izgled.Mreza.Dodaj(new KarticaPolja("Teretnice po broju")
+                .Polje(new Label { Text = "Broj najave / JOBS" }, txtBrojNajaveJobs)
+                .Dugmad(btnTrazi));
             izgled.Mreza.MaxKolona = 1;
             izgled.Zavrsi(dataGridView1, 1225, 684);
         }

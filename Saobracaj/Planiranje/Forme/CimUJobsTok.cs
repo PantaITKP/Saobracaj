@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Data;
 using System.Drawing;
 using System.Linq;
 using System.Windows.Forms;
@@ -8,7 +9,7 @@ using Saobracaj.Planiranje.Podaci;
 
 namespace Saobracaj.Planiranje.Forme
 {
-    // „Prebaci u JOBS“ (frmTmpJobs) i „Prebaci u teretnicu“ (frmTmpTeretnica), zahtev 005: provere, izbor pravca, potvrda sa stanicama iz dbo.Stanice
+    // „Prebaci u JOBS“ (frmTmpJobs) i „Prebaci u teretnicu“ (frmTmpTeretnica), zahtevi 005 i 007: provere, dopuna postojećeg JOBS-a ili nov, izbor pravca, potvrda sa stanicama iz dbo.Stanice
     // i jedan upis (CimUJobsRepo). Ništa se ne upisuje dok korisnik ne potvrdi; posle upisa nudi otvaranje JOBS-a i teretnica.
     internal static class CimUJobsTok
     {
@@ -43,7 +44,7 @@ namespace Saobracaj.Planiranje.Forme
         {
             var l = new List<string>();
             l.Add(r.Grupe.Count == 0 ? "Teretnica je prebačena uz JOBS " + r.JobID + "."
-                : (r.NovJobs ? "Napravljen je JOBS " : "Dopunjen je JOBS ") + r.JobID + " iz " + Naziv(d) + ": " + string.Join(", ", r.Grupe.Select(g => NajavaIzTmp.OpisGrupe(d.Posao, g))) + ".");
+                : (r.NovJobs ? "Napravljen je JOBS " : "Dopunjen je JOBS ") + r.JobID + " iz " + Naziv(d) + ": " + string.Join(", ", r.Grupe.Select(g => NajavaIzTmp.OpisGrupe(d.Posao, g) + (r.Pravac.ContainsKey(g) ? " → pravac " + r.Pravac[g] : ""))) + ".");
             if (r.Teretnice.Count > 0) l.Add("Teretnice (broj JOBS-a u stavkama): " + string.Join(", ", r.Teretnice) + ".");
             if (r.Dokumenata > 0) l.Add("Dokumenata upisano u JOBS: " + r.Dokumenata + ".");
             if (r.Napomene.Count > 0) l.Add("Napomene:\n• " + string.Join("\n• ", r.Napomene));
@@ -75,9 +76,6 @@ namespace Saobracaj.Planiranje.Forme
                 else EkranOP.Poruka(vlasnik, tekst);
                 return;
             }
-            // dopuna postojećeg JOBS-a: jedan pravac (JOBS ima najviše dva)
-            if (d.OpJobsID.HasValue && zaPreb.Count > 1) zaPreb = zaPreb.Take(1).ToList();
-
             // greška u teretnici blokira ceo pravac (jedna transakcija: ni JOBS ni teretnica)
             int? samo = samoTeretnica?.Item2;
             var blokirane = zaPreb.Concat(samoTer).Where(g => GreskeTeretnica(d.Teretnice.TryGetValue(g, out var tg) ? tg : null, samo).Count > 0)
@@ -85,12 +83,45 @@ namespace Saobracaj.Planiranje.Forme
             var grupe = zaPreb.Where(g => !blokirane.ContainsKey(g)).ToList();
             samoTer = samoTer.Where(g => !blokirane.ContainsKey(g)).ToList();
             string spisakBlokiranih = string.Join("\n", blokirane.Select(b => "• " + NajavaIzTmp.OpisGrupe(d.Posao, b.Key) + " – NE PREBACUJE SE (ni JOBS ni teretnica):\n   – " + b.Value));
+            if (grupe.Count == 0 && samoTer.Count == 0) { EkranOP.Poruka(vlasnik, Naziv(d) + ": ništa nije upisano – teretnica ne prolazi provere.\n\n" + spisakBlokiranih); return; }
 
+            // zahtev 007: posao već u JOBS-u → dopuna tog JOBS-a (pravac bira korisnik); inače prvo pitanje da li se dopunjuje postojeći JOBS
+            var t = new Tok { Vlasnik = vlasnik, D = d, SamoTeretnica = samoTeretnica, Samo = samo, ZaPreb = zaPreb, Grupe = grupe, SamoTer = samoTer, Blokirane = blokirane,
+                SpisakBlokiranih = spisakBlokiranih, Ostale = ostale, Posle = posle };
+            if (grupe.Count == 0) { Nov(t); return; }
+            if (d.OpJobsID.HasValue) { Dopuni(t, d.OpJobsID.Value); return; }
+            var _ = EkranOP.Ucitaj(vlasnik, () => CimUJobsRepo.Kandidati(d, grupe), kandidati =>
+            {
+                int? izbor = IzaberiJobs(vlasnik, d, kandidati);
+                if (!izbor.HasValue) return;
+                if (izbor.Value > 0) Dopuni(t, izbor.Value);
+                else Nov(t);
+            });
+        }
+
+        // Stanje jednog prebacivanja između koraka (izbor JOBS-a, pravca, stanica).
+        private sealed class Tok
+        {
+            internal Form Vlasnik;
+            internal PodaciZaJobs D;
+            internal Tuple<int, int> SamoTeretnica;
+            internal int? Samo;
+            internal List<int> ZaPreb, Grupe, SamoTer;
+            internal Dictionary<int, string> Blokirane;
+            internal string SpisakBlokiranih = "", Ostale = "";
+            internal Action Posle;
+        }
+
+        // Nov JOBS (kao do zahteva 007); i samo teretnice grupa koje su već u JOBS-u.
+        private static void Nov(Tok t)
+        {
+            Form vlasnik = t.Vlasnik; PodaciZaJobs d = t.D;
+            var grupe = t.Grupe; var samoTer = t.SamoTer;
             // oba pravca, novi JOBS: korisnik bira pravac 1, pravac 2 ili oba (jedan JOBS sa dva pravca)
             string preostali = "";
-            if (!d.OpJobsID.HasValue && zaPreb.Count == 2)
+            if (!d.OpJobsID.HasValue && t.ZaPreb.Count == 2)
             {
-                var pravci = NajavaIzTmpIzbor.Pitanje(d.Grupe, g => OpisPravca(d, g), blokirane);
+                var pravci = NajavaIzTmpIzbor.Pitanje(d.Grupe, g => OpisPravca(d, g), t.Blokirane);
                 if (pravci.Count > 0)
                 {
                     IzborPravca izbor;
@@ -105,31 +136,207 @@ namespace Saobracaj.Planiranje.Forme
                     preostali = NajavaIzTmpIzbor.PorukaPreostali(pravci, izabrane).Replace("prebacuje.", "dodaje u isti JOBS.");
                 }
             }
-            if (grupe.Count == 0 && samoTer.Count == 0) { EkranOP.Poruka(vlasnik, Naziv(d) + ": ništa nije upisano – teretnica ne prolazi provere.\n\n" + spisakBlokiranih); return; }
+            if (grupe.Count == 0 && samoTer.Count == 0) { EkranOP.Poruka(vlasnik, Naziv(d) + ": ništa nije upisano – teretnica ne prolazi provere.\n\n" + t.SpisakBlokiranih); return; }
 
-            var upozorenja = grupe.Concat(samoTer).Where(g => d.Teretnice.ContainsKey(g) && d.Teretnice[g].Upozorenja.Count > 0)
-                .Select(g => "• " + NajavaIzTmp.OpisGrupe(d.Posao, g) + ": " + string.Join("; ", d.Teretnice[g].Upozorenja)).ToList();
-            string sta = grupe.Count == 0 ? "samo teretnice uz JOBS " + d.OpJobsID.Value
-                : d.OpJobsID.HasValue ? "dopuna JOBS-a " + d.OpJobsID.Value + " drugim pravcem" : "nov JOBS sa " + grupe.Count + (grupe.Count == 1 ? " pravcem" : " pravca");
-            string pitanje = (samoTeretnica != null ? "Teretnica pripada CIM poslu koji (ili čiji pravac) još nije u JOBS-u – prebacuje se i posao.\n\n" : "") +
-                "Prebaciti " + Naziv(d) + " u JOBS? Biće upisano: " + sta + ".\n\n" +
-                string.Join("\n", grupe.Concat(samoTer).Select(g => "• " + NajavaIzTmp.OpisGrupe(d.Posao, g) + (samoTer.Contains(g) ? " – samo teretnica" : "") +
-                    (d.Teretnice.TryGetValue(g, out var tg) ? "\n      " + Opis(tg) : ""))) +
-                "\n\nPošiljalac i primalac se ne prenose." +
-                (upozorenja.Count > 0 ? "\n\nUPOZORENJE (možete da nastavite):\n" + string.Join("\n", upozorenja) : "") +
-                (spisakBlokiranih.Length > 0 ? "\n\n" + spisakBlokiranih : "") + (preostali.Length > 0 ? "\n\n" + preostali : "") +
-                (ostale.Length > 0 ? "\n\nNe prebacuje se:\n" + ostale : "");
+            string sta = grupe.Count == 0 ? "samo teretnice uz JOBS " + d.OpJobsID.Value : "nov JOBS sa " + grupe.Count + (grupe.Count == 1 ? " pravcem" : " pravca");
+            string pitanje = (t.SamoTeretnica != null ? "Teretnica pripada CIM poslu koji (ili čiji pravac) još nije u JOBS-u – prebacuje se i posao.\n\n" : "") +
+                "Prebaciti " + Naziv(d) + " u JOBS? Biće upisano: " + sta + ".\n\n" + Spisak(d, grupe, samoTer) +
+                "\n\nPošiljalac i primalac se ne prenose." + Upozorenja(d, grupe.Concat(samoTer)) +
+                (t.SpisakBlokiranih.Length > 0 ? "\n\n" + t.SpisakBlokiranih : "") + (preostali.Length > 0 ? "\n\n" + preostali : "") +
+                (t.Ostale.Length > 0 ? "\n\nNe prebacuje se:\n" + t.Ostale : "");
             var stanice = grupe.Concat(samoTer).Where(d.Stanice.ContainsKey).Select(g => Tuple.Create(NajavaIzTmp.OpisGrupe(d.Posao, g), d.Stanice[g])).ToList();
             if (!PotvrdiStanice(vlasnik, d, stanice, pitanje, "Prebaci u JOBS – potvrda i stanice (šifarnik dbo.Stanice)")) return;
             var __ = EkranOP.Ucitaj(vlasnik, () =>
             {
                 CimUJobsRepo.Preracunaj(d);
-                return CimUJobsRepo.Upisi(d, grupe, samoTer, samo);
+                return CimUJobsRepo.Upisi(d, grupe, samoTer, t.Samo);
             }, r =>
             {
-                posle?.Invoke();
+                t.Posle?.Invoke();
                 Zavrsi(vlasnik, d, r, preostali);
             });
+        }
+
+        private static string Spisak(PodaciZaJobs d, IEnumerable<int> grupe, ICollection<int> samoTer) =>
+            string.Join("\n", grupe.Concat(samoTer).Select(g => "• " + NajavaIzTmp.OpisGrupe(d.Posao, g) + (samoTer.Contains(g) ? " – samo teretnica" : "") +
+                (d.Teretnice.TryGetValue(g, out var tg) ? "\n      " + Opis(tg) : "")));
+
+        private static string Upozorenja(PodaciZaJobs d, IEnumerable<int> grupe)
+        {
+            var l = grupe.Where(g => d.Teretnice.ContainsKey(g) && d.Teretnice[g].Upozorenja.Count > 0)
+                .Select(g => "• " + NajavaIzTmp.OpisGrupe(d.Posao, g) + ": " + string.Join("; ", d.Teretnice[g].Upozorenja)).ToList();
+            return l.Count > 0 ? "\n\nUPOZORENJE (možete da nastavite):\n" + string.Join("\n", l) : "";
+        }
+
+        // Zahtev 007: dopuna postojećeg JOBS-a – pravac za svaku grupu, potvrda stanica, pregled „sada → novo“, pitanje za teretnicu na pravcu koji je već ima, upis.
+        private static void Dopuni(Tok t, int jobId)
+        {
+            Form vlasnik = t.Vlasnik; PodaciZaJobs d = t.D;
+            var _ = EkranOP.Ucitaj(vlasnik, () => CimUJobsRepo.JobsZaDopunu(jobId), jobs =>
+            {
+                if (jobs == null) { EkranOP.Poruka(vlasnik, "JOBS " + jobId + " ne postoji."); return; }
+                var pravac = IzaberiPravce(vlasnik, d, jobs, t.Grupe);
+                if (pravac == null || pravac.Count == 0) return;
+                var grupe = pravac.Keys.OrderBy(g => g).ToList();
+                var dopuna = new DopunaJobs { JobID = jobId, Pravac = pravac };
+                string pitanje = "Dopuniti JOBS " + jobId + " (" + jobs.Relacija + ") iz " + Naziv(d) + "?\n\n" +
+                    string.Join("\n", grupe.Select(g => "• " + NajavaIzTmp.OpisGrupe(d.Posao, g) + " → pravac " + pravac[g] +
+                        (d.Teretnice.TryGetValue(g, out var tg) ? "\n      " + Opis(tg) : ""))) +
+                    (t.SamoTer.Count > 0 ? "\n" + Spisak(d, new int[0], t.SamoTer) : "") +
+                    "\n\nPošiljalac i primalac se ne prenose. Posle potvrde stanica prikazuje se šta se menja na JOBS-u." + Upozorenja(d, grupe.Concat(t.SamoTer)) +
+                    (t.SpisakBlokiranih.Length > 0 ? "\n\n" + t.SpisakBlokiranih : "") + (t.Ostale.Length > 0 ? "\n\nNe prebacuje se:\n" + t.Ostale : "");
+                var stanice = grupe.Concat(t.SamoTer).Where(d.Stanice.ContainsKey).Select(g => Tuple.Create(NajavaIzTmp.OpisGrupe(d.Posao, g), d.Stanice[g])).ToList();
+                if (!PotvrdiStanice(vlasnik, d, stanice, pitanje, "Dopuna JOBS-a " + jobId + " – potvrda i stanice (šifarnik dbo.Stanice)")) return;
+                var __ = EkranOP.Ucitaj(vlasnik, () => CimUJobsRepo.PripremiDopunu(d, grupe, dopuna), pregled =>
+                {
+                    var p = pregled.Predlog;
+                    if (p.Greske.Count > 0) { EkranOP.Poruka(vlasnik, "JOBS " + jobId + " ne može da se dopuni:\n• " + string.Join("\n• ", p.Greske)); return; }
+                    // pravac koji već ima teretnicu: dodati novu ili ne prenositi
+                    foreach (int g in grupe)
+                    {
+                        int pr = pravac[g];
+                        List<int> postojece;
+                        if (!d.Teretnice.TryGetValue(g, out var tg) || tg.Predlozi.Count == 0 || !pregled.Teretnice.TryGetValue(pr, out postojece)) continue;
+                        var odg = MessageBox.Show(vlasnik, "Pravac " + pr + " JOBS-a " + jobId + " već ima teretnicu " + string.Join(", ", postojece) + ".\n\n" +
+                            NajavaIzTmp.OpisGrupe(d.Posao, g) + ": " + Opis(tg) + "\n\nDa – dodaj novu teretnicu\nNe – teretnica se ne prenosi\nOtkaži – ništa se ne upisuje",
+                            vlasnik.Text, MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+                        if (odg == DialogResult.Cancel) return;
+                        if (odg == DialogResult.No) dopuna.BezTeretnice.Add(g);
+                    }
+                    var l = new List<string> { "JOBS " + jobId + " (" + jobs.Relacija + "), " + string.Join(", ", grupe.Select(g => NajavaIzTmp.OpisGrupe(d.Posao, g) + " → pravac " + pravac[g])) + "." };
+                    if (p.DodajePravac2) l.Add("NOVE STANICE JOBS-a: stanica 2 = dosadašnja stanica predaje, nova stanica predaje iz CIM-a.");
+                    l.Add(p.Razlike.Count == 0 ? "Na JOBS-u se ne menja nijedno polje." : "Menja se (sada → novo):\n• " + string.Join("\n• ", p.Razlike));
+                    var taskovi = pravac.Values.Where(pr => pregled.Taskovi.TryGetValue(pr, out int n) && n > 0).Select(pr => "Pravac " + pr + " ima taskova: " + pregled.Taskovi[pr] + " – proverite ih posle dopune.").ToList();
+                    if (taskovi.Count > 0) l.Add("UPOZORENJE:\n• " + string.Join("\n• ", taskovi));
+                    if (p.Napomene.Count > 0) l.Add("Napomene:\n• " + string.Join("\n• ", p.Napomene));
+                    if (dopuna.BezTeretnice.Count > 0) l.Add("Teretnica se ne prenosi za: " + string.Join(", ", dopuna.BezTeretnice.Select(g => NajavaIzTmp.OpisGrupe(d.Posao, g))) + ".");
+                    if (!PotvrdiTekst(vlasnik, "Dopuna JOBS-a " + jobId + " – pregled pre upisa", string.Join("\n\n", l), "Dopuni")) return;
+                    var ___ = EkranOP.Ucitaj(vlasnik, () => CimUJobsRepo.Upisi(d, grupe, t.SamoTer, t.Samo, dopuna), r =>
+                    {
+                        t.Posle?.Invoke();
+                        Zavrsi(vlasnik, d, r, null);
+                    });
+                });
+            });
+        }
+
+        // Tekst za pregled sa dugmadima „<potvrdi>“ / „Odustani“.
+        private static bool PotvrdiTekst(Form vlasnik, string naslov, string tekst, string potvrdi)
+        {
+            using (var f = new Form { Text = naslov, StartPosition = FormStartPosition.CenterParent, Width = 900, Height = 600, MinimizeBox = false, ShowIcon = false, ShowInTaskbar = false, Font = vlasnik.Font })
+            {
+                var txt = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, Text = (tekst ?? "").Replace("\n", "\r\n") };
+                var dole = new FlowLayoutPanel { Dock = DockStyle.Bottom, FlowDirection = FlowDirection.RightToLeft, Height = 46, Padding = new Padding(6) };
+                var ne = new Button { Text = "Odustani", DialogResult = DialogResult.Cancel, Width = 110, Height = 30 };
+                var da = new Button { Text = potvrdi, DialogResult = DialogResult.OK, Width = 110, Height = 30 };
+                dole.Controls.AddRange(new Control[] { ne, da });
+                f.AcceptButton = da; f.CancelButton = ne;
+                f.Controls.Add(txt); f.Controls.Add(dole);
+                return f.ShowDialog(vlasnik) == DialogResult.OK;
+            }
+        }
+
+        private static string Kola(int? k, decimal? b) => (k.HasValue ? k + " kola" : "–") + (b.HasValue ? ", " + b.Value.ToString("0.#") + " t" : "");
+
+        // Zahtev 007: „Da li želite da dopunite postojeći JOBS?“ – predlog kandidata i ručni unos broja. null = odustani, 0 = nov JOBS, inače broj JOBS-a.
+        private static int? IzaberiJobs(Form vlasnik, PodaciZaJobs d, List<KandidatJobs> kandidati)
+        {
+            using (var f = new Form { Text = "Prebaci u JOBS – dopuna postojećeg JOBS-a", StartPosition = FormStartPosition.CenterParent, Width = 1150, Height = 560, MinimizeBox = false, ShowIcon = false, ShowInTaskbar = false, Font = vlasnik.Font })
+            {
+                int? rez = null;
+                var naslov = new Label
+                {
+                    Dock = DockStyle.Top, Height = 48, Padding = new Padding(8, 6, 8, 0), Font = new Font(vlasnik.Font, FontStyle.Bold),
+                    Text = "Da li želite da dopunite postojeći JOBS? " + Naziv(d) + (kandidati.Count == 0 ? " – nijedan aktivni JOBS ne liči na ovaj posao; broj možete upisati ručno."
+                        : " – aktivni JOBS-ovi koji liče na posao (najjači prvi). Izaberite red ili upišite broj."),
+                };
+                var t = new DataTable();
+                foreach (string k in new[] { "Broj", "Platilac", "Relacija", "ETD", "Pravac 1", "Pravac 2", "Zašto" }) t.Columns.Add(k, k == "Broj" ? typeof(int) : typeof(string));
+                foreach (var k in kandidati)
+                    t.Rows.Add(k.ID, k.Platilac, k.Relacija, k.ETD.HasValue ? k.ETD.Value.ToString("dd.MM.yyyy HH:mm") : "", Kola(k.Kola1, k.Bruto1),
+                        k.Stanica2ID.HasValue ? Kola(k.Kola2, k.Bruto2) : "(nema)", string.Join("; ", k.Zasto));
+                var grid = new DataGridView
+                {
+                    Dock = DockStyle.Fill, DataSource = t, ReadOnly = true, AllowUserToAddRows = false, AllowUserToDeleteRows = false, RowHeadersVisible = false,
+                    SelectionMode = DataGridViewSelectionMode.FullRowSelect, MultiSelect = false, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill, BackgroundColor = SystemColors.Window,
+                };
+                var dole = new FlowLayoutPanel { Dock = DockStyle.Bottom, FlowDirection = FlowDirection.RightToLeft, Height = 48, Padding = new Padding(6) };
+                var odustani = new Button { Text = "Odustani", Width = 110, Height = 30, DialogResult = DialogResult.Cancel };
+                var nov = new Button { Text = "Napravi nov JOBS", Width = 150, Height = 30 };
+                var dopuni = new Button { Text = "Dopuni izabrani", Width = 140, Height = 30, Enabled = kandidati.Count > 0 };
+                var broj = new TextBox { Width = 110 };
+                var dopuniBroj = new Button { Text = "Dopuni ovaj broj", Width = 140, Height = 30 };
+                dole.Controls.AddRange(new Control[] { odustani, nov, dopuni, dopuniBroj, broj, new Label { Text = "Broj JOBS-a:", AutoSize = true, Padding = new Padding(0, 8, 0, 0) } });
+                nov.Click += (s, e) => { rez = 0; f.DialogResult = DialogResult.OK; };
+                dopuni.Click += (s, e) =>
+                {
+                    if (grid.CurrentRow == null) return;
+                    rez = Convert.ToInt32(grid.CurrentRow.Cells["Broj"].Value);
+                    f.DialogResult = DialogResult.OK;
+                };
+                grid.CellDoubleClick += (s, e) => { if (e.RowIndex >= 0) dopuni.PerformClick(); };
+                dopuniBroj.Click += (s, e) =>
+                {
+                    int id;
+                    if (!int.TryParse(broj.Text.Trim(), out id) || id <= 0) { EkranOP.Poruka(f, "Upišite broj JOBS-a."); return; }
+                    KandidatJobs k;
+                    try { k = CimUJobsRepo.JobsZaDopunu(id); }
+                    catch (Exception ex) { EkranOP.Greska(f, ex); return; }
+                    if (k == null) { EkranOP.Poruka(f, "JOBS " + id + " ne postoji."); return; }
+                    if (k.Status == Podaci.JobsRepo.StatusPredato || k.Status == Podaci.JobsRepo.StatusOtkazano) { EkranOP.Poruka(f, "JOBS " + id + " je predat ili otkazan – ne dopunjuje se."); return; }
+                    rez = id;
+                    f.DialogResult = DialogResult.OK;
+                };
+                f.CancelButton = odustani;
+                f.Controls.Add(grid); f.Controls.Add(naslov); f.Controls.Add(dole);
+                return f.ShowDialog(vlasnik) == DialogResult.OK ? rez : null;
+            }
+        }
+
+        // Zahtev 007: pravac JOBS-a za svaku grupu CIM posla (Pravac 1, Pravac 2 ili ne prebacuje se); dve grupe ne mogu na isti pravac. null = odustani.
+        private static Dictionary<int, int> IzaberiPravce(Form vlasnik, PodaciZaJobs d, KandidatJobs jobs, List<int> grupe)
+        {
+            using (var f = new Form { Text = "Dopuna JOBS-a " + jobs.ID + " – izbor pravca", StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog,
+                AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, MinimizeBox = false, MaximizeBox = false, ShowIcon = false, ShowInTaskbar = false, Font = vlasnik.Font })
+            {
+                var tabela = new TableLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 4, Padding = new Padding(12) };
+                var naslov = new Label
+                {
+                    AutoSize = true, MaximumSize = new Size(860, 0), Font = new Font(vlasnik.Font, FontStyle.Bold), Margin = new Padding(3, 3, 3, 10),
+                    Text = "JOBS " + jobs.ID + ": " + jobs.Relacija + (jobs.Platilac.Length > 0 ? " · " + jobs.Platilac : "") + "\nPravac 1: " + Kola(jobs.Kola1, jobs.Bruto1) +
+                        " · Pravac 2: " + (jobs.Stanica2ID.HasValue ? Kola(jobs.Kola2, jobs.Bruto2) : "nema (izbor Pravca 2 dodaje pravac: stara stanica predaje postaje stanica 2)") +
+                        "\n\nNa koji pravac se upisuju podaci CIM posla? Neprazna vrednost iz CIM-a zamenjuje postojeću; pre upisa se prikazuje šta se menja.",
+                };
+                tabela.Controls.Add(naslov, 0, 0); tabela.SetColumnSpan(naslov, 4);
+                var izbor = new Dictionary<int, RadioButton[]>();
+                foreach (int g in grupe)
+                {
+                    var p = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+                    var rb = new[] { new RadioButton { Text = "Pravac 1", AutoSize = true }, new RadioButton { Text = "Pravac 2", AutoSize = true }, new RadioButton { Text = "Ne prebacuje se", AutoSize = true } };
+                    rb[g == 2 ? 1 : 0].Checked = true;
+                    p.Controls.AddRange(rb);
+                    tabela.Controls.Add(new Label { Text = OpisPravca(d, g), AutoSize = true, MaximumSize = new Size(440, 0), Margin = new Padding(3, 6, 12, 10) });
+                    tabela.Controls.Add(p); tabela.SetColumnSpan(p, 3);
+                    izbor[g] = rb;
+                }
+                var lbl = new Label { AutoSize = true, ForeColor = Color.Firebrick };
+                var dole = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Dock = DockStyle.Fill };
+                var ne = new Button { Text = "Odustani", Width = 110, Height = 30, DialogResult = DialogResult.Cancel };
+                var da = new Button { Text = "Dalje", Width = 110, Height = 30 };
+                dole.Controls.AddRange(new Control[] { ne, da, lbl });
+                tabela.Controls.Add(dole); tabela.SetColumnSpan(dole, 4);
+                Dictionary<int, int> rez = null;
+                da.Click += (s, e) =>
+                {
+                    var m = izbor.Where(x => !x.Value[2].Checked).ToDictionary(x => x.Key, x => x.Value[0].Checked ? 1 : 2);
+                    if (m.Count == 0) { lbl.Text = "Izaberite pravac bar za jednu grupu."; return; }
+                    if (m.Values.Distinct().Count() < m.Count) { lbl.Text = "Dve grupe ne mogu na isti pravac."; return; }
+                    rez = m; f.DialogResult = DialogResult.OK;
+                };
+                f.Controls.Add(tabela);
+                f.CancelButton = ne;
+                return f.ShowDialog(vlasnik) == DialogResult.OK ? rez : null;
+            }
         }
 
         private static bool Spremno(Form vlasnik, PodaciZaJobs d)

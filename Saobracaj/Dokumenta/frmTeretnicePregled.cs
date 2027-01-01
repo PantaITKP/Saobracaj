@@ -129,16 +129,23 @@ namespace Saobracaj.Dokumenta
             IdForme();
             PravoPristupa();
         }
-        private void RefreshGV()
+        // Zahtev 008: broj najave ili JOBS-a u polju „Broj najave / JOBS“ traži po celoj tabeli (bez TOP), u oba smera (TeretniceJobsRepo).
+        // Prazno polje: kao ranije (poslednjih 3000, odnosno 100 za Refresh i vrste teretnica).
+        private void Prikazi(int top, string vrsta = null)
         {
-            var select = " SELECT  top 3000 d1.ID, d1.BrojTeretnice, stanice.Opis AS StanicaOd, " +
+            int broj;
+            bool poBroju = int.TryParse(txtBrojNajaveJobs.Text.Trim(), out broj);
+            var uslovi = new List<string>();
+            if (vrsta != null) uslovi.Add(vrsta + " = 1");
+            if (poBroju) uslovi.Add(Saobracaj.Planiranje.Podaci.TeretniceJobsRepo.UslovTeretnice);
+            var select = " SELECT " + (poBroju ? "" : "top " + top + " ") + "d1.ID, d1.BrojTeretnice, stanice.Opis AS StanicaOd, " +
 " stanice_1.Opis AS StanicaDo, stanice_2.Opis AS StanicaPopisa, d1.VremeOd, " +
 " d1.VremeDo, d1.BrojLista,( " +
 " SELECT  " +
 "  STUFF( " +
  "   ( " +
  "   SELECT distinct " +
- "     '/' + Cast(IDNajave as nvarchar(6)) " +
+ "     '/' + Cast(IDNajave as nvarchar(10)) " +
  "   FROM TeretnicaStavke " +
  "   where TeretnicaStavke.BrojTeretnice = d1.ID " +
  "   FOR XML PATH('') " +
@@ -147,61 +154,73 @@ namespace Saobracaj.Dokumenta
 " FROM Teretnica d1 INNER JOIN  stanice ON d1.StanicaOd = stanice.ID " +
 " INNER JOIN stanice AS stanice_1 ON d1.StanicaDo = stanice_1.ID " +
 " INNER JOIN  stanice AS stanice_2 ON d1.StanicaPopisa = stanice_2.ID  " +
+(uslovi.Count > 0 ? " where " + string.Join(" and ", uslovi) : "") +
 "  order by d1.ID desc";
             var s_connection = ConfigurationManager.ConnectionStrings["WindowsFormsApplication1.Properties.Settings.NedraConnectionString"].ConnectionString;
-            SqlConnection myConnection = new SqlConnection(s_connection);
             var c = new SqlConnection(s_connection);
             var dataAdapter = new SqlDataAdapter(select, c);
+            dataAdapter.SelectCommand.CommandTimeout = 120;
+            if (poBroju) dataAdapter.SelectCommand.Parameters.AddWithValue("@br", broj);
 
-            var commandBuilder = new SqlCommandBuilder(dataAdapter);
             var ds = new DataSet();
             dataAdapter.Fill(ds);
             dataGridView1.ReadOnly = true;
             dataGridView1.DataSource = ds.Tables[0];
 
-            DataGridViewColumn column = dataGridView1.Columns[0];
             dataGridView1.Columns[0].HeaderText = "ID";
             dataGridView1.Columns[0].Width = 30;
 
-            DataGridViewColumn column2 = dataGridView1.Columns[1];
             dataGridView1.Columns[1].HeaderText = "Voz broj";
             dataGridView1.Columns[1].Width = 100;
 
-            DataGridViewColumn column3 = dataGridView1.Columns[2];
             dataGridView1.Columns[2].HeaderText = "Stanica Od";
             dataGridView1.Columns[2].Width = 120;
 
-            DataGridViewColumn column4 = dataGridView1.Columns[3];
             dataGridView1.Columns[3].HeaderText = "Stanica Do";
             dataGridView1.Columns[3].Width = 120;
 
-            DataGridViewColumn column5 = dataGridView1.Columns[4];
             dataGridView1.Columns[4].HeaderText = "Stanica Popisa";
             dataGridView1.Columns[4].Width = 120;
 
-            DataGridViewColumn column6 = dataGridView1.Columns[5];
             dataGridView1.Columns[5].HeaderText = "Vreme Od";
             dataGridView1.Columns[5].Width = 100;
 
-            DataGridViewColumn column7 = dataGridView1.Columns[6];
             dataGridView1.Columns[6].HeaderText = "Vreme Do";
             dataGridView1.Columns[6].Width = 100;
 
-            DataGridViewColumn column8 = dataGridView1.Columns[7];
             dataGridView1.Columns[7].HeaderText = "Broj lista";
             dataGridView1.Columns[7].Width = 100;
 
-            DataGridViewColumn column9 = dataGridView1.Columns[8];
-            dataGridView1.Columns[8].HeaderText = "Najave";
+            dataGridView1.Columns[8].HeaderText = "Najava / JOBS";
             dataGridView1.Columns[8].Width = 150;
 
-            DataGridViewColumn column10 = dataGridView1.Columns[9];
             dataGridView1.Columns[9].HeaderText = "Korisnik";
             dataGridView1.Columns[9].Width = 150;
+
+            if (poBroju && ds.Tables[0].Rows.Count == 0)
+                MessageBox.Show("Za broj " + broj + " nema teretnice (ni po broju najave, ni po broju JOBS-a).", code);
         }
+
+        private void RefreshGV()
+        {
+            Prikazi(3000);
+        }
+
+        private void Trazi()
+        {
+            string t = txtBrojNajaveJobs.Text.Trim();
+            int broj;
+            if (t.Length > 0 && !int.TryParse(t, out broj))
+            {
+                MessageBox.Show("Unesite broj najave ili JOBS-a (samo cifre).", code);
+                return;
+            }
+            RefreshGV();
+        }
+
         private void frmTeretnicePregled_Load(object sender, EventArgs e)
         {
-            RefreshGV();  
+            RefreshGV();
         }
 
         private void dataGridView1_SelectionChanged(object sender, EventArgs e)
@@ -213,8 +232,8 @@ namespace Saobracaj.Dokumenta
                     if (row.Selected)
                     {
                         txtSifra.Text = row.Cells[0].Value.ToString();
-                       
-                       
+
+
                     }
                 }
 
@@ -234,362 +253,27 @@ namespace Saobracaj.Dokumenta
 
         private void toolStripButton2_Click(object sender, EventArgs e)
         {
-            var select = " SELECT  top 100 d1.ID, d1.BrojTeretnice, stanice.Opis AS StanicaOd, " +
-" stanice_1.Opis AS StanicaDo, stanice_2.Opis AS StanicaPopisa, d1.VremeOd, " +
-" d1.VremeDo, d1.BrojLista,( " +
-" SELECT  " +
-"  STUFF( " +
-"   ( " +
-"   SELECT distinct " +
-"     '/' + Cast(IDNajave as nvarchar(6)) " +
-"   FROM TeretnicaStavke " +
-"   where TeretnicaStavke.BrojTeretnice = d1.ID " +
-"   FOR XML PATH('') " +
-"   ), 1, 1, '' " +
-" ) As Skupljen) as Najave, d1.Korisnik " +
-" FROM Teretnica d1 INNER JOIN  stanice ON d1.StanicaOd = stanice.ID " +
-" INNER JOIN stanice AS stanice_1 ON d1.StanicaDo = stanice_1.ID " +
-" INNER JOIN  stanice AS stanice_2 ON d1.StanicaPopisa = stanice_2.ID  " +
-"  order by d1.ID desc";
-            var s_connection = ConfigurationManager.ConnectionStrings["WindowsFormsApplication1.Properties.Settings.NedraConnectionString"].ConnectionString;
-            SqlConnection myConnection = new SqlConnection(s_connection);
-            var c = new SqlConnection(s_connection);
-            var dataAdapter = new SqlDataAdapter(select, c);
-
-            var commandBuilder = new SqlCommandBuilder(dataAdapter);
-            var ds = new DataSet();
-            dataAdapter.Fill(ds);
-            dataGridView1.ReadOnly = true;
-            dataGridView1.DataSource = ds.Tables[0];
-
-            DataGridViewColumn column = dataGridView1.Columns[0];
-            dataGridView1.Columns[0].HeaderText = "ID";
-            dataGridView1.Columns[0].Width = 30;
-
-            DataGridViewColumn column2 = dataGridView1.Columns[1];
-            dataGridView1.Columns[1].HeaderText = "Voz broj";
-            dataGridView1.Columns[1].Width = 100;
-
-            DataGridViewColumn column3 = dataGridView1.Columns[2];
-            dataGridView1.Columns[2].HeaderText = "Stanica Od";
-            dataGridView1.Columns[2].Width = 120;
-
-            DataGridViewColumn column4 = dataGridView1.Columns[3];
-            dataGridView1.Columns[3].HeaderText = "Stanica Do";
-            dataGridView1.Columns[3].Width = 120;
-
-            DataGridViewColumn column5 = dataGridView1.Columns[4];
-            dataGridView1.Columns[4].HeaderText = "Stanica Popisa";
-            dataGridView1.Columns[4].Width = 120;
-
-            DataGridViewColumn column6 = dataGridView1.Columns[5];
-            dataGridView1.Columns[5].HeaderText = "Vreme Od";
-            dataGridView1.Columns[5].Width = 100;
-
-            DataGridViewColumn column7 = dataGridView1.Columns[6];
-            dataGridView1.Columns[6].HeaderText = "Vreme Do";
-            dataGridView1.Columns[6].Width = 100;
-
-            DataGridViewColumn column8 = dataGridView1.Columns[7];
-            dataGridView1.Columns[7].HeaderText = "Broj lista";
-            dataGridView1.Columns[7].Width = 100;
-
-            DataGridViewColumn column9 = dataGridView1.Columns[8];
-            dataGridView1.Columns[8].HeaderText = "Najave";
-            dataGridView1.Columns[8].Width = 150;
-
-            DataGridViewColumn column10 = dataGridView1.Columns[9];
-            dataGridView1.Columns[9].HeaderText = "Korisnik";
-            dataGridView1.Columns[9].Width = 150;
-
+            Prikazi(100);
         }
 
         private void PrikaziPrijemneTeretnice()
         {
-            var select = " SELECT  top 100 d1.ID, d1.BrojTeretnice, stanice.Opis AS StanicaOd, " +
-   " stanice_1.Opis AS StanicaDo, stanice_2.Opis AS StanicaPopisa, d1.VremeOd, " +
-   " d1.VremeDo, d1.BrojLista,( " +
-   " SELECT  " +
-   "  STUFF( " +
-   "   ( " +
-   "   SELECT distinct " +
-   "     '/' + Cast(IDNajave as nvarchar(6)) " +
-   "   FROM TeretnicaStavke " +
-   "   where TeretnicaStavke.BrojTeretnice = d1.ID " +
-   "   FOR XML PATH('') " +
-   "   ), 1, 1, '' " +
-   " ) As Skupljen) as Najave, d1.Korisnik " +
-   " FROM Teretnica d1 INNER JOIN  stanice ON d1.StanicaOd = stanice.ID " +
-   " INNER JOIN stanice AS stanice_1 ON d1.StanicaDo = stanice_1.ID " +
-   " INNER JOIN  stanice AS stanice_2 ON d1.StanicaPopisa = stanice_2.ID  " +
-   "  where Prijemna = 1 order by d1.ID desc";
-            var s_connection = ConfigurationManager.ConnectionStrings["WindowsFormsApplication1.Properties.Settings.NedraConnectionString"].ConnectionString;
-            SqlConnection myConnection = new SqlConnection(s_connection);
-            var c = new SqlConnection(s_connection);
-            var dataAdapter = new SqlDataAdapter(select, c);
-
-            var commandBuilder = new SqlCommandBuilder(dataAdapter);
-            var ds = new DataSet();
-            dataAdapter.Fill(ds);
-            dataGridView1.ReadOnly = true;
-            dataGridView1.DataSource = ds.Tables[0];
-
-            DataGridViewColumn column = dataGridView1.Columns[0];
-            dataGridView1.Columns[0].HeaderText = "ID";
-            dataGridView1.Columns[0].Width = 30;
-
-            DataGridViewColumn column2 = dataGridView1.Columns[1];
-            dataGridView1.Columns[1].HeaderText = "Voz broj";
-            dataGridView1.Columns[1].Width = 100;
-
-            DataGridViewColumn column3 = dataGridView1.Columns[2];
-            dataGridView1.Columns[2].HeaderText = "Stanica Od";
-            dataGridView1.Columns[2].Width = 120;
-
-            DataGridViewColumn column4 = dataGridView1.Columns[3];
-            dataGridView1.Columns[3].HeaderText = "Stanica Do";
-            dataGridView1.Columns[3].Width = 120;
-
-            DataGridViewColumn column5 = dataGridView1.Columns[4];
-            dataGridView1.Columns[4].HeaderText = "Stanica Popisa";
-            dataGridView1.Columns[4].Width = 120;
-
-            DataGridViewColumn column6 = dataGridView1.Columns[5];
-            dataGridView1.Columns[5].HeaderText = "Vreme Od";
-            dataGridView1.Columns[5].Width = 100;
-
-            DataGridViewColumn column7 = dataGridView1.Columns[6];
-            dataGridView1.Columns[6].HeaderText = "Vreme Do";
-            dataGridView1.Columns[6].Width = 100;
-
-            DataGridViewColumn column8 = dataGridView1.Columns[7];
-            dataGridView1.Columns[7].HeaderText = "Broj lista";
-            dataGridView1.Columns[7].Width = 100;
-
-            DataGridViewColumn column9 = dataGridView1.Columns[8];
-            dataGridView1.Columns[8].HeaderText = "Najave";
-            dataGridView1.Columns[8].Width = 150;
-
-            DataGridViewColumn column10 = dataGridView1.Columns[9];
-            dataGridView1.Columns[9].HeaderText = "Korisnik";
-            dataGridView1.Columns[9].Width = 150;
-
+            Prikazi(100, "Prijemna");
         }
 
         private void PrikaziPrevozneTeretnice()
         {
-            var select = " SELECT  top 100 d1.ID, d1.BrojTeretnice, stanice.Opis AS StanicaOd, " +
-   " stanice_1.Opis AS StanicaDo, stanice_2.Opis AS StanicaPopisa, d1.VremeOd, " +
-   " d1.VremeDo, d1.BrojLista,( " +
-   " SELECT  " +
-   "  STUFF( " +
-   "   ( " +
-   "   SELECT distinct " +
-   "     '/' + Cast(IDNajave as nvarchar(6)) " +
-   "   FROM TeretnicaStavke " +
-   "   where TeretnicaStavke.BrojTeretnice = d1.ID " +
-   "   FOR XML PATH('') " +
-   "   ), 1, 1, '' " +
-   " ) As Skupljen) as Najave, d1.Korisnik " +
-   " FROM Teretnica d1 INNER JOIN  stanice ON d1.StanicaOd = stanice.ID " +
-   " INNER JOIN stanice AS stanice_1 ON d1.StanicaDo = stanice_1.ID " +
-   " INNER JOIN  stanice AS stanice_2 ON d1.StanicaPopisa = stanice_2.ID  " +
-   "  where Prevozna = 1 order by d1.ID desc";
-            var s_connection = ConfigurationManager.ConnectionStrings["WindowsFormsApplication1.Properties.Settings.NedraConnectionString"].ConnectionString;
-            SqlConnection myConnection = new SqlConnection(s_connection);
-            var c = new SqlConnection(s_connection);
-            var dataAdapter = new SqlDataAdapter(select, c);
-
-            var commandBuilder = new SqlCommandBuilder(dataAdapter);
-            var ds = new DataSet();
-            dataAdapter.Fill(ds);
-            dataGridView1.ReadOnly = true;
-            dataGridView1.DataSource = ds.Tables[0];
-
-            DataGridViewColumn column = dataGridView1.Columns[0];
-            dataGridView1.Columns[0].HeaderText = "ID";
-            dataGridView1.Columns[0].Width = 30;
-
-            DataGridViewColumn column2 = dataGridView1.Columns[1];
-            dataGridView1.Columns[1].HeaderText = "Voz broj";
-            dataGridView1.Columns[1].Width = 100;
-
-            DataGridViewColumn column3 = dataGridView1.Columns[2];
-            dataGridView1.Columns[2].HeaderText = "Stanica Od";
-            dataGridView1.Columns[2].Width = 120;
-
-            DataGridViewColumn column4 = dataGridView1.Columns[3];
-            dataGridView1.Columns[3].HeaderText = "Stanica Do";
-            dataGridView1.Columns[3].Width = 120;
-
-            DataGridViewColumn column5 = dataGridView1.Columns[4];
-            dataGridView1.Columns[4].HeaderText = "Stanica Popisa";
-            dataGridView1.Columns[4].Width = 120;
-
-            DataGridViewColumn column6 = dataGridView1.Columns[5];
-            dataGridView1.Columns[5].HeaderText = "Vreme Od";
-            dataGridView1.Columns[5].Width = 100;
-
-            DataGridViewColumn column7 = dataGridView1.Columns[6];
-            dataGridView1.Columns[6].HeaderText = "Vreme Do";
-            dataGridView1.Columns[6].Width = 100;
-
-            DataGridViewColumn column8 = dataGridView1.Columns[7];
-            dataGridView1.Columns[7].HeaderText = "Broj lista";
-            dataGridView1.Columns[7].Width = 100;
-
-            DataGridViewColumn column9 = dataGridView1.Columns[8];
-            dataGridView1.Columns[8].HeaderText = "Najave";
-            dataGridView1.Columns[8].Width = 150;
-
-            DataGridViewColumn column10 = dataGridView1.Columns[9];
-            dataGridView1.Columns[9].HeaderText = "Korisnik";
-            dataGridView1.Columns[9].Width = 150;
-
+            Prikazi(100, "Prevozna");
         }
 
         private void PrikaziKomercijalneTeretnice()
         {
-            var select = " SELECT  top 100 d1.ID, d1.BrojTeretnice, stanice.Opis AS StanicaOd, " +
-   " stanice_1.Opis AS StanicaDo, stanice_2.Opis AS StanicaPopisa, d1.VremeOd, " +
-   " d1.VremeDo, d1.BrojLista,( " +
-   " SELECT  " +
-   "  STUFF( " +
-   "   ( " +
-   "   SELECT distinct " +
-   "     '/' + Cast(IDNajave as nvarchar(6)) " +
-   "   FROM TeretnicaStavke " +
-   "   where TeretnicaStavke.BrojTeretnice = d1.ID " +
-   "   FOR XML PATH('') " +
-   "   ), 1, 1, '' " +
-   " ) As Skupljen) as Najave, d1.Korisnik " +
-   " FROM Teretnica d1 INNER JOIN  stanice ON d1.StanicaOd = stanice.ID " +
-   " INNER JOIN stanice AS stanice_1 ON d1.StanicaDo = stanice_1.ID " +
-   " INNER JOIN  stanice AS stanice_2 ON d1.StanicaPopisa = stanice_2.ID  " +
-   "  where Carinska = 1 order by d1.ID desc";
-            var s_connection = ConfigurationManager.ConnectionStrings["WindowsFormsApplication1.Properties.Settings.NedraConnectionString"].ConnectionString;
-            SqlConnection myConnection = new SqlConnection(s_connection);
-            var c = new SqlConnection(s_connection);
-            var dataAdapter = new SqlDataAdapter(select, c);
-
-            var commandBuilder = new SqlCommandBuilder(dataAdapter);
-            var ds = new DataSet();
-            dataAdapter.Fill(ds);
-            dataGridView1.ReadOnly = true;
-            dataGridView1.DataSource = ds.Tables[0];
-
-            DataGridViewColumn column = dataGridView1.Columns[0];
-            dataGridView1.Columns[0].HeaderText = "ID";
-            dataGridView1.Columns[0].Width = 30;
-
-            DataGridViewColumn column2 = dataGridView1.Columns[1];
-            dataGridView1.Columns[1].HeaderText = "Voz broj";
-            dataGridView1.Columns[1].Width = 100;
-
-            DataGridViewColumn column3 = dataGridView1.Columns[2];
-            dataGridView1.Columns[2].HeaderText = "Stanica Od";
-            dataGridView1.Columns[2].Width = 120;
-
-            DataGridViewColumn column4 = dataGridView1.Columns[3];
-            dataGridView1.Columns[3].HeaderText = "Stanica Do";
-            dataGridView1.Columns[3].Width = 120;
-
-            DataGridViewColumn column5 = dataGridView1.Columns[4];
-            dataGridView1.Columns[4].HeaderText = "Stanica Popisa";
-            dataGridView1.Columns[4].Width = 120;
-
-            DataGridViewColumn column6 = dataGridView1.Columns[5];
-            dataGridView1.Columns[5].HeaderText = "Vreme Od";
-            dataGridView1.Columns[5].Width = 100;
-
-            DataGridViewColumn column7 = dataGridView1.Columns[6];
-            dataGridView1.Columns[6].HeaderText = "Vreme Do";
-            dataGridView1.Columns[6].Width = 100;
-
-            DataGridViewColumn column8 = dataGridView1.Columns[7];
-            dataGridView1.Columns[7].HeaderText = "Broj lista";
-            dataGridView1.Columns[7].Width = 100;
-
-            DataGridViewColumn column9 = dataGridView1.Columns[8];
-            dataGridView1.Columns[8].HeaderText = "Najave";
-            dataGridView1.Columns[8].Width = 150;
-
-            DataGridViewColumn column10 = dataGridView1.Columns[9];
-            dataGridView1.Columns[9].HeaderText = "Korisnik";
-            dataGridView1.Columns[9].Width = 150;
-
+            Prikazi(100, "Carinska");
         }
 
         private void PrikaziPredajneTeretnice()
         {
-            var select = " SELECT  top 100 d1.ID, d1.BrojTeretnice, stanice.Opis AS StanicaOd, " +
-   " stanice_1.Opis AS StanicaDo, stanice_2.Opis AS StanicaPopisa, d1.VremeOd, " +
-   " d1.VremeDo, d1.BrojLista,( " +
-   " SELECT  " +
-   "  STUFF( " +
-   "   ( " +
-   "   SELECT distinct " +
-   "     '/' + Cast(IDNajave as nvarchar(6)) " +
-   "   FROM TeretnicaStavke " +
-   "   where TeretnicaStavke.BrojTeretnice = d1.ID " +
-   "   FOR XML PATH('') " +
-   "   ), 1, 1, '' " +
-   " ) As Skupljen) as Najave, d1.Korisnik " +
-   " FROM Teretnica d1 INNER JOIN  stanice ON d1.StanicaOd = stanice.ID " +
-   " INNER JOIN stanice AS stanice_1 ON d1.StanicaDo = stanice_1.ID " +
-   " INNER JOIN  stanice AS stanice_2 ON d1.StanicaPopisa = stanice_2.ID  " +
-   "  where Predajna = 1 order by d1.ID desc";
-            var s_connection = ConfigurationManager.ConnectionStrings["WindowsFormsApplication1.Properties.Settings.NedraConnectionString"].ConnectionString;
-            SqlConnection myConnection = new SqlConnection(s_connection);
-            var c = new SqlConnection(s_connection);
-            var dataAdapter = new SqlDataAdapter(select, c);
-
-            var commandBuilder = new SqlCommandBuilder(dataAdapter);
-            var ds = new DataSet();
-            dataAdapter.Fill(ds);
-            dataGridView1.ReadOnly = true;
-            dataGridView1.DataSource = ds.Tables[0];
-
-            DataGridViewColumn column = dataGridView1.Columns[0];
-            dataGridView1.Columns[0].HeaderText = "ID";
-            dataGridView1.Columns[0].Width = 30;
-
-            DataGridViewColumn column2 = dataGridView1.Columns[1];
-            dataGridView1.Columns[1].HeaderText = "Voz broj";
-            dataGridView1.Columns[1].Width = 100;
-
-            DataGridViewColumn column3 = dataGridView1.Columns[2];
-            dataGridView1.Columns[2].HeaderText = "Stanica Od";
-            dataGridView1.Columns[2].Width = 120;
-
-            DataGridViewColumn column4 = dataGridView1.Columns[3];
-            dataGridView1.Columns[3].HeaderText = "Stanica Do";
-            dataGridView1.Columns[3].Width = 120;
-
-            DataGridViewColumn column5 = dataGridView1.Columns[4];
-            dataGridView1.Columns[4].HeaderText = "Stanica Popisa";
-            dataGridView1.Columns[4].Width = 120;
-
-            DataGridViewColumn column6 = dataGridView1.Columns[5];
-            dataGridView1.Columns[5].HeaderText = "Vreme Od";
-            dataGridView1.Columns[5].Width = 100;
-
-            DataGridViewColumn column7 = dataGridView1.Columns[6];
-            dataGridView1.Columns[6].HeaderText = "Vreme Do";
-            dataGridView1.Columns[6].Width = 100;
-
-            DataGridViewColumn column8 = dataGridView1.Columns[7];
-            dataGridView1.Columns[7].HeaderText = "Broj lista";
-            dataGridView1.Columns[7].Width = 100;
-
-            DataGridViewColumn column9 = dataGridView1.Columns[8];
-            dataGridView1.Columns[8].HeaderText = "Najave";
-            dataGridView1.Columns[8].Width = 150;
-
-            DataGridViewColumn column10 = dataGridView1.Columns[9];
-            dataGridView1.Columns[9].HeaderText = "Korisnik";
-            dataGridView1.Columns[9].Width = 150;
-
+            Prikazi(100, "Predajna");
         }
 
         private void tsDelete_Click(object sender, EventArgs e)

@@ -2267,6 +2267,7 @@
     <Compile Include="Planiranje\Podaci\KarticeRepo.cs" />
     <Compile Include="Planiranje\Podaci\CimUJobsRepo.cs" />
     <Compile Include="Planiranje\Podaci\StampaTeretnice.cs" />
+    <Compile Include="Planiranje\Podaci\TeretniceJobsRepo.cs" />
     <Compile Include="Planiranje\Forme\CimUJobsTok.cs" />
     <Compile Include="Planiranje\Pravila\KarticePripreme.cs" />
     <Compile Include="Planiranje\Podaci\LokomotiveRepo.cs" />
@@ -2481,6 +2482,10 @@
       <DependentUpon>frmOPJobs.cs</DependentUpon>
     </Compile>
     <Compile Include="Planiranje\Forme\frmOPJobs.NoviIzgled.cs">
+      <DependentUpon>frmOPJobs.cs</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Planiranje\Forme\frmOPJobs.Teretnice.cs">
       <DependentUpon>frmOPJobs.cs</DependentUpon>
       <SubType>Form</SubType>
     </Compile>

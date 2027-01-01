@@ -41,6 +41,7 @@ Datum: 31.12.2026. Ovo je polazni fajl za VS Code. Detalji su u 001, 002 i 003 (
 | 3–7: proba u aplikaciji, commit | čeka korisnika |
 | 8 i 9 (005): „Prebaci u JOBS“ i „Prebaci u teretnicu“ | u kodu (31.12.); build prolazi; 10 novih testova (`JobsIzTmpTests`) i `NajavaIzTmpTests` prolaze; proba na `Perftech_Test` sa ROLLBACK prošla, ali bez dbo procedura teretnice (vidi napomenu ispod); skripta `OP_090_CimUJobs.sql` čeka puštanje; nije probano u aplikaciji, nije commit-ovano |
 | 11 (006): kartice na modulu „Priprema“ | u kodu (31.12.); build prolazi; nije probano u aplikaciji, nije commit-ovano |
+| 12 (007): CIM dopuna postojećeg JOBS-a | u kodu (01.01.2027); build prolazi; `JobsIzTmpTests` (11) i `NajavaIzTmpTests` prolaze; proba na `Perftech_Test` sa ROLLBACK prošla (povratni posao na pravac 2 bez novog JOBS-a, pravac 1 isti; dopuna pravca 1 menja bruto, LOG ima stare vrednosti; „Napravi nov“ kao ranije; obe grupe na isti pravac odbijene), bez upisa teretnica; nije probano u aplikaciji, nije commit-ovano. Stara automatska dopuna istog CIM posla (i „dolazak ispred odlaska“) zamenjena izborom pravca |
 
 ### Zadaci 8, 9 i 11: šta je urađeno (31.12.2026)
 
@@ -81,6 +82,8 @@ Datum: 31.12.2026. Ovo je polazni fajl za VS Code. Detalji su u 001, 002 i 003 (
 | 9 | Teretnica iz JOBS-a i „Prebaci u teretnicu“ na CIM teretnici | **u kodu** (bez dugmeta „Teretnica“ na JOBS-u) | 005 i ispod | teretnica nosi broj JOBS-a i štampa se |
 | 10 | Stavka ponude na JOBS-u iz ERP ponuda | **spreman** (skriptu pušta korisnik) | 004 | izabrana stavka ostaje posle ponovnog otvaranja |
 | 11 | Kartice na modulu „Priprema“ | **u kodu** | 006 | tri kartice, brojevi se slažu sa formama |
+| 12 | CIM: dopuna postojećeg JOBS-a, izbor pravca | **u kodu** (01.01.), necommitovano | 007 | povratak ide na pravac 2 bez novog JOBS-a |
+| 13 | Teretnice po broju JOBS-a i najave | **spreman** | 008 | stara teretnica se nalazi po broju najave |
 
 ### Zadatak 7: stari dijalozi samo za čitanje
 

@@ -26,6 +26,10 @@ namespace Saobracaj.Planiranje.Forme
         private readonly int? jobId;
         private readonly FilterCimTeretnica filter;
         private readonly Button btnPrebaci = EkranOP.Dugme("Prebaci u teretnicu", null);
+        // zahtev 008: prava teretnica (tmpTeretnica.TeretnicaID, OP_930) i JOBS posla (tmpJobs.OpJobsID, OP_090) – vidljivo kada veza postoji
+        private readonly Button btnOtvoriTeretnicu = EkranOP.Dugme("Otvori teretnicu 000000", null);
+        private readonly Button btnOtvoriJobs = EkranOP.Dugme("Otvori JOBS 000000", null);
+        private int? prebacenaTeretnica, jobsPosla;
         private bool smePrebacivanje;
         private readonly DataGridView tabela = EkranOP.NovaTabela("ID", "Neispravnost", "OtpravnaID", "UputnaID", "IzvoznaID", "UvoznaID", "Bruto");
         private readonly DataGridView tabAgent = EkranOP.NovaTabela();
@@ -58,6 +62,7 @@ namespace Saobracaj.Planiranje.Forme
             // zahtev 005: „Prebaci u teretnicu“ – isto pravo kao „Prebaci u JOBS“ na CIM poslovima (unos najava)
             try { smePrebacivanje = Pravo && TmpNajavaRepo.MozeDaUnosiNajave(); } catch (Exception) { smePrebacivanje = false; }
             btnPrebaci.Visible = smePrebacivanje;
+            PrikaziVeze(null);
         }
 
         private IEnumerable<UredjivacReda> PoljaStavke { get { return new[] { stavkaKola, stavkaTezina, stavkaStanica }; } }
@@ -96,6 +101,7 @@ namespace Saobracaj.Planiranje.Forme
 
         private void Isprazni()
         {
+            PrikaziVeze(null);
             zaglavlje.Popuni(null);
             foreach (UredjivacReda u in PoljaStavke) u.Popuni(null);
             tabela.DataSource = null;
@@ -112,6 +118,7 @@ namespace Saobracaj.Planiranje.Forme
                 if (IzabranaTeretnica != ter || stavkaUIzmeni != null) return;   // korisnik je u međuvremenu izabrao drugu teretnicu
                 DataRow zag = d.Zaglavlje.Rows.Count > 0 ? d.Zaglavlje.Rows[0] : null;
                 prikazanoZaglavlje = zag;
+                PrikaziVeze(zag);
                 zaglavlje.Popuni(zag);
                 foreach (UredjivacReda u in PoljaStavke) u.Popuni(null);
                 tabela.DataSource = d.Stavke;
@@ -135,6 +142,25 @@ namespace Saobracaj.Planiranje.Forme
             int? id = IzabranaTeretnica;
             if (!id.HasValue) { EkranOP.Poruka(this, "Izaberite teretnicu."); return; }
             CimUJobsTok.PrebaciTeretnicu(this, id.Value, () => { var _ = Osvezi(); });
+        }
+
+        // Zahtev 008: „Otvori teretnicu N“ (prava teretnica u koju je tmp teretnica prebačena) i „Otvori JOBS N“ (JOBS posla teretnice).
+        private void PrikaziVeze(DataRow z)
+        {
+            Func<string, int?> ceo = k => z == null || !z.Table.Columns.Contains(k) || z.IsNull(k) ? (int?)null : Convert.ToInt32(z[k]);
+            prebacenaTeretnica = ceo("TeretnicaID");
+            jobsPosla = ceo("_OpJobsID");
+            btnOtvoriTeretnicu.Visible = prebacenaTeretnica.HasValue;
+            if (prebacenaTeretnica.HasValue) btnOtvoriTeretnicu.Text = "Otvori teretnicu " + prebacenaTeretnica.Value;
+            btnOtvoriJobs.Visible = jobsPosla.HasValue;
+            if (jobsPosla.HasValue) btnOtvoriJobs.Text = "Otvori JOBS " + jobsPosla.Value;
+        }
+
+        private void OtvoriJobs()
+        {
+            if (!jobsPosla.HasValue) return;
+            var f = frmOPJobs.ZaPosao(jobsPosla.Value);
+            if (f.Pravo) f.Show(); else { f.Dispose(); EkranOP.Poruka(this, "Nemate pravo na ekran JOBS."); }
         }
 
         // v3.2.3 (C3): izabran dokument na kartici „Dokumenti“, inače dokument iz kog je teretnica nastala – iz foldera posla, podrazumevanim programom
@@ -229,7 +255,10 @@ namespace Saobracaj.Planiranje.Forme
             {
                 using (var c = Db.Open())
                 {
-                    DataRow ima = Db.Table(c, null, "SELECT COL_LENGTH('planiranje.tmpTeretnicaStavke', 'Izvor') AS IzvorS, COL_LENGTH('planiranje.tmpDokument', 'PutanjaFajla') AS Put").Rows[0];
+                    DataRow ima = Db.Table(c, null, "SELECT COL_LENGTH('planiranje.tmpTeretnicaStavke', 'Izvor') AS IzvorS, COL_LENGTH('planiranje.tmpDokument', 'PutanjaFajla') AS Put, " +
+                        "COL_LENGTH('planiranje.tmpJobs', 'OpJobsID') AS OpJobs").Rows[0];
+                    // zahtev 008: JOBS posla (OP_090) za „Otvori JOBS“
+                    string opJobs = ima["OpJobs"] != DBNull.Value ? "j.OpJobsID" : "CAST(NULL AS int)";
                     // v3.2.3 (C3): putanja fajla u folderu posla (OP_925)
                     string put = ima["Put"] != DBNull.Value ? "d.PutanjaFajla" : "CAST(NULL AS nvarchar(500))";
                     bool izvorStavke = ima["IzvorS"] != DBNull.Value;
@@ -238,7 +267,7 @@ namespace Saobracaj.Planiranje.Forme
                         // zaglavlje: sve kolone tmpTeretnica (i opcione Izvor, Grupa, Zamenjena) + nazivi stanica i izvorni dokument
                         Zaglavlje = Db.Table(c, null,
                             "SELECT t.*, " + Stanica("so", "t.StanicaOd") + " AS [_StanicaOd], " + Stanica("sd", "t.StanicaDo") + " AS [_StanicaDo], " +
-                            Stanica("sp", "t.StanicaPopisa") + " AS [_StanicaPopisa], d.ImeFajla AS [_DokumentFajl], d.TipDokumenta AS [_DokumentTip], " + put + " AS [_DokumentPutanja], j.Referenca AS [_PosaoReferenca] " +
+                            Stanica("sp", "t.StanicaPopisa") + " AS [_StanicaPopisa], d.ImeFajla AS [_DokumentFajl], d.TipDokumenta AS [_DokumentTip], " + put + " AS [_DokumentPutanja], j.Referenca AS [_PosaoReferenca], " + opJobs + " AS [_OpJobsID] " +
                             "FROM planiranje.tmpTeretnica t " + SpojStanice("so", "t.StanicaOd") + SpojStanice("sd", "t.StanicaDo") + SpojStanice("sp", "t.StanicaPopisa") +
                             "LEFT JOIN planiranje.tmpDokument d ON d.ID = t.DokumentID LEFT JOIN planiranje.tmpJobs j ON j.ID = t.JobID WHERE t.ID = @id", "@id", id),
                         // stavke: iste kolone i nazivi kao tabela „Stavke teretnice“ na pravoj formi (bez IDNajave – tmp tabela ga nema)
