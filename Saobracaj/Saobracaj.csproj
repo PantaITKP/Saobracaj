@@ -2027,6 +2027,11 @@
       <DependentUpon>frmPlanRada.cs</DependentUpon>
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="Dokumenta\ObracunDnevnice.cs" />
+    <Compile Include="Dokumenta\frmEvidencijaRada.Obracun.cs">
+      <DependentUpon>frmEvidencijaRada.cs</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="Dokumenta\frmEvidencijaRada.NoviIzgled.cs">
       <DependentUpon>frmEvidencijaRada.cs</DependentUpon>
       <SubType>Form</SubType>

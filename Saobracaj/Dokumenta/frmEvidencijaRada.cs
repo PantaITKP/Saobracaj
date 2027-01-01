@@ -381,6 +381,9 @@ namespace Saobracaj.Dokumenta
             txtRazlika.Text = "0";
             txtZarada.Text = "0";
             txtIzracun.Text = "0";
+            txtKoeficijent.Text = "100";
+            chkPravoDnevnice.Checked = false;
+            chkPregledac.Checked = false;
         }
 
         private void frmEvidencijaRada_Load(object sender, EventArgs e)
@@ -474,6 +477,8 @@ namespace Saobracaj.Dokumenta
             {
 
                 VratiPodatkeAktivnost();
+                UcitajOznakeDnevnice();
+                VratiKoeficijentZaposlenog();
                 RefreshDataGridPoAktivnostima();
                 VratiEmail();
                 // VratiTrase(txtSifra.Text);
@@ -554,7 +559,6 @@ namespace Saobracaj.Dokumenta
             }
 
             var selectedOption = MessageBox.Show("Da li ima pravo na dnevnicu(VSV)?", "Način izračuna", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-
 
 
             // If the no button was pressed ...
@@ -663,6 +667,8 @@ namespace Saobracaj.Dokumenta
                     //  insL.InsLog(Convert.ToInt32(txtSifra.Text), "Update zaglavlje", Korisnik);
                     //Ovde treba zapamtiti menjanje troškova
                 }
+
+            SacuvajOznakeDnevnice();
         }
         private void VratiVrednostiPrvi()
         {
@@ -710,7 +716,6 @@ namespace Saobracaj.Dokumenta
 
             con.Close();
         }
-
 
 
         public Tuple<int> StoredProcWithOutPutParameter(int clientId, DateTime DatumOd, DateTime DatumDo)
@@ -890,7 +895,8 @@ namespace Saobracaj.Dokumenta
             var select = "select VrstaAktivnosti.Naziv, Sati, BrojVagona, koeficijent, napomena, " +
             " razlog, (Cast(nalogodavac as nvarchar(3)) + ' - ' + Rtrim(D1.DePriimek) + ' ' + Rtrim(D1.DeIme)) as Nalogodavac, vozilo, " +
              " AktivnostiStavke.ID, Posao, " +
-             " (Cast(nadlezni as nvarchar(3)) + ' - ' + Rtrim(D2.DePriimek) + ' ' + Rtrim(D2.DeIme)) as Nadlezni " +
+             " (Cast(nadlezni as nvarchar(3)) + ' - ' + Rtrim(D2.DePriimek) + ' ' + Rtrim(D2.DeIme)) as Nadlezni, " +
+            " AktivnostiStavke.VrstaAktivnostiID " +
              " from AktivnostiStavke " +
             " inner join VrstaAktivnosti on VrstaAktivnosti.ID = aKTIVNOSTIsTAVKE.VrstAAktivnostiID " +
             " inner " +
@@ -954,6 +960,8 @@ namespace Saobracaj.Dokumenta
             dataGridView1.Columns[10].HeaderText = "Nadležni maš.";
             dataGridView1.Columns[10].Width = 100;
 
+            dataGridView1.Columns[11].Visible = false;
+
         }
 
         private void btnUnesi_Click(object sender, EventArgs e)
@@ -969,7 +977,6 @@ namespace Saobracaj.Dokumenta
                 MessageBox.Show("Potrebno je uneti broj vagona");
                 return;
             }
-            int pomID = 0;
             foreach (DataGridViewRow row in dataGridView2.Rows)
             {
                 InsertAktivnostiStavke ins = new InsertAktivnostiStavke();
@@ -979,15 +986,6 @@ namespace Saobracaj.Dokumenta
                 {
                   //  chkUnetaAktivnost.Checked = true;
                     ins.InsAktivnostiStavke(Convert.ToInt32(txtSifra.Text), Convert.ToInt32(row.Cells[0].Value.ToString()), Convert.ToDouble(txtRad.Text), Convert.ToDouble(txtKoeficijent.Text), txtDodatnaNapomena.Text, Convert.ToInt32(txtBrojVagona.Text), txtRazlog.Text, Convert.ToInt32(cboNalogodavac.SelectedValue), cboVozilo.Text, Convert.ToInt32(txtPosao.Text), dtpStavke.Value, Convert.ToInt32(cboNadlezni.SelectedValue));
-                    pomID = Convert.ToInt32(row.Cells[0].Value.ToString());
-                    if (chkPravoDnevnice.Checked == true)
-                    {
-                        IzracunPoDnevnici(pomID);
-                    }
-                    else
-                    {
-                        IzracunPoStarom(pomID);
-                    }
                   
                 }
                 InsertLogAktivnosti insL = new InsertLogAktivnosti();
@@ -999,111 +997,12 @@ namespace Saobracaj.Dokumenta
             
          
             
+            PreracunajSmenu();
             RefreshDataGridPoAktivnostima();
             
             status = false;
         }
 
-        private void IzracunPoStarom(int pomID)
-        {
-            int Smena = 1;  //Polusmena
-         
-
-            // ins.InsAktivnostiStavke(Convert.ToInt32(txtSifra.Text),  Convert.ToInt32(cboZaposleni.SelectedValue), dtpVremeOd.Value, dtpVremeDo.Value, Convert.ToDouble(txtVreme.Text), Convert.ToDouble(txtTrosak.Text), txtKomentar.Text, 0);
-            double cena = 0;
-            double FiksnaCena = 0;
-
-            var s_connection = ConfigurationManager.ConnectionStrings["WindowsFormsApplication1.Properties.Settings.NedraConnectionString"].ConnectionString;
-            SqlConnection conn = new SqlConnection(s_connection);
-            conn.Open();
-            // SqlCommand command = new SqlCommand(" select ObracunPoSatu, PotrebanRazlog, PotrebanNalogodavac, PotrebnoVozilo, ObaveznaNapomena from VrstaAktivnosti where ID = " + Convert.ToInt32(cboAktivnost.SelectedValue), conn);
-            SqlCommand cmd = new SqlCommand(" select Cena, Kragujevac,Smederevo, FisnaCena from VrstaAktivnosti where ID  = " + pomID, conn);
-            SqlDataReader dr = cmd.ExecuteReader();
-            if (dr.HasRows)
-            {
-                while (dr.Read())
-                {
-                    cena = Convert.ToDouble(dr[0].ToString());
-                    FiksnaCena = Convert.ToDouble(dr[3].ToString());
-
-                }
-            }
-            conn.Close();
-            double vrd = (Convert.ToDouble(txtBrojVagona.Text) * cena) + FiksnaCena;
-            double pom = Convert.ToDouble(txtIzracun.Text);
-            pom = pom + vrd;
-            txtIzracun.Text = pom.ToString();
-            txtRazlika.Text = "0";
-            txtZarada.Text =  txtIzracun.Text;
-        }
-
-        private void IzracunPoDnevnici(int pomID)
-        {
-            int Smena = 1;  //Polusmena
-            if (Convert.ToDouble(txtVreme.Text) <= 7)
-            {
-                Smena = 1;
-
-            }
-            else
-            {
-                Smena = 2;
-            }
-
-            // ins.InsAktivnostiStavke(Convert.ToInt32(txtSifra.Text),  Convert.ToInt32(cboZaposleni.SelectedValue), dtpVremeOd.Value, dtpVremeDo.Value, Convert.ToDouble(txtVreme.Text), Convert.ToDouble(txtTrosak.Text), txtKomentar.Text, 0);
-            double cena = 0;
-            double FiksnaCena = 0;
-
-            var s_connection = ConfigurationManager.ConnectionStrings["WindowsFormsApplication1.Properties.Settings.NedraConnectionString"].ConnectionString;
-            SqlConnection conn = new SqlConnection(s_connection);
-            conn.Open();
-            // SqlCommand command = new SqlCommand(" select ObracunPoSatu, PotrebanRazlog, PotrebanNalogodavac, PotrebnoVozilo, ObaveznaNapomena from VrstaAktivnosti where ID = " + Convert.ToInt32(cboAktivnost.SelectedValue), conn);
-            SqlCommand cmd = new SqlCommand(" select Cena, Kragujevac,Smederevo, FisnaCena from VrstaAktivnosti where ID  = " + pomID, conn);
-            SqlDataReader dr = cmd.ExecuteReader();
-            if (dr.HasRows)
-            {
-                while (dr.Read())
-                {
-                    cena = Convert.ToDouble(dr[0].ToString());
-                    FiksnaCena = Convert.ToDouble(dr[3].ToString());
-                }
-            }
-            conn.Close();
-            double vrd = Convert.ToDouble(txtBrojVagona.Text) * cena + FiksnaCena;
-            double pom = Convert.ToDouble(txtIzracun.Text);
-            pom = pom + vrd;
-            txtIzracun.Text = pom.ToString();
-            if ((pom < 27.5) & (Smena == 1))
-            {
-                double Razlika = 27.5 - pom;
-                txtRazlika.Text = Razlika.ToString();
-                txtZarada.Text = "27.5";
-            }
-            else if ((pom < 27.5) & (Smena == 2))
-            {
-                double Razlika = 27.5 - pom;
-                txtRazlika.Text = Razlika.ToString();
-                txtZarada.Text = "27.5";
-            }
-            else if ((pom > 27.5) & (Smena == 1))
-            {
-                double Razlika = 0;
-                txtRazlika.Text = Razlika.ToString();
-                txtZarada.Text = txtIzracun.Text;
-            }
-            else if ((pom < 55) & (Smena == 2))
-            {
-                double Razlika = 51 - pom;
-                txtRazlika.Text = Razlika.ToString();
-                txtZarada.Text = "55";
-            }
-            else if ((pom > 55) & (Smena == 2))
-            {
-                double Razlika = 0;
-                txtRazlika.Text = Razlika.ToString();
-                txtZarada.Text = txtIzracun.Text;
-            }
-        }
 
         private void btnUbaciAktivnost_Click(object sender, EventArgs e)
         {
@@ -1128,14 +1027,7 @@ namespace Saobracaj.Dokumenta
                 ins.InsAktivnostiStavke(Convert.ToInt32(txtSifra.Text), Convert.ToInt32(cboAktivnost.SelectedValue), Convert.ToDouble(txtRad.Text), Convert.ToDouble(txtKoeficijent.Text), txtDodatnaNapomena.Text, Convert.ToInt32(txtBrojVagona.Text), txtRazlog.Text, Nalogodavac, cboVozilo.Text, Convert.ToInt32(txtPosao.Text), dtpStavke.Value, Convert.ToInt32(cboNadlezni.SelectedValue));
                
 
-                if (chkPravoDnevnice.Checked == true)
-                {
-                    IzracunPoDnevniciSati();
-                }
-                else
-                {
-                    IzracunPoStaromSati();
-                }
+                PreracunajSmenu();
 
             InsertLogAktivnosti insL = new InsertLogAktivnosti();
             insL.InsLog(Convert.ToInt32(txtSifra.Text), "Ubacivanje stavke po Satu", Korisnik, DateTime.Now, 0, 0, 0);
@@ -1145,435 +1037,6 @@ namespace Saobracaj.Dokumenta
         
         }
 
-        private void IzracunPoStaromSati()
-        {
-            int Smena = 1;  //Polusmena
-            if (Convert.ToDouble(txtVreme.Text) <= 7)
-            {
-                Smena = 1;
-            }
-            else
-            {
-                Smena = 2;
-            }
-            double cena = 0;
-            int KG = 0;
-            int SM = 0;
-            var s_connection = ConfigurationManager.ConnectionStrings["WindowsFormsApplication1.Properties.Settings.NedraConnectionString"].ConnectionString;
-            SqlConnection conn = new SqlConnection(s_connection);
-            conn.Open();
-            // SqlCommand command = new SqlCommand(" select ObracunPoSatu, PotrebanRazlog, PotrebanNalogodavac, PotrebnoVozilo, ObaveznaNapomena from VrstaAktivnosti where ID = " + Convert.ToInt32(cboAktivnost.SelectedValue), conn);
-            SqlCommand cmd = new SqlCommand(" select Cena, Kragujevac,Smederevo from VrstaAktivnosti where ID  = " + Convert.ToInt32(cboAktivnost.SelectedValue), conn);
-            SqlDataReader dr = cmd.ExecuteReader();
-            if (dr.HasRows)
-            {
-                while (dr.Read())
-                {
-                    cena = Convert.ToDouble(dr[0].ToString());
-                    KG = Convert.ToInt32(dr[1].ToString());
-                    SM = Convert.ToInt32(dr[2].ToString());
-                }
-            }
-            conn.Close();
-            double vrd = Convert.ToDouble(txtRad.Text) * cena;
-            double pom = Convert.ToDouble(txtIzracun.Text);
-            pom = pom + vrd;
-            txtIzracun.Text = pom.ToString();
-            double Razlika = 0;
-            txtRazlika.Text = Razlika.ToString();
-            txtZarada.Text = txtIzracun.Text;
-            RefreshDataGridPoAktivnostima();
-        }
-
-        private void IzracunPoDnevniciSatiSve()
-        {
-            int Smena = 1;  //Polusmena
-            if (Convert.ToDouble(txtVreme.Text) <= 7)
-            {
-                Smena = 1;
-            }
-            else
-            {
-                Smena = 2;
-            }
-            double cena = 0;
-            double FiksnaCena = 0;
-            int KG = 0;
-            int SM = 0;
-            var s_connection = ConfigurationManager.ConnectionStrings["WindowsFormsApplication1.Properties.Settings.NedraConnectionString"].ConnectionString;
-            SqlConnection conn = new SqlConnection(s_connection);
-            conn.Open();
-            // SqlCommand command = new SqlCommand(" select ObracunPoSatu, PotrebanRazlog, PotrebanNalogodavac, PotrebnoVozilo, ObaveznaNapomena from VrstaAktivnosti where ID = " + Convert.ToInt32(cboAktivnost.SelectedValue), conn);
-            SqlCommand cmd = new SqlCommand(" select Cena, Kragujevac,Smederevo, FisnaCena from VrstaAktivnosti where ID  = " + Convert.ToInt32(cboAktivnost.SelectedValue), conn);
-            SqlDataReader dr = cmd.ExecuteReader();
-            if (dr.HasRows)
-            {
-                while (dr.Read())
-                {
-                    cena = Convert.ToDouble(dr[0].ToString());
-                    KG = Convert.ToInt32(dr[1].ToString());
-                    SM = Convert.ToInt32(dr[2].ToString());
-                    FiksnaCena = Convert.ToDouble(dr[3].ToString());
-                }
-            }
-            conn.Close();
-            double vrd = (Convert.ToDouble(txtRad.Text) * cena) + FiksnaCena;
-            double pom = Convert.ToDouble(txtIzracun.Text);
-            pom = pom + vrd;
-            txtIzracun.Text = pom.ToString();
-            if (KG == 1)
-            {
-                double Razlika = 0;
-                txtRazlika.Text = Razlika.ToString();
-                txtZarada.Text = txtIzracun.Text;
-                RefreshDataGridPoAktivnostima();
-
-            }
-            if (SM == 1)
-            {
-                double Razlika = 0;
-                txtRazlika.Text = Razlika.ToString();
-                txtZarada.Text = txtIzracun.Text;
-                RefreshDataGridPoAktivnostima();
-
-            }
-            if ((pom < 27.5) & (Smena == 1))
-            {
-                double Razlika = 27.5 - pom;
-                txtRazlika.Text = Razlika.ToString();
-                txtZarada.Text = "27.5";
-            }
-            else if ((pom < 27.5) & (Smena == 2))
-            {
-                double Razlika = 27.5 - pom;
-                txtRazlika.Text = Razlika.ToString();
-                txtZarada.Text = "27.5";
-            }
-            else if ((pom > 27.5) & (Smena == 1))
-            {
-                double Razlika = 0;
-                txtRazlika.Text = Razlika.ToString();
-                txtZarada.Text = txtIzracun.Text;
-            }
-            else if ((pom < 55) & (Smena == 2))
-            {
-                double Razlika = 55 - pom;
-                txtRazlika.Text = Razlika.ToString();
-                txtZarada.Text = "55";
-            }
-            else if ((pom > 55) & (Smena == 2))
-            {
-                double Razlika = 0;
-                txtRazlika.Text = Razlika.ToString();
-                txtZarada.Text = txtIzracun.Text;
-            }
-        }
-        //Panta 2
-        private void IzracunPoDnevniciSatiRefresh(int IDStavke)
-        {
-            int Smena = 1;  //Polusmena
-            if (Convert.ToDouble(txtVreme.Text) <= 7)
-            {
-                Smena = 1;
-            }
-            else
-            {
-                Smena = 2;
-            }
-
-            int VrstaAktivnostiID = 0;
-            double Sati = 0;
-            double BrojVagona = 0;
-            double Koeficijent = 0;
-
-
-
-            double cena = 0;
-            double FiksnaCena = 0;
-            int KG = 0;
-            int SM = 0;
-
-            // Updejtuj Koeficijent
-            // 
-            //Izvlacenje Vrste Aktivnosti, Sati, Koeficijenta, BrojaVagona
-          
-
-            var s_connection2 = ConfigurationManager.ConnectionStrings["WindowsFormsApplication1.Properties.Settings.NedraConnectionString"].ConnectionString;
-            SqlConnection conn2 = new SqlConnection(s_connection2);
-            conn2.Open();
-            // SqlCommand command = new SqlCommand(" select ObracunPoSatu, PotrebanRazlog, PotrebanNalogodavac, PotrebnoVozilo, ObaveznaNapomena from VrstaAktivnosti where ID = " + Convert.ToInt32(cboAktivnost.SelectedValue), conn);
-            SqlCommand cmd2 = new SqlCommand(" select VrstaAktivnostiID, Sati,BrojVagona, Koeficijent from AktivnostiStavke where ID  = " + IDStavke, conn2);
-            SqlDataReader dr2 = cmd2.ExecuteReader();
-            if (dr2.HasRows)
-            {
-                while (dr2.Read())
-                {
-                    VrstaAktivnostiID = Convert.ToInt32(dr2[0].ToString());
-                    Sati = Convert.ToDouble(dr2[1].ToString());
-                    BrojVagona = Convert.ToDouble(dr2[2].ToString());
-                    Koeficijent = Convert.ToDouble(dr2[3].ToString());
-                }
-            }
-            conn2.Close();
-
-           
-            var s_connection = ConfigurationManager.ConnectionStrings["WindowsFormsApplication1.Properties.Settings.NedraConnectionString"].ConnectionString;
-            SqlConnection conn = new SqlConnection(s_connection);
-            conn.Open();
-            // SqlCommand command = new SqlCommand(" select ObracunPoSatu, PotrebanRazlog, PotrebanNalogodavac, PotrebnoVozilo, ObaveznaNapomena from VrstaAktivnosti where ID = " + Convert.ToInt32(cboAktivnost.SelectedValue), conn);
-            SqlCommand cmd = new SqlCommand(" select Cena, Kragujevac,Smederevo, FisnaCena from VrstaAktivnosti where ID  = " + VrstaAktivnostiID, conn);
-            SqlDataReader dr = cmd.ExecuteReader();
-            if (dr.HasRows)
-            {
-                while (dr.Read())
-                {
-                    cena = Convert.ToDouble(dr[0].ToString());
-                    KG = Convert.ToInt32(dr[1].ToString());
-                    SM = Convert.ToInt32(dr[2].ToString());
-                    FiksnaCena = Convert.ToDouble(dr[3].ToString());
-                }
-            }
-            conn.Close();
-            double vrd = 0;
-            if (VrstaAktivnostiID != 43)
-            { 
-                vrd = (Sati * cena * (Koeficijent / 100)) + FiksnaCena + BrojVagona * cena * (Koeficijent / 100) ;
-            }
-            else
-            {
-                vrd = 0;
-
-            }
-            double pom = Convert.ToDouble(txtIzracun.Text);
-            pom = pom + vrd;
-            txtIzracun.Text = pom.ToString();
-           
-            if ((pom < 27.5) & (Smena == 1))
-            {
-                double Razlika = 27.5 - pom;
-                txtRazlika.Text = Razlika.ToString();
-                txtZarada.Text = "27.5";
-            }
-            else if ((pom < 27.5) & (Smena == 2))
-            {
-                double Razlika = 27.5 - pom;
-                txtRazlika.Text = Razlika.ToString();
-                txtZarada.Text = "27.5";
-            }
-            else if ((pom > 27.5) & (Smena == 1))
-            {
-                double Razlika = 0;
-                txtRazlika.Text = Razlika.ToString();
-                txtZarada.Text = txtIzracun.Text;
-            }
-            else if ((pom < 55) & (Smena == 2))
-            {
-                double Razlika = 55 - pom;
-                txtRazlika.Text = Razlika.ToString();
-                txtZarada.Text = "55";
-            }
-            else if ((pom > 55) & (Smena == 2))
-            {
-                double Razlika = 0;
-                txtRazlika.Text = Razlika.ToString();
-                txtZarada.Text = txtIzracun.Text;
-            }
-        }
-
-        private void IzracunPoDnevniciSatiRefreshPregledac(int IDStavke)
-        {
-            int Smena = 1;  //Polusmena
-            if (Convert.ToDouble(txtVreme.Text) <= 7)
-            {
-                Smena = 1;
-            }
-            else
-            {
-                Smena = 2;
-            }
-
-            int VrstaAktivnostiID = 0;
-            double Sati = 0;
-            double BrojVagona = 0;
-            double Koeficijent = 0;
-
-
-
-            double cena = 0;
-            double FiksnaCena = 0;
-            int KG = 0;
-            int SM = 0;
-
-            // Updejtuj Koeficijent
-            // 
-            //Izvlacenje Vrste Aktivnosti, Sati, Koeficijenta, BrojaVagona
-
-
-            var s_connection2 = ConfigurationManager.ConnectionStrings["WindowsFormsApplication1.Properties.Settings.NedraConnectionString"].ConnectionString;
-            SqlConnection conn2 = new SqlConnection(s_connection2);
-            conn2.Open();
-            // SqlCommand command = new SqlCommand(" select ObracunPoSatu, PotrebanRazlog, PotrebanNalogodavac, PotrebnoVozilo, ObaveznaNapomena from VrstaAktivnosti where ID = " + Convert.ToInt32(cboAktivnost.SelectedValue), conn);
-            SqlCommand cmd2 = new SqlCommand(" select VrstaAktivnostiID, Sati,BrojVagona, Koeficijent from AktivnostiStavke where ID  = " + IDStavke, conn2);
-            SqlDataReader dr2 = cmd2.ExecuteReader();
-            if (dr2.HasRows)
-            {
-                while (dr2.Read())
-                {
-                    VrstaAktivnostiID = Convert.ToInt32(dr2[0].ToString());
-                    Sati = Convert.ToDouble(dr2[1].ToString());
-                    BrojVagona = Convert.ToDouble(dr2[2].ToString());
-                    Koeficijent = Convert.ToDouble(dr2[3].ToString());
-                }
-            }
-            conn2.Close();
-
-
-            var s_connection = ConfigurationManager.ConnectionStrings["WindowsFormsApplication1.Properties.Settings.NedraConnectionString"].ConnectionString;
-            SqlConnection conn = new SqlConnection(s_connection);
-            conn.Open();
-            // SqlCommand command = new SqlCommand(" select ObracunPoSatu, PotrebanRazlog, PotrebanNalogodavac, PotrebnoVozilo, ObaveznaNapomena from VrstaAktivnosti where ID = " + Convert.ToInt32(cboAktivnost.SelectedValue), conn);
-            SqlCommand cmd = new SqlCommand(" select Cena, Kragujevac,Smederevo, FisnaCena from VrstaAktivnosti where ID  = " + VrstaAktivnostiID, conn);
-            SqlDataReader dr = cmd.ExecuteReader();
-            if (dr.HasRows)
-            {
-                while (dr.Read())
-                {
-                    cena = Convert.ToDouble(dr[0].ToString());
-                    KG = Convert.ToInt32(dr[1].ToString());
-                    SM = Convert.ToInt32(dr[2].ToString());
-                    FiksnaCena = Convert.ToDouble(dr[3].ToString());
-                }
-            }
-            conn.Close();
-            double vrd = 0;
-            if (VrstaAktivnostiID != 43)
-            {
-                vrd = (Sati * cena * (Koeficijent / 100)) + FiksnaCena + BrojVagona * cena * (Koeficijent / 100);
-            }
-            else
-            {
-                vrd = 0;
-
-            }
-            double pom = Convert.ToDouble(txtIzracun.Text);
-            pom = pom + vrd;
-            txtIzracun.Text = pom.ToString();
-
-            if ((pom < 32.5) & (Smena == 1))
-            {
-                double Razlika = 32.5 - pom;
-                txtRazlika.Text = Razlika.ToString();
-                txtZarada.Text = "32.5";
-            }
-            else if ((pom < 32.5) & (Smena == 2))
-            {
-                double Razlika = 32.5 - pom;
-                txtRazlika.Text = Razlika.ToString();
-                txtZarada.Text = "32.5";
-            }
-            else if ((pom > 32.5) & (Smena == 1))
-            {
-                double Razlika = 0;
-                txtRazlika.Text = Razlika.ToString();
-                txtZarada.Text = txtIzracun.Text;
-            }
-            else if ((pom < 65) & (Smena == 2))
-            {
-                double Razlika = 65 - pom;
-                txtRazlika.Text = Razlika.ToString();
-                txtZarada.Text = "65";
-            }
-            else if ((pom > 65) & (Smena == 2))
-            {
-                double Razlika = 0;
-                txtRazlika.Text = Razlika.ToString();
-                txtZarada.Text = txtIzracun.Text;
-            }
-        }
-
-        private void IzracunPoDnevniciSati()
-        {
-            int Smena = 1;  //Polusmena
-            if (Convert.ToDouble(txtVreme.Text) <= 7)
-            {
-                Smena = 1;
-            }
-            else
-            {
-                Smena = 2;
-            }
-            double cena = 0;
-            double FiksnaCena = 0;
-            int KG = 0;
-            int SM = 0;
-            var s_connection = ConfigurationManager.ConnectionStrings["WindowsFormsApplication1.Properties.Settings.NedraConnectionString"].ConnectionString;
-            SqlConnection conn = new SqlConnection(s_connection);
-            conn.Open();
-            // SqlCommand command = new SqlCommand(" select ObracunPoSatu, PotrebanRazlog, PotrebanNalogodavac, PotrebnoVozilo, ObaveznaNapomena from VrstaAktivnosti where ID = " + Convert.ToInt32(cboAktivnost.SelectedValue), conn);
-            SqlCommand cmd = new SqlCommand(" select Cena, Kragujevac,Smederevo, FisnaCena from VrstaAktivnosti where ID  = " + Convert.ToInt32(cboAktivnost.SelectedValue), conn);
-            SqlDataReader dr = cmd.ExecuteReader();
-            if (dr.HasRows)
-            {
-                while (dr.Read())
-                {
-                    cena = Convert.ToDouble(dr[0].ToString());
-                    KG = Convert.ToInt32(dr[1].ToString());
-                    SM = Convert.ToInt32(dr[2].ToString());
-                    FiksnaCena = Convert.ToDouble(dr[3].ToString());
-                }
-            }
-            conn.Close();
-            double vrd = (Convert.ToDouble(txtRad.Text) * cena) + FiksnaCena;
-            double pom = Convert.ToDouble(txtIzracun.Text);
-            pom = pom + vrd;
-            txtIzracun.Text = pom.ToString();
-            if (KG == 1)
-            {
-                double Razlika = 0;
-                txtRazlika.Text = Razlika.ToString();
-                txtZarada.Text = txtIzracun.Text;
-                RefreshDataGridPoAktivnostima();
-
-            }
-            if (SM == 1)
-            {
-                double Razlika = 0;
-                txtRazlika.Text = Razlika.ToString();
-                txtZarada.Text = txtIzracun.Text;
-                RefreshDataGridPoAktivnostima();
-
-            }
-            if ((pom < 27.5) & (Smena == 1))
-            {
-                double Razlika = 27.5 - pom;
-                txtRazlika.Text = Razlika.ToString();
-                txtZarada.Text = "27.5";
-            }
-            else if ((pom < 27.5) & (Smena == 2))
-            {
-                double Razlika = 27.5 - pom;
-                txtRazlika.Text = Razlika.ToString();
-                txtZarada.Text = "27.5";
-            }
-            else if ((pom > 27.5) & (Smena == 1))
-            {
-                double Razlika = 0;
-                txtRazlika.Text = Razlika.ToString();
-                txtZarada.Text = txtIzracun.Text;
-            }
-            else if ((pom < 55) & (Smena == 2))
-            {
-                double Razlika = 55 - pom;
-                txtRazlika.Text = Razlika.ToString();
-                txtZarada.Text = "55";
-            }
-            else if ((pom > 55) & (Smena == 2))
-            {
-                double Razlika = 0;
-                txtRazlika.Text = Razlika.ToString();
-                txtZarada.Text = txtIzracun.Text;
-            }
-        }
 
         private void dataGridView2_CellContentClick(object sender, DataGridViewCellEventArgs e)
         {
@@ -1847,6 +1310,10 @@ namespace Saobracaj.Dokumenta
 
         private void VratiKoeficijentZaposlenog()
         {
+            txtKoeficijent.Text = "100";
+            if (cboZaposleni.SelectedValue == null)
+                return;
+
             var s_connection = ConfigurationManager.ConnectionStrings["WindowsFormsApplication1.Properties.Settings.NedraConnectionString"].ConnectionString;
             SqlConnection con = new SqlConnection(s_connection);
 
@@ -1955,351 +1422,6 @@ namespace Saobracaj.Dokumenta
 
         }
 
-        private void OduzmiPoDnevnici(int Stavka)
-        {
-            int Smena = 1;
-
-            if (Convert.ToDouble(txtVreme.Text) <= 7)
-            {
-                Smena = 1;
-            }
-            else
-            {
-                Smena = 2;
-            }
-            double cena = 0;
-            int obracunposatu = 1;
-            double sati = 0;
-            double koeficijent = 0;
-            double brojvagona = 0;
-            int vrstaaktivnostiid = 43;
-
-            var s_connection = ConfigurationManager.ConnectionStrings["WindowsFormsApplication1.Properties.Settings.NedraConnectionString"].ConnectionString;
-            SqlConnection conn = new SqlConnection(s_connection);
-            conn.Open();
-            // SqlCommand command = new SqlCommand(" select ObracunPoSatu, PotrebanRazlog, PotrebanNalogodavac, PotrebnoVozilo, ObaveznaNapomena from VrstaAktivnosti where ID = " + Convert.ToInt32(cboAktivnost.SelectedValue), conn);
-            SqlCommand cmd = new SqlCommand("select Cena, ObracunPoSatu,Sati, Koeficijent, BrojVagona, VrstaAktivnosti.ID from VrstaAktivnosti " +
-            " inner join AktivnostiStavke on VrstaAktivnosti.ID = AktivnostiStavke.VrstaAktivnostiID " +
-            " where AktivnostiStavke.ID = " + Stavka, conn);
-            SqlDataReader dr = cmd.ExecuteReader();
-            if (dr.HasRows)
-            {
-                while (dr.Read())
-                {
-                    cena = Convert.ToDouble(dr[0].ToString());
-                    obracunposatu = Convert.ToInt32(dr[1].ToString());
-                    sati = Convert.ToDouble(dr[2].ToString());
-                    koeficijent = Convert.ToDouble(dr[3].ToString());
-                    brojvagona = Convert.ToDouble(dr[4].ToString());
-                    vrstaaktivnostiid = Convert.ToInt32(dr[5].ToString());
-                }
-            }
-            conn.Close();
-            if (vrstaaktivnostiid == 43)
-            {
-                return;
-            }
-            if (obracunposatu == 1)
-            {
-                double vrd = sati * -cena;
-                double pom = Convert.ToDouble(txtIzracun.Text);
-                pom = pom + vrd;
-                txtIzracun.Text = pom.ToString();
-                if ((pom < 27.5) & (Smena == 1))
-                {
-                    double Razlika = 27.5 - pom;
-                    txtRazlika.Text = Razlika.ToString();
-                    txtZarada.Text = "27.5";
-                }
-                else if ((pom < 27.5) & (Smena == 2))
-                {
-                    double Razlika = 27.5 - pom;
-                    txtRazlika.Text = Razlika.ToString();
-                    txtZarada.Text = "27.5";
-                }
-                else if ((pom > 27.5) & (Smena == 1))
-                {
-                    double Razlika = 0;
-                    txtRazlika.Text = Razlika.ToString();
-                    txtZarada.Text = txtIzracun.Text;
-                }
-                else if ((pom < 55) & (Smena == 2))
-                {
-                    double Razlika = 51 - pom;
-                    txtRazlika.Text = Razlika.ToString();
-                    txtZarada.Text = "55";
-                }
-                else if ((pom > 55) & (Smena == 2))
-                {
-                    double Razlika = 0;
-                    txtRazlika.Text = Razlika.ToString();
-                    txtZarada.Text = txtIzracun.Text;
-                }
-            }
-            else
-            {
-                // po vagonu
-                double vrd = brojvagona * -cena;
-                double pom = Convert.ToDouble(txtIzracun.Text);
-                pom = pom + vrd;
-                txtIzracun.Text = pom.ToString();
-                if ((pom < 27.5) & (Smena == 1))
-                {
-                    double Razlika = 27.5 - pom;
-                    txtRazlika.Text = Razlika.ToString();
-                    txtZarada.Text = "27.5";
-                }
-                else if ((pom < 27.5) & (Smena == 2))
-                {
-                    double Razlika = 27.5 - pom;
-                    txtRazlika.Text = Razlika.ToString();
-                    txtZarada.Text = "27.5";
-                }
-                else if ((pom > 27.5) & (Smena == 1))
-                {
-                    double Razlika = 0;
-                    txtRazlika.Text = Razlika.ToString();
-                    txtZarada.Text = txtIzracun.Text;
-                }
-                else if ((pom < 55) & (Smena == 2))
-                {
-                    double Razlika = 55 - pom;
-                    txtRazlika.Text = Razlika.ToString();
-                    txtZarada.Text = "55";
-                }
-                else if ((pom > 55) & (Smena == 2))
-                {
-                    double Razlika = 0;
-                    txtRazlika.Text = Razlika.ToString();
-                    txtZarada.Text = txtIzracun.Text;
-                }
-
-                //end po vagonu
-            }
-
-        }
-
-        private void OduzmiPoDnevniciPregledac(int Stavka)
-        {
-            int Smena = 1;
-
-            if (Convert.ToDouble(txtVreme.Text) <= 7)
-            {
-                Smena = 1;
-            }
-            else
-            {
-                Smena = 2;
-            }
-            double cena = 0;
-            int obracunposatu = 1;
-            double sati = 0;
-            double koeficijent = 0;
-            double brojvagona = 0;
-            int vrstaaktivnostiid = 43;
-
-            var s_connection = ConfigurationManager.ConnectionStrings["WindowsFormsApplication1.Properties.Settings.NedraConnectionString"].ConnectionString;
-            SqlConnection conn = new SqlConnection(s_connection);
-            conn.Open();
-            // SqlCommand command = new SqlCommand(" select ObracunPoSatu, PotrebanRazlog, PotrebanNalogodavac, PotrebnoVozilo, ObaveznaNapomena from VrstaAktivnosti where ID = " + Convert.ToInt32(cboAktivnost.SelectedValue), conn);
-            SqlCommand cmd = new SqlCommand("select Cena, ObracunPoSatu,Sati, Koeficijent, BrojVagona, VrstaAktivnosti.ID from VrstaAktivnosti " +
-            " inner join AktivnostiStavke on VrstaAktivnosti.ID = AktivnostiStavke.VrstaAktivnostiID " +
-            " where AktivnostiStavke.ID = " + Stavka, conn);
-            SqlDataReader dr = cmd.ExecuteReader();
-            if (dr.HasRows)
-            {
-                while (dr.Read())
-                {
-                    cena = Convert.ToDouble(dr[0].ToString());
-                    obracunposatu = Convert.ToInt32(dr[1].ToString());
-                    sati = Convert.ToDouble(dr[2].ToString());
-                    koeficijent = Convert.ToDouble(dr[3].ToString());
-                    brojvagona = Convert.ToDouble(dr[4].ToString());
-                    vrstaaktivnostiid = Convert.ToInt32(dr[5].ToString());
-                }
-            }
-            conn.Close();
-            if (vrstaaktivnostiid == 43)
-            {
-                return;
-            }
-            if (obracunposatu == 1)
-            {
-                double vrd = sati * -cena;
-                double pom = Convert.ToDouble(txtIzracun.Text);
-                pom = pom + vrd;
-                txtIzracun.Text = pom.ToString();
-                if ((pom < 37.5) & (Smena == 1))
-                {
-                    double Razlika = 37.5 - pom;
-                    txtRazlika.Text = Razlika.ToString();
-                    txtZarada.Text = "37.5";
-                }
-                else if ((pom < 37.5) & (Smena == 2))
-                {
-                    double Razlika = 37.5 - pom;
-                    txtRazlika.Text = Razlika.ToString();
-                    txtZarada.Text = "37.5";
-                }
-                else if ((pom > 37.5) & (Smena == 1))
-                {
-                    double Razlika = 0;
-                    txtRazlika.Text = Razlika.ToString();
-                    txtZarada.Text = txtIzracun.Text;
-                }
-                else if ((pom < 65) & (Smena == 2))
-                {
-                    double Razlika = 65 - pom;
-                    txtRazlika.Text = Razlika.ToString();
-                    txtZarada.Text = "65";
-                }
-                else if ((pom > 65) & (Smena == 2))
-                {
-                    double Razlika = 0;
-                    txtRazlika.Text = Razlika.ToString();
-                    txtZarada.Text = txtIzracun.Text;
-                }
-            }
-            else
-            {
-                // po vagonu
-                double vrd = brojvagona * -cena;
-                double pom = Convert.ToDouble(txtIzracun.Text);
-                pom = pom + vrd;
-                txtIzracun.Text = pom.ToString();
-                if ((pom < 37.5) & (Smena == 1))
-                {
-                    double Razlika = 37.5 - pom;
-                    txtRazlika.Text = Razlika.ToString();
-                    txtZarada.Text = "37.5";
-                }
-                else if ((pom < 37.5) & (Smena == 2))
-                {
-                    double Razlika = 37.5 - pom;
-                    txtRazlika.Text = Razlika.ToString();
-                    txtZarada.Text = "37.5";
-                }
-                else if ((pom > 37.5) & (Smena == 1))
-                {
-                    double Razlika = 0;
-                    txtRazlika.Text = Razlika.ToString();
-                    txtZarada.Text = txtIzracun.Text;
-                }
-                else if ((pom < 65) & (Smena == 2))
-                {
-                    double Razlika = 65 - pom;
-                    txtRazlika.Text = Razlika.ToString();
-                    txtZarada.Text = "65";
-                }
-                else if ((pom > 65) & (Smena == 2))
-                {
-                    double Razlika = 0;
-                    txtRazlika.Text = Razlika.ToString();
-                    txtZarada.Text = txtIzracun.Text;
-                }
-
-                //end po vagonu
-            }
-
-        }
-
-        private void OduzmiBezDnevnice(int Stavka)
-        {
-            int Smena = 1;
-
-            if (Convert.ToDouble(txtVreme.Text) <= 7)
-            {
-                Smena = 1;
-            }
-            else
-            {
-                Smena = 2;
-            }
-            double cena = 0;
-            int obracunposatu = 1;
-            double sati = 0;
-            double koeficijent = 0;
-            double brojvagona = 0;
-            int vrstaaktivnostiid = 43;
-
-            var s_connection = ConfigurationManager.ConnectionStrings["WindowsFormsApplication1.Properties.Settings.NedraConnectionString"].ConnectionString;
-            SqlConnection conn = new SqlConnection(s_connection);
-            conn.Open();
-            // SqlCommand command = new SqlCommand(" select ObracunPoSatu, PotrebanRazlog, PotrebanNalogodavac, PotrebnoVozilo, ObaveznaNapomena from VrstaAktivnosti where ID = " + Convert.ToInt32(cboAktivnost.SelectedValue), conn);
-            SqlCommand cmd = new SqlCommand("select Cena, ObracunPoSatu,Sati, Koeficijent, BrojVagona, VrstaAktivnosti.ID from VrstaAktivnosti " +
-            " inner join AktivnostiStavke on VrstaAktivnosti.ID = AktivnostiStavke.VrstaAktivnostiID " +
-            " where AktivnostiStavke.ID = " + Stavka, conn);
-            SqlDataReader dr = cmd.ExecuteReader();
-            if (dr.HasRows)
-            {
-                while (dr.Read())
-                {
-                    cena = Convert.ToDouble(dr[0].ToString());
-                    obracunposatu = Convert.ToInt32(dr[1].ToString());
-                    sati = Convert.ToDouble(dr[2].ToString());
-                    koeficijent = Convert.ToDouble(dr[3].ToString());
-                    brojvagona = Convert.ToDouble(dr[4].ToString());
-                    vrstaaktivnostiid = Convert.ToInt32(dr[5].ToString());
-                }
-            }
-            conn.Close();
-            if (vrstaaktivnostiid == 43)
-            {
-                return;
-            }
-            if (obracunposatu == 1)
-            {
-                double vrd = sati * -cena;
-                double pom = Convert.ToDouble(txtIzracun.Text);
-                pom = pom + vrd;
-                txtIzracun.Text = pom.ToString();
-                double Razlika = 0;
-                txtRazlika.Text = Razlika.ToString();
-                txtZarada.Text = txtIzracun.Text;
-                
-            }
-            else
-            {
-                // po vagonu
-                double vrd = brojvagona * -cena;
-                double pom = Convert.ToDouble(txtIzracun.Text);
-                pom = pom + vrd;
-                txtIzracun.Text = pom.ToString();
-                double Razlika = 0;
-                txtRazlika.Text = Razlika.ToString();
-                txtZarada.Text = txtIzracun.Text;
-               
-
-                //end po vagonu
-            }
-
-
-        }
-
-        private void OduzmiStavku(int Stavka)
-        {
-            if (chkPravoDnevnice.Checked == true)
-            {    
-                if (chkPregledac.Checked == false)
-                {
-                    OduzmiPoDnevnici(Stavka);
-
-
-                }
-                else
-                {
-                    OduzmiPoDnevniciPregledac(Stavka);
-                }
-                
-            }   
-                else
-            {
-                OduzmiBezDnevnice(Stavka);
-            }           
-            
-         
-        
-        }
 
         private void button1_Click(object sender, EventArgs e)
         {
@@ -2309,22 +1431,25 @@ namespace Saobracaj.Dokumenta
                 {
                     MessageBox.Show("Nije dozvoljen unos posle datuma zaključavanja");
                     return;
-
                 }
-                InsertAktivnostiStavke ins = new InsertAktivnostiStavke();
+
+                // Prvo sifre, jer se lista posle brisanja ponovo puni.
+                var zaBrisanje = new List<int>();
                 foreach (DataGridViewRow row in dataGridView1.Rows)
                 {
                     if (row.Selected)
-                    {
-                        OduzmiStavku(Convert.ToInt32(row.Cells[8].Value.ToString()));
-                        ins.DeleteAktivnostiStavke(Convert.ToInt32(row.Cells[8].Value.ToString()));
-                      
-                        RefreshDataGridPoAktivnostima();
-                    }
+                        zaBrisanje.Add(Convert.ToInt32(row.Cells[8].Value.ToString()));
                 }
+
+                InsertAktivnostiStavke ins = new InsertAktivnostiStavke();
+                foreach (int stavka in zaBrisanje)
+                    ins.DeleteAktivnostiStavke(stavka);
+
+                PreracunajSmenu();
+                RefreshDataGridPoAktivnostima();
+
                 InsertLogAktivnosti insL = new InsertLogAktivnosti();
                 insL.InsLog(Convert.ToInt32(txtSifra.Text), "Brisanje stavke", Korisnik, DateTime.Now, 0, 0, 0);
-                //insL.InsLog(Convert.ToInt32(txtSifra.Text), "Brisanje stavke", Korisnik);
             }
             catch
             {
@@ -2334,19 +1459,38 @@ namespace Saobracaj.Dokumenta
 
         private void button2_Click(object sender, EventArgs e)
         {
-            InsertAktivnostiStavke ins = new InsertAktivnostiStavke();
-            ins.InsAktivnostiStavke(Convert.ToInt32(txtSifra.Text), 43, Convert.ToDouble(1), Convert.ToDouble(Convert.ToDouble(txtRazlika.Text) * 100), "Zaključenje smene", 0, "", 1, "", 0, dtpStavke.Value,0);
-            InsertAktivnosti insA = new InsertAktivnosti();
-            insA.UpdAktivnostiZarada(Convert.ToInt32(txtSifra.Text), Convert.ToDouble(txtIzracun.Text), Convert.ToDouble(txtRazlika.Text), Convert.ToDouble(txtZarada.Text));
+            int id;
+            if (!int.TryParse(txtSifra.Text, out id) || id <= 0)
+            {
+                MessageBox.Show("Prvo sačuvajte smenu");
+                return;
+            }
 
-            insA.UpdateKontrolisaoDispecer(Convert.ToInt32(txtSifra.Text));
+            if (PreracunajSmenu() > ObracunDnevnice.PragUpozorenja)
+            {
+                var odgovor = MessageBox.Show(
+                    "Iznos smene je veliki. Proverite da li je sve tačno prijavljeno.\nŽelite li da nastavite?",
+                    "Upozorenje", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+                if (odgovor != DialogResult.Yes)
+                    return;
+            }
+
+            // Ponovno zakljucenje zamenjuje stari red "Dnevnica", ne dodaje jos jedan.
+            InsertAktivnostiStavke ins = new InsertAktivnostiStavke();
+            foreach (int stavka in StavkeSmene(true))
+                ins.DeleteAktivnostiStavke(stavka);
+
+            ins.InsAktivnostiStavke(id, ObracunDnevnice.VrstaDnevnica, 1, Convert.ToDouble(txtRazlika.Text) * 100, "Zaključenje smene", 0, "", 1, "", 0, dtpStavke.Value, 0);
+            InsertAktivnosti insA = new InsertAktivnosti();
+            insA.UpdAktivnostiZarada(id, Convert.ToDouble(txtIzracun.Text), Convert.ToDouble(txtRazlika.Text), Convert.ToDouble(txtZarada.Text));
+            SacuvajOznakeDnevnice();
+
+            insA.UpdateKontrolisaoDispecer(id);
             toolStripButton7.Enabled = false;
 
             InsertLogAktivnosti insL = new InsertLogAktivnosti();
-            insL.InsLog(Convert.ToInt32(txtSifra.Text), "Kraj unosa", Korisnik, DateTime.Now, 0, 0, 0);
-            //  insL.InsLog(Convert.ToInt32(txtSifra.Text), "Kraj unosa", Korisnik);
+            insL.InsLog(id, "Kraj unosa", Korisnik, DateTime.Now, 0, 0, 0);
             RefreshDataGridPoAktivnostima();
-        
         }
 
         private void toolStripButton3_Click(object sender, EventArgs e)
@@ -2354,203 +1498,17 @@ namespace Saobracaj.Dokumenta
             frmEvidencijaRadaDokumenti frmER = new frmEvidencijaRadaDokumenti(txtSifra.Text);
             frmER.Show();
         }
-        private void IzracunPoStaromRefresh(int IDStavke)
-        {
-            int VrstaAktivnostiID = 0;
-            double Sati = 0;
-            double BrojVagona = 0;
-            double Koeficijent = 0;
 
 
-
-            double cena = 0;
-            double FiksnaCena = 0;
-            int KG = 0;
-            int SM = 0;
-
-
-            //Izvlacenje Vrste Aktivnosti, Sati, Koeficijenta, BrojaVagona
-
-
-            var s_connection2 = ConfigurationManager.ConnectionStrings["WindowsFormsApplication1.Properties.Settings.NedraConnectionString"].ConnectionString;
-            SqlConnection conn2 = new SqlConnection(s_connection2);
-            conn2.Open();
-            // SqlCommand command = new SqlCommand(" select ObracunPoSatu, PotrebanRazlog, PotrebanNalogodavac, PotrebnoVozilo, ObaveznaNapomena from VrstaAktivnosti where ID = " + Convert.ToInt32(cboAktivnost.SelectedValue), conn);
-            SqlCommand cmd2 = new SqlCommand(" select VrstaAktivnostiID, Sati,BrojVagona, Koeficijent from AktivnostiStavke where ID  = " + IDStavke, conn2);
-            SqlDataReader dr2 = cmd2.ExecuteReader();
-            if (dr2.HasRows)
-            {
-                while (dr2.Read())
-                {
-                    VrstaAktivnostiID = Convert.ToInt32(dr2[0].ToString());
-                    Sati = Convert.ToDouble(dr2[1].ToString());
-                    BrojVagona = Convert.ToDouble(dr2[2].ToString());
-                    Koeficijent = Convert.ToDouble(dr2[3].ToString());
-                }
-            }
-            conn2.Close();
-
-
-            var s_connection = ConfigurationManager.ConnectionStrings["WindowsFormsApplication1.Properties.Settings.NedraConnectionString"].ConnectionString;
-            SqlConnection conn = new SqlConnection(s_connection);
-            conn.Open();
-            // SqlCommand command = new SqlCommand(" select ObracunPoSatu, PotrebanRazlog, PotrebanNalogodavac, PotrebnoVozilo, ObaveznaNapomena from VrstaAktivnosti where ID = " + Convert.ToInt32(cboAktivnost.SelectedValue), conn);
-            SqlCommand cmd = new SqlCommand(" select Cena, Kragujevac,Smederevo, FisnaCena from VrstaAktivnosti where ID  = " + VrstaAktivnostiID, conn);
-            SqlDataReader dr = cmd.ExecuteReader();
-            if (dr.HasRows)
-            {
-                while (dr.Read())
-                {
-                    cena = Convert.ToDouble(dr[0].ToString());
-                    KG = Convert.ToInt32(dr[1].ToString());
-                    SM = Convert.ToInt32(dr[2].ToString());
-                    FiksnaCena = Convert.ToDouble(dr[3].ToString());
-                }
-            }
-            conn.Close();
-            double vrd = 0;
-            if (VrstaAktivnostiID != 43)
-
-            { vrd = (Sati * cena * (Koeficijent / 100)) + FiksnaCena + BrojVagona * cena * (Koeficijent / 100); }
-            else
-            {
-                vrd = 0;
-            
-            }    
-            double pom = Convert.ToDouble(txtIzracun.Text);
-            pom = pom + vrd;
-            txtIzracun.Text = pom.ToString();
-            txtRazlika.Text = "0";
-            txtZarada.Text = txtIzracun.Text;
-        }
-
-
-        private void IzracunPoStaromRefreshPregledac(int IDStavke)
-        {
-            int VrstaAktivnostiID = 0;
-            double Sati = 0;
-            double BrojVagona = 0;
-            double Koeficijent = 0;
-
-
-
-            double cena = 0;
-            double FiksnaCena = 0;
-            int KG = 0;
-            int SM = 0;
-
-
-            //Izvlacenje Vrste Aktivnosti, Sati, Koeficijenta, BrojaVagona
-
-
-            var s_connection2 = ConfigurationManager.ConnectionStrings["WindowsFormsApplication1.Properties.Settings.NedraConnectionString"].ConnectionString;
-            SqlConnection conn2 = new SqlConnection(s_connection2);
-            conn2.Open();
-            // SqlCommand command = new SqlCommand(" select ObracunPoSatu, PotrebanRazlog, PotrebanNalogodavac, PotrebnoVozilo, ObaveznaNapomena from VrstaAktivnosti where ID = " + Convert.ToInt32(cboAktivnost.SelectedValue), conn);
-            SqlCommand cmd2 = new SqlCommand(" select VrstaAktivnostiID, Sati,BrojVagona, Koeficijent from AktivnostiStavke where ID  = " + IDStavke, conn2);
-            SqlDataReader dr2 = cmd2.ExecuteReader();
-            if (dr2.HasRows)
-            {
-                while (dr2.Read())
-                {
-                    VrstaAktivnostiID = Convert.ToInt32(dr2[0].ToString());
-                    Sati = Convert.ToDouble(dr2[1].ToString());
-                    BrojVagona = Convert.ToDouble(dr2[2].ToString());
-                    Koeficijent = Convert.ToDouble(dr2[3].ToString());
-                }
-            }
-            conn2.Close();
-
-
-            var s_connection = ConfigurationManager.ConnectionStrings["WindowsFormsApplication1.Properties.Settings.NedraConnectionString"].ConnectionString;
-            SqlConnection conn = new SqlConnection(s_connection);
-            conn.Open();
-            // SqlCommand command = new SqlCommand(" select ObracunPoSatu, PotrebanRazlog, PotrebanNalogodavac, PotrebnoVozilo, ObaveznaNapomena from VrstaAktivnosti where ID = " + Convert.ToInt32(cboAktivnost.SelectedValue), conn);
-            SqlCommand cmd = new SqlCommand(" select Cena, Kragujevac,Smederevo, FisnaCena from VrstaAktivnosti where ID  = " + VrstaAktivnostiID, conn);
-            SqlDataReader dr = cmd.ExecuteReader();
-            if (dr.HasRows)
-            {
-                while (dr.Read())
-                {
-                    cena = Convert.ToDouble(dr[0].ToString());
-                    KG = Convert.ToInt32(dr[1].ToString());
-                    SM = Convert.ToInt32(dr[2].ToString());
-                    FiksnaCena = Convert.ToDouble(dr[3].ToString());
-                }
-            }
-            conn.Close();
-            double vrd = 0;
-            if (VrstaAktivnostiID != 43)
-
-            { vrd = (Sati * cena * (Koeficijent / 100)) + FiksnaCena + BrojVagona * cena * (Koeficijent / 100); }
-            else
-            {
-                vrd = 0;
-
-            }
-            double pom = Convert.ToDouble(txtIzracun.Text);
-            pom = pom + vrd;
-            txtIzracun.Text = pom.ToString();
-            txtRazlika.Text = "0";
-            txtZarada.Text = txtIzracun.Text;
-        }
         private void button3_Click(object sender, EventArgs e)
         {
-            txtIzracun.Text = "0";
-            txtRazlika.Text = "0";
-            txtZarada.Text = "0";
             if (chkRucniKoeficijent.Checked == false)
-            { 
-            UpdejtKoeficijenta(txtSifra.Text);
-            }// Updejtuje koeficijente 
-            //Panta
-            foreach (DataGridViewRow row in dataGridView1.Rows)
-            {
-                if (chkPravoDnevnice.Checked == true)
-                {
-                    if (chkPregledac.Checked == true)
-                    {
-                        IzracunPoDnevniciSatiRefreshPregledac(Convert.ToInt32(row.Cells[8].Value.ToString()));
-                    }
-                    else
-                    {
-                        IzracunPoDnevniciSatiRefresh(Convert.ToInt32(row.Cells[8].Value.ToString()));
-                    }
-               
-                }
-                else
-                {
-                    if (chkPregledac.Checked == true)
-                    {
-                        IzracunPoStaromRefreshPregledac(Convert.ToInt32(row.Cells[8].Value.ToString()));
-                    }
-                    else
-                    {
-                        IzracunPoStaromRefresh(Convert.ToInt32(row.Cells[8].Value.ToString()));
-                    }
-                }
-                // ins.UpdUkupnoUEUR(Convert.ToInt32(row.Cells[0].Value.ToString()), Convert.ToDouble(txtZarada.Value));
-                   
-                
-            }
+                PrimeniKoeficijentNaStavke();
+
+            PreracunajSmenu();
             RefreshDataGridPoAktivnostima();
         }
-        private void UpdejtKoeficijenta(string AktivnostID)
-        {
-            InsertAktivnosti insA = new InsertAktivnosti();
-            insA.UpdAktivnostiKoeficijent(Convert.ToInt32(txtSifra.Text));
 
-
-
-
-        }
-
-        private void VratiKoeficijent()
-        { 
-        
-        
-        
-        }
 
         private void button4_Click(object sender, EventArgs e)
         {
@@ -2670,8 +1628,6 @@ namespace Saobracaj.Dokumenta
 
         /* protected void Submit(object sender, EventArgs e)
          {
-
-
 
 
              string constring = ConfigurationManager.ConnectionStrings["WindowsFormsApplication1.Properties.Settings.NedraConnectionString"].ConnectionString;
