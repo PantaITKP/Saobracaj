@@ -31,15 +31,15 @@ Datum: 31.12.2026. Ovo je polazni fajl za VS Code. Detalji su u 001, 002 i 003 (
 
 | Šta | Stanje |
 |---|---|
-| Najave: isključeni „Novi“, „Obriši“, „Sačuvaj“, dodatne usluge i deljenje voza | u kodu; build prolazi (31.12.); nije probano, nije commit-ovano |
+| Najave: isključeni „Novi“, „Obriši“, „Sačuvaj“, dodatne usluge i deljenje voza | u kodu; build prolazi; commit 604e446 (push); nije probano |
 | 0: NuGet restore (KpKlijent) i build Debug x86 u privremeni folder | build prolazi, 0 grešaka; provera dugmadi u aplikaciji čeka korisnika |
 | 7: `frmDokumentaNajava` i `frmNajavaPrevoznik` samo za čitanje | u kodu; lista prevoznika se sada puni pri otvaranju (ranije tek posle čuvanja) |
 | 3: „Filtriraj po platiocu“, „Poništi filtere“ briše i njega, „LOG svih“ (100) | u kodu (`frmOPJobs.Izvestaji.cs`) |
 | 4: „Excel kašnjenja“ (`JobsIzvestajRepo.Kasnjenja`, Interop kao stari) | u kodu; status 3 od promene u `OP_JobsLog`, inače `NajavaLog` prenete najave, inače `Kreirano` |
 | 5: „Štampaj“ po pravcu (`Jobs.rdlc`, `JobsPrim.rdlc`, ugrađeni) | u kodu |
 | 6: „Pošalji email“ po pravcu (`frmOPJobsMail`), upis u `OP_JobsLog` (MAIL) | u kodu; SMTP iz `frmSendEmailWithAttacment.PosaljiKaoDispecer` |
-| 3–7: proba u aplikaciji, commit | čeka korisnika |
-| 8 i 9 (005): „Prebaci u JOBS“ i „Prebaci u teretnicu“ | u kodu (31.12.); build prolazi; 10 novih testova (`JobsIzTmpTests`) i `NajavaIzTmpTests` prolaze; proba na `Perftech_Test` sa ROLLBACK prošla, ali bez dbo procedura teretnice (vidi napomenu ispod); skripta `OP_090_CimUJobs.sql` čeka puštanje; nije probano u aplikaciji, nije commit-ovano |
+| 3–7: commit | 604e446 (push); proba u aplikaciji čeka korisnika |
+| 8 i 9 (005): „Prebaci u JOBS“ i „Prebaci u teretnicu“ | u kodu (31.12.); build prolazi; 10 novih testova (`JobsIzTmpTests`) i `NajavaIzTmpTests` prolaze; proba na `Perftech_Test` sa ROLLBACK prošla, ali bez dbo procedura teretnice (vidi napomenu ispod); skripta `OP_090_CimUJobs.sql` puštena 31.12. na Test i radnoj (provereno 02.01.); nije probano u aplikaciji, nije commit-ovano |
 | 11 (006): kartice na modulu „Priprema“ | u kodu (31.12.); build prolazi; nije probano u aplikaciji, nije commit-ovano |
 | 12 (007): CIM dopuna postojećeg JOBS-a | u kodu (01.01.2027); build prolazi; `JobsIzTmpTests` (11) i `NajavaIzTmpTests` prolaze; proba na `Perftech_Test` sa ROLLBACK prošla (povratni posao na pravac 2 bez novog JOBS-a, pravac 1 isti; dopuna pravca 1 menja bruto, LOG ima stare vrednosti; „Napravi nov“ kao ranije; obe grupe na isti pravac odbijene), bez upisa teretnica; nije probano u aplikaciji, nije commit-ovano. Stara automatska dopuna istog CIM posla (i „dolazak ispred odlaska“) zamenjena izborom pravca |
 
@@ -70,20 +70,20 @@ Datum: 31.12.2026. Ovo je polazni fajl za VS Code. Detalji su u 001, 002 i 003 (
 
 | # | Zadatak | Stanje | Detalji | Gotovo kada |
 |---|---|---|---|---|
-| 0 | NuGet paketi, build, provera dugmadi na Najavama | **spreman** | 001 | build prolazi, dugmad siva |
-| 1 | Proba „Dokumentacija“ na JOBS-u | **spreman** | 002 | dodavanje, otvaranje i brisanje rade |
-| 7 | Stari dijalozi samo za čitanje | **spreman** | ispod | pregled radi; dodavanje, čuvanje i brisanje ne |
-| 3 | „Filtriraj po platiocu“, LOG svih poslova, „Svi JOBS“ | **spreman** | 003, faza A | radi nad JOBS podacima |
-| 5 | Štampa po pravcu | **spreman** | 003, faza C | pravac 2 nema podatke pravca 1 |
+| 0 | NuGet paketi, build, provera dugmadi na Najavama | **u kodu** (604e446), čeka probu dugmadi | 001 | build prolazi, dugmad siva |
+| 1 | Proba „Dokumentacija“ na JOBS-u | **čeka probu korisnika** | 002 | dodavanje, otvaranje i brisanje rade |
+| 7 | Stari dijalozi samo za čitanje | **u kodu** (604e446), čeka probu | ispod | pregled radi; dodavanje, čuvanje i brisanje ne |
+| 3 | „Filtriraj po platiocu“, LOG svih poslova, „Svi JOBS“ | **u kodu** (604e446), čeka probu | 003, faza A | radi nad JOBS podacima |
+| 5 | Štampa po pravcu | **u kodu** (604e446), čeka probu | 003, faza C | pravac 2 nema podatke pravca 1 |
 | 2 | Prevoznici na JOBS-u | **otpada** (O6) | – | – |
-| 4 | Excel kašnjenja | **spreman** | 003, faza B | tri posla se slažu sa ručnim računom |
-| 6 | Email po pravcu | **spreman** | 003, faza D | probni mejl na test adresu |
-| 8 | CIM poslovi: „Prebaci u JOBS“ | **u kodu**, čeka OP_090 i probu | 005 | nastaje jedan JOBS, bez nove najave |
-| 9 | Teretnica iz JOBS-a i „Prebaci u teretnicu“ na CIM teretnici | **u kodu** (bez dugmeta „Teretnica“ na JOBS-u) | 005 i ispod | teretnica nosi broj JOBS-a i štampa se |
-| 10 | Stavka ponude na JOBS-u iz ERP ponuda | **spreman** (skriptu pušta korisnik) | 004 | izabrana stavka ostaje posle ponovnog otvaranja |
+| 4 | Excel kašnjenja | **u kodu** (604e446), čeka probu | 003, faza B | tri posla se slažu sa ručnim računom |
+| 6 | Email po pravcu | **u kodu** (604e446), čeka probni mejl | 003, faza D | probni mejl na test adresu |
+| 8 | CIM poslovi: „Prebaci u JOBS“ | **u kodu**, OP_090 puštena (31.12., Test i radna), čeka probu | 005 | nastaje jedan JOBS, bez nove najave |
+| 9 | Teretnica iz JOBS-a i „Prebaci u teretnicu“ na CIM teretnici | **u kodu**; dugme „Teretnica“ na JOBS-u dodato u 008 | 005 i ispod | teretnica nosi broj JOBS-a i štampa se |
+| 10 | Stavka ponude na JOBS-u iz ERP ponuda | **u kodu** (36fea3c), OP_089 puštena, čeka probu | 004 | izabrana stavka ostaje posle ponovnog otvaranja |
 | 11 | Kartice na modulu „Priprema“ | **u kodu** | 006 | tri kartice, brojevi se slažu sa formama |
-| 12 | CIM: dopuna postojećeg JOBS-a, izbor pravca | **u kodu** (01.01.), necommitovano | 007 | povratak ide na pravac 2 bez novog JOBS-a |
-| 13 | Teretnice po broju JOBS-a i najave | **spreman** | 008 | stara teretnica se nalazi po broju najave |
+| 12 | CIM: dopuna postojećeg JOBS-a, izbor pravca | **u kodu** (01.01.), commitovano, čeka probu | 007 | povratak ide na pravac 2 bez novog JOBS-a |
+| 13 | Teretnice po broju JOBS-a i najave | **u kodu**, OP_091 puštena, čeka probu mešovite štampe | 008 | stara teretnica se nalazi po broju najave |
 
 ### Zadatak 7: stari dijalozi samo za čitanje
 
